@@ -1,5 +1,6 @@
 package com.cretas.aims.service.impl;
 
+import com.cretas.aims.i18n.SupportedLocale;
 import com.cretas.aims.annotation.Loggable;
 import com.cretas.aims.dto.common.PageRequest;
 import com.cretas.aims.dto.common.PageResponse;
@@ -111,7 +112,7 @@ public class UserServiceImpl implements UserService {
                     .withHint("当前用户不属于该工厂, 无法操作");
         }
 
-        // ⛔ 白名单 —— 这个方法**只**动这两个字段。
+        // 本人资料赋值始终使用明确的字段白名单。
         //    角色 / 工厂 / 启用状态 / 用户名 / 密码一律不碰(那是人事管理的事)。
         //    null 表示「这次不改」, 空串表示「清空」, 两者要分开。
         if (request.getFullName() != null) {
@@ -121,9 +122,15 @@ public class UserServiceImpl implements UserService {
             user.setEmail(request.getEmail().trim());
         }
 
+        if (request.isPreferredLanguageProvided()) {
+            String language = request.getPreferredLanguage();
+            user.setPreferredLanguage(language == null ? null
+                    : SupportedLocale.requireSupported(language));
+        }
+
         userRepository.save(user);
         log.info("用户更新本人资料: factoryId={}, userId={}", factoryId, userId);
-        return userMapper.toDTO(user);
+        return userMapper.toSelfDTO(user, null);
     }
 
 @Override

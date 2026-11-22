@@ -1,5 +1,6 @@
 package com.cretas.aims.client;
 
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.entity.enums.LabelQcLabel;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -78,6 +79,7 @@ public class LabelQcAnalysisClient {
             body.add("image", new HttpEntity<>(image, imageHeaders));
 
             HttpHeaders headers = new HttpHeaders();
+            headers.set(HttpHeaders.ACCEPT_LANGUAGE, RequestLocaleContext.currentLanguage());
             headers.setContentType(MediaType.MULTIPART_FORM_DATA);
             if (internalSecret != null && !internalSecret.isBlank()) {
                 headers.add("X-Internal-Secret", internalSecret);
@@ -126,6 +128,7 @@ public class LabelQcAnalysisClient {
             body.add("image", new HttpEntity<>(image, imageHeaders));
 
             HttpHeaders headers = new HttpHeaders();
+            headers.set(HttpHeaders.ACCEPT_LANGUAGE, RequestLocaleContext.currentLanguage());
             headers.setContentType(MediaType.MULTIPART_FORM_DATA);
             if (internalSecret != null && !internalSecret.isBlank()) {
                 headers.add("X-Internal-Secret", internalSecret);

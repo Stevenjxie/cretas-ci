@@ -1611,7 +1611,9 @@ class PlatformFactoryAiAnalysisContractTest {
                 new PermissionInterceptor(mock(PermissionService.class), users, webMapper),
                 new RequireRoleInterceptor(webMapper), mock(ModuleEnabledInterceptor.class),
                 mock(DataScopeRouteInterceptor.class), mock(ProcessSecretGuardInterceptor.class),
-                accessLogInterceptor).addInterceptors(registry);
+                accessLogInterceptor, new com.cretas.aims.i18n.RequestLocaleInterceptor(
+                        new com.cretas.aims.i18n.FactoryLocaleResolver(users,
+                                mock(com.cretas.aims.repository.FactorySettingsRepository.class)))).addInterceptors(registry);
         MockHttpServletRequest route = new MockHttpServletRequest("POST", "/api/platform/factories/" + F1 + ROUTE);
         ServletRequestPathUtils.parseAndCache(route);
         List<HandlerInterceptor> chain = new ArrayList<>();

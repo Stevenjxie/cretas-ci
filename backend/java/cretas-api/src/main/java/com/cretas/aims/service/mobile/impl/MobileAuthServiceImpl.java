@@ -448,7 +448,7 @@ public class MobileAuthServiceImpl implements MobileAuthService {
             if (user.getFactory() != null && user.getFactory().getType() != null) {
                 factoryType = user.getFactory().getType().name();
             }
-            return userMapper.toDTO(user, factoryType);
+            return userMapper.toSelfDTO(user, factoryType);
         } catch (NumberFormatException e) {
             throw new BusinessException(400, "无效的用户ID格式: " + userIdStr)
                     .withHint("请重新登录获取有效令牌");

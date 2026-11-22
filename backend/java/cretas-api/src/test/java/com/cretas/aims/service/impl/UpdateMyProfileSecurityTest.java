@@ -14,7 +14,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 
-import java.lang.reflect.Field;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -102,16 +102,15 @@ class UpdateMyProfileSecurityTest {
 
     @Test
     @DisplayName("⛔ 请求体里根本没有提权字段 —— 加字段必须有人动这个 DTO")
-    void theRequestDtoHasOnlyTwoFields() {
-        String[] names = new String[UpdateMyProfileRequest.class.getDeclaredFields().length];
-        int i = 0;
-        for (Field f : UpdateMyProfileRequest.class.getDeclaredFields()) {
-            names[i++] = f.getName();
-        }
-        assertThat(names)
+    void onlySelfServiceFieldsAreDeserializable() {
+        ObjectMapper mapper = new ObjectMapper();
+        var properties = mapper.getDeserializationConfig()
+                .introspect(mapper.constructType(UpdateMyProfileRequest.class)).findProperties();
+        assertThat(properties.stream().filter(property -> property.couldDeserialize())
+                .map(property -> property.getName()))
                 .as("UpdateMyProfileRequest 多了字段 —— 自助改资料的可写面被扩大了，"
                         + "⛔ 角色/工厂/启用状态/用户名/密码/手机号都不该进来")
-                .containsExactlyInAnyOrder("fullName", "email");
+                .containsExactlyInAnyOrder("fullName", "email", "preferredLanguage");
     }
 
     @Test

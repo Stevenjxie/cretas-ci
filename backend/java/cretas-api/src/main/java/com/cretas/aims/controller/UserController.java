@@ -85,7 +85,7 @@ public class UserController {
      * 更新用户信息
      */
     /**
-     * 改**自己**的资料 —— 只认姓名与邮箱。
+     * 改**自己**的资料 —— 只认姓名、邮箱与语言偏好。
      *
      * <h3>为什么不复用 {@code PUT /{userId}}（2026-08-29 逐屏走查）</h3>
      *
@@ -101,13 +101,13 @@ public class UserController {
      * <h3>安全</h3>
      * <ul>
      *   <li>userId <b>从 token 解析</b>，⛔ 不从路径或 body 取 —— 否则就是「改任意人」</li>
-     *   <li>请求体是 {@link UpdateMyProfileRequest}，<b>只有</b>两个字段；
+     *   <li>请求体是 {@link UpdateMyProfileRequest}，仅开放本人资料字段；
      *       ⛔ 不复用 {@code CreateUserRequest}（它带着角色/工厂/启用状态/用户名/密码）</li>
      *   <li>仍校验 token 里的用户属于路径上的 factoryId（跨厂保护）</li>
      * </ul>
      */
     @PutMapping("/me/profile")
-    @Operation(summary = "修改本人资料（仅姓名与邮箱）")
+    @Operation(summary = "修改本人资料（姓名、邮箱和语言偏好）")
     public ApiResponse<UserDTO> updateMyProfile(
             @Parameter(description = "工厂ID", required = true, example = "F001")
             @PathVariable @NotBlank String factoryId,
@@ -117,6 +117,9 @@ public class UserController {
         Long userId = com.cretas.aims.utils.SecurityUtils.currentUserId();
         if (userId == null) {
             throw new BusinessException(401, "未登录").withHint("请重新登录后再试");
+        }
+        if (com.cretas.aims.security.AuthenticatedActor.currentPlatformAdmin().isPresent()) {
+            throw new BusinessException(403, "仅工厂账号可修改本人资料");
         }
         log.info("修改本人资料: factoryId={}, userId={}", factoryId, userId);
         return ApiResponse.success("个人信息已保存", userService.updateMyProfile(factoryId, userId, request));

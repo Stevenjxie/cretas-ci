@@ -170,15 +170,21 @@ class PromptEgressRedactionTest {
     void arenaComparisonSendsRedactedUtterance() {
         PythonLLMClient llm = mock(PythonLLMClient.class);
         ArgumentCaptor<String> user = ArgumentCaptor.forClass(String.class);
+        var observedLanguage = new java.util.concurrent.atomic.AtomicReference<String>();
         when(llm.chatLowTemp(anyString(), user.capture())).thenAnswer(inv -> {
+            observedLanguage.set(com.cretas.aims.i18n.RequestLocaleContext.currentLanguage());
             String person = inv.<String>getArgument(1).replaceAll("(?s).*?(\\[人员[A-Z]+]).*", "$1");
             return "{\"winner\":\"A\",\"win_confidence\":0.8,\"reasoning\":\"要让 " + person + " 复检\"}";
         });
         ArenaRLTournamentServiceImpl arena = new ArenaRLTournamentServiceImpl(new ArenaRLConfig(), llm, mapper);
         ReflectionTestUtils.setField(arena, "llmEgressGuard", guard());
 
-        var match = arena.compareTwo(SAID, candidate("QUALITY_CHECK_CREATE"), candidate("NOTIFY_STAFF"),
-                ComparisonRubric.intentDisambiguationRubric());
+        com.cretas.aims.dto.arena.MatchResult match;
+        try (var locale = com.cretas.aims.i18n.RequestLocaleContext.bind("it-IT")) {
+            match = arena.compareTwo(SAID, candidate("QUALITY_CHECK_CREATE"), candidate("NOTIFY_STAFF"),
+                    ComparisonRubric.intentDisambiguationRubric());
+        }
+        assertThat(observedLanguage.get()).isEqualTo("it-IT");
 
         assertThat(user.getAllValues()).isNotEmpty().allSatisfy(PromptEgressRedactionTest::assertNoRealValues);
         assertThat(match.getReasoning()).contains("赵铁柱").doesNotContain("[人员");

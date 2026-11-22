@@ -1,5 +1,6 @@
 package com.cretas.aims.client.agentops;
 
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.dto.agentops.AgentOpsCreateEvalSetRequest;
 import com.cretas.aims.dto.agentops.AgentOpsImportRuntimeCorpusRequest;
 import com.cretas.aims.dto.agentops.AgentOpsRerunExperimentRequest;
@@ -182,6 +183,7 @@ public class AgentOpsClient {
         requireConfigured();
         context.validate();
         Request request = builder
+                .header("Accept-Language", RequestLocaleContext.currentLanguage())
                 .header("X-Internal-Secret", internalSecret)
                 .header("X-Factory-Id", context.factoryId())
                 .header("X-User-Id", context.userId())

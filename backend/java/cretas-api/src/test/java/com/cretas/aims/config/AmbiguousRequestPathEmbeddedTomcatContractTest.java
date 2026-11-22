@@ -1,5 +1,6 @@
 package com.cretas.aims.config;
 
+import com.cretas.aims.i18n.LocaleMvcTestConfiguration;
 import com.cretas.aims.CretasBackendApplication;
 import com.cretas.aims.audit.PlatformDataAccessLogInterceptor;
 import com.cretas.aims.audit.PlatformDataAccessLogWriter;
@@ -128,6 +129,7 @@ class AmbiguousRequestPathEmbeddedTomcatContractTest {
             PriceSensitiveContextFilter.class,
             PackagePrivateFilters.class,
             WebMvcConfig.class,
+            LocaleMvcTestConfiguration.class,
             JwtAuthInterceptor.class,
             DemoReadOnlyInterceptor.class,
             PermissionInterceptor.class,

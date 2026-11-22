@@ -1,5 +1,6 @@
 package com.cretas.aims.ai.client;
 
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.ai.dto.ChatCompletionRequest;
 import com.cretas.aims.ai.dto.ChatCompletionResponse;
 import com.cretas.aims.client.PythonAnalysisIdentity;
@@ -164,6 +165,7 @@ public class PythonLLMClient {
         }
 
         Request httpRequest = new Request.Builder()
+                .header("Accept-Language", RequestLocaleContext.currentLanguage())
                 .url(baseUrl + "/api/llm/chat-stream")
                 .post(RequestBody.create(jsonBody, JSON_MEDIA))
                 .build();
@@ -493,6 +495,7 @@ public class PythonLLMClient {
     public boolean isAvailable() {
         try {
             Request request = new Request.Builder()
+                    .header("Accept-Language", RequestLocaleContext.currentLanguage())
                     .url(baseUrl + "/health")
                     .get()
                     .build();
@@ -644,6 +647,7 @@ public class PythonLLMClient {
                 .build();
 
         Request.Builder request = new Request.Builder()
+                .header("Accept-Language", RequestLocaleContext.currentLanguage())
                 .url(baseUrl + "/api/llm/vision")
                 .post(requestBody);
         OkHttpClient transport = httpClient;
@@ -708,6 +712,7 @@ public class PythonLLMClient {
         }
 
         Request.Builder builder = new Request.Builder()
+                .header("Accept-Language", RequestLocaleContext.currentLanguage())
                 .url(baseUrl + path)
                 .post(RequestBody.create(jsonBody, JSON_MEDIA));
         if (identity != null) {

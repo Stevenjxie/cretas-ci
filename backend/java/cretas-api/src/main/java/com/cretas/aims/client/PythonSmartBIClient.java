@@ -1,5 +1,6 @@
 package com.cretas.aims.client;
 
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.config.smartbi.PythonSmartBIConfig;
 import com.cretas.aims.dev.faultinjection.PythonClientFaultInjector;
 import com.cretas.aims.dto.python.*;
@@ -123,6 +124,7 @@ public class PythonSmartBIClient {
         // 为 Python SmartBI 服务创建专用的 HttpClient
         // 添加拦截器：所有 Java→Python 内部调用自动带 X-Internal-Secret 头
         this.httpClient = baseHttpClient.newBuilder()
+                .addInterceptor(RequestLocaleContext::forwardToPython)
                 .connectTimeout(config.getConnectTimeout(), TimeUnit.MILLISECONDS)
                 .readTimeout(config.getTimeout(), TimeUnit.MILLISECONDS)
                 .writeTimeout(config.getTimeout(), TimeUnit.MILLISECONDS)

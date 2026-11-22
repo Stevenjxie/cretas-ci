@@ -1,5 +1,6 @@
 package com.cretas.aims.client;
 
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.config.smartbi.PythonSmartBIConfig;
 import com.cretas.aims.dto.python.PythonGeneralAnalysisResponse;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -72,6 +73,7 @@ public class GoldFinanceClient {
         this.config = config;
         this.pythonSmartBIClient = pythonSmartBIClient;
         this.http = new OkHttpClient.Builder()
+                .addInterceptor(RequestLocaleContext::forwardToPython)
                 .connectTimeout(config.getConnectTimeout(), TimeUnit.MILLISECONDS)
                 .readTimeout(config.getTimeout(), TimeUnit.MILLISECONDS)
                 .build();

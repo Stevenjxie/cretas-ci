@@ -4,6 +4,7 @@ import com.cretas.aims.dto.ai.IntentExecuteRequest;
 import com.cretas.aims.dto.ai.IntentExecuteResponse;
 import com.cretas.aims.dto.intent.IntentMatchResult;
 import com.cretas.aims.dto.intent.MultiIntentResult;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.service.AIIntentService;
 import com.cretas.aims.service.intent.IntentConfigManagementService;
@@ -19,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import com.cretas.aims.util.RetiredAnalysisContext;
 
@@ -198,10 +200,12 @@ public class MultiIntentExecutionService {
         List<IntentExecuteResponse> results;
 
         if (strategy == MultiIntentResult.ExecutionStrategy.PARALLEL) {
-            results = intents.parallelStream()
-                .map(intent -> executeSingleIntentByCode(request, intent.getIntentCode(),
-                        intent.getExtractedParams(), factoryId, userId, userRole, trustedActor))
-                .collect(Collectors.toList());
+            var tasks = intents.stream()
+                    .map(intent -> RequestLocaleContext.captureSupplier(() -> executeSingleIntentByCode(
+                            request, intent.getIntentCode(), intent.getExtractedParams(),
+                            factoryId, userId, userRole, trustedActor)))
+                    .toList();
+            results = tasks.parallelStream().map(Supplier::get).toList();
         } else {
             results = new ArrayList<>();
             for (IntentMatchResult.IntentMatch intent : intents) {
@@ -263,8 +267,8 @@ public class MultiIntentExecutionService {
         ExecutorService executor = sseStreamingService.getSseExecutor();
 
         List<CompletableFuture<IntentExecuteResponse>> futures = multiResult.getIntents().stream()
-                .map(intent -> CompletableFuture.supplyAsync(() ->
-                        executeSingleIntentFromMultiResult(intent, originalRequest, factoryId, userId, userRole, trustedActor),
+                .map(intent -> CompletableFuture.supplyAsync(RequestLocaleContext.captureSupplier(() ->
+                        executeSingleIntentFromMultiResult(intent, originalRequest, factoryId, userId, userRole, trustedActor)),
                         executor
                 ))
                 .collect(Collectors.toList());

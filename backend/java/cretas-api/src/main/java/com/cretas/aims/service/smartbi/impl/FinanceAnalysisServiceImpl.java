@@ -11,6 +11,7 @@ import com.cretas.aims.dto.smartbi.RankingItem;
 import com.cretas.aims.entity.smartbi.SmartBiFinanceData;
 import com.cretas.aims.entity.smartbi.SmartBiSalesData;
 import com.cretas.aims.entity.smartbi.enums.RecordType;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.repository.smartbi.SmartBiFinanceDataRepository;
 import com.cretas.aims.repository.smartbi.SmartBiSalesDataRepository;
 import com.cretas.aims.service.canvas.ThresholdKeys;
@@ -236,7 +237,7 @@ public class FinanceAnalysisServiceImpl implements FinanceAnalysisService {
         if (goldFinanceClient == null) return;  // defensive; Spring should always inject
         // RBAC FIX (Jun 2026): capture request context before handing off to async thread.
         final RequestAttributes capturedAttrs = RequestContextHolder.getRequestAttributes();
-        CompletableFuture.runAsync(() -> {
+        CompletableFuture.runAsync(RequestLocaleContext.capture(() -> {
             if (capturedAttrs != null) RequestContextHolder.setRequestAttributes(capturedAttrs, true);
             try {
                 Map<String, Object> gold = goldFinanceClient.fetchFinanceSummary(
@@ -250,7 +251,7 @@ public class FinanceAnalysisServiceImpl implements FinanceAnalysisService {
             } finally {
                 if (capturedAttrs != null) RequestContextHolder.resetRequestAttributes();
             }
-        });
+        }));
     }
 
     // ==================== 利润分析 ====================

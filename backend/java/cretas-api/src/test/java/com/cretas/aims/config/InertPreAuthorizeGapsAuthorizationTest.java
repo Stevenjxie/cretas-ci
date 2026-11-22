@@ -1,5 +1,6 @@
 package com.cretas.aims.config;
 
+import com.cretas.aims.i18n.LocaleMvcTestConfiguration;
 import com.cretas.aims.controller.AIController;
 import com.cretas.aims.controller.platform.AIReportPromptConfigController;
 import com.cretas.aims.controller.workflow.WorkflowInstanceController;
@@ -168,7 +169,7 @@ class InertPreAuthorizeGapsAuthorizationTest {
             registry.registerSingleton("stocktakeService",
                     mock(com.cretas.aims.service.factory.FactoryStocktakeService.class));
         });
-        context.register(WebMvc.class, WebMvcConfig.class, JwtAuthInterceptor.class, DemoReadOnlyInterceptor.class,
+        context.register(WebMvc.class, WebMvcConfig.class, LocaleMvcTestConfiguration.class, JwtAuthInterceptor.class, DemoReadOnlyInterceptor.class,
                 PermissionInterceptor.class, RequireRoleInterceptor.class,
                 com.cretas.aims.exception.GlobalExceptionHandler.class,
                 AIController.class, AIReportPromptConfigController.class, WorkflowInstanceController.class);

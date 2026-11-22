@@ -1,5 +1,6 @@
 package com.cretas.aims.controller;
 
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.entity.processsecret.ProcessSecretAction;
 import com.cretas.aims.annotation.ProcessSecretGuard;
 import com.cretas.aims.annotation.RequirePermission;
@@ -881,6 +882,7 @@ public class PrintController {
     ResponseEntity<byte[]> renderPdf(String url, HttpEntity<Map<String, Object>> request, String docType) {
         HttpHeaders headers = new HttpHeaders();
         headers.putAll(request.getHeaders());
+        headers.set(HttpHeaders.ACCEPT_LANGUAGE, RequestLocaleContext.currentLanguage());
         String correlationId = com.cretas.aims.audit.RequestAuditSupport.sanitizeCorrelationId(MDC.get("correlationId"));
         if (correlationId != null) {
             headers.set("X-Correlation-ID", correlationId);

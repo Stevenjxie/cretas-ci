@@ -1,5 +1,6 @@
 package com.cretas.aims.config;
 
+import com.cretas.aims.i18n.LocaleMvcTestConfiguration;
 import com.cretas.aims.controller.auth.UserMenuPermissionController;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.auth.UserMenuPermission;
@@ -108,7 +109,7 @@ class UserMenuPermissionOperatorIdentityAuthorizationTest {
                     passThrough(com.cretas.aims.audit.PlatformDataAccessLogInterceptor.class));
             registry.registerSingleton("userMenuPermissionService", service);
         });
-        context.register(WebMvc.class, WebMvcConfig.class, JwtAuthInterceptor.class, DemoReadOnlyInterceptor.class,
+        context.register(WebMvc.class, WebMvcConfig.class, LocaleMvcTestConfiguration.class, JwtAuthInterceptor.class, DemoReadOnlyInterceptor.class,
                 PermissionInterceptor.class, RequireRoleInterceptor.class,
                 com.cretas.aims.exception.GlobalExceptionHandler.class,
                 UserMenuPermissionController.class);

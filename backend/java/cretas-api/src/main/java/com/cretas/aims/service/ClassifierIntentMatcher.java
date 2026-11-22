@@ -1,5 +1,6 @@
 package com.cretas.aims.service;
 
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.config.PythonClassifierConfig;
 import com.cretas.aims.dto.ClassifierResult;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
@@ -243,6 +244,7 @@ public class ClassifierIntentMatcher {
             ClassifyRequest request = new ClassifyRequest(userInput.trim(), topK, minConfidence);
 
             HttpHeaders headers = new HttpHeaders();
+            headers.set(HttpHeaders.ACCEPT_LANGUAGE, RequestLocaleContext.currentLanguage());
             headers.setContentType(MediaType.APPLICATION_JSON);
             HttpEntity<ClassifyRequest> entity = new HttpEntity<>(request, headers);
 
@@ -312,6 +314,7 @@ public class ClassifierIntentMatcher {
             request.put("intent_code", intentCode);
 
             HttpHeaders headers = new HttpHeaders();
+            headers.set(HttpHeaders.ACCEPT_LANGUAGE, RequestLocaleContext.currentLanguage());
             headers.setContentType(MediaType.APPLICATION_JSON);
             HttpEntity<Map<String, String>> entity = new HttpEntity<>(request, headers);
 

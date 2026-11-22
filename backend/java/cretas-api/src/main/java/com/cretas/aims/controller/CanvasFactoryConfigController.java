@@ -1,5 +1,6 @@
 package com.cretas.aims.controller;
 
+import com.cretas.aims.i18n.SupportedLocale;
 import com.cretas.aims.config.RequireRole;
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.dto.finance.report.ShippedRevenueBasis;
@@ -621,7 +622,9 @@ public class CanvasFactoryConfigController {
         if (body.containsKey("workingHours") && body.get("workingHours") instanceof Number n) {
             settings.setWorkingHours(n.intValue());
         }
-        if (body.containsKey("language")) settings.setLanguage(stringField(body, "language"));
+        if (body.containsKey("language")) {
+            settings.setLanguage(SupportedLocale.requireSupported(stringField(body, "language")));
+        }
         if (body.containsKey("timezone")) settings.setTimezone(stringField(body, "timezone"));
         if (body.containsKey("currency")) settings.setCurrency(stringField(body, "currency"));
         if (body.containsKey("dateFormat")) settings.setDateFormat(stringField(body, "dateFormat"));

@@ -1,5 +1,6 @@
 package com.cretas.aims.config;
 
+import com.cretas.aims.i18n.LocaleMvcTestConfiguration;
 import com.cretas.aims.controller.AiPurchaseTaskGrantController;
 import com.cretas.aims.security.DataScopeRouteInterceptor;
 import com.cretas.aims.service.intent.ControlledPurchaseTaskExecutionService;
@@ -132,7 +133,7 @@ class DeferredPurchaseGrantDemoBoundaryContractTest {
     }
 
     @Configuration @EnableWebMvc
-    @Import({WebMvcConfig.class, AiPurchaseTaskGrantController.class, PurchaseGrantCallerController.class, ReadProbe.class})
+    @Import({WebMvcConfig.class, LocaleMvcTestConfiguration.class, AiPurchaseTaskGrantController.class, PurchaseGrantCallerController.class, ReadProbe.class})
     static class Mvc {
         @Bean DemoReadOnlyInterceptor demo() { return new DemoReadOnlyInterceptor(); }
     }

@@ -1,5 +1,6 @@
 package com.cretas.aims.client;
 
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.config.efficiency.PythonEfficiencyConfig;
 import com.cretas.aims.dto.efficiency.EfficiencyAnalysisRequest;
 import com.cretas.aims.dto.efficiency.EfficiencyAnalysisResponse;
@@ -66,6 +67,7 @@ public class PythonEfficiencyClient {
         // 之前匿名即可经网关读到)。所有请求统一带 X-Internal-Secret; 密钥为空时 Python 会拒绝 —— 那是配置错误,
         // 应当显式失败而不是退回匿名。
         this.httpClient = baseHttpClient.newBuilder()
+                .addInterceptor(RequestLocaleContext::forwardToPython)
                 .addInterceptor(chain -> chain.proceed(chain.request().newBuilder()
                         .header("X-Internal-Secret", internalSecret == null ? "" : internalSecret)
                         .build()))

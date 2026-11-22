@@ -10,6 +10,7 @@ import com.cretas.aims.ai.tool.WriteGuardService;
 import com.cretas.aims.ai.tool.impl.crm.SupplierPriceComparisonTool;
 import com.cretas.aims.entity.calibration.ToolCallRecord;
 import com.cretas.aims.entity.config.AIIntentConfig;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.repository.config.AIIntentConfigRepository;
 import com.cretas.aims.service.SupplierService;
 import com.cretas.aims.service.ParameterExtractionLearningService;
@@ -34,8 +35,11 @@ import org.springframework.web.context.request.RequestContextHolder;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.TimeUnit;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -133,6 +137,39 @@ class SupplierComparisonMultiIntentContractTest {
         service.executeMultiIntentFromMatchResult(
                 request("请比较供应商价格"), match, FACTORY, USER_ID, "procurement_manager");
         assertThat(observedActors).hasSize(2).allSatisfy(observed -> assertThat(observed).isNull());
+    }
+
+    @Test
+    void parallelStreamSupplierPathCarriesLocaleToBothWorkers() throws Exception {
+        IntentMatchResult match = IntentMatchResult.builder()
+                .isMultiIntent(true)
+                .executionStrategy(MultiIntentResult.ExecutionStrategy.PARALLEL)
+                .confidence(0.99)
+                .additionalIntents(List.of(
+                        match("SUPPLIER_PRICE_COMPARISON", 0),
+                        match("SUPPLIER_PRICE_COMPARISON", 1)))
+                .build();
+        CountDownLatch started = new CountDownLatch(2);
+        List<String> observedLanguages = new CopyOnWriteArrayList<>();
+        doAnswer(invocation -> {
+            observedLanguages.add(RequestLocaleContext.currentLanguage());
+            started.countDown();
+            if (!started.await(5, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Both child intents must start concurrently");
+            }
+            return IntentExecuteResponse.builder().intentRecognized(true).status("SUCCESS")
+                    .intentCode(invocation.<IntentExecuteRequest>getArgument(1).getIntentCode()).build();
+        }).when(orchestrator).executeWithExplicitIntent(any(), any(), any(), any());
+
+        try (ForkJoinPool pool = new ForkJoinPool(2)) {
+            pool.submit(() -> {
+                try (RequestLocaleContext.Scope ignored = RequestLocaleContext.bind("it-IT")) {
+                    service.executeMultiIntentFromMatchResult(
+                            request("请比较供应商价格"), match, FACTORY, USER_ID, "procurement_manager");
+                }
+            }).get(10, TimeUnit.SECONDS);
+        }
+        assertThat(observedLanguages).containsExactly("it-IT", "it-IT");
     }
 
     @Test

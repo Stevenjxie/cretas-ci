@@ -1,5 +1,6 @@
 package com.cretas.aims.controller;
 
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.ai.client.DashScopeClient;
 import com.cretas.aims.ai.dto.ChatCompletionRequest;
 import com.cretas.aims.ai.dto.ChatCompletionRequest.ExtraBody;
@@ -195,7 +196,7 @@ public class GenericAIChatController {
         emitter.onError(e -> log.error("Chat stream error: {}", ErrorSanitizer.sanitize(e)));
 
         String factoryId = SecurityUtils.currentFactoryId();
-        sseExecutor.execute(() -> {
+        sseExecutor.execute(RequestLocaleContext.capture(() -> {
             try {
                 LlmEgressRedactor.Result redacted = redactMessages(request.getMessages(), factoryId);
                 if (redacted.refused()) {
@@ -300,7 +301,7 @@ public class GenericAIChatController {
                     emitter.completeWithError(e);
                 }
             }
-        });
+        }));
 
         return emitter;
     }

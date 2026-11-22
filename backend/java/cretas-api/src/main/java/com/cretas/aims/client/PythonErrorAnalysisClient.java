@@ -1,5 +1,6 @@
 package com.cretas.aims.client;
 
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.config.PythonErrorAnalysisConfig;
 import com.cretas.aims.dto.python.ErrorAnalysisRequest;
 import com.cretas.aims.dto.python.ErrorAnalysisResponse;
@@ -58,6 +59,7 @@ public class PythonErrorAnalysisClient {
 
         // 为 Python Error Analysis 服务创建专用的 HttpClient
         this.httpClient = baseHttpClient.newBuilder()
+                .addInterceptor(RequestLocaleContext::forwardToPython)
                 .connectTimeout(config.getConnectTimeout(), TimeUnit.MILLISECONDS)
                 .readTimeout(config.getTimeout(), TimeUnit.MILLISECONDS)
                 .writeTimeout(config.getTimeout(), TimeUnit.MILLISECONDS)

@@ -3,6 +3,7 @@ package com.cretas.aims.service.impl;
 import com.cretas.aims.dto.FactorySettingsDTO;
 import com.cretas.aims.entity.Factory;
 import com.cretas.aims.entity.FactorySettings;
+import com.cretas.aims.i18n.SupportedLocale;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.exception.ResourceNotFoundException;
 import com.cretas.aims.repository.FactoryRepository;
@@ -285,8 +286,8 @@ public class FactorySettingsServiceImpl implements FactorySettingsService {
                                       String dateFormat, String currency) {
         FactorySettings settings = getSettingsEntity(factoryId);
 
-        if (StringUtils.hasText(language)) {
-            settings.setLanguage(language);
+        if (language != null) {
+            settings.setLanguage(SupportedLocale.requireSupported(language));
         }
         if (StringUtils.hasText(timezone)) {
             settings.setTimezone(timezone);
@@ -307,7 +308,7 @@ public class FactorySettingsServiceImpl implements FactorySettingsService {
         FactorySettings settings = getSettingsEntity(factoryId);
 
         Map<String, String> display = new HashMap<>();
-        display.put("language", settings.getLanguage());
+        display.put("language", SupportedLocale.factoryDefault(settings.getLanguage()));
         display.put("timezone", settings.getTimezone());
         display.put("dateFormat", settings.getDateFormat());
         display.put("currency", settings.getCurrency());
@@ -455,7 +456,7 @@ public class FactorySettingsServiceImpl implements FactorySettingsService {
                 .dataRetentionSettings(parseJsonField(settings.getDataRetentionSettings(),
                         FactorySettingsDTO.DataRetentionSettings.class))
                 // 显示设置
-                .language(settings.getLanguage())
+                .language(SupportedLocale.factoryDefault(settings.getLanguage()))
                 .timezone(settings.getTimezone())
                 .dateFormat(settings.getDateFormat())
                 .currency(settings.getCurrency())
@@ -544,7 +545,7 @@ public class FactorySettingsServiceImpl implements FactorySettingsService {
 
         // 更新显示设置
         if (dto.getLanguage() != null) {
-            settings.setLanguage(dto.getLanguage());
+            settings.setLanguage(SupportedLocale.requireSupported(dto.getLanguage()));
         }
         if (dto.getTimezone() != null) {
             settings.setTimezone(dto.getTimezone());

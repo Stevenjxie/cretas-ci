@@ -1,6 +1,8 @@
 package com.cretas.aims.service;
 
 import com.cretas.aims.entity.Factory;
+import com.cretas.aims.i18n.FactoryLocaleResolver;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.repository.FactoryRepository;
 import com.cretas.aims.service.consent.TrainingConsentService;
 import com.cretas.aims.service.consent.TrainingConsentService.Status;
@@ -43,6 +45,8 @@ class AIReportSchedulerExclusionContractTest {
     @Mock
     private FactoryRepository factoryRepository;
     @Mock
+    private FactoryLocaleResolver localeResolver;
+    @Mock
     private TrainingConsentService trainingConsentService;
 
     @InjectMocks
@@ -62,7 +66,14 @@ class AIReportSchedulerExclusionContractTest {
     void dailyReport_skipsMockRestByDefault_andStillReportsNormalFactory() {
         when(factoryRepository.findByIsActiveTrue()).thenReturn(List.of(factory("MOCK_REST"), factory("F006")));
 
+        when(localeResolver.factoryLanguage("F006")).thenReturn("it-IT");
+        org.mockito.Mockito.doAnswer(invocation -> {
+            assertThat(RequestLocaleContext.currentLanguage()).isEqualTo("it-IT");
+            return null;
+        }).when(aiEnterpriseService).generateDailyReport("F006");
+
         scheduler.generateDailyReportsForAllFactories();
+        assertThat(RequestLocaleContext.isBound()).isFalse();
 
         verify(aiEnterpriseService, never()).generateDailyReport("MOCK_REST");
         verify(aiEnterpriseService, times(1)).generateDailyReport("F006");

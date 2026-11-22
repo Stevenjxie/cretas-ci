@@ -1,5 +1,6 @@
 package com.cretas.aims.blueprint.platform;
 
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.exception.BusinessException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -42,6 +43,7 @@ public class PlatformAssemblyGenerationGateway {
         payload.put("include_business_data", includeBusinessData == null || includeBusinessData);
         var headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.set(HttpHeaders.ACCEPT_LANGUAGE, RequestLocaleContext.currentLanguage());
         headers.setBearerAuth(token);
         headers.set("X-Internal-Secret", internalSecret);
         try {

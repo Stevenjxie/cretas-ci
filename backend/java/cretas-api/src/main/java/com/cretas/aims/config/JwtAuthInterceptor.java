@@ -2,6 +2,7 @@ package com.cretas.aims.config;
 
 import com.cretas.aims.entity.Factory;
 import com.cretas.aims.entity.User;
+import com.cretas.aims.i18n.SupportedLocale;
 import com.cretas.aims.repository.FactoryRepository;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.service.TokenBlacklistService;
@@ -13,6 +14,7 @@ import com.github.benmanes.caffeine.cache.Caffeine;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.HandlerInterceptor;
 import org.springframework.web.servlet.HandlerMapping;
@@ -150,6 +152,7 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
                             return false;
                         } catch (RuntimeException unavailable) {
                             response.setStatus(503);
+                            response.setHeader(HttpHeaders.CONTENT_LANGUAGE, SupportedLocale.DEFAULT);
                             response.setContentType("application/json;charset=UTF-8");
                             response.getWriter().write("{\"success\":false,\"code\":503,\"message\":\"登录状态暂时无法核验，请稍后重试\"}");
                             return false;
@@ -516,6 +519,7 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
     private void sendUnauthorizedResponse(HttpServletResponse response, String message, String actionHint)
             throws IOException {
         response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+        response.setHeader(HttpHeaders.CONTENT_LANGUAGE, SupportedLocale.DEFAULT);
         response.setContentType("application/json;charset=UTF-8");
 
         Map<String, Object> errorResponse = new java.util.LinkedHashMap<>();
@@ -536,6 +540,7 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
      */
     private void sendForbiddenResponse(HttpServletResponse response, String message) throws IOException {
         response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+        response.setHeader(HttpHeaders.CONTENT_LANGUAGE, SupportedLocale.DEFAULT);
         response.setContentType("application/json;charset=UTF-8");
 
         Map<String, Object> errorResponse = new java.util.LinkedHashMap<>();

@@ -1,5 +1,6 @@
 package com.cretas.aims.config;
 
+import com.cretas.aims.i18n.RequestLocaleInterceptor;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
@@ -18,6 +19,8 @@ import com.cretas.aims.security.ProcessSecretGuardInterceptor;
 public class WebMvcConfig implements WebMvcConfigurer {
 
     private final JwtAuthInterceptor jwtAuthInterceptor;
+
+    private final RequestLocaleInterceptor requestLocaleInterceptor;
     private final DemoReadOnlyInterceptor demoReadOnlyInterceptor;
     private final PermissionInterceptor permissionInterceptor;
     private final RequireRoleInterceptor requireRoleInterceptor;
@@ -35,7 +38,8 @@ public class WebMvcConfig implements WebMvcConfigurer {
                         ModuleEnabledInterceptor moduleEnabledInterceptor,
                         DataScopeRouteInterceptor dataScopeRouteInterceptor,
                         ProcessSecretGuardInterceptor processSecretGuardInterceptor,
-                        com.cretas.aims.audit.PlatformDataAccessLogInterceptor platformDataAccessLogInterceptor) {
+                        com.cretas.aims.audit.PlatformDataAccessLogInterceptor platformDataAccessLogInterceptor,
+                        RequestLocaleInterceptor requestLocaleInterceptor) {
         this.jwtAuthInterceptor = jwtAuthInterceptor;
         this.demoReadOnlyInterceptor = demoReadOnlyInterceptor;
         this.permissionInterceptor = permissionInterceptor;
@@ -44,6 +48,7 @@ public class WebMvcConfig implements WebMvcConfigurer {
         this.dataScopeRouteInterceptor = dataScopeRouteInterceptor;
         this.processSecretGuardInterceptor = processSecretGuardInterceptor;
         this.platformDataAccessLogInterceptor = platformDataAccessLogInterceptor;
+        this.requestLocaleInterceptor = requestLocaleInterceptor;
     }
 
     @Override
@@ -134,6 +139,10 @@ public class WebMvcConfig implements WebMvcConfigurer {
                 .excludePathPatterns(swaggerWhitelist)
                 .excludePathPatterns(publicWhitelist)
                 .order(1);
+
+        registry.addInterceptor(requestLocaleInterceptor)
+                .addPathPatterns("/api/**")
+                .order(1); // JWT and the access audit are registered first at the same order.
 
         WebMvcConfigurer.super.addInterceptors(registry);
     }

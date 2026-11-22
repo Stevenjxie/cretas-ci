@@ -1,5 +1,6 @@
 package com.cretas.aims.blueprint.canonical;
 
+import com.cretas.aims.i18n.LocaleMvcTestConfiguration;
 import com.cretas.aims.blueprint.canonical.CanonicalFactoryBlueprintModels.BlueprintResponse;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.exception.BusinessException;
@@ -224,6 +225,7 @@ class FactorySelfReadinessControllerContractTest {
                         passThrough(com.cretas.aims.audit.PlatformDataAccessLogInterceptor.class));
             });
             context.register(WebMvc.class, com.cretas.aims.config.WebMvcConfig.class,
+            LocaleMvcTestConfiguration.class,
                     com.cretas.aims.config.JwtAuthInterceptor.class, com.cretas.aims.config.DemoReadOnlyInterceptor.class,
                     com.cretas.aims.config.RequireRoleInterceptor.class, com.cretas.aims.exception.GlobalExceptionHandler.class,
                     CanonicalBlueprintActorAuthority.class, FactorySelfReadinessController.class);

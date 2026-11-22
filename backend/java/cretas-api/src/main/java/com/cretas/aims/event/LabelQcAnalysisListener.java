@@ -1,6 +1,8 @@
 package com.cretas.aims.event;
 
 import com.cretas.aims.client.LabelQcAnalysisClient;
+import com.cretas.aims.i18n.FactoryLocaleResolver;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.service.LabelQcAnalysisWorker;
 import com.cretas.aims.service.LabelQcAnalysisWorker.AnalysisBatch;
 import com.cretas.aims.service.attachment.AttachmentService;
@@ -19,6 +21,7 @@ public class LabelQcAnalysisListener {
     private final LabelQcAnalysisWorker worker;
     private final LabelQcAnalysisClient client;
     private final AttachmentService attachmentService;
+    private final FactoryLocaleResolver localeResolver;
 
     @Async("aiAnalysisExecutor")
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
@@ -34,6 +37,15 @@ public class LabelQcAnalysisListener {
         if (batch == null) {
             return;
         }
+        // Recovery runs with a factory default; request-triggered events carry the captured preference.
+        String language = RequestLocaleContext.isBound() ? RequestLocaleContext.currentLanguage()
+                : localeResolver.factoryLanguage(batch.factoryId());
+        try (var locale = RequestLocaleContext.bind(language)) {
+            analyzeBatch(batch);
+        }
+    }
+
+    private void analyzeBatch(AnalysisBatch batch) {
         for (var photo : batch.photos()) {
             try {
                 String downloadUrl = attachmentService.generateDownloadUrl(

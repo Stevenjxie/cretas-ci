@@ -2,6 +2,8 @@ package com.cretas.aims.service.impl;
 
 import com.cretas.aims.client.PythonErrorAnalysisClient;
 import com.cretas.aims.config.PythonErrorAnalysisConfig;
+import com.cretas.aims.i18n.FactoryLocaleResolver;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.dto.python.ErrorAnalysisResponse;
 import com.cretas.aims.entity.intent.ErrorAttributionStatistics;
 import com.cretas.aims.entity.intent.IntentMatchRecord;
@@ -50,6 +52,7 @@ public class ErrorAttributionAnalysisServiceImpl implements ErrorAttributionAnal
     private final IntentOptimizationSuggestionRepository suggestionRepository;
     private final EntityManager entityManager;
     private final ObjectMapper objectMapper;
+    private final FactoryLocaleResolver localeResolver;
 
     @Autowired
     private PythonErrorAnalysisClient pythonErrorAnalysisClient;
@@ -97,11 +100,12 @@ public class ErrorAttributionAnalysisServiceImpl implements ErrorAttributionAnal
         if (!pythonConfig.isEnabled()) {
             throw new RuntimeException("Python Error Analysis 服务未启用，请检查配置");
         }
-        if (!pythonErrorAnalysisClient.isAvailable()) {
-            throw new RuntimeException("Python Error Analysis 服务不可用，请确保服务已启动: " + pythonConfig.getUrl());
-        }
-
-        try {
+        String language = RequestLocaleContext.isBound() ? RequestLocaleContext.currentLanguage()
+                : localeResolver.factoryLanguage(factoryId);
+        try (var locale = RequestLocaleContext.bind(language)) {
+            if (!pythonErrorAnalysisClient.isAvailable()) {
+                throw new RuntimeException("Python Error Analysis 服务不可用，请确保服务已启动: " + pythonConfig.getUrl());
+            }
             Optional<ErrorAnalysisResponse.AggregateResponse> pythonResult =
                     pythonErrorAnalysisClient.aggregateDaily(records);
 

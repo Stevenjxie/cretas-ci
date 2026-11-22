@@ -1,5 +1,7 @@
 package com.cretas.aims.dto.user;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonSetter;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.Size;
@@ -11,8 +13,7 @@ import lombok.Data;
  * <h3>为什么单独一个 DTO，而不是复用 {@code CreateUserRequest}</h3>
  *
  * 复用它等于把「角色 / 工厂 / 启用状态 / 用户名 / 密码」这些字段一起开放给自助修改 ——
- * 那是一条**提权路径**。这个 DTO 里<b>只有</b>两个字段，加字段必须有人动这个类，
- * 而这个类的 review 面比 {@code CreateUserRequest} 小得多。
+ * 这里的字段白名单只包含姓名、邮箱与语言偏好。
  *
  * <p>⛔ 不要往这里加 {@code roleCode} / {@code factoryId} / {@code isActive} /
  * {@code username} / {@code password}。手机号也不在这里 —— App 上写着
@@ -31,7 +32,7 @@ import lombok.Data;
  * ▎等于把员工名册的增删改一起给出去。改自己的名字是自助行为，不是人事管理。
  */
 @Data
-@Schema(description = "修改本人资料（仅姓名与邮箱）")
+@Schema(description = "修改本人资料（姓名、邮箱和语言偏好）")
 public class UpdateMyProfileRequest {
 
     @Size(max = 50, message = "姓名不能超过 50 个字符")
@@ -42,4 +43,16 @@ public class UpdateMyProfileRequest {
     @Size(max = 100, message = "邮箱不能超过 100 个字符")
     @Schema(description = "邮箱", example = "zhangsan@example.com")
     private String email;
+
+    @Schema(description = "个人语言偏好；显式 null 恢复跟随工厂，省略则保留", example = "it-IT")
+    private String preferredLanguage;
+
+    @JsonIgnore
+    private boolean preferredLanguageProvided;
+
+    @JsonSetter("preferredLanguage")
+    public void setPreferredLanguage(String preferredLanguage) {
+        this.preferredLanguage = preferredLanguage;
+        this.preferredLanguageProvided = true;
+    }
 }

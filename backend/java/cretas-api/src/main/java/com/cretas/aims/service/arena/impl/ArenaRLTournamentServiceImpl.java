@@ -6,6 +6,7 @@ import com.cretas.aims.dto.arena.ComparisonRubric;
 import com.cretas.aims.dto.arena.MatchResult;
 import com.cretas.aims.dto.arena.TournamentResult;
 import com.cretas.aims.dto.intent.IntentMatchResult;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.service.arena.ArenaRLTournamentService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -95,7 +96,8 @@ public class ArenaRLTournamentServiceImpl implements ArenaRLTournamentService {
     @Async
     public CompletableFuture<TournamentResult> runIntentTournamentAsync(String userInput,
                                                                          List<IntentMatchResult.CandidateIntent> candidates) {
-        return CompletableFuture.supplyAsync(() -> runIntentTournament(userInput, candidates));
+        return CompletableFuture.supplyAsync(RequestLocaleContext.captureSupplier(
+                () -> runIntentTournament(userInput, candidates)));
     }
 
     @Override
@@ -132,7 +134,8 @@ public class ArenaRLTournamentServiceImpl implements ArenaRLTournamentService {
     @Async
     public CompletableFuture<TournamentResult> runToolTournamentAsync(String userQuery,
                                                                        List<ToolCandidate> toolCandidates) {
-        return CompletableFuture.supplyAsync(() -> runToolTournament(userQuery, toolCandidates));
+        return CompletableFuture.supplyAsync(RequestLocaleContext.captureSupplier(
+                () -> runToolTournament(userQuery, toolCandidates)));
     }
 
     @Override
@@ -220,7 +223,8 @@ public class ArenaRLTournamentServiceImpl implements ArenaRLTournamentService {
                                                           TournamentCandidate candidateA,
                                                           TournamentCandidate candidateB,
                                                           ComparisonRubric rubric) {
-        return CompletableFuture.supplyAsync(() -> compareTwo(userInput, candidateA, candidateB, rubric));
+        return CompletableFuture.supplyAsync(RequestLocaleContext.captureSupplier(
+                () -> compareTwo(userInput, candidateA, candidateB, rubric)));
     }
 
     @Override
@@ -417,8 +421,9 @@ public class ArenaRLTournamentServiceImpl implements ArenaRLTournamentService {
             if (redacted.refused()) {
                 throw new IllegalStateException("arena prompt could not be redacted, not sending");
             }
-            CompletableFuture<String> future = CompletableFuture.supplyAsync(() ->
-                    pythonLLMClient.chatLowTemp(systemPrompt, redacted.text(0)));
+            CompletableFuture<String> future = CompletableFuture.supplyAsync(
+                    RequestLocaleContext.captureSupplier(
+                            () -> pythonLLMClient.chatLowTemp(systemPrompt, redacted.text(0))));
 
             // 等待结果，带超时
             String responseText = redacted.restoreJsonText(future.get(timeoutMs, TimeUnit.MILLISECONDS));

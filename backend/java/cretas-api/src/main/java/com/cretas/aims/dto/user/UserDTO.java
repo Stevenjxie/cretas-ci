@@ -40,6 +40,9 @@ public class UserDTO {
     @Schema(description = "邮箱")
     private String email;
 
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String preferredLanguage;
+
     @Schema(description = "手机号")
     private String phone;
 

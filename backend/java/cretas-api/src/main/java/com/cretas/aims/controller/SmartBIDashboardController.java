@@ -1,5 +1,6 @@
 package com.cretas.aims.controller;
 
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.dto.smartbi.*;
@@ -275,7 +276,7 @@ public class SmartBIDashboardController {
         // Capture the validated request actor before leaving the servlet thread.
         var actor = com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution().orElse(null);
         // Async pump from Python SSE → client SSE
-        new Thread(() -> {
+        new Thread(RequestLocaleContext.capture(() -> {
             try (var scope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(actor)) {
                 respRef[0] = agentInsightsClient.streamInsightsCustom(factoryId, startDate, endDate, null);
                 okhttp3.Response resp = respRef[0];
@@ -312,7 +313,7 @@ public class SmartBIDashboardController {
             } finally {
                 if (respRef[0] != null) respRef[0].close();
             }
-        }, "sse-relay-" + factoryId).start();
+        }), "sse-relay-" + factoryId).start();
 
         return emitter;
     }
@@ -569,56 +570,56 @@ public class SmartBIDashboardController {
 
         // Parallel enrichment — all queries are independent, each with its own try-catch
         java.util.concurrent.CompletableFuture<?>[] futures = {
-            java.util.concurrent.CompletableFuture.runAsync(() -> {
+            java.util.concurrent.CompletableFuture.runAsync(RequestLocaleContext.capture(() -> {
                 if (capturedAttrs != null) RequestContextHolder.setRequestAttributes(capturedAttrs, true);
                 try { response.setFinance(financeAnalysisService.getFinanceOverview(factoryId, startDate, endDate)); }
                 catch (Exception e) { log.warn("Get finance data failed: {}", ErrorSanitizer.sanitize(e)); }
                 finally { if (capturedAttrs != null) RequestContextHolder.resetRequestAttributes(); }
-            }),
-            java.util.concurrent.CompletableFuture.runAsync(() -> {
+            })),
+            java.util.concurrent.CompletableFuture.runAsync(RequestLocaleContext.capture(() -> {
                 if (capturedAttrs != null) RequestContextHolder.setRequestAttributes(capturedAttrs, true);
                 try { response.setInventory(inventoryHealthAnalysisService.getInventoryHealth(factoryId, startDate, endDate)); }
                 catch (Exception e) { log.warn("Get inventory data failed: {}", ErrorSanitizer.sanitize(e)); }
                 finally { if (capturedAttrs != null) RequestContextHolder.resetRequestAttributes(); }
-            }),
+            })),
             // production / quality intentionally omitted here. The Java
             // Production/QualityAnalysisService were random-mock placeholders
             // (new Random(factoryId.hashCode())) that fabricated fake numbers on
             // the customer dashboard. Removed so these fields stay honestly empty
             // (null) until enrich is migrated to read the Python analysis endpoints
             // backed by real gold (agg_factory_batch_daily). See SmartBI consolidation plan.
-            java.util.concurrent.CompletableFuture.runAsync(() -> {
+            java.util.concurrent.CompletableFuture.runAsync(RequestLocaleContext.capture(() -> {
                 if (capturedAttrs != null) RequestContextHolder.setRequestAttributes(capturedAttrs, true);
                 try { response.setProcurement(procurementAnalysisService.getProcurementOverview(factoryId, startDate, endDate)); }
                 catch (Exception e) { log.warn("Get procurement data failed: {}", ErrorSanitizer.sanitize(e)); }
                 finally { if (capturedAttrs != null) RequestContextHolder.resetRequestAttributes(); }
-            }),
-            java.util.concurrent.CompletableFuture.runAsync(() -> {
+            })),
+            java.util.concurrent.CompletableFuture.runAsync(RequestLocaleContext.capture(() -> {
                 if (capturedAttrs != null) RequestContextHolder.setRequestAttributes(capturedAttrs, true);
                 try { response.setDepartmentRanking(departmentAnalysisService.getDepartmentRanking(factoryId, startDate, endDate)); }
                 catch (Exception e) { log.warn("Get department ranking failed: {}", ErrorSanitizer.sanitize(e)); }
                 finally { if (capturedAttrs != null) RequestContextHolder.resetRequestAttributes(); }
-            }),
-            java.util.concurrent.CompletableFuture.runAsync(() -> {
+            })),
+            java.util.concurrent.CompletableFuture.runAsync(RequestLocaleContext.capture(() -> {
                 if (capturedAttrs != null) RequestContextHolder.setRequestAttributes(capturedAttrs, true);
                 try { response.setRegionRanking(regionAnalysisService.getRegionRanking(factoryId, startDate, endDate)); }
                 catch (Exception e) { log.warn("Get region ranking failed: {}", ErrorSanitizer.sanitize(e)); }
                 finally { if (capturedAttrs != null) RequestContextHolder.resetRequestAttributes(); }
-            }),
-            java.util.concurrent.CompletableFuture.runAsync(() -> {
+            })),
+            java.util.concurrent.CompletableFuture.runAsync(RequestLocaleContext.capture(() -> {
                 if (capturedAttrs != null) RequestContextHolder.setRequestAttributes(capturedAttrs, true);
                 try {
                     DateRangeUtils.DateRange range = DateRangeUtils.rangeByPeriod(period);
                     response.setAlerts(recommendationService.generateAllAlerts(factoryId, range));
                 } catch (Exception e) { log.warn("Get alerts failed: {}", ErrorSanitizer.sanitize(e)); }
                 finally { if (capturedAttrs != null) RequestContextHolder.resetRequestAttributes(); }
-            }),
-            java.util.concurrent.CompletableFuture.runAsync(() -> {
+            })),
+            java.util.concurrent.CompletableFuture.runAsync(RequestLocaleContext.capture(() -> {
                 if (capturedAttrs != null) RequestContextHolder.setRequestAttributes(capturedAttrs, true);
                 try { response.setRecommendations(recommendationService.generateRecommendations(factoryId, "all")); }
                 catch (Exception e) { log.warn("Get recommendations failed: {}", ErrorSanitizer.sanitize(e)); }
                 finally { if (capturedAttrs != null) RequestContextHolder.resetRequestAttributes(); }
-            })
+            }))
         };
         try {
             java.util.concurrent.CompletableFuture.allOf(futures).join();

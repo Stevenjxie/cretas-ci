@@ -6,6 +6,7 @@ import com.cretas.aims.entity.enums.ProductionPlanStatus;
 import com.cretas.aims.entity.rules.DroolsRule;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.exception.EntityNotFoundException;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.repository.*;
 import com.cretas.aims.service.FeatureEngineeringService;
 import com.cretas.aims.service.NotificationService;
@@ -18,6 +19,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,6 +44,11 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class SchedulingAIServiceImpl implements SchedulingAIService {
+    private static HttpEntity<Map<String, Object>> pythonRequest(Map<String, Object> body) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.set(HttpHeaders.ACCEPT_LANGUAGE, RequestLocaleContext.currentLanguage());
+        return new HttpEntity<>(body, headers);
+    }
 
     private final SchedulingPlanRepository planRepository;
     private final LineScheduleRepository scheduleRepository;
@@ -601,7 +609,7 @@ public class SchedulingAIServiceImpl implements SchedulingAIService {
             String url = aiServiceUrl + "/scheduling/generate";
             log.debug("调用 AI 调度服务: {}", url);
 
-            Map<String, Object> response = restTemplate.postForObject(url, aiRequest, Map.class);
+            Map<String, Object> response = restTemplate.postForObject(url, pythonRequest(aiRequest), Map.class);
 
             if (response != null && response.get("schedules") != null) {
                 return (List<Map<String, Object>>) response.get("schedules");
@@ -678,7 +686,7 @@ public class SchedulingAIServiceImpl implements SchedulingAIService {
             request.put("features", features);
 
             String url = aiServiceUrl + "/scheduling/hybrid-predict";
-            Map<String, Object> result = restTemplate.postForObject(url, request, Map.class);
+            Map<String, Object> result = restTemplate.postForObject(url, pythonRequest(request), Map.class);
 
             if (result != null && result.get("efficiency_prediction") instanceof Map) {
                 Map<String, Object> effPred = (Map<String, Object>) result.get("efficiency_prediction");
@@ -727,7 +735,7 @@ public class SchedulingAIServiceImpl implements SchedulingAIService {
         String url = aiServiceUrl + "/scheduling/hybrid-predict";
         log.debug("调用混合预测服务: {}", url);
 
-        Map<String, Object> result = restTemplate.postForObject(url, request, Map.class);
+        Map<String, Object> result = restTemplate.postForObject(url, pythonRequest(request), Map.class);
 
         if (result == null) {
             throw new IllegalStateException("REMOTE_RESPONSE_INVALID_EMPTY");

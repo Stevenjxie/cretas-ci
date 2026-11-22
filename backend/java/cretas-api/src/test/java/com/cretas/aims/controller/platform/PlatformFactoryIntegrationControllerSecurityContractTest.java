@@ -215,7 +215,9 @@ class PlatformFactoryIntegrationControllerSecurityContractTest {
                 new PermissionInterceptor(permissions, users, webMapper),
                 new RequireRoleInterceptor(webMapper), mock(ModuleEnabledInterceptor.class),
                 mock(DataScopeRouteInterceptor.class), mock(ProcessSecretGuardInterceptor.class),
-                new PlatformDataAccessLogInterceptor(mock(PlatformDataAccessLogWriter.class))).addInterceptors(registry);
+                new PlatformDataAccessLogInterceptor(mock(PlatformDataAccessLogWriter.class)),
+                new com.cretas.aims.i18n.RequestLocaleInterceptor(new com.cretas.aims.i18n.FactoryLocaleResolver(
+                        users, mock(com.cretas.aims.repository.FactorySettingsRepository.class)))).addInterceptors(registry);
         MockHttpServletRequest route = new MockHttpServletRequest("POST", BASE + "/push-token");
         ServletRequestPathUtils.parseAndCache(route);
         List<HandlerInterceptor> chain = new ArrayList<>();

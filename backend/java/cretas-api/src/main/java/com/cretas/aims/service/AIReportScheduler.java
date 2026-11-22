@@ -1,6 +1,8 @@
 package com.cretas.aims.service;
 
 import com.cretas.aims.entity.Factory;
+import com.cretas.aims.i18n.FactoryLocaleResolver;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.repository.FactoryRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -44,6 +46,9 @@ public class AIReportScheduler {
 
     @Autowired
     private FactoryRepository factoryRepository;
+
+    @Autowired
+    private FactoryLocaleResolver localeResolver;
 
     /**
      * 不生成定时 AI 报告的工厂 (逗号分隔)。2026-10-29 MOCK_REST AI writes stopped, owner-approved:
@@ -110,7 +115,7 @@ public class AIReportScheduler {
             int failureCount = 0;
 
             for (Factory factory : activeFactories) {
-                try {
+                try (var locale = RequestLocaleContext.bind(localeResolver.factoryLanguage(factory.getId()))) {
                     aiEnterpriseService.generateWeeklyReport(
                             factory.getId(),
                             lastMonday,
@@ -171,7 +176,7 @@ public class AIReportScheduler {
             int failureCount = 0;
 
             for (Factory factory : activeFactories) {
-                try {
+                try (var locale = RequestLocaleContext.bind(localeResolver.factoryLanguage(factory.getId()))) {
                     aiEnterpriseService.generateDailyReport(factory.getId());
                     successCount++;
                     log.info("工厂 {} 日报生成成功", factory.getId());
@@ -228,7 +233,7 @@ public class AIReportScheduler {
             int failureCount = 0;
 
             for (Factory factory : activeFactories) {
-                try {
+                try (var locale = RequestLocaleContext.bind(localeResolver.factoryLanguage(factory.getId()))) {
                     aiEnterpriseService.generateMonthlyReport(
                             factory.getId(),
                             lastMonthStart,

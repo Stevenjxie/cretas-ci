@@ -39,7 +39,9 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.*;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.stream.Collectors;
@@ -261,6 +263,7 @@ public class SmartBIServiceImpl implements SmartBIService {
         final RequestAttributes capturedAttrs = RequestContextHolder.getRequestAttributes();
 
         final DateRange finalRange = range;
+        Executor localizedDashboardExecutor = task -> dashboardExecutor.execute(RequestLocaleContext.capture(task));
         CompletableFuture<DashboardResponse> salesFuture = CompletableFuture.supplyAsync(
                 () -> {
                     if (capturedAttrs != null) RequestContextHolder.setRequestAttributes(capturedAttrs, true);
@@ -270,7 +273,7 @@ public class SmartBIServiceImpl implements SmartBIService {
                         if (capturedAttrs != null) RequestContextHolder.resetRequestAttributes();
                     }
                 },
-                dashboardExecutor);
+                localizedDashboardExecutor);
         CompletableFuture<List<RankingItem>> deptRankingFuture = CompletableFuture.supplyAsync(
                 () -> {
                     if (capturedAttrs != null) RequestContextHolder.setRequestAttributes(capturedAttrs, true);
@@ -280,7 +283,7 @@ public class SmartBIServiceImpl implements SmartBIService {
                         if (capturedAttrs != null) RequestContextHolder.resetRequestAttributes();
                     }
                 },
-                dashboardExecutor);
+                localizedDashboardExecutor);
         CompletableFuture<List<RankingItem>> regionRankingFuture = CompletableFuture.supplyAsync(
                 () -> {
                     if (capturedAttrs != null) RequestContextHolder.setRequestAttributes(capturedAttrs, true);
@@ -290,7 +293,7 @@ public class SmartBIServiceImpl implements SmartBIService {
                         if (capturedAttrs != null) RequestContextHolder.resetRequestAttributes();
                     }
                 },
-                dashboardExecutor);
+                localizedDashboardExecutor);
         CompletableFuture<ChartConfig> deptTrendFuture = CompletableFuture.supplyAsync(
                 () -> {
                     if (capturedAttrs != null) RequestContextHolder.setRequestAttributes(capturedAttrs, true);
@@ -300,7 +303,7 @@ public class SmartBIServiceImpl implements SmartBIService {
                         if (capturedAttrs != null) RequestContextHolder.resetRequestAttributes();
                     }
                 },
-                dashboardExecutor);
+                localizedDashboardExecutor);
 
         // 等待所有查询完成 (join+get wrapped in try-catch for serial fallback)
         DashboardResponse salesDashboard;

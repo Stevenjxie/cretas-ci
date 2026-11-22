@@ -59,6 +59,9 @@ public class User extends BaseEntity {
     @Column(name = "email", length = 100)
     private String email;
 
+    @Column(name = "preferred_language", length = 10)
+    private String preferredLanguage;
+
     @Column(name = "full_name")
     private String fullName;
     @Column(name = "is_active", nullable = false)

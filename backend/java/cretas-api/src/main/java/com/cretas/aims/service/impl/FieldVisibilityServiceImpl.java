@@ -141,6 +141,7 @@ public class FieldVisibilityServiceImpl implements FieldVisibilityService {
                     .uri(URI.create(url))
                     .GET()
                     .header("Accept", "application/json")
+                    .header("Accept-Language", com.cretas.aims.i18n.RequestLocaleContext.currentLanguage())
                     .build();
 
             HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());

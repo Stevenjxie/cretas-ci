@@ -1,5 +1,6 @@
 package com.cretas.aims.ai.client;
 
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import okhttp3.MediaType;
@@ -102,6 +103,7 @@ public class F006BossQuestionClient {
             throw new IOException("问题长度应为 1 至 2000 字");
         }
         Request request = new Request.Builder().url(baseUrl + ROUTE)
+                .header("Accept-Language", RequestLocaleContext.currentLanguage())
                 .header("X-Internal-Secret", secret)
                 .header("X-Factory-Id", factoryId)
                 .header("X-User-Id", userId.toString())

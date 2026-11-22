@@ -1,5 +1,6 @@
 package com.cretas.aims.client;
 
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
@@ -75,6 +76,7 @@ public class WhisperTranscribeClient {
         }
         String url = baseUrl + "/api/efficiency/whisper-transcribe";
         HttpHeaders headers = new HttpHeaders();
+        headers.set(HttpHeaders.ACCEPT_LANGUAGE, RequestLocaleContext.currentLanguage());
         headers.setContentType(MediaType.APPLICATION_JSON);
         if (internalSecret != null && !internalSecret.isBlank()) {
             headers.add("X-Internal-Secret", internalSecret);

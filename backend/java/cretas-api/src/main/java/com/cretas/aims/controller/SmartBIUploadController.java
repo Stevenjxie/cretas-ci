@@ -1,5 +1,6 @@
 package com.cretas.aims.controller;
 
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.dto.smartbi.*;
@@ -423,7 +424,7 @@ public class SmartBIUploadController {
 
         SseEmitter emitter = new SseEmitter(600000L);
 
-        new Thread(() -> {
+        new Thread(RequestLocaleContext.capture(() -> {
             try {
                 if (file != null && file.getSize() > MAX_UPLOAD_BYTES) {
                     double mb = file.getSize() / 1024.0 / 1024.0;
@@ -467,7 +468,7 @@ public class SmartBIUploadController {
                     emitter.completeWithError(ex);
                 }
             }
-        }, "upload-stream-" + System.currentTimeMillis()).start();
+        }), "upload-stream-" + System.currentTimeMillis()).start();
 
         emitter.onCompletion(() -> log.debug("SSE connection completed"));
         emitter.onTimeout(() -> log.warn("SSE connection timeout"));

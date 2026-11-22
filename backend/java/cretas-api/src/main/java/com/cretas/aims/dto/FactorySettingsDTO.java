@@ -72,7 +72,6 @@ public class FactorySettingsDTO {
     // ==================== 显示设置 ====================
 
     @Schema(description = "语言", example = "zh-CN")
-    @Pattern(regexp = "^(zh-CN|en-US)$", message = "语言格式不正确")
     private String language;
 
     @Schema(description = "时区", example = "Asia/Shanghai")

@@ -1,5 +1,6 @@
 package com.cretas.aims.service.impl;
 
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.ai.client.DashScopeClient;
 import com.cretas.aims.ai.dto.ChatCompletionRequest;
 import com.cretas.aims.ai.dto.ChatCompletionResponse;
@@ -2087,6 +2088,7 @@ public class LlmIntentFallbackClientImpl implements LlmIntentFallbackClient {
         // 降级到检查本地 Python 服务
         String url = aiServiceUrl + "/api/ai/intent/health";
         Request request = new Request.Builder()
+                .header("Accept-Language", RequestLocaleContext.currentLanguage())
                 .url(url)
                 .get()
                 .build();
@@ -2141,6 +2143,7 @@ public class LlmIntentFallbackClientImpl implements LlmIntentFallbackClient {
         // 构建 OkHttp 请求
         RequestBody body = RequestBody.create(jsonBody, JSON_MEDIA_TYPE);
         Request request = new Request.Builder()
+                .header("Accept-Language", RequestLocaleContext.currentLanguage())
                 .url(url)
                 .post(body)
                 .addHeader("Accept", "application/json")

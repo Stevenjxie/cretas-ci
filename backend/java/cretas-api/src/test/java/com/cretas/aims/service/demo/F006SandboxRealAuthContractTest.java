@@ -1,5 +1,6 @@
 package com.cretas.aims.service.demo;
 
+import com.cretas.aims.i18n.LocaleMvcTestConfiguration;
 import com.cretas.aims.audit.PlatformDataAccessLogInterceptor;
 import com.cretas.aims.config.DemoReadOnlyInterceptor;
 import com.cretas.aims.config.JwtAuthInterceptor;
@@ -274,7 +275,7 @@ class F006SandboxRealAuthContractTest {
     }
 
     @EnableWebMvc
-    @Import({WebMvcConfig.class, DemoSandboxWriteGuardConfiguration.class, DemoSandboxController.class})
+    @Import({WebMvcConfig.class, LocaleMvcTestConfiguration.class, DemoSandboxWriteGuardConfiguration.class, DemoSandboxController.class})
     static class Mvc {
         @Bean CookieAuthHelper cookieAuthHelper() { return new CookieAuthHelper(); }
     }

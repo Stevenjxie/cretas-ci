@@ -1,5 +1,6 @@
 package com.cretas.aims.security;
 
+import com.cretas.aims.i18n.LocaleMvcTestConfiguration;
 import com.cretas.aims.audit.PlatformDataAccessLogInterceptor;
 import com.cretas.aims.audit.PlatformDataAccessLogWriter;
 import com.cretas.aims.config.DemoReadOnlyInterceptor;
@@ -115,6 +116,7 @@ class PlatformRoleBoundaryEmbeddedTomcatContractTest {
     })
     @Import({
             WebMvcConfig.class,
+            LocaleMvcTestConfiguration.class,
             JwtAuthInterceptor.class,
             DemoReadOnlyInterceptor.class,
             PermissionInterceptor.class,

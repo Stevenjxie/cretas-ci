@@ -14,6 +14,7 @@ import com.cretas.aims.entity.AIAnalysisResult;
 import com.cretas.aims.entity.Factory;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.enums.FactoryType;
+import com.cretas.aims.i18n.FactoryLocaleResolver;
 import com.cretas.aims.repository.AIAnalysisResultRepository;
 import com.cretas.aims.repository.FactoryRepository;
 import com.cretas.aims.repository.UserRepository;
@@ -334,6 +335,7 @@ class SmartBiAnalysisVersionContractTest {
         var request = outgoing();
         assertThat(request.getPath()).isEqualTo("/api/llm/chat");
         assertIdentity(request, FACTORY, "system", null);
+        assertThat(request.getHeader("Accept-Language")).isEqualTo("it-IT");
         scheduler.generateDailyReportsForAllFactories();
         assertThat(python.getRequestCount()).isEqualTo(1);
         orders.incrementAndGet();
@@ -365,6 +367,7 @@ class SmartBiAnalysisVersionContractTest {
         var partialRequest = outgoing();
         assertThat(partialRequest.getPath()).isEqualTo("/api/chat/general-analysis");
         assertIdentity(partialRequest, FACTORY, "system", null);
+        assertThat(partialRequest.getHeader("Accept-Language")).isEqualTo("it-IT");
         verifyNoInteractions(reports);
 
         python.enqueue(json("{\"success\":true,\"answer\":\"核对生产记录\",\"cacheToken\":\"completed-fixture\"}"));
@@ -377,6 +380,9 @@ class SmartBiAnalysisVersionContractTest {
         var scheduler = new AIReportScheduler();
         ReflectionTestUtils.setField(scheduler, "aiEnterpriseService", enterprise);
         ReflectionTestUtils.setField(scheduler, "factoryRepository", factories);
+        var localeResolver = mock(FactoryLocaleResolver.class);
+        when(localeResolver.factoryLanguage(FACTORY)).thenReturn("it-IT");
+        ReflectionTestUtils.setField(scheduler, "localeResolver", localeResolver);
         return scheduler;
     }
 

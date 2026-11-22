@@ -79,6 +79,7 @@ public class AIRuleController {
             // 调用 Python AI 服务
             String url = aiServiceUrl + "/api/ai/rule/parse";
             HttpHeaders headers = new HttpHeaders();
+            headers.set(HttpHeaders.ACCEPT_LANGUAGE, com.cretas.aims.i18n.RequestLocaleContext.currentLanguage());
             headers.setContentType(MediaType.APPLICATION_JSON);
 
             // 转换请求格式 (camelCase -> snake_case)
@@ -215,6 +216,7 @@ public class AIRuleController {
             // 调用 Python AI 服务
             String url = aiServiceUrl + "/api/ai/state-machine/parse";
             HttpHeaders headers = new HttpHeaders();
+            headers.set(HttpHeaders.ACCEPT_LANGUAGE, com.cretas.aims.i18n.RequestLocaleContext.currentLanguage());
             headers.setContentType(MediaType.APPLICATION_JSON);
 
             // 转换请求格式

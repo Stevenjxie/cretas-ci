@@ -72,6 +72,12 @@ public class UserMapper {
                 .build();
     }
 
+    public UserDTO toSelfDTO(User user, String factoryType) {
+        UserDTO dto = toDTO(user, factoryType);
+        dto.setPreferredLanguage(user.getPreferredLanguage());
+        return dto;
+    }
+
     /**
      * CreateRequest 转 Entity
      */

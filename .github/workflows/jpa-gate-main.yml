@@ -173,7 +173,8 @@ jobs:
   notify:
     name: Open/close failure issue
     needs: jpa-gate
-    if: ${{ always() }}
+    # Branch dispatches validate a candidate. Only main reflects the main alert state.
+    if: ${{ always() && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:

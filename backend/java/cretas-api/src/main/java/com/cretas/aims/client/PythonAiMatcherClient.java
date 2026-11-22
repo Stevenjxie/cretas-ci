@@ -1,5 +1,6 @@
 package com.cretas.aims.client;
 
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.dto.intent.IntentMatchResult;
 import com.cretas.aims.dto.intent.PythonIntentMatchRequest;
 import com.cretas.aims.dto.intent.PythonIntentMatchResponse;
@@ -131,6 +132,7 @@ public class PythonAiMatcherClient {
         }
 
         HttpHeaders headers = new HttpHeaders();
+        headers.set(HttpHeaders.ACCEPT_LANGUAGE, RequestLocaleContext.currentLanguage());
         headers.setContentType(MediaType.APPLICATION_JSON);
         headers.set("X-Internal-Secret", internalSecret);
         headers.set("X-Factory-Id", request.getFactoryId());
@@ -175,6 +177,7 @@ public class PythonAiMatcherClient {
         }
         try {
             HttpHeaders headers = new HttpHeaders();
+            headers.set(HttpHeaders.ACCEPT_LANGUAGE, RequestLocaleContext.currentLanguage());
             headers.setContentType(MediaType.APPLICATION_JSON);
             headers.set("X-Internal-Secret", internalSecret);
             headers.set("X-Factory-Id", factoryId);

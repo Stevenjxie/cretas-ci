@@ -47,6 +47,7 @@ public class SupplierPriceGoldClient {
     public SupplierPriceGoldClient(PythonSmartBIConfig config) {
         this.config = config;
         this.http = new OkHttpClient.Builder()
+                .addInterceptor(com.cretas.aims.i18n.RequestLocaleContext::forwardToPython)
                 .connectTimeout(config.getConnectTimeout(), TimeUnit.MILLISECONDS)
                 .readTimeout(config.getTimeout(), TimeUnit.MILLISECONDS)
                 .writeTimeout(config.getTimeout(), TimeUnit.MILLISECONDS)
