@@ -400,15 +400,28 @@ def run_case(http: Http, token: str, case: Dict[str, Any], entry: str) -> Dict[s
     session_id = "ai-live-probe-" + uuid.uuid4().hex[:12]
     turns, problems, prev = [], [], None
     for index, turn in enumerate(case["turns"], 1):
+        if "pick_intent" in turn:
+            # SELECT_INTENT 顺序与服务端展示和会话记录的序号一致。
+            if problems or not prev or not prev.get("session_id"):
+                problems.append(f"第{index}轮: 缺少可用的上一轮澄清会话")
+                break
+            target = turn["pick_intent"]
+            options = choice_intents(prev["data"])
+            if options.count(target) != 1:
+                problems.append(f"第{index}轮: 澄清候选中应恰有一个 {target}，实际为 {options}")
+                break
+            text = str(options.index(target) + 1)
+        else:
+            text = turn["say"]
         try:
-            resp = fn(http, token, turn["say"], session_id)
+            resp = fn(http, token, text, session_id)
         except Exception as exc:  # noqa: BLE001
             resp = {"http": None, "data": {}, "error": f"{type(exc).__name__}: {exc}"}
         if resp.get("session_id"):
             session_id = resp["session_id"]
         issues = check_turn(turn.get("expect") or {}, resp, prev)
-        turns.append(dict(summarize(resp), say=turn["say"], problems=issues or None))
-        problems += [f"第{index}轮「{turn['say']}」: {p}" for p in issues]
+        turns.append(dict(summarize(resp), say=text, problems=issues or None))
+        problems += [f"第{index}轮「{text}」: {p}" for p in issues]
         prev = resp
         if resp.get("http") is None:
             break

@@ -8,6 +8,7 @@
 """
 import asyncio
 import math
+from itertools import islice, permutations
 
 import pytest
 from prometheus_client import REGISTRY
@@ -157,6 +158,34 @@ def test_luna_answers_and_no_fallback_side_is_called(monkeypatch, _isolate):
     assert res.bestMatch.intentCode == "ORDER_LIST" and res.requiresConfirmation is False
     assert "fallbackHop" not in res.timingMs
     assert _isolate["aliyun_calls"] == 0 and m.calls == {"act": 0, "qwen_intent": 0}
+
+
+@pytest.mark.parametrize("path", ["luna", "combo", "intent_ask"])
+def test_clarification_order_is_stable_for_five_permutations(monkeypatch, _isolate, path):
+    dist = {"ORDER_LIST": 0.10, "ORDER_STATUS": 0.20, "RETURN_ORDER_CREATE": 0.20, CLARIFY_KEY: 0.50}
+    if path == "luna":
+        _luna(monkeypatch, dist=dist)
+    else:
+        _luna(monkeypatch, raises=_boom("timeout"))
+    _aliyun(monkeypatch, _isolate, dist=dist)
+    act = _boom("timeout") if path == "intent_ask" else {"NEED_CLARIFY": 1.0}
+    matcher = ScriptedMatcher(act=act)
+    expected_hop = {"luna": None, "combo": 1, "intent_ask": 3}[path]
+    seen_orders = []
+
+    async def shortlist(query, role, visible, history=None):
+        seen_orders.append(order)
+        return list(order)
+
+    monkeypatch.setattr(matcher, "shortlist", shortlist)
+    for order in islice(permutations(CODES), 5):
+        result = _run(matcher, query="这个客户的量给我弄一下")
+        assert result.requiresConfirmation is True
+        assert result.timingMs.get("fallbackHop") == expected_hop
+        assert [candidate.intentCode for candidate in result.topCandidates] == [
+            "ORDER_STATUS", "RETURN_ORDER_CREATE", "ORDER_LIST",
+        ]
+    assert len(set(seen_orders)) == 5
 
 
 # ── 跳 1: Luna 失败 → 组合 ─────────────────────────────────────────────────────────────────────────────

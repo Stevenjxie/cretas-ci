@@ -13,6 +13,7 @@ ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 PROBE="$ROOT_DIR/scripts/ai-live-probe/ai_live_probe.py"
 HOOK="$ROOT_DIR/scripts/ai-live-probe/post-deploy-hook.sh"
 STUB="$ROOT_DIR/scripts/tests/lib/ai-live-probe-stub.py"
+LIVE_CASES="$ROOT_DIR/scripts/ai-live-probe/cases.json"
 TMP=$(mktemp -d)
 STUB_PID=""
 cleanup() { [ -n "$STUB_PID" ] && kill "$STUB_PID" 2>/dev/null; rm -rf "$TMP"; }
@@ -271,7 +272,10 @@ need = {"inventory_both_entries", "clarify_then_pick_1", "report_work_suspend_re
 assert need <= set(ids), "缺必备话术: %s" % (need - set(ids))
 for c in cases:
     assert set(c["entries"]) <= {"execute", "stream"} and c["entries"], c["id"]
-    assert c["turns"] and all(t.get("say") and isinstance(t.get("expect"), dict) for t in c["turns"]), c["id"]
+    assert c["turns"] and all(
+        (bool(t.get("say")) != bool(t.get("pick_intent"))) and isinstance(t.get("expect"), dict)
+        for t in c["turns"]
+    ), c["id"]
     for key in (c.get("pending") or {}):
         assert key in c["entries"] or key == "*", (c["id"], key)
 by_id = {c["id"]: c for c in cases}
@@ -330,5 +334,44 @@ assert check("SUCCESS", "已查到客户购买历史", explicit, resultData=dict
 assert check("SUCCESS", "已查到客户购买历史", explicit, resultData=dict(history, purchaseHistory=[]))
 print("customer_history_outcome: 9 assertions passed")
 EOF
+
+echo "F. 同一澄清选项在两个真实探针入口使用不同序号"
+start_stub pass
+run_probe --no-write --cases "$LIVE_CASES" --only clarify_then_pick_1
+expect_rc 0 "execute 回 2、stream 回 3，均选中客户购买历史"
+"$PY" -X utf8 - "$RESULT" <<'EOF' || fail "两入口实际发出的序号与最终意图"
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as source:
+    records = [json.loads(line) for line in source]
+actual = {r["entry"]: (r["result"], r["turns"][1]["say"], r["final_intent"], r["final_status"])
+          for r in records if r["type"] == "case"}
+expected = ("CUSTOMER_PURCHASE_HISTORY", "NEED_MORE_INFO")
+assert actual == {"execute": ("PASS", "2", *expected), "stream": ("PASS", "3", *expected)}, actual
+print(actual)
+EOF
+
+"$PY" -X utf8 - "$LIVE_CASES" "$TMP/wrong-choice.json" <<'EOF' || fail "构造错选序号对照"
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as source:
+    case = next(c for c in json.load(source)["cases"] if c["id"] == "clarify_then_pick_1")
+reply = case["turns"][1]
+assert reply.pop("pick_intent") == reply["expect"]["intent"] == "CUSTOMER_PURCHASE_HISTORY"
+reply["say"] = "1"
+with open(sys.argv[2], "w", encoding="utf-8") as target:
+    json.dump({"cases": [case]}, target)
+EOF
+run_probe --no-write --cases "$TMP/wrong-choice.json"
+expect_rc 1 "阴性对照：两入口实际回 1 并选中 ORDER_LIST"
+for entry in execute stream; do
+    grep -E "FAIL.*clarify_then_pick_1 \($entry\).*SUCCESS:ORDER_LIST" "$OUT" || fail "$entry 错选应打红"
+done
+grep -F '第2轮「1」: intent=ORDER_LIST 应为 CUSTOMER_PURCHASE_HISTORY' "$OUT" || fail "阴性对照应由预期意图判红"
+
+start_stub clarify_missing
+run_probe --no-write --cases "$LIVE_CASES" --only clarify_then_pick_1
+expect_rc 1 "两入口缺客户购买历史都失败"
+grep -c '^POST /api/mobile/F006/ai-intents/execute' "$TMP/calls.log" | grep -qx 2 \
+    || fail "缺目标时只应发送两个入口各自的首轮请求"
+grep -q '澄清候选中应恰有一个 CUSTOMER_PURCHASE_HISTORY' "$OUT" || fail "缺目标应说明原因"
 
 echo "PASS: test-ai-live-probe"

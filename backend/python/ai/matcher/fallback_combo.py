@@ -270,15 +270,19 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
         return done(FallbackDecision(hop='buttons', outcome='CLARIFY', intent=codes[0] if codes else None, top=codes,
                                      reason='no_model_signal'))
     real = _real_ranked(intent)
-    ranked = sorted(real, key=lambda c: -real[c])
+    # 只用于澄清展示，直接执行和写确认仍由 decide_v3 按原始模型顺序判定。
+    clarify_options = sorted(real, key=lambda c: (-real[c], c))[:5]
+    clarify_intent = clarify_options[0] if clarify_options else None
     if act is None:
         # 只有意图没有动作: 不知道这是续句 / 取消 / 要先问 ⇒ 宁可先问, ⛔ 不直接执行
-        return done(FallbackDecision(hop='intent_ask', outcome='CLARIFY', intent=ranked[0] if ranked else None,
-                                     top=ranked[:5], reason='no_act_signal_' + source, intent_probs=real))
+        return done(FallbackDecision(hop='intent_ask', outcome='CLARIFY', intent=clarify_intent,
+                                     top=clarify_options, reason='no_act_signal_' + source, intent_probs=real))
     clarify_p = float(act.get('NEED_CLARIFY', 0.0))
     sig: Dict[str, Any] = dict(intent=intent, act=act, clarify_p=clarify_p)
     d = decide_v3(sig, thresholds.clarify, thresholds.read, prev_intent=prev_intent, modes=modes,
                   margin_t=thresholds.margin, write_t=thresholds.write)
+    if d['outcome'] == 'CLARIFY':
+        d = dict(d, intent=clarify_intent, top=clarify_options)
     return done(FallbackDecision(hop='combo' if source == 'aliyun' else 'qwen_only', outcome=d['outcome'],
                                  intent=d['intent'], top=d['top'], act=d['act'], reason=d['reason'],
                                  intent_probs=real, clarify_p=clarify_p))

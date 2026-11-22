@@ -552,6 +552,10 @@ class Orchestrator:
                     force_clarify = True
         if force_clarify:
             timing["decisionClarify"] = 1
+        min_confidence = 1.01 if force_clarify else auto_threshold
+        if round(float(top_real), 4) < min_confidence:
+            # 同分按钮按意图码排序。是否直接执行仍用原始模型顺序判断。
+            ranked.sort(key=lambda kv: (-kv[1], kv[0]))
         candidates = []
         for i, (code, p) in enumerate(ranked[:5]):
             if i >= 2 and p < 0.03:  # 澄清按钮至少两个, 其余只留有分量的
@@ -566,7 +570,7 @@ class Orchestrator:
         # ③ 置信不够 → requiresConfirmation=true, Java 走 buildClarificationResponse 出候选按钮
         return self._build_result(query=query, top_candidates=candidates, method=MatchMethod.LLM,
                                   visible_intents=visible_intents,
-                                  min_confidence=1.01 if force_clarify else auto_threshold,
+                                  min_confidence=min_confidence,
                                   timing=timing)
 
     def _result_from_fallback(self, fb: FallbackDecision, query: str, by_code: Dict[str, Any],

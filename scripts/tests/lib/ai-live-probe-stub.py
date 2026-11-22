@@ -8,6 +8,7 @@
   pass               全部按预期
   stream_drift       流式入口把「查库存」识别成别的意图 (两入口漂移) ⇒ rc=1
   status_drift       「怎么降低成本？」普通入口直答 COMPLETED、流式回 NEED_CLARIFICATION (PR-2b 前的线上分叉) ⇒ rc=1
+  clarify_missing    澄清里没有客户购买历史 ⇒ rc=1, 不应发第二轮
   wrong_tenant       登录回的是 LIUSHANMEN ⇒ rc=2, 且之后一次 AI 调用都不许发生
   bad_login          登录 401 ⇒ rc=2
   write_no_persist   /confirm 说成功但没落库 ⇒ rc=1 (回查计数不 +1)
@@ -35,6 +36,7 @@ PORT_FILE, LOG_FILE = sys.argv[1], sys.argv[2]
 CUSTOMER = {"id": "cust-qa-1", "factoryId": "F006", "name": "QA-STUB-客户"}
 ROWS = []          # 微信记录
 TOKENS = {}        # token -> {"used": bool, "params": {...}}
+CLARIFICATION_SESSIONS = {}
 NEXT_ID = [100]
 
 
@@ -70,6 +72,30 @@ def recognize(text, entry, token=""):
                               message="该操作会写入/修改数据，执行前需要确认。",
                               metadata={"previewParams": params})
     return respond_result(None, status="COMPLETED", message="闲聊")
+
+
+def recognize_turn(body, entry, token):
+    text, session_id = body.get("userInput"), body.get("sessionId")
+    if text == "这个客户的量给我弄一下":
+        labels = {"CUSTOMER_PURCHASE_HISTORY": "客户购买历史", "ORDER_LIST": "订单列表",
+                  "CUSTOMER_LIST": "客户列表", "CUSTOMER_ACTIVE": "活跃客户"}
+        target = "CUSTOMER_ACTIVE" if MODE == "clarify_missing" else "CUSTOMER_PURCHASE_HISTORY"
+        options = ["ORDER_LIST", "CUSTOMER_LIST"]
+        options.insert(1 if entry == "execute" else 2, target)
+        session_id = "choice-" + uuid.uuid4().hex
+        CLARIFICATION_SESSIONS[session_id] = options
+        actions = [{"actionCode": "SELECT_INTENT", "actionName": labels[intent],
+                    "parameters": {"intentCode": intent}} for intent in options]
+        actions.append({"actionCode": "REPHRASE", "actionName": "重新描述"})
+        message = "\n".join(f"{i}. {labels[intent]}" for i, intent in enumerate(options, 1))
+        return respond_result(options[0], status="NEED_CLARIFICATION", message=message,
+                              suggestedActions=actions, sessionId=session_id)
+    if session_id in CLARIFICATION_SESSIONS and text in ("1", "2", "3"):
+        intent = CLARIFICATION_SESSIONS.pop(session_id)[int(text) - 1]
+        if intent == "CUSTOMER_PURCHASE_HISTORY":
+            return respond_result(intent, status="NEED_MORE_INFO", message="要查哪个客户？")
+        return respond_result(intent)
+    return recognize(text, entry, token)
 
 
 def add_row(params, age_seconds=0):
@@ -151,10 +177,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"success": True, "data": {"accessToken": "stub-token-" + user, "factoryId": factory,
                                                               "username": user, "role": role}})
         if self.path == "/api/mobile/F006/ai-intents/execute":
-            return self._send(200, {"success": True, "data": recognize(body.get("userInput"), "execute", self._token())})
+            return self._send(200, {"success": True, "data": recognize_turn(body, "execute", self._token())})
         if self.path == "/api/mobile/F006/ai-intents/execute/stream":
-            data = recognize(body.get("userInput"), "stream", self._token())
-            data["sessionId"] = body.get("sessionId")
+            data = recognize_turn(body, "stream", self._token())
+            data.setdefault("sessionId", body.get("sessionId"))
             return self._send(200, [("start", {"sessionId": body.get("sessionId")}), ("result", data),
                                     ("complete", {"status": data["status"]})], sse=True)
         if self.path == "/api/mobile/F006/ai-intents/preview":
