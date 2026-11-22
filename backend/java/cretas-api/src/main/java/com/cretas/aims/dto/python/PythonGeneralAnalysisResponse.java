@@ -27,6 +27,7 @@ public class PythonGeneralAnalysisResponse {
     private String sessionId;
     private Integer messageCount;
     private Integer tokensUsed;
+    private String cacheToken;
     private List<Map<String, Object>> insights;
     private List<Map<String, Object>> charts;
 

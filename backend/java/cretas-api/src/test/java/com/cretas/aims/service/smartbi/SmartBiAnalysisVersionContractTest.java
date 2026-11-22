@@ -1,0 +1,486 @@
+package com.cretas.aims.service.smartbi;
+
+import com.cretas.aims.ai.client.PythonLLMClient;
+import com.cretas.aims.client.AgentInsightsClient;
+import com.cretas.aims.client.PythonServiceCircuitBreaker;
+import com.cretas.aims.client.PythonSmartBIClient;
+import com.cretas.aims.config.JwtAuthInterceptor;
+import com.cretas.aims.config.smartbi.PythonSmartBIConfig;
+import com.cretas.aims.controller.SmartBIDashboardController;
+import com.cretas.aims.dto.python.PythonGeneralAnalysisRequest;
+import com.cretas.aims.dto.smartbi.DashboardResponse;
+import com.cretas.aims.dto.smartbi.KPICard;
+import com.cretas.aims.entity.AIAnalysisResult;
+import com.cretas.aims.entity.Factory;
+import com.cretas.aims.entity.User;
+import com.cretas.aims.entity.enums.FactoryType;
+import com.cretas.aims.repository.AIAnalysisResultRepository;
+import com.cretas.aims.repository.FactoryRepository;
+import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.repository.config.AIReportPromptConfigRepository;
+import com.cretas.aims.repository.smartbi.SmartBiAnalysisCacheRepository;
+import com.cretas.aims.repository.smartbi.SmartBiBillingConfigRepository;
+import com.cretas.aims.repository.smartbi.SmartBiQueryHistoryRepository;
+import com.cretas.aims.repository.smartbi.SmartBiSalesDataRepository;
+import com.cretas.aims.repository.smartbi.SmartBiUsageRecordRepository;
+import com.cretas.aims.service.AIAnalysisService;
+import com.cretas.aims.service.AIEnterpriseService;
+import com.cretas.aims.service.AIReportScheduler;
+import com.cretas.aims.service.PermissionService;
+import com.cretas.aims.service.ProcessingService;
+import com.cretas.aims.service.TokenBlacklistService;
+import com.cretas.aims.service.reports.OperatingReportAssembler;
+import com.cretas.aims.service.reports.OperatingReportCodec;
+import com.cretas.aims.service.reports.OperatingReportCollector;
+import com.cretas.aims.service.reports.OperatingReportGenerator;
+import com.cretas.aims.service.reports.OperatingReportSnapshot;
+import com.cretas.aims.service.reports.OperatingReportStore;
+import com.cretas.aims.service.smartbi.impl.SmartBIServiceImpl;
+import com.cretas.aims.utils.JwtUtil;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import okhttp3.OkHttpClient;
+import okhttp3.mockwebserver.MockResponse;
+import okhttp3.mockwebserver.MockWebServer;
+import okhttp3.mockwebserver.RecordedRequest;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.math.BigDecimal;
+import java.io.IOException;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+/** Signed servlet requests and the cron entry exercise the real outbound HTTP clients. */
+class SmartBiAnalysisVersionContractTest {
+    private static final String FACTORY = "CBI-TEST";
+    private static final String OTHER_FACTORY = "CBI-OTHER";
+    private static final String INTERNAL = "synthetic-cbi-test-key";
+    private static final String ROOT = "/api/mobile/" + FACTORY + "/smart-bi/dashboard/executive/insights";
+    private static final String INSIGHTS = "[{\"level\":\"INFO\",\"message\":\"核对订单\",\"category\":\"经营\"}]";
+    private static final String REPORT = "{\"conclusions\":[{\"text\":\"核对销售订单\",\"refs\":[\"sales.orders\"]}]}";
+    private final ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
+    private final AtomicInteger orders = new AtomicInteger(3);
+    private final FactoryRepository factories = mock(FactoryRepository.class);
+    private final UserRepository users = mock(UserRepository.class);
+    private final Map<String, CacheEntry> store = new HashMap<>();
+    private Instant cacheTime = Instant.parse("2026-11-10T12:00:00Z");
+    private VersionedAiResultCache cache;
+    private MockWebServer python;
+    private PythonLLMClient model;
+    private PythonSmartBIClient smartBiClient;
+    private SmartBIServiceImpl dashboardService;
+    private MockMvc mvc;
+    private JwtUtil jwt;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        python = new MockWebServer();
+        python.start();
+        var config = new PythonSmartBIConfig();
+        config.setEnabled(true);
+        config.setUrl(python.url("/").toString().replaceFirst("/$", ""));
+        config.setConnectTimeout(1000);
+        config.setTimeout(2000);
+        var http = new OkHttpClient.Builder().callTimeout(Duration.ofSeconds(3)).build();
+        var agent = new AgentInsightsClient(config, INTERNAL);
+        smartBiClient = new PythonSmartBIClient(config, http, mapper, new PythonServiceCircuitBreaker(), INTERNAL);
+        model = new PythonLLMClient(config.getUrl(), http, mapper);
+        ReflectionTestUtils.setField(model, "warehouseVisionInternalSecret", INTERNAL);
+        cache = cache();
+
+        var sales = mock(SalesAnalysisService.class);
+        when(sales.getSalesOverview(anyString(), any(), any())).thenAnswer(call -> DashboardResponse.builder()
+                .kpiCards(List.of(KPICard.of("ORDER_COUNT", "订单数", BigDecimal.valueOf(orders.get()), "单")))
+                .build());
+        var department = mock(DepartmentAnalysisService.class);
+        var region = mock(RegionAnalysisService.class);
+        var finance = mock(FinanceAnalysisService.class);
+        var recommendations = mock(RecommendationService.class);
+        var data = mock(SmartBiSalesDataRepository.class);
+        when(data.countByFactoryIdAndDateRange(anyString(), any(), any())).thenReturn(1L);
+        dashboardService = newDashboardService(sales, department, region, finance, recommendations, data);
+        ReflectionTestUtils.setField(dashboardService, "agentInsightsClient", agent);
+        ReflectionTestUtils.setField(dashboardService, "pythonLLMClient", model);
+        ReflectionTestUtils.setField(dashboardService, "versionedAiResultCache", cache);
+        ReflectionTestUtils.setField(dashboardService, "llmInsightEnabled", true);
+        var controller = new SmartBIDashboardController(sales, department, region, finance,
+                mock(InventoryHealthAnalysisService.class), mock(ProcurementAnalysisService.class),
+                recommendations, dashboardService, null, null);
+        ReflectionTestUtils.setField(controller, "agentInsightsClient", agent);
+
+        jwt = new JwtUtil();
+        ReflectionTestUtils.setField(jwt, "secret", "synthetic-cbi-jwt-signing-material");
+        ReflectionTestUtils.setField(jwt, "expiration", 60_000L);
+        var auth = new JwtAuthInterceptor();
+        ReflectionTestUtils.setField(auth, "jwtUtil", jwt);
+        ReflectionTestUtils.setField(auth, "tokenBlacklistService", mock(TokenBlacklistService.class));
+        ReflectionTestUtils.setField(auth, "factoryRepository", factories);
+        ReflectionTestUtils.setField(auth, "userRepository", users);
+        when(factories.findById(FACTORY)).thenReturn(Optional.of(factory(FACTORY)));
+        when(factories.findById(OTHER_FACTORY)).thenReturn(Optional.of(factory(OTHER_FACTORY)));
+        mvc = MockMvcBuilders.standaloneSetup(controller, new GeneralAnalysisEntry(smartBiClient))
+                .addInterceptors(auth).build();
+    }
+
+    private SmartBIServiceImpl newDashboardService(
+            SalesAnalysisService sales, DepartmentAnalysisService department, RegionAnalysisService region,
+            FinanceAnalysisService finance, RecommendationService recommendations, SmartBiSalesDataRepository data) {
+        return new SmartBIServiceImpl(sales, department, region, finance, mock(SmartBIIntentService.class),
+                mock(SmartBIPromptService.class), recommendations, mock(SmartBiAnalysisCacheRepository.class),
+                mock(SmartBiUsageRecordRepository.class), mock(SmartBiBillingConfigRepository.class),
+                mock(SmartBiQueryHistoryRepository.class), data, mapper);
+    }
+
+    @AfterEach
+    void stopServer() throws Exception {
+        if (dashboardService != null) dashboardService.shutdownExecutor();
+        if (python != null) python.shutdown();
+    }
+
+    @Test
+    void signedJwtIdentityReachesAgentJsonAndSse() throws Exception {
+        python.enqueue(json("{\"source\":\"llm\",\"answer\":\"已分析\"}"));
+        mvc.perform(signed(get(ROOT + "/custom").param("startDate", "2026-11-01")
+                        .param("endDate", "2026-11-02"), FACTORY, 20, "viewer"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].message").value("已分析"));
+        var request = outgoing();
+        assertThat(request.getRequestUrl().encodedPath()).isEqualTo("/api/smartbi/insights/custom");
+        assertIdentity(request, FACTORY, "viewer", "20");
+
+        python.enqueue(new MockResponse().setHeader("Content-Type", "text/event-stream")
+                .setBody("data: {\"type\":\"done\"}\n\n"));
+        var stream = mvc.perform(signed(get(ROOT + "/custom/stream").param("startDate", "2026-11-01")
+                        .param("endDate", "2026-11-02"), FACTORY, 21, "finance_manager"))
+                .andExpect(request().asyncStarted()).andReturn();
+        mvc.perform(asyncDispatch(stream)).andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("\"type\":\"done\"")));
+        var streamRequest = outgoing();
+        assertThat(streamRequest.getRequestUrl().encodedPath()).isEqualTo("/api/smartbi/insights/custom/stream");
+        assertIdentity(streamRequest, FACTORY, "finance_manager", "21");
+    }
+
+    @Test
+    void twoSignedRolesAreForwardedIndividuallyEvenWhenFrontendHeadersDisagree() throws Exception {
+        String path = "/api/mobile/" + FACTORY + "/test-general";
+        for (var role : List.of("viewer", "finance_manager")) {
+            python.enqueue(json("{\"success\":true,\"answer\":\"analysis complete\"}"));
+            mvc.perform(signed(get(path), FACTORY, 25, role))
+                    .andExpect(status().isOk()).andExpect(content().string("analysis complete"));
+            var request = outgoing();
+            assertThat(request.getPath()).isEqualTo("/api/chat/general-analysis");
+            assertIdentity(request, FACTORY, role, "25");
+            var body = mapper.readTree(request.getBody().readUtf8());
+            assertThat(body.has("user_id") || body.has("user_role") || body.has("factory_id")).isFalse();
+        }
+    }
+
+    @Test
+    void adjacentFieldChartAndInsightCallsUseTheSameAuthenticatedHeaders() throws Exception {
+        var paths = List.of("/api/field/map-with-llm", "/api/chart/recommend", "/api/insight/generate");
+        for (String path : paths) python.enqueue(json("{\"success\":true}"));
+        mvc.perform(signed(get("/api/mobile/" + FACTORY + "/test-adjuncts"), FACTORY, 26, "viewer"))
+                .andExpect(status().isOk());
+        for (String path : paths) {
+            var request = outgoing();
+            assertThat(request.getPath()).isEqualTo(path);
+            assertIdentity(request, FACTORY, "viewer", "26");
+        }
+        assertThat(python.getRequestCount()).isEqualTo(3);
+    }
+
+    @Test
+    void platformNoCaptureCarriesItsRoleWithoutAFactoryUserId() throws Exception {
+        python.enqueue(json("{\"success\":true,\"answer\":\"analysis complete\"}"));
+        mvc.perform(get("/api/mobile/" + FACTORY + "/test-no-capture")
+                .header("Authorization", "Bearer " + jwt.generatePlatformToken(28L, "fixture-platform", "platform_admin"))
+                .header("X-User-Id", "999"))
+                .andExpect(status().isOk()).andExpect(content().string("analysis complete"));
+        var request = outgoing();
+        assertIdentity(request, FACTORY, "platform_admin", null);
+        assertThat(request.getHeader("X-No-Training-Capture")).isEqualTo("1");
+    }
+
+    @Test
+    void crossTenantRequestCannotReachPython() throws Exception {
+        mvc.perform(signed(get(ROOT + "/custom").param("startDate", "2026-11-01")
+                        .param("endDate", "2026-11-02"), OTHER_FACTORY, 23, "finance_manager"))
+                .andExpect(status().isForbidden());
+        assertThat(python.getRequestCount()).isZero();
+    }
+
+    @Test
+    void missingActorCannotTurnAUserRequestIntoAJob() throws Exception {
+        mvc.perform(get(ROOT + "/custom").param("startDate", "2026-11-01")
+                        .param("endDate", "2026-11-02").header("X-User-Role", "factory_super_admin"))
+                .andExpect(status().isUnauthorized());
+        assertThatThrownBy(() -> smartBiClient.analyzeGeneral(FACTORY, "25",
+                PythonGeneralAnalysisRequest.builder().message("analysis request").build()))
+                .isInstanceOf(IOException.class).hasMessageContaining("actor required");
+        assertThat(python.getRequestCount()).isZero();
+    }
+
+    @Test
+    void sameDataUsesOneModelCallBeyondOldTtlAndChangedDataUsesTwo() throws Exception {
+        enqueueModel(INSIGHTS, "stop");
+        enqueueModel(INSIGHTS, "stop");
+        dashboard(FACTORY, "viewer", "核对订单");
+        assertIdentity(outgoing(), FACTORY, "viewer", "24");
+        dashboard(FACTORY, "viewer", "核对订单");
+        cacheTime = cacheTime.plus(Duration.ofHours(5));
+        dashboard(FACTORY, "viewer", "核对订单");
+        assertThat(python.getRequestCount()).as("same data after the old TTL").isEqualTo(1);
+
+        orders.incrementAndGet();
+        dashboard(FACTORY, "viewer", "核对订单");
+        assertThat(python.getRequestCount()).as("changed data invokes the model").isEqualTo(2);
+        var changed = mapper.readTree(outgoing().getBody().readUtf8());
+        assertThat(changed.path("messages").get(1).path("content").asText()).contains("\"rawValue\":4");
+    }
+
+    @Test
+    void sameDataDoesNotShareResultsAcrossRoleOrTenant() throws Exception {
+        for (int call = 0; call < 3; call++) enqueueModel(INSIGHTS, "stop");
+        dashboard(FACTORY, "viewer", "核对订单");
+        dashboard(FACTORY, "finance_manager", "核对订单");
+        dashboard(OTHER_FACTORY, "viewer", "核对订单");
+        assertThat(python.getRequestCount()).isEqualTo(3);
+        assertThat(store).hasSize(3);
+    }
+
+    @Test
+    void closingAnotherDashboardServiceKeepsThisInstancesInsightsAvailable() throws Exception {
+        var closedService = newDashboardService(null, null, null, null, null, null);
+        closedService.shutdownExecutor();
+
+        enqueueModel(INSIGHTS, "stop");
+        dashboard(FACTORY, "viewer", "核对订单");
+        assertThat(python.getRequestCount()).isEqualTo(1);
+    }
+
+    @Test
+    void dashboardRetriesTruncatedMissingFinishAndMalformedOutput() throws Exception {
+        enqueueModel(INSIGHTS, "length");
+        enqueueModel(INSIGHTS, null);
+        enqueueModel("[{\"message\":\"partial\"},{}]", "stop");
+        enqueueModel(INSIGHTS, "end_turn");
+        for (int call = 1; call <= 3; call++) {
+            mvc.perform(signed(get(ROOT), FACTORY, 24, "viewer")).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data").isEmpty());
+            assertThat(store).isEmpty();
+            assertThat(python.getRequestCount()).isEqualTo(call);
+        }
+        dashboard(FACTORY, "viewer", "核对订单");
+        dashboard(FACTORY, "viewer", "核对订单");
+        assertThat(python.getRequestCount()).isEqualTo(4);
+    }
+
+    @Test
+    void realDailySchedulerUsesLowestRoleAndReusesVersionedModelOutput() throws Exception {
+        var factory = factory(FACTORY);
+        when(factories.findByIsActiveTrue()).thenReturn(List.of(factory));
+        var collector = mock(OperatingReportCollector.class);
+        var reportStore = mock(OperatingReportStore.class);
+        var codec = new OperatingReportCodec(mapper);
+        var fetches = new AtomicInteger();
+        when(collector.collect(any(), eq("daily"), any(), any())).thenAnswer(call -> {
+            LocalDate date = call.getArgument(2);
+            String fetchedAt = cacheTime.plusSeconds(fetches.incrementAndGet()).toString();
+            return new OperatingReportAssembler.Input("daily", date, date, fetchedAt,
+                    List.of(new OperatingReportSnapshot.SourceReceipt("sales", fetchedAt, "业务口径")),
+                    Map.of("summary", Map.of("orderCount", orders.get())), Map.of(), Map.of(),
+                    Map.of(), Map.of(), Map.of(), List.of(), Map.of(), List.of(), Map.of());
+        });
+        when(reportStore.save(eq(FACTORY), any(), eq(true))).thenAnswer(call -> {
+            var report = new AIAnalysisResult();
+            report.setAnalysisText(codec.encode(call.getArgument(1)));
+            return report;
+        });
+        var generator = new OperatingReportGenerator(factories, mock(PermissionService.class), collector,
+                new OperatingReportAssembler(), codec, reportStore, model, mock(AIReportPromptConfigRepository.class));
+        ReflectionTestUtils.setField(generator, "resultCache", cache);
+        var enterprise = new AIEnterpriseService();
+        ReflectionTestUtils.setField(enterprise, "operatingReports", generator);
+        var scheduler = scheduler(enterprise);
+
+        enqueueModel(REPORT, "stop_sequence");
+        enqueueModel(REPORT, "stop");
+        scheduler.generateDailyReportsForAllFactories();
+        var request = outgoing();
+        assertThat(request.getPath()).isEqualTo("/api/llm/chat");
+        assertIdentity(request, FACTORY, "system", null);
+        scheduler.generateDailyReportsForAllFactories();
+        assertThat(python.getRequestCount()).isEqualTo(1);
+        orders.incrementAndGet();
+        scheduler.generateDailyReportsForAllFactories();
+        assertThat(python.getRequestCount()).isEqualTo(2);
+        verify(reportStore, times(3)).save(eq(FACTORY), any(), eq(true));
+    }
+
+    @Test
+    void legacyDailySchedulerForwardsSystemAndDoesNotSaveIncompletePythonResults() throws Exception {
+        var factory = factory(FACTORY);
+        factory.setType(FactoryType.RESTAURANT);
+        when(factories.findByIsActiveTrue()).thenReturn(List.of(factory));
+        var enterprise = new AIEnterpriseService();
+        var cost = new AIAnalysisService();
+        var reports = mock(AIAnalysisResultRepository.class);
+        var processing = mock(ProcessingService.class);
+        when(processing.getWeeklyBatchesCost(eq(FACTORY), any(), any())).thenReturn(List.of());
+        ReflectionTestUtils.setField(cost, "pythonSmartBIClient", smartBiClient);
+        ReflectionTestUtils.setField(enterprise, "operatingReports", mock(OperatingReportGenerator.class));
+        ReflectionTestUtils.setField(enterprise, "basicAIService", cost);
+        ReflectionTestUtils.setField(enterprise, "analysisResultRepository", reports);
+        ReflectionTestUtils.setField(enterprise, "promptConfigRepository", mock(AIReportPromptConfigRepository.class));
+        ReflectionTestUtils.setField(enterprise, "processingService", processing);
+        var scheduler = scheduler(enterprise);
+
+        python.enqueue(json("{\"success\":true,\"answer\":\"未完成的结果\",\"warning\":\"结果不完整\"}"));
+        scheduler.generateDailyReportsForAllFactories();
+        var partialRequest = outgoing();
+        assertThat(partialRequest.getPath()).isEqualTo("/api/chat/general-analysis");
+        assertIdentity(partialRequest, FACTORY, "system", null);
+        verifyNoInteractions(reports);
+
+        python.enqueue(json("{\"success\":true,\"answer\":\"核对生产记录\",\"cacheToken\":\"completed-fixture\"}"));
+        scheduler.generateDailyReportsForAllFactories();
+        assertIdentity(outgoing(), FACTORY, "system", null);
+        verify(reports).save(argThat(report -> "核对生产记录".equals(report.getAnalysisText())));
+    }
+
+    private AIReportScheduler scheduler(AIEnterpriseService enterprise) {
+        var scheduler = new AIReportScheduler();
+        ReflectionTestUtils.setField(scheduler, "aiEnterpriseService", enterprise);
+        ReflectionTestUtils.setField(scheduler, "factoryRepository", factories);
+        return scheduler;
+    }
+
+    private void dashboard(String factory, String role, String expected) throws Exception {
+        mvc.perform(signed(get("/api/mobile/" + factory + "/smart-bi/dashboard/executive/insights"),
+                        factory, 24, role))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].message").value(expected));
+    }
+
+    private MockHttpServletRequestBuilder signed(MockHttpServletRequestBuilder request, String factory,
+                                                  long id, String role) {
+        var user = new User();
+        user.setId(id);
+        user.setFactoryId(factory);
+        user.setIsActive(true);
+        when(users.findById(id)).thenReturn(Optional.of(user));
+        return request.header("Authorization", "Bearer " + jwt.generateToken(id, factory, "fixture", role))
+                .header("X-Factory-Id", "FRONTEND-FACTORY").header("X-User-Role", "factory_super_admin")
+                .header("X-User-Id", "999");
+    }
+
+    private Factory factory(String id) {
+        var factory = new Factory();
+        factory.setId(id);
+        factory.setType(FactoryType.FACTORY);
+        factory.setIsActive(true);
+        return factory;
+    }
+
+    private static void assertIdentity(RecordedRequest request, String factory, String role, String id) {
+        assertThat(request.getHeader("X-Internal-Secret")).isEqualTo(INTERNAL);
+        assertThat(request.getHeader("X-Factory-Id")).isEqualTo(factory);
+        assertThat(request.getHeader("X-User-Role")).isEqualTo(role);
+        assertThat(request.getHeader("X-User-Id")).isEqualTo(id);
+    }
+
+    private RecordedRequest outgoing() throws Exception {
+        var request = python.takeRequest(2, TimeUnit.SECONDS);
+        assertThat(request).as("actual Python HTTP request").isNotNull();
+        return request;
+    }
+
+    private void enqueueModel(String content, String finishReason) {
+        Map<String, Object> choice = new HashMap<>();
+        choice.put("message", Map.of("content", content));
+        if (finishReason != null) choice.put("finish_reason", finishReason);
+        python.enqueue(json(mapper.valueToTree(Map.of("choices", List.of(choice))).toString()));
+    }
+
+    private static MockResponse json(String body) {
+        return new MockResponse().setHeader("Content-Type", "application/json").setBody(body);
+    }
+
+    private record CacheEntry(String value, Instant expiresAt) {
+    }
+
+    @SuppressWarnings("unchecked")
+    private VersionedAiResultCache cache() {
+        var redis = mock(StringRedisTemplate.class);
+        ValueOperations<String, String> values = mock(ValueOperations.class);
+        when(redis.opsForValue()).thenReturn(values);
+        when(values.get(anyString())).thenAnswer(call -> {
+            var entry = store.get(call.getArgument(0));
+            return entry != null && (entry.expiresAt() == null || cacheTime.isBefore(entry.expiresAt()))
+                    ? entry.value() : null;
+        });
+        doAnswer(call -> {
+            store.put(call.getArgument(0), new CacheEntry(call.getArgument(1), null));
+            return null;
+        }).when(values).set(anyString(), anyString());
+        doAnswer(call -> {
+            Duration ttl = call.getArgument(2);
+            store.put(call.getArgument(0), new CacheEntry(call.getArgument(1), cacheTime.plus(ttl)));
+            return null;
+        }).when(values).set(anyString(), anyString(), any(Duration.class));
+        var beans = new StaticListableBeanFactory(Map.of("redis", redis));
+        return new VersionedAiResultCache(beans.getBeanProvider(StringRedisTemplate.class), mapper);
+    }
+
+    @RestController
+    static class GeneralAnalysisEntry {
+        private final PythonSmartBIClient client;
+
+        GeneralAnalysisEntry(PythonSmartBIClient client) {
+            this.client = client;
+        }
+
+        @GetMapping("/api/mobile/{factoryId}/test-general")
+        String analyze(@PathVariable String factoryId) throws Exception {
+            return client.analyzeGeneral(factoryId, "999",
+                    PythonGeneralAnalysisRequest.builder().message("分析测试数据").build()).getEffectiveAnalysis();
+        }
+
+        @GetMapping("/api/mobile/{factoryId}/test-no-capture")
+        String analyzeWithoutCapture(@PathVariable String factoryId) throws Exception {
+            return client.analyzeGeneralWithoutCapture(factoryId,
+                    PythonGeneralAnalysisRequest.builder().message("分析测试数据").build()).getEffectiveAnalysis();
+        }
+
+        @GetMapping("/api/mobile/{factoryId}/test-adjuncts")
+        void callAdjacentExits() {
+            client.mapFields(List.of("orders"), "sales");
+            client.getChartConfig(List.of(), "sales");
+            client.generateInsight(Map.of("orders", 3), "sales");
+        }
+    }
+}

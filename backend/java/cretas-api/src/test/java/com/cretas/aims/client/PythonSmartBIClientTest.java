@@ -5,6 +5,8 @@ import com.cretas.aims.dto.python.PythonGeneralAnalysisRequest;
 import com.cretas.aims.dto.python.PythonGeneralAnalysisResponse;
 import com.cretas.aims.dto.python.PythonServiceHealthResponse;
 import com.cretas.aims.dto.smartbi.PythonForecastResponse;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import okhttp3.OkHttpClient;
@@ -27,6 +29,12 @@ class PythonSmartBIClientTest {
     private MockWebServer server;
     private PythonSmartBIClient client;
     private final ObjectMapper mapper = new ObjectMapper();
+    private AuthenticatedActor.ActorScope actorScope;
+
+    private void authenticate(String factory, long userId, String role) {
+        actorScope = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, userId, factory, role));
+    }
 
     @BeforeEach
     void setUp() throws Exception {
@@ -59,6 +67,7 @@ class PythonSmartBIClientTest {
 
     @AfterEach
     void tearDown() throws Exception {
+        if (actorScope != null) actorScope.close();
         server.shutdown();
     }
 
@@ -149,6 +158,7 @@ class PythonSmartBIClientTest {
 
     @Test
     void analyzeGeneralUsesExactRouteTrustedHeadersAndIdentityFreeBody() throws Exception {
+        authenticate("FACTORY-1", 73, "viewer");
         server.enqueue(new MockResponse()
                 .setResponseCode(200)
                 .setHeader("Content-Type", "application/json")
@@ -172,6 +182,7 @@ class PythonSmartBIClientTest {
         assertEquals("/api/chat/general-analysis", request.getPath());
         assertEquals("FACTORY-1", request.getHeader("X-Factory-Id"));
         assertEquals("73", request.getHeader("X-User-Id"));
+        assertEquals("viewer", request.getHeader("X-User-Role"));
         assertEquals("test-internal-secret", request.getHeader("X-Internal-Secret"));
 
         JsonNode body = mapper.readTree(request.getBody().readUtf8());
@@ -186,6 +197,7 @@ class PythonSmartBIClientTest {
 
     @Test
     void typedGeneralAnalysisSendsQueryDataTableAndExactTrustedRole() throws Exception {
+        authenticate("REST-1", 91, "restaurant_manager");
         server.enqueue(new MockResponse()
                 .setResponseCode(200)
                 .setHeader("Content-Type", "application/json")
@@ -222,6 +234,7 @@ class PythonSmartBIClientTest {
 
     @Test
     void generalAnalysisStreamUsesFixedRouteAndTypedBoundedEvents() throws Exception {
+        authenticate("REST-STREAM", 22, "finance_manager");
         server.enqueue(new MockResponse()
                 .setResponseCode(200)
                 .setHeader("Content-Type", "text/event-stream; charset=utf-8")
@@ -269,9 +282,8 @@ class PythonSmartBIClientTest {
                 .setHeader("Content-Type", "application/json")
                 .setBody("{\"detail\":\"http://internal-service/secret\"}"));
 
-        Exception failure = assertThrows(Exception.class, () -> client.analyzeGeneral(
+        Exception failure = assertThrows(Exception.class, () -> client.analyzeGeneralForJob(
                 "FACTORY-2",
-                null,
                 PythonGeneralAnalysisRequest.builder()
                         .message("question")
                         .allowTenantDataFallback(false)
@@ -280,12 +292,14 @@ class PythonSmartBIClientTest {
         assertEquals(1, server.getRequestCount());
         RecordedRequest request = server.takeRequest();
         assertNull(request.getHeader("X-User-Id"));
+        assertEquals("system", request.getHeader("X-User-Role"));
         assertFalse(failure.getMessage().contains("internal-service"));
         assertFalse(failure.getMessage().contains(server.getHostName()));
     }
 
     @Test
     void analyzeGeneralRejectsSuccessfulButEmptyAnalysis() {
+        authenticate("FACTORY-3", 81, "viewer");
         server.enqueue(new MockResponse()
                 .setResponseCode(200)
                 .setHeader("Content-Type", "application/json")

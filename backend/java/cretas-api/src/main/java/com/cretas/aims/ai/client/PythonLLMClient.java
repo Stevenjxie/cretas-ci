@@ -2,6 +2,7 @@ package com.cretas.aims.ai.client;
 
 import com.cretas.aims.ai.dto.ChatCompletionRequest;
 import com.cretas.aims.ai.dto.ChatCompletionResponse;
+import com.cretas.aims.client.PythonAnalysisIdentity;
 import com.cretas.aims.ai.dto.ChatMessage;
 import com.cretas.aims.ai.dto.Tool;
 import com.cretas.aims.ai.dto.ToolCall;
@@ -52,6 +53,7 @@ public class PythonLLMClient {
 
     private final String baseUrl;
     private final OkHttpClient httpClient;
+    private final OkHttpClient analysisHttpClient;
     private final ObjectMapper objectMapper;
 
     /**
@@ -78,6 +80,8 @@ public class PythonLLMClient {
             ObjectMapper objectMapper) {
         this.baseUrl = baseUrl;
         this.httpClient = httpClient;
+        this.analysisHttpClient = httpClient.newBuilder()
+                .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build();
         this.objectMapper = objectMapper;
         log.info("PythonLLMClient 初始化: baseUrl={}", baseUrl);
     }
@@ -96,13 +100,40 @@ public class PythonLLMClient {
      * @return 响应
      */
     public ChatCompletionResponse chatCompletion(ChatCompletionRequest request) {
+        return chatCompletion(request, null);
+    }
+
+    /** Dashboard and report model calls carry the same internal identity as their cache entry. */
+    public ChatCompletionResponse chatCompletionForAnalysis(
+            ChatCompletionRequest request, PythonAnalysisIdentity identity) {
+        return chatCompletion(request, identity);
+    }
+
+    private ChatCompletionResponse chatCompletion(ChatCompletionRequest request, PythonAnalysisIdentity identity) {
         LlmRequest llmReq = buildLlmRequest(request, "chat");
         String slot = Boolean.TRUE.equals(request.getEnableThinking()) ? "reasoning" : llmReq.slot;
         try {
-            return post("/api/llm/chat", llmReq, ChatCompletionResponse.class, slot);
+            return post("/api/llm/chat", llmReq, ChatCompletionResponse.class, slot, identity);
         } catch (Exception e) {
             log.error("PythonLLMClient chatCompletion 失败", e);
             return createErrorResponse("Python LLM 调用失败: " + e.getMessage());
+        }
+    }
+
+    /** Same chat/reasoning payloads as the report callers used before result caching. */
+    public ChatCompletionResponse chatForAnalysis(PythonAnalysisIdentity identity, String systemPrompt,
+                                                  String userInput, Integer thinkingBudget) {
+        String slot = thinkingBudget == null ? "chat" : "reasoning";
+        LlmRequest request = buildSimpleRequest(systemPrompt, userInput, slot, null, null);
+        if (thinkingBudget != null) {
+            request.enable_thinking = true;
+            request.extra_body = new ExtraBodyDto(true, thinkingBudget);
+        }
+        try {
+            return post("/api/llm/chat", request, ChatCompletionResponse.class, slot, identity);
+        } catch (Exception e) {
+            log.warn("Python LLM analysis request failed: {}", e.getClass().getSimpleName());
+            return createErrorResponse("Python LLM analysis request failed");
         }
     }
 
@@ -663,6 +694,11 @@ public class PythonLLMClient {
      * @param slot         调用 slot 标签（用于 usage 日志，如 "chat", "reasoning", "vl"）
      */
     private <T> T post(String path, Object body, Class<T> responseType, String slot) throws Exception {
+        return post(path, body, responseType, slot, null);
+    }
+
+    private <T> T post(String path, Object body, Class<T> responseType, String slot,
+                       PythonAnalysisIdentity identity) throws Exception {
         String jsonBody = objectMapper.writeValueAsString(body);
         log.debug("PythonLLMClient POST {}: {}", path, jsonBody);
 
@@ -671,12 +707,19 @@ public class PythonLLMClient {
             dashScopeFaultInjector.maybeDelay();
         }
 
-        Request httpRequest = new Request.Builder()
+        Request.Builder builder = new Request.Builder()
                 .url(baseUrl + path)
-                .post(RequestBody.create(jsonBody, JSON_MEDIA))
-                .build();
+                .post(RequestBody.create(jsonBody, JSON_MEDIA));
+        if (identity != null) {
+            if (warehouseVisionInternalSecret == null || warehouseVisionInternalSecret.isBlank()) {
+                throw new IOException("INTERNAL_API_SECRET not configured; cannot call Python analysis");
+            }
+            builder.header("X-Internal-Secret", warehouseVisionInternalSecret);
+            identity.apply(builder, true);
+        }
 
-        try (Response response = httpClient.newCall(httpRequest).execute()) {
+        OkHttpClient transport = identity == null ? httpClient : analysisHttpClient;
+        try (Response response = transport.newCall(builder.build()).execute()) {
             String responseBody = response.body() != null ? response.body().string() : "{}";
             log.debug("PythonLLMClient response {}: {}", response.code(), responseBody);
 

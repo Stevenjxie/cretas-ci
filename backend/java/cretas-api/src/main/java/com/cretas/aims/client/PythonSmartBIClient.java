@@ -524,13 +524,20 @@ public class PythonSmartBIClient {
 
     /**
      * Calls Python general analysis with trusted identities in headers only.
+     * The legacy userId argument does not grant an identity.
      * POST requests are never retried by {@link #executeWithRetry(Request, Class)}.
      */
     public PythonGeneralAnalysisResponse analyzeGeneral(
             String factoryId,
             String userId,
             PythonGeneralAnalysisRequest analysisRequest) throws IOException {
-        return analyzeGeneral(factoryId, userId, null, generalAnalysisCall(analysisRequest));
+        return analyzeGeneral(PythonAnalysisIdentity.forFactory(factoryId), generalAnalysisCall(analysisRequest), false);
+    }
+
+    /** Explicit service scope for an authorized background job. */
+    public PythonGeneralAnalysisResponse analyzeGeneralForJob(
+            String factoryId, PythonGeneralAnalysisRequest analysisRequest) throws IOException {
+        return analyzeGeneral(PythonAnalysisIdentity.forJob(factoryId), generalAnalysisCall(analysisRequest), false);
     }
 
     /**
@@ -540,7 +547,7 @@ public class PythonSmartBIClient {
     public PythonGeneralAnalysisResponse analyzeGeneralWithoutCapture(
             String factoryId,
             PythonGeneralAnalysisRequest analysisRequest) throws IOException {
-        return analyzeGeneral(factoryId, null, null, generalAnalysisCall(analysisRequest), true);
+        return analyzeGeneral(PythonAnalysisIdentity.forFactory(factoryId), generalAnalysisCall(analysisRequest), true);
     }
 
     private static GeneralAnalysisCall generalAnalysisCall(PythonGeneralAnalysisRequest analysisRequest)
@@ -571,44 +578,24 @@ public class PythonSmartBIClient {
             String userId,
             String userRole,
             GeneralAnalysisCall analysisRequest) throws IOException {
-        return analyzeGeneral(factoryId, userId, userRole, analysisRequest, false);
+        return analyzeGeneral(PythonAnalysisIdentity.forFactory(factoryId), analysisRequest, false);
     }
 
     private PythonGeneralAnalysisResponse analyzeGeneral(
-            String factoryId,
-            String userId,
-            String userRole,
+            PythonAnalysisIdentity identity,
             GeneralAnalysisCall analysisRequest,
             boolean withoutCapture) throws IOException {
         if (analysisRequest == null) {
             throw new IOException("Python SmartBI general analysis request is invalid");
         }
-        final String trustedFactoryId;
-        final String trustedUserId;
-        final String trustedUserRole;
-        try {
-            trustedFactoryId = requireFactoryId(factoryId);
-            trustedUserId = optionalIdentity(userId);
-            trustedUserRole = optionalIdentity(userRole);
-        } catch (IOException invalidIdentity) {
-            throw new IOException("Python SmartBI general analysis request is invalid");
-        }
-
         HttpUrl url = serviceBaseUrl.newBuilder()
                 .addPathSegments("api/chat/general-analysis")
                 .build();
         try {
             String requestJson = serializeBoundedGeneralAnalysisRequest(analysisRequest);
-            Request.Builder builder = new Request.Builder()
+            Request.Builder builder = identity.apply(new Request.Builder()
                     .url(url)
-                    .header("X-Factory-Id", trustedFactoryId)
-                    .post(RequestBody.create(JSON, requestJson));
-            if (trustedUserId != null) {
-                builder.header("X-User-Id", trustedUserId);
-            }
-            if (trustedUserRole != null) {
-                builder.header("X-User-Role", trustedUserRole);
-            }
+                    .post(RequestBody.create(JSON, requestJson)), !withoutCapture);
             if (withoutCapture) {
                 builder.header(NO_CAPTURE_HEADER, "1");
             }
@@ -638,32 +625,16 @@ public class PythonSmartBIClient {
         if (analysisRequest == null || consumer == null) {
             throw new IOException("Python SmartBI general analysis stream request is invalid");
         }
-        final String trustedFactoryId;
-        final String trustedUserId;
-        final String trustedUserRole;
-        try {
-            trustedFactoryId = requireFactoryId(factoryId);
-            trustedUserId = optionalIdentity(userId);
-            trustedUserRole = optionalIdentity(userRole);
-        } catch (IOException invalidIdentity) {
-            throw new IOException("Python SmartBI general analysis stream request is invalid");
-        }
+        PythonAnalysisIdentity identity = PythonAnalysisIdentity.forFactory(factoryId);
 
         HttpUrl url = serviceBaseUrl.newBuilder()
                 .addPathSegments("api/chat/general-analysis-stream")
                 .build();
         String requestJson = serializeBoundedGeneralAnalysisRequest(analysisRequest);
-        Request.Builder builder = new Request.Builder()
+        Request.Builder builder = identity.apply(new Request.Builder()
                 .url(url)
                 .header("Accept", "text/event-stream")
-                .header("X-Factory-Id", trustedFactoryId)
-                .post(RequestBody.create(JSON, requestJson));
-        if (trustedUserId != null) {
-            builder.header("X-User-Id", trustedUserId);
-        }
-        if (trustedUserRole != null) {
-            builder.header("X-User-Role", trustedUserRole);
-        }
+                .post(RequestBody.create(JSON, requestJson)), true);
 
         if (!circuitBreaker.isCallPermitted()) {
             throw new IOException("Python SmartBI general analysis stream is unavailable");
@@ -1298,9 +1269,9 @@ public class PythonSmartBIClient {
                     request.getDataType(),
                     request.getHeaders() != null ? request.getHeaders().size() : 0);
 
-            Request httpRequest = new Request.Builder()
+            Request httpRequest = PythonAnalysisIdentity.forCurrentExecution().apply(new Request.Builder()
                     .url(config.getMapFieldsUrl())
-                    .post(RequestBody.create(JSON, objectMapper.writeValueAsString(request)))
+                    .post(RequestBody.create(JSON, objectMapper.writeValueAsString(request))), true)
                     .build();
 
             PythonFieldMappingResponse response = executeWithRetry(httpRequest, PythonFieldMappingResponse.class);
@@ -1340,9 +1311,9 @@ public class PythonSmartBIClient {
                     request.getDataType(),
                     request.getFields() != null ? request.getFields().size() : 0);
 
-            Request httpRequest = new Request.Builder()
+            Request httpRequest = PythonAnalysisIdentity.forCurrentExecution().apply(new Request.Builder()
                     .url(config.getChartConfigUrl())
-                    .post(RequestBody.create(JSON, objectMapper.writeValueAsString(request)))
+                    .post(RequestBody.create(JSON, objectMapper.writeValueAsString(request))), true)
                     .build();
 
             PythonChartConfigResponse response = executeWithRetry(httpRequest, PythonChartConfigResponse.class);
@@ -1464,9 +1435,9 @@ public class PythonSmartBIClient {
                     request.getDataType(),
                     request.getInsightType());
 
-            Request httpRequest = new Request.Builder()
+            Request httpRequest = PythonAnalysisIdentity.forCurrentExecution().apply(new Request.Builder()
                     .url(config.getInsightUrl())
-                    .post(RequestBody.create(JSON, objectMapper.writeValueAsString(request)))
+                    .post(RequestBody.create(JSON, objectMapper.writeValueAsString(request))), true)
                     .build();
 
             PythonInsightResponse response = executeWithRetry(httpRequest, PythonInsightResponse.class);
@@ -2532,9 +2503,7 @@ public class PythonSmartBIClient {
         if (!config.isEnabled()) {
             throw new IOException("Python SmartBI service is disabled");
         }
-        String trustedFactory = requireFactoryId(factoryId);
-        String trustedUser = optionalIdentity(userId);
-        String trustedRole = optionalIdentity(userRole);
+        PythonAnalysisIdentity identity = PythonAnalysisIdentity.forFactory(factoryId);
         if (request == null || request.isEmpty() || !request.containsKey("question")) {
             throw new IOException("Factory analysis question is required");
         }
@@ -2547,13 +2516,10 @@ public class PythonSmartBIClient {
         HttpUrl url = serviceBaseUrl.newBuilder()
                 .addPathSegments("api/smartbi/financial-dashboard/factory-analysis")
                 .build();
-        Request.Builder builder = new Request.Builder()
+        Request.Builder builder = identity.apply(new Request.Builder()
                 .url(url)
-                .header("X-Factory-Id", trustedFactory)
-                .post(RequestBody.create(JSON, objectMapper.writeValueAsString(request)));
-        if (trustedUser != null) builder.header("X-User-Id", trustedUser);
-        if (trustedRole != null) builder.header("X-User-Role", trustedRole);
-        String authorization = currentRequestAuthorization(trustedFactory, trustedUser);
+                .post(RequestBody.create(JSON, objectMapper.writeValueAsString(request))), true);
+        String authorization = currentRequestAuthorization(identity.factoryId(), userId);
         if (authorization != null) builder.header("Authorization", authorization);
         if (correlationId != null && !correlationId.isBlank()) {
             builder.header("X-Correlation-ID", correlationId);

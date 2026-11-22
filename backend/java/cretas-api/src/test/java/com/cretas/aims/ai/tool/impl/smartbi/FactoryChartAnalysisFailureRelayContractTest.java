@@ -90,7 +90,11 @@ class FactoryChartAnalysisFailureRelayContractTest {
     }
 
     private Map<String, Object> call() throws IOException {
-        return client.callFactoryChartAnalysis(
-                "F006", "42", "factory_super_admin", "corr-test", Map.of("question", "趋势"));
+        var actor = new com.cretas.aims.security.AuthenticatedActor(
+                com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 42L, "F006", "factory_super_admin");
+        try (var scope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(actor)) {
+            return client.callFactoryChartAnalysis(
+                    "F006", "42", "factory_super_admin", "corr-test", Map.of("question", "趋势"));
+        }
     }
 }

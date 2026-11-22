@@ -169,6 +169,7 @@ class SmartBiAnalysisEgressRedactionTest {
                     + "\"relatedEntity\":\"" + person + "\",\"actionSuggestion\":\"跟进\"}]");
             ChatCompletionResponse.Choice c = new ChatCompletionResponse.Choice();
             c.setMessage(m);
+            c.setFinishReason("stop");
             r.setChoices(List.of(c));
             return r;
         });

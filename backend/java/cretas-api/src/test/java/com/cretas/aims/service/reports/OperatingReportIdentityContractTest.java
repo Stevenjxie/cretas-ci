@@ -44,7 +44,8 @@ class OperatingReportIdentityContractTest {
             assertEquals("SERVICE",context.audit("SUCCESS").principalType());assertEquals("operating-report-scheduler",context.audit("SUCCESS").principalId());
             return new OperatingReportAssembler.Input("daily",day,day,"2026-01-01T20:00:00Z",List.of(),Map.of(),Map.of(),Map.of(),Map.of(),Map.of(),Map.of(),List.of(),Map.of(),List.of(),Map.of());
         });
-        when(model.chat(anyString(),anyString())).thenReturn("{\"insights\":[]}");
+        when(model.chatForAnalysis(any(),anyString(),anyString(),isNull()))
+                .thenReturn(OperatingReportTestResponse.completed());
         when(store.save(eq("SYNTH-A"),any(),eq(true))).thenAnswer(invocation->{
             OperatingReportSnapshot snapshot=invocation.getArgument(1);
             assertEquals("SYNTH-A",snapshot.audit().factoryId());assertNotNull(snapshot.audit().runId());assertEquals("SUCCESS",snapshot.audit().outcome());

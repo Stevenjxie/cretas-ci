@@ -1,6 +1,8 @@
 package com.cretas.aims.client;
 
 import com.cretas.aims.config.smartbi.PythonSmartBIConfig;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import okhttp3.ConnectionPool;
 import okhttp3.OkHttpClient;
@@ -10,6 +12,7 @@ import okhttp3.mockwebserver.MockWebServer;
 import okhttp3.mockwebserver.RecordedRequest;
 import okhttp3.mockwebserver.SocketPolicy;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
 
@@ -27,9 +30,17 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class PythonSmartBIClientTransportSecurityTest {
 
     private final List<MockWebServer> servers = new ArrayList<>();
+    private AuthenticatedActor.ActorScope actorScope;
+
+    @BeforeEach
+    void establishActor() {
+        actorScope = AuthenticatedActor.trustedAsyncScope(
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 7L, "REST-1", "restaurant_manager"));
+    }
 
     @AfterEach
     void tearDown() throws IOException {
+        actorScope.close();
         MDC.clear();
         for (MockWebServer server : servers) {
             server.shutdown();

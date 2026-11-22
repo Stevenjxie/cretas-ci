@@ -1,5 +1,8 @@
 package com.cretas.aims.service;
 
+import com.cretas.aims.client.PythonAnalysisIdentity;
+import com.cretas.aims.service.smartbi.VersionedAiResultCache;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.cretas.aims.ai.client.PythonLLMClient;
 import com.cretas.aims.ai.dto.ChatCompletionResponse;
 import com.cretas.aims.ai.grounding.FactoryNumberProvenance;
@@ -94,6 +97,9 @@ public class AIAnalysisService {
     @Autowired(required = false)
     private com.cretas.aims.repository.ProductionBatchRepository productionBatchRepository;
 
+    @Autowired
+    private VersionedAiResultCache versionedAiResultCache;
+
     static final String COST_EGRESS_SITE = "cost-analysis";
     static final String EMPLOYEE_EGRESS_SITE = "employee-analysis";
     static final String EGRESS_REFUSED_MESSAGE = "数据里有无法脱敏的内容，未发给 AI 分析";
@@ -156,7 +162,15 @@ public class AIAnalysisService {
         try (com.cretas.aims.service.processsecret.ProcessSecretAiAccessAudit.Access ai = com.cretas.aims.service.processsecret.ProcessSecretAiAccessAudit.beginOrNoop(aiAccessAudit, factoryId,
                 com.cretas.aims.service.processsecret.ProcessSecretAiAccessAudit.Entry.COST_ANALYSIS)) {
             return analyzeCostAudited(factoryId, userId, batchId, costData, sessionId, customMessage,
-                    enableThinking, thinkingBudget, ai, null);
+                    enableThinking, thinkingBudget, ai, null, false);
+        }
+    }
+
+    public Map<String, Object> analyzeScheduledCostReport(String factoryId, Map<String, Object> costData,
+                                                           String prompt) {
+        try (var ai = com.cretas.aims.service.processsecret.ProcessSecretAiAccessAudit.beginOrNoop(
+                aiAccessAudit, factoryId, com.cretas.aims.service.processsecret.ProcessSecretAiAccessAudit.Entry.COST_ANALYSIS)) {
+            return analyzeCostAudited(factoryId, null, null, costData, null, prompt, true, 50, ai, null, true);
         }
     }
 
@@ -179,7 +193,7 @@ public class AIAnalysisService {
         try (com.cretas.aims.service.processsecret.ProcessSecretAiAccessAudit.Access ai = com.cretas.aims.service.processsecret.ProcessSecretAiAccessAudit.beginOrNoop(aiAccessAudit, factoryId,
                 com.cretas.aims.service.processsecret.ProcessSecretAiAccessAudit.Entry.COST_ANALYSIS)) {
             Map<String, Object> result = analyzeCostAudited(factoryId, null, null, costData, null, customMessage,
-                    true, 50, ai, run);
+                    true, 50, ai, run, false);
             result.put(CONTEXT_WITHHELD_PRODUCTS, run.contextWithheldProducts);
             return result;
         }
@@ -190,7 +204,7 @@ public class AIAnalysisService {
                                                    String customMessage, Boolean enableThinking,
                                                    Integer thinkingBudget,
                                                    com.cretas.aims.service.processsecret.ProcessSecretAiAccessAudit.Access ai,
-                                                   PlatformEntryRun platformRun) {
+                                                   PlatformEntryRun platformRun, boolean scheduledReport) {
         // 工艺保密 (中央兜底, 全部成本分析调用点都汇合在这里): 单批是当前账号无权查看的保密产品, 或数据里还夹着
         // 这类产品的行 (调用方该过滤没过滤) —— 整次不发给模型。负责人 / 有效授权照常发。判定本身出错也不发 (fail-closed)。
         if (involvesProcessSecret(factoryId, batchId, costData)) {
@@ -238,7 +252,9 @@ public class AIAnalysisService {
         if (shouldUseDashScopeDirect()) {
             log.info("[DashScope Direct] 使用 DashScope 直接调用进行成本分析: factoryId={}, batchId={}", factoryId, batchId);
             try {
-                result = analyzeCostDirect(factoryId, batchId, sentInput, enableThinking, thinkingBudget);
+                var reportIdentity = scheduledReport ? PythonAnalysisIdentity.forJob(factoryId) : null;
+                result = analyzeCostDirect(factoryId, batchId, sentInput, enableThinking, thinkingBudget,
+                        reportIdentity, llmInput);
             } catch (Exception e) {
                 log.warn("[DashScope Direct] 直接调用失败，回退到 Python 服务: {}", e.getMessage());
                 // 回退到 Python 服务
@@ -247,7 +263,7 @@ public class AIAnalysisService {
 
         if (result == null) {
             result = analyzeCostViaPython(factoryId, userId, batchId, sentInput, sessionId,
-                    enableThinking, thinkingBudget, platformRun != null);
+                    enableThinking, thinkingBudget, platformRun != null, scheduledReport);
         }
         restoreAnalysisText(result, redacted);
         return gateCostAnalysisNumbers(result, costData, llmInput);
@@ -352,7 +368,9 @@ public class AIAnalysisService {
     private Map<String, Object> analyzeCostDirect(String factoryId, String batchId,
                                                    String userMessage,
                                                    Boolean enableThinking,
-                                                   Integer thinkingBudget) {
+                                                   Integer thinkingBudget,
+                                                   PythonAnalysisIdentity reportIdentity,
+                                                   String originalInput) {
         // 2. 构建系统提示词
         // 工艺保密系统约束放进 system (有保密产品的工厂)
         String systemPrompt = buildCostAnalysisSystemPrompt() + llmCostScope.harnessFor(factoryId);
@@ -362,7 +380,19 @@ public class AIAnalysisService {
         int budget = thinkingBudget != null ? thinkingBudget : dashScopeConfig.getDefaultThinkingBudget();
 
         ChatCompletionResponse response;
-        if (useThinking && dashScopeConfig.isThinkingEnabled()) {
+        if (reportIdentity != null) {
+            Integer scopedBudget = useThinking && dashScopeConfig.isThinkingEnabled() ? budget : null;
+            response = versionedAiResultCache.reuse("legacy-cost-report", reportIdentity,
+                    java.util.Arrays.asList(systemPrompt, originalInput, userMessage, scopedBudget),
+                    new TypeReference<ChatCompletionResponse>() {},
+                    () -> {
+                        var result = pythonLLMClient.chatForAnalysis(reportIdentity, systemPrompt, userMessage, scopedBudget);
+                        return result != null && result.isCompleteText() ? result : null;
+                    });
+            if (response == null) {
+                throw new IllegalStateException("Scheduled cost report model did not complete");
+            }
+        } else if (useThinking && dashScopeConfig.isThinkingEnabled()) {
             log.info("[DashScope Direct] 使用思考模式分析: budget={}", budget);
             response = pythonLLMClient.chatWithThinking(systemPrompt, userMessage, budget);
         } else {
@@ -659,7 +689,8 @@ public class AIAnalysisService {
                                                       String sessionId,
                                                       Boolean enableThinking,
                                                       Integer thinkingBudget,
-                                                      boolean withoutCapture) {
+                                                      boolean withoutCapture,
+                                                      boolean scheduledReport) {
         try {
             PythonGeneralAnalysisRequest request = PythonGeneralAnalysisRequest.builder()
                     // 工艺保密系统约束: Java → Python 通用分析的合同没有 system 字段 (Python 自己拼 system),
@@ -671,9 +702,19 @@ public class AIAnalysisService {
                     .allowTenantDataFallback(false)
                     .build();
 
-            PythonGeneralAnalysisResponse response = withoutCapture
-                    ? pythonSmartBIClient.analyzeGeneralWithoutCapture(factoryId, request)
-                    : pythonSmartBIClient.analyzeGeneral(factoryId, userId != null ? userId.toString() : null, request);
+            PythonGeneralAnalysisResponse response;
+            if (scheduledReport) {
+                response = pythonSmartBIClient.analyzeGeneralForJob(factoryId, request);
+            } else if (withoutCapture) {
+                response = pythonSmartBIClient.analyzeGeneralWithoutCapture(factoryId, request);
+            } else {
+                response = pythonSmartBIClient.analyzeGeneral(factoryId, userId != null ? userId.toString() : null, request);
+            }
+            // Python exposes a token only for a completed, stored result or a cache hit.
+            // Text from the failure/partial-response paths must not become a scheduled report.
+            if (scheduledReport && (response.getCacheToken() == null || response.getCacheToken().isBlank())) {
+                throw new IllegalStateException("Scheduled cost report has no completed Python result");
+            }
             Map<String, Object> result = new HashMap<>();
             result.put("success", true);
             result.put("aiAnalysis", response.getEffectiveAnalysis());

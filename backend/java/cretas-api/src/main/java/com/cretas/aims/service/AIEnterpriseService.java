@@ -635,13 +635,7 @@ public class AIEnterpriseService {
             dailyData.put("periodEnd", reportDate.atTime(23, 59, 59));
 
             // 3. 调用AI分析
-            Map<String, Object> aiResult = basicAIService.analyzeCost(
-                    factoryId,
-                    null,  // 日报告没有单一batchId
-                    dailyData,
-                    null,  // 新会话
-                    promptMessage
-            );
+            Map<String, Object> aiResult = basicAIService.analyzeScheduledCostReport(factoryId, dailyData, promptMessage);
 
             // 4. 返回AI分析文本
             if (aiResult != null && Boolean.TRUE.equals(aiResult.get("success"))) {
@@ -2250,13 +2244,7 @@ public class AIEnterpriseService {
             weeklyData.put("periodEnd", weekEnd.atTime(23, 59, 59));
 
             // 3. 调用AI分析
-            Map<String, Object> aiResult = basicAIService.analyzeCost(
-                    factoryId,
-                    null,  // 周报告没有单一batchId
-                    weeklyData,
-                    null,  // 新会话
-                    promptMessage
-            );
+            Map<String, Object> aiResult = basicAIService.analyzeScheduledCostReport(factoryId, weeklyData, promptMessage);
 
             // 4. 返回AI分析文本
             if (aiResult != null && Boolean.TRUE.equals(aiResult.get("success"))) {
@@ -2293,13 +2281,7 @@ public class AIEnterpriseService {
             monthlyData.put("periodEnd", monthEnd.atTime(23, 59, 59));
 
             // 3. 调用AI分析
-            Map<String, Object> aiResult = basicAIService.analyzeCost(
-                    factoryId,
-                    null,  // 月报告没有单一batchId
-                    monthlyData,
-                    null,  // 新会话
-                    promptMessage
-            );
+            Map<String, Object> aiResult = basicAIService.analyzeScheduledCostReport(factoryId, monthlyData, promptMessage);
 
             // 4. 返回AI分析文本
             if (aiResult != null && Boolean.TRUE.equals(aiResult.get("success"))) {

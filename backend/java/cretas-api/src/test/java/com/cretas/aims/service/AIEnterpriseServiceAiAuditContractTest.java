@@ -59,7 +59,7 @@ class AIEnterpriseServiceAiAuditContractTest {
         Map<String, Object> ok = new HashMap<>();
         ok.put("success", true);
         ok.put("aiAnalysis", "报告");
-        when(basic.analyzeCost(eq(FACTORY), isNull(), anyMap(), isNull(), anyString())).thenReturn(ok);
+        when(basic.analyzeScheduledCostReport(eq(FACTORY), anyMap(), anyString())).thenReturn(ok);
         ReflectionTestUtils.setField(service, "operatingReports", operating);
         ReflectionTestUtils.setField(service, "processingService", processing);
         ReflectionTestUtils.setField(service, "promptConfigRepository", mock(AIReportPromptConfigRepository.class));
@@ -95,7 +95,7 @@ class AIEnterpriseServiceAiAuditContractTest {
         // 一定发生: 报告真的交给了模型, 而且交出去的只剩普通批次 (保密批次在这一步被排除)
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Map<String, Object>> data = ArgumentCaptor.forClass(Map.class);
-        verify(basic).analyzeCost(eq(FACTORY), isNull(), data.capture(), isNull(), anyString());
+        verify(basic).analyzeScheduledCostReport(eq(FACTORY), data.capture(), anyString());
         assertThat((List<?>) data.getValue().get("batches")).hasSize(1);
         assertThat(aiRows()).singleElement().satisfies(row -> {
             assertThat(row.decision()).isEqualTo("PROTECTED");
@@ -109,7 +109,7 @@ class AIEnterpriseServiceAiAuditContractTest {
     void negativeControlADailyReportWithoutProtectedBatchesIsRecordedAsNotProtected() {
         reports(List.of(batchRow(2, NORMAL, NORMAL_PLAN))).generateDailyReport(FACTORY, LocalDate.of(2026, 10, 20));
 
-        verify(basic).analyzeCost(eq(FACTORY), isNull(), anyMap(), isNull(), anyString());
+        verify(basic).analyzeScheduledCostReport(eq(FACTORY), anyMap(), anyString());
         assertThat(aiRows()).singleElement().satisfies(row -> assertThat(row.decision()).isEqualTo("NONE"));
     }
 
@@ -119,7 +119,7 @@ class AIEnterpriseServiceAiAuditContractTest {
         service.generateWeeklyReport(FACTORY, LocalDate.of(2026, 10, 19), LocalDate.of(2026, 10, 25));
         service.generateMonthlyReport(FACTORY, LocalDate.of(2026, 10, 1), LocalDate.of(2026, 10, 31));
 
-        verify(basic, times(2)).analyzeCost(eq(FACTORY), isNull(), anyMap(), isNull(), anyString());
+        verify(basic, times(2)).analyzeScheduledCostReport(eq(FACTORY), anyMap(), anyString());
         assertThat(aiRows()).extracting(Row::decision, Row::ref).containsExactly(
                 org.assertj.core.groups.Tuple.tuple("PROTECTED", "ai:report-generation"),
                 org.assertj.core.groups.Tuple.tuple("PROTECTED", "ai:report-generation"));

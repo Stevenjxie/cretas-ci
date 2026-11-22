@@ -272,9 +272,11 @@ public class SmartBIDashboardController {
         emitter.onError((t) -> { if (respRef[0] != null) respRef[0].close(); });
         emitter.onCompletion(() -> { if (respRef[0] != null) respRef[0].close(); });
 
+        // Capture the validated request actor before leaving the servlet thread.
+        var actor = com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution().orElse(null);
         // Async pump from Python SSE → client SSE
         new Thread(() -> {
-            try {
+            try (var scope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(actor)) {
                 respRef[0] = agentInsightsClient.streamInsightsCustom(factoryId, startDate, endDate, null);
                 okhttp3.Response resp = respRef[0];
                 if (resp == null || resp.body() == null) {

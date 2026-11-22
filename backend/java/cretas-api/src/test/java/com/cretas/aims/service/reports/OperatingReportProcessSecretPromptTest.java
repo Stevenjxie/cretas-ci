@@ -25,6 +25,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -85,7 +86,8 @@ class OperatingReportProcessSecretPromptTest {
     private String prompt(ProcessSecretLlmCostScope scope) throws Exception {
         OperatingReportGenerator g = generator(scope);
         ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
-        when(model.chat(anyString(), prompt.capture())).thenReturn("{\"insights\":[]}");
+        when(model.chatForAnalysis(any(), anyString(), prompt.capture(), isNull()))
+                .thenReturn(OperatingReportTestResponse.completed());
         g.scheduled(FACTORY, "daily", day, day);
         return prompt.getValue();
     }
@@ -113,7 +115,8 @@ class OperatingReportProcessSecretPromptTest {
         OperatingReportGenerator g = generator(protectedScope());
         ArgumentCaptor<String> system = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
-        when(model.chat(system.capture(), prompt.capture())).thenReturn("{\"insights\":[]}");
+        when(model.chatForAnalysis(any(), system.capture(), prompt.capture(), isNull()))
+                .thenReturn(OperatingReportTestResponse.completed());
 
         try (var ignored = as(owner())) {
             g.scheduled(FACTORY, "daily", day, day);

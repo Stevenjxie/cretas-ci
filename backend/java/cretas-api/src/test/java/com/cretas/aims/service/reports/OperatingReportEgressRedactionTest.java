@@ -25,8 +25,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -76,7 +77,8 @@ class OperatingReportEgressRedactionTest {
         when(processSecret.protectedProductNames("F006")).thenReturn(Set.of("秘制酱牛肉"));
         OperatingReportGenerator g = generator();
         ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
-        when(model.chat(anyString(), prompt.capture())).thenReturn("{\"insights\":[]}");
+        when(model.chatForAnalysis(any(), anyString(), prompt.capture(), isNull()))
+                .thenReturn(OperatingReportTestResponse.completed());
 
         g.scheduled("F006", "daily", day, day);
 
@@ -95,7 +97,7 @@ class OperatingReportEgressRedactionTest {
             // 失败快照会让 scheduled 抛 IllegalStateException; 这里只关心模型有没有被调用
         }
 
-        verify(model, never()).chat(anyString(), anyString());
+        verifyNoInteractions(model);
         verify(store).failure(eq("F006"), eq("daily"), eq(day), eq(day),
                 eq(OperatingReportSnapshot.Failure.MODEL_UNAVAILABLE), eq(true), any());
     }

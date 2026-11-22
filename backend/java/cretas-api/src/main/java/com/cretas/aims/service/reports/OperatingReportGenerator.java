@@ -1,6 +1,7 @@
 package com.cretas.aims.service.reports;
 
 import com.cretas.aims.ai.client.PythonLLMClient;
+import com.cretas.aims.client.PythonAnalysisIdentity;
 import com.cretas.aims.entity.AIAnalysisResult;
 import com.cretas.aims.entity.Factory;
 import com.cretas.aims.entity.User;
@@ -8,11 +9,14 @@ import com.cretas.aims.entity.enums.FactoryType;
 import com.cretas.aims.repository.FactoryRepository;
 import com.cretas.aims.repository.config.AIReportPromptConfigRepository;
 import com.cretas.aims.service.PermissionService;
+import com.cretas.aims.service.smartbi.VersionedAiResultCache;
+import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
 import org.springframework.stereotype.Service;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -27,6 +31,8 @@ public class OperatingReportGenerator {
     private final OperatingReportStore store;
     private final PythonLLMClient model;
     private final AIReportPromptConfigRepository prompts;
+    @org.springframework.beans.factory.annotation.Autowired
+    private VersionedAiResultCache resultCache;
     /** 发给模型前脱敏; 单测直接 new 本类时用默认实例。 */
     @org.springframework.beans.factory.annotation.Autowired
     private com.cretas.aims.service.consent.LlmEgressGuard llmEgressGuard=com.cretas.aims.service.consent.LlmEgressGuard.standalone();
@@ -75,8 +81,11 @@ public class OperatingReportGenerator {
             Map<String,Object> promptLow=OperatingReportGrossMarginQuery.withoutProducts(input.marginLow(),secret.withheldProducts(),secret.protectedProductTypeIds(),true);
             int excludedRows=((Number)promptHigh.get("excludedRowCount")).intValue();
             int excludedProducts=((Number)promptHigh.get("excludedProtectedProductCount")).intValue();
+            // Fetch timestamps are provenance for the saved report. They do not change its AI input.
+            var promptReceipts=input.receipts().stream()
+                    .map(source->new OperatingReportSnapshot.SourceReceipt(source.endpoint(),null,source.basis())).toList();
             OperatingReportSnapshot promptSnapshot=assembler.assemble(new OperatingReportAssembler.Input(input.type(),input.start(),input.end(),
-                    input.fetchedAt(),input.receipts(),input.sales(),input.previous(),input.lastYear(),input.region(),promptHigh,promptLow,
+                    null,promptReceipts,input.sales(),input.previous(),input.lastYear(),input.region(),promptHigh,promptLow,
                     input.aging(),input.income(),input.inventory(),input.inventoryCostCoverage())).withoutDetails();
             stage=OperatingReportSnapshot.Failure.MODEL_UNAVAILABLE;
             String system="你是食品工厂经营分析助手，面向老板写简短的经营判断和建议。只能依据下方「经营指标快照」里的指标写结论；快照里没有的事实一律不写。数字不许自己写：需要引用数字时写成 {{指标id}} 占位（指标id逐字取自快照），系统会替换成真实值；正文里不要出现任何阿拉伯数字或中文数量词（如「三成」「两倍」），可以写产品名、业务员名、地区名等快照里出现的名称。只返回 JSON 对象，形如 {\"conclusions\":[{\"text\":\"...\",\"refs\":[\"指标id\"]}]}，每条严格含 text 与 refs 两个字段，text 不超过 150 字，refs 列出该条用到的全部指标id，text 里的每个 {{指标id}} 必须在 refs 里。";
@@ -91,25 +100,65 @@ public class OperatingReportGenerator {
             var redacted=llmEgressGuard.textsWithRecord(EGRESS_SITE,context.factoryId(),promptSnapshot,java.util.Map.of(),java.util.List.of(system,prompt));
             if(redacted.refused())throw new IllegalStateException("Operating report prompt could not be redacted");
             // Existing configured application model client; no process, credential or provider override.
-            String output=redacted.restoreJsonText(model.chat(redacted.text(0),redacted.text(1)));
             stage=OperatingReportSnapshot.Failure.MODEL_OUTPUT_INVALID;
-            java.util.List<OperatingReportSnapshot.Insight> insights;
-            try{insights=codec.parseModelOutput(output,snapshot);}
-            catch(IllegalArgumentException firstReject){
-                // 小模型偶发漏字段 / 夹数字: 带着「上一版哪里不合格」重问一次; 仍不合格就如实记失败, 不降级、不造内容
-                log.warn("Operating report output rejected, retrying once: factory={}",context.factoryId());
-                stage=OperatingReportSnapshot.Failure.MODEL_UNAVAILABLE;
-                String retryOutput=redacted.restoreJsonText(model.chat(redacted.text(0),redacted.text(1)+RETRY_HINT));
-                stage=OperatingReportSnapshot.Failure.MODEL_OUTPUT_INVALID;
-                insights=codec.parseModelOutput(retryOutput,snapshot);
+            List<OperatingReportSnapshot.Insight> insights;
+            if (automatic) {
+                var identity = PythonAnalysisIdentity.forJob(context.factoryId());
+                insights = resultCache == null ? requestInsights(identity, redacted, promptSnapshot)
+                        : resultCache.reuse("operating-report", identity,
+                                List.of(system, prompt, redacted.text(0), redacted.text(1), RETRY_HINT),
+                                new TypeReference<List<OperatingReportSnapshot.Insight>>() {},
+                                () -> requestInsights(identity, redacted, promptSnapshot));
+            } else {
+                insights = requestInsights(null, redacted, snapshot);
             }
             snapshot=snapshot.withInsights(insights).withAudit(context.audit("SUCCESS"));
             stage=OperatingReportSnapshot.Failure.GENERATION_FAILED;
             return store.save(context.factoryId(),snapshot,automatic);
         } catch(Exception exception){
+            if (exception instanceof ModelUnavailable) stage=OperatingReportSnapshot.Failure.MODEL_UNAVAILABLE;
             log.warn("Operating report failed: factory={}, run={}, code={}",context.factoryId(),context.audit("FAILED").runId(),stage);
             return store.failure(context.factoryId(),type,start,end,stage,automatic,context.audit("FAILED"));
         }
+    }
+
+    private List<OperatingReportSnapshot.Insight> requestInsights(PythonAnalysisIdentity identity,
+            com.cretas.aims.service.consent.LlmEgressRedactor.Result redacted, OperatingReportSnapshot snapshot) {
+        String output = modelOutput(identity, redacted, "");
+        try {
+            return parseInsights(output, snapshot, identity != null);
+        } catch (IllegalArgumentException firstReject) {
+            log.warn("Operating report output rejected, retrying once");
+            return parseInsights(modelOutput(identity, redacted, RETRY_HINT), snapshot, identity != null);
+        }
+    }
+
+    private List<OperatingReportSnapshot.Insight> parseInsights(String output,
+            OperatingReportSnapshot snapshot, boolean automatic) {
+        var insights = codec.parseModelOutput(output, snapshot);
+        if (automatic && insights.isEmpty()) {
+            throw new IllegalArgumentException("Scheduled operating report has no insights");
+        }
+        return insights;
+    }
+
+    private String modelOutput(PythonAnalysisIdentity identity,
+            com.cretas.aims.service.consent.LlmEgressRedactor.Result redacted, String suffix) {
+        if (identity == null) {
+            try {
+                return redacted.restoreJsonText(model.chat(redacted.text(0), redacted.text(1) + suffix));
+            } catch (RuntimeException failure) {
+                throw new ModelUnavailable();
+            }
+        }
+        var response = model.chatForAnalysis(identity, redacted.text(0), redacted.text(1) + suffix, null);
+        if (response == null || !response.isCompleteText()) {
+            throw new ModelUnavailable();
+        }
+        return redacted.restoreJsonText(response.getContent());
+    }
+
+    private static final class ModelUnavailable extends RuntimeException {
     }
     static void validatePeriod(String type,LocalDate start,LocalDate end){
         if(!Set.of("daily","weekly","monthly").contains(type)||start==null||end==null||start.isAfter(end))throw new IllegalArgumentException("Invalid operating report period");

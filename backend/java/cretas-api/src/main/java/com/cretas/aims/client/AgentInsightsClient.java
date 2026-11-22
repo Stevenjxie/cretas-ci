@@ -7,6 +7,7 @@ import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
 import jakarta.annotation.PostConstruct;
@@ -37,12 +38,15 @@ public class AgentInsightsClient {
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final OkHttpClient http;
 
-    private final String internalSecret = System.getenv("INTERNAL_API_SECRET") != null
-            ? System.getenv("INTERNAL_API_SECRET") : "";
+    private final String internalSecret;
 
-    public AgentInsightsClient(PythonSmartBIConfig config) {
+    public AgentInsightsClient(PythonSmartBIConfig config,
+                               @Qualifier("pythonAiInternalSecret") String internalSecret) {
         this.config = config;
+        this.internalSecret = internalSecret;
         this.http = new OkHttpClient.Builder()
+                .followRedirects(false)
+                .followSslRedirects(false)
                 .connectTimeout(config.getConnectTimeout(), TimeUnit.MILLISECONDS)
                 // LLM latency: budget 90s for upstream Aliyun/Zhipu cold calls.
                 .readTimeout(90_000, TimeUnit.MILLISECONDS)
@@ -52,7 +56,7 @@ public class AgentInsightsClient {
     @PostConstruct
     public void init() {
         log.info("AgentInsightsClient initialized; python_url={} has_secret={}",
-                config.getUrl(), !internalSecret.isEmpty());
+                config.getUrl(), hasInternalSecret());
     }
 
     /**
@@ -91,12 +95,12 @@ public class AgentInsightsClient {
             urlBuilder.addQueryParameter("question", question);
         }
 
-        Request.Builder reqBuilder = new Request.Builder().url(urlBuilder.build()).get();
-        if (!internalSecret.isEmpty()) {
-            reqBuilder.addHeader("X-Internal-Secret", internalSecret);
-            reqBuilder.addHeader("X-Factory-Id", factoryId);
+        if (!hasInternalSecret()) {
+            throw new IOException("Agent insights internal authentication is unavailable");
         }
-        Request req = reqBuilder.build();
+        Request req = PythonAnalysisIdentity.forFactory(factoryId).apply(
+                new Request.Builder().url(urlBuilder.build()).get()
+                        .header("X-Internal-Secret", internalSecret), true).build();
 
         long t0 = System.currentTimeMillis();
         try (Response resp = http.newCall(req).execute()) {
@@ -136,7 +140,7 @@ public class AgentInsightsClient {
         if (startDate == null || endDate == null || startDate.isAfter(endDate)) {
             throw new IllegalArgumentException("invalid date range");
         }
-        if (internalSecret.isEmpty()) {
+        if (!hasInternalSecret()) {
             return null;  // Caller falls through to empty/degraded
         }
 
@@ -147,12 +151,11 @@ public class AgentInsightsClient {
         if (question != null && !question.isBlank()) {
             urlBuilder.addQueryParameter("question", question);
         }
-        Request req = new Request.Builder()
+        Request req = PythonAnalysisIdentity.forFactory(factoryId).apply(new Request.Builder()
                 .url(urlBuilder.build())
                 .get()
-                .addHeader("X-Internal-Secret", internalSecret)
-                .addHeader("X-Factory-Id", factoryId)
-                .addHeader("Accept", "text/event-stream")
+                .header("X-Internal-Secret", internalSecret)
+                .header("Accept", "text/event-stream"), true)
                 .build();
         // Do NOT use try-with-resources here — caller owns the Response
         Response resp = http.newCall(req).execute();
@@ -166,5 +169,9 @@ public class AgentInsightsClient {
             throw new IOException("Agent insights stream HTTP " + code + ": " + body);
         }
         return resp;
+    }
+
+    private boolean hasInternalSecret() {
+        return internalSecret != null && !internalSecret.isBlank();
     }
 }

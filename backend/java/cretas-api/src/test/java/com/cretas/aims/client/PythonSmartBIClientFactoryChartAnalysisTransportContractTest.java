@@ -41,12 +41,16 @@ class PythonSmartBIClientFactoryChartAnalysisTransportContractTest {
         setRequest("F001", 42L, "Bearer header-token", null);
         PythonSmartBIClient client = client(server);
 
-        client.callFactoryChartAnalysis("F001", "42", "operator", "corr-1", Map.of(
+        client.callFactoryChartAnalysis("F001", "42", "factory_super_admin", "corr-1", Map.of(
                 "question", "成本趋势", "inspection_upload_id", 101, "cost_upload_id", 202));
 
         RecordedRequest outgoing = server.takeRequest();
         assertThat(outgoing.getPath()).isEqualTo("/api/smartbi/financial-dashboard/factory-analysis");
         assertThat(outgoing.getHeader("Authorization")).isEqualTo("Bearer header-token");
+        assertThat(outgoing.getHeader("X-Factory-Id")).isEqualTo("F001");
+        assertThat(outgoing.getHeader("X-User-Id")).isEqualTo("42");
+        assertThat(outgoing.getHeader("X-User-Role")).isEqualTo("operator");
+        assertThat(outgoing.getHeader("X-Internal-Secret")).isEqualTo("transport-secret");
         JsonNode body = new ObjectMapper().readTree(outgoing.getBody().readUtf8());
         assertThat(body.get("question").asText()).isEqualTo("成本趋势");
         assertThat(body.get("inspection_upload_id").asInt()).isEqualTo(101);
