@@ -56,6 +56,7 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
 
     private static final String TOOL_NAME = "production_demand_query";
     private static final String DEFAULT_FACTORY_TIMEZONE = "Asia/Shanghai";
+    private static final int OVERDUE_ORDER_DETAIL_LIMIT = 5;
     private static final Comparator<PendingOrder> BY_DELIVERY_DATE = Comparator.comparing(
             PendingOrder::deliveryDate, Comparator.nullsLast(Comparator.naturalOrder()));
 
@@ -198,11 +199,11 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
                 BigDecimal pending = qty.subtract(delivered);
                 if (pending.compareTo(BigDecimal.ZERO) <= 0) continue;
 
+                String orderUnit = item.getUnit() != null ? item.getUnit() : "kg";
                 ProductDemand pd = demandByProduct.computeIfAbsent(
                         item.getProductTypeId(),
-                        k -> new ProductDemand(k, item.getProductName(),
-                                item.getUnit() != null ? item.getUnit() : "kg"));
-                pd.addOrderLine(so, pending);
+                        k -> new ProductDemand(k, item.getProductName(), orderUnit));
+                pd.addOrderLine(so, pending, orderUnit);
             }
         }
 
@@ -325,19 +326,39 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
 
     private static void appendOverdueOrders(StringBuilder details, Map<String, List<PendingProduct>> orders,
                                             LocalDate today) {
-        orders.values().stream()
+        List<List<PendingProduct>> sortedOrders = orders.values().stream()
                 .sorted(Comparator.comparing(products -> products.getFirst().order(), BY_DELIVERY_DATE))
-                .forEach(products -> {
-                    PendingOrder order = products.getFirst().order();
-                    details.append('\n');
-                    appendOrderName(details, order);
-                    details.append("（").append(deliveryLabel(order.deliveryDate(), today)).append("）待交 ");
-                    details.append(products.stream().map(product ->
-                            Objects.toString(product.demand().getProductName(), "(未命名)") + " "
-                                    + qtyWithUnit(product.order().quantity(), product.demand().getUnit()))
-                            .collect(Collectors.joining("、")));
-                    details.append("。\n");
-                });
+                .toList();
+        int shownCount = Math.min(sortedOrders.size(), OVERDUE_ORDER_DETAIL_LIMIT);
+        for (List<PendingProduct> products : sortedOrders.subList(0, shownCount)) {
+            PendingOrder order = products.getFirst().order();
+            details.append('\n');
+            appendOrderName(details, order);
+            details.append("（").append(deliveryLabel(order.deliveryDate(), today)).append("）待交 ");
+            details.append(products.stream().map(product ->
+                    Objects.toString(product.demand().getProductName(), "(未命名)") + " "
+                            + formatQuantitiesByUnit(product.order().pendingByUnit()))
+                    .collect(Collectors.joining("、")));
+            details.append("。\n");
+        }
+        List<List<PendingProduct>> remainingOrders = sortedOrders.subList(shownCount, sortedOrders.size());
+        if (!remainingOrders.isEmpty()) {
+            Map<String, BigDecimal> totalsByUnit = new LinkedHashMap<>();
+            for (List<PendingProduct> products : remainingOrders) {
+                for (PendingProduct product : products) {
+                    product.order().pendingByUnit().forEach(
+                            (unit, quantity) -> totalsByUnit.merge(unit, quantity, BigDecimal::add));
+                }
+            }
+            details.append("\n另有 ").append(remainingOrders.size()).append(" 笔逾期订单，合计 ")
+                    .append(formatQuantitiesByUnit(totalsByUnit)).append("。\n");
+        }
+    }
+
+    private static String formatQuantitiesByUnit(Map<String, BigDecimal> quantitiesByUnit) {
+        return quantitiesByUnit.entrySet().stream()
+                .map(entry -> qtyWithUnit(entry.getValue(), entry.getKey()))
+                .collect(Collectors.joining("、"));
     }
 
     private static void appendOrderName(StringBuilder details, PendingOrder order) {
@@ -533,7 +554,11 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
     }
 
     private record PendingOrder(String orderNumber, String customerName, LocalDate deliveryDate,
-                                BigDecimal quantity) {}
+                                Map<String, BigDecimal> pendingByUnit) {
+        BigDecimal quantity() {
+            return pendingByUnit.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
+        }
+    }
 
     private record PendingProduct(ProductDemand demand, PendingOrder order) {}
 
@@ -555,17 +580,16 @@ public class ProductionDemandQueryTool extends AbstractBusinessTool {
             this.unit = unit;
         }
 
-        void addOrderLine(SalesOrder so, BigDecimal pending) {
+        void addOrderLine(SalesOrder so, BigDecimal pending, String orderUnit) {
             totalDemand = totalDemand.add(pending);
             orderLineCount++;
             LocalDate delivery = so.getRequiredDeliveryDate();
             if (delivery != null && (earliestDelivery == null || delivery.isBefore(earliestDelivery))) {
                 earliestDelivery = delivery;
             }
-            pendingOrders.merge(so.getId(),
-                    new PendingOrder(so.getOrderNumber(), so.getCustomerName(), delivery, pending),
-                    (a, b) -> new PendingOrder(a.orderNumber(), a.customerName(), a.deliveryDate(),
-                            a.quantity().add(b.quantity())));
+            PendingOrder order = pendingOrders.computeIfAbsent(so.getId(), id ->
+                    new PendingOrder(so.getOrderNumber(), so.getCustomerName(), delivery, new LinkedHashMap<>()));
+            order.pendingByUnit().merge(orderUnit.strip(), pending, BigDecimal::add);
             if (orderRefs.size() < 5) {
                 Map<String, Object> ref = new LinkedHashMap<>();
                 ref.put("salesOrderId", so.getId());

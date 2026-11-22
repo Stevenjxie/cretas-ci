@@ -325,34 +325,41 @@ class DigitalCrewRecognitionFixesEntryContractTest {
 
     @Test
     void productionDemandQuestionUsesItsBoundSkillInsteadOfTheShiftKeyword() throws Exception {
-        assertProductionDemandReply("", "bp05.capture", false, List.of());
+        assertProductionDemandReply("", "bp05.capture", 0, List.of());
     }
 
     @Test
     void productionDemandTableSurvivesBraceHeavyProductNames() throws Exception {
-        assertProductionDemandReply("{常温}{原味}{礼盒}{独立装}", "bp05.braces.capture", false, List.of());
+        assertProductionDemandReply("{常温}{原味}{礼盒}{独立装}", "bp05.braces.capture", 0, List.of());
     }
 
     @Test
     void productionDemandPrioritizesOverdueOrdersUsingTheFactoryDate() throws Exception {
-        assertProductionDemandReply("", "bp05.overdue.capture", true, List.of());
+        assertProductionDemandReply("", "bp05.overdue.capture", 3, List.of());
     }
 
     @Test
     void productionDemandRetainsOverdueOrdersWhenSomeProductsAreCovered() throws Exception {
-        assertProductionDemandReply("", "bp05.covered.capture", true,
+        assertProductionDemandReply("", "bp05.covered.capture", 3,
                 List.of(inProgressDemandBatch("PT-DUCK", "30.05")));
     }
 
     @Test
     void productionDemandRetainsOverdueOrdersWhenAllProductsAreCovered() throws Exception {
-        assertProductionDemandReply("", "bp05.allCovered.capture", true, List.of(
+        assertProductionDemandReply("", "bp05.allCovered.capture", 3, List.of(
                 inProgressDemandBatch("PT-DUCK", "30.05"),
                 inProgressDemandBatch("PT-CHICKEN", "60"),
                 inProgressDemandBatch("PT-BEEF", "100")));
     }
 
-    private void assertProductionDemandReply(String productSuffix, String captureProperty, boolean overdueFixture,
+    @ParameterizedTest
+    @CsvSource({"26", "5"})
+    void productionDemandShowsAtMostFiveOverdueOrdersAndSummarizesTheRest(int orderCount)
+            throws Exception {
+        assertProductionDemandReply("", "bp05.detail." + orderCount + ".capture", orderCount, List.of());
+    }
+
+    private void assertProductionDemandReply(String productSuffix, String captureProperty, int overdueOrderCount,
                                              List<ProductionBatch> batches)
             throws Exception {
         String input = "现在该排什么、排多少？这几个产品排产各要多少人、几个班？";
@@ -381,7 +388,7 @@ class DigitalCrewRecognitionFixesEntryContractTest {
         assertThat(skills.getSkillForFactory(FACTORY, "production-demand-analysis").getTools())
                 .containsExactly("production_demand_query");
 
-        var orders = registerProductionDemandTool(h, mapper, productSuffix, overdueFixture, batches);
+        var orders = registerProductionDemandTool(h, mapper, productSuffix, overdueOrderCount, batches);
         // A factory-configured competing keyword Skill exercises the real priority branch.
         var shiftTool = mock(ToolExecutor.class);
         when(shiftTool.getToolName()).thenReturn("shift_fixture_query");
@@ -450,7 +457,9 @@ class DigitalCrewRecognitionFixesEntryContractTest {
                         .isGreaterThan(toolText.length() / 20L);
             }
             String text = response.path("formattedText").asText();
-            if (overdueFixture) {
+            if (overdueOrderCount > 3) {
+                assertOverdueOrderDetails(text, overdueOrderCount);
+            } else if (overdueOrderCount == 3) {
                 String schedulingSummary = expectedProducts == 0 ? "待交量已有在产批次覆盖，无需新排产。"
                         : "建议安排 " + expectedProducts + " 个产品生产。";
                 assertThat(text).as("工厂已到 11 月 21 日，UTC 及默认工厂时区仍是 11 月 20 日")
@@ -531,7 +540,7 @@ class DigitalCrewRecognitionFixesEntryContractTest {
 
     private static SalesOrderRepository registerProductionDemandTool(
             StreamTurnCollectorEntryParityContractTest.Harness h, ObjectMapper mapper, String productSuffix,
-            boolean overdueFixture, List<ProductionBatch> batches) {
+            int overdueOrderCount, List<ProductionBatch> batches) {
         var orders = mock(SalesOrderRepository.class);
         var items = mock(SalesOrderItemRepository.class);
         var caps = mock(ProductionLineCapacityConfigRepository.class);
@@ -563,7 +572,9 @@ class DigitalCrewRecognitionFixesEntryContractTest {
         duck.setQuantity(new BigDecimal("30.05"));
         duck.setUnit("盒");
         List<SalesOrder> fixtureOrders;
-        if (overdueFixture) {
+        if (overdueOrderCount > 3) {
+            fixtureOrders = largeOverdueOrderFixture(items, overdueOrderCount, item, chicken);
+        } else if (overdueOrderCount == 3) {
             var today = demandOrder("SO-TODAY", "南京食品经销商", 21);
             var recent = demandOrder("SO-RECENT", "苏州精品商超", 20);
             var middle = demandOrder("SO-MIDDLE", "杭州团餐中心", 19);
@@ -601,6 +612,59 @@ class DigitalCrewRecognitionFixesEntryContractTest {
         when(h.toolRegistry.getExecutor(tool.getToolName())).thenReturn(Optional.of(tool));
         when(h.toolRegistry.hasExecutor(tool.getToolName())).thenReturn(true);
         return orders;
+    }
+
+    private static List<SalesOrder> largeOverdueOrderFixture(SalesOrderItemRepository items, int orderCount,
+                                                            SalesOrderItem beef, SalesOrderItem chicken) {
+        beef.setQuantity(new BigDecimal("4"));
+        beef.setDeliveredQuantity(BigDecimal.ONE);
+        chicken.setQuantity(BigDecimal.ONE);
+        var orders = new ArrayList<SalesOrder>();
+        for (int days = 1; days <= orderCount; days++) {
+            var order = new SalesOrder();
+            order.setId("SO-LONG-" + days);
+            order.setOrderNumber(order.getId());
+            order.setCustomerName("客户" + days);
+            order.setRequiredDeliveryDate(LocalDate.of(2026, 11, 21).minusDays(days));
+            var duck = duckDemand("2.50");
+            duck.setDeliveredQuantity(new BigDecimal("0.25"));
+            if (orderCount == 26 && days == 2) {
+                duck.setUnit("袋");
+            }
+            when(items.findBySalesOrderId(order.getId()))
+                    .thenReturn(days == 1 ? List.of(beef, duck, chicken) : List.of(beef, duck));
+            orders.add(order);
+        }
+        return orders;
+    }
+
+    private static void assertOverdueOrderDetails(String reply, int orderCount) {
+        String beefTotal = orderCount == 26 ? "78" : "15";
+        String duckTotal = orderCount == 26 ? "58.5" : "11.25";
+        LocalDate earliest = LocalDate.of(2026, 11, 21).minusDays(orderCount);
+        String dateLabel = earliest + "，已逾期 " + orderCount + " 天";
+        assertThat(reply).startsWith("有 " + orderCount + " 笔待交订单已逾期。建议安排 3 个产品生产。")
+                .containsSubsequence(
+                        "| 酱卤牛肉 | " + beefTotal + " kg | 1 个班、每班 3 人 | " + dateLabel + " |",
+                        "| 卤鸭 | " + duckTotal + " 盒 | 班次待估、人数待定（缺该产品按「盒」计的产线小时产能） | "
+                                + dateLabel + " |",
+                        "| 藤椒掌中宝 | 1 kg | 1 个班、每班 3 人 | 2026-11-20，已逾期 1 天 |",
+                        "客户与订单");
+        var shownOrders = reply.lines().filter(line -> line.contains(" SO-LONG-")).toList();
+        assertThat(shownOrders).as("逐笔逾期订单明细").hasSize(5);
+        for (int offset = 0; offset < 5; offset++) {
+            int days = orderCount - offset;
+            assertThat(shownOrders.get(offset)).startsWith("客户" + days + " SO-LONG-" + days
+                    + "（" + LocalDate.of(2026, 11, 21).minusDays(days) + "，已逾期 " + days + " 天）待交 ")
+                    .contains("酱卤牛肉 3 kg", "卤鸭 2.25 盒");
+        }
+        var summaries = reply.lines().filter(line -> line.startsWith("另有 ")).toList();
+        if (orderCount == 26) {
+            assertThat(summaries).containsExactly("另有 21 笔逾期订单，合计 64 kg、45 盒、2.25 袋。");
+            assertThat(reply).containsSubsequence(shownOrders.getLast(), summaries.getFirst());
+        } else {
+            assertThat(summaries).isEmpty();
+        }
     }
 
     private static ProductionBatch inProgressDemandBatch(String productId, String quantity) {
