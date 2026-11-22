@@ -1,5 +1,9 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
+import { useI18n } from 'vue-i18n';
+import { navigationLabel } from '@/i18n/navigation';
+import { effectiveLocale } from '@/i18n/preferences';
+import LanguageSelect from './LanguageSelect.vue';
 import { useRouter, useRoute } from 'vue-router';
 import { useAppStore } from '@/store/modules/app';
 import { useAuthStore } from '@/store/modules/auth';
@@ -14,6 +18,9 @@ import ReminderBell from '@/components/notifications/ReminderBell.vue';
 import AlertNotificationBell from '@/components/notifications/AlertNotificationBell.vue';
 
 const router = useRouter();
+const { t } = useI18n();
+const settingsOpen = ref(false);
+const currentLanguage = computed(() => t(`common.language.names.${effectiveLocale.value}`));
 const route = useRoute();
 const appStore = useAppStore();
 const authStore = useAuthStore();
@@ -86,8 +93,8 @@ const breadcrumbs = computed(() => {
 
 // 用户信息
 const userInfo = computed(() => ({
-  name: authStore.user?.fullName || authStore.user?.username || '用户',
-  role: authStore.roleMetadata?.displayName || '未知角色',
+  name: authStore.user?.fullName || authStore.user?.username || t('common.header.user'),
+  role: authStore.roleMetadata?.displayName || t('common.header.role'),
   factoryId: authStore.factoryId
 }));
 const showF006Demo = computed(() => authStore.factoryId === 'F006' && authStore.currentRole === 'factory_super_admin' && Number(authStore.user?.id) === 1309);
@@ -114,14 +121,14 @@ function returnToPlatform(): void {
 // 退出登录
 async function handleLogout() {
   try {
-    await ElMessageBox.confirm('确定要退出登录吗？', '提示', {
-      confirmButtonText: '确定',
-      cancelButtonText: '取消',
+    await ElMessageBox.confirm(t('common.header.confirmLogout'), t('common.header.notice'), {
+      confirmButtonText: t('common.action.ok'),
+      cancelButtonText: t('common.action.cancel'),
       type: 'warning'
     });
 
     await authStore.logout();
-    ElMessage.success('已退出登录');
+    ElMessage.success(t('common.header.signedOut'));
     router.push('/login');
   } catch (e) {
     // 用户取消
@@ -145,16 +152,16 @@ async function handleLogout() {
           :key="`${index}-${item.title}`"
           :to="item.path || undefined"
         >
-          {{ item.title }}
+          {{ navigationLabel(item.title) }}
         </el-breadcrumb-item>
       </el-breadcrumb>
-      <el-tooltip v-if="!appStore.isMobile && pinnablePath" :content="currentPinned ? '从常用移除' : '加入常用（保存在这台电脑的浏览器里）'" placement="bottom">
+      <el-tooltip v-if="!appStore.isMobile && pinnablePath" :content="t(currentPinned ? 'common.header.unpin' : 'common.header.pinHint')" placement="bottom">
         <button
           type="button"
           class="pin-toggle"
           :class="{ 'is-pinned': currentPinned }"
           :aria-pressed="currentPinned"
-          :aria-label="currentPinned ? '从常用移除' : '加入常用'"
+          :aria-label="t(currentPinned ? 'common.header.unpin' : 'common.header.pin')"
           @click="pinnedMenu.toggle(pinnablePath!)"
         >
           <el-icon><StarFilled v-if="currentPinned" /><Star v-else /></el-icon>
@@ -165,19 +172,19 @@ async function handleLogout() {
     <div class="header-right">
       <div v-if="factoryView.isViewingFactory" class="factory-view-status" role="status">
         <el-icon><Box /></el-icon>
-        <span><strong>{{ factoryView.factoryName }}</strong> · 只读查看</span>
-        <el-tag size="small" type="warning">平台身份保留</el-tag>
+        <span><strong>{{ factoryView.factoryName }}</strong> · {{ t('common.header.readOnly') }}</span>
+        <el-tag size="small" type="warning">{{ t('common.header.platformIdentity') }}</el-tag>
         <el-button size="small" type="primary" plain @click="returnToPlatform">
-          <el-icon><ArrowLeft /></el-icon> 返回平台
+          <el-icon><ArrowLeft /></el-icon> {{ t('common.header.returnPlatform') }}
         </el-button>
       </div>
-      <el-tooltip v-if="showF006Demo" content="流程演示" placement="bottom">
+      <el-tooltip v-if="showF006Demo" :content="t('common.header.demo')" placement="bottom">
         <el-button class="demo-flow-entry" type="primary" plain size="small" @click="router.push('/demo-flow')">
-          <el-icon><VideoPlay /></el-icon><span>流程演示</span>
+          <el-icon><VideoPlay /></el-icon><span>{{ t('common.header.demo') }}</span>
         </el-button>
       </el-tooltip>
       <!-- 暗色模式切换 -->
-      <el-tooltip :content="appStore.theme === 'light' ? '暗色模式' : '亮色模式'" placement="bottom">
+      <el-tooltip :content="t(appStore.theme === 'light' ? 'common.header.dark' : 'common.header.light')" placement="bottom">
         <el-icon class="header-action" @click="appStore.toggleTheme()">
           <Moon v-if="appStore.theme === 'light'" />
           <Sunny v-else />
@@ -191,12 +198,13 @@ async function handleLogout() {
       <ReminderBell v-if="!factoryView.isViewingFactory" />
 
       <!-- 刷新按钮 -->
-      <el-tooltip content="刷新页面" placement="bottom">
+      <el-tooltip :content="t('common.header.refresh')" placement="bottom">
         <el-icon class="header-action" @click="handleRefresh">
           <Refresh />
         </el-icon>
       </el-tooltip>
 
+      <LanguageSelect />
       <!-- 用户下拉菜单 -->
       <el-dropdown trigger="click">
         <div class="user-info">
@@ -210,16 +218,23 @@ async function handleLogout() {
           <el-dropdown-menu>
             <el-dropdown-item v-if="userInfo.factoryId">
               <el-icon><Box /></el-icon>
-              工厂: {{ userInfo.factoryId }}
+              {{ t('common.header.factory', { id: userInfo.factoryId }) }}
+            </el-dropdown-item>
+            <el-dropdown-item @click="settingsOpen = true">
+              {{ t('common.language.settings') }}
             </el-dropdown-item>
             <el-dropdown-item divided @click="handleLogout">
               <el-icon><SwitchButton /></el-icon>
-              退出登录
+              {{ t('common.header.logout') }}
             </el-dropdown-item>
           </el-dropdown-menu>
         </template>
       </el-dropdown>
     </div>
+    <el-dialog v-model="settingsOpen" :title="t('common.language.settings')" width="min(24rem, calc(100vw - 2rem))" append-to-body>
+      <LanguageSelect allow-inherit />
+      <p class="mt-2">{{ t('common.language.effective', { language: currentLanguage }) }}</p>
+    </el-dialog>
   </header>
 </template>
 

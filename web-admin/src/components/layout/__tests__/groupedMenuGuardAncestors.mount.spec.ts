@@ -5,6 +5,7 @@ import { createRouter, createMemoryHistory } from 'vue-router';
 import ElementPlus from 'element-plus';
 import AppSidebar from '../AppSidebar.vue';
 import AppHeader from '../AppHeader.vue';
+import { i18n } from '@/i18n';
 import { useNavigationVisibilityStore } from '@/store/modules/navigationVisibility';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
@@ -91,7 +92,7 @@ describe('批发侧栏与顶栏同源、换租户不串布局（真挂载）', (
     ] });
     await router.push('/sales/customers');
     const wrapper = mount({ components: { AppSidebar, AppHeader }, template: '<div><AppSidebar/><AppHeader/></div>' }, {
-      global: { plugins: [pinia, router, ElementPlus], stubs: { AlertNotificationBell: true, ReminderBell: true } },
+      global: { plugins: [pinia, router, ElementPlus, i18n], stubs: { AlertNotificationBell: true, ReminderBell: true, USelect: true } },
     });
     await flushPromises();
     return { wrapper, router };

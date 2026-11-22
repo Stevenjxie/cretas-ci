@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { ref, reactive } from 'vue';
+import { computed, ref, reactive } from 'vue';
+import { useI18n } from 'vue-i18n';
+import LanguageSelect from '@/components/layout/LanguageSelect.vue';
 import { useRouter, useRoute } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
 import { ElMessage } from 'element-plus';
@@ -11,21 +13,23 @@ import iconAiBi from '@/assets/login/feature-ai-bi.webp';
 import iconOutsource from '@/assets/login/feature-outsource.webp';
 import iconAiVision from '@/assets/login/feature-ai-vision.webp';
 
+const { t } = useI18n();
 const router = useRouter();
 const route = useRoute();
 const authStore = useAuthStore();
+const brand = computed(() => authStore.factoryName || t('common.login.brand'));
 
 const formRef = ref();
 const showPassword = ref(false);
 const forgotOpen = ref(false);
 
 const highlights = [
-  { icon: iconWeighing, title: '报工称重', desc: '现场称重直接入账，批次数据实时可查' },
-  { icon: iconTrace, title: '全链溯源', desc: '从原料到成品，一键追到每个批次' },
-  { icon: iconCost, title: '成本分析', desc: '物料、人工、损耗逐项归集，毛利一目了然' },
-  { icon: iconAiBi, title: 'AI 问答 BI', desc: '用一句话问经营数据，直接得到图表和结论' },
-  { icon: iconOutsource, title: '委外协同', desc: '发料、回收、费用对账全程在线' },
-  { icon: iconAiVision, title: 'AI 视觉质检', desc: '拍照即检，异常自动留痕、自动预警' }
+  { icon: iconWeighing, key: 'weighing' },
+  { icon: iconTrace, key: 'trace' },
+  { icon: iconCost, key: 'cost' },
+  { icon: iconAiBi, key: 'bi' },
+  { icon: iconOutsource, key: 'outsource' },
+  { icon: iconAiVision, key: 'vision' }
 ];
 const loading = ref(false);
 
@@ -37,9 +41,9 @@ const loginForm = reactive({
 // 校验规则与旧 el-form 一致：用户名必填；密码必填且至少 6 位（提交时校验）
 function validate(state: { username: string; password: string }) {
   const errors: { name: string; message: string }[] = [];
-  if (!state.username) errors.push({ name: 'username', message: '请输入手机号或用户名' });
-  if (!state.password) errors.push({ name: 'password', message: '请输入密码' });
-  else if (state.password.length < 6) errors.push({ name: 'password', message: '密码长度至少6位' });
+  if (!state.username) errors.push({ name: 'username', message: t('validation.login.account') });
+  if (!state.password) errors.push({ name: 'password', message: t('validation.login.password') });
+  else if (state.password.length < 6) errors.push({ name: 'password', message: t('validation.login.passwordLength') });
   return errors;
 }
 
@@ -58,7 +62,7 @@ async function handleLogin() {
     const success = await authStore.login(loginForm.username, loginForm.password);
 
     if (success) {
-      ElMessage.success('登录成功');
+      ElMessage.success(t('common.login.success'));
 
       // 跳转到原页面或首页
       const redirect = route.query.redirect as string;
@@ -87,14 +91,14 @@ async function handleLogin() {
     <!-- 左侧品牌展示区（窄屏隐藏） -->
     <section class="brand-pane">
       <div class="brand-inner">
-        <h2 class="brand-headline">让每一批货都可追溯，<br />每一分成本都算得清</h2>
-        <p class="brand-sub">面向食品加工企业的一体化经营管理平台</p>
+        <h2 class="brand-headline">{{ t('common.login.headline1') }}<br />{{ t('common.login.headline2') }}</h2>
+        <p class="brand-sub">{{ t('common.login.subtitle') }}</p>
         <ul class="highlight-grid">
-          <li v-for="h in highlights" :key="h.title" class="highlight">
+          <li v-for="h in highlights" :key="h.key" class="highlight">
             <span class="highlight-icon"><img :src="h.icon" alt="" class="highlight-img" /></span>
             <span class="highlight-copy">
-              <span class="highlight-title">{{ h.title }}</span>
-              <span class="highlight-desc">{{ h.desc }}</span>
+              <span class="highlight-title">{{ t(`common.login.features.${h.key}.title`) }}</span>
+              <span class="highlight-desc">{{ t(`common.login.features.${h.key}.description`) }}</span>
             </span>
           </li>
         </ul>
@@ -105,14 +109,15 @@ async function handleLogin() {
     <!-- 右侧登录面板 -->
     <section class="form-pane">
       <div class="form-top">
-        <img :src="authStore.factoryLogoUrl" :alt="authStore.brandTitle" class="login-logo" />
-        <span class="form-brand">{{ authStore.brandTitle }}</span>
+        <img :src="authStore.factoryLogoUrl" :alt="brand" class="login-logo" />
+        <span class="form-brand">{{ brand }}</span>
+        <LanguageSelect class="ml-auto" />
       </div>
 
       <div class="form-main">
         <div class="form-box">
-          <p class="login-subtitle">白垩纪AI Agent · 企业级智能管理平台</p>
-          <h1 class="login-title">欢迎登录</h1>
+          <p class="login-subtitle">{{ t('common.login.platform') }}</p>
+          <h1 class="login-title">{{ t('common.login.welcome') }}</h1>
 
           <UForm
             ref="formRef"
@@ -123,10 +128,10 @@ async function handleLogin() {
             @keyup.enter="handleLogin"
             @submit.prevent
           >
-            <UFormField label="账号" name="username">
+            <UFormField :label="t('common.login.account')" name="username">
               <UInput
                 v-model="loginForm.username"
-                placeholder="请输入手机号或用户名"
+                :placeholder="t('common.login.accountPlaceholder')"
                 size="xl"
                 icon="i-lucide-user"
                 class="w-full"
@@ -134,11 +139,11 @@ async function handleLogin() {
               />
             </UFormField>
 
-            <UFormField label="密码" name="password">
+            <UFormField :label="t('common.login.password')" name="password">
               <UInput
                 v-model="loginForm.password"
                 :type="showPassword ? 'text' : 'password'"
-                placeholder="请输入密码"
+                :placeholder="t('common.login.passwordPlaceholder')"
                 size="xl"
                 icon="i-lucide-lock"
                 class="w-full"
@@ -151,7 +156,7 @@ async function handleLogin() {
                     variant="link"
                     size="sm"
                     :icon="showPassword ? 'i-lucide-eye-off' : 'i-lucide-eye'"
-                    :aria-label="showPassword ? '隐藏密码' : '显示密码'"
+                    :aria-label="t(showPassword ? 'common.login.hidePassword' : 'common.login.showPassword')"
                     @click="showPassword = !showPassword"
                   />
                 </template>
@@ -160,16 +165,15 @@ async function handleLogin() {
 
             <!-- 登录状态始终保留（语义不变），与忘记密码同一行分居两端 -->
             <div class="login-row">
-              <span class="login-hint">登录状态将保留，可随时退出登录</span>
+              <span class="login-hint">{{ t('common.login.hint') }}</span>
               <!-- UX P2-4: 忘记密码提示 — prod 无自助 reset, 引导联系管理员 -->
               <UPopover v-model:open="forgotOpen">
-                <a class="forgot-link" role="button" tabindex="0" @keyup.enter.stop="forgotOpen = !forgotOpen">忘记密码?</a>
+                <a class="forgot-link" role="button" tabindex="0" @keyup.enter.stop="forgotOpen = !forgotOpen">{{ t('common.login.forgot') }}</a>
                 <template #content>
                   <div class="forgot-pop">
-                    <p class="forgot-pop-title">请联系您的工厂管理员</p>
+                    <p class="forgot-pop-title">{{ t('common.login.forgotTitle') }}</p>
                     <p class="forgot-pop-text">
-                      由于账号权限与工厂绑定, 密码重置需通过管理员在"人事管理 → 账号管理"中操作.
-                      如您就是管理员, 请联系平台 superadmin.
+                      {{ t('common.login.forgotText') }}
                     </p>
                   </div>
                 </template>
@@ -183,14 +187,14 @@ async function handleLogin() {
               class="login-button"
               @click="handleLogin"
             >
-              {{ loading ? '登录中...' : '登 录' }}
+              {{ t(loading ? 'common.login.loading' : 'common.login.submit') }}
             </UButton>
           </UForm>
         </div>
       </div>
 
       <div class="login-footer">
-        <p>© 2026 白垩纪科技. All rights reserved.</p>
+        <p>{{ t('common.login.copyright') }}</p>
       </div>
     </section>
   </div>

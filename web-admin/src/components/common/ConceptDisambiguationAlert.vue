@@ -22,6 +22,9 @@
 import { computed } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
+import { i18n } from '@/i18n';
+
+const { t } = i18n.global;
 
 /**
  * 已经熟悉这些概念区分、明确要求不再看到引导横幅的工厂 (张权 2026-08-04)。
@@ -59,13 +62,13 @@ const hidden = computed(() => HINT_OPTED_OUT_FACTORY_IDS.has(authStore.factoryId
     class="concept-alert"
   >
     <template #title>
-      <strong>这里是「{{ hereName }}」管理</strong> — {{ here }}
+      <strong>{{ t('common.concept.title', { name: hereName }) }}</strong> — {{ here }}
     </template>
     <template #description>
       <span class="concept-hint">
-        如果你想录入的是<strong>{{ other }}</strong>，请到
+        {{ t('common.concept.intro') }}<strong>{{ other }}</strong>{{ t('common.concept.beforeLink') }}
         <UButton variant="link" size="xs" class="concept-link" @click="router.push(otherPath)">{{ otherName }}</UButton>
-        创建。<template v-if="consequence">{{ consequence }}。</template>
+        {{ t('common.concept.afterLink') }}<template v-if="consequence">{{ t('common.concept.consequence', { consequence }) }}</template>
       </span>
     </template>
   </UAlert>

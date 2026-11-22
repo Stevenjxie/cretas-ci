@@ -1,0 +1,5 @@
+{
+  "validation.login.account": "请输入手机号或用户名",
+  "validation.login.password": "请输入密码",
+  "validation.login.passwordLength": "密码长度至少6位"
+}

@@ -1,0 +1,5 @@
+{
+  "validation.login.account": "Inserisci il numero di telefono o il nome utente",
+  "validation.login.password": "Inserisci la password",
+  "validation.login.passwordLength": "Usa almeno 6 caratteri"
+}

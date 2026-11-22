@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import loginMessages from '@/locales/zh-CN/common.json'
 
 function source(path: string): string {
   return readFileSync(resolve(process.cwd(), path), 'utf8')
@@ -16,7 +17,8 @@ describe('factory account invitation UI contract', () => {
     expect(page).toContain('员工在手机端用该手机号注册并设置密码')
     expect(page).toContain('手机号将作为员工的登录账号')
     expect(menu).toContain("title: '账号邀请'")
-    expect(login).toContain('placeholder="请输入手机号或用户名"')
+    expect(login).toContain(':placeholder="t(\'common.login.accountPlaceholder\')"')
+    expect(loginMessages['common.login.accountPlaceholder']).toBe('请输入手机号或用户名')
   })
 
   // 2026-08-02: 角色清单从 `[{value, label}]` 改成纯码数组 INVITABLE_ROLE_CODES,

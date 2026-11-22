@@ -231,8 +231,22 @@ jobs:
           cache-dependency-path: web-admin/package-lock.json
       - if: ${{ needs.changes.outputs.run != 'false' }}
         run: npm ci --legacy-peer-deps
-      # 只跑单测。build / vue-tsc 仍留在 ci.yml 的 full_audit 里 ——
-      # 本 workflow 的目的是让「套件绿」重新成为可信信号, 不是把整轮审计搬到每次 push。
+      - name: Check new hardcoded Chinese UI copy
+        if: ${{ needs.changes.outputs.run != 'false' }}
+        working-directory: .
+        env:
+          I18N_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          I18N_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            # The synthetic merge can use a newer base than the event payload.
+            # cat-file preserves parent IDs in the shallow checkout.
+            [[ "$(git cat-file commit HEAD | sed -n '3s/^parent //p')" == "$I18N_PR_HEAD_SHA" ]]
+            I18N_BASE_SHA=$(git cat-file commit HEAD | sed -n '2s/^parent //p')
+          fi
+          [[ "$I18N_BASE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          git fetch --no-tags --depth=1 origin "$I18N_BASE_SHA"
+          node web-admin/scripts/check-hardcoded-chinese.mjs "$I18N_BASE_SHA" HEAD
       - name: Vitest unit tests
         if: ${{ needs.changes.outputs.run != 'false' }}
         # WSL reports 16 CPUs while the isolated runner has a six-CPU cgroup quota.
@@ -246,10 +260,6 @@ jobs:
       #
       # 加进来的前提是它在目标环境**已经是绿的**(上闸前实测 origin/main
       # 30029ea43e: exit 0 无输出), 否则是把「不可信的绿」换成「挡所有人的红」。
-      #
-      # 只加 typecheck 不加 `npm run build`: 前者约 40s 且能抓到真缺陷; 后者是
-      # 打包耗时更长, 而 web-dist.yml 已经在每次 web-admin push 上真的构建一次,
-      # 构建坏了那边会红 —— 再加一遍是重复承载。
       - name: Type check (vue-tsc)
         if: ${{ needs.changes.outputs.run != 'false' }}
         env:
@@ -262,3 +272,9 @@ jobs:
           # Hosted runners have 16 GB and vitest has finished by this step.
           NODE_OPTIONS: --max-old-space-size=6144
         run: npx vue-tsc -b --force
+      # Build the same checked-out merge commit before main's artifact workflow.
+      - name: Build Web Admin
+        if: ${{ needs.changes.outputs.run != 'false' }}
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: npm run build

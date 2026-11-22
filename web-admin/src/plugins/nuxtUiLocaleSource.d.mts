@@ -5,3 +5,4 @@ export interface NuxtUiLocale {
 }
 export const zh_cn: NuxtUiLocale;
 export const en: NuxtUiLocale;
+export const it: NuxtUiLocale;

@@ -3,6 +3,7 @@ import { computed, nextTick, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { Plus } from '@element-plus/icons-vue';
 import { useWorkspaceStore } from '@/store/modules/workspace';
+import { navigationLabel, translateNavigation as t } from '@/i18n/navigation';
 
 const router = useRouter();
 const workspace = useWorkspaceStore();
@@ -23,8 +24,8 @@ const tabLabels = computed(() => {
     const originalSuffix = !base && tab.key === tab.path
       && copiedGroups.has(JSON.stringify([tab.path, tab.title])) ? ' 1' : '';
     return [tab.key, suffix
-      ? { text: base || tab.title, suffix }
-      : { text: tab.title, suffix: originalSuffix }] as const;
+      ? { text: navigationLabel(base || tab.title), suffix }
+      : { text: navigationLabel(tab.title), suffix: originalSuffix }] as const;
   }));
 });
 
@@ -68,7 +69,7 @@ function onDrop(event: DragEvent, beforeKey: string): void {
 </script>
 
 <template>
-  <nav ref="tabBar" class="workspace-tabs" aria-label="已打开任务">
+  <nav ref="tabBar" class="workspace-tabs" :aria-label="t('nav.tabs.open')">
     <div class="workspace-tab-scroll">
       <div
         v-for="tab in workspace.tabs"
@@ -76,36 +77,36 @@ function onDrop(event: DragEvent, beforeKey: string): void {
         class="workspace-tab-container"
         :class="{ active: workspace.activeKey === tab.key }"
         draggable="true"
-        :title="`${tabLabels[tab.key]?.text || tab.title}${tabLabels[tab.key]?.suffix || ''} · 可拖到右侧作为只读参考`"
+        :title="t('nav.tabs.reference', { title: (tabLabels[tab.key]?.text || tab.title) + (tabLabels[tab.key]?.suffix || '') })"
         @dragstart="onDragStart($event, tab.key)"
         @dragend="workspace.endDrag"
         @dragover.prevent
         @drop="onDrop($event, tab.key)"
       >
         <button type="button" class="workspace-tab" :data-workspace-key="tab.key" @click="activate(tab.key)">
-        <span v-if="tab.dirty" class="task-dot" aria-label="未完成任务" />
+        <span v-if="tab.dirty" class="task-dot" :aria-label="t('nav.tabs.unfinished')" />
         <span class="workspace-tab-title"><span class="workspace-tab-text">{{ tabLabels[tab.key]?.text }}</span><span v-if="tabLabels[tab.key]?.suffix" class="workspace-tab-number">{{ tabLabels[tab.key]?.suffix }}</span></span>
         </button>
         <button
           v-if="workspace.tabs.length > 1"
           class="workspace-tab-close"
           type="button"
-          aria-label="关闭任务"
+          :aria-label="t('nav.tabs.close')"
           @click.stop="close(tab.key)"
           @dragstart.stop.prevent
         >×</button>
       </div>
-      <el-tooltip content="复制当前页面为一个新任务；打开其他页面请直接使用左侧菜单" placement="bottom">
+      <el-tooltip :content="t('nav.tabs.duplicateHint')" placement="bottom">
         <el-button
           class="new-task-button"
           :icon="Plus"
           :disabled="!canDuplicate"
-          aria-label="复制当前页面为新任务"
+          :aria-label="t('nav.tabs.duplicate')"
           @click="duplicateCurrent"
         />
       </el-tooltip>
     </div>
-    <span class="workspace-hint">拖动标签可排序，拖到右侧可同屏参考</span>
+    <span class="workspace-hint">{{ t('nav.tabs.drag') }}</span>
   </nav>
 </template>
 

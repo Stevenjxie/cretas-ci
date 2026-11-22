@@ -7,6 +7,7 @@ import { SHIPMENT_COST_SOURCE_INCOMPLETE } from './financeReportCodes';
 
 import { get } from '@/api/request';
 import axios from 'axios';
+import { languageHeader, requestLanguage } from '@/i18n/network';
 
 export interface LineItem {
   accountCode: string;
@@ -244,7 +245,7 @@ export async function exportBalanceSheet(
 ): Promise<void> {
   const response = await axios.get(
     `/api/mobile/${factoryId}/finance/report/balance-sheet/export`,
-    { params: { year, month }, responseType: 'blob' },
+    { params: { year, month }, responseType: 'blob', headers: { [languageHeader]: requestLanguage() } },
   );
   const blob = new Blob([response.data], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -271,7 +272,7 @@ export async function exportCashFlow(
 ): Promise<void> {
   const response = await axios.get(
     `/api/mobile/${factoryId}/finance/report/cash-flow/export`,
-    { params: { startYear, startMonth, endYear, endMonth }, responseType: 'blob' },
+    { params: { startYear, startMonth, endYear, endMonth }, responseType: 'blob', headers: { [languageHeader]: requestLanguage() } },
   );
   const blob = new Blob([response.data], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

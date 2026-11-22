@@ -17,30 +17,36 @@ import { registerEChartsTheme } from './utils/echarts-theme';
 import { installClientErrorReporter } from './utils/clientErrorReporter';
 import { installPlatformFactoryViewNetworkGuard } from './utils/platformFactoryViewNetwork';
 import { installSandboxNetworkBoundary } from './demo/f006SandboxNetwork';
+import { i18n, loadLocaleModule } from './i18n';
+import { installFetchLocale } from './i18n/network';
+import { bindLocaleIdentity } from './i18n/factoryPreference';
+import { setLocaleContext } from './i18n/preferences';
+import { elementLocale } from './i18n/elementLocale';
 
 // Install before async app bootstrap so pages that still use native fetch/XHR
 // cannot issue an unscoped request during initial route/component effects.
 installPlatformFactoryViewNetworkGuard();
 installSandboxNetworkBoundary();
+setLocaleContext();
+installFetchLocale();
 
 // 异步引导函数
 async function bootstrap() {
   // 1. 创建 Vue 应用
   const app = createApp(App);
+  app.use(i18n);
 
   // 2. 加载并注册 Element Plus（必须在其他依赖之前）
   const ElementPlus = await import('element-plus');
   await import('element-plus/dist/index.css');
-  const zhCn = await import('element-plus/es/locale/lang/zh-cn');
-
   app.use(ElementPlus.default, {
-    locale: zhCn.default,
+    get locale() { return elementLocale.value; },
   });
 
   // Nuxt UI 4（外壳与新页面用；Element 继续负责高密度业务表格/表单）
   const nuxtUi = await import('@nuxt/ui/vue-plugin');
   app.use(nuxtUi.default);
-  // Nuxt UI 内置文案(搜索框占位、分页、空状态、关闭按钮 aria 等)统一中文; 详见 plugins/nuxtUiLocale.ts
+  // Keep app-level locale available to programmatically mounted components.
   const nuxtUiLocale = await import('./plugins/nuxtUiLocale');
   app.use(nuxtUiLocale.default);
 
@@ -125,6 +131,7 @@ async function bootstrap() {
   // current authenticated factory getter and never accept anonymous browser intake.
   const { useAuthStore } = await import('./store/modules/auth');
   const authStore = useAuthStore();
+  const waitForLocale = bindLocaleIdentity(authStore);
   installClientErrorReporter(app, () => ({
     factoryId: authStore.factoryId,
     isAuthenticated: authStore.isAuthenticated,
@@ -144,7 +151,9 @@ async function bootstrap() {
     accessToken: localStorage.getItem('cretas_access_token'),
   }));
 
+  router.beforeEach(waitForLocale);
   setupRouterGuards(router);
+  router.beforeResolve(to => loadLocaleModule(to.path.split('/')[1]));
   app.use(router);
 
   // 6. Register ECharts theme (fire-and-forget, lazy loads echarts off the critical path)

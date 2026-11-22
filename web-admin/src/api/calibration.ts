@@ -6,6 +6,7 @@
  * 因此使用独立的 axios 实例，baseURL 为空以避免 /api/mobile 前缀叠加
  */
 import axios from 'axios';
+import { languageHeader, requestLanguage } from '@/i18n/network';
 import type { ApiResponse } from '@/types/api';
 import type {
   CalibrationDashboardData,
@@ -39,6 +40,7 @@ const calibrationRequest = axios.create({
 
 // 请求拦截器 (auth handled by cookies, no localStorage needed)
 calibrationRequest.interceptors.request.use((config) => {
+  config.headers[languageHeader] = requestLanguage();
   return config;
 });
 

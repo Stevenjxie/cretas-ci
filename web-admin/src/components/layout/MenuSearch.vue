@@ -5,6 +5,7 @@
  * 结果带「组 › 项」路径，支持中文、全拼、首字母。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { translateNavigation as t } from '@/i18n/navigation';
 import type { MenuItem } from './menuConfig';
 import { matchesAnyTextOrPinyin } from '@/utils/pinyinSearch';
 
@@ -15,7 +16,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ (e: 'select', path: string): void }>();
 
-interface Entry { path: string; title: string; trail: string }
+interface Entry { path: string; title: string; trail: string; sourceTitle: string }
 
 const visible = ref(false);
 const query = ref('');
@@ -32,7 +33,7 @@ const entries = computed<Entry[]>(() => {
       // 同一 path 只留第一处（F006 演示菜单与正式菜单可能同路径；审查 #1692 第 5 条）
       else if (!seen.has(item.path)) {
         seen.add(item.path);
-        out.push({ path: item.path, title, trail: parents.join(' › ') });
+        out.push({ path: item.path, title, trail: parents.join(' › '), sourceTitle: item.title });
       }
     }
   };
@@ -43,7 +44,7 @@ const entries = computed<Entry[]>(() => {
 const results = computed<Entry[]>(() => {
   const q = query.value.trim();
   if (!q) return entries.value.slice(0, 30);
-  return entries.value.filter((e) => matchesAnyTextOrPinyin([e.title, e.trail], q)).slice(0, 30);
+  return entries.value.filter((e) => matchesAnyTextOrPinyin([e.title, e.trail, e.sourceTitle], q)).slice(0, 30);
 });
 
 async function open(): Promise<void> {
@@ -91,18 +92,18 @@ defineExpose({ open });
     type="button"
     class="menu-search-trigger"
     :class="{ 'is-collapsed': collapsed }"
-    aria-label="搜索菜单（Ctrl+K）"
-    title="搜索菜单（Ctrl+K）"
+    :aria-label="t('nav.search.shortcut')"
+    :title="t('nav.search.shortcut')"
     @click="open"
   >
     <UIcon name="i-lucide-search" class="menu-search-icon" />
-    <span v-if="!collapsed" class="menu-search-text">搜索菜单</span>
+    <span v-if="!collapsed" class="menu-search-text">{{ t('nav.search.label') }}</span>
     <UKbd v-if="!collapsed" value="Ctrl K" size="sm" />
   </button>
 
   <el-dialog
     v-model="visible"
-    title="搜索菜单"
+    :title="t('nav.search.label')"
     width="520px"
     append-to-body
     class="menu-search-dialog"
@@ -112,12 +113,12 @@ defineExpose({ open });
     <el-input
       ref="inputRef"
       v-model="query"
-      placeholder="输入菜单名、拼音或首字母"
+      :placeholder="t('nav.search.placeholder')"
       clearable
       @input="activeIndex = 0"
       @keydown="onInputKeydown"
     />
-    <ul v-if="results.length" class="menu-search-results" role="listbox" aria-label="菜单搜索结果">
+    <ul v-if="results.length" class="menu-search-results" role="listbox" :aria-label="t('nav.search.results')">
       <li
         v-for="(entry, index) in results"
         :key="entry.path"
@@ -131,7 +132,7 @@ defineExpose({ open });
         <span v-if="entry.trail" class="menu-search-trail">{{ entry.trail }}</span>
       </li>
     </ul>
-    <p v-else class="menu-search-empty">没有找到「{{ query }}」。只搜索你当前侧栏里能看到的菜单。</p>
+    <p v-else class="menu-search-empty">{{ t('nav.search.empty', { query }) }}</p>
   </el-dialog>
 </template>
 

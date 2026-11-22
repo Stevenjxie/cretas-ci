@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { Component } from 'vue';
+import { navigationLabel, translateNavigation as t } from '@/i18n/navigation';
 import type { MenuItem } from './menuConfig';
 
 defineOptions({ name: 'SidebarMenuNode' });
@@ -23,7 +24,7 @@ function badgeLabel(value: number | 'unknown' | null): string {
 
 <template>
   <div v-if="item.groupLabel" class="menu-group-label" :class="{ 'is-hidden-group': collapsed }" :aria-hidden="collapsed">
-    {{ item.groupLabel }}
+    {{ navigationLabel(item.groupLabel) }}
   </div>
 
   <el-sub-menu
@@ -37,7 +38,7 @@ function badgeLabel(value: number | 'unknown' | null): string {
         <component :is="iconMap[item.icon]" />
       </el-icon>
       <span class="menu-title-copy">{{ titleForItem(item) }}</span>
-      <span v-if="badgeForItem(item) !== null" class="menu-task-badge" :class="{ 'menu-task-badge--unknown': badgeForItem(item) === 'unknown' }" :title="badgeForItem(item) === 'unknown' ? '待办数量暂时无法确认' : undefined">{{ badgeLabel(badgeForItem(item)) }}</span>
+      <span v-if="badgeForItem(item) !== null" class="menu-task-badge" :class="{ 'menu-task-badge--unknown': badgeForItem(item) === 'unknown' }" :title="badgeForItem(item) === 'unknown' ? t('nav.badge.unknown') : undefined">{{ badgeLabel(badgeForItem(item)) }}</span>
     </template>
 
     <SidebarMenuNode
@@ -58,7 +59,7 @@ function badgeLabel(value: number | 'unknown' | null): string {
     </el-icon>
     <template #title>
       <span class="menu-title-copy">{{ titleForItem(item) }}</span>
-      <span v-if="badgeForItem(item) !== null" class="menu-task-badge" :class="{ 'menu-task-badge--unknown': badgeForItem(item) === 'unknown' }" :title="badgeForItem(item) === 'unknown' ? '待办数量暂时无法确认' : undefined">{{ badgeLabel(badgeForItem(item)) }}</span>
+      <span v-if="badgeForItem(item) !== null" class="menu-task-badge" :class="{ 'menu-task-badge--unknown': badgeForItem(item) === 'unknown' }" :title="badgeForItem(item) === 'unknown' ? t('nav.badge.unknown') : undefined">{{ badgeLabel(badgeForItem(item)) }}</span>
     </template>
   </el-menu-item>
 </template>

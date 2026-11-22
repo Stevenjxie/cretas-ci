@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { navigationLabel, translateNavigation as t } from '@/i18n/navigation';
 import { useRouter, useRoute } from 'vue-router';
 import { useAppStore } from '@/store/modules/app';
 import { useAuthStore } from '@/store/modules/auth';
@@ -380,7 +381,7 @@ function sectionTitleBefore(index: number): string {
   const section: MenuSection | undefined = items[index]?.section;
   if (!section) return '';
   if (index > 0 && items[index - 1]?.section === section) return '';
-  return MENU_SECTION_TITLES[section];
+  return navigationLabel(MENU_SECTION_TITLES[section]);
 }
 
 const navigationIdentity = computed<NavigationVisibilityIdentity>(() => ({
@@ -420,9 +421,9 @@ const LOGISTICS_TITLE_OVERRIDES: Record<string, string> = {
 
 function titleForItem(item: MenuItem): string {
   if (authStore.factoryType === 'LOGISTICS' && LOGISTICS_TITLE_OVERRIDES[item.path]) {
-    return LOGISTICS_TITLE_OVERRIDES[item.path];
+    return navigationLabel(LOGISTICS_TITLE_OVERRIDES[item.path]);
   }
-  return item.title;
+  return navigationLabel(item.title);
 }
 
 function badgeForItem(item: MenuItem): number | 'unknown' | null {
@@ -628,12 +629,12 @@ function handleSelect(index: string) {
             :class="{ 'is-collapsed': isCollapsedSidebar }"
             :aria-hidden="isCollapsedSidebar"
             role="presentation"
-          >常用</div>
+          >{{ t('common.nav.favorite') }}</div>
           <el-menu-item
             v-for="pin in pinnedItems"
             :key="`pin-${pin.path}`"
             :index="`${PINNED_INDEX_PREFIX}${pin.path}`"
-            :aria-label="`常用：${titleForItem(pin)}`"
+            :aria-label="t('common.nav.favoriteItem', { title: titleForItem(pin) })"
             class="pinned-menu-item"
           >
             <el-icon><StarFilled /></el-icon>
@@ -642,8 +643,8 @@ function handleSelect(index: string) {
               <button
                 type="button"
                 class="pinned-remove"
-                :aria-label="`从常用移除：${titleForItem(pin)}`"
-                title="从常用移除"
+                :aria-label="t('common.nav.removeFavorite', { title: titleForItem(pin) })"
+                :title="t('common.header.unpin')"
                 @click.stop="pinnedMenu.toggle(pin.path)"
               >×</button>
             </template>

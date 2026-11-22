@@ -1,11 +1,21 @@
 import { formatDate as _formatDate, formatDateTime as _formatDateTime } from './dateFormat'
 import { toDateString } from '@/utils/dateFormat'
+import { localeDate, localeDateTime, localeNumber } from '@/i18n/format'
+import { defaultLocale, effectiveLocale } from '@/i18n/preferences'
 
 /**
  * 日期格式化 — el-table-column :formatter — "YYYY-MM-DD"
  * null / undefined / '' 显示为 '-'
  */
 export function formatDateCell(_row: unknown, _column: unknown, cellValue: string | Date | null | undefined): string {
+  if (cellValue && effectiveLocale.value !== defaultLocale) {
+    // A date-only value represents a calendar date in every time zone.
+    const dateOnly = typeof cellValue === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(cellValue);
+    const date = new Date(cellValue);
+    if (Number.isFinite(date.getTime())) {
+      return localeDate(date, { dateStyle: 'short', timeZone: dateOnly ? 'UTC' : undefined });
+    }
+  }
   return _formatDate(cellValue instanceof Date ? cellValue.toISOString() : cellValue)
 }
 
@@ -14,6 +24,7 @@ export function formatDateCell(_row: unknown, _column: unknown, cellValue: strin
  * null / undefined / '' 显示为 '-'
  */
 export function formatDateTimeCell(_row: unknown, _column: unknown, cellValue: string | Date | null | undefined): string {
+  if (effectiveLocale.value !== defaultLocale) return localeDateTime(cellValue)
   return _formatDateTime(cellValue instanceof Date ? cellValue.toISOString() : cellValue)
 }
 
@@ -39,7 +50,7 @@ export function formatAmount(val: number | null | undefined): string {
  */
 export function formatQty(_row: unknown, _column: unknown, cellValue: unknown): string {
   if (cellValue == null || cellValue === '') return '-'
-  return Number(cellValue).toLocaleString('zh-CN')
+  return localeNumber(Number(cellValue), { maximumFractionDigits: 3 })
 }
 
 /**

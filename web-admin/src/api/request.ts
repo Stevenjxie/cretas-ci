@@ -4,6 +4,8 @@
  * 注意：不在顶层导入 element-plus，避免循环依赖
  */
 import axios, { AxiosInstance, AxiosError, InternalAxiosRequestConfig, AxiosRequestConfig, AxiosResponse } from 'axios';
+import { languageHeader, requestLanguage } from '@/i18n/network';
+import { i18n } from '@/i18n';
 import { ApiResponse, ApiError } from '@/types/api';
 import type { ApiData } from '@/types/api';
 import { markClientErrorReported, reportClientError, reportRequestFailure } from '@/utils/clientErrorReporter';
@@ -248,6 +250,7 @@ const getRouter = async () => {
 // 请求拦截器
 request.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
+    config.headers[languageHeader] = requestLanguage();
     // Platform factory viewing uses a separate, short-lived token for every
     // business request. Management endpoints intentionally keep the original
     // platform token. Never fall back to the platform token after expiry.
@@ -482,7 +485,7 @@ request.interceptors.response.use(
           {},
           {
             withCredentials: true,
-            headers: { 'X-Client-Type': 'web' }
+            headers: { 'X-Client-Type': 'web', [languageHeader]: requestLanguage() }
           }
         );
 
@@ -612,7 +615,7 @@ request.interceptors.response.use(
     } else if (typeof status === 'number' && status >= 500) {
       message = `服务异常 (${status}),请稍后重试`;
     } else if (isAxiosDefault || !error.message) {
-      message = '网络请求失败,请检查网络连接';
+      message = i18n.global.t('errors.network');
     } else {
       message = error.message;
     }
