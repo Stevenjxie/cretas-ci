@@ -17,6 +17,7 @@ from config import get_settings
 from common.utils.json_parser import robust_json_parse
 from services.context_extractor import ContextInfo
 
+from common.llm_router import is_complete_finish_reason, text_with_finish_reason
 from common.smartbi_analysis_cache import analysis_result, cached_response, result_key
 from . import data_summarizer as ds
 from . import scenario_context as sc
@@ -129,7 +130,7 @@ class InsightGenerator:
                 "success": True,
                 "insights": insights,
                 "totalGenerated": len(insights),
-                "method": "llm" if self.settings.llm_api_key else "statistical",
+                "method": "llm" if any(item.get("source") == "llm" for item in insights) else "statistical",
             }
 
             return result
@@ -176,7 +177,7 @@ class InsightGenerator:
             async for event in self._generate_insights_stream(data, metrics, analysis_context, context_info):
                 if event["event"] == "done":
                     result = json.loads(event["data"])
-                    if result.get("method") == "llm":
+                    if result.get("method") in {"llm", "statistical"}:
                         items = result["insights"]
                         if insight_types:
                             items = [item for item in items if item.get("type") in insight_types]
@@ -295,6 +296,15 @@ class InsightGenerator:
                 yield {"event": "chunk", "data": tail}
 
             stat_insights = generate_statistical_insights(df, metrics)
+            if not completion.completed:
+                yield self._done_event({
+                    "success": True,
+                    "insights": stat_insights,
+                    "totalGenerated": len(stat_insights),
+                    "method": "statistical",
+                    "incomplete": True,
+                }, {})
+                return
             parsed = restore_obj(
                 self._parse_llm_insights(full_response, stat_insights),
                 _scope.placeholder_map,
@@ -441,12 +451,14 @@ class InsightGenerator:
             )
 
             system_role = pb.build_cacheable_system_prompt(tier, scenario)
-            response = await llm.call_llm(
+            response, reason = await text_with_finish_reason(llm.call_llm(
                 prompt, system_role,
                 enable_thinking=False,
                 max_tokens=max_tokens,
                 model_override=self.model_override,
-            )
+            ))
+            if not is_complete_finish_reason(reason):
+                return stat_insights
             parsed = restore_in_scope(self._parse_llm_insights(response, stat_insights))
             # 阶段2 grounding: 调用方 metrics + Python 自算的整体口径比率 (毛利率/净利率) 对账
             from .fact_reconciler import reconcile_insights, overall_ratio_facts, overall_factory_facts

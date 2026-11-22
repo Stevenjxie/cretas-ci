@@ -26,6 +26,7 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
+from common.llm_router import is_complete_finish_reason
 from smartbi.agent.orchestrator import AgentOrchestrator, InsightResponse, RESULT_SOURCE_LLM
 from smartbi.config import get_pg_pool, get_settings
 from common.smartbi_analysis_cache import analysis_result, normalize_question, request_scope, result_key
@@ -100,7 +101,8 @@ async def get_insights_custom(
                                      budget.tokens_cap, int((monotonic() - started) * 1000), data_summary=data)
         else:
             result = await orch.answer_insight(factory_id, q, period, current_data=data)
-            if result.source == RESULT_SOURCE_LLM and result.answer.strip():
+            if (result.source == RESULT_SOURCE_LLM and result.answer.strip()
+                    and is_complete_finish_reason(result.finish_reason)):
                 await cached.store({"answer": result.answer})
         return {**result.to_dict(), **cached.response_fields}
 

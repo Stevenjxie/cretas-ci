@@ -10,6 +10,11 @@ from redis.asyncio import Redis
 from common import smartbi_analysis_cache as storage
 
 
+async def text_with_stop(generate):
+    """Supply a normal terminal signal for tests that replace the text adapter."""
+    return await generate, "stop"
+
+
 class MemoryCache:
     def __init__(self):
         self.values = {}

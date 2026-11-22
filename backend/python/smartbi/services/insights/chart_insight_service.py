@@ -84,6 +84,10 @@ CHART_PROMPT_VERSION = "chart-insight-v3"
 CHART_MODEL_VERSION = "chart-insight-routing-v1"
 
 
+class _IncompleteChartAnswer(Exception):
+    """The provider did not finish a chart analysis."""
+
+
 # ---------------------------------------------------------------------------
 # Data models
 # ---------------------------------------------------------------------------
@@ -978,7 +982,10 @@ class ChartInsightService:
         async with analysis_result(key) as cached:
             if cached.entry.hit:
                 return replace(InsightResult(**cached.entry.value), cache_hit=True, cache_token=cached.entry.token)
-            result = await self._generate_insight(ctx, serve_corpus=serve_corpus)
+            try:
+                result = await self._generate_insight(ctx, serve_corpus=serve_corpus)
+            except _IncompleteChartAnswer:
+                return _comparison_insight(ctx) or InsightUnavailable.RESULT_UNAVAILABLE
             if isinstance(result, InsightResult) and result.source in {"llm", "cache", "template", "rules"}:
                 stored_result = result
                 if result.source == "rules" and cached.entry.leased:
@@ -1054,11 +1061,11 @@ class ChartInsightService:
                 return cached
 
         # LLM call: returns structured {claims, finding, implication, suggestion} or None
-        llm_obj = await self._call_llm(resolved_ctx)
-
-        # C5: count tokens regardless of LLM success/failure — provider charges on attempt,
-        # so budget must reflect all LLM calls to prevent undercounting.
-        await self._budget_tracker.consume(effective_factory_id, 800)
+        try:
+            llm_obj = await self._call_llm(resolved_ctx)
+        finally:
+            # Count the attempt even when the upstream answer is incomplete.
+            await self._budget_tracker.consume(effective_factory_id, 800)
 
         # C1.2: claims-pinning validation (recompute + numeric-adjacency gate)
         validated = _validate_claims(llm_obj, resolved_ctx) if llm_obj is not None else None
@@ -1251,7 +1258,7 @@ class ChartInsightService:
         finding=null (no fabrication). Returns None on LLM failure or unparseable response.
         """
         try:
-            from common.llm_router import call_chain, SLOT
+            from common.llm_router import call_chain, is_complete_finish_reason, SLOT
             from common.llm_metrics import llm_caller_context
         except ImportError:
             logger.warning("[chart-insight] llm_router not available, skipping LLM call")
@@ -1289,16 +1296,14 @@ class ChartInsightService:
                 resp = await call_chain(_slot, payload)
         except Exception as exc:
             logger.warning("[chart-insight] LLM call failed: %s", exc)
-            return None
+            raise _IncompleteChartAnswer from exc
 
-        if resp is None:
-            return None
+        choice = ((resp or {}).get("choices") or [{}])[0]
+        if not is_complete_finish_reason(choice.get("finish_reason")):
+            raise _IncompleteChartAnswer
 
         try:
-            choices = resp.get("choices", [])
-            if not choices:
-                return None
-            content = choices[0].get("message", {}).get("content", "")
+            content = choice.get("message", {}).get("content", "")
             parsed = _extract_json_object(content)
             if parsed is None:
                 logger.warning(

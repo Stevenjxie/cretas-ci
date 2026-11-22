@@ -60,10 +60,11 @@ import logging
 import os
 import tempfile
 import time
+from contextvars import ContextVar
 from enum import Enum
 from pathlib import Path
 from threading import Lock
-from typing import Any, AsyncIterator, Callable, Dict, List, Optional, Tuple
+from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Optional, Tuple
 from urllib.request import getproxies
 
 import httpx
@@ -2733,6 +2734,27 @@ def _no_candidates_reason(slot: SLOT, chain: Optional[List[str]], tag: str) -> s
     return reason
 
 
+_finish_reason_observer: ContextVar[Optional[Callable[[Optional[str]], None]]] = ContextVar(
+    "llm_finish_reason_observer", default=None,
+)
+
+
+async def text_with_finish_reason(generate: Awaitable[str]) -> Tuple[str, Optional[str]]:
+    """Observe the final provider response through a text-only LLM adapter."""
+    finish_reason = None
+
+    def observe(reason: Optional[str]) -> None:
+        nonlocal finish_reason
+        finish_reason = reason
+
+    token = _finish_reason_observer.set(observe)
+    try:
+        text = await generate
+        return text, finish_reason
+    finally:
+        _finish_reason_observer.reset(token)
+
+
 async def call_chain(
     slot: SLOT,
     payload: Dict[str, Any],
@@ -2748,9 +2770,13 @@ async def call_chain(
     去熔断健康的供应商; 换下一家重试也不再查库); 查不了抛 EgressRedactionError, 一个字节都不发。"""
     names_token = await prefetch_names_for_request()
     try:
-        return await _call_chain_attempts(slot, payload, chain, timeout, total_timeout,
-                                          content_validator, body_validator,
-                                          chart_background=chart_background)
+        body = await _call_chain_attempts(slot, payload, chain, timeout, total_timeout,
+                                         content_validator, body_validator,
+                                         chart_background=chart_background)
+        observe = _finish_reason_observer.get()
+        if observe is not None:
+            observe((body.get("choices") or [{}])[0].get("finish_reason"))
+        return body
     finally:
         reset_prefetched_names(names_token)
 
@@ -3358,6 +3384,11 @@ async def call_aliyun_decision_choice(
 # Streaming variant (Apr 25 2026, E2a)
 # ---------------------------------------------------------------------------
 
+def is_complete_finish_reason(reason: Optional[str]) -> bool:
+    """Return whether the provider explicitly ended a final answer normally."""
+    return reason in ("stop", "end_turn", "stop_sequence")
+
+
 async def call_chain_stream(
     slot: SLOT,
     payload: Dict[str, Any],
@@ -3690,11 +3721,9 @@ async def _call_chain_stream_attempts(
                 _cb_record_success(cb_key)
                 _quota_record_success(cb_key)
                 if include_completion:
-                    normal = (
-                        protocol_done and finish_reason in {"end_turn", "stop_sequence"}
-                        if is_anthropic else
-                        finish_reason == "stop" or (protocol_done and finish_reason is None)
-                    )
+                    normal = (is_complete_finish_reason(finish_reason)
+                              and (not is_anthropic or protocol_done)
+                              and not stream_error_text)
                     if normal:
                         yield {"type": "complete"}
                 return

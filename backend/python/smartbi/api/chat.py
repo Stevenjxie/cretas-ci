@@ -45,6 +45,7 @@ from services.insight_dimensions import (
 from services.insight_generator import InsightGenerator
 from smartbi.services.insights.llm_client import StreamCompletion
 from common.smartbi_analysis_cache import analysis_result, cached_response, fingerprint, request_scope, result_key
+from common.llm_router import is_complete_finish_reason, text_with_finish_reason
 
 # Cache
 from common.insight_cache import get_insight_cache
@@ -61,6 +62,7 @@ from smartbi.services.llm_guard import (
 )
 
 logger = logging.getLogger(__name__)
+_INCOMPLETE_ANALYSIS_NOTICE = "AI 分析未完整生成，请重试。"
 router = APIRouter(tags=["Chat"])
 
 
@@ -1318,20 +1320,33 @@ async def general_analysis(request: GeneralAnalysisRequest, http_request: Reques
                 # Use LLM to analyze the text directly
                 try:
                     insight_gen = InsightGenerator()
+                    completed = False
+
                     async def generate_text():
-                        return {"answer": await insight_gen.generate_text_analysis(query)}
+                        nonlocal completed
+                        answer, reason = await text_with_finish_reason(insight_gen.generate_text_analysis(query))
+                        completed = is_complete_finish_reason(reason)
+                        return {"answer": answer}
 
                     key = result_key(cache_scope, "chat-general-text",
                                      (analysis_context, validated_upload_id,
                                       request.enable_thinking, request.thinking_budget),
                                      prompt_version="chat-general-text-v1", model_version="insights-routing-v1",
                                      question=query)
-                    generated = await cached_response(key, generate_text,
-                                                      cacheable=lambda value: bool((value["answer"] or "").strip()))
+                    generated = await cached_response(
+                        key, generate_text,
+                        cacheable=lambda value: completed and bool((value["answer"] or "").strip()),
+                    )
                     llm_result = generated["answer"]
-                    answer = llm_result if llm_result else "分析完成，暂无更多见解。"
+                    incomplete = not (completed or generated["cacheHit"])
+                    answer = (llm_result or "").strip()
+                    if incomplete:
+                        answer = f"{answer}\n\n{_INCOMPLETE_ANALYSIS_NOTICE}".strip()
+                    elif not answer:
+                        answer = "分析完成，暂无更多见解。"
                     response = GeneralAnalysisResponse(
                         success=True,
+                        warning=_INCOMPLETE_ANALYSIS_NOTICE if incomplete else None,
                         answer=answer,
                         aiAnalysis=answer,
                         sessionId=request.session_id,
@@ -1342,12 +1357,13 @@ async def general_analysis(request: GeneralAnalysisRequest, http_request: Reques
                         cacheHit=generated["cacheHit"],
                         cacheToken=generated.get("cacheToken"),
                     )
-                    _chat_cache_set(cache_key, response.dict())
+                    if not incomplete:
+                        _chat_cache_set(cache_key, response.dict())
                     # Distillation capture (training corpus): freshly-generated
                     # LLM answer (text-only, no-data branch). Cache-hit returns
                     # above this point so this is always a fresh teacher pair.
                     # No structured data available → data_context=None → quality=3.
-                    if llm_result and not generated["cacheHit"]:
+                    if llm_result and completed:
                         await _capture_qa_distillation(
                             query, answer, http_request,
                             data_context=None,
@@ -1632,8 +1648,8 @@ async def general_analysis(request: GeneralAnalysisRequest, http_request: Reques
             cacheToken=insights_result.get("cacheToken"),
         )
 
-        # Cache successful result
-        _chat_cache_set(cache_key, response.dict())
+        if insights_result.get("method") == "llm":
+            _chat_cache_set(cache_key, response.dict())
 
         # Distillation capture (training corpus): freshly-generated LLM answer
         # (with-data insights branch). Cache-hit returns near the top of this
@@ -1641,7 +1657,7 @@ async def general_analysis(request: GeneralAnalysisRequest, http_request: Reques
         # Build data_context summary so the corpus pair is self-contained:
         # future model learns to answer FROM data, not hallucinate numbers.
         _qa_data_ctx = _build_qa_data_context(data, insights_result)
-        if not response.cacheHit:
+        if not response.cacheHit and insights_result.get("method") == "llm":
             await _capture_qa_distillation(query, answer, http_request, data_context=_qa_data_ctx)
 
         return response
@@ -2720,7 +2736,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                         # non-stream call site). Cache-serve / degraded paths return
                         # earlier, so reaching here means a complete fresh teacher
                         # pair. Guarded on non-empty full_text. Fire-and-forget.
-                        if full_text and not cache_fields.get("cacheHit"):
+                        if full_text and not cache_fields.get("cacheHit") and not cache_fields.get("incomplete"):
                             await _capture_qa_distillation(
                                 request.effective_query, full_text, http_request
                             )
@@ -3053,7 +3069,8 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
 
                     async def _rl_llm(_p: str, _s: str) -> str:
                         async def generate():
-                            return {"answer": await insight_gen._call_llm(_p, _s, max_tokens=700)}
+                            answer, reason = await text_with_finish_reason(insight_gen._call_llm(_p, _s, max_tokens=700))
+                            return {"answer": answer if is_complete_finish_reason(reason) else ""}
 
                         key = result_key(cache_scope, "chat-row-grounded",
                                          (_p, _s, upload_id, row_data_version),
@@ -3328,7 +3345,14 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     f"have silently exhausted. Treating as silent timeout."
                 )
 
-            if _llm_truncated:
+            provider_incomplete = not completion.completed and not _llm_truncated
+            if provider_incomplete:
+                _llm_truncated = True
+                note = "\n\n" + _INCOMPLETE_ANALYSIS_NOTICE
+                full_text += note
+                yield _sse_event("chunk", note)
+
+            if _llm_truncated and not provider_incomplete:
                 # G2 (Apr 26 2026): try LLM-answer cache fallback BEFORE
                 # serving the timeout message. If the same query has a cached
                 # answer from a prior successful run, replace the truncated/
@@ -3609,7 +3633,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
 
             # Apr 26 2026 v2 conversation memory: write back parent context
             # BEFORE done event for the same reason as cache write above.
-            if _session_can_persist and full_text:
+            if _session_can_persist and full_text and not _llm_truncated:
                 try:
                     from smartbi.services.chat_session_service import ChatSessionService
                     from smartbi.config import get_pg_pool as _get_pool_writeback
@@ -3664,6 +3688,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                 "log_id": _log_id,
                 "warning": _guard_warning,
                 "answer_replaced": _answer_replaced,
+                **({"incomplete": True} if _llm_truncated else {}),
             }
             if full_text.strip() and completion.completed and not _llm_truncated and not _guard_warning:
                 await cached.store({key: value for key, value in final.items() if key != "log_id"})
@@ -3726,6 +3751,10 @@ async def _stream_llm_response(
             text = "".join(chunks)
             if text.strip() and completion.completed:
                 await cached.store({"text": text})
+            if not completion.completed:
+                if cache_fields is not None:
+                    cache_fields["incomplete"] = True
+                yield "\n\n" + _INCOMPLETE_ANALYSIS_NOTICE
         if cache_fields is not None:
             cache_fields.update(cached.response_fields)
 

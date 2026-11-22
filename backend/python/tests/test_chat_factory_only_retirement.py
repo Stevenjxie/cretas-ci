@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import smartbi.api.chat as chat
+from tests.analysis_cache_fixtures import text_with_stop
 from auth_middleware import JWTAuthMiddleware
 from common.insight_cache import get_insight_cache
 
@@ -65,6 +66,7 @@ def test_factory_chat_reaches_mocked_llm_and_returns_answer(monkeypatch):
         return None
 
     monkeypatch.setattr(chat, "InsightGenerator", _Generator)
+    monkeypatch.setattr(chat, "text_with_finish_reason", text_with_stop)
     monkeypatch.setattr("smartbi.config.get_pg_pool", no_pool)
     get_insight_cache().clear()
     response = _client().post(
@@ -87,6 +89,7 @@ def test_legacy_restaurant_table_hint_is_not_a_chat_model_or_route(monkeypatch):
         return None
 
     monkeypatch.setattr(chat, "InsightGenerator", _Generator)
+    monkeypatch.setattr(chat, "text_with_finish_reason", text_with_stop)
     monkeypatch.setattr("smartbi.config.get_pg_pool", no_pool)
     get_insight_cache().clear()
     response = _client().post(

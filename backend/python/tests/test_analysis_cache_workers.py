@@ -275,3 +275,63 @@ async def test_partial_upstream_stream_never_enters_analysis_cache(analysis_cach
             assert calls == 1 and not fresh["cacheHit"], (case, calls)
             warm, calls, reused = analysis_response(case, handle, generation="provider-complete")
             assert calls == 0 and warm["cacheHit"] and reused == content, (case, calls)
+
+
+@pytest.mark.parametrize("case", ["dashboard-json", "dashboard-sse", "chat-text-json", "chat-text-sse",
+                                  "chart", "chat-insight-json"])
+async def test_model_stop_is_cached(analysis_cache, case):
+    if isinstance(analysis_cache, MemoryCache):
+        pytest.skip("set SMARTBI_TEST_ANALYSIS_REDIS_URL to a private Redis for route evidence")
+    url = os.environ["SMARTBI_TEST_ANALYSIS_REDIS_URL"]
+    namespace = {name: getattr(storage, name) for name in ("_VALUES", "_INDEX", "_SEQUENCE", "_REVOKED")}
+    with worker(url, namespace) as handle:
+        fresh, calls, content = analysis_response(case, handle, generation="provider-complete")
+        assert calls == 1 and not fresh["cacheHit"]
+        warm, calls, reused = analysis_response(case, handle)
+        assert calls == 0 and warm["cacheHit"] and reused == content
+        assert warm["cacheToken"] == fresh["cacheToken"]
+
+
+@pytest.mark.parametrize("case,generation", [
+    (case, generation)
+    for generation in ("provider-length", "provider-missing", "provider-filter", "provider-timeout")
+    for case in ("dashboard-json", "dashboard-sse", "chat-text-json", "chat-text-sse", "chart", "chat-insight-json")
+    if generation != "provider-timeout" or case.startswith("dashboard-")
+])
+async def test_incomplete_model_answer_is_regenerated(analysis_cache, case, generation):
+    if isinstance(analysis_cache, MemoryCache):
+        pytest.skip("set SMARTBI_TEST_ANALYSIS_REDIS_URL to a private Redis for route evidence")
+    url = os.environ["SMARTBI_TEST_ANALYSIS_REDIS_URL"]
+    namespace = {name: getattr(storage, name) for name in ("_VALUES", "_INDEX", "_SEQUENCE", "_REVOKED")}
+    method, path, body, _ = CASES[case]
+    with worker(url, namespace) as handle:
+        for _ in range(2):
+            status, raw, calls, _ = request(handle, method, path, body(100), generation=generation)
+            assert status == 200 and calls == 1, (case, calls, raw)
+            if case == "dashboard-sse":
+                frames = [json.loads(line[6:]) for line in raw.splitlines() if line.startswith("data: ")]
+                reply = next(frame for frame in frames if frame["type"] == "done")
+                assert reply["incomplete"] and "AI 分析未完整生成" in raw
+            elif case == "chat-text-sse":
+                reply = next(json.loads(frame.splitlines()[1][6:]) for frame in raw.strip().split("\n\n")
+                             if frame.startswith("event: done\n"))
+                assert reply["incomplete"] and "AI 分析未完整生成" in reply["answer"]
+            elif case == "chart":
+                reply = json.loads(raw)["data"]
+                assert reply["source"] == "rules" and generation not in reply["finding"]
+            elif case == "chat-insight-json":
+                reply = json.loads(raw)
+                assert all(item.get("source") != "llm" for item in reply["insights"])
+                assert generation not in reply["answer"]
+            else:
+                reply = json.loads(raw)
+                if case == "dashboard-json":
+                    assert reply["source"] == "degraded"
+                else:
+                    assert reply["warning"] == "AI 分析未完整生成，请重试。"
+                if generation != "provider-timeout":
+                    assert generation in reply["answer"] and "AI 分析未完整生成" in reply["answer"]
+            assert reply["cacheHit"] is False and not reply.get("cacheToken"), reply
+
+        _, calls, _ = analysis_response(case, handle, generation="provider-complete")
+        assert calls == 1

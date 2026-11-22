@@ -9,6 +9,7 @@ from __future__ import annotations
 import pytest
 
 from smartbi.services.insights.generator import InsightGenerator
+from tests.analysis_cache_fixtures import text_with_stop
 
 
 @pytest.mark.asyncio
@@ -31,6 +32,7 @@ async def test_generator_scope_active_and_restores_realnames(monkeypatch):
     monkeypatch.setattr(
         "smartbi.services.insights.llm_client.call_llm", fake_call_llm,
     )
+    monkeypatch.setattr("smartbi.services.insights.generator.text_with_finish_reason", text_with_stop)
 
     data = [
         {"门店名称": "青花椒大融城店", "营业额": 12000},

@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 import smartbi.api.chat as chat_mod
+from tests.analysis_cache_fixtures import text_with_stop
 from tests.test_upload_auto_select import WEIMEI
 
 FACTORY = "FOOD_0000_001"
@@ -125,6 +126,7 @@ async def ask_stream(monkeypatch, question, tables, llm_answer, plan):
     async def _stream(self, prompt, system_role="", **kw):
         prompts.append(prompt)
         yield llm_answer
+        kw["completion"].completed = True
 
     async def _call(self, prompt, system_role="", **kw):
         return json.dumps(plan, ensure_ascii=False)
@@ -132,6 +134,7 @@ async def ask_stream(monkeypatch, question, tables, llm_answer, plan):
     monkeypatch.setattr("smartbi.config.get_pg_pool", _pool)
     monkeypatch.setattr(chat_mod.InsightGenerator, "_call_llm_stream_text", _stream)
     monkeypatch.setattr(chat_mod.InsightGenerator, "_call_llm", _call)
+    monkeypatch.setattr(chat_mod, "text_with_finish_reason", text_with_stop)
     monkeypatch.setattr(chat_mod, "_chat_cache_get", lambda _k: None)
     monkeypatch.setattr(chat_mod, "_chat_cache_set", lambda *a: None)
     resp = await chat_mod.general_analysis_stream(chat_mod.GeneralAnalysisRequest(query=question), _Request())

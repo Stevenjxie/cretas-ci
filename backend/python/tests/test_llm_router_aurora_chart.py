@@ -353,7 +353,7 @@ async def test_shared_chart_callers_keep_cloud_fallback_and_timeouts(configured_
                 return httpx.Response(503, json={"error": "test provider unavailable"})
             return httpx.Response(200, json={"choices": [{"message": {
                 "content": jsonlib.dumps(replies[consumer]),
-            }}]})
+            }, "finish_reason": "stop"}]})
 
     monkeypatch.setattr(llm_router, "get_llm_http_client", Client)
     if consumer == "recommender":

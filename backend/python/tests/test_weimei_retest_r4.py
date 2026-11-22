@@ -15,6 +15,7 @@ import pytest
 import smartbi.api.chat as chat_mod
 from smartbi.services.upload_aggregate_cache import get_cache
 from smartbi.services.upload_auto_select import UploadCandidate
+from tests.analysis_cache_fixtures import text_with_stop
 from tests.test_upload_auto_select import WEIMEI
 from tests.test_weimei_retest_r3 import XINGFA_FIELDS, xingfa_rows
 from tests.test_weimei_retest_r3b import FILM_FIELDS, FILM_PLAN, FILM_Q, PLAN_FIELDS, film_rows, plan_rows
@@ -116,6 +117,7 @@ async def ask(monkeypatch, question, tables, *, answer="（桩）", plans=None, 
     async def _stream(self, prompt, system_role="", **kw):
         prompts.append(prompt)
         yield answer
+        kw["completion"].completed = True
 
     async def _call(self, prompt, system_role="", **kw):
         calls.append(prompt)
@@ -127,6 +129,7 @@ async def ask(monkeypatch, question, tables, *, answer="（桩）", plans=None, 
     monkeypatch.setattr("smartbi.config.get_pg_pool", _pool)
     monkeypatch.setattr(chat_mod.InsightGenerator, "_call_llm_stream_text", _stream)
     monkeypatch.setattr(chat_mod.InsightGenerator, "_call_llm", _call)
+    monkeypatch.setattr(chat_mod, "text_with_finish_reason", text_with_stop)
     monkeypatch.setattr("smartbi.services.llm_fallback_logger.log_fallback", _log_fallback)
     monkeypatch.setattr(chat_mod, "_chat_cache_get", lambda _k: None)
     monkeypatch.setattr(chat_mod, "_chat_cache_set", lambda *a: None)

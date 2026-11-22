@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 import smartbi.api.chat as chat_mod
 from auth_middleware import JWTAuthMiddleware
 from common import smartbi_analysis_cache as analysis_result_cache
-from tests.analysis_cache_fixtures import MemoryCache
+from tests.analysis_cache_fixtures import MemoryCache, text_with_stop
 
 SECRET = "internal-secret-for-no-capture-test"
 JWT_SECRET = "jwt-secret-for-no-capture-test"
@@ -52,6 +52,7 @@ def spy(monkeypatch):
 
     monkeypatch.setenv("INTERNAL_API_SECRET", SECRET)
     monkeypatch.setattr(chat_mod, "InsightGenerator", _Generator)
+    monkeypatch.setattr(chat_mod, "text_with_finish_reason", text_with_stop)
     monkeypatch.setattr("smartbi.services.distillation_capture.persist_distillation_sample", _persist)
     monkeypatch.setattr("smartbi.config.get_pg_pool", _no_pool)
     monkeypatch.setattr(analysis_result_cache, "get_cache", lambda: cache)

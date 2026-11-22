@@ -46,7 +46,7 @@ from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 import asyncpg
 import httpx
 
-from common.llm_router import call_chain, call_chain_stream, SLOT
+from common.llm_router import call_chain, call_chain_stream, is_complete_finish_reason, SLOT
 from common.llm_metrics import llm_caller_context
 from common.llm_redactor import (
     redaction_scope,
@@ -78,6 +78,7 @@ DEGRADED_MESSAGE_BUDGET_EXHAUSTED = (
 DEGRADED_MESSAGE_LLM_UNAVAILABLE = (
     "AI 服务暂时不可用，请稍后重试。如问题持续，请联系管理员。"
 )
+INCOMPLETE_ANSWER_NOTICE = "AI 分析未完整生成，请重试。"
 
 # Response shape returned to caller (FastAPI serializes as JSON).
 RESULT_SOURCE_CACHE = "cache"
@@ -169,11 +170,13 @@ class InsightResponse:
     elapsed_ms: int
     chart_config: Optional[Dict[str, Any]] = None
     data_summary: Optional[Dict[str, Any]] = None
+    finish_reason: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
+        incomplete = self.source == RESULT_SOURCE_LLM and not is_complete_finish_reason(self.finish_reason)
         return {
-            "answer": self.answer,
-            "source": self.source,
+            "answer": f"{self.answer}\n\n{INCOMPLETE_ANSWER_NOTICE}" if incomplete else self.answer,
+            "source": RESULT_SOURCE_DEGRADED if incomplete else self.source,
             "tokens": self.tokens,
             "tokens_used_today": self.tokens_used_today,
             "tokens_cap": self.tokens_cap,
@@ -296,7 +299,7 @@ class AgentOrchestrator:
         try:
             with redaction_scope():
                 register_values_for_egress(_collect_sensitive_names(data))
-                answer, tokens, resolved_model = await self._call_llm(user_prompt, factory_id)
+                answer, tokens, resolved_model, finish_reason = await self._call_llm(user_prompt, factory_id)
                 answer = restore_in_scope(answer)
         except Exception as e:
             logger.exception("LLM call failed: %s", e)
@@ -312,7 +315,8 @@ class AgentOrchestrator:
 
         # 5. Post-call bookkeeping
         post_budget = await self._budget.consume(factory_id, tokens)
-        if current_data is None:
+        completed = is_complete_finish_reason(finish_reason)
+        if completed and current_data is None:
             await self._cache.put(
                 factory_id, q_hash, answer, chart_config=None, tokens=tokens, ttl_hours=cache_ttl_hours,
             )
@@ -323,10 +327,11 @@ class AgentOrchestrator:
         # _read_corpus_cache hashes (step 2b) so this row serves the next identical-data
         # request (flywheel grows).  Because the key is data-bearing, the next hit can
         # only occur while the data is unchanged → never stale (principle #1).
-        await _capture_insight_distillation(
-            user_prompt, answer, factory_id, tokens,
-            teacher_model=resolved_model,
-        )
+        if completed:
+            await _capture_insight_distillation(
+                user_prompt, answer, factory_id, tokens,
+                teacher_model=resolved_model,
+            )
 
         return InsightResponse(
             answer=answer,
@@ -336,6 +341,7 @@ class AgentOrchestrator:
             tokens_cap=post_budget.tokens_cap,
             elapsed_ms=int((time.monotonic() - t0) * 1000),
             data_summary=data,
+            finish_reason=finish_reason,
         )
 
     # ---------- Data gathering ----------
@@ -431,10 +437,10 @@ class AgentOrchestrator:
 
     async def _call_llm(
         self, user_prompt: str, factory_id: Optional[str] = None
-    ) -> Tuple[str, int, str]:
+    ) -> Tuple[str, int, str, Optional[str]]:
         """Call LLM via multi-provider router (INSIGHTS slot).
 
-        Returns (text, total_tokens, resolved_model_name).
+        Returns (text, total_tokens, resolved_model_name, finish_reason).
         ``resolved_model_name`` is the model field from the API response (the
         actual model the router resolved to — rotates by quota/date), falling
         back to "router:INSIGHTS" if the response does not carry a model field.
@@ -457,19 +463,15 @@ class AgentOrchestrator:
         with llm_caller_context("agent_orchestrator", factory_id):
             body = await call_chain(SLOT.INSIGHTS, payload, timeout=60.0)
 
-        text = (
-            body.get("choices", [{}])[0]
-            .get("message", {})
-            .get("content", "")
-            or ""
-        ).strip()
+        choice = (body.get("choices") or [{}])[0]
+        text = (choice.get("message", {}).get("content") or "").strip()
         usage = body.get("usage") or {}
         tokens = int(usage.get("total_tokens") or 0)
         # Capture the actual model the router resolved to for distillation provenance.
         resolved_model: str = body.get("model") or "router:INSIGHTS"
         if not text:
             raise ValueError("LLM returned empty content")
-        return text, tokens, resolved_model
+        return text, tokens, resolved_model, choice.get("finish_reason")
 
     # ---------- Streaming variant (SSE, Phase 9 Apr 24) ----------
 
@@ -579,7 +581,7 @@ class AgentOrchestrator:
             logger.exception("LLM stream failed: %s", e)
             # Emit degraded tail so client gets a valid terminator
             yield {"type": "delta", "text": "\n\n" + DEGRADED_MESSAGE_LLM_UNAVAILABLE}
-            yield {"type": "done", "tokens": 0,
+            yield {"type": "done", "tokens": 0, "incomplete": True,
                    "elapsed_ms": int((time.monotonic() - t0) * 1000)}
             return
 
@@ -605,8 +607,11 @@ class AgentOrchestrator:
                     user_prompt, answer, factory_id, total_tokens,
                     teacher_model="router:INSIGHTS",
                 )
+        if not completed:
+            yield {"type": "delta", "text": "\n\n" + INCOMPLETE_ANSWER_NOTICE}
         yield {"type": "done", "tokens": total_tokens,
                "elapsed_ms": int((time.monotonic() - t0) * 1000),
+               **({"incomplete": True} if not completed else {}),
                **({"completed_answer": answer} if completed and current_data is not None and answer else {})}
 
     async def _call_llm_stream(
