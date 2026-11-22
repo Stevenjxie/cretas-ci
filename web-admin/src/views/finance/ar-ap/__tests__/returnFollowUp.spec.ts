@@ -45,7 +45,10 @@ describe('退货来源应收读取与导航', () => {
     expect(wrapper.text()).toContain('仅显示退货单 RT-A');
     expect(wrapper.text()).toContain('LATEST-return-a');
     expect(wrapper.text()).toContain('REJECTED-return-a');
-    expect(wrapper.text()).toContain('540.00');
+    expect(wrapper.text()).toContain('-150.00');
+    expect(wrapper.text()).toContain('范围未确认');
+    expect(wrapper.text()).not.toContain('交易后余额（历史快照）');
+    expect(wrapper.text()).not.toContain('540.00');
     expect(api.get.mock.calls.every(([url]) => String(url).endsWith('/return-a/financial-follow-up'))).toBe(true);
     await wrapper.findAll('button').find(button => button.text() === '返回原退货单')!.trigger('click');
     expect(api.push).toHaveBeenCalledWith('/finance/return-refunds/return-a');

@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -17,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
@@ -28,6 +30,7 @@ class ArApFinanceOverviewContractTest {
     @Mock private ArApTransactionRepository transactions;
     @Mock private CustomerRepository customers;
     @Mock private SupplierRepository suppliers;
+    @Mock private FinanceRowScopeQuery rowScope;
 
     private ArApTransaction invoice(String amount, String outstanding) {
         ArApTransaction invoice = new ArApTransaction();
@@ -79,5 +82,25 @@ class ArApFinanceOverviewContractTest {
         assertEquals(BigDecimal.ZERO, result.get("overduePayable"));
         assertEquals(0, result.get("overdueARCount"));
         assertEquals(0, result.get("overdueAPCount"));
+    }
+
+    @Test
+    void sharedOverviewKeepsItsScopeWhenTheRecordOverviewIsRestricted() {
+        var service = new ArApServiceImpl(transactions, customers, suppliers);
+        ReflectionTestUtils.setField(service, "financeRowScopeQuery", rowScope);
+        when(rowScope.creators(FACTORY)).thenReturn(null);
+        when(rowScope.recordCreators(FACTORY)).thenReturn(List.of());
+        when(transactions.sumReceivables(FACTORY)).thenReturn(new BigDecimal("525.00"));
+        when(transactions.sumPayables(FACTORY)).thenReturn(new BigDecimal("1370.00"));
+
+        Map<String, Object> shared = service.getFinanceOverview(FACTORY);
+        assertFalse(shared.containsKey("scopeApplied"));
+        assertEquals(new BigDecimal("525.00"), shared.get("totalReceivable"));
+        verify(rowScope).creators(FACTORY);
+
+        Map<String, Object> records = service.getFinanceRecordOverview(FACTORY);
+        assertEquals(true, records.get("scopeApplied"));
+        assertEquals(BigDecimal.ZERO, records.get("totalReceivable"));
+        verify(rowScope).recordCreators(FACTORY);
     }
 }

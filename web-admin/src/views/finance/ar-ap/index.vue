@@ -171,6 +171,14 @@ let overviewRequest = 0;
 
 // 概览数据
 const overview = ref<TableRow | null>(null);
+const ledgerScope = computed(() => {
+  if (!overview.value) return 'unknown';
+  const applied = overview.value.scopeApplied;
+  if (applied === true) return 'restricted';
+  if (applied === false) return 'all';
+  // 全厂概览省略 scopeApplied 时，仍会明确返回是否有挂账单据。
+  return applied === undefined && typeof overview.value.hasLedgerEntries === 'boolean' ? 'all' : 'unknown';
+});
 // 交易记录
 const transactions = ref<TableRow[]>([]);
 const txPagination = ref({ page: 1, size: 10, total: 0 });
@@ -229,15 +237,15 @@ function isAdjustmentRow(row: TableRow): boolean {
     || row.sourceType === 'RETURN_REFUND_REVERSAL';
 }
 
-function refreshFinancialData() {
-  if (hasReturnContext.value) {
-    txTypeFilter.value = 'CUSTOMER';
-    void loadTransactions();
-    return;
-  }
-  void loadOverview();
+function refreshTransactionView() {
+  if (!hasReturnContext.value) void loadOverview();
   void loadTransactions();
-  void loadAging();
+}
+
+function refreshFinancialData() {
+  if (hasReturnContext.value) txTypeFilter.value = 'CUSTOMER';
+  refreshTransactionView();
+  if (!hasReturnContext.value) void loadAging();
 }
 
 watch(() => [factoryId.value, authStore.user?.id, route?.query.returnOrderId], () => {
@@ -247,6 +255,7 @@ watch(() => [factoryId.value, authStore.user?.id, route?.query.returnOrderId], (
   transactions.value = [];
   overview.value = null;
   overviewError.value = '';
+  overviewLoading.value = false;
   agingData.value = [];
   agingError.value = '';
   agingLoading.value = false;
@@ -260,7 +269,7 @@ watch(() => [factoryId.value, authStore.user?.id, route?.query.returnOrderId], (
     void loadTransactions();
   } else if (activeTab.value === 'receivable' || activeTab.value === 'payable') {
     txTypeFilter.value = activeTab.value === 'receivable' ? 'CUSTOMER' : 'SUPPLIER';
-    void loadTransactions();
+    refreshTransactionView();
   } else if (activeTab.value === 'overview') {
     void loadOverview();
   } else if (activeTab.value === 'aging') {
@@ -282,21 +291,18 @@ onDeactivated(() => {
 let activations = 0;
 onActivated(() => {
   if (activations++ === 0) return;
-  if (hasReturnContext.value || activeTab.value === 'receivable' || activeTab.value === 'payable') void loadTransactions();
+  if (hasReturnContext.value || activeTab.value === 'receivable' || activeTab.value === 'payable') refreshTransactionView();
   else if (activeTab.value === 'aging') void loadAging();
   else void loadOverview();
 });
 
 watch(activeTab, (tab) => {
   if (hasReturnContext.value) return;
-  if (tab === 'receivable') {
-    txTypeFilter.value = 'CUSTOMER';
+  if (tab === 'receivable' || tab === 'payable') {
+    txTypeFilter.value = tab === 'receivable' ? 'CUSTOMER' : 'SUPPLIER';
     txPagination.value.page = 1;
-    loadTransactions();
-  } else if (tab === 'payable') {
-    txTypeFilter.value = 'SUPPLIER';
-    txPagination.value.page = 1;
-    loadTransactions();
+    if (!overview.value && !overviewLoading.value) void loadOverview();
+    void loadTransactions();
   } else if (tab === 'aging') {
     void loadAging();
   } else if (tab === 'overview') {
@@ -323,8 +329,8 @@ async function loadOverview() {
   try {
     const res = await get(`/${sourceFactory}/finance/overview`);
     if (!current()) return;
-    if (res.success) overview.value = res.data;
-    else if (res.success === false) overviewError.value = res.message || '加载财务概览失败';
+    if (res.success && res.data && typeof res.data === 'object' && !Array.isArray(res.data)) overview.value = res.data;
+    else overviewError.value = res.message || '加载财务概览失败';
   } catch (error) {
     if (current()) overviewError.value = error instanceof Error ? error.message : '加载财务概览失败';
   } finally {
@@ -433,7 +439,7 @@ function txColumns(counterparty: string, withActions: boolean): CsTableColumn<Tx
     { id: 'transactionType', header: '类型' },
     { id: 'amount', header: '金额', meta: RIGHT },
   ];
-  if (!overview.value?.scopeApplied) cols.push({ id: 'balanceAfter', header: '交易后余额（历史快照）', meta: RIGHT });
+  if (ledgerScope.value === 'all') cols.push({ id: 'balanceAfter', header: '交易后余额（历史快照）', meta: RIGHT });
   if (transactions.value.some(r => isAdjustmentRow(r))) cols.push({ id: 'approval', header: '审批状态' });
   cols.push(
     { id: 'paymentMethod', header: '支付方式' },
@@ -477,7 +483,9 @@ const agingColumns = computed<CsTableColumn<TxRow>[]>(() => [
             </div>
           </template>
         </UAlert>
-        <UAlert v-if="canViewPrice && overview?.scopeApplied" color="info" variant="soft" icon="i-lucide-info" class="mb-3"
+        <UAlert v-if="canViewPrice && ledgerScope === 'unknown'" color="warning" variant="soft" icon="i-lucide-info" class="mb-3"
+          title="范围未确认，已隐藏交易后余额。" />
+        <UAlert v-else-if="canViewPrice && ledgerScope === 'restricted'" color="info" variant="soft" icon="i-lucide-info" class="mb-3"
           title="仅显示当前授权范围内的账目与金额，不代表全工厂余额。" />
 
         <UTabs v-if="canViewPrice" v-model="activeTab" :items="TAB_ITEMS" variant="link" :ui="{ trigger: 'px-[10px] py-[8px] text-[13px]', content: 'pt-3' }" data-testid="arap-tabs">
@@ -522,7 +530,7 @@ const agingColumns = computed<CsTableColumn<TxRow>[]>(() => [
           <!-- 应收 -->
           <template #receivable>
             <div class="tab-toolbar">
-              <UButton color="neutral" variant="outline" icon="i-lucide-refresh-cw" @click="txTypeFilter = 'CUSTOMER'; loadTransactions()">刷新</UButton>
+              <UButton color="neutral" variant="outline" icon="i-lucide-refresh-cw" @click="refreshTransactionView">刷新</UButton>
             </div>
             <UTable :data="transactions" :columns="txColumns('客户', false)" :loading="loading" class="cs-table" data-testid="arap-receivable-table">
               <template #empty>暂无数据</template>

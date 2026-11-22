@@ -72,7 +72,7 @@ class ArApQueryMoneyContractTest {
         for (String key : List.of("overdueARCount", "overdueAPCount", "payableCount", "receivableCount",
                 "monthlyTransactionCount", "customerCount", "supplierCount")) row.put(key, 2L);
         row.put("transactionsByType", List.of(Map.of("type", "客户回款", "count", 1L, "amount", new BigDecimal("9.5"))));
-        when(service.getFinanceOverview("F006")).thenReturn(row);
+        when(service.getFinanceRecordOverview("F006")).thenReturn(row);
         var result = mvc(allowed, financeWrite).perform(get("/api/mobile/F006/finance/overview").requestAttr("userId", 9L))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data.receivableCount").value(2))
@@ -84,7 +84,7 @@ class ArApQueryMoneyContractTest {
         if (allowed) result.andExpect(jsonPath("$.data.transactionsByType[0].amount").value(9.5));
         else result.andExpect(jsonPath("$.data.transactionsByType[0].amount").value(nullValue()));
         assertThat(row.get("totalReceivable")).isEqualTo(new BigDecimal("123.45"));
-        verify(service).getFinanceOverview("F006");
+        verify(service).getFinanceRecordOverview("F006");
     }
 
     @ParameterizedTest(name = "aging price={0}, finance write={1}")

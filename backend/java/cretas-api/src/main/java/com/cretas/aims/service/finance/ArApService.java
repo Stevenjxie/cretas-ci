@@ -304,6 +304,9 @@ public interface ArApService {
     /** 财务概览统计 */
     Map<String, Object> getFinanceOverview(String factoryId);
 
+    /** Overview for the AR/AP page, using the same effective ownership as its transaction list. */
+    Map<String, Object> getFinanceRecordOverview(String factoryId);
+
     /** 信用检查：客户余额是否超过信用额度 */
     boolean checkCreditLimit(String factoryId, String customerId, BigDecimal additionalAmount);
 }

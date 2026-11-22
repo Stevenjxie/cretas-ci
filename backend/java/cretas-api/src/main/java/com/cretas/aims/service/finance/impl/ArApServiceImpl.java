@@ -1197,7 +1197,7 @@ public class ArApServiceImpl implements ArApService {
                                                              int page, int size) {
         PageRequest pageRequest = PageRequest.of(page - 1, size);
         String cp = counterpartyId == null || counterpartyId.isBlank() ? null : counterpartyId;
-        List<Long> owners = scopeOwners(factoryId);
+        List<Long> owners = recordScopeOwners(factoryId);
         Page<ArApTransaction> result;
         if (owners != null) {
             if (owners.isEmpty()) return PageResponse.of(List.of(), page, size, 0L);
@@ -1217,7 +1217,7 @@ public class ArApServiceImpl implements ArApService {
                                                           int page, int size) {
         PageRequest pageRequest = PageRequest.of(page - 1, size, Sort.by(Sort.Direction.DESC, "transactionDate"));
         Page<ArApTransaction> result;
-        List<Long> owners = scopeOwners(factoryId);
+        List<Long> owners = recordScopeOwners(factoryId);
         if (owners != null) {
             if (owners.isEmpty()) return PageResponse.of(List.of(), page, size, 0L);
             result = transactionRepository.findScopedTransactions(factoryId,
@@ -1420,6 +1420,12 @@ public class ArApServiceImpl implements ArApService {
 
     private List<Long> scopeOwners(String factoryId) {
         return financeRowScopeQuery == null ? null : financeRowScopeQuery.creators(factoryId);
+    }
+
+    private List<Long> recordScopeOwners(String factoryId) {
+        return financeRowScopeQuery == null
+                ? com.cretas.aims.security.BusinessRowScope.recordCreators(null, factoryId)
+                : financeRowScopeQuery.recordCreators(factoryId);
     }
 
     private boolean isRestrictedScope(String factoryId) {
@@ -1637,9 +1643,17 @@ public class ArApServiceImpl implements ArApService {
 
     @Override
     public Map<String, Object> getFinanceOverview(String factoryId) {
+        return buildFinanceOverview(factoryId, scopeOwners(factoryId));
+    }
+
+    @Override
+    public Map<String, Object> getFinanceRecordOverview(String factoryId) {
+        return buildFinanceOverview(factoryId, recordScopeOwners(factoryId));
+    }
+
+    private Map<String, Object> buildFinanceOverview(String factoryId, List<Long> owners) {
         Map<String, Object> overview = new LinkedHashMap<>();
         LocalDate today = LocalDate.now();
-        List<Long> owners = scopeOwners(factoryId);
         if (owners != null) {
             overview.put("scopeApplied", true);
             overview.put("scopeLabel", "当前授权范围");
