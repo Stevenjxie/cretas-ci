@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 from common.ai_output_language import request_ai_locale
 from smartbi.services import external_production as snapshots
-from . import blacklake_ask, blacklake_cost, blacklake_production, conversation, engine, relative_period
+from . import blacklake_ask, blacklake_cost, blacklake_production, conversation, engine, native_period, relative_period
 from .sources import dates
 
 
@@ -20,6 +20,81 @@ _THIS_WEEK = relative_period.THIS_WEEK
 _DAYS = re.compile("|".join([*sorted(_LAST_WEEK | _THIS_WEEK), "今天", "昨天", "昨日", "前天"]))
 _ISO_DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b", re.ASCII)
 _UNSUPPORTED_DATE = re.compile(r"\d+\s*日|上上周|下周|下星期|下个月|下月|\d+\s*周|周[一二三四五六日天]|(?:近|过去)\S*(?:天|周)")
+_ROLLING_WEEK = re.compile(r"(?:最近|近|过去)\s*[7七]\s*天")
+_FOREIGN_TOTAL_WORDS = (
+    r"(?:(?:what was (?:the )?|show(?: me)? (?:the )?|qual è stata la |mostra la )?"
+    r"(?:production|output|produzione)|how much (?:did we produce|was produced)"
+    r"|quant[ao] (?:abbiamo prodotto|è stat[ao] prodott[ao]))"
+)
+_FOREIGN_TOTAL = re.compile(_FOREIGN_TOTAL_WORDS + r"(?:\s+(.+))?", re.I)
+_FOREIGN_DATED_TOTAL = re.compile(r"(.+?)(?:\s*,\s*|\s+)" + _FOREIGN_TOTAL_WORDS, re.I)
+_FOREIGN_TIME = re.compile(
+    r"\b(?:days?|weeks?|months?|years?|quarters?|fortnights?|today|yesterday|ago|recently|"
+    r"giorn[io]|settiman[ae]|mes[ei]|ann[io]|trimestr[ei]|oggi|ieri|fa|recentemente)\b", re.I,
+)
+_FOREIGN_TIME_START = re.compile(
+    r"(?:\d|(?:for|in|over|during|from|between|the|last|past|previous|this|next|today|yesterday|recently|one|two|three|"
+    r"di|del|la|il|le|dell[aeo]|dal|degli|negli|nei|nella|questa|questo|mese|settimana|scors[aoei]|prossim[aoei]|ultim[io]|oggi|ieri|"
+    r"recentemente|due|tre)\b)", re.I,
+)
+_FOREIGN_PERIOD_PREFIX = re.compile(
+    r"^(?:(?:for|in|over|during|from) )?(?:the |di |del |dal |degli |negli |nei |della |nella |la |il )?", re.I,
+)
+_FOREIGN_DATE_PREFIX = re.compile(r"^(?:on the date|as of|in data|on|al) ", re.I)
+_FOREIGN_ISO_RANGE = re.compile(r"\d{4}-\d{2}-\d{2}(?:\s+(?:to|al)\s+\d{4}-\d{2}-\d{2})?")
+_FOREIGN_MONTHS = {"本月", "上月"}
+_PERIOD_WORDS = re.compile(
+    r"(?:今天|昨天|昨日|明天|前天|后天|当日|当天|本日|上日|下日|当月|当年|本年|今年|去年|前年|明年|"
+    r"(?:上|下|本|这)(?:个)?(?:周|星期|礼拜|月)|周[一二三四五六日天末]|日期|期间|月份|年度|季度|"
+    r"[\d一二两三四五六七八九十百]+\s*(?:天|周|个?月|年|日|号))"
+    r"|\b(?:today|yesterday|tomorrow|days?|weeks?|months?|years?|quarters?|dates?|periods?|fortnights?|"
+    r"monday|tuesday|wednesday|thursday|friday|saturday|sunday|"
+    r"oggi|ieri|domani|giorn[io]|settiman[ae]|mes[ei]|ann[io]|trimestr[ei]|dat[ae]|period[io]|"
+    r"ultim[oaie]|scors[oaie]|prossim[oaie]|lunedì|martedì|mercoledì|giovedì|venerdì|sabato|domenica|q[1-4]|[ymqwhd]td|lately|recent(?:ly)?|so far|to date|all.?time|"
+    r"annual(?:ly)?|monthly|weekly|daily|"
+    r"fin qui|finora|inizio anno|recente(?:mente)?|annuale|mensile|settimanale|giornalier[oa])\b", re.I,
+)
+_MONTH_NAME = re.compile(
+    r"(?<!\w)(?!may\b)" + blacklake_ask._RANGE_MONTH
+    + r"|\b(?:in|for|during|from|since|before|after|through|this|last|next) may\b|\bmay(?=\s*[.,?!]|\s*$)", re.I,
+)
+_ITALIAN_QUESTION = re.compile(
+    r"\b(?:produzione|quant[aoe]|mostra(?:mi|re)?|puoi|favore|nostr[oaie]|totale|vendite|fatturato|"
+    r"oggi|ieri|domani|giorn[io]|settiman[ae]|mes[ei]|ann[io]|trimestr[ei]|ultim[oaie]|scors[oaie]|"
+    r"resa|riepilogo|finora|gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|novembre|dicembre)\b", re.I,
+)
+_ENGLISH_QUESTION = re.compile(
+    r"\b(?:what|how|show|please|production|output|sales|today|yesterday|tomorrow|days?|weeks?|months?|years?)\b", re.I,
+)
+
+
+def _has_period_reference(question: str) -> bool:
+    return bool(_PERIOD_WORDS.search(question) or _MONTH_NAME.search(question)
+                or blacklake_ask.has_written_date(question))
+
+
+def _question_locale(question: str, fallback: str) -> str:
+    if re.search(r"[\u3400-\u9fff]", question):
+        return "zh-CN"
+    if _ITALIAN_QUESTION.search(question):
+        return "it-IT"
+    if _ENGLISH_QUESTION.search(question):
+        return "en-US"
+    return fallback
+
+
+def _generic_period_is_bounded(question: str, scope: dict) -> bool:
+    """Check the period used by business asks that have no Blacklake metric rule."""
+    if scope["period_type"] != "all":
+        return True
+    window, error = native_period.resolve(question, scope)
+    if error:
+        return False
+    resolved, error = conversation.resolve_period(native_period.strip(question), window)
+    if error:
+        return False
+    resolved, error = native_period.finish(question, window, resolved)
+    return not error and (resolved["period_type"] != "all" or native_period.window_of(resolved) is not None)
 
 
 @dataclass
@@ -37,6 +112,23 @@ class Answer:
     subject_pending: bool = False
 
 
+def _foreign_production_period(question: str) -> str | None:
+    sentence = " ".join(question.strip().rstrip("?! .").split())
+    match = _FOREIGN_TOTAL.fullmatch(sentence)
+    if match:
+        suffix = match[1] or ""
+        # Detect written dates before classifying the connector. An unknown
+        # connector must reach clarification, or the generic planner can read all history.
+        if not suffix or blacklake_ask.has_written_date(suffix) or (
+            _FOREIGN_TIME_START.match(suffix) and _FOREIGN_TIME.search(suffix)
+        ):
+            return suffix
+    match = _FOREIGN_DATED_TOTAL.fullmatch(sentence)
+    if match and blacklake_ask.has_written_date(match[1]):
+        return match[1]
+    return None
+
+
 def _metric(question: str) -> str | None:
     if conversation.is_joint_intent(question):
         return "joint" if re.search(r"生产|产量|工单|出成率", question) else None
@@ -51,7 +143,9 @@ def _metric(question: str) -> str | None:
         return "orders"
     if "出成率" in question:
         return "yield"
-    if re.search(r"产量|产出|成品入库|良品量|不良数量|不良率", question):
+    if re.search(r"产量|产出|成品入库|良品量|不良数量|不良率", question) or (
+        _foreign_production_period(question) is not None
+    ):
         return "production"
     return None
 
@@ -64,10 +158,42 @@ def _period_metadata(scope: dict, label: str, start: date | None = None, end: da
     }
 
 
-def _period(request, scope: dict, pending_period: str | None, question: str, tr, *, today=None) -> tuple[dict, dict, date | None, date | None]:
+def _period(
+    request, scope: dict, pending_period: str | None, question: str, tr, *,
+    production: bool = False, today: date | None = None,
+) -> tuple[dict, dict, date | None, date | None]:
     choose_period = tr("请明确一个日期范围", "Please specify one date range", "Indica un solo intervallo di date")
+    foreign = _foreign_production_period(question) if production else None
+    if production and foreign is None and pending_period and (
+        _FOREIGN_TIME.search(question) or (question.isascii() and blacklake_ask.has_written_date(question))
+    ):
+        foreign = " ".join(question.strip().rstrip("?! .").split())
+    recent_days = []
+    foreign_month = False
+    if foreign:
+        phrase = _FOREIGN_DATE_PREFIX.sub("", foreign) if blacklake_ask.has_written_date(foreign) else foreign
+        phrase = _FOREIGN_PERIOD_PREFIX.sub("", phrase)
+        token = relative_period.FOREIGN_PERIOD_WORDS.get(phrase.lower())
+        recent = relative_period.FOREIGN_RECENT.fullmatch(phrase)
+        foreign_month = token in _FOREIGN_MONTHS
+        if token and (_DAYS.fullmatch(token) or foreign_month):
+            question = token
+        elif recent:
+            recent_days = [int(recent[1] or recent[2])]
+            question = ""
+        elif _FOREIGN_ISO_RANGE.fullmatch(phrase.lower()):
+            question = phrase
+        else:
+            raise ValueError(tr(
+                "请改用上周、本周、过去7天或 YYYY-MM-DD 日期范围提问",
+                "Please use last week, this week, the past 7 days or a YYYY-MM-DD date range",
+                "Usa la settimana scorsa, questa settimana, gli ultimi 7 giorni o un intervallo di date YYYY-MM-DD",
+            ))
     chinese_ranges = list(blacklake_ask.CHINESE_EXACT_DAY_RANGE.finditer(question))
     remaining = blacklake_ask.CHINESE_EXACT_DAY_RANGE.sub(" ", question)
+    if production:
+        recent_days.extend(7 for _ in _ROLLING_WEEK.finditer(remaining))
+        remaining = _ROLLING_WEEK.sub(" ", remaining)
     if _UNSUPPORTED_DATE.search(remaining) or blacklake_ask.has_day_range(_ISO_DATE.sub(" ", remaining)):
         raise ValueError(tr("请用上周、本周或 YYYY-MM-DD 日期范围提问",
                             "Ask about last week, this week or a YYYY-MM-DD date range",
@@ -79,7 +205,7 @@ def _period(request, scope: dict, pending_period: str | None, question: str, tr,
     natural_scope, error = conversation.resolve_period(remaining, scope, today=requested_today)
     if error:
         raise ValueError(tr(error, choose_period, choose_period))
-    day_periods = len(short) + len(chinese_ranges) + bool(iso)
+    day_periods = len(short) + len(chinese_ranges) + bool(iso) + len(recent_days)
     if day_periods > 1 or len(iso) > 2 or (day_periods and natural_scope != scope):
         raise ValueError(tr("问题包含多个期间，请明确一个日期范围",
                             f"The question includes multiple periods. {choose_period}",
@@ -87,7 +213,7 @@ def _period(request, scope: dict, pending_period: str | None, question: str, tr,
     explicit = request.period_type is not None or any(
         value is not None for value in (request.year, request.start_month, request.end_month)
     )
-    if pending_period and not (day_periods or explicit or natural_scope != scope):
+    if pending_period and not (day_periods or explicit or foreign_month or natural_scope != scope):
         raise ValueError(choose_period)
     if iso or chinese_ranges:
         try:
@@ -103,13 +229,19 @@ def _period(request, scope: dict, pending_period: str | None, question: str, tr,
             raise ValueError(tr("日期无效，请输入实际存在的 YYYY-MM-DD 日期",
                                 "The date is invalid. Enter a valid date in YYYY-MM-DD format",
                                 "La data non è valida. Inserisci una data valida nel formato YYYY-MM-DD")) from exc
+    elif recent_days:
+        try:
+            start, end = relative_period.rolling_day_bounds(recent_days[0], today)
+        except ValueError as exc:
+            raise ValueError(tr("近期范围需在 1 至 366 天之间", "Use a range of 1 to 366 days",
+                                "Indica un intervallo da 1 a 366 giorni")) from exc
     elif short:
         token = short[0]
         if token in _LAST_WEEK or token in _THIS_WEEK:
             start, end = relative_period.week_bounds(token, today)
         else:
             start = end = today - timedelta(days={"今天": 0, "昨天": 1, "昨日": 1, "前天": 2}[token])
-    elif scope.get("blacklakeDates") and natural_scope == scope and not explicit:
+    elif scope.get("blacklakeDates") and natural_scope == scope and not explicit and not foreign_month:
         start, end = (date.fromisoformat(value) for value in scope["blacklakeDates"])
     else:
         start, end = dates(SimpleNamespace(**natural_scope))
@@ -132,7 +264,13 @@ def _period(request, scope: dict, pending_period: str | None, question: str, tr,
         label = tr(f"{start} 至 {end}", f"{start} to {end}", f"Dal {start} al {end}")
     else:
         label = tr("全部历史", "All available records", "Tutte le registrazioni disponibili")
-    return resolved, _period_metadata(resolved, label, start, end), start, end
+    period = _period_metadata(resolved, label, start, end)
+    if (foreign is not None or recent_days) and start and end:
+        if start.year == end.year:
+            period.update(year=start.year, periodType="month_range", startMonth=start.month, endMonth=end.month)
+        elif foreign is not None:
+            period.update(year=start.year, periodType="date_range", startMonth=start.month, endMonth=end.month)
+    return resolved, period, start, end
 
 
 def _provenance(collected, stale: bool, tr) -> str:
@@ -159,7 +297,7 @@ def _products(rows) -> list[dict]:
     return list(products.values())
 
 
-def _production_answer(rows, question: str, tr) -> str | None:
+def _production_answer(rows, question: str, tr, *, localized_period=None, locale="zh-CN") -> str | None:
     stages = bool(re.search(r"工序|各道|每道", question)) and snapshots.FINISHED_PROCESS not in question
     by_product = bool(re.search(r"各产品|每种|每个产品|按产品|产品.*(?:产量|产出)|产品排行|产品排名", question))
     unit_match = blacklake_ask._UNIT_SCOPE.search(question)
@@ -194,8 +332,24 @@ def _production_answer(rows, question: str, tr) -> str | None:
             label = tr(f"{label}（{unit}）", f"{label} ({unit})", f"{label} ({unit})")
         else:
             amount = defects if metric == "defects" else good
-            value = f"{amount.normalize():f} {unit}"
+            display_unit = unit
+            if localized_period and locale != "zh-CN":
+                display_unit = "kg" if unit.casefold() == "kg" else blacklake_ask.unit_label(unit, locale, amount == 1)
+            number = f"{amount.normalize():f}"
+            if localized_period and locale == "it-IT":
+                number = number.replace(".", ",")
+            value = f"{number} {display_unit}"
         values.append(f"{label} {value}".strip())
+    if localized_period and locale != "zh-CN":
+        start, end = localized_period["startDate"], localized_period["endDate"]
+        quantities = ", ".join(values)
+        period_en, period_it = ("across all available records", "in tutte le registrazioni disponibili")
+        if start and start == end:
+            period_en, period_it = f"on {start}", f"il {start}"
+        elif start and end:
+            period_en, period_it = f"from {start} to {end}", f"dal {start} al {end}"
+        return tr("", f"Finished goods received: {quantities} of good product {period_en}.",
+                  f"Prodotti finiti conformi ricevuti: {quantities} {period_it}.")
     metric_label = tr(*blacklake_ask.METRIC_LABELS[metric])
     heading = tr(f"按工序分别统计{metric_label}", f"{metric_label.capitalize()} by production stage",
                  f"{metric_label.capitalize()} per fase di produzione") if stages else tr(
@@ -275,7 +429,9 @@ async def answer(
     if not metric and reuse_question and not conversation.is_cancel(request.question):
         metric_question = scope.get("blacklakePendingQuestion", "")
         metric = _metric(metric_question)
-    if not metric and not (was_blacklake or source_pending):
+    dated = _has_period_reference(request.question)
+    guard_fallback = dated and not metric and not _generic_period_is_bounded(request.question, scope)
+    if not metric and not (was_blacklake or source_pending or guard_fallback):
         return None
     from fastapi import HTTPException
     from smartbi_compat._rbac_role import ANALYTICS_READ_ROLES
@@ -288,6 +444,10 @@ async def answer(
         raise HTTPException(403, tr("当前身份没有经营分析查看权限", "Your role does not have access to business analytics",
                                     "Il tuo ruolo non consente l'accesso all'analisi aziendale"))
     period = _period_metadata(scope, tr("日期待确认", "Dates to confirm", "Date da confermare"))
+    if metric == "production" and _foreign_production_period(metric_question) is not None and (
+        blacklake_ask.has_written_date(metric_question) or blacklake_ask.has_written_date(request.question)
+    ):
+        period["periodType"] = None
     try:
         configured = await snapshots.has_configured_blacklake(factory_id)
     except Exception:
@@ -308,11 +468,28 @@ async def answer(
             return respond(scope, period, message, "unavailable")
         return None
 
+    def ask_for_period(result_scope):
+        wording_locale = _question_locale(request.question, locale)
+        localize = partial(blacklake_ask.localized_text, wording_locale)
+        prompt = localize(
+            "请换一种日期说法，例如上周、本月，或用 YYYY-MM-DD 写一个日期或日期范围",
+            "Please rephrase the period using last week, this month, or a date or range in YYYY-MM-DD format",
+            "Usa un periodo più preciso, ad esempio la settimana scorsa, questo mese o una data nel formato YYYY-MM-DD",
+        )
+        unresolved = _period_metadata(result_scope, localize("日期待确认", "Dates to confirm", "Date da confermare"))
+        unresolved["periodType"] = None
+        result_scope["blacklakePendingQuestion"] = metric_question or request.question
+        return respond(result_scope, unresolved, prompt + localize("。", ".", "."), "clarification",
+                       source_label=localize(snapshots.SOURCE_LABEL, "Blacklake", "Blacklake"),
+                       period_error=prompt, subject_pending=require_subject)
+
     try:
         scope = {**scope, "configuredExternalSource": "blacklake"}
         if not was_blacklake and scope.pop("analysis_subject", None):
             require_subject = True
         if not metric:
+            if guard_fallback:
+                return ask_for_period(scope)
             message = tr("本次对话沿用黑湖生产范围，可查询产量、工单或成本。查看其他业务数据请新开分析。",
                          "This conversation covers Blacklake production quantities, work orders and costs. Start a new analysis for other business data.",
                          "Questa conversazione riguarda quantità prodotte, ordini di produzione e costi di Blacklake. Avvia una nuova analisi per gli altri dati aziendali.")
@@ -322,7 +499,8 @@ async def answer(
             if scope_error:
                 raise ValueError(tr(scope_error, "Please specify a valid period", "Indica un periodo valido"))
             period_question = metric_question if source_pending and retry else request.question
-            scope, period, start, end = _period(request, scope, pending_period, period_question, tr)
+            scope, period, start, end = _period(request, scope, pending_period, period_question, tr,
+                                                production=metric == "production")
         except ValueError as exc:
             scope["blacklakePendingQuestion"] = metric_question
             return respond(scope, period, f"{exc}{stop}", "clarification", period_error=str(exc),
@@ -332,12 +510,7 @@ async def answer(
                          "The Blacklake snapshot cannot verify this relationship. Query production quantities, work orders or costs separately.",
                          "Lo snapshot di Blacklake non consente di verificare questa relazione. Consulta separatamente quantità prodotte, ordini di produzione o costi.")
             return respond(scope, period, message, "unavailable", subject_pending=require_subject)
-        if metric in {"production", "report", "yield"}:
-            data = await snapshots.load_external_production(factory_id, start, end, configured_source=True)
-            rows = data.rows if data else []
-            collected = data.collected_at if data else None
-            stale = bool(data and data.stale)
-        else:
+        if metric in {"cost", "orders"}:
             from smartbi.api.factory_production_gold import _can_view_cost, process_secret
             if not _can_view_cost(getattr(http_request.state, "role", None)):
                 message = tr("来源：黑湖。当前身份没有黑湖工单成本查看权限。",
@@ -350,6 +523,17 @@ async def answer(
                              "Source: Blacklake. Your cost access does not cover all work orders.",
                              "Fonte: Blacklake. L'accesso ai costi non copre tutti gli ordini di produzione.")
                 return respond(scope, period, message, "unavailable")
+
+        # The parser and access checks have already handled their own outcomes.
+        # Intercept only a read that would otherwise use the entire history.
+        if dated and period["periodType"] == "all" and start is None and end is None:
+            return ask_for_period(scope)
+        if metric in {"production", "report", "yield"}:
+            data = await snapshots.load_external_production(factory_id, start, end, configured_source=True)
+            rows = data.rows if data else []
+            collected = data.collected_at if data else None
+            stale = bool(data and data.stale)
+        else:
             data = await snapshots.load_external_cost(factory_id, start, end, configured_source=True)
             rows = data.work_orders if data else []
             collected = data.snapshots.get("project_cost") if data else None
@@ -387,8 +571,11 @@ async def answer(
                 scope["analysis_subject"] = explicit
 
         charts, catalog = [], []
+        localized_period = None
         if metric == "production":
-            result = _production_answer(rows, metric_question, tr)
+            if locale != "zh-CN" and _foreign_production_period(metric_question) is not None:
+                localized_period = period
+            result = _production_answer(rows, metric_question, tr, localized_period=localized_period, locale=locale)
         elif metric == "report":
             product_code = selected["sku"] if selected else explicit_code
             result, charts, catalog = _report_answer(metric_question, scope, period, data, rows, product_code, locale)
@@ -403,6 +590,8 @@ async def answer(
                         f"Ordini di produzione conteggiati per data di costo: {count}.") if count else None
         label = selected["label"] if selected else None
         prefix = f"{period['label']}{f' · {label}' if label else ''}" + tr("：", ": ", ": ")
+        if localized_period and result:
+            prefix = f"{label} · " if label else ""
         missing = tr("期间没有可用于回答本问题的黑湖记录。",
                      "Blacklake has no records that can answer this question for the selected period.",
                      "Blacklake non dispone di registrazioni per rispondere a questa domanda nel periodo selezionato.")

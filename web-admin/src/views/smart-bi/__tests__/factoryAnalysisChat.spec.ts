@@ -329,6 +329,29 @@ describe('FactoryAnalysisChat mounted workflow', () => {
     expect(page!.findAll('[data-testid="rendered-factory-chart"]')).toHaveLength(0);
   });
 
+  it('shows an unresolved date and keeps the context for the corrected question', async () => {
+    const prompt = 'Please use a YYYY-MM-DD date range.';
+    const answer = 'Finished goods received: 12 kg from 2025-12-30 to 2026-01-02.';
+    h.post.mockResolvedValueOnce(response({
+      status: 'clarification', answer: prompt, recommendations: [], selectedIds: [], facts: [],
+      contextId: 'ctx-date', period: { label: 'Dates to confirm', periodType: null, startDate: null, endDate: null },
+    })).mockResolvedValueOnce(response({
+      answer, recommendations: [], selectedIds: [], facts: [],
+      period: { label: '2025-12-30 to 2026-01-02', year: 2025, periodType: 'date_range',
+        startDate: '2025-12-30', endDate: '2026-01-02', startMonth: 12, endMonth: 1 },
+    }));
+    const page = await mountChat();
+    for (const question of ['Show production around 18 November.', '2025-12-30 to 2026-01-02']) {
+      await page!.get('[data-testid="factory-analysis-input"]').setValue(question);
+      await page!.get('form.composer').trigger('submit');
+      await flushPromises();
+    }
+    expect(h.post).toHaveBeenLastCalledWith('F006', { question: '2025-12-30 to 2026-01-02', contextId: 'ctx-date' });
+    expect(page!.text()).toContain(prompt);
+    expect(page!.text()).toContain(answer);
+    expect(page!.findAll('[data-testid="rendered-factory-chart"]')).toHaveLength(0);
+  });
+
   it('keeps the pending product question and resolved period through the real picker change', async () => {
     const originalQuestion = '生产、质检和成本如何关联？';
     h.post.mockResolvedValueOnce(response({

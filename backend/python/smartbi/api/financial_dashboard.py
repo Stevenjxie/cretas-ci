@@ -300,7 +300,12 @@ async def factory_recommendations(request: FactoryRecommendationRequest, http_re
     if stock_readings is not None:
         pending_subject = (stock_ask and not request.analysis_subject
                            and conversation.resolve_subject(stock_ask.question, subjects, stock_ask.analysis_subject)[0])
-        cache_scope = request_scope(http_request) if not errors and not unavailable_stock and not pending_subject else None
+        requested_sources = native_period.stock_sources(stock_ask.question) if stock_ask else native_period.CURRENT_STOCK_SOURCES
+        has_balance = any(row['source'] in requested_sources for row in stock_readings['balances'])
+        missing_production = (stock_ask and request.start_date and native_period.production_question(stock_ask.question)
+                              and not stock_readings.get('production'))
+        cache_scope = (request_scope(http_request)
+                       if has_balance and not (errors or unavailable_stock or pending_subject or missing_production) else None)
         candidates, order = await ranking.rank_current_stock(
             candidates, request.use_ai and not pending_subject, cache_scope,
             data_version={**rank_version, 'actor': user_id, 'canPrice': can_price},

@@ -3,6 +3,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 import json
 import os
+import random
 import re
 from pathlib import Path
 from unittest.mock import AsyncMock
@@ -513,6 +514,304 @@ _ZH_ANSWERS = {
 
 def _numbers(lines):
     return [number.replace(",", ".") for number in re.findall(r"\d+(?:[.,]\d+)?", "\n".join(lines))]
+
+
+@pytest.mark.parametrize(("locale", "question", "period_start", "period_end", "opening"), [
+    pytest.param("zh-CN", "上周产量多少？", 16, 22, "2026-11-16 至 2026-11-22：成品入库良品量：26 KG。", id="zh-week"),
+    pytest.param("zh-CN", "过去7天产量多少？", 18, 24, "2026-11-18 至 2026-11-24：成品入库良品量：116 KG。", id="zh-rolling"),
+    ("en-US", "What was production last week?", 16, 22,
+     "Finished goods received: 26 kg of good product from 2026-11-16 to 2026-11-22."),
+    ("en-US", "Show output for the past 7 days.", 18, 24,
+     "Finished goods received: 116 kg of good product from 2026-11-18 to 2026-11-24."),
+    ("it-IT", "Qual è stata la produzione la settimana scorsa?", 16, 22,
+     "Prodotti finiti conformi ricevuti: 26 kg dal 2026-11-16 al 2026-11-22."),
+    ("it-IT", "Mostra la produzione degli ultimi 7 giorni.", 18, 24,
+     "Prodotti finiti conformi ricevuti: 116 kg dal 2026-11-18 al 2026-11-24."),
+])
+async def test_configured_production_relative_period(blacklake_app, monkeypatch, locale, question,
+                                                     period_start, period_end, opening):
+    app, rows, read, _ = blacklake_app
+    monkeypatch.setattr(ExternalProduction, "stale", property(lambda _: True))
+    rows.extend(_report(f"2026-11-{day}", "A", "甲", "成品入库", "KG", good, 7)
+                for day, good in [(15, 1000), (16, 10), (24, 100), (25, 2000)])
+    monkeypatch.setattr(external_production, "business_today", lambda: date(2026, 11, 24))
+    probe = AsyncMock(return_value=True)
+    monkeypatch.setattr(external_production, "has_configured_blacklake", probe)
+
+    async def read_configured(factory_id, start, end, *, configured_source):
+        assert configured_source
+        return await read(factory_id, start, end)
+
+    monkeypatch.setattr(external_production, "load_external_production", read_configured)
+    provider = AsyncMock(return_value=None)
+    monkeypatch.setattr("common.llm_router.call_chain", provider)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post(f"{PREFIX}/factory-analysis", headers={"Accept-Language": locale}, json={
+            "question": question, "source": "business", "year": 2026, "period_type": "all",
+        })
+    assert response.status_code == 200, response.text
+    data = response.json()["data"]
+    period = data["period"]
+    assert (period.get("startDate"), period.get("endDate")) == (
+        f"2026-11-{period_start}", f"2026-11-{period_end}",
+    ), (period, data["answer"], read.await_args_list)
+    probe.assert_awaited_once_with(FACTORY)
+    read.assert_awaited_once_with(FACTORY, date(2026, 11, period_start), date(2026, 11, period_end))
+    provider.assert_not_awaited()
+    assert data["status"] == "answered"
+    assert data["answer"].startswith(opening)
+    assert data["recommendations"] == data["selectedIds"] == []
+    if question == "上周产量多少？":
+        assert data["answer"] == opening + " 来源：黑湖 · 数据未更新 · 采集于 2026-11-20 08:00 北京时间。"
+        assert period["periodType"] == "all"  # Existing Chinese week response retains its metadata.
+    else:
+        assert period["periodType"] == "month_range"
+
+
+@pytest.mark.parametrize(("locale", "question", "correction", "prompt"), [
+    ("en-US", "What was production the week before last?", "last week", "Please use last week"),
+    ("en-US", "Show output for the past seven days.", "the past 7 days", "Please use last week"),
+    ("it-IT", "Mostra la produzione delle ultime due settimane.", "la settimana scorsa", "Usa la settimana scorsa"),
+    ("it-IT", "Qual è stata la produzione la settimana scorsa e questa settimana?", "la settimana scorsa",
+     "Usa la settimana scorsa"),
+])
+async def test_configured_production_unknown_period_asks_for_rephrasing(blacklake_app, monkeypatch, locale, question,
+                                                                        correction, prompt):
+    app, _, read, _ = blacklake_app
+    monkeypatch.setattr(external_production, "business_today", lambda: date(2026, 11, 24))
+    monkeypatch.setattr(external_production, "has_configured_blacklake", AsyncMock(return_value=True))
+
+    async def read_configured(factory_id, start, end, *, configured_source):
+        assert configured_source
+        return await read(factory_id, start, end)
+
+    monkeypatch.setattr(external_production, "load_external_production", read_configured)
+    headers = {"Accept-Language": locale}
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post(f"{PREFIX}/factory-analysis", json={"question": question}, headers=headers)
+        assert response.status_code == 200, response.text
+        result = response.json()["data"]
+        assert result["status"] == "clarification" and prompt in result["answer"]
+        assert not result["period"]["startDate"] and not result["recommendations"]
+        read.assert_not_awaited()
+
+        response = await client.post(f"{PREFIX}/factory-analysis", headers=headers, json={
+            "question": correction, "contextId": result["contextId"],
+        })
+        assert response.status_code == 200, response.text
+        recovered = response.json()["data"]
+        assert recovered["status"] == "answered" and recovered["period"]["startDate"]
+        assert recovered["period"]["endDate"]
+        assert read.await_count == 1
+
+
+@pytest.fixture
+def configured_totals(blacklake_app, monkeypatch):
+    app, rows, read, _ = blacklake_app
+    rows.extend([
+        _report("2026-10-02", "A", "甲", "成品入库", "KG", 85, 99),
+        _report("2026-11-30", "A", "甲", "成品入库", "KG", 10, 99),
+    ])
+    today = date(2026, 11, 24)
+
+    class Clock(date):
+        @classmethod
+        def today(cls):
+            return today
+
+    monkeypatch.setattr(external_production, "business_today", lambda: today)
+    monkeypatch.setattr(conversation, "date", Clock)
+    monkeypatch.setattr(external_production, "has_configured_blacklake", AsyncMock(return_value=True))
+
+    async def read_configured(factory_id, start, end, *, configured_source):
+        assert configured_source
+        return await read(factory_id, start, end)
+
+    monkeypatch.setattr(external_production, "load_external_production", read_configured)
+    monkeypatch.setattr("common.llm_router.call_chain", AsyncMock(return_value=None))
+    return app, read
+
+
+async def _localized_ask(client, question, locale):
+    response = await client.post(f"{PREFIX}/factory-analysis", json={
+        "question": question, "periodType": "all", "year": 2026,
+    }, headers={"Accept-Language": locale})
+    assert response.status_code == 200, response.text
+    return response.json()["data"]
+
+
+@pytest.mark.parametrize(("locale", "template", "supported", "unsupported"), [
+    ("en-US", "Show production {}{}.", ("", "on", "as of", "on the date"), ("around", "near", "circa")),
+    ("it-IT", "Mostra la produzione {}{}.", ("", "del", "il", "al", "in data"), ("verso", "prima del", "circa")),
+])
+async def test_configured_production_date_never_becomes_all_history(configured_totals, locale, template,
+                                                                    supported, unsupported):
+    app, read = configured_totals
+    rng = random.Random(2111)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        cases = [(prefix, "2026-11-18") for prefix in supported + unsupported]
+        cases += [(rng.choice(supported + unsupported), f"2026-11-{rng.choice((17, 18, 19, 25)):02}")
+                  for _ in range(20)]
+        cases += [(rng.choice(unsupported) + " " + rng.choice(("a", "di", "the")), "2026-11-18") for _ in range(5)]
+        for prefix, day in cases:
+            period_phrase = f"{prefix} {day}".strip()
+            for question in (template.format("", period_phrase), f"{period_phrase}, {template.format('', '').strip(' .')}."):
+                read.reset_mock()
+                actual = await _localized_ask(client, question, locale)
+                assert actual["period"]["periodType"] != "all", (question, actual["period"], actual["answer"])
+                assert actual["recommendations"] == actual["selectedIds"] == []
+                if prefix not in supported:
+                    assert actual["status"] == "clarification"
+                    assert actual["period"]["periodType"] is None
+                    read.assert_not_awaited()
+                    continue
+                assert actual["period"]["startDate"] == actual["period"]["endDate"] == day
+                read.assert_awaited_once_with(FACTORY, date.fromisoformat(day), date.fromisoformat(day))
+                baseline = await _localized_ask(client, template.format("", day), locale)
+                assert actual["answer"] == baseline["answer"]
+
+
+@pytest.mark.parametrize(("locale", "question", "chinese", "start", "end", "amount"), [
+    ("en-US", "Show production this month.", "本月产量多少？", "2026-11-01", "2026-11-30", 26),
+    ("en-US", "Show production last month.", "上月产量多少？", "2026-10-01", "2026-10-31", 85),
+    ("it-IT", "Mostra la produzione di questo mese.", "本月产量多少？", "2026-11-01", "2026-11-30", 26),
+    ("it-IT", "Mostra la produzione del mese scorso.", "上月产量多少？", "2026-10-01", "2026-10-31", 85),
+    ("en-US", "Show production.", "产量多少？", None, None, 111),
+    ("it-IT", "Mostra la produzione.", "产量多少？", None, None, 111),
+])
+async def test_configured_production_month_and_no_period_match_chinese(configured_totals, locale, question,
+                                                                     chinese, start, end, amount):
+    app, read = configured_totals
+    dates = tuple(date.fromisoformat(day) if day else None for day in (start, end))
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        baseline = await _localized_ask(client, chinese, "zh-CN")
+        read.assert_awaited_once_with(FACTORY, *dates)
+        read.reset_mock()
+        actual = await _localized_ask(client, question, locale)
+    assert actual["status"] == baseline["status"] == "answered"
+    read.assert_awaited_once_with(FACTORY, *dates)
+    assert actual["period"]["startDate"] == baseline["period"]["startDate"] == start
+    assert actual["period"]["endDate"] == baseline["period"]["endDate"] == end
+    assert actual["recommendations"] == actual["selectedIds"] == []
+    heading = "Finished goods received" if locale == "en-US" else "Prodotti finiti conformi ricevuti"
+    assert actual["answer"].startswith(f"{heading}: {amount} kg")
+    assert f"{amount} KG" in baseline["answer"]
+
+
+@pytest.mark.parametrize(("locale", "bad_question", "correction"), [
+    ("en-US", "Show production on 2026-02-30.", "from 2025-12-30 to 2026-01-02"),
+    ("it-IT", "Mostra la produzione il 18 novembre.", "dal 2025-12-30 al 2026-01-02"),
+])
+async def test_configured_production_unresolved_date_can_be_corrected(configured_totals, locale, bad_question, correction):
+    app, read = configured_totals
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        result = await _localized_ask(client, bad_question, locale)
+        assert result["status"] == "clarification" and result["period"]["periodType"] is None
+        assert result["period"]["startDate"] is None
+        read.assert_not_awaited()
+
+        response = await client.post(f"{PREFIX}/factory-analysis", json={
+            "question": correction, "contextId": result["contextId"],
+        }, headers={"Accept-Language": locale})
+        assert response.status_code == 200, response.text
+        period = response.json()["data"]["period"]
+        assert (period["periodType"], period["startDate"], period["endDate"]) == (
+            "date_range", "2025-12-30", "2026-01-02",
+        )
+        read.assert_awaited_once_with(FACTORY, date(2025, 12, 30), date(2026, 1, 2))
+
+
+_DATE_PARAPHRASES = {
+    "en-US": (
+        "What was our production on {}?", "Show me our production on {}.",
+        "What was the production total on {}?", "Please show production on {}.",
+        "How much production did we have on {}?", "Show production on {}, please.",
+    ),
+    "it-IT": (
+        "Qual è stata la nostra produzione del {}?", "Puoi mostrare la produzione del {}?",
+        "Quanta produzione abbiamo avuto il {}?", "Mostra la produzione del {}, per favore.",
+        "Mostrami la produzione del {}.", "Per favore mostra la produzione il {}.",
+    ),
+}
+
+
+def _assert_period_guard(data, read, locale):
+    assert data["status"] == "clarification"
+    assert data["period"]["periodType"] is None
+    assert not data["facts"] and not data["recommendations"] and not data["selectedIds"]
+    assert "YYYY-MM-DD" in data["answer"]
+    assert not re.search(r"\d", data["answer"].replace("7 days", "days").replace("7 giorni", "giorni"))
+    if locale == "zh-CN":
+        assert "请" in data["answer"]
+    else:
+        assert not _HAN.search(data["answer"])
+        expected = "Please" if locale == "en-US" else "Usa"
+        assert expected in data["answer"]
+    read.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("locale", "question", "day"), [
+    (locale, template.format(day), day)
+    for locale, templates in _DATE_PARAPHRASES.items()
+    for template in templates
+    for day in ("2026-11-18", "2026-11-24")
+])
+async def test_configured_period_guard_paraphrases(configured_totals, locale, question, day):
+    app, read = configured_totals
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        data = await _localized_ask(client, question, locale)
+    assert data["period"]["periodType"] != "all", (question, data["answer"])
+    if data["status"] == "clarification":
+        _assert_period_guard(data, read, locale)
+    else:
+        assert data["status"] == "answered"
+        assert data["period"]["startDate"] == data["period"]["endDate"] == day
+        read.assert_awaited_once_with(FACTORY, date.fromisoformat(day), date.fromisoformat(day))
+
+
+@pytest.mark.parametrize(("question", "language"), [
+    ("Please show me our production in November.", "en-US"),
+    ("What was our production last May?", "en-US"),
+    ("How much did we make last week?", "en-US"),
+    ("Please show production YTD.", "en-US"),
+    ("Show production so far.", "en-US"),
+    ("Mi dai un riepilogo della resa di novembre?", "it-IT"),
+    ("Mostra la produzione da inizio anno.", "it-IT"),
+    ("How much did we make in 2026?", "en-US"),
+    ("Quanta produzione abbiamo avuto nel mese scorso?", "it-IT"),
+    ("Puoi mostrare il totale degli ultimi giorni?", "it-IT"),
+    ("请给我过去四季度的销售概况。", "zh-CN"),
+    ("明天产量多少？", "zh-CN"),
+])
+async def test_configured_period_guard_uses_question_language(configured_totals, question, language):
+    app, read = configured_totals
+    other = "en-US" if language != "en-US" else "it-IT"
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        data = await _localized_ask(client, question, other)
+    _assert_period_guard(data, read, language)
+
+
+@pytest.mark.parametrize("can_view_cost", [False, True])
+async def test_configured_period_guard_respects_cost_access(configured_totals, monkeypatch, can_view_cost):
+    from smartbi.api import factory_production_gold
+    from .cost_scope import FULL, CostScope
+
+    app, _ = configured_totals
+    cost_read = AsyncMock()
+    access = AsyncMock(return_value=CostScope(FULL))
+    monkeypatch.setattr(factory_production_gold, "_can_view_cost", lambda _: can_view_cost)
+    monkeypatch.setattr(factory_production_gold.process_secret, "resolve_cost_scope", access)
+    monkeypatch.setattr(external_production, "load_external_cost", cost_read)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        data = await _localized_ask(client, "明天生产总成本", "zh-CN")
+    if can_view_cost:
+        access.assert_awaited_once()
+        _assert_period_guard(data, cost_read, "zh-CN")
+    else:
+        access.assert_not_awaited()
+        assert data["status"] == "unavailable"
+        assert "没有黑湖工单成本查看权限" in data["answer"]
+        cost_read.assert_not_awaited()
 
 
 @pytest.mark.asyncio

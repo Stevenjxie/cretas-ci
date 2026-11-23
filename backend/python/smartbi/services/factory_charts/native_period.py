@@ -18,7 +18,9 @@ import pandas as pd
 
 from common.smartbi_analysis_cache import fingerprint
 from smartbi.services import external_production as snapshots
-from .relative_period import LAST_WEEK, THIS_WEEK, week_bounds
+from .relative_period import (
+    FOREIGN_PERIOD, FOREIGN_PERIOD_WORDS, FOREIGN_RECENT, LAST_WEEK, THIS_WEEK, rolling_day_bounds, week_bounds,
+)
 
 WINDOW_KEY = "dayWindow"
 STOCK_KEY = "includeCurrentStock"
@@ -27,13 +29,6 @@ _LAST_MONTH = ("上个月", "上月")
 _THIS_MONTH = ("本月", "这个月")
 _MONTHS = {*_LAST_MONTH, *_THIS_MONTH}
 _DAY_WORDS = {"今天": 0, "昨天": 1, "昨日": 1, "前天": 2}
-_FOREIGN_STOCK_PERIODS = {
-    "today": "今天", "oggi": "今天", "yesterday": "昨天", "ieri": "昨天",
-    "last week": "上周", "settimana scorsa": "上周", "this week": "本周", "questa settimana": "本周",
-    "this month": "本月", "questo mese": "本月", "last month": "上月", "mese scorso": "上月",
-}
-_FOREIGN_PERIOD = re.compile(r"\b(?:" + "|".join(_FOREIGN_STOCK_PERIODS) + r")\b", re.I)
-_FOREIGN_RECENT = re.compile(r"\b(?:(?:last|past)\s+(\d{1,3})\s+days?|ultim[io]\s+(\d{1,3})\s+giorn[io])\b", re.I)
 _CN_DIGITS = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
 _RECENT = re.compile(r"(?:最近|近|过去)\s*(\d{1,3}|[一二两三四五六七八九十])\s*(天|周|个星期)")
 _TOKEN = re.compile("|".join(
@@ -145,8 +140,8 @@ def stock_sources(question: str) -> set[str]:
 
 def _period_words(question: str, source: str) -> str:
     if source == "business" and _STOCK_TOPIC.search(question):
-        question = _FOREIGN_PERIOD.sub(lambda match: _FOREIGN_STOCK_PERIODS[match[0].lower()], question)
-        question = _FOREIGN_RECENT.sub(lambda match: f"近{match[1] or match[2]}天", question)
+        question = FOREIGN_PERIOD.sub(lambda match: FOREIGN_PERIOD_WORDS[match[0].lower()], question)
+        question = FOREIGN_RECENT.sub(lambda match: f"近{match[1] or match[2]}天", question)
     return question
 
 
@@ -216,9 +211,10 @@ def resolve(question: str, scope: Mapping[str, Any], today: Optional[date] = Non
         raw, unit = recent[0]
         count = int(raw) if raw.isdigit() else _CN_DIGITS[raw]
         days = count * (1 if unit == "天" else 7)
-        if not 1 <= days <= 366:
+        try:
+            start, end = rolling_day_bounds(days, today)
+        except ValueError:
             return dict(scope), "近期范围需在 1 至 366 天之间"
-        start, end = today - timedelta(days=days - 1), today
     else:
         token = tokens[0]
         if token in LAST_WEEK or token in THIS_WEEK:

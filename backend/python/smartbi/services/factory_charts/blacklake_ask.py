@@ -130,6 +130,17 @@ def has_day_range(question):
     return bool(_DAY_RANGE.search(question))
 
 
+_WRITTEN_DATE = re.compile(
+    rf"\b(?:\d{{4}}[-/.]\d{{1,2}}[-/.]\d{{1,2}}|\d{{1,2}}[/.]\d{{1,2}}(?:[/.]\d{{2,4}})?|"
+    rf"{_RANGE_MONTH}\s+{_RANGE_DAY}|{_RANGE_DAY}\s+{_RANGE_MONTH}|(?:19|20)\d{{2}})\b",
+    re.I,
+)
+
+
+def has_written_date(question):
+    return bool(_WRITTEN_DATE.search(question)) or has_day_range(question)
+
+
 def day_range_notice(question, locale):
     if not has_day_range(question):
         return None

@@ -264,6 +264,34 @@ async def test_today_and_current_stock_have_identical_balances(monkeypatch, ques
     assert "1,000" not in today["answer"] and "99,888" not in today["answer"]
 
 
+@pytest.mark.parametrize("question", ["今天库存", "今天成品库存"])
+async def test_unavailable_stock_is_not_cached_and_next_read_recovers(question, harness, monkeypatch, analysis_cache):
+    monkeypatch.setattr("common.smartbi_analysis_cache.request_scope", lambda _: AnalysisScope("F006", "admin"))
+    monkeypatch.setattr(native_period, "read_at", lambda: "2026-11-23 17:06")
+    original_load = sources.load
+    available = False
+
+    async def load(*args, **kwargs):
+        datasets, errors, gaps = await original_load(*args, **kwargs)
+        if not available:
+            hidden = native_period.stock_sources(question)
+            datasets = [dataset for dataset in datasets if dataset.source.split(" · ", 1)[0] not in hidden]
+        return datasets, errors, gaps
+
+    monkeypatch.setattr(sources, "load", load)
+    failed = await ask(question)
+    available = True
+    recovered = await ask(question)
+    repeated_success = await ask(question)
+    available = False
+    failed_again = await ask(question)
+    assert failed["status"] == failed_again["status"] == "unavailable"
+    assert not failed["cacheHit"] and not failed_again["cacheHit"]
+    assert recovered["status"] == "answered" and "123袋" in recovered["answer"]
+    assert not recovered["cacheHit"] and repeated_success["cacheHit"]
+    assert harness["loads"] == 4
+
+
 @pytest.mark.parametrize("question", [
     "昨天库存多少", "上周库存多少", "本月库存多少", "近7天库存多少", "近1天库存多少",
     "本周库存多少", "今天历史库存多少", "历史库存多少", "去年库存多少",
@@ -455,7 +483,7 @@ async def test_cached_legacy_window_plan_is_replaced(harness, monkeypatch, analy
     ("factory-analysis", "How much stock is available today?"),
     ("factory-recommendations", None),
 ])
-async def test_current_stock_cache_uses_stable_content_and_shanghai_day(endpoint, question, harness, monkeypatch, analysis_cache):
+async def test_current_stock_cache_uses_stable_content_and_read_minute(endpoint, question, harness, monkeypatch, analysis_cache):
     instant = datetime(2026, 11, 23, 15, 57, tzinfo=timezone.utc)
 
     class Clock(datetime):
@@ -471,9 +499,10 @@ async def test_current_stock_cache_uses_stable_content_and_shanghai_day(endpoint
     async with AsyncClient(transport=ASGITransport(app=app_for(role="viewer")), base_url="http://test") as client:
         for request_number, minute, quantity, hit, provider_calls, read_at in [
             (1, 57, 52, False, 1, "2026-11-23 23:57"),
-            (2, 58, 52, True, 1, "2026-11-23 23:57"),
-            (3, 59, 53, False, 2, "2026-11-23 23:59"),
-            (4, 61, 53, False, 3, "2026-11-24 00:01"),
+            (2, 57, 52, True, 1, "2026-11-23 23:57"),
+            (3, 57, 53, False, 2, "2026-11-23 23:57"),
+            (4, 59, 53, False, 3, "2026-11-23 23:59"),
+            (5, 61, 53, False, 4, "2026-11-24 00:01"),
         ]:
             instant = datetime(2026, 11, 23, 15 + minute // 60, minute % 60, tzinfo=timezone.utc)
             harness["wip_quantity"] = quantity
@@ -491,7 +520,8 @@ async def test_current_stock_cache_uses_stable_content_and_shanghai_day(endpoint
                 assert any(row["value"] == str(quantity) for row in data["currentStock"]["balances"])
 
 
-async def test_current_stock_cache_isolates_factory_actor_role_and_language(harness, analysis_cache):
+async def test_current_stock_cache_isolates_factory_actor_role_and_language(harness, analysis_cache, monkeypatch):
+    monkeypatch.setattr(native_period, "read_at", lambda: "2026-11-23 17:06")
     async def recommend(factory="F006", actor=1309, role="viewer", locale="zh-CN"):
         app = app_for(factory=factory, user=actor, role=role)
 
@@ -656,7 +686,7 @@ async def test_unlisted_verbs_cannot_turn_a_balance_phrase_into_a_snapshot(local
 
 
 @pytest.mark.parametrize("endpoint", ["factory-recommendations", "factory-analysis"])
-async def test_stock_cache_ignores_utc_day_rollover_and_amount_columns(endpoint, harness, monkeypatch, analysis_cache):
+async def test_current_stock_updates_read_time_across_utc_day_rollover(endpoint, harness, monkeypatch, analysis_cache):
     instant = datetime(2026, 11, 23, 23, 59, tzinfo=timezone.utc)
 
     class Clock(datetime):
@@ -694,13 +724,13 @@ async def test_stock_cache_ignores_utc_day_rollover_and_amount_columns(endpoint,
         instant = datetime(2026, 11, 24, 0, 1, tzinfo=timezone.utc)
         second = await query()
     assert observed == [(date(2026, 11, 23), 8, 20, 739101), (date(2026, 11, 24), 9, 19, 739102)]
-    assert not first["cacheHit"] and second["cacheHit"] and harness["model_calls"] == 1
+    assert not first["cacheHit"] and not second["cacheHit"] and harness["model_calls"] == 2
     if endpoint == "factory-analysis":
         assert first["facts"] == second["facts"]
-        assert "read at 2026-11-24 07:59, Shanghai time)" in second["answer"]
+        assert "read at 2026-11-24 08:01, Shanghai time)" in second["answer"]
     else:
         assert first["currentStock"]["balances"] == second["currentStock"]["balances"]
-        assert second["currentStock"]["readAt"] == "2026-11-24 07:59"
+        assert second["currentStock"]["readAt"] == "2026-11-24 08:01"
 
 
 def test_stock_fingerprint_keeps_balance_identity_dimensions():

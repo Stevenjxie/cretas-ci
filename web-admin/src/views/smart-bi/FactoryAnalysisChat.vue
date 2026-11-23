@@ -69,10 +69,12 @@ async function sendAnalysisFeedback(turn: ChatTurn) {
   turn.feedback = await markAnalysisUnhelpful(turn.cacheToken) ? 'sent' : 'error';
 }
 
+type ChartPeriodSnapshot = FactoryAnalysisPeriodSnapshot & { periodType: FactoryChartPeriodType };
+
 interface AcceptedAnswerScope {
   source: FactoryChartSource;
   uploadId: number | null;
-  period: FactoryAnalysisPeriodSnapshot;
+  period: ChartPeriodSnapshot;
   analysisSubject: string | null;
   jointUploads: FactoryJointUploads | null;
 }
@@ -242,14 +244,26 @@ function errorMessage(value: unknown, fallback: string): string {
   return fallback;
 }
 
-function validPeriodSnapshot(value: unknown): value is FactoryAnalysisPeriodSnapshot {
+function chartPeriod(period: FactoryAnalysisPeriodSnapshot): period is ChartPeriodSnapshot {
+  return (period.periodType === 'all' || period.periodType === 'year' || period.periodType === 'month_range')
+    && period.startMonth <= period.endMonth;
+}
+
+function validPeriodSnapshot(value: unknown, status: FactoryAnalysisData['status']): value is FactoryAnalysisPeriodSnapshot {
   if (!value || typeof value !== 'object') return false;
-  const period = value as Partial<FactoryAnalysisPeriodSnapshot>;
-  return typeof period.label === 'string' && period.label.trim().length > 0
-    && Number.isSafeInteger(period.year) && period.year >= 2000 && period.year <= 2100
-    && (period.periodType === 'all' || period.periodType === 'year' || period.periodType === 'month_range')
-    && Number.isInteger(period.startMonth) && period.startMonth >= 1 && period.startMonth <= 12
-    && Number.isInteger(period.endMonth) && period.endMonth >= period.startMonth && period.endMonth <= 12;
+  const period = value as FactoryAnalysisPeriodSnapshot;
+  if (typeof period.label !== 'string' || !period.label.trim()
+    || !Number.isSafeInteger(period.year) || period.year < 2000 || period.year > 2100
+    || ![period.startMonth, period.endMonth].every(month => Number.isInteger(month) && month >= 1 && month <= 12)) return false;
+  if (period.periodType === null) {
+    return (status === 'clarification' || status === 'unavailable') && !period.startDate && !period.endDate;
+  }
+  if (period.periodType === 'date_range') {
+    const isoDate = /^\d{4}-\d{2}-\d{2}$/;
+    return !!(period.startDate && period.endDate && isoDate.test(period.startDate)
+      && isoDate.test(period.endDate) && period.startDate <= period.endDate);
+  }
+  return chartPeriod(period);
 }
 
 function chartReadyKey(turn: ChatTurn, item: FactoryRecommendation): string {
@@ -399,7 +413,7 @@ function subjectLabel(subjectId: string | null | undefined): string {
 }
 
 function openDetails(item: FactoryRecommendation, point?: { name?: string; seriesName?: string; dataIndex?: number }, turn?: ChatTurn) {
-  if (!turn?.metadata || !validPeriodSnapshot(turn.metadata.period)) {
+  if (!turn?.metadata || !validPeriodSnapshot(turn.metadata.period, 'answered') || !chartPeriod(turn.metadata.period)) {
     error.value = '当前回答缺少有效期间，无法读取原始明细。';
     return;
   }
@@ -489,19 +503,20 @@ async function sendQuestion(
       || (requestJointUploads && data.uploadId !== requestUploadId)) {
       throw new Error('返回的数据范围与所选报表不一致，已拒绝结果，请重新分析。');
     }
-    if (!validPeriodSnapshot(data.period)) {
+    if (!validPeriodSnapshot(data.period, data.status)) {
       throw new Error('工厂分析响应缺少有效期间，已拒绝该结果，请重新提问。');
     }
     const acceptedSubject = data.analysisSubject || (isFollowup
       ? lastAcceptedScope.value?.analysisSubject || null
       : explicitSubject || null);
-    lastAcceptedScope.value = {
+    const acceptedPeriod = data.period;
+    lastAcceptedScope.value = chartPeriod(acceptedPeriod) ? {
       source: data.source,
       uploadId: data.source === 'upload' ? requestUploadId : null,
-      period: data.period,
+      period: acceptedPeriod,
       analysisSubject: acceptedSubject,
       jointUploads: requestJointUploads ? { ...requestJointUploads } : null,
-    };
+    } : null;
     // The server may rotate the opaque token on every response; always retain
     // the latest one and never construct one in the browser.
     contextId.value = data.contextId || null;
@@ -529,18 +544,18 @@ async function sendQuestion(
       period: data.period,
       scopeLabel: data.analysisScopeLabel,
       selectedIds: [...(data.selectedIds || [])],
-      detailScope: {
+      detailScope: chartPeriod(acceptedPeriod) ? {
         identity: capturedIdentity,
         periodLabel: data.period.label,
         request: {
           factory_id: factoryId.value, source: data.source,
           ...(data.source === 'upload' && requestUploadId ? { upload_id: requestUploadId } : {}),
           ...(requestJointUploads ? { inspection_upload_id: requestJointUploads.inspectionUploadId, cost_upload_id: requestJointUploads.costUploadId } : {}),
-          year: data.period.year, period_type: data.period.periodType,
-          start_month: data.period.startMonth, end_month: data.period.endMonth,
+          year: acceptedPeriod.year, period_type: acceptedPeriod.periodType,
+          start_month: acceptedPeriod.startMonth, end_month: acceptedPeriod.endMonth,
           analysis_subject: acceptedSubject, guided: true, include_optional: true, use_ai: false,
         },
-      },
+      } : undefined,
     };
     activeTurnId.value = data.status === 'answered' && assistantTurn.recommendations.length ? assistantTurn.id : null;
   } catch (err) {
@@ -604,7 +619,7 @@ async function exportAnswer(turn: ChatTurn, format: 'excel' | 'pdf' | 'ppt') {
     const images = await captureFactoryChartImages(items);
     if (capturedVersion !== requestVersion.value || capturedIdentity !== identityKey.value || capturedScope !== turnScopeKey.value) return;
     const metadata = turn.metadata;
-    if (!metadata || !validPeriodSnapshot(metadata.period)) {
+    if (!metadata || !validPeriodSnapshot(metadata.period, 'answered') || !chartPeriod(metadata.period)) {
       error.value = '当前回答缺少有效期间，无法导出。';
       return;
     }

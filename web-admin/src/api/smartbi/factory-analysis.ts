@@ -42,7 +42,7 @@ export interface FactoryAnalysisFact {
 export interface FactoryAnalysisPeriodSnapshot {
   label: string;
   year: number;
-  periodType: FactoryChartPeriodType;
+  periodType: FactoryChartPeriodType | 'date_range' | null;
   startMonth: number;
   endMonth: number;
   startDate?: string | null;
