@@ -695,6 +695,9 @@ class ExecResult:
     code_cols: set = field(default_factory=set)
     totals: Dict[str, Any] = field(default_factory=dict)
     total_columns: Dict[str, str] = field(default_factory=dict)
+    metric_functions: Dict[str, str] = field(default_factory=dict)
+    breakdown_values: Optional[tuple[str, Any, list]] = None
+    verification_scope: Optional[tuple[pd.DataFrame, dict]] = field(default=None, repr=False, compare=False)
     all_group_labels: Optional[list] = None
     asks_total: bool = False
     hash_cols: set = field(default_factory=set)      # 整列带「#」转义前缀的编码列: 展示时去掉一个 #
@@ -889,7 +892,9 @@ def _execute_plan(df: pd.DataFrame, plan: dict, question: str, strict_values: bo
         shown = out if plan.get("all_week_groups") else out.head(plan["limit"])
         # astype(object): 混合 int/float 列 .values 会整体升成 float (编码 22002 -> 22002.0 -> 22,002)
         res = ExecResult(cols, shown.astype(object).values.tolist(), total, matched, fdesc, notes,
-                         group_by=gb, mode="grouped")
+                         group_by=gb, mode="grouped", metric_functions={m["name"]: m["func"] for m in metrics})
+        if len(gb) == len(metrics) == 1 and metrics[0]["func"] == "count" and metrics[0]["col"] is None:
+            res.verification_scope = (work, metrics[0])
         if asks_total(question):
             res.all_group_labels = [label for group in gb for label in out[group].drop_duplicates()]
         res.notes.append(f"共 {len(out)} 个分组, 展示前 {len(shown)} 个")
@@ -912,6 +917,7 @@ def _execute_plan(df: pd.DataFrame, plan: dict, question: str, strict_values: bo
             for bval, sub in top.groupby(bcol, dropna=True, sort=False):
                 lines.append((bval, _metric_value(sub, first), len(sub)))
             lines.sort(key=lambda t: (t[1] is None, -(t[1] or 0)))
+            res.breakdown_values = (first["name"], out.iloc[0][first["name"]], lines[:8])
             res.breakdown = (
                 f"排名第一 ({', '.join(str(k) for k in top_key)}) 按「{bcol}」拆解 "
                 f"({first['name']}): "
@@ -930,7 +936,9 @@ def _execute_plan(df: pd.DataFrame, plan: dict, question: str, strict_values: bo
                                   incomplete_pair_coverage=(int(has_plan.sum()), int(has_made.sum()), paired))
         vals = [_metric_value(work, m) for m in metrics]
         res = ExecResult([m["name"] for m in metrics], [vals], total, matched, fdesc, notes,
-                         mode="aggregate")
+                         mode="aggregate", metric_functions={m["name"]: m["func"] for m in metrics})
+        if len(metrics) == 1 and metrics[0]["func"] in ("count", "sum") and vals[0] is not None:
+            res.verification_scope = (work, metrics[0])
         res.pct_cols = {m["name"] for m in metrics if m["func"] == "ratio"}
         return res
 
@@ -1144,8 +1152,14 @@ def reconcile_answer_with_totals(answer: str, res: Optional[ExecResult]) -> tupl
     # A requested total absent from the answer is supplied separately without editing an ambiguous claim.
     missing = [f"全表 {name} = {_fmt(v)}" for name, v in res.totals.items() if name not in seen]
     if missing:
-        out = out.rstrip() + "\n\n**更正（程序核对）**\n" + "。\n".join(missing) + "。"
+        out = append_program_correction(out, "。\n".join(missing) + "。")
     return out, out != answer
+
+
+def append_program_correction(answer: str, message: str, locale: str = "zh-CN") -> str:
+    heading = {"zh-CN": "**更正（程序核对）**", "en-US": "Correction (source verification)",
+               "it-IT": "Correzione (verifica dei dati)"}[locale]
+    return f"{answer.rstrip()}\n\n{heading}\n{message}".lstrip()
 
 
 def strip_code_separators(answer: str, res: Optional[ExecResult]) -> tuple:

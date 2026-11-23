@@ -106,7 +106,7 @@ def _parse_sse(body: str):
 
 
 async def ask(monkeypatch, question, tables, *, answer="（桩）", plans=None, candidates=None,
-              sheet_id=None, computed_blocks=None):
+              sheet_id=None, computed_blocks=None, request_options=None):
     """plans: 规划器依次返回的计划 (最后一个重复); 返回 (events, done, 注入 LLM 的提示词列表, 规划器调用次数)。"""
     from tests.analysis_cache_fixtures import configured_price_grant
 
@@ -148,7 +148,7 @@ async def ask(monkeypatch, question, tables, *, answer="（桩）", plans=None, 
 
         monkeypatch.setattr(row_level_qa, "answer_row_level", record_computation)
     resp = await chat_mod.general_analysis_stream(
-        chat_mod.GeneralAnalysisRequest(query=question, sheet_id=sheet_id), _Request())
+        chat_mod.GeneralAnalysisRequest(query=question, sheet_id=sheet_id, **(request_options or {})), _Request())
     body = ""
     async for chunk in resp.body_iterator:
         body += chunk.decode() if isinstance(chunk, bytes) else chunk

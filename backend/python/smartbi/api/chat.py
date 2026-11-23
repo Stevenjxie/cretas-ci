@@ -46,6 +46,7 @@ from services.insight_dimensions import (
 )
 from services.insight_generator import InsightGenerator
 from smartbi.services.insights.llm_client import StreamCompletion
+from smartbi.services.question_chart import explicitly_requested_metrics
 from smartbi.services.insight_price_visibility import (
     OPERATING_MEASURE, can_view_insight_prices, contains_amount, contains_amount_label, redact_amounts,
     restricted_chat_scope,
@@ -1203,18 +1204,23 @@ async def root_cause(
 
 
 async def _general_analysis_rows(request: GeneralAnalysisRequest, factory_id: str, upload_id: Optional[int]):
+    rows, _ = await _general_analysis_source(request, factory_id, upload_id)
+    return rows
+
+
+async def _general_analysis_source(request: GeneralAnalysisRequest, factory_id: str, upload_id: Optional[int]):
     if request.data or not request.allow_tenant_data_fallback:
-        return request.data
+        return request.data, None
     if request.sheet_id:
         cached_rows = get_sheet_data(factory_id, request.sheet_id)
         if cached_rows:
-            return cached_rows
+            return cached_rows, upload_id
     try:
         from smartbi.config import get_pg_pool
 
         pool = await get_pg_pool()
         if not pool:
-            return None
+            return None, None
         async with pool.acquire() as conn:
             if upload_id is None:
                 row = await conn.fetchrow(
@@ -1224,7 +1230,7 @@ async def _general_analysis_rows(request: GeneralAnalysisRequest, factory_id: st
                     factory_id,
                 )
                 if not row:
-                    return None
+                    return None, None
                 upload_id = row["id"]
             rows = await conn.fetch(
                 """SELECT d.row_data FROM smart_bi_dynamic_data d
@@ -1232,11 +1238,11 @@ async def _general_analysis_rows(request: GeneralAnalysisRequest, factory_id: st
                    WHERE d.upload_id = $1 AND u.factory_id = $2 LIMIT 200""",
                 upload_id, factory_id,
             )
-            return [_json.loads(row["row_data"]) if isinstance(row["row_data"], str) else row["row_data"]
-                    for row in rows]
+            return ([_json.loads(row["row_data"]) if isinstance(row["row_data"], str) else row["row_data"]
+                     for row in rows], upload_id)
     except Exception:
         logger.warning("Unable to load tenant upload for general analysis", exc_info=True)
-        return None
+        return None, None
 
 
 _OPERATING_DIMENSIONS = {
@@ -1395,7 +1401,7 @@ async def _general_analysis(
     use_legacy_cache = (locale == DEFAULT_AI_LOCALE and not no_capture
                         and not getattr(http_request.state, "auth_method", None))
     cache_key = _make_chat_cache_key(
-        "general_analysis",
+        "general_analysis_v3" if request.allow_tenant_data_fallback and not request.data else "general_analysis",
         factory_id=trusted_factory_id,
         trusted_user_id=trusted_user_key,
         trusted_role=trusted_role or "__LEAST_PRIVILEGE__",
@@ -1415,7 +1421,7 @@ async def _general_analysis(
         return GeneralAnalysisResponse(**cached)
 
     try:
-        data = await _general_analysis_rows(request, trusted_factory_id, validated_upload_id)
+        data, source_upload_id = await _general_analysis_source(request, trusted_factory_id, validated_upload_id)
 
         if not data:
             # No SmartBI data — but if there's a message/query, use LLM to analyze it directly
@@ -1518,12 +1524,13 @@ async def _general_analysis(
 
         # Filter out index/sequence columns before ANY analysis (affects both insight text and charts)
         _idx_patterns = {'行次', '序号', '编号', '行号', '项目编号', 'index', 'no', 'no.', 'id', 'row_num', 'row_number', 'sn'}
+        named_measures = explicitly_requested_metrics(request.effective_query, df.columns) if source_upload_id else set()
         cols_to_drop = []
         for col in df.columns:
             lower = col.lower().strip()
             if lower in _idx_patterns:
                 cols_to_drop.append(col)
-            else:
+            elif col not in named_measures:
                 # Also detect sequential integer columns (1,2,3,...)
                 try:
                     vals = pd.to_numeric(df[col].dropna().head(20), errors='coerce').dropna()
@@ -1757,8 +1764,45 @@ async def _general_analysis(
                     charts.append(chart_entry)
         except Exception as chart_err:
             logger.warning(f"Chart generation failed in general_analysis: {chart_err}")
-        charts = _prefer_question_chart(query, df, charts)
-        answer, _ = _reconcile_answer_with_question_chart(answer, charts)
+        from smartbi.services.general_analysis_grounding import group_claim_present, reconcile_free_answer
+        from smartbi.services.question_chart import guard_requested_chart_metrics, is_rate_column, requested_metric_patterns
+
+        grounding_failed = False
+        if source_upload_id:
+            original_answer = answer
+            try:
+                from smartbi.config import get_pg_pool
+                from smartbi.services.row_level_qa import load_upload_frame
+
+                if any(is_rate_column(str(column)) for column in df.columns) or requested_metric_patterns(query):
+                    charts = _build_charts_for_query(query, df, data)
+                charts = _prefer_question_chart(query, df, charts)
+                charts, missing_chart = guard_requested_chart_metrics(query, charts)
+                answer, _ = _reconcile_answer_with_question_chart(answer, charts)
+                grounding_frame = df
+                full_source = False
+                if group_claim_present(answer):
+                    pool = await get_pg_pool()
+                    if pool is not None:
+                        async with pool.acquire() as conn:
+                            grounding_frame = await load_upload_frame(conn, source_upload_id, trusted_factory_id)
+                            full_source = True
+                checked, _ = reconcile_free_answer(answer, grounding_frame, locale, query=query,
+                                                    missing_chart=missing_chart, full_source=full_source)
+                checked_insights = [
+                    {key: reconcile_free_answer(value, df, locale)[0]
+                     if key in {"text", "description", "executive_summary", "recommendation"}
+                     and isinstance(value, str) else value for key, value in insight.items()}
+                    for insight in insights
+                ]
+                answer, insights = checked, checked_insights
+            except Exception:
+                logger.warning("[general-analysis] upload answer verification failed; keeping original", exc_info=True)
+                answer, charts = original_answer, []
+                grounding_failed = True
+        else:
+            charts = _prefer_question_chart(query, df, charts, upload_grounding=False)
+            answer, _ = _reconcile_answer_with_question_chart(answer, charts)
 
         # Sanitize insights to remove NaN/Infinity before JSON serialization
         insights = _sanitize_for_json(insights)
@@ -1776,7 +1820,7 @@ async def _general_analysis(
             cacheToken=insights_result.get("cacheToken"),
         )
 
-        if insights_result.get("method") == "llm":
+        if insights_result.get("method") == "llm" and not grounding_failed:
             _chat_cache_set(cache_key, response.dict())
 
         # Distillation capture (training corpus): freshly-generated LLM answer
@@ -1785,7 +1829,7 @@ async def _general_analysis(
         # Build data_context summary so the corpus pair is self-contained:
         # future model learns to answer FROM data, not hallucinate numbers.
         _qa_data_ctx = _build_qa_data_context(data, insights_result)
-        if not response.cacheHit and insights_result.get("method") == "llm":
+        if not response.cacheHit and insights_result.get("method") == "llm" and not grounding_failed:
             await _capture_qa_distillation(query, answer, http_request, data_context=_qa_data_ctx)
 
         return response
@@ -1924,6 +1968,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             except Exception as e:
                 logger.warning(f"[chat-session] phase 0 lookup failed (non-fatal): {e}")
 
+        synthesis_requested = False
         try:
             # P2 综合分析 (multi-dim synthesis) router — runs FIRST, BEFORE the
             # single-dataset gold-ops + xlsx template routers, so a free-form
@@ -1942,6 +1987,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     if (
                         match_comprehensive_synthesis(user_q)
                     ):
+                        synthesis_requested = True
                         from smartbi.agent.synthesis_engine import (
                             ComprehensiveSynthesisEngine,
                         )
@@ -2398,8 +2444,10 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             data = request.data
             # 问题 51: 下面从库里读的只是前 200 行样本; 按问题出图要对整份上传汇总。
             _question_chart_upload_id: Optional[int] = None
+            sheet_cache_source = False
             if request.allow_tenant_data_fallback and not data and request.sheet_id:
                 data = get_sheet_data(trusted_factory_id, request.sheet_id)
+                sheet_cache_source = bool(data and validated_upload_id)
 
             if not data and request.allow_tenant_data_fallback:
                 try:
@@ -2912,15 +2960,18 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
 
             import pandas as pd
             df = coerce_numeric_columns(pd.DataFrame(data))
+            source_upload_id = _question_chart_upload_id or (validated_upload_id if sheet_cache_source else None)
+            upload_grounding = bool(source_upload_id) and not synthesis_requested
 
             # ── Filter index columns ──
             _idx_patterns = {'行次', '序号', '编号', '行号', '项目编号', 'index', 'no', 'no.', 'id', 'row_num', 'row_number', 'sn'}
+            named_measures = explicitly_requested_metrics(request.effective_query, df.columns) if upload_grounding else set()
             cols_to_drop = []
             for col in df.columns:
                 lower = col.lower().strip()
                 if lower in _idx_patterns:
                     cols_to_drop.append(col)
-                else:
+                elif col not in named_measures:
                     try:
                         vals = pd.to_numeric(df[col].dropna().head(20), errors='coerce').dropna()
                         if len(vals) >= 3:
@@ -3196,7 +3247,9 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             _rl_active = False
             _rl_text_answer = None
             _rl_answer_charts = []
-            _rl_result = None  # 行级计算结果: done 之前拿它校验「一共/总共」的总数
+            _rl_result = None  # 已执行的精确计算，供最终正文核对。
+            _rl_df = df
+            full_source = False
             if request.effective_query:
                 try:
                     from smartbi.services.row_level_qa import (
@@ -3206,15 +3259,16 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                         parse_plan as _rl_parse,
                         TooManyRows as _RlTooMany,
                     )
-                    _rl_df = df
-                    if _question_chart_upload_id is not None:
+                    row_upload_id = source_upload_id if upload_grounding else _question_chart_upload_id
+                    if row_upload_id is not None:
                         # 样本只有 200 行: 行级计算要读该上传的全部行 (按租户过滤)。
                         from smartbi.config import get_pg_pool as _rl_get_pool
                         _rl_pool = await _rl_get_pool()
                         async with _rl_pool.acquire() as _rl_conn:
                             _rl_df = await _rl_load(
-                                _rl_conn, _question_chart_upload_id, trusted_factory_id
+                                _rl_conn, row_upload_id, trusted_factory_id
                             )
+                            full_source = True
                     _rl_fm = field_meta if 'field_meta' in locals() else None
                     row_data_version = fingerprint(_rl_df.to_dict("records")) if cache_scope is not None else None
 
@@ -3313,11 +3367,15 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
 {real_agg_block}{_rl_block}
 {financial_metrics}"""
 
+            from smartbi.services.general_analysis_grounding import ANSWER_RULES, reconcile_free_answer
+            from smartbi.services.llm_guard import SOURCE_ACTION_REC_GUARD_CLAUSE
+            from smartbi.services.question_chart import guard_requested_chart_metrics
+
             system_role = (
                 "你是食品企业的数据分析师。精炼回答，引用数字，给可执行建议。Markdown格式。"
                 + NUMERIC_GUARD_CLAUSE
                 + LABELING_GUARD_CLAUSE
-                + ACTION_REC_GUARD_CLAUSE
+                + (SOURCE_ACTION_REC_GUARD_CLAUSE + ANSWER_RULES if upload_grounding else ACTION_REC_GUARD_CLAUSE)
                 + USER_FRIENDLY_TONE_CLAUSE
                 # Apr 28 2026: pulled from user prompt → system_role for
                 # DeepSeek prefix-cache. These rules are constant across all
@@ -3338,7 +3396,9 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     "## 回答格式 (强制 — 3 段落, 总长 ≤ 200 字)\n"
                     "1. **结论** (1 句话, 含数字): 直接回答 user 的问题\n"
                     "2. **关键发现** (1-2 句, 含数字 + 实体): 解释/支持结论\n"
-                    "3. **行动建议** (2 项, 用 - 开头): 具体可做, 含负责人 + 时间; 金额/收益只许引用数据里出现过的数字, "
+                    + ("3. **行动建议** (用 - 开头): 具体可做。实施期限必须有源表依据。"
+                       if upload_grounding else "3. **行动建议** (2 项, 用 - 开头): 具体可做, 含负责人 + 时间; ")
+                    + "金额/收益只许引用数据里出现过的数字, "
                     "没有金额或成本列就不写金额, 写 '需要成本数据才能估算金额'\n\n"
                     "避免: 大段铺陈/套话/'建议补充数据'类废话/超过 200 字. "
                     "严格控制字数 — LLM 输出每多 100 字, 用户多等 3 秒."
@@ -3365,7 +3425,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     if _lac_pool is not None:
                         _lac_svc = LlmAnswerCache(_lac_pool)
                         _llm_cache_hit = await _lac_svc.get(
-                            _session_factory_id, _normalized_q, upload_id
+                            _session_factory_id, _normalized_q, upload_id, upload_grounding=upload_grounding,
                         )
                         if _llm_cache_hit:
                             logger.info(
@@ -3430,7 +3490,8 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             key = result_key(cache_scope, "chat-general-sse",
                              (data, prompt, system_role, upload_id,
                               trusted_session_user_id if chat_session_parent else None),
-                             prompt_version="chat-general-sse-v1", model_version="insights-routing-v1",
+                             prompt_version="chat-general-sse-v3" if upload_grounding else "chat-general-sse-v1",
+                             model_version="insights-routing-v1",
                              question=request.effective_query)
             cached = await leases.enter_async_context(analysis_result(key))
             if cached.entry.hit:
@@ -3528,7 +3589,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                         if _fb_pool is not None:
                             _norm_q_fb = normalize_for_match(request.effective_query)
                             _cache_fallback = await _LAC_FB(_fb_pool).get(
-                                _session_factory_id, _norm_q_fb, upload_id
+                                _session_factory_id, _norm_q_fb, upload_id, upload_grounding=upload_grounding,
                             )
                     except Exception as _fb_err:
                         logger.warning(f"[stream] cache fallback lookup failed: {_fb_err}")
@@ -3583,7 +3644,8 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     # 味美 11-19: primary_measure 只是第一个指标列时, Top5 页脚与问题无关 (固定「各周人数」)。
                     try:
                         from smartbi.services.question_chart import top5_chart_relevant
-                        if not top5_chart_relevant(query or "", list(measures) if 'measures' in locals() else [], primary_measure):
+                        if not top5_chart_relevant(query or "", list(measures) if 'measures' in locals() else [],
+                                                  primary_measure, upload_grounding=upload_grounding):
                             logger.info(f"[chart-gate] Skipping Top-5 chart — measure {primary_measure!r} unrelated to question")
                             top5_by_dim = {}
                     except Exception as _t5_err:
@@ -3634,7 +3696,8 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                         }
                     })
                 charts_extra = _build_charts_for_query(
-                    query, df, data, field_meta if 'field_meta' in locals() else None)
+                    query, df, data, field_meta if 'field_meta' in locals() else None,
+                    upload_grounding=upload_grounding)
                 if charts_extra:
                     charts.extend(charts_extra)
                 # (debug logging removed after Bug #20/#24 verified)
@@ -3649,12 +3712,21 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
 
             # 问题 51: 问题点名了维度/指标时, 用全量数据现算那一张图, 换掉
             # 「Top 5 省份」/前 50 行抽样饼图这类和问题对不上的图。
-            if _question_chart_upload_id is not None:
-                charts = await _prefer_question_chart_for_upload(
-                    query, df, charts, _question_chart_upload_id, trusted_factory_id,
-                )
-            else:
-                charts = _prefer_question_chart(query, df, charts)
+            original_answer = full_text
+            missing_chart = grounding_failed = False
+            try:
+                if _question_chart_upload_id is not None:
+                    charts = await _prefer_question_chart_for_upload(
+                        query, df, charts, _question_chart_upload_id, trusted_factory_id,
+                        upload_grounding=upload_grounding,
+                    )
+                else:
+                    charts = _prefer_question_chart(query, df, charts, upload_grounding=upload_grounding)
+                if upload_grounding:
+                    charts, missing_chart = guard_requested_chart_metrics(query, charts)
+            except Exception:
+                logger.warning("[general-analysis-stream] upload chart verification failed", exc_info=True)
+                charts, grounding_failed = [], True
 
             # 问题 51 返工 (LSM-COSTBI-F3): 文字结论必须和图同源。LLM 文字已流出去了,
             # 对不上图数据就用代码结论覆盖 (done.answer + answer_corrected, 前端据此替换)。
@@ -3679,6 +3751,25 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     _answer_corrected = True
             except Exception as _code_err:
                 logger.warning(f"[row-level-qa] code separator strip failed (keep answer): {_code_err}")
+
+            if upload_grounding and not grounding_failed:
+                try:
+                    full_text, grounded = reconcile_free_answer(
+                        full_text, _rl_df, locale, query=query, result=_rl_result, missing_chart=missing_chart,
+                        full_source=full_source,
+                    )
+                    _answer_corrected = _answer_corrected or grounded
+                except Exception:
+                    logger.warning("[general-analysis-stream] upload answer verification failed; keeping original",
+                                   exc_info=True)
+                    charts, grounding_failed = [], True
+            if grounding_failed:
+                yield _sse_event("done", {
+                    **_upload_grounding_fallback(original_answer, _llm_truncated),
+                    **cached.response_fields,
+                    "processingTimeMs": int((time.time() - start_time) * 1000),
+                })
+                return
 
             if charts:
                 yield _sse_event("charts", charts)
@@ -3797,6 +3888,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                             answer_text=full_text,
                             charts=charts,
                             warning=_guard_warning,
+                            upload_grounding=upload_grounding,
                         ))
                 except Exception as _lac_w_err:
                     logger.warning(f"[llm-cache] writeback failed (non-fatal): {_lac_w_err}")
@@ -3887,6 +3979,19 @@ def _analysis_stream_response(http_request, events, names=()):
             CONTENT_LANGUAGE: locale,
         }
     )
+
+
+def _upload_grounding_fallback(answer: str, incomplete: bool) -> dict:
+    return {
+        "success": True,
+        "answer": answer,
+        "charts": [],
+        "answer_corrected": False,
+        "answer_replaced": False,
+        "warning": None,
+        "log_id": None,
+        **({"incomplete": True} if incomplete else {}),
+    }
 
 
 def _sse_event(event: str, data) -> str:
@@ -4486,15 +4591,16 @@ async def multi_dimension_analysis_stream(request: MultiDimensionRequest, http_r
     return _analysis_stream_response(http_request, event_stream(), business_names(request.data))
 
 
-def _prefer_question_chart(query: Optional[str], df, charts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def _prefer_question_chart(query: Optional[str], df, charts: List[Dict[str, Any]], *,
+                           upload_grounding: bool = True) -> List[Dict[str, Any]]:
     """问题点名了维度时返回 [按问题现算的那张图]; 认不出就原样返回 charts。"""
     try:
-        from smartbi.services.question_chart import build_question_chart
+        from smartbi.services.question_chart import build_question_chart, guard_requested_chart_metrics
         qchart = build_question_chart(query or "", df)
     except Exception as exc:  # 出图失败不影响文字答案
         logger.warning(f"[question-chart] build failed (keep generic charts): {exc}")
         return charts
-    if not qchart:
+    if not qchart or (upload_grounding and guard_requested_chart_metrics(query, [qchart])[1]):
         return charts
     logger.info(f"[question-chart] {qchart.get('question_chart')}")
     return [_sanitize_for_json(qchart)]
@@ -4518,11 +4624,12 @@ def _reconcile_answer_with_question_chart(answer: str, charts: List[Dict[str, An
 async def _prefer_question_chart_for_upload(
     query: Optional[str], sample_df, charts: List[Dict[str, Any]],
     upload_id: int, factory_id: str,
+    *, upload_grounding: bool = True,
 ) -> List[Dict[str, Any]]:
     """同 _prefer_question_chart, 但 sample_df 只是样本: 数在库里对整份上传汇总。"""
     try:
         from smartbi.config import get_pg_pool as _get_pool_qc
-        from smartbi.services.question_chart import build_question_chart_for_upload
+        from smartbi.services.question_chart import build_question_chart_for_upload, guard_requested_chart_metrics
         pool = await _get_pool_qc()
         if pool is None:
             return charts
@@ -4533,16 +4640,18 @@ async def _prefer_question_chart_for_upload(
     except Exception as exc:  # 出图失败不影响文字答案
         logger.warning(f"[question-chart] upload aggregate failed (keep generic charts): {exc}")
         return charts
-    if not qchart:
+    if not qchart or (upload_grounding and guard_requested_chart_metrics(query, [qchart])[1]):
         return charts
     logger.info(f"[question-chart] upload={upload_id} {qchart.get('question_chart')}")
     return [_sanitize_for_json(qchart)]
 
 
-def _build_charts_for_query(query: str, df, data: list, field_meta: Optional[list] = None) -> List[Dict[str, Any]]:
+def _build_charts_for_query(query: str, df, data: list, field_meta: Optional[list] = None, *,
+                            upload_grounding: bool = True) -> List[Dict[str, Any]]:
     """Build charts based on the query keywords — extracted to share between stream and non-stream endpoints."""
     import re as _re
     from services.chart_builder import ChartBuilder
+    from smartbi.services.question_chart import build_general_axis_chart, is_rate_column, requested_metric_patterns
     builder = ChartBuilder()
 
     _COLUMN_NAME_MAP = {
@@ -4638,7 +4747,8 @@ def _build_charts_for_query(query: str, df, data: list, field_meta: Optional[lis
     numeric_cols = df.select_dtypes(include=['number']).columns.tolist()
     non_numeric_cols = [c for c in df.columns if c not in numeric_cols]
 
-    numeric_cols = [c for c in numeric_cols if not _is_index_column(c, df[c])]
+    named_measures = explicitly_requested_metrics(query, numeric_cols) if upload_grounding else set()
+    numeric_cols = [c for c in numeric_cols if c in named_measures or not _is_index_column(c, df[c])]
     non_numeric_cols = [c for c in non_numeric_cols if not _is_index_column(c, df[c])]
     # 页脚只对指标列聚合: 字段定义里不是 is_measure 的数值列 (批号等) 不进图
     try:
@@ -4671,29 +4781,34 @@ def _build_charts_for_query(query: str, df, data: list, field_meta: Optional[lis
     _n_measures_before = len(numeric_cols)
     try:
         from smartbi.services.question_chart import relevant_measure_columns
-        _asked_cols = relevant_measure_columns(query or "", numeric_cols)
+        _asked_cols = relevant_measure_columns(query or "", numeric_cols, upload_grounding=upload_grounding)
     except Exception as _rel_err:
         logger.warning(f"[chart] relevant column pick failed (keep default): {_rel_err}")
-    if _asked_cols:
+    if _asked_cols or (upload_grounding and requested_metric_patterns(query)):
         numeric_cols = _asked_cols
-        # 比率列 (0~1 小数) 画成百分数, 否则 0.99 会被页脚当成「0.99%」
-        _scaled = [c for c in _asked_cols if '率' in c and df[c].notna().any() and df[c].abs().max() <= 1.5]
-        if _scaled:
-            chart_data = [
-                {**row, **{c: round(row[c] * 100, 2) for c in _scaled
-                           if isinstance(row.get(c), (int, float)) and row.get(c) is not None}}
-                for row in chart_data
-            ]
+    if _asked_cols:
+        if not upload_grounding:
+            scaled = [c for c in _asked_cols if '率' in c and df[c].notna().any() and df[c].abs().max() <= 1.5]
+            if scaled:
+                chart_data = [
+                    {**row, **{c: round(row[c] * 100, 2) for c in scaled if isinstance(row.get(c), (int, float))}}
+                    for row in chart_data
+                ]
         if any(w in (query or "") for w in ("哪天", "哪一天", "每天", "每日", "逐日", "各天")):
             _date_like = next((c for c in df.columns if any(w in str(c) for w in ("日期", "date", "Date"))), None)
             if _date_like:
                 label_field = _date_like
 
+    def build_axes(kind, columns, title):
+        if upload_grounding:
+            return build_general_axis_chart(builder, kind, chart_data, df, label_field, columns, title)
+        return builder.build(kind, chart_data, x_field=label_field, y_fields=columns, title=title)
+
     if "趋势" in query or "变化" in query:
         if numeric_cols:
             y_cols = numeric_cols[:3]
             h_names = '、'.join(_humanize_col(c) for c in y_cols[:2])
-            chart_result = builder.build("line", chart_data, x_field=label_field, y_fields=y_cols, title=f"{h_names}趋势分析")  # noqa: E501
+            chart_result = build_axes("line", y_cols, f"{h_names}趋势分析")
             chart_entry = _extract_echart_option(chart_result, "line", f"{h_names}趋势")
             if chart_entry:
                 charts.append(chart_entry)
@@ -4701,12 +4816,12 @@ def _build_charts_for_query(query: str, df, data: list, field_meta: Optional[lis
         if numeric_cols and label_field:
             y_cols = numeric_cols[:2]
             h_names = '、'.join(_humanize_col(c) for c in y_cols[:2])
-            chart_result = builder.build("bar", chart_data, x_field=label_field, y_fields=y_cols, title=f"{h_names}对比分析")  # noqa: E501
+            chart_result = build_axes("bar", y_cols, f"{h_names}对比分析")
             chart_entry = _extract_echart_option(chart_result, "bar", f"{h_names}对比")
             if chart_entry:
                 charts.append(chart_entry)
     elif "占比" in query or "构成" in query or "分布" in query:
-        if numeric_cols and label_field:
+        if numeric_cols and label_field and (not upload_grounding or not is_rate_column(numeric_cols[0])):
             h_name = _humanize_col(numeric_cols[0])
             chart_result = builder.build("pie", chart_data, x_field=label_field, y_fields=[numeric_cols[0]], title=f"{h_name}占比分析")  # noqa: E501
             chart_entry = _extract_echart_option(chart_result, "pie", f"{h_name}占比")
@@ -4725,7 +4840,7 @@ def _build_charts_for_query(query: str, df, data: list, field_meta: Optional[lis
 
     if not charts and numeric_cols and label_field and not _skip_unrelated_overview:
         y_cols = numeric_cols[:3]
-        chart_result = builder.build("bar", chart_data, x_field=label_field, y_fields=y_cols, title="数据概览")
+        chart_result = build_axes("bar", y_cols, "数据概览")
         chart_entry = _extract_echart_option(chart_result, "bar", "数据概览")
         if chart_entry:
             charts.append(chart_entry)

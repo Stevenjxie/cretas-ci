@@ -68,7 +68,7 @@ LABELING_GUARD_CLAUSE = (
 # what to do next. The Apr 23 Week 5 agent layer (Dashboard) scored 5/5 on
 # action_rec by following spec §4.3 — concrete店名+数字+收益区间+前置条件.
 # Port that pattern to chat-stream / drill-down / general-analysis prompts.
-ACTION_REC_GUARD_CLAUSE = (
+_ACTION_REC_START = (
     "\n\n可执行建议强制规则（违反将被视为不合格回答）：\n"
     "1. 回答必须以可执行的建议结尾，不能仅描述数据。每条建议必须同时满足：\n"
     "   (a) 具体对象 — 指明 [具体店名/品类/菜品/员工/客群/渠道]，禁止笼统的'重点关注'/'加强管理';\n"
@@ -77,12 +77,20 @@ ACTION_REC_GUARD_CLAUSE = (
     "数据里有金额列时可引用其中真实的数字或按它算出的数；\n"
     "   (c) 前置条件 — 写明 [需先做什么]，例如 '先完成服务员推销话术培训' /"
     " '需要区域经理确认营销预算上限' / '上传当月折扣明细';\n"
-    "   (d) 时间窗口 — 写明 [实施时长]，例如 '本月内' / '下季度' / '14 天试点'。\n"
+)
+_ACTION_REC_END = (
     "2. 禁止输出空泛建议，下列措辞会被视为无效：\n"
     "   '建议优化经营策略' / '加强营销' / '提高服务质量' / '提升运营效率' /"
     " '扩大客源' / '密切关注' / '建立长效机制'。\n"
     "3. 若数据不足以支撑明确建议，则坦诚说明 '当前数据无法推荐具体行动，建议先 [补充 X 数据来源]'，\n"
     "   并指出补充什么样的字段或维度后即可给出建议。"
+)
+ACTION_REC_GUARD_CLAUSE = (
+    _ACTION_REC_START + "   (d) 时间窗口 — 写明 [实施时长]，例如 '本月内' / '下季度' / '14 天试点'。\n"
+    + _ACTION_REC_END
+)
+SOURCE_ACTION_REC_GUARD_CLAUSE = (
+    _ACTION_REC_START + "   (d) 仅在当前源表提供实施期限的情况下引用该期限。\n" + _ACTION_REC_END
 )
 
 

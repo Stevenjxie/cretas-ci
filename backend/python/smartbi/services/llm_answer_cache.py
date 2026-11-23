@@ -23,16 +23,19 @@ from typing import Any, Optional
 import asyncpg
 
 logger = logging.getLogger(__name__)
+ANSWER_CACHE_VERSION = "chat-general-answer-v3"
 
 
-def compute_cache_key(factory_id: str, normalized_q: str, upload_id: Optional[int]) -> str:
+def compute_cache_key(factory_id: str, normalized_q: str, upload_id: Optional[int], *,
+                      upload_grounding: bool = True) -> str:
     """Deterministic SHA256 over normalized inputs.
 
     Returns 64-char hex (full SHA256). Inputs joined with '|' which is rare
     in queries; even if user query contains '|', the hash is collision-free
-    because all 3 components are required matches.
+    because the tenant, question and upload are required matches.
     """
     parts = [
+        *([ANSWER_CACHE_VERSION] if upload_grounding else []),
         (factory_id or "").strip(),
         (normalized_q or "").strip().lower(),  # lowered to match more variations
         str(upload_id or 0),
@@ -52,7 +55,7 @@ class LlmAnswerCache:
         self._pool = pool
 
     async def get(
-        self, factory_id: str, normalized_q: str, upload_id: Optional[int]
+        self, factory_id: str, normalized_q: str, upload_id: Optional[int], *, upload_grounding: bool = True,
     ) -> Optional[dict[str, Any]]:
         """Lookup. Returns dict {answer_text, charts, warning} or None.
 
@@ -72,7 +75,7 @@ class LlmAnswerCache:
         if not factory_id or not normalized_q:
             LLM_CACHE_LOOKUP.labels(outcome='miss').inc()
             return None
-        key = compute_cache_key(factory_id, normalized_q, upload_id)
+        key = compute_cache_key(factory_id, normalized_q, upload_id, upload_grounding=upload_grounding)
         try:
             async with self._pool.acquire() as conn:
                 async with conn.transaction():
@@ -125,6 +128,7 @@ class LlmAnswerCache:
         answer_text: str,
         charts: Optional[list] = None,
         warning: Optional[str] = None,
+        *, upload_grounding: bool = True,
     ) -> None:
         """Write a new cache entry. ON CONFLICT updates the answer + resets TTL."""
         from smartbi.services.smartbi_metrics import LLM_CACHE_WRITE
@@ -135,7 +139,7 @@ class LlmAnswerCache:
         if len(answer_text.strip()) < 30:
             LLM_CACHE_WRITE.labels(outcome='skipped_short').inc()
             return
-        key = compute_cache_key(factory_id, normalized_q, upload_id)
+        key = compute_cache_key(factory_id, normalized_q, upload_id, upload_grounding=upload_grounding)
         try:
             async with self._pool.acquire() as conn:
                 # Apr 27 2026 (F11 fix): set GUC for RLS tenant_isolation
