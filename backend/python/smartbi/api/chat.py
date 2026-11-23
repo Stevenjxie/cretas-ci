@@ -47,7 +47,8 @@ from services.insight_dimensions import (
 from services.insight_generator import InsightGenerator
 from smartbi.services.insights.llm_client import StreamCompletion
 from smartbi.services.insight_price_visibility import (
-    can_view_insight_prices, contains_amount, contains_amount_label, redact_amounts, restricted_chat_scope,
+    OPERATING_MEASURE, can_view_insight_prices, contains_amount, contains_amount_label, redact_amounts,
+    restricted_chat_scope,
 )
 from smartbi.services.insights.answer_language import (
     AnswerLanguageError, MESSAGES, business_names, collect_plain_answer, localize_answer, require_language,
@@ -1238,13 +1239,6 @@ async def _general_analysis_rows(request: GeneralAnalysisRequest, factory_id: st
         return None
 
 
-# Uploaded columns may have arbitrary names. Only explicit operational measures
-# are eligible when the configured price check denies access.
-_OPERATING_MEASURE = re.compile(
-    r"^(?:quantity|qty|count|order_count|bill_count|store_count|production_quantity|sales_quantity"
-    r"|数量|产量|销量|销售数量|生产数量|完成数量|合格数量|订单数|账单数|门店数|件数|重量)$",
-    re.IGNORECASE,
-)
 _OPERATING_DIMENSIONS = {
     "date", "month", "product", "product_name", "category", "store", "region", "channel",
     "日期", "月份", "产品", "产品名称", "分类", "门店", "地区", "渠道",
@@ -1261,7 +1255,7 @@ def _restricted_operating_rows(rows) -> list[dict]:
         projected = {}
         for key, value in row.items():
             field = key.strip()
-            if _OPERATING_MEASURE.fullmatch(field) and isinstance(value, (int, float)):
+            if OPERATING_MEASURE.fullmatch(field) and isinstance(value, (int, float)):
                 if not isinstance(value, bool) and math.isfinite(value):
                     projected[field] = value
             elif field.lower() in _OPERATING_DIMENSIONS and isinstance(value, str) and not contains_amount_label(value):

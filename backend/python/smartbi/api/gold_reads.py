@@ -43,6 +43,8 @@ from smartbi.gold import (
     zone_efficiency,
 )
 from smartbi.gold.gold_read_cache import GoldReadCache, compute_cache_key
+from smartbi.services.insight_price_visibility import can_view_insight_prices
+from smartbi.services.materialized_analytics.price_projection import restrict_stored_item
 from smartbi.tenant_ctx import INTERNAL_SENTINEL, get_factory_id, set_factory_id
 from smartbi_compat._rbac_strip import PRICE_VIEW_ROLES, strip_price_for_role
 
@@ -577,6 +579,13 @@ async def _query_analysis_results_batch(
         }
 
 
+async def _project_template_items(result: dict, request: Request) -> dict:
+    """Apply the caller's current price access to the stored rows just read."""
+    if not await can_view_insight_prices(request):
+        result["items"] = [restrict_stored_item(item, request) for item in result["items"]]
+    return _apply_rbac_strip(result, _get_role(request))
+
+
 @router.get("/analysis-results")
 async def get_analysis_results(
     request: Request,
@@ -623,7 +632,7 @@ async def get_analysis_results(
             result = await _query_analysis_results_batch(
                 pool, fid, codes_list, upload_id,
             )
-            return _apply_rbac_strip(result, _get_role(request))
+            return await _project_template_items(result, request)
         except HTTPException:
             raise
         except Exception as e:
@@ -654,10 +663,7 @@ async def get_analysis_results(
                 """,
                 fid, upload_id,
             )
-            return _apply_rbac_strip(
-                {"items": [_row_to_result(r) for r in rows]},
-                _get_role(request),
-            )
+        return await _project_template_items({"items": [_row_to_result(r) for r in rows]}, request)
     except Exception as e:
         logger.exception("analysis-results by-upload failed: %s", e)
         raise HTTPException(status_code=500, detail=f"Analysis read failed: {e}")

@@ -46,6 +46,13 @@ _SPELLED_CURRENCY_AMOUNT = re.compile(
     rf"\s+(?:{_CURRENCY})",
     re.IGNORECASE,
 )
+# Uploaded columns may have arbitrary names. Only explicit operational measures
+# are eligible when the configured price check denies access.
+OPERATING_MEASURE = re.compile(
+    r"^(?:quantity|qty|count|order_count|bill_count|store_count|production_quantity|sales_quantity"
+    r"|数量|产量|销量|销售数量|生产数量|完成数量|合格数量|订单数|账单数|门店数|件数|重量)$",
+    re.IGNORECASE,
+)
 _CURRENCY_RE = re.compile(rf"(?:{_CURRENCY})", re.IGNORECASE)
 _DATE_OR_CODE = re.compile(
     r"\b\d{4}[-/]\d{1,2}(?:[-/]\d{1,2})?\b|\d{4}\s*年(?:\s*\d{1,2}\s*月(?:\s*\d{1,2}\s*[日号])?)?"
@@ -56,6 +63,10 @@ _DATE_OR_CODE = re.compile(
 def contains_amount(text: str, *, include_unqualified: bool = False) -> bool:
     normalized = unicodedata.normalize("NFKC", text)
     return bool(_MONEY.search(normalized) or (include_unqualified and _UNQUALIFIED.search(normalized)))
+
+
+def is_price_label(text: str) -> bool:
+    return bool(_PRICE_LABEL_RE.search(unicodedata.normalize("NFKC", text)))
 
 
 def contains_amount_label(text: str) -> bool:

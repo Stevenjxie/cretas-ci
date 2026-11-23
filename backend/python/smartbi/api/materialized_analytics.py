@@ -47,11 +47,13 @@ def _spawn_bg(coro) -> asyncio.Task:
 
 from smartbi.config import get_pg_pool  # noqa: E402
 from smartbi.services.field_classifier import classify_column, infer_agg_strategy  # noqa: E402
+from smartbi.services.insight_price_visibility import can_view_insight_prices  # noqa: E402
 from smartbi.services.materialized_analytics.materializer import build_schema, materialize_upload  # noqa: E402
 from smartbi.services.materialized_analytics.persistence import (  # noqa: E402
     load_materialization_results,
     save_materialization_results,
 )
+from smartbi.services.materialized_analytics.price_projection import restrict_cached_result  # noqa: E402
 from smartbi.services.materialized_analytics.schema import Domain  # noqa: E402
 
 logger = logging.getLogger(__name__)
@@ -100,6 +102,8 @@ async def get_cached_analytics(upload_id: int, request: Request) -> Dict[str, An
         raise HTTPException(status_code=403, detail="cross-tenant access denied")
 
     results = await load_materialization_results(pool, upload_id, factory_id=user_factory)
+    if not await can_view_insight_prices(request):
+        results = [restrict_cached_result(result, request) for result in results]
     return {
         "success": True,
         "cached": len(results) > 0,
