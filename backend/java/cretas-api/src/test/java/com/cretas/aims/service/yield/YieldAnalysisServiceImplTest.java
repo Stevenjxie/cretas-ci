@@ -42,6 +42,10 @@ class YieldAnalysisServiceImplTest {
 
     YieldAnalysisServiceImpl service;
 
+    /** 写死在这里, 不取枚举方法的返回值: 传多传少任何一类都要红。 */
+    private static final List<String> QUALITY_CHECK_TYPES =
+            List.of("INSPECTION", "QUALITY_CHECK", "METAL_DETECTION", "WEIGHT_CHECK");
+
     @BeforeEach
     void setUp() {
         service = new YieldAnalysisServiceImpl(reportRepo,
@@ -86,7 +90,7 @@ class YieldAnalysisServiceImplTest {
 
     @Test
     void aggregate_sameUnit_computesConversionAndWastage() {
-        when(reportRepo.aggregateYieldByProcess(anyString(), any(), any(), anyString(), anyCollection(), anyCollection()))
+        when(reportRepo.aggregateYieldByProcess(anyString(), any(), any(), anyString(), anyCollection(), anyCollection(), eq(QUALITY_CHECK_TYPES)))
                 .thenReturn(List.of(row("处理", "300", "260", "kg", "kg", 2L)));
 
         List<ProcessYieldAggDTO> result = service.aggregateByProcess(
@@ -108,7 +112,7 @@ class YieldAnalysisServiceImplTest {
 
     @Test
     void aggregate_crossUnit_conversionNull() {
-        when(reportRepo.aggregateYieldByProcess(anyString(), any(), any(), anyString(), anyCollection(), anyCollection()))
+        when(reportRepo.aggregateYieldByProcess(anyString(), any(), any(), anyString(), anyCollection(), anyCollection(), eq(QUALITY_CHECK_TYPES)))
                 .thenReturn(List.of(row("末道", "998", "3184", "kg", "盒", 1L)));
 
         List<ProcessYieldAggDTO> result = service.aggregateByProcess(
@@ -126,7 +130,7 @@ class YieldAnalysisServiceImplTest {
 
     @Test
     void aggregate_crossUnit_reasonIsUnitMismatchAndQuantitiesKept() {
-        when(reportRepo.aggregateYieldByProcess(anyString(), any(), any(), anyString(), anyCollection(), anyCollection()))
+        when(reportRepo.aggregateYieldByProcess(anyString(), any(), any(), anyString(), anyCollection(), anyCollection(), eq(QUALITY_CHECK_TYPES)))
                 .thenReturn(List.of(row("装盒", "998", "3184", "袋", "盒", 1L)));
 
         ProcessYieldAggDTO dto = service.aggregateByProcess("F006", null, null, null).get(0);
@@ -140,7 +144,7 @@ class YieldAnalysisServiceImplTest {
     @Test
     void aggregate_massUnitsConvertBeforeDividing() {
         // kg 投入 → g 产出: 有可靠的科学换算, 换算后再除 (800 g / 1 kg = 80%)
-        when(reportRepo.aggregateYieldByProcess(anyString(), any(), any(), anyString(), anyCollection(), anyCollection()))
+        when(reportRepo.aggregateYieldByProcess(anyString(), any(), any(), anyString(), anyCollection(), anyCollection(), eq(QUALITY_CHECK_TYPES)))
                 .thenReturn(List.of(row("切丁", "1", "800", "kg", "g", 1L)));
 
         ProcessYieldAggDTO dto = service.aggregateByProcess("F006", null, null, null).get(0);
@@ -152,7 +156,7 @@ class YieldAnalysisServiceImplTest {
     @Test
     void aggregate_mixedUnitsWithinOneSide_noRateAndNoFakeSum() {
         // 2026-11-12 网页验收原形: 定量包装 投入 kg/袋、产出 袋/盒, 旧口径按工序标准判同单位出 333%~500%
-        when(reportRepo.aggregateYieldByProcess(anyString(), any(), any(), anyString(), anyCollection(), anyCollection()))
+        when(reportRepo.aggregateYieldByProcess(anyString(), any(), any(), anyString(), anyCollection(), anyCollection(), eq(QUALITY_CHECK_TYPES)))
                 .thenReturn(List.of(rowUnits("定量包装", "12", "50",
                         new String[]{"kg", "袋"}, new String[]{"袋", "盒"}, 2L)));
 
@@ -168,7 +172,7 @@ class YieldAnalysisServiceImplTest {
 
     @Test
     void aggregate_aliasSpellingsOfOneUnitAreNotMixed() {
-        when(reportRepo.aggregateYieldByProcess(anyString(), any(), any(), anyString(), anyCollection(), anyCollection()))
+        when(reportRepo.aggregateYieldByProcess(anyString(), any(), any(), anyString(), anyCollection(), anyCollection(), eq(QUALITY_CHECK_TYPES)))
                 .thenReturn(List.of(rowUnits("清洗", "200", "180",
                         new String[]{"kg", "千克"}, new String[]{"kg", "kg"}, 2L)));
 
@@ -179,7 +183,7 @@ class YieldAnalysisServiceImplTest {
 
     @Test
     void aggregate_someReportsWithoutUnit_isMixed() {
-        when(reportRepo.aggregateYieldByProcess(anyString(), any(), any(), anyString(), anyCollection(), anyCollection()))
+        when(reportRepo.aggregateYieldByProcess(anyString(), any(), any(), anyString(), anyCollection(), anyCollection(), eq(QUALITY_CHECK_TYPES)))
                 .thenReturn(List.of(rowUnits("腌制", "200", "180",
                         new String[]{"kg", null}, new String[]{"kg", null}, 2L)));
 
@@ -191,7 +195,7 @@ class YieldAnalysisServiceImplTest {
     @Test
     void aggregate_noUnitAtAll_quantitiesShownButNotDivided() {
         // 2026-11-12 网页验收原形: QA-S3-1104-腌制 投入「0.2 unitless」产出「0.1 unitless」
-        when(reportRepo.aggregateYieldByProcess(anyString(), any(), any(), anyString(), anyCollection(), anyCollection()))
+        when(reportRepo.aggregateYieldByProcess(anyString(), any(), any(), anyString(), anyCollection(), anyCollection(), eq(QUALITY_CHECK_TYPES)))
                 .thenReturn(List.of(row("QA-S3-1104-腌制", "0.2", "0.1", null, null, 1L)));
 
         ProcessYieldAggDTO dto = service.aggregateByProcess("F006", null, null, null).get(0);
@@ -205,7 +209,7 @@ class YieldAnalysisServiceImplTest {
 
     @Test
     void aggregate_nullParams_convertedToSentinels() {
-        when(reportRepo.aggregateYieldByProcess(anyString(), any(), any(), anyString(), anyCollection(), anyCollection()))
+        when(reportRepo.aggregateYieldByProcess(anyString(), any(), any(), anyString(), anyCollection(), anyCollection(), eq(QUALITY_CHECK_TYPES)))
                 .thenReturn(Collections.emptyList());
 
         List<ProcessYieldAggDTO> result = service.aggregateByProcess("F001", null, null, null);
@@ -217,7 +221,7 @@ class YieldAnalysisServiceImplTest {
                 eq(LocalDate.of(2999, 12, 31)),
                 eq(""),
                 eq(List.of("__none__")),
-                eq(List.of("__none__")));
+                eq(List.of("__none__")), eq(QUALITY_CHECK_TYPES));
     }
 
     // ---- 工艺保密 (Steve 第三问 A: 跨批汇总只给负责人和授权人) ----
@@ -228,24 +232,24 @@ class YieldAnalysisServiceImplTest {
         when(processSecretAccessService.filterPermitted(any(), eq("F006"), anyList(),
                 eq(com.cretas.aims.entity.processsecret.ProcessSecretAction.VIEW_FULL), eq(false), anyString()))
                 .thenReturn(List.of("P18"));
-        when(reportRepo.aggregateYieldByProcess(anyString(), any(), any(), anyString(), anyCollection(), anyCollection()))
+        when(reportRepo.aggregateYieldByProcess(anyString(), any(), any(), anyString(), anyCollection(), anyCollection(), eq(QUALITY_CHECK_TYPES)))
                 .thenReturn(Collections.emptyList());
 
         service.aggregateByProcess("F006", null, null, null);
 
-        verify(reportRepo).aggregateYieldByProcess(eq("F006"), any(), any(), eq(""), eq(List.of("P17")), any());
+        verify(reportRepo).aggregateYieldByProcess(eq("F006"), any(), any(), eq(""), eq(List.of("P17")), any(), eq(QUALITY_CHECK_TYPES));
     }
 
     @Test
     void aggregate_namedProductStillExcludesHiddenProducts() {
         // 点名受保护产品由路由闸拦; 点名别的产品 (例如多产出计划的原料锚点) 时, 无权的保密产品照样排除
         when(processSecretAccessService.protectedProductTypeIds("F006")).thenReturn(java.util.Set.of("P17"));
-        when(reportRepo.aggregateYieldByProcess(anyString(), any(), any(), anyString(), anyCollection(), anyCollection()))
+        when(reportRepo.aggregateYieldByProcess(anyString(), any(), any(), anyString(), anyCollection(), anyCollection(), eq(QUALITY_CHECK_TYPES)))
                 .thenReturn(Collections.emptyList());
 
         service.aggregateByProcess("F006", null, null, "P1");
 
-        verify(reportRepo).aggregateYieldByProcess(eq("F006"), any(), any(), eq("P1"), eq(List.of("P17")), any());
+        verify(reportRepo).aggregateYieldByProcess(eq("F006"), any(), any(), eq("P1"), eq(List.of("P17")), any(), eq(QUALITY_CHECK_TYPES));
     }
 
     @Test
@@ -265,14 +269,14 @@ class YieldAnalysisServiceImplTest {
         com.cretas.aims.entity.ProductionPlan openPlan = new com.cretas.aims.entity.ProductionPlan();
         openPlan.setProductTypeId("Q-OPEN");
         when(planRepository.findByFactoryId("F006")).thenReturn(List.of(hiddenPlan, permittedPlan, openPlan));
-        when(reportRepo.aggregateYieldByProcess(anyString(), any(), any(), anyString(), anyCollection(), anyCollection()))
+        when(reportRepo.aggregateYieldByProcess(anyString(), any(), any(), anyString(), anyCollection(), anyCollection(), eq(QUALITY_CHECK_TYPES)))
                 .thenReturn(Collections.emptyList());
 
         service.aggregateByProcess("F006", null, null, "RM-BEEF");
 
         // 第四轮 M1: 整张计划也排除 —— 兄弟产出 Q-OPEN 在这张计划里的行同样不进
         verify(reportRepo).aggregateYieldByProcess(eq("F006"), any(), any(), eq("RM-BEEF"),
-                eq(List.of("P17", "RM-BEEF")), eq(List.of("plan-hidden")));
+                eq(List.of("P17", "RM-BEEF")), eq(List.of("plan-hidden")), eq(QUALITY_CHECK_TYPES));
     }
 
     @Test
@@ -297,13 +301,13 @@ class YieldAnalysisServiceImplTest {
         foreignPinned.setSelectedBomRecipeId("r-foreign");
         when(planRepository.findByFactoryId("F006")).thenReturn(List.of(pinned, foreignPinned));
         when(recipeRepository.findAllById(any())).thenReturn(List.of(recipe, foreign));
-        when(reportRepo.aggregateYieldByProcess(anyString(), any(), any(), anyString(), anyCollection(), anyCollection()))
+        when(reportRepo.aggregateYieldByProcess(anyString(), any(), any(), anyString(), anyCollection(), anyCollection(), eq(QUALITY_CHECK_TYPES)))
                 .thenReturn(Collections.emptyList());
 
         service.aggregateByProcess("F006", null, null, null);
 
         // 他厂的配方不认 (plan-foreign-recipe 不排除)
         verify(reportRepo).aggregateYieldByProcess(eq("F006"), any(), any(), eq(""),
-                eq(List.of("P17", "RM-X")), eq(List.of("plan-pinned")));
+                eq(List.of("P17", "RM-X")), eq(List.of("plan-pinned")), eq(QUALITY_CHECK_TYPES));
     }
 }

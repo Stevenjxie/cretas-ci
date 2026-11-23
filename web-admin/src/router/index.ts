@@ -3,6 +3,7 @@
  */
 import { createRouter, createWebHistory, RouteRecordRaw } from 'vue-router';
 import { setupRouterGuards } from './guards';
+import { processChecksRoles, processChecksTitle } from './processChecks';
 import { digitalEmployeeProps, digitalWorkdeskTitle } from './digitalEmployeeProps';
 import smartBIRoutes, { smartBIRedirects } from './modules/smartbi';
 import productionAnalyticsRoutes from './modules/production-analytics';
@@ -886,6 +887,12 @@ meta: { requiresAuth: true, title: '调拨单列表', module: 'inventory', bread
             name: 'QualityInspections',
             component: () => import('@/views/quality/inspections/list.vue'),
             meta: { requiresAuth: true, title: '质检记录', module: 'quality' }
+          },
+          {
+            path: 'process-checks',
+            name: 'QualityProcessChecks',
+            component: () => import('@/views/quality/process-checks/index.vue'),
+            meta: { requiresAuth: true, title: processChecksTitle, module: 'quality', roles: processChecksRoles }
           },
           // 工序首检 (E 线 BL17): 送检 / 判定 / 首检标准 / 本厂开关; 菜单只登记在原型分组侧栏 (menuConfig.ts 的 FIRST_ARTICLE_LEAF)
           {

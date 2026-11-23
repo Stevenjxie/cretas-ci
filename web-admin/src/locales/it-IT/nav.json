@@ -140,6 +140,7 @@
   "nav.menu.price_lists": "Listini prezzi",
   "nav.menu.process_confidentiality": "Riservatezza dei processi",
   "nav.menu.process_parameter_deviations": "Scostamenti dei parametri di processo",
+  "nav.menu.process_check_records": "Registro controlli di processo",
   "nav.menu.process_quality_defects": "Difetti di processo",
   "nav.menu.process_steps": "Fasi di lavorazione",
   "nav.menu.processed": "Elaborati",

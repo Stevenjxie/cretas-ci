@@ -1,7 +1,12 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue';
+import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
+import { usePermissionStore } from '@/store/modules/permission';
+import { isRoleAllowedForRoute } from '@/router/guards';
+import { isRouteReachable } from '@/views/workflow/approvalDocReach';
 import { get } from '@/api/request';
+import { useT } from '@/i18n-pilot/useT';
 import { Search, Refresh } from '@element-plus/icons-vue';
 import { balanceProcessLabel } from './balanceProcessLabel';
 import { displayProcessUnit } from '@/utils/processSheetUnits';
@@ -16,7 +21,16 @@ import {
 
 // ---------- auth ----------
 const authStore = useAuthStore();
+const { t } = useT();
 const factoryId = computed(() => authStore.factoryId);
+
+// 抽检记录的链接只在点得进去时给出, 判定与路由守卫同源 (角色路径白名单 + 模块 + meta.roles)
+const router = useRouter();
+const permissionStore = usePermissionStore();
+const processChecksPath = '/quality/process-checks';
+const canOpenProcessChecks = computed(() =>
+  isRouteReachable(router, authStore.currentRole, processChecksPath, permissionStore.canAccess)
+  && isRoleAllowedForRoute(authStore.currentRole, router.resolve(processChecksPath).meta));
 
 // ---------- state ----------
 const loading = ref(false);
@@ -352,6 +366,14 @@ function handleReset() {
         </span>
         <span class="legend-item">
           平均转化率和损耗率仅统计可计算的工序
+        </span>
+        <span class="legend-item">
+          {{ t('quality.processChecks.redirectLead') }}
+          <RouterLink v-if="canOpenProcessChecks" :to="processChecksPath" class="text-primary underline">
+            {{ t('quality.processChecks.redirectLink') }}
+          </RouterLink>
+          <template v-else>{{ t('quality.processChecks.redirectLink') }}</template>
+          {{ t('quality.processChecks.redirectEnd') }}
         </span>
       </div>
       </el-tab-pane>

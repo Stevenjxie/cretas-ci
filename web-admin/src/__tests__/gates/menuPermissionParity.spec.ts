@@ -107,12 +107,25 @@ function applyExpectedChanges(base: Map<string, Guard[]>): Map<string, Guard[]> 
 
 const before = applyExpectedChanges(snapshot);
 
+// PROTO-PROCESS-IO-NO-QC：两种菜单都挂在质量管理下，叶子的岗位名单与只读接口一致。
+const SHARED_ADDITIONS: Record<string, Guard[]> = {
+  '/quality/process-checks': [
+    snapshot.get('/quality/inspections')![0],
+    {
+      path: '/quality/process-checks',
+      module: 'quality',
+      roles: ['quality_inspector', 'quality_manager', 'factory_super_admin'],
+    },
+  ],
+};
+
 /**
  * P3 预期新增的叶子（改前快照里没有）：顶层「今天」「待办」。权限字段逐字列在这里——
  * 两页只读聚合，入口与个人 OA 同判据（module: 'dashboard'，无 roles / 工厂类型限制）。
  * 其余叶子仍要和快照逐项相等；新增叶子多一个、少一个、字段多一项（比如手滑加了 roles）都会红。
  */
 const EXPECTED_ADDITIONS: Record<string, Guard[]> = {
+  ...SHARED_ADDITIONS,
   '/today': [{ path: '/today', module: 'dashboard' }],
   '/todo': [{ path: '/todo', module: 'dashboard' }],
   // P4：顶层「发现的问题」，同判据
@@ -138,7 +151,7 @@ const ADDED = new Set(Object.keys(EXPECTED_ADDITIONS));
 
 /**
  * P4 预期从原型分组侧栏拿掉的叶子（快照里有）：「异常中心」由顶层「发现的问题」取代，旧路由跳到 /issues。
- * 只从 groupedMenuConfig 拿掉；原分组 menuConfig（餐饮 / 物流在用）仍与快照完全相同。
+ * 只从 groupedMenuConfig 拿掉；原分组 menuConfig（餐饮 / 物流在用）仍保留该叶子。
  */
 const EXPECTED_REMOVALS = new Set<string>(['/workspaces/exceptions']);
 
@@ -196,10 +209,12 @@ describe('P2 菜单改组：每个菜单 path 的权限字段改前改后逐项�
     }
   });
 
-  it('原分组（餐饮/物流仍在用的 menuConfig）与快照完全相同', () => {
-    const now = byPath(leafChains(menuConfig));
-    expect(now.size).toBe(before.size);
-    expect(JSON.stringify([...now.entries()].sort())).toBe(JSON.stringify([...before.entries()].sort()));
+  it('原分组（餐饮/物流仍在用的 menuConfig）与快照和显式新增逐项相同', () => {
+    const leaves = leafChains(menuConfig);
+    const now = byPath(leaves);
+    const expected = new Map([...before, ...Object.entries(SHARED_ADDITIONS)]);
+    expect(leaves).toHaveLength(expected.size);
+    expect(JSON.stringify([...now.entries()].sort())).toBe(JSON.stringify([...expected.entries()].sort()));
   });
 
   it('展示分组（container）本身不带任何权限判据', () => {

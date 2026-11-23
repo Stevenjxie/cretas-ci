@@ -140,6 +140,7 @@
   "nav.menu.price_lists": "Price lists",
   "nav.menu.process_confidentiality": "Process confidentiality",
   "nav.menu.process_parameter_deviations": "Process parameter deviations",
+  "nav.menu.process_check_records": "Process check records",
   "nav.menu.process_quality_defects": "Process quality defects",
   "nav.menu.process_steps": "Process steps",
   "nav.menu.processed": "Processed",

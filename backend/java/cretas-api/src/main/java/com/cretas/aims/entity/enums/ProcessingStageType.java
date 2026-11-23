@@ -75,6 +75,10 @@ public enum ProcessingStageType {
         return description;
     }
 
+    public static java.util.List<ProcessingStageType> qualityCheckTypes() {
+        return java.util.List.of(INSPECTION, QUALITY_CHECK, METAL_DETECTION, WEIGHT_CHECK);
+    }
+
     /**
      * 根据名称查找环节类型
      */

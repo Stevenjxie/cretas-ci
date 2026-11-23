@@ -1,5 +1,6 @@
 package com.cretas.aims.repository;
 
+import com.cretas.aims.entity.enums.ProcessingStageType;
 import com.cretas.aims.integration.DisposablePostgresTargetGuard;
 import com.cretas.aims.dto.yield.ProcessYieldAggDTO;
 import com.cretas.aims.dto.yield.ProcessYieldAggDTO.IncomparableReason;
@@ -44,6 +45,9 @@ import static org.mockito.Mockito.when;
 class ProcessSecretAggregateExclusionPostgresRepositoryQueryValidationTest {
 
     private static final String FACTORY = "IT-PS-AGG";
+
+    private static final List<String> QUALITY_CHECK_TYPES =
+            ProcessingStageType.qualityCheckTypes().stream().map(Enum::name).toList();
     private static final String SCHEMA = "ps_agg_" + UUID.randomUUID().toString().replace("-", "");
     private static final List<String> NONE = List.of("__none__");
     private static final LocalDate FROM = LocalDate.of(1900, 1, 1);
@@ -139,7 +143,7 @@ class ProcessSecretAggregateExclusionPostgresRepositoryQueryValidationTest {
 
     @Test
     void byProcessAggregateLeavesOutEveryRowOfAnExcludedPlanIncludingUnprotectedSiblingOutputs() {
-        List<Map<String, Object>> all = repository.aggregateYieldByProcess(FACTORY, FROM, TO, "", NONE, NONE);
+        List<Map<String, Object>> all = repository.aggregateYieldByProcess(FACTORY, FROM, TO, "", NONE, NONE, QUALITY_CHECK_TYPES);
         assertThat(all).hasSize(1);
         assertThat(new BigDecimal(all.get(0).get("total_input").toString())).isEqualByComparingTo("230");
         assertThat(((Number) all.get(0).get("batch_count")).intValue()).isEqualTo(2);
@@ -150,14 +154,14 @@ class ProcessSecretAggregateExclusionPostgresRepositoryQueryValidationTest {
         assertThat(((Number) all.get(0).get("report_count")).intValue()).isEqualTo(3);
 
         List<Map<String, Object>> withoutHiddenPlan = repository.aggregateYieldByProcess(FACTORY, FROM, TO, "", NONE,
-                List.of("plan-hidden"));
+                List.of("plan-hidden"), QUALITY_CHECK_TYPES);
         assertThat(withoutHiddenPlan).hasSize(1);
         assertThat(new BigDecimal(withoutHiddenPlan.get(0).get("total_input").toString())).isEqualByComparingTo("100");
         assertThat(new BigDecimal(withoutHiddenPlan.get(0).get("total_output").toString())).isEqualByComparingTo("90");
         assertThat(((Number) withoutHiddenPlan.get(0).get("batch_count")).intValue()).isEqualTo(1);
 
         // 按产品排除照旧
-        assertThat(repository.aggregateYieldByProcess(FACTORY, FROM, TO, "", List.of("Q-OPEN"), NONE)).isEmpty();
+        assertThat(repository.aggregateYieldByProcess(FACTORY, FROM, TO, "", List.of("Q-OPEN"), NONE, QUALITY_CHECK_TYPES)).isEmpty();
     }
 
     /**
@@ -187,7 +191,7 @@ class ProcessSecretAggregateExclusionPostgresRepositoryQueryValidationTest {
                     id, f, id, id, new BigDecimal((String) r[2]), new BigDecimal((String) r[4]), r[3], r[5]);
         }
 
-        List<Map<String, Object>> rows = repository.aggregateYieldByProcess(f, FROM, TO, "", NONE, NONE);
+        List<Map<String, Object>> rows = repository.aggregateYieldByProcess(f, FROM, TO, "", NONE, NONE, QUALITY_CHECK_TYPES);
         assertThat(rows).extracting(m -> m.get("process_name")).containsExactly("定量包装", "腌制", "清洗");
 
         Map<String, Object> pack = rows.get(0);
@@ -263,7 +267,7 @@ class ProcessSecretAggregateExclusionPostgresRepositoryQueryValidationTest {
         stageRecord(f, 1, 301, "切片", "SLICING", "100", "80", false);
         stageRecord(f, 2, 301, null, "WASHING", "50", "48", false);   // 没填环节名 -> 退回 stage_type 码
 
-        List<Map<String, Object>> rows = repository.aggregateYieldByProcess(f, FROM, TO, "", NONE, NONE);
+        List<Map<String, Object>> rows = repository.aggregateYieldByProcess(f, FROM, TO, "", NONE, NONE, QUALITY_CHECK_TYPES);
         assertThat(rows).extracting(m -> m.get("process_name")).containsExactlyInAnyOrder("切片", "WASHING");
         Map<String, Object> slice = rows.stream().filter(m -> "切片".equals(m.get("process_name"))).findFirst().orElseThrow();
         assertThat(new BigDecimal(slice.get("total_input").toString())).isEqualByComparingTo("100");
@@ -281,7 +285,7 @@ class ProcessSecretAggregateExclusionPostgresRepositoryQueryValidationTest {
         stageBatch(f, 311, "plan-r1", "Q-OPEN");
         reportFor(f, 311, 311, "WP-R", "50", "40");
 
-        List<Map<String, Object>> rows = repository.aggregateYieldByProcess(f, FROM, TO, "", NONE, NONE);
+        List<Map<String, Object>> rows = repository.aggregateYieldByProcess(f, FROM, TO, "", NONE, NONE, QUALITY_CHECK_TYPES);
         assertThat(rows).hasSize(1);
         assertThat(new BigDecimal(rows.get(0).get("total_input").toString())).isEqualByComparingTo("50");
         assertThat(((Number) rows.get(0).get("stage_record_count")).intValue()).isZero();
@@ -314,7 +318,7 @@ class ProcessSecretAggregateExclusionPostgresRepositoryQueryValidationTest {
         stageBatch("IT-OTHER-FACTORY", 326, "plan-ok", "Q-OPEN");
         stageRecord("IT-OTHER-FACTORY", 16, 326, "切片", "SLICING", "444", "4", false);
 
-        List<Map<String, Object>> rows = repository.aggregateYieldByProcess(f, FROM, TO, "", NONE, List.of("plan-hidden"));
+        List<Map<String, Object>> rows = repository.aggregateYieldByProcess(f, FROM, TO, "", NONE, List.of("plan-hidden"), QUALITY_CHECK_TYPES);
         assertThat(rows).hasSize(1);
         Map<String, Object> row = rows.get(0);
         assertThat(row.get("process_name")).isEqualTo("切片");
@@ -327,10 +331,10 @@ class ProcessSecretAggregateExclusionPostgresRepositoryQueryValidationTest {
         assertThat((BigDecimal) row.get("known_output")).isEqualByComparingTo("137");
 
         // 日期窗: 环节记录在 2026-11-10, 窗外不进
-        assertThat(repository.aggregateYieldByProcess(f, LocalDate.of(2026, 12, 1), TO, "", NONE, List.of("plan-hidden")))
+        assertThat(repository.aggregateYieldByProcess(f, LocalDate.of(2026, 12, 1), TO, "", NONE, List.of("plan-hidden"), QUALITY_CHECK_TYPES))
                 .isEmpty();
         // 按产品排除对环节记录同样生效
-        assertThat(repository.aggregateYieldByProcess(f, FROM, TO, "", List.of("Q-OPEN"), NONE)).isEmpty();
+        assertThat(repository.aggregateYieldByProcess(f, FROM, TO, "", List.of("Q-OPEN"), NONE, QUALITY_CHECK_TYPES)).isEmpty();
     }
 
     @Test
@@ -351,7 +355,7 @@ class ProcessSecretAggregateExclusionPostgresRepositoryQueryValidationTest {
 
         List<ProcessYieldAggDTO> rows = yieldAnalysis.aggregateByProcess(f, FROM, TO, "Q-OPEN");
         assertThat(rows).extracting(ProcessYieldAggDTO::getProcessName)
-                .containsExactlyInAnyOrder("包装", "和面", "抽样称重", "冷却");
+                .containsExactlyInAnyOrder("包装", "和面", "冷却");
         assertThat(rows).filteredOn(ProcessYieldAggDTO::isComputable)
                 .extracting(ProcessYieldAggDTO::getProcessName).containsExactly("包装");
 
@@ -375,15 +379,6 @@ class ProcessSecretAggregateExclusionPostgresRepositoryQueryValidationTest {
         assertThat(dough.isMissingInput()).isFalse();
         assertThat(dough.isMissingOutput()).isTrue();
 
-        ProcessYieldAggDTO weighing = findProcess(rows, "抽样称重");
-        assertThat(weighing.getRecordCount()).isEqualTo(2);
-        assertThat(weighing.getInputRecordCount()).isZero();
-        assertThat(weighing.getOutputRecordCount()).isZero();
-        assertThat(weighing.getKnownInputQuantity()).isNull();
-        assertThat(weighing.getKnownOutputQuantity()).isNull();
-        assertThat(weighing.isMissingInput()).isTrue();
-        assertThat(weighing.isMissingOutput()).isTrue();
-
         ProcessYieldAggDTO cooling = findProcess(rows, "冷却");
         assertThat(cooling.getRecordCount()).isZero();
         assertThat(cooling.getIncomparableReason()).isEqualTo(IncomparableReason.NO_RECORDS);
@@ -391,6 +386,29 @@ class ProcessSecretAggregateExclusionPostgresRepositoryQueryValidationTest {
             assertThat(row.getConversionRate()).isNull();
             assertThat(row.getWastageRate()).isNull();
         });
+    }
+
+    @Test
+    void byProcessExcludesAllWeightedQualityStagesButKeepsConfiguredProcessAndProductionStages() {
+        String f = "IT-QC-STAGE";
+        configureProcess(f, "WP-METAL", "金属检测", true, false, null);
+        stageBatch(f, 451, "plan-open", "Q-OPEN");
+        stageRecord(f, 44, 451, "进程检验", "INSPECTION", "5", "4", false);
+        stageRecord(f, 45, 451, "包装", "QUALITY_CHECK", "5", "4", false);
+        stageRecord(f, 46, 451, "金属检测", "METAL_DETECTION", "5", "4", false);
+        stageRecord(f, 47, 451, "抽样称重", "WEIGHT_CHECK", "5", "4", false);
+        stageRecord(f, 48, 451, "包装", "PACKAGING", "100", "97.42", false);
+        when(aggregateExclusions.forCurrentCaller(f, "yield by-process aggregate"))
+                .thenReturn(ProcessSecretAggregateExclusions.Scope.EMPTY);
+
+        List<ProcessYieldAggDTO> rows = yieldAnalysis.aggregateByProcess(f, FROM, TO, "Q-OPEN");
+        assertThat(rows).extracting(ProcessYieldAggDTO::getProcessName).containsExactly("包装", "金属检测");
+        ProcessYieldAggDTO packaging = findProcess(rows, "包装");
+        assertThat(packaging.getRecordCount()).isEqualTo(1);
+        assertThat(packaging.getConversionRate()).isEqualByComparingTo("97.4");
+        ProcessYieldAggDTO metal = findProcess(rows, "金属检测");
+        assertThat(metal.getRecordCount()).isZero();
+        assertThat(metal.getIncomparableReason()).isEqualTo(IncomparableReason.NO_RECORDS);
     }
 
     @Test

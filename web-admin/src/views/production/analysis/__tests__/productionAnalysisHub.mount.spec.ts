@@ -16,7 +16,7 @@ const routerPush = vi.fn();
 
 vi.mock('vue-router', () => ({
   useRoute: () => mockRoute,
-  useRouter: () => ({ replace: routerReplace, push: routerPush }),
+  useRouter: () => ({ replace: routerReplace, push: routerPush, resolve: (path: string) => ({ path, matched: [], meta: {} }) }),
 }));
 
 let mockFactoryType: string = 'LOGISTICS';

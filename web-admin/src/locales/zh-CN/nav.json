@@ -140,6 +140,7 @@
   "nav.menu.price_lists": "价格表管理",
   "nav.menu.process_confidentiality": "工艺保密",
   "nav.menu.process_parameter_deviations": "工艺参数偏离",
+  "nav.menu.process_check_records": "过程抽检记录",
   "nav.menu.process_quality_defects": "工序质检不良",
   "nav.menu.process_steps": "工序",
   "nav.menu.processed": "已处理",

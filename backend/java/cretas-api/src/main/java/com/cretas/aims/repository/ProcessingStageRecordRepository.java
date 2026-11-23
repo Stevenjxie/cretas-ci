@@ -1,5 +1,6 @@
 package com.cretas.aims.repository;
 
+import com.cretas.aims.dto.quality.ProcessCheckResponse.Row;
 import com.cretas.aims.entity.ProcessingStageRecord;
 import com.cretas.aims.entity.enums.ProcessingStageType;
 import org.springframework.data.domain.Page;
@@ -22,6 +23,62 @@ import java.util.Optional;
  */
 @Repository
 public interface ProcessingStageRecordRepository extends JpaRepository<ProcessingStageRecord, Long> {
+
+    String PROCESS_CHECK_BATCH = """
+            FROM ProcessingStageRecord sr
+            JOIN ProductionBatch b ON b.id = sr.productionBatchId AND b.factoryId = sr.factoryId
+            """;
+
+    // Hibernate adds the entity soft-delete predicates, including on the batch join.
+    String PROCESS_CHECK_FILTERS = """
+            WHERE sr.factoryId = :factoryId
+              AND sr.stageType IN :types
+              AND (CAST(:fromTime AS string) IS NULL OR COALESCE(sr.startTime, sr.createdAt) >= :fromTime)
+              AND (CAST(:untilTime AS string) IS NULL OR COALESCE(sr.startTime, sr.createdAt) < :untilTime)
+              AND (:productTypeId = '' OR b.productTypeId = :productTypeId)
+              AND LOWER(b.batchNumber) LIKE :batchPattern ESCAPE '!'
+              AND b.productTypeId NOT IN :excludedProductTypeIds
+              AND COALESCE(b.productionPlanId, '') NOT IN :excludedPlanIds
+            """;
+
+    @Query("""
+            SELECT new com.cretas.aims.dto.quality.ProcessCheckResponse$Row(
+                sr.id, COALESCE(sr.startTime, sr.createdAt), b.batchNumber, b.productTypeId,
+                COALESCE(NULLIF(TRIM(b.productName), ''), p.name), sr.stageName, sr.stageType,
+                sr.operatorName, sr.inputWeight, sr.outputWeight, sr.passCount, sr.failCount,
+                sr.productTemperature, sr.notes)
+            """ + PROCESS_CHECK_BATCH + """
+            LEFT JOIN ProductType p ON p.id = b.productTypeId AND p.factoryId = b.factoryId
+            """ + PROCESS_CHECK_FILTERS + """
+            ORDER BY COALESCE(sr.startTime, sr.createdAt) DESC, sr.id DESC
+            """)
+    List<Row> findProcessChecks(
+            @Param("factoryId") String factoryId,
+            @Param("types") List<ProcessingStageType> types,
+            @Param("fromTime") LocalDateTime fromTime,
+            @Param("untilTime") LocalDateTime untilTime,
+            @Param("productTypeId") String productTypeId,
+            @Param("batchPattern") String batchPattern,
+            @Param("excludedProductTypeIds") List<String> excludedProductTypeIds,
+            @Param("excludedPlanIds") List<String> excludedPlanIds,
+            Pageable pageable);
+
+    interface ProcessCheckCount {
+        ProcessingStageType getType();
+        long getCount();
+    }
+
+    @Query("SELECT sr.stageType AS type, COUNT(sr) AS count " + PROCESS_CHECK_BATCH
+            + PROCESS_CHECK_FILTERS + "GROUP BY sr.stageType")
+    List<ProcessCheckCount> countProcessChecks(
+            @Param("factoryId") String factoryId,
+            @Param("types") List<ProcessingStageType> types,
+            @Param("fromTime") LocalDateTime fromTime,
+            @Param("untilTime") LocalDateTime untilTime,
+            @Param("productTypeId") String productTypeId,
+            @Param("batchPattern") String batchPattern,
+            @Param("excludedProductTypeIds") List<String> excludedProductTypeIds,
+            @Param("excludedPlanIds") List<String> excludedPlanIds);
 
     /**
      * 根据工厂ID和生产批次ID查询所有环节记录

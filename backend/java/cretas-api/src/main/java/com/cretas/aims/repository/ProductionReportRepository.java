@@ -642,6 +642,7 @@ public interface ProductionReportRepository extends JpaRepository<ProductionRepo
             JOIN production_batches pb2 ON pb2.id = sr.production_batch_id AND pb2.factory_id = :factoryId
             WHERE sr.factory_id = :factoryId
               AND sr.deleted_at IS NULL
+              AND sr.stage_type NOT IN (:qualityCheckTypes)
               AND CAST(COALESCE(sr.start_time, sr.created_at) AS DATE) BETWEEN :startDate AND :endDate
               AND (:productTypeId = '' OR pb2.product_type_id = :productTypeId)
               AND pb2.product_type_id NOT IN (:excludedProductTypeIds)
@@ -665,7 +666,8 @@ public interface ProductionReportRepository extends JpaRepository<ProductionRepo
             // 工艺保密: 调用者无完整查看权的保密产品不进厂级汇总; 永不传空列表 (调用方用哨兵)
             @Param("excludedProductTypeIds") java.util.Collection<String> excludedProductTypeIds,
             // 牵涉无权保密产品的计划整张不进 (兄弟产出也是这张计划的工艺; 独立审查第四轮 M1)
-            @Param("excludedPlanIds") java.util.Collection<String> excludedPlanIds);
+            @Param("excludedPlanIds") java.util.Collection<String> excludedPlanIds,
+            @Param("qualityCheckTypes") java.util.Collection<String> qualityCheckTypes);
 
     /** 本厂启用工序目录，用于补齐按日期、产品及权限过滤后的空行。 */
     @Query(value = """

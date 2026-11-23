@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import officialRouter from '@/router';
+import { groupedMenuConfig, menuConfig, type MenuItem } from '@/components/layout/menuConfig';
 
 /**
  * 纪律排查 B14: 不良品处置 / 批次召回的路由按「质检模块权限」放行, 不再叠岗位白名单。
@@ -22,4 +23,24 @@ describe('质检处置 / 召回路由按模块权限放行', () => {
     const route = officialRouter.getRoutes().find((r) => Array.isArray(r.meta?.roles) && r.path.includes('vision-training'));
     expect(route?.meta?.roles).toEqual(['factory_super_admin', 'quality_manager']);
   });
+});
+
+it('过程抽检记录的路由和两种侧栏都应用质检模块及相同角色限制', () => {
+  const path = '/quality/process-checks';
+  const roles = ['quality_inspector', 'quality_manager', 'factory_super_admin'];
+  const route = officialRouter.resolve(path);
+  const findLeaf = (items: MenuItem[]): MenuItem | undefined => {
+    for (const item of items) {
+      if (item.path === path) return item;
+      const child = item.children && findLeaf(item.children);
+      if (child) return child;
+    }
+    return undefined;
+  };
+
+  expect(route.name).toBe('QualityProcessChecks');
+  expect(route.meta).toMatchObject({ title: '过程抽检记录', requiresAuth: true, module: 'quality', roles });
+  for (const menu of [menuConfig, groupedMenuConfig]) {
+    expect(findLeaf(menu)).toMatchObject({ path, title: '过程抽检记录', module: 'quality', roles });
+  }
 });

@@ -2,7 +2,7 @@
  * 路由守卫
  * 注意：不在顶层导入 store，避免在 pinia 初始化前访问
  */
-import type { Router } from 'vue-router';
+import type { RouteMeta, Router } from 'vue-router';
 import type { ModuleName } from '@/store/modules/permission';
 import type { User } from '@/types/auth';
 import { isDemoFactoryId, resolveLogisticsDemoRoute } from '@/views/demo/demoRoute';
@@ -120,6 +120,15 @@ export function isPathAllowedForRole(role: string, path: string): boolean {
   const roleWhitelist = ROLE_PATH_WHITELIST[role];
   if (!roleWhitelist) return true;
   return roleWhitelist.some(prefix => path === prefix || path.startsWith(prefix + '/'));
+}
+
+/**
+ * 路由 `meta.roles` 判定。没写 roles 的路由不受这道闸约束, 返回 `true`。
+ * 与 {@link isPathAllowedForRole} 一样由 beforeEach 与入口链接共用, 链接只在点得进去时显示。
+ */
+export function isRoleAllowedForRoute(role: string, meta: RouteMeta): boolean {
+  const allowedRoles = meta.roles as string[] | undefined;
+  return !allowedRoles?.length || allowedRoles.includes(role);
 }
 
 export function setupRouterGuards(router: Router) {
@@ -351,12 +360,9 @@ export function setupRouterGuards(router: Router) {
     }
 
     // 检查角色权限（如果路由指定了 roles）
-    const allowedRoles = to.meta.roles as string[] | undefined;
-    if (allowedRoles && allowedRoles.length > 0) {
-      if (!allowedRoles.includes(authStore.currentRole)) {
-        next('/403');
-        return;
-      }
+    if (!isRoleAllowedForRoute(authStore.currentRole, to.meta)) {
+      next('/403');
+      return;
     }
 
     next();

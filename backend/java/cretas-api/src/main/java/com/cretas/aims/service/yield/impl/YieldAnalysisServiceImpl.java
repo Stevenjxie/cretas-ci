@@ -26,6 +26,8 @@ import java.util.Set;
 public class YieldAnalysisServiceImpl implements YieldAnalysisService {
 
     private static final BigDecimal HUNDRED = new BigDecimal("100");
+    private static final List<String> QUALITY_CHECK_TYPES =
+            ProcessingStageType.qualityCheckTypes().stream().map(Enum::name).toList();
     private final ProductionReportRepository reportRepo;
     private final ProcessSecretAggregateExclusions aggregateExclusions;
 
@@ -49,7 +51,7 @@ public class YieldAnalysisServiceImpl implements YieldAnalysisService {
         ProcessSecretAggregateExclusions.Scope excluded =
                 aggregateExclusions.forCurrentCaller(factoryId, "yield by-process aggregate");
         List<Map<String, Object>> rows = reportRepo.aggregateYieldByProcess(factoryId, start, end, pt,
-                excluded.productTypeIdsOrSentinel(), excluded.planIdsOrSentinel());
+                excluded.productTypeIdsOrSentinel(), excluded.planIdsOrSentinel(), QUALITY_CHECK_TYPES);
         List<ProcessYieldAggDTO> result = new ArrayList<>();
         Set<String> visibleNames = new HashSet<>();
         for (Map<String, Object> r : rows) {

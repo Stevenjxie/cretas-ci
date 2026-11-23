@@ -117,6 +117,7 @@
     "/quality/inspections",
     "/quality/label-qc",
     "/quality/param-deviation",
+    "/quality/process-checks",
     "/quality/recalls",
     "/quality/release",
     "/quality/returns",

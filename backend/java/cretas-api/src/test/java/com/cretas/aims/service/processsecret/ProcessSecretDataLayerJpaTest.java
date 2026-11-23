@@ -1,5 +1,6 @@
 package com.cretas.aims.service.processsecret;
 
+import com.cretas.aims.entity.enums.ProcessingStageType;
 import com.cretas.aims.entity.Factory;
 import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.ProductWorkProcess;
@@ -62,6 +63,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
         ProcessSecretReadTrackerConfiguration.class, ProcessSecretAggregateExclusions.class,
         ProcessSecretLlmCostScope.class})
 class ProcessSecretDataLayerJpaTest {
+
+    private static final List<String> QUALITY_CHECK_TYPES =
+            ProcessingStageType.qualityCheckTypes().stream().map(Enum::name).toList();
 
     static final String F = "F-PS-DATA";
     static final String SECRET = "PT-PS-SECRET";
@@ -386,9 +390,9 @@ class ProcessSecretDataLayerJpaTest {
         // 原生 SQL 新增 NOT IN (:excludedProductTypeIds): 真实 Hibernate 解析 + 集合参数绑定 (哨兵 / 实际列表两种)
         java.time.LocalDate from = java.time.LocalDate.of(1900, 1, 1);
         java.time.LocalDate to = java.time.LocalDate.of(2999, 12, 31);
-        assertThat(productionReports.aggregateYieldByProcess(F, from, to, "", List.of("__none__"), List.of("__none__"))).isEmpty();
-        assertThat(productionReports.aggregateYieldByProcess(F, from, to, "", List.of(SECRET, TARGET), List.of("plan-x"))).isEmpty();
-        assertThat(productionReports.aggregateYieldByProcess(F, from, to, SECRET, List.of("__none__"), List.of("__none__"))).isEmpty();
+        assertThat(productionReports.aggregateYieldByProcess(F, from, to, "", List.of("__none__"), List.of("__none__"), QUALITY_CHECK_TYPES)).isEmpty();
+        assertThat(productionReports.aggregateYieldByProcess(F, from, to, "", List.of(SECRET, TARGET), List.of("plan-x"), QUALITY_CHECK_TYPES)).isEmpty();
+        assertThat(productionReports.aggregateYieldByProcess(F, from, to, SECRET, List.of("__none__"), List.of("__none__"), QUALITY_CHECK_TYPES)).isEmpty();
     }
 
     private List<ProcessSecretAccessEvent> denials(String product) {
