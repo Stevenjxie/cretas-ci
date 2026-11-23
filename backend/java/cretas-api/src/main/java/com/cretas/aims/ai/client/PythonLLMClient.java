@@ -12,6 +12,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.*;
+import okio.BufferedSink;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
@@ -24,6 +25,7 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 /**
@@ -82,7 +84,12 @@ public class PythonLLMClient {
         this.baseUrl = baseUrl;
         this.httpClient = httpClient;
         this.analysisHttpClient = httpClient.newBuilder()
-                .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build();
+                // Evict idle sockets before Uvicorn's 5-second keep-alive timeout.
+                .connectionPool(new ConnectionPool(10, 4, TimeUnit.SECONDS))
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .retryOnConnectionFailure(false)
+                .build();
         this.objectMapper = objectMapper;
         log.info("PythonLLMClient 初始化: baseUrl={}", baseUrl);
     }
@@ -711,10 +718,11 @@ public class PythonLLMClient {
             dashScopeFaultInjector.maybeDelay();
         }
 
+        RequestBody requestBody = RequestBody.create(jsonBody, JSON_MEDIA);
         Request.Builder builder = new Request.Builder()
                 .header("Accept-Language", RequestLocaleContext.currentLanguage())
                 .url(baseUrl + path)
-                .post(RequestBody.create(jsonBody, JSON_MEDIA));
+                .post(identity == null ? requestBody : oneShotAnalysisBody(requestBody));
         if (identity != null) {
             if (warehouseVisionInternalSecret == null || warehouseVisionInternalSecret.isBlank()) {
                 throw new IOException("INTERNAL_API_SECRET not configured; cannot call Python analysis");
@@ -739,6 +747,31 @@ public class PythonLLMClient {
             log.error("PythonLLMClient HTTP error: {} {} - {}", response.code(), path, responseBody);
             throw new IOException("HTTP " + response.code() + ": " + responseBody);
         }
+    }
+
+    private static RequestBody oneShotAnalysisBody(RequestBody body) {
+        return new RequestBody() {
+            @Override
+            public MediaType contentType() {
+                return body.contentType();
+            }
+
+            @Override
+            public long contentLength() throws IOException {
+                return body.contentLength();
+            }
+
+            @Override
+            public void writeTo(BufferedSink sink) throws IOException {
+                body.writeTo(sink);
+            }
+
+            @Override
+            public boolean isOneShot() {
+                // OkHttp can replay a 503 with Retry-After: 0 even with connection retries off.
+                return true;
+            }
+        };
     }
 
     /**
