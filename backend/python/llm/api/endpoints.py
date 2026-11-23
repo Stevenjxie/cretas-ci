@@ -194,7 +194,7 @@ async def chat_stream(req: LLMRequest) -> StreamingResponse:
     async def _generate() -> AsyncIterator[str]:
         try:
             with llm_caller_context(_caller), utterance_egress():
-                async for event in call_chain_stream(slot, payload):
+                async for event in call_chain_stream(slot, payload, include_completion=True):
                     yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
         except RuntimeError as e:
             yield f"data: {json.dumps({'type': 'error', 'message': str(e)}, ensure_ascii=False)}\n\n"

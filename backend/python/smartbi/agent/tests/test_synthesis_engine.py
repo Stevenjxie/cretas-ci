@@ -676,7 +676,7 @@ class TestSynthesisCapture:
         captured = []
 
         async def fake_call_chain(slot, payload, chain=None, timeout=30.0):
-            return {"choices": [{"message": {"content": "门店表现平稳。"}}],
+            return {"choices": [{"message": {"content": "门店表现平稳。"}, "finish_reason": "stop"}],
                     "usage": {"total_tokens": 200}}
 
         monkeypatch.setattr(se, "call_chain", fake_call_chain)

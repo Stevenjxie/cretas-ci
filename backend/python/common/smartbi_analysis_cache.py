@@ -16,6 +16,8 @@ from fastapi.encoders import jsonable_encoder
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
+from common.ai_output_language import DEFAULT_AI_LOCALE, request_ai_locale
+
 logger = logging.getLogger(__name__)
 
 # The hash and its eviction index share a Redis cluster hash tag. Only the
@@ -92,10 +94,13 @@ def normalize_question(question: str) -> str:
 class AnalysisScope:
     factory: str
     permission: str
+    locale: str = DEFAULT_AI_LOCALE
 
     @property
     def prefix(self) -> str:
-        return fingerprint((self.factory, self.permission))
+        identity = (self.factory, self.permission)
+        # Existing entries were generated under the Chinese-only contract.
+        return fingerprint(identity if self.locale == DEFAULT_AI_LOCALE else (*identity, self.locale))
 
 
 def request_scope(request, *, permission: str | None = None) -> AnalysisScope | None:
@@ -106,7 +111,7 @@ def request_scope(request, *, permission: str | None = None) -> AnalysisScope | 
         return None
     role = str(getattr(state, "role", "") or "").strip().lower()
     tier = role if permission is None else permission
-    return AnalysisScope(str(factory), tier) if tier else None
+    return AnalysisScope(str(factory), tier, request_ai_locale(request)) if tier else None
 
 
 @dataclass(frozen=True)

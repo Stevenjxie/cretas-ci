@@ -13,6 +13,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.slf4j.LoggerFactory;
@@ -20,6 +23,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -32,7 +36,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <p>Test IDs: UT-LLMU-01 through UT-LLMU-05.
  */
 @ExtendWith(MockitoExtension.class)
-class PythonLLMClientUsageLogTest {
+class PythonLLMClientUsageLogContractTest {
 
     private static final String TAG = "[LLM_USAGE]";
 
@@ -41,6 +45,27 @@ class PythonLLMClientUsageLogTest {
     private ListAppender<ILoggingEvent> logAppender;
     private Logger clientLogger;
     private final ObjectMapper objectMapper = new ObjectMapper();
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"stop", "end_turn", "stop_sequence", "length", "content_filter"})
+    void streamUsesExplicitProviderFinishOnly(String reason) {
+        String body = "data: {\"type\":\"delta\",\"text\":\"Answer\"}\n\n";
+        if (reason != null) {
+            body += "data: {\"type\":\"complete\",\"finish_reason\":\"" + reason + "\"}\n\n";
+        }
+        mockServer.enqueue(new MockResponse().setHeader("Content-Type", "text/event-stream")
+                .setBody(body + "data: [DONE]\n\n"));
+        var answer = new AtomicReference<ChatCompletionResponse>();
+        var request = com.cretas.aims.ai.dto.ChatCompletionRequest.builder()
+                .messages(List.of(com.cretas.aims.ai.dto.ChatMessage.user("Question"))).build();
+
+        client.chatCompletionStream(request, token -> {}, answer::set);
+
+        assertThat(answer.get().getChoices().getFirst().getFinishReason()).isEqualTo(reason);
+        assertThat(answer.get().isCompleteText()).isEqualTo(
+                reason != null && List.of("stop", "end_turn", "stop_sequence").contains(reason));
+    }
 
     @BeforeEach
     void setUp() throws IOException {

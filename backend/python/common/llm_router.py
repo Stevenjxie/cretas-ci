@@ -3725,7 +3725,7 @@ async def _call_chain_stream_attempts(
                               and (not is_anthropic or protocol_done)
                               and not stream_error_text)
                     if normal:
-                        yield {"type": "complete"}
+                        yield {"type": "complete", "finish_reason": finish_reason}
                 return
 
         except (asyncio.TimeoutError, httpx.TimeoutException):

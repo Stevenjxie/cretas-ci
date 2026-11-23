@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import smartbi.api.chat as chat
-from tests.analysis_cache_fixtures import text_with_stop
+from tests.analysis_cache_fixtures import analysis_cache, text_with_stop  # noqa: F401
 from auth_middleware import JWTAuthMiddleware
 from common.insight_cache import get_insight_cache
 
@@ -54,7 +54,7 @@ def test_chat_source_has_no_retired_business_surface():
     assert "table_type" not in chat.GeneralAnalysisRequest.model_fields
 
 
-def test_factory_chat_reaches_mocked_llm_and_returns_answer(monkeypatch):
+def test_factory_chat_reaches_mocked_llm_and_returns_answer(monkeypatch, analysis_cache):
     calls = []
 
     class _Generator:
@@ -80,7 +80,7 @@ def test_factory_chat_reaches_mocked_llm_and_returns_answer(monkeypatch):
     assert calls == ["分析本工厂的产量趋势"]
 
 
-def test_legacy_restaurant_table_hint_is_not_a_chat_model_or_route(monkeypatch):
+def test_legacy_restaurant_table_hint_is_not_a_chat_model_or_route(monkeypatch, analysis_cache):
     class _Generator:
         async def generate_text_analysis(self, query):
             return "工厂通用分析"

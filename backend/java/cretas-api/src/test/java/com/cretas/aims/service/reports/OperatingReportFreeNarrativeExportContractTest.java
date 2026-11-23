@@ -1,6 +1,7 @@
 package com.cretas.aims.service.reports;
 
 import com.cretas.aims.entity.AIAnalysisResult;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import java.math.BigDecimal;
@@ -49,6 +50,50 @@ class OperatingReportFreeNarrativeExportContractTest {
         var snap = snapshot("12", List.of());
         String legacy = "{\"insights\":[{\"kind\":\"REVIEW_RECORDED_VALUE\",\"metricId\":\"marginHigh.p1.rate\",\"action\":\"REVIEW_PROFIT\"}]}";
         assertEquals(1, codec.parseModelOutput(legacy, snap).size());
+    }
+
+    @Test void italianExportRendersNewConclusionsAndRuleTemplatesAndKeepsHistoricalNarrative() throws Exception {
+        var newNarrative = new Insight(InsightKind.NARRATIVE, null, null,
+                "Il margine lordo è del {{marginHigh.p2.rate}}.", List.of("marginHigh.p2.rate"));
+        var rule = new Insight(InsightKind.REVIEW_RECORDED_VALUE, "marginHigh.p1.rate", Action.REVIEW_PROFIT);
+        var oldNarrative = new Insight(InsightKind.NARRATIVE, null, null,
+                "旧报告中牛肉毛利率为{{marginHigh.p1.rate}}。", List.of("marginHigh.p1.rate"));
+        try (var ignored = RequestLocaleContext.bind("it-IT")) {
+            var report = snapshot("12", List.of(newNarrative, rule, oldNarrative));
+            var text = codec.render(codec.decode(codec.encode(report)).orElseThrow(), true);
+            assertTrue(text.contains("Il margine lordo è del 55%."), text);
+            assertTrue(text.contains("Ricontrolla le scritture contabilizzate"), text);
+            assertTrue(text.contains("酱卤牛肉 margine lordo percentuale: Controlla le registrazioni"), text);
+            assertTrue(text.contains("旧报告中牛肉毛利率为40%"), text);
+            assertFalse(codec.render(report, false).contains("Il margine lordo"));
+            assertTrue(codec.render(report, false).contains("non hai accesso ai prezzi"));
+            byte[] pptx = new OperatingReportExporter().pptx(text, "Rapporto operativo");
+            try (var show = new org.apache.poi.xslf.usermodel.XMLSlideShow(new java.io.ByteArrayInputStream(pptx))) {
+                assertTrue(show.getSlides().stream().flatMap(slide -> slide.getShapes().stream())
+                        .filter(org.apache.poi.xslf.usermodel.XSLFTextShape.class::isInstance)
+                        .map(org.apache.poi.xslf.usermodel.XSLFTextShape.class::cast)
+                        .anyMatch(shape -> shape.getText().contains("Il margine lordo è del 55%.")));
+            }
+        }
+    }
+
+    @Test void localizedFollowUpSignalsKeepVerifiedFigures() {
+        var metrics = new java.util.LinkedHashMap<String, Metric>();
+        metrics.put("aging.days1_30", new Metric("aging.days1_30", "逾期", new BigDecimal("120"), "元", null, null, "q"));
+        metrics.put("margin.cost", new Metric("margin.cost", "产品成本", BigDecimal.TEN, "元", null, new BigDecimal("0.8"), "q"));
+        metrics.put("sales.unassigned", new Metric("sales.unassigned", "未分配订单", BigDecimal.ONE, "单", null, null, "q"));
+        metrics.put("province.noAddress", new Metric("province.noAddress", "无地址", BigDecimal.TEN, "元", null, null, "q"));
+        metrics.put("marginLow.p1.rate", new Metric("marginLow.p1.rate", "P1 毛利率", new BigDecimal("-5"), "%", null, null, "q"));
+        try (var ignored = RequestLocaleContext.bind("it-IT")) {
+            var gaps = OperatingReportCodec.signalGaps(metrics);
+            assertEquals(5, gaps.size());
+            assertTrue(gaps.get(0).contains("120 CNY"));
+            assertTrue(gaps.get(1).contains("80%"));
+            assertTrue(gaps.get(4).contains("P1 margine lordo percentuale -5%"));
+            assertFalse(String.join(" ", gaps).matches(".*\\p{IsHan}.*"));
+            assertEquals("Vendite rispetto al periodo precedente", OperatingReportOutputText.metricLabel(
+                    new Metric("sales.mom", "环比", BigDecimal.TEN, "%", null, null, "q"), "it-IT"));
+        }
     }
 
     @Test void narrativeIsHiddenForReadersWhoCannotSeePricesAndForMaskedProducts() {

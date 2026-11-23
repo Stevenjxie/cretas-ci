@@ -178,7 +178,7 @@ public class PythonLLMClient {
             }
 
             StringBuilder fullContent = new StringBuilder();
-            String finishReason = "stop";
+            String finishReason = null;
             // Stream usage captured from Python {"type":"usage","tokens":N} SSE event.
             // Python call_chain_stream emits this when upstream reports usage on final [DONE].
             int streamTotalTokens = 0;
@@ -219,8 +219,8 @@ public class PythonLLMClient {
                                 streamTotalTokens = node.path("tokens").asInt();
                                 streamUsageSeen = true;
                             }
-                        } else if ("done".equals(type) || "finish".equals(type)) {
-                            finishReason = node.path("finish_reason").asText("stop");
+                        } else if ("complete".equals(type) || "done".equals(type) || "finish".equals(type)) {
+                            finishReason = node.path("finish_reason").asText(null);
                         } else if ("error".equals(type)) {
                             String errorMsg = node.path("message").asText("unknown error");
                             log.error("PythonLLMClient stream received error event: {}", errorMsg);

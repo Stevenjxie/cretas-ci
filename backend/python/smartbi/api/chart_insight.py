@@ -34,6 +34,8 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from common.smartbi_analysis_cache import AnalysisCacheUnavailable, fingerprint, invalidate, request_scope
+from common.ai_output_language import DEFAULT_AI_LOCALE, request_ai_locale
+from common.locale import CONTENT_LANGUAGE
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Chart Auto-Insight"])
@@ -238,6 +240,7 @@ async def chart_insight(request: Request, body: ChartInsightRequest) -> Dict[str
         series_values=body.series_values,
         series_labels=body.series_labels,
         data_version=body.data_version,
+        locale=request_ai_locale(request),
     )
 
     svc = await _get_service()
@@ -265,9 +268,9 @@ async def chart_insight(request: Request, body: ChartInsightRequest) -> Dict[str
         async def events():
             preview = build_rule_preview(ctx)
             if preview is not None:
-                yield _insight_event("preview", _insight_response(preview))
+                yield _insight_event("preview", _insight_response(preview, ctx.locale))
             try:
-                yield _insight_event("final", _insight_response(await generate()))
+                yield _insight_event("final", _insight_response(await generate(), ctx.locale))
             except Exception:
                 logger.exception("[chart-insight] stream error for factory=%s", jwt_factory_id)
                 yield _insight_event("final", {"success": False, "data": None, "code": "SERVICE_UNAVAILABLE"})
@@ -275,7 +278,7 @@ async def chart_insight(request: Request, body: ChartInsightRequest) -> Dict[str
         return StreamingResponse(
             events(),
             media_type="text/event-stream",
-            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no", CONTENT_LANGUAGE: ctx.locale},
         )
 
     try:
@@ -291,14 +294,23 @@ async def chart_insight(request: Request, body: ChartInsightRequest) -> Dict[str
             },
         )
 
-    return _insight_response(result)
+    return _insight_response(result, ctx.locale)
 
 
 def _insight_event(event: str, payload: Dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
 
-def _insight_response(result) -> Dict[str, Any]:
+_ITALIAN_CHART_STATUS = {
+    "PERMISSION_DENIED": "Non hai accesso all’analisi di questo grafico.",
+    "INSUFFICIENT_DATA": "Servono almeno due punti per il confronto.",
+    "BUDGET_EXHAUSTED": "Lo stabilimento ha raggiunto il limite di analisi dei grafici.",
+    "SERVICE_UNAVAILABLE": "Il servizio di analisi dei grafici non è disponibile.",
+    "RESULT_UNAVAILABLE": "Per questo grafico non è disponibile un’analisi verificata.",
+}
+
+
+def _insight_response(result, locale: str = DEFAULT_AI_LOCALE) -> Dict[str, Any]:
     from smartbi.services.insights.chart_insight_service import InsightUnavailable
 
     if result is None or isinstance(result, InsightUnavailable):
@@ -307,13 +319,13 @@ def _insight_response(result) -> Dict[str, Any]:
             "success": True,
             "data": None,
             "code": code,
-            "message": {
+            "message": (_ITALIAN_CHART_STATUS if locale == "it-IT" else {
                 "PERMISSION_DENIED": "Chart analysis access denied.",
                 "INSUFFICIENT_DATA": "At least two data points are needed for comparison.",
                 "BUDGET_EXHAUSTED": "The factory has reached its chart analysis usage limit.",
                 "SERVICE_UNAVAILABLE": "Chart analysis service is unavailable.",
                 "RESULT_UNAVAILABLE": "No verified analysis is available for this chart.",
-            }[code],
+            })[code],
         }
 
     return {
@@ -456,7 +468,8 @@ async def insight_feedback(request: Request, body: InsightFeedbackRequest) -> Di
     from smartbi.services.insights.chart_insight_service import chart_analysis_scope
 
     permission_tier = _derive_permission_tier(getattr(request.state, "role", None))
-    scope = chart_analysis_scope(jwt_factory_id, permission_tier)
+    locale = request_ai_locale(request)
+    scope = chart_analysis_scope(jwt_factory_id, permission_tier, locale)
 
     async def invalidate_requested():
         return await invalidate(scope, body.cache_token, input_hash=body.input_hash)
@@ -506,6 +519,8 @@ async def insight_feedback(request: Request, body: InsightFeedbackRequest) -> Di
                 meta_dict = {}
 
             if meta_dict.get("permission_tier") not in (None, permission_tier):
+                return {"success": False, "code": "ROW_NOT_FOUND", "message": "分析结果不存在"}
+            if meta_dict.get("locale", DEFAULT_AI_LOCALE) != locale:
                 return {"success": False, "code": "ROW_NOT_FOUND", "message": "分析结果不存在"}
 
             # A retry after a Redis failure must not count the same vote twice.

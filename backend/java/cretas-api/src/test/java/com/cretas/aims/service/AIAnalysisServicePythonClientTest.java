@@ -1,6 +1,8 @@
 package com.cretas.aims.service;
 
 import com.cretas.aims.ai.grounding.FactoryNumberProvenance;
+import com.cretas.aims.ai.client.PythonLLMClient;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.client.PythonSmartBIClient;
 import com.cretas.aims.config.DashScopeConfig;
 import com.cretas.aims.dto.AIResponseDTO;
@@ -100,6 +102,39 @@ class AIAnalysisServicePythonClientTest {
         assertEquals("AI服务暂时不可用，请稍后重试", result.get("error"));
         assertFalse(result.containsKey("errorDetail"));
         assertFalse(result.toString().contains("python.internal"));
+    }
+
+    @Test
+    void italianCostAnalysisUsesLanguageInBothRoutesAndPreservesVerifiedDecimals() throws Exception {
+        var model = mock(PythonLLMClient.class);
+        ReflectionTestUtils.setField(service, "pythonLLMClient", model);
+        var config = (DashScopeConfig) ReflectionTestUtils.getField(service, "dashScopeConfig");
+        when(config.isAvailable()).thenReturn(true);
+        var migration = new DashScopeConfig.MigrationConfig();
+        migration.setCostAnalysis(true);
+        when(config.getMigration()).thenReturn(migration);
+        when(model.chat(anyString(), anyString())).thenReturn("Il costo del lotto è di 12,50 CNY.");
+        when(pythonClient.analyzeGeneral(anyString(), eq("42"), any()))
+                .thenReturn(PythonGeneralAnalysisResponse.builder().success(true)
+                        .answer("Il costo del lotto è di 12,50 CNY.").build());
+
+        try (var ignored = RequestLocaleContext.bind("it-IT")) {
+            Map<String, Object> data = Map.of("totalCost", new java.math.BigDecimal("12.50"));
+            assertEquals("Il costo del lotto è di 12,50 CNY.", service.analyzeCost(
+                    "FACTORY-COST", 42L, "batch-7", data, null, "Costo 12.50 CNY", false, 50).get("aiAnalysis"));
+            verify(model).chat(contains("Italian (it-IT)"), anyString());
+
+            when(config.isAvailable()).thenReturn(false);
+            assertEquals(true, service.analyzeCost(
+                    "FACTORY-COST", 42L, "batch-7", data, null, "Costo 12.50 CNY", false, 50).get("success"));
+            verify(pythonClient).analyzeGeneral(eq("FACTORY-COST"), eq("42"),
+                    argThat(request -> request.getMessage().contains("Italian (it-IT)")));
+
+            when(pythonClient.analyzeGeneral(anyString(), eq("42"), any()))
+                    .thenReturn(PythonGeneralAnalysisResponse.builder().success(true).answer("该批次成本为12.50元。").build());
+            assertEquals(false, service.analyzeCost(
+                    "FACTORY-COST", 42L, "batch-7", data, null, "Costo 12.50 CNY", false, 50).get("success"));
+        }
     }
 
     @Test

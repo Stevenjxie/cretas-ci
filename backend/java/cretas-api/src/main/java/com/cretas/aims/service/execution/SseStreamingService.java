@@ -1,11 +1,13 @@
 package com.cretas.aims.service.execution;
 
+import com.cretas.aims.i18n.AiOutputLanguage;
 import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.utils.SecurityUtils;
 import com.cretas.aims.ai.client.DashScopeClient;
 import com.cretas.aims.ai.capability.FactoryCapabilityPack;
 import com.cretas.aims.ai.capability.FactoryCapabilityPackRoutingPolicy;
 import com.cretas.aims.ai.dto.ChatCompletionRequest;
+import com.cretas.aims.ai.dto.ChatCompletionResponse;
 import com.cretas.aims.ai.dto.ChatMessage;
 import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.ai.tool.ToolRegistry;
@@ -286,7 +288,7 @@ public class SseStreamingService {
 
     public SseEmitter executeStream(String factoryId, IntentExecuteRequest request,
                                      Long userId, String userRole) {
-        SseEmitter emitter = new SseEmitter(SSE_TIMEOUT_MS);
+        SseEmitter emitter = new com.cretas.aims.util.Utf8SseEmitter(SSE_TIMEOUT_MS);
 
         emitter.onCompletion(() -> log.debug("SSE connection completed: factoryId={}", factoryId));
         emitter.onTimeout(() -> log.warn("SSE connection timeout: factoryId={}", factoryId));
@@ -1979,14 +1981,17 @@ public class SseStreamingService {
 
         String model = useThinking ? dashScopeConfig.getModel() : dashScopeConfig.getFastModel();
         int maxTokens = useThinking ? 2000 : 500;
+        String language = RequestLocaleContext.currentLanguage();
+        systemPrompt = AiOutputLanguage.prompt(systemPrompt, language);
 
         // 原话里的号码 / 人名 / 公司名 / 保密产品名换代号再发; 流式 token 攒到代号闭合再换回; 脱敏不了就不发
         com.cretas.aims.service.consent.LlmEgressRedactor.Result redacted =
                 llmEgressGuard.texts(CONVERSATIONAL_EGRESS_SITE, factoryId, systemPrompt, userInput);
         if (redacted.refused()) {
+            String refusal = AiOutputLanguage.egressRefused(language, EGRESS_REFUSED_REPLY);
             streamTerminalResponse(emitter, IntentExecuteResponse.builder()
                     .intentRecognized(false).status("COMPLETED")
-                    .message(EGRESS_REFUSED_REPLY).formattedText(EGRESS_REFUSED_REPLY)
+                    .message(refusal).formattedText(refusal)
                     .executedAt(LocalDateTime.now()).build(), startTime);
             return;
         }
@@ -2005,29 +2010,32 @@ public class SseStreamingService {
                 "thinking", useThinking,
                 "questionType", questionType.name()));
 
-        // 模型的 token 先攒在这里不下发: 整段过了业务事实护栏才发给用户 (被拦的回复一个字也不出去)
-        StringBuilder held = new StringBuilder();
-        com.cretas.aims.service.consent.LlmEgressRedactor.StreamRestorer restorer =
-                redacted.streamRestorer(held::append);
+        // 等上游完整正文通过完成态和业务事实校验后再下发。
         // 攒的这段时间用户看不到 token: 先发 progress (沿用既有事件类型), 免得首字等待像卡住
-        sendSseEvent(emitter, "progress", Map.of("stage", "generating", "message", GENERATING_PROGRESS_MESSAGE));
+        sendSseEvent(emitter, "progress", Map.of("stage", "generating",
+                "message", AiOutputLanguage.generating(language, GENERATING_PROGRESS_MESSAGE)));
         try {
             dashScopeClient.chatCompletionStream(aiRequest,
-                restorer,
+                ignored -> {},
                 response -> {
                     try {
-                        restorer.flush();
-                        String modelContent = response.getContent() != null
-                                ? redacted.restore(response.getContent()) : held.toString();
+                        if (response == null || !response.isCompleteText()) {
+                            sendSseEvent(emitter, "error", Map.of("message", AiOutputLanguage.unavailable(language)));
+                            emitter.complete();
+                            return;
+                        }
+                        String modelContent = redacted.restore(response.getContent());
                         String fullContent = chatBusinessFactGuard.enforce(CHAT_FACT_GUARD_SITE, userInput,
                                 modelContent, questionType == QuestionType.GENERAL_QUESTION);
-                        if (!fullContent.isEmpty()) {
-                            sendSseEvent(emitter, "token", fullContent);
-                        }
                         Integer tokensUsed = response.getUsage() != null
                                 ? response.getUsage().getTotalTokens() : null;
-                        String finishReason = response.getChoices() != null && !response.getChoices().isEmpty()
-                                ? response.getChoices().get(0).getFinishReason() : "stop";
+                        if (!AiOutputLanguage.valid(redacted.withoutRestoredNames(fullContent), language)) {
+                            sendSseEvent(emitter, "error", Map.of("message", AiOutputLanguage.unavailable(language)));
+                            emitter.complete();
+                            return;
+                        }
+                        String finishReason = response.getChoices().getFirst().getFinishReason();
+                        if (!fullContent.isEmpty()) sendSseEvent(emitter, "token", fullContent);
 
                         IntentExecuteResponse fullResult = IntentExecuteResponse.builder()
                                 .intentRecognized(false)
@@ -2053,7 +2061,8 @@ public class SseStreamingService {
                 });
         } catch (Exception e) {
             log.error("Stream conversational response failed: {}", e.getMessage());
-            String fallback = questionType == QuestionType.GENERAL_QUESTION
+            String fallback = AiOutputLanguage.foreign(language) ? AiOutputLanguage.unavailable(language)
+                    : questionType == QuestionType.GENERAL_QUESTION
                     ? "抱歉，我暂时无法回答您的问题。您可以尝试询问具体的系统操作。"
                     : "您好！有什么可以帮您的吗？";
 
@@ -2082,10 +2091,12 @@ public class SseStreamingService {
         // 问题里的号码 / 人名 / 公司名 / 保密产品名换代号再发 (Python 侧取数自己的; 这里只管原话); 脱敏不了就不发
         com.cretas.aims.service.consent.LlmEgressRedactor.Result redacted =
                 llmEgressGuard.texts(MINI_EGRESS_SITE, factoryId, userInput);
+        String language = RequestLocaleContext.currentLanguage();
         if (redacted.refused()) {
+            String refusal = AiOutputLanguage.egressRefused(language, EGRESS_REFUSED_REPLY);
             streamTerminalResponse(emitter, IntentExecuteResponse.builder()
                     .intentRecognized(false).status("COMPLETED").sessionId(sessionId)
-                    .message(EGRESS_REFUSED_REPLY).formattedText(EGRESS_REFUSED_REPLY)
+                    .message(refusal).formattedText(refusal)
                     .executedAt(LocalDateTime.now()).build(), startTime);
             return;
         }
@@ -2095,7 +2106,8 @@ public class SseStreamingService {
                 redacted.streamRestorer(held::append);
         try {
             try {
-                sendSseEvent(emitter, "progress", Map.of("stage", "generating", "message", GENERATING_PROGRESS_MESSAGE));
+                sendSseEvent(emitter, "progress", Map.of("stage", "generating",
+                        "message", AiOutputLanguage.generating(language, GENERATING_PROGRESS_MESSAGE)));
             } catch (IOException e) {
                 throw new java.io.UncheckedIOException(e); // 客户端断开: 走下面的断开出口, 不当成上游失败
             }
@@ -2113,6 +2125,12 @@ public class SseStreamingService {
             restorer.flush();
             String content = chatBusinessFactGuard.enforce(MINI_FACT_GUARD_SITE, userInput,
                     redacted.restore(answer.content()), true);
+            if (!ChatCompletionResponse.isCompleteText(answer.finishReason(), answer.content())
+                    || !AiOutputLanguage.valid(redacted.withoutRestoredNames(content), language)) {
+                sendSseEvent(emitter, "error", Map.of("message", AiOutputLanguage.unavailable(language)));
+                emitter.complete();
+                return;
+            }
             if (content != null && !content.isEmpty()) {
                 try {
                     sendSseEvent(emitter, "token", content);

@@ -1,5 +1,8 @@
 package com.cretas.aims.service.execution;
 
+import com.cretas.aims.i18n.AiOutputLanguage;
+import com.cretas.aims.i18n.RequestLocaleContext;
+
 import com.cretas.aims.ai.client.DashScopeClient;
 import com.cretas.aims.ai.grounding.FactoryNumberProvenance;
 import com.cretas.aims.ai.tool.ReadReplyNotices;
@@ -122,6 +125,8 @@ public class WorkdeskOutputSummarizer {
 
         String formattedText = response.getFormattedText();
         String message = response.getMessage();
+        String language = RequestLocaleContext.currentLanguage();
+        boolean foreign = AiOutputLanguage.foreign(language);
         // Product names may contain braces. Keep the tool's verified table through finalization,
         // including read notices the formatter added to the displayed reply.
         String schedule = ProductionDemandQueryTool.validatedSkillReply(response).orElse(null);
@@ -144,8 +149,10 @@ public class WorkdeskOutputSummarizer {
 
         // formattedText 是 Skill 的「未返回可直接展示的明细」占位 → 数据其实在, 也要出摘要。
         // 只看 formattedText: message 会写进对话记忆, 换成带真名的摘要会让名字随历史再发给模型。
-        boolean ftDirty = isDirty(formattedText) || isSkillNoDisplayPlaceholder(formattedText);
-        boolean msgDirty = isDirty(message);
+        boolean ftDirty = isDirty(formattedText) || isSkillNoDisplayPlaceholder(formattedText)
+                || foreign && formattedText != null && !AiOutputLanguage.valid(formattedText, language);
+        boolean msgDirty = isDirty(message)
+                || foreign && message != null && !AiOutputLanguage.valid(message, language);
 
         if (!ftDirty && !msgDirty) {
             return; // both clean, nothing to do
@@ -162,6 +169,7 @@ public class WorkdeskOutputSummarizer {
                 local = hardStripDirty(ftDirty ? formattedText : message);
             }
             if (local != null && !local.isBlank()) {
+                if (foreign) local = AiOutputLanguage.unavailable(language);
                 if (ftDirty) response.setFormattedText(local);
                 if (msgDirty) response.setMessage(local);
             }
@@ -183,11 +191,19 @@ public class WorkdeskOutputSummarizer {
         // 换成只由 resultData 拼出来的确定性摘要 (by construction 只含工具数)。
         // ⚠️ 提示词里那句「不要编造」管不住这件事 —— 生产上它确实写过「比上月增长 43568.21%」。
         if (summary != null && !summary.isBlank()) {
-            summary = numberProvenance.enforce(PROVENANCE_SITE, summary,
+            String checked = numberProvenance.enforce(PROVENANCE_SITE,
+                    AiOutputLanguage.numbersForProvenance(summary, language),
                     () -> buildDeterministicFallback(resultData, response, PROVENANCE_FALLBACK_HEADER),
                     stripUnderscoreKeys(resultData)).text();
+            if (!foreign) summary = checked;
+            else if (!checked.equals(AiOutputLanguage.numbersForProvenance(summary, language))) summary = null;
         }
         if (summary == null || summary.isBlank()) {
+            if (foreign) {
+                if (ftDirty) response.setFormattedText(AiOutputLanguage.unavailable(language));
+                if (msgDirty) response.setMessage(AiOutputLanguage.unavailable(language));
+                return;
+            }
             // LLM unavailable (DashScope quota / network / timeout) OR returned dirty —
             // degrade gracefully to a deterministic Java-side strip-and-template summary
             // instead of keeping dirty _toolCount / raw-JSON text.
@@ -534,6 +550,8 @@ public class WorkdeskOutputSummarizer {
             // 工艺保密系统约束 (有保密产品的工厂): 保密产品的数据只用于回答当前用户, 不写进可共享 / 复用的内容
             // 跨厂约束一律带 (不看开关); 工艺保密那一句由 harnessFor 按该厂的生效保密产品决定
             String systemPrompt = buildSystemPrompt(intentName) + llmCostScope.harnessFor(factoryId);
+            String language = RequestLocaleContext.currentLanguage();
+            systemPrompt = AiOutputLanguage.prompt(systemPrompt, language);
             String userInput = "以下是 " + intentName + " 编排执行的工具返回数据 (JSON), 请按 system 提示输出摘要:\n\n"
                     + payloadJson;
 
@@ -548,7 +566,12 @@ public class WorkdeskOutputSummarizer {
                 return Attempt.NONE;
             }
             llmResult = redacted.restore(llmResult.trim());
+            if (AiOutputLanguage.foreign(language)
+                    && !AiOutputLanguage.valid(redacted.withoutRestoredNames(llmResult), language)) {
+                return Attempt.NONE;
+            }
             if (llmResult.length() > maxChars) {
+                if (AiOutputLanguage.foreign(language)) return Attempt.NONE;
                 llmResult = llmResult.substring(0, maxChars) + "...";
             }
             return new Attempt(llmResult, false);

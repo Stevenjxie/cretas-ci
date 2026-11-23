@@ -29,6 +29,7 @@ Direction-word checking (A6):
 
 No external imports beyond typing and re — pure function, no I/O, no LLM, no DB.
 """
+import re
 from typing import Optional
 
 # ---------------------------------------------------------------------------
@@ -47,10 +48,15 @@ _NEGATIVE_WORDS = frozenset({
 })
 # Scan window (chars before and after the number position)
 _DIRECTION_WINDOW = 30
+_FOREIGN_DIRECTION = {
+    "en-US": (r"increas\w*|ros[eo]|growth|higher|up", r"decreas\w*|fell|fall|declin\w*|lower|down"),
+    "it-IT": (r"aument\w*|cresci\w*|crescita|salit\w*", r"diminu\w*|calat\w*|calo|sces\w*"),
+}
 
 
-def infer_sign_from_prose(prose: str, num_pos: int, window: int = _DIRECTION_WINDOW) -> Optional[bool]:
-    """Scan a character window around num_pos in prose for Chinese direction words.
+def infer_sign_from_prose(prose: str, num_pos: int, window: int = _DIRECTION_WINDOW,
+                          *, locale: str = "zh-CN") -> Optional[bool]:
+    """Scan a character window around num_pos in prose for direction words.
 
     Returns:
         True   — window contains a positive-direction word (implies value > 0)
@@ -63,6 +69,11 @@ def infer_sign_from_prose(prose: str, num_pos: int, window: int = _DIRECTION_WIN
     start = max(0, num_pos - window)
     end = min(len(prose), num_pos + window)
     snippet = prose[start:end]
+    if locale in _FOREIGN_DIRECTION:
+        positive, negative = _FOREIGN_DIRECTION[locale]
+        found_pos = re.search(rf"\b(?:{positive})\b", snippet, re.IGNORECASE) is not None
+        found_neg = re.search(rf"\b(?:{negative})\b", snippet, re.IGNORECASE) is not None
+        return found_pos if found_pos != found_neg else None
 
     # Check multi-char words first (longer patterns take priority)
     found_pos = any(w in snippet for w in _POSITIVE_WORDS if len(w) > 1)

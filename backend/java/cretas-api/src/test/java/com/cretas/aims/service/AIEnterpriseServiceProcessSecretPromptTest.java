@@ -69,6 +69,9 @@ class AIEnterpriseServiceProcessSecretPromptTest {
         ReflectionTestUtils.setField(basic, "llmCostScope", scope);
         when(python.analyzeGeneral(anyString(), nullable(String.class), any()))
                 .thenReturn(PythonGeneralAnalysisResponse.builder().success(true).answer("新分析").build());
+        when(python.analyzeGeneralForJob(eq(FACTORY), any()))
+                .thenReturn(PythonGeneralAnalysisResponse.builder().success(true).answer("新分析")
+                        .cacheToken("completed-scheduled-fixture").build());
 
         AIEnterpriseService service = new AIEnterpriseService();
         OperatingReportGenerator operating = mock(OperatingReportGenerator.class);
@@ -109,6 +112,12 @@ class AIEnterpriseServiceProcessSecretPromptTest {
         return request.getAllValues().stream().map(PythonGeneralAnalysisRequest::getMessage).toList();
     }
 
+    private String sentToScheduledModel() throws Exception {
+        ArgumentCaptor<PythonGeneralAnalysisRequest> request = ArgumentCaptor.forClass(PythonGeneralAnalysisRequest.class);
+        verify(python).analyzeGeneralForJob(eq(FACTORY), request.capture());
+        return request.getValue().getMessage();
+    }
+
     /** 时间范围 / 对比的批次行 (getEnhancedBatchCostAnalysis 形状里格式化要用到 batchInfo)。 */
     private static List<Map<String, Object>> enhancedRows() {
         List<Map<String, Object>> rows = new ArrayList<>();
@@ -129,7 +138,7 @@ class AIEnterpriseServiceProcessSecretPromptTest {
 
         service.generateWeeklyReport(FACTORY, LocalDate.of(2026, 10, 19), LocalDate.of(2026, 10, 25));
 
-        String sent = sentToModel(1).get(0);
+        String sent = sentToScheduledModel();
         BigDecimal expected = sumOfNonProtectedRows(weeklyRows());
         assertThat(sent)
                 .contains("总成本: ¥" + expected.toPlainString())
@@ -146,7 +155,7 @@ class AIEnterpriseServiceProcessSecretPromptTest {
 
         service.generateWeeklyReport(FACTORY, LocalDate.of(2026, 10, 19), LocalDate.of(2026, 10, 25));
 
-        assertThat(sentToModel(1).get(0)).contains(SECRET_COST.toPlainString(), "批次总数: 3")
+        assertThat(sentToScheduledModel()).contains(SECRET_COST.toPlainString(), "批次总数: 3")
                 .doesNotContain("保密产品");
     }
 
@@ -166,7 +175,8 @@ class AIEnterpriseServiceProcessSecretPromptTest {
         assertThat(response.getErrorMessage()).isEqualTo(ProcessSecretLlmCostScope.WITHHELD_REASON);
         verify(python, never()).analyzeGeneral(anyString(), any(), any());
         verify(processing, never()).getBatchCostAnalysis(anyString(), anyString());
-        verify(results, never()).findFirstByFactoryIdAndBatchIdAndReportTypeOrderByCreatedAtDesc(any(), any(), any());
+        verify(results, never()).findFirstByFactoryIdAndBatchIdAndReportTypeAndOutputLocaleOrderByCreatedAtDesc(
+                any(), any(), any(), any());
     }
 
     @Test

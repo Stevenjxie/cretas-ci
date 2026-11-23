@@ -305,6 +305,15 @@ public final class LlmEgressRedactor {
             return restoreWith(text, real -> real);
         }
 
+        /** Remove only names that this request restored when checking the language of its prose. */
+        public String withoutRestoredNames(String text) {
+            if (text == null) return null;
+            var names = tokenToReal.values().stream().filter(name -> !name.isBlank())
+                    .distinct().sorted(java.util.Comparator.comparingInt(String::length).reversed()).toList();
+            for (String name : names) text = text.replace(name, "");
+            return text;
+        }
+
         /**
          * 模型回的是 JSON 文本、而解析在别处做时: 换回的真名按 JSON 字符串转义 (代号总是出现在 JSON 字符串里),
          * 真名带引号 / 反斜杠也不会弄坏 JSON。代号的改写形式同 {@link #restore}。

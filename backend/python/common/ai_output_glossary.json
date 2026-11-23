@@ -1,0 +1,68 @@
+{
+  "成品": {
+    "zh-CN": "成品",
+    "en-US": "finished product",
+    "it-IT": "prodotto finito"
+  },
+  "工序": {
+    "zh-CN": "工序",
+    "en-US": "production step",
+    "it-IT": "fase di produzione",
+    "disallowed": {"it-IT": ["production step", "passo di produzione"]}
+  },
+  "工单": {
+    "zh-CN": "工单",
+    "en-US": "work order",
+    "it-IT": "ordine di produzione",
+    "disallowed": {"en-US": ["job order", "ordine di lavoro"], "it-IT": ["work order", "ordine di lavoro"]}
+  },
+  "报工": {
+    "zh-CN": "报工",
+    "en-US": "production reporting",
+    "it-IT": "registrazione della produzione"
+  },
+  "包装": {
+    "zh-CN": "包装",
+    "en-US": "packaging",
+    "it-IT": "confezionamento"
+  },
+  "投入": {
+    "zh-CN": "投入",
+    "en-US": "input quantity",
+    "it-IT": "quantità in ingresso"
+  },
+  "产出": {
+    "zh-CN": "产出",
+    "en-US": "output quantity",
+    "it-IT": "quantità prodotta"
+  },
+  "出成率": {
+    "zh-CN": "出成率",
+    "en-US": "production yield",
+    "it-IT": "resa di produzione",
+    "disallowed": {"it-IT": ["production yield", "tasso di rendimento"]}
+  },
+  "营业额": {
+    "zh-CN": "营业额",
+    "en-US": "revenue",
+    "it-IT": "fatturato",
+    "disallowed": {"it-IT": ["revenue"]}
+  },
+  "毛利率": {
+    "zh-CN": "毛利率",
+    "en-US": "gross margin percentage",
+    "it-IT": "margine lordo percentuale",
+    "disallowed": {"it-IT": ["gross margin"]}
+  },
+  "净利率": {
+    "zh-CN": "净利率",
+    "en-US": "net margin",
+    "it-IT": "margine netto"
+  },
+  "应收账款": {
+    "zh-CN": "应收账款",
+    "en-US": "accounts receivable",
+    "it-IT": "crediti verso clienti",
+    "disallowed": {"it-IT": ["accounts receivable", "conti da ricevere"]}
+  }
+}

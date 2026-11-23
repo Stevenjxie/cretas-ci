@@ -19,6 +19,8 @@ from services.context_extractor import ContextInfo
 
 from common.llm_router import is_complete_finish_reason, text_with_finish_reason
 from common.smartbi_analysis_cache import analysis_result, cached_response, result_key
+from common.ai_output_language import DEFAULT_AI_LOCALE, output_prompt
+from .answer_language import AnswerLanguageError, MESSAGES, business_names, require_language
 from . import data_summarizer as ds
 from . import scenario_context as sc
 from . import prompt_builder as pb
@@ -80,12 +82,14 @@ class InsightGenerator:
         sheet_index: Optional[int] = None,
         *,
         cache_scope=None,
+        locale: str = DEFAULT_AI_LOCALE,
     ) -> Dict[str, Any]:
+        locale = cache_scope.locale if cache_scope is not None else locale
         key = self._result_key(cache_scope, "business-insight", data, metrics, analysis_context,
                                insight_types, max_insights, context_info, upload_id, sheet_index)
         return await cached_response(
             key, lambda: self._generate_insights(data, metrics, analysis_context, insight_types,
-                                                  max_insights, context_info),
+                                                  max_insights, context_info, locale=locale),
             cacheable=lambda result: any(item.get("source") == "llm" for item in result.get("insights", [])),
         )
 
@@ -96,7 +100,8 @@ class InsightGenerator:
                           prompt_version=INSIGHT_PROMPT_VERSION, model_version=INSIGHT_MODEL_VERSION,
                           question=context or "")
 
-    async def _generate_insights(self, data, metrics, analysis_context, insight_types, max_insights, context_info):
+    async def _generate_insights(self, data, metrics, analysis_context, insight_types, max_insights, context_info,
+                                 *, locale=DEFAULT_AI_LOCALE):
         """Generate business insights from *data*."""
         try:
             df = pd.DataFrame(data)
@@ -115,6 +120,7 @@ class InsightGenerator:
             if self.settings.llm_api_key:
                 ai_insights = await self._generate_llm_insights(
                     df, metrics, stat_insights, analysis_context, context_info,
+                    **({"locale": locale} if locale != DEFAULT_AI_LOCALE else {}),
                 )
                 insights = ai_insights
             else:
@@ -125,6 +131,14 @@ class InsightGenerator:
                 insights = [i for i in insights if i.get("type") in insight_types]
 
             insights = insights[:max_insights]
+            if locale != DEFAULT_AI_LOCALE:
+                names = business_names(data)
+                for insight in insights:
+                    if insight.get("source") != "llm":
+                        raise AnswerLanguageError
+                    for field in ("text", "executive_summary", "recommendation"):
+                        if insight.get(field):
+                            require_language(insight[field], locale, names=names)
 
             result = {
                 "success": True,
@@ -138,6 +152,8 @@ class InsightGenerator:
         except EgressRedactionError as e:
             logger.warning("Insight generation refused at LLM egress: %s", e)
             return {"success": False, "error": egress_refusal_message(e), "insights": []}
+        except AnswerLanguageError:
+            return {"success": False, "error": MESSAGES[locale]["unavailable"], "insights": []}
         except Exception as e:
             logger.error("Insight generation failed: %s", e, exc_info=True)
             # 不把异常原文回给前端 (复审 L2, 2026-10-29): 只有外发拒绝说明原样带出, 其余一律固定说明, 细节留在日志
@@ -160,6 +176,14 @@ class InsightGenerator:
         insight_types: Optional[List[str]] = None,
         cache_scope=None,
     ):
+        if cache_scope is not None and cache_scope.locale != DEFAULT_AI_LOCALE:
+            # Reuse the JSON route's completed validation and cache entry.
+            result = await self.generate_insights(
+                data, metrics, analysis_context, insight_types, max_insights, context_info,
+                upload_id, sheet_index, cache_scope=cache_scope,
+            )
+            yield self._done_event(result, {})
+            return
         key = self._result_key(cache_scope, "business-insight", data, metrics, analysis_context,
                                insight_types, max_insights, context_info, upload_id, sheet_index)
         if cache_scope is not None and data:
@@ -379,6 +403,8 @@ class InsightGenerator:
         stat_insights: List[dict],
         context: Optional[str],
         context_info: Optional[ContextInfo] = None,
+        *,
+        locale=DEFAULT_AI_LOCALE,
     ) -> List[dict]:
         """Generate AI-powered insights using LLM, with tier-scaled prompt."""
         # P0 出境脱敏: 进入请求级脱敏 scope, 注册 df 敏感列真名 → choke point 出境时占位,
@@ -451,6 +477,8 @@ class InsightGenerator:
             )
 
             system_role = pb.build_cacheable_system_prompt(tier, scenario)
+            if locale != DEFAULT_AI_LOCALE:
+                system_role = output_prompt(system_role, locale)
             response, reason = await text_with_finish_reason(llm.call_llm(
                 prompt, system_role,
                 enable_thinking=False,

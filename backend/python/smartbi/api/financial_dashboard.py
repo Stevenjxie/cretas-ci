@@ -1,5 +1,6 @@
 """Financial Dashboard API — Chart generation, batch, analysis, PPT/PDF/Excel export."""
 import logging
+from common.ai_output_language import request_ai_locale
 from common.process_secret_harness import with_process_secret_harness
 import json
 import copy
@@ -649,16 +650,19 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
             # catalogue only contains other products.
             if product and not any(item['id'] == subject_id for item in subjects):
                 subjects = [*subjects, {'id': subject_id, 'label': product, 'sku': product}]
-            period = blacklake_ask.period_name(recommendation_data['period'])
+            locale = request_ai_locale(http_request)
+            period = blacklake_ask.period_name(recommendation_data['period'], locale)
             stages = set() if absent_code else set(report['stages'])
-            answer = blacklake_ask.limited_answer(intent, period, stages, product or (explicit_code if absent_code else None))
+            answer = blacklake_ask.limited_answer(
+                intent, period, stages, product or (explicit_code if absent_code else None), locale,
+            )
             selected_ids = [] if answer else intent.select(catalog)
             by_id = conversation._catalog_by_id(recommendation_data['recommendations'])
             selected = [by_id[item_id] for item_id in selected_ids]
             if not answer:
-                answer = blacklake_ask.render(request.question, intent, selected, list(by_id.values()), period)
+                answer = blacklake_ask.render(request.question, intent, selected, list(by_id.values()), period, locale)
             status = 'answered' if answer else 'unavailable'
-            answer = answer or f'{period}黑湖没有可用于回答本问题的报工数据。'
+            answer = answer or blacklake_ask.no_data_answer(period, locale)
             if intent.kind == 'compare':
                 selected, selected_ids = [], []
             facts = conversation.facts_for(selected) if intent.metric in {'good', 'defects'} else []
@@ -803,7 +807,9 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                 missing = gap.get('missing') if isinstance(gap.get('missing'), list) else []
                 limitations.extend(str(item) for item in missing[:8] if item)
         limitations = list(dict.fromkeys(limitations))[:16]
-    answer = conversation.render_answer(request.question, selected, facts, limitations)
+    answer = conversation.render_answer(
+        request.question, selected, facts, limitations, locale=request_ai_locale(http_request),
+    )
     conversation.touch_context(context, request.question, selected_ids, unresolved_product=False,
                                unresolved_period=False, period_error=None, scope=scope)
     return _analysis_response(recommendation_data, factory_id=factory_id, source=context.source,

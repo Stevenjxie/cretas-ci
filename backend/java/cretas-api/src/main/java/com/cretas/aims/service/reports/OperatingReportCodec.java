@@ -1,5 +1,8 @@
 package com.cretas.aims.service.reports;
 
+import com.cretas.aims.i18n.RequestLocaleContext;
+import static com.cretas.aims.service.reports.OperatingReportOutputText.choose;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Component;
 import java.util.List;
@@ -167,13 +170,17 @@ public class OperatingReportCodec {
     public static final String CO_PRODUCT_MASK = "不可单独计算";
 
     public String render(OperatingReportSnapshot snapshot, boolean canViewPrices) {
+        String language = RequestLocaleContext.currentLanguage();
         if (snapshot.status() == OperatingReportSnapshot.Status.FAILED) {
             return "生成失败：" + failure(snapshot).reason();
         }
         StringBuilder text = new StringBuilder("# 经营分析报告\n\n报告期间：")
                 .append(snapshot.periodStart()).append(" 至 ").append(snapshot.periodEnd())
                 .append("\n取数时间：").append(snapshot.fetchedAt()).append("\n\n");
-        if (noOrders(snapshot)) text.append("> ").append(NO_DATA_NOTICE).append("\n\n");
+        if (noOrders(snapshot)) text.append("> ").append(choose(language, NO_DATA_NOTICE,
+                "There were no sales orders in this period. Choose a period with orders to analyze sales.",
+                "In questo periodo non ci sono ordini di vendita. Per analizzare le vendite, scegli un periodo con ordini."))
+                .append("\n\n");
         for (OperatingReportSnapshot.Section section : snapshot.sections()) {
             if (section.priceSensitive() && !canViewPrices) continue;
             text.append("## ").append(label(section.title())).append("\n")
@@ -200,7 +207,11 @@ public class OperatingReportCodec {
         }
         text.append('\n');
         if (canViewPrices) {
-            text.append("## 经营解读与建议\n");
+            text.append(switch (language) {
+                case "en-US" -> "## Findings and next steps\n";
+                case "it-IT" -> "## Conclusioni e prossimi passi\n";
+                default -> "## 经营解读与建议\n";
+            });
             Map<String, OperatingReportSnapshot.Metric> metrics = metricsById(snapshot);
             boolean any = false;
             if (snapshot.insights() != null) for (var insight : snapshot.insights()) {
@@ -212,20 +223,31 @@ public class OperatingReportCodec {
                 var metric = metrics.get(insight.metricId());
                 if (metric == null) continue;
                 any = true;
-                text.append("- ").append(label(metric.label())).append("：");
-                text.append(switch (insight.kind()) { case MISSING_VALUE -> "数据缺失，不能据此作经营结论。"; case INCOMPLETE_COVERAGE -> "数据覆盖不完整，需补齐后复核。"; case REVIEW_RECORDED_VALUE -> "请结合以上查询值复核。"; case NARRATIVE -> ""; });
-                text.append(switch (insight.action()) { case VERIFY_COST -> "核查并补齐成本记录。"; case VERIFY_ADDRESS -> "核查订单与客户地址。"; case VERIFY_SALESPERSON -> "补齐订单业务员归属。"; case FOLLOW_UP_COLLECTION -> "跟进客户回款与逾期应收。"; case REVIEW_PROFIT -> "复核已过账凭证与盈利情况。"; case REVIEW_INVENTORY -> "核查库存余量与预留安排。"; case REVIEW_SALES -> "复核销售结构与比较期间。"; }).append('\n');
+                text.append("- ").append(label(OperatingReportOutputText.metricLabel(metric, language)))
+                        .append(choose(language, "：", ": ", ": "));
+                text.append(OperatingReportOutputText.reason(insight.kind(), language));
+                if (!"zh-CN".equals(language)) text.append(' ');
+                text.append(OperatingReportOutputText.action(insight.action(), language)).append('\n');
             }
             var orders = metrics.get("sales.orders");
             if (orders != null && orders.value() != null && orders.value().signum() == 0) {
-                text.append("- 本期（").append(snapshot.periodStart()).append(" 至 ").append(snapshot.periodEnd())
-                        .append("）没有销售订单：销售额、环比同比、毛利与业务员、地区排行均无可分析的发生额；这是业务本身为零，不是数据丢失。")
-                        .append("财务段为所在自然月口径，库存与应收为取数时点余额，可单独参考。\n");
+                String notice = switch (language) {
+                    case "en-US" -> "- There were no sales orders from %s to %s. Use the monthly finance figures and the current stock and receivables balances separately.\n";
+                    case "it-IT" -> "- Dal %s al %s non ci sono stati ordini di vendita. Consulta a parte i dati finanziari del mese e i saldi di scorte e crediti verso clienti alla data di estrazione.\n";
+                    default -> "- 本期（%s 至 %s）没有销售订单：销售额、环比同比、毛利与业务员、地区排行均无可分析的发生额；这是业务本身为零，不是数据丢失。财务段为所在自然月口径，库存与应收为取数时点余额，可单独参考。\n";
+                };
+                text.append(notice.formatted(snapshot.periodStart(), snapshot.periodEnd()));
                 any = true;
             }
-            if (!any) text.append("本期未生成可展示的业务结论；数字见上方各项数据。\n");
+            if (!any) text.append(switch (language) {
+                case "en-US" -> "There are no verified findings for this period. See the figures above.\n";
+                case "it-IT" -> "Per questo periodo non ci sono conclusioni verificate. Consulta i valori qui sopra.\n";
+                default -> "本期未生成可展示的业务结论；数字见上方各项数据。\n";
+            });
             appendFollowUp(text, snapshot, metrics);
-        } else text.append("财务段落与 AI 财务解读已按价格权限裁剪。\n");
+        } else text.append(choose(language, "财务段落与 AI 财务解读已按价格权限裁剪。\n",
+                "Financial figures and analysis are hidden because you lack price access.\n",
+                "I dati e l'analisi finanziaria sono nascosti perché non hai accesso ai prezzi.\n"));
         return text.toString();
     }
 
@@ -246,7 +268,11 @@ public class OperatingReportCodec {
     /** 列表预览用的一句话摘要: 全 0 期间给明确提示, 否则取首条可显示的业务结论; 没有返回 null 由调用方回退。 */
     public String previewLine(OperatingReportSnapshot snapshot) {
         if (snapshot.status() != OperatingReportSnapshot.Status.SUCCESS || snapshot.sections() == null) return null;
-        if (noOrders(snapshot)) return "该期间没有销售订单，各项销售数据为 0，建议换一个有订单的期间。";
+        if (noOrders(snapshot)) return switch (RequestLocaleContext.currentLanguage()) {
+            case "en-US" -> "There were no sales orders in this period. Choose a period with orders to analyze sales.";
+            case "it-IT" -> "In questo periodo non ci sono ordini di vendita. Per analizzare le vendite, scegli un periodo con ordini.";
+            default -> "该期间没有销售订单，各项销售数据为 0，建议换一个有订单的期间。";
+        };
         var metrics = metricsById(snapshot);
         if (snapshot.insights() != null) for (var insight : snapshot.insights())
             if (insight.kind() == OperatingReportSnapshot.InsightKind.NARRATIVE) {
@@ -258,15 +284,25 @@ public class OperatingReportCodec {
 
     /** 跟进分析: 由已校验的解读动作汇总, 每条说清跟进什么; 没有可跟进项就如实写明。 */
     private void appendFollowUp(StringBuilder text, OperatingReportSnapshot snapshot, Map<String, OperatingReportSnapshot.Metric> metrics) {
+        String language = RequestLocaleContext.currentLanguage();
         java.util.LinkedHashSet<String> items = new java.util.LinkedHashSet<>();
         if (snapshot.insights() != null) for (var insight : snapshot.insights()) {
             if (insight.kind() == OperatingReportSnapshot.InsightKind.NARRATIVE || insight.action() == null) continue;
             var metric = metrics.get(insight.metricId());
-            items.add((metric == null ? "" : label(metric.label()) + "：") + actionText(insight.action()));
+            items.add((metric == null ? "" : label(OperatingReportOutputText.metricLabel(metric, language))
+                    + choose(language, "：", ": ", ": ")) + actionText(insight.action()));
         }
         items.addAll(signalGaps(metrics));
-        text.append("\n## 跟进分析\n");
-        if (items.isEmpty()) text.append("- 本期数据没有需要专门跟进的缺口，可按日常节奏复核销售、回款与库存。\n");
+        text.append(switch (language) {
+            case "en-US" -> "\n## Follow-up checks\n";
+            case "it-IT" -> "\n## Controlli da seguire\n";
+            default -> "\n## 跟进分析\n";
+        });
+        if (items.isEmpty()) text.append(switch (language) {
+            case "en-US" -> "- This period's figures show no gaps that need a separate follow-up. Continue the usual checks on sales, payments and stock.\n";
+            case "it-IT" -> "- I dati del periodo non mostrano lacune da verificare a parte. Continua i controlli abituali su vendite, pagamenti e scorte.\n";
+            default -> "- 本期数据没有需要专门跟进的缺口，可按日常节奏复核销售、回款与库存。\n";
+        });
         else for (String item : items) text.append("- ").append(item).append('\n');
     }
 
@@ -282,6 +318,7 @@ public class OperatingReportCodec {
 
     /** 跟进分析的缺口信号: 只读报告已算出的指标 (逾期应收 / 成本缺失 / 业务员与地址缺口 / 负毛利产品), 不新造数字; 没有信号返回空。 */
     static java.util.List<String> signalGaps(Map<String, OperatingReportSnapshot.Metric> metrics) {
+        String language = RequestLocaleContext.currentLanguage();
         java.util.List<String> out = new java.util.ArrayList<>();
         java.math.BigDecimal overdue = null;
         for (String b : new String[]{"days1_30", "days31_60", "days61_90", "days91_120", "days120plus"}) {
@@ -290,42 +327,65 @@ public class OperatingReportCodec {
         }
         if (overdue != null && overdue.signum() > 0) {
             var over90 = positive(metrics, "aging.over90");
-            out.add("逾期应收：共 " + display(overdue, "元") + " 元" + (over90 == null ? "" : "，其中 90 天以上 " + display(over90, "元") + " 元")
-                    + "，" + actionText(OperatingReportSnapshot.Action.FOLLOW_UP_COLLECTION));
+            String total = choose(language, "逾期应收：共 %s 元", "Overdue accounts receivable total %s CNY",
+                    "I crediti scaduti verso clienti ammontano a %s CNY").formatted(display(overdue, "元"));
+            String older = over90 == null ? "" : choose(language, "，其中 90 天以上 %s 元",
+                    ", including %s CNY overdue by more than 90 days",
+                    ", di cui %s CNY scaduti da oltre 90 giorni").formatted(display(over90, "元"));
+            out.add(total + older + choose(language, "，", ". ", ". ") + actionText(OperatingReportSnapshot.Action.FOLLOW_UP_COLLECTION));
         }
         var cost = metrics.get("margin.cost");
         if (cost != null && cost.value() == null && !PROCESS_SECRET_MASK.equals(cost.missingReason()) && !CO_PRODUCT_MASK.equals(cost.missingReason())) {
-            out.add("产品成本整体缺失，毛利无法确认：" + actionText(OperatingReportSnapshot.Action.VERIFY_COST));
+            out.add(choose(language, "产品成本整体缺失，毛利无法确认：",
+                    "Product costs are missing, so the gross margin cannot be confirmed. ",
+                    "Mancano i costi dei prodotti, quindi non è possibile confermare il margine lordo. ")
+                    + actionText(OperatingReportSnapshot.Action.VERIFY_COST));
         } else if (cost != null && cost.coverage() != null && cost.coverage().compareTo(java.math.BigDecimal.ONE) < 0) {
-            out.add("成本覆盖率仅 " + cost.coverage().multiply(java.math.BigDecimal.valueOf(100)).setScale(1, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
-                    + "%，未覆盖部分的毛利不可确认：" + actionText(OperatingReportSnapshot.Action.VERIFY_COST));
+            String coverage = cost.coverage().movePointRight(2).setScale(1, java.math.RoundingMode.HALF_UP)
+                    .stripTrailingZeros().toPlainString();
+            out.add(choose(language, "成本覆盖率仅 %s%%，未覆盖部分的毛利不可确认：",
+                    "Cost records cover only %s%%. The rest of the gross margin cannot be confirmed. ",
+                    "I dati sui costi coprono solo il %s%%. Il margine lordo per le voci rimanenti non è verificabile. ")
+                    .formatted(coverage) + actionText(OperatingReportSnapshot.Action.VERIFY_COST));
         }
         var unassigned = positive(metrics, "salesperson.unassigned");
         var unassignedOrders = positive(metrics, "sales.unassigned");
         if (unassigned != null || unassignedOrders != null) {
-            out.add("业务员归属缺口：" + (unassignedOrders == null ? "" : "未填业务员订单 " + display(unassignedOrders, "单") + " 单")
-                    + (unassigned == null ? "" : (unassignedOrders == null ? "" : "，") + "销售额 " + display(unassigned, "元") + " 元")
-                    + "，" + actionText(OperatingReportSnapshot.Action.VERIFY_SALESPERSON));
+            String orders = unassignedOrders == null ? "" : choose(language, "未填业务员订单 %s 单",
+                    "%s orders without a salesperson", "%s ordini senza addetto alle vendite")
+                    .formatted(display(unassignedOrders, "单"));
+            String sales = unassigned == null ? "" : (orders.isEmpty() ? "" : choose(language, "，", ", ", ", "))
+                    + choose(language, "销售额 %s 元", "%s CNY in sales", "%s CNY di vendite")
+                    .formatted(display(unassigned, "元"));
+            out.add(choose(language, "业务员归属缺口：", "Missing salesperson assignments: ", "Addetti alle vendite mancanti: ")
+                    + orders + sales + choose(language, "，", ". ", ". ") + actionText(OperatingReportSnapshot.Action.VERIFY_SALESPERSON));
         }
         var noAddress = positive(metrics, "province.noAddress");
         var unrecognized = positive(metrics, "province.unrecognized");
         if (noAddress != null || unrecognized != null) {
-            out.add("地区归属缺口：" + (noAddress == null ? "" : "地址未填销售额 " + display(noAddress, "元") + " 元")
-                    + (unrecognized == null ? "" : (noAddress == null ? "" : "，") + "无法识别地区销售额 " + display(unrecognized, "元") + " 元")
-                    + "，" + actionText(OperatingReportSnapshot.Action.VERIFY_ADDRESS));
+            String missing = noAddress == null ? "" : choose(language, "地址未填销售额 %s 元",
+                    "%s CNY in sales without an address", "%s CNY di vendite senza indirizzo")
+                    .formatted(display(noAddress, "元"));
+            String unknown = unrecognized == null ? "" : (missing.isEmpty() ? "" : choose(language, "，", ", ", ", "))
+                    + choose(language, "无法识别地区销售额 %s 元", "%s CNY in sales for an unknown region",
+                    "%s CNY di vendite in una zona non riconosciuta").formatted(display(unrecognized, "元"));
+            out.add(choose(language, "地区归属缺口：", "Missing sales regions: ", "Zone di vendita mancanti: ")
+                    + missing + unknown + choose(language, "，", ". ", ". ") + actionText(OperatingReportSnapshot.Action.VERIFY_ADDRESS));
         }
         java.util.LinkedHashSet<String> negative = new java.util.LinkedHashSet<>();
         for (var m : metrics.values()) {
             if (m.id() != null && (m.id().startsWith("marginLow.") || m.id().startsWith("marginHigh.")) && m.id().endsWith(".rate")
                     && m.value() != null && m.value().signum() < 0)
-                negative.add(m.label() + " " + display(m.value(), "%") + "%");
+                negative.add(OperatingReportOutputText.metricLabel(m, language) + " " + display(m.value(), "%") + "%");
         }
-        if (!negative.isEmpty()) out.add("产品毛利率为负：" + String.join("、", negative) + "，" + actionText(OperatingReportSnapshot.Action.REVIEW_PROFIT));
+        if (!negative.isEmpty()) out.add(choose(language, "产品毛利率为负：", "Products with a negative gross margin: ",
+                "Prodotti con margine lordo negativo: ") + String.join(choose(language, "、", ", ", ", "), negative)
+                + choose(language, "，", ". ", ". ") + actionText(OperatingReportSnapshot.Action.REVIEW_PROFIT));
         return out;
     }
 
     private static String actionText(OperatingReportSnapshot.Action action) {
-        return switch (action) { case VERIFY_COST -> "核查并补齐成本记录。"; case VERIFY_ADDRESS -> "核查订单与客户地址。"; case VERIFY_SALESPERSON -> "补齐订单业务员归属。"; case FOLLOW_UP_COLLECTION -> "跟进客户回款与逾期应收。"; case REVIEW_PROFIT -> "复核已过账凭证与盈利情况。"; case REVIEW_INVENTORY -> "核查库存余量与预留安排。"; case REVIEW_SALES -> "复核销售结构与比较期间。"; };
+        return OperatingReportOutputText.action(action, RequestLocaleContext.currentLanguage());
     }
 
     /** 数字展示: 百分比取整, 金额等两位小数 (与叙述占位同口径)。 */

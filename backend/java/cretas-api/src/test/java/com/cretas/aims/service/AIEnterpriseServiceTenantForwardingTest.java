@@ -36,8 +36,8 @@ class AIEnterpriseServiceTenantForwardingTest {
         ReflectionTestUtils.setField(service, "auditLogRepository", auditLogRepository);
 
         when(analysisResultRepository
-                .findFirstByFactoryIdAndBatchIdAndReportTypeOrderByCreatedAtDesc(
-                        "FACTORY-1", "batch-1", "batch"))
+                .findFirstByFactoryIdAndBatchIdAndReportTypeAndOutputLocaleOrderByCreatedAtDesc(
+                        "FACTORY-1", "batch-1", "batch", "zh-CN"))
                 .thenReturn(Optional.empty());
         when(processingService.getBatchCostAnalysis("FACTORY-1", "batch-1"))
                 .thenReturn(Map.of("totalCost", 12));

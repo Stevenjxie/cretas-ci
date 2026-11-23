@@ -30,6 +30,8 @@ from common.llm_router import is_complete_finish_reason
 from smartbi.agent.orchestrator import AgentOrchestrator, InsightResponse, RESULT_SOURCE_LLM
 from smartbi.config import get_pg_pool, get_settings
 from common.smartbi_analysis_cache import analysis_result, normalize_question, request_scope, result_key
+from common.ai_output_language import DEFAULT_AI_LOCALE, request_ai_locale
+from smartbi.services.insights.answer_language import MESSAGES
 
 logger = logging.getLogger(__name__)
 
@@ -40,8 +42,16 @@ PROMPT_VERSION = "dashboard-executive-insight-v1"
 MODEL_VERSION = "insights-routing-v1"
 
 
-def _cache_key(request: Request, question: str, period, data, model: str):
-    return result_key(request_scope(request), "dashboard-executive-insight", (period, data, model),
+def _dashboard_cache_scope(request: Request):
+    scope = request_scope(request)
+    if (scope is None and getattr(request.state, "auth_method", None) == "internal"
+            and request_ai_locale(request) != DEFAULT_AI_LOCALE):
+        return request_scope(request, permission="internal:no-role")
+    return scope
+
+
+def _cache_key(scope, question: str, period, data, model: str):
+    return result_key(scope, "dashboard-executive-insight", (period, data, model),
                       prompt_version=PROMPT_VERSION, model_version=MODEL_VERSION, question=question)
 
 
@@ -85,16 +95,16 @@ async def get_insights_custom(
         llm_base_url=settings.llm_base_url,
         llm_api_key=settings.llm_api_key,
         llm_model=settings.llm_insight_model,
+        locale=request_ai_locale(request),
     )
-    if request_scope(request) is None:
-        # The current Java relay has factory identity but no user role. Its
-        # existing tenant-scoped behavior stays in place until it forwards one.
+    cache_scope = _dashboard_cache_scope(request)
+    if cache_scope is None:
         result = await orch.answer_insight(factory_id, q, (start, end))
         return {**result.to_dict(), "cacheHit": result.source in {"cache", "corpus"}}
     started = monotonic()
     period = start, end
     data = await orch._gather_data(factory_id, period)
-    async with analysis_result(_cache_key(request, q, period, data, settings.llm_insight_model)) as cached:
+    async with analysis_result(_cache_key(cache_scope, q, period, data, settings.llm_insight_model)) as cached:
         if cached.entry.hit:
             budget = await orch._budget.check_budget(factory_id)
             result = InsightResponse(cached.entry.value["answer"], "cache", 0, budget.tokens_used,
@@ -141,18 +151,20 @@ async def get_insights_custom_stream(
         llm_base_url=settings.llm_base_url,
         llm_api_key=settings.llm_api_key,
         llm_model=settings.llm_insight_model,
+        locale=request_ai_locale(request),
     )
 
     async def event_generator():
         try:
-            if request_scope(request) is None:
+            cache_scope = _dashboard_cache_scope(request)
+            if cache_scope is None:
                 async for event in orch.stream_insight(factory_id, q, (start, end)):
                     yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
                 return
             started = monotonic()
             period = start, end
             data = await orch._gather_data(factory_id, period)
-            async with analysis_result(_cache_key(request, q, period, data, settings.llm_insight_model)) as cached:
+            async with analysis_result(_cache_key(cache_scope, q, period, data, settings.llm_insight_model)) as cached:
                 if cached.entry.hit:
                     budget = await orch._budget.check_budget(factory_id)
                     events = [
@@ -174,7 +186,10 @@ async def get_insights_custom_stream(
                     yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
         except Exception as e:
             logger.exception("stream_insight failed: %s", e)
-            err = {"type": "error", "message": str(e)}
+            language = request_ai_locale(request)
+            err = {"type": "error", "message": (
+                str(e) if language == DEFAULT_AI_LOCALE else MESSAGES[language]["unavailable"]
+            )}
             yield f"data: {json.dumps(err, ensure_ascii=False)}\n\n"
 
     return StreamingResponse(

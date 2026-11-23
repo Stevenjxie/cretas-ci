@@ -3,6 +3,7 @@ package com.cretas.aims.controller;
 import com.cretas.aims.ai.client.DashScopeClient;
 import com.cretas.aims.ai.dto.ChatCompletionRequest;
 import com.cretas.aims.ai.dto.ChatCompletionResponse;
+import com.cretas.aims.ai.dto.ChatCompletionFixture;
 import com.cretas.aims.config.DashScopeConfig;
 import com.cretas.aims.dto.ai.GenericChatRequest;
 import com.cretas.aims.service.consent.LlmEgressGuard;
@@ -78,9 +79,7 @@ class GenericAIChatEgressRedactionTest {
     }
 
     private static ChatCompletionResponse reply(String content) {
-        ChatCompletionResponse r = mock(ChatCompletionResponse.class);
-        when(r.getContent()).thenReturn(content);
-        return r;
+        return ChatCompletionFixture.reply(content, "stop");
     }
 
     @Test

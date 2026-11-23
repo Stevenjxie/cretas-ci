@@ -34,7 +34,7 @@ class _FakeResponse:
 class _FakeEngine:
     calls: list[dict] = []
 
-    def __init__(self, pool):
+    def __init__(self, pool, *, locale="zh-CN"):
         self.pool = pool
 
     async def synthesize(

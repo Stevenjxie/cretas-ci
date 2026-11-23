@@ -86,7 +86,8 @@ from common.llm_redactor import (
     register_values_for_egress,
     restore_in_scope,
 )
-from common.llm_router import call_chain, SLOT
+from common.ai_output_language import DEFAULT_AI_LOCALE, output_prompt, valid_output
+from common.llm_router import call_chain, is_complete_finish_reason, SLOT
 from smartbi.agent.budget_tracker import AgentBudgetTracker
 from smartbi.agent.dimension_catalog import (
     DIMENSIONS,
@@ -142,6 +143,7 @@ from smartbi.gold.queries import (
     weather_daily,
 )
 from smartbi.services.distillation_capture import persist_distillation_sample
+from smartbi.services.insights.answer_language import MESSAGES
 from smartbi.shared.retired_tenants import is_retired_tenant as _is_retired_restaurant_tenant
 from smartbi.services.insight_dimensions import (
     InsightDimension,
@@ -1301,12 +1303,14 @@ class ComprehensiveSynthesisEngine:
         *,
         budget_tracker: Optional[AgentBudgetTracker] = None,
         cache: Optional[NarrativeCacheService] = None,
+        locale: str = DEFAULT_AI_LOCALE,
     ):
         self._pool = pool
         self._budget = budget_tracker or AgentBudgetTracker(pool)
         self._cache = cache or NarrativeCacheService(pool)
         self._dim_analyzer = InsightDimensionAnalyzer()
         self._reconciler = FactReconciler()
+        self.locale = locale
 
     # =====================================================================
     # Main entry
@@ -1351,7 +1355,8 @@ class ComprehensiveSynthesisEngine:
         resolved reference. Budget consumption still happens either way.
         """
         t0 = time.monotonic()
-        use_legacy_cache = allow_legacy_cache and cache_scope is None
+        foreign = self.locale != DEFAULT_AI_LOCALE
+        use_legacy_cache = allow_legacy_cache and cache_scope is None and not foreign
         if cache_scope is not None:
             question = normalize_question(question)
         start, end = date_range
@@ -1528,7 +1533,7 @@ class ComprehensiveSynthesisEngine:
             # deterministic 客流×客单价 decomposition. Grounded by a numeric-closure
             # whitelist; on ANY doubt (reject / LLM fail) fall through to the full
             # synthesis below — never a robotic template.
-            if (_is_thin_restate_eligible(plan) and factbook.attribution
+            if (not foreign and _is_thin_restate_eligible(plan) and factbook.attribution
                     and not factbook.attribution.get("no_data")):
                 thin_answer = thin_tokens = None
                 with redaction_scope():
@@ -1629,6 +1634,14 @@ class ComprehensiveSynthesisEngine:
 
             # 7. Grounding hard-check (backfill真值 + flag fabricated names).
             answer, fc_meta = self._reconciler.reconcile(answer, factbook)
+            if foreign and not valid_output(
+                answer, self.locale, names=(name for group in factbook.collect_sensitive_names().values() for name in group),
+            ):
+                post_budget = await self._budget.consume(factory_id, tokens)
+                return self._deterministic_fallback_response(
+                    factbook, plan, insight_summary, post_budget, t0,
+                    reason="叙述未通过语言校验", tokens=tokens, fact_check=fc_meta,
+                )
             grounding_violations = _narrative_grounding_violations(
                 answer, factbook, question,
             )
@@ -1663,10 +1676,11 @@ class ComprehensiveSynthesisEngine:
             # 那张 12 条的清单是附录。⚠️ 三处接线数量逐一对应（硬约束 8），
             # 有一道 AST 断言钉着这件事。
             # 顺序: 门店对比表（证据）→ 排查方向（结论的一部分）→ 缺什么（附录）。
-            answer = self._append_store_comparison_table(answer, factbook)
-            answer = self._append_traffic_trend(answer, factbook)
-            answer = self._append_investigation_directions(answer, factbook)
-            answer = self._append_dimension_guidance(answer, factbook)
+            if not foreign:
+                answer = self._append_store_comparison_table(answer, factbook)
+                answer = self._append_traffic_trend(answer, factbook)
+                answer = self._append_investigation_directions(answer, factbook)
+                answer = self._append_dimension_guidance(answer, factbook)
 
             # 8. Charts + 🔒 反回扣 alerts (both gated by plan/factbook; alerts derive
             # solely from grounded FactBook signals — see collect_alerts).
@@ -1993,7 +2007,9 @@ class ComprehensiveSynthesisEngine:
         if not resp:
             return None, 0
         choices = resp.get("choices") or []
-        content = (choices[0].get("message", {}).get("content", "") if choices else "") or ""
+        if not choices or not is_complete_finish_reason(choices[0].get("finish_reason")):
+            return None, 0
+        content = choices[0].get("message", {}).get("content") or ""
         tokens = int((resp.get("usage") or {}).get("total_tokens") or 0)
         return content.strip(), tokens
 
@@ -3124,7 +3140,9 @@ class ComprehensiveSynthesisEngine:
         charts = self.collect_charts(factbook, plan)
         alerts = self.collect_alerts(factbook)
         answer = "\n".join(sections)
-        if plain_language:
+        if self.locale != DEFAULT_AI_LOCALE:
+            answer = MESSAGES[self.locale]["unavailable"]
+        elif plain_language:
             answer = sanitize_customer_ai_text(answer)
         return SynthesisResponse(
             answer=answer,
@@ -3218,6 +3236,8 @@ class ComprehensiveSynthesisEngine:
         # labels + honesty labels preserved, tokens down ~30-40%). Keep only
         # HONEST_LABEL (the one clause with no SYSTEM_PROMPT equivalent).
         system = SYSTEM_PROMPT + HONEST_LABEL_CLAUSE
+        if self.locale != DEFAULT_AI_LOCALE:
+            system = output_prompt(system, self.locale)
         payload = {
             "messages": [
                 {"role": "system", "content": with_process_secret_harness(system)},
@@ -3228,12 +3248,10 @@ class ComprehensiveSynthesisEngine:
         }
         with llm_caller_context("synthesis_engine", factory_id):
             body = await call_chain(SLOT.INSIGHTS, payload, timeout=60.0)
-        text = (
-            body.get("choices", [{}])[0]
-            .get("message", {})
-            .get("content", "")
-            or ""
-        ).strip()
+        choice = (body.get("choices") or [{}])[0]
+        if not is_complete_finish_reason(choice.get("finish_reason")):
+            raise ValueError("Synthesis narrative did not complete")
+        text = ((choice.get("message") or {}).get("content") or "").strip()
         usage = body.get("usage") or {}
         tokens = int(usage.get("total_tokens") or 0)
         if not text:

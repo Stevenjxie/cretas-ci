@@ -27,6 +27,7 @@ async def _serve(channel, redis_keys, signing_key):
     from auth_middleware import JWTAuthMiddleware
     import config
     from common import llm_router
+    from llm.api import endpoints as llm_endpoints
     from smartbi.agent import api as dashboard, orchestrator, synthesis_engine
     from smartbi.agent.factbook import FactBook
     from smartbi.api import chart_insight, chat, cross_sheet, data_alerts, excel, financial_dashboard, insight, materialized_analytics, synthesis
@@ -48,6 +49,7 @@ async def _serve(channel, redis_keys, signing_key):
 
     for name, value in redis_keys.items():
         setattr(analysis_result_cache, name, value)
+    os.environ["INTERNAL_API_SECRET"] = signing_key
     state = SimpleNamespace(calls=0, data=100, generation="初次结论", path="", saved=None)
     upstream_modes = {
         "provider-timeout", "provider-error", "provider-eof", "provider-length", "provider-complete",
@@ -59,6 +61,9 @@ async def _serve(channel, redis_keys, signing_key):
             "provider-length": "length",
             "provider-filter": "content_filter",
             "provider-missing": None,
+            "review-r2-synthesis-length": "length",
+            "review-r2-synthesis-filter": "content_filter",
+            "review-r2-synthesis-missing": None,
         }.get(state.generation, "stop")
         return {"finish_reason": reason} if reason is not None else {}
     settings = config.get_settings().model_copy(update={
@@ -74,8 +79,29 @@ async def _serve(channel, redis_keys, signing_key):
         state.calls += 1
         return f"{state.generation}。应根据实际记录复核变化。"
 
+    def narrative(prompt):
+        state.calls += 1
+        if state.generation != "review-invalid-language":
+            if "Italian (it-IT)" in prompt:
+                return f"Il fatturato è di {state.data} CNY."
+            if "English (en-US)" in prompt:
+                return f"The revenue is {state.data} CNY."
+        suffix = "后续说明" if state.generation == "review-r2-synthesis-length" else ""
+        return f"营业收入为{state.data}元。{suffix}"
+
     async def chart_model(ctx):
         reply = model_result(ctx)
+        if ctx.locale != "zh-CN":
+            text()  # count the model call as usual
+            label = ctx.series_labels[0]
+            share = reply["claims"][0]["value"]
+            reply["finding"] = (
+                f"The share of {label} was {share:.1f}% of the total."
+                if ctx.locale == "en-US" else
+                f"La quota di {label} è del {share:.1f}% sul totale.".replace(".", ",", 1)
+            )
+            reply["suggestion"] = None
+            return reply
         reply["finding"] += text()
         return reply
 
@@ -85,7 +111,7 @@ async def _serve(channel, redis_keys, signing_key):
         if kwargs.get("content_validator"):
             provider = json.loads(payload["messages"][1]["content"])
             text()
-            index = 0 if state.generation == "初次结论" else -1
+            index = 0 if state.generation == "初次结论" or state.generation.startswith("review-") else -1
             content = json.dumps({"selected_ids": [provider["catalog"][index]["id"]]})
             assert kwargs["content_validator"](content) is None
         elif state.path.endswith("/factory-recommendations"):
@@ -104,9 +130,11 @@ async def _serve(channel, redis_keys, signing_key):
                 needs_fix = state.path.endswith("/validate-fix")
                 content = json.dumps({"overall_ok": not needs_fix, "overall_summary": text(),
                                       "issues": ["格式需要补充备注"] if needs_fix else []}, ensure_ascii=False)
+        elif state.generation.startswith("review-"):
+            content = narrative(payload["messages"][0]["content"])
         else:
             content = text()
-        return {"choices": [{"message": {"content": content}}]}
+        return {"choices": [{"message": {"content": content}, **finish_fields()}]}
 
     def insight_json():
         return json.dumps({"insights": [{"type": "summary", "text": text()}]}, ensure_ascii=False)
@@ -154,6 +182,7 @@ async def _serve(channel, redis_keys, signing_key):
     real_call_chain = llm_router.call_chain
     real_chart_model = chart_insight_service.ChartInsightService._call_llm
     real_dashboard_stream = orchestrator.AgentOrchestrator._call_llm_stream
+    real_synthesis_model = synthesis_engine.ComprehensiveSynthesisEngine._call_llm
 
     async def raw_model(*args, **kwargs):
         if "/materialize/" in state.path:
@@ -227,20 +256,28 @@ async def _serve(channel, redis_keys, signing_key):
     async def no_finance(*args, **kwargs):
         return False
 
-    async def dashboard_stream(*args, **kwargs):
+    async def dashboard_stream(self, *args, **kwargs):
         if state.generation in upstream_modes:
-            async for event in real_dashboard_stream(*args, **kwargs):
+            async for event in real_dashboard_stream(self, *args, **kwargs):
                 yield event
             return
-        yield {"text": text(), "tokens": 15}
+        output = narrative(self._output_prompt()) if state.generation.startswith("review-") else text()
+        yield {"text": output, "tokens": 15}
         yield {"completed": True}
 
     async def chart_upstream(self, ctx):
         state.chart_context = ctx
         return await real_chart_model(self, ctx)
 
-    async def synthesis_model(*args, **kwargs):
+    async def synthesis_model(self, *args, **kwargs):
+        if state.generation.startswith("review-"):
+            return await real_synthesis_model(self, *args, **kwargs)
         return text(), 15
+
+    async def dashboard_call(slot, payload, **kwargs):
+        if state.generation.startswith("review-"):
+            return await route_model(slot, payload, **kwargs)
+        return await real_call_chain(slot, payload, **kwargs)
 
     async def noop(*args, **kwargs):
         return None
@@ -288,6 +325,23 @@ async def _serve(channel, redis_keys, signing_key):
         return 1
 
     async def recommendations(body, request):
+        from smartbi.services.external_production import FINISHED_PROCESS, SOURCE_KEY
+
+        data = {"factoryId": request.state.factory_id, "source": body.source,
+                "period": {"label": "2025年", "year": body.year, "periodType": body.period_type,
+                           "startMonth": body.start_month, "endMonth": body.end_month}, "subjects": []}
+        if state.generation == "review-r2-blacklake":
+            data.update(
+                blacklakeReport={"stages": [FINISHED_PROCESS]},
+                recommendations=[{
+                    "id": "blacklake-good", "analysis": {"familyId": f"{SOURCE_KEY}.finished.good"},
+                    "title": "成品入库每日良品量", "domain": "生产", "metric": "良品量", "unit": "kg",
+                    "priority": "required", "source": SOURCE_KEY,
+                    "tableData": [{"label": "2025-01-01", "value": state.data}],
+                    "kpis": [{"label": "合计", "value": state.data, "unit": "kg"}],
+                }],
+            )
+            return {"success": True, "data": data}
         candidates = []
         for name, family, metric, count in (
             ("trend", "production.output", "生产趋势", state.data),
@@ -300,9 +354,12 @@ async def _serve(channel, redis_keys, signing_key):
                 "kpis": [{"label": "合计", "value": count, "unit": "件"}],
                 "detailSnapshotKey": f"fixture-version-{state.data}",
             })
-        return {"success": True, "data": {"factoryId": request.state.factory_id,
-                "source": body.source, "period": {"label": "2025年", "year": body.year},
-                "recommendations": candidates, "subjects": []}}
+        if state.generation == "review-r2-daily":
+            trend = candidates[0]
+            trend["tableData"] = [{"label": "2025-01-01", "value": state.data},
+                                  {"label": "2025-01-02", "value": state.data - 10}]
+            trend["kpis"][0]["value"] = sum(row["value"] for row in trend["tableData"])
+        return {"success": True, "data": {**data, "recommendations": candidates}}
 
     llm_router.call_chain = route_model
     llm_router.get_llm_http_client = lambda: provider
@@ -329,8 +386,10 @@ async def _serve(channel, redis_keys, signing_key):
     orchestrator.AgentBudgetTracker.consume = budget
     orchestrator.AgentOrchestrator._gather_data = current_dashboard_data
     orchestrator.AgentOrchestrator._call_llm_stream = dashboard_stream
+    orchestrator.call_chain = dashboard_call
     orchestrator._capture_insight_distillation = noop
     synthesis.get_pg_pool = pool
+    synthesis_engine.call_chain = route_model
     synthesis_engine.ComprehensiveSynthesisEngine._build_factbook = current_facts
     synthesis_engine.ComprehensiveSynthesisEngine._call_llm = synthesis_model
     synthesis_engine.ComprehensiveSynthesisEngine._capture_distillation = noop
@@ -380,7 +439,7 @@ async def _serve(channel, redis_keys, signing_key):
         (financial_dashboard.router, "/api/smartbi/financial-dashboard"), (insight.router, "/api/insight"),
         (cross_sheet.router, "/api/smartbi"), (materialized_analytics.router, "/api/smartbi"),
         (synthesis.router, "/api/smartbi"), (chat.router, "/api/chat"),
-        (data_alerts.router, ""), (excel.router, "/api/excel"),
+        (data_alerts.router, ""), (excel.router, "/api/excel"), (llm_endpoints.router, "/api/llm"),
     ):
         app.include_router(router, prefix=prefix)
 

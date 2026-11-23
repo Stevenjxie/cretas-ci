@@ -4,12 +4,14 @@ import com.cretas.aims.ai.client.DashScopeClient;
 import com.cretas.aims.ai.client.F006BossQuestionClient;
 import com.cretas.aims.ai.dto.ChatCompletionRequest;
 import com.cretas.aims.ai.dto.ChatCompletionResponse;
+import com.cretas.aims.ai.dto.ChatCompletionFixture;
 import com.cretas.aims.ai.tool.ToolRegistry;
 import com.cretas.aims.config.DashScopeConfig;
 import com.cretas.aims.config.IntentKnowledgeBase;
 import com.cretas.aims.dto.ai.IntentExecuteRequest;
 import com.cretas.aims.dto.ai.IntentExecuteResponse;
 import com.cretas.aims.dto.conversation.ConversationContext;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.service.AIIntentService;
@@ -21,6 +23,9 @@ import com.cretas.aims.service.consent.ProcessSecretSampleFilter;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -109,8 +114,7 @@ class SseStreamingEgressRedactionTest {
             Consumer<String> tokens = call.getArgument(1);
             tokens.accept("好的, 已记下 " + token.substring(0, 2));
             tokens.accept(token.substring(2) + " 。");
-            ChatCompletionResponse done = mock(ChatCompletionResponse.class);
-            when(done.getContent()).thenReturn("好的, 已记下 " + token + " 。");
+            ChatCompletionResponse done = ChatCompletionFixture.reply("好的, 已记下 " + token + " 。", "stop");
             Consumer<ChatCompletionResponse> complete = call.getArgument(2);
             complete.accept(done);
             return null;
@@ -131,6 +135,32 @@ class SseStreamingEgressRedactionTest {
 
         verify(cloud, never()).chatCompletionStream(any(), any(), any());
         assertThat(result().getFormattedText()).isEqualTo(SseStreamingService.EGRESS_REFUSED_REPLY);
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"length", "content_filter"})
+    void incompleteCloudAndMiniRepliesAreNeverPublished(String reason) throws Exception {
+        String answer = "Controlla le registrazioni della produzione.";
+        doAnswer(call -> {
+            Consumer<String> tokens = call.getArgument(1);
+            tokens.accept(answer);
+            Consumer<ChatCompletionResponse> complete = call.getArgument(2);
+            complete.accept(ChatCompletionFixture.reply(answer, reason));
+            return null;
+        }).when(cloud).chatCompletionStream(any(), any(), any());
+        when(mini.stream(any(), any(), any(), any(), anyBoolean(), any(), any(), any()))
+                .thenReturn(new F006BossQuestionClient.Answer(answer, "fixture", "fixture", reason, "fixture", null));
+
+        try (var locale = RequestLocaleContext.bind("it-IT")) {
+            execute("F007");
+            execute("F006");
+        }
+
+        verify(service, times(2)).sendSseEvent(eq(emitter), eq("error"), any());
+        verify(service, never()).sendSseEvent(eq(emitter), eq("token"), any());
+        verify(service, never()).sendSseEvent(eq(emitter), eq("result"), any());
+        verify(service, never()).sendSseEvent(eq(emitter), eq("complete"), any());
     }
 
     @Test

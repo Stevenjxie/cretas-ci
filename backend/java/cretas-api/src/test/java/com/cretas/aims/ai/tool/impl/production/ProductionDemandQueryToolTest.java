@@ -6,6 +6,7 @@ import com.cretas.aims.entity.enums.SalesOrderStatus;
 import com.cretas.aims.entity.inventory.SalesOrder;
 import com.cretas.aims.entity.inventory.SalesOrderItem;
 import com.cretas.aims.repository.FactorySettingsRepository;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.repository.ProductionBatchRepository;
 import com.cretas.aims.repository.inventory.SalesOrderItemRepository;
 import com.cretas.aims.repository.inventory.SalesOrderRepository;
@@ -126,6 +127,33 @@ class ProductionDemandQueryToolTest {
         assertEquals(0, ((BigDecimal) p.get("inProgressQuantity")).compareTo(BigDecimal.ZERO));
         assertEquals("未配置产线", p.get("recommendedLineName"));
         assertFalse(p.containsKey("recommendedLine"), "internal line code must not be exposed");
+    }
+
+    @Test
+    void sameVerifiedQuantityAndStaffingRulesAreShownInItalianAndEnglish() throws Exception {
+        SalesOrder order = buildSO("SO1", SalesOrderStatus.CONFIRMED);
+        order.setRequiredDeliveryDate(LocalDate.of(2026, 11, 17));
+        SalesOrderItem item = buildItem("PT-A", "卤猪蹄", new BigDecimal("100"), new BigDecimal("90"));
+        item.setUnit("盒");
+        when(salesOrderRepository.findByFactoryIdAndStatusInOrderByCreatedAtDesc(eq(FACTORY_ID), any(), any()))
+                .thenReturn(List.of(order));
+        when(salesOrderItemRepository.findBySalesOrderId("SO1")).thenReturn(List.of(item));
+        when(productionBatchRepository.findByFactoryIdAndCreatedAtAfter(eq(FACTORY_ID), any())).thenReturn(List.of());
+        try (var ignored = RequestLocaleContext.bind("it-IT")) {
+            String text = invokeDoExecute(FACTORY_ID, new HashMap<>()).get("message").toString();
+            assertTrue(text.startsWith("Ordini scaduti ancora da consegnare: 1."), text);
+            assertTrue(text.contains("2026-11-17, in ritardo di 3 giorni"), text);
+            assertTrue(text.contains("Quantità da produrre"), text);
+            assertTrue(text.contains("卤猪蹄") && text.contains("10 scatole"), text);
+            assertTrue(text.contains("Addetti da confermare"), text);
+            assertFalse(text.contains("人数待定"), text);
+        }
+        try (var ignored = RequestLocaleContext.bind("en-US")) {
+            String text = invokeDoExecute(FACTORY_ID, new HashMap<>()).get("message").toString();
+            assertTrue(text.startsWith("Overdue orders awaiting delivery: 1."), text);
+            assertTrue(text.contains("2026-11-17, overdue by 3 days"), text);
+            assertTrue(text.contains("Quantity to produce") && text.contains("10 boxes"), text);
+        }
     }
 
     @Test

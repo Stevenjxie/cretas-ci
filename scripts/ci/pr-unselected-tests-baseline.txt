@@ -6,7 +6,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/ai/capability/FactoryCapab
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/capability/FactoryCapabilityPackRoutingPolicyTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/capability/FactoryCapabilityPackSelectorTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/client/PythonLLMClientAvailabilityTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/ai/client/PythonLLMClientUsageLogTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/grounding/FactoryNumberProvenanceTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/grounding/GroundedNumberValidatorTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/synthetic/SyntheticDataServiceTest.java

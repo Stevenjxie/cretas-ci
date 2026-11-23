@@ -24,8 +24,8 @@ public interface AIAnalysisResultRepository extends JpaRepository<AIAnalysisResu
     /**
      * 根据工厂ID和批次ID查找最新的批次分析
      */
-    Optional<AIAnalysisResult> findFirstByFactoryIdAndBatchIdAndReportTypeOrderByCreatedAtDesc(
-            String factoryId, String batchId, String reportType);
+    Optional<AIAnalysisResult> findFirstByFactoryIdAndBatchIdAndReportTypeAndOutputLocaleOrderByCreatedAtDesc(
+        String factoryId, String batchId, String reportType, String outputLocale);
 
     /**
      * 根据工厂ID和报告类型查找最新报告（用于周报/月报）

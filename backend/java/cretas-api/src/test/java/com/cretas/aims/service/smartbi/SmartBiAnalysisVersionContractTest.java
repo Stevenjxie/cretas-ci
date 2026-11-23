@@ -84,7 +84,7 @@ class SmartBiAnalysisVersionContractTest {
     private static final String INTERNAL = "synthetic-cbi-test-key";
     private static final String ROOT = "/api/mobile/" + FACTORY + "/smart-bi/dashboard/executive/insights";
     private static final String INSIGHTS = "[{\"level\":\"INFO\",\"message\":\"核对订单\",\"category\":\"经营\"}]";
-    private static final String REPORT = "{\"conclusions\":[{\"text\":\"核对销售订单\",\"refs\":[\"sales.orders\"]}]}";
+    private static final String REPORT = "{\"conclusions\":[{\"text\":\"Controlla gli ordini di vendita\",\"refs\":[\"sales.orders\"]}]}";
     private final ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
     private final AtomicInteger orders = new AtomicInteger(3);
     private final FactoryRepository factories = mock(FactoryRepository.class);
@@ -336,6 +336,7 @@ class SmartBiAnalysisVersionContractTest {
         assertThat(request.getPath()).isEqualTo("/api/llm/chat");
         assertIdentity(request, FACTORY, "system", null);
         assertThat(request.getHeader("Accept-Language")).isEqualTo("it-IT");
+        assertThat(request.getBody().readUtf8()).contains("Italian (it-IT)");
         scheduler.generateDailyReportsForAllFactories();
         assertThat(python.getRequestCount()).isEqualTo(1);
         orders.incrementAndGet();
@@ -370,10 +371,11 @@ class SmartBiAnalysisVersionContractTest {
         assertThat(partialRequest.getHeader("Accept-Language")).isEqualTo("it-IT");
         verifyNoInteractions(reports);
 
-        python.enqueue(json("{\"success\":true,\"answer\":\"核对生产记录\",\"cacheToken\":\"completed-fixture\"}"));
+        python.enqueue(json("{\"success\":true,\"answer\":\"Controlla le registrazioni della produzione\",\"cacheToken\":\"completed-fixture\"}"));
         scheduler.generateDailyReportsForAllFactories();
         assertIdentity(outgoing(), FACTORY, "system", null);
-        verify(reports).save(argThat(report -> "核对生产记录".equals(report.getAnalysisText())));
+        verify(reports).save(argThat(report -> "Controlla le registrazioni della produzione".equals(report.getAnalysisText())
+                && "it-IT".equals(report.getOutputLocale())));
     }
 
     private AIReportScheduler scheduler(AIEnterpriseService enterprise) {

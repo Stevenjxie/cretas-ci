@@ -1,6 +1,8 @@
 package com.cretas.aims.service;
 
 import com.cretas.aims.client.PythonAnalysisIdentity;
+import com.cretas.aims.i18n.AiOutputLanguage;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.service.smartbi.VersionedAiResultCache;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.cretas.aims.ai.client.PythonLLMClient;
@@ -205,6 +207,7 @@ public class AIAnalysisService {
                                                    Integer thinkingBudget,
                                                    com.cretas.aims.service.processsecret.ProcessSecretAiAccessAudit.Access ai,
                                                    PlatformEntryRun platformRun, boolean scheduledReport) {
+        String language = RequestLocaleContext.currentLanguage();
         // 工艺保密 (中央兜底, 全部成本分析调用点都汇合在这里): 单批是当前账号无权查看的保密产品, 或数据里还夹着
         // 这类产品的行 (调用方该过滤没过滤) —— 整次不发给模型。负责人 / 有效授权照常发。判定本身出错也不发 (fail-closed)。
         if (involvesProcessSecret(factoryId, batchId, costData)) {
@@ -254,7 +257,7 @@ public class AIAnalysisService {
             try {
                 var reportIdentity = scheduledReport ? PythonAnalysisIdentity.forJob(factoryId) : null;
                 result = analyzeCostDirect(factoryId, batchId, sentInput, enableThinking, thinkingBudget,
-                        reportIdentity, llmInput);
+                        reportIdentity, llmInput, language, redacted);
             } catch (Exception e) {
                 log.warn("[DashScope Direct] 直接调用失败，回退到 Python 服务: {}", e.getMessage());
                 // 回退到 Python 服务
@@ -262,11 +265,17 @@ public class AIAnalysisService {
         }
 
         if (result == null) {
-            result = analyzeCostViaPython(factoryId, userId, batchId, sentInput, sessionId,
+            result = analyzeCostViaPython(factoryId, userId, batchId, AiOutputLanguage.prompt(sentInput, language), sessionId,
                     enableThinking, thinkingBudget, platformRun != null, scheduledReport);
         }
         restoreAnalysisText(result, redacted);
-        return gateCostAnalysisNumbers(result, costData, llmInput);
+        result = gateCostAnalysisNumbers(result, costData, llmInput, language);
+        if (AiOutputLanguage.foreign(language) && result != null && Boolean.TRUE.equals(result.get("success"))
+                && (!(result.get("aiAnalysis") instanceof String text)
+                    || !AiOutputLanguage.valid(redacted.withoutRestoredNames(text), language))) {
+            return new HashMap<>(Map.of("success", false, "error", AiOutputLanguage.unavailable(language)));
+        }
+        return result;
     }
 
     /**
@@ -278,13 +287,17 @@ public class AIAnalysisService {
      */
     private Map<String, Object> gateCostAnalysisNumbers(Map<String, Object> result,
                                                         Map<String, Object> costData,
-                                                        String llmInput) {
+                                                        String llmInput, String language) {
         if (result == null || !Boolean.TRUE.equals(result.get("success"))
                 || !(result.get("aiAnalysis") instanceof String analysis)) {
             return result;
         }
-        result.put("aiAnalysis", numberProvenance.enforceText(
-                COST_PROVENANCE_SITE, analysis, costData, llmInput));
+        String normalized = AiOutputLanguage.numbersForProvenance(analysis, language);
+        String checked = numberProvenance.enforceText(COST_PROVENANCE_SITE, normalized, costData, llmInput);
+        if (AiOutputLanguage.foreign(language) && !normalized.equals(checked)) {
+            return new HashMap<>(Map.of("success", false, "error", AiOutputLanguage.unavailable(language)));
+        }
+        result.put("aiAnalysis", AiOutputLanguage.foreign(language) ? analysis : checked);
         return result;
     }
 
@@ -370,10 +383,12 @@ public class AIAnalysisService {
                                                    Boolean enableThinking,
                                                    Integer thinkingBudget,
                                                    PythonAnalysisIdentity reportIdentity,
-                                                   String originalInput) {
+                                                   String originalInput, String language,
+                                                   LlmEgressRedactor.Result redacted) {
         // 2. 构建系统提示词
         // 工艺保密系统约束放进 system (有保密产品的工厂)
-        String systemPrompt = buildCostAnalysisSystemPrompt() + llmCostScope.harnessFor(factoryId);
+        String systemPrompt = AiOutputLanguage.prompt(
+                buildCostAnalysisSystemPrompt() + llmCostScope.harnessFor(factoryId), language);
 
         // 3. 调用 DashScope
         boolean useThinking = enableThinking != null ? enableThinking : true;
@@ -387,7 +402,10 @@ public class AIAnalysisService {
                     new TypeReference<ChatCompletionResponse>() {},
                     () -> {
                         var result = pythonLLMClient.chatForAnalysis(reportIdentity, systemPrompt, userMessage, scopedBudget);
-                        return result != null && result.isCompleteText() ? result : null;
+                        if (result == null || !result.isCompleteText()) return null;
+                        if (AiOutputLanguage.foreign(language) && !AiOutputLanguage.valid(
+                                redacted.withoutRestoredNames(redacted.restore(result.getContent())), language)) return null;
+                        return result;
                     });
             if (response == null) {
                 throw new IllegalStateException("Scheduled cost report model did not complete");

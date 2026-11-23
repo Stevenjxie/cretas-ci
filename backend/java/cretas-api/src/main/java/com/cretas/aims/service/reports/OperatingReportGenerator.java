@@ -6,9 +6,12 @@ import com.cretas.aims.entity.AIAnalysisResult;
 import com.cretas.aims.entity.Factory;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.enums.FactoryType;
+import com.cretas.aims.i18n.AiOutputLanguage;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.repository.FactoryRepository;
 import com.cretas.aims.repository.config.AIReportPromptConfigRepository;
 import com.cretas.aims.service.PermissionService;
+import com.cretas.aims.service.consent.LlmEgressRedactor;
 import com.cretas.aims.service.smartbi.VersionedAiResultCache;
 import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.extern.slf4j.Slf4j;
@@ -69,6 +72,7 @@ public class OperatingReportGenerator {
         return generate(context,type,start,end,false);
     }
     private AIAnalysisResult generate(OperatingReportContext context,String type,LocalDate start,LocalDate end,boolean automatic){
+        String language = RequestLocaleContext.currentLanguage();
         OperatingReportSnapshot.Failure stage=OperatingReportSnapshot.Failure.SOURCE_UNAVAILABLE;
         try {
             OperatingReportAssembler.Input input=collector.collect(context,type,start,end);
@@ -93,6 +97,7 @@ public class OperatingReportGenerator {
             var config=prompts.findFirstByFactoryIdAndReportTypeAndIsActiveTrueOrderByPriorityDesc(context.factoryId(),type)
                     .orElseGet(()->prompts.findFirstByFactoryIdIsNullAndReportTypeAndIsActiveTrueOrderByPriorityDesc(type).orElse(null));
             system+=llmCostScope.harnessFor(context.factoryId());
+            system = AiOutputLanguage.prompt(system, language);
             if(config!=null)prompt+="工厂关注方向（不改变上述输出合同）："+config.getPromptTemplate()+"\n";
             if(excludedRows>0)prompt+="产品毛利与毛利汇总"+com.cretas.aims.service.processsecret.ProcessSecretLlmCostScope.note(excludedProducts)+"\n";
             prompt+="经营指标快照：\n"+codec.encode(promptSnapshot);
@@ -104,13 +109,13 @@ public class OperatingReportGenerator {
             List<OperatingReportSnapshot.Insight> insights;
             if (automatic) {
                 var identity = PythonAnalysisIdentity.forJob(context.factoryId());
-                insights = resultCache == null ? requestInsights(identity, redacted, promptSnapshot)
+                insights = resultCache == null ? requestInsights(identity, redacted, promptSnapshot, language)
                         : resultCache.reuse("operating-report", identity,
                                 List.of(system, prompt, redacted.text(0), redacted.text(1), RETRY_HINT),
                                 new TypeReference<List<OperatingReportSnapshot.Insight>>() {},
-                                () -> requestInsights(identity, redacted, promptSnapshot));
+                                () -> requestInsights(identity, redacted, promptSnapshot, language));
             } else {
-                insights = requestInsights(null, redacted, snapshot);
+                insights = requestInsights(null, redacted, snapshot, language);
             }
             snapshot=snapshot.withInsights(insights).withAudit(context.audit("SUCCESS"));
             stage=OperatingReportSnapshot.Failure.GENERATION_FAILED;
@@ -123,27 +128,36 @@ public class OperatingReportGenerator {
     }
 
     private List<OperatingReportSnapshot.Insight> requestInsights(PythonAnalysisIdentity identity,
-            com.cretas.aims.service.consent.LlmEgressRedactor.Result redacted, OperatingReportSnapshot snapshot) {
+            LlmEgressRedactor.Result redacted, OperatingReportSnapshot snapshot, String language) {
         String output = modelOutput(identity, redacted, "");
         try {
-            return parseInsights(output, snapshot, identity != null);
+            return parseInsights(output, snapshot, identity != null, language, redacted);
         } catch (IllegalArgumentException firstReject) {
             log.warn("Operating report output rejected, retrying once");
-            return parseInsights(modelOutput(identity, redacted, RETRY_HINT), snapshot, identity != null);
+            return parseInsights(modelOutput(identity, redacted, RETRY_HINT), snapshot, identity != null,
+                    language, redacted);
         }
     }
 
     private List<OperatingReportSnapshot.Insight> parseInsights(String output,
-            OperatingReportSnapshot snapshot, boolean automatic) {
+            OperatingReportSnapshot snapshot, boolean automatic, String language, LlmEgressRedactor.Result redacted) {
         var insights = codec.parseModelOutput(output, snapshot);
         if (automatic && insights.isEmpty()) {
             throw new IllegalArgumentException("Scheduled operating report has no insights");
+        }
+        if (AiOutputLanguage.foreign(language)) {
+            for (var insight : insights) {
+                if (insight.kind() == OperatingReportSnapshot.InsightKind.NARRATIVE
+                        && !AiOutputLanguage.valid(redacted.withoutRestoredNames(insight.text()), language)) {
+                    throw new IllegalArgumentException("Operating report output language validation failed");
+                }
+            }
         }
         return insights;
     }
 
     private String modelOutput(PythonAnalysisIdentity identity,
-            com.cretas.aims.service.consent.LlmEgressRedactor.Result redacted, String suffix) {
+            LlmEgressRedactor.Result redacted, String suffix) {
         if (identity == null) {
             try {
                 return redacted.restoreJsonText(model.chat(redacted.text(0), redacted.text(1) + suffix));

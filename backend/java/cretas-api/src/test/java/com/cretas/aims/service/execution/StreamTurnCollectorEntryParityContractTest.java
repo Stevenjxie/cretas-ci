@@ -7,6 +7,7 @@ import com.cretas.aims.ai.capability.FactoryCapabilityPackSelector;
 import com.cretas.aims.ai.client.DashScopeClient;
 import com.cretas.aims.ai.client.F006BossQuestionClient;
 import com.cretas.aims.ai.dto.ChatCompletionResponse;
+import com.cretas.aims.ai.dto.ChatCompletionFixture;
 import com.cretas.aims.ai.grounding.ChatBusinessFactGuard;
 import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.ai.tool.ToolRbacGuard;
@@ -1439,8 +1440,7 @@ class StreamTurnCollectorEntryParityContractTest {
             doAnswer(inv -> {
                 Consumer<String> tokens = inv.getArgument(1);
                 tokens.accept(reply);
-                ChatCompletionResponse done = mock(ChatCompletionResponse.class);
-                when(done.getContent()).thenReturn(reply);
+                ChatCompletionResponse done = ChatCompletionFixture.reply(reply, "stop");
                 Consumer<ChatCompletionResponse> complete = inv.getArgument(2);
                 complete.accept(done);
                 return null;

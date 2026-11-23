@@ -1,6 +1,7 @@
 package com.cretas.aims.service.reports;
 
 import com.cretas.aims.entity.AIAnalysisResult;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.repository.AIAnalysisResultRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -20,6 +21,7 @@ public class OperatingReportStore {
     public AIAnalysisResult save(String factoryId,OperatingReportSnapshot snapshot,boolean automatic) {
         return repository.saveAndFlush(AIAnalysisResult.builder().factoryId(factoryId)
                 .reportType(snapshot.reportType()).dimension("operating-v1")
+                .outputLocale(RequestLocaleContext.currentLanguage())
                 .analysisText(codec.encode(snapshot)).periodStart(LocalDate.parse(snapshot.periodStart()).atStartOfDay())
                 .periodEnd(LocalDate.parse(snapshot.periodEnd()).atTime(23,59,59))
                 .expiresAt(LocalDateTime.now().plusDays("monthly".equals(snapshot.reportType())?90:30))

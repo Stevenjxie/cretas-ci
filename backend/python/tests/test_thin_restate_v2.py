@@ -2,9 +2,34 @@
 entity-aware store-id handling, eligibility."""
 from decimal import Decimal
 
+import pytest
+
+from smartbi.agent import synthesis_engine
 from smartbi.agent.synthesis_engine import (
     _thin_restate_ok, _thin_restate_closure, _thin_normalize, _is_thin_restate_eligible,
 )
+
+
+@pytest.mark.parametrize(
+    ("finish_reason", "expected"),
+    [
+        ("stop", ("示范门店01客单价为228.80元。", 12)),
+        ("length", (None, 0)),
+        ("content_filter", (None, 0)),
+        (None, (None, 0)),
+    ],
+)
+async def test_thin_restate_requires_completed_text(monkeypatch, finish_reason, expected):
+    async def call_chain(*args, **kwargs):
+        choice = {"message": {"content": "示范门店01客单价为228.80元。"}}
+        if finish_reason is not None:
+            choice["finish_reason"] = finish_reason
+        return {"choices": [choice], "usage": {"total_tokens": 12}}
+
+    monkeypatch.setattr(synthesis_engine, "call_chain", call_chain)
+    engine = synthesis_engine.ComprehensiveSynthesisEngine(pool=None)
+    assert await engine._call_thin_restate_llm("解释客单价", "CACHE-TEST-A") == expected
+
 
 _ATTR = {
     "laggard": {"store_name": "示范门店01", "revenue": 15018722.0, "delta_revenue": -72745.0,

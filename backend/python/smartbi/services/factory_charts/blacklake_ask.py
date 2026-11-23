@@ -2,7 +2,9 @@
 import re
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_HALF_UP
+from functools import partial
 
+from common.ai_output_language import DEFAULT_AI_LOCALE
 from smartbi.services.external_production import FINISHED_PROCESS, SOURCE_KEY, UNAVAILABLE_MESSAGE, defect_rate
 
 from .planner_catalog import _UNIT_SCOPE, _unit
@@ -10,7 +12,15 @@ from .planner_catalog import _UNIT_SCOPE, _unit
 UNIT_COST_LIMIT = "黑湖成本不含制造费用"
 
 _CODE = re.compile(r"(?:产品(?:编码)?|SKU)\s*[:：]?\s*([A-Z]+(?: [A-Z]+)?\d{5,})(?![A-Z0-9])")
-_LABELS = {"good": "良品量", "defects": "不良数量", "defect_rate": "不良率", "ranking": "良品量最多的产品"}
+_METRICS = {
+    "good": ("良品量", "good quantity", "quantità conforme"),
+    "defects": ("不良数量", "defective quantity", "quantità non conforme"),
+    "defect_rate": ("不良率", "defect rate", "tasso di non conformità"),
+}
+_STAGES = {
+    FINISHED_PROCESS: (FINISHED_PROCESS, "Finished goods receipt", "Carico dei prodotti finiti"),
+    "出料": ("出料", "Material output", "Uscita del materiale"),
+}
 _COUNT_UNITS = {"件", "盒", "袋", "包", "箱", "瓶", "桶", "支", "个"}
 
 
@@ -65,27 +75,83 @@ def explicit_code(question):
     return match[1] if match else None
 
 
-def period_name(period):
+def _text(locale, zh, en, it):
+    if locale == "it-IT":
+        return it
+    return en if locale == "en-US" else zh
+
+
+def period_name(period, locale=DEFAULT_AI_LOCALE):
     start, end = period.get("startMonth"), period.get("endMonth")
-    return f"{start} 月" if start and start == end else period.get("label") or "所选期间"
+    if locale == DEFAULT_AI_LOCALE:
+        return f"{start} 月" if start and start == end else period.get("label") or "所选期间"
+    if period.get("periodType") == "all":
+        return _text(locale, "", "Across all available records, ", "Considerando tutte le registrazioni disponibili, ")
+    year = period.get("year")
+    if year and period.get("periodType") == "month_range" and start and end:
+        span = f"{year}-{start:02d}"
+        if start != end:
+            span += f" – {year}-{end:02d}"
+        return _text(locale, "", f"For {span}, ", f"Per il periodo {span}, ")
+    if year:
+        return _text(locale, "", f"In {year}, ", f"Nel {year}, ")
+    return _text(locale, "", "For the selected period, ", "Per il periodo selezionato, ")
 
 
-def limited_answer(intent, period, stages, product):
+def limited_answer(intent, period, stages, product, locale=DEFAULT_AI_LOCALE):
     """Report source limits and verified empty stages before choosing charts."""
+    tr = partial(_text, locale)
     if intent.kind == "cost":
-        return (
+        return tr(
             f"{period}没有可按成品入库报工量核算的单位成本。{UNIT_COST_LIMIT}。"
-            "有权限时可在生产成本页查看黑湖已提供的工单单位成本。"
+            "有权限时可在生产成本页查看黑湖已提供的工单单位成本。",
+            f"{period}no unit cost can be calculated from reported finished goods receipts. "
+            "Blacklake costs exclude manufacturing overhead. Authorized users can see the available "
+            "work order unit costs on the production costs page.",
+            f"{period}non è possibile calcolare il costo unitario dalle quantità registrate al carico "
+            "dei prodotti finiti. I costi Blacklake escludono le spese generali di produzione. "
+            "Gli utenti autorizzati possono consultare i costi unitari disponibili degli ordini di produzione "
+            "nella pagina dei costi di produzione.",
         )
     if intent.kind == "yield":
-        return UNAVAILABLE_MESSAGE + "出成率。"
+        return tr(
+            UNAVAILABLE_MESSAGE + "出成率。",
+            "Blacklake data does not include input quantities, so production yield cannot be calculated.",
+            "I dati di Blacklake non includono le quantità in ingresso, quindi non è possibile calcolare la resa di produzione.",
+        )
     if product and intent.kind in {"finished", "compare"} and not ({FINISHED_PROCESS, "出料"} & stages):
-        return f"{period}产品 {product} 在黑湖快照里没有成品入库/出料记录。"
+        return tr(
+            f"{period}产品 {product} 在黑湖快照里没有成品入库/出料记录。",
+            f"{period}the Blacklake snapshot contains no finished goods receipt or material output records for {product}.",
+            f"{period}lo snapshot di Blacklake non contiene registrazioni di carico dei prodotti finiti "
+            f"o di uscita del materiale per {product}.",
+        )
     if intent.kind in {"finished", "compare"} and FINISHED_PROCESS not in stages:
-        return f"{period}在黑湖快照里没有{'该产品的' if product else ''}成品入库记录。"
+        return tr(
+            f"{period}在黑湖快照里没有{'该产品的' if product else ''}成品入库记录。",
+            f"{period}the Blacklake snapshot contains no finished goods receipt records"
+            f"{' for this product' if product else ''}.",
+            f"{period}lo snapshot di Blacklake non contiene registrazioni di carico dei prodotti finiti"
+            f"{' per questo prodotto' if product else ''}.",
+        )
     if intent.kind == "compare" and "出料" not in stages:
-        return f"{period}在黑湖快照里没有该产品的出料记录，无法与成品入库比较。"
+        return tr(
+            f"{period}在黑湖快照里没有该产品的出料记录，无法与成品入库比较。",
+            f"{period}the Blacklake snapshot contains no material output records for this product, "
+            "so a comparison with finished goods receipts is unavailable.",
+            f"{period}lo snapshot di Blacklake non contiene registrazioni di uscita del materiale "
+            "per questo prodotto, quindi non è possibile il confronto con il carico dei prodotti finiti.",
+        )
     return None
+
+
+def no_data_answer(period, locale=DEFAULT_AI_LOCALE):
+    return _text(
+        locale,
+        f"{period}黑湖没有可用于回答本问题的报工数据。",
+        f"{period}Blacklake has no production records that can answer this question.",
+        f"{period}Blacklake non dispone di registrazioni di produzione per rispondere a questa domanda.",
+    )
 
 
 def _source_unit(candidate):
@@ -104,39 +170,66 @@ def _rows_by_unit(candidates, family=None, scoped_unit=""):
     return result
 
 
-def _value(value, unit, metric):
+def _value(value, unit, metric, locale):
     if value is None:
-        return "无可计算的报工量"
+        return _text(locale, "无可计算的报工量", "no calculable quantity", "quantità non calcolabile")
     if metric == "defect_rate":
-        return f"{value:.3f}".rstrip("0").rstrip(".") + "%"
+        number = f"{value:.3f}".rstrip("0").rstrip(".")
+        return (number.replace(".", ",") if locale == "it-IT" else number) + "%"
     normalized_unit = _unit(unit)
     places = 0 if normalized_unit in _COUNT_UNITS else 2 if normalized_unit == "kg" else 3
     displayed = Decimal(str(value)).quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP)
-    return f"{displayed:,.{places}f} {unit}"
+    number = f"{displayed:,.{places}f}"
+    if locale == "it-IT":
+        number = number.translate(str.maketrans(".,", ",."))
+    return f"{number} {unit}"
 
 
-def render(question, intent, selected, catalog, period):
+def render(question, intent, selected, catalog, period, locale=DEFAULT_AI_LOCALE):
+    tr = partial(_text, locale)
+    value_text = partial(_value, locale=locale)
+    separator = tr("；", "; ", "; ")
+    colon = tr("：", ": ", ": ")
+    stop = tr("。", ".", ".")
     rows = _rows_by_unit(selected)
-    metric = _LABELS[intent.metric]
+    metric = tr(*_METRICS[intent.metric]) if intent.metric != "ranking" else ""
     if intent.kind == "compare":
         differences = []
         for unit, points in rows.items():
             values = {row["label"]: row["value"] for row in points}
             if "出料" in values and FINISHED_PROCESS in values:
                 delta = round(values["出料"] - values[FINISHED_PROCESS], 3)
-                comparison = ("相同" if not delta else
-                              f"{'多' if delta > 0 else '少'}报 {_value(abs(delta), unit, intent.metric)}")
-                differences.append(f"按 {unit} 计，出料良品量比成品入库{comparison}")
+                if delta:
+                    amount = value_text(abs(delta), unit, intent.metric)
+                    comparison = tr(
+                        f"{'多' if delta > 0 else '少'}报 {amount}",
+                        f"reported {amount} {'more' if delta > 0 else 'less'} than finished goods receipts",
+                        f"ha registrato {amount} in {'più' if delta > 0 else 'meno'} rispetto al carico dei prodotti finiti",
+                    )
+                else:
+                    comparison = tr("相同", "matched finished goods receipts",
+                                    "è uguale a quella del carico dei prodotti finiti")
+                differences.append(tr(f"按 {unit} 计，出料良品量比成品入库{comparison}",
+                                       f"In {unit}, good quantity at material output {comparison}",
+                                       f"In {unit}, la quantità conforme in uscita {comparison}"))
         if not rows:
             return None
-        return "；".join(differences) + "。" if differences else f"{period}两道工序没有相同计量单位，无法比较良品量。"
+        return separator.join(differences) + stop if differences else tr(
+            f"{period}两道工序没有相同计量单位，无法比较良品量。",
+            f"{period}the two stages have no common unit, so their good quantities cannot be compared.",
+            f"{period}le due fasi non hanno un'unità comune, quindi le quantità conformi non sono confrontabili.",
+        )
     if "哪天" in question and "最多" in question:
         readings = []
         for unit, points in rows.items():
             value = max(row["value"] for row in points)
-            dates = "、".join(row["label"] for row in points if row["value"] == value)
-            readings.append(f"按 {unit} 计是 {dates}，为 {_value(value, unit, intent.metric)}")
-        return f"{period}成品入库不良数量最多的日期：" + "；".join(readings) + "。" if readings else None
+            dates = tr("、", ", ", ", ").join(row["label"] for row in points if row["value"] == value)
+            amount = value_text(value, unit, intent.metric)
+            readings.append(tr(f"按 {unit} 计是 {dates}，为 {amount}", f"in {unit}, {dates} ({amount})",
+                               f"in {unit}, {dates} ({amount})"))
+        headline = tr(f"{period}成品入库不良数量最多的日期", f"{period}dates with the most defects at finished goods receipt",
+                      f"{period}date con più non conformità al carico dei prodotti finiti")
+        return headline + colon + separator.join(readings) + stop if readings else None
     if intent.metric == "defect_rate":
         # The chart excludes undefined rate points. The matching count chart
         # identifies the recorded groups for which there is no valid rate.
@@ -144,36 +237,57 @@ def render(question, intent, selected, catalog, period):
         if intent.kind == "finished" and re.search(r"累计|整月|总不良率", question):
             defects = _rows_by_unit(catalog, "finished.defects", intent.unit)
             readings = [
-                f"按 {unit} 计为 "
-                + _value(defect_rate(sum(row["value"] for row in points),
+                tr(f"按 {unit} 计为 ", f"in {unit}, ", f"in {unit}, ")
+                + value_text(defect_rate(sum(row["value"] for row in points),
                                      sum(row["value"] for row in defects[unit])), unit, intent.metric)
                 for unit, points in counts.items() if unit in defects
             ]
-            return f"{period}成品入库总体不良率：" + "；".join(readings) + "。" if readings else None
+            headline = tr(f"{period}成品入库总体不良率", f"{period}overall defect rate at finished goods receipt",
+                          f"{period}tasso di non conformità complessivo al carico dei prodotti finiti")
+            return headline + colon + separator.join(readings) + stop if readings else None
         rates = {unit: {row["label"]: row["value"] for row in points} for unit, points in rows.items()}
         rows = {unit: [{"label": row["label"], "value": rates.get(unit, {}).get(row["label"])}
                        for row in points] for unit, points in counts.items()}
     if not rows:
         return None
+    unit_count = f"{len(rows)} {'unit' if len(rows) == 1 else 'units'}"
     if intent.metric == "ranking":
         leaders = []
         for unit, points in rows.items():
             top = points[0]["value"]
-            names = "、".join(row["label"].split(" · ", 1)[0] for row in points if row["value"] == top)
-            leaders.append(f"{unit}组是{names}（{_value(top, unit, 'good')}）")
-        first = f"{period}成品入库{metric}：{'；'.join(leaders)}。"
+            names = tr("、", ", ", ", ").join(row["label"].split(" · ", 1)[0]
+                                             for row in points if row["value"] == top)
+            amount = value_text(top, unit, "good")
+            leaders.append(tr(f"{unit}组是{names}（{amount}）", f"{unit} group: {names} ({amount})",
+                              f"gruppo {unit}: {names} ({amount})"))
+        headline = tr(f"{period}成品入库良品量最多的产品", f"{period}products with the highest good quantity at receipt",
+                      f"{period}prodotti con la maggiore quantità conforme al carico")
+        first = headline + colon + separator.join(leaders) + stop
     elif intent.kind == "process":
-        first = f"{period}各工序{metric}按 {len(rows)} 种单位列出，共 {sum(map(len, rows.values()))} 个分项。"
+        count = sum(map(len, rows.values()))
+        entry_count = f"{count} {'entry' if count == 1 else 'entries'}"
+        first = tr(f"{period}各工序{metric}按 {len(rows)} 种单位列出，共 {count} 个分项。",
+                   f"{period}{metric} by stage is shown in {unit_count}, with {entry_count}.",
+                   f"{period}il prospetto per fase ({metric}) comprende {len(rows)} unità e {count} voci.")
     else:
-        first = f"{period}成品入库每日{metric}按 {len(rows)} 种单位列出。"
+        first = tr(f"{period}成品入库每日{metric}按 {len(rows)} 种单位列出。",
+                   f"{period}daily {metric} at finished goods receipt is shown in {unit_count}.",
+                   f"{period}il prospetto giornaliero ({metric}) al carico dei prodotti finiti comprende {len(rows)} unità.")
         if intent.metric == "defect_rate" and all(
             row["value"] == 0 for points in rows.values() for row in points
         ):
-            first = f"{period}有报工的日期，成品入库每日不良率均为 0%。"
+            first = tr(f"{period}有报工的日期，成品入库每日不良率均为 0%。",
+                       f"{period}the defect rate at finished goods receipt was 0% on every day with records.",
+                       f"{period}il tasso di non conformità al carico dei prodotti finiti è stato dello 0% "
+                       "in ogni giorno con registrazioni.")
+
+    def point_label(label):
+        return tr(*_STAGES[label]) if intent.kind == "process" and label in _STAGES else label
+
     detail = [
-        f"{unit}："
-        + "；".join(f"{row['label']} {_value(row['value'], unit, intent.metric)}" for row in points)
-        + "。"
+        unit + colon + separator.join(
+            f"{point_label(row['label'])} {value_text(row['value'], unit, intent.metric)}" for row in points
+        ) + stop
         for unit, points in rows.items()
     ]
     if intent.kind == "process" and intent.metric in {"defects", "defect_rate"}:
@@ -181,5 +295,11 @@ def render(question, intent, selected, catalog, period):
             high = max((row for row in points if row["value"] is not None),
                        key=lambda row: row["value"], default=None)
             if high and high["value"] > 0:
-                detail.append(f"按 {unit} 计，{high['label']}的{metric}最高，可先核对{period}这道工序的黑湖不良报工单。")
+                stage = point_label(high["label"])
+                detail.append(tr(
+                    f"按 {unit} 计，{stage}的{metric}最高，可先核对{period}这道工序的黑湖不良报工单。",
+                    f"{period}the highest {metric} in {unit} was at {stage}. Review that stage's Blacklake defect records first.",
+                    f"{period}il valore più alto per {metric} in {unit} è stato registrato nella fase {stage}. "
+                    "Verificare prima le registrazioni di non conformità di Blacklake per questa fase.",
+                ))
     return "\n".join([first, *detail])

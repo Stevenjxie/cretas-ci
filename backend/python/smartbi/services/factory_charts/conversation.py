@@ -23,6 +23,7 @@ from typing import Any, Mapping, Optional, Sequence
 
 from fastapi import HTTPException
 
+from common.ai_output_language import DEFAULT_AI_LOCALE
 from common.smartbi_analysis_cache import AnalysisScope, analysis_result, normalize_question, result_key
 from .blacklake_ask import UNIT_COST_LIMIT as _BLACKLAKE_UNIT_COST_GAP
 from .planner_catalog import catalog_limit, rule_selection, shortlist
@@ -559,9 +560,96 @@ def limitations_for(selected: Sequence[Mapping[str, Any]], catalog: Sequence[Map
     return list(dict.fromkeys(limitations))[:16]
 
 
+_ANSWER_TERMS = {
+    "生产趋势": ("Production trend", "Andamento della produzione"),
+    "质量表现": ("Quality performance", "Risultati della qualità"),
+    "合计": ("total", "totale"),
+    "累计口径": ("cumulative value", "valore cumulativo"),
+    "产量": ("Production quantity", "Quantità prodotta"),
+    "良品率": ("Pass rate", "Tasso di conformità"),
+    "出成率": ("Production yield", "Resa di produzione"),
+    "营业收入": ("Revenue", "Fatturato"),
+    "销售额": ("Sales", "Vendite"),
+    "总成本": ("Total cost", "Costo totale"),
+    "件": ("pieces", "pezzi"),
+    "箱": ("boxes", "scatole"),
+    "袋": ("bags", "sacchetti"),
+    "吨": ("t", "t"),
+    "公斤": ("kg", "kg"),
+    "千克": ("kg", "kg"),
+    "元": ("CNY", "CNY"),
+    "次": ("occurrences", "occorrenze"),
+}
+
+
+def _daily_series(question, selected):
+    if not selected or not re.search(r"每天|每日|逐日|\bdaily\b|\bper day\b|\bgiornalier[aoie]\b|\bogni giorno\b",
+                                     question, re.I):
+        return None
+    first = selected[0]
+    rows = first.get("tableData")
+    title = first.get("title")
+    if title and isinstance(rows, list) and 1 <= len(rows) <= 8 and all(
+        isinstance(row, Mapping)
+        and re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(row.get("label", "")))
+        and isinstance(row.get("value"), (int, float))
+        for row in rows
+    ):
+        return title, first.get("unit") or "", rows
+    return None
+
+
+def _render_foreign_facts(selected, facts, limitations, locale, daily):
+    italian = locale == "it-IT"
+
+    def label(value, fallback):
+        if value in _ANSWER_TERMS:
+            return _ANSWER_TERMS[value][italian]
+        return fallback if not value or re.search(r"[\u3400-\u9fff]", value) else value
+
+    def amount(value, unit):
+        number = str(value)
+        if italian and re.fullmatch(r"-?\d+(?:,\d{3})*(?:\.\d+)?", number):
+            number = number.translate(str.maketrans(".,", ",."))
+        return f"{number}{' ' if unit and unit != '%' else ''}{unit}"
+
+    titles = {str(item.get("id", "")): str(item.get("title") or item.get("metric") or "") for item in selected}
+    lines = []
+    for fact in facts:
+        value = fact["value"]
+        if value is None or value == "" or re.search(r"[\u3400-\u9fff]", str(value)):
+            continue
+        chart = label(titles.get(fact["candidateId"]), "Grafico selezionato" if italian else "Selected chart")
+        metric = label(fact["label"], "indicatore" if italian else "indicator")
+        unit = label(fact["unit"], "nell'unità del grafico" if italian else "in the chart's unit") if fact["unit"] else ""
+        lines.append(f"{chart}, {metric}: {amount(value, unit)}.")
+        if len(lines) == 8:
+            break
+    if daily:
+        from .metrics import display
+
+        title, unit, rows = daily
+        title = label(title, "Dati giornalieri" if italian else "Daily figures")
+        if unit in _ANSWER_TERMS:
+            unit = _ANSWER_TERMS[unit][italian]
+        detail = "; ".join(f"{row['label']}: {amount(display(row['value']), unit)}" for row in rows)
+        lines.insert(0, f"{title}: {detail}.")
+    if not lines:
+        lines.append("Non ci sono valori da riepilogare. Consulta i grafici per i dettagli." if italian
+                     else "No values are available to summarize. See the charts for details.")
+    if limitations:
+        lines.append("Consulta i grafici per i limiti dei dati disponibili." if italian
+                     else "See the charts for the limitations of the available data.")
+    return "\n".join(lines)
+
+
 def render_answer(question: str, selected: Sequence[Mapping[str, Any]], facts: Sequence[Mapping[str, Any]],
-                  limitations: Sequence[str]) -> str:
+                  limitations: Sequence[str], *, locale: str = DEFAULT_AI_LOCALE) -> str:
     from smartbi.services.external_production import UNAVAILABLE_MESSAGE
+
+    daily = _daily_series(question, selected)
+    if locale != DEFAULT_AI_LOCALE:
+        return _render_foreign_facts(selected, facts, limitations, locale, daily)
 
     titles = {str(item.get("id", "")): item.get("title") or item.get("metric") for item in selected}
     readings = []
@@ -579,21 +667,12 @@ def render_answer(question: str, selected: Sequence[Mapping[str, Any]], facts: S
         lines.insert(0, _BLACKLAKE_UNIT_COST_GAP + "。")
     elif UNAVAILABLE_MESSAGE in limitations and re.search(r"出成率|\byield rate\b", question, re.I):
         lines.insert(0, UNAVAILABLE_MESSAGE + "出成率。")
-    elif selected and re.search(r"每天|每日|逐日", question):
+    elif daily:
         from .metrics import display
 
-        first = selected[0]
-        rows = first.get("tableData")
-        title = first.get("title")
-        if title and isinstance(rows, list) and 1 <= len(rows) <= 8 and all(
-            isinstance(row, Mapping)
-            and re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(row.get("label", "")))
-            and isinstance(row.get("value"), (int, float))
-            for row in rows
-        ):
-            unit = first.get("unit") or ""
-            daily = "，".join(f"{row['label']}为{display(row['value'])}{unit}" for row in rows)
-            lines.insert(0, f"{title}：{daily}。")
+        title, unit, rows = daily
+        detail = "，".join(f"{row['label']}为{display(row['value'])}{unit}" for row in rows)
+        lines.insert(0, f"{title}：{detail}。")
     findings = []
     for candidate in selected:
         raw_findings = candidate.get("findings") if isinstance(candidate.get("findings"), Mapping) else {}

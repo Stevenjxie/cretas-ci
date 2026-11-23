@@ -68,6 +68,10 @@ public class AIAnalysisResult extends BaseEntity {
     @Column(name = "analysis_text", columnDefinition = "TEXT")
     private String analysisText;
 
+    @Builder.Default
+    @Column(name = "output_locale", nullable = false, length = 5)
+    private String outputLocale = "zh-CN";
+
     /**
      * 生成时的Python Session ID（用于追溯）
      */

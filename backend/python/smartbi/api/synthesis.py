@@ -37,11 +37,13 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from smartbi.agent.synthesis_engine import ComprehensiveSynthesisEngine
+from common.ai_output_language import request_ai_locale
 from common.smartbi_analysis_cache import request_scope
 from smartbi.config import get_pg_pool
 from smartbi.shared.retired_tenants import is_retired_tenant
 from smartbi.gold import data_range
 from smartbi.services.chat_session_service import parse_trusted_user_id
+from smartbi.services.insights.answer_language import MESSAGES
 
 logger = logging.getLogger(__name__)
 
@@ -263,7 +265,8 @@ async def comprehensive(request: Request, body: SynthesisRequest):
     if pool is None:
         raise HTTPException(status_code=503, detail="database not available")
     window = await _resolve_window(pool, fid, body.start_date, body.end_date, question=q)
-    engine = ComprehensiveSynthesisEngine(pool)
+    language = request_ai_locale(request)
+    engine = ComprehensiveSynthesisEngine(pool, locale=language)
     user_id = _trusted_user_id(request)
     conversation_history = await _lookup_conversation_history(
         pool,
@@ -317,6 +320,9 @@ async def comprehensive_stream(request: Request, body: SynthesisRequest):
     if len(q) > 500:
         raise HTTPException(status_code=400, detail="question too long (max 500 chars)")
 
+    language = request_ai_locale(request)
+    messages = MESSAGES.get(language)
+
     def _sse(event: str, data) -> str:
         return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False, default=str)}\n\n"
 
@@ -325,11 +331,11 @@ async def comprehensive_stream(request: Request, body: SynthesisRequest):
         try:
             pool = await get_pg_pool()
             if pool is None:
-                yield _sse("error", "数据库暂时不可用，请稍后重试")
+                yield _sse("error", messages["unavailable"] if messages else "数据库暂时不可用，请稍后重试")
                 return
             window = await _resolve_window(pool, fid, body.start_date, body.end_date, question=q)
-            yield _sse("status", "正在汇总评价与经营多维数据…")
-            engine = ComprehensiveSynthesisEngine(pool)
+            yield _sse("status", messages["progress"] if messages else "正在汇总评价与经营多维数据…")
+            engine = ComprehensiveSynthesisEngine(pool, locale=language)
             conversation_history = await _lookup_conversation_history(
                 pool,
                 body.session_id,
@@ -383,10 +389,10 @@ async def comprehensive_stream(request: Request, body: SynthesisRequest):
             )
         except Exception as e:
             logger.exception("[synthesis] stream failed: %s", e)
-            yield _sse("error", "综合分析处理失败，请稍后重试")
+            yield _sse("error", messages["unavailable"] if messages else "综合分析处理失败，请稍后重试")
 
     return StreamingResponse(
         gen(),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Content-Language": language},
     )

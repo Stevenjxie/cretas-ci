@@ -69,11 +69,16 @@ public class ChatCompletionResponse {
             return false;
         }
         Choice choice = choices.getFirst();
-        String reason = choice.getFinishReason();
-        return reason != null && java.util.Set.of("stop", "end_turn", "stop_sequence")
-                .contains(reason.trim().toLowerCase(java.util.Locale.ROOT))
-                && choice.getMessage() != null && choice.getMessage().getContent() != null
-                && !choice.getMessage().getContent().isBlank();
+        return choice.getMessage() != null
+                && isCompleteText(choice.getFinishReason(), choice.getMessage().getContent());
+    }
+
+    public static boolean isCompleteText(String finishReason, String content) {
+        return finishReason != null && content != null && !content.isBlank()
+                && switch (finishReason.trim().toLowerCase(java.util.Locale.ROOT)) {
+                    case "stop", "end_turn", "stop_sequence" -> true;
+                    default -> false;
+                };
     }
 
     /**
