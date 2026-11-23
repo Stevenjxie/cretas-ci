@@ -106,7 +106,8 @@ def _parse_sse(body: str):
 
 
 async def ask(monkeypatch, question, tables, *, answer="（桩）", plans=None, candidates=None,
-              sheet_id=None, computed_blocks=None, request_options=None):
+              sheet_id=None, computed_blocks=None, request_options=None, complete=True, post=False,
+              locale="zh-CN", observe_event=None):
     """plans: 规划器依次返回的计划 (最后一个重复); 返回 (events, done, 注入 LLM 的提示词列表, 规划器调用次数)。"""
     from tests.analysis_cache_fixtures import configured_price_grant
 
@@ -119,14 +120,18 @@ async def ask(monkeypatch, question, tables, *, answer="（桩）", plans=None, 
 
     async def _stream(self, prompt, system_role="", **kw):
         prompts.append(prompt)
-        yield answer
-        kw["completion"].completed = True
+        if isinstance(answer, str):
+            yield answer
+        else:
+            async for fragment in answer:
+                yield fragment
+        kw["completion"].completed = complete
 
     async def _call(self, prompt, system_role="", **kw):
         calls.append(prompt)
         return json.dumps(seq[min(len(calls) - 1, len(seq) - 1)], ensure_ascii=False)
 
-    async def _log_fallback(_pool, _payload):
+    async def _log_fallback(*_args):
         return None
 
     monkeypatch.setattr("smartbi.config.get_pg_pool", _pool)
@@ -147,11 +152,37 @@ async def ask(monkeypatch, question, tables, *, answer="（桩）", plans=None, 
             return outcome
 
         monkeypatch.setattr(row_level_qa, "answer_row_level", record_computation)
-    resp = await chat_mod.general_analysis_stream(
-        chat_mod.GeneralAnalysisRequest(query=question, sheet_id=sheet_id, **(request_options or {})), _Request())
-    body = ""
-    async for chunk in resp.body_iterator:
-        body += chunk.decode() if isinstance(chunk, bytes) else chunk
+    payload = {"query": question, "sheet_id": sheet_id, **(request_options or {})}
+    if post:
+        from fastapi import FastAPI
+        from httpx import ASGITransport, AsyncClient
+        from auth_middleware import JWTAuthMiddleware
+        from tests.test_chart_insight_answer_cache import SECRET, headers
+
+        app = FastAPI()
+        app.add_middleware(JWTAuthMiddleware, jwt_secret=SECRET)
+        app.include_router(chat_mod.router, prefix="/api/chat")
+        monkeypatch.setattr(chat_mod, "_capture_qa_distillation", _log_fallback)
+        monkeypatch.setattr(chat_mod, "_v2_writeback_bg", lambda *args, **kwargs: None)
+
+        async def observe_app(scope, receive, send):
+            async def observe_send(message):
+                if observe_event and message["type"] == "http.response.body":
+                    for event in _parse_sse(message.get("body", b"").decode()):
+                        observe_event(event)
+                await send(message)
+            await app(scope, receive, observe_send)
+
+        async with AsyncClient(transport=ASGITransport(app=observe_app), base_url="http://test") as client:
+            response = await client.post("/api/chat/general-analysis-stream", json=payload,
+                                         headers={**headers(FACTORY, stream=True), "Accept-Language": locale})
+        assert response.status_code == 200, response.text
+        body = response.text
+    else:
+        resp = await chat_mod.general_analysis_stream(chat_mod.GeneralAnalysisRequest(**payload), _Request())
+        body = ""
+        async for chunk in resp.body_iterator:
+            body += chunk.decode() if isinstance(chunk, bytes) else chunk
     events = _parse_sse(body)
     done = next(d for e, d in events if e == "done")
     return events, done, prompts, calls

@@ -122,6 +122,7 @@ async def ask_stream(monkeypatch, question, tables, llm_answer="（桩）已回�
 
     async def _stream(self, prompt, system_role, **kw):
         yield llm_answer
+        kw["completion"].completed = True
 
     async def _call(self, prompt, system_role="", **kw):
         return json.dumps(plan or {"intent": "none"}, ensure_ascii=False)

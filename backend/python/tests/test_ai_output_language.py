@@ -339,7 +339,7 @@ def test_italian_total_correction_uses_decimal_comma_without_grouping():
 
 
 @pytest.mark.parametrize("locale,text", [
-    ("it-IT", "Il totale è di 1 234,25 rotoli."),
+    ("it-IT", "Il totale è di 12 34,25 rotoli."),
     ("it-IT", "Il totale è di 1'234,25 rotoli."),
     ("it-IT", "In totale si contano 4 settimane."),
     ("it-IT", "In totale sono stati usati 500 rotoli di A."),
