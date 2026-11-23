@@ -1,5 +1,8 @@
 package com.cretas.aims.service.finance;
 
+import com.cretas.aims.i18n.NotificationText;
+import com.cretas.aims.i18n.NotificationTexts;
+import static com.cretas.aims.i18n.NotificationTexts.zhHas;
 import com.cretas.aims.entity.enums.ArApTransactionType;
 import com.cretas.aims.entity.enums.CounterpartyType;
 import com.cretas.aims.entity.enums.SalesDeliveryStatus;
@@ -57,7 +60,6 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -153,7 +155,7 @@ class ArPostingPendingContractTest {
             assertThat(row.getOwnerId()).isEqualTo(5L);
             assertThat(row.getAmount()).isEqualByComparingTo("113.00");
             assertThat(row.getCreatedAt()).isNotNull();
-            verify(notificationService).notifyRole(eq(F), eq("finance_manager"), contains("挂账失败"), anyString());
+            verify(notificationService).notifyRole(eq(F), eq("finance_manager"), zhHas("挂账失败"));
             org.mockito.Mockito.reset(notificationService);
         }
     }
@@ -211,7 +213,7 @@ class ArPostingPendingContractTest {
         assertThat(open.get(0).getDeliveryId()).isEqualTo(DELIVERY_ID);
         assertThat(open.get(0).getFailureReason()).contains("挂账进行中");
         assertThat(open.get(0).getOwnerId()).isEqualTo(5L);
-        verify(notificationService, never()).notifyRole(anyString(), anyString(), anyString(), anyString());
+        NotificationTexts.verifyNoRoleNotification(notificationService);
     }
 
     @Test
@@ -256,14 +258,14 @@ class ArPostingPendingContractTest {
         List<ArPostingPending> open = openPending();
         assertThat(open).hasSize(1);
         assertThat(open.get(0).getFailureReason()).contains("自动挂账被跳过");
-        verify(notificationService).notifyRole(eq(F), eq("finance_manager"), contains("挂账失败"), anyString());
+        verify(notificationService).notifyRole(eq(F), eq("finance_manager"), zhHas("挂账失败"));
     }
 
     @Test
     @DisplayName("告警自己抛异常不影响待补账记录; 待补账记录不可删除")
     void alertFailureDoesNotLoseRecordAndRecordCannotBeDeleted() {
         org.mockito.Mockito.doThrow(new RuntimeException("通知通道挂了"))
-                .when(notificationService).notifyRole(anyString(), anyString(), anyString(), anyString());
+                .when(notificationService).notifyRole(anyString(), anyString(), any(NotificationText.class));
         ArPostingPending row = service.recordFailure(F, DELIVERY_ID, "DN-1", ORDER_ID, "C", 5L,
                 new BigDecimal("1.00"), 1L, new RuntimeException("x"));
         assertThat(pendingRepo.findById(row.getId())).isPresent();
@@ -312,7 +314,7 @@ class ArPostingPendingContractTest {
         assertThat(rows.get(0).getStatus()).isEqualTo(ArPostingPendingStatus.PENDING);
         assertThat(rows.get(0).getAmount()).isEqualByComparingTo("200.00");
         assertThat(rows.get(0).getFailureReason()).contains("无权访问该销售订单的应收");
-        verify(notificationService).notifyRole(eq(F), eq("finance_manager"), contains("挂账失败"), contains("DN-ARPP-1"));
+        verify(notificationService).notifyRole(eq(F), eq("finance_manager"), zhHas("挂账失败", "DN-ARPP-1"));
     }
 
     @Test
@@ -328,7 +330,7 @@ class ArPostingPendingContractTest {
         assertThat(openPending()).isEmpty();
         assertThat(pendingRepo.findAll()).hasSize(1);
         assertThat(pendingRepo.findAll().get(0).getStatus()).isEqualTo(ArPostingPendingStatus.RESOLVED);
-        verify(notificationService, never()).notifyRole(anyString(), anyString(), anyString(), anyString());
+        NotificationTexts.verifyNoRoleNotification(notificationService);
     }
 
     @Test
@@ -359,7 +361,7 @@ class ArPostingPendingContractTest {
         assertThat(pendingRepo.findAll()).hasSize(1);
         assertThat(pendingRepo.findAll().get(0).getStatus()).isEqualTo(ArPostingPendingStatus.RESOLVED);
         assertThat(pendingRepo.findAll().get(0).getFailureReason()).contains("幂等命中");
-        verify(notificationService, never()).notifyRole(anyString(), anyString(), anyString(), anyString());
+        NotificationTexts.verifyNoRoleNotification(notificationService);
     }
 
     @Test

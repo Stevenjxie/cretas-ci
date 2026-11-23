@@ -1,5 +1,6 @@
 package com.cretas.aims.service.inventory;
 
+import com.cretas.aims.i18n.NotificationText;
 import com.cretas.aims.ai.client.DashScopeVisionClient;
 import com.cretas.aims.client.SupplierPriceGoldClient;
 import com.cretas.aims.entity.RawMaterialType;
@@ -338,9 +339,9 @@ class SupplierDeliveryNoteServiceContractTest {
 
         assertEquals(PriceAnomalyApprovalStatus.PENDING, result.getPriceAnomalyApprovalStatus());
         assertEquals(9L, result.getPriceAnomalySubmittedBy());
-        verify(notificationService).notifyRole(eq(FACTORY), eq(FactoryUserRole.factory_super_admin.name()), anyString(), anyString());
-        verify(notificationService).notifyRole(eq(FACTORY), eq(FactoryUserRole.finance_manager.name()), anyString(), anyString());
-        verify(notificationService).notifyRole(eq(FACTORY), eq(FactoryUserRole.procurement_manager.name()), anyString(), anyString());
+        verify(notificationService).notifyRole(eq(FACTORY), eq(FactoryUserRole.factory_super_admin.name()), any(NotificationText.class));
+        verify(notificationService).notifyRole(eq(FACTORY), eq(FactoryUserRole.finance_manager.name()), any(NotificationText.class));
+        verify(notificationService).notifyRole(eq(FACTORY), eq(FactoryUserRole.procurement_manager.name()), any(NotificationText.class));
     }
 
     @Test

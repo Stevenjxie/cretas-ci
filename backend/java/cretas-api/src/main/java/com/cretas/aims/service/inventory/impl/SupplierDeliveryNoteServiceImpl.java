@@ -1,5 +1,6 @@
 package com.cretas.aims.service.inventory.impl;
 
+import com.cretas.aims.i18n.NotificationText;
 import com.cretas.aims.ai.client.DashScopeVisionClient;
 import com.cretas.aims.client.SupplierPriceGoldClient;
 import com.cretas.aims.dto.inventory.SupplierDeliveryNoteDto;
@@ -787,12 +788,11 @@ public class SupplierDeliveryNoteServiceImpl implements SupplierDeliveryNoteServ
     }
 
     private void notifyPriceAnomalyApprovers(String factoryId, SupplierDeliveryNote note) {
-        String title = "送货单价格异常待审批";
-        String body = "送货单 " + displayNumber(note) + " 存在进价异常，请审批后再允许入库";
+        NotificationText text = NotificationText.of("deliveryNote.priceAnomaly", displayNumber(note));
         try {
-            notificationService.notifyRole(factoryId, FactoryUserRole.factory_super_admin.name(), title, body);
-            notificationService.notifyRole(factoryId, FactoryUserRole.finance_manager.name(), title, body);
-            notificationService.notifyRole(factoryId, FactoryUserRole.procurement_manager.name(), title, body);
+            notificationService.notifyRole(factoryId, FactoryUserRole.factory_super_admin.name(), text);
+            notificationService.notifyRole(factoryId, FactoryUserRole.finance_manager.name(), text);
+            notificationService.notifyRole(factoryId, FactoryUserRole.procurement_manager.name(), text);
         } catch (Exception e) {
             log.warn("价格异常审批通知发送失败 note={}: {}", note.getId(), e.getMessage());
         }

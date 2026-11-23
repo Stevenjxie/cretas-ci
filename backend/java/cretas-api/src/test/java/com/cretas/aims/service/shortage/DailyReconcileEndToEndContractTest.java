@@ -1,5 +1,7 @@
 package com.cretas.aims.service.shortage;
 
+import com.cretas.aims.i18n.NotificationText;
+import com.cretas.aims.i18n.NotificationTexts;
 import com.cretas.aims.dto.report.PlanCostVarianceDTO;
 import com.cretas.aims.dto.yield.MaterialBalanceTableDTO;
 import com.cretas.aims.entity.ProductionBatch;
@@ -110,7 +112,7 @@ class DailyReconcileEndToEndContractTest {
 
         assertThat(savedCases).hasSize(1);
         assertThat(savedCases.get(0).getOwnerUserId()).isEqualTo(7L);   // 按工厂配置派人
-        verify(notifications).notifyUser(eq1("F1"), eq1(7L), contains1("成本差异"), contains1("PL-1"));  // 推到负责人
+        verify(notifications).notifyUser(eq1("F1"), eq1(7L), com.cretas.aims.i18n.NotificationTexts.zhHas("成本差异", "PL-1"));  // 推到负责人
         assertThat(savedRuns).hasSize(1);
         DailyReconcileRun run = savedRuns.get(0);
         assertThat(run.getTriggerSource()).isEqualTo("DAILY_SCAN");
@@ -125,7 +127,7 @@ class DailyReconcileEndToEndContractTest {
         thresholds(new BigDecimal("5"), null);
         when(settings.findCostDeviationOwnersByFactoryId("F1")).thenReturn(List.<Object[]>of(new Object[]{"quality_manager", null, null, null}));
         scheduler.scanConfiguredFactories();
-        verify(notifications).notifyRole(eq1("F1"), eq1("quality_manager"), any(), any());
+        verify(notifications).notifyRole(eq1("F1"), eq1("quality_manager"), any(NotificationText.class));
         assertThat(savedCases.get(0).getOwnerRole()).isEqualTo("quality_manager");
 
         savedCases.clear();
@@ -144,8 +146,8 @@ class DailyReconcileEndToEndContractTest {
         assertThat(savedCases).hasSize(1);
         assertThat(savedCases.get(0).getOwnerUserId()).isNull();
         assertThat(savedCases.get(0).getOwnerRole()).isEqualTo("finance_manager");
-        verify(notifications).notifyRole(eq1("F1"), eq1("finance_manager"), any(), any());
-        verify(notifications, never()).notifyUser(any(), any(), any(), any());
+        verify(notifications).notifyRole(eq1("F1"), eq1("finance_manager"), any(NotificationText.class));
+        NotificationTexts.verifyNoUserNotification(notifications);
         assertThat(new CostDeviationOwnerResolver(settings, users).resolve("F1", ShortageCase.SourceType.COST_VARIANCE).source())
                 .isEqualTo("DEFAULT_USER_GONE");
     }
@@ -231,7 +233,7 @@ class DailyReconcileEndToEndContractTest {
     @Test
     void dailyScan_notificationFailure_isCountedNotSilent() {
         thresholds(new BigDecimal("5"), null);
-        doThrow(new IllegalStateException("db down")).when(notifications).notifyUser(any(), any(), any(), any());
+        doThrow(new IllegalStateException("db down")).when(notifications).notifyUser(any(), any(), any(NotificationText.class));
 
         scheduler.scanConfiguredFactories();
 

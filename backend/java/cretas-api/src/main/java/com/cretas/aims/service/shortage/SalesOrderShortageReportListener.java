@@ -1,5 +1,6 @@
 package com.cretas.aims.service.shortage;
 
+import com.cretas.aims.i18n.NotificationText;
 import com.cretas.aims.dto.orchestration.LineItemMatch;
 import com.cretas.aims.entity.enums.MaterialSupplyMode;
 import com.cretas.aims.entity.inventory.SalesOrder;
@@ -219,12 +220,10 @@ public class SalesOrderShortageReportListener {
             return;
         }
 
-        String title = "缺料告警";
-        String body = String.format(
-                "销售单 %s 财务审核通过, 检测到 %d 个 SKU 成品缺料 / %d 种原料短缺。建议: %d 张采购单 + %d 个生产任务。",
+        NotificationText text = NotificationText.of("shortage.report",
                 salesOrderId, fgShort, matShort, procurement.size(), production.size());
         try {
-            notificationService.notifyRole(factoryId, NOTIFY_ROLE_FACTORY_ADMIN, title, body);
+            notificationService.notifyRole(factoryId, NOTIFY_ROLE_FACTORY_ADMIN, text);
         } catch (Exception e) {
             log.warn("[ShortageReport] notifyRole 失败 (不影响主流程): SO={}, role={}",
                     salesOrderId, NOTIFY_ROLE_FACTORY_ADMIN, e);
@@ -234,8 +233,7 @@ public class SalesOrderShortageReportListener {
     private void notifyFailure(String factoryId, String salesOrderId, String reason) {
         try {
             notificationService.notifyRole(factoryId, NOTIFY_ROLE_FACTORY_ADMIN,
-                    "缺料分析失败",
-                    String.format("销售单 %s 缺料分析异常, 请排查: %s",
+                    NotificationText.of("shortage.failure",
                             salesOrderId, reason != null ? reason : "(unknown)"));
         } catch (Exception e) {
             log.warn("[ShortageReport] notifyFailure 失败: SO={}", salesOrderId, e);

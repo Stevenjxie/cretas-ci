@@ -1,5 +1,6 @@
 package com.cretas.aims.scheduler;
 
+import com.cretas.aims.i18n.NotificationText;
 import com.cretas.aims.entity.Reminder;
 import com.cretas.aims.entity.enums.ReminderStatus;
 import com.cretas.aims.entity.enums.ReminderType;
@@ -114,8 +115,7 @@ public class ReminderScanService {
         notificationService.notifyUser(
                 so.getFactoryId(),
                 so.getSalespersonId(),
-                "[收款提醒] 销售订单 " + so.getOrderNumber(),
-                reminder.getMessage());
+                NotificationText.of("reminder.paymentDue", so.getOrderNumber(), so.getRequiredDeliveryDate()));
 
         return true;
     }

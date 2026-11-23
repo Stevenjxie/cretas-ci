@@ -1,6 +1,8 @@
 package com.cretas.aims.event;
 
+import com.cretas.aims.i18n.NotificationText;
 import com.cretas.aims.entity.Notification;
+import com.cretas.aims.service.notification.NotificationTitles;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.enums.NotificationType;
 import com.cretas.aims.repository.NotificationRepository;
@@ -49,6 +51,12 @@ public class AlertNotificationListener {
     );
 
     @Autowired
+    private com.cretas.aims.i18n.RecipientLocale recipientLocale;
+
+    @Autowired
+    private NotificationTitles notificationTitles;
+
+    @Autowired
     private NotificationRepository notificationRepository;
 
     @Autowired
@@ -92,21 +100,25 @@ public class AlertNotificationListener {
             }
 
             // Build notification title and content
-            String levelLabel = getAlertLevelLabel(event.getLevel());
-            String typeLabel = getAlertTypeLabel(event.getAlertType());
-            String title = String.format("[%s] %s", levelLabel, typeLabel);
-            String content = event.getDescription();
+            // 级别/类型标签按每个收件人的语言渲染；告警描述原样插入
+            NotificationText text = NotificationText.of("alert.production",
+                    alertWord("level", event.getLevel(), "CRITICAL", "WARNING", "INFO"),
+                    alertWord("atype", event.getAlertType(),
+                            "YIELD_DROP", "COST_SPIKE", "OEE_LOW", "QUALITY_FAIL"),
+                    event.getDescription(), event.getAlertId());
             NotificationType notificationType = isCritical ? NotificationType.ALERT : NotificationType.WARNING;
+            var languages = recipientLocale.forRecipients(factoryId, targetUsers);
 
             // Create a notification for each target user
             int createdCount = 0;
             for (User user : targetUsers) {
                 try {
+                    String lang = languages.get(user.getId());
                     Notification notification = Notification.builder()
                             .factoryId(factoryId)
                             .userId(user.getId())
-                            .title(title)
-                            .content(content)
+                            .title(text.title(lang))
+                            .content(text.body(lang))
                             .type(notificationType)
                             .isRead(false)
                             .source("ALERT")
@@ -114,7 +126,7 @@ public class AlertNotificationListener {
                             .actionUrl("/production/alerts/" + event.getAlertId())
                             .build();
 
-                    notificationRepository.save(notification);
+                    notificationRepository.save(notificationTitles.fitForInsert(notification));
                     createdCount++;
                 } catch (Exception e) {
                     log.warn("为用户 {} 创建通知失败: {}", user.getId(), e.getMessage());
@@ -129,30 +141,12 @@ public class AlertNotificationListener {
         }
     }
 
-    /**
-     * Get a Chinese display label for alert level.
-     */
-    private String getAlertLevelLabel(String level) {
-        if (level == null) return "信息";
-        switch (level) {
-            case "CRITICAL": return "严重";
-            case "WARNING": return "警告";
-            case "INFO": return "信息";
-            default: return level;
+    /** 已知值取公用词键；未知值原样显示（与改前一致：default -> 原值）。level 为空时用 level.default。 */
+    private static Object alertWord(String group, String value, String... known) {
+        if (value == null) return NotificationText.word(group + ".default");
+        for (String k : known) {
+            if (k.equals(value)) return NotificationText.word(group + "." + value);
         }
-    }
-
-    /**
-     * Get a Chinese display label for alert type.
-     */
-    private String getAlertTypeLabel(String alertType) {
-        if (alertType == null) return "生产异常";
-        switch (alertType) {
-            case "YIELD_DROP": return "良率下降";
-            case "COST_SPIKE": return "成本飙升";
-            case "OEE_LOW": return "OEE过低";
-            case "QUALITY_FAIL": return "质量不达标";
-            default: return alertType;
-        }
+        return value;
     }
 }

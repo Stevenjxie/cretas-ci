@@ -1,5 +1,6 @@
 package com.cretas.aims.scheduler;
 
+import com.cretas.aims.i18n.NotificationText;
 import com.cretas.aims.entity.foodsafety.ColdChainAlert;
 import com.cretas.aims.entity.foodsafety.ColdChainEquipment;
 import com.cretas.aims.entity.foodsafety.ColdChainTempReading;
@@ -191,24 +192,15 @@ public class ColdChainMonitoringScheduler {
 
     private void notifyAlert(ColdChainEquipment eq, ColdChainAlert alert) {
         String emoji = "CRITICAL".equals(alert.getSeverity()) ? "⛔" : "🚨";
-        String title = String.format("%s 冷链温控偏离 — %s (%s)",
-                emoji, eq.getEquipmentCode(), eq.getEquipmentName());
-        String body = String.format(
-                "冷链温度偏离报警 (factory=%s)\n" +
-                        "设备: %s (%s, %s)\n位置: %s\n" +
-                        "目标温度: %s ~ %s%s\n" +
-                        "偏离极值: %s ~ %s%s\n持续: %d min\n" +
-                        "严重等级: %s\n报警 id: %d\n\n" +
-                        "%s 请立即检查设备并确认报警原因",
-                eq.getFactoryId(),
-                eq.getEquipmentCode(), eq.getEquipmentName(), eq.getType(),
+        NotificationText text = NotificationText.of("coldchain.deviation",
+                emoji, eq.getEquipmentCode(), eq.getEquipmentName(),
+                eq.getFactoryId(), eq.getType(),
                 eq.getLocation() != null ? eq.getLocation() : "-",
                 eq.getTargetTempMin(), eq.getTargetTempMax(), eq.getUnit(),
-                alert.getMinTemp(), alert.getMaxTemp(), eq.getUnit(),
-                alert.getDurationMinutes(), alert.getSeverity(), alert.getId(),
-                emoji);
+                alert.getMinTemp(), alert.getMaxTemp(),
+                alert.getDurationMinutes(), alert.getSeverity(), alert.getId());
         try {
-            notificationService.notifyRole(eq.getFactoryId(), NOTIFY_ROLE, title, body);
+            notificationService.notifyRole(eq.getFactoryId(), NOTIFY_ROLE, text);
         } catch (Exception e) {
             log.warn("[ColdChainMonitoringScheduler] 通知失败 (id={}): {}",
                     alert.getId(), e.getMessage());

@@ -1,5 +1,6 @@
 package com.cretas.aims.event.listener;
 
+import com.cretas.aims.i18n.NotificationText;
 import com.cretas.aims.dto.bom.CreateBomRecipeRequest;
 import com.cretas.aims.entity.RawMaterialType;
 import com.cretas.aims.entity.bom.BomRecipe;
@@ -255,16 +256,11 @@ public class SampleApprovedEventListener {
     private void notifySalesManager(SampleApprovedEvent event, ProductSample sample,
                                      QuotationTask task, String bomRecipeId) {
         try {
-            String title = "样品审核通过";
-            String body = bomRecipeId != null
-                    ? String.format(
-                            "样品 [%s] %s 已审核通过. BOM 草稿已自动生成 (id=%s), 报价任务 [%s] 等待报价员处理. 请尽快联系客户确认报价.",
-                            sample.getSampleCode(), sample.getName(), bomRecipeId, task.getTaskNumber())
-                    : String.format(
-                            "样品 [%s] %s 已审核通过, 报价任务 [%s] 等待报价员处理. 注: BOM 需研发员手动建立 (sample 缺 productTypeId 或主原料未在字典).",
-                            sample.getSampleCode(), sample.getName(), task.getTaskNumber());
+            NotificationText text = NotificationText.of(
+                    bomRecipeId != null ? "sampleApproved.withBom" : "sampleApproved.noBom",
+                    sample.getSampleCode(), sample.getName(), bomRecipeId, task.getTaskNumber());
 
-            notificationService.notifyRole(event.getFactoryId(), "SALES_MANAGER", title, body);
+            notificationService.notifyRole(event.getFactoryId(), "SALES_MANAGER", text);
             log.info("销售主管通知发送 (via NotificationService.notifyRole): factoryId={}, sampleId={}",
                     event.getFactoryId(), sample.getId());
         } catch (Exception e) {

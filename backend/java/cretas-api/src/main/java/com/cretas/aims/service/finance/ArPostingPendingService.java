@@ -1,5 +1,6 @@
 package com.cretas.aims.service.finance;
 
+import com.cretas.aims.i18n.NotificationText;
 import com.cretas.aims.entity.enums.ArApTransactionType;
 import com.cretas.aims.entity.finance.ArPostingPending;
 import com.cretas.aims.entity.finance.ArPostingPendingStatus;
@@ -270,12 +271,12 @@ public class ArPostingPendingService {
         try {
             // 告警自己一个事务: notifyRole 是 @Transactional, 它抛异常不能牵连待补账记录
             newTx().executeWithoutResult(s -> notificationService.notifyRole(row.getFactoryId(), ALERT_ROLE,
-                    "[严重] 发货应收挂账失败, 需补账",
-                    "发货单 " + (row.getDeliveryNumber() != null ? row.getDeliveryNumber() : row.getDeliveryId())
-                            + " 已发货, 但应收未能自动挂账"
-                            + (row.getAmount() != null ? "(应挂金额 " + row.getAmount().toPlainString() + ")" : "")
-                            + "。原因: " + row.getFailureReason()
-                            + "。请到待补账列表处理, 编号 " + row.getId()));
+                    NotificationText.of("arPosting.failed",
+                            row.getDeliveryNumber() != null ? row.getDeliveryNumber() : row.getDeliveryId(),
+                            row.getAmount() != null
+                                    ? NotificationText.lazy("arPosting.failed.amount", row.getAmount().toPlainString())
+                                    : "",
+                            row.getFailureReason(), row.getId())));
         } catch (RuntimeException e) {
             log.error("待补账告警发送失败(记录已保存): pendingId={}", row.getId(), e);
         }

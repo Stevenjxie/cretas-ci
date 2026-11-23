@@ -1,5 +1,6 @@
 package com.cretas.aims.event;
 
+import com.cretas.aims.i18n.NotificationText;
 import com.cretas.aims.entity.alerts.AlertEvent;
 import com.cretas.aims.entity.alerts.AlertRule;
 import com.cretas.aims.entity.alerts.AlertSeverity;
@@ -113,8 +114,12 @@ public class AlertEventNotificationListener {
         boolean wantsSms = channelsRaw != null && channelsRaw.stream().anyMatch(c -> "SMS".equalsIgnoreCase(c));
 
         boolean isHigh = event.getSeverity() == AlertSeverity.HIGH;
-        String title = String.format("[%s] %s", severityLabel(event.getSeverity()), ruleTitle(rule));
-        String body = event.getMessage();
+        // 严重度标签、规则名兜底词按收件语言渲染；规则名和事件消息是工厂/规则自己的文本，原样插入
+        NotificationText text = NotificationText.of("alert.event",
+                NotificationText.word(severityWord(event.getSeverity())),
+                Optional.ofNullable(rule.getRuleName()).filter(s -> !s.isBlank())
+                        .<Object>map(s -> s).orElse(NotificationText.word("alertNone")),
+                event.getMessage(), event.getId());
 
         int recipientRoleCount = 0;
         for (String roleCode : notifyRoles) {
@@ -127,13 +132,13 @@ public class AlertEventNotificationListener {
                     // DB-persist (in-app) + SMS-if-configured (graceful degrade
                     // already built into AliyunSmsNotificationServiceImpl —
                     // unconfigured → warns + skips SMS, still persists in-app).
-                    notificationService.notifyRole(event.getFactoryId(), roleCode, title, body);
+                    notificationService.notifyRole(event.getFactoryId(), roleCode, text);
                     recordSmsAudit(event, roleCode);
                 } else if (wantsInApp) {
                     // Guaranteed in-app-only — bypasses whatever the global
                     // notification.gateway is set to, so MID/LOW severity never
                     // triggers SMS regardless of prod config (SMS fatigue guard).
-                    dbNotificationServiceImpl.notifyRole(event.getFactoryId(), roleCode, title, body);
+                    dbNotificationServiceImpl.notifyRole(event.getFactoryId(), roleCode, text);
                 }
             } catch (Exception e) {
                 log.error("[AlertEventNotificationListener] 推送失败: eventId={}, role={}",
@@ -171,16 +176,7 @@ public class AlertEventNotificationListener {
         }
     }
 
-    private static String severityLabel(AlertSeverity severity) {
-        if (severity == null) return "提醒";
-        return switch (severity) {
-            case HIGH -> "严重";
-            case MID -> "警告";
-            case LOW -> "提示";
-        };
-    }
-
-    private static String ruleTitle(AlertRule rule) {
-        return Optional.ofNullable(rule.getRuleName()).filter(s -> !s.isBlank()).orElse("经营预警");
+    private static String severityWord(AlertSeverity severity) {
+        return severity == null ? "sev.default" : "sev." + severity.name();
     }
 }

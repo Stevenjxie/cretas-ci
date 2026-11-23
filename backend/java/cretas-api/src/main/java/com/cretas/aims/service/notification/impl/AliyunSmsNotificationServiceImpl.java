@@ -5,6 +5,7 @@ import com.aliyun.dysmsapi20170525.models.SendSmsRequest;
 import com.aliyun.dysmsapi20170525.models.SendSmsResponse;
 import com.aliyun.teaopenapi.models.Config;
 import com.cretas.aims.entity.User;
+import com.cretas.aims.i18n.NotificationText;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.service.notification.NotificationService;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -138,12 +139,35 @@ public class AliyunSmsNotificationServiceImpl implements NotificationService {
         }
     }
 
+    /** 短信模板本身是外部审批模板，不改；站内通知与短信变量用同一收件语言渲染。 */
+    @Override
+    public void notifyRole(String factoryId, String roleCode, NotificationText text) {
+        String lang = dbDelegate.factoryLanguage(factoryId);
+        String title = text.title(lang);
+        String body = text.body(lang);
+        dbDelegate.notifyLocalizedRole(factoryId, roleCode, title, body, lang);
+        sendRoleSms(factoryId, roleCode, title, body);
+    }
+
+    @Override
+    public void notifyUser(String factoryId, Long userId, NotificationText text) {
+        String lang = dbDelegate.userLanguage(factoryId, userId);
+        notifyUser(factoryId, userId, text.title(lang), text.body(lang));
+    }
+
+    @Override
+    public void broadcastFactory(String factoryId, NotificationText text) {
+        String lang = dbDelegate.factoryLanguage(factoryId);
+        broadcastFactory(factoryId, text.title(lang), text.body(lang));
+    }
+
     @Override
     public void notifyRole(String factoryId, String roleCode, String title, String body) {
-        // 1. 持久化 (复用 DbNotificationServiceImpl)
         dbDelegate.notifyRole(factoryId, roleCode, title, body);
+        sendRoleSms(factoryId, roleCode, title, body);
+    }
 
-        // 2. 查 role 下用户 + 群发 SMS
+    private void sendRoleSms(String factoryId, String roleCode, String title, String body) {
         if (!smsEnabled) {
             return;
         }

@@ -1,5 +1,7 @@
 package com.cretas.aims.service.inventory.impl;
 
+import com.cretas.aims.i18n.NotificationText;
+import com.cretas.aims.i18n.NotificationTexts;
 import com.cretas.aims.entity.config.ApprovalWorkflow;
 import com.cretas.aims.entity.enums.PurchaseOrderStatus;
 import com.cretas.aims.entity.inventory.PurchaseOrder;
@@ -166,7 +168,7 @@ class PurchaseServiceWorkflowIntegrationTest {
         assertNotNull(result.getApprovedAt());
 
         // Notification should NOT be triggered (no PENDING_FINANCE_REVIEW transition).
-        verify(notificationService, never()).notifyRole(anyString(), anyString(), anyString(), anyString());
+        NotificationTexts.verifyNoRoleNotification(notificationService);
     }
 
     @Test
@@ -212,7 +214,7 @@ class PurchaseServiceWorkflowIntegrationTest {
         // notifyRole 应被调用 1 次 — finance_manager
         ArgumentCaptor<String> roleCaptor = ArgumentCaptor.forClass(String.class);
         verify(notificationService, times(1))
-                .notifyRole(eq(FACTORY_ID), roleCaptor.capture(), anyString(), anyString());
+                .notifyRole(eq(FACTORY_ID), roleCaptor.capture(), any(NotificationText.class));
         assertEquals("finance_manager", roleCaptor.getValue());
 
         // 走的是 resume(transitionNode), 且绝不从 approve 端点起实例

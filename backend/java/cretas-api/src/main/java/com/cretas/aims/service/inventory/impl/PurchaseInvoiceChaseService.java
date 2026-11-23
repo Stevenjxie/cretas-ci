@@ -1,5 +1,6 @@
 package com.cretas.aims.service.inventory.impl;
 
+import com.cretas.aims.i18n.NotificationText;
 import com.cretas.aims.entity.FactorySettings;
 import com.cretas.aims.entity.enums.FactoryUserRole;
 import com.cretas.aims.entity.enums.PurchaseInvoiceChaseLevel;
@@ -127,21 +128,18 @@ public class PurchaseInvoiceChaseService {
 
     private void pushNotifications(String factoryId, PurchaseOrder po, LocalDate dueDate,
                                    long daysOverdue, PurchaseInvoiceChaseLevel level) {
-        String title = "[采购催票] 采购订单 " + po.getOrderNumber() + " 未到票";
-        String body = String.format("采购订单 %s 已超过到票期限 %s 天，最晚到票日 %s，请跟进供应商发票并完成核销。",
-                po.getOrderNumber(), daysOverdue, dueDate);
+        NotificationText text = NotificationText.of("invoiceChase", po.getOrderNumber(), daysOverdue, dueDate);
 
         notificationService.notifyRole(
-                factoryId, FactoryUserRole.procurement_manager.name(), title, body);
+                factoryId, FactoryUserRole.procurement_manager.name(), text);
         notificationService.notifyRole(
-                factoryId, FactoryUserRole.finance_manager.name(), title, body);
+                factoryId, FactoryUserRole.finance_manager.name(), text);
 
         if (level == PurchaseInvoiceChaseLevel.ESCALATED) {
             notificationService.notifyRole(
                     factoryId,
                     FactoryUserRole.factory_super_admin.name(),
-                    "[采购催票升级] 采购订单 " + po.getOrderNumber() + " 长期未到票",
-                    body);
+                    NotificationText.of("invoiceChaseEscalated", po.getOrderNumber(), daysOverdue, dueDate));
         }
     }
 

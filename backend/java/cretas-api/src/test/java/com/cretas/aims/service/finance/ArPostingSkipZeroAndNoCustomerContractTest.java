@@ -1,5 +1,8 @@
 package com.cretas.aims.service.finance;
 
+import com.cretas.aims.i18n.NotificationText;
+import com.cretas.aims.i18n.NotificationTexts;
+import static com.cretas.aims.i18n.NotificationTexts.zhHas;
 import com.cretas.aims.entity.enums.SalesDeliveryStatus;
 import com.cretas.aims.entity.enums.SalesOrderStatus;
 import com.cretas.aims.entity.finance.ArApTransaction;
@@ -120,7 +123,7 @@ class ArPostingSkipZeroAndNoCustomerContractTest {
             assertThat(trace.get(0).getDeliveryId()).isEqualTo(DELIVERY_ID);
             assertThat(trace.get(0).getResolvedAt()).isNotNull();
             assertThat(trace.get(0).getAmount()).isEqualByComparingTo("0");
-            verify(notificationService, never()).notifyRole(anyString(), anyString(), anyString(), anyString());
+            NotificationTexts.verifyNoRoleNotification(notificationService);
             verify(arApService, never()).recordReceivableIfAbsent(any(), any(), any(), any(), any(), any(), any(), any(), any());
         }
     }
@@ -137,7 +140,7 @@ class ArPostingSkipZeroAndNoCustomerContractTest {
 
         assertThat(shipped.getStatus()).isEqualTo(SalesDeliveryStatus.SHIPPED);
         assertThat(openPending()).hasSize(1);
-        verify(notificationService).notifyRole(eq(F), eq("finance_manager"), contains("挂账失败"), anyString());
+        verify(notificationService).notifyRole(eq(F), eq("finance_manager"), zhHas("挂账失败"));
     }
 
     @Test
@@ -151,7 +154,7 @@ class ArPostingSkipZeroAndNoCustomerContractTest {
         shipInTx(sales);
 
         assertThat(openPending()).hasSize(1);
-        verify(notificationService).notifyRole(eq(F), eq("finance_manager"), contains("挂账失败"), anyString());
+        verify(notificationService).notifyRole(eq(F), eq("finance_manager"), zhHas("挂账失败"));
     }
 
     @Test
@@ -167,7 +170,7 @@ class ArPostingSkipZeroAndNoCustomerContractTest {
             shipInTx(sales);
 
             assertThat(openPending()).as(zero).hasSize(1);
-            verify(notificationService).notifyRole(eq(F), eq("finance_manager"), contains("挂账失败"), anyString());
+            verify(notificationService).notifyRole(eq(F), eq("finance_manager"), zhHas("挂账失败"));
         }
     }
 
@@ -186,7 +189,7 @@ class ArPostingSkipZeroAndNoCustomerContractTest {
         List<ArPostingPending> all = pendingRepo.findAll();
         assertThat(all).hasSize(1);
         assertThat(all.get(0).getStatus()).isEqualTo(ArPostingPendingStatus.RESOLVED);
-        verify(notificationService, never()).notifyRole(anyString(), anyString(), anyString(), anyString());
+        NotificationTexts.verifyNoRoleNotification(notificationService);
     }
 
     @Test
@@ -200,7 +203,7 @@ class ArPostingSkipZeroAndNoCustomerContractTest {
         shipInTx(sales);
 
         assertThat(openPending()).hasSize(1);
-        verify(notificationService).notifyRole(eq(F), eq("finance_manager"), contains("挂账失败"), anyString());
+        verify(notificationService).notifyRole(eq(F), eq("finance_manager"), zhHas("挂账失败"));
     }
 
     @Test
@@ -216,7 +219,7 @@ class ArPostingSkipZeroAndNoCustomerContractTest {
             assertThat(shipped.getStatus()).isEqualTo(SalesDeliveryStatus.SHIPPED);
             assertThat(openPending()).as("customer=[" + customer + "]: 落待补账").hasSize(1);
             assertThat(openPending().get(0).getFailureReason()).contains("没有客户");
-            verify(notificationService).notifyRole(eq(F), eq("finance_manager"), contains("挂账失败"), anyString());
+            verify(notificationService).notifyRole(eq(F), eq("finance_manager"), zhHas("挂账失败"));
             verify(arApService, never()).recordReceivableIfAbsent(any(), any(), any(), any(), any(), any(), any(), any(), any());
         }
     }
@@ -231,7 +234,7 @@ class ArPostingSkipZeroAndNoCustomerContractTest {
         assertThat(pendingRepo.findAll()).hasSize(1);
         assertThat(service.list(F, ArPostingPendingStatus.PENDING, 1, 20).getTotalElements()).isZero();
         assertThat(service.list(F, ArPostingPendingStatus.RESOLVED, 1, 20).getTotalElements()).isEqualTo(1);
-        verify(notificationService, never()).notifyRole(anyString(), anyString(), anyString(), anyString());
+        NotificationTexts.verifyNoRoleNotification(notificationService);
     }
 
     @Test
@@ -287,7 +290,7 @@ class ArPostingSkipZeroAndNoCustomerContractTest {
         verify(failing).recordNoPostingNeeded(eq(F), eq(DELIVERY_ID), any(), any(), any(), any(), any(), any(),
                 eq("ZERO_AMOUNT"), any());
         assertThat(pendingRepo.findAll()).as("发货事务回滚: 标记行与待补账都没有").isEmpty();
-        verify(notificationService, never()).notifyRole(anyString(), anyString(), anyString(), anyString());
+        NotificationTexts.verifyNoRoleNotification(notificationService);
         verify(arApService, never()).recordReceivableIfAbsent(any(), any(), any(), any(), any(), any(), any(), any(), any());
     }
 
@@ -311,7 +314,7 @@ class ArPostingSkipZeroAndNoCustomerContractTest {
         assertThat(open).hasSize(1);
         assertThat(open.get(0).getFailureReason()).contains("不属于本工厂");
         assertThat(open.get(0).getCustomerId()).as("不把别厂订单的客户写进待补账").isNull();
-        verify(notificationService).notifyRole(eq(F), eq("finance_manager"), contains("挂账失败"), anyString());
+        verify(notificationService).notifyRole(eq(F), eq("finance_manager"), zhHas("挂账失败"));
         verify(arApService, never()).recordReceivableIfAbsent(any(), any(), any(), any(), any(), any(), any(), any(), any());
     }
 
@@ -331,7 +334,7 @@ class ArPostingSkipZeroAndNoCustomerContractTest {
         assertThat(shipped.getItems().get(1).getUnitPrice()).as("缺价行已回填").isEqualByComparingTo("100");
         assertThat(shipped.getTotalAmount()).as("头额按回填后重算").isEqualByComparingTo("600");
         assertThat(openPending()).isEmpty();
-        verify(notificationService, never()).notifyRole(anyString(), anyString(), anyString(), anyString());
+        NotificationTexts.verifyNoRoleNotification(notificationService);
     }
 
     @Test
@@ -350,7 +353,7 @@ class ArPostingSkipZeroAndNoCustomerContractTest {
         List<ArPostingPending> open = openPending();
         assertThat(open).hasSize(1);
         assertThat(open.get(0).getFailureReason()).contains("缺单价");
-        verify(notificationService).notifyRole(eq(F), eq("finance_manager"), contains("挂账失败"), anyString());
+        verify(notificationService).notifyRole(eq(F), eq("finance_manager"), zhHas("挂账失败"));
     }
 
     @Test
@@ -383,7 +386,7 @@ class ArPostingSkipZeroAndNoCustomerContractTest {
         assertThat(open).hasSize(1);
         assertThat(open.get(0).getFailureReason()).contains("数据库写入失败");
         assertThat(open.get(0).getAmount()).isEqualByComparingTo("200.00");
-        verify(notificationService).notifyRole(eq(F), eq("finance_manager"), contains("挂账失败"), anyString());
+        verify(notificationService).notifyRole(eq(F), eq("finance_manager"), zhHas("挂账失败"));
     }
 
     @Test
@@ -397,7 +400,7 @@ class ArPostingSkipZeroAndNoCustomerContractTest {
         shipInTx(sales);
 
         assertThat(openPending()).hasSize(1);
-        verify(notificationService).notifyRole(eq(F), eq("finance_manager"), contains("挂账失败"), anyString());
+        verify(notificationService).notifyRole(eq(F), eq("finance_manager"), zhHas("挂账失败"));
     }
 
     @Test
@@ -414,7 +417,7 @@ class ArPostingSkipZeroAndNoCustomerContractTest {
         List<ArPostingPending> open = openPending();
         assertThat(open).hasSize(1);
         assertThat(open.get(0).getFailureReason()).contains("销售订单不存在");
-        verify(notificationService).notifyRole(eq(F), eq("finance_manager"), contains("挂账失败"), anyString());
+        verify(notificationService).notifyRole(eq(F), eq("finance_manager"), zhHas("挂账失败"));
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.cretas.aims.service.shortage;
 
+import com.cretas.aims.i18n.NotificationText;
 import com.cretas.aims.dto.report.PlanCostVarianceDTO;
 import com.cretas.aims.dto.yield.MaterialBalanceTableDTO;
 import com.cretas.aims.entity.shortage.CostDeviationCaseDetail;
@@ -88,6 +89,18 @@ public final class CostDeviationExplanation {
                 + ", 读数 " + plain(d.getMetricPct()) + "% (阈值 " + plain(d.getThresholdPct()) + "%)"
                 + (d.getUnknownItemCount() > 0 ? ", 另有 " + d.getUnknownItemCount() + " 项算不出" : "")
                 + "。请在「成本损耗异常」里核查并给出处理结果。";
+    }
+
+    /** 站内通知用：同样的内容，发送时按收件语言渲染（中文与 {@link #notificationBody} 逐字一致）。 */
+    public static NotificationText notificationText(ShortageCase.SourceType type, CostDeviationCaseDetail d) {
+        boolean variance = type == ShortageCase.SourceType.COST_VARIANCE;
+        return NotificationText.of(variance ? "costDeviation.variance" : "costDeviation.loss",
+                NotificationText.word(variance ? "cost" : "balance"),
+                d.getPlanNumber() != null ? d.getPlanNumber() : d.getPlanId(),
+                plain(d.getMetricPct()), plain(d.getThresholdPct()),
+                d.getUnknownItemCount() > 0
+                        ? NotificationText.lazy("costDeviation.unknownItems", d.getUnknownItemCount())
+                        : "");
     }
 
     private static String plain(BigDecimal v) {

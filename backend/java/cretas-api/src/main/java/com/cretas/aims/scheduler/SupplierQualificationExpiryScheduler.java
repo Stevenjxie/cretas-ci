@@ -1,5 +1,6 @@
 package com.cretas.aims.scheduler;
 
+import com.cretas.aims.i18n.NotificationText;
 import com.cretas.aims.entity.foodsafety.SupplierQualification;
 import com.cretas.aims.repository.FactoryRepository;
 import com.cretas.aims.repository.foodsafety.SupplierQualificationRepository;
@@ -137,16 +138,11 @@ public class SupplierQualificationExpiryScheduler {
     }
 
     private void notifyExpired(SupplierQualification q, String previousStatus) {
-        String title = String.format("⛔ 供应商资质已过期 — %s (%s)",
-                q.getQualificationType(), q.getCertificateNumber());
-        String body = String.format(
-                "供应商资质过期警告 (factory=%s, supplier=%s)\n"
-                        + "类型: %s\n证号: %s\n过期日: %s\n之前状态: %s → 已自动迁移 EXPIRED\n\n"
-                        + "⛔ 此供应商相关采购单建议立即审查. 续期或选择替代供应商.",
-                q.getFactoryId(), q.getSupplierId(), q.getQualificationType(),
-                q.getCertificateNumber(), q.getExpiryDate(), previousStatus);
+        NotificationText text = NotificationText.of("supplierQual.expired",
+                q.getQualificationType(), q.getCertificateNumber(), q.getFactoryId(), q.getSupplierId(),
+                q.getExpiryDate(), previousStatus);
         try {
-            notificationService.notifyRole(q.getFactoryId(), NOTIFY_ROLE, title, body);
+            notificationService.notifyRole(q.getFactoryId(), NOTIFY_ROLE, text);
         } catch (Exception e) {
             log.warn("[SupplierQualificationExpiryScheduler] 通知失败 (id={}): {}",
                     q.getId(), e.getMessage());
@@ -155,16 +151,11 @@ public class SupplierQualificationExpiryScheduler {
 
     private void notifyUrgent(SupplierQualification q) {
         long days = ChronoUnit.DAYS.between(LocalDate.now(), q.getExpiryDate());
-        String title = String.format("🔴 紧急: 供应商资质 %d 天内过期 — %s",
-                days, q.getQualificationType());
-        String body = String.format(
-                "供应商资质 7 天内将过期 (factory=%s, supplier=%s)\n"
-                        + "类型: %s\n证号: %s\n过期日: %s (剩 %d 天)\n\n"
-                        + "🔴 紧急: 立即联系供应商续期, 否则采购单会被 BLOCKING.",
-                q.getFactoryId(), q.getSupplierId(), q.getQualificationType(),
-                q.getCertificateNumber(), q.getExpiryDate(), days);
+        NotificationText text = NotificationText.of("supplierQual.urgent",
+                q.getQualificationType(), q.getCertificateNumber(), q.getFactoryId(), q.getSupplierId(),
+                q.getExpiryDate(), days);
         try {
-            notificationService.notifyRole(q.getFactoryId(), NOTIFY_ROLE, title, body);
+            notificationService.notifyRole(q.getFactoryId(), NOTIFY_ROLE, text);
         } catch (Exception e) {
             log.warn("[SupplierQualificationExpiryScheduler] 通知失败 (id={}): {}",
                     q.getId(), e.getMessage());
@@ -173,16 +164,11 @@ public class SupplierQualificationExpiryScheduler {
 
     private void notifyWarning(SupplierQualification q) {
         long days = ChronoUnit.DAYS.between(LocalDate.now(), q.getExpiryDate());
-        String title = String.format("🟡 供应商资质 %d 天内过期 — %s",
-                days, q.getQualificationType());
-        String body = String.format(
-                "供应商资质 30 天内将过期 (factory=%s, supplier=%s)\n"
-                        + "类型: %s\n证号: %s\n过期日: %s (剩 %d 天)\n\n"
-                        + "🟡 提前预警: 建议联系供应商安排续期手续.",
-                q.getFactoryId(), q.getSupplierId(), q.getQualificationType(),
-                q.getCertificateNumber(), q.getExpiryDate(), days);
+        NotificationText text = NotificationText.of("supplierQual.warning",
+                q.getQualificationType(), q.getCertificateNumber(), q.getFactoryId(), q.getSupplierId(),
+                q.getExpiryDate(), days);
         try {
-            notificationService.notifyRole(q.getFactoryId(), NOTIFY_ROLE, title, body);
+            notificationService.notifyRole(q.getFactoryId(), NOTIFY_ROLE, text);
         } catch (Exception e) {
             log.warn("[SupplierQualificationExpiryScheduler] 通知失败 (id={}): {}",
                     q.getId(), e.getMessage());

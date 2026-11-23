@@ -1,5 +1,7 @@
 package com.cretas.aims.service.inventory;
 
+import com.cretas.aims.i18n.NotificationText;
+import com.cretas.aims.i18n.NotificationTexts;
 import com.cretas.aims.entity.FactorySettings;
 import com.cretas.aims.entity.enums.FactoryUserRole;
 import com.cretas.aims.entity.enums.PurchaseInvoiceChaseLevel;
@@ -78,9 +80,9 @@ class PurchaseInvoiceChaseServiceTest {
 
         assertEquals(1, pushed);
         verify(notificationService).notifyRole(eq(FACTORY_ID),
-                eq(FactoryUserRole.procurement_manager.name()), any(), any());
+                eq(FactoryUserRole.procurement_manager.name()), any(NotificationText.class));
         verify(notificationService).notifyRole(eq(FACTORY_ID),
-                eq(FactoryUserRole.finance_manager.name()), any(), any());
+                eq(FactoryUserRole.finance_manager.name()), any(NotificationText.class));
 
         ArgumentCaptor<PurchaseInvoiceChaseLog> captor =
                 ArgumentCaptor.forClass(PurchaseInvoiceChaseLog.class);
@@ -103,7 +105,7 @@ class PurchaseInvoiceChaseServiceTest {
 
         assertEquals(1, pushed);
         verify(notificationService).notifyRole(eq(FACTORY_ID),
-                eq(FactoryUserRole.factory_super_admin.name()), any(), any());
+                eq(FactoryUserRole.factory_super_admin.name()), any(NotificationText.class));
 
         ArgumentCaptor<PurchaseInvoiceChaseLog> captor =
                 ArgumentCaptor.forClass(PurchaseInvoiceChaseLog.class);
@@ -126,9 +128,9 @@ class PurchaseInvoiceChaseServiceTest {
 
         assertEquals(1, pushed);
         verify(notificationService).notifyRole(eq(FACTORY_ID),
-                eq(FactoryUserRole.procurement_manager.name()), any(), any());
+                eq(FactoryUserRole.procurement_manager.name()), any(NotificationText.class));
         verify(notificationService).notifyRole(eq(FACTORY_ID),
-                eq(FactoryUserRole.finance_manager.name()), any(), any());
+                eq(FactoryUserRole.finance_manager.name()), any(NotificationText.class));
     }
 
     @Test
@@ -144,7 +146,7 @@ class PurchaseInvoiceChaseServiceTest {
         int pushed = service.scanFactory(FACTORY_ID, TODAY);
 
         assertEquals(0, pushed);
-        verify(notificationService, never()).notifyRole(any(), any(), any(), any());
+        NotificationTexts.verifyNoRoleNotification(notificationService);
         verify(chaseLogRepository, never()).save(any());
     }
 
@@ -160,7 +162,7 @@ class PurchaseInvoiceChaseServiceTest {
         int pushed = service.scanFactory(FACTORY_ID, TODAY);
 
         assertEquals(0, pushed);
-        verify(notificationService, never()).notifyRole(any(), any(), any(), any());
+        NotificationTexts.verifyNoRoleNotification(notificationService);
         verify(chaseLogRepository, never()).save(any());
     }
 
@@ -183,7 +185,7 @@ class PurchaseInvoiceChaseServiceTest {
 
         assertEquals(1, pushed);
         verify(notificationService).notifyRole(eq(FACTORY_ID),
-                eq(FactoryUserRole.procurement_manager.name()), any(), any());
+                eq(FactoryUserRole.procurement_manager.name()), any(NotificationText.class));
     }
 
     private PurchaseOrder purchaseOrder(String id, String orderNumber, LocalDate orderDate,

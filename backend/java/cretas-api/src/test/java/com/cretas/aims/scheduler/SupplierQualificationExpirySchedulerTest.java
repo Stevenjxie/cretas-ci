@@ -1,5 +1,7 @@
 package com.cretas.aims.scheduler;
 
+import com.cretas.aims.i18n.NotificationText;
+import com.cretas.aims.i18n.NotificationTexts;
 import com.cretas.aims.entity.foodsafety.SupplierQualification;
 import com.cretas.aims.repository.FactoryRepository;
 import com.cretas.aims.repository.foodsafety.SupplierQualificationRepository;
@@ -59,7 +61,7 @@ class SupplierQualificationExpirySchedulerTest {
         ReflectionTestUtils.setField(scheduler, "enabled", false);
         scheduler.dailyExpiryCheck();
         verify(qualificationRepository, never()).findAllExpiredByStatusIn(anyList(), any());
-        verify(notificationService, never()).notifyRole(anyString(), anyString(), anyString(), anyString());
+        NotificationTexts.verifyNoRoleNotification(notificationService);
     }
 
     @Test
@@ -83,7 +85,7 @@ class SupplierQualificationExpirySchedulerTest {
         verify(qualificationRepository, times(1)).save(any(SupplierQualification.class));
         // 应该发了通知 (notifyExpired)
         verify(notificationService, times(1)).notifyRole(
-                anyString(), anyString(), anyString(), anyString());
+                anyString(), anyString(), any(NotificationText.class));
     }
 
     @Test
@@ -109,7 +111,7 @@ class SupplierQualificationExpirySchedulerTest {
         scheduler.dailyExpiryCheck();
         assertEquals("EXPIRING", q.getStatus());
         verify(notificationService, atLeastOnce()).notifyRole(
-                anyString(), anyString(), anyString(), anyString());
+                anyString(), anyString(), any(NotificationText.class));
     }
 
     @Test
@@ -134,7 +136,7 @@ class SupplierQualificationExpirySchedulerTest {
         assertEquals("EXPIRING", q.getStatus());
         // 1 notification (warning only, not urgent)
         verify(notificationService, times(1)).notifyRole(
-                anyString(), anyString(), anyString(), anyString());
+                anyString(), anyString(), any(NotificationText.class));
     }
 
     @Test
@@ -160,7 +162,7 @@ class SupplierQualificationExpirySchedulerTest {
         assertEquals("EXPIRING", q.getStatus());
         // 仅 1 次 notify (urgent), warning 路径 skip
         verify(notificationService, times(1)).notifyRole(
-                anyString(), anyString(), anyString(), anyString());
+                anyString(), anyString(), any(NotificationText.class));
     }
 
     @Test
@@ -184,7 +186,7 @@ class SupplierQualificationExpirySchedulerTest {
             long n = notifyCalls.incrementAndGet();
             if (n == 1) throw new RuntimeException("simulated SMS gateway down");
             return null;
-        }).when(notificationService).notifyRole(anyString(), anyString(), anyString(), anyString());
+        }).when(notificationService).notifyRole(anyString(), anyString(), any(NotificationText.class));
 
         // 不应该抛 — scheduler 内部 try/catch 应吞
         assertDoesNotThrow(() -> scheduler.dailyExpiryCheck());
@@ -192,7 +194,7 @@ class SupplierQualificationExpirySchedulerTest {
         verify(qualificationRepository, times(2)).save(any(SupplierQualification.class));
         // 两次 notify 都尝试 (第 1 次 throw, 第 2 次 succeed)
         verify(notificationService, atLeast(2)).notifyRole(
-                anyString(), anyString(), anyString(), anyString());
+                anyString(), anyString(), any(NotificationText.class));
     }
 
     private SupplierQualification mkQual(Long id, String type, String status, LocalDate expiry) {

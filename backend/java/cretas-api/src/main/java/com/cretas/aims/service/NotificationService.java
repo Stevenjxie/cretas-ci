@@ -1,5 +1,6 @@
 package com.cretas.aims.service;
 
+import com.cretas.aims.i18n.NotificationText;
 import com.cretas.aims.dto.common.PageRequest;
 import com.cretas.aims.dto.common.PageResponse;
 import com.cretas.aims.entity.Notification;
@@ -93,6 +94,14 @@ public interface NotificationService {
     List<Notification> sendByPolicy(String factoryId, String policyKey, List<FactoryUserRole> defaultRoles,
                                      String title, String content, NotificationType type,
                                      String source, String sourceId);
+
+    /**
+     * 同 {@link #sendByPolicy}，但文案是「键 + 参数」：发送时按每个收件人的语言
+     * （个人语言 → 工厂默认 → zh-CN）渲染后落库，一人一条记录。
+     */
+    List<Notification> sendByPolicy(String factoryId, String policyKey, List<FactoryUserRole> defaultRoles,
+                                    NotificationText text, NotificationType type,
+                                    String source, String sourceId);
 
     /**
      * 发送通知给多个用户

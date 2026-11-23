@@ -1,5 +1,6 @@
 package com.cretas.aims.service.inventory.impl;
 
+import com.cretas.aims.i18n.NotificationText;
 import com.cretas.aims.dto.inventory.CreateReturnOrderRequest;
 import com.cretas.aims.entity.enums.ExceptionDecision;
 import com.cretas.aims.entity.enums.ReceiveExceptionType;
@@ -166,11 +167,10 @@ public class PurchaseExceptionServiceImpl implements PurchaseExceptionService {
                 notificationService.notifyUser(
                         factoryId,
                         ownerUserId,
-                        "采购入库异常待处理",
-                        String.format("异常单 %s：物料「%s」%s（差异 %s %s），请前往「采购管理 → 入库异常」处理。",
+                        NotificationText.of("purchase.exception",
                                 pe.getExceptionNumber(),
-                                materialName != null ? materialName : "未知物料",
-                                type == ReceiveExceptionType.OVER_RECEIVE ? "超收" : "少收",
+                                materialName != null ? materialName : NotificationText.word("unknownMaterial"),
+                                NotificationText.word(type == ReceiveExceptionType.OVER_RECEIVE ? "over" : "under"),
                                 exceptionQty.stripTrailingZeros().toPlainString(),
                                 unit != null ? unit : "")
                 );

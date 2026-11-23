@@ -1,5 +1,8 @@
 package com.cretas.aims.service.impl;
 
+import com.cretas.aims.i18n.NotificationText;
+import com.cretas.aims.i18n.RecipientLocale;
+import com.cretas.aims.i18n.OutputMessages;
 import com.cretas.aims.dto.common.PageRequest;
 import com.cretas.aims.dto.common.PageResponse;
 import com.cretas.aims.entity.Notification;
@@ -12,6 +15,7 @@ import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.service.NotificationService;
 import com.cretas.aims.service.canvas.ThresholdKeys;
 import com.cretas.aims.service.canvas.ThresholdResolverService;
+import com.cretas.aims.service.notification.NotificationTitles;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -24,7 +28,9 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.StringJoiner;
 import java.util.stream.Collectors;
 
 /**
@@ -43,6 +49,8 @@ public class NotificationServiceImpl implements NotificationService {
     private final NotificationRepository notificationRepository;
     private final UserRepository userRepository;
     private final ThresholdResolverService thresholdResolverService;
+    private final RecipientLocale recipientLocale;
+    private final NotificationTitles notificationTitles;
 
     // ==================== 发送通知 ====================
 
@@ -146,6 +154,71 @@ public class NotificationServiceImpl implements NotificationService {
     }
 
     /**
+     * 与 {@link #sendToRoles} 同一收件人规则，但标题/正文在发送时按<b>每个收件人</b>的语言渲染
+     * （个人语言 → 工厂默认 → zh-CN），一人一条记录，所以各自语言互不影响。
+     * 没有请求上下文（定时任务/异步线程）也成立：语言只看收件人和收件工厂。
+     */
+    private List<Notification> sendToRolesLocalized(String factoryId, List<FactoryUserRole> roles,
+                                                    NotificationText text, NotificationType type,
+                                                    String source, String sourceId) {
+        Map<Long, User> recipients = new LinkedHashMap<>();
+        for (FactoryUserRole role : roles) {
+            for (User user : userRepository.findByFactoryIdAndRoleCode(factoryId, role.name())) {
+                recipients.putIfAbsent(user.getId(), user);
+            }
+        }
+        boolean forwarded = false;
+        if (recipients.isEmpty() && !roles.contains(FactoryUserRole.factory_super_admin)) {
+            for (User user : userRepository.findByFactoryIdAndRoleCode(
+                    factoryId, FactoryUserRole.factory_super_admin.name())) {
+                recipients.putIfAbsent(user.getId(), user);
+            }
+            forwarded = !recipients.isEmpty();
+            if (forwarded) {
+                log.warn("通知找不到接收人, 改发厂长: factoryId={}, roles={}, key={}", factoryId, roles, text.key());
+            }
+        }
+        if (recipients.isEmpty()) {
+            log.error("通知无人可发 (厂长也没有): factoryId={}, roles={}, key={}", factoryId, roles, text.key());
+            return new ArrayList<>();
+        }
+        String roleNames = roles.stream().map(Enum::name).collect(Collectors.joining("/"));
+        final boolean addForwardNote = forwarded;
+        Map<Long, String> languages = recipientLocale.forRecipients(factoryId, recipients.values());
+        List<Notification> notifications = recipients.values().stream()
+                .map(user -> {
+                    String lang = languages.get(user.getId());
+                    String body = text.body(lang);
+                    if (addForwardNote) {
+                        body = body + "\n" + OutputMessages.render(NotificationText.BUNDLE, lang,
+                                "common.roleFallback", roleNames);
+                    }
+                    Notification notification = Notification.builder()
+                            .factoryId(factoryId)
+                            .userId(user.getId())
+                            .title(text.title(lang))
+                            .content(body)
+                            .type(type)
+                            .source(source)
+                            .sourceId(sourceId)
+                            .isRead(false)
+                            .build();
+                    return notificationTitles.fitForInsert(notification);
+                })
+                .collect(Collectors.toList());
+        return notificationRepository.saveAll(notifications);
+    }
+
+    @Override
+    @Transactional
+    public List<Notification> sendByPolicy(String factoryId, String policyKey, List<FactoryUserRole> defaultRoles,
+                                            NotificationText text, NotificationType type,
+                                            String source, String sourceId) {
+        return sendToRolesLocalized(factoryId, resolveRecipientRoles(factoryId, policyKey, defaultRoles),
+                text, type, source, sourceId);
+    }
+
+    /**
      * 每类通知发给谁由工厂配置 (factory_thresholds, key 见 ThresholdKeys 的 *_NOTIFY_*), 值是逗号分隔的角色码;
      * 没配或一个角色都认不出时用 defaultRoles。
      */
@@ -210,13 +283,13 @@ public class NotificationServiceImpl implements NotificationService {
     @Override
     @Transactional
     public void notifyScheduleCreated(String factoryId, String scheduleId, Map<String, Object> planDetails) {
-        String title = "新调度计划已创建";
-        String content = buildScheduleCreatedContent(planDetails);
+        NotificationText text = NotificationText.of("schedule.created",
+                ScheduleCreatedDetails.from(planDetails), scheduleId);
 
         // 默认调度员 + 厂长, 工厂可配置
         sendByPolicy(factoryId, ThresholdKeys.PRODUCTION_NOTIFY_SCHEDULE_CREATED,
                 List.of(FactoryUserRole.dispatcher, FactoryUserRole.factory_super_admin),
-                title, content, NotificationType.INFO, "SCHEDULING", scheduleId);
+                text, NotificationType.INFO, "SCHEDULING", scheduleId);
 
         log.info("调度计划创建通知已发送: scheduleId={}", scheduleId);
     }
@@ -224,13 +297,12 @@ public class NotificationServiceImpl implements NotificationService {
     @Override
     @Transactional
     public void notifyScheduleConfirmed(String factoryId, String scheduleId, String confirmedBy) {
-        String title = "调度计划已确认";
-        String content = String.format("调度计划 %s 已由 %s 确认执行。", scheduleId, confirmedBy);
+        NotificationText text = NotificationText.of("schedule.confirmed", scheduleId, confirmedBy);
 
         // 默认车间主任, 工厂可配置
         sendByPolicy(factoryId, ThresholdKeys.PRODUCTION_NOTIFY_SCHEDULE_CONFIRMED,
                 List.of(FactoryUserRole.workshop_supervisor),
-                title, content, NotificationType.SUCCESS, "SCHEDULING", scheduleId);
+                text, NotificationType.SUCCESS, "SCHEDULING", scheduleId);
 
         log.info("调度计划确认通知已发送: scheduleId={}", scheduleId);
     }
@@ -238,16 +310,14 @@ public class NotificationServiceImpl implements NotificationService {
     @Override
     @Transactional
     public void notifyScheduleDelayed(String factoryId, String scheduleId, String delayReason, double efficiency) {
-        String title = "调度计划延期预警";
-        String content = String.format(
-                "调度计划 %s 出现延期风险。\n原因: %s\n当前效率: %.1f%%\n请及时采取措施。",
-                scheduleId, delayReason, efficiency * 100);
+        NotificationText text = NotificationText.of("schedule.delayed",
+                scheduleId, delayReason, String.format(Locale.ROOT, "%.1f", efficiency * 100));
 
         // 默认调度员、厂长和车间主任, 工厂可配置
         sendByPolicy(factoryId, ThresholdKeys.PRODUCTION_NOTIFY_SCHEDULE_DELAYED,
                 List.of(FactoryUserRole.dispatcher, FactoryUserRole.factory_super_admin,
                         FactoryUserRole.workshop_supervisor),
-                title, content, NotificationType.WARNING, "SCHEDULING", scheduleId);
+                text, NotificationType.WARNING, "SCHEDULING", scheduleId);
 
         log.info("调度计划延期通知已发送: scheduleId={}, efficiency={}", scheduleId, efficiency);
     }
@@ -255,16 +325,13 @@ public class NotificationServiceImpl implements NotificationService {
     @Override
     @Transactional
     public void notifyUrgentInsert(String factoryId, String scheduleId, String impactSummary) {
-        String title = "紧急插单通知";
-        String content = String.format(
-                "紧急插单已执行，计划ID: %s\n影响评估: %s",
-                scheduleId, impactSummary);
+        NotificationText text = NotificationText.of("schedule.urgentInsert", scheduleId, impactSummary);
 
         // 默认调度员、厂长和车间主任, 工厂可配置
         sendByPolicy(factoryId, ThresholdKeys.PRODUCTION_NOTIFY_URGENT_INSERT,
                 List.of(FactoryUserRole.dispatcher, FactoryUserRole.factory_super_admin,
                         FactoryUserRole.workshop_supervisor),
-                title, content, NotificationType.ALERT, "SCHEDULING", scheduleId);
+                text, NotificationType.ALERT, "SCHEDULING", scheduleId);
 
         log.info("紧急插单通知已发送: scheduleId={}", scheduleId);
     }
@@ -351,26 +418,43 @@ public class NotificationServiceImpl implements NotificationService {
 
     // ==================== 辅助方法 ====================
 
-    private String buildScheduleCreatedContent(Map<String, Object> planDetails) {
-        StringBuilder sb = new StringBuilder();
-        sb.append("新的调度计划已创建:\n");
-
-        if (planDetails.containsKey("planName")) {
-            sb.append("计划名称: ").append(planDetails.get("planName")).append("\n");
-        }
-        if (planDetails.containsKey("productName")) {
-            sb.append("产品: ").append(planDetails.get("productName")).append("\n");
-        }
-        if (planDetails.containsKey("quantity")) {
-            sb.append("计划产量: ").append(planDetails.get("quantity")).append("\n");
-        }
-        if (planDetails.containsKey("deadline")) {
-            sb.append("截止时间: ").append(planDetails.get("deadline")).append("\n");
-        }
-        if (planDetails.containsKey("probability")) {
-            sb.append("预计完成概率: ").append(planDetails.get("probability")).append("%\n");
+    private record ScheduleCreatedDetails(List<ScheduleField> fields) implements OutputMessages.StructuredArgument {
+        private static ScheduleCreatedDetails from(Map<String, Object> details) {
+            List<ScheduleField> fields = new ArrayList<>();
+            add(fields, details, "planName", "计划名称", "");
+            add(fields, details, "productName", "产品", "");
+            add(fields, details, "quantity", "计划产量", "");
+            add(fields, details, "deadline", "截止时间", "");
+            add(fields, details, "probability", "预计完成概率", "%");
+            return new ScheduleCreatedDetails(fields);
         }
 
-        return sb.toString();
+        private static void add(List<ScheduleField> fields, Map<String, Object> details,
+                                String key, String label, String suffix) {
+            if (details.containsKey(key)) {
+                fields.add(new ScheduleField("schedule.created." + key, label, suffix, details.get(key)));
+            }
+        }
+
+        @Override
+        public String apply(String language) {
+            return fields.stream().map(field -> NotificationText.lazy(field.key(), field.value()).apply(language))
+                    .collect(Collectors.joining());
+        }
+
+        @Override
+        public String fallback() {
+            StringJoiner details = new StringJoiner("\n");
+            for (ScheduleField field : fields) {
+                try {
+                    details.add(field.label() + ": " + field.value() + field.suffix());
+                } catch (RuntimeException e) {
+                    log.warn("调度通知兜底字段不可读: key={}", field.key(), e);
+                }
+            }
+            return details.toString();
+        }
     }
+
+    private record ScheduleField(String key, String label, String suffix, Object value) {}
 }

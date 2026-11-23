@@ -1,5 +1,8 @@
 package com.cretas.aims.service.notification;
 
+import com.cretas.aims.i18n.NotificationText;
+import com.cretas.aims.i18n.SupportedLocale;
+
 /**
  * P1-5 通用通知服务 — 可扩展到钉钉/企业微信/email/RN push 等.
  *
@@ -27,6 +30,23 @@ public interface NotificationService {
      * 系统级广播 (所有用户, 谨慎使用).
      */
     void broadcastFactory(String factoryId, String title, String body);
+
+    /**
+     * 系统自拼通知（键 + 参数）：发送时按收件语言渲染后落库。
+     * 默认实现只在没有语言解析能力的实现（测试替身）里用 zh-CN 渲染；
+     * {@code DbNotificationServiceImpl} 覆盖为按收件语言渲染。
+     */
+    default void notifyRole(String factoryId, String roleCode, NotificationText text) {
+        notifyRole(factoryId, roleCode, text.title(SupportedLocale.DEFAULT), text.body(SupportedLocale.DEFAULT));
+    }
+
+    default void notifyUser(String factoryId, Long userId, NotificationText text) {
+        notifyUser(factoryId, userId, text.title(SupportedLocale.DEFAULT), text.body(SupportedLocale.DEFAULT));
+    }
+
+    default void broadcastFactory(String factoryId, NotificationText text) {
+        broadcastFactory(factoryId, text.title(SupportedLocale.DEFAULT), text.body(SupportedLocale.DEFAULT));
+    }
 
     /**
      * 当前 impl 是否真的能发短信 (凭证 + 签名 + 模板都配置完整).

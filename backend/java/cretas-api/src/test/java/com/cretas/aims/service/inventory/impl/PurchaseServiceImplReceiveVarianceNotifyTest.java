@@ -1,5 +1,7 @@
 package com.cretas.aims.service.inventory.impl;
 
+import com.cretas.aims.i18n.NotificationText;
+import com.cretas.aims.i18n.NotificationTexts;
 import com.cretas.aims.entity.MaterialBatch;
 import com.cretas.aims.entity.RawMaterialType;
 import com.cretas.aims.entity.enums.PurchaseReceiveStatus;
@@ -163,19 +165,20 @@ class PurchaseServiceImplReceiveVarianceNotifyTest {
 
         service.confirmReceive(FACTORY, RECEIVE_ID, PURCHASER_ID);
 
-        ArgumentCaptor<String> titleCaptor = ArgumentCaptor.forClass(String.class);
-        ArgumentCaptor<String> bodyCaptor  = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<NotificationText> textCaptor = ArgumentCaptor.forClass(NotificationText.class);
         verify(notificationService).notifyUser(
-                eq(FACTORY), eq(PURCHASER_ID), titleCaptor.capture(), bodyCaptor.capture());
+                eq(FACTORY), eq(PURCHASER_ID), textCaptor.capture());
+        String zhTitle = textCaptor.getValue().title("zh-CN");
+        String zhBody = textCaptor.getValue().body("zh-CN");
 
-        assertTrue(titleCaptor.getValue().contains("超收"),
-                "通知标题应包含\"超收\", 实际: " + titleCaptor.getValue());
-        assertTrue(bodyCaptor.getValue().contains(MATERIAL_NAME),
-                "通知正文应包含品名, 实际: " + bodyCaptor.getValue());
-        assertTrue(bodyCaptor.getValue().contains("100"),
-                "通知正文应包含采购量 100, 实际: " + bodyCaptor.getValue());
-        assertTrue(bodyCaptor.getValue().contains("130"),
-                "通知正文应包含实收量 130, 实际: " + bodyCaptor.getValue());
+        assertTrue(zhTitle.contains("超收"),
+                "通知标题应包含\"超收\", 实际: " + zhTitle);
+        assertTrue(zhBody.contains(MATERIAL_NAME),
+                "通知正文应包含品名, 实际: " + zhBody);
+        assertTrue(zhBody.contains("100"),
+                "通知正文应包含采购量 100, 实际: " + zhBody);
+        assertTrue(zhBody.contains("130"),
+                "通知正文应包含实收量 130, 实际: " + zhBody);
     }
 
     @Test
@@ -188,19 +191,20 @@ class PurchaseServiceImplReceiveVarianceNotifyTest {
 
         service.confirmReceive(FACTORY, RECEIVE_ID, PURCHASER_ID);
 
-        ArgumentCaptor<String> titleCaptor = ArgumentCaptor.forClass(String.class);
-        ArgumentCaptor<String> bodyCaptor  = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<NotificationText> textCaptor = ArgumentCaptor.forClass(NotificationText.class);
         verify(notificationService).notifyUser(
-                eq(FACTORY), eq(PURCHASER_ID), titleCaptor.capture(), bodyCaptor.capture());
+                eq(FACTORY), eq(PURCHASER_ID), textCaptor.capture());
+        String zhTitle = textCaptor.getValue().title("zh-CN");
+        String zhBody = textCaptor.getValue().body("zh-CN");
 
-        assertTrue(titleCaptor.getValue().contains("少收"),
-                "通知标题应包含\"少收\", 实际: " + titleCaptor.getValue());
-        assertTrue(bodyCaptor.getValue().contains(MATERIAL_NAME),
-                "通知正文应包含品名, 实际: " + bodyCaptor.getValue());
-        assertTrue(bodyCaptor.getValue().contains("100"),
-                "通知正文应包含采购量 100, 实际: " + bodyCaptor.getValue());
-        assertTrue(bodyCaptor.getValue().contains("80"),
-                "通知正文应包含实收量 80, 实际: " + bodyCaptor.getValue());
+        assertTrue(zhTitle.contains("少收"),
+                "通知标题应包含\"少收\", 实际: " + zhTitle);
+        assertTrue(zhBody.contains(MATERIAL_NAME),
+                "通知正文应包含品名, 实际: " + zhBody);
+        assertTrue(zhBody.contains("100"),
+                "通知正文应包含采购量 100, 实际: " + zhBody);
+        assertTrue(zhBody.contains("80"),
+                "通知正文应包含实收量 80, 实际: " + zhBody);
     }
 
     @Test
@@ -213,7 +217,7 @@ class PurchaseServiceImplReceiveVarianceNotifyTest {
 
         service.confirmReceive(FACTORY, RECEIVE_ID, PURCHASER_ID);
 
-        verify(notificationService, never()).notifyUser(anyString(), any(), anyString(), anyString());
+        NotificationTexts.verifyNoUserNotification(notificationService);
     }
 
     // ==================== 工具方法 ====================

@@ -1,5 +1,6 @@
 package com.cretas.aims.service.inventory.impl;
 
+import com.cretas.aims.i18n.NotificationText;
 import com.cretas.aims.dto.common.PageResponse;
 import com.cretas.aims.dto.inventory.CreatePurchaseOrderRequest;
 import com.cretas.aims.dto.inventory.CreateReceiveRecordRequest;
@@ -1682,8 +1683,7 @@ public class PurchaseServiceImpl implements PurchaseService {
                 notificationService.notifyRole(
                         factoryId,
                         "FINANCE_MANAGER",
-                        "采购单待财审",
-                        String.format("采购单 %s 已运营审批, 待财务复核 (%s, 总额 ¥%s)",
+                        NotificationText.of("purchase.financeReview",
                                 saved.getOrderNumber(), eval.reason(), saved.getTotalAmount()));
             } catch (Exception e) {
                 // 通知失败不应阻塞审批主流程 — 状态机已 commit, 业务正确性不受影响
@@ -1779,8 +1779,8 @@ public class PurchaseServiceImpl implements PurchaseService {
                     if (role.isBlank()) continue;
                     try {
                         notificationService.notifyRole(
-                                factoryId, role, "采购单待审",
-                                String.format("采购单 %s 待%s审批 (节点: %s, 总额 ¥%s)",
+                                factoryId, role,
+                                NotificationText.of("purchase.pendingApproval",
                                         order.getOrderNumber(), role, node.getLabel(),
                                         order.getTotalAmount() == null ? "-" : order.getTotalAmount()));
                     } catch (Exception inner) {
@@ -3010,18 +3010,16 @@ public class PurchaseServiceImpl implements PurchaseService {
             String varianceSign = cmp > 0 ? "+" : "";
             String type = cmp > 0 ? "超收" : "少收";
 
-            String title = String.format("入库%s提醒 — %s", type, materialName);
-            String body = String.format(
-                    "采购单 %s 入库单 %s 存在%s差异。\n品名: %s\n采购量: %s %s\n实收量: %s %s\n差异: %s%s %s",
+            NotificationText text = NotificationText.of(
+                    cmp > 0 ? "purchase.variance.over" : "purchase.variance.under",
                     po.getOrderNumber(),
                     record.getReceiveNumber(),
-                    type,
                     materialName,
                     ordered.stripTrailingZeros().toPlainString(), unit,
-                    received.stripTrailingZeros().toPlainString(), unit,
-                    varianceSign, variance.stripTrailingZeros().toPlainString(), unit);
+                    received.stripTrailingZeros().toPlainString(),
+                    varianceSign, variance.stripTrailingZeros().toPlainString());
 
-            notificationService.notifyUser(factoryId, po.getCreatedBy(), title, body);
+            notificationService.notifyUser(factoryId, po.getCreatedBy(), text);
             log.info("[VARIANCE-NOTIFY] {}通知已发送: poId={}, material={}, ordered={}, received={}, userId={}",
                     type, po.getId(), materialName, ordered, received, po.getCreatedBy());
         }

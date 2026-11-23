@@ -4,16 +4,19 @@ import com.cretas.aims.entity.Notification;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.enums.FactoryUserRole;
 import com.cretas.aims.entity.enums.NotificationType;
+import com.cretas.aims.i18n.RecipientLocale;
 import com.cretas.aims.repository.NotificationRepository;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.service.canvas.ThresholdKeys;
 import com.cretas.aims.service.canvas.ThresholdResolverService;
+import com.cretas.aims.service.notification.NotificationTitles;
 import com.cretas.aims.service.notification.impl.DbNotificationServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
+import javax.sql.DataSource;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -43,6 +46,7 @@ class NotificationRecipientRoutingContractTest {
     private UserRepository userRepository;
     private ThresholdResolverService thresholds;
     private NotificationServiceImpl service;
+    private final NotificationTitles notificationTitles = new NotificationTitles(mock(DataSource.class));
     private final Map<String, List<User>> directory = new HashMap<>();
     private final Map<String, String> configured = new HashMap<>();
 
@@ -51,7 +55,8 @@ class NotificationRecipientRoutingContractTest {
         notificationRepository = mock(NotificationRepository.class);
         userRepository = mock(UserRepository.class);
         thresholds = mock(ThresholdResolverService.class);
-        service = new NotificationServiceImpl(notificationRepository, userRepository, thresholds);
+        service = new NotificationServiceImpl(notificationRepository, userRepository, thresholds,
+                mock(RecipientLocale.class), notificationTitles);
         directory.clear();
         configured.clear();
         when(userRepository.findByFactoryIdAndRoleCode(eq(F), anyString())).thenAnswer(inv ->
@@ -176,7 +181,7 @@ class NotificationRecipientRoutingContractTest {
     void dbNotifyRoleFallsBackToFactoryHeadRole() {
         NotificationRepository repo = mock(NotificationRepository.class);
         UserRepository users = mock(UserRepository.class);
-        DbNotificationServiceImpl db = new DbNotificationServiceImpl(repo, users);
+        var db = new DbNotificationServiceImpl(repo, users, mock(RecipientLocale.class), notificationTitles);
         when(users.findByFactoryIdAndRoleCodeIgnoreCase(F, "dispatcher")).thenReturn(List.of());
         User qa = new User();
         qa.setId(9L);
@@ -204,7 +209,7 @@ class NotificationRecipientRoutingContractTest {
         when(users.findByFactoryIdAndRoleCodeIgnoreCase(eq(F), anyString())).thenAnswer(inv ->
                 "quality_manager".equalsIgnoreCase(inv.getArgument(1)) ? List.of(qa) : List.of());
         when(users.findByFactoryIdAndRoleCode(F, "QUALITY_MANAGER")).thenReturn(List.of()); // 精确匹配的老路: 找不到
-        DbNotificationServiceImpl db = new DbNotificationServiceImpl(repo, users);
+        var db = new DbNotificationServiceImpl(repo, users, mock(RecipientLocale.class), notificationTitles);
 
         db.notifyRole(F, "QUALITY_MANAGER", "冷链告警", "温度超限");
 

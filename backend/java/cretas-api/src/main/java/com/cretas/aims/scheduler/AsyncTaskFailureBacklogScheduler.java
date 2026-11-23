@@ -1,5 +1,6 @@
 package com.cretas.aims.scheduler;
 
+import com.cretas.aims.i18n.NotificationText;
 import com.cretas.aims.service.asyncops.AsyncTaskFailureLedger;
 import com.cretas.aims.service.notification.NotificationService;
 import lombok.RequiredArgsConstructor;
@@ -158,11 +159,8 @@ public class AsyncTaskFailureBacklogScheduler {
                 orphanRows += rowsOpen;
                 continue;
             }
-            String title = "有 " + rowsOpen + " 条后台任务失败没人处理";
-            String body = "这些失败在用户侧是无感的(接口当时返回了 200), 但业务动作没有真的完成。"
-                    + " 最近一次: " + row.get("latest")
-                    + "。请到异步失败台账逐条核对, 处理完标记完成。";
-            notificationService.notifyRole(factoryId.toString(), NOTIFY_ROLE, title, body);
+            notificationService.notifyRole(factoryId.toString(), NOTIFY_ROLE,
+                    NotificationText.of("asyncBacklog", rowsOpen, String.valueOf(row.get("latest"))));
             notified++;
         }
         log.info("ASYNC_FAILURE_BACKLOG_NOTIFIED factories={} orphanRows={}", notified, orphanRows);

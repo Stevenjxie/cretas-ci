@@ -1,5 +1,6 @@
 package com.cretas.aims.service.shortage;
 
+import com.cretas.aims.i18n.NotificationText;
 import com.cretas.aims.entity.shortage.CostDeviationCaseDetail;
 import com.cretas.aims.entity.shortage.ShortageCase;
 import com.cretas.aims.entity.shortage.ShortageCaseEvent;
@@ -38,12 +39,11 @@ public class CostDeviationNotifier {
         ShortageCase c = opt.get();
         CostDeviationCaseDetail d = detailRepository.findById(c.getId()).orElse(null);
         if (d == null) return false;
-        String title = type == ShortageCase.SourceType.COST_VARIANCE ? "成本差异异常待核查" : "物料损耗异常待核查";
-        String body = CostDeviationExplanation.notificationBody(type, d);
+        NotificationText text = CostDeviationExplanation.notificationText(type, d);
         if (c.getOwnerUserId() != null) {
-            notificationService.notifyUser(factoryId, c.getOwnerUserId(), title, body);
+            notificationService.notifyUser(factoryId, c.getOwnerUserId(), text);
         } else {
-            notificationService.notifyRole(factoryId, c.getOwnerRole(), title, body);
+            notificationService.notifyRole(factoryId, c.getOwnerRole(), text);
         }
         event(c, "NOTIFIED", "已推送站内通知给 "
                 + (c.getOwnerUserId() != null ? "负责人 (用户 " + c.getOwnerUserId() + ")" : "岗位 " + c.getOwnerRole()));
