@@ -18,6 +18,7 @@ import json
 import logging
 import re
 from dataclasses import dataclass, field
+from decimal import Decimal
 from itertools import islice
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence
 
@@ -1078,10 +1079,82 @@ def _all_groups_prefix(claim: str, labels: Optional[list]) -> int:
     return 0
 
 
-def reconcile_answer_with_totals(answer: str, res: Optional[ExecResult]) -> tuple:
+_FOREIGN_TOTAL = {
+    "it-IT": re.compile(
+        r"^\s*(?:\*{1,2})?(?:in totale\s+(?:(?:sono stati (?:usati|prodotti|registrati)|sono|si contano)\s+)?"
+        r"|il totale\s+(?:è\s+(?:di\s+)?|ammonta a\s+)|totale\s*:\s*)(?:\*{1,2})?"
+        r"(?P<number>[+-]?(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d+)?)\s+(?P<unit>[a-z]+)\s*[.!?]?\s*$", re.I,
+    ),
+    "en-US": re.compile(
+        r"^\s*(?:\*{1,2})?(?:in total\s+|(?:the )?total\s+(?:is\s+|was\s+|amounts to\s+)|total\s*:\s*)"
+        r"(?:\*{1,2})?(?P<number>[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s+"
+        r"(?P<unit>[a-z]+)\s*[.!?]?\s*$", re.I,
+    ),
+}
+_FOREIGN_TOTAL_TRAILING = {
+    "it-IT": re.compile(
+        r"^\s*(?:(?:sono stat[ie] )?(?:usat[ie]|prodott[ie]|registrat[ie]|consumat[ie])\s+)?"
+        r"(?P<number>[+-]?(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d+)?)\s+(?P<unit>[a-z]+)"
+        r"\s+in totale\s*[.!?]?\s*$", re.I,
+    ),
+    "en-US": re.compile(
+        r"^\s*(?P<number>[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s+(?P<unit>[a-z]+)"
+        r"(?:\s+(?:were|was)\s+(?:used|produced|recorded|consumed))?\s+(?:in total|altogether)\s*[.!?]?\s*$", re.I,
+    ),
+}
+_FOREIGN_TOTAL_UNITS = {
+    "kg": {"it-IT": {"kg", "chilogrammi"}, "en-US": {"kg", "kilograms"}},
+    "公斤": {"it-IT": {"kg", "chilogrammi"}, "en-US": {"kg", "kilograms"}},
+    "卷": {"it-IT": {"rotolo", "rotoli"}, "en-US": {"roll", "rolls"}},
+}
+
+
+def _reconcile_foreign_total(answer: str, res: ExecResult, locale: str) -> tuple:
+    def formatted(value):
+        number = format(value, ".15g")
+        return number.replace(".", ",") if locale == "it-IT" else number
+
+    def value_of(match):
+        raw = match["number"]
+        return Decimal(raw.replace(".", "").replace(",", ".") if locale == "it-IT" else raw.replace(",", ""))
+
+    if len(res.totals) == 1 and res.matched_rows == res.total_rows:
+        name, value = next(iter(res.totals.items()))
+        unit = _UNIT_RE.search(res.total_columns.get(name) or name)
+        source_unit = (unit[1] or unit[2]).casefold() if unit else ""
+        units = _FOREIGN_TOTAL_UNITS.get(source_unit, {}).get(locale, set())
+        expected = Decimal(formatted(value).replace(",", "."))
+        labels = [re.escape(str(label)) for label in res.all_group_labels or [] if str(label).strip()]
+        groups = re.compile(r"(?<!\w)(?:" + "|".join(labels) + r")(?!\w)", re.I) if labels else None
+
+        match = _FOREIGN_TOTAL[locale].fullmatch(answer)
+        if match and match["unit"].casefold() in units and not (groups and groups.search(answer)):
+            if value_of(match) == expected:
+                return answer, False
+            start, end = match.span("number")
+            return f"{answer[:start]}{formatted(value)}{answer[end:]}", True
+
+        # A separately stated, correctly scoped total needs no duplicate correction.
+        for sentence in _SENTENCE_SPLIT_RE.split(answer):
+            if groups and groups.search(sentence):
+                continue
+            for clause in re.split(r",\s+|\n", sentence):
+                match = _FOREIGN_TOTAL[locale].fullmatch(clause) or _FOREIGN_TOTAL_TRAILING[locale].fullmatch(clause)
+                if match and match["unit"].casefold() in units and value_of(match) == expected:
+                    return answer, False
+
+    prefix = {"en-US": "Source total", "it-IT": "Totale della fonte"}[locale]
+    lines = [f"{prefix} ({name}) = {formatted(value)}." for name, value in res.totals.items()]
+    return append_program_correction(answer, "\n".join(lines), locale), True
+
+
+def reconcile_answer_with_totals(answer: str, res: Optional[ExecResult], *, locale: str = "zh-CN") -> tuple:
     """Correct explicit totals with a uniquely identified metric."""
     if res is None or not res.asks_total or not res.totals or not answer:
         return answer, False
+
+    if locale != "zh-CN":
+        return _reconcile_foreign_total(answer, res, locale)
     protected = _THOUSANDS_COMMA_RE.sub(_PROTECT, answer)
     group_topic = _group_total_topic(res.all_group_labels, answer)
     parts = []

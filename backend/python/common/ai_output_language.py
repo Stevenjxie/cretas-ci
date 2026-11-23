@@ -18,7 +18,7 @@ _LANGUAGE_WORDS = {
     "en-US": set(("a an and at batch by check cost for from in input is of on output packaging "
                   "production quantity revenue the this to was were with yield").split()),
     "it-IT": set(("a al alla che con confezionamento costo da dal dei del della di e è fatturato "
-                  "gli i il la le lo lotto nel per produzione quantità resa si tra un una").split()),
+                  "gli i il la le lo lotto nel per produzione quantità resa si sono stati state totale tra un una").split()),
 }
 _MAX_FOREIGN_HAN_SHARE = 0.05
 

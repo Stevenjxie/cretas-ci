@@ -233,6 +233,195 @@ async def test_wrong_language_chat_is_neither_emitted_nor_cached(entry, monkeypa
     chat._capture_qa_distillation.assert_not_awaited()
 
 
+@pytest.mark.parametrize("query,finish", [
+    ("Qual è l'intervallo della temperatura?", "stop"),
+    ("温度的范围是多少？", "stop"),
+    ("温度的范围是多少？", "length"),
+    ("温度的范围是多少？", "advice"),
+    ("温度的范围是多少？", "names"),
+    ("温度的范围是多少？", "mixed"),
+    ("温度的范围是多少？", "grounding"),
+    ("温度的范围是多少？", "numeric"),
+    ("温度的范围是多少？", "recheck"),
+])
+async def test_italian_upload_stream_keeps_verified_numbers(entry, monkeypatch, query, finish):
+    from tests.analysis_cache_fixtures import text_with_stop
+    from tests.test_weimei_retest_r4 import FakeConn, _Pool
+
+    client, calls, _, _ = entry
+    rows = [{"日期": f"2026-10-{day:02}", "温度℃": temperature, "产品": "手工菠菜芝士馅团"}
+            for day, temperature in enumerate((31, 42, 43.2), 1)]
+    if finish == "mixed":
+        rows.append({"日期": "2026-10-04", "温度℃": "1,200", "产品": "手工菠菜芝士馅团"})
+    fields = [("日期", False, True, True), ("温度℃", True, False, False), ("产品", False, True, False)]
+
+    async def pool():
+        return _Pool(FakeConn({5336: (rows, fields)}, []))
+
+    async def plan(self, *args, **kwargs):
+        return '{"intent":"none"}'
+
+    async def stream(self, user, system, *, completion, **kwargs):
+        calls.append(user)
+        if "English (en-US)" in system:
+            yield "The temperature ranged from 31 to 43.2 °C."
+            completion.completed = True
+            return
+        assert "Italian (it-IT)" in system
+        if finish not in {"length", "mixed"}:
+            yield "La temperatura va da **31** a **43,2** °C."
+            if finish == "advice":
+                yield "\n\n**Azioni**\n- Ridurre la temperatura entro 7 giorni."
+            if finish == "names":
+                yield " Il prodotto è 手工菠菜芝士馅团."
+            completion.completed = True
+        else:
+            yield "La temperatura è di 999 °C."
+
+    monkeypatch.setattr("smartbi.config.get_pg_pool", pool)
+    monkeypatch.setattr("smartbi.services.template_rag.cosine_topk", AsyncMock(return_value=[]))
+    monkeypatch.setattr(chat, "can_view_insight_prices", AsyncMock(return_value=True))
+    monkeypatch.setattr(chat, "text_with_finish_reason", text_with_stop)
+    monkeypatch.setattr(chat.InsightGenerator, "_call_llm", plan)
+    monkeypatch.setattr(chat.InsightGenerator, "_call_llm_stream_text", stream)
+    if finish == "grounding":
+        from smartbi.services import general_analysis_grounding
+
+        def unavailable(*args, **kwargs):
+            raise RuntimeError("forced grounding failure")
+
+        monkeypatch.setattr(general_analysis_grounding, "reconcile_free_answer", unavailable)
+    if finish == "numeric":
+        monkeypatch.setattr(chat, "detect_numeric_hallucination", lambda *args: "forced numeric guard")
+    if finish == "recheck":
+        monkeypatch.setattr(chat, "localize_answer", AsyncMock(side_effect=chat.AnswerLanguageError))
+    auth = {**headers(FACTORY), "Accept-Language": "it-IT"}
+    path = "/api/chat/general-analysis-stream"
+    payload = {"query": query, "sheet_id": "5336"}
+    response = await client.post(path, headers=auth, json=payload)
+    events = _events(response)
+    assert len(calls) == 1 and "error" not in events, response.text
+    assert response.headers["Content-Language"] == "it-IT"
+    assert events["chunk"] == events["done"]["answer"]
+    if finish in {"stop", "advice", "names"}:
+        assert "La temperatura va da 31 a 43,2 °C." in events["chunk"]
+        assert not events["done"].get("incomplete")
+        if finish == "advice":
+            assert "7 giorni" not in events["chunk"]
+        if finish == "names":
+            assert "手工菠菜芝士馅团" in events["chunk"]
+            english = _events(await client.post(path, headers={**auth, "Accept-Language": "en-US"}, json=payload))
+            assert not english["done"]["cacheHit"] and "43.2 °C" in english["chunk"]
+            repeated = _events(await client.post(path, headers=auth, json=payload))
+            assert repeated["done"]["cacheHit"] and repeated["chunk"] == events["chunk"]
+            assert len(calls) == 2
+    else:
+        assert events["done"]["incomplete"] and "verificare la risposta completa" in events["chunk"]
+        assert "Intera tabella, senza filtro per le date richieste" in events["chunk"]
+        if finish == "mixed":
+            assert "Massimo osservato" not in events["chunk"]
+        else:
+            assert "31" in events["chunk"] and "43,2" in events["chunk"]
+        assert "999" not in response.text
+        assert "La temperatura va" not in response.text and "charts" not in events
+        assert not events["done"].get("cacheHit")
+        chat._capture_qa_distillation.assert_not_awaited()
+
+
+def test_italian_total_correction_uses_decimal_comma_without_grouping():
+    from smartbi.services import row_level_qa as rowqa
+
+    result = rowqa.ExecResult(columns=["Peso kg"], rows=[[1234.25]], total_rows=1, matched_rows=1,
+                              totals={"Peso kg": 1234.25}, asks_total=True)
+    rendered, changed = rowqa.reconcile_answer_with_totals("Il peso del lotto è stato misurato.", result, locale="it-IT")
+    assert changed and "Totale della fonte (Peso kg) = 1234,25." in rendered
+    assert "1,234" not in rendered
+
+
+@pytest.mark.parametrize("locale,text", [
+    ("it-IT", "Il totale è di 1 234,25 rotoli."),
+    ("it-IT", "Il totale è di 1'234,25 rotoli."),
+    ("it-IT", "In totale si contano 4 settimane."),
+    ("it-IT", "In totale sono stati usati 500 rotoli di A."),
+    ("en-US", "The total was 1.2 thousand rolls."),
+])
+def test_foreign_total_does_not_rewrite_ambiguous_numbers(locale, text):
+    from smartbi.services import row_level_qa as rowqa
+
+    result = rowqa.ExecResult(columns=["Uso (卷)"], rows=[[1234.25]], total_rows=2, matched_rows=2,
+                              totals={"Uso (卷)": 1234.25}, asks_total=True)
+    rendered, changed = rowqa.reconcile_answer_with_totals(text, result, locale=locale)
+    assert changed and rendered.startswith(text + "\n\n")
+    assert ("1234,25" if locale == "it-IT" else "1234.25") in rendered[len(text):]
+
+@pytest.mark.parametrize("locale,total,claim,expected", [
+    ("it-IT", 1234.25, "1234,25", "1234,25"),
+    ("it-IT", 1234.25, "1.234,25", "1.234,25"),
+    ("it-IT", 1234.25, "999,5", "1234,25"),
+    ("it-IT", 1234, "1,234", "1234"),
+    ("en-US", 1234.25, "999.5", "1234.25"),
+    ("en-US", 1234.25, "1,234.25", "1,234.25"),
+    ("en-US", 1234, "1,234", "1,234"),
+])
+async def test_upload_total_correction_uses_the_stream_locale(entry, monkeypatch, locale, total, claim, expected):
+    line = "Il totale è di {} rotoli." if locale == "it-IT" else "The total was {} rolls."
+    events = await _post_film_total(entry, monkeypatch, locale, total, line.format(claim))
+    assert events["chunk"] == line.format(expected)
+
+
+@pytest.mark.parametrize("locale,claim,correct_total", [
+    ("it-IT", "In totale 52 rotoli di FIL20-C.", False),
+    ("it-IT", "In totale sono stati registrati 8 codici.", False),
+    ("en-US", "In total 31 days.", False),
+    ("en-US", "In total 8 film codes were used, 133 rolls altogether.", True),
+    ("it-IT", "Sono stati usati 133 rotoli in totale.", True),
+])
+async def test_upload_total_preserves_different_quantities(entry, monkeypatch, locale, claim, correct_total):
+    events = await _post_film_total(entry, monkeypatch, locale, 133, claim)
+    if correct_total:
+        assert events["chunk"] == claim
+    else:
+        assert events["chunk"].startswith(claim + "\n\n")
+        label = "Totale della fonte" if locale == "it-IT" else "Source total"
+        assert label in events["chunk"] and "= 133." in events["chunk"]
+
+
+async def _post_film_total(entry, monkeypatch, locale, total, answer):
+    from tests.analysis_cache_fixtures import text_with_stop
+    from tests.test_weimei_retest_r3b import FILM_FIELDS, FILM_PLAN, FILM_Q
+    from tests.test_weimei_retest_r4 import FakeConn, _Pool
+
+    client, calls, _, _ = entry
+    quantities = [52, 31, 8, 8, 8, 8, 8, 10] if total == 133 else [total - 100, 100]
+    rows = [{"日期": f"2026-10-{day:02}", "周": "2026-W40", "卷膜编码": "FIL20-C" if day == 1 else f"FIL{day}",
+             "用量(卷)": quantity} for day, quantity in enumerate(quantities, 1)]
+    if total == 133:
+        rows.extend({"日期": f"2026-10-{day:02}", "周": "2026-W40", "卷膜编码": "FIL20-C", "用量(卷)": 0}
+                    for day in range(9, 32))
+
+    async def pool():
+        return _Pool(FakeConn({5321: (rows, FILM_FIELDS)}, []))
+
+    async def stream(self, user, system, *, completion, **kwargs):
+        assert f"({locale})" in system
+        calls.append(user)
+        yield answer
+        completion.completed = True
+
+    monkeypatch.setattr("smartbi.config.get_pg_pool", pool)
+    monkeypatch.setattr("smartbi.services.template_rag.cosine_topk", AsyncMock(return_value=[]))
+    monkeypatch.setattr(chat, "text_with_finish_reason", text_with_stop)
+    monkeypatch.setattr(chat, "can_view_insight_prices", AsyncMock(return_value=True))
+    monkeypatch.setattr(chat.InsightGenerator, "_call_llm", AsyncMock(return_value=json.dumps(FILM_PLAN)))
+    monkeypatch.setattr(chat.InsightGenerator, "_call_llm_stream_text", stream)
+    response = await client.post("/api/chat/general-analysis-stream", json={"query": FILM_Q, "sheet_id": "5321"},
+                                 headers={**headers(FACTORY), "Accept-Language": locale})
+    events = _events(response)
+    assert len(calls) == 1 and "error" not in events, response.text
+    assert events["chunk"] == events["done"]["answer"]
+    return events
+
+
 @pytest.mark.parametrize(("locale", "valid", "invented", "wrong_terminology"), [
     ("en-US", "On 2026-11-17 the share of BCP2026100003 was 73.0%.", "The total was 991,234 kg.",
      "The share was 73.0%. Check the ordine di lavoro."),
