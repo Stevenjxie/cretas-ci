@@ -22,6 +22,7 @@ import com.cretas.aims.entity.Factory;
 import com.cretas.aims.entity.FactorySettings;
 import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.SupplierMaterial;
+import com.cretas.aims.i18n.FactoryLocaleResolver;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.enums.ArApTransactionType;
 import com.cretas.aims.entity.enums.CounterpartyType;
@@ -152,8 +153,9 @@ class FactoryTradeCaliberConfigPostgresContractTest {
             ToolRegistry.class, ToolRuntimeRegistry.class, LegacyToolMigrationRegistry.class,
             AuthenticatedToolPrincipalFactory.class, ToolPrincipalPolicy.class, PermissionServiceImpl.class,
             ToolConfirmationLease.class, PreviewTokenServiceImpl.class, ToolExecutionLedgerService.class,
-            DefaultToolExecutionGateway.class, JwtUtil.class, JwtAuthInterceptor.class, BusinessRowScope.class,
-            DataScopeResolver.class, TradeCaliberSettings.class, CounterpartyLedgerSummaryService.class,
+            DefaultToolExecutionGateway.class, JwtUtil.class, JwtAuthInterceptor.class, FactoryLocaleResolver.class,
+            BusinessRowScope.class, DataScopeResolver.class, TradeCaliberSettings.class,
+            CounterpartyLedgerSummaryService.class,
             CustomerPriceOverviewService.class, FactorySettingsServiceImpl.class})
     static class Runtime {
         @Bean ToolSimilarityService similarity() { return mock(ToolSimilarityService.class); }

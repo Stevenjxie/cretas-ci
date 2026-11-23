@@ -5,6 +5,7 @@ import com.cretas.aims.entity.User;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.service.UserModuleAccessService;
 import com.cretas.aims.service.config.FactoryConfigService;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -77,18 +78,19 @@ public class ModuleEnabledInterceptor implements HandlerInterceptor {
         }
         User user = getCurrentUser(request);
         if (user == null) {
-            sendUnauthorized(response, "用户未登录，无法校验账号模块访问权限");
+            sendUnauthorized(response, ErrorMessages.text("guard.moduleUnauthorized"));
             return false;
         }
         if (!factoryId.equals(user.getFactoryId())) {
             sendUserModuleDenied(response, user, moduleCode,
-                    "账号 " + userLabel(user) + " 不属于工厂 " + factoryId + "，无法访问模块 " + moduleCode);
+                    ErrorMessages.text("guard.moduleWrongFactory", "user", userLabel(user),
+                            "factory", factoryId, "module", moduleCode));
             return false;
         }
         if (!canAccessAnyModule(user, factoryId, moduleCode, annotation.alsoAllowModules())
                 && !allowedByNamedRole(annotation, user, moduleCode)) {
             sendUserModuleDenied(response, user, moduleCode,
-                    "账号 " + userLabel(user) + " 缺少模块 " + moduleCode + " 的访问权限");
+                    ErrorMessages.text("guard.moduleMissingAccess", "user", userLabel(user), "module", moduleCode));
             return false;
         }
         return true;
@@ -182,7 +184,7 @@ public class ModuleEnabledInterceptor implements HandlerInterceptor {
         response.setStatus(HttpServletResponse.SC_FORBIDDEN);
         response.setContentType("application/json;charset=UTF-8");
         objectMapper.writeValue(response.getWriter(), Map.of("success", false, "code", 403,
-                "message", "该平台角色无权访问工厂业务模块"));
+                "message", ErrorMessages.text("guard.modulePlatformDenied")));
     }
 
     private void sendUnauthorized(HttpServletResponse response, String message) throws Exception {
@@ -208,10 +210,9 @@ public class ModuleEnabledInterceptor implements HandlerInterceptor {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("code", 403);
         body.put("success", false);
-        body.put("message", message + "。请联系管理员开通后重试。");
+        body.put("message", message);
         body.put("severity", "error");
-        body.put("actionHint", "请联系管理员在 Canvas -> 账号模块权限 中为账号 "
-                + userLabel(user) + " 开通 " + moduleCode + " 模块。");
+        body.put("actionHint", ErrorMessages.text("guard.moduleHint", "user", userLabel(user), "module", moduleCode));
         body.put("hintTarget", "账号模块权限");
         Map<String, Object> meta = new LinkedHashMap<>();
         meta.put("userId", user.getId());

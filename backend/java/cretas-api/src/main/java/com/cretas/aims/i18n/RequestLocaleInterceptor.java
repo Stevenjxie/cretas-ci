@@ -4,6 +4,7 @@ import com.cretas.aims.security.AuthenticatedActor;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.AsyncHandlerInterceptor;
@@ -14,6 +15,7 @@ import java.util.Map;
 
 @Component
 @RequiredArgsConstructor
+@Slf4j
 public class RequestLocaleInterceptor implements AsyncHandlerInterceptor {
     private static final String LANGUAGE_ATTRIBUTE = RequestLocaleInterceptor.class.getName() + ".language";
     private static final String SCOPE_ATTRIBUTE = RequestLocaleInterceptor.class.getName() + ".scope";
@@ -25,7 +27,14 @@ public class RequestLocaleInterceptor implements AsyncHandlerInterceptor {
         if (language == null) {
             var actor = AuthenticatedActor.current(request).orElse(null);
             String header = String.join(",", Collections.list(request.getHeaders(HttpHeaders.ACCEPT_LANGUAGE)));
-            language = resolver.resolve(header, actor, verifiedFactoryId(request, actor));
+            String factoryId = verifiedFactoryId(request, actor);
+            try {
+                language = resolver.resolve(header, actor, factoryId);
+            } catch (RuntimeException unavailable) {
+                language = SupportedLocale.DEFAULT;
+                log.warn("Unable to resolve request language preferences ({}); using {}",
+                        unavailable.getClass().getSimpleName(), language);
+            }
             request.setAttribute(LANGUAGE_ATTRIBUTE, language);
             response.addHeader(HttpHeaders.VARY, HttpHeaders.ACCEPT_LANGUAGE);
         }

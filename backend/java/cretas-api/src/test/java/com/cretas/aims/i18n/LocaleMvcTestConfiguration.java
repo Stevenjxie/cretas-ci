@@ -11,8 +11,12 @@ import static org.mockito.Mockito.mock;
 @TestConfiguration(proxyBeanMethods = false)
 public class LocaleMvcTestConfiguration {
     @Bean
-    public RequestLocaleInterceptor requestLocaleInterceptor() {
-        return new RequestLocaleInterceptor(new FactoryLocaleResolver(
-                mock(UserRepository.class), mock(FactorySettingsRepository.class)));
+    public RequestLocaleInterceptor requestLocaleInterceptor(FactoryLocaleResolver resolver) {
+        return new RequestLocaleInterceptor(resolver);
+    }
+
+    @Bean
+    public FactoryLocaleResolver factoryLocaleResolver() {
+        return new FactoryLocaleResolver(mock(UserRepository.class), mock(FactorySettingsRepository.class));
     }
 }

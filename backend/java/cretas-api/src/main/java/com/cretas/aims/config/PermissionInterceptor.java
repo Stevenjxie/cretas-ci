@@ -6,6 +6,9 @@ import com.cretas.aims.entity.enums.FactoryUserRole;
 import com.cretas.aims.permission.PermissionModuleCatalog;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.service.PermissionService;
+import com.cretas.aims.i18n.ErrorMessages;
+import com.cretas.aims.i18n.RequestLocaleContext;
+import com.cretas.aims.i18n.SupportedLocale;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Component;
 import org.springframework.web.method.HandlerMethod;
@@ -68,13 +71,13 @@ public class PermissionInterceptor implements HandlerInterceptor {
         var typed = com.cretas.aims.security.AuthenticatedActor.current(request).orElse(null);
         if (typed != null && typed.isPlatformAdmin()) {
             if (typed.hasFactoryBypass()) return true;
-            sendError(response, HttpServletResponse.SC_FORBIDDEN, "该平台角色无权访问工厂业务权限");
+            sendError(response, HttpServletResponse.SC_FORBIDDEN, ErrorMessages.text("guard.permissionPlatformDenied"));
             return false;
         }
         // 获取当前用户
         User user = getCurrentUser(request);
         if (user == null) {
-            sendError(response, HttpServletResponse.SC_UNAUTHORIZED, "用户未登录");
+            sendError(response, HttpServletResponse.SC_UNAUTHORIZED, ErrorMessages.text("guard.permissionUnauthorized"));
             return false;
         }
 
@@ -114,7 +117,8 @@ public class PermissionInterceptor implements HandlerInterceptor {
                                        String[] requiredPermissions,
                                        RequirePermission annotation) throws Exception {
         String roleCode = user.getRoleEnum() == null ? "unknown" : user.getRoleEnum().name();
-        String roleLabel = roleLabel(user.getRoleEnum());
+        boolean chinese = SupportedLocale.DEFAULT.equals(RequestLocaleContext.currentLanguage());
+        String roleLabel = chinese ? roleLabel(user.getRoleEnum()) : roleCode;
 
         // 解析所有 required perms. requireAll=false → 任一, true → 全部.
         // 构造人类可读的 moduleLabel list (去重) 供 message/actionHint 使用.
@@ -133,13 +137,14 @@ public class PermissionInterceptor implements HandlerInterceptor {
             entry.put("module", m);
             entry.put("action", a);
             permList.add(entry);
-            String mLabel = moduleLabel(m);
+            String mLabel = chinese ? moduleLabel(m) : m;
             String aLabel = actionLabel(a);
             if (!moduleLabels.contains(mLabel)) moduleLabels.add(mLabel);
             if (!actionLabels.contains(aLabel)) actionLabels.add(aLabel);
         }
 
-        String joiner = annotation.requireAll() ? " 和 " : " 或 ";
+        String joiner = " " + ErrorMessages.text(annotation.requireAll()
+                ? "guard.permissionAllJoin" : "guard.permissionAnyJoin") + " ";
         String moduleDesc = String.join(joiner, moduleLabels);
         String actionDesc = String.join(" / ", actionLabels);
 
@@ -147,30 +152,25 @@ public class PermissionInterceptor implements HandlerInterceptor {
         String customMsg = annotation.message();
         boolean isDefault = customMsg == null || customMsg.isEmpty()
                 || "权限不足，无法访问此资源".equals(customMsg);
+        boolean multipleModules = moduleLabels.size() > 1;
         String message;
-        if (isDefault) {
-            if (moduleLabels.size() > 1) {
-                message = String.format("您的角色 [%s] 缺少 %s 模块的 [%s] 权限 (需%s)",
-                        roleLabel, moduleDesc, actionDesc,
-                        annotation.requireAll() ? "全部" : "任一");
-            } else {
-                message = String.format("您的角色 [%s] 在 [%s] 模块无 [%s] 权限",
-                        roleLabel, moduleDesc, actionDesc);
-            }
+        if (!isDefault) {
+            message = customPermissionMessage(customMsg);
+        } else if (multipleModules) {
+            String requirement = ErrorMessages.text(annotation.requireAll()
+                    ? "guard.permissionAll" : "guard.permissionAny");
+            message = ErrorMessages.text("guard.permissionMulti", "role", roleLabel, "modules", moduleDesc,
+                    "actions", actionDesc, "requirement", requirement);
         } else {
-            message = customMsg;
+            message = ErrorMessages.text("guard.permissionSingle", "role", roleLabel, "modules", moduleDesc,
+                    "actions", actionDesc);
         }
 
-        String actionHint;
-        if (moduleLabels.size() > 1) {
-            actionHint = "请联系工厂管理员在 Canvas → 模块权限 矩阵为角色 [" + roleLabel
-                    + "] 开通 " + moduleDesc + " 的 [" + actionDesc + "] 权限"
-                    + (annotation.requireAll() ? " (全部需要)" : " (任一即可)")
-                    + ", 或切换到有权限的账号重试";
-        } else {
-            actionHint = "请联系工厂管理员在 Canvas → 模块权限 矩阵为角色 [" + roleLabel
-                    + "] 开通 [" + moduleDesc + "] 的 [" + actionDesc + "] 权限, 或切换到有权限的账号重试";
-        }
+        String actionHint = multipleModules
+                ? ErrorMessages.text("guard.permissionMultiHint", "role", roleLabel, "modules", moduleDesc,
+                        "actions", actionDesc, "requirement",
+                        ErrorMessages.text(annotation.requireAll() ? "guard.permissionAllHint" : "guard.permissionAnyHint"))
+                : ErrorMessages.text("guard.permissionSingleHint", "role", roleLabel, "modules", moduleDesc, "actions", actionDesc);
 
         response.setStatus(HttpServletResponse.SC_FORBIDDEN);
         response.setContentType("application/json;charset=UTF-8");
@@ -219,14 +219,22 @@ public class PermissionInterceptor implements HandlerInterceptor {
     }
 
     private String actionLabel(String action) {
-        switch (action) {
-            case "read": return "读取";
-            case "write": return "写入";
-            case "read_write": return "读写";
-            case "create": return "创建";
-            case "approve": return "审批";
-            default: return action;
+        return switch (action) {
+            case "read", "write", "read_write", "create", "approve" ->
+                    ErrorMessages.text("guard.permissionAction." + action);
+            default -> action;
+        };
+    }
+
+    private String customPermissionMessage(String message) {
+        // Existing annotations supply text; match only the fixed messages in the catalog.
+        for (String key : new String[]{"guard.permissionCustom.print", "guard.permissionCustom.correction",
+                "guard.permissionCustom.material"}) {
+            if (ErrorMessages.textIn(SupportedLocale.DEFAULT, key).equals(message)) {
+                return ErrorMessages.text(key);
+            }
         }
+        return message;
     }
 
     /**
@@ -280,7 +288,7 @@ public class PermissionInterceptor implements HandlerInterceptor {
         errorBody.put("message", message);
         errorBody.put("severity", "error");
         if (status == HttpServletResponse.SC_UNAUTHORIZED) {
-            errorBody.put("actionHint", "会话已过期, 请重新登录");
+            errorBody.put("actionHint", ErrorMessages.text("guard.permissionUnauthorizedHint"));
         }
 
         response.getWriter().write(objectMapper.writeValueAsString(errorBody));

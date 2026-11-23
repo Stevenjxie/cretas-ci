@@ -1,5 +1,6 @@
 package com.cretas.aims.config;
 
+import com.cretas.aims.i18n.ErrorMessages;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -68,7 +69,7 @@ public class RequireRoleInterceptor implements HandlerInterceptor {
 
         if (role == null) {
             log.warn("@RequireRole: missing role attribute, uri={}", request.getRequestURI());
-            sendForbidden(response, "未登录或 Token 已失效", "UNAUTHORIZED");
+            sendForbidden(response, ErrorMessages.text("guard.roleMissing"), "UNAUTHORIZED");
             return false;
         }
 
@@ -88,7 +89,7 @@ public class RequireRoleInterceptor implements HandlerInterceptor {
         log.warn("@RequireRole: role '{}' not in allowed {} — uri={}",
                 role, java.util.Arrays.toString(allowed), request.getRequestURI());
         sendForbidden(response,
-                "当前角色无权访问此接口，需要: " + String.join(" / ", allowed),
+                ErrorMessages.text("guard.roleDenied", "roles", String.join(" / ", allowed)),
                 "FORBIDDEN");
         return false;
     }

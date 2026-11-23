@@ -2,6 +2,8 @@ package com.cretas.aims.config;
 
 import com.cretas.aims.entity.Factory;
 import com.cretas.aims.entity.User;
+import com.cretas.aims.i18n.ErrorMessages;
+import com.cretas.aims.i18n.FactoryLocaleResolver;
 import com.cretas.aims.i18n.SupportedLocale;
 import com.cretas.aims.repository.FactoryRepository;
 import com.cretas.aims.repository.UserRepository;
@@ -23,6 +25,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.time.Duration;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
@@ -104,6 +107,9 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
     @Autowired
     private UserRepository userRepository;
 
+    @Autowired
+    private FactoryLocaleResolver localeResolver;
+
     /**
      * 工厂关停闸 (2026-09-15). factories.is_active=false 的工厂, 其已签发的 access token
      * (24h 有效) 也必须被挡, 否则关厂后 App 里已登录的人还能用一整天.
@@ -112,7 +118,6 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
      *
      * <p>每请求查一次库太贵, 状态按 factoryId 缓存 60s: 关厂最多 1 分钟后全员下线.
      */
-    static final String FACTORY_CLOSED_MESSAGE = "当前服务已关闭";
     private static final Duration FACTORY_STATUS_TTL = Duration.ofSeconds(60);
 
     private final Cache<String, Boolean> factoryClosedCache = Caffeine.newBuilder()
@@ -141,7 +146,7 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
                 if (jwtUtil.validateToken(token)) {
                     // 刷新令牌只能换新访问令牌, 不能当访问令牌用
                     if (jwtUtil.isRefreshToken(token) && !isWebCredentialExchange(request.getRequestURI())) {
-                        sendUnauthorizedResponse(response, "令牌类型不正确，请重新登录");
+                        sendUnauthorizedResponse(request, response, "auth.refreshToken");
                         return false;
                     }
                     if (jwtUtil.getWebSessionHash(token) != null && !isWebCredentialExchange(request.getRequestURI())) {
@@ -153,20 +158,22 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
                             }
                             request.setAttribute(WebLoginSessionFilter.VERIFIED_BOUND_ACCESS, Boolean.TRUE);
                         } catch (com.cretas.aims.exception.BusinessException denied) {
-                            sendUnauthorizedResponse(response, "登录已撤销或账号信息已变更，请重新登录");
+                            sendUnauthorizedResponse(request, response, "auth.sessionRevoked");
                             return false;
                         } catch (RuntimeException unavailable) {
                             response.setStatus(503);
                             response.setHeader(HttpHeaders.CONTENT_LANGUAGE, SupportedLocale.DEFAULT);
                             response.setContentType("application/json;charset=UTF-8");
-                            response.getWriter().write("{\"success\":false,\"code\":503,\"message\":\"登录状态暂时无法核验，请稍后重试\"}");
+                            response.getWriter().write("{\"success\":false,\"code\":503,\"message\":"
+                                    + new ObjectMapper().writeValueAsString(ErrorMessages.textIn(
+                                            earlyErrorLanguage(request), "auth.sessionUnavailable")) + "}");
                             return false;
                         }
                     }
                     // 检查token是否已被撤销（登出后的黑名单检查）
                     if (tokenBlacklistService.isBlacklisted(token)) {
                         log.warn("Token已被撤销（用户已登出）");
-                        sendUnauthorizedResponse(response, "Token已失效，请重新登录");
+                        sendUnauthorizedResponse(request, response, "auth.tokenRevoked");
                         return false;
                     }
 
@@ -218,12 +225,12 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
             User user = userRepository.findById(userId).orElse(null);
             if (user == null || !Boolean.TRUE.equals(user.getIsActive())
                     || (tokenFactoryId != null && !tokenFactoryId.equals(user.getFactoryId()))) {
-                sendUnauthorizedResponse(response, "账号已被禁用或不存在，请重新登录");
+                sendUnauthorizedResponse(request, response, "auth.accountInactive");
                 return false;
             }
             // 改密 / 重置密码后, 之前签发的访问令牌 (手机端没有服务端会话行) 立即失效
             if (jwtUtil.isCredentialStale(token, user.getPasswordHash())) {
-                sendUnauthorizedResponse(response, "密码已变更，请重新登录");
+                sendUnauthorizedResponse(request, response, "auth.passwordChanged");
                 return false;
             }
         }
@@ -237,7 +244,7 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
                 && !isPublicEndpoint(requestUri)
                 && isFactoryClosed(tokenFactoryId)) {
             log.warn("工厂已关停, 拒绝在线会话: userId={}, factoryId={}, uri={}", userId, tokenFactoryId, requestUri);
-            sendUnauthorizedResponse(response, FACTORY_CLOSED_MESSAGE, "该工厂服务已停用, 如有疑问请联系平台管理员");
+            sendUnauthorizedResponse(request, response, "auth.factoryClosed", "auth.factoryClosedHint");
             return false;
         }
 
@@ -253,24 +260,24 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
         // scoped to the one factory selected by the platform console.
         if (token != null && jwtUtil.hasPlatformFactoryViewMarker(token)
                 && !jwtUtil.isPlatformFactoryViewToken(token)) {
-            sendForbiddenResponse(response, "工厂查看令牌声明不完整");
+            sendForbiddenResponse(request, response, "auth.viewClaims");
             return false;
         }
         if (token != null && jwtUtil.isPlatformFactoryViewToken(token)) {
             String target = jwtUtil.getViewFactoryIdFromToken(token);
             String pathFactory = urlFactoryId(requestUri);
             if (requestUri.startsWith(PLATFORM_API_PREFIX)) {
-                sendForbiddenResponse(response, "工厂查看令牌不能访问平台管理API");
+                sendForbiddenResponse(request, response, "auth.viewPlatform");
                 return false;
             }
             if (target == null || pathFactory == null || !target.equals(pathFactory)
                     || hasConflictingFactoryQuery(request, target)) {
-                sendForbiddenResponse(response, "工厂查看令牌范围不匹配");
+                sendForbiddenResponse(request, response, "auth.viewScope");
                 return false;
             }
             if (!Set.of("GET", "HEAD", "OPTIONS").contains(request.getMethod().toUpperCase(Locale.ROOT))
                     || !com.cretas.aims.security.PlatformFactoryViewReadPolicy.allows(requestUri, target)) {
-                sendForbiddenResponse(response, "工厂查看模式为只读");
+                sendForbiddenResponse(request, response, "auth.viewReadOnly");
                 return false;
             }
             request.setAttribute("factoryId", target);
@@ -281,7 +288,7 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
         if (requestUri.startsWith("/api/admin/")) {
             if (userId == null) {
                 log.warn("Admin API 未认证请求: uri={}", requestUri);
-                sendUnauthorizedResponse(response, "未授权，请先登录");
+                sendUnauthorizedResponse(request, response, "auth.signIn");
                 return false;
             }
             log.debug("Admin API 认证通过: userId={}, role={}, uri={}", userId, tokenRole, requestUri);
@@ -293,7 +300,7 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
             // 首先检查是否有有效的认证信息
             if (userId == null) {
                 log.warn("平台API未认证请求: uri={}", requestUri);
-                sendUnauthorizedResponse(response, "未授权，请先登录");
+                sendUnauthorizedResponse(request, response, "auth.signIn");
                 return false;
             }
 
@@ -303,7 +310,7 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
             if (!platformPrincipal || !roleAdmitted) {
                 log.warn("平台API权限不足: userId={}, role={}, uri={}",
                         userId, tokenRole, requestUri);
-                sendForbiddenResponse(response, "无权访问平台管理API，需要平台管理员权限");
+                sendForbiddenResponse(request, response, "auth.platformOnly");
                 return false;
             }
 
@@ -320,7 +327,7 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
                     internalKey.getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
                 log.warn("内部API认证失败: uri={}, key={}", requestUri,
                         internalKey != null ? "provided-but-invalid" : "missing");
-                sendForbiddenResponse(response, "内部API认证失败");
+                sendForbiddenResponse(request, response, "auth.internalDenied");
                 return false;
             }
             log.debug("内部API认证通过: uri={}", requestUri);
@@ -332,7 +339,7 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
         if (requiresGlobalAuth(requestUri) && !isPublicEndpoint(requestUri)) {
             if (userId == null) {
                 log.warn("未认证请求 (无工厂前缀端点): uri={}", requestUri);
-                sendUnauthorizedResponse(response, "未授权，请先登录");
+                sendUnauthorizedResponse(request, response, "auth.signIn");
                 return false;
             }
         }
@@ -340,7 +347,7 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
         String urlFactoryId = extractFactoryIdFromUrl(requestUri);
 
         if (urlFactoryId != null && !isPublicEndpoint(requestUri)
-                && !admitFactory(response, urlFactoryId, userId, tokenFactoryId, tokenRole, platformPrincipal)) {
+                && !admitFactory(request, response, urlFactoryId, userId, tokenFactoryId, tokenRole, platformPrincipal)) {
             return false;
         }
 
@@ -349,7 +356,7 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
         // 两者都曾匿名走到 handler。所以路由带工厂变量时, 对 handler 实际收到的值再判一次, 不看公开端点。
         String routedFactoryId = routedFactoryId(request);
         if (routedFactoryId != null
-                && !admitFactory(response, routedFactoryId, userId, tokenFactoryId, tokenRole, platformPrincipal)) {
+                && !admitFactory(request, response, routedFactoryId, userId, tokenFactoryId, tokenRole, platformPrincipal)) {
             return false;
         }
 
@@ -361,12 +368,13 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
         return "POST".equalsIgnoreCase(method) && PLATFORM_AI_ANALYSIS_ENTRY.matcher(uri).matches();
     }
 
-    private boolean admitFactory(HttpServletResponse response, String factoryId, Long userId, String tokenFactoryId,
-                                 String tokenRole, boolean platformPrincipal) throws IOException {
+    private boolean admitFactory(HttpServletRequest request, HttpServletResponse response, String factoryId,
+                                 Long userId, String tokenFactoryId, String tokenRole, boolean platformPrincipal)
+            throws IOException {
         // 首先检查是否有有效的认证信息（401 场景）
         if (userId == null || (tokenFactoryId == null && tokenRole == null)) {
             log.warn("未认证请求: userId={}, tokenFactoryId={}, factoryId={}", userId, tokenFactoryId, factoryId);
-            sendUnauthorizedResponse(response, "未授权，请先登录");
+            sendUnauthorizedResponse(request, response, "auth.signIn");
             return false;
         }
 
@@ -374,7 +382,7 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
         if (!validateFactoryAccess(factoryId, tokenFactoryId, platformPrincipal ? tokenRole : null)) {
             log.warn("跨工厂访问被拒绝: userId={}, tokenFactoryId={}, factoryId={}, role={}",
                     userId, tokenFactoryId, factoryId, tokenRole);
-            sendForbiddenResponse(response, "无权访问该工厂数据");
+            sendForbiddenResponse(request, response, "auth.factoryDenied");
             return false;
         }
         return true;
@@ -522,12 +530,14 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
      * 发送401 Unauthorized响应 (格式与 PermissionInterceptor.sendPermissionDenied 对齐 —
      * severity + actionHint 让前端 axios interceptor ElNotification sticky 处理一致).
      */
-    private void sendUnauthorizedResponse(HttpServletResponse response, String message) throws IOException {
-        sendUnauthorizedResponse(response, message, "会话已过期或未登录, 请重新登录");
+    private void sendUnauthorizedResponse(HttpServletRequest request, HttpServletResponse response, String messageKey)
+            throws IOException {
+        sendUnauthorizedResponse(request, response, messageKey, "request.missingHeaderAuth.hint");
     }
 
-    private void sendUnauthorizedResponse(HttpServletResponse response, String message, String actionHint)
-            throws IOException {
+    private void sendUnauthorizedResponse(HttpServletRequest request, HttpServletResponse response,
+                                          String messageKey, String hintKey) throws IOException {
+        String language = earlyErrorLanguage(request);
         response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
         response.setHeader(HttpHeaders.CONTENT_LANGUAGE, SupportedLocale.DEFAULT);
         response.setContentType("application/json;charset=UTF-8");
@@ -535,9 +545,9 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
         Map<String, Object> errorResponse = new java.util.LinkedHashMap<>();
         errorResponse.put("success", false);
         errorResponse.put("code", 401);
-        errorResponse.put("message", message);
+        errorResponse.put("message", ErrorMessages.textIn(language, messageKey));
         errorResponse.put("severity", "error");
-        errorResponse.put("actionHint", actionHint);
+        errorResponse.put("actionHint", ErrorMessages.textIn(language, hintKey));
         errorResponse.put("timestamp", java.time.LocalDateTime.now().toString());
 
         ObjectMapper mapper = new ObjectMapper();
@@ -548,7 +558,9 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
      * 发送403 Forbidden响应 (格式与 PermissionInterceptor 对齐).
      * 这条路径主要用于跨工厂访问被拒 / 内部API认证失败, actionHint 相应调整.
      */
-    private void sendForbiddenResponse(HttpServletResponse response, String message) throws IOException {
+    private void sendForbiddenResponse(HttpServletRequest request, HttpServletResponse response, String messageKey)
+            throws IOException {
+        String language = earlyErrorLanguage(request);
         response.setStatus(HttpServletResponse.SC_FORBIDDEN);
         response.setHeader(HttpHeaders.CONTENT_LANGUAGE, SupportedLocale.DEFAULT);
         response.setContentType("application/json;charset=UTF-8");
@@ -556,13 +568,23 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
         Map<String, Object> errorResponse = new java.util.LinkedHashMap<>();
         errorResponse.put("success", false);
         errorResponse.put("code", 403);
-        errorResponse.put("message", message);
+        errorResponse.put("message", ErrorMessages.textIn(language, messageKey));
         errorResponse.put("severity", "error");
-        errorResponse.put("actionHint", "请检查是否访问了错误的工厂, 或切换到有权限的账号重试");
+        errorResponse.put("actionHint", ErrorMessages.textIn(language, "auth.factoryDeniedHint"));
         errorResponse.put("timestamp", java.time.LocalDateTime.now().toString());
 
         ObjectMapper mapper = new ObjectMapper();
         response.getWriter().write(mapper.writeValueAsString(errorResponse));
+    }
+
+    /** Resolve text for a rejection before the request's actor and factory have been admitted. */
+    String earlyErrorLanguage(HttpServletRequest request) {
+        try {
+            String header = String.join(",", Collections.list(request.getHeaders(HttpHeaders.ACCEPT_LANGUAGE)));
+            return localeResolver == null ? SupportedLocale.DEFAULT : localeResolver.resolve(header, null, null);
+        } catch (RuntimeException unavailable) {
+            return SupportedLocale.DEFAULT;
+        }
     }
 
     /**

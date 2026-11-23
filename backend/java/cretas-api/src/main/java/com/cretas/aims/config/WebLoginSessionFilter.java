@@ -2,6 +2,8 @@ package com.cretas.aims.config;
 
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.dto.MobileDTO;
+import com.cretas.aims.i18n.ErrorMessages;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.cretas.aims.service.mobile.WebLoginSessionService;
 import com.cretas.aims.utils.CookieAuthHelper;
 import com.cretas.aims.utils.JwtUtil;
@@ -73,12 +75,16 @@ public class WebLoginSessionFilter extends OncePerRequestFilter {
             cookies.clearAuthCookies(response);
             response.setStatus(401);
             response.setContentType("application/json;charset=UTF-8");
-            response.getWriter().write("{\"success\":false,\"code\":401,\"message\":\"登录已失效，请重新登录\"}");
+            response.getWriter().write("{\"success\":false,\"code\":401,\"message\":"
+                    + new ObjectMapper().writeValueAsString(ErrorMessages.textIn(
+                            auth.earlyErrorLanguage(request), "auth.webSessionExpired")) + "}");
             return;
         } catch (DataAccessException unavailable) {
             response.setStatus(503);
             response.setContentType("application/json;charset=UTF-8");
-            response.getWriter().write("{\"success\":false,\"code\":503,\"message\":\"登录状态暂时无法核验，请稍后重试\"}");
+            response.getWriter().write("{\"success\":false,\"code\":503,\"message\":"
+                    + new ObjectMapper().writeValueAsString(ErrorMessages.textIn(
+                            auth.earlyErrorLanguage(request), "auth.sessionUnavailable")) + "}");
             return;
         }
         String original = request.getHeader("Authorization");

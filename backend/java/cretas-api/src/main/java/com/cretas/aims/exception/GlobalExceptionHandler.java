@@ -3,12 +3,17 @@ package com.cretas.aims.exception;
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.enums.ErrorCode;
 import com.cretas.aims.i18n.ErrorMessages;
+import com.cretas.aims.i18n.FactoryLocaleResolver;
+import com.cretas.aims.i18n.RequestLocaleContext;
+import com.cretas.aims.i18n.SupportedLocale;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.InvalidDataAccessApiUsageException;
 import org.springframework.dao.QueryTimeoutException;
 import org.hibernate.PropertyValueException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -58,6 +63,9 @@ import java.util.stream.Collectors;
 @Slf4j
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+    @Autowired(required = false)
+    private FactoryLocaleResolver localeResolver;
+
 
     // =====================================================================
     // FK 引用阻删 — 模块导航映射
@@ -1201,7 +1209,17 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.NOT_FOUND)
     public ApiResponse<?> handleNoHandlerFoundException(NoHandlerFoundException e) {
         log.warn("请求路径不存在: {}", e.getRequestURL());
-        return ApiResponse.error(404, msg("route.notFound"));
+        String language = RequestLocaleContext.currentLanguage();
+        if (!RequestLocaleContext.isBound() && localeResolver != null) {
+            // Without a handler, MVC never binds the request locale or admits a factory.
+            try {
+                String header = String.join(",", e.getRequestHeaders().getOrEmpty(HttpHeaders.ACCEPT_LANGUAGE));
+                language = localeResolver.resolve(header, null, null);
+            } catch (RuntimeException unavailable) {
+                language = SupportedLocale.DEFAULT;
+            }
+        }
+        return ApiResponse.error(404, ErrorMessages.textIn(language, "route.notFound"));
     }
 
     /**

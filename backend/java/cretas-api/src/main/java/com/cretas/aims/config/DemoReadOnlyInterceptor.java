@@ -1,5 +1,6 @@
 package com.cretas.aims.config;
 
+import com.cretas.aims.i18n.ErrorMessages;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -124,9 +125,9 @@ public class DemoReadOnlyInterceptor implements HandlerInterceptor {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("success", false);
         body.put("code", 403);
-        body.put("message", "演示模式为只读，欢迎浏览全部数据 🙂");
+        body.put("message", ErrorMessages.text("guard.demoReadOnly"));
         body.put("severity", "info");
-        body.put("actionHint", "这是公开演示账号，仅供查看，无法修改数据");
+        body.put("actionHint", ErrorMessages.text("guard.demoReadOnlyHint"));
         body.put("timestamp", java.time.LocalDateTime.now().toString());
         response.getWriter().write(new ObjectMapper().writeValueAsString(body));
     }
