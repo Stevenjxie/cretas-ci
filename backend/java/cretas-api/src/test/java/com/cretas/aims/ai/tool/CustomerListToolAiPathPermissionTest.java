@@ -3,8 +3,15 @@ package com.cretas.aims.ai.tool;
 import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.entity.User;
+import com.cretas.aims.entity.permission.PlatformRolePermission;
 import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.repository.config.FactoryModuleConfigRepository;
+import com.cretas.aims.repository.permission.PlatformRolePermissionRepository;
 import com.cretas.aims.service.PermissionService;
+import com.cretas.aims.service.execution.ToolPermissionChain;
+import com.cretas.aims.service.impl.PermissionServiceImpl;
+import com.cretas.aims.service.intent.FrontlineAiWriteGrantService;
+import com.cretas.aims.testutil.PermissionRepositoryFixtures;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -38,6 +45,7 @@ import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
@@ -249,6 +257,144 @@ class CustomerListToolAiPathPermissionTest {
                 .isEqualTo(new LinkedHashSet<>(Arrays.asList(ann.value())));
     }
 
+    /**
+     * 上一条比的是映射表; 生产生效的是<b>工具自声明优先</b>
+     * ({@link ToolRbacEnforcer#resolveRequiredPermissions})。customer_active 曾自声明多出
+     * {@code warehouse:read_write} (#1358) 盖掉映射表而上一条照绿, 2026-11-23 owner 裁定去掉。
+     * 本条用<b>真实工具实例</b>的生产实际码再比一次。
+     */
+    @ParameterizedTest(name = "🔴 生产实际码逐字相同: AI {0} (真实工具实例) == HTTP CustomerController#{1}")
+    @MethodSource("toolToHttpMethodPairs")
+    void effectiveCodesOfTheRealToolMatchTheHttpGateVerbatim(String toolName, String httpMethodName) {
+        List<Method> found = Arrays.stream(com.cretas.aims.controller.CustomerController.class.getDeclaredMethods())
+                .filter(m -> m.getName().equals(httpMethodName))
+                .toList();
+        assertThat(found).hasSize(1);
+        RequirePermission ann = found.get(0).getAnnotation(RequirePermission.class);
+        assertThat(ann).isNotNull();
+
+        assertThat(enforcer.resolveRequiredPermissions(realTool(toolName)))
+                .as("%s 的生产实际码 (自声明优先) 必须等于 CustomerController#%s 的 @RequirePermission",
+                        toolName, httpMethodName)
+                .isEqualTo(new LinkedHashSet<>(Arrays.asList(ann.value())));
+    }
+
+    /** 按工具名取真实工具实例; 找不到或不唯一即失败 (不许静默跳过)。 */
+    private static ToolExecutor realTool(String toolName) {
+        ClassPathScanningCandidateComponentProvider scanner =
+                new ClassPathScanningCandidateComponentProvider(false);
+        scanner.addIncludeFilter(new AssignableTypeFilter(ToolExecutor.class));
+        List<ToolExecutor> matches = new ArrayList<>();
+        for (BeanDefinition bd : scanner.findCandidateComponents("com.cretas.aims.ai.tool.impl")) {
+            try {
+                Class<?> c = Class.forName(bd.getBeanClassName());
+                // 测试 classpath 上的桩工具不算生产工具
+                if (Modifier.isAbstract(c.getModifiers()) || c.isMemberClass()) {
+                    continue;
+                }
+                ToolExecutor te = (ToolExecutor) c.getDeclaredConstructor().newInstance();
+                if (toolName.equals(te.getToolName())) {
+                    matches.add(te);
+                }
+            } catch (ReflectiveOperationException e) {
+                // 与本条无关的工具可以没有无参构造; 若是要找的那个, 下面 hasSize(1) 会红
+            }
+        }
+        assertThat(matches).as("真实工具 %s 必须恰好一个", toolName).hasSize(1);
+        return matches.get(0);
+    }
+
+    /**
+     * owner 裁定 2026-11-23 的行为断言: 真实工具 + 真实 {@link ToolPermissionChain} + 真实
+     * {@link com.cretas.aims.service.impl.PermissionServiceImpl} (不是 mock 的放行答案)。
+     *
+     * <p>仓储主管的 L1 行照 V20261030_13 (sales='-'), 因为硬编码矩阵里它还留着 sales:read。</p>
+     */
+    @ParameterizedTest(name = "🔴 裁定 2026-11-23: {0} (有 warehouse:read_write, 无 sales/finance) 经 AI 查活跃客户 → 拒绝; 仓储工具照常放行")
+    @MethodSource("warehouseRoles")
+    void warehouseRoleDeniedActiveCustomersOnAiPath(String role) {
+        RealGate gate = realGate();
+        ToolExecutor customerActive = new com.cretas.aims.ai.tool.impl.crm.CustomerActiveTool();
+
+        // 前提读数: 该角色确实持 warehouse:read_write 且没有裁定四码, 否则拒绝说明不了问题。
+        assertThat(gate.permissions().hasAnyPermission(gate.user(role), "warehouse:read_write")).isTrue();
+        assertThat(gate.permissions().hasAnyPermission(gate.user(role), RULING_CODES.toArray(new String[0]))).isFalse();
+
+        assertThat(gate.enforcer().check(customerActive, gate.ctx(role)).isAllowed()).isFalse();
+        assertThat(gate.chain().denyReason(customerActive, FACTORY, role, null, gate.ctx(role)))
+                .hasValueSatisfying(reason -> assertThat(reason).contains("没有权限"));
+
+        // 阴性对照: 同一个人用仓储工具照常放行。
+        ToolExecutor lowStock = new com.cretas.aims.ai.tool.impl.material.MaterialLowStockAlertTool();
+        assertThat(gate.chain().denyReason(lowStock, FACTORY, role, null, gate.ctx(role))).isEmpty();
+    }
+
+    static Stream<String> warehouseRoles() {
+        return Stream.of("warehouse_manager", "warehouse_worker");
+    }
+
+    @ParameterizedTest(name = "阴性对照: {0} 经 AI 查活跃客户 → 放行")
+    @MethodSource("salesAndFinanceRoles")
+    void salesAndFinanceStillAllowedActiveCustomersOnAiPath(String role) {
+        RealGate gate = realGate();
+        assertThat(gate.chain().denyReason(new com.cretas.aims.ai.tool.impl.crm.CustomerActiveTool(),
+                FACTORY, role, null, gate.ctx(role))).isEmpty();
+    }
+
+    static Stream<String> salesAndFinanceRoles() {
+        return Stream.of("sales_manager", "finance_manager", "factory_super_admin");
+    }
+
+    private record RealGate(ToolRbacEnforcer enforcer, ToolPermissionChain chain,
+                            PermissionServiceImpl permissions, Map<String, User> users) {
+        User user(String role) {
+            return users.get(role);
+        }
+
+        Map<String, Object> ctx(String role) {
+            return CustomerListToolAiPathPermissionTest.ctx(users.get(role).getId(), role);
+        }
+    }
+
+    private RealGate realGate() {
+        PlatformRolePermissionRepository l1 = mock(PlatformRolePermissionRepository.class);
+        FactoryModuleConfigRepository l2 = mock(FactoryModuleConfigRepository.class);
+        PermissionRepositoryFixtures.successfulEmpty(l1, l2);
+        // 生产 L1 (V20260422_01 + V20261030_13): warehouse_manager warehouse=rw, sales='-', finance='-'
+        Map<String, String> warehouseManagerL1 = Map.of("warehouse", "rw", "sales", "-", "finance", "-");
+        List<PlatformRolePermission> rows = new ArrayList<>();
+        warehouseManagerL1.forEach((module, level) -> {
+            PlatformRolePermission row = new PlatformRolePermission();
+            row.setRoleCode("warehouse_manager");
+            row.setModuleCode(module);
+            row.setPermissionLevel(level);
+            rows.add(row);
+            when(l1.findByRoleCodeAndModuleCodeAndDeletedAtIsNull("warehouse_manager", module))
+                    .thenReturn(Optional.of(row));
+        });
+        when(l1.findByRoleCodeAndDeletedAtIsNull("warehouse_manager")).thenReturn(rows);
+        PermissionServiceImpl permissions = new PermissionServiceImpl();
+        ReflectionTestUtils.setField(permissions, "platformRepo", l1);
+        ReflectionTestUtils.setField(permissions, "factoryConfigRepo", l2);
+
+        Map<String, User> users = new LinkedHashMap<>();
+        long id = 9501L;
+        for (String role : Stream.concat(warehouseRoles(), salesAndFinanceRoles()).toList()) {
+            User u = user(id++, role);
+            u.setIsActive(true);
+            users.put(role, u);
+            when(userRepository.findById(u.getId())).thenReturn(Optional.of(u));
+        }
+        ToolRbacGuard guard = new ToolRbacGuard();
+        ReflectionTestUtils.setField(guard, "userRepository", userRepository);
+        ReflectionTestUtils.setField(guard, "permissionService", permissions);
+        ToolRbacEnforcer real = new ToolRbacEnforcer();
+        ReflectionTestUtils.setField(real, "rbacGuard", guard);
+        FrontlineAiWriteGrantService frontline = mock(FrontlineAiWriteGrantService.class);
+        when(frontline.denyReason(any(), any(), any(), any())).thenReturn(Optional.empty());
+        return new RealGate(real, new ToolPermissionChain(real, frontline), permissions, users);
+    }
+
     static Stream<Arguments> toolToHttpMethodPairs() {
         return TOOL_TO_HTTP_METHOD.entrySet().stream()
                 .map(e -> Arguments.of(e.getKey(), e.getValue()));
@@ -363,10 +509,7 @@ class CustomerListToolAiPathPermissionTest {
         List<String> touchesCustomerData = new ArrayList<>();
         // 工具名 -> 生产实际生效的码 (ToolRbacEnforcer.resolveRequiredPermissions: 工具自声明优先, 再回退映射表)。
         // ⚠️ 2026-11-18: 只读 TOOL_PERMISSION_MAP 会把「在工具上自声明门」的工具 (S6 gated-data 口径,
-        //    如 accounts_receivable_aging 声明 finance:read(_write)) 误判为没门, 所以下面判据也接受生产实际码。
-        // 🔴 已知残余 (未在本 PR 处理, 登记不是豁免): 自声明会盖掉映射表 —— CustomerActiveTool 自声明
-        //    多了 warehouse:read_write (#1358), 生产 AI 面比 HTTP /active 宽; 映射表那份仍是裁定四码,
-        //    所以本闸按「映射表或实际码任一合规」对它仍是绿的。收紧它是权限行为变更, 需另开任务裁定。
+        //    如 accounts_receivable_aging 声明 finance:read(_write)) 误判为没门, 所以下面判据用生产实际码。
         Map<String, Set<String>> effectiveCodes = new HashMap<>();
         ToolRbacEnforcer resolver = new ToolRbacEnforcer();
         List<String> uninstantiable = new ArrayList<>();
@@ -410,13 +553,13 @@ class CustomerListToolAiPathPermissionTest {
 
         List<String> unaccounted = new ArrayList<>();
         for (String toolName : touchesCustomerData) {
-            Set<String> mapped = ToolRbacEnforcer.TOOL_PERMISSION_MAP.get(toolName);
             Set<String> effective = effectiveCodes.get(toolName);
             // ⚠️ 判据是「码集是裁定四码的**非空子集**」而不是「恰好等于」——
             //    写工具挂的是 {sales:read_write} / {sales:read_write, finance:read_write},
             //    它们比四码**更窄**, 同样保证只有裁定那几类角色过得去。
             //    ⛔ 反过来, 挂 production:* 之类的码不算「已登记」: 那种门 production_manager 照样过。
-            boolean gated = withinRuling(mapped) || withinRuling(effective);
+            // 只认生产实际码 (2026-11-23): 映射表合规但被自声明盖宽的工具不算已挂门。
+            boolean gated = withinRuling(effective);
             boolean registered = REGISTERED_NOT_GATED.containsKey(toolName);
             if (!gated && !registered) {
                 unaccounted.add(toolName);

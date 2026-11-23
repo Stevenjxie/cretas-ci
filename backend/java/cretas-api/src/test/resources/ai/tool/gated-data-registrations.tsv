@@ -29,3 +29,4 @@ report_sku_gross_margin	RULED	CODES:finance:read,finance:read_write 组织者裁
 online_staff_count	RULED	CODES:production:read,dashboard:read 组织者裁定 2026-11-03: 只是在岗人数, 按生产/看板读, 不按 hr
 canvas_product_work_process_draft_preview	RULED	ROLES:factory_super_admin,permission_admin 2026-11-06 CanvasAIController#chat 管理员产品工序配置草稿，与该配置页和工具双角色门一致；内部操作员匹配不将配置预览开放为HR名单查询。
 shipment_pending_today	SURFACE	SalesController#listOrders — 2026-11-19 扩扫辅助类后暴露: 工具经 ShipmentConfirmCreateTool#queryTodayPendingShipments 读 SalesService#getSalesOrdersFiltered (销售订单与待发量); App 里这份数据经销售订单列表给到, 与 sales-orders 数据域同口径 (仓储角色在 App 只看发货单, 不看订单列表)
+customer_active	SURFACE	CustomerController#getActiveCustomers — Owner 裁定 2026-11-23: 仓管不经 AI 看活跃客户, 门与 GET /customers/active 逐字同码; 同源的 /customers/warehouse-options 只给仓管 id+name 下拉, 而本工具返回整份客户资料, 不以它为口径 (该下拉本身不变)

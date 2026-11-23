@@ -33,7 +33,7 @@ cold_chain_equipment_register	CODES	equipment:read_write
 cold_chain_query	CODES	equipment:read,inventory:read,inventory:read_write,quality:read,quality:read_write,warehouse:read,warehouse:read_write
 cold_chain_temp_query	CODES	equipment:read,inventory:read,inventory:read_write,quality:read,quality:read_write,warehouse:read,warehouse:read_write
 commission_pending_total	CODES	sales:view
-customer_active	CODES	finance:read,finance:read_write,sales:read,sales:read_write,warehouse:read_write
+customer_active	CODES	finance:read,finance:read_write,sales:read,sales:read_write
 customer_notify_batch	ROLES	factory_super_admin,permission_admin
 customer_priority_query	BASE	-	REQ_ROLES:department_admin,dispatcher,factory_super_admin,permission_admin,sales_manager
 customer_quality_standard	CODES	quality:read,quality:read_write

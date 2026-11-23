@@ -94,11 +94,13 @@ public class CustomerActiveTool extends AbstractBusinessTool {
     }
 
     /**
-     * S6 gated-data rule (2026-11-03): mirrors the customer endpoints that serve the same data (not stricter than the App);
-     * pinned by GatedDataToolAiPathPermissionTest (strict sweep).
+     * Owner 裁定 2026-11-23: 仓管不经 AI 看活跃客户。与 HTTP {@code GET /customers/active}
+     * ({@code CustomerController#getActiveCustomers}) 逐字同码; 仓管的精简下拉 {@code /warehouse-options}
+     * (只有 id + name) 不作本工具的口径, 因为本工具返回整份 CustomerDTO。
+     * 由 CustomerListToolAiPathPermissionTest 与 gated-data-registrations.tsv 的 SURFACE 登记钉住。
      */
     @Override
     public java.util.Set<String> getRequiredPermissions() {
-        return java.util.Set.of("finance:read", "finance:read_write", "sales:read", "sales:read_write", "warehouse:read_write");
+        return java.util.Set.of("finance:read", "finance:read_write", "sales:read", "sales:read_write");
     }
 }
