@@ -109,6 +109,7 @@ export default function QIRecallScreen() {
                 </View>
                 <Text style={shared.cardSub}>{row.productName} · 召回单 {row.eventCode}</Text>
                 <Text style={shared.cardSub} numberOfLines={2}>原因：{row.reason}</Text>
+                {row.trace?.reason && <Text style={shared.note}>{row.trace.reason}</Text>}
                 <View style={[shared.row, { marginTop: 8 }]}>
                   <Text style={{ color: QI_COLORS.primary, fontWeight: '700', fontSize: 15 }}>{closed ? '查看' : '查看处理进度'}</Text>
                   <Ionicons name="chevron-forward" size={18} color={QI_COLORS.primary} />

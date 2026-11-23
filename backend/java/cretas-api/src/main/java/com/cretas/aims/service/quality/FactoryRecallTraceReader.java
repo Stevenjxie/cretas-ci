@@ -1,0 +1,284 @@
+package com.cretas.aims.service.quality;
+
+import com.cretas.aims.dto.quality.FactoryRecallDTO.FinishedBatchTrace;
+import com.cretas.aims.dto.quality.FactoryRecallDTO.MatchBasis;
+import com.cretas.aims.dto.quality.FactoryRecallDTO.MatchStatus;
+import com.cretas.aims.dto.quality.FactoryRecallDTO.ShipmentCoverage;
+import com.cretas.aims.dto.quality.FactoryRecallDTO.TraceMatch;
+import com.cretas.aims.dto.quality.FactoryRecallDTO.TraceShipment;
+import com.cretas.aims.entity.ProductionBatch;
+import com.cretas.aims.entity.enums.SalesDeliveryStatus;
+import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
+import com.cretas.aims.entity.inventory.SalesDeliveryItem;
+import com.cretas.aims.entity.inventory.SalesDeliveryRecord;
+import com.cretas.aims.entity.lineage.BatchLineageEdge;
+import com.cretas.aims.entity.sales.SalesDeliveryItemBatchAllocation;
+import com.cretas.aims.repository.ProductionBatchRepository;
+import com.cretas.aims.repository.ProductionBatchRepository.RecallProducer;
+import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
+import com.cretas.aims.repository.inventory.SalesDeliveryItemRepository;
+import com.cretas.aims.repository.lineage.BatchLineageEdgeRepository;
+import com.cretas.aims.repository.sales.SalesDeliveryItemBatchAllocationRepository;
+import com.cretas.aims.service.unit.UnitContractService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Component;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+import static com.cretas.aims.service.lineage.LineageEdgeRecorder.NODE_FINISHED_BATCH;
+import static com.cretas.aims.service.lineage.LineageEdgeRecorder.NODE_PRODUCTION_BATCH;
+
+/** Read-side evidence only. Recall writes use their existing strict batch and shipment checks. */
+@Component
+@RequiredArgsConstructor
+class FactoryRecallTraceReader {
+    private static final List<SalesDeliveryStatus> HISTORICALLY_SHIPPED =
+            List.of(SalesDeliveryStatus.SHIPPED, SalesDeliveryStatus.DELIVERED, SalesDeliveryStatus.RETURNED);
+
+    private final ProductionBatchRepository productionBatches;
+    private final FinishedGoodsBatchRepository finishedBatches;
+    private final BatchLineageEdgeRepository lineage;
+    private final SalesDeliveryItemBatchAllocationRepository allocations;
+    private final SalesDeliveryItemRepository deliveryItems;
+    private final UnitContractService units;
+    private final FactoryRecallTransferReader transfers;
+
+    /**
+     * Direct lineage wins. Without a direct producer, an exact number must agree with the
+     * SKU and any recorded plan. A plan fallback requires one eligible historical producer.
+     * Multiple possible producers are shown as candidates, and multiple proven outputs are all kept.
+     */
+    TraceMatch read(String factoryId, ProductionBatch batch, boolean includeShipments) {
+        if (batch == null) {
+            return new TraceMatch(MatchStatus.UNMATCHED, "没查到召回关联的生产批次", List.of(), null, null);
+        }
+        String batchId = batch.getId().toString();
+        String planId = batch.getProductionPlanId();
+        Set<String> linkedIds = lineage.findByFactoryIdAndSourceIdAndSourceType(
+                        factoryId, batchId, NODE_PRODUCTION_BATCH).stream()
+                .filter(edge -> usableFinishedEdge(factoryId, edge) && PlanGoodsOwnership.isProductionOutput(edge))
+                .map(BatchLineageEdge::getTargetId).collect(Collectors.toSet());
+        Map<String, FinishedGoodsBatch> goods = new LinkedHashMap<>();
+        if (!linkedIds.isEmpty()) {
+            finishedBatches.findByFactoryIdAndIdIn(factoryId, linkedIds)
+                    .forEach(fg -> goods.put(fg.getId(), fg));
+        }
+        finishedBatches.findByFactoryIdAndBatchNumber(factoryId, batch.getBatchNumber())
+                .ifPresent(fg -> goods.put(fg.getId(), fg));
+        if (hasText(planId)) {
+            finishedBatches.findByFactoryIdAndProductionPlanIdAndDeletedAtIsNull(factoryId, planId)
+                    .forEach(fg -> goods.put(fg.getId(), fg));
+        }
+        // Returned stock is a separate lot. A known retired batch still resolves its lineage edge.
+        goods.values().removeIf(fg -> !factoryId.equals(fg.getFactoryId()) || fg.getReturnOrderItemId() != null);
+        boolean unavailableTarget = !goods.keySet().containsAll(linkedIds);
+        Map<String, List<BatchLineageEdge>> incoming = goods.isEmpty() ? Map.of() :
+                lineage.findByFactoryIdAndTargetIdIn(factoryId, goods.keySet()).stream()
+                        .filter(edge -> usableFinishedEdge(factoryId, edge))
+                        .collect(Collectors.groupingBy(BatchLineageEdge::getTargetId));
+        List<RecallProducer> identities = goods.isEmpty() ? List.of() : productionBatches.findRecallProducerIdentities(
+                factoryId, planId, goods.values().stream().map(FinishedGoodsBatch::getBatchNumber).distinct().toList());
+        boolean planHasProductionEvidence = hasText(planId) && goods.values().stream()
+                .filter(fg -> planId.equals(fg.getProductionPlanId()) && !retired(fg))
+                .flatMap(fg -> incoming.getOrDefault(fg.getId(), List.of()).stream())
+                .anyMatch(PlanGoodsOwnership::isProductionOutput);
+        Map<String, PlanGoodsOwnership.RecallOwnership> ownerships = new LinkedHashMap<>();
+        Map<String, FinishedGoodsBatch> roots = new LinkedHashMap<>();
+        Map<String, FinishedGoodsBatch> emptyCandidates = new LinkedHashMap<>();
+        for (FinishedGoodsBatch fg : goods.values()) {
+            var ownership = PlanGoodsOwnership.forRecall(batch, fg, incoming.getOrDefault(fg.getId(), List.of()),
+                    identities, planHasProductionEvidence);
+            if (ownership == null) continue;
+            ownerships.put(fg.getId(), ownership);
+            if (ownership.basis() != MatchBasis.CANDIDATE) roots.put(fg.getId(), fg);
+            else if (retired(fg)) emptyCandidates.put(fg.getId(), fg);
+        }
+        var transfer = transfers.read(factoryId, roots, emptyCandidates);
+        Map<String, FinishedGoodsBatch> observed = new LinkedHashMap<>(roots);
+        transfer.children().forEach(child -> observed.put(child.batch().getId(), child.batch()));
+        ShipmentEvidence evidence = includeShipments ? readShipments(factoryId, observed.keySet()) : null;
+        List<FinishedBatchTrace> rows = new ArrayList<>();
+        for (var entry : ownerships.entrySet()) {
+            if (!roots.containsKey(entry.getKey()) && observed.containsKey(entry.getKey())) continue;
+            var fg = goods.get(entry.getKey());
+            var ownership = entry.getValue();
+            boolean affected = transfer.affected().contains(fg.getId());
+            if (ownership.basis() == MatchBasis.CANDIDATE) {
+                if (!retired(fg) || affected) {
+                    rows.add(row(fg, ownership.basis(), ownership.reason(), ShipmentRead.NOT_CHECKED, affected, false, null));
+                }
+                continue;
+            }
+            ShipmentRead shipment = evidence == null ? ShipmentRead.NOT_CHECKED : shipments(factoryId, fg, evidence);
+            boolean historical = FinishedGoodsBatch.Status.REVERSED.equals(fg.getStatus()) || retired(fg) && !affected;
+            if (historical) {
+                if (!affected && (!batch.getBatchNumber().equals(fg.getBatchNumber())
+                        || (shipment.rows().isEmpty() && !positive(fg.getShippedQuantity())))) continue;
+                ownership = new PlanGoodsOwnership.RecallOwnership(MatchBasis.HISTORICAL_BATCH, null);
+            }
+            rows.add(row(fg, ownership.basis(), ownership.reason(), shipment, affected, historical, null));
+        }
+        for (var child : transfer.children()) {
+            var fg = child.batch();
+            var shipment = evidence == null ? ShipmentRead.NOT_CHECKED : shipments(factoryId, fg, evidence);
+            boolean historical = FinishedGoodsBatch.Status.REVERSED.equals(fg.getStatus());
+            rows.add(row(fg, historical ? MatchBasis.HISTORICAL_BATCH : MatchBasis.TRANSFER_CHILD, null, shipment,
+                    transfer.affected().contains(fg.getId()), historical, child.transferNumber()));
+        }
+        rows.sort(Comparator.comparing(FinishedBatchTrace::batchNumber).thenComparing(FinishedBatchTrace::id));
+        if (transfer.summary() != null) {
+            if (transfer.summary().affectsCoverage()) {
+                return new TraceMatch(MatchStatus.PARTIAL, null, rows, null, null, transfer.summary());
+            }
+            TraceMatch match = summarize(factoryId, rows, unavailableTarget);
+            return new TraceMatch(match.status(), match.reason(), rows, match.remainingInventory(), match.unit(),
+                    transfer.summary());
+        }
+        return summarize(factoryId, rows, unavailableTarget);
+    }
+
+    private boolean retired(FinishedGoodsBatch fg) {
+        return FinishedGoodsBatch.Status.REVERSED.equals(fg.getStatus())
+                || (fg.getProducedQuantity() != null && fg.getProducedQuantity().signum() <= 0);
+    }
+
+    private boolean positive(BigDecimal value) {
+        return value != null && value.signum() > 0;
+    }
+
+    private boolean usableFinishedEdge(String factoryId, BatchLineageEdge edge) {
+        return factoryId.equals(edge.getFactoryId()) && edge.getDeletedAt() == null
+                && NODE_FINISHED_BATCH.equals(edge.getTargetType());
+    }
+
+    private FinishedBatchTrace row(FinishedGoodsBatch fg, MatchBasis basis, String reason, ShipmentRead shipment,
+                                   boolean transferred, boolean historical, String transferNumber) {
+        BigDecimal remaining = historical || basis == MatchBasis.CANDIDATE
+                || fg.getProducedQuantity() == null || fg.getShippedQuantity() == null ? null
+                : fg.getProducedQuantity().subtract(fg.getShippedQuantity());
+        if (transferred && shipment.coverage() == ShipmentCoverage.COMPLETE) {
+            shipment = new ShipmentRead(shipment.rows(), ShipmentCoverage.INCOMPLETE, null);
+        }
+        return new FinishedBatchTrace(fg.getId(), fg.getBatchNumber(), fg.getProductName(), basis,
+                reason, remaining, fg.getUnit(), shipment.rows(), shipment.coverage(), shipment.reason(), transferNumber);
+    }
+
+    private TraceMatch summarize(String factoryId, List<FinishedBatchTrace> rows, boolean unavailableTarget) {
+        if (rows.isEmpty()) {
+            return new TraceMatch(MatchStatus.UNMATCHED, unavailableTarget
+                    ? "有生产血缘，但没查到可用的本厂成品批" : "没查到可确认归属的成品批",
+                    rows, null, null);
+        }
+        long confirmed = rows.stream().filter(row -> row.basis() != MatchBasis.CANDIDATE).count();
+        if (confirmed == 0) {
+            return new TraceMatch(MatchStatus.AMBIGUOUS, "成品批归属待核对", rows, null, null);
+        }
+        if (rows.stream().anyMatch(row -> row.basis() == MatchBasis.SHARED_LINEAGE)) {
+            return new TraceMatch(MatchStatus.PARTIAL, "涉及混批或冲突血缘，相关数量无法单独归属本生产批", rows, null, null);
+        }
+        if (confirmed != rows.size() || unavailableTarget) {
+            return new TraceMatch(MatchStatus.PARTIAL, "仅部分成品批已确认，其余归属待核对", rows, null, null);
+        }
+        String displayUnit = rows.get(0).unit();
+        boolean canTotal = rows.stream().allMatch(row ->
+                sameStorageUnit(factoryId, displayUnit, row.unit()) && row.remainingInventory() != null);
+        BigDecimal total = canTotal
+                ? rows.stream().map(FinishedBatchTrace::remainingInventory).reduce(BigDecimal.ZERO, BigDecimal::add)
+                : null;
+        return new TraceMatch(MatchStatus.MATCHED, null, rows, total,
+                canTotal ? units.storageUnit(factoryId, displayUnit) : null);
+    }
+
+    private ShipmentEvidence readShipments(String factoryId, Collection<String> batchIds) {
+        if (batchIds.isEmpty()) return new ShipmentEvidence(Map.of(), Map.of(), Map.of());
+        var grouped = allocations.findByFactoryIdAndFinishedGoodsBatchIdIn(factoryId, batchIds).stream()
+                .collect(Collectors.groupingBy(SalesDeliveryItemBatchAllocation::getFinishedGoodsBatchId));
+        var itemIds = grouped.values().stream().flatMap(List::stream)
+                .map(allocation -> itemId(allocation.getDeliveryItemId())).filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        var lines = itemIds.isEmpty() ? Map.<Long, SalesDeliveryItem>of() :
+                deliveryItems.findRecallAllocationLines(factoryId, itemIds).stream()
+                        .collect(Collectors.toMap(SalesDeliveryItem::getId, item -> item));
+        var legacy = deliveryItems.findLegacyShippedLinesForRecall(factoryId, batchIds, HISTORICALLY_SHIPPED)
+                .stream().collect(Collectors.groupingBy(SalesDeliveryItem::getFinishedGoodsBatchId));
+        return new ShipmentEvidence(grouped, lines, legacy);
+    }
+
+    private ShipmentRead shipments(String factoryId, FinishedGoodsBatch fg, ShipmentEvidence evidence) {
+        List<TraceShipment> result = new ArrayList<>();
+        boolean missingEvidence = false;
+        for (SalesDeliveryItemBatchAllocation allocation : evidence.allocations().getOrDefault(fg.getId(), List.of())) {
+            Long itemId = itemId(allocation.getDeliveryItemId());
+            SalesDeliveryItem item = itemId == null ? null : evidence.lines().get(itemId);
+            if (item == null || !factoryId.equals(allocation.getFactoryId())) {
+                missingEvidence = true;
+            } else {
+                missingEvidence |= !addShipment(result, factoryId, fg, item, allocation.getAllocatedQty(),
+                        hasText(allocation.getUnit()) ? allocation.getUnit() : item.getUnit());
+            }
+        }
+        for (SalesDeliveryItem item : evidence.legacy().getOrDefault(fg.getId(), List.of())) {
+            missingEvidence |= !addShipment(result, factoryId, fg, item, item.getDeliveredQuantity(), item.getUnit());
+        }
+        List<TraceShipment> rows = result.stream().sorted(Comparator.comparing(TraceShipment::shipmentNumber)
+                .thenComparing(TraceShipment::shipmentId)).toList();
+        boolean allComparable = hasText(units.storageUnit(factoryId, fg.getUnit())) && rows.stream().allMatch(shipment ->
+                sameStorageUnit(factoryId, fg.getUnit(), shipment.unit()));
+        if (!allComparable) {
+            return new ShipmentRead(rows, ShipmentCoverage.INCOMPLETE, "出货与库存单位无法直接核对，以下仅为已查到的明细");
+        }
+        BigDecimal observed = rows.stream().map(TraceShipment::quantity).reduce(BigDecimal.ZERO, BigDecimal::add);
+        if (missingEvidence || fg.getShippedQuantity() == null || observed.compareTo(fg.getShippedQuantity()) != 0) {
+            return new ShipmentRead(rows, ShipmentCoverage.INCOMPLETE, "出货明细缺失或与库存已发数量不一致，出货范围不全");
+        }
+        return new ShipmentRead(rows, ShipmentCoverage.COMPLETE, null);
+    }
+
+    private boolean addShipment(List<TraceShipment> result, String factoryId, FinishedGoodsBatch fg,
+                                SalesDeliveryItem item, BigDecimal quantity, String unit) {
+        SalesDeliveryRecord delivery = item.getDeliveryRecord();
+        if (delivery == null || !factoryId.equals(delivery.getFactoryId()) || delivery.getStatus() == null) return false;
+        if (!HISTORICALLY_SHIPPED.contains(delivery.getStatus()) || "MASTER".equals(delivery.getRecordRole())) return true;
+        if (!Objects.equals(fg.getProductTypeId(), item.getProductTypeId())
+                || !hasText(delivery.getDeliveryNumber()) || quantity == null || quantity.signum() <= 0) {
+            return false;
+        }
+        result.add(new TraceShipment(delivery.getId(), delivery.getDeliveryNumber(), delivery.getCustomerName(),
+                quantity, unit, delivery.getStatus().name()));
+        return true;
+    }
+
+    private Long itemId(String id) {
+        try {
+            return Long.valueOf(id);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private boolean hasText(String value) {
+        return value != null && !value.isBlank();
+    }
+
+    private boolean sameStorageUnit(String factoryId, String left, String right) {
+        String canonicalLeft = units.storageUnit(factoryId, left);
+        String canonicalRight = units.storageUnit(factoryId, right);
+        return hasText(canonicalLeft) && Objects.equals(canonicalLeft, canonicalRight);
+    }
+
+    private record ShipmentEvidence(Map<String, List<SalesDeliveryItemBatchAllocation>> allocations,
+                                    Map<Long, SalesDeliveryItem> lines, Map<String, List<SalesDeliveryItem>> legacy) { }
+
+    private record ShipmentRead(List<TraceShipment> rows, ShipmentCoverage coverage, String reason) {
+        private static final ShipmentRead NOT_CHECKED = new ShipmentRead(List.of(), ShipmentCoverage.NOT_CHECKED, null);
+    }
+}

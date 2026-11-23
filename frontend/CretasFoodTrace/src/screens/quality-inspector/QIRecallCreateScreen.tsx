@@ -20,6 +20,7 @@ import { getErrorMsg } from '../../utils/errorHandler';
 import { getFactoryId } from '../../utils/factoryIdHelper';
 import { canWriteQualityClosure } from '../../utils/qualityClosurePermissions';
 import { EmptyBlock, ErrorBlock, LoadingBlock, shared } from './qualityClosureShared';
+import { QIRecallTrace } from './QIRecallTrace';
 
 type Nav = NativeStackNavigationProp<QualityInspectorStackParamList>;
 
@@ -85,10 +86,11 @@ export default function QIRecallCreateScreen() {
   }, [batches, keyword]);
 
   const finalReason = reason === '其他' ? extra.trim() : [reason, extra.trim()].filter(Boolean).join('：');
-  const canSubmit = canWrite && !!preview && finalReason.length > 0 && !submitting;
+  const canSubmit = canWrite && !!preview && !preview.operationBlockedReason
+    && finalReason.length > 0 && !submitting;
 
   const doCreate = async () => {
-    if (!factoryId || !preview) return;
+    if (!factoryId || !preview || !canSubmit) return;
     setSubmitting(true);
     try {
       const created = await qualityRecallAPI.create(factoryId, { batchId: preview.batchId, reason: finalReason });
@@ -102,11 +104,10 @@ export default function QIRecallCreateScreen() {
 
   const onSubmit = () => {
     if (!canSubmit || !preview) return;
-    const shipped = preview.shipments.length;
     appAlert(
       `确认召回 — ${preview.batchNumber}`,
       `${preview.productName}\n剩余库存 ${preview.remainingInventory} ${preview.unit} 会被隔离；`
-        + `${shipped > 0 ? `已出货给 ${shipped} 家客户，之后要逐家记录联系。` : '这批还没有出货记录。'}\n原因：${finalReason}`,
+        + `已关联 ${preview.shipments.length} 张出货单，之后要记录客户联系。\n原因：${finalReason}`,
       [
         { text: '再看看', style: 'cancel' },
         { text: '确认召回', style: 'destructive', onPress: () => { void doCreate(); } },
@@ -166,13 +167,8 @@ export default function QIRecallCreateScreen() {
           : preview ? (
             <>
               <Text style={shared.sectionTitle}>2. 核对召回范围</Text>
-              <View style={shared.card} testID="qi-recall-preview">
-                <Text style={shared.cardSub}>剩余库存：{preview.remainingInventory} {preview.unit}（发起后会被隔离）</Text>
-                {preview.shipments.length === 0 ? (
-                  <Text style={shared.cardSub}>这批还没有出货记录。</Text>
-                ) : preview.shipments.map((s) => (
-                  <Text key={s.shipmentId} style={shared.cardSub}>· {s.customerName}：出货 {s.quantity} {s.unit}（单号 {s.shipmentNumber}）</Text>
-                ))}
+              <View testID="qi-recall-preview">
+                <QIRecallTrace context={preview} />
               </View>
 
               <Text style={shared.sectionTitle}>3. 选择召回原因</Text>
@@ -212,7 +208,9 @@ export default function QIRecallCreateScreen() {
               >
                 发起召回并隔离剩余成品
               </Button>
-              {!finalReason && <Text style={[shared.note, { textAlign: 'center', marginTop: 8 }]}>选好原因后才能发起</Text>}
+              {!preview.operationBlockedReason && !finalReason && (
+                <Text style={[shared.note, { textAlign: 'center', marginTop: 8 }]}>选好原因后才能发起</Text>
+              )}
             </>
           ) : null)}
     </ScrollView>

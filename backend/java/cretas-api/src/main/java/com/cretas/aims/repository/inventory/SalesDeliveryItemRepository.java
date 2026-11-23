@@ -1,6 +1,7 @@
 package com.cretas.aims.repository.inventory;
 
 import com.cretas.aims.entity.inventory.SalesDeliveryItem;
+import com.cretas.aims.entity.enums.SalesDeliveryStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.jpa.repository.Lock;
@@ -8,6 +9,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import jakarta.persistence.LockModeType;
@@ -20,6 +22,27 @@ public interface SalesDeliveryItemRepository extends JpaRepository<SalesDelivery
             + "WHERE i.id = :id AND d.factoryId = :factoryId")
     Optional<SalesDeliveryItem> findByIdAndDeliveryRecordFactoryId(
             @Param("id") Long id, @Param("factoryId") String factoryId);
+
+    @Query("SELECT i FROM SalesDeliveryItem i JOIN FETCH i.deliveryRecord d "
+            + "WHERE i.id IN :ids AND d.factoryId = :factoryId")
+    List<SalesDeliveryItem> findRecallAllocationLines(@Param("factoryId") String factoryId,
+            @Param("ids") Collection<Long> ids);
+
+    /**
+     * A legacy delivery line can describe the entire batch deduction only when there are
+     * no allocations for that line. With allocations, this column may hold just the first batch.
+     */
+    @Query("""
+            SELECT i FROM SalesDeliveryItem i JOIN FETCH i.deliveryRecord d
+            WHERE d.factoryId = :factoryId AND i.finishedGoodsBatchId IN :batchIds
+              AND d.status IN :statuses AND (d.recordRole IS NULL OR d.recordRole <> 'MASTER')
+              AND NOT EXISTS (
+                SELECT 1 FROM SalesDeliveryItemBatchAllocation a
+                WHERE a.factoryId = :factoryId AND a.deliveryItemId = CAST(i.id AS string))
+            ORDER BY d.deliveryNumber, i.id
+            """)
+    List<SalesDeliveryItem> findLegacyShippedLinesForRecall(@Param("factoryId") String factoryId,
+            @Param("batchIds") Collection<String> batchIds, @Param("statuses") List<SalesDeliveryStatus> statuses);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT i FROM SalesDeliveryItem i WHERE i.id = :id")

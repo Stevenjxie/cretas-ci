@@ -1,15 +1,19 @@
 package com.cretas.aims.repository.inventory;
 
 import com.cretas.aims.entity.inventory.InternalTransferItem;
+import com.cretas.aims.entity.enums.TransferStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.util.Collection;
 import java.util.List;
 
 @Repository
 public interface InternalTransferItemRepository extends JpaRepository<InternalTransferItem, Long> {
+    String FACTORY_FINISHED_GOODS = " AND i.itemType = com.cretas.aims.entity.enums.TransferItemType.FINISHED_GOODS "
+            + "AND t.sourceFactoryId = :factoryId AND t.sourceFactoryId = t.targetFactoryId ";
 
     List<InternalTransferItem> findByTransferId(String transferId);
 
@@ -25,12 +29,37 @@ public interface InternalTransferItemRepository extends JpaRepository<InternalTr
      */
     @Query("SELECT i FROM InternalTransferItem i JOIN FETCH i.transfer t "
             + "WHERE i.sourceBatchId = :sourceBatchId "
-            + "AND i.itemType = com.cretas.aims.entity.enums.TransferItemType.FINISHED_GOODS "
-            + "AND t.sourceFactoryId = :factoryId AND t.sourceFactoryId = t.targetFactoryId "
+            + FACTORY_FINISHED_GOODS
             + "AND t.status IN (com.cretas.aims.entity.enums.TransferStatus.SHIPPED, "
             + "com.cretas.aims.entity.enums.TransferStatus.RECEIVED, "
             + "com.cretas.aims.entity.enums.TransferStatus.CONFIRMED)")
     List<InternalTransferItem> findIntraFactoryFinishedGoodsConsumers(
             @Param("sourceBatchId") String sourceBatchId,
             @Param("factoryId") String factoryId);
+
+    /** The recall walk includes reversed documents because their other lines may still hold stock. */
+    @Query("SELECT i FROM InternalTransferItem i JOIN FETCH i.transfer t "
+            + "WHERE i.sourceBatchId IN :sourceBatchIds" + FACTORY_FINISHED_GOODS + "AND t.status IN :statuses")
+    List<InternalTransferItem> findIntraFactoryFinishedGoodsConsumers(
+            @Param("sourceBatchIds") Collection<String> sourceBatchIds, @Param("factoryId") String factoryId,
+            @Param("statuses") Collection<TransferStatus> statuses);
+
+    /** A different recorded first batch does not rule out consumption from this SKU/warehouse. */
+    @Query("SELECT DISTINCT i.sourceBatchId AS sourceBatchId, i.targetBatchId AS targetBatchId, "
+            + "t.id AS transferId, t.status AS status, i.productTypeId AS productTypeId, "
+            + "t.sourceWarehouseId AS warehouseId "
+            + "FROM InternalTransferItem i JOIN i.transfer t WHERE i.productTypeId IN :productIds"
+            + FACTORY_FINISHED_GOODS + "AND t.status IN :statuses")
+    List<PossibleFinishedGoodsConsumer> findPossibleIntraFactoryFinishedGoodsConsumers(
+            @Param("factoryId") String factoryId, @Param("productIds") Collection<String> productIds,
+            @Param("statuses") Collection<TransferStatus> statuses);
+
+    interface PossibleFinishedGoodsConsumer {
+        String getSourceBatchId();
+        String getTargetBatchId();
+        String getTransferId();
+        TransferStatus getStatus();
+        String getProductTypeId();
+        String getWarehouseId();
+    }
 }

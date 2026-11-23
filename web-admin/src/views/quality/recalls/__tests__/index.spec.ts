@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, shallowMount } from '@vue/test-utils';
 import { reactive } from 'vue';
 import RecallPage from '../index.vue';
+import { i18n, loadLocaleModule } from '@/i18n';
 import {
   acknowledgeFactoryRecallShipment,
   closeFactoryRecall,
@@ -11,6 +12,7 @@ import {
   getFactoryRecallFollowUp,
   listFactoryRecalls,
   previewFactoryRecall,
+  type RecallTraceMatch,
 } from '@/api/factoryRecall';
 
 const routeState = reactive<{ query: Record<string, string> }>({ query: { batchId: '7' } });
@@ -66,6 +68,18 @@ const detail = {
   blockers: [{ code: 'PENDING_RETURN', message: '还有 4 kg 退货未完成', shipmentId: 'shipment-1', quantity: 4 }],
 };
 
+const matchedTrace: RecallTraceMatch = {
+  status: 'MATCHED',
+  reason: null,
+  remainingInventory: 0,
+  unit: 'kg',
+  finishedBatches: [{
+    id: 'fg-1', batchNumber: 'B-007', productName: '测试猪蹄',
+    basis: 'BATCH_NUMBER', reason: null, remainingInventory: 0, unit: 'kg',
+    shipments: [{ shipmentId: 'shipment-1', shipmentNumber: 'DLV-001', customerName: '测试客户', quantity: 5, unit: 'kg' }],
+  }],
+};
+
 const followUp = {
   recallId: 'recall-1',
   batchId: 7,
@@ -92,7 +106,8 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  await loadLocaleModule('quality');
   routeState.query = { batchId: '7' };
   vi.resetAllMocks();
   vi.mocked(previewFactoryRecall).mockResolvedValue(preview);
@@ -107,6 +122,7 @@ beforeEach(() => {
 async function openPage() {
   const wrapper = shallowMount(RecallPage, {
     global: {
+      plugins: [i18n],
       renderStubDefaultSlot: true,
       stubs: {
         'el-button': { props: { disabled: Boolean }, template: '<button :disabled="disabled"><slot /></button>' },
@@ -120,6 +136,136 @@ async function openPage() {
 }
 
 describe('quality recalls page', () => {
+  it('shows warehouse transfer scope, lot stock and shipments with distinct transfer statuses', async () => {
+    vi.mocked(listFactoryRecalls).mockResolvedValue([]);
+    vi.mocked(previewFactoryRecall).mockResolvedValue({
+      ...preview,
+      traceWarning: 'server fallback',
+      trace: {
+        ...matchedTrace, status: 'PARTIAL', remainingInventory: null, unit: null,
+        transfer: {
+          linkedDocuments: 3, possibleDocuments: 2, shippedWithoutChild: 1,
+          receivedWithoutChild: 1, unresolvedDocuments: 0, cancelledDocuments: 1,
+          rejectedDocuments: 1, reversedDocuments: 1, traversalLimited: false,
+        },
+        finishedBatches: [
+          matchedTrace.finishedBatches[0]!,
+          {
+            id: 'fg-transfer', batchNumber: 'TRF-FG-007', productName: null, basis: 'TRANSFER_CHILD',
+            transferNumber: 'MOVE-007', reason: null, remainingInventory: 4, unit: 'kg',
+            shipments: [{ shipmentId: 'child', shipmentNumber: 'CHILD-DELIVERY', customerName: 'Child buyer', quantity: 3, unit: 'kg' }],
+          },
+        ],
+      },
+    });
+
+    const wrapper = await openPage();
+    const trace = wrapper.get('[data-testid="recall-trace"]');
+    const warning = trace.get('[data-testid="recall-transfer-warning"]');
+    expect(warning.attributes('title')).toContain('已记录 3 单同厂成品调拨，另有 2 单可能关联');
+    expect(warning.attributes('description')).toContain('只记录首个来源批次');
+    expect(trace.text()).toContain('已发运，未找到子批');
+    expect(trace.text()).toContain('已收货，未找到子批');
+    expect(trace.text()).toContain('已取消');
+    expect(trace.text()).toContain('已拒绝');
+    expect(trace.text()).toContain('已冲销（1 单），实物去向需核实');
+    expect(trace.text()).toContain('调拨子批 · MOVE-007');
+    expect(trace.text()).toContain('4 kg');
+    expect(trace.text()).toContain('CHILD-DELIVERY · Child buyer');
+    expect(trace.find('[data-testid="recall-trace-warning"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('keeps the warning visible when reversal is the only transfer evidence', async () => {
+    vi.mocked(listFactoryRecalls).mockResolvedValue([]);
+    vi.mocked(previewFactoryRecall).mockResolvedValue({
+      ...preview,
+      trace: {
+        ...matchedTrace, status: 'PARTIAL', remainingInventory: null, unit: null,
+        transfer: {
+          linkedDocuments: 0, possibleDocuments: 0, shippedWithoutChild: 0, receivedWithoutChild: 0,
+          unresolvedDocuments: 0, cancelledDocuments: 0, rejectedDocuments: 0, reversedDocuments: 1, traversalLimited: false,
+        },
+        finishedBatches: [{
+          ...matchedTrace.finishedBatches[0]!, basis: 'HISTORICAL_BATCH',
+          remainingInventory: null, transferNumber: 'T-REVERSED',
+        }],
+      },
+    });
+    const wrapper = await openPage();
+    const trace = wrapper.get('[data-testid="recall-trace"]');
+    expect(trace.get('[data-testid="recall-transfer-warning"]').attributes('title')).toBe('已冲销（1 单），实物去向需核实');
+    expect(trace.text()).toContain('历史出货批次 · T-REVERSED');
+    wrapper.unmount();
+  });
+
+  it('shows unknown stock and shipment evidence even when the compatibility fields say zero', async () => {
+    vi.mocked(listFactoryRecalls).mockResolvedValue([]);
+    vi.mocked(previewFactoryRecall).mockResolvedValue({
+      ...detail,
+      remainingInventory: 0,
+      shipments: [],
+      trace: { status: 'UNMATCHED', reason: '没查到可确认归属的成品批', finishedBatches: [], remainingInventory: null, unit: null },
+      operationBlockedReason: '没查到可确认归属的成品批，暂不能执行召回操作',
+    });
+    const wrapper = await openPage();
+    const trace = wrapper.get('[data-testid="recall-trace"]');
+    expect(trace.text()).toContain('剩余库存没查到 · 出货范围没查到');
+    expect(trace.text()).not.toMatch(/库存\s*0|已发\s*0/);
+    const button = wrapper.findAll('button').find(item => item.text() === '发起并隔离剩余成品');
+    expect(button?.attributes()).toHaveProperty('disabled');
+    await wrapper.get('.start-card el-form').trigger('submit');
+    expect(createFactoryRecall).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it('shows split finished lots, flags incomplete shipments and leaves supported operations available', async () => {
+    vi.mocked(getFactoryRecall).mockResolvedValue({
+      ...detail,
+      canClose: true,
+      traceWarning: '成品追溯范围与现有召回操作支持的同号成品范围不同',
+      trace: {
+        ...matchedTrace,
+        remainingInventory: null,
+        unit: null,
+        finishedBatches: [
+          matchedTrace.finishedBatches[0]!,
+          {
+            ...matchedTrace.finishedBatches[0]!, id: 'fg-2', batchNumber: 'FG-PLAN-007',
+            basis: 'SHARED_LINEAGE', reason: '以下为整批数据', remainingInventory: 11, unit: '盒',
+            shipmentCoverage: 'INCOMPLETE', shipmentReason: '出货范围不全',
+            shipments: [{ shipmentId: 'ship-2', shipmentNumber: 'DLV-002', customerName: null, quantity: 3, unit: '箱' }],
+          },
+        ],
+      },
+    });
+    const wrapper = await openPage();
+    const trace = wrapper.get('[data-testid="recall-trace"]');
+    expect(trace.text()).toContain('剩余库存 0 kg');
+    expect(trace.text()).toContain('FG-PLAN-007');
+    expect(trace.text()).toContain('剩余库存 11 盒');
+    expect(trace.text()).toContain('已发 3 箱');
+    expect(trace.text()).toContain('以下为整批数据');
+    expect(trace.text()).toContain('出货范围不全');
+    expect(trace.get('[data-testid="recall-trace-warning"]').attributes('title')).toContain('范围不同');
+    for (const label of ['发起并隔离剩余成品', '确认结案', '记录客户联系', '登记实际退货']) {
+      const button = wrapper.findAll('button').find(item => item.text() === label);
+      expect(button).toBeDefined();
+      expect(button?.attributes()).not.toHaveProperty('disabled');
+    }
+    wrapper.unmount();
+  });
+
+  it('keeps the start button enabled for a verified same-number lot', async () => {
+    vi.mocked(listFactoryRecalls).mockResolvedValue([]);
+    vi.mocked(previewFactoryRecall).mockResolvedValue({ ...detail, trace: matchedTrace });
+    const wrapper = await openPage();
+    expect(wrapper.get('[data-testid="recall-trace"]').text()).toContain('剩余库存 0 kg');
+    expect(wrapper.findAll('button').find(item => item.text() === '发起并隔离剩余成品')?.attributes())
+      .not.toHaveProperty('disabled');
+    wrapper.unmount();
+  });
+
   it('结案成功后事件列表与详情立即一致，不继续显示库存已隔离', async () => {
     vi.mocked(getFactoryRecall).mockResolvedValue({ ...detail, canClose: true });
     vi.mocked(closeFactoryRecall).mockResolvedValue({ ...detail, status: 'COMPLETED', canClose: true });

@@ -7,6 +7,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.math.BigDecimal;
+import java.util.Collection;
 import java.util.List;
 
 @Repository
@@ -18,6 +19,9 @@ public interface SalesDeliveryItemBatchAllocationRepository
 
     List<SalesDeliveryItemBatchAllocation> findByFactoryIdAndFinishedGoodsBatchId(
             String factoryId, String finishedGoodsBatchId);
+
+    List<SalesDeliveryItemBatchAllocation> findByFactoryIdAndFinishedGoodsBatchIdIn(
+            String factoryId, Collection<String> finishedGoodsBatchIds);
 
     @Query("SELECT COALESCE(SUM(a.allocatedQty), 0) FROM SalesDeliveryItemBatchAllocation a " +
             "WHERE a.factoryId = :factoryId AND a.deliveryItemId = :deliveryItemId")

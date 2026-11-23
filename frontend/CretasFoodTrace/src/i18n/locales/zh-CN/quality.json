@@ -1,4 +1,16 @@
 {
+  "recall.transferReversed": "已冲销（{{count}} 单），实物去向需核实",
+  "recall.transferWarning": "召回追溯范围不全。已记录 {{linked}} 单同厂成品调拨，另有 {{possible}} 单可能关联。",
+  "recall.transferProvenance": "调拨单只记录首个来源批次。子批库存和出货按整批展示，无法分摊到各来源批次。",
+  "recall.transferShipped": "已发运，未找到子批（{{count}} 单）",
+  "recall.transferReceived": "已收货，未找到子批（{{count}} 单）",
+  "recall.transferUnresolved": "子批无法核实（{{count}} 单）",
+  "recall.transferCancelled": "已取消（{{count}} 单）",
+  "recall.transferRejected": "已拒绝（{{count}} 单）",
+  "recall.transferLimited": "部分下游批次因重复关联或达到追溯上限待核对。",
+  "recall.transferChild": "调拨子批",
+  "recall.historicalBatch": "历史出货批次",
+  "recall.incompleteShipment": "出货范围不全",
   "home": {
     "title": "质检工作台",
     "welcomeBack": "欢迎回来",

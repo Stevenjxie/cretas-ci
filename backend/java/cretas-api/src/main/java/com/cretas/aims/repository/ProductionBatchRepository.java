@@ -16,6 +16,7 @@ import org.springframework.stereotype.Repository;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -32,6 +33,26 @@ public interface ProductionBatchRepository extends JpaRepository<ProductionBatch
      * 根据工厂ID和批次号查找
      */
     Optional<ProductionBatch> findByFactoryIdAndBatchNumber(String factoryId, String batchNumber);
+
+    /**
+     * Recall attribution needs historical producers and WIP as counterevidence. Native SQL
+     * deliberately bypasses the entity's soft-delete filter while returning identity only.
+     */
+    @Query(value = """
+            SELECT id, batch_number AS "batchNumber", production_plan_id AS "planId",
+                   (deleted_at IS NULL AND (batch_type IS NULL OR batch_type <> 'CLERK_WIP')) AS eligible
+            FROM production_batches
+            WHERE factory_id = :factoryId AND (production_plan_id = :planId OR batch_number IN (:batchNumbers))
+            """, nativeQuery = true)
+    List<RecallProducer> findRecallProducerIdentities(@Param("factoryId") String factoryId,
+            @Param("planId") String planId, @Param("batchNumbers") Collection<String> batchNumbers);
+
+    interface RecallProducer {
+        Long getId();
+        String getBatchNumber();
+        String getPlanId();
+        boolean getEligible();
+    }
 
     /**
      * 根据ID和工厂ID查找

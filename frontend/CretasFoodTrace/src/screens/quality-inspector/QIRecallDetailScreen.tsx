@@ -23,6 +23,7 @@ import { getErrorMsg } from '../../utils/errorHandler';
 import { getFactoryId } from '../../utils/factoryIdHelper';
 import { canWriteQualityClosure } from '../../utils/qualityClosurePermissions';
 import { ErrorBlock, LoadingBlock, shared } from './qualityClosureShared';
+import { QIRecallTrace } from './QIRecallTrace';
 
 type Route = RouteProp<QualityInspectorStackParamList, 'QIRecallDetail'>;
 
@@ -118,7 +119,7 @@ export default function QIRecallDetailScreen() {
   };
 
   const onClose = () => {
-    if (!factoryId || !detail) return;
+    if (!factoryId || !detail || !detail.canClose) return;
     appPrompt(
       `召回结案 — ${detail.batchNumber}`,
       '结案后不能再登记这次召回的客户联系和退货。请写一句结案说明。',
@@ -151,11 +152,11 @@ export default function QIRecallDetailScreen() {
         </View>
         <Text style={shared.cardSub}>{detail.productName} · 召回单 {detail.eventCode}</Text>
         <Text style={shared.cardSub}>原因：{detail.reason}</Text>
-        <Text style={shared.cardSub}>厂内剩余库存：{detail.remainingInventory} {detail.unit}</Text>
       </View>
 
-      <Text style={shared.sectionTitle}>出货客户（{detail.shipments.length} 家）</Text>
-      {detail.shipments.length === 0 && <Text style={shared.note}>这批没有出货记录，不需要联系客户。</Text>}
+      <Text style={shared.sectionTitle}>成品库存与出货</Text>
+      <QIRecallTrace context={detail} />
+      {detail.shipments.length > 0 && <Text style={shared.sectionTitle}>已纳入召回处理的出货单</Text>}
       {detail.shipments.map((s) => {
         const qtyError = returnFor === s.shipmentId ? returnQuantityError(returnQty, s.remainingReturnQuantity) : '';
         return (

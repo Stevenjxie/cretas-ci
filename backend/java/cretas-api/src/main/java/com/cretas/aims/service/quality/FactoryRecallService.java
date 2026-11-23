@@ -93,6 +93,9 @@ public class FactoryRecallService {
     @org.springframework.beans.factory.annotation.Autowired
     private UnitContractService unitContractService;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private FactoryRecallTraceReader traceReader;
+
     /** Existing adjustment history is the only source of proof for post-receipt disposal. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private FinishedGoodsAdjustmentLogRepository finishedGoodsAdjustmentLogRepository;
@@ -107,8 +110,33 @@ public class FactoryRecallService {
     @Transactional(readOnly = true)
     public FactoryRecallDTO.RecallView preview(String factoryId, Long batchId) {
         ProductionBatch batch = loadBatch(factoryId, batchId, false);
-        List<ShipmentEvidence> evidence = shipmentEvidence(factoryId, batch);
-        return previewView(factoryId, batch, evidence);
+        FactoryRecallDTO.TraceMatch trace = traceReader.read(factoryId, batch, true);
+        String blockedReason = null;
+        List<ShipmentEvidence> evidence = List.of();
+        try {
+            evidence = shipmentEvidence(factoryId, batch);
+            RecallEvent existing = findActiveEventForBatch(factoryId, batchId);
+            // The legacy evidence reader applies the same same-number, factory, SKU and plan
+            // predicates as lockSourceFinishedGoods. Create reuses an open event before its empty-evidence guard.
+            if (existing == null && evidence.isEmpty()) {
+                blockedReason = "该批次没有可量化的已发货记录，不能发起召回";
+            }
+            // The response to create uses eventView, whose legacy return ledger can also reject
+            // ambiguous returns shared by multiple shipments on one order.
+            for (ShipmentEvidence shipment : evidence) {
+                if (evidence.stream().filter(s -> Objects.equals(s.sourceOrderId(), shipment.sourceOrderId())).count() > 1) {
+                    returnLedger(factoryId, existing == null ? null : existing.getId(), batch, evidence, shipment);
+                }
+            }
+        } catch (BusinessException ex) {
+            if (!isWorkflowEvidenceConflict(ex)) throw ex;
+            blockedReason = ex.getMessage();
+        }
+        FactoryRecallDTO.RecallView view = previewView(factoryId, batch, evidence);
+        view.setTrace(trace);
+        view.setOperationBlockedReason(blockedReason);
+        view.setTraceWarning(traceWarning(factoryId, batch, trace, view.getShipments()));
+        return view;
     }
 
     @Transactional(readOnly = true)
@@ -122,6 +150,7 @@ public class FactoryRecallService {
                     .filter(event -> hasBatchLink(factoryId, event)).toList();
         }
         List<FactoryRecallDTO.RecallSummary> result = new ArrayList<>();
+        Map<Long, FactoryRecallDTO.TraceMatch> traces = new LinkedHashMap<>();
         for (RecallEvent event : nullSafe(events)) {
             ProductionBatch batch = batchForEvent(factoryId, event);
             result.add(FactoryRecallDTO.RecallSummary.builder()
@@ -133,6 +162,8 @@ public class FactoryRecallService {
                     .status(event.getStatus())
                     .reason(event.getTriggerReason())
                     .completedAt(event.getCompletedAt())
+                    .trace(batch == null ? traceReader.read(factoryId, null, false)
+                            : traces.computeIfAbsent(batch.getId(), ignored -> traceReader.read(factoryId, batch, false)))
                     .build());
         }
         return result;
@@ -142,7 +173,73 @@ public class FactoryRecallService {
     public FactoryRecallDTO.RecallView get(String factoryId, Long eventId) {
         RecallEvent event = loadEvent(factoryId, eventId);
         ProductionBatch batch = requireBatchForEvent(factoryId, event);
-        return eventView(factoryId, event, batch);
+        FactoryRecallDTO.TraceMatch trace = traceReader.read(factoryId, batch, true);
+        FactoryRecallDTO.RecallView view;
+        try {
+            view = eventView(factoryId, event, batch);
+            if (!COMPLETED.equals(event.getStatus()) && !view.getBlockers().isEmpty()) {
+                view.setOperationBlockedReason(view.getBlockers().stream()
+                        .map(FactoryRecallDTO.Blocker::getMessage).collect(Collectors.joining("；")));
+            }
+        } catch (BusinessException ex) {
+            if (!isWorkflowEvidenceConflict(ex)) throw ex;
+            view = previewView(factoryId, batch, List.of());
+            view.setId(event.getId());
+            view.setEventCode(event.getEventCode());
+            view.setStatus(event.getStatus());
+            view.setReason(event.getTriggerReason());
+            view.setCompletedAt(event.getCompletedAt());
+            view.setBlockers(List.of(blocker(ex.getErrorCode(), ex.getMessage(), null, null)));
+            if (!COMPLETED.equals(event.getStatus())) view.setOperationBlockedReason(ex.getMessage());
+        }
+        view.setTrace(trace);
+        view.setTraceWarning(traceWarning(factoryId, batch, trace, view.getShipments()));
+        return view;
+    }
+
+    private boolean isWorkflowEvidenceConflict(BusinessException ex) {
+        return "RECALL_SHIPMENT_PRICE_AMBIGUOUS".equals(ex.getErrorCode())
+                || "RECALL_RETURN_SHIPMENT_AMBIGUOUS".equals(ex.getErrorCode());
+    }
+
+    private String traceWarning(String factoryId, ProductionBatch batch, FactoryRecallDTO.TraceMatch trace,
+                                List<FactoryRecallDTO.ShipmentView> workflowShipments) {
+        if (trace.transfer() != null && trace.transfer().affectsCoverage()) {
+            if (trace.transfer().reversedDocuments() > 0) {
+                return "发现 " + trace.transfer().reversedDocuments() + " 单同厂成品调拨已冲销，实物去向需核实，召回追溯范围不全";
+            }
+            return "发现 " + trace.transfer().linkedDocuments() + " 单已记录的同厂成品调拨、"
+                    + trace.transfer().possibleDocuments() + " 单可能关联的调拨，召回追溯范围不全";
+        }
+        if (trace.status() != FactoryRecallDTO.MatchStatus.MATCHED) {
+            return "成品追溯范围仍需核对。召回操作以现有流程的库存和出货证据为准";
+        }
+        if (trace.finishedBatches().size() != 1
+                || !batch.getBatchNumber().equals(trace.finishedBatches().get(0).batchNumber())) {
+            return "成品追溯范围与现有召回操作支持的同号成品范围不同";
+        }
+        Map<String, FactoryRecallDTO.ShipmentView> workflowById = workflowShipments.stream().collect(
+                Collectors.toMap(FactoryRecallDTO.ShipmentView::getShipmentId, shipment -> shipment));
+        Map<String, BigDecimal> observedById = new LinkedHashMap<>();
+        for (FactoryRecallDTO.TraceShipment shipment : trace.finishedBatches().get(0).shipments()) {
+            FactoryRecallDTO.ShipmentView supported = workflowById.get(shipment.shipmentId());
+            if (supported == null || !sameUnit(factoryId, supported.getUnit(), shipment.unit())) {
+                return "已查到出货记录，现有召回流程暂不能处理全部出货或相关单位";
+            }
+            observedById.merge(shipment.shipmentId(), shipment.quantity(), BigDecimal::add);
+        }
+        for (Map.Entry<String, BigDecimal> shipment : observedById.entrySet()) {
+            if (shipment.getValue().compareTo(workflowById.get(shipment.getKey()).getQuantity()) != 0) {
+                return "已查到出货记录，现有召回流程的出货数量与追溯记录不一致";
+            }
+        }
+        if (observedById.size() != workflowById.size()) {
+            return "现有召回流程关联的出货单缺少完整成品出货凭据";
+        }
+        if (trace.finishedBatches().get(0).shipmentCoverage() == FactoryRecallDTO.ShipmentCoverage.INCOMPLETE) {
+            return "成品出货范围不全，请核对已发数量与出货明细";
+        }
+        return null;
     }
 
     @Transactional
