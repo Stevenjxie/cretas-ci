@@ -126,6 +126,7 @@ from smartbi.agent.narrative_cache import (
 )
 from smartbi.agent.orchestrator import (
     RESULT_SOURCE_CACHE,
+    RESULT_SOURCE_DEGRADED,
     RESULT_SOURCE_LLM,
     SYSTEM_PROMPT,
 )
@@ -1355,6 +1356,7 @@ class ComprehensiveSynthesisEngine:
         dimension_hints: Optional[List[str]] = None,
         cache_scope: AnalysisScope | None = None,
         allow_legacy_cache: bool = True,
+        factory_production: Optional[str] = None,
     ) -> SynthesisResponse:
         """
         P2 multi-turn memory (2026-07-09): conversation_history is an
@@ -1392,8 +1394,6 @@ class ComprehensiveSynthesisEngine:
             conversation_history = None
         if cache_scope is not None:
             question = normalize_question(question)
-        start, end = date_range
-        start_iso, end_iso = start.isoformat(), end.isoformat()
         if _is_retired_restaurant_tenant(factory_id):
             return SynthesisResponse(
                 answer="餐饮专属 AI 能力已退役，请使用工厂经营分析。",
@@ -1403,6 +1403,10 @@ class ComprehensiveSynthesisEngine:
                 tokens_cap=0,
                 elapsed_ms=int((time.monotonic() - t0) * 1000),
             )
+        if factory_production:
+            return await self._synthesize_production(factory_id, question, date_range, cache_scope, t0, factory_production)
+        start, end = date_range
+        start_iso, end_iso = start.isoformat(), end.isoformat()
         scope_store_names: Optional[Tuple[str, ...]] = None
         # Exact cache entries must not cross page-focus contexts. Semantic cache
         # is skipped below for contextual requests because its vector/index key
@@ -1795,6 +1799,67 @@ class ComprehensiveSynthesisEngine:
     # =====================================================================
     # Step 1: dimension planning (rules-first, no LLM per feedback_rules_first)
     # =====================================================================
+    async def _synthesize_production(self, factory_id, question, window, cache_scope, started, source):
+        from smartbi.agent.synthesis_production import (
+            grounded_quantities, is_factory_output_summary, localized, production_answer, read_production,
+        )
+
+        def response(answer, *, source="factory_production", fact_check=None, **fields):
+            return SynthesisResponse(
+                answer, source, 0, 0, 0, int((time.monotonic() - started) * 1000),
+                plan={"production": True}, fact_check=fact_check, **fields,
+            )
+
+        if not is_factory_output_summary(question):
+            return response(localized(
+                self.locale, "综合分析只给全厂产量汇总；指定产品或其它维度请在工厂问数里问。",
+                "Comprehensive analysis summarizes output for the whole factory. "
+                "For specific products or other details, use Factory Q&A.",
+                "L’analisi complessiva riepiloga la produzione dell’intera fabbrica. "
+                "Per singoli prodotti o altri aspetti, usa le domande sui dati della fabbrica.",
+            ), fact_check={"violations": []})
+
+        try:
+            snapshot = await read_production(factory_id, window, source)
+        except Exception:
+            logger.warning("Factory synthesis production source unavailable for %s", factory_id, exc_info=True)
+            return response(localized(
+                self.locale, "暂时无法读取生产记录，请重试或缩小日期范围。",
+                "Production records are unavailable. Try again or choose a shorter date range.",
+                "Registrazioni di produzione non disponibili. Riprova o scegli un periodo più breve.",
+            ), source=RESULT_SOURCE_DEGRADED)
+
+        production_source = "blacklake-production" if snapshot.blacklake else "native-production"
+        key = result_key(cache_scope, "factory-production-synthesis", {
+            "window": window, "source": snapshot.source, "version": snapshot.version,
+            "collected_at": snapshot.collected_at, "stale": snapshot.stale, "can_view_prices": self._can_view_prices,
+        }, prompt_version="factory-production-v5", model_version="deterministic", question=question)
+        async with analysis_result(key) as cached:
+            if cached.entry.hit:
+                return response(**cached.entry.value, source=RESULT_SOURCE_CACHE,
+                                cache_hit=True, cache_token=cached.entry.token)
+            narrative = production_answer(snapshot, window, self.locale)
+            violations = [message for message, _ in _grounding_findings(narrative.prose, FactBook(), question)]
+            if not grounded_quantities(narrative.prose, narrative.expected, self.locale):
+                violations.append("quantities")
+            date_error = narrative_date_error(narrative.prose, narrative.date_window, self.locale)
+            if date_error:
+                violations.append(date_error)
+            if self.locale != DEFAULT_AI_LOCALE and not valid_output(narrative.prose, self.locale):
+                violations.append("language")
+            if violations:
+                logger.warning("Factory production answer failed grounding: %s", violations)
+                return response(localized(
+                    self.locale, "生产汇总暂时无法核验，请重试。",
+                    "The production summary could not be verified. Please try again.",
+                    "Impossibile verificare il riepilogo della produzione. Riprova.",
+                ), source=RESULT_SOURCE_DEGRADED, fact_check={"violations": violations})
+            payload = {"answer": narrative.answer, "fact_check": {
+                "violations": [], "production_source": production_source,
+            }}
+            await cached.store(payload)
+            return response(**payload, cache_token=cached.response_fields.get("cacheToken"))
+
     def plan_dimensions(
         self,
         q: str,

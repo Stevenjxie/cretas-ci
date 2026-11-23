@@ -128,3 +128,12 @@ def match_comprehensive_synthesis(query: str) -> bool:
 
     # 3. No synthesis verb, <2 dimensions → not a synthesis question.
     return False
+
+
+def match_factory_synthesis(query: str) -> bool:
+    """Include the localized equivalents of the explicit synthesis request."""
+    return match_comprehensive_synthesis(query) or any(
+        phrase in query.casefold() for phrase in (
+            "comprehensive analysis", "overall analysis", "analisi complessiva", "analisi completa",
+        )
+    )

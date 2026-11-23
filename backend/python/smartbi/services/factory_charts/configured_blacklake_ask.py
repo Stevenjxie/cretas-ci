@@ -64,7 +64,7 @@ def _period_metadata(scope: dict, label: str, start: date | None = None, end: da
     }
 
 
-def _period(request, scope: dict, pending_period: str | None, question: str, tr) -> tuple[dict, dict, date | None, date | None]:
+def _period(request, scope: dict, pending_period: str | None, question: str, tr, *, today=None) -> tuple[dict, dict, date | None, date | None]:
     choose_period = tr("请明确一个日期范围", "Please specify one date range", "Indica un solo intervallo di date")
     chinese_ranges = list(blacklake_ask.CHINESE_EXACT_DAY_RANGE.finditer(question))
     remaining = blacklake_ask.CHINESE_EXACT_DAY_RANGE.sub(" ", question)
@@ -72,10 +72,11 @@ def _period(request, scope: dict, pending_period: str | None, question: str, tr)
         raise ValueError(tr("请用上周、本周或 YYYY-MM-DD 日期范围提问",
                             "Ask about last week, this week or a YYYY-MM-DD date range",
                             "Indica la settimana scorsa, questa settimana o un intervallo di date YYYY-MM-DD"))
-    today = snapshots.business_today()
+    requested_today = today
+    today = today or snapshots.business_today()
     short = _DAYS.findall(remaining)
     iso = _ISO_DATE.findall(remaining)
-    natural_scope, error = conversation.resolve_period(remaining, scope)
+    natural_scope, error = conversation.resolve_period(remaining, scope, today=requested_today)
     if error:
         raise ValueError(tr(error, choose_period, choose_period))
     day_periods = len(short) + len(chinese_ranges) + bool(iso)

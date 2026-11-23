@@ -117,6 +117,21 @@ def dates(request):
             calendar.monthrange(request.year, request.end_month)[1])
 
 
+async def _tenant_rows(get_pool, factory_id, sql, params):
+    pool = await get_pool()
+    if pool is None:
+        raise RuntimeError('pool unavailable')
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            await conn.execute("SELECT set_config('app.factory_id', $1, true)", factory_id)
+            return await conn.fetch(sql, *params)
+
+
+async def load_completed_batch_rows(factory_id, start, end):
+    """Quantity-only completed-batch projection shared by ask and synthesis."""
+    return await _tenant_rows(config.get_pg_pool, factory_id, PRODUCTION_ID_SQL, (factory_id, start, end))
+
+
 async def load(factory_id, request, can_price, auth_request=None):
     start, end = dates(request)
     sources = [
@@ -134,14 +149,11 @@ async def load(factory_id, request, can_price, auth_request=None):
 
     async def read(name, title, get_pool, sql, override_params=None, product_ids=None):
         try:
-            pool = await get_pool()
-            if pool is None:
-                raise RuntimeError('pool unavailable')
             params = override_params if override_params is not None else ([factory_id] if name == 'inventory' else [factory_id, start, end])
-            async with pool.acquire() as conn:
-                async with conn.transaction():
-                    await conn.execute("SELECT set_config('app.factory_id', $1, true)", factory_id)
-                    rows = await conn.fetch(sql, *params)
+            if sql is PRODUCTION_ID_SQL:
+                rows = await load_completed_batch_rows(factory_id, start, end)
+            else:
+                rows = await _tenant_rows(get_pool, factory_id, sql, params)
             if len(rows) > 10000:
                 return None, {'source': name, 'message': '明细超过安全上限，请缩小期间后重试'}
             frame = pd.DataFrame([dict(r) for r in rows])

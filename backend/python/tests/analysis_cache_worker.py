@@ -433,6 +433,8 @@ async def _serve(channel, redis_keys, signing_key):
     orchestrator.call_chain = dashboard_call
     orchestrator._capture_insight_distillation = noop
     synthesis.get_pg_pool = pool
+    # These fixtures exercise the existing restaurant narrative/cache contract.
+    from tests.synthesis_tenant_fixtures import restaurant_metadata_pool
     synthesis_engine.call_chain = route_model
     synthesis_engine.ComprehensiveSynthesisEngine._build_factbook = current_facts
     synthesis_engine.ComprehensiveSynthesisEngine._call_llm = synthesis_model
@@ -443,6 +445,7 @@ async def _serve(channel, redis_keys, signing_key):
     cross_sheet_alias.CrossSheetAggregator._fetch_sheet_data = sheet_data
     materialized_analytics.get_pg_pool = pool
     import smartbi.config
+    smartbi.config.get_cretas_pool = restaurant_metadata_pool
     smartbi.config.get_pg_pool = pool
     async def materialization_tenant_type(factory_id):
         from smartbi_compat.tenant import TenantType

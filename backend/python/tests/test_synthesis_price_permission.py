@@ -15,6 +15,7 @@ from smartbi.api import synthesis
 from smartbi.services import insight_price_visibility
 from tests.analysis_cache_fixtures import analysis_cache  # noqa: F401
 from tests.test_chart_insight_answer_cache import FACTORY, SECRET, headers
+from tests.synthesis_tenant_fixtures import restaurant_metadata_pool
 
 
 PATH = "/api/smartbi/synthesis/comprehensive"
@@ -59,6 +60,7 @@ async def route(monkeypatch, analysis_cache):
                 "usage": {"total_tokens": 5}}
 
     monkeypatch.setattr(synthesis, "get_pg_pool", AsyncMock(return_value=object()))
+    monkeypatch.setattr("smartbi.config.get_cretas_pool", restaurant_metadata_pool)
     monkeypatch.setattr(synthesis, "_lookup_conversation_history", AsyncMock(return_value=None))
     monkeypatch.setattr(synthesis, "_write_conversation_turn", AsyncMock())
     monkeypatch.setattr(engine, "finance_summary", finance_summary)

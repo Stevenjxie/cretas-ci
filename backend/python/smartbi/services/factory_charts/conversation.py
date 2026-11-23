@@ -791,7 +791,7 @@ def resolve_subject(question: str, subjects: Sequence[Mapping[str, Any]], explic
     return None, None
 
 
-def resolve_period(question: str, scope: Mapping[str, Any]) -> tuple[dict[str, Any], Optional[str]]:
+def resolve_period(question: str, scope: Mapping[str, Any], *, today=None) -> tuple[dict[str, Any], Optional[str]]:
     """Resolve common periods; unsupported period language fails closed."""
     if "季度" in question:
         return dict(scope), "季度表达暂不支持，请明确年份或月份区间"
@@ -803,7 +803,7 @@ def resolve_period(question: str, scope: Mapping[str, Any]) -> tuple[dict[str, A
     rolling = False
     if relative:
         token = relative[0]
-        current = date.today()
+        current = today or date.today()
         if token == "今年":
             years = {current.year}
         elif token == "去年":

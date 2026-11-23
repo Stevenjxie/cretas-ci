@@ -2,7 +2,7 @@ from datetime import date
 
 import pytest
 
-from smartbi.agent.synthesis_dates import narrative_date_error
+from smartbi.agent.synthesis_dates import factory_window, narrative_date_error
 
 
 OCTOBER = (date(2026, 10, 1), date(2026, 10, 31))
@@ -91,3 +91,14 @@ def test_reporting_months_are_not_interpreted_as_days():
 ])
 def test_full_month_period_ends_the_sentence(locale, answer):
     assert narrative_date_error(answer, OCTOBER, locale) is None
+
+
+@pytest.mark.parametrize("question", ["综合分析上周", "last week", "settimana scorsa"])
+def test_factory_week_crossing_new_year_uses_shanghai_calendar(question):
+    assert factory_window(question, date(2027, 1, 4)) == (date(2026, 12, 28), date(2027, 1, 3))
+
+
+@pytest.mark.parametrize("question", ["综合分析上月和本周", "2026-13", "2026-02-29"])
+def test_factory_bad_or_conflicting_period_is_not_replaced_with_default(question):
+    with pytest.raises(ValueError):
+        factory_window(question, date(2026, 11, 23))
