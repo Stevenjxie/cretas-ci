@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { CompatButton, CompatEmpty, CompatInput } from '@/components/compat';
+
 import { useCompatMessages } from '@/components/compat/messages';
 const { ElMessage } = useCompatMessages();
 import { useT } from '@/i18n-pilot/useT';
@@ -259,7 +261,7 @@ onBeforeUnmount(() => {
 
       <!-- Search bar -->
       <div class="search-bar">
-        <el-input
+        <CompatInput
           v-model="searchKeyword"
           :placeholder="t('warehouse.materialpricetrendview.placeholder_8b475ed78923')"
           :prefix-icon="Search"
@@ -267,8 +269,8 @@ onBeforeUnmount(() => {
           style="width: 300px"
           @keyup.enter="handleSearch"
         />
-        <el-button type="primary" :icon="Search" @click="handleSearch">{{ t('warehouse.materialpricetrendview.action_44ce7ae909bb') }}</el-button>
-        <el-button :icon="Refresh" @click="handleReset">{{ t('warehouse.materialpricetrendview.action_cb5d682bac3d') }}</el-button>
+        <CompatButton type="primary" :icon="Search" @click="handleSearch">{{ t('warehouse.materialpricetrendview.action_44ce7ae909bb') }}</CompatButton>
+        <CompatButton :icon="Refresh" @click="handleReset">{{ t('warehouse.materialpricetrendview.action_cb5d682bac3d') }}</CompatButton>
       </div>
 
       <!-- Main Table -->
@@ -293,7 +295,7 @@ onBeforeUnmount(() => {
                 <div :id="`price-chart-${row.id}`" class="chart-box"></div>
                 <ChartInsight :insight="priceInsight(row)" depth="detailed" class="price-insight" :data-testid="`price-insight-${row.id}`" />
               </div>
-              <el-empty
+              <CompatEmpty
                 v-else-if="!expandLoading[row.id]"
                 :description="t('warehouse.materialpricetrendview.description_037eb2b53b27')"
                 :image-size="60"

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { CompatAlert, CompatButton, CompatInput, CompatInputNumber, CompatRadio, CompatRadioGroup, CompatSwitch, CompatTag, CompatTooltip } from '@/components/compat';
+
 import { CompatDialog, CompatForm, CompatFormItem, CompatOption, CompatPagination, CompatSelect, CompatTable, CompatTableColumn } from '@/components/compat';
 import { useCompatMessages } from '@/components/compat/messages';
 const { ElMessage, ElMessageBox } = useCompatMessages();
@@ -1143,8 +1145,8 @@ async function handleSave() {
     }
     if (form.value.taxIncludedUnitPrice != null && Number(form.value.taxIncludedUnitPrice) <= 0) {
       return ElMessage.warning(isPackagingMaterial.value
-        ? '采购参考价必须大于 0'
-        : '采购参考价如填写，必须大于 0；未知价格请留空');
+        ? t('warehouse.material_types_list.message_65a4ac45c31e')
+        : t('warehouse.material_types_list.message_1a70018c2c6e'));
     }
     // 🔴 2026-08-13 真机: 包材的采购参考价在后端是【必填】——
     // RawMaterialTypeServiceImpl 的 create/update 两条路径都有
@@ -1557,16 +1559,16 @@ function handleSizeChange(size: number) {
             <span v-if="showMaterialTypeWriteRoleHint" class="write-role-hint">
               {{ t('warehouse.material_types_list.text_677a751e1794') }}
             </span>
-            <el-tooltip
+            <CompatTooltip
               v-if="canWrite && !canManageMaterialTypeDictionary"
-              content="物料字典由仓储主管维护，当前角色仅可查看"
+              :content="t('warehouse.material_types_list.content_584cace5ed32')"
               placement="top"
             >
-              <el-button type="primary" :icon="Plus" disabled>{{ t('warehouse.material_types_list.action_1285895aeb88') }}</el-button>
-            </el-tooltip>
-            <el-button v-else-if="canWrite" type="primary" :icon="Plus" @click="openCreate">
+              <CompatButton type="primary" :icon="Plus" disabled>{{ t('warehouse.material_types_list.action_1285895aeb88') }}</CompatButton>
+            </CompatTooltip>
+            <CompatButton v-else-if="canWrite" type="primary" :icon="Plus" @click="openCreate">
               {{ t('warehouse.material_types_list.action_1285895aeb88') }}
-            </el-button>
+            </CompatButton>
           </div>
         </div>
       </template>
@@ -1619,15 +1621,15 @@ function handleSizeChange(size: number) {
             :value="opt.id"
           />
         </CompatSelect>
-        <el-input
+        <CompatInput
           v-model="searchKeyword"
           :placeholder="t('warehouse.material_types_list.placeholder_26776cea5174')"
           clearable
           style="width: 280px"
           @keyup.enter="handleSearch"
         />
-        <el-button :icon="Search" @click="handleSearch">{{ t('warehouse.material_types_list.action_44ce7ae909bb') }}</el-button>
-        <el-button :icon="Refresh" @click="handleRefresh">{{ t('warehouse.material_types_list.action_cb5d682bac3d') }}</el-button>
+        <CompatButton :icon="Search" @click="handleSearch">{{ t('warehouse.material_types_list.action_44ce7ae909bb') }}</CompatButton>
+        <CompatButton :icon="Refresh" @click="handleRefresh">{{ t('warehouse.material_types_list.action_cb5d682bac3d') }}</CompatButton>
       </div>
 
       <CompatTable v-loading="loading" :data="tableData" stripe>
@@ -1668,7 +1670,7 @@ function handleSizeChange(size: number) {
         <CompatTableColumn :label="t('warehouse.material_types_list.label_ed31fbb483ee')" width="360" fixed="right">
           <template #default="{ row }">
             <!-- Issue #779: 反查供应商入口 -->
-            <el-button link type="primary" :icon="View" @click="openSuppliersForMaterial(row)">{{ t('warehouse.material_types_list.action_033ed5945254') }}</el-button>
+            <CompatButton link type="primary" :icon="View" @click="openSuppliersForMaterial(row)">{{ t('warehouse.material_types_list.action_033ed5945254') }}</CompatButton>
             <UButton variant="link" color="primary" data-test="row-supply-impact" @click="openImpact(row)">{{ t('warehouse.material_types_list.action_b2a3fc7add19') }}</UButton>
             <!-- 别名 / 合并: 与编辑同一道写门禁; 已合并的行不再允许编辑 / 合并 / 加别名 -->
             <UButton
@@ -1687,22 +1689,22 @@ function handleSizeChange(size: number) {
               data-test="row-merge"
               @click="openMergeDialog(row)"
             >{{ t('warehouse.material_types_list.action_3ad7e3b86a2b') }}</UButton>
-            <el-button
+            <CompatButton
               v-if="canWrite && !row.mergedIntoId"
               link
               type="primary"
               :icon="Edit"
               :disabled="!canManageMaterialTypeDictionary"
               @click="openEdit(row)"
-            >{{ t('warehouse.material_types_list.action_051836569928') }}</el-button>
-            <el-button
+            >{{ t('warehouse.material_types_list.action_051836569928') }}</CompatButton>
+            <CompatButton
               v-if="canWrite"
               link
               type="danger"
               :icon="DeleteIcon"
               :disabled="!canManageMaterialTypeDictionary"
               @click="handleDelete(row)"
-            >{{ t('warehouse.material_types_list.action_2f9daa828907') }}</el-button>
+            >{{ t('warehouse.material_types_list.action_2f9daa828907') }}</CompatButton>
           </template>
         </CompatTableColumn>
       </CompatTable>
@@ -1744,11 +1746,11 @@ function handleSizeChange(size: number) {
       <CompatForm :model="form" label-width="120px">
 
         <CompatFormItem v-if="editingId" :label="t('warehouse.material_types_list.label_7033b8a7afc4')">
-          <el-input :model-value="editingDisplayCode" disabled :prefix-icon="Lock" />
+          <CompatInput :model-value="editingDisplayCode" disabled :prefix-icon="Lock" />
           <div class="field-hint">{{ t('warehouse.material_types_list.text_41c942cb4793') }}</div>
         </CompatFormItem>
         <CompatFormItem v-else :label="t('warehouse.material_types_list.label_7033b8a7afc4')" required>
-          <el-input
+          <CompatInput
             :model-value="form.code"
             maxlength="32"
             :placeholder="t('warehouse.material_types_list.placeholder_689aedef99b5')"
@@ -1793,7 +1795,7 @@ function handleSizeChange(size: number) {
         <!-- 副产是「来历」不是「材质」: 打了标记的物料仍保留其类别(如原料), 因此既能被排除出
              采购/补货建议, 又能被别的 workflow 当原料投入 —— 后者正是副产进原料字典的初衷。 -->
         <CompatFormItem :label="t('warehouse.material_types_list.label_45102696658e')">
-          <el-switch v-model="form.isByproduct" active-text="这是副产（生产产出，无采购来源）" />
+          <CompatSwitch v-model="form.isByproduct" :active-text="t('warehouse.material_types_list.active_text_9f0bf87826d4')" />
           <div class="field-hint">
             {{ t('warehouse.material_types_list.text_67d1e1e63c18') }}
           </div>
@@ -1803,7 +1805,7 @@ function handleSizeChange(size: number) {
              高汤等现场取用、不走采购入库的物料。挂在物料类型本身 —— 领料单仍会把它列成
              配方提醒行(不消失), 但不强制填数量、不查库存、不因库存不足拦截。 -->
         <CompatFormItem :label="t('warehouse.material_types_list.label_7b1294164a24')">
-          <el-switch v-model="form.selfSupplied" active-text="自备料（现场取用，不计库存）" />
+          <CompatSwitch v-model="form.selfSupplied" :active-text="t('warehouse.material_types_list.active_text_730d476ae426')" />
           <div class="field-hint">
             {{ t('warehouse.material_types_list.text_131051f198e5') }}
           </div>
@@ -1859,7 +1861,7 @@ function handleSizeChange(size: number) {
                   class="spec-unit-select"
                 />
                 <span class="conversion-equals">=</span>
-                <el-input-number
+                <CompatInputNumber
                   v-model="rule.conversionFactor"
                   :min="0.00000001"
                   :precision="8"
@@ -1867,7 +1869,7 @@ function handleSizeChange(size: number) {
                   :placeholder="t('warehouse.material_types_list.placeholder_33d0c85dd078')"
                   class="spec-factor-input"
                 />
-                <el-input
+                <CompatInput
                   :model-value="displayUnit(form.unit)"
                   disabled
                   class="spec-base-unit"
@@ -1908,20 +1910,20 @@ function handleSizeChange(size: number) {
         </CompatFormItem>
 
         <CompatFormItem :label="t('warehouse.material_types_list.label_4d1d935843cd')">
-          <el-input-number v-model="form.shelfLifeDays" :min="0" style="width: 100%" />
+          <CompatInputNumber v-model="form.shelfLifeDays" :min="0" style="width: 100%" />
         </CompatFormItem>
 
         <CompatFormItem :label="t('warehouse.material_types_list.label_daede9881787')">
-          <el-input v-model="form.notes" type="textarea" :rows="2" />
+          <CompatInput v-model="form.notes" type="textarea" :rows="2" />
         </CompatFormItem>
 
         <!-- SP4: 税率 + 含税/未税单价 (canViewPrice 门控) -->
         <template v-if="canViewPrice">
           <CompatFormItem :label="t('warehouse.material_types_list.label_ac9d83674cd7')" required>
-            <el-radio-group v-model="form.taxTreatment">
-              <el-radio value="TAXABLE">{{ t('warehouse.material_types_list.text_3b3bcc26dc0d') }}</el-radio>
-              <el-radio value="EXEMPT">{{ t('warehouse.material_types_list.text_77b9b4aad320') }}</el-radio>
-            </el-radio-group>
+            <CompatRadioGroup v-model="form.taxTreatment">
+              <CompatRadio value="TAXABLE">{{ t('warehouse.material_types_list.text_3b3bcc26dc0d') }}</CompatRadio>
+              <CompatRadio value="EXEMPT">{{ t('warehouse.material_types_list.text_77b9b4aad320') }}</CompatRadio>
+            </CompatRadioGroup>
           </CompatFormItem>
           <CompatFormItem v-if="form.taxTreatment === 'TAXABLE'" :label="t('warehouse.material_types_list.label_2eabd408188b')" required>
             <CompatSelect v-model="form.taxRate" :placeholder="t('warehouse.material_types_list.placeholder_dda4ec5efe8b')" style="width: 100%">
@@ -1942,7 +1944,7 @@ function handleSizeChange(size: number) {
             :required="isPackagingMaterial"
             :label="form.taxTreatment === 'EXEMPT' ? `免税采购参考价（元/${displayUnit(form.unit) || '库存主单位'}）` : `含税采购参考价（元/${displayUnit(form.unit) || '库存主单位'}）`"
           >
-            <el-input-number
+            <CompatInputNumber
               v-model="form.taxIncludedUnitPrice"
               :min="0.0001"
               :precision="4"
@@ -1957,7 +1959,7 @@ function handleSizeChange(size: number) {
             </div>
           </CompatFormItem>
           <CompatFormItem v-if="form.taxIncludedUnitPrice != null && (form.taxRate || form.taxTreatment === 'EXEMPT')" :label="`未税采购参考价（元/${displayUnit(form.unit) || '库存主单位'}）`">
-            <el-input
+            <CompatInput
               :model-value="preTaxUnitPrice != null ? preTaxUnitPrice.toFixed(4) : '—'"
               disabled
               style="width: 100%"
@@ -1972,14 +1974,14 @@ function handleSizeChange(size: number) {
             <span class="divider-title">{{ t('warehouse.material_types_list.text_14d6291dd481') }}</span>
           </USeparator>
           <CompatFormItem :label="t('warehouse.material_types_list.label_2cf6fc9a9661')">
-          <el-select
+          <CompatSelect
             v-model="form.associatedCustomerId"
             :placeholder="t('warehouse.material_types_list.placeholder_446918e5befb')"
             clearable
             filterable
             style="width: 100%"
           >
-            <el-option
+            <CompatOption
               v-for="c in customerOptions"
               :key="c.id"
               :label="c.name"
@@ -1999,12 +2001,12 @@ function handleSizeChange(size: number) {
                 <span v-else style="color: var(--cs-muted); font-size: 12px">{{ t('warehouse.material_types_list.text_4927a53bcc88') }}</span>
               </div>
             </template>
-          </el-select>
+          </CompatSelect>
           <div class="field-hint">{{ t('warehouse.material_types_list.text_8a65dd23db51') }}</div>
           </CompatFormItem>
         <!-- #759: 每成品单位用量 (仅 PACKAGING 类型显示，后端自动推 BOM standardQuantity) -->
           <CompatFormItem :label="t('warehouse.material_types_list.label_e28e0f53da52')">
-          <el-input-number
+          <CompatInputNumber
             v-model="form.packQtyPerProduct"
             :min="0"
             :precision="6"
@@ -2025,7 +2027,7 @@ function handleSizeChange(size: number) {
         <template v-if="showSegmentEditor">
           <template v-if="segmentL1Options.length > 0 || segmentLoading">
             <CompatFormItem :label="t('warehouse.material_types_list.label_07c167eb4e7d')">
-              <el-select
+              <CompatSelect
                 v-model="segmentL1"
                 :placeholder="t('warehouse.material_types_list.placeholder_d0060b5e9e75')"
                 clearable
@@ -2033,13 +2035,13 @@ function handleSizeChange(size: number) {
                 style="width: 100%"
                 :loading="segmentLoading"
               >
-                <el-option
+                <CompatOption
                   v-for="opt in segmentL1Options"
                   :key="opt.id"
                   :label="formatSegmentOptionLabel(opt)"
                   :value="opt.id"
                 />
-              </el-select>
+              </CompatSelect>
             </CompatFormItem>
             <CompatFormItem :label="t('warehouse.material_types_list.label_a84a0cd165d4')">
               <CompatSelect
@@ -2119,7 +2121,7 @@ function handleSizeChange(size: number) {
       append-to-body
       :close-on-click-modal="false"
     >
-      <el-alert
+      <CompatAlert
         :title="t('warehouse.material_types_list.title_68df4a180fb3')"
         :description="t('warehouse.material_types_list.description_55e87956f7b4')"
         type="warning"
@@ -2129,7 +2131,7 @@ function handleSizeChange(size: number) {
       />
       <CompatForm label-width="110px">
         <CompatFormItem :label="t('warehouse.material_types_list.label_ba8408a26df0')">
-          <el-input :model-value="selectedL2Label" disabled />
+          <CompatInput :model-value="selectedL2Label" disabled />
         </CompatFormItem>
         <CompatFormItem :label="t('warehouse.material_types_list.label_62feb6fd940d')" required>
           <UInput v-model="createL3Form.label" maxlength="100" :placeholder="t('warehouse.material_types_list.placeholder_86f484f8765e')" />
@@ -2150,12 +2152,12 @@ function handleSizeChange(size: number) {
     >
       <div class="supplier-relation-toolbar">
         <span>{{ t('warehouse.material_types_list.text_0a2140646a81') }}</span>
-        <el-button
+        <CompatButton
           v-if="canManageSupplierRelations"
           type="primary"
           :icon="Plus"
           @click="openMaterialRelationCreate"
-        >{{ t('warehouse.material_types_list.action_e5e52edd6e06') }}</el-button>
+        >{{ t('warehouse.material_types_list.action_e5e52edd6e06') }}</CompatButton>
       </div>
       <CompatTable
         v-loading="suppliersLoading"
@@ -2186,9 +2188,9 @@ function handleSizeChange(size: number) {
         </CompatTableColumn>
         <CompatTableColumn :label="t('warehouse.material_types_list.label_6320b4a8722a')" width="100">
           <template #default="{ row }">
-            <el-tag :type="row.active === false ? 'info' : 'success'" size="small">
+            <CompatTag :type="row.active === false ? 'info' : 'success'" size="small">
               {{ row.active === false ? t('warehouse.material_types_list.text_a8c3698b5b8c') : row.preferred ? t('warehouse.material_types_list.text_2b11c99bfed1') : t('warehouse.material_types_list.text_f4f0ead1116b') }}
-            </el-tag>
+            </CompatTag>
           </template>
         </CompatTableColumn>
         <CompatTableColumn v-if="canManageSupplierRelations" :label="t('warehouse.material_types_list.label_ed31fbb483ee')" width="125" fixed="right">
@@ -2228,7 +2230,7 @@ function handleSizeChange(size: number) {
           <div class="field-hint">{{ t('warehouse.material_types_list.text_f412df366173') }}</div>
         </CompatFormItem>
         <CompatFormItem :label="t('warehouse.material_types_list.label_6446454e8e36')">
-          <el-input :model-value="`${suppliersDialogMaterial?.name || '-'} (${suppliersDialogMaterial?.code || suppliersDialogMaterial?.id || '-'})`" disabled />
+          <CompatInput :model-value="`${suppliersDialogMaterial?.name || '-'} (${suppliersDialogMaterial?.code || suppliersDialogMaterial?.id || '-'})`" disabled />
         </CompatFormItem>
         <CompatFormItem :label="t('warehouse.material_types_list.label_a742cba4444b')"><UInput v-model="relationForm.supplierMaterialCode" maxlength="100" /></CompatFormItem>
         <CompatFormItem :label="t('warehouse.material_types_list.label_7023dd8f558a')" required>
@@ -2239,7 +2241,7 @@ function handleSizeChange(size: number) {
             usage-scope="PURCHASE_QUANTITY"
             :placeholder="t('warehouse.material_types_list.placeholder_b3ca76761983')"
           />
-          <el-alert
+          <CompatAlert
             v-if="materialRelationUnitReason"
             type="error"
             :closable="false"
@@ -2249,12 +2251,12 @@ function handleSizeChange(size: number) {
           <div class="field-hint">{{ t('warehouse.material_types_list.text_273c68fd6d22') }}</div>
         </CompatFormItem>
         <CompatFormItem :label="`默认采购价（元/${displayUnit(relationForm.purchaseUnit) || '采购单位'}）`">
-          <el-input-number v-model="relationForm.defaultPurchasePrice" :min="0" :precision="4" controls-position="right" style="width: 100%" />
+          <CompatInputNumber v-model="relationForm.defaultPurchasePrice" :min="0" :precision="4" controls-position="right" style="width: 100%" />
           <div class="field-hint">{{ t('warehouse.material_types_list.text_fb16b58124c2') }}</div>
         </CompatFormItem>
         <CompatFormItem :label="t('warehouse.material_types_list.label_9677f386bdcd')" required><UInput v-model="relationForm.currency" maxlength="3" /></CompatFormItem>
-        <CompatFormItem :label="t('warehouse.material_types_list.label_659bd4ea4ba4')"><el-input-number v-model="relationForm.minOrderQuantity" :min="0.0001" :precision="4" style="width: 100%" /></CompatFormItem>
-        <CompatFormItem :label="t('warehouse.material_types_list.label_f0ea6923da21')"><el-input-number v-model="relationForm.leadTimeDays" :min="0" :precision="0" style="width: 100%" /></CompatFormItem>
+        <CompatFormItem :label="t('warehouse.material_types_list.label_659bd4ea4ba4')"><CompatInputNumber v-model="relationForm.minOrderQuantity" :min="0.0001" :precision="4" style="width: 100%" /></CompatFormItem>
+        <CompatFormItem :label="t('warehouse.material_types_list.label_f0ea6923da21')"><CompatInputNumber v-model="relationForm.leadTimeDays" :min="0" :precision="0" style="width: 100%" /></CompatFormItem>
         <CompatFormItem :label="t('warehouse.material_types_list.label_8a394d2ba9cf')"><USwitch v-model="relationForm.preferred" /></CompatFormItem>
         <CompatFormItem :label="t('warehouse.material_types_list.label_262c018aca17')"><USwitch v-model="relationForm.active" /></CompatFormItem>
       </CompatForm>

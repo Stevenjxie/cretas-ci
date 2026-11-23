@@ -13,3 +13,7 @@ export const formKey: InjectionKey<{
   orientation: () => 'horizontal' | 'vertical';
   validateField: (path: FieldPath | undefined, callback?: FormCallback, trigger?: string) => Promise<boolean>;
 }> = Symbol('Element form compatibility');
+
+export type CompatFormInstance = InstanceType<typeof import('./CompatForm.vue').default>;
+type CompatFormRule = import('async-validator').RuleItem & { trigger?: string | string[] };
+export type CompatFormRules = Record<string, CompatFormRule | CompatFormRule[]>;

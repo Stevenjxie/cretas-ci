@@ -10,13 +10,13 @@ const source = sourceWithChinese(readFileSync(
 
 describe('material batch source-only boundary', () => {
   it('does not expose ordinary no-source inbound creation', () => {
-    expect(source).not.toMatch(/>入库登记<\/(el-button|UButton)>/);
+    expect(source).not.toMatch(/>入库登记<\/(el-button|UButton|CompatButton)>/);
     expect(source).not.toContain('@click="handleCreate"');
     expect(source).not.toContain('批次数量仅由仓储待收货、退货、调拨、盘点或受控调整任务写入');
   });
 
   it('does not expose direct batch replenish controls or mutation calls', () => {
-    expect(source).not.toMatch(/>续入<\/(el-button|UButton)>/);
+    expect(source).not.toMatch(/>续入<\/(el-button|UButton|CompatButton)>/);
     expect(source).not.toContain('/replenish`');
     expect(source).not.toContain('handleReplenishSubmit');
   });

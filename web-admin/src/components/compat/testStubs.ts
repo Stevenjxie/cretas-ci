@@ -12,9 +12,42 @@ export const nuxtPilotStubs = {
     template: '<button :disabled="disabled || loading" :type="type || \'button\'" @click="$emit(\'click\', $event)"><slot /></button>',
   },
   UInput: {
-    props: ['modelValue', 'disabled', 'type', 'size'], emits: ['update:modelValue'],
+    props: ['modelValue', 'disabled', 'type', 'size', 'maxlength'], emits: ['update:modelValue'],
     template: '<input :value="modelValue" :disabled="disabled" :type="type || \'text\'" @input="$emit(\'update:modelValue\', $event.target.value)" />',
   },
+  UTextarea: {
+    props: ['modelValue', 'disabled', 'readonly', 'rows'], emits: ['update:modelValue'],
+    template: '<textarea :value="modelValue" :rows="rows" :disabled="disabled" :readonly="readonly" @input="$emit(\'update:modelValue\', $event.target.value)" />',
+  },
+  UInputNumber: {
+    props: ['modelValue', 'disabled', 'readonly', 'formatOptions'], emits: ['update:modelValue'],
+    template: '<input type="number" :disabled="disabled" :readonly="readonly" :value="modelValue == null ? \'\' : formatOptions?.minimumFractionDigits == null ? modelValue : modelValue.toFixed(formatOptions.minimumFractionDigits)" @input="$emit(\'update:modelValue\', $event.target.value === \'\' ? undefined : Number($event.target.value))" />',
+  },
+  UTabs: {
+    props: ['items', 'modelValue'], emits: ['update:modelValue'],
+    template: '<div><button v-for="(item, index) in items" :key="item.value" role="tab" :disabled="item.disabled" @click="$emit(\'update:modelValue\', item.value)"><slot :item="item" :index="index">{{ item.label }}</slot></button><template v-for="(item, index) in items" :key="item.value"><section v-show="item.value === modelValue"><slot name="content" :item="item" :index="index" /></section></template></div>',
+  },
+  USwitch: {
+    props: ['modelValue', 'disabled'], emits: ['update:modelValue'],
+    template: '<input type="checkbox" role="switch" :disabled="disabled" :checked="modelValue" @change="$emit(\'update:modelValue\', $event.target.checked)" />',
+  },
+  USlideover: {
+    props: ['open', 'title'], template: '<div class="drawer-stub" role="dialog" v-if="open"><slot name="title">{{ title }}</slot><slot name="body" /><slot name="footer" /></div>',
+  },
+  UDropdownMenu: { template: '<div><slot /></div>' },
+  UAccordion: {
+    props: ['items'], template: '<div><div v-for="(item, index) in items" :key="item.value"><slot :item="item" :index="index" /> <slot name="body" :item="item" :index="index" /></div></div>',
+  },
+  UTimeline: {
+    props: ['items'], template: '<div><slot name="description" v-for="item in items" :key="item.value" :item="item" /></div>',
+  },
+  UTooltip: { template: '<span><slot /></span>' },
+  UPopover: { template: '<span><slot /></span>' },
+  UEmpty: { props: ['description'], template: '<div><slot name="description">{{ description }}</slot><slot name="actions" /></div>' },
+  UIcon: true,
+  URadioGroup: true,
+  USeparator: pass,
+  ULink: { template: '<a><slot /></a>' },
   USelectMenu: {
     props: ['items', 'modelValue', 'disabled', 'multiple'], emits: ['update:modelValue'],
     template: '<select :value="modelValue" :multiple="multiple" :disabled="disabled" @change="$emit(\'update:modelValue\', $event.target.selectedOptions[0]?._value)"><option v-for="item in items" :key="item.value" :disabled="item.disabled" :value="item.value">{{ item.label }}</option></select>',

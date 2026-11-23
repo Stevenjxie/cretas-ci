@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import { CompatDatePicker } from '@/components/compat';
+
+import { CompatButton, CompatDrawer, CompatOption, CompatRadioButton, CompatRadioGroup, CompatSelect, CompatTag } from '@/components/compat';
+
 import { CompatPagination, CompatTable, CompatTableColumn } from '@/components/compat';
 import { useCompatMessages } from '@/components/compat/messages';
 const { ElMessage, ElMessageBox } = useCompatMessages();
@@ -7,7 +11,6 @@ const { t } = useT();
 
 import { computed, onMounted, ref } from 'vue';
 
-import type { ElTable } from 'element-plus';
 import {
   Aim,
   Check,
@@ -77,7 +80,7 @@ const reviewDirty = ref(false);
 const allowDrawerClose = ref(false);
 const queueMode = ref<'REVIEW' | 'MANAGE' | 'ARCHIVED'>('REVIEW');
 const actionTaskId = ref<string | null>(null);
-const queueTableRef = ref<InstanceType<typeof ElTable>>();
+const queueTableRef = ref<{ clearSelection: () => void }>();
 const selectedPhotoTasks = ref<LabelQcTaskSummary[]>([]);
 const bulkBackupLoading = ref(false);
 
@@ -227,7 +230,7 @@ async function submitReview(payload: LabelQcReviewRequest, keyboardConfirmed = f
       },
     );
     if (!response.success) {
-      ElMessage.error(response.message || '本批提交失败，当前标注已保留，请重新提交');
+      ElMessage.error(response.message || t('quality.label_qc_index.message_bf2316cb5bb7'));
       return;
     }
     detail.value = response.data;
@@ -325,7 +328,7 @@ async function backupTask(row: LabelQcTaskSummary) {
     try {
       archive = await createPhotoArchive(detailResponse.data);
     } catch (error) {
-      ElMessage.error(error instanceof Error ? error.message : '照片归档失败，请重试');
+      ElMessage.error(error instanceof Error ? error.message : t('quality.label_qc_index.message_9d0e421bfc17'));
       return;
     }
     const recordResponse = await backupLabelQcTask(factoryId.value, row.id);
@@ -388,7 +391,7 @@ async function backupSelectedTasks() {
     }
     await load();
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '批量照片归档失败，请重试');
+    ElMessage.error(error instanceof Error ? error.message : t('quality.label_qc_index.message_5430f209a7b6'));
   } finally {
     bulkBackupLoading.value = false;
   }
@@ -399,9 +402,9 @@ async function decideTraining(row: LabelQcTaskSummary, approved: boolean) {
   try {
     await ElMessageBox.confirm(
       approved
-        ? '批准后，这条人工真值会进入技术管理员可导出的训练集。此操作不会自动训练或发布模型。'
-        : '拒绝后，这条数据仍会保留，但不会进入训练集。',
-      approved ? '确认进入训练集？' : '确认拒绝训练？',
+        ? t('quality.label_qc_index.message_4791b0ba909b')
+        : t('quality.label_qc_index.message_5d3373b24238'),
+      approved ? t('quality.label_qc_index.message_c3f3067688bd') : t('quality.label_qc_index.message_8d8ace301355'),
       {
         type: approved ? 'warning' : 'info',
         confirmButtonText: approved ? '确认批准' : '确认拒绝',
@@ -419,7 +422,7 @@ async function decideTraining(row: LabelQcTaskSummary, approved: boolean) {
       notes: approved ? '技术管理员已复核' : '技术管理员拒绝进入训练集',
     });
     if (response.success) {
-      ElMessage.success(approved ? '已批准进入训练集' : '已拒绝进入训练集');
+      ElMessage.success(approved ? t('quality.label_qc_index.message_45976041ff96') : t('quality.label_qc_index.message_a5c47822f718'));
       await load();
     }
   } finally {
@@ -530,14 +533,14 @@ onMounted(load);
         <p>{{ t('quality.label_qc_index.text_bb0b10ea7902') }}</p>
       </div>
       <div class="header-actions">
-        <el-button
+        <CompatButton
           v-if="canManageTraining"
           :icon="Download"
           @click="exportTrainingData"
         >
           {{ t('quality.label_qc_index.action_90384af131b5') }}
-        </el-button>
-        <el-button :icon="Refresh" :loading="loading" @click="load">{{ t('quality.label_qc_index.action_aee887434131') }}</el-button>
+        </CompatButton>
+        <CompatButton :icon="Refresh" :loading="loading" @click="load">{{ t('quality.label_qc_index.action_aee887434131') }}</CompatButton>
       </div>
     </header>
 
@@ -582,16 +585,16 @@ onMounted(load);
           </span>
         </div>
         <div class="queue-controls">
-          <el-radio-group
+          <CompatRadioGroup
             v-model="queueMode"
             size="large"
             @change="changeQueueMode"
           >
-            <el-radio-button value="REVIEW">{{ t('quality.label_qc_index.text_8fb733f15296') }}</el-radio-button>
-            <el-radio-button value="MANAGE">{{ t('quality.label_qc_index.text_6ec165b14cb2') }}</el-radio-button>
-            <el-radio-button value="ARCHIVED">{{ t('quality.label_qc_index.text_cc65c17d4edc') }}</el-radio-button>
-          </el-radio-group>
-          <el-date-picker
+            <CompatRadioButton value="REVIEW">{{ t('quality.label_qc_index.text_8fb733f15296') }}</CompatRadioButton>
+            <CompatRadioButton value="MANAGE">{{ t('quality.label_qc_index.text_6ec165b14cb2') }}</CompatRadioButton>
+            <CompatRadioButton value="ARCHIVED">{{ t('quality.label_qc_index.text_cc65c17d4edc') }}</CompatRadioButton>
+          </CompatRadioGroup>
+          <CompatDatePicker
             v-model="productionDateRange"
             type="daterange"
             unlink-panels
@@ -603,7 +606,7 @@ onMounted(load);
             style="width: 280px"
             @change="changeFilter"
           />
-          <el-select
+          <CompatSelect
             v-if="queueMode === 'REVIEW'"
             v-model="selectedStatuses"
             multiple
@@ -613,13 +616,13 @@ onMounted(load);
             style="width: 240px"
             @change="changeFilter"
           >
-            <el-option
+            <CompatOption
               v-for="(label, status) in STATUS_LABELS"
               :key="status"
               :label="label"
               :value="status"
             />
-          </el-select>
+          </CompatSelect>
         </div>
       </div>
 
@@ -634,7 +637,7 @@ onMounted(load);
             }}
           </span>
         </div>
-        <el-button
+        <CompatButton
           type="primary"
           :icon="Download"
           :disabled="selectedPhotoTasks.length === 0"
@@ -642,7 +645,7 @@ onMounted(load);
           @click="backupSelectedTasks"
         >
           {{ t('quality.label_qc_index.action_de86bbf0a2f2') }}
-        </el-button>
+        </CompatButton>
       </div>
 
       <CompatTable
@@ -677,9 +680,9 @@ onMounted(load);
         </CompatTableColumn>
         <CompatTableColumn :label="t('quality.label_qc_index.label_6320b4a8722a')" width="95">
           <template #default="{ row }">
-            <el-tag :type="statusType(row.status)" effect="light">
+            <CompatTag :type="statusType(row.status)" effect="light">
               {{ statusText(row.status) }}
-            </el-tag>
+            </CompatTag>
           </template>
         </CompatTableColumn>
         <CompatTableColumn
@@ -688,7 +691,7 @@ onMounted(load);
           width="110"
         >
           <template #default="{ row }">
-            <el-tag
+            <CompatTag
               :type="
                 row.status === 'AUTO_PASSED'
                   ? 'info'
@@ -709,7 +712,7 @@ onMounted(load);
                     ? t('quality.label_qc_index.text_f098218a3032')
                     : t('quality.label_qc_index.text_e8b405734d47')
               }}
-            </el-tag>
+            </CompatTag>
           </template>
         </CompatTableColumn>
         <CompatTableColumn prop="createdAt" :label="t('quality.label_qc_index.label_6bc352ca0ce0')" min-width="145">
@@ -723,16 +726,16 @@ onMounted(load);
           fixed="right"
         >
           <template #default="{ row }">
-            <el-button
+            <CompatButton
               v-if="row.status === 'NEEDS_REVIEW' || row.status === 'ANALYSIS_FAILED'"
               type="primary"
               :icon="EditPen"
               @click="openReview(row)"
             >
               {{ t('quality.label_qc_index.action_cee45f307836') }}
-            </el-button>
+            </CompatButton>
             <UButton color="neutral" v-else variant="ghost" @click="openReview(row)">{{ t('quality.label_qc_index.action_db8db0530432') }}</UButton>
-            <el-button
+            <CompatButton
               v-if="row.status === 'ANALYSIS_FAILED'"
               text
               :icon="RefreshRight"
@@ -740,7 +743,7 @@ onMounted(load);
               @click="retryAnalysis(row)"
             >
               {{ t('quality.label_qc_index.action_40e2ca01d094') }}
-            </el-button>
+            </CompatButton>
             <template v-if="row.status === 'REVIEWED'">
               <UButton color="neutral"
                 variant="ghost"
@@ -812,7 +815,7 @@ onMounted(load);
       </div>
     </section>
 
-    <el-drawer
+    <CompatDrawer
       v-model="drawerVisible"
       size="96%"
       direction="rtl"
@@ -847,7 +850,7 @@ onMounted(load);
           @dirty-change="updateReviewDirty"
         />
       </div>
-    </el-drawer>
+    </CompatDrawer>
   </div>
 </template>
 

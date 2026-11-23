@@ -4,7 +4,7 @@ import { length } from './vnode';
 
 const open = defineModel<boolean>({ default: false });
 const props = withDefaults(defineProps<{
-  title?: string; width?: string | number; beforeClose?: (done: () => void) => void;
+  title?: string; width?: string | number; top?: string; fullscreen?: boolean; zIndex?: number; beforeClose?: (done: () => void) => void;
   closeOnClickModal?: boolean; closeOnPressEscape?: boolean; showClose?: boolean;
   destroyOnClose?: boolean; appendToBody?: boolean; alignCenter?: boolean; center?: boolean; customStyle?: import('vue').CSSProperties;
 }>(), { closeOnClickModal: true, closeOnPressEscape: true, showClose: true, appendToBody: true });
@@ -34,11 +34,11 @@ async function afterEnter() {
 </script>
 
 <template>
-  <UModal :open="open" :title="title || '对话框'" :portal="appendToBody" :unmount-on-hide="destroyOnClose" :close="false"
-    :content="{ onEscapeKeyDown: escape, onPointerDownOutside: outside, style: { width: length(width), maxWidth: width ? '95vw' : undefined, ...customStyle } }"
+  <UModal :open="open" :title="title || '对话框'" :portal="appendToBody" :unmount-on-hide="destroyOnClose" :close="false" :fullscreen="fullscreen"
+    :content="{ onEscapeKeyDown: escape, onPointerDownOutside: outside, style: { width: fullscreen ? undefined : length(width), maxWidth: fullscreen ? undefined : width ? '95vw' : undefined, top: fullscreen ? undefined : top, zIndex, ...customStyle } }"
     @update:open="(value: boolean) => { if (!value && open) requestClose() }" @after:enter="afterEnter" @after:leave="emit('closed')">
     <template #content>
-      <section class="flex max-h-[85vh] flex-col">
+      <section class="flex flex-col" :class="fullscreen ? 'h-full' : 'max-h-[85vh]'">
         <header v-if="title || $slots.header || showClose" class="flex items-center justify-between gap-3 border-b border-default px-4 py-3">
           <slot name="header" :close="requestClose" title-id="" title-class="font-semibold">
             <h2 v-if="title" class="text-base font-semibold" :class="center && 'text-center flex-1'">{{ title }}</h2>

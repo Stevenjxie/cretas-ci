@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { CompatButton, CompatInput, CompatInputNumber, CompatTag, CompatText } from '@/components/compat';
+
 import { CompatDialog, CompatForm, CompatFormItem, CompatOption, CompatPagination, CompatSelect } from '@/components/compat';
 import { useCompatMessages } from '@/components/compat/messages';
 const { ElMessage } = useCompatMessages();
@@ -398,7 +400,7 @@ async function loadData() {
       tableData.value = response.data.content || [];
       pagination.value.total = response.data.totalElements || 0;
     } else if (response.success === false) {
-      ElMessage.error(response.message || '加载数据失败');
+      ElMessage.error(response.message || t('production.batches_list.message_d1abfa54a4ac'));
     }
   } catch (error: any) {
     // Interceptor already shows specific sticky toast for ApiError.
@@ -492,11 +494,11 @@ async function submitCreate() {
       createDialogVisible.value = false;
       loadData();
     } else {
-      ElMessage.error(response.message || '创建失败');
+      ElMessage.error(response.message || t('production.batches_list.message_7e6a71efbf63'));
     }
   } catch (error: unknown) {
     const e = error as { actionHint?: unknown; response?: { data?: { message?: string } } };
-    if (!e?.actionHint) ElMessage.error(e?.response?.data?.message || '创建失败');
+    if (!e?.actionHint) ElMessage.error(e?.response?.data?.message || t('production.batches_list.message_7e6a71efbf63'));
   } finally {
     creating.value = false;
   }
@@ -555,19 +557,19 @@ function getStatusText(status: string) {
             <UButton v-if="hasStoredColumnWidths" variant="link" color="primary" @click="resetColumnWidths">
               {{ t('production.batches_list.action_95902143ec62') }}
             </UButton>
-            <el-button v-if="canWrite" type="success" :icon="ChatDotRound" @click="openAiCreate">
+            <CompatButton v-if="canWrite" type="success" :icon="ChatDotRound" @click="openAiCreate">
               {{ t('production.batches_list.action_ec9ee97de0c8') }}
-            </el-button>
-            <el-button v-if="canWrite" type="primary" :icon="Plus" @click="handleCreate">
+            </CompatButton>
+            <CompatButton v-if="canWrite" type="primary" :icon="Plus" @click="handleCreate">
               {{ t('production.batches_list.action_9fbdaca2499f') }}
-            </el-button>
+            </CompatButton>
           </div>
         </div>
       </template>
 
       <!-- 搜索区域 -->
       <div class="search-bar">
-        <el-input
+        <CompatInput
           v-model="searchForm.batchNumber"
           :placeholder="t('production.batches_list.placeholder_cb5386f1a98a')"
           clearable
@@ -584,8 +586,8 @@ function getStatusText(status: string) {
           <CompatOption :label="t('production.batches_list.label_f28461bb49c8')" value="COMPLETED" />
           <CompatOption :label="t('production.batches_list.label_a37778f17c5f')" value="CANCELLED" />
         </CompatSelect>
-        <el-button type="primary" :icon="Search" @click="handleSearch">{{ t('production.batches_list.action_44ce7ae909bb') }}</el-button>
-        <el-button :icon="Refresh" @click="handleReset">{{ t('production.batches_list.action_cb5d682bac3d') }}</el-button>
+        <CompatButton type="primary" :icon="Search" @click="handleSearch">{{ t('production.batches_list.action_44ce7ae909bb') }}</CompatButton>
+        <CompatButton :icon="Refresh" @click="handleReset">{{ t('production.batches_list.action_cb5d682bac3d') }}</CompatButton>
       </div>
 
       <!-- 数据表格 -->
@@ -700,9 +702,9 @@ function getStatusText(status: string) {
             <UBadge variant="soft" v-if="row.isSyntheticPlanGroup" color="info" size="sm">
               {{ t('production.batches_list.text_7ecf934c6ca3') }}
             </UBadge>
-            <el-tag v-else :type="getStatusType(row.status)" size="small">
+            <CompatTag v-else :type="getStatusType(row.status)" size="small">
               {{ getStatusText(row.status) }}
-            </el-tag>
+            </CompatTag>
           </template>
         </el-table-column>
         <el-table-column
@@ -789,26 +791,26 @@ function getStatusText(status: string) {
           </CompatSelect>
         </CompatFormItem>
         <CompatFormItem :label="t('production.batches_list.label_19a908ffd1ae')" required>
-          <el-input-number v-model="createForm.plannedQuantity" :min="1" :precision="2" style="width: 200px" />
+          <CompatInputNumber v-model="createForm.plannedQuantity" :min="1" :precision="2" style="width: 200px" />
           <CompatSelect v-model="createForm.unit" style="width: 80px; margin-left: 8px">
             <CompatOption v-for="unit in createUnitOptions" :key="unit" :label="unit" :value="unit" />
           </CompatSelect>
         </CompatFormItem>
         <CompatFormItem :label="t('production.batches_list.label_daede9881787')">
-          <el-input v-model="createForm.notes" type="textarea" :rows="3" :placeholder="t('production.batches_list.placeholder_d9cb05cfe837')" />
+          <CompatInput v-model="createForm.notes" type="textarea" :rows="3" :placeholder="t('production.batches_list.placeholder_d9cb05cfe837')" />
         </CompatFormItem>
         <!-- SP10: 试制批次 -->
         <CompatFormItem :label="t('production.batches_list.label_42f47e8c7f9e')">
           <UCheckbox v-model="createForm.isTrial"><template #label>{{ t('production.batches_list.text_61d6b5c58041') }}</template></UCheckbox>
         </CompatFormItem>
         <CompatFormItem v-if="createForm.isTrial" :label="t('production.batches_list.label_5c080d8e9622')">
-          <el-input
+          <CompatInput
             v-model="createForm.trialSampleId"
             :placeholder="t('production.batches_list.placeholder_d1d7094bdb10')"
             clearable
             style="width:280px"
           />
-          <el-text type="info" style="margin-left:8px;font-size:12px">{{ t('production.batches_list.text_8f4d54a421e1') }}</el-text>
+          <CompatText type="info" style="margin-left:8px;font-size:12px">{{ t('production.batches_list.text_8f4d54a421e1') }}</CompatText>
         </CompatFormItem>
       </CompatForm>
       <template #footer>

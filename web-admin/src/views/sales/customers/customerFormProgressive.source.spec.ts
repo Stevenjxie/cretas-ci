@@ -11,7 +11,7 @@ describe('customer create/edit progressive disclosure', () => {
   // 会红, 但它真正要守的**版面**并没有被破坏(三个字段仍在基础区)。
   // 现在按各自的语义分开断言: 位置用位置验, 必填用必填验。
   it('keeps the five basic fields above the collapse and advanced data in one collapsed section', () => {
-    const collapseAt = source.indexOf('<el-collapse v-model="advancedSections"');
+    const collapseAt = source.search(/<(?:el-collapse|CompatCollapse) v-model="advancedSections"/);
     expect(collapseAt).toBeGreaterThan(-1);
 
     // ① 版面: 五个基础字段都在折叠区**之前**
@@ -30,10 +30,10 @@ describe('customer create/edit progressive disclosure', () => {
       expect(source, `${field} 应为选填`).not.toContain(`prop="${field}" required`);
     }
 
-    expect(source).toContain('<el-collapse v-model="advancedSections"');
+    expect(source).toMatch(/<(?:el-collapse|CompatCollapse) v-model="advancedSections"/);
     expect(source).toContain('已填 {{ advancedFilledCount }} 项');
-    expect(source.indexOf('label="客户类型"')).toBeLessThan(source.indexOf('<el-collapse v-model="advancedSections"'));
-    expect(source.indexOf('label="邮箱"')).toBeGreaterThan(source.indexOf('<el-collapse v-model="advancedSections"'));
+    expect(source.indexOf('label="客户类型"')).toBeLessThan(source.search(/<(?:el-collapse|CompatCollapse) v-model="advancedSections"/));
+    expect(source.indexOf('label="邮箱"')).toBeGreaterThan(source.search(/<(?:el-collapse|CompatCollapse) v-model="advancedSections"/));
   });
 
   it('expands advanced validation errors and prevents duplicate submit', () => {

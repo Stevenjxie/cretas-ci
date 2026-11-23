@@ -8,8 +8,8 @@
 
     <!-- 过滤栏 -->
     <UCard class="filter-card" >
-      <el-row :gutter="16" align="middle">
-        <el-col :span="5">
+      <CompatRow :gutter="16" align="middle">
+        <CompatCol :span="5">
           <CompatSelect
             v-model="filterStatus"
             :placeholder="t('sales.payment_requests_list.placeholder_6320b4a8722a')"
@@ -27,9 +27,9 @@
               :value="meta.value"
             />
           </CompatSelect>
-        </el-col>
-        <el-col :span="6">
-          <el-input
+        </CompatCol>
+        <CompatCol :span="6">
+          <CompatInput
             v-model="filterKeyword"
             :placeholder="t('sales.payment_requests_list.placeholder_6bdf887a22cb')"
             clearable
@@ -37,12 +37,12 @@
             @clear="handleFilterChange"
             @keyup.enter="handleFilterChange"
           />
-        </el-col>
-        <el-col :span="4">
+        </CompatCol>
+        <CompatCol :span="4">
           <UButton color="primary" @click="handleFilterChange">{{ t('sales.payment_requests_list.action_bcd6771e08ec') }}</UButton>
           <UButton color="neutral" variant="outline" @click="resetFilter">{{ t('sales.payment_requests_list.action_cb5d682bac3d') }}</UButton>
-        </el-col>
-        <el-col :span="9" style="text-align: right">
+        </CompatCol>
+        <CompatCol :span="9" style="text-align: right">
           <!-- Rule 4: 仅销售员可发起 sales:read_write -->
           <UButton
             v-if="canSalesWrite"
@@ -51,8 +51,8 @@
           >
             {{ t('sales.payment_requests_list.action_c5ebe78b7f14') }}
           </UButton>
-        </el-col>
-      </el-row>
+        </CompatCol>
+      </CompatRow>
     </UCard>
 
     <!-- 数据表格 -->
@@ -98,9 +98,9 @@
         </CompatTableColumn>
         <CompatTableColumn :label="t('sales.payment_requests_list.label_6320b4a8722a')" prop="status" width="110">
           <template #default="{ row }">
-            <el-tag :type="statusTag(row.status)" size="small">
+            <CompatTag :type="statusTag(row.status)" size="small">
               {{ statusLabel(row.status) }}
-            </el-tag>
+            </CompatTag>
           </template>
         </CompatTableColumn>
         <CompatTableColumn :label="t('sales.payment_requests_list.label_07ec86e0f1d4')" prop="createdAt" width="155">
@@ -169,13 +169,13 @@
       width="560px"
       :close-on-click-modal="false"
     >
-      <el-alert
+      <CompatAlert
         type="info"
         :closable="false"
         style="margin-bottom: 16px"
       >
         {{ t('sales.payment_requests_list.text_3d688e907233') }}
-      </el-alert>
+      </CompatAlert>
 
       <CompatForm
         ref="createFormRef"
@@ -184,27 +184,27 @@
         label-width="110px"
       >
         <CompatFormItem :label="t('sales.payment_requests_list.label_ad4af312dbc2')" prop="customerId">
-          <el-select
+          <CompatSelect
             v-model="createForm.customerId"
             filterable
             :placeholder="t('sales.payment_requests_list.placeholder_a38c27a62e70')"
             style="width: 100%"
           >
-            <el-option v-for="c in customerOptions" :key="c.id" :label="c.name" :value="c.id" />
+            <CompatOption v-for="c in customerOptions" :key="c.id" :label="c.name" :value="c.id" />
             <template #empty>
               <div style="padding:8px 12px;color:#909399">{{ t('sales.payment_requests_list.text_cac2886c1596') }}</div>
             </template>
-          </el-select>
+          </CompatSelect>
         </CompatFormItem>
         <CompatFormItem :label="t('sales.payment_requests_list.label_68bd4b5a1bf2')" prop="salesOrderId">
-          <el-select
+          <CompatSelect
             v-model="createForm.salesOrderId"
             filterable
             clearable
             :placeholder="t('sales.payment_requests_list.placeholder_e1c8e50bfd61')"
             style="width: 100%"
           >
-            <el-option
+            <CompatOption
               v-for="o in filteredSalesOrderOptions"
               :key="o.id"
               :value="o.id"
@@ -213,10 +213,10 @@
             <template #empty>
               <div style="padding:8px 12px;color:#909399">{{ t('sales.payment_requests_list.text_6d169952d4a7') }}</div>
             </template>
-          </el-select>
+          </CompatSelect>
         </CompatFormItem>
         <CompatFormItem :label="t('sales.payment_requests_list.label_10d91e07c599')" prop="amount">
-          <el-input-number
+          <CompatInputNumber
             v-model="createForm.amount"
             :min="0.01"
             :precision="2"
@@ -239,7 +239,7 @@
           </CompatSelect>
         </CompatFormItem>
         <CompatFormItem :label="t('sales.payment_requests_list.label_daede9881787')" prop="remark">
-          <el-input
+          <CompatInput
             v-model="createForm.remark"
             type="textarea"
             :rows="2"
@@ -264,10 +264,10 @@
       :close-on-click-modal="false"
     >
       <div v-if="currentRow" class="dialog-context">
-        <el-alert type="info" :closable="false" style="margin-bottom: 16px">
+        <CompatAlert type="info" :closable="false" style="margin-bottom: 16px">
           {{ t('sales.payment_requests_list.text_6e5b87eed291') }}<strong>{{ currentRow.amount !== null && currentRow.amount !== undefined ? `¥${formatAmount(currentRow.amount)}` : '—' }}</strong>
           {{ t('sales.payment_requests_list.text_77827f2b8b31') }}{{ currentRow.salesOrderId || t('sales.payment_requests_list.text_2ae6e10bd9f9') }}
-        </el-alert>
+        </CompatAlert>
         <p style="color: #606266; font-size: 14px; margin: 0">{{ t('sales.payment_requests_list.text_a01b9b0bd187') }}</p>
       </div>
       <template #footer>
@@ -298,10 +298,10 @@
 
       <CompatForm ref="approveFormRef" :model="approveForm" :rules="approveRules" label-width="90px">
         <CompatFormItem :label="t('sales.payment_requests_list.label_b9625f9948e3')" prop="action" required>
-          <el-radio-group v-model="approveForm.action">
-            <el-radio value="approve">{{ t('sales.payment_requests_list.text_8cbe697b1573') }}</el-radio>
-            <el-radio value="reject">{{ t('sales.payment_requests_list.text_136de7a8c46f') }}</el-radio>
-          </el-radio-group>
+          <CompatRadioGroup v-model="approveForm.action">
+            <CompatRadio value="approve">{{ t('sales.payment_requests_list.text_8cbe697b1573') }}</CompatRadio>
+            <CompatRadio value="reject">{{ t('sales.payment_requests_list.text_136de7a8c46f') }}</CompatRadio>
+          </CompatRadioGroup>
         </CompatFormItem>
         <!-- Rule 3: 拒绝原因 dropdown -->
         <CompatFormItem
@@ -323,23 +323,23 @@
           :label="t('sales.payment_requests_list.label_6f3ebd2d3e87')"
           prop="rejectNote"
         >
-          <el-input v-model="approveForm.rejectNote" type="textarea" :rows="2" :placeholder="t('sales.payment_requests_list.placeholder_05a4801b1dbd')" />
+          <CompatInput v-model="approveForm.rejectNote" type="textarea" :rows="2" :placeholder="t('sales.payment_requests_list.placeholder_05a4801b1dbd')" />
         </CompatFormItem>
         <CompatFormItem :label="t('sales.payment_requests_list.label_97d012369eab')" prop="reviewNote">
-          <el-input v-model="approveForm.reviewNote" type="textarea" :rows="2" :placeholder="t('sales.payment_requests_list.placeholder_641f9e32d738')" />
+          <CompatInput v-model="approveForm.reviewNote" type="textarea" :rows="2" :placeholder="t('sales.payment_requests_list.placeholder_641f9e32d738')" />
         </CompatFormItem>
       </CompatForm>
 
       <template #footer>
         <UButton color="neutral" variant="outline" @click="approveDialogVisible = false">{{ t('sales.payment_requests_list.action_2cd0f3be8738') }}</UButton>
-        <el-button
+        <CompatButton
           :type="approveForm.action === 'reject' ? 'danger' : 'success'"
           :loading="submitting"
           :disabled="!approveForm.action"
           @click="doApprove"
         >
           {{ approveForm.action === 'reject' ? t('sales.payment_requests_list.text_de45b8ac34f3') : t('sales.payment_requests_list.text_38034be43042') }}
-        </el-button>
+        </CompatButton>
       </template>
     </CompatDialog>
 
@@ -352,13 +352,13 @@
       :close-on-click-modal="false"
     >
       <div v-if="currentRow" class="dialog-context">
-        <el-alert type="warning" :closable="false" style="margin-bottom: 16px">
+        <CompatAlert type="warning" :closable="false" style="margin-bottom: 16px">
           <strong>{{ t('sales.payment_requests_list.text_6b89860dca8c') }}{{ currentRow.amount !== null && currentRow.amount !== undefined ? `¥${formatAmount(currentRow.amount)}` : '—' }}</strong>
           {{ t('sales.payment_requests_list.text_5a630b25fe4f') }}{{ currentRow.customerName || currentRow.customerId }}
-        </el-alert>
-        <el-alert type="info" :closable="false" style="margin-bottom: 16px">
+        </CompatAlert>
+        <CompatAlert type="info" :closable="false" style="margin-bottom: 16px">
           {{ t('sales.payment_requests_list.text_2ade8d5926dd') }}
-        </el-alert>
+        </CompatAlert>
       </div>
 
       <CompatForm ref="markPaidFormRef" :model="markPaidForm" :rules="markPaidRules" label-width="90px">
@@ -394,7 +394,7 @@
           </CompatDescriptionsItem>
           <CompatDescriptionsItem :label="t('sales.payment_requests_list.label_4e3c13589f98')">{{ currentRow.paymentMethod || '—' }}</CompatDescriptionsItem>
           <CompatDescriptionsItem :label="t('sales.payment_requests_list.label_6320b4a8722a')">
-            <el-tag :type="statusTag(currentRow.status)" size="small">{{ statusLabel(currentRow.status) }}</el-tag>
+            <CompatTag :type="statusTag(currentRow.status)" size="small">{{ statusLabel(currentRow.status) }}</CompatTag>
           </CompatDescriptionsItem>
           <CompatDescriptionsItem :label="t('sales.payment_requests_list.label_07ec86e0f1d4')">{{ formatDate(currentRow.createdAt) }}</CompatDescriptionsItem>
           <CompatDescriptionsItem :label="t('sales.payment_requests_list.label_fe1f2b577fda')" :span="2">{{ currentRow.remark || '—' }}</CompatDescriptionsItem>
@@ -411,6 +411,8 @@
 </template>
 
 <script setup lang="ts">
+import { CompatAlert, CompatButton, CompatCol, CompatInput, CompatInputNumber, CompatRadio, CompatRadioGroup, CompatRow, CompatTag } from '@/components/compat';
+
 import { CompatDescriptions, CompatDescriptionsItem, CompatDialog, CompatForm, CompatFormItem, CompatOption, CompatPagination, CompatSelect, CompatTable, CompatTableColumn } from '@/components/compat';
 import { useCompatMessages } from '@/components/compat/messages';
 const { ElMessage } = useCompatMessages();
@@ -420,7 +422,7 @@ const { t } = useT();
 import ListEmptyExplain from '@/components/common/ListEmptyExplain.vue';
 import { ref, computed, onMounted } from 'vue'
 
-import type { FormInstance, FormRules } from 'element-plus'
+import type { CompatFormInstance as FormInstance, CompatFormRules as FormRules } from '@/components/compat'
 import { get, post, put } from '@/api/request'
 import { useAuthStore } from '@/store/modules/auth'
 import { usePermissionStore } from '@/store/modules/permission'

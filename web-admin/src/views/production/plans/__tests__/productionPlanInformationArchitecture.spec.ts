@@ -22,8 +22,8 @@ describe('production plan list information architecture', () => {
     expect(operations).toContain(':disabled="entryPreparingPlanId !== null"');
     expect(operations).toContain('{{ settlementActionLabel(row) }}');
     expect(operations).toContain('@click="handlePrimarySettlementAction(row)"');
-    expect(operations).toMatch(/>档案与核算<\/(el-button|UButton)>/);
-    expect(operations).toMatch(/更多<(el-icon|span)/);
+    expect(operations).toMatch(/>档案与核算<\/(el-button|UButton|CompatButton)>/);
+    expect(operations).toMatch(/更多<(el-icon|span|CompatIcon)/);
     expect(operations).toContain('command="stop-production"');
     expect(operations).toContain('command="cancel"');
     // 2026-08-04: 「更多」一项都没有时不渲染按钮 (原先会弹出空白小方块);
@@ -34,21 +34,21 @@ describe('production plan list information architecture', () => {
     expect(operations).toContain('command="copy"');
     expect(source).toContain('void handleEditPlan(row);');
     expect(source).toContain('void handleCopyPlan(row);');
-    expect(operations).not.toMatch(/生产操作<(el-icon|span)/);
-    expect(operations).not.toMatch(/生产单据<(el-icon|span)/);
-    expect(operations).not.toMatch(/追溯与核算<(el-icon|span)/);
-    expect(operations).not.toMatch(/>查看详情<\/(el-button|UButton)>/);
+    expect(operations).not.toMatch(/生产操作<(el-icon|span|CompatIcon)/);
+    expect(operations).not.toMatch(/生产单据<(el-icon|span|CompatIcon)/);
+    expect(operations).not.toMatch(/追溯与核算<(el-icon|span|CompatIcon)/);
+    expect(operations).not.toMatch(/>查看详情<\/(el-button|UButton|CompatButton)>/);
     expect(operations).not.toContain('RowActionMenu');
-    expect(operations).not.toMatch(/>确认入库<\/(el-button|UButton)>/);
+    expect(operations).not.toMatch(/>确认入库<\/(el-button|UButton|CompatButton)>/);
     expect(source).toContain("return canWrite.value && isUnfinishedStatus(String(row.status || ''))");
   });
 
   it('consolidates documents, trace and accounting into one archive center', () => {
     expect(source).toContain('v-model="archiveCenterVisible"');
     expect(source).toContain('档案与核算 —');
-    expect(source).toContain('<el-tab-pane label="生产单据" name="documents">');
-    expect(source).toContain('<el-tab-pane label="计划档案" name="trace">');
-    expect(source).toContain('<el-tab-pane label="汇总与核算" name="accounting">');
+    expect(source).toMatch(/<(?:el-tab-pane|CompatTabPane) label="生产单据" name="documents">/);
+    expect(source).toMatch(/<(?:el-tab-pane|CompatTabPane) label="计划档案" name="trace">/);
+    expect(source).toMatch(/<(?:el-tab-pane|CompatTabPane) label="汇总与核算" name="accounting">/);
     expect(source).toContain("openArchiveDocument('work-order')");
     expect(source).toContain("openArchiveDocument('material-requisition')");
     expect(source).toContain("openArchiveDocument('batching-sheet')");
@@ -68,7 +68,7 @@ describe('production plan list information architecture', () => {
 
   it('consolidates import/export and selection-scoped batch actions', () => {
     expect(source).toContain('@command="handleDataCommand"');
-    expect(source).toMatch(/导入\/导出<(el-icon|span)/);
+    expect(source).toMatch(/导入\/导出<(el-icon|span|CompatIcon)/);
     expect(source).toContain('v-if="productionBatchMode && selectedPlans.length > 0"');
     expect(source).toContain('{{ productionBatchMode ? \'退出批量打印\' : \'批量打印\' }}');
     expect(source).toContain('批量操作 ({{ selectedPlans.length }})');
@@ -100,7 +100,7 @@ describe('production plan list information architecture', () => {
     expect(source).toContain('label="生产成品"');
     expect(source).toContain('{{ planFinishedProductNames(row).join(\'、\') }}');
     expect(source).toContain('aria-label="预览工序路线"');
-    expect(source).toMatch(/>工序图<\/(el-button|UButton)>/);
+    expect(source).toMatch(/>工序图<\/(el-button|UButton|CompatButton)>/);
     expect(source).toContain('<WorkflowRoutePreview');
     expect(source).toContain('item.workflowId === selectedWorkflowId');
     expect(source).toContain('item.definitionVersion === selectedWorkflowVersion');
@@ -136,9 +136,8 @@ describe('production plan list information architecture', () => {
   });
 
   it('offers only inventory production and sales-order production for new plans', () => {
-    const sourceTypeStart = source.indexOf('<el-radio-group v-model="planForm.sourceType"');
-    const sourceTypeEnd = source.indexOf('</el-radio-group>', sourceTypeStart);
-    const sourceTypeControls = source.slice(sourceTypeStart, sourceTypeEnd);
+    const sourceTypeControls = source.match(/<(el-radio-group|CompatRadioGroup) v-model="planForm.sourceType"[\s\S]*?<\/\1>/)?.[0] ?? '';
+    expect(sourceTypeControls, '来源类型单选组必须存在').not.toBe('');
     expect(sourceTypeControls).toContain('label="SAFETY_STOCK"');
     expect(sourceTypeControls).toContain('label="CUSTOMER_ORDER"');
     expect(sourceTypeControls).not.toContain('label="MANUAL"');

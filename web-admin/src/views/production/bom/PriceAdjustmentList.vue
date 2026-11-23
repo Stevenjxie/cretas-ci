@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { CompatAlert, CompatButton, CompatDrawer, CompatInput, CompatRadioButton, CompatRadioGroup, CompatTag, CompatTooltip } from '@/components/compat';
+
 import { CompatDescriptions, CompatDescriptionsItem, CompatDialog, CompatForm, CompatFormItem, CompatOption, CompatPagination, CompatSelect, CompatTable, CompatTableColumn } from '@/components/compat';
 import { useCompatMessages } from '@/components/compat/messages';
 const { ElMessage, ElMessageBox } = useCompatMessages();
@@ -214,18 +216,18 @@ async function submitReject() {
         <div class="card-header">
           <span>{{ t('production.bom_priceadjustmentlist.text_83e567748167') }}</span>
           <div class="toolbar">
-            <el-radio-group v-model="status" size="small" data-testid="bpa-status-filter">
-              <el-radio-button value="PENDING">{{ t('production.bom_priceadjustmentlist.text_dcb49342a5e5') }}</el-radio-button>
-              <el-radio-button value="APPROVED">{{ t('production.bom_priceadjustmentlist.text_b42cb548c1d4') }}</el-radio-button>
-              <el-radio-button value="REJECTED">{{ t('production.bom_priceadjustmentlist.text_4dbcdec8693b') }}</el-radio-button>
-              <el-radio-button value="">{{ t('production.bom_priceadjustmentlist.text_5c55a67935af') }}</el-radio-button>
-            </el-radio-group>
-            <el-button :icon="Refresh" size="small" @click="loadData">{{ t('production.bom_priceadjustmentlist.action_aee887434131') }}</el-button>
+            <CompatRadioGroup v-model="status" size="small" data-testid="bpa-status-filter">
+              <CompatRadioButton value="PENDING">{{ t('production.bom_priceadjustmentlist.text_dcb49342a5e5') }}</CompatRadioButton>
+              <CompatRadioButton value="APPROVED">{{ t('production.bom_priceadjustmentlist.text_b42cb548c1d4') }}</CompatRadioButton>
+              <CompatRadioButton value="REJECTED">{{ t('production.bom_priceadjustmentlist.text_4dbcdec8693b') }}</CompatRadioButton>
+              <CompatRadioButton value="">{{ t('production.bom_priceadjustmentlist.text_5c55a67935af') }}</CompatRadioButton>
+            </CompatRadioGroup>
+            <CompatButton :icon="Refresh" size="small" @click="loadData">{{ t('production.bom_priceadjustmentlist.action_aee887434131') }}</CompatButton>
           </div>
         </div>
       </template>
 
-      <el-alert
+      <CompatAlert
         v-if="!canApprove"
         type="info"
         :closable="false"
@@ -234,7 +236,7 @@ async function submitReject() {
         data-testid="bpa-no-approve-hint"
         :title="t('production.bom_priceadjustmentlist.title_99ffddaf91d7')"
       />
-      <el-alert v-if="loadError" type="error" :closable="false" show-icon class="hint" :title="loadError" />
+      <CompatAlert v-if="loadError" type="error" :closable="false" show-icon class="hint" :title="loadError" />
 
       <CompatTable v-loading="loading" :data="rows" stripe data-testid="bpa-table" :empty-text="t('production.bom_priceadjustmentlist.empty_text_ab1ccacff015')">
         <CompatTableColumn :label="t('production.bom_priceadjustmentlist.label_6446454e8e36')" min-width="150">
@@ -261,9 +263,9 @@ async function submitReject() {
         </CompatTableColumn>
         <CompatTableColumn :label="t('production.bom_priceadjustmentlist.label_6320b4a8722a')" width="90">
           <template #default="{ row }">
-            <el-tag :type="STATUS_TAG[row.status as BomPriceProposalStatus]" size="small">
+            <CompatTag :type="STATUS_TAG[row.status as BomPriceProposalStatus]" size="small">
               {{ STATUS_LABEL[row.status as BomPriceProposalStatus] || row.status }}
-            </el-tag>
+            </CompatTag>
           </template>
         </CompatTableColumn>
         <CompatTableColumn :label="t('production.bom_priceadjustmentlist.label_5c04175c4536')" prop="createdAt" width="160" />
@@ -271,11 +273,11 @@ async function submitReject() {
           <template #default="{ row }">
             <UButton variant="link" color="primary" size="sm" @click="openDetail(row)">{{ t('production.bom_priceadjustmentlist.action_979a332955c8') }}</UButton>
             <template v-if="canApprove && row.status === 'PENDING'">
-              <el-tooltip :disabled="priceVisible(row)" content="你看不到采购价，无法核对建议价，不能批准；可驳回或请能看到采购价的人审批" placement="top">
+              <CompatTooltip :disabled="priceVisible(row)" :content="t('production.bom_priceadjustmentlist.content_b76c70c4153f')" placement="top">
                 <span>
                   <UButton variant="link" color="success" size="sm" data-testid="bpa-approve" :disabled="!priceVisible(row)" @click="handleApprove(row)">{{ t('production.bom_priceadjustmentlist.action_8cbe697b1573') }}</UButton>
                 </span>
-              </el-tooltip>
+              </CompatTooltip>
               <UButton variant="link" color="error" size="sm" data-testid="bpa-reject" @click="openReject(row)">{{ t('production.bom_priceadjustmentlist.action_089e6ed3f55f') }}</UButton>
             </template>
           </template>
@@ -293,7 +295,7 @@ async function submitReject() {
       />
     </UCard>
 
-    <el-drawer v-model="detailOpen" :title="detail ? `调价建议 — ${subject(detail)}` : t('production.bom_priceadjustmentlist.title_6a74e40610b0')" size="440px">
+    <CompatDrawer v-model="detailOpen" :title="detail ? `调价建议 — ${subject(detail)}` : t('production.bom_priceadjustmentlist.title_6a74e40610b0')" size="440px">
       <CompatDescriptions v-if="detail" :column="1" border data-testid="bpa-detail">
         <CompatDescriptionsItem :label="t('production.bom_priceadjustmentlist.label_6320b4a8722a')">{{ STATUS_LABEL[detail.status] || detail.status }}</CompatDescriptionsItem>
         <CompatDescriptionsItem :label="t('production.bom_priceadjustmentlist.label_6446454e8e36')">{{ detail.materialName || detail.materialTypeId }}</CompatDescriptionsItem>
@@ -319,7 +321,7 @@ async function submitReject() {
         <UButton color="success" :disabled="!priceVisible(detail)" @click="handleApprove(detail)">{{ t('production.bom_priceadjustmentlist.action_8cbe697b1573') }}</UButton>
         <UButton color="error" @click="openReject(detail)">{{ t('production.bom_priceadjustmentlist.action_089e6ed3f55f') }}</UButton>
       </div>
-    </el-drawer>
+    </CompatDrawer>
 
     <CompatDialog
       v-model="rejectOpen"
@@ -337,7 +339,7 @@ async function submitReject() {
           </CompatSelect>
         </CompatFormItem>
         <CompatFormItem v-if="rejectChoice === '其他'" :label="t('production.bom_priceadjustmentlist.label_f52e08403996')" required>
-          <el-input
+          <CompatInput
             v-model="rejectOther"
             type="textarea"
             :rows="3"

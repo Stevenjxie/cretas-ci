@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { CompatButton, CompatTag } from '@/components/compat';
+
 import { CompatOption, CompatPagination, CompatSelect, CompatTable, CompatTableColumn } from '@/components/compat';
 import { useCompatMessages } from '@/components/compat/messages';
 const { ElMessage, ElMessageBox } = useCompatMessages();
@@ -219,8 +221,8 @@ function viewDetail(row: TableRow) { router.push(`/sales/returns/${row.id}`); }
             <CompatSelect v-model="filterStatus" :placeholder="t('sales.returns_list.placeholder_9a9acd39e536')" clearable style="width: 160px" @change="handleSearch">
               <CompatOption v-for="opt in STATUS_OPTIONS" :key="opt.value" :label="opt.label" :value="opt.value" />
             </CompatSelect>
-            <el-button :icon="Search" type="primary" @click="handleSearch">{{ t('sales.returns_list.action_bcd6771e08ec') }}</el-button>
-            <el-button :icon="Refresh" @click="loadData">{{ t('sales.returns_list.action_aee887434131') }}</el-button>
+            <CompatButton :icon="Search" type="primary" @click="handleSearch">{{ t('sales.returns_list.action_bcd6771e08ec') }}</CompatButton>
+            <CompatButton :icon="Refresh" @click="loadData">{{ t('sales.returns_list.action_aee887434131') }}</CompatButton>
           </div>
         </div>
       </template>
@@ -249,7 +251,7 @@ function viewDetail(row: TableRow) { router.push(`/sales/returns/${row.id}`); }
         </CompatTableColumn>
         <CompatTableColumn :label="t('sales.returns_list.label_6320b4a8722a')" width="110" align="center">
           <template #default="{ row }">
-            <el-tag :type="statusType(row.status)" size="small">{{ statusLabel(row.status) }}</el-tag>
+            <CompatTag :type="statusType(row.status)" size="small">{{ statusLabel(row.status) }}</CompatTag>
           </template>
         </CompatTableColumn>
         <CompatTableColumn :label="t('sales.returns_list.label_f029d9cb4a76')" min-width="200" show-overflow-tooltip>
@@ -260,7 +262,7 @@ function viewDetail(row: TableRow) { router.push(`/sales/returns/${row.id}`); }
         </CompatTableColumn>
         <CompatTableColumn :label="t('sales.returns_list.label_ed31fbb483ee')" width="180" align="center" fixed="right">
           <template #default="{ row }">
-            <el-button :icon="View" link type="primary" @click="viewDetail(row)">{{ t('sales.returns_list.action_db8db0530432') }}</el-button>
+            <CompatButton :icon="View" link type="primary" @click="viewDetail(row)">{{ t('sales.returns_list.action_db8db0530432') }}</CompatButton>
             <RowActionMenu
               :actions="rowActionsFor(row)"
               button-label="更多"

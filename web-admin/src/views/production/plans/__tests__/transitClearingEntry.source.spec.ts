@@ -85,6 +85,6 @@ describe('production plan list — 中转挂账清账入口', () => {
         const opStart = c.lastIndexOf('<el-table-column', opLabel);
         const operations = c.slice(opStart, c.indexOf('</el-table>', opStart));
         expect(operations, '没切到操作列, 断言无效').not.toBe('');
-        expect(operations).toMatch(/>中转挂账清账<\/(el-button|UButton)>/);
+        expect(operations).toMatch(/>中转挂账清账<\/(el-button|UButton|CompatButton)>/);
     });
 });

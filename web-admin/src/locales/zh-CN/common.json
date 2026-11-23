@@ -24,7 +24,11 @@
   "common.concept.beforeLink": "，请到",
   "common.concept.afterLink": "创建。",
   "common.concept.consequence": "{consequence}。",
+  "common.action.back": "返回",
   "common.action.cancel": "取消",
+  "common.action.clear": "清空",
+  "common.action.clearTime": "清除时间",
+  "common.action.close": "关闭",
   "common.action.ok": "确定",
   "common.header.confirmLogout": "确定要退出登录吗？",
   "common.header.dark": "暗色模式",
@@ -84,5 +88,7 @@
   "common.login.welcome": "欢迎登录",
   "common.nav.favorite": "常用",
   "common.nav.favoriteItem": "常用：{title}",
-  "common.nav.removeFavorite": "从常用移除：{title}"
+  "common.nav.removeFavorite": "从常用移除：{title}",
+  "common.navigation.breadcrumb": "面包屑",
+  "common.status.loading": "加载中"
 }

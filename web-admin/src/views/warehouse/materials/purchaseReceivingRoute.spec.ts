@@ -81,7 +81,7 @@ describe('统一仓储待收货入口', () => {
       panel.indexOf('function sourceLabel'),
     );
     expect(customerConfirm).not.toContain('/warehouse/receiving/receipts/');
-    expect(materials).not.toMatch(/>入库登记<\/(el-button|UButton)>/);
+    expect(materials).not.toMatch(/>入库登记<\/(el-button|UButton|CompatButton)>/);
   });
 
   it('采购收齐后自动退出待办，少收时提供有原因和差额的手动关闭', () => {

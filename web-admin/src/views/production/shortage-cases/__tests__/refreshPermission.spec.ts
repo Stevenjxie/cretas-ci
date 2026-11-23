@@ -1,3 +1,4 @@
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 /**
  * 「按当前库存重新核对」的显示口径要与后端 refresh 接口的写权限一致:
  * 销售只读缺料, 点了只会 403 (D-S411-02), 已结束的实例后端也不再刷新。
@@ -41,7 +42,7 @@ vi.mock('@/store/modules/permission', () => ({
 import ShortageCases from '../index.vue';
 
 async function detailText(): Promise<string> {
-  const wrapper = mount(ShortageCases, { global: { stubs: { 'el-table-column': true } } });
+  const wrapper = mount(ShortageCases, { global: { stubs: { ...nuxtPilotStubs, 'el-table-column': true } } });
   await flushPromises();
   const vm = wrapper.vm as unknown as { openDetail: (row: { id: string }) => Promise<void> };
   await vm.openDetail({ id: 'c1' });

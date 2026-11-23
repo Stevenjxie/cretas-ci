@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { CompatTimeSelect } from '@/components/compat';
+
 import { CompatDatePicker, CompatForm, CompatFormItem, CompatOption, CompatSelect, CompatTable, CompatTableColumn } from '@/components/compat';
 
 /**
@@ -200,10 +202,10 @@ async function save() {
               <CompatDatePicker v-model="draft.date" type="date" value-format="YYYY-MM-DD" :clearable="false" style="width: 100%" />
             </CompatFormItem>
             <CompatFormItem label="开始时间" :error="fieldErr('start')">
-              <el-time-select v-model="draft.start" start="00:00" end="23:55" step="00:05" :clearable="false" data-testid="weigh-start" style="width: 100%" />
+              <CompatTimeSelect v-model="draft.start" start="00:00" end="23:55" step="00:05" :clearable="false" data-testid="weigh-start" style="width: 100%" />
             </CompatFormItem>
             <CompatFormItem label="结束时间" :error="fieldErr('end')">
-              <el-time-select v-model="draft.end" start="00:00" end="23:55" step="00:05" :clearable="false" data-testid="weigh-end" style="width: 100%" />
+              <CompatTimeSelect v-model="draft.end" start="00:00" end="23:55" step="00:05" :clearable="false" data-testid="weigh-end" style="width: 100%" />
               <div v-if="fieldWarn('end')" class="warn" data-testid="weigh-warn-end">{{ fieldWarn('end') }}</div>
             </CompatFormItem>
           </div>

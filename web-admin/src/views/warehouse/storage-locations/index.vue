@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { CompatAlert, CompatButton, CompatDropdown, CompatDropdownItem, CompatDropdownMenu, CompatEmpty, CompatInput, CompatOption, CompatOptionGroup, CompatRadioButton, CompatRadioGroup, CompatSelect } from '@/components/compat';
+
 import { CompatDialog, CompatForm, CompatFormItem } from '@/components/compat';
 import { useCompatMessages } from '@/components/compat/messages';
 const { ElMessage, ElMessageBox } = useCompatMessages();
@@ -416,7 +418,7 @@ async function loadWorkspace() {
       }
     }
   } catch (error) {
-    if (!signal.aborted) ElMessage.error(error instanceof Error ? error.message : '仓储配置加载失败');
+    if (!signal.aborted) ElMessage.error(error instanceof Error ? error.message : t('warehouse.storage_locations_index.message_e5cb98c76fb7'));
   } finally {
     if (!signal.aborted) loading.value = false;
   }
@@ -429,7 +431,7 @@ async function persist(showMessage = true) {
     await saveWarehouseLayout(factoryId.value, layout.value);
     if (showMessage) ElMessage.success(t('warehouse.storage_locations_index.message_1bd91a7d0c53'));
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '保存失败');
+    ElMessage.error(error instanceof Error ? error.message : t('warehouse.storage_locations_index.message_6309a3bb5ba4'));
     throw error;
   } finally {
     saving.value = false;
@@ -611,7 +613,7 @@ async function moveBatch() {
     moveDialogVisible.value = false;
     ElMessage.success(t('warehouse.storage_locations_index.message_54b30d387eaf'));
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '位置调整失败');
+    ElMessage.error(error instanceof Error ? error.message : t('warehouse.storage_locations_index.message_04f1f4fdd171'));
   }
 }
 
@@ -726,7 +728,7 @@ async function applyRecognizedLayout() {
     recognizePreviewImage.value = '';
     ElMessage.success(t('warehouse.storage_locations_index.message_9f04e3cf7ab5'));
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '应用识别结果失败');
+    ElMessage.error(error instanceof Error ? error.message : t('warehouse.storage_locations_index.message_30673e014f7b'));
   } finally {
     loading.value = false;
     if (fileInput.value) fileInput.value.value = '';
@@ -777,60 +779,60 @@ onUnmounted(() => {
   <main v-loading="loading" class="storage-workspace">
     <header class="workspace-header">
       <div><h1>{{ t('warehouse.storage_locations_index.text_8cceacb74c3c') }}</h1><span class="muted">{{ layout.zones.length }} {{ t('warehouse.storage_locations_index.text_24abae289b75') }} {{ layout.locations.length }} {{ t('warehouse.storage_locations_index.text_6329b40c5030') }}</span></div>
-      <el-button :icon="Box" @click="router.push('/warehouse/stocktakes')">{{ t('warehouse.storage_locations_index.action_c960f5010844') }}</el-button>
+      <CompatButton :icon="Box" @click="router.push('/warehouse/stocktakes')">{{ t('warehouse.storage_locations_index.action_c960f5010844') }}</CompatButton>
     </header>
 
     <nav class="workspace-tabs">
       <button v-for="tab in navigationTabs" :key="tab.id" :data-activity-action="`storage.tab.${tab.id}`" :class="{ active: activeTab === tab.id }" :disabled="!!inventoryError && tab.id !== 'map'" @click="activeTab = tab.id">{{ tab.label }}</button>
     </nav>
-    <el-alert v-if="inventoryError" class="inventory-load-error" type="error" :closable="false" show-icon :title="`库存未完整加载：${inventoryError}`"><UButton color="neutral" variant="outline" size="sm" @click="loadWorkspace">{{ t('warehouse.storage_locations_index.action_b306c43fa663') }}</UButton></el-alert>
-    <el-alert v-if="warehouseError" class="inventory-load-error" type="warning" :closable="false" show-icon :title="`业务仓库信息未加载：${warehouseError}`"><UButton color="neutral" variant="outline" size="sm" @click="loadWorkspace">{{ t('warehouse.storage_locations_index.action_b8784c8dd563') }}</UButton></el-alert>
+    <CompatAlert v-if="inventoryError" class="inventory-load-error" type="error" :closable="false" show-icon :title="`库存未完整加载：${inventoryError}`"><UButton color="neutral" variant="outline" size="sm" @click="loadWorkspace">{{ t('warehouse.storage_locations_index.action_b306c43fa663') }}</UButton></CompatAlert>
+    <CompatAlert v-if="warehouseError" class="inventory-load-error" type="warning" :closable="false" show-icon :title="`业务仓库信息未加载：${warehouseError}`"><UButton color="neutral" variant="outline" size="sm" @click="loadWorkspace">{{ t('warehouse.storage_locations_index.action_b8784c8dd563') }}</UButton></CompatAlert>
 
     <section v-if="activeTab === 'locations'" class="workspace-body">
       <aside class="zone-sidebar">
-        <div class="section-heading"><h2>{{ t('warehouse.storage_locations_index.text_7541a72299e6') }}</h2><el-button v-if="canEditLayout" data-activity-action="storage.add-zone" :icon="Plus" circle size="small" :aria-label="t('warehouse.storage_locations_index.aria_label_30bc19b09404')" :title="t('warehouse.storage_locations_index.title_30bc19b09404')" @click="openZoneDialog" /></div>
+        <div class="section-heading"><h2>{{ t('warehouse.storage_locations_index.text_7541a72299e6') }}</h2><CompatButton v-if="canEditLayout" data-activity-action="storage.add-zone" :icon="Plus" circle size="small" :aria-label="t('warehouse.storage_locations_index.aria_label_30bc19b09404')" :title="t('warehouse.storage_locations_index.title_30bc19b09404')" @click="openZoneDialog" /></div>
         <div v-for="zone in layout.zones" :key="zone.id" class="zone-row" :class="{ selected: zone.id === selectedZoneId }">
           <button class="zone-main" data-activity-action="storage.select-zone" @click="selectedZoneId = zone.id">
             <span class="zone-prefix" :style="{ background: zone.color }">{{ zone.prefix }}</span>
             <span>{{ zone.name }}</span><small>{{ layout.locations.filter(item => item.zoneId === zone.id).length }}</small>
           </button>
-          <el-button v-if="canEditLayout" class="row-remove" data-activity-action="storage.delete-zone" link :icon="Delete" :aria-label="`删除区域 ${zone.name}`" :title="`删除区域 ${zone.name}`" @click.stop="removeZone(zone)" />
+          <CompatButton v-if="canEditLayout" class="row-remove" data-activity-action="storage.delete-zone" link :icon="Delete" :aria-label="`删除区域 ${zone.name}`" :title="`删除区域 ${zone.name}`" @click.stop="removeZone(zone)" />
         </div>
-        <el-empty v-if="!layout.zones.length" :description="t('warehouse.storage_locations_index.description_44ec0db28057')" :image-size="70" />
+        <CompatEmpty v-if="!layout.zones.length" :description="t('warehouse.storage_locations_index.description_44ec0db28057')" :image-size="70" />
       </aside>
 
       <div class="primary-panel">
-        <div class="section-heading"><h2>{{ activeZone?.name || t('warehouse.storage_locations_index.text_669dd509df4c') }}</h2><div class="toolbar"><el-input v-model="searchTerm" :prefix-icon="Search" :placeholder="t('warehouse.storage_locations_index.placeholder_2dd0c7682898')" clearable /><el-button v-if="canEditLayout" type="primary" :icon="Plus" @click="openLocationDialog">{{ t('warehouse.storage_locations_index.action_a79ad579bc8c') }}</el-button></div></div>
-        <div class="location-grid"><article v-for="location in visibleLocations" :key="location.id" class="location-card"><div class="card-top"><strong>{{ location.code }}</strong><span class="card-top-right"><span>{{ countAt(location.code).length }} {{ t('warehouse.storage_locations_index.text_3c7d528881fd') }}</span><el-button v-if="canEditLayout" data-activity-action="storage.delete-location" link :icon="Delete" :aria-label="`删除位置 ${location.code}`" :title="`删除位置 ${location.code}`" @click="removeLocation(location)" /></span></div><div>{{ location.name }}</div><small class="muted">{{ location.notes || (countAt(location.code).length ? `${new Set(countAt(location.code).map(item => item.name)).size} 种物料` : t('warehouse.storage_locations_index.text_dae661d17c2d')) }}</small><small v-if="countAt(location.code).length && !warehouseError" class="muted warehouse-occupancy">{{ warehouseSummaryAt(location.code) }}</small></article></div>
-        <el-empty v-if="!visibleLocations.length" :description="t('warehouse.storage_locations_index.description_62379706de99')" :image-size="90" />
+        <div class="section-heading"><h2>{{ activeZone?.name || t('warehouse.storage_locations_index.text_669dd509df4c') }}</h2><div class="toolbar"><CompatInput v-model="searchTerm" :prefix-icon="Search" :placeholder="t('warehouse.storage_locations_index.placeholder_2dd0c7682898')" clearable /><CompatButton v-if="canEditLayout" type="primary" :icon="Plus" @click="openLocationDialog">{{ t('warehouse.storage_locations_index.action_a79ad579bc8c') }}</CompatButton></div></div>
+        <div class="location-grid"><article v-for="location in visibleLocations" :key="location.id" class="location-card"><div class="card-top"><strong>{{ location.code }}</strong><span class="card-top-right"><span>{{ countAt(location.code).length }} {{ t('warehouse.storage_locations_index.text_3c7d528881fd') }}</span><CompatButton v-if="canEditLayout" data-activity-action="storage.delete-location" link :icon="Delete" :aria-label="`删除位置 ${location.code}`" :title="`删除位置 ${location.code}`" @click="removeLocation(location)" /></span></div><div>{{ location.name }}</div><small class="muted">{{ location.notes || (countAt(location.code).length ? `${new Set(countAt(location.code).map(item => item.name)).size} 种物料` : t('warehouse.storage_locations_index.text_dae661d17c2d')) }}</small><small v-if="countAt(location.code).length && !warehouseError" class="muted warehouse-occupancy">{{ warehouseSummaryAt(location.code) }}</small></article></div>
+        <CompatEmpty v-if="!visibleLocations.length" :description="t('warehouse.storage_locations_index.description_62379706de99')" :image-size="90" />
       </div>
     </section>
 
     <section v-else-if="activeTab === 'check'" class="stock-panel">
       <div class="category-grid"><button v-for="category in categoryOptions" :key="category" class="category-card" :class="{ selected: category === selectedCategory }" @click="selectCategory(category)"><strong>{{ category }}</strong><small>{{ categoryCount(category) }} {{ t('warehouse.storage_locations_index.text_49ccde43a154') }}</small></button></div>
-      <div class="section-heading"><h2>{{ selectedCategory }}</h2><div class="toolbar"><el-input v-model="searchTerm" :prefix-icon="Search" :placeholder="t('warehouse.storage_locations_index.placeholder_28579bf843d8')" clearable /><el-select v-model="locationFilter" :placeholder="t('warehouse.storage_locations_index.placeholder_7990e5fdd73a')" clearable><el-option-group v-for="zone in layout.zones" :key="zone.id" :label="`${zone.name} · ${zone.prefix}`"><el-option v-for="location in layout.locations.filter(item => item.zoneId === zone.id)" :key="location.id" :label="location.code" :value="location.code" /></el-option-group></el-select></div></div>
+      <div class="section-heading"><h2>{{ selectedCategory }}</h2><div class="toolbar"><CompatInput v-model="searchTerm" :prefix-icon="Search" :placeholder="t('warehouse.storage_locations_index.placeholder_28579bf843d8')" clearable /><CompatSelect v-model="locationFilter" :placeholder="t('warehouse.storage_locations_index.placeholder_7990e5fdd73a')" clearable><CompatOptionGroup v-for="zone in layout.zones" :key="zone.id" :label="`${zone.name} · ${zone.prefix}`"><CompatOption v-for="location in layout.locations.filter(item => item.zoneId === zone.id)" :key="location.id" :label="location.code" :value="location.code" /></CompatOptionGroup></CompatSelect></div></div>
       <div class="material-grid"><button v-for="material in visibleMaterials" :key="material.name" class="material-card" :class="{ selected: selectedMaterial === material.name }" @click="selectedMaterial = material.name"><strong>{{ material.name }}</strong><small v-if="material.unnamed" class="unnamed-tag">{{ t('warehouse.storage_locations_index.text_d389fba21e97') }}</small><span class="quantity">{{ formatQuantity(material.quantity) }} <small>{{ material.unit }}</small></span><span class="card-foot"><small>{{ material.entries.length }} {{ t('warehouse.storage_locations_index.text_620226469b1a') }}</small><small>{{ material.maxAge === null ? t('warehouse.storage_locations_index.text_4f5a2492f7fb') : `最长 ${material.maxAge} 天` }}</small></span></button></div>
       <div v-if="materials.length > visibleMaterialCount" class="load-more-materials"><span>{{ t('warehouse.storage_locations_index.text_326fee0b9058') }} {{ visibleMaterials.length }} / {{ materials.length }} {{ t('warehouse.storage_locations_index.text_49ccde43a154') }}</span><UButton color="neutral" variant="outline" @click="visibleMaterialCount += 36">{{ t('warehouse.storage_locations_index.action_331af79f34e7') }}</UButton></div>
-      <el-empty v-if="!inventoryError && !materials.length" :description="t('warehouse.storage_locations_index.description_b0f8a0549006')" :image-size="75" />
+      <CompatEmpty v-if="!inventoryError && !materials.length" :description="t('warehouse.storage_locations_index.description_b0f8a0549006')" :image-size="75" />
       <template v-if="selectedMaterial"><div class="section-heading batch-heading"><h2>{{ selectedMaterial }}</h2><UButton color="primary" variant="outline" @click="router.push('/warehouse/stocktakes')">{{ t('warehouse.storage_locations_index.action_4b85ec0209bc') }}</UButton></div><div class="batch-grid"><article v-for="batch in selectedBatches" :key="batch.id" class="batch-card"><div class="card-top"><strong>{{ batch.batchNumber }}</strong><UButton v-if="canMoveInventory" variant="link" color="primary" @click="openMoveDialog(batch)">{{ t('warehouse.storage_locations_index.action_67371a4243a5') }}</UButton></div><div class="quantity">{{ formatQuantity(batch.quantity) }} <small>{{ batch.unit }}</small></div><small v-if="!warehouseError" class="muted warehouse-occupancy">{{ warehouseLabel(batch.warehouseId) }}</small><div class="card-foot"><span :class="{ 'bad-location': batch.location && !isConfiguredLocation(batch.location) }" :title="batch.location">{{ batch.location ? (isConfiguredLocation(batch.location) ? batch.location : t('warehouse.storage_locations_index.text_724dd72f45ea')) : t('warehouse.storage_locations_index.text_52496e5aeff4') }}</span><span>{{ t('warehouse.storage_locations_index.text_77a5541fefbd') }} {{ formatAge(batch.inboundDate) }}</span></div></article></div></template>
     </section>
 
     <section v-else class="map-panel" :class="{ 'is-fullscreen': mapFullscreen }">
       <div class="map-toolbar">
         <div>
-          <el-radio-group v-model="selectedFloorId"><el-radio-button v-for="floor in layout.floors" :key="floor.id" :value="floor.id">{{ floor.name }}</el-radio-button></el-radio-group>
-          <el-button v-if="canEditLayout" link :icon="Plus" @click="addFloor">{{ t('warehouse.storage_locations_index.action_ce3b386bd714') }}</el-button>
-          <el-button v-if="canEditLayout && activeFloor" data-activity-action="storage.delete-floor" link :icon="Delete" :aria-label="`删除${activeFloor.name}`" :title="`删除${activeFloor.name}`" @click="removeFloor(activeFloor)" />
+          <CompatRadioGroup v-model="selectedFloorId"><CompatRadioButton v-for="floor in layout.floors" :key="floor.id" :value="floor.id">{{ floor.name }}</CompatRadioButton></CompatRadioGroup>
+          <CompatButton v-if="canEditLayout" link :icon="Plus" @click="addFloor">{{ t('warehouse.storage_locations_index.action_ce3b386bd714') }}</CompatButton>
+          <CompatButton v-if="canEditLayout && activeFloor" data-activity-action="storage.delete-floor" link :icon="Delete" :aria-label="`删除${activeFloor.name}`" :title="`删除${activeFloor.name}`" @click="removeFloor(activeFloor)" />
         </div>
         <div class="toolbar">
           <!-- 全屏面板高于默认传送到 body 的弹层；选项留在面板内才能点到。 -->
-          <el-select v-model="selectedZoneId" :placeholder="t('warehouse.storage_locations_index.placeholder_8b34c0fd32be')" :teleported="false"><el-option v-for="zone in layout.zones" :key="zone.id" :label="`${zone.name} · ${zone.prefix}`" :value="zone.id" /></el-select>
-          <el-button v-if="canEditLayout" :icon="Grid" @click="addRack">{{ t('warehouse.storage_locations_index.action_c054041d7bc4') }}</el-button>
-          <el-button v-if="canEditLayout" :icon="Upload" @click="fileInput?.click()">{{ t('warehouse.storage_locations_index.action_bff3c553a963') }}</el-button>
+          <CompatSelect v-model="selectedZoneId" :placeholder="t('warehouse.storage_locations_index.placeholder_8b34c0fd32be')" :teleported="false"><CompatOption v-for="zone in layout.zones" :key="zone.id" :label="`${zone.name} · ${zone.prefix}`" :value="zone.id" /></CompatSelect>
+          <CompatButton v-if="canEditLayout" :icon="Grid" @click="addRack">{{ t('warehouse.storage_locations_index.action_c054041d7bc4') }}</CompatButton>
+          <CompatButton v-if="canEditLayout" :icon="Upload" @click="fileInput?.click()">{{ t('warehouse.storage_locations_index.action_bff3c553a963') }}</CompatButton>
           <input ref="fileInput" type="file" accept="image/*" hidden @change="handleImageUpload">
           <AiUploadHint v-if="canEditLayout" />
-          <el-button v-if="!mapFullscreen" type="primary" :icon="FullScreen" @click="openMapFullscreen">{{ mapFullscreenLabel }}</el-button>
-          <el-button v-else :icon="Close" @click="closeMapFullscreen">{{ t('warehouse.storage_locations_index.action_0f1505b6ad3f') }}</el-button>
+          <CompatButton v-if="!mapFullscreen" type="primary" :icon="FullScreen" @click="openMapFullscreen">{{ mapFullscreenLabel }}</CompatButton>
+          <CompatButton v-else :icon="Close" @click="closeMapFullscreen">{{ t('warehouse.storage_locations_index.action_0f1505b6ad3f') }}</CompatButton>
         </div>
       </div>
 
@@ -857,7 +859,7 @@ onUnmounted(() => {
         <div class="tool-group">
           <UCheckbox v-model="showAnnotations"><template #label>{{ t('warehouse.storage_locations_index.text_e329e0732d86') }}</template></UCheckbox>
           <UButton v-if="canEditLayout && mapTool === 'polygon'" variant="link" color="primary" @click="overlayRef?.finishPolygon()">{{ t('warehouse.storage_locations_index.action_f6043e4b66ba') }}</UButton>
-          <el-button v-if="canEditLayout && mapSelection" link type="danger" :icon="Delete" @click="removeSelectedShape">{{ t('warehouse.storage_locations_index.action_469f67cf665e') }}</el-button>
+          <CompatButton v-if="canEditLayout && mapSelection" link type="danger" :icon="Delete" @click="removeSelectedShape">{{ t('warehouse.storage_locations_index.action_469f67cf665e') }}</CompatButton>
         </div>
         <span class="muted map-hint">{{ mapHint }}</span>
       </div>
@@ -883,7 +885,7 @@ onUnmounted(() => {
             <!-- Controls 必须排在叠加层**之后** —— 两者同为 z-index:5, 后写的在上, 否则落笔状态下缩放按钮被盖住点不到 -->
             <Controls position="bottom-left" />
           </VueFlow>
-          <el-empty v-else :description="t('warehouse.storage_locations_index.description_a7ba53ec2ad9')" :image-size="100" />
+          <CompatEmpty v-else :description="t('warehouse.storage_locations_index.description_a7ba53ec2ad9')" :image-size="100" />
           <button v-if="!mapFullscreen && activeFloor" type="button" class="canvas-expand" :aria-label="mapFullscreenAriaLabel" :title="mapFullscreenAriaLabel" @click="openMapFullscreen">
             <span><FullScreen /></span><span>{{ mapFullscreenLabel }}</span>
           </button>
@@ -909,31 +911,32 @@ onUnmounted(() => {
             <small class="muted">{{ t('warehouse.storage_locations_index.text_e332683afc8a') }}</small>
           </div>
           <template v-if="activeRack">
-            <div class="section-heading"><h2>{{ activeRack.name }}</h2><el-button v-if="canEditLayout" data-activity-action="storage.delete-rack" link :icon="Delete" :aria-label="`删除${activeRack.name}`" :title="`删除${activeRack.name}`" @click="removeRack(activeRack)" /></div>
+            <div class="section-heading"><h2>{{ activeRack.name }}</h2><CompatButton v-if="canEditLayout" data-activity-action="storage.delete-rack" link :icon="Delete" :aria-label="`删除${activeRack.name}`" :title="`删除${activeRack.name}`" @click="removeRack(activeRack)" /></div>
             <span class="muted">{{ layout.zones.find(z => z.id === activeRack!.zoneId)?.name || t('warehouse.storage_locations_index.text_d1401d1ed5c2') }} · {{ activeRack.levels }} {{ t('warehouse.storage_locations_index.text_b6fd20c013e9') }}</span>
             <p v-if="activeRackWarning" class="rack-warning-detail">{{ t('warehouse.storage_locations_index.text_40783bc9dc5f') }}{{ activeRackWarning.otherZone.name }}{{ t('warehouse.storage_locations_index.text_9a47dff65766') }}{{ layout.zones.find(z => z.id === activeRack!.zoneId)?.name || t('warehouse.storage_locations_index.text_d1401d1ed5c2') }}{{ t('warehouse.storage_locations_index.text_17b508cbdf41') }}</p>
             <div class="shelf-stack">
               <div v-for="level in Array.from({ length: activeRack.levels }, (_, index) => activeRack!.levels - index)" :key="level" class="shelf-level">
                 <span class="level-number">{{ level }}F</span>
                 <div class="shelf-content">
-                  <div v-for="location in activeRackLocations.filter(item => item.level === level)" :key="location.id" class="shelf-location"><strong>{{ location.code }}</strong><small>{{ inventoryError ? t('warehouse.storage_locations_index.text_6f4334e257f2') : `${countAt(location.code).length} 批` }}</small><small v-if="!inventoryError && countAt(location.code)[0]">{{ formatAge(countAt(location.code)[0]?.inboundDate) }}</small><el-button v-if="canEditLayout" link :icon="Delete" :aria-label="`把 ${location.code} 从本层解绑`" :title="`把 ${location.code} 从本层解绑`" @click="unbindLocation(location)" /></div>
-                  <el-dropdown v-if="canEditLayout" trigger="click" :teleported="false" @command="(id: string) => { const location = layout.locations.find(item => item.id === id); if (location) bindLocation(location, level); }"><el-button text :icon="Plus">{{ t('warehouse.storage_locations_index.action_5c6877179f34') }}</el-button><template #dropdown><el-dropdown-menu><el-dropdown-item v-for="location in layout.locations.filter(item => item.zoneId === activeRack!.zoneId && !item.rackId)" :key="location.id" :command="location.id">{{ location.code }}</el-dropdown-item></el-dropdown-menu></template></el-dropdown>
+                  <div v-for="location in activeRackLocations.filter(item => item.level === level)" :key="location.id" class="shelf-location"><strong>{{ location.code }}</strong><small>{{ inventoryError ? t('warehouse.storage_locations_index.text_6f4334e257f2') : `${countAt(location.code).length} 批` }}</small><small v-if="!inventoryError && countAt(location.code)[0]">{{ formatAge(countAt(location.code)[0]?.inboundDate) }}</small><CompatButton v-if="canEditLayout" link :icon="Delete" :aria-label="`把 ${location.code} 从本层解绑`" :title="`把 ${location.code} 从本层解绑`" @click="unbindLocation(location)" /></div>
+                  <!-- @vue-generic {string} -->
+                  <CompatDropdown v-if="canEditLayout" trigger="click" :teleported="false" @command="(id: string) => { const location = layout.locations.find(item => item.id === id); if (location) bindLocation(location, level); }"><CompatButton text :icon="Plus">{{ t('warehouse.storage_locations_index.action_5c6877179f34') }}</CompatButton><template #dropdown><CompatDropdownMenu><CompatDropdownItem v-for="location in layout.locations.filter(item => item.zoneId === activeRack!.zoneId && !item.rackId)" :key="location.id" :command="location.id">{{ location.code }}</CompatDropdownItem></CompatDropdownMenu></template></CompatDropdown>
                 </div>
               </div>
             </div>
           </template>
-          <el-empty v-else :description="t('warehouse.storage_locations_index.description_39c66c88c1b4')" :image-size="80" />
+          <CompatEmpty v-else :description="t('warehouse.storage_locations_index.description_39c66c88c1b4')" :image-size="80" />
         </aside>
       </div>
     </section>
 
     <CompatDialog :key="`zone-${zoneDialogKey}`" v-model="zoneDialogVisible" :title="t('warehouse.storage_locations_index.title_30bc19b09404')" width="420"><CompatForm label-position="top"><CompatFormItem :label="t('warehouse.storage_locations_index.label_559301786f08')"><UInput v-model="zoneForm.name" :placeholder="t('warehouse.storage_locations_index.placeholder_73702e76c9f3')" /></CompatFormItem><CompatFormItem :label="t('warehouse.storage_locations_index.label_86a66b7a5a79')"><UInput v-model="zoneForm.prefix" maxlength="8" :placeholder="t('warehouse.storage_locations_index.placeholder_259072344c95')" /></CompatFormItem></CompatForm><template #footer><UButton color="neutral" variant="outline" @click="zoneDialogVisible = false">{{ t('warehouse.storage_locations_index.action_2cd0f3be8738') }}</UButton><UButton color="primary" :loading="saving" @click="addZone">{{ t('warehouse.storage_locations_index.action_a3030bf8f16d') }}</UButton></template></CompatDialog>
     <CompatDialog :key="`location-${locationDialogKey}`" v-model="locationDialogVisible" :title="t('warehouse.storage_locations_index.title_8e04d3690d42')" width="440"><CompatForm label-position="top"><CompatFormItem :label="t('warehouse.storage_locations_index.label_b98e7ed0315a')"><UInput v-model="locationForm.code" /></CompatFormItem><CompatFormItem :label="t('warehouse.storage_locations_index.label_1e1d6f75ccc1')"><UInput v-model="locationForm.name" :placeholder="t('warehouse.storage_locations_index.placeholder_ebdcbdcf9c99')" /></CompatFormItem><CompatFormItem :label="t('warehouse.storage_locations_index.label_daede9881787')"><UInput v-model="locationForm.notes" :placeholder="t('warehouse.storage_locations_index.placeholder_ebdcbdcf9c99')" /></CompatFormItem></CompatForm><template #footer><UButton color="neutral" variant="outline" @click="locationDialogVisible = false">{{ t('warehouse.storage_locations_index.action_2cd0f3be8738') }}</UButton><UButton color="primary" :loading="saving" @click="addLocation">{{ t('warehouse.storage_locations_index.action_a3030bf8f16d') }}</UButton></template></CompatDialog>
-    <CompatDialog :key="`move-${moveDialogKey}`" v-model="moveDialogVisible" :title="t('warehouse.storage_locations_index.title_a8001bc392a3')" width="420"><CompatForm label-position="top"><CompatFormItem :label="t('warehouse.storage_locations_index.label_620226469b1a')"><span>{{ selectedBatch?.batchNumber }}</span></CompatFormItem><CompatFormItem :label="t('warehouse.storage_locations_index.label_669dd509df4c')"><el-select v-model="moveLocation" filterable :placeholder="t('warehouse.storage_locations_index.placeholder_38418cc70d55')" style="width:100%"><el-option-group v-for="zone in layout.zones" :key="zone.id" :label="`${zone.name} · ${zone.prefix}`"><el-option v-for="location in layout.locations.filter(item => item.zoneId === zone.id)" :key="location.id" :label="`${location.code} · ${location.name}`" :value="location.code" /></el-option-group></el-select></CompatFormItem></CompatForm><template #footer><UButton color="neutral" variant="outline" @click="moveDialogVisible = false">{{ t('warehouse.storage_locations_index.action_2cd0f3be8738') }}</UButton><UButton color="primary" @click="moveBatch">{{ t('warehouse.storage_locations_index.action_a3030bf8f16d') }}</UButton></template></CompatDialog>
-    <el-dialog :key="`recognize-${recognizeDialogKey}`" v-model="recognizeDialogVisible" :title="recognizeError ? t('warehouse.storage_locations_index.title_3b7bb263effb') : t('warehouse.storage_locations_index.title_e59dc0456ba4')" :z-index="2500" width="560">
-      <el-alert v-if="recognizeError" :title="t('warehouse.storage_locations_index.title_1386f5c515fa')" type="warning" :closable="false" show-icon class="recognize-note">
+    <CompatDialog :key="`move-${moveDialogKey}`" v-model="moveDialogVisible" :title="t('warehouse.storage_locations_index.title_a8001bc392a3')" width="420"><CompatForm label-position="top"><CompatFormItem :label="t('warehouse.storage_locations_index.label_620226469b1a')"><span>{{ selectedBatch?.batchNumber }}</span></CompatFormItem><CompatFormItem :label="t('warehouse.storage_locations_index.label_669dd509df4c')"><CompatSelect v-model="moveLocation" filterable :placeholder="t('warehouse.storage_locations_index.placeholder_38418cc70d55')" style="width:100%"><CompatOptionGroup v-for="zone in layout.zones" :key="zone.id" :label="`${zone.name} · ${zone.prefix}`"><CompatOption v-for="location in layout.locations.filter(item => item.zoneId === zone.id)" :key="location.id" :label="`${location.code} · ${location.name}`" :value="location.code" /></CompatOptionGroup></CompatSelect></CompatFormItem></CompatForm><template #footer><UButton color="neutral" variant="outline" @click="moveDialogVisible = false">{{ t('warehouse.storage_locations_index.action_2cd0f3be8738') }}</UButton><UButton color="primary" @click="moveBatch">{{ t('warehouse.storage_locations_index.action_a3030bf8f16d') }}</UButton></template></CompatDialog>
+    <CompatDialog :key="`recognize-${recognizeDialogKey}`" v-model="recognizeDialogVisible" :title="recognizeError ? t('warehouse.storage_locations_index.title_3b7bb263effb') : t('warehouse.storage_locations_index.title_e59dc0456ba4')" :z-index="2500" width="560">
+      <CompatAlert v-if="recognizeError" :title="t('warehouse.storage_locations_index.title_1386f5c515fa')" type="warning" :closable="false" show-icon class="recognize-note">
         <template #default>{{ t('warehouse.storage_locations_index.text_d41c72ecc245') }}{{ recognizeError }}{{ t('warehouse.storage_locations_index.text_b025e6a56571') }}</template>
-      </el-alert>
+      </CompatAlert>
       <p v-else class="muted recognize-note">{{ t('warehouse.storage_locations_index.text_139169948800') }}</p>
       <ul v-if="recognizePreview" class="recognize-list">
         <li><strong>{{ t('warehouse.storage_locations_index.text_bd9811b2c1d5') }} {{ recognizedZonesToAdd.length }} {{ t('warehouse.storage_locations_index.text_3a116815bc9d') }}</strong><span v-if="recognizedZonesToAdd.length">：{{ recognizedZonesToAdd.map(z => `${z.name} · ${String(z.prefix).toUpperCase()}`).join('、') }}</span></li>
@@ -947,7 +950,7 @@ onUnmounted(() => {
         <UButton color="neutral" variant="outline" :loading="saving" :disabled="!recognizePreviewImage" @click="applyBackgroundOnly">{{ t('warehouse.storage_locations_index.action_a9d9fb41bbc5') }}</UButton>
         <UButton v-if="recognizePreview" color="primary" :loading="loading" :disabled="!recognizedZonesToAdd.length && !recognizedRacks.length" @click="applyRecognizedLayout">{{ t('warehouse.storage_locations_index.action_0964e0e012d8') }}</UButton>
       </template>
-    </el-dialog>
+    </CompatDialog>
   </main>
 </template>
 

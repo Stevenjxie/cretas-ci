@@ -66,7 +66,7 @@ beforeEach(() => {
 });
 
 async function openDrawer() {
-  const wrapper = mount(Page, { global: { plugins: [ElementPlus], stubs: { ...nuxtUiStubs, ...nuxtPilotStubs } }, attachTo: document.body });
+  const wrapper = mount(Page, { global: { plugins: [ElementPlus], stubs: { ...nuxtUiStubs, ...nuxtPilotStubs, UTabs: nuxtUiStubs.UTabs } }, attachTo: document.body });
   await flushPromises();
   await wrapper.find('[data-testid="cc-open-7"]').trigger('click');
   await flushPromises();

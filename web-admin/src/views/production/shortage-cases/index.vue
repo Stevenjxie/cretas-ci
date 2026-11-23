@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import { CompatTimeline, CompatTimelineItem } from '@/components/compat';
+
+import { CompatAlert, CompatButton, CompatCollapse, CompatCollapseItem, CompatDrawer, CompatSwitch, CompatTag } from '@/components/compat';
+
 import { CompatDescriptions, CompatDescriptionsItem, CompatTable, CompatTableColumn } from '@/components/compat';
 import { useCompatMessages } from '@/components/compat/messages';
 const { ElMessage, ElMessageBox } = useCompatMessages();
@@ -126,7 +130,7 @@ async function load() {
       rows.value = res.data ?? [];
     } else {
       loadFailed.value = true;
-      ElMessage.error(res.message || '缺料实例加载失败');
+      ElMessage.error(res.message || t('production.shortage_cases_index.message_7f5d3dcca3a9'));
     }
   } catch {
     loadFailed.value = true;
@@ -147,7 +151,7 @@ async function openDetail(row: ShortageCase) {
       detail.value = res.data;
       await Promise.all([loadProposals(row.id), loadOutcomeChecks(row.id)]);
     } else {
-      ElMessage.error(res.message || '详情加载失败');
+      ElMessage.error(res.message || t('production.shortage_cases_index.message_19a7ca44a09a'));
     }
   } catch {
     ElMessage.error(t('production.shortage_cases_index.message_19a7ca44a09a'));
@@ -166,10 +170,10 @@ async function refreshCase() {
       await openDetail(detail.value.case);
       await load();
     } else {
-      ElMessage.error(res.message || '核对失败');
+      ElMessage.error(res.message || t('production.shortage_cases_index.message_39c3c2517f1d'));
     }
   } catch (e: unknown) {
-    ElMessage.error((e as { message?: string })?.message || '核对失败');
+    ElMessage.error((e as { message?: string })?.message || t('production.shortage_cases_index.message_39c3c2517f1d'));
   } finally {
     refreshing.value = false;
   }
@@ -202,10 +206,10 @@ async function draft(materialTypeId: string) {
       );
       await openDetail(detail.value.case);
     } else {
-      ElMessage.error(res.message || '生成采购草稿失败');
+      ElMessage.error(res.message || t('production.shortage_cases_index.message_a1b544b2f1da'));
     }
   } catch (e: unknown) {
-    ElMessage.error((e as { message?: string })?.message || '生成采购草稿失败');
+    ElMessage.error((e as { message?: string })?.message || t('production.shortage_cases_index.message_a1b544b2f1da'));
   } finally {
     drafting.value = null;
   }
@@ -251,10 +255,10 @@ async function recheck() {
   try {
     const res = await recheckOutcome(factoryId.value, detail.value.case.id);
     if (res.success) {
-      ElMessage.success(res.message || '已核对');
+      ElMessage.success(res.message || t('production.shortage_cases_index.message_b69f0137d3b9'));
       await loadOutcomeChecks(detail.value.case.id);
     } else {
-      ElMessage.error(res.message || '核对失败');
+      ElMessage.error(res.message || t('production.shortage_cases_index.message_39c3c2517f1d'));
     }
   } catch (e: unknown) {
     ElMessage.error(errorText(e, '核对失败'));
@@ -299,7 +303,7 @@ async function propose() {
     if (res.success && res.data) {
       reschedule.value = res.data;
     } else {
-      ElMessage.error(res.message || '生成重排方案失败');
+      ElMessage.error(res.message || t('production.shortage_cases_index.message_d495e05d12a8'));
     }
   } catch (e: unknown) {
     ElMessage.error(errorText(e, '生成重排方案失败'));
@@ -324,7 +328,7 @@ async function applyCandidate(key: string, label: string) {
       await openDetail(detail.value.case);
       await load();
     } else {
-      ElMessage.error(res.message || '应用失败');
+      ElMessage.error(res.message || t('production.shortage_cases_index.message_1aac91aa8634'));
     }
   } catch (e: unknown) {
     // 409 方案已过期: 丢掉旧方案, 让用户重新生成
@@ -358,10 +362,10 @@ async function decide(decision: ShortageCaseDecision) {
       await openDetail(detail.value.case);
       await load();
     } else {
-      ElMessage.error(res.message || '处理失败');
+      ElMessage.error(res.message || t('production.shortage_cases_index.message_ae173945fb80'));
     }
   } catch (e: unknown) {
-    ElMessage.error((e as { message?: string })?.message || '处理失败');
+    ElMessage.error((e as { message?: string })?.message || t('production.shortage_cases_index.message_ae173945fb80'));
   } finally {
     deciding.value = false;
   }
@@ -380,13 +384,13 @@ onMounted(load);
             <span class="subtitle">{{ t('production.shortage_cases_index.text_bbec6ab5735d') }}</span>
           </div>
           <div class="actions">
-            <el-switch v-model="openOnly" active-text="只看未关闭" @change="load" />
-            <el-button :icon="Refresh" :loading="loading" @click="load">{{ t('production.shortage_cases_index.action_aee887434131') }}</el-button>
+            <CompatSwitch v-model="openOnly" :active-text="t('production.shortage_cases_index.active_text_f7d7892af68b')" @change="load" />
+            <CompatButton :icon="Refresh" :loading="loading" @click="load">{{ t('production.shortage_cases_index.action_aee887434131') }}</CompatButton>
           </div>
         </div>
       </template>
 
-      <el-alert v-if="loadFailed" type="error" :closable="false" :title="t('production.shortage_cases_index.title_a52867afb388')" show-icon />
+      <CompatAlert v-if="loadFailed" type="error" :closable="false" :title="t('production.shortage_cases_index.title_a52867afb388')" show-icon />
 
       <CompatTable v-loading="loading" :data="rows" :empty-text="t('production.shortage_cases_index.empty_text_b3aefcc22a49')" @row-click="openDetail">
         <CompatTableColumn :label="t('production.shortage_cases_index.label_472876096b98')" min-width="150">
@@ -394,7 +398,7 @@ onMounted(load);
         </CompatTableColumn>
         <CompatTableColumn :label="t('production.shortage_cases_index.label_59eb8d03efea')" width="140">
           <template #default="{ row }">
-            <el-tag :type="STAGE_TAG[row.stage as ShortageCaseStage]">{{ STAGE_LABEL[row.stage as ShortageCaseStage] }}</el-tag>
+            <CompatTag :type="STAGE_TAG[row.stage as ShortageCaseStage]">{{ STAGE_LABEL[row.stage as ShortageCaseStage] }}</CompatTag>
           </template>
         </CompatTableColumn>
         <CompatTableColumn :label="t('production.shortage_cases_index.label_a0722216b2eb')" width="130">
@@ -415,7 +419,7 @@ onMounted(load);
       </CompatTable>
     </UCard>
 
-    <el-drawer v-model="detailVisible" size="760px" :title="t('production.shortage_cases_index.title_35465d2bffee')">
+    <CompatDrawer v-model="detailVisible" size="760px" :title="t('production.shortage_cases_index.title_35465d2bffee')">
       <div v-loading="detailLoading">
         <template v-if="detail">
           <CompatDescriptions :column="2" border size="small">
@@ -429,7 +433,7 @@ onMounted(load);
 
           <div class="section-head">
             <h4>{{ t('production.shortage_cases_index.text_245cdcd5fad2') }}</h4>
-            <el-button v-if="canRefreshCase && isOpen" size="small" :icon="Refresh" :loading="refreshing" @click="refreshCase">{{ t('production.shortage_cases_index.action_766315fa6acc') }}</el-button>
+            <CompatButton v-if="canRefreshCase && isOpen" size="small" :icon="Refresh" :loading="refreshing" @click="refreshCase">{{ t('production.shortage_cases_index.action_766315fa6acc') }}</CompatButton>
           </div>
           <CompatTable :data="detail.lines" size="small" border>
             <CompatTableColumn :label="t('production.shortage_cases_index.label_6446454e8e36')" min-width="120">
@@ -538,7 +542,7 @@ onMounted(load);
           <div v-else-if="!latestCheck" class="hint">{{ t('production.shortage_cases_index.text_feaf44b0149d') }}</div>
           <template v-else>
             <div class="verdict">
-              <el-tag :type="VERDICT_TAG[latestCheck.verdict]">{{ latestCheck.verdictLabel }}</el-tag>
+              <CompatTag :type="VERDICT_TAG[latestCheck.verdict]">{{ latestCheck.verdictLabel }}</CompatTag>
               <span class="hint">{{ CHECK_TRIGGER_LABEL[latestCheck.trigger] }} · {{ time(latestCheck.createdAt) }}</span>
             </div>
             <div class="verdict-detail">{{ latestCheck.detail }}</div>
@@ -546,26 +550,26 @@ onMounted(load);
               {{ t('production.shortage_cases_index.text_7d0e25d161e5') }} {{ latestCheck.dueDate ?? '—' }} {{ t('production.shortage_cases_index.text_3a2b7f5915cd') }} {{ time(latestCheck.latestPlannedEnd) }}
               {{ t('production.shortage_cases_index.text_7135e62fccae') }} {{ latestCheck.lateScheduleCount }} {{ t('production.shortage_cases_index.text_84c5dd91e529') }} {{ latestCheck.openGapLines }} {{ t('production.shortage_cases_index.text_69d2115ea652') }} {{ latestCheck.supplyReadyDate ?? '—' }}
             </div>
-            <el-collapse v-if="outcomeChecks.length > 1" class="check-history">
-              <el-collapse-item :title="`更早的核对（${outcomeChecks.length - 1} 次）`">
+            <CompatCollapse v-if="outcomeChecks.length > 1" class="check-history">
+              <CompatCollapseItem :title="`更早的核对（${outcomeChecks.length - 1} 次）`">
                 <div v-for="c in outcomeChecks.slice(0, -1).reverse()" :key="c.id" class="hint">
                   {{ time(c.createdAt) }} {{ CHECK_TRIGGER_LABEL[c.trigger] }}：{{ c.detail }}
                 </div>
-              </el-collapse-item>
-            </el-collapse>
+              </CompatCollapseItem>
+            </CompatCollapse>
           </template>
 
           <h4>{{ t('production.shortage_cases_index.text_d9271468c389') }}</h4>
-          <el-timeline>
-            <el-timeline-item v-for="(e, i) in detail.events" :key="i" :timestamp="time(e.createdAt)">
+          <CompatTimeline>
+            <CompatTimelineItem v-for="(e, i) in detail.events" :key="i" :timestamp="time(e.createdAt)">
               <strong>{{ REASON_LABEL[e.triggerReason] || e.triggerReason }}</strong>
               <span v-if="e.toStage"> → {{ STAGE_LABEL[e.toStage] }}</span>
               <div v-if="e.detail" class="hint">{{ e.detail }}</div>
-            </el-timeline-item>
-          </el-timeline>
+            </CompatTimelineItem>
+          </CompatTimeline>
         </template>
       </div>
-    </el-drawer>
+    </CompatDrawer>
   </div>
 </template>
 

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { CompatButton, CompatCollapse, CompatCollapseItem, CompatDivider, CompatInput, CompatInputNumber, CompatTag } from '@/components/compat';
+
 import { CompatDatePicker, CompatDialog, CompatForm, CompatFormItem, CompatOption, CompatPagination, CompatSelect, CompatTable, CompatTableColumn } from '@/components/compat';
 import { useCompatMessages } from '@/components/compat/messages';
 const { ElMessage, ElMessageBox } = useCompatMessages();
@@ -12,7 +14,7 @@ import { usePermissionStore } from '@/store/modules/permission';
 import { get, post, put, del } from '@/api/request';
 
 import { Plus, Search, Refresh } from '@element-plus/icons-vue';
-import type { FormInstance } from 'element-plus';
+import type { CompatFormInstance as FormInstance } from '@/components/compat';
 import DynamicEntityForm from '@/components/DynamicEntityForm.vue';
 import type { FieldConfig } from '@/config/entityFieldConfigs';
 import ConceptDisambiguationAlert from '@/components/common/ConceptDisambiguationAlert.vue';
@@ -131,7 +133,7 @@ async function loadData() {
       tableData.value = response.data.content || [];
       pagination.value.total = response.data.totalElements || 0;
     } else if (response.success === false) {
-      ElMessage.error(response.message || '加载数据失败');
+      ElMessage.error(response.message || t('sales.customers_list.message_d1abfa54a4ac'));
     }
   } catch (error) {
     // Interceptor already shows specific sticky toast for ApiError.
@@ -338,11 +340,11 @@ async function handleSubmit() {
       res = await put(`/${factoryId.value}/customers/${formData.id}`, payload);
     }
     if (res.success) {
-      ElMessage.success(dialogMode.value === 'add' ? '新增成功' : '编辑成功');
+      ElMessage.success(dialogMode.value === 'add' ? t('sales.customers_list.message_de3a44a29bf8') : t('sales.customers_list.message_42195ba2bd9d'));
       dialogVisible.value = false;
       loadData();
     } else {
-      ElMessage.error(res.message || '操作失败');
+      ElMessage.error(res.message || t('sales.customers_list.message_0c3b4cf7aa25'));
     }
   } catch (error) {
     // R24 P2 follow-up: 409 with actionHint = business invariant (already rich-toasted by
@@ -381,7 +383,7 @@ async function handleDelete(row: TableRow) {
       ElMessage.success(t('sales.customers_list.message_5223f91b9670'));
       loadData();
     } else {
-      ElMessage.error(res.message || '删除失败');
+      ElMessage.error(res.message || t('sales.customers_list.message_c228558cf257'));
     }
   } catch (e) {
     // Interceptor already shows specific sticky toast for ApiError.
@@ -407,13 +409,13 @@ async function handleDelete(row: TableRow) {
             <span class="data-count">{{ t('sales.customers_list.text_76e547a8fa54') }} {{ pagination.total }} {{ t('sales.customers_list.text_6016bf63b0ff') }}</span>
           </div>
           <div class="header-right">
-            <el-button v-if="canWrite" type="primary" :icon="Plus" @click="handleAdd">{{ t('sales.customers_list.action_c65d63c6a637') }}</el-button>
+            <CompatButton v-if="canWrite" type="primary" :icon="Plus" @click="handleAdd">{{ t('sales.customers_list.action_c65d63c6a637') }}</CompatButton>
           </div>
         </div>
       </template>
 
       <div class="search-bar">
-        <el-input
+        <CompatInput
           v-model="searchKeyword"
           :placeholder="t('sales.customers_list.placeholder_fd971c03d230')"
           :prefix-icon="Search"
@@ -479,8 +481,8 @@ async function handleDelete(row: TableRow) {
             :value="opt.value"
           />
         </CompatSelect>
-        <el-button type="primary" :icon="Search" @click="handleSearch">{{ t('sales.customers_list.action_44ce7ae909bb') }}</el-button>
-        <el-button :icon="Refresh" @click="handleRefresh">{{ t('sales.customers_list.action_cb5d682bac3d') }}</el-button>
+        <CompatButton type="primary" :icon="Search" @click="handleSearch">{{ t('sales.customers_list.action_44ce7ae909bb') }}</CompatButton>
+        <CompatButton :icon="Refresh" @click="handleRefresh">{{ t('sales.customers_list.action_cb5d682bac3d') }}</CompatButton>
       </div>
 
       <CompatTable :data="tableData" v-loading="loading" :empty-text="t('sales.customers_list.empty_text_497c85690c4c')" stripe border style="width: 100%">
@@ -493,9 +495,9 @@ async function handleDelete(row: TableRow) {
         </CompatTableColumn>
         <CompatTableColumn prop="status" :label="t('sales.customers_list.label_f4f0ead1116b')" width="80" align="center">
           <template #default="{ row }">
-            <el-tag :type="(row.status === 'ACTIVE' || row.isActive === true) ? 'success' : 'info'" size="small">
+            <CompatTag :type="(row.status === 'ACTIVE' || row.isActive === true) ? 'success' : 'info'" size="small">
               {{ (row.status === 'ACTIVE' || row.isActive === true) ? t('sales.customers_list.text_0149d010d8ea') : t('sales.customers_list.text_a8c3698b5b8c') }}
-            </el-tag>
+            </CompatTag>
           </template>
         </CompatTableColumn>
         <CompatTableColumn :label="t('sales.customers_list.label_2d89604d7481')" width="110" align="center">
@@ -503,13 +505,13 @@ async function handleDelete(row: TableRow) {
         </CompatTableColumn>
         <CompatTableColumn :label="t('sales.customers_list.label_86bd937524c6')" width="80" align="center">
           <template #default="{ row }">
-            <el-tag
+            <CompatTag
               v-if="getCustomerImportanceOption(row.importance as string)"
               :type="getCustomerImportanceOption(row.importance as string)?.tagType"
               size="small"
             >
               {{ getCustomerImportanceOption(row.importance as string)?.label }}
-            </el-tag>
+            </CompatTag>
             <span v-else class="cell-empty">-</span>
           </template>
         </CompatTableColumn>
@@ -521,13 +523,13 @@ async function handleDelete(row: TableRow) {
         <!-- P1 #23 S-CREDIT-1 — 信用状态列 -->
         <CompatTableColumn :label="t('sales.customers_list.label_e385e5596087')" width="80" align="center">
           <template #default="{ row }">
-            <el-tag
+            <CompatTag
               v-if="getCreditStatusOption(row.creditStatus as string)"
               :type="getCreditStatusOption(row.creditStatus as string)?.tagType"
               size="small"
             >
               {{ getCreditStatusOption(row.creditStatus as string)?.label }}
-            </el-tag>
+            </CompatTag>
             <span v-else class="cell-empty">-</span>
           </template>
         </CompatTableColumn>
@@ -568,16 +570,16 @@ async function handleDelete(row: TableRow) {
           <span v-if="formData.customerCode" class="ctx-code">{{ formData.customerCode }}</span>
         </div>
         <div class="ctx-row ctx-tags">
-          <el-tag
+          <CompatTag
             v-if="getCustomerStatusOption(formData.customerStatus)"
             :type="getCustomerStatusOption(formData.customerStatus)?.tagType"
             size="small"
-          >{{ t('sales.customers_list.text_4923b2f37e48') }} {{ getCustomerStatusOption(formData.customerStatus)?.label }}</el-tag>
-          <el-tag
+          >{{ t('sales.customers_list.text_4923b2f37e48') }} {{ getCustomerStatusOption(formData.customerStatus)?.label }}</CompatTag>
+          <CompatTag
             v-if="getCustomerImportanceOption(formData.importance)"
             :type="getCustomerImportanceOption(formData.importance)?.tagType"
             size="small"
-          >{{ t('sales.customers_list.text_856764a78b26') }} {{ getCustomerImportanceOption(formData.importance)?.label }}</el-tag>
+          >{{ t('sales.customers_list.text_856764a78b26') }} {{ getCustomerImportanceOption(formData.importance)?.label }}</CompatTag>
           <UBadge variant="soft" v-if="formData.source" size="sm" color="info">{{ t('sales.customers_list.text_15701b7e8888') }} {{ getCustomerSourceOption(formData.source)?.label }}</UBadge>
           <span class="ctx-last-contact">
             {{ t('sales.customers_list.text_b078682fe745') }} {{ formData.lastContactedAt ? new Date(formData.lastContactedAt).toLocaleString('zh-CN') : t('sales.customers_list.text_7450cc5b16e2') }}
@@ -600,7 +602,7 @@ async function handleDelete(row: TableRow) {
           <UInput v-model="formData.phone" :placeholder="t('sales.customers_list.placeholder_ba2975d1794a')" />
         </CompatFormItem>
         <CompatFormItem :label="t('sales.customers_list.label_445edb72726b')" prop="shippingAddress">
-          <el-input v-model="formData.shippingAddress" :placeholder="t('sales.customers_list.placeholder_031f9979d713')" type="textarea" :rows="2" />
+          <CompatInput v-model="formData.shippingAddress" :placeholder="t('sales.customers_list.placeholder_031f9979d713')" type="textarea" :rows="2" />
         </CompatFormItem>
         <!-- T10 P2.2: status field editable in form (was view-only via list column badge) -->
         <CompatFormItem :label="t('sales.customers_list.label_6320b4a8722a')" prop="status" required>
@@ -615,11 +617,11 @@ async function handleDelete(row: TableRow) {
           </CompatSelect>
         </CompatFormItem>
         <CompatFormItem :label="t('sales.customers_list.label_daede9881787')" prop="notes">
-          <el-input v-model="formData.notes" :placeholder="t('sales.customers_list.placeholder_1004c72456f8')" type="textarea" :rows="2" />
+          <CompatInput v-model="formData.notes" :placeholder="t('sales.customers_list.placeholder_1004c72456f8')" type="textarea" :rows="2" />
         </CompatFormItem>
 
-        <el-collapse v-model="advancedSections" class="advanced-collapse">
-          <el-collapse-item name="advanced">
+        <CompatCollapse v-model="advancedSections" class="advanced-collapse">
+          <CompatCollapseItem name="advanced">
             <template #title>
               <span class="advanced-title">{{ t('sales.customers_list.text_1311fec5ed1e') }}</span>
               <UBadge variant="soft" v-if="advancedFilledCount" size="sm" color="info">{{ t('sales.customers_list.text_693875585c47') }} {{ advancedFilledCount }} {{ t('sales.customers_list.text_49ccde43a154') }}</UBadge>
@@ -632,7 +634,7 @@ async function handleDelete(row: TableRow) {
           <UInput v-model="formData.industry" :placeholder="t('sales.customers_list.placeholder_2dc8d7fee7d8')" />
         </CompatFormItem>
 
-        <el-divider content-position="left">{{ t('sales.customers_list.text_6c78a119cf0b') }}</el-divider>
+        <CompatDivider content-position="left">{{ t('sales.customers_list.text_6c78a119cf0b') }}</CompatDivider>
         <CompatFormItem :label="t('sales.customers_list.label_9ebe1ab0d17f')" prop="customerStatus">
           <CompatSelect v-model="formData.customerStatus" :placeholder="t('sales.customers_list.placeholder_d9b44d079200')" style="width: 100%">
             <CompatOption
@@ -674,9 +676,9 @@ async function handleDelete(row: TableRow) {
         </CompatFormItem>
 
         <!-- Sprint 4 W2 S-INVOICE-CLIENT-1 — 客户级开票默认 (Option 3 三层链第 1 层, R3 dropdown) -->
-        <el-divider content-position="left">{{ t('sales.customers_list.text_530cefad1504') }}</el-divider>
+        <CompatDivider content-position="left">{{ t('sales.customers_list.text_530cefad1504') }}</CompatDivider>
         <CompatFormItem :label="t('sales.customers_list.label_21d358aaf9ff')" prop="defaultTaxRate">
-          <el-input-number
+          <CompatInputNumber
             v-model="formData.defaultTaxRate"
             :precision="2"
             :step="1"
@@ -686,12 +688,12 @@ async function handleDelete(row: TableRow) {
             style="width: 100%"
           >
             <template #suffix>%</template>
-          </el-input-number>
+          </CompatInputNumber>
           <div class="form-hint">{{ t('sales.customers_list.text_553b162c41d4') }}</div>
         </CompatFormItem>
         <CompatFormItem :label="t('sales.customers_list.label_d5a6d85f98f8')" prop="defaultInvoiceType">
-          <el-select v-model="formData.defaultInvoiceType" :placeholder="t('sales.customers_list.placeholder_3b8f65dc8d45')" clearable style="width: 100%">
-            <el-option
+          <CompatSelect v-model="formData.defaultInvoiceType" :placeholder="t('sales.customers_list.placeholder_3b8f65dc8d45')" clearable style="width: 100%">
+            <CompatOption
               v-for="opt in INVOICE_TYPE_OPTIONS"
               :key="opt.value"
               :label="opt.label"
@@ -701,12 +703,12 @@ async function handleDelete(row: TableRow) {
               <span style="float: right; color: var(--el-text-color-secondary); font-size: 12px">
                 {{ opt.description }}
               </span>
-            </el-option>
-          </el-select>
+            </CompatOption>
+          </CompatSelect>
         </CompatFormItem>
 
         <!-- P1 #23 S-CREDIT-1: 信用状态 dropdown (creditLimit / creditPeriodDays 走扩展字段) -->
-        <el-divider content-position="left">{{ t('sales.customers_list.text_f96fd253ca27') }}</el-divider>
+        <CompatDivider content-position="left">{{ t('sales.customers_list.text_f96fd253ca27') }}</CompatDivider>
         <CompatFormItem :label="t('sales.customers_list.label_014d60ecff6f')" prop="creditStatus">
           <CompatSelect v-model="formData.creditStatus" :placeholder="t('sales.customers_list.placeholder_1987dfae1d6a')" style="width: 100%">
             <CompatOption
@@ -722,7 +724,7 @@ async function handleDelete(row: TableRow) {
         </CompatFormItem>
 
         <!-- 扩展字段 (动态渲染) -->
-        <el-divider content-position="left">{{ t('sales.customers_list.text_0e91274c2843') }}</el-divider>
+        <CompatDivider content-position="left">{{ t('sales.customers_list.text_0e91274c2843') }}</CompatDivider>
         <DynamicEntityForm
           :fields="customerExtendedFields"
           :model-value="formData as TableRow"
@@ -731,8 +733,8 @@ async function handleDelete(row: TableRow) {
           :columns="2"
           label-width="110px"
         />
-          </el-collapse-item>
-        </el-collapse>
+          </CompatCollapseItem>
+        </CompatCollapse>
       </CompatForm>
       <template #footer>
         <UButton color="neutral" variant="outline" @click="dialogVisible = false">{{ isViewMode ? t('sales.customers_list.text_3fd47edce45b') : t('sales.customers_list.text_2cd0f3be8738') }}</UButton>

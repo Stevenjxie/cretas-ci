@@ -6,7 +6,7 @@ type Model = Value | Value[] | null | undefined;
 const model = defineModel<Model>();
 const props = withDefaults(defineProps<{
   type?: 'date' | 'datetime' | 'daterange' | 'datetimerange' | 'month' | 'monthrange' | 'year';
-  valueFormat?: string; format?: string; disabled?: boolean; clearable?: boolean;
+  valueFormat?: string; format?: string; disabledDate?: (date: Date) => boolean; unlinkPanels?: boolean; disabled?: boolean; clearable?: boolean;
   placeholder?: string; startPlaceholder?: string; endPlaceholder?: string; rangeSeparator?: string;
   name?: string | string[]; id?: string | string[]; size?: 'small' | 'default' | 'large';
 }>(), { type: 'date', clearable: true, rangeSeparator: '至' });
@@ -50,6 +50,12 @@ watch([model, nativeFormat, () => props.valueFormat], () => {
 
 function update(index: number, raw: string | number | null | undefined) {
   const value = String(raw ?? '');
+  const date = value && parseDate(value, nativeFormat.value);
+  if (date && props.disabledDate?.(date)) {
+    const current = Array.isArray(model.value) ? model.value[index] : model.value;
+    fields.value = fields.value.map((entry, position) => position === index ? display(current ?? undefined) : entry);
+    return;
+  }
   fields.value[index] = value;
   const active = fields.value.slice(0, range.value ? 2 : 1);
   if (active.every(item => !item)) {

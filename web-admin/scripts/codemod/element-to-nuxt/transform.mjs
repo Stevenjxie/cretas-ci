@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import { babelParse, parse } from 'vue/compiler-sfc';
-import { mappings, safeEvents, sharedAttributes } from './mappings.mjs';
+import { mappings, extendedMappings, familyParents, familyChildren, compatibleSlots, modelTags, safeEvents, sharedAttributes } from './mappings.mjs';
 
 const han = /\p{Script=Han}/u;
-const uiAttributes = new Set(['title', 'label', 'placeholder', 'description', 'empty-text', 'start-placeholder', 'end-placeholder', 'aria-label', 'alt']);
+const uiAttributes = new Set(['title', 'label', 'placeholder', 'description', 'empty-text', 'start-placeholder', 'end-placeholder', 'aria-label', 'alt', 'active-text', 'inactive-text', 'sub-title', 'content', 'close-text', 'loading-text']);
+const businessProperties = new Set(['value', 'code', 'type', 'status', 'id', 'name', 'unit', 'intentCode', 'source', 'keyword']);
 const uiProperties = new Set(['title', 'label', 'placeholder', 'description', 'message', 'confirmButtonText', 'cancelButtonText', 'emptyText']);
 const messages = new Set(['ElMessage', 'ElMessageBox', 'ElNotification']);
 const compatImport = '@/components/compat';
@@ -19,13 +20,13 @@ function applyEdits(source, edits) {
   return source.slice(0, end) + result;
 }
 
-function visitScript(node, callback, parent) {
+function visitScript(node, callback, parent, ancestors = []) {
   if (!node || typeof node !== 'object') return;
-  if (typeof node.type === 'string') callback(node, parent);
+  if (typeof node.type === 'string') callback(node, parent, ancestors);
   for (const [key, child] of Object.entries(node)) {
     if (['loc', 'extra', 'comments', 'tokens'].includes(key) || key.endsWith('Comments')) continue;
-    if (Array.isArray(child)) child.forEach(item => visitScript(item, callback, node));
-    else visitScript(child, callback, node);
+    if (Array.isArray(child)) child.forEach(item => visitScript(item, callback, node, [...ancestors, node]));
+    else visitScript(child, callback, node, [...ancestors, node]);
   }
 }
 
@@ -34,26 +35,21 @@ function staticName(prop) {
   return prop.arg?.isStatic ? prop.arg.content : undefined;
 }
 
-function componentIssue(node, spec, parent) {
+function componentIssue(node, spec, parent, choiceGroup) {
   const tag = node.tag;
   if (tag === 'el-table-column' && parent?.tag !== 'el-table') return '表格列不在直接父表格下';
   if (tag === 'el-descriptions-item' && parent?.tag !== 'el-descriptions') return '详情项不在直接父详情下';
   if (tag === 'el-card' && node.isSelfClosing && node.props.some(prop => staticName(prop) === 'header')) return '自闭合卡片标题';
-  if (tag === 'el-option' && parent?.tag !== 'el-select') return '选项不在直接父选择器下';
-  if (tag === 'el-option' && node.children.some(child => child.type !== 2 || child.content.trim())) return '选项内容插槽需要适配';
-  if (tag === 'el-radio' && !node.props.some(prop => prop.type === 7 && prop.name === 'model')) return '单选组需要整组适配';
-  if (tag === 'el-checkbox' && parent?.tag === 'el-checkbox-group') return '复选组需要整组适配';
-  if (tag === 'el-tag' && node.props.some(prop => staticName(prop) === 'round')) return '圆角标签';
-  if (tag === 'el-input' && node.props.some(prop => staticName(prop) === 'clearable')) return '输入框清除按钮';
-  if (tag === 'el-button' && node.props.filter(prop => ['plain', 'link', 'text'].includes(staticName(prop))).length > 1) return '按钮样式需合并';
-  if (tag === 'el-progress' && node.children.some(child => child.type !== 2 || child.content.trim())) return '进度内容插槽需要适配';
+  if (familyParents[tag] && !familyParents[tag].includes(parent?.tag)) return '子组件需要配套父组件';
+  if (tag === 'el-radio' && choiceGroup !== 'el-radio-group' && !node.props.some(prop => prop.name === 'model' || staticName(prop) === 'model-value')) return '单选组需要整组适配';
   for (const prop of node.props) {
     const name = staticName(prop);
     if (prop.type === 7) {
       if (['if', 'else', 'else-if', 'for', 'show', 'once', 'memo'].includes(prop.name)) continue;
       if (prop.name === 'loading' && spec.component.startsWith('Compat')) continue;
+      if (prop.name === 'model' && name === 'visible' && tag === 'el-popover' && !prop.modifiers?.length) continue;
       if (prop.name === 'model' && !prop.modifiers?.length
-        && (!prop.arg && ['el-input', 'el-switch', 'el-checkbox', 'el-select', 'el-radio', 'el-date-picker', 'el-dialog'].includes(tag)
+        && (!prop.arg && modelTags.has(tag)
           || tag === 'el-pagination' && ['current-page', 'page-size'].includes(name))) continue;
       if (prop.name === 'on' && safeEvents[tag]?.has(name)) continue;
       if (prop.name !== 'bind' || !name || prop.modifiers?.length) return '事件、指令或动态属性需要核对';
@@ -65,9 +61,6 @@ function componentIssue(node, spec, parent) {
     if (prop.type === 6 && Object.hasOwn(spec.values, name) && !Object.hasOwn(spec.values[name], prop.value?.content ?? '')) {
       return `属性 ${name} 的值需要适配`;
     }
-    if (prop.type === 6 && tag === 'el-progress' && name === 'percentage' && !/^\d+(\.\d+)?$/.test(prop.value?.content ?? '')) {
-      return '进度百分比需要数字';
-    }
     if (spec.rename[name] === null && !(tag === 'el-card' && ['header', 'shadow'].includes(name))) {
       return `属性 ${name} 需要适配`;
     }
@@ -75,18 +68,40 @@ function componentIssue(node, spec, parent) {
   const slots = node.children
     .flatMap(child => child.props ?? [])
     .filter(prop => prop.type === 7 && prop.name === 'slot');
-  const compatSlots = {
-    'el-table': ['default', 'empty'], 'el-table-column': ['default', 'header'],
-    'el-form-item': ['label'], 'el-dialog': ['default', 'header', 'footer'],
-    'el-skeleton': ['template', 'default'],
-    'el-descriptions': ['title', 'extra'], 'el-descriptions-item': ['label', 'default'],
-  };
-  if (slots.some(slot => !(compatSlots[tag] ?? (tag === 'el-card' ? ['header', 'footer'] : [])).includes(staticName(slot)))) {
+  if (slots.some(slot => !(compatibleSlots[tag] ?? []).includes(staticName(slot)))) {
     return '具名插槽需要适配';
   }
-  if (tag === 'el-alert' && node.children.some(child => child.type !== 2 || child.content.trim())) {
-    return '提示内容插槽需要适配';
+}
+
+function elementImports(descriptor) {
+  const imports = [];
+  for (const script of [descriptor.script, descriptor.scriptSetup]) {
+    if (!script || script.src || (script.lang && !['js', 'jsx', 'ts', 'tsx'].includes(script.lang))) continue;
+    const ast = babelParse(script.content, {
+      sourceType: 'module',
+      plugins: [...(script.lang?.startsWith('ts') ? ['typescript'] : []), ...(script.lang?.endsWith('x') ? ['jsx'] : [])],
+    });
+    visitScript(ast, (node, parent) => {
+      if (node.type !== 'StringLiteral' || !/^element-plus(?:\/|$)/.test(node.value)) return;
+      if (['ImportDeclaration', 'ExportNamedDeclaration', 'ExportAllDeclaration', 'ImportExpression', 'TSImportType'].includes(parent?.type)
+        || parent?.type === 'CallExpression' && (parent.callee.type === 'Import' || parent.callee.name === 'require')) {
+        imports.push({ line: node.loc.start.line + script.loc.start.line - 1, module: node.value });
+      }
+    });
   }
+  return imports;
+}
+
+export function inspectElement(source, file) {
+  const { descriptor, errors } = parse(source, { filename: file });
+  if (errors.length) throw new Error(errors.map(error => error.message ?? error).join('\n'));
+  const tags = {};
+  function scan(node) {
+    if (node.type === 1 && node.tag.startsWith('el-')) tags[node.tag] = (tags[node.tag] ?? 0) + 1;
+    if (Array.isArray(node.children)) node.children.forEach(scan);
+  }
+  if (descriptor.template?.ast) scan(descriptor.template.ast);
+  return { tags, imports: elementImports(descriptor) };
 }
 
 export function transform(source, file, { translate = true } = {}) {
@@ -94,6 +109,7 @@ export function transform(source, file, { translate = true } = {}) {
   if (errors.length) throw new Error(errors.map(error => error.message ?? error).join('\n'));
   const edits = [];
   const todos = [];
+  const retainedBusinessLiterals = [];
   const converted = {};
   const tags = {};
   const catalog = {};
@@ -115,6 +131,17 @@ export function transform(source, file, { translate = true } = {}) {
     if (declaration.type !== 'ImportDeclaration' || declaration.source.value !== 'element-plus') continue;
     for (const specifier of declaration.specifiers) {
       if (specifier.type === 'ImportSpecifier' && messages.has(specifier.imported.name)) messageBindings.add(specifier.local.name);
+    }
+  }
+  for (const declaration of ast?.program.body ?? []) {
+    if (declaration.type !== 'VariableDeclaration') continue;
+    for (const { id, init } of declaration.declarations) {
+      if (init?.type !== 'CallExpression' || init.callee.name !== 'useCompatMessages' || id.type !== 'ObjectPattern') continue;
+      for (const binding of id.properties) {
+        if (binding.type === 'ObjectProperty' && messages.has(binding.key.name) && binding.value.type === 'Identifier') {
+          messageBindings.add(binding.value.name);
+        }
+      }
     }
   }
   const hasTranslator = ast?.program.body.some(node => node.type === 'ImportDeclaration'
@@ -173,30 +200,45 @@ export function transform(source, file, { translate = true } = {}) {
       todo('模板动态表达式含中文，需要确认业务含义', line);
     }
   }
-  const families = {
-    'el-table': ['el-table-column'], 'el-descriptions': ['el-descriptions-item'],
-    'el-select': ['el-option'], 'el-form': ['el-form-item'],
-  };
   const componentIssues = new WeakMap();
-  function examine(node, parent) {
+  const replacements = new WeakMap();
+  const compatImports = (ast?.program.body ?? []).filter(node => node.type === 'ImportDeclaration' && node.source.value === compatImport);
+  const alreadyImported = new Set(compatImports.flatMap(node => node.specifiers.filter(spec =>
+    spec.type === 'ImportSpecifier' && spec.local.name === spec.imported.name).map(spec => spec.local.name)));
+  const conflicts = name => occupied.has(name) && !alreadyImported.has(name);
+  function chooseSpec(node) {
+    const base = mappings[node.tag];
+    const extended = extendedMappings[node.tag];
+    if (['el-button', 'el-tag', 'el-input', 'el-switch', 'el-icon', 'el-empty', 'el-text', 'el-divider'].includes(node.tag)
+      && !componentIssue(node, base)) {
+      if (node.tag !== 'el-input' || !node.props.some(prop => staticName(prop) === 'clearable')) return base;
+    }
+    return extended ?? base;
+  }
+  function examine(node, parent, choiceGroup) {
     if (node.type !== 1) return;
-    const spec = mappings[node.tag];
+    const spec = chooseSpec(node);
+    replacements.set(node, spec);
     const own = !spec ? '组件暂无映射'
-      : spec.component.startsWith('Compat') && (!ast || occupied.has(spec.component)) ? '适配组件需要可用的 script setup 导入'
-        : componentIssue(node, spec, parent);
+      : spec.component.startsWith('Compat') && (!ast || conflicts(spec.component)) ? '适配组件需要可用的 script setup 导入'
+        : componentIssue(node, spec, parent, choiceGroup);
     if (own) componentIssues.set(node, own);
-    for (const child of Array.isArray(node.children) ? node.children : []) examine(child, node);
-    const grouped = families[node.tag];
+    const choiceFamilies = ['el-radio-group', 'el-checkbox-group'];
+    const childChoiceGroup = choiceFamilies.includes(node.tag) ? node.tag : choiceGroup;
+    for (const child of Array.isArray(node.children) ? node.children : []) {
+      examine(child, node.tag === 'template' ? parent : node, childChoiceGroup);
+    }
+    const grouped = familyChildren[node.tag];
     if (!grouped) return;
     const groupChildren = element => element.children.flatMap(child => {
-      if (child.type !== 1 || child.tag === node.tag) return [];
-      if (grouped.includes(child.tag)) return [child];
-      return node.tag === 'el-form' || child.tag === 'template' ? groupChildren(child) : [];
+      if (child.type !== 1 || child.tag === node.tag || choiceFamilies.includes(node.tag) && choiceFamilies.includes(child.tag)) return [];
+      if (grouped.includes(child.tag)) return [child, ...groupChildren(child)];
+      return node.tag === 'el-form' || choiceFamilies.includes(node.tag) || child.tag === 'template' ? groupChildren(child) : [];
     });
     const children = groupChildren(node);
     const unsupportedKind = children.find(child => child.tag === 'el-table-column' && child.props.some(prop =>
       staticName(prop) === 'type' && (prop.type !== 6 || !['default', 'selection', 'index'].includes(prop.value?.content))));
-    const unknownChild = node.tag !== 'el-form' && node.children.some(child => child.type === 1 && !grouped.includes(child.tag) && child.tag !== 'template');
+    const unknownChild = !['el-form', 'el-dropdown', 'el-radio-group', 'el-checkbox-group', 'el-breadcrumb'].includes(node.tag) && node.children.some(child => child.type === 1 && !grouped.includes(child.tag) && child.tag !== 'template');
     if (componentIssues.has(node) || children.some(child => componentIssues.has(child)) || unsupportedKind || unknownChild) {
       if (!componentIssues.has(node)) componentIssues.set(node, '父子组件需要整组迁移');
       for (const child of children) if (!componentIssues.has(child)) componentIssues.set(child, '父子组件需要整组迁移');
@@ -216,7 +258,7 @@ export function transform(source, file, { translate = true } = {}) {
     if (node.type === 1) {
       const tag = node.tag;
       if (/^U[A-Z]/.test(tag) || /^u-/.test(tag)) nuxtTags++;
-      const spec = mappings[tag];
+      const spec = replacements.get(node);
       const isElement = tag.startsWith('el-');
       if (isElement) tags[tag] = (tags[tag] ?? 0) + 1;
       const issue = isElement ? componentIssues.get(node) : undefined;
@@ -231,15 +273,14 @@ export function transform(source, file, { translate = true } = {}) {
         converted[tag] = (converted[tag] ?? 0) + 1;
         const names = new Set(node.props.map(staticName));
         const defaults = [];
-        if (tag === 'el-button' && !names.has('type')) defaults.push('color="neutral"');
-        if (tag === 'el-button' && !['type', 'plain', 'link', 'text'].some(name => names.has(name))) defaults.push('variant="outline"');
-        if (tag === 'el-tag' && !names.has('effect')) defaults.push('variant="soft"');
-        if (tag === 'el-progress' && !names.has('show-text')) defaults.push('status');
+        if (spec.component === 'UButton' && !names.has('type')) defaults.push('color="neutral"');
+        if (spec.component === 'UButton' && !['type', 'plain', 'link', 'text'].some(name => names.has(name))) defaults.push('variant="outline"');
+        if (spec.component === 'UBadge' && !names.has('effect')) defaults.push('variant="soft"');
         if (defaults.length) add(start + 1 + tag.length, start + 1 + tag.length, ' ' + defaults.join(' '));
       }
       for (const prop of node.props) {
         const name = staticName(prop);
-        if (name === 'label' && ['el-radio', 'el-radio-button', 'el-checkbox', 'el-checkbox-button'].includes(tag)
+        if (name === 'label' && ['el-radio', 'el-radio-button', 'el-checkbox', 'el-checkbox-button', 'CompatRadio', 'CompatRadioButton', 'CompatCheckbox'].includes(tag)
           && !node.props.some(attr => staticName(attr) === 'value')
           && han.test(prop.value?.content ?? prop.exp?.content ?? '') && translate) {
           untranslated++;
@@ -267,18 +308,11 @@ export function transform(source, file, { translate = true } = {}) {
         }
         if (replacement && prop.type === 6 && Object.hasOwn(spec.values, name)) {
           put(prop.loc, `${rename}="${spec.values[name][prop.value?.content ?? '']}"`);
-        } else if (replacement && prop.type === 6 && tag === 'el-progress' && name === 'percentage') {
-          put(prop.loc, `:${rename}="${Number(prop.value.content)}"`);
+
         } else if (replacement && rename !== name) {
           if (prop.type === 6) put(prop.loc, rename + prop.loc.source.slice(name.length));
           if (prop.type === 7 && prop.arg) put(prop.arg.loc, rename);
         }
-      }
-      if (replacement && tag === 'el-checkbox' && node.children.length && !node.isSelfClosing) {
-        const first = node.children[0].loc.start.offset;
-        const last = node.children.at(-1).loc.end.offset;
-        add(first, first, '<template #label>');
-        add(last, last, '</template>');
       }
     }
     for (const child of Array.isArray(node.children) ? node.children : []) walk(child, node);
@@ -286,10 +320,11 @@ export function transform(source, file, { translate = true } = {}) {
   if (template?.ast) walk(template.ast);
 
   const imports = [];
-  if (compatibility.size) imports.push(`import { ${[...compatibility].sort().join(', ')} } from '${compatImport}';`);
+  const newCompatibility = [...compatibility].filter(name => !alreadyImported.has(name));
+  if (newCompatibility.length) imports.push(`import { ${newCompatibility.sort().join(', ')} } from '${compatImport}';`);
   const scriptOffset = script?.loc.start.offset ?? 0;
   const migratedMessages = new Map();
-  visitScript(ast, (node, parent) => {
+  visitScript(ast, (node, parent, ancestors) => {
     const putScript = (start, end, value) => add(scriptOffset + start, scriptOffset + end, value);
     if (node.type === 'ImportDeclaration' && node.source.value === 'element-plus') {
       const names = node.specifiers.filter(spec => spec.type === 'ImportSpecifier' && spec.importKind !== 'type' && messages.has(spec.imported.name));
@@ -312,9 +347,28 @@ export function transform(source, file, { translate = true } = {}) {
     const text = node.type === 'StringLiteral' ? node.value : node.quasis.map(part => part.value.cooked).join('');
     if (!han.test(text)) return;
     const property = parent?.type === 'ObjectProperty' && parent.value === node ? parent.key.name ?? parent.key.value : undefined;
-    const receiver = parent?.callee?.object?.name ?? parent?.callee?.name;
-    const messageArgument = parent?.type === 'CallExpression' && parent.arguments.indexOf(node) >= 0
-      && parent.arguments.indexOf(node) < 2 && messageBindings.has(receiver);
+    let displayValue = node;
+    let displayParent = parent;
+    let ancestor = ancestors.length - 1;
+    while (displayParent?.type === 'ConditionalExpression' && displayParent.test !== displayValue
+      || displayParent?.type === 'LogicalExpression' && ['||', '??'].includes(displayParent.operator) && displayParent.right === displayValue) {
+      displayValue = displayParent;
+      displayParent = ancestors[--ancestor];
+    }
+    const receiver = displayParent?.callee?.object?.name ?? displayParent?.callee?.name;
+    const argument = displayParent?.type === 'CallExpression' ? displayParent.arguments.indexOf(displayValue) : -1;
+    const messageArgument = argument >= 0 && argument < 2 && messageBindings.has(receiver);
+    const line = node.loc.start.line + script.loc.start.line - 1;
+    const apiPayload = ancestors.some(ancestor => ancestor.type === 'CallExpression'
+      && /^(?:api|request|http|axios|get|post|put|patch|del)$|Api$/i.test(ancestor.callee.object?.name ?? ancestor.callee.name ?? '')
+      || ancestor.type === 'VariableDeclarator' && /^(?:payload|requestBody|requestData|params)$/i.test(ancestor.id.name ?? ''));
+    const comparison = (parent?.type === 'BinaryExpression' && ['===', '!==', '==', '!='].includes(parent.operator)) || parent?.type === 'SwitchCase';
+    const lookupKey = parent?.type === 'ObjectProperty' && parent.key === node
+      || parent?.type === 'MemberExpression' && parent.property === node;
+    if (comparison || lookupKey || businessProperties.has(property) || apiPayload) {
+      if (translate) retainedBusinessLiterals.push({ line, reason: comparison ? '比较值' : lookupKey ? '查找键' : apiPayload ? '接口值' : '业务字段值' });
+      return;
+    }
     const semantic = uiProperties.has(property) ? property : messageArgument ? 'message' : undefined;
     if (canTranslate && semantic && (node.type === 'StringLiteral' || node.expressions.length === 0)) {
       putScript(node.start, node.end, expression(text, semantic));
@@ -329,5 +383,5 @@ export function transform(source, file, { translate = true } = {}) {
   }
   if (translated && !hasTranslator) imports.push("import { useT } from '@/i18n-pilot/useT';", 'const { t } = useT();');
   if (imports.length) add(scriptOffset, scriptOffset, '\n' + imports.join('\n') + '\n');
-  return { code: applyEdits(source, edits), tags, nuxtTags, converted, todos, catalog, translated, untranslated };
+  return { code: applyEdits(source, edits), tags, nuxtTags, converted, todos, catalog, translated, untranslated, retainedBusinessLiterals };
 }

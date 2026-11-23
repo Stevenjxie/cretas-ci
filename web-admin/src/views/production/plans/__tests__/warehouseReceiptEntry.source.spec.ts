@@ -93,9 +93,9 @@ describe('仓库确认入库的入口', () => {
         expect(operations, '没切到操作列, 断言无效').not.toBe('');
 
         // 操作列里不许再出现旧写法(标签恰为「确认入库」)
-        expect(operations).not.toMatch(/>确认入库<\/(el-button|UButton)>/);
+        expect(operations).not.toMatch(/>确认入库<\/(el-button|UButton|CompatButton)>/);
         // 新入口用「仓库确认入库」, 与 nextStepText 的措辞一致
-        expect(operations).toMatch(/>仓库确认入库<\/(el-button|UButton)>/);
+        expect(operations).toMatch(/>仓库确认入库<\/(el-button|UButton|CompatButton)>/);
         expect(c).toContain("return '仓库确认入库'");
     });
 });

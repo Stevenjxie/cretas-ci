@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import { CompatDialog } from '@/components/compat';
+
+import { CompatAlert, CompatButton, CompatInput, CompatInputNumber, CompatRadio, CompatRadioGroup, CompatTag, CompatTooltip } from '@/components/compat';
+
 import { CompatDatePicker, CompatForm, CompatFormItem, CompatOption, CompatPagination, CompatSelect } from '@/components/compat';
 import { useCompatMessages } from '@/components/compat/messages';
 const { ElMessage, ElMessageBox } = useCompatMessages();
@@ -304,7 +308,7 @@ async function confirmFractionalTaxRate(rate: number, materialName: string): Pro
   try {
     await ElMessageBox.confirm(
       `税率请按百分数填写。输入的是 ${rate}，是否指 ${percent}%？`,
-      materialName ? `确认采购税率 · ${materialName}` : '确认采购税率',
+      materialName ? `确认采购税率 · ${materialName}` : t('procurement.orders_list.message_656e43295c08'),
       { confirmButtonText: `使用 ${percent}%`, cancelButtonText: t('procurement.orders_list.cancelbuttontext_2cd0f3be8738'), type: 'warning' },
     );
     return percent;
@@ -898,7 +902,7 @@ async function loadData() {
       // List itself is unaffected by chip request failure; chip falls back to "-".
       void fetchLinkChipCounts(rows.map((r: TableRow) => String(r.id)).filter(Boolean));
     } else if (response.success === false) {
-      ElMessage.error(response.message || '加载数据失败');
+      ElMessage.error(response.message || t('procurement.orders_list.message_d1abfa54a4ac'));
     }
   } catch (error) {
     // Interceptor shows specific toast; dedupe fallback
@@ -1072,13 +1076,13 @@ async function handleCreate() {
           return;
         }
       }
-      ElMessage.success(isEditing.value ? '采购草稿已更新' : '采购订单及附件已创建');
+      ElMessage.success(isEditing.value ? t('procurement.orders_list.message_baf213ff1798') : t('procurement.orders_list.message_da4b34c48ef4'));
       dialogVisible.value = false;
       resetForm();
       await clearEditQuery();
       loadData();
     } else {
-      ElMessage.error(res.message || '创建失败');
+      ElMessage.error(res.message || t('procurement.orders_list.message_7e6a71efbf63'));
     }
   } catch (error) {
     // Interceptor shows specific toast; dedupe fallback
@@ -1469,7 +1473,7 @@ async function handleAiFill(params: TableRow) {
       };
       });
     } catch (error) {
-      ElMessage.warning(error instanceof Error ? error.message : 'AI 原料匹配失败');
+      ElMessage.warning(error instanceof Error ? error.message : t('procurement.orders_list.message_2f07481ebc2a'));
       return;
     }
   }
@@ -1505,18 +1509,18 @@ async function handleAiFill(params: TableRow) {
             <span class="data-count">{{ t('procurement.orders_list.text_76e547a8fa54') }} {{ pagination.total }} {{ t('procurement.orders_list.text_6016bf63b0ff') }}</span>
           </div>
           <div class="header-right">
-            <el-button v-if="canWrite" type="success" :icon="ChatDotRound" @click="aiEntryVisible = true">
+            <CompatButton v-if="canWrite" type="success" :icon="ChatDotRound" @click="aiEntryVisible = true">
               {{ t('procurement.orders_list.action_43f57b81b263') }}
-            </el-button>
-            <el-button v-if="canWrite" type="primary" :icon="Plus" @click="openCreateDialog">
+            </CompatButton>
+            <CompatButton v-if="canWrite" type="primary" :icon="Plus" @click="openCreateDialog">
               {{ t('procurement.orders_list.action_50ef2f4cf6a4') }}{{ label('purchaseOrder') }}
-            </el-button>
+            </CompatButton>
           </div>
         </div>
       </template>
 
       <div class="search-bar">
-        <el-input
+        <CompatInput
           v-model="searchKeyword"
           :placeholder="t('procurement.orders_list.placeholder_15a4b9dd53fc')"
           clearable
@@ -1543,7 +1547,7 @@ async function handleAiFill(params: TableRow) {
           />
         </CompatSelect>
         <UButton color="primary" @click="handleSearch">{{ t('procurement.orders_list.action_44ce7ae909bb') }}</UButton>
-        <el-button :icon="Refresh" @click="handleRefresh">{{ t('procurement.orders_list.action_cb5d682bac3d') }}</el-button>
+        <CompatButton :icon="Refresh" @click="handleRefresh">{{ t('procurement.orders_list.action_cb5d682bac3d') }}</CompatButton>
         <ListColumnSelector
           v-model="procurementVisibleColumns"
           :columns="procurementColumnOptions"
@@ -1603,9 +1607,9 @@ async function handleAiFill(params: TableRow) {
           :filter-multiple="false"
         >
           <template #default="{ row }">
-            <el-tag size="small" :type="row.purchaseType === 'URGENT' ? 'danger' : ''">
+            <CompatTag size="small" :type="row.purchaseType === 'URGENT' ? 'danger' : ''">
               {{ row.purchaseType === 'DIRECT' ? t('procurement.orders_list.text_3f995fd2410c') : row.purchaseType === 'URGENT' ? t('procurement.orders_list.text_0efa477b24b1') : t('procurement.orders_list.text_a1108b489091') }}
-            </el-tag>
+            </CompatTag>
           </template>
         </el-table-column>
         <el-table-column
@@ -1647,9 +1651,9 @@ async function handleAiFill(params: TableRow) {
           :filter-multiple="false"
         >
           <template #default="{ row }">
-            <el-tag :type="(getPurchaseOrderStatusTier(row.status)?.tagType) || 'info'" size="small">
+            <CompatTag :type="(getPurchaseOrderStatusTier(row.status)?.tagType) || 'info'" size="small">
               {{ getPurchaseOrderStatusTier(row.status)?.tierLabel || enumLabel(row.status) }}
-            </el-tag>
+            </CompatTag>
           </template>
         </el-table-column>
         <!--
@@ -1661,7 +1665,7 @@ async function handleAiFill(params: TableRow) {
           <template #header>
             <span style="display: inline-flex; align-items: center; gap: 4px;">
               {{ t('procurement.orders_list.text_c7225dbf105e') }}
-              <el-tooltip placement="top">
+              <CompatTooltip placement="top">
                 <template #content>
                   <div style="line-height: 1.6;">
                     <div><b>{{ t('procurement.orders_list.text_39932f24fe11') }}</b>{{ t('procurement.orders_list.text_65fa9a98700e') }}</div>
@@ -1671,7 +1675,7 @@ async function handleAiFill(params: TableRow) {
                   </div>
                 </template>
                 <span style="cursor: help; color: var(--text-color-secondary, #909399); font-size: 12px;"><QuestionFilled /></span>
-              </el-tooltip>
+              </CompatTooltip>
             </span>
           </template>
           <template #default="{ row }">
@@ -1690,9 +1694,9 @@ async function handleAiFill(params: TableRow) {
               <UButton color="primary" variant="link" size="sm" @click="goDetail(row.id)">{{ t('procurement.orders_list.action_979a332955c8') }}</UButton>
               <!-- P0 (六扇门 May 7 transcript): 下载 PDF 供货单 (含 Code128 + QR 条码) -->
               <!-- M-3 (2026-08-20): DRAFT 还没提交/审批, 不能先把对外供货单发出去 -->
-              <el-button v-if="canDownloadSupplyOrder(row.status)" type="info" link size="small" :icon="Download"
+              <CompatButton v-if="canDownloadSupplyOrder(row.status)" type="info" link size="small" :icon="Download"
                 :loading="pdfDownloadingIds.has(String(row.id))"
-                @click="handleDownloadPdf(row)">{{ t('procurement.orders_list.action_2e38b5feb804') }}</el-button>
+                @click="handleDownloadPdf(row)">{{ t('procurement.orders_list.action_2e38b5feb804') }}</CompatButton>
               <UButton v-if="canSubmitPurchaseOrder(row.status, canWrite)" color="warning" variant="link" size="sm" @click="handleAction(row.id, 'submit')">{{ t('procurement.orders_list.action_08a85f4ab4ba') }}</UButton>
               <RowActionMenu
                 :actions="moreRowActionsFor(row)"
@@ -1723,17 +1727,17 @@ async function handleAiFill(params: TableRow) {
 
     <!-- May 7 2026 用户反馈: "新建采购订单需要把页面放大,要不然很多明细的话是很小的".
          改全屏 dialog (full-screen modal),明细行有充足空间. -->
-    <el-dialog :model-value="dialogVisible" :title="`${isEditing ? '编辑草稿' : '新建'}${label('purchaseOrder')}`" fullscreen destroy-on-close @update:model-value="(open: boolean) => { if (!open) closeOrderEditor() }">
+    <CompatDialog :model-value="dialogVisible" :title="`${isEditing ? '编辑草稿' : '新建'}${label('purchaseOrder')}`" fullscreen destroy-on-close @update:model-value="(open: boolean) => { if (!open) closeOrderEditor() }">
       <CompatForm :model="form" label-width="100px">
         <CompatFormItem :label="label('supplier')" required>
-          <el-select
+          <CompatSelect
             v-model="form.supplierId"
             :placeholder="t('procurement.orders_list.placeholder_bb51358fc7b9')"
             filterable
             :filter-method="handleSupplierFilter"
             :disabled="supplierLocked"
             :loading="dropdownsRefreshing"
-            loading-text="正在更新供应商列表…"
+            :loading-text="t('procurement.orders_list.loading_text_a46aa2a58722')"
             data-testid="purchase-supplier-select"
             style="width: 100%"
             @change="onSupplierChange"
@@ -1743,13 +1747,13 @@ async function handleAiFill(params: TableRow) {
             <!-- R-4 (2026-08-20): 自定义 filter-method 接拼音/首字母搜索 (见 handleSupplierFilter),
                  v-for 改成喂 filteredSuppliers 而不是原始 suppliers —— filter-method 场景下
                  el-select 内建的字面正则过滤会被整个关掉, 过滤结果必须由调用方自己维护. -->
-            <el-option
+            <CompatOption
               v-for="s in filteredSuppliers"
               :key="s.id"
               :label="s.shortName ? `${s.shortName}（${s.name}）` : s.name"
               :value="s.id"
             />
-          </el-select>
+          </CompatSelect>
           <UpstreamMissingHint
             v-if="suppliers.length === 0"
             :description="t('procurement.orders_list.description_43e4597fea53')"
@@ -1760,7 +1764,7 @@ async function handleAiFill(params: TableRow) {
             @action="goCreate('/procurement/suppliers')"
           />
           <!-- D-S411R-01: 缺料自动生成的草稿没有供应商; 告诉采购员这里能补、补了明细不会丢。 -->
-          <el-alert
+          <CompatAlert
             v-if="backfillingDraftSupplier && !form.supplierId"
             data-testid="purchase-draft-supplier-backfill-hint"
             type="info"
@@ -1769,7 +1773,7 @@ async function handleAiFill(params: TableRow) {
             :title="`这张采购草稿还没有供应商，提交前请先在这里选择。选好后明细（${draftLineSummary}）会按原料自动对应到该供应商，数量保持不变。`"
             style="margin-top: 8px"
           />
-          <el-alert
+          <CompatAlert
             v-if="backfillingDraftSupplier && form.supplierId && unmatchedDraftMaterials.length > 0"
             data-testid="purchase-draft-supplier-unmatched"
             type="warning"
@@ -1780,27 +1784,27 @@ async function handleAiFill(params: TableRow) {
           />
         </CompatFormItem>
         <CompatFormItem :label="t('procurement.orders_list.label_de15b8bf38f4')">
-          <el-radio-group v-model="form.purchaseType">
-            <el-radio value="DIRECT">{{ t('procurement.orders_list.text_ba6852c021fe') }}</el-radio>
-            <el-radio value="HQ_UNIFIED">{{ t('procurement.orders_list.text_8b53dd35dea5') }}</el-radio>
-            <el-radio value="URGENT">{{ t('procurement.orders_list.text_3560617612dd') }}</el-radio>
-          </el-radio-group>
+          <CompatRadioGroup v-model="form.purchaseType">
+            <CompatRadio value="DIRECT">{{ t('procurement.orders_list.text_ba6852c021fe') }}</CompatRadio>
+            <CompatRadio value="HQ_UNIFIED">{{ t('procurement.orders_list.text_8b53dd35dea5') }}</CompatRadio>
+            <CompatRadio value="URGENT">{{ t('procurement.orders_list.text_3560617612dd') }}</CompatRadio>
+          </CompatRadioGroup>
         </CompatFormItem>
         <CompatFormItem :label="t('procurement.orders_list.label_bb3f0d3c2355')">
-          <el-select v-model="form.relatedSalesOrderId" :placeholder="t('procurement.orders_list.placeholder_b59956f513d9')" filterable clearable :loading="dropdownsRefreshing" loading-text="正在更新销售订单列表…" style="width: 100%">
-            <el-option
+          <CompatSelect v-model="form.relatedSalesOrderId" :placeholder="t('procurement.orders_list.placeholder_b59956f513d9')" filterable clearable :loading="dropdownsRefreshing" :loading-text="t('procurement.orders_list.loading_text_21d422ae1c1e')" style="width: 100%">
+            <CompatOption
               v-for="so in salesOrders"
               :key="so.id"
               :label="`${so.orderNumber} - ${so.customerName || so.customer?.name || ''}`"
               :value="so.id"
             />
-          </el-select>
+          </CompatSelect>
         </CompatFormItem>
         <CompatFormItem :label="t('procurement.orders_list.label_d57fee96cba3')">
           <CompatDatePicker v-model="form.expectedDeliveryDate" type="date" value-format="YYYY-MM-DD" />
         </CompatFormItem>
         <CompatFormItem :label="t('procurement.orders_list.label_a9d0edf1196c')">
-          <el-input
+          <CompatInput
             v-model="form.contractNumber"
             :placeholder="t('procurement.orders_list.placeholder_be41dc7930b7')"
             :maxlength="100"
@@ -1819,7 +1823,7 @@ async function handleAiFill(params: TableRow) {
           </CompatSelect>
         </CompatFormItem>
         <CompatFormItem :label="t('procurement.orders_list.label_fed85d90aa29')">
-          <el-input-number
+          <CompatInputNumber
             v-model="form.invoiceReminderDays"
             :min="0"
             :max="365"
@@ -1829,12 +1833,12 @@ async function handleAiFill(params: TableRow) {
           <span style="margin-left: 8px; color: #909399; font-size: 13px">{{ t('procurement.orders_list.text_34d5797b088b') }}</span>
         </CompatFormItem>
         <CompatFormItem :label="t('procurement.orders_list.label_daede9881787')">
-          <el-input v-model="form.remark" type="textarea" :rows="2" />
+          <CompatInput v-model="form.remark" type="textarea" :rows="2" />
         </CompatFormItem>
         <CanvasDynamicFields v-model="form.customFields" module-code="purchase_order" />
         <template v-if="!isEditing">
           <USeparator>{{ t('procurement.orders_list.text_c7225dbf105e') }}</USeparator>
-          <el-alert
+          <CompatAlert
             v-if="createdOrderId"
             type="warning"
             :closable="false"
@@ -1853,7 +1857,7 @@ async function handleAiFill(params: TableRow) {
           />
         </template>
         <USeparator>{{ label('rawMaterial') }}{{ t('procurement.orders_list.text_206ea896472e') }}</USeparator>
-        <el-alert
+        <CompatAlert
           v-if="form.supplierId && supplierMaterialRelations.length === 0"
           type="warning"
           :closable="false"
@@ -1893,7 +1897,7 @@ async function handleAiFill(params: TableRow) {
         <div class="item-row">
           <!-- 缺陷 13 第二处: 拼音/首字母搜索 (与本页供应商下拉口径一致)。
                filter-method 关掉内建过滤 ⇒ v-for 走 filteredMaterialRelations。 -->
-          <el-select
+          <CompatSelect
             v-model="item.supplierMaterialId"
             :placeholder="t('procurement.orders_list.placeholder_32754003b885')"
             filterable
@@ -1905,7 +1909,7 @@ async function handleAiFill(params: TableRow) {
             @change="onSupplierMaterialChange(item)"
             @visible-change="handleMaterialRelationVisibleChange"
           >
-            <el-option
+            <CompatOption
               v-for="relation in filteredMaterialRelations"
               :key="relation.id"
               :label="`${relation.materialName}${relation.supplierMaterialCode ? ` · ${relation.supplierMaterialCode}` : ''}`"
@@ -1944,7 +1948,7 @@ async function handleAiFill(params: TableRow) {
                 </UButton>
               </div>
             </template>
-          </el-select>
+          </CompatSelect>
           <CompatSelect
             v-model="item.purchasePackagingSpecId"
             :placeholder="specsForItem(item).length > 0 ? t('procurement.orders_list.placeholder_5828fdf4112f') : t('procurement.orders_list.placeholder_b95ca25b9550')"
@@ -1959,10 +1963,10 @@ async function handleAiFill(params: TableRow) {
               :value="spec.id"
             />
           </CompatSelect>
-          <el-input-number v-model="item.quantity" :min="0.01" :precision="3" :placeholder="t('procurement.orders_list.placeholder_f26eddda0778')" controls-position="right" style="width: 140px" />
-          <el-input :model-value="displayUnit(item.unit) || '-'" disabled style="width: 90px" />
+          <CompatInputNumber v-model="item.quantity" :min="0.01" :precision="3" :placeholder="t('procurement.orders_list.placeholder_f26eddda0778')" controls-position="right" style="width: 140px" />
+          <CompatInput :model-value="displayUnit(item.unit) || '-'" disabled style="width: 90px" />
           <div class="price-input-cell" style="width: 158px">
-            <el-input-number
+            <CompatInputNumber
               v-model="item.taxIncludedUnitPrice"
               :min="0"
               :precision="2"
@@ -1971,17 +1975,17 @@ async function handleAiFill(params: TableRow) {
               style="width: 130px"
               @update:model-value="onTaxIncludedPriceEdited(item)"
             />
-            <el-tooltip placement="top">
+            <CompatTooltip placement="top">
               <template #content>
                 {{ priceSourceLabel(item.priceSource) }} {{ t('procurement.orders_list.text_e5cf618beb9a') }}
                 {{ item.unitPrice == null ? '-' : item.unitPrice }} {{ t('procurement.orders_list.text_b8adbb848752') }}{{ displayUnit(item.priceUnit) || '-' }}
               </template>
               <span :class="['price-source-icon', { 'price-source-icon--missing': item.priceSource === 'MISSING' }]"><QuestionFilled /></span>
-            </el-tooltip>
+            </CompatTooltip>
           </div>
           <div class="tax-select-cell" style="width: 110px">
-            <el-tooltip :disabled="!validateTaxRate(item.taxRate)" :content="validateTaxRate(item.taxRate) || ''" placement="top">
-              <el-select
+            <CompatTooltip :disabled="!validateTaxRate(item.taxRate)" :content="validateTaxRate(item.taxRate) || ''" placement="top">
+              <CompatSelect
                 :model-value="item.taxRate"
                 :placeholder="t('procurement.orders_list.placeholder_dda4ec5efe8b')"
                 filterable
@@ -1991,14 +1995,14 @@ async function handleAiFill(params: TableRow) {
                 :class="{ 'is-error-select': validateTaxRate(item.taxRate) }"
                 @update:model-value="onTaxRateEdited(item, $event)"
               >
-                <el-option
+                <CompatOption
                   v-for="opt in commonTaxRateOptions"
                   :key="opt.value"
                   :label="opt.label"
                   :value="opt.value"
                 />
-              </el-select>
-            </el-tooltip>
+              </CompatSelect>
+            </CompatTooltip>
           </div>
           <UInput
             v-model="item.contractNumber"
@@ -2035,7 +2039,7 @@ async function handleAiFill(params: TableRow) {
           {{ createdOrderId ? (attachmentQueue.failed ? t('procurement.orders_list.text_5cf264614b94') : t('procurement.orders_list.text_c0b3fbff51cc')) : (isEditing ? t('procurement.orders_list.text_991bb7cfe5a8') : t('procurement.orders_list.text_cde2cd071d25')) }}
         </UButton>
       </template>
-    </el-dialog>
+    </CompatDialog>
 
     <!-- AI 对话录入 -->
     <AiEntryDrawer

@@ -46,6 +46,6 @@ describe('procurement order PDF buttons', () => {
     const source = sourceWithChinese(readView('list.vue'));
 
     expect(source).toContain('params: { external: true }');
-    expect(source).toMatch(/handleDownloadPdf\(row\)">对外供货单<\/(el-button|UButton)>/);
+    expect(source).toMatch(/handleDownloadPdf\(row\)">对外供货单<\/(el-button|UButton|CompatButton)>/);
   });
 });

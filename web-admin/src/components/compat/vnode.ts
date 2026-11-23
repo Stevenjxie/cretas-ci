@@ -1,7 +1,7 @@
 import { Comment, Fragment, isVNode, type VNode } from 'vue';
 
-export function slotNodes(nodes: VNode[]): VNode[] {
-  return nodes.flatMap(node => {
+export function slotNodes(nodes: VNode | VNode[]): VNode[] {
+  return (Array.isArray(nodes) ? nodes : [nodes]).flatMap(node => {
     if (node.type === Fragment && Array.isArray(node.children)) return slotNodes(node.children.filter(isVNode));
     return node.type === Comment ? [] : [node];
   });

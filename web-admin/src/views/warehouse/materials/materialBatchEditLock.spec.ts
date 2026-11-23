@@ -96,7 +96,7 @@ describe('批次编辑不再允许直接改账实数量 (owner 2026-08-20 内控
    * input-number / select —— 而入库日期用的是 el-date-picker, 也就是说
    * **就算它没被 disable, 这条断言也读不到**。量错了控件类型 = 量了个寂寞。
    */
-  const CONTROL_RE = /<(?:el-(?:input-number|select|date-picker)|CompatSelect|CompatDatePicker|UInput)[^>]*v-model="formData\.[^"]+"[^>]*>/g;
+  const CONTROL_RE = /<(?:el-(?:input-number|select|date-picker)|CompatSelect|CompatDatePicker|CompatInputNumber|CompatInput|UInput)[^>]*v-model="formData\.[^"]+"[^>]*>/g;
 
   it('账实字段在编辑态下是只读的', () => {
     // 界面层的第二道: 光不发还不够, 输入框还开着会让用户以为改成功了。

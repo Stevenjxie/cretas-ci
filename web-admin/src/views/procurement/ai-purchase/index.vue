@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { CompatInput } from '@/components/compat';
+
 import { CompatAlert, CompatDatePicker, CompatForm, CompatFormItem, CompatOption, CompatSelect } from '@/components/compat';
 import { useCompatMessages } from '@/components/compat/messages';
 const { ElMessage } = useCompatMessages();
@@ -245,7 +247,7 @@ async function submitPreview(): Promise<void> {
     recoveryVersion.value = null;
     previewResponse.value = response;
     localStorage.setItem(storageKey.value, JSON.stringify({ grantId: id }));
-  } catch (error) { if (isCurrent(scope, run)) ElMessage.error(error instanceof Error ? error.message : '采购预览失败'); }
+  } catch (error) { if (isCurrent(scope, run)) ElMessage.error(error instanceof Error ? error.message : t('procurement.ai_purchase_index.message_7470023ef1d0')); }
   finally { if (isCurrent(scope, run)) loading.value = false; }
 }
 
@@ -451,7 +453,7 @@ onBeforeUnmount(() => { mounted = false; generation += 1; });
         <CompatFormItem :label="t('procurement.ai_purchase_index.label_9401d14fdcb4')"><CompatSelect v-model="form.taxRate" :disabled="!recoveryReady || previewed || Boolean(blockedReason)"><CompatOption label="0%" value="0" /><CompatOption label="13%" value="13" /></CompatSelect></CompatFormItem>
         <CompatFormItem :label="t('procurement.ai_purchase_index.label_c2fe0a2fa65d')"><UInput v-model="form.amountCap" type="number" :disabled="!recoveryReady || previewed || Boolean(blockedReason)" /></CompatFormItem>
         <CompatFormItem :label="t('procurement.ai_purchase_index.label_43b604ae06d6')"><CompatDatePicker v-model="form.expectedDeliveryDate" type="date" value-format="YYYY-MM-DD" :disabled="!recoveryReady || previewed || Boolean(blockedReason)" /></CompatFormItem>
-        <CompatFormItem :label="t('procurement.ai_purchase_index.label_daede9881787')"><el-input v-model="form.remark" type="textarea" :disabled="!recoveryReady || previewed || Boolean(blockedReason)" /></CompatFormItem>
+        <CompatFormItem :label="t('procurement.ai_purchase_index.label_daede9881787')"><CompatInput v-model="form.remark" type="textarea" :disabled="!recoveryReady || previewed || Boolean(blockedReason)" /></CompatFormItem>
       </CompatForm>
       <div class="snapshot" :aria-label="t('procurement.ai_purchase_index.aria_label_007b9237263c')"><span>{{ t('procurement.ai_purchase_index.text_51b7df601832') }}{{ supplierName }}</span><span>{{ t('procurement.ai_purchase_index.text_af6d15773688') }}{{ materialName }}</span><span>{{ t('procurement.ai_purchase_index.text_3a55379b7d5d') }}{{ amountText.net }} CNY</span><span>{{ t('procurement.ai_purchase_index.text_8426cec51e56') }}{{ amountText.tax }} CNY</span><strong>{{ t('procurement.ai_purchase_index.text_6ca6138fb2ae') }}{{ amountText.gross }} CNY</strong></div>
       <div class="actions"><UButton color="primary" :loading="loading" :disabled="!recoveryReady || previewed || Boolean(blockedReason)" @click="submitPreview">{{ t('procurement.ai_purchase_index.action_59044824da36') }}</UButton></div>

@@ -1,3 +1,4 @@
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import { describe, it, expect, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 
@@ -35,7 +36,7 @@ import ShortageCases from '../index.vue';
 
 async function openAndPropose(response: unknown) {
   proposeRescheduleMock.mockResolvedValue(response);
-  const wrapper = mount(ShortageCases, { global: { stubs: { 'el-table-column': true } } });
+  const wrapper = mount(ShortageCases, { global: { stubs: { ...nuxtPilotStubs, 'el-table-column': true } } });
   await flushPromises();
   const vm = wrapper.vm as unknown as {
     openDetail: (row: { id: string }) => Promise<void>;

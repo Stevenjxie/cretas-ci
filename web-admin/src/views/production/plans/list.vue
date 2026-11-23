@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import { CompatTimeline, CompatTimelineItem } from '@/components/compat';
+
+import { CompatButton, CompatCheckbox, CompatCheckboxGroup, CompatCol, CompatDivider, CompatDrawer, CompatDropdown, CompatDropdownItem, CompatDropdownMenu, CompatEmpty, CompatInput, CompatInputNumber, CompatLink, CompatPopover, CompatRadio, CompatRadioGroup, CompatRow, CompatSwitch, CompatTabPane, CompatTabs, CompatTag, CompatTooltip } from '@/components/compat';
+
 import { CompatAlert, CompatDatePicker, CompatDescriptions, CompatDescriptionsItem, CompatDialog, CompatForm, CompatFormItem, CompatOption, CompatPagination, CompatSelect, CompatTable, CompatTableColumn } from '@/components/compat';
 import { useCompatMessages } from '@/components/compat/messages';
 const { ElMessage, ElMessageBox } = useCompatMessages();
@@ -16,7 +20,6 @@ import { usePermissionStore } from '@/store/modules/permission';
 import { useProductionPlanCustomerReadAccess } from './productionPlanCustomerReadAccess';
 import type { ProductionPlanCustomerOption } from './productionPlanCustomerSelection';
 import { get, post, put } from '@/api/request';
-import { ElSelect } from 'element-plus';
 import { pickPrefilled, readReadinessPrefill } from '@/views/factory-readiness/readinessPrefill';
 import {
   DEFAULT_OVER_RECEIVE_RULE,
@@ -1020,7 +1023,7 @@ async function loadSelectableSalesOrders() {
       if (res.success && Array.isArray(res.data)) {
         selectableSalesOrders.value = res.data;
       } else if (res.success === false) {
-        ElMessage.error(res.message || '加载销售订单失败');
+        ElMessage.error(res.message || t('production.plans_list.message_537cbf7820e8'));
       }
     } catch (e) {
       // UX polish (2026-05-20): interceptor handles 4xx/5xx with backend message;
@@ -1047,7 +1050,7 @@ function handleSourceTypeChange(val: string) {
 
 // 「来源销售订单」校验失败态 — 防呆: 空字段红框锚定 + 自动聚焦, 不只弹个 toast 让用户自己找。
 const sourceOrderIdError = ref(false);
-const sourceOrderSelectRef = ref<InstanceType<typeof ElSelect> | null>(null);
+const sourceOrderSelectRef = ref<{ focus: () => void } | null>(null);
 
 // P0-12: 当前选中订单的可选产品行
 const selectedOrderItems = computed<TableRow[]>(() => {
@@ -1141,7 +1144,7 @@ async function loadData() {
       void loadMaterialAdvisories(tableData.value);
       void loadSettlementStatuses(tableData.value);
     } else if (response.success === false) {
-      ElMessage.error(response.message || '加载生产计划失败');
+      ElMessage.error(response.message || t('production.plans_list.message_970c2379228e'));
     }
   } catch (error: any) {
     // Interceptor already shows specific sticky toast for ApiError.
@@ -1256,7 +1259,7 @@ async function loadProductTypes() {
     if (response.success && response.data) {
       productTypes.value = response.data.content || response.data || [];
     } else if (response.success === false) {
-      ElMessage.error(response.message || '加载产品类型失败');
+      ElMessage.error(response.message || t('production.plans_list.message_781dfe4b709b'));
     }
   } catch (error: any) {
     console.error('加载产品类型失败:', error);
@@ -1759,7 +1762,7 @@ async function submitPlan() {
           throw error;
         }
         await ElMessageBox.confirm(
-          duplicate.response?.data?.message || duplicate.message || '近期存在内容相同的生产计划，仍要继续创建吗？',
+          duplicate.response?.data?.message || duplicate.message || t('production.plans_list.message_a13b21ebc75a'),
           t('production.plans_list.message_6af3054656fe'),
           {
             type: 'warning',
@@ -1779,7 +1782,7 @@ async function submitPlan() {
         dialogVisible.value = false;
         loadData();
       } else {
-        ElMessage.error(response.message || '创建失败');
+        ElMessage.error(response.message || t('production.plans_list.message_7e6a71efbf63'));
       }
     } catch (error: any) {
       console.error('[以销定产批量建计划失败]', error);
@@ -1800,8 +1803,8 @@ async function submitPlan() {
       ElMessage.warning(hint
         ? `这个成品由联产工艺图产出，需要把 ${hint.extraNames.join('、')} 一起选上`
         : planForm.value.targetFinishedGoodIds.length === 1
-          ? '未找到覆盖该产品的工序 Workflow，请前往 Workflow 配置'
-          : '未找到共享的工序 Workflow，请分开创建生产计划');
+          ? t('production.plans_list.message_8360d3c955d9')
+          : t('production.plans_list.message_9a65c5b389c0'));
     } else {
       ElMessage.warning(t('production.plans_list.message_25c17fc65350'));
     }
@@ -1865,7 +1868,7 @@ async function submitPlan() {
         throw error;
       }
       await ElMessageBox.confirm(
-        duplicate.response?.data?.message || duplicate.message || '近期存在内容相同的生产计划，仍要继续创建吗？',
+        duplicate.response?.data?.message || duplicate.message || t('production.plans_list.message_a13b21ebc75a'),
         t('production.plans_list.message_6af3054656fe'),
         {
           type: 'warning',
@@ -1882,11 +1885,11 @@ async function submitPlan() {
     }
     if (response.success) {
       const createdPlanNumber = (response.data as { planNumber?: string } | undefined)?.planNumber;
-      ElMessage.success(createdPlanNumber ? `创建成功：${createdPlanNumber}` : '创建成功');
+      ElMessage.success(createdPlanNumber ? `创建成功：${createdPlanNumber}` : t('production.plans_list.message_1ab62884f4ee'));
       dialogVisible.value = false;
       loadData();
     } else {
-      ElMessage.error(response.message || '创建失败');
+      ElMessage.error(response.message || t('production.plans_list.message_7e6a71efbf63'));
     }
   } catch (error: unknown) {
     // 409 WORKFLOW_RESOLUTION_NOT_COVERED: 双保险 — interceptor 已弹 sticky toast,
@@ -1895,7 +1898,7 @@ async function submitPlan() {
     if (err?.status === 409 && err?.code === 'WORKFLOW_SELECTED_VERSION_CHANGED') {
       resetWorkflowResolutionState();
       ElMessageBox.alert(
-        err.message || '所选 Workflow 已被切换或失效，请重新选择',
+        err.message || t('production.plans_list.message_7a00e1deb798'),
         t('production.plans_list.message_4cc14707b3f1'),
         { confirmButtonText: t('production.plans_list.confirmbuttontext_52332b5bd714'), type: 'warning' },
       ).then(() => {
@@ -1904,8 +1907,8 @@ async function submitPlan() {
     } else if (err?.status === 409 && err?.code === 'WORKFLOW_RESOLUTION_NOT_COVERED') {
       ElMessageBox.confirm(
         err.message || (planForm.value.targetFinishedGoodIds.length === 1
-          ? '未找到覆盖该产品的工序 Workflow，请前往 Workflow 配置'
-          : '未找到共享的工序 Workflow，请分开创建生产计划'),
+          ? t('production.plans_list.message_8360d3c955d9')
+          : t('production.plans_list.message_9a65c5b389c0')),
         t('production.plans_list.message_cffe26226a5e'),
         { confirmButtonText: t('production.plans_list.confirmbuttontext_2195342e2da0'), cancelButtonText: t('production.plans_list.cancelbuttontext_2cd0f3be8738'), type: 'warning' }
       ).then(() => {
@@ -1930,7 +1933,7 @@ async function handleStart(row: TableRow) {
       ElMessage.success(t('production.plans_list.message_e15a89c1dbfa'));
       loadData();
     } else {
-      ElMessage.error(response.message || '操作失败');
+      ElMessage.error(response.message || t('production.plans_list.message_0c3b4cf7aa25'));
     }
   } catch (error: any) {
     // S4-08: 工厂开了「缺料时拦开工」, 后端以 SHORTAGE_CASE_OPEN 拦下 —— 由强制开工对话框一处说明缺什么,
@@ -2002,7 +2005,7 @@ async function forceStart(row: TableRow, detail?: string) {
       ElMessage.success(t('production.plans_list.message_8dc911e41419'));
       loadData();
     } else {
-      ElMessage.error(response.message || '操作失败');
+      ElMessage.error(response.message || t('production.plans_list.message_0c3b4cf7aa25'));
     }
   } catch (error: any) {
     if (error !== 'cancel') console.error('[强制开工失败]', error);
@@ -2931,7 +2934,7 @@ async function submitComplete() {
       payload,
     );
     if (response.success) {
-      ElMessage.success(response.message || '生产结单已提交，下一步请仓库确认入库');
+      ElMessage.success(response.message || t('production.plans_list.message_ae2de9f9d059'));
       completeDialogVisible.value = false;
       searchForm.value.status = 'COMPLETED';
       loadData();
@@ -3290,7 +3293,7 @@ async function submitWarehouseReceipt() {
       varianceNote: receiptForm.value.varianceNote || null,
     });
     if (res.success) {
-      ElMessage.success(res.data?.message || res.message || '仓库已确认入库');
+      ElMessage.success(res.data?.message || res.message || t('production.plans_list.message_2ad844012176'));
       receiptDialogVisible.value = false;
       await loadData();
     } else {
@@ -3366,7 +3369,7 @@ async function submitTransitClearing() {
       clearingNote: clearingForm.value.clearingNote || null,
     });
     if (res.success) {
-      ElMessage.success(res.data?.message || res.message || '中转挂账已清账');
+      ElMessage.success(res.data?.message || res.message || t('production.plans_list.message_68ba15729a1d'));
       const rowId = String(clearingRow.value.id);
       if (settlementStatusMap.value[rowId]) {
         settlementStatusMap.value[rowId] = {
@@ -3442,7 +3445,7 @@ async function submitCancel() {
       cancelDialogVisible.value = false;
       loadData();
     } else {
-      ElMessage.error(response.message || '操作失败');
+      ElMessage.error(response.message || t('production.plans_list.message_0c3b4cf7aa25'));
     }
   } catch (error: any) {
     if (error !== 'cancel') console.error('[提交失败]', error);
@@ -3703,13 +3706,13 @@ async function handleRepinAuthority(row: TableRow) {
   try {
     const res = await repinPlanAuthority(factoryId.value, planId)
     if (res.success) {
-      ElMessage.success(res.message || '已更新到当前生效配方')
+      ElMessage.success(res.message || t('production.plans_list.message_0f90bf8cb457'))
       await loadData()
     } else {
-      ElMessage.error(res.message || '更新失败')
+      ElMessage.error(res.message || t('production.plans_list.message_ec99e5c45d64'))
     }
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '更新失败')
+    ElMessage.error(error instanceof Error ? error.message : t('production.plans_list.message_ec99e5c45d64'))
   }
 }
 
@@ -3743,7 +3746,7 @@ async function handleInterimSettle(row: TableRow) {
   try {
     const res = await interimSettle(factoryId.value, planId, note);
     if (res.success) {
-      ElMessage.success(res.data?.message as string || res.message || '已小结，计划继续挂起');
+      ElMessage.success(res.data?.message as string || res.message || t('production.plans_list.message_7b83c0403051'));
       loadData();
     } else {
       ElMessage({ message: res.message || '小结失败', type: 'error', duration: 0, showClose: true });
@@ -3790,7 +3793,7 @@ async function handleReverseInterimSettle(row: TableRow) {
   try {
     const res = await requestReverseInterimSettle(factoryId.value, planId, reason);
     if (res.success) {
-      ElMessage.success(res.message || '已提交撤销申请，待审批');
+      ElMessage.success(res.message || t('production.plans_list.message_4bc2b064293c'));
       loadData();
     } else {
       // sticky + 后端原样 message (含超时 WINDOW_EXPIRED / 下游已消耗 blocking 引用)
@@ -3833,7 +3836,7 @@ async function handleApproveReversal(reqRow: InterimSettleReversalRequest) {
   try {
     const res = await approveReversalRequest(factoryId.value, reqRow.id);
     if (res.success) {
-      ElMessage.success(res.message || '撤销申请已审批，小结已撤销');
+      ElMessage.success(res.message || t('production.plans_list.message_8a4ff37d266c'));
       await loadReversalRequests();
       loadData();
     } else {
@@ -3864,7 +3867,7 @@ async function handleRejectReversal(reqRow: InterimSettleReversalRequest) {
   try {
     const res = await rejectReversalRequest(factoryId.value, reqRow.id, reason);
     if (res.success) {
-      ElMessage.success(res.message || '撤销申请已驳回');
+      ElMessage.success(res.message || t('production.plans_list.message_5279c5fed6dd'));
       await loadReversalRequests();
     } else {
       ElMessage({ message: res.message || '驳回失败', type: 'error', duration: 0, showClose: true });
@@ -3897,7 +3900,7 @@ async function handleStopProduction(row: TableRow) {
   try {
     const res = await stopProduction(factoryId.value, planId);
     if (res.success) {
-      ElMessage.success(res.data?.message as string || res.message || '已停产，计划已关闭');
+      ElMessage.success(res.data?.message as string || res.message || t('production.plans_list.message_aa81ab58eef2'));
       loadData();
     } else {
       ElMessage({ message: res.message || '停产失败', type: 'error', duration: 0, showClose: true });
@@ -3933,7 +3936,7 @@ async function handleCreateBatch(row: TableRow) {
       ElMessage.success(`批次创建成功！批次号: ${batch?.batchNumber || ''}`);
       loadData();
     } else {
-      ElMessage.error(response.message || '转换失败');
+      ElMessage.error(response.message || t('production.plans_list.message_0567fe6493c4'));
     }
   } catch (error: any) {
     // Interceptor already shows specific sticky toast for ApiError (request.ts).
@@ -4231,7 +4234,7 @@ async function loadReferenceData() {
     if (supsRes?.data) {
       supervisors.value = Array.isArray(supsRes.data) ? supsRes.data : (supsRes.data as TableRow).content || [];
     } else if (supsRes && !supsRes.success) {
-      ElMessage.error(supsRes.message || '加载主管数据失败');
+      ElMessage.error(supsRes.message || t('production.plans_list.message_fea90ae91fee'));
     }
   } catch (e: any) {
     console.warn('Failed to load reference data:', e);
@@ -4423,54 +4426,55 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
               class="native-file-input"
               @change="handleNativeImportChange"
             >
-            <el-dropdown trigger="click" @command="handleDataCommand">
-              <el-button :icon="Download">
+            <!-- @vue-generic {"import" | "export" | "template"} -->
+            <CompatDropdown trigger="click" @command="handleDataCommand">
+              <CompatButton :icon="Download">
                 {{ t('production.plans_list.action_1e875ae1f22f') }}<span class="el-icon--right"><ArrowDown /></span>
-              </el-button>
+              </CompatButton>
               <template #dropdown>
-                <el-dropdown-menu>
-                  <el-dropdown-item command="template">{{ t('production.plans_list.text_38c9b17b2e1c') }}</el-dropdown-item>
-                  <el-dropdown-item v-if="canWrite" command="import">{{ t('production.plans_list.text_b7fde3468e34') }}</el-dropdown-item>
-                  <el-dropdown-item command="export">{{ t('production.plans_list.text_74523ee77314') }}</el-dropdown-item>
-                </el-dropdown-menu>
+                <CompatDropdownMenu>
+                  <CompatDropdownItem command="template">{{ t('production.plans_list.text_38c9b17b2e1c') }}</CompatDropdownItem>
+                  <CompatDropdownItem v-if="canWrite" command="import">{{ t('production.plans_list.text_b7fde3468e34') }}</CompatDropdownItem>
+                  <CompatDropdownItem command="export">{{ t('production.plans_list.text_74523ee77314') }}</CompatDropdownItem>
+                </CompatDropdownMenu>
               </template>
-            </el-dropdown>
-            <el-dropdown
+            </CompatDropdown>
+            <CompatDropdown
               v-if="productionBatchMode && selectedPlans.length > 0"
               trigger="click"
               style="margin-left: 8px;"
-              @command="handleBatchCommand"
+              @command="(command) => { if (command === 'print-work-orders') handleBatchCommand(command); }"
             >
-              <el-button type="info" :icon="Printer">
+              <CompatButton type="info" :icon="Printer">
                 {{ t('production.plans_list.action_c16ea1167b2f') }}{{ selectedPlans.length }})<span class="el-icon--right"><ArrowDown /></span>
-              </el-button>
+              </CompatButton>
               <template #dropdown>
-                <el-dropdown-menu>
-                  <el-dropdown-item command="print-work-orders">
+                <CompatDropdownMenu>
+                  <CompatDropdownItem command="print-work-orders">
                     {{ t('production.plans_list.text_938f21ea2113') }}
-                  </el-dropdown-item>
-                </el-dropdown-menu>
+                  </CompatDropdownItem>
+                </CompatDropdownMenu>
               </template>
-            </el-dropdown>
-            <el-button v-if="canWrite" type="success" :icon="ChatDotRound" @click="aiEntryVisible = true" style="margin-left: 8px;">
+            </CompatDropdown>
+            <CompatButton v-if="canWrite" type="success" :icon="ChatDotRound" @click="aiEntryVisible = true" style="margin-left: 8px;">
               {{ t('production.plans_list.action_8fc27d018366') }}
-            </el-button>
-            <el-button v-if="canWrite" type="warning" :icon="Plus" @click="handleCreateSecondary" style="margin-left: 8px;">
+            </CompatButton>
+            <CompatButton v-if="canWrite" type="warning" :icon="Plus" @click="handleCreateSecondary" style="margin-left: 8px;">
               {{ t('production.plans_list.action_c863e40ebcc5') }}
-            </el-button>
+            </CompatButton>
             <UButton v-if="canWrite" color="warning" variant="outline" @click="openReversalApproval" style="margin-left: 8px;"
               :title="t('production.plans_list.title_7968cac02ecd')">
               {{ t('production.plans_list.action_e975f9f0b213') }}
             </UButton>
-            <el-button data-testid="production-plan-open-create" v-if="canWrite" type="primary" :icon="Plus" @click="handleCreate" style="margin-left: 8px;">
+            <CompatButton data-testid="production-plan-open-create" v-if="canWrite" type="primary" :icon="Plus" @click="handleCreate" style="margin-left: 8px;">
               {{ t('production.plans_list.action_87bb612bfa59') }}
-            </el-button>
+            </CompatButton>
           </div>
         </div>
       </template>
 
       <div class="search-bar">
-        <el-input
+        <CompatInput
           v-model="searchForm.keyword"
           :placeholder="t('production.plans_list.placeholder_83692df06975')"
           :prefix-icon="Search"
@@ -4491,16 +4495,16 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           <CompatOption :label="t('production.plans_list.label_8c09bfd463a1')" value="COMPLETED" />
           <CompatOption :label="t('production.plans_list.label_a37778f17c5f')" value="CANCELLED" />
         </CompatSelect>
-        <el-button type="primary" :icon="Search" @click="handleSearch">{{ t('production.plans_list.action_44ce7ae909bb') }}</el-button>
-        <el-button :icon="Refresh" @click="handleRefresh">{{ t('production.plans_list.action_cb5d682bac3d') }}</el-button>
-        <el-button
+        <CompatButton type="primary" :icon="Search" @click="handleSearch">{{ t('production.plans_list.action_44ce7ae909bb') }}</CompatButton>
+        <CompatButton :icon="Refresh" @click="handleRefresh">{{ t('production.plans_list.action_cb5d682bac3d') }}</CompatButton>
+        <CompatButton
           :type="productionBatchMode ? 'primary' : 'default'"
           plain
           :icon="Printer"
           @click="toggleProductionBatchMode"
         >
           {{ productionBatchMode ? t('production.plans_list.text_e4015df34b5b') : t('production.plans_list.text_9fc37904e840') }}
-        </el-button>
+        </CompatButton>
         <ListColumnSelector
           v-model="productionVisibleColumnKeys"
           :columns="productionColumnOptions"
@@ -4541,7 +4545,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           <template #default="{ row }">
             <div class="plan-product-cell">
               <span class="plan-product-name">{{ planFinishedProductNames(row).join('、') }}</span>
-              <el-popover
+              <CompatPopover
                 placement="right-start"
                 trigger="hover"
                 :width="780"
@@ -4562,13 +4566,13 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
                     :nodes="rowWorkflowPreviews[String(row.id || '')]?.candidate?.previewNodes"
                     :edges="rowWorkflowPreviews[String(row.id || '')]?.candidate?.previewEdges"
                   />
-                  <el-empty
+                  <CompatEmpty
                     v-else-if="!rowWorkflowPreviews[String(row.id || '')]?.loading"
                     :description="rowWorkflowPreviews[String(row.id || '')]?.error || t('production.plans_list.description_5f40ac52bb8c')"
                     :image-size="48"
                   />
                 </div>
-              </el-popover>
+              </CompatPopover>
             </div>
           </template>
         </el-table-column>
@@ -4588,10 +4592,10 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
         </el-table-column>
         <el-table-column :label="t('production.plans_list.label_ffb141f8ff73')" width="110" align="center">
           <template #default="{ row }">
-            <el-tag
+            <CompatTag
               size="small"
               :type="productionPlanType(row) === 'ORDER' ? 'primary' : 'info'"
-            >{{ productionPlanTypeLabel(row) }}</el-tag>
+            >{{ productionPlanTypeLabel(row) }}</CompatTag>
           </template>
         </el-table-column>
         <el-table-column
@@ -4615,7 +4619,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           :filter-method="filterProductionStatus"
         >
           <template #default="{ row }">
-            <el-tag
+            <CompatTag
               :type="getStatusType(row.status)"
               size="large"
               effect="dark"
@@ -4623,33 +4627,33 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
               :class="planStatusClass(row.status)"
             >
               {{ getStatusText(row.status) }}
-            </el-tag>
+            </CompatTag>
           </template>
         </el-table-column>
         <el-table-column v-if="isProductionColumnVisible('inventoryStatus')" :label="t('production.plans_list.label_a54c13487c75')" width="125" align="center">
           <template #default="{ row }">
-            <el-tag
+            <CompatTag
               v-if="getSettlementStatus(row)"
               :type="postingStatusType(getSettlementStatus(row)?.postingStatus)"
               size="small"
               effect="plain"
             >
               {{ postingStatusText(getSettlementStatus(row)?.postingStatus) }}
-            </el-tag>
-            <el-tooltip
+            </CompatTag>
+            <CompatTooltip
               v-else-if="isSettlementAbsent(row)"
-              content="本计划走存货生产小结，成品已在小结时入库，没有单独的仓库确认单"
+              :content="t('production.plans_list.content_124870b4c4a1')"
               placement="top"
             >
               <UBadge color="info" size="sm" variant="outline">{{ t('production.plans_list.text_4ed501a4eb64') }}</UBadge>
-            </el-tooltip>
-            <el-tooltip
+            </CompatTooltip>
+            <CompatTooltip
               v-else-if="getSettlementStatusError(row)"
               :content="getSettlementStatusError(row)"
               placement="top"
             >
               <UBadge color="error" size="sm" variant="outline">{{ t('production.plans_list.text_d1d044826a45') }}</UBadge>
-            </el-tooltip>
+            </CompatTooltip>
             <UBadge variant="soft" v-else-if="String(row.status || '').toUpperCase() === 'COMPLETED'" color="info" size="sm">
               {{ t('production.plans_list.text_4ada3d1f26c9') }}
             </UBadge>
@@ -4658,20 +4662,20 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
         </el-table-column>
         <el-table-column v-if="isProductionColumnVisible('materialReference')" :label="t('production.plans_list.label_407a177f0d11')" width="130" align="center">
           <template #default="{ row }">
-            <el-tooltip
+            <CompatTooltip
               v-if="getPlanAdvisory(row)?.hasWarning"
               :content="getPlanAdvisorySummary(row)"
               placement="top"
             >
-              <el-tag type="danger" size="small" :icon="Warning">{{ t('production.plans_list.text_a0323f11cfe5') }}</el-tag>
-            </el-tooltip>
-            <el-tooltip
+              <CompatTag type="danger" size="small" :icon="Warning">{{ t('production.plans_list.text_a0323f11cfe5') }}</CompatTag>
+            </CompatTooltip>
+            <CompatTooltip
               v-else-if="getPlanAdvisory(row)"
               :content="getPlanAdvisorySummary(row)"
               placement="top"
             >
               <UBadge variant="soft" color="success" size="sm">{{ t('production.plans_list.text_7dfba9f30f37') }}</UBadge>
-            </el-tooltip>
+            </CompatTooltip>
             <UBadge variant="soft" v-else-if="isUnfinishedStatus(row.status)" color="info" size="sm">{{ t('production.plans_list.text_d04fcbda737f') }}</UBadge>
             <span v-else>-</span>
           </template>
@@ -4679,9 +4683,9 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
         <el-table-column v-if="isProductionColumnVisible('nextStep')" :label="t('production.plans_list.label_acfc4e74a650')" min-width="220">
           <template #default="{ row }">
             <div class="next-step-cell">
-              <el-tag :type="nextStepTagType(row)" size="small" effect="plain">
+              <CompatTag :type="nextStepTagType(row)" size="small" effect="plain">
                 {{ nextStepText(row) }}
-              </el-tag>
+              </CompatTag>
               <div v-if="row.skipProcessReporting === false" class="next-step-hint">
                 {{ t('production.plans_list.text_1d11058f5210') }}
               </div>
@@ -4837,68 +4841,68 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
               一项都没有就不渲染按钮 (2026-08-04: 进行中+非存货生产+已有产出的行原先会弹出
               一个空白小方块), 也避免闸和菜单项两处口径各自漂移。
             -->
-            <el-dropdown
+            <CompatDropdown
               v-if="canShowProductionActions(row) && productionMoreCommands(row).length > 0"
               trigger="click"
-              @command="(command: ProductionActionCommand) => handleProductionActionCommand(command, row)"
+              @command="(command) => handleProductionActionCommand(command as ProductionActionCommand, row)"
               @visible-change="(visible: boolean) => visible && ensureAssignOperatorCandidates(row)"
             >
               <UButton color="info" variant="link" size="sm">
                 {{ t('production.plans_list.action_38844b135cf7') }}<span class="el-icon--right"><ArrowDown /></span>
               </UButton>
               <template #dropdown>
-                <el-dropdown-menu>
+                <CompatDropdownMenu>
                   <!-- 防呆 Rule 1: 不可编辑时灰显并写清原因, 不让用户点开才知道 -->
-                  <el-dropdown-item
+                  <CompatDropdownItem
                     v-if="hasProductionMoreCommand(row, 'edit')"
                     command="edit"
                     :disabled="planEditBlockedReason(row) !== null || actionLoading"
-                  >{{ planEditMenuLabel(row) }}</el-dropdown-item>
-                  <el-dropdown-item
+                  >{{ planEditMenuLabel(row) }}</CompatDropdownItem>
+                  <CompatDropdownItem
                     v-if="hasProductionMoreCommand(row, 'copy')"
                     command="copy"
                     :disabled="actionLoading"
-                  >{{ t('production.plans_list.text_d6fc1af05749') }}</el-dropdown-item>
+                  >{{ t('production.plans_list.text_d6fc1af05749') }}</CompatDropdownItem>
                   <!--
                     缺陷 51: 「分配工序操作员」——生产计划开工后生成的 PB-* 成品批次才挂工序任务,
                     这里下拉打开时惰性解析(ensureAssignOperatorCandidates), 无成品批次时灰显并说清
                     原因, 而不是点了才知道 (与「编辑」同一条防呆规矩)。
                   -->
-                  <el-dropdown-item
+                  <CompatDropdownItem
                     v-if="hasProductionMoreCommand(row, 'assign-process-operator')"
                     command="assign-process-operator"
                     :disabled="actionLoading || assignOperatorDisabledReason(row) !== ''"
                     :title="assignOperatorDisabledReason(row)"
-                  >{{ t('production.plans_list.text_7950b0f4cdef') }}</el-dropdown-item>
-                  <el-dropdown-item
+                  >{{ t('production.plans_list.text_7950b0f4cdef') }}</CompatDropdownItem>
+                  <CompatDropdownItem
                     v-if="hasProductionMoreCommand(row, 'start-secondary')"
                     command="start-secondary"
                     divided
                     :disabled="actionLoading"
-                  >{{ t('production.plans_list.text_e798387ba5d6') }}</el-dropdown-item>
-                  <el-dropdown-item
+                  >{{ t('production.plans_list.text_e798387ba5d6') }}</CompatDropdownItem>
+                  <CompatDropdownItem
                     v-if="hasProductionMoreCommand(row, 'app-reporting')"
                     command="app-reporting"
                     divided
                     :disabled="actionLoading"
-                  >{{ t('production.plans_list.text_420ace87350e') }}</el-dropdown-item>
-                  <el-dropdown-item
+                  >{{ t('production.plans_list.text_420ace87350e') }}</CompatDropdownItem>
+                  <CompatDropdownItem
                     v-if="hasProductionMoreCommand(row, 'generate-transfer')"
                     command="generate-transfer"
                     :disabled="actionLoading"
-                  >{{ t('production.plans_list.text_4712399e10b3') }}</el-dropdown-item>
-                  <el-dropdown-item
+                  >{{ t('production.plans_list.text_4712399e10b3') }}</CompatDropdownItem>
+                  <CompatDropdownItem
                     v-if="hasProductionMoreCommand(row, 'reverse-interim-settle')"
                     command="reverse-interim-settle"
                     divided
                     :disabled="reverseInterimSettleLoadingId === String(row.id)"
-                  >{{ t('production.plans_list.text_a44dfe126fc1') }}</el-dropdown-item>
-                  <el-dropdown-item
+                  >{{ t('production.plans_list.text_a44dfe126fc1') }}</CompatDropdownItem>
+                  <CompatDropdownItem
                     v-if="hasProductionMoreCommand(row, 'stop-production')"
                     command="stop-production"
                     :disabled="stopProductionLoadingId === String(row.id)"
-                  >{{ t('production.plans_list.text_37a9ba378c9f') }}</el-dropdown-item>
-                  <el-dropdown-item
+                  >{{ t('production.plans_list.text_37a9ba378c9f') }}</CompatDropdownItem>
+                  <CompatDropdownItem
                     v-if="hasProductionMoreCommand(row, 'repin-authority')"
                     command="repin-authority"
                     divided
@@ -4906,20 +4910,20 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
                     :title="repinAuthorityBlockedReason(row)"
                   >{{ row.canRepinAuthority === true
                     ? t('production.plans_list.text_d081b003835b')
-                    : `更新到当前配方（${repinAuthorityBlockedReason(row)}）` }}</el-dropdown-item>
-                  <el-dropdown-item
+                    : `更新到当前配方（${repinAuthorityBlockedReason(row)}）` }}</CompatDropdownItem>
+                  <CompatDropdownItem
                     v-if="hasProductionMoreCommand(row, 'cancel')"
                     command="cancel"
                     divided
                     :disabled="actionLoading"
-                  >{{ t('production.plans_list.text_10c3a2e7a980') }}</el-dropdown-item>
-                  <el-dropdown-item
+                  >{{ t('production.plans_list.text_10c3a2e7a980') }}</CompatDropdownItem>
+                  <CompatDropdownItem
                     v-if="hasProductionMoreCommand(row, 'stop-blocked')"
                     disabled
-                  >{{ t('production.plans_list.text_541c34bca691') }}{{ row.stopBlockedReason }}</el-dropdown-item>
-                </el-dropdown-menu>
+                  >{{ t('production.plans_list.text_541c34bca691') }}{{ row.stopBlockedReason }}</CompatDropdownItem>
+                </CompatDropdownMenu>
               </template>
-            </el-dropdown>
+            </CompatDropdown>
             </div>
           </template>
         </el-table-column>
@@ -4945,7 +4949,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
       </div>
     </UCard>
 
-    <el-drawer
+    <CompatDrawer
       v-model="archiveCenterVisible"
       :title="`档案与核算 — ${archiveCenterPlan?.planNumber || archiveCenterPlan?.id || ''}`"
       size="680px"
@@ -4957,9 +4961,9 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
             {{ archiveCenterPlan.productTypeName || archiveCenterPlan.productName || archiveCenterPlan.productTypeId || '-' }}
           </CompatDescriptionsItem>
           <CompatDescriptionsItem :label="t('production.plans_list.label_6320b4a8722a')">
-            <el-tag :type="getStatusType(archiveCenterPlan.status as string)" size="small">
+            <CompatTag :type="getStatusType(archiveCenterPlan.status as string)" size="small">
               {{ getStatusText(archiveCenterPlan.status as string) }}
-            </el-tag>
+            </CompatTag>
           </CompatDescriptionsItem>
           <CompatDescriptionsItem :label="t('production.plans_list.label_472876096b98')">
             {{ sourceOrderDisplay(archiveCenterPlan) }}
@@ -4969,8 +4973,8 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           </CompatDescriptionsItem>
         </CompatDescriptions>
 
-        <el-tabs v-model="archiveCenterTab" class="archive-center-tabs">
-          <el-tab-pane :label="t('production.plans_list.label_bf4260a7cbc6')" name="documents">
+        <CompatTabs v-model="archiveCenterTab" class="archive-center-tabs">
+          <CompatTabPane :label="t('production.plans_list.label_bf4260a7cbc6')" name="documents">
             <div class="archive-center-grid">
               <button
                 type="button"
@@ -5009,9 +5013,9 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
                 <span>{{ t('production.plans_list.text_f4399bf13193') }}</span>
               </button>
             </div>
-          </el-tab-pane>
-          <el-tab-pane :label="t('production.plans_list.label_a748f10410ab')" name="trace">
-            <el-alert
+          </CompatTabPane>
+          <CompatTabPane :label="t('production.plans_list.label_a748f10410ab')" name="trace">
+            <CompatAlert
               :title="t('production.plans_list.title_91ca788502ae')"
               type="info"
               :closable="false"
@@ -5024,9 +5028,9 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
                 @click="openSourceOrder(archiveCenterPlan)"
               >{{ t('production.plans_list.action_635c9754d592') }}</UButton>
             </div>
-          </el-tab-pane>
-          <el-tab-pane :label="t('production.plans_list.label_41cc50ef4963')" name="accounting">
-            <el-alert
+          </CompatTabPane>
+          <CompatTabPane :label="t('production.plans_list.label_41cc50ef4963')" name="accounting">
+            <CompatAlert
               :title="t('production.plans_list.title_968ae199fec7')"
               type="warning"
               :closable="false"
@@ -5046,10 +5050,10 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
                 </span>
               </button>
             </div>
-          </el-tab-pane>
-        </el-tabs>
+          </CompatTabPane>
+        </CompatTabs>
       </template>
-    </el-drawer>
+    </CompatDrawer>
 
     <!--
       缺陷 51: 一张计划可能有多个成品批次(联产/多产品), 「分配工序操作员」不能悄悄取第一个 ——
@@ -5087,7 +5091,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
       width="520px"
       destroy-on-close
     >
-      <el-alert
+      <CompatAlert
         :title="t('production.plans_list.title_58355b3b22da')"
         type="info"
         :closable="false"
@@ -5104,15 +5108,15 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
       </CompatDescriptions>
       <div class="document-pack-chapters">
         <div class="document-pack-label">{{ t('production.plans_list.text_587197506773') }}</div>
-        <el-checkbox-group v-model="selectedDocumentChapters">
-          <el-checkbox
+        <CompatCheckboxGroup v-model="selectedDocumentChapters">
+          <CompatCheckbox
             v-for="chapter in PRODUCTION_DOCUMENT_CHAPTERS"
             :key="chapter.value"
             :value="chapter.value"
-          >{{ chapter.label }}</el-checkbox>
-        </el-checkbox-group>
+          >{{ chapter.label }}</CompatCheckbox>
+        </CompatCheckboxGroup>
       </div>
-      <el-alert
+      <CompatAlert
         v-if="selectedDocumentChapters.length === 0"
         :title="t('production.plans_list.title_1878ad272f53')"
         type="warning"
@@ -5131,14 +5135,14 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
       </template>
     </CompatDialog>
 
-    <el-drawer v-model="documentTraceVisible" :title="t('production.plans_list.title_79613a048f62')" size="620px">
+    <CompatDrawer v-model="documentTraceVisible" :title="t('production.plans_list.title_79613a048f62')" size="620px">
       <div v-loading="documentTraceLoading" class="document-trace">
         <template v-if="documentTrace">
           <CompatDescriptions :column="2" border style="margin-bottom: 16px">
             <CompatDescriptionsItem :label="t('production.plans_list.label_d8393f4287a5')">{{ documentTrace.planNumber }}</CompatDescriptionsItem>
             <CompatDescriptionsItem :label="t('production.plans_list.label_6320b4a8722a')">{{ documentTrace.planStatus || '-' }}</CompatDescriptionsItem>
           </CompatDescriptions>
-          <el-alert
+          <CompatAlert
             v-for="missing in documentTrace.missingLinks"
             :key="missing"
             :title="missing"
@@ -5148,15 +5152,15 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
             style="margin-bottom: 10px"
           />
           <UEmpty v-if="documentTrace.documents.length === 0" :description="t('production.plans_list.description_5792b7476775')" />
-          <el-timeline v-else>
-            <el-timeline-item
+          <CompatTimeline v-else>
+            <CompatTimelineItem
               v-for="document in documentTrace.documents"
               :key="`${document.documentType}-${document.documentId}`"
               :timestamp="document.occurredAt || undefined"
               placement="top"
             >
-              <el-card
-                shadow="never"
+              <UCard
+
                 class="trace-document-card"
                 :class="{ 'is-selected': traceDocumentKey(document) === expandedTraceKey }"
                 data-testid="trace-document-card"
@@ -5201,12 +5205,12 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
                     :label="field.label"
                   >{{ field.value }}</CompatDescriptionsItem>
                 </CompatDescriptions>
-              </el-card>
-            </el-timeline-item>
-          </el-timeline>
+              </UCard>
+            </CompatTimelineItem>
+          </CompatTimeline>
         </template>
       </div>
-    </el-drawer>
+    </CompatDrawer>
 
     <!-- 查看计划详情 -->
     <CompatDialog v-model="viewDialogVisible" :title="t('production.plans_list.title_30bf41953b38')" width="680px" destroy-on-close>
@@ -5232,7 +5236,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
             <CompatDescriptionsItem :label="t('production.plans_list.label_79c31e394ad1')">{{ formatPlanDisplayQuantity(viewPlan) }}</CompatDescriptionsItem>
             <CompatDescriptionsItem :label="t('production.plans_list.label_dbf1981b4fdb')">{{ formatPlanActualQuantity(viewPlan) }}</CompatDescriptionsItem>
             <CompatDescriptionsItem :label="t('production.plans_list.label_6320b4a8722a')">
-              <el-tag :type="getStatusType(viewPlan.status as string)" size="small">{{ getStatusText(viewPlan.status as string) }}</el-tag>
+              <CompatTag :type="getStatusType(viewPlan.status as string)" size="small">{{ getStatusText(viewPlan.status as string) }}</CompatTag>
             </CompatDescriptionsItem>
             <CompatDescriptionsItem :label="t('production.plans_list.label_a488e93d69cc')">
               <!-- SP2 -->
@@ -5335,10 +5339,10 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
     >
       <CompatForm :model="planForm" label-width="100px">
         <CompatFormItem :label="t('production.plans_list.label_38e1e77b3ef3')" required>
-          <el-radio-group v-model="planForm.sourceType" @change="handleSourceTypeChange">
-            <el-radio label="SAFETY_STOCK">{{ t('production.plans_list.text_e391b8370ca2') }}</el-radio>
-            <el-radio label="CUSTOMER_ORDER">{{ t('production.plans_list.text_68bd4b5a1bf2') }}</el-radio>
-          </el-radio-group>
+          <CompatRadioGroup v-model="planForm.sourceType" @change="typeof $event === 'string' && handleSourceTypeChange($event)">
+            <CompatRadio label="SAFETY_STOCK">{{ t('production.plans_list.text_e391b8370ca2') }}</CompatRadio>
+            <CompatRadio label="CUSTOMER_ORDER">{{ t('production.plans_list.text_68bd4b5a1bf2') }}</CompatRadio>
+          </CompatRadioGroup>
           <div
             v-if="planForm.sourceType === 'SAFETY_STOCK'"
             style="font-size: 12px; color: var(--text-color-secondary, var(--cs-muted)); margin-top: 4px;"
@@ -5352,7 +5356,8 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           required
           :class="{ 'field-error': sourceOrderIdError }"
         >
-          <el-select
+          <!-- @vue-generic {string} -->
+          <CompatSelect
             data-testid="production-plan-source-order"
             ref="sourceOrderSelectRef"
             v-model="planForm.sourceOrderId"
@@ -5360,15 +5365,15 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
             filterable
             :loading="salesOrdersLoading"
             style="width: 100%"
-            @change="handleSalesOrderSelect"
+            @change="typeof $event === 'string' && handleSalesOrderSelect($event)"
           >
-            <el-option
+            <CompatOption
               v-for="so in selectableSalesOrders"
               :key="String(so.id)"
               :label="canViewPrice ? `${so.orderNo} | ${so.customerName || ''} | ¥${so.totalAmount || 0} | ${so.statusLabel || ''}` : `${so.orderNo} | ${so.customerName || ''} | ${so.statusLabel || ''}`"
               :value="String(so.id)"
             />
-          </el-select>
+          </CompatSelect>
           <div v-if="sourceOrderIdError" class="field-error-hint">{{ t('production.plans_list.text_c802f7260f7a') }}</div>
         </CompatFormItem>
         <!-- SP5 多SO合并: 追加额外销售订单 -->
@@ -5378,7 +5383,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
         >
           <div style="width: 100%">
             <div v-if="planForm.extraSourceOrderIds.length > 0" style="margin-bottom: 6px; display: flex; flex-wrap: wrap; gap: 4px;">
-              <el-tag
+              <CompatTag
                 v-for="(eid, idx) in planForm.extraSourceOrderIds"
                 :key="eid"
                 closable
@@ -5387,9 +5392,10 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
                 @close="planForm.extraSourceOrderIds.splice(idx, 1)"
               >
                 {{ selectableSalesOrders.find((o) => String(o.id) === eid)?.orderNo || eid }}
-              </el-tag>
+              </CompatTag>
             </div>
-            <el-select
+            <!-- @vue-generic {string} -->
+            <CompatSelect
               :placeholder="t('production.plans_list.placeholder_82f20b12ce7d')"
               filterable
               :loading="salesOrdersLoading"
@@ -5400,7 +5406,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
                 }
               }"
             >
-              <el-option
+              <CompatOption
                 v-for="so in selectableSalesOrders.filter(
                   (o) => String(o.id) !== planForm.sourceOrderId && !planForm.extraSourceOrderIds.includes(String(o.id))
                 )"
@@ -5408,7 +5414,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
                 :label="canViewPrice ? `${so.orderNo} | ${so.customerName || ''} | ¥${so.totalAmount || 0} | ${so.statusLabel || ''}` : `${so.orderNo} | ${so.customerName || ''} | ${so.statusLabel || ''}`"
                 :value="String(so.id)"
               />
-            </el-select>
+            </CompatSelect>
             <div style="font-size: 12px; color: var(--text-color-secondary, var(--cs-muted)); margin-top: 4px;">
               {{ t('production.plans_list.text_b766810f54ef') }}
             </div>
@@ -5493,7 +5499,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
                   <span class="selected-workflow-route__eyebrow">{{ t('production.plans_list.text_fe8edc3ea6b6') }}</span>
                   <strong>{{ workflowCandidateProcessSummary(resolvedWorkflowCandidate) }}</strong>
                 </div>
-                <el-popover
+                <CompatPopover
                   trigger="hover"
                   placement="right-start"
                   :width="780"
@@ -5507,7 +5513,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
                   <template #reference>
                     <UButton color="neutral" size="sm" variant="outline" @click.stop>{{ t('production.plans_list.action_42ea5f662997') }}</UButton>
                   </template>
-                </el-popover>
+                </CompatPopover>
               </div>
               <div class="selected-workflow-route__meta">
                 <UBadge variant="soft" color="success" size="sm">{{ workflowCandidateTopologyLabel(resolvedWorkflowCandidate) }}</UBadge>
@@ -5521,7 +5527,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
                 >→ {{ t.productName }}</UBadge>
               </div>
             </div>
-            <el-alert
+            <CompatAlert
               v-else-if="planForm.resolvedCandidates.length > 0"
               type="warning"
               show-icon
@@ -5539,9 +5545,9 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
               >
                 {{ t('production.plans_list.action_c3fcde144398') }}
               </UButton>
-            </el-alert>
+            </CompatAlert>
             <!-- 有联产超集: 图是对的, 缺的是「把联产成品一起选上」。⛔ 不要说「未找到」。 -->
-            <el-alert
+            <CompatAlert
               v-else-if="planForm.resolutionMode === 'NONE' && jointSupersetHint"
               type="warning"
               show-icon
@@ -5566,8 +5572,8 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
                   {{ t('production.plans_list.action_fcd64d3900a0') }}
                 </UButton>
               </div>
-            </el-alert>
-            <el-alert
+            </CompatAlert>
+            <CompatAlert
               v-else-if="planForm.resolutionMode === 'NONE' && planForm.targetFinishedGoodIds.length === 1"
               type="error"
               show-icon
@@ -5582,8 +5588,8 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
                   @click="goToWorkflowConfig(planForm.targetFinishedGoodIds)"
                 >{{ t('production.plans_list.action_fbedb04d2c2b') }}</UButton>
               </div>
-            </el-alert>
-            <el-alert
+            </CompatAlert>
+            <CompatAlert
               v-else-if="planForm.resolutionMode === 'NONE' && planForm.targetFinishedGoodIds.length > 1"
               type="error"
               show-icon
@@ -5595,7 +5601,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
         </CompatFormItem>
         <CompatFormItem v-if="planForm.sourceType === 'SAFETY_STOCK'" :label="t('production.plans_list.label_8b7fc028e18a')">
           <div style="width: 100%;">
-            <el-select
+            <CompatSelect
               v-model="planForm.customerId"
               :disabled="customerReadStatus !== 'ready'"
               :loading="customerReadStatus === 'loading'"
@@ -5606,13 +5612,13 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
               @change="handlePlanCustomerChange"
               @clear="handlePlanCustomerChange('')"
             >
-              <el-option
+              <CompatOption
                 v-for="customer in selectablePlanCustomers"
                 :key="String(customer.id)"
                 :label="productionPlanCustomerLabel(customer)"
                 :value="String(customer.id)"
               />
-            </el-select>
+            </CompatSelect>
             <div v-if="customerReadHint" role="status" data-testid="plan-customer-read-status">
               {{ customerReadHint }}
               <UButton v-if="canRetryCustomers" variant="link" color="primary" @click="loadCustomers">{{ t('production.plans_list.action_b8784c8dd563') }}</UButton>
@@ -5624,14 +5630,14 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
         </CompatFormItem>
         <CompatFormItem v-if="planForm.sourceType === 'SAFETY_STOCK' && planForm.customerId" :label="t('production.plans_list.label_0a95447d1a67')">
           <div>
-            <el-radio-group v-model="planForm.materialSupplyMode" @change="handlePlanCustomerChange(planForm.customerId)">
-              <el-radio value="FACTORY_SUPPLIED">{{ t('production.plans_list.text_d0190e5935ec') }}</el-radio>
-              <el-radio value="CUSTOMER_SUPPLIED">{{ t('production.plans_list.text_0114e380002a') }}</el-radio>
-            </el-radio-group>
+            <CompatRadioGroup v-model="planForm.materialSupplyMode" @change="handlePlanCustomerChange(planForm.customerId)">
+              <CompatRadio value="FACTORY_SUPPLIED">{{ t('production.plans_list.text_d0190e5935ec') }}</CompatRadio>
+              <CompatRadio value="CUSTOMER_SUPPLIED">{{ t('production.plans_list.text_0114e380002a') }}</CompatRadio>
+            </CompatRadioGroup>
             <div style="font-size: 12px; color: var(--text-color-secondary, var(--cs-muted)); margin-top: 4px;">
               {{ t('production.plans_list.text_005cbc347a67') }}
             </div>
-            <el-alert
+            <CompatAlert
               v-if="planForm.materialSupplyMode === 'CUSTOMER_SUPPLIED'"
               type="warning"
               show-icon
@@ -5644,11 +5650,11 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
         <!-- Wave2 六扇门: 免工序报工开关 (Rule 1 防呆: 产品无工序时 disabled 锁定) -->
         <CompatFormItem :label="t('production.plans_list.label_32ac10e7e9ae')">
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-            <el-switch
+            <CompatSwitch
               v-model="planForm.skipProcessReporting"
               :disabled="reportModeLocked"
-              active-text="免工序报工"
-              inactive-text="逐道报工"
+              :active-text="t('production.plans_list.active_text_c08a8d7acc29')"
+              :inactive-text="t('production.plans_list.inactive_text_79c2f490b43a')"
               :active-value="true"
               :inactive-value="false"
               style="--el-switch-on-color: var(--el-color-info, var(--cs-muted));"
@@ -5682,7 +5688,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           <template v-else-if="productWorkProcessList.length === 0">
             <span style="color: var(--el-color-warning, var(--cs-warning)); font-size: 13px;">
               {{ t('production.plans_list.text_4798ea33690c') }}
-              <el-link type="primary" underline="hover" @click="router.push('/system/product-processes')" style="font-size: 13px; vertical-align: baseline;">{{ t('production.plans_list.text_c1fc5e1fefb6') }}</el-link>
+              <CompatLink type="primary" underline="hover" @click="router.push('/system/product-processes')" style="font-size: 13px; vertical-align: baseline;">{{ t('production.plans_list.text_c1fc5e1fefb6') }}</CompatLink>
               {{ t('production.plans_list.text_ebc54f702bda') }}
             </span>
           </template>
@@ -5728,7 +5734,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
             : t('production.plans_list.label_b4167e2ad6e0')"
           required
         >
-          <el-input-number v-model="planForm.plannedQuantity" :min="1" style="width: 100%" />
+          <CompatInputNumber v-model="planForm.plannedQuantity" :min="1" style="width: 100%" />
           <div v-if="planForm.aiRequestedUnit" class="ai-unit-preserved">
             {{ t('production.plans_list.text_8e4a739bc280') }}{{ planForm.aiRequestedUnit }}{{ t('production.plans_list.text_57dbcadf863b') }}{{ resolvedWorkflowCandidate?.plannedUnit || t('production.plans_list.text_fb0f23ddddb5') }}
           </div>
@@ -5749,7 +5755,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           v-if="planForm.sourceType === 'SAFETY_STOCK' && (hasActiveWorkflow || hasResolvedWorkflowCandidate)"
           :label="`${planForm.resolutionMode === 'SHARED_MULTI_OUTPUT' ? 'Workflow 计划基准数量' : '计划成品数量'}（选填，${resolvedWorkflowCandidate?.plannedUnit || '单位未配置'}）`"
         >
-          <el-input-number
+          <CompatInputNumber
             v-model="planForm.plannedQuantity"
             :min="1"
             clearable
@@ -5777,10 +5783,10 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           </div>
         </CompatFormItem>
         <CompatFormItem :label="t('production.plans_list.label_daede9881787')">
-          <el-input data-testid="production-plan-notes" v-model="planForm.notes" type="textarea" :rows="3" />
+          <CompatInput data-testid="production-plan-notes" v-model="planForm.notes" type="textarea" :rows="3" />
         </CompatFormItem>
         <CompatFormItem :label="t('production.plans_list.label_ad4181bf4e26')">
-          <el-input-number v-model="planForm.estimatedWorkers" :min="1" :max="100" :placeholder="t('production.plans_list.placeholder_537352400c49')" style="width: 100%" />
+          <CompatInputNumber v-model="planForm.estimatedWorkers" :min="1" :max="100" :placeholder="t('production.plans_list.placeholder_537352400c49')" style="width: 100%" />
         </CompatFormItem>
         <!-- E2: 指派主管为可选字段，后端 DTO 无 @NotNull，前端亦无 required 规则 -->
         <CompatFormItem :label="t('production.plans_list.label_d09aca4c2433')">
@@ -5796,7 +5802,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
       </template>
     </CompatDialog>
 
-    <el-dialog
+    <CompatDialog
       v-model="workflowCandidateDialogVisible"
       :title="t('production.plans_list.title_cd4dc131e250')"
       width="880px"
@@ -5805,14 +5811,14 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
       destroy-on-close
       :close-on-click-modal="false"
     >
-      <el-alert
+      <CompatAlert
         type="info"
         show-icon
         :closable="false"
         class="workflow-candidate-dialog__hint"
         :title="t('production.plans_list.title_4e88b2058d67')"
       />
-      <el-radio-group v-model="pendingCandidateWorkflowId" class="workflow-candidate-list">
+      <CompatRadioGroup v-model="pendingCandidateWorkflowId" class="workflow-candidate-list">
         <div
           v-for="candidate in planForm.resolvedCandidates"
           :key="candidate.workflowId"
@@ -5823,12 +5829,12 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           @click="pendingCandidateWorkflowId = candidate.workflowId"
         >
           <div class="workflow-candidate-card__top">
-            <el-radio :label="candidate.workflowId">
+            <CompatRadio :label="candidate.workflowId" :model-value="pendingCandidateWorkflowId">
               <span class="workflow-candidate-card__process">
                 {{ workflowCandidateProcessSummary(candidate) }}
               </span>
-            </el-radio>
-            <el-popover
+            </CompatRadio>
+            <CompatPopover
               trigger="hover"
               placement="right-start"
               :width="780"
@@ -5850,7 +5856,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
                   {{ t('production.plans_list.action_7984083228f1') }}
                 </UButton>
               </template>
-            </el-popover>
+            </CompatPopover>
           </div>
 
           <div class="workflow-candidate-card__meta">
@@ -5861,7 +5867,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
 
           <div class="workflow-candidate-card__outputs">
             <span class="workflow-candidate-card__label">{{ t('production.plans_list.text_5361a6a39295') }}</span>
-            <el-tag
+            <CompatTag
               v-for="output in (candidate.terminalOutputs || [])"
               :key="output.productTypeId"
               size="small"
@@ -5869,7 +5875,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
                 ? 'warning' : 'success'"
             >
               {{ output.productName || resolveOutputProductLabel(output.productTypeId) }}
-            </el-tag>
+            </CompatTag>
           </div>
 
           <CompatAlert
@@ -5879,7 +5885,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
             :title="`确认后会把额外联产成品加入本计划：${candidateExtraOutputNames(candidate).join('、')}`"
           />
         </div>
-      </el-radio-group>
+      </CompatRadioGroup>
       <template #footer>
         <UButton color="neutral" variant="outline" @click="workflowCandidateDialogVisible = false">{{ t('production.plans_list.action_410641b40d8b') }}</UButton>
         <UButton
@@ -5891,10 +5897,10 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           {{ t('production.plans_list.action_28ad4974dabd') }}
         </UButton>
       </template>
-    </el-dialog>
+    </CompatDialog>
 
     <!-- #742 / 6.12 核对结单 dialog -->
-    <el-dialog
+    <CompatDialog
       v-model="completeDialogVisible"
       :title="completeProductName ? `核对结单 — ${completeProductName}` : t('production.plans_list.title_639203de03d3')"
       width="760px"
@@ -5906,7 +5912,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
     >
       <CompatForm data-testid="production-settle-dialog" label-width="118px" class="settlement-form">
         <div v-if="completeAdvisory?.hasWarning" class="settlement-advisory-alert">
-          <el-alert
+          <CompatAlert
             :title="completeAdvisory.message"
             type="warning"
             show-icon
@@ -5923,7 +5929,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           </UButton>
         </div>
         <!-- Phase 2A: 报工自动预填审计 -->
-        <el-alert
+        <CompatAlert
           v-if="settlementPrefillLoading"
           :title="t('production.plans_list.title_3811e3feb83f')"
           type="info"
@@ -5931,7 +5937,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           :closable="false"
           style="margin-bottom: 12px"
         />
-        <el-alert
+        <CompatAlert
           v-else-if="settlementPrefillClean"
           :title="t('production.plans_list.title_3a34cccd4de4')"
           type="success"
@@ -5939,7 +5945,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           :closable="false"
           style="margin-bottom: 12px"
         />
-        <el-alert data-testid="settlement-blocker"
+        <CompatAlert data-testid="settlement-blocker"
           v-else-if="settlementBlockerIssues.length > 0"
           type="warning"
           show-icon
@@ -5956,9 +5962,9 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
               </li>
             </ul>
           </template>
-        </el-alert>
+        </CompatAlert>
         <!-- INFO 级提示 (不阻塞一键确认; 如跨计划半成品确认) -->
-        <el-alert
+        <CompatAlert
           v-if="settlementPrefillApplied && settlementInfoIssues.length > 0"
           type="info"
           show-icon
@@ -5972,7 +5978,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
               </li>
             </ul>
           </template>
-        </el-alert>
+        </CompatAlert>
         <div class="settlement-context">
           <div>
             <div class="settlement-context-label">{{ t('production.plans_list.text_167b0c9adcd9') }}</div>
@@ -5988,7 +5994,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           </div>
         </div>
         <template v-if="settlementPrefillClean">
-          <el-divider content-position="left">{{ t('production.plans_list.text_f47f334ad89d') }}</el-divider>
+          <CompatDivider content-position="left">{{ t('production.plans_list.text_f47f334ad89d') }}</CompatDivider>
           <div class="settlement-reconciliation-grid">
             <div class="settlement-reconciliation-card">
               <span>{{ t('production.plans_list.text_624cb7192399') }}</span>
@@ -6036,7 +6042,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
               <strong>{{ segment.headcount }} {{ t('production.plans_list.text_dafefee2c6e7') }} {{ segment.minutes }} {{ t('production.plans_list.text_bd957bc497aa') }}</strong>
             </div>
           </div>
-          <el-alert
+          <CompatAlert
             :title="t('production.plans_list.title_2357d2a3699e')"
             type="info"
             show-icon
@@ -6069,21 +6075,21 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
               :key="`clean-wip-${index}`"
               class="settlement-consumption-row"
             >
-              <el-select
+              <CompatSelect
                 v-model="line.semiFinishedInventoryId"
                 filterable
                 :placeholder="t('production.plans_list.placeholder_c63461102ffe')"
                 :loading="wipListLoading"
                 class="consumption-select"
               >
-                <el-option
+                <CompatOption
                   v-for="wip in wipList"
                   :key="wip.id"
                   :label="`${wip.intermediateBatchNo} | 可用 ${wip.availableQuantity}${displayUnit(wip.unit)}`"
                   :value="wip.id"
                 />
-              </el-select>
-              <el-input-number
+              </CompatSelect>
+              <CompatInputNumber
                 v-model="line.quantity"
                 :min="0.01"
                 :max="selectedWipForSettlement(line.semiFinishedInventoryId) ? Number(selectedWipForSettlement(line.semiFinishedInventoryId)?.availableQuantity || 0) : undefined"
@@ -6100,13 +6106,13 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
                 {{ wipLineDisabledReason(line, index) }}
               </div>
             </div>
-            <el-button size="small" :icon="Plus" @click="addWipConsumptionLine">{{ t('production.plans_list.action_7d122a5dd5da') }}</el-button>
+            <CompatButton size="small" :icon="Plus" @click="addWipConsumptionLine">{{ t('production.plans_list.action_7d122a5dd5da') }}</CompatButton>
           </template>
         </template>
         <template v-else>
-        <el-divider content-position="left">{{ t('production.plans_list.text_bac4a080fdc9') }}</el-divider>
+        <CompatDivider content-position="left">{{ t('production.plans_list.text_bac4a080fdc9') }}</CompatDivider>
         <CompatFormItem :label="t('production.plans_list.label_a98c596e050c')" required>
-          <el-input-number
+          <CompatInputNumber
             v-model="completeForm.actualQuantity"
             :min="0"
             :precision="2"
@@ -6117,7 +6123,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
             {{ t('production.plans_list.text_68d4606240cd') }} {{ formatPlannedQuantity(completePlannedQuantity, completePlannedUnit) }}{{ t('production.plans_list.text_36cb3fef184c') }}
           </div>
         </CompatFormItem>
-        <el-alert
+        <CompatAlert
           v-if="completeIsOverPlan"
           :title="t('production.plans_list.title_faf16c671cfb')"
           type="warning"
@@ -6140,7 +6146,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           </CompatSelect>
         </CompatFormItem>
         <CompatFormItem v-if="completeIsOverPlan && completeForm.varianceReason === '其他'" :label="t('production.plans_list.label_59889a398f35')" required>
-          <el-input
+          <CompatInput
             v-model="completeForm.otherVarianceReason"
             type="textarea"
             :rows="2"
@@ -6152,12 +6158,12 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
              于是 8 个已完工批次全部声称 100% 良品, 而其中 4 个的质检明确记了不合格。
              「已清点确认零」和「没清点」必须分开, 否则那个 0 又会被当成真实读数。 -->
         <CompatFormItem :label="t('production.plans_list.label_cdfad7941f8e')">
-          <el-radio-group v-model="completeForm.defectCountOutcome">
-            <el-radio label="COUNTED">{{ t('production.plans_list.text_7e4912250bd2') }}</el-radio>
-            <el-radio label="NONE_CONFIRMED">{{ t('production.plans_list.text_21179fc049de') }}</el-radio>
-            <el-radio label="NOT_COUNTED">{{ t('production.plans_list.text_ee2db7f3bcce') }}</el-radio>
-          </el-radio-group>
-          <el-input-number
+          <CompatRadioGroup v-model="completeForm.defectCountOutcome">
+            <CompatRadio label="COUNTED">{{ t('production.plans_list.text_7e4912250bd2') }}</CompatRadio>
+            <CompatRadio label="NONE_CONFIRMED">{{ t('production.plans_list.text_21179fc049de') }}</CompatRadio>
+            <CompatRadio label="NOT_COUNTED">{{ t('production.plans_list.text_ee2db7f3bcce') }}</CompatRadio>
+          </CompatRadioGroup>
+          <CompatInputNumber
             v-if="completeForm.defectCountOutcome === 'COUNTED'"
             v-model="completeForm.defectQuantity"
             :min="0"
@@ -6173,7 +6179,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           <CompatSelect v-model="completeForm.manualOverrideReason" :placeholder="t('production.plans_list.placeholder_da590a8fe3ce')" style="width: 100%">
             <CompatOption v-for="reason in MANUAL_OVERRIDE_REASON_OPTIONS" :key="reason" :label="reason" :value="reason" />
           </CompatSelect>
-          <el-input
+          <CompatInput
             v-if="completeForm.manualOverrideReason === '其他'"
             v-model="completeForm.otherManualOverrideReason"
             type="textarea"
@@ -6184,7 +6190,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           />
           <div class="settlement-help">{{ t('production.plans_list.text_96c425eb5472') }}</div>
         </CompatFormItem>
-        <el-alert
+        <CompatAlert
           type="warning"
           show-icon
           :closable="false"
@@ -6194,19 +6200,19 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
             <div class="settlement-loss-guide">
               <strong>{{ t('production.plans_list.text_4466799410d9') }}</strong>
               {{ t('production.plans_list.text_794b250703be') }}
-              <el-link
+              <CompatLink
                 type="primary"
                 underline="hover"
                 @click="router.push({ path: '/warehouse/wastage-reports', query: { reason: 'PRODUCTION_WASTE', source: 'production-settlement' } })"
-              >{{ t('production.plans_list.text_28b219276a74') }}</el-link>
+              >{{ t('production.plans_list.text_28b219276a74') }}</CompatLink>
               {{ t('production.plans_list.text_e44d6985a1ad') }}
             </div>
           </template>
-        </el-alert>
+        </CompatAlert>
 
-        <el-divider content-position="left">{{ t('production.plans_list.text_b64d65fb5f2c') }}</el-divider>
+        <CompatDivider content-position="left">{{ t('production.plans_list.text_b64d65fb5f2c') }}</CompatDivider>
         <div v-if="completeAdvisory?.hasWarning" class="settlement-advisory-alert">
-          <el-alert
+          <CompatAlert
             :title="completeAdvisory.message"
             type="error"
             show-icon
@@ -6222,7 +6228,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
             {{ t('production.plans_list.action_75890d8c752f') }}
           </UButton>
         </div>
-        <el-alert
+        <CompatAlert
           v-else-if="completeAdvisory"
           :title="completeAdvisory.message"
           type="success"
@@ -6241,7 +6247,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
               style="margin-left: 6px"
             >{{ t('production.plans_list.text_ea1b2f687b8c') }}</UBadge>
           </span>
-          <el-button size="small" :icon="Plus" @click="addRawConsumptionLine">{{ t('production.plans_list.action_8729b2a7eae9') }}</el-button>
+          <CompatButton size="small" :icon="Plus" @click="addRawConsumptionLine">{{ t('production.plans_list.action_8729b2a7eae9') }}</CompatButton>
         </div>
         <div
           v-if="bomFilterBlockedMessage && !materialBatchListLoading"
@@ -6261,7 +6267,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           :key="`raw-${index}`"
           class="settlement-consumption-row"
         >
-          <el-select
+          <CompatSelect
             v-model="line.materialBatchId"
             filterable
             :placeholder="t('production.plans_list.placeholder_09c5406373dc')"
@@ -6269,14 +6275,14 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
             class="consumption-select"
             @change="applyPickedRawMaterialBatch(line)"
           >
-            <el-option
+            <CompatOption
               v-for="batch in bomFilteredMaterialBatchOptions"
               :key="batch.id"
               :label="materialBatchLabel(batch)"
               :value="batch.id"
             />
-          </el-select>
-          <el-input-number
+          </CompatSelect>
+          <CompatInputNumber
             v-model="line.quantity"
             :min="0"
             :max="materialBatchAvailable(selectedMaterialBatch(line.materialBatchId)) || undefined"
@@ -6298,7 +6304,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
         </div>
         <div class="settlement-line-header">
           <span>{{ t('production.plans_list.text_c306310c10e0') }}</span>
-          <el-button size="small" :icon="Plus" @click="addWipConsumptionLine">{{ t('production.plans_list.action_7d122a5dd5da') }}</el-button>
+          <CompatButton size="small" :icon="Plus" @click="addWipConsumptionLine">{{ t('production.plans_list.action_7d122a5dd5da') }}</CompatButton>
         </div>
         <div class="settlement-help">
           {{ t('production.plans_list.text_04dd4031aa75') }}
@@ -6311,21 +6317,21 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           :key="`wip-${index}`"
           class="settlement-consumption-row"
         >
-          <el-select
+          <CompatSelect
             v-model="line.semiFinishedInventoryId"
             filterable
             :placeholder="t('production.plans_list.placeholder_2fcfee497cfa')"
             :loading="wipListLoading"
             class="consumption-select"
           >
-            <el-option
+            <CompatOption
               v-for="wip in wipList"
               :key="wip.id"
               :label="`${wip.intermediateBatchNo} | 可用 ${wip.availableQuantity}${displayUnit(wip.unit)}`"
               :value="wip.id"
             />
-          </el-select>
-          <el-input-number
+          </CompatSelect>
+          <CompatInputNumber
             v-model="line.quantity"
             :min="0"
             :max="selectedWipForSettlement(line.semiFinishedInventoryId) ? Number(selectedWipForSettlement(line.semiFinishedInventoryId)?.availableQuantity || 0) : undefined"
@@ -6356,7 +6362,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           </div>
         </div>
 
-        <el-divider content-position="left">
+        <CompatDivider content-position="left">
           {{ t('production.plans_list.text_3a98c074b428') }}
           <UBadge
             v-if="settlementFieldHasIssue('laborSegments')"
@@ -6365,35 +6371,35 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
             variant="soft"
             style="margin-left: 6px"
           >{{ t('production.plans_list.text_ea1b2f687b8c') }}</UBadge>
-        </el-divider>
-        <el-row :gutter="12">
-          <el-col :span="12">
+        </CompatDivider>
+        <CompatRow :gutter="12">
+          <CompatCol :span="12">
             <CompatFormItem :label="t('production.plans_list.label_389485a87c70')">
-              <el-input-number
+              <CompatInputNumber
                 v-model="completeForm.workerCount"
                 :min="0"
                 :precision="0"
                 style="width: 100%"
               />
             </CompatFormItem>
-          </el-col>
-          <el-col :span="12">
+          </CompatCol>
+          <CompatCol :span="12">
             <CompatFormItem :label="t('production.plans_list.label_4391a355f1d7')">
-              <el-input-number
+              <CompatInputNumber
                 v-model="completeForm.workMinutes"
                 :min="0"
                 :precision="0"
                 style="width: 100%"
               />
             </CompatFormItem>
-          </el-col>
-        </el-row>
+          </CompatCol>
+        </CompatRow>
         <div class="settlement-help" style="margin-bottom: 12px;">
           {{ t('production.plans_list.text_0b88c08d38b3') }}
         </div>
         </template>
         <CompatFormItem :label="t('production.plans_list.label_3e073c238b91')" data-testid="settlement-semi-output">
-          <el-input-number
+          <CompatInputNumber
             v-model="completeForm.semiFinishedOutputQuantity"
             :min="0"
             :precision="2"
@@ -6403,7 +6409,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
             {{ t('production.plans_list.text_b1d1cbb2f32e') }}
           </div>
         </CompatFormItem>
-        <el-alert
+        <CompatAlert
           v-if="!settlementPrefillClean && completeSubmitDisabledReason"
           :title="completeSubmitDisabledReason"
           type="warning"
@@ -6422,10 +6428,10 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           @click="submitComplete"
         >{{ t('production.plans_list.action_544a279f2f80') }}</UButton>
       </template>
-    </el-dialog>
+    </CompatDialog>
 
     <!-- 6.12: 生产报产与仓库实收必须双方核对；差异进入中转挂账 -->
-    <el-dialog
+    <CompatDialog
       v-model="receiptDialogVisible"
       :title="receiptProductName ? `仓库确认入库 — ${receiptProductName}` : t('production.plans_list.title_c3e464c67c4e')"
       width="720px"
@@ -6454,7 +6460,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           </div>
         </div>
 
-        <el-alert
+        <CompatAlert
           v-if="receiptHasOutputLines"
           :title="t('production.plans_list.title_44db70874ad3')"
           type="info"
@@ -6479,7 +6485,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
               <small>{{ t('production.plans_list.text_2bfa8a13150e') }} {{ line.originalReceivedQuantity || 0 }}{{ t('production.plans_list.text_58263aa6feb0') }} {{ Number(line.reportedQuantity) - Number(line.originalReceivedQuantity || 0) }}</small>
             </div>
             <CompatFormItem :label="t('production.plans_list.label_28f0c5580f0b')" required class="receipt-output-line__input">
-              <el-input-number
+              <CompatInputNumber
                 data-testid="native-receipt-quantity" v-model="line.receivedQuantity"
                 :min="0"
                 :precision="4"
@@ -6495,7 +6501,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           </div>
         </div>
 
-        <el-alert
+        <CompatAlert
           v-else
           :title="receiptUsesInterimFinishedGoods
             ? t('production.plans_list.title_e7199944edb3')
@@ -6508,7 +6514,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
 
         <template v-if="!receiptHasOutputLines">
         <CompatFormItem :label="t('production.plans_list.label_28f0c5580f0b')" required>
-          <el-input-number
+          <CompatInputNumber
             data-testid="native-receipt-quantity" v-model="receiptForm.receivedQuantity"
             :min="0"
             :max="receiptMaxQuantity"
@@ -6535,7 +6541,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           </div>
         </div>
 
-        <el-alert
+        <CompatAlert
           v-if="receiptExceedsAllowed"
           :title="`${receiptSubmitDisabledReason}。系统已禁止提交。`"
           type="error"
@@ -6543,7 +6549,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           :closable="false"
           style="margin-bottom: 12px"
         />
-        <el-alert
+        <CompatAlert
           v-else-if="receiptNeedsReason"
           :title="t('production.plans_list.title_30e11c0b8a21')"
           type="error"
@@ -6551,7 +6557,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           :closable="false"
           style="margin-bottom: 12px"
         />
-        <el-alert
+        <CompatAlert
           v-else-if="receiptVarianceQuantity > 0"
           :title="t('production.plans_list.title_2c8912269726')"
           type="info"
@@ -6571,7 +6577,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           </CompatSelect>
         </CompatFormItem>
         <CompatFormItem v-if="receiptNeedsReason && receiptForm.varianceReason === '其他'" :label="t('production.plans_list.label_59889a398f35')" required>
-          <el-input
+          <CompatInput
             v-model="receiptForm.otherVarianceReason"
             type="textarea"
             :rows="2"
@@ -6590,14 +6596,14 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
         </CompatFormItem>
         </template>
         <CompatFormItem :label="t('production.plans_list.label_daede9881787')">
-          <el-input
+          <CompatInput
             v-model="receiptForm.varianceNote"
             type="textarea"
             :rows="2"
             :placeholder="t('production.plans_list.placeholder_424e06f4eadd')"
           />
         </CompatFormItem>
-        <el-alert
+        <CompatAlert
           v-if="receiptSubmitDisabledReason"
           :title="receiptSubmitDisabledReason"
           type="warning"
@@ -6616,7 +6622,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           @click="submitWarehouseReceipt"
         >{{ t('production.plans_list.action_f1f3965f6080') }}</UButton>
       </template>
-    </el-dialog>
+    </CompatDialog>
 
     <CompatDialog
       v-model="clearingDialogVisible"
@@ -6646,7 +6652,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           </div>
         </div>
 
-        <el-alert
+        <CompatAlert
           :title="t('production.plans_list.title_9c278d3124b3')"
           type="warning"
           show-icon
@@ -6669,7 +6675,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           </CompatSelect>
         </CompatFormItem>
         <CompatFormItem v-if="clearingForm.clearingReason === '其他'" :label="t('production.plans_list.label_59889a398f35')" required>
-          <el-input
+          <CompatInput
             v-model="clearingForm.otherClearingReason"
             type="textarea"
             :rows="2"
@@ -6677,14 +6683,14 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           />
         </CompatFormItem>
         <CompatFormItem :label="t('production.plans_list.label_653abf1dd5e7')">
-          <el-input
+          <CompatInput
             v-model="clearingForm.clearingNote"
             type="textarea"
             :rows="3"
             :placeholder="t('production.plans_list.placeholder_ce4ba7d5e7d5')"
           />
         </CompatFormItem>
-        <el-alert
+        <CompatAlert
           v-if="clearingDisabledReason"
           :title="clearingDisabledReason"
           type="warning"
@@ -6733,7 +6739,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           </CompatSelect>
         </CompatFormItem>
         <CompatFormItem v-if="cancelForm.reasonOption === '其他'" :label="t('production.plans_list.label_59889a398f35')" required>
-          <el-input
+          <CompatInput
             v-model="cancelForm.otherReason"
             type="textarea"
             :rows="3"
@@ -6760,7 +6766,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           防呆 Rule 1: 已开工的计划能改什么, 打开就看得见 —— 两个硬字段灰显并写明原因,
           而不是让用户改完点保存才被 409 弹回来。
         -->
-        <el-alert
+        <CompatAlert
           v-if="editScopeIsScheduleMeta"
           type="info"
           :closable="false"
@@ -6796,7 +6802,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           />
         </CompatFormItem>
         <CompatFormItem :label="t('production.plans_list.label_19a908ffd1ae')" :required="!editScopeIsScheduleMeta">
-          <el-input-number
+          <CompatInputNumber
             v-model="editForm.plannedQuantity"
             :min="0"
             :precision="2"
@@ -6805,7 +6811,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           />
         </CompatFormItem>
         <CompatFormItem :label="t('production.plans_list.label_ad4181bf4e26')">
-          <el-input-number v-model="editForm.estimatedWorkers" :min="1" :max="500" style="width: 100%" :placeholder="t('production.plans_list.placeholder_394680d3cea1')" />
+          <CompatInputNumber v-model="editForm.estimatedWorkers" :min="1" :max="500" style="width: 100%" :placeholder="t('production.plans_list.placeholder_394680d3cea1')" />
         </CompatFormItem>
         <CompatFormItem :label="t('production.plans_list.label_03df8922ea8e')">
           <CompatSelect v-model="editForm.assignedSupervisorId" clearable :placeholder="t('production.plans_list.placeholder_9a3640adf716')" style="width: 100%">
@@ -6813,7 +6819,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           </CompatSelect>
         </CompatFormItem>
         <CompatFormItem :label="t('production.plans_list.label_daede9881787')">
-          <el-input v-model="editForm.notes" type="textarea" :rows="2" :placeholder="t('production.plans_list.placeholder_394680d3cea1')" />
+          <CompatInput v-model="editForm.notes" type="textarea" :rows="2" :placeholder="t('production.plans_list.placeholder_394680d3cea1')" />
         </CompatFormItem>
       </CompatForm>
       <template #footer>
@@ -6834,7 +6840,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
       <CompatForm :model="secondaryForm" label-width="110px" v-loading="wipListLoading">
         <!-- 防呆 Rule 1: 源 WIP 可用量前置显示，不等提交才报错 -->
         <CompatFormItem :label="t('production.plans_list.label_67dc6c1da241')" required>
-          <el-select
+          <CompatSelect
             v-model="secondaryForm.wipId"
             :placeholder="t('production.plans_list.placeholder_4c14a9d29bb2')"
             filterable
@@ -6842,7 +6848,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
             :loading="wipListLoading"
             @change="handleWipSelect"
           >
-            <el-option
+            <CompatOption
               v-for="wip in wipList"
               :key="wip.id"
               :value="wip.id"
@@ -6852,8 +6858,8 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
               <span style="float: right; font-size: 12px; color: var(--cs-muted); margin-left: 12px;">
                 {{ t('production.plans_list.text_4d99c976beb8') }} {{ wip.availableQuantity }}{{ displayUnit(wip.unit) }}
               </span>
-            </el-option>
-          </el-select>
+            </CompatOption>
+          </CompatSelect>
           <!-- 防呆 Rule 1: 实时显示所选 WIP 可用量 -->
           <div v-if="selectedWip" style="margin-top: 6px; font-size: 12px; color: var(--el-color-success);">
             {{ t('production.plans_list.text_9291de781e60') }} <strong>{{ selectedWip.availableQuantity }} {{ displayUnit(selectedWip.unit) }}</strong>
@@ -6868,7 +6874,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
 
         <CompatFormItem :label="t('production.plans_list.label_e04cb061f5ce')" required>
           <!-- 防呆 Rule 1: :max 限制不超过可用量 -->
-          <el-input-number
+          <CompatInputNumber
             v-model="secondaryForm.quantity"
             :min="0.01"
             :max="selectedWip ? Number(selectedWip.availableQuantity) : undefined"
@@ -6928,7 +6934,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
     />
 
     <!-- SP-F: 逐工序电子表格抽屉 -->
-    <el-drawer
+    <CompatDrawer
       v-model="entryDrawerVisible"
       :title="`逐工序录入 — ${entryProductLabel}`"
       size="80%"
@@ -6947,7 +6953,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
         :planned-unit="entryRow?.plannedUnit || null"
         @submitted="onEntrySubmitted"
       />
-    </el-drawer>
+    </CompatDrawer>
 
     <!-- 阅读汇总弹窗 -->
     <ProductionSummaryDialog

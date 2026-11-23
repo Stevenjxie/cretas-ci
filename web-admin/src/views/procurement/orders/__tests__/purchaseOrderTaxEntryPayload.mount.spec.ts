@@ -130,12 +130,13 @@ function mountList() {
         ElDialog: DialogStub,
         CompatDialog: DialogStub,
         ElTableColumn: ElTableColumnStub,
-        ElSelect: InputStub('ElSelect'),
-        ElInputNumber: InputStub('ElInputNumber'),
+        CompatSelect: InputStub('CompatSelect'),
+        CompatInputNumber: InputStub('CompatInputNumber'),
         ElForm: PassThrough('ElForm'),
         ElFormItem: PassThrough('ElFormItem'),
         ElCard: PassThrough('ElCard'),
         CompatForm: PassThrough('CompatForm'),
+        CompatTooltip: PassThrough('CompatTooltip'),
         CompatFormItem: PassThrough('CompatFormItem'),
         UCard: PassThrough('UCard'),
         CanvasAwareWrapper: PassThrough('CanvasAwareWrapper'),
@@ -146,7 +147,7 @@ function mountList() {
 
 type Wrapper = ReturnType<typeof mountList>;
 
-function byPlaceholder(wrapper: Wrapper, name: 'ElSelect' | 'ElInputNumber', placeholder: string) {
+function byPlaceholder(wrapper: Wrapper, name: 'CompatSelect' | 'CompatInputNumber', placeholder: string) {
   const found = wrapper.findAllComponents({ name }).filter((c) => c.props('placeholder') === placeholder);
   // 阳性对照: 找不到控件时下面所有断言都在守空气。
   expect(found, `找不到 placeholder=「${placeholder}」的 ${name}`).toHaveLength(1);
@@ -160,7 +161,7 @@ async function openWithBoxLine(wrapper: Wrapper): Promise<Vm> {
   vm.form.supplierId = SUPPLIER.id;
   await vm.onSupplierChange();
   await flushPromises();
-  const relationSelect = byPlaceholder(wrapper, 'ElSelect', '选择该供应商的原料 (支持拼音)');
+  const relationSelect = byPlaceholder(wrapper, 'CompatSelect', '选择该供应商的原料 (支持拼音)');
   relationSelect.vm.$emit('update:modelValue', 'rel-box');
   relationSelect.vm.$emit('change', 'rel-box');
   await flushPromises();
@@ -170,12 +171,12 @@ async function openWithBoxLine(wrapper: Wrapper): Promise<Vm> {
 }
 
 async function typeTaxIncludedPrice(wrapper: Wrapper, value: number) {
-  byPlaceholder(wrapper, 'ElInputNumber', '未配置含税采购价').vm.$emit('update:modelValue', value);
+  byPlaceholder(wrapper, 'CompatInputNumber', '未配置含税采购价').vm.$emit('update:modelValue', value);
   await flushPromises();
 }
 
 async function pickTaxRate(wrapper: Wrapper, value: number | string) {
-  byPlaceholder(wrapper, 'ElSelect', '请选择税率').vm.$emit('update:modelValue', value);
+  byPlaceholder(wrapper, 'CompatSelect', '请选择税率').vm.$emit('update:modelValue', value);
   await flushPromises();
 }
 

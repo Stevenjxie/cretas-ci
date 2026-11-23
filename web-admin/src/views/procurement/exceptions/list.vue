@@ -8,8 +8,8 @@
 
     <!-- 过滤栏 -->
     <UCard class="filter-card" >
-      <el-row :gutter="16" align="middle">
-        <el-col :span="6">
+      <CompatRow :gutter="16" align="middle">
+        <CompatCol :span="6">
           <CompatSelect
             v-model="filterStatus"
             placeholder="状态"
@@ -21,9 +21,9 @@
             <CompatOption label="待处理" value="PENDING" />
             <CompatOption label="已处理" value="RESOLVED" />
           </CompatSelect>
-        </el-col>
-        <el-col :span="6">
-          <el-input
+        </CompatCol>
+        <CompatCol :span="6">
+          <CompatInput
             v-model="filterKeyword"
             placeholder="搜索供应商/PO单号"
             clearable
@@ -31,12 +31,12 @@
             @clear="handleFilterChange"
             @keyup.enter="handleFilterChange"
           />
-        </el-col>
-        <el-col :span="4">
+        </CompatCol>
+        <CompatCol :span="4">
           <UButton color="primary" @click="handleFilterChange">查询</UButton>
           <UButton color="neutral" variant="outline" @click="resetFilter">重置</UButton>
-        </el-col>
-      </el-row>
+        </CompatCol>
+      </CompatRow>
     </UCard>
 
     <!-- 数据表格 -->
@@ -54,9 +54,9 @@
         <CompatTableColumn label="物料名称" prop="materialName" min-width="120" />
         <CompatTableColumn label="异常类型" prop="exceptionType" width="120">
           <template #default="{ row }">
-            <el-tag :type="exceptionTypeTag(row.exceptionType)" size="small">
+            <CompatTag :type="exceptionTypeTag(row.exceptionType)" size="small">
               {{ exceptionTypeLabel(row.exceptionType) }}
-            </el-tag>
+            </CompatTag>
           </template>
         </CompatTableColumn>
         <CompatTableColumn label="异常数量" prop="exceptionQty" width="100">
@@ -72,9 +72,9 @@
         </CompatTableColumn>
         <CompatTableColumn label="状态" prop="status" width="90">
           <template #default="{ row }">
-            <el-tag :type="statusTag(row.status)" size="small">
+            <CompatTag :type="statusTag(row.status)" size="small">
               {{ statusLabel(row.status) }}
-            </el-tag>
+            </CompatTag>
           </template>
         </CompatTableColumn>
         <CompatTableColumn label="处理决定" prop="decision" width="120">
@@ -91,7 +91,7 @@
         <CompatTableColumn label="操作" width="160" fixed="right">
           <template #default="{ row }">
             <!-- D-6: 处理按钮仅责任人本人或主管角色可点（Fool-proof Rule 2 + Rule 5） -->
-            <el-tooltip
+            <CompatTooltip
               v-if="row.status === 'PENDING' && canWrite && !isOwnerOrSupervisor(row)"
               :content="`仅责任人 ${row.ownerName || '（未知）'} 或主管可处理`"
               placement="top"
@@ -99,7 +99,7 @@
               <span>
                 <UButton color="primary" variant="link" size="sm" disabled>处理</UButton>
               </span>
-            </el-tooltip>
+            </CompatTooltip>
             <UButton
               v-else-if="row.status === 'PENDING' && canWrite"
               color="primary"
@@ -166,7 +166,7 @@
           class="mb-16"
         />
         <CompatFormItem label="备注" prop="notes">
-          <el-input
+          <CompatInput
             v-model="decisionForm.notes"
             type="textarea"
             :rows="3"
@@ -206,25 +206,25 @@
             {{ currentRow.ownerName || '—' }}
           </CompatDescriptionsItem>
           <CompatDescriptionsItem label="状态">
-            <el-tag :type="statusTag(currentRow.status)" size="small">
+            <CompatTag :type="statusTag(currentRow.status)" size="small">
               {{ statusLabel(currentRow.status) }}
-            </el-tag>
+            </CompatTag>
           </CompatDescriptionsItem>
           <CompatDescriptionsItem label="处理决定">
             {{ currentRow.decision ? decisionLabel(currentRow.decision) : '—' }}
           </CompatDescriptionsItem>
           <CompatDescriptionsItem label="关联退货单" :span="2">
             <template v-if="currentRow.returnOrderId">
-              <el-link type="primary" underline="hover" @click="goToReturns">采购退货单（点击前往审批）</el-link>
+              <CompatLink type="primary" underline="hover" @click="goToReturns">采购退货单（点击前往审批）</CompatLink>
               <span class="text-muted" style="margin-left: 8px">待财务审批</span>
             </template>
             <span v-else class="text-muted">—</span>
           </CompatDescriptionsItem>
           <CompatDescriptionsItem label="处理备注" :span="2">{{ currentRow.decisionNotes || '—' }}</CompatDescriptionsItem>
           <CompatDescriptionsItem v-if="currentRow.decision === 'REQUEST_RESUPPLY'" label="补发收货" :span="2">
-            <el-link v-if="canAccessWarehouse && currentRow.purchaseOrderId" type="primary" @click="goToResupply(currentRow.purchaseOrderId)">
+            <CompatLink v-if="canAccessWarehouse && currentRow.purchaseOrderId" type="primary" @click="goToResupply(currentRow.purchaseOrderId)">
               前往原采购单待收任务
-            </el-link>
+            </CompatLink>
             <span v-else>请联系仓储按原采购单办理补发收货。</span>
             <p class="text-muted">按剩余待收数量补收；已收齐或已关闭的订单不会再次生成待收任务。</p>
           </CompatDescriptionsItem>
@@ -240,6 +240,8 @@
 </template>
 
 <script setup lang="ts">
+import { CompatCol, CompatInput, CompatLink, CompatRow, CompatTag, CompatTooltip } from '@/components/compat';
+
 import { CompatAlert, CompatDescriptions, CompatDescriptionsItem, CompatDialog, CompatForm, CompatFormItem, CompatOption, CompatPagination, CompatSelect, CompatTable, CompatTableColumn } from '@/components/compat';
 import { useCompatMessages } from '@/components/compat/messages';
 const { ElMessage, ElMessageBox } = useCompatMessages();
@@ -247,7 +249,7 @@ const { ElMessage, ElMessageBox } = useCompatMessages();
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 
-import type { FormInstance, FormRules } from 'element-plus'
+import type { CompatFormInstance as FormInstance, CompatFormRules as FormRules } from '@/components/compat'
 import { get, post } from '@/api/request'
 import { useAuthStore } from '@/store/modules/auth'
 import { usePermissionStore } from '@/store/modules/permission'

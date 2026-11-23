@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { CompatButton, CompatInput, CompatTag } from '@/components/compat';
+
 import { CompatAlert, CompatDialog, CompatForm, CompatFormItem, CompatOption, CompatPagination, CompatSelect, CompatTable, CompatTableColumn } from '@/components/compat';
 import { useCompatMessages } from '@/components/compat/messages';
 const { ElMessage, ElMessageBox } = useCompatMessages();
@@ -192,7 +194,7 @@ async function confirmReject() {
             </span>
           </div>
           <div class="header-right">
-            <el-button :icon="Refresh" @click="handleRefresh">{{ t('procurement.requisitions_pending_approval.action_aee887434131') }}</el-button>
+            <CompatButton :icon="Refresh" @click="handleRefresh">{{ t('procurement.requisitions_pending_approval.action_aee887434131') }}</CompatButton>
           </div>
         </div>
       </template>
@@ -237,12 +239,12 @@ async function confirmReject() {
         <CompatTableColumn prop="expectedDate" :label="t('procurement.requisitions_pending_approval.label_d57fee96cba3')" width="120" />
         <CompatTableColumn :label="t('procurement.requisitions_pending_approval.label_6320b4a8722a')" width="100" align="center">
           <template #default="{ row }">
-            <el-tag
+            <CompatTag
               :type="REQUISITION_STATUS_MAP[row.status as PurchaseRequisitionStatus]?.type || 'info'"
               size="small"
             >
               {{ REQUISITION_STATUS_MAP[row.status as PurchaseRequisitionStatus]?.text || row.status }}
-            </el-tag>
+            </CompatTag>
           </template>
         </CompatTableColumn>
         <CompatTableColumn prop="createdAt" :label="t('procurement.requisitions_pending_approval.label_6bc352ca0ce0')" width="170">
@@ -323,7 +325,7 @@ async function confirmReject() {
           :label="t('procurement.requisitions_pending_approval.label_b110d4b5ef2f')"
           required
         >
-          <el-input
+          <CompatInput
             v-model="rejectReasonOther"
             type="textarea"
             :rows="3"

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { CompatAlert, CompatButton, CompatCol, CompatInput, CompatInputNumber, CompatRadioButton, CompatRadioGroup, CompatRow, CompatTag, CompatText, CompatTooltip } from '@/components/compat';
+
 import { CompatDatePicker, CompatDialog, CompatForm, CompatFormItem, CompatOption, CompatSelect, CompatTable, CompatTableColumn } from '@/components/compat';
 import { useCompatMessages } from '@/components/compat/messages';
 const { ElMessage, ElMessageBox } = useCompatMessages();
@@ -664,7 +666,7 @@ async function handleContractUpload(options: { file: File }) {
       form.value.contractFileName = json.data.fileName || options.file.name;
       ElMessage.success(`合同上传成功: ${options.file.name}`);
     } else {
-      ElMessage.error(json.message || '合同上传失败');
+      ElMessage.error(json.message || t('sales.orders_list.message_5c898f54a3b3'));
     }
   } catch { /* axios interceptor already displayed error toast */ }
 }
@@ -1144,7 +1146,7 @@ async function loadData() {
       // List itself is unaffected by chip request failure; chip falls back to "-".
       void fetchLinkChipCounts(rows.map((r: TableRow) => String(r.id)).filter(Boolean));
     } else if (res.success === false) {
-      ElMessage.error(res.message || '加载订单失败');
+      ElMessage.error(res.message || t('sales.orders_list.message_3ea5cd971870'));
     }
   } catch { /* axios interceptor already displayed error toast */ }
   finally { loading.value = false; }
@@ -1612,7 +1614,7 @@ async function handleCreate() {
   }
   const incompatiblePackaging = selectedItems.find((i) => packagingSelectionError(i));
   if (incompatiblePackaging) {
-    return ElMessage.warning(packagingSelectionError(incompatiblePackaging) || '包装规格与下单单位不一致');
+    return ElMessage.warning(packagingSelectionError(incompatiblePackaging) || t('sales.orders_list.message_655c448073eb'));
   }
   if (selectedItems.some((i) => requiresPackagingSelection(i) && !i.packagingSpecId)) {
     return ElMessage.warning(t('sales.orders_list.message_5c4e0324e352'));
@@ -1630,7 +1632,7 @@ async function handleCreate() {
       items: toOrderItemPayload(selectedItems),
     });
     if (res.success) { ElMessage.success(t('sales.orders_list.message_1ab62884f4ee')); dialogVisible.value = false; loadData(); }
-    else { ElMessage.error(res.message || '创建失败'); }
+    else { ElMessage.error(res.message || t('sales.orders_list.message_7e6a71efbf63')); }
   } catch (e: unknown) {
     // 2026-05-22 hotfix (Steve P0): 409 dedup / 乐观锁 was being silently swallowed.
     // axios interceptor for vanilla 409 (no actionHint) suppresses toast on assumption
@@ -2008,8 +2010,8 @@ async function submitCancel(): Promise<void> {
         { params: { reason } }
       );
       // 后端说清连带取消了哪些生产计划 / 排程, 原样给用户看
-      if (res?.success) { ElMessage.success(res.message || '取消成功'); }
-      else { ElMessage.error(res?.message || '取消失败'); return; }
+      if (res?.success) { ElMessage.success(res.message || t('sales.orders_list.message_9b21dbc4d1c7')); }
+      else { ElMessage.error(res?.message || t('sales.orders_list.message_2a5d88777b6f')); return; }
     } else {
       const results = await Promise.allSettled(
         ids.map((id) =>
@@ -2048,7 +2050,7 @@ async function handleEdit(row: TableRow) {
   if (!orderId) return ElMessage.error(t('sales.orders_list.message_e9376400ac29'));
   const detailResponse = await get(`/${factoryId.value}/sales/orders/${orderId}`);
   if (!detailResponse.success || !detailResponse.data) {
-    return ElMessage.error(detailResponse.message || '订单详情加载失败，未进入编辑');
+    return ElMessage.error(detailResponse.message || t('sales.orders_list.message_e4dcbb7d91f6'));
   }
   row = detailResponse.data as TableRow;
   editingOrderId.value = orderId;
@@ -2159,7 +2161,7 @@ async function handleSave() {
     if (selectedItems.some((i) => !i.unit)) return ElMessage.warning(t('sales.orders_list.message_166b103cb567'));
     const incompatiblePackaging = selectedItems.find((i) => packagingSelectionError(i));
     if (incompatiblePackaging) {
-      return ElMessage.warning(packagingSelectionError(incompatiblePackaging) || '包装规格与下单单位不一致');
+      return ElMessage.warning(packagingSelectionError(incompatiblePackaging) || t('sales.orders_list.message_655c448073eb'));
     }
     if (selectedItems.some((i) => requiresPackagingSelection(i) && !i.packagingSpecId)) {
       return ElMessage.warning(t('sales.orders_list.message_5c4e0324e352'));
@@ -2174,7 +2176,7 @@ async function handleSave() {
         items: toOrderItemPayload(selectedItems),
       });
       if (res.success) { ElMessage.success(t('sales.orders_list.message_e05ddf992cc5')); dialogVisible.value = false; editingOrderId.value = null; loadData(); }
-      else { ElMessage.error(res.message || '保存失败'); }
+      else { ElMessage.error(res.message || t('sales.orders_list.message_6309a3bb5ba4')); }
     } catch (err) {
       // R24 P2 follow-up: only optimistic-lock dialog when no actionHint (vanilla 409).
       // Business 409s from R18/R21/R23 invariants carry actionHint — interceptor already
@@ -2328,7 +2330,7 @@ function handleAiFill(params: TableRow) {
       };
       });
     } catch (error) {
-      ElMessage.warning(error instanceof Error ? error.message : 'AI 产品匹配失败');
+      ElMessage.warning(error instanceof Error ? error.message : t('sales.orders_list.message_78456ee5d12f'));
       return;
     }
   }
@@ -2414,7 +2416,7 @@ async function submitQuickDelivery() {
       deliveryDialogVisible.value = false;
       loadData();
     } else {
-      ElMessage.error(res.message || '发货单创建失败');
+      ElMessage.error(res.message || t('sales.orders_list.message_b815b81fe4f1'));
     }
   } catch { /* axios interceptor already displays specific error toast (including #739 idempotency 409) */ }
 }
@@ -2451,7 +2453,7 @@ async function submitQuickPayment() {
       paymentDialogVisible.value = false;
       loadData();
     } else {
-      ElMessage.error(res.message || '收款失败');
+      ElMessage.error(res.message || t('sales.orders_list.message_e544fcbc7ffb'));
     }
   } catch { /* axios interceptor already displayed error toast */ }
 }
@@ -2898,7 +2900,7 @@ function handleMergePurchase() {
 
     <!-- 新建/编辑订单: 高密度行内编辑明细 + Element 专有子组件 (CanvasDynamicFields / OrderDeliveryDatePicker / el-upload), 整弹层保留 Element, 不与 Nuxt UI 混用 -->
     <CompatDialog v-model="dialogVisible" :title="editingOrderId ? `编辑${label('salesOrder')}` : `新建${label('salesOrder')}`" width="80%" destroy-on-close>
-      <el-alert
+      <CompatAlert
         v-if="createOptionsLoading && !editingOrderId"
         class="create-options-loading"
         type="info"
@@ -2913,15 +2915,15 @@ function handleMergePurchase() {
             <CompatOption v-for="c in customers" :key="c.id" :label="c.name" :value="c.id" />
           </CompatSelect>
         </CompatFormItem>
-        <el-row :gutter="16">
-          <el-col :span="12">
+        <CompatRow :gutter="16">
+          <CompatCol :span="12">
             <CompatFormItem :label="t('sales.orders_list.label_c0c2e0296560')" required>
               <CompatSelect v-model="form.processingMode" :placeholder="t('sales.orders_list.placeholder_6b0e4a8de571')" style="width: 100%" @change="onProcessingModeChange">
                 <CompatOption v-for="option in SALES_PROCESSING_MODE_OPTIONS" :key="option.value" :label="option.label" :value="option.value" />
               </CompatSelect>
             </CompatFormItem>
-          </el-col>
-          <el-col :span="12">
+          </CompatCol>
+          <CompatCol :span="12">
             <CompatFormItem :label="t('sales.orders_list.label_ef3b104bcc1e')" required>
               <CompatSelect v-model="form.materialSupplyMode" :placeholder="t('sales.orders_list.placeholder_5d12450b3356')" style="width: 100%" @change="onMaterialSupplyModeChange">
                 <CompatOption
@@ -2942,29 +2944,29 @@ function handleMergePurchase() {
                 {{ t('sales.orders_list.text_ec55a276690d') }}<strong>{{ t('sales.orders_list.text_a754abede482') }}</strong>{{ t('sales.orders_list.text_c680af678191') }}
               </div>
             </CompatFormItem>
-          </el-col>
-        </el-row>
+          </CompatCol>
+        </CompatRow>
         <CompatFormItem
           v-if="form.processingMode === 'TOLL_PROCESSING' && form.materialSupplyMode === 'CUSTOMER_SUPPLIED'"
           :label="t('sales.orders_list.label_54f518572524')"
           required
         >
-          <el-radio-group
+          <CompatRadioGroup
             v-model="form.customerStockFulfillmentMode"
             @change="onCustomerStockFulfillmentModeChange"
           >
-            <el-radio-button
+            <CompatRadioButton
               v-for="option in CUSTOMER_STOCK_FULFILLMENT_OPTIONS"
               :key="option.value"
               :value="option.value"
             >
               {{ option.label }}
-            </el-radio-button>
-          </el-radio-group>
+            </CompatRadioButton>
+          </CompatRadioGroup>
           <div class="form-help-text">
             {{ CUSTOMER_STOCK_FULFILLMENT_OPTIONS.find((option) => option.value === form.customerStockFulfillmentMode)?.description }}
           </div>
-          <el-alert
+          <CompatAlert
             v-if="form.customerStockFulfillmentMode === 'PRESTOCKED'"
             type="info"
             :closable="false"
@@ -2978,7 +2980,7 @@ function handleMergePurchase() {
           required
         >
           <div class="supplied-material-editor">
-            <el-alert
+            <CompatAlert
               type="warning"
               :closable="false"
               show-icon
@@ -2999,7 +3001,7 @@ function handleMergePurchase() {
               </CompatTableColumn>
               <CompatTableColumn :label="t('sales.orders_list.label_b14f8e201e77')" width="180">
                 <template #default="{ row }">
-                  <el-input-number v-model="row.expectedQuantity" :min="0.0001" :precision="4" :controls="false" style="width: 112px" />
+                  <CompatInputNumber v-model="row.expectedQuantity" :min="0.0001" :precision="4" :controls="false" style="width: 112px" />
                   <span class="supplied-unit">{{ displayUnit(row.unit) || t('sales.orders_list.text_80a57e03f071') }}</span>
                 </template>
               </CompatTableColumn>
@@ -3017,33 +3019,33 @@ function handleMergePurchase() {
                 <template #default="{ $index }"><UButton color="error" variant="link" @click="removeSuppliedMaterial($index)">{{ t('sales.orders_list.action_6135d4159e89') }}</UButton></template>
               </CompatTableColumn>
             </CompatTable>
-            <el-button :icon="Plus" class="supplied-material-add" @click="addSuppliedMaterial">{{ t('sales.orders_list.action_2f4ee699973a') }}</el-button>
+            <CompatButton :icon="Plus" class="supplied-material-add" @click="addSuppliedMaterial">{{ t('sales.orders_list.action_2f4ee699973a') }}</CompatButton>
           </div>
         </CompatFormItem>
         <CompatFormItem :label="t('sales.orders_list.label_baa39a8e6fc5')"><OrderDeliveryDatePicker ref="deliveryDatePicker" v-model="form.requiredDeliveryDate" /></CompatFormItem>
         <CompatFormItem :label="t('sales.orders_list.label_f74ba5c54ab2')"><UInput v-model="form.deliveryAddress" /></CompatFormItem>
         <CompatFormItem :label="t('sales.orders_list.label_5403222964c4')">
           <!-- T130 Feature B — 用户手动改业务员 → touched=true, 不再被客户切换自动覆盖. -->
-          <el-select v-model="form.salesperson" :placeholder="t('sales.orders_list.placeholder_c94dca033f38')" filterable allow-create style="width: 100%" @change="salespersonTouched = true">
-            <el-option v-for="emp in salesEmployees" :key="emp.id" :label="emp.fullName" :value="emp.fullName" />
-          </el-select>
+          <CompatSelect v-model="form.salesperson" :placeholder="t('sales.orders_list.placeholder_c94dca033f38')" filterable allow-create style="width: 100%" @change="salespersonTouched = true">
+            <CompatOption v-for="emp in salesEmployees" :key="emp.id" :label="emp.fullName" :value="emp.fullName" />
+          </CompatSelect>
         </CompatFormItem>
         <CompatFormItem :label="t('sales.orders_list.label_69b328b3368b')">
           <USwitch v-model="form.shippingIncluded" />
-          <el-input-number v-if="form.shippingIncluded" v-model="form.shippingFee" :min="0" :precision="2" :placeholder="t('sales.orders_list.placeholder_f3217ab9150f')" style="width: 180px; margin-left: 12px" />
+          <CompatInputNumber v-if="form.shippingIncluded" v-model="form.shippingFee" :min="0" :precision="2" :placeholder="t('sales.orders_list.placeholder_f3217ab9150f')" style="width: 180px; margin-left: 12px" />
         </CompatFormItem>
         <CompatFormItem :label="t('sales.orders_list.label_053741ae1fb0')">
           <div style="width: 100%">
             <div v-for="(fee, idx) in form.extraFees" :key="idx" style="display: flex; gap: 8px; margin-bottom: 6px">
               <UInput v-model="fee.name" :placeholder="t('sales.orders_list.placeholder_91ebc0bd6827')" style="width: 200px" />
-              <el-input-number v-model="fee.amount" :min="0" :precision="2" :placeholder="t('sales.orders_list.placeholder_ffc624300de8')" style="width: 140px" />
+              <CompatInputNumber v-model="fee.amount" :min="0" :precision="2" :placeholder="t('sales.orders_list.placeholder_ffc624300de8')" style="width: 140px" />
               <UInput v-model="fee.remark" :placeholder="t('sales.orders_list.placeholder_daede9881787')" style="flex: 1" />
               <UButton color="error" variant="link" @click="removeExtraFee(idx)">{{ t('sales.orders_list.action_2f9daa828907') }}</UButton>
             </div>
             <UButton color="neutral" variant="outline" size="sm" @click="addExtraFee">{{ t('sales.orders_list.action_0d5b2a8f3371') }}</UButton>
           </div>
         </CompatFormItem>
-        <CompatFormItem :label="t('sales.orders_list.label_daede9881787')"><el-input v-model="form.remark" type="textarea" :rows="2" /></CompatFormItem>
+        <CompatFormItem :label="t('sales.orders_list.label_daede9881787')"><CompatInput v-model="form.remark" type="textarea" :rows="2" /></CompatFormItem>
         <CompatFormItem :label="t('sales.orders_list.label_a23e92ae6ae8')">
           <!-- P1-7 合同附件上传 (v1 §2.4.3, 客户 2257s) -->
           <div v-if="form.contractFileUrl" style="display:flex;gap:8px;align-items:center">
@@ -3100,9 +3102,9 @@ function handleMergePurchase() {
             <CompatOption v-for="p in sellableOptions" :key="p.id" :label="productOptionLabel(p)" :value="p.id" />
           </CompatSelect>
           <!-- T130 Feature D — 规格只读: 取产品字典 specification/packageSpec, 抄码品由 onProductSelect 识别. -->
-          <el-input :model-value="specDisplay(item)" class="sticky-col sticky-spec" :placeholder="t('sales.orders_list.placeholder_381879e1e191')" style="width: 120px" disabled />
+          <CompatInput :model-value="specDisplay(item)" class="sticky-col sticky-spec" :placeholder="t('sales.orders_list.placeholder_381879e1e191')" style="width: 120px" disabled />
           <!-- T130 Feature D6 — 下单数量纳入 Tab 链; Tab/Shift+Tab 跨行跳, 末行 Tab → 创建按钮. -->
-          <el-input-number
+          <CompatInputNumber
             v-model="item.quantity"
             class="sticky-col sticky-quantity"
             :min="0"
@@ -3134,7 +3136,7 @@ function handleMergePurchase() {
               :value="spec.id"
             />
           </CompatSelect>
-          <el-text v-else type="info" size="small" style="width: 150px; text-align: center;">{{ t('sales.orders_list.text_3be3e5c41625') }}</el-text>
+          <CompatText v-else type="info" size="small" style="width: 150px; text-align: center;">{{ t('sales.orders_list.text_3be3e5c41625') }}</CompatText>
           <!-- Sprint 4 W2 S-PRICE-1 R1: taxIncludedUnitPrice + 上次成交价 hint chip (一键采纳) -->
           <!-- Issue #793: 客户协议价 hint (CUSTOMER 自动覆盖, GLOBAL 仅提示) -->
           <!-- 🔒 2026-09-02: 两个 hint 的原始数字口径是未税 (price-lists/lookup 的
@@ -3145,7 +3147,7 @@ function handleMergePurchase() {
           <div class="unit-price-wrap">
             <!-- U-SP5: @blur 触发毛利红线 check (advisory, 不卡死提交; checkMarginOnBlur
                  内部读 recalculateUnitPrice 反算出的未税 item.unitPrice). -->
-            <el-input-number
+            <CompatInputNumber
               v-model="item.taxIncludedUnitPrice"
               :min="0"
               :precision="2"
@@ -3153,12 +3155,12 @@ function handleMergePurchase() {
               @update:model-value="() => recalculateUnitPrice(item)"
               @blur="() => checkMarginOnBlur(item)"
             />
-            <el-tooltip
+            <CompatTooltip
               v-if="item.contractPriceHint"
               :content="`${item.contractPriceHint.source === 'CUSTOMER' ? '协议价' : '全局价'} 含税¥${contractHintTaxIncludedPrice(item).toFixed(2)} (未税¥${item.contractPriceHint.price}) · ${item.contractPriceHint.priceListName}${item.contractPriceHint.source === 'CUSTOMER' ? ' · 已自动应用' : ' · 点击采用'}`"
               placement="top"
             >
-              <el-tag
+              <CompatTag
                 :type="item.contractPriceHint.source === 'CUSTOMER' ? 'primary' : 'info'"
                 effect="plain"
                 size="small"
@@ -3166,53 +3168,53 @@ function handleMergePurchase() {
                 @click="applyContractPriceHint(item)"
               >
                 {{ item.contractPriceHint.source === 'CUSTOMER' ? t('sales.orders_list.text_ab2f31f30acf') : t('sales.orders_list.text_a1108b489091') }} ¥{{ contractHintTaxIncludedPrice(item).toFixed(2) }}
-              </el-tag>
-            </el-tooltip>
-            <el-tooltip
+              </CompatTag>
+            </CompatTooltip>
+            <CompatTooltip
               v-if="item.priceMemoryHint"
               :content="`上次成交 含税¥${priceMemoryHintTaxIncludedPrice(item).toFixed(2)} (未税¥${item.priceMemoryHint.unitPrice}) · ${item.priceMemoryHint.orderDate} · ${item.priceMemoryHint.sourceOrderNumber} · 点击采用`"
               placement="top"
             >
-              <el-tag
-                type="success"
-                effect="plain"
-                size="small"
+              <UBadge
+                color="success"
+                variant="outline"
+                size="sm"
                 class="price-memory-chip"
                 @click="applyPriceMemory(item)"
               >
                 ↻ ¥{{ priceMemoryHintTaxIncludedPrice(item).toFixed(2) }}
-              </el-tag>
-            </el-tooltip>
+              </UBadge>
+            </CompatTooltip>
           </div>
           <!-- 🔒 2026-09-02: 未税单价 = 含税单价 ÷ (1 + 税率/100), 只读派生, 不提交后端.
                税率未知/非法时不渲染任何数字 (⛔ 不是 0, 不是原样回显含税价) ——
                derivedUntaxedPriceOrNull 严格区分"算出来是 0"和"算不出来"
                (salesOrderNewLineContract.ts)。 -->
-          <el-tooltip content="未税单价 = 含税单价 ÷ (1 + 税率/100)，自动计算，不可编辑" placement="top">
-            <el-input
+          <CompatTooltip :content="t('sales.orders_list.content_f6759c695961')" placement="top">
+            <CompatInput
               :model-value="displayUntaxedUnitPrice(item)"
               disabled
               style="width: 130px"
             />
-          </el-tooltip>
+          </CompatTooltip>
           <!-- 🔒 2026-09-02: 含税小计 = 含税单价 × 数量 —— 含税单价本身已是录入值, 不再
                需要税率参与这一步 (与旧版"未税×(1+税率)×数量"数学等价, 但不再依赖未税
                中间值)。 -->
-          <el-tooltip content="含税小计 = 含税单价 × 数量，自动计算，不可编辑" placement="top">
-            <el-input
+          <CompatTooltip :content="t('sales.orders_list.content_564a13665fda')" placement="top">
+            <CompatInput
               :model-value="item.taxIncludedUnitPrice != null && item.quantity != null
                 ? (item.taxIncludedUnitPrice * (item.quantity as number)).toFixed(2)
                 : '-'"
               disabled
               style="width: 130px"
             />
-          </el-tooltip>
+          </CompatTooltip>
           <!-- P1-3 R2 fix: el-tag 替换 inline-styled div, 跟随 Element Plus 主题 -->
           <!-- T130 Feature D — 箱数只读 (由数量×箱规自动计算, 非第二销售单位); 抄码品/未配置箱规分别提示. -->
           <UBadge v-if="isAbacaItem(item)" color="warning" variant="soft" size="md" style="width: 130px; text-align: center;">{{ t('sales.orders_list.text_22e46bca11ea') }}</UBadge>
           <!-- T136: 未配置箱规 → 权限门控跳转 (fool-proof Rule 5). 有 system 权限显示「去配置」按钮，无权限仅显文案 -->
           <div v-else-if="isBoxUnconfigured(item)" style="width: 130px; line-height: 1.4;">
-            <el-text type="warning" size="small">{{ t('sales.orders_list.text_26d75e8562bb') }}</el-text>
+            <CompatText type="warning" size="small">{{ t('sales.orders_list.text_26d75e8562bb') }}</CompatText>
             <UButton
               v-if="canAccessProducts"
               variant="link"
@@ -3222,9 +3224,9 @@ function handleMergePurchase() {
               @click.stop="goConfigureProduct(item.productTypeId as string | undefined)"
             >{{ t('sales.orders_list.action_c4791f28d54f') }}</UButton>
           </div>
-          <el-tooltip v-else content="由数量与箱规自动计算，非第二销售单位" placement="top">
-            <el-input-number v-model="item.boxQuantity" :min="0" :precision="2" disabled style="width: 130px" :placeholder="t('sales.orders_list.placeholder_702dff992262')" />
-          </el-tooltip>
+          <CompatTooltip v-else :content="t('sales.orders_list.content_bbe7536f16f0')" placement="top">
+            <CompatInputNumber v-model="item.boxQuantity" :min="0" :precision="2" disabled style="width: 130px" :placeholder="t('sales.orders_list.placeholder_702dff992262')" />
+          </CompatTooltip>
           <!-- 🔒 2026-09-02: 税率变了, 未税单价 (item.unitPrice, 提交/毛利红线校验用)
                必须跟着重算 —— @change 触发 recalculateUnitPrice, 与含税单价输入框的
                @update:model-value 走同一个反算函数。 -->

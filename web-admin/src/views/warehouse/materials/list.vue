@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { CompatButton, CompatInput, CompatInputNumber, CompatRadioButton, CompatRadioGroup, CompatTabPane, CompatTabs, CompatTag, CompatTooltip } from '@/components/compat';
+
 import { CompatDatePicker, CompatDescriptions, CompatDescriptionsItem, CompatDialog, CompatForm, CompatFormItem, CompatOption, CompatPagination, CompatSelect, CompatTable, CompatTableColumn } from '@/components/compat';
 import { useCompatMessages } from '@/components/compat/messages';
 const { ElMessageBox } = useCompatMessages();
@@ -20,7 +22,7 @@ import { Search, Refresh } from '@element-plus/icons-vue';
 import { formatDateTimeCell, fmtQty, formatAmount } from '@/utils/tableFormatters';
 import { batchStatusDisplay, formatDateTimeMinute, isDepletedAvailableBatch } from './batchDisplay';
 import { enumLabel, MATERIAL_BATCH_STATUS_LABELS } from '@/utils/enumDisplay';
-import type { FormInstance } from 'element-plus';
+import type { CompatFormInstance as FormInstance } from '@/components/compat';
 // The synchronous stock-price notice is covered by the existing scheduler
 // re-entry regression. Keep that call path for the compatibility pilot.
 import { ElMessage } from 'element-plus';
@@ -134,7 +136,7 @@ async function loadSummaryData() {
       const total = Number(response.data.totalElements) || 0;
       summaryTruncated.value = total > summaryRows.value.length;
     } else if (response.success === false) {
-      ElMessage.error(response.message || '加载按物料汇总数据失败');
+      ElMessage.error(response.message || t('warehouse.materials_list.message_c5d3b62a97ea'));
       summaryRows.value = [];
     }
   } catch (error) {
@@ -243,7 +245,7 @@ async function loadData() {
       tableData.value = response.data.content || [];
       pagination.value.total = response.data.totalElements || 0;
     } else if (response.success === false) {
-      ElMessage.error(response.message || '加载原材料批次失败');
+      ElMessage.error(response.message || t('warehouse.materials_list.message_872a8fd7056a'));
     }
   } catch (error) {
     // Interceptor already shows specific sticky toast for ApiError.
@@ -792,12 +794,12 @@ async function handleFormSubmit() {
       response = await post(`/${factoryId.value}/material-batches`, payload);
     }
     if (response.success) {
-      ElMessage.success(editingId.value ? '更新成功' : '入库登记成功');
+      ElMessage.success(editingId.value ? t('warehouse.materials_list.message_7c0d2664869c') : t('warehouse.materials_list.message_7c354a9b24e6'));
       formDialogVisible.value = false;
       loadData();
       if (isAggregateView()) loadSummaryData();
     } else {
-      ElMessage.error(response.message || '操作失败');
+      ElMessage.error(response.message || t('warehouse.materials_list.message_0c3b4cf7aa25'));
     }
   } catch (error) {
     console.error('保存失败:', error);
@@ -851,7 +853,7 @@ async function handleGenerateLabel(row: TableRow) {
             <span class="data-count">{{ t('warehouse.materials_list.text_cb62ebd689ee') }} {{ currentRecordCount }}</span>
           </div>
           <div class="header-right">
-            <el-input
+            <CompatInput
               v-model="scanCode"
               :placeholder="t('warehouse.materials_list.placeholder_f6917c970079')"
               clearable
@@ -869,13 +871,13 @@ async function handleGenerateLabel(row: TableRow) {
         </div>
       </template>
 
-      <el-tabs v-model="activeInboundTab" class="inbound-status-tabs" @tab-change="handleInboundTabChange">
-        <el-tab-pane :label="`全部任务 ${receivingCounts.ALL}`" name="ALL" />
-        <el-tab-pane :label="`待收货 ${receivingCounts.WAITING_RECEIVE}`" name="WAITING_RECEIVE" />
-        <el-tab-pane :label="`收货中 ${receivingCounts.RECEIVING}`" name="RECEIVING" />
-        <el-tab-pane :label="`部分入库 ${receivingCounts.PARTIAL}`" name="PARTIAL" />
-        <el-tab-pane :label="`已入库批次 ${pagination.total}`" name="BATCHES" />
-      </el-tabs>
+      <CompatTabs v-model="activeInboundTab" class="inbound-status-tabs" @tab-change="handleInboundTabChange">
+        <CompatTabPane :label="`全部任务 ${receivingCounts.ALL}`" name="ALL" />
+        <CompatTabPane :label="`待收货 ${receivingCounts.WAITING_RECEIVE}`" name="WAITING_RECEIVE" />
+        <CompatTabPane :label="`收货中 ${receivingCounts.RECEIVING}`" name="RECEIVING" />
+        <CompatTabPane :label="`部分入库 ${receivingCounts.PARTIAL}`" name="PARTIAL" />
+        <CompatTabPane :label="`已入库批次 ${pagination.total}`" name="BATCHES" />
+      </CompatTabs>
 
       <PendingPurchaseReceivingPanel
         v-if="factoryId && activeInboundTab !== 'BATCHES'"
@@ -889,12 +891,12 @@ async function handleGenerateLabel(row: TableRow) {
 
       <template v-else>
       <div class="search-bar batch-toolbar">
-        <el-radio-group v-model="viewMode" @change="handleViewModeChange">
-          <el-radio-button label="detail">{{ t('warehouse.materials_list.text_9b87b7ef3027') }}</el-radio-button>
-          <el-radio-button label="summary">{{ t('warehouse.materials_list.text_ca5759abe4c8') }}</el-radio-button>
-          <el-radio-button label="byDocument">{{ t('warehouse.materials_list.text_8f363d265e16') }}</el-radio-button>
-        </el-radio-group>
-        <el-input
+        <CompatRadioGroup v-model="viewMode" @change="handleViewModeChange">
+          <CompatRadioButton label="detail">{{ t('warehouse.materials_list.text_9b87b7ef3027') }}</CompatRadioButton>
+          <CompatRadioButton label="summary">{{ t('warehouse.materials_list.text_ca5759abe4c8') }}</CompatRadioButton>
+          <CompatRadioButton label="byDocument">{{ t('warehouse.materials_list.text_8f363d265e16') }}</CompatRadioButton>
+        </CompatRadioGroup>
+        <CompatInput
           v-model="searchKeyword"
           :placeholder="t('warehouse.materials_list.placeholder_e776c01c6e12')"
           :prefix-icon="Search"
@@ -902,8 +904,8 @@ async function handleGenerateLabel(row: TableRow) {
           style="width: 280px"
           @keyup.enter="handleSearch"
         />
-        <el-button type="primary" :icon="Search" @click="handleSearch">{{ t('warehouse.materials_list.action_44ce7ae909bb') }}</el-button>
-        <el-button :icon="Refresh" @click="handleRefresh">{{ t('warehouse.materials_list.action_cb5d682bac3d') }}</el-button>
+        <CompatButton type="primary" :icon="Search" @click="handleSearch">{{ t('warehouse.materials_list.action_44ce7ae909bb') }}</CompatButton>
+        <CompatButton :icon="Refresh" @click="handleRefresh">{{ t('warehouse.materials_list.action_cb5d682bac3d') }}</CompatButton>
       </div>
 
       <!-- 按物料汇总视图 (F006 客户原话痛点: 同一原料入库多次, 看着一堆散批次) -->
@@ -935,7 +937,7 @@ async function handleGenerateLabel(row: TableRow) {
                 </CompatTableColumn>
                 <CompatTableColumn :label="t('warehouse.materials_list.label_6320b4a8722a')" width="100" align="center">
                   <template #default="{ row: b }">
-                    <el-tag :type="batchTagType(b)" size="small">{{ batchStatusDisplay(b, getStatusText).text }}</el-tag>
+                    <CompatTag :type="batchTagType(b)" size="small">{{ batchStatusDisplay(b, getStatusText).text }}</CompatTag>
                   </template>
                 </CompatTableColumn>
                 <CompatTableColumn prop="expiryDate" :label="t('warehouse.materials_list.label_a75622e03fcd')" width="120" />
@@ -1012,7 +1014,7 @@ async function handleGenerateLabel(row: TableRow) {
                 </CompatTableColumn>
                 <CompatTableColumn :label="t('warehouse.materials_list.label_6320b4a8722a')" width="100" align="center">
                   <template #default="{ row: b }">
-                    <el-tag :type="batchTagType(b)" size="small">{{ batchStatusDisplay(b, getStatusText).text }}</el-tag>
+                    <CompatTag :type="batchTagType(b)" size="small">{{ batchStatusDisplay(b, getStatusText).text }}</CompatTag>
                   </template>
                 </CompatTableColumn>
                 <CompatTableColumn prop="createdAt" :label="t('warehouse.materials_list.label_fd184c2ce046')" width="180" :formatter="formatDateTimeCell" />
@@ -1088,9 +1090,9 @@ async function handleGenerateLabel(row: TableRow) {
         </CompatTableColumn>
         <CompatTableColumn prop="status" :label="t('warehouse.materials_list.label_6320b4a8722a')" width="100" align="center">
           <template #default="{ row }">
-            <el-tag :type="batchTagType(row)" size="small">
+            <CompatTag :type="batchTagType(row)" size="small">
               {{ batchStatusDisplay(row, getStatusText).text }}
-            </el-tag>
+            </CompatTag>
           </template>
         </CompatTableColumn>
         <CompatTableColumn prop="expiryDate" :label="t('warehouse.materials_list.label_a75622e03fcd')" width="120" />
@@ -1155,7 +1157,7 @@ async function handleGenerateLabel(row: TableRow) {
           <span v-else>-</span>
         </CompatDescriptionsItem>
         <CompatDescriptionsItem :label="t('warehouse.materials_list.label_6320b4a8722a')">
-          <el-tag :type="batchTagType(viewRecord)">{{ batchStatusDisplay(viewRecord, getStatusText).text }}</el-tag>
+          <CompatTag :type="batchTagType(viewRecord)">{{ batchStatusDisplay(viewRecord, getStatusText).text }}</CompatTag>
         </CompatDescriptionsItem>
         <CompatDescriptionsItem :label="t('warehouse.materials_list.label_a75622e03fcd')">{{ viewRecord.expiryDate || '-' }}</CompatDescriptionsItem>
         <CompatDescriptionsItem :label="t('warehouse.materials_list.label_fd184c2ce046')">{{ formatDateTimeMinute(viewRecord.createdAt) }}</CompatDescriptionsItem>
@@ -1183,8 +1185,8 @@ async function handleGenerateLabel(row: TableRow) {
     <CompatDialog v-model="formDialogVisible" :title="formDialogTitle" width="500px" destroy-on-close>
       <CompatForm ref="formRef" :model="formData" :rules="editingId ? undefined : formRules" label-width="80px">
         <CompatFormItem :label="t('warehouse.materials_list.label_cb5386f1a98a')" prop="batchNumber">
-          <el-tooltip
-            :content="editingId ? '批次号作为追溯标识, 创建后不可修改' : '批次号由系统自动生成 (一物一码), 防手敲重码, 无需填写'"
+          <CompatTooltip
+            :content="editingId ? t('warehouse.materials_list.content_747ddec37bf2') : t('warehouse.materials_list.content_0cbd87a66b6d')"
             placement="top-start"
           >
             <UInput
@@ -1192,7 +1194,7 @@ async function handleGenerateLabel(row: TableRow) {
               :placeholder="editingId ? '' : t('warehouse.materials_list.placeholder_6f51aa18270e')"
               :disabled="true"
             />
-          </el-tooltip>
+          </CompatTooltip>
         </CompatFormItem>
         <!--
           账实红线 (owner 2026-08-20): 编辑既有批次时, 账实字段一律只读。
@@ -1242,7 +1244,7 @@ async function handleGenerateLabel(row: TableRow) {
             与列表/详情"原样打印数字"完全一致(0.02 → "0.02", 12.5 → "12.5", 5 → "5"),
             不再用一个与本字段无关的固定小数位截断真实收货量。
           -->
-          <el-input-number v-model="formData.receiptQuantity" :min="0" :disabled="!!editingId" style="width: 100%" />
+          <CompatInputNumber v-model="formData.receiptQuantity" :min="0" :disabled="!!editingId" style="width: 100%" />
         </CompatFormItem>
         <CompatFormItem :label="t('warehouse.materials_list.label_80b19d68b149')">
           <CompatSelect v-model="formData.quantityUnit" :disabled="!!editingId" style="width: 100%">
@@ -1263,7 +1265,7 @@ async function handleGenerateLabel(row: TableRow) {
           </div>
         </CompatFormItem>
         <CompatFormItem :label="t('warehouse.materials_list.label_e9722902ed67')">
-          <el-input-number v-model="formData.boxCount" :min="0" :precision="0" :controls="true" :placeholder="t('warehouse.materials_list.placeholder_537352400c49')" style="width: 100%" />
+          <CompatInputNumber v-model="formData.boxCount" :min="0" :precision="0" :controls="true" :placeholder="t('warehouse.materials_list.placeholder_537352400c49')" style="width: 100%" />
           <div class="field-hint">{{ t('warehouse.materials_list.text_506ffbf8ccf2') }}</div>
         </CompatFormItem>
         <CompatFormItem :label="t('warehouse.materials_list.label_12adbd42e7c9')" prop="receiptDate">
@@ -1282,10 +1284,10 @@ async function handleGenerateLabel(row: TableRow) {
           </template>
         </CompatFormItem>
         <CompatFormItem :label="t('warehouse.materials_list.label_084681bd2276')" prop="totalWeight">
-          <el-input-number v-model="formData.totalWeight" :min="0" :precision="3" :disabled="!!editingId" style="width: 100%" />
+          <CompatInputNumber v-model="formData.totalWeight" :min="0" :precision="3" :disabled="!!editingId" style="width: 100%" />
         </CompatFormItem>
         <CompatFormItem v-if="canViewPrice" :label="t('warehouse.materials_list.label_cb3aaa7607be')" prop="totalValue">
-          <el-input-number v-model="formData.totalValue" :min="0" :precision="2" :disabled="!!editingId" style="width: 100%" />
+          <CompatInputNumber v-model="formData.totalValue" :min="0" :precision="2" :disabled="!!editingId" style="width: 100%" />
           <template v-if="editingId">
             <UButton v-if="canCorrectReceiptDate" color="primary" variant="link" size="sm" @click="openCostCorrection">
               {{ t('warehouse.materials_list.action_c232a6bccac1') }}
@@ -1297,7 +1299,7 @@ async function handleGenerateLabel(row: TableRow) {
           <CompatDatePicker v-model="formData.expireDate" type="date" value-format="YYYY-MM-DD" :placeholder="t('warehouse.materials_list.placeholder_6f5e8f0ed63a')" style="width: 100%" />
         </CompatFormItem>
         <CompatFormItem :label="t('warehouse.materials_list.label_daede9881787')">
-          <el-input v-model="formData.notes" type="textarea" :rows="2" />
+          <CompatInput v-model="formData.notes" type="textarea" :rows="2" />
         </CompatFormItem>
         <CompatFormItem :label="t('warehouse.materials_list.label_3b1242372913')">
           <CompatSelect
@@ -1354,13 +1356,13 @@ async function handleGenerateLabel(row: TableRow) {
         <div class="locked-hint__body">{{ t('warehouse.materials_list.text_6995924ac8b0') }}</div>
       </div>
       <CompatForm label-width="110px">
-        <CompatFormItem :label="t('warehouse.materials_list.label_cb5386f1a98a')"><el-input :model-value="costCorrectionBatchNumber" disabled /></CompatFormItem>
-        <CompatFormItem :label="t('warehouse.materials_list.label_f7615229414c')"><el-input :model-value="costCorrectionOriginal ?? '未估值'" disabled /></CompatFormItem>
+        <CompatFormItem :label="t('warehouse.materials_list.label_cb5386f1a98a')"><CompatInput :model-value="costCorrectionBatchNumber" disabled /></CompatFormItem>
+        <CompatFormItem :label="t('warehouse.materials_list.label_f7615229414c')"><CompatInput :model-value="costCorrectionOriginal ?? '未估值'" disabled /></CompatFormItem>
         <CompatFormItem :label="t('warehouse.materials_list.label_eaf7eed714e3')" required>
-          <el-input-number v-model="costCorrectionForm.unitPrice" :min="0.000001" :precision="6" style="width: 100%" />
+          <CompatInputNumber v-model="costCorrectionForm.unitPrice" :min="0.000001" :precision="6" style="width: 100%" />
         </CompatFormItem>
         <CompatFormItem :label="t('warehouse.materials_list.label_2e5a23e8f191')" required>
-          <el-input v-model="costCorrectionForm.reason" type="textarea" :rows="3" :maxlength="CORRECTION_REASON_MAX_LENGTH" show-word-limit :placeholder="t('warehouse.materials_list.placeholder_341f740046ee')" />
+          <CompatInput v-model="costCorrectionForm.reason" type="textarea" :rows="3" :maxlength="CORRECTION_REASON_MAX_LENGTH" show-word-limit :placeholder="t('warehouse.materials_list.placeholder_341f740046ee')" />
         </CompatFormItem>
       </CompatForm>
       <template #footer>
@@ -1382,13 +1384,13 @@ async function handleGenerateLabel(row: TableRow) {
       </div>
       <CompatForm label-width="110px">
         <CompatFormItem :label="t('warehouse.materials_list.label_cb5386f1a98a')">
-          <el-input :model-value="correctDateBatchNumber" disabled />
+          <CompatInput :model-value="correctDateBatchNumber" disabled />
         </CompatFormItem>
         <CompatFormItem :label="t('warehouse.materials_list.label_487e34b8b62c')">
-          <el-input :model-value="correctDateOriginal || '—'" disabled />
+          <CompatInput :model-value="correctDateOriginal || '—'" disabled />
         </CompatFormItem>
         <CompatFormItem :label="t('warehouse.materials_list.label_eaf7eed714e3')" required>
-          <el-date-picker
+          <CompatDatePicker
             v-model="correctDateForm.receiptDate"
             type="date"
             value-format="YYYY-MM-DD"
@@ -1399,7 +1401,7 @@ async function handleGenerateLabel(row: TableRow) {
           <div class="field-hint">{{ t('warehouse.materials_list.text_67bd5a636cad') }}</div>
         </CompatFormItem>
         <CompatFormItem :label="t('warehouse.materials_list.label_e1a5e211ea1c')" required>
-          <el-input
+          <CompatInput
             v-model="correctDateForm.reason"
             type="textarea"
             :rows="3"

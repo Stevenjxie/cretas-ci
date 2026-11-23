@@ -42,14 +42,14 @@ describe('real mounted production plan page customer wiring', () => {
     expect(mocks.get.mock.calls.some(([url]) => String(url).endsWith('/customers'))).toBe(false);
     expect(mocks.get.mock.calls.some(([url]) => String(url).includes('production-plans'))).toBe(true);
     expect(page.text()).toContain('当前账号无客户名单读取权限');
-    expect(page.find('[label="关联客户(选填)"]').findComponent({ name: 'ElSelect' }).props('disabled')).toBe(true);
+    expect(page.find('[label="关联客户(选填)"]').findComponent({ name: 'CompatSelect' }).props('disabled')).toBe(true);
     expect(mocks.post).not.toHaveBeenCalled(); expect(mocks.put).not.toHaveBeenCalled();
   });
   it('uses the actual customer endpoint for an effective reader', async () => {
     mocks.sales = 'r'; const page = mountPage(); await flushPromises();
     expect(mocks.get).toHaveBeenCalledWith('/F006/customers', { params: { size: 200 } });
     expect(page.find('[data-testid="plan-customer-read-status"]').exists()).toBe(false);
-    expect(page.find('[label="关联客户(选填)"]').findComponent({ name: 'ElSelect' }).props('disabled')).toBe(false);
+    expect(page.find('[label="关联客户(选填)"]').findComponent({ name: 'CompatSelect' }).props('disabled')).toBe(false);
   });
   it('shows an authorized API failure instead of silently presenting an empty roster', async () => {
     mocks.finance = 'rw'; mocks.customerFailure = true;

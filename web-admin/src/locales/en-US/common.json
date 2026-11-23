@@ -24,7 +24,11 @@
   "common.concept.beforeLink": ", go to ",
   "common.concept.afterLink": ".",
   "common.concept.consequence": " {consequence}.",
+  "common.action.back": "Back",
   "common.action.cancel": "Cancel",
+  "common.action.clear": "Clear",
+  "common.action.clearTime": "Clear time",
+  "common.action.close": "Close",
   "common.action.ok": "Confirm",
   "common.header.confirmLogout": "Sign out of your account?",
   "common.header.dark": "Dark mode",
@@ -84,5 +88,7 @@
   "common.login.welcome": "Welcome",
   "common.nav.favorite": "Favorites",
   "common.nav.favoriteItem": "Favorite: {title}",
-  "common.nav.removeFavorite": "Remove from favorites: {title}"
+  "common.nav.removeFavorite": "Remove from favorites: {title}",
+  "common.navigation.breadcrumb": "Breadcrumb",
+  "common.status.loading": "Loading"
 }

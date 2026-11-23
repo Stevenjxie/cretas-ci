@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { CompatAlert, CompatDrawer, CompatTag, CompatTooltip } from '@/components/compat';
+
 import { CompatDatePicker, CompatDescriptions, CompatDescriptionsItem, CompatDialog, CompatForm, CompatFormItem, CompatOption, CompatSelect, CompatTable, CompatTableColumn } from '@/components/compat';
 import { useCompatMessages } from '@/components/compat/messages';
 const { ElMessage, ElMessageBox } = useCompatMessages();
@@ -310,9 +312,9 @@ onMounted(async () => {
       </UTabs>
     </section>
 
-    <el-drawer v-model="drawerVisible" size="80%" :title="t('quality.cold_chain_index.title_833d08a14e5f')" data-testid="cc-drawer">
+    <CompatDrawer v-model="drawerVisible" size="80%" :title="t('quality.cold_chain_index.title_833d08a14e5f')" data-testid="cc-drawer">
       <div v-loading="reportLoading">
-        <el-alert v-if="reportError" :title="reportError" type="error" :closable="false" show-icon class="mb" />
+        <CompatAlert v-if="reportError" :title="reportError" type="error" :closable="false" show-icon class="mb" />
         <template v-if="report">
           <CompatDescriptions :column="3" border size="small" class="mb">
             <CompatDescriptionsItem :label="t('quality.cold_chain_index.label_e1506406a5bd')">{{ report.alert.equipmentName }}（{{ report.alert.equipmentCode }}）</CompatDescriptionsItem>
@@ -329,9 +331,9 @@ onMounted(async () => {
               <span v-if="report.segments.length === 0" class="danger">{{ t('quality.cold_chain_index.text_0db3db44213b') }}</span>
             </CompatDescriptionsItem>
           </CompatDescriptions>
-          <el-alert v-if="report.note" type="warning" :closable="false" show-icon class="mb" :title="report.note">
+          <CompatAlert v-if="report.note" type="warning" :closable="false" show-icon class="mb" :title="report.note">
             <UButton variant="link" color="primary" @click="goEquipmentTab">{{ t('quality.cold_chain_index.action_8ef5203fcd70') }}</UButton>
-          </el-alert>
+          </CompatAlert>
           <div class="summary mb">
             <span>{{ t('quality.cold_chain_index.text_d1f87b8b3d6e') }} <b>{{ report.affectedCount }}</b> {{ t('quality.cold_chain_index.text_3a116815bc9d') }}</span>
             <span>{{ t('quality.cold_chain_index.text_2455f02f6337') }} <b>{{ report.uncertainCount }}</b> {{ t('quality.cold_chain_index.text_3a116815bc9d') }}</span>
@@ -342,7 +344,7 @@ onMounted(async () => {
             <CompatTableColumn type="selection" width="44" :selectable="selectable" />
             <CompatTableColumn :label="t('quality.cold_chain_index.label_b81375e09f24')" width="110">
               <template #default="{ row }">
-                <el-tag :type="row.targetType === 'FINISHED_GOODS' ? 'success' : row.targetType === 'WIP_MATERIAL_BATCH' ? 'info' : ''">{{ row.formLabel }}</el-tag>
+                <CompatTag :type="row.targetType === 'FINISHED_GOODS' ? 'success' : row.targetType === 'WIP_MATERIAL_BATCH' ? 'info' : ''">{{ row.formLabel }}</CompatTag>
               </template>
             </CompatTableColumn>
             <CompatTableColumn prop="batchNumber" :label="t('quality.cold_chain_index.label_cb5386f1a98a')" min-width="170" show-overflow-tooltip />
@@ -354,9 +356,9 @@ onMounted(async () => {
             <CompatTableColumn :label="t('quality.cold_chain_index.label_5036e6958926')" min-width="170">
               <template #default="{ row }">
                 <span v-if="row.verdict === 'AFFECTED'" class="danger"><b>{{ row.exposureMinutes }}</b> {{ t('quality.cold_chain_index.text_bd957bc497aa') }}</span>
-                <el-tooltip v-else :content="row.uncertainReason ?? '在库时间不确定'" placement="top">
+                <CompatTooltip v-else :content="row.uncertainReason ?? t('quality.cold_chain_index.content_2455f02f6337')" placement="top">
                   <UBadge variant="soft" color="warning">{{ t('quality.cold_chain_index.text_a3478dafcb52') }} {{ row.maxExposureMinutes }} {{ t('quality.cold_chain_index.text_bd957bc497aa') }}</UBadge>
-                </el-tooltip>
+                </CompatTooltip>
               </template>
             </CompatTableColumn>
             <CompatTableColumn :label="t('quality.cold_chain_index.label_b7e9a7c29419')" width="110" align="right">
@@ -380,7 +382,7 @@ onMounted(async () => {
         </UButton>
         <UButton variant="link" color="primary" @click="router.push('/quality/release')">{{ t('quality.cold_chain_index.action_806d24e29f42') }}</UButton>
       </template>
-    </el-drawer>
+    </CompatDrawer>
 
     <CompatDialog v-model="assignVisible" :title="`登记库位 — ${assignTarget?.equipmentName ?? ''}（${assignTarget?.equipmentCode ?? ''}）`" width="480px">
       <CompatForm label-position="top">

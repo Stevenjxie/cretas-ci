@@ -1,3 +1,4 @@
+import { nuxtPilotStubs } from '@/components/compat/testStubs';
 /**
  * 缺料实例详情里的「处理结果核对」: 三种状态必须分得开 ——
  * 有核对 (显示最新结论) / 还没核对过 / 核对记录加载失败。
@@ -39,7 +40,7 @@ vi.mock('@/store/modules/permission', () => ({ usePermissionStore: () => ({ canW
 import ShortageCases from '../index.vue';
 
 async function mountAndOpen() {
-  const wrapper = mount(ShortageCases, { global: { stubs: { 'el-table-column': true } } });
+  const wrapper = mount(ShortageCases, { global: { stubs: { ...nuxtPilotStubs, 'el-table-column': true } } });
   await flushPromises();
   const vm = wrapper.vm as unknown as { openDetail: (row: { id: string }) => Promise<void> };
   await vm.openDetail({ id: 'c1' });

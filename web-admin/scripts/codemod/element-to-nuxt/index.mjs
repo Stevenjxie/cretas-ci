@@ -2,7 +2,7 @@ import { readdir, readFile, writeFile, mkdir } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { transform } from './transform.mjs';
+import { inspectElement, transform } from './transform.mjs';
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -31,7 +31,7 @@ if (!values['dry-run'] && !requested.length) throw new Error('写入模式须显
 const files = requested.length ? requested.map(file => resolve(root, file)) : await vueFiles(src);
 if (new Set(files).size !== files.length) throw new Error('文件列表含重复路径');
 const summary = {
-  scannedFiles: files.length, elementFiles: 0, mixedFiles: 0, anyConvertedFiles: 0, fullyConvertedFiles: 0,
+  scannedFiles: files.length, elementFiles: 0, mixedFiles: 0, anyConvertedFiles: 0, fullyConvertedFiles: 0, elementTagFiles: 0, elementImportFiles: 0, remainingElementImportFiles: 0, alreadyCleanFiles: 0,
   tags: 0, converted: 0, translated: 0, untranslated: 0, keys: 0, todoCount: 0, byTag: {}, reasons: {}, failures: [],
 };
 const report = { summary, files: [] };
@@ -51,14 +51,22 @@ for (const file of files.sort()) {
     const pass = transform(source, name);
     if (!values['dry-run'] && transform(pass.code, name).code !== pass.code) throw new Error('二次转换改变了源码');
     const { code, catalog, ...entry } = pass;
-    const tagCount = sum(entry.tags);
-    if (values['element-only'] && !tagCount) continue;
+    const before = inspectElement(source, name);
+    const after = inspectElement(code, name);
+    const tagCount = sum(before.tags);
+    const cleanBefore = !tagCount && !before.imports.length;
+    const cleanAfter = !sum(after.tags) && !after.imports.length;
+    summary.alreadyCleanFiles += Number(cleanBefore);
+    if (values['element-only'] && cleanBefore) continue;
     const convertedCount = sum(entry.converted);
-    if (tagCount) {
+    summary.elementTagFiles += Number(tagCount > 0);
+    summary.elementImportFiles += Number(before.imports.length > 0);
+    summary.remainingElementImportFiles += Number(after.imports.length > 0);
+    if (!cleanBefore) {
       summary.elementFiles++;
       summary.mixedFiles += Number(entry.nuxtTags > 0);
       summary.anyConvertedFiles += Number(convertedCount > 0);
-      summary.fullyConvertedFiles += Number(convertedCount === tagCount);
+      summary.fullyConvertedFiles += Number(cleanAfter);
     }
     summary.tags += tagCount;
     summary.converted += convertedCount;
@@ -70,8 +78,9 @@ for (const file of files.sort()) {
       row.tags += count;
       row.converted += entry.converted[tag] ?? 0;
     }
+    for (const { line, module } of after.imports) entry.todos.push({ line, reason: '仍导入 Element Plus', module });
     entry.todos.forEach(todo => increment(summary.reasons, todo.reason));
-    if (tagCount || entry.translated || entry.todos.length) report.files.push({ file: name, ...entry, keys: Object.keys(catalog) });
+    if (!cleanBefore || requested.length || entry.translated || entry.todos.length) report.files.push({ file: name, ...entry, before, after, cleanBefore, cleanAfter, keys: Object.keys(catalog) });
     if (code !== source) changed.push({ file, code });
     for (const [key, text] of Object.entries(catalog)) {
       const module = key.split('.')[0];
