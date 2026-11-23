@@ -80,6 +80,7 @@ import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import echarts from '@/utils/echarts';
 import { processEChartsOptions } from '@/utils/echarts-fmt';
+import { effectiveLocale } from '@/i18n/preferences';
 import { AIInsightPanel } from '@/components/smartbi';
 import SmartBIEmptyState from '@/components/smartbi/SmartBIEmptyState.vue';
 import MaterializedAnalysisPanel from '@/components/smart-bi/MaterializedAnalysisPanel.vue';
@@ -448,6 +449,11 @@ const currentTableType = ref<string>('');
 
 // 数据源：自动加载最新上传作为分析上下文
 const dataSources = ref<UploadHistoryItem[]>([]);
+const sourceLabelPrefix = computed(() => ({
+  'zh-CN': '数据源：',
+  'en-US': 'Data source: ',
+  'it-IT': 'Fonte dati: ',
+})[effectiveLocale.value]);
 const selectedUploadId = ref<number | null>(null);
 const { isRestaurant: isRestaurantTenant } = useBusinessMode();
 /** 实际发给后端的上传 id: 「全部数据」(0) 与未选一样记 null。 */
@@ -2702,12 +2708,12 @@ function handleKeydown(event: KeyboardEvent) {
                 <div v-else-if="message.role === 'assistant' && message.streaming" class="message-text streaming-text">{{ customerSafeAnswer(message.content) }}</div>
                 <div v-else-if="message.role === 'assistant'" class="message-text markdown-body" v-html="renderMarkdown(message.content)"></div>
                 <div v-else class="message-text">{{ message.content }}</div>
-                <!-- 味美 11-19 (B3): 「全部数据」时后端按问题选了哪张表, 明说出来 -->
+                <!-- 「全部数据」问答的来源元数据 -->
                 <div
                   v-if="message.role === 'assistant' && !message.loading && message.autoSourceLabel"
                   class="message-auto-source"
                   data-testid="aiq-auto-source"
-                >本题按问题自动选用数据表「{{ message.autoSourceLabel }}」；不对的话请在右上角换数据源。</div>
+                >{{ sourceLabelPrefix }}{{ message.autoSourceLabel }}</div>
 
                 <!-- AI Chat Unification (2026-05-13): user-clicked xlsx download -->
                 <div v-if="message.role === 'assistant' && message.downloadAttachment" class="download-attachment-bar">

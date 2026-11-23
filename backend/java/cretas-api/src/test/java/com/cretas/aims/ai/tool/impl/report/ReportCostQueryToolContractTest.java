@@ -163,6 +163,25 @@ class ReportCostQueryToolContractTest {
     }
 
     @Test
+    void costCompositionKeepsTrailingZeroAndExplainsRoundingFromOriginalAmounts() throws Exception {
+        String name = "酱卤牛肉";
+        ProductType beef = new ProductType();
+        beef.setName(name);
+        beef.setId("PT-" + name);
+        ProductTypeRepository catalog = mock(ProductTypeRepository.class);
+        when(catalog.findByFactoryIdAndIsActiveTrue("F1")).thenReturn(List.of(beef));
+        ReflectionTestUtils.setField(tool, "productTypeRepository", catalog);
+        thisMonth.add(batch(name, "1558.50", "46.20", "13.70", "4.60", "100", "盒",
+                ProductionBatchStatus.COMPLETED, false));
+
+        JsonNode result = run("{\"originalUserInput\":\"酱卤牛肉成本怎么构成\"}").path("data");
+        String message = result.path("message").asText();
+        assertTrue(message.startsWith("酱卤牛肉 每盒成本 ¥16.23：原料 96.0%、人工 2.8%、设备 0.8%、其他 0.3%。"
+                + "各项四舍五入后合计 99.9%。"), message);
+        assertEquals(1558.50, result.path("data").path("composition").get(0).path("amount").asDouble(), 0.001);
+    }
+
+    @Test
     void compositionUnitCostAndComparison_matchHandComputed() throws Exception {
         thisMonth.add(batch("卤牛肉", "600", "100", "50", "50", "80", "kg", ProductionBatchStatus.COMPLETED, false)); // 800
         thisMonth.add(batch("卤牛肉", "300", "60", "20", "20", "20", "kg", ProductionBatchStatus.COMPLETED, false));  // 400

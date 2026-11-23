@@ -9,6 +9,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
+import { setExplicitLocale } from '@/i18n/preferences';
 
 const h = vi.hoisted(() => ({
   routeMock: { query: {} as Record<string, string> },
@@ -53,14 +54,17 @@ const WAN_YUAN_PIE = {
   },
 };
 let replyChart = SHARE_PIE;
+let autoSourceLabel: string | undefined;
 
 type StreamCallbacks = {
+  onDataSource?: (source: { uploadId: number; label: string; autoSelected: boolean }) => void;
   onCharts?: (charts: unknown[]) => Promise<void> | void;
   onDone?: (result: Record<string, unknown>) => Promise<void> | void;
 };
 
 const chatAnalysisStreamMock = vi.fn((_params: unknown, cb: StreamCallbacks) => {
   void (async () => {
+    if (autoSourceLabel) cb.onDataSource?.({ uploadId: 1, label: autoSourceLabel, autoSelected: true });
     await cb.onCharts?.([replyChart]);
     await cb.onDone?.({ success: true, answer: '按销售金额看，以下是各产品占比。', charts: [replyChart] });
   })();
@@ -155,6 +159,7 @@ beforeEach(() => {
   chatAnalysisStreamMock.mockClear();
   h.setOption.mockClear();
   replyChart = SHARE_PIE;
+  autoSourceLabel = undefined;
 });
 
 describe('BP 环形图销售收入', () => {
@@ -203,7 +208,23 @@ describe('BP 环形图销售收入', () => {
     expect(text).not.toMatch(/161\.90|万元|¥/);
   });
 });
-afterEach(() => { document.body.innerHTML = ''; });
+afterEach(() => {
+  setExplicitLocale(undefined);
+  document.body.innerHTML = '';
+});
+
+it.each([
+  ['zh-CN', '数据源：产品毛利'],
+  ['en-US', 'Data source: 产品毛利'],
+  ['it-IT', 'Fonte dati: 产品毛利'],
+] as const)('renders a separate source label next to the answer (%s)', async (locale, label) => {
+  setExplicitLocale(locale);
+  autoSourceLabel = '产品毛利';
+  const wrapper = await askShareAs('factory_super_admin');
+  expect(wrapper.get('[data-testid="aiq-auto-source"]').text()).toBe(label);
+  expect(wrapper.findAll('.message-text.markdown-body').at(-1)?.text()).toBe('按销售金额看，以下是各产品占比。');
+  wrapper.unmount();
+});
 
 describe('AI 问答图下分析按权限配置判可见 (问题 51 余项)', () => {
   it('工厂总监 (factory_super_admin, 有价格查看权限): 图下分析出占比与金额, 不写「无成本查看权限」', async () => {

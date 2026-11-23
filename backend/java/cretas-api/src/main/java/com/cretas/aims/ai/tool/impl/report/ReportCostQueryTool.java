@@ -531,12 +531,13 @@ public class ReportCostQueryTool extends AbstractBusinessTool {
         } else {
             reply.append(" 总成本 ¥").append(money(cur.total));
         }
-        String composition = cur.compositionList().stream()
+        List<Map<String, Object>> parts = cur.compositionList();
+        String composition = parts.stream()
                 .map(part -> part.get("name") + (part.get("sharePct") == null
                         ? " ¥" + part.get("amount")
-                        : " " + ((BigDecimal) part.get("sharePct")).stripTrailingZeros().toPlainString() + "%"))
+                        : " " + ((BigDecimal) part.get("sharePct")).toPlainString() + "%"))
                 .collect(java.util.stream.Collectors.joining("、"));
-        reply.append("：").append(composition).append("。\n\n");
+        reply.append("：").append(composition).append("。").append(roundingNote(cur, parts)).append("\n\n");
         String prior = monthOverMonth ? "上月同期" : "上期";
         List<Map<String, Object>> changes = comparison(cur, prev);
         if (changes.isEmpty()) {
@@ -606,7 +607,7 @@ public class ReportCostQueryTool extends AbstractBusinessTool {
             sb.append(c.get("name")).append(" ¥").append(c.get("amount"));
             if (c.get("sharePct") != null) sb.append("（").append(c.get("sharePct")).append("%）");
         }
-        sb.append("。");
+        sb.append("。").append(roundingNote(cur, comp));
         List<Map<String, Object>> rows = cur.productRows(5);
         sb.append("\n各产品（总成本从高到低，前 ").append(rows.size()).append("）：");
         List<ProductAgg> entries = new ArrayList<>(cur.byProduct.values());
@@ -642,6 +643,17 @@ public class ReportCostQueryTool extends AbstractBusinessTool {
     }
 
     // ==================== 小工具 ====================
+
+    private static String roundingNote(Aggregate costs, List<Map<String, Object>> parts) {
+        if (costs.total.signum() <= 0 || costs.material.add(costs.labor).add(costs.equipment).add(costs.other)
+                .compareTo(costs.total) != 0) {
+            return "";
+        }
+        BigDecimal displayedTotal = parts.stream().map(part -> (BigDecimal) part.get("sharePct"))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        return displayedTotal.compareTo(HUNDRED) == 0 ? ""
+                : "各项四舍五入后合计 " + displayedTotal.toPlainString() + "%。";
+    }
 
     /**
      * 涨得最多的分项。两期都只有同一个产出单位且有产量时, 按「每单位产量的分项成本」比 (产量翻倍、单位成本不变不算涨);

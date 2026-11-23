@@ -149,6 +149,16 @@ class ReportYieldProcessViewsContractTest {
     }
 
     @Test
+    void lossSummaryShowsConsistentKgAndAnActionBeforeTheShortBasis() throws Exception {
+        balanceRow("B5", "酱牛肉", "切配", 3, "216.22", "164");
+        String msg = run(q("最近有哪些损耗异常")).path("data").path("message").asText();
+        assertTrue(msg.contains("投入 216.22 kg → 产出 164.00 kg"), msg);
+        assertTrue(msg.contains("（黄色预警）") && msg.contains("（红色预警）"), msg);
+        assertTrue(msg.contains("建议先核对批次 B1 的熟制杀菌报工，检查投入和产出称重，并核对废料及返工记录。"), msg);
+        assertTrue(msg.endsWith("口径：未解释差额占工序投入的比例超过阈值即预警（物料平衡默认 5%）。"), msg);
+    }
+
+    @Test
     void processYield_fuzzyProcessNameFromTheSentence_hasMeanTrendAndAbnormalBatchCount() throws Exception {
         JsonNode r = run(q("熟制杀菌最近出成率怎么样"));
         String msg = r.get("data").get("message").asText();

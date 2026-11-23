@@ -53,6 +53,14 @@ final class ProcessYieldViews {
                 + "（" + source + "，与问题页同一个来源）。";
     }
 
+    private static String lossBasis(Balance balance) {
+        String source = balance.alertSource() == null ? "物料平衡默认 "
+                : CostDeviationThresholdService.FACTORY.equals(balance.alertSource())
+                ? "本厂在「发现的问题」配置的 " : "系统默认 ";
+        String defaultNote = CostDeviationThresholdService.DEFAULT.equals(balance.alertSource()) ? "，本厂未单独配置" : "";
+        return "口径：未解释差额占工序投入的比例超过阈值即预警（" + source + pct(balance.warnPct()) + defaultNote + "）。";
+    }
+
     /**
      * 「发现的问题」损耗告警线: pct 百分数 (如 3), source = FACTORY / DEFAULT (见 {@link CostDeviationThresholdService});
      * NONE = 问题页也没有阈值, 用物料平衡自己的阈值并照实说明。
@@ -274,9 +282,9 @@ final class ProcessYieldViews {
                 sb.append("\n").append(++i).append(". ").append(a.batchNumber()).append("（").append(a.productName())
                         .append("）· ").append(displayProcess(a.processName())).append("：标准 ≤ ").append(pct(b.warnPct()))
                         .append("，实际偏差 ").append(pct(a.deviationPct())).append("（")
-                        .append("RED".equals(a.level()) ? "红" : "黄").append("），投入 ")
-                        .append(strip(a.input())).append(" → 产出 ").append(strip(a.output()))
-                        .append(a.unit() == null ? "" : a.unit());
+                        .append("RED".equals(a.level()) ? "红色预警" : "黄色预警").append("），投入 ")
+                        .append(lossQuantity(a.input(), a.unit())).append(" → 产出 ")
+                        .append(lossQuantity(a.output(), a.unit()));
             }
         }
         if (unbatched > 0) {
@@ -285,7 +293,12 @@ final class ProcessYieldViews {
         if (b.incomparableRows() > 0) {
             sb.append("\n另有 ").append(b.incomparableRows()).append(" 个批次工序单位不可比或没登记投入，没算偏差。");
         }
-        sb.append("\n").append(basis(b));
+        if (!all.isEmpty()) {
+            Abnormal first = shown.get(0);
+            sb.append("\n建议先核对批次 ").append(first.batchNumber()).append(" 的")
+                    .append(displayProcess(first.processName())).append("报工，检查投入和产出称重，并核对废料及返工记录。");
+        }
+        sb.append("\n").append(lossBasis(b));
         textOut[0] = sb.toString();
         return data;
     }
@@ -347,7 +360,7 @@ final class ProcessYieldViews {
                     .append(" 有 ").append(nearby).append(" 个批次工序的未解释差额超过 ").append(pct(empty.warnPct()))
                     .append("。想看那段时间可以问「本月有哪些损耗异常」或「近 30 天有哪些损耗异常」，或直接说日期。");
         }
-        sb.append("\n").append(basis(empty));
+        sb.append("\n").append(lossBasis(empty));
         textOut[0] = sb.toString();
         return data;
     }
@@ -552,7 +565,11 @@ final class ProcessYieldViews {
         return null;
     }
 
-    private static String strip(BigDecimal v) {
-        return v == null ? "—" : v.stripTrailingZeros().toPlainString();
+    private static String lossQuantity(BigDecimal value, String unit) {
+        if (value == null) return "—";
+        if ("kg".equalsIgnoreCase(unit)) {
+            return value.setScale(2, RoundingMode.HALF_UP).toPlainString() + " kg";
+        }
+        return value.stripTrailingZeros().toPlainString() + (unit == null ? "" : " " + unit);
     }
 }
