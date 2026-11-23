@@ -40,5 +40,6 @@ export interface CreateUserDTO {
   fullName?: string;
   phone?: string;
   roleCode: string;
+  isActive?: boolean;
   position?: string;
 }

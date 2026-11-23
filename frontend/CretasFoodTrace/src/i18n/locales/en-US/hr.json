@@ -102,7 +102,7 @@
       },
       "selectDepartment": "Select department",
       "submit": "Save",
-      "successMessage": "Employee added",
+      "successMessage": "Employee added. The account is inactive. Enable it in Account Management before signing in.",
       "roles": {
         "worker": "Worker",
         "teamLeader": "Team leader",

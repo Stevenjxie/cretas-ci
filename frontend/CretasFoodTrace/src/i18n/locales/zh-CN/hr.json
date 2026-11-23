@@ -102,7 +102,7 @@
       },
       "selectDepartment": "选择部门",
       "submit": "保存",
-      "successMessage": "员工已添加",
+      "successMessage": "员工已添加。账号尚未启用，请到账号管理启用后再登录。",
       "roles": {
         "worker": "普通员工",
         "teamLeader": "班组长",

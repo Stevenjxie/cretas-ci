@@ -46,6 +46,7 @@ export interface CreateUserRequest {
   email?: string;
   phone?: string;
   role: string;
+  isActive?: boolean;
   department?: string;
   position?: string;
 }

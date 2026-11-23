@@ -96,5 +96,6 @@
   "common.nav.favoriteItem": "Preferito: {title}",
   "common.nav.removeFavorite": "Rimuovi dai preferiti: {title}",
   "common.navigation.breadcrumb": "Percorso di navigazione",
-  "common.status.loading": "Caricamento"
+  "common.status.loading": "Caricamento",
+  "common.user.passwordBlank": "La password non può contenere solo spazi"
 }

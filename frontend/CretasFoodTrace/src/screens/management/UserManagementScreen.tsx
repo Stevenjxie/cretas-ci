@@ -190,18 +190,13 @@ export default function UserManagementScreen() {
       return;
     }
 
-    if (!editingUser && !formData.password) {
-      Alert.alert(t('common.error'), t('userManagement.messages.passwordRequired'));
-      return;
-    }
-
     try {
       if (editingUser) {
         // 更新用户
         await userApiClient.updateUser(
           editingUser.id,
           {
-            realName: formData.realName!,
+            realName: formData.realName,
             email: formData.email,
             phone: formData.phone,
             department: formData.department,
@@ -211,9 +206,13 @@ export default function UserManagementScreen() {
         );
         Alert.alert(t('common.success'), t('userManagement.messages.updateSuccess'));
       } else {
-        // 创建用户
+        const { username, password, realName, role } = formData;
+        if (!password || !/[^\s\u001c-\u001f]/.test(password)) {
+          Alert.alert(t('common.error'), t('userManagement.messages.passwordRequired'));
+          return;
+        }
         await userApiClient.createUser(
-          formData as CreateUserRequest,
+          { ...formData, username, password, realName, role, isActive: true },
           factoryId
         );
         Alert.alert(t('common.success'), t('userManagement.messages.createSuccess'));

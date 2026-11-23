@@ -10,6 +10,7 @@ import type { FormInstance, FormRules } from 'element-plus';
 import type { TableRow } from '@/types/api';
 import { factoryUserRoleOptions } from '@/constants/factoryUserRoles';
 import { ROLE_LABELS } from '@/utils/enumDisplay';
+import { i18n } from '@/i18n';
 
 const authStore = useAuthStore();
 const permissionStore = usePermissionStore();
@@ -164,6 +165,10 @@ function openCreateDialog() {
 
 async function handleCreateUser() {
   if (!factoryId.value) return;
+  if (createForm.password && !/[^\s\u001c-\u001f]/.test(createForm.password)) {
+    ElMessage.warning(i18n.global.t('common.user.passwordBlank'));
+    return;
+  }
   const valid = await createFormRef.value?.validate().catch(() => false);
   if (!valid) return;
 
@@ -174,7 +179,8 @@ async function handleCreateUser() {
       password: createForm.password,
       fullName: createForm.fullName || undefined,
       phone: createForm.phone || undefined,
-      roleCode: createForm.roleCode
+      roleCode: createForm.roleCode,
+      isActive: true
     });
     if (response.success) {
       ElMessage.success('用户创建成功');

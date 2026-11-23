@@ -188,6 +188,8 @@ export default function UserCreateScreen() {
       case 'password':
         if (!value || (typeof value === 'string' && value.length < 6)) {
           newErrors.password = '密码至少6个字符';
+        } else if (typeof value === 'string' && !/[^\s\u001c-\u001f]/.test(value)) {
+          newErrors.password = '密码不能全为空白字符';
         } else {
           delete newErrors.password;
         }
@@ -271,6 +273,8 @@ export default function UserCreateScreen() {
     }
     if (!formData.password || formData.password.length < 6) {
       newErrors.password = '密码至少6个字符';
+    } else if (!/[^\s\u001c-\u001f]/.test(formData.password)) {
+      newErrors.password = '密码不能全为空白字符';
     }
     if (formData.password !== formData.confirmPassword) {
       newErrors.confirmPassword = '两次密码不一致';
@@ -310,6 +314,7 @@ export default function UserCreateScreen() {
         phone: formData.phone || undefined,
         email: formData.email || undefined,
         role: primaryRole ?? '',
+        isActive: true,
         // TODO: Add factory assignment support when API supports it
       });
 

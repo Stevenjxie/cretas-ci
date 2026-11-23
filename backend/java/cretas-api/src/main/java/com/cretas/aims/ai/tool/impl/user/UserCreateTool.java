@@ -95,7 +95,7 @@ public class UserCreateTool extends AbstractBusinessTool {
 
     @Override
     protected Map<String, Object> doExecute(String factoryId, Map<String, Object> params, Map<String, Object> context) throws Exception {
-        log.info("执行用户创建 - 工厂ID: {}, 参数: {}", factoryId, params);
+        log.info("执行用户创建 - 工厂ID: {}", factoryId);
 
         String username = getString(params, "username");
         String fullName = getString(params, "fullName");
@@ -142,7 +142,11 @@ public class UserCreateTool extends AbstractBusinessTool {
         result.put("role", created.getRoleCode() != null ? created.getRoleCode().name() : "operator");
         result.put("roleName", created.getRoleCode() != null ? created.getRoleCode().getDisplayName() : "操作员");
         result.put("isActive", created.getIsActive());
-        result.put("message", "用户 " + created.getFullName() + " 创建成功，用户名: " + created.getUsername());
+        String message = "用户 " + created.getFullName() + " 创建成功，用户名: " + created.getUsername();
+        if (!Boolean.TRUE.equals(created.getIsActive())) {
+            message += "。账号尚未启用，请到账号管理启用后登录";
+        }
+        result.put("message", message);
 
         if (created.getPhone() != null) {
             result.put("phone", created.getPhone());
