@@ -1,6 +1,8 @@
 package com.cretas.aims.ai.tool;
 
 import com.cretas.aims.ai.dto.ToolCall;
+import com.cretas.aims.ai.tool.impl.crm.CustomerActiveTool;
+import com.cretas.aims.ai.tool.impl.crm.CustomerCreateTool;
 import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.permission.PlatformRolePermission;
@@ -62,10 +64,8 @@ import static org.mockito.Mockito.when;
  *       生产经理在 HTTP 面拿 403、<b>转头问一句 AI 就能拿到全厂客户名单</b>。</li>
  * </ol>
  *
- * <p>本测试守的就是第 2 个执行点。⚠️ 这几个 customer 只读工具是
- * {@code TOOL_PERMISSION_MAP} 里<b>仅有的只读条目</b> —— 该表原本只收「敏感写工具」，
- * 所以它们很容易在后续清理中被当成「放错了」删掉。删之前请读 owner 裁定:
- * 客户名单本身就是受控数据，与读写无关。</p>
+ * <p>本测试守的是第 2 个执行点。客户名单属于受控数据，工具声明的权限优先于映射表。
+ * #2075 将活跃客户工具收紧到与 HTTP {@code /customers/active} 相同的权限。</p>
  *
  * <h3>2026-09-06 第二票 ({@code SEC-CUSTOMER-ROSTER-REMAINING-PATHS}) 扩到 6 个工具</h3>
  * <p>#615 只映射了 {@code customer_list}。而 CRM 下另有 5 个只读工具调<b>同样的
@@ -184,7 +184,7 @@ class CustomerListToolAiPathPermissionTest {
     /**
      * 阴性对照的阴性对照: 一个<b>没被映射</b>的 CRM 只读工具照旧放行。
      *
-     * <p>没有这条，上面那 6 条 {@code isAllowed()==false} 分不清是
+     * <p>没有这条，上面的 {@code isAllowed()==false} 分不清是
      * 「映射生效了」还是「这个 enforcer 对任何只读工具都拒」。</p>
      */
     @Test
@@ -273,10 +273,14 @@ class CustomerListToolAiPathPermissionTest {
         RequirePermission ann = found.get(0).getAnnotation(RequirePermission.class);
         assertThat(ann).isNotNull();
 
-        assertThat(enforcer.resolveRequiredPermissions(realTool(toolName)))
+        ToolExecutor instance = realTool(toolName);
+        assertThat(enforcer.resolveRequiredPermissions(instance))
                 .as("%s 的生产实际码 (自声明优先) 必须等于 CustomerController#%s 的 @RequirePermission",
                         toolName, httpMethodName)
                 .isEqualTo(new LinkedHashSet<>(Arrays.asList(ann.value())));
+        assertThat(instance.getAlsoRequiredPermissions())
+                .as("%s 的第二组权限必须等于 CustomerController#%s 的 alsoAny", toolName, httpMethodName)
+                .containsExactlyInAnyOrder(ann.alsoAny());
     }
 
     /** 按工具名取真实工具实例; 找不到或不唯一即失败 (不许静默跳过)。 */
@@ -345,6 +349,29 @@ class CustomerListToolAiPathPermissionTest {
         return Stream.of("sales_manager", "finance_manager", "factory_super_admin");
     }
 
+    @Test
+    @DisplayName("只有 sales:read 时，经 AI 可以查活跃客户，创建客户返回权限拒绝")
+    void salesReadOnlyCanReadActiveCustomersButCannotCreateCustomersOnAiPath() {
+        String role = "sales_manager";
+        RealGate gate = realGate(true);
+        User caller = gate.user(role);
+        assertThat(gate.permissions().knownModuleAxis().stream()
+                .filter(module -> gate.permissions().hasPermission(caller, module + ":read")))
+                .containsExactly("sales");
+        assertThat(gate.permissions().knownModuleAxis().stream()
+                .filter(module -> gate.permissions().hasAnyPermission(caller, module + ":write", module + ":read_write")))
+                .isEmpty();
+
+        Map<String, Object> context = gate.ctx(role);
+        assertThat(gate.chain().denyReason(new CustomerActiveTool(), FACTORY, role, null, context)).isEmpty();
+        assertThat(gate.chain().denyReason(new CustomerCreateTool(), FACTORY, role, null, context))
+                .hasValueSatisfying(reason -> assertThat(reason).contains("没有权限", "需要的权限"));
+
+        RealGate salesReadWrite = realGate();
+        assertThat(salesReadWrite.chain().denyReason(new CustomerCreateTool(), FACTORY, role, null,
+                salesReadWrite.ctx(role))).isEmpty();
+    }
+
     private record RealGate(ToolRbacEnforcer enforcer, ToolPermissionChain chain,
                             PermissionServiceImpl permissions, Map<String, User> users) {
         User user(String role) {
@@ -357,25 +384,25 @@ class CustomerListToolAiPathPermissionTest {
     }
 
     private RealGate realGate() {
+        return realGate(false);
+    }
+
+    private RealGate realGate(boolean salesReadOnly) {
         PlatformRolePermissionRepository l1 = mock(PlatformRolePermissionRepository.class);
         FactoryModuleConfigRepository l2 = mock(FactoryModuleConfigRepository.class);
         PermissionRepositoryFixtures.successfulEmpty(l1, l2);
         // 生产 L1 (V20260422_01 + V20261030_13): warehouse_manager warehouse=rw, sales='-', finance='-'
         Map<String, String> warehouseManagerL1 = Map.of("warehouse", "rw", "sales", "-", "finance", "-");
-        List<PlatformRolePermission> rows = new ArrayList<>();
-        warehouseManagerL1.forEach((module, level) -> {
-            PlatformRolePermission row = new PlatformRolePermission();
-            row.setRoleCode("warehouse_manager");
-            row.setModuleCode(module);
-            row.setPermissionLevel(level);
-            rows.add(row);
-            when(l1.findByRoleCodeAndModuleCodeAndDeletedAtIsNull("warehouse_manager", module))
-                    .thenReturn(Optional.of(row));
-        });
-        when(l1.findByRoleCodeAndDeletedAtIsNull("warehouse_manager")).thenReturn(rows);
+        stubL1(l1, "warehouse_manager", warehouseManagerL1);
         PermissionServiceImpl permissions = new PermissionServiceImpl();
         ReflectionTestUtils.setField(permissions, "platformRepo", l1);
         ReflectionTestUtils.setField(permissions, "factoryConfigRepo", l2);
+        if (salesReadOnly) {
+            Map<String, String> levels = new LinkedHashMap<>();
+            permissions.knownModuleAxis().forEach(module -> levels.put(module, "-"));
+            levels.put("sales", "r");
+            stubL1(l1, "sales_manager", levels);
+        }
 
         Map<String, User> users = new LinkedHashMap<>();
         long id = 9501L;
@@ -395,17 +422,24 @@ class CustomerListToolAiPathPermissionTest {
         return new RealGate(real, new ToolPermissionChain(real, frontline), permissions, users);
     }
 
+    private static void stubL1(PlatformRolePermissionRepository l1, String role, Map<String, String> levels) {
+        List<PlatformRolePermission> rows = new ArrayList<>();
+        levels.forEach((module, level) -> {
+            PlatformRolePermission row = new PlatformRolePermission();
+            row.setRoleCode(role);
+            row.setModuleCode(module);
+            row.setPermissionLevel(level);
+            rows.add(row);
+            when(l1.findByRoleCodeAndModuleCodeAndDeletedAtIsNull(role, module)).thenReturn(Optional.of(row));
+        });
+        when(l1.findByRoleCodeAndDeletedAtIsNull(role)).thenReturn(rows);
+    }
+
     static Stream<Arguments> toolToHttpMethodPairs() {
         return TOOL_TO_HTTP_METHOD.entrySet().stream()
                 .map(e -> Arguments.of(e.getKey(), e.getValue()));
     }
 
-    /**
-     * 硬约束 8 的收尾: 受裁定管的 AI 工具<b>恰好 7 个</b>。
-     *
-     * <p>这条不是重复计数 —— 它守的是「有人新加了一个 CRM 只读工具却没登记」:
-     * 那种工具会安静地成为第 7 条绕行路，而上面每一条断言都不会红 (它们只看表里已有的)。</p>
-     */
     /**
      * 挂满四码、但<b>没有 HTTP 对位方法</b>的工具 (workdesk / CRM 记录域专用, controller 上没有同源端点)。
      * 它们进不了 {@link #TOOL_TO_HTTP_METHOD} 的反射对钉，所以在这里单独登记。
@@ -421,7 +455,7 @@ class CustomerListToolAiPathPermissionTest {
 
     @Test
     @DisplayName("硬约束 8: TOOL_PERMISSION_MAP 里挂满裁定四码的工具 = 有 HTTP 对位的 ∪ 无对位的, 一个不多一个不少")
-    void exactlySevenToolsCarryTheRulingCodes() {
+    void exactlyTheRegisteredToolsCarryTheRulingCodes() {
         List<String> carriers = ToolRbacEnforcer.TOOL_PERMISSION_MAP.entrySet().stream()
                 .filter(e -> e.getValue().equals(RULING_CODES))
                 .map(Map.Entry::getKey)

@@ -63,9 +63,10 @@ import static org.mockito.Mockito.when;
  *   <li>WRITE tools: a data method only write endpoints call is a write, outside this sweep; one a read endpoint
  *       serves is judged against read and write endpoints together (a write endpoint reads on its way too).</li>
  * </ul>
- * The tool's own gate (declared / mapped codes, legacy role gate, {@link ToolExecutor#getRequiredRoles}) is compared
+ * The tool's own gate (declared / mapped codes, both permission groups, and role gates) is compared
  * as roles under the real default {@code PermissionServiceImpl} matrix: it may admit no role a requirement refuses.
- * RULED / SURFACE registrations in {@code gated-data-registrations.tsv} replace the derivation for a named tool.
+ * RULED registrations replace the derivation. SURFACE registrations add an explicit HTTP gate comparison
+ * while keeping the derived checks.
  * The same applies to every tool of every built-in Skill (declared tools, DAG nodes and fallbacks).
  */
 @DisplayName("受控数据: AI / Skill 路径不多于直接接口 (按方法扫描, 未分类即失败)")
@@ -78,6 +79,7 @@ public class GatedDataToolAiPathPermissionTest {
 
     static GatedDataScan scan;
     private static Map<String, String[]> registrations;
+    private static Map<String, Set<String>> recordedSurfaceDrift;
     private static List<Domain> domains;
 
     /**
@@ -105,6 +107,21 @@ public class GatedDataToolAiPathPermissionTest {
                 if (line.isBlank() || line.startsWith("#")) continue;
                 String[] cols = line.split("\t", 3);
                 registrations.put(cols[0], new String[]{cols[1], cols.length > 2 ? cols[2] : ""});
+            }
+        }
+        recordedSurfaceDrift = new LinkedHashMap<>();
+        try (BufferedReader in = new BufferedReader(new InputStreamReader(
+                GatedDataToolAiPathPermissionTest.class.getResourceAsStream("/ai/tool/gated-data-surface-exceptions.tsv"),
+                StandardCharsets.UTF_8))) {
+            for (String line; (line = in.readLine()) != null; ) {
+                if (line.isBlank() || line.startsWith("#")) continue;
+                String[] cols = line.split("\t", 3);
+                assertThat(cols).as("SURFACE drift row %s", line).hasSize(3);
+                assertThat(registrations.get(cols[0])).as("SURFACE drift tool %s", cols[0]).isNotNull();
+                assertThat(registrations.get(cols[0])[0]).as("SURFACE drift kind for %s", cols[0]).isEqualTo("SURFACE");
+                assertThat(cols[2]).as("SURFACE drift reason for %s", cols[0]).hasSizeGreaterThan(20);
+                assertThat(recordedSurfaceDrift.computeIfAbsent(cols[0], key -> new TreeSet<>()).add(cols[1]))
+                        .as("duplicate SURFACE drift for %s", cols[0]).isTrue();
             }
         }
         domains = new ArrayList<>();
@@ -331,6 +348,48 @@ public class GatedDataToolAiPathPermissionTest {
     }
 
     @Test
+    void surfaceRegistrationStillChecksDerivedRequirements() {
+        String tool = "surface_classification_control";
+        ToolExecutor instance = scan.instances.get("customer_active");
+        GatedDataScan.DataMethod restrictedRead = new GatedDataScan.DataMethod(
+                "CustomerService", "derivedSurfaceControl");
+        registrations.put(tool, registrations.get("customer_active"));
+        scan.instances.put(tool, instance);
+        scan.toolCalls.put(tool, Set.of(restrictedRead));
+        scan.servedBy.put(restrictedRead, List.of(new GatedDataScan.Endpoint(
+                "Control", "financeOnly", Set.of("finance:read"), Set.of(), false, Set.of())));
+        try {
+            assertThat(classify(tool, instance)).contains(restrictedRead.toString());
+        } finally {
+            registrations.remove(tool);
+            scan.instances.remove(tool);
+            scan.toolCalls.remove(tool);
+            scan.servedBy.remove(restrictedRead);
+        }
+    }
+
+    @Test
+    void registeredSurfaceChecksTheSecondPermissionGroup() {
+        String handler = "CustomerController#getActiveCustomers";
+        GatedDataScan.Endpoint original = scan.readEndpoints.get(handler);
+        Set<String> secondGroup = Set.of("analytics:read");
+        scan.readEndpoints.put(handler, new GatedDataScan.Endpoint(original.controller(), original.method(),
+                original.codes(), original.roles(), original.requireAll(), secondGroup));
+        ToolExecutor tool = scan.instances.get("customer_active");
+        try {
+            assertThat(surfaceMismatch(tool, declared(tool), List.of(handler)))
+                    .contains("alsoAny", "analytics:read");
+        } finally {
+            scan.readEndpoints.put(handler, original);
+        }
+        ToolExecutor stricterTool = mock(ToolExecutor.class);
+        when(stricterTool.getAccessMode()).thenReturn(ToolExecutor.AccessMode.READ);
+        when(stricterTool.getAlsoRequiredPermissions()).thenReturn(secondGroup);
+        assertThat(surfaceMismatch(stricterTool, declared(tool), List.of(handler)))
+                .contains("alsoAny", "analytics:read");
+    }
+
+    @Test
     @DisplayName("登记表没有过期条目, 每条都有理由")
     void registrationsAreCurrentAndReasoned() {
         List<String> stale = new ArrayList<>();
@@ -390,8 +449,7 @@ public class GatedDataToolAiPathPermissionTest {
         }
     }
 
-    /** One thing a tool reads that only some callers may read: who the direct API admits to it. */
-    /** {@code also}: 接口 {@code @RequirePermission(alsoAny)} 的「且」一组 (空 = 没有)。 */
+    /** The gate for a data read, including the additional {@code @RequirePermission(alsoAny)} group. */
     record Requirement(String data, Set<String> codes, Set<String> roles, Set<String> also) {
         Requirement(String data, Set<String> codes, Set<String> roles) {
             this(data, codes, roles, Set.of());
@@ -414,8 +472,10 @@ public class GatedDataToolAiPathPermissionTest {
         if (!unclassified.isEmpty()) {
             return "no read endpoint serves " + unclassified + " and no row of gated-data-domains.tsv covers their owners";
         }
-        if (registration != null && "SURFACE".equals(registration[0])) {
-            return surfaceMismatch(instance, codes, surfaceHandlers(registration[1]));
+        boolean surface = registration != null && "SURFACE".equals(registration[0]);
+        if (surface) {
+            String mismatch = surfaceMismatch(instance, codes, surfaceHandlers(registration[1]));
+            if (mismatch != null) return mismatch;
         }
         // RULED: a ruling names the gate (CODES:... / ROLES:... at the head of the reason); it replaces the derived
         // requirements, and the tool is still compared against it in both directions (no skip).
@@ -426,6 +486,7 @@ public class GatedDataToolAiPathPermissionTest {
         // Compared as roles under the default permission matrix (PermissionServiceImpl, no factory overrides).
         Set<String> toolRoles = rolesAdmittedByTool(instance, codes);
         Set<String> expected = allRoles();
+        List<String> mismatches = new ArrayList<>();
         for (Requirement r : requirements) {
             Set<String> admitted = rolesAdmittedBy(r);
             expected.retainAll(admitted);
@@ -433,9 +494,9 @@ public class GatedDataToolAiPathPermissionTest {
             Set<String> extra = new TreeSet<>(toolRoles);
             extra.removeAll(admitted);
             if (!extra.isEmpty()) {
-                return (codes.isEmpty() && !roleGated(instance) ? "has no gate" : "admits " + extra)
+                mismatches.add((codes.isEmpty() && !roleGated(instance) ? "has no gate and admits " : "admits ") + extra
                         + " but " + r.data() + " is served only to " + admitted
-                        + " (codes " + r.codes() + (r.roles().isEmpty() ? "" : ", roles " + r.roles()) + ")";
+                        + " (codes " + r.codes() + ", roles " + r.roles() + ", alsoAny " + r.also() + ")");
             }
         }
         // Not stricter than the App (READ tools): every role the surfaces of all its data admit, the tool admits too.
@@ -444,12 +505,22 @@ public class GatedDataToolAiPathPermissionTest {
             Set<String> missing = new TreeSet<>(expected);
             missing.removeAll(toolRoles);
             if (!missing.isEmpty()) {
-                return "refuses " + missing + " although every direct surface of its data admits them"
+                mismatches.add("refuses " + missing + " although every direct surface of its data admits them"
                         + (requirements.isEmpty() ? " (all its data is served openly)"
-                        : " (surfaces: " + requirements.stream().map(r -> r.codes().isEmpty() ? "roles " + r.roles() : "codes " + r.codes())
-                                .distinct().toList() + ")");
+                        : " (surfaces: " + requirements.stream().map(r -> r.data() + " [codes " + r.codes()
+                                + ", roles " + r.roles() + ", alsoAny " + r.also() + "]")
+                                .distinct().sorted().toList() + ")"));
             }
         }
+        if (surface) {
+            // Keep the registered HTTP comparison and every derived check on. Only exact, still-observed
+            // disagreements can be carried while the organizer reviews their scope.
+            Set<String> recorded = recordedSurfaceDrift.getOrDefault(tool, Set.of());
+            List<String> stale = recorded.stream().filter(entry -> !mismatches.contains(entry)).toList();
+            mismatches.removeAll(recorded);
+            stale.forEach(entry -> mismatches.add("stale SURFACE drift: " + entry));
+        }
+        if (!mismatches.isEmpty()) return String.join(" | ", mismatches.stream().sorted().toList());
         return toolRoles.isEmpty() ? "its gate admits nobody" : null;
     }
 
@@ -574,39 +645,41 @@ public class GatedDataToolAiPathPermissionTest {
     }
 
     /**
-     * READ tool: its gate must equal the surface endpoints' gate (same codes, same roles, or none when they are
-     * open), so it neither shows more nor hides what the App shows. WRITE tool: it may admit no role the surface
-     * refuses (it carries its own write gate on top).
+     * READ tool: its gate must equal the surface endpoints' codes, roles and second permission group.
+     * WRITE tool: it may admit no role the surface refuses (it carries its own write gate on top).
      */
     private static String surfaceMismatch(ToolExecutor instance, Set<String> codes, List<String> handlers) {
+        List<GatedDataScan.Endpoint> endpoints = new ArrayList<>();
+        for (String handler : handlers) {
+            GatedDataScan.Endpoint endpoint = scan.readEndpoints.get(handler);
+            if (endpoint == null) return "no read handler " + handler;
+            endpoints.add(endpoint);
+        }
+        Requirement surface = requirementOf(String.join(",", handlers), endpoints);
         if (ToolAccessModes.isWrite(instance)) {
-            List<GatedDataScan.Endpoint> endpoints = new ArrayList<>();
-            for (String handler : handlers) {
-                GatedDataScan.Endpoint e = scan.readEndpoints.get(handler);
-                if (e == null) return "no read handler " + handler;
-                endpoints.add(e);
-            }
             if (endpoints.stream().anyMatch(e -> !e.gated())) return null;
-            Set<String> admitted = rolesAdmittedBy(requirementOf(String.join(",", handlers), endpoints));
+            Set<String> admitted = rolesAdmittedBy(surface);
             Set<String> extra = new TreeSet<>(rolesAdmittedByTool(instance, codes));
             extra.removeAll(admitted);
             return extra.isEmpty() ? null : "admits " + extra + " but " + handlers + " admit only " + admitted;
         }
-        Set<String> surfaceCodes = new TreeSet<>();
-        Set<String> surfaceRoles = new TreeSet<>();
-        for (String handler : handlers) {
-            GatedDataScan.Endpoint e = scan.readEndpoints.get(handler);
-            if (e == null) return "no read handler " + handler;
-            if (e.requireAll() && e.codes().size() > 1) return handler + " is requireAll: an any-of gate cannot mirror it";
-            surfaceCodes.addAll(e.codes());
-            surfaceRoles.addAll(e.roles());
+        for (GatedDataScan.Endpoint endpoint : endpoints) {
+            if (endpoint.requireAll() && endpoint.codes().size() > 1) {
+                return endpoint + " is requireAll: an any-of gate cannot mirror it";
+            }
         }
         Set<String> toolRoles = roleGated(instance) ? allowedRoles(instance) : Set.of();
-        if (!new TreeSet<>(codes).equals(surfaceCodes)) {
-            return "declares codes " + new TreeSet<>(codes) + " but " + handlers + " admit " + surfaceCodes;
+        if (!codes.equals(surface.codes())) {
+            return "declares codes " + new TreeSet<>(codes) + " but " + handlers + " admit " + surface.codes();
         }
-        if (!new TreeSet<>(toolRoles).equals(surfaceRoles)) {
-            return "role gate " + new TreeSet<>(toolRoles) + " but " + handlers + " admit roles " + surfaceRoles;
+        if (!toolRoles.equals(surface.roles())) {
+            return "role gate " + new TreeSet<>(toolRoles) + " but " + handlers + " admit roles " + surface.roles();
+        }
+        Set<String> secondGroup = instance.getAlsoRequiredPermissions();
+        Set<String> toolAlso = secondGroup == null ? Set.of() : new TreeSet<>(secondGroup);
+        if (!toolAlso.equals(surface.also())) {
+            return "declares second permission group " + toolAlso
+                    + " but " + handlers + " use alsoAny " + surface.also();
         }
         return null;
     }
