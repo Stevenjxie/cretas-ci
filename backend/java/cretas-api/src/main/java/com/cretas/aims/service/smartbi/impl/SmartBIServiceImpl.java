@@ -7,6 +7,7 @@ import com.cretas.aims.ai.dto.ChatCompletionRequest;
 import com.cretas.aims.ai.dto.ChatCompletionResponse;
 import com.cretas.aims.ai.dto.ChatMessage;
 import com.cretas.aims.client.PythonAnalysisIdentity;
+import com.cretas.aims.security.InsightPriceAccess;
 import com.cretas.aims.dto.conversation.ConversationMessage;
 import com.cretas.aims.dto.intent.IntentMatchResult;
 import com.cretas.aims.dto.smartbi.*;
@@ -39,6 +40,7 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.*;
+import com.cretas.aims.i18n.AiOutputLanguage;
 import com.cretas.aims.i18n.RequestLocaleContext;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
@@ -114,6 +116,9 @@ public class SmartBIServiceImpl implements SmartBIService {
 
     @Autowired
     private VersionedAiResultCache versionedAiResultCache;
+
+    @Autowired
+    private InsightPriceAccess insightPrices;
 
     /** LLM 洞察发给模型前脱敏; 单测直接 new 本类时用默认实例。 */
     @Autowired
@@ -886,8 +891,9 @@ public class SmartBIServiceImpl implements SmartBIService {
             return insights;
         }
 
-        // 1. 从推荐服务获取规则引擎洞察
-        List<AIInsight> recommendationInsights = recommendationService.generateInsightSummary(dashboard);
+        boolean canViewPrices = insightPrices != null && insightPrices.current(factoryId);
+        // Restricted rules and model inputs use the same explicit set of operating counts.
+        List<AIInsight> recommendationInsights = canViewPrices ? recommendationService.generateInsightSummary(dashboard) : List.of();
         if (recommendationInsights != null) {
             insights.addAll(recommendationInsights);
         }
@@ -895,7 +901,7 @@ public class SmartBIServiceImpl implements SmartBIService {
         // 2. LLM 生成洞察（复用 PythonLLMClient）
         if (llmInsightEnabled && pythonLLMClient != null) {
             try {
-                List<AIInsight> llmInsights = generateLLMInsights(factoryId, dashboard, range);
+                List<AIInsight> llmInsights = generateLLMInsights(factoryId, dashboard, range, canViewPrices);
                 if (llmInsights != null && !llmInsights.isEmpty()) {
                     insights.addAll(llmInsights);
                     log.info("LLM 洞察生成成功: factoryId={}, count={}", factoryId, llmInsights.size());
@@ -903,6 +909,10 @@ public class SmartBIServiceImpl implements SmartBIService {
             } catch (Exception e) {
                 log.warn("LLM 洞察生成失败: factoryId={}, error={}", factoryId, e.getMessage());
             }
+        }
+
+        if (!canViewPrices && insights.isEmpty()) {
+            return DashboardInsightProjection.rules(dashboard);
         }
 
         // 3. 去重、限制返回数量，按级别排序
@@ -922,27 +932,36 @@ public class SmartBIServiceImpl implements SmartBIService {
      * @param dashboard 仪表盘数据
      * @return LLM 生成的洞察列表
      */
-    private List<AIInsight> generateLLMInsights(String factoryId, DashboardResponse dashboard, DateRange range) {
+    private List<AIInsight> generateLLMInsights(String factoryId, DashboardResponse dashboard, DateRange range,
+                                                boolean canViewPrices) {
         try {
             // 构建分析提示词
-            String dataJson = objectMapper.writeValueAsString(dashboard.getKpiCards());
-            String dataPrompt = buildInsightPrompt(dashboard, dataJson);
+            var counts = DashboardInsightProjection.operatingCounts(dashboard);
+            if (!canViewPrices && counts.isEmpty()) {
+                return List.of();
+            }
+            String dataPrompt = canViewPrices
+                    ? buildInsightPrompt(dashboard, objectMapper.writeValueAsString(dashboard.getKpiCards()))
+                    : "请仅分析以下非金额经营计数，不推测任何价格、金额或成本：\n"
+                            + objectMapper.writeValueAsString(counts);
             // 排名里的业务员 / 欠款客户 / 供应商名是已知名字, 换代号再发; 洞察解析前换回; 脱敏不了就不出 LLM 洞察
             LlmEgressRedactor.Result redacted = llmEgressGuard.texts(INSIGHT_EGRESS_SITE, factoryId,
-                    rankingPartyNames(dashboard), List.of(dataPrompt));
+                    canViewPrices ? rankingPartyNames(dashboard) : Map.of(), List.of(dataPrompt));
             if (redacted.refused()) {
                 return Collections.emptyList();
             }
             String prompt = redacted.text(0);
 
             // 系统提示词
-            String systemPrompt = "你是一位专业的BI分析师，请基于给定的业务数据生成3-5条关键洞察。\n" +
+            String baseSystemPrompt = "你是一位专业的BI分析师，请基于给定的业务数据生成3-5条关键洞察。\n" +
                     "要求：\n" +
                     "1. 每条洞察包含：level（级别）、category（分类）、message（洞察内容）、relatedEntity（相关实体）、actionSuggestion（建议）\n" +
                     "2. level取值: RED（严重警告）, YELLOW（注意）, GREEN（良好）, INFO（信息）\n" +
                     "3. 优先发现异常和风险（用RED/YELLOW标记）\n" +
                     "4. 提供可操作的行动建议\n" +
                     "5. 返回JSON数组格式：[{\"level\":\"YELLOW\",\"category\":\"销售分析\",\"message\":\"华东区销售增长放缓\",\"relatedEntity\":\"华东区\",\"actionSuggestion\":\"建议加强华东区促销力度\"}]";
+
+            String systemPrompt = AiOutputLanguage.prompt(baseSystemPrompt, RequestLocaleContext.currentLanguage());
 
             // 调用 LLM — enableThinking(false) 避免 qwen3.5-plus 的 reasoning tokens
             // 撑爆 30s readTimeout (历史事故 2026-04-15: 驾驶舱洞察每次 93s 3x 重试失败)
@@ -957,15 +976,15 @@ public class SmartBIServiceImpl implements SmartBIService {
                     .build();
 
             if (range == null) {
-                return requestDashboardInsights(factoryId, request, redacted, null);
+                return requestDashboardInsights(factoryId, request, redacted, null, canViewPrices);
             }
             var identity = PythonAnalysisIdentity.forFactory(factoryId);
             // Include the original prompt in the digest so aliases cannot hide a name change.
             return versionedAiResultCache.reuse("dashboard-insights", identity,
                     List.of(range.getStartDate().toString(), range.getEndDate().toString(),
-                            systemPrompt, dataPrompt, prompt),
+                            canViewPrices, systemPrompt, dataPrompt, prompt),
                     new TypeReference<List<AIInsight>>() {},
-                    () -> requestDashboardInsights(factoryId, request, redacted, identity));
+                    () -> requestDashboardInsights(factoryId, request, redacted, identity, canViewPrices));
         } catch (Exception e) {
             log.error("LLM 洞察生成异常: {}", e.getMessage(), e);
         }
@@ -975,7 +994,7 @@ public class SmartBIServiceImpl implements SmartBIService {
 
     private List<AIInsight> requestDashboardInsights(String factoryId, ChatCompletionRequest request,
                                                      LlmEgressRedactor.Result redacted,
-                                                     PythonAnalysisIdentity identity) {
+                                                     PythonAnalysisIdentity identity, boolean canViewPrices) {
         if (!checkQuota(factoryId)) {
             return null;
         }
@@ -986,6 +1005,9 @@ public class SmartBIServiceImpl implements SmartBIService {
             return null;
         }
         List<AIInsight> insights = parseLLMInsights(redacted.restoreJsonText(response.getContent()));
+        if (!canViewPrices && insights.stream().anyMatch(DashboardInsightProjection::hasUnverifiedAmount)) {
+            return null;
+        }
         return insights.isEmpty() ? null : insights;
     }
 

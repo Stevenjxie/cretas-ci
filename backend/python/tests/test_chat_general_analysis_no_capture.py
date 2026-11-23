@@ -1,6 +1,6 @@
 """平台授权 AI 分析入口的提示词里有保密产品的成本, 这次问答不能留在 Python 侧。
 
-走真实的 ASGI 链路: JWTAuthMiddleware -> /api/chat/general-analysis。只替换模型调用和样本落库。
+走真实的 ASGI 链路: JWTAuthMiddleware -> /api/chat/general-analysis。使用已具价格权限的工厂账号夹具。
 守的是: 内部调用带 X-No-Training-Capture 才不留存; 不带时工厂侧默认照旧采集; 拿 JWT 来的请求带这个头不算数。
 """
 from __future__ import annotations
@@ -23,7 +23,7 @@ JWT_SECRET = "jwt-secret-for-no-capture-test"
 FACTORY = "F-NO-CAPTURE"
 ROUTE = "/api/chat/general-analysis"
 PROMPT = "【时间范围成本分析】 保密产品 秘制酱牛肉 单位成本 79.3571"
-INTERNAL = {"X-Internal-Secret": SECRET, "X-Factory-Id": FACTORY, "X-User-Role": "factory_super_admin"}
+INTERNAL = {"X-Internal-Secret": SECRET, "X-Factory-Id": FACTORY, "X-User-Role": "factory_super_admin", "X-User-Id": "5"}
 NO_CAPTURE = {**INTERNAL, "X-No-Training-Capture": "1"}
 
 
@@ -50,7 +50,11 @@ def spy(monkeypatch):
     async def _no_pool():
         return None
 
+    async def check_price(request):
+        return request.state.factory_id == FACTORY and str(request.state.user_id) == "5"
+
     monkeypatch.setenv("INTERNAL_API_SECRET", SECRET)
+    monkeypatch.setattr(chat_mod, "can_view_insight_prices", check_price)
     monkeypatch.setattr(chat_mod, "InsightGenerator", _Generator)
     monkeypatch.setattr(chat_mod, "text_with_finish_reason", text_with_stop)
     monkeypatch.setattr("smartbi.services.distillation_capture.persist_distillation_sample", _persist)

@@ -32,7 +32,7 @@ import java.util.Map;
  */
 @Deprecated
 @Data
-@Builder
+@Builder(toBuilder = true)
 @NoArgsConstructor
 @AllArgsConstructor
 public class DashboardResponse {

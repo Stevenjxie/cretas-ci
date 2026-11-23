@@ -377,18 +377,12 @@ class TestEndpointRBAC:
         # Should return 401 (no JWT factory_id in state)
         assert resp.status_code == 401, f"Expected 401 for missing auth, got {resp.status_code}"
 
-    async def test_endpoint_permission_tier_from_role_ignores_body(self):
-        """U1.4: endpoint derives permission_tier from caller_role, ignores body.permission_tier."""
-        from fastapi import FastAPI
-        from smartbi.api.chart_insight import router as ci_router, FINANCE_ROLES
+    async def test_privileged_role_without_verified_identity_has_hidden_tier(self):
+        from types import SimpleNamespace
+        from smartbi.api.chart_insight import _derive_permission_tier
 
-        app = FastAPI()
-        app.include_router(ci_router, prefix="/api/smartbi")
-
-        # We test by inspecting the context passed to _get_service/svc.get_insight
-        # The simplest structural test: verify FINANCE_ROLES is exported from the API module
-        assert "factory_super_admin" in FINANCE_ROLES, "FINANCE_ROLES must include factory_super_admin"
-        assert "warehouse_worker" not in FINANCE_ROLES, "warehouse_worker must NOT be in FINANCE_ROLES"
+        request = SimpleNamespace(state=SimpleNamespace(role="factory_super_admin"))
+        assert await _derive_permission_tier(request) == "finance_hidden"
 
     async def test_endpoint_checks_tenant_before_service_lookup(self, monkeypatch):
         from importlib import import_module
@@ -853,7 +847,7 @@ class TestGetInsightClaimsPinning:
         ctx = self._make_ctx(permission_tier="finance_hidden")
 
         # Claims are technically valid (62 is correct for 堂食 share), but finding contains ¥
-        # The response must provide no insight to finance_hidden callers.
+        # The response must provide only deterministic text to finance_hidden callers.
         structured_response_with_yuan = {
             "claims": [{"entity": "堂食", "stat_type": "share", "value": 62.0}],
             "finding": "堂食占62%，绝对营收¥12345万。",   # ← ¥ literal
@@ -864,7 +858,8 @@ class TestGetInsightClaimsPinning:
 
         result = await svc.get_insight(ctx, caller_role="warehouse_worker", jwt_factory_id="F001")
 
-        assert result is InsightUnavailable.RESULT_UNAVAILABLE
+        assert result.source == "rules"
+        assert "¥" not in result.finding and "12345" not in result.finding
 
     # ------------------------------------------------------------------
     # Test 3: entity-swap claim → _validate_claims rejects

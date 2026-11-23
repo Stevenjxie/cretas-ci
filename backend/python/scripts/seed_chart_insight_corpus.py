@@ -138,7 +138,7 @@ ChartInsightContext = _chart_svc_mod.ChartInsightContext
 _validate_claims = _chart_svc_mod._validate_claims
 _corpus_input_text = _chart_svc_mod._corpus_input_text
 _map_domain = _chart_svc_mod._map_domain
-_ABSOLUTE_AMOUNT_RE = _chart_svc_mod._ABSOLUTE_AMOUNT_RE
+_contains_amount_label = _import_from("smartbi.services.insight_price_visibility").contains_amount_label
 _SYSTEM_PROMPT = _chart_svc_mod._SYSTEM_PROMPT
 ChartInsightService = _chart_svc_mod.ChartInsightService
 persist_distillation_sample = _distill_mod.persist_distillation_sample
@@ -1261,8 +1261,8 @@ async def seed(
                 validated.get("implication"),
                 validated.get("suggestion"),
             ]))
-            if _ABSOLUTE_AMOUNT_RE.search(combined):
-                logger.debug("[%d/%d] finance_hidden ¥ gate blocked",
+            if _contains_amount_label(combined):
+                logger.debug("[%d/%d] restricted price check blocked",
                              idx + 1, total_generated)
                 rej.y_gate += 1
                 family_counters[family]["rejected"] += 1

@@ -118,6 +118,9 @@ def _parse_sse(body: str):
 
 
 async def ask_stream(monkeypatch, question, tables, llm_answer, plan):
+    from tests.analysis_cache_fixtures import configured_price_grant
+
+    monkeypatch.setattr(chat_mod, "can_view_insight_prices", configured_price_grant)
     prompts = []
 
     async def _pool():

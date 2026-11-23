@@ -3,7 +3,9 @@ package com.cretas.aims.controller;
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.security.InsightPriceAccess;
 import com.cretas.aims.service.PermissionService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -33,6 +35,9 @@ public class InternalPermissionCheckController {
     private final PermissionService permissionService;
     private final UserRepository userRepository;
 
+    @Autowired
+    private InsightPriceAccess insightPrices;
+
     public InternalPermissionCheckController(PermissionService permissionService, UserRepository userRepository) {
         this.permissionService = permissionService;
         this.userRepository = userRepository;
@@ -48,5 +53,11 @@ public class InternalPermissionCheckController {
         boolean allowed = user != null && Boolean.TRUE.equals(user.getIsActive())
                 && code.stream().anyMatch(c -> permissionService.hasPermission(user, c));
         return ResponseEntity.ok(ApiResponse.success(Map.of("allowed", allowed)));
+    }
+
+    @GetMapping("/insight-price-view")
+    public ResponseEntity<ApiResponse<Map<String, Boolean>>> insightPriceView(
+            @RequestParam String factoryId, @RequestParam Long userId, @RequestParam String role) {
+        return ResponseEntity.ok(ApiResponse.success(Map.of("allowed", insightPrices.check(factoryId, userId, role))));
     }
 }

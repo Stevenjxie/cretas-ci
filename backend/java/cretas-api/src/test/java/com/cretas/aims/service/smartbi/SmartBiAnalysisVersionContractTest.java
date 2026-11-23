@@ -16,8 +16,10 @@ import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.config.FactoryModuleConfig;
 import com.cretas.aims.entity.enums.FactoryType;
 import com.cretas.aims.i18n.FactoryLocaleResolver;
+import com.cretas.aims.i18n.RequestLocaleInterceptor;
 import com.cretas.aims.repository.AIAnalysisResultRepository;
 import com.cretas.aims.repository.FactoryRepository;
+import com.cretas.aims.repository.FactorySettingsRepository;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.repository.config.FactoryModuleConfigRepository;
 import com.cretas.aims.repository.config.AIReportPromptConfigRepository;
@@ -106,6 +108,7 @@ class SmartBiAnalysisVersionContractTest {
     private SmartBIServiceImpl dashboardService;
     private MockMvc mvc;
     private JwtUtil jwt;
+    private final java.util.concurrent.atomic.AtomicBoolean dashboardPriceGrant = new java.util.concurrent.atomic.AtomicBoolean();
 
     @BeforeEach
     void setUp() throws Exception {
@@ -133,7 +136,11 @@ class SmartBiAnalysisVersionContractTest {
 
         var sales = mock(SalesAnalysisService.class);
         when(sales.getSalesOverview(anyString(), any(), any())).thenAnswer(call -> DashboardResponse.builder()
-                .kpiCards(List.of(KPICard.of("ORDER_COUNT", "订单数", BigDecimal.valueOf(orders.get()), "单")))
+                .kpiCards(List.of(KPICard.of("ORDER_COUNT", "订单数", BigDecimal.valueOf(orders.get()), "单"),
+                        KPICard.of("SALES_AMOUNT", "销售额", new BigDecimal("78123"), "元")))
+                .rankings(Map.of("department", List.of(com.cretas.aims.dto.smartbi.RankingItem.builder()
+                        .name("测试部门").value(new BigDecimal("14321")).build())))
+                .aiInsights(List.of(com.cretas.aims.dto.smartbi.AIInsight.builder().message("本期销售额 78123 元").build()))
                 .build());
         var department = mock(DepartmentAnalysisService.class);
         var region = mock(RegionAnalysisService.class);
@@ -150,6 +157,20 @@ class SmartBiAnalysisVersionContractTest {
                 mock(InventoryHealthAnalysisService.class), mock(ProcurementAnalysisService.class),
                 recommendations, dashboardService, null, null);
         ReflectionTestUtils.setField(controller, "agentInsightsClient", agent);
+        var configured = new com.cretas.aims.service.impl.PermissionServiceImpl();
+        var configs = mock(com.cretas.aims.repository.config.FactoryModuleConfigRepository.class);
+        var factoryConfig = new com.cretas.aims.entity.config.FactoryModuleConfig();
+        when(configs.findByFactoryIdAndConfigVersion(anyString(), eq(1))).thenAnswer(call -> {
+            factoryConfig.setRoleModuleOverride(Map.of("viewer",
+                    Map.of("sales", dashboardPriceGrant.get() ? "r" : "-", "finance", "-")));
+            return List.of(factoryConfig);
+        });
+        ReflectionTestUtils.setField(configured, "factoryConfigRepo", configs);
+        ReflectionTestUtils.setField(configured, "platformRepo", mock(com.cretas.aims.repository.permission.PlatformRolePermissionRepository.class));
+        var insightPrices = new com.cretas.aims.security.InsightPriceAccess(users,
+                new com.cretas.aims.security.PriceVisibility(configured));
+        ReflectionTestUtils.setField(controller, "insightPrices", insightPrices);
+        ReflectionTestUtils.setField(dashboardService, "insightPrices", insightPrices);
 
         jwt = new JwtUtil();
         ReflectionTestUtils.setField(jwt, "secret", "synthetic-cbi-jwt-signing-material");
@@ -161,8 +182,9 @@ class SmartBiAnalysisVersionContractTest {
         ReflectionTestUtils.setField(auth, "userRepository", users);
         when(factories.findById(FACTORY)).thenReturn(Optional.of(factory(FACTORY)));
         when(factories.findById(OTHER_FACTORY)).thenReturn(Optional.of(factory(OTHER_FACTORY)));
+        var locale = new RequestLocaleInterceptor(new FactoryLocaleResolver(users, mock(FactorySettingsRepository.class)));
         mvc = MockMvcBuilders.standaloneSetup(controller, new GeneralAnalysisEntry(smartBiClient))
-                .addInterceptors(auth).build();
+                .addInterceptors(auth, locale).build();
     }
 
     private SmartBIServiceImpl newDashboardService(
@@ -345,7 +367,7 @@ class SmartBiAnalysisVersionContractTest {
         dashboard(FACTORY, "viewer", "核对订单");
         assertThat(python.getRequestCount()).as("changed data invokes the model").isEqualTo(2);
         var changed = mapper.readTree(outgoing().getBody().readUtf8());
-        assertThat(changed.path("messages").get(1).path("content").asText()).contains("\"rawValue\":4");
+        assertThat(changed.path("messages").get(1).path("content").asText()).contains("\"订单数\":4");
     }
 
     @Test
@@ -376,13 +398,128 @@ class SmartBiAnalysisVersionContractTest {
         enqueueModel(INSIGHTS, "end_turn");
         for (int call = 1; call <= 3; call++) {
             mvc.perform(signed(get(ROOT), FACTORY, 24, "viewer")).andExpect(status().isOk())
-                    .andExpect(jsonPath("$.data").isEmpty());
+                    .andExpect(jsonPath("$.data[0].message").value("本期订单数为 3 单。"));
             assertThat(store).isEmpty();
             assertThat(python.getRequestCount()).isEqualTo(call);
         }
         dashboard(FACTORY, "viewer", "核对订单");
         dashboard(FACTORY, "viewer", "核对订单");
         assertThat(python.getRequestCount()).isEqualTo(4);
+    }
+
+    @Test
+    void defaultDashboardUsesLiveFactoryPriceGrantAndIsolatesBothCacheTiers() throws Exception {
+        enqueueModel(INSIGHTS, "stop");
+        dashboard(FACTORY, "viewer", "核对订单");
+        String restrictedPrompt = mapper.readTree(outgoing().getBody().readUtf8())
+                .path("messages").get(1).path("content").asText();
+        assertThat(restrictedPrompt).contains("订单数").doesNotContain("78123", "14321", "SALES_AMOUNT");
+
+        dashboardPriceGrant.set(true);
+        String amount = "本期销售额为 78123 元";
+        enqueueModel("[{\"message\":\"" + amount + "\"}]", "stop");
+        dashboard(FACTORY, "viewer", amount);
+        String full = mapper.readTree(outgoing().getBody().readUtf8())
+                .path("messages").get(1).path("content").asText();
+        assertThat(full).contains("78123", "14321", "SALES_AMOUNT");
+        dashboard(FACTORY, "viewer", amount);
+
+        dashboardPriceGrant.set(false);
+        dashboard(FACTORY, "viewer", "核对订单");
+        assertThat(python.getRequestCount()).isEqualTo(2);
+        assertThat(store).hasSize(2);
+        System.out.println("PASS defaultDashboardUsesLiveFactoryPriceGrantAndIsolatesBothCacheTiers");
+    }
+
+    @Test
+    void dashboardCachesEachLanguageAndPriceTierAtTheSignedHttpEntry() throws Exception {
+        var cases = List.of(
+                new DashboardAnswer("zh-CN", false, "核对订单记录。"),
+                new DashboardAnswer("en-US", false, "Check the order records."),
+                new DashboardAnswer("zh-CN", true, "本期销售额为 78123 元。"),
+                new DashboardAnswer("en-US", true, "The revenue was 78,123 CNY."));
+        for (var sample : cases) {
+            enqueueModel(mapper.writeValueAsString(List.of(Map.of("message", sample.message()))), "stop");
+        }
+        for (var sample : cases) {
+            dashboard(sample);
+            var request = outgoing();
+            assertIdentity(request, FACTORY, "viewer", "24");
+            assertThat(request.getHeader("Accept-Language")).isEqualTo(sample.language());
+            var messages = mapper.readTree(request.getBody().readUtf8()).path("messages");
+            var system = messages.get(0).path("content").asText();
+            if ("en-US".equals(sample.language())) {
+                assertThat(system).contains("Write user-facing prose in English (en-US)");
+            } else {
+                assertThat(system).contains("你是一位专业的BI分析师").doesNotContain("English (en-US)");
+            }
+            var user = messages.get(1).path("content").asText();
+            if (sample.priceVisible()) {
+                assertThat(user).contains("78123", "SALES_AMOUNT");
+            } else {
+                assertThat(user).contains("订单数").doesNotContain("78123", "SALES_AMOUNT");
+            }
+        }
+        for (var sample : cases.reversed()) {
+            dashboard(sample);
+        }
+        assertThat(python.getRequestCount()).isEqualTo(4);
+        assertThat(store).hasSize(4);
+        System.out.println("PASS dashboardCachesEachLanguageAndPriceTierAtTheSignedHttpEntry");
+    }
+
+    @Test
+    void dashboardPriceTierSeparatesCacheEntriesEvenWithIdenticalPromptData() throws Exception {
+        var keyMapper = spy(mapper);
+        doAnswer(call -> {
+            List<?> key = call.getArgument(0);
+            List<?> version = (List<?>) key.get(2);
+            // Hold both data prompts equal. Tenant, role, dates and locale stay fixed.
+            return mapper.writeValueAsBytes(List.of(key.get(0), key.get(1),
+                    version.subList(0, version.size() - 2)));
+        }).when(keyMapper).writeValueAsBytes(anyList());
+        ReflectionTestUtils.setField(dashboardService, "versionedAiResultCache", cache(keyMapper));
+
+        var hidden = new DashboardAnswer("en-US", false, "Check the order records.");
+        var visible = new DashboardAnswer("en-US", true, "The revenue was 78,123 CNY.");
+        for (var sample : List.of(visible, hidden)) {
+            enqueueModel(mapper.writeValueAsString(List.of(Map.of("message", sample.message()))), "stop");
+        }
+        for (var sample : List.of(visible, hidden, hidden, visible)) {
+            dashboard(sample);
+        }
+        assertThat(python.getRequestCount()).isEqualTo(2);
+        assertThat(store).hasSize(2);
+        System.out.println("PASS dashboardPriceTierSeparatesCacheEntriesEvenWithIdenticalPromptData");
+    }
+
+    private record DashboardAnswer(String language, boolean priceVisible, String message) {}
+
+    private void dashboard(DashboardAnswer answer) throws Exception {
+        dashboardPriceGrant.set(answer.priceVisible());
+        mvc.perform(signed(get(ROOT).header("Accept-Language", answer.language()), FACTORY, 24, "viewer"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Language", answer.language()))
+                .andExpect(jsonPath("$.data[0].message").value(answer.message()));
+    }
+
+    @Test
+    void restrictedDashboardRejectsModelAmountsAndRemovesFirstScreenLegacyText() throws Exception {
+        for (String output : List.of("本期销售额为 78123.", "营业额为九万八千元。")) {
+            enqueueModel("[{\"message\":\"" + output + "\"}]", "stop");
+            dashboard(FACTORY, "viewer", "本期订单数为 3 单。");
+            assertThat(store).isEmpty();
+        }
+        for (String suffix : List.of("", "/custom")) {
+            var request = get(ROOT.replace("/insights", "") + suffix);
+            if (!suffix.isEmpty()) request.param("startDate", "2026-11-01").param("endDate", "2026-11-02");
+            mvc.perform(signed(request, FACTORY, 24, "viewer")).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.aiInsights[0].message").value("本期订单数为 3 单。"));
+        }
+        dashboardPriceGrant.set(true);
+        mvc.perform(signed(get(ROOT.replace("/insights", "")), FACTORY, 24, "viewer")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.aiInsights[0].message").value("本期销售额 78123 元"));
+        System.out.println("PASS restrictedDashboardRejectsModelAmountsAndRemovesFirstScreenLegacyText");
     }
 
     @Test
@@ -486,6 +623,8 @@ class SmartBiAnalysisVersionContractTest {
         user.setRoleCode(role);
         user.setIsActive(true);
         when(users.findById(id)).thenReturn(Optional.of(user));
+        user.setRoleCode(role);
+        when(users.findByIdAndFactoryId(id, factory)).thenReturn(Optional.of(user));
         return request.header("Authorization", "Bearer " + jwt.generateToken(id, factory, "fixture", role))
                 .header("X-Factory-Id", "FRONTEND-FACTORY").header("X-User-Role", "factory_super_admin")
                 .header("X-User-Id", "999");
@@ -526,8 +665,12 @@ class SmartBiAnalysisVersionContractTest {
     private record CacheEntry(String value, Instant expiresAt) {
     }
 
-    @SuppressWarnings("unchecked")
     private VersionedAiResultCache cache() {
+        return cache(mapper);
+    }
+
+    @SuppressWarnings("unchecked")
+    private VersionedAiResultCache cache(ObjectMapper cacheMapper) {
         var redis = mock(StringRedisTemplate.class);
         ValueOperations<String, String> values = mock(ValueOperations.class);
         when(redis.opsForValue()).thenReturn(values);
@@ -546,7 +689,7 @@ class SmartBiAnalysisVersionContractTest {
             return null;
         }).when(values).set(anyString(), anyString(), any(Duration.class));
         var beans = new StaticListableBeanFactory(Map.of("redis", redis));
-        return new VersionedAiResultCache(beans.getBeanProvider(StringRedisTemplate.class), mapper);
+        return new VersionedAiResultCache(beans.getBeanProvider(StringRedisTemplate.class), cacheMapper);
     }
 
     @RestController

@@ -76,6 +76,12 @@ async def _serve(channel, redis_keys, signing_key):
     insight.insight_generator.settings = settings
     chat.InsightGenerator.__init__ = lambda self: self.__dict__.update(settings=settings, model_override=None)
 
+    async def fixture_price_grant(request):
+        return request.state.role == "finance_manager"
+
+    chart_insight.can_view_insight_prices = fixture_price_grant
+    chat.can_view_insight_prices = fixture_price_grant
+
     def text():
         state.calls += 1
         return f"{state.generation}。应根据实际记录复核变化。"

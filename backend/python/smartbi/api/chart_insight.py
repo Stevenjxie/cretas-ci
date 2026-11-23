@@ -34,41 +34,15 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from common.smartbi_analysis_cache import AnalysisCacheUnavailable, fingerprint, invalidate, request_scope
+from smartbi.services.insight_price_visibility import can_view_insight_prices, contains_amount_label, restricted_chat_scope
 from common.ai_output_language import DEFAULT_AI_LOCALE, request_ai_locale
 from common.locale import CONTENT_LANGUAGE
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Chart Auto-Insight"])
 
-# ---------------------------------------------------------------------------
-# U1.4: FINANCE_ROLES — roles allowed to receive finance_visible permission tier.
-# Mirrors FINANCE_ROLES in chart_insight_service.py (single source of truth is the
-# service; this local copy is used for the API-layer tier derivation).
-# Any role NOT in this set receives finance_hidden (fail-safe default).
-# ---------------------------------------------------------------------------
-FINANCE_ROLES: frozenset[str] = frozenset({
-    "factory_super_admin",
-    "platform_admin",
-    "procurement_manager",
-    "finance_manager",
-    "sales_manager",
-    "dispatcher",
-    "production_manager",
-    "permission_admin",
-    "department_admin",
-})
-
-
-def _derive_permission_tier(caller_role: Optional[str]) -> str:
-    """U1.4: Derive permission_tier from JWT role — server-side, never from body.
-
-    Returns:
-        'finance_visible' if caller_role is in FINANCE_ROLES
-        'finance_hidden'  otherwise (fail-safe — non-finance or unknown role)
-    """
-    if caller_role and caller_role in FINANCE_ROLES:
-        return "finance_visible"
-    return "finance_hidden"
+async def _derive_permission_tier(request: Request) -> str:
+    return "finance_visible" if await can_view_insight_prices(request) else "finance_hidden"
 
 
 # ---------------------------------------------------------------------------
@@ -83,7 +57,7 @@ class ChartInsightRequest(BaseModel):
     (request.state.factory_id), NOT this field. If body.factory_id != jwt_factory_id → 403.
 
     U1.4: permission_tier is NOT accepted from the body — it is always derived
-    server-side from the caller's JWT role. This prevents a non-finance user from
+    server-side from the caller's configured price access. This prevents a user from
     sending permission_tier='finance_visible' to receive finance-gated templates.
     """
     chart_type: str = Field(..., description="e.g. BAR, LINE, PIE")
@@ -170,13 +144,6 @@ async def chart_insight(request: Request, body: ChartInsightRequest) -> Dict[str
     # ------------------------------------------------------------------
     jwt_factory_id: Optional[str] = getattr(request.state, "factory_id", None)
     caller_role: Optional[str] = getattr(request.state, "role", None)
-    auth_method: Optional[str] = getattr(request.state, "auth_method", None)
-
-    # Internal Java→Python calls bypass JWT; they carry trusted X-Factory-Id
-    if auth_method == "internal":
-        # Internal calls: trust X-Factory-Id (already set in state by middleware)
-        jwt_factory_id = jwt_factory_id  # keep as-is (set from header)
-
     if not jwt_factory_id:
         return JSONResponse(
             status_code=401,
@@ -224,21 +191,23 @@ async def chart_insight(request: Request, body: ChartInsightRequest) -> Dict[str
     # ------------------------------------------------------------------
     from smartbi.services.insights.chart_insight_service import ChartInsightContext
 
-    # U1.4: derive permission_tier server-side from JWT role — NEVER trust body.permission_tier
-    # Internal calls (auth_method=='internal') also derive from X-User-Role header (set in state)
-    server_permission_tier = _derive_permission_tier(caller_role)
+    server_permission_tier = await _derive_permission_tier(request)
+    restricted = server_permission_tier == "finance_hidden"
+
+    def safe_metadata(value: str, default: str) -> str:
+        return default if restricted and contains_amount_label(value) else value
 
     ctx = ChartInsightContext(
-        chart_type=body.chart_type,
-        x_dim=body.x_dim,
-        y_metric=body.y_metric,
-        aggregation=body.aggregation,
+        chart_type=safe_metadata(body.chart_type, "other"),
+        x_dim=safe_metadata(body.x_dim, "other"),
+        y_metric=safe_metadata(body.y_metric, "other"),
+        aggregation=safe_metadata(body.aggregation, "sum"),
         domain=body.domain,
-        data_pattern=body.data_pattern,
+        data_pattern=safe_metadata(body.data_pattern, "other"),
         permission_tier=server_permission_tier,  # U1.4: server-derived, body ignored
         factory_id=jwt_factory_id,  # Use JWT factoryId, NOT body.factory_id
         series_values=body.series_values,
-        series_labels=body.series_labels,
+        series_labels=[safe_metadata(label, f"分组{index}") for index, label in enumerate(body.series_labels, 1)],
         data_version=body.data_version,
         locale=request_ai_locale(request),
     )
@@ -378,6 +347,8 @@ async def analysis_feedback(request: Request, body: AnalysisFeedbackRequest):
         require_feedback_upload(body.upload_id, scope.factory)
     try:
         removed = await invalidate(scope, body.cache_token)
+        if not removed:
+            removed = await invalidate(restricted_chat_scope(request), body.cache_token)
     except AnalysisCacheUnavailable:
         return JSONResponse(status_code=503, content={"success": False, "code": "CACHE_UNAVAILABLE"})
     if body.upload_id is not None:
@@ -467,7 +438,7 @@ async def insight_feedback(request: Request, body: InsightFeedbackRequest) -> Di
 
     from smartbi.services.insights.chart_insight_service import chart_analysis_scope
 
-    permission_tier = _derive_permission_tier(getattr(request.state, "role", None))
+    permission_tier = await _derive_permission_tier(request)
     locale = request_ai_locale(request)
     scope = chart_analysis_scope(jwt_factory_id, permission_tier, locale)
 

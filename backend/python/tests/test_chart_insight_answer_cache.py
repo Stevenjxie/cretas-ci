@@ -56,6 +56,10 @@ def model_result(ctx):
 @pytest.fixture
 async def entry(monkeypatch, analysis_cache):
     monkeypatch.delenv("CHART_INSIGHT_DETERMINISTIC_FIRST", raising=False)
+    async def configured_prices(request):
+        return request.state.role == "finance_manager"
+
+    monkeypatch.setattr(chart_insight, "can_view_insight_prices", configured_prices)
     budget = SimpleNamespace(
         check_budget=AsyncMock(return_value=SimpleNamespace(blocked=False)),
         consume=AsyncMock(),

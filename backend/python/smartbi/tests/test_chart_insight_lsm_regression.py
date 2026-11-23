@@ -71,6 +71,11 @@ _PRODUCTION_RANK = _request(
 @pytest.fixture
 def entry(monkeypatch, analysis_cache):
     monkeypatch.delenv("CHART_INSIGHT_DETERMINISTIC_FIRST", raising=False)
+
+    async def configured_prices(request):
+        return request.state.factory_id == "LIUSHANMEN" and request.state.role == "factory_super_admin"
+
+    monkeypatch.setattr(chart_insight, "can_view_insight_prices", configured_prices)
     budget = SimpleNamespace(
         check_budget=AsyncMock(return_value=SimpleNamespace(blocked=False)),
         consume=AsyncMock(),

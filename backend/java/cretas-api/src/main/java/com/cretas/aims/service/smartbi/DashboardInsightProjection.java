@@ -1,0 +1,68 @@
+package com.cretas.aims.service.smartbi;
+
+import com.cretas.aims.dto.smartbi.AIInsight;
+import com.cretas.aims.dto.smartbi.DashboardResponse;
+import com.cretas.aims.dto.smartbi.KPICard;
+
+import java.math.BigDecimal;
+import java.text.Normalizer;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
+
+public final class DashboardInsightProjection {
+    private static final Map<String, String> OPERATING_METRICS = Map.of(
+            "ORDER_COUNT", "订单数", "bill_count", "账单数", "store_count", "门店数");
+    private static final String NUMBER = "[0-9][0-9,.]*|[零〇一二两三四五六七八九十百千万亿壹贰叁肆伍陆柒捌玖拾佰仟]+";
+    private static final String CURRENCY = "元|人民币|美元|港元|日元|欧元|CNY|RMB|USD|EUR|HKD|JPY|GBP|dollars?";
+    private static final Pattern MONEY = Pattern.compile(
+            "(?:[¥$€£]|" + CURRENCY + ")\\s*[-+]?\\s*(?:" + NUMBER + ")"
+                    + "|(?:" + NUMBER + ")\\s*(?:万亿|万|亿|千)?\\s*(?:" + CURRENCY + ")",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern UNQUALIFIED_NUMBER = Pattern.compile(
+            "[0-9]+(?:[,.][0-9]+)*(?![0-9]|[,.][0-9])(?!\\s*(?:%|笔|单|家))");
+
+    private DashboardInsightProjection() {}
+
+    public static Map<String, BigDecimal> operatingCounts(DashboardResponse dashboard) {
+        var counts = new LinkedHashMap<String, BigDecimal>();
+        if (dashboard.getKpiCards() != null) {
+            for (KPICard card : dashboard.getKpiCards()) {
+                if (card != null && card.getKey() != null && card.getRawValue() != null
+                        && OPERATING_METRICS.containsKey(card.getKey())) {
+                    counts.put(OPERATING_METRICS.get(card.getKey()), card.getRawValue());
+                }
+            }
+        }
+        return counts;
+    }
+
+    public static List<AIInsight> rules(DashboardResponse dashboard) {
+        return operatingCounts(dashboard).entrySet().stream()
+                .map(entry -> AIInsight.builder().level("INFO").category("经营概况")
+                        .message("本期" + entry.getKey() + "为 " + entry.getValue().stripTrailingZeros().toPlainString()
+                                + ("门店数".equals(entry.getKey()) ? " 家。" : " 单。"))
+                        .build())
+                .toList();
+    }
+
+    public static DashboardResponse restrict(DashboardResponse dashboard) {
+        // Shared dashboard caches may still contain legacy free-form text.
+        return dashboard.toBuilder()
+                .aiInsights(rules(dashboard)).suggestions(List.of()).recommendations(List.of())
+                .build();
+    }
+
+    static boolean hasUnverifiedAmount(String text) {
+        if (text == null) return false;
+        String normalized = Normalizer.normalize(text, Normalizer.Form.NFKC);
+        return MONEY.matcher(normalized).find() || UNQUALIFIED_NUMBER.matcher(normalized).find();
+    }
+
+    public static boolean hasUnverifiedAmount(AIInsight insight) {
+        return hasUnverifiedAmount(insight.getLevel()) || hasUnverifiedAmount(insight.getMessage())
+                || hasUnverifiedAmount(insight.getCategory()) || hasUnverifiedAmount(insight.getActionSuggestion())
+                || hasUnverifiedAmount(insight.getRelatedEntity());
+    }
+}

@@ -159,6 +159,9 @@ class SmartBiAnalysisEgressRedactionTest {
         ReflectionTestUtils.setField(service, "llmInsightEnabled", true);
         ReflectionTestUtils.setField(service, "pythonLLMClient", llm);
         ReflectionTestUtils.setField(service, "llmEgressGuard", guard());
+        var insightAccess = mock(com.cretas.aims.security.InsightPriceAccess.class);
+        when(insightAccess.current("F006")).thenReturn(true);
+        ReflectionTestUtils.setField(service, "insightPrices", insightAccess);
         ArgumentCaptor<ChatCompletionRequest> sent = ArgumentCaptor.forClass(ChatCompletionRequest.class);
         when(llm.chatCompletion(sent.capture())).thenAnswer(inv -> {
             String p = String.valueOf(inv.getArgument(0, ChatCompletionRequest.class).getMessages().get(1).getContent());

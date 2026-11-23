@@ -52,6 +52,11 @@ def _events(response):
 async def entry(monkeypatch, analysis_cache):
     from common import llm_router
 
+    async def configured_price_grant(request):
+        return request.state.role == "finance_manager"
+
+    monkeypatch.setattr(chart_insight, "can_view_insight_prices", configured_price_grant)
+    monkeypatch.setattr(chat, "can_view_insight_prices", configured_price_grant)
     monkeypatch.delenv("CHART_INSIGHT_DETERMINISTIC_FIRST", raising=False)
     budget = SimpleNamespace(check_budget=AsyncMock(return_value=SimpleNamespace(blocked=False)), consume=AsyncMock())
     captured = AsyncMock()
@@ -181,7 +186,10 @@ async def test_foreign_currency_does_not_bypass_price_visibility(entry, monkeypa
     assert visible.json()["data"]["source"] == "llm"
     hidden = await client.post(PATH, json=fixture,
                                headers={**headers(FACTORY, role="warehouse_worker"), "Accept-Language": locale})
-    assert hidden.json()["data"] is None and hidden.json()["code"] == "RESULT_UNAVAILABLE"
+    restricted = hidden.json()["data"]
+    assert restricted["source"] == "rules" and not restricted.get("cacheToken")
+    assert text not in restricted["finding"] and "730" not in restricted["finding"]
+    assert valid_output(restricted["finding"], locale)
 
 
 async def test_italian_chart_retries_incomplete_provider_output_before_caching(entry, monkeypatch):

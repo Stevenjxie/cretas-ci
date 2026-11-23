@@ -277,6 +277,10 @@ async def test_valid_owned_nonstream_and_consumed_stream_paths_still_work(
 async def test_general_stream_field_definitions_join_upload_factory_ownership(
     monkeypatch,
 ):
+    async def price_granted(_request):
+        return True
+
+    monkeypatch.setattr(chat_mod, "can_view_insight_prices", price_granted)
     class _FieldDefinitionConn:
         def __init__(self):
             self.calls = []

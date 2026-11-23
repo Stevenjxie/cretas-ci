@@ -108,6 +108,9 @@ def _parse_sse(body: str):
 async def ask(monkeypatch, question, tables, *, answer="（桩）", plans=None, candidates=None,
               sheet_id=None, computed_blocks=None):
     """plans: 规划器依次返回的计划 (最后一个重复); 返回 (events, done, 注入 LLM 的提示词列表, 规划器调用次数)。"""
+    from tests.analysis_cache_fixtures import configured_price_grant
+
+    monkeypatch.setattr(chat_mod, "can_view_insight_prices", configured_price_grant)
     prompts, calls = [], []
     seq = list(plans or [{"intent": "none"}])
 

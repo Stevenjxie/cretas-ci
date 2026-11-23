@@ -14,6 +14,8 @@ import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import com.cretas.aims.security.InsightPriceAccess;
+import com.cretas.aims.service.smartbi.DashboardInsightProjection;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.HttpStatus;
@@ -49,6 +51,9 @@ public class SmartBIDashboardController {
     private final ProcurementAnalysisService procurementAnalysisService;
     private final RecommendationService recommendationService;
     private final SmartBIService smartBIService;
+
+    @Autowired
+    private InsightPriceAccess insightPrices;
     private final AdaptiveChartGenerator adaptiveChartGenerator;
     private final DynamicAnalysisService dynamicAnalysisService;
     // FIX-13 (Apr 16 2026): cache dashboard payload in smart_bi_pg_analysis_results
@@ -166,12 +171,12 @@ public class SmartBIDashboardController {
         try {
             if (smartBIService != null) {
                 DashboardResponse dashboard = smartBIService.getExecutiveDashboard(factoryId, period);
-                return ResponseEntity.ok(ApiResponse.success(dashboard));
+                return ResponseEntity.ok(ApiResponse.success(projectDashboardInsights(factoryId, dashboard)));
             }
 
             LocalDate[] dateRange = DateRangeUtils.getDateRangeByPeriod(period);
             DashboardResponse dashboard = salesAnalysisService.getSalesOverview(factoryId, dateRange[0], dateRange[1]);
-            return ResponseEntity.ok(ApiResponse.success(dashboard));
+            return ResponseEntity.ok(ApiResponse.success(projectDashboardInsights(factoryId, dashboard)));
         } catch (Exception e) {
             log.error("Get executive dashboard failed: {}", e.getMessage(), e);
             DashboardResponse emptyDashboard = DashboardResponse.builder()
@@ -340,7 +345,7 @@ public class SmartBIDashboardController {
 
         try {
             DashboardResponse dashboard = salesAnalysisService.getSalesOverview(factoryId, startDate, endDate);
-            return ResponseEntity.ok(ApiResponse.success(dashboard));
+            return ResponseEntity.ok(ApiResponse.success(projectDashboardInsights(factoryId, dashboard)));
         } catch (Exception e) {
             log.error("Get custom range dashboard failed: {}", e.getMessage(), e);
             DashboardResponse emptyDashboard = DashboardResponse.builder()
@@ -353,6 +358,11 @@ public class SmartBIDashboardController {
                     .build();
             return ResponseEntity.ok(ApiResponse.success(emptyDashboard));
         }
+    }
+
+    private DashboardResponse projectDashboardInsights(String factoryId, DashboardResponse dashboard) {
+        return dashboard == null || (insightPrices != null && insightPrices.current(factoryId))
+                ? dashboard : DashboardInsightProjection.restrict(dashboard);
     }
 
     @RequirePermission({"analytics:read"})
@@ -378,7 +388,7 @@ public class SmartBIDashboardController {
                         .period(period)
                         .startDate(startDate)
                         .endDate(endDate)
-                        .sales(dashboard)
+                        .sales(projectDashboardInsights(factoryId, dashboard))
                         .generatedAt(java.time.LocalDateTime.now())
                         .dataVersion(String.valueOf(System.currentTimeMillis()))
                         .build();
@@ -402,7 +412,8 @@ public class SmartBIDashboardController {
                     .endDate(endDate)
                     .build();
 
-            try { response.setSales(salesAnalysisService.getSalesOverview(factoryId, startDate, endDate)); }
+            try { response.setSales(projectDashboardInsights(factoryId,
+                    salesAnalysisService.getSalesOverview(factoryId, startDate, endDate))); }
             catch (Exception e) { log.warn("Get sales data failed: {}", ErrorSanitizer.sanitize(e)); }
 
             enrichUnifiedDashboard(response, factoryId, startDate, endDate, period);

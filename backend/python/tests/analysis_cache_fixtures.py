@@ -15,6 +15,11 @@ async def text_with_stop(generate):
     return await generate, "stop"
 
 
+async def configured_price_grant(_request):
+    """Model a successful Java price-policy lookup for authorized workflow fixtures."""
+    return True
+
+
 class MemoryCache:
     def __init__(self):
         self.values = {}

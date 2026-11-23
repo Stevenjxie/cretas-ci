@@ -52,7 +52,7 @@ def test_synthesis_and_general_chat_identity_fail_closed_on_coercible_values(raw
     from smartbi.api import chat, synthesis
 
     assert synthesis._trusted_user_id(_request(raw)) is None
-    _role, user_key, session_user_id, _price_view = chat._trusted_chat_identity(
+    _role, user_key, session_user_id = chat._trusted_chat_identity(
         _request(raw)
     )
     assert user_key == "__NO_TRUSTED_USER__"

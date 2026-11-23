@@ -498,7 +498,7 @@ public class AIController {
     }
 
     private boolean canViewReportPrices(String factoryId, HttpServletRequest request) {
-        return aiEnterpriseService.supportsOperatingReports(factoryId) && operatingReadAccess.canView(factoryId, request);
+        return operatingReadAccess.canView(factoryId, request);
     }
 
     // ========== 健康检查接口 ==========

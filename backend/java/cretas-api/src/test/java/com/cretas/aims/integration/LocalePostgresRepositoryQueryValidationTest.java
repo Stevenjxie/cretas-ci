@@ -34,6 +34,7 @@ import com.cretas.aims.repository.FactoryRepository;
 import com.cretas.aims.repository.FactorySettingsRepository;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.security.DataScopeRouteInterceptor;
+import com.cretas.aims.security.InsightPriceAccess;
 import com.cretas.aims.security.PriceVisibility;
 import com.cretas.aims.security.ProcessSecretGuardInterceptor;
 import com.cretas.aims.service.AIIntentService;
@@ -157,7 +158,8 @@ class LocalePostgresRepositoryQueryValidationTest {
             DemoReadOnlyInterceptor.class, RequireRoleInterceptor.class, GlobalExceptionHandler.class,
             RequestLocaleInterceptor.class, FactoryLocaleResolver.class, UserMapper.class, UserServiceImpl.class,
             FactorySettingsServiceImpl.class, FactorySettingsController.class, UserController.class,
-            SmartBIDashboardController.class, PythonSmartBIConfig.class, AgentInsightsClient.class, PriceVisibility.class,
+            SmartBIDashboardController.class, InsightPriceAccess.class, PriceVisibility.class,
+            PythonSmartBIConfig.class, AgentInsightsClient.class,
             FinanceAnalysisServiceImpl.class, AIIntentConfigController.class, IntentExecutorServiceImpl.class,
             MultiIntentExecutionService.class, PythonLLMClient.class})
     static class Runtime {
