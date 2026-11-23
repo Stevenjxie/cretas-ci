@@ -86,29 +86,22 @@ class MaterialBatchStatusFilterContractTest {
         for (MaterialBatchStatus status : List.of(MaterialBatchStatus.USED_UP, MaterialBatchStatus.EXPIRED,
                 MaterialBatchStatus.DEPLETED, MaterialBatchStatus.AVAILABLE)) {
             for (int i = 0; i < SEEDED.get(status); i++) {
-                repo.saveAndFlush(batch(F, "B" + (seq++), status, CREATOR));
+                saveBatchAt(batch(F, "B" + seq, status, CREATOR), base.plusMinutes(seq));
+                seq++;
             }
         }
         // 阴性对照: 别的工厂同状态的批次不得被带出来
-        repo.saveAndFlush(batch(OTHER_F, "X1", MaterialBatchStatus.USED_UP, CREATOR));
+        saveBatchAt(batch(OTHER_F, "X1", MaterialBatchStatus.USED_UP, CREATOR), base);
         // 阴性对照: 同厂别人建的 USED_UP 批次, DataScope=SELF 时不得出现
-        repo.saveAndFlush(batch(F, "OTHERS-1", MaterialBatchStatus.USED_UP, OTHER_CREATOR));
+        saveBatchAt(batch(F, "OTHERS-1", MaterialBatchStatus.USED_UP, OTHER_CREATOR), base.plusSeconds(2));
         // 另一种原料的唯一一条批次, 建得很早 —— 默认排序下远在第 1 页之后 (原料类型筛选用)
         MaterialBatch otherMaterial = batch(F, "LATE-MT2", MaterialBatchStatus.SCRAPPED, CREATOR);
         otherMaterial.setMaterialTypeId(OTHER_MATERIAL);
-        repo.saveAndFlush(otherMaterial);
+        // 保留超过 int 范围的批号，覆盖种子排序溢出的回归场景。
+        otherMaterial.setBatchNumber("886496098928");
+        saveBatchAt(otherMaterial, base.plusSeconds(1));
         // 最早那条 (B0) 是 1 月入库的, 其余都是今天 (入库日期筛选用)
         jdbcTemplate.update("UPDATE material_batches SET inbound_date = ? WHERE id = ?", JANUARY_RECEIPT, "B0");
-        // createdAt 由 @PrePersist 写 now(); 改成递增的旧时间, 让排序确定
-        jdbcTemplate.update("UPDATE material_batches SET created_at = ? WHERE factory_id = ?",
-                base, OTHER_F);
-        List<MaterialBatch> all = repo.findAll();
-        for (MaterialBatch b : all) {
-            int n = Integer.parseInt(b.getBatchNumber().replaceAll("\\D", "").isEmpty()
-                    ? "0" : b.getBatchNumber().replaceAll("\\D", ""));
-            jdbcTemplate.update("UPDATE material_batches SET created_at = ? WHERE id = ?",
-                    base.plusMinutes(n), b.getId());
-        }
 
         MaterialBatchMapper mapper = mock(MaterialBatchMapper.class);
         when(mapper.toDTO(any(MaterialBatch.class))).thenAnswer(inv -> {
@@ -121,6 +114,12 @@ class MaterialBatchStatusFilterContractTest {
         tool = new MaterialBatchQueryTool();
         ReflectionTestUtils.setField(tool, "materialBatchService", service);
         DataScopeContext.push(scope(DataScope.ALL));
+    }
+
+    private void saveBatchAt(MaterialBatch batch, LocalDateTime createdAt) {
+        repo.saveAndFlush(batch);
+        // 整理持久化后的创建时间，只更新本测试刚写入的批次。
+        jdbcTemplate.update("UPDATE material_batches SET created_at = ? WHERE id = ?", createdAt, batch.getId());
     }
 
     @AfterEach
