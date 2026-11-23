@@ -2,10 +2,13 @@ import { mount } from '@vue/test-utils';
 import { nextTick } from 'vue';
 import { describe, expect, it, vi } from 'vitest';
 import { useVueFlow } from '@vue-flow/core';
+import { loadLocaleModule } from '@/i18n';
 import TraceDagView from '../TraceDagView.vue';
 import { buildTraceGraph, chainOf, dagFitZoom, DAG_FONT, DAG_MIN_ZOOM, DAG_MAX_ZOOM, DAG_NODE_H, DAG_NODE_W } from '../traceGraph';
 import { baseTrace, cattleNode, SEASONING_NODE, sixCattleTrace } from './fixtures';
 import type { FullTraceResponse } from '@/api/traceability';
+
+await loadLocaleModule('production');
 
 /** 多上游(2 原料) + 2 道工序 + 2 张出货(同客户 + 另一客户) + 下游批次 + 深层(depth 2)节点。 */
 function richTrace(): FullTraceResponse {
@@ -36,6 +39,27 @@ function richTrace(): FullTraceResponse {
 }
 
 describe('buildTraceGraph 边组装', () => {
+  it('图中原料、本批次、下游、出货和工序的公斤数统一保留两位小数和单位前空格', () => {
+    const trace = richTrace();
+    trace.production = { ...trace.production, quantity: 160, unit: 'kg' };
+    trace.processingStages = [{
+      stageType: 'PROCESS', stageOrder: 1, inputWeight: 200, inputUnit: ' KG ',
+      outputWeight: 187.642, outputUnit: 'kg',
+    }];
+    trace.materials = [];
+    const graph = buildTraceGraph(trace);
+    const line = (id: string, label: string) => graph.nodes.find(node => node.id === id)
+      ?.lines.find(row => row.label === label)?.value;
+    const firstMaterial = trace.lineage!.ancestors.find(group => group.depth === 1)!.nodes[0];
+    expect(line('up:1:MATERIAL_BATCH:mb-1', '数量')).toBe(`${firstMaterial.quantity!.toFixed(2)} kg`);
+    expect(line('root', '数量')).toBe('160.00 kg');
+    expect(line('down:1:FINISHED_BATCH:fb-1', '数量')).toBe('10.00 kg');
+    expect(line('ship:SH-1', '数量')).toBe('60.00 kg');
+    expect(line('stage:0', '投入→产出')).toBe('200.00 kg → 187.64 kg');
+    expect(buildTraceGraph(baseTrace({ production: { ...trace.production, quantity: 640, unit: '盒' } }))
+      .nodes.find(node => node.kind === 'root')?.lines[1].value).toBe('640 盒');
+  });
+
   it('多上游: 每个一跳原料都连到第一道工序, 工序串成链, 末道工序连本批次', () => {
     const g = buildTraceGraph(richTrace());
     const ids = new Set(g.edges.map((e) => `${e.source}>${e.target}`));
@@ -194,7 +218,7 @@ describe('BP-53 默认视图字号与要点', () => {
       const quantity = upstream.findAll('[data-testid="dag-node-line"]').find(row => row.text().startsWith('数量'))!.get('span:last-child');
       const stage = w.get('[data-node-id="stage:0"]');
       const weights = stage.findAll('[data-testid="dag-node-line"]').find(row => row.text().startsWith('投入→产出'))!.get('span:last-child');
-      for (const [field, expected] of [[title, batchNumber], [quantity, '123456.78 kg'], [weights, '123456.78kg → 654321.09kg']] as const) {
+      for (const [field, expected] of [[title, batchNumber], [quantity, '123456.78 kg'], [weights, '123456.78 kg → 654321.09 kg']] as const) {
         expect(field.text()).toBe(expected);
         expect.soft(field.classes(), expected).not.toContain('truncate');
       }
@@ -225,7 +249,8 @@ describe('BP-53 默认视图字号与要点', () => {
     const root = w.get('[data-node-id="root"]');
     expect(root.text()).toContain('PB-2026-001');
     expect(root.text()).toContain('数量');
-    expect(w.find('[data-testid="trace-dag-detail"]').exists()).toBe(false); // 未点开
+    expect(root.attributes('data-state')).toBe('selected');
+    expect(w.find('[data-testid="trace-dag-detail"]').exists()).toBe(false); // 初始高亮，不展开详情
     expect(stage.get('[data-testid="dag-node-title"]').attributes('style')).toContain(`font-size: ${DAG_FONT.title}px`);
     for (const l of stage.findAll('[data-testid="dag-node-line"]')) {
       expect(l.attributes('style')).toContain(`font-size: ${DAG_FONT.line}px`);
@@ -240,9 +265,10 @@ describe('BP-53 默认视图字号与要点', () => {
 });
 
 describe('BP-54 默认缩放不低于可读下限', () => {
-  it('点击适应：重置平移和缩放，全部节点的包围盒进入固定栏下方的可视区', async () => {
-    const screenWidth = 2400;
-    const screenHeight = 608;
+  it('15 节点追溯图折返：适应后每张卡都在固定栏下方的 1920×1080 视口内', async () => {
+    const screenWidth = 1920;
+    const canvasWidth = 1630;
+    const screenHeight = 1080;
     const barBottom = 112;
     let canvasTop = 35;
     const shell = document.createElement('div');
@@ -252,28 +278,39 @@ describe('BP-54 默认缩放不低于可读下限', () => {
     vi.spyOn(header, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, screenWidth, 64));
     vi.spyOn(tabs, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 64, screenWidth, 48));
     vi.stubGlobal('innerHeight', screenHeight);
-    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(screenWidth);
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(0);
     document.body.append(shell);
     const trace = richTrace();
+    trace.lineage!.ancestors = [{ depth: 1, nodes: [1, 2, 3, 4].map(index => cattleNode(index)) }];
+    trace.processingStages = Array.from({ length: 6 }, (_, index) => ({
+      stageType: 'PROCESS', stageName: '工序', stageOrder: index + 1,
+    }));
+    trace.shipments = trace.shipments.slice(0, 1);
     const w = mount(TraceDagView, { props: { trace }, attachTo: main });
     vi.stubGlobal('scrollBy', ({ top = 0 }: ScrollToOptions) => { canvasTop -= top; });
     try {
       const canvas = w.get<HTMLElement>('[data-testid="trace-dag-canvas"]').element;
-      const canvasBounds = () => new DOMRect(0, canvasTop, screenWidth, parseFloat(canvas.style.height));
+      const canvasBounds = () => new DOMRect(screenWidth - canvasWidth, canvasTop, canvasWidth, parseFloat(canvas.style.height));
       vi.spyOn(canvas, 'getBoundingClientRect').mockImplementation(canvasBounds);
       Object.defineProperty(canvas, 'clientHeight', { get: () => canvasBounds().height });
       const legend = w.get<HTMLElement>('[data-testid="trace-dag-columns"]').element;
       vi.spyOn(legend, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, canvasTop, screenWidth, 0));
       await nextTick();
       const flow = useVueFlow('trace-dag-flow');
+      expect(w.get('[data-node-id="root"]').attributes('data-state')).toBe('selected');
       await flow.setViewport({ x: 260, y: 72, zoom: 1.3 });
+      width.mockReturnValue(canvasWidth);
+      canvasTop = 35;
       await w.get('[data-testid="trace-dag-fit"]').trigger('click');
       await vi.waitFor(() => {
         const bounds = canvasBounds();
         expect(bounds.top).toBe(barBottom + 12);
         const viewport = flow.viewport.value;
         const rendered = w.findAll('[data-node-id]');
-        expect(rendered).toHaveLength(buildTraceGraph(trace).nodes.length);
+        expect(rendered).toHaveLength(15);
+        expect(viewport.zoom).toBeGreaterThanOrEqual(DAG_MIN_ZOOM);
+        expect(parseFloat(w.get<HTMLElement>('.vue-flow').element.style.minWidth)).toBeLessThanOrEqual(bounds.width);
+        expect(flow.edges.value.some(edge => edge.sourceHandle === 'turn-out' && edge.targetHandle === 'turn-in')).toBe(true);
         for (const node of rendered) {
           const { x, y } = flow.findNode(node.attributes('data-node-id'))!.computedPosition;
           const left = bounds.left + viewport.x + x * viewport.zoom;
@@ -292,7 +329,7 @@ describe('BP-54 默认缩放不低于可读下限', () => {
     }
   });
 
-  it('容器比整图窄很多(整图适应缩放 <0.5): 默认真实视口缩放 ≥ 0.5 且停在起点(左侧)', async () => {
+  it('窄视口优先折返，适应后回到起点且保留可读缩放下限', async () => {
     const proto = HTMLElement.prototype;
     const orig = Object.getOwnPropertyDescriptor(proto, 'clientWidth');
     Object.defineProperty(proto, 'clientWidth', { configurable: true, get: () => 700 });
@@ -304,7 +341,7 @@ describe('BP-54 默认缩放不低于可读下限', () => {
       expect((700 - 24) / (cols * 240 + (cols - 1) * 40)).toBeLessThan(0.5);
       const w = await mountDag(trace);
       const vp = useVueFlow('trace-dag-flow').viewport.value;
-      expect(vp.zoom).toBeGreaterThanOrEqual(0.5);
+      expect(vp.zoom).toBeGreaterThanOrEqual(DAG_MIN_ZOOM);
       expect(vp.zoom * DAG_FONT.line).toBeGreaterThanOrEqual(11);
       expect(vp.x).toBe(12);
       // 手动缩到很小, 再点「适应」: 必须回到 ≥ 下限且在起点, 而不是整图缩到不可读
@@ -317,11 +354,10 @@ describe('BP-54 默认缩放不低于可读下限', () => {
       await new Promise((r) => setTimeout(r, 30));
       const after = flow.viewport.value;
       expect(after.zoom).toBeGreaterThanOrEqual(DAG_MIN_ZOOM);
-      expect(after.zoom).toBeGreaterThanOrEqual(0.5);
       expect(after.x).toBe(12);
       expect(canvas.scrollLeft).toBe(0);
       const graph = w.get<HTMLElement>('.vue-flow').element;
-      expect(parseFloat(graph.style.minWidth)).toBeGreaterThan(canvas.clientWidth);
+      expect(parseFloat(graph.style.minWidth)).toBeLessThanOrEqual(canvas.clientWidth);
       w.unmount();
     } finally {
       if (orig) Object.defineProperty(proto, 'clientWidth', orig);

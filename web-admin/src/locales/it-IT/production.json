@@ -1,4 +1,12 @@
 {
+  "production.workflow_completeness.unnamed_process": "Fase senza nome",
+  "production.workflow_completeness.whole_graph": "Intero flusso di lavoro",
+  "production.workflow_completeness.confirm_issues": "Problemi rilevati: {count}. Correggili o prosegui. Compila tutti i campi obbligatori.",
+  "production.workflow_completeness.confirm_failed": "Controllo incompleto. Torna indietro per riprovare o prosegui.",
+  "production.trace_dag.guide": "Segui il percorso dalle materie prime ai clienti. Seleziona un nodo per vedere i dettagli e le fasi collegate.",
+  "production.trace_dag.fit": "Adatta",
+  "production.trace_dag.unlinked": "Il collegamento al lotto precedente non è noto.",
+  "production.workflow_completeness.duplicate_process": "Fase {step} · {name}",
   "production.batches_list.action_051836569928": "Modifica",
   "production.batches_list.action_2cd0f3be8738": "Annulla",
   "production.batches_list.action_44ce7ae909bb": "Cerca",

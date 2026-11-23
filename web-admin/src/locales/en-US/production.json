@@ -1,4 +1,12 @@
 {
+  "production.workflow_completeness.unnamed_process": "Unnamed step",
+  "production.workflow_completeness.whole_graph": "Entire workflow",
+  "production.workflow_completeness.confirm_issues": "{count} issues found. Review them or continue. Required fields must be completed.",
+  "production.workflow_completeness.confirm_failed": "Check incomplete. Go back to retry or continue.",
+  "production.trace_dag.guide": "Trace materials through to customers. Select a node for details and related steps.",
+  "production.trace_dag.fit": "Fit",
+  "production.trace_dag.unlinked": "The link to the previous batch is unknown.",
+  "production.workflow_completeness.duplicate_process": "Step {step} · {name}",
   "production.batches_list.action_051836569928": "Edit",
   "production.batches_list.action_2cd0f3be8738": "Cancel",
   "production.batches_list.action_44ce7ae909bb": "Search",

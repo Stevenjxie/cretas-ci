@@ -4,22 +4,22 @@
  * 点节点 = 看详情 + 高亮它的整条上下游链路, 其余变淡。边的组装规则与缺口见 `traceGraph.ts`。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { VueFlow, Handle, Position, useVueFlow, type Dimensions, type Edge, type Node, type NodeChange } from '@vue-flow/core';
+import { VueFlow, Handle, MarkerType, Position, useVueFlow, type Dimensions, type Edge, type Node, type NodeChange } from '@vue-flow/core';
 import { Background } from '@vue-flow/background';
 import { Controls, ControlButton } from '@vue-flow/controls';
 import type { FullTraceResponse } from '@/api/traceability';
+import { i18n } from '@/i18n';
 import { APP_SCROLL_SELECTOR } from '@/utils/returnNavigation';
+import { layoutTraceDag } from './traceDagLayout';
 import {
   buildTraceGraph,
   chainOf,
   dagFitZoom,
-  DAG_COL_GAP,
+  DAG_FIT_PADDING as FIT_PADDING,
   DAG_MIN_ZOOM,
   DAG_FONT,
   DAG_NODE_H,
   DAG_NODE_W,
-  DAG_ROW_GAP,
-  type TraceGraphNode,
   type TraceNodeKind,
 } from './traceGraph';
 
@@ -37,11 +37,10 @@ const emit = defineEmits<{
 
 const NODE_W = DAG_NODE_W;
 const NODE_H = DAG_NODE_H;
-const COL_GAP = DAG_COL_GAP;
-const ROW_GAP = DAG_ROW_GAP;
 const FLOW_ID = 'trace-dag-flow';
-const FIT_PADDING = 12;
-const MAX_CANVAS_HEIGHT = 720;
+const ROOT_ID = 'root';
+const MAX_CANVAS_HEIGHT = 880;
+const { t } = i18n.global;
 
 const KIND_LABEL: Record<TraceNodeKind, string> = {
   upstream: '上游',
@@ -55,7 +54,13 @@ const KIND_LABEL: Record<TraceNodeKind, string> = {
 
 const graph = computed(() => buildTraceGraph(props.trace));
 const selectedId = ref<string | null>(null);
-watch(() => props.trace, () => { selectedId.value = null; });
+const initialFocus = ref(true);
+let autoScrollToRoot = true;
+watch(() => props.trace, () => {
+  selectedId.value = null;
+  initialFocus.value = true;
+  autoScrollToRoot = true;
+});
 
 const chain = computed(() => (selectedId.value ? chainOf(graph.value, selectedId.value) : null));
 
@@ -71,39 +76,6 @@ function updateNodeSizes(changes: NodeChange[]) {
   }
 }
 
-const layout = computed(() => {
-  const byCol = new Map<number, TraceGraphNode[]>();
-  for (const n of graph.value.nodes) {
-    if (!byCol.has(n.column)) byCol.set(n.column, []);
-    byCol.get(n.column)!.push(n);
-  }
-  const columns = [...byCol.entries()].sort(([a], [b]) => a - b).map(([index, nodes]) => {
-    const cards = nodes.map(({ id }) => ({
-      id,
-      width: nodeSizes.value.get(id)?.width || NODE_W,
-      height: nodeSizes.value.get(id)?.height || NODE_H,
-    }));
-    const width = Math.max(...cards.map(card => card.width));
-    const height = cards.reduce((sum, card) => sum + card.height, (cards.length - 1) * ROW_GAP);
-    return { index, cards, width, height };
-  });
-  const height = Math.max(0, ...columns.map(column => column.height));
-  const positions = new Map<string, { x: number; y: number }>();
-  let width = 0;
-  let nextColumn = 0;
-  for (const column of columns) {
-    const x = width + (nextColumn ? COL_GAP : 0) + (column.index - nextColumn) * (NODE_W + COL_GAP);
-    let y = (height - column.height) / 2;
-    for (const card of column.cards) {
-      positions.set(card.id, { x, y });
-      y += card.height + ROW_GAP;
-    }
-    width = x + column.width;
-    nextColumn = column.index + 1;
-  }
-  return { positions, width, height };
-});
-
 // 画布视窗留在固定栏下方。图在可读下限仍放不下时，保留完整的可滚动区域。
 const canvasEl = ref<HTMLElement | null>(null);
 const controlsEl = ref<HTMLElement | null>(null);
@@ -111,15 +83,15 @@ const legendEl = ref<HTMLElement | null>(null);
 const containerW = ref(0);
 const topInset = ref(0);
 const legendHeight = ref(0);
-const verticalGutter = ref(0);
 const horizontalScrollbar = ref(0);
 const availableHeight = ref(MAX_CANVAS_HEIGHT);
 const { setViewport } = useVueFlow(FLOW_ID);
+const layout = computed(() => layoutTraceDag(graph.value.nodes, nodeSizes.value, containerW.value));
 const zoom = computed(() => Math.min(
   dagFitZoom(containerW.value, layout.value.width),
   dagFitZoom(Math.max(1, availableHeight.value - horizontalScrollbar.value - 2), layout.value.height),
 ));
-const graphWidth = computed(() => Math.ceil(layout.value.width * zoom.value) + 2 * FIT_PADDING + verticalGutter.value);
+const graphWidth = computed(() => Math.ceil(layout.value.width * zoom.value) + 2 * FIT_PADDING);
 const graphHeight = computed(() => Math.ceil(layout.value.height * zoom.value) + 2 * FIT_PADDING);
 const canvasHeight = computed(() => Math.min(
   availableHeight.value,
@@ -136,8 +108,6 @@ function measureCanvas() {
   const el = canvasEl.value;
   if (!el?.clientWidth) return;
   containerW.value = el.clientWidth;
-  // 横向滚到底时，滚动条预留槽不能占用尾节点的留白。
-  verticalGutter.value = Math.max(0, el.offsetWidth - el.clientWidth - 2 * el.clientLeft);
   horizontalScrollbar.value = Math.max(0, el.offsetHeight - el.clientHeight - 2 * el.clientTop);
   let bottom = 0;
   for (const bar of fixedBars()) {
@@ -165,24 +135,51 @@ function applyViewport() {
   void setViewport({ x: FIT_PADDING, y, zoom: zoom.value });
 }
 
-async function fitTrace() {
-  measureCanvas();
-  await nextTick();
-  applyViewport();
+function alignGraph(onlyIfRootHidden = false) {
   const legend = legendEl.value;
   const toolbar = controlsEl.value;
-  if (!legend || !toolbar) return;
-
-  // 页面和参考窗的滚动容器不同；直接对齐图例，避开悬浮栏遮住的区域。
+  const el = canvasEl.value;
+  if (!legend || !toolbar || !el?.clientWidth) return;
   const content = legend.closest<HTMLElement>(APP_SCROLL_SELECTOR);
   const scrollPane = content && content.scrollHeight > content.clientHeight ? content : null;
   const paneBounds = scrollPane?.getBoundingClientRect();
   const safeTop = Math.max(topInset.value, paneBounds?.top ?? 0) + FIT_PADDING;
   const safeBottom = Math.min(window.innerHeight, paneBounds?.bottom ?? window.innerHeight) - FIT_PADDING;
+  if (onlyIfRootHidden) {
+    const root = el.querySelector<HTMLElement>('[data-kind="root"]');
+    if (!root) return;
+    const canvas = el.getBoundingClientRect();
+    const bounds = root.getBoundingClientRect();
+    if (bounds.left < canvas.left || bounds.right > canvas.left + el.clientWidth) {
+      el.scrollLeft += bounds.left - canvas.left - FIT_PADDING;
+    }
+    if (bounds.top < canvas.top || bounds.bottom > canvas.top + el.clientHeight) {
+      el.scrollTop += bounds.top - canvas.top - FIT_PADDING;
+    }
+    const { top, bottom } = root.getBoundingClientRect();
+    const delta = top < safeTop ? top - safeTop : Math.max(0, bottom - safeBottom);
+    if (delta) (scrollPane ?? window).scrollBy({ top: delta, behavior: 'instant' });
+    return;
+  }
+
   const top = legend.getBoundingClientRect().top;
   if (top < safeTop || toolbar.getBoundingClientRect().bottom > safeBottom) {
     (scrollPane ?? window).scrollBy({ top: top - safeTop, behavior: 'instant' });
   }
+}
+
+async function showInitialRoot() {
+  applyViewport();
+  await nextTick();
+  if (initialFocus.value && autoScrollToRoot) alignGraph(true);
+}
+
+async function fitTrace() {
+  autoScrollToRoot = false;
+  measureCanvas();
+  await nextTick();
+  applyViewport();
+  alignGraph();
 }
 
 let observer: ResizeObserver | null = null;
@@ -198,42 +195,51 @@ onMounted(() => {
     if (legendEl.value) observer.observe(legendEl.value);
     for (const bar of fixedBars()) observer.observe(bar);
   }
-  void nextTick(applyViewport);
 });
 onBeforeUnmount(() => {
   window.removeEventListener('resize', measureCanvas);
   observer?.disconnect();
 });
-watch([zoom, canvasHeight, () => props.trace], applyViewport, { flush: 'post' });
+watch([layout, zoom, canvasHeight], showInitialRoot, { flush: 'post' });
 
 type NodeState = 'selected' | 'chain' | 'dim' | 'normal';
 function stateOf(id: string): NodeState {
-  if (!chain.value) return 'normal';
+  if (!chain.value) return id === ROOT_ID && initialFocus.value ? 'selected' : 'normal';
   if (id === selectedId.value) return 'selected';
   return chain.value.nodes.has(id) ? 'chain' : 'dim';
 }
 
 const flowNodes = computed<Node[]>(() =>
-  graph.value.nodes.map((n) => ({
-    id: n.id,
-    type: 'trace',
-    position: layout.value.positions.get(n.id) ?? { x: 0, y: 0 },
-    data: { node: n, state: stateOf(n.id) },
-    draggable: false,
-    selectable: false,
-  })),
+  graph.value.nodes.map((n) => {
+    const { x, y } = layout.value.positions.get(n.id)!;
+    return {
+      id: n.id,
+      type: 'trace',
+      position: { x, y },
+      data: { node: n, state: stateOf(n.id) },
+      draggable: false,
+      selectable: false,
+    };
+  }),
 );
 const flowEdges = computed<Edge[]>(() =>
   graph.value.edges.map((e) => {
     const inChain = chain.value?.edges.has(e.id) ?? false;
     const dim = !!chain.value && !inChain;
+    const source = layout.value.positions.get(e.source)!;
+    const target = layout.value.positions.get(e.target)!;
+    const crossesRow = source.row !== target.row;
+    const color = inChain ? '#2563eb' : '#64748b';
     return {
       id: e.id,
       source: e.source,
       target: e.target,
+      sourceHandle: crossesRow ? 'turn-out' : source.reversed ? 'out-left' : 'out-right',
+      targetHandle: crossesRow ? 'turn-in' : target.reversed ? 'in-right' : 'in-left',
+      markerEnd: { type: MarkerType.ArrowClosed, color },
       animated: inChain,
       class: inChain ? 'trace-edge is-chain' : dim ? 'trace-edge is-dim' : 'trace-edge',
-      style: { stroke: inChain ? '#2563eb' : '#94a3b8', strokeWidth: inChain ? 3 : 1.5, opacity: dim ? 0.2 : 1 },
+      style: { stroke: color, strokeWidth: inChain ? 3 : 1.5, opacity: dim ? 0.2 : 1 },
     };
   }),
 );
@@ -263,7 +269,13 @@ const chainSummary = computed(() => {
 });
 
 function onNodeClick(id: string) {
+  initialFocus.value = false;
   selectedId.value = selectedId.value === id ? null : id;
+}
+
+function clearSelection() {
+  initialFocus.value = false;
+  selectedId.value = null;
 }
 
 const actionLabel = computed(() => {
@@ -304,7 +316,7 @@ const STATE_CLASS: Record<NodeState, string> = {
   <div data-testid="trace-dag">
     <div ref="legendEl" class="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500" data-testid="trace-dag-columns">
       <span v-for="(c, i) in graph.columns.filter(Boolean)" :key="i">{{ c }}</span>
-      <span class="ml-auto">节点上直接显示要点；点节点看完整详情并高亮上下游链路，再点一次取消</span>
+      <span class="ml-auto">{{ t('production.trace_dag.guide') }}</span>
     </div>
     <div
       ref="canvasEl"
@@ -328,9 +340,9 @@ const STATE_CLASS: Record<NodeState, string> = {
         :nodes-draggable="false"
         :nodes-connectable="false"
         :elements-selectable="false"
-        @init="applyViewport"
+        @init="showInitialRoot"
         @nodes-change="updateNodeSizes"
-        @pane-click="selectedId = null"
+        @pane-click="clearSelection"
       >
         <template #node-trace="{ id, data }">
           <div
@@ -347,7 +359,9 @@ const STATE_CLASS: Record<NodeState, string> = {
             @click.stop="onNodeClick(id)"
             @keydown.enter.prevent="onNodeClick(id)"
           >
-            <Handle type="target" :position="Position.Left" />
+            <Handle id="in-left" type="target" :position="Position.Left" class="trace-dag-handle" />
+            <Handle id="in-right" type="target" :position="Position.Right" class="trace-dag-handle" />
+            <Handle id="turn-in" type="target" :position="Position.Top" class="trace-dag-handle" />
             <div class="mb-1 flex items-center justify-between gap-1">
               <span class="font-semibold text-slate-500" :style="{ fontSize: `${DAG_FONT.label}px` }" data-testid="dag-node-kind">{{ KIND_LABEL[data.node.kind as TraceNodeKind] }}</span>
               <span class="rounded px-1.5 py-0.5" :class="TONE_CLASS[data.node.tone]" :style="{ fontSize: `${DAG_FONT.label}px` }" data-testid="dag-node-status">{{ data.node.statusText }}</span>
@@ -357,7 +371,9 @@ const STATE_CLASS: Record<NodeState, string> = {
               <span class="shrink-0">{{ l.label }}</span>
               <span :class="{ 'text-slate-400': l.value === '未记录' }">{{ l.value }}</span>
             </div>
-            <Handle type="source" :position="Position.Right" />
+            <Handle id="out-right" type="source" :position="Position.Right" class="trace-dag-handle" />
+            <Handle id="out-left" type="source" :position="Position.Left" class="trace-dag-handle" />
+            <Handle id="turn-out" type="source" :position="Position.Bottom" class="trace-dag-handle" />
           </div>
         </template>
         <Background pattern-color="#e2e8f0" :gap="20" />
@@ -366,7 +382,7 @@ const STATE_CLASS: Record<NodeState, string> = {
     <div ref="controlsEl" class="pt-2">
       <Controls class="trace-dag-controls">
         <template #control-fit-view>
-          <ControlButton title="适应（装不下时可滚动查看）" data-testid="trace-dag-fit" @click="fitTrace">
+          <ControlButton :title="t('production.trace_dag.fit')" data-testid="trace-dag-fit" @click="fitTrace">
             <svg viewBox="0 0 32 30" width="14" height="14" aria-hidden="true">
               <path fill="currentColor" d="M3 4h9v3H6v6H3zM29 4h-9v3h6v6h3zM3 26h9v-3H6v-6H3zM29 26h-9v-3h6v-6h3z" />
             </svg>
@@ -399,7 +415,7 @@ const STATE_CLASS: Record<NodeState, string> = {
         </div>
       </div>
       <p v-if="!selectedNode.linked" class="mt-2 text-xs text-amber-700" data-testid="trace-dag-unlinked">
-        后端只记录了这一层是第几跳，没有记录它连到上一层哪个节点，所以图上不画线。
+        {{ t('production.trace_dag.unlinked') }}
       </p>
     </div>
   </div>
@@ -408,6 +424,10 @@ const STATE_CLASS: Record<NodeState, string> = {
 <style scoped>
 .trace-dag-canvas {
   scrollbar-gutter: stable;
+}
+
+.trace-dag-handle {
+  opacity: 0;
 }
 
 .trace-dag-controls {

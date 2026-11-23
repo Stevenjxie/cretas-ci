@@ -2,6 +2,7 @@ import { flushPromises, shallowMount } from '@vue/test-utils';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { nextTick } from 'vue';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { loadLocaleModule } from '@/i18n';
 import ProductProcessWorkflowEditor from '../ProductProcessWorkflowEditor.vue';
 import type {
   ProductProcessWorkflowActivation,
@@ -10,6 +11,8 @@ import type {
   WorkflowBomSyncIssue,
   WorkflowBomSyncPreflight,
 } from '../types';
+
+await loadLocaleModule('production');
 
 const apiMocks = vi.hoisted(() => ({
   get: vi.fn(),
@@ -163,6 +166,44 @@ describe('ProductProcessWorkflowEditor activation controls', () => {
       await vi.advanceTimersByTimeAsync(500);
       expect(badge.text()).toBe('检查通过');
       expect(apiMocks.checkProductProcessWorkflowCompleteness).toHaveBeenCalledTimes(2);
+    } finally {
+      wrapper.unmount();
+      vi.useRealTimers();
+    }
+  });
+
+  it('groups repeated warnings by same-named process and locates each distinct canvas node', async () => {
+    vi.useFakeTimers();
+    const graph = definition('PT-A', 'DRAFT', 1, 43);
+    const process = graph.nodes.find(node => node.id === 'process')!;
+    graph.nodes.push(
+      { ...process, id: 'process-b', position: { x: 320, y: 480 } },
+      { ...process, id: 'process-c', position: { x: 320, y: 960 } },
+    );
+    const ids = ['process', 'process-b', 'process-c'];
+    const repeatedIssues = ids.map(nodeId => ({ ...missingCategory, nodeId }));
+    const missingYield = { ...missingCategory, nodeId: 'process-b', code: 'STANDARD_YIELD_INVALID', message: 'Missing yield' };
+    apiMocks.getProductProcessWorkflow.mockResolvedValue({ success: true, data: graph });
+    apiMocks.checkProductProcessWorkflowCompleteness.mockResolvedValue({
+      success: true, data: [...repeatedIssues, missingYield],
+    });
+    const wrapper = mountEditor();
+    try {
+      await flushPromises();
+      await vi.advanceTimersByTimeAsync(500);
+      const badge = wrapper.get('[data-testid="workflow-completeness-badge"]');
+      expect(badge.text()).toBe('4 个遗漏');
+      for (const [index, id] of ids.entries()) {
+        await badge.trigger('click');
+        const panel = wrapper.get('[data-testid="workflow-completeness-panel"]');
+        const groups = panel.findAll('section');
+        expect(groups.map(group => group.get('h4').text())).toEqual(['第 1 道 · Cut', '第 2 道 · Cut', '第 3 道 · Cut']);
+        expect(groups.map(group => group.findAll('button').length)).toEqual([1, 2, 1]);
+        await groups[index].get('button').trigger('click');
+        const vm = wrapper.vm as unknown as { selectedNodeId: string; flowNodes: Array<{ id: string; class?: string }> };
+        expect(vm.selectedNodeId).toBe(id);
+        expect(vm.flowNodes.filter(node => node.class?.includes('wf-completeness-target')).map(node => node.id)).toEqual([id]);
+      }
     } finally {
       wrapper.unmount();
       vi.useRealTimers();

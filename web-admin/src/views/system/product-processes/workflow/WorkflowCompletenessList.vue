@@ -1,6 +1,6 @@
 <template>
   <div class="completeness-list">
-    <section v-for="group in groups" :key="group.id" class="completeness-list__group">
+    <section v-for="group in groups" :key="group.id" :aria-label="group.label" class="completeness-list__group">
       <h4>{{ group.label }}</h4>
       <ul>
         <li v-for="(issue, index) in group.issues" :key="index">

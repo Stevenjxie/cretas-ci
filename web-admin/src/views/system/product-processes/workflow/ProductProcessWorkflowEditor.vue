@@ -1155,6 +1155,7 @@ import { Controls } from '@vue-flow/controls';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { useRouter } from 'vue-router';
 import { get, patch, post, put } from '@/api/request';
+import { i18n } from '@/i18n';
 import { getUnitCatalog, type UnitCatalogItem } from '@/api/unitContract';
 import {
   createWorkProcess,
@@ -6532,15 +6533,30 @@ function groupCompletenessIssues(
   graph: ProductProcessWorkflowDefinition,
 ): WorkflowCompletenessGroup[] {
   const nodes = new Map(graph.nodes.map((node) => [node.id, node]));
+  const processes = graph.nodes.filter(node => node.kind === 'PROCESS');
+  const names = new Map<string, number>();
+  const processName = (node: ProductProcessWorkflowDefinition['nodes'][number]) => String(node.data.processName ?? '').trim();
+  for (const process of processes) {
+    const name = processName(process);
+    names.set(name, (names.get(name) ?? 0) + 1);
+  }
+  const labels = new Map(processes.map((process, index) => {
+    const name = processName(process);
+    const label = name || i18n.global.t('production.workflow_completeness.unnamed_process');
+    return [process.id, (names.get(name) ?? 0) > 1
+      ? i18n.global.t('production.workflow_completeness.duplicate_process', { name: label, step: index + 1 })
+      : label] as const;
+  }));
   const groups = new Map<string, WorkflowCompletenessGroup>();
   for (const issue of issues) {
     const target = issue.nodeId ? nodes.get(issue.nodeId) : undefined;
     const processId = target?.kind === 'PROCESS' ? target.id : graph.edges
       .map((edge) => edge.target === target?.id ? edge.source : edge.source === target?.id ? edge.target : '')
       .find((id) => nodes.get(id)?.kind === 'PROCESS');
-    const process = processId ? nodes.get(processId) : undefined;
-    const id = process?.id ?? '';
-    const group = groups.get(id) ?? { id, label: process ? String(process.data.processName || '未命名工序') : '整张图', issues: [] };
+    const id = processId ?? '';
+    const group = groups.get(id) ?? {
+      id, label: labels.get(id) ?? i18n.global.t('production.workflow_completeness.whole_graph'), issues: [],
+    };
     group.issues.push(issue);
     groups.set(id, group);
   }
@@ -6623,9 +6639,9 @@ async function confirmWorkflowCompleteness(action: '保存' | '应用'): Promise
   if (issues?.length === 0) return { key: input.key, acknowledged: false };
   const groups = groupCompletenessIssues(issues ?? [], input.graph);
   const content = issues ? h('div', [
-    h('p', `发现 ${issues.length} 个遗漏。可以先修改，也可以继续${action}，系统仍会检查必填项。`),
+    h('p', i18n.global.t('production.workflow_completeness.confirm_issues', { count: issues.length })),
     h('div', { style: { maxHeight: '45vh', overflow: 'auto' } }, [h(WorkflowCompletenessList, { groups })]),
-  ]) : `自动检查未完成。你可以返回重试，也可以继续${action}，系统仍会检查必填项。`;
+  ]) : i18n.global.t('production.workflow_completeness.confirm_failed');
   try {
     await ElMessageBox.confirm(content, `${action}前检查`, {
       type: 'warning',
