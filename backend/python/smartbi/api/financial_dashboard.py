@@ -18,6 +18,7 @@ from smartbi.services.financial.export_conclusions import conclusion_rows as _co
 from smartbi.services.factory_charts.export_guard import ExportGuardRoute, validate_export
 from smartbi.services.factory_charts.details import canonical_period_label
 from smartbi.services.factory_charts import blacklake_ask, configured_blacklake_ask, conversation, native_period
+from smartbi.services.insights.answer_language import factory_analysis_prompts
 from smartbi.services.factory_charts.cost_authorization import is_manufacturing_cost_column, row_product_ids
 
 logger = logging.getLogger(__name__)
@@ -664,6 +665,7 @@ async def _factory_analysis_turn(request: FactoryAnalysisRequest, http_request: 
         )
         if result is not None:
             return _configured_blacklake_response(request, factory_id, context, result)
+    locale = request_ai_locale(http_request)
     had_stock = context.source == 'business' and bool(base_scope.get(native_period.STOCK_KEY))
     allow_stock = native_period.stock_question(request.question)
     if had_stock and not allow_stock:
@@ -708,7 +710,7 @@ async def _factory_analysis_turn(request: FactoryAnalysisRequest, http_request: 
                                       answer='已取消本轮产品限定分析。若要继续，请明确指定产品。', selected_ids=[],
                                       recommendations=[], catalog=conversation.semantic_catalog(recommendation_data.get('recommendations') or []),
                                       facts=[], limitations=[scope_error], context_id=context.context_id,
-                                      subjects=subjects, follow_up_questions=['请指定一个明确的产品名称或SKU'])
+                                      subjects=subjects, follow_up_questions=factory_analysis_prompts(locale, 'product'))
         conversation.touch_context(context, request.question, [], unresolved_product=True,
                                    unresolved_period=False, period_error=None)
         return _analysis_response(recommendation_data, factory_id=factory_id, source=context.source,
@@ -716,7 +718,7 @@ async def _factory_analysis_turn(request: FactoryAnalysisRequest, http_request: 
                                   answer=scope_error + '。请明确一个当前工厂产品，或明确取消。', selected_ids=[],
                                   recommendations=[], catalog=conversation.semantic_catalog(recommendation_data.get('recommendations') or []),
                                   facts=[], limitations=[scope_error], context_id=context.context_id,
-                                  subjects=subjects, follow_up_questions=['请指定一个明确的产品名称或SKU', '取消本轮分析'])
+                                  subjects=subjects, follow_up_questions=factory_analysis_prompts(locale, 'product', 'cancel'))
     # An unsupported period must be corrected before a bare follow-up can
     # broaden to the saved baseline.  A valid explicit/NL period clears it.
     if context.unresolved_period and scope == context.scope:
@@ -733,14 +735,14 @@ async def _factory_analysis_turn(request: FactoryAnalysisRequest, http_request: 
                                       answer='已取消本轮产品限定分析。', selected_ids=[], recommendations=[],
                                       catalog=conversation.semantic_catalog(recommendation_data.get('recommendations') or []),
                                       facts=[], limitations=['本轮分析已取消'], context_id=context.context_id,
-                                      subjects=subjects, follow_up_questions=['如需继续，请指定一个明确的产品名称或SKU'])
+                                      subjects=subjects, follow_up_questions=factory_analysis_prompts(locale, 'continue_product'))
         conversation.touch_context(context, request.question, [], unresolved_product=True)
         return _analysis_response(recommendation_data, factory_id=factory_id, source=context.source,
                                   question=request.question, status='clarification',
                                   answer='上一轮产品尚未明确，不能继续扩大到全厂。请指定产品或明确取消。', selected_ids=[],
                                   recommendations=[], catalog=conversation.semantic_catalog(recommendation_data.get('recommendations') or []),
                                   facts=[], limitations=['产品范围未解析'], context_id=context.context_id,
-                                  subjects=subjects, follow_up_questions=['请指定一个明确的产品名称或SKU', '取消本轮分析'])
+                                  subjects=subjects, follow_up_questions=factory_analysis_prompts(locale, 'product', 'cancel'))
     if scope != discovery_scope:
         final_request = _recommendation_request(context.source, context.upload_id, factory_id, scope, guided=True,
                                                 analysis_subject=scope.get('analysis_subject'))
@@ -826,7 +828,7 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                                   selected_ids=[], recommendations=[], catalog=catalog, facts=[],
                                   limitations=['请先指定产品后再验证生产、质量、良品率与成本的真实联合关系'],
                                   context_id=context.context_id, subjects=subjects,
-                                  follow_up_questions=['请指定一个明确的产品名称或SKU'])
+                                  follow_up_questions=factory_analysis_prompts(locale, 'product'))
     if period_error:
         conversation.touch_context(context, request.question, [], unresolved_product=False,
                                     unresolved_period=True, period_error=period_error, scope=scope)
@@ -835,7 +837,7 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                                   answer=period_error + '。请明确年份或月份区间。', selected_ids=[],
                                   recommendations=[], catalog=catalog, facts=[], limitations=[period_error],
                                   context_id=context.context_id, subjects=[],
-                                  follow_up_questions=['请明确年份或月份区间', '例如：2025年或2026年8月至10月'])
+                                  follow_up_questions=factory_analysis_prompts(locale, 'period', 'period_example'))
     intent = blacklake_ask.recognize(request.question) if not conversation.is_joint_intent(request.question) else None
     report = recommendation_data.get('blacklakeReport')
     if intent and report is not None:
@@ -896,7 +898,7 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                                   answer=subject_error + '。请明确一个当前工厂产品，或明确取消。', selected_ids=[],
                                   recommendations=[], catalog=catalog, facts=[], limitations=[subject_error],
                                   context_id=context.context_id, subjects=subjects,
-                                  follow_up_questions=['请指定一个明确的产品名称或SKU', '取消本轮分析'])
+                                  follow_up_questions=factory_analysis_prompts(locale, 'product', 'cancel'))
     window = native_period.window_of(effective_scope)
     stock_question = (context.source == 'business' and native_period.stock_question(request.question)
                       and conversation._joint_axes(request.question) <= {'production', 'inventory'})
@@ -966,7 +968,7 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                                   question=request.question, status='unavailable', answer=text,
                                   selected_ids=[], recommendations=[], catalog=catalog, facts=[],
                                   limitations=[text], context_id=context.context_id, subjects=subjects,
-                                  follow_up_questions=[stock_prompt] if stock_prompt else ['换一个时间范围再问'])
+                                  follow_up_questions=[stock_prompt] if stock_prompt else factory_analysis_prompts(locale, 'different_period'))
     from common.smartbi_analysis_cache import request_scope
 
     cache_scope = request_scope(http_request)
@@ -1004,7 +1006,7 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                                   recommendations=[], catalog=catalog, facts=[],
                                   limitations=[stock_fallback or reason], planner_mode=planner_mode,
                                   context_id=context.context_id, subjects=subjects,
-                                  follow_up_questions=[stock_prompt] if stock_prompt else ['请稍后重试，或先从图表目录选择分析主题'])
+                                  follow_up_questions=[stock_prompt] if stock_prompt else factory_analysis_prompts(locale, 'retry_catalog'))
     by_id = conversation._catalog_by_id(recommendation_data.get('recommendations') or [])
     if any(item_id not in by_id for item_id in selected_ids):
         conversation.touch_context(context, request.question, [], scope=scope)
@@ -1013,7 +1015,7 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                                   answer='当前授权数据已变化，所选图表无法重新验证。', selected_ids=[],
                                   recommendations=[], catalog=catalog, facts=[],
                                   limitations=['所选图表不在当前授权目录中'], context_id=context.context_id,
-                                  subjects=subjects, follow_up_questions=['请重新提问'])
+                                  subjects=subjects, follow_up_questions=factory_analysis_prompts(locale, 'ask_again'))
     # The planner only saw a metadata catalogue.  Re-read the same authorized
     # source/scope and lazily allocate contexts for its actual 1-4 selections.
     # This second pass also prevents stale IDs, source changes, or unit changes
@@ -1048,7 +1050,7 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                                   selected_ids=[], recommendations=[], catalog=catalog, facts=[],
                                   limitations=['所选图表已不在当前授权目录中，请重新提问'],
                                   context_id=context.context_id, subjects=subjects,
-                                  follow_up_questions=['请重新提问'])
+                                  follow_up_questions=factory_analysis_prompts(locale, 'ask_again'))
     if selected_data.get('period') != recommendation_data.get('period') \
             or selected_data.get('source') != recommendation_data.get('source'):
         conversation.touch_context(context, request.question, [], scope=scope)
@@ -1058,7 +1060,7 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                                   recommendations=[], catalog=catalog, facts=[],
                                   limitations=['所选图表来源或范围已变化'],
                                   context_id=context.context_id, subjects=subjects,
-                                  follow_up_questions=['请重新提问'])
+                                  follow_up_questions=factory_analysis_prompts(locale, 'ask_again'))
     fresh_by_id = conversation._catalog_by_id(selected_data.get('recommendations') or [])
     for item_id in selected_ids:
         old_item = by_id[item_id]
@@ -1072,7 +1074,7 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                                       recommendations=[], catalog=catalog, facts=[],
                                       limitations=['所选图表来源、范围或单位已变化'],
                                       context_id=context.context_id, subjects=subjects,
-                                      follow_up_questions=['请重新提问'])
+                                      follow_up_questions=factory_analysis_prompts(locale, 'ask_again'))
     recommendation_data = selected_data
     catalog = conversation.semantic_catalog(recommendation_data.get('recommendations') or [])
     by_id = fresh_by_id
@@ -1091,7 +1093,7 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                                       selected_ids=[], recommendations=[], catalog=catalog, facts=[],
                                       limitations=[f'缺少满足同厂、同产品、同单位且真实对齐的 {", ".join(sorted(required_families - available_families))} 联合关系'],
                                       context_id=context.context_id, subjects=subjects,
-                                      follow_up_questions=['请稍后重试或改为单一维度分析'])
+                                      follow_up_questions=factory_analysis_prompts(locale, 'one_dimension'))
         selected_families = {conversation._canonical_family(item) for item in selected}
         if not required_families.issubset(selected_families) or not all(item_id in fused_ids for item_id in selected_ids):
             conversation.touch_context(context, request.question, [], unresolved_product=False,
@@ -1102,7 +1104,7 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                                       selected_ids=[], recommendations=[], catalog=catalog, facts=[],
                                       limitations=[f'联合分析必须由 {", ".join(sorted(required_families))} 真实候选共同支撑'],
                                       context_id=context.context_id, subjects=subjects,
-                                      follow_up_questions=['请重新提问所需的联合关系'])
+                                      follow_up_questions=factory_analysis_prompts(locale, 'joint'))
     facts = conversation.facts_for(selected)
     limitations = conversation.limitations_for(selected, catalog, request.question)
     if conversation.is_joint_intent(request.question):
@@ -1130,7 +1132,7 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
         limitations = [*limitations, history_notice]
     conversation.touch_context(context, request.question, selected_ids, unresolved_product=False,
                                unresolved_period=False, period_error=None, scope=scope)
-    follow_up_questions = ['再看质量指标', '换一个分析维度', '查看更多图表']
+    follow_up_questions = factory_analysis_prompts(locale, 'quality', 'dimension', 'charts')
     if history_prompt:
         follow_up_questions = [history_prompt]
     elif stock_analysis:

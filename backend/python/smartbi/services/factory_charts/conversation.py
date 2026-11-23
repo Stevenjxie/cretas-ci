@@ -917,7 +917,9 @@ def public_catalog(catalog: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]
 
 
 def is_cancel(question: str) -> bool:
-    return bool(re.search(r"(?:取消|放弃|退出|结束)(?:本轮|这次|分析|对话)?", question))
+    return bool(re.search(r"(?:取消|放弃|退出|结束)(?:本轮|这次|分析|对话)?", question)
+                # Only the suggested prompts; words like "cancelled orders" must stay questions.
+                or re.fullmatch(r"\s*(?:cancel this analysis|annulla questa analisi)\s*[.!。]?\s*", question, re.I))
 
 
 def touch_context(context: ConversationContext, question: str, selected_ids: Sequence[str] = (),
