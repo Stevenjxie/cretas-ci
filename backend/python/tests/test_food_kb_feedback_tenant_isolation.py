@@ -114,8 +114,11 @@ def _matches(row: dict[str, Any], sql: str, args: tuple) -> bool:
 
 class FakeConn:
     def __init__(self) -> None:
-        self.feedback = [dict(r) for r in FEEDBACK_ROWS]
-        self.query_log = [dict(r) for r in QUERY_LOG_ROWS]
+        # 时间戳按**建连接这一刻**重新对齐: NOW 在导入时固定, 整套 pytest 跑 7 分钟以上时
+        # NOW-1min 的行会掉出 log_query 的 now()-5min 窗口, 阳性对照随套件时长变红 (2026-11-23 合并队列)。
+        shift = datetime.now(timezone.utc) - NOW
+        self.feedback = [{**r, "created_at": r["created_at"] + shift} for r in FEEDBACK_ROWS]
+        self.query_log = [{**r, "created_at": r["created_at"] + shift} for r in QUERY_LOG_ROWS]
         self.executed: list[tuple[str, tuple]] = []
         self.tenant_guc: Optional[str] = None
 
