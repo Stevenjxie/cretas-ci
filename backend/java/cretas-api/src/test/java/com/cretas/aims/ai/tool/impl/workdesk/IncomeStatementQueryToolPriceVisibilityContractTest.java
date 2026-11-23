@@ -108,6 +108,7 @@ class IncomeStatementQueryToolPriceVisibilityContractTest {
         PriceFieldResponseAdvice priceView = priceViewFor(held);
         IncomeStatementQueryTool tool = new IncomeStatementQueryTool();
         ReflectionTestUtils.setField(tool, "incomeStatementService", service);
+        com.cretas.aims.service.finance.VoucherReportScopeTestSupport.callerSeesWholeFactory(tool);
         ReflectionTestUtils.setField(tool, "objectMapper", mapper);
         ReflectionTestUtils.setField(tool, "priceView", priceView);
         // 与 ToolDispatchService 直调分支同样: 执行期间记录按口径可见的属性, 执行后绑定到结果数据, 再经出口 maskedViewFor

@@ -38,9 +38,11 @@ import com.cretas.aims.repository.IntentMatchRecordRepository;
 import com.cretas.aims.repository.ProductTypeRepository;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.security.BusinessRowScope;
 import com.cretas.aims.service.*;
 import com.cretas.aims.service.calibration.BehaviorCalibrationService;
 import com.cretas.aims.service.consent.LlmEgressRedactor;
+import com.cretas.aims.utils.SecurityUtils;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -2161,6 +2163,9 @@ public class IntentExecutionOrchestrator {
     @Autowired(required = false)
     private com.cretas.aims.security.PriceFieldResponseAdvice priceView;
 
+    @Autowired
+    private BusinessRowScope businessRowScope;
+
     /**
      * 把 resultData 换成这个人看得到的那一份 (ERP-S6-LLM-PROMPT-PRICE-LEAK): 之后的格式化、交给模型写的摘要、无模型兜底、
      * 对话记忆、缓存都只碰得到遮过的数据 —— 模型看不到的数, 写不进回复。
@@ -2568,9 +2573,22 @@ public class IntentExecutionOrchestrator {
     private String getPrecomputedAnalysisContext(String factoryId) {
         if (factoryId == null || factoryId.isEmpty()) return null;
         // 存档的日报 / 周报是整段文字 (含营收、成本、利润), 逐字段遮不了: 只给看得到经营财务数字的人 (ERP-S6-LLM-PROMPT-PRICE-LEAK)
-        Long caller = com.cretas.aims.utils.SecurityUtils.currentUserId();
+        Long caller = SecurityUtils.currentUserId();
         if (priceView == null || !priceView.seesFinanceFigures(caller)) {
             log.info("[price] 当前账号看不到经营财务数字, 存档报告不拼进咨询提示词: factoryId={}, userId={}", factoryId, caller);
+            return null;
+        }
+        // 存档正文覆盖全厂，无法裁剪到调用者的行级范围。
+        try {
+            String role = AuthenticatedActor.fromCurrentExecution().map(AuthenticatedActor::role)
+                    .orElseGet(SecurityUtils::currentRole);
+            if (businessRowScope == null || businessRowScope.creatorIdsForExecution(factoryId, caller, role) != null) {
+                log.info("[row-scope] 当前账号没有全工厂数据范围, 存档报告不拼进咨询提示词: factoryId={}, userId={}",
+                        factoryId, caller);
+                return null;
+            }
+        } catch (RuntimeException e) {
+            log.warn("[row-scope] 数据范围判定失败, 存档报告不拼进咨询提示词: factoryId={}", factoryId);
             return null;
         }
         try {

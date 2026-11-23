@@ -3,6 +3,7 @@ package com.cretas.aims.ai.tool.impl.workdesk;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.dto.finance.report.IncomeStatementDTO;
 import com.cretas.aims.service.finance.IncomeStatementService;
+import com.cretas.aims.service.finance.VoucherReportScope;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -33,6 +34,9 @@ public class IncomeStatementQueryTool extends AbstractBusinessTool {
 
     @Autowired
     private IncomeStatementService incomeStatementService;
+
+    @Autowired
+    private VoucherReportScope voucherReportScope;
 
     @Override
     public String getToolName() {
@@ -90,6 +94,7 @@ public class IncomeStatementQueryTool extends AbstractBusinessTool {
     @Override
     protected Map<String, Object> doExecute(String factoryId,
             Map<String, Object> params, Map<String, Object> context) throws Exception {
+        Long executorId = requireUserId(context, "利润表查询");
         Map<String, Object> periodParams = new HashMap<>(params == null ? Map.of() : params);
         if (context != null) {
             for (String key : List.of("userInput", "startDate", "endDate", "month")) {
@@ -137,8 +142,11 @@ public class IncomeStatementQueryTool extends AbstractBusinessTool {
             return buildSimpleResult(periodLabel + " " + HIDDEN_MESSAGE, hidden);
         }
 
-        IncomeStatementDTO dto = incomeStatementService.generate(
-                factoryId, startYear, startMonth, endYear, endMonth);
+        // 行级范围与 web 利润表同一份判定, 身份只取服务端绑定的执行者 (SEC-INCOME-ROWSCOPE)
+        IncomeStatementDTO dto = voucherReportScope.generateAs(factoryId, executorId, getUserRole(context),
+                () -> incomeStatementService.generate(factoryId, startYear, startMonth, endYear, endMonth),
+                VoucherReportScope::applyMetadata);
+        boolean restricted = Boolean.TRUE.equals(dto.getScopeApplied());
 
         IncomeStatementDTO.GrossMarginStatus marginStatus = dto.getGrossMarginStatus();
         if (marginStatus == null) {
@@ -158,6 +166,9 @@ public class IncomeStatementQueryTool extends AbstractBusinessTool {
                 case MISSING_COST_DATA -> "期间没有已过账的营业成本分录，不能把缺失成本当作 0 计算毛利率";
                 case NO_REVENUE -> "期间营业收入为零或缺失，毛利率不可计算";
             };
+        }
+        if (restricted && marginStatus != IncomeStatementDTO.GrossMarginStatus.CALCULABLE) {
+            marginStatusMessage = "当前账号的数据范围内，" + marginStatusMessage;
         }
 
         Map<String, Object> data = new LinkedHashMap<>();
@@ -179,6 +190,9 @@ public class IncomeStatementQueryTool extends AbstractBusinessTool {
         data.put("incomeTax", dto.getIncomeTax());
         data.put("netProfit", missingCostData ? null : dto.getNetProfit());
         data.put("generatedAt", dto.getGeneratedAt());
+        data.put("scopeApplied", dto.getScopeApplied());
+        data.put("scopeLabel", dto.getScopeLabel());
+        data.put("scopeNote", dto.getScopeNote());
         data.put("costDataAvailable", !missingCostData && dto.isCostDataAvailable());
         data.put("grossMarginStatus", marginStatus.name());
         data.put("grossMarginStatusMessage", marginStatusMessage);
@@ -217,7 +231,9 @@ public class IncomeStatementQueryTool extends AbstractBusinessTool {
         boolean expenseEmpty = dto.getTotalExpense() == null || dto.getTotalExpense().signum() == 0;
         if (revenueEmpty && costEmpty && expenseEmpty) {
             data.put("noPostedData", true);
-            String emptyMessage = String.format(
+            String emptyMessage = restricted
+                    ? VoucherReportScope.emptyInScopeMessage(periodLabel, "利润表")
+                    : String.format(
                     "%s 暂无已过账的利润表数据，不能给出营业收入或利润数字，也不会用零值替代。"
                             + "请先确认该期间的财务凭证已录入或同步，或换一个有数据的期间查询",
                     periodLabel);
@@ -227,8 +243,10 @@ public class IncomeStatementQueryTool extends AbstractBusinessTool {
         String message;
         if (missingCostData) {
             message = String.format(
-                    "%s 利润表: 营业收入 ¥%s；%s。请先补录或同步成本凭证后再查询毛利率和利润",
-                    periodLabel, dto.getTotalRevenue(), marginStatusMessage);
+                    "%s 利润表: 营业收入 ¥%s；%s。%s",
+                    periodLabel, dto.getTotalRevenue(), marginStatusMessage, restricted
+                            ? "范围外是否有成本凭证不在本次统计内，毛利率和利润不可计算"
+                            : "请先补录或同步成本凭证后再查询毛利率和利润");
         } else {
             message = String.format(
                     "%s 利润表: 营业收入 ¥%s / 营业成本 ¥%s / 毛利 ¥%s / 营业利润 ¥%s / 净利润 ¥%s",

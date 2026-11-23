@@ -824,7 +824,7 @@ public class AIEnterpriseService {
                 .filter(r -> legacyContract || request.getStartDate() == null || (r.getPeriodStart() != null && !r.getPeriodStart().isBefore(request.getStartDate())))
                 .filter(r -> legacyContract || request.getEndDate() == null || (r.getPeriodEnd() != null && !r.getPeriodEnd().isAfter(request.getEndDate())))
                 .map(r -> !readableBy(reader, r) ? withheldSummary(r)
-                        : legacyContract && (canViewPrices || !isScheduledReport(r)) ? toReportSummary(r)
+                        : canUseLegacyReportBody(r, legacyContract, canViewPrices) ? toReportSummary(r)
                         : operatingProjection.summary(r, canViewPrices))
                 .collect(Collectors.toList());
 
@@ -892,7 +892,7 @@ public class AIEnterpriseService {
                     .generatedAt(report.getCreatedAt()).expiresAt(report.getExpiresAt()).build();
         }
         // 5. 构建响应
-        return operatingReports.usesLegacyReportContract(factoryId) && (canViewPrices || !isScheduledReport(report))
+        return canUseLegacyReportBody(report, operatingReports.usesLegacyReportContract(factoryId), canViewPrices)
                 ? buildLegacyReportResponse(report, factoryId) : operatingProjection.detail(report, canViewPrices);
     }
 
@@ -2366,13 +2366,19 @@ public class AIEnterpriseService {
      * 从缓存构建响应
      */
     private MobileDTO.AICostAnalysisResponse buildResponseFromCache(AIAnalysisResult cached, String factoryId) {
-        if (!operatingReports.usesLegacyReportContract(factoryId) && operatingCodec.decode(cached.getAnalysisText()).isPresent()) {
+        if (operatingCodec.decode(cached.getAnalysisText()).isPresent()) {
             return operatingProjection.detail(cached, operatingReadAccess.current(factoryId));
         }
         if (isScheduledReport(cached) && !operatingReadAccess.current(factoryId)) {
             return operatingProjection.detail(cached, false);
         }
         return buildLegacyReportResponse(cached, factoryId);
+    }
+
+    private boolean canUseLegacyReportBody(AIAnalysisResult report, boolean legacyContract, boolean canViewPrices) {
+        // Structured operating snapshots always go through the caller's financial projection.
+        return legacyContract && (canViewPrices || !isScheduledReport(report))
+                && operatingCodec.decode(report.getAnalysisText()).isEmpty();
     }
 
     private MobileDTO.AICostAnalysisResponse buildLegacyReportResponse(AIAnalysisResult cached, String factoryId) {

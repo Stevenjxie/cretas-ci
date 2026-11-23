@@ -59,13 +59,51 @@ public class BusinessRowScope {
         }
         AuthenticatedActor actor = AuthenticatedActor.current(request)
                 .orElseThrow(() -> new BusinessException(401,"缺少已认证数据访问身份"));
-        if (actor.hasFactoryBypass()) return cache(request, factoryId, null);
+        return cache(request, factoryId, forActor(actor, factoryId, resolver, jdbc));
+    }
+
+    /**
+     * Row policy for a server-side execution that may not run on the HTTP request thread (AI tools on
+     * SSE / skill workers, MCP, autonomous runs). Same policy as {@link #creatorIds}, but an execution
+     * without a provable identity is refused: here "no request" never means "whole factory".
+     *
+     * @param userId   identity bound by the server into the tool context, never a tool parameter
+     * @param userRole role bound next to it; only consulted when no typed actor is on this thread
+     */
+    public List<Long> creatorIdsForExecution(String factoryId, Long userId, String userRole) {
+        if (factoryId == null || factoryId.isBlank() || userId == null || userId <= 0)
+            throw new BusinessException(401,"缺少已认证数据访问身份");
+        AuthenticatedActor actor = AuthenticatedActor.fromCurrentExecution().orElse(null);
+        if (actor != null) {
+            if (!actor.id().equals(userId)) throw new BusinessException(403,"执行身份与登录账号不一致，访问已停止");
+            return forActor(actor, factoryId, resolver, jdbc);
+        }
+        // No typed actor on this thread: a platform admin id may collide with a factory user id, so the
+        // bound role must be the stored role of that factory user.
+        DataScopeContext context = factoryContext(userId, factoryId, resolver);
+        if (userRole == null || userRole.isBlank() || !userRole.equalsIgnoreCase(context.getRoleCode()))
+            throw new BusinessException(403,"无有效工厂数据身份");
+        return forContext(context, factoryId, resolver, jdbc);
+    }
+
+    private static List<Long> forActor(AuthenticatedActor actor, String factoryId,
+                                       DataScopeResolver resolver, JdbcTemplate jdbc) {
+        if (actor.hasFactoryBypass()) return null;
         if (actor.isPlatformAdmin() || !factoryId.equals(actor.factoryId()))
             throw new BusinessException(403,"无权访问其他工厂数据");
-        DataScopeContext context = resolver.resolve(actor.id());
+        return forContext(factoryContext(actor.id(), factoryId, resolver), factoryId, resolver, jdbc);
+    }
+
+    private static DataScopeContext factoryContext(Long userId, String factoryId, DataScopeResolver resolver) {
+        DataScopeContext context = resolver.resolve(userId);
         if (context == null || !factoryId.equals(context.getFactoryId()))
             throw new BusinessException(403,"无有效工厂数据身份");
-        if (context.getScope() == DataScope.ALL) return cache(request, factoryId, null);
+        return context;
+    }
+
+    private static List<Long> forContext(DataScopeContext context, String factoryId,
+                                         DataScopeResolver resolver, JdbcTemplate jdbc) {
+        if (context.getScope() == DataScope.ALL) return null;
         if (context.getRoleCode() == null || context.getRoleCode().isBlank())
             throw new BusinessException(503,"无法读取工厂数据范围，访问已停止");
         final Long configured;
@@ -77,8 +115,8 @@ public class BusinessRowScope {
             throw new BusinessException(503,"无法读取工厂数据范围，访问已停止",ex);
         }
         if (configured == null) throw new BusinessException(503,"无法读取工厂数据范围，访问已停止");
-        if (configured == 0) return cache(request, factoryId, null);
-        return cache(request, factoryId, List.copyOf(resolver.resolveCreatedByChain(context)));
+        if (configured == 0) return null;
+        return List.copyOf(resolver.resolveCreatedByChain(context));
     }
 
     private static List<Long> cache(HttpServletRequest request, String factoryId, List<Long> ids) {

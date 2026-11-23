@@ -44,6 +44,7 @@ import com.cretas.aims.repository.crew.DigitalCrewSettingLogRepository;
 import com.cretas.aims.repository.crew.DigitalCrewWorkItemRepository;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.security.BusinessRowScope;
 import com.cretas.aims.security.PriceFieldResponseAdvice;
 import com.cretas.aims.service.AIIntentService;
 import com.cretas.aims.service.AgentOrchestrator;
@@ -93,6 +94,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -343,6 +345,7 @@ class StreamTurnCollectorEntryParityContractTest {
         when(h.reports.findFirstByFactoryIdAndReportTypeAndExpiresAtAfterOrderByCreatedAtDesc(
                 eq(FACTORY), anyString(), any())).thenReturn(Optional.of(report));
         when(h.priceView.seesFinanceFigures(USER)).thenReturn(seesFinanceFigures);
+        when(h.businessRowScope.creatorIdsForExecution(eq(FACTORY), eq(USER), any())).thenReturn(null);
         when(h.llm.chat(anyString(), anyString())).thenAnswer(inv -> "建议：" + inv.getArgument(0));
     }
 
@@ -442,6 +445,25 @@ class StreamTurnCollectorEntryParityContractTest {
                     .as(entry + ": 没读存档报告").isZero();
             assertThat(shownText(shown.get(entry).shown)).as(entry + ": 阳性对照 —— 看得到财务数字的人, 报告进了模型")
                     .contains(REPORT_MARKER);
+        }
+    }
+
+    @Test
+    void analysisFallbackOmitsTheStoredReportForRestrictedRowsOnBothEntries() throws Exception {
+        Map<Entry, Harness> runs = runAnalysis(h -> {
+            analysisTurn(h, "finance_manager", false, true);
+            h.actorOverride = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, USER, FACTORY, "finance_manager");
+            when(h.businessRowScope.creatorIdsForExecution(FACTORY, USER, "finance_manager")).thenReturn(List.of(USER));
+        });
+
+        assertSameStatusAndIntent(runs, "COMPLETED");
+        for (Entry entry : Entry.values()) {
+            Harness h = runs.get(entry);
+            verify(h.businessRowScope).creatorIdsForExecution(FACTORY, USER, "finance_manager");
+            assertThat(h.llmChatCalls()).as(entry + ": 兜底模型已调用").isEqualTo(1);
+            assertThat(shownText(h.shown)).as(entry + ": 受限范围不回显存档经营报告").doesNotContain(REPORT_MARKER);
+            assertThat(invocationsOf(h.reports, "findFirstByFactoryIdAndReportTypeAndExpiresAtAfterOrderByCreatedAtDesc"))
+                    .as(entry + ": 受限范围不读存档经营报告").isZero();
         }
     }
 
@@ -1304,6 +1326,7 @@ class StreamTurnCollectorEntryParityContractTest {
         final ResultFormatterService formatter = mock(ResultFormatterService.class);
         final DynamicToolSelectionService dynamicTools = mock(DynamicToolSelectionService.class);
         final PriceFieldResponseAdvice priceView = mock(PriceFieldResponseAdvice.class);
+        final BusinessRowScope businessRowScope = mock(BusinessRowScope.class);
         final RuleEngineService ruleEngine = mock(RuleEngineService.class);
         final ProcessSecretAccessService auditStore = mock(ProcessSecretAccessService.class);
         final ProcessSecretAiAccessAudit audit = new ProcessSecretAiAccessAudit(auditStore,
@@ -1671,6 +1694,7 @@ class StreamTurnCollectorEntryParityContractTest {
             ReflectionTestUtils.setField(o, "chatBusinessFactGuard", guard);
             ReflectionTestUtils.setField(o, "resultFormatterService", formatter);
             ReflectionTestUtils.setField(o, "priceView", priceView);
+            ReflectionTestUtils.setField(o, "businessRowScope", businessRowScope);
             ReflectionTestUtils.setField(o, "slotFillingService", slotFilling);
             ReflectionTestUtils.setField(o, "validationEnabled", true);
             ReflectionTestUtils.setField(o, "aiAccessAudit", audit);

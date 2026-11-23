@@ -67,6 +67,7 @@ class BalanceSheetIntentRealMatrixPermissionTest {
         when(balanceSheets.generate(anyString(), anyInt(), anyInt())).thenReturn(new BalanceSheetDTO());
         tool = new BalanceSheetQueryTool();
         ReflectionTestUtils.setField(tool, "balanceSheetService", balanceSheets);
+        com.cretas.aims.service.finance.VoucherReportScopeTestSupport.callerSeesWholeFactory(tool);
         ReflectionTestUtils.setField(tool, "objectMapper", new ObjectMapper());
 
         PermissionServiceImpl permissions = new PermissionServiceImpl();

@@ -84,6 +84,8 @@ public class ToolDispatchService {
             com.cretas.aims.service.consent.LlmEgressGuard.standalone();
 
     static final String PARAM_EGRESS_SITE = "tool-param-extraction";
+    private static final java.util.Set<String> VOUCHER_REPORT_TOOLS = java.util.Set.of(
+            "income_statement_query", "balance_sheet_query", "cashflow_statement_query");
     private final ToolCallRedundancyService redundancyService;
     private final SelfCorrectionService selfCorrectionService;
     private final CorrectionAgentService correctionAgentService;
@@ -863,7 +865,11 @@ public class ToolDispatchService {
 
             // 4. 冗余检查 (ET-Agent 行为校准)
             String sessionId = request.getSessionId() != null ? request.getSessionId() : "default";
-            if (!writeOperation && !SupplierComparisonReadIntent.TOOL.equals(tool.getToolName())
+            // The session/parameter key has no current voucher scope. Even for the same user,
+            // scope can change between turns, and old entries predate voucher filtering.
+            boolean cacheableRead = !writeOperation && !SupplierComparisonReadIntent.TOOL.equals(tool.getToolName())
+                    && !VOUCHER_REPORT_TOOLS.contains(tool.getToolName());
+            if (cacheableRead
                     && redundancyService.isRedundant(sessionId, tool.getToolName(), params)) {
                 log.info("检测到冗余调用，跳过执行: tool={}, session={}", tool.getToolName(), sessionId);
                 Optional<String> cachedResult = redundancyService.getCachedResult(sessionId, tool.getToolName(), params);
@@ -957,8 +963,7 @@ public class ToolDispatchService {
                                 .recovered(attempt > 1)
                                 .build();
                         ToolCallRecord savedRecord = redundancyService.recordToolCall(record);
-                        if (!writeOperation && toolSucceeded && savedRecord != null && resultJson != null
-                                && !SupplierComparisonReadIntent.TOOL.equals(tool.getToolName())) {
+                        if (cacheableRead && toolSucceeded && savedRecord != null && resultJson != null) {
                             // cacheResult stores into tool_call_cache.cached_result (JSONB).
                             // Don't substring-truncate — that splits tokens and produces
                             // invalid JSON like `{..."previous` which PG rejects at INSERT.

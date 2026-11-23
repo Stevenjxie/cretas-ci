@@ -671,11 +671,19 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
             case "COST_QUERY", "COST_TREND_ANALYSIS" -> formatCostQueryResult(topLevel);
             case "SCHEDULING_LIST" -> formatSchedulingListResult(topLevel);
             case "PRODUCTION_STATUS_QUERY" -> formatProductionStatus(data);
-            case "INCOME_STATEMENT_QUERY" -> formatIncomeStatement(topLevel);
-            case "BALANCE_SHEET_QUERY" -> formatBalanceSheet(topLevel);
-            case "CASHFLOW_STATEMENT_QUERY" -> formatCashflowStatement(topLevel);
+            case "INCOME_STATEMENT_QUERY" -> restrictedScope(data)
+                    ? formatReportDefault(topLevel, data) : formatIncomeStatement(topLevel);
+            case "BALANCE_SHEET_QUERY" -> restrictedScope(data)
+                    ? formatReportDefault(topLevel, data) : formatBalanceSheet(topLevel);
+            case "CASHFLOW_STATEMENT_QUERY" -> restrictedScope(data)
+                    ? formatReportDefault(topLevel, data) : formatCashflowStatement(topLevel);
             default -> formatReportDefault(topLevel, data);
         };
+    }
+
+    /** 三表按行级范围算的 (SEC-INCOME-ROWSCOPE): 用工具自己的话, 模板里的「本月暂无…数据」会被读成全厂没有。 */
+    private static boolean restrictedScope(Map<String, Object> data) {
+        return Boolean.TRUE.equals(data.get("scopeApplied"));
     }
 
     /**

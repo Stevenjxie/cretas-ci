@@ -78,6 +78,8 @@ class AIEnterpriseServiceProcessSecretPromptTest {
         when(operating.isFactory(anyString())).thenReturn(false);
         when(operating.usesLegacyReportContract(anyString())).thenReturn(true);
         ReflectionTestUtils.setField(service, "operatingReports", operating);
+        ReflectionTestUtils.setField(service, "operatingCodec",
+                new com.cretas.aims.service.reports.OperatingReportCodec(new ObjectMapper()));
         ReflectionTestUtils.setField(service, "basicAIService", basic);
         ReflectionTestUtils.setField(service, "pythonSmartBIClient", python);
         ReflectionTestUtils.setField(service, "processingService", processing);

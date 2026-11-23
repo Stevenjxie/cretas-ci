@@ -13,6 +13,7 @@ import com.cretas.aims.service.finance.IncomeStatementService;
 import com.cretas.aims.service.finance.ShipmentSkuMarginService;
 import org.springframework.format.annotation.DateTimeFormat;
 import java.time.LocalDate;
+import com.cretas.aims.service.finance.VoucherReportScope;
 import com.cretas.aims.service.finance.VoucherRowScopeQuery;
 import com.cretas.aims.service.finance.VoucherRowScopeContext;
 import com.cretas.aims.security.BusinessRowScope;
@@ -106,7 +107,7 @@ public class FinanceReportController {
         try (VoucherRowScopeContext ignored = VoucherRowScopeContext.open(null, creators)) {
             dto = balanceSheetService.generate(factoryId, year, month, null);
         }
-        applyScopeMetadata(dto, creators != null);
+        VoucherReportScope.applyMetadata(dto, creators != null);
         return response.body(ApiResponse.success(dto));
     }
 
@@ -129,7 +130,7 @@ public class FinanceReportController {
             dto = incomeStatementService.generate(
                     factoryId, startYear, startMonth, endYear, endMonth, null);
         }
-        applyScopeMetadata(dto, creators != null);
+        VoucherReportScope.applyMetadata(dto, creators != null);
         return response.body(ApiResponse.success(dto));
     }
 
@@ -152,7 +153,7 @@ public class FinanceReportController {
             dto = cashFlowService.generate(
                     factoryId, startYear, startMonth, endYear, endMonth, null);
         }
-        applyScopeMetadata(dto, creators != null);
+        VoucherReportScope.applyMetadata(dto, creators != null);
         return response.body(ApiResponse.success(dto));
     }
 
@@ -234,30 +235,6 @@ public class FinanceReportController {
             response.setHeader("X-Finance-Row-Scope-Note",
                     "Visible source-owner vouchers only; unknown or damaged sources excluded; not a complete statutory report");
         }
-    }
-
-    private void applyScopeMetadata(BalanceSheetDTO dto, boolean restricted) {
-        dto.setScopeApplied(restricted);
-        dto.setScopeLabel(restricted ? "授权凭证发生额投影" : "全工厂凭证报表");
-        dto.setScopeNote(restricted
-                ? "仅统计可解析且归属当前账号的凭证；未知/损坏来源及其期初金额不计入，不等同完整法定报表"
-                : "按全工厂凭证口径生成");
-    }
-
-    private void applyScopeMetadata(IncomeStatementDTO dto, boolean restricted) {
-        dto.setScopeApplied(restricted);
-        dto.setScopeLabel(restricted ? "授权凭证发生额投影" : "全工厂凭证报表");
-        dto.setScopeNote(restricted
-                ? "仅统计可解析且归属当前账号的凭证；未知/损坏来源不计入，不等同完整法定报表"
-                : "按全工厂凭证口径生成");
-    }
-
-    private void applyScopeMetadata(CashFlowDTO dto, boolean restricted) {
-        dto.setScopeApplied(restricted);
-        dto.setScopeLabel(restricted ? "授权凭证发生额投影" : "全工厂凭证报表");
-        dto.setScopeNote(restricted
-                ? "仅统计可解析且归属当前账号的凭证；未知/损坏来源及其期初现金不计入，不等同完整法定报表"
-                : "按全工厂凭证口径生成");
     }
 
     private java.util.List<Long> scopedCreators(String factoryId) {

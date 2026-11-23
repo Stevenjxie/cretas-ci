@@ -7,6 +7,7 @@ import com.cretas.aims.config.IntentKnowledgeBase;
 import com.cretas.aims.config.IntentKnowledgeBase.QuestionType;
 import com.cretas.aims.entity.AIAnalysisResult;
 import com.cretas.aims.repository.AIAnalysisResultRepository;
+import com.cretas.aims.security.BusinessRowScope;
 import com.cretas.aims.service.*;
 import com.cretas.aims.service.processsecret.ProcessSecretAccessService;
 import com.cretas.aims.service.processsecret.ProcessSecretAggregateExclusions;
@@ -61,6 +62,9 @@ class IntentExecutionOrchestratorProcessSecretReportTest {
         when(analysisResults.findFirstByFactoryIdAndReportTypeAndExpiresAtAfterOrderByCreatedAtDesc(
                 eq(FACTORY), eq("weekly"), any())).thenReturn(Optional.empty());
         when(llm.chat(anyString(), anyString())).thenReturn("建议关注成本。");
+        BusinessRowScope rowScope = mock(BusinessRowScope.class);
+        when(rowScope.creatorIdsForExecution(anyString(), any(), any())).thenReturn(null);
+        ReflectionTestUtils.setField(orchestrator, "businessRowScope", rowScope);
         FactoryAnalysisTestMetadata.bindNamedFactories(orchestrator);
     }
 

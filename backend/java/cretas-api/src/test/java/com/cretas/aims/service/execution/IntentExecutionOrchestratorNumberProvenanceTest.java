@@ -12,6 +12,7 @@ import com.cretas.aims.dto.ai.IntentExecuteResponse;
 import com.cretas.aims.entity.AIAnalysisResult;
 import com.cretas.aims.entity.config.AIIntentConfig;
 import com.cretas.aims.repository.AIAnalysisResultRepository;
+import com.cretas.aims.security.BusinessRowScope;
 import com.cretas.aims.service.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -92,6 +93,9 @@ class IntentExecutionOrchestratorNumberProvenanceTest {
         ReflectionTestUtils.setField(orchestrator, "numberProvenance", gate);
         // 调用者是老板 / 超管: 价格判定原样放行 (看不到的一侧见 FinanceReportLlmPromptPriceContractTest)
         OrchestratorPriceViewTestSupport.callerSeesAllAmounts(orchestrator);
+        BusinessRowScope rowScope = mock(BusinessRowScope.class);
+        when(rowScope.creatorIdsForExecution(anyString(), any(), any())).thenReturn(null);
+        ReflectionTestUtils.setField(orchestrator, "businessRowScope", rowScope);
         FactoryAnalysisTestMetadata.bindNamedFactories(orchestrator);
     }
 

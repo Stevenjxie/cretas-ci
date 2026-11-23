@@ -3,6 +3,7 @@ package com.cretas.aims.ai.tool.impl.workdesk;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.dto.finance.report.BalanceSheetDTO;
 import com.cretas.aims.service.finance.BalanceSheetService;
+import com.cretas.aims.service.finance.VoucherReportScope;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -32,6 +33,9 @@ public class BalanceSheetQueryTool extends AbstractBusinessTool {
 
     @Autowired
     private BalanceSheetService balanceSheetService;
+
+    @Autowired
+    private VoucherReportScope voucherReportScope;
 
     @Override
     public String getToolName() {
@@ -88,7 +92,11 @@ public class BalanceSheetQueryTool extends AbstractBusinessTool {
 
         log.info("balance_sheet_query — factory={} year={} month={}", factoryId, year, month);
 
-        BalanceSheetDTO dto = balanceSheetService.generate(factoryId, year, month);
+        // 行级范围与 web 资产负债表同一份判定, 身份只取服务端绑定的执行者 (SEC-INCOME-ROWSCOPE)
+        BalanceSheetDTO dto = voucherReportScope.generateAs(factoryId,
+                requireUserId(context, "资产负债表查询"), getUserRole(context),
+                () -> balanceSheetService.generate(factoryId, year, month),
+                VoucherReportScope::applyMetadata);
 
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("factoryId", dto.getFactoryId());
@@ -104,9 +112,19 @@ public class BalanceSheetQueryTool extends AbstractBusinessTool {
         data.put("totalLiabilitiesAndEquity", dto.getTotalLiabilitiesAndEquity());
         data.put("balanceCheck", dto.getBalanceCheck());
         data.put("generatedAt", dto.getGeneratedAt());
+        data.put("scopeApplied", dto.getScopeApplied());
+        data.put("scopeLabel", dto.getScopeLabel());
+        data.put("scopeNote", dto.getScopeNote());
 
         // R5 dead-end nav → 三表页 (P0.1 修复后真页)
         data.put("actionHint", "/finance/three-statements?type=balance-sheet&year=" + year + "&month=" + month);
+
+        if (Boolean.TRUE.equals(dto.getScopeApplied()) && isEmpty(dto.getAssets())
+                && isEmpty(dto.getLiabilities()) && isEmpty(dto.getEquity())) {
+            data.put("noPostedData", true);
+            return buildSimpleResult(VoucherReportScope.emptyInScopeMessage(
+                    String.format("%d-%02d", year, month), "资产负债表"), data);
+        }
 
         StringBuilder msg = new StringBuilder();
         // 文字与 totalAssets / totalLiabilities / totalEquity 字段同进同出 (ERP-S6-MSG-TEXT-PRICE-LEAK-001)
@@ -125,6 +143,10 @@ public class BalanceSheetQueryTool extends AbstractBusinessTool {
             msg.append(". 注: 期间未结账, 数据可能不准.");
         }
         return buildSimpleResult(msg.toString(), data);
+    }
+
+    private static boolean isEmpty(List<?> rows) {
+        return rows == null || rows.isEmpty();
     }
 
     /** spec §8.2 只读查询, 无副作用 */

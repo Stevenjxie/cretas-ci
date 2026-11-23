@@ -417,6 +417,7 @@ class ClarificationToolRbacParityContractTest {
      * 钉住执行期 {@code ToolDispatchService#executeWithToolInScope} 里「按调用者拒绝」的门清单。
      * 候选侧覆盖: 一线写门 / 旧角色串 / 中央 RBAC (同一个 ToolPermissionChain) + READ 模式写拦截 (modeAllowed)。
      * 工厂关掉的工具 (M1)、供应商比价身份门 (L1): 两边共用 {@link ToolExecutionAdmission#refusal}。
+     * 供应商比价和财务三表跳过会话结果缓存，仍会执行工具。财务三表按调用者范围取数，受限账号仍可查授权凭证。
      * 治理不可用 (DENIED) / 写确认 / 预览不支持 / FAILED 不是「这个人能不能用」。
      * 执行期新增一道拒绝门 ⇒ 这里的计数变 ⇒ 红: 先决定候选侧要不要跟, 再改这张表。
      */
@@ -441,15 +442,25 @@ class ClarificationToolRbacParityContractTest {
                 .isEqualTo(new java.util.TreeMap<>(Map.of(
                         "PERMISSION_DENIED", 2, "FORBIDDEN", 1, "TOOL_DISABLED", 1, "READ_MODE_WRITE_BLOCKED", 1,
                         "DENIED", 1, "WRITE_CONFIRM_REQUIRED", 2, "PREVIEW_UNSUPPORTED", 1, "FAILED", 3)));
+        // 缓存读写共用一次比价工具排除判断。
+        String supplierCacheCheck = "!SupplierComparisonReadIntent.TOOL.equals(tool.getToolName())";
+        assertThat(count(executeBody, supplierCacheCheck)).as("执行期共用的供应商比价缓存排除条件").isEqualTo(1);
+        assertThat(executeBody).as("会话缓存的读取和写入都使用同一个条件")
+                .containsPattern("boolean cacheableRead\\s*=\\s*!writeOperation\\s*&&\\s*"
+                        + java.util.regex.Pattern.quote(supplierCacheCheck))
+                .containsPattern("if\\s*\\(cacheableRead\\s*&&\\s*redundancyService\\.isRedundant\\(")
+                .containsPattern("if\\s*\\(cacheableRead\\s*&&\\s*toolSucceeded\\b");
+        assertThat(count(body.replace(supplierCacheCheck, ""), "SupplierComparisonReadIntent."))
+                .as("供应商比价身份门由 ToolExecutionAdmission 统一判定").isZero();
+
         Map<String, Integer> gates = new LinkedHashMap<>();
         for (String g : List.of("frontlineWriteDenied(", "legacyRoleDenied(", "toolRbacEnforcer.check(",
-                "isToolEnabledForFactory(", "SupplierComparisonReadIntent.", "ToolExecutionAdmission.refusal(")) {
+                "isToolEnabledForFactory(", "ToolExecutionAdmission.refusal(")) {
             gates.put(g, count(body, g));
         }
-        // 身份门 + 功能开关 (M1/L1) 已收进 ToolExecutionAdmission: 执行期只调它一次, 不再自己判
-        // (剩下 2 处 SupplierComparisonReadIntent. 是「执行后」的结果处理, 不是准入门)
+        // 身份门 + 功能开关 (M1/L1) 已收进 ToolExecutionAdmission: 执行期只调它一次。
         assertThat(gates).isEqualTo(Map.of("frontlineWriteDenied(", 1, "legacyRoleDenied(", 1,
-                "toolRbacEnforcer.check(", 1, "isToolEnabledForFactory(", 0, "SupplierComparisonReadIntent.", 2,
+                "toolRbacEnforcer.check(", 1, "isToolEnabledForFactory(", 0,
                 "ToolExecutionAdmission.refusal(", 1));
 
         // 候选侧调的是同一个方法 (接上没有: 不是各写一份)

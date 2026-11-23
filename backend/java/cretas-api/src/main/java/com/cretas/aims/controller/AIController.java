@@ -420,7 +420,8 @@ public class AIController {
         if (Set.of("daily", "weekly", "monthly").contains(request.getReportType())
                 && aiEnterpriseService.supportsOperatingReports(factoryId)) {
             com.cretas.aims.entity.User reportActor = operatingReadAccess.actor(factoryId, httpRequest);
-            if (!canViewReportPrices(factoryId, httpRequest)) throw new BusinessException(403, "经营报告生成需要价格查看权限");
+            if (!canViewReportPrices(factoryId, httpRequest))
+                throw new BusinessException(403, "生成全工厂经营报告需要财务价格查看权限和全工厂数据范围");
             return ApiResponse.success(aiEnterpriseService.generateOperatingReport(factoryId, reportActor, request));
         }
 

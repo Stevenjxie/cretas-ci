@@ -1303,13 +1303,19 @@ public class SkillExecutorImpl implements SkillExecutor {
                                                       List<String> executedTools,
                                                       SkillContext context) {
         Map<String, Future<Object>> futures = new LinkedHashMap<>();
+        // 工作线程上没有 HTTP 请求: 带上同一个已认证主体, 与串行执行一致 (行级范围按它算)
+        com.cretas.aims.security.AuthenticatedActor caller =
+                com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution().orElse(null);
 
         for (ToolExecutionPlan plan : plans) {
             Map<String, Object> mergedParams = new HashMap<>(globalParams);
             mergedParams.putAll(plan.params);
 
-            futures.put(plan.toolName, executorService.submit(() ->
-                    executeSingleTool(plan.toolName, mergedParams, context)));
+            futures.put(plan.toolName, executorService.submit(() -> {
+                try (var ignored = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(caller)) {
+                    return executeSingleTool(plan.toolName, mergedParams, context);
+                }
+            }));
         }
 
         Map<String, Object> results = new LinkedHashMap<>();

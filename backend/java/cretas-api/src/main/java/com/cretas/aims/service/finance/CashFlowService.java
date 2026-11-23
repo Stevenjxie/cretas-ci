@@ -12,6 +12,7 @@ import com.cretas.aims.repository.VoucherRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.alibaba.excel.EasyExcel;
 import com.alibaba.excel.ExcelWriter;
@@ -49,6 +50,7 @@ import java.util.*;
 @Slf4j
 @Service
 @RequiredArgsConstructor
+@Transactional(readOnly = true) // AI workers need a session while reading lazy voucher entries.
 public class CashFlowService {
 
     private final VoucherRepository voucherRepo;

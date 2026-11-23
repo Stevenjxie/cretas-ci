@@ -11,23 +11,32 @@ import com.cretas.aims.ai.tool.impl.report.ReportFinanceTool;
 import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.config.DashScopeConfig;
 import com.cretas.aims.config.IntentKnowledgeBase;
+import com.cretas.aims.config.IntentKnowledgeBase.QuestionType;
 import com.cretas.aims.controller.ReportController;
+import com.cretas.aims.dto.ai.AnalysisResult;
 import com.cretas.aims.dto.ai.IntentExecuteRequest;
 import com.cretas.aims.dto.ai.IntentExecuteResponse;
 import com.cretas.aims.dto.intent.IntentMatchResult;
 import com.cretas.aims.entity.AIAnalysisResult;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.config.AIIntentConfig;
+import com.cretas.aims.entity.enums.DataScope;
 import com.cretas.aims.entity.permission.PlatformRolePermission;
 import com.cretas.aims.repository.AIAnalysisResultRepository;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.repository.config.FactoryModuleConfigRepository;
 import com.cretas.aims.repository.permission.PlatformRolePermissionRepository;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.security.BusinessRowScope;
+import com.cretas.aims.security.DataScopeContext;
+import com.cretas.aims.security.DataScopeResolver;
 import com.cretas.aims.security.PriceFieldResponseAdvice;
 import com.cretas.aims.security.PriceSensitiveContext;
 import com.cretas.aims.service.*;
 import com.cretas.aims.service.impl.PermissionServiceImpl;
 import com.cretas.aims.service.impl.ResultFormatterServiceImpl;
+import com.cretas.aims.service.processsecret.ProcessSecretLlmCostScope;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -35,6 +44,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.context.request.RequestContextHolder;
@@ -59,6 +69,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -74,6 +85,7 @@ class FinanceReportLlmPromptPriceContractTest {
 
     private static final String F = "F006";
     private static final String QUESTION = "查看财务报表";
+    private static final String STORED_REPORT = "本日营收 ¥100.00, 总成本 ¥3.00";
     /** prod platform_role_permissions (2026-11-03 只读核对; F006 没有这些角色的 L2 覆盖)。 */
     private static final Map<String, Map<String, String>> L1 = Map.of(
             "factory_super_admin", Map.of("analytics", "rw", "finance", "rw", "procurement", "rw", "sales", "rw"),
@@ -93,6 +105,8 @@ class FinanceReportLlmPromptPriceContractTest {
     private ToolDispatchService toolDispatch;
     private ToolRegistry toolRegistry;
     private DashScopeClient llm;
+    private AnalysisRouterService analysisRouter;
+    private IntentKnowledgeBase knowledgeBase;
     private AIAnalysisResultRepository analysisResults;
     private IntentExecutionOrchestrator orchestrator;
 
@@ -134,13 +148,15 @@ class FinanceReportLlmPromptPriceContractTest {
         toolDispatch = mock(ToolDispatchService.class);
         toolRegistry = mock(ToolRegistry.class);
         llm = mock(DashScopeClient.class);
+        analysisRouter = mock(AnalysisRouterService.class);
+        knowledgeBase = mock(IntentKnowledgeBase.class);
         analysisResults = mock(AIAnalysisResultRepository.class);
         DynamicToolSelectionService dynamic = mock(DynamicToolSelectionService.class);
         orchestrator = new IntentExecutionOrchestrator(
                 aiIntentService, mock(IntentSemanticsParser.class), mock(SemanticCacheService.class),
                 mock(RuleEngineService.class), mock(ConversationService.class), mock(ConversationMemoryService.class),
-                json, llm, mock(DashScopeConfig.class), mock(IntentKnowledgeBase.class), analysisResults,
-                toolRegistry, mock(AnalysisRouterService.class), mock(ComplexityRouter.class),
+                json, llm, mock(DashScopeConfig.class), knowledgeBase, analysisResults,
+                toolRegistry, analysisRouter, mock(ComplexityRouter.class),
                 mock(AgentOrchestrator.class), mock(AgenticRAGRouterService.class), mock(ResultValidatorService.class),
                 toolDispatch, dynamic, mock(QueryPreprocessorService.class));
         ReflectionTestUtils.setField(orchestrator, "writeGuardService", new WriteGuardService());
@@ -264,17 +280,9 @@ class FinanceReportLlmPromptPriceContractTest {
     @ValueSource(strings = {"production_manager", "sales_manager", "procurement_manager", "department_admin",
             "finance_manager", "factory_super_admin"})
     void storedAnalysisReportsOnlyForCallersWhoSeeEverything(String role) {
-        com.cretas.aims.service.processsecret.ProcessSecretLlmCostScope scope =
-                mock(com.cretas.aims.service.processsecret.ProcessSecretLlmCostScope.class);
-        when(scope.forCurrentCaller(F)).thenReturn(com.cretas.aims.service.processsecret.ProcessSecretLlmCostScope.Excluded.NONE);
-        ReflectionTestUtils.setField(orchestrator, "llmCostScope", scope);
-        AIAnalysisResult daily = new AIAnalysisResult();
-        daily.setAnalysisText("本日营收 ¥100.00, 总成本 ¥3.00");
-        when(analysisResults.findFirstByFactoryIdAndReportTypeAndExpiresAtAfterOrderByCreatedAtDesc(eq(F), eq("daily"), any()))
-                .thenReturn(Optional.of(daily));
-        MockHttpServletRequest request = new MockHttpServletRequest();
-        request.setAttribute("userId", idOf.get(role));
-        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+        bindReportCaller(role);
+        stubStoredReport();
+        stubRowScope(role, "ALL");
 
         String context = ReflectionTestUtils.invokeMethod(orchestrator, "getPrecomputedAnalysisContext", F);
 
@@ -284,6 +292,79 @@ class FinanceReportLlmPromptPriceContractTest {
         } else {
             assertThat(context).as("role=%s", role).isNull();
         }
+    }
+
+    @ParameterizedTest(name = "{0}: 有价格权限的财务经理读取存档报告")
+    @ValueSource(strings = {"SELF", "ALL", "LOOKUP_FAILURE"})
+    void storedReportRequiresUnrestrictedRowScope(String rowPolicy) {
+        String role = "finance_manager";
+        Long caller = bindReportCaller(role);
+        stubStoredReport();
+        stubRowScope(role, rowPolicy);
+        assertThat(advice.seesFinanceFigures(caller)).isTrue();
+
+        String input = "分析一下最近的经营情况";
+        when(knowledgeBase.detectQuestionType(input)).thenReturn(QuestionType.GENERAL_QUESTION);
+        when(analysisRouter.isAnalysisRequest(input, QuestionType.GENERAL_QUESTION)).thenReturn(true);
+        when(analysisRouter.executeAnalysis(any())).thenReturn(AnalysisResult.builder().success(false).build());
+        IntentPermissionGate permissionGate = mock(IntentPermissionGate.class);
+        when(permissionGate.check(any(), eq(caller), eq(role))).thenReturn(IntentPermissionGate.PermissionCheck.allowed());
+        ReflectionTestUtils.setField(orchestrator, "intentPermissionGate", permissionGate);
+        when(llm.chat(anyString(), eq(input))).thenReturn("建议查看经营报表。");
+
+        IntentExecuteResponse response = OrdinaryEntryPipeline.execute(orchestrator, F,
+                IntentExecuteRequest.builder().userInput(input).build(), caller, role);
+        assertThat(response.getStatus()).isEqualTo("COMPLETED");
+        verify(analysisRouter).executeAnalysis(any());
+        ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
+        verify(llm).chat(prompt.capture(), eq(input));
+        String context = ReflectionTestUtils.invokeMethod(orchestrator, "getPrecomputedAnalysisContext", F);
+
+        if ("ALL".equals(rowPolicy)) {
+            assertThat(context).contains(STORED_REPORT);
+            assertThat(prompt.getValue()).contains(STORED_REPORT);
+        } else {
+            assertThat(context).as("row policy %s", rowPolicy).isNull();
+            assertThat(prompt.getValue()).doesNotContain(STORED_REPORT, "¥100.00", "¥3.00");
+            verifyNoInteractions(analysisResults);
+        }
+    }
+
+    private Long bindReportCaller(String role) {
+        Long caller = idOf.get(role);
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setAttribute("userId", caller);
+        request.setAttribute("role", role);
+        request.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE,
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, caller, F, role));
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+        return caller;
+    }
+
+    private void stubStoredReport() {
+        ProcessSecretLlmCostScope scope = mock(ProcessSecretLlmCostScope.class);
+        when(scope.forCurrentCaller(F)).thenReturn(ProcessSecretLlmCostScope.Excluded.NONE);
+        ReflectionTestUtils.setField(orchestrator, "llmCostScope", scope);
+        AIAnalysisResult daily = new AIAnalysisResult();
+        daily.setAnalysisText(STORED_REPORT);
+        when(analysisResults.findFirstByFactoryIdAndReportTypeAndExpiresAtAfterOrderByCreatedAtDesc(eq(F), eq("daily"), any()))
+                .thenReturn(Optional.of(daily));
+    }
+
+    private void stubRowScope(String role, String rowPolicy) {
+        Long caller = idOf.get(role);
+        DataScopeResolver resolver = mock(DataScopeResolver.class);
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        if ("LOOKUP_FAILURE".equals(rowPolicy)) {
+            when(resolver.resolve(caller)).thenThrow(new IllegalStateException("data scope lookup failed"));
+        } else {
+            DataScopeContext context = DataScopeContext.builder()
+                    .userId(caller).factoryId(F).roleCode(role).scope(DataScope.valueOf(rowPolicy)).build();
+            when(resolver.resolve(caller)).thenReturn(context);
+            when(resolver.resolveCreatedByChain(context)).thenReturn(List.of(caller));
+            when(jdbc.queryForObject(anyString(), eq(Long.class), eq(F), eq(role))).thenReturn(1L);
+        }
+        ReflectionTestUtils.setField(orchestrator, "businessRowScope", new BusinessRowScope(resolver, jdbc));
     }
 
     /**

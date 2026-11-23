@@ -3,6 +3,7 @@ package com.cretas.aims.service.reports;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.security.BusinessRowScope;
 import com.cretas.aims.service.MobileService;
 import com.cretas.aims.security.PriceSensitive;
 import com.cretas.aims.security.PriceVisibility;
@@ -18,7 +19,10 @@ public class OperatingReportReadAccess {
     private final MobileService mobile;
     private final PriceVisibility prices;
     private final UserRepository users;
-    public OperatingReportReadAccess(MobileService mobile,PriceVisibility prices,UserRepository users){this.mobile=mobile;this.prices=prices;this.users=users;}
+    private final BusinessRowScope rowScope;
+    public OperatingReportReadAccess(MobileService mobile,PriceVisibility prices,UserRepository users,BusinessRowScope rowScope){
+        this.mobile=mobile;this.prices=prices;this.users=users;this.rowScope=rowScope;
+    }
     public User actor(String factoryId,HttpServletRequest request){
         if(factoryId==null||request==null)throw new BusinessException(403,"请登录所属工厂账号后重试");
         var dto=mobile.getUserFromToken(TokenUtils.extractToken(request.getHeader("Authorization")));
@@ -29,8 +33,9 @@ public class OperatingReportReadAccess {
     public boolean canView(String factoryId,HttpServletRequest request){
         try {
             User user = actor(factoryId,request);
-            // This is a combined financial document, including costs and receivables.
-            return Boolean.TRUE.equals(user.getIsActive()) && prices.canView(user, PriceSensitive.FINANCE);
+            // The stored financial sections and conclusions cover the whole factory.
+            return Boolean.TRUE.equals(user.getIsActive()) && prices.canView(user, PriceSensitive.FINANCE)
+                    && rowScope.creatorIdsForExecution(factoryId,user.getId(),user.getRoleCode())==null;
         }
         catch(Exception denied){return false;}
     }
