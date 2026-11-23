@@ -43,6 +43,12 @@ function displayOutput(rows: ExternalProductionOverview['latestOutput']) {
         <time :datetime="data.snapshotCollectedAt">{{ dateTime(data.snapshotCollectedAt) }}</time> {{ t('common.dashboard.blacklake.timezone') }}
       </p>
       <p v-else class="snapshot">{{ t('common.dashboard.blacklake.notSynced') }}</p>
+      <p v-if="!data.latestReportDate" class="report-note">
+        {{ t('common.dashboard.blacklake.noFinishedGoodsReports') }}
+      </p>
+      <p v-else-if="data.latestReportDate < data.weekStart && data.weekOutput.length === 0" class="report-note">
+        {{ t('common.dashboard.blacklake.noFinishedGoodsReportsThisWeek', { date: data.latestReportDate }) }}
+      </p>
       <dl class="production-metrics">
         <div>
           <dt>{{ t('common.dashboard.blacklake.latestOutput') }}<span v-if="data.latestReportDate"> · {{ data.latestReportDate }}</span></dt>
@@ -73,7 +79,7 @@ function displayOutput(rows: ExternalProductionOverview['latestOutput']) {
 .overview-header, .overview-header nav { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .overview-header { justify-content: space-between; }
 .overview-header h2 { font-size: 16px; font-weight: 600; }
-.overview-header p, .snapshot { color: var(--ui-text-muted); font-size: 13px; }
+.overview-header p, .snapshot, .report-note { color: var(--ui-text-muted); font-size: 13px; }
 .snapshot.stale { color: var(--ui-warning); }
 .production-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 215px), 1fr)); gap: 16px; margin-top: 12px; }
 .production-metrics dt { color: var(--ui-text-muted); }

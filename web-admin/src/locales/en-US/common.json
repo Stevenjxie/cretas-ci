@@ -7,6 +7,8 @@
   "common.dashboard.blacklake.loading": "Loading…",
   "common.dashboard.blacklake.navigation": "Production analysis links",
   "common.dashboard.blacklake.notSynced": "Blacklake snapshot has not synced yet",
+  "common.dashboard.blacklake.noFinishedGoodsReports": "No finished goods receipts have been reported",
+  "common.dashboard.blacklake.noFinishedGoodsReportsThisWeek": "No finished goods receipts reported this week. Last report: {date}",
   "common.dashboard.blacklake.orderCount": "{count} work orders",
   "common.dashboard.blacklake.ordersUnavailable": "Could not load Blacklake work orders. Refresh to try again.",
   "common.dashboard.blacklake.permissionDenied": "This factory’s production data comes from Blacklake. Your role does not have analytics access.",

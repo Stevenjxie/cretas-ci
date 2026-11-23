@@ -7,6 +7,8 @@
   "common.dashboard.blacklake.loading": "读取中…",
   "common.dashboard.blacklake.navigation": "生产分析入口",
   "common.dashboard.blacklake.notSynced": "黑湖快照尚未同步",
+  "common.dashboard.blacklake.noFinishedGoodsReports": "暂无成品入库报工",
+  "common.dashboard.blacklake.noFinishedGoodsReportsThisWeek": "本周暂无成品入库报工，最近一次是 {date}",
   "common.dashboard.blacklake.orderCount": "{count} 单",
   "common.dashboard.blacklake.ordersUnavailable": "黑湖工单读取失败，请刷新重试",
   "common.dashboard.blacklake.permissionDenied": "本厂生产数据来自黑湖。当前身份没有经营分析查看权限。",

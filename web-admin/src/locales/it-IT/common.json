@@ -7,6 +7,8 @@
   "common.dashboard.blacklake.loading": "Caricamento…",
   "common.dashboard.blacklake.navigation": "Collegamenti alle analisi di produzione",
   "common.dashboard.blacklake.notSynced": "I dati Blacklake non sono ancora sincronizzati",
+  "common.dashboard.blacklake.noFinishedGoodsReports": "Nessun carico di prodotti finiti registrato",
+  "common.dashboard.blacklake.noFinishedGoodsReportsThisWeek": "Nessun carico di prodotti finiti registrato questa settimana. Ultima registrazione: {date}",
   "common.dashboard.blacklake.orderCount": "{count} ordini di produzione",
   "common.dashboard.blacklake.ordersUnavailable": "Impossibile caricare gli ordini Blacklake. Aggiorna la pagina e riprova.",
   "common.dashboard.blacklake.permissionDenied": "I dati di produzione dello stabilimento provengono da Blacklake. Il tuo ruolo non consente di consultare le analisi.",
