@@ -1,4 +1,5 @@
 <script setup lang="ts">
+withDefaults(defineProps<{ showNativeProduction?: boolean }>(), { showNativeProduction: true });
 import { CS_TOKENS } from '@/styles/csTokens'
 /**
  * 默认 Dashboard
@@ -127,15 +128,15 @@ function getPermissionLabel(module: string): string {
             <span>今日概览</span>
           </template>
           <div class="overview-content">
-            <div class="overview-item" v-if="permissionStore.canAccess('production')">
+            <div class="overview-item" v-if="showNativeProduction && permissionStore.canAccess('production')">
               <span class="label">今日产量</span>
               <span class="value">{{ overview.todayOutput ?? '-' }} kg</span>
             </div>
-            <div class="overview-item" v-if="permissionStore.canAccess('production')">
+            <div class="overview-item" v-if="showNativeProduction && permissionStore.canAccess('production')">
               <span class="label">完成批次</span>
               <span class="value">{{ overview.completedBatches ?? '-' }} 个</span>
             </div>
-            <div class="overview-item" v-if="permissionStore.canAccess('production')">
+            <div class="overview-item" v-if="showNativeProduction && permissionStore.canAccess('production')">
               <span class="label">完成率</span>
               <span class="value">{{ overview.completionRate ?? '-' }}%</span>
             </div>

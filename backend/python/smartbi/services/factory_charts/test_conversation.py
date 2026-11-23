@@ -17,7 +17,11 @@ from common.llm_router import LLMChainExhausted
 
 
 @pytest.fixture(autouse=True)
-def isolated_conversation_store():
+def isolated_conversation_store(monkeypatch):
+    async def native_factory(_factory_id):
+        return False
+
+    monkeypatch.setattr("smartbi.services.external_production.has_configured_blacklake", native_factory)
     old = conversation_store.set_store_for_tests(conversation_store.MemoryConversationStore())
     yield
     conversation_store.set_store_for_tests(old)

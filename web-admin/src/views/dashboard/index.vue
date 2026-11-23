@@ -16,8 +16,13 @@ import { useAuthStore } from '@/store/modules/auth';
 import { getDashboardComponent } from '@/components/dashboard';
 import PendingApprovalsWidget from '@/components/dashboard/PendingApprovalsWidget.vue';
 import PendingTransferConfirmWidget from '@/components/dashboard/PendingTransferConfirmWidget.vue';
+import BlacklakeProductionOverview from '@/components/dashboard/BlacklakeProductionOverview.vue';
+import { useBlacklakeOverview } from '@/composables/useBlacklakeOverview';
 
 const authStore = useAuthStore();
+const { data, cost, error, costError, costLoading, showNative } = useBlacklakeOverview(
+  computed(() => authStore.isFactoryViewReadOnly ? '' : authStore.factoryId),
+);
 
 // 获取当前角色对应的 Dashboard 组件名称（含工厂类型覆盖）
 const dashboardComponentName = computed(() => {
@@ -47,17 +52,24 @@ const CurrentDashboard = computed(() => {
   const componentName = dashboardComponentName.value as keyof typeof dashboardComponents;
   return dashboardComponents[componentName] || dashboardComponents.DashboardDefault;
 });
+
+const productionDashboardProps = computed(() => {
+  const displaysProduction = ['DashboardAdmin', 'DashboardProduction', 'DashboardDefault']
+    .includes(dashboardComponentName.value);
+  return displaysProduction ? { showNativeProduction: showNative.value } : {};
+});
 </script>
 
 <template>
   <div class="dashboard-container">
+    <BlacklakeProductionOverview v-bind="{ data, cost, error, costError, costLoading }" />
     <!-- issue #20: 我待审 widget — Phase 1 final closure for ADR-001 AC-3.
          自动隐藏 (v-if total=0), 对无待审用户无干扰. -->
     <PendingApprovalsWidget />
     <!-- 客户 2026-07-30「审核后 库存没有过来」: 同厂调拨审批通过后还差一次「确认入库」库存才动,
          客户不知道这一步, 单子一卡就是几周。首页主动摆出来 (仅仓储角色/超管可见, 无待办自动隐藏)。 -->
     <PendingTransferConfirmWidget />
-    <component :is="CurrentDashboard" />
+    <component :is="CurrentDashboard" v-bind="productionDashboardProps" />
   </div>
 </template>
 

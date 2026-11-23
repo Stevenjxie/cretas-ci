@@ -30,17 +30,30 @@ export const EXTERNAL_GATED_PATHS: Readonly<Record<string, ExternalSystemCode>> 
   '/external-software': 'blacklake',
 };
 
-/** 从 feature-config 列表里取出只读的外部授权；没有那一行 / 形状不对 → 空（= 全都没授权）。 */
-export function integrationsFromFeatureConfig(rows: unknown): ExternalAuthorizations {
-  if (!Array.isArray(rows)) return {};
+const SOURCE_VERIFICATION_ERROR = '暂时无法核实本厂生产数据来源，请刷新重试';
+
+/** 从 feature-config 的 integrations 行读取工厂外部授权。 */
+export function integrationsFromFeatureConfig(rows: unknown, requireVerified = false): ExternalAuthorizations {
+  if (!Array.isArray(rows)) {
+    if (requireVerified) throw new Error(SOURCE_VERIFICATION_ERROR);
+    return {};
+  }
   const row = rows.find((item) => item && typeof item === 'object'
     && (item as Record<string, unknown>).moduleId === INTEGRATIONS_MODULE_ID) as Record<string, unknown> | undefined;
   const raw = row?.integrations ?? (row?.config as Record<string, unknown> | undefined)?.integrations;
-  if (!raw || typeof raw !== 'object') return {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    if (requireVerified) throw new Error(SOURCE_VERIFICATION_ERROR);
+    return {};
+  }
   const out: ExternalAuthorizations = {};
   for (const [code, value] of Object.entries(raw as Record<string, unknown>)) {
-    if (code !== 'blacklake' || !value || typeof value !== 'object') continue;
+    if (code !== 'blacklake') continue;
+    if (!value || typeof value !== 'object') {
+      if (requireVerified) throw new Error(SOURCE_VERIFICATION_ERROR);
+      continue;
+    }
     const v = value as Record<string, unknown>;
+    if (requireVerified && typeof v.authorized !== 'boolean') throw new Error(SOURCE_VERIFICATION_ERROR);
     out[code] = {
       authorized: v.authorized === true,
       label: typeof v.label === 'string' ? v.label : undefined,
@@ -63,13 +76,16 @@ export function externalHiddenMenuPaths(auth: ExternalAuthorizations): string[] 
     .map(([path]) => path);
 }
 
-/** 当前工厂的外部授权（路由守卫 / 页面用）。读不到 → 空（按没授权处理）。 */
-export async function getFactoryExternalAuthorizations(factoryId: string): Promise<ExternalAuthorizations> {
+/** 当前工厂的外部授权。决定生产数据来源时，读取失败和确认无授权需要区分。 */
+export async function getFactoryExternalAuthorizations(factoryId: string, requireVerified = false): Promise<ExternalAuthorizations> {
   if (!factoryId) return {};
   try {
     const response = await get<unknown>(`/${encodeURIComponent(factoryId)}/feature-config`);
-    return response?.success ? integrationsFromFeatureConfig(response.data) : {};
-  } catch {
+    if (response?.success && Array.isArray(response.data)) return integrationsFromFeatureConfig(response.data, requireVerified);
+    if (requireVerified) throw new Error(SOURCE_VERIFICATION_ERROR);
+    return {};
+  } catch (cause) {
+    if (requireVerified) throw cause;
     return {};
   }
 }

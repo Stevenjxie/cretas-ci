@@ -17,6 +17,7 @@ import {
 
 const router = useRouter();
 const authStore = useAuthStore();
+const props = withDefaults(defineProps<{ showNativeProduction?: boolean }>(), { showNativeProduction: true });
 
 const loading = ref(false);
 const overview = ref<DashboardOverview | null>(null);
@@ -137,7 +138,7 @@ const isNewFactory = computed(() => {
   if (readings.some((v) => v === null)) return false;
   return readings.every((v) => v === 0);
 });
-const shouldShowOnboarding = computed(() => isNewFactory.value && !authStore.isLiushanmenFactory);
+const shouldShowOnboarding = computed(() => props.showNativeProduction && isNewFactory.value && !authStore.isLiushanmenFactory);
 
 const onboardingSteps = [
  { title: '期初建账', desc: '录入期初库存/物料, 后续报工与成本从此起算(最重要的第一步)', route: '/warehouse/stocktakes?openEntry=1', icon: '' },
@@ -153,6 +154,7 @@ const onboardingSteps = [
 const statCards = computed(() => [
   {
     title: '今日产量',
+    production: true,
     value: readingOf(sourceFailed.value.overview, overview.value?.todayOutput),
     unavailable: dashboardLoaded.value && sourceFailed.value.overview,
     unit: 'kg',
@@ -162,6 +164,7 @@ const statCards = computed(() => [
   },
   {
     title: '完成批次',
+    production: true,
     value: readingOf(sourceFailed.value.overview, overview.value?.completedBatches),
     unavailable: dashboardLoaded.value && sourceFailed.value.overview,
     unit: '个',
@@ -198,7 +201,7 @@ const statCards = computed(() => [
     color: '#FF5630',
     route: '/equipment/alerts'
   }
-]);
+].filter(card => props.showNativeProduction || !card.production));
 
 // 快捷操作 - 管理员专属
 const quickActions = [
@@ -453,7 +456,7 @@ function navigateTo(route: string) {
 
     <!-- 数据概览 -->
     <el-row :gutter="20" class="overview-section">
-      <el-col :xs="24" :lg="12">
+      <el-col v-if="showNativeProduction" :xs="24" :lg="12">
         <el-card>
           <template #header>
             <span>今日生产概览</span>

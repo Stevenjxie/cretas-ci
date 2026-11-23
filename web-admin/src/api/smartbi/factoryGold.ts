@@ -239,9 +239,29 @@ export interface ExternalCostData {
   materialIssues: ExternalMaterialIssue[];
 }
 
-export function getExternalCost(args: FactoryDateQuery) {
+export interface ExternalProductionOverview {
+  sourceSystem: 'blacklake';
+  sourceLabel: string;
+  snapshotCollectedAt: string | null;
+  stale: boolean;
+  latestReportDate: string | null;
+  latestOutput: Array<{ unit: string; quantity: number | string }>;
+  weekOutput: Array<{ unit: string; quantity: number | string }>;
+  weekStart: string;
+  weekEnd: string;
+}
+
+export function getExternalProductionOverview(factoryId: string) {
+  return pythonFetch<{ success: boolean; data: ExternalProductionOverview | null; message: string }>(
+    `/api/smartbi/factory/external-production/overview?${_buildQuery({ factoryId })}`,
+  );
+}
+
+export function getExternalCost(args: FactoryDateQuery, configuredSource = false) {
+  const query = new URLSearchParams(_buildQuery(args));
+  if (configuredSource) query.set('configuredSource', 'true');
   return pythonFetch<{ success: boolean; data: ExternalCostData | null; message: string }>(
-    `/api/smartbi/factory/external-cost?${_buildQuery(args)}`,
+    `/api/smartbi/factory/external-cost?${query}`,
   );
 }
 

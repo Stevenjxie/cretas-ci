@@ -1,4 +1,5 @@
 <script setup lang="ts">
+withDefaults(defineProps<{ showNativeProduction?: boolean }>(), { showNativeProduction: true });
 import { CS_TOKENS } from '@/styles/csTokens'
 /**
  * 生产管理 Dashboard
@@ -214,7 +215,7 @@ function navigateTo(route: string) {
 
     <!-- 统计卡片 -->
     <el-row :gutter="20" class="stat-cards">
-      <el-col v-for="card in statCards" :key="card.title" :xs="24" :sm="12" :md="6">
+      <el-col v-for="card in showNativeProduction ? statCards : []" :key="card.title" :xs="24" :sm="12" :md="6">
         <el-card
           class="stat-card"
           :class="{ 'is-unavailable': card.unavailable }"
@@ -266,7 +267,7 @@ function navigateTo(route: string) {
     </el-card>
 
     <!-- 生产概览 -->
-    <el-row :gutter="20">
+    <el-row v-if="showNativeProduction" :gutter="20">
       <el-col :xs="24" :lg="12">
         <el-card>
           <template #header>

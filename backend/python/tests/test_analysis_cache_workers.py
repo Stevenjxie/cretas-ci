@@ -356,6 +356,28 @@ async def test_review_2055_r2_blacklake_localizes_rule_answers(analysis_cache):
                     assert result["facts"] == []
 
 
+@pytest.mark.parametrize("locale, source_label, message", [
+    ("zh-CN", "生产来源待核实", "暂时无法核实本厂生产数据来源，请重试"),
+    ("en-US", "Production source unverified", "Could not verify this factory's production source"),
+    ("it-IT", "Fonte di produzione da verificare", "non è possibile verificare la fonte dei dati di produzione"),
+])
+async def test_blacklake_source_probe_failure_localizes_unavailable(analysis_cache, locale, source_label, message):
+    if isinstance(analysis_cache, MemoryCache):
+        pytest.skip("requires private Redis for process evidence")
+    namespace = {name: getattr(storage, name) for name in ("_VALUES", "_INDEX", "_SEQUENCE", "_REVOKED")}
+    method, path, build, _ = CASES["factory-analysis"]
+    with worker(os.environ["SMARTBI_TEST_ANALYSIS_REDIS_URL"], namespace) as handle:
+        status, raw, calls, _ = request(
+            handle, method, path, {**build(100), "question": "成品入库每日良品量趋势"},
+            auth={**headers(), "Accept-Language": locale}, generation="review-r2-blacklake-source-unavailable",
+        )
+    assert status == 200 and calls == 0, raw
+    result = json.loads(raw)["data"]
+    assert result["status"] == "unavailable" and result["sourceLabel"] == source_label
+    assert message in result["answer"] and valid_output(result["answer"], locale)
+    assert result["facts"] == [] and result["recommendations"] == []
+
+
 async def test_review_2055_r2_factory_preserves_daily_series(analysis_cache):
     if isinstance(analysis_cache, MemoryCache):
         pytest.skip("requires private Redis for process evidence")

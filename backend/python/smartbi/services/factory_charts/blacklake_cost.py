@@ -33,7 +33,10 @@ async def load(factory_id, start, end, auth_request):
         logger.warning("Blacklake cost chart source unavailable", exc_info=True)
         return None, {"source": "外部工单成本", "message": "暂时无法核实或读取本厂外部工单成本"}
 
-    collected = data.snapshots.get("project_cost")
+    return dataset_for(data.work_orders, data.snapshots.get("project_cost")), None
+
+
+def dataset_for(orders, collected):
     timestamp = f" · 快照采集 {collected.astimezone(timezone.utc).isoformat(timespec='minutes')}" if collected else ""
     freshness = " · 数据未更新" if collected and datetime.now(timezone.utc) - collected > timedelta(hours=36) else ""
     frame = pd.DataFrame([
@@ -45,9 +48,9 @@ async def load(factory_id, start, end, auth_request):
             "总成本": row["total_cost"],
             "负成本": (row["material_cost"] or 0) < 0 or (row["total_cost"] or 0) < 0,
         }
-        for row in data.work_orders
+        for row in orders
     ])
-    return Dataset(frame, f"{SOURCE_KEY} · {SOURCE_LABEL}{timestamp}{freshness}", financial=True, currency="CNY"), None
+    return Dataset(frame, f"{SOURCE_KEY} · {SOURCE_LABEL}{timestamp}{freshness}", financial=True, currency="CNY")
 
 
 def build(dataset):

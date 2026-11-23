@@ -41,6 +41,14 @@ describe('外部软件接口授权（P10，feature-config 只读行）', () => {
     expect(isExternalAuthorized(auth, 'blacklake')).toBe(true);
   });
 
+  it('生产来源须区分明确无授权与授权字段损坏', () => {
+    expect(integrationsFromFeatureConfig([row({})], true)).toEqual({});
+    expect(integrationsFromFeatureConfig([row({ blacklake: { authorized: false } })], true).blacklake?.authorized).toBe(false);
+    expect(() => integrationsFromFeatureConfig([row({ blacklake: { authorized: 'true' } })], true)).toThrow('暂时无法核实');
+    expect(() => integrationsFromFeatureConfig([row(null)], true)).toThrow('暂时无法核实');
+    expect(() => integrationsFromFeatureConfig([], true)).toThrow('暂时无法核实');
+  });
+
   it('暂停确认文案写明凭证同时作废、重新授权需重新签发', () => {
     const text = suspendConfirmMessage('F-LSM', '黑湖');
     expect(text).toContain('F-LSM');

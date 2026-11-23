@@ -19,6 +19,20 @@ const getMock = vi.fn(async (_url: string) => ({
 vi.mock('@/api/request', () => ({ get: (...a: unknown[]) => getMock(...(a as [string])) }));
 
 const salesSummaryMock = vi.fn();
+const { auth, overviewMock, externalCostMock, authorizationsMock } = vi.hoisted(() => ({
+  auth: { factoryId: 'F006', factoryType: 'FACTORY', currentRole: 'factory_super_admin' },
+  overviewMock: vi.fn(),
+  externalCostMock: vi.fn(),
+  authorizationsMock: vi.fn(),
+}));
+vi.mock('@/api/smartbi/factoryGold', () => ({
+  getExternalProductionOverview: overviewMock,
+  getExternalCost: externalCostMock,
+}));
+vi.mock('@/api/externalIntegrations', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/api/externalIntegrations')>(),
+  getFactoryExternalAuthorizations: authorizationsMock,
+}));
 vi.mock('@/api/smartbi/factoryOverview', () => ({
   getFactorySalesSummary: (...a: unknown[]) => salesSummaryMock(...a),
 }));
@@ -31,7 +45,7 @@ vi.mock('@/api/smartbi', () => ({
 
 // ── auth store: RESTAURANT tenant (gold default path) ────────
 vi.mock('@/store/modules/auth', () => ({
-  useAuthStore: () => ({ factoryId: 'LSMDEMO', factoryType: 'FACTORY' }),
+  useAuthStore: () => auth,
 }));
 // ── permission store: can view price + can upload ────────────
 vi.mock('@/store/modules/permission', () => ({
@@ -109,9 +123,14 @@ vi.mock('@/components/CapabilityGate.vue', () => ({
 }));
 
 import Dashboard from '../Dashboard.vue';
+import Home from '@/views/dashboard/index.vue';
 
 // Element Plus stubs — keep slots rendering, expose v-model where it matters.
 const globalStubs = {
+  UCard: { template: '<section><slot name="header" /><slot /></section>' },
+  UButton: { props: ['to'], template: '<a :href="to"><slot /></a>' },
+  PendingApprovalsWidget: true,
+  PendingTransferConfirmWidget: true,
   'el-card': { template: '<div class="el-card"><slot name="header" /><slot /></div>' },
   'el-row': { template: '<div class="el-row"><slot /></div>' },
   'el-col': { template: '<div class="el-col"><slot /></div>' },
@@ -157,7 +176,12 @@ const summary = {
 };
 
 describe('Dashboard KPI — 无上传数据时回退系统销售订单', () => {
-  beforeEach(() => { salesSummaryMock.mockReset(); getMock.mockClear(); });
+  beforeEach(() => {
+    auth.factoryId = 'LSMDEMO';
+    salesSummaryMock.mockReset();
+    getMock.mockClear();
+    overviewMock.mockReset().mockResolvedValue({ success: true, data: null });
+  });
 
   it('系统有订单: KPI 显示系统数据且带来源说明', async () => {
     salesSummaryMock.mockResolvedValue(summary);
@@ -187,5 +211,97 @@ describe('Dashboard KPI — 无上传数据时回退系统销售订单', () => {
     const wrapper = await mountDashboard();
     expect(wrapper.find('.empty-state-stub[data-type="no-data"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="system-sales-source-note"]').exists()).toBe(false);
+  });
+});
+
+describe('首页与驾驶舱的黑湖生产来源', () => {
+  const emptySales = { ...summary, orderCount: 0, effectiveOrderCount: 0, inFlightCount: 0, orderAmount: null };
+  const overview = {
+    sourceSystem: 'blacklake', sourceLabel: '黑湖', stale: true,
+    snapshotCollectedAt: '2026-11-22T00:01:00Z',
+    latestReportDate: '2026-11-22', latestOutput: [{ unit: 'KG', quantity: 120.5 }, { unit: '盒', quantity: 10 }],
+    weekOutput: [{ unit: 'KG', quantity: 260 }],
+    weekStart: '2026-11-16', weekEnd: '2026-11-22',
+  };
+
+  beforeEach(() => {
+    salesSummaryMock.mockResolvedValue(emptySales);
+    overviewMock.mockReset();
+    externalCostMock.mockReset();
+    authorizationsMock.mockReset();
+    getMock.mockImplementation(async (url) => ({
+      success: true,
+      data: {
+        code: 200, data: { kpiCards: [], charts: {}, rankings: {}, aiInsights: [], alerts: [] },
+        ...(url.includes('/reports/dashboard/overview') && { todayOutput: 0, completedBatches: 0 }),
+      },
+    }));
+  });
+
+  it('两处入口展示同一快照和工单数，首页收起原生卡，驾驶舱收起报表空态', async () => {
+    auth.factoryId = 'FACTORY-EXTERNAL-FIXTURE';
+    overviewMock.mockResolvedValue({ success: true, data: overview });
+    externalCostMock.mockResolvedValue({ success: true, data: { summary: { workOrderCount: 7 }, stale: false } });
+    const home = mount(Home, { global: { stubs: globalStubs, directives: { loading: () => undefined } } });
+    const cockpit = await mountDashboard();
+    await vi.waitFor(() => expect(home.find('[data-stat="设备告警"]').exists()).toBe(true));
+    for (const view of [home, cockpit]) {
+      const card = view.get('[data-testid="blacklake-production-overview"]');
+      expect(card.text()).toContain('本厂生产数据来自黑湖');
+      expect(card.text()).toContain('120.5 KG、10 盒');
+      expect(card.text()).toContain('260 KG');
+      expect(card.text()).toContain('7 单');
+      expect(card.text()).toContain('数据未更新 · 采集于');
+      expect(card.get('time').attributes('datetime')).toBe(overview.snapshotCollectedAt);
+      expect(card.get('a[href="/production/analysis-query?tab=data-analysis"]').text()).toBe('生产数据分析');
+      expect(card.get('a[href="/production-analytics/cost"]').text()).toBe('成本分析');
+    }
+    expect(home.find('[data-stat="今日产量"]').exists()).toBe(false);
+    expect(cockpit.find('.empty-state-stub[data-type="no-data"]').exists()).toBe(false);
+    expect(externalCostMock).toHaveBeenCalledTimes(2);
+    expect(externalCostMock).toHaveBeenCalledWith({
+      factoryId: auth.factoryId, startDate: '2026-11-16', endDate: '2026-11-22',
+    }, true);
+    home.unmount();
+    cockpit.unmount();
+  });
+
+  it.each(['F006', 'WEIMEI-FIXTURE'])('未配置黑湖的 %s 保持原生数据', async (factoryId) => {
+    auth.factoryId = factoryId;
+    overviewMock.mockResolvedValue({ success: true, data: null });
+    const home = mount(Home, { global: { stubs: globalStubs, directives: { loading: () => undefined } } });
+    const cockpit = await mountDashboard();
+    await vi.waitFor(() => expect(home.get('[data-stat="今日产量"]').text()).toContain('0 kg'));
+    expect(home.get('[data-stat="完成批次"]').text()).toContain('0 个');
+    expect(cockpit.find('.empty-state-stub[data-type="no-data"]').exists()).toBe(true);
+    expect(home.find('[data-testid="blacklake-production-overview"]').exists()).toBe(false);
+    expect(cockpit.find('[data-testid="blacklake-production-overview"]').exists()).toBe(false);
+    expect(externalCostMock).not.toHaveBeenCalled();
+    home.unmount();
+    cockpit.unmount();
+  });
+
+  it('黑湖工厂缺经营分析权限时提示来源，不显示数量或原生零值', async () => {
+    auth.factoryId = 'FACTORY-EXTERNAL-FIXTURE';
+    overviewMock.mockRejectedValue(Object.assign(new Error('403'), { status: 403 }));
+    authorizationsMock.mockResolvedValue({ blacklake: { authorized: true } });
+    const home = mount(Home, { global: { stubs: globalStubs, directives: { loading: () => undefined } } });
+    await vi.waitFor(() => expect(home.get('[data-testid="blacklake-production-overview"]').text())
+      .toContain('本厂生产数据来自黑湖。当前身份没有经营分析查看权限。'));
+    expect(home.find('[data-stat="今日产量"]').exists()).toBe(false);
+    expect(authorizationsMock).toHaveBeenCalledWith(auth.factoryId, true);
+    expect(externalCostMock).not.toHaveBeenCalled();
+    home.unmount();
+  });
+
+  it('权限回读失败时不把原生零值当成确定的产量', async () => {
+    auth.factoryId = 'FACTORY-EXTERNAL-FIXTURE';
+    overviewMock.mockRejectedValue(Object.assign(new Error('403'), { status: 403 }));
+    authorizationsMock.mockRejectedValue(new Error('数据源读取失败'));
+    const home = mount(Home, { global: { stubs: globalStubs, directives: { loading: () => undefined } } });
+    await vi.waitFor(() => expect(home.get('[role="alert"]').text()).toContain('暂时无法核实本厂生产数据来源'));
+    expect(home.find('[data-stat="今日产量"]').exists()).toBe(false);
+    expect(externalCostMock).not.toHaveBeenCalled();
+    home.unmount();
   });
 });

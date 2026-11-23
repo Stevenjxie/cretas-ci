@@ -35,6 +35,8 @@ import { formatNumber, formatCount, formatAxisValue } from '@/utils/format-numbe
 import { CHART_COLORS } from '@/constants/chart-colors';
 import { sparklinePath } from '@/utils/sparkline';
 import SmartBIEmptyState from '@/components/smartbi/SmartBIEmptyState.vue';
+import BlacklakeProductionOverview from '@/components/dashboard/BlacklakeProductionOverview.vue';
+import { useBlacklakeOverview } from '@/composables/useBlacklakeOverview';
 import ChartSkeleton from '@/components/smartbi/ChartSkeleton.vue';
 import { enhanceChartDefaults } from '@/composables/useChartEnhancer';
 import TemplateGrid from './components/TemplateGrid.vue';
@@ -52,6 +54,8 @@ const router = useRouter();
 const authStore = useAuthStore();
 const permissionStore = usePermissionStore();
 const factoryId = computed(() => authStore.factoryId);
+const blacklake = useBlacklakeOverview(computed(() => authStore.isFactoryViewReadOnly ? '' : factoryId.value));
+const { data: blacklakeData, cost: blacklakeCost, error: blacklakeError, costError, costLoading, showNative } = blacklake;
 const canUpload = computed(() => permissionStore.canWrite('analytics'));
 const canViewPrice = computed(() => permissionStore.canViewPrice);
 
@@ -1752,6 +1756,7 @@ function getInsightTagType(type: string): 'success' | 'warning' | 'danger' | 'in
 
 function handleRefresh() {
   // WS2: always gold-backed (data-source picker removed).
+  blacklake.reload();
   loadDashboardData();
 }
 
@@ -1780,6 +1785,11 @@ onUnmounted(() => {
         <el-button type="success" :icon="ChatDotRound" @click="goToAIQuery()">AI 问答</el-button>
       </div>
     </div>
+
+    <BlacklakeProductionOverview
+      :data="blacklakeData" :cost="blacklakeCost" :error="blacklakeError"
+      :cost-error="costError" :cost-loading="costLoading"
+    />
 
     <!-- 时间范围 (WS2: 数据源选择器已移除 — 永远从 gold 层聚合, 默认全部历史) -->
     <el-card class="datasource-card">
@@ -1824,7 +1834,7 @@ onUnmounted(() => {
 
     <!-- Empty state guidance when no data -->
     <SmartBIEmptyState
-      v-if="!loading && !hasError && !hasData"
+      v-if="showNative && !loading && !hasError && !hasData"
       :type="canUpload ? 'no-data' : 'read-only'"
       :showAction="canUpload"
       @action="goToUpload"

@@ -6,6 +6,8 @@ import json
 import os
 import traceback
 from contextlib import asynccontextmanager
+from datetime import date, datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 import sys
@@ -31,7 +33,7 @@ async def _serve(channel, redis_keys, signing_key):
     from smartbi.agent import api as dashboard, orchestrator, synthesis_engine
     from smartbi.agent.factbook import FactBook
     from smartbi.api import chart_insight, chat, cross_sheet, data_alerts, excel, financial_dashboard, insight, materialized_analytics, synthesis
-    from smartbi.services import alert_ai_coordination, alert_local_ai, analytics_warmup, cross_sheet_aggregator
+    from smartbi.services import alert_ai_coordination, alert_local_ai, analytics_warmup, cross_sheet_aggregator, external_production
     from common import smartbi_analysis_cache as analysis_result_cache
     from smartbi.services.factory_charts import (
         captured_sources, conversation_store, engine, finance_auth, finance_sources,
@@ -333,24 +335,43 @@ async def _serve(channel, redis_keys, signing_key):
         state.saved = rows[0].llm_insight
         return 1
 
-    async def recommendations(body, request):
-        from smartbi.services.external_production import FINISHED_PROCESS, SOURCE_KEY
+    async def configured_blacklake(factory_id):
+        if state.generation == "review-r2-blacklake-source-unavailable":
+            raise OSError("fixture: production source probe failed")
+        return state.generation == "review-r2-blacklake" and factory_id == "CACHE-TEST-A"
 
+    async def blacklake_snapshot(factory_id, start, end, *, configured_source):
+        assert factory_id == "CACHE-TEST-A" and configured_source
+        assert (start, end) == (date(2025, 1, 1), date(2025, 12, 31))
+        return external_production.ExternalProduction(datetime(2025, 1, 2, tzinfo=timezone.utc), [{
+            "report_date": start, "product_code": "FIXTURE-01", "product_name": "Fixture product",
+            "process_name": external_production.FINISHED_PROCESS, "unit": "kg",
+            "good_qty": Decimal(state.data), "defect_qty": Decimal(0),
+        }])
+
+    def build_charts(datasets, *_args):
+        if state.generation == "review-r2-blacklake":
+            # Preserve the review fixture's good-quantity-only chart catalogue.
+            dataset, = datasets
+            assert dataset.source.startswith(external_production.SOURCE_KEY + " · ")
+            row = dataset.frame.iloc[0]
+            return [{
+                "id": "blacklake-good", "analysis": {"familyId": f"{external_production.SOURCE_KEY}.finished.good"},
+                "title": "成品入库每日良品量", "domain": "生产", "metric": "良品量", "unit": row["单位"],
+                "priority": "required", "source": dataset.source,
+                "tableData": [{"label": row["日期"], "value": row["良品数"]}],
+                "kpis": [{"label": "合计", "value": row["良品数"], "unit": row["单位"]}],
+            }], []
+        return [{
+            "id": "fixture", "metric": "合计", "domain": "生产", "priority": "required",
+            "chart": {"chartType": "bar"}, "kpis": [{"value": state.data}],
+        }], []
+
+    async def recommendations(body, request):
+        assert not state.generation.startswith("review-r2-blacklake"), "Configured Blacklake must not fall back"
         data = {"factoryId": request.state.factory_id, "source": body.source,
                 "period": {"label": "2025年", "year": body.year, "periodType": body.period_type,
                            "startMonth": body.start_month, "endMonth": body.end_month}, "subjects": []}
-        if state.generation == "review-r2-blacklake":
-            data.update(
-                blacklakeReport={"stages": [FINISHED_PROCESS]},
-                recommendations=[{
-                    "id": "blacklake-good", "analysis": {"familyId": f"{SOURCE_KEY}.finished.good"},
-                    "title": "成品入库每日良品量", "domain": "生产", "metric": "良品量", "unit": "kg",
-                    "priority": "required", "source": SOURCE_KEY,
-                    "tableData": [{"label": "2025-01-01", "value": state.data}],
-                    "kpis": [{"label": "合计", "value": state.data, "unit": "kg"}],
-                }],
-            )
-            return {"success": True, "data": data}
         candidates = []
         for name, family, metric, count in (
             ("trend", "production.output", "生产趋势", state.data),
@@ -417,14 +438,13 @@ async def _serve(channel, redis_keys, signing_key):
     llm_materializer._summarize_result_for_prompt = lambda row: {"code": row.code, "value": row.value}
     chat._capture_qa_distillation = noop
     financial_dashboard.factory_recommendations = recommendations
+    external_production.has_configured_blacklake = configured_blacklake
+    external_production.load_external_production = blacklake_snapshot
     conversation_store.set_store_for_tests(conversation_store.MemoryConversationStore())
     for source in (sources, finance_sources, operational_sources, captured_sources, trusted_business_sources):
         source.load = empty_source
     finance_auth.full_factory_finance_access = no_finance
-    engine.build = lambda *_args: ([{
-        "id": "fixture", "metric": "合计", "domain": "生产", "priority": "required",
-        "chart": {"chartType": "bar"}, "kpis": [{"value": state.data}],
-    }], [])
+    engine.build = build_charts
     os.environ["SMARTBI_LOCAL_ANALYST_ENABLED"] = "0"
     alert_local_ai.provider_config = lambda: {"transport": "http", "host": "fixture", "model": "fixture"}
     alert_ai_coordination.run = run_local

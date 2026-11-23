@@ -16,6 +16,32 @@ SOURCE_KEY = "blacklake-production"
 FINISHED_PROCESS = "成品入库"
 UNAVAILABLE_MESSAGE = "黑湖数据不含投入量，无法计算"
 _MAX_ROWS = 20_000
+_CHINA_TZ = timezone(timedelta(hours=8))
+
+
+def business_today() -> date:
+    return datetime.now(_CHINA_TZ).date()
+
+
+def collected_label(value: datetime, *, timezone_label: str = "北京时间") -> str:
+    timestamp = value.astimezone(_CHINA_TZ).strftime("%Y-%m-%d %H:%M")
+    return f"{timestamp} {timezone_label}"
+
+
+async def has_configured_blacklake(factory_id: str) -> bool:
+    if factory_id.startswith(DEMO_FACTORY_PREFIX):
+        return False
+    pool = await config.get_cretas_pool()
+    if pool is None:
+        raise RuntimeError("Cretas database unavailable")
+    async with pool.acquire() as conn:
+        return await conn.fetchval(
+            """SELECT EXISTS (
+                SELECT 1 FROM factory_external_integrations
+                WHERE factory_id = $1 AND external_system = 'blacklake' AND status = 'ACTIVE'
+            )""",
+            factory_id,
+        )
 
 
 @dataclass
@@ -50,7 +76,7 @@ async def _has_native_production(conn, factory_id: str, start: date | None, end:
 
 async def load_external_production(
     factory_id: str, start: date | None, end: date | None,
-    *, summary_only: bool = False,
+    *, summary_only: bool = False, configured_source: bool = False,
 ) -> ExternalProduction | None:
     if factory_id.startswith(DEMO_FACTORY_PREFIX):
         return None
@@ -69,13 +95,13 @@ async def load_external_production(
         # All-history discovery still includes a current external feed when
         # the only native production is older than the latest observed window.
         native_start = start
-        if start is None and end is None:
+        if not configured_source and start is None and end is None:
             native_start = await conn.fetchval(
                 """SELECT MIN(report_date) FROM fact_external_production_daily
                    WHERE factory_id = $1 AND source_system = 'blacklake' AND snapshot_id = $2""",
                 factory_id, snapshot["snapshot_id"],
             )
-        if await _has_native_production(conn, factory_id, native_start, end):
+        if not configured_source and await _has_native_production(conn, factory_id, native_start, end):
             return None
         rows = [] if summary_only else await conn.fetch(
             """SELECT report_date, product_code, product_name, process_name, unit,
@@ -91,6 +117,48 @@ async def load_external_production(
     if len(rows) > _MAX_ROWS:
         raise ValueError("黑湖报工明细超过读取上限，请缩小日期范围")
     return ExternalProduction(snapshot["snapshot_collected_at"], rows)
+
+
+async def load_external_production_overview(factory_id: str) -> dict | None:
+    if not await has_configured_blacklake(factory_id):
+        return None
+    today = business_today()
+    monday = today - timedelta(days=today.weekday())
+    pool = await config.get_pg_pool()
+    if pool is None:
+        raise RuntimeError("SmartBI database unavailable")
+    async with pool.acquire() as conn, conn.transaction(readonly=True, isolation="repeatable_read"):
+        await conn.execute("SELECT set_config('app.factory_id', $1, true)", factory_id)
+        collected = await conn.fetchval(
+            """SELECT snapshot_collected_at FROM external_production_snapshot_state
+               WHERE factory_id = $1 AND source_system = 'blacklake'""", factory_id,
+        )
+        totals = await conn.fetch(
+            """WITH finished AS (
+                   SELECT report_date, unit, good_qty FROM fact_external_production_daily
+                   WHERE factory_id = $1 AND source_system = 'blacklake' AND process_name = $2
+                     AND report_date <= $4
+               ), latest AS (SELECT MAX(report_date) AS report_date FROM finished)
+               SELECT latest.report_date AS latest_date, unit,
+                      SUM(good_qty) FILTER (WHERE finished.report_date = latest.report_date) AS latest_qty,
+                      SUM(good_qty) FILTER (WHERE finished.report_date >= $3) AS week_qty
+               FROM finished CROSS JOIN latest
+               WHERE finished.report_date = latest.report_date OR finished.report_date >= $3
+               GROUP BY latest.report_date, unit ORDER BY unit""",
+            factory_id, FINISHED_PROCESS, monday, today,
+        ) if collected else []
+
+    def quantities(key):
+        return [{"unit": row["unit"], "quantity": row[key]} for row in totals if row[key] is not None]
+
+    return {
+        "sourceSystem": "blacklake", "sourceLabel": SOURCE_LABEL,
+        "snapshotCollectedAt": collected,
+        "stale": ExternalProduction(collected, []).stale if collected else False,
+        "latestReportDate": totals[0]["latest_date"] if totals else None,
+        "latestOutput": quantities("latest_qty"), "weekOutput": quantities("week_qty"),
+        "weekStart": monday, "weekEnd": today,
+    }
 
 
 def external_production_payload(data: ExternalProduction) -> dict:
@@ -126,21 +194,10 @@ class ExternalCost:
     issues: list[asyncpg.Record]
 
 
-async def load_external_cost(factory_id: str, start: date | None, end: date | None) -> ExternalCost | None:
-    if factory_id.startswith(DEMO_FACTORY_PREFIX):
-        return None
-    source = await config.get_cretas_pool()
-    if source is None:
-        raise RuntimeError("Cretas database unavailable")
-    async with source.acquire() as conn:
-        active = await conn.fetchval(
-            """SELECT EXISTS (
-                SELECT 1 FROM factory_external_integrations
-                WHERE factory_id = $1 AND external_system = 'blacklake' AND status = 'ACTIVE'
-            )""",
-            factory_id,
-        )
-    if not active:
+async def load_external_cost(
+    factory_id: str, start: date | None, end: date | None, *, configured_source: bool = False,
+) -> ExternalCost | None:
+    if not await has_configured_blacklake(factory_id):
         return None
     pool = await config.get_pg_pool()
     if pool is None:
@@ -148,7 +205,7 @@ async def load_external_cost(factory_id: str, start: date | None, end: date | No
     async with pool.acquire() as conn, conn.transaction(readonly=True, isolation="repeatable_read"):
         await conn.execute("SELECT set_config('app.factory_id', $1, true)", factory_id)
         native_start = start
-        if start is None and end is None:
+        if not configured_source and start is None and end is None:
             native_start = await conn.fetchval(
                 """SELECT LEAST(
                        (SELECT MIN(cost_date) FROM fact_external_work_order_cost
@@ -158,7 +215,7 @@ async def load_external_cost(factory_id: str, start: date | None, end: date | No
                    )""",
                 factory_id,
             )
-        if await _has_native_production(conn, factory_id, native_start, end):
+        if not configured_source and await _has_native_production(conn, factory_id, native_start, end):
             return None
         states = await conn.fetch(
             """SELECT dataset, snapshot_collected_at FROM external_cost_snapshot_state

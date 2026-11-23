@@ -13,6 +13,7 @@ from httpx import ASGITransport, AsyncClient
 from pandas.api.types import is_numeric_dtype
 
 from smartbi.api import financial_dashboard as api
+from smartbi.services import external_production
 from smartbi.services.external_production import ExternalProduction
 from . import (
     blacklake_production, captured_sources, conversation, conversation_store,
@@ -123,6 +124,7 @@ async def test_blacklake_rule_plan_reaches_factory_analysis_response(blacklake_a
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("configured", (False, True), ids=("legacy", "configured"))
 @pytest.mark.parametrize(("locale", "notice", "short_ranges"), [
     ("zh-CN", "黑湖问数按整月统计。提问中的起止日未参与筛选", ("11月1–15日", "11月1-15日", "11月1至15日", "11/1-11/15")),
     ("en-US", "Blacklake totals cover whole months. The requested days were not used",
@@ -130,33 +132,57 @@ async def test_blacklake_rule_plan_reaches_factory_analysis_response(blacklake_a
     ("it-IT", "I totali di Blacklake si riferiscono a mesi interi. I giorni richiesti non sono stati usati",
      ("1–15 novembre", "1 al 15 nov.", "1/11-15/11")),
 ])
-async def test_postdeploy_blacklake_discloses_month_scope_for_day_range(blacklake_app, monkeypatch, locale, notice, short_ranges):
+async def test_postdeploy_blacklake_day_range_scope(blacklake_app, monkeypatch, locale, notice, short_ranges, configured):
     app, rows, read, _ = blacklake_app
     rows[:] = [_report(f"2026-11-{day:02d}", "A", "甲", "成品入库", "KG", day, 0)
                for day in (1, 15, 16, 17)]
+    probe = AsyncMock(return_value=configured)
+    monkeypatch.setattr(external_production, "has_configured_blacklake", probe)
+
+    async def read_configured(factory_id, start, end, *, configured_source):
+        assert configured_source
+        return await read(factory_id, start, end)
+
+    monkeypatch.setattr(external_production, "load_external_production", read_configured)
     provider = AsyncMock(side_effect=AssertionError("Blacklake rules must not call a model"))
     monkeypatch.setattr("common.llm_router.call_chain", provider)
     auth = {} if locale == "zh-CN" else {"Accept-Language": locale}
+    exact_ranges = ("2026年11月1日至11月15日", "11月1日至11月15日", "2026-11-01 to 2026-11-15")
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        for period in (*short_ranges, "2026年11月1日至11月15日", "2026年11月"):
+        for period in (*short_ranges, *exact_ranges, "2026年11月"):
+            read.reset_mock()
+            probe.reset_mock()
             response = await client.post(f"{PREFIX}/factory-analysis", headers=auth, json={
                 **PERIOD, "question": f"{period}，成品入库每日良品量是多少？",
             })
             assert response.status_code == 200, response.text
             result = response.json()["data"]
+            probe.assert_awaited_once_with(FACTORY)
+            if configured and period in short_ranges:
+                assert result["status"] == "clarification", (period, result["answer"])
+                assert "YYYY-MM-DD" in result["answer"] and notice not in result["answer"]
+                assert all(not item.startswith(notice) for item in result["limitations"])
+                assert result["facts"] == result["recommendations"] == []
+                read.assert_not_awaited()
+                continue
+
             assert result["status"] == "answered" and result["plannerMode"]["mode"] == "rule"
-            if period == "2026年11月":
+            exact = configured and period in exact_ranges
+            if configured or period == "2026年11月":
                 assert notice not in result["answer"]
                 assert all(not item.startswith(notice) for item in result["limitations"])
             else:
                 assert result["answer"].startswith(notice), (period, result["answer"])
                 assert result["limitations"][0] == result["answer"].splitlines()[0]
-            assert "2026-11-01" in result["answer"] and "2026-11-17" in result["answer"]
+            assert "2026-11-01" in result["answer"]
+            assert ("2026-11-17" in result["answer"]) is not exact
             chart, = result["recommendations"]
             assert chart["tableData"] == [{"label": f"2026-11-{day:02d}", "value": day}
-                                          for day in (1, 15, 16, 17)]
-            assert (result["facts"][0]["value"], result["facts"][0]["unit"]) == ("49", "KG")
-            assert read.await_args.args == (FACTORY, date(2026, 11, 1), date(2026, 11, 30))
+                                          for day in ((1, 15) if exact else (1, 15, 16, 17))]
+            assert (result["facts"][0]["value"], result["facts"][0]["unit"]) == ("16" if exact else "49", "KG")
+            read.assert_awaited_once_with(FACTORY, date(2026, 11, 1), date(2026, 11, 15 if exact else 30))
+            if exact:
+                assert (result["period"]["startDate"], result["period"]["endDate"]) == ("2026-11-01", "2026-11-15")
     provider.assert_not_awaited()
 
 

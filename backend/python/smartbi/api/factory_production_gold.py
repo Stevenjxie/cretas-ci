@@ -37,6 +37,7 @@ from smartbi.services.external_production import (
     external_production_payload,
     load_external_cost,
     load_external_production,
+    load_external_production_overview,
 )
 from smartbi.services.factory_charts import cost_scope as process_secret
 from smartbi_compat._rbac_role import ANALYTICS_READ_ROLES
@@ -367,12 +368,26 @@ async def external_production(
     return {"success": True, "data": external_production_payload(data) if data else None, "message": ""}
 
 
+@router.get("/external-production/overview")
+async def external_production_overview(request: Request, factory_id: str | None = None):
+    tenant = require_same_factory(request, factory_id)
+    if _get_role(request) not in ANALYTICS_READ_ROLES:
+        raise HTTPException(403, "当前身份没有经营分析查看权限")
+    try:
+        data = await load_external_production_overview(tenant)
+    except Exception:
+        logger.exception("[external-production/overview] read failed for %s", tenant)
+        return {"success": False, "data": None, "message": "暂时无法读取本厂生产来源，请刷新重试"}
+    return {"success": True, "data": data, "message": ""}
+
+
 @router.get("/external-cost")
 async def external_cost(
     request: Request,
     factory_id: str | None = None,
     startDate: date | None = None,
     endDate: date | None = None,
+    configuredSource: bool = False,
 ):
     tenant = require_same_factory(request, factory_id)
     role = _get_role(request)
@@ -381,7 +396,8 @@ async def external_cost(
     if startDate and endDate and startDate > endDate:
         raise HTTPException(422, "开始日期不能晚于结束日期")
     try:
-        data = await load_external_cost(tenant, startDate, endDate)
+        data = await (load_external_cost(tenant, startDate, endDate, configured_source=True)
+                      if configuredSource else load_external_cost(tenant, startDate, endDate))
     except Exception:
         logger.exception("[external-cost] read failed for %s", tenant)
         return {"success": False, "data": None, "message": "黑湖成本数据读取失败，请重试"}

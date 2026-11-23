@@ -45,6 +45,8 @@ export interface FactoryAnalysisPeriodSnapshot {
   periodType: FactoryChartPeriodType;
   startMonth: number;
   endMonth: number;
+  startDate?: string | null;
+  endDate?: string | null;
 }
 
 export interface FactoryAnalysisData {

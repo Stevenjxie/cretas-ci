@@ -66,6 +66,10 @@ async def load(factory_id, request):
         return None, {"source": SOURCE_LABEL, "message": "黑湖生产数据读取失败，请重试"}
     if data is None:
         return None, None
+    return dataset_for(data, data.rows), None
+
+
+def dataset_for(data, rows):
     collected = data.collected_at.astimezone(timezone.utc).isoformat(timespec="minutes")
     freshness = " · 数据未更新" if data.stale else ""
     source = f"{SOURCE_KEY} · {SOURCE_LABEL}生产报工 · 快照采集 {collected}{freshness}"
@@ -81,9 +85,9 @@ async def load(factory_id, request):
             "良品数": float(row["good_qty"]),
             "不良数": float(row["defect_qty"]),
         }
-        for row in data.rows
+        for row in rows
     ], columns=["日期", "产品ID", "产品", "产品编码", "工序", "单位", "良品数", "不良数"])
-    return Dataset(frame, source), None
+    return Dataset(frame, source)
 
 
 def report_scope(datasets, scoped_datasets):
