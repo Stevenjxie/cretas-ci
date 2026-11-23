@@ -139,7 +139,7 @@ public class EmailSender implements NotifySender {
         int failedCount = 0;
         String firstError = null;
         for (Long uid : recipients) {
-            String result = sendOne(uid, renderedTitle, renderedBody, mockMode);
+            String result = sendOne(factoryId, uid, renderedTitle, renderedBody, mockMode);
             if (result == null) {
                 writeLog(factoryId, templateCode, uid, NotifyStatus.SENT,
                         mockMode ? "[MOCK] SMTP 未配置, 未实际发邮件" : null);
@@ -171,11 +171,11 @@ public class EmailSender implements NotifySender {
      *
      * <p>MOCK 模式下直接返 null (不实际调 mailSender), 实环境下查 User.email + SMTP 发送.
      */
-    private String sendOne(Long userId, String subject, String body, boolean mockMode) {
-        // 查 User → email
-        Optional<User> userOpt = userRepository.findById(userId);
+    private String sendOne(String factoryId, Long userId, String subject, String body, boolean mockMode) {
+        // 查本厂 User → email。收件人编号来自请求体 / AI 工具参数 / 审批流配置, 不带厂就能把信发给别厂的人 (SEC-C)
+        Optional<User> userOpt = userRepository.findByIdAndFactoryId(userId, factoryId);
         if (userOpt.isEmpty()) {
-            return "用户不存在: userId=" + userId;
+            return "用户不存在或不属于本工厂: userId=" + userId;
         }
         User user = userOpt.get();
         String email = user.getEmail();

@@ -1,9 +1,13 @@
 package com.cretas.aims.ai.tool.impl.workflow;
 
+import com.cretas.aims.entity.User;
+import com.cretas.aims.entity.workflow.ApprovalHistory;
 import com.cretas.aims.entity.workflow.ApprovalWorkflowInstance;
 import com.cretas.aims.entity.workflow.ApprovalWorkflowInstance.InstanceStatus;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.repository.workflow.ApprovalWorkflowInstanceRepository;
+import com.cretas.aims.service.inventory.PurchaseService;
 import com.cretas.aims.service.workflow.WorkflowEngineService;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -20,8 +24,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 1551-11: AI 审批工具直接推进流程, 不走业务适配器 —— 对强制插单会让实例「已批准」而计划永远待审批、
- * 时段永远被占。强制插单只能在 OA 审批中心处理 (UrgentInsertServiceImpl#applyWorkflowAction)。
+ * 1551-11: 强制插单要看排进哪条线、挤了谁再批, 且只推进流程会让计划永远待审批、时段永远被占 —— 只能在 OA 审批中心处理 (UrgentInsertServiceImpl#applyWorkflowAction)。
  */
 class ApprovalActionExecuteToolForceInsertContractTest {
 
@@ -54,18 +57,28 @@ class ApprovalActionExecuteToolForceInsertContractTest {
     }
 
     @Test
-    void otherModulesStillReachTheEngine() {
+    void otherModulesStillReachTheirBusinessService() throws Exception {
         WorkflowEngineService engine = mock(WorkflowEngineService.class);
-        ApprovalWorkflowInstance approved = running("PURCHASE_ORDER");
-        approved.setStatus(InstanceStatus.APPROVED);
-        when(engine.transitionNode(any(), any(), any(), any(), any())).thenReturn(approved);
-        ApprovalActionExecuteTool tool = tool(running("PURCHASE_ORDER"), engine);
+        ApprovalWorkflowInstance instance = running("PURCHASE_ORDER");
+        User approver = new User();
+        approver.setId(1552L);
+        approver.setFactoryId("F006");
+        approver.setRoleCode("production_manager");
+        approver.setIsActive(true);
+        UserRepository users = mock(UserRepository.class);
+        when(users.findByIdAndFactoryId(1552L, "F006")).thenReturn(Optional.of(approver));
+        when(engine.canTransition(instance, approver)).thenReturn(true);
+        when(engine.getInstance("F006", "INST-PURCHASE_ORDER")).thenReturn(Optional.of(instance));
+        PurchaseService purchase = mock(PurchaseService.class);
+        ApprovalActionExecuteTool tool = tool(instance, engine);
+        ReflectionTestUtils.setField(tool, "userRepository", users);
+        ReflectionTestUtils.setField(tool, "purchaseService", purchase);
 
-        try {
-            tool.doExecute("F006", Map.of("instanceId", "INST-PURCHASE_ORDER", "action", "APPROVE"), CONTEXT);
-        } catch (Exception ignoredDownstream) {
-            // 推进之后的结果组装依赖别的协作者, 这里只守「到得了引擎」
-        }
-        verify(engine).transitionNode(any(), any(), any(), any(), any());
+        tool.doExecute("F006", Map.of("instanceId", "INST-PURCHASE_ORDER", "action", "APPROVE"), CONTEXT);
+
+        // SEC-C: 由业务服务推进 (它自己再调引擎), 工具不再直接推进流程
+        verify(purchase).applyWorkflowAction("F006", "BIZ", "INST-PURCHASE_ORDER", 1552L, "production_manager",
+                ApprovalHistory.HistoryAction.APPROVE, null);
+        verify(engine, never()).transitionNode(any(), any(), any(), any(), any());
     }
 }

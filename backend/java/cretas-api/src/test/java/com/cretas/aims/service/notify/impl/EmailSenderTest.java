@@ -129,8 +129,8 @@ class EmailSenderTest {
     void happyPathRealSmtp() {
         when(templateRepository.findByFactoryIdAndTemplateCode(FACTORY_ID, TEMPLATE_CODE))
                 .thenReturn(Optional.of(buildTemplate()));
-        when(userRepository.findById(1001L)).thenReturn(Optional.of(buildUser(1001L, "a@example.com")));
-        when(userRepository.findById(1002L)).thenReturn(Optional.of(buildUser(1002L, "b@example.com")));
+        when(userRepository.findByIdAndFactoryId(1001L, FACTORY_ID)).thenReturn(Optional.of(buildUser(1001L, "a@example.com")));
+        when(userRepository.findByIdAndFactoryId(1002L, FACTORY_ID)).thenReturn(Optional.of(buildUser(1002L, "b@example.com")));
 
         NotifyRequest request = new NotifyRequest(
                 FACTORY_ID,
@@ -174,7 +174,7 @@ class EmailSenderTest {
 
         when(templateRepository.findByFactoryIdAndTemplateCode(FACTORY_ID, TEMPLATE_CODE))
                 .thenReturn(Optional.of(buildTemplate()));
-        when(userRepository.findById(1001L)).thenReturn(Optional.of(buildUser(1001L, "a@example.com")));
+        when(userRepository.findByIdAndFactoryId(1001L, FACTORY_ID)).thenReturn(Optional.of(buildUser(1001L, "a@example.com")));
 
         NotifyRequest request = new NotifyRequest(
                 FACTORY_ID, List.of(1001L), List.of(NotifyChannel.EMAIL), TEMPLATE_CODE,
@@ -250,8 +250,8 @@ class EmailSenderTest {
     void userMissingEmailIsolated() {
         when(templateRepository.findByFactoryIdAndTemplateCode(FACTORY_ID, TEMPLATE_CODE))
                 .thenReturn(Optional.of(buildTemplate()));
-        when(userRepository.findById(1001L)).thenReturn(Optional.of(buildUser(1001L, "a@example.com")));
-        when(userRepository.findById(1002L)).thenReturn(Optional.of(buildUser(1002L, null))); // no email
+        when(userRepository.findByIdAndFactoryId(1001L, FACTORY_ID)).thenReturn(Optional.of(buildUser(1001L, "a@example.com")));
+        when(userRepository.findByIdAndFactoryId(1002L, FACTORY_ID)).thenReturn(Optional.of(buildUser(1002L, null))); // no email
 
         NotifyRequest request = new NotifyRequest(
                 FACTORY_ID, List.of(1001L, 1002L), List.of(NotifyChannel.EMAIL),
@@ -282,7 +282,7 @@ class EmailSenderTest {
     void smtpThrowsMailException() {
         when(templateRepository.findByFactoryIdAndTemplateCode(FACTORY_ID, TEMPLATE_CODE))
                 .thenReturn(Optional.of(buildTemplate()));
-        when(userRepository.findById(1001L)).thenReturn(Optional.of(buildUser(1001L, "a@example.com")));
+        when(userRepository.findByIdAndFactoryId(1001L, FACTORY_ID)).thenReturn(Optional.of(buildUser(1001L, "a@example.com")));
         doThrow(new MailSendException("connection refused"))
                 .when(mailSender).send(any(SimpleMailMessage.class));
 
@@ -329,7 +329,7 @@ class EmailSenderTest {
     void auditWriteFailureThrowsNotifyAuditException() {
         when(templateRepository.findByFactoryIdAndTemplateCode(FACTORY_ID, TEMPLATE_CODE))
                 .thenReturn(Optional.of(buildTemplate()));
-        when(userRepository.findById(1001L)).thenReturn(Optional.of(buildUser(1001L, "a@example.com")));
+        when(userRepository.findByIdAndFactoryId(1001L, FACTORY_ID)).thenReturn(Optional.of(buildUser(1001L, "a@example.com")));
         when(logRepository.save(any(NotifyLog.class)))
                 .thenThrow(new RuntimeException("connection refused"));
 
