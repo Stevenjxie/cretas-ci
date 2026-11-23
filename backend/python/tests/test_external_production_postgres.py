@@ -251,7 +251,7 @@ async def _run_nightly(stores, *args):
 @pytest.mark.parametrize("failed_factory", [False, True], ids=["success", "partial-failure"])
 async def test_nightly_module_refreshes_external_and_native_factories(nightly_stores, failed_factory):
     bronze, _, target = nightly_stores
-    await _snapshot(bronze, FACTORY, COLLECTED, PAYLOAD)
+    snapshot_id = await _snapshot(bronze, FACTORY, COLLECTED, PAYLOAD)
     if failed_factory:
         await _snapshot(bronze, "F001-BAD-FIXTURE", COLLECTED, {"invalid": "object instead of rows"})
     await bronze.execute("""
@@ -272,6 +272,13 @@ async def test_nightly_module_refreshes_external_and_native_factories(nightly_st
     external = await _facts(target, FACTORY)
     assert len(external) == 7, "nightly CLI did not sync the Blacklake snapshot"
     assert {r["unit"] for r in external} == {"KG", "只", "包", "盒"}
+    if not failed_factory:
+        replay = await _run_nightly(nightly_stores)
+        assert replay.returncode == 0, replay.stderr
+        assert f"Processed production snapshot factory={FACTORY} source=blacklake id={snapshot_id} rows=7" in replay.stderr
+        assert "runs=4 failures=0" in replay.stderr
+        # _facts includes xmin, so this checks both the values and that no row was rewritten.
+        assert await _facts(target, FACTORY) == external
     async with _tenant(target, "F006") as conn:
         assert await conn.fetchval("""
             SELECT total_good_qty FROM agg_factory_batch_daily
@@ -280,7 +287,7 @@ async def test_nightly_module_refreshes_external_and_native_factories(nightly_st
     async with _tenant(target, "F-REPORT-ONLY") as conn:
         assert await conn.fetchval("SELECT good_qty FROM fact_production_report") == Decimal("16")
     async with _tenant(target, "F-SUPPLIER-ONLY") as conn:
-        assert await conn.fetchval("SELECT unit_price FROM agg_supplier_price") == Decimal("8.5")
+        assert [r["unit_price"] for r in await conn.fetch("SELECT unit_price FROM agg_supplier_price")] == [Decimal("8.5")]
     assert DEMO_FIXTURE not in result.stderr
     async with _tenant(target, DEMO_FIXTURE) as conn:
         for table in ("fact_production_batch", "external_production_snapshot_state",

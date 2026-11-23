@@ -206,7 +206,8 @@ fi
 REMOTE_MIGRATION_BUNDLE="/www/wwwroot/cretas/code/.release-migrations/$RELEASE_COMMIT"
 REMOTE_MIGRATION_DIR="$REMOTE_MIGRATION_BUNDLE/sql"
 REMOTE_MIGRATION_SCRIPT_DIR="$REMOTE_MIGRATION_BUNDLE/scripts"
-REMOTE_SYSTEMD_BUNDLE="/www/wwwroot/cretas/code/.release-systemd/$RELEASE_COMMIT"
+REMOTE_SYSTEMD_RELEASE="/www/wwwroot/cretas/code/.release-systemd/$RELEASE_COMMIT"
+REMOTE_SYSTEMD_BUNDLE=""
 
 prepare_remote_migration_bundle() {
     ssh "$SERVER" bash -s -- "$REMOTE_MIGRATION_BUNDLE" <<'REMOTE_BUNDLE'
@@ -613,36 +614,41 @@ RUNTIME_CAPTURE
 
 sync_python_runtime_units() {
     log "INFO" "[4.25/5] 同步 Python 3.11 systemd runtime 契约..."
-    ssh "$SERVER" bash -s -- "$REMOTE_SYSTEMD_BUNDLE" <<'RUNTIME_STAGE'
+    REMOTE_SYSTEMD_BUNDLE=""
+    # A retry of the same commit needs its own pre-deploy state for rollback.
+    REMOTE_SYSTEMD_BUNDLE="$(ssh "$SERVER" bash -s -- "$REMOTE_SYSTEMD_RELEASE" <<'RUNTIME_STAGE'
 set -euo pipefail
 root="/www/wwwroot/cretas/code/.release-systemd"
-bundle="$1"
-if [[ ! "$bundle" =~ ^${root}/[0-9a-f]{40}$ ]]; then
+release="$1"
+if [[ ! "$release" =~ ^${root}/[0-9a-f]{40}$ ]]; then
     echo "[ERROR] invalid systemd release bundle path" >&2
     exit 1
 fi
-if [ -L "$root" ] || [ -L "$bundle" ]; then
+if [ -L "$root" ] || [ -L "$release" ] || [ "$(realpath -m "$release")" != "$release" ]; then
     echo "[ERROR] systemd release bundle must not be a symlink" >&2
     exit 1
 fi
+mkdir -p "$release"
+bundle="$(mktemp -d "$release/attempt.XXXXXXXX")"
 mkdir -p \
     "$bundle/cretas-gold-etl-refresh.service.d" \
     "$bundle/cretas-corpus-refresh.service.d"
-if [ "$(realpath -m "$bundle")" != "$bundle" ]; then
-    echo "[ERROR] systemd release bundle resolves outside expected path" >&2
-    exit 1
-fi
+printf '%s\n' "$bundle"
 RUNTIME_STAGE
+    )" || return
 
     rsync -az --timeout=60 \
         "$PROJECT_ROOT/scripts/systemd/cretas-python.service" \
-        "$SERVER:$REMOTE_SYSTEMD_BUNDLE/cretas-python.service"
+        "$SERVER:$REMOTE_SYSTEMD_BUNDLE/cretas-python.service" || return
+    rsync -az --timeout=60 \
+        "$PROJECT_ROOT/scripts/systemd/cretas-gold-etl-refresh.timer" \
+        "$SERVER:$REMOTE_SYSTEMD_BUNDLE/cretas-gold-etl-refresh.timer" || return
     rsync -az --timeout=60 \
         "$PROJECT_ROOT/scripts/systemd/cretas-gold-etl-refresh.service.d/python-runtime.conf" \
-        "$SERVER:$REMOTE_SYSTEMD_BUNDLE/cretas-gold-etl-refresh.service.d/python-runtime.conf"
+        "$SERVER:$REMOTE_SYSTEMD_BUNDLE/cretas-gold-etl-refresh.service.d/python-runtime.conf" || return
     rsync -az --timeout=60 \
         "$PROJECT_ROOT/scripts/systemd/cretas-corpus-refresh.service.d/python-runtime.conf" \
-        "$SERVER:$REMOTE_SYSTEMD_BUNDLE/cretas-corpus-refresh.service.d/python-runtime.conf"
+        "$SERVER:$REMOTE_SYSTEMD_BUNDLE/cretas-corpus-refresh.service.d/python-runtime.conf" || return
 
     ssh "$SERVER" bash -s -- "$REMOTE_SYSTEMD_BUNDLE" <<'RUNTIME_INSTALL'
 set -euo pipefail
@@ -672,6 +678,7 @@ if [ ! -f "$rollback_dir/.complete" ]; then
     snapshot_tmp="$(mktemp -d "$bundle/.rollback.tmp.XXXXXX")"
     trap 'rm -rf -- "$snapshot_tmp"' EXIT
     snapshot_file /etc/systemd/system/cretas-python.service cretas-python.service
+    snapshot_file /etc/systemd/system/cretas-gold-etl-refresh.timer cretas-gold-etl-refresh.timer
     snapshot_file \
         /etc/systemd/system/cretas-gold-etl-refresh.service.d/python-runtime.conf \
         cretas-gold-etl-refresh.python-runtime.conf
@@ -695,10 +702,14 @@ install_if_changed() {
     install -D -m 0644 "$src" "$dest"
 }
 
-systemd-analyze verify "$bundle/cretas-python.service"
+timer=cretas-gold-etl-refresh.timer
+systemd-analyze verify "$bundle/cretas-python.service" "$bundle/$timer"
 install_if_changed \
     "$bundle/cretas-python.service" \
     /etc/systemd/system/cretas-python.service
+install_if_changed \
+    "$bundle/$timer" \
+    "/etc/systemd/system/$timer"
 install_if_changed \
     "$bundle/cretas-gold-etl-refresh.service.d/python-runtime.conf" \
     /etc/systemd/system/cretas-gold-etl-refresh.service.d/python-runtime.conf
@@ -707,6 +718,22 @@ install_if_changed \
     /etc/systemd/system/cretas-corpus-refresh.service.d/python-runtime.conf
 
 systemctl daemon-reload
+if ! systemctl is-enabled --quiet "$timer" || ! systemctl is-active --quiet "$timer"; then
+    echo "[ERROR] $timer must be enabled and active after reload" >&2
+    exit 1
+fi
+mapfile -t expected_schedules < <(sed -n 's/^OnCalendar=//p' "$bundle/$timer")
+if [ "${#expected_schedules[@]}" -eq 0 ]; then
+    echo "[ERROR] $timer has no calendar schedule in the release bundle" >&2
+    exit 1
+fi
+loaded_schedules="$(systemctl show "$timer" -p TimersCalendar --value)"
+for schedule in "${expected_schedules[@]}"; do
+    if ! grep -Fq -- "OnCalendar=$schedule ;" <<<"$loaded_schedules"; then
+        echo "[ERROR] $timer did not load calendar schedule: $schedule" >&2
+        exit 1
+    fi
+done
 for unit in cretas-python cretas-gold-etl-refresh cretas-corpus-refresh; do
     # 先落变量再 here-string 喂给 grep: 旧的 `systemctl show ... | grep -Fq` 在
     # `set -o pipefail` 下, grep -q 一命中就退出 → systemctl 死于 SIGPIPE(141) →
@@ -722,11 +749,13 @@ RUNTIME_INSTALL
 }
 
 restore_python_runtime_units() {
+    [ -n "$REMOTE_SYSTEMD_BUNDLE" ] || return 0
     ssh "$SERVER" bash -s -- "$REMOTE_SYSTEMD_BUNDLE" <<'RUNTIME_RESTORE'
 set -euo pipefail
 bundle="$1"
 root="/www/wwwroot/cretas/code/.release-systemd"
-if [[ ! "$bundle" =~ ^${root}/[0-9a-f]{40}$ ]] || [ -L "$bundle" ]; then
+if [[ ! "$bundle" =~ ^${root}/[0-9a-f]{40}/attempt\.[[:alnum:]]{8}$ ]] ||
+   [ "$(realpath -m "$bundle")" != "$bundle" ]; then
     echo "[ERROR] invalid runtime-unit rollback bundle" >&2
     exit 1
 fi
@@ -762,6 +791,9 @@ restore_file() {
 restore_file \
     /etc/systemd/system/cretas-python.service \
     cretas-python.service
+restore_file \
+    /etc/systemd/system/cretas-gold-etl-refresh.timer \
+    cretas-gold-etl-refresh.timer
 restore_file \
     /etc/systemd/system/cretas-gold-etl-refresh.service.d/python-runtime.conf \
     cretas-gold-etl-refresh.python-runtime.conf

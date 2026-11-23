@@ -18,7 +18,7 @@ def test_gold_etl_timer_targets_an_existing_python_module():
     timer = systemd / "cretas-gold-etl-refresh.timer"
 
     assert _directives(timer, "Unit") == [service_name]
-    assert _directives(timer, "OnCalendar") == ["*-*-* 03:30:00"]
+    assert _directives(timer, "OnCalendar") == ["*-*-* 03:30:00", "*-*-* 08:20:00"]
     working_dir, = _directives(service, "WorkingDirectory")
     [base_exec] = _directives(service, "ExecStart")
     reset, override_exec = _directives(override, "ExecStart")
