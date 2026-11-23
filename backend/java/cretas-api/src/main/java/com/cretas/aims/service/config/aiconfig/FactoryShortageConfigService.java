@@ -12,10 +12,7 @@ import com.cretas.aims.ai.tool.gateway.ToolExecutionSource;
 import com.cretas.aims.ai.tool.gateway.ToolExecutionStatus;
 import com.cretas.aims.ai.tool.gateway.ToolPrincipalPolicy;
 import com.cretas.aims.audit.RequestAuditSupport;
-import com.cretas.aims.entity.enums.FactoryType;
 import com.cretas.aims.exception.BusinessException;
-import com.cretas.aims.security.AuthenticatedActor;
-import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.service.PreviewTokenService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -28,7 +25,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.time.ZoneId;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -44,7 +40,7 @@ public class FactoryShortageConfigService {
     public static final String NAME = "factory_shortage_config_update";
     public static final String VERSION = "1.0.0";
     public static final String SETTING = "blockStartOnOpenShortage";
-    public static final Set<String> ROLES = Set.of("factory_super_admin", "permission_admin");
+    public static final Set<String> ROLES = FactoryConfigAuthorization.ROLES;
     static final String ENTITY_TYPE = "FACTORY_SHORTAGE_CONFIG";
     private static final String INTENT_CODE = "AI_FACTORY_SHORTAGE_CONFIG";
     private static final int CONFIRMATION_SECONDS = 300;
@@ -167,25 +163,7 @@ public class FactoryShortageConfigService {
     }
 
     private ExecutionPrincipal authorize(String factoryId) {
-        var actor = AuthenticatedActor.fromCurrentRequest()
-                .filter(candidate -> candidate.type() == AuthenticatedActorType.FACTORY_USER)
-                .orElseThrow(FactoryShortageConfigService::forbidden);
-        if (factoryId == null || factoryId.isBlank() || !factoryId.equals(actor.factoryId())
-                || Set.of("GLOBAL", "PLATFORM", "SHARED").contains(factoryId.toUpperCase(Locale.ROOT))
-                || actor.role() == null || !ROLES.contains(actor.role())) {
-            throw forbidden();
-        }
-        ExecutionPrincipal asserted;
-        try {
-            asserted = principals.create(factoryId, actor.id(), actor.role());
-        } catch (SecurityException error) {
-            throw forbidden();
-        }
-        return principalPolicy.rehydrate(asserted)
-                .map(ToolPrincipalPolicy.RehydratedPrincipal::principal)
-                .filter(current -> current.roles().stream().anyMatch(ROLES::contains))
-                .filter(current -> FactoryType.valueOf(current.businessType()).hasProductionCapability())
-                .orElseThrow(FactoryShortageConfigService::forbidden);
+        return FactoryConfigAuthorization.require(factoryId, principals, principalPolicy);
     }
 
     private ToolExecutionResult execute(ExecutionPrincipal principal, Request request, Binding binding,
@@ -238,7 +216,7 @@ public class FactoryShortageConfigService {
     }
 
     static BusinessException forbidden() {
-        return new BusinessException(403, "仅限本厂获授权的管理员操作此设置");
+        return FactoryConfigAuthorization.forbidden();
     }
 
     private static BusinessException invalidToken() {

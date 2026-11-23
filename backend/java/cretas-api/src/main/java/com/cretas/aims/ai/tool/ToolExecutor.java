@@ -83,6 +83,11 @@ public interface ToolExecutor {
         return true;
     }
 
+    /** Skip discovery and recommendations while retaining named resolution under runtime policy. */
+    default boolean isGatewayOnly() {
+        return false;
+    }
+
     /**
      * 工具是否需要特殊权限
      *

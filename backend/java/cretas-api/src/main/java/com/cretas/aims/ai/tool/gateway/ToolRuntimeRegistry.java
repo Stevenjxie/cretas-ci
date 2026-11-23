@@ -60,10 +60,16 @@ public class ToolRuntimeRegistry {
                 return Optional.empty();
             }
             ToolDescriptor descriptor = descriptorOptional.get();
-            Optional<ToolExecutor> executorOptional = toolRegistry.getExecutor(command.toolName());
             Optional<String> implementationOptional =
                     descriptorRegistry.approvedImplementationClass(command.toolName());
-            if (executorOptional.isEmpty() || implementationOptional.isEmpty()) {
+            if (implementationOptional.isEmpty()) {
+                return Optional.empty();
+            }
+            Optional<ToolExecutor> executorOptional = toolRegistry.getExecutor(command.toolName());
+            if (executorOptional.isEmpty() && command.source() == ToolExecutionSource.HTTP_CONTROLLER) {
+                executorOptional = toolRegistry.getGatewayOnlyExecutor(command.toolName());
+            }
+            if (executorOptional.isEmpty()) {
                 return Optional.empty();
             }
             ToolExecutor executor = executorOptional.get();

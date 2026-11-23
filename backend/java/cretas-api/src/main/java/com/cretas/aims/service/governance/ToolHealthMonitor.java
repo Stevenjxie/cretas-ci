@@ -69,7 +69,8 @@ public class ToolHealthMonitor {
         LocalDateTime now = LocalDateTime.now();
 
         // 1. Get all registered tool names
-        Set<String> registeredTools = new HashSet<>(toolRegistry.getAllToolNames());
+        List<ToolExecutor> executors = toolRegistry.getExecutorsForGovernance();
+        Set<String> registeredTools = executors.stream().map(ToolExecutor::getToolName).collect(Collectors.toSet());
         report.put("totalRegistered", registeredTools.size());
 
         // 2. Get call records from the lookback period
@@ -109,7 +110,7 @@ public class ToolHealthMonitor {
 
         // 5. Deprecated tools still receiving calls
         List<String> deprecatedWithCalls = new ArrayList<>();
-        for (ToolExecutor executor : toolRegistry.getAllExecutors()) {
+        for (ToolExecutor executor : executors) {
             if (executor.getDeprecationNotice() != null
                     && recordsByTool.containsKey(executor.getToolName())) {
                 deprecatedWithCalls.add(executor.getToolName());
@@ -346,7 +347,7 @@ public class ToolHealthMonitor {
                 .collect(Collectors.toSet());
 
         List<String> result = new ArrayList<>();
-        for (ToolExecutor executor : toolRegistry.getAllExecutors()) {
+        for (ToolExecutor executor : toolRegistry.getExecutorsForGovernance()) {
             if (executor.getDeprecationNotice() != null
                     && recentlyCalledTools.contains(executor.getToolName())) {
                 result.add(executor.getToolName());
@@ -386,7 +387,8 @@ public class ToolHealthMonitor {
         historicallyCalledTools.removeAll(recentlyCalledTools);
 
         // Only include tools that are still registered (not already removed)
-        Set<String> registeredTools = new HashSet<>(toolRegistry.getAllToolNames());
+        Set<String> registeredTools = toolRegistry.getExecutorsForGovernance().stream()
+                .map(ToolExecutor::getToolName).collect(Collectors.toSet());
         historicallyCalledTools.retainAll(registeredTools);
 
         return historicallyCalledTools;

@@ -1,0 +1,772 @@
+package com.cretas.aims.integration;
+
+import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.dto.ChatCompletionResponse;
+import com.cretas.aims.ai.tool.ToolRegistry;
+import com.cretas.aims.ai.tool.gateway.AuthenticatedToolPrincipalFactory;
+import com.cretas.aims.ai.tool.gateway.DefaultToolExecutionGateway;
+import com.cretas.aims.ai.tool.gateway.LegacyToolMigrationRegistry;
+import com.cretas.aims.ai.tool.gateway.ToolConfirmationLease;
+import com.cretas.aims.ai.tool.gateway.ToolExecutionLedgerService;
+import com.cretas.aims.ai.tool.gateway.ToolPrincipalPolicy;
+import com.cretas.aims.ai.tool.gateway.ToolRuntimeRegistry;
+import com.cretas.aims.ai.tool.impl.config.FactoryTradeCaliberConfigTool;
+import com.cretas.aims.config.JwtAuthInterceptor;
+import com.cretas.aims.controller.FactoryTradeCaliberConfigController;
+import com.cretas.aims.dto.FactorySettingsDTO;
+import com.cretas.aims.dto.inventory.CreatePurchaseOrderRequest;
+import com.cretas.aims.dto.inventory.UpdatePurchaseOrderRequest;
+import com.cretas.aims.entity.Customer;
+import com.cretas.aims.entity.CustomerPriceHistory;
+import com.cretas.aims.entity.Factory;
+import com.cretas.aims.entity.FactorySettings;
+import com.cretas.aims.entity.ProductType;
+import com.cretas.aims.entity.SupplierMaterial;
+import com.cretas.aims.entity.User;
+import com.cretas.aims.entity.enums.ArApTransactionType;
+import com.cretas.aims.entity.enums.CounterpartyType;
+import com.cretas.aims.entity.finance.ArApTransaction;
+import com.cretas.aims.entity.inventory.PriceList;
+import com.cretas.aims.entity.inventory.PriceListItem;
+import com.cretas.aims.entity.inventory.PurchaseOrderItem;
+import com.cretas.aims.exception.GlobalExceptionHandler;
+import com.cretas.aims.repository.FactoryRepository;
+import com.cretas.aims.repository.FactorySettingsRepository;
+import com.cretas.aims.repository.RawMaterialTypeRepository;
+import com.cretas.aims.repository.SupplierMaterialRepository;
+import com.cretas.aims.repository.SupplierRepository;
+import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.repository.inventory.PurchaseOrderItemRepository;
+import com.cretas.aims.repository.inventory.PurchaseOrderRepository;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.BusinessRowScope;
+import com.cretas.aims.security.DataScopeResolver;
+import com.cretas.aims.service.FactorySettingsService;
+import com.cretas.aims.service.TokenBlacklistService;
+import com.cretas.aims.service.config.aiconfig.FactoryTradeCaliberConfigService;
+import com.cretas.aims.service.config.aiconfig.FactoryTradeCaliberConfigStore;
+import com.cretas.aims.service.config.aiconfig.FactoryTradeCaliberRecognizer;
+import com.cretas.aims.service.consent.LlmEgressGuard;
+import com.cretas.aims.service.governance.ToolSimilarityService;
+import com.cretas.aims.service.impl.FactorySettingsServiceImpl;
+import com.cretas.aims.service.impl.PermissionServiceImpl;
+import com.cretas.aims.service.impl.PreviewTokenServiceImpl;
+import com.cretas.aims.service.inventory.CounterpartyLedgerSummaryService;
+import com.cretas.aims.service.inventory.CustomerPriceOverviewService;
+import com.cretas.aims.service.inventory.TradeCaliberSettings;
+import com.cretas.aims.service.inventory.TradeJpaFixtures;
+import com.cretas.aims.service.inventory.impl.PurchaseServiceImpl;
+import com.cretas.aims.service.mobile.WebLoginSessionService;
+import com.cretas.aims.utils.JwtUtil;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.boot.autoconfigure.domain.EntityScan;
+import org.springframework.boot.autoconfigure.orm.jpa.HibernatePropertiesCustomizer;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.ComponentScan.Filter;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.FilterType;
+import org.springframework.context.annotation.Import;
+import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
+
+import java.math.BigDecimal;
+import java.sql.DriverManager;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Supplier;
+
+import static com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER;
+import static com.cretas.aims.service.config.aiconfig.FactoryTradeCaliberConfigActivation.PROPERTY;
+import static com.cretas.aims.service.inventory.TradeCaliberSettings.CUSTOMER_AVERAGE_KEY;
+import static com.cretas.aims.service.inventory.TradeCaliberSettings.LEDGER_KEY;
+import static com.cretas.aims.service.inventory.TradeCaliberSettings.PURCHASE_PRICE_KEY;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest(classes = FactoryTradeCaliberConfigPostgresContractTest.Runtime.class,
+        webEnvironment = SpringBootTest.WebEnvironment.NONE,
+        properties = {PROPERTY + "=true", "spring.flyway.enabled=false", "spring.jpa.hibernate.ddl-auto=create",
+                "spring.sql.init.mode=never", "spring.jpa.database-platform=org.hibernate.dialect.PostgreSQLDialect",
+                "spring.jpa.properties.hibernate.dialect=org.hibernate.dialect.PostgreSQLDialect",
+                "spring.jpa.show-sql=false", "management.endpoint.health.validate-group-membership=false"})
+@ActiveProfiles("test")
+@EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
+class FactoryTradeCaliberConfigPostgresContractTest {
+    private static final String SCHEMA = "trade_aiconfig_" + UUID.randomUUID().toString().replace("-", "");
+    private static final String OTHERS = """
+            {"shippedRevenueBasis":"NET","threshold":12345678901234567890.1234567890123456789,"nested":{"foo":[1,true]}}
+            """;
+    private static final Set<String> TABLES = Set.of("factories", "users", "factory_settings",
+            "factory_tool_configs", "factory_module_configs", "platform_role_permissions", "role_definitions",
+            "intent_preview_tokens", "tool_execution_idempotency", "tool_execution_audit_events", "operation_logs",
+            "ar_ap_transactions", "ar_ap_payment_allocations", "payment_requests", "return_orders",
+            "sales_orders", "sales_order_items", "sales_delivery_records",
+            "purchase_orders", "purchase_order_items", "purchase_receive_records",
+            "customers", "product_types", "customer_price_history", "price_lists", "price_list_items",
+            "suppliers", "supplier_materials", "raw_material_types");
+
+    @Configuration(proxyBeanMethods = false)
+    @EnableAutoConfiguration
+    @EntityScan("com.cretas.aims.entity")
+    @EnableJpaRepositories(basePackages = "com.cretas.aims.repository", includeFilters = @Filter(
+            type = FilterType.REGEX, pattern = ".*\\.(FactoryRepository|UserRepository|FactorySettingsRepository"
+            + "|FactoryToolConfigRepository|FactoryModuleConfigRepository|PlatformRolePermissionRepository"
+            + "|IntentPreviewTokenRepository|ToolExecutionIdempotencyRepository|ToolExecutionAuditEventRepository"
+            + "|OperationLogRepository|RoleDefinitionRepository|ArApTransactionRepository|PurchaseOrderRepository"
+            + "|PurchaseOrderItemRepository|SupplierRepository|SupplierMaterialRepository|RawMaterialTypeRepository)"))
+    @Import({FactoryTradeCaliberConfigController.class, FactoryTradeCaliberConfigService.class,
+            FactoryTradeCaliberConfigStore.class, FactoryTradeCaliberConfigTool.class, FactoryTradeCaliberRecognizer.class,
+            ToolRegistry.class, ToolRuntimeRegistry.class, LegacyToolMigrationRegistry.class,
+            AuthenticatedToolPrincipalFactory.class, ToolPrincipalPolicy.class, PermissionServiceImpl.class,
+            ToolConfirmationLease.class, PreviewTokenServiceImpl.class, ToolExecutionLedgerService.class,
+            DefaultToolExecutionGateway.class, JwtUtil.class, JwtAuthInterceptor.class, BusinessRowScope.class,
+            DataScopeResolver.class, TradeCaliberSettings.class, CounterpartyLedgerSummaryService.class,
+            CustomerPriceOverviewService.class, FactorySettingsServiceImpl.class})
+    static class Runtime {
+        @Bean ToolSimilarityService similarity() { return mock(ToolSimilarityService.class); }
+        @Bean LlmEgressGuard egress() { return LlmEgressGuard.standalone(); }
+        @Bean TokenBlacklistService blacklist() { return mock(TokenBlacklistService.class); }
+        @Bean WebLoginSessionService sessions() { return mock(WebLoginSessionService.class); }
+
+        @Bean
+        HibernatePropertiesCustomizer narrowSchema() {
+            return FactoryShortageConfigPostgresContractTest.Runtime.createOnly(TABLES);
+        }
+    }
+
+    @DynamicPropertySource
+    static void configureDatabase(DynamicPropertyRegistry registry) throws Exception {
+        schemaSql("CREATE SCHEMA " + SCHEMA);
+        registry.add("spring.datasource.url", () -> pgUrl()
+                + "?currentSchema=" + SCHEMA + "&stringtype=unspecified&ApplicationName=cretas_trade_config_test");
+        registry.add("spring.datasource.username", FactoryTradeCaliberConfigPostgresContractTest::pgUser);
+        registry.add("spring.datasource.password", FactoryTradeCaliberConfigPostgresContractTest::pgPassword);
+        registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
+    }
+
+    @AfterAll
+    static void dropPrivateSchema() throws Exception {
+        schemaSql("DROP SCHEMA IF EXISTS " + SCHEMA + " CASCADE");
+    }
+
+    private static void schemaSql(String sql) throws Exception {
+        try (var connection = DriverManager.getConnection(pgUrl(), pgUser(), pgPassword());
+             var statement = connection.createStatement()) {
+            statement.execute(sql);
+        }
+    }
+
+    private static String pgUrl() {
+        return DisposablePostgresTargetGuard.requireSafeUrl(System.getenv("CRETAS_WORKFLOW_PG_URL"));
+    }
+
+    private static String pgUser() { return System.getenv("CRETAS_WORKFLOW_PG_USER"); }
+    private static String pgPassword() { return System.getenv().getOrDefault("CRETAS_WORKFLOW_PG_PASSWORD", ""); }
+
+    @MockBean private DashScopeClient model;
+    @Autowired private FactoryTradeCaliberConfigController controller;
+    @Autowired private FactoryRepository factories;
+    @Autowired private FactorySettingsRepository settings;
+    @Autowired private UserRepository users;
+    @Autowired private FactorySettingsService ordinarySettings;
+    @Autowired private CounterpartyLedgerSummaryService ledger;
+    @Autowired private CustomerPriceOverviewService prices;
+    @Autowired private PurchaseOrderRepository orders;
+    @Autowired private PurchaseOrderItemRepository items;
+    @Autowired private SupplierRepository suppliers;
+    @Autowired private SupplierMaterialRepository supplierMaterials;
+    @Autowired private RawMaterialTypeRepository materials;
+    @Autowired private TradeCaliberSettings trade;
+    @Autowired private JwtAuthInterceptor auth;
+    @Autowired private JwtUtil jwt;
+    @Autowired private JdbcTemplate jdbc;
+    @Autowired private TransactionTemplate transactions;
+    @Autowired private ObjectMapper mapper;
+    @PersistenceContext private EntityManager em;
+    private MockMvc mvc;
+
+    @BeforeEach
+    void setupHttp() {
+        mvc = MockMvcBuilders.standaloneSetup(controller).addInterceptors(auth)
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
+        jdbc.execute("""
+                CREATE TABLE IF NOT EXISTS factory_role_data_scopes (
+                    factory_id varchar(64), role_code varchar(64), data_scope varchar(32),
+                    PRIMARY KEY (factory_id, role_code)
+                )
+                """);
+    }
+
+    @Test
+    void ledgerPolicySwitchesRealAggregationForExplicitAndInheritedSelfAndPreservesAll() throws Exception {
+        Fixture f = fixture(OTHERS);
+        Account inherited = account(f.factory(), "operator");
+        Account explicit = account(f.factory(), "sales_manager");
+        jdbc.update("insert into factory_role_data_scopes values (?, ?, 'SELF')", f.factory(), explicit.role());
+        String customer = "ledger-" + f.factory();
+        transactions.executeWithoutResult(tx -> {
+            invoice(f.factory(), customer, inherited.id(), "100");
+            invoice(f.factory(), customer, explicit.id(), "200");
+            invoice(f.factory(), customer, f.admin().id(), "700");
+        });
+        assertLedger(f, inherited, customer, "SCOPED", "100");
+        assertLedger(f, explicit, customer, "SCOPED", "200");
+        assertLedger(f, f.admin(), customer, "SCOPED", "1000");
+
+        var preview = recognize(f, LEDGER_KEY, "HIDDEN", "隐藏受限账号往来台账汇总");
+        assertPreview(preview, LEDGER_KEY, "SCOPED", "HIDDEN");
+        assertLedger(f, inherited, customer, "SCOPED", "100");
+        var applied = confirm(f, preview);
+        assertLedger(f, inherited, customer, "HIDDEN", null);
+        assertLedger(f, explicit, customer, "HIDDEN", null);
+        assertLedger(f, f.admin(), customer, "HIDDEN", "1000");
+        assertThat(ledger.customerSummary(f.other(), customer).get("pendingCollection")).isEqualTo(BigDecimal.ZERO);
+        assertThat(applied.at("/current/value/value").asText()).isEqualTo("HIDDEN");
+
+        var undone = undo(f, applied);
+        assertLedger(f, inherited, customer, "SCOPED", "100");
+        assertLedger(f, explicit, customer, "SCOPED", "200");
+        assertLedger(f, f.admin(), customer, "SCOPED", "1000");
+        assertRestored(f, undone, LEDGER_KEY, "SCOPED");
+    }
+
+    @Test
+    void purchaseCreateAndHeaderOnlyChangeFollowCurrentModeWithoutReplacingTheLine() throws Exception {
+        Fixture f = fixture(OTHERS);
+        String supplier = "S-" + f.factory();
+        String material = "M-" + f.factory();
+        transactions.executeWithoutResult(tx -> {
+            TradeJpaFixtures.createSupplier(em, f.factory(), f.admin().id(), supplier, "供货商");
+            TradeJpaFixtures.createMaterial(em, f.factory(), material);
+            var relation = new SupplierMaterial();
+            relation.setFactoryId(f.factory());
+            relation.setSupplierId(supplier);
+            relation.setMaterialTypeId(material);
+            relation.setPurchaseUnit("kg");
+            em.persist(relation);
+            addPrice(f.factory(), null, material, "10");
+        });
+        var purchase = new PurchaseServiceImpl(orders, items, null, suppliers, materials, null, null, null, null, null);
+        ReflectionTestUtils.setField(purchase, "tradeCaliberSettings", trade);
+        ReflectionTestUtils.setField(purchase, "supplierMaterialRepository", supplierMaterials);
+        assertPurchaseCreate(f, purchase, supplier, material, "10", "SERVER_DETERMINED", "手改");
+
+        var preview = recognize(f, PURCHASE_PRICE_KEY, "CLIENT_PRESERVED", "创建采购单时保留客户端的单价来源标记");
+        assertPreview(preview, PURCHASE_PRICE_KEY, "SERVER_DETERMINED", "CLIENT_PRESERVED");
+        var applied = confirm(f, preview);
+        String order = assertPurchaseCreate(f, purchase, supplier, material, "20", "CLIENT_PRESERVED", "客户端标记");
+        PurchaseOrderItem original = items.findByPurchaseOrderId(order).getFirst();
+        assertHeader(f, purchase, order, original, "CLIENT_PRESERVED", "客户端标记");
+
+        var undone = undo(f, applied);
+        assertHeader(f, purchase, order, original, "SERVER_DETERMINED", "手改");
+        assertPurchaseCreate(f, purchase, supplier, material, "30", "SERVER_DETERMINED", "手改");
+        assertRestored(f, undone, PURCHASE_PRICE_KEY, "SERVER_DETERMINED");
+    }
+
+    @Test
+    void averagePolicyRequeriesRealHistoryIncludingExistingUnknownQuantityRule() throws Exception {
+        Fixture f = fixture(OTHERS);
+        transactions.executeWithoutResult(tx -> {
+            String customerId = "C-" + f.factory();
+            String productId = "P-" + f.factory();
+            var customer = new Customer();
+            customer.setId(customerId);
+            customer.setFactoryId(f.factory());
+            customer.setCode(customerId);
+            customer.setCustomerCode(customerId);
+            customer.setName(customerId);
+            customer.setCreatedBy(f.admin().id());
+            em.persist(customer);
+            var product = new ProductType();
+            product.setId(productId);
+            product.setFactoryId(f.factory());
+            product.setCode(productId);
+            product.setName("成品");
+            product.setUnit("kg");
+            em.persist(product);
+            addPrice(f.factory(), customerId, productId, "10");
+            addTrade(f.factory(), customerId, productId, "9", "1", 1);
+            addTrade(f.factory(), customerId, productId, "13", "3", 2);
+            addTrade(f.factory(), customerId, productId, "99", null, 3);
+        });
+        assertAverage(f, "QUANTITY_WEIGHTED", "12", 1);
+        var preview = recognize(f, CUSTOMER_AVERAGE_KEY, "SIMPLE", "把客户成交均价改为简单平均");
+        assertPreview(preview, CUSTOMER_AVERAGE_KEY, "QUANTITY_WEIGHTED", "SIMPLE");
+        var applied = confirm(f, preview);
+        assertAverage(f, "SIMPLE", "40.3333", 0);
+        assertRestored(f, undo(f, applied), CUSTOMER_AVERAGE_KEY, "QUANTITY_WEIGHTED");
+        assertAverage(f, "QUANTITY_WEIGHTED", "12", 1);
+    }
+
+    @Test
+    void existingProductionJsonAndOrdinarySettingsProtectionArePreserved() throws Exception {
+        var json = (com.fasterxml.jackson.databind.node.ObjectNode) precise(OTHERS);
+        json.put(PURCHASE_PRICE_KEY, "CLIENT_PRESERVED");
+        json.put(CUSTOMER_AVERAGE_KEY, "SIMPLE");
+        json.putNull(LEDGER_KEY);
+        Fixture f = fixture(json.toString());
+        var preview = preview(f, LEDGER_KEY, "HIDDEN", "隐藏汇总 token=do-not-store");
+        assertThat(preview.at("/plan/current/value/source").asText()).isEqualTo("EXPLICIT_NULL");
+        assertThat(auditCount(f.factory())).isZero();
+        var applied = confirm(f, preview);
+        var expected = json.deepCopy().put(LEDGER_KEY, "HIDDEN");
+        assertThat(precise(row(f.factory()).getProductionSettings())).isEqualTo(expected);
+        var log = jdbc.queryForMap("""
+                select user_id, summary, created_at, old_value->>'key' as key, new_value->>'version' as version
+                from operation_logs where factory_id=? and action='AI_TRADE_CALIBER_CHANGE'
+                """, f.factory());
+        assertThat(log).containsEntry("user_id", f.admin().id()).containsEntry("key", LEDGER_KEY)
+                .containsEntry("version", "1").containsEntry("summary", "隐藏汇总 token=[REDACTED]");
+        assertThat(log.get("created_at")).isNotNull();
+
+        var undone = undo(f, applied);
+        assertThat(undone.at("/current/value/source").asText()).isEqualTo("EXPLICIT_NULL");
+        assertThat(precise(row(f.factory()).getProductionSettings())).isEqualTo(json);
+        var ordinary = new FactorySettingsDTO.ProductionSettings();
+        ordinarySettings.updateProductionSettings(f.factory(), ordinary);
+        var afterOrdinary = precise(row(f.factory()).getProductionSettings());
+        assertThat(afterOrdinary.get(LEDGER_KEY).isNull()).isTrue();
+        assertThat(afterOrdinary.get(PURCHASE_PRICE_KEY).asText()).isEqualTo("CLIENT_PRESERVED");
+        assertThat(afterOrdinary.get(CUSTOMER_AVERAGE_KEY).asText()).isEqualTo("SIMPLE");
+    }
+
+    @Test
+    void absentMalformedUnknownAndAlreadyEffectiveSettingsCannotCreateAConfirmation() throws Exception {
+        Fixture absent = fixture(null);
+        assertThat(preview(absent, LEDGER_KEY, "HIDDEN", "隐藏汇总").at("/plan/message").asText()).contains("初始化");
+        assertThat(settings.findByFactoryId(absent.factory())).isEmpty();
+        for (String invalid : List.of("{", "[]", """
+                {"counterpartyLedgerScopeMode":"UNKNOWN"}
+                """, """
+                {"counterpartyLedgerScopeMode":"SCOPED","counterpartyLedgerScopeMode":"HIDDEN"}
+                """)) {
+            Fixture f = fixture(invalid);
+            var response = preview(f, LEDGER_KEY, "HIDDEN", "隐藏汇总");
+            assertThat(response.at("/plan/current/value/source").asText()).isEqualTo("INVALID");
+            assertThat(response.path("confirmationToken").isTextual()).isFalse();
+            assertThat(row(f.factory()).getProductionSettings()).isEqualTo(invalid);
+            assertThat(auditCount(f.factory())).isZero();
+        }
+        Fixture f = fixture(OTHERS);
+        var same = preview(f, LEDGER_KEY, "SCOPED", "按可见归属范围");
+        assertThat(same.at("/plan/canDo").asBoolean()).isFalse();
+        assertThat(same.path("confirmationToken").isTextual()).isFalse();
+        assertThat(row(f.factory()).getVersion()).isZero();
+        assertThat(auditCount(f.factory())).isZero();
+    }
+
+    @Test
+    void authAndBoundCredentialRejectPlatformCrossFactoryOtherUserAndForgedPayload() throws Exception {
+        Fixture f = fixture(OTHERS);
+        Account viewer = account(f.factory(), "operator");
+        Account otherAdmin = account(f.other(), "factory_super_admin");
+        Account peer = account(f.factory(), "permission_admin");
+        String path = route(f.factory());
+        var preview = preview(f, LEDGER_KEY, "HIDDEN", "隐藏汇总");
+        String operation = preview.path("operationId").asText();
+        String credential = preview.path("confirmationToken").asText();
+        mvc.perform(get(path + "/choices")).andExpect(status().isUnauthorized());
+        mvc.perform(get(path + "/choices").header("Authorization", "Bearer "
+                        + jwt.generatePlatformFactoryViewToken(42L, "viewer", "super_admin", f.factory())))
+                .andExpect(status().isForbidden());
+        mvc.perform(get(path + "/choices").header("Authorization", "Bearer "
+                        + jwt.generatePlatformToken(42L, "platform", "super_admin")))
+                .andExpect(status().isForbidden());
+        for (var post : Map.of("/preview", Map.of("key", LEDGER_KEY, "value", "HIDDEN", "utterance", "隐藏"),
+                "/confirm", Map.of("confirmationToken", credential), "/cancel", Map.of("confirmationToken", credential),
+                "/recognize", Map.of("utterance", "隐藏"), "/receipts/" + operation + "/undo", Map.of("utterance", "撤销")).entrySet()) {
+            call(viewer, post(path + post.getKey()), post.getValue(), 403);
+        }
+        call(viewer, get(path + "/receipts/" + operation), null, 403);
+        call(otherAdmin, get(path + "/choices"), null, 403);
+        call(otherAdmin, post(route(f.other()) + "/confirm"), Map.of("confirmationToken", credential), 409);
+        call(peer, post(path + "/confirm"), Map.of("confirmationToken", credential), 409);
+        call(f.admin(), post(path + "/confirm"), Map.of("confirmationToken", UUID.randomUUID().toString()), 409);
+        call(f.admin(), post(path + "/preview"), Map.of("key", LEDGER_KEY, "value", "SIMPLE", "utterance", "改"), 400);
+        call(f.admin(), post(path + "/preview"), Map.of("key", "globalOther", "value", "HIDDEN", "utterance", "改"), 400);
+        assertThat(auditCount(f.factory())).isZero();
+        var applied = confirm(f, preview);
+        assertThat(confirm(f, preview)).isEqualTo(applied);
+        call(peer, get(path + "/receipts/" + operation), null, 404);
+        call(otherAdmin, get(route(f.other()) + "/receipts/" + operation), null, 404);
+        call(otherAdmin, post(route(f.other()) + "/receipts/" + operation + "/undo"), Map.of("utterance", "撤销"), 404);
+        var undo = call(peer, post(path + "/receipts/" + operation + "/undo"), Map.of("utterance", "撤销"), 200);
+        call(f.admin(), post(path + "/confirm"), Map.of("confirmationToken", undo.path("confirmationToken").asText()), 409);
+        var reverted = call(peer, post(path + "/confirm"), Map.of("confirmationToken", undo.path("confirmationToken").asText()), 200);
+        assertThat(reverted.at("/current/value/value").asText()).isEqualTo("SCOPED");
+        assertThat(auditCount(f.factory())).isEqualTo(2);
+        assertThat(auditCount(f.other())).isZero();
+    }
+
+    @Test
+    void ambiguityInvalidModelOutputAndUnavailableModelCannotPrepareAWrite() throws Exception {
+        Fixture f = fixture(OTHERS);
+        String path = route(f.factory()) + "/recognize";
+        String text = "改口径，简单平均或数量加权";
+        for (String output : List.of("{\"status\":\"CLARIFY\"}", """
+                {"status":"SELECTED","key":"customerTradedAverageMode","value":["SIMPLE","QUANTITY_WEIGHTED"],"evidence":"简单平均"}
+                """, """
+                {"status":"SELECTED","key":"customerTradedAverageMode","value":"SIMPLE","evidence":"不存在"}
+                """, """
+                {"status":"SELECTED","key":"customerTradedAverageMode","value":"OTHER","evidence":"简单平均"}
+                """)) {
+            when(model.chatWithThinking(anyString(), eq(text), eq(50))).thenReturn(modelOutput(output));
+            var result = call(f.admin(), post(path), Map.of("utterance", text), 200);
+            assertThat(result.path("status").asText()).isEqualTo("CLARIFY");
+            assertThat(result.path("preview").isObject()).isFalse();
+        }
+        var alternatives = modelOutput("""
+                {"status":"SELECTED","key":"customerTradedAverageMode","value":"SIMPLE","evidence":"简单平均"}
+                """);
+        var weighted = modelOutput("""
+                {"status":"SELECTED","key":"customerTradedAverageMode","value":"QUANTITY_WEIGHTED","evidence":"数量加权"}
+                """);
+        alternatives.setChoices(List.of(alternatives.getChoices().getFirst(), weighted.getChoices().getFirst()));
+        when(model.chatWithThinking(anyString(), eq(text), eq(50))).thenReturn(alternatives);
+        assertThat(call(f.admin(), post(path), Map.of("utterance", text), 200).path("status").asText())
+                .isEqualTo("CLARIFY");
+        when(model.chatWithThinking(anyString(), eq(text), eq(50))).thenReturn(new ChatCompletionResponse());
+        call(f.admin(), post(path), Map.of("utterance", text), 503);
+        assertThat(row(f.factory()).getVersion()).isZero();
+        assertThat(auditCount(f.factory())).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from intent_preview_tokens where factory_id=?",
+                Integer.class, f.factory())).isZero();
+    }
+
+    @Test
+    void aSingleStructurallyValidModelSelectionCannotOverrideUtteranceAmbiguity() throws Exception {
+        Fixture f = fixture(OTHERS);
+        String path = route(f.factory()) + "/recognize";
+        Map<String, String> utterances = Map.of(
+                "不要把客户成交均价改为简单平均", "简单平均",
+                "比较一下客户成交均价的简单平均和数量加权", "简单平均",
+                "改口径，简单平均或数量加权", "简单平均",
+                "把客户成交均价改为简单平均，并隐藏受限账号往来台账汇总", "简单平均",
+                "把客户成交均价改为按成交数量加权", "按成交数量加权",
+                "把另一家工厂的客户成交均价改为简单平均", "简单平均",
+                "把客户成交均价改为最近一笔", "最近一笔");
+        for (var sample : utterances.entrySet()) {
+            String response = mapper.writeValueAsString(Map.of("status", "SELECTED", "key", CUSTOMER_AVERAGE_KEY,
+                    "value", "SIMPLE", "evidence", sample.getValue()));
+            when(model.chatWithThinking(anyString(), eq(sample.getKey()), eq(50))).thenReturn(modelOutput(response));
+            var result = call(f.admin(), post(path), Map.of("utterance", sample.getKey()), 200);
+            verify(model).chatWithThinking(anyString(), eq(sample.getKey()), eq(50));
+            assertThat(result.path("status").asText()).as(sample.getKey()).isEqualTo("CLARIFY");
+            assertThat(result.path("preview").isObject()).isFalse();
+        }
+        assertThat(jdbc.queryForObject("select count(*) from intent_preview_tokens where factory_id=?",
+                Integer.class, f.factory())).isZero();
+        assertThat(auditCount(f.factory())).isZero();
+        assertThat(row(f.factory()).getVersion()).isZero();
+    }
+
+    @Test
+    void cancellationAndStaleVersionCannotWriteAndAuditFailureRollsBackTheSetting() throws Exception {
+        Fixture f = fixture(OTHERS);
+        String path = route(f.factory());
+        var cancelled = preview(f, LEDGER_KEY, "HIDDEN", "隐藏汇总");
+        var ack = call(f.admin(), post(path + "/cancel"),
+                Map.of("confirmationToken", cancelled.path("confirmationToken").asText()), 200);
+        assertThat(ack.path("cancelled").asBoolean()).isTrue();
+        confirmWithStatus(f, cancelled, 409);
+        assertThat(row(f.factory()).getVersion()).isZero();
+
+        var stale = preview(f, LEDGER_KEY, "HIDDEN", "隐藏汇总");
+        var second = preview(f, PURCHASE_PRICE_KEY, "CLIENT_PRESERVED", "保留客户输入的单价");
+        confirm(f, second);
+        confirmWithStatus(f, stale, 409);
+        assertThat(auditCount(f.factory())).isEqualTo(1);
+        assertThat(row(f.factory()).getVersion()).isEqualTo(1L);
+        assertThat(trade.ledgerMode(f.factory())).isEqualTo(TradeCaliberSettings.LedgerMode.SCOPED);
+
+        var failing = preview(f, LEDGER_KEY, "HIDDEN", "审计失败回滚");
+        jdbc.execute("""
+                ALTER TABLE operation_logs ADD CONSTRAINT test_reject_trade_audit
+                CHECK (summary IS DISTINCT FROM '审计失败回滚')
+                """);
+        try {
+            confirmWithStatus(f, failing, 409);
+        } finally {
+            jdbc.execute("alter table operation_logs drop constraint test_reject_trade_audit");
+        }
+        assertThat(row(f.factory()).getVersion()).isEqualTo(1L);
+        assertThat(trade.ledgerMode(f.factory())).isEqualTo(TradeCaliberSettings.LedgerMode.SCOPED);
+        assertThat(auditCount(f.factory())).isEqualTo(1);
+    }
+
+    private Fixture fixture(String document) {
+        String id = UUID.randomUUID().toString().substring(0, 10);
+        String factory = "TR-A-" + id;
+        String other = "TR-B-" + id;
+        for (String name : List.of(factory, other)) {
+            var row = new Factory();
+            row.setId(name);
+            row.setName(name);
+            factories.saveAndFlush(row);
+        }
+        if (document != null) {
+            settings.saveAndFlush(FactorySettings.builder().factoryId(factory).productionSettings(document).build());
+        }
+        settings.saveAndFlush(FactorySettings.builder().factoryId(other).productionSettings(OTHERS).build());
+        return new Fixture(factory, other, account(factory, "factory_super_admin"));
+    }
+
+    private Account account(String factory, String role) {
+        var user = new User();
+        user.setFactoryId(factory);
+        user.setUsername(factory + "-" + role);
+        user.setPasswordHash("fixture-no-login");
+        user.setRoleCode(role);
+        long id = users.saveAndFlush(user).getId();
+        return new Account(factory, role, id, jwt.generateToken(id, factory, user.getUsername(), role));
+    }
+
+    private JsonNode recognize(Fixture f, String key, String value, String utterance) throws Exception {
+        var choices = call(f.admin(), get(route(f.factory()) + "/choices"), null, 200);
+        assertThat(choices).hasSize(3);
+        assertThat(choices.findValuesAsText("key")).containsExactlyInAnyOrder(LEDGER_KEY, PURCHASE_PRICE_KEY, CUSTOMER_AVERAGE_KEY);
+        String response = mapper.writeValueAsString(Map.of("status", "SELECTED", "key", key, "value", value,
+                "evidence", utterance));
+        when(model.chatWithThinking(anyString(), eq(utterance), eq(50))).thenReturn(modelOutput(response));
+        var recognized = call(f.admin(), post(route(f.factory()) + "/recognize"), Map.of("utterance", utterance), 200);
+        verify(model).chatWithThinking(anyString(), eq(utterance), eq(50));
+        assertThat(recognized.path("status").asText()).isEqualTo("RECOGNIZED");
+        return recognized.required("preview");
+    }
+
+    private ChatCompletionResponse modelOutput(String body) {
+        var response = new ChatCompletionResponse();
+        var choice = new ChatCompletionResponse.Choice();
+        choice.setMessage(new ChatCompletionResponse.Message("assistant", body, null, null));
+        choice.setFinishReason("stop");
+        response.setChoices(List.of(choice));
+        return response;
+    }
+
+    private static void assertPreview(JsonNode preview, String key, String oldValue, String target) {
+        assertThat(preview.at("/setting/key").asText()).isEqualTo(key);
+        assertThat(preview.at("/setting/reader").asText()).isNotBlank();
+        assertThat(preview.at("/setting/impact").asText()).isNotBlank();
+        assertThat(preview.at("/setting/allowedValues")).hasSize(2);
+        assertThat(preview.at("/plan/current/value/value").asText()).isEqualTo(oldValue);
+        assertThat(preview.at("/plan/current/value/source").asText()).isEqualTo("DEFAULT");
+        assertThat(preview.at("/plan/target/value").asText()).isEqualTo(target);
+        assertThat(preview.path("confirmationToken").asText()).isNotBlank();
+    }
+
+    private void assertRestored(Fixture f, JsonNode receipt, String key, String defaultValue) throws Exception {
+        assertThat(receipt.at("/current/value/value").asText()).isEqualTo(defaultValue);
+        assertThat(receipt.at("/current/value/source").asText()).isEqualTo("DEFAULT");
+        assertThat(precise(row(f.factory()).getProductionSettings()).has(key)).isFalse();
+        assertThat(precise(row(f.factory()).getProductionSettings())).isEqualTo(precise(OTHERS));
+        assertThat(precise(row(f.other()).getProductionSettings())).isEqualTo(precise(OTHERS));
+        assertThat(row(f.other()).getVersion()).isZero();
+        assertThat(auditCount(f.factory())).isEqualTo(2);
+        assertThat(auditCount(f.other())).isZero();
+    }
+
+    private JsonNode undo(Fixture f, JsonNode applied) throws Exception {
+        String id = applied.path("operationId").asText();
+        var undo = call(f.admin(), post(route(f.factory()) + "/receipts/" + id + "/undo"),
+                Map.of("utterance", "撤销刚才的配置"), 200);
+        // Simulate losing the HTTP confirm response and use the independent GET and retry.
+        confirm(f, undo);
+        var persisted = call(f.admin(), get(route(f.factory()) + "/receipts/" + undo.path("operationId").asText()), null, 200);
+        assertThat(persisted.path("undoOf").asText()).isEqualTo(id);
+        assertThat(confirm(f, undo)).isEqualTo(persisted);
+        return persisted;
+    }
+
+    private JsonNode preview(Fixture f, String key, String value, String text) throws Exception {
+        return call(f.admin(), post(route(f.factory()) + "/preview"), Map.of("key", key, "value", value, "utterance", text), 200);
+    }
+
+    private JsonNode confirm(Fixture f, JsonNode preview) throws Exception {
+        return confirmWithStatus(f, preview, 200);
+    }
+
+    private JsonNode confirmWithStatus(Fixture f, JsonNode preview, int code) throws Exception {
+        return call(f.admin(), post(route(f.factory()) + "/confirm"),
+                Map.of("confirmationToken", preview.path("confirmationToken").asText()), code);
+    }
+
+    private JsonNode call(Account account, MockHttpServletRequestBuilder request, Object body, int expected)
+            throws Exception {
+        request.header("Authorization", "Bearer " + account.token());
+        if (body != null) {
+            request.contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(body));
+        }
+        String result = mvc.perform(request).andExpect(status().is(expected)).andReturn().getResponse()
+                .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        return mapper.readTree(result).path("data");
+    }
+
+    private void invoice(String factory, String customer, long operator, String amount) {
+        var entry = new ArApTransaction();
+        entry.setFactoryId(factory);
+        entry.setTransactionNumber(UUID.randomUUID().toString());
+        entry.setTransactionType(ArApTransactionType.AR_INVOICE);
+        entry.setCounterpartyType(CounterpartyType.CUSTOMER);
+        entry.setCounterpartyId(customer);
+        entry.setCounterpartyName("客户");
+        entry.setAmount(new BigDecimal(amount));
+        entry.setBalanceAfter(new BigDecimal("99999"));
+        entry.setOperatedBy(operator);
+        entry.setTransactionDate(LocalDate.of(2026, 11, 10));
+        em.persist(entry);
+    }
+
+    private void assertLedger(Fixture fixture, Account account, String customerId, String mode, String net) {
+        Map<String, Object> summary = as(account, () -> ledger.customerSummary(fixture.factory(), customerId));
+        assertThat(summary.get(LEDGER_KEY).toString()).isEqualTo(mode);
+        if (net == null) {
+            assertThat(summary.get("pendingCollection")).isNull();
+        } else {
+            assertThat((BigDecimal) summary.get("pendingCollection")).isEqualByComparingTo(net);
+        }
+        assertThat(summary).doesNotContainKey("balanceAfter");
+    }
+
+    private String assertPurchaseCreate(Fixture f, PurchaseServiceImpl purchase, String supplier, String material,
+                                        String quantity, String mode, String source) {
+        var line = new CreatePurchaseOrderRequest.PurchaseOrderItemDTO();
+        line.setMaterialTypeId(material);
+        line.setQuantity(new BigDecimal(quantity));
+        line.setUnit("kg");
+        line.setUnitPrice(new BigDecimal("11"));
+        line.setTaxRate(new BigDecimal("13"));
+        line.setPriceSource("客户端标记");
+        var req = new CreatePurchaseOrderRequest();
+        req.setSupplierId(supplier);
+        req.setOrderDate(LocalDate.of(2026, 11, 10));
+        req.setItems(List.of(line));
+        var result = transactions.execute(tx -> purchase.createPurchaseOrder(f.factory(), req, f.admin().id()));
+        assertThat(result.getPurchasePriceSourceMode()).isEqualTo(mode);
+        var saved = items.findByPurchaseOrderId(result.getId()).getFirst();
+        assertThat(saved.getPriceSource()).isEqualTo(source);
+        assertThat(saved.getUnitPrice()).isEqualByComparingTo("11");
+        assertThat(saved.getReferencePrice()).isEqualByComparingTo("10");
+        return result.getId();
+    }
+
+    private void assertHeader(Fixture f, PurchaseServiceImpl purchase, String order, PurchaseOrderItem original,
+                              String mode, String source) {
+        var update = new UpdatePurchaseOrderRequest();
+        update.setRemark("只改表头");
+        var updated = transactions.execute(tx -> purchase.updateDraftOrder(f.factory(), order, update));
+        assertThat(updated.getPurchasePriceSourceMode()).isEqualTo(mode);
+        assertThat(updated.getRemark()).isEqualTo("只改表头");
+        var after = items.findByPurchaseOrderId(order).getFirst();
+        assertThat(after.getId()).isEqualTo(original.getId());
+        assertThat(after.getQuantity()).isEqualByComparingTo(original.getQuantity());
+        assertThat(after.getUnitPrice()).isEqualByComparingTo(original.getUnitPrice());
+        assertThat(after.getPriceSource()).isEqualTo(source);
+    }
+
+    private void addPrice(String factory, String customer, String item, String price) {
+        var header = new PriceList();
+        header.setId(UUID.randomUUID().toString());
+        header.setFactoryId(factory);
+        header.setName("价格表");
+        header.setCustomerId(customer);
+        header.setPriceType(customer == null ? "PURCHASE_PRICE" : "SELLING_PRICE");
+        header.setEffectiveFrom(LocalDate.of(2026, 1, 1));
+        em.persist(header);
+        var line = new PriceListItem();
+        line.setPriceListId(header.getId());
+        if (customer == null) line.setMaterialTypeId(item);
+        else line.setProductTypeId(item);
+        line.setItemName("测试商品");
+        line.setUnit("kg");
+        line.setStandardPrice(new BigDecimal(price));
+        em.persist(line);
+    }
+
+    private void addTrade(String factory, String customer, String product, String price, String quantity, int day) {
+        var line = new CustomerPriceHistory();
+        line.setFactoryId(factory);
+        line.setCustomerId(customer);
+        line.setProductTypeId(product);
+        line.setSourceSalesOrderId("SO-" + day);
+        line.setOrderDate(LocalDate.of(2026, 11, day));
+        line.setUnitPrice(new BigDecimal(price));
+        if (quantity != null) line.setQuantity(new BigDecimal(quantity));
+        line.setQuantityUnit("kg");
+        em.persist(line);
+    }
+
+    private void assertAverage(Fixture f, String mode, String average, int excluded) {
+        var result = prices.list(f.factory(), null, 1, 10, null);
+        assertThat(mapper.valueToTree(result).path(CUSTOMER_AVERAGE_KEY).asText()).isEqualTo(mode);
+        assertThat(result.getContent()).singleElement().satisfies(row -> {
+            assertThat(row.getAverageTradedPrice()).isEqualByComparingTo(average);
+            assertThat(row.getExcludedTradeCount()).isEqualTo(excluded);
+            assertThat(row.getLatestTradedPrice()).isEqualByComparingTo("99");
+        });
+    }
+
+    private static <T> T as(Account account, Supplier<T> call) {
+        var request = new MockHttpServletRequest();
+        request.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE,
+                new AuthenticatedActor(FACTORY_USER, account.id(), account.factory(), account.role()));
+        var attributes = new ServletRequestAttributes(request);
+        RequestContextHolder.setRequestAttributes(attributes);
+        try {
+            return call.get();
+        } finally {
+            RequestContextHolder.resetRequestAttributes();
+            attributes.requestCompleted();
+        }
+    }
+
+    private static JsonNode precise(String json) throws Exception {
+        return new ObjectMapper().enable(com.fasterxml.jackson.databind.DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+                .readTree(json);
+    }
+
+    private FactorySettings row(String id) { return settings.findByFactoryId(id).orElseThrow(); }
+
+    private int auditCount(String id) {
+        return jdbc.queryForObject("select count(*) from operation_logs where factory_id=? and action='AI_TRADE_CALIBER_CHANGE'",
+                Integer.class, id);
+    }
+
+    private static String route(String factory) { return "/api/mobile/" + factory + "/ai-config/trade-calibers"; }
+
+    record Fixture(String factory, String other, Account admin) {}
+    record Account(String factory, String role, long id, String token) {}
+}

@@ -25,7 +25,7 @@ class RuntimeToolPolicyLoaderTest {
         RuntimeToolPolicyManifest manifest = loader.loadDefault();
 
         assertThat(manifest.schemaVersion()).isEqualTo(1);
-        assertThat(manifest.expectedPolicyCount()).isEqualTo(16);
+        assertThat(manifest.expectedPolicyCount()).isEqualTo(17);
         assertThat(manifest.policies())
                 .extracting(RuntimeToolPolicyEntry::toolName)
                 .containsExactly(
@@ -44,7 +44,7 @@ class RuntimeToolPolicyLoaderTest {
                         "material_expired_query",
                         "smartbi_factory_analysis",
                         "alert_rule_toggle",
-                        "factory_shortage_config_update");
+                        "factory_shortage_config_update", "factory_trade_caliber_config_update");
         assertThat(manifest.policies()).allSatisfy(policy -> {
             assertThat(policy.provenance()).isEqualTo(DescriptorProvenance.EXPLICIT);
             assertThat(policy.requiredPermissions().isEmpty() && policy.allowedRoles().isEmpty())
@@ -140,7 +140,7 @@ class RuntimeToolPolicyLoaderTest {
         assertThat(manifest.policies())
                 .extracting(RuntimeToolPolicyEntry::toolName)
                 .noneMatch(name -> name.startsWith("restaurant_"));
-        assertThat(manifest.expectedPolicyCount()).isEqualTo(16);
+        assertThat(manifest.expectedPolicyCount()).isEqualTo(17);
     }
 
     @Test

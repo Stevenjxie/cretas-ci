@@ -421,6 +421,42 @@ class ToolRegistryTest {
         }
     }
 
+    @Test
+    void dedicatedToolKeepsNamedResolutionOutsideAllDiscoveryPaths() {
+        when(mockTool2.isGatewayOnly()).thenReturn(true);
+        when(mockTool1.workdeskRole()).thenReturn(WorkdeskRole.PURCHASER);
+        lenient().when(mockTool2.workdeskRole()).thenReturn(WorkdeskRole.PURCHASER);
+        setToolExecutors(List.of(mockTool1, mockTool2));
+        toolRegistry.init();
+
+        assertAll(
+                () -> assertSame(mockTool2, toolRegistry.getGatewayOnlyExecutor(TOOL_2_NAME).orElseThrow()),
+                () -> assertFalse(toolRegistry.hasExecutor(TOOL_2_NAME)),
+                () -> assertTrue(toolRegistry.getExecutor(TOOL_2_NAME).isEmpty()),
+                () -> assertEquals(List.of(TOOL_1_NAME), toolRegistry.getAllToolNames()),
+                () -> assertEquals(List.of(mockTool1), List.copyOf(toolRegistry.getAllExecutors())),
+                () -> assertEquals(List.of(mockTool1), toolRegistry.getExecutorsByWorkdeskRole(WorkdeskRole.PURCHASER)),
+                () -> assertEquals(Map.of("test", List.of(TOOL_1_NAME)), toolRegistry.getToolsByCategory()),
+                () -> assertEquals(Set.of(TOOL_1_NAME), toolRegistry.getToolNamesByActionType(ToolExecutor.ActionType.READ)),
+                () -> assertEquals(Set.of(TOOL_1_NAME), toolRegistry.getToolNamesByRiskLevel(ToolExecutor.RiskLevel.LOW)),
+                () -> assertVisibleNormalTool(toolRegistry.getAllToolDefinitions()),
+                () -> assertVisibleNormalTool(toolRegistry.getToolDefinitionsForRole("factory_super_admin")),
+                () -> assertVisibleNormalTool(toolRegistry.getToolDefinitionsForDomains(
+                        Set.of("test_"), Set.of(), "factory_super_admin")),
+                () -> assertVisibleNormalTool(toolRegistry.getToolDefinitionsLimited(10)),
+                () -> assertVisibleNormalTool(toolRegistry.getToolDefinitionsByActionType(ToolExecutor.ActionType.READ)),
+                () -> assertVisibleNormalTool(toolRegistry.getToolDefinitionsByRiskLevel(ToolExecutor.RiskLevel.LOW)),
+                () -> assertVisibleNormalTool(toolRegistry.getToolDefinitionsFiltered(null, null)),
+                () -> assertVisibleNormalTool(toolRegistry.getToolsForFactory("TEST-A")));
+        assertFalse(toolRegistry.registerExternal(TOOL_2_NAME, mockTool1));
+        toolRegistry.clear();
+        assertTrue(toolRegistry.getGatewayOnlyExecutor(TOOL_2_NAME).isEmpty());
+    }
+
+    private static void assertVisibleNormalTool(List<Tool> tools) {
+        assertEquals(List.of(TOOL_1_NAME), tools.stream().map(tool -> tool.getFunction().getName()).toList());
+    }
+
     // ==================== Helper Methods ====================
 
     private void setToolExecutors(List<ToolExecutor> executors) {

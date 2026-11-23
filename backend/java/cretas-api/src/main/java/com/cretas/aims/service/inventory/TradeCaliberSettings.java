@@ -22,6 +22,10 @@ public class TradeCaliberSettings {
     public enum PurchasePriceMode { SERVER_DETERMINED, CLIENT_PRESERVED }
     public enum CustomerAverageMode { QUANTITY_WEIGHTED, SIMPLE }
 
+    public static final LedgerMode LEDGER_DEFAULT = LedgerMode.SCOPED;
+    public static final PurchasePriceMode PURCHASE_PRICE_DEFAULT = PurchasePriceMode.SERVER_DETERMINED;
+    public static final CustomerAverageMode CUSTOMER_AVERAGE_DEFAULT = CustomerAverageMode.QUANTITY_WEIGHTED;
+
     private static final JsonMapper JSON = JsonMapper.builder()
             .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
@@ -29,15 +33,15 @@ public class TradeCaliberSettings {
     private final FactorySettingsRepository repository;
 
     public LedgerMode ledgerMode(String factoryId) {
-        return read(factoryId, LEDGER_KEY, LedgerMode.SCOPED);
+        return read(factoryId, LEDGER_KEY, LEDGER_DEFAULT);
     }
 
     public PurchasePriceMode purchasePriceMode(String factoryId) {
-        return read(factoryId, PURCHASE_PRICE_KEY, PurchasePriceMode.SERVER_DETERMINED);
+        return read(factoryId, PURCHASE_PRICE_KEY, PURCHASE_PRICE_DEFAULT);
     }
 
     public CustomerAverageMode customerAverageMode(String factoryId) {
-        return read(factoryId, CUSTOMER_AVERAGE_KEY, CustomerAverageMode.QUANTITY_WEIGHTED);
+        return read(factoryId, CUSTOMER_AVERAGE_KEY, CUSTOMER_AVERAGE_DEFAULT);
     }
 
     private <E extends Enum<E>> E read(String factoryId, String key, E defaultMode) {

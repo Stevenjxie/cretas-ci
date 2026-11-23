@@ -121,11 +121,15 @@ class FactoryShortageConfigPostgresContractTest {
 
         @Bean
         HibernatePropertiesCustomizer narrowSchema() {
+            return createOnly(TABLES);
+        }
+
+        static HibernatePropertiesCustomizer createOnly(Set<String> tables) {
             return properties -> properties.put("hibernate.hbm2ddl.schema_filter_provider",
                     new SchemaFilterProvider() {
                         private final SchemaFilter filter = new SchemaFilter() {
                             @Override public boolean includeNamespace(Namespace namespace) { return true; }
-                            @Override public boolean includeTable(Table table) { return TABLES.contains(table.getName()); }
+                            @Override public boolean includeTable(Table table) { return tables.contains(table.getName()); }
                             @Override public boolean includeSequence(
                                     org.hibernate.boot.model.relational.Sequence sequence) { return true; }
                         };

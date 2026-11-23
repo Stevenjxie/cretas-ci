@@ -2,7 +2,7 @@
 # LEGACY_INFERRED, or APPROVED metadata lacking both permissions and allowed roles, remains review debt.
 # This inventory is an independent source-audit truth and is never sufficient by itself to execute.
 schemaVersion: 1
-expectedToolCount: 502
+expectedToolCount: 503
 expectedLegacyCount: 461
 descriptors:
   - toolName: "gate_diagnose_batch"
@@ -10080,6 +10080,27 @@ descriptors:
     allowedRoles: [factory_super_admin, permission_admin]
     version: "1.0.0"
     domainTags: ["factory-config", "production", "shortage"]
+    overrideFlags:
+      actionType: true
+      riskLevel: true
+      supportsPreview: true
+      requiresPermission: true
+      hasPermission: true
+      requiredPermissions: true
+      version: true
+      domainTags: true
+    governanceStatus: APPROVED
+  - toolName: "factory_trade_caliber_config_update"
+    implementationClass: "com.cretas.aims.ai.tool.impl.config.FactoryTradeCaliberConfigTool"
+    provenance: EXPLICIT
+    actionType: UPDATE
+    riskLevel: MEDIUM
+    supportsPreview: true
+    requiresPermission: true
+    requiredPermissions: []
+    allowedRoles: [factory_super_admin, permission_admin]
+    version: "1.0.0"
+    domainTags: ["factory-config", "trade", "caliber"]
     overrideFlags:
       actionType: true
       riskLevel: true
