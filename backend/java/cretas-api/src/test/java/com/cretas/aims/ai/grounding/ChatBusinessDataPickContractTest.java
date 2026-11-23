@@ -26,7 +26,19 @@ class ChatBusinessDataPickContractTest {
             "哪条产线不良率最高，为什么？",
             "哪款产品毛利最低，什么原因？",
             "哪一批原料质检不合格，为什么？",
-            "哪天出货最多，什么原因？"})
+            "哪天出货最多，什么原因？",
+            "应收哪张单逾期最久，什么原因？",
+            "哪个产品的生产成本最高，为什么？",
+            "哪个车间损耗最高，为什么？",
+            "哪个仓库入库最多，为什么？",
+            "哪家门店销量最低，为什么？",
+            "哪个品类销量最差，为什么？",
+            "哪个班组产能最低，为什么？",
+            "哪个工序损耗最大，为什么？",
+            "哪个月销售最低，为什么？",
+            "哪个季度利润最低，为什么？",
+            "哪几笔应收逾期最久，为什么？",
+            "哪些重点客户应收逾期，为什么？"})
     void namedRecordQuestionWithWhyIsABusinessQuestion(String input) {
         assertThat(ChatBusinessFactGuard.isBusinessQuestion(input)).isTrue();
     }
@@ -54,6 +66,18 @@ class ChatBusinessDataPickContractTest {
             "为什么要做质检？",
             "质检要注意什么？"})
     void conceptAndHowToQuestionsRemainConsultation(String input) {
+        assertThat(ChatBusinessFactGuard.isBusinessQuestion(input)).isFalse();
+    }
+
+    @ParameterizedTest(name = "生产成本分类咨询「{0}」")
+    @ValueSource(strings = {
+            "生产成本分哪几类，为什么这样分类？",
+            "生产成本通常分哪几类，分类依据是什么？",
+            "生产成本一般分为哪几类？",
+            "生产成本有哪几类",
+            "生产成本可以划分为哪些类别，为什么要这样分？",
+            "生产成本分哪些费用类别，什么原因？"})
+    void productionCostClassificationIsNotARecordQuery(String input) {
         assertThat(ChatBusinessFactGuard.isBusinessQuestion(input)).isFalse();
     }
 }

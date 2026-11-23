@@ -1,6 +1,7 @@
 package com.cretas.aims.config;
 
 import com.cretas.aims.ai.capability.UnsupportedCapabilityRegistry;
+import com.cretas.aims.ai.grounding.ChatBusinessFactGuard;
 import com.cretas.aims.entity.config.AIIntentConfig;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
@@ -7624,6 +7625,10 @@ public class IntentKnowledgeBase {
         }
 
         String trimmedInput = input.trim().toLowerCase();
+
+        if (ChatBusinessFactGuard.isProductionCostClassificationQuestion(trimmedInput)) {
+            return QuestionType.GENERAL_QUESTION;
+        }
 
         // 1. 检测闲聊/问候
         for (String indicator : conversationalIndicators) {

@@ -40,6 +40,7 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -97,9 +98,10 @@ class FinanceOverdueReceivableEntryContractTest {
     /** 模型自由回答里编的本厂数 (线上被护栏剔掉的那类)。 */
     private static final String FABRICATED = "演示·上海连锁餐饮逾期 8514 元，建议先催它。催款一般先电话对账。";
 
-    @Test
-    void workdeskListsAllOverdueCustomersAndTheirTotalsWithRealTool() throws Exception {
-        String text = runRealOverdueTool(QUESTION, true, List.of(
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(Entry.class)
+    void bothEntriesListAllOverdueCustomersAndTheirTotalsWithRealTool(Entry entry) throws Exception {
+        String text = runRealOverdueTool(entry, QUESTION, true, List.of(
                 overdueDoc("AR-1", "SH", "演示·上海连锁餐饮", "8514", 45),
                 overdueDoc("AR-2", "SH", "演示·上海连锁餐饮", "6912", 31),
                 overdueDoc("AR-3", "NJ", "演示·南京食品经销商", "33000", 70),
@@ -111,6 +113,19 @@ class FinanceOverdueReceivableEntryContractTest {
         assertThat(text).as("催收前三张之外的客户也须列出客户级逾期余额")
                 .contains("演示·苏州精品商超：¥17424.00",
                         "演示·上海连锁餐饮：¥15426.00", "演示·南京食品经销商：¥33516.00");
+    }
+
+    @ParameterizedTest(name = "{0}「{1}」")
+    @CsvSource({
+            "WORKDESK_EXECUTE, 应收哪张单逾期最久，什么原因？",
+            "WORKDESK_EXECUTE, 应收里先催哪几张，为什么？",
+            "CREW_ASK, 应收哪张单逾期最久，什么原因？",
+            "CREW_ASK, 应收里先催哪几张，为什么？"
+    })
+    void recordReasonQuestionStillQueriesRealReceivables(Entry entry, String question) throws Exception {
+        String text = runRealOverdueTool(entry, question, false, List.of(
+                overdueDoc("AR-1", "C-1", "逾期客户", "100", 30)));
+        assertThat(text).contains("单号 AR-1", "¥100.00", "理由：");
     }
 
     @Test
@@ -164,6 +179,11 @@ class FinanceOverdueReceivableEntryContractTest {
 
     private String runRealOverdueTool(String question, boolean hasCustomerBalance,
                                       List<ArApTransaction> invoices) throws Exception {
+        return runRealOverdueTool(Entry.WORKDESK_EXECUTE, question, hasCustomerBalance, invoices);
+    }
+
+    private String runRealOverdueTool(Entry entry, String question, boolean hasCustomerBalance,
+                                      List<ArApTransaction> invoices) throws Exception {
         StreamTurnCollectorEntryParityContractTest.Harness h = harness();
         h.useRealDispatch();
         ResultFormatterServiceImpl formatter = new ResultFormatterServiceImpl();
@@ -201,13 +221,12 @@ class FinanceOverdueReceivableEntryContractTest {
         when(h.toolRegistry.getExecutor(tool.getToolName())).thenReturn(Optional.of(tool));
         h.recognizerAnswers(recognized(ar, question));
 
-        IntentExecuteResponse response = h.sendThroughFacade(IntentExecuteRequest.builder()
-                .userInput(question).sessionId("workdesk-overdue-customers").mode("READ").build());
+        Shown shown = send(h, entry, question);
 
         verify(transactions).findOverdueReceivables(FACTORY, cutoff);
-        assertThat(response.getStatus()).isEqualTo("SUCCESS");
-        assertThat(response.getIntentCode()).isEqualTo(AR_INTENT);
-        return response.getFormattedText();
+        assertThat(shown.status).isEqualTo("SUCCESS");
+        assertThat(shown.intentCode).isEqualTo(AR_INTENT);
+        return shown.text;
     }
 
     private static ArApTransaction overdueDoc(String number, String customerId, String customerName,
@@ -254,6 +273,39 @@ class FinanceOverdueReceivableEntryContractTest {
                 + h.guard.total(SseStreamingService.MINI_FACT_GUARD_SITE)).as("查询结果不走闲聊护栏").isZero();
     }
 
+    @ParameterizedTest(name = "{0}「{1}」")
+    @CsvSource({
+            "WORKDESK_EXECUTE, 生产成本分哪几类，为什么这样分类？",
+            "WORKDESK_EXECUTE, 生产成本通常分哪几类，分类依据是什么？",
+            "WORKDESK_EXECUTE, 生产成本一般分为哪几类？",
+            "WORKDESK_EXECUTE, 生产成本分哪些费用类别，什么原因？",
+            "WORKDESK_EXECUTE, 生产成本有哪几类",
+            "WORKDESK_EXECUTE, 生产成本可以划分为哪些类别，为什么要这样分？",
+            "CREW_ASK, 生产成本分哪几类，为什么这样分类？",
+            "CREW_ASK, 生产成本通常分哪几类，分类依据是什么？",
+            "CREW_ASK, 生产成本一般分为哪几类？",
+            "CREW_ASK, 生产成本分哪些费用类别，什么原因？",
+            "CREW_ASK, 生产成本有哪几类",
+            "CREW_ASK, 生产成本可以划分为哪些类别，为什么要这样分？"
+    })
+    void costClassificationGoesDirectlyToConsultationWithoutTools(Entry entry, String question) throws Exception {
+        StreamTurnCollectorEntryParityContractTest.Harness h = harness();
+        String reply = "生产成本通常按经济用途分为直接材料、直接人工和制造费用。";
+        F006BossQuestionClient mini = miniAnswers(h, reply);
+        h.chatReplies(reply);
+        AIIntentConfig cost = h.intent("INCOME_STATEMENT_QUERY", "利润表查询", "income_statement_query",
+                ToolExecutor.AccessMode.READ);
+        cost.setRequiredPermission("finance:read");
+        h.recognizerAnswers(recognized(cost, question));
+
+        Shown shown = send(h, entry, question);
+
+        assertThat(h.executedIntents).as("工具调用零次").isEmpty();
+        assertThat(h.recognitionCalls()).as("咨询直接回答，不进事实识别").isZero();
+        assertThat(invocations(mini, "stream") + h.llmChatCalls()).as("咨询模型调用一次").isEqualTo(1);
+        assertThat(shown.text).isEqualTo(reply);
+    }
+
     @ParameterizedTest(name = "{0}")
     @EnumSource(Entry.class)
     @DisplayName("阴性对照: 「怎么判断应收先催哪几张单？」是咨询, 仍由本地模型自由回答, 编的本厂数仍被护栏剔掉")
@@ -292,7 +344,7 @@ class FinanceOverdueReceivableEntryContractTest {
 
     // ------------------------------------------------------------------ harness
 
-    private record Shown(String intentCode, String text) { }
+    private record Shown(String status, String intentCode, String text) { }
 
     private static StreamTurnCollectorEntryParityContractTest.Harness harness() {
         StreamTurnCollectorEntryParityContractTest.Harness h = new StreamTurnCollectorEntryParityContractTest.Harness(
@@ -335,7 +387,8 @@ class FinanceOverdueReceivableEntryContractTest {
             // useWorkdeskIntent.ts: userInput + 前端生成的 sessionId + mode READ
             IntentExecuteResponse r = h.sendThroughFacade(IntentExecuteRequest.builder()
                     .userInput(input).sessionId("workdesk-session-1").mode("READ").build());
-            return new Shown(r.getIntentCode(), r.getFormattedText() != null ? r.getFormattedText() : r.getMessage());
+            return new Shown(r.getStatus(), r.getIntentCode(),
+                    r.getFormattedText() != null ? r.getFormattedText() : r.getMessage());
         }
         com.cretas.aims.service.impl.IntentExecutorServiceImpl facade = h.facade();
         ReflectionTestUtils.setField(h.sse, "legacyExitMetrics",
@@ -365,7 +418,7 @@ class FinanceOverdueReceivableEntryContractTest {
                     .getData();
         }
         assertThat(invocations(items, "saveAndFlush")).as("读问题不交办 (没有写数字班组工作项)").isZero();
-        return new Shown(view.intentCode(), view.text());
+        return new Shown(view.status(), view.intentCode(), view.text());
     }
 
     private static long invocations(Object mockOrSpy, String method) {

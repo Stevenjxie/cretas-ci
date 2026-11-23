@@ -108,16 +108,26 @@ public class ChatBusinessFactGuard {
     /** 点名对象的句子里, 这些仍说明是在问规范 / 概念 (「生产 X 要遵循哪些标准」「哪些添加剂禁止」), 不是查本厂记录。 */
     private static final Pattern PICK_CONCEPT = Pattern.compile("范围|标准|规定|规范|法规|禁止|职责|负责");
 
+    // 整句匹配保留附带金额或本厂记录查询的问法。
+    private static final Pattern PRODUCTION_COST_CLASSIFICATION_QUESTION = Pattern.compile(
+            "生产成本(?:通常|一般|可以)?(?:分为?|划分为?|有)(?:哪几类|哪些(?:费用)?类别)"
+                    + "(?:[，,。？?\\s]*(?:为什么(?:要)?(?:这样|这么)(?:分类|分)"
+                    + "|分类依据是什么|什么原因))?[。？?]*");
+
+    public static boolean isProductionCostClassificationQuestion(String input) {
+        return input != null && PRODUCTION_COST_CLASSIFICATION_QUESTION.matcher(input.strip()).matches();
+    }
+
     /**
      * 这句话是不是在问业务情况 / 业务数字。是 ⇒ 调用方不许把它交给纯闲聊模型。
      * 「外卖」这类含「卖」的非业务词先剥掉; 咨询句 (怎么降低成本 / 如何提高合格率 / 怎么创建订单) 先判非业务。
      *
-     * <p>唯一的例外 (BP4-48): 点名要哪几个业务对象 ({@link #DATA_PICK}) + 业务主语 + 问原因 (为什么 / 什么原因) 时,
+     * <p>生产成本的分类定义属于咨询。点名要哪几个业务对象 ({@link #DATA_PICK}) + 业务主语 + 问原因 (为什么 / 什么原因) 时,
      * 只剥掉问原因的词再判咨询 —— 其余概念词 (区别 / 意思 / 职责 / 温度 / 在哪 / 标准…) 和怎么做 / 建议照常否决。
-     * 不带问原因词的句子判定与改前完全相同。
+     * 除生产成本分类整句外，不带问原因词的句子判定保持不变。
      */
     public static boolean isBusinessQuestion(String input) {
-        if (input == null || input.isBlank()) return false;
+        if (input == null || input.isBlank() || isProductionCostClassificationQuestion(input)) return false;
         String s = input.toLowerCase().replaceAll("\\s+", "").replace("外卖", "").replace("买卖", "");
         boolean subject = QUESTION_SUBJECT.matcher(s).find();
         if (subject && DATA_PICK.matcher(s).find() && REASON_ASK.matcher(s).find()) {
