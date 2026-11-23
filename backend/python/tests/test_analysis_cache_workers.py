@@ -575,6 +575,32 @@ async def test_review_2064_r2_month_sentence_does_not_block_reuse(analysis_cache
             token = result["cacheToken"]
 
 
+@pytest.mark.parametrize("case", ["synthesis-json", "synthesis-sse"])
+@pytest.mark.parametrize(("locale", "narrative"), [
+    ("en-US", "Revenue in Mar. 40 CNY is the verified figure for this period."),
+    ("it-IT", "Il fatturato a mar. 40 EUR è il dato verificato per questo periodo."),
+], ids=["english", "italian"])
+async def test_month_abbreviation_amount_is_not_replaced_at_http_entry(analysis_cache, case, locale, narrative):
+    if isinstance(analysis_cache, MemoryCache):
+        pytest.skip("requires private Redis for process evidence")
+    namespace = {name: getattr(storage, name) for name in ("_VALUES", "_INDEX", "_SEQUENCE", "_REVOKED")}
+    method, path, _, _ = CASES[case]
+    body = {"question": "综合分析所选窗口的生产情况，说明主要变化。",
+            "start_date": "2026-06-01", "end_date": "2026-06-30"}
+    auth = {**headers(), "Accept-Language": locale}
+    with worker(os.environ["SMARTBI_TEST_ANALYSIS_REDIS_URL"], namespace) as handle:
+        status, raw, calls, _ = request(
+            handle, method, path, body, data=40, auth=auth, generation=f"review-2064-r2-verbatim|{narrative}",
+        )
+    assert status == 200 and calls == 1
+    if case == "synthesis-sse":
+        frames = [frame.splitlines() for frame in raw.strip().split("\n\n")]
+        result = next(json.loads(frame[1][6:]) for frame in frames if frame[0] == "event: done")
+    else:
+        result = json.loads(raw)
+    assert result["source"] == "llm" and result["answer"] == narrative, result
+
+
 @pytest.mark.timeout(120)
 async def test_review_2055_internal_dashboard_without_role_uses_its_own_locale_cache(analysis_cache):
     if isinstance(analysis_cache, MemoryCache):

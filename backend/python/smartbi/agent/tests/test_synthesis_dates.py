@@ -54,6 +54,30 @@ def test_only_current_cutoff_claims_are_checked(locale, invalid, allowed):
     assert narrative_date_error(allowed, OCTOBER, locale) is None
 
 
+@pytest.mark.parametrize(("locale", "answer"), [
+    ("en-US", "Revenue in Mar. 40 CNY is verified."),
+    ("en-US", "Review the records in Mar. 40 CNY, then compare."),
+    ("it-IT", "Il ricavo a mar. 40 EUR è verificato."),
+    ("it-IT", "Il fatturato di ago. 99 EUR è verificato."),
+])
+def test_month_abbreviation_before_an_amount_is_not_a_date(locale, answer):
+    assert narrative_date_error(answer, OCTOBER, locale) is None
+
+
+@pytest.mark.parametrize(("locale", "answer"), [
+    ("en-US", "The sale closed on Feb. 30."),
+    ("en-US", "The sale closed on Nov. 31, 2026."),
+    ("it-IT", "La vendita è del nov. 31."),
+    ("en-US", "The sale closed on November 32, 2026."),
+    ("en-US", "The sale closed on Nov. 32, 2026."),
+    ("en-US", "The sale closed on Nov. 32nd."),
+    ("it-IT", "La vendita è del novembre 32, 2026."),
+    ("it-IT", "La vendita è del nov. 32, 2026."),
+])
+def test_impossible_abbreviated_day_up_to_31_is_still_a_calendar_error(locale, answer):
+    assert narrative_date_error(answer, OCTOBER, locale) == "calendar"
+
+
 def test_reporting_months_are_not_interpreted_as_days():
     assert narrative_date_error("October 2026, novembre 2026, 2026年2月，2026-11", OCTOBER, "it-IT") is None
 

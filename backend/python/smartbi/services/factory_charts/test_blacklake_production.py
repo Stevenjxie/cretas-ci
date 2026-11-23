@@ -3,6 +3,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 import json
 import os
+import re
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -491,3 +492,55 @@ async def test_offline_dispatch_snapshot_replay(blacklake_app):
         Path(path).write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
         Path(path).with_name("browser-fixtures.json").write_text(
             json.dumps(preview, ensure_ascii=False), encoding="utf-8")
+
+
+_CUSTOM_STAGE = "砍排修油"
+_HAN = re.compile(r"[㐀-鿿]")
+_ZH_ANSWERS = {
+    4: ["11 月各工序良品量按 2 种单位列出，共 4 个分项。",
+        "KG：切配 15.75 KG；成品入库 16.00 KG。", "盒：包装 4 盒；砍排修油 3 盒。"],
+    5: ["11 月各工序不良数量按 2 种单位列出，共 4 个分项。",
+        "KG：切配 0.25 KG；成品入库 1.50 KG。", "盒：包装 1 盒；砍排修油 1 盒。",
+        "按 KG 计，成品入库的不良数量最高，可先核对11 月这道工序的黑湖不良报工单。",
+        "按 盒 计，包装的不良数量最高，可先核对11 月这道工序的黑湖不良报工单。"],
+    6: ["11 月各工序不良率按 2 种单位列出，共 4 个分项。",
+        "KG：切配 1.562%；成品入库 8.571%。", "盒：包装 20%；砍排修油 25%。",
+        "按 KG 计，成品入库的不良率最高，可先核对11 月这道工序的黑湖不良报工单。",
+        "按 盒 计，砍排修油的不良率最高，可先核对11 月这道工序的黑湖不良报工单。"],
+    11: ["黑湖数据不含投入量，无法计算出成率。"],
+}
+
+
+def _numbers(lines):
+    return [number.replace(",", ".") for number in re.findall(r"\d+(?:[.,]\d+)?", "\n".join(lines))]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("locale", ("zh-CN", "en-US", "it-IT"))
+@pytest.mark.parametrize("n", (4, 5, 6, 11))
+async def test_blacklake_foreign_answers_translate_generic_units_and_stages(blacklake_app, monkeypatch, n, locale):
+    app, rows, _, _ = blacklake_app
+    rows.append(_report("2026-11-16", "other", "其他产品", _CUSTOM_STAGE, "盒", 3, 1))
+    model = AsyncMock(side_effect=AssertionError("clear report intent must bypass general planner"))
+    monkeypatch.setattr("common.llm_router.call_chain", model)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post(f"{PREFIX}/factory-analysis", headers={"Accept-Language": locale}, json={
+            "source": "business", "question": _QUESTIONS[n - 1], "year": 2026, "period_type": "all"})
+    assert response.status_code == 200, response.text
+    data = response.json()["data"]
+    model.assert_not_awaited()
+    lines = data["answer"].splitlines()
+    if locale == "zh-CN":
+        assert lines == _ZH_ANSWERS[n]  # Chinese answers stay verbatim.
+        return
+    assert data["status"] == "answered" and len(lines) == len(_ZH_ANSWERS[n])
+    # Only customer-defined stage names (fixture 切配 and the added one) may keep Han characters.
+    assert not _HAN.search(data["answer"].replace(_CUSTOM_STAGE, "").replace("切配", "")), data["answer"]
+    # Numbers are the same as in the Chinese answer (decimal comma aside).
+    if n != 11:
+        assert _numbers(lines[1:3]) == _numbers(_ZH_ANSWERS[n][1:3])
+        assert _CUSTOM_STAGE in lines[2]
+        words = {"en-US": ("boxes", "packaging"), "it-IT": ("scatole", "confezionamento")}[locale]
+        assert all(word in lines[2] for word in words)
+        assert "1 box" in lines[2] if (n, locale) == (5, "en-US") else True
+        assert "1 scatola;" in lines[2] if (n, locale) == (5, "it-IT") else True

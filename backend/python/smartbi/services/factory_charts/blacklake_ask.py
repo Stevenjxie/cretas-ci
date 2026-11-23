@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from decimal import Decimal, ROUND_HALF_UP
 from functools import partial
 
-from common.ai_output_language import DEFAULT_AI_LOCALE
+from common.ai_output_language import _GLOSSARY, DEFAULT_AI_LOCALE
 from smartbi.services.external_production import FINISHED_PROCESS, SOURCE_KEY, UNAVAILABLE_MESSAGE, defect_rate
 
 from .planner_catalog import _UNIT_SCOPE, _unit
@@ -44,6 +44,29 @@ STAGE_LABELS = {
     "出料": ("出料", "Material output", "Uscita del materiale"),
 }
 _COUNT_UNITS = {"件", "盒", "袋", "包", "箱", "瓶", "桶", "支", "个"}
+# Display-only wording for generic Chinese count units: (en singular, en plural, it singular, it plural).
+# Unit group keys, structured fields and numbers keep the source value.
+_UNIT_WORDS = {
+    "件": ("piece", "pieces", "pezzo", "pezzi"),
+    "个": ("piece", "pieces", "pezzo", "pezzi"),
+    "支": ("piece", "pieces", "pezzo", "pezzi"),
+    "盒": ("box", "boxes", "scatola", "scatole"),
+    "袋": ("bag", "bags", "sacchetto", "sacchetti"),
+    "包": ("pack", "packs", "confezione", "confezioni"),
+    "箱": ("case", "cases", "cartone", "cartoni"),
+    "瓶": ("bottle", "bottles", "bottiglia", "bottiglie"),
+    "桶": ("barrel", "barrels", "fusto", "fusti"),
+}
+# Only generic stage names are translated; customer-defined stage names stay verbatim.
+_GENERIC_STAGES = ("包装",)
+
+
+def unit_label(unit, locale, singular=False):
+    words = _UNIT_WORDS.get(unit)
+    if locale == DEFAULT_AI_LOCALE or words is None:
+        return unit
+    offset = 0 if locale == "en-US" else 2
+    return words[offset + (0 if singular else 1)]
 
 
 @dataclass(frozen=True)
@@ -224,12 +247,13 @@ def _value(value, unit, metric, locale):
     number = f"{displayed:,.{places}f}"
     if locale == "it-IT":
         number = number.translate(str.maketrans(".,", ",."))
-    return f"{number} {unit}"
+    return f"{number} {unit_label(unit, locale, singular=displayed == 1)}"
 
 
 def render(question, intent, selected, catalog, period, locale=DEFAULT_AI_LOCALE):
     tr = partial(localized_text, locale)
     value_text = partial(_value, locale=locale)
+    shown = partial(unit_label, locale=locale)
     separator = tr("；", "; ", "; ")
     colon = tr("：", ": ", ": ")
     stop = tr("。", ".", ".")
@@ -252,8 +276,8 @@ def render(question, intent, selected, catalog, period, locale=DEFAULT_AI_LOCALE
                     comparison = tr("相同", "matched finished goods receipts",
                                     "è uguale a quella del carico dei prodotti finiti")
                 differences.append(tr(f"按 {unit} 计，出料良品量比成品入库{comparison}",
-                                       f"In {unit}, good quantity at material output {comparison}",
-                                       f"In {unit}, la quantità conforme in uscita {comparison}"))
+                                       f"In {shown(unit)}, good quantity at material output {comparison}",
+                                       f"In {shown(unit)}, la quantità conforme in uscita {comparison}"))
         if not rows:
             return None
         return separator.join(differences) + stop if differences else tr(
@@ -267,8 +291,8 @@ def render(question, intent, selected, catalog, period, locale=DEFAULT_AI_LOCALE
             value = max(row["value"] for row in points)
             dates = tr("、", ", ", ", ").join(row["label"] for row in points if row["value"] == value)
             amount = value_text(value, unit, intent.metric)
-            readings.append(tr(f"按 {unit} 计是 {dates}，为 {amount}", f"in {unit}, {dates} ({amount})",
-                               f"in {unit}, {dates} ({amount})"))
+            readings.append(tr(f"按 {unit} 计是 {dates}，为 {amount}", f"in {shown(unit)}, {dates} ({amount})",
+                               f"in {shown(unit)}, {dates} ({amount})"))
         headline = tr(f"{period}成品入库不良数量最多的日期", f"{period}dates with the most defects at finished goods receipt",
                       f"{period}date con più non conformità al carico dei prodotti finiti")
         return headline + colon + separator.join(readings) + stop if readings else None
@@ -279,7 +303,7 @@ def render(question, intent, selected, catalog, period, locale=DEFAULT_AI_LOCALE
         if intent.kind == "finished" and re.search(r"累计|整月|总不良率", question):
             defects = _rows_by_unit(catalog, "finished.defects", intent.unit)
             readings = [
-                tr(f"按 {unit} 计为 ", f"in {unit}, ", f"in {unit}, ")
+                tr(f"按 {unit} 计为 ", f"in {shown(unit)}, ", f"in {shown(unit)}, ")
                 + value_text(defect_rate(sum(row["value"] for row in points),
                                      sum(row["value"] for row in defects[unit])), unit, intent.metric)
                 for unit, points in counts.items() if unit in defects
@@ -300,8 +324,8 @@ def render(question, intent, selected, catalog, period, locale=DEFAULT_AI_LOCALE
             names = tr("、", ", ", ", ").join(row["label"].split(" · ", 1)[0]
                                              for row in points if row["value"] == top)
             amount = value_text(top, unit, "good")
-            leaders.append(tr(f"{unit}组是{names}（{amount}）", f"{unit} group: {names} ({amount})",
-                              f"gruppo {unit}: {names} ({amount})"))
+            leaders.append(tr(f"{unit}组是{names}（{amount}）", f"{shown(unit)} group: {names} ({amount})",
+                              f"gruppo {shown(unit)}: {names} ({amount})"))
         headline = tr(f"{period}成品入库良品量最多的产品", f"{period}products with the highest good quantity at receipt",
                       f"{period}prodotti con la maggiore quantità conforme al carico")
         first = headline + colon + separator.join(leaders) + stop
@@ -324,10 +348,14 @@ def render(question, intent, selected, catalog, period, locale=DEFAULT_AI_LOCALE
                        "in ogni giorno con registrazioni.")
 
     def point_label(label):
-        return tr(*STAGE_LABELS[label]) if intent.kind == "process" and label in STAGE_LABELS else label
+        if intent.kind != "process":
+            return label
+        if label in STAGE_LABELS:
+            return tr(*STAGE_LABELS[label])
+        return tr(label, _GLOSSARY[label]["en-US"], _GLOSSARY[label]["it-IT"]) if label in _GENERIC_STAGES else label
 
     detail = [
-        unit + colon + separator.join(
+        shown(unit) + colon + separator.join(
             f"{point_label(row['label'])} {value_text(row['value'], unit, intent.metric)}" for row in points
         ) + stop
         for unit, points in rows.items()
@@ -340,8 +368,8 @@ def render(question, intent, selected, catalog, period, locale=DEFAULT_AI_LOCALE
                 stage = point_label(high["label"])
                 detail.append(tr(
                     f"按 {unit} 计，{stage}的{metric}最高，可先核对{period}这道工序的黑湖不良报工单。",
-                    f"{period}the highest {metric} in {unit} was at {stage}. Review that stage's Blacklake defect records first.",
-                    f"{period}il valore più alto per {metric} in {unit} è stato registrato nella fase {stage}. "
+                    f"{period}the highest {metric} in {shown(unit)} was at {stage}. Review that stage's Blacklake defect records first.",
+                    f"{period}il valore più alto per {metric} in {shown(unit)} è stato registrato nella fase {stage}. "
                     "Verificare prima le registrazioni di non conformità di Blacklake per questa fase.",
                 ))
     return "\n".join([first, *detail])
