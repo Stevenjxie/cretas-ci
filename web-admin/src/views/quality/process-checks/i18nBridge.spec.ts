@@ -8,6 +8,7 @@ import type { ProcessCheckRow } from '@/api/processChecks';
 import { nuxtUiStubs } from '@/__tests__/helpers/nuxtUiStubs';
 import { loadLocaleModule } from '@/i18n';
 import { setExplicitLocale, setLocaleContext } from '@/i18n/preferences';
+import { pseudoLocale, pseudoMarkers } from '@/i18n/pseudoLocale';
 import Page from './index.vue';
 
 const get = vi.hoisted(() => vi.fn());
@@ -29,6 +30,14 @@ function mountPage() {
     ...nuxtUiStubs,
     UCard: { template: '<article><slot /></article>' },
     UFormField: { props: ['label'], template: '<label>{{ label }}<slot /></label>' },
+    USelect: {
+      props: ['items', 'modelValue'],
+      template: '<span>{{ items.find(item => item.value === modelValue)?.label }}</span>',
+    },
+    USelectMenu: {
+      props: ['items', 'modelValue', 'searchInput'],
+      template: '<span>{{ items.find(item => item.value === modelValue)?.label }}<input :placeholder="searchInput.placeholder" /></span>',
+    },
     UTable: {
       props: ['data', 'columns', 'loading'],
       template: `<table><thead><tr><th v-for="column in columns" :key="column.id">{{ column.header }}</th></tr></thead><tbody>
@@ -55,6 +64,37 @@ afterEach(() => {
 });
 
 describe('过程抽检记录页随界面语言显示', () => {
+  it('伪语言标记页面全部可见词条，保留业务数据并把标题拉长约三分之一', async () => {
+    await loadLocaleModule('quality');
+    setExplicitLocale(pseudoLocale);
+    const page = mountPage();
+    try {
+      await flushPromises();
+      const title = page.get('h1').text();
+      const padding = Array.from(title).filter(char => char === '～').length;
+      expect(title).toContain('过程抽检记录');
+      expect(padding / '过程抽检记录'.length).toBeGreaterThanOrEqual(0.30);
+      expect(padding / '过程抽检记录'.length).toBeLessThanOrEqual(0.40);
+      const texts: string[] = [];
+      const walker = document.createTreeWalker(page.element, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const text = node.textContent?.trim();
+        if (text && /\p{L}/u.test(text)) texts.push(text);
+      }
+      for (const attribute of ['placeholder', 'aria-label', 'title']) {
+        texts.push(...page.findAll('[' + attribute + ']').map(element => element.attributes(attribute)));
+      }
+      const businessData = ['包子', '抽样称重'];
+      const untranslated = texts.filter(text => !businessData.includes(text) &&
+        !(text.startsWith(pseudoMarkers.start) && text.endsWith(pseudoMarkers.end)));
+      expect(untranslated).toEqual([]);
+      expect(texts.filter(text => text.startsWith(pseudoMarkers.start)).length).toBeGreaterThan(15);
+      expect(texts).toEqual(expect.arrayContaining(businessData));
+    } finally {
+      page.unmount();
+    }
+  });
+
   it('zh-CN 为基线；切 it-IT / en-US 后标题、表头、汇总类型、空值和读数文案都换语言', async () => {
     await loadLocaleModule('quality');
     const page = mountPage();

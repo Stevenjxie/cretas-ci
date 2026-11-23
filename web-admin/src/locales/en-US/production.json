@@ -1,5 +1,5 @@
 {
-  "production.workflow_completeness.unnamed_process": "Unnamed step",
+  "production.workflow_completeness.unnamed_process": "Unnamed production step",
   "production.workflow_completeness.whole_graph": "Entire workflow",
   "production.workflow_completeness.confirm_issues": "{count} issues found. Review them or continue. Required fields must be completed.",
   "production.workflow_completeness.confirm_failed": "Check incomplete. Go back to retry or continue.",

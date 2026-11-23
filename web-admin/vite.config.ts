@@ -2,6 +2,8 @@ import { defineConfig, loadEnv } from 'vite';
 import vue from '@vitejs/plugin-vue';
 import ui from '@nuxt/ui/vite';
 import { resolve } from 'path';
+import { localeBundle } from './scripts/i18n/localeBundle';
+import localeManifest from './src/locales/locales.json';
 import { elementPlusTableResize, elementPlusTableResizePrebundle } from './tooling/elementPlusTableResize';
 import { elementPlusTableColumnResize, elementPlusTableColumnResizePrebundle } from './tooling/elementPlusTableColumnResize';
 
@@ -10,6 +12,7 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   return {
     plugins: [
+      localeBundle(localeManifest),
       elementPlusTableResize(), elementPlusTableColumnResize(), vue(),
       // Nuxt UI 4 + Tailwind 4（Vue+Vite 方式，不引 Nuxt 框架）；颜色由 src/styles/nuxt-ui.css 映射到 --cs-*
       ui({ colorMode: false, router: false, dts: false, icon: { clientBundle: { scan: true } }, ui: { colors: { primary: 'blue', neutral: 'slate' } } }),

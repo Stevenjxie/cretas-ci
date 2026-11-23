@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { effectiveLocale, explicitLocale, supportedLocales, setExplicitLocale, supportedLocale } from '@/i18n/preferences';
+import { effectiveLocale, explicitLocale, setExplicitLocale, supportedLocale } from '@/i18n/preferences';
+import { localeOptions } from '@/i18n/localeRegistry';
 
 const props = defineProps<{ allowInherit?: boolean }>();
 const { t } = useI18n();
 const items = computed(() => [
   ...(props.allowInherit ? [{ value: 'inherit', label: t('common.language.inherit') }] : []),
-  ...supportedLocales.map(value => ({ value, label: t(`common.language.names.${value}`) })),
+  ...localeOptions.map(({ code: value, name: label }) => ({ value, label })),
 ]);
 const selection = computed(() => props.allowInherit ? explicitLocale.value ?? 'inherit' : effectiveLocale.value);
 

@@ -8,6 +8,7 @@ import { i18n, loadLocaleModule } from '../index';
 import { navigationLabel } from '../navigation';
 import pilotChinese from './fixtures/production-pilot-zh-CN.json?raw';
 import { effectiveLocale, setExplicitLocale, setFactoryLocale, setLocaleContext } from '../preferences';
+import manifest from '../../locales/locales.json';
 import { financeManagerMenu, groupedMenuConfig, menuConfig, platformMenuConfig, wholesalerMenuConfig, type MenuItem } from '@/components/layout/menuConfig';
 import { formatDateCell, formatQty } from '@/utils/tableFormatters';
 
@@ -30,7 +31,7 @@ describe('Web locale foundation', () => {
 
   it('checks every catalog together, including lazily loaded modules', () => {
     const sources = import.meta.glob<string>('../../locales/*/*.json', { eager: true, query: '?raw', import: 'default' });
-    for (const locale of ['zh-CN', 'en-US', 'it-IT']) {
+    for (const { code: locale } of manifest.locales) {
       expect(() => expandCatalogs(Object.fromEntries(
         Object.entries(sources).filter(([path]) => path.includes(`/${locale}/`)),
       ))).not.toThrow();
@@ -71,7 +72,7 @@ describe('Web locale foundation', () => {
     expect(effectiveLocale.value).toBe('it-IT');
     setExplicitLocale('zh-CN');
     setLocaleContext(user, 'B');
-    setFactoryLocale('de-DE');
+    setFactoryLocale('not-a-supported-locale');
     expect(effectiveLocale.value).toBe('zh-CN');
     setLocaleContext(user, 'A');
     setFactoryLocale('it-IT');

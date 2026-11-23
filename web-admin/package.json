@@ -9,7 +9,11 @@
     "build:check": "vue-tsc -b && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "i18n:status": "node scripts/i18n/cli.mjs status",
+    "i18n:export": "node scripts/i18n/cli.mjs export",
+    "i18n:import": "node scripts/i18n/cli.mjs import",
+    "i18n:add": "node scripts/i18n/cli.mjs add"
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.2",

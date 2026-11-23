@@ -1,5 +1,5 @@
 {
-  "production.workflow_completeness.unnamed_process": "Fase senza nome",
+  "production.workflow_completeness.unnamed_process": "Fase di produzione senza nome",
   "production.workflow_completeness.whole_graph": "Intero flusso di lavoro",
   "production.workflow_completeness.confirm_issues": "Problemi rilevati: {count}. Correggili o prosegui. Compila tutti i campi obbligatori.",
   "production.workflow_completeness.confirm_failed": "Controllo incompleto. Torna indietro per riprovare o prosegui.",

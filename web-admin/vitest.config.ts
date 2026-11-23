@@ -1,9 +1,11 @@
 import { defineConfig } from 'vitest/config';
 import vue from '@vitejs/plugin-vue';
 import { resolve } from 'path';
+import { localeBundle } from './scripts/i18n/localeBundle';
+import localeManifest from './src/locales/locales.json';
 
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [vue(), localeBundle(localeManifest)],
   resolve: {
     alias: {
       '@': resolve(__dirname, 'src'),

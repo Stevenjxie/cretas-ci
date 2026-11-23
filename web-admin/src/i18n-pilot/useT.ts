@@ -1,11 +1,13 @@
 import { i18n, loadLocaleModule } from '@/i18n';
+import { catalogs } from 'virtual:cretas-pilot-fallback';
 import { defaultLocale } from '@/i18n/preferences';
+import { localeChain } from '@/i18n/localeRegistry';
+import { pseudoLocale, pseudoMessage } from '@/i18n/pseudoLocale';
 
 type Parameters = Record<string, unknown> | readonly unknown[];
 type Branch = { [name: string]: Branch | string };
 
 // 中文目录同步打进首包，作为目录还没懒加载完时的底：首屏最差显示中文，不闪裸 key。
-const catalogs = import.meta.glob<Record<string, string>>('../locales/zh-CN/*.json', { eager: true, import: 'default' });
 const bundledChinese = Object.assign({}, ...Object.values(catalogs)) as Record<string, string>;
 
 const requested = new Set<string>();
@@ -50,8 +52,11 @@ export function useT() {
     ensureModule(key);
     const global = i18n.global;
     const all = global.messages.value;
-    const text = lookup(all[global.locale.value], key)
-      ?? lookup(all[defaultLocale], key)
+    if (import.meta.env.DEV && global.locale.value === pseudoLocale) {
+      const original = lookup(all[defaultLocale], key) ?? bundledChinese[key];
+      return original === undefined ? key : fill(pseudoMessage(original), values);
+    }
+    const text = localeChain(global.locale.value).map(entry => lookup(all[entry.code], key)).find(value => value !== undefined)
       ?? bundledChinese[key]
       ?? key;
     return fill(text, values);

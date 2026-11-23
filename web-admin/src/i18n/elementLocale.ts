@@ -1,8 +1,8 @@
 import { computed } from 'vue';
-import zhCn from 'element-plus/es/locale/lang/zh-cn';
-import en from 'element-plus/es/locale/lang/en';
-import it from 'element-plus/es/locale/lang/it';
+import { packs } from 'virtual:cretas-element-locales';
 import { effectiveLocale } from './preferences';
+import { localeChain } from './localeRegistry';
 
-const locales = { 'zh-CN': zhCn, 'en-US': en, 'it-IT': it };
-export const elementLocale = computed(() => locales[effectiveLocale.value]);
+export const elementLocale = computed(() => localeChain(effectiveLocale.value)
+  .map(entry => packs[entry.element])
+  .find(pack => pack !== undefined));

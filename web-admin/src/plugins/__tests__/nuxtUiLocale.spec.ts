@@ -3,9 +3,11 @@ import { resolve } from 'node:path';
 import { createApp, defineComponent, h, inject, unref } from 'vue';
 import type { Ref } from 'vue';
 import { afterEach, describe, expect, it } from 'vitest';
-import { en, it as italian, zh_cn } from '../nuxtUiLocaleSource.mjs';
+import { packs } from '../nuxtUiLocaleSource.mjs';
 import nuxtUiLocale, { NUXT_UI_LOCALE_KEY } from '../nuxtUiLocale';
 import { setExplicitLocale } from '@/i18n/preferences';
+
+const { en, it: italian, zh_cn } = { en: packs.en!, it: packs.it!, zh_cn: packs.zh_cn! };
 
 /**
  * UApp and Nuxt UI's useLocale consume the app-level injection.

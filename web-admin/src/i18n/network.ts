@@ -1,7 +1,8 @@
-import { effectiveLocale } from './preferences';
+import { defaultLocale, effectiveLocale } from './preferences';
+import { pseudoLocale } from './pseudoLocale';
 
 export const languageHeader = 'Accept-Language';
-export const requestLanguage = () => effectiveLocale.value;
+export const requestLanguage = () => effectiveLocale.value === pseudoLocale ? defaultLocale : effectiveLocale.value;
 
 export function installFetchLocale(): void {
   const transport = window.fetch.bind(window);

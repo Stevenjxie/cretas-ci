@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import ElementPlus from 'element-plus';
 import { describe, expect, it, vi } from 'vitest';
 import { createMemoryHistory, createRouter } from 'vue-router';
+import { withoutPages } from './withoutRoutePages';
 
 /** 抽检记录链接: 判定走真实路由表的 meta 和守卫的同一组函数, 只替身登录角色与模块权限。 */
 const state = vi.hoisted(() => ({
@@ -27,8 +28,9 @@ async function legend(role: string, modules: string[]) {
   state.auth.currentRole = role;
   state.modules = new Set(modules);
   // 同一份路由表, 不装导航守卫 (本用例不发生跳转)
-  const router = createRouter({ history: createMemoryHistory(), routes: officialRouter.options.routes });
+  const router = createRouter({ history: createMemoryHistory(), routes: withoutPages(officialRouter.options.routes) });
   const page = mount(Page, { global: { plugins: [ElementPlus, router] } });
+  await router.isReady();
   await flushPromises();
   const view = page.get('.rate-legend');
   const result = { text: view.text(), links: view.findAll('a').map((a) => a.attributes('href')) };

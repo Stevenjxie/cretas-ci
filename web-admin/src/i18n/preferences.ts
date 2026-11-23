@@ -1,8 +1,9 @@
 import { computed, shallowRef } from 'vue';
+import { defaultLocale, localeOptions } from './localeRegistry';
 
-export const supportedLocales = ['zh-CN', 'en-US', 'it-IT'] as const;
-export type WebLocale = typeof supportedLocales[number];
-export const defaultLocale: WebLocale = 'zh-CN';
+export { defaultLocale };
+export const supportedLocales = localeOptions.map(entry => entry.code);
+export type WebLocale = string;
 
 export function supportedLocale(value: unknown): WebLocale | undefined {
   return supportedLocales.find(locale => locale === value);
@@ -33,6 +34,7 @@ export function setFactoryLocale(value: unknown): void {
 }
 
 export function setExplicitLocale(locale?: WebLocale): void {
+  locale = supportedLocale(locale);
   const key = storagePrefix + preferenceKey.value;
   if (locale) globalThis.localStorage?.setItem(key, locale);
   else globalThis.localStorage?.removeItem(key);

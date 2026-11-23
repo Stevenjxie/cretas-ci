@@ -1,7 +1,8 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import ElementPlus from 'element-plus';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createMemoryHistory, createRouter, type RouteRecordRaw } from 'vue-router';
+import { createMemoryHistory, createRouter } from 'vue-router';
+import { withoutPages } from './withoutRoutePages';
 
 /**
  * 工序投入产出 → 过程抽检记录 的提示句随语言：it-IT 读到意大利语；
@@ -27,16 +28,6 @@ afterEach(() => {
   localStorage.clear();
   setLocaleContext();
 });
-
-const Blank = { template: '<div />' };
-/** 路由名、路径、meta 用真实路由表，页面换成空壳：装插件会触发首次导航，真页面懒加载会拖到用例结束后才失败。 */
-function withoutPages(routes: readonly RouteRecordRaw[]): RouteRecordRaw[] {
-  return routes.map((route) => ({
-    ...route,
-    ...(route.component ? { component: Blank } : {}),
-    ...(route.children ? { children: withoutPages(route.children) } : {}),
-  }) as RouteRecordRaw);
-}
 
 async function legendText() {
   const router = createRouter({ history: createMemoryHistory(), routes: withoutPages(officialRouter.options.routes) });
