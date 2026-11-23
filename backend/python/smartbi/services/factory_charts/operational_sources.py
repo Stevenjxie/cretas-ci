@@ -396,7 +396,7 @@ async def load(factory_id: str, request: Any, can_price: bool):
         ("wip-plan-flow", "工序在制品流转 · 已过账数量/单位事实", config.get_cretas_pool,
          WIP_PLAN_FLOW_SQL, True, True),
     ]
-    if request.period_type == "all":
+    if request.period_type == "all" or getattr(request, "include_current_stock", False):
         sources.extend([
             ("wip-inventory", "半成品库存余额 · 当前快照", config.get_cretas_pool, WIP_INVENTORY_SQL, False, True),
         ])

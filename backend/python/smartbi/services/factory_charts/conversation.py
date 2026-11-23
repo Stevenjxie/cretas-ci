@@ -573,6 +573,7 @@ _ANSWER_TERMS = {
     "总成本": ("Total cost", "Costo totale"),
     "件": ("pieces", "pezzi"),
     "箱": ("boxes", "scatole"),
+    "盒": ("boxes", "scatole"),
     "袋": ("bags", "sacchetti"),
     "吨": ("t", "t"),
     "公斤": ("kg", "kg"),
@@ -580,6 +581,22 @@ _ANSWER_TERMS = {
     "元": ("CNY", "CNY"),
     "次": ("occurrences", "occorrenze"),
 }
+
+
+def render_quantity(value: str, unit: str, locale: str) -> str:
+    if locale == DEFAULT_AI_LOCALE:
+        return f"{value}{unit}"
+    italian = locale == "it-IT"
+    if italian:
+        value = value.translate(str.maketrans(".,", ",."))
+    translated = _ANSWER_TERMS.get(unit)
+    return f"{value} {translated[italian] if translated else unit}"
+
+
+def quantity_fact(label: str, source: str, row: Mapping[str, Any], candidate_id: str) -> dict[str, Any]:
+    digest = hashlib.sha256(f"{source}:{row['unit']}".encode("utf-8")).hexdigest()[:16]
+    return {"id": f"fact-{digest}", "candidateId": candidate_id, "label": label,
+            "value": row["value"], "unit": row["unit"], "source": source}
 
 
 def _daily_series(question, selected):
@@ -885,7 +902,9 @@ def scope_for_context(context: ConversationContext, question: str, explicit_subj
                      (period_type is None and any(value is not None for value in (year, start_month, end_month))))
     if hard_explicit and question_scope != context.scope and question_scope != scope:
         return scope, None, "问题中的自然语言期间与显式期间不一致，请只指定一个期间"
-    if not explicit_present:
+    if not explicit_present or (not hard_explicit and (native_period.stock_topic(question)
+                                                       or context.scope.get(native_period.STOCK_KEY))
+                                and question_scope != context.scope):
         scope = question_scope
     if subject:
         scope["analysis_subject"] = subject

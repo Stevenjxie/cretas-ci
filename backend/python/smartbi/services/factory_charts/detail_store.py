@@ -103,7 +103,8 @@ def _prepared(candidates: Sequence[Mapping[str, Any]], datasets: Sequence[Any], 
             raw, exact, _ = details._frame_of(dataset)
             if exact != source:
                 continue
-            rows, columns = details._canonical_rows(raw, request)
+            source_request = details._source_detail_request(source, request)
+            rows, columns = details._canonical_rows(raw, source_request)
             # A quantity-only/fully denied merge may retain the original cost
             # field names with every value null.  Do not turn that into a
             # legacy cost-sensitive snapshot; remove empty cost columns before
@@ -112,7 +113,7 @@ def _prepared(candidates: Sequence[Mapping[str, Any]], datasets: Sequence[Any], 
             prices, dimensions = details._classify(columns)
             unit_col = next((c for c in columns if details._base_name(c) in details._UNIT_NAMES), None)
             units = {str(row.get(unit_col, "")).strip() for row in rows} if unit_col else set()
-            prepared[source] = (rows, columns, prices, dimensions, unit_col, units)
+            prepared[source] = (rows, columns, prices, dimensions, unit_col, units, source_request)
         except details.DetailError:
             # One malformed source cannot suppress valid recommendations from
             # the remaining datasets in the same response.
@@ -128,7 +129,7 @@ def _prepared(candidates: Sequence[Mapping[str, Any]], datasets: Sequence[Any], 
         if not base:
             yield item, None
             continue
-        rows, columns, prices, dimensions, unit_col, units = base
+        rows, columns, prices, dimensions, unit_col, units, source_request = base
         if not rows:
             yield item, None
             continue
@@ -181,9 +182,9 @@ def _prepared(candidates: Sequence[Mapping[str, Any]], datasets: Sequence[Any], 
             yield item, None
             continue
         def scope_value(snake, camel=None):
-            if isinstance(request, Mapping):
-                return request.get(snake, request.get(camel) if camel else None)
-            return getattr(request, snake, None)
+            if isinstance(source_request, Mapping):
+                return source_request.get(snake, source_request.get(camel) if camel else None)
+            return getattr(source_request, snake, None)
         scope = {key: scope_value(key, alias) for key, alias in (
             ("source", None), ("upload_id", "uploadId"),
             ("inspection_upload_id", "inspectionUploadId"), ("cost_upload_id", "costUploadId"),
@@ -202,18 +203,19 @@ def _prepared(candidates: Sequence[Mapping[str, Any]], datasets: Sequence[Any], 
                 "unscoped": (not bool(cost_product_ids)
                               or any(not cost_authorization.row_product_ids(row)[0] for row in cost_rows)),
             }
-        payload = {"source": source, "period": details._period_label(request), "unit": unit,
+        period = details._period_label(source_request)
+        payload = {"source": source, "period": period, "unit": unit,
                    "rows": rows, "columns": columns, "scope": scope, "dimensions": dimension_contract}
         size = len(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
         if size > details.MAX_FRAME_BYTES:
             yield item, None
             continue
-        snapshot_material = [source, scope, details._period_label(request), unit, rows, columns, dimension_contract]
+        snapshot_material = [source, scope, period, unit, rows, columns, dimension_contract]
         snapshot_key = hashlib.sha256(json.dumps(
             [owner, *snapshot_material],
             ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":")).encode("utf-8")).hexdigest()
         yield item, {
-            "source": str(source), "period": details._period_label(request), "unit": unit,
+            "source": str(source), "period": period, "unit": unit,
             "rows": rows, "columns": columns, "dimensions": dimensions,
             "dimension_contract": dimension_contract,
             "price_columns": list(prices), "financial": financial, "size": size,

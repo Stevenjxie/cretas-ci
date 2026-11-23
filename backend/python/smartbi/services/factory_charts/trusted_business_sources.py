@@ -577,7 +577,8 @@ async def load(factory_id: str, request: Any, can_price: bool):
     """Load trusted business facts; failures and unverifiable rows stay visible."""
     start, end = _dates(request)
     gaps: list[dict[str, Any]] = []
-    if request.period_type != "all":
+    include_stock = request.period_type == "all" or getattr(request, "include_current_stock", False)
+    if not include_stock:
         gaps.append({"id": "finished_goods.historical_snapshot", "title": "历史成品库存",
                      "missing": ["仅有当前成品批次余额，不能从产生/发货/预留快照倒推历史余额"]})
     source_specs = [
@@ -588,7 +589,7 @@ async def load(factory_id: str, request: Any, can_price: bool):
         ("finished-goods-shipment", "已记录成品批次发货关系（不做单位换算）",
          FINISHED_GOODS_SHIPMENT_SQL, True),
     ]
-    if request.period_type == "all":
+    if include_stock:
         source_specs.append(("finished-goods-inventory", "独立成品库存当前快照（不倒推历史）",
                              FINISHED_GOODS_INVENTORY_SQL, False))
     raw_rows: dict[str, list[dict[str, Any]]] = {}

@@ -204,6 +204,16 @@ def _period_label(request: Any) -> str:
     return canonical_period_label(request)
 
 
+def _source_detail_request(source: str, request: Any) -> Any:
+    from .native_period import CURRENT_STOCK_SOURCES
+
+    if (_request_value(request, "include_current_stock")
+            and source.split(" · ", 1)[0] in CURRENT_STOCK_SOURCES):
+        return {"source": "business", "period_type": "all", "period": "当前库存快照",
+                "analysis_subject": _request_value(request, "analysis_subject")}
+    return request
+
+
 def _canonical_rows(frame: pd.DataFrame, request: Any) -> tuple[tuple[dict[str, Any], ...], tuple[str, ...]]:
     selected = frame.loc[_period_mask(frame, request)]
     columns = tuple(str(c) for c in selected.columns)
@@ -343,7 +353,7 @@ def register(candidates: Sequence[Mapping[str, Any]], datasets: Sequence[Any], r
             raw, exact_source, _ = _frame_of(dataset)
             if exact_source != source:
                 continue
-            rows, columns = _canonical_rows(raw, request)
+            rows, columns = _canonical_rows(raw, _source_detail_request(source, request))
             prices, dimensions = _classify(columns)
             units = [str(row.get(next((c for c in columns if _base_name(c) in _UNIT_NAMES), ""), "")).strip()
                      for row in rows]
@@ -425,11 +435,12 @@ def register(candidates: Sequence[Mapping[str, Any]], datasets: Sequence[Any], r
             content_digest = hashlib.sha256(json.dumps([rows, columns], ensure_ascii=False,
                                                         sort_keys=True, default=str,
                                                         separators=(",", ":")).encode("utf-8")).hexdigest()
+            period = _period_label(_source_detail_request(source, request))
             storage_key = json.dumps([trusted_owner.factory_id, trusted_owner.user_id, trusted_owner.role,
-                                      source, _period_label(request), candidate_unit, unit_fingerprint,
+                                      source, period, candidate_unit, unit_fingerprint,
                                       content_digest], ensure_ascii=False)
             frame = _Frame(context_id, trusted_owner, str(item.get("id", "")), str(item.get("title", item.get("metric", ""))),
-                           source, _period_label(request), rows, columns, dimensions, point_dimension, prices, financial,
+                           source, period, rows, columns, dimensions, point_dimension, prices, financial,
                            candidate_unit or None, storage_key, expires_at, size)
             _put(frame)
             drilldown = point_drilldown_enabled(item)

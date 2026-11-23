@@ -127,7 +127,7 @@ async def load(factory_id, request, can_price, auth_request=None):
         ('process', '已报告工序材料/人工成本 · 无数量单位快照', config.get_pg_pool, PROCESS_SQL),
     ]
     gaps = []
-    if request.period_type == 'all':
+    if request.period_type == 'all' or getattr(request, 'include_current_stock', False):
         sources.append(('inventory', f'物料批次可用库存快照（不含独立成品库存） · 截至{date.today()}', config.get_cretas_pool, INVENTORY_SQL))
     else:
         gaps.append({'id': 'stock.snapshot', 'title': '历史库存', 'missing': ['所选期间库存余额快照；当前余额不能倒推历史库存']})
