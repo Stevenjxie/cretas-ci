@@ -123,6 +123,44 @@ async def test_blacklake_rule_plan_reaches_factory_analysis_response(blacklake_a
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("locale", "notice", "short_ranges"), [
+    ("zh-CN", "黑湖问数按整月统计。提问中的起止日未参与筛选", ("11月1–15日", "11月1-15日", "11月1至15日", "11/1-11/15")),
+    ("en-US", "Blacklake totals cover whole months. The requested days were not used",
+     ("Nov. 1–15", "November 1 to 15", "1–15 Nov.", "11/1-11/15")),
+    ("it-IT", "I totali di Blacklake si riferiscono a mesi interi. I giorni richiesti non sono stati usati",
+     ("1–15 novembre", "1 al 15 nov.", "1/11-15/11")),
+])
+async def test_postdeploy_blacklake_discloses_month_scope_for_day_range(blacklake_app, monkeypatch, locale, notice, short_ranges):
+    app, rows, read, _ = blacklake_app
+    rows[:] = [_report(f"2026-11-{day:02d}", "A", "甲", "成品入库", "KG", day, 0)
+               for day in (1, 15, 16, 17)]
+    provider = AsyncMock(side_effect=AssertionError("Blacklake rules must not call a model"))
+    monkeypatch.setattr("common.llm_router.call_chain", provider)
+    auth = {} if locale == "zh-CN" else {"Accept-Language": locale}
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        for period in (*short_ranges, "2026年11月1日至11月15日", "2026年11月"):
+            response = await client.post(f"{PREFIX}/factory-analysis", headers=auth, json={
+                **PERIOD, "question": f"{period}，成品入库每日良品量是多少？",
+            })
+            assert response.status_code == 200, response.text
+            result = response.json()["data"]
+            assert result["status"] == "answered" and result["plannerMode"]["mode"] == "rule"
+            if period == "2026年11月":
+                assert notice not in result["answer"]
+                assert all(not item.startswith(notice) for item in result["limitations"])
+            else:
+                assert result["answer"].startswith(notice), (period, result["answer"])
+                assert result["limitations"][0] == result["answer"].splitlines()[0]
+            assert "2026-11-01" in result["answer"] and "2026-11-17" in result["answer"]
+            chart, = result["recommendations"]
+            assert chart["tableData"] == [{"label": f"2026-11-{day:02d}", "value": day}
+                                          for day in (1, 15, 16, 17)]
+            assert (result["facts"][0]["value"], result["facts"][0]["unit"]) == ("49", "KG")
+            assert read.await_args.args == (FACTORY, date(2026, 11, 1), date(2026, 11, 30))
+    provider.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("with_finished", [True, False], ids=["mixed-stages", "no-finished"])
 async def test_blacklake_decimal_quantities_through_both_routes(blacklake_app, monkeypatch, with_finished):
     app, rows, read, source_calls = blacklake_app

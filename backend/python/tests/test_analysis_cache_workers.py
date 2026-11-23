@@ -430,6 +430,125 @@ async def test_review_2055_r2_synthesis_caches_only_completed_text(analysis_cach
                     token = result["cacheToken"]
 
 
+@pytest.mark.parametrize("case", ["synthesis-json", "synthesis-sse"])
+@pytest.mark.parametrize("guard", ["calendar", "cutoff"])
+async def test_review_2064_synthesis_dates_at_http_entry(analysis_cache, case, guard):
+    if isinstance(analysis_cache, MemoryCache):
+        pytest.skip("requires private Redis for process evidence")
+    namespace = {name: getattr(storage, name) for name in ("_VALUES", "_INDEX", "_SEQUENCE", "_REVOKED")}
+    method, path, _, _ = CASES[case]
+    with worker(os.environ["SMARTBI_TEST_ANALYSIS_REDIS_URL"], namespace) as handle:
+        def fetch(body, auth, statement, mode="current"):
+            status, raw, calls, _ = request(
+                handle, method, path, body, auth=auth, generation=f"review-postdeploy-date-{mode}|{statement}",
+            )
+            assert status == 200, raw
+            if case == "synthesis-json":
+                return json.loads(raw), calls
+            frames = [frame.splitlines() for frame in raw.strip().split("\n\n")]
+            result = next(json.loads(frame[1][6:]) for frame in frames if frame[0] == "event: done")
+            assert result["answer"] == "".join(
+                json.loads(frame[1][6:]) for frame in frames if frame[0] == "event: chunk"
+            )
+            return result, calls
+
+        examples = {
+            "calendar": [
+                ("it-IT", ("Controllare entro il 31/11/2026.", "Controllare entro il 31 novembre 2026."),
+                 "Il periodo di analisi termina il 31/10/2026."),
+                ("en-US", ("Review the records by Nov. 31, 2026.",),
+                 "The reporting period ends on Oct. 31, 2026."),
+                ("zh-CN", ("实际数据统计截至2月29日。",), "实际数据统计截至2月28日。"),
+            ],
+            "cutoff": [
+                ("it-IT", ("Il periodo di analisi termina il 30 novembre 2026.",),
+                 "Il periodo di analisi termina il 31 ott. 2026. Il periodo precedente termina il 30 set. 2026. "
+                 "Controllare i registri entro il 30 novembre 2026."),
+                ("en-US", ("The reporting period ends on November 30, 2026.",),
+                 "The reporting period ends on 31 Oct. 2026. The previous analysis period ended on 30 Sep. 2026. "
+                 "Review the records by November 30, 2026."),
+                ("zh-CN", ("实际数据统计截至2026年11月30日。",),
+                 "实际数据统计截至10月31日。上期数据截至9月30日。建议在11月30日核对记录。"),
+            ],
+        }
+        for locale, invalid_statements, valid_statement in examples[guard]:
+            start, end = ("2026-02-01", "2026-02-28") if (locale, guard) == ("zh-CN", "calendar") else (
+                "2026-10-01", "2026-10-31",
+            )
+            body = {"question": "综合分析所选窗口的生产情况，说明主要变化。", "start_date": start, "end_date": end}
+            auth = headers() if locale == "zh-CN" else {**headers(), "Accept-Language": locale}
+            old_tokens = set()
+            if (locale, guard) == ("it-IT", "calendar"):
+                for version, stale in zip(("legacy-v1", "legacy-v2"), reversed(invalid_statements)):
+                    old, calls = fetch(body, auth, valid_statement, mode=version)
+                    assert calls == 1 and old["source"] == "llm" and valid_statement in old["answer"]
+                    old_tokens.add(old["cacheToken"])
+                    old_digest = old["cacheToken"].split(".")[0].encode()
+                    entries = await analysis_cache.hgetall(namespace["_VALUES"])
+                    old_field, = [field for field in entries if field.endswith(b":" + old_digest)]
+                    record = json.loads(entries[old_field])
+                    record["value"]["answer"] = stale
+                    await analysis_cache.hset(namespace["_VALUES"], old_field, json.dumps(record))
+            for invalid in invalid_statements:
+                result, calls = fetch(body, auth, invalid)
+                assert invalid not in result["answer"], (locale, result["answer"])
+                assert calls == 1 and result["source"] == "deterministic_fallback"
+                assert result["cacheHit"] is False and not result.get("cacheToken")
+            result, calls = fetch(body, auth, valid_statement)
+            assert calls == 1 and result["source"] == "llm" and result["cacheHit"] is False
+            assert valid_statement in result["answer"] and valid_output(result["answer"], locale)
+            assert result.get("cacheToken") and result["cacheToken"] not in old_tokens
+            cached, calls = fetch(body, auth, valid_statement)
+            assert calls == 0 and cached["source"] == "cache" and cached["cacheHit"] is True
+            assert (cached["answer"], cached["cacheToken"]) == (result["answer"], result["cacheToken"])
+
+            if (locale, guard) == ("it-IT", "cutoff"):
+                other_auth = {**headers(factory=OTHER_FACTORY), "Accept-Language": locale}
+                status, _, calls, _ = request(handle, method, path, {**body, "factory_id": FACTORY}, auth=other_auth)
+                assert status == 403 and calls == 0
+                other, calls = fetch(body, other_auth, valid_statement)
+                assert calls == 1 and other["cacheHit"] is False and other.get("cacheToken")
+                assert other["cacheToken"] != cached["cacheToken"]
+
+
+@pytest.mark.parametrize("case", ["synthesis-json", "synthesis-sse"])
+@pytest.mark.parametrize(("locale", "narrative"), [
+    ("en-US", "The reporting period ends on June 30, 2026. Review the records in July. "
+     "40 CNY is the verified revenue for this period."),
+    ("it-IT", "Il periodo di analisi termina il 30 giugno 2026. Controlla i registri in luglio. "
+     "40 CNY è il fatturato verificato per questo periodo."),
+], ids=["english", "italian"])
+async def test_review_2064_r2_month_sentence_does_not_block_reuse(analysis_cache, case, locale, narrative):
+    if isinstance(analysis_cache, MemoryCache):
+        pytest.skip("requires private Redis for process evidence")
+    namespace = {name: getattr(storage, name) for name in ("_VALUES", "_INDEX", "_SEQUENCE", "_REVOKED")}
+    method, path, _, _ = CASES[case]
+    body = {"question": "综合分析所选窗口的生产情况，说明主要变化。",
+            "start_date": "2026-06-01", "end_date": "2026-06-30"}
+    auth = {**headers(), "Accept-Language": locale}
+    token = None
+    with worker(os.environ["SMARTBI_TEST_ANALYSIS_REDIS_URL"], namespace) as handle:
+        for source, expected_calls in (("llm", 1), ("cache", 0)):
+            status, raw, calls, _ = request(
+                handle, method, path, body, data=40, auth=auth, generation=f"review-2064-r2-verbatim|{narrative}",
+            )
+            assert status == 200
+            if case == "synthesis-sse":
+                frames = [frame.splitlines() for frame in raw.strip().split("\n\n")]
+                result = next(json.loads(frame[1][6:]) for frame in frames if frame[0] == "event: done")
+                assert result["answer"] == "".join(
+                    json.loads(frame[1][6:]) for frame in frames if frame[0] == "event: chunk"
+                )
+            else:
+                result = json.loads(raw)
+            assert result["source"] == source, (case, locale, result["source"], result["answer"])
+            assert result["answer"] == narrative and calls == expected_calls
+            assert result["cacheHit"] is (source == "cache") and result.get("cacheToken")
+            if source == "cache":
+                assert result["cacheToken"] == token
+            token = result["cacheToken"]
+
+
 @pytest.mark.timeout(120)
 async def test_review_2055_internal_dashboard_without_role_uses_its_own_locale_cache(analysis_cache):
     if isinstance(analysis_cache, MemoryCache):

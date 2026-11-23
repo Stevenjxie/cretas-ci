@@ -666,6 +666,11 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
             if intent.kind == 'compare':
                 selected, selected_ids = [], []
             facts = conversation.facts_for(selected) if intent.metric in {'good', 'defects'} else []
+            limitations = conversation.limitations_for(selected, catalog, request.question)
+            notice = blacklake_ask.day_range_notice(request.question, locale)
+            if notice:
+                answer = f'{notice}\n{answer}'
+                limitations.insert(0, notice)
             conversation.touch_context(context, request.question, selected_ids, scope=scope,
                                        unresolved_product=bool(absent_code), unresolved_period=False,
                                        period_error=None)
@@ -673,7 +678,7 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                 recommendation_data, factory_id=factory_id, source=context.source,
                 question=request.question, status=status, answer=answer, selected_ids=selected_ids,
                 recommendations=selected, catalog=catalog, facts=facts,
-                limitations=conversation.limitations_for(selected, catalog, request.question),
+                limitations=limitations,
                 context_id=context.context_id, subjects=subjects, follow_up_questions=[],
                 planner_mode={'mode': 'rule'},
             )
