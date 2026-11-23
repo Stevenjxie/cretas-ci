@@ -44,35 +44,35 @@ class EmployeeWorkSessionServiceCrossTenantTest {
     }
 
     @Test
-    void endSession_crossTenant_throws403_noSave() {
-        when(repo.findById(60L)).thenReturn(Optional.of(session(60L, "F999", "active")));
+    void endSession_crossTenant_throws404_noSave() {
+        when(repo.findByIdAndFactoryId(60L, "F999")).thenReturn(Optional.of(session(60L, "F999", "active")));
         assertThatThrownBy(() -> service.endSession("F006", 60L, 0, "x"))
                 .isInstanceOf(BusinessException.class)
-                .satisfies(ex -> assertThat(((BusinessException) ex).getCode()).isEqualTo(403));
+                .satisfies(ex -> assertThat(((BusinessException) ex).getCode()).isEqualTo(404));
         verify(repo, never()).save(any());
     }
 
     @Test
-    void cancelSession_crossTenant_throws403_noSave() {
-        when(repo.findById(61L)).thenReturn(Optional.of(session(61L, "F999", "active")));
+    void cancelSession_crossTenant_throws404_noSave() {
+        when(repo.findByIdAndFactoryId(61L, "F999")).thenReturn(Optional.of(session(61L, "F999", "active")));
         assertThatThrownBy(() -> service.cancelSession("F006", 61L))
                 .isInstanceOf(BusinessException.class)
-                .satisfies(ex -> assertThat(((BusinessException) ex).getCode()).isEqualTo(403));
+                .satisfies(ex -> assertThat(((BusinessException) ex).getCode()).isEqualTo(404));
         verify(repo, never()).save(any());
     }
 
     @Test
-    void updateSession_crossTenant_throws403_noSave() {
-        when(repo.findById(62L)).thenReturn(Optional.of(session(62L, "F999", "active")));
+    void updateSession_crossTenant_throws404_noSave() {
+        when(repo.findByIdAndFactoryId(62L, "F999")).thenReturn(Optional.of(session(62L, "F999", "active")));
         assertThatThrownBy(() -> service.updateSession("F006", 62L, new EmployeeWorkSession()))
                 .isInstanceOf(BusinessException.class)
-                .satisfies(ex -> assertThat(((BusinessException) ex).getCode()).isEqualTo(403));
+                .satisfies(ex -> assertThat(((BusinessException) ex).getCode()).isEqualTo(404));
         verify(repo, never()).save(any());
     }
 
     @Test
     void getById_crossTenant_returnsEmpty() {
-        when(repo.findById(63L)).thenReturn(Optional.of(session(63L, "F999", "active")));
+        when(repo.findByIdAndFactoryId(63L, "F999")).thenReturn(Optional.of(session(63L, "F999", "active")));
         assertThat(service.getById("F006", 63L)).isEmpty();      // 跨租户 → 空 (404)
         assertThat(service.getById("F999", 63L)).isPresent();    // 本厂 → 可见
     }
@@ -80,7 +80,7 @@ class EmployeeWorkSessionServiceCrossTenantTest {
     @Test
     void cancelSession_sameFactory_proceeds() {
         EmployeeWorkSession s = session(64L, "F006", "active");
-        when(repo.findById(64L)).thenReturn(Optional.of(s));
+        when(repo.findByIdAndFactoryId(64L, "F006")).thenReturn(Optional.of(s));
         when(repo.save(any(EmployeeWorkSession.class))).thenAnswer(i -> i.getArgument(0));
         service.cancelSession("F006", 64L);
         verify(repo).save(any(EmployeeWorkSession.class));

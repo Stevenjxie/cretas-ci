@@ -42,13 +42,6 @@ class ShipmentCustomerNameContractTest {
     }
 
     @Test
-    void getByIdFillsCustomerName() {
-        when(shipmentRepo.findById("s1")).thenReturn(Optional.of(shipment("s1", "c1")));
-        customerExists("c1", "六膳门");
-        assertThat(service.getById("s1")).get().extracting(ShipmentRecord::getCustomerName).isEqualTo("六膳门");
-    }
-
-    @Test
     void getByIdAndFactoryIdFillsCustomerName() {
         when(shipmentRepo.findByIdAndFactoryId("s1", "F006")).thenReturn(Optional.of(shipment("s1", "c1")));
         customerExists("c1", "测试客户");
@@ -67,16 +60,16 @@ class ShipmentCustomerNameContractTest {
 
     @Test
     void unknownCustomerStaysNullNotId() {
-        when(shipmentRepo.findById("s1")).thenReturn(Optional.of(shipment("s1", "c-gone")));
+        when(shipmentRepo.findByIdAndFactoryId("s1", "F006")).thenReturn(Optional.of(shipment("s1", "c-gone")));
         when(customerRepo.findAllById(any())).thenReturn(List.of());
-        ShipmentRecord r = service.getById("s1").orElseThrow();
+        ShipmentRecord r = service.getByIdAndFactoryId("s1", "F006").orElseThrow();
         assertThat(r.getCustomerName()).isNull();
     }
 
     @Test
     void missingShipmentDoesNotQueryCustomers() {
-        when(shipmentRepo.findById("none")).thenReturn(Optional.empty());
-        assertThat(service.getById("none")).isEmpty();
+        when(shipmentRepo.findByIdAndFactoryId("none", "F006")).thenReturn(Optional.empty());
+        assertThat(service.getByIdAndFactoryId("none", "F006")).isEmpty();
         Mockito.verifyNoInteractions(customerRepo);
     }
 }

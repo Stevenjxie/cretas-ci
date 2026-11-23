@@ -108,29 +108,30 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
                     .withHint("发货行 ID 应为数字").withHintTarget("deliveryItemId");
         }
         SalesDeliveryItem item = deliveryItemRepository.findByIdForUpdate(itemIdLong)
-                .orElseThrow(() -> new BusinessException(404, "发货行不存在: " + deliveryItemId)
-                        .withHint("请刷新发货单后重新选择").withHintTarget("deliveryItemId"));
+                .orElseThrow(() -> deliveryItemNotFound(deliveryItemId));
+        // 没有销售订单的旧发货行也要按发货单判工厂 (resolveSalesOrder 只在有订单时判); 先锁行再判, 锁顺序不变
+        SalesDeliveryRecord itemDelivery = deliveryRecordOf(item);
+        if (!belongsToFactory(factoryId, itemDelivery)) {
+            throw deliveryItemNotFound(deliveryItemId);
+        }
         if (item.getDeliveredQuantity() == null) {
             throw new BusinessException(409, "发货行数量未设置: " + deliveryItemId)
                     .withHint("请先在发货单中设置发货数量").withHintTarget("deliveredQuantity");
         }
-        SalesDeliveryRecord itemDelivery = deliveryRecordOf(item);
-        if (itemDelivery != null) {
-            String role = itemDelivery.getRecordRole();
-            if ("MASTER".equals(role)) {
-                throw new BusinessException(409, "库存批次必须分配到子发运单，不能直接分配到母发货单")
-                        .withCode("DELIVERY_SHIPMENT_REQUIRED")
-                        .withHint("请先在该发货单下选择或新建子发运单，再在子发运单的发货行上分配批次");
-            }
-            var status = itemDelivery.getStatus();
-            if (status != com.cretas.aims.entity.enums.SalesDeliveryStatus.DRAFT
-                    && status != com.cretas.aims.entity.enums.SalesDeliveryStatus.PENDING_WAREHOUSE_CONFIRM
-                    && status != com.cretas.aims.entity.enums.SalesDeliveryStatus.PICKED) {
-                throw new BusinessException(409, "当前发货单状态不允许新增或修改批次分配")
-                        .withCode("BATCH_ALLOCATION_FROZEN")
-                        .withHint("该发货单已确认发货或已取消，如需调整批次请先撤销发货确认，"
-                                + "或改在草稿/待仓库确认/已拣货状态下操作");
-            }
+        String role = itemDelivery.getRecordRole();
+        if ("MASTER".equals(role)) {
+            throw new BusinessException(409, "库存批次必须分配到子发运单，不能直接分配到母发货单")
+                    .withCode("DELIVERY_SHIPMENT_REQUIRED")
+                    .withHint("请先在该发货单下选择或新建子发运单，再在子发运单的发货行上分配批次");
+        }
+        var status = itemDelivery.getStatus();
+        if (status != com.cretas.aims.entity.enums.SalesDeliveryStatus.DRAFT
+                && status != com.cretas.aims.entity.enums.SalesDeliveryStatus.PENDING_WAREHOUSE_CONFIRM
+                && status != com.cretas.aims.entity.enums.SalesDeliveryStatus.PICKED) {
+            throw new BusinessException(409, "当前发货单状态不允许新增或修改批次分配")
+                    .withCode("BATCH_ALLOCATION_FROZEN")
+                    .withHint("该发货单已确认发货或已取消，如需调整批次请先撤销发货确认，"
+                            + "或改在草稿/待仓库确认/已拣货状态下操作");
         }
         SalesOrder salesOrder = resolveSalesOrder(factoryId, item);
         boolean prestockedCustomerStock = isPrestockedCustomerStock(salesOrder);
@@ -352,10 +353,10 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
         try { itemId=Long.valueOf(deliveryItemId); }
         catch (RuntimeException e) { throw new BusinessException(400,"发货行编号无效"); }
         SalesDeliveryItem item=deliveryItemRepository.findByIdForUpdate(itemId)
-                .orElseThrow(()->new BusinessException(404,"发货行不存在"));
+                .orElseThrow(() -> deliveryItemNotFound(deliveryItemId));
         SalesDeliveryRecord record=deliveryRecordOf(item);
-        if (record==null || !factoryId.equals(record.getFactoryId())) {
-            throw new BusinessException(403,"发货行不属于当前工厂");
+        if (!belongsToFactory(factoryId, record)) {
+            throw deliveryItemNotFound(deliveryItemId);
         }
         if (record != null && record.getStatus() != SalesDeliveryStatus.DRAFT
                 && record.getStatus() != SalesDeliveryStatus.PENDING_WAREHOUSE_CONFIRM
@@ -412,7 +413,10 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
         SalesDeliveryItem deliveryItem = null;
         if (deliveryItemId != null && !deliveryItemId.isBlank()) {
             try {
-                deliveryItem = deliveryItemRepository.findById(Long.valueOf(deliveryItemId)).orElse(null);
+                // 别的厂的发货行和不存在的一样: 当作没有这一行 (不读它的规格和订单)
+                deliveryItem = deliveryItemRepository.findById(Long.valueOf(deliveryItemId))
+                        .filter(found -> belongsToFactory(factoryId, deliveryRecordOf(found)))
+                        .orElse(null);
             } catch (NumberFormatException ignored) {
                 throw new BusinessException(400, "非法的 deliveryItemId: " + deliveryItemId)
                         .withHintTarget("deliveryItemId");
@@ -544,6 +548,15 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
             return null;
         }
         return deliveryRecordRepository.findById(item.getDeliveryRecordId()).orElse(null);
+    }
+
+    private static boolean belongsToFactory(String factoryId, SalesDeliveryRecord delivery) {
+        return delivery != null && factoryId.equals(delivery.getFactoryId());
+    }
+
+    private static BusinessException deliveryItemNotFound(String deliveryItemId) {
+        return new BusinessException(404, "发货行不存在: " + deliveryItemId)
+                .withHint("请刷新发货单后重新选择").withHintTarget("deliveryItemId");
     }
 
     private SalesOrder resolveSalesOrder(String factoryId, SalesDeliveryItem item) {

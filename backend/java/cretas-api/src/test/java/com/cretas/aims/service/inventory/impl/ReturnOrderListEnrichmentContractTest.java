@@ -101,6 +101,7 @@ class ReturnOrderListEnrichmentContractTest {
     private static Customer customer(String id, String name) {
         Customer c = new Customer();
         c.setId(id);
+        c.setFactoryId(FACTORY);
         c.setName(name);
         return c;
     }
@@ -108,6 +109,7 @@ class ReturnOrderListEnrichmentContractTest {
     private static SalesOrder salesOrder(String id, String number) {
         SalesOrder so = new SalesOrder();
         so.setId(id);
+        so.setFactoryId(FACTORY);
         so.setOrderNumber(number);
         return so;
     }

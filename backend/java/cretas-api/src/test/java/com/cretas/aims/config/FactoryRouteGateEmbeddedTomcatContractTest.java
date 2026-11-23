@@ -195,7 +195,7 @@ class FactoryRouteGateEmbeddedTomcatContractTest {
         ShipmentRecord row = new ShipmentRecord();
         row.setId(MARKER);
         row.setFactoryId("F002");
-        when(shipmentRecordService.getById(MARKER)).thenReturn(Optional.of(row));
+        when(shipmentRecordService.getByIdAndFactoryId(eq(MARKER), any())).thenReturn(Optional.of(row));
         when(mobileService.getDashboardData(eq("F002"), any())).thenReturn(new MobileDTO.DashboardData());
         factoryToken = jwtUtil.generateToken(FACTORY_USER_ID, "F001", "factory_probe", "factory_super_admin");
         platformToken = jwtUtil.generatePlatformToken(1L, "platform_probe", "super_admin");
@@ -383,7 +383,7 @@ class FactoryRouteGateEmbeddedTomcatContractTest {
             assertThat(otherFactory.status()).as("token %s", target).isEqualTo(403);
             assertThat(otherFactory.body()).as("token %s", target).doesNotContain(MARKER);
         }
-        assertThat(calls(shipmentRecordService, "getById")).as("the handler must never run").isZero();
+        assertThat(calls(shipmentRecordService, "getByIdAndFactoryId")).as("the handler must never run").isZero();
     }
 
     @Test

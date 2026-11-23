@@ -146,7 +146,7 @@ public class ShipmentController {
             @PathVariable @Parameter(description = "工厂ID", example = "F001", required = true) String factoryId,
             @PathVariable @Parameter(description = "物流追踪号", example = "SF1234567890", required = true) String trackingNumber) {
         try {
-            return shipmentRecordService.getByTrackingNumber(trackingNumber)
+            return shipmentRecordService.getByTrackingNumberAndFactoryId(trackingNumber, factoryId)
                     .map(shipment -> ResponseEntity.ok(Map.of(
                         "success", true,
                         "data", shipment
@@ -224,7 +224,7 @@ public class ShipmentController {
             @PathVariable @Parameter(description = "工厂ID", example = "F001", required = true) String factoryId,
             @PathVariable @Parameter(description = "出货记录ID（UUID格式）", example = "550e8400-e29b-41d4-a716-446655440000", required = true) String id) {
         try {
-            return shipmentRecordService.getById(id)
+            return shipmentRecordService.getByIdAndFactoryId(id, factoryId)
                     .map(shipment -> ResponseEntity.ok(Map.of(
                         "success", true,
                         "data", shipment

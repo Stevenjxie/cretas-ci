@@ -4,6 +4,7 @@ import com.cretas.aims.dto.batch.CreateBatchRelationRequest;
 import com.cretas.aims.dto.batch.UpdateBatchRelationRequest;
 import com.cretas.aims.entity.BatchRelation;
 import com.cretas.aims.annotation.RequirePermission;
+import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.service.BatchRelationService;
 import com.cretas.aims.util.ErrorSanitizer;
 import io.swagger.v3.oas.annotations.Operation;
@@ -79,7 +80,7 @@ public class BatchRelationController {
             @PathVariable @Parameter(description = "工厂ID") String factoryId,
             @PathVariable @Parameter(description = "生产批次ID") Long productionBatchId) {
         try {
-            List<BatchRelation> relations = batchRelationService.getByProductionBatchId(productionBatchId);
+            List<BatchRelation> relations = batchRelationService.getByProductionBatchId(factoryId, productionBatchId);
             return ResponseEntity.ok(Map.of(
                 "success", true,
                 "data", relations
@@ -102,7 +103,7 @@ public class BatchRelationController {
             @PathVariable @Parameter(description = "工厂ID") String factoryId,
             @PathVariable @Parameter(description = "原材料批次ID") String materialBatchId) {
         try {
-            List<BatchRelation> relations = batchRelationService.getByMaterialBatchId(materialBatchId);
+            List<BatchRelation> relations = batchRelationService.getByMaterialBatchId(factoryId, materialBatchId);
             return ResponseEntity.ok(Map.of(
                 "success", true,
                 "data", relations
@@ -125,7 +126,7 @@ public class BatchRelationController {
             @PathVariable @Parameter(description = "工厂ID") String factoryId,
             @PathVariable @Parameter(description = "原材料批次ID") String materialBatchId) {
         try {
-            List<BatchRelation> trace = batchRelationService.traceForward(materialBatchId);
+            List<BatchRelation> trace = batchRelationService.traceForward(factoryId, materialBatchId);
             return ResponseEntity.ok(Map.of(
                 "success", true,
                 "data", trace
@@ -148,7 +149,7 @@ public class BatchRelationController {
             @PathVariable @Parameter(description = "工厂ID") String factoryId,
             @PathVariable @Parameter(description = "生产批次ID") Long productionBatchId) {
         try {
-            List<BatchRelation> trace = batchRelationService.traceBackward(productionBatchId);
+            List<BatchRelation> trace = batchRelationService.traceBackward(factoryId, productionBatchId);
             return ResponseEntity.ok(Map.of(
                 "success", true,
                 "data", trace
@@ -251,12 +252,14 @@ public class BatchRelationController {
             @Valid @RequestBody @Parameter(description = "更新数据") UpdateBatchRelationRequest request) {
         try {
             BatchRelation updateData = toUpdateBatchRelation(request);
-            BatchRelation updated = batchRelationService.updateBatchRelation(id, updateData);
+            BatchRelation updated = batchRelationService.updateBatchRelation(factoryId, id, updateData);
             return ResponseEntity.ok(Map.of(
                 "success", true,
                 "data", updated,
                 "message", "批次关联更新成功"
             ));
+        } catch (BusinessException e) {
+            throw e;
         } catch (Exception e) {
             log.error("更新批次关联失败", e);
             return ResponseEntity.badRequest().body(Map.of(
@@ -278,12 +281,14 @@ public class BatchRelationController {
             @PathVariable @Parameter(description = "关联ID") String id,
             @RequestAttribute("userId") @Parameter(hidden = true) Long userId) {
         try {
-            BatchRelation verified = batchRelationService.verifyRelation(id, userId);
+            BatchRelation verified = batchRelationService.verifyRelation(factoryId, id, userId);
             return ResponseEntity.ok(Map.of(
                 "success", true,
                 "data", verified,
                 "message", "批次关联已验证"
             ));
+        } catch (BusinessException e) {
+            throw e;
         } catch (Exception e) {
             log.error("验证批次关联失败", e);
             return ResponseEntity.badRequest().body(Map.of(
@@ -304,11 +309,13 @@ public class BatchRelationController {
             @PathVariable @Parameter(description = "工厂ID") String factoryId,
             @PathVariable @Parameter(description = "关联ID") String id) {
         try {
-            batchRelationService.deleteBatchRelation(id);
+            batchRelationService.deleteBatchRelation(factoryId, id);
             return ResponseEntity.ok(Map.of(
                 "success", true,
                 "message", "批次关联删除成功"
             ));
+        } catch (BusinessException e) {
+            throw e;
         } catch (Exception e) {
             log.error("删除批次关联失败", e);
             return ResponseEntity.badRequest().body(Map.of(

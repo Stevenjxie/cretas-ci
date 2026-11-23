@@ -1051,7 +1051,7 @@ class ReturnOrderSalesReturnFinishedGoodsWarehouseContractTest {
         so.setItems(List.of(line));
         com.cretas.aims.repository.inventory.SalesOrderRepository salesOrderRepository =
                 org.mockito.Mockito.mock(com.cretas.aims.repository.inventory.SalesOrderRepository.class);
-        when(salesOrderRepository.findById("SO-001")).thenReturn(Optional.of(so));
+        when(salesOrderRepository.findByIdAndFactoryId("SO-001", FACTORY)).thenReturn(Optional.of(so));
         ReflectionTestUtils.setField(service, "salesOrderRepository", salesOrderRepository);
         CreateReturnOrderRequest request = createSalesReturnRequest("PT-001", new BigDecimal("16"), null);
         request.getItems().get(0).setUnitPrice(new BigDecimal("4.4248"));

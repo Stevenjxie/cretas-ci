@@ -50,13 +50,13 @@ class BatchRelationControllerUpdateTest {
         // Empty wire body — every field is optional per UpdateBatchRelationRequest.
         UpdateBatchRelationRequest req = new UpdateBatchRelationRequest();
 
-        when(batchRelationService.updateBatchRelation(eq("rel-001"), any(BatchRelation.class)))
-                .thenAnswer(inv -> inv.getArgument(1));
+        when(batchRelationService.updateBatchRelation(eq("F001"), eq("rel-001"), any(BatchRelation.class)))
+                .thenAnswer(inv -> inv.getArgument(2));
 
         ResponseEntity<?> resp = controller.updateBatchRelation("F001", "rel-001", req);
 
         ArgumentCaptor<BatchRelation> captor = ArgumentCaptor.forClass(BatchRelation.class);
-        Mockito.verify(batchRelationService).updateBatchRelation(eq("rel-001"), captor.capture());
+        Mockito.verify(batchRelationService).updateBatchRelation(eq("F001"), eq("rel-001"), captor.capture());
         BatchRelation mapped = captor.getValue();
 
         assertNotNull(resp);
@@ -87,13 +87,13 @@ class BatchRelationControllerUpdateTest {
         req.setStage("品控检查");
         req.setRemarks("数量更正");
 
-        when(batchRelationService.updateBatchRelation(eq("rel-001"), any(BatchRelation.class)))
-                .thenAnswer(inv -> inv.getArgument(1));
+        when(batchRelationService.updateBatchRelation(eq("F001"), eq("rel-001"), any(BatchRelation.class)))
+                .thenAnswer(inv -> inv.getArgument(2));
 
         ResponseEntity<?> resp = controller.updateBatchRelation("F001", "rel-001", req);
 
         ArgumentCaptor<BatchRelation> captor = ArgumentCaptor.forClass(BatchRelation.class);
-        Mockito.verify(batchRelationService).updateBatchRelation(eq("rel-001"), captor.capture());
+        Mockito.verify(batchRelationService).updateBatchRelation(eq("F001"), eq("rel-001"), captor.capture());
         BatchRelation mapped = captor.getValue();
 
         assertNotNull(resp);

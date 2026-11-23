@@ -25,8 +25,8 @@ public interface ConversionChangeHistoryRepository extends JpaRepository<Convers
     /**
      * 按转换率ID查询历史（分页，按时间倒序）
      */
-    Page<ConversionChangeHistory> findByConversionIdOrderByChangedAtDesc(
-            String conversionId, Pageable pageable);
+    Page<ConversionChangeHistory> findByFactoryIdAndConversionIdOrderByChangedAtDesc(
+            String factoryId, String conversionId, Pageable pageable);
 
     /**
      * 按转换率ID查询所有历史（按时间倒序）
@@ -53,7 +53,7 @@ public interface ConversionChangeHistoryRepository extends JpaRepository<Convers
     /**
      * 统计转换率的变更次数
      */
-    long countByConversionId(String conversionId);
+    long countByFactoryIdAndConversionId(String factoryId, String conversionId);
 
     /**
      * 按工厂统计指定时间段内的变更次数

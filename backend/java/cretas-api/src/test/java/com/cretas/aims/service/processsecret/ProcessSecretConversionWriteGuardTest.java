@@ -70,7 +70,7 @@ class ProcessSecretConversionWriteGuardTest {
         existing.setMaterialTypeId("M1");
         existing.setProductTypeId(SECRET);
         existing.setConversionRate(new BigDecimal("0.82"));
-        when(conversions.findById("c1")).thenReturn(Optional.of(existing));
+        when(conversions.findByIdAndFactoryId("c1", F)).thenReturn(Optional.of(existing));
         when(conversions.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
         service = new ConversionServiceImpl(conversions, mock(RawMaterialTypeRepository.class),

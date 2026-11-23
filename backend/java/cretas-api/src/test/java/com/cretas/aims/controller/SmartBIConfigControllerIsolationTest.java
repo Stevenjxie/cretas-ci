@@ -3,7 +3,10 @@ package com.cretas.aims.controller;
 import com.cretas.aims.dto.smartbi.ConfigOperationResult;
 import com.cretas.aims.dto.smartbi.CreateIncentiveRuleRequest;
 import com.cretas.aims.entity.config.AIIntentConfig;
+import com.cretas.aims.entity.smartbi.SmartBiChartTemplate;
+import com.cretas.aims.entity.smartbi.SmartBiDictionary;
 import com.cretas.aims.entity.smartbi.SmartBiIncentiveRule;
+import com.cretas.aims.entity.smartbi.SmartBiMetricFormula;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.smartbi.SmartBiAlertThresholdRepository;
 import com.cretas.aims.repository.smartbi.SmartBiChartTemplateRepository;
@@ -27,6 +30,7 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -199,5 +203,48 @@ class SmartBIConfigControllerIsolationTest {
         c.setId(id);
         c.setFactoryId(factoryId);
         return c;
+    }
+
+    // ==================== 新建不借编号改写 / 按指标取模板只给本厂和全局 ====================
+
+    @Test
+    @DisplayName("新建字段映射 / 指标公式 / 图表模板时忽略请求体里的编号")
+    void creates_dropIdFromBody() {
+        ConfigOperationResult ok = ConfigOperationResult.success("T", "CREATE", "ok", 1);
+        when(configService.createFieldMapping(any())).thenReturn(ok);
+        when(configService.createMetricFormula(any())).thenReturn(ok);
+        when(configService.createChartTemplate(any())).thenReturn(ok);
+        SmartBiDictionary mapping = new SmartBiDictionary();
+        mapping.setId(42L);
+        SmartBiMetricFormula formula = new SmartBiMetricFormula();
+        formula.setId(42L);
+        SmartBiChartTemplate template = new SmartBiChartTemplate();
+        template.setId(42L);
+
+        controller.createFieldMapping(factoryReq("F001"), mapping);
+        controller.createMetricFormula(factoryReq("F001"), formula);
+        controller.createChartTemplate(factoryReq("F001"), template);
+
+        verify(configService).createFieldMapping(
+                argThat(m -> m.getId() == null && "F001".equals(m.getFactoryId())));
+        verify(configService).createMetricFormula(
+                argThat(f -> f.getId() == null && "F001".equals(f.getFactoryId())));
+        verify(configService).createChartTemplate(
+                argThat(t -> t.getId() == null && "F001".equals(t.getFactoryId())));
+    }
+
+    @Test
+    @DisplayName("按指标取图表模板: 工厂角色只见本厂和全局, 平台全见")
+    void chartTemplatesForMetric_filtered() {
+        SmartBiChartTemplate own = new SmartBiChartTemplate();
+        own.setFactoryId("F001");
+        SmartBiChartTemplate foreign = new SmartBiChartTemplate();
+        foreign.setFactoryId("F999");
+        SmartBiChartTemplate global = new SmartBiChartTemplate();
+        when(configService.getChartTemplatesForMetric("MET")).thenReturn(List.of(own, foreign, global));
+
+        assertEquals(List.of(own, global), controller.getChartTemplatesForMetric(factoryReq("F001"), "MET")
+                .getBody().getData());
+        assertEquals(3, controller.getChartTemplatesForMetric(platformReq(), "MET").getBody().getData().size());
     }
 }

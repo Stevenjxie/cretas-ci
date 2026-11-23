@@ -90,7 +90,7 @@ class SmartBIConfigReadRbacTest {
     @DisplayName("getChartTemplate (/chart-templates/{code}) declares @RequirePermission(analytics:read)")
     void getChartTemplate_isAnnotatedWithAnalyticsRead() throws Exception {
         Method method = SmartBIConfigController.class.getDeclaredMethod(
-                "getChartTemplate", String.class, String.class);
+                "getChartTemplate", HttpServletRequest.class, String.class, String.class);
         assertGatedByAnalyticsRead(method, "/chart-templates/{code}");
     }
 
@@ -106,7 +106,7 @@ class SmartBIConfigReadRbacTest {
     @DisplayName("getChartTemplatesForMetric (/chart-templates/for-metric/{metricCode}) declares @RequirePermission(analytics:read)")
     void getChartTemplatesForMetric_isAnnotatedWithAnalyticsRead() throws Exception {
         Method method = SmartBIConfigController.class.getDeclaredMethod(
-                "getChartTemplatesForMetric", String.class);
+                "getChartTemplatesForMetric", HttpServletRequest.class, String.class);
         assertGatedByAnalyticsRead(method, "/chart-templates/for-metric/{metricCode}");
     }
 

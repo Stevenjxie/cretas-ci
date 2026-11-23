@@ -1,6 +1,7 @@
 package com.cretas.aims.service.impl;
 
 import com.cretas.aims.entity.BatchRelation;
+import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.BatchRelationRepository;
 import com.cretas.aims.service.BatchRelationService;
 import lombok.RequiredArgsConstructor;
@@ -29,6 +30,13 @@ public class BatchRelationServiceImpl implements BatchRelationService {
 
     private final BatchRelationRepository batchRelationRepository;
 
+    /** 按编号取本厂关联; 别的厂的编号和不存在的编号一样是 404。 */
+    private BatchRelation requireInFactory(String factoryId, String id) {
+        return batchRelationRepository.findByIdAndFactoryIdAndDeletedAtIsNull(id, factoryId)
+                .orElseThrow(() -> new BusinessException(404, "批次关联不存在: " + id)
+                        .withHint("请刷新列表后重新选择"));
+    }
+
     @Override
     public Page<BatchRelation> getBatchRelations(String factoryId, Pageable pageable) {
         return batchRelationRepository.findByFactoryIdAndDeletedAtIsNull(factoryId, pageable);
@@ -43,12 +51,16 @@ public class BatchRelationServiceImpl implements BatchRelationService {
     @Transactional(rollbackFor = Exception.class)
     public BatchRelation createBatchRelation(BatchRelation batchRelation) {
         // 检查是否已存在相同的关联
-        if (existsRelation(batchRelation.getProductionBatchId(), batchRelation.getMaterialBatchId())) {
+        if (existsRelation(batchRelation.getFactoryId(),
+                batchRelation.getProductionBatchId(), batchRelation.getMaterialBatchId())) {
             throw new RuntimeException("批次关联已存在");
         }
 
         if (batchRelation.getId() == null || batchRelation.getId().isEmpty()) {
             batchRelation.setId(UUID.randomUUID().toString());
+        } else if (batchRelationRepository.existsById(batchRelation.getId())) {
+            // 编号来自请求体: save 遇到已有编号会改写那一行 (可能是别的厂的), 新建只能落新行
+            throw new RuntimeException("批次关联已存在");
         }
         if (batchRelation.getRelationType() == null) {
             batchRelation.setRelationType("INPUT");
@@ -67,9 +79,8 @@ public class BatchRelationServiceImpl implements BatchRelationService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public BatchRelation updateBatchRelation(String id, BatchRelation updateData) {
-        BatchRelation existing = batchRelationRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("批次关联不存在: " + id));
+    public BatchRelation updateBatchRelation(String factoryId, String id, BatchRelation updateData) {
+        BatchRelation existing = requireInFactory(factoryId, id);
 
         if (updateData.getQuantityUsed() != null) existing.setQuantityUsed(updateData.getQuantityUsed());
         if (updateData.getUnit() != null) existing.setUnit(updateData.getUnit());
@@ -81,41 +92,39 @@ public class BatchRelationServiceImpl implements BatchRelationService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void deleteBatchRelation(String id) {
-        BatchRelation relation = batchRelationRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("批次关联不存在: " + id));
+    public void deleteBatchRelation(String factoryId, String id) {
+        BatchRelation relation = requireInFactory(factoryId, id);
         relation.setDeletedAt(LocalDateTime.now());
         batchRelationRepository.save(relation);
         log.info("删除批次关联: id={}", id);
     }
 
     @Override
-    public List<BatchRelation> getByProductionBatchId(Long productionBatchId) {
-        return batchRelationRepository.findByProductionBatchIdAndDeletedAtIsNull(productionBatchId);
+    public List<BatchRelation> getByProductionBatchId(String factoryId, Long productionBatchId) {
+        return batchRelationRepository.findByFactoryIdAndProductionBatchIdAndDeletedAtIsNull(factoryId, productionBatchId);
     }
 
     @Override
-    public List<BatchRelation> getByMaterialBatchId(String materialBatchId) {
-        return batchRelationRepository.findByMaterialBatchIdAndDeletedAtIsNull(materialBatchId);
+    public List<BatchRelation> getByMaterialBatchId(String factoryId, String materialBatchId) {
+        return batchRelationRepository.findByFactoryIdAndMaterialBatchIdAndDeletedAtIsNull(factoryId, materialBatchId);
     }
 
     @Override
-    public List<BatchRelation> traceForward(String materialBatchId) {
+    public List<BatchRelation> traceForward(String factoryId, String materialBatchId) {
         log.info("正向追溯: materialBatchId={}", materialBatchId);
-        return batchRelationRepository.traceForward(materialBatchId);
+        return batchRelationRepository.traceForward(factoryId, materialBatchId);
     }
 
     @Override
-    public List<BatchRelation> traceBackward(Long productionBatchId) {
+    public List<BatchRelation> traceBackward(String factoryId, Long productionBatchId) {
         log.info("反向追溯: productionBatchId={}", productionBatchId);
-        return batchRelationRepository.traceBackward(productionBatchId);
+        return batchRelationRepository.traceBackward(factoryId, productionBatchId);
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public BatchRelation verifyRelation(String id, Long verifiedBy) {
-        BatchRelation relation = batchRelationRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("批次关联不存在: " + id));
+    public BatchRelation verifyRelation(String factoryId, String id, Long verifiedBy) {
+        BatchRelation relation = requireInFactory(factoryId, id);
         relation.setVerified(true);
         relation.setVerifiedAt(LocalDateTime.now());
         relation.setVerifiedBy(verifiedBy);
@@ -124,9 +133,9 @@ public class BatchRelationServiceImpl implements BatchRelationService {
     }
 
     @Override
-    public boolean existsRelation(Long productionBatchId, String materialBatchId) {
-        return batchRelationRepository.existsByProductionBatchIdAndMaterialBatchIdAndDeletedAtIsNull(
-                productionBatchId, materialBatchId);
+    public boolean existsRelation(String factoryId, Long productionBatchId, String materialBatchId) {
+        return batchRelationRepository.existsByFactoryIdAndProductionBatchIdAndMaterialBatchIdAndDeletedAtIsNull(
+                factoryId, productionBatchId, materialBatchId);
     }
 
     @Override

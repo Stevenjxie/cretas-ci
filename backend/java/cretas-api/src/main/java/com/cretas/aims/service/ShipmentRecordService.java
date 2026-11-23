@@ -26,22 +26,6 @@ public class ShipmentRecordService {
     private final com.cretas.aims.repository.CustomerRepository customerRepository;
 
     /**
-     * 根据ID获取出货记录
-     */
-    public Optional<ShipmentRecord> getById(String id) {
-        Optional<ShipmentRecord> found = shipmentRecordRepository.findById(id);
-        found.ifPresent(r -> fillCustomerNames(java.util.List.of(r)));
-        return found;
-    }
-
-    /**
-     * 根据出货单号获取
-     */
-    public Optional<ShipmentRecord> getByShipmentNumber(String shipmentNumber) {
-        return shipmentRecordRepository.findByShipmentNumber(shipmentNumber);
-    }
-
-    /**
      * 分页查询工厂出货记录
      */
     public Page<ShipmentRecord> getByFactoryId(String factoryId, int page, int size) {
@@ -121,13 +105,6 @@ public class ShipmentRecordService {
         List<ShipmentRecord> result = shipmentRecordRepository.findByFactoryIdAndDateRange(factoryId, startDate, endDate);
         fillCustomerNames(result);
         return result;
-    }
-
-    /**
-     * 根据物流单号查询
-     */
-    public Optional<ShipmentRecord> getByTrackingNumber(String trackingNumber) {
-        return shipmentRecordRepository.findByTrackingNumber(trackingNumber);
     }
 
     /**

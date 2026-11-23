@@ -69,6 +69,25 @@ public class ConversionServiceImpl implements ConversionService {
                 com.cretas.aims.entity.processsecret.ProcessSecretAction.EDIT, resourceRef);
     }
 
+    /** 按编号取本厂转换率; 别的厂的编号和不存在的编号一样是 404。 */
+    private MaterialProductConversion requireConversion(String factoryId, String id) {
+        return conversionRepository.findByIdAndFactoryId(id, factoryId)
+                .orElseThrow(() -> new BusinessException(404, "转换率配置不存在")
+                        .withHint("请刷新列表后重新选择"));
+    }
+
+    private RawMaterialType requireMaterialType(String factoryId, String materialTypeId) {
+        return materialTypeRepository.findByIdAndFactoryId(materialTypeId, factoryId)
+                .orElseThrow(() -> new BusinessException(404, "原材料类型不存在")
+                        .withHint("请重新选择原材料类型").withHintTarget("materialTypeId"));
+    }
+
+    private ProductType requireProductType(String factoryId, String productTypeId) {
+        return productTypeRepository.findByIdAndFactoryId(productTypeId, factoryId)
+                .orElseThrow(() -> new BusinessException(404, "产品类型不存在")
+                        .withHint("请重新选择产品类型").withHintTarget("productTypeId"));
+    }
+
     @Override
     @Transactional
     public ConversionDTO createConversion(String factoryId, ConversionDTO dto) {
@@ -82,13 +101,9 @@ public class ConversionServiceImpl implements ConversionService {
                     .withHint("请编辑已有转换率配置, 而非重复创建");
         }
         // 验证原材料类型存在
-        RawMaterialType materialType = materialTypeRepository.findById(dto.getMaterialTypeId())
-                .orElseThrow(() -> new BusinessException(404, "原材料类型不存在")
-                        .withHint("请重新选择原材料类型").withHintTarget("materialTypeId"));
+        RawMaterialType materialType = requireMaterialType(factoryId, dto.getMaterialTypeId());
         // 验证产品类型存在
-        ProductType productType = productTypeRepository.findById(dto.getProductTypeId())
-                .orElseThrow(() -> new BusinessException(404, "产品类型不存在")
-                        .withHint("请重新选择产品类型").withHintTarget("productTypeId"));
+        ProductType productType = requireProductType(factoryId, dto.getProductTypeId());
         MaterialProductConversion conversion = new MaterialProductConversion();
         conversion.setFactoryId(factoryId);
         conversion.setMaterialTypeId(dto.getMaterialTypeId());
@@ -113,16 +128,18 @@ public class ConversionServiceImpl implements ConversionService {
     @Transactional
     public ConversionDTO updateConversion(String factoryId, String id, ConversionDTO dto) {
         log.info("更新转换率配置: factoryId={}, id={}", factoryId, id);
-        MaterialProductConversion conversion = conversionRepository.findById(id)
-                .orElseThrow(() -> new BusinessException(404, "转换率配置不存在")
-                        .withHint("请刷新列表后重新选择"));
-        if (!conversion.getFactoryId().equals(factoryId)) {
-            throw new BusinessException(403, "无权访问该转换率配置")
-                    .withHint("当前转换率配置不属于该工厂, 无法访问");
-        }
+        MaterialProductConversion conversion = requireConversion(factoryId, id);
         // 原产品与改后的产品都要可编辑 (不能把保密产品的转换率挪走或改写)
         requireEditable(factoryId, conversion.getProductTypeId(), "conversion update " + id);
         requireEditable(factoryId, dto.getProductTypeId(), "conversion update " + id);
+
+        // 换原料 / 换产品只能换成本厂的; 没换的不重查, 存量行照常能改转换率
+        if (!conversion.getMaterialTypeId().equals(dto.getMaterialTypeId())) {
+            requireMaterialType(factoryId, dto.getMaterialTypeId());
+        }
+        if (!conversion.getProductTypeId().equals(dto.getProductTypeId())) {
+            requireProductType(factoryId, dto.getProductTypeId());
+        }
 
         // 如果要更改原材料或产品类型，检查是否会重复
         if (!conversion.getMaterialTypeId().equals(dto.getMaterialTypeId()) ||
@@ -159,8 +176,10 @@ public class ConversionServiceImpl implements ConversionService {
         }
 
         // 获取原材料和产品类型
-        RawMaterialType materialType = materialTypeRepository.findById(dto.getMaterialTypeId()).orElse(null);
-        ProductType productType = productTypeRepository.findById(dto.getProductTypeId()).orElse(null);
+        RawMaterialType materialType = materialTypeRepository
+                .findByIdAndFactoryId(dto.getMaterialTypeId(), factoryId).orElse(null);
+        ProductType productType = productTypeRepository
+                .findByIdAndFactoryId(dto.getProductTypeId(), factoryId).orElse(null);
         return convertToDTO(conversion, materialType, productType);
     }
 
@@ -168,13 +187,7 @@ public class ConversionServiceImpl implements ConversionService {
     @Transactional
     public void deleteConversion(String factoryId, String id) {
         log.info("删除转换率配置: factoryId={}, id={}", factoryId, id);
-        MaterialProductConversion conversion = conversionRepository.findById(id)
-                .orElseThrow(() -> new BusinessException(404, "转换率配置不存在")
-                        .withHint("请刷新列表后重新选择"));
-        if (!conversion.getFactoryId().equals(factoryId)) {
-            throw new BusinessException(403, "无权访问该转换率配置")
-                    .withHint("当前转换率配置不属于该工厂, 无法访问");
-        }
+        MaterialProductConversion conversion = requireConversion(factoryId, id);
         requireEditable(factoryId, conversion.getProductTypeId(), "conversion delete " + id);
 
         // 记录删除历史（在删除前记录）
@@ -187,13 +200,7 @@ public class ConversionServiceImpl implements ConversionService {
     @Override
     @Transactional(readOnly = true)
     public ConversionDTO getConversion(String factoryId, String id) {
-        MaterialProductConversion conversion = conversionRepository.findById(id)
-                .orElseThrow(() -> new BusinessException(404, "转换率配置不存在")
-                        .withHint("请刷新列表后重新选择"));
-        if (!conversion.getFactoryId().equals(factoryId)) {
-            throw new BusinessException(403, "无权访问该转换率配置")
-                    .withHint("当前转换率配置不属于该工厂, 无法访问");
-        }
+        MaterialProductConversion conversion = requireConversion(factoryId, id);
         RawMaterialType materialType = materialTypeRepository.findById(conversion.getMaterialTypeId()).orElse(null);
         ProductType productType = productTypeRepository.findById(conversion.getProductTypeId()).orElse(null);
         return convertToDTO(conversion, materialType, productType);
@@ -388,8 +395,9 @@ public class ConversionServiceImpl implements ConversionService {
         log.info("批量更新转换率激活状态: factoryId={}, ids={}, isActive={}", factoryId, ids, isActive);
 
         for (String id : ids) {
-            MaterialProductConversion conversion = conversionRepository.findById(id).orElse(null);
-            if (conversion != null && conversion.getFactoryId().equals(factoryId)) {
+            MaterialProductConversion conversion =
+                    conversionRepository.findByIdAndFactoryId(id, factoryId).orElse(null);
+            if (conversion != null) {
                 requireEditable(factoryId, conversion.getProductTypeId(), "conversion activate " + id);
                 Boolean oldIsActive = conversion.getIsActive();
                 conversion.setIsActive(isActive);
@@ -496,10 +504,10 @@ public class ConversionServiceImpl implements ConversionService {
         }
 
         // 验证材料和产品存在性
-        if (!materialTypeRepository.existsById(dto.getMaterialTypeId())) {
+        if (materialTypeRepository.findByIdAndFactoryId(dto.getMaterialTypeId(), factoryId).isEmpty()) {
             errors.add("原材料类型不存在");
         }
-        if (!productTypeRepository.existsById(dto.getProductTypeId())) {
+        if (productTypeRepository.findByIdAndFactoryId(dto.getProductTypeId(), factoryId).isEmpty()) {
             errors.add("产品类型不存在");
         }
 
@@ -719,14 +727,12 @@ public class ConversionServiceImpl implements ConversionService {
     public PageResponse<ConversionChangeHistoryDTO> getChangeHistory(String factoryId, String conversionId, Pageable pageable) {
         log.info("获取转换率变更历史: factoryId={}, conversionId={}", factoryId, conversionId);
 
-        // 验证转换率配置属于该工厂
-        MaterialProductConversion conversion = conversionRepository.findById(conversionId).orElse(null);
-        if (conversion != null && !conversion.getFactoryId().equals(factoryId)) {
-            throw new BusinessException(403, "无权访问该转换率配置")
-                    .withHint("当前转换率配置不属于该工厂, 无法访问");
+        Page<ConversionChangeHistory> page = historyRepository
+                .findByFactoryIdAndConversionIdOrderByChangedAtDesc(factoryId, conversionId, pageable);
+        // 已删除的转换率仍能看本厂留下的历史; 本厂既没有这条配置也没有它的历史 ⇒ 404 (别厂编号同此)
+        if (page.getTotalElements() == 0) {
+            requireConversion(factoryId, conversionId);
         }
-
-        Page<ConversionChangeHistory> page = historyRepository.findByConversionIdOrderByChangedAtDesc(conversionId, pageable);
         List<ConversionChangeHistoryDTO> dtos = page.getContent().stream()
                 .map(this::convertHistoryToDTO)
                 .collect(Collectors.toList());
@@ -830,8 +836,12 @@ public class ConversionServiceImpl implements ConversionService {
 
     @Override
     @Transactional(readOnly = true)
-    public long getChangeCount(String conversionId) {
-        return historyRepository.countByConversionId(conversionId);
+    public long getChangeCount(String factoryId, String conversionId) {
+        long count = historyRepository.countByFactoryIdAndConversionId(factoryId, conversionId);
+        if (count == 0) {
+            requireConversion(factoryId, conversionId);
+        }
+        return count;
     }
 
     /**

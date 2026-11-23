@@ -35,12 +35,14 @@ public interface BatchRelationRepository extends JpaRepository<BatchRelation, St
     /**
      * 根据生产批次ID查询所有关联的原材料批次
      */
-    List<BatchRelation> findByProductionBatchIdAndDeletedAtIsNull(Long productionBatchId);
+    List<BatchRelation> findByFactoryIdAndProductionBatchIdAndDeletedAtIsNull(
+            String factoryId, Long productionBatchId);
 
     /**
      * 根据原材料批次ID查询所有关联的生产批次
      */
-    List<BatchRelation> findByMaterialBatchIdAndDeletedAtIsNull(String materialBatchId);
+    List<BatchRelation> findByFactoryIdAndMaterialBatchIdAndDeletedAtIsNull(
+            String factoryId, String materialBatchId);
 
     /**
      * 根据关联类型查询
@@ -51,8 +53,8 @@ public interface BatchRelationRepository extends JpaRepository<BatchRelation, St
     /**
      * 检查特定的生产-原料批次关联是否存在
      */
-    boolean existsByProductionBatchIdAndMaterialBatchIdAndDeletedAtIsNull(
-            Long productionBatchId, String materialBatchId);
+    boolean existsByFactoryIdAndProductionBatchIdAndMaterialBatchIdAndDeletedAtIsNull(
+            String factoryId, Long productionBatchId, String materialBatchId);
 
     /**
      * 统计生产批次使用的原材料批次数量
@@ -72,14 +74,18 @@ public interface BatchRelationRepository extends JpaRepository<BatchRelation, St
     /**
      * 正向追溯：根据原材料批次查询所有下游生产批次
      */
-    @Query("SELECT br FROM BatchRelation br WHERE br.materialBatchId = :materialBatchId " +
+    @Query("SELECT br FROM BatchRelation br WHERE br.factoryId = :factoryId " +
+           "AND br.materialBatchId = :materialBatchId " +
            "AND br.deletedAt IS NULL ORDER BY br.usedAt DESC")
-    List<BatchRelation> traceForward(@Param("materialBatchId") String materialBatchId);
+    List<BatchRelation> traceForward(@Param("factoryId") String factoryId,
+                                     @Param("materialBatchId") String materialBatchId);
 
     /**
      * 反向追溯：根据生产批次查询所有上游原材料批次
      */
-    @Query("SELECT br FROM BatchRelation br WHERE br.productionBatchId = :productionBatchId " +
+    @Query("SELECT br FROM BatchRelation br WHERE br.factoryId = :factoryId " +
+           "AND br.productionBatchId = :productionBatchId " +
            "AND br.deletedAt IS NULL ORDER BY br.usedAt DESC")
-    List<BatchRelation> traceBackward(@Param("productionBatchId") Long productionBatchId);
+    List<BatchRelation> traceBackward(@Param("factoryId") String factoryId,
+                                      @Param("productionBatchId") Long productionBatchId);
 }

@@ -25,6 +25,11 @@ import java.util.Optional;
 public interface ConversionRepository extends JpaRepository<MaterialProductConversion, String> {
 
     /**
+     * 按编号取本厂转换率; 别的厂的编号查不到
+     */
+    Optional<MaterialProductConversion> findByIdAndFactoryId(String id, String factoryId);
+
+    /**
      * 根据工厂ID查找所有转换率配置
      */
     Page<MaterialProductConversion> findByFactoryId(String factoryId, Pageable pageable);

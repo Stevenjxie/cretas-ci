@@ -5,6 +5,7 @@ import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.enums.ProductCategory;
 import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
 import com.cretas.aims.entity.inventory.SalesDeliveryItem;
+import com.cretas.aims.entity.inventory.SalesDeliveryRecord;
 import com.cretas.aims.entity.quality.QcReleaseRecord;
 import com.cretas.aims.entity.sales.SalesDeliveryItemBatchAllocation;
 import com.cretas.aims.exception.BusinessException;
@@ -103,6 +104,11 @@ class QcReleaseFinishedGoodsContractTest {
         item.setDeliveredQuantity(new BigDecimal("10"));
         item.setUnit("kg");
         item.setProductTypeId(PRODUCT);
+        // 本厂草稿发货单: 分配前要按发货单判工厂
+        SalesDeliveryRecord delivery = new SalesDeliveryRecord();
+        delivery.setFactoryId(FID);
+        delivery.setStatus(com.cretas.aims.entity.enums.SalesDeliveryStatus.DRAFT);
+        item.setDeliveryRecord(delivery);
         when(deliveryItemRepository.findById(42L)).thenReturn(Optional.of(item));
         when(warehouseResolver.resolveId(FID, "WH-WKS")).thenReturn(WH);
     }

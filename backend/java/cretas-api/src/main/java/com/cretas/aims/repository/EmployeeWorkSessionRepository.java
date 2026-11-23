@@ -34,9 +34,14 @@ public interface EmployeeWorkSessionRepository extends JpaRepository<EmployeeWor
             String factoryId, String status, Pageable pageable);
 
     /**
-     * 根据用户ID查询工作会话
+     * 按编号取本厂工作会话; 别的厂的编号查不到
      */
-    List<EmployeeWorkSession> findByUserIdOrderByStartTimeDesc(Long userId);
+    Optional<EmployeeWorkSession> findByIdAndFactoryId(Long id, String factoryId);
+
+    /**
+     * 查询本厂用户的工作会话
+     */
+    List<EmployeeWorkSession> findByFactoryIdAndUserIdOrderByStartTimeDesc(String factoryId, Long userId);
 
     /**
      * 根据用户ID和状态查询
@@ -75,33 +80,12 @@ public interface EmployeeWorkSessionRepository extends JpaRepository<EmployeeWor
     long countByFactoryIdAndStatus(String factoryId, String status);
 
     /**
-     * 统计用户在时间段内的工作会话数
-     */
-    @Query("SELECT COUNT(e) FROM EmployeeWorkSession e WHERE e.userId = :userId " +
-           "AND e.startTime BETWEEN :startTime AND :endTime")
-    long countByUserIdAndTimeRange(
-            @Param("userId") Long userId,
-            @Param("startTime") LocalDateTime startTime,
-            @Param("endTime") LocalDateTime endTime);
-
-    /**
      * 统计指定工厂内用户在时间段内的工作会话数。
      */
     @Query("SELECT COUNT(e) FROM EmployeeWorkSession e WHERE e.factoryId = :factoryId " +
            "AND e.userId = :userId AND e.startTime BETWEEN :startTime AND :endTime")
     long countByFactoryIdAndUserIdAndTimeRange(
             @Param("factoryId") String factoryId,
-            @Param("userId") Long userId,
-            @Param("startTime") LocalDateTime startTime,
-            @Param("endTime") LocalDateTime endTime);
-
-    /**
-     * 计算用户在时间段内的总工作分钟数
-     */
-    @Query("SELECT COALESCE(SUM(e.actualWorkMinutes), 0) FROM EmployeeWorkSession e " +
-           "WHERE e.userId = :userId AND e.status = 'completed' " +
-           "AND e.startTime BETWEEN :startTime AND :endTime")
-    Integer sumActualWorkMinutesByUserIdAndTimeRange(
             @Param("userId") Long userId,
             @Param("startTime") LocalDateTime startTime,
             @Param("endTime") LocalDateTime endTime);

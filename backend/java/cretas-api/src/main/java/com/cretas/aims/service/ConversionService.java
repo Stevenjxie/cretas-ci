@@ -249,5 +249,5 @@ public interface ConversionService {
      * @param conversionId 转换率配置ID
      * @return 变更次数
      */
-    long getChangeCount(String conversionId);
+    long getChangeCount(String factoryId, String conversionId);
 }

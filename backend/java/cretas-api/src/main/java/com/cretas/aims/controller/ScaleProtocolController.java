@@ -2,6 +2,9 @@ package com.cretas.aims.controller;
 
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.annotation.RequirePermission;
+import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.security.AuthenticatedActor;
+import jakarta.servlet.http.HttpServletRequest;
 import com.cretas.aims.dto.scale.ScaleBrandModelDTO;
 import com.cretas.aims.dto.scale.ScaleProtocolDTO;
 import com.cretas.aims.entity.scale.ScaleBrandModel;
@@ -40,6 +43,33 @@ public class ScaleProtocolController {
     private final ScaleProtocolConfigRepository protocolRepository;
     private final ScaleBrandModelRepository brandModelRepository;
 
+    // ==================== 🔒 工厂隔离 ====================
+    // 协议 factoryId = null 是全局共享, 非空是该厂专属。平台账号不限; 工厂账号读「全局 + 本厂」, 写「本厂」。
+
+    private static boolean isPlatform(HttpServletRequest request) {
+        return AuthenticatedActor.current(request).map(AuthenticatedActor::hasFactoryBypass).orElse(false);
+    }
+
+    private static String callerFactoryId(HttpServletRequest request) {
+        return (String) request.getAttribute("factoryId");
+    }
+
+    private ScaleProtocolConfig requireVisibleProtocol(HttpServletRequest request, String protocolId) {
+        return protocolRepository.findById(protocolId)
+                .filter(p -> isPlatform(request) || p.getFactoryId() == null
+                        || p.getFactoryId().equals(callerFactoryId(request)))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "协议不存在"));
+    }
+
+    private ScaleProtocolConfig requireWritableProtocol(HttpServletRequest request, String protocolId) {
+        ScaleProtocolConfig protocol = requireVisibleProtocol(request, protocolId);
+        if (protocol.getFactoryId() == null && !isPlatform(request)) {
+            throw new BusinessException(403, "全局共享的秤协议仅平台管理员可修改")
+                    .withHint("请新建本厂的秤协议, 或联系平台管理员");
+        }
+        return protocol;
+    }
+
     // ==================== 协议列表查询 ====================
 
     @GetMapping
@@ -48,7 +78,13 @@ public class ScaleProtocolController {
             @RequestParam(required = false) @Parameter(description = "工厂ID（可选，用于获取工厂专属协议）") String factoryId,
             @RequestParam(required = false) @Parameter(description = "连接类型") String connectionType,
             @RequestParam(required = false) @Parameter(description = "仅显示已验证") Boolean verifiedOnly,
-            @RequestParam(required = false) @Parameter(description = "仅显示启用") Boolean activeOnly) {
+            @RequestParam(required = false) @Parameter(description = "仅显示启用") Boolean activeOnly,
+            HttpServletRequest httpRequest) {
+
+        boolean platform = isPlatform(httpRequest);
+        if (!platform && factoryId != null && !factoryId.equals(callerFactoryId(httpRequest))) {
+            throw new BusinessException(403, "无权查看其他工厂的秤协议").withHint("请查看本厂的秤协议");
+        }
 
         log.info("获取协议列表: factoryId={}, connectionType={}", factoryId, connectionType);
 
@@ -62,6 +98,12 @@ public class ScaleProtocolController {
             protocols = protocolRepository.findByIsVerifiedTrue();
         } else {
             protocols = protocolRepository.findAll();
+        }
+        // 🔒 工厂账号只看全局协议和本厂协议 (不带 factoryId 时上面取的是全部工厂)
+        if (!platform) {
+            protocols = protocols.stream()
+                    .filter(p -> p.getFactoryId() == null || p.getFactoryId().equals(callerFactoryId(httpRequest)))
+                    .collect(Collectors.toList());
         }
 
         // 连接类型过滤
@@ -88,12 +130,12 @@ public class ScaleProtocolController {
     @GetMapping("/{protocolId}")
     @Operation(summary = "获取协议详情", description = "获取指定协议的详细配置")
     public ApiResponse<ScaleProtocolDTO> getProtocol(
-            @PathVariable @Parameter(description = "协议ID") String protocolId) {
+            @PathVariable @Parameter(description = "协议ID") String protocolId,
+            HttpServletRequest httpRequest) {
 
         log.info("获取协议详情: protocolId={}", protocolId);
 
-        ScaleProtocolConfig protocol = protocolRepository.findById(protocolId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "协议不存在"));
+        ScaleProtocolConfig protocol = requireVisibleProtocol(httpRequest, protocolId);
 
         return ApiResponse.success(ScaleProtocolDTO.fromEntity(protocol));
     }
@@ -104,7 +146,17 @@ public class ScaleProtocolController {
     @PostMapping
     @Operation(summary = "创建协议", description = "创建新的秤协议配置（平台管理员）")
     public ApiResponse<ScaleProtocolDTO> createProtocol(
-            @RequestBody @Valid ProtocolCreateRequest request) {
+            @RequestBody @Valid ProtocolCreateRequest request,
+            HttpServletRequest httpRequest) {
+
+        // 🔒 工厂账号只能建本厂协议 (不填默认本厂); 全局协议由平台建
+        if (!isPlatform(httpRequest)) {
+            String own = callerFactoryId(httpRequest);
+            if (own == null || (request.getFactoryId() != null && !request.getFactoryId().equals(own))) {
+                throw new BusinessException(403, "无权为其他工厂创建秤协议").withHint("只能为本厂创建秤协议");
+            }
+            request.setFactoryId(own);
+        }
 
         log.info("创建协议: code={}, name={}", request.getProtocolCode(), request.getProtocolName());
 
@@ -152,12 +204,12 @@ public class ScaleProtocolController {
     @Operation(summary = "更新协议", description = "更新协议配置（内置协议不可修改关键字段）")
     public ApiResponse<ScaleProtocolDTO> updateProtocol(
             @PathVariable @Parameter(description = "协议ID") String protocolId,
-            @RequestBody @Valid ProtocolUpdateRequest request) {
+            @RequestBody @Valid ProtocolUpdateRequest request,
+            HttpServletRequest httpRequest) {
 
         log.info("更新协议: protocolId={}", protocolId);
 
-        ScaleProtocolConfig protocol = protocolRepository.findById(protocolId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "协议不存在"));
+        ScaleProtocolConfig protocol = requireWritableProtocol(httpRequest, protocolId);
 
         // 内置协议限制修改
         if (Boolean.TRUE.equals(protocol.getIsBuiltin())) {
@@ -202,12 +254,12 @@ public class ScaleProtocolController {
     @DeleteMapping("/{protocolId}")
     @Operation(summary = "删除协议", description = "删除协议配置（内置协议不可删除）")
     public ApiResponse<Void> deleteProtocol(
-            @PathVariable @Parameter(description = "协议ID") String protocolId) {
+            @PathVariable @Parameter(description = "协议ID") String protocolId,
+            HttpServletRequest httpRequest) {
 
         log.info("删除协议: protocolId={}", protocolId);
 
-        ScaleProtocolConfig protocol = protocolRepository.findById(protocolId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "协议不存在"));
+        ScaleProtocolConfig protocol = requireWritableProtocol(httpRequest, protocolId);
 
         if (Boolean.TRUE.equals(protocol.getIsBuiltin())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "内置协议不可删除");

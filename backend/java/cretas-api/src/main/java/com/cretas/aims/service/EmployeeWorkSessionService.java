@@ -47,6 +47,9 @@ public class EmployeeWorkSessionService {
             throw new IllegalStateException("用户已有活跃的工作会话，请先结束当前会话");
         }
 
+        // 请求体就是实体: 带编号 save 会改写那一行 (可能是别的厂的)。开始会话只新建一行。
+        session.setId(null);
+
         // 设置默认值
         if (session.getStartTime() == null) {
             session.setStartTime(LocalDateTime.now());
@@ -63,21 +66,17 @@ public class EmployeeWorkSessionService {
      * 结束工作会话
      */
     /**
-     * 多租户隔离守卫: 工作会话必须属于路径 factoryId, 否则 403 (审计 round3, 同 disposal)。
-     * 此前 end/cancel/update/getById 用 findById(id) 不校验归属 → 跨租户可改别家会话(含人工成本)。
+     * 多租户隔离守卫: 按编号只取本厂会话。别的厂的编号和不存在的编号一样是 404, 不泄露那条会话存在。
      */
-    private void assertSameFactory(EmployeeWorkSession session, String factoryId) {
-        if (session.getFactoryId() == null || !session.getFactoryId().equals(factoryId)) {
-            throw new BusinessException(403, "无权操作该工作会话")
-                    .withHint("该会话不属于当前工厂");
-        }
+    private EmployeeWorkSession requireInFactory(String factoryId, Long sessionId) {
+        return workSessionRepository.findByIdAndFactoryId(sessionId, factoryId)
+                .orElseThrow(() -> new BusinessException(404, "工作会话不存在: " + sessionId)
+                        .withHint("请刷新列表后重新选择"));
     }
 
     @Transactional
     public EmployeeWorkSession endSession(String factoryId, Long sessionId, Integer breakMinutes, String notes) {
-        EmployeeWorkSession session = workSessionRepository.findById(sessionId)
-                .orElseThrow(() -> new RuntimeException("工作会话不存在: " + sessionId));
-        assertSameFactory(session, factoryId);  // 多租户隔离
+        EmployeeWorkSession session = requireInFactory(factoryId, sessionId);
 
         if (!"active".equals(session.getStatus())) {
             throw new IllegalStateException("会话已结束或已取消");
@@ -116,9 +115,7 @@ public class EmployeeWorkSessionService {
      */
     @Transactional
     public EmployeeWorkSession cancelSession(String factoryId, Long sessionId) {
-        EmployeeWorkSession session = workSessionRepository.findById(sessionId)
-                .orElseThrow(() -> new RuntimeException("工作会话不存在: " + sessionId));
-        assertSameFactory(session, factoryId);  // 多租户隔离
+        EmployeeWorkSession session = requireInFactory(factoryId, sessionId);
 
         if (!"active".equals(session.getStatus())) {
             throw new IllegalStateException("只能取消活跃的会话");
@@ -137,8 +134,7 @@ public class EmployeeWorkSessionService {
      * 根据ID获取工作会话 (按 factoryId 过滤, 跨租户返空 → 404)
      */
     public Optional<EmployeeWorkSession> getById(String factoryId, Long id) {
-        return workSessionRepository.findById(id)
-                .filter(s -> factoryId != null && factoryId.equals(s.getFactoryId()));
+        return workSessionRepository.findByIdAndFactoryId(id, factoryId);
     }
 
     /**
@@ -167,8 +163,8 @@ public class EmployeeWorkSessionService {
     /**
      * 查询用户工作会话
      */
-    public List<EmployeeWorkSession> getByUserId(Long userId) {
-        return workSessionRepository.findByUserIdOrderByStartTimeDesc(userId);
+    public List<EmployeeWorkSession> getByUserId(String factoryId, Long userId) {
+        return workSessionRepository.findByFactoryIdAndUserIdOrderByStartTimeDesc(factoryId, userId);
     }
 
     /**
@@ -212,14 +208,16 @@ public class EmployeeWorkSessionService {
     /**
      * 获取用户工时统计
      */
-    public Map<String, Object> getUserWorkStats(Long userId, LocalDateTime startTime, LocalDateTime endTime) {
+    public Map<String, Object> getUserWorkStats(String factoryId, Long userId, LocalDateTime startTime, LocalDateTime endTime) {
         Map<String, Object> stats = new HashMap<>();
 
         // 会话数
-        stats.put("sessionCount", workSessionRepository.countByUserIdAndTimeRange(userId, startTime, endTime));
+        stats.put("sessionCount", workSessionRepository.countByFactoryIdAndUserIdAndTimeRange(
+                factoryId, userId, startTime, endTime));
 
         // 总工作分钟数
-        Integer totalMinutes = workSessionRepository.sumActualWorkMinutesByUserIdAndTimeRange(userId, startTime, endTime);
+        Integer totalMinutes = workSessionRepository.sumActualWorkMinutesByFactoryIdAndUserIdAndTimeRange(
+                factoryId, userId, startTime, endTime);
         stats.put("totalWorkMinutes", totalMinutes != null ? totalMinutes : 0);
 
         // 转换为小时
@@ -233,9 +231,7 @@ public class EmployeeWorkSessionService {
      */
     @Transactional
     public EmployeeWorkSession updateSession(String factoryId, Long id, EmployeeWorkSession updateData) {
-        EmployeeWorkSession existing = workSessionRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("工作会话不存在: " + id));
-        assertSameFactory(existing, factoryId);  // 多租户隔离
+        EmployeeWorkSession existing = requireInFactory(factoryId, id);
 
         // 只能更新活跃的会话
         if (!"active".equals(existing.getStatus())) {

@@ -90,6 +90,7 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
     private static final String[] AUTH_REQUIRED_GLOBAL_PREFIXES = {
             "/api/mobile/ai/",       // 通用 LLM 通道 (chat / chat/stream)
             "/api/mobile/upload",    // 文件上传 (唯一调用方 mobileApiClient 走 apiClient, 自带 token)
+            "/api/mobile/scale-protocols", // 秤协议含工厂专属协议, 不给匿名读 (唯一调用方 scaleApiClient 自带 token)
     };
 
     @Autowired

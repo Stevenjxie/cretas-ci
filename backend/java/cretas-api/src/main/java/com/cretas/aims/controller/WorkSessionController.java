@@ -2,6 +2,7 @@ package com.cretas.aims.controller;
 
 import com.cretas.aims.entity.EmployeeWorkSession;
 import com.cretas.aims.annotation.RequirePermission;
+import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.service.EmployeeWorkSessionService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import io.swagger.v3.oas.annotations.Operation;
@@ -153,6 +154,8 @@ public class WorkSessionController {
                 "success", false,
                 "message", ErrorSanitizer.sanitize(e)
             ));
+        } catch (BusinessException e) {
+            throw e;
         } catch (Exception e) {
             log.error("结束工作会话失败", e);
             return ResponseEntity.badRequest().body(Map.of(
@@ -184,6 +187,8 @@ public class WorkSessionController {
                 "success", false,
                 "message", ErrorSanitizer.sanitize(e)
             ));
+        } catch (BusinessException e) {
+            throw e;
         } catch (Exception e) {
             log.error("取消工作会话失败", e);
             return ResponseEntity.badRequest().body(Map.of(
@@ -216,6 +221,8 @@ public class WorkSessionController {
                 "success", false,
                 "message", ErrorSanitizer.sanitize(e)
             ));
+        } catch (BusinessException e) {
+            throw e;
         } catch (Exception e) {
             log.error("更新工作会话失败", e);
             return ResponseEntity.badRequest().body(Map.of(
@@ -266,7 +273,7 @@ public class WorkSessionController {
             @PathVariable @Parameter(description = "工厂ID", example = "F001") String factoryId,
             @PathVariable @Parameter(description = "用户ID", example = "22") Long userId) {
         try {
-            List<EmployeeWorkSession> sessions = workSessionService.getByUserId(userId);
+            List<EmployeeWorkSession> sessions = workSessionService.getByUserId(factoryId, userId);
             return ResponseEntity.ok(Map.of(
                 "success", true,
                 "data", sessions
@@ -362,7 +369,7 @@ public class WorkSessionController {
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) @Parameter(description = "开始时间（ISO格式）", example = "2025-01-01T00:00:00") LocalDateTime startTime,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) @Parameter(description = "结束时间（ISO格式）", example = "2025-01-31T23:59:59") LocalDateTime endTime) {
         try {
-            Map<String, Object> stats = workSessionService.getUserWorkStats(userId, startTime, endTime);
+            Map<String, Object> stats = workSessionService.getUserWorkStats(factoryId, userId, startTime, endTime);
             return ResponseEntity.ok(Map.of(
                 "success", true,
                 "data", stats

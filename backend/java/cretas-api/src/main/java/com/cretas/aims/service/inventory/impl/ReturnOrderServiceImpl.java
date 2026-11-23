@@ -292,7 +292,7 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
         returnOrderItemRepository.saveAll(items);
         order.setTotalAmount(totalAmount);
         order.setTaxAmount(returnType == ReturnType.SALES_RETURN
-                ? salesReturnTaxAmount(order.getSourceOrderId(), items) : BigDecimal.ZERO);
+                ? salesReturnTaxAmount(factoryId, order.getSourceOrderId(), items) : BigDecimal.ZERO);
         if (purchasePreparation != null && purchasePreparation.deterministicId() != null) {
             entityManager.flush();
         } else {
@@ -713,10 +713,10 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
         try {
             if (order.getCounterpartyId() != null) {
                 if (order.getReturnType() == ReturnType.SALES_RETURN && customerRepository != null) {
-                    customerRepository.findById(order.getCounterpartyId())
+                    customerRepository.findByIdAndFactoryId(order.getCounterpartyId(), order.getFactoryId())
                             .ifPresent(c -> order.setCounterpartyName(c.getName()));
                 } else if (order.getReturnType() == ReturnType.PURCHASE_RETURN && supplierRepository != null) {
-                    supplierRepository.findById(order.getCounterpartyId())
+                    supplierRepository.findByIdAndFactoryId(order.getCounterpartyId(), order.getFactoryId())
                             .ifPresent(s -> order.setCounterpartyName(s.getName()));
                 }
             }
@@ -732,7 +732,7 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
                                 .ifPresent(po -> order.setSourceOrderNumber(po.getOrderNumber()));
                     }
                 } else if (salesOrderRepository != null) {
-                    salesOrderRepository.findById(order.getSourceOrderId())
+                    salesOrderRepository.findByIdAndFactoryId(order.getSourceOrderId(), order.getFactoryId())
                             .ifPresent(so -> order.setSourceOrderNumber(so.getOrderNumber()));
                 }
             }
@@ -848,15 +848,15 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
             java.util.Map<String, String> nameById = new java.util.HashMap<>();
             if (!customerIds.isEmpty() && customerRepository != null) {
                 customerRepository.findAllById(customerIds)
-                        .forEach(c -> nameById.put(c.getId(), c.getName()));
+                        .forEach(c -> nameById.put(c.getFactoryId() + "|" + c.getId(), c.getName()));
             }
             if (!supplierIds.isEmpty() && supplierRepository != null) {
                 supplierRepository.findAllById(supplierIds)
-                        .forEach(s -> nameById.put(s.getId(), s.getName()));
+                        .forEach(s -> nameById.put(s.getFactoryId() + "|" + s.getId(), s.getName()));
             }
             for (ReturnOrder o : orders) {
                 if (o.getCounterpartyId() != null) {
-                    o.setCounterpartyName(nameById.get(o.getCounterpartyId()));
+                    o.setCounterpartyName(nameById.get(o.getFactoryId() + "|" + o.getCounterpartyId()));
                 }
             }
         } catch (Exception e) {
@@ -873,10 +873,10 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
             if (!sourceOrderIds.isEmpty() && salesOrderRepository != null) {
                 java.util.Map<String, String> numberById = new java.util.HashMap<>();
                 salesOrderRepository.findAllById(sourceOrderIds)
-                        .forEach(so -> numberById.put(so.getId(), so.getOrderNumber()));
+                        .forEach(so -> numberById.put(so.getFactoryId() + "|" + so.getId(), so.getOrderNumber()));
                 for (ReturnOrder o : orders) {
                     if (o.getSourceOrderId() != null && o.getReturnType() != ReturnType.PURCHASE_RETURN) {
-                        o.setSourceOrderNumber(numberById.get(o.getSourceOrderId()));
+                        o.setSourceOrderNumber(numberById.get(o.getFactoryId() + "|" + o.getSourceOrderId()));
                     }
                 }
             }
@@ -1314,12 +1314,12 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
      * 退货行没有源订单行 id, 按 SKU + 未税单价回源销售单行; 同 SKU 只有一种税率时只按 SKU。
      * 找不到源行时按销售单默认税率, 再没有视为 0 税 (与无税率数据的旧单一致)。
      */
-    private BigDecimal salesReturnTaxAmount(String sourceOrderId, List<ReturnOrderItem> items) {
+    private BigDecimal salesReturnTaxAmount(String factoryId, String sourceOrderId, List<ReturnOrderItem> items) {
         if (sourceOrderId == null || sourceOrderId.isBlank() || salesOrderRepository == null) {
             return BigDecimal.ZERO;
         }
         com.cretas.aims.entity.inventory.SalesOrder salesOrder =
-                salesOrderRepository.findById(sourceOrderId).orElse(null);
+                salesOrderRepository.findByIdAndFactoryId(sourceOrderId, factoryId).orElse(null);
         if (salesOrder == null) return BigDecimal.ZERO;
         List<com.cretas.aims.entity.inventory.SalesOrderItem> orderItems =
                 salesOrder.getItems() == null ? List.of() : salesOrder.getItems();

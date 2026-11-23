@@ -35,42 +35,42 @@ public interface BatchRelationService {
     /**
      * 更新批次关联
      */
-    BatchRelation updateBatchRelation(String id, BatchRelation updateData);
+    BatchRelation updateBatchRelation(String factoryId, String id, BatchRelation updateData);
 
     /**
      * 删除批次关联（软删除）
      */
-    void deleteBatchRelation(String id);
+    void deleteBatchRelation(String factoryId, String id);
 
     /**
      * 根据生产批次ID查询关联的原材料
      */
-    List<BatchRelation> getByProductionBatchId(Long productionBatchId);
+    List<BatchRelation> getByProductionBatchId(String factoryId, Long productionBatchId);
 
     /**
      * 根据原材料批次ID查询关联的生产批次
      */
-    List<BatchRelation> getByMaterialBatchId(String materialBatchId);
+    List<BatchRelation> getByMaterialBatchId(String factoryId, String materialBatchId);
 
     /**
      * 正向追溯：原材料 → 生产批次
      */
-    List<BatchRelation> traceForward(String materialBatchId);
+    List<BatchRelation> traceForward(String factoryId, String materialBatchId);
 
     /**
      * 反向追溯：生产批次 → 原材料
      */
-    List<BatchRelation> traceBackward(Long productionBatchId);
+    List<BatchRelation> traceBackward(String factoryId, Long productionBatchId);
 
     /**
      * 验证批次关联
      */
-    BatchRelation verifyRelation(String id, Long verifiedBy);
+    BatchRelation verifyRelation(String factoryId, String id, Long verifiedBy);
 
     /**
      * 检查关联是否存在
      */
-    boolean existsRelation(Long productionBatchId, String materialBatchId);
+    boolean existsRelation(String factoryId, Long productionBatchId, String materialBatchId);
 
     /**
      * 查询未验证的关联

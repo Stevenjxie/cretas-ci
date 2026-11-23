@@ -279,7 +279,7 @@ public class ConversionController {
             @PathVariable @Parameter(description = "工厂ID", example = "F001") String factoryId,
             @PathVariable @Parameter(description = "转换率ID（UUID格式）", example = "550e8400-e29b-41d4-a716-446655440000") String id) {
         log.debug("获取转换率变更次数: conversionId={}", id);
-        long count = conversionService.getChangeCount(id);
+        long count = conversionService.getChangeCount(factoryId, id);
         return ApiResponse.success(count);
     }
 

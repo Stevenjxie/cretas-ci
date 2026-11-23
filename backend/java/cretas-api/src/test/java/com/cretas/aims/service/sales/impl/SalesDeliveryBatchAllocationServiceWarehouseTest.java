@@ -91,6 +91,11 @@ class SalesDeliveryBatchAllocationServiceWarehouseTest {
         item.setSourceWarehouseCode(sourceCode);
         item.setDeliveredQuantity(qty);
         item.setUnit("kg");
+        // 本厂草稿发货单: 分配前要按发货单判工厂
+        SalesDeliveryRecord delivery = new SalesDeliveryRecord();
+        delivery.setFactoryId(FID);
+        delivery.setStatus(com.cretas.aims.entity.enums.SalesDeliveryStatus.DRAFT);
+        item.setDeliveryRecord(delivery);
         return item;
     }
 
@@ -114,9 +119,8 @@ class SalesDeliveryBatchAllocationServiceWarehouseTest {
         order.setFactoryId(FID);
         order.setCustomerId("CUS-1");
         order.setProcessingMode(SalesProcessingMode.TOLL_PROCESSING);
-        SalesDeliveryRecord record = new SalesDeliveryRecord();
+        SalesDeliveryRecord record = item.getDeliveryRecord();
         record.setSalesOrderId(order.getId());
-        item.setDeliveryRecord(record);
         when(salesOrderRepository.findById(order.getId())).thenReturn(Optional.of(order));
         return order;
     }
@@ -543,9 +547,8 @@ class SalesDeliveryBatchAllocationServiceWarehouseTest {
         order.setFactoryId(FID);
         order.setCustomerId("CUS-1");
         order.setProcessingMode(SalesProcessingMode.STANDARD_SALE);
-        SalesDeliveryRecord record = new SalesDeliveryRecord();
+        SalesDeliveryRecord record = item.getDeliveryRecord();
         record.setSalesOrderId(order.getId());
-        item.setDeliveryRecord(record);
         when(salesOrderRepository.findById(order.getId())).thenReturn(Optional.of(order));
         when(deliveryItemRepository.findById(42L)).thenReturn(Optional.of(item));
         when(warehouseResolver.resolveId(FID, "WH-LOG")).thenReturn(WH_LOG_ID);

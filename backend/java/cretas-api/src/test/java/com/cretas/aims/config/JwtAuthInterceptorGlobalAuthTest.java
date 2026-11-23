@@ -74,10 +74,17 @@ class JwtAuthInterceptorGlobalAuthTest {
     @Test
     @DisplayName("本轮没动的低敏读端点仍在洞里 —— 留给「默认要求登录」的根治轮")
     void knownRemainingGapsAreExplicit() {
-        // 故意断言为 false: 它们目前匿名可达 (workflow schema / 系统信息 / 秤协议主数据)。
+        // 故意断言为 false: 它们目前匿名可达 (workflow schema / 系统信息)。
         // 根治要把拦截器翻成「默认要求登录 + 白名单」, 需先证明白名单对启动期流程完整。
         assertFalse(interceptor.requiresGlobalAuth("/api/mobile/workflow/node-schemas"));
         assertFalse(interceptor.requiresGlobalAuth("/api/mobile/system/info"));
-        assertFalse(interceptor.requiresGlobalAuth("/api/mobile/scale-protocols/brands"));
+    }
+
+    @Test
+    @DisplayName("秤协议含工厂专属协议, 列表 / 详情 / 品牌都要登录")
+    void scaleProtocolsRequireLogin() {
+        assertTrue(interceptor.requiresGlobalAuth("/api/mobile/scale-protocols"));
+        assertTrue(interceptor.requiresGlobalAuth("/api/mobile/scale-protocols/SP-1"));
+        assertTrue(interceptor.requiresGlobalAuth("/api/mobile/scale-protocols/brands"));
     }
 }

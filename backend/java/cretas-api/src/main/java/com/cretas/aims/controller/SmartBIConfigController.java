@@ -157,6 +157,21 @@ public class SmartBIConfigController {
         return bodyFactoryId;
     }
 
+    /**
+     * 🔒 按工厂取配置: 平台角色用入参 (可空 = 全局); 工厂级角色固定本厂, 入参指向别家 → 403。
+     * 没有工厂身份的非平台请求也 403, ⛔ 不落成「查全局 / 查全部」。
+     */
+    private String scopedFactoryId(HttpServletRequest request, String factoryId) {
+        if (isPlatformRole(request)) {
+            return factoryId;
+        }
+        String cf = callerFactoryId(request);
+        if (cf == null || (factoryId != null && !factoryId.isBlank() && !factoryId.equals(cf))) {
+            throw new BusinessException(403, "无权访问其他工厂的配置").withSeverity("error");
+        }
+        return cf;
+    }
+
     // ==================== 意图配置 ====================
 
     @RequirePermission({"analytics:read"})
@@ -474,6 +489,7 @@ public class SmartBIConfigController {
                 mapping.getDictType(), mapping.getName());
         // 🔒 非平台角色只能为本厂创建 (try 外抛 → 403)。
         mapping.setFactoryId(guardCreateFactory(request, mapping.getFactoryId()));
+        mapping.setId(null); // 同上: 新建只落新行, 不改写请求体编号指向的那一行
         try {
             ConfigOperationResult result = configService.createFieldMapping(mapping);
             if (result.isSuccess()) {
@@ -582,6 +598,7 @@ public class SmartBIConfigController {
         log.info("创建指标公式: metricCode={}", formula.getMetricCode());
         // 🔒 非平台角色只能为本厂创建 (try 外抛 → 403)。
         formula.setFactoryId(guardCreateFactory(request, formula.getFactoryId()));
+        formula.setId(null); // 同上: 新建只落新行, 不改写请求体编号指向的那一行
         try {
             ConfigOperationResult result = configService.createMetricFormula(formula);
             if (result.isSuccess()) {
@@ -686,13 +703,15 @@ public class SmartBIConfigController {
     @GetMapping("/chart-templates/{code}")
     @Operation(summary = "获取指定图表模板", description = "根据模板代码获取图表模板，支持工厂级覆盖")
     public ResponseEntity<ApiResponse<SmartBiChartTemplate>> getChartTemplate(
+            HttpServletRequest request,
             @Parameter(description = "模板代码") @PathVariable String code,
             @Parameter(description = "工厂ID（可选，用于获取工厂级覆盖配置）")
             @RequestParam(required = false) String factoryId) {
 
         log.info("获取图表模板: code={}, factoryId={}", code, factoryId);
+        final String fid = scopedFactoryId(request, factoryId);
         try {
-            SmartBiChartTemplate template = configService.getChartTemplate(code, factoryId);
+            SmartBiChartTemplate template = configService.getChartTemplate(code, fid);
             if (template != null) {
                 return ResponseEntity.ok(ApiResponse.success(template));
             } else {
@@ -715,6 +734,7 @@ public class SmartBIConfigController {
                 template.getTemplateCode(), template.getChartType());
         // 🔒 非平台角色只能为本厂创建 (try 外抛 → 403)。
         template.setFactoryId(guardCreateFactory(request, template.getFactoryId()));
+        template.setId(null); // 请求体带编号时 save 会改写那一行 (可能是别家的), 新建只落新行
         try {
             ConfigOperationResult result = configService.createChartTemplate(template);
             if (result.isSuccess()) {
@@ -820,11 +840,13 @@ public class SmartBIConfigController {
     @GetMapping("/chart-templates/for-metric/{metricCode}")
     @Operation(summary = "获取指标适用的图表模板", description = "获取指定指标可用的所有图表模板")
     public ResponseEntity<ApiResponse<List<SmartBiChartTemplate>>> getChartTemplatesForMetric(
+            HttpServletRequest request,
             @Parameter(description = "指标代码") @PathVariable String metricCode) {
 
         log.info("获取指标适用的图表模板: metricCode={}", metricCode);
         try {
-            List<SmartBiChartTemplate> templates = configService.getChartTemplatesForMetric(metricCode);
+            List<SmartBiChartTemplate> templates = filterReadable(request,
+                    configService.getChartTemplatesForMetric(metricCode), SmartBiChartTemplate::getFactoryId);
             return ResponseEntity.ok(ApiResponse.success(templates));
         } catch (Exception e) {
             log.error("获取指标图表模板失败: metricCode={}, error={}", metricCode, e.getMessage(), e);
@@ -836,13 +858,15 @@ public class SmartBIConfigController {
     @PostMapping("/chart-templates/{code}/build-with-analysis")
     @Operation(summary = "构建带AI分析的图表", description = "根据模板代码和数据构建图表配置，并生成AI分析文本")
     public ResponseEntity<ApiResponse<Map<String, Object>>> buildChartWithAnalysis(
+            HttpServletRequest request,
             @Parameter(description = "模板代码") @PathVariable String code,
             @Parameter(description = "图表数据") @RequestBody Map<String, Object> data,
             @Parameter(description = "工厂ID（可选）") @RequestParam(required = false) String factoryId) {
 
         log.info("构建带AI分析的图表: code={}, factoryId={}", code, factoryId);
+        final String fid = scopedFactoryId(request, factoryId);
         try {
-            Map<String, Object> result = configService.buildChartWithAnalysis(code, data, factoryId);
+            Map<String, Object> result = configService.buildChartWithAnalysis(code, data, fid);
             return ResponseEntity.ok(ApiResponse.success(result));
         } catch (Exception e) {
             log.error("构建图表失败: code={}, error={}", code, e.getMessage(), e);
@@ -908,9 +932,9 @@ public class SmartBIConfigController {
             @RequestParam(required = false) Boolean isActive,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
+        // 🔒 非平台角色只看本厂数据源; 入参指向别家 → 403 (try 外抛)。
+        final String fid = scopedFactoryId(request, factoryId);
         try {
-            // 🔒 非平台角色强制只看本厂数据源 (覆盖入参 factoryId, 防全工厂泄露)。
-            final String fid = isPlatformRole(request) ? factoryId : callerFactoryId(request);
             Page<DataSourceDTO> result = dataSourceService.list(fid, keyword, type, isActive, page, size);
             return ResponseEntity.ok(ApiResponse.success(pageToMap(result)));
         } catch (Exception e) {
@@ -926,8 +950,8 @@ public class SmartBIConfigController {
             HttpServletRequest request,
             @PathVariable Long id,
             @RequestParam(required = false) String factoryId) {
-        // 🔒 非平台角色强制本厂 (覆盖入参, 防按 id 读别家数据源)。
-        final String fid = isPlatformRole(request) ? factoryId : callerFactoryId(request);
+        // 🔒 非平台角色固定本厂; 入参指向别家 → 403。
+        final String fid = scopedFactoryId(request, factoryId);
         DataSourceDTO dto = dataSourceService.getById(fid, id);
         return ResponseEntity.ok(dto != null ? ApiResponse.success(dto) : ApiResponse.error("未找到数据源"));
     }
@@ -939,12 +963,9 @@ public class SmartBIConfigController {
             HttpServletRequest request,
             @RequestBody @Valid DataSourceDTO dto,
             @RequestParam(required = false) String factoryId) {
+        // 🔒 非平台角色只能为本厂创建; 入参指向别家 → 403 (try 外抛)。
+        final String fid = scopedFactoryId(request, factoryId != null ? factoryId : dto.getFactoryId());
         try {
-            String fid = factoryId != null ? factoryId : dto.getFactoryId();
-            // 🔒 非平台角色只能为本厂创建 (覆盖任何入参 factoryId)。
-            if (!isPlatformRole(request)) {
-                fid = callerFactoryId(request);
-            }
             if (fid == null || fid.isBlank()) {
                 return ResponseEntity.ok(ApiResponse.error("factoryId 必填"));
             }
@@ -964,12 +985,9 @@ public class SmartBIConfigController {
             @PathVariable Long id,
             @RequestBody DataSourceDTO dto,
             @RequestParam(required = false) String factoryId) {
+        // 🔒 非平台角色只能改本厂; 入参指向别家 → 403 (try 外抛; 按 fid 取行, 别家的 id 查不到)。
+        final String fid = scopedFactoryId(request, factoryId != null ? factoryId : dto.getFactoryId());
         try {
-            String fid = factoryId != null ? factoryId : dto.getFactoryId();
-            // 🔒 非平台角色只能改本厂 (update 用 findByIdAndFactoryId 已按此 fid 过滤 → 跨厂返 null)。
-            if (!isPlatformRole(request)) {
-                fid = callerFactoryId(request);
-            }
             if (fid == null || fid.isBlank()) {
                 return ResponseEntity.ok(ApiResponse.error("factoryId 必填"));
             }
@@ -990,9 +1008,9 @@ public class SmartBIConfigController {
             HttpServletRequest request,
             @PathVariable Long id,
             @RequestParam(required = false) String factoryId) {
+        // 🔒 非平台角色只能删本厂; 入参指向别家 → 403 (try 外抛; 按 fid 取行, 别家的 id 查不到)。
+        final String fid = scopedFactoryId(request, factoryId);
         try {
-            // 🔒 非平台角色只能删本厂 (覆盖入参; delete 用 findByIdAndFactoryId 过滤)。
-            final String fid = isPlatformRole(request) ? factoryId : callerFactoryId(request);
             if (fid == null || fid.isBlank()) {
                 return ResponseEntity.ok(ApiResponse.error("factoryId 必填"));
             }
