@@ -126,6 +126,45 @@ describe('new Chinese UI copy gate', () => {
     expect(addedVisibleChinese('', displayed, 'products.vue').map(issue => issue.text)).toEqual(['已完成']);
   });
 
+  it.each([
+    ['object shorthand', '({ row })'],
+    ['array item after a hole', '([, row])'],
+    ['renamed nested binding with defaults', '({ entry: { current: row = makeRow(1, 2) } = fallback })'],
+    ['array rest', '([first, ...row])'],
+    ['value in a tuple', '(row, key, index)'],
+    ['key in a tuple', '(item, row)'],
+    ['index in a tuple', '({ item }, key, row)'],
+  ])('resolves the v-for %s only inside its loop', (_, alias) => {
+    const source = `
+      <template>
+        <div v-for="${alias} in rows" :title="row.productName">
+          <span v-for="child in children">{{ row.productName }}</span>
+        </div>
+      </template>
+      <script setup lang="ts">
+      const row = { productName: '内部样品', OK: '已完成' };
+      const rows = await loadProducts();
+      </script>`;
+    const displayed = source.replace('</template>', '<span>{{ row.OK }}</span></template>');
+    expect(addedVisibleChinese('', source, 'products.vue')).toEqual([]);
+    expect(addedVisibleChinese('', displayed, 'products.vue').map(issue => issue.text)).toEqual(['已完成']);
+  });
+
+  it('keeps property names and default references visible within the loop', () => {
+    const source = `
+      <template>
+        <div v-for="({ status: row = fallback }) in rows">
+          {{ row.productName }} {{ status.OK }} {{ fallback.OK }}
+        </div>
+      </template>
+      <script setup lang="ts">
+      const row = { productName: '内部样品' };
+      const status = { OK: '已完成' };
+      const fallback = { OK: '默认状态' };
+      </script>`;
+    expect(addedVisibleChinese('', source, 'products.vue').map(issue => issue.text)).toEqual(['已完成', '默认状态']);
+  });
+
   it('allows ordinary h calls, including a local parameter shadowing the Vue import', () => {
     const ordinary = `
       const h = (prefix, key) => prefix + key;

@@ -21,6 +21,16 @@ function unwrap(node) {
   return node;
 }
 
+function addBindingNames(name, bindings) {
+  if (ts.isIdentifier(name)) {
+    bindings.add(name.text);
+    return;
+  }
+  for (const element of name.elements) {
+    if (ts.isBindingElement(element)) addBindingNames(element.name, bindings);
+  }
+}
+
 function constInitializer(declaration) {
   if (!declaration || !ts.isVariableDeclaration(declaration) || !declaration.initializer ||
       !ts.isVariableDeclarationList(declaration.parent) || !(declaration.parent.flags & ts.NodeFlags.Const)) return;
@@ -136,8 +146,13 @@ export function findVisibleChinese(code, path) {
     const loop = node.props?.find(prop => prop.type === 7 && prop.name === 'for')?.forParseResult;
     if (loop) {
       loopBindings = new Set(loopBindings);
-      for (const alias of [loop.value, loop.key, loop.index]) {
-        if (alias) loopBindings.add(alias.content);
+      // Vue supplies the alias fragments. Parse them as parameters to get binding patterns.
+      const aliases = [loop.value, loop.key, loop.index].filter(Boolean).map(alias => alias.content);
+      const file = ts.createSourceFile(path + '.ts', `(${aliases.join(', ')}) => {}`,
+        ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+      const statement = file.statements[0];
+      if (ts.isExpressionStatement(statement) && ts.isArrowFunction(statement.expression)) {
+        for (const parameter of statement.expression.parameters) addBindingNames(parameter.name, loopBindings);
       }
     }
     const line = node.loc?.start.line;
