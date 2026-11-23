@@ -36,13 +36,15 @@ _RANGE = (_START, _END)
 
 
 @pytest_asyncio.fixture
-async def pool():
+async def pool(monkeypatch):
     import asyncpg
     from smartbi.config import get_settings
+    from smartbi.services import training_consent
     from smartbi.tenant_ctx import set_pg_connection_tenant
     settings = get_settings()
     if not settings.postgres_url:
         pytest.skip("No Postgres configured")
+    monkeypatch.setattr(training_consent, "SYNTHETIC_FACTORY_IDS", training_consent.SYNTHETIC_FACTORY_IDS | {_TENANT})
     p = await asyncpg.create_pool(
         settings.postgres_url, min_size=1, max_size=3,
         setup=set_pg_connection_tenant,
@@ -89,7 +91,7 @@ def _make_mock_llm_client(fake_answer: str, total_tokens: int = 450):
         return httpx.Response(
             200,
             json={
-                "choices": [{"message": {"content": fake_answer}}],
+                "choices": [{"message": {"content": fake_answer}, "finish_reason": "stop"}],
                 "usage": {"total_tokens": total_tokens},
             },
         )
@@ -316,6 +318,7 @@ async def test_corpus_cache_hit_skips_llm(pool):
     assert r1.source == RESULT_SOURCE_LLM, (
         f"Call-1 should hit LLM (seeding corpus), got {r1.source!r}"
     )
+    await NarrativeCacheService(pool).invalidate_on_upload(_TENANT)
 
     # Call-2: same factory + same question, LLM must NOT be called
     llm_called = {"n": 0}
@@ -391,6 +394,7 @@ async def test_corpus_cache_hit_takes_priority_over_budget_check(pool):
     assert r1.source == RESULT_SOURCE_LLM, (
         f"Step-1 (corpus seed) should be RESULT_SOURCE_LLM, got {r1.source!r}"
     )
+    await NarrativeCacheService(pool).invalidate_on_upload(_TENANT)
 
     # Step-2: exhaust budget (after seeding, so step-1 is not blocked)
     from smartbi.tenant_ctx import set_factory_id
@@ -459,6 +463,7 @@ async def test_corpus_feedback_down_demoted_row_falls_through_to_llm(pool):
     assert r1.source == RESULT_SOURCE_LLM, (
         f"Step-1 should be RESULT_SOURCE_LLM, got {r1.source!r}"
     )
+    await NarrativeCacheService(pool).invalidate_on_upload(_TENANT)
 
     # Step-2: fetch the corpus row's input_hash and inject feedback_down=2
     async with pool.acquire() as conn:

@@ -12,6 +12,7 @@ import com.cretas.aims.service.inventory.OpeningInventoryService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.ServletException;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -20,6 +21,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.request.RequestContextHolder;
 
 import java.math.BigDecimal;
 import java.util.LinkedHashMap;
@@ -65,6 +67,12 @@ class MaterialInventoryStatisticsPriceContractTest {
                 materialBatchService, mobileService, resolver, openingInventoryService);
         mockMvc = MockMvcBuilders.standaloneSetup(controller).build();
         objectMapper = new ObjectMapper();
+    }
+
+    @AfterEach
+    void clearRequestContext() {
+        // MockMvc can leave request attributes bound when the handler throws.
+        RequestContextHolder.resetRequestAttributes();
     }
 
     @Test

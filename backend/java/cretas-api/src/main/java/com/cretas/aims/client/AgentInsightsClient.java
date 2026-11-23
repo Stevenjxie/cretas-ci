@@ -2,6 +2,9 @@ package com.cretas.aims.client;
 
 import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.config.smartbi.PythonSmartBIConfig;
+import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.security.PriceSensitive;
+import com.cretas.aims.security.PriceVisibility;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.HttpUrl;
@@ -35,16 +38,22 @@ import java.util.concurrent.TimeUnit;
 @Component
 public class AgentInsightsClient {
 
+    private static final String PRICE_VIEW_HEADER = "X-SmartBI-Price-View";
     private final PythonSmartBIConfig config;
+    private final UserRepository users;
+    private final PriceVisibility priceVisibility;
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final OkHttpClient http;
 
     private final String internalSecret;
 
     public AgentInsightsClient(PythonSmartBIConfig config,
-                               @Qualifier("pythonAiInternalSecret") String internalSecret) {
+                               @Qualifier("pythonAiInternalSecret") String internalSecret,
+                               UserRepository users, PriceVisibility priceVisibility) {
         this.config = config;
         this.internalSecret = internalSecret;
+        this.users = users;
+        this.priceVisibility = priceVisibility;
         this.http = new OkHttpClient.Builder()
                 .followRedirects(false)
                 .followSslRedirects(false)
@@ -100,18 +109,14 @@ public class AgentInsightsClient {
         if (!hasInternalSecret()) {
             throw new IOException("Agent insights internal authentication is unavailable");
         }
-        Request req = PythonAnalysisIdentity.forFactory(factoryId).apply(
-                new Request.Builder().url(urlBuilder.build()).get()
-                        .header("X-Internal-Secret", internalSecret), true).build();
+        Request req = insightRequest(factoryId, urlBuilder.build()).build();
 
         long t0 = System.currentTimeMillis();
         try (Response resp = http.newCall(req).execute()) {
             long elapsed = System.currentTimeMillis() - t0;
+            requireScopedResponse(req, resp);
             if (!resp.isSuccessful()) {
-                String body = resp.body() != null ? resp.body().string() : "";
-                throw new IOException(
-                        "Agent insights HTTP " + resp.code() + " in " + elapsed
-                                + "ms: " + body);
+                throw new IOException("Agent insights HTTP " + resp.code() + " in " + elapsed + "ms");
             }
             String body = resp.body() != null ? resp.body().string() : "{}";
             @SuppressWarnings("unchecked")
@@ -153,24 +158,46 @@ public class AgentInsightsClient {
         if (question != null && !question.isBlank()) {
             urlBuilder.addQueryParameter("question", question);
         }
-        Request req = PythonAnalysisIdentity.forFactory(factoryId).apply(new Request.Builder()
-                .url(urlBuilder.build())
-                .get()
-                .header("X-Internal-Secret", internalSecret)
-                .header("Accept", "text/event-stream"), true)
+        Request req = insightRequest(factoryId, urlBuilder.build())
+                .header("Accept", "text/event-stream")
                 .build();
         // Do NOT use try-with-resources here — caller owns the Response
         Response resp = http.newCall(req).execute();
+        requireScopedResponse(req, resp);
         if (!resp.isSuccessful()) {
             int code = resp.code();
-            // I5 fix (reviewer Apr 24): cap body at 512 chars — nginx 502 HTML
-            // error pages can be multi-MB and explode log lines.
-            String body = resp.body() != null ? resp.body().string() : "";
-            if (body.length() > 512) body = body.substring(0, 512) + "...[truncated]";
             resp.close();
-            throw new IOException("Agent insights stream HTTP " + code + ": " + body);
+            throw new IOException("Agent insights stream HTTP " + code);
         }
         return resp;
+    }
+
+    private Request.Builder insightRequest(String factoryId, HttpUrl url) throws IOException {
+        var identity = PythonAnalysisIdentity.forFactory(factoryId);
+        boolean canViewPrice = false;
+        if (identity.userId() != null) {
+            try {
+                canViewPrice = users.findById(Long.valueOf(identity.userId()))
+                        .filter(user -> factoryId.equals(user.getFactoryId())
+                                && identity.role().equalsIgnoreCase(user.getRoleCode()))
+                        .map(user -> priceVisibility.canView(user, PriceSensitive.SALES_OR_FINANCE))
+                        .orElse(false);
+            } catch (RuntimeException e) {
+                log.warn("Unable to resolve Agent insight price permission for factory {}", factoryId, e);
+            }
+        }
+        return identity.apply(new Request.Builder().url(url).get()
+                .header("X-Internal-Secret", internalSecret)
+                .header(PRICE_VIEW_HEADER, Boolean.toString(canViewPrice)), true);
+    }
+
+    private static void requireScopedResponse(Request request, Response response) throws IOException {
+        // An older upstream ignores this decision. Never relay its restricted response.
+        if ("false".equals(request.header(PRICE_VIEW_HEADER))
+                && !"false".equals(response.header(PRICE_VIEW_HEADER))) {
+            response.close();
+            throw new IOException("Agent insights upstream did not confirm price masking");
+        }
     }
 
     private boolean hasInternalSecret() {

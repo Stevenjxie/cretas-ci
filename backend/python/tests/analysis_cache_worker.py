@@ -12,7 +12,6 @@ from pathlib import Path
 from types import SimpleNamespace
 import sys
 
-
 def serve(channel, url, redis_keys, signing_key):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "smartbi"))
     os.environ["SMARTBI_ANALYSIS_REDIS_URL"] = url
@@ -83,6 +82,11 @@ async def _serve(channel, redis_keys, signing_key):
 
     def narrative(prompt):
         state.calls += 1
+        if "正文用文字描述，不写任何数字" in prompt:
+            if "Italian (it-IT)" in prompt:
+                return "Controlla gli ordini nei negozi."
+            if "English (en-US)" in prompt:
+                return "Check the order activity at each store."
         if state.generation.startswith("review-2064-r2-verbatim|"):
             return state.generation.partition("|")[2]
         if state.generation.startswith("review-postdeploy-date-"):

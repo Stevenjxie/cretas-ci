@@ -24,10 +24,15 @@ from datetime import date, datetime
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import StreamingResponse
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from common.llm_router import is_complete_finish_reason
-from smartbi.agent.orchestrator import AgentOrchestrator, InsightResponse, RESULT_SOURCE_LLM
+from smartbi.agent.orchestrator import (
+    AgentOrchestrator, InsightResponse, RESULT_SOURCE_LLM, compact_data_summary,
+    is_unverified_numeric_text,
+)
+from smartbi.api.gold_reads import _apply_rbac_strip
 from smartbi.config import get_pg_pool, get_settings
 from common.smartbi_analysis_cache import analysis_result, normalize_question, request_scope, result_key
 from common.ai_output_language import DEFAULT_AI_LOCALE, request_ai_locale
@@ -38,8 +43,48 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/insights", tags=["Agent Insights"])
 
 DEFAULT_QUESTION = "给我这段时间的经营分析建议，重点关注营业额、门店表现和折扣结构。"
-PROMPT_VERSION = "dashboard-executive-insight-v1"
+OPERATIONS_QUESTION = "给我这段时间的经营分析建议，重点关注订单量和门店运营。"
+PRICE_VIEW_HEADER = "X-SmartBI-Price-View"
+PROMPT_VERSION = "dashboard-executive-insight-v2"
 MODEL_VERSION = "insights-routing-v1"
+
+# POS sales visibility does not grant access to Gold's separate cost/profit facts.
+_OPERATIONAL_FIELDS = ("day_count", "store_count", "bill_count", "customer_count")
+_SALES_FIELDS = ("total_revenue", "avg_bill_value", "avg_per_capita", "top_stores")
+
+def _price_visible(request: Request) -> bool:
+    # Only the secret-authenticated Java relay can attest its configured decision.
+    return (getattr(request.state, "auth_method", None) == "internal"
+            and bool(getattr(request.state, "role", None))
+            and bool(getattr(request.state, "user_id", None))
+            and request.headers.get(PRICE_VIEW_HEADER) == "true")
+
+
+def _scope_data(data: dict, price_visible: bool) -> dict:
+    fields = _OPERATIONAL_FIELDS + _SALES_FIELDS
+    finance = {key: data["finance"][key] for key in fields if key in data["finance"]}
+    if price_visible:
+        return {**data, "finance": finance}
+
+    # Omit ranked rows whose ordering is itself price information, then use the
+    # Gold finance-summary mask on the remaining aggregate fields.
+    finance.pop("top_stores", None)
+    stripped = _apply_rbac_strip(finance, None)
+    return {
+        "finance": {key: value for key, value in stripped.items() if value is not None},
+        "top_products": [],
+        "discount_breakdown": [],
+    }
+
+
+def _question(question: Optional[str], price_visible: bool) -> str:
+    if question and len(normalize_question(question)) > 500:
+        raise HTTPException(status_code=400, detail="question too long (max 500 chars)")
+    if price_visible:
+        return normalize_question(question or DEFAULT_QUESTION)
+    if not question or is_unverified_numeric_text(question):
+        return OPERATIONS_QUESTION
+    return normalize_question(question)
 
 
 def _dashboard_cache_scope(request: Request):
@@ -50,8 +95,8 @@ def _dashboard_cache_scope(request: Request):
     return scope
 
 
-def _cache_key(scope, question: str, period, data, model: str):
-    return result_key(scope, "dashboard-executive-insight", (period, data, model),
+def _cache_key(scope, price_visible: bool, question: str, period, data, model: str):
+    return result_key(scope, "dashboard-executive-insight", (period, data, model, price_visible),
                       prompt_version=PROMPT_VERSION, model_version=MODEL_VERSION, question=question)
 
 
@@ -81,9 +126,8 @@ async def get_insights_custom(
     if start > end:
         raise HTTPException(status_code=400, detail="start_date > end_date")
 
-    q = normalize_question(question or DEFAULT_QUESTION)
-    if len(q) > 500:
-        raise HTTPException(status_code=400, detail="question too long (max 500 chars)")
+    price_visible = _price_visible(request)
+    q = _question(question, price_visible)
 
     settings = get_settings()
     if not settings.llm_api_key:
@@ -95,16 +139,16 @@ async def get_insights_custom(
         llm_base_url=settings.llm_base_url,
         llm_api_key=settings.llm_api_key,
         llm_model=settings.llm_insight_model,
+        price_visible=price_visible,
         locale=request_ai_locale(request),
     )
     cache_scope = _dashboard_cache_scope(request)
-    if cache_scope is None:
-        result = await orch.answer_insight(factory_id, q, (start, end))
-        return {**result.to_dict(), "cacheHit": result.source in {"cache", "corpus"}}
     started = monotonic()
     period = start, end
-    data = await orch._gather_data(factory_id, period)
-    async with analysis_result(_cache_key(cache_scope, q, period, data, settings.llm_insight_model)) as cached:
+    data = _scope_data(await orch._gather_data(factory_id, period), price_visible)
+    async with analysis_result(
+        _cache_key(cache_scope, price_visible, q, period, data, settings.llm_insight_model),
+    ) as cached:
         if cached.entry.hit:
             budget = await orch._budget.check_budget(factory_id)
             result = InsightResponse(cached.entry.value["answer"], "cache", 0, budget.tokens_used,
@@ -114,7 +158,10 @@ async def get_insights_custom(
             if (result.source == RESULT_SOURCE_LLM and result.answer.strip()
                     and is_complete_finish_reason(result.finish_reason)):
                 await cached.store({"answer": result.answer})
-        return {**result.to_dict(), **cached.response_fields}
+        return JSONResponse(
+            content=jsonable_encoder({**result.to_dict(), **cached.response_fields}),
+            headers={PRICE_VIEW_HEADER: str(price_visible).lower()},
+        )
 
 
 @router.get("/custom/stream")
@@ -137,9 +184,9 @@ async def get_insights_custom_stream(
     if start > end:
         raise HTTPException(status_code=400, detail="start_date > end_date")
 
-    q = normalize_question(question or DEFAULT_QUESTION)
-    if len(q) > 500:
-        raise HTTPException(status_code=400, detail="question too long (max 500 chars)")
+    price_visible = _price_visible(request)
+    q = _question(question, price_visible)
+    locale = request_ai_locale(request)
 
     settings = get_settings()
     if not settings.llm_api_key:
@@ -151,25 +198,25 @@ async def get_insights_custom_stream(
         llm_base_url=settings.llm_base_url,
         llm_api_key=settings.llm_api_key,
         llm_model=settings.llm_insight_model,
-        locale=request_ai_locale(request),
+        price_visible=price_visible,
+        locale=locale,
     )
 
     async def event_generator():
         try:
             cache_scope = _dashboard_cache_scope(request)
-            if cache_scope is None:
-                async for event in orch.stream_insight(factory_id, q, (start, end)):
-                    yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
-                return
             started = monotonic()
             period = start, end
-            data = await orch._gather_data(factory_id, period)
-            async with analysis_result(_cache_key(cache_scope, q, period, data, settings.llm_insight_model)) as cached:
+            data = _scope_data(await orch._gather_data(factory_id, period), price_visible)
+            async with analysis_result(
+                _cache_key(cache_scope, price_visible, q, period, data, settings.llm_insight_model),
+            ) as cached:
                 if cached.entry.hit:
                     budget = await orch._budget.check_budget(factory_id)
                     events = [
                         {"type": "meta", "source": "cache", "tokens_used_today": budget.tokens_used,
-                         "tokens_cap": budget.tokens_cap, **cached.response_fields},
+                         "tokens_cap": budget.tokens_cap, "data_summary_compact": compact_data_summary(data),
+                         **cached.response_fields},
                         {"type": "delta", "text": cached.entry.value["answer"]},
                         {"type": "done", "tokens": 0, "elapsed_ms": int((monotonic() - started) * 1000),
                          **cached.response_fields},
@@ -186,10 +233,8 @@ async def get_insights_custom_stream(
                     yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
         except Exception as e:
             logger.exception("stream_insight failed: %s", e)
-            language = request_ai_locale(request)
-            err = {"type": "error", "message": (
-                str(e) if language == DEFAULT_AI_LOCALE else MESSAGES[language]["unavailable"]
-            )}
+            message = MESSAGES.get(locale, {}).get("unavailable", "经营洞察生成失败，请重试。")
+            err = {"type": "error", "message": message}
             yield f"data: {json.dumps(err, ensure_ascii=False)}\n\n"
 
     return StreamingResponse(
@@ -197,6 +242,7 @@ async def get_insights_custom_stream(
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
+            PRICE_VIEW_HEADER: str(price_visible).lower(),
             "X-Accel-Buffering": "no",  # Disable nginx buffering for true streaming
         },
     )

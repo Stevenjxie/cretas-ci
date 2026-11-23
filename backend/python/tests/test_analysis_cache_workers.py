@@ -119,6 +119,10 @@ CASES = {
 
 def request(worker_handle, method, path, body=None, *, data=100, generation="初次结论", auth=None):
     channel, pid = worker_handle
+    if auth is None and path.startswith("/api/smartbi/insights/custom"):
+        # Exercise the dashboard's Java-relayed, streaming price-visible path.
+        auth = {"X-Internal-Secret": SECRET, "X-Factory-Id": FACTORY,
+                "X-User-Role": "finance_manager", "X-User-Id": "42", "X-SmartBI-Price-View": "true"}
     channel.send((method, path, auth if auth is not None else headers(), body, data, generation))
     assert channel.poll(45), f"{pid} timed out on {path}"
     status, raw, calls, saved = channel.recv()
@@ -580,9 +584,11 @@ async def test_review_2055_internal_dashboard_without_role_uses_its_own_locale_c
         for case in ("dashboard-json", "dashboard-sse"):
             method, path, _, _ = CASES[case]
             for factory, role in ((FACTORY, "finance_manager"), (FACTORY, None), (OTHER_FACTORY, None)):
-                auth = {"X-Internal-Secret": SECRET, "X-Factory-Id": factory, "Accept-Language": "it-IT"}
+                auth = {"X-Internal-Secret": SECRET, "X-Factory-Id": factory,
+                        "Accept-Language": "it-IT", "X-SmartBI-Price-View": "true"}
                 if role:
-                    auth["X-User-Role"] = role
+                    auth.update({"X-User-Role": role, "X-User-Id": "42"})
+                expected = "Il fatturato è di 100 CNY." if role else "Controlla gli ordini nei negozi."
                 for index, count in enumerate((1, 0)):
                     status, raw, calls, _ = request(handle, method, path, auth=auth, generation="review-locale")
                     assert status == 200 and calls == count, (case, factory, role, index, status, calls, raw)
@@ -593,7 +599,7 @@ async def test_review_2055_internal_dashboard_without_role_uses_its_own_locale_c
                     else:
                         result = json.loads(raw)
                         answer = result["answer"]
-                    assert result["cacheHit"] is bool(index) and answer == "Il fatturato è di 100 CNY."
+                    assert result["cacheHit"] is bool(index) and answer == expected
 
 
 async def test_review_2055_llm_http_stream_only_signals_normal_completion(analysis_cache):

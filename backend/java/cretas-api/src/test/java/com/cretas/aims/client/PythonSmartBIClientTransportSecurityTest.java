@@ -15,6 +15,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
+import org.springframework.web.context.request.RequestContextHolder;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -34,6 +35,8 @@ class PythonSmartBIClientTransportSecurityTest {
 
     @BeforeEach
     void establishActor() {
+        // This fixture models a worker with no servlet request bound.
+        RequestContextHolder.resetRequestAttributes();
         actorScope = AuthenticatedActor.trustedAsyncScope(
                 new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 7L, "REST-1", "restaurant_manager"));
     }
