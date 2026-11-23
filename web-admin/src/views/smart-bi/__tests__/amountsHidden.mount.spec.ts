@@ -1,0 +1,127 @@
+/**
+ * 后端按价格权限去掉金额 (amountsHidden) 时, 财务分析 / 销售分析 / 财务首页:
+ * 说明权限, 不显示 0, 不当成「没有数据」(不叫联系管理员导入, 不自动切到上传数据)。
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { flushPromises, mount } from '@vue/test-utils';
+
+const mocks = vi.hoisted(() => ({ get: vi.fn(), dynamic: vi.fn(), uploads: vi.fn(), table: vi.fn() }));
+vi.mock('echarts-wordcloud', () => ({}));
+vi.mock('@/utils/echarts', () => ({ default: { init: vi.fn(() => ({ setOption: vi.fn(), resize: vi.fn(), dispose: vi.fn(), on: vi.fn(), off: vi.fn(), clear: vi.fn() })), getInstanceByDom: vi.fn(), graphic: { LinearGradient: vi.fn() } } }));
+vi.mock('@/api/request', () => ({ get: mocks.get, post: vi.fn(), default: { get: vi.fn() } }));
+vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => ({ factoryId: 'F006', factoryType: 'FACTORY', user: { id: 1 } }) }));
+vi.mock('@/store/modules/permission', () => ({ usePermissionStore: () => ({ canViewPrice: true, canWrite: () => true, canAccess: () => true }) }));
+vi.mock('vue-router', () => ({ useRoute: () => ({ query: { tab: 'profit' }, fullPath: '/x' }), useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }));
+vi.mock('@/api/smartbi', async (orig) => ({
+  ...(await orig<typeof import('@/api/smartbi')>()),
+  getUploadHistory: mocks.uploads, getDynamicAnalysis: mocks.dynamic, getUploadTableData: mocks.table,
+}));
+vi.mock('@/api/smartbi/dataRange', () => ({ getGoldDataRange: vi.fn(async () => { throw new Error('no gold'); }) }));
+vi.mock('@/api/smartbi/gold', () => ({ getFinanceSummary: vi.fn() }));
+vi.mock('@/composables/useCapability', async () => {
+  const { ref } = await import('vue');
+  return { useCapability: () => ({ fetchCapability: vi.fn(), hasAll: () => true, missingOf: () => [], available: ref(true), loading: ref(false), suggestions: ref([]) }) };
+});
+
+import FinanceAnalysis from '../FinanceAnalysis.vue';
+import SalesAnalysis from '../SalesAnalysis.vue';
+import DashboardFinance from '@/components/dashboard/DashboardFinance.vue';
+
+const NOTE = '[data-testid="amounts-hidden-note"]';
+const stubs = {
+  teleport: true, TemplateGrid: true, UnlockMoreCTA: true, DynamicChartRenderer: true, ChartInsightProvider: true,
+  ChartTypeSelector: true, ChartSkeleton: true, ShippedGrossProfitCard: true, CapabilityGate: { template: '<div><slot /></div>' },
+  SmartBIEmptyState: { props: ['type'], template: '<div class="empty-state">{{ type }}</div>' },
+  ElAlert: { props: ['title', 'description'], template: '<div class="el-alert-stub">{{ title }}{{ description }}<slot /></div>' },
+  ElEmpty: { props: ['description'], template: '<div class="el-empty-stub">{{ description }}</div>' },
+};
+const upload = { id: 9, fileName: 'a.xlsx', status: 'COMPLETED' };
+
+async function show(component: unknown, data: unknown) {
+  mocks.get.mockImplementation(async (url: string) =>
+    url.includes('/smart-bi/analysis/') ? { success: true, data } : { success: true, data: [] });
+  const w = mount(component as never, { global: { stubs, directives: { loading: {} } } });
+  for (let i = 0; i < 4; i += 1) await flushPromises();
+  return w;
+}
+
+beforeEach(() => {
+  Object.values(mocks).forEach(mock => mock.mockReset());
+  mocks.uploads.mockResolvedValue({ success: true, data: [upload] });
+  mocks.table.mockResolvedValue({ success: false });
+  mocks.dynamic.mockResolvedValue({ success: true, data: { kpiCards: [], charts: [], insights: [] } });
+  localStorage.clear();
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+});
+
+describe('FinanceAnalysis', () => {
+  const hidden = { amountsHidden: true, metrics: [], overview: { kpiCards: [], charts: {} }, trendChart: {}, overdueRanking: [] };
+
+  it('explains the permission and neither shows zeros nor falls over to an upload', async () => {
+    const w = await show(FinanceAnalysis, hidden);
+    expect(w.get(NOTE).text()).toBe('当前权限下不显示金额');
+    expect(w.find('[data-testid="fa-gross-profit"]').exists()).toBe(false);
+    expect(w.text()).not.toContain('联系管理员');
+    expect(w.text()).not.toContain('数据质量提示');
+    expect(w.get('.content-section').attributes('style')).toContain('display: none');
+    expect(mocks.dynamic).not.toHaveBeenCalled();
+  });
+
+  it('keeps a real zero, and an empty {} chart is not a chart', async () => {
+    const w = await show(FinanceAnalysis, {
+      metrics: [{ metricCode: 'GROSS_PROFIT', value: 0 }, { metricCode: 'NET_PROFIT', value: 5 }], trendChart: {},
+    });
+    expect(w.find(NOTE).exists()).toBe(false);
+    expect(w.get('[data-testid="fa-gross-profit"]').text()).toContain('0');
+    expect(w.find('.chart-empty-hint').exists()).toBe(true);
+  });
+
+  it('an upload read without price access is not recomputed from raw rows', async () => {
+    mocks.dynamic.mockResolvedValue({ success: true, data: { amountsHidden: true, kpiCards: [], charts: [], insights: [] } });
+    mocks.table.mockResolvedValue({ success: true, data: { data: [{ 月份: '11月', 毛利润: 98765, 营业收入: 98765 }] } });
+    const w = await show(FinanceAnalysis, { metrics: [] }); // no system data: falls over to the upload
+    expect(mocks.dynamic).toHaveBeenCalled();
+    expect(w.get(NOTE).text()).toBe('当前权限下不显示金额');
+    expect(w.find('[data-testid="fa-gross-profit"]').exists()).toBe(false);
+  });
+});
+
+describe('SalesAnalysis', () => {
+  const count = { key: 'ORDER_COUNT', title: '订单数', value: '0', rawValue: 0, unit: '单' };
+
+  it('shows counts with the note, keeps the system source and does not ask for an import', async () => {
+    const w = await show(SalesAnalysis, { amountsHidden: true, overview: { kpiCards: [count], rankings: {}, charts: { 销售趋势: {} } } });
+    expect(w.get(NOTE).text()).toBe('当前权限下不显示金额');
+    expect(w.text()).toContain('订单数');
+    expect(w.text()).not.toContain('联系管理员');
+    expect(w.text()).not.toContain('暂无系统销售数据');
+    expect(w.get('.content-section').attributes('style')).toContain('display: none');
+    expect(mocks.dynamic).not.toHaveBeenCalled();
+    const sales = mocks.get.mock.calls.filter(([url]) => String(url).includes('/smart-bi/analysis/sales'));
+    // no fan-out for parts that were withheld
+    expect(sales.length).toBeGreaterThan(0);
+    expect(sales.filter(([, options]) => options?.params?.dimension)).toEqual([]);
+  });
+
+  it('control: without the flag the same zeros are missing data and the upload takes over', async () => {
+    const w = await show(SalesAnalysis, { overview: { kpiCards: [count], rankings: {}, charts: {} } });
+    expect(w.find(NOTE).exists()).toBe(false);
+    expect(mocks.dynamic).toHaveBeenCalledWith(9, 'sales');
+  });
+});
+
+describe('DashboardFinance', () => {
+  it('shows dashes and the note, not 0.0', async () => {
+    const w = await show(DashboardFinance, { amountsHidden: true, totalRevenue: null, totalCost: null });
+    expect(w.get(NOTE).text()).toBe('当前权限下不显示金额');
+    expect(w.findAll('.stat-value').map(v => v.text())).toEqual(['--', '--', '--', '--']);
+    expect(w.get('.revenue-overview').text()).toContain('当前权限下不显示金额');
+    expect(w.text()).not.toContain('暂无本月收支数据');
+  });
+
+  it('keeps a real zero', async () => {
+    const w = await show(DashboardFinance, { totalRevenue: 20000, totalCost: 0, grossProfit: 20000, profitMargin: 100 });
+    expect(w.find(NOTE).exists()).toBe(false);
+    expect(w.findAll('.stat-value').map(v => v.text().replace(/\s+/g, ''))).toEqual(['2.0万元', '0.0万元', '2.0万元', '100.0%']);
+  });
+});

@@ -29,6 +29,7 @@ from smartbi_compat.api.analysis_sales import (  # noqa: E402
 from smartbi_compat.api.analysis_region import _get_region_analysis  # noqa: E402
 from smartbi_compat.api.analysis_department import _get_department_ranking  # noqa: E402
 from smartbi_compat._java_compat import _format_decimal_half_up  # noqa: E402
+from smartbi.services.dashboard_price_projection import price_projected_route  # noqa: E402
 from smartbi_compat._rbac_strip import strip_price_for_role  # noqa: E402
 from smartbi_compat.auth import AuthContext, verify_jwt_and_factory  # noqa: E402
 from smartbi_compat.date_range import DateRange  # noqa: E402
@@ -41,7 +42,7 @@ _SUPPORTED_DIMENSIONS = frozenset({
 _ACTION_TYPE_DRILLDOWN = "DRILLDOWN"
 
 
-router = APIRouter()
+router = APIRouter(route_class=price_projected_route())
 
 
 class DrilldownBusinessException(Exception):

@@ -6,6 +6,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
+import java.util.Optional;
 
 /** Resolves configured price visibility for an authenticated, active factory actor. */
 @Component
@@ -13,6 +14,11 @@ import java.io.IOException;
 public class InsightPriceAccess {
     private final UserRepository users;
     private final PriceVisibility prices;
+
+    /** Platform identity already admitted by the dashboard endpoint's factory permission checks. */
+    public static Optional<AuthenticatedActor> platformDashboardReader() {
+        return AuthenticatedActor.fromCurrentRequest().filter(AuthenticatedActor::hasFactoryBypass);
+    }
 
     public boolean current(String factoryId) {
         try {

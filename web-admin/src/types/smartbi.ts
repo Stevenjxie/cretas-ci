@@ -124,6 +124,8 @@ export interface DashboardResponse {
   aiInsights: AIInsightResponse[];
   alerts: Array<{ level: string; message: string }>;
   generatedAt: string;
+  /** 后端按价格权限去掉了金额 (只在受限响应里出现) */
+  amountsHidden?: boolean;
 }
 
 /** 判断图表是否有可渲染的数据 */

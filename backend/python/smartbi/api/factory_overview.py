@@ -19,8 +19,9 @@ from fastapi import APIRouter, HTTPException, Request
 
 import smartbi.config as smartbi_config
 from common.tenant_identity import caller_factory
+from smartbi.services.dashboard_price_projection import price_projected_route
 
-router = APIRouter()
+router = APIRouter(route_class=price_projected_route())
 
 EXCLUDED_STATUSES = ("CANCELLED", "DRAFT", "FINANCE_REJECTED")
 _EXCLUDED_SQL = ", ".join(f"'{s}'" for s in EXCLUDED_STATUSES)

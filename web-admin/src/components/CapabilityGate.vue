@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { useRouter } from 'vue-router';
 import { useCapability } from '@/composables/useCapability';
+import { i18n } from '@/i18n';
 
 const props = defineProps<{
   requires: string[];
@@ -14,7 +15,11 @@ const props = defineProps<{
    * aggregation needs no upload-capability check, so it must never show the
    * "此分析需上传含..." placeholder. Default false = normal gating. */
   force?: boolean;
+  /** 后端按价格权限去掉了金额: 需要金额的卡说明权限, 不提示去上传。 */
+  amountsHidden?: boolean;
 }>();
+
+const { t } = i18n.global;
 
 const router = useRouter();
 const { hasAll, missingOf, available, loading, suggestions } = useCapability();
@@ -23,6 +28,9 @@ const isLoading = computed(() => !props.force && loading.value && available.valu
 const satisfied = computed(() => props.force || hasAll(props.requires));
 const missing = computed(() => missingOf(props.requires));
 const fallbackMode = computed(() => props.fallback ?? 'placeholder');
+
+const hiddenByPermission = computed(() =>
+  !!props.amountsHidden && props.requires.some(f => /amount|price|cost|revenue|profit/.test(f)));
 
 /** spec v1.2: find the most specific unlock suggestion that would fix this card */
 const unlockHint = computed(() => {
@@ -49,7 +57,9 @@ function handleUnlock() {
 
   <!-- placeholder mode (default): show hint + CTA -->
   <div v-else-if="fallbackMode === 'placeholder'" class="capability-placeholder">
+    <el-empty v-if="hiddenByPermission" :description="t('common.dashboard.amountsHidden')" :image-size="80" />
     <el-empty
+      v-else
       description="该分析所需的数据维度当前工厂暂未提供，上传相关数据后即可查看"
       :image-size="80"
     >

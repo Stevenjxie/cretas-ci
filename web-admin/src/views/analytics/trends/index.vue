@@ -25,6 +25,7 @@ import { useCapability } from '@/composables/useCapability';
 import CapabilityGate from '@/components/CapabilityGate.vue';
 import UnlockMoreCTA from '@/components/UnlockMoreCTA.vue';
 import { toDateString } from '@/utils/dateFormat';
+import { i18n } from '@/i18n';
 
 const { fetchCapability } = useCapability();
 
@@ -133,7 +134,8 @@ let resizeObserver: ResizeObserver | null = null;
 // v1.2 Week 9 Gold flip (趋势): restaurant tenants see POS-derived
 // revenue+orders trend backed by /gold/daily-trend. Manufacturing tenants
 // get empty points → the section hides and legacy production charts show.
-const goldTrend = ref<DailyTrend | null>(null);
+const goldTrend = ref<(DailyTrend & { amountsHidden?: boolean }) | null>(null);
+const goldDailyAmountsHidden = computed(() => goldTrend.value?.amountsHidden === true);
 let goldRevenueChart: echarts.ECharts | null = null;
 // Apr 24 Plan C Phase 8: second-axis metric toggle. Data already in /gold/daily-trend
 // — 3 fields per point: revenue, bill_count, avg_bill_value.
@@ -183,6 +185,8 @@ const goldTrendFallbackLabel = ref<string>('');
 // 评分趋势 cards. Gold aggregation needs NO upload-capability check.
 const goldBundle = ref<TrendBundleViewModel | null>(null);
 const goldBundleLoading = ref(false);
+/** 后端按价格权限去掉了营收: 说明权限, 不提示去上传 */
+const goldAmountsHidden = ref(false);
 let goldBundleRevenueChart: echarts.ECharts | null = null;
 let goldBundleWwChart: echarts.ECharts | null = null;
 
@@ -195,6 +199,7 @@ async function loadGoldBundle() {
     return;
   }
   goldBundleLoading.value = true;
+  goldAmountsHidden.value = false;
   try {
     // Omit start/end = all history (gold _parse_range treats missing bounds as open).
     const res = await pythonFetch(
@@ -206,6 +211,7 @@ async function loadGoldBundle() {
       goldBundle.value = null;
       return;
     }
+    goldAmountsHidden.value = res?.amountsHidden === true;
     goldBundle.value = goldTrendBundleToViewModel(res);
     updateGoldBundleCharts();
   } catch (e) {
@@ -233,9 +239,12 @@ async function updateGoldBundleCharts() {
     if (el) goldBundleWwChart = echarts.init(el, 'cretas');
   }
 
-  const fmtRevenue = (v: number) => v >= 10000
-    ? `¥${(v / 10000).toFixed(2)}万`
-    : `¥${v.toLocaleString('zh-CN', { maximumFractionDigits: 0 })}`;
+  const fmtRevenue = (value: unknown) => {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
+    return value >= 10000
+      ? `¥${(value / 10000).toFixed(2)}万`
+      : `¥${value.toLocaleString('zh-CN', { maximumFractionDigits: 0 })}`;
+  };
 
   if (goldBundleRevenueChart) {
     const granLabel = vm.granularity === 'monthly' ? '按月' : '按日';
@@ -243,11 +252,10 @@ async function updateGoldBundleCharts() {
       title: { text: `POS 营收趋势 · ${granLabel} (Gold)`, left: 'center', textStyle: { fontSize: 14 } },
       tooltip: {
         trigger: 'axis', confine: true,
-        formatter: (params: Array<{ value: number; axisValue: string; marker: string }>) => {
+        formatter: (params: Array<{ value: unknown; axisValue: string; marker: string }>) => {
           if (!Array.isArray(params) || params.length === 0) return '';
           const p = params[0];
-          const v = typeof p.value === 'number' ? p.value : Number(p.value);
-          return `${p.axisValue}<br/>${p.marker} 营收: ${fmtRevenue(v)}`;
+          return `${p.axisValue}<br/>${p.marker} 营收: ${fmtRevenue(p.value)}`;
         },
       },
       grid: { top: 50, left: 60, right: 30, bottom: 60 },
@@ -296,11 +304,10 @@ async function updateGoldBundleCharts() {
       title: { text: '工作日 vs 周末 · 日均营收', left: 'center', textStyle: { fontSize: 14 } },
       tooltip: {
         trigger: 'axis', confine: true, axisPointer: { type: 'shadow' },
-        formatter: (params: Array<{ value: number; name: string; marker: string }>) => {
+        formatter: (params: Array<{ value: unknown; name: string; marker: string }>) => {
           if (!Array.isArray(params) || params.length === 0) return '';
           const p = params[0];
-          const v = typeof p.value === 'number' ? p.value : Number(p.value);
-          return `${p.name}<br/>${p.marker} 日均营收: ${fmtRevenue(v)}`;
+          return `${p.name}<br/>${p.marker} 日均营收: ${fmtRevenue(p.value)}`;
         },
       },
       grid: { top: 50, left: 60, right: 30, bottom: 40 },
@@ -314,7 +321,7 @@ async function updateGoldBundleCharts() {
         type: 'bar',
         barWidth: '45%',
         data: wwData,
-        label: { show: true, position: 'top', formatter: (p: { value: number }) => fmtRevenue(p.value) },
+        label: { show: true, position: 'top', formatter: (p: { value: unknown }) => fmtRevenue(p.value) },
       }],
     }, true);
     // chart-insight: update reactive source (BAR RANKING restaurant revenue)
@@ -444,7 +451,7 @@ async function loadGoldTrend() {
 }
 
 function updateGoldChart() {
-  if (!goldRevenueChart || !goldTrend.value) return;
+  if (!goldRevenueChart || !goldTrend.value || goldDailyAmountsHidden.value) return;
   // Apr 25 UX P3: aggregate weekly/monthly when range too dense for daily display
   const agg = aggregatePoints(goldTrend.value.points);
   trendGranularity.value = agg.granularity;
@@ -806,7 +813,8 @@ onUnmounted(() => {
         class="chart-card"
         style="margin-bottom: 16px;"
       >
-        <el-empty :image-size="80">
+        <el-empty v-if="goldAmountsHidden" :image-size="80" :description="i18n.global.t('common.dashboard.amountsHidden')" />
+        <el-empty v-else :image-size="80">
           <template #description>
             <p style="margin: 0 0 8px;">暂无 POS 营收趋势数据</p>
             <p style="margin: 0; color: #909399; font-size: 13px;">
@@ -835,7 +843,7 @@ onUnmounted(() => {
           <el-tag v-if="goldTrendFallbackLabel" size="small" type="warning" effect="plain">
             {{ selectedPeriodLabel }}无数据,已自动展示 {{ goldTrendFallbackLabel }}
           </el-tag>
-          <el-radio-group v-model="trendSecondMetric" size="small" @change="onTrendMetricChange" style="margin-left: auto;">
+          <el-radio-group v-if="!goldDailyAmountsHidden" v-model="trendSecondMetric" size="small" @change="onTrendMetricChange" style="margin-left: auto;">
             <el-radio-button value="bills">订单数</el-radio-button>
             <el-radio-button value="avg">客单价</el-radio-button>
           </el-radio-group>
@@ -844,8 +852,9 @@ onUnmounted(() => {
           </span>
         </div>
       </template>
-      <div id="gold-revenue-chart" class="chart" style="height: 320px;"></div>
-      <ChartInsight :insight="goldRevInsight" :loading="goldRevInsightLoading" depth="concise" />
+      <p v-if="goldDailyAmountsHidden">{{ i18n.global.t('common.dashboard.amountsHidden') }}</p>
+      <div v-show="!goldDailyAmountsHidden" id="gold-revenue-chart" class="chart" style="height: 320px;"></div>
+      <ChartInsight v-if="!goldDailyAmountsHidden" :insight="goldRevInsight" :loading="goldRevInsightLoading" depth="concise" />
     </el-card>
     </CapabilityGate>
 

@@ -1,4 +1,5 @@
 {
+  "common.dashboard.amountsHidden": "Gli importi non sono visibili con le autorizzazioni attuali",
   "common.dashboard.blacklake.collectedAt": "Rilevazione del",
   "common.dashboard.blacklake.costLink": "Analisi dei costi",
   "common.dashboard.blacklake.emptyOrders": "Nessun ordine di produzione registrato",

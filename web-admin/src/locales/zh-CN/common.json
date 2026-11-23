@@ -1,4 +1,5 @@
 {
+  "common.dashboard.amountsHidden": "当前权限下不显示金额",
   "common.dashboard.blacklake.collectedAt": "采集于",
   "common.dashboard.blacklake.costLink": "成本分析",
   "common.dashboard.blacklake.emptyOrders": "暂无工单记录",

@@ -374,6 +374,14 @@ class JWTAuthMiddleware:
         scope["state"]["username"] = claims.get("sub")
         scope["state"]["role"] = claims.get("role")
         scope["state"]["auth_method"] = "jwt"
+        # Mirror Java's explicit platform actor namespace after verifying the signature.
+        # Factory roles, the platform-view target, and internal headers cannot set this identity.
+        user_id = claims.get("userId")
+        scope["state"]["verified_platform_actor"] = (
+            factory_id == "PLATFORM" and claims.get("actorType") == "PLATFORM_ADMIN"
+            and type(user_id) is int and user_id > 0
+            and "exp" in claims and claims.get("type") != "refresh"
+        )
 
         # ---- Demo-tenant containment (defense-in-depth chokepoint) ----------
         # See DEMO_FACTORY_IDS note. Only JWT-authenticated demo tokens reach

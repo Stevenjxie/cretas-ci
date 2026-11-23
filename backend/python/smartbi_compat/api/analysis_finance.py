@@ -33,6 +33,7 @@ from dateutil.relativedelta import relativedelta
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from smartbi_compat._rbac_role import require_analytics_read
+from smartbi.services.dashboard_price_projection import price_projected_route
 from smartbi_compat._rbac_strip import strip_price_for_role
 from smartbi_compat.auth import AuthContext
 from smartbi_compat.date_range import DateRange
@@ -40,7 +41,7 @@ from smartbi_compat.schema_compat import _java_isoformat, wrap_error, wrap_respo
 from smartbi_compat.tenant import get_tenant_type
 
 logger = logging.getLogger(__name__)
-router = APIRouter()
+router = APIRouter(route_class=price_projected_route())
 
 # ============================================================
 # Section 0b: Receivable constants (Phase 2A receivable per-type)

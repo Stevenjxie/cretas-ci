@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from smartbi.services.factory_charts import cost_scope as process_secret
 from smartbi_compat._rbac_role import require_analytics_read
+from smartbi.services.dashboard_price_projection import price_projected_route
 from smartbi_compat._rbac_strip import strip_price_for_role
 from smartbi_compat.api import analysis_production as factory_gold
 from smartbi_compat.api.analysis_finance import _decimal_to_number
@@ -19,7 +20,7 @@ from smartbi_compat.tenant import TenantType, get_tenant_type
 from smartbi.shared.retired_tenants import is_retired_tenant
 
 logger = logging.getLogger(__name__)
-router = APIRouter()
+router = APIRouter(route_class=price_projected_route("operations"))
 
 
 # ============================================================

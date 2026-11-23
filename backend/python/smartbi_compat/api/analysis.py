@@ -43,6 +43,7 @@ from sqlalchemy import text
 
 from smartbi_compat._java_compat import _format_decimal_half_up
 from smartbi_compat._rbac_role import require_analytics_read
+from smartbi.services.dashboard_price_projection import price_projected_route
 from smartbi_compat._rbac_strip import strip_price_for_role
 from smartbi_compat.alert_thresholds import ALERT_SEVERITY, load_thresholds
 from smartbi_compat.api.analysis_finance import _decimal_to_number
@@ -50,7 +51,7 @@ from smartbi_compat.auth import AuthContext
 from smartbi_compat.date_range import DateRange
 from smartbi_compat.schema_compat import _java_isoformat, wrap_response
 
-router = APIRouter()
+router = APIRouter(route_class=price_projected_route(skip=("/query-templates", "/datasource/list")))
 logger = logging.getLogger(__name__)
 
 

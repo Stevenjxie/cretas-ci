@@ -31,10 +31,14 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from smartbi.api._revenue_report_helpers import _enforce_factory_match
+from smartbi.services.dashboard_price_projection import price_projected_route
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/smartbi/{factory_id}/sales-preset")
+# The operating report is built for the whole factory by a service call and cut per reader in Java
+# (OperatingReportProjection), so its two sources are read in full there. No other preset has such a reader.
+router = APIRouter(prefix="/api/smartbi/{factory_id}/sales-preset", route_class=price_projected_route(
+    service_reads=("/salesperson-performance", "/regional-comparison")))
 
 
 async def _get_pool():

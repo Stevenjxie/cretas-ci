@@ -1,0 +1,108 @@
+{
+  "_comment": "Samples for the two dashboard price projections. Java DashboardPriceProjection and Python dashboard_price_projection both run every case; change a rule on both sides together.",
+  "operating": [
+    "bill_count", "ORDER_COUNT", "orderCount", "sales_quantity", "salesOrderCount", "current_count", "currentCount", "parent_count",
+    "orders", "total_orders", "customers", "totalCustomers", "total_bills", "qty_sold", "unitsSold", "avgRecency", "recency_days",
+    "avgFrequency", "bill_pct", "qualityPassRate", "订单数", "销售数量（kg）", "产量", "合格率"
+  ],
+  "money": [
+    "price", "totalAmount", "revenue", "grossProfit", "total_sales", "salesAmount", "expense", "unitCost", "budget", "labor", "wage",
+    "payroll", "salary", "gmv", "turnover", "receivable", "payable", "payment", "income", "avgMonetary", "grossMargin", "roi", "bill_value",
+    "aov", "balance", "total_cum_spend", "debt", "rent", "monthly_rent", "bonus", "taxAmount", "inventory_value", "order_value", "currency",
+    "prezzo", "importo", "ricavi", "fatturato", "cny", "金额", "客单价", "货值", "产品价值", "营业额", "采购额", "奖金", "应收", "毛利率", "预算", "流水"
+  ],
+  "neither": [
+    "discount", "bank_account", "合计", "指标1", "环比增长", "reorders", "value", "total", "name", "percentage", "parent", "高价值客户", "门店"
+  ],
+  "labels": [
+    {"key": "name", "text": "高价值客户", "shown": true},
+    {"key": "name", "text": "3号店", "shown": true},
+    {"key": "name", "text": "鲜奶 1.25L", "shown": true},
+    {"key": "name", "text": "SKU-100234", "shown": true},
+    {"key": "title", "text": "2026年11月订单走势", "shown": true},
+    {"key": "title", "text": "Top 10 客户", "shown": true},
+    {"key": "title", "text": "本月 1.2万单", "shown": true},
+    {"key": "status", "text": "green", "shown": true},
+    {"key": "title", "text": "本月 65.88万", "shown": false},
+    {"key": "status", "text": "65.88万", "shown": false},
+    {"key": "title", "text": "合计 65,880", "shown": false},
+    {"key": "title", "text": "合计 65880", "shown": false},
+    {"key": "name", "text": "华北 7833.47", "shown": false},
+    {"key": "label", "text": "约 658k", "shown": false},
+    {"key": "name", "text": "营业额", "shown": false},
+    {"key": "name", "text": "98765", "shown": false}
+  ],
+  "trees": [
+    {
+      "name": "counts and shares of counts stay, amounts and unknown numbers go",
+      "input": {"orderCount": 45, "current_count": 3, "parent_count": 2, "orders": 4, "customers": 5, "total_bills": 6, "qty_sold": 7.5,
+                "qty": "12.5", "grandTotal": 98765, "discount": 66.6, "note": "98765", "amount": 1627.53,
+                "segments": [{"name": "高价值客户", "count": 4, "percentage": 40.0, "avgRecency": 12, "avgFrequency": 3.5, "avgMonetary": 6205.94,
+                              "color": "#10B981"},
+                             {"name": "原料", "count": 2, "percentage": 33.3, "value": 98765}]},
+      "expected": {"orderCount": 45, "current_count": 3, "parent_count": 2, "orders": 4, "customers": 5, "total_bills": 6, "qty_sold": 7.5,
+                   "qty": "12.5", "grandTotal": null, "discount": null, "note": null, "amount": null,
+                   "segments": [{"name": "高价值客户", "count": 4, "percentage": 40.0, "avgRecency": 12, "avgFrequency": 3.5, "avgMonetary": null,
+                                 "color": "#10B981"},
+                                {"name": "原料", "count": 2, "percentage": null, "value": null}]}
+    },
+    {
+      "name": "calendar names do not smuggle amounts",
+      "input": {"period": {"year": 2026, "month": 11, "week": 45, "day": 5, "hour": 8}, "page": 2,
+                "buckets": {"day": 1627.53, "week": 98765, "month": 2727.45, "year": 98765},
+                "revenue": {"day": 25, "month": 11, "year": 2026, "orderCount": 4, "storeId": 7}, "storeId": 7, "customerCode": 12.5},
+      "expected": {"period": {"year": 2026, "month": 11, "week": 45, "day": 5, "hour": 8}, "page": 2,
+                   "buckets": {"day": null, "week": null, "month": null, "year": null},
+                   "revenue": {"day": null, "month": null, "year": null, "orderCount": 4, "storeId": null}, "storeId": 7, "customerCode": null}
+    },
+    {
+      "name": "a counter card shows its own figure only",
+      "input": {"kpiCards": [
+        {"key": "bill_count", "title": "账单数", "value": "45", "rawValue": 45, "unit": "单", "amount": 98765, "extra": {"total": 98765, "orderCount": 3},
+         "compareText": "较上期营收 98765 元", "status": "green"},
+        {"key": "orderCount", "title": "订单数", "orderCount": 45, "value": 98765, "rawValue": 98765, "unit": ""},
+        {"key": "store_count", "title": "门店数", "value": "65.88 万元", "rawValue": 4, "unit": "家"},
+        {"key": "total_revenue", "title": "总营收", "value": "7833.47", "rawValue": 7833.47, "unit": "元"},
+        {"key": "mystery", "title": "指标1", "value": "98765", "rawValue": 98765, "unit": ""}]},
+      "expected": {"kpiCards": [
+        {"key": "bill_count", "title": "账单数", "value": "45", "rawValue": 45, "unit": "单", "amount": null, "extra": {"total": null, "orderCount": 3},
+         "status": "green"},
+        {"key": "orderCount", "title": "订单数", "orderCount": 45, "value": null, "rawValue": null, "unit": ""},
+        {"key": "store_count", "title": "门店数", "value": null, "rawValue": 4, "unit": "家"}]}
+    },
+    {
+      "name": "rankings carry the order of amounts",
+      "input": {"rankings": {"region": [{"rank": 1, "name": "华北", "value": 2727.45}]}, "topCustomers": [{"name": "甲", "orders": 2}],
+                "rows": [{"rank": 1, "name": "华北", "orderCount": 2}], "series": [1627.53, 6205.94]},
+      "expected": {"rankings": {}, "topCustomers": [], "rows": [], "series": []}
+    },
+    {
+      "name": "charts: every figure belongs to a named operating measure",
+      "input": {"charts": {
+        "by_rows": {"chartType": "LINE", "title": "订单走势", "xaxisField": "date", "yaxisField": "orderCount", "data": [{"date": "2026-11-01", "orderCount": 5}]},
+        "by_config": {"chartType": "bar", "title": "订单数", "config": {"yAxis": {"name": "订单数"}, "series": [{"name": "订单数", "data": [45]}]}},
+        "by_echarts": {"chartType": "bar", "title": "订单数", "echartsOption": {"yAxis": {"name": "订单数"}, "series": [{"name": "订单数", "data": [45]}]}},
+        "by_datasets": {"chartType": "bar", "title": "订单数", "data": {"labels": ["11月"], "datasets": [{"label": "订单数", "data": [45]}]}},
+        "by_table": {"chartType": "bar", "title": "订单数", "dataset": {"source": [["月份", "订单数"], ["11月", 45]]}, "series": [{"name": "订单数", "type": "bar"}]},
+        "echarts_money": {"chartType": "bar", "yAxisField": "orderCount", "echartsOption": {"series": [{"name": "华北", "data": [98765]}]}},
+        "dict_series": {"chartType": "bar", "yAxisField": "orderCount", "series": {"华北": [98765]}},
+        "dict_series_pairs": {"chartType": "bar", "yAxisField": "orderCount", "series": {"订单数": [[98765, 45]]}},
+        "bare_series": {"chartType": "bar", "yAxisField": "orderCount", "series": [98765]},
+        "datasets_money": {"chartType": "bar", "yAxisField": "orderCount", "data": {"labels": ["11月"], "datasets": [{"label": "华北", "data": [98765]}]}},
+        "text_figure": {"chartType": "bar", "yAxisField": "orderCount", "data": [{"date": "2026-11-01", "orderCount": 5, "extra": "98765"}]},
+        "mixed": {"chartType": "LINE", "title": "订单", "xaxisField": "date", "yaxisField": "orderCount", "data": [{"date": "2026-11-01", "orderCount": 5, "extra": 1627.53}]},
+        "title_figure": {"chartType": "bar", "title": "本月 65.88万", "yAxisField": "orderCount", "data": [{"orderCount": 5}]},
+        "loose_total": {"chartType": "bar", "title": "订单数", "yAxisField": "orderCount", "data": [{"orderCount": 5}], "total": 98765},
+        "table_money": {"chartType": "bar", "yAxisField": "orderCount", "dataset": {"source": [["月份", "华北"], ["11月", 98765]]}},
+        "money": {"chartType": "LINE", "title": "销售趋势", "xaxisField": "date", "yaxisField": "amount", "data": [{"date": "2026-11-01", "amount": 1627.53}]}}},
+      "expected": {"charts": {
+        "by_rows": {"chartType": "LINE", "title": "订单走势", "xaxisField": "date", "yaxisField": "orderCount", "data": [{"date": "2026-11-01", "orderCount": 5}]},
+        "by_config": {"chartType": "bar", "title": "订单数", "config": {"yAxis": {"name": "订单数"}, "series": [{"name": "订单数", "data": [45]}]}},
+        "by_echarts": {"chartType": "bar", "title": "订单数", "echartsOption": {"yAxis": {"name": "订单数"}, "series": [{"name": "订单数", "data": [45]}]}},
+        "by_datasets": {"chartType": "bar", "title": "订单数", "data": {"labels": ["11月"], "datasets": [{"label": "订单数", "data": [45]}]}},
+        "by_table": {"chartType": "bar", "title": "订单数", "dataset": {"source": [["月份", "订单数"], ["11月", 45]]}, "series": [{"name": "订单数", "type": "bar"}]},
+        "echarts_money": {}, "dict_series": {}, "dict_series_pairs": {}, "bare_series": {}, "datasets_money": {}, "text_figure": {}, "mixed": {}, "title_figure": {},
+        "loose_total": {}, "table_money": {}, "money": {}}}
+    }
+  ]
+}

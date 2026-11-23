@@ -81,6 +81,9 @@ public interface DynamicAnalysisService {
         private List<Map<String, Object>> charts;
         private List<String> insights;
         private List<FieldDefinitionDTO> fieldDefinitions;
+        /** Present only on a restricted view; absent when the caller may see amounts. */
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        private Boolean amountsHidden;
         /**
          * Facts used by the legacy chart-analysis prompt/egress guard. This is
          * deliberately separate from chart series: series lose units and
@@ -90,6 +93,8 @@ public interface DynamicAnalysisService {
         private Map<String, Object> analysisFacts;
 
         // Getters and setters
+        public Boolean getAmountsHidden() { return amountsHidden; }
+        public void setAmountsHidden(Boolean amountsHidden) { this.amountsHidden = amountsHidden; }
         public Long getUploadId() { return uploadId; }
         public void setUploadId(Long uploadId) { this.uploadId = uploadId; }
         public String getTableType() { return tableType; }

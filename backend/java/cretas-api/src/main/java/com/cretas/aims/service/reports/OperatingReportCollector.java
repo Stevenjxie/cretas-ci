@@ -66,7 +66,10 @@ public class OperatingReportCollector {
         Map<String,Object> result;
         try {
             MDC.put("correlationId",context.audit("READ").correlationId());
-            result=python.getOperatingSalesPreset(context.factoryId(),context.userId()==null?null:context.userId().toString(),context.userRole(),endpoint,parameters);
+            // 落库的是全厂完整口径, 与谁点的生成无关 (价格由 OperatingReportProjection 在读时按读者遮):
+            // 手动生成也按服务身份取数, 不带 X-User-Id —— 带了 Python 会按那个人的价格权限裁, 残缺的数会被存下来。
+            // 能不能生成由 OperatingReportContext.manual 与 AIController 把关; 是谁生成的记在 context.audit 里。
+            result=python.getOperatingSalesPreset(context.factoryId(),null,context.userRole(),endpoint,parameters);
         } finally {
             if(previousCorrelation==null)MDC.remove("correlationId");
             else MDC.put("correlationId",previousCorrelation);

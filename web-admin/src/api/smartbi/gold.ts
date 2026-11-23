@@ -43,6 +43,8 @@ export interface FinanceSummary {
     revenue: number;
     billCount: number;
   }>;
+  /** 后端按价格权限去掉了金额 */
+  amountsHidden?: boolean;
 }
 
 export interface DailyTrend {
@@ -270,6 +272,8 @@ export interface KpiSummary {
   avgBillValue: number | null;
   itemsPerBill: number | null;
   avgPerCapita: number | null;
+  /** 后端按价格权限去掉了金额 */
+  amountsHidden?: boolean;
 }
 
 const _q = (args: DateRangeQuery & { topN?: number }): string => {

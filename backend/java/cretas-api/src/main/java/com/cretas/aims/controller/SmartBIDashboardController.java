@@ -15,7 +15,6 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import com.cretas.aims.security.InsightPriceAccess;
-import com.cretas.aims.service.smartbi.DashboardInsightProjection;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.HttpStatus;
@@ -109,6 +108,7 @@ public class SmartBIDashboardController {
 
         try {
             AdaptiveChartResponse response = adaptiveChartGenerator.generateAdaptive(factoryId, request.getUploadId(), request);
+            if (!amountsVisible(factoryId)) response = DashboardPriceProjection.restrict(response);
             String message = response.getCharts() != null && !response.getCharts().isEmpty()
                     ? String.format("Generated %d charts", response.getCharts().size())
                     : "Chart generation complete";
@@ -144,6 +144,12 @@ public class SmartBIDashboardController {
                     .build();
 
             AdaptiveChartResponse response = adaptiveChartGenerator.generateAdaptive(factoryId, uploadId, request);
+            if (!amountsVisible(factoryId)) {
+                response = DashboardPriceProjection.restrict(response);
+                if (response.getCharts() == null || response.getCharts().isEmpty()) {
+                    return ResponseEntity.ok(ApiResponse.error(DashboardPriceProjection.hiddenNotice()));
+                }
+            }
 
             if (response.getCharts() != null && !response.getCharts().isEmpty()) {
                 return ResponseEntity.ok(ApiResponse.success("Chart generated", response.getCharts().get(0)));
@@ -171,12 +177,12 @@ public class SmartBIDashboardController {
         try {
             if (smartBIService != null) {
                 DashboardResponse dashboard = smartBIService.getExecutiveDashboard(factoryId, period);
-                return ResponseEntity.ok(ApiResponse.success(projectDashboardInsights(factoryId, dashboard)));
+                return ResponseEntity.ok(ApiResponse.success(projectDashboard(factoryId, dashboard)));
             }
 
             LocalDate[] dateRange = DateRangeUtils.getDateRangeByPeriod(period);
             DashboardResponse dashboard = salesAnalysisService.getSalesOverview(factoryId, dateRange[0], dateRange[1]);
-            return ResponseEntity.ok(ApiResponse.success(projectDashboardInsights(factoryId, dashboard)));
+            return ResponseEntity.ok(ApiResponse.success(projectDashboard(factoryId, dashboard)));
         } catch (Exception e) {
             log.error("Get executive dashboard failed: {}", e.getMessage(), e);
             DashboardResponse emptyDashboard = DashboardResponse.builder()
@@ -345,7 +351,7 @@ public class SmartBIDashboardController {
 
         try {
             DashboardResponse dashboard = salesAnalysisService.getSalesOverview(factoryId, startDate, endDate);
-            return ResponseEntity.ok(ApiResponse.success(projectDashboardInsights(factoryId, dashboard)));
+            return ResponseEntity.ok(ApiResponse.success(projectDashboard(factoryId, dashboard)));
         } catch (Exception e) {
             log.error("Get custom range dashboard failed: {}", e.getMessage(), e);
             DashboardResponse emptyDashboard = DashboardResponse.builder()
@@ -360,9 +366,30 @@ public class SmartBIDashboardController {
         }
     }
 
-    private DashboardResponse projectDashboardInsights(String factoryId, DashboardResponse dashboard) {
-        return dashboard == null || (insightPrices != null && insightPrices.current(factoryId))
-                ? dashboard : DashboardInsightProjection.restrict(dashboard);
+    private boolean amountsVisible(String factoryId) {
+        return InsightPriceAccess.platformDashboardReader().isPresent()
+                || (insightPrices != null && insightPrices.current(factoryId));
+    }
+
+    /** Read-time projection: the cached object stays whole, only this caller's copy loses amounts. */
+    private DashboardResponse projectDashboard(String factoryId, DashboardResponse dashboard) {
+        if (InsightPriceAccess.platformDashboardReader().isPresent()) {
+            return DashboardInsightProjection.restrict(dashboard);
+        }
+        return amountsVisible(factoryId) ? dashboard : DashboardPriceProjection.restrict(dashboard);
+    }
+
+    private UnifiedDashboardResponse projectUnified(String factoryId, UnifiedDashboardResponse dashboard) {
+        if (InsightPriceAccess.platformDashboardReader().isPresent()) {
+            dashboard.setSales(DashboardInsightProjection.restrict(dashboard.getSales()));
+            return dashboard;
+        }
+        return amountsVisible(factoryId) ? dashboard : DashboardPriceProjection.restrict(dashboard);
+    }
+
+    private DynamicAnalysisService.DashboardResponse projectDynamic(
+            String factoryId, DynamicAnalysisService.DashboardResponse dashboard) {
+        return amountsVisible(factoryId) ? dashboard : DashboardPriceProjection.restrict(dashboard);
     }
 
     @RequirePermission({"analytics:read"})
@@ -388,7 +415,7 @@ public class SmartBIDashboardController {
                         .period(period)
                         .startDate(startDate)
                         .endDate(endDate)
-                        .sales(projectDashboardInsights(factoryId, dashboard))
+                        .sales(dashboard)
                         .generatedAt(java.time.LocalDateTime.now())
                         .dataVersion(String.valueOf(System.currentTimeMillis()))
                         .build();
@@ -397,7 +424,7 @@ public class SmartBIDashboardController {
 
                 long elapsed = System.currentTimeMillis() - startTime;
                 log.info("Unified dashboard generated (via SmartBIService): factoryId={}, period={}, elapsed={}ms", factoryId, period, elapsed);
-                return ResponseEntity.ok(ApiResponse.success(response));
+                return ResponseEntity.ok(ApiResponse.success(projectUnified(factoryId, response)));
             }
 
             // Fallback
@@ -412,8 +439,7 @@ public class SmartBIDashboardController {
                     .endDate(endDate)
                     .build();
 
-            try { response.setSales(projectDashboardInsights(factoryId,
-                    salesAnalysisService.getSalesOverview(factoryId, startDate, endDate))); }
+            try { response.setSales(salesAnalysisService.getSalesOverview(factoryId, startDate, endDate)); }
             catch (Exception e) { log.warn("Get sales data failed: {}", ErrorSanitizer.sanitize(e)); }
 
             enrichUnifiedDashboard(response, factoryId, startDate, endDate, period);
@@ -423,7 +449,7 @@ public class SmartBIDashboardController {
 
             long elapsed = System.currentTimeMillis() - startTime;
             log.info("Unified dashboard generated (fallback): factoryId={}, period={}, elapsed={}ms", factoryId, period, elapsed);
-            return ResponseEntity.ok(ApiResponse.success(response));
+            return ResponseEntity.ok(ApiResponse.success(projectUnified(factoryId, response)));
         } catch (Exception e) {
             log.error("Get unified dashboard failed: {}", e.getMessage(), e);
             LocalDate[] fallbackRange = DateRangeUtils.getDateRangeByPeriod(period);
@@ -469,7 +495,8 @@ public class SmartBIDashboardController {
         try {
             java.util.List<java.util.Map<String, Object>> kpis =
                     dynamicAnalysisService.getKPIsOnly(factoryId, uploadId);
-            return ResponseEntity.ok(ApiResponse.success(kpis));
+            return ResponseEntity.ok(ApiResponse.success(
+                    amountsVisible(factoryId) ? kpis : DashboardPriceProjection.cardMaps(kpis)));
         } catch (Exception e) {
             log.error("Get KPIs failed: {}", e.getMessage(), e);
             return ResponseEntity.ok(ApiResponse.error("Get KPIs failed: " + ErrorSanitizer.sanitize(e)));
@@ -521,7 +548,7 @@ public class SmartBIDashboardController {
                         DynamicAnalysisService.DashboardResponse cachedResp = cacheObjectMapper.convertValue(
                                 row.getAnalysisResult(), DynamicAnalysisService.DashboardResponse.class);
                         log.info("Dashboard cache HIT: uploadId={}, age={}s", uploadId, ageSec);
-                        return ResponseEntity.ok(ApiResponse.success(cachedResp));
+                        return ResponseEntity.ok(ApiResponse.success(projectDynamic(factoryId, cachedResp)));
                     } else {
                         log.info("Dashboard cache EXPIRED: uploadId={}, age={}s (>7d)", uploadId, ageSec);
                     }
@@ -557,7 +584,7 @@ public class SmartBIDashboardController {
                 }
             }
 
-            return ResponseEntity.ok(ApiResponse.success(result));
+            return ResponseEntity.ok(ApiResponse.success(projectDynamic(factoryId, result)));
         } catch (Exception e) {
             log.error("Dynamic data analysis failed: {}", e.getMessage(), e);
             return ResponseEntity.ok(ApiResponse.error("Analysis failed: " + ErrorSanitizer.sanitize(e)));

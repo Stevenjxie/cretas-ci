@@ -16,8 +16,9 @@ from typing import Optional
 from fastapi import APIRouter, Query, Request
 from common.tenant_identity import scoped_factory
 from fastapi.responses import JSONResponse
+from smartbi.services.dashboard_price_projection import price_projected_route
 
-router = APIRouter()
+router = APIRouter(route_class=price_projected_route())
 logger = logging.getLogger(__name__)
 
 

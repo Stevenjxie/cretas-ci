@@ -9,6 +9,7 @@ import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
 import { get } from '@/api/request';
+import { i18n } from '@/i18n';
 import { getGoldDataRange } from '@/api/smartbi/dataRange';
 import { getKpiSummary, getTrendBundle } from '@/api/smartbi/gold';
 import { getFactorySalesSummary } from '@/api/smartbi/factoryOverview';
@@ -53,6 +54,7 @@ import UnlockMoreCTA from '@/components/UnlockMoreCTA.vue';
 const router = useRouter();
 const authStore = useAuthStore();
 const permissionStore = usePermissionStore();
+const { t } = i18n.global;
 const factoryId = computed(() => authStore.factoryId);
 const blacklake = useBlacklakeOverview(computed(() => authStore.isFactoryViewReadOnly ? '' : factoryId.value));
 const { data: blacklakeData, cost: blacklakeCost, error: blacklakeError, costError, costLoading, showNative } = blacklake;
@@ -134,6 +136,10 @@ const dynamicInsights = ref<string[]>([]);
 // Dashboard 数据
 const dashboardData = ref<DashboardResponse | null>(null);
 
+// 后端按价格权限去掉了金额: 金额区不显示 (不写 0、不写「暂无数据 / 请上传」), 计数照常
+const amountsHidden = computed(() => dashboardData.value?.amountsHidden === true);
+const showAmounts = computed(() => canViewPrice.value && !amountsHidden.value);
+
 // P1 PERF fix: AbortController to cancel pending requests on data source switch / unmount
 let abortController: AbortController | null = null;
 function getSignal(): AbortSignal {
@@ -206,14 +212,14 @@ const kpiData = computed(() => {
   const goldBills = findCard('bill_count');
   const goldAvg = findCard('avg_bill_value');
   const goldStores = findCard('store_count');
-  if (goldRev && goldBills && goldAvg && goldStores) {
+  if (goldBills && goldStores && ((goldRev && goldAvg) || amountsHidden.value)) {
     return {
-      totalRevenue: goldRev.rawValue ?? null,
+      totalRevenue: goldRev?.rawValue ?? null,
       revenueGrowth: null as number | null,
       // 用后端 KPICard title (「总营收」) 而非模板默认「本月销售额」—— 餐厅默认全量
       // 区间下「本月」措辞不准 (May 29 2026, Gold 分支原先漏设此 label)。
-      revenueLabel: goldRev.title ?? '营业额',
-      totalProfit: goldAvg.rawValue ?? null,
+      revenueLabel: goldRev?.title ?? '营业额',
+      totalProfit: goldAvg?.rawValue ?? null,
       profitGrowth: null as number | null,
       // 非餐饮 (食品厂等) 走 POS gold 时用中性标签, 避免"客单价/门店数"语义错位。
       profitLabel: authStore.factoryType === 'RESTAURANT' ? '客单价' : '笔均金额',
@@ -243,19 +249,21 @@ const kpiData = computed(() => {
   // misleads users.
   const hasMatch = salesCard || profitCard || orderCard || customerCard;
   if (!hasMatch && cards.length > 0) {
+    // 金额卡被去掉后前两格不显示, 剩下的计数从第三格放起
+    const slots: Array<KPICard | undefined> = amountsHidden.value ? [undefined, undefined, ...cards] : cards;
     return {
-      totalRevenue: cards[0]?.rawValue ?? null,
-      revenueGrowth: cards[0]?.changeRate ?? null,
-      revenueLabel: cards[0]?.title || '指标 1',
-      totalProfit: cards[1]?.rawValue ?? null,
-      profitGrowth: cards[1]?.changeRate ?? null,
-      profitLabel: cards[1]?.title || '指标 2',
-      orderCount: cards[2]?.rawValue ?? null,
-      orderGrowth: cards[2]?.changeRate ?? null,
-      orderLabel: cards[2]?.title || '指标 3',
-      customerCount: cards[3]?.rawValue ?? null,
-      customerGrowth: cards[3]?.changeRate ?? null,
-      customerLabel: cards[3]?.title || '指标 4',
+      totalRevenue: slots[0]?.rawValue ?? null,
+      revenueGrowth: slots[0]?.changeRate ?? null,
+      revenueLabel: slots[0]?.title || '指标 1',
+      totalProfit: slots[1]?.rawValue ?? null,
+      profitGrowth: slots[1]?.changeRate ?? null,
+      profitLabel: slots[1]?.title || '指标 2',
+      orderCount: slots[2]?.rawValue ?? null,
+      orderGrowth: slots[2]?.changeRate ?? null,
+      orderLabel: slots[2]?.title || '指标 3',
+      customerCount: slots[3]?.rawValue ?? null,
+      customerGrowth: slots[3]?.changeRate ?? null,
+      customerLabel: slots[3]?.title || '指标 4',
     };
   }
 
@@ -292,7 +300,8 @@ const isGoldMode = computed(() => {
   const cards = dashboardData.value?.kpiCards;
   if (!cards || cards.length === 0) return false;
   const has = (key: string) => cards.some(c => c.key === key);
-  return (has('total_revenue') && has('bill_count') && has('avg_bill_value') && has('store_count'))
+  return (has('bill_count') && has('store_count')
+    && ((has('total_revenue') && has('avg_bill_value')) || amountsHidden.value))
     || hasSystemSalesCards(cards);
 });
 
@@ -928,6 +937,7 @@ async function tryFallbackRanges(): Promise<boolean> {
   // KPI AND non-empty charts (two-pass: first chart-and-kpi, then kpi-only).
   const hasNonEmptyCharts = (d: DashboardResponse | null): boolean => {
     if (!d) return false;
+    if (d.amountsHidden) return true; // 金额图按权限去掉, 不是没有数据
     const charts = d.charts || {};
     return Object.keys(charts).length > 0 && Object.values(charts).some(c => {
       const cfg = c as unknown as Record<string, unknown>;
@@ -1033,9 +1043,9 @@ async function loadGoldDashboardData() {
       { key: 'bill_count', title: '订单数', rawValue: kpi.billCount, trend: 'flat' },
       { key: 'avg_bill_value', title: '客单价', rawValue: kpi.avgBillValue ?? 0, trend: 'flat' },
       { key: 'store_count', title: '门店数', rawValue: kpi.storeCount, trend: 'flat' },
-    ];
+    ].filter(card => !kpi.amountsHidden || card.key === 'bill_count' || card.key === 'store_count') as KPICard[];
 
-    const dailyPoints = trend.dailyTrend || [];
+    const dailyPoints = kpi.amountsHidden ? [] : trend.dailyTrend || [];
     const charts: Record<string, ChartConfig> = {};
     if (dailyPoints.length > 0) {
       charts['sales_trend'] = {
@@ -1051,6 +1061,7 @@ async function loadGoldDashboardData() {
     }
 
     const goldData: DashboardResponse = {
+      amountsHidden: kpi.amountsHidden,
       period: 'gold',
       startDate: kpi.startDate,
       endDate: kpi.endDate,
@@ -1155,7 +1166,8 @@ async function loadDashboardData() {
       // silently probe 近90天 → 上年 → 前年 for genuine historical gold data
       // (a warning tag explains the switch). If all empty → keep the gold empty
       // state + CTA (no upload fallback).
-      if (!dateRange.value && (!hasRealKpi || !hasCharts)) {
+      const chartsWithheld = (actualData as DashboardResponse).amountsHidden === true;
+      if (!dateRange.value && (!hasRealKpi || (!hasCharts && !chartsWithheld))) {
         await tryFallbackRanges();
       } else {
         fallbackRangeLabel.value = '';
@@ -1169,6 +1181,7 @@ async function loadDashboardData() {
         const sysCards = await loadSystemSalesCards();
         if (sysCards) {
           dashboardData.value = {
+            amountsHidden: dashboardData.value?.amountsHidden,
             period: SYSTEM_SALES_PERIOD,
             startDate: '',
             endDate: '',
@@ -1834,14 +1847,24 @@ onUnmounted(() => {
 
     <!-- Empty state guidance when no data -->
     <SmartBIEmptyState
-      v-if="showNative && !loading && !hasError && !hasData"
+      v-if="showNative && !loading && !hasError && !hasData && !amountsHidden"
       :type="canUpload ? 'no-data' : 'read-only'"
       :showAction="canUpload"
       @action="goToUpload"
     />
 
     <el-alert
-      v-if="isSystemSalesSource && !loading"
+      v-if="amountsHidden && !loading"
+      type="info"
+      :closable="false"
+      show-icon
+      style="margin-bottom: 12px;"
+      data-testid="amounts-hidden-note"
+      :title="t('common.dashboard.amountsHidden')"
+    />
+
+    <el-alert
+      v-if="isSystemSalesSource && !loading && !amountsHidden"
       type="info"
       :closable="false"
       show-icon
@@ -1874,7 +1897,7 @@ onUnmounted(() => {
       </el-col>
     </el-row>
     <el-row v-else :gutter="16" class="kpi-section kpi-fade-in" aria-label="KPI指标" aria-live="polite" :aria-busy="loading">
-      <el-col v-if="canViewPrice" :xs="24" :sm="12" :md="6">
+      <el-col v-if="showAmounts" :xs="24" :sm="12" :md="6">
         <CapabilityGate card-id="dashboard_revenue_month" :requires="['date', 'net_amount']" :force="isGoldMode">
         <el-card class="kpi-card revenue">
           <div class="kpi-icon">
@@ -1903,7 +1926,7 @@ onUnmounted(() => {
         </el-card>
         </CapabilityGate>
       </el-col>
-      <el-col v-if="canViewPrice" :xs="24" :sm="12" :md="6">
+      <el-col v-if="showAmounts" :xs="24" :sm="12" :md="6">
         <CapabilityGate card-id="dashboard_avg_bill" :requires="['source_bill_no', 'net_amount']" :force="isGoldMode">
         <el-card class="kpi-card profit">
           <div class="kpi-icon">
@@ -1932,7 +1955,7 @@ onUnmounted(() => {
         </el-card>
         </CapabilityGate>
       </el-col>
-      <el-col :xs="24" :sm="12" :md="6">
+      <el-col v-if="!amountsHidden || kpiData.orderCount !== null" :xs="24" :sm="12" :md="6">
         <CapabilityGate card-id="dashboard_order_count" :requires="['date', 'source_bill_no']" :force="isGoldMode">
         <el-card class="kpi-card orders">
           <div class="kpi-icon">
@@ -1961,7 +1984,7 @@ onUnmounted(() => {
         </el-card>
         </CapabilityGate>
       </el-col>
-      <el-col :xs="24" :sm="12" :md="6">
+      <el-col v-if="!amountsHidden || kpiData.customerCount !== null" :xs="24" :sm="12" :md="6">
         <CapabilityGate card-id="dashboard_active_customers" :requires="['customer_count']" :force="isGoldMode">
         <el-card class="kpi-card customers">
           <div class="kpi-icon">
@@ -2026,7 +2049,7 @@ onUnmounted(() => {
       </el-col>
       <!-- 区域销售分布: 无数据时整块显示空状态(说明缺什么数据), 不渲染区域数字 -->
       <el-col
-        v-if="!isRestaurantTenant"
+        v-if="!isRestaurantTenant && !amountsHidden"
         :xs="24"
         :md="departmentRanking.length > 0 ? 12 : 24"
       >
@@ -2072,7 +2095,7 @@ onUnmounted(() => {
       aria-label="图表区域"
     >
       <el-col :xs="24" :lg="14" v-show="loading || hasTrendData">
-        <CapabilityGate card-id="dashboard_sales_trend" :requires="['date', 'net_amount']">
+        <CapabilityGate card-id="dashboard_sales_trend" :requires="['date', 'net_amount']" :amounts-hidden="amountsHidden">
         <el-card class="chart-card">
           <template #header>
             <div class="card-header">
@@ -2088,7 +2111,7 @@ onUnmounted(() => {
         </CapabilityGate>
       </el-col>
       <el-col :xs="24" :lg="10" v-show="loading || hasPieData">
-        <CapabilityGate card-id="dashboard_product_share" :requires="['combo_string', 'net_amount']">
+        <CapabilityGate card-id="dashboard_product_share" :requires="['combo_string', 'net_amount']" :amounts-hidden="amountsHidden">
         <el-card class="chart-card">
           <template #header>
             <div class="card-header">
@@ -2211,7 +2234,7 @@ onUnmounted(() => {
 
     <!-- Day 8 数据织网 Sub-Project A: bottom CTA prompting users to unlock
          capability-gated cards by uploading more comprehensive data -->
-    <UnlockMoreCTA />
+    <UnlockMoreCTA v-if="!amountsHidden" />
   </div>
 </template>
 

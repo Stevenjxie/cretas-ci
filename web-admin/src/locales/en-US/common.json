@@ -1,4 +1,5 @@
 {
+  "common.dashboard.amountsHidden": "Amounts are not shown with your current permissions",
   "common.dashboard.blacklake.collectedAt": "Collected",
   "common.dashboard.blacklake.costLink": "Cost analysis",
   "common.dashboard.blacklake.emptyOrders": "No work orders recorded",

@@ -61,7 +61,7 @@ describe('goldTrendBundleToViewModel (WS4b #12)', () => {
     expect(goldTrendBundleToViewModel({ monthlyTrend: [], dailyTrend: [] })).toBeNull()
   })
 
-  it('tolerates RBAC-nulled revenue → coerces to 0 (chart still renders categories)', () => {
+  it('keeps an unknown revenue unknown instead of drawing 0 (chart still renders categories)', () => {
     const p: GoldTrendBundlePayload = {
       monthlyTrend: [
         { month: '2026-01', revenue: null },
@@ -70,24 +70,29 @@ describe('goldTrendBundleToViewModel (WS4b #12)', () => {
       weekdayWeekend: { weekdayAvg: null, weekendAvg: 1500, weekdayDays: 20, weekendDays: 8 },
     }
     const vm = goldTrendBundleToViewModel(p)!
-    expect(vm.revenue).toEqual([0, 30000])
-    // one side still non-zero → block kept, null side coerced to 0
+    expect(vm.revenue).toEqual([null, 30000])
+    // one side still non-zero → block kept, null side stays unknown
     expect(vm.weekdayWeekend).toEqual({
-      weekdayAvg: 0,
+      weekdayAvg: null,
       weekendAvg: 1500,
       weekdayDays: 20,
       weekendDays: 8,
     })
   })
 
-  it('coerces non-finite revenue (NaN/undefined) to 0 defensively', () => {
+  it('treats a non-finite revenue (NaN/undefined) as unknown, and keeps a real 0', () => {
     const p: GoldTrendBundlePayload = {
       monthlyTrend: [
         { month: '2026-01', revenue: undefined as unknown as number },
         { month: '2026-02', revenue: 100 },
+        { month: '2026-03', revenue: 0 },
       ],
     }
     const vm = goldTrendBundleToViewModel(p)!
-    expect(vm.revenue).toEqual([0, 100])
+    expect(vm.revenue).toEqual([null, 100, 0])
+  })
+
+  it('draws nothing when the backend removed amounts for this caller', () => {
+    expect(goldTrendBundleToViewModel({ ...fullPayload(), amountsHidden: true })).toBeNull()
   })
 })

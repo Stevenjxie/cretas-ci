@@ -137,6 +137,10 @@ public class DashboardResponse {
      */
     private LocalDateTime cacheExpireAt;
 
+    /** 当前权限下已去掉金额; 只在受限响应里出现, 看得到金额的响应不带这个字段。 */
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private Boolean amountsHidden;
+
     /**
      * 快速创建仪表盘响应
      */

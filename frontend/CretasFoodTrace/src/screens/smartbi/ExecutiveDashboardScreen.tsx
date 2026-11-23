@@ -108,6 +108,9 @@ interface DashboardData {
   aiInsights: AIInsight[];
   quickQuestions: QuickQuestion[];
   trendData: Array<{ date: string; value: number }>;
+  /** 后端按价格权限去掉了金额: 金额卡和排行不显示, 计数照常 */
+  amountsHidden: boolean;
+  hasOrders: boolean;
 }
 
 // Adapter: transform backend DashboardResponse to frontend DashboardData
@@ -122,10 +125,14 @@ function adaptDashboardResponse(raw: any): DashboardData {
   // Map kpiCards array to kpi object
   const kpiCards: any[] = raw?.kpiCards || [];
   const findKpi = (key: string) => kpiCards.find((k: any) => k.key === key || k.type === key);
-  const salesKpi = findKpi('sales') || findKpi('revenue') || kpiCards[0];
-  const ordersKpi = findKpi('orders') || findKpi('order_count') || kpiCards[1];
-  const completionKpi = findKpi('completion_rate') || findKpi('completionRate') || kpiCards[2];
-  const profitKpi = findKpi('profit') || findKpi('net_profit') || kpiCards[3];
+  const amountsHidden = raw?.amountsHidden === true;
+  // 金额卡被去掉后不能按位置猜, 否则会把计数当成销售额
+  const at = (index: number) => (amountsHidden ? undefined : kpiCards[index]);
+  const salesKpi = findKpi('sales') || findKpi('revenue') || at(0);
+  const ordersKpi = findKpi('orders') || findKpi('order_count')
+    || (amountsHidden ? findKpi('ORDER_COUNT') || findKpi('bill_count') : kpiCards[1]);
+  const completionKpi = findKpi('completion_rate') || findKpi('completionRate') || at(2);
+  const profitKpi = findKpi('profit') || findKpi('net_profit') || at(3);
 
   const toNum = (v: any): number => {
     const n = Number(v);
@@ -176,7 +183,10 @@ function adaptDashboardResponse(raw: any): DashboardData {
   // Trend data
   const trendData = raw?.trendData || raw?.trend || [];
 
-  return { kpi, departmentRanking, regionRanking, aiInsights, quickQuestions, trendData };
+  return {
+    kpi, departmentRanking, regionRanking, aiInsights, quickQuestions, trendData,
+    amountsHidden, hasOrders: ordersKpi != null,
+  };
 }
 
 // KPI Card Component
@@ -477,37 +487,51 @@ export default function ExecutiveDashboardScreen() {
           </View>
         )}
 
+        {dashboardData?.amountsHidden && (
+          <Text style={styles.amountsHiddenText}>
+            {t('amountsHidden', { defaultValue: '当前权限下不显示金额' })}
+          </Text>
+        )}
+
         {/* KPI Cards */}
         {dashboardData?.kpi && (
           <View style={styles.kpiGrid}>
-            <KPICard
-              title={t('kpi.sales', { defaultValue: '销售额' })}
-              value={formatCurrency(dashboardData.kpi.sales ?? 0)}
-              change={dashboardData.kpi.salesChange ?? 0}
-              icon="currency-cny"
-              color={SMARTBI_THEME.primary}
-            />
-            <KPICard
-              title={t('kpi.orders', { defaultValue: '订单数' })}
-              value={formatNumberWithCommas(dashboardData.kpi.orders ?? 0)}
-              change={dashboardData.kpi.ordersChange ?? 0}
-              icon="shopping"
-              color={SMARTBI_THEME.info}
-            />
-            <KPICard
-              title={t('kpi.completionRate', { defaultValue: '完成率' })}
-              value={`${Number(dashboardData.kpi.completionRate || 0).toFixed(1)}%`}
-              change={dashboardData.kpi.completionRateChange ?? 0}
-              icon="check-circle"
-              color={SMARTBI_THEME.success}
-            />
-            <KPICard
-              title={t('kpi.profit', { defaultValue: '利润' })}
-              value={formatCurrency(dashboardData.kpi.profit ?? 0)}
-              change={dashboardData.kpi.profitChange ?? 0}
-              icon="trending-up"
-              color={SMARTBI_THEME.secondary}
-            />
+            {!dashboardData.amountsHidden && (
+              <KPICard
+                title={t('kpi.sales', { defaultValue: '销售额' })}
+                value={formatCurrency(dashboardData.kpi.sales ?? 0)}
+                change={dashboardData.kpi.salesChange ?? 0}
+                icon="currency-cny"
+                color={SMARTBI_THEME.primary}
+              />
+            )}
+            {(!dashboardData.amountsHidden || dashboardData.hasOrders) && (
+              <KPICard
+                title={t('kpi.orders', { defaultValue: '订单数' })}
+                value={formatNumberWithCommas(dashboardData.kpi.orders ?? 0)}
+                change={dashboardData.kpi.ordersChange ?? 0}
+                icon="shopping"
+                color={SMARTBI_THEME.info}
+              />
+            )}
+            {!dashboardData.amountsHidden && (
+              <>
+                <KPICard
+                  title={t('kpi.completionRate', { defaultValue: '完成率' })}
+                  value={`${Number(dashboardData.kpi.completionRate || 0).toFixed(1)}%`}
+                  change={dashboardData.kpi.completionRateChange ?? 0}
+                  icon="check-circle"
+                  color={SMARTBI_THEME.success}
+                />
+                <KPICard
+                  title={t('kpi.profit', { defaultValue: '利润' })}
+                  value={formatCurrency(dashboardData.kpi.profit ?? 0)}
+                  change={dashboardData.kpi.profitChange ?? 0}
+                  icon="trending-up"
+                  color={SMARTBI_THEME.secondary}
+                />
+              </>
+            )}
           </View>
         )}
 
@@ -632,6 +656,11 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  amountsHiddenText: {
+    marginHorizontal: 16,
+    marginBottom: 12,
+    color: SMARTBI_THEME.textSecondary,
   },
   loadingText: {
     marginTop: 12,

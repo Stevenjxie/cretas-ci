@@ -2,7 +2,7 @@
  * LSM-COSTBI-DASH-KPI: 驾驶舱在无上传数据、业务库有销售订单时, KPI 直接显示系统数据
  * (与经营分析页「销售订单」同一接口 getFactorySalesSummary); 两者都没有 → 如实空状态。
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 
 const getGoldDataRangeMock = vi.fn(async () => ({ factoryId: 'LSMDEMO', minDate: null, maxDate: null, dayCount: 0 }));
@@ -123,6 +123,8 @@ vi.mock('@/components/CapabilityGate.vue', () => ({
 }));
 
 import Dashboard from '../Dashboard.vue';
+import { factorySalesOverview } from '../components/analysis/factoryOverviewBullets';
+import { i18n } from '@/i18n';
 import Home from '@/views/dashboard/index.vue';
 
 // Element Plus stubs — keep slots rendering, expose v-model where it matters.
@@ -303,5 +305,86 @@ describe('首页与驾驶舱的黑湖生产来源', () => {
     expect(home.find('[data-stat="今日产量"]').exists()).toBe(false);
     expect(externalCostMock).not.toHaveBeenCalled();
     home.unmount();
+  });
+});
+
+describe('后端按价格权限去掉金额 (amountsHidden)', () => {
+  const card = (key: string, title: string, rawValue: number) => ({ key, title, value: String(rawValue), rawValue });
+  const counts = [card('bill_count', '账单数', 45), card('store_count', '门店数', 3)];
+  const respond = (data: Record<string, unknown>) => getMock.mockImplementation(async () => ({
+    success: true,
+    data: { code: 200, data: { kpiCards: [], charts: {}, rankings: {}, aiInsights: [], alerts: [], ...data } },
+  }));
+
+  beforeEach(() => {
+    auth.factoryId = 'F006';
+    overviewMock.mockReset().mockResolvedValue({ success: true, data: null });
+    salesSummaryMock.mockReset().mockResolvedValue(summary);
+    getMock.mockClear();
+    i18n.global.locale.value = 'zh-CN';
+  });
+  afterEach(() => { i18n.global.locale.value = 'zh-CN'; });
+
+  it.each([
+    ['zh-CN', '当前权限下不显示金额'],
+    ['en-US', 'Amounts are not shown with your current permissions'],
+    ['it-IT', 'Gli importi non sono visibili con le autorizzazioni attuali'],
+  ] as const)('%s: 只留计数和一句说明, 不写 0、不写暂无数据或请上传', async (locale, text) => {
+    i18n.global.locale.value = locale;
+    respond({ amountsHidden: true, kpiCards: counts });
+    const wrapper = await mountDashboard();
+    expect(wrapper.get('[data-testid="amounts-hidden-note"]').text()).toContain(text);
+    const kpi = wrapper.get('.kpi-section').text();
+    expect(kpi).toContain('45');
+    expect(kpi).toContain('3');
+    for (const word of ['营收', '销售额', '笔均金额', '暂无', '上传', '--']) expect(kpi).not.toContain(word);
+    expect(wrapper.text()).not.toContain('区域销售分布');
+    expect(wrapper.find('.empty-state-stub[data-type="no-data"]').exists()).toBe(false);
+    expect(wrapper.find('.unlock-cta-stub').exists()).toBe(false);
+    // 金额图是按权限去掉的, 不是没有数据: 不再去找别的区间
+    expect(getMock.mock.calls.filter(([url]) => url.includes('/dashboard/executive/custom'))).toHaveLength(0);
+    wrapper.unmount();
+  });
+
+  it('认不出的计数卡不会被当成销售额', async () => {
+    respond({ amountsHidden: true, kpiCards: [card('batches', '批数', 12)] });
+    const wrapper = await mountDashboard();
+    const kpi = wrapper.get('.kpi-section').text();
+    expect(kpi).toContain('批数12');
+    expect(kpi).not.toContain('指标');
+    expect(wrapper.find('[data-testid="amounts-hidden-note"]').exists()).toBe(true);
+    wrapper.unmount();
+  });
+
+  it('系统销售订单回退也只显示单数', async () => {
+    respond({ amountsHidden: true });
+    salesSummaryMock.mockResolvedValue({ ...summary, orderAmount: null, amountsHidden: true });
+    const wrapper = await mountDashboard();
+    const kpi = wrapper.get('.kpi-section').text();
+    expect(kpi).toContain('有效订单数36');
+    expect(kpi).not.toContain('金额');
+    expect(wrapper.find('[data-testid="system-sales-source-note"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('阴性对照: 看得到金额的账号照常显示, 没有说明', async () => {
+    respond({ kpiCards: [card('total_revenue', '总营收', 7833.47), ...counts, card('avg_bill_value', '客单价', 174.08)],
+      rankings: { region: [{ rank: 1, name: '华北', value: 2727.45, target: 0, completionRate: 0, alertLevel: 'RED' }] } });
+    const wrapper = await mountDashboard();
+    expect(wrapper.get('.kpi-section').text()).toContain('总营收');
+    expect(wrapper.text()).toContain('区域销售分布');
+    expect(wrapper.find('[data-testid="amounts-hidden-note"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+});
+
+describe('经营分析「销售订单」卡', () => {
+  it('金额按权限去掉时写单数和说明, 不说「没有填金额」', () => {
+    const hidden = factorySalesOverview({ ...summary, orderAmount: null, amountsHidden: true });
+    expect(hidden.bullets[0]).toContain('有效订单 36 张');
+    expect(hidden.bullets).toContain('当前权限下不显示金额');
+    expect(hidden.summary).not.toContain('填金额');
+    expect(hidden.summary).not.toContain('万元');
+    expect(factorySalesOverview(summary).summary).toContain('36.61万元');
   });
 });

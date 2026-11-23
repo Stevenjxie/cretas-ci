@@ -25,6 +25,7 @@ from smartbi_compat.api.analysis_finance import (  # noqa: E402
     _utc_now_iso,
 )
 from smartbi_compat._rbac_role import require_analytics_read  # noqa: E402
+from smartbi.services.dashboard_price_projection import price_projected_route  # noqa: E402
 from smartbi_compat._rbac_strip import strip_price_for_role  # noqa: E402
 from smartbi_compat.auth import AuthContext  # noqa: E402
 from smartbi_compat.schema_compat import wrap_response  # noqa: E402
@@ -51,7 +52,7 @@ _DISPLAY_SCALE = Decimal("0.01")
 _QUANTIZE_HALF_UP = ROUND_HALF_UP
 
 
-router = APIRouter()
+router = APIRouter(route_class=price_projected_route())
 
 
 async def _query_material_batches_in_range(

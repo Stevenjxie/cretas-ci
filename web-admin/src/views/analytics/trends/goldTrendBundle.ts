@@ -50,6 +50,8 @@ export interface GoldTrendBundlePayload {
   dailyTrend?: GoldDailyPoint[] | null;
   weekdayWeekend?: GoldWeekdayWeekend | null;
   monthlyTrend?: GoldMonthlyPoint[] | null;
+  /** 后端按价格权限去掉了金额 */
+  amountsHidden?: boolean;
 }
 
 export type TrendGranularity = 'monthly' | 'daily';
@@ -60,12 +62,12 @@ export interface TrendBundleViewModel {
   granularity: TrendGranularity;
   /** X-axis category labels (months "YYYY-MM" or dates "YYYY-MM-DD"). */
   categories: string[];
-  /** Revenue values aligned with `categories`. */
-  revenue: number[];
+  /** Revenue values aligned with `categories`; null = unknown (a gap in the line, never 0). */
+  revenue: (number | null)[];
   /** Weekday/weekend average comparison; null when no usable averages. */
   weekdayWeekend: {
-    weekdayAvg: number;
-    weekendAvg: number;
+    weekdayAvg: number | null;
+    weekendAvg: number | null;
     weekdayDays: number;
     weekendDays: number;
   } | null;
@@ -78,6 +80,10 @@ function _num(v: number | null | undefined): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+function _amount(v: number | null | undefined): number | null {
+  return v === null || v === undefined || !Number.isFinite(Number(v)) ? null : Number(v);
+}
+
 /**
  * Convert the gold trend-bundle payload into the render view-model.
  * Returns null when there is no usable revenue series (honest empty).
@@ -86,6 +92,8 @@ export function goldTrendBundleToViewModel(
   payload: GoldTrendBundlePayload | null | undefined,
 ): TrendBundleViewModel | null {
   if (!payload || typeof payload !== 'object') return null;
+  // Revenue was removed by price access: there is no revenue chart to draw (the page says why).
+  if (payload.amountsHidden) return null;
 
   const monthly = Array.isArray(payload.monthlyTrend) ? payload.monthlyTrend : [];
   const daily = Array.isArray(payload.dailyTrend) ? payload.dailyTrend : [];
@@ -100,24 +108,24 @@ export function goldTrendBundleToViewModel(
     // Backend returns monthly sorted; sort defensively for stable display.
     const sorted = [...monthly].sort((a, b) => String(a.month).localeCompare(String(b.month)));
     categories = sorted.map((p) => String(p.month));
-    revenue = sorted.map((p) => _num(p.revenue));
+    revenue = sorted.map((p) => _amount(p.revenue));
   } else if (daily.length > 0) {
     granularity = 'daily';
     const sorted = [...daily].sort((a, b) => String(a.date).localeCompare(String(b.date)));
     categories = sorted.map((p) => String(p.date));
-    revenue = sorted.map((p) => _num(p.revenue));
+    revenue = sorted.map((p) => _amount(p.revenue));
   } else {
     // No monthly AND no daily → honest empty.
     return null;
   }
 
   // Weekday/weekend comparison — only meaningful when at least one side has a
-  // non-zero average. RBAC-nulled or absent averages collapse to 0.
+  // non-zero average. An unknown side stays unknown.
   let ww: TrendBundleViewModel['weekdayWeekend'] = null;
   if (payload.weekdayWeekend && typeof payload.weekdayWeekend === 'object') {
-    const wkAvg = _num(payload.weekdayWeekend.weekdayAvg);
-    const weAvg = _num(payload.weekdayWeekend.weekendAvg);
-    if (wkAvg > 0 || weAvg > 0) {
+    const wkAvg = _amount(payload.weekdayWeekend.weekdayAvg);
+    const weAvg = _amount(payload.weekdayWeekend.weekendAvg);
+    if ((wkAvg ?? 0) > 0 || (weAvg ?? 0) > 0) {
       ww = {
         weekdayAvg: wkAvg,
         weekendAvg: weAvg,

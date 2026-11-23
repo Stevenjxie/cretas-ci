@@ -72,13 +72,14 @@ from smartbi_compat.api.analysis_finance import _get_finance_overview
 from smartbi_compat.api.analysis_inventory import _get_inventory_health
 from smartbi_compat.api.analysis_procurement import _get_procurement_overview
 from smartbi_compat.api.analysis_sales import _get_sales_overview
+from smartbi.services.dashboard_price_projection import price_projected_route
 from smartbi_compat._rbac_strip import strip_price_for_role
 from smartbi_compat.auth import AuthContext, verify_jwt_and_factory
 from smartbi_compat.date_range import DateRange
 from smartbi_compat.schema_compat import _java_isoformat, wrap_response
 
 logger = logging.getLogger(__name__)
-router = APIRouter()
+router = APIRouter(route_class=price_projected_route())
 
 
 # ============================================================

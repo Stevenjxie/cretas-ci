@@ -2754,6 +2754,9 @@ public class PythonSmartBIClient {
         Map<String, Object> response = executeWithRetry(request.build(), Map.class);
         if (response == null || !Boolean.TRUE.equals(response.get("success")) || !(response.get("data") instanceof Map))
             throw new IOException("Operating report source returned no successful payload");
+        // The saved report is the whole factory's; a copy cut for one viewer must never become it.
+        if (Boolean.TRUE.equals(((Map<?, ?>) response.get("data")).get("amountsHidden")))
+            throw new IOException("Operating report source returned a price-restricted payload");
         return (Map<String, Object>) response.get("data");
     }
 

@@ -556,6 +556,7 @@
   "insights": {
     "title": "AI 洞察"
   },
+  "amountsHidden": "当前权限下不显示金额",
   "executiveDashboard": {
     "title": "经营驾驶舱"
   },

@@ -8,6 +8,8 @@
  * 同一组句子也是右侧 AI 面板的上下文 (summary / dataScope / unavailableMetrics)。
  */
 
+import { i18n } from '@/i18n';
+
 export interface OverviewBlock {
   bullets: string[];
   /** 没有任何读数时给用户看的原因; 有读数时为 null */
@@ -58,6 +60,8 @@ export interface FactorySalesSummaryLike {
   lastOrderDate: string | null;
   topCustomers: { name: string; orders: number; amount: number | null }[];
   topProducts: { name: string; unit: string | null; quantity: number | null; amount: number | null }[];
+  /** 后端按价格权限去掉了金额 */
+  amountsHidden?: boolean;
 }
 
 export function factorySalesOverview(s: FactorySalesSummaryLike | null | undefined): OverviewBlock {
@@ -68,7 +72,8 @@ export function factorySalesOverview(s: FactorySalesSummaryLike | null | undefin
   const bullets: string[] = [];
   const span = s.firstOrderDate && s.lastOrderDate ? `（${s.firstOrderDate} 至 ${s.lastOrderDate}）` : '';
   if (s.effectiveOrderCount > 0) {
-    bullets.push(has(s.orderAmount)
+    if (s.amountsHidden) bullets.push(`有效订单 ${s.effectiveOrderCount} 张${span}`, i18n.global.t('common.dashboard.amountsHidden'));
+    else bullets.push(has(s.orderAmount)
       ? `有效订单 ${s.effectiveOrderCount} 张，订单金额 ${fmtWan(s.orderAmount)}${span}`
       : `有效订单 ${s.effectiveOrderCount} 张，都还没有填金额${span}`);
     if (has(s.orderAmount) && s.ordersWithoutAmount > 0) bullets.push(`其中 ${s.ordersWithoutAmount} 张没有填金额，未计入`);

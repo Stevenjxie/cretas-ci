@@ -59,6 +59,45 @@ class OperatingReportSourceIdentityContractTest {
             assertEquals(0,foreign.getRequestCount());
         }
     }
+    /** 手动报告落库的也是全厂完整口径: 取数不带点生成的人 (带了会被 Python 按他的价格权限裁), 他只记在 audit 里。 */
+    @Test void manualCollectionReadsAsTheServiceSoTheSavedReportIsComplete()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            for(int i=0;i<4;i++)server.enqueue(new MockResponse().setHeader("Content-Type","application/json")
+                    .setBody("{\"success\":true,\"data\":{\"summary\":{\"orderCount\":4,\"totalAmountWithTax\":55321}}}"));
+            var collector=collector(server);
+            var actor=new com.cretas.aims.entity.User();actor.setId(123L);actor.setFactoryId("SYNTH-A");actor.setRoleCode("procurement_manager");
+            var permissions=mock(com.cretas.aims.service.PermissionService.class);when(permissions.hasPermission(actor,"procurement:price:view")).thenReturn(true);
+            var context=OperatingReportContext.manual("SYNTH-A",actor,permissions,null);
+            LocalDate day=LocalDate.of(2026,1,1);
+            var input=collector.collect(context,"daily",day,day);
+            assertEquals(55321,((Map<?,?>)input.sales().get("summary")).get("totalAmountWithTax"));
+            for(int i=0;i<4;i++){
+                var request=server.takeRequest(2,TimeUnit.SECONDS);assertNotNull(request);
+                assertEquals("synthetic-secret",request.getHeader("X-Internal-Secret"));
+                assertNull(request.getHeader("X-User-Id"));assertNull(request.getHeader("Authorization"));
+            }
+            assertEquals("123",context.audit("SUCCESS").principalId());
+        }
+    }
+    @Test void aPayloadCutForOneViewerNeverBecomesTheSavedReport()throws Exception{
+        try(MockWebServer server=new MockWebServer()){
+            for(int i=0;i<4;i++)server.enqueue(new MockResponse().setHeader("Content-Type","application/json")
+                    .setBody("{\"success\":true,\"data\":{\"summary\":{\"orderCount\":4,\"totalAmountWithTax\":null},\"amountsHidden\":true}}"));
+            var collector=collector(server);LocalDate day=LocalDate.of(2026,1,1);
+            var context=OperatingReportContext.scheduled(new FactoryFixture().factory(),null);
+            var refused=assertThrows(IOException.class,()->collector.collect(context,"daily",day,day));
+            assertTrue(refused.getMessage().contains("price-restricted"),refused.getMessage());
+        }
+    }
+    private OperatingReportCollector collector(MockWebServer server){
+        var margin=mock(OperatingReportGrossMarginQuery.class);
+        when(margin.fetch(anyString(),any(),any())).thenReturn(Map.of("rank",List.of(),"summary",Map.of()));
+        var aging=mock(ArApService.class);when(aging.getAgingAnalysis(anyString(),any())).thenReturn(List.of());
+        var income=mock(IncomeStatementService.class);when(income.generate(anyString(),anyInt(),anyInt(),anyInt(),anyInt())).thenReturn(new IncomeStatementDTO());
+        var materials=mock(MaterialBatchService.class);when(materials.listStockSummary(anyString())).thenReturn(List.of());
+        var batches=mock(MaterialBatchRepository.class);when(batches.findByFactoryId(anyString(),any(Pageable.class))).thenReturn(Page.empty());
+        return new OperatingReportCollector(client(server,"synthetic-secret"),margin,aging,income,materials,batches,new ObjectMapper());
+    }
     @Test void scheduledCollectionCarriesAuditCorrelationAndRestoresCallerOnSuccessAndFailure()throws Exception{
         try(MockWebServer server=new MockWebServer()){
             for(int i=0;i<4;i++)server.enqueue(new MockResponse().setHeader("Content-Type","application/json").setBody("{\"success\":true,\"data\":{}}"));

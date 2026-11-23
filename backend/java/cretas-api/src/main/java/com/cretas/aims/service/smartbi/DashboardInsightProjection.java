@@ -48,10 +48,14 @@ public final class DashboardInsightProjection {
     }
 
     public static DashboardResponse restrict(DashboardResponse dashboard) {
-        // Shared dashboard caches may still contain legacy free-form text.
-        return dashboard.toBuilder()
+        return dashboard == null ? null : dashboard.toBuilder()
                 .aiInsights(rules(dashboard)).suggestions(List.of()).recommendations(List.of())
                 .build();
+    }
+
+    /** 明确的金额 (数与货币连写)。 */
+    static boolean hasMoney(String text) {
+        return text != null && MONEY.matcher(Normalizer.normalize(text, Normalizer.Form.NFKC)).find();
     }
 
     static boolean hasUnverifiedAmount(String text) {

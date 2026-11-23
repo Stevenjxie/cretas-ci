@@ -76,3 +76,35 @@ def _no_process_secret_products_by_default():
     finally:
         for module, attr, original in reversed(restore):
             setattr(module, attr, original)
+
+
+# These suites drive the routes without JWTAuthMiddleware or a Java permission service and assert the behaviour a
+# caller WITH price access sees (including the older role strip on top of it). Every other test keeps the real check,
+# which answers "restricted" when it cannot be made.
+_PRICED_CALLER_SUITES = frozenset({
+    "test_analysis_department_pilot", "test_analysis_finance_composite_pilot", "test_analysis_finance_subtypes_pilot",
+    "test_analysis_inventory_pilot", "test_analysis_procurement_pilot", "test_analysis_py_pilot",
+    "test_analysis_region_pilot", "test_analysis_sales_pilot", "test_dashboard_composite_pilot",
+    "test_finance_report_profit_consistency", "test_incentive_plan_pilot", "test_price_strip_kpi_pilot",
+    "test_process_secret_cost_exits", "test_r6_rbac_strip_sister_sweep", "test_smartbi_analysis_cache_auth",
+    "test_factory_overview", "test_financial_ratios_truth", "test_sales_preset_business_reports",
+    "test_sales_preset_gross_margin_discount_percent", "test_sales_preset_product_discount", "test_sales_preset_tax_fields",
+})
+
+
+@pytest.fixture(autouse=True)
+def _priced_caller_for_role_strip_suites(request):
+    if request.module.__name__.rsplit(".", 1)[-1] not in _PRICED_CALLER_SUITES:
+        yield
+        return
+    from smartbi.services import dashboard_price_projection
+
+    async def visible(_request):
+        return True
+
+    original = dashboard_price_projection.amounts_visible
+    dashboard_price_projection.amounts_visible = visible
+    try:
+        yield
+    finally:
+        dashboard_price_projection.amounts_visible = original

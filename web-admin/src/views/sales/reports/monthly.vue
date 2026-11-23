@@ -1,17 +1,18 @@
 <script setup lang="ts">
 import { ref, onMounted, computed } from 'vue';
-import { reportErrorText } from './reportFormat';
+import { money, reportErrorText } from './reportFormat';
+import { i18n } from '@/i18n';
 import { fetchMonthlyReport, type MonthlyReport } from '@/api/salesPreset';
 
-const data = ref<MonthlyReport | null>(null);
+const { t } = i18n.global;
+
+const data = ref<(MonthlyReport & { amountsHidden?: boolean }) | null>(null);
+/** 后端按价格权限去掉了金额: 金额不显示, 计数照常 */
+const amountsHidden = computed(() => data.value?.amountsHidden === true);
 const loading = ref(false);
 const error = ref<string | null>(null);
 const now = new Date();
 const selectedMonth = ref<string>(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`);
-
-function money(value: number | null | undefined): string {
-  return `¥ ${Number(value ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-}
 
 async function load(): Promise<void> {
   loading.value = true;
@@ -46,6 +47,16 @@ onMounted(load);
 
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon style="margin-bottom: 16px" />
 
+    <el-alert
+      v-if="amountsHidden"
+      type="info"
+      :closable="false"
+      show-icon
+      style="margin-bottom: 16px"
+      data-testid="amounts-hidden-note"
+      :title="t('common.dashboard.amountsHidden')"
+    />
+
     <div v-loading="loading" class="kpi-grid" v-if="data">
       <el-card>
         <div class="label">月份</div><div class="value">{{ data.yearMonth }}</div>
@@ -53,6 +64,7 @@ onMounted(load);
       <el-card>
         <div class="label">订单数</div><div class="value">{{ data.orderCount }}</div>
       </el-card>
+      <template v-if="!amountsHidden">
       <el-card>
         <div class="label">含税销售额</div><div class="value primary">{{ money(data.totalAmountWithTax) }}</div>
       </el-card>
@@ -68,6 +80,7 @@ onMounted(load);
       <el-card>
         <div class="label">未收款</div><div class="value warning">{{ money(data.unpaid) }}</div>
       </el-card>
+      </template>
     </div>
 
     <el-card v-if="dailyTable.length" class="daily-table">
@@ -75,6 +88,7 @@ onMounted(load);
       <el-table :data="dailyTable" stripe size="small">
         <el-table-column prop="date" label="日期" width="120" />
         <el-table-column prop="orderCount" label="订单数" width="90" />
+        <template v-if="!amountsHidden">
         <el-table-column label="未税金额" width="140">
           <template #default="{ row }">{{ money(row.taxableAmount) }}</template>
         </el-table-column>
@@ -84,6 +98,7 @@ onMounted(load);
         <el-table-column label="税额" width="120">
           <template #default="{ row }">{{ money(row.taxAmount) }}</template>
         </el-table-column>
+        </template>
       </el-table>
     </el-card>
   </div>

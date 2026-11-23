@@ -50,6 +50,7 @@ import { toApiDateString } from '@/utils/dateFormat';
 import DynamicChartRenderer from '@/components/smartbi/DynamicChartRenderer.vue';
 import ChartTypeSelector from '@/components/smartbi/ChartTypeSelector.vue';
 import SmartBIEmptyState from '@/components/smartbi/SmartBIEmptyState.vue';
+import { i18n } from '@/i18n';
 import TemplateGrid from './components/TemplateGrid.vue';
 import ShippedGrossProfitCard from './components/ShippedGrossProfitCard.vue';
 import type { ChartConfig } from '@/types/smartbi';
@@ -163,13 +164,21 @@ const PROFIT_SOURCE_NOTE = '毛利按已上传的财务/销售报表计算（系
 const grossProfitUnavailable = ref('');
 const netProfitUnavailable = ref('');
 
+const { t } = i18n.global;
+/** 后端按价格权限去掉了金额: 不显示金额卡 / 图 / 预警, 也不当成「没有数据」 */
+const amountsHidden = ref(false);
+
+/** 没有任何字段的 {} (权限裁掉的图) 不是图。 */
+const isChartConfig = (chart: unknown): boolean =>
+  !!chart && typeof chart === 'object' && Object.keys(chart).length > 0;
+
 // AbortController: cancel in-flight requests when filters change
 let financeAbortController: AbortController | null = null;
 
 // Data quality check: flag extreme values or all-zero tabs
 const dataQualityWarning = computed(() => {
   if (selectedDataSource.value !== 'system') return '';
-  if (loading.value) return '';
+  if (loading.value || amountsHidden.value) return '';
   const kpi = kpiData.value;
   // Extremely negative profit values indicate incorrect data
   if ((kpi.grossProfit && kpi.grossProfit < -100000000) || (kpi.netProfit && kpi.netProfit < -100000000)) {
@@ -196,7 +205,7 @@ const dataQualityWarning = computed(() => {
 const noChartForTab = computed(() => {
   if (loading.value) return false;
   if (selectedDataSource.value !== 'system') return false;
-  if (!chartConfig.value && !mainDynamicConfig.value) return true;
+  if (!isChartConfig(chartConfig.value) && !mainDynamicConfig.value) return true;
   // Also treat charts with empty or all-zero data as "no chart"
   if (chartConfig.value && 'data' in chartConfig.value) {
     const data = (chartConfig.value as TableRow).data;
@@ -830,6 +839,7 @@ async function loadDynamicData(uploadId: number) {
   loading.value = true;
   loadError.value = '';
   aiInsights.value = [];
+  amountsHidden.value = false;
   // Reset previous data to avoid showing stale values
   resetData();
 
@@ -837,7 +847,8 @@ async function loadDynamicData(uploadId: number) {
     const res = await getDynamicAnalysis(uploadId, 'finance');
 
     if (res.success && res.data) {
-      const data = res.data as DynamicAnalysisResponse;
+      const data = res.data as DynamicAnalysisResponse & { amountsHidden?: boolean };
+      amountsHidden.value = data.amountsHidden === true;
 
       // 更新 AI 洞察
       if (data.insights) {
@@ -867,7 +878,7 @@ async function loadDynamicData(uploadId: number) {
           const allZero = kpi.grossProfit === 0 && kpi.netProfit === 0 &&
             kpi.totalCost === 0 && kpi.totalReceivable === 0 &&
             kpi.totalPayable === 0 && kpi.budgetTotal === 0;
-          if (allZero) {
+          if (allZero && !amountsHidden.value) {
             computeKpiFromRawData(rawRows);
           }
         }
@@ -1196,6 +1207,7 @@ async function loadFinanceData() {
 
   loading.value = true;
   loadError.value = '';
+  amountsHidden.value = false;
   grossProfitUnavailable.value = '';
   netProfitUnavailable.value = '';
   // Reset previous chart/warnings to avoid stale data when switching analysis types
@@ -1226,6 +1238,14 @@ async function loadFinanceData() {
       const data = (raw.data && typeof raw.data === 'object' && !Array.isArray(raw.data) && raw.code)
         ? raw.data as TableRow
         : raw;
+
+      // 金额按价格权限去掉了: 说明权限即可。不是「系统没有数据」, 不切到上传数据, 也不算预警。
+      if (data.amountsHidden === true) {
+        amountsHidden.value = true;
+        noSystemData.value = false;
+        resetData();
+        return;
+      }
 
       // 提取 metrics 数据到 kpiData
       if (data.metrics) {
@@ -1330,7 +1350,7 @@ async function loadFinanceData() {
           const keywords = keywordMap[analysisType.value] || ['趋势', '利润'];
           const matchKey = chartKeys.find(k => keywords.some(kw => k.includes(kw)));
           // No fallback to chartKeys[0] — prevents budget tab showing profit chart
-          if (matchKey && charts[matchKey]) {
+          if (matchKey && isChartConfig(charts[matchKey])) {
             chartConfig.value = charts[matchKey] as ChartConfig | DynamicChartConfig;
             updateChart();
           }
@@ -1378,7 +1398,7 @@ async function loadFinanceData() {
         const priorities = chartPriorityMap[analysisType.value] || Object.keys(chartPriorityMap.profit);
         // Only try type-specific keys — no generic fallback to avoid cross-type chart leaking
         for (const key of priorities) {
-          if (data[key]) {
+          if (isChartConfig(data[key])) {
             chartConfig.value = data[key] as ChartConfig | DynamicChartConfig;
             updateChart();
             break;
@@ -2127,9 +2147,19 @@ onUnmounted(() => {
       </template>
     </el-alert>
 
+    <el-alert
+      v-if="amountsHidden && !loading"
+      type="info"
+      :closable="false"
+      show-icon
+      style="margin-bottom: 16px"
+      data-testid="amounts-hidden-note"
+      :title="t('common.dashboard.amountsHidden')"
+    />
+
     <!-- 系统数据为空提示 -->
     <el-alert
-      v-if="noSystemData && selectedDataSource === 'system' && !loading"
+      v-if="noSystemData && !amountsHidden && selectedDataSource === 'system' && !loading"
       type="info"
       title="暂无系统财务数据"
       description="系统财务数据表为空，请联系管理员导入数据，或切换到已上传的 Excel 数据源进行分析。"
@@ -2169,11 +2199,14 @@ onUnmounted(() => {
           餐饮门店 POS 汇总数据 (Silver 暂未覆盖 cost/profit 字段, 预计 v2 加入)
         </span>
       </el-col>
-      <el-col v-if="canViewPrice" :xs="24" :sm="12" :md="6">
+      <el-col v-if="goldFinSummary?.amountsHidden" :span="24" style="margin-bottom: 8px;">
+        <el-alert type="info" :closable="false" show-icon data-testid="amounts-hidden-note" :title="t('common.dashboard.amountsHidden')" />
+      </el-col>
+      <el-col v-if="canViewPrice && !goldFinSummary?.amountsHidden" :xs="24" :sm="12" :md="6">
         <CapabilityGate card-id="finance_revenue_mgmt" :requires="['date', 'gross_amount']">
         <el-card class="kpi-card kpi-accent-0">
           <div class="kpi-label">总营收</div>
-          <div class="kpi-value">¥{{ goldFinSummary ? goldFinSummary.totalRevenue.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '--' }}</div>
+          <div class="kpi-value">¥{{ goldFinSummary?.totalRevenue != null ? goldFinSummary.totalRevenue.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '--' }}</div>
           <div class="kpi-sub">覆盖 {{ goldFinSummary?.dayCount ?? 0 }} 天</div>
         </el-card>
         </CapabilityGate>
@@ -2185,7 +2218,7 @@ onUnmounted(() => {
           <div class="kpi-sub">{{ goldFinSummary?.storeCount ?? 0 }} 家门店</div>
         </el-card>
       </el-col>
-      <el-col v-if="canViewPrice" :xs="24" :sm="12" :md="6">
+      <el-col v-if="canViewPrice && !goldFinSummary?.amountsHidden" :xs="24" :sm="12" :md="6">
         <el-card class="kpi-card kpi-accent-2">
           <div class="kpi-label">客单价</div>
           <div class="kpi-value">¥{{ goldFinSummary?.avgBillValue != null ? goldFinSummary.avgBillValue.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '--' }}</div>
@@ -2202,7 +2235,7 @@ onUnmounted(() => {
     </el-row>
 
     <!-- 财务 KPI (manufacturing tenants 原路径) -->
-    <el-row v-else-if="canViewPrice" :gutter="16" class="kpi-section" v-loading="loading">
+    <el-row v-else-if="canViewPrice && !amountsHidden" :gutter="16" class="kpi-section" v-loading="loading">
       <!-- 利润分析 KPI -->
       <template v-if="analysisType === 'profit'">
         <el-col :xs="24" :sm="12" :md="6">
@@ -2367,8 +2400,8 @@ onUnmounted(() => {
       </template>
     </el-row>
 
-    <!-- 图表和预警 -->
-    <el-row :gutter="16" class="content-section">
+    <!-- 图表和预警 (v-show: 图容器留在页面上, 切回有金额的数据时照常能画) -->
+    <el-row v-show="!amountsHidden" :gutter="16" class="content-section">
       <el-col :xs="24" :lg="16">
         <el-card class="chart-card">
           <template #header>

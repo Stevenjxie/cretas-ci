@@ -574,6 +574,8 @@ export interface SalesAnalysisResponse {
   ranking: SalesRankingItem[];
   trends: SalesTrendPoint[];
   distribution: SalesDistributionItem[];
+  /** 后端按价格权限去掉了金额 */
+  amountsHidden?: boolean;
 }
 
 /**

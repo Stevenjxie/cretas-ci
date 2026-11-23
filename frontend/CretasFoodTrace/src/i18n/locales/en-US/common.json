@@ -539,6 +539,7 @@
   "insights": {
     "title": "AI Insights"
   },
+  "amountsHidden": "Amounts are not shown with your current permissions",
   "executiveDashboard": {
     "title": "Executive Dashboard"
   },

@@ -132,6 +132,8 @@ interface SalesAnalysisData {
   ranking: SalesRankingItem[];
   trends: TrendPoint[];
   distribution: DistributionItem[];
+  /** 后端按价格权限去掉了金额 */
+  amountsHidden?: boolean;
 }
 
 type SalesAnalysisRouteProp = RouteProp<SmartBIStackParamList, 'SalesAnalysis'>;
@@ -671,15 +673,23 @@ export function SalesAnalysisScreen() {
           <View style={styles.section}>
             <Card style={styles.chartCard}>
               <Card.Content>
-                <Text style={styles.emptyStateTitle}>
-                  {t('sales.empty.title', { defaultValue: '这段时间没有销售数据' })}
-                </Text>
-                <Text style={styles.emptyStateBody}>
-                  {backendNotice ??
-                    t('sales.empty.body', {
-                      defaultValue: '换一个时间范围再看，或先把销售数据导入系统。',
-                    })}
-                </Text>
+                {salesData.amountsHidden ? (
+                  <Text style={styles.emptyStateTitle}>
+                    {t('amountsHidden', { defaultValue: '当前权限下不显示金额' })}
+                  </Text>
+                ) : (
+                  <>
+                    <Text style={styles.emptyStateTitle}>
+                      {t('sales.empty.title', { defaultValue: '这段时间没有销售数据' })}
+                    </Text>
+                    <Text style={styles.emptyStateBody}>
+                      {backendNotice ??
+                        t('sales.empty.body', {
+                          defaultValue: '换一个时间范围再看，或先把销售数据导入系统。',
+                        })}
+                    </Text>
+                  </>
+                )}
               </Card.Content>
             </Card>
           </View>

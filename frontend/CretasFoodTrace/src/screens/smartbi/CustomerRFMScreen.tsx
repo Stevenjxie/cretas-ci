@@ -51,10 +51,11 @@ interface RFMSegment {
   name: string;
   nameEn: string;
   count: number;
-  percentage: number;
-  avgRecency: number;
-  avgFrequency: number;
-  avgMonetary: number;
+  /** null = 后端没给 (不知道 / 按权限去掉), 不当 0 显示 */
+  percentage: number | null;
+  avgRecency: number | null;
+  avgFrequency: number | null;
+  avgMonetary: number | null;
   color: string;
   icon: MaterialCommunityIconName;
   suggestion: string;
@@ -135,6 +136,10 @@ const DEMO_SEGMENTS: RFMSegment[] = [
   },
 ];
 
+function nullableNumber(value: unknown): number | null {
+  return value === null || value === undefined || !Number.isFinite(Number(value)) ? null : Number(value);
+}
+
 function formatMonetary(value: number): string {
   if (value >= 10000) return `${(value / 10000).toFixed(1)}万`;
   return value.toLocaleString();
@@ -166,9 +171,9 @@ const SegmentCard: React.FC<SegmentCardProps> = ({ segment, onPress, isSelected 
       <Text style={styles.segmentCount}>{segment.count}{t('common:units.people', { ns: 'common', defaultValue: '人' })}</Text>
       <View style={styles.segmentPctRow}>
         <View style={[styles.segmentPctBar, { backgroundColor: SMARTBI_THEME.border }]}>
-          <View style={[styles.segmentPctFill, { width: `${segment.percentage}%`, backgroundColor: segment.color }]} />
+          <View style={[styles.segmentPctFill, { width: `${segment.percentage ?? 0}%`, backgroundColor: segment.color }]} />
         </View>
-        <Text style={[styles.segmentPct, { color: segment.color }]}>{segment.percentage}%</Text>
+        <Text style={[styles.segmentPct, { color: segment.color }]}>{segment.percentage === null ? '-' : `${segment.percentage}%`}</Text>
       </View>
     </Surface>
   </TouchableOpacity>
@@ -178,14 +183,14 @@ const SegmentCard: React.FC<SegmentCardProps> = ({ segment, onPress, isSelected 
 // RFM score bar
 interface ScoreBarProps {
   label: string;
-  value: number;
+  value: number | null;
   maxValue: number;
   color: string;
   unit?: string;
 }
 
 const ScoreBar: React.FC<ScoreBarProps> = ({ label, value, maxValue, color, unit }) => {
-  const pct = Math.min((value / maxValue) * 100, 100);
+  const pct = Math.min(((value ?? 0) / maxValue) * 100, 100);
   return (
     <View style={styles.scoreRow}>
       <Text style={styles.scoreLabel}>{label}</Text>
@@ -193,7 +198,7 @@ const ScoreBar: React.FC<ScoreBarProps> = ({ label, value, maxValue, color, unit
         <View style={[styles.scoreBarFill, { width: `${pct}%`, backgroundColor: color }]} />
       </View>
       <Text style={styles.scoreValue}>
-        {value}{unit ?? ''}
+        {value === null ? '-' : `${value}${unit ?? ''}`}
       </Text>
     </View>
   );
@@ -210,6 +215,8 @@ export function CustomerRFMScreen() {
   const [selectedIndex, setSelectedIndex] = useState(0);
   /** 接口没给出可用数据 —— ⛔ 不再用演示数据顶替。 */
   const [loadFailed, setLoadFailed] = useState(false);
+  /** 后端按价格权限去掉了金额: 分群人数和占比照常, 金额不显示 */
+  const [amountsHidden, setAmountsHidden] = useState(false);
 
   const loadData = useCallback(async () => {
     try {
@@ -218,16 +225,18 @@ export function CustomerRFMScreen() {
 
       // Try to map backend RFM data; fall back to demo if not present
       const rfmData = response.success && response.data?.segments;
+      const hidden = response.success && response.data?.amountsHidden === true;
+      setAmountsHidden(hidden);
       if (rfmData && Array.isArray(rfmData) && rfmData.length > 0) {
         // Map backend segment shape to local RFMSegment
         const mapped: RFMSegment[] = rfmData.map((s: Record<string, unknown>, idx: number) => ({
           name: (s.segment ?? s.name ?? `分群 ${idx + 1}`) as string,
           nameEn: (s.nameEn ?? '') as string,
           count: Number(s.count ?? 0),
-          percentage: Number(s.percentage ?? 0),
-          avgRecency: Number(s.avgRecency ?? 0),
-          avgFrequency: Number(s.avgFrequency ?? 0),
-          avgMonetary: Number(s.avgMonetary ?? s.avgValue ?? 0),
+          percentage: nullableNumber(s.percentage),
+          avgRecency: nullableNumber(s.avgRecency),
+          avgFrequency: nullableNumber(s.avgFrequency),
+          avgMonetary: hidden ? null : nullableNumber(s.avgMonetary ?? s.avgValue),
           color: DEMO_SEGMENTS[idx % DEMO_SEGMENTS.length]?.color ?? SMARTBI_THEME.primary,
           icon: DEMO_SEGMENTS[idx % DEMO_SEGMENTS.length]?.icon ?? 'account',
           suggestion: (s.strategy ?? s.suggestion ?? '制定针对性营销策略') as string,
@@ -242,7 +251,8 @@ export function CustomerRFMScreen() {
         //    ⇒ 这一屏 100% 的时间都在显示演示数据。
         //    ⛔ 违反本仓第一原则「禁止降级处理 —— 不返回假数据, 明确显示错误」。
         setSegments([]);
-        setLoadFailed(true);
+        // 金额被权限去掉时只说明权限, 不说「暂未接入」
+        setLoadFailed(!hidden);
       }
     } catch (err) {
       console.error('Load RFM data failed:', err);
@@ -298,6 +308,14 @@ export function CustomerRFMScreen() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[SMARTBI_THEME.primary]} />}
         showsVerticalScrollIndicator={false}
       >
+        {amountsHidden && (
+          <View style={styles.infoBanner} testID="rfm-amounts-hidden">
+            <MaterialCommunityIcons name="information-outline" size={16} color={SMARTBI_THEME.info} />
+            <Text style={styles.infoBannerText}>
+              {t('amountsHidden', { ns: 'common', defaultValue: '当前权限下不显示金额' })}
+            </Text>
+          </View>
+        )}
         {loadFailed && (
           <View style={styles.infoBanner}>
             <MaterialCommunityIcons name="information-outline" size={16} color={SMARTBI_THEME.info} />
@@ -324,7 +342,7 @@ export function CustomerRFMScreen() {
               <View style={styles.summaryDivider} />
               <View style={styles.summaryItem}>
                 <Text style={[styles.summaryValue, { color: SMARTBI_THEME.success }]}>
-                  {segments[0] ? `${segments[0].percentage}%` : '-'}
+                  {segments[0] && segments[0].percentage !== null ? `${segments[0].percentage}%` : '-'}
                 </Text>
                 <Text style={styles.summaryLabel}>{t('rfm.high_value_ratio')}</Text>
               </View>
@@ -372,20 +390,24 @@ export function CustomerRFMScreen() {
                   color={selected.color}
                   unit="次"
                 />
-                <ScoreBar
-                  label={t('rfm.monetary_label')}
-                  value={selected.avgMonetary}
-                  maxValue={100000}
-                  color={selected.color}
-                />
-                <Divider style={styles.divider} />
-                {/* Average monetary */}
-                <View style={styles.monetaryRow}>
-                  <Text style={styles.monetaryLabel}>{t('rfm.avg_customer_value')}</Text>
-                  <Text style={[styles.monetaryValue, { color: selected.color }]}>
-                    ¥{formatMonetary(selected.avgMonetary)}
-                  </Text>
-                </View>
+                {!amountsHidden && (
+                  <>
+                    <ScoreBar
+                      label={t('rfm.monetary_label')}
+                      value={selected.avgMonetary}
+                      maxValue={100000}
+                      color={selected.color}
+                    />
+                    <Divider style={styles.divider} />
+                    {/* Average monetary */}
+                    <View style={styles.monetaryRow}>
+                      <Text style={styles.monetaryLabel}>{t('rfm.avg_customer_value')}</Text>
+                      <Text style={[styles.monetaryValue, { color: selected.color }]}>
+                        {selected.avgMonetary === null ? '-' : `¥${formatMonetary(selected.avgMonetary)}`}
+                      </Text>
+                    </View>
+                  </>
+                )}
                 <Divider style={styles.divider} />
                 {/* Marketing suggestion */}
                 <View style={styles.suggestionRow}>

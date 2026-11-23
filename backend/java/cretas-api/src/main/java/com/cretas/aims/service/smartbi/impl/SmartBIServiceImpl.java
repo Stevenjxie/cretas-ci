@@ -220,7 +220,15 @@ public class SmartBIServiceImpl implements SmartBIService {
         long startTime = System.currentTimeMillis();
 
         // 1. 检查缓存
-        String cacheKey = buildCacheKey("dashboard", period);
+        // The sales facts arrive already masked for callers without price access, so the two tiers must
+        // not share a row: a masked build would otherwise be served to callers who may see amounts.
+        // Gold masks by a fixed role list, which is not the configured price access: a caller may see amounts
+        // and still build from masked facts, and such a build is a third tier.
+        // Keep platform results apart from factory results and from platform roles whose Gold facts differ.
+        String tier = InsightPriceAccess.platformDashboardReader().map(actor -> ":platform:" + actor.role())
+                .orElseGet(() -> insightPrices == null || !insightPrices.current(factoryId) ? ":price-hidden"
+                        : com.cretas.aims.service.smartbi.GoldDashboardBuilder.amountsMaskedForCurrentRole() ? ":gold-masked" : "");
+        String cacheKey = buildCacheKey("dashboard", period) + tier;
         Optional<Object> cached = getFromCache(factoryId, cacheKey);
         if (cached.isPresent()) {
             log.info("命中驾驶舱缓存: factoryId={}, period={}", factoryId, period);
@@ -240,7 +248,7 @@ public class SmartBIServiceImpl implements SmartBIService {
             if (dataRange != null && dataRange.isValid()) {
                 log.info("自动检测到数据日期范围: {} 至 {}", dataRange.getStartDate(), dataRange.getEndDate());
                 range = dataRange;
-                cacheKey = buildCacheKey("dashboard", "auto_" + range.getStartDate() + "_" + range.getEndDate());
+                cacheKey = buildCacheKey("dashboard", "auto_" + range.getStartDate() + "_" + range.getEndDate()) + tier;
             } else {
                 log.warn("未检测到任何销售数据: factoryId={}", factoryId);
             }

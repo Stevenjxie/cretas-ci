@@ -12,6 +12,9 @@ import { useAuthStore } from '@/store/modules/auth';
 import { get } from '@/api/request';
 import { Money, TrendCharts, Coin, Document } from '@element-plus/icons-vue';
 import { toDateString } from '@/utils/dateFormat';
+import { i18n } from '@/i18n';
+
+const { t } = i18n.global;
 
 const router = useRouter();
 const authStore = useAuthStore();
@@ -21,12 +24,18 @@ const loadError = ref('');
 const factoryId = computed(() => authStore.factoryId);
 
 // 财务统计数据
-const financeStats = ref({
+const financeStats = ref<Record<'totalRevenue' | 'totalCost' | 'grossProfit' | 'profitMargin', number | null>>({
   totalRevenue: 0,
   totalCost: 0,
   grossProfit: 0,
   profitMargin: 0
 });
+/** 后端按价格权限去掉了金额: 显示说明, 不显示 0 */
+const amountsHidden = ref(false);
+/** 后端明确给 null 是「不知道」, 不当 0 */
+const scaled = (value: unknown, divisor = 1): number | null => value === null ? null : Number(value ?? 0) / divisor;
+const pick = (data: Record<string, unknown>, key: string, legacy: string): unknown =>
+  data[key] !== undefined && data[key] !== null ? data[key] : data[legacy] ?? data[key];
 
 // 统计卡片
 const statCards = computed(() => [
@@ -79,6 +88,7 @@ async function loadFinanceData() {
 
   loading.value = true;
   loadError.value = '';
+  amountsHidden.value = false;
   try {
     // Default date range: first day of current month to today
     const now = new Date();
@@ -91,12 +101,15 @@ async function loadFinanceData() {
     );
     if (response.success && response.data) {
       const data = response.data;
-      financeStats.value = {
-        totalRevenue: Number(data.totalRevenue ?? data.revenue ?? 0) / 10000,
-        totalCost: Number(data.totalCost ?? data.cost ?? 0) / 10000,
-        grossProfit: Number(data.grossProfit ?? data.profit ?? 0) / 10000,
-        profitMargin: Number(data.profitMargin ?? data.profitRate ?? 0)
-      };
+      amountsHidden.value = data.amountsHidden === true;
+      financeStats.value = amountsHidden.value
+        ? { totalRevenue: null, totalCost: null, grossProfit: null, profitMargin: null }
+        : {
+          totalRevenue: scaled(pick(data, 'totalRevenue', 'revenue'), 10000),
+          totalCost: scaled(pick(data, 'totalCost', 'cost'), 10000),
+          grossProfit: scaled(pick(data, 'grossProfit', 'profit'), 10000),
+          profitMargin: scaled(pick(data, 'profitMargin', 'profitRate'))
+        };
     } else {
       loadError.value = response.message || '暂无财务数据';
     }
@@ -143,6 +156,16 @@ function navigateTo(route: string) {
       </template>
     </el-alert>
 
+    <el-alert
+      v-if="amountsHidden"
+      type="info"
+      :closable="false"
+      show-icon
+      style="margin-bottom: 16px"
+      data-testid="amounts-hidden-note"
+      :title="t('common.dashboard.amountsHidden')"
+    />
+
     <!-- 统计卡片 -->
     <el-row :gutter="20" class="stat-cards">
       <el-col v-for="card in statCards" :key="card.title" :xs="24" :sm="12" :md="6">
@@ -151,7 +174,7 @@ function navigateTo(route: string) {
             <div class="stat-info">
               <span class="stat-title">{{ card.title }}</span>
               <span class="stat-value" :style="{ color: card.color }">
-                <template v-if="loadError">--</template>
+                <template v-if="loadError || card.value === null">--</template>
                 <template v-else>
                   {{ card.value.toFixed(1) }}
                   <small>{{ card.unit }}</small>
@@ -204,19 +227,20 @@ function navigateTo(route: string) {
             </div>
           </template>
           <div class="revenue-overview">
-            <el-empty v-if="loadError || financeStats.totalRevenue === 0" description="暂无本月收支数据" :image-size="80" />
+            <el-empty v-if="amountsHidden" :description="t('common.dashboard.amountsHidden')" :image-size="80" />
+            <el-empty v-else-if="loadError || !financeStats.totalRevenue" description="暂无本月收支数据" :image-size="80" />
             <div v-else class="overview-chart">
               <div class="chart-bar revenue" :style="{ width: '100%' }">
                 <span class="label">收入</span>
                 <span class="value">¥{{ (financeStats.totalRevenue * 10000).toLocaleString() }}</span>
               </div>
-              <div class="chart-bar cost" :style="{ width: `${financeStats.totalRevenue ? (financeStats.totalCost / financeStats.totalRevenue) * 100 : 0}%` }">
+              <div class="chart-bar cost" :style="{ width: `${financeStats.totalRevenue ? ((financeStats.totalCost ?? 0) / financeStats.totalRevenue) * 100 : 0}%` }">
                 <span class="label">成本</span>
-                <span class="value">¥{{ (financeStats.totalCost * 10000).toLocaleString() }}</span>
+                <span class="value">{{ financeStats.totalCost === null ? '--' : `¥${(financeStats.totalCost * 10000).toLocaleString()}` }}</span>
               </div>
-              <div class="chart-bar profit" :style="{ width: `${financeStats.totalRevenue ? (financeStats.grossProfit / financeStats.totalRevenue) * 100 : 0}%` }">
+              <div class="chart-bar profit" :style="{ width: `${financeStats.totalRevenue ? ((financeStats.grossProfit ?? 0) / financeStats.totalRevenue) * 100 : 0}%` }">
                 <span class="label">利润</span>
-                <span class="value">¥{{ (financeStats.grossProfit * 10000).toLocaleString() }}</span>
+                <span class="value">{{ financeStats.grossProfit === null ? '--' : `¥${(financeStats.grossProfit * 10000).toLocaleString()}` }}</span>
               </div>
             </div>
           </div>

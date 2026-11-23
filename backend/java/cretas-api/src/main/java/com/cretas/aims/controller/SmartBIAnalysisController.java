@@ -3,8 +3,10 @@ package com.cretas.aims.controller;
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.dto.smartbi.*;
+import com.cretas.aims.security.InsightPriceAccess;
 import com.cretas.aims.service.smartbi.*;
 import com.cretas.aims.util.DateRangeUtils;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -52,6 +54,11 @@ public class SmartBIAnalysisController {
     private final SmartBIService smartBIService;
 
     @Autowired
+    private InsightPriceAccess insightPrices;
+    @Autowired
+    private ObjectMapper objectMapper;
+
+    @Autowired
     public SmartBIAnalysisController(
             SalesAnalysisService salesAnalysisService,
             DepartmentAnalysisService departmentAnalysisService,
@@ -95,7 +102,7 @@ public class SmartBIAnalysisController {
 
             if (smartBIService != null) {
                 NLQueryResponse response = smartBIService.processQuery(factoryId, null, request);
-                return ResponseEntity.ok(ApiResponse.success(response));
+                return ResponseEntity.ok(ApiResponse.success(projectAnswer(factoryId, response)));
             }
 
             IntentResult intentResult = intentService.recognizeIntent(request.getEffectiveQuery(), request.getContext());
@@ -109,7 +116,7 @@ public class SmartBIAnalysisController {
             response.setResponseText(responseText);
             response.setFollowUpQuestions(generateFollowUpQuestions(intentResult));
 
-            return ResponseEntity.ok(ApiResponse.success(response));
+            return ResponseEntity.ok(ApiResponse.success(projectAnswer(factoryId, response)));
         } catch (Exception e) {
             log.error("NL query failed: {}", e.getMessage(), e);
             return ResponseEntity.ok(ApiResponse.error("Query failed: " + ErrorSanitizer.sanitize(e)));
@@ -141,7 +148,7 @@ public class SmartBIAnalysisController {
                                 .build();
 
                 Map<String, Object> result = smartBIService.processDrillDown(factoryId, dtoRequest);
-                return ResponseEntity.ok(ApiResponse.success(result));
+                return ResponseEntity.ok(ApiResponse.success(projectDrillDown(factoryId, result)));
             }
 
             Map<String, Object> result = new HashMap<>();
@@ -169,7 +176,7 @@ public class SmartBIAnalysisController {
                     result.put("message", "Unsupported drill-down dimension: " + request.getDimension());
             }
 
-            return ResponseEntity.ok(ApiResponse.success(result));
+            return ResponseEntity.ok(ApiResponse.success(projectDrillDown(factoryId, result)));
         } catch (Exception e) {
             log.error("Drill-down failed", e);
             return ResponseEntity.ok(ApiResponse.error("Drill-down failed: " + ErrorSanitizer.sanitize(e)));
@@ -192,6 +199,24 @@ public class SmartBIAnalysisController {
         @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
         private LocalDate endDate;
         private Map<String, Object> filters;
+    }
+
+    // ==================== Price projection ====================
+
+    private boolean amountsVisible(String factoryId) {
+        return InsightPriceAccess.platformDashboardReader().isPresent()
+                || (insightPrices != null && insightPrices.current(factoryId));
+    }
+
+    private NLQueryResponse projectAnswer(String factoryId, NLQueryResponse answer) {
+        return amountsVisible(factoryId) ? answer : DashboardPriceProjection.restrict(answer);
+    }
+
+    private Map<String, Object> projectDrillDown(String factoryId, Map<String, Object> result) {
+        if (result == null || amountsVisible(factoryId)) return result;
+        Map<String, Object> view = DashboardPriceProjection.restrictTree(objectMapper.convertValue(result, Map.class));
+        view.put("amountsHidden", true);
+        return view;
     }
 
     // ==================== Helper Methods ====================

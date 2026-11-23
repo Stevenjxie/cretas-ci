@@ -1,17 +1,18 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
-import { reportErrorText } from './reportFormat';
+import { ref, onMounted, computed } from 'vue';
+import { money, reportErrorText } from './reportFormat';
+import { i18n } from '@/i18n';
 import { fetchDailyReport, type DailyReport } from '@/api/salesPreset';
 import { toDateString } from '@/utils/dateFormat';
 
-const data = ref<DailyReport | null>(null);
+const { t } = i18n.global;
+
+const data = ref<(DailyReport & { amountsHidden?: boolean }) | null>(null);
+/** 后端按价格权限去掉了金额: 金额不显示, 计数照常 */
+const amountsHidden = computed(() => data.value?.amountsHidden === true);
 const loading = ref(false);
 const error = ref<string | null>(null);
 const selectedDate = ref<string>(toDateString(new Date()));
-
-function money(value: number | null | undefined): string {
-  return `¥ ${Number(value ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-}
 
 async function load(): Promise<void> {
   loading.value = true;
@@ -46,6 +47,16 @@ onMounted(load);
 
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon style="margin-bottom: 16px" />
 
+    <el-alert
+      v-if="amountsHidden"
+      type="info"
+      :closable="false"
+      show-icon
+      style="margin-bottom: 16px"
+      data-testid="amounts-hidden-note"
+      :title="t('common.dashboard.amountsHidden')"
+    />
+
     <div v-loading="loading" class="kpi-grid" v-if="data">
       <el-card class="kpi">
         <div class="label">日期</div>
@@ -55,6 +66,7 @@ onMounted(load);
         <div class="label">订单数</div>
         <div class="value">{{ data.orderCount }}</div>
       </el-card>
+      <template v-if="!amountsHidden">
       <el-card class="kpi primary">
         <div class="label">含税销售额</div>
         <div class="value">{{ money(data.totalAmountWithTax) }}</div>
@@ -75,6 +87,7 @@ onMounted(load);
         <div class="label">未收款</div>
         <div class="value">{{ money(data.unpaid) }}</div>
       </el-card>
+      </template>
     </div>
   </div>
 </template>

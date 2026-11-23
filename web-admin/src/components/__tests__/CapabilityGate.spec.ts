@@ -83,4 +83,14 @@ describe('CapabilityGate', () => {
     // Component still mounts but template branch yields no element
     expect(wrapper.text().trim()).toBe('');
   });
+  it('amounts withheld by permission: money cards say so instead of asking for an upload', () => {
+    const mountGate = (requires: string[], amountsHidden: boolean) => mount(CapabilityGate, {
+      props: { requires, cardId: 'test-card', amountsHidden },
+      global: { stubs: globalStubs },
+    }).text();
+    mockState.available.value = new Set();
+    expect(mountGate(['date', 'net_amount'], true)).toBe('当前权限下不显示金额');
+    expect(mountGate(['date', 'net_amount'], false)).toContain('上传相关数据');
+    expect(mountGate(['customer_count'], true)).toContain('上传相关数据');
+  });
 });

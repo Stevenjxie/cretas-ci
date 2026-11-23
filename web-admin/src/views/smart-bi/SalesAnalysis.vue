@@ -25,6 +25,7 @@ import echarts from '@/utils/echarts';
 import DynamicChartRenderer from '@/components/smartbi/DynamicChartRenderer.vue';
 import ChartTypeSelector from '@/components/smartbi/ChartTypeSelector.vue';
 import SmartBIEmptyState from '@/components/smartbi/SmartBIEmptyState.vue';
+import { i18n } from '@/i18n';
 import ChartSkeleton from '@/components/smartbi/ChartSkeleton.vue';
 import type { ChartConfig as SmartBIChartConfig } from '@/types/smartbi';
 import ChartInsightProvider from './components/ChartInsightProvider.vue';
@@ -152,13 +153,17 @@ interface KPICard {
 
 const kpiCards = ref<KPICard[]>([]);
 
+const { t } = i18n.global;
+/** 后端按价格权限去掉了金额: 只显示计数, 不当成「没有数据」 */
+const amountsHidden = ref(false);
+
 // 是否有真实销售数据 (区分"加载失败"和"无数据")
 const hasSystemData = ref(false);
 
 // No real system sales data — all KPIs zero or no KPI cards
 const noSystemSalesData = computed(() => {
   if (loading.value || kpiLoading.value) return false;
-  if (selectedDataSource.value !== 'system') return false;
+  if (selectedDataSource.value !== 'system' || amountsHidden.value) return false;
   if (kpiCards.value.length === 0) return true;
   return kpiCards.value.every(c => c.rawValue == null || c.rawValue === 0);
 });
@@ -466,6 +471,7 @@ async function loadDynamicSalesData(uploadId: number) {
   loading.value = true;
   loadError.value = '';
   aiInsights.value = [];
+  amountsHidden.value = false;
 
   // Reset chart state from any prior system data to avoid stale zero-value charts
   useDynamicTrend.value = false;
@@ -480,7 +486,9 @@ async function loadDynamicSalesData(uploadId: number) {
   try {
     const res = await getDynamicAnalysis(uploadId, 'sales');
     if (res.success && res.data) {
-      const data = res.data as DynamicAnalysisResponse;
+      const data = res.data as DynamicAnalysisResponse & { amountsHidden?: boolean };
+      amountsHidden.value = data.amountsHidden === true;
+      if (amountsHidden.value) kpiCards.value = [];
 
       // Update AI insights
       if (data.insights) {
@@ -803,7 +811,7 @@ async function loadSalesData() {
     // storm dedupe) since the 3 dimension calls hit the same endpoint and would
     // produce identical errors + 3× wasted requests + 3× console.warn spam.
     const tasks: Promise<void>[] = [];
-    if (!overviewFailed) {
+    if (!overviewFailed && !amountsHidden.value) {
       if (salesPersonRanking.value.length === 0) {
         tasks.push(loadRankingData());
       } else {
@@ -830,7 +838,8 @@ async function loadSalesData() {
     // Auto-switch to uploaded data if system data is empty and uploads exist
     const allZero = kpiCards.value.length === 0 || kpiCards.value.every(c => c.rawValue == null || c.rawValue === 0);
     const validUpload = dataSources.value.find(ds => ds.id && ds.fileName);
-    if (allZero && validUpload) {
+    // Amounts withheld by price access are not missing data: never switch to an upload for them.
+    if (allZero && validUpload && !amountsHidden.value) {
       selectedDataSource.value = String(validUpload.id);
       await loadDynamicSalesData(validUpload.id);
       return;
@@ -860,6 +869,16 @@ async function loadSalesData() {
 function parseUnifiedResponse(data: TableRow) {
   // Extract KPI cards from various response shapes
   const overview = data.overview as TableRow | undefined;
+  if (data.amountsHidden === true) {
+    // Nothing from an earlier, priced response may stay on screen.
+    amountsHidden.value = true;
+    kpiCards.value = [];
+    salesPersonRanking.value = [];
+    trendChartConfig.value = null;
+    pieChartConfig.value = null;
+    updateTrendChart();
+    updatePieChart();
+  }
   const kpiSource = overview?.kpiCards || data.kpiCards;
   if (Array.isArray(kpiSource) && kpiSource.length > 0) {
     kpiCards.value = (kpiSource as KPICard[]).map(card => ({
@@ -896,7 +915,7 @@ function parseUnifiedResponse(data: TableRow) {
   if (chartsSource && typeof chartsSource === 'object') {
     // Try to find trend chart
     for (const [key, chart] of Object.entries(chartsSource)) {
-      if (!chart) continue;
+      if (!chart || Object.keys(chart).length === 0) continue; // {} = 按权限裁掉的图
       const chartObj = chart as ChartConfig;
       if (key.includes('trend') || key.includes('趋势') || chartObj.chartType?.toLowerCase() === 'line') {
         trendChartConfig.value = chartObj;
@@ -946,6 +965,8 @@ async function loadOverviewData(signal?: AbortSignal) {
       const actualData = (raw.data && typeof raw.data === 'object' && !Array.isArray(raw.data) && raw.code)
         ? raw.data as TableRow
         : raw;
+      // Set from the answer, not reset at the start: an overtaken load must not act on a half-reset flag.
+      amountsHidden.value = actualData.amountsHidden === true;
       parseUnifiedResponse(actualData);
     } else {
       // Mark failure so fan-out is skipped (issue #230 dedupe)
@@ -1652,6 +1673,16 @@ onUnmounted(() => {
       <el-button size="small" type="primary" @click="handleRefresh" style="margin-top: 8px">重试</el-button>
     </el-alert>
 
+    <el-alert
+      v-if="amountsHidden && !loading"
+      type="info"
+      :closable="false"
+      show-icon
+      style="margin-bottom: 16px"
+      data-testid="amounts-hidden-note"
+      :title="t('common.dashboard.amountsHidden')"
+    />
+
     <!-- 系统数据为空提示 -->
     <el-alert
       v-if="noSystemSalesData && !loading"
@@ -1701,14 +1732,14 @@ onUnmounted(() => {
         </el-card>
       </el-col>
       <!-- 无数据时的占位 -->
-      <el-col v-if="kpiCards.length === 0 && !kpiLoading" :span="24">
+      <el-col v-if="kpiCards.length === 0 && !kpiLoading && !amountsHidden" :span="24">
         <SmartBIEmptyState type="no-data" :show-action="false" />
       </el-col>
     </el-row>
 
-    <!-- 销售员排行榜 -->
-    <el-row :gutter="16" class="content-section">
-      <el-col :xs="24" :lg="10">
+    <!-- 销售员排行榜 (按金额排序, 看不到金额时整块不给; v-show 保留图容器) -->
+    <el-row v-show="!amountsHidden || useDynamicTrend" :gutter="16" class="content-section">
+      <el-col v-show="!amountsHidden" :xs="24" :lg="10">
         <el-card class="ranking-card" v-loading="rankingLoading">
           <template #header>
             <div class="card-header">
@@ -1796,7 +1827,7 @@ onUnmounted(() => {
     </el-row>
 
     <!-- 产品占比图 -->
-    <el-row :gutter="16" class="pie-section">
+    <el-row v-show="!amountsHidden || useDynamicPie" :gutter="16" class="pie-section">
       <el-col :span="24">
         <el-card class="chart-card" v-loading="pieLoading">
           <template #header>

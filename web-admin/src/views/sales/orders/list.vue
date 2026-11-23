@@ -2487,11 +2487,15 @@ function handleMergePurchase() {
       <span v-if="goldSummaryRangeLabel" class="gold-range">{{ goldSummaryRangeLabel }}</span>
     </header>
     <dl v-if="goldSummary" class="cs-card-body gold-stats">
-      <div><dt>{{ t('sales.orders_list.text_0cd72d69cc8b') }}</dt><dd class="num">¥{{ Number(goldSummary.totalRevenue ?? 0).toFixed(2) }}</dd></div>
+      <div><dt>{{ t('sales.orders_list.text_0cd72d69cc8b') }}</dt><dd class="num">{{ goldSummary.amountsHidden || goldSummary.totalRevenue == null ? '—' : `¥${Number(goldSummary.totalRevenue).toFixed(2)}` }}</dd></div>
       <div><dt>{{ t('sales.orders_list.text_2684dcf311a3') }}</dt><dd class="num">{{ goldSummary.billCount }}</dd></div>
-      <div><dt>{{ t('sales.orders_list.text_9d5fa8f1509d') }}</dt><dd class="num">¥{{ Number(goldSummary.avgBillValue ?? 0).toFixed(2) }}</dd></div>
+      <div><dt>{{ t('sales.orders_list.text_9d5fa8f1509d') }}</dt><dd class="num">{{ goldSummary.amountsHidden || goldSummary.avgBillValue == null ? '—' : `¥${Number(goldSummary.avgBillValue).toFixed(2)}` }}</dd></div>
       <div><dt>{{ t('sales.orders_list.text_4d507e3382e3') }}</dt><dd class="num">{{ goldSummary.storeCount }}</dd></div>
     </dl>
+    <p
+      v-if="goldSummary && (goldSummary.amountsHidden || goldSummary.totalRevenue == null || goldSummary.avgBillValue == null)"
+      class="cs-card-body"
+    >{{ t('common.dashboard.amountsHidden') }}</p>
   </section>
 
   <!-- P1-10: restaurant tenants 无 B2B SO,下面空表只是功能残留 -->
