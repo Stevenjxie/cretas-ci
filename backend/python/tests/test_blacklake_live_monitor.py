@@ -1,7 +1,14 @@
 import copy
+from contextlib import nullcontext
+from datetime import timedelta
+from functools import partial
 import json
+from pathlib import Path
+from types import SimpleNamespace
+
 import pytest
 from blacklake import live_monitor as live
+from blacklake.contracts import put
 from blacklake.stock_reconciliation import reconcile
 
 
@@ -87,6 +94,93 @@ def cfg(tmp_path):
 def payload():
     return {'data':{'stock':[balance()],'project':[],'stock_order':[order()]},'counts':{'stock':1,'project':0},'controls':[],
             'parentHashes':{},'materialAt':'2026-11-05T00:00:00Z','referenceAt':'2026-11-05T00:00:00Z','pairsNotReturned':0}
+
+
+@pytest.fixture
+def budget_source(cfg, monkeypatch):
+    from blacklake import full_probe
+
+    contract = json.loads(Path(live.__file__).with_name('full_contract.json').read_text())
+    projects = [{'id': i, 'projectCode': f'WO-{i}', 'status': '0', 'updateTime': ''} for i in range(301)]
+    products = [{'id': i, 'productCode': f'P-{i}', 'updatedAt': ''} for i in range(294)]
+    fresh_cost = [{'projectCostId': i, 'projectCode': f'WO-{i}', 'totalActualCost': 25} for i in range(295)]
+    calls = []
+
+    def query(resource, body):
+        calls.append(resource)
+        rows = []
+        if resource == 'project' and body['status'] == '0':
+            rows = projects
+        if resource == 'product':
+            rows = products
+        if resource == 'project_cost':
+            rows = [row for row in fresh_cost if row['projectCode'] in body['projectCodes']]
+        spec = contract[resource]
+        response = {}
+        if spec['paged']:
+            start = (body['page']['pageNum'] - 1) * 100
+            put(response, spec['total'], len(rows))
+            rows = rows[start:start + 100]
+        put(response, spec['items'], rows)
+        return response
+
+    def close():
+        pass
+
+    coordination = SimpleNamespace(lease=nullcontext, check_lease=close)
+    client = SimpleNamespace(query=query, coordination=coordination, factory_verified=True, close=close)
+    store = SimpleNamespace(scope=(cfg['tenant_id'], cfg['source_factory_id']), connection=SimpleNamespace(close=close))
+    monkeypatch.setattr(full_probe, 'context', lambda: (None, client, store, SimpleNamespace(close=close)))
+    monkeypatch.setattr(live, 'use_account', lambda _: None)
+    old_at = (live.instant(live.now()) - timedelta(days=2)).isoformat()
+    old_cost = {**fresh_cost[0], 'totalActualCost': 10}
+    previous = payload()
+    previous['data'].update(product=[], project_cost=[old_cost])
+    previous['extraState'] = {'at': {'project_cost': old_at}}
+    assert live.cycle(cfg, lambda *_: (previous, 1))
+    return calls, old_at, old_cost, fresh_cost
+
+
+def test_default_collector_refreshes_project_cost_after_926_main_requests(cfg, budget_source):
+    calls, old_at, _, fresh_cost = budget_source
+    assert live.cycle(cfg)
+    snapshot = live.latest(cfg)
+    assert len(snapshot['data']['project_cost']) == len(fresh_cost)
+    assert snapshot['data']['project_cost'][0] == fresh_cost[0]
+    assert calls.index('project_cost') == 926
+    assert snapshot['extraState']['at']['project_cost'] > old_at
+    assert 'project_cost' not in snapshot['extraState'].get('budgetSkipped', {})
+
+
+@pytest.mark.parametrize('limit, successful', [(1000, True), (925, False)])
+def test_request_limits_report_stale_cost_without_advancing_refresh(cfg, budget_source, caplog, limit, successful):
+    calls, old_at, old_cost, _ = budget_source
+    assert live.cycle(cfg, partial(live.collect, max_requests=limit)) is successful
+    snapshot = live.latest(cfg)
+    assert snapshot['data']['project_cost'] == [old_cost]
+    assert snapshot['extraState']['at']['project_cost'] == old_at
+    attempt = live.status(cfg)['history'][0]
+    assert attempt['requests'] == len(calls) == (926 if successful else limit)
+    assert attempt['budgetSkipped']['project_cost'] == old_at
+    assert attempt['budgetSkipped']['sale_order'] is None
+    assert 'LIVE_EXTRAS_BUDGET_SKIPPED' in caplog.text
+    assert old_at in caplog.text
+    if successful:
+        assert snapshot['extraState']['budgetSkipped']['project_cost'] == old_at
+    else:
+        assert 'LIVE_REQUEST_BOUND_REACHED' in attempt['error']
+
+
+def test_once_entry_refreshes_the_due_rolling_prices(cfg, budget_source, monkeypatch):
+    calls, _, _, fresh_cost = budget_source
+    monkeypatch.setattr(live, 'config', lambda _: cfg)
+    monkeypatch.setattr('sys.argv', ['live_monitor', '--config', 'synthetic', '--once'])
+    assert live.main() == 0
+    assert calls.count('vendor_price') == calls.count('customer_price') == 294
+    assert calls.count('project_cost_detail') == 295 * 7
+    snapshot = live.latest(cfg)
+    assert len(snapshot['data']['project_cost']) == len(fresh_cost)
+    assert 'budgetSkipped' not in snapshot['extraState']
 
 
 def test_unchanged_minute_retains_both_receipts_and_deduplicates_content(cfg):

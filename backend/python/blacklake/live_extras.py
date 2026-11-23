@@ -2,9 +2,10 @@
 
 Strategy (keeps the existing minute collection unchanged and inside quotas):
 - Runs only after the existing resources were collected, with its own per-cycle
-  budget (EXTRA_BUDGET requests, and never closer than RESERVE to max_requests).
+  budget and never closer than RESERVE to max_requests.
   Upstream quota is 10000 requests/hour per account; the base collector uses
   about 65/min plus an hourly ~700 refresh, so 50/min extra stays below it.
+  The scheduled one-shot collector has a larger budget for the daily backlog.
 - Each resource has its own interval (FREQUENT 30 min, DAILY 24 h). A resource is
   refreshed whole or not at all; a failure keeps the previous rows, records a
   constant error code in extraState and is retried after its interval. Extras
@@ -23,11 +24,13 @@ from .contracts import BlacklakeError
 from .full_archive import digest
 
 EXTRA_BUDGET = 50
+ONCE_EXTRA_BUDGET = 4000
 RESERVE = 100
 FREQUENT = 1800
 DAILY = 86400
 RETRY = 600  # A failed resource is retried after 10 minutes instead of its full interval.
 COST_SOURCE_TYPES = (10, 11, 12, 20, 21, 30, 31)
+ROLLING_RESOURCES = ('project_cost_detail', 'vendor_price', 'customer_price')
 OPERATION_LOG_OBJECTS = ('工单', '报工', '任务', '出入库单', '产品', '物料清单', '采购订单', '销售订单')
 # Errors that must stop the whole cycle instead of being isolated per resource.
 FATAL = ('CONNECTION_LEASE_LOST', 'LIVE_REQUEST_BOUND_REACHED', 'AUTH_REFRESH_EXHAUSTED', 'LOGIN_',
@@ -107,12 +110,22 @@ def due(state, key, interval, now, failed=False):
     return at is None or (now - datetime.fromisoformat(at)).total_seconds() >= (min(interval, RETRY) if failed else interval)
 
 
+def refreshed_at(state):
+    if 'refreshedAt' in state:
+        return dict(state['refreshedAt'])
+    # Legacy whole-resource clocks recorded attempts. Only error-free entries
+    # establish a successful refresh. Legacy rolling clocks also include failures.
+    return {key: at for key, at in state.get('at', {}).items() if key not in state.get('errors', {})}
+
+
 def collect_extras(archive, client, data, prior_state, projects, *, now=None, budget=EXTRA_BUDGET):
     """Mutates data with extra resources; returns (new state, requests used)."""
     now = now or datetime.now(timezone.utc)
     state = {'at': dict((prior_state or {}).get('at', {})), 'errors': dict((prior_state or {}).get('errors', {})),
              'costChecked': dict((prior_state or {}).get('costChecked', {})),
-             'priceChecked': dict((prior_state or {}).get('priceChecked', {}))}
+             'priceChecked': dict((prior_state or {}).get('priceChecked', {})),
+             'refreshedAt': refreshed_at(prior_state or {})}
+    skipped = {}
     used = 0
     original = client.query
 
@@ -164,9 +177,15 @@ def collect_extras(archive, client, data, prior_state, projects, *, now=None, bu
                         raise BlacklakeError('EXTRA_SCOPE_MISMATCH')
                     rows.extend(part)
                 data[resource] = scrubbed(rows)
-            ok = isolated(resource, work)
+            try:
+                ok = isolated(resource, work)
+            except BudgetExhausted:
+                skipped[resource] = state['refreshedAt'].get(resource)
+                continue
             state['at'][resource] = now.isoformat()
-            if not ok:
+            if ok:
+                state['refreshedAt'][resource] = now.isoformat()
+            else:
                 data.setdefault(resource, [])
         # Rolling: cost source detail per cost record, oldest/changed first.
         summary = {str(r['projectCostId']): r for r in data.get('project_cost', []) if r.get('projectCostId') is not None}
@@ -177,6 +196,7 @@ def collect_extras(archive, client, data, prior_state, projects, *, now=None, bu
                          key=lambda k: checked.get(k, {}).get('at', ''))
         for key in pending:
             if budget - used < len(COST_SOURCE_TYPES):
+                skipped['project_cost_detail'] = state['refreshedAt'].get('project_cost_detail')
                 break
             rows = []
             def work(key=key, rows=rows):
@@ -185,36 +205,50 @@ def collect_extras(archive, client, data, prior_state, projects, *, now=None, bu
                     if any(str(r.get('projectCostId')) != key for r in part):
                         raise BlacklakeError('EXTRA_SCOPE_MISMATCH')
                     rows.extend(part)
-            if isolated('project_cost_detail', work):
+            try:
+                ok = isolated('project_cost_detail', work)
+            except BudgetExhausted:
+                skipped['project_cost_detail'] = state['refreshedAt'].get('project_cost_detail')
+                break
+            if ok:
                 details = [r for r in details if str(r.get('projectCostId')) != key] + scrubbed(rows)
+                state['refreshedAt']['project_cost_detail'] = now.isoformat()
             # Marked on failure too: previous rows are kept and the record is retried after 24 h.
             checked[key] = {'at': now.isoformat(), 'hash': digest(summary[key])}
         state['costChecked'] = checked
         data['project_cost_detail'] = sorted(details, key=lambda r: (str(r.get('projectCostId')), str(r.get('id'))))
         # Rolling: purchase/sale price lists per product (productCode is required upstream).
         codes = sorted({p['productCode'] for p in data.get('product', []) if p.get('productCode')})
+        price_resources = ROLLING_RESOURCES[1:]
         prices = {name: [r for r in data.get(name, []) if r.get('productCode') in codes]
-                  for name in ('vendor_price', 'customer_price')}
+                  for name in price_resources}
         priced = {k: v for k, v in state['priceChecked'].items() if k in codes}
         for code in sorted((c for c in codes if c not in priced or due(priced, c, DAILY, now)), key=lambda c: priced.get(c, '')):
             if budget - used < 2:
+                skipped.update((name, state['refreshedAt'].get(name)) for name in price_resources)
                 break
             fresh = {}
             def work(code=code, fresh=fresh):
-                for name in ('vendor_price', 'customer_price'):
+                for name in price_resources:
                     part = fetch(name, {'productCode': code})
                     if any(r.get('productCode') not in (None, code) for r in part):
                         raise BlacklakeError('EXTRA_SCOPE_MISMATCH')
                     fresh[name] = scrubbed(part)
-            if isolated('price_list', work):
+            try:
+                ok = isolated('price_list', work)
+            except BudgetExhausted:
+                skipped.update((name, state['refreshedAt'].get(name)) for name in price_resources)
+                break
+            if ok:
                 for name in prices:
                     prices[name] = [r for r in prices[name] if r.get('productCode') != code] + fresh[name]
+                    state['refreshedAt'][name] = now.isoformat()
             priced[code] = now.isoformat()
         state['priceChecked'] = priced
         for name, rows in prices.items():
             data[name] = sorted(rows, key=lambda r: (str(r.get('productCode')), digest(r)))
-    except BudgetExhausted:
-        pass  # Remaining resources stay due and are picked up next cycle.
     finally:
         client.query = original
+    if skipped:
+        state['budgetSkipped'] = skipped
     return state, used

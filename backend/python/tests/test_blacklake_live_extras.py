@@ -33,9 +33,13 @@ class Client:
         rows = self.rows.get(resource, [])
         if callable(rows):
             rows = rows(body)
+        total = len(rows)
+        if CONTRACT[resource]['paged']:
+            start = (body['page']['pageNum'] - 1) * body['page']['pageSize']
+            rows = rows[start:start + body['page']['pageSize']]
         if CONTRACT[resource]['items'] == 'data':
-            return {'code': '01000000', 'data': rows, 'page': {'total': len(rows)}}
-        return {'code': '01000000', 'data': {'data': rows, 'total': len(rows)}}
+            return {'code': '01000000', 'data': rows, 'page': {'total': total}}
+        return {'code': '01000000', 'data': {'data': rows, 'total': total}}
 
 
 def run(client, prior=None, data=None, now=NOW, budget=extras.EXTRA_BUDGET):
@@ -62,10 +66,25 @@ def test_budget_is_never_exceeded_and_unfinished_resources_stay_due():
     assert used == len(client.calls) == 10
     # The next cycle continues with resources that were not reached; finished ones are not repeated.
     refreshed = set(state['at'])
+    assert 'project_cost' in refreshed and 'project_cost' not in state['budgetSkipped']
+    assert state['budgetSkipped']['invoicing'] is None
     client2 = Client()
     _, state2, _ = run(client2, prior=state, now=NOW + timedelta(minutes=1), budget=10)
     assert not refreshed & {name for name, _ in client2.calls}
     assert set(state2['at']) > refreshed
+    assert 'invoicing' not in state2['budgetSkipped']
+
+
+def test_budget_exhaustion_mid_page_keeps_complete_previous_resource():
+    old_at = (NOW - timedelta(days=2)).isoformat()
+    prior = {'at': {'sale_order': old_at}}
+    previous = [{'id': 999}]
+    data, state, used = run(Client({'sale_order': [{'id': i} for i in range(101)]}),
+                            prior=prior, data={'sale_order': previous}, budget=2)
+    assert used == 2
+    assert data['sale_order'] == previous
+    assert state['at']['sale_order'] == state['budgetSkipped']['sale_order'] == old_at
+    assert state['budgetSkipped']['purchase_order'] is None
 
 
 def test_frequent_and_daily_intervals_and_rolling_cost_detail():

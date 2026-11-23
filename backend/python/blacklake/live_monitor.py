@@ -2,7 +2,9 @@
 import argparse
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+from functools import partial
 import json
+import logging
 import os
 from pathlib import Path
 import sqlite3
@@ -14,11 +16,16 @@ import uuid
 from .contracts import BlacklakeError
 from .full_archive import Archive, digest
 from .lineage_probe import TASK_FIELDS, OUTPUT_FIELDS, minimized
-from .live_extras import EXTRA_BUDGET, RESERVE as EXTRA_RESERVE, collect_extras
+from .live_extras import (EXTRA_BUDGET, ONCE_EXTRA_BUDGET, RESERVE as EXTRA_RESERVE, ROLLING_RESOURCES,
+                          collect_extras, plans, refreshed_at)
 from .period_projection import instant
 from .stock_reconciliation import reconcile
 
 SCHEMA='blacklake-live/1'
+# Two-week projection from the Nov 14-23 cycle and resource counts: about 4,680
+# queries including the daily supplements and reserve. Redis enforces wire quotas.
+MAX_REQUESTS = 5000
+logger = logging.getLogger(__name__)
 _init_lock=threading.Lock()
 
 
@@ -54,8 +61,9 @@ def initialization_lock(path):
 
 
 class CollectionFailure(BlacklakeError):
-    def __init__(self,code,requests):
+    def __init__(self,code,requests,budget_skipped=None):
         super().__init__(code);self.requests=requests
+        self.budget_skipped = budget_skipped or {}
 
 
 def now():return datetime.now(timezone.utc).isoformat()
@@ -74,7 +82,7 @@ def connect(path):
     ''')
             c.execute('BEGIN IMMEDIATE')
             columns={r[1] for r in c.execute('PRAGMA table_info(cycle)')}
-            for column in ('counts','work_at','stock_at'):
+            for column in ('counts','work_at','stock_at','budget_skipped'):
                 if column not in columns:c.execute(f'ALTER TABLE cycle ADD COLUMN {column} TEXT')
             if 'nightly' not in {r[1] for r in c.execute('PRAGMA table_info(monitor)')}:
                 c.execute('ALTER TABLE monitor ADD COLUMN nightly TEXT')
@@ -160,7 +168,8 @@ def status(v,history_offset=0):
         for r in rows:
             stats=json.loads(r['counts']) if r['counts'] else {}
             history.append({'id':r['id'],'startedAt':r['started'],'finishedAt':r['finished'],'status':r['status'],'requests':r['requests'],
-                            'changed':bool(r['changed']),'counts':stats,'error':r['error'],'analysisReportId':r['report_id']})
+                            'changed':bool(r['changed']),'counts':stats,'error':r['error'],'analysisReportId':r['report_id'],
+                            'budgetSkipped':json.loads(r['budget_skipped']) if r['budget_skipped'] else {}})
         nightly=json.loads(m['nightly']) if m['nightly'] else {}
         return {'enabled':not end,'status':'completed' if end else 'stale' if stale else 'running',
                 'startedAt':m['started'],'endsAt':m['ends'],'intervalSeconds':60,'lastAttemptAt':last_attempt[0] if last_attempt else None,
@@ -262,7 +271,7 @@ def unreturned_projects(prior,projects):
     return [row for id,row in retained.items() if id not in visible]
 
 
-def collect(v, previous=None, max_requests=1000):
+def collect(v, previous=None, max_requests=MAX_REQUESTS, *, extra_budget=EXTRA_BUDGET):
     from .full_probe import context
     use_account(v)
     directory,client,store,cache=context();requests=0
@@ -369,7 +378,7 @@ def collect(v, previous=None, max_requests=1000):
             # Read-only supplements (cost, quality, sales/purchase, finance, outsource, logs): own
             # per-cycle budget after the existing resources, low frequency; see live_extras.py.
             extra_state,_=collect_extras(archive,client,data,prior.get('extraState'),projects,
-                                         budget=max(0,min(EXTRA_BUDGET,max_requests-requests-EXTRA_RESERVE)))
+                                         budget=max(0,min(extra_budget,max_requests-requests-EXTRA_RESERVE)))
             if client.factory_verified is not True:raise BlacklakeError('LIVE_FACTORY_NOT_VERIFIED')
             client.coordination.check_lease()
         return {'data':data,'controls':controls,'parentHashes':{str(p['id']):digest(p) for p in projects},
@@ -378,13 +387,19 @@ def collect(v, previous=None, max_requests=1000):
                 'counts':{k:len(rows) for k,rows in data.items()},'pairsNotReturned':len(pairs)-len(seen)},requests
     except Exception as e:
         code=str(e) if isinstance(e,BlacklakeError) else type(e).__name__
-        raise CollectionFailure(code,requests) from None
+        budget_skipped = {}
+        if code == 'LIVE_REQUEST_BOUND_REACHED':
+            last = refreshed_at(prior.get('extraState') or {})
+            names = [name for name, _, _ in plans(instant(at), prior['data']['project'])]
+            budget_skipped = {name: last.get(name) for name in (*names, *ROLLING_RESOURCES)}
+        raise CollectionFailure(code,requests,budget_skipped) from None
     finally:client.close();store.connection.close();cache.close()
 
 
 def cycle(v, collector=collect):
     initialize(v);c=connect(v['db']);owner=uuid.uuid4().hex;at=now();identity=uuid.uuid4().hex
     stopped=threading.Event();renewal=None
+    budget_skipped = {}
     try:
         with c:
             acquired=c.execute('UPDATE monitor SET owner=?,lease_until=? WHERE id=1 AND scope=? AND (lease_until IS NULL OR lease_until<?) AND ends>?',
@@ -404,20 +419,24 @@ def cycle(v, collector=collect):
         payload['sourceAccount']=account_label(v)
         fingerprint=digest(payload);finished=now()
         changed=previous is None or digest(payload['data'])!=digest(previous['data'])
+        budget_skipped = payload.get('extraState', {}).get('budgetSkipped', {})
         with c:
             if c.execute('SELECT owner FROM monitor').fetchone()[0]!=owner:raise ValueError('LIVE_LEASE_LOST')
             c.execute('INSERT OR IGNORE INTO content(hash,payload) VALUES(?,?)',(fingerprint,json.dumps(payload,ensure_ascii=False)))
-            c.execute("UPDATE cycle SET finished=?,status='success',requests=?,changed=?,hash=?,counts=?,work_at=?,stock_at=? WHERE id=?",(finished,requests,int(changed),fingerprint,json.dumps(payload['counts']),clocks.get('workOrders'),clocks.get('stock'),identity))
+            c.execute("UPDATE cycle SET finished=?,status='success',requests=?,changed=?,hash=?,counts=?,work_at=?,stock_at=?,budget_skipped=? WHERE id=?",(finished,requests,int(changed),fingerprint,json.dumps(payload['counts']),clocks.get('workOrders'),clocks.get('stock'),json.dumps(budget_skipped) if budget_skipped else None,identity))
             c.execute('UPDATE monitor SET error=NULL,next_at=?,owner=NULL,lease_until=NULL WHERE owner=?',((instant(at)+timedelta(seconds=60)).isoformat(),owner))
         return True
     except Exception as e:
         code=str(e) if isinstance(e,(BlacklakeError,ValueError)) and str(e).replace('_','').isalnum() else type(e).__name__
         message='本次采集未完成，仍显示上次成功数据；稍后自动重试。'+code
+        budget_skipped = getattr(e, 'budget_skipped', {})
         with c:
-            c.execute("UPDATE cycle SET finished=?,status='failed',error=?,requests=? WHERE id=?",(now(),message,getattr(e,'requests',0),identity))
+            c.execute("UPDATE cycle SET finished=?,status='failed',error=?,requests=?,budget_skipped=? WHERE id=?",(now(),message,getattr(e,'requests',0),json.dumps(budget_skipped) if budget_skipped else None,identity))
             c.execute('UPDATE monitor SET error=?,next_at=?,owner=NULL,lease_until=NULL WHERE owner=?',(message,(instant(now())+timedelta(seconds=60)).isoformat(),owner))
         return False
     finally:
+        if budget_skipped:
+            logger.warning('LIVE_EXTRAS_BUDGET_SKIPPED cycle=%s lastRefreshedAt=%s', identity, json.dumps(budget_skipped))
         stopped.set()
         if renewal is not None:renewal.join(timeout=3)
         c.close()
@@ -461,8 +480,9 @@ def main():
         except Exception as e:h={'state':NIGHTLY_UNREADABLE,'status':'unreadable','reason':'NIGHTLY_CONFIG_UNREADABLE:'+type(e).__name__}
         print(json.dumps(h,ensure_ascii=False),flush=True);return h['state']
     v=config(args.config);initialize(v)
+    collector = partial(collect, extra_budget=ONCE_EXTRA_BUDGET) if args.once else collect
     while instant(now())<instant(status(v)['endsAt']):
-        start=time.monotonic();ok=cycle(v)
+        start=time.monotonic();ok=cycle(v, collector)
         print(json.dumps({'at':now(),'success':ok,'sourceBusinessWrites':0}),flush=True)
         if args.once:return 0 if ok else 1
         time.sleep(max(1,60-(time.monotonic()-start)))
