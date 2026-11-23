@@ -72,12 +72,14 @@ import httpx
 from common.llm_client import (
     EgressRedactionError,
     current_egress_tokens,
+    get_decision_http_client,
     get_llm_http_client,
     get_llm_proxied_http_client,
     egress_proxy_url,
     prefetch_names_for_request,
     reset_prefetched_names,
 )
+from common.llm_decision_guard import DecisionsGuard, DECISIONS_POOL_WAIT_SECONDS, record_decision_outcome
 from common.llm_egress_text import StreamRestorer
 from common.llm_anthropic import UntranslatableRequest as _UntranslatableRequest
 from common.llm_anthropic import stream_event as _anthropic_stream_event
@@ -3081,12 +3083,16 @@ async def _call_chain_attempts(
 # ---------------------------------------------------------------------------
 #: 细选用的决策模型。不进任何 chat 链(它在这里只回答「选哪一项、各项概率」)。
 DECISION_CHOICE_PAIR: Tuple[str, str] = ("openai", "gpt-6-luna")
+_decisions_guard = DecisionsGuard()
 
 
 def _choice_distribution(body: Dict[str, Any], name: str, values: List[str]) -> Optional[Dict[str, float]]:
     """Decisions 响应 -> {选项值: 概率}; 形状不对 / 概率非法 / 选项集合对不上 -> None (⛔ 不补、不归一化)。"""
     import math
-    answers = [a for a in (body or {}).get("answers") or []
+    rows = body.get("answers")
+    if not isinstance(rows, list):
+        return None
+    answers = [a for a in rows
                if isinstance(a, dict) and a.get("name") == name and a.get("type") == "choice"]
     if len(answers) != 1:
         return None
@@ -3113,78 +3119,104 @@ async def _post_decisions(
     slot_label: str,
     timeout: float,
 ) -> Any:
-    """一道题交给 OpenAI Decisions API(gpt-6-luna); ``parse(响应)`` 返回 None = 形状不对。choice / predicate 共用。
-
-    ``messages`` 是 chat 形状(system = 这道题的说明, user = 正文; DashScope 的 partial 前缀会被忽略), 先经共享客户端
-    **同一个脱敏出口**再拼成 Decisions 请求 —— 与 ``/chat/completions`` 外发同一套规则。
-    失败一律抛 :class:`LLMChainExhausted`, ⛔ 不编概率。计费护栏与 chat 链同一套: `_refuse_reason` / 熔断 / 额度跳过 / 空 key。
-    """
+    """Post one redacted, budgeted Decisions request through its lane's pool."""
     account, model = DECISION_CHOICE_PAIR
     cb_key = f"{account}/{model}"
-    if not decision_choice_enabled():
-        # 没有出口(LLM_EGRESS_PROXY)或没有 key: 不发请求, 调用方直接走阿里云 qwen 读概率链
+    proxy_url = egress_proxy_url()
+    if not decision_choice_enabled() or not proxy_url:
+        record_decision_outcome(slot_label, "not_configured")
         raise LLMChainExhausted(slot_label, [f"{cb_key}: not_enabled"])
     refuse = _refuse_reason(account, model)
     if refuse:
+        record_decision_outcome(slot_label, "refused")
         raise LLMChainExhausted(slot_label, [f"{cb_key}: {refuse}"])
-    if _cb_should_skip(cb_key):
-        raise LLMChainExhausted(slot_label, [f"{account}: cb_open"])
     if _quota_should_skip(cb_key):
+        record_decision_outcome(slot_label, "quota_skip")
         raise LLMChainExhausted(slot_label, [f"{cb_key}: quota_skip"])
     base_url, api_key = _provider_config(account)
     if not api_key:
         errors: List[str] = []
         _note_empty_key("llm_router_decision", account, errors)
+        record_decision_outcome(slot_label, "not_configured")
         raise LLMChainExhausted(slot_label, errors)
+    url = f"{base_url.rstrip('/')}/decisions"
+    admission, skip_reason = _decisions_guard.admit((url, proxy_url), slot_label)
+    if admission is None:
+        record_decision_outcome(slot_label, skip_reason)
+        raise LLMChainExhausted(slot_label, [f"{cb_key}: {skip_reason}"])
 
-    names_token = await prefetch_names_for_request()
-    try:
-        client = _client_for(account)
-        clean = [m for m in messages if not (isinstance(m, dict) and m.get("partial"))]
-        redacted, _tokens = await client.redact_chat_payload({"model": model, "messages": clean})
-        system = "\n".join(str(m.get("content") or "") for m in redacted["messages"] if m.get("role") == "system")
-        user = "\n".join(str(m.get("content") or "") for m in redacted["messages"] if m.get("role") == "user")
-        body = {"model": model, "input": user, "questions": [dict(question, instructions=system)]}
+    network_started = False
+
+    async def send() -> httpx.Response:
+        nonlocal network_started
+        names_token = await prefetch_names_for_request()
         try:
-            resp = await asyncio.wait_for(
-                client.post(f"{base_url}/decisions", headers=_auth_headers(account, api_key), json=body,
-                            timeout=httpx.Timeout(timeout)),
-                timeout=timeout)
-        except EgressRedactionError:
-            raise
-        except asyncio.TimeoutError:
-            _cb_record_failure(cb_key)
-            raise LLMChainExhausted(slot_label, [f"{cb_key}: timeout"])
-        except Exception as e:  # noqa: BLE001
-            _cb_record_failure(cb_key)
-            raise LLMChainExhausted(slot_label, [f"{cb_key}: {type(e).__name__}"])
+            client = get_decision_http_client(slot_label, proxy_url)
+            clean = [m for m in messages if not (isinstance(m, dict) and m.get("partial"))]
+            redacted, _tokens = await client.redact_chat_payload({"model": model, "messages": clean})
+            system = "\n".join(str(m.get("content") or "") for m in redacted["messages"] if m.get("role") == "system")
+            user = "\n".join(str(m.get("content") or "") for m in redacted["messages"] if m.get("role") == "user")
+            body = {"model": model, "input": user, "questions": [dict(question, instructions=system)]}
+            network_started = True
+            return await client.post(url, headers=_auth_headers(account, api_key), json=body,
+                                     timeout=httpx.Timeout(timeout, pool=min(timeout, DECISIONS_POOL_WAIT_SECONDS)))
+        finally:
+            reset_prefetched_names(names_token)
+
+    outcome = "cancelled"
+    healthy = None
+    try:
+        resp = await asyncio.wait_for(send(), timeout=timeout)
         if not (200 <= resp.status_code < 300):
-            _cb_record_failure(cb_key)
+            healthy = False
             if _is_quota_exhausted(resp.status_code, resp.text):
+                outcome = "quota_exhausted"
                 _quota_record_exhausted(cb_key)
                 raise LLMChainExhausted(slot_label, [f"{cb_key}: quota {resp.status_code}"])
-            logger.error(f"[llm_router] decision {cb_key} http {resp.status_code}: {resp.text[:200]}")
+            outcome = "rate_limited" if resp.status_code == 429 else "http_error"
+            logger.warning("[llm_router] decision %s http %d", cb_key, resp.status_code)
             raise LLMChainExhausted(slot_label, [f"{cb_key}: http {resp.status_code}"])
         try:
             parsed = resp.json()
         except ValueError:
             parsed = {}
-        value = parse(parsed)
+        value = parse(parsed) if isinstance(parsed, dict) else None
         if value is None:
-            _cb_record_failure(cb_key)
+            outcome, healthy = "invalid_response", False
             kind = "choice_distribution" if question.get("type") == "choice" else "predicate_probability"
             raise LLMChainExhausted(slot_label, [f"{cb_key}: invalid_{kind}"])
-        _cb_record_success(cb_key)
+        outcome, healthy = "success", True
         _quota_record_success(cb_key)
         usage = parsed.get("usage") or {}
+        if not isinstance(usage, dict):
+            usage = {}
         _log_cache_and_record_budget(slot_label, account, model, {"usage": {
             "prompt_tokens": usage.get("input_tokens") or 0,
             "completion_tokens": usage.get("output_tokens") or 0,
             "prompt_tokens_details": usage.get("input_tokens_details") or {}}})
         logger.info(f"[llm_router] decision OK via {cb_key}")
         return value
+    except EgressRedactionError:
+        outcome = "redaction_refused"
+        raise
+    except httpx.PoolTimeout:
+        outcome = "pool_timeout"
+        raise LLMChainExhausted(slot_label, [f"{cb_key}: pool_timeout"]) from None
+    except (asyncio.TimeoutError, httpx.TimeoutException):
+        outcome = "timeout"
+        if network_started:
+            healthy = False
+        raise LLMChainExhausted(slot_label, [f"{cb_key}: timeout"]) from None
+    except LLMChainExhausted:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        outcome = "network_error" if network_started else "local_error"
+        if network_started and healthy is None:
+            healthy = False
+        raise LLMChainExhausted(slot_label, [f"{cb_key}: {type(exc).__name__}"]) from None
     finally:
-        reset_prefetched_names(names_token)
+        _decisions_guard.finish(admission, healthy=healthy)
+        record_decision_outcome(slot_label, outcome)
 
 
 async def call_decision_choice(
@@ -3210,7 +3242,10 @@ async def call_decision_choice(
 def _predicate_probability(body: Dict[str, Any], name: str) -> Optional[float]:
     """Decisions 响应 -> 判断题为真的概率; 形状不对 / 概率非法 -> None (⛔ 不补)。"""
     import math
-    answers = [a for a in (body or {}).get("answers") or []
+    rows = body.get("answers")
+    if not isinstance(rows, list):
+        return None
+    answers = [a for a in rows
                if isinstance(a, dict) and a.get("name") == name and a.get("type") == "predicate"]
     if len(answers) != 1:
         return None

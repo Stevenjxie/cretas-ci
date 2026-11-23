@@ -1,0 +1,651 @@
+"""Real intent HTTP route and HTTPX pools with a loopback-only Decisions supplier."""
+import asyncio
+import json
+import os
+import subprocess
+import sys
+import time
+from collections import Counter
+from contextlib import asynccontextmanager
+from pathlib import Path
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from fastapi import FastAPI, Request
+from prometheus_client import REGISTRY
+from prometheus_client.parser import text_string_to_metric_families
+from prometheus_fastapi_instrumentator import Instrumentator
+
+from ai import api, legacy_exit_metrics, registry
+from ai.config import AIConfig
+from ai.db import IntentSnapshot
+from ai.matcher.decision import LETTERS, DecisionMatcher, RequestPurpose
+from ai.matcher.fallback_combo import ACTS
+from ai.orchestrator import Orchestrator
+from common import llm_client, llm_decision_guard, llm_router
+
+FACTORY = "F_LUNA_LOCAL"
+ROWS = [
+    {"id": "1", "intent_code": "ORDER_LIST", "intent_name": "订单列表", "description": "查订单",
+     "intent_category": "SALES", "business_type": "FACTORY", "is_active": True, "sensitivity_level": "LOW"},
+    {"id": "2", "intent_code": "ORDER_STATUS", "intent_name": "订单状态", "description": "查订单状态",
+     "intent_category": "SALES", "business_type": "FACTORY", "is_active": True, "sensitivity_level": "LOW"},
+]
+BODY = {"query": "查订单列表", "factoryId": FACTORY, "businessType": "FACTORY",
+        "role": "operator", "userId": "1", "askPolicy": "AGGRESSIVE"}
+OLD_BUDGET_SECONDS = 0.6
+
+
+class Matcher(DecisionMatcher):
+    async def shortlist(self, query, role, visible, history=None):
+        return [row["intent_code"] for row in ROWS]
+
+    async def request_purpose(self, query, role, history=None):
+        return RequestPurpose.CURRENT
+
+    async def choose_qwen(self, query, role, options, history=None, special_options=False):
+        return {"ORDER_STATUS": 0.98, "ORDER_LIST": 0.02}
+
+    async def _call(self, payload, body_validator=None, content_validator=None):
+        assert "这句话在对话中是什么动作" in payload["messages"][1]["content"]
+        top = [{"token": LETTERS[ACTS.index("NEW_TASK")], "logprob": 0.0}]
+        return {"choices": [{"logprobs": {"content": [{"top_logprobs": top}]}}]}
+
+
+class Empty:
+    async def match(self, *args, **kwargs):
+        return []
+
+
+class FakeSupplier:
+    def __init__(self):
+        self.mode = {"choice": "ok", "predicate": "ok"}
+        self.calls = Counter()
+        self.connections = {"choice": set(), "predicate": set()}
+        self.handlers = set()
+        self.sequence = 0
+        self.arrived = asyncio.Event()
+        self.release = asyncio.Event()
+        self.predicate_probability = 0.05
+
+    async def serve(self, reader, writer):
+        self.sequence += 1
+        connection = self.sequence
+        task = asyncio.current_task()
+        self.handlers.add(task)
+        try:
+            while wire := await reader.readline():
+                method, target, _ = wire.decode("ascii").split()
+                assert method == "POST" and target.startswith("http://127.0.0.1:") and target.endswith("/decisions")
+                headers = {}
+                while (line := await reader.readline()) != b"\r\n":
+                    name, value = line.decode("ascii").split(":", 1)
+                    headers[name.lower()] = value.strip()
+                assert headers["authorization"] == "Bearer loopback-test"
+                body = json.loads(await reader.readexactly(int(headers["content-length"])))
+                question = body["questions"][0]
+                lane = question["type"]
+                self.calls[lane] += 1
+                self.connections[lane].add(connection)
+                self.arrived.set()
+                mode = self.mode[lane]
+                if mode == "drop":
+                    return
+                if mode == "slow":
+                    await asyncio.sleep(OLD_BUDGET_SECONDS * 3)
+                elif mode == "hold":
+                    await self.release.wait()
+                elif mode == "warm":
+                    await asyncio.sleep(0.04)
+                if mode == "429":
+                    raw, status = b'{"error":{"code":"rate_limit_exceeded"}}', "429 Too Many Requests"
+                else:
+                    answer = {"type": lane, "name": question["name"]}
+                    if lane == "choice":
+                        answer["probabilities"] = [
+                            {"value": row["value"], "probability": 0.95 if row["description"].startswith(
+                                "ORDER_LIST") else 0.0} for row in question["choices"]
+                        ]
+                    else:
+                        answer["probability"] = self.predicate_probability
+                    raw, status = json.dumps({"answers": [answer]}).encode(), "200 OK"
+                writer.write(f"HTTP/1.1 {status}\r\nContent-Length: {len(raw)}\r\n\r\n".encode() + raw)
+                await writer.drain()
+        except (ConnectionError, asyncio.IncompleteReadError, asyncio.CancelledError):
+            pass
+        finally:
+            self.handlers.discard(task)
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except ConnectionError:
+                pass
+
+
+@pytest.fixture
+def local_only(monkeypatch, egress_as_factory_request):
+    registry.set_registry(registry.RegistrySnapshot())
+    monkeypatch.setattr(api, "get_current_snapshot", lambda: IntentSnapshot(rows=ROWS))
+    monkeypatch.setenv("LLM_OPENAI_API_KEY", "loopback-test")
+    monkeypatch.setenv("LLM_EGRESS_FORCE", "primary")
+    monkeypatch.setattr(llm_router, "_log_cache_and_record_budget", lambda *args, **kwargs: None)
+    monkeypatch.setattr(llm_router, "aliyun_decision_enabled", lambda: False)
+    for state in (llm_router._CB_FAILURES, llm_router._CB_LAST_FAIL, llm_router._QUOTA_EXHAUSTED_UNTIL):
+        monkeypatch.delitem(state, "openai/gpt-6-luna", raising=False)
+    yield
+    registry.set_registry(registry.RegistrySnapshot())
+
+
+@asynccontextmanager
+async def routes(monkeypatch, luna_policy="factory"):
+    supplier = FakeSupplier()
+    server = await asyncio.start_server(supplier.serve, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    monkeypatch.setenv("LLM_EGRESS_PROXY", f"http://127.0.0.1:{port}")
+    monkeypatch.setenv("LLM_OPENAI_BASE_URL", f"http://127.0.0.1:{port}/v1")
+    app = FastAPI()
+    app.include_router(api.router)
+    Instrumentator().expose(app, endpoint="/metrics")
+    app.state.ai_orchestrator = Orchestrator(
+        semantic_matcher=Empty(), classifier_matcher=Empty(), llm_matcher=Empty(),
+        candidate_retriever=Empty(), decision_matcher=Matcher(timeout_s=OLD_BUDGET_SECONDS * 2),
+        config=AIConfig(decision_business_types="FACTORY", decision_special_options=True,
+                        decision_fallback="combo", decision_luna_policy=luna_policy))
+
+    @app.middleware("http")
+    async def local_auth(request: Request, call_next):
+        request.state.auth_method = "internal"
+        request.state.factory_id = FACTORY
+        return await call_next(request)
+
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://local") as client:
+            yield supplier, client
+    finally:
+        await llm_client.close_llm_client()
+        server.close()
+        await server.wait_closed()
+        tasks = tuple(supplier.handlers)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def match(client):
+    start = time.perf_counter()
+    data = await match_data(client)
+    return data["bestMatch"]["intentCode"], time.perf_counter() - start
+
+
+async def match_data(client, **body):
+    response = await client.post("/api/ai/intent/match", json={**BODY, **body})
+    result = response.json()
+    assert response.status_code == 200 and result["success"], result
+    return result["data"]
+
+
+async def wait_for_calls(supplier, lane, count):
+    async def wait():
+        while supplier.calls[lane] < count:
+            supplier.arrived.clear()
+            await supplier.arrived.wait()
+
+    await asyncio.wait_for(wait(), 3)
+
+
+def outcome(lane, reason):
+    labels = {"slot": f"decision_{lane}", "outcome": reason}
+    return REGISTRY.get_sample_value("llm_decision_requests_total", labels) or 0
+
+
+def p95(samples):
+    return sorted(samples)[(95 * len(samples) + 99) // 100 - 1]
+
+
+@pytest.mark.usefixtures("local_only")
+def test_choices_have_their_own_pool_and_predicate_saturation_does_not_block_them(monkeypatch):
+    async def run():
+        async with routes(monkeypatch) as (supplier, client):
+            supplier.mode["predicate"] = "hold"
+            first = [asyncio.create_task(match(client)) for _ in range(8)]
+            try:
+                await asyncio.wait_for(supplier.arrived.wait(), 1)
+                results = await asyncio.gather(*(match(client) for _ in range(5)))
+                assert all(code == "ORDER_LIST" for code, _ in results)
+                assert supplier.calls["predicate"] == 4
+            finally:
+                supplier.release.set()
+                await asyncio.gather(*first)
+            assert (await match(client))[0] == "ORDER_LIST"
+            assert supplier.connections["choice"].isdisjoint(supplier.connections["predicate"])
+
+    asyncio.run(run())
+
+
+@pytest.mark.usefixtures("local_only")
+def test_fifty_slow_requests_fall_back_with_capped_admission_and_no_retry(monkeypatch):
+    async def run():
+        async with routes(monkeypatch) as (supplier, client):
+            # Time steady-state handling rather than one-time SSL context construction.
+            assert (await match(client))[0] == "ORDER_LIST"
+            supplier.calls.clear()
+            supplier.mode = dict.fromkeys(supplier.mode, "slow")
+            baseline = {reason: outcome("choice", reason) for reason in ("timeout", "busy")}
+            results = await asyncio.gather(*(match(client) for _ in range(50)))
+            latency = p95([elapsed for _, elapsed in results])
+            print(f"burst p95={latency:.4f}s wire_calls={dict(supplier.calls)}")
+            assert all(code == "ORDER_STATUS" for code, _ in results)
+            assert latency < OLD_BUDGET_SECONDS + 0.4
+            assert 1 <= supplier.calls["choice"] <= 16
+            assert 1 <= supplier.calls["predicate"] <= 4
+            assert outcome("choice", "busy") - baseline["busy"] == 50 - supplier.calls["choice"]
+            assert outcome("choice", "timeout") - baseline["timeout"] == supplier.calls["choice"]
+
+    asyncio.run(run())
+
+
+@pytest.mark.usefixtures("local_only")
+def test_disconnect_and_429_open_then_only_one_probe_restores_primary(monkeypatch):
+    async def run():
+        async with routes(monkeypatch, luna_policy="v1") as (supplier, client):
+            for mode in ("drop", "429"):
+                supplier.mode["choice"] = mode
+                assert (await match(client))[0] == "ORDER_STATUS"
+            assert supplier.calls["choice"] == 2
+            assert (await match(client))[0] == "ORDER_STATUS"
+            assert supplier.calls["choice"] == 2
+            circuit_open_since = time.perf_counter()
+            await asyncio.sleep(0.35)
+            healthy_at = time.perf_counter()
+            supplier.mode["choice"] = "hold"
+            supplier.arrived.clear()
+            await asyncio.sleep(max(0, circuit_open_since + 5.0 - time.perf_counter()))
+            cancelled_probe = asyncio.create_task(match(client))
+            try:
+                await asyncio.wait_for(supplier.arrived.wait(), 0.8)
+            finally:
+                cancelled_probe.cancel()
+                await asyncio.gather(cancelled_probe, return_exceptions=True)
+            supplier.arrived.clear()
+            wave = [asyncio.create_task(match(client)) for _ in range(15)]
+            try:
+                await asyncio.wait_for(supplier.arrived.wait(), 0.8)
+                await asyncio.wait(wave, timeout=0.07)
+                assert supplier.calls["choice"] == 4
+            finally:
+                supplier.release.set()
+                results = await asyncio.gather(*wave)
+            assert sum(code == "ORDER_LIST" for code, _ in results) == 1
+            assert (await match(client))[0] == "ORDER_LIST"
+            recovery = time.perf_counter() - healthy_at
+            print(f"half-open positive latency={recovery:.3f}s, cooldown=5.0s")
+            assert recovery <= 5.0
+
+    asyncio.run(run())
+
+
+@pytest.mark.usefixtures("local_only")
+def test_circuit_is_scoped_to_endpoint_and_missing_configuration_is_counted(monkeypatch, caplog):
+    async def run():
+        async with routes(monkeypatch) as (supplier, client):
+            supplier.mode = dict.fromkeys(supplier.mode, "429")
+            alarm = legacy_exit_metrics.LUNA_ALARM
+            monkeypatch.setattr(alarm, "min_samples", 2)
+            alarm._reset(time.time())
+            for _ in range(2):
+                assert (await match(client))[0] == "ORDER_STATUS"
+            assert "INTENT_LEGACY_EXIT_ALERT" in caplog.text and "luna_to_qwen_fallback" in caplog.text
+            before_open = outcome("choice", "cb_open")
+            assert (await match(client))[0] == "ORDER_STATUS"
+            assert outcome("choice", "cb_open") == before_open + 1
+            for mode in supplier.mode:
+                supplier.mode[mode] = "ok"
+            monkeypatch.setenv("LLM_OPENAI_BASE_URL", os.environ["LLM_OPENAI_BASE_URL"] + "/other")
+            before_success = outcome("choice", "success")
+            assert (await match(client))[0] == "ORDER_LIST"
+            assert outcome("choice", "success") == before_success + 1
+            before_unset = outcome("choice", "not_configured")
+            calls = supplier.calls.copy()
+            monkeypatch.delenv("LLM_OPENAI_API_KEY")
+            assert (await match(client))[0] == "ORDER_STATUS"
+            assert outcome("choice", "not_configured") == before_unset + 1
+            assert supplier.calls == calls
+            metrics = await client.get("/metrics")
+            assert metrics.status_code == 200
+            for result in ("success", "not_configured", "cb_open"):
+                labels = f'outcome="{result}",slot="decision_choice"'
+                assert f"llm_decision_requests_total{{{labels}}}" in metrics.text
+
+    asyncio.run(run())
+
+
+@pytest.mark.usefixtures("local_only")
+def test_success_from_before_open_does_not_close_circuit(monkeypatch):
+    async def run():
+        async with routes(monkeypatch, luna_policy="v1") as (supplier, client):
+            supplier.mode["choice"] = "hold"
+            late = asyncio.create_task(match(client))
+            try:
+                await asyncio.wait_for(supplier.arrived.wait(), 0.8)
+                supplier.mode["choice"] = "429"
+                for _ in range(2):
+                    assert (await match(client))[0] == "ORDER_STATUS"
+            finally:
+                supplier.release.set()
+                assert (await late)[0] == "ORDER_LIST"
+            supplier.mode["choice"] = "ok"
+            assert (await match(client))[0] == "ORDER_STATUS"
+            assert supplier.calls["choice"] == 3
+
+    asyncio.run(run())
+
+
+@pytest.mark.usefixtures("local_only")
+def test_httpx_pool_timeout_has_short_wait_and_does_not_trip_circuit(monkeypatch):
+    from common.llm_decision_guard import DECISIONS_MAX_INFLIGHT
+
+    async def run():
+        async with routes(monkeypatch, luna_policy="v1") as (supplier, client):
+            # Shrink just the actual HTTPX pool to exercise backpressure independently of admission.
+            with monkeypatch.context() as pool_limit:
+                pool_limit.setitem(DECISIONS_MAX_INFLIGHT, "decision_choice", 1)
+                llm_client.get_decision_http_client("decision_choice", os.environ["LLM_EGRESS_PROXY"])
+            supplier.mode["choice"] = "hold"
+            first = asyncio.create_task(match(client))
+            try:
+                await asyncio.wait_for(supplier.arrived.wait(), 0.8)
+                baseline = outcome("choice", "pool_timeout")
+                results = await asyncio.gather(match(client), match(client))
+                assert all(code == "ORDER_STATUS" and elapsed < 0.35 for code, elapsed in results)
+                assert outcome("choice", "pool_timeout") == baseline + 2
+                assert supplier.calls["choice"] == 1
+            finally:
+                supplier.release.set()
+                await first
+            assert (await match(client))[0] == "ORDER_LIST"
+            assert supplier.calls["choice"] == 2
+
+    asyncio.run(run())
+
+
+@pytest.mark.usefixtures("local_only")
+def test_warm_primary_latency_sample(monkeypatch):
+    async def run():
+        async with routes(monkeypatch) as (supplier, client):
+            supplier.mode = dict.fromkeys(supplier.mode, "warm")
+            assert (await match(client))[0] == "ORDER_LIST"
+            results = [await match(client) for _ in range(30)]
+            latency = p95([elapsed for _, elapsed in results])
+            print(f"warm p95={latency:.4f}s n={len(results)} provider_delay=0.04s")
+            assert all(code == "ORDER_LIST" for code, _ in results)
+            assert latency < OLD_BUDGET_SECONDS
+
+    asyncio.run(run())
+
+
+@pytest.mark.usefixtures("local_only")
+@pytest.mark.parametrize("policy", ["AGGRESSIVE", "CONSERVATIVE"])
+@pytest.mark.parametrize("blocked_by", ["busy", "pool_timeout"])
+def test_unavailable_predicate_still_asks(monkeypatch, policy, blocked_by):
+    async def run():
+        async with routes(monkeypatch) as (supplier, client):
+            supplier.predicate_probability = 0.95
+            if blocked_by == "pool_timeout":
+                with monkeypatch.context() as pool_limit:
+                    pool_limit.setitem(llm_decision_guard.DECISIONS_MAX_INFLIGHT, "decision_predicate", 1)
+                    llm_client.get_decision_http_client("decision_predicate", os.environ["LLM_EGRESS_PROXY"])
+
+            baseline = await match_data(client, askPolicy=policy)
+            assert baseline["requiresConfirmation"] is True
+            assert baseline["timingMs"]["lunaAskP"] == 950
+            holder_count = 4 if blocked_by == "busy" else 1
+            supplier.mode["predicate"] = "hold"
+            pending = [asyncio.create_task(match_data(client, askPolicy=policy)) for _ in range(holder_count)]
+            try:
+                await wait_for_calls(supplier, "predicate", 1 + holder_count)
+                seen = supplier.calls.copy()
+                blocked_before = outcome("predicate", blocked_by)
+                during = await match_data(client, askPolicy=policy)
+                assert supplier.calls["predicate"] == seen["predicate"]
+                assert outcome("predicate", blocked_by) == blocked_before + 1
+                assert supplier.calls["choice"] == seen["choice"] + 1
+                assert during["bestMatch"]["intentCode"] == baseline["bestMatch"]["intentCode"]
+                assert during["requiresConfirmation"] is True
+                assert during["timingMs"]["decisionClarify"] == 1
+                assert "lunaAskP" not in during["timingMs"]
+                assert during["timingMs"]["lunaPredicateUnavailable"] == 1
+            finally:
+                supplier.release.set()
+                await asyncio.gather(*pending)
+
+            supplier.mode = dict.fromkeys(supplier.mode, "ok")
+            recovered = await match_data(client, askPolicy=policy)
+            assert recovered["requiresConfirmation"] is True
+            assert recovered["timingMs"]["lunaAskP"] == 950
+            supplier.predicate_probability = 0.05
+            healthy = await match_data(client, askPolicy=policy)
+            assert healthy["requiresConfirmation"] is False
+            assert healthy["timingMs"]["lunaReadWithDefaults"] == 1
+
+    asyncio.run(run())
+
+
+def assert_read_fallback(data):
+    assert data["bestMatch"]["intentCode"] == "ORDER_STATUS"
+    assert data["requiresConfirmation"] is False
+    assert [row["intentCode"] for row in data["topCandidates"]] == ["ORDER_STATUS"]
+    assert data["timingMs"]["fallbackHop"] == 2
+    assert "lunaPredicateUnavailable" not in data["timingMs"]
+    assert "lunaAskP" not in data["timingMs"]
+    assert "decisionClarify" not in data["timingMs"]
+
+
+@pytest.mark.usefixtures("local_only")
+@pytest.mark.parametrize("policy", ["AGGRESSIVE", "CONSERVATIVE"])
+def test_open_circuit_preserves_read_only_fallback(monkeypatch, policy):
+    async def run():
+        async with routes(monkeypatch) as (supplier, client):
+            supplier.predicate_probability = 0.95
+            clock = SimpleNamespace(monotonic=time.monotonic)
+            monkeypatch.setattr(llm_decision_guard, "time", clock)
+            baseline = await match_data(client, askPolicy=policy)
+            assert baseline["requiresConfirmation"] is True
+            assert baseline["timingMs"]["lunaAskP"] == 950
+
+            supplier.mode = dict.fromkeys(supplier.mode, "429")
+            await match_data(client, askPolicy=policy)
+            assert supplier.calls["choice"] == supplier.calls["predicate"] == 2
+            seen = supplier.calls.copy()
+            blocked_before = outcome("choice", "cb_open")
+            assert_read_fallback(await match_data(client, askPolicy=policy))
+            assert outcome("choice", "cb_open") == blocked_before + 1
+            assert supplier.calls == seen
+
+            supplier.mode = dict.fromkeys(supplier.mode, "ok")
+            after_cooldown = time.monotonic() + llm_decision_guard.DECISIONS_COOLDOWN_SECONDS
+            clock.monotonic = lambda: after_cooldown
+            predicate_blocked_before = outcome("predicate", "cb_open")
+            probe = await match_data(client, askPolicy=policy)
+            assert supplier.calls["choice"] == seen["choice"] + 1
+            assert supplier.calls["predicate"] == seen["predicate"]
+            assert outcome("predicate", "cb_open") == predicate_blocked_before + 1
+            assert probe["bestMatch"]["intentCode"] == "ORDER_LIST"
+            assert probe["requiresConfirmation"] is False
+            assert "lunaPredicateUnavailable" not in probe["timingMs"]
+            assert "lunaAskP" not in probe["timingMs"]
+
+            recovered = await match_data(client, askPolicy=policy)
+            assert recovered["requiresConfirmation"] is True
+            assert recovered["timingMs"]["lunaAskP"] == 950
+            supplier.predicate_probability = 0.05
+            healthy = await match_data(client, askPolicy=policy)
+            assert healthy["requiresConfirmation"] is False
+            assert healthy["timingMs"]["lunaReadWithDefaults"] == 1
+
+    asyncio.run(run())
+
+
+@pytest.mark.usefixtures("local_only")
+@pytest.mark.parametrize("mode, reason", [("drop", "network_error"), ("slow", "timeout")])
+def test_provider_failure_preserves_read_only_fallback(monkeypatch, mode, reason):
+    async def run():
+        async with routes(monkeypatch) as (supplier, client):
+            supplier.mode = dict.fromkeys(supplier.mode, mode)
+            before = outcome("choice", reason)
+            assert_read_fallback(await match_data(client))
+            assert supplier.calls["choice"] == 1
+            assert outcome("choice", reason) == before + 1
+
+    asyncio.run(run())
+
+
+@pytest.mark.usefixtures("local_only")
+def test_choice_failure_with_busy_predicate_preserves_read_only_fallback(monkeypatch):
+    async def run():
+        async with routes(monkeypatch) as (supplier, client):
+            # Use one live holder to saturate the Predicate lane without delaying Choice.
+            supplier.mode["predicate"] = "hold"
+            monkeypatch.setitem(llm_decision_guard.DECISIONS_MAX_INFLIGHT, "decision_predicate", 1)
+            holder = asyncio.create_task(match_data(client))
+            try:
+                await wait_for_calls(supplier, "predicate", 1)
+                await wait_for_calls(supplier, "choice", 1)
+                supplier.mode["choice"] = "429"
+                busy_before = outcome("predicate", "busy")
+                failed_before = outcome("choice", "rate_limited")
+                assert_read_fallback(await match_data(client))
+                assert supplier.calls["predicate"] == 1
+                assert outcome("predicate", "busy") == busy_before + 1
+                assert outcome("choice", "rate_limited") == failed_before + 1
+            finally:
+                supplier.release.set()
+                await holder
+
+    asyncio.run(run())
+
+
+@pytest.mark.usefixtures("local_only")
+def test_predicate_supplier_timeout_keeps_choice_on_v1(monkeypatch):
+    async def run():
+        async with routes(monkeypatch) as (supplier, client):
+            supplier.mode["predicate"] = "slow"
+            before = outcome("predicate", "timeout")
+            resolved = await match_data(client)
+            assert supplier.calls == {"choice": 1, "predicate": 1}
+            assert outcome("predicate", "timeout") == before + 1
+            assert resolved["bestMatch"]["intentCode"] == "ORDER_LIST"
+            assert resolved["requiresConfirmation"] is False
+            for key in ("lunaAskP", "lunaPredicateUnavailable", "lunaPolicyV3"):
+                assert key not in resolved["timingMs"]
+
+    asyncio.run(run())
+
+
+@pytest.mark.usefixtures("local_only")
+def test_saturated_egress_leaves_room_for_backup_under_worker_cap(monkeypatch):
+    async def choose():
+        return await llm_router.call_decision_choice(
+            [{"role": "user", "content": "查订单列表"}], [("A", "ORDER_LIST")], timeout=5,
+        )
+
+    async def predicate():
+        return await llm_router.call_decision_predicate("先问", "查订单列表", timeout=5)
+
+    async def run():
+        async with routes(monkeypatch) as (primary, _):
+            backup = FakeSupplier()
+            backup.mode = dict.fromkeys(backup.mode, "hold")
+            server = await asyncio.start_server(backup.serve, "127.0.0.1", 0)
+            port = server.sockets[0].getsockname()[1]
+            monkeypatch.setenv("LLM_EGRESS_PROXY_FALLBACK", f"http://127.0.0.1:{port}")
+            primary.mode = dict.fromkeys(primary.mode, "hold")
+            tasks = [asyncio.create_task(choose()) for _ in range(16)]
+            try:
+                await wait_for_calls(primary, "choice", 16)
+                tasks.extend(asyncio.create_task(predicate()) for _ in range(2))
+                await wait_for_calls(primary, "predicate", 2)
+                with pytest.raises(llm_router.LLMChainExhausted, match=": busy"):
+                    await choose()
+                monkeypatch.setenv("LLM_EGRESS_FORCE", "fallback1")
+                # The backup receives both lanes before anything on the primary is released.
+                for call, lane in ((choose, "choice"), (predicate, "predicate")):
+                    task = asyncio.create_task(call())
+                    tasks.append(task)
+                    done, _ = await asyncio.wait({task}, timeout=0.10)
+                    if done:
+                        task.result()
+                    await wait_for_calls(backup, lane, 1)
+                with pytest.raises(llm_router.LLMChainExhausted, match=": busy"):
+                    await choose()
+                assert sum(primary.calls.values()) + sum(backup.calls.values()) == 20
+                primary.release.set()
+                backup.release.set()
+                results = await asyncio.gather(*tasks)
+                assert results[18:] == [{"A": 0.95}, 0.05]
+                assert await choose() == {"A": 0.95}
+            finally:
+                primary.release.set()
+                backup.release.set()
+                await asyncio.gather(*tasks, return_exceptions=True)
+                server.close()
+                await server.wait_closed()
+                handlers = tuple(backup.handlers)
+                for task in handlers:
+                    task.cancel()
+                await asyncio.gather(*handlers, return_exceptions=True)
+
+    asyncio.run(run())
+
+
+def test_decision_counters_keep_the_same_labels_across_workers_and_restarts(tmp_path):
+    worker = """
+import asyncio
+import sys
+
+import httpx
+from fastapi import FastAPI
+from prometheus_fastapi_instrumentator import Instrumentator
+from common.llm_decision_guard import record_decision_outcome
+
+async def run():
+    for _ in range(int(sys.argv[1])):
+        record_decision_outcome("decision_choice", "success")
+    record_decision_outcome("decision_predicate", "busy")
+    app = FastAPI()
+    Instrumentator().expose(app, endpoint="/metrics")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://local") as client:
+        response = await client.get("/metrics")
+        response.raise_for_status()
+        print(response.text)
+
+asyncio.run(run())
+"""
+
+    def read_worker(successes, multiproc_dir=None):
+        env = os.environ.copy()
+        for name in ("PROMETHEUS_MULTIPROC_DIR", "prometheus_multiproc_dir"):
+            env.pop(name, None)
+        if multiproc_dir is not None:
+            env["PROMETHEUS_MULTIPROC_DIR"] = str(multiproc_dir)
+        text = subprocess.check_output(
+            [sys.executable, "-B", "-c", worker, str(successes)],
+            cwd=Path(llm_decision_guard.__file__).resolve().parents[1],
+            env=env, text=True, timeout=20,
+        )
+        return {
+            tuple(sorted(sample.labels.items())): sample.value
+            for family in text_string_to_metric_families(text)
+            for sample in family.samples if sample.name == "llm_decision_requests_total"
+        }
+
+    choice = (("outcome", "success"), ("slot", "decision_choice"))
+    predicate = (("outcome", "busy"), ("slot", "decision_predicate"))
+    first, second = read_worker(2), read_worker(3)
+    assert first == {choice: 2, predicate: 1}
+    assert second == {choice: 3, predicate: 1}
+    assert Counter(first) + Counter(second) == {choice: 5, predicate: 2}
+    # The same metric can use the instrumentator's standard multiprocess mode when enabled.
+    assert read_worker(2, tmp_path) == {choice: 2, predicate: 1}
+    assert read_worker(3, tmp_path) == {choice: 5, predicate: 2}
+    assert read_worker(1, tmp_path) == {choice: 6, predicate: 3}

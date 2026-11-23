@@ -48,7 +48,8 @@ def _option_set_hash(rows) -> str:
     from ai.api import option_set_hash  # 函数内导入: ai.api 导入本模块
     return option_set_hash(rows)
 from ai.db import _is_write_row
-from ai.matcher.decision import (ASK_KEY, CLARIFY_KEY, DIALOGUE_ACTS, NONE_KEY, NON_INTENT_KEYS, RequestPurpose,
+from ai.matcher.decision import (ASK_KEY, ASK_UNAVAILABLE_KEY, CLARIFY_KEY, DIALOGUE_ACTS,
+                                 NONE_KEY, NON_INTENT_KEYS, RequestPurpose,
                                  intent_text)
 from ai.matcher.fallback_combo import HOPS, FallbackDecision, FallbackThresholds, run_fallback
 from ai.ask_policy import AskTier, resolve as resolve_ask_tier
@@ -339,6 +340,9 @@ class Orchestrator:
                 probs = await self.decision_matcher.choose_luna(
                     query, role, options, history, special_options=special,
                     ask=ask_tier is not None, ask_rules=ask_tier.rules if ask_tier is not None else None)
+                if probs is not None and ASK_UNAVAILABLE_KEY in probs:
+                    timing["lunaPredicateUnavailable"] = 1
+                    probs = {code: p for code, p in probs.items() if code != ASK_UNAVAILABLE_KEY} or None
             if probs is None:
                 luna_reason = exit_metrics.get_luna_failure_reason()  # None = 没启用 Luna
                 modes = {c: ("WRITE" if _is_write_row(by_code[c]) else "READ") for c in codes}
@@ -528,7 +532,9 @@ class Orchestrator:
         if special and p_none >= 0.5 and p_none > top_real and p_none >= p_clarify:
             return self._none_result(query, timing, t0)
         # 「需要先问清楚」最大 → 一律出按钮 (不管真实第一名的概率是多少)
-        force_clarify = special and p_clarify > top_real and p_clarify >= p_none
+        force_clarify = bool(timing.get("lunaPredicateUnavailable")) or (
+            special and p_clarify > top_real and p_clarify >= p_none
+        )
         auto_threshold = self.config.decision_auto_threshold
         if p_ask is not None and ranked and ask_tier is not None:
             # Luna 判断题在手: 先问 / 按默认直接办 / 写确认卡; 门槛按本厂档位 (ai/ask_policy.py)

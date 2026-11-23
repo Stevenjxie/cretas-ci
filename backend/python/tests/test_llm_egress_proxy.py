@@ -2,7 +2,7 @@
 
 prod 47 cannot reach api.openai.com / api.anthropic.com directly (403 region block / timeout); the
 egress is a reverse SOCKS exit on the canada mini, listening on 47's 127.0.0.1. Pinned here:
-  · with the variable set, those two providers use the proxied client on every path (chat,
+  · with the variable set, those two providers use the proxy on every path (chat,
     stream, Decisions); local_canada and everything else stay on the direct client;
   · without the variable, nothing changes (the proxied client is never even built);
   · the proxied client really is a SOCKS transport and still sits behind the redaction wrapper.
@@ -77,10 +77,20 @@ def test_anthropic_chat_and_luna_decision_go_through_the_proxy(monkeypatch):
     asyncio.run(llm_router.call_chain(SLOT.CHAT, dict(_MSG)))
     assert proxied.urls == ["https://api.anthropic.com/v1/messages"] and direct.urls == []
 
-    proxied.answer = {"answers": [{"type": "choice", "name": "intent",
-                                   "probabilities": [{"value": "A", "probability": 1.0}]}], "usage": {}}
+    decisions = _Recorder("decisions", {"answers": [{"type": "choice", "name": "intent",
+                           "probabilities": [{"value": "A", "probability": 1.0}]}], "usage": {}})
+    selections = []
+
+    def decision_client(slot, proxy):
+        selections.append((slot, proxy))
+        return decisions
+
+    monkeypatch.setattr(llm_router, "get_decision_http_client", decision_client)
+    monkeypatch.setattr(llm_router, "_decisions_guard", llm_router.DecisionsGuard())
     asyncio.run(llm_router.call_decision_choice([{"role": "user", "content": "x"}], [("A", "唯一")]))
-    assert proxied.urls[-1] == "https://api.openai.com/v1/decisions" and direct.urls == []
+    assert decisions.urls == ["https://api.openai.com/v1/decisions"] and direct.urls == []
+    assert selections == [("decision_choice", PROXY)]
+    assert proxied.urls == ["https://api.anthropic.com/v1/messages"]
 
 
 def test_without_the_variable_everything_stays_direct(monkeypatch):

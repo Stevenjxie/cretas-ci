@@ -84,6 +84,8 @@ def _install(monkeypatch, inner):
     wrapper = llm_client._RedactingLLMClient(inner)
     monkeypatch.setattr(llm_router, "get_llm_http_client", lambda: wrapper)
     monkeypatch.setattr(llm_router, "get_llm_proxied_http_client", lambda: wrapper)
+    monkeypatch.setattr(llm_router, "get_decision_http_client", lambda slot, proxy: wrapper)
+    monkeypatch.setattr(llm_router, "_decisions_guard", llm_router.DecisionsGuard())
     return inner
 
 

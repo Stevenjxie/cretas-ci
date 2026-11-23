@@ -17,6 +17,8 @@ from typing import Any, Optional
 
 import httpx
 
+from common.llm_decision_guard import DECISIONS_MAX_INFLIGHT
+
 logger = logging.getLogger(__name__)
 
 _client: Optional[httpx.AsyncClient] = None
@@ -406,6 +408,7 @@ async def init_llm_client(base_url: str, api_key: str) -> None:
 _proxied_client: Optional[httpx.AsyncClient] = None
 _proxied_wrapper: "Optional[_RedactingLLMClient]" = None
 _proxied_url: str = ""
+_decision_clients: dict[tuple[str, str], _RedactingLLMClient] = {}
 
 
 def egress_proxy_url() -> str:
@@ -450,9 +453,30 @@ def get_llm_proxied_http_client() -> "_RedactingLLMClient":
     return _proxied_wrapper
 
 
+def get_decision_http_client(slot: str, proxy_url: str) -> _RedactingLLMClient:
+    """Keep separate pools per Decisions lane and configured egress."""
+    key = (slot, proxy_url)
+    wrapper = _decision_clients.get(key)
+    if wrapper is None:
+        from common.llm_metrics import metrics_response_hook
+
+        limit = DECISIONS_MAX_INFLIGHT[slot]
+        wrapper = _RedactingLLMClient(httpx.AsyncClient(
+            proxy=proxy_url,
+            limits=httpx.Limits(max_connections=limit, max_keepalive_connections=limit, keepalive_expiry=30),
+            event_hooks={"response": [metrics_response_hook]},
+        ))
+        # Retain both configured routes. A switch must not close another request's in-flight pool.
+        _decision_clients[key] = wrapper
+    return wrapper
+
+
 async def close_llm_client() -> None:
     """Close the shared LLM HTTP client. Call during application shutdown."""
     global _client, _wrapper, _proxied_client, _proxied_wrapper, _proxied_url
+    for decision_client in _decision_clients.values():
+        await decision_client.aclose()
+    _decision_clients.clear()
     if _client is not None:
         await _client.aclose()
         _client = None

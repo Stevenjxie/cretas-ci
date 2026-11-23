@@ -74,7 +74,14 @@ _SPECIAL_KEYS = {"NONE": NONE_KEY, "CLARIFY": CLARIFY_KEY}
 # 第三批 (INTENT-DISTILL-20261111, 2026-11-14): Luna 判断题「这一轮是否必须先问」的概率, 和 Choice 分布放在同一个
 # dict 里交给 orchestrator (不是选项, 不进按钮); 没问 / 没拿到就不出现这个键, orchestrator 照旧按 v1 规则。
 ASK_KEY = "__ASK__"
-NON_INTENT_KEYS = frozenset({NONE_KEY, CLARIFY_KEY, ASK_KEY})
+ASK_UNAVAILABLE_KEY = "__ASK_UNAVAILABLE__"
+NON_INTENT_KEYS = frozenset({NONE_KEY, CLARIFY_KEY, ASK_KEY, ASK_UNAVAILABLE_KEY})
+
+
+class _PredicateStatus(Enum):
+    BACKPRESSURE = "backpressure"
+
+
 # 判断题说明 (保守档): 按史浩禾 300 题答案重校 (INTENT-DISTILL-20261111, 2026-11-19; 此前只按他前 39 题校, #1711 v3)。
 # Steve 11-14 定: Steve 的答案是主金标 (激进档用), 史浩禾的是第二意见; 保守档 = 史浩禾口径 = 多问。
 # 与 Steve 有争议的题 (两人答案不一致) 在金标里单列 status=disputed, 保守档仍按史浩禾的答案计分, 激进档不计分。
@@ -512,10 +519,12 @@ class DecisionMatcher:
                              opts: List[Dict[str, Any]]) -> Optional[Dict[str, float]]:
         """Decisions API 的原生选项概率 {字母: 概率}; 任何失败 -> None (由调用方回落读 logprobs 链)。"""
         from common.llm_metrics import llm_caller_context  # type: ignore
+        from common.llm_decision_guard import record_decision_outcome
         from common.llm_redactor import utterance_egress  # type: ignore
         from common.llm_router import call_decision_choice, decision_choice_enabled  # type: ignore
 
         if not decision_choice_enabled():
+            record_decision_outcome("decision_choice", "not_configured")
             return None  # 没有加拿大出口 / 没有 key: 就是线上原来的阿里云 qwen 读概率链, 不白等一跳
 
         # 选项说明与 E 线评测同形 (意图码：完整说明); 单次上限留出一半预算给回落链 (Luna 实测中位 0.37s)
@@ -528,8 +537,10 @@ class DecisionMatcher:
                 dist = await call_decision_choice(messages, choices, name="intent",
                                                   timeout=min(3.0, self.timeout_s / 2))
         except Exception as ex:  # noqa: BLE001
-            logger.warning("decision native choice unavailable, falling back to logprobs: %s", str(ex)[:300])
-            exit_metrics.set_luna_failure_reason(exit_metrics.classify_exception(ex))
+            reason = exit_metrics.classify_exception(ex)
+            if reason not in ("busy", "cb_open"):
+                logger.warning("decision native choice unavailable, falling back to logprobs: %s", str(ex)[:300])
+            exit_metrics.set_luna_failure_reason(reason)
             return None
         if dist is None:
             exit_metrics.set_luna_failure_reason("no_probs")
@@ -537,13 +548,16 @@ class DecisionMatcher:
 
     async def ask_probability(self, query: str, role: Optional[str],
                               history: Optional[List[Dict[str, Any]]] = None,
-                              rules: Optional[str] = None) -> Optional[float]:
-        """Luna 判断题: 这一轮必须先问的概率。没启用 / 失败 / 形状不对 -> None (⛔ 不编; 调用方按 v1 规则)。"""
+                              rules: Optional[str] = None) -> Optional[float | _PredicateStatus]:
+        """返回实测概率，准入拒绝和连接池等待超时单独标记，其余不可用情况保持 v1 规则。"""
+        from ai import legacy_exit_metrics as exit_metrics
         from common.llm_metrics import llm_caller_context  # type: ignore
+        from common.llm_decision_guard import record_decision_outcome
         from common.llm_redactor import utterance_egress  # type: ignore
         from common.llm_router import call_decision_predicate, decision_choice_enabled  # type: ignore
 
         if not decision_choice_enabled():
+            record_decision_outcome("decision_predicate", "not_configured")
             return None
         try:
             with llm_caller_context("ai_decision"), utterance_egress():
@@ -551,7 +565,11 @@ class DecisionMatcher:
                                                      ask_predicate_text(query, role, history),
                                                      name=ASK_PREDICATE_NAME, timeout=min(3.0, self.timeout_s / 2))
         except Exception as ex:  # noqa: BLE001
-            logger.warning("decision ask predicate unavailable: %s", str(ex)[:300])
+            reason = exit_metrics.classify_exception(ex)
+            if reason not in ("busy", "cb_open"):
+                logger.warning("decision ask predicate unavailable: %s", str(ex)[:300])
+            if reason in ("busy", "pool_timeout"):
+                return _PredicateStatus.BACKPRESSURE
             return None
 
     async def request_purpose(self, query: str, role: Optional[str],
@@ -636,11 +654,11 @@ class DecisionMatcher:
                           history: Optional[List[Dict[str, Any]]] = None,
                           special_options: bool = False, ask: bool = False,
                           ask_rules: Optional[str] = None) -> Optional[Dict[str, float]]:
-        """只问 Luna (OpenAI Decisions)。没启用 / 失败 -> None; 失败原因留在
+        """只问 Luna (OpenAI Decisions)。没有 Choice 概率时返回 None；失败原因留在
         ``legacy_exit_metrics.get_luna_failure_reason()`` (没启用时为 None), 由调用方决定下一跳。
 
-        ``ask=True`` 时与 Choice 并行再问一道判断题 (``ask_probability``), 拿到就以 ``ASK_KEY`` 放进返回的 dict;
-        判断题失败不影响 Choice (没有这个键 = orchestrator 照旧按 v1 规则)。"""
+        ``ask=True`` 时与 Choice 并行问判断题。有 Choice 概率时，判断题概率放进 ``ASK_KEY``，
+        判断题的准入拒绝或连接池等待超时用 ``ASK_UNAVAILABLE_KEY`` 传递，供 orchestrator 保守先问。"""
         from ai import legacy_exit_metrics as exit_metrics  # 只计数 (INTENT-DISTILL-20261111)
 
         exit_metrics.set_luna_failure_reason(None)
@@ -650,18 +668,23 @@ class DecisionMatcher:
         opts, n_special = setup
         messages = build_choice_messages(query, role, opts, history)
         ask_task = asyncio.ensure_future(self.ask_probability(query, role, history, ask_rules)) if ask else None
-        probs = await self._choose_native(messages, LETTERS[:len(opts)], opts)
-        if probs is None:
+        try:
+            probs = await self._choose_native(messages, LETTERS[:len(opts)], opts)
+            if probs is None:
+                return None
+            exit_metrics.record_luna_outcome(None, None)  # 只有问了 Luna 且拿到概率才会走到这里
+            out = self._by_code(probs, opts, n_special)
             if ask_task is not None:
+                p_ask = await ask_task
+                if p_ask is _PredicateStatus.BACKPRESSURE:
+                    out[ASK_UNAVAILABLE_KEY] = True
+                elif p_ask is not None:
+                    out[ASK_KEY] = p_ask
+            return out
+        finally:
+            if ask_task is not None and not ask_task.done():
                 ask_task.cancel()
-            return None
-        exit_metrics.record_luna_outcome(None, None)  # 只有问了 Luna 且拿到概率才会走到这里
-        out = self._by_code(probs, opts, n_special)
-        if ask_task is not None:
-            p_ask = await ask_task
-            if p_ask is not None:
-                out[ASK_KEY] = p_ask
-        return out
+                await asyncio.gather(ask_task, return_exceptions=True)
 
     async def choose_qwen(self, query: str, role: Optional[str], options: List[Dict[str, Any]],
                           history: Optional[List[Dict[str, Any]]] = None,
@@ -719,8 +742,8 @@ class DecisionMatcher:
 
 
 __all__ = ["DecisionMatcher", "Decision", "letter_probs", "parse_shortlist", "build_choice_messages",
-           "NONE_KEY", "CLARIFY_KEY", "ASK_KEY", "NON_INTENT_KEYS", "SPECIAL_OPTIONS", "ASK_PREDICATE_RULES",
-           "ASK_PREDICATE_RULES_AGGRESSIVE",
+           "NONE_KEY", "CLARIFY_KEY", "ASK_KEY", "ASK_UNAVAILABLE_KEY", "NON_INTENT_KEYS", "SPECIAL_OPTIONS",
+           "ASK_PREDICATE_RULES", "ASK_PREDICATE_RULES_AGGRESSIVE",
            "ask_predicate_text",
            "build_shortlist_messages", "intent_text", "role_line", "ROLE_LABELS", "history_block",
            "sanitize_task_state", "task_state_text", "with_task_state", "TASK_STATE_TOP_KEYS",
