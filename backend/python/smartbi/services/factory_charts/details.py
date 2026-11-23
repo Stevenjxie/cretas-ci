@@ -186,6 +186,9 @@ def canonical_period_label(request: Any) -> str:
     explicit = _request_value(request, "period")
     if explicit is not None:
         return str(explicit)
+    day_start, day_end = _request_value(request, "start_date"), _request_value(request, "end_date")
+    if day_start and day_end:
+        return f"{day_start} 至 {day_end}"
     year = _request_value(request, "year")
     typ = _request_value(request, "period_type", _request_value(request, "periodType", "all"))
     if year is None or str(typ).lower() == "all":

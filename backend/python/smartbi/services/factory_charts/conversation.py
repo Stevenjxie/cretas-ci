@@ -869,7 +869,13 @@ def scope_for_context(context: ConversationContext, question: str, explicit_subj
             if str(item.get("id")) == subject:
                 period_question = period_question.replace(str(item.get("label", "")), " ")
                 break
-    question_scope, period_error = resolve_period(period_question, context.scope)
+    from . import native_period
+    window_scope, period_error = native_period.resolve(period_question, context.scope, source=context.source)
+    question_scope = window_scope
+    if not period_error:
+        question_scope, period_error = resolve_period(native_period.strip(period_question, context.source), window_scope)
+        if not period_error:
+            question_scope, period_error = native_period.finish(period_question, window_scope, question_scope, context.source)
     scope, explicit_error, explicit_present = apply_explicit_period(
         context.scope, year=year, period_type=period_type,
         start_month=start_month, end_month=end_month)

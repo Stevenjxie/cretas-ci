@@ -10,13 +10,13 @@ from types import SimpleNamespace
 
 from common.ai_output_language import request_ai_locale
 from smartbi.services import external_production as snapshots
-from . import blacklake_ask, blacklake_cost, blacklake_production, conversation, engine
+from . import blacklake_ask, blacklake_cost, blacklake_production, conversation, engine, relative_period
 from .sources import dates
 
 
 logger = logging.getLogger(__name__)
-_LAST_WEEK = {"上周", "上一周", "上星期", "上个星期", "上礼拜"}
-_THIS_WEEK = {"本周", "这周", "本星期", "这个星期", "本礼拜"}
+_LAST_WEEK = relative_period.LAST_WEEK
+_THIS_WEEK = relative_period.THIS_WEEK
 _DAYS = re.compile("|".join([*sorted(_LAST_WEEK | _THIS_WEEK), "今天", "昨天", "昨日", "前天"]))
 _ISO_DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b", re.ASCII)
 _UNSUPPORTED_DATE = re.compile(r"\d+\s*日|上上周|下周|下星期|下个月|下月|\d+\s*周|周[一二三四五六日天]|(?:近|过去)\S*(?:天|周)")
@@ -73,7 +73,6 @@ def _period(request, scope: dict, pending_period: str | None, question: str, tr)
                             "Ask about last week, this week or a YYYY-MM-DD date range",
                             "Indica la settimana scorsa, questa settimana o un intervallo di date YYYY-MM-DD"))
     today = snapshots.business_today()
-    monday = today - timedelta(days=today.weekday())
     short = _DAYS.findall(remaining)
     iso = _ISO_DATE.findall(remaining)
     natural_scope, error = conversation.resolve_period(remaining, scope)
@@ -105,10 +104,8 @@ def _period(request, scope: dict, pending_period: str | None, question: str, tr)
                                 "La data non è valida. Inserisci una data valida nel formato YYYY-MM-DD")) from exc
     elif short:
         token = short[0]
-        if token in _LAST_WEEK:
-            start, end = monday - timedelta(days=7), monday - timedelta(days=1)
-        elif token in _THIS_WEEK:
-            start, end = monday, today
+        if token in _LAST_WEEK or token in _THIS_WEEK:
+            start, end = relative_period.week_bounds(token, today)
         else:
             start = end = today - timedelta(days={"今天": 0, "昨天": 1, "昨日": 1, "前天": 2}[token])
     elif scope.get("blacklakeDates") and natural_scope == scope and not explicit:
