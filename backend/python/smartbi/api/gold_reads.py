@@ -24,6 +24,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 
 from smartbi.config import get_pg_pool
+from smartbi.services.materialized_analytics.persistence import readable_template_rows
 from smartbi.gold import (
     channel_breakdown,
     daily_trend,
@@ -527,7 +528,7 @@ async def _query_analysis_results_batch(
                 """
                 SELECT r.upload_id, r.template_code, r.domain, r.analysis_type,
                        r.analysis_result, r.chart_configs, r.kpi_values,
-                       r.insights, r.created_at,
+                       r.insights, r.schema_version, r.created_at,
                        u.file_name  AS upload_label,
                        u.created_at AS upload_created_at
                   FROM smart_bi_pg_analysis_results r
@@ -538,7 +539,7 @@ async def _query_analysis_results_batch(
                 """,
                 factory_id, upload_id, template_codes,
             )
-            items = [_row_to_result(r) for r in rows]
+            items = [_row_to_result(r) for r in await readable_template_rows(rows, factory_id)]
             found = {i["template_code"] for i in items}
             # Among requested codes: found-in-upload vs not-found-in-upload vs never-seen.
             ever_seen_rows = await conn.fetch(
@@ -565,7 +566,7 @@ async def _query_analysis_results_batch(
             SELECT DISTINCT ON (r.template_code)
                    r.upload_id, r.template_code, r.domain, r.analysis_type,
                    r.analysis_result, r.chart_configs, r.kpi_values,
-                   r.insights, r.created_at,
+                   r.insights, r.schema_version, r.created_at,
                    u.file_name  AS upload_label,
                    u.created_at AS upload_created_at
               FROM smart_bi_pg_analysis_results r
@@ -576,7 +577,7 @@ async def _query_analysis_results_batch(
             """,
             factory_id, template_codes,
         )
-        items = [_row_to_result(r) for r in rows]
+        items = [_row_to_result(r) for r in await readable_template_rows(rows, factory_id)]
         found = {i["template_code"] for i in items}
         never = sorted(set(template_codes) - found)
         return {
@@ -659,7 +660,7 @@ async def get_analysis_results(
                 SELECT DISTINCT ON (r.template_code)
                        r.upload_id, r.template_code, r.domain, r.analysis_type,
                        r.analysis_result, r.chart_configs, r.kpi_values,
-                       r.insights, r.created_at,
+                       r.insights, r.schema_version, r.created_at,
                        u.file_name AS upload_label, u.created_at AS upload_created_at
                   FROM smart_bi_pg_analysis_results r
                   JOIN smart_bi_pg_excel_uploads u ON u.id = r.upload_id
@@ -670,7 +671,8 @@ async def get_analysis_results(
                 """,
                 fid, upload_id,
             )
-        return await _project_template_items({"items": [_row_to_result(r) for r in rows]}, request)
+        result = {"items": [_row_to_result(r) for r in await readable_template_rows(rows, fid)]}
+        return await _project_template_items(result, request)
     except Exception as e:
         logger.exception("analysis-results by-upload failed: %s", e)
         raise HTTPException(status_code=500, detail=f"Analysis read failed: {e}")

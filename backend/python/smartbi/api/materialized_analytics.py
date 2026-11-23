@@ -48,12 +48,15 @@ def _spawn_bg(coro) -> asyncio.Task:
 from smartbi.config import get_pg_pool  # noqa: E402
 from smartbi.services.field_classifier import classify_column, infer_agg_strategy  # noqa: E402
 from smartbi.services.insight_price_visibility import can_view_insight_prices  # noqa: E402
-from smartbi.services.materialized_analytics.materializer import build_schema, materialize_upload  # noqa: E402
+from smartbi.services.materialized_analytics.materializer import materialize_upload  # noqa: E402
 from smartbi.services.materialized_analytics.persistence import (  # noqa: E402
     load_materialization_results,
     save_materialization_results,
 )
 from smartbi.services.materialized_analytics.price_projection import restrict_cached_result  # noqa: E402
+from smartbi.services.materialized_analytics.tenant_profile import (  # noqa: E402
+    materialization_tenant_type, template_schema_version,
+)
 from smartbi.services.materialized_analytics.schema import Domain  # noqa: E402
 
 logger = logging.getLogger(__name__)
@@ -258,33 +261,11 @@ async def trigger_materialization(upload_id: int, request: Request) -> Dict[str,
         raise HTTPException(status_code=403, detail="cross-tenant access denied")
 
     t_start = time.time()
-    results = await materialize_upload(pool, upload_id)
-    # Derive domain from schema (all templates share it). If no results, empty domain.
-    # We use the first applicable result's stored domain via re-reading schema, but
-    # materialize_upload doesn't return the schema directly. Cheapest: re-peek domain
-    # from any stored location; fallback to UNKNOWN.
-    # For W1 simplicity: always pass "unknown" if results empty, else read domain from
-    # the upload's factory context.
-    # Better: extend materialize_upload to return (schema, results). W1 TODO.
-    # For now, inspect the first applicable result's kpis/data doesn't reveal domain.
-    # Simplest: run build_schema ourselves to get domain.
-    async with pool.acquire() as conn:
-        ur = await conn.fetchrow(
-            "SELECT factory_id, row_count FROM smart_bi_pg_excel_uploads WHERE id = $1",
-            upload_id
-        )
-        field_rows = await conn.fetch(
-            """SELECT original_name, is_measure, is_dimension, is_time
-               FROM smart_bi_pg_field_definitions WHERE upload_id = $1
-               ORDER BY display_order""",
-            upload_id
-        )
-    field_meta = [dict(r) for r in field_rows]
-    if field_meta:
-        schema = build_schema(upload_id, ur['factory_id'], field_meta, ur['row_count'] or 0)
-        domain_value = schema.domain.value
-    else:
-        domain_value = Domain.UNKNOWN.value
+    materialize_ctx: Dict[str, Any] = {}
+    results = await materialize_upload(pool, upload_id, _out_ctx=materialize_ctx)
+    schema = materialize_ctx.get("schema")
+    domain_value = schema.domain.value if schema else Domain.UNKNOWN.value
+    tenant_type = await materialization_tenant_type(user_factory) if schema else None
 
     # LLM insight materialization (Fix2): mirror hooks._trigger_materialization
     # so the manual / frontend re-materialize path ALSO upgrades the formulaic
@@ -304,6 +285,7 @@ async def trigger_materialization(upload_id: int, request: Request) -> Dict[str,
         exec_summary = await generate_llm_insights(
             results, domain_value, factory_id=user_factory, cache_scope=request_scope(request),
             data_version=upload_id, cache_fields=cache_fields,
+            tenant_type=tenant_type,
         )
         logger.info(
             f"[materialize] upload {upload_id}: LLM insight materialization done "
@@ -318,7 +300,8 @@ async def trigger_materialization(upload_id: int, request: Request) -> Dict[str,
         )
 
     saved = await save_materialization_results(
-        pool, upload_id, user_factory, domain_value, results
+        pool, upload_id, user_factory, domain_value, results,
+        schema_version=template_schema_version(tenant_type),
     )
 
     applied = sum(1 for r in results if r.applies)
@@ -496,26 +479,12 @@ async def reclassify_upload(
         materialize_ctx: Dict[str, Any] = {}
         results = await materialize_upload(pool, upload_id, _out_ctx=materialize_ctx)
 
-        # Derive domain (same pattern as /materialize endpoint)
-        async with pool.acquire() as conn:
-            ur = await conn.fetchrow(
-                "SELECT factory_id, row_count FROM smart_bi_pg_excel_uploads WHERE id = $1",
-                upload_id,
-            )
-            field_rows = await conn.fetch(
-                """SELECT original_name, is_measure, is_dimension, is_time
-                   FROM smart_bi_pg_field_definitions WHERE upload_id = $1
-                   ORDER BY display_order""",
-                upload_id,
-            )
-        field_meta = [dict(r) for r in field_rows]
-        if field_meta:
-            schema = build_schema(upload_id, ur['factory_id'], field_meta, ur['row_count'] or 0)
-            domain_value = schema.domain.value
-        else:
-            domain_value = Domain.UNKNOWN.value
+        schema = materialize_ctx.get("schema")
+        domain_value = schema.domain.value if schema else Domain.UNKNOWN.value
+        tenant_type = await materialization_tenant_type(user_factory) if schema else None
         saved = await save_materialization_results(
-            pool, upload_id, user_factory, domain_value, results
+            pool, upload_id, user_factory, domain_value, results,
+            schema_version=template_schema_version(tenant_type),
         )
         remat_result = {
             "total_templates": len(results),

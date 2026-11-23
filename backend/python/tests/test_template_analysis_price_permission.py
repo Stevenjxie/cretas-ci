@@ -12,7 +12,7 @@ from httpx import ASGITransport, AsyncClient
 from auth_middleware import JWTAuthMiddleware
 from smartbi.api import gold_reads, materialized_analytics
 from smartbi.services import insight_price_visibility
-from smartbi.services.materialized_analytics import price_projection
+from smartbi.services.materialized_analytics import price_projection, tenant_profile
 from smartbi.services.materialized_analytics.compute.polars_backend import PolarsBackend
 from smartbi.services.materialized_analytics.persistence import _result_to_row_fields
 from smartbi.services.materialized_analytics.schema import DataSchema, Domain, Field, FieldRole
@@ -59,8 +59,9 @@ def _row(fields, **overrides):
     stored = {key: json.dumps(fields[key], ensure_ascii=False, default=str)
               for key in ("analysis_result", "chart_configs", "kpi_values", "insights")}
     return {
-        "upload_id": UPLOAD, "factory_id": FACTORY, "template_code": fields["template_code"], "domain": "sales",
-        "analysis_type": fields["analysis_type"], "schema_version": 1, **stored,
+        "upload_id": UPLOAD, "factory_id": FACTORY, "template_code": fields["template_code"],
+        "domain": "unknown", "schema_version": tenant_profile.TEMPLATE_SCHEMA_VERSION,
+        "analysis_type": fields["analysis_type"], **stored,
         "created_at": datetime(2026, 11, 5), "upload_label": "演示订单.xlsx",
         "upload_created_at": datetime(2026, 11, 5), **overrides,
     }
@@ -118,6 +119,15 @@ async def entry(monkeypatch):
     async def pool():
         return SimpleNamespace(acquire=Connection)
 
+    class AppConnection(Connection):
+        async def fetchrow(self, sql, factory_id):
+            assert (sql, factory_id) == ("SELECT type FROM factories WHERE id = $1", FACTORY)
+            return {"type": "FACTORY"}
+
+    async def app_pool():
+        return SimpleNamespace(acquire=AppConnection)
+
+    monkeypatch.setattr(tenant_profile, "get_cretas_pool", app_pool)
     monkeypatch.setattr(gold_reads, "get_pg_pool", pool)
     monkeypatch.setattr(materialized_analytics, "get_pg_pool", pool)
     app = FastAPI()

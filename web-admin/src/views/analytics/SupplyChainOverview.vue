@@ -97,9 +97,9 @@ interface PurchaseOrder {
 interface MaterialBatch {
   id: string;
   batchNumber: string;
-  materialTypeName: string;
-  quantity: number;
-  unit: string;
+  materialName: string | null;
+  receiptQuantity: number | null;
+  unit: string | null;
   status: string;
   receiptDate?: string | null;
   inboundDate?: string | null;
@@ -541,10 +541,10 @@ function salesStatusText(status: unknown): string {
               style="width: 100%"
             >
               <el-table-column prop="batchNumber" label="批次号" min-width="150" show-overflow-tooltip />
-              <el-table-column prop="materialTypeName" label="物料名称" min-width="150" show-overflow-tooltip />
-              <el-table-column prop="quantity" label="数量" width="120" align="right">
+              <el-table-column prop="materialName" label="物料名称" min-width="150" show-overflow-tooltip />
+              <el-table-column prop="receiptQuantity" label="数量" width="120" align="right">
                 <template #default="{ row }">
-                  {{ formatNumber(row.quantity, 1) }} {{ row.unit || '' }}
+                  {{ formatNumber(row.receiptQuantity, 1) }} {{ row.unit || '' }}
                 </template>
               </el-table-column>
               <el-table-column label="状态" width="100" align="center">

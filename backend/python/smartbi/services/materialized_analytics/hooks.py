@@ -12,7 +12,9 @@ from typing import Optional
 logger = logging.getLogger(__name__)
 
 
-async def _trigger_materialization(upload_id: int, factory_id: Optional[str] = None) -> None:
+async def _trigger_materialization(
+    upload_id: int, factory_id: Optional[str] = None, *, refresh_stale: bool = False,
+) -> None:
     """Internal: run materialize + persist. Swallow all errors.
 
     Apr 28 2026 (post V20260502 RLS sweep): factory_id is now passed in by
@@ -24,13 +26,13 @@ async def _trigger_materialization(upload_id: int, factory_id: Optional[str] = N
     tenant_token = None
     try:
         from smartbi.config import get_pg_pool
-        from smartbi.services.materialized_analytics.materializer import (
-            build_schema, materialize_upload,
-        )
+        from smartbi.services.materialized_analytics.materializer import materialize_upload
         from smartbi.services.materialized_analytics.persistence import (
             save_materialization_results,
         )
-        from smartbi.services.materialized_analytics.schema import Domain
+        from smartbi.services.materialized_analytics.tenant_profile import (
+            materialization_tenant_type, template_schema_version,
+        )
         from smartbi.tenant_ctx import set_factory_id, reset_factory_id
 
         # Set ContextVar BEFORE any pool.acquire() so the setup callback
@@ -52,39 +54,17 @@ async def _trigger_materialization(upload_id: int, factory_id: Optional[str] = N
         materialize_ctx: dict = {}
         results = await materialize_upload(pool, upload_id, _out_ctx=materialize_ctx)
 
-        # Derive domain + factory_id from upload / field_defs
-        async with pool.acquire() as conn:
-            upload_row = await conn.fetchrow(
-                "SELECT factory_id, row_count FROM smart_bi_pg_excel_uploads WHERE id = $1",
-                upload_id
-            )
-            if upload_row is None:
-                logger.warning(
-                    f"[hook] upload {upload_id} vanished before materialization "
-                    f"(factory_id={factory_id!r} — RLS may have filtered the row)"
-                )
-                return
-            field_rows = await conn.fetch(
-                """SELECT original_name, is_measure, is_dimension, is_time
-                   FROM smart_bi_pg_field_definitions WHERE upload_id = $1
-                   ORDER BY display_order""",
-                upload_id
-            )
-
-        factory_id = upload_row['factory_id']
+        schema = materialize_ctx.get("schema")
+        if schema is None:
+            return
+        factory_id = schema.factory_id
+        domain_value = schema.domain.value
         if tenant_token is None:
-            # Caller didn't pass factory_id; we just learned it from the row.
-            # Set ContextVar now so save_bundle_to_db's UPDATE clause matches
-            # under the factory's GUC instead of __internal__.
             tenant_token = set_factory_id(factory_id)
-        field_meta = [dict(r) for r in field_rows]
-        if field_meta:
-            schema = build_schema(
-                upload_id, factory_id, field_meta, upload_row['row_count'] or 0
-            )
-            domain_value = schema.domain.value
-        else:
-            domain_value = Domain.UNKNOWN.value
+        field_meta = materialize_ctx["field_meta"]
+        tenant_type = await materialization_tenant_type(factory_id)
+        if refresh_stale and (tenant_type is None or not tenant_type.is_factory_tenant):
+            return
 
         # LLM insight materialization (Fix2): generate rich, natural-language
         # insights for the applicable templates so cache hits serve LLM-quality
@@ -102,6 +82,7 @@ async def _trigger_materialization(upload_id: int, factory_id: Optional[str] = N
             exec_summary = await generate_llm_insights(
                 results, domain_value, factory_id=factory_id, data_version=upload_id,
                 cache_scope=AnalysisScope(factory_id, "system:materialization"),
+                tenant_type=tenant_type,
             )
             logger.info(
                 f"[hook] upload {upload_id}: LLM insight materialization done "
@@ -117,7 +98,8 @@ async def _trigger_materialization(upload_id: int, factory_id: Optional[str] = N
             )
 
         saved = await save_materialization_results(
-            pool, upload_id, factory_id, domain_value, results
+            pool, upload_id, factory_id, domain_value, results,
+            schema_version=template_schema_version(tenant_type), refresh_stale=refresh_stale,
         )
         applied = sum(1 for r in results if r.applies)
         logger.info(
@@ -125,6 +107,9 @@ async def _trigger_materialization(upload_id: int, factory_id: Optional[str] = N
             f"{applied}/{len(results)} templates, saved {saved}, "
             f"domain={domain_value}, wall={time.time() - t0:.1f}s"
         )
+
+        if refresh_stale:
+            return
 
         # Also pre-warm the L2 aggregate cache used by the LLM fallback path
         # in chat.py. We piggyback on the polars DataFrame that materialize
@@ -222,3 +207,16 @@ def schedule_materialization(
         return None
     task = loop.create_task(_trigger_materialization(upload_id, factory_id))
     return task
+
+# Bound read-triggered work independently of the upload ingestion queue.
+_stale_refreshes: dict[tuple[str, int], asyncio.Task] = {}
+_MAX_STALE_REFRESHES = 2
+
+
+def schedule_stale_template_refresh(factory_id: str, upload_id: int) -> None:
+    key = (factory_id, upload_id)
+    if key in _stale_refreshes or len(_stale_refreshes) >= _MAX_STALE_REFRESHES:
+        return
+    task = asyncio.create_task(_trigger_materialization(upload_id, factory_id, refresh_stale=True))
+    _stale_refreshes[key] = task
+    task.add_done_callback(lambda _: _stale_refreshes.pop(key, None))

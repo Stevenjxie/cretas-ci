@@ -337,10 +337,13 @@ async def _serve(channel, redis_keys, signing_key):
         assert factory_id == "CACHE-TEST-A"
         return [{"科目": "营业收入", "金额": state.data + upload_id}, {"科目": "营业成本", "金额": 40}]
 
-    async def materialize(*args):
+    async def materialize(*args, _out_ctx=None):
+        if _out_ctx is not None:
+            _out_ctx["schema"] = SimpleNamespace(domain=SimpleNamespace(value="unknown"))
         return [SimpleNamespace(code="fixture", applies=True, error=None, llm_insight=None, value=state.data)]
 
-    async def save_materialization(*args):
+    async def save_materialization(*args, schema_version):
+        assert schema_version == 2
         rows = args[-1]
         assert rows[0].llm_insight
         state.saved = rows[0].llm_insight
@@ -441,6 +444,14 @@ async def _serve(channel, redis_keys, signing_key):
     materialized_analytics.get_pg_pool = pool
     import smartbi.config
     smartbi.config.get_pg_pool = pool
+    async def materialization_tenant_type(factory_id):
+        from smartbi_compat.tenant import TenantType
+        from tests.test_chart_insight_answer_cache import FACTORY
+
+        assert factory_id == FACTORY
+        return TenantType.FACTORY
+
+    materialized_analytics.materialization_tenant_type = materialization_tenant_type
     materialized_analytics.materialize_upload = materialize
     materialized_analytics.save_materialization_results = save_materialization
     orchestrator.NarrativeCacheService.invalidate_on_upload = noop

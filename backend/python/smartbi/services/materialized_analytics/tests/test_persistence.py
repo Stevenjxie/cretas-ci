@@ -3,6 +3,10 @@ from __future__ import annotations
 
 import os
 import pytest
+from unittest.mock import AsyncMock
+
+from smartbi.services.materialized_analytics import persistence
+from smartbi_compat.tenant import TenantType
 
 from smartbi.services.materialized_analytics.persistence import (
     _result_to_row_fields,
@@ -10,6 +14,7 @@ from smartbi.services.materialized_analytics.persistence import (
     load_materialization_results,
 )
 from smartbi.services.materialized_analytics.templates.base import TemplateResult
+from smartbi.services.materialized_analytics.tenant_profile import TEMPLATE_SCHEMA_VERSION
 
 
 # ── Unit tests (no DB) ──
@@ -54,7 +59,7 @@ def test_result_to_row_fields_no_chart():
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-async def test_persistence_roundtrip_real_db():
+async def test_persistence_roundtrip_real_db(monkeypatch):
     """Save → load roundtrip against test smartbi_db using a fake upload slot.
 
     Uses upload_id=3971 which exists in test DB. Inserts fake materialized
@@ -65,10 +70,9 @@ async def test_persistence_roundtrip_real_db():
     except ImportError:
         pytest.skip("asyncpg not installed")
 
-    dsn = os.environ.get(
-        "TEST_SMARTBI_DSN",
-        "postgresql://smartbi_user:smartbi_secure_password_2025@47.100.235.168:5432/smartbi_db"
-    )
+    dsn = os.environ.get("TEST_SMARTBI_DSN")
+    if not dsn:
+        pytest.skip("TEST_SMARTBI_DSN must point to an isolated test database")
     try:
         pool = await asyncpg.create_pool(dsn, min_size=1, max_size=2, timeout=5.0)
     except Exception as e:
@@ -77,6 +81,8 @@ async def test_persistence_roundtrip_real_db():
     TEST_UPLOAD = 3971
     TEST_FACTORY = "F001"
     TEST_DOMAIN = "restaurant"
+    tenant_type = AsyncMock(return_value=TenantType.RESTAURANT)
+    monkeypatch.setattr(persistence, "materialization_tenant_type", tenant_type)
 
     # Fake results
     results = [
@@ -142,6 +148,27 @@ async def test_persistence_roundtrip_real_db():
         loaded2 = await load_materialization_results(pool, TEST_UPLOAD, TEST_FACTORY)
         top_n2 = next(r for r in loaded2 if r["code"] == "top_n_by_dim")
         assert top_n2["kpis"]["top_value"] == 1500, "Upsert should update not insert new"
+
+        # A read-triggered refresh repairs the old domain without promoting the
+        # upload to latest or replacing an already refreshed candidate.
+        tenant_type.return_value = TenantType.FACTORY
+        results[0].llm_insight = "核对各产品客户订单"
+        assert await save_materialization_results(
+            pool, TEST_UPLOAD, TEST_FACTORY, "unknown", results,
+            schema_version=TEMPLATE_SCHEMA_VERSION, refresh_stale=True,
+        ) == 2
+        refreshed = await load_materialization_results(pool, TEST_UPLOAD, TEST_FACTORY)
+        top_n3 = next(r for r in refreshed if r["code"] == "top_n_by_dim")
+        assert top_n3["domain"] == "unknown"
+        assert top_n3["insight_text"] == "核对各产品客户订单"
+        assert top_n3["created_at"] == top_n2["created_at"]
+
+        results[0].llm_insight = "older concurrent worker"
+        assert await save_materialization_results(
+            pool, TEST_UPLOAD, TEST_FACTORY, "unknown", results,
+            schema_version=TEMPLATE_SCHEMA_VERSION, refresh_stale=True,
+        ) == 0
+        assert await load_materialization_results(pool, TEST_UPLOAD, TEST_FACTORY) == refreshed
 
     finally:
         # Cleanup test rows

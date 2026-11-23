@@ -1,0 +1,17 @@
+{
+  "success": true,
+  "data": {
+    "content": [
+      {
+        "batchNumber": "DEMO-20261105-MB-001-5-WKS-af80abe9",
+        "materialName": "演示·250g食品盒",
+        "receiptQuantity": 2,
+        "unit": "个",
+        "status": "DEPLETED",
+        "receiptDate": "2026-11-10",
+        "inboundDate": "2026-11-10"
+      }
+    ],
+    "totalElements": 189
+  }
+}

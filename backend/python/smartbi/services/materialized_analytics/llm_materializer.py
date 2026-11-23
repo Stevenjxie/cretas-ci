@@ -33,6 +33,9 @@ import json
 import logging
 from typing import Any, Dict, List, Optional
 
+from smartbi_compat.tenant import TenantType
+
+from .tenant_profile import TEMPLATE_SCHEMA_VERSION
 from .templates.base import TemplateResult
 
 logger = logging.getLogger(__name__)
@@ -131,9 +134,15 @@ def _summarize_result_for_prompt(result: TemplateResult) -> Dict[str, Any]:
 def _build_prompt(
     payload: List[Dict[str, Any]],
     domain: str,
+    *,
+    verified_factory: bool = False,
 ) -> str:
     """Build the single aggregated user prompt."""
     blocks = json.dumps(payload, ensure_ascii=False, default=str, indent=None)
+    attribution = (
+        "每条都要有下一步动作，证据不足时给出核查方向"
+        if verified_factory else "每条都要有具体归因和下一步动作"
+    )
     return (
         f"业态领域: {domain}\n"
         f"下面是 {len(payload)} 个分析模块的预计算结果 (JSON 数组, 每个含 code / title / "
@@ -147,7 +156,7 @@ def _build_prompt(
         f'    ...\n'
         f'  }}\n'
         f'}}\n'
-        f"要求: insights 的 key 必须严格用上面给定的 code; 每条都要有具体归因和下一步动作; "
+        f"要求: insights 的 key 必须严格用上面给定的 code; {attribution}; "
         f"必须用大白话口语化、{'店长' if is_restaurant_domain(domain) else '车间主任'}一看就懂, "
         f"{'' if is_restaurant_domain(domain) else '这是工厂数据, 禁用门店/套餐/会员等餐饮用语; '}"
         f"严禁咨询黑话/抽象术语 (如「外溢效应」"
@@ -162,6 +171,7 @@ async def generate_llm_insights(
     factory_id: Optional[str] = None,
     *,
     cache_scope: AnalysisScope | None = None,
+    tenant_type: TenantType | None = None,
     data_version=None,
     cache_fields: dict | None = None,
 ) -> Optional[str]:
@@ -196,10 +206,21 @@ async def generate_llm_insights(
         _summarize_result_for_prompt(r)
         for r in applicable[:_MAX_TEMPLATES_IN_PROMPT]
     ]
-    prompt = _build_prompt(prompt_payload, domain)
+    verified_factory = tenant_type is not None and tenant_type.is_factory_tenant
+    prompt = (_build_prompt(prompt_payload, domain, verified_factory=True)
+              if verified_factory else _build_prompt(prompt_payload, domain))
     system_role = system_role_for(domain)
-    key = result_key(cache_scope, "materialized-summary", (data_version, prompt_payload, domain, system_role),
-                     prompt_version="materialized-summary-v1", model_version="insights-routing-v1")
+    inputs = (data_version, prompt_payload, domain, system_role)
+    prompt_version = "materialized-summary-v1"
+    if verified_factory:
+        system_role += (
+            "用食品制造和批发销售场景解读，围绕产品、客户、渠道、订单和交付。"
+            "销售波动须有数据才能归因，可建议核对客户订单、交付批次或渠道销售记录。"
+        )
+        inputs = (data_version, prompt_payload, domain, system_role, tenant_type.value)
+        prompt_version = f"materialized-summary-v{TEMPLATE_SCHEMA_VERSION}"
+    key = result_key(cache_scope, "materialized-summary", inputs,
+                     prompt_version=prompt_version, model_version="insights-routing-v1")
     async with analysis_result(key) as cached:
         if cached.entry.hit:
             value = cached.entry.value
