@@ -2,6 +2,7 @@ package com.cretas.aims.exception;
 
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.enums.ErrorCode;
+import com.cretas.aims.i18n.ErrorMessages;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -63,27 +64,36 @@ public class GlobalExceptionHandler {
     // tableName → (中文模块名, 前端路由, filterParam)
     // route 必须对照 router/index.ts 真实存在的路由; 拿不准的保持 null (fallback 裸表名)
     // =====================================================================
-    private record FkModuleMeta(String moduleName, String targetRoute, String filterParam) {}
+    private record FkModuleMeta(String moduleKey, String targetRoute, String filterParam) {
+        String moduleName() {
+            return ErrorMessages.text("fk.module." + moduleKey);
+        }
+    }
+
+    /** Catalog lookup in the language of the current request (zh-CN when none is bound). */
+    private static String msg(String key, String... params) {
+        return ErrorMessages.text(key, params);
+    }
 
     private static final Map<String, FkModuleMeta> FK_MODULE_MAP = Map.ofEntries(
         // 生产 BOM
-        Map.entry("conversion_change_history", new FkModuleMeta("换算变更历史", "/production/conversions", "conversionId")),
-        Map.entry("bom_recipe_items",           new FkModuleMeta("BOM 配方明细", "/production/bom", "recipeId")),
-        Map.entry("bom_recipes",                new FkModuleMeta("BOM 配方",     "/production/bom", null)),
+        Map.entry("conversion_change_history", new FkModuleMeta("conversion_change_history", "/production/conversions", "conversionId")),
+        Map.entry("bom_recipe_items",           new FkModuleMeta("bom_recipe_items", "/production/bom", "recipeId")),
+        Map.entry("bom_recipes",                new FkModuleMeta("bom_recipes",     "/production/bom", null)),
         // 仓储
-        Map.entry("raw_material_types",         new FkModuleMeta("原料类型字典", "/warehouse/material-types", null)),
-        Map.entry("product_types",              new FkModuleMeta("SKU 管理",     "/system/products", null)),
+        Map.entry("raw_material_types",         new FkModuleMeta("raw_material_types", "/warehouse/material-types", null)),
+        Map.entry("product_types",              new FkModuleMeta("product_types",     "/system/products", null)),
         // 采购
-        Map.entry("suppliers",                  new FkModuleMeta("供应商管理",   "/procurement/suppliers", null)),
-        Map.entry("inquiry_quote_supplier_prices", new FkModuleMeta("核价供应商报价", "/procurement/inquiry-quotes", "inquiryQuoteId")),
+        Map.entry("suppliers",                  new FkModuleMeta("suppliers",   "/procurement/suppliers", null)),
+        Map.entry("inquiry_quote_supplier_prices", new FkModuleMeta("inquiry_quote_supplier_prices", "/procurement/inquiry-quotes", "inquiryQuoteId")),
         // 销售
-        Map.entry("customers",                  new FkModuleMeta("客户管理",     "/sales/customers", null)),
-        Map.entry("customer_sales_user_history",new FkModuleMeta("客户归属历史", "/sales/customers", null)),
-        Map.entry("sales_opportunities",        new FkModuleMeta("CRM 商机",     "/crm/opportunity", "customerId")),
+        Map.entry("customers",                  new FkModuleMeta("customers",     "/sales/customers", null)),
+        Map.entry("customer_sales_user_history",new FkModuleMeta("customer_sales_user_history", "/sales/customers", null)),
+        Map.entry("sales_opportunities",        new FkModuleMeta("sales_opportunities",     "/crm/opportunity", "customerId")),
         // 质量
-        Map.entry("quality_return_orders",      new FkModuleMeta("质检退回单",   "/quality/returns", "qualityInspectionId")),
+        Map.entry("quality_return_orders",      new FkModuleMeta("quality_return_orders",   "/quality/returns", "qualityInspectionId")),
         // 财务
-        Map.entry("accounts",                   new FkModuleMeta("会计科目",     "/finance/ar-ap", null))
+        Map.entry("accounts",                   new FkModuleMeta("accounts",     "/finance/ar-ap", null))
     );
 
     /**
@@ -107,7 +117,7 @@ public class GlobalExceptionHandler {
     private ApiResponse<?> buildSanitizedResponse(ErrorCode errorCode, String traceId) {
         String message = errorCode.getUserMessage();
         if (traceId != null) {
-            message = message + " (追踪码: " + traceId + ")";
+            message = message + " " + msg("trace.suffix", "traceId", traceId);
         }
         return ApiResponse.error(errorCode.getHttpStatus(), message);
     }
@@ -178,7 +188,7 @@ public class GlobalExceptionHandler {
         body.setTimestamp(java.time.LocalDateTime.now());
         body.setErrorCode("BOM_YIELD_STALE");
         body.setSeverity("warning");
-        body.setActionHint("请重新点击「预览」获取最新建议值，然后再次应用");
+        body.setActionHint(msg("bomYieldStale.hint"));
         return org.springframework.http.ResponseEntity
                 .status(org.springframework.http.HttpStatus.CONFLICT)
                 .body(body);
@@ -329,7 +339,7 @@ public class GlobalExceptionHandler {
                 .map(FieldError::getField).findFirst().orElse(null);
         if (firstField != null) {
             return ApiResponse.errorWithHint(400, message,
-                    "请检查「" + firstField + "」字段", "error", firstField);
+                    msg("validation.fieldHint", "field", firstField), "error", firstField);
         }
         return ApiResponse.error(400, message);
     }
@@ -350,17 +360,17 @@ public class GlobalExceptionHandler {
     private static String formatFieldError(FieldError err) {
         String msg = err.getDefaultMessage();
         String field = err.getField();
-        if (msg == null) return "字段 '" + field + "' 校验失败";
+        if (msg == null) return msg("validation.fieldFailed", "field", field);
         // Common Bean Validation defaults — translate to Chinese + include field
         if ("must not be null".equals(msg) || "must not be blank".equals(msg) || "must not be empty".equals(msg)) {
-            return "字段 '" + field + "' 不能为空";
+            return msg("validation.fieldEmpty", "field", field);
         }
         // 数组/列表行项目 (e.g. "items[0].receivedQuantity") → 转成"第N行"人话前缀,
         // 让用户知道具体是表格里第几行填错, 而不是原始 Java 字段路径。
         Matcher indexed = INDEXED_FIELD_PATTERN.matcher(field);
         if (indexed.matches()) {
             int rowIndex = Integer.parseInt(indexed.group(1));
-            return "第" + (rowIndex + 1) + "行：" + msg;
+            return msg("validation.row", "row", String.valueOf(rowIndex + 1), "message", msg);
         }
         // Custom messages (entity/DTO provided @NotNull(message = "xxx不能为空")) 已经是
         // 自然中文语句, 拼接原始 Java 字段名 (camelCase, 有时含"."/"[]") 只会增加术语噪音,
@@ -383,7 +393,7 @@ public class GlobalExceptionHandler {
                 .filter(m -> m != null)
                 .collect(Collectors.joining(", "));
         if (message.isEmpty()) {
-            message = "参数校验失败";
+            message = msg("validation.paramsFailed");
         }
         log.warn("Controller 参数校验失败: {}", message);
         return ApiResponse.error(400, message);
@@ -431,9 +441,9 @@ public class GlobalExceptionHandler {
             String validValues = java.util.Arrays.stream(enumConstants)
                     .map(Object::toString)
                     .collect(Collectors.joining(", "));
-            message = String.format("参数 '%s' 的值 '%s' 无效，有效值为: %s", paramName, invalidValue, validValues);
+            message = msg("param.enumInvalid", "name", paramName, "value", invalidValue, "valid", validValues);
         } else {
-            message = String.format("参数 '%s' 的值 '%s' 类型不匹配", paramName, invalidValue);
+            message = msg("param.typeMismatch", "name", paramName, "value", invalidValue);
         }
 
         log.warn("参数类型不匹配: {}", message);
@@ -454,7 +464,7 @@ public class GlobalExceptionHandler {
         // 检查消息是否安全
         String message = isSafeMessage(e.getMessage()) ? e.getMessage() : ErrorCode.PARAM_INVALID.getUserMessage();
         ApiResponse<?> resp = ApiResponse.error(400, message);
-        resp.setActionHint("请检查输入字段后重试");
+        resp.setActionHint(msg("illegalArgument.hint"));
         resp.setSeverity("warning");
         return resp;
     }
@@ -501,20 +511,21 @@ public class GlobalExceptionHandler {
             return ApiResponse.errorWithCode(
                     409,
                     "OPTIMISTIC_LOCK_CONFLICT",
-                    LINE_SCHEDULE_CONFLICT_MESSAGE,
-                    "请刷新排程，看过别人的修改后再改",
+                    msg("lineSchedule.message"),
+                    msg("lineSchedule.hint"),
                     "warning");
         }
         return ApiResponse.errorWithCode(
                 409,
                 "OPTIMISTIC_LOCK_CONFLICT",
-                "数据已被其他用户修改，请刷新后重试",
-                "请刷新页面查看最新数据后再编辑",
+                msg("optimisticLock.message"),
+                msg("optimisticLock.hint"),
                 "warning");
     }
 
     /** 产线排程 (line_schedules, @Version) 被别人先改了: 给用户看得懂的一句。 */
-    public static final String LINE_SCHEDULE_CONFLICT_MESSAGE = "排程已被别人修改，请刷新后再改";
+    /** zh-CN text of the schedule conflict message (the language a request without a locale gets). */
+    public static final String LINE_SCHEDULE_CONFLICT_MESSAGE = ErrorMessages.textIn("zh-CN", "lineSchedule.message");
 
     /**
      * JDBC 批量写 (生产 hibernate.jdbc.batch_size=100 + batch_versioned_data=true) 下 Hibernate 抛的是不带实体名的
@@ -570,7 +581,7 @@ public class GlobalExceptionHandler {
         // 检查消息是否安全
         String message = isSafeMessage(e.getMessage()) ? e.getMessage() : ErrorCode.STATE_CONFLICT.getUserMessage();
         ApiResponse<?> resp = ApiResponse.error(409, message);
-        resp.setActionHint("请刷新页面查看最新状态后再操作");
+        resp.setActionHint(msg("illegalState.hint"));
         resp.setSeverity("warning");
         return resp;
     }
@@ -589,12 +600,12 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.CONFLICT)
     public ApiResponse<?> handleDuplicateKeyException(org.springframework.dao.DuplicateKeyException e) {
         log.warn("重复提交拒绝: {}", e.getMessage());
-        String msg = isSafeMessage(e.getMessage()) ? e.getMessage() : "数据已存在，请勿重复提交";
+        String msg = isSafeMessage(e.getMessage()) ? e.getMessage() : msg("duplicate.message");
         // R27 P4 (reviewer #15 IMPORTANT-2 wording fix): pre-fix actionHint mentioned
         // "刷新列表确认" which sounds like optimistic-lock refresh suggestion. DuplicateKey
         // is "user submitted same data twice" — refresh doesn't help, the data is committed.
         // Replace with action-oriented hint: "请检查表单或返回列表查看已存在记录".
-        return ApiResponse.errorWithHint(409, msg, "请检查表单内容,或返回列表查看已存在记录", "warning", null);
+        return ApiResponse.errorWithHint(409, msg, msg("duplicate.hintForm"), "warning", null);
     }
 
     /**
@@ -610,13 +621,9 @@ public class GlobalExceptionHandler {
     /** 唯一约束冲突的用户可见文案; 不含任何数据库列名。 */
     record UniqueConflictText(String message, String actionHint, String hintTarget) {}
 
-    private static final java.util.Map<String, String> UNIQUE_COLUMN_LABELS = java.util.Map.of(
-            "code", "编码",
-            "name", "名称",
-            "phone", "手机号",
-            "username", "用户名",
-            "batch_number", "批次号",
-            "employee_code", "工号");
+    /** Columns with a user-facing label in the catalog (key {@code unique.label.<column>}). */
+    private static final java.util.Set<String> UNIQUE_COLUMN_LABELS = java.util.Set.of(
+            "code", "name", "phone", "username", "batch_number", "employee_code");
 
     /**
      * 把 PG 报的唯一约束列 (如 "factory_id, code") 翻成用户语言。租户列 factory_id 不属于用户可改字段, 先剔除;
@@ -638,20 +645,21 @@ public class GlobalExceptionHandler {
                 break;
             }
         }
-        String label = field == null ? null : UNIQUE_COLUMN_LABELS.get(field);
+        String label = field != null && UNIQUE_COLUMN_LABELS.contains(field)
+                ? msg("unique.label." + field) : null;
         if ("code".equals(field)) {
             if (PRODUCT_CODE_UNIQUE_CONSTRAINT.equalsIgnoreCase(constraintName)) {
-                return new UniqueConflictText("编码已存在，请换一个编码或留空自动生成",
-                        "请换一个编码，或留空由系统自动生成", "code");
+                return new UniqueConflictText(msg("unique.codeAuto.message"),
+                        msg("unique.codeAuto.hint"), "code");
             }
-            return new UniqueConflictText("编码已存在，请换一个编码", "请换一个编码", "code");
+            return new UniqueConflictText(msg("unique.code.message"), msg("unique.code.hint"), "code");
         }
         if (label != null) {
-            return new UniqueConflictText("数据已存在，请勿重复提交",
-                    "请检查「" + label + "」是否已存在，或返回列表查看已存在记录", field);
+            return new UniqueConflictText(msg("duplicate.message"),
+                    msg("unique.field.hint", "label", label), field);
         }
-        return new UniqueConflictText("数据已存在，请勿重复提交",
-                "请检查表单中的唯一字段是否已存在,或返回列表查看已存在记录", null);
+        return new UniqueConflictText(msg("duplicate.message"),
+                msg("duplicate.hintUniqueField"), null);
     }
 
     @ExceptionHandler(DataIntegrityViolationException.class)
@@ -669,8 +677,8 @@ public class GlobalExceptionHandler {
             log.warn("[{}] 库存超扣被 DB CHECK 拦截: method={}, raw={}", traceId, method,
                     raw.split("\n")[0]);
             ApiResponse<?> resp = ApiResponse.errorWithCode(409, "BATCH_OVER_CONSUMED",
-                    "库存超扣: 已用 + 预留 超过该批次收货量, 操作被拒绝",
-                    "请核对消耗/预留数量, 或先补充该原料批次库存", "error");
+                    msg("batchOverConsumed.message"),
+                    msg("batchOverConsumed.hint"), "error");
             resp.setHintTarget("原料批次");
             return resp;
         }
@@ -699,7 +707,7 @@ public class GlobalExceptionHandler {
         String actionHint;
         String hintTarget = null;
         if (isUniqueViolation) {
-            message = "数据已存在，请勿重复提交";
+            message = msg("duplicate.message");
             // R27 P4 (reviewer #15 IMPORTANT-2): same wording fix as DuplicateKey above —
             // "刷新列表确认" implied opt-lock semantics. Unique violation is "field uniqueness
             // exhausted by prior commit" — user should check form, not refresh.
@@ -721,7 +729,7 @@ public class GlobalExceptionHandler {
                 actionHint = text.actionHint();
                 hintTarget = text.hintTarget();
             } else {
-                actionHint = "请检查表单中的唯一字段是否已存在,或返回列表查看已存在记录";
+                actionHint = msg("duplicate.hintUniqueField");
             }
         } else if (isFkViolation) {
             // BUG-1: HTTP-method-aware dispatch. PG 的 referenced 关系在 FK 错误消息里:
@@ -737,8 +745,8 @@ public class GlobalExceptionHandler {
 
             if ("POST".equalsIgnoreCase(method)) {
                 // CREATE: 引用了不存在的目标资源
-                message = "新建失败: 关联资源不存在";
-                actionHint = "请确认所引用的关联数据已存在再重试";
+                message = msg("fk.create.message");
+                actionHint = msg("fk.create.hint");
                 if (mTarget.find()) {
                     String target = mTarget.group(1);
                     // 优先翻成中文模块名 + 指路; 没映射才回落裸表名(原行为)。
@@ -746,29 +754,29 @@ public class GlobalExceptionHandler {
                     // 「关联资源「product_types」不存在」, 用户无从知道该去哪修。
                     FkModuleMeta meta = FK_MODULE_MAP.get(target);
                     if (meta != null) {
-                        message = "新建失败: 引用的「" + meta.moduleName() + "」数据不存在";
-                        actionHint = "请到「" + meta.moduleName() + "」确认该数据是否已被删除，补建后再重试";
+                        message = msg("fk.create.module.message", "module", meta.moduleName());
+                        actionHint = msg("fk.create.module.hint", "module", meta.moduleName());
                         hintTarget = meta.targetRoute();
                     } else {
-                        message = "新建失败: 关联资源「" + target + "」不存在";
-                        actionHint = "请确认「" + target + "」已存在再重试";
+                        message = msg("fk.create.table.message", "table", target);
+                        actionHint = msg("fk.create.table.hint", "table", target);
                         hintTarget = target;
                     }
                 }
             } else if ("PUT".equalsIgnoreCase(method) || "PATCH".equalsIgnoreCase(method)) {
                 // UPDATE: 引用的资源在并发删除后失效
-                message = "更新失败: 关联资源已失效";
-                actionHint = "请刷新页面后重新选择有效的关联数据";
+                message = msg("fk.update.message");
+                actionHint = msg("fk.update.hint");
                 if (mTarget.find()) {
                     String target = mTarget.group(1);
                     FkModuleMeta meta = FK_MODULE_MAP.get(target);
                     if (meta != null) {
-                        message = "更新失败: 引用的「" + meta.moduleName() + "」数据已失效";
-                        actionHint = "请刷新页面后重新选择；若该数据已被删除，请到「" + meta.moduleName() + "」补建";
+                        message = msg("fk.update.module.message", "module", meta.moduleName());
+                        actionHint = msg("fk.update.module.hint", "module", meta.moduleName());
                         hintTarget = meta.targetRoute();
                     } else {
-                        message = "更新失败: 关联资源「" + target + "」已失效";
-                        actionHint = "请刷新页面后重新选择「" + target + "」";
+                        message = msg("fk.update.table.message", "table", target);
+                        actionHint = msg("fk.update.table.hint", "table", target);
                         hintTarget = target;
                     }
                 }
@@ -781,8 +789,8 @@ public class GlobalExceptionHandler {
                     FkModuleMeta meta = FK_MODULE_MAP.get(referencingTable);
                     if (meta != null) {
                         // 命中: 中文模块名 + 导航 route + FK_BLOCK errorCode
-                        message = "无法删除: 该数据被「" + meta.moduleName() + "」引用，请先处理相关数据";
-                        actionHint = "前往「" + meta.moduleName() + "」处理引用后再删除";
+                        message = msg("fk.delete.module.message", "module", meta.moduleName());
+                        actionHint = msg("fk.delete.module.hint", "module", meta.moduleName());
                         hintTarget = meta.targetRoute();
                         // 使用 errorWithCode builder 追加 FK_BLOCK + targetRoute
                         ApiResponse<?> resp = ApiResponse.errorWithCode(409, "FK_BLOCK", message, actionHint, "warning");
@@ -790,19 +798,19 @@ public class GlobalExceptionHandler {
                         return resp;
                     } else {
                         // 未命中: fallback 裸表名 (原有行为)
-                        message = "无法删除: 该数据仍被 " + referencingTable + " 引用，请先处理相关数据";
-                        actionHint = "先处理引用该数据的相关记录后再删除";
+                        message = msg("fk.delete.table.message", "table", referencingTable);
+                        actionHint = msg("fk.delete.hint");
                         hintTarget = referencingTable;
                     }
                 } else {
                     // 无法从错误消息提取 referenced 表名 (非 PG / 旧驱动)
-                    message = "无法删除: 该数据仍被其他记录引用";
-                    actionHint = "先处理引用该数据的相关记录后再删除";
+                    message = msg("fk.delete.other.message");
+                    actionHint = msg("fk.delete.hint");
                 }
             }
         } else {
             message = ErrorCode.DATA_INTEGRITY_ERROR.getUserMessage();
-            actionHint = "请联系管理员检查数据,traceId=" + traceId;
+            actionHint = msg("dataIntegrity.hint", "traceId", traceId);
         }
         return ApiResponse.errorWithHint(409, message, actionHint, "warning", hintTarget);
     }
@@ -825,7 +833,7 @@ public class GlobalExceptionHandler {
         if (root instanceof PropertyValueException pve) {
             log.warn("[{}] 必填字段缺失: entity={}, property={}", traceId,
                 pve.getEntityName(), pve.getPropertyName());
-            return ApiResponse.error(400, "必填字段缺失: " + pve.getPropertyName());
+            return ApiResponse.error(400, msg("dataAccess.required", "property", pve.getPropertyName()));
         }
         // `root` 现在是异常链最深层 (非 PropertyValueException). 记最深层 cause 而非顶层 wrapper,
         // 否则真因被掩盖 —— 2026-06-14 报损 list 400 排查踩过: 顶层 e.getMessage() 只是泛化 wrapper,
@@ -836,9 +844,9 @@ public class GlobalExceptionHandler {
         // 枚举/格式转换失败 = 存储数据值越出允许范围, 不是"用户请求参数"问题 → 给更准确的提示 + traceId
         // (泛化的 "请求参数不符合要求" 对这种数据层问题极具误导性).
         if (rootMsg.contains("No enum constant") || rootMsg.contains("Unknown name value")) {
-            return ApiResponse.error(400, "数据字段值不在允许范围 (枚举/格式越界)，请联系管理员排查 [" + traceId + "]");
+            return ApiResponse.error(400, msg("dataAccess.enum", "traceId", traceId));
         }
-        return ApiResponse.error(400, "请求参数不符合要求");
+        return ApiResponse.error(400, msg("dataAccess.invalid"));
     }
 
     /**
@@ -919,7 +927,7 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     public ApiResponse<?> handleMissingServletRequestParameterException(MissingServletRequestParameterException e) {
         log.warn("缺少请求参数: {}", e.getParameterName());
-        return ApiResponse.error(400, "缺少必要参数: " + e.getParameterName());
+        return ApiResponse.error(400, msg("request.missingParam", "name", e.getParameterName()));
     }
 
     /**
@@ -957,15 +965,15 @@ public class GlobalExceptionHandler {
         if ("Authorization".equalsIgnoreCase(headerName)) {
             // 401 — likely a cookie-only web client hitting a controller that requires Bearer header.
             // Symptom: pre-fix UI saw 500 "系统处理异常"; post-fix UI sees 401 "请重新登录" + sticky toast.
-            ApiResponse<?> resp = ApiResponse.error(401, "未授权，请重新登录");
-            resp.setActionHint("会话已过期或未登录, 请重新登录");
+            ApiResponse<?> resp = ApiResponse.error(401, msg("request.missingHeaderAuth.message"));
+            resp.setActionHint(msg("request.missingHeaderAuth.hint"));
             resp.setSeverity("error");
             return org.springframework.http.ResponseEntity
                     .status(HttpStatus.UNAUTHORIZED).body(resp);
         }
         return org.springframework.http.ResponseEntity
                 .status(HttpStatus.BAD_REQUEST)
-                .body(ApiResponse.error(400, "缺少必要请求头: " + headerName));
+                .body(ApiResponse.error(400, msg("request.missingHeader", "name", headerName)));
     }
 
     /**
@@ -978,7 +986,7 @@ public class GlobalExceptionHandler {
     public ApiResponse<?> handleMissingServletRequestPartException(
             org.springframework.web.multipart.support.MissingServletRequestPartException e) {
         log.warn("缺少 multipart 请求部分: {}", e.getRequestPartName());
-        return ApiResponse.error(400, "缺少必要文件字段: " + e.getRequestPartName());
+        return ApiResponse.error(400, msg("request.missingPart", "name", e.getRequestPartName()));
     }
 
     /**
@@ -1081,15 +1089,15 @@ public class GlobalExceptionHandler {
             java.util.regex.Matcher fieldM = java.util.regex.Pattern
                 .compile("\\[\"([^\"]+)\"\\](?!.*\\[\")").matcher(msg); // last [""] in chain
             if (fieldM.find()) fieldName = fieldM.group(1);
-            StringBuilder userMsg = new StringBuilder("字段");
-            if (!fieldName.isEmpty()) userMsg.append(" '").append(fieldName).append("' ");
-            userMsg.append("类型不正确");
-            if (!expectedType.isEmpty()) userMsg.append("，期望 ").append(expectedType);
-            if (!badValue.isEmpty()) userMsg.append("，收到 \"").append(badValue).append("\"");
+            String expected = expectedType.isEmpty() ? "" : msg("body.expected", "type", expectedType);
+            String actual = badValue.isEmpty() ? "" : msg("body.actual", "value", badValue);
+            String userMsg = fieldName.isEmpty()
+                    ? msg("body.typeMismatch.noField", "expected", expected, "actual", actual)
+                    : msg("body.typeMismatch.field", "field", fieldName, "expected", expected, "actual", actual);
             String hint = fieldName.isEmpty()
-                    ? "请检查表单字段类型后重新提交"
-                    : "请检查「" + fieldName + "」字段的值";
-            return ApiResponse.errorWithHint(400, userMsg.toString(), hint, "error",
+                    ? msg("body.hintNoField")
+                    : msg("body.hintField", "field", fieldName);
+            return ApiResponse.errorWithHint(400, userMsg, hint, "error",
                     fieldName.isEmpty() ? null : fieldName);
         }
         // ===== Universal catch-all (六扇门 F006 soak 2026-06-16): 终结 whack-a-mole =====
@@ -1106,17 +1114,17 @@ public class GlobalExceptionHandler {
             boolean emptyStringCoerce = msg.contains("Cannot coerce empty String")
                     || msg.contains("empty String (\"\")");
             if (!fieldName.isEmpty()) {
-                String userMsg = "字段 '" + fieldName + "' 格式不正确"
-                        + (emptyStringCoerce ? "（空值；请填写有效内容，或不传该字段）" : "");
+                String userMsg = msg("body.fieldFormat", "field", fieldName,
+                        "emptyNote", emptyStringCoerce ? msg("body.emptyNote") : "");
                 return ApiResponse.errorWithHint(400, userMsg,
-                        "请检查「" + fieldName + "」字段的值", "error", fieldName);
+                        msg("body.hintField", "field", fieldName), "error", fieldName);
             }
             if (emptyStringCoerce) {
-                return ApiResponse.errorWithHint(400, "某字段提交了空值导致格式错误",
-                        "请检查留空的字段：必填项请填写，可选项请勿传空字符串", "error", null);
+                return ApiResponse.errorWithHint(400, msg("body.empty.message"),
+                        msg("body.empty.hint"), "error", null);
             }
         }
-        return ApiResponse.error(400, "请求格式不正确，请检查JSON格式");
+        return ApiResponse.error(400, msg("body.unreadable"));
     }
 
     /**
@@ -1143,20 +1151,20 @@ public class GlobalExceptionHandler {
         String hint;
         String safeValue = value == null ? "" : value;
         if (safeValue.contains("T")) {
-            hint = "请去掉时间部分, 使用纯日期格式 yyyy-MM-dd (例: 2026-05-01), 不要带 T 时间后缀";
+            hint = msg("date.hint.time");
         } else if (safeValue.contains("+") || (safeValue.endsWith("Z") && safeValue.length() > 1)) {
-            hint = "请去掉时区偏移, 使用纯日期格式 yyyy-MM-dd (例: 2026-05-01)";
+            hint = msg("date.hint.timezone");
         } else if (safeValue.matches("\\d{4}-\\d{2}-\\d{2}")) {
             // looks like proper format but invalid day (e.g. 2023-02-29 leap, 2026-02-30 day-of-month)
-            hint = "日期值无效, 请检查月份/日期是否合法 (例: 2023-02-29 不是有效日期, 2023 非闰年)";
+            hint = msg("date.hint.invalid");
         } else {
-            hint = "请使用 yyyy-MM-dd 格式 (例: 2026-05-01)";
+            hint = msg("date.hint.format");
         }
-        String fieldHint = safeValue.isEmpty() ? "" : "（值: \"" + safeValue + "\"）";
+        String fieldHint = safeValue.isEmpty() ? "" : msg("date.value", "value", safeValue);
         log.debug("Date parse error routed (value=\"{}\", hint=\"{}\", cause=\"{}\")",
                 safeValue, hint, fallbackHintContext);
         return ApiResponse.errorWithCode(400, "VALIDATION",
-                "日期格式不正确" + fieldHint,
+                msg("date.message", "value", fieldHint),
                 hint, "warning");
     }
 
@@ -1167,7 +1175,7 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.METHOD_NOT_ALLOWED)
     public ApiResponse<?> handleHttpRequestMethodNotSupportedException(HttpRequestMethodNotSupportedException e) {
         log.warn("不支持的请求方法: {}", e.getMethod());
-        return ApiResponse.error(405, "不支持的请求方法: " + e.getMethod());
+        return ApiResponse.error(405, msg("method.notSupported", "method", e.getMethod()));
     }
 
     /**
@@ -1183,7 +1191,7 @@ public class GlobalExceptionHandler {
                 : e.getSupportedMediaTypes().toString();
         String actual = e.getContentType() != null ? e.getContentType().toString() : "(empty)";
         log.warn("不支持的 Content-Type: 实际={}, 期望={}", actual, supported);
-        return ApiResponse.error(415, "不支持的 Content-Type (" + actual + "), 请改用: " + supported);
+        return ApiResponse.error(415, msg("media.notSupported", "actual", actual, "supported", supported));
     }
 
     /**
@@ -1193,7 +1201,7 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.NOT_FOUND)
     public ApiResponse<?> handleNoHandlerFoundException(NoHandlerFoundException e) {
         log.warn("请求路径不存在: {}", e.getRequestURL());
-        return ApiResponse.error(404, "请求的接口不存在");
+        return ApiResponse.error(404, msg("route.notFound"));
     }
 
     /**
@@ -1219,7 +1227,7 @@ public class GlobalExceptionHandler {
         } else {
             log.debug("Non-API 404 (scanner/probe): method={}, path={}", request.getMethod(), path);
         }
-        return ApiResponse.error(404, "请求的资源不存在");
+        return ApiResponse.error(404, msg("resource.notFound"));
     }
 
     // ==================== 空指针和运行时异常 - 需严格脱敏 ====================
@@ -1264,7 +1272,7 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     public ApiResponse<?> handleNumberFormatException(NumberFormatException e) {
         log.warn("数字格式异常: {}", e.getMessage());
-        return ApiResponse.error(400, "数字格式不正确");
+        return ApiResponse.error(400, msg("number.format"));
     }
 
     /**
@@ -1310,10 +1318,10 @@ public class GlobalExceptionHandler {
     public ApiResponse<?> handleMultipartException(MultipartException e) {
         if (isClientAbort(e)) {
             log.warn("客户端中断上传 (EOF/ClientAbort): {}", e.getMessage());
-            return ApiResponse.error(400, "上传被中断");
+            return ApiResponse.error(400, msg("upload.aborted"));
         }
         log.warn("Multipart 请求解析失败: {}", e.getMessage());
-        return ApiResponse.error(400, "上传格式错误");
+        return ApiResponse.error(400, msg("upload.badFormat"));
     }
 
     /**
@@ -1390,8 +1398,8 @@ public class GlobalExceptionHandler {
         log.warn("[{}] 事务回滚 (rollback-only / 事务系统异常): {}", traceId, e.getMessage(), e);
         return ApiResponse.errorWithHint(
                 409,
-                "操作未能完成，请刷新后重试",
-                "若问题持续，请联系管理员排查 (追踪码: " + traceId + ")",
+                msg("tx.rollback.message"),
+                msg("tx.rollback.hint", "traceId", traceId),
                 "warning",
                 null);
     }
@@ -1408,7 +1416,7 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiResponse<?>> handleResponseStatusException(ResponseStatusException e) {
         int status = e.getStatusCode().value();
         String reason = e.getReason();
-        String message = reason == null || reason.isBlank() ? "请求处理失败" : reason;
+        String message = reason == null || reason.isBlank() ? msg("http.failed") : reason;
         log.warn("受控 HTTP 异常: status={}, reason={}", status, message);
         return ResponseEntity.status(e.getStatusCode())
                 .headers(e.getHeaders())
