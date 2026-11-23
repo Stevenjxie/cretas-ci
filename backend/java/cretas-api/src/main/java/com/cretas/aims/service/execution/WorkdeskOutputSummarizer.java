@@ -191,12 +191,9 @@ public class WorkdeskOutputSummarizer {
         // 换成只由 resultData 拼出来的确定性摘要 (by construction 只含工具数)。
         // ⚠️ 提示词里那句「不要编造」管不住这件事 —— 生产上它确实写过「比上月增长 43568.21%」。
         if (summary != null && !summary.isBlank()) {
-            String checked = numberProvenance.enforce(PROVENANCE_SITE,
-                    AiOutputLanguage.numbersForProvenance(summary, language),
+            summary = numberProvenance.enforceWithUnits(PROVENANCE_SITE, summary, language,
                     () -> buildDeterministicFallback(resultData, response, PROVENANCE_FALLBACK_HEADER),
                     stripUnderscoreKeys(resultData)).text();
-            if (!foreign) summary = checked;
-            else if (!checked.equals(AiOutputLanguage.numbersForProvenance(summary, language))) summary = null;
         }
         if (summary == null || summary.isBlank()) {
             if (foreign) {

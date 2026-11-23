@@ -1,5 +1,6 @@
 package com.cretas.aims.ai.grounding;
 
+import com.cretas.aims.i18n.AiOutputLanguage;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.MeterRegistry;
 import lombok.extern.slf4j.Slf4j;
@@ -179,6 +180,7 @@ public class FactoryNumberProvenance {
 
     /** 句子边界 (删句用)。 */
     private static final Pattern SENTENCE_END = Pattern.compile("[。！？!?；;\\n]");
+    private static final Pattern FOREIGN_SENTENCE_END = Pattern.compile("[。！？!?；;\\n]|\\.(?=\\s|$)");
 
     private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
     private static final ObjectMapper POJO_MAPPER = new ObjectMapper().findAndRegisterModules();
@@ -206,7 +208,51 @@ public class FactoryNumberProvenance {
         if (answer == null || answer.isBlank()) {
             return record(site, new Result(answer, Decision.NO_NUMBERS, new Audit(List.of(), 0)));
         }
-        Audit audit = audit(answer, sources);
+        return resolve(site, answer, deterministicFallback, audit(answer, sources));
+    }
+
+    /** Use exact weight/money evidence from structured tool results at the workdesk summary boundary. */
+    public Result enforceWithUnits(String site, String answer, String language,
+                                   Supplier<String> deterministicFallback, Object... sources) {
+        if (answer == null || answer.isBlank()) {
+            return enforce(site, answer, deterministicFallback, sources);
+        }
+        String normalized = AiOutputLanguage.numbersForProvenance(answer, language);
+        List<NumberToken> tokens = extract(normalized);
+        List<NumberSourceUnits.Kind> kinds = new ArrayList<>(tokens.size());
+        NumberSourceUnits units = new NumberSourceUnits();
+        for (NumberToken token : tokens) {
+            NumberSourceUnits.Kind kind = NumberSourceUnits.answerKind(normalized, token);
+            kinds.add(kind);
+            units.expect(token.value(), kind);
+        }
+        Set<BigDecimal> pool = sourceNumbers(units.hasExpectations() ? units : null, sources);
+        List<Verdict> verdicts = new ArrayList<>(tokens.size());
+        boolean legacyUnsourced = false;
+        boolean unitConflict = false;
+        for (int i = 0; i < tokens.size(); i++) {
+            NumberToken token = tokens.get(i);
+            BigDecimal value = token.value();
+            String rule = units.hasExactMatch(value) ? "same-value" : match(token, pool);
+            boolean conflict = units.conflicts(value, kinds.get(i));
+            legacyUnsourced |= rule == null;
+            unitConflict |= conflict;
+            verdicts.add(new Verdict(token, conflict ? null : rule));
+        }
+        Audit audit = new Audit(Collections.unmodifiableList(verdicts), pool.size());
+        if (!AiOutputLanguage.foreign(language)) {
+            return resolve(site, answer, deterministicFallback, audit);
+        }
+        if (unitConflict && !legacyUnsourced) {
+            return record(site, new Result(redact(answer, audit.unsourced(), language), Decision.REDACTED, audit));
+        }
+        Result checked = resolve(site, normalized, deterministicFallback, audit);
+        // Keep the established localized response for pre-existing provenance failures.
+        return new Result(checked.text().equals(normalized) ? answer : AiOutputLanguage.unavailable(language),
+                checked.decision(), audit);
+    }
+
+    private Result resolve(String site, String answer, Supplier<String> deterministicFallback, Audit audit) {
         if (audit.counted() == 0) {
             return record(site, new Result(answer, Decision.NO_NUMBERS, audit));
         }
@@ -318,9 +364,13 @@ public class FactoryNumberProvenance {
 
     /** 工具产出里所有的数, 外加每个列表的长度。 */
     public Set<BigDecimal> sourceNumbers(Object... sources) {
+        return sourceNumbers(null, sources);
+    }
+
+    private Set<BigDecimal> sourceNumbers(NumberSourceUnits units, Object[] sources) {
         Set<BigDecimal> pool = new HashSet<>();
         if (sources != null) {
-            for (Object s : sources) walk(s, pool, 0);
+            for (Object s : sources) walk(s, pool, units, null, null, 0);
         }
         return pool;
     }
@@ -407,58 +457,88 @@ public class FactoryNumberProvenance {
     private static final int MIN_SIGNIFICANT_DIGITS_FOR_FREE_ROUNDING = 3;
     private static final BigDecimal MAX_ROUNDING_RELATIVE_ERROR = new BigDecimal("0.01");
 
-    @SuppressWarnings("unchecked")
-    private void walk(Object o, Set<BigDecimal> pool, int depth) {
+    private static void addSource(BigDecimal value, Set<BigDecimal> pool, NumberSourceUnits units,
+                                  Object field, Map<?, ?> row) {
+        pool.add(value);
+        if (units != null) units.record(value, field, row);
+    }
+
+    private void walk(Object o, Set<BigDecimal> pool, NumberSourceUnits units,
+                      Object field, Map<?, ?> row, int depth) {
         if (o == null || depth > 40) return;
         if (o instanceof Boolean || o instanceof Temporal || o instanceof Date || o instanceof Enum<?>) return;
         if (o instanceof BigDecimal bd) {
-            pool.add(bd);
+            addSource(bd, pool, units, field, row);
             return;
         }
         if (o instanceof Number n) {
             try {
-                pool.add(new BigDecimal(n.toString()));
+                addSource(new BigDecimal(n.toString()), pool, units, field, row);
             } catch (NumberFormatException ignored) {
                 // NaN / Infinity
             }
             return;
         }
         if (o instanceof CharSequence cs) {
-            for (NumberToken t : extract(cs.toString())) {
+            String text = cs.toString();
+            for (NumberToken t : extract(text)) {
                 pool.add(t.value());
-                if (t.multiplier().compareTo(BigDecimal.ONE) != 0) pool.add(t.mantissa());
+                if (units != null) units.recordText(t.value(), t, text, field, row);
+                if (t.multiplier().compareTo(BigDecimal.ONE) != 0) {
+                    pool.add(t.mantissa());
+                    if (units != null) units.recordText(t.mantissa(), t, text, field, row);
+                }
                 // 源里写「85%」, 正文写「0.85」: 同一个比率
-                if (t.percent()) pool.add(t.value().divide(HUNDRED));
+                if (t.percent()) {
+                    BigDecimal ratio = t.value().divide(HUNDRED);
+                    pool.add(ratio);
+                    if (units != null) units.recordText(ratio, t, text, field, row);
+                }
             }
             return;
         }
         if (o instanceof Map<?, ?> map) {
-            for (Object v : map.values()) walk(v, pool, depth + 1);
+            if (units == null) {
+                for (Object v : map.values()) walk(v, pool, null, null, null, depth + 1);
+            } else {
+                for (Map.Entry<?, ?> entry : map.entrySet()) {
+                    walk(entry.getValue(), pool, units, entry.getKey(), map, depth + 1);
+                }
+            }
             return;
         }
         if (o instanceof Collection<?> c) {
-            pool.add(BigDecimal.valueOf(c.size()));
-            for (Object v : c) walk(v, pool, depth + 1);
+            BigDecimal length = BigDecimal.valueOf(c.size());
+            pool.add(length);
+            if (units != null) units.recordLength(length);
+            for (Object v : c) walk(v, pool, units, null, null, depth + 1);
             return;
         }
         if (o.getClass().isArray()) {
             int len = Array.getLength(o);
-            pool.add(BigDecimal.valueOf(len));
-            for (int i = 0; i < len; i++) walk(Array.get(o, i), pool, depth + 1);
+            BigDecimal length = BigDecimal.valueOf(len);
+            pool.add(length);
+            if (units != null) units.recordLength(length);
+            for (int i = 0; i < len; i++) walk(Array.get(o, i), pool, units, null, null, depth + 1);
             return;
         }
         try {
-            walk(POJO_MAPPER.convertValue(o, Map.class), pool, depth + 1);
+            walk(POJO_MAPPER.convertValue(o, Map.class), pool, units, null, null, depth + 1);
         } catch (IllegalArgumentException e) {
-            walk(o.toString(), pool, depth + 1);
+            walk(o.toString(), pool, units, null, null, depth + 1);
         }
     }
 
     /** 删掉含无出处数字的句子 (以句末标点 / 换行为界), 末尾加说明。 */
     static String redact(String answer, List<Verdict> unsourced) {
+        return redact(answer, unsourced, "zh-CN");
+    }
+
+    private static String redact(String answer, List<Verdict> unsourced, String language) {
         List<int[]> sentences = new ArrayList<>();
         int start = 0;
-        Matcher m = SENTENCE_END.matcher(answer);
+        boolean foreign = AiOutputLanguage.foreign(language);
+        Matcher m = (foreign ? FOREIGN_SENTENCE_END : SENTENCE_END).matcher(answer);
         while (m.find()) {
             sentences.add(new int[]{start, m.end()});
             start = m.end();
@@ -466,10 +546,16 @@ public class FactoryNumberProvenance {
         if (start < answer.length()) sentences.add(new int[]{start, answer.length()});
 
         StringBuilder kept = new StringBuilder();
+        int auditStart = 0;
         for (int[] s : sentences) {
+            // Italian grouping separators are removed for the audit. Compare
+            // audit offsets while keeping the original sentence for display.
+            int auditEnd = "it-IT".equals(language)
+                    ? auditStart + AiOutputLanguage.numbersForProvenance(answer.substring(s[0], s[1]), language).length()
+                    : s[1];
             boolean dirty = false;
             for (Verdict v : unsourced) {
-                if (v.token().start() >= s[0] && v.token().start() < s[1]) {
+                if (v.token().start() >= auditStart && v.token().start() < auditEnd) {
                     dirty = true;
                     break;
                 }
@@ -479,13 +565,19 @@ public class FactoryNumberProvenance {
             } else if (answer.charAt(s[1] - 1) == '\n') {
                 kept.append('\n'); // 保留行结构
             }
+            auditStart = auditEnd;
         }
         String body = kept.toString().replaceAll("\\n{3,}", "\n\n").strip();
         String meaningful = body.replaceAll("[\\s#*\\-_>|:：。，,、]", "");
         if (meaningful.length() < MIN_REMAINING_CHARS) {
-            return NOTHING_LEFT_MESSAGE;
+            return AiOutputLanguage.choose(language, NOTHING_LEFT_MESSAGE,
+                    "Numeric statements that could not be verified against the query results were omitted.",
+                    "Le frasi con numeri non verificabili nei risultati della ricerca sono state omesse.");
         }
-        return body + "\n\n" + String.format(REDACTION_NOTE_TEMPLATE, unsourced.size());
+        String note = AiOutputLanguage.choose(language, REDACTION_NOTE_TEMPLATE,
+                "(Numeric values that could not be verified: %d. The corresponding statements were omitted.)",
+                "(Valori numerici non verificabili: %d. Le frasi corrispondenti sono state omesse.)");
+        return body + "\n\n" + String.format(note, unsourced.size());
     }
 
     private Result record(String site, Result r) {

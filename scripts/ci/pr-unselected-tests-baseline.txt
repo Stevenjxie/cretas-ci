@@ -6,7 +6,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/ai/capability/FactoryCapab
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/capability/FactoryCapabilityPackRoutingPolicyTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/capability/FactoryCapabilityPackSelectorTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/client/PythonLLMClientAvailabilityTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/ai/grounding/FactoryNumberProvenanceTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/grounding/GroundedNumberValidatorTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/synthetic/SyntheticDataServiceTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/ai/tool/AbstractBusinessToolPreviewSafetyTest.java
@@ -665,7 +664,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/service/execution/ToolDisp
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/execution/ToolDispatchServicePreviewTokenGatingTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/execution/ToolDispatchServiceStoreReferenceTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/execution/ToolRbacEnforcerWiringTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/service/execution/WorkdeskOutputSummarizerTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/execution/WriteGuardWiringTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/factory/ByproductCreditStocktakeTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/factory/WarehouseInventoryGuardServiceTest.java

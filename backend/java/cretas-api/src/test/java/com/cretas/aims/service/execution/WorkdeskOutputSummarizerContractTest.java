@@ -3,11 +3,15 @@ package com.cretas.aims.service.execution;
 import com.cretas.aims.ai.client.DashScopeClient;
 import com.cretas.aims.ai.grounding.FactoryNumberProvenance;
 import com.cretas.aims.dto.ai.IntentExecuteResponse;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.math.BigDecimal;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -26,7 +30,7 @@ import static org.mockito.Mockito.when;
  * (underscore-prefixed key leak / raw JSON dump / bare 项数据指标 template / 太短)
  * + LLM-summarize replace formattedText + message.
  */
-class WorkdeskOutputSummarizerTest {
+class WorkdeskOutputSummarizerContractTest {
 
     private WorkdeskOutputSummarizer summarizer;
     private DashScopeClient mockLlm;
@@ -358,6 +362,192 @@ class WorkdeskOutputSummarizerTest {
         assertThat(gate.total(WorkdeskOutputSummarizer.PROVENANCE_SITE)).isEqualTo(1);
         assertThat(gate.count(WorkdeskOutputSummarizer.PROVENANCE_SITE,
                 FactoryNumberProvenance.Decision.PASS)).isEqualTo(1);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"38 元", "¥38", "38 yuan", "RMB 38", "38 euro"})
+    void apply_sameValueWithCurrencyDoesNotPassForMaterialQuantity(String amount) {
+        FactoryNumberProvenance gate = installGate();
+        IntentExecuteResponse response = dirtyWorkdeskResponse();
+        response.setResultData(Map.of("material_batch_query", page(
+                Map.of("materialName", "牛肉", "currentQuantity", 38, "quantityUnit", "kg"))));
+        when(mockLlm.chatFast(anyString(), anyString())).thenReturn("实际出库金额为 " + amount + "。");
+
+        summarizer.apply(response);
+
+        assertThat(gate.total(WorkdeskOutputSummarizer.PROVENANCE_SITE)).isEqualTo(1);
+        assertThat(gate.count(WorkdeskOutputSummarizer.PROVENANCE_SITE,
+                FactoryNumberProvenance.Decision.PASS)).isZero();
+        assertThat(response.getFormattedText()).doesNotContain("实际出库金额为");
+        assertThat(response.getFormattedText()).contains(WorkdeskOutputSummarizer.PROVENANCE_FALLBACK_HEADER.trim());
+        assertThat(response.getMessage()).isEqualTo(response.getFormattedText());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"38 kg", "38千克", "38公斤"})
+    void apply_sameValueWithWeightDoesNotPassForAmount(String weight) {
+        FactoryNumberProvenance gate = installGate();
+        IntentExecuteResponse response = dirtyWorkdeskResponse();
+        response.setResultData(Map.of("income_statement_query", Map.of(
+                "message", "已生成期间利润表", "data", Map.of("totalCost", 38, "costDataAvailable", true))));
+        when(mockLlm.chatFast(anyString(), anyString())).thenReturn("实际出库重量为 " + weight + "。");
+
+        summarizer.apply(response);
+
+        assertThat(gate.total(WorkdeskOutputSummarizer.PROVENANCE_SITE)).isEqualTo(1);
+        assertThat(gate.count(WorkdeskOutputSummarizer.PROVENANCE_SITE,
+                FactoryNumberProvenance.Decision.PASS)).isZero();
+        assertThat(response.getFormattedText()).doesNotContain("实际出库重量为");
+    }
+
+    @Test
+    void apply_englishCurrencyConflictKeepsVerifiedSentence() {
+        FactoryNumberProvenance gate = installGate();
+        IntentExecuteResponse response = dirtyWorkdeskResponse();
+        response.setResultData(Map.of("shipment_query", Map.of(
+                "content", List.of(Map.of("productName", "牛肉", "quantity", 38, "unit", "kg")),
+                "totalElements", 7, "totalPages", 7, "currentPage", 0, "hasMore", true)));
+        String verified = "There are 7 shipment records in the result.";
+        when(mockLlm.chatFast(anyString(), anyString()))
+                .thenReturn("The amount for the shipment is 38 yuan. " + verified);
+
+        try (var ignored = RequestLocaleContext.bind("en-US")) {
+            summarizer.apply(response);
+        }
+
+        assertThat(gate.count(WorkdeskOutputSummarizer.PROVENANCE_SITE,
+                FactoryNumberProvenance.Decision.REDACTED)).isEqualTo(1);
+        assertThat(response.getFormattedText()).contains(verified).doesNotContain("38 yuan");
+        assertThat(response.getMessage()).isEqualTo(response.getFormattedText());
+    }
+
+    @Test
+    void apply_italianCurrencyConflictKeepsVerifiedSentenceAndDecimal() {
+        FactoryNumberProvenance gate = installGate();
+        IntentExecuteResponse response = dirtyWorkdeskResponse();
+        response.setResultData(Map.of("shipment_query", page(
+                Map.of("productName", "牛肉", "quantity", new BigDecimal("1234.5"), "unit", "kg"))));
+        String verified = "Il peso della spedizione è di 1.234,5 kg.";
+        when(mockLlm.chatFast(anyString(), anyString()))
+                .thenReturn("Il costo della spedizione è di 1.234,5 euro. " + verified);
+
+        try (var ignored = RequestLocaleContext.bind("it-IT")) {
+            summarizer.apply(response);
+        }
+
+        assertThat(gate.count(WorkdeskOutputSummarizer.PROVENANCE_SITE,
+                FactoryNumberProvenance.Decision.REDACTED)).isEqualTo(1);
+        assertThat(response.getFormattedText()).contains(verified).doesNotContain("1.234,5 euro");
+    }
+
+    @Test
+    void apply_sameValueCanDescribeBothWeightAndAmountWhenBothAreInToolData() {
+        FactoryNumberProvenance gate = installGate();
+        IntentExecuteResponse response = dirtyWorkdeskResponse();
+        response.setResultData(Map.of("shipment_query", page(
+                Map.of("productName", "牛肉", "quantity", 38, "unit", "kg", "totalAmount", 38))));
+        String verified = "截至 2026-10-03，实际出库重量 38 千克，实际金额 ¥38。";
+        when(mockLlm.chatFast(anyString(), anyString())).thenReturn(verified);
+
+        summarizer.apply(response);
+
+        assertThat(response.getFormattedText()).isEqualTo(verified);
+        assertThat(response.getMessage()).isEqualTo(verified);
+        assertThat(gate.count(WorkdeskOutputSummarizer.PROVENANCE_SITE, FactoryNumberProvenance.Decision.PASS))
+                .isEqualTo(1);
+    }
+
+    @Test
+    void apply_shipmentUnitPriceCanEqualQuantity() {
+        assertToolSummaryPass(Map.of("shipment_query", page(
+                        Map.of("productName", "牛肉", "quantity", 20, "unit", "kg",
+                                "unitPrice", 20, "totalAmount", 400))),
+                "发货 20 kg，单价 20 元。");
+    }
+
+    @Test
+    void apply_receiptQuantityCanEqualAnUnrelatedShipmentAmount() {
+        assertToolSummaryPass(Map.of(
+                        "receive_quality_check_today", receivingQuality(50),
+                        "shipment_query", page(Map.of("quantity", 10, "unit", "kg", "totalAmount", 50))),
+                "待质检的收货数量为 50 kg。");
+    }
+
+    @Test
+    void apply_receiptQuantityUnitRejectsCurrency() {
+        FactoryNumberProvenance gate = installGate();
+        IntentExecuteResponse response = dirtyWorkdeskResponse();
+        response.setResultData(Map.of("receive_quality_check_today", receivingQuality(50)));
+        when(mockLlm.chatFast(anyString(), anyString())).thenReturn("待质检的收货金额为 50 元。");
+
+        summarizer.apply(response);
+
+        assertThat(gate.count(WorkdeskOutputSummarizer.PROVENANCE_SITE,
+                FactoryNumberProvenance.Decision.FALLBACK_TEMPLATE)).isEqualTo(1);
+        assertThat(response.getFormattedText()).doesNotContain("待质检的收货金额为");
+        assertThat(response.getMessage()).isEqualTo(response.getFormattedText());
+    }
+
+    @Test
+    void apply_standardHourlyRateCanEqualMaterialWeight() {
+        assertToolSummaryPass(Map.of(
+                        "canvas_work_process_catalog", Map.of("message", "工序信息",
+                                "data", Map.of("processName", "分切", "standardHourlyRate", 25)),
+                        "material_batch_query", page(
+                                Map.of("materialName", "牛肉", "currentQuantity", 25, "quantityUnit", "kg"))),
+                "分切工序的标准时薪为 25 元。");
+    }
+
+    @Test
+    void apply_additiveUsageAmountUsesTheRowUnit() {
+        assertToolSummaryPass(Map.of("additive_compliance_check_quality", Map.of(
+                        "message", "请复核添加剂使用量", "data", Map.of("compliant", false,
+                                "violations", List.of(Map.of("usageAmount", 38, "unit", "kg"))))),
+                "添加剂使用量 38 kg。");
+    }
+
+    private void assertToolSummaryPass(Map<String, Object> tools, String summary) {
+        FactoryNumberProvenance gate = installGate();
+        IntentExecuteResponse response = dirtyWorkdeskResponse();
+        response.setResultData(tools);
+        when(mockLlm.chatFast(anyString(), anyString())).thenReturn(summary);
+
+        summarizer.apply(response);
+
+        assertThat(response.getFormattedText()).isEqualTo(summary);
+        assertThat(response.getMessage()).isEqualTo(summary);
+        assertThat(gate.total(WorkdeskOutputSummarizer.PROVENANCE_SITE)).isEqualTo(1);
+        assertThat(gate.count(WorkdeskOutputSummarizer.PROVENANCE_SITE, FactoryNumberProvenance.Decision.PASS))
+                .isEqualTo(1);
+    }
+
+    private static Map<String, Object> page(Map<String, Object> row) {
+        return Map.of("content", List.of(row), "totalElements", 1, "totalPages", 1,
+                "currentPage", 0, "hasMore", true);
+    }
+
+    private static Map<String, Object> receivingQuality(int quantity) {
+        return Map.of("message", "1 批「质检中」等待质检 (其中今日入库 1 批).",
+                "data", Map.of("todayInboundCount", 1, "inspectingCount", 1,
+                        "inspectingBatches", List.of(Map.of("materialName", "牛肉",
+                                "receiptQuantity", quantity, "quantityUnit", "kg", "status", "INSPECTING"))));
+    }
+
+    @Test
+    void apply_existingEnglishUnsourcedNumberKeepsLocalizedUnavailableResponse() {
+        FactoryNumberProvenance gate = installGate();
+        IntentExecuteResponse response = dirtyWorkdeskResponse();
+        response.setResultData(Map.of("netWeight", 38, "unit", "kg"));
+        when(mockLlm.chatFast(anyString(), anyString()))
+                .thenReturn("The cost for the shipment is 999 yuan. The weight is 38 kg.");
+
+        try (var ignored = RequestLocaleContext.bind("en-US")) {
+            summarizer.apply(response);
+        }
+
+        assertThat(gate.count(WorkdeskOutputSummarizer.PROVENANCE_SITE,
+                FactoryNumberProvenance.Decision.FALLBACK_TEMPLATE)).isEqualTo(1);
+        assertThat(response.getFormattedText()).isEqualTo("A verified answer in English is unavailable. Please try again.");
     }
 
     @Test
