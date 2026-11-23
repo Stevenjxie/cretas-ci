@@ -50,7 +50,7 @@ SEARCH_TESTS = [
     # Emergency
     ("emergency", "食品安全事故应急预案编制国家要求"),
     ("emergency", "食品安全事件I级II级III级IV级分级响应"),
-    ("emergency", "食品召回一级二级三级24小时48小时"),
+    ("emergency", "食品召回一级二级三级24小时36小时48小时"),
     ("emergency", "食物中毒调查流行病学调查样品采集"),
     ("emergency", "食品安全舆情监测黄金4小时危机公关"),
     ("emergency", "食品污染物理化学生物应急处置SOP"),

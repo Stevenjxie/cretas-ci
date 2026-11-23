@@ -22,6 +22,13 @@ import time
 
 import httpx
 
+from _recall_rules import (
+    RECALL_GRADES_AND_DEADLINES,
+    RECALL_HANDLING,
+    RECALL_SOURCE,
+    RECALL_STARTUP_STEPS,
+)
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("seed_test_data")
 
@@ -329,20 +336,12 @@ SEED_DOCUMENTS = [
             "第六十三条：\n"
             "食品生产者发现其生产的食品不符合食品安全标准或者有证据证明可能危害人体健康的，"
             "应当立即停止生产，召回已经上市销售的食品，通知相关生产经营者和消费者。\n\n"
-            "召回等级分类：\n"
-            "一级召回：已经或者可能导致严重健康损害甚至死亡的\n"
-            "  - 24小时内启动召回，10个工作日内完成\n"
-            "二级召回：已经或者可能导致一般健康损害的\n"
-            "  - 48小时内启动召回，20个工作日内完成\n"
-            "三级召回：标签/标识不符合标准但不会造成健康损害的\n"
-            "  - 72小时内启动召回，30个工作日内完成\n\n"
-            "召回食品的处理：\n"
-            "- 能够补救的：生产者在补救后可以继续销售\n"
-            "- 不能补救的：应当进行无害化处理或者予以销毁\n"
-            "- 对因标签标识等不影响食品安全的：可以改正后继续销售"
+            f"{RECALL_GRADES_AND_DEADLINES}\n\n"
+            f"{RECALL_STARTUP_STEPS}\n\n"
+            f"{RECALL_HANDLING}"
         ),
         "category": "regulation",
-        "source": "食品安全法(2021修订)",
+        "source": f"《食品安全法》第六十三条；{RECALL_SOURCE}",
         "version": "2021",
         "metadata": {"law": "食品安全法", "articles": ["63"], "topic": "食品召回"}
     },

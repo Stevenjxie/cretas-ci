@@ -3,6 +3,14 @@
 肉类加工生产线标准知识库文档
 """
 
+from _recall_rules import (
+    RECALL_GRADES_AND_DEADLINES,
+    RECALL_HANDLING,
+    RECALL_SOURCE,
+    RECALL_STARTUP_STEPS,
+)
+
+
 DOCS_MEAT_PRODUCTION_LINE = [
     {
         "title": "肉类加工企业生产线布局与GMP规范",
@@ -318,7 +326,7 @@ GB 31661-2025《预制肉制品生产卫生规范》已于2025年9月发布,2026
 
     {
         "title": "冷鲜肉成品出厂检验与发货SOP",
-        "content": """
+        "content": f"""
 【出厂检验项目】
 每批次成品出厂前应进行以下检验:
 
@@ -382,10 +390,13 @@ GB 31661-2025《预制肉制品生产卫生规范》已于2025年9月发布,2026
 - 同批次产品暂停出货,扩大抽检或全检
 
 【召回管理】
-建立产品召回程序:
-- I级召回(危害健康):发现后24小时内启动,72小时内召回≥90%
-- II级召回(质量缺陷):发现后48小时内启动,7日内召回≥85%
-召回产品应隔离封存,分析原因,符合标准可返工,否则销毁。召回信息应在企业网站公示,并报告当地市场监管部门。
+建立产品召回程序，隔离封存待处理产品并分析原因。
+
+{RECALL_GRADES_AND_DEADLINES}
+
+{RECALL_STARTUP_STEPS}
+
+{RECALL_HANDLING}
 
 【客户投诉处理】
 建立投诉记录台账,接到投诉后:
@@ -402,7 +413,7 @@ GB 31661-2025《预制肉制品生产卫生规范》已于2025年9月发布,2026
 - 事件记录归档,分析原因改进管理
         """,
         "category": "process",
-        "source": "GB 2707-2016《鲜(冻)畜、禽产品》、GB 29921-2021《食品安全国家标准 预包装食品中致病菌限量》",
+        "source": f"GB 2707-2016《鲜(冻)畜、禽产品》、GB 29921-2021《食品安全国家标准 预包装食品中致病菌限量》；{RECALL_SOURCE}",
         "metadata": {
             "sub_category": "meat_production_line",
             "process_stage": "dispatch",
