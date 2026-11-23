@@ -19,6 +19,7 @@ import com.cretas.aims.entity.ProductionBatch;
 import com.cretas.aims.entity.QualityInspection;
 import com.cretas.aims.entity.enums.ProcessingStageType;
 import com.cretas.aims.repository.QualityInspectionRepository;
+import com.cretas.aims.security.ActorIdentityGuard;
 import com.cretas.aims.service.AIEnterpriseService;
 import com.cretas.aims.service.MobileService;
 import com.cretas.aims.service.ProcessingService;
@@ -649,6 +650,10 @@ public class ProcessingController {
         log.info("执行处置动作: factoryId={}, inspectionId={}, action={}",
                 factoryId, inspectionId, request.getRequestedAction());
 
+        // 执行人 = JWT 拦截器写入的已认证身份; 请求体里带了别人直接拒绝 (否则可冒名申请再自己批, 绕过四眼)
+        Long executorId = ActorIdentityGuard.requireSelf(
+                request.getExecutorId(), authenticatedUserId(httpRequest), "处置执行人");
+
         // 获取质检记录
         QualityInspection inspection = qualityInspectionRepository.findById(inspectionId)
                 .orElseThrow(() -> new IllegalArgumentException("质检记录不存在: " + inspectionId));
@@ -656,21 +661,6 @@ public class ProcessingController {
         // 验证工厂ID
         if (!inspection.getFactoryId().equals(factoryId)) {
             throw new IllegalArgumentException("质检记录不属于该工厂");
-        }
-
-        // 获取当前用户ID
-        Long executorId = request.getExecutorId();
-        if (executorId == null) {
-            String authorization = httpRequest.getHeader("Authorization");
-            if (authorization != null) {
-                try {
-                    String token = TokenUtils.extractToken(authorization);
-                    var userDTO = mobileService.getUserFromToken(token);
-                    executorId = userDTO.getId();
-                } catch (Exception e) {
-                    log.warn("无法从token获取用户信息: {}", e.getMessage());
-                }
-            }
         }
 
         QualityDispositionRuleService.DispositionAction action =
@@ -769,36 +759,19 @@ public class ProcessingController {
         log.info("处理审批决策: factoryId={}, approvalId={}, decision={}",
                 factoryId, approvalId, decision.getDecision());
 
-        // 获取审批人ID
-        Long approverId = decision.getApproverId();
-        if (approverId == null) {
-            String authorization = httpRequest.getHeader("Authorization");
-            if (authorization != null) {
-                try {
-                    String token = TokenUtils.extractToken(authorization);
-                    var userDTO = mobileService.getUserFromToken(token);
-                    approverId = userDTO.getId();
-                } catch (Exception e) {
-                    log.warn("无法从token获取用户信息: {}", e.getMessage());
-                    throw new IllegalArgumentException("无法获取审批人信息");
-                }
-            }
-        }
-
-        if (approverId == null) {
-            throw new IllegalArgumentException("无法获取审批人信息");
-        }
-
-        // 审批身份校验 (角色 / 申请人不能自批) 用 JWT 拦截器写入的已认证身份, 不用请求体里的 approverId
-        Object tokenUserId = httpRequest.getAttribute("userId");
-        Long actingUserId = tokenUserId instanceof Number n ? n.longValue() : null;
+        // 审批人 = JWT 拦截器写入的已认证身份。请求体里的 approverId 只作为「声称的人」交给服务层核对, 与认证身份不同即拒绝
+        Long actingUserId = authenticatedUserId(httpRequest);
         Object tokenRole = httpRequest.getAttribute("role");
         String actingRole = tokenRole == null ? null : String.valueOf(tokenRole);
 
         SpecialApprovalDTO result = specialApprovalService.processDecision(
-                factoryId, approvalId, decision, approverId, actingUserId, actingRole);
+                factoryId, approvalId, decision, decision.getApproverId(), actingUserId, actingRole);
 
         return ApiResponse.success(result);
+    }
+
+    private static Long authenticatedUserId(HttpServletRequest httpRequest) {
+        return httpRequest.getAttribute("userId") instanceof Number id ? id.longValue() : null;
     }
 
     /**

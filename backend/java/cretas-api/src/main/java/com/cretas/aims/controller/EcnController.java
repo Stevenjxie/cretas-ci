@@ -13,6 +13,7 @@ import com.cretas.aims.dto.common.PageResponse;
 import com.cretas.aims.entity.bom.EngineeringChangeNotice;
 import com.cretas.aims.entity.bom.EngineeringChangeNotice.EcnReason;
 import com.cretas.aims.entity.bom.EngineeringChangeNotice.EcnStatus;
+import com.cretas.aims.security.ActorIdentityGuard;
 import com.cretas.aims.service.bom.ECNService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -87,7 +88,8 @@ public class EcnController {
             @PathVariable String factoryId,
             @PathVariable String ecnId,
             @Valid @RequestBody EcnApprovalRequest req) {
-        return ApiResponse.success(ecnService.approve(factoryId, ecnId, req.getApproverId()));
+        Long approverId = ActorIdentityGuard.requireCurrentUser(req.getApproverId(), "审批人");
+        return ApiResponse.success(ecnService.approve(factoryId, ecnId, approverId));
     }
 
     @RequirePermission({"production:read_write", "rd:read_write", "finance:read_write"})
@@ -97,7 +99,8 @@ public class EcnController {
             @PathVariable String factoryId,
             @PathVariable String ecnId,
             @Valid @RequestBody EcnRejectRequest req) {
-        return ApiResponse.success(ecnService.reject(factoryId, ecnId, req.getApproverId(),
+        Long approverId = ActorIdentityGuard.requireCurrentUser(req.getApproverId(), "审批人");
+        return ApiResponse.success(ecnService.reject(factoryId, ecnId, approverId,
                 req.getRejectionReason()));
     }
 

@@ -59,6 +59,19 @@ public class QualityDispositionController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.cretas.aims.service.workflow.FactorySelfApprovalGate selfApprovalGate;
 
+    /** 审批留痕上的姓名取登录账号, 不取请求体 (SEC-C)。未注入 (手工构造的单测) = 取令牌里的用户名。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.repository.UserRepository userRepository;
+
+    private String authenticatedUserName(String factoryId, Long authenticatedUserId) {
+        String name = userRepository == null ? null
+                : userRepository.findByIdAndFactoryId(authenticatedUserId, factoryId)
+                        .map(user -> user.getName() != null && !user.getName().isBlank()
+                                ? user.getName() : user.getUsername())
+                        .orElse(null);
+        return name != null ? name : com.cretas.aims.utils.SecurityUtils.currentUsername();
+    }
+
     private com.cretas.aims.service.workflow.FactorySelfApprovalGate.Decision validatePendingApprovalIdentity(
             DecisionAuditLog auditLog, DispositionApproveRequest request, Long authenticatedUserId) {
         if (!Boolean.TRUE.equals(auditLog.getRequiresApproval())
@@ -644,7 +657,7 @@ public class QualityDispositionController {
                 .decisionMade(requestedAction.name())
                 .reason(request.getReason())
                 .executorId(authenticatedUserId)
-                .executorName(request.getApplicantName())
+                .executorName(authenticatedUserName(factoryId, authenticatedUserId))
                 .executionMode(DecisionAuditLog.ExecutionMode.MANUAL)
                 .requiresApproval(true)
                 .approvalStatus(DecisionAuditLog.ApprovalStatus.PENDING)
@@ -711,7 +724,7 @@ public class QualityDispositionController {
                 .status("PENDING_APPROVAL")
                 .approvalLevel(approvalLevel)
                 .applicantId(authenticatedUserId)
-                .applicantName(request.getApplicantName())
+                .applicantName(auditLog.getExecutorName())
                 .createdAt(auditLog.getCreatedAt())
                 .message("处置申请已提交，等待审批")
                 .build();
@@ -771,7 +784,7 @@ public class QualityDispositionController {
                 ? DecisionAuditLog.ApprovalStatus.APPROVED
                 : DecisionAuditLog.ApprovalStatus.REJECTED);
         auditLog.setApproverId(authenticatedUserId);
-        auditLog.setApproverName(request.getApproverName());
+        auditLog.setApproverName(authenticatedUserName(factoryId, authenticatedUserId));
         auditLog.setApprovalComment(request.getComment());
         auditLog.setApprovedAt(LocalDateTime.now());
         auditLog.setSelfApproved(selfDecision.selfApproved());
@@ -879,7 +892,7 @@ public class QualityDispositionController {
                 .batchId(productionBatchId)
                 .approved(request.getApproved())
                 .approverId(authenticatedUserId)
-                .approverName(request.getApproverName())
+                .approverName(auditLog.getApproverName())
                 .comment(request.getComment())
                 .approvedAt(auditLog.getApprovedAt())
                 .executionStatus(executionStatus)

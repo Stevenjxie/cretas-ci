@@ -70,7 +70,7 @@ public interface SpecialApprovalService {
      * @param factoryId 工厂ID
      * @param approvalId 审批ID
      * @param decision 审批决策
-     * @param approverId 记录在审批行上的审批人ID (沿用原来的取值方式)
+     * @param approverId 调用方声称的审批人ID, 可空; 与 {@code actingUserId} 不同即拒绝 (SEC-C), 审批行只记 {@code actingUserId}
      * @param actingUserId 当前已认证的操作人 (审批身份校验用)
      * @param actingRole 当前已认证操作人的角色代码 (审批身份校验用)
      * @return 更新后的审批信息

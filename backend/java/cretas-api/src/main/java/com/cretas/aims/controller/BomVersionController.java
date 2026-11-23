@@ -10,6 +10,7 @@ import com.cretas.aims.dto.bom.RejectBomVersionRequest;
 import com.cretas.aims.dto.bom.SubmitBomVersionRequest;
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.entity.bom.BomVersion;
+import com.cretas.aims.security.ActorIdentityGuard;
 import com.cretas.aims.service.bom.BomVersionService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -128,7 +129,8 @@ public class BomVersionController {
             @PathVariable String factoryId,
             @PathVariable String versionId,
             @Valid @RequestBody ApproveBomVersionRequest req) {
-        return ApiResponse.success(versionService.approve(factoryId, versionId, req.getApproverId()));
+        Long approverId = ActorIdentityGuard.requireCurrentUser(req.getApproverId(), "审批人");
+        return ApiResponse.success(versionService.approve(factoryId, versionId, approverId));
     }
 
     @RequirePermission({"production:read_write", "rd:read_write", "finance:read_write"})
@@ -138,7 +140,8 @@ public class BomVersionController {
             @PathVariable String factoryId,
             @PathVariable String versionId,
             @Valid @RequestBody RejectBomVersionRequest req) {
-        return ApiResponse.success(versionService.reject(factoryId, versionId, req.getApproverId(),
+        Long approverId = ActorIdentityGuard.requireCurrentUser(req.getApproverId(), "审批人");
+        return ApiResponse.success(versionService.reject(factoryId, versionId, approverId,
                 req.getRejectionReason()));
     }
 }

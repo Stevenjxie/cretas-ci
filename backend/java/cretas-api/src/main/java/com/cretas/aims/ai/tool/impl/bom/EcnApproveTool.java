@@ -2,6 +2,7 @@ package com.cretas.aims.ai.tool.impl.bom;
 
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.entity.bom.EngineeringChangeNotice;
+import com.cretas.aims.security.ActorIdentityGuard;
 import com.cretas.aims.service.bom.ECNService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -44,8 +45,6 @@ public class EcnApproveTool extends AbstractBusinessTool {
         properties.put("action", Map.of("type", "string",
                 "enum", Arrays.asList("SUBMIT", "APPROVE", "REJECT"),
                 "description", "操作 SUBMIT/APPROVE/REJECT"));
-        properties.put("approverId", Map.of("type", "integer",
-                "description", "审批人 ID (APPROVE/REJECT 必填)"));
         properties.put("rejectionReason", Map.of("type", "string",
                 "description", "拒绝原因 (REJECT 必填)"));
 
@@ -66,24 +65,17 @@ public class EcnApproveTool extends AbstractBusinessTool {
                                             Map<String, Object> context) throws Exception {
         String ecnId = getString(params, "ecnId");
         String action = getString(params, "action");
-        Long approverId = getLong(params, "approverId");
-
         EngineeringChangeNotice result;
         switch (action.toUpperCase()) {
             case "SUBMIT":
                 result = ecnService.submitForApproval(factoryId, ecnId);
                 return buildSimpleResult("ECN " + result.getEcnNumber() + " 已提交审批", result);
             case "APPROVE":
-                if (approverId == null) {
-                    throw new IllegalArgumentException("APPROVE 必须提供 approverId");
-                }
-                result = ecnService.approve(factoryId, ecnId, approverId);
+                result = ecnService.approve(factoryId, ecnId, trustedApprover(params, context));
                 return buildSimpleResult("ECN " + result.getEcnNumber()
                         + " 已审批通过 (cascade 触发 BomVersion approve)", result);
             case "REJECT":
-                if (approverId == null) {
-                    throw new IllegalArgumentException("REJECT 必须提供 approverId");
-                }
+                Long approverId = trustedApprover(params, context);
                 String reason = getString(params, "rejectionReason");
                 if (reason == null || reason.isBlank()) {
                     throw new IllegalArgumentException("REJECT 必须提供 rejectionReason");
@@ -94,6 +86,12 @@ public class EcnApproveTool extends AbstractBusinessTool {
                 throw new IllegalArgumentException("无效 action: " + action
                         + " (限 SUBMIT / APPROVE / REJECT)");
         }
+    }
+
+    /** 审批人 = 执行上下文里的已认证用户, 不是模型给的参数; 参数里带了别人直接拒绝 (SEC-C)。 */
+    private Long trustedApprover(Map<String, Object> params, Map<String, Object> context) {
+        return ActorIdentityGuard.requireSelf(getLong(params, "approverId"),
+                context == null ? null : getUserId(context), "审批人");
     }
 
     /** spec §8.2 有副作用, 须走 W0 写确认闸 */

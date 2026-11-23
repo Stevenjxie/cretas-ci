@@ -1,0 +1,50 @@
+package com.cretas.aims.security;
+
+import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.utils.SecurityUtils;
+
+/**
+ * 审批人 / 执行人一律以服务端认证主体为准。
+ *
+ * <p>请求体或 AI 工具参数里仍可能带着 {@code approverId} / {@code executorId} (老客户端在传, 传的就是当前登录人):
+ * <ul>
+ *   <li>没带: 取认证主体, 照常;</li>
+ *   <li>带了且就是本人: 照常;</li>
+ *   <li>带了且是别人: 400 拒绝, 调用方必须在任何写入之前调用本方法。</li>
+ * </ul>
+ * 状态码与文案沿用 {@code QualityDispositionController} 的先例 (「审批人必须与当前登录用户一致」)。
+ * 这里只做身份绑定, 不判「能不能批 / 能不能自批」—— 那是权限码、审批流节点与 FactorySelfApprovalGate 的事。
+ */
+public final class ActorIdentityGuard {
+
+    public static final String ACTOR_IDENTITY_MISMATCH = "ACTOR_IDENTITY_MISMATCH";
+    public static final String ACTOR_IDENTITY_UNKNOWN = "ACTOR_IDENTITY_UNKNOWN";
+
+    private ActorIdentityGuard() {
+    }
+
+    /** HTTP 入口: 认证主体取 {@code JwtAuthInterceptor} 写入的 userId。 */
+    public static Long requireCurrentUser(Long claimedId, String actorLabel) {
+        return requireSelf(claimedId, SecurityUtils.currentUserId(), actorLabel);
+    }
+
+    /**
+     * @param claimedId       调用方声称的人 (请求体 / 工具参数), 可空
+     * @param authenticatedId 服务端认证主体 (令牌 / AI 执行上下文)
+     * @param actorLabel      给用户看的称呼, 如「审批人」「处置执行人」
+     * @return 认证主体 id, 调用方只能用这个值落库
+     */
+    public static Long requireSelf(Long claimedId, Long authenticatedId, String actorLabel) {
+        if (authenticatedId == null) {
+            throw new BusinessException(403, "无法确认" + actorLabel + "身份")
+                    .withCode(ACTOR_IDENTITY_UNKNOWN)
+                    .withHint("请重新登录后再操作");
+        }
+        if (claimedId != null && !claimedId.equals(authenticatedId)) {
+            throw new BusinessException(400, actorLabel + "必须与当前登录用户一致")
+                    .withCode(ACTOR_IDENTITY_MISMATCH)
+                    .withHint("请用" + actorLabel + "本人的账号登录后再操作");
+        }
+        return authenticatedId;
+    }
+}

@@ -57,6 +57,17 @@ class QualityDispositionControllerSecurityContractTest {
     @Mock
     private com.cretas.aims.repository.ProductionBatchRepository productionBatchRepository;
 
+    /** 登录账号在本厂的姓名 (审批留痕取它)。 */
+    private void loginName(Long userId, String fullName) {
+        com.cretas.aims.entity.User user = new com.cretas.aims.entity.User();
+        user.setId(userId);
+        user.setFactoryId("F006");
+        user.setFullName(fullName);
+        com.cretas.aims.repository.UserRepository users = mock(com.cretas.aims.repository.UserRepository.class);
+        when(users.findByIdAndFactoryId(userId, "F006")).thenReturn(Optional.of(user));
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "userRepository", users);
+    }
+
     @Test
     void executeRejectsClientSuppliedExecutorThatDiffersFromJwtUser() {
         ExecuteDispositionRequest request = ExecuteDispositionRequest.builder()
@@ -110,8 +121,9 @@ class QualityDispositionControllerSecurityContractTest {
         DispositionApproveRequest request = new DispositionApproveRequest();
         request.setApproved(true);
         request.setApproverId(1559L);
-        request.setApproverName("质量经理");
+        request.setApproverName("冒充的姓名");
         request.setComment("同意返工");
+        loginName(1559L, "真质量经理");
 
         when(decisionAuditLogRepository.findById("approval-1")).thenReturn(Optional.of(pending));
         when(decisionAuditLogRepository.save(any(DecisionAuditLog.class)))
@@ -131,6 +143,10 @@ class QualityDispositionControllerSecurityContractTest {
 
         assertTrue(response.getData().getApproved());
         assertEquals(1559L, response.getData().getApproverId());
+        // SEC-C: 审批行与回执上的姓名取登录账号, 不取请求体
+        assertEquals(1559L, pending.getApproverId());
+        assertEquals("真质量经理", pending.getApproverName());
+        assertEquals("真质量经理", response.getData().getApproverName());
         assertEquals("EXECUTED", response.getData().getExecutionStatus());
         assertEquals("REWORK_REQUIRED", response.getData().getNewBatchStatus());
         verify(qualityDispositionRuleService, times(1)).executeApprovedDisposition(
@@ -200,7 +216,8 @@ class QualityDispositionControllerSecurityContractTest {
         request.setActionCode("REWORK");
         request.setReason("返工确认");
         request.setApplicantId(1558L);
-        request.setApplicantName("质检员");
+        request.setApplicantName("冒充的姓名");
+        loginName(1558L, "真质检员");
 
         when(qualityInspectionRepository.findById("qi-1")).thenReturn(Optional.of(inspection));
         when(decisionAuditLogRepository.save(any(DecisionAuditLog.class)))
@@ -216,6 +233,8 @@ class QualityDispositionControllerSecurityContractTest {
         verify(decisionAuditLogRepository).save(logCaptor.capture());
         assertEquals("QualityInspection", logCaptor.getValue().getEntityType());
         assertEquals(1558L, logCaptor.getValue().getExecutorId());
+        assertEquals("真质检员", logCaptor.getValue().getExecutorName());
+        assertEquals("真质检员", response.getData().getApplicantName());
         assertEquals("approval-1", response.getData().getApplicationId());
         assertEquals("PENDING_APPROVAL", response.getData().getStatus());
     }

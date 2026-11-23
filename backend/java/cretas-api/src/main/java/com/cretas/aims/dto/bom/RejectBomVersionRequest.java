@@ -2,7 +2,6 @@ package com.cretas.aims.dto.bom;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotNull;
 import lombok.Data;
 
 /**
@@ -16,8 +15,7 @@ import lombok.Data;
 @Schema(description = "拒绝 BomVersion 请求体")
 public class RejectBomVersionRequest {
 
-    @Schema(description = "审批人 user ID", required = true, example = "1")
-    @NotNull(message = "approverId 不能为空")
+    @Schema(description = "审批人 user ID (可不传; 审批人以登录身份为准, 传了别人会被拒绝)", example = "1")
     private Long approverId;
 
     @Schema(description = "拒绝原因", required = true, example = "成本上升超阈值, 需重做")

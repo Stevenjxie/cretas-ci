@@ -712,7 +712,7 @@ class QualityBatchDispositionContractTest {
     //
     // 特批通过现在真的会执行处置, 所以「谁能批」必须和 /approve 一样: 只有审批角色, 申请人不能批自己的申请。
     // 身份以已认证的操作人为准 (HTTP: JWT 拦截器写入的 userId / role; AI 工具: 执行上下文 userId 及其账号角色),
-    // 请求体里的 approverId 不作数 (那一项 —— 审批行记谁 —— 是另行暂缓的安全待办, 这里不动)。
+    // 请求体里的 approverId 不作数; 写成别人直接 400, 审批行只记登录人 (SEC-C)。
 
     private org.springframework.test.web.servlet.MockMvc decisionEndpoint() {
         com.cretas.aims.controller.ProcessingController processing = new com.cretas.aims.controller.ProcessingController(
@@ -794,9 +794,51 @@ class QualityBatchDispositionContractTest {
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk());
 
         assertThat(audits.get(approvalId).getApprovalStatus()).isEqualTo(DecisionAuditLog.ApprovalStatus.APPROVED);
+        assertThat(audits.get(approvalId).getApproverId()).isEqualTo(MANAGER);
         assertThat(executedActions("qi-fail")).containsExactly("CONDITIONAL_RELEASE");
         assertThat(batch.getQualityStatus()).isEqualTo(QualityStatus.PARTIAL_PASS);
         assertThat(goods.getStatus()).isEqualTo(FinishedGoodsBatch.Status.AVAILABLE);
+    }
+
+    @Test
+    @DisplayName("SEC-C /decision: 质量经理的令牌、请求体写成另一个人 → 400, 什么都没写、没执行")
+    void decisionEndpointRefusesImpersonatedApprover() throws Exception {
+        String approvalId = pendingSpecialConditionalRelease();
+
+        decisionEndpoint().perform(decide(approvalId, MANAGER, "quality_manager", 777L))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isBadRequest())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
+                        .jsonPath("$.errorCode").value("ACTOR_IDENTITY_MISMATCH"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
+                        .jsonPath("$.message").value("审批人必须与当前登录用户一致"));
+        assertNothingDecided(approvalId);
+        assertThat(audits.get(approvalId).getApproverId()).isNull();
+    }
+
+    @Test
+    @DisplayName("SEC-C /decision: 请求体不带 approverId 照常批准, 审批行记的是令牌里的人")
+    void decisionEndpointRecordsTokenUserWhenBodyOmitsApprover() throws Exception {
+        String approvalId = pendingSpecialConditionalRelease();
+
+        decisionEndpoint().perform(decide(approvalId, MANAGER, "quality_manager", null))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk());
+
+        assertThat(audits.get(approvalId).getApproverId()).isEqualTo(MANAGER);
+        assertThat(audits.get(approvalId).getOutputResult()).contains("\"approverId\":" + MANAGER);
+        assertThat(executedActions("qi-fail")).containsExactly("CONDITIONAL_RELEASE");
+    }
+
+    @Test
+    @DisplayName("SEC-C /decision: 请求里没有认证身份 → 403, 不能拿请求体的 approverId 顶替")
+    void decisionEndpointWithoutAuthenticatedUserIsRefused() throws Exception {
+        String approvalId = pendingSpecialConditionalRelease();
+
+        decisionEndpoint().perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .post("/api/mobile/" + FACTORY + "/processing/quality/approvals/" + approvalId + "/decision")
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content("{\"decision\":\"APPROVE\",\"comment\":\"同意\",\"approverId\":" + MANAGER + "}"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isForbidden());
+        assertNothingDecided(approvalId);
     }
 
     private com.cretas.aims.ai.tool.impl.dataop.OrderApprovalTool orderApprovalTool(String accountRole) {
@@ -857,8 +899,14 @@ class QualityBatchDispositionContractTest {
         try (var scope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
                 new com.cretas.aims.security.AuthenticatedActor(
                         com.cretas.aims.security.AuthenticatedActorType.PLATFORM_ADMIN, 900L, null, "platform_admin"))) {
+            // 平台管理员也不能把审批记到别人头上
+            assertThatThrownBy(() -> specialApprovals().processDecision(FACTORY, approvalId,
+                    decision(ApprovalDecisionRequest.ApprovalDecision.APPROVE), MANAGER, 900L, "platform_admin"))
+                    .isInstanceOf(BusinessException.class)
+                    .satisfies(e -> assertThat(((BusinessException) e).getErrorCode()).isEqualTo("ACTOR_IDENTITY_MISMATCH"));
+            assertNothingDecided(approvalId);
             specialApprovals().processDecision(FACTORY, approvalId,
-                    decision(ApprovalDecisionRequest.ApprovalDecision.APPROVE), MANAGER, 900L, "platform_admin");
+                    decision(ApprovalDecisionRequest.ApprovalDecision.APPROVE), 900L, 900L, "platform_admin");
         }
         assertThat(executedActions("qi-fail")).containsExactly("CONDITIONAL_RELEASE");
     }

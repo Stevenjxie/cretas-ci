@@ -186,12 +186,12 @@ public class SpecialApprovalServiceImpl implements SpecialApprovalService {
             String factoryId,
             String approvalId,
             ApprovalDecisionRequest decision,
-            Long approverId,
+            Long claimedApproverId,
             Long actingUserId,
             String actingRole
     ) {
-        log.info("处理审批决策: factoryId={}, approvalId={}, decision={}, approverId={}, actingUserId={}, actingRole={}",
-                factoryId, approvalId, decision.getDecision(), approverId, actingUserId, actingRole);
+        log.info("处理审批决策: factoryId={}, approvalId={}, decision={}, claimedApproverId={}, actingUserId={}, actingRole={}",
+                factoryId, approvalId, decision.getDecision(), claimedApproverId, actingUserId, actingRole);
 
         // 1. 获取审批记录
         DecisionAuditLog auditLog = decisionAuditLogRepository.findById(approvalId)
@@ -210,9 +210,12 @@ public class SpecialApprovalServiceImpl implements SpecialApprovalService {
 
         // 审批身份 (与 /approve 同口径, 批准和驳回都要过): 在任何写入之前。所有入口 (App 接口、AI 工具) 都经过这里。
         com.cretas.aims.service.workflow.FactorySelfApprovalGate.Decision selfDecision =
-                assertMayDecide(auditLog, approverId, actingUserId, actingRole,
+                assertMayDecide(auditLog, claimedApproverId, actingUserId, actingRole,
                         firstNonBlank(decision.getSelfApprovalReason(),
                                 decision.isCommentIsPlaceholder() ? null : decision.getComment()));
+        // 审批行记谁、处置由谁执行, 只认已认证的操作人; 声称成别人的在任何写入之前拒绝 (SEC-C)
+        Long approverId = com.cretas.aims.security.ActorIdentityGuard.requireSelf(
+                claimedApproverId, actingUserId, "审批人");
 
         // 2. 获取审批人信息
         User approver = userRepository.findById(approverId)

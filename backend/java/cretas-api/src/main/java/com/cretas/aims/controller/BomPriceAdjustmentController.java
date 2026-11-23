@@ -7,6 +7,7 @@ import com.cretas.aims.dto.bom.BomPriceAdjustmentCheckRequest;
 import com.cretas.aims.dto.bom.BomPriceAdjustmentRejectRequest;
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.entity.bom.BomPriceAdjustmentProposal;
+import com.cretas.aims.security.ActorIdentityGuard;
 import com.cretas.aims.service.bom.BomPriceAdjustmentService;
 import com.cretas.aims.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
@@ -29,8 +30,7 @@ import java.util.List;
  *   <li>查看 (列表 / 详情): 这三个模块任一可读, 或有审批权。价格字段另由 {@code @PriceSensitive} 按采购价可见性脱敏。</li>
  * </ul>
  *
- * <p>⚠️ 已知未修 (Steve 2026-11-09 决定暂缓, 见安全待办): 批准接口的 {@code approverId} 仍取自请求体。
- * 新增的驳回接口不沿用这一做法, 驳回人取自登录身份。</p>
+ * <p>批准人 / 驳回人一律取自登录身份 (SEC-C); 请求体里带了别人的 {@code approverId} 直接拒绝。</p>
  */
 @RestController
 @RequestMapping("/api/mobile/{factoryId}/bom/price-adjustments")
@@ -82,7 +82,8 @@ public class BomPriceAdjustmentController {
             @PathVariable String factoryId,
             @PathVariable Long proposalId,
             @RequestBody BomPriceAdjustmentApproveRequest request) {
-        return ApiResponse.success(service.approve(factoryId, proposalId, request.getApproverId(), request.getComment(),
+        Long approverId = ActorIdentityGuard.requireCurrentUser(request.getApproverId(), "审批人");
+        return ApiResponse.success(service.approve(factoryId, proposalId, approverId, request.getComment(),
                 request.getExpectedUnitPrice()));
     }
 
