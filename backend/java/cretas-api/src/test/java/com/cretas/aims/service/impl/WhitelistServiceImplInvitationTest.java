@@ -41,7 +41,7 @@ class WhitelistServiceImplInvitationTest {
         when(whitelistRepository.save(any(Whitelist.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
-        WhitelistServiceImpl service = new WhitelistServiceImpl(whitelistRepository, userRepository);
+        WhitelistServiceImpl service = service(true);
         WhitelistDTO.BatchResult result = service.batchAdd(
                 "LIUSHANMEN",
                 77L,
@@ -66,7 +66,7 @@ class WhitelistServiceImplInvitationTest {
     void platformAdminCannotBeInvitedThroughFactoryWhitelist() {
         when(whitelistRepository.existsByFactoryIdAndPhoneNumber("LIUSHANMEN", "13800138036"))
                 .thenReturn(false);
-        WhitelistServiceImpl service = new WhitelistServiceImpl(whitelistRepository, userRepository);
+        WhitelistServiceImpl service = service(true);
 
         WhitelistDTO.BatchResult result = service.batchAdd(
                 "LIUSHANMEN",
@@ -89,7 +89,7 @@ class WhitelistServiceImplInvitationTest {
     void retiredRestaurantRolesCannotBeInvited(FactoryUserRole role) {
         when(whitelistRepository.existsByFactoryIdAndPhoneNumber("LIUSHANMEN", "13800138039"))
                 .thenReturn(false);
-        WhitelistServiceImpl service = new WhitelistServiceImpl(whitelistRepository, userRepository);
+        WhitelistServiceImpl service = service(true);
 
         WhitelistDTO.BatchResult result = service.batchAdd(
                 "LIUSHANMEN", 77L,
@@ -116,11 +116,17 @@ class WhitelistServiceImplInvitationTest {
         when(userRepository.findByFactoryIdAndPhone("LIUSHANMEN", "13800138037"))
                 .thenReturn(Optional.of(new User()));
 
-        WhitelistServiceImpl service = new WhitelistServiceImpl(whitelistRepository, userRepository);
+        WhitelistServiceImpl service = service(true);
 
         assertThatThrownBy(() -> service.batchDelete("LIUSHANMEN", List.of(45)))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("已完成开户");
         verify(whitelistRepository, never()).batchDelete(anyList(), anyString());
+    }
+
+    private WhitelistServiceImpl service(boolean registrationOpen) {
+        WhitelistServiceImpl service = new WhitelistServiceImpl(whitelistRepository, userRepository);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "phoneRegistrationEnabled", registrationOpen);
+        return service;
     }
 }

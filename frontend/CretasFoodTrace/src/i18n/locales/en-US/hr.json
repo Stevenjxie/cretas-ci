@@ -590,7 +590,7 @@
       "roleRequired": "Role is required",
       "remark": "Remark",
       "remarkPlaceholder": "Enter remark",
-      "tip": "After creating the invitation, the employee selects Register on the login screen and sets a password with this phone number. The account is assigned to this factory and role.",
+      "tip": "While phone self-registration is closed, invitations cannot be created; create the account directly in Employee Records on the web console. When it is open, the employee registers with the invited phone number.",
       "cancel": "Cancel",
       "create": "Create",
       "add": "Add",

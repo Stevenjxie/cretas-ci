@@ -33,6 +33,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -78,10 +79,12 @@ class MobileAuthServiceImplFactoryClosedTest {
 
         when(platformAdminRepository.findByUsername(anyString())).thenReturn(Optional.empty());
         when(passwordEncoder.matches(anyString(), anyString())).thenReturn(true);
-        when(jwtUtil.generateToken(anyLong(), anyString(), anyString(), anyString())).thenReturn("jwt");
-        when(jwtUtil.generateRefreshToken(anyString())).thenReturn("refresh");
+        when(jwtUtil.generateToken(anyLong(), anyString(), anyString(), anyString(), any())).thenReturn("jwt");
+        when(jwtUtil.generateRefreshToken(anyString(), any())).thenReturn("refresh");
         when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
         when(jwtUtil.validateToken("refresh")).thenReturn(true);
+        when(jwtUtil.isRefreshToken("refresh")).thenReturn(true);
+        when(jwtUtil.isBoundToCredential(eq("refresh"), any())).thenReturn(true);
         when(jwtUtil.getUserIdFromTokenAsString("refresh")).thenReturn("77");
     }
 
@@ -124,7 +127,7 @@ class MobileAuthServiceImplFactoryClosedTest {
                     assertThat(ex.getMessage()).isEqualTo(CLOSED_MESSAGE);
                 });
         // 没签发过令牌, 也没更新 lastLogin
-        verify(jwtUtil, never()).generateToken(anyLong(), anyString(), anyString(), anyString());
+        verify(jwtUtil, never()).generateToken(anyLong(), anyString(), anyString(), anyString(), any());
         verify(userRepository, never()).save(any(User.class));
     }
 
@@ -151,7 +154,7 @@ class MobileAuthServiceImplFactoryClosedTest {
                     assertThat(((BusinessException) ex).getCode()).isEqualTo(403);
                     assertThat(ex.getMessage()).isEqualTo(CLOSED_MESSAGE);
                 });
-        verify(jwtUtil, never()).generateToken(anyLong(), anyString(), anyString(), anyString());
+        verify(jwtUtil, never()).generateToken(anyLong(), anyString(), anyString(), anyString(), any());
     }
 
     @Test

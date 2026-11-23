@@ -25,6 +25,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
 import java.util.Optional;
@@ -33,7 +34,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.when;
@@ -63,19 +63,23 @@ class MobileAuthPhoneRegistrationContractTest {
                 userRepository, sessionRepository, platformAdminRepository, whitelistRepository,
                 passwordEncoder, jwtUtil, userMapper, tempTokenService, tokenBlacklistService,
                 mobileDeviceService, permissionService);
+        ReflectionTestUtils.setField(service, "phoneRegistrationEnabled", true);
     }
 
     @Test
     void trustedWhitelistCreatesActivePhoneAccountWithServerAssignedRole() {
         String phone = "13800138031";
         Whitelist whitelist = invitation("LIUSHANMEN", phone, FactoryUserRole.quality_inspector);
-        when(tempTokenService.validateAndGetPhone("temp")).thenReturn(phone);
+        when(tempTokenService.peek("temp", TempTokenService.Purpose.REGISTRATION))
+                .thenReturn(Optional.of(TempTokenService.Grant.registration(phone, "LIUSHANMEN")));
         when(whitelistRepository.findByFactoryIdAndPhoneNumber("LIUSHANMEN", phone))
                 .thenReturn(Optional.of(whitelist));
         when(userRepository.findByFactoryIdAndPhone("LIUSHANMEN", phone)).thenReturn(Optional.empty());
         // 2026-08-20: 查重改走 native 计数(含软删账号) —— 见 UserRepository 上的说明。
         when(userRepository.countByUsernameIncludingDeleted(phone)).thenReturn(0L);
         when(passwordEncoder.encode("secure123")).thenReturn("encoded");
+        when(tempTokenService.consume("temp", TempTokenService.Purpose.REGISTRATION))
+                .thenReturn(Optional.of(TempTokenService.Grant.registration(phone, "LIUSHANMEN")));
         when(userRepository.save(any(User.class))).thenAnswer(invocation -> {
             User user = invocation.getArgument(0);
             user.setId(501L);
@@ -97,7 +101,7 @@ class MobileAuthPhoneRegistrationContractTest {
         assertThat(response.getUsername()).isEqualTo(phone);
         assertThat(response.getRole()).isEqualTo("quality_inspector");
         assertThat(response.getMessage()).contains("手机号登录");
-        verify(tempTokenService).deleteTempToken("temp");
+        verify(tempTokenService).consume("temp", TempTokenService.Purpose.REGISTRATION);
     }
 
     @Test
@@ -105,10 +109,8 @@ class MobileAuthPhoneRegistrationContractTest {
         String phone = "13800138030";
         Whitelist whitelist = invitation("LIUSHANMEN", phone, FactoryUserRole.quality_inspector);
         when(whitelistRepository.findAllByPhoneNumber(phone)).thenReturn(List.of(whitelist));
-        when(whitelistRepository.findByFactoryIdAndPhoneNumber("LIUSHANMEN", phone))
-                .thenReturn(Optional.of(whitelist));
         when(userRepository.findByFactoryIdAndPhone("LIUSHANMEN", phone)).thenReturn(Optional.empty());
-        when(tempTokenService.generateTempToken(phone, 30)).thenReturn("temp");
+        when(tempTokenService.issue(TempTokenService.Grant.registration(phone, "LIUSHANMEN"), 30)).thenReturn("temp");
 
         MobileDTO.RegisterPhaseOneResponse response = service.registerPhaseOne(
                 MobileDTO.RegisterPhaseOneRequest.builder()
@@ -117,18 +119,16 @@ class MobileAuthPhoneRegistrationContractTest {
 
         assertThat(response.getFactoryId()).isEqualTo("LIUSHANMEN");
         assertThat(response.getLoginAccount()).isEqualTo(phone);
-        assertThat(response.getInvitedName()).isEqualTo("六扇门质检员");
-        assertThat(response.getInvitedRole()).isEqualTo("quality_inspector");
-        assertThat(response.getInvitedRoleName()).isEqualTo("质检员");
-        assertThat(response.getIsNewUser()).isTrue();
+        assertThat(response.getTempToken()).isEqualTo("temp");
     }
 
     @Test
     void phaseTwoRejectsFactoryWithoutMatchingWhitelist() {
         String phone = "13800138032";
-        when(tempTokenService.validateAndGetPhone("temp")).thenReturn(phone);
-        when(whitelistRepository.findByFactoryIdAndPhoneNumber("OTHER_FACTORY", phone))
-                .thenReturn(Optional.empty());
+        when(tempTokenService.peek("temp", TempTokenService.Purpose.REGISTRATION))
+                .thenReturn(Optional.of(TempTokenService.Grant.registration(phone, "LIUSHANMEN")));
+        when(whitelistRepository.findByFactoryIdAndPhoneNumber("LIUSHANMEN", phone))
+                .thenReturn(Optional.of(invitation("LIUSHANMEN", phone, FactoryUserRole.operator)));
 
         assertThatThrownBy(() -> service.registerPhaseTwo(
                 request("temp", phone, "OTHER_FACTORY")))
@@ -140,7 +140,8 @@ class MobileAuthPhoneRegistrationContractTest {
     void phaseTwoRejectsClientDefinedUsername() {
         String phone = "13800138033";
         Whitelist whitelist = invitation("LIUSHANMEN", phone, FactoryUserRole.operator);
-        when(tempTokenService.validateAndGetPhone("temp")).thenReturn(phone);
+        when(tempTokenService.peek("temp", TempTokenService.Purpose.REGISTRATION))
+                .thenReturn(Optional.of(TempTokenService.Grant.registration(phone, "LIUSHANMEN")));
         when(whitelistRepository.findByFactoryIdAndPhoneNumber("LIUSHANMEN", phone))
                 .thenReturn(Optional.of(whitelist));
 
@@ -163,8 +164,8 @@ class MobileAuthPhoneRegistrationContractTest {
                 MobileDTO.RegisterPhaseOneRequest.builder()
                         .phoneNumber(phone).factoryId("LIUSHANMEN").build()))
                 .isInstanceOf(BusinessException.class)
-                .hasMessageContaining("餐饮专属角色已退役");
-        verify(tempTokenService, never()).generateTempToken(anyString(), anyInt());
+                .hasMessageContaining("无法使用该手机号开户");
+        verify(tempTokenService, never()).issue(any(), anyInt());
     }
 
     @ParameterizedTest
@@ -172,7 +173,8 @@ class MobileAuthPhoneRegistrationContractTest {
     void phaseTwoRejectsRetiredRestaurantInvitationBeforeSavingOrDeletingToken(FactoryUserRole role) {
         String phone = "13800138041";
         Whitelist whitelist = invitation("LIUSHANMEN", phone, role);
-        when(tempTokenService.validateAndGetPhone("temp")).thenReturn(phone);
+        when(tempTokenService.peek("temp", TempTokenService.Purpose.REGISTRATION))
+                .thenReturn(Optional.of(TempTokenService.Grant.registration(phone, "LIUSHANMEN")));
         when(whitelistRepository.findByFactoryIdAndPhoneNumber("LIUSHANMEN", phone))
                 .thenReturn(Optional.of(whitelist));
 
@@ -180,20 +182,23 @@ class MobileAuthPhoneRegistrationContractTest {
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("餐饮专属角色已退役");
         verify(userRepository, never()).save(any(User.class));
-        verify(tempTokenService, never()).deleteTempToken(any());
+        verify(tempTokenService, never()).consume(any(), any());
     }
 
     @Test
     void legacyWhitelistCreatesInactiveUnactivatedPhoneAccount() {
         String phone = "13800138034";
         Whitelist whitelist = invitation("LIUSHANMEN", phone, null);
-        when(tempTokenService.validateAndGetPhone("temp")).thenReturn(phone);
+        when(tempTokenService.peek("temp", TempTokenService.Purpose.REGISTRATION))
+                .thenReturn(Optional.of(TempTokenService.Grant.registration(phone, "LIUSHANMEN")));
         when(whitelistRepository.findByFactoryIdAndPhoneNumber("LIUSHANMEN", phone))
                 .thenReturn(Optional.of(whitelist));
         when(userRepository.findByFactoryIdAndPhone("LIUSHANMEN", phone)).thenReturn(Optional.empty());
         // 2026-08-20: 查重改走 native 计数(含软删账号) —— 见 UserRepository 上的说明。
         when(userRepository.countByUsernameIncludingDeleted(phone)).thenReturn(0L);
         when(passwordEncoder.encode("secure123")).thenReturn("encoded");
+        when(tempTokenService.consume("temp", TempTokenService.Purpose.REGISTRATION))
+                .thenReturn(Optional.of(TempTokenService.Grant.registration(phone, "LIUSHANMEN")));
         when(userRepository.save(any(User.class))).thenAnswer(invocation -> {
             User user = invocation.getArgument(0);
             user.setId(502L);

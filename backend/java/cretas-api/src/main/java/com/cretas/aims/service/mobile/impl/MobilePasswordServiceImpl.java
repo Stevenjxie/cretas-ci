@@ -8,17 +8,21 @@ import com.cretas.aims.repository.SessionRepository;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.service.TempTokenService;
 import com.cretas.aims.service.mobile.MobilePasswordService;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
+import java.security.SecureRandom;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
-import java.util.Random;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.Optional;
+import java.util.Set;
 
 /**
  * 移动端密码管理服务实现
@@ -36,24 +40,49 @@ public class MobilePasswordServiceImpl implements MobilePasswordService {
     private final PasswordEncoder passwordEncoder;
     private final TempTokenService tempTokenService;
 
-    // 验证码存储（实际应使用Redis）
-    private final Map<String, VerificationCodeData> verificationCodes = new ConcurrentHashMap<>();
+    private static final String PASSWORD_RESET = "password_reset";
+    private static final Set<String> VERIFICATION_TYPES = Set.of(PASSWORD_RESET, "phone_verify", "login_verify");
+    private static final int MAX_ATTEMPTS = 3;
+
+    private final SecureRandom random = new SecureRandom();
+
+    // 验证码存储（实际应使用Redis）。key = 类型 + 手机号, 一种用途的验证码不能拿去验另一种用途。
+    private final Map<String, VerificationCodeData> verificationCodes = Caffeine.newBuilder()
+            .expireAfterWrite(Duration.ofMinutes(5))
+            .maximumSize(10_000)
+            .<String, VerificationCodeData>build()
+            .asMap();
 
     /**
-     * 验证码数据结构
+     * 验证码数据结构。target 为空表示这个手机号定位不到唯一的在用账号: 照样存一条走完全相同的流程,
+     * 让未注册手机号与已注册手机号的响应一致, 但它永远验证不通过。
      */
     private static class VerificationCodeData {
-        String code;
-        LocalDateTime createdAt;
-        LocalDateTime expiresAt;
+        final String code;
+        final LocalDateTime createdAt;
+        final LocalDateTime expiresAt;
+        final User target;
         int retryCount;
 
-        public VerificationCodeData(String code, LocalDateTime createdAt, LocalDateTime expiresAt) {
+        VerificationCodeData(String code, LocalDateTime createdAt, LocalDateTime expiresAt, User target) {
             this.code = code;
             this.createdAt = createdAt;
             this.expiresAt = expiresAt;
-            this.retryCount = 0;
+            this.target = target;
         }
+    }
+
+    private static String codeKey(String verificationType, String phoneNumber) {
+        return verificationType + "|" + phoneNumber;
+    }
+
+    /** 一个手机号可能在多个工厂各有账号; 未指明工厂又不唯一时不猜, 当作定位不到。 */
+    private Optional<User> resolveTarget(String phoneNumber, String factoryId) {
+        List<User> candidates = userRepository.findAllByPhone(phoneNumber).stream()
+                .filter(user -> Boolean.TRUE.equals(user.getIsActive()) && user.getFactoryId() != null)
+                .filter(user -> !StringUtils.hasText(factoryId) || factoryId.equals(user.getFactoryId()))
+                .toList();
+        return candidates.size() == 1 ? Optional.of(candidates.get(0)) : Optional.empty();
     }
 
     @Override
@@ -96,21 +125,17 @@ public class MobilePasswordServiceImpl implements MobilePasswordService {
     public MobileDTO.SendVerificationCodeResponse sendVerificationCode(MobileDTO.SendVerificationCodeRequest request) {
         String phoneNumber = request.getPhoneNumber();
         String verificationType = request.getVerificationType();
+        if (!VERIFICATION_TYPES.contains(verificationType)) {
+            throw new BusinessException(400, "不支持的验证码类型").withHintTarget("verificationType");
+        }
 
         log.info("发送验证码: type={}", verificationType);
 
-        // 检查该手机号是否存在用户
-        List<User> users = userRepository.findAllByPhone(phoneNumber);
-        if (users.isEmpty()) {
-            throw new BusinessException(404, "该手机号未注册")
-                    .withHint("请检查手机号或先注册账号").withHintTarget("phoneNumber");
-        }
-
         // 检查是否在冷却期（60秒内只能发送一次）
-        String cacheKey = "verification_" + phoneNumber;
+        String cacheKey = codeKey(verificationType, phoneNumber);
         VerificationCodeData existingData = verificationCodes.get(cacheKey);
         if (existingData != null && existingData.createdAt.plusSeconds(60).isAfter(LocalDateTime.now())) {
-            long retryAfter = 60 - java.time.Duration.between(existingData.createdAt, LocalDateTime.now()).getSeconds();
+            long retryAfter = 60 - Duration.between(existingData.createdAt, LocalDateTime.now()).getSeconds();
             return MobileDTO.SendVerificationCodeResponse.builder()
                     .success(false)
                     .message("发送过于频繁，请稍后再试")
@@ -121,21 +146,16 @@ public class MobilePasswordServiceImpl implements MobilePasswordService {
         }
 
         // 生成6位数字验证码
-        String code = String.format("%06d", new Random().nextInt(999999));
+        String code = String.format("%06d", random.nextInt(1_000_000));
         LocalDateTime now = LocalDateTime.now();
-        LocalDateTime expiresAt = now.plusMinutes(5); // 5分钟有效期
+        verificationCodes.put(cacheKey, new VerificationCodeData(code, now, now.plusMinutes(5),
+                resolveTarget(phoneNumber, request.getFactoryId()).orElse(null)));
 
-        // 存储验证码
-        VerificationCodeData codeData = new VerificationCodeData(code, now, expiresAt);
-        verificationCodes.put(cacheKey, codeData);
-
-        // TODO: 实际应调用SMS服务发送短信
-        log.info("【模拟短信】验证码: {} (有效期5分钟)", code);
-        log.info("发送验证码到 {}: {}", phoneNumber, code);
+        // TODO: 接入短信后在这里发送。⛔ 验证码不写日志: 能看日志的人不等于手机号的主人。
 
         return MobileDTO.SendVerificationCodeResponse.builder()
                 .success(true)
-                .message("验证码已发送")
+                .message("如该手机号已绑定账号，验证码将发送至该手机")
                 .expiresIn(300) // 5分钟
                 .retryAfter(60) // 60秒后可重试
                 .sentAt(now)
@@ -151,7 +171,7 @@ public class MobilePasswordServiceImpl implements MobilePasswordService {
         log.info("验证重置码请求");
 
         // 检查验证码是否存在
-        String cacheKey = "verification_" + phoneNumber;
+        String cacheKey = codeKey(PASSWORD_RESET, phoneNumber);
         VerificationCodeData codeData = verificationCodes.get(cacheKey);
 
         if (codeData == null) {
@@ -166,26 +186,31 @@ public class MobilePasswordServiceImpl implements MobilePasswordService {
                     .withHint("请重新发送验证码").withHintTarget("verificationCode");
         }
 
-        // 验证码错误次数限制（最多3次）
-        if (codeData.retryCount >= 3) {
-            verificationCodes.remove(cacheKey);
-            throw new BusinessException(429, "验证码错误次数过多")
-                    .withHint("请重新发送新验证码").withHintTarget("verificationCode");
+        synchronized (codeData) {
+            // 验证码错误次数限制（最多3次）。达到上限的记录留到过期, 继续占着 60 秒发送冷却。
+            if (codeData.retryCount >= MAX_ATTEMPTS) {
+                throw new BusinessException(429, "验证码错误次数过多")
+                        .withHint("请重新发送新验证码").withHintTarget("verificationCode");
+            }
+
+            // 验证码校验; 没有绑定账号的验证码永远不通过
+            if (codeData.target == null || !codeData.code.equals(inputCode)) {
+                codeData.retryCount++;
+                throw new BusinessException(401, "验证码错误")
+                        .withHint("请检查验证码后重试").withHintTarget("verificationCode");
+            }
+
+            // 验证码单次使用
+            if (!verificationCodes.remove(cacheKey, codeData)) {
+                throw new BusinessException(409, "验证码不存在或已过期")
+                        .withHint("请重新发送验证码").withHintTarget("verificationCode");
+            }
         }
 
-        // 验证码校验
-        if (!codeData.code.equals(inputCode)) {
-            codeData.retryCount++;
-            throw new BusinessException(401, "验证码错误")
-                    .withHint("请检查验证码后重试").withHintTarget("verificationCode");
-        }
-
-        // 验证成功，生成重置令牌（30分钟有效）
-        String resetToken = tempTokenService.generateTempToken(phoneNumber, 30);
+        // 验证成功，生成重置令牌（30分钟有效），绑定到发送验证码时定位到的那一个账号
+        String resetToken = tempTokenService.issue(TempTokenService.Grant.passwordReset(
+                phoneNumber, codeData.target.getFactoryId(), codeData.target.getId()), 30);
         LocalDateTime now = LocalDateTime.now();
-
-        // 删除验证码
-        verificationCodes.remove(cacheKey);
 
         log.info("验证码验证成功");
 
@@ -207,46 +232,34 @@ public class MobilePasswordServiceImpl implements MobilePasswordService {
 
         log.info("忘记密码-重置密码请求");
 
-        // 验证重置令牌
-        String phoneFromToken = tempTokenService.validateAndGetPhone(resetToken);
-        if (phoneFromToken == null || !phoneFromToken.equals(phoneNumber)) {
-            throw new BusinessException(401, "重置令牌无效或已过期")
-                    .withHint("请重新发起密码重置流程").withHintTarget("resetToken");
-        }
+        // 令牌必须是找回密码用途且属于这个手机号; 只消费一次
+        TempTokenService.Grant grant = tempTokenService.peek(resetToken, TempTokenService.Purpose.PASSWORD_RESET)
+                .filter(candidate -> candidate.phoneNumber().equals(phoneNumber))
+                .flatMap(candidate -> tempTokenService.consume(resetToken, TempTokenService.Purpose.PASSWORD_RESET))
+                .orElseThrow(MobilePasswordServiceImpl::invalidResetToken);
 
-        // 查找用户（手机号可能对应多个用户）
-        List<User> users = userRepository.findAllByPhone(phoneNumber);
-        if (users.isEmpty()) {
-            throw new BusinessException(404, "该手机号未注册")
-                    .withHint("请检查手机号或先注册账号").withHintTarget("phoneNumber");
-        }
+        // 只改令牌绑定的那一个账号; 期间账号被停用 / 换厂 / 换手机号则作废
+        User user = userRepository.findByIdAndFactoryId(grant.userId(), grant.factoryId())
+                .filter(candidate -> Boolean.TRUE.equals(candidate.getIsActive())
+                        && phoneNumber.equals(candidate.getPhone()))
+                .orElseThrow(MobilePasswordServiceImpl::invalidResetToken);
 
-        // 更新所有匹配用户的密码
-        String encodedPassword = passwordEncoder.encode(newPassword);
-        int updatedCount = 0;
-        for (User user : users) {
-            user.setPasswordHash(encodedPassword);
-            userRepository.save(user);
-
-            // 撤销该用户所有会话
-            sessionRepository.revokeAllUserSessions(user.getId().longValue());
-
-            updatedCount++;
-            log.info("密码已重置: userId={}, username={}", user.getId(), user.getUsername());
-        }
-
-        // 删除重置令牌
-        tempTokenService.deleteTempToken(resetToken);
+        user.setPasswordHash(passwordEncoder.encode(newPassword));
+        userRepository.save(user);
+        sessionRepository.revokeAllUserSessions(user.getId());
 
         LocalDateTime now = LocalDateTime.now();
-        log.info("密码重置完成: updatedAccounts={}", updatedCount);
+        log.info("密码已重置: userId={}", user.getId());
 
         return MobileDTO.ForgotPasswordResponse.builder()
                 .success(true)
-                .message(updatedCount > 1
-                        ? String.format("密码重置成功，已更新%d个关联账户", updatedCount)
-                        : "密码重置成功")
+                .message("密码重置成功")
                 .resetAt(now)
                 .build();
+    }
+
+    private static BusinessException invalidResetToken() {
+        return new BusinessException(401, "重置令牌无效或已过期")
+                .withHint("请重新发起密码重置流程").withHintTarget("resetToken");
     }
 }

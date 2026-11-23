@@ -63,7 +63,6 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({ navigation }) =>
     }
     const result = await verifyPhoneNumber(phoneNumber);
     if (result.success && result.tempToken && result.invitation) {
-      setRealName(result.invitation.invitedName || '');
       clearError();
     }
   };
@@ -205,12 +204,6 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({ navigation }) =>
           <View style={styles.invitationRow}>
             <Text style={styles.invitationLabel}>{t('register.factoryId')}</Text>
             <Text style={styles.invitationValue}>{invitation.factoryId}</Text>
-          </View>
-          <View style={styles.invitationRow}>
-            <Text style={styles.invitationLabel}>{t('register.invitedRole')}</Text>
-            <Text style={styles.invitationValue}>
-              {invitation.invitedRoleName || invitation.invitedRole || t('register.pendingActivation')}
-            </Text>
           </View>
         </View>
       )}

@@ -43,6 +43,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -90,8 +91,8 @@ class MobileAuthServiceImplLoginModulePermissionsContractTest {
                 userRepository, sessionRepository, platformAdminRepository, whitelistRepository,
                 passwordEncoder, jwtUtil, userMapper, tempTokenService, tokenBlacklistService,
                 mobileDeviceService, permissionService);
-        when(jwtUtil.generateToken(anyLong(), anyString(), anyString(), anyString())).thenReturn("fake-jwt");
-        when(jwtUtil.generateRefreshToken(anyString())).thenReturn("fake-refresh");
+        when(jwtUtil.generateToken(anyLong(), anyString(), anyString(), anyString(), any())).thenReturn("fake-jwt");
+        when(jwtUtil.generateRefreshToken(anyString(), any())).thenReturn("fake-refresh");
         when(passwordEncoder.matches(anyString(), any())).thenReturn(true);
         when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
     }
@@ -160,7 +161,7 @@ class MobileAuthServiceImplLoginModulePermissionsContractTest {
         assertThat(response.getToken()).isEqualTo("typed-platform-jwt");
         assertThat(response.getActorType()).isEqualTo("PLATFORM_ADMIN");
         verify(jwtUtil).generatePlatformToken(1L, "platform_root", "super_admin");
-        verify(jwtUtil, never()).generateToken(anyLong(), anyString(), anyString(), anyString());
+        verify(jwtUtil, never()).generateToken(anyLong(), anyString(), anyString(), anyString(), any());
         verify(permissionService, never()).resolveModuleLevels(any());
     }
 
@@ -169,13 +170,15 @@ class MobileAuthServiceImplLoginModulePermissionsContractTest {
         PlatformAdmin admin = new PlatformAdmin(); admin.setId(62L);
         admin.setUsername("platform_root"); admin.setPlatformRole(PlatformRole.super_admin);
         when(jwtUtil.validateToken("refresh-platform")).thenReturn(true);
+        when(jwtUtil.isRefreshToken("refresh-platform")).thenReturn(true);
+        when(jwtUtil.isBoundToCredential(eq("refresh-platform"), any())).thenReturn(true);
         when(jwtUtil.getUserIdFromTokenAsString("refresh-platform")).thenReturn("platform_62");
         when(platformAdminRepository.findById(62L)).thenReturn(Optional.of(admin));
         when(jwtUtil.generatePlatformToken(62L, "platform_root", "super_admin")).thenReturn("typed-platform-jwt");
         var response = service.refreshToken("refresh-platform");
         assertThat(response.getToken()).isEqualTo("typed-platform-jwt");
         assertThat(response.getActorType()).isEqualTo("PLATFORM_ADMIN");
-        verify(jwtUtil, never()).generateToken(anyLong(), anyString(), anyString(), anyString());
+        verify(jwtUtil, never()).generateToken(anyLong(), anyString(), anyString(), anyString(), any());
         verify(userRepository, never()).findById(anyLong());
     }
 

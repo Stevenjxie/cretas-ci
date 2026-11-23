@@ -1,0 +1,362 @@
+package com.cretas.aims.security;
+
+import com.cretas.aims.annotation.RateLimit;
+import com.cretas.aims.controller.MobileController;
+import com.cretas.aims.entity.PlatformAdmin;
+import com.cretas.aims.entity.User;
+import com.cretas.aims.entity.enums.FactoryUserRole;
+import com.cretas.aims.entity.enums.Status;
+import com.cretas.aims.entity.enums.WhitelistStatus;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.web.embedded.tomcat.TomcatWebServer;
+import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
+import org.springframework.beans.factory.annotation.Autowired;
+
+import java.lang.reflect.Method;
+import java.time.LocalDateTime;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+@SpringBootTest(
+        webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        classes = AccountSecurityTomcatSupport.Harness.class,
+        properties = {
+                "cretas.jwt.secret=embedded-tomcat-test-secret-0123456789-0123456789-0123456789",
+                "cretas.auth.phone-registration-enabled=true",
+                "spring.main.banner-mode=off"
+        })
+@DisplayName("Account registration, password recovery and session renewal")
+class AccountSecurityEmbeddedTomcatContractTest extends AccountSecurityTomcatSupport {
+
+    private static final String INVITED = "13800138101";
+    private static final String SHARED = "13800138102";
+    private static final String UNKNOWN = "13800138199";
+
+    @Autowired private ServletWebServerApplicationContext serverContext;
+
+    // ---------- registration ----------
+
+    @Test
+    @DisplayName("invitation flow still works and phase one tells an unverified caller neither name nor role")
+    void invitedEmployeeRegistersAndPhaseOneIsSilent() {
+        assertThat(serverContext.getWebServer())
+                .as("INSTRUMENT DEAD: not the real servlet container").isInstanceOf(TomcatWebServer.class);
+        invitation("F001", INVITED, FactoryUserRole.quality_inspector);
+
+        Reply one = phaseOne(INVITED, null);
+        assertThat(one.status()).isEqualTo(200);
+        assertThat(one.raw()).doesNotContain("受邀员工甲", "quality_inspector", "质检", "isNewUser", "invited");
+
+        Reply two = phaseTwo(one.data().path("tempToken").asText(), INVITED, "F001");
+        assertThat(two.status()).as(two.raw()).isEqualTo(200);
+        assertThat(two.data().path("role").asText()).isEqualTo("quality_inspector");
+        assertThat(login("F001", INVITED, "New-Pass-456").status())
+                .as("positive control: the new employee can sign in").isEqualTo(200);
+
+        assertThat(phaseTwo(one.data().path("tempToken").asText(), INVITED, "F001").status())
+                .as("the token is single use").isEqualTo(401);
+    }
+
+    @Test
+    @DisplayName("every unusable phone gets the same answer")
+    void unusablePhonesAreIndistinguishable() {
+        invitation("F001", "13800138111", FactoryUserRole.operator).setExpiresAt(LocalDateTime.now().minusDays(1));
+        invitation("F001", "13800138112", FactoryUserRole.operator).setStatus(WhitelistStatus.DISABLED);
+        invitation("F001", "13800138113", FactoryUserRole.operator);
+        account(1L, "F001", "13800138113", "13800138113", "operator");
+        invitation("F001", "13800138114", FactoryUserRole.operator);
+        invitation("F002", "13800138114", FactoryUserRole.operator);
+
+        String unknown = phaseOne(UNKNOWN, null).observable();
+        assertThat(unknown).startsWith("403 ");
+        for (String phone : List.of("13800138111", "13800138112", "13800138113", "13800138114")) {
+            assertThat(phaseOne(phone, null).observable()).as(phone).isEqualTo(unknown);
+        }
+        assertThat(phaseOne("13800138114", "F002").status())
+                .as("positive control: naming the factory resolves a phone invited by two").isEqualTo(200);
+    }
+
+    @Test
+    @DisplayName("a registration token cannot be moved to another factory")
+    void registrationTokenIsBoundToItsFactory() {
+        invitation("F001", INVITED, FactoryUserRole.operator);
+        invitation("F002", INVITED, FactoryUserRole.factory_super_admin);
+        String token = phaseOne(INVITED, "F001").data().path("tempToken").asText();
+
+        assertThat(phaseTwo(token, INVITED, "F002").status()).isEqualTo(403);
+        assertThat(users).isEmpty();
+
+        assertThat(phaseTwo(token, INVITED, "F001").status()).as("positive control").isEqualTo(200);
+        assertThat(users.values()).singleElement().satisfies(user -> {
+            assertThat(user.getFactoryId()).isEqualTo("F001");
+            assertThat(user.getRoleCode()).isEqualTo("operator");
+        });
+    }
+
+    // ---------- password recovery ----------
+
+    @Test
+    @DisplayName("a registration token is not a password reset token, and the other way round")
+    void tokensDoNotCrossPurposes() {
+        User other = account(2L, "F002", "worker-f002", INVITED, "operator");
+        String before = other.getPasswordHash();
+        invitation("F001", INVITED, FactoryUserRole.operator);
+
+        String registration = phaseOne(INVITED, "F001").data().path("tempToken").asText();
+        assertThat(registration).as("INSTRUMENT DEAD: no registration token").startsWith("temp_");
+        assertThat(forgot(INVITED, registration, "Taken-Over-1").status()).isEqualTo(401);
+        assertThat(other.getPasswordHash()).isEqualTo(before);
+        assertThat(login("F002", "worker-f002", PASSWORD).status()).isEqualTo(200);
+
+        String reset = resetToken(INVITED, "F002");
+        assertThat(phaseTwo(reset, INVITED, "F001").status()).isEqualTo(401);
+        assertThat(users).hasSize(1);
+
+        assertThat(phaseTwo(registration, INVITED, "F001").status())
+                .as("positive control: the refused use did not burn the token's own purpose").isEqualTo(200);
+        assertThat(forgot(INVITED, reset, "Own-Choice-1").status()).as("positive control").isEqualTo(200);
+    }
+
+    @Test
+    @DisplayName("a reset changes one account in one factory, once, and signs its old sessions out")
+    void resetTouchesOnlyTheBoundAccount() {
+        User first = account(1L, "F001", "worker-f001", SHARED, "operator");
+        User second = account(2L, "F002", "worker-f002", SHARED, "operator");
+        String secondHash = second.getPasswordHash();
+        Reply firstSession = login("F001", "worker-f001", PASSWORD);
+        Reply secondSession = login("F002", "worker-f002", PASSWORD);
+
+        String token = resetToken(SHARED, "F001");
+        assertThat(forgot("13800138188", token, "Wrong-Phone-1").status()).isEqualTo(401);
+        assertThat(forgot(SHARED, token, "New-Pass-456").status()).isEqualTo(200);
+
+        assertThat(second.getPasswordHash()).isEqualTo(secondHash);
+        assertThat(login("F001", "worker-f001", "New-Pass-456").status()).isEqualTo(200);
+        assertThat(login("F001", "worker-f001", PASSWORD).status()).isEqualTo(401);
+        assertThat(login("F002", "worker-f002", PASSWORD).status()).isEqualTo(200);
+        assertThat(me(access(firstSession))).isEqualTo(401);
+        assertThat(refresh(refreshOf(firstSession)).status()).isEqualTo(401);
+        assertThat(me(access(secondSession))).as("the other factory's account stays signed in").isEqualTo(200);
+        assertThat(refresh(refreshOf(secondSession)).status()).isEqualTo(200);
+
+        String after = first.getPasswordHash();
+        assertThat(forgot(SHARED, token, "Again-789").status()).as("single use").isEqualTo(401);
+        assertThat(first.getPasswordHash()).isEqualTo(after);
+    }
+
+    @Test
+    @DisplayName("a reset token dies with the binding it was issued for")
+    void resetTokenFollowsTheAccount() {
+        User moved = account(1L, "F001", "worker-f001", SHARED, "operator");
+        String hash = moved.getPasswordHash();
+        String token = resetToken(SHARED, null);
+        moved.setFactoryId("F002");
+        assertThat(forgot(SHARED, token, "New-Pass-456").status()).isEqualTo(401);
+
+        User disabled = account(3L, "F001", "worker-3", "13800138103", "operator");
+        String disabledHash = disabled.getPasswordHash();
+        String second = resetToken("13800138103", null);
+        disabled.setIsActive(false);
+        assertThat(forgot("13800138103", second, "New-Pass-456").status()).isEqualTo(401);
+
+        assertThat(moved.getPasswordHash()).isEqualTo(hash);
+        assertThat(disabled.getPasswordHash()).isEqualTo(disabledHash);
+    }
+
+    @Test
+    @DisplayName("recovery answers do not reveal whether a phone has an account")
+    void recoveryDoesNotRevealAccounts() {
+        account(1L, "F001", "worker-f001", INVITED, "operator");
+        account(2L, "F001", "worker-a", SHARED, "operator");
+        account(3L, "F002", "worker-b", SHARED, "operator");
+
+        String registered = transcript(INVITED);
+        assertThat(registered).contains("200 ", "401 ", "429 ");
+        assertThat(transcript(UNKNOWN)).isEqualTo(registered);
+        assertThat(transcript(SHARED)).as("two accounts, no factory named: nothing to bind to").isEqualTo(registered);
+
+        assertThat(forgot(INVITED, "temp_x", "New-Pass-456").observable())
+                .isEqualTo(forgot(UNKNOWN, "temp_x", "New-Pass-456").observable());
+    }
+
+    @Test
+    @DisplayName("the correct code of a phone bound to several accounts is still refused")
+    void ambiguousPhoneNeverVerifies() {
+        account(2L, "F001", "worker-a", SHARED, "operator");
+        account(3L, "F002", "worker-b", SHARED, "operator");
+        assertThat(sendCode(SHARED, "password_reset", null).status()).isEqualTo(200);
+        assertThat(verify(SHARED, codeFor(SHARED)).status()).isEqualTo(401);
+    }
+
+    @Test
+    @DisplayName("a code sent for another purpose does not open password recovery, and a code works once")
+    void codesAreBoundToTheirPurpose() {
+        account(1L, "F001", "worker-f001", INVITED, "operator");
+        assertThat(sendCode(INVITED, "phone_verify", null).status()).isEqualTo(200);
+        assertThat(verify(INVITED, codeFor(INVITED)).status()).isEqualTo(409);
+
+        account(2L, "F001", "worker-f002", SHARED, "operator");
+        sendCode(SHARED, "password_reset", null);
+        String code = codeFor(SHARED);
+        assertThat(verify(SHARED, code).status()).as("positive control").isEqualTo(200);
+        assertThat(verify(SHARED, code).status()).isEqualTo(409);
+        assertThat(sendCode(SHARED, "anything", null).status()).isEqualTo(400);
+    }
+
+    @Test
+    @DisplayName("every anonymous account endpoint is rate limited per address")
+    void anonymousAccountEndpointsAreRateLimited() {
+        for (String name : List.of("sendVerificationCode", "verifyResetCode", "forgotPassword",
+                "registerPhaseOne", "registerPhaseTwo")) {
+            Method method = Arrays.stream(MobileController.class.getDeclaredMethods())
+                    .filter(candidate -> candidate.getName().equals(name)).findFirst().orElseThrow();
+            assertThat(method.getAnnotation(RateLimit.class)).as(name).isNotNull();
+        }
+    }
+
+    // ---------- session renewal ----------
+
+    @Test
+    @DisplayName("a disabled platform administrator cannot renew")
+    void disabledPlatformAdminCannotRefresh() {
+        PlatformAdmin admin = platformAdmin(5L, "platform-probe");
+        Reply session = login(null, "platform-probe", PASSWORD);
+        assertThat(session.status()).as(session.raw()).isEqualTo(200);
+        assertThat(refresh(refreshOf(session)).status()).as("positive control: active").isEqualTo(200);
+
+        admin.setStatus(Status.inactive);
+        Reply refused = refresh(refreshOf(session));
+        assertThat(refused.status()).isEqualTo(403);
+        assertThat(refused.raw()).doesNotContain("\"token\":\"");
+    }
+
+    @Test
+    @DisplayName("only a refresh token renews, and a refresh token opens nothing else")
+    void tokenTypesAreNotInterchangeable() {
+        account(7L, "F001", "worker-f001", INVITED, "operator");
+        platformAdmin(7L, "platform-probe");
+        Reply factory = login("F001", "worker-f001", PASSWORD);
+        Reply platform = login(null, "platform-probe", PASSWORD);
+
+        for (Reply session : List.of(factory, platform)) {
+            Reply refused = refresh(access(session));
+            assertThat(refused.status()).isEqualTo(401);
+            assertThat(refused.raw()).doesNotContain("\"token\":\"");
+            assertThat(me(refreshOf(session))).isEqualTo(401);
+            assertThat(refresh(refreshOf(session)).status()).as("positive control").isEqualTo(200);
+        }
+        assertThat(me(access(factory))).as("positive control").isEqualTo(200);
+        assertThat(me(refresh(refreshOf(factory)).data().path("token").asText())).as("renewed token works").isEqualTo(200);
+        assertThat(refresh(jwtUtil.generateRefreshToken("7")).status())
+                .as("a long-lived token that cannot prove which password it belongs to").isEqualTo(401);
+    }
+
+    @Test
+    @DisplayName("changing a password signs out every mobile session of that account and of no other")
+    void changePasswordSignsMobileSessionsOut() {
+        account(1L, "F001", "worker-f001", null, "operator");
+        account(2L, "F002", "worker-f002", null, "operator");
+        Reply phoneA = login("F001", "worker-f001", PASSWORD);
+        Reply phoneB = login("F001", "worker-f001", PASSWORD);
+        Reply other = login("F002", "worker-f002", PASSWORD);
+        assertThat(me(access(phoneB))).as("positive control").isEqualTo(200);
+
+        assertThat(post("/auth/change-password?oldPassword=" + query("not-it") + "&newPassword=" + query("New-Pass-456"),
+                access(phoneA), null).status()).isEqualTo(401);
+        assertThat(me(access(phoneB))).as("a refused change signs nobody out").isEqualTo(200);
+
+        Reply changed = post("/auth/change-password?oldPassword=" + query(PASSWORD) + "&newPassword=" + query("New-Pass-456"),
+                access(phoneA), null);
+        assertThat(changed.status()).as(changed.raw()).isEqualTo(200);
+
+        for (Reply session : List.of(phoneA, phoneB)) {
+            assertThat(me(access(session))).isEqualTo(401);
+            assertThat(refresh(refreshOf(session)).status()).isEqualTo(401);
+        }
+        assertThat(me(access(other))).isEqualTo(200);
+        assertThat(refresh(refreshOf(other)).status()).isEqualTo(200);
+
+        Reply again = login("F001", "worker-f001", "New-Pass-456");
+        assertThat(again.status()).isEqualTo(200);
+        assertThat(me(access(again))).isEqualTo(200);
+        assertThat(refresh(refreshOf(again)).status()).isEqualTo(200);
+    }
+
+    @Test
+    @DisplayName("an administrator's reset signs the target out, not the administrator")
+    void adminResetSignsTargetOut() {
+        account(1L, "F001", "boss", null, "factory_super_admin");
+        account(2L, "F001", "worker", null, "operator");
+        Reply boss = login("F001", "boss", PASSWORD);
+        Reply worker = login("F001", "worker", PASSWORD);
+
+        Reply reset = post("/auth/reset-password?factoryId=F001&username=worker&newPassword=" + query("New-Pass-456"),
+                access(boss), null);
+        assertThat(reset.status()).as(reset.raw()).isEqualTo(200);
+
+        assertThat(me(access(worker))).isEqualTo(401);
+        assertThat(refresh(refreshOf(worker)).status()).isEqualTo(401);
+        assertThat(me(access(boss))).isEqualTo(200);
+        assertThat(login("F001", "worker", "New-Pass-456").status()).isEqualTo(200);
+    }
+
+    // ---------- helpers ----------
+
+    private Reply phaseOne(String phone, String factoryId) {
+        return post("/auth/register-phase-one", null, factoryId == null
+                ? Map.of("phoneNumber", phone) : Map.of("phoneNumber", phone, "factoryId", factoryId));
+    }
+
+    private Reply phaseTwo(String token, String phone, String factoryId) {
+        return post("/auth/register-phase-two", null, Map.of("tempToken", token, "username", phone,
+                "password", "New-Pass-456", "realName", "自填姓名", "factoryId", factoryId));
+    }
+
+    private Reply sendCode(String phone, String type, String factoryId) {
+        return post("/auth/send-verification-code", null, factoryId == null
+                ? Map.of("phoneNumber", phone, "verificationType", type)
+                : Map.of("phoneNumber", phone, "verificationType", type, "factoryId", factoryId));
+    }
+
+    private Reply verify(String phone, String code) {
+        return post("/auth/verify-reset-code", null, Map.of("phoneNumber", phone, "verificationCode", code));
+    }
+
+    private Reply forgot(String phone, String token, String password) {
+        return post("/auth/forgot-password", null,
+                Map.of("phoneNumber", phone, "resetToken", token, "newPassword", password));
+    }
+
+    private String resetToken(String phone, String factoryId) {
+        assertThat(sendCode(phone, "password_reset", factoryId).status()).isEqualTo(200);
+        Reply verified = verify(phone, codeFor(phone));
+        assertThat(verified.status()).as(verified.raw()).isEqualTo(200);
+        return verified.data().path("resetToken").asText();
+    }
+
+    /** One caller's whole view: request, repeat request, wrong codes until refused. */
+    private String transcript(String phone) {
+        StringBuilder seen = new StringBuilder();
+        seen.append(sendCode(phone, "password_reset", null).observable()).append('\n');
+        seen.append(sendCode(phone, "password_reset", null).observable()
+                .replaceAll("\"retryAfter\":\\d+", "\"retryAfter\":_")).append('\n');
+        String wrong = "000000".equals(codeFor(phone)) ? "000001" : "000000";
+        for (int attempt = 0; attempt < 5; attempt++) {
+            seen.append(verify(phone, wrong).observable()).append('\n');
+        }
+        return seen.toString();
+    }
+
+    private static String access(Reply login) {
+        return login.data().path("token").asText();
+    }
+
+    private static String refreshOf(Reply login) {
+        return login.data().path("refreshToken").asText();
+    }
+}

@@ -36,8 +36,10 @@ class MobileAuthServiceImplDisabledUserTest {
         blacklist = mock(TokenBlacklistService.class);
         service = new MobileAuthServiceImpl(users, sessions, admins, mock(WhitelistRepository.class), mock(PasswordEncoder.class), jwt, mock(UserMapper.class), mock(TempTokenService.class), blacklist, mock(MobileDeviceService.class), mock(PermissionService.class));
         when(jwt.validateToken("synthetic-refresh")).thenReturn(true);
+        when(jwt.isRefreshToken("synthetic-refresh")).thenReturn(true);
+        when(jwt.isBoundToCredential(eq("synthetic-refresh"), any())).thenReturn(true);
         when(jwt.getUserIdFromTokenAsString("synthetic-refresh")).thenReturn("101");
-        when(jwt.generateToken(anyLong(), anyString(), anyString(), anyString())).thenReturn("synthetic-new-access");
+        when(jwt.generateToken(anyLong(), anyString(), anyString(), anyString(), any())).thenReturn("synthetic-new-access");
     }
 
     private User user(Boolean active) {
@@ -57,14 +59,14 @@ class MobileAuthServiceImplDisabledUserTest {
             BusinessException failure = assertThrows(BusinessException.class, () -> service.refreshToken("synthetic-refresh"));
             assertEquals(403, failure.getCode());
         }
-        verify(jwt, never()).generateToken(anyLong(), anyString(), anyString(), anyString());
+        verify(jwt, never()).generateToken(anyLong(), anyString(), anyString(), anyString(), any());
     }
 
     @Test
     void missingUserCannotRefresh() {
         when(users.findById(101L)).thenReturn(Optional.empty());
         assertThrows(ResourceNotFoundException.class, () -> service.refreshToken("synthetic-refresh"));
-        verify(jwt, never()).generateToken(anyLong(), anyString(), anyString(), anyString());
+        verify(jwt, never()).generateToken(anyLong(), anyString(), anyString(), anyString(), any());
     }
 
     @Test
@@ -74,7 +76,7 @@ class MobileAuthServiceImplDisabledUserTest {
         assertEquals("synthetic-new-access", response.getToken());
         assertEquals("synthetic-refresh", response.getRefreshToken());
         assertEquals("viewer", response.getRole());
-        verify(jwt).generateToken(101L, "SIM24A", "synthetic-user", "viewer");
+        verify(jwt).generateToken(101L, "SIM24A", "synthetic-user", "viewer", null);
         verify(users, never()).save(any());
     }
 
@@ -82,7 +84,7 @@ class MobileAuthServiceImplDisabledUserTest {
     void repositoryFailureStopsBeforeSigning() {
         when(users.findById(101L)).thenThrow(new IllegalStateException("synthetic-db-down"));
         assertThrows(IllegalStateException.class, () -> service.refreshToken("synthetic-refresh"));
-        verify(jwt, never()).generateToken(anyLong(), anyString(), anyString(), anyString());
+        verify(jwt, never()).generateToken(anyLong(), anyString(), anyString(), anyString(), any());
     }
 
     @Test
@@ -98,7 +100,7 @@ class MobileAuthServiceImplDisabledUserTest {
         assertEquals("synthetic-new-access", service.refreshToken("synthetic-refresh").getToken());
         verifyNoInteractions(users);
         verify(jwt).generatePlatformToken(101L, "synthetic-platform", "super_admin");
-        verify(jwt, never()).generateToken(anyLong(), anyString(), anyString(), anyString());
+        verify(jwt, never()).generateToken(anyLong(), anyString(), anyString(), anyString(), any());
     }
 
     @Test

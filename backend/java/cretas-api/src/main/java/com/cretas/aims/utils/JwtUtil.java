@@ -15,8 +15,10 @@ import org.springframework.stereotype.Component;
 import javax.crypto.SecretKey;
 import javax.crypto.Mac;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.Map;
 import java.util.UUID;
 
@@ -30,6 +32,9 @@ import java.util.UUID;
 @Slf4j
 @Component
 public class JwtUtil {
+
+    private static final String REFRESH_TYPE = "refresh";
+    private static final String CREDENTIAL_CLAIM = "cred";
 
     @Value("${cretas.jwt.secret:your-jwt-secret-key-here-please-change-in-production}")
     private String secret;
@@ -90,6 +95,17 @@ public class JwtUtil {
         claims.put("factoryId", factoryId);
         claims.put("username", username);
         claims.put("role", role);
+        return createToken(claims, username);
+    }
+
+    /** Factory access token bound to the password it was issued under; see {@link #isCredentialStale}. */
+    public String generateToken(Long userId, String factoryId, String username, String role, String passwordHash) {
+        Map<String, Object> claims = new HashMap<>();
+        claims.put("userId", userId);
+        claims.put("factoryId", factoryId);
+        claims.put("username", username);
+        claims.put("role", role);
+        claims.put(CREDENTIAL_CLAIM, credentialFingerprint(passwordHash));
         return createToken(claims, username);
     }
 
@@ -417,6 +433,57 @@ public class JwtUtil {
                 .setExpiration(expiryDate)
                 .signWith(getSigningKey(), SignatureAlgorithm.HS256)
                 .compact();
+    }
+
+    /** Refresh token bound to the password it was issued under; a password change ends it. */
+    public String generateRefreshToken(String userId, String passwordHash) {
+        Map<String, Object> claims = new HashMap<>();
+        claims.put("userId", userId);
+        claims.put("type", REFRESH_TYPE);
+        claims.put(CREDENTIAL_CLAIM, credentialFingerprint(passwordHash));
+        return createToken(claims, userId, refreshExpiration);
+    }
+
+    /** Only a token issued as a refresh token may be exchanged for a new access token. */
+    public boolean isRefreshToken(String token) {
+        Claims claims = getClaimsFromToken(token);
+        return claims != null && REFRESH_TYPE.equals(claims.get("type"));
+    }
+
+    /**
+     * Access tokens: true when the token was issued under a password that is no longer current.
+     * Tokens without the claim (Web-session-bound tokens, which are revalidated against their session on
+     * every request, and access tokens issued before this claim existed, at most 24h old) are not stale.
+     */
+    public boolean isCredentialStale(String token, String currentPasswordHash) {
+        Claims claims = getClaimsFromToken(token);
+        return claims != null && claims.containsKey(CREDENTIAL_CLAIM)
+                && !matchesCredential(claims, currentPasswordHash);
+    }
+
+    /** Refresh tokens: the binding is mandatory, a long-lived token that cannot prove it is refused. */
+    public boolean isBoundToCredential(String token, String currentPasswordHash) {
+        Claims claims = getClaimsFromToken(token);
+        return claims != null && matchesCredential(claims, currentPasswordHash);
+    }
+
+    private boolean matchesCredential(Claims claims, String currentPasswordHash) {
+        return claims.get(CREDENTIAL_CLAIM) instanceof String bound && MessageDigest.isEqual(
+                bound.getBytes(StandardCharsets.US_ASCII),
+                credentialFingerprint(currentPasswordHash).getBytes(StandardCharsets.US_ASCII));
+    }
+
+    /** Keyed digest of the stored hash: changes with every password write, reveals nothing about the hash. */
+    private String credentialFingerprint(String passwordHash) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(getSigningKey());
+            byte[] digest = mac.doFinal(("cretas-credential-v1:" + (passwordHash == null ? "" : passwordHash))
+                    .getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest, 0, 16);
+        } catch (java.security.GeneralSecurityException error) {
+            throw new IllegalStateException("Unable to derive credential fingerprint", error);
+        }
     }
 
     /**

@@ -113,9 +113,9 @@ class MobileAuthServiceImplDemoLoginTest {
         User user = buildLogisticsDemoUser();
         when(userRepository.findByFactoryIdAndUsername("DEMO_LOGISTICS", "dispatcher_demo_logistics"))
                 .thenReturn(Optional.of(user));
-        when(jwtUtil.generateToken(anyLong(), anyString(), anyString(), anyString()))
+        when(jwtUtil.generateToken(anyLong(), anyString(), anyString(), anyString(), any()))
                 .thenReturn("fake-jwt-token");
-        when(jwtUtil.generateRefreshToken(anyString())).thenReturn("fake-refresh-token");
+        when(jwtUtil.generateRefreshToken(anyString(), any())).thenReturn("fake-refresh-token");
         when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
 
         MobileDTO.LoginResponse response = service.demoLogin("logistics");
@@ -133,9 +133,9 @@ class MobileAuthServiceImplDemoLoginTest {
         User user = buildLogisticsDemoUser();
         when(userRepository.findByFactoryIdAndUsername("DEMO_LOGISTICS", "dispatcher_demo_logistics"))
                 .thenReturn(Optional.of(user));
-        when(jwtUtil.generateToken(anyLong(), anyString(), anyString(), anyString()))
+        when(jwtUtil.generateToken(anyLong(), anyString(), anyString(), anyString(), any()))
                 .thenReturn("fake-jwt-token");
-        when(jwtUtil.generateRefreshToken(anyString())).thenReturn("fake-refresh-token");
+        when(jwtUtil.generateRefreshToken(anyString(), any())).thenReturn("fake-refresh-token");
         when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
 
         MobileDTO.LoginResponse response = service.demoLogin("LOGISTICS");
@@ -149,9 +149,9 @@ class MobileAuthServiceImplDemoLoginTest {
         User user = buildLogisticsDemoUser();
         when(userRepository.findByFactoryIdAndUsername("DEMO_LOGISTICS", "dispatcher_demo_logistics"))
                 .thenReturn(Optional.of(user));
-        when(jwtUtil.generateToken(anyLong(), anyString(), anyString(), anyString()))
+        when(jwtUtil.generateToken(anyLong(), anyString(), anyString(), anyString(), any()))
                 .thenReturn("fake-jwt-token");
-        when(jwtUtil.generateRefreshToken(anyString())).thenReturn("fake-refresh-token");
+        when(jwtUtil.generateRefreshToken(anyString(), any())).thenReturn("fake-refresh-token");
         when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
 
         service.demoLogin("logistics");
@@ -161,7 +161,7 @@ class MobileAuthServiceImplDemoLoginTest {
         ArgumentCaptor<String> usernameCaptor = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<String> roleCaptor = ArgumentCaptor.forClass(String.class);
         verify(jwtUtil).generateToken(userIdCaptor.capture(), factoryIdCaptor.capture(),
-                usernameCaptor.capture(), roleCaptor.capture());
+                usernameCaptor.capture(), roleCaptor.capture(), any());
 
         // JwtAuthInterceptor 之后按此 factoryId 做路径匹配 — 必须锁死为 DEMO_LOGISTICS,
         // 不能是调用方能操纵的任意值, 否则演示账号可跨工厂访问其他 factoryId 数据.

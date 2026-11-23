@@ -195,6 +195,7 @@ public class MobileController {
     // ==================== 忘记密码接口 ====================
 
     @PostMapping("/auth/send-verification-code")
+    @RateLimit(count = 5, period = 60, limitType = LimitType.IP, message = "请求过于频繁，请稍后再试")
     @Operation(summary = "发送验证码")
     public ApiResponse<MobileDTO.SendVerificationCodeResponse> sendVerificationCode(
             @RequestBody @Valid MobileDTO.SendVerificationCodeRequest request) {
@@ -204,6 +205,7 @@ public class MobileController {
     }
 
     @PostMapping("/auth/verify-reset-code")
+    @RateLimit(count = 5, period = 60, limitType = LimitType.IP, message = "请求过于频繁，请稍后再试")
     @Operation(summary = "验证重置验证码")
     public ApiResponse<MobileDTO.VerifyResetCodeResponse> verifyResetCode(
             @RequestBody @Valid MobileDTO.VerifyResetCodeRequest request) {
@@ -213,6 +215,7 @@ public class MobileController {
     }
 
     @PostMapping("/auth/forgot-password")
+    @RateLimit(count = 5, period = 60, limitType = LimitType.IP, message = "请求过于频繁，请稍后再试")
     @Operation(summary = "忘记密码-重置密码")
     public ApiResponse<MobileDTO.ForgotPasswordResponse> forgotPassword(
             @RequestBody @Valid MobileDTO.ForgotPasswordRequest request) {

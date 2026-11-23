@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue';
+import { useRouter } from 'vue-router';
+import { useI18n } from 'vue-i18n';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
 import { get, post, put, del } from '@/api/request';
@@ -9,6 +11,8 @@ import { enumLabel } from '@/utils/enumDisplay';
 import type { TableRow } from '@/types/api';
 
 const authStore = useAuthStore();
+const router = useRouter();
+const { t } = useI18n();
 const permissionStore = usePermissionStore();
 const factoryId = computed(() => authStore.factoryId);
 const canWrite = computed(() => permissionStore.canWrite('hr'));
@@ -32,6 +36,9 @@ const whitelistForm = ref({
   notes: ''
 });
 const departments = ref<TableRow[]>([]);
+
+// 手机号自助注册是否开放 (服务端开关)。关闭时邀请领不了, 账号要在员工档案直接建。
+const registrationOpen = ref(true);
 
 // 统计数据
 const statistics = ref({
@@ -123,6 +130,7 @@ async function loadStatistics() {
   try {
     const response = await get(`/${factoryId.value}/whitelist/stats`);
     if (response.success && response.data) {
+      registrationOpen.value = response.data.registrationOpen !== false;
       statistics.value = {
         total: response.data.totalCount || 0,
         opened: response.data.activeUsersCount || 0,
@@ -264,6 +272,7 @@ function getStatusText(row: TableRow) {
   if (row.accountCreated) return '待激活';
   if (row.status === 'EXPIRED') return '已过期';
   if (row.status === 'DISABLED') return '已禁用';
+  if (!registrationOpen.value) return '需管理员建号';
   return '邀请待领取';
 }
 
@@ -307,14 +316,26 @@ function getRoleText(role: string) {
             <span class="data-count">共 {{ pagination.total }} 条记录</span>
           </div>
           <div class="header-right">
-            <el-button v-if="canWrite" type="primary" :icon="Plus" @click="handleCreate">
+            <el-button v-if="canWrite && registrationOpen" type="primary" :icon="Plus" @click="handleCreate">
               创建账号邀请
+            </el-button>
+            <el-button v-else-if="canWrite" type="primary" :icon="Plus" @click="router.push('/hr/employees')">
+              {{ t('common.invitation.createAccount') }}
             </el-button>
           </div>
         </div>
       </template>
 
-      <div class="invitation-guide">
+      <el-alert
+        v-if="!registrationOpen"
+        class="dialog-alert"
+        type="warning"
+        show-icon
+        :closable="false"
+        :title="t('common.invitation.closedTitle')"
+        :description="t('common.invitation.closedHint')"
+      />
+      <div v-else class="invitation-guide">
         <div class="guide-step"><strong>1</strong><span>管理员填写手机号、姓名和角色</span></div>
         <div class="guide-arrow">→</div>
         <div class="guide-step"><strong>2</strong><span>员工在手机端用该手机号注册并设置密码</span></div>
@@ -349,7 +370,7 @@ function getRoleText(role: string) {
             {{ row.expiresAt ? row.expiresAt.substring(0, 10) : '长期有效' }}
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="100" align="center">
+        <el-table-column label="状态" width="130" align="center">
           <template #default="{ row }">
             <el-tag :type="getStatusType(row)" size="small">
               {{ getStatusText(row) }}

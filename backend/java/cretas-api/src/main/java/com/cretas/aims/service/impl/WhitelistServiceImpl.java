@@ -19,6 +19,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -40,6 +41,9 @@ public class WhitelistServiceImpl implements WhitelistService {
     private final WhitelistRepository whitelistRepository;
     private final UserRepository userRepository;
 
+    @Value("${cretas.auth.phone-registration-enabled:false}")
+    private boolean phoneRegistrationEnabled;
+
     // Manual constructor (Lombok @RequiredArgsConstructor not working)
     public WhitelistServiceImpl(WhitelistRepository whitelistRepository, UserRepository userRepository) {
         this.whitelistRepository = whitelistRepository;
@@ -50,6 +54,11 @@ public class WhitelistServiceImpl implements WhitelistService {
     @Transactional
     public WhitelistDTO.BatchResult batchAdd(String factoryId, Long userId, WhitelistDTO.BatchAddRequest request) {
         log.info("批量添加白名单: factoryId={}, count={}", factoryId, request.getEntries().size());
+        if (!phoneRegistrationEnabled) {
+            // 关闭期间新建的邀请员工无法领取, 不让管理员以为发出去就能用
+            throw new com.cretas.aims.exception.BusinessException(409, "手机号自助注册已关闭，邀请发出后员工无法注册；请在员工档案直接创建账号")
+                    .withCode("PHONE_REGISTRATION_CLOSED").withHint("到「人事管理 → 员工档案」新建员工账号");
+        }
         WhitelistDTO.BatchResult result = WhitelistDTO.BatchResult.builder()
                 .successCount(0)
                 .failedCount(0)
@@ -208,6 +217,7 @@ public class WhitelistServiceImpl implements WhitelistService {
         log.debug("获取白名单统计: factoryId={}", factoryId);
         WhitelistDTO.WhitelistStats stats = WhitelistDTO.WhitelistStats.builder()
                 .lastUpdated(LocalDateTime.now())
+                .registrationOpen(phoneRegistrationEnabled)
                 .build();
 
         // 按状态统计

@@ -250,6 +250,8 @@ public class WhitelistDTO {
         private Double averageUsage;
         private Long totalUsageCount;
         private LocalDateTime lastUpdated;
+        /** 手机号自助注册是否开放; 关闭时邀请发出去员工也注册不了 */
+        private Boolean registrationOpen;
     }
 
     /**

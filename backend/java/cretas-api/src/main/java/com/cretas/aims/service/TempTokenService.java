@@ -1,34 +1,48 @@
 package com.cretas.aims.service;
 
+import java.util.Objects;
+import java.util.Optional;
+
 /**
  * 临时令牌服务接口
  *
+ * <p>令牌签发时就绑定用途和目标 (注册: 手机号+工厂; 找回密码: 手机号+工厂+账号), 有过期、单次使用。
+ * 换一个用途去读或消费同一个令牌, 一律当作不存在, 且不影响它原来的用途。
+ *
  * @author Cretas Team
- * @version 1.0.0
+ * @version 2.0.0
  * @since 2025-01-09
  */
 public interface TempTokenService {
-    /**
-     * 生成临时令牌
-     *
-     * @param phoneNumber 手机号
-     * @param durationMinutes 有效期（分钟）
-     * @return 临时令牌
-     */
-    String generateTempToken(String phoneNumber, int durationMinutes);
-    /**
-     * 验证临时令牌并获取手机号
-     * @param tempToken 临时令牌
-     * @return 手机号，如果令牌无效或已过期则返回null
-     */
-    String validateAndGetPhone(String tempToken);
-    /**
-     * 删除临时令牌
-     */
-    void deleteTempToken(String tempToken);
-    /**
-     * 检查临时令牌是否存在
-     * @return 是否存在
-     */
-    boolean exists(String tempToken);
+
+    enum Purpose { REGISTRATION, PASSWORD_RESET }
+
+    /** 令牌的授权内容; 用下面两个工厂方法构造, 紧凑构造器保证每种用途该绑定的都绑定了。 */
+    record Grant(Purpose purpose, String phoneNumber, String factoryId, Long userId) {
+        public Grant {
+            Objects.requireNonNull(purpose, "purpose");
+            Objects.requireNonNull(phoneNumber, "phoneNumber");
+            Objects.requireNonNull(factoryId, "factoryId");
+            if ((purpose == Purpose.PASSWORD_RESET) != (userId != null)) {
+                throw new IllegalArgumentException("Only a password reset is bound to an existing account");
+            }
+        }
+
+        public static Grant registration(String phoneNumber, String factoryId) {
+            return new Grant(Purpose.REGISTRATION, phoneNumber, factoryId, null);
+        }
+
+        public static Grant passwordReset(String phoneNumber, String factoryId, Long userId) {
+            return new Grant(Purpose.PASSWORD_RESET, phoneNumber, factoryId, userId);
+        }
+    }
+
+    /** 签发令牌。 */
+    String issue(Grant grant, int durationMinutes);
+
+    /** 读取但不消费; 不存在 / 过期 / 用途不符都返回空。 */
+    Optional<Grant> peek(String tempToken, Purpose purpose);
+
+    /** 原子消费: 同一令牌只有一次能拿到授权; 用途不符返回空且不消费。 */
+    Optional<Grant> consume(String tempToken, Purpose purpose);
 }

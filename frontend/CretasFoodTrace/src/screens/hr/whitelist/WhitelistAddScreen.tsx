@@ -75,7 +75,7 @@ export default function WhitelistAddScreen() {
       }
     } catch (error) {
       console.error('添加白名单失败:', error);
-      Alert.alert(t('whitelist.add.errorTitle'), t('whitelist.add.failed'));
+      Alert.alert(t('whitelist.add.errorTitle'), (error as Error)?.message || t('whitelist.add.failed'));
     } finally {
       setLoading(false);
     }

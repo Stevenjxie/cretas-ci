@@ -459,10 +459,6 @@ public class MobileDTO {
         private String phoneNumber;
         private String factoryId;
         private String loginAccount;
-        private String invitedName;
-        private String invitedRole;
-        private String invitedRoleName;
-        private Boolean isNewUser;
         private String message;
     }
 
@@ -773,6 +769,9 @@ public class MobileDTO {
          */
         @NotBlank(message = "验证码类型不能为空")
         private String verificationType;
+
+        /** 可选: 同一手机号在多个工厂有账号时, 指明要找回哪个工厂的账号 */
+        private String factoryId;
     }
 
     /**

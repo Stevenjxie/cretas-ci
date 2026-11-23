@@ -7,7 +7,6 @@ import com.cretas.aims.entity.Factory;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.Whitelist;
 import com.cretas.aims.entity.enums.FactoryUserRole;
-import com.cretas.aims.entity.enums.WhitelistStatus;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.exception.ResourceNotFoundException;
 import com.cretas.aims.mapper.UserMapper;
@@ -68,6 +67,13 @@ public class MobileAuthServiceImpl implements MobileAuthService {
     private String demoLogisticsFactoryId;
     @Value("${cretas.demo.logistics.username:dispatcher_demo_logistics}")
     private String demoLogisticsUsername;
+
+    /**
+     * 手机号自助注册开关, 代码默认关闭。短信未接通, 注册入口无法确认申请人就是手机号的主人;
+     * 取值见 application.properties。
+     */
+    @Value("${cretas.auth.phone-registration-enabled:false}")
+    private boolean phoneRegistrationEnabled;
 
     @Override
     @Transactional
@@ -197,8 +203,9 @@ public class MobileAuthServiceImpl implements MobileAuthService {
 
         // 生成令牌（包含角色和工厂信息）
         String role = user.getRoleCode() != null ? user.getRoleCode() : "viewer";
-        String token = jwtUtil.generateToken(user.getId(), user.getFactoryId(), user.getUsername(), role);
-        String refreshToken = jwtUtil.generateRefreshToken(user.getId().toString());
+        String token = jwtUtil.generateToken(user.getId(), user.getFactoryId(), user.getUsername(), role,
+                user.getPasswordHash());
+        String refreshToken = jwtUtil.generateRefreshToken(user.getId().toString(), user.getPasswordHash());
 
         // 更新最后登录时间
         user.setLastLogin(LocalDateTime.now());
@@ -260,7 +267,7 @@ public class MobileAuthServiceImpl implements MobileAuthService {
         String role = admin.getPlatformRole() != null ? admin.getPlatformRole().name().toLowerCase() : "auditor";
         // 平台管理员使用 factoryId="PLATFORM" 以通过跨工厂权限验证
         String token = jwtUtil.generatePlatformToken(admin.getId(), admin.getUsername(), role);
-        String refreshToken = jwtUtil.generateRefreshToken("platform_" + admin.getId());
+        String refreshToken = jwtUtil.generateRefreshToken("platform_" + admin.getId(), admin.getPasswordHash());
 
         // 更新最后登录时间
         admin.setLastLoginAt(LocalDateTime.now());
@@ -295,9 +302,9 @@ public class MobileAuthServiceImpl implements MobileAuthService {
         log.debug("收到刷新令牌请求");
 
         // 验证刷新令牌
-        if (!jwtUtil.validateToken(refreshToken) || jwtUtil.getWebSessionHash(refreshToken) != null) {
-            throw new BusinessException(401, "无效的刷新令牌")
-                    .withHint("请重新登录").withHintTarget("refreshToken");
+        if (!jwtUtil.validateToken(refreshToken) || jwtUtil.getWebSessionHash(refreshToken) != null
+                || !jwtUtil.isRefreshToken(refreshToken)) {
+            throw invalidRefreshToken();
         }
 
         String userIdStr = jwtUtil.getUserIdFromTokenAsString(refreshToken);
@@ -309,6 +316,12 @@ public class MobileAuthServiceImpl implements MobileAuthService {
                 Long platformId = Long.parseLong(platformIdStr);
                 PlatformAdmin admin = platformAdminRepository.findById(platformId)
                         .orElseThrow(() -> new ResourceNotFoundException("平台管理员不存在"));
+                if (!admin.isActive()) {
+                    throw new BusinessException(403, "账号已被禁用");
+                }
+                if (!jwtUtil.isBoundToCredential(refreshToken, admin.getPasswordHash())) {
+                    throw invalidRefreshToken();
+                }
 
                 String role = admin.getPlatformRole() != null ? admin.getPlatformRole().name().toLowerCase() : "auditor";
                 String newToken = jwtUtil.generatePlatformToken(admin.getId(), admin.getUsername(), role);
@@ -338,9 +351,13 @@ public class MobileAuthServiceImpl implements MobileAuthService {
             if (!Boolean.TRUE.equals(user.getIsActive())) {
                 throw new BusinessException(403, "账号已被禁用");
             }
+            if (!jwtUtil.isBoundToCredential(refreshToken, user.getPasswordHash())) {
+                throw invalidRefreshToken();
+            }
 
             String role = user.getRoleCode() != null ? user.getRoleCode() : "viewer";
-            String newToken = jwtUtil.generateToken(user.getId(), user.getFactoryId(), user.getUsername(), role);
+            String newToken = jwtUtil.generateToken(user.getId(), user.getFactoryId(), user.getUsername(), role,
+                    user.getPasswordHash());
 
             // 获取工厂类型
             String factoryType = "FACTORY";
@@ -363,6 +380,11 @@ public class MobileAuthServiceImpl implements MobileAuthService {
             throw new BusinessException(400, "无效的用户ID格式: " + userIdStr)
                     .withHint("请重新登录获取有效令牌");
         }
+    }
+
+    private static BusinessException invalidRefreshToken() {
+        return new BusinessException(401, "无效的刷新令牌")
+                .withHint("请重新登录").withHintTarget("refreshToken");
     }
 
     @Override
@@ -458,115 +480,80 @@ public class MobileAuthServiceImpl implements MobileAuthService {
     @Override
     @Transactional
     public MobileDTO.RegisterPhaseOneResponse registerPhaseOne(MobileDTO.RegisterPhaseOneRequest request) {
+        requirePhoneRegistrationEnabled();
         String phoneNumber = request.getPhoneNumber();
-        String factoryId = request.getFactoryId();
 
-        // 智能推断 factoryId（如果未提供）
-        if (factoryId == null || factoryId.trim().isEmpty()) {
-            log.info("factoryId未提供，通过手机号查找白名单");
-            List<Whitelist> whitelists = whitelistRepository.findAllByPhoneNumber(phoneNumber).stream()
-                    .filter(Whitelist::isValid)
-                    .toList();
+        // 未受邀 / 已停用 / 已过期 / 多工厂未指定 / 已注册 一律同一句话, 不让未认证的人据此判断账号状态
+        Whitelist whitelist = findUsableInvitation(phoneNumber, request.getFactoryId())
+                .filter(invitation -> invitation.getInvitedRoleCode() == null
+                        || !invitation.getInvitedRoleCode().isRetiredRestaurantRole())
+                .filter(invitation -> userRepository
+                        .findByFactoryIdAndPhone(invitation.getFactoryId(), phoneNumber).isEmpty())
+                .orElseThrow(MobileAuthServiceImpl::registrationUnavailable);
+        String factoryId = whitelist.getFactoryId();
 
-            if (whitelists.isEmpty()) {
-                throw new BusinessException(403, "该手机号未在任何工厂白名单中")
-                        .withHint("请联系管理员将该手机号加入工厂白名单").withHintTarget("phoneNumber");
-            } else if (whitelists.size() == 1) {
-                factoryId = whitelists.get(0).getFactoryId();
-                log.info("智能推断成功: factoryId={}", factoryId);
-            } else {
-                // 手机号在多个工厂白名单中，必须指定
-                throw new BusinessException(409, "该手机号在多个工厂白名单中")
-                        .withHint("请在注册界面选择具体工厂").withHintTarget("factoryId");
-            }
-        }
+        // 令牌只能用于「这个手机号在这个工厂」的开户, 30分钟有效, 单次使用
+        String tempToken = tempTokenService.issue(
+                TempTokenService.Grant.registration(phoneNumber, factoryId), 30);
+        log.info("移动端注册第一阶段通过: factoryId={}", factoryId);
 
-        log.info("移动端注册第一阶段: factoryId={}", factoryId);
-
-        // 检查白名单
-        Whitelist whitelist = whitelistRepository.findByFactoryIdAndPhoneNumber(factoryId, phoneNumber)
-                .orElseThrow(() -> new BusinessException(403, "该手机号未在白名单中，无法注册")
-                        .withHint("请联系管理员将该手机号加入工厂白名单").withHintTarget("phoneNumber"));
-
-        // 检查状态和有效性
-        if (!whitelist.isValid()) {
-            if (whitelist.getStatus() != WhitelistStatus.ACTIVE) {
-                throw new BusinessException(403, "该手机号已被禁用")
-                        .withHint("请联系管理员重新启用");
-            } else {
-                throw new BusinessException(403, "该手机号白名单已过期")
-                        .withHint("请联系管理员续期或重新加入白名单");
-            }
-        }
-
-        rejectRetiredRestaurantInvitation(whitelist);
-
-        // 检查用户是否已存在
-        Optional<User> existingUser = userRepository.findByFactoryIdAndPhone(factoryId, phoneNumber);
-        boolean isNewUser = !existingUser.isPresent();
-        if (!isNewUser) {
-            throw new BusinessException(409, "该手机号已完成注册")
-                    .withHint("请直接使用手机号登录").withHintTarget("username");
-        }
-
-        // 生成临时令牌（30分钟有效）
-        String tempToken = tempTokenService.generateTempToken(phoneNumber, 30);
-        long expiresAt = System.currentTimeMillis() + 30 * 60 * 1000;
-
-        log.info("手机验证成功: isNewUser={}", isNewUser);
-
+        // ⛔ 不回受邀人姓名 / 角色: 调用方此时未经任何身份验证
         return MobileDTO.RegisterPhaseOneResponse.builder()
                 .tempToken(tempToken)
-                .expiresAt(expiresAt)
+                .expiresAt(System.currentTimeMillis() + 30 * 60 * 1000)
                 .phoneNumber(phoneNumber)
                 .factoryId(factoryId)
                 .loginAccount(phoneNumber)
-                .invitedName(whitelist.getName())
-                .invitedRole(whitelist.getInvitedRoleCode() != null
-                        ? whitelist.getInvitedRoleCode().name() : null)
-                .invitedRoleName(whitelist.getInvitedRoleCode() != null
-                        ? whitelist.getInvitedRoleCode().getDisplayName() : null)
-                .isNewUser(isNewUser)
                 .message("验证成功，登录账号将使用该手机号")
                 .build();
+    }
+
+    private void requirePhoneRegistrationEnabled() {
+        if (!phoneRegistrationEnabled) {
+            throw new BusinessException(403, "手机号自助注册已关闭，账号由工厂管理员直接创建；"
+                    + "已收到邀请但还没注册的，请联系管理员建好账号后用账号密码登录")
+                    .withCode("PHONE_REGISTRATION_CLOSED")
+                    .withHint("请联系工厂管理员创建账号").withHintTarget("phoneNumber");
+        }
+    }
+
+    private static BusinessException registrationUnavailable() {
+        return new BusinessException(403, "无法使用该手机号开户")
+                .withHint("请联系工厂管理员核对邀请；如已有账号请直接登录").withHintTarget("phoneNumber");
+    }
+
+    private static BusinessException invalidRegistrationToken() {
+        return new BusinessException(401, "临时令牌无效或已过期").withHint("请重新验证手机号");
+    }
+
+    private Optional<Whitelist> findUsableInvitation(String phoneNumber, String factoryId) {
+        if (StringUtils.hasText(factoryId)) {
+            return whitelistRepository.findByFactoryIdAndPhoneNumber(factoryId, phoneNumber)
+                    .filter(Whitelist::isValid);
+        }
+        List<Whitelist> invitations = whitelistRepository.findAllByPhoneNumber(phoneNumber).stream()
+                .filter(Whitelist::isValid)
+                .toList();
+        return invitations.size() == 1 ? Optional.of(invitations.get(0)) : Optional.empty();
     }
 
     @Override
     @Transactional
     public MobileDTO.RegisterPhaseTwoResponse registerPhaseTwo(MobileDTO.RegisterPhaseTwoRequest request) {
-        log.info("移动端注册第二阶段: factory={}, phoneAccount={}",
-                request.getFactoryId(), request.getUsername());
+        requirePhoneRegistrationEnabled();
 
-        // 验证临时令牌
-        String phoneNumber = tempTokenService.validateAndGetPhone(request.getTempToken());
-        if (phoneNumber == null) {
-            throw new BusinessException(401, "临时令牌无效或已过期")
-                    .withHint("请重新验证手机号");
-        }
-
-        // 获取或推断 factoryId
-        String factoryId = request.getFactoryId();
-        if (factoryId == null || factoryId.trim().isEmpty()) {
-            // 从白名单推断 factoryId
-            List<Whitelist> whitelists = whitelistRepository.findAllByPhoneNumber(phoneNumber).stream()
-                    .filter(Whitelist::isValid)
-                    .toList();
-            if (whitelists.isEmpty()) {
-                throw new BusinessException(400, "无法推断工厂ID")
-                        .withHint("请在注册界面选择具体工厂").withHintTarget("factoryId");
-            } else if (whitelists.size() == 1) {
-                factoryId = whitelists.get(0).getFactoryId();
-                log.info("从白名单推断factoryId: factoryId={}", factoryId);
-            } else {
-                throw new BusinessException(409, "该手机号在多个工厂白名单中")
-                        .withHint("请在注册界面选择具体工厂").withHintTarget("factoryId");
-            }
-        }
+        // 临时令牌必须是注册用途; 手机号和工厂以令牌绑定的为准, 客户端提交的工厂只能与之相同
+        TempTokenService.Grant grant = tempTokenService
+                .peek(request.getTempToken(), TempTokenService.Purpose.REGISTRATION)
+                .orElseThrow(MobileAuthServiceImpl::invalidRegistrationToken);
+        String phoneNumber = grant.phoneNumber();
+        String factoryId = grant.factoryId();
+        log.info("移动端注册第二阶段: factory={}", factoryId);
 
         // 阶段二必须再次校验同一手机号 + 工厂的有效白名单。
-        // factoryId 来自客户端，不能只依赖阶段一推断结果，否则可被篡改。
+        boolean sameFactory = !StringUtils.hasText(request.getFactoryId()) || factoryId.equals(request.getFactoryId());
         Whitelist whitelist = whitelistRepository.findByFactoryIdAndPhoneNumber(factoryId, phoneNumber)
-                .filter(Whitelist::isValid)
+                .filter(invitation -> sameFactory && invitation.isValid())
                 .orElseThrow(() -> new BusinessException(403, "该手机号没有当前工厂的有效邀请")
                         .withHint("请返回手机号验证步骤重新确认工厂").withHintTarget("phoneNumber"));
 
@@ -579,15 +566,13 @@ public class MobileAuthServiceImpl implements MobileAuthService {
         }
 
         if (userRepository.findByFactoryIdAndPhone(factoryId, phoneNumber).isPresent()) {
-            throw new BusinessException(409, "该手机号已完成注册")
-                    .withHint("请直接使用手机号登录").withHintTarget("username");
+            throw registrationUnavailable();
         }
 
         // users.username 当前为全局唯一；手机号账号已在其他工厂注册时明确拒绝，
         // 不允许依靠客户端换一个用户名绕过身份唯一性。
         if (userRepository.countByUsernameIncludingDeleted(phoneNumber) > 0) {
-            throw new BusinessException(409, "该手机号已绑定其他账号")
-                    .withHint("请联系管理员核对账号所属工厂").withHintTarget("phoneNumber");
+            throw registrationUnavailable();
         }
 
         FactoryUserRole invitedRole = whitelist.getInvitedRoleCode();
@@ -597,6 +582,10 @@ public class MobileAuthServiceImpl implements MobileAuthService {
 
         com.cretas.aims.security.PlatformRoleBoundary.refuseOnFactoryUser(effectiveRole.name(), null);
         com.cretas.aims.security.PlatformRoleBoundary.refuseOnFactoryUser(whitelist.getPosition(), null);
+
+        // 校验全部通过才消费令牌; 并发重复提交只有一个能拿到
+        tempTokenService.consume(request.getTempToken(), TempTokenService.Purpose.REGISTRATION)
+                .orElseThrow(MobileAuthServiceImpl::invalidRegistrationToken);
 
         // 创建用户
         User user = new User();
@@ -615,9 +604,6 @@ public class MobileAuthServiceImpl implements MobileAuthService {
         user.setPlatformType("web,mobile");
         user.setIsActive(trustedInvitation);
         user = userRepository.save(user);
-
-        // 删除临时令牌
-        tempTokenService.deleteTempToken(request.getTempToken());
 
         // 构建用户资料
         MobileDTO.UserProfile profile = MobileDTO.UserProfile.builder()

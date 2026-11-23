@@ -716,7 +716,7 @@
       <div>
         <p class="eyebrow">Quality Control / Label Inspection</p>
         <h1 id="page-title">包装标签拍检<br>与人工标注指南</h1>
-        <p class="hero__lead">六扇门：从管理员按手机号开户、员工本人设密和登录，到录入 SKU、拍摄包装照片、AI 初筛、手机或 Web 人工复核及训练数据整理。</p>
+        <p class="hero__lead">六扇门：从管理员直接建账号、员工登录，到录入 SKU、拍摄包装照片、AI 初筛、手机或 Web 人工复核及训练数据整理。</p>
       </div>
       <aside class="hero__badge" aria-label="预计操作时间">
         <strong>约 5 分钟</strong>
@@ -772,7 +772,7 @@
           <div>
             <p class="step__kicker">WEB ACCOUNT ONBOARDING</p>
             <h2>管理员先按手机号开通 QC 账号</h2>
-            <p>这一步在 Web 管理端完成。手机号既是白名单身份，也是员工后续唯一登录账号；角色权限由管理员邀请决定。</p>
+            <p>这一步在 Web 管理端完成。2026-11-23 起手机号自助注册已关闭，员工账号由管理员直接创建；角色权限由管理员指定。</p>
           </div>
         </div>
 
@@ -780,59 +780,37 @@
           <div class="notice__icon" aria-hidden="true">A</div>
           <div>
             <strong>谁来开户、从哪里进入</strong>
-            <p>工厂总监或具备人事读写权限的管理员先登录 Web 管理端，再从左侧进入“人事管理 → 账号邀请”。管理员使用自己的账号密码登录，不使用待开户员工的手机号。</p>
+            <p>工厂总监或具备人事读写权限的管理员先登录 Web 管理端，再从左侧进入“人事管理 → 员工档案”。管理员使用自己的账号密码登录，不使用待开户员工的手机号。</p>
           </div>
         </div>
-
-        <figure class="web-shot">
-          <button class="shot-button" type="button" data-full="qcsop-assets/17-web-account-whitelist.png" aria-label="放大查看 Web 入职白名单页面">
-            <img src="qcsop-assets/17-web-account-whitelist.png" alt="Web 管理端人事模块中的账号邀请白名单页面" loading="lazy">
-          </button>
-          <figcaption>Web 管理端：人事 → 账号邀请（白名单）</figcaption>
-        </figure>
 
         <div class="callouts">
           <div class="callout">
             <span class="callout__number">1</span>
             <strong>设置账号</strong>
-            <p>点击“创建账号邀请”，输入员工真实手机号和姓名。手机号会固定成为登录账号，不再另起用户名。</p>
+            <p>点击新增员工，登录账号填员工手机号，并填写真实姓名和手机号。</p>
           </div>
           <div class="callout">
             <span class="callout__number">2</span>
             <strong>设置角色与权限</strong>
-            <p>选择“质量检验员”。角色决定能看到的质检功能，员工注册时只能领取该角色，不能自行改成管理员。</p>
+            <p>选择“质量检验员”。角色决定能看到的质检功能，员工不能自行改成管理员。</p>
           </div>
           <div class="callout">
             <span class="callout__number">3</span>
-            <strong>加入本厂白名单</strong>
-            <p>保存后应显示“邀请待领取/待注册”。白名单只在当前工厂有效，手机号和工厂必须同时匹配。</p>
+            <strong>处理之前的邀请</strong>
+            <p>“账号邀请”里还没注册的记录显示“需管理员建号”，员工不能再自己领取，请按该手机号和角色直接建账号。</p>
           </div>
           <div class="callout callout--warning">
             <span class="callout__number">!</span>
-            <strong>管理员不设置员工明文密码</strong>
-            <p>管理员只配置手机号、姓名、工厂和角色。密码必须由员工本人在手机注册时设置，管理员不代存、不索取。</p>
+            <strong>建好后马上换掉初始密码</strong>
+            <p>新建账号带统一初始密码，交给员工前由管理员重置成只有本人知道的密码，不在群里发、不代存。</p>
           </div>
         </div>
 
-        <div class="screen-grid" style="margin-top: 22px">
-          <figure class="phone-shot">
-            <button class="shot-button" type="button" data-full="qcsop-assets/18-register-phone-expo.png" aria-label="放大查看手机号注册邀请验证页面">
-              <img src="qcsop-assets/18-register-phone-expo.png" alt="Expo Web 手机注册页输入白名单手机号并验证邀请" loading="lazy">
-            </button>
-            <figcaption>① 员工输入白名单中的同一手机号</figcaption>
-          </figure>
-          <figure class="phone-shot">
-            <button class="shot-button" type="button" data-full="qcsop-assets/19-register-password-expo.png" aria-label="放大查看员工本人设置密码页面">
-              <img src="qcsop-assets/19-register-password-expo.png" alt="Expo Web 显示受邀工厂和质量检验员角色，由员工本人设置并确认密码" loading="lazy">
-            </button>
-            <figcaption>② 核对工厂与角色，再由本人设置密码</figcaption>
-          </figure>
-        </div>
-
         <ul class="checklist" style="margin-top: 22px">
-          <li>账号：白名单手机号；登录时仍填写这个手机号。</li>
-          <li>权限：来自管理员邀请的“质量检验员”角色，只开放 RN 质检工作流；不要给普通 QC 增加系统管理员或训练审批权限。</li>
-          <li>密码：员工本人按页面规则输入并二次确认；忘记时走“忘记密码”，不要新建重复账号。</li>
+          <li>账号：管理员建账号时填写的登录账号（建议用手机号）。</li>
+          <li>权限：来自管理员指定的“质量检验员”角色，只开放 RN 质检工作流；不要给普通 QC 增加系统管理员或训练审批权限。</li>
+          <li>密码：忘记时请管理员重置，不要新建重复账号。</li>
           <li>多手机：同一个手机号可在多台授权 RN App 同时登录，彼此不会被普通登录或退出操作误踢下线。</li>
         </ul>
       </section>
@@ -866,7 +844,7 @@
           <div>
             <p class="step__kicker">LOGIN</p>
             <h2>使用手机号和本人密码登录</h2>
-            <p>打开 App 后点击“登录”，账号填写白名单手机号，密码填写注册时由本人设置的密码。</p>
+            <p>打开 App 后点击“登录”，账号填写管理员给的登录账号，密码填写管理员交给本人的密码。</p>
           </div>
         </div>
         <div class="screen-grid">
@@ -1294,18 +1272,18 @@
         <p class="section__intro">先保留当前页面和任务编号，再按下面顺序处理。</p>
 
         <details>
-          <summary>注册提示“未找到有效的工厂邀请”</summary>
-          <p>让管理员核对手机号是否与白名单完全一致、邀请是否属于当前工厂、状态是否仍为“邀请待领取”。不要临时换手机号，也不要让员工自己选择工厂或管理员角色。</p>
+          <summary>注册提示“手机号自助注册已关闭”</summary>
+          <p>员工不用再注册。请联系工厂管理员在“人事管理 → 员工档案”建好账号，再用账号密码登录；之前收到过邀请的也一样。</p>
         </details>
 
         <details>
           <summary>登录时账号或密码错误</summary>
-          <p>账号必须填写注册时使用的手机号。密码由员工本人设置；忘记时使用“忘记密码”，不要让管理员新建同手机号的重复账号。</p>
+          <p>先核对登录账号；忘记密码时请管理员重置，不要新建同手机号的重复账号。</p>
         </details>
 
         <details>
           <summary>登录成功但看不到质检功能</summary>
-          <p>联系管理员检查白名单邀请角色是否为“质量检验员”以及工厂质检模块是否启用。员工端不能自行增加权限。</p>
+          <p>联系管理员检查账号角色是否为“质量检验员”以及工厂质检模块是否启用。员工端不能自行增加权限。</p>
         </details>
 
         <details>

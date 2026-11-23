@@ -6,8 +6,10 @@ import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Service;
 
+import java.security.SecureRandom;
+import java.util.HexFormat;
 import java.util.Map;
-import java.util.UUID;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -29,20 +31,12 @@ public class InMemoryTempTokenServiceImpl implements TempTokenService {
 
     // 存储: token -> TokenData
     private final Map<String, TokenData> tokenStore = new ConcurrentHashMap<>();
+    private final SecureRandom random = new SecureRandom();
 
     // 清理过期token的调度器
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
 
-    // Token数据类
-    private static class TokenData {
-        String phoneNumber;
-        long expiryTime;
-
-        TokenData(String phoneNumber, long expiryTime) {
-            this.phoneNumber = phoneNumber;
-            this.expiryTime = expiryTime;
-        }
-
+    private record TokenData(Grant grant, long expiryTime) {
         boolean isExpired() {
             return System.currentTimeMillis() > expiryTime;
         }
@@ -56,71 +50,45 @@ public class InMemoryTempTokenServiceImpl implements TempTokenService {
     }
 
     @Override
-    public String generateTempToken(String phoneNumber, int durationMinutes) {
-        // 生成唯一令牌
-        String token = "temp_" + UUID.randomUUID().toString().replace("-", "");
-
-        // 计算过期时间
-        long expiryTime = System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(durationMinutes);
-
-        // 存储到内存
-        tokenStore.put(token, new TokenData(phoneNumber, expiryTime));
-
-        log.info("生成临时令牌: duration={}min", durationMinutes);
+    public String issue(Grant grant, int durationMinutes) {
+        byte[] secret = new byte[32];
+        random.nextBytes(secret);
+        String token = "temp_" + HexFormat.of().formatHex(secret);
+        tokenStore.put(token, new TokenData(grant,
+                System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(durationMinutes)));
+        log.info("生成临时令牌: purpose={}, duration={}min", grant.purpose(), durationMinutes);
         return token;
     }
 
     @Override
-    public String validateAndGetPhone(String tempToken) {
-        if (tempToken == null || tempToken.isEmpty()) {
-            return null;
-        }
-
-        TokenData data = tokenStore.get(tempToken);
-
-        if (data == null) {
-            log.warn("临时令牌不存在");
-            return null;
-        }
-
-        if (data.isExpired()) {
-            log.warn("临时令牌已过期");
-            tokenStore.remove(tempToken);
-            return null;
-        }
-
-        log.debug("临时令牌验证成功");
-        return data.phoneNumber;
+    public Optional<Grant> peek(String tempToken, Purpose purpose) {
+        return usable(tempToken, purpose).map(TokenData::grant);
     }
 
     @Override
-    public void deleteTempToken(String tempToken) {
-        if (tempToken == null || tempToken.isEmpty()) {
-            return;
-        }
-
-        TokenData removed = tokenStore.remove(tempToken);
-        log.info("删除临时令牌: existed={}", removed != null);
+    public Optional<Grant> consume(String tempToken, Purpose purpose) {
+        return usable(tempToken, purpose)
+                .filter(data -> tokenStore.remove(tempToken, data))
+                .map(TokenData::grant);
     }
 
-    @Override
-    public boolean exists(String tempToken) {
+    private Optional<TokenData> usable(String tempToken, Purpose purpose) {
         if (tempToken == null || tempToken.isEmpty()) {
-            return false;
+            return Optional.empty();
         }
-
         TokenData data = tokenStore.get(tempToken);
-
         if (data == null) {
-            return false;
+            return Optional.empty();
         }
-
         if (data.isExpired()) {
-            tokenStore.remove(tempToken);
-            return false;
+            tokenStore.remove(tempToken, data);
+            return Optional.empty();
         }
-
-        return true;
+        if (data.grant().purpose() != purpose) {
+            log.warn("临时令牌用途不符: issuedFor={}, usedFor={}", data.grant().purpose(), purpose);
+            return Optional.empty();
+        }
+        return Optional.of(data);
     }
 
     /**

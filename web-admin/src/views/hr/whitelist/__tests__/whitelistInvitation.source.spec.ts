@@ -36,6 +36,18 @@ describe('factory account invitation UI contract', () => {
     expect(page).not.toContain("'production_worker'")
   })
 
+  it('tells the administrator to create accounts directly while self-registration is closed', () => {
+    expect(page).toContain('registrationOpen.value = response.data.registrationOpen !== false')
+    expect(page).toContain(":title=\"t('common.invitation.closedTitle')\"")
+    expect(page).toContain(":description=\"t('common.invitation.closedHint')\"")
+    expect(loginMessages['common.invitation.closedTitle']).toContain('手机号自助注册已关闭')
+    expect(loginMessages['common.invitation.closedHint']).toContain('还没注册的邀请')
+    expect(page).toContain("if (!registrationOpen.value) return '需管理员建号'")
+    expect(page).toContain('v-if="canWrite && registrationOpen"')
+    expect(page).toContain("router.push('/hr/employees')")
+    expect(page).toContain('v-else class="invitation-guide"')
+  })
+
   it('shows account creation state and protects consumed invitations from edits', () => {
     expect(page).toContain('row.accountCreated && row.accountActive')
     expect(page).toContain("return '邀请待领取'")

@@ -139,6 +139,11 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
             try {
                 // 验证token
                 if (jwtUtil.validateToken(token)) {
+                    // 刷新令牌只能换新访问令牌, 不能当访问令牌用
+                    if (jwtUtil.isRefreshToken(token) && !isWebCredentialExchange(request.getRequestURI())) {
+                        sendUnauthorizedResponse(response, "令牌类型不正确，请重新登录");
+                        return false;
+                    }
                     if (jwtUtil.getWebSessionHash(token) != null && !isWebCredentialExchange(request.getRequestURI())) {
                         try {
                             Object proof = request.getAttribute(WebLoginSessionFilter.VERIFIED_SESSION);
@@ -214,6 +219,11 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
             if (user == null || !Boolean.TRUE.equals(user.getIsActive())
                     || (tokenFactoryId != null && !tokenFactoryId.equals(user.getFactoryId()))) {
                 sendUnauthorizedResponse(response, "账号已被禁用或不存在，请重新登录");
+                return false;
+            }
+            // 改密 / 重置密码后, 之前签发的访问令牌 (手机端没有服务端会话行) 立即失效
+            if (jwtUtil.isCredentialStale(token, user.getPasswordHash())) {
+                sendUnauthorizedResponse(response, "密码已变更，请重新登录");
                 return false;
             }
         }

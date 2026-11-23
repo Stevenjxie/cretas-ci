@@ -14,6 +14,7 @@ import com.cretas.aims.utils.JwtUtil;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.Optional;
 
@@ -39,7 +40,10 @@ class PlatformRoleRegistrationContractTest {
                 .invitedRoleCode(position.equals("platform_admin")
                         ? FactoryUserRole.platform_admin : FactoryUserRole.operator)
                 .position(position).addedBy(1L).build();
-        when(tokens.validateAndGetPhone("temp")).thenReturn(phone);
+        ReflectionTestUtils.setField(service, "phoneRegistrationEnabled", true);
+        var grant = TempTokenService.Grant.registration(phone, "F001");
+        when(tokens.peek("temp", TempTokenService.Purpose.REGISTRATION)).thenReturn(Optional.of(grant));
+        when(tokens.consume("temp", TempTokenService.Purpose.REGISTRATION)).thenReturn(Optional.of(grant));
         when(invitations.findByFactoryIdAndPhoneNumber("F001", phone)).thenReturn(Optional.of(invitation));
         var request = MobileDTO.RegisterPhaseTwoRequest.builder().tempToken("temp")
                 .username(phone).factoryId("F001").password("secure123")
@@ -48,7 +52,7 @@ class PlatformRoleRegistrationContractTest {
             assertThatThrownBy(() -> service.registerPhaseTwo(request))
                     .hasMessageContaining("平台角色不能分配给工厂账号");
             verify(users, never()).save(any());
-            verify(tokens, never()).deleteTempToken(anyString());
+            verify(tokens, never()).consume(any(), any());
         } else {
             when(users.save(any(User.class))).thenAnswer(call -> {
                 User saved = call.getArgument(0);
@@ -57,7 +61,7 @@ class PlatformRoleRegistrationContractTest {
             });
             assertThat(service.registerPhaseTwo(request).getSuccess()).isTrue();
             verify(users).save(any(User.class));
-            verify(tokens).deleteTempToken("temp");
+            verify(tokens).consume("temp", TempTokenService.Purpose.REGISTRATION);
         }
     }
 }
