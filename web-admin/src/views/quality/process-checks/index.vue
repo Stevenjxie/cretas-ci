@@ -45,7 +45,7 @@ function display(value: string | number | null): string {
   return value == null || value === '' ? label('missing') : String(value);
 }
 
-const columns: CsTableColumn<ProcessCheckRow>[] = [
+const columns = computed<CsTableColumn<ProcessCheckRow>[]>(() => [
   { id: 'checkedAt', header: label('time'), accessorFn: (row) => row.checkedAt.replace('T', ' ').slice(0, 19) },
   { id: 'batchNumber', header: label('batch'), accessorFn: (row) => display(row.batchNumber) },
   { id: 'productName', header: label('product'), accessorFn: (row) => display(row.productName),
@@ -58,7 +58,7 @@ const columns: CsTableColumn<ProcessCheckRow>[] = [
   { id: 'readings', header: label('readings') },
   { id: 'notes', header: label('notes'), accessorFn: (row) => display(row.notes),
     meta: { class: { td: 'min-w-28 max-w-64 whitespace-normal break-words' } } },
-];
+]);
 
 function message(e: unknown, fallbackKey: string): string {
   return e instanceof ApiError ? e.message : label(fallbackKey);

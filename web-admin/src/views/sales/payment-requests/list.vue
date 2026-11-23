@@ -430,7 +430,7 @@ import { enumLabel } from '@/utils/enumDisplay'
 
 // ─── 类型定义 ────────────────────────────────────────────────
 /** 从 PAYMENT_REQUEST_STATUS_META 推导, 不再手写第二份(手写那份漏了 CANCELLED)。 */
-type RequestStatus = (typeof PAYMENT_REQUEST_STATUS_META)[number]['value']
+type RequestStatus = (typeof PAYMENT_REQUEST_STATUS_META.value)[number]['value']
 
 interface SalesPaymentRequestRow {
   id: string
@@ -493,11 +493,11 @@ const createForm = ref({
   paymentMethod: '',
   remark: ''
 })
-const createRules: FormRules = {
+const createRules = computed<FormRules>(() => ({
   customerId: [{ required: true, message: t('sales.payment_requests_list.message_4dbaecc55e14'), trigger: 'change' }],
   amount: [{ required: true, message: t('sales.payment_requests_list.message_71369f107fc6'), trigger: 'blur' }],
   paymentMethod: [{ required: true, message: t('sales.payment_requests_list.message_c8a85d23db36'), trigger: 'change' }]
-}
+}))
 
 // fool-proof-design Rule 2 (身份而非裸 UUID): 客户 / 销售订单 由裸 UUID 输入改为按名称/单号
 // 搜索的 el-select — mirror views/sales/shipments/list.vue (customerOptions) 和
@@ -551,15 +551,15 @@ const filteredSalesOrderOptions = computed(() => {
 
 const approveFormRef = ref<FormInstance>()
 const approveForm = ref({ action: '', rejectReason: '', rejectNote: '', reviewNote: '' })
-const approveRules: FormRules = {
+const approveRules = computed<FormRules>(() => ({
   action: [{ required: true, message: t('sales.payment_requests_list.message_16bcc3d17a2d'), trigger: 'change' }]
-}
+}))
 
 const markPaidFormRef = ref<FormInstance>()
 const markPaidForm = ref({ evidence: '' })
-const markPaidRules: FormRules = {
+const markPaidRules = computed<FormRules>(() => ({
   evidence: [{ required: true, message: t('sales.payment_requests_list.message_5dbeef6d973e'), trigger: 'blur' }]
-}
+}))
 
 // ─── 标签映射 ────────────────────────────────────────────────
 /**
@@ -576,7 +576,7 @@ const markPaidRules: FormRules = {
  * `PAYMENT_REQUEST_STATUS_LABELS`(财务视角「待财务初审」)不同 —— 这是
  * enumDisplay.ts 分层规则里的「同码不同义必须分域」, 不是漂移。
  */
-const PAYMENT_REQUEST_STATUS_META = [
+const PAYMENT_REQUEST_STATUS_META = computed(() => [
   { value: 'PENDING', label: t('sales.payment_requests_list.label_bb6b135bd5c1'), tag: 'info' },
   { value: 'FINANCE_REVIEW', label: t('sales.payment_requests_list.label_43f7b35f5b99'), tag: 'warning' },
   { value: 'APPROVED', label: t('sales.payment_requests_list.label_b42cb548c1d4'), tag: '' },
@@ -587,10 +587,10 @@ const PAYMENT_REQUEST_STATUS_META = [
   value: string
   label: string
   tag: '' | 'success' | 'warning' | 'danger' | 'info'
-}>
+}>)
 
 function statusLabel(s: string): string {
-  const hit = PAYMENT_REQUEST_STATUS_META.find((m) => m.value === s)
+  const hit = PAYMENT_REQUEST_STATUS_META.value.find((m) => m.value === s)
   // 兜底走全局枚举表, 不再把英文原码吐给用户。
   // 全局表也没有时它会返回「未知状态（X）」—— 那是**显式**的缺口信号,
   // 比一个看起来像正常内容的英文码好。
@@ -598,7 +598,7 @@ function statusLabel(s: string): string {
 }
 
 function statusTag(s: string): '' | 'success' | 'warning' | 'danger' | 'info' {
-  return PAYMENT_REQUEST_STATUS_META.find((m) => m.value === s)?.tag ?? 'info'
+  return PAYMENT_REQUEST_STATUS_META.value.find((m) => m.value === s)?.tag ?? 'info'
 }
 
 function formatAmount(v: number | null): string {

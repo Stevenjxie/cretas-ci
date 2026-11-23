@@ -121,14 +121,14 @@ const showAnnotations = ref(true);
 const hasMapDraft = ref(false);
 const overlayRef = ref<InstanceType<typeof WarehouseFloorOverlay> | null>(null);
 const categoryOptions: ItemCategory[] = ['原料', '成品', '包材', '辅材'];
-const navigationTabs = [{ id: 'locations', label: t('warehouse.storage_locations_index.label_669dd509df4c') }, { id: 'check', label: t('warehouse.storage_locations_index.label_a19c42ce1aa0') }, { id: 'map', label: t('warehouse.storage_locations_index.label_f3ed1b30aa0c') }] as const;
+const navigationTabs = computed(() => [{ id: 'locations', label: t('warehouse.storage_locations_index.label_669dd509df4c') }, { id: 'check', label: t('warehouse.storage_locations_index.label_a19c42ce1aa0') }, { id: 'map', label: t('warehouse.storage_locations_index.label_f3ed1b30aa0c') }] as const);
 const zoneColors = ['#dbeafe', '#e0f2fe', '#ede9fe', '#fef3c7', '#dcfce7'];
 const annotationColors = ['#2563eb', '#d03050', '#0f9d58', '#b26a00', '#17243a'];
-const mapTools: Array<{ id: MapTool; label: string }> = [
+const mapTools = computed<Array<{ id: MapTool; label: string }>>(() => [
   { id: 'select', label: t('warehouse.storage_locations_index.label_c11330b85234') }, { id: 'zone', label: t('warehouse.storage_locations_index.label_3382870bc4ad') }, { id: 'rect', label: t('warehouse.storage_locations_index.label_88b75a101595') },
   { id: 'ellipse', label: t('warehouse.storage_locations_index.label_81639a8a9bce') }, { id: 'polygon', label: t('warehouse.storage_locations_index.label_388216f2d6f6') }, { id: 'freehand', label: t('warehouse.storage_locations_index.label_3d33b25b3e96') },
   { id: 'text', label: t('warehouse.storage_locations_index.label_14b69bd6eeb0') },
-];
+]);
 let inventoryController: AbortController | undefined;
 
 const activeZone = computed(() => layout.value.zones.find((zone) => zone.id === selectedZoneId.value));

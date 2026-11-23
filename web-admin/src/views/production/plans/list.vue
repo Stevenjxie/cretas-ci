@@ -2192,13 +2192,13 @@ function extractMaterialBatchRows(payload: unknown): MaterialBatchOption[] {
   return [];
 }
 
-const SETTLEMENT_VARIANCE_REASON_OPTIONS = [
+const SETTLEMENT_VARIANCE_REASON_OPTIONS = computed(() => [
   { value: '现场称重差异', label: t('production.plans_list.label_38123951fa67') },
   { value: '原料状态差异', label: t('production.plans_list.label_d280d6358e84') },
   { value: '临时调整产量', label: t('production.plans_list.label_b9114ffc26cc') },
   { value: '客户/销售变更', label: t('production.plans_list.label_c180f93beca7') },
   { value: '其他', label: t('production.plans_list.label_a871e12fcc51') },
-];
+]);
 const completeDialogVisible = ref(false);
 const completeRow = ref<TableRow | null>(null);
 // 幂等 key 在打开弹框时一次性生成，重试提交复用同一 key (防呆 Rule 4)
@@ -2745,7 +2745,7 @@ async function applySettlementPrefill(row: TableRow) {
       }
       // 差异原因 (自动"无显著差异"或留空)
       if (prefill.quantityVarianceReason) {
-        const matched = SETTLEMENT_VARIANCE_REASON_OPTIONS.some(
+        const matched = SETTLEMENT_VARIANCE_REASON_OPTIONS.value.some(
           (o) => o.value === prefill.quantityVarianceReason,
         );
         if (matched) {
@@ -2950,25 +2950,25 @@ async function submitComplete() {
 }
 
 // ==================== 仓库确认入库 dialog (6.12 中转仓) ====================
-const RECEIPT_VARIANCE_REASON_OPTIONS = [
+const RECEIPT_VARIANCE_REASON_OPTIONS = computed(() => [
   { value: '仓库实收短少', label: t('production.plans_list.label_cdbf06e8e17c') },
   { value: '生产少交', label: t('production.plans_list.label_cced89629fd4') },
   { value: '称重误差', label: t('production.plans_list.label_b9fe24807cf7') },
   { value: '破损/返工待处理', label: t('production.plans_list.label_1c52dde3d99a') },
   { value: '其他', label: t('production.plans_list.label_a871e12fcc51') },
-];
-const RECEIPT_RESPONSIBILITY_OPTIONS = [
+]);
+const RECEIPT_RESPONSIBILITY_OPTIONS = computed(() => [
   { value: 'PRODUCTION', label: t('production.plans_list.label_67ddf0744ca4') },
   { value: 'WAREHOUSE', label: t('production.plans_list.label_c99c1e62d011') },
   { value: 'WEIGHING_ERROR', label: t('production.plans_list.label_b9fe24807cf7') },
-];
-const CLEARING_REASON_OPTIONS = [
+]);
+const CLEARING_REASON_OPTIONS = computed(() => [
   { value: '生产侧已处理', label: t('production.plans_list.label_62adc1a24339') },
   { value: '仓库侧已处理', label: t('production.plans_list.label_3bb2f0e914e3') },
   { value: '称重误差已复核', label: t('production.plans_list.label_0b0ac357e615') },
   { value: '财务已确认差异', label: t('production.plans_list.label_10fd9dd7f25b') },
   { value: '其他', label: t('production.plans_list.label_a871e12fcc51') },
-];
+]);
 const receiptDialogVisible = ref(false);
 const receiptLoading = ref(false);
 const receiptRow = ref<TableRow | null>(null);
@@ -3392,13 +3392,13 @@ async function submitTransitClearing() {
 
 // ==================== 取消原因 dialog (#743) ====================
 // 快捷下拉 + 自定义补充, 替代纯 textarea
-const CANCEL_REASON_OPTIONS = [
+const CANCEL_REASON_OPTIONS = computed(() => [
   { value: '客户撤单', label: t('production.plans_list.label_ca6c3519dc81') },
   { value: '原料缺货', label: t('production.plans_list.label_cfc2a6ce9529') },
   { value: '质量问题', label: t('production.plans_list.label_0f22786cfc73') },
   { value: '排程冲突', label: t('production.plans_list.label_5dceecd8b1ae') },
   { value: '其他', label: t('production.plans_list.label_a871e12fcc51') },
-];
+]);
 const cancelDialogVisible = ref(false);
 const cancelRow = ref<TableRow | null>(null);
 const cancelForm = ref({ reasonOption: '', otherReason: '' });

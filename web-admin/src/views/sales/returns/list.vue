@@ -147,7 +147,7 @@ const summaryRequest = computed<ListSummaryRequest>(() => ({
 }));
 const { summary: footerSummary, loading: footerLoading } = useListSummary('returnOrder', summaryRequest);
 
-const STATUS_OPTIONS = [
+const STATUS_OPTIONS = computed(() => [
   { value: '', label: t('sales.returns_list.label_0a379c1e7398') },
   { value: 'DRAFT', label: t('sales.returns_list.label_2a2fd29bd27a') },
   { value: 'SUBMITTED', label: t('sales.returns_list.label_bc37a6110a07') },
@@ -156,7 +156,7 @@ const STATUS_OPTIONS = [
   { value: 'REJECTED', label: t('sales.returns_list.label_4dbcdec8693b') },
   { value: 'PROCESSING', label: t('sales.returns_list.label_694b71bc8013') },
   { value: 'COMPLETED', label: t('sales.returns_list.label_f28461bb49c8') },
-];
+]);
 
 function statusType(s: string) {
   switch (s) {
@@ -172,7 +172,7 @@ function statusType(s: string) {
 }
 
 function statusLabel(s: string) {
-  const o = STATUS_OPTIONS.find((x) => x.value === s);
+  const o = STATUS_OPTIONS.value.find((x) => x.value === s);
   return o ? o.label : s || '-';
 }
 

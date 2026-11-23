@@ -142,6 +142,6 @@ describe('销售侧私有状态表与后端枚举对齐（客户点名的两处�
 
     // 清单收敛成一份：筛选下拉与类型都从 META 推导，不许再手写第二份。
     expect(paymentPage).toContain('v-for="meta in PAYMENT_REQUEST_STATUS_META"');
-    expect(paymentPage).toContain("(typeof PAYMENT_REQUEST_STATUS_META)[number]['value']");
+    expect(paymentPage).toContain("(typeof PAYMENT_REQUEST_STATUS_META.value)[number]['value']");
   });
 });

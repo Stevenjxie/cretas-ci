@@ -372,8 +372,7 @@ function handleReset() {
           <RouterLink v-if="canOpenProcessChecks" :to="processChecksPath" class="text-primary underline">
             {{ t('quality.processChecks.redirectLink') }}
           </RouterLink>
-          <template v-else>{{ t('quality.processChecks.redirectLink') }}</template>
-          {{ t('quality.processChecks.redirectEnd') }}
+          <template v-else>{{ t('quality.processChecks.redirectLink') }}</template>{{ t('quality.processChecks.redirectEnd') }}
         </span>
       </div>
       </el-tab-pane>

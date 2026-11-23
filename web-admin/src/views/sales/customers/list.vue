@@ -32,13 +32,13 @@ import {
 
 // P1 #23 S-CREDIT-1 — 信用状态映射
 type CreditStatusValue = 'NORMAL' | 'WARNING' | 'SUSPENDED';
-const CREDIT_STATUS_OPTIONS: Array<{ value: CreditStatusValue; label: string; tagType: 'success' | 'warning' | 'danger' }> = [
+const CREDIT_STATUS_OPTIONS = computed<Array<{ value: CreditStatusValue; label: string; tagType: 'success' | 'warning' | 'danger' }>>(() => [
   { value: 'NORMAL', label: t('sales.customers_list.label_296de0e31f8c'), tagType: 'success' },
   { value: 'WARNING', label: t('sales.customers_list.label_75d5781e08db'), tagType: 'warning' },
   { value: 'SUSPENDED', label: t('sales.customers_list.label_0eafcb149bcd'), tagType: 'danger' },
-];
+]);
 function getCreditStatusOption(v: string | undefined | null) {
-  return CREDIT_STATUS_OPTIONS.find(o => o.value === v);
+  return CREDIT_STATUS_OPTIONS.value.find(o => o.value === v);
 }
 // Sprint 4 W2 S-CRM-FULL-1 — 防呆 R3: dropdown options 来自 single source of truth
 import {
@@ -57,7 +57,7 @@ import {
 } from '@/constants/customerEnums';
 
 // 客户扩展字段 — 添加新字段只需在此数组加一行
-const customerExtendedFields: FieldConfig[] = [
+const customerExtendedFields = computed<FieldConfig[]>(() => [
   { key: 'taxNumber', label: t('sales.customers_list.label_d83963e77003'), type: 'text', group: '开票信息', order: 1 },
   { key: 'billingAddress', label: t('sales.customers_list.label_75bd433efe79'), type: 'text', group: '开票信息', order: 2 },
   { key: 'bankName', label: t('sales.customers_list.label_c74687bbb415'), type: 'text', group: '开票信息', order: 3 },
@@ -66,7 +66,7 @@ const customerExtendedFields: FieldConfig[] = [
   { key: 'paymentTerms', label: t('sales.customers_list.label_7f5aeeddec63'), type: 'text', group: '信用管理', order: 6, placeholder: t('sales.customers_list.placeholder_f09b5c3d167e') },
   // P1 #23 S-CREDIT-1: 信用账期天数 + 信用状态
   { key: 'creditPeriodDays', label: t('sales.customers_list.label_a1c8e9f8f90b'), type: 'decimal', group: '信用管理', precision: 0, suffix: '天', order: 7, placeholder: t('sales.customers_list.placeholder_1f86e08ac77b') },
-];
+]);
 
 const authStore = useAuthStore();
 const permissionStore = usePermissionStore();
@@ -222,7 +222,7 @@ function requiredTextRule(label: string) {
 // @NotBlank, public.customers 三列实测 nullable=YES(只有 name 是 NOT NULL)。
 // 也就是说这三个必填是前端单方面加严的, 全仓只有这一处载体。
 // ⚠️ phone 的【格式】校验保留: 它本来就写成「空值放行, 非空才验格式」, 正好是选填要的行为。
-const formRules = {
+const formRules = computed(() => ({
   name: [requiredTextRule('客户名称')],
   phone: [
     {
@@ -235,11 +235,11 @@ const formRules = {
   ],
   status: [{ required: true, message: t('sales.customers_list.message_50d023002e83'), trigger: 'change' }],
   email: [{ type: 'email', message: t('sales.customers_list.message_ae5e16f4d62c'), trigger: ['blur', 'change'] }],
-};
+}));
 
 const advancedFieldKeys = Array.from(new Set([
   ...CUSTOMER_ADVANCED_FIELDS,
-  ...customerExtendedFields.map((field) => field.key),
+  ...customerExtendedFields.value.map((field) => field.key),
 ]));
 const advancedFilledCount = computed(() => countFilledCustomerAdvancedFields(formData as TableRow, advancedFieldKeys));
 
@@ -259,7 +259,7 @@ function handleAdd() {
   Object.assign(
     formData,
     defaultForm,
-    Object.fromEntries(customerExtendedFields.map((field): [string, null] => [field.key, null])),
+    Object.fromEntries(customerExtendedFields.value.map((field): [string, null] => [field.key, null])),
   );
   advancedSections.value = [];
   dialogVisible.value = true;
@@ -302,7 +302,7 @@ function handleEdit(row: TableRow) {
     defaultInvoiceType: (row.defaultInvoiceType as InvoiceTypeValue) || '',
     // P1 #23 S-CREDIT-1
     creditStatus: (row.creditStatus as CreditStatusValue) || '',
-    ...Object.fromEntries(customerExtendedFields.map((field) => [field.key, row[field.key] ?? null] as const)),
+    ...Object.fromEntries(customerExtendedFields.value.map((field) => [field.key, row[field.key] ?? null] as const)),
   });
   advancedSections.value = [];
   dialogVisible.value = true;
@@ -327,7 +327,7 @@ async function handleSubmit() {
   try {
     const payload: TableRow = normalizeCustomerPayload(
       formData as TableRow,
-      customerExtendedFields.map((field) => field.key),
+      customerExtendedFields.value.map((field) => field.key),
     );
     let res;
     if (dialogMode.value === 'add') {

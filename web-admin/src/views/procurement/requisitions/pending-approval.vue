@@ -5,7 +5,7 @@ import { CompatAlert, CompatDialog, CompatForm, CompatFormItem, CompatOption, Co
 import { useCompatMessages } from '@/components/compat/messages';
 const { ElMessage, ElMessageBox } = useCompatMessages();
 import { useT } from '@/i18n-pilot/useT';
-const { t } = useT();
+const { t, zh } = useT();
 
 import ListEmptyExplain from '@/components/common/ListEmptyExplain.vue';
 /**
@@ -52,14 +52,15 @@ const rejectingRow = ref<PurchaseRequisition | null>(null);
 const rejectReasonCode = ref<string>('');
 const rejectReasonOther = ref<string>('');
 
-const REJECT_REASONS: { code: string; label: string }[] = [
-  { code: 'BUDGET_EXCEEDED', label: t('procurement.requisitions_pending_approval.label_c0e2fd261ba0') },
-  { code: 'STOCK_AVAILABLE', label: t('procurement.requisitions_pending_approval.label_43dc5c656a08') },
-  { code: 'SUPPLIER_ISSUE', label: t('procurement.requisitions_pending_approval.label_3c157f52fc27') },
-  { code: 'NEED_MORE_INFO', label: t('procurement.requisitions_pending_approval.label_99b62bf1306d') },
-  { code: 'TIMING_ISSUE', label: t('procurement.requisitions_pending_approval.label_7bb6d42b4c4d') },
-  { code: 'OTHER', label: t('procurement.requisitions_pending_approval.label_855302f641e8') },
-];
+// label 随界面语言；submitLabel 是写给后端的驳回原因，固定中文。
+const REJECT_REASONS = computed<{ code: string; label: string; submitLabel: string }[]>(() => [
+  { code: 'BUDGET_EXCEEDED', label: t('procurement.requisitions_pending_approval.label_c0e2fd261ba0'), submitLabel: zh('procurement.requisitions_pending_approval.label_c0e2fd261ba0') },
+  { code: 'STOCK_AVAILABLE', label: t('procurement.requisitions_pending_approval.label_43dc5c656a08'), submitLabel: zh('procurement.requisitions_pending_approval.label_43dc5c656a08') },
+  { code: 'SUPPLIER_ISSUE', label: t('procurement.requisitions_pending_approval.label_3c157f52fc27'), submitLabel: zh('procurement.requisitions_pending_approval.label_3c157f52fc27') },
+  { code: 'NEED_MORE_INFO', label: t('procurement.requisitions_pending_approval.label_99b62bf1306d'), submitLabel: zh('procurement.requisitions_pending_approval.label_99b62bf1306d') },
+  { code: 'TIMING_ISSUE', label: t('procurement.requisitions_pending_approval.label_7bb6d42b4c4d'), submitLabel: zh('procurement.requisitions_pending_approval.label_7bb6d42b4c4d') },
+  { code: 'OTHER', label: t('procurement.requisitions_pending_approval.label_855302f641e8'), submitLabel: zh('procurement.requisitions_pending_approval.label_855302f641e8') },
+]);
 
 async function loadData() {
   if (!factoryId.value) return;
@@ -147,8 +148,8 @@ const finalRejectReason = computed(() => {
   if (rejectReasonCode.value === 'OTHER') {
     return rejectReasonOther.value.trim();
   }
-  const found = REJECT_REASONS.find((r) => r.code === rejectReasonCode.value);
-  return found ? found.label : '';
+  const found = REJECT_REASONS.value.find((r) => r.code === rejectReasonCode.value);
+  return found ? found.submitLabel : '';
 });
 
 const canConfirmReject = computed(() => {

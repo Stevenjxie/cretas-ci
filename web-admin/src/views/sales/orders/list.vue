@@ -792,12 +792,12 @@ async function loadWarehouses() {
     warehouseList.value = Array.isArray(res?.data) ? res.data.filter((w: TableRow) => w.isActive !== false) : [];
   } catch { warehouseList.value = []; }
 }
-const LEGACY_WAREHOUSE_OPTIONS = [
+const LEGACY_WAREHOUSE_OPTIONS = computed(() => [
   { label: t('sales.orders_list.label_e6d4fe7765f6'), value: 'WH-LOG' },
   { label: t('sales.orders_list.label_b152432ec5be'), value: 'WH-WKS' },
-];
+]);
 const warehouseSelectOptions = computed(() => {
-  if (!warehouseList.value.length) return LEGACY_WAREHOUSE_OPTIONS;
+  if (!warehouseList.value.length) return LEGACY_WAREHOUSE_OPTIONS.value;
   return warehouseList.value.map((w) => ({
     label: `${warehouseDisplayName(String(w.name || ''), String(w.code || ''))} (${w.code})`,
     value: String(w.code || ''),
@@ -953,36 +953,36 @@ type SelectItem = { label: string; value: string };
 const lifecycleItems = computed<{ label: string; value: SalesOrderLifecycle }[]>(() =>
   lifecycleTabs.map((tab) => ({ label: `${tab.label}（${lifecycleTabCount(tab.key)}）`, value: tab.key })),
 );
-const SHIPMENT_FILTER_ITEMS: { label: string; value: SalesOrderShipmentState }[] = [
+const SHIPMENT_FILTER_ITEMS = computed<{ label: string; value: SalesOrderShipmentState }[]>(() => [
   { label: t('sales.orders_list.label_117c2289a030'), value: 'all' },
   { label: t('sales.orders_list.label_4fb381a37768'), value: 'UNSHIPPED' },
   { label: t('sales.orders_list.label_1d53c5ee4419'), value: 'PARTIAL' },
   { label: t('sales.orders_list.label_64467b42acf7'), value: 'SHIPPED' },
-];
-const PAYMENT_FILTER_ITEMS: { label: string; value: SalesOrderPaymentState }[] = [
+]);
+const PAYMENT_FILTER_ITEMS = computed<{ label: string; value: SalesOrderPaymentState }[]>(() => [
   { label: t('sales.orders_list.label_59120819b760'), value: 'all' },
   { label: t('sales.orders_list.label_a787653501cb'), value: 'UNPAID' },
   { label: t('sales.orders_list.label_31751632667a'), value: 'PARTIAL' },
   { label: t('sales.orders_list.label_47bdb46b0bb1'), value: 'PAID' },
-];
+]);
 const PAGE_SIZE_ITEMS: { label: string; value: number }[] = [10, 20, 50].map((n) => ({ label: `${n} 条/页`, value: n }));
-const DELIVERY_METHOD_ITEMS = [
+const DELIVERY_METHOD_ITEMS = computed(() => [
   { label: t('sales.orders_list.label_a9f48dcc47d2'), value: 'LOGISTICS' },
   { label: t('sales.orders_list.label_06a9874bf767'), value: 'SELF_DELIVERY' },
   { label: t('sales.orders_list.label_c7dc8c393179'), value: 'SELF_PICKUP' },
-];
-const PAYMENT_METHOD_ITEMS: SelectItem[] = [
+]);
+const PAYMENT_METHOD_ITEMS = computed<SelectItem[]>(() => [
   { label: t('sales.orders_list.label_597b930d5c89'), value: 'BANK_TRANSFER' },
   { label: t('sales.orders_list.label_118f18e68405'), value: 'CASH' },
   { label: t('sales.orders_list.label_5bc99e270d61'), value: 'CHECK' },
-];
+]);
 
 // 原 el-table 表头筛选 → 工具栏下拉: 只筛当前已加载的这一页, 不改分页总数 (与旧行为一致)。
 const columnFilters = ref({ processingMode: 'all', materialSupplyMode: 'all', invoiceStatus: 'all', status: 'all' });
-const processingModeFilterItems: SelectItem[] = [{ label: t('sales.orders_list.label_bc42eb1fd3c0'), value: 'all' }, ...processingModeFilters.map((f) => ({ label: f.text, value: f.value }))];
-const materialSupplyFilterItems: SelectItem[] = [{ label: t('sales.orders_list.label_4a26d97a1862'), value: 'all' }, ...materialSupplyModeFilters.map((f) => ({ label: f.text, value: f.value }))];
-const invoiceStatusFilterItems: SelectItem[] = [{ label: t('sales.orders_list.label_656549bf3ef5'), value: 'all' }, ...invoiceStatusFilters.map((f) => ({ label: f.text, value: f.value }))];
-const orderStatusFilterItems: SelectItem[] = [{ label: t('sales.orders_list.label_a283d9166be0'), value: 'all' }, ...salesStatusFilters.map((f) => ({ label: f.text, value: f.value }))];
+const processingModeFilterItems = computed<SelectItem[]>(() => [{ label: t('sales.orders_list.label_bc42eb1fd3c0'), value: 'all' }, ...processingModeFilters.map((f) => ({ label: f.text, value: f.value }))]);
+const materialSupplyFilterItems = computed<SelectItem[]>(() => [{ label: t('sales.orders_list.label_4a26d97a1862'), value: 'all' }, ...materialSupplyModeFilters.map((f) => ({ label: f.text, value: f.value }))]);
+const invoiceStatusFilterItems = computed<SelectItem[]>(() => [{ label: t('sales.orders_list.label_656549bf3ef5'), value: 'all' }, ...invoiceStatusFilters.map((f) => ({ label: f.text, value: f.value }))]);
+const orderStatusFilterItems = computed<SelectItem[]>(() => [{ label: t('sales.orders_list.label_a283d9166be0'), value: 'all' }, ...salesStatusFilters.map((f) => ({ label: f.text, value: f.value }))]);
 const visibleRows = computed<TableRow[]>(() => {
   const f = columnFilters.value;
   return displayedTableData.value.filter((row) =>

@@ -405,7 +405,7 @@ async function handleScanQuery() {
 // Track the selected material's canonical unit for the UI hint
 const selectedMaterialUnit = ref<string | null>(null);
 
-const formRules = {
+const formRules = computed(() => ({
   // 一物一码: 批次号由系统自动生成, 非手填, 故无 required 校验 (转录 6.9 行68/105 防手敲重码)
   materialTypeId: [{ required: true, message: t('warehouse.materials_list.message_c23b611e58ad'), trigger: 'change' }],
   supplierId: [{ required: true, message: t('warehouse.materials_list.message_ade9f5ce860c'), trigger: 'change' }],
@@ -413,7 +413,7 @@ const formRules = {
   receiptDate: [{ required: true, message: t('warehouse.materials_list.message_a16b0d9f77a8'), trigger: 'change' }],
   totalWeight: [{ required: true, message: t('warehouse.materials_list.message_d7ba056c7f22'), trigger: 'blur' }],
   totalValue: [{ required: true, message: t('warehouse.materials_list.message_8fae187bda19'), trigger: 'blur' }],
-};
+}));
 
 // Bug C5: auto-calculate totalWeight and totalValue from selected material's base info
 // W-02 fix (Round 7): when material has no unit price, hint the user so they don't
