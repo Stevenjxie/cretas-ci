@@ -435,6 +435,8 @@ class ToolRegistryTest {
                 () -> assertTrue(toolRegistry.getExecutor(TOOL_2_NAME).isEmpty()),
                 () -> assertEquals(List.of(TOOL_1_NAME), toolRegistry.getAllToolNames()),
                 () -> assertEquals(List.of(mockTool1), List.copyOf(toolRegistry.getAllExecutors())),
+                () -> assertEquals(Set.of(mockTool1, mockTool2), Set.copyOf(toolRegistry.getExecutorsForGovernance())),
+                () -> assertEquals(2, toolRegistry.getGovernanceReport().get("totalTools")),
                 () -> assertEquals(List.of(mockTool1), toolRegistry.getExecutorsByWorkdeskRole(WorkdeskRole.PURCHASER)),
                 () -> assertEquals(Map.of("test", List.of(TOOL_1_NAME)), toolRegistry.getToolsByCategory()),
                 () -> assertEquals(Set.of(TOOL_1_NAME), toolRegistry.getToolNamesByActionType(ToolExecutor.ActionType.READ)),

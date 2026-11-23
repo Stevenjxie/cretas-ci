@@ -68,7 +68,7 @@ class ToolDescriptorCatalogTest {
         assertThat(new RuntimeToolPolicyLoader().loadDefault().policies())
                 .extracting(RuntimeToolPolicyEntry::toolName).doesNotContain(PurchaseGrantExecuteTool.NAME);
         assertThat(RuntimeToolDescriptorRegistry.loadDefault().findApproved(PurchaseGrantExecuteTool.NAME)).isEmpty();
-        assertThat(RuntimeToolDescriptorRegistry.loadDefault().approvedToolNames()).hasSize(17);
+        assertThat(RuntimeToolDescriptorRegistry.loadDefault().approvedToolNames()).hasSize(18);
     }
 
     @Test
@@ -77,10 +77,10 @@ class ToolDescriptorCatalogTest {
         ToolDescriptorStatistics statistics = catalog.statistics();
 
         assertThat(catalog.inventory().schemaVersion()).isEqualTo(1);
-        assertThat(catalog.inventory().expectedToolCount()).isEqualTo(503); // +1 贸易口径配置工具
+        assertThat(catalog.inventory().expectedToolCount()).isEqualTo(504); // 含贸易口径与工厂默认语言配置工具
         assertThat(catalog.inventory().expectedLegacyCount()).isEqualTo(461);
         // Existing factory analysis adds one explicit, approved ANALYZE/LOW tool.
-        assertThat(statistics.total()).isEqualTo(503);
+        assertThat(statistics.total()).isEqualTo(504);
         // 2026-10-29 S6-04: alert_rule_toggle declares UPDATE/MEDIUM/v2/roles and gets the first SCHEDULER write policy.
         assertThat(statistics.legacy()).isEqualTo(461);
         // 2026-09-15: #815 新增 source_individual_query，EXPLICIT/READ/LOW/REVIEW_REQUIRED；
@@ -104,14 +104,14 @@ class ToolDescriptorCatalogTest {
         assertThat(statistics.actionTypes()).containsExactlyInAnyOrderEntriesOf(Map.of(
                 ToolExecutor.ActionType.READ, 365L,
                 ToolExecutor.ActionType.WRITE, 63L,
-                ToolExecutor.ActionType.UPDATE, 33L,
+                ToolExecutor.ActionType.UPDATE, 34L,
                 ToolExecutor.ActionType.DELETE, 11L,
                 ToolExecutor.ActionType.ANALYZE, 11L,
                 ToolExecutor.ActionType.GENERATE, 15L,
                 ToolExecutor.ActionType.NOTIFY, 5L));
         assertThat(statistics.riskLevels()).containsExactlyInAnyOrderEntriesOf(Map.of(
                 ToolExecutor.RiskLevel.LOW, 424L,
-                ToolExecutor.RiskLevel.MEDIUM, 71L,
+                ToolExecutor.RiskLevel.MEDIUM, 72L,
                 ToolExecutor.RiskLevel.HIGH, 8L,
                 ToolExecutor.RiskLevel.CRITICAL, 0L));
         // previewSupported 36 → 37 (+1): RestaurantDishDeleteTool 新增 doPreview() 实现 —— 安全改进
@@ -123,7 +123,7 @@ class ToolDescriptorCatalogTest {
         // 周转框发出 + 归还 / 质检任务 + 不良登记), 同 ToolDescriptorInventoryDriftTest 的 override supportsPreview 44 → 52。
         // Controlled purchase now requires a real preview and current procurement permission.
         // user_disable v3 adds a zero-write preview; its FACTORY chat intent stays retired.
-        assertThat(statistics.previewSupported()).isEqualTo(58);
+        assertThat(statistics.previewSupported()).isEqualTo(59);
         // 2026-10-06: 44 → 45 (+1): report_sku_gross_margin 现在声明 procurement:price:view
         // (它返回售价/收入/成本/毛利, 门与 App 里同一份数据的入口同口径; 见下方登记)。
         // Supplier comparison v2 declares the existing procurement/finance read permission policy.
@@ -131,13 +131,13 @@ class ToolDescriptorCatalogTest {
         // re-review: lineage_query opens again (traceability parity) and the 2 HACCP tools move to codes (-3).
         // 2026-11-03 strict sweep (follow-up of #1316): role gates where the data is only served by role-gated endpoints;
         // after the organizer's rulings (quality / cold chain / procurement / not-stricter) most became permission codes.
-        assertThat(statistics.requiresPermission()).isEqualTo(86);
+        assertThat(statistics.requiresPermission()).isEqualTo(87);
         // governanceStatus: REVIEW_REQUIRED 553 → 558 (+5), #815 再增 1 → 559;
         //   Factory analysis adds one APPROVED tool; REVIEW_REQUIRED_P0 remains unchanged.
         assertThat(statistics.governanceStatuses()).containsExactlyInAnyOrderEntriesOf(Map.of(
                 ToolGovernanceStatus.REVIEW_REQUIRED, 474L,
                 ToolGovernanceStatus.REVIEW_REQUIRED_P0, 12L,
-                ToolGovernanceStatus.APPROVED, 17L,
+                ToolGovernanceStatus.APPROVED, 18L,
                 ToolGovernanceStatus.WAIVED, 0L));
 
         // 2026-08-27 (#185 修复解析器盲区后浮现): 这 3 个 LEGACY_INFERRED 的 HIGH 风险 WRITE
@@ -213,7 +213,7 @@ class ToolDescriptorCatalogTest {
                         "material_expired_query",
                         "smartbi_factory_analysis",
                         "alert_rule_toggle",
-                        "factory_shortage_config_update", "factory_trade_caliber_config_update");
+                        "factory_shortage_config_update", "factory_trade_caliber_config_update", "factory_language_config_update");
     }
 
     @Test

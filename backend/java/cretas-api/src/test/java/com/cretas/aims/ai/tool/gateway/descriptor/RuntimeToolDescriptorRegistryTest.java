@@ -45,7 +45,7 @@ class RuntimeToolDescriptorRegistryTest {
                         "material_expired_query",
                         "smartbi_factory_analysis",
                         "alert_rule_toggle",
-                        "factory_shortage_config_update", "factory_trade_caliber_config_update");
+                        "factory_shortage_config_update", "factory_trade_caliber_config_update", "factory_language_config_update");
         for (String toolName : registry.approvedToolNames()) {
             ToolDescriptor descriptor = registry.findApproved(toolName).orElseThrow();
             assertThat(descriptor.provenance()).isEqualTo(DescriptorProvenance.EXPLICIT);
