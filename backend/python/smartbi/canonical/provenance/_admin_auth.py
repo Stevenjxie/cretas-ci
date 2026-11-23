@@ -75,6 +75,36 @@ def require_admin(request: Request, *, action_name: str) -> str:
     return factory_id or ""
 
 
+def _is_internal(request: Request) -> bool:
+    return getattr(request.state, "auth_method", None) == "internal"
+
+
+def is_foreign_factory(request: Request, factory_id: str | None) -> bool:
+    """True when the caller may not touch ``factory_id``'s data.
+
+    - internal Java→Python call: only a contradicting ``X-Factory-Id`` is foreign;
+      without the header the call is not scoped to one factory (unchanged).
+    - platform_admin token (Java always issues it with ``factoryId="PLATFORM"``):
+      any factory. The role name alone is not enough.
+    - everyone else must carry a factory and it must be this one. A token without
+      a factory used to be treated as "any factory".
+    """
+    own = str(getattr(request.state, "factory_id", None) or "").strip()
+    if _is_internal(request):
+        return bool(own) and own != factory_id
+    if getattr(request.state, "role", None) == "platform_admin" and own.upper() == "PLATFORM":
+        return False
+    return not own or own != factory_id
+
+
+def is_outside_own_factory(request: Request, factory_id: str | None) -> bool:
+    """Like :func:`is_foreign_factory` but without the platform exemption."""
+    own = str(getattr(request.state, "factory_id", None) or "").strip()
+    if _is_internal(request) and not own:
+        return False
+    return not own or own != factory_id
+
+
 def require_factory_scope(
     request: Request,
     client_factory_id: str | None,
@@ -84,11 +114,10 @@ def require_factory_scope(
     """Reject client-supplied factory IDs outside the caller's JWT tenant."""
     if not client_factory_id:
         return
-    if getattr(request.state, "auth_method", None) == "internal":
+    if _is_internal(request):
         return
-    role = getattr(request.state, "role", None)
-    jwt_factory_id = getattr(request.state, "factory_id", None)
-    if role != "platform_admin" and jwt_factory_id and client_factory_id != jwt_factory_id:
+    if is_foreign_factory(request, client_factory_id):
+        jwt_factory_id = getattr(request.state, "factory_id", None)
         raise HTTPException(
             status_code=403,
             detail=f"非 platform_admin 仅可访问自己工厂 (当前工厂 {jwt_factory_id!r}, {field_name}={client_factory_id!r})",

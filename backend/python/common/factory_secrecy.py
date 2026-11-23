@@ -9,7 +9,7 @@ Steve 2026-11-03: 每一项保密都由平台按工厂开 / 关。配置项的�
 - 某工厂某项没有行 = 默认: 关; ``AI_SECRECY_AUDIT`` 跟随 ``PROCESS_SECRET``。
 - 工厂为空 / ``PLATFORM`` / 工厂表里没有这家工厂 / 读库失败或超时 → 一律当开启 (偏向保密)。失败不缓存。
 - 按工厂缓存 10 秒; 出外脱敏 (c) 的判断用不超过 5 秒的缓存 (:data:`EGRESS_MAX_AGE_S`)。
-- ⛔ 按「数据所属的工厂」判, 不按请求者; 跨厂隔离闸 (require_factory_match / tenant_ctx / RLS) 不读任何一项。
+- ⛔ 按「数据所属的工厂」判, 不按请求者; 跨厂隔离闸 (common.tenant_identity / tenant_ctx / RLS) 不读任何一项。
 """
 
 from __future__ import annotations

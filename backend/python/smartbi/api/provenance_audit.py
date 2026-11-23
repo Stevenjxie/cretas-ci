@@ -35,7 +35,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
-from smartbi.canonical.provenance._admin_auth import require_admin
+from smartbi.canonical.provenance._admin_auth import is_outside_own_factory, require_admin
 from smartbi.config import get_pg_pool
 
 logger = logging.getLogger(__name__)
@@ -167,7 +167,7 @@ async def get_cell_audit(
 
     # Belt-and-suspenders: factory_id must match JWT (RLS already enforces,
     # but a mismatch is a sign of a misconfigured client and should fail loud).
-    if jwt_factory and factory_id != jwt_factory:
+    if is_outside_own_factory(request, factory_id):
         raise HTTPException(
             status_code=403,
             detail=f"factory_id 参数 {factory_id!r} 与登录工厂 {jwt_factory!r} 不一致",

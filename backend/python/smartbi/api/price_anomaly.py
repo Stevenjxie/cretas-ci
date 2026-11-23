@@ -158,14 +158,16 @@ async def ack(
     acknowledged_by 取自 JWT username (审计留痕)。幂等 (ON CONFLICT 更新解释)。
     """
     _require_ack_write_role(request)
-    ctx_factory = _get_factory_id(request)
+    factory_id = _get_factory_id(request)
     body_factory = body.get("factoryId")
-    factory_id = ctx_factory or body_factory
+    if not factory_id and getattr(request.state, "auth_method", None) == "internal":
+        # 只有内部调用 (未带 X-Factory-Id) 可以在请求体里点名工厂; 没有工厂的令牌不行。
+        factory_id = body_factory
     if not factory_id:
         return {"success": False, "message": "missing factory context"}
-    if ctx_factory and body_factory and ctx_factory != body_factory:
+    if body_factory and factory_id != body_factory:
         return {"success": False,
-                "message": f"factory mismatch: ctx={ctx_factory} body={body_factory}"}
+                "message": f"factory mismatch: ctx={factory_id} body={body_factory}"}
 
     from smartbi.config import get_pg_pool
     import smartbi.gold.price_anomaly as mod

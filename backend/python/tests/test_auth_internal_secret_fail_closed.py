@@ -3,8 +3,8 @@ JWTAuthMiddleware must FAIL CLOSED when INTERNAL_API_SECRET is unset.
 
 Before this fix, `os.environ.get("INTERNAL_API_SECRET") or "cretas-internal-2026"`
 meant an unset env var activated a hardcoded fallback secret that is public
-(this repo is public on GitHub). Since the internal branch also bypasses
-require_factory_match, an attacker knowing the constant could send arbitrary
+(this repo is public on GitHub). Since the internal branch trusts the
+forwarded identity headers, an attacker knowing the constant could send arbitrary
 X-Factory-Id / X-User-Role and get cross-tenant, RBAC-bypassing access.
 
 These tests drive the middleware's ASGI __call__ directly against an

@@ -26,7 +26,6 @@ from typing import Optional, Set
 
 import jwt as pyjwt
 from fastapi import Request
-from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from smartbi_compat._auth_envelope import (
@@ -111,6 +110,7 @@ INTERNAL_ONLY_PREFIXES = (
     # 普通登录用户也不行 (任何一家工厂的用户都会看到全部工厂的轨迹)。2026-10-22 工厂隔离。
     "/api/efficiency",
 )
+REFRESH_TOKEN_TYPE = "refresh"
 _INTERNAL_IDENTITY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 
 
@@ -226,8 +226,8 @@ class JWTAuthMiddleware:
         # fallback (this repo is public on GitHub) became live — any external
         # caller reaching Python via the gateway could send that known constant
         # + arbitrary X-Factory-Id / X-User-Role and get cross-tenant,
-        # RBAC-bypassing access (the internal branch below skips
-        # require_factory_match entirely, see line ~326). Now: env unset/blank →
+        # RBAC-bypassing access (the internal branch below trusts those headers).
+        # Now: env unset/blank →
         # expected_secret is falsy → this whole internal branch is unreachable
         # and the request falls through to the JWT / public-prefix checks.
         # hmac.compare_digest = constant-time compare (mirrors the OTA
@@ -541,6 +541,11 @@ class JWTAuthMiddleware:
                 algorithms=["HS256"],
                 options={"verify_exp": True},
             )
+            # 续期令牌 (7 天, 没有 factoryId / role) 只能换新的访问令牌, 不能当访问令牌用 —— 与 Java 侧
+            # JwtUtil.isRefreshToken 同一判据。
+            if payload.get("type") == REFRESH_TOKEN_TYPE:
+                logger.warning("JWT verification rejected: refresh token used as access token")
+                return None
             return payload
         except pyjwt.ExpiredSignatureError:
             logger.warning("JWT token expired")
@@ -596,45 +601,3 @@ class JWTAuthMiddleware:
 def get_factory_id_from_request(request: Request) -> Optional[str]:
     """Helper to extract factory_id from request state (set by middleware)."""
     return getattr(request.state, "factory_id", None)
-
-
-def require_factory_match(request: Request, factory_id: str) -> Optional[JSONResponse]:
-    """
-    Verify that the authenticated user's factoryId matches the requested factory_id.
-    Returns a 403 JSONResponse if mismatch, or None if OK.
-
-    Usage in endpoint:
-        error = require_factory_match(request, body.factory_id)
-        if error:
-            return error
-    """
-    auth_method = getattr(request.state, "auth_method", None)
-
-    # Internal calls (Java->Python) bypass factory check
-    if auth_method == "internal":
-        return None
-
-    token_factory_id = getattr(request.state, "factory_id", None)
-
-    # If token has no factoryId (e.g. platform_admin), allow all
-    if not token_factory_id:
-        return None
-
-    # If request doesn't specify factory_id, allow (endpoint handles its own logic)
-    if not factory_id:
-        return None
-
-    if token_factory_id != factory_id:
-        logger.warning(
-            f"Factory ID mismatch: token={token_factory_id}, request={factory_id}"
-        )
-        return JSONResponse(
-            status_code=403,
-            content={
-                "success": False,
-                "message": f"Access denied: you belong to {token_factory_id}, not {factory_id}",
-                "code": "FACTORY_MISMATCH",
-            },
-        )
-
-    return None

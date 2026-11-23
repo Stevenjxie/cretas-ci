@@ -47,7 +47,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 
-from smartbi.canonical.provenance._admin_auth import require_admin
+from smartbi.canonical.provenance._admin_auth import is_outside_own_factory, require_admin
 from smartbi.canonical.provenance.conflict_resolver import (
     GLOBAL_PRIORITY_TABLE,
     invalidate_factory_config_cache,
@@ -224,7 +224,7 @@ async def get_factory_provenance_config(
       }
     """
     jwt_factory = require_admin(request, action_name="Provenance 配置")
-    if jwt_factory and factory_id != jwt_factory:
+    if is_outside_own_factory(request, factory_id):
         raise HTTPException(
             status_code=403,
             detail=f"factory_id 参数 {factory_id!r} 与登录工厂 {jwt_factory!r} 不一致",
@@ -379,7 +379,7 @@ async def put_factory_provenance_config(
     without a second roundtrip.
     """
     jwt_factory = require_admin(request, action_name="Provenance 配置")
-    if jwt_factory and body.factoryId != jwt_factory:
+    if is_outside_own_factory(request, body.factoryId):
         raise HTTPException(
             status_code=403,
             detail=f"请求体中的 factoryId {body.factoryId!r} 与登录工厂 {jwt_factory!r} 不一致",

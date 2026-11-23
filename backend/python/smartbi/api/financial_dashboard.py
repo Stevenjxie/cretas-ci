@@ -1201,16 +1201,16 @@ class DataSourceError(Exception):
 
 def _resolve_factory_id(http_request: Request, requested: Optional[str]) -> str:
     """租户取自登录身份 (JWTAuthMiddleware 写入 request.state); 请求体不能改写它。"""
-    token_factory = getattr(http_request.state, "factory_id", None)
-    if token_factory:
-        if requested and requested != token_factory:
-            logger.warning("financial-dashboard factory mismatch: token=%s body=%s", token_factory, requested)
-            raise DataSourceError(403, "无权访问其他工厂的数据")
-        return token_factory
-    if requested:
-        # 不带工厂的身份 (平台管理员 / 内部调用未带 X-Factory-Id) 必须显式指定
-        return requested
-    raise DataSourceError(400, "无法确定当前工厂，请重新登录")
+    factory_id = getattr(http_request.state, "factory_id", None)
+    if not factory_id and getattr(http_request.state, "auth_method", None) == "internal":
+        # 只有内部调用 (未带 X-Factory-Id) 可以显式指定; 没有工厂的令牌不行。
+        factory_id = requested
+    if not factory_id:
+        raise DataSourceError(400, "无法确定当前工厂，请重新登录")
+    if requested and requested != factory_id:
+        logger.warning("financial-dashboard factory mismatch: token=%s body=%s", factory_id, requested)
+        raise DataSourceError(403, "无权访问其他工厂的数据")
+    return factory_id
 
 
 # Resolve aliases from jsonb_object_keys so bracketed/parenthesized engine

@@ -27,7 +27,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 
-from smartbi.canonical.provenance._admin_auth import require_admin
+from smartbi.canonical.provenance._admin_auth import is_foreign_factory, require_admin
 from smartbi.config import get_pg_pool
 
 logger = logging.getLogger(__name__)
@@ -247,9 +247,8 @@ async def list_queue(
     # Phase B fix: factory_super_admin / permission_admin / factory_admin
     # 只能查自己工厂; 仅 platform_admin 跨工厂. 之前 require_admin 接受任意 admin
     # tier 导致 F002 admin 能查 R_BEJ data (deep test round 2 finding).
-    role = getattr(request.state, "role", None)
-    jwt_factory_id = getattr(request.state, "factory_id", None)
-    if role != "platform_admin" and jwt_factory_id and factoryId != jwt_factory_id:
+    if is_foreign_factory(request, factoryId):
+        jwt_factory_id = getattr(request.state, "factory_id", None)
         raise HTTPException(
             status_code=403,
             detail=f"非 platform_admin 仅可查询自己工厂的队列 (当前工厂 {jwt_factory_id!r})",
@@ -570,9 +569,7 @@ async def resolve_queue(
         raise HTTPException(status_code=404, detail="队列项不存在")
 
     # Phase B cross-factory tightening: non-platform_admin 仅能操作自己工厂.
-    role = getattr(request.state, "role", None)
-    jwt_factory_id = getattr(request.state, "factory_id", None)
-    if role != "platform_admin" and jwt_factory_id and item["factoryId"] != jwt_factory_id:
+    if is_foreign_factory(request, item["factoryId"]):
         raise HTTPException(
             status_code=403,
             detail=f"非 platform_admin 仅可处理自己工厂的队列项 (该项属于 {item['factoryId']!r})",
@@ -686,9 +683,7 @@ async def reject_queue(
         raise HTTPException(status_code=404, detail="队列项不存在")
 
     # Phase B cross-factory tightening: non-platform_admin 仅能操作自己工厂.
-    role = getattr(request.state, "role", None)
-    jwt_factory_id = getattr(request.state, "factory_id", None)
-    if role != "platform_admin" and jwt_factory_id and item["factoryId"] != jwt_factory_id:
+    if is_foreign_factory(request, item["factoryId"]):
         raise HTTPException(
             status_code=403,
             detail=f"非 platform_admin 仅可处理自己工厂的队列项 (该项属于 {item['factoryId']!r})",
@@ -819,9 +814,6 @@ async def batch_resolve_queue(
         or ""
     )
     # Phase B: cross-factory tightening for batch (per-id check below)
-    role = getattr(request.state, "role", None)
-    jwt_factory_id = getattr(request.state, "factory_id", None)
-    is_platform_admin = role == "platform_admin"
 
     success_count = 0
     failed_items: List[Dict[str, Any]] = []
@@ -834,7 +826,7 @@ async def batch_resolve_queue(
             continue
 
         # Phase B: non-platform_admin 仅能操作自己工厂
-        if not is_platform_admin and jwt_factory_id and item["factoryId"] != jwt_factory_id:
+        if is_foreign_factory(request, item["factoryId"]):
             failed_items.append({
                 "id": item_id,
                 "reason": f"非 platform_admin 仅可处理自己工厂的项 (该项属于 {item['factoryId']!r})",
@@ -936,9 +928,8 @@ async def get_history(
     W0.4 finding 3: GUC set_config inside conn.transaction() so RLS FORCE
     sees app.factory_id for the SELECT.  Pattern matches _fetch_queue_items.
 
-    Security boundary: require_admin() is the gate; _get_queue_item fetches
-    by integer id without setting the GUC (same as Task 3.3 pattern — Phase A
-    acceptable, Phase B can add BYPASSRLS SECURITY DEFINER).
+    Security boundary: require_admin() plus is_foreign_factory() on the fetched
+    row; _get_queue_item fetches by integer id without setting the GUC.
     """
     require_admin(request, action_name="数据质量队列历史")
 
@@ -951,6 +942,11 @@ async def get_history(
     item = await _get_queue_item(pool, id)
     if not item:
         raise HTTPException(status_code=404, detail="队列项不存在")
+    if is_foreign_factory(request, item["factoryId"]):
+        raise HTTPException(
+            status_code=403,
+            detail=f"非 platform_admin 仅可查看自己工厂的队列项 (该项属于 {item['factoryId']!r})",
+        )
 
     # Step 2: fetch entity_type + raw_name, then historical rows — all in one
     # transaction so the GUC covers both SELECTs.
