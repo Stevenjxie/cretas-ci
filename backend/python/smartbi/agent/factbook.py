@@ -326,6 +326,18 @@ class FactBook:
         if not fin:
             # honest next-action only if review/sales carried the analysis
             return
+        if "total_revenue" not in fin:
+            lines.append("## 经营计数")
+            for key, label, unit in (
+                ("bill_count", "订单数", "单"),
+                ("customer_count", "POS就餐人数", "人"),
+                ("store_count", "门店数", "家"),
+                ("day_count", "营业天数", "天"),
+            ):
+                if key in fin:
+                    lines.append(f"- {label} {fin[key]:,} {unit}")
+            lines.append("")
+            return
         lines.append(f"## 经营（gold agg_daily，{fin.get('start_date')}~{fin.get('end_date')}）")
         revenue = fin.get("total_revenue")
         bills = fin.get("bill_count") or 0

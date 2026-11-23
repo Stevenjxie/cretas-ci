@@ -16,12 +16,8 @@ actual Gold data span (data_range) — never "last 7 days from today" (mirror
 GoldBackedRestaurantTool.resolveWindow rationale). Falls back to a trailing
 12-month window if the factory has no Gold rows yet.
 
-Tenant scope: request.state.factory_id (auth_middleware sets it from JWT or the
-X-Factory-Id internal header). RBAC money-strip is NOT re-applied here because the
-synthesis answer is narrative text built from gold queries that already ran under
-the tenant's role context (the FactBook prompt is redacted at egress, not stripped
-of numbers — the user asking IS the tenant). The X-User-Role forwarded by Java is
-used by the gold finance pulls' own RBAC path if needed.
+Tenant scope comes from auth middleware. Both routes resolve the authenticated
+actor's current price permission before asking the engine to build an answer.
 """
 from __future__ import annotations
 
@@ -43,6 +39,7 @@ from smartbi.config import get_pg_pool
 from smartbi.shared.retired_tenants import is_retired_tenant
 from smartbi.gold import data_range
 from smartbi.services.chat_session_service import parse_trusted_user_id
+from smartbi.services.insight_price_visibility import can_view_insight_prices
 from smartbi.services.insights.answer_language import MESSAGES
 
 logger = logging.getLogger(__name__)
@@ -266,7 +263,8 @@ async def comprehensive(request: Request, body: SynthesisRequest):
         raise HTTPException(status_code=503, detail="database not available")
     window = await _resolve_window(pool, fid, body.start_date, body.end_date, question=q)
     language = request_ai_locale(request)
-    engine = ComprehensiveSynthesisEngine(pool, locale=language)
+    can_view_prices = await can_view_insight_prices(request)
+    engine = ComprehensiveSynthesisEngine(pool, locale=language, can_view_prices=can_view_prices)
     user_id = _trusted_user_id(request)
     conversation_history = await _lookup_conversation_history(
         pool,
@@ -335,7 +333,8 @@ async def comprehensive_stream(request: Request, body: SynthesisRequest):
                 return
             window = await _resolve_window(pool, fid, body.start_date, body.end_date, question=q)
             yield _sse("status", messages["progress"] if messages else "正在汇总评价与经营多维数据…")
-            engine = ComprehensiveSynthesisEngine(pool, locale=language)
+            can_view_prices = await can_view_insight_prices(request)
+            engine = ComprehensiveSynthesisEngine(pool, locale=language, can_view_prices=can_view_prices)
             conversation_history = await _lookup_conversation_history(
                 pool,
                 body.session_id,

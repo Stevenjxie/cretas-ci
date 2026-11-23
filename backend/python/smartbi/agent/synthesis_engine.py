@@ -73,6 +73,7 @@ import logging
 from common.process_secret_harness import with_process_secret_harness
 import re
 import time
+from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
@@ -128,6 +129,7 @@ from smartbi.agent.orchestrator import (
     RESULT_SOURCE_LLM,
     SYSTEM_PROMPT,
 )
+from smartbi.api.gold_reads import _apply_rbac_strip
 from smartbi.gold import (
     channel_breakdown,
     daily_trend,
@@ -145,6 +147,7 @@ from smartbi.gold.queries import (
 )
 from smartbi.services.distillation_capture import persist_distillation_sample
 from smartbi.services.insights.answer_language import MESSAGES
+from smartbi.services.insight_price_visibility import contains_amount_label, redact_amounts
 from smartbi.shared.retired_tenants import is_retired_tenant as _is_retired_restaurant_tenant
 from smartbi.services.insight_dimensions import (
     InsightDimension,
@@ -166,6 +169,27 @@ RESULT_SOURCE_SEMANTIC_CACHE = "semantic_cache"
 # response contains fresh deterministic business facts, charts and coverage,
 # rather than a generic outage sentence.
 RESULT_SOURCE_DETERMINISTIC = "deterministic_fallback"
+
+
+_OPERATING_COUNT_KEYS = ("bill_count", "customer_count", "store_count", "day_count")
+_PRICE_HIDDEN_SUMMARY = {
+    "zh-CN": ("当前权限下，综合分析仅展示经营计数。", "订单数", "就餐人数", "门店数", "营业天数"),
+    "en-US": ("Your current access allows you to see operating counts.",
+              "Orders", "Diners", "Stores", "Operating days"),
+    "it-IT": ("Con i tuoi permessi puoi vedere i conteggi operativi.",
+              "Ordini", "Clienti serviti", "Negozi", "Giorni di attività"),
+}
+
+
+def _restrict_factbook(factbook: FactBook) -> FactBook:
+    finance = _apply_rbac_strip(deepcopy(factbook.finance or {}), None)
+    counts = {
+        key: finance[key] for key in _OPERATING_COUNT_KEYS
+        if type(finance.get(key)) is int
+    }
+    # Other synthesis dimensions include derived prices, money-ranked rows,
+    # and generic numeric carriers that a field-name filter cannot classify.
+    return FactBook(finance=counts or None, period=factbook.period, data_mode=factbook.data_mode)
 
 
 async def _pos_finance_summary(
@@ -1306,6 +1330,7 @@ class ComprehensiveSynthesisEngine:
         budget_tracker: Optional[AgentBudgetTracker] = None,
         cache: Optional[NarrativeCacheService] = None,
         locale: str = DEFAULT_AI_LOCALE,
+        can_view_prices: bool = True,
     ):
         self._pool = pool
         self._budget = budget_tracker or AgentBudgetTracker(pool)
@@ -1313,6 +1338,7 @@ class ComprehensiveSynthesisEngine:
         self._dim_analyzer = InsightDimensionAnalyzer()
         self._reconciler = FactReconciler()
         self.locale = locale
+        self._can_view_prices = can_view_prices
 
     # =====================================================================
     # Main entry
@@ -1358,7 +1384,12 @@ class ComprehensiveSynthesisEngine:
         """
         t0 = time.monotonic()
         foreign = self.locale != DEFAULT_AI_LOCALE
-        use_legacy_cache = allow_legacy_cache and cache_scope is None and not foreign
+        use_legacy_cache = self._can_view_prices and allow_legacy_cache and cache_scope is None and not foreign
+        if not self._can_view_prices:
+            # The page and prior turns may contain amounts captured with a
+            # previous grant. Keep them out of the current prompt and cache.
+            page_context = None
+            conversation_history = None
         if cache_scope is not None:
             question = normalize_question(question)
         start, end = date_range
@@ -1494,10 +1525,13 @@ class ComprehensiveSynthesisEngine:
             period=factbook_period,
             store_names=scope_store_names,
         )
+        if not self._can_view_prices:
+            factbook = _restrict_factbook(factbook)
 
         key = result_key(cache_scope, "comprehensive-synthesis", {
             "window": date_range, "facts": asdict(factbook) if cache_scope is not None else None,
             "plan": plan, "history": conversation_history, "focus": page_context,
+            "can_view_prices": self._can_view_prices,
         }, prompt_version=SYNTHESIS_CONTRACT_VERSION, model_version="synthesis-routing-v1", question=question)
         async with analysis_result(key) as cached:
             if cached.entry.hit:
@@ -1506,6 +1540,9 @@ class ComprehensiveSynthesisEngine:
                                tokens_used_today=budget.tokens_used, tokens_cap=budget.tokens_cap,
                                elapsed_ms=int((time.monotonic() - t0) * 1000),
                                cache_hit=True, cache_token=cached.entry.token)
+
+            if not self._can_view_prices:
+                plan = {"analysis_mode": plan["analysis_mode"], "operating_counts": bool(factbook.finance)}
 
             # 5. Structured multi-dim insights (deterministic correlations).
             #
@@ -1611,8 +1648,13 @@ class ComprehensiveSynthesisEngine:
                     return replace(result, cache_token=cached.response_fields.get("cacheToken"))
 
             # 6. LLM grounded narrative — inside RedactionScope (P0 数据主权).
+            prompt_question = question
+            if not self._can_view_prices:
+                prompt_question = redact_amounts(question, include_unqualified=True)
+                if contains_amount_label(prompt_question):
+                    prompt_question = "综合分析经营情况"
             prompt = self._build_prompt(
-                question,
+                prompt_question,
                 factbook,
                 insight_summary,
                 conversation_history,
@@ -1632,6 +1674,15 @@ class ComprehensiveSynthesisEngine:
                     budget,
                     t0,
                     reason="叙述模型暂时不可用",
+                )
+
+            if not self._can_view_prices and (
+                contains_amount_label(answer) or any(char.isdigit() for char in answer)
+            ):
+                post_budget = await self._budget.consume(factory_id, tokens)
+                return self._deterministic_fallback_response(
+                    factbook, plan, insight_summary, post_budget, t0,
+                    reason="叙述未通过价格权限校验", tokens=tokens,
                 )
 
             date_error = narrative_date_error(answer, date_range, self.locale)
@@ -1727,7 +1778,7 @@ class ComprehensiveSynthesisEngine:
             # value-bucketed, entity-pseudonymized export is what crosses tenants.
             # persist_distillation_sample never raises; the try/except is
             # belt-and-suspenders and never touches the user-facing response.
-            await self._capture_distillation(question, factbook, answer, fc_meta, plan, factory_id)
+            await self._capture_distillation(prompt_question, factbook, answer, fc_meta, plan, factory_id)
 
             result = SynthesisResponse(
                 answer=answer, source=RESULT_SOURCE_LLM, tokens=tokens,
@@ -3153,7 +3204,14 @@ class ComprehensiveSynthesisEngine:
         charts = self.collect_charts(factbook, plan)
         alerts = self.collect_alerts(factbook)
         answer = "\n".join(sections)
-        if self.locale != DEFAULT_AI_LOCALE:
+        if not self._can_view_prices:
+            opening, *labels = _PRICE_HIDDEN_SUMMARY[self.locale]
+            counts = factbook.finance or {}
+            answer = "\n".join([opening, *(
+                f"- {label} {counts[key]}"
+                for key, label in zip(_OPERATING_COUNT_KEYS, labels) if key in counts
+            )])
+        elif self.locale != DEFAULT_AI_LOCALE:
             answer = MESSAGES[self.locale]["unavailable"]
         elif plain_language:
             answer = sanitize_customer_ai_text(answer)
@@ -3228,6 +3286,8 @@ class ComprehensiveSynthesisEngine:
             "分析窗口和报表日期必须忠于已提供的数据。建议的具体期限如未给定，用相对时长表达，"
             "不要自拟日历日期。"
         )
+        if not self._can_view_prices:
+            lines.append("当前用户只能查看经营计数。正文用文字描述，不写任何数字，不披露或推算金额。")
         return "\n".join(lines)
 
     async def _call_llm(
