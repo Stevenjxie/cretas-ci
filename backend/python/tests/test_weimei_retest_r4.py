@@ -107,7 +107,7 @@ def _parse_sse(body: str):
 
 async def ask(monkeypatch, question, tables, *, answer="（桩）", plans=None, candidates=None,
               sheet_id=None, computed_blocks=None, request_options=None, complete=True, post=False,
-              locale="zh-CN", observe_event=None):
+              locale="zh-CN", observe_event=None, request_id=None, observe_feedback_capture=None):
     """plans: 规划器依次返回的计划 (最后一个重复); 返回 (events, done, 注入 LLM 的提示词列表, 规划器调用次数)。"""
     from tests.analysis_cache_fixtures import configured_price_grant
 
@@ -132,6 +132,8 @@ async def ask(monkeypatch, question, tables, *, answer="（桩）", plans=None, 
         return json.dumps(seq[min(len(calls) - 1, len(seq) - 1)], ensure_ascii=False)
 
     async def _log_fallback(*_args):
+        if observe_feedback_capture is not None and len(_args) == 2:
+            observe_feedback_capture(_args[1])
         return None
 
     monkeypatch.setattr("smartbi.config.get_pg_pool", _pool)
@@ -164,6 +166,12 @@ async def ask(monkeypatch, question, tables, *, answer="（桩）", plans=None, 
         if observe_event:
             app.add_middleware(GZipMiddleware, minimum_size=1000)
         app.add_middleware(JWTAuthMiddleware, jwt_secret=SECRET)
+        request_headers = {**headers(FACTORY, stream=True), "Accept-Language": locale}
+        if request_id is not None:
+            from common.middleware.correlation import CORRELATION_ID_HEADER, CorrelationIdMiddleware
+
+            app.add_middleware(CorrelationIdMiddleware)
+            request_headers[CORRELATION_ID_HEADER] = request_id
         app.include_router(chat_mod.router, prefix="/api/chat")
         monkeypatch.setattr(chat_mod, "_capture_qa_distillation", _log_fallback)
         monkeypatch.setattr(chat_mod, "_v2_writeback_bg", lambda *args, **kwargs: None)
@@ -178,7 +186,9 @@ async def ask(monkeypatch, question, tables, *, answer="（桩）", plans=None, 
 
         async with AsyncClient(transport=ASGITransport(app=observe_app), base_url="http://test") as client:
             response = await client.post("/api/chat/general-analysis-stream", json=payload,
-                                         headers={**headers(FACTORY, stream=True), "Accept-Language": locale})
+                                         headers=request_headers)
+        if request_id is not None:
+            assert response.headers[CORRELATION_ID_HEADER] == request_id
         assert response.status_code == 200, response.text
         body = response.text
     else:

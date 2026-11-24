@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from decimal import Decimal
 from itertools import islice
@@ -1563,6 +1564,7 @@ async def answer_row_level(
     *,
     upload_key: Optional[tuple[str, int]] = None,
     daily_locale: Optional[str] = None,
+    execution_timer=nullcontext,
 ) -> RowLevelOutcome:
     """对整份数据做行级计算; 返回拒答 / 已计算段落 / 未能计算 / 无需计算。
 
@@ -1577,11 +1579,11 @@ async def answer_row_level(
         return daily_answer
 
     if daily_locale is None:
-        return await _answer_row_plan(question, df, field_names, llm_call, field_meta, upload_key)
-    return await _run_planner(question, df, field_names, llm_call, field_meta, upload_key, daily_locale)
+        return await _answer_row_plan(question, df, field_names, llm_call, field_meta, upload_key, execution_timer)
+    return await _run_planner(question, df, field_names, llm_call, field_meta, upload_key, execution_timer, daily_locale)
 
 
-async def _answer_row_plan(question, df, field_names, llm_call, field_meta, upload_key):
+async def _answer_row_plan(question, df, field_names, llm_call, field_meta, upload_key, execution_timer):
     text_listing = _text_listing_answer(question, df, field_meta)
     if text_listing is not None:
         return RowLevelOutcome("text_listing", text_listing)
@@ -1616,7 +1618,8 @@ async def _answer_row_plan(question, df, field_names, llm_call, field_meta, uplo
             vplan["plan_item_comparison"] = metric_names[:3] == [
                 "计划品项数合计", "已产出品项数合计", "缺口合计(计划-产出)",
             ]
-            res = execute_plan(df, vplan, question, field_meta)
+            with execution_timer():
+                res = execute_plan(df, vplan, question, field_meta)
         except PlanError as e:
             return RowLevelOutcome("uncomputed", UNCOMPUTED_NOTE.format(reason=str(e)), plan=rule[1])
         answer = None
@@ -1629,10 +1632,10 @@ async def _answer_row_plan(question, df, field_names, llm_call, field_meta, uplo
         return RowLevelOutcome("computed", render_block(question, res), plan=vplan, result=res,
                                answer=answer, charts=charts)
 
-    return await _run_planner(question, df, field_names, llm_call, field_meta, upload_key)
+    return await _run_planner(question, df, field_names, llm_call, field_meta, upload_key, execution_timer)
 
 
-async def _run_planner(question, df, field_names, llm_call, field_meta, upload_key, daily_locale=None):
+async def _run_planner(question, df, field_names, llm_call, field_meta, upload_key, execution_timer, daily_locale=None):
     cache_key = None
     if upload_key is not None:
         schema = tuple((str(c), str(dtype)) for c, dtype in df.dtypes.items())
@@ -1672,7 +1675,8 @@ async def _run_planner(question, df, field_names, llm_call, field_meta, upload_k
             if daily_locale is not None:
                 from smartbi.services.upload_daily_ask import answer_daily_plan
 
-                outcome = answer_daily_plan(plan, question, df, field_meta, daily_locale)
+                with execution_timer():
+                    outcome = answer_daily_plan(plan, question, df, field_meta, daily_locale)
                 if outcome is not None and (outcome.answer or outcome.blocks):
                     if cache_key is not None:
                         _plan_cache_put(cache_key, raw)
@@ -1681,7 +1685,8 @@ async def _run_planner(question, df, field_names, llm_call, field_meta, upload_k
             vplan = validate_plan(plan, df)
             # 严格模式: 筛选值在列里不存在就报错, 交回规划器重写; 重写后 (第二次) 仍然没有 -> 如实按 0 行回答。
             # 缓存里取出的计划一律走严格模式。
-            res = execute_plan(df, vplan, question, field_meta, strict_values=(attempt == 1))
+            with execution_timer():
+                res = execute_plan(df, vplan, question, field_meta, strict_values=(attempt == 1))
         except PlanError as e:
             if from_cache:
                 # 同上传的数据也可能变更：严格检查失败时，丢掉缓存并重新规划。

@@ -65,6 +65,7 @@ let replyChunk: string | undefined;
 let replyCacheToken: string | undefined;
 let replySuccess: boolean;
 let replyIncomplete: boolean;
+let replyIncompleteReason: string | undefined;
 let replyLogId: number | undefined;
 let beforeDone: (() => Promise<void>) | undefined;
 
@@ -82,7 +83,8 @@ const chatAnalysisStreamMock = vi.fn((_params: unknown, cb: StreamCallbacks) => 
     const charts = replyCharts ?? [replyChart];
     if (sendChartEvent) await cb.onCharts?.(charts);
     await beforeDone?.();
-    await cb.onDone?.({ success: replySuccess, incomplete: replyIncomplete, log_id: replyLogId,
+    await cb.onDone?.({ success: replySuccess, incomplete: replyIncomplete,
+      incompleteReason: replyIncompleteReason, log_id: replyLogId,
       answer: replyAnswer, charts, blocks: replyBlocks, cacheToken: replyCacheToken });
   })();
   return { abort: vi.fn() };
@@ -185,6 +187,7 @@ beforeEach(() => {
   replyCacheToken = undefined;
   replySuccess = true;
   replyIncomplete = false;
+  replyIncompleteReason = undefined;
   replyLogId = undefined;
   beforeDone = undefined;
   vi.mocked(logFeedback).mockReset().mockResolvedValue(true);
@@ -373,13 +376,13 @@ it.each(Object.entries(uploadTimeSeries).flatMap(([locale, cases]) =>
   },
 );
 
-it.each(['cache-only', 'logged', 'missing-fields', 'failed', 'incomplete', 'legacy-timeout'] as const)('limits feedback to valid completed targets (%s)', async status => {
+it.each(['cache-only', 'logged', 'missing-fields', 'failed', 'incomplete', 'deadline'] as const)('limits feedback to valid completed targets (%s)', async status => {
   replyCharts = [];
   replyCacheToken = 'cache-only';
   replySuccess = status !== 'failed';
-  replyIncomplete = status === 'incomplete';
+  replyIncomplete = status === 'incomplete' || status === 'deadline';
   if (status !== 'cache-only') replyLogId = 725;
-  if (status === 'legacy-timeout') replyAnswer = '分析超过 25 秒已截断';
+  if (status === 'deadline') replyIncompleteReason = 'deadline_exceeded';
   if (status === 'missing-fields') replyBlocks = {
     schema: 1, conclusion: { text: 'The input has no pressure field.', emphasis: [] },
     items: [{ type: 'details', kind: 'fields', title: 'Available fields', fields: ['日期'] }],
@@ -388,7 +391,7 @@ it.each(['cache-only', 'logged', 'missing-fields', 'failed', 'incomplete', 'lega
   try {
     const buttons = wrapper.findAll('[data-testid="aiq-feedback"] button');
     expect(buttons).toHaveLength(status === 'logged' ? 2 : status === 'cache-only' ? 1 : 0);
-    expect(wrapper.find('.truncated-retry-bar').exists()).toBe(status === 'incomplete' || status === 'legacy-timeout');
+    expect(wrapper.find('.truncated-retry-bar').exists()).toBe(replyIncomplete);
     if (status === 'logged') {
       vi.mocked(logFeedback).mockResolvedValueOnce(false);
       await buttons[0]!.trigger('click');
@@ -400,6 +403,57 @@ it.each(['cache-only', 'logged', 'missing-fields', 'failed', 'incomplete', 'lega
       expect(logFeedback).toHaveBeenCalledTimes(2);
       expect(buttons[0]!.attributes('aria-pressed')).toBe('true');
     }
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it.each([
+  ['deadline_exceeded', '生成答复超过 25 秒，已停止。'],
+  ['provider_incomplete', '模型未能生成完整答复。'],
+  ['language_mismatch', '生成的答复与界面语言不符。'],
+  ['verification_failed', '未能核实完整答复。'],
+  ['no_usable_plan', '未能建立可执行的查询方案。'],
+  [undefined, '本次未能提供完整答复。'],
+  ['future_reason', '本次未能提供完整答复。'],
+] as const)('explains incomplete SSE answers and retries the same question (%s)', async (reason, notice) => {
+  await setExplicitLocale('zh-CN');
+  replyIncomplete = true;
+  replyIncompleteReason = reason;
+  replyCharts = [];
+  const wrapper = await askShareAs('factory_super_admin');
+  try {
+    const bar = wrapper.get('.truncated-retry-bar');
+    expect(bar.get('[role="status"]').text()).toBe(notice + '（没有执行任何写操作）');
+    expect(bar.text().includes('25 秒')).toBe(reason === 'deadline_exceeded');
+    expect(bar.get('button').text()).toBe('重新提问');
+    const [firstRequest] = chatAnalysisStreamMock.mock.calls[0]!;
+    const bubbles = wrapper.findAll('[data-testid="aiq-user-bubble"]').length;
+    await bar.get('button').trigger('click');
+    await flushPromises();
+    expect(chatAnalysisStreamMock).toHaveBeenCalledTimes(2);
+    expect(chatAnalysisStreamMock.mock.calls[1]?.[0]).toEqual(firstRequest);
+    expect(firstRequest).toHaveProperty('turnId', expect.any(String));
+    expect(wrapper.findAll('[data-testid="aiq-user-bubble"]')).toHaveLength(bubbles);
+    if (reason === 'language_mismatch') expect(wrapper.text()).not.toContain(replyAnswer);
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it('keeps a failed question and answer out of the next turn context', async () => {
+  replyIncomplete = true;
+  replyIncompleteReason = 'provider_incomplete';
+  replyCharts = [];
+  replyAnswer = '第一次只有残片。';
+  const wrapper = await askShareAs('factory_super_admin');
+  try {
+    const vm = wrapper.vm as unknown as Vm;
+    vm.inputQuery = '请继续核对其它记录。';
+    await vm.handleSendMessage();
+    await flushPromises();
+    expect(chatAnalysisStreamMock).toHaveBeenCalledTimes(2);
+    expect(chatAnalysisStreamMock.mock.calls[1]?.[0]).toMatchObject({ history: undefined });
   } finally {
     wrapper.unmount();
   }

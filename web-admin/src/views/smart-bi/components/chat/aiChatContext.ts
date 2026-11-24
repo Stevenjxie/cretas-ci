@@ -12,6 +12,8 @@ export interface HistoryMessage {
   content: string;
   query?: string;
   loading?: boolean;
+  incompleteAnswer?: boolean;
+  userMessageId?: string;
   /** 这条消息发出/生成时选中的上传数据源 id; 没选 (全部数据) 记 null */
   sourceUploadId?: number | null;
 }
@@ -23,8 +25,11 @@ export function historyForSource(
   maxMessages = 40,
 ): Array<{ role: 'user' | 'assistant'; content: string }> {
   const current = currentUploadId ?? null;
+  const failedUserIds = new Set(messages.filter(message => message.incompleteAnswer)
+    .map(message => message.userMessageId));
   return messages
-    .filter((m) => !excludeIds.includes(m.id) && !m.loading && m.content.trim())
+    .filter((m) => !excludeIds.includes(m.id) && !m.loading && !m.incompleteAnswer
+      && !failedUserIds.has(m.id) && m.content.trim())
     // undefined (旧消息/欢迎语以外的无标记消息) 按「没选数据源」算, 与 null 等价
     .filter((m) => (m.sourceUploadId ?? null) === current)
     .slice(-maxMessages)

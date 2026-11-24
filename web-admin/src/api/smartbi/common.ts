@@ -448,6 +448,8 @@ export interface ChartConfig {
 export interface AnalysisResult {
   success: boolean;
   incomplete?: boolean;
+  incompleteReason?: 'deadline_exceeded' | 'provider_incomplete' | 'language_mismatch'
+    | 'verification_failed' | 'no_usable_plan';
   answer?: string;
   blocks?: unknown;
   insights?: AIInsightData;

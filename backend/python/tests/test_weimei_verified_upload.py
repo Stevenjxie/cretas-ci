@@ -242,7 +242,7 @@ async def test_upload_soft_timeout_ends_with_notice_and_without_cache_fallback(m
     from smartbi.services.llm_answer_cache import LlmAnswerCache
 
     now = 1000
-    monkeypatch.setattr(chat, "time", SimpleNamespace(time=lambda: now))
+    monkeypatch.setattr(chat, "time", SimpleNamespace(time=lambda: now, perf_counter=lambda: now))
     lookup = AsyncMock(side_effect=[None, {"answer_text": "旧缓存中的估算为 999。"}])
     monkeypatch.setattr(LlmAnswerCache, "get", lookup)
     rows = [{"日期": "2026-10-01", "温度℃": 43.2, "湿度%": 99}]
@@ -258,7 +258,7 @@ async def test_upload_soft_timeout_ends_with_notice_and_without_cache_fallback(m
     )
     assert len(prompts) == 1 and done["incomplete"]
     assert "未能生成完整答复" in done["answer"] and "999" not in done["answer"]
-    assert "LLM soft timeout 26.0s" in caplog.text
+    assert "LLM soft deadline reached (26.0s)" in caplog.text
     lookup.assert_awaited_once()
     assert not done.get("cacheHit")
     assert "".join(text for kind, text in events if kind == "chunk") == done["answer"]

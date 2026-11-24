@@ -141,7 +141,7 @@ async def test_r3_soft_timeout_applies_before_the_first_chunk(monkeypatch, stall
     from smartbi.api import chat
 
     now = 1000
-    monkeypatch.setattr(chat, "time", SimpleNamespace(time=lambda: now))
+    monkeypatch.setattr(chat, "time", SimpleNamespace(time=lambda: now, perf_counter=lambda: now))
     if stall:
         monkeypatch.setattr(chat, "_UPLOAD_LLM_SOFT_TIMEOUT_S", 0.02, raising=False)
     rows = [{"日期": "2026-10-01", "湿度%": 99}]

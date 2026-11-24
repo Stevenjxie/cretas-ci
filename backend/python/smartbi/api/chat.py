@@ -14,7 +14,7 @@ Part of SmartBI Phase 6: AI Chat Deep Integration.
 """
 import asyncio
 import hashlib
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, aclosing, contextmanager
 import json as _json
 import logging
 import math
@@ -22,6 +22,7 @@ import re
 from datetime import date
 import time
 from typing import Any, AsyncGenerator, Dict, List, Optional, Sequence, Tuple
+from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -59,6 +60,7 @@ from smartbi.services.insights.answer_language import (
 )
 from common.ai_output_language import DEFAULT_AI_LOCALE, output_prompt, request_ai_locale, valid_output
 from common.locale import CONTENT_LANGUAGE
+from common.middleware.correlation import get_correlation_id
 from common.smartbi_analysis_cache import analysis_result, cached_response, fingerprint, request_scope, result_key
 from common.llm_router import is_complete_finish_reason, text_with_finish_reason
 
@@ -627,6 +629,7 @@ class GeneralAnalysisRequest(BaseModel):
             # stream cached result (fast, deterministic) instead of invoking LLM.
     user_id: Optional[str] = Field(None, description="User ID (Java compat)")
     session_id: Optional[str] = Field(None, description="Session ID (Java compat)")
+    turn_id: Optional[UUID] = Field(None, description="Stable browser turn ID shared by retries")
     enable_thinking: Optional[bool] = Field(None, description="Enable thinking mode (Java compat)")
     thinking_budget: Optional[int] = Field(None, description="Thinking budget (Java compat)")
     allow_tenant_data_fallback: bool = Field(
@@ -1857,6 +1860,9 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
 
     # Run security checks before constructing StreamingResponse so failures are
     # real HTTP 403/404 responses, never HTTP 200 followed by an SSE error.
+    request_id = get_correlation_id()
+    selection_started = time.perf_counter()
+    turn = {"turn_id": str(request.turn_id), "attempt_started_ns": time.time_ns()} if request.turn_id else {}
     trusted_factory_id = _require_trusted_factory_id(http_request)
     trusted_role, _, trusted_session_user_id = _trusted_chat_identity(http_request)
     no_capture = _no_capture_requested(http_request)
@@ -1917,6 +1923,36 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
         return StreamingResponse(restricted_events(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no", CONTENT_LANGUAGE: locale})
 
+    pending_turn: Optional[dict] = None
+
+    def stage_turn(query, template_code, upload_id):
+        nonlocal pending_turn
+        pending_turn = {
+            "session_id": request.session_id,
+            "factory_id": trusted_factory_id,
+            "user_id": trusted_session_user_id,
+            "parent_query": query,
+            "parent_template_code": template_code,
+            "parent_upload_id": upload_id,
+            **turn,
+        }
+
+    async def remember_displayed_turn(payload):
+        writeback = pending_turn
+        if (writeback is None or not payload.get("success") or not payload.get("answer")
+                or payload.get("incomplete") or payload.get("incompleteReason")):
+            return
+        from smartbi.services.chat_session_service import ChatSessionService
+        from smartbi.config import get_pg_pool
+
+        # Persist before done so a follow-up cannot race the visible answer's writeback.
+        try:
+            pool = await get_pg_pool()
+            if pool is not None:
+                await ChatSessionService(pool).upsert(parent_answer_summary=payload["answer"], **writeback)
+        except Exception:
+            logger.warning("[chat-session] displayed turn writeback failed", exc_info=True)
+
     async def event_stream() -> AsyncGenerator[str, None]:
         async with AsyncExitStack() as leases:
             async for event in analysis_events(leases):
@@ -1924,6 +1960,25 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
 
     async def analysis_events(leases: AsyncExitStack) -> AsyncGenerator[str, None]:
         start_time = time.time()
+        stages = dict.fromkeys(("selection", "planning", "execution", "generation", "verification"), 0.0)
+
+        @contextmanager
+        def measure(stage):
+            started = time.perf_counter()
+            try:
+                yield
+            finally:
+                stages[stage] += time.perf_counter() - started
+
+        def reason_fields(reason):
+            if reason is None:
+                return {}
+            logger.info(
+                "[ask] request_id=%s reason=%s select_ms=%.1f plan_ms=%.1f execute_ms=%.1f write_answer_ms=%.1f verify_ms=%.1f",
+                request_id, reason, *(stages[stage] * 1000 for stage in stages),
+            )
+            return {"incompleteReason": reason}
+
         # Apr 24 2026 — C-quality.md C-rec 12 + Direction 1: extract N /
         # frequency / role intent signals once per request, log for
         # observability, and pass to format_cached_as_sse so cached
@@ -1964,7 +2019,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
 
         if _session_can_persist:
             try:
-                from smartbi.services.chat_session_service import ChatSessionService, parent_for_upload
+                from smartbi.services.chat_session_service import ChatSessionService, coerce_turns_history, parent_for_upload
                 from smartbi.config import get_pg_pool as _get_pool_session
                 _session_pool = await _get_pool_session()
                 if _session_pool is not None:
@@ -1984,6 +2039,12 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                             f"[chat-session] DROP parent: data source changed "
                             f"{_parent_before_upload_check.get('parent_upload_id')} -> {validated_upload_id}"
                         )
+                    if request.turn_id and chat_session_parent and any(
+                        item.get("turn_id") == str(request.turn_id)
+                        for item in coerce_turns_history(chat_session_parent.get("turns_history"))
+                    ):
+                        # The browser already sends the original history snapshot on retries.
+                        chat_session_parent = None
                     if chat_session_parent:
                         logger.info(
                             f"[chat-session] HIT session={request.session_id[:8]}... "
@@ -2055,6 +2116,8 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                             if syn.charts:
                                 yield _sse_event("charts", syn.charts)
                             wall_ms = int((time.time() - start_time) * 1000)
+                            if _session_can_persist and turn and syn.source != "degraded":
+                                stage_turn(user_q, "COMPREHENSIVE_SYNTHESIS", None)
                             yield _sse_event("done", {
                                 "success": not production_synthesis or syn.source != "degraded",
                                 "answer": answer_syn,
@@ -2072,7 +2135,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                             # also has this turn in its turns_history. Mirrors
                             # the writeback pattern used by the gold ops /
                             # gold trend routes above.
-                            if _session_can_persist:
+                            if _session_can_persist and not turn:
                                 try:
                                     from smartbi.services.chat_session_service import (
                                         ChatSessionService as _CSS_SYN,
@@ -2442,6 +2505,8 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                                     )
                                 except (asyncio.TimeoutError, Exception):
                                     tpl_log_id = None
+                                if _session_can_persist and turn:
+                                    stage_turn(user_q, matched_code, upload_id)
                                 yield _sse_event("done", {
                                     "success": True,
                                     "answer": answer_text,
@@ -2454,7 +2519,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                                 })
                                 # Apr 26 2026 v2 conversation memory: write back
                                 # parent context for the template cache path.
-                                if _session_can_persist:
+                                if _session_can_persist and not turn:
                                     try:
                                         from smartbi.services.chat_session_service import (
                                             ChatSessionService as _CSS_TPL,
@@ -2939,6 +3004,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                 except Exception as e:
                     logger.warning(f"[stream] Failed to load upload data: {e}")
 
+            stages["selection"] = time.perf_counter() - selection_started
             if not data:
                 # No data — try direct LLM text analysis.
                 # 死胡同修复 (May 31 2026): relax old `len > 20` gate (which
@@ -2951,19 +3017,21 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                         yield _sse_event("status", "正在分析...")
                         full_text = ""
                         cache_fields = {}
-                        async for chunk in _stream_llm_response(
-                            None, query, max_tokens=1500, temperature=0.2,
-                            scope=cache_scope, cache_fields=cache_fields,
-                            data_version=validated_upload_id,
-                            locale=locale,
-                        ):
-                            full_text += chunk
-                            yield _sse_event("chunk", chunk)
+                        with measure("generation"):
+                            async for chunk in _stream_llm_response(
+                                None, query, max_tokens=1500, temperature=0.2,
+                                scope=cache_scope, cache_fields=cache_fields,
+                                data_version=validated_upload_id,
+                                locale=locale,
+                            ):
+                                full_text += chunk
+                                yield _sse_event("chunk", chunk)
                         yield _sse_event("done", {
                             "success": True,
                             "answer": full_text,
                             "charts": [],
                             **cache_fields,
+                            **reason_fields("provider_incomplete" if cache_fields.get("incomplete") else None),
                             "processingTimeMs": int((time.time() - start_time) * 1000)
                         })
                         # Distillation capture (training corpus): freshly-streamed
@@ -3284,6 +3352,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             _rl_answer_blocks = None
             _upload_aggregate_answer = False
             _rl_result = None  # 已执行的精确计算，供最终正文核对。
+            no_usable_plan = False
             _rl_df = df
             _rl_fm = field_meta if 'field_meta' in locals() else None
             full_source = False
@@ -3313,9 +3382,8 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                         from smartbi.config import get_pg_pool as _rl_get_pool
                         _rl_pool = await _rl_get_pool()
                         async with _rl_pool.acquire() as _rl_conn:
-                            _rl_df = await _rl_load(
-                                _rl_conn, row_upload_id, trusted_factory_id
-                            )
+                            with measure("selection"):
+                                _rl_df = await _rl_load(_rl_conn, row_upload_id, trusted_factory_id)
                             full_source = True
                     if upload_grounding and full_source:
                         if daily_request(request.effective_query) and not single_row_day_lookup(
@@ -3349,20 +3417,25 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                         not chat_session_parent or explicit_grouped_total or selected_rollup
                         or daily_question == request.effective_query
                     ):
-                        _rl_out, direct_cache_fields = await cached_upload_aggregate(
-                            grouped_query, _rl_df, _rl_fm, locale, cache_scope, row_upload_id, row_data_version,
-                        )
+                        with measure("execution"):
+                            _rl_out, direct_cache_fields = await cached_upload_aggregate(
+                                grouped_query, _rl_df, _rl_fm, locale, cache_scope, row_upload_id, row_data_version,
+                            )
                         _upload_aggregate_answer = _rl_out is not None
                         if _upload_aggregate_answer:
                             row_cache_fields.update(direct_cache_fields)
                     if _rl_out is None and daily_question != "":
-                        _rl_out = await _rl_answer(
-                            daily_question or request.effective_query, _rl_df, _rl_names(_rl_fm, _rl_df), _rl_llm,
-                            field_meta=_rl_fm,
-                            upload_key=(trusted_factory_id, _question_chart_upload_id)
-                            if use_legacy_cache and _question_chart_upload_id is not None else None,
-                            daily_locale=locale if daily_question is not None else None,
-                        )
+                        execution_before = stages["execution"]
+                        with measure("planning"):
+                            _rl_out = await _rl_answer(
+                                daily_question or request.effective_query, _rl_df, _rl_names(_rl_fm, _rl_df), _rl_llm,
+                                field_meta=_rl_fm,
+                                upload_key=(trusted_factory_id, _question_chart_upload_id)
+                                if use_legacy_cache and _question_chart_upload_id is not None else None,
+                                daily_locale=locale if daily_question is not None else None,
+                                execution_timer=lambda: measure("execution"),
+                            )
+                        stages["planning"] -= stages["execution"] - execution_before
                     if daily_question is not None:
                         if _rl_out is None or not (_rl_out.answer or _rl_out.blocks or _rl_out.kind in ("text_listing", "refuse")):
                             _rl_out = daily_refusal(daily_question or request.effective_query, locale)
@@ -3392,7 +3465,9 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                         _rl_block = "\n" + _rl_out.text
                         _rl_active = True
                         _rl_result = _rl_out.result
+                        no_usable_plan = _rl_out.kind == "uncomputed"
                 except _RlTooMany as _rl_big:
+                    no_usable_plan = True
                     _rl_block = (
                         "\n## 行级计算未完成\n数据量超过行级计算上限 (" + str(_rl_big) + ")。"
                         "回答规则: 不得指出具体是哪一天/哪一行/哪个产品, 只可引用全量聚合数字, "
@@ -3400,6 +3475,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     )
                     _rl_active = True
                 except Exception as _rl_err:
+                    no_usable_plan = True
                     logger.warning(f"[stream] row-level qa failed: {_rl_err}")
                     _rl_block = (
                         "\n## 行级计算未完成\n本次逐行计算失败。回答规则: 不得指出具体是哪一天/"
@@ -3582,6 +3658,8 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     "processingTimeMs": int((time.time() - start_time) * 1000),
                 }
                 native_foreign_answer = _upload_aggregate_answer and locale != DEFAULT_AI_LOCALE
+                if _session_can_persist and turn:
+                    stage_turn(request.effective_query or "", None, upload_id)
                 if native_foreign_answer:
                     yield _sse_event("verified-upload-chunk", _ready_text)
                 else:
@@ -3592,7 +3670,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                         yield _sse_event("charts", _ready_meta["charts"])
                     yield _sse_event("done", ready_payload)
                 # 直接作答或命中缓存时也保留下一轮需要的会话上下文。
-                if _session_can_persist:
+                if _session_can_persist and not turn:
                     try:
                         from smartbi.services.chat_session_service import ChatSessionService
                         from smartbi.api.materialized_analytics import _spawn_bg
@@ -3636,8 +3714,11 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                 if upload_grounding:
                     hit = {**hit, "answer": clean_answer(hit["answer"]),
                            "charts": _verified_upload_charts(hit.get("charts", []), truncated_upload_chart)}
-                _v2_writeback_bg(request.session_id, trusted_factory_id, trusted_session_user_id,
-                                 query=request.effective_query, answer=hit["answer"], upload_id=validated_upload_id)
+                if _session_can_persist and turn and not (upload_grounding and no_usable_plan):
+                    stage_turn(request.effective_query, None, validated_upload_id)
+                elif not turn:
+                    _v2_writeback_bg(request.session_id, trusted_factory_id, trusted_session_user_id,
+                                     query=request.effective_query, answer=hit["answer"], upload_id=validated_upload_id)
                 if upload_grounding and locale == DEFAULT_AI_LOCALE:
                     for sentence in _upload_answer_sentences(hit["answer"]):
                         yield _sse_event("chunk", sentence)
@@ -3647,14 +3728,16 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     yield _sse_event("charts", hit["charts"])
                 event = "verified-upload-answer" if upload_grounding and locale != DEFAULT_AI_LOCALE else "done"
                 yield _sse_event(event, {**hit, **cached.response_fields,
+                                          **reason_fields("no_usable_plan" if upload_grounding and no_usable_plan else None),
                                           "processingTimeMs": int((time.time() - start_time) * 1000)})
                 return
 
             full_text = ""
-            _llm_start = time.time()
+            _llm_start = time.perf_counter()
             soft_timeout = _UPLOAD_LLM_SOFT_TIMEOUT_S if upload_grounding else 25.0
             upload_deadline = asyncio.get_running_loop().time() + soft_timeout if upload_grounding else None
             _llm_truncated = False
+            generation_reason = None
             completion = StreamCompletion()
             _silent_timeout = False
             answer_names = business_names(data) if locale != DEFAULT_AI_LOCALE else set()
@@ -3672,8 +3755,18 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             if locale != DEFAULT_AI_LOCALE:
                 system_role = output_prompt(system_role, locale)
 
-            def verified_upload_fallback():
-                if locale == DEFAULT_AI_LOCALE or not upload_grounding or not full_source:
+            def verified_upload_fallback(reason):
+                if locale == DEFAULT_AI_LOCALE or not upload_grounding:
+                    raise AnswerLanguageError
+                if reason == "language_mismatch":
+                    notice = MESSAGES[locale]["unavailable"]
+                    return _sse_event("verified-upload-answer", {
+                        "success": True, "answer": f"{streamed}\n\n{notice}" if streamed else notice,
+                        "incomplete": True, "charts": [],
+                        **reason_fields(reason),
+                        "processingTimeMs": int((time.time() - start_time) * 1000),
+                    })
+                if not full_source:
                     raise AnswerLanguageError
                 requested = explicitly_requested_metrics(query, _rl_df.columns)
                 named = {field for field in _rl_df.columns if str(field).casefold() in query.casefold()}
@@ -3687,6 +3780,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                 return _sse_event("verified-upload-answer", {
                     "success": True, "answer": f"{streamed}\n\n{summary}" if streamed else summary,
                     "incomplete": True, "charts": [], "source": "verified_upload_summary",
+                    **reason_fields(reason),
                     "processingTimeMs": int((time.time() - start_time) * 1000),
                 })
 
@@ -3706,36 +3800,41 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             if upload_grounding:
                 leases.push_async_callback(model_chunks.aclose)
             while True:
+                deadline = None
+                upstream_timeout = False
                 try:
-                    if upload_deadline is None:
-                        chunk = await anext(model_chunks)
-                    else:
-                        async with asyncio.timeout_at(upload_deadline):
+                    with measure("generation"):
+                        if upload_deadline is None:
                             chunk = await anext(model_chunks)
+                        else:
+                            deadline = asyncio.timeout_at(upload_deadline)
+                            async with deadline:
+                                chunk = await anext(model_chunks)
                 except StopAsyncIteration:
                     break
                 except TimeoutError:
                     if upload_deadline is None:
                         raise
+                    upstream_timeout = not deadline.expired()
                     chunk = None
                 if await http_request.is_disconnected():
                     logger.info("[stream] Client disconnected, stopping")
                     return
-                _elapsed = time.time() - _llm_start
+                _elapsed = time.perf_counter() - _llm_start
                 if chunk is None or (_elapsed > soft_timeout and (upload_grounding or full_text)):
                     _llm_truncated = True
+                    generation_reason = "provider_incomplete" if upstream_timeout else "deadline_exceeded"
                     try:
                         from smartbi.services.smartbi_metrics import LLM_SOFT_TIMEOUT
-                        LLM_SOFT_TIMEOUT.labels(
-                            silent='true' if not full_text else 'false',
-                            has_parent_ctx='true' if chat_session_parent else 'false',
-                        ).inc()
+                        if not upstream_timeout:
+                            LLM_SOFT_TIMEOUT.labels(
+                                silent='true' if not full_text else 'false',
+                                has_parent_ctx='true' if chat_session_parent else 'false',
+                            ).inc()
                     except Exception:
                         pass
-                    logger.warning(
-                        f"[stream] LLM soft timeout {_elapsed:.1f}s > "
-                        f"{soft_timeout}s, truncating with {len(full_text)} chars"
-                    )
+                    if not upstream_timeout:
+                        logger.warning("[stream] LLM soft deadline reached (%.1fs)", _elapsed)
                     break
                 full_text += chunk
                 if not upload_grounding:
@@ -3762,6 +3861,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     # Tables and grouped claims share an audit across their rows.
                     if group_claim_present(prefix) or re.search(r"(?m)^[ \t]*\|", prefix):
                         continue
+                    verification_started = time.perf_counter()
                     try:
                         from smartbi.services.row_level_qa import strip_code_separators
 
@@ -3794,20 +3894,27 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     except Exception:
                         logger.warning("[general-analysis-stream] deferred upload sentence verification", exc_info=True)
                         live_sentences = False
+                    finally:
+                        stages["verification"] += time.perf_counter() - verification_started
 
             if locale != DEFAULT_AI_LOCALE:
+                if _llm_truncated or not completion.completed or not full_text.strip():
+                    yield verified_upload_fallback(generation_reason or "provider_incomplete")
+                    return
                 try:
-                    if _llm_truncated or not completion.completed:
-                        raise AnswerLanguageError
-                    preview = plain_model_answer(full_text) if upload_grounding else full_text
-                    require_language(preview, locale, names=answer_names)
+                    with measure("verification"):
+                        preview = plain_model_answer(full_text) if upload_grounding else full_text
+                        require_language(preview, locale, names=answer_names)
                 except AnswerLanguageError:
-                    yield verified_upload_fallback()
+                    yield verified_upload_fallback("language_mismatch")
                     return
             elif upload_grounding and (_llm_truncated or not completion.completed or not full_text.strip()):
                 notice = ("\n\n" if streamed else "") + "本次未能生成完整答复。请缩小日期范围或明确要核对的指标后重试。"
                 yield _sse_event("chunk", notice)
-                yield _sse_event("done", _upload_grounding_fallback(streamed + notice, incomplete=True))
+                yield _sse_event("done", {
+                    **_upload_grounding_fallback(streamed + notice, incomplete=True),
+                    **reason_fields(generation_reason or "provider_incomplete"),
+                })
                 return
 
             # v5 safety net (Apr 26 2026): detect silent 0-chunk LLM completion
@@ -3818,15 +3925,13 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             if not _llm_truncated and not full_text:
                 _llm_truncated = True
                 _silent_timeout = True
-                logger.warning(
-                    f"[stream] LLM produced 0 chunks without truncation "
-                    f"(elapsed={time.time()-_llm_start:.1f}s) — provider may "
-                    f"have silently exhausted. Treating as silent timeout."
-                )
+                generation_reason = "provider_incomplete"
+                logger.warning("[stream] LLM produced no answer")
 
             provider_incomplete = not completion.completed and not _llm_truncated
             if provider_incomplete:
                 _llm_truncated = True
+                generation_reason = "provider_incomplete"
                 note = "\n\n" + _INCOMPLETE_ANALYSIS_NOTICE
                 full_text += note
                 yield _sse_event("chunk", note)
@@ -3858,6 +3963,8 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     # Use cached answer instead of timeout message.
                     _fb_text = clean_answer(_cache_fallback["answer_text"])
                     _fb_note = (
+                        "\n\n*(本次 AI 未生成答复，已显示 24 小时内对相同问题的历史回答。请重试。)*"
+                        if _silent_timeout else
                         "\n\n*(本次 AI 思考超时, 已显示 24 小时内对相同问题的历史回答. "
                         "如需最新分析请稍后重试或换种问法.)*"
                     )
@@ -3869,8 +3976,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     yield _sse_event("chunk", _fb_note)
                     logger.info(
                         f"[stream] truncated LLM → cache fallback served "
-                        f"(query='{request.effective_query[:30]}', "
-                        f"cached_hits={_cache_fallback['hit_count']})"
+                        f"(cached_hits={_cache_fallback['hit_count']})"
                     )
                     if _cache_fallback.get("charts"):
                         charts_to_inject = _cache_fallback["charts"]
@@ -3882,10 +3988,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                         _cached_charts_override = charts_to_inject
                 elif _silent_timeout:
                     # LLM produced 0 chars and no cache fallback — actionable msg.
-                    _silent_msg = (
-                        "💡 AI 思考超时(>25 秒), 可能问题过于复杂或当前模型负载高.\n\n"
-                        "**建议**: 精简问题或换种问法 (例如用具体数字/时间范围限定) 后重试."
-                    )
+                    _silent_msg = _INCOMPLETE_ANALYSIS_NOTICE
                     full_text = _silent_msg
                     yield _sse_event("chunk", _silent_msg)
                 else:
@@ -3974,6 +4077,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             # 「Top 5 省份」/前 50 行抽样饼图这类和问题对不上的图。
             full_text = clean_answer(full_text)
             original_answer = full_text
+            verification_started = time.perf_counter()
             missing_chart = grounding_failed = False
             try:
                 if explicit_grouped_total:
@@ -4033,9 +4137,10 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     logger.warning("[general-analysis-stream] upload answer verification failed; keeping original",
                                    exc_info=True)
                     charts, grounding_failed = [], True
+            stages["verification"] += time.perf_counter() - verification_started
             if grounding_failed:
                 if locale != DEFAULT_AI_LOCALE and upload_grounding:
-                    yield verified_upload_fallback()
+                    yield verified_upload_fallback("verification_failed")
                     return
                 if streamed:
                     notice = "\n\n未能核实完整答复。请缩小日期范围或明确要核对的指标后重试。"
@@ -4046,6 +4151,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                 yield _sse_event("done", {
                     **_upload_grounding_fallback(original_answer, _llm_truncated or bool(streamed)),
                     **cached.response_fields,
+                    **reason_fields("verification_failed" if upload_grounding else generation_reason),
                     "processingTimeMs": int((time.time() - start_time) * 1000),
                 })
                 return
@@ -4112,6 +4218,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             # "Top 5 合计 3.4 亿元" on a 36M dataset. We can't unspeak the
             # streamed text, but we can carry a warning in the done payload
             # so FE can surface it and ops sees it in the log.
+            verification_started = time.perf_counter()
             _guard_warning = None
             try:
                 _guard_warning = detect_numeric_hallucination(full_text, aggregates_for_guard)
@@ -4147,20 +4254,25 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                             names=answer_names,
                         )
                 except AnswerLanguageError:
-                    yield verified_upload_fallback()
+                    stages["verification"] += time.perf_counter() - verification_started
+                    yield verified_upload_fallback("verification_failed")
                     return
             if locale != DEFAULT_AI_LOCALE:
                 if _guard_warning:
                     raise AnswerLanguageError
                 require_language(full_text, locale, names=answer_names)
+            stages["verification"] += time.perf_counter() - verification_started
 
             if upload_grounding and not full_text.startswith(streamed):
                 if foreign_upload:
-                    yield verified_upload_fallback()
+                    yield verified_upload_fallback("verification_failed")
                     return
                 notice = "\n\n未能核实完整答复。请缩小日期范围或明确要核对的指标后重试。"
                 yield _sse_event("chunk", notice)
-                yield _sse_event("done", _upload_grounding_fallback(streamed + notice, incomplete=True))
+                yield _sse_event("done", {
+                    **_upload_grounding_fallback(streamed + notice, incomplete=True),
+                    **reason_fields("verification_failed"),
+                })
                 return
 
             if upload_grounding:
@@ -4200,7 +4312,9 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
 
             # Apr 26 2026 v2 conversation memory: write back parent context
             # BEFORE done event for the same reason as cache write above.
-            if _session_can_persist and full_text and not _llm_truncated:
+            if _session_can_persist and turn and completion.completed and not _llm_truncated:
+                stage_turn(request.effective_query or "", None, validated_upload_id)
+            elif _session_can_persist and not turn and full_text and not _llm_truncated:
                 try:
                     from smartbi.services.chat_session_service import ChatSessionService
                     from smartbi.config import get_pg_pool as _get_pool_writeback
@@ -4261,6 +4375,9 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                 await cached.store({key: value for key, value in final.items() if key != "log_id"})
             event = "verified-upload-answer" if foreign_upload else "done"
             yield _sse_event(event, {**final, **cached.response_fields,
+                                     **reason_fields(generation_reason or (
+                                         "no_usable_plan" if upload_grounding and no_usable_plan else None
+                                     )),
                                      "processingTimeMs": int((time.time() - start_time) * 1000)})
 
         except Exception as e:
@@ -4268,13 +4385,23 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             yield _sse_event("error", _stream_failure_message(e))
 
     return _analysis_stream_response(http_request, event_stream(), business_names(request.data),
-                                     prelocalized=production_synthesis)
+                                     prelocalized=production_synthesis, on_done=remember_displayed_turn if turn else None)
 
 
-def _analysis_stream_response(http_request, events, names=(), *, prelocalized=False):
+async def _observe_done(events, on_done):
+    async with aclosing(events):
+        async for event in events:
+            if event.startswith("event: done\n"):
+                await on_done(_json.loads(event.split("\n", 2)[1].removeprefix("data: ")))
+            yield event
+
+
+def _analysis_stream_response(http_request, events, names=(), *, prelocalized=False, on_done=None):
     locale = request_ai_locale(http_request)
     if locale != DEFAULT_AI_LOCALE and not prelocalized:
         events = _localized_chat_events(events, locale, _analysis_stream_scope(http_request), names)
+    if on_done is not None:
+        events = _observe_done(events, on_done)
     return StreamingResponse(
         events,
         media_type="text/event-stream",

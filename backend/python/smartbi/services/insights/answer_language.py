@@ -144,15 +144,15 @@ def verified_source_summary(locale: str, frame, fields) -> str:
 
     if locale == "it-IT":
         intro = "Non è stato possibile verificare la risposta completa. Righe nella fonte:"
-        scope = "Intera tabella, senza filtro per le date richieste"
+        scope = "Intera tabella"
         heading = "Colonna della fonte | Minimo osservato | Massimo osservato"
     elif locale == "zh-CN":
         intro = "未能核实完整答复。源表行数："
-        scope = "全表范围，未按所问日期筛选"
+        scope = "全表范围"
         heading = "源表列 | 观测最小值 | 观测最大值"
     else:
         intro = "The complete answer could not be verified. Rows in the source:"
-        scope = "Full table, without filtering for the requested dates"
+        scope = "Full table"
         heading = "Source column | Observed minimum | Observed maximum"
 
     def display(number):

@@ -321,7 +321,10 @@ async def test_italian_upload_stream_keeps_verified_numbers(entry, monkeypatch, 
             assert len(calls) == 2
     else:
         assert events["done"]["incomplete"] and "verificare la risposta completa" in events["chunk"]
-        assert "Intera tabella, senza filtro per le date richieste" in events["chunk"]
+        assert "**Intera tabella**" in events["chunk"] and "senza filtro" not in events["chunk"]
+        assert events["done"]["incompleteReason"] == (
+            "provider_incomplete" if finish in {"length", "mixed"} else "verification_failed"
+        )
         if finish == "mixed":
             assert "Massimo osservato" not in events["chunk"]
         else:
