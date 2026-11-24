@@ -9,7 +9,7 @@
  * because Vue watchers must be called at the top level of setup(), not inside loops.
  *
  * Design contracts (spec §2 + plan U4):
- * 1. Tier1-first: watch source → buildChartInsight(chart, perms()) → insight set.
+ * 1. Tier1-first: watch source and locale → buildChartInsight → insight set.
  *    Tier1 hit → NO Tier2 call.
  * 2. Tier2-on-null + loading: Tier1 returns null AND autoTier2=true →
  *    loading=true → await fetchTier2Insight → insight set (or null on failure).
@@ -22,8 +22,9 @@
  *    (finance_hidden, never leaks finance data).
  */
 
-import { ref, watch, type Ref } from 'vue';
+import { computed, ref, watch, type Ref } from 'vue';
 import { fetchChartInsightStream } from '@/api/smartbi/chartInsightStream';
+import { effectiveLocale } from '@/i18n/preferences';
 import {
   buildChartInsight,
   fetchTier2Insight,
@@ -154,6 +155,12 @@ export function useChartInsight(
   const insight = ref<InsightResult | null>(null);
   const loading = ref(false);
   const unavailableReason = ref<string | null>(null);
+  const ruleInsight = computed(() => {
+    const chart = source()?.chart;
+    return chart && !opts?.requireTier2
+      ? buildChartInsight(chart, safePerms(perms), effectiveLocale.value)
+      : null;
+  });
 
   // Stale-guard token: bumped whenever source or factoryId changes.
   // Any async path captures its token at start; on completion checks if still current.
@@ -161,8 +168,8 @@ export function useChartInsight(
 
   watch(
     // Watch source deeply so changes inside the chart object trigger re-evaluation.
-    () => [source(), getFactoryId(), safePerms(perms).canViewFinance, opts?.dataVersion?.()] as const,
-    async ([newSource, factoryId, , dataVersion], _previous, onCleanup) => {
+    [source, getFactoryId, () => safePerms(perms).canViewFinance, () => opts?.dataVersion?.(), ruleInsight] as const,
+    async ([newSource, factoryId, , dataVersion, tier1], _previous, onCleanup) => {
       // Bump stale token — any previous in-flight request will see a mismatch.
       const token = ++_staleToken;
       const controller = dataVersion === undefined ? undefined : new AbortController();
@@ -178,12 +185,7 @@ export function useChartInsight(
         return;
       }
 
-      const { chart } = newSource;
-      const currentPerms = safePerms(perms);
-
       // --- Tier 1: synchronous, 0 tokens ---
-      const tier1 = opts?.requireTier2 ? null : buildChartInsight(chart, currentPerms);
-
       if (tier1 !== null) {
         // Tier1 hit — set immediately, no Tier2.
         insight.value = tier1;

@@ -29,6 +29,9 @@
  * - fetchTier2Insight: async POST to /api/smartbi/chart-insight; honest-null on failure
  */
 
+import { i18n } from '@/i18n';
+import { defaultLocale, localeChain } from '@/i18n/localeRegistry';
+
 // ============================================================
 // Contracts (locked — mirrors plan U2 §契约)
 // ============================================================
@@ -152,16 +155,67 @@ function extractLabels(config: ChartWithMeta['config']): string[] {
   return xData.map((x) => String(x));
 }
 
-/**
- * Format a percentage to 1 decimal place (e.g. 0.235 → "23.5%").
- * Used for ratio-only display when finance gated.
- *
- * Note: slot values like {topShare} already include the '%' character.
- * Templates must not add a second '%' after these slots.
- */
-function fmtPct(ratio: number): string {
-  return (ratio * 100).toFixed(1) + '%';
+export function preservesChartFormat(locale: string): boolean {
+  return localeChain(locale)[0]?.preserveChartFormat === true;
 }
+
+function insightFormat(locale: string) {
+  const chain = localeChain(locale);
+  const intl = chain.map(entry => entry.intl);
+  const preserve = preservesChartFormat(locale);
+  const prefix = 'common.chartinsight.rules.';
+  const t = (key: string, values: Record<string, string | number> = {}, plural?: number) => {
+    const options = { locale };
+    return plural === undefined
+      ? i18n.global.t(prefix + key, values, options)
+      : i18n.global.t(prefix + key, values, { ...options, plural });
+  };
+  const decimal = (value: number, digits = 0) => new Intl.NumberFormat(intl, {
+    useGrouping: false, minimumFractionDigits: digits, maximumFractionDigits: digits,
+  }).format(Number(value.toFixed(digits)));
+  const pct = (ratio: number) => t('percent', { number: decimal(ratio * 100, 1) });
+  const points = (value: number) => t('points', { number: decimal(value, 1) });
+  const grouped = (value: number, min = 0, max = min) => new Intl.NumberFormat(intl, {
+    minimumFractionDigits: min, maximumFractionDigits: max,
+  }).format(value);
+  const localizedAmount = (value: number, minimumFractionDigits = 0) =>
+    Math.abs(value) >= 100 ? grouped(value) : grouped(value, minimumFractionDigits, 2);
+
+  const amount = (value: number) => {
+    if (!preserve) return localizedAmount(value);
+    if (Math.abs(value) >= 10000) {
+      const wan = Number((value / 10000).toFixed(2));
+      return t('wan', { number: String(wan) });
+    }
+    if (Math.abs(value) >= 100) return grouped(Math.round(value));
+    return grouped(Number(value.toFixed(2)) || 0, 0, 2);
+  };
+  const unit = (label: string, count = 1) => {
+    if (preserve) return label;
+    return label.split('/').map(part => {
+      const key = 'unit.' + part.trim();
+      return chain.some(entry => i18n.global.te(prefix + key, entry.code))
+        ? t(key, {}, Math.abs(count))
+        : part;
+    }).join('/');
+  };
+  const quantity = (number: string, label: string, count: number) =>
+    label ? t('quantity', { number, unit: unit(label, count) }) : number;
+  const date = (label: string) => {
+    if (preserve) return label;
+    const match = /^(\d{4})[-/年](\d{1,2})(?:[-/月](\d{1,2})日?|月)?$/.exec(label);
+    if (!match) return label;
+    const [, year, month, day] = match;
+    const value = new Date(`${year}-${month.padStart(2, '0')}-${(day ?? '1').padStart(2, '0')}T00:00:00Z`);
+    if (!Number.isFinite(value.getTime()) || value.getUTCDate() !== Number(day ?? '1')) return label;
+    return new Intl.DateTimeFormat(intl, {
+      year: 'numeric', month: 'short', ...(day ? { day: 'numeric' } : {}), timeZone: 'UTC',
+    }).format(value);
+  };
+  return { t, decimal, pct, points, grouped, localizedAmount, amount, unit, quantity, date, preserve };
+}
+
+type InsightFormat = ReturnType<typeof insightFormat>;
 
 /**
  * Determine monotonicity of a series.
@@ -191,14 +245,6 @@ function monotonicity(values: number[]): 'rising' | 'falling' | 'mixed' {
 
 type Point = { label: string; value: number; unit?: string };
 
-/** 中文数字格式：≥1 万写「x.xx万」，≥100 取整加千分位，其余最多两位小数。 */
-function fmtNum(v: number): string {
-  const abs = Math.abs(v);
-  if (abs >= 10000) return `${(v / 10000).toFixed(2).replace(/\.?0+$/, '')}万`;
-  if (abs >= 100) return Math.round(v).toLocaleString('zh-CN');
-  return String(Number(v.toFixed(2)));
-}
-
 function isMoneyMetric(meta: ChartMeta): boolean {
   return FINANCE_METRICS.has(meta.yMetric) && (meta.unit == null || meta.unit === '元' || meta.unit === '¥');
 }
@@ -208,34 +254,38 @@ function isPctMetric(meta: ChartMeta): boolean {
 }
 
 /** 一个值带单位的写法；pointUnit 是逐点单位（如单位成本的「盒」「kg」）。 */
-function fmtValue(v: number, meta: ChartMeta, pointUnit?: string): string {
-  if (isPctMetric(meta)) return `${v.toFixed(1)}%`;
-  if (isMoneyMetric(meta)) return `¥${fmtNum(v)}${pointUnit ? `/${pointUnit}` : ''}`;
-  if (!pointUnit && FINANCE_METRICS.has(meta.yMetric) && meta.unit?.endsWith('元')) {
-    return `${v.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${meta.unit}`;
+function fmtValue(format: InsightFormat, v: number, meta: ChartMeta, pointUnit?: string): string {
+  const { t, decimal, amount, unit, quantity, grouped, localizedAmount, preserve } = format;
+  if (isPctMetric(meta)) return t('percent', { number: decimal(v, 1) });
+  if (isMoneyMetric(meta)) {
+    const money = t('money', { number: amount(v) });
+    return pointUnit ? t('per', { amount: money, unit: unit(pointUnit) }) : money;
   }
-  const unit = pointUnit ?? meta.unit ?? '';
-  return `${fmtNum(v)}${unit}`;
+  if (!pointUnit && FINANCE_METRICS.has(meta.yMetric) && meta.unit?.endsWith('元')) {
+    return t('yuanRounded', { number: preserve ? grouped(v, 2) : localizedAmount(v, 2), unit: unit(meta.unit) });
+  }
+  return quantity(amount(v), pointUnit ?? meta.unit ?? '', v);
 }
 
 /** 两个值的差：百分比指标说「个百分点」，其余说相对变化 %。 */
-function fmtDelta(cur: number, base: number, meta: ChartMeta): { text: string; dir: '高' | '低' | '持平' } | null {
+function fmtDelta(format: InsightFormat, cur: number, base: number, meta: ChartMeta): { text: string; dir: 'higher' | 'lower' | 'flat' } | null {
   if (isPctMetric(meta)) {
     const d = cur - base;
-    if (Math.abs(d) < 0.05) return { text: '', dir: '持平' };
-    return { text: `${Math.abs(d).toFixed(1)}个百分点`, dir: d > 0 ? '高' : '低' };
+    if (Math.abs(d) < 0.05) return { text: '', dir: 'flat' };
+    return { text: format.points(Math.abs(d)), dir: d > 0 ? 'higher' : 'lower' };
   }
   if (base === 0) return null;
   const r = (cur - base) / Math.abs(base);
-  if (Math.abs(r) < 0.0005) return { text: '', dir: '持平' };
-  return { text: fmtPct(Math.abs(r)), dir: r > 0 ? '高' : '低' };
+  if (Math.abs(r) < 0.0005) return { text: '', dir: 'flat' };
+  return { text: format.pct(Math.abs(r)), dir: r > 0 ? 'higher' : 'lower' };
 }
 
-function vsPrevious(cur: number, prev: number | null | undefined, meta: ChartMeta, what = ''): string {
+function vsPrevious(format: InsightFormat, cur: number, prev: number | null | undefined, meta: ChartMeta, subject?: string): string {
   if (prev == null || !isFinite(prev)) return '';
-  const d = fmtDelta(cur, prev, meta);
+  const d = fmtDelta(format, cur, prev, meta);
   if (!d) return '';
-  return d.dir === '持平' ? `，${what}与上期持平` : `，${what}比上期${d.dir}${d.text}`;
+  const suffix = { flat: '', higher: 'Higher', lower: 'Lower' }[d.dir];
+  return format.t(`previous.${subject ? 'subject' : 'value'}${suffix}`, { subject: subject ?? '', delta: d.text });
 }
 
 function financeGated(meta: ChartMeta, permissions: UserPermissions): boolean {
@@ -286,9 +336,9 @@ function totalsByIndex(config: ChartWithMeta['config']): Array<number | null> {
   return out;
 }
 
-function seriesTotals(config: ChartWithMeta['config']): Array<{ name: string; total: number }> {
+function seriesTotals(config: ChartWithMeta['config'], { t }: InsightFormat): Array<{ name: string; total: number }> {
   return (config?.series ?? []).map((s, i) => ({
-    name: String(s.name ?? `系列${i + 1}`),
+    name: String(s.name ?? t('series', { index: i + 1 })),
     total: (Array.isArray(s.data) ? s.data : []).reduce<number>((acc, d) => acc + (numericAt(d) ?? 0), 0),
   }));
 }
@@ -304,45 +354,49 @@ function finish(finding: string, suggestion?: string): InsightResult {
 function buildTrendInsight(
   chart: ChartWithMeta,
   permissions: UserPermissions,
+  format: InsightFormat,
 ): InsightResult | null {
+  const { t, date, decimal, pct, points: percentagePoints } = format;
   const meta = chart.meta!;
   const labels = categoryLabels(chart.config);
   const totals = totalsByIndex(chart.config);
   const points: Point[] = totals
-    .map((v, i) => (v === null ? null : { label: labels[i] ?? `第${i + 1}期`, value: v }))
+    .map((v, i) => (v === null ? null : { label: labels[i] === undefined ? t('period', { index: i + 1 }) : date(labels[i]), value: v }))
     .filter((p): p is Point => p !== null);
   if (points.length < TREND_MIN_POINTS) return null;
 
   const gated = financeGated(meta, permissions);
   const gaps = totals.length - points.length;
-  const gapNote = gaps > 0 ? `（${gaps}个日期无数据，未计入）` : '';
+  const gapNote = gaps > 0 ? t('trend.gaps', { count: decimal(gaps) }, gaps) : '';
   const mean = points.reduce((s, p) => s + p.value, 0) / points.length;
   const half = Math.floor(points.length / 2);
   const firstHalf = points.slice(0, half);
   const secondHalf = points.slice(points.length - half);
   const avg = (ps: Point[]) => ps.reduce((s, p) => s + p.value, 0) / ps.length;
-  const halfDelta = half > 0 ? fmtDelta(avg(secondHalf), avg(firstHalf), meta) : null;
+  const halfDelta = half > 0 ? fmtDelta(format, avg(secondHalf), avg(firstHalf), meta) : null;
   // 前后半段差不到 2%（百分比指标差不到 0.5 个百分点）算持平：日常波动不当成趋势说。
   const halfFlat = half > 0 && (isPctMetric(meta)
     ? Math.abs(avg(secondHalf) - avg(firstHalf)) < 0.5
     : avg(firstHalf) !== 0 && Math.abs(avg(secondHalf) - avg(firstHalf)) / Math.abs(avg(firstHalf)) < 0.02);
   const halfText = !halfDelta
     ? ''
-    : halfFlat || halfDelta.dir === '持平'
-      ? '；前后半段基本持平'
-      : `；后半段比前半段${halfDelta.dir}${halfDelta.text}`;
+    : halfFlat || halfDelta.dir === 'flat'
+      ? t('trend.halvesFlat')
+      : t(halfDelta.dir === 'higher' ? 'trend.halvesHigher' : 'trend.halvesLower', { delta: halfDelta.text });
+  const halfClause = halfText ? t('clauseSeparator') + halfText : '';
   const better = betterDirection(meta);
   const averageLike = meta.aggregation === 'avg' || isPctMetric(meta);
 
   if (averageLike) {
     const worst = points.reduce((w, p) => (better === 'higher' ? (p.value < w.value ? p : w) : (p.value > w.value ? p : w)));
-    const d = fmtDelta(worst.value, mean, meta);
+    const d = fmtDelta(format, worst.value, mean, meta);
+    const extreme = t(better === 'higher' ? 'minimum' : 'maximum', { label: worst.label });
     const prevTotals = chart.previous ? totalsByIndex(chart.previous.config).filter((v): v is number => v !== null) : [];
     const prevMean = prevTotals.length ? prevTotals.reduce((s, v) => s + v, 0) / prevTotals.length : null;
     if (gated) {
       return finish(
-        `${worst.label}${better === 'higher' ? '最低' : '最高'}${halfText.replace(/^；/, '，')}${gapNote}。`,
-        `先查${worst.label}的明细。`,
+        t('trend.gatedAverage', { extreme, half: halfText ? t('comma') + halfText : '', gaps: gapNote }),
+        t('checkDetails', { label: worst.label }),
       );
     }
     // 各期几乎一样（百分比指标差不到 0.5 个百分点，其余差不到 2%）：没有「最差的一天」可点名。
@@ -351,17 +405,24 @@ function buildTrendInsight(
     const noSpread = isPctMetric(meta) ? hi - lo < 0.5 : mean !== 0 && (hi - lo) / Math.abs(mean) < 0.02;
     if (noSpread) {
       return finish(
-        `${points.length}个日期都在${fmtValue(mean, meta)}左右${vsPrevious(mean, prevMean, meta, '平均')}，最高最低相差不到${isPctMetric(meta) ? '0.5个百分点' : '2%'}${gapNote}。`,
+        t('trend.flat', {
+          count: decimal(points.length), value: fmtValue(format, mean, meta),
+          previous: vsPrevious(format, mean, prevMean, meta, t('average')),
+          threshold: isPctMetric(meta) ? percentagePoints(0.5) : t('percent', { number: decimal(2) }), gaps: gapNote,
+        }),
         meta.domain === 'factory' && isPctMetric(meta)
-          ? '各期基本一致，不必逐日排查；长期不变时先确认报工是不是把良品直接填成了实际产出。'
-          : '各期基本一致，不必逐期排查。',
+          ? t('trend.flatYieldAdvice')
+          : t('trend.flatAdvice'),
       );
     }
-    const worstWord = better === 'higher' ? '最低' : '最高';
-    const dText = d && d.dir !== '持平' ? `，比平均${d.dir}${d.text}` : '';
+    const dText = d && d.dir !== 'flat'
+      ? t(d.dir === 'higher' ? 'averageHigher' : 'averageLower', { delta: d.text }) : '';
     return finish(
-      `各期平均${fmtValue(mean, meta)}${vsPrevious(mean, prevMean, meta, '平均')}；${worst.label}${worstWord}，${fmtValue(worst.value, meta)}${dText}${halfText}${gapNote}。`,
-      `先查${worst.label}的批次明细，找出${better === 'higher' ? '拉低' : '推高'}的原因。`,
+      t('trend.average', {
+        mean: fmtValue(format, mean, meta), previous: vsPrevious(format, mean, prevMean, meta, t('average')),
+        extreme, value: fmtValue(format, worst.value, meta), delta: dText, half: halfClause, gaps: gapNote,
+      }),
+      t(better === 'higher' ? 'trend.checkLow' : 'trend.checkHigh', { label: worst.label }),
     );
   }
 
@@ -369,25 +430,28 @@ function buildTrendInsight(
   const peak = points.reduce((m, p) => (p.value > m.value ? p : m));
   const total = points.reduce((s, p) => s + p.value, 0);
   const ratio = mean !== 0 ? peak.value / mean : null;
-  const ratioText = ratio !== null ? `，是平均的${ratio.toFixed(1)}倍` : '';
+  const ratioText = ratio !== null ? t('trend.ratio', { ratio: decimal(ratio, 1) }) : '';
   const prevTotal = chart.previous
     ? totalsByIndex(chart.previous.config).reduce<number>((s, v) => s + (v ?? 0), 0)
     : null;
-  const parts = seriesTotals(chart.config).filter((s) => s.total > 0).sort((a, b) => b.total - a.total);
+  const parts = seriesTotals(chart.config, format).filter((s) => s.total > 0).sort((a, b) => b.total - a.total);
   const mainPart = parts.length >= 2 && total > 0 ? parts[0] : null;
+  const peakText = t('maximum', { label: peak.label });
 
   if (gated) {
     return finish(
-      `${peak.label}最高${ratioText}${halfText}${gapNote}。（无成本查看权限，不显示金额和占比）`,
-      `先查${peak.label}的明细。`,
+      t('trend.gatedSum', { peak: peakText, ratio: ratioText, half: halfClause, gaps: gapNote, notice: t('noFinance') }),
+      t('checkDetails', { label: peak.label }),
     );
   }
-  const partText = mainPart ? `；其中${mainPart.name}占${fmtPct(mainPart.total / total)}` : '';
-  const finding =
-    `区间合计${fmtValue(total, meta)}${vsPrevious(total, prevTotal && prevTotal > 0 ? prevTotal : null, meta, '合计')}` +
-    `；${peak.label}最高，${fmtValue(peak.value, meta)}${ratioText}${partText}${halfText}${gapNote}。`;
+  const partText = mainPart ? t('trend.part', { series: mainPart.name, share: pct(mainPart.total / total) }) : '';
+  const finding = t('trend.sum', {
+    total: fmtValue(format, total, meta),
+    previous: vsPrevious(format, total, prevTotal && prevTotal > 0 ? prevTotal : null, meta, t('total')),
+    peak: peakText, value: fmtValue(format, peak.value, meta), ratio: ratioText, part: partText, half: halfClause, gaps: gapNote,
+  });
   const suggestion = ratio !== null && ratio >= 1.5
-    ? `先查${peak.label}：比平均高${fmtPct(ratio - 1)}，对照其他日期的${mainPart ? mainPart.name : '明细'}，核对峰值来自哪些记录。`
+    ? t('trend.checkPeak', { label: peak.label, delta: pct(ratio - 1), series: mainPart?.name ?? t('details') })
     : undefined;
   return finish(finding, suggestion);
 }
@@ -399,12 +463,14 @@ function buildTrendInsight(
 function buildRankingInsight(
   chart: ChartWithMeta,
   permissions: UserPermissions,
+  format: InsightFormat,
 ): InsightResult | null {
+  const { t, decimal, pct, points, unit } = format;
   const meta = chart.meta!;
   const labels = categoryLabels(chart.config);
   const totals = totalsByIndex(chart.config);
   const all: Point[] = totals
-    .map((v, i): Point | null => (v === null ? null : { label: labels[i] ?? `项目${i + 1}`, value: v, unit: chart.pointUnits?.[i] }))
+    .map((v, i): Point | null => (v === null ? null : { label: labels[i] ?? t('item', { index: i + 1 }), value: v, unit: chart.pointUnits?.[i] }))
     .filter((p): p is Point => p !== null && p.value > 0);
   if (all.length < 2) return null;
 
@@ -424,9 +490,9 @@ function buildRankingInsight(
     const gated = financeGated(meta, permissions);
     return finish(
       gated
-        ? `${top.label}排第一；其余项目单位不同，不直接比大小。`
-        : `${top.label}最高，${fmtValue(top.value, meta, top.unit)}；其余项目单位不同，不直接比大小。`,
-      `先看${top.label}的明细构成。`,
+        ? t('ranking.singleGated', { label: top.label })
+        : t('ranking.single', { label: top.label, value: fmtValue(format, top.value, meta, top.unit) }),
+      t('ranking.inspectComposition', { label: top.label }),
     );
   }
   const top = group[0];
@@ -434,7 +500,8 @@ function buildRankingInsight(
   const mean = group.reduce((s, p) => s + p.value, 0) / group.length;
   const total = group.reduce((s, p) => s + p.value, 0);
   const ratio = top.value / mean;
-  const scope = mixedUnits ? `按${topUnit ?? '同一单位'}计的${group.length}项里，` : '';
+  const count = decimal(group.length);
+  const scope = mixedUnits ? t('ranking.scope', { unit: topUnit ? unit(topUnit) : t('ranking.sameUnit'), count }) : '';
   const gated = financeGated(meta, permissions);
   const sumLike = meta.aggregation === 'sum' || meta.aggregation === 'count';
   const better = betterDirection(meta);
@@ -442,23 +509,28 @@ function buildRankingInsight(
   if (flat) {
     return finish(
       gated
-        ? `${scope}${group.length}项差别很小。`
-        : `${scope}${group.length}项都在${fmtValue(mean, meta, top.unit)}左右，最高最低相差不到${isPctMetric(meta) ? '0.5个百分点' : '2%'}。`,
-      '各项差别不大，不必单独挑出哪一项。',
+        ? t('ranking.flatGated', { scope, count })
+        : t('ranking.flat', {
+          scope, count, value: fmtValue(format, mean, meta, top.unit),
+          threshold: isPctMetric(meta) ? points(0.5) : t('percent', { number: decimal(2) }),
+        }),
+      t('ranking.flatAdvice'),
     );
   }
   const focus = better === 'lower' ? top : bottom;
-  const focusGap = fmtDelta(focus.value, mean, meta);
-  const focusGapText = focusGap && focusGap.dir !== '持平' ? `比平均${focusGap.dir}${focusGap.text}` : '与平均接近';
-  const checkWhat = meta.domain === 'factory' && meta.yMetric === 'cost' ? '用料和工时' : '明细构成';
+  const focusGap = fmtDelta(format, focus.value, mean, meta);
+  const focusGapText = focusGap && focusGap.dir !== 'flat'
+    ? t(focusGap.dir === 'higher' ? 'ranking.aboveAverage' : 'ranking.belowAverage', { delta: focusGap.text })
+    : t('ranking.nearAverage');
+  const checkWhat = t(meta.domain === 'factory' && meta.yMetric === 'cost' ? 'ranking.materialLabor' : 'ranking.composition');
   const suggestion =
     better === 'lower'
-      ? `先查${focus.label}：${focusGapText}，看${checkWhat}。`
-      : `先看${focus.label}：${focusGapText}，找出差在哪里。`;
+      ? t('ranking.checkCost', { label: focus.label, delta: focusGapText, details: checkWhat })
+      : t('ranking.checkGap', { label: focus.label, delta: focusGapText });
 
   if (gated) {
     return finish(
-      `${scope}${top.label}最高，是平均的${ratio.toFixed(1)}倍；最低是${bottom.label}。（无成本查看权限，不显示金额和占比）`,
+      t('ranking.gated', { scope, top: top.label, ratio: decimal(ratio, 1), bottom: bottom.label, notice: t('noFinance') }),
       suggestion,
     );
   }
@@ -466,13 +538,17 @@ function buildRankingInsight(
   const prevTotals = chart.previous ? totalsByIndex(chart.previous.config) : [];
   const prevIdx = prevLabels.indexOf(top.label);
   const prevTop = prevIdx >= 0 ? prevTotals[prevIdx] : null;
-  const shareText = sumLike && !mixedUnits && total > 0 && group.length >= 3
-    ? `，前三合计占${fmtPct((group[0].value + group[1].value + group[2].value) / total)}`
+  const shareText = sumLike && !mixedUnits && total > 0 && group.length > 3
+    ? t('ranking.topThree', { share: pct((group[0].value + group[1].value + group[2].value) / total) })
     : sumLike && !mixedUnits && total > 0
-      ? `，占合计${fmtPct(top.value / total)}`
+      ? t('ranking.topShare', { share: pct(top.value / total) })
       : '';
   return finish(
-    `${scope}${top.label}最高，${fmtValue(top.value, meta, top.unit)}，是平均的${ratio.toFixed(1)}倍${vsPrevious(top.value, prevTop, meta)}${shareText}；最低是${bottom.label}，${fmtValue(bottom.value, meta, bottom.unit)}。`,
+    t('ranking.finding', {
+      scope, top: top.label, topValue: fmtValue(format, top.value, meta, top.unit), ratio: decimal(ratio, 1),
+      previous: vsPrevious(format, top.value, prevTop, meta), share: shareText,
+      bottom: bottom.label, bottomValue: fmtValue(format, bottom.value, meta, bottom.unit),
+    }),
     suggestion,
   );
 }
@@ -485,22 +561,23 @@ function buildRankingInsight(
  * Extract PIE series slices: [{label, value}] from config.series[0].data[].
  * Each item may be {name, value} object or bare number.
  */
-export function extractPieSlices(config: ChartWithMeta['config']): Array<{ label: string; value: number }> {
+export function extractPieSlices(config: ChartWithMeta['config'], locale = defaultLocale): Array<{ label: string; value: number }> {
   const series = config?.series;
   if (!series?.length) return [];
   const s = series[0];
   if (!Array.isArray(s.data)) return [];
+  const { t } = insightFormat(locale);
   const result: Array<{ label: string; value: number }> = [];
   let idx = 0;
   for (const d of s.data) {
     if (typeof d === 'number' && isFinite(d)) {
-      result.push({ label: `项目${idx + 1}`, value: d });
+      result.push({ label: t('item', { index: idx + 1 }), value: d });
     } else if (d !== null && typeof d === 'object') {
       const obj = d as { name?: unknown; value?: unknown };
       const v = obj.value;
       const n = obj.name;
       if (typeof v === 'number' && isFinite(v)) {
-        result.push({ label: String(n ?? `项目${idx + 1}`), value: v });
+        result.push({ label: String(n ?? t('item', { index: idx + 1 })), value: v });
       }
     }
     idx++;
@@ -516,11 +593,14 @@ export function extractPieSlices(config: ChartWithMeta['config']): Array<{ label
 export function buildProportionInsight(
   chart: ChartWithMeta,
   permissions: UserPermissions,
+  locale = defaultLocale,
 ): InsightResult | null {
   if (!chart?.meta) return null;
+  const format = insightFormat(locale);
+  const { t, pct, points, decimal } = format;
   const meta = chart.meta;
 
-  const slices = extractPieSlices(chart.config).filter((s) => s.value > 0);
+  const slices = extractPieSlices(chart.config, locale).filter((s) => s.value > 0);
   if (slices.length < 2) return null;
 
   const sorted = [...slices].sort((a, b) => b.value - a.value);
@@ -530,36 +610,40 @@ export function buildProportionInsight(
 
   if (financeGated(meta, permissions)) {
     return finish(
-      `${top.label}是最大一项，其次是${second.label}。（无成本查看权限，不显示金额和占比）`,
-      `先看${top.label}的明细。`,
+      t('pie.gated', { top: top.label, second: second.label, notice: t('noFinance') }),
+      t('inspectDetails', { label: top.label }),
     );
   }
 
   const share = top.value / total;
-  const check = meta.yMetric === 'revenue' ? '核对本期订单的销量和成交单价，确认销售额主要来自哪些订单'
-    : meta.yMetric === 'cost' ? '核对费用明细的用量和单价，找出金额占比高的原因'
-      : '打开图表明细，核对本期哪些记录贡献最大';
-  const prevSlices = chart.previous ? extractPieSlices(chart.previous.config).filter((s) => s.value > 0) : [];
+  const check = t(meta.yMetric === 'revenue' ? 'pie.revenue' : meta.yMetric === 'cost' ? 'pie.cost' : 'pie.details');
+  const prevSlices = chart.previous ? extractPieSlices(chart.previous.config, locale).filter((s) => s.value > 0) : [];
   const prevTotal = prevSlices.reduce((s, p) => s + p.value, 0);
   const prevTop = prevSlices.find((s) => s.label === top.label);
   let prevText = '';
   if (prevTotal > 0 && prevTop) {
     const d = (share - prevTop.value / prevTotal) * 100;
-    prevText = Math.abs(d) < 0.05 ? '，占比与上期持平' : `，占比比上期${d > 0 ? '高' : '低'}${Math.abs(d).toFixed(1)}个百分点`;
+    prevText = Math.abs(d) < 0.05 ? t('pie.previousFlat')
+      : t(d > 0 ? 'pie.previousHigher' : 'pie.previousLower', { delta: points(Math.abs(d)) });
   }
 
+  const topShare = pct(share);
+  const value = fmtValue(format, top.value, meta);
   if (share >= 0.4) {
-    const rest = sorted.slice(1, 3).map((s) => `${s.label}${fmtPct(s.value / total)}`).join('、');
+    const rest = sorted.slice(1, 3).map((s) => t('pie.slice', { label: s.label, share: pct(s.value / total) })).join(t('listSeparator'));
     return finish(
-      `${top.label}占${fmtPct(share)}（${fmtValue(top.value, meta)}）${prevText}，是最大一项；其次${rest}。`,
-      `${top.label}占合计的${fmtPct(share)}，先从这一项${check}。`,
+      t('pie.concentrated', { top: top.label, share: topShare, value, previous: prevText, rest }),
+      t('pie.checkTop', { top: top.label, share: topShare, check }),
     );
   }
   const k = Math.min(3, sorted.length);
   const topK = sorted.slice(0, k).reduce((s, p) => s + p.value, 0);
   return finish(
-    `${top.label}占${fmtPct(share)}（${fmtValue(top.value, meta)}），是最大一项${prevText}；前${k}项合计占${fmtPct(topK / total)}，其余${sorted.length - k}项占${fmtPct((total - topK) / total)}。`,
-    `${top.label}和${second.label}合计占${fmtPct((top.value + second.value) / total)}，先从这两项${check}。`,
+    t('pie.distributed', {
+      top: top.label, share: topShare, value, previous: prevText, count: decimal(k), topShare: pct(topK / total),
+      restCount: decimal(sorted.length - k), restShare: pct((total - topK) / total),
+    }),
+    t('pie.checkPair', { top: top.label, second: second.label, share: pct((top.value + second.value) / total), check }),
   );
 }
 
@@ -574,13 +658,16 @@ export function buildProportionInsight(
 export function buildComparisonInsight(
   chart: ChartWithMeta,
   permissions: UserPermissions,
+  locale = defaultLocale,
 ): InsightResult | null {
   if (!chart?.meta) return null;
   void permissions;
 
   const series = chart.config?.series;
   if (!series || series.length < 2) return null;
-  const [a, b] = seriesTotals(chart.config).slice(0, 2);
+  const format = insightFormat(locale);
+  const { t, pct } = format;
+  const [a, b] = seriesTotals(chart.config, format).slice(0, 2);
   if (!a || !b) return null;
   if (b.total === 0) return null;
 
@@ -596,10 +683,13 @@ export function buildComparisonInsight(
     const gap = Math.abs((va - vb) / vb);
     if (!widest || gap > widest.gap) widest = { label: labels[i], gap };
   }
-  const widestText = widest ? `；差距最大在${widest.label}（${fmtPct(widest.gap)}）` : '';
+  const widestDetails = widest ? { label: widest.label, gap: pct(widest.gap) } : null;
   return finish(
-    `${higher.name}较${lower.name}高${fmtPct(Math.abs(diff))}${widestText}。`,
-    widest ? `${widest.label}的差距最大（${fmtPct(widest.gap)}），先核对两组在这一项的统计范围和原始明细。` : undefined,
+    t('comparison.finding', {
+      higher: higher.name, lower: lower.name, delta: pct(Math.abs(diff)),
+      widest: widestDetails ? t('comparison.widest', widestDetails) : '',
+    }),
+    widestDetails ? t('comparison.check', widestDetails) : undefined,
   );
 }
 
@@ -613,6 +703,7 @@ export function buildComparisonInsight(
 export function buildKpiInsight(
   chart: ChartWithMeta,
   permissions: UserPermissions,
+  locale = defaultLocale,
 ): InsightResult | null {
   if (!chart?.meta) return null;
   const meta = chart.meta;
@@ -627,11 +718,13 @@ export function buildKpiInsight(
 
   const achievement = actual / target;
   const gated = financeGated(meta, permissions);
-  const gapText = achievement < 1 && !gated ? `，还差${fmtValue(target - actual, meta)}` : '';
-  const finding = `达成${(achievement * 100).toFixed(1)}%${gapText}。`;
+  const format = insightFormat(locale);
+  const { t, pct, points } = format;
+  const gap = achievement < 1 && !gated ? t('kpi.gap', { gap: fmtValue(format, target - actual, meta) }) : '';
+  const finding = t('kpi.finding', { achievement: pct(achievement), gap });
   let suggestion: string | undefined;
-  if (achievement < 1) suggestion = `距离目标还差${(100 - achievement * 100).toFixed(1)}个百分点，按明细核对哪些任务还没有完成。`;
-  else if (achievement > 1) suggestion = `超出目标${(achievement * 100 - 100).toFixed(1)}个百分点，核对超额部分是否来自一次性记录。`;
+  if (achievement < 1) suggestion = t('kpi.below', { delta: points(100 - achievement * 100) });
+  else if (achievement > 1) suggestion = t('kpi.above', { delta: points(achievement * 100 - 100) });
   return finish(finding, suggestion);
 }
 
@@ -639,19 +732,13 @@ export function buildKpiInsight(
 // FLOW family generator (漏斗 / 桑基：环节接环节)
 // ============================================================
 
-/** 环节读数照页面卡片 / 提示框的写法：千分位、最多两位小数，不缩写成「万」，保证和图上的数逐字一致。 */
-function fmtFlowNum(v: number): string {
-  return Number(v.toFixed(2)).toLocaleString('zh-CN', { maximumFractionDigits: 2 });
-}
-
-function fmtFlowValue(stage: FlowStage): string {
-  if (stage.display) return stage.display;
-  if (stage.money || stage.unit === '元' || stage.unit === '¥') return `¥${fmtFlowNum(stage.value as number)}`;
-  return `${fmtFlowNum(stage.value as number)}${stage.unit ?? ''}`;
-}
-
-function flowRate(cur: number, base: number): string {
-  return fmtPct(cur / base);
+/** 保留既有中文环节读数。其他语言直接按原始数值格式化。 */
+function fmtFlowValue({ t, grouped, localizedAmount, quantity, preserve }: InsightFormat, stage: FlowStage): string {
+  if (preserve && stage.display) return stage.display;
+  const value = stage.value as number;
+  const number = preserve ? grouped(Number(value.toFixed(2)), 0, 2) : localizedAmount(value);
+  if (stage.money || stage.unit === '元' || stage.unit === '¥') return t('money', { number });
+  return quantity(number, stage.unit ?? '', value);
 }
 
 /**
@@ -664,9 +751,21 @@ function flowRate(cur: number, base: number): string {
 export function buildFlowInsight(
   chart: ChartWithMeta,
   permissions: UserPermissions,
+  locale = defaultLocale,
 ): InsightResult | null {
   const flow = chart.flow;
   if (!flow?.stages?.length) return null;
+  const format = insightFormat(locale);
+  const { t, decimal, pct, quantity } = format;
+  const formatStage = (s: FlowStage) => fmtFlowValue(format, s);
+  const describeStage = (s: FlowStage) => t('flow.stageEntry', { label: s.label, value: formatStage(s) });
+  const listSeparator = t('listSeparator');
+  const clauseSeparator = t('clauseSeparator');
+  const sentence = (text: string) => t('sentence', { text });
+  const transition = (from: FlowStage, to: FlowStage) => ({
+    from: from.label, to: to.label, fromValue: formatStage(from), toValue: formatStage(to),
+    rate: pct((to.value as number) / (from.value as number)),
+  });
   const gatedMoney = !permissions.canViewFinance;
   const hiddenMoney = gatedMoney && flow.stages.some((s) => s.money);
   const stages = flow.stages.filter((s) => !(s.money && gatedMoney));
@@ -674,17 +773,17 @@ export function buildFlowInsight(
   const keyOf = (s: FlowStage) => `${s.compareKey ?? s.unit ?? ''}|${s.scope ?? ''}`;
   const missingText = stages
     .filter((s) => !usable(s))
-    .map((s) => `${s.label}${s.missing ? `：${s.missing}` : '没有数'}`)
-    .join('；');
+    .map((s) => s.missing ? t('flow.missingReason', { label: s.label, reason: s.missing }) : t('flow.missing', { label: s.label }))
+    .join(clauseSeparator);
   const tail = [
-    missingText ? `${missingText}。` : '',
-    flow.note ? `${flow.note}。` : '',
-    hiddenMoney ? '（无价格权限，不显示金额环节）' : '',
-  ].join('');
+    missingText ? sentence(missingText) : '',
+    flow.note ? sentence(flow.note) : '',
+    hiddenMoney ? t('flow.noMoney') : '',
+  ].join('').trimEnd();
 
   const live = stages.filter(usable);
   if (!live.length) {
-    return missingText || flow.note ? finish(tail, '先补齐上面缺的数，再看各环节的变化。') : null;
+    return missingText || flow.note ? finish(tail, t('flow.complete')) : null;
   }
 
   // 每个环节找前面最近的同 key 环节
@@ -706,25 +805,27 @@ export function buildFlowInsight(
   if (flow.kind === 'funnel') {
     if (live.every((s) => s.value === 0)) {
       return finish(
-        `${live.length}个阶段都是0${live[0].unit ?? ''}，还没有数据，算不出转化。${tail}`,
-        '先录入数据，再看哪一步转化最低。',
+        (t('flow.emptyFunnel', {
+          count: decimal(live.length), value: quantity(decimal(0), live[0].unit ?? '', 0),
+        }, live.length) + tail).trimEnd(),
+        t('flow.enterFunnel'),
       );
     }
     const first = live.find((s) => (s.value as number) > 0)!;
     const last = live[live.length - 1];
     const overall = first !== last && keyOf(first) === keyOf(last)
-      ? `从${first.label}（${fmtFlowValue(first)}）到${last.label}（${fmtFlowValue(last)}）整体${flowRate(last.value as number, first.value as number)}`
+      ? t('flow.overall', transition(first, last))
       : '';
     const worst = pairs.length ? pairs.reduce((w, p) => (p.rate < w.rate ? p : w)) : null;
     const worstText = worst
-      ? `转化最低的是${worst.from.label}→${worst.to.label}，${fmtFlowValue(worst.from)}到${fmtFlowValue(worst.to)}，${flowRate(worst.to.value as number, worst.from.value as number)}`
+      ? t('flow.lowest', transition(worst.from, worst.to))
       : '';
-    const zeroText = zeroBases.length ? `${zeroBases.map((s) => s.label).join('、')}目前是0，下一步算不出转化` : '';
-    const body = [overall, worstText, zeroText].filter(Boolean).join('；');
+    const zeroText = zeroBases.length ? t('flow.zero', { labels: zeroBases.map((s) => s.label).join(listSeparator) }) : '';
+    const body = [overall, worstText, zeroText].filter(Boolean).join(clauseSeparator);
     if (!body) return tail ? finish(tail) : null;
     return finish(
-      `${body}。${tail}`,
-      worst ? `先看卡在${worst.from.label}的${fmtFlowValue(worst.from)}，找出没往下走的原因。` : '先补齐各阶段数据再比较转化。',
+      (sentence(body) + tail).trimEnd(),
+      worst ? t('flow.funnelCheck', { label: worst.from.label, value: formatStage(worst.from) }) : t('flow.funnelComplete'),
     );
   }
 
@@ -734,40 +835,35 @@ export function buildFlowInsight(
   const sameAsFirst = live.filter((s) => keyOf(s) === keyOf(firstLive));
   const lastSame = sameAsFirst[sameAsFirst.length - 1];
   if (lastSame !== firstLive && (firstLive.value as number) > 0) {
-    parts.push(
-      `${firstLive.label}${fmtFlowValue(firstLive)}，到${lastSame.label}${fmtFlowValue(lastSame)}，是开头的${flowRate(lastSame.value as number, firstLive.value as number)}`,
-    );
+    parts.push(t('flow.chainTotal', transition(firstLive, lastSame)));
   }
   const drops = pairs.filter((p) => p.rate < 1);
   const worst = drops.length ? drops.reduce((w, p) => (p.rate < w.rate ? p : w)) : null;
   if (worst) {
-    parts.push(
-      `降得最多的是${worst.from.label}→${worst.to.label}，从${fmtFlowValue(worst.from)}到${fmtFlowValue(worst.to)}，剩${flowRate(worst.to.value as number, worst.from.value as number)}`,
-    );
+    parts.push(t('flow.drop', transition(worst.from, worst.to)));
   }
   const gains = pairs.filter((p) => p.rate > 1.0005);
   if (gains.length) {
     const g = gains.reduce((m, p) => (p.rate > m.rate ? p : m));
-    parts.push(`${g.from.label}→${g.to.label}多了${fmtPct(g.rate - 1)}`);
+    parts.push(t('flow.gain', { from: g.from.label, to: g.to.label, delta: pct(g.rate - 1) }));
   }
   // 单位切换：后面换了单位、前面没有可比的环节，照实说不比
   const switched = live.filter((s, i) => i > 0 && keyOf(s) !== keyOf(firstLive) && !pairs.some((p) => p.to === s)
     && !live.slice(0, i).some((x) => keyOf(x) === keyOf(s)));
   if (!pairs.length) {
-    parts.push(
-      `${live.map((s) => `${s.label}${fmtFlowValue(s)}`).join('、')}${live.length > 1 ? '，单位或口径各不相同，不互相换算' : ''}`,
-    );
+    const entries = live.map(describeStage).join(listSeparator);
+    parts.push(live.length > 1 ? t('flow.differentUnits', { stages: entries }) : entries);
   } else if (switched.length) {
-    parts.push(`${switched.map((s) => `${s.label}${fmtFlowValue(s)}`).join('、')}，单位或口径不同，不和前面的环节换算`);
+    parts.push(t('flow.switched', { stages: switched.map(describeStage).join(listSeparator) }));
   }
   if (!parts.length) {
     if (!tail) return null;
-    return finish(tail, '各环节单位不同，分别看各自的明细。');
+    return finish(tail, t('flow.separate'));
   }
   const suggestion = worst
-    ? `先查${worst.from.label}这一步：对一下它的投入和交到下一步的量，看损耗在哪。`
-    : '各环节之间没有可直接比较的下降，分别核对各环节明细。';
-  return finish(`${parts.join('；')}。${tail}`, suggestion);
+    ? t('flow.dropCheck', { label: worst.from.label })
+    : t('flow.noDrop');
+  return finish((sentence(parts.join(clauseSeparator)) + tail).trimEnd(), suggestion);
 }
 
 // ============================================================
@@ -780,6 +876,7 @@ export function buildFlowInsight(
  * @param chart  Chart object containing `.meta` (ChartMeta from backend U1)
  *               and `.config` (ECharts options).
  * @param permissions  Current user's permission context.
+ * @param locale  Current UI locale.
  * @returns  Structured InsightResult, or null when data is insufficient
  *           (caller should render nothing — no fallback fabrication).
  *
@@ -796,6 +893,7 @@ export function buildFlowInsight(
 export function buildChartInsight(
   chart: ChartWithMeta,
   permissions: UserPermissions,
+  locale = defaultLocale,
 ): InsightResult | null {
   // Guard: meta must exist
   if (!chart?.meta) return null;
@@ -804,34 +902,34 @@ export function buildChartInsight(
 
   // FLOW family：漏斗 / 桑基（环节接环节）
   if (chart.flow || ct === 'funnel' || ct === 'sankey') {
-    return buildFlowInsight(chart, permissions);
+    return buildFlowInsight(chart, permissions, locale);
   }
 
   // PIE = PROPORTION family (U2: now implemented, not null)
   if (ct === 'pie') {
-    return buildProportionInsight(chart, permissions);
+    return buildProportionInsight(chart, permissions, locale);
   }
 
   // KPI family: explicit chartType dispatch
   if (ct === 'kpi') {
-    return buildKpiInsight(chart, permissions);
+    return buildKpiInsight(chart, permissions, locale);
   }
 
   // COMPARISON family: explicit chartType dispatch
   if (ct === 'comparison') {
-    return buildComparisonInsight(chart, permissions);
+    return buildComparisonInsight(chart, permissions, locale);
   }
 
   const meta = chart.meta;
 
   // TREND family: LINE chart with time dimension
   if (meta.xDim === 'time') {
-    return buildTrendInsight(chart, permissions);
+    return buildTrendInsight(chart, permissions, insightFormat(locale));
   }
 
   // RANKING family: categorical dimension (store/product/channel/category)
   if (RANKING_DIMS.has(meta.xDim)) {
-    return buildRankingInsight(chart, permissions);
+    return buildRankingInsight(chart, permissions, insightFormat(locale));
   }
 
   // Unrecognized family → null (no fabrication)

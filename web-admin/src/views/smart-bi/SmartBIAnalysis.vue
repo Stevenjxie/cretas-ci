@@ -555,6 +555,7 @@ import { resolveAllHistoryRange } from './analysisDefaults';
 import { shouldDefaultToGold, pickDefaultBatchIndex } from './analysisGoldMode';
 // U2 — Chart Auto-Insight Tier 1 (replaces getChartMiniInsight)
 import { buildChartInsight } from './components/chartInsight';
+import { effectiveLocale } from '@/i18n/preferences';
 import type { ChartWithMeta, UserPermissions } from './components/chartInsight';
 import ChartInsight from './components/ChartInsight.vue';
 import { toDateString } from '@/utils/dateFormat';
@@ -605,7 +606,7 @@ const userPermissions = computed((): UserPermissions => ({
  * Returns '' when data insufficient (honest-null → ChartGridItem hides the insight bar).
  */
 const getChartInsightText = (chart: ChartWithMeta): string => {
-  const result = buildChartInsight(chart, userPermissions.value);
+  const result = buildChartInsight(chart, userPermissions.value, effectiveLocale.value);
   return result?.finding ?? '';
 };
 

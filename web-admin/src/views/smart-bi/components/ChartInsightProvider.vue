@@ -48,7 +48,9 @@
 import { computed } from 'vue';
 import ChartInsight from './ChartInsight.vue';
 import { useChartInsight } from '@/composables/useChartInsight';
-import { extractPieSlices } from './chartInsight';
+import { i18n } from '@/i18n';
+import { defaultLocale, effectiveLocale } from '@/i18n/preferences';
+import { extractPieSlices, preservesChartFormat } from './chartInsight';
 import type { ChartWithMeta, InsightResult, UserPermissions } from './chartInsight';
 
 const props = withDefaults(
@@ -119,7 +121,7 @@ const { insight, loading, unavailableReason } = useChartInsight(
   },
 );
 
-const displayInsight = computed(() => props.requireTier2 ? insight.value : localizeInsight(insight.value, props.chart));
+const displayInsight = computed(() => props.requireTier2 ? insight.value : localizeInsight(insight.value, props.chart, effectiveLocale.value));
 
 const unavailableMessages = new Map([
   ['INSUFFICIENT_DATA', '当前只有一条或没有可比较的记录。可扩大日期范围，或放宽图表筛选条件。'],
@@ -141,8 +143,9 @@ const statusText = computed(() => {
   return props.unavailableText;
 });
 
-function localizeInsight(raw: InsightResult | null, chart: ChartWithMeta | null): InsightResult | null {
+function localizeInsight(raw: InsightResult | null, chart: ChartWithMeta | null, locale: string): InsightResult | null {
   if (!raw || !chart) return raw;
+  const legacyCopy = raw.tier !== 1 || preservesChartFormat(locale);
   const context = insightContext(chart);
   const apply = (value?: string) => {
     if (!value) return value;
@@ -171,9 +174,14 @@ function localizeInsight(raw: InsightResult | null, chart: ChartWithMeta | null)
     });
     return localized;
   };
-  const finding = applyLabels(apply(raw.finding)) || raw.finding;
-  const implication = applyLabels(apply(raw.implication));
-  const suggestion = applyLabels(apply(raw.suggestion));
+  const finding = (legacyCopy && applyLabels(apply(raw.finding))) || raw.finding;
+  const implication = legacyCopy ? applyLabels(apply(raw.implication)) : raw.implication;
+  const suggestion = legacyCopy ? applyLabels(apply(raw.suggestion)) : raw.suggestion;
+  const contextMessage = (kind: 'cleaned' | 'mixed' | 'top' | 'week') => {
+    const copyLocale = raw.tier === 1 ? locale : defaultLocale;
+    const t = (part: string) => i18n.global.t(`common.chartinsight.rules.context.${kind}.${part}`, {}, { locale: copyLocale });
+    return { ...raw, finding: t('finding'), implication: t('implication'), suggestion: t('suggestion') };
+  };
   const title = chart.title || '';
   const labels = [
     ...axisData(chart.config?.xAxis),
@@ -182,36 +190,16 @@ function localizeInsight(raw: InsightResult | null, chart: ChartWithMeta | null)
   const labelText = labels.join(' ');
   const hasNonDishLine = /无需餐具|测试商品|打包费|配送费/.test(labelText);
   if ((/慢销|滞销/.test(title) && !hasNonDishLine)) {
-    return {
-      ...raw,
-      finding: '这张慢销榜已经排除了测试商品、无需餐具这类系统行，重点看真实菜品里谁长期卖不动。',
-      implication: '老板不要只看销量低，还要看它是不是占备货、占厨房工位、或者造成损耗。',
-      suggestion: '先把低销量菜分三类：能做套餐搭配的保留，毛利好但曝光低的试推一周，只拖库存和工位的限量或下架。',
-    };
+    return contextMessage('cleaned');
   }
   if (/慢销|滞销/.test(title) || hasNonDishLine) {
-    return {
-      ...raw,
-      finding: '这张慢销榜里混有“测试商品/无需餐具”这类非正式菜品，老板先不要直接按榜单下架。',
-      implication: '真正要处理的是销量低、还占备货或厨房工位的正式菜品；只看排名会误伤临时规格或系统行。',
-      suggestion: '先把非菜品行排除，再看酒酿馒头、腐竹-砂锅煲这类真实菜品：能并入套餐的并入，只拖库存的限量或下架。',
-    };
+    return contextMessage('mixed');
   }
   if (/畅销|热销|菜品|销量|Top\s*\d*/i.test(title) && chart.meta?.domain === 'restaurant' && context.noun === '菜品') {
-    return {
-      ...raw,
-      finding: 'Top 菜品可以作为主推池，但不等于每一道都适合外卖或套餐。',
-      implication: '老板要先看三件事：毛利能不能守住、出餐是否稳定、包装和差评能不能扛住。',
-      suggestion: '先从第一名和套餐类菜品里挑 1-2 个做小范围测试，再用毛利、客单价和差评标签决定要不要放大。',
-    };
+    return contextMessage('top');
   }
   if (/周末|周中/.test(title) && /头尾大约差1\.0倍|差距很小/.test(finding)) {
-    return {
-      ...raw,
-      finding: '周末和周中差距很小，基本可以按同一水平看。',
-      implication: '这张图不适合硬分第一名和末位，重点看两边的客流、客单价、排班和差评有没有结构差异。',
-      suggestion: '建议不要因为这张图单独做大促，先用同一套备货和排班基准，再查午晚市、客单价和差评标签是否有明显差别。',
-    };
+    return contextMessage('week');
   }
   return {
     ...raw,

@@ -33,10 +33,10 @@ import type { InsightResult, ChartWithMeta, UserPermissions } from '../chartInsi
 const mockBuildChartInsight = vi.fn();
 const mockFetchTier2Insight = vi.fn();
 
-vi.mock('@/views/smart-bi/components/chartInsight', () => ({
+vi.mock(import('@/views/smart-bi/components/chartInsight'), async (importOriginal) => ({
+  ...await importOriginal(),
   buildChartInsight: (...args: unknown[]) => mockBuildChartInsight(...args),
   fetchTier2Insight: (...args: unknown[]) => mockFetchTier2Insight(...args),
-  // Re-export types (values not needed but keeps import side-effect free)
 }));
 
 // Import component AFTER mocks

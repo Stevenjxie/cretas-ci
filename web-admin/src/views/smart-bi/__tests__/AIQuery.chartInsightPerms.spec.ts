@@ -257,6 +257,50 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
+it('保留问数页中文图下洞察的原始文案', async () => {
+  setExplicitLocale('zh-CN');
+  const wrapper = await askShareAs('factory_super_admin');
+  expect({ finding: insightText(wrapper), suggestion: wrapper.get('.chart-insight-suggestion').text() })
+    .toMatchInlineSnapshot(`
+      {
+        "finding": "DEMO产品C占44.0%（¥4,399），是最大一项；其次DEMO产品B28.4%、DEMO产品A27.6%。",
+        "suggestion": "建议：DEMO产品C占合计的44.0%，先从这一项核对本期订单的销量和成交单价，确认销售额主要来自哪些订单。",
+      }
+    `);
+  wrapper.unmount();
+});
+
+it('re-renders the mounted Ask Data insight when the interface language changes', async () => {
+  replyChart = {
+    ...SHARE_PIE,
+    option: {
+      ...SHARE_PIE.option,
+      series: [{
+        ...SHARE_PIE.option.series[0],
+        data: [{ name: 'SKU-C', value: 4399 }, { name: 'SKU-B', value: 2845 }, { name: 'SKU-A', value: 2756 }],
+      }],
+    },
+  };
+  const wrapper = await askShareAs('factory_super_admin');
+  expect(insightText(wrapper)).toContain('SKU-C占44.0%（¥4,399）');
+
+  for (const [locale, shares, amount, suggestion] of [
+    ['en-US', ['44.0%', '28.4%', '27.6%'], 'CN¥4,399', 'Suggestion: SKU-C accounts for 44.0% of the total.'],
+    ['it-IT', ['44,0%', '28,4%', '27,6%'], '4399 CN¥', 'Suggerimento: SKU-C rappresenta il 44,0% del totale.'],
+  ] as const) {
+    setExplicitLocale(locale);
+    await flushPromises();
+    const finding = insightText(wrapper);
+    const advice = wrapper.get('.chart-insight-suggestion').text();
+    expect(finding.match(/\d+[.,]\d+%/g)).toEqual(shares);
+    expect(finding).toContain(amount);
+    expect(advice).toContain(suggestion);
+    expect(finding + advice).not.toMatch(/[\p{Script=Han}{}]|%%/u);
+  }
+  expect(chatAnalysisStreamMock).toHaveBeenCalledTimes(1);
+  wrapper.unmount();
+});
+
 it.each([
   ['zh-CN', '数据源：产品毛利'],
   ['en-US', 'Data source: 产品毛利'],
