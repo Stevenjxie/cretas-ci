@@ -198,9 +198,6 @@ async def test_mixed_units_do_not_produce_totals_or_charts(monkeypatch):
 
 
 @pytest.mark.parametrize("question,metric,extra", [
-    ("Which day had the highest «Temperature»?", "Temperature", {}),
-    ("Which day had the highest «Cumulative Production»?", "Cumulative Production", {}),
-    ("What was the highest daily «Shipment Quantity» for the last week?", "Shipment Quantity", {}),
     ("Was total production on 2026-11-03 anomalous?", "产量", {"异常阈值": 150}),
 ])
 async def test_outside_rollup_scope_preserves_existing_path(monkeypatch, question, metric, extra):
@@ -228,7 +225,6 @@ SHIPMENT_ROWS = [
     ("it-IT", "Qual è il totale di «Shipment Quantity» per il prodotto B?"),
     ("en-US", "Sum Shipment Quantity for B."),
     ("en-US", "Sum «Shipment Quantity» by «Part ID», shipped to Rome."),
-    ("en-US", "What was the highest daily «Shipment Quantity» for B?"),
     ("zh-CN", "B 的「Shipment Quantity」合计是多少？"),
     ("zh-CN", "按「Part ID」汇总「Shipment Quantity」，限冷链订单。"),
     ("it-IT", "Somma «Shipment Quantity» per «Part ID» con consegna a Roma."),
@@ -285,7 +281,7 @@ async def test_daily_ratio_resolves_whole_column_names(monkeypatch, num, den):
     assert done["charts"][0]["option"]["series"][0]["data"] == pytest.approx([100 * 11 / 101, 40, 40])
 
 
-async def test_unresolved_formula_uses_the_existing_plan(monkeypatch):
+async def test_unresolved_formula_rejects_unsupported_replacement(monkeypatch):
     metric = "Pass Rate(Passed Quantity/Inspector Count)"
     rows = [{"日期": "2026-11-03", "Passed Quantity": n, "Inspected Quantity": d, metric: n / d}
             for n, d in [(1, 1), (10, 100)]]
@@ -297,8 +293,8 @@ async def test_unresolved_formula_uses_the_existing_plan(monkeypatch):
         answer="The weighted pass rate is 10.89% from the summed numerator and denominator.",
     )
     assert_complete(events, done)
-    assert planner and prompts and done.get("source") != "upload_daily_rollup"
-    assert "10.89%" in done["answer"]
+    assert planner and not prompts and done["source"] == "upload_daily_rollup"
+    assert "cannot be calculated" in done["answer"] and "10.89%" not in done["answer"] and not done["charts"]
 
 
 @pytest.mark.parametrize("locale,question,header", [
@@ -480,22 +476,22 @@ async def test_grouped_daily_averages_use_each_groups_recorded_days(monkeypatch,
 async def test_grouped_daily_average_refuses_unknown_or_ambiguous_scope(monkeypatch, source_rows, locale, question, refusal):
     events, done, prompts, planner = await post(monkeypatch, question, source_rows, locale=locale)
     assert_complete(events, done)
-    assert refusal in done["answer"] and not done["charts"] and not prompts and not planner
+    assert refusal in done["answer"] and not done["charts"] and not prompts and planner
     assert "396" not in done["answer"] and "132" not in done["answer"]
 
 
 async def test_filtered_daily_average_does_not_return_overall_average(monkeypatch, source_rows):
     question = "What is the average daily production only for product A01?"
-    plan = {"intent": "compute", "filters": [{"col": "产品ID", "op": "==", "value": "A01"}],
-            "metrics": [{"name": "Production", "func": "sum", "col": "产量"}]}
+    plan = {"intent": "compute", "daily": {"metric": "产量", "stat": ["mean"],
+            "filters": [{"col": "产品ID", "op": "==", "value": "A01"}]}}
     expected = number(Decimal(FIXTURE["byCode"]["A01"]) / 90, "en-US")
     answer = f"The daily average production for product A01 is {expected} kg."
     events, done, prompts, planner = await post(
         monkeypatch, question, source_rows, locale="en-US", plans=[plan], answer=answer,
     )
     assert_complete(events, done)
-    assert prompts and planner and done.get("source") != "upload_daily_rollup"
-    assert "A01" in prompts[-1] and done["answer"] == answer and "396.00" not in done["answer"]
+    assert not prompts and planner and done["source"] == "upload_daily_rollup"
+    assert "A01" in done["answer"] and expected in done["answer"] and "396.00" not in done["answer"]
 
 
 @pytest.mark.parametrize("locale,question,wrong,correct,notice", [

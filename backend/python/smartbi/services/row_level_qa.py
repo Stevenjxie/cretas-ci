@@ -143,8 +143,26 @@ def _col_profile(df: pd.DataFrame, col: str) -> str:
     return f"文本, {len(uniq)} 个不同值, 例: " + " / ".join(v[:20] for v in uniq[:3])
 
 
-def build_plan_prompt(question: str, df: pd.DataFrame) -> str:
+def build_plan_prompt(question: str, df: pd.DataFrame, *, daily: bool = False) -> str:
     cols = "\n".join(f"- {c} ({_col_profile(df, c)})" for c in df.columns)
+    if daily:
+        return f"""数据表共 {len(df)} 行。全部字段:
+{cols}
+用户问题: {question}
+
+只输出 JSON。无分组无筛选的例子:
+{{"intent":"compute","daily":{{"metric":"原字段名","stat":["mean"],"bucket":"none","filters":[]}}}}
+
+问日均、每天/每日最高最低、哪天最高等，必须用 daily。一天可能多行，先对同日明细
+合计，再对有记录的日期求统计量。不要用单行 sort_by + limit，也不要用普通 metrics。
+stat 使用 mean、max、min 或 total，例如 ["mean"] 或 ["max","min"]。
+"最高的日合计"只写 ["max"]；只问列出日合计时写 ["total"]。
+没要求分组用 none；按月或周用 month 或 week；按产品等源字段分组用 field。
+只有 field 带 group_col。不要把指定月份当分组。
+服务端从原话自动读取明确的月份或日期。不要输出日期筛选、不要推断日期和年份。
+其他筛选用 {{"col":"原字段名","op":"==","value":"原话明确指定的值"}}；不要补猜或从样例枚举值。
+对于率，metric 填源表率列，程序仅按源表可验证的分子、分母计算。字段名必须原样取自列表。
+多指标、星期几或周末筛选、无法确认的指标或筛选，输出 {{"intent":"none"}}，不要替代。"""
     hint = ""
     if WEEK_ROLLUP_COL in df.columns and _WEEK_ASK_RE.search(question or ""):
         hint = (f"\n周汇总或排名使用「{WEEK_ROLLUP_COL}」分组。它是 ISO 周标签，"
@@ -1540,6 +1558,7 @@ async def answer_row_level(
     field_meta: Optional[Sequence[dict]] = None,
     *,
     upload_key: Optional[tuple[str, int]] = None,
+    daily_locale: Optional[str] = None,
 ) -> RowLevelOutcome:
     """对整份数据做行级计算; 返回拒答 / 已计算段落 / 未能计算 / 无需计算。
 
@@ -1547,10 +1566,18 @@ async def answer_row_level(
     """
     if not (question or "").strip() or df is None or df.empty:
         return RowLevelOutcome("none")
+    if daily_locale is not None and not df.columns.is_unique:
+        return RowLevelOutcome("uncomputed")
     daily_answer = _daily_source_answer(question, df, field_meta)
     if daily_answer is not None:
         return daily_answer
 
+    if daily_locale is None:
+        return await _answer_row_plan(question, df, field_names, llm_call, field_meta, upload_key)
+    return await _run_planner(question, df, field_names, llm_call, field_meta, upload_key, daily_locale)
+
+
+async def _answer_row_plan(question, df, field_names, llm_call, field_meta, upload_key):
     text_listing = _text_listing_answer(question, df, field_meta)
     if text_listing is not None:
         return RowLevelOutcome("text_listing", text_listing)
@@ -1598,13 +1625,19 @@ async def answer_row_level(
         return RowLevelOutcome("computed", render_block(question, res), plan=vplan, result=res,
                                answer=answer, charts=charts)
 
+    return await _run_planner(question, df, field_names, llm_call, field_meta, upload_key)
+
+
+async def _run_planner(question, df, field_names, llm_call, field_meta, upload_key, daily_locale=None):
     cache_key = None
     if upload_key is not None:
         schema = tuple((str(c), str(dtype)) for c, dtype in df.dtypes.items())
         roles = tuple((f.get("original_name"), f.get("standard_name"), bool(f.get("is_time")),
                        bool(f.get("is_dimension")), bool(f.get("is_measure"))) for f in (field_meta or []))
         cache_key = (upload_key, question.strip(), schema, roles)
-    prompt = build_plan_prompt(question, df)
+        if daily_locale is not None:
+            cache_key += ("daily",)
+    prompt = build_plan_prompt(question, df, daily=daily_locale is not None)
     raw = _PLAN_CACHE.get(cache_key) if cache_key is not None else None
     from_cache = raw is not None
 
@@ -1632,6 +1665,15 @@ async def answer_row_level(
             missing = str(plan.get("missing") or "被问的")
             return RowLevelOutcome("refuse", build_refusal(missing, field_names), plan=plan, missing=missing)
         try:
+            if daily_locale is not None:
+                from smartbi.services.upload_daily_ask import answer_daily_plan
+
+                outcome = answer_daily_plan(plan, question, df, field_meta, daily_locale)
+                if outcome is not None and (outcome.answer or outcome.blocks):
+                    if cache_key is not None:
+                        _plan_cache_put(cache_key, raw)
+                    return outcome
+                return RowLevelOutcome("uncomputed", plan=plan)
             vplan = validate_plan(plan, df)
             # 严格模式: 筛选值在列里不存在就报错, 交回规划器重写; 重写后 (第二次) 仍然没有 -> 如实按 0 行回答。
             # 缓存里取出的计划一律走严格模式。

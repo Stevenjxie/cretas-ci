@@ -17,8 +17,8 @@ from smartbi.services.insights.answer_language import ANSWER_TERMS
 from smartbi.services.materialized_analytics.compute.polars_backend import _META_LABELS
 from smartbi.services.question_chart import _QUERY_DIM_WORDS, dimension_column, is_rate_column
 from smartbi.services.row_level_qa import (
-    MAX_TIE_ROWS, RowLevelOutcome, _date_column, _has_date_role, _metric_base, all_field_names,
-    hash_escaped_column, identifier_columns, strip_code_hash,
+    MAX_TIE_ROWS, PlanError, RowLevelOutcome, _apply_filter, _date_column, _has_date_role, _metric_base,
+    all_field_names, hash_escaped_column, identifier_columns, strip_code_hash, validate_plan,
 )
 
 
@@ -217,6 +217,128 @@ _GROUP_MEAN_TEXT = {
               "settimana (da lunedì)", "prodotto",
               "Non è possibile calcolare la media giornaliera per i gruppi richiesti. Specificare il campo di raggruppamento e i filtri e verificare che la fonte contenga le date e l’indicatore."),
 }
+_DAILY_PERIOD = re.compile(
+    r"日均|日平均|日(?:产量|最高|最低|最大|最小|总量|合计)|每(?:一)?[日天]|单日|逐[日天]|按[日天]|"
+    r"(?:哪[一几]?|同一|一)[日天]|(?:具体|哪个?|什么)日期|日期(?:是什么|是哪天)|"
+    r"\b(?:daily|day[- ]by[- ]day|(?:by|per|each|every|which|what|a|one|single|same|average|typical|peak)[ -]days?|"
+    r"(?:which|what) (?:calendar |specific |recorded |actual )?dates?|on (?:which|what) days?|giornalier\w*|quotidian\w*|"
+    r"(?:qual[ei]|ogni|ciascun[oa]?|al|un[oa]?|per) (?:giorn[oi]|giornat[ae])|(?:che|quale) data|giorno per giorno|al dì)\b", re.I,
+)
+_DAILY_STATS = {
+    "mean": re.compile(r"日均|平均|均值|\b(?:averag\w*|avg\.?|mean|medi[oaie]|mediamente|in media)\b", re.I),
+    "high": re.compile(r"最高|最大|最多|峰值|达峰|\b(?:highest|most|peak\w*|max(?:imums?)?|top|largest|biggest|massim[oaie]|più (?:alt\w*|elevat\w*|grande)|picco|di più|giorno migliore)\b", re.I),
+    "low": re.compile(r"最低|最小|最少|谷值|\b(?:lowest|least|bottom|smallest|min(?:imums?)?|minim[oaie]|più (?:bass\w*|piccol\w*)|punto più basso|di meno|giorno peggiore|quello peggiore)\b", re.I),
+    "total": _WORDS["total"],
+}
+_DAY_SERIES_REQUEST = re.compile(r"每(?:一)?[日天]|逐[日天]|\b(?:daily|each day|per day|giornalier\w*|ogni giorno)\b", re.I)
+_ASK_FOR_VALUES = re.compile(r"多少|列出|给出|\b(?:give|list|show|how much|what (?:is|are|was)|quanto|quanta|mostra)\b", re.I)
+_ASK_WHEN_EXTREME = re.compile(
+    r"何时.*(?:达峰|最高|最低)|\b(?:when|quando)\b.*\b(?:peak\w*|picco)\b", re.I,
+)
+_DAY_SELECTION = re.compile(
+    r"周[一二三四五六日末]|工作日|节假日|\b(?:weekends?|weekdays?|(?:mon|tues|wednes|thurs|fri|satur|sun)days?|"
+    r"fine settimana|feriali|sabato|domenica|lunedì|martedì|mercoledì|giovedì|venerdì)\b", re.I,
+)
+_DAILY_REFUSAL = {
+    "zh-CN": "无法按所问口径计算日级统计。请明确指标、分组及筛选范围，并确认源表包含日期和指标。",
+    "en-US": "The requested daily statistics cannot be calculated. Please clarify the metric, grouping and filters, and check that the source contains dates and the metric.",
+    "it-IT": "Non è possibile calcolare le statistiche giornaliere richieste. Specificare l’indicatore, il raggruppamento e i filtri e verificare che la fonte contenga le date e l’indicatore.",
+}
+_UNITS = {
+    "公斤": ("kg", "kg"), "千克": ("kg", "kg"), "吨": ("t", "t"), "元": ("CNY", "CNY"),
+    "件": ("pcs", "pz"), "箱": ("boxes", "scatole"),
+}
+
+
+def _daily_stats(question: str) -> set[str]:
+    bare = _QUOTED.sub(" ", question)
+    stats = {name for name, pattern in _DAILY_STATS.items() if name != "total" and pattern.search(bare)}
+    # In "highest daily totals", "totals" describes the input to max.
+    if stats:
+        return stats
+    if _WORDS["total"].search(bare) or (
+        _DAY_SERIES_REQUEST.search(bare) and _ASK_FOR_VALUES.search(bare)
+        and (_ADDITIVE.search(question) or _PRODUCTION_MENTION.search(bare))
+    ):
+        return {"total"}
+    return set()
+
+
+def _separate_daily_statistics(question: str, stats: set[str]) -> bool:
+    if len(stats) == 1:
+        return True
+    bare = _QUOTED.sub(" ", question)
+    mentions = sorted((match.start(), match.end(), stat)
+                      for stat in stats for match in _DAILY_STATS[stat].finditer(bare))
+    return all(left[2] == right[2] or re.search(
+        r"[,，、.。;；?？]|和|与|及|\b(?:and|e)\b", bare[left[1]:right[0]], re.I,
+    ) for left, right in zip(mentions, mentions[1:]))
+
+
+def daily_request(question: str) -> bool:
+    bare = _QUOTED.sub(" ", question)
+    stats = _daily_stats(question)
+    return bool(stats and (_DAILY_PERIOD.search(bare) or _ASK_WHEN_EXTREME.search(bare)
+                           or re.search(r"giorno migliore", bare, re.I)
+                           or ("mean" in stats and _DAY_SELECTION.search(bare))))
+
+
+_DAY_LOOKUP = re.compile(r"哪[一几]?[日天]|\b(?:which|what) (?:day|date)\b|\bquale giorno\b", re.I)
+_DAY_AGGREGATION = re.compile(
+    r"每[日天]|按[日天]|单日|合计|汇总|\b(?:daily|totals?|aggregat\w*|giornalier\w*|total[ei])\b", re.I,
+)
+
+
+def single_row_day_lookup(question, frame, field_meta) -> bool:
+    """Keep the existing row-location behavior when a day is already one row."""
+    bare = _QUOTED.sub(" ", question)
+    if not (_DAY_LOOKUP.search(bare) and not _DAY_AGGREGATION.search(bare) and _daily_stats(bare) <= {"high", "low"}):
+        return False
+    if not frame.columns.is_unique:
+        return False
+    _, dates = _date_column(frame, field_meta)
+    return dates is not None and dates.is_unique
+
+
+def daily_refusal(question: str, locale: str) -> RowLevelOutcome:
+    return grouped_daily_refusal(locale) if grouped_daily_request(question) else RowLevelOutcome(
+        "text_listing", _DAILY_REFUSAL[locale],
+    )
+
+
+_EXTREME_FOLLOWUP = re.compile(
+    r"(?:(?:那|那么|再看|还有)?(?:最[低高小大少多]|[极峰谷]值)(?:呢|是多少)?|"
+    r"(?:(?:and|what about) (?:the )?)?(?:highest|lowest|maximum|minimum)|"
+    r"(?:(?:e|invece) (?:il )?)?(?:massimo|minimo))(?:[?？。.! ]*)", re.I,
+)
+
+
+def daily_followup(question: str, parent_query: str) -> str | None:
+    """Resolve only the short extrema follow-ups bound to a daily parent."""
+    if not _EXTREME_FOLLOWUP.fullmatch(question.strip()) or not daily_request(parent_query):
+        return None
+    stats = _daily_stats(question)
+    if len(stats) != 1:
+        return None
+    # Preserve the source metric, grouping and filters. Change only the statistic.
+    bare = _QUOTED.sub(" ", parent_query)
+    if re.search(r"[,，;；:：]|[?？。][^?？。]+", bare.strip()):
+        return ""  # A compound parent cannot be safely rewritten.
+    target = "最高" if stats == {"high"} else "最低"
+    if re.search(r"\b(?:daily|day|days)\b", bare, re.I):
+        target = "highest" if stats == {"high"} else "lowest"
+    elif re.search(r"\b(?:giorn\w+|quotidian\w*)\b", bare, re.I):
+        target = "massimo" if stats == {"high"} else "minimo"
+    cleaned = re.sub(r"日均|日平均", "每日", parent_query)
+    cleaned = re.sub(r"日(?=最高|最低|最大|最小)", "每日", cleaned)
+    for stat in ("mean", "high", "low"):
+        pattern = _DAILY_STATS[stat]
+        # A column label may itself contain a statistic, e.g. «最高温度».
+        cleaned = re.sub(
+            rf"{_QUOTED.pattern}|{pattern.pattern}",
+            lambda match: match[0] if any(match.groups()) else " ", cleaned, flags=re.I,
+        )
+    return f"{target} {cleaned}"
 
 
 def grouped_daily_request(question: str) -> bool:
@@ -305,26 +427,32 @@ def _mean_of_days(totals):
     return sum(totals) / len(totals)
 
 
+_DAY_AGGREGATORS = {"mean": _mean_of_days, "high": max, "low": min, "total": sum}
+
+
+def _semantic_columns(columns, semantic):
+    aliases = {"product", "product name", "prodotto", "nome prodotto"}
+    candidates = [name for name in columns if dimension_column([name], semantic)
+                  or (semantic == "product" and name.casefold() in aliases)]
+    if not candidates and semantic == "product":
+        candidates = [name for name in columns if name.casefold() in _PRODUCT_CODES]
+    return candidates
+
+
 def _grouped_day_keys(bucket, source, group, roles, dates, locale):
     _, _, month, week, product, _ = _GROUP_MEAN_TEXT[locale]
     if re.fullmatch(_MONTH_GROUP, bucket):
         return dates.dt.strftime("%Y-%m"), month, None
     if re.fullmatch(_WEEK_GROUP, bucket):
         return dates.dt.to_period("W-SUN").dt.start_time.dt.strftime("%Y-%m-%d"), week, None
-    label = None
     semantic = "product" if re.fullmatch(_PRODUCT_GROUP, bucket) else next(
         (name for name, aliases in _QUERY_DIM_WORDS if bucket in aliases), None,
     )
     if bucket != "~" and semantic is None:
         return None, None, None
     if semantic:
-        aliases = {"product", "product name", "prodotto", "nome prodotto"}
-        candidates = [name for name in source if dimension_column([name], semantic)
-                      or (semantic == "product" and name.casefold() in aliases)]
-        if not candidates and semantic == "product":
-            candidates = [name for name in source if name.casefold() in _PRODUCT_CODES]
+        candidates = _semantic_columns(source.columns, semantic)
         group = candidates[0] if len(candidates) == 1 else None
-        label = product if semantic == "product" else None
     if group is None:
         return None, None, None
     codes = source[group].astype("string").str.strip()
@@ -332,7 +460,7 @@ def _grouped_day_keys(bucket, source, group, roles, dates, locale):
         return None, None, None
     if hash_escaped_column(codes, roles.get(group)):
         codes = codes.map(strip_code_hash)
-    label = label or _column_label(group, locale)
+    label = product if semantic == "product" else _column_label(group, locale)
     if locale != "zh-CN" and re.search(r"[\u3400-\u9fff]", label):
         label = {"en-US": "the selected field", "it-IT": "il campo selezionato"}[locale]
     return codes, label, group
@@ -389,6 +517,13 @@ def _column_label(column: str, locale: str) -> str:
     return translated[locale == "it-IT"] if translated else column
 
 
+def _localize_header_units(column, locale):
+    if locale == "zh-CN":
+        return column
+    return re.sub(r"([（(])\s*(公斤|千克|吨|元|件|箱)\s*([）)])",
+                  lambda match: match[1] + _UNITS[match[2]][locale == "it-IT"] + match[3], column)
+
+
 def _chart(kind, title, metric, unit, values):
     option = {
         "title": {"text": title}, "tooltip": {"trigger": "axis"},
@@ -415,6 +550,270 @@ def upload_missing_field_blocks(missing, question, frame, field_meta, locale):
     candidates = [name for name in frame if _metric_base(name).casefold() in _PRODUCTION_HEADERS]
     metric = candidates[0] if len(candidates) == 1 else None
     return missing_field_blocks(missing, question, names, locale, metric=metric, has_date=bool(date_col))
+
+
+
+_PRODUCTION_MENTION = re.compile(
+    r"(?<![好不良次废])产量|生产(?:了|出)?|产[得了]|\b(?:production quantity|production(?: output)?|outputs?|"
+    r"(?:quantity )?produced|produce|(?:we )?make|produzione|quantità prodotta|(?:si )?producono|"
+    r"(?:si (?:è )?|abbiamo |hanno |è stato )prodotto)\b", re.I,
+)
+_GROUP_SCOPES = {
+    "month": r"按月(?:份)?|(?:每|各)月|\b(?:monthly|month by month|(?:by|per|for each|each) month|per (?:ogni )?mese|mese per mese)\b",
+    "week": r"按周|(?:每|各)周|\b(?:weekly|week by week|(?:by|per|for each|each) week|per (?:ogni )?settimana|settimana per settimana)\b",
+    "product": (
+        r"(?:按|各|每)(?:个|种|一)?产品|逐产品|分产品(?:看)?|\b(?:product by product|(?:by|per|for each|each|for every) products?|"
+        r"per (?:ogni |ciascun )?prodott[oi]|(?:ogni|ciascun) prodotto|prodotto per prodotto)\b"
+    ),
+}
+_CHINESE_MONTHS = dict(zip("一 二 三 四 五 六 七 八 九 十 十一 十二".split(), range(1, 13)))
+_CHINESE_MONTH = re.compile(r"(十二|十一|十|[一二三四五六七八九])月份?")
+_SEPARATE_MONTHS = re.compile(
+    r"这[两几]个月.*各|\b(?:each of (?:the )?(?:two )?months|(?:i )?due mesi separatament[eo])\b", re.I,
+)
+# After consuming the metric and scope, unexplained words can change the
+# selection. Only grammatical and presentation words may remain.
+_DAILY_FILLER = re.compile(
+    r"请问|请|麻烦|给我|帮我|看看|告诉我|算一下|算出|计算|查看|列出|分别|各自|一共|整体|总体|总的|全表|"
+    r"当前(?:选中)?(?:的)?表(?:格)?(?:中|里)?|所选(?:的)?表(?:格)?(?:中|里)?|这张表(?:中|里)?|"
+    r"(?:有|实际)记录的(?:日期|日子|天)?|所有产品|所有|全体|多少|什么|哪些|哪一个|是多少|是|值|的|和|与|及|为|呢|达到|出现|落在|"
+    r"找出|统计|日子|日期|一天|每日|每天|高点|低点|给出|显示|报一下|合起来|加起来|相加|"
+    r"先把|把|平均下来|下来|之后|后|能|做了|又|产品合计|总共|那天|具体|何时|"
+    r"\b(?:what|which|how|much|was|were|is|are|the|an|and|both|of|for|on|in|across|per|"
+    r"all|overall|whole|combined|entire|together|at|with|had|has|have|did|does|it|we|"
+    r"get|got|show|give|calculate|compute|tell|me|please|report|find|want|see|out|"
+    r"do|could|can|you|our|many|when|within|separately|list|to see|average day|typical day|calendar|specific|"
+    r"recorded|observed|values?|figures?|numbers?|totals?|level|amount|dates?|days?|came|reached|"
+    r"selected|current|uploaded|table|sheet|data|dataset|records|then|respectively|listed|kg|"
+    r"qual|quale|quali|che|quanto|quanta|quante|quant[oi]|è|era|sono|stato|stata|stati|state|ha|hanno|"
+    r"avuto|raggiunto|registrat[oaie]|risultat[oi]|risulta|il|lo|la|gli|le|un[oa]?|e|di|dei|delle|"
+    r"del|della|dell|al|alla|per|tra|su|in|nel|nella|nei|con|"
+    r"complessiv[oaie]|global[ei]|totali?|insieme|tutt[oaie]|giorn[oi]|date|data|valor[ei]|"
+    r"indica|dammi|dimmi|mostra|calcola|calcolare|vorrei|sapere|vedere|tabella|selezionat[oaie]|quando|"
+    r"periodo|registrazioni|rispettivamente|vale|abbiamo|prodotto|prodott[ei]|qualche|separatamente)\b", re.I,
+)
+
+
+def _remove_daily_scope(question, filters, frame, roles):
+    """Consume only explicit equality restrictions with a verifiable field and value."""
+    if not isinstance(filters, list) or len(filters) > 1:
+        raise PlanError("Unverified daily filters")
+    if not filters:
+        return question, frame, []
+    f = filters[0]
+    if (not isinstance(f, dict) or set(f) != {"col", "op", "value"} or f["op"] != "=="
+            or not isinstance(f["col"], str) or f["col"] not in frame
+            or not isinstance(f["value"], str) or not f["value"].strip()):
+        raise PlanError("Unverified daily filter")
+    col, value = f["col"], f["value"]
+    name = re.escape(col)
+    product_cols = {*_semantic_columns(frame.columns, "product"),
+                    *(name for name in frame if name.casefold() in _PRODUCT_CODES)}
+    if col in product_cols:
+        with_value = [name for name in product_cols if frame[name].astype("string").str.strip().isin([value, f"#{value}"]).any()]
+        if with_value == [col]:
+            name = rf"(?<!\w){name}(?![A-Za-z])|{_PRODUCT_GROUP}"
+    if col.isascii() and "|" not in name:
+        name = rf"(?<!\w){name}(?![A-Za-z])"
+    literal = re.escape(value)
+    value_pattern = literal + r"(?![A-Za-z0-9_])"
+    scopes = [
+        rf"(?:(?:looking at|se considero)\s+)?(?:(?:only|solo)\s+)?(?:for\s+|per\s+|仅(?:限|看|算)?|只(?:限|看|算)?|限)?"
+        rf"(?:(?:the|il)\s+)?(?:{name})\s*(?:=\s*|为\s*)?(?P<value>{value_pattern})(?:\s+alone\b)?",
+    ]
+    if col in product_cols and '|' in name:
+        scopes.append(rf"(?:仅|只)(?:限|看|算)?\s*(?P<value>{value_pattern})\s*产品")
+    matches = [match for expression in scopes for match in re.finditer(expression, question, flags=re.I)]
+    if len(matches) != 1:
+        raise PlanError("Daily filter not stated in the question")
+    tail = question[matches[0].start("value"):].casefold()
+    # Preserve complete source literals, including punctuation and Unicode.
+    source_values = frame[col].astype("string").str.strip().dropna().unique()
+    if any(len(candidate) > len(value) and candidate.casefold().startswith(value.casefold())
+           and tail.startswith(candidate.casefold()) for candidate in source_values):
+        raise PlanError("The daily filter is only a prefix of a source value")
+    f = validate_plan({"filters": filters}, frame)["filters"][0]
+    role = roles.get(col)
+    matched = _apply_filter(frame, f, strict_values=True, role=role,
+                            hash_escaped=hash_escaped_column(frame[col], role))
+    start, end = matches[0].span()
+    return f"{question[:start]} {question[end:]}", frame.loc[matched], [f"{col} = {value}"]
+
+
+def _daily_calendar_scope(bare, question, bucket):
+    def normalize(text):
+        return _CHINESE_MONTH.sub(lambda match: f"{_CHINESE_MONTHS[match[1]]}月", text)
+
+    normalized = normalize(bare)
+    calendars = list(_CALENDAR.finditer(normalized))
+    periods = []
+    for i, calendar in enumerate(calendars):
+        year, month, day = _calendar_parts(calendar)
+        if calendar["month_name"] and not (year or day):
+            prefix = normalized[:calendar.start()]
+            suffix = normalized[calendar.end():]
+            preceding_month = i > 0 and re.fullmatch(r"\s*(?:and|e)\s*", normalized[calendars[i-1].end():calendar.start()], re.I)
+            if not preceding_month and not re.search(r"\b(?:in|within|during|for|of|a|ad|di|nel|per)\s*$", prefix, re.I) and not (
+                not prefix.strip() and re.match(r"\s*[,.:]", suffix)
+            ):
+                raise PlanError("Ambiguous named month")
+        try:
+            date(year or 2000, month, day or 1)
+        except ValueError as error:
+            raise PlanError("Invalid daily calendar range") from error
+        periods.append((year, month, day))
+    separate = _SEPARATE_MONTHS.search(question)
+    if len(periods) > 1 and (
+        bucket != "month" or not (separate or re.search(_GROUP_SCOPES["month"], question, re.I))
+        or any(day is not None for _, _, day in periods)
+        or len(set(periods)) != len(periods)
+    ):
+        raise PlanError("Ambiguous daily calendar range")
+    if calendars:
+        # Keep the calendar preposition tied to its literal, so isolated A/I
+        # tokens cannot disappear as articles when they might be product codes.
+        question = re.sub(rf"\b(?:a|ad)\s+(?=(?:{_MONTH_NAME})\b)", "", question, flags=re.I)
+        question = _CALENDAR.sub(" ", normalize(question))
+    if separate:
+        question = re.sub(r"这[两几]个月|(?<=天)各|\b(?:prendendo )?(?:i )?due mesi separatament[eo]\b",
+                          " ", question, flags=re.I)
+    return question, calendars, periods, bool(separate)
+
+
+def validate_daily_plan(plan, question, frame, field_meta):
+    """Bind the proposed daily operation and its entire scope to the question."""
+    if frame.empty or not frame.columns.is_unique:
+        raise PlanError("Empty or ambiguous daily source")
+    daily = plan.get("daily")
+    if (not isinstance(daily, dict) or set(daily) - {"metric", "stat", "bucket", "group_col", "filters"}
+            or set(plan) - {"intent", "daily", "note"}):
+        raise PlanError("A daily request needs a standalone daily plan")
+    metric, stats = daily.get("metric"), daily.get("stat")
+    bucket, group = daily.get("bucket", "none"), daily.get("group_col")
+    if not isinstance(metric, str) or metric not in frame or not isinstance(stats, list) or not all(
+        isinstance(stat, str) and stat in {"mean", "max", "min", "total"} for stat in stats
+    ):
+        raise PlanError("Unknown daily metric or statistic")
+    signals = {{"max": "high", "min": "low"}.get(stat, stat) for stat in stats}
+    if not signals or len(signals) != len(stats) or signals != _daily_stats(question):
+        raise PlanError("Daily statistics do not match the question")
+    if not _separate_daily_statistics(question, signals):
+        raise PlanError("Nested daily statistics are ambiguous")
+    if bucket not in ("none", "field", "month", "week") or (bucket != "field" and group not in (None, "")):
+        raise PlanError("Invalid daily bucket")
+    if bucket != "field":
+        group = None
+
+    roles = {f.get("original_name"): f for f in field_meta or []}
+    for col in frame:
+        if re.fullmatch(r"(?:date|data)(?: (?:di )?produzione)?", col, flags=re.I) and not roles.get(col, {}).get("is_measure"):
+            roles[col] = {**roles.get(col, {}), "original_name": col, "is_time": True}
+    dates = {col for col in frame if _has_date_role(frame[col], roles.get(col))}
+    identifiers = identifier_columns(frame.columns, field_meta, frame)
+    measures = {col for col in frame if col not in dates and col not in identifiers and (
+        is_rate_column(col) or (_ADDITIVE.search(col) and not _INTENSIVE.search(col))
+    ) and (not roles.get(col, {}).get("is_dimension") or roles[col].get("is_measure"))}
+    if metric not in measures:
+        raise PlanError("Daily metric is not additive or a source-defined ratio")
+    raw_filters = daily.get("filters")
+    remainder, scoped, filters = _remove_daily_scope(question, [] if raw_filters is None else raw_filters, frame, roles)
+    quoted = {next(v for v in match.groups() if v is not None) for match in _QUOTED.finditer(remainder)}
+    if quoted - set(frame):
+        raise PlanError("Unknown quoted daily field")
+    bare = _QUOTED.sub(" ", remainder)
+    if _DAY_SELECTION.search(bare):
+        raise PlanError("Weekday or holiday selection is not resolved")
+    production = _metric_base(metric).casefold() in _PRODUCTION_HEADERS
+    mentions = {col for col in measures if col in quoted or (
+        _metric_base(col) and _mentions(bare, _metric_base(col))
+    )}
+    production_verb = _PRODUCTION_MENTION.search(bare) or (
+        re.search(r"\byield\b", bare, re.I) and re.search(r"\b(?:kg|kilograms?)\b", bare, re.I)
+    )
+    if production and not mentions and production_verb:
+        mentions = {col for col in measures if _metric_base(col).casefold() in _PRODUCTION_HEADERS}
+    if mentions != {metric}:
+        raise PlanError("Daily metric is absent or ambiguous in the question")
+
+    remainder, calendars, periods, separate = _daily_calendar_scope(bare, remainder, bucket)
+    calendar = calendars[0] if len(calendars) == 1 else None
+    year, month, day = periods[0] if len(periods) == 1 else (None, None, None)
+    explicit_dates = {col for col in dates if col in quoted or _mentions(bare, col)}
+    date_col, _ = _date_column(frame[sorted(explicit_dates or dates)], list(roles.values()), allow_missing=True)
+    if date_col is None:
+        raise PlanError("No unique daily date field")
+
+    named = {name for name, pattern in _GROUP_SCOPES.items() if re.search(pattern, remainder, re.I)}
+    if separate:
+        named.add("month")
+    explicit_groups = {col for col in frame if col not in dates | measures and _group_requested(remainder, col)}
+    group_scope = None
+    resolved_bucket = None
+    if bucket == "field":
+        if not isinstance(group, str) or group not in frame or group in dates | measures or roles.get(group, {}).get("is_measure"):
+            raise PlanError("Daily grouping must use a source dimension")
+        if group not in identifiers and not roles.get(group, {}).get("is_dimension"):
+            if pd.api.types.is_numeric_dtype(frame[group]) or _numeric_values(frame[group].dropna()).notna().all():
+                raise PlanError("Daily grouping cannot use a numeric measure")
+        if (named == {"product"} and explicit_groups <= {group}
+                and _semantic_columns(frame.columns, "product") == [group]):
+            group_scope, resolved_bucket = _GROUP_SCOPES["product"], "product"
+        elif not named and explicit_groups == {group}:
+            resolved_bucket = "~"
+        else:
+            raise PlanError("Daily group does not match the question")
+    elif named != ({bucket} if bucket != "none" else set()) or explicit_groups:
+        raise PlanError("Daily bucket does not match the question")
+    elif bucket != "none":
+        group_scope, resolved_bucket = _GROUP_SCOPES[bucket], bucket
+    if group_scope:
+        if resolved_bucket == "product":
+            names = frame[group].astype("string").str.strip().dropna().str.casefold().unique()
+            for match in re.finditer(group_scope, remainder, flags=re.I):
+                tail = remainder[match.end():].lstrip().casefold()
+                if any(name and re.match(rf"{re.escape(name)}(?!\w)", tail) for name in names):
+                    raise PlanError("A product value is not a grouping instruction")
+        remainder = re.sub(group_scope, " ", remainder, flags=re.I)
+    remainder = re.sub(r"(?<=多少)(?:公斤|千克)|\b(?:kilograms?|chili|chilogrammi)\b", " kg", remainder, flags=re.I)
+
+    form = re.sub(r"\b(?:after (?:adding|summing) all the rows for each date|"
+                  r"una volta sommate le voci della stessa data)\b", " ", remainder, flags=re.I)
+    form = _question_form(form, metric, group, date_col, production, False)
+    if resolved_bucket == "~":
+        form = _GROUP_FIELD.sub(" ", form.replace("~", "@"))
+    form = re.sub(r"\b(?:from|dalla) (?:the |questa )?(?:uploaded |selected )?(?:table|sheet|tabella)\b",
+                  " ", form, flags=re.I)
+    if production:
+        form = _PRODUCTION_MENTION.sub(" ", form)
+        if production_verb:
+            form = re.sub(r"\byield\b", " ", form, flags=re.I)
+    form = re.sub(r"\ba\s+(?=(?:typical|recorded|average|single) day\b)|"
+                  r"\bi\s+(?=(?:want|need|would like|valori|dati|giorni|risultati)\b)", " ", form, flags=re.I)
+    form = re.sub(r"\b(?:across everything|considerando tutti i prodotti(?: insieme)?)\b", " ", form, flags=re.I)
+    form = _DAILY_PERIOD.sub(" ", form)
+    for stat in ("high", "low", "total"):
+        form = _DAILY_STATS[stat].sub(" ", form)
+    form = re.sub(r"日(?=@)", " ", form)
+    form = _DAILY_STATS["mean"].sub(" ", form)
+    form = _DAILY_FILLER.sub(" ", form)
+    if filters:
+        form = re.sub(r"它|\b(?:its|sua)\b", " ", form, flags=re.I)
+    if re.search(r"[^\s@~,.!?，。！？、:：’']", form):
+        raise PlanError("Unverified restriction or additional operation")
+    if is_rate_column(metric) and (resolved_bucket or "total" in signals):
+        raise PlanError("Unsupported grouped or summed daily ratio")
+    return dict(frame=scoped, roles=roles, metric=metric, group=group, date_col=date_col,
+                signals=signals, bucket=resolved_bucket, calendar=calendar, year=year, month=month, day=day,
+                months=periods if len(periods) > 1 else (),
+                filter_labels=[*([match[0] for match in calendars] if len(calendars) > 1 else []), *filters], form=remainder)
+
+
+def answer_daily_plan(plan, question, frame, field_meta, locale):
+    parsed = validate_daily_plan(plan, question, frame, field_meta)
+    if parsed["signals"] == {"total"} and parsed["bucket"] is None:
+        parsed["group"] = parsed["date_col"]
+    return _answer_parsed_aggregate(locale=locale, kind="daily", daily_mean="mean" in parsed["signals"],
+                                    bare=question, quoted=set(), planned=True, **parsed)
 
 
 def answer_upload_aggregate(question, frame, field_meta, locale) -> RowLevelOutcome | None:
@@ -496,7 +895,25 @@ def answer_upload_aggregate(question, frame, field_meta, locale) -> RowLevelOutc
     if anomaly and ("total" not in signals or any(_THRESHOLD_FIELD.search(name) or _REASON.search(name) for name in names)):
         return None
 
-    label = _PRODUCTION_LABELS[locale] if production else _column_label(metric, locale)
+    return _answer_parsed_aggregate(
+        frame, locale, roles=roles, metric=metric, group=group, date_col=date_col,
+        signals=signals, kind=kind, bucket=bucket, calendar=calendar[0] if calendar else None,
+        year=year, month=month, day=day, daily_mean=daily_mean, bare=bare, quoted=quoted, form=form,
+    )
+
+
+def _answer_parsed_aggregate(frame, locale, *, roles, metric, group, date_col, signals, kind, bucket,
+                             calendar, year, month, day, daily_mean, bare, quoted, form,
+                             filter_labels=(), months=(), planned=False):
+    daily = kind == "daily"
+    rate = is_rate_column(metric)
+    total = "total" in signals
+    anomaly = kind == "anomaly"
+    _, dates = _date_column(frame[[date_col]], list(roles.values()), allow_missing=True) if date_col else (None, None)
+    if (daily or anomaly or month is not None) and dates is None:
+        return None
+    production = _metric_base(metric).casefold() in _PRODUCTION_HEADERS
+    label = _PRODUCTION_LABELS[locale] if production else _column_label(_localize_header_units(metric, locale), locale)
     if daily_mean and locale != "zh-CN" and re.search(r"[\u3400-\u9fff]", label):
         label = {"en-US": "the selected metric", "it-IT": "l’indicatore selezionato"}[locale]
     text = _TEXT[locale]
@@ -513,8 +930,21 @@ def answer_upload_aggregate(question, frame, field_meta, locale) -> RowLevelOutc
 
     detail = _detail_rows(frame, metric)
     by_date = daily or anomaly or (group is not None and group == date_col)
+    nonblank = (frame[metric].notna() & frame[metric].astype(str).str.strip().ne("")) if daily_mean and not rate else None
     if dates is not None and by_date:
         detail &= dates.notna()
+        if months:
+            matched = pd.Series(False, index=frame.index)
+            for selected_year, selected_month, _ in months:
+                selected = detail & dates.dt.month.eq(selected_month)
+                if nonblank is not None:
+                    selected &= nonblank
+                if selected_year is not None:
+                    selected &= dates.dt.year.eq(selected_year)
+                if not selected.any() or dates[selected].dt.year.nunique() != 1:
+                    return None
+                matched |= selected
+            detail &= matched
         if month is not None:
             detail &= dates.dt.month.eq(month)
             if year is None and dates[detail].dt.year.nunique() > 1:
@@ -523,13 +953,13 @@ def answer_upload_aggregate(question, frame, field_meta, locale) -> RowLevelOutc
             detail &= dates.dt.year.eq(year)
         if day is not None:
             detail &= dates.dt.day.eq(day)
-    if daily_mean and not rate:
+    if nonblank is not None:
         # Blank measurements contribute neither a value nor a recorded day.
-        detail &= frame[metric].notna() & frame[metric].astype(str).str.strip().ne("")
+        detail &= nonblank
     source = frame.loc[detail]
     if source.empty:
         return RowLevelOutcome("text_listing", message("no_values"))
-    if daily and not daily_mean and not dates[detail].duplicated().any():
+    if daily and not daily_mean and not planned and not dates[detail].duplicated().any():
         return None  # The existing daily path already handles one observation per day.
 
     header_units = list(_UNIT_IN_FIELD.finditer(metric))
@@ -543,11 +973,8 @@ def answer_upload_aggregate(question, frame, field_meta, locale) -> RowLevelOutc
         unit = units.iloc[0]
     if re.search(r"(?<!\w)kg\b", form, re.I) and unit.casefold() not in {"kg", "公斤", "千克"}:
         return None  # The direct path cannot convert an explicitly requested unit.
-    if daily_mean and locale != "zh-CN" and re.search(r"[\u3400-\u9fff]", unit):
-        translated = ANSWER_TERMS.get(unit)
-        if translated is None:
-            return None
-        unit = translated[locale == "it-IT"]
+    if locale != "zh-CN" and unit in _UNITS:
+        unit = _UNITS[unit][locale == "it-IT"]
 
     def formatted(value, value_unit=unit):
         if isinstance(value, Fraction):
@@ -566,8 +993,14 @@ def answer_upload_aggregate(question, frame, field_meta, locale) -> RowLevelOutc
         if date_range:
             distinct = len(set(days))
             items.append({"type": "note", "text": message("range", start=date_range[0], end=date_range[1], count=distinct)})
-        selected_calendar = calendar[0][0] if calendar else ""
-        items.append(blocks.calculation(input_fields, operation, len(source), date_range,
+        selected_calendar = ", ".join([*([calendar[0]] if calendar else []), *filter_labels])
+        if selected_calendar and planned:
+            prefix = {"zh-CN": "筛选范围", "en-US": "Filters", "it-IT": "Filtri"}[locale]
+            scope_note = f"{prefix}: {_display_label(selected_calendar)}"
+            lines.append(scope_note)
+            items.append({"type": "note", "text": scope_note})
+        items.append(blocks.calculation([_localize_header_units(field, locale) for field in input_fields],
+                                        operation, len(source), date_range,
                                         dated=by_date, calendar_filter=selected_calendar))
         body = "\n".join(lines)
         payload = blocks.payload(heading, items)
@@ -587,6 +1020,38 @@ def answer_upload_aggregate(question, frame, field_meta, locale) -> RowLevelOutc
         if resolved_group:
             input_fields.append(resolved_group)
         daily_totals = amounts.groupby([keys, groups]).sum()
+        monthly = bool(re.fullmatch(_MONTH_GROUP, bucket))
+        weekly = bool(re.fullmatch(_WEEK_GROUP, bucket))
+        temporal = monthly or weekly
+        if planned and signals != {"mean"}:
+            lines, charts, items, summaries = [], [], [], []
+            for stat, aggregator in _DAY_AGGREGATORS.items():
+                if stat not in signals:
+                    continue
+                grouped = daily_totals.groupby(level=0)
+                values = {key: aggregator(series) for key, series in grouped}
+                if stat == "mean":
+                    title = _GROUP_MEAN_TEXT[locale][0].format(group=group_label, metric=label)
+                else:
+                    title = text[stat].format(metric=label, value="", days="").split(":")[0].split("：")[0]
+                    title += f" · {group_label}"
+                lines.append(_display_label(title))
+                _, table = blocks.grouped(title, group_label, values, time_series=temporal)
+                summaries.append(title)
+                items.append(table)
+                charts.append(_chart("bar", title, label, unit, values))
+                dates_by_group = []
+                for key, series in grouped:
+                    suffix = ""
+                    if stat in {"high", "low"}:
+                        winners = series[series.eq(values[key])].index.get_level_values(1).tolist()
+                        suffix = f" ({blocks.date_context(winners)})"
+                        dates_by_group.append({"label": key, "values": winners})
+                    lines.append(f"{_display_label(key)}: {formatted(values[key])}{suffix}")
+                if dates_by_group:
+                    items.append({"type": "details", "kind": "dates", "title": title, "items": dates_by_group})
+            heading = conclusion(" · ".join(summaries))
+            return answered(lines, charts, heading, items, "group_daily", groups)
         headings, day_count, *_ = _GROUP_MEAN_TEXT[locale]
         title = headings.format(group=group_label, metric=label)
         lines = [_display_label(title)]
@@ -596,9 +1061,6 @@ def answer_upload_aggregate(question, frame, field_meta, locale) -> RowLevelOutc
             averages[key] = _mean_of_days(values)
             counts[key] = len(values)
             lines.append(f"{_display_label(key)}: {formatted(averages[key])} ({day_count.format(count=counts[key])})")
-        monthly = bool(re.fullmatch(_MONTH_GROUP, bucket))
-        weekly = bool(re.fullmatch(_WEEK_GROUP, bucket))
-        temporal = monthly or weekly
         heading, table = blocks.grouped(label, group_label, averages, time_series=temporal, counts=counts)
         items = [table]
         if temporal and any(count < (monthrange(*map(int, key.split("-")))[1] if monthly else 7)
@@ -613,7 +1075,7 @@ def answer_upload_aggregate(question, frame, field_meta, locale) -> RowLevelOutc
         totals = {strip_code_hash(code) if strip_hash else code: value
                   for code, value in amounts.groupby(codes.astype(str)).sum().items()}
         grand_total = amounts.sum()
-        generic_date = group == date_col and group not in quoted and _GROUP_BY_DAY.search(bare)
+        generic_date = group == date_col and (planned or (group not in quoted and _GROUP_BY_DAY.search(bare)))
         group_label = _DATE_LABELS[locale] if generic_date else _column_label(group, locale)
         lines = [message("grouped", group=_display_label(group_label))]
         shares = {}
@@ -667,7 +1129,7 @@ def answer_upload_aggregate(question, frame, field_meta, locale) -> RowLevelOutc
             metric_label = summary.removesuffix(value_text).rstrip(" ：:")
         metrics.append(blocks.metric(metric_label, value, blocks.date_context(dates) if dates else None))
 
-    if total and not rate and (not daily or "all_rows" in signals or _TOTAL_LABEL.search(bare)):
+    if total and not rate and (planned or not daily or "all_rows" in signals or _TOTAL_LABEL.search(bare)):
         add_metric("total", amounts.sum())
     if daily and "mean" in signals:
         # For rates the period result uses the original denominator weights.

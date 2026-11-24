@@ -3286,10 +3286,12 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             _rl_fm = field_meta if 'field_meta' in locals() else None
             full_source = False
             from smartbi.services.upload_daily_ask import (
-                cached_upload_aggregate, grouped_daily_refusal, grouped_daily_request, upload_missing_field_blocks,
+                cached_upload_aggregate, daily_followup, daily_refusal, daily_request, upload_missing_field_blocks,
+                single_row_day_lookup,
             )
 
-            _grouped_daily = upload_grounding and grouped_daily_request(request.effective_query or "")
+            daily_question = None
+            row_cache_fields = {}
             if request.effective_query:
                 try:
                     from smartbi.services.row_level_qa import (
@@ -3309,6 +3311,15 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                                 _rl_conn, row_upload_id, trusted_factory_id
                             )
                             full_source = True
+                    if upload_grounding and full_source:
+                        if daily_request(request.effective_query) and not single_row_day_lookup(
+                            request.effective_query, _rl_df, _rl_fm,
+                        ):
+                            daily_question = request.effective_query
+                        elif chat_session_parent:
+                            daily_question = daily_followup(
+                                request.effective_query, chat_session_parent.get("parent_query") or "",
+                            )
                     row_data_version = fingerprint(_rl_df.to_dict("records")) if cache_scope is not None else None
 
                     async def _rl_llm(_p: str, _s: str) -> str:
@@ -3326,24 +3337,25 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                             row_cache_fields["cacheToken"] = value["cacheToken"]
                         return value["answer"]
 
-                    row_cache_fields = {}
                     _rl_out = None
-                    if upload_grounding and full_source and not chat_session_parent:
+                    if upload_grounding and full_source and (not chat_session_parent or daily_question == request.effective_query):
                         _rl_out, direct_cache_fields = await cached_upload_aggregate(
                             request.effective_query, _rl_df, _rl_fm, locale, cache_scope, row_upload_id, row_data_version,
                         )
                         _upload_aggregate_answer = _rl_out is not None
                         if _upload_aggregate_answer:
                             row_cache_fields.update(direct_cache_fields)
-                    if _rl_out is None and not _grouped_daily:
+                    if _rl_out is None and daily_question != "":
                         _rl_out = await _rl_answer(
-                            request.effective_query, _rl_df, _rl_names(_rl_fm, _rl_df), _rl_llm,
+                            daily_question or request.effective_query, _rl_df, _rl_names(_rl_fm, _rl_df), _rl_llm,
                             field_meta=_rl_fm,
                             upload_key=(trusted_factory_id, _question_chart_upload_id)
                             if use_legacy_cache and _question_chart_upload_id is not None else None,
+                            daily_locale=locale if daily_question is not None else None,
                         )
-                    if _rl_out is None:
-                        _rl_out = grouped_daily_refusal(locale)
+                    if daily_question is not None:
+                        if _rl_out is None or not (_rl_out.answer or _rl_out.blocks or _rl_out.kind == "text_listing"):
+                            _rl_out = daily_refusal(daily_question or request.effective_query, locale)
                         _upload_aggregate_answer = True
                     if _rl_out.kind == "refuse":
                         refusal_blocks = upload_missing_field_blocks(
@@ -3385,8 +3397,8 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     )
                     _rl_active = True
 
-            if _grouped_daily and _rl_text_answer is None:
-                _rl_text_answer = grouped_daily_refusal(locale).text
+            if daily_question is not None and _rl_text_answer is None:
+                _rl_text_answer = daily_refusal(daily_question or request.effective_query, locale).text
                 _upload_aggregate_answer = True
 
             # Bug #19 fix (Apr 17 2026): inject authoritative full-data aggregates

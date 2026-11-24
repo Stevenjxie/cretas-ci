@@ -20,6 +20,7 @@ _COPY = {
         "total": "明细行求和。", "group": "按组对明细求和。",
         "group_share": "按组对明细求和，再除以全部明细合计得到占比。",
         "group_mean": "先对组内同一天求和，再除以该组有记录的天数。",
+        "group_daily": "先汇总组内每天的记录，再计算所问统计值。",
         "daily": "先汇总每天的记录，再按所问指标求日均或极值。",
         "ratio": "分别汇总分子和分母后计算比率。",
         "missing": "当前数据源没有「{field}」，无法回答。",
@@ -37,6 +38,7 @@ _COPY = {
         "total": "Sum the detail rows.", "group": "Sum the detail rows within each group.",
         "group_share": "Sum the detail rows within each group, then divide by the overall total for each share.",
         "group_mean": "Sum the rows for each day within a group, then divide by that group's recorded days.",
+        "group_daily": "Sum each day's records within the group, then calculate the requested statistics.",
         "daily": "Sum each day's records, then calculate the requested average or extreme.",
         "ratio": "Sum the numerator and denominator separately before dividing.",
         "missing": "The data source does not contain {field}, so the question cannot be answered.",
@@ -54,6 +56,7 @@ _COPY = {
         "total": "Somma delle righe di dettaglio.", "group": "Somma delle righe di dettaglio per gruppo.",
         "group_share": "Somma per gruppo divisa per il totale di tutte le righe di dettaglio.",
         "group_mean": "Somma prima le righe per giorno all'interno del gruppo, poi dividi per i giorni registrati nel gruppo.",
+        "group_daily": "Somma i dati di ogni giorno nel gruppo, poi calcola le statistiche richieste.",
         "daily": "Somma i dati di ogni giorno, poi calcola la media o l'estremo richiesto.",
         "ratio": "Somma separatamente numeratore e denominatore prima di calcolare il rapporto.",
         "missing": "La fonte non contiene {field}, quindi non è possibile rispondere.",
@@ -181,7 +184,7 @@ def missing_field_blocks(missing, question, fields, locale, *, metric=None, has_
 async def cached_upload_answer(scope, question, upload_id, data_version, field_meta, generate):
     """Version only the deterministic response cache, leaving text caches readable."""
     key = result_key(scope, "chat-upload-direct", (upload_id, data_version, field_meta),
-                     prompt_version=f"blocks-{SCHEMA}", model_version="deterministic-v2", question=question)
+                     prompt_version=f"blocks-{SCHEMA}", model_version="deterministic-v3", question=question)
 
     async def compute():
         outcome = generate()
