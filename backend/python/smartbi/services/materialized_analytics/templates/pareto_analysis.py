@@ -52,7 +52,7 @@ class ParetoAnalysis(AnalysisTemplate):
 
     @property
     def title(self) -> str:
-        return "帕累托 80/20 分析"
+        return "哪些项目贡献最多"
 
     def applies(self, schema: DataSchema) -> bool:
         return bool(schema.dimensions) and schema.primary_measure is not None

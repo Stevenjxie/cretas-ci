@@ -202,6 +202,7 @@ export function chatAnalysisStream(
     // Caller manages lifecycle via sessionStorage + reset button.
     sessionId?: string;
     turnId?: string;
+    templateCode?: string;
   },
   callbacks: ChatStreamCallbacks,
 ): AbortController {
@@ -216,6 +217,7 @@ export function chatAnalysisStream(
     sheet_id: params.uploadId || undefined,
     session_id: params.sessionId || undefined,
     turn_id: params.turnId,
+    template_code: params.templateCode,
     context: params.history && params.history.length > 0
       ? { history: params.history }
       : undefined,

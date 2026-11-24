@@ -68,7 +68,7 @@ class AnomalyDetection(AnalysisTemplate):
             )
         return TemplateResult(
             code=self.code, title=self.title,
-            data={"outliers": outliers, "stats": stats, "sigma": self.SIGMA},
+            data={"measure": measure, "outliers": outliers, "stats": stats, "sigma": self.SIGMA},
             chart_config=None,  # table only, no chart
             kpis={
                 "outlier_count": len(outliers),

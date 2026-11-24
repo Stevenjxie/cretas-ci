@@ -63,7 +63,7 @@ class DefectRateTopN(AnalysisTemplate):
 
     @property
     def title(self) -> str:
-        return "不良率 Top N (工序/产品/批次)"
+        return "不良率最高的几项"
 
     def applies(self, schema: DataSchema) -> bool:
         field_names = {f.name for f in schema.fields}

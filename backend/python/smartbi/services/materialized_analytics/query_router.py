@@ -251,3 +251,35 @@ def format_cached_as_sse(template_result: Dict, query: str, intent_signals: Opti
         "title": template_result.get("title", ""),
         "data": data,
     }
+
+
+def format_selected_template(template_result: Dict) -> Dict:
+    """Describe the fields actually used by a shortcut's materialized result."""
+    from smartbi.services.question_chart import normalize_cached_charts
+
+    payload = format_cached_as_sse(template_result, "")
+    charts = normalize_cached_charts(payload["charts"])
+    data = payload["data"]
+    code = payload["template_code"]
+    measure = data.get("measure")
+    dimension = data.get("primary_dim") or data.get("dim") or data.get("dim_col")
+    if code == "defect_rate_top_n":
+        measure = "不良率"
+    if code == "monthly_trend" and charts:
+        measure = charts[0]["option"].get("yAxis", {}).get("name")
+        dimension = data.get("time_column") or "时间"
+    if code == "anomaly_detection":
+        dimension = "逐行记录"
+        if not measure:
+            # Older rows only retain the measure name in the stored narrative.
+            payload["answer"] = f"按逐行记录检查异常。\n\n{payload['answer']}"
+    if measure and dimension:
+        scope = {"measure": measure, "dimension": dimension}
+        payload["answer"] = f"按「{dimension}」统计，指标为「{measure}」。\n\n{payload['answer']}"
+        for chart in charts:
+            title = f"{chart['title']} · {dimension} / {measure}"
+            option = chart["option"]
+            chart.update(title=title, template_scope=scope,
+                         option={**option, "title": {**option.get("title", {}), "text": title}})
+    payload["charts"] = charts
+    return payload

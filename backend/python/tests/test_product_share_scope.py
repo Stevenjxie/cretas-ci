@@ -1,4 +1,7 @@
-"""Product-share scope and cache parity with origin/main 253b32390d."""
+"""Product-share scope and cache parity with origin/main 253b32390d.
+
+B392 bumped the prompt version, so the SSE keys differ from that commit. Payload and legacy keys stay identical.
+"""
 import hashlib
 import json
 import os
@@ -129,7 +132,7 @@ async def test_existing_nonempty_blocks_and_chart_are_replayed_from_the_main_key
     def seed_main(scope, surface, data, **kwargs):
         if surface == "chat-general-sse":
             main_data = data[:-1] if data[-1] == "share-v2" else data
-            key = original_key(scope, surface, main_data, **{**kwargs, "prompt_version": "chat-general-sse-v3"})
+            key = original_key(scope, surface, main_data, **{**kwargs, "prompt_version": "chat-general-sse-v4"})
             cache.values[key.field] = ("from-main", payload)
         return original_key(scope, surface, data, **kwargs)
 
@@ -146,7 +149,7 @@ async def test_exact_share_adds_only_the_sse_key_suffix(monkeypatch, locale, que
     _, _, sse = await _ask_with_sse_key(monkeypatch, locale, query)
     (actual, scope, data, kwargs), = sse
     assert data[-1] == "share-v2"
-    assert kwargs["prompt_version"] == "chat-general-sse-v3"
+    assert kwargs["prompt_version"] == "chat-general-sse-v4"
     assert actual != chat.result_key(scope, "chat-general-sse", data[:-1], **kwargs).field
 
 
@@ -194,7 +197,7 @@ async def test_nonstream_legacy_adds_marker_only_for_exact_share(monkeypatch, qu
     result = await chat._general_analysis(request, web_request, "zh-CN", "TEST", None, {})
     assert result.answer == "cached"
     (name, parts, actual), = calls
-    assert name == ("general_analysis_v3" if fallback else "general_analysis")
+    assert name == "general_analysis_v4"
     assert parts.pop("share_version", None) == ("share-v2" if exact else None)
     assert (actual != make_key(name, **parts)) is exact
 

@@ -126,6 +126,7 @@ import AIQuery from '../AIQuery.vue';
 import ChartInsightProvider from '../components/ChartInsightProvider.vue';
 import { usePermissionStore } from '@/store/modules/permission';
 import { logFeedback } from '@/api/smartbi';
+import { listFactoryTemplates } from '@/api/smartbi/materialized';
 import { executeIntent } from '@/api/smartbi/intent-chat';
 
 const globalStubs = {
@@ -172,6 +173,39 @@ function insightText(w: VueWrapper): string {
   expect(findings.length).toBeGreaterThan(0); // 必然出现: 饼图下一定有一句分析
   return findings.map((f) => f.text()).join('\n');
 }
+
+it('only the recommendation click sends the template code and shows the chart scope', async () => {
+  vi.mocked(listFactoryTemplates).mockResolvedValueOnce({
+    success: true,
+    factoryId: 'F006',
+    count: 1,
+    templates: [{ code: 'top_n_by_dim', title: '旧模板标题', isRecommended: true, materializationCount: 1 }],
+  });
+  replyCharts = [{
+    ...SHARE_PIE,
+    template_scope: { dimension: '规格', measure: '销量' },
+  }];
+  const w = await askShareAs('factory_super_admin');
+  try {
+    expect(chatAnalysisStreamMock.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ templateCode: undefined }));
+    const chip = w.get('.recommend-chip');
+    expect(chip.text()).toBe('排名前几');
+    await chip.trigger('click');
+    await flushPromises();
+    expect(chatAnalysisStreamMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ query: '排名前几', templateCode: 'top_n_by_dim' }), expect.any(Object),
+    );
+    expect(w.get('.chart-template-scope').text()).toBe('按「规格」统计，指标为「销量」。');
+    const vm = w.vm as unknown as Vm;
+    vm.inputQuery = '排名前几';
+    await vm.handleSendMessage();
+    expect(chatAnalysisStreamMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ query: '排名前几', templateCode: undefined }), expect.any(Object),
+    );
+  } finally {
+    w.unmount();
+  }
+});
 
 const fetchChartFacts = vi.fn<typeof fetch>();
 type FactRequest = {

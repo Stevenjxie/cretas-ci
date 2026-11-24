@@ -78,8 +78,8 @@ export interface ListFactoryTemplatesResponse {
 /**
  * 措施③ "猜你想问" guidance: list the analysis templates that already have
  * materialized (pre-computed) results for the current factory, ordered by
- * popularity (top 3 flagged is_recommended). Clicking a chip pins the user's
- * input to a known template phrase → hits the materialized cache (0 token).
+ * popularity (top 3 flagged is_recommended). Clicking a chip sends its
+ * template code with the Ask request to select the materialized result.
  */
 export function listFactoryTemplates(): Promise<ListFactoryTemplatesResponse> {
   const factoryId = getFactoryId();

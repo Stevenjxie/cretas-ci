@@ -818,11 +818,11 @@ async function loadRecommendTemplates() {
   }
 }
 
-// 点击推荐 chip → 用模板标题填入并自动提交 (走现有 chatAnalysisStream 命中物化缓存).
+// 快捷按钮用稳定编号选择物化结果，文案只用于显示。
 function handleRecommendChip(t: FactoryTemplate) {
   if (isTyping.value) return;
   inputQuery.value = recommendChipLabel(t);
-  void sendMessage(recommendationLabel(t));
+  void sendMessage(recommendationLabel(t), t.code);
 }
 
 function recommendationLabel(chip: FactoryTemplate): string {
@@ -1788,14 +1788,18 @@ function canPageMessage(message: ChatMessage): boolean {
 function sendPage(message: ChatMessage, action: PageAction) {
   if (isTyping.value || !authStore.factoryId || !message.pagination || !canPageMessage(message)) return;
   const label = t(action === 'NEXT' ? 'common.ask.nextPage' : 'common.ask.previousPage');
-  void sendMessage(label, { action, token: message.pagination.token, sessionId: message.pagination.sessionId });
+  void sendMessage(label, undefined, { action, token: message.pagination.token, sessionId: message.pagination.sessionId });
 }
 
-async function sendMessage(displayLabel?: string, pageRequest?: { action: PageAction; token: string; sessionId: string }) {
+async function sendMessage(
+  displayLabel?: string,
+  templateCode?: string,
+  pageRequest?: { action: PageAction; token: string; sessionId: string },
+) {
   const query = pageRequest ? displayLabel : inputQuery.value.trim();
   if (!query) return;
   // P1: try local glossary/chartGuide answer first (0 LLM).
-  if (!pageRequest && tryLocalMetaAnswer(query)) return;
+  if (!pageRequest && !templateCode && tryLocalMetaAnswer(query)) return;
 
   // Cancel any in-flight stream
   if (activeStreamController) {
@@ -1838,7 +1842,7 @@ async function sendMessage(displayLabel?: string, pageRequest?: { action: PageAc
   // ── AI Chat Unification primary route: try Java AIIntentService first.
   // Falls through to Python chatAnalysisStream only when Java didn't help
   // AND user has a data source loaded.
-  const intentResult = await tryJavaIntentChat(query, assistantId, pageRequest);
+  const intentResult = templateCode ? undefined : await tryJavaIntentChat(query, assistantId, pageRequest);
   if (intentResult === 'handled') {
     pendingOwnerActionScenario.value = '';
     isTyping.value = false;
@@ -1859,6 +1863,7 @@ async function sendMessage(displayLabel?: string, pageRequest?: { action: PageAc
 
   const requestParams = {
     query,
+    templateCode,
     data: currentData.value.length > 0 ? currentData.value : undefined,
     fields: currentFields.value.length > 0 ? currentFields.value : undefined,
     table_type: currentTableType.value || undefined,
@@ -2885,6 +2890,10 @@ function handleKeydown(event: KeyboardEvent) {
                   <div :id="`chart-${message.id}`" class="chart-container"></div>
                 </div>
                 <!-- Chart Insight for single-chart message (bar/line/pie wired; exotic→null→renders nothing) -->
+                <p v-if="isCompleteAnswer(message) && !answerTable(message.blocks) && message.chartConfig?.template_scope"
+                   class="chart-template-scope">
+                  {{ t('common.ask.templateScope', message.chartConfig.template_scope) }}
+                </p>
                 <ChartInsightProvider
                   v-if="isCompleteAnswer(message) && !answerTable(message.blocks) && message.chartConfig?.option"
                   :key="`insight-${message.id}-${message.sourceUploadId ?? 'all'}`"

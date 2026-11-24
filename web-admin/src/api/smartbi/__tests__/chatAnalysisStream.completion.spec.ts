@@ -35,10 +35,13 @@ it.each([
       onDone: () => resolve('done'),
       onError: () => resolve('error'),
     };
-    chatAnalysisStream({ query: '请概述源表记录。', turnId: 'stable-turn' }, callbacks);
+    const templateCode = terminal === 'done' ? 'top_n_by_dim' : undefined;
+    chatAnalysisStream({ query: '请概述源表记录。', turnId: 'stable-turn', templateCode }, callbacks);
   });
   await expect(outcome).resolves.toBe(terminal);
   expect(received).toEqual(chunk ? ['正在分析', '源表残片。'] : ['正在分析']);
   expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/general-analysis-stream'),
     expect.objectContaining({ body: expect.stringContaining('"turn_id":"stable-turn"') }));
+  const [, init] = vi.mocked(fetch).mock.calls[0]!;
+  expect(JSON.parse(String(init?.body)).template_code).toBe(terminal === 'done' ? 'top_n_by_dim' : undefined);
 });

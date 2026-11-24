@@ -42,7 +42,7 @@ class TopNByDim(AnalysisTemplate):
 
     @property
     def title(self) -> str:
-        return "Top 10 维度排名"
+        return "排名前几"
 
     def applies(self, schema: DataSchema) -> bool:
         return bool(schema.dimensions) and schema.primary_measure is not None

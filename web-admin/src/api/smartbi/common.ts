@@ -439,6 +439,7 @@ export interface KPIData {
 export interface ChartConfig {
   type: 'line' | 'bar' | 'pie' | 'waterfall' | 'radar' | 'gauge' | 'scatter' | 'area' | 'bar_horizontal' | 'combination';
   title?: string;
+  template_scope?: { dimension: string; measure: string };
   option: Record<string, unknown>;
 }
 

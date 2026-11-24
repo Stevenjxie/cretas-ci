@@ -189,7 +189,7 @@ class MonthlyTrend(AnalysisTemplate):
             )
         return TemplateResult(
             code=self.code, title=self.title,
-            data={"series": series, "freq": freq_used, "aggregation": agg},
+            data={"time_column": time_col, "series": series, "freq": freq_used, "aggregation": agg},
             chart_config=chart_config,
             kpis=kpis,
             insight_text=insight_text,

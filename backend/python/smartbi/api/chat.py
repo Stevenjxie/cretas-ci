@@ -21,7 +21,7 @@ import math
 import re
 from datetime import date
 import time
-from typing import Any, AsyncGenerator, Dict, List, Optional, Sequence, Tuple
+from typing import Any, AsyncGenerator, Dict, Iterator, List, Optional, Sequence, Tuple
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request
@@ -80,7 +80,9 @@ from smartbi.services.llm_guard import (
 
 logger = logging.getLogger(__name__)
 _INCOMPLETE_ANALYSIS_NOTICE = "AI 分析未完整生成，请重试。"
+_CHINESE_ANSWER_UNAVAILABLE = "暂时无法提供可核实的中文答复，请重试。"
 _UPLOAD_LLM_SOFT_TIMEOUT_S = 25.0
+_CHAT_WRITEBACK_TIMEOUT_S = 2.5
 router = APIRouter(tags=["Chat"])
 
 
@@ -625,8 +627,7 @@ class GeneralAnalysisRequest(BaseModel):
     context: Optional[Dict[str, Any]] = Field(None, description="Additional context")
     fields: Optional[List[Dict[str, str]]] = Field(None, description="Field mappings")
 
-            # W2.2: Try template router first — if user query matches a known analysis,
-            # stream cached result (fast, deterministic) instead of invoking LLM.
+    template_code: Optional[str] = Field(None, description="Materialized analysis selected by a shortcut")
     user_id: Optional[str] = Field(None, description="User ID (Java compat)")
     session_id: Optional[str] = Field(None, description="Session ID (Java compat)")
     turn_id: Optional[UUID] = Field(None, description="Stable browser turn ID shared by retries")
@@ -1297,7 +1298,7 @@ async def _restricted_general_analysis(
         query = ""
     scope = None if _no_capture_requested(http_request) else restricted_chat_scope(http_request)
     key = result_key(scope, "chat-general-restricted", (upload_id, rows),
-                     prompt_version="v1", model_version="insights-routing-v1", question=query)
+                     prompt_version="v2", model_version="insights-routing-v1", question=query)
     rule_answer = {
         "zh-CN": (f"本次按价格权限仅分析非金额经营数据。可用样本共 {len(rows)} 条。"
                   if rows else "当前价格权限下暂无可分析的非金额经营数据。"),
@@ -1324,13 +1325,20 @@ async def _restricted_general_analysis(
                             generator.generate_text_analysis(f"{instructions}\n{prompt}"),
                         )
                         complete = is_complete_finish_reason(reason)
+                        if generated:
+                            _require_chinese_model_answer(generated, business_names(rows))
                     else:
                         generated = await collect_plain_answer(
                             generator._call_llm_stream_text, prompt, output_prompt(instructions, locale), max_tokens=1500,
                         )
                         require_language(generated, locale, names=business_names(rows))
                         complete = True
-                except (AnswerLanguageError, EgressRedactionError):
+                except AnswerLanguageError:
+                    if locale == DEFAULT_AI_LOCALE:
+                        return GeneralAnalysisResponse(success=False, answer=_CHINESE_ANSWER_UNAVAILABLE,
+                                                       error=_CHINESE_ANSWER_UNAVAILABLE)
+                    generated, complete = None, False
+                except EgressRedactionError:
                     generated, complete = None, False
                 if (complete and generated and generated.strip() and not contains_amount_label(generated)
                         and not contains_amount(generated, include_unqualified=True)):
@@ -1408,7 +1416,7 @@ async def _general_analysis(
     use_legacy_cache = (locale == DEFAULT_AI_LOCALE and not no_capture
                         and not getattr(http_request.state, "auth_method", None))
     cache_key = _make_chat_cache_key(
-        "general_analysis_v3" if request.allow_tenant_data_fallback and not request.data else "general_analysis",
+        "general_analysis_v4",
         factory_id=trusted_factory_id,
         trusted_user_id=trusted_user_key,
         trusted_role=trusted_role or "__LEAST_PRIVILEGE__",
@@ -1442,8 +1450,6 @@ async def _general_analysis(
             # >20 length was a proxy for "this is Java-injected cost text" but
             # it also discarded every genuine short user question. Relax to a
             # 2-char minimum so a real short query gets a real LLM answer; the
-            # phrase-shortcut router catches the materialized-template cases
-            # upstream, so by the time we reach here it's truly cache-miss.
             query = request.effective_query
             if query and len(query.strip()) >= 2:
                 # Use LLM to analyze the text directly
@@ -1456,6 +1462,8 @@ async def _general_analysis(
                         if locale == DEFAULT_AI_LOCALE:
                             answer, reason = await text_with_finish_reason(insight_gen.generate_text_analysis(query))
                             completed = is_complete_finish_reason(reason)
+                            if answer:
+                                _require_chinese_model_answer(answer)
                             return {"answer": answer}
                         text = await collect_plain_answer(
                             insight_gen._call_llm_stream_text, query, output_prompt(
@@ -1468,7 +1476,7 @@ async def _general_analysis(
                     key = result_key(cache_scope, "chat-general-text",
                                      (analysis_context, validated_upload_id,
                                       request.enable_thinking, request.thinking_budget),
-                                     prompt_version="chat-general-text-v1", model_version="insights-routing-v1",
+                                     prompt_version="chat-general-text-v2", model_version="insights-routing-v1",
                                      question=query)
                     generated = await cached_response(
                         key, generate_text,
@@ -1506,6 +1514,11 @@ async def _general_analysis(
                             data_context=None,
                         )
                     return response
+                except AnswerLanguageError:
+                    if locale != DEFAULT_AI_LOCALE:
+                        return GeneralAnalysisResponse(success=False, error=MESSAGES[locale]["unavailable"])
+                    return GeneralAnalysisResponse(success=False, answer=_CHINESE_ANSWER_UNAVAILABLE,
+                                                   error=_CHINESE_ANSWER_UNAVAILABLE)
                 except Exception as e:
                     if locale != DEFAULT_AI_LOCALE:
                         return GeneralAnalysisResponse(success=False, error=MESSAGES[locale]["unavailable"])
@@ -1808,6 +1821,12 @@ async def _general_analysis(
 
         # Sanitize insights to remove NaN/Infinity before JSON serialization
         insights = _sanitize_for_json(insights)
+        if locale == DEFAULT_AI_LOCALE and insights_result.get("method") == "llm":
+            try:
+                _require_chinese_model_answer(answer, business_names(data))
+            except AnswerLanguageError:
+                return GeneralAnalysisResponse(success=False, answer=_CHINESE_ANSWER_UNAVAILABLE,
+                                               error=_CHINESE_ANSWER_UNAVAILABLE)
 
         response = GeneralAnalysisResponse(
             success=True,
@@ -1882,7 +1901,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
     product_share = is_product_revenue_share(user_question)
     from smartbi.services.upload_daily_ask import upload_rollup_intent, upload_rollup_refusal
     selected_rollup = validated_upload_id is not None and not request.data and upload_rollup_intent(user_question)
-    production_synthesis = (validated_upload_id is None and not request.data and request.allow_tenant_data_fallback
+    production_synthesis = (not request.template_code and validated_upload_id is None and not request.data and request.allow_tenant_data_fallback
                             and match_factory_synthesis(user_question)
                             and await is_factory_synthesis(trusted_factory_id))
     if production_synthesis:
@@ -1945,11 +1964,17 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
         from smartbi.services.chat_session_service import ChatSessionService
         from smartbi.config import get_pg_pool
 
-        # Persist before done so a follow-up cannot race the visible answer's writeback.
-        try:
+        async def persist_turn():
             pool = await get_pg_pool()
             if pool is not None:
                 await ChatSessionService(pool).upsert(parent_answer_summary=payload["answer"], **writeback)
+
+        # Keep successful writeback ordered before done. Cancel a stalled
+        # upsert so its transaction can roll back before the stream finishes.
+        try:
+            await asyncio.wait_for(persist_turn(), timeout=_CHAT_WRITEBACK_TIMEOUT_S)
+        except asyncio.TimeoutError:
+            logger.warning("[chat-session] displayed turn writeback timed out")
         except Exception:
             logger.warning("[chat-session] displayed turn writeback failed", exc_info=True)
 
@@ -1978,28 +2003,6 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                 request_id, reason, *(stages[stage] * 1000 for stage in stages),
             )
             return {"incompleteReason": reason}
-
-        # Apr 24 2026 — C-quality.md C-rec 12 + Direction 1: extract N /
-        # frequency / role intent signals once per request, log for
-        # observability, and pass to format_cached_as_sse so cached
-        # template results honor user's requested top-N (re-slice) and
-        # annotate role mismatches. Pure regex, <1ms; safe to run always.
-        intent_signals: Dict[str, Any] = {}
-        try:
-            from smartbi.services.intent.query_intent_extractor import extract_intent
-            intent_signals = dict(extract_intent(request.effective_query or ""))
-            if intent_signals:
-                _parts = []
-                if 'n' in intent_signals:
-                    _parts.append(f"N={intent_signals['n']}")
-                if 'role' in intent_signals:
-                    _parts.append(f"role={intent_signals['role']}")
-                if 'frequency' in intent_signals:
-                    _parts.append(f"freq={intent_signals['frequency']}")
-                logger.info(f"[intent] extracted {' '.join(_parts)} from query")
-        except Exception as e:
-            logger.warning(f"[intent] extraction failed (non-fatal): {e}")
-            intent_signals = {}
 
         # Apr 26 2026 v2 conversation memory: Phase 0 session lookup. If FE sent
         # session_id, fetch parent_query + parent_answer_summary so this turn can
@@ -2068,7 +2071,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             try:
                 user_q = (request.effective_query or "").strip()
                 factory_id_hdr = trusted_factory_id
-                if user_q and factory_id_hdr:
+                if user_q and factory_id_hdr and not request.template_code:
                     from smartbi.agent.synthesis_router import match_comprehensive_synthesis
                     if (
                         production_synthesis or match_comprehensive_synthesis(user_q)
@@ -2180,6 +2183,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                 if (
                     request.allow_tenant_data_fallback
                     and not upload_id
+                    and not request.template_code
                     and user_q
                     and trusted_factory_id
                 ):
@@ -2206,338 +2210,156 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     except Exception as _ae:
                         logger.warning(f"[stream] question-matched upload select failed: {_ae}")
                         _auto_pick = None
-                # Bug G phase 2 (Apr 26 2026): template-aware upload selection.
-                # Phase 1 picked largest upload — broke for qhj where 32K 卡详情
-                # (no menu data) was largest but 6K 营业概况月报 (with menu data)
-                # was the right answer. Phase 2 routes by template availability:
-                #   query → match_template_hybrid → template_code →
-                #   SQL "which factory upload has this template materialized?" →
-                #   pick that upload (semantic match).
-                # If no template matches OR no upload has it, fall back to phase 1
-                # (largest non-empty).
-                from smartbi.services.materialized_analytics.query_router import (
-                    match_template_hybrid, format_cached_as_sse
-                )
                 from smartbi.config import get_pg_pool
                 pool = await get_pg_pool()
-                matched_code = None  # captured here so cache-serve block can reuse
-                if (
-                    request.allow_tenant_data_fallback
-                    and not upload_id
-                    and user_q
-                    and pool is not None
-                ):
-                    factory_id_for_select = trusted_factory_id
-                    if factory_id_for_select:
-                        try:
-                            # Step 1: query → template_code
-                            matched_code = await match_template_hybrid(user_q, pool)
-                            async with pool.acquire() as _conn:
-                                # Step 2: template_code → upload_id (semantic match)
-                                if matched_code:
-                                    # Phase 3 (Apr 26 2026): for top_n_by_dim, prefer
-                                    # upload whose all_dims contains a key matching
-                                    # the user's intended dim (e.g. "卖得最好的菜" →
-                                    # need upload with 商品/菜品 in all_dims, not just
-                                    # any upload with top_n_by_dim materialized).
-                                    upload_id_dim_aware = None
-                                    if matched_code == 'top_n_by_dim':
-                                        try:
-                                            from smartbi.services.materialized_analytics.query_router import (
-                                                pick_dim_from_query as _pick_dim
-                                            )
-                                            _dim_rows = await _conn.fetch(
-                                                """
-                                                SELECT a.upload_id, u.row_count,
-                                                       jsonb_object_keys(
-                                                         a.analysis_result -> 'data' -> 'all_dims'
-                                                       ) AS dim_key
-                                                FROM smart_bi_pg_analysis_results a
-                                                JOIN smart_bi_pg_excel_uploads u
-                                                  ON u.id = a.upload_id
-                                                WHERE a.factory_id = $1
-                                                  AND u.factory_id = $1
-                                                  AND a.template_code = 'top_n_by_dim'
-                                                  AND u.upload_status = 'COMPLETED'
-                                                  AND u.row_count > 0
-                                                """,
-                                                factory_id_for_select,
-                                            )
-                                            # Group by upload_id with available dims.
-                                            uploads_dims: Dict[int, List[str]] = {}
-                                            uploads_rc: Dict[int, int] = {}
-                                            for r in _dim_rows:
-                                                uid = r['upload_id']
-                                                uploads_dims.setdefault(uid, []).append(r['dim_key'])
-                                                uploads_rc[uid] = r['row_count']
-                                            # Score each upload: does its dim list contain
-                                            # something matching user intent?
-                                            best_uid = None
-                                            best_rc = 0
-                                            for uid, dims in uploads_dims.items():
-                                                picked = _pick_dim(user_q, dims)
-                                                if picked and uploads_rc[uid] > best_rc:
-                                                    best_uid = uid
-                                                    best_rc = uploads_rc[uid]
-                                            if best_uid is not None:
-                                                upload_id_dim_aware = best_uid
-                                                logger.info(
-                                                    f"[stream] dim-aware top_n_by_dim upload "
-                                                    f"{best_uid} (factory={factory_id_for_select})"
-                                                )
-                                        except Exception as _e:
-                                            logger.warning(f"[stream] dim-aware select failed: {_e}")
-
-                                    if upload_id_dim_aware is not None:
-                                        upload_id = upload_id_dim_aware
-                                    elif matched_code == 'top_n_by_dim':
-                                        # S4 audit P0 fix (Apr 26 2026): when
-                                        # dim-aware search finds no upload with
-                                        # a dim matching user intent, AND user
-                                        # has clear domain hint, force LLM
-                                        # (with v2 parent context) instead of
-                                        # falling to "largest upload" with
-                                        # mismatched dim. xmx-fu-29-2 case:
-                                        # query 'store domain' but xmx data has
-                                        # no store dim → fallback gave 订单类型
-                                        # Top 2 instead of forcing LLM.
-                                        try:
-                                            from smartbi.services.cache_intent_classifier import (
-                                                classify_query_domain as _cdom,
-                                            )
-                                            if _cdom(user_q):
-                                                logger.info(
-                                                    f"[stream] top_n_by_dim dim-aware miss + "
-                                                    f"user has domain hint → forcing LLM "
-                                                    f"(query={user_q[:30]!r})"
-                                                )
-                                                matched_code = None  # fall through to LLM
-                                        except Exception:
-                                            pass
-                                    else:
-                                        _row = await _conn.fetchrow(
-                                            """
-                                            SELECT a.upload_id
-                                            FROM smart_bi_pg_analysis_results a
-                                            JOIN smart_bi_pg_excel_uploads u
-                                              ON u.id = a.upload_id
-                                            WHERE a.factory_id = $1
-                                              AND u.factory_id = $1
-                                              AND a.template_code = $2
-                                              AND u.upload_status = 'COMPLETED'
-                                              AND u.row_count > 0
-                                            ORDER BY u.row_count DESC, u.created_at DESC
-                                            LIMIT 1
-                                            """,
-                                            factory_id_for_select, matched_code,
-                                        )
-                                        if _row:
-                                            upload_id = _row['upload_id']
-                                            logger.info(
-                                                f"[stream] template-matched upload {upload_id} "
-                                                f"(factory={factory_id_for_select}, "
-                                                f"template={matched_code})"
-                                            )
-                                # Step 3 (fallback): largest non-empty when no
-                                # template match OR matched template has no upload.
-                                #
-                                # 措施①-bug3 (May 31 2026, LLM-parity critical):
-                                # the old fallback picked the absolute largest
-                                # upload by row_count — but the largest upload
-                                # may have 0 materialized templates / 0 field
-                                # definitions (e.g. a raw dump that never finished
-                                # analysis). The LLM then gets an upload with no
-                                # usable schema → "暂无数据" dead-end, even though
-                                # a smaller-but-analyzed upload could answer.
-                                #
-                                # New: prefer the largest upload that has at least
-                                # one materialized template OR field_definitions,
-                                # so the LLM lands on data it can actually reason
-                                # over (= pure-LLM quality, not "暂无数据").
-                                # Risk#2: conservative — fall back to the old
-                                # "largest non-empty" if NO upload has any
-                                # template/fields, and log WHY either way.
-                                if not upload_id:
-                                    _row = await _conn.fetchrow(
-                                        """
-                                        SELECT u.id FROM smart_bi_pg_excel_uploads u
-                                        WHERE u.factory_id = $1
-                                          AND u.upload_status = 'COMPLETED'
-                                          AND u.row_count > 0
-                                          AND (
-                                            EXISTS (
-                                              SELECT 1 FROM smart_bi_pg_analysis_results a
-                                              WHERE a.upload_id = u.id
-                                                AND a.template_code IS NOT NULL
-                                            )
-                                            OR EXISTS (
-                                              SELECT 1 FROM smart_bi_pg_field_definitions fd
-                                              WHERE fd.upload_id = u.id
-                                            )
-                                          )
-                                        ORDER BY u.row_count DESC, u.created_at DESC
-                                        LIMIT 1
-                                        """,
-                                        factory_id_for_select,
-                                    )
-                                    if _row:
-                                        upload_id = _row['id']
-                                        logger.info(
-                                            f"[stream] phase-1 fallback upload {upload_id} "
-                                            f"(factory={factory_id_for_select}, "
-                                            f"no template match; picked largest "
-                                            f"upload WITH templates/field_definitions)"
-                                        )
-                                    else:
-                                        # Risk#2 conservative fallback: no upload
-                                        # has any template/fields — take the
-                                        # absolute largest non-empty (old behavior)
-                                        # so we never regress to picking nothing.
-                                        _row = await _conn.fetchrow(
-                                            """
-                                            SELECT id FROM smart_bi_pg_excel_uploads
-                                            WHERE factory_id = $1
-                                              AND upload_status = 'COMPLETED'
-                                              AND row_count > 0
-                                            ORDER BY row_count DESC, created_at DESC
-                                            LIMIT 1
-                                            """,
-                                            factory_id_for_select,
-                                        )
-                                        if _row:
-                                            upload_id = _row['id']
-                                            logger.warning(
-                                                f"[stream] phase-1 fallback upload {upload_id} "
-                                                f"(factory={factory_id_for_select}, "
-                                                f"no template match AND no upload has "
-                                                f"templates/field_definitions; "
-                                                f"picked absolute largest non-empty)"
-                                            )
-                        except Exception as _e:
-                            logger.warning(f"[stream] auto-select upload failed: {_e}")
-                if upload_id and user_q:
-                    # Avoid double-call to match_template_hybrid if phase 2 already
-                    # resolved it. Still call here when sheet_id was explicit
-                    # (matched_code stays None until first call).
-                    if matched_code is None:
-                        matched_code = await match_template_hybrid(user_q, pool)
-                    if (matched_code and not selected_rollup
-                            and not (product_share and product_revenue_share_month(user_q) is not None)):
-                        # Factory-scoped load
-                        from smartbi.services.materialized_analytics.persistence import (
-                            load_materialization_results
-                        )
-                        if pool is not None:
-                            cached_results = await load_materialization_results(
-                                pool, upload_id, factory_id=trusted_factory_id
+                matched_code = request.template_code
+                if request.allow_tenant_data_fallback and not upload_id and pool is not None:
+                    async with pool.acquire() as conn:
+                        if matched_code:
+                            row = await conn.fetchrow(
+                                """
+                                SELECT u.id
+                                FROM smart_bi_pg_excel_uploads u
+                                JOIN smart_bi_pg_analysis_results a ON a.upload_id = u.id
+                                WHERE u.factory_id = $1 AND a.factory_id = $1
+                                  AND a.template_code = $2
+                                  AND u.upload_status = 'COMPLETED' AND u.row_count > 0
+                                ORDER BY u.row_count DESC, u.created_at DESC
+                                LIMIT 1
+                                """,
+                                trusted_factory_id, matched_code,
                             )
-                            cached_by_code = {r["code"]: r for r in cached_results}
-                            # Phase 6 P1 (Apr 26 2026): reject cache when query
-                            # intent diverges from template domain. Catches the
-                            # F4-class bug from S3 audit (xmx-fu-29-2 "单店 vs 同业"
-                            # mistakenly hitting payment_method_mix). Conservative —
-                            # only rejects when both sides are confidently classified
-                            # AND different. Falls through to LLM (which has v2
-                            # parent context to do better than a mis-routed cache).
-                            try:
-                                from smartbi.services.cache_intent_classifier import (
-                                    should_reject_cache as _intent_reject,
-                                )
-                                from smartbi.services.smartbi_metrics import (
-                                    CACHE_REJECT, CACHE_HIT_KEPT,
-                                )
-                                if matched_code in cached_by_code and _intent_reject(user_q, matched_code):
-                                    reason = ('top_n_unsuitable' if matched_code == 'top_n_by_dim'
-                                              else 'domain_mismatch')
-                                    CACHE_REJECT.labels(reason=reason).inc()
-                                    logger.info(
-                                        f"[stream] cache rejected by intent-classifier "
-                                        f"(query={user_q[:30]!r} template={matched_code})"
+                            if row:
+                                upload_id = row["id"]
+                        if not upload_id:
+                            _row = await conn.fetchrow(
+                                """
+                                SELECT u.id FROM smart_bi_pg_excel_uploads u
+                                WHERE u.factory_id = $1
+                                  AND u.upload_status = 'COMPLETED'
+                                  AND u.row_count > 0
+                                  AND (
+                                    EXISTS (
+                                      SELECT 1 FROM smart_bi_pg_analysis_results a
+                                      WHERE a.upload_id = u.id
+                                        AND a.template_code IS NOT NULL
                                     )
-                                    cached_by_code = {}  # force fall-through to LLM
-                                elif matched_code in cached_by_code:
-                                    CACHE_HIT_KEPT.labels(template_code=matched_code).inc()
-                            except Exception as _intent_err:
-                                from smartbi.services.smartbi_metrics import CACHE_REJECT
-                                CACHE_REJECT.labels(reason='classifier_error').inc()
-                                logger.warning(f"[stream] intent classifier failed (non-fatal): {_intent_err}")
-                            if matched_code in cached_by_code:
-                                tpl = cached_by_code[matched_code]
-                                payload = format_cached_as_sse(
-                                    tpl, user_q, intent_signals=intent_signals
+                                    OR EXISTS (
+                                      SELECT 1 FROM smart_bi_pg_field_definitions fd
+                                      WHERE fd.upload_id = u.id
+                                    )
+                                  )
+                                ORDER BY u.row_count DESC, u.created_at DESC
+                                LIMIT 1
+                                """,
+                                trusted_factory_id,
+                            )
+                            if _row:
+                                upload_id = _row['id']
+                                logger.info(
+                                    f"[stream] phase-1 fallback upload {upload_id} "
+                                    f"(factory={trusted_factory_id}, "
+                                    f"picked largest "
+                                    f"upload WITH templates/field_definitions)"
                                 )
-                                # 问题 51: 按问题点名的维度改写占比缓存; 图型改成
-                                # ChartInsight 认得的 pie/bar/line (一图一分析)。
-                                from smartbi.services.question_chart import (
-                                    adapt_category_distribution, normalize_cached_charts,
-                                )
-                                payload = adapt_category_distribution(payload, user_q)
-                                payload["charts"] = normalize_cached_charts(payload.get("charts") or [])
-                                # Stream as SSE
-                                yield _sse_event("status", "正在整理已有经营分析...")
-                                # Chunk the answer in small pieces for streaming feel
-                                answer_text = sanitize_customer_ai_text(payload["answer"])
-                                chunk_size = 40
-                                for i in range(0, len(answer_text), chunk_size):
-                                    yield _sse_event("chunk", answer_text[i:i + chunk_size])
-                                if payload["charts"]:
-                                    yield _sse_event("charts", payload["charts"])
-                                wall_ms = int((time.time() - start_time) * 1000)
-                                # Fire-and-forget template hit log so the user can 👍/👎.
-                                # Apr 25 2026 D1.C1 fix: previous code wrapped the coroutine
-                                # in asyncio.shield(<coro>) BEFORE asyncio.create_task, but
-                                # shield() requires a Future/Task not a coroutine — that
-                                # raised TypeError every call, the outer except logged
-                                # 'template router failed' as WARNING and silently fell
-                                # through to the 60s LLM path. Result: cached templates
-                                # were NEVER served via AIQuery despite being materialized.
-                                # Use _spawn_bg (the proven detach-and-anchor helper) and
-                                # shield only the wait_for, mirroring line 1814 idiom.
-                                from smartbi.api.materialized_analytics import _spawn_bg
-                                _tpl_log_task = _spawn_bg(_log_template_hit_safe(
-                                    pool, user_q,
+                            else:
+                                # Risk#2 conservative fallback: no upload
+                                # has any template/fields — take the
+                                # absolute largest non-empty (old behavior)
+                                # so we never regress to picking nothing.
+                                _row = await conn.fetchrow(
+                                    """
+                                    SELECT id FROM smart_bi_pg_excel_uploads
+                                    WHERE factory_id = $1
+                                      AND upload_status = 'COMPLETED'
+                                      AND row_count > 0
+                                    ORDER BY row_count DESC, created_at DESC
+                                    LIMIT 1
+                                    """,
                                     trusted_factory_id,
-                                    upload_id, matched_code, answer_text, wall_ms,
-                                ))
-                                try:
-                                    tpl_log_id = await asyncio.wait_for(
-                                        asyncio.shield(_tpl_log_task), timeout=1.5
+                                )
+                                if _row:
+                                    upload_id = _row['id']
+                                    logger.warning(
+                                        f"[stream] phase-1 fallback upload {upload_id} "
+                                        f"(factory={trusted_factory_id}, "
+                                        f"no upload has "
+                                        f"templates/field_definitions; "
+                                        f"picked absolute largest non-empty)"
                                     )
-                                except (asyncio.TimeoutError, Exception):
-                                    tpl_log_id = None
-                                if _session_can_persist and turn:
-                                    stage_turn(user_q, matched_code, upload_id)
-                                yield _sse_event("done", {
-                                    "success": True,
-                                    "answer": answer_text,
-                                    "charts": payload["charts"],
-                                    "kpis": payload["kpis"],
-                                    "source": "materialized_cache",
-                                    "template_code": matched_code,
-                                    "processingTimeMs": wall_ms,
-                                    "log_id": tpl_log_id,
-                                })
-                                # Apr 26 2026 v2 conversation memory: write back
-                                # parent context for the template cache path.
-                                if _session_can_persist and not turn:
-                                    try:
-                                        from smartbi.services.chat_session_service import (
-                                            ChatSessionService as _CSS_TPL,
-                                        )
-                                        from smartbi.api.materialized_analytics import _spawn_bg as _spawn_tpl
-                                        _spawn_tpl(_CSS_TPL(pool).upsert(
-                                            session_id=request.session_id,
-                                            factory_id=_session_factory_id,
-                                            parent_query=user_q,
-                                            parent_answer_summary=answer_text,
-                                            parent_template_code=matched_code,
-                                            parent_upload_id=upload_id,
-                                            user_id=_session_user_id,  # H2 binding
-                                        ))
-                                    except Exception as _e:
-                                        logger.warning(f"[chat-session] writeback (template) failed: {_e}")
-                                logger.info(f"[stream] served upload {upload_id} via cache: template={matched_code}, wall={time.time() - start_time:.2f}s, log_id={tpl_log_id}")  # noqa: E501
-                                return  # early exit — don't invoke LLM
+                if upload_id and matched_code:
+                    from smartbi.services.materialized_analytics.persistence import load_materialization_results
+                    from smartbi.services.materialized_analytics.query_router import format_selected_template
+
+                    if pool is not None:
+                        results = await load_materialization_results(pool, upload_id, trusted_factory_id)
+                        template = next((row for row in results if row["code"] == matched_code), None)
+                        if template is not None:
+                            payload = format_selected_template(template)
+                            yield _sse_event("status", "正在整理已有经营分析...")
+                            # Chunk the answer in small pieces for streaming feel
+                            answer_text = sanitize_customer_ai_text(payload["answer"])
+                            chunk_size = 40
+                            for i in range(0, len(answer_text), chunk_size):
+                                yield _sse_event("chunk", answer_text[i:i + chunk_size])
+                            if payload["charts"]:
+                                yield _sse_event("charts", payload["charts"])
+                            wall_ms = int((time.time() - start_time) * 1000)
+                            # Fire-and-forget template hit log so the user can 👍/👎.
+                            # Apr 25 2026 D1.C1 fix: previous code wrapped the coroutine
+                            # in asyncio.shield(<coro>) BEFORE asyncio.create_task, but
+                            # shield() requires a Future/Task not a coroutine — that
+                            # raised TypeError every call, the outer except logged
+                            # 'template router failed' as WARNING and silently fell
+                            # through to the 60s LLM path. Result: cached templates
+                            # were NEVER served via AIQuery despite being materialized.
+                            # Use _spawn_bg (the proven detach-and-anchor helper) and
+                            # shield only the wait_for, mirroring line 1814 idiom.
+                            from smartbi.api.materialized_analytics import _spawn_bg
+                            _tpl_log_task = _spawn_bg(_log_template_hit_safe(
+                                pool, user_q,
+                                trusted_factory_id,
+                                upload_id, matched_code, answer_text, wall_ms,
+                            ))
+                            try:
+                                tpl_log_id = await asyncio.wait_for(
+                                    asyncio.shield(_tpl_log_task), timeout=1.5
+                                )
+                            except (asyncio.TimeoutError, Exception):
+                                tpl_log_id = None
+                            if _session_can_persist and turn:
+                                stage_turn(user_q, matched_code, upload_id)
+                            yield _sse_event("done", {
+                                "success": True,
+                                "answer": answer_text,
+                                "charts": payload["charts"],
+                                "kpis": payload["kpis"],
+                                "source": "materialized_cache",
+                                "template_code": matched_code,
+                                "processingTimeMs": wall_ms,
+                                "log_id": tpl_log_id,
+                            })
+                            # Apr 26 2026 v2 conversation memory: write back
+                            # parent context for the template cache path.
+                            if _session_can_persist and not turn:
+                                try:
+                                    from smartbi.services.chat_session_service import (
+                                        ChatSessionService as _CSS_TPL,
+                                    )
+                                    from smartbi.api.materialized_analytics import _spawn_bg as _spawn_tpl
+                                    _spawn_tpl(_CSS_TPL(pool).upsert(
+                                        session_id=request.session_id,
+                                        factory_id=_session_factory_id,
+                                        parent_query=user_q,
+                                        parent_answer_summary=answer_text,
+                                        parent_template_code=matched_code,
+                                        parent_upload_id=upload_id,
+                                        user_id=_session_user_id,  # H2 binding
+                                    ))
+                                except Exception as _e:
+                                    logger.warning(f"[chat-session] writeback (template) failed: {_e}")
+                            logger.info(f"[stream] served upload {upload_id} via cache: template={matched_code}, wall={time.time() - start_time:.2f}s, log_id={tpl_log_id}")  # noqa: E501
+                            return  # early exit — don't invoke LLM
             except Exception as e:
                 # Router is best-effort; fall through to LLM on any error
                 logger.warning(f"[stream] template router failed, falling back to LLM: {e}")
@@ -3023,6 +2845,8 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                                 scope=cache_scope, cache_fields=cache_fields,
                                 data_version=validated_upload_id,
                                 locale=locale,
+                                verify_ask_language=True,
+                                names=business_names(request.data or request.fields),
                             ):
                                 full_text += chunk
                                 yield _sse_event("chunk", chunk)
@@ -3044,9 +2868,25 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                                 request.effective_query, full_text, http_request
                             )
                         return
+                    except AnswerLanguageError:
+                        if locale != DEFAULT_AI_LOCALE:
+                            yield _sse_event("error", MESSAGES[locale]["unavailable"])
+                            return
+                        for event in _incomplete_chinese_answer(
+                            full_text, _CHINESE_ANSWER_UNAVAILABLE, reason_fields("language_mismatch"),
+                        ):
+                            yield event
+                        return
                     except Exception as e:
                         if locale != DEFAULT_AI_LOCALE:
                             yield _sse_event("error", MESSAGES[locale]["unavailable"])
+                            return
+                        logger.warning("[stream] Direct LLM failed: %s", type(e).__name__)
+                        if full_text:
+                            for event in _incomplete_chinese_answer(
+                                full_text, _INCOMPLETE_ANALYSIS_NOTICE, reason_fields("provider_incomplete"),
+                            ):
+                                yield event
                             return
                         from common.llm_client import EgressRedactionError, egress_refusal_message
                         if isinstance(e, EgressRedactionError):
@@ -3055,7 +2895,6 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                             yield _sse_event("done", {"success": False, "error": msg, "answer": msg,
                                                        "charts": []})
                             return
-                        logger.warning(f"[stream] Direct LLM failed: {e}")
 
                 yield _sse_event("done", {
                     "success": True,
@@ -3705,7 +3544,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                               trusted_session_user_id if chat_session_parent else None,
                               *(("upload-language-v6",) if upload_grounding and locale != DEFAULT_AI_LOCALE else ()),
                               *((PRODUCT_SHARE_CACHE_VERSION,) if product_share else ())),
-                             prompt_version="chat-general-sse-v3" if upload_grounding else "chat-general-sse-v1",
+                             prompt_version="chat-general-sse-v4" if upload_grounding else "chat-general-sse-v2",
                              model_version="insights-routing-v1",
                              question=request.effective_query)
             cached = await leases.enter_async_context(analysis_result(key))
@@ -3740,8 +3579,11 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             generation_reason = None
             completion = StreamCompletion()
             _silent_timeout = False
-            answer_names = business_names(data) if locale != DEFAULT_AI_LOCALE else set()
+            answer_names = business_names(data)
             foreign_upload = upload_grounding and locale != DEFAULT_AI_LOCALE
+            chinese_stream = (
+                _ChineseAnswerStream(answer_names) if locale == DEFAULT_AI_LOCALE and not upload_grounding else None
+            )
             # Chart reconciliation can replace the entire answer, and total
             # reconciliation needs to know which totals the model omitted.
             live_sentences = (upload_grounding and full_source
@@ -3797,7 +3639,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                 prompt, system_role, max_tokens=650 if upload_grounding and locale != DEFAULT_AI_LOCALE else 380,
                 temperature=0.2, completion=completion,
             )
-            if upload_grounding:
+            if upload_grounding or chinese_stream is not None:
                 leases.push_async_callback(model_chunks.aclose)
             while True:
                 deadline = None
@@ -3813,9 +3655,9 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                 except StopAsyncIteration:
                     break
                 except TimeoutError:
-                    if upload_deadline is None:
+                    if upload_deadline is None and chinese_stream is None:
                         raise
-                    upstream_timeout = not deadline.expired()
+                    upstream_timeout = deadline is None or not deadline.expired()
                     chunk = None
                 if await http_request.is_disconnected():
                     logger.info("[stream] Client disconnected, stopping")
@@ -3837,7 +3679,20 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                         logger.warning("[stream] LLM soft deadline reached (%.1fs)", _elapsed)
                     break
                 full_text += chunk
-                if not upload_grounding:
+                if chinese_stream is not None:
+                    try:
+                        for boundary in chinese_stream.advance(full_text):
+                            prefix, _ = strip_unsupported_money_claims(full_text[:boundary], money_support)
+                            if prefix.startswith(streamed) and prefix != streamed:
+                                yield _sse_event("chunk", prefix[len(streamed):])
+                                streamed = prefix
+                    except AnswerLanguageError:
+                        for event in _incomplete_chinese_answer(
+                            streamed, _CHINESE_ANSWER_UNAVAILABLE, reason_fields("language_mismatch"),
+                        ):
+                            yield event
+                        return
+                elif not upload_grounding:
                     yield _sse_event("chunk", chunk)
                 elif live_sentences:
                     closed, newline, open_line = full_text.rpartition("\n")
@@ -3883,8 +3738,16 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                                     continue
                                 if foreign_upload:
                                     require_language(sentence, locale, names=answer_names)
-                                elif not valid_output(plain_model_answer(sentence), locale):
-                                    break
+                                else:
+                                    prose = _chinese_prose(sentence, answer_names)
+                                    if _has_foreign_sentence(prose):
+                                        for event in _incomplete_chinese_answer(
+                                            streamed, _CHINESE_ANSWER_UNAVAILABLE, reason_fields("language_mismatch"),
+                                        ):
+                                            yield event
+                                        return
+                                    if not _contains_chinese(prose):
+                                        break
                                 streamed += sentence
                                 yield _sse_event(verified_chunk_event, sentence)
                     except AnswerLanguageError:
@@ -3916,6 +3779,19 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     **reason_fields(generation_reason or "provider_incomplete"),
                 })
                 return
+            if chinese_stream is not None and (_llm_truncated or not completion.completed):
+                # Only the text already checked at a sentence boundary is safe to keep.
+                full_text = streamed
+            if locale == DEFAULT_AI_LOCALE and full_text.strip():
+                try:
+                    with measure("verification"):
+                        _require_chinese_model_answer(full_text, answer_names)
+                except AnswerLanguageError:
+                    for event in _incomplete_chinese_answer(
+                        streamed, _CHINESE_ANSWER_UNAVAILABLE, reason_fields("language_mismatch"),
+                    ):
+                        yield event
+                    return
 
             # v5 safety net (Apr 26 2026): detect silent 0-chunk LLM completion
             # — happens when call_chain_stream silently returns due to all
@@ -3934,7 +3810,8 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                 generation_reason = "provider_incomplete"
                 note = "\n\n" + _INCOMPLETE_ANALYSIS_NOTICE
                 full_text += note
-                yield _sse_event("chunk", note)
+                if chinese_stream is None:
+                    yield _sse_event("chunk", note)
 
             if _llm_truncated and not provider_incomplete:
                 # G2 (Apr 26 2026): try LLM-answer cache fallback BEFORE
@@ -3945,7 +3822,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                 _cache_fallback = None
                 if (use_legacy_cache and request.allow_tenant_data_fallback
                         and _session_factory_id and request.effective_query
-                        and not chat_session_parent):
+                        and not chat_session_parent and not (chinese_stream is not None and streamed)):
                     try:
                         from smartbi.services.llm_answer_cache import LlmAnswerCache as _LAC_FB
                         from smartbi.services.query_normalizer import normalize_for_match
@@ -3971,9 +3848,10 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     full_text = _fb_text + _fb_note
                     # FE may have already received a partial chunk — emit a
                     # banner first to indicate the swap, then the cached text.
-                    yield _sse_event("chunk", "\n\n---\n\n")  # visual separator
-                    yield _sse_event("chunk", _fb_text)
-                    yield _sse_event("chunk", _fb_note)
+                    if chinese_stream is None:
+                        yield _sse_event("chunk", "\n\n---\n\n")  # visual separator
+                        yield _sse_event("chunk", _fb_text)
+                        yield _sse_event("chunk", _fb_note)
                     logger.info(
                         f"[stream] truncated LLM → cache fallback served "
                         f"(cached_hits={_cache_fallback['hit_count']})"
@@ -3990,12 +3868,14 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     # LLM produced 0 chars and no cache fallback — actionable msg.
                     _silent_msg = _INCOMPLETE_ANALYSIS_NOTICE
                     full_text = _silent_msg
-                    yield _sse_event("chunk", _silent_msg)
+                    if chinese_stream is None:
+                        yield _sse_event("chunk", _silent_msg)
                 else:
                     # Have partial answer — append truncation note.
                     _trunc_note = "\n\n*(分析超过 25 秒已截断, 可重问获取完整回答)*"
                     full_text += _trunc_note
-                    yield _sse_event("chunk", _trunc_note)
+                    if chinese_stream is None:
+                        yield _sse_event("chunk", _trunc_note)
 
             # ── Build charts in parallel (non-blocking) ──
             charts = []
@@ -4156,7 +4036,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                 })
                 return
 
-            if charts and not upload_grounding:
+            if charts and not upload_grounding and chinese_stream is None:
                 yield _sse_event("charts", charts)
 
             # Phase 1 (Apr 23 2026): fire-and-forget log of this LLM fallback.
@@ -4263,16 +4143,13 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                 require_language(full_text, locale, names=answer_names)
             stages["verification"] += time.perf_counter() - verification_started
 
-            if upload_grounding and not full_text.startswith(streamed):
+            if (upload_grounding or chinese_stream is not None) and not full_text.startswith(streamed):
                 if foreign_upload:
                     yield verified_upload_fallback("verification_failed")
                     return
-                notice = "\n\n未能核实完整答复。请缩小日期范围或明确要核对的指标后重试。"
-                yield _sse_event("chunk", notice)
-                yield _sse_event("done", {
-                    **_upload_grounding_fallback(streamed + notice, incomplete=True),
-                    **reason_fields("verification_failed"),
-                })
+                notice = "未能核实完整答复。请缩小日期范围或明确要核对的指标后重试。"
+                for event in _incomplete_chinese_answer(streamed, notice, reason_fields("verification_failed")):
+                    yield event
                 return
 
             if upload_grounding:
@@ -4280,6 +4157,11 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     if sentence:
                         yield _sse_event(verified_chunk_event, sentence)
                 if charts and not foreign_upload:
+                    yield _sse_event("charts", charts)
+            elif chinese_stream is not None:
+                if full_text != streamed:
+                    yield _sse_event("chunk", full_text[len(streamed):])
+                if charts:
                     yield _sse_event("charts", charts)
 
             # v4 B2-B (Apr 26 2026): write LLM answer to cache BEFORE done
@@ -4440,6 +4322,88 @@ def _upload_answer_sentences(text: str) -> list[str]:
     return re.split(r"(?<=[。！？!?])(?![。！？!?」”）》】]|$)|(?<=\.)(?=\s)", text)
 
 
+_ANSWER_WORDS = re.compile(r"[^\W\d_]+")
+_ANSWER_SENTENCE_END = re.compile(r"""(?:[。！？!?]+|(?<!\d)\.(?!\w)|\.(?=\s))[」”）》】"')\]*]*""")
+_ANSWER_LABEL_VALUE = re.compile(r"[:：]\s*[+−-]?\d[\d.,]*(?:\s*[%\w]+)?[。.]?$")
+
+
+def _chinese_prose(text: str, names) -> str:
+    for name in sorted(names, key=len, reverse=True):
+        text = text.replace(name, "")
+    return plain_model_answer(text)
+
+
+def _contains_chinese(text: str) -> bool:
+    # Strip formatting and punctuation before consulting the shared Han check.
+    return valid_output("".join(_ANSWER_WORDS.findall(text)), DEFAULT_AI_LOCALE)
+
+
+def _chinese_answer_ends(text: str) -> Iterator[int]:
+    """Yield offsets of closed sentences and lines, keeping table rows intact."""
+    start = 0
+    for line in text.splitlines(keepends=True):
+        if not line.lstrip().startswith("|"):
+            for match in _ANSWER_SENTENCE_END.finditer(line):
+                yield start + match.end()
+        start += len(line)
+        if line.endswith("\n"):
+            yield start
+
+
+def _is_foreign_sentence(text: str) -> bool:
+    # A closed, substantial sentence is stronger evidence than a bare
+    # product label. Table cells and the label: number format are data.
+    sentence = text.strip().rstrip('」”）》】"\')]*')
+    if (not sentence.endswith((".", "。", "!", "?", "！", "？"))
+            or sentence.startswith("|") or _ANSWER_LABEL_VALUE.search(sentence)):
+        return False
+    words = _ANSWER_WORDS.findall(sentence)
+    return len(words) >= 6 and sum(map(len, words)) >= 20 and not _contains_chinese(sentence)
+
+
+def _has_foreign_sentence(text: str) -> bool:
+    start = 0
+    for end in _chinese_answer_ends(text):
+        if _is_foreign_sentence(text[start:end]):
+            return True
+        start = end
+    return _is_foreign_sentence(text[start:])
+
+
+def _require_chinese_model_answer(text: str, names=()) -> None:
+    prose = _chinese_prose(text, names)
+    if (not text.strip() or (_ANSWER_WORDS.search(prose) and not _contains_chinese(prose))
+            or _has_foreign_sentence(prose)):
+        raise AnswerLanguageError
+
+
+class _ChineseAnswerStream:
+    """Keep ambiguous names before the first Chinese line in the pending prefix."""
+
+    def __init__(self, names):
+        self.names = names
+        self.checked = 0
+        self.has_chinese = False
+
+    def advance(self, text: str) -> Iterator[int]:
+        start = self.checked
+        for offset in _chinese_answer_ends(text[start:]):
+            end = start + offset
+            prose = _chinese_prose(text[self.checked:end], self.names)
+            if _is_foreign_sentence(prose):
+                raise AnswerLanguageError
+            self.checked = end
+            self.has_chinese |= _contains_chinese(prose)
+            if self.has_chinese:
+                yield end
+
+
+def _incomplete_chinese_answer(prefix: str, notice: str, reason: dict) -> Iterator[str]:
+    suffix = f"\n\n{notice}" if prefix else notice
+    yield _sse_event("chunk", suffix)
+    yield _sse_event("done", {**_upload_grounding_fallback(prefix + suffix, incomplete=True), **reason})
+
+
 _UPLOAD_SAMPLE_SUMMARY = re.compile(
     r"共\s*[\d,.]+\s*条[，,、 ]+(?:最高|最大)|"
     r"\b[\d,.]+\s+(?:records|rows|rilevazioni|righe)\s*[,;]?\s*"
@@ -4559,6 +4523,8 @@ async def _stream_llm_response(
     cache_fields=None,
     data_version=None,
     locale=DEFAULT_AI_LOCALE,
+    verify_ask_language=False,
+    names=(),
 ) -> AsyncGenerator[str, None]:
     """
     Shared helper: calls InsightGenerator._call_llm_stream_text and yields SSE-formatted strings.
@@ -4567,28 +4533,40 @@ async def _stream_llm_response(
         SSE chunk events as text chunks arrive from the LLM.
         Caller is responsible for sending the final "done" and "error" events.
     """
-    key = result_key(scope, "chat-text-stream", (system_prompt, user_prompt, max_tokens, temperature, data_version),
-                     prompt_version="chat-text-stream-v1", model_version="insights-routing-v1")
+    name_scope = (sorted(names),) if verify_ask_language and locale == DEFAULT_AI_LOCALE and names else ()
+    key = result_key(scope, "chat-text-stream",
+                     (system_prompt, user_prompt, max_tokens, temperature, data_version, *name_scope),
+                     prompt_version="chat-text-stream-v2" if verify_ask_language else "chat-text-stream-v1",
+                     model_version="insights-routing-v1")
     async with analysis_result(key) as cached:
         if cached.entry.hit:
             yield cached.entry.value["text"]
         else:
             insight_gen = InsightGenerator()
-            chunks = []
             completion = StreamCompletion()
             if locale != DEFAULT_AI_LOCALE:
                 system_prompt = output_prompt(system_prompt, locale)
-            async for chunk in insight_gen._call_llm_stream_text(
+            chinese_stream = _ChineseAnswerStream(names) if locale == DEFAULT_AI_LOCALE and verify_ask_language else None
+            streamed_through = 0
+            text = ""
+            model_chunks = insight_gen._call_llm_stream_text(
                 user_prompt, system_prompt, max_tokens=max_tokens, temperature=temperature, completion=completion,
-            ):
-                chunks.append(chunk)
-                if locale == DEFAULT_AI_LOCALE:
-                    yield chunk
-            text = "".join(chunks)
+            )
+            async with aclosing(model_chunks):
+                async for chunk in model_chunks:
+                    text += chunk
+                    if chinese_stream is not None:
+                        for boundary in chinese_stream.advance(text):
+                            yield text[streamed_through:boundary]
+                            streamed_through = boundary
+                    elif locale == DEFAULT_AI_LOCALE:
+                        yield chunk
             if locale != DEFAULT_AI_LOCALE:
                 if not completion.completed:
                     raise AnswerLanguageError
                 require_language(text, locale)
+            elif chinese_stream is not None and completion.completed:
+                _require_chinese_model_answer(text, names)
             if text.strip() and completion.completed:
                 await cached.store({"text": text})
             if not completion.completed:
@@ -4597,6 +4575,8 @@ async def _stream_llm_response(
                 yield "\n\n" + _INCOMPLETE_ANALYSIS_NOTICE
             if locale != DEFAULT_AI_LOCALE:
                 yield text
+            elif chinese_stream is not None and completion.completed and len(text) > streamed_through:
+                yield text[streamed_through:]
         if cache_fields is not None:
             cache_fields.update(cached.response_fields)
 
