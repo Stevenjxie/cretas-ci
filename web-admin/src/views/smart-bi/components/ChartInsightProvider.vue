@@ -76,6 +76,7 @@ const props = withDefaults(
      */
     autoTier2?: boolean;
     requireTier2?: boolean;
+    hidePermissionDenied?: boolean;
     dataVersion?: string;
     unavailableText?: string;
     /**
@@ -133,6 +134,7 @@ const unavailableMessages = new Map([
 ]);
 const statusText = computed(() => {
   const reason = unavailableReason.value;
+  if (props.hidePermissionDenied && reason === 'PERMISSION_DENIED') return undefined;
   if (reason) {
     return unavailableMessages.get(reason) ?? unavailableMessages.get('RESULT_UNAVAILABLE');
   }

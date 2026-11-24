@@ -153,6 +153,7 @@ class AnswerBlocks:
             **({"truncated": True} if row_count > MAX_TABLE_ROWS else {}),
             "initialView": "chart" if time_series and row_count >= 3 else "table",
             "tableCollapsed": time_series and row_count > 31,
+            **({"timeSeries": True} if time_series else {}),
         }
 
     def calculation(self, field_names, formula, row_count, date_range, *, dated=False, calendar_filter=""):

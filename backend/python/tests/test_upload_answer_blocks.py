@@ -1,6 +1,9 @@
 """The production POST/SSE contract for deterministic upload answer blocks."""
 
 from datetime import date, timedelta
+import json
+import os
+from pathlib import Path
 import re
 
 import pytest
@@ -92,6 +95,45 @@ async def test_average_blocks_use_recorded_days(monkeypatch, source_rows, locale
     ]
     assert [row[1]["value"] for row in table["rows"]] == done["charts"][0]["option"]["series"][0]["data"]
     assert all(f"{row[0]}: {row[1]['display']} kg" in done["answer"] for row in table["rows"])
+
+
+async def test_time_series_browser_fixture(monkeypatch, source_rows):
+    """Keep browser fixtures tied to the actual upload POST/SSE response."""
+    fixture = Path(__file__).resolve().parents[3] / "web-admin/tests/ask-format/fixtures/upload-time-series.json"
+    questions = {
+        "zh-CN": ("每个月的日均产量", "按日期汇总「产量」", "按「批号」汇总「产量」"),
+        "en-US": ("What is the average daily production by month?", "Sum «产量» by date.", "Sum «产量» by «批号»."),
+        "it-IT": ("Qual è la produzione media giornaliera per mese?", "Somma «产量» per ogni giorno.",
+                  "Somma «产量» per «批号»."),
+    }
+    batch_rows = [{"批号": f"2026-01-{i:02d}", "日期": f"2026-08-{i:02d}", "产量": i, "单位": "kg"}
+                  for i in range(1, 14)]
+    payloads = {}
+    for locale, (monthly, daily, batch) in questions.items():
+        product = next(case["question"] for case in FIXTURE["questions"]
+                       if case["locale"] == locale and case["id"] == "Q2")
+        payloads[locale] = {}
+        for label, question, rows, count, chart_type, temporal in (
+            ("monthly", monthly, source_rows, 4, "bar", True),
+            ("daily", daily, source_rows, 90, "line", True),
+            ("product", product, source_rows, 3, "bar", False),
+            ("batch", batch, batch_rows, 13, "bar", False),
+        ):
+            events, done, prompts, plans = await post(monkeypatch, question, rows, locale=locale)
+            assert_complete(events, done)
+            assert not prompts and not plans
+            table = done["blocks"]["items"][0]
+            assert table["type"] == "table" and table["rowCount"] == count
+            assert table["columns"][0]["kind"] == "text"
+            assert (table.get("timeSeries") is True if temporal else "timeSeries" not in table), (locale, label)
+            assert done["charts"][0]["type"] == chart_type
+            payloads[locale][label] = {key: done[key] for key in ("success", "answer", "blocks", "charts")}
+    if os.environ.get("UPDATE_UPLOAD_TIME_SERIES_FIXTURE") == "1":
+        fixture.parent.mkdir(parents=True, exist_ok=True)
+        with fixture.open("w", encoding="utf-8", newline="\n") as output:
+            json.dump(payloads, output, ensure_ascii=False, indent=2)
+            output.write("\n")
+    assert json.loads(fixture.read_text(encoding="utf-8")) == payloads
 
 
 @pytest.mark.parametrize("days", [2, 3, 20, 21, 31, 32])

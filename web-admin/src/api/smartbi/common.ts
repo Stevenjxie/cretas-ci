@@ -447,6 +447,7 @@ export interface ChartConfig {
  */
 export interface AnalysisResult {
   success: boolean;
+  incomplete?: boolean;
   answer?: string;
   blocks?: unknown;
   insights?: AIInsightData;

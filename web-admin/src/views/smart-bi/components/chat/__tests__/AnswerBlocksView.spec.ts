@@ -35,7 +35,7 @@ function payload(items: AnswerBlocks['items']): AnswerBlocks {
 
 function show(blocks: AnswerBlocks, hasChart = false, busy = false) {
   return mount(AnswerBlocksView, {
-    props: { blocks, chartBlocks: blocks.items.map(block => hasChart && block.type === 'table'), busy },
+    props: { blocks, chartViews: blocks.items.map(block => hasChart && block.type === 'table' ? block.initialView : undefined), busy },
     slots: { chart: '<figure data-chart>1 kg</figure>' },
     global: { stubs: { UButton: button } },
   });
@@ -76,7 +76,21 @@ describe('schema 1 answers', () => {
     expect(parseAnswerBlocks(payload([]))).toBeUndefined();
     expect(parseAnswerBlocks(payload([{ ...table(), rows: table().rows.slice(0, 10) }]))).toBeUndefined();
     expect(parseAnswerBlocks(payload([{ ...table(2), rows: [['one'], ['two']] }]))).toBeUndefined();
+    expect(parseAnswerBlocks({ schema: 1, conclusion: { text: 'Result', emphasis: [] },
+      items: [{ ...table(2), timeSeries: 'true' }] })).toBeUndefined();
     expect(parseAnswerBlocks(payload([table()]))?.items[0]).toEqual(table());
+  });
+
+  it('accepts a one-row force_table result and emits the complete table for export', async () => {
+    const source = { ...table(1), chartRowIndices: [0] };
+    const parsed = parseAnswerBlocks(payload([source]));
+    expect(parsed?.items[0]).toEqual(source);
+    const wrapper = show(parsed!);
+    expect(wrapper.findAll('tbody tr')).toHaveLength(1);
+    await wrapper.findAll('.data-actions button')[1]!.trigger('click');
+    expect(wrapper.emitted('export')?.[0]?.[0]).toEqual(source);
+    expect(excelTableRows(source, '')).toEqual([['Product', 'Weight (kg)'], ['P1', 1]]);
+    wrapper.unmount();
   });
 
   it('leaves a redacted cell empty and exports only the received fields', () => {
@@ -87,7 +101,20 @@ describe('schema 1 answers', () => {
     expect(wrapper.text()).not.toMatch(/cost|price|成本|毛利/i);
     expect(excelTableRows(safe, '')).toEqual([['Product', 'Weight (kg)'], ['P1', 1], ['P2', null]]);
     expect(wrapper.find('.view-switch').exists()).toBe(false);
+    expect(wrapper.find('.share-track').exists()).toBe(false);
     expect(wrapper.find('.follow-ups').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('uses only numeric percent cells supplied in blocks for the share bars', () => {
+    const source = table(3);
+    source.columns.push({ label: 'Share', kind: 'percent' });
+    source.rows[0]!.push({ value: 38, display: '38.00' });
+    source.rows[1]!.push(null);
+    source.rows[2]!.push('28.67%');
+    const wrapper = show(payload([source]));
+    expect(wrapper.findAll('.share-track > span').map(bar => (bar.element as HTMLElement).style.width)).toEqual(['38%']);
+    expect(wrapper.findAll('tbody tr').map(row => row.findAll('td').at(-1)?.text())).toEqual(['38.00%', '', '28.67%']);
     wrapper.unmount();
   });
 

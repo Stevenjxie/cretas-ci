@@ -3,7 +3,11 @@ import { computed, ref } from 'vue';
 import { i18n } from '@/i18n';
 import { cellDisplay, columnHeading, copyAnswerTable, emphasisParts, localizeNumberDisplay, type AnswerBlocks, type AnswerTable, type FollowUp } from './answerBlocks';
 
-const props = defineProps<{ blocks: AnswerBlocks; chartBlocks?: readonly boolean[]; busy: boolean }>();
+const props = defineProps<{
+  blocks: AnswerBlocks;
+  chartViews?: readonly ('both' | 'chart' | 'table' | undefined)[];
+  busy: boolean;
+}>();
 const emit = defineEmits<{
   view: [index: number, chart: boolean];
   export: [table: AnswerTable, notice: string, sheet: string];
@@ -17,12 +21,12 @@ const copyStatus = ref<'copied' | 'copyFailed'>();
 const copying = ref(false);
 const conclusion = computed(() => emphasisParts(props.blocks.conclusion));
 
-function showChart(index: number, block: AnswerTable): boolean {
-  return Boolean(props.chartBlocks?.[index] && (views.value.get(index) ?? block.initialView) === 'chart');
+function activeView(index: number) {
+  return views.value.get(index) ?? props.chartViews?.[index] ?? 'table';
 }
 
-function selectView(index: number, block: AnswerTable, next: 'table' | 'chart') {
-  if (props.busy || next === (showChart(index, block) ? 'chart' : 'table')) return;
+function selectView(index: number, next: 'table' | 'chart') {
+  if (props.busy || next === activeView(index)) return;
   views.value.set(index, next);
   emit('view', index, next === 'chart');
 }
@@ -68,9 +72,9 @@ async function copy(table: AnswerTable) {
       </dl>
       <div v-else-if="block.type === 'table'" class="table-block" data-testid="answer-table-block">
         <div class="table-actions">
-          <div v-if="chartBlocks?.[index]" class="view-switch" role="group" :aria-label="t('common.ask.answer.switchView')">
-            <UButton :variant="showChart(index, block) ? 'soft' : 'ghost'" :aria-pressed="showChart(index, block)" :disabled="busy" @click="selectView(index, block, 'chart')">{{ t('common.ask.answer.chart') }}</UButton>
-            <UButton :variant="showChart(index, block) ? 'ghost' : 'soft'" :aria-pressed="!showChart(index, block)" :disabled="busy" @click="selectView(index, block, 'table')">{{ t('common.ask.answer.table') }}</UButton>
+          <div v-if="chartViews?.[index] && activeView(index) !== 'both'" class="view-switch" role="group" :aria-label="t('common.ask.answer.switchView')">
+            <UButton :variant="activeView(index) === 'chart' ? 'soft' : 'ghost'" :aria-pressed="activeView(index) === 'chart'" :disabled="busy" @click="selectView(index, 'chart')">{{ t('common.ask.answer.chart') }}</UButton>
+            <UButton :variant="activeView(index) === 'table' ? 'soft' : 'ghost'" :aria-pressed="activeView(index) === 'table'" :disabled="busy" @click="selectView(index, 'table')">{{ t('common.ask.answer.table') }}</UButton>
           </div>
           <div class="data-actions">
             <UButton variant="ghost" color="neutral" :disabled="busy || copying" @click="copy(block)">{{ t('common.ask.answer.copy') }}</UButton>
@@ -79,8 +83,8 @@ async function copy(table: AnswerTable) {
         </div>
         <p v-if="copyStatus" class="subtle" role="status">{{ copyStatus === 'copied' ? t('common.ask.answer.copied') : t('common.ask.answer.copyFailed') }}</p>
         <p v-if="block.truncated" class="subtle">{{ t('common.ask.answer.truncated') }}</p>
-        <slot v-if="showChart(index, block)" name="chart" :index="index" />
-        <template v-else>
+        <slot v-if="activeView(index) !== 'table'" name="chart" :index="index" :compact="activeView(index) === 'both'" />
+        <template v-if="activeView(index) !== 'chart'">
           <div class="responsive-results" :class="{ 'wide-mobile': block.columns.length > 4, 'wide-desktop': block.columns.length > 8 }">
             <table class="result-table">
               <thead>
@@ -112,6 +116,8 @@ async function copy(table: AnswerTable) {
           <UButton v-if="block.rows.length > block.previewRows" variant="ghost" color="neutral" :aria-expanded="expanded.has(block)"
             @click="toggleRows(block)">{{ expanded.has(block) ? t('common.ask.answer.collapse') : t('common.ask.answer.show', { count: block.rows.length }) }}</UButton>
         </template>
+        <slot v-if="chartViews?.[index] && (chartViews[index] !== 'table' || views.has(index))"
+          name="chart-insight" :index="index" :visible="activeView(index) !== 'table'" />
       </div>
       <p v-else-if="block.type === 'note'" class="subtle">{{ block.text }}</p>
       <div v-else-if="block.kind === 'fields'" class="fields">
@@ -168,7 +174,7 @@ async function copy(table: AnswerTable) {
 .answer-details dl { display: grid; gap: 6px; }
 .answer-details dt { font-weight: 650; }
 @container (max-width: 420px) {
-  .share-track, .wide-mobile .result-table { display: none; }
+  .wide-mobile .result-table { display: none; }
   .wide-mobile .record-list { display: grid; gap: 8px; }
   .metric { min-width: 0; padding-inline: 8px; }
   .metric-value { font-size: clamp(16px, 5.5cqi, 20px); white-space: normal; }

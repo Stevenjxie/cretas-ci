@@ -4,6 +4,9 @@ import { join } from 'node:path';
 import { chromium } from '@playwright/test';
 import * as XLSX from 'xlsx';
 
+const uploadTimeSeries = JSON.parse(await readFile(new URL('./fixtures/upload-time-series.json', import.meta.url), 'utf8'));
+const monthly = uploadTimeSeries['zh-CN'].monthly;
+
 const [output, version = 'after', port = '5179'] = process.argv.slice(2);
 const origin = `http://127.0.0.1:${port}`;
 await mkdir(output, { recursive: true });
@@ -18,8 +21,7 @@ const cell = (value, display = value.toFixed(2)) => ({ value, display });
 const codes = ['C01', 'A01', 'B01', ...Array.from({ length: 21 }, (_, i) => `P${String(i + 1).padStart(2, '0')}`)];
 const quantities = [13543.2, 11880, 10216.8, ...codes.slice(3).map((_, i) => 130 + i)];
 const total = quantities.reduce((sum, n) => sum + n, 0);
-const average = [394.77, 396.98, 395.2, 400.94];
-const months = ['2026-08', '2026-09', '2026-10', '2026-11'];
+const months = monthly.charts[0].option.xAxis.data;
 const groupedRows = codes.map((code, i) => [code, cell(quantities[i]), cell(quantities[i] / total * 100)]);
 const ranked = codes.map((_, i) => i).sort((a, b) => quantities[b] - quantities[a]);
 const groupChart = (labels, values, title) => ({ type: 'bar', title, option: {
@@ -53,15 +55,7 @@ const cases = [
   },
   {
     id: 'series', question: '每个月的日均产量是多少？',
-    answer: months.map((month, i) => `${month}: ${average[i]} kg (${[24, 30, 31, 5][i]} 天)`).join('\n'),
-    blocks: result('2026-11 的日均产量最高，为 400.94 kg。', ['400.94 kg'], [{
-      type: 'table', columns: [{ label: '月', kind: 'text' }, { label: '日均产量', kind: 'number', unit: 'kg' },
-        { label: '有记录天数', kind: 'number' }],
-      rows: months.map((month, i) => [month, cell(average[i]), cell([24, 30, 31, 5][i], String([24, 30, 31, 5][i]))]),
-      rowCount: 4, chartRowIndices: [0, 1, 2, 3], previewRows: 4, initialView: 'chart', tableCollapsed: false,
-    }, { type: 'note', text: '部分周期的记录未覆盖整期，比较时请留意有记录天数。' },
-    calculation('先按日期汇总，再除以当月有记录的天数。')]),
-    charts: [groupChart(months, average, '2026-11 的日均产量最高，为 400.94 kg。')],
+    ...monthly,
   },
   {
     id: 'fields', question: '蒸汽压力是多少？',
@@ -147,9 +141,9 @@ try {
       let chartLayout;
       if (fixture.id === 'series' && structured) {
         chartLayout = await page.evaluate(() => window.structuredChartLayout());
-        assert.ok(chartLayout.plotHeight >= (width === 375 ? 200 : 260), JSON.stringify(chartLayout));
+        assert.ok(chartLayout.plotHeight >= 85, JSON.stringify(chartLayout));
         assert.equal(chartLayout.rotation, 0);
-        assert.equal(chartLayout.titleVisible, false);
+        assert.notEqual(chartLayout.titleVisible, false);
         const labels = await page.evaluate(names => window.chartLabelBoxes(names), months);
         const yTicks = await page.evaluate(() => window.chartLabelBoxes(['0', '100', '200', '300', '400', '500']));
         assert.equal(labels.length, 4, JSON.stringify(await page.evaluate(() => window.chartLabelBoxes([]))));
@@ -171,7 +165,7 @@ try {
       await page.screenshot({ path: join(output, image), animations: 'disabled' });
       if (fixture.id === 'table' && structured) {
         assert.equal(await body.locator('tbody tr').count(), 10);
-        assert.equal(await body.locator('.share-track').first().isVisible(), width === 1440);
+        assert.equal(await body.locator('.share-track').first().isVisible(), true);
         await body.getByRole('button', { name: '复制', exact: true }).click();
         await page.waitForFunction(() => window.copiedTable?.includes('P01'));
         const pendingDownload = page.waitForEvent('download');
@@ -189,12 +183,11 @@ try {
         assert.equal(await body.locator('tbody tr').count(), 24);
       }
       if (fixture.id === 'series' && structured) {
-        await body.getByRole('button', { name: '表', exact: true }).click();
         assert.equal(await body.locator('tbody tr').count(), 4);
-        assert.equal(await body.locator('.chart-insight-finding').count(), 0);
+        assert.equal(await body.locator('.view-switch').count(), 0);
         assert.match(await body.locator('tbody tr').last().innerText(), /400\.94\s+5/);
-        await body.getByRole('button', { name: '图', exact: true }).click();
-        await body.locator('canvas').waitFor();
+        const [chartBox, tableBox] = await Promise.all([body.locator('canvas').boundingBox(), body.locator('table').boundingBox()]);
+        assert.ok(chartBox && tableBox && chartBox.y + chartBox.height <= tableBox.y);
       }
       if (fixture.id === 'fields' && structured) {
         await body.getByRole('button', { name: '看合计' }).click();

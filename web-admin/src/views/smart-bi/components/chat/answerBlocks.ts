@@ -12,6 +12,7 @@ export interface AnswerTable {
   previewRows: number;
   initialView: 'table' | 'chart';
   tableCollapsed: boolean;
+  timeSeries?: boolean;
   truncated?: boolean;
 }
 type Block = AnswerTable
@@ -31,6 +32,27 @@ export function answerTable(blocks?: AnswerBlocks) {
   return blocks?.items.find(block => block.type === 'table');
 }
 
+export const SHORT_TIME_SERIES_LIMIT = 12;
+
+export function isTimeSeries(chart: ChartConfig, table?: AnswerTable): boolean {
+  if (table?.timeSeries !== undefined) return table.timeSeries;
+  const xAxis = chart.option?.xAxis;
+  const axis = Array.isArray(xAxis) ? xAxis[0] : xAxis;
+  const column = table?.columns[0];
+  if (record(axis) && axis.type === 'time') return true;
+  const heading = column?.label ?? (record(axis) ? axis.name : undefined);
+  return chart.type === 'line' && typeof heading === 'string'
+    && /^(?:日期|月份?|时间|周次|周|date|day|month|week|time|data|giorno|mese|settimana)$/iu.test(heading.trim());
+}
+
+export function tableChartView(table: AnswerTable, chart?: ChartConfig): 'both' | 'chart' | 'table' {
+  if (!chart || table.rowCount === 1) return 'table';
+  if (isTimeSeries(chart, table)) {
+    return table.rowCount <= SHORT_TIME_SERIES_LIMIT ? 'both' : 'chart';
+  }
+  return table.initialView;
+}
+
 const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
 const text = (value: unknown): value is string => typeof value === 'string';
@@ -40,9 +62,9 @@ const isCell = (cell: unknown) => cell === null || text(cell)
   || (record(cell) && typeof cell.value === 'number' && Number.isFinite(cell.value) && text(cell.display));
 
 function isTable(block: Record<string, unknown>): boolean {
-  const { columns, rows, rowCount, chartRowIndices, previewRows, initialView, tableCollapsed, truncated } = block;
+  const { columns, rows, rowCount, chartRowIndices, previewRows, initialView, tableCollapsed, timeSeries, truncated } = block;
   if (!Array.isArray(columns) || !columns.length || !Array.isArray(rows)
-    || typeof rowCount !== 'number' || !Number.isSafeInteger(rowCount) || rowCount < 2) return false;
+    || typeof rowCount !== 'number' || !Number.isSafeInteger(rowCount) || rowCount < 1) return false;
   return rows.length === Math.min(rowCount, 500)
     && (chartRowIndices === undefined || (Array.isArray(chartRowIndices) && chartRowIndices.length === rows.length
       && new Set(chartRowIndices).size === rows.length
@@ -50,6 +72,7 @@ function isTable(block: Record<string, unknown>): boolean {
     && previewRows === (rowCount > 20 ? 10 : rowCount)
     && (rowCount > 500 ? truncated === true : truncated === undefined || truncated === false)
     && (initialView === 'chart' || initialView === 'table') && typeof tableCollapsed === 'boolean'
+    && (timeSeries === undefined || typeof timeSeries === 'boolean')
     && columns.every(column => record(column) && text(column.label) && optionalText(column.unit)
       && (column.kind === 'text' || column.kind === 'number' || column.kind === 'percent'))
     && rows.every(row => Array.isArray(row) && row.length === columns.length && row.every(isCell));
