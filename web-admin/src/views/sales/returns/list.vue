@@ -227,9 +227,10 @@ function viewDetail(row: TableRow) { router.push(`/sales/returns/${row.id}`); }
         </div>
       </template>
 
-      <CompatTable :data="tableData" v-loading="loading" stripe border style="width: 100%">
+      <CompatTable :data="tableData" v-loading="loading" stripe border class="sales-list-scroll">
         <template #empty>
           <ListEmptyExplain
+            class="sales-list-empty"
             :load-error="loadError"
             :filtered="!!filterStatus"
             :empty-title="t('sales.returns_list.empty_title_a98799a53a85')"

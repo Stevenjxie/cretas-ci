@@ -6,6 +6,7 @@ import { i18n, loadLocaleModule } from '@/i18n';
 import { flushPromises, mount } from '@vue/test-utils';
 import { ref } from 'vue';
 import { nuxtPilotStubs } from '@/components/compat/testStubs';
+import CompatSelect from '@/components/compat/CompatSelect.vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ReturnsList from '../list.vue';
 
@@ -41,6 +42,33 @@ async function mountPage() {
 describe('销售退货空状态', () => {
   beforeEach(() => api.get.mockReset());
   afterEach(() => { i18n.global.locale.value = 'zh-CN'; });
+
+  it.each(['zh-CN', 'en-US', 'it-IT'] as const)('keeps the all-status option and clear behavior in %s', async (locale) => {
+    await loadLocaleModule('sales');
+    i18n.global.locale.value = locale;
+    api.get.mockResolvedValue({ success: true, data: { content: [], totalElements: 0 } });
+    const w = await mountPage();
+    try {
+      const select = w.getComponent(CompatSelect);
+      const menu = select.getComponent(nuxtPilotStubs.USelectMenu);
+      const items: { value: unknown; label: string }[] = menu.props('items');
+      expect(items[0].label).toBe(i18n.global.t('sales.returns_list.label_0a379c1e7398'));
+      expect(items.map(({ value }) => value)).not.toContain('');
+      const lastParams = () => api.get.mock.lastCall?.[1].params;
+      menu.vm.$emit('update:modelValue', 'DRAFT');
+      await flushPromises();
+      expect(lastParams()).toHaveProperty('status', 'DRAFT');
+      menu.vm.$emit('update:modelValue', items[0].value);
+      await flushPromises();
+      expect(lastParams()).not.toHaveProperty('status');
+      menu.vm.$emit('update:modelValue', 'DRAFT');
+      await flushPromises();
+      await select.get('button[aria-label]').trigger('click');
+      expect(lastParams()).not.toHaveProperty('status');
+    } finally {
+      w.unmount();
+    }
+  });
 
   it.each([
     ['en-US', 'No sales returns yet'],

@@ -764,6 +764,24 @@ textarea:focus-visible {
 .cretas-table-top-scrollbar::-webkit-scrollbar { height: 14px; }
 .cretas-table-top-scrollbar:focus-visible { outline: 2px solid #1b65a8; }
 
+/* Keep empty-state content within the scrollport even when the columns are wider. */
+.sales-list-scroll {
+  container-type: inline-size;
+  width: 100%;
+}
+
+.sales-list-scroll td[data-slot="empty"] {
+  padding-inline: 0;
+  white-space: normal;
+}
+
+.sales-list-scroll .sales-list-empty {
+  position: sticky;
+  inset-inline-start: 0;
+  width: 100cqi;
+  text-align: center;
+}
+
 /* Core business lists use a fixed grid so header/body/fixed-operation columns
  * share the same width contract. Other detail tables retain the semantic
  * content-driven sizing above. */

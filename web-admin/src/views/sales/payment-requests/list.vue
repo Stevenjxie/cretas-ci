@@ -8,51 +8,47 @@
 
     <!-- 过滤栏 -->
     <UCard class="filter-card" >
-      <CompatRow :gutter="16" align="middle">
-        <CompatCol :span="5">
-          <CompatSelect
-            v-model="filterStatus"
-            :placeholder="t('sales.payment_requests_list.placeholder_6320b4a8722a')"
-            clearable
-            style="width: 100%"
-            @change="handleFilterChange"
-          >
-            <CompatOption :label="t('sales.payment_requests_list.label_5c55a67935af')" value="" />
-            <!-- 由 PAYMENT_REQUEST_STATUS_META 生成 —— 手写第二份就是 CANCELLED
-                 从筛选器里漏掉的原因(被撤回的单子筛不出来)。 -->
-            <CompatOption
-              v-for="meta in PAYMENT_REQUEST_STATUS_META"
-              :key="meta.value"
-              :label="meta.label"
-              :value="meta.value"
-            />
-          </CompatSelect>
-        </CompatCol>
-        <CompatCol :span="6">
-          <CompatInput
-            v-model="filterKeyword"
-            :placeholder="t('sales.payment_requests_list.placeholder_6bdf887a22cb')"
-            clearable
-            prefix-icon="Search"
-            @clear="handleFilterChange"
-            @keyup.enter="handleFilterChange"
+      <div class="filter-controls">
+        <CompatSelect
+          v-model="filterStatus"
+          :placeholder="t('sales.payment_requests_list.placeholder_6320b4a8722a')"
+          clearable
+          class="status-filter"
+          @change="handleFilterChange"
+        >
+          <CompatOption :label="t('sales.payment_requests_list.label_5c55a67935af')" value="" />
+          <!-- 由 PAYMENT_REQUEST_STATUS_META 生成 —— 手写第二份就是 CANCELLED
+               从筛选器里漏掉的原因(被撤回的单子筛不出来)。 -->
+          <CompatOption
+            v-for="meta in PAYMENT_REQUEST_STATUS_META"
+            :key="meta.value"
+            :label="meta.label"
+            :value="meta.value"
           />
-        </CompatCol>
-        <CompatCol :span="4">
+        </CompatSelect>
+        <CompatInput
+          v-model="filterKeyword"
+          :placeholder="t('sales.payment_requests_list.placeholder_6bdf887a22cb')"
+          class="keyword-filter"
+          clearable
+          prefix-icon="i-lucide-search"
+          @clear="handleFilterChange"
+          @keyup.enter="handleFilterChange"
+        />
+        <div class="filter-actions">
           <UButton color="primary" @click="handleFilterChange">{{ t('sales.payment_requests_list.action_bcd6771e08ec') }}</UButton>
           <UButton color="neutral" variant="outline" @click="resetFilter">{{ t('sales.payment_requests_list.action_cb5d682bac3d') }}</UButton>
-        </CompatCol>
-        <CompatCol :span="9" style="text-align: right">
-          <!-- Rule 4: 仅销售员可发起 sales:read_write -->
-          <UButton
-            v-if="canSalesWrite"
-            color="success"
-            @click="openCreateDialog"
-          >
-            {{ t('sales.payment_requests_list.action_c5ebe78b7f14') }}
-          </UButton>
-        </CompatCol>
-      </CompatRow>
+        </div>
+        <!-- Rule 4: 仅销售员可发起 sales:read_write -->
+        <UButton
+          v-if="canSalesWrite"
+          color="success"
+          class="create-action"
+          @click="openCreateDialog"
+        >
+          {{ t('sales.payment_requests_list.action_c5ebe78b7f14') }}
+        </UButton>
+      </div>
     </UCard>
 
     <!-- 数据表格 -->
@@ -411,7 +407,7 @@
 </template>
 
 <script setup lang="ts">
-import { CompatAlert, CompatButton, CompatCol, CompatInput, CompatInputNumber, CompatRadio, CompatRadioGroup, CompatRow, CompatTag } from '@/components/compat';
+import { CompatAlert, CompatButton, CompatInput, CompatInputNumber, CompatRadio, CompatRadioGroup, CompatTag } from '@/components/compat';
 
 import { CompatDescriptions, CompatDescriptionsItem, CompatDialog, CompatForm, CompatFormItem, CompatOption, CompatPagination, CompatSelect, CompatTable, CompatTableColumn } from '@/components/compat';
 import { useCompatMessages } from '@/components/compat/messages';
@@ -855,6 +851,27 @@ onMounted(fetchData)
   border-radius: 10px;
   margin-bottom: 16px;
   box-shadow: 0 2px 12px rgba(27, 101, 168, 0.06);
+}
+
+.filter-controls,
+.filter-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.status-filter {
+  min-width: 10rem;
+}
+
+.keyword-filter {
+  flex: 1 1 18rem;
+  max-width: 26rem;
+}
+
+.create-action {
+  margin-inline-start: auto;
 }
 
 .data-card {

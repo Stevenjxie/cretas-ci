@@ -2681,10 +2681,12 @@ function handleMergePurchase() {
         :columns="salesTableColumns"
         :loading="loading"
         :get-row-id="orderRowId"
-        class="cs-table wide-table business-list-table"
+        class="cs-table wide-table business-list-table sales-list-scroll"
         data-testid="sales-order-table"
       >
-        <template #empty>{{ t('sales.orders_list.text_497c85690c4c') }}</template>
+        <template #empty>
+          <div class="sales-list-empty">{{ t('sales.orders_list.text_497c85690c4c') }}</div>
+        </template>
         <!-- 可排序列的表头: 点击切换 升序 → 降序 → 取消 -->
         <template v-for="key in SORTABLE_COLUMN_IDS" :key="key" #[`${key}-header`]="{ column }">
           <button type="button" class="sort-th" @click="column.toggleSorting(column.getIsSorted() === 'asc')">

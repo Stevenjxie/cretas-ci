@@ -11,7 +11,15 @@ const { t } = i18n.global;
 
 type Value = string | number | boolean;
 type Model = Value | Value[] | null | undefined;
+// Nuxt UI reserves the empty string for clearing the selection.
+const emptyOption = Object.freeze({ empty: true });
+type MenuValue = Value | typeof emptyOption;
+const toMenuValue = (value: Value): MenuValue => value === '' ? emptyOption : value;
+const fromMenuValue = (value: MenuValue): Value => typeof value === 'object' ? '' : value;
 const model = defineModel<T>();
+const menuModel = computed(() => Array.isArray(model.value)
+  ? model.value.map(toMenuValue)
+  : model.value === '' ? undefined : model.value ?? undefined);
 const props = defineProps<{
   multiple?: boolean; disabled?: boolean; clearable?: boolean; filterable?: boolean;
   loading?: boolean; loadingText?: string; teleported?: boolean; popperClass?: string;
@@ -21,13 +29,13 @@ const props = defineProps<{
 const emit = defineEmits<{ change: [value: NonNullable<T>]; clear: []; 'visible-change': [open: boolean] }>();
 const slots = useSlots();
 const size = computed(() => props.size === 'small' ? 'sm' : props.size === 'large' ? 'lg' : 'md');
-type Item = { value: Value; label: string; disabled?: boolean; node?: VNode; type?: 'label' };
+type Item = { value: MenuValue; label: string; disabled?: boolean; node?: VNode; type?: 'label' };
 const search = ref('');
 const root = ref<HTMLElement>();
 const created = ref<string[]>([]);
 function option(node: VNode, disabled = false): Item {
   return {
-    value: node.props?.value as Value, label: String(node.props?.label ?? node.props?.value ?? ''),
+    value: toMenuValue(node.props?.value as Value), label: String(node.props?.label ?? node.props?.value ?? ''),
     disabled: disabled || ('disabled' in (node.props ?? {}) && node.props?.disabled !== false), node,
   };
 }
@@ -61,16 +69,23 @@ function focus() { root.value?.querySelector('button')?.focus(); }
 function blur() { root.value?.querySelector('button')?.blur(); }
 defineExpose({ focus, blur });
 function update(value: Model) { model.value = value as T; emit('change', value as NonNullable<T>); }
+function updateFromMenu(value: MenuValue | MenuValue[] | null | undefined) {
+  if (value == null) {
+    update(value === null ? null : undefined);
+    return;
+  }
+  update(Array.isArray(value) ? value.map(fromMenuValue) : fromMenuValue(value));
+}
 function clear() { update(props.multiple ? [] : undefined); emit('clear'); }
 </script>
 
 <template>
   <div ref="root" class="inline-flex min-w-0 items-center gap-1">
     <USelectMenu :id="id" :name="name" :size="size" :disabled="disabled" :search-input="Boolean(filterable)" :multiple="multiple"
-      :items="loading ? [] : itemsForMenu()" v-model:search-term="search" :model-value="model ?? undefined" value-key="value" :placeholder="placeholder"
+      :items="loading ? [] : itemsForMenu()" v-model:search-term="search" :model-value="menuModel" value-key="value" :placeholder="placeholder"
        :portal="teleported ?? true" :ui="{ content: popperClass }" :create-item="allowCreate && !loading"
       :highlight-on-hover="defaultFirstOption" :ignore-filter="Boolean(filterMethod)"
-      @create="create" @update:search-term="filterMethod?.($event)" @update:open="emit('visible-change', $event)" @update:model-value="update">
+      @create="create" @update:search-term="filterMethod?.($event)" @update:open="emit('visible-change', $event)" @update:model-value="updateFromMenu">
       <template v-if="loading || $slots.empty" #empty>
         <slot v-if="loading" name="loading">{{ loadingText ?? t('common.status.loading') }}</slot>
         <slot v-else name="empty" />
