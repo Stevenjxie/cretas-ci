@@ -78,6 +78,19 @@ outside an active isolated round; the isolated node cannot call external AI.
 The exact pure form-assistant parse endpoint can generate visible field prefills
 at the gateway; form submission still writes through the isolated session.
 
+The gateway intercepts only `POST /api/mobile/F006/smart-bi/factory-analysis`
+because this route requires Python SmartBI. The gateway reads the session state
+from the manager.
+For a READY session it returns HTTP 409 `DEMO_SANDBOX_ANALYSIS_UNAVAILABLE`
+with a localized message to end the demo and ask again. The analysis itself
+never reaches the node. Missing or non-READY sessions keep the manager's
+generic conflict message and HTTP 409. The state check is a read-only snapshot.
+The browser rewrites this request only while its session is READY.
+
+The route comparison removes semicolon path parameters. Encoded path rejection
+and the handling of repeated slashes, trailing slashes, and dot segments follow
+the existing proxy behavior.
+
 `local_relay.py` is an optional same-origin Vite development bridge at
 127.0.0.1:10050. It authenticates against production, limits the caller to F006
 actor 1309, forbids production business mutations, and blocks ordinary production

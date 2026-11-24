@@ -1,7 +1,10 @@
+import { AxiosError, type AxiosAdapter } from 'axios';
 import { defineComponent, reactive } from 'vue';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import ElementPlus from 'element-plus';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import request from '@/api/request';
+import { sandboxSession, type SandboxSession } from '@/demo/f006Sandbox';
 
 const h = vi.hoisted(() => ({
   auth: null as { factoryId: string; currentRole: string; user: { id: number } } | null,
@@ -102,6 +105,44 @@ async function mountChat() {
 }
 
 describe('FactoryAnalysisChat mounted workflow', () => {
+  it('shows the sandbox 409 message verbatim and sends the question once', async () => {
+    const originalAdapter = request.defaults.adapter;
+    const originalSession = sandboxSession.value;
+    const session: SandboxSession = {
+      sessionId: '8ba01349-0595-4fa2-892a-18ce2f99986f', actor: 1309, status: 'READY',
+    };
+    const message = '演示沙盒未接入数据分析，请结束演示后再提问。';
+    const rejectAnalysis: AxiosAdapter = async config => {
+      throw new AxiosError('Request failed with status code 409', 'ERR_BAD_REQUEST', config, {}, {
+        config, headers: {}, status: 409, statusText: 'Conflict',
+        data: {
+          success: false, code: 409, errorCode: 'DEMO_SANDBOX_ANALYSIS_UNAVAILABLE', message,
+          actionHint: '请先点击「结束演示并清空」，再提交问题。',
+        },
+      });
+    };
+    const adapter = vi.fn(rejectAnalysis);
+    const actual = await vi.importActual<typeof import('@/api/smartbi/factory-analysis')>('@/api/smartbi/factory-analysis');
+    h.post.mockImplementation(actual.postFactoryAnalysis);
+    request.defaults.adapter = adapter;
+    sandboxSession.value = session;
+    try {
+      const page = await mountChat();
+      await page!.get('[data-testid="factory-analysis-input"]').setValue('本厂产量如何？');
+      await page!.get('form.composer').trigger('submit');
+      await flushPromises();
+      expect(page!.get('[data-testid="factory-analysis-answer"]').text()).toBe(message);
+      expect(adapter).toHaveBeenCalledTimes(1);
+      expect(adapter.mock.calls[0][0].url).toBe(
+        `/api/mobile/F006/demo-sandbox/sessions/${session.sessionId}/proxy/api/mobile/F006/smart-bi/factory-analysis`,
+      );
+      expect(page!.findAll('button').some(button => button.text().includes('重新发送'))).toBe(false);
+    } finally {
+      request.defaults.adapter = originalAdapter;
+      sandboxSession.value = originalSession;
+    }
+  });
+
   it('shows the scope guidance and keeps a verified empty snapshot answer in the conversation', async () => {
     const question = '11 月产品 C P2026100002 的每日成品入库量怎样？';
     const answer = '11 月产品 C P2026100002 在黑湖快照里没有成品入库/出料记录。';

@@ -5,11 +5,14 @@ import com.cretas.aims.controller.FormAssistantController;
 import com.cretas.aims.dto.user.UserDTO;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.exception.GlobalExceptionHandler;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.service.MobileService;
 import com.cretas.aims.service.demo.DemoSandboxNodeGuardConfiguration.DemoSandboxNodeGuard;
 import com.cretas.aims.utils.JwtUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import okhttp3.mockwebserver.Dispatcher;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
 import okhttp3.mockwebserver.RecordedRequest;
@@ -19,6 +22,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -32,20 +38,25 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.HttpMethod;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.servlet.HandlerInterceptor;
 import org.springframework.web.method.HandlerMethod;
 
 import java.nio.charset.StandardCharsets;
+import java.net.URI;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 
 @ExtendWith(MockitoExtension.class)
 class F006SandboxGatewayContractTest {
@@ -80,6 +91,206 @@ class F006SandboxGatewayContractTest {
     @AfterEach
     void tearDown() throws Exception {
         manager.shutdown();
+    }
+
+    @Test
+    void factoryAnalysisStopsAtGatewayWithLocalizedConflict() throws Exception {
+        MockMvc mvc = authenticatedProxy();
+        for (String[] translation : new String[][]{
+                {"zh-CN", "演示沙盒未接入数据分析，请结束演示后再提问。", "请先点击「结束演示并清空」，再提交问题。"},
+                {"en-US", "Data analysis is unavailable in the demo sandbox. End the demo and ask again.",
+                        "Select End Demo before submitting another question."},
+                {"it-IT", "L’analisi dei dati non è disponibile nell’ambiente demo. Termina la demo e riprova.",
+                        "Seleziona Termina demo prima di inviare un’altra domanda."}
+        }) {
+            expectReadyAnalysisSession();
+            try (var locale = RequestLocaleContext.bind(translation[0])) {
+                mvc.perform(post(proxyUrl("/smart-bi/factory-analysis")))
+                        .andExpect(status().isConflict())
+                        .andExpect(jsonPath("$.errorCode").value("DEMO_SANDBOX_ANALYSIS_UNAVAILABLE"))
+                        .andExpect(jsonPath("$.message").value(translation[1]))
+                        .andExpect(jsonPath("$.actionHint").value(translation[2]));
+            }
+            assertOnlySessionRead();
+        }
+        assertThat(manager.getRequestCount()).isEqualTo(3);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "GET, /smart-bi/dashboard/executive/insights",
+            "POST, /smart-bi/generate-adaptive-charts",
+            "POST, /ai/analysis/cost/batch",
+            "POST, /ai/analysis/cost/time-range",
+            "POST, /ai/analysis/cost/time-range/stream",
+            "POST, /ai/analysis/cost/compare",
+            "POST, /ai/reports/generate",
+            "POST, /conversation/start",
+            "POST, /conversation/start/stream",
+            "POST, /conversation/demo-id/reply",
+            "POST, /conversation/demo-id/reply/stream",
+            "POST, /label-qc/tasks/task-1/submit",
+            "POST, /label-qc/tasks/task-1/retry"
+    })
+    void reviewFalseBlocksStillReachManager(String method, String path) throws Exception {
+        assertForwarded(authenticatedProxy(), method, path);
+        assertThat(manager.getRequestCount()).isEqualTo(1);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "GET, /smart-bi/dashboard/executive/insights/custom/stream",
+            "GET, /vision-training/drafts/demo-id/jobs",
+            "GET, /smart-bi/factory-analysis"
+    })
+    void otherMethodsAndPreviouslyBlockedRoutesStillReachManager(String method, String path) throws Exception {
+        assertForwarded(authenticatedProxy(), method, path);
+        assertThat(manager.getRequestCount()).isEqualTo(1);
+    }
+
+    @Test
+    void forwardsOrdinaryRequestsAndPathsThatOnlyContainAnalysisRoute() throws Exception {
+        MockMvc mvc = authenticatedProxy();
+        for (String path : new String[]{"/orders", "/orders;view=all", "/smart-bi/query",
+                "/smart-bi/factory-analysis-preview", "/form-assistant/parse"}) {
+            assertForwarded(mvc, "POST", path);
+        }
+        assertThat(manager.getRequestCount()).isEqualTo(5);
+    }
+
+    @Test
+    void normalizedAliasesCannotBypassAndEncodedTargetsRemainInvalid() throws Exception {
+        MockMvc mvc = authenticatedProxy();
+        expectReadyAnalysisSession();
+        mvc.perform(post(URI.create(proxyUrl("/smart-bi;v=1/factory-analysis;p=2"))))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.errorCode").value("DEMO_SANDBOX_ANALYSIS_UNAVAILABLE"));
+        assertOnlySessionRead();
+        for (String target : new String[]{"/smart-bi%2ffactory-analysis", "/orders%2fview"}) {
+            mvc.perform(post(URI.create(proxyUrl(target))))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errorCode").value("DEMO_SANDBOX_TARGET_PATH_INVALID"));
+        }
+        assertThat(manager.getRequestCount()).isEqualTo(1);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "/smart-bi//factory-analysis, /smart-bi//factory-analysis, 409",
+            "/smart-bi/factory-analysis/, /smart-bi/factory-analysis/, 409",
+            "/smart-bi/./factory-analysis, /smart-bi/factory-analysis, 400"
+    })
+    void malformedAnalysisPathsKeepOriginalProxyTransport(String incoming, String outgoing, int code) throws Exception {
+        MockMvc mvc = authenticatedProxy();
+        manager.enqueue(new MockResponse().setResponseCode(code)
+                .setHeader("Content-Type", "text/plain").setBody("original proxy response"));
+        var result = mvc.perform(post(URI.create(proxyUrl(incoming))))
+                .andExpect(status().is(code)).andReturn();
+        assertThat(result.getResponse().getContentAsString()).isEqualTo("original proxy response");
+        assertThat(manager.takeRequest(2, TimeUnit.SECONDS).getPath()).isEqualTo(managerProxyPath(outgoing));
+        assertThat(manager.getRequestCount()).isEqualTo(1);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"MISSING", "ENDED", "PREPARING", "ENDING", "FAILED"})
+    void unavailableSessionKeepsManagerConflictInsteadOfAnalysisMessage(String sessionStatus) throws Exception {
+        MockMvc mvc = authenticatedProxy();
+        manager.enqueue("MISSING".equals(sessionStatus)
+                ? new MockResponse().setResponseCode(409).setBody("{\"success\":false}")
+                : sessionResponse(sessionStatus));
+        mvc.perform(post(proxyUrl("/smart-bi/factory-analysis")))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value("演示沙盒请求未完成；请核对状态或重试结束演示"))
+                .andExpect(jsonPath("$.actionHint").value("请查看当前演示会话的状态，等会话就绪后再操作。"))
+                .andExpect(jsonPath("$.errorCode").doesNotExist());
+        assertOnlySessionRead();
+        assertThat(manager.getRequestCount()).isEqualTo(1);
+    }
+
+    private void assertForwarded(MockMvc mvc, String method, String path) throws Exception {
+        dispatchWithReadySession(new MockResponse().setResponseCode(200)
+                .setHeader("Content-Type", "text/plain").setBody("unchanged"));
+        var request = request(HttpMethod.valueOf(method), proxyUrl(path)).header("Idempotency-Key", "test-key");
+        if ("POST".equals(method)) request.content("test-body").contentType("text/plain");
+        var response = mvc.perform(request).andExpect(status().isOk()).andReturn().getResponse();
+        assertThat(response.getContentAsString()).isEqualTo("unchanged");
+        RecordedRequest outgoing = manager.takeRequest(2, TimeUnit.SECONDS);
+        assertThat(outgoing).isNotNull();
+        assertThat(outgoing.getMethod()).isEqualTo(method);
+        assertThat(outgoing.getPath()).isEqualTo(managerProxyPath(path));
+        assertThat(outgoing.getBody().readUtf8()).isEqualTo("POST".equals(method) ? "test-body" : "");
+        assertThat(outgoing.getHeader("Idempotency-Key")).isEqualTo("test-key");
+    }
+
+    private static MockResponse sessionResponse(String status) {
+        return new MockResponse().setHeader("Content-Type", "application/json")
+                .setBody("{\"success\":true,\"data\":{\"status\":\"" + status + "\"}}");
+    }
+
+    private void expectReadyAnalysisSession() {
+        dispatchWithReadySession(new MockResponse().setResponseCode(400).setBody("Tool execution failed"));
+    }
+
+    private void dispatchWithReadySession(MockResponse proxyResponse) {
+        manager.setDispatcher(new Dispatcher() {
+            @Override
+            public MockResponse dispatch(RecordedRequest request) {
+                if ("GET".equals(request.getMethod()) && managerSessionPath().equals(request.getPath())) {
+                    return sessionResponse("READY");
+                }
+                return proxyResponse.clone();
+            }
+        });
+    }
+
+    private void assertOnlySessionRead() throws InterruptedException {
+        RecordedRequest outgoing = manager.takeRequest(2, TimeUnit.SECONDS);
+        assertThat(outgoing).isNotNull();
+        assertThat(outgoing.getMethod()).isEqualTo("GET");
+        assertThat(outgoing.getPath()).isEqualTo(managerSessionPath());
+    }
+
+    private String managerSessionPath() {
+        return "/sessions/3df270db-ada0-45d8-9b75-0b7e4d4a64e1";
+    }
+
+    private String managerProxyPath(String target) {
+        return managerSessionPath() + "/proxy/api/mobile/F006" + target;
+    }
+
+    @Test
+    void analysisProxyPreservesFactoryActorRoleAndAuthenticationErrors() throws Exception {
+        MockMvc mvc = authenticatedProxy();
+        mvc.perform(post(proxyUrl("/smart-bi/factory-analysis").replaceFirst("F006", "F007")))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value("DEMO_SANDBOX_FACTORY_REQUIRED"));
+        mvc.perform(post(proxyUrl("/smart-bi/factory-analysis")).with(request -> {
+            request.removeHeader("Authorization");
+            request.addHeader("Authorization", "Bearer invalid");
+            return request;
+        })).andExpect(status().isUnauthorized());
+        actor.setRoleCode("procurement_manager");
+        mvc.perform(post(proxyUrl("/smart-bi/factory-analysis")))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value("DEMO_SANDBOX_ROLE_REQUIRED"));
+        actor.setId(2001L);
+        mvc.perform(post(proxyUrl("/smart-bi/factory-analysis")))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value("DEMO_SANDBOX_ACTOR_REQUIRED"));
+        assertThat(manager.getRequestCount()).isZero();
+    }
+
+    private MockMvc authenticatedProxy() {
+        when(mobileService.getUserFromToken("token")).thenReturn(tokenUser(1309L));
+        when(userRepository.findById(1309L)).thenReturn(Optional.of(actor));
+        return MockMvcBuilders.standaloneSetup(new DemoSandboxController(gateway, mobileService, userRepository))
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .defaultRequest(post("/").header("Authorization", "Bearer token"))
+                .build();
+    }
+
+    private String proxyUrl(String target) {
+        return "/api/mobile/F006/demo-sandbox" + managerProxyPath(target);
     }
 
     @Test

@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus';
 import { ChatDotRound, Download, Search, Refresh } from '@element-plus/icons-vue';
 import { useRoute } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
+import { ApiError } from '@/types/api';
 import { toDateString } from '@/utils/dateFormat';
 import PeriodSelector, { type PeriodSelection } from '@/components/smartbi/PeriodSelector.vue';
 import { getUploadHistory, type UploadHistoryItem } from '@/api/smartbi/upload';
@@ -570,7 +571,9 @@ async function sendQuestion(
     } else {
       assistantTurn.text = errorMessage(err, '工厂分析暂时不可用，请稍后重试。');
       error.value = assistantTurn.text;
-      retryQuestion.value = text;
+      if (!(err instanceof ApiError && err.code === 'DEMO_SANDBOX_ANALYSIS_UNAVAILABLE')) {
+        retryQuestion.value = text;
+      }
     }
   } finally {
     if (version === requestVersion.value && capturedIdentity === identityKey.value) pending.value = false;

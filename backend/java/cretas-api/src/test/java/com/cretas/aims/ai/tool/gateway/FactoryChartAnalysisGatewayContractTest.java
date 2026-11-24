@@ -7,16 +7,25 @@ import com.cretas.aims.ai.tool.gateway.ToolRuntimeRegistry.ResolvedTool;
 import com.cretas.aims.ai.tool.impl.smartbi.FactoryChartAnalysisTool;
 import com.cretas.aims.ai.tool.impl.smartbi.FactoryChartAnalysisFailureRelay;
 import com.cretas.aims.client.PythonSmartBIClient;
+import com.cretas.aims.client.PythonServiceCircuitBreaker;
+import com.cretas.aims.config.smartbi.PythonSmartBIConfig;
+import com.cretas.aims.controller.FactoryChartAnalysisController;
 import com.cretas.aims.entity.enums.FactoryType;
+import com.cretas.aims.exception.GlobalExceptionHandler;
 import com.cretas.aims.repository.config.FactoryToolConfigRepository;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import okhttp3.OkHttpClient;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import java.net.ConnectException;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
@@ -25,6 +34,9 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /** Real runtime descriptor + ToolRuntimeRegistry + DefaultToolExecutionGateway contract. */
 @ExtendWith(MockitoExtension.class)
@@ -62,6 +74,42 @@ class FactoryChartAnalysisGatewayContractTest {
         gateway = new DefaultToolExecutionGateway(
                 principalPolicy, runtime, mock(ToolConfirmationLease.class), ledgerService,
                 new ObjectMapper());
+    }
+
+    @Test
+    void nodeControllerReturnsOld400WhenPythonConnectionIsRefused() throws Exception {
+        var config = new PythonSmartBIConfig();
+        config.setEnabled(true);
+        config.setUrl("http://127.0.0.1:9");
+        var breaker = new PythonServiceCircuitBreaker();
+        var mapper = new ObjectMapper();
+        var transport = new OkHttpClient.Builder()
+                .addInterceptor(chain -> {
+                    assertThat(chain.request().url().toString()).isEqualTo(
+                            "http://127.0.0.1:9/api/smartbi/financial-dashboard/factory-analysis");
+                    throw new ConnectException("sandbox Python connection refused");
+                }).build();
+        var client = new PythonSmartBIClient(config, transport, mapper, breaker, "test-secret");
+        var relay = new FactoryChartAnalysisFailureRelay();
+        var realTool = new FactoryChartAnalysisTool(client, relay);
+        ReflectionTestUtils.setField(realTool, "objectMapper", mapper);
+        when(toolRegistry.getExecutor("smartbi_factory_analysis")).thenReturn(Optional.of(realTool));
+        var principalFactory = mock(AuthenticatedToolPrincipalFactory.class);
+        when(principalFactory.create("F006", 42L, "factory_super_admin")).thenReturn(current.principal());
+        var controller = new FactoryChartAnalysisController(gateway, principalFactory, mapper, relay);
+
+        MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new GlobalExceptionHandler()).build()
+                .perform(post("/api/mobile/F006/smart-bi/factory-analysis")
+                        .requestAttr("factoryId", "F006").requestAttr("userId", 42L)
+                        .requestAttr("role", "factory_super_admin")
+                        .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(
+                                AuthenticatedActorType.FACTORY_USER, 42L, "F006", "factory_super_admin"))
+                        .contentType("application/json").content("{\"question\":\"本厂产量趋势\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Tool execution failed"));
+        verify(ledgerService).completeAudit("audit-factory-analysis", ToolExecutionStatus.FAILED,
+                GatewayResultCode.TOOL_EXECUTION_FAILED);
+        assertThat(breaker.getMetrics().get("totalFailures")).isEqualTo(1L);
     }
 
     @Test

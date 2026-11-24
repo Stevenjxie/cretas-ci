@@ -2,6 +2,7 @@ package com.cretas.aims.service.demo;
 
 import com.cretas.aims.entity.User;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import okhttp3.MediaType;
@@ -123,7 +124,15 @@ public class DemoSandboxGatewayService {
             throw new BusinessException(413, "演示沙盒请求体不能超过 16 MiB")
                     .withCode("DEMO_SANDBOX_REQUEST_TOO_LARGE");
         }
-        String path = "/sessions/" + checkedSessionId(sessionId) + "/proxy" + targetPath;
+        String checkedId = checkedSessionId(sessionId);
+        if ("POST".equalsIgnoreCase(method)
+                && "/api/mobile/F006/smart-bi/factory-analysis".equals(targetPath.replaceAll(";[^/]*", ""))) {
+            assertAnalysisSessionReady(actor, checkedId);
+            throw new BusinessException(409, ErrorMessages.text("demoSandbox.analysisUnavailable"))
+                    .withCode("DEMO_SANDBOX_ANALYSIS_UNAVAILABLE")
+                    .withHint(ErrorMessages.text("demoSandbox.analysisUnavailableHint"));
+        }
+        String path = "/sessions/" + checkedId + "/proxy" + targetPath;
         String url = managerUrl(path, query);
         Request.Builder request = new Request.Builder().url(url).method(
                 method == null || method.isBlank() ? "GET" : method.toUpperCase(),
@@ -140,6 +149,22 @@ public class DemoSandboxGatewayService {
             return new ProxyResult(response.code(), response.header("Content-Type"), responseBody);
         } catch (IOException e) {
             throw managerUnavailable(e);
+        }
+    }
+
+    private void assertAnalysisSessionReady(User actor, String sessionId) {
+        Map<String, Object> session;
+        try {
+            session = get(actor, sessionId);
+        } catch (BusinessException e) {
+            if (!Integer.valueOf(409).equals(e.getCode())) {
+                throw e;
+            }
+            session = Map.of();
+        }
+        if (!"READY".equals(session.get("status"))) {
+            throw new BusinessException(409, "演示沙盒请求未完成；请核对状态或重试结束演示")
+                    .withHint(ErrorMessages.text("demoSandbox.sessionConflictHint"));
         }
     }
 
