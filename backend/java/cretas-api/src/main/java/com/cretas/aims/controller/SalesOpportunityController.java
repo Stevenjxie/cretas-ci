@@ -3,9 +3,12 @@ package com.cretas.aims.controller;
 import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.entity.OpportunityStageHistory;
 import com.cretas.aims.entity.SalesOpportunity;
+import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.enums.OpportunityStage;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.repository.CustomerRepository;
 import com.cretas.aims.repository.SalesOpportunityRepository;
+import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.service.SalesOpportunityService;
 import jakarta.validation.Valid;
 import lombok.Data;
@@ -18,9 +21,11 @@ import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
  * 销售商机 REST controller — Sprint 7 wave 2 T4 (2026-05-20).
@@ -51,6 +56,48 @@ import java.util.Map;
 public class SalesOpportunityController {
 
     private final SalesOpportunityService service;
+    private final CustomerRepository customers;
+    private final UserRepository users;
+
+    private List<OpportunityResponse> toResponses(String factoryId, List<SalesOpportunity> opportunities) {
+        if (opportunities.isEmpty()) return List.of();
+
+        var customerIds = opportunities.stream().map(SalesOpportunity::getCustomerId).collect(Collectors.toSet());
+        var customerById = customers.findDocumentCustomerNames(factoryId, customerIds).stream()
+                .collect(Collectors.toMap(CustomerRepository.DocumentCustomerName::getId,
+                        customer -> new CustomerSummary(customer.getId(), customer.getName(), customer.getCode())));
+        var ownerIds = opportunities.stream().map(SalesOpportunity::getOwnerId).collect(Collectors.toSet());
+        var ownerById = users.findByIdIn(ownerIds).stream()
+                .filter(owner -> factoryId.equals(owner.getFactoryId()))
+                .collect(Collectors.toMap(User::getId,
+                        owner -> new OwnerSummary(owner.getId(), owner.getUsername(), owner.getFullName())));
+
+        return opportunities.stream().map(opportunity -> new OpportunityResponse(
+                opportunity.getId(), opportunity.getFactoryId(), opportunity.getCustomerId(), opportunity.getTitle(),
+                opportunity.getStage(), opportunity.getValueAmount(), opportunity.getProbability(),
+                opportunity.getExpectedCloseDate(), opportunity.getOwnerId(), opportunity.getClosedAt(),
+                opportunity.getDescription(), opportunity.getCreatedBy(), opportunity.getVersion(),
+                opportunity.getCreatedAt(), opportunity.getUpdatedAt(), opportunity.getDeletedAt(), opportunity.isDeleted(),
+                customerById.get(opportunity.getCustomerId()), ownerById.get(opportunity.getOwnerId()))).toList();
+    }
+
+    private OpportunityResponse toResponse(String factoryId, SalesOpportunity opportunity) {
+        return toResponses(factoryId, List.of(opportunity)).getFirst();
+    }
+
+    private record OpportunityResponse(String id, String factoryId, String customerId, String title,
+                                       OpportunityStage stage, BigDecimal valueAmount, Integer probability,
+                                       LocalDate expectedCloseDate, Long ownerId, LocalDateTime closedAt,
+                                       String description, Long createdBy, Long version,
+                                       LocalDateTime createdAt, LocalDateTime updatedAt, LocalDateTime deletedAt,
+                                       boolean deleted, CustomerSummary customer, OwnerSummary owner) {
+    }
+
+    private record CustomerSummary(String id, String name, String code) {
+    }
+
+    private record OwnerSummary(Long id, String username, String realName) {
+    }
 
     @GetMapping
     @RequirePermission("sales:view")
@@ -66,7 +113,7 @@ public class SalesOpportunityController {
         return ResponseEntity.ok(Map.of(
                 "success", true,
                 "data", Map.of(
-                        "content", result.getContent(),
+                        "content", toResponses(factoryId, result.getContent()),
                         "totalElements", result.getTotalElements(),
                         "totalPages", result.getTotalPages(),
                         "count", result.getTotalElements()
@@ -81,7 +128,7 @@ public class SalesOpportunityController {
             @PathVariable String id
     ) {
         SalesOpportunity opp = service.get(factoryId, id);
-        return ResponseEntity.ok(Map.of("success", true, "data", opp));
+        return ResponseEntity.ok(Map.of("success", true, "data", toResponse(factoryId, opp)));
     }
 
     @GetMapping("/{id}/history")
@@ -141,7 +188,7 @@ public class SalesOpportunityController {
         );
         return ResponseEntity.ok(Map.of(
                 "success", true,
-                "data", saved,
+                "data", toResponse(factoryId, saved),
                 "message", "商机已创建"
         ));
     }
@@ -164,7 +211,7 @@ public class SalesOpportunityController {
         );
         return ResponseEntity.ok(Map.of(
                 "success", true,
-                "data", saved,
+                "data", toResponse(factoryId, saved),
                 "message", "商机已更新"
         ));
     }
@@ -198,7 +245,7 @@ public class SalesOpportunityController {
         );
         return ResponseEntity.ok(Map.of(
                 "success", true,
-                "data", saved,
+                "data", toResponse(factoryId, saved),
                 "message", "商机阶段已变更为 " + newStage.getDisplayName()
         ));
     }

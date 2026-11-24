@@ -192,84 +192,84 @@ public interface CustomerRepository extends JpaRepository<Customer, String> {
     boolean existsByFactoryIdAndCustomerCode(String factoryId, String customerCode);
 
     interface DeletionReference {
-        String getDocument();
+        String getDocumentKey();
         long getQuantity();
     }
 
     // Use one snapshot for all document counts. Audit notes and derived price history
     // do not block removal. A recall's delivery is a lookup key for a live recall link.
     @Query(value = """
-            SELECT document, quantity FROM (
-                SELECT 1 AS sort_order, '销售订单' AS document, COUNT(*) AS quantity FROM sales_orders
+            SELECT document AS "documentKey", quantity FROM (
+                SELECT 1 AS sort_order, 'salesOrder' AS document, COUNT(*) AS quantity FROM sales_orders
                  WHERE factory_id = :factoryId AND customer_id = :customerId AND deleted_at IS NULL
                 UNION ALL
-                SELECT 2 AS sort_order, '发货单' AS document, COUNT(*) AS quantity FROM sales_delivery_records
+                SELECT 2 AS sort_order, 'salesDelivery' AS document, COUNT(*) AS quantity FROM sales_delivery_records
                  WHERE factory_id = :factoryId AND customer_id = :customerId AND deleted_at IS NULL
                 UNION ALL
-                SELECT 3 AS sort_order, '出货记录' AS document, COUNT(*) AS quantity FROM shipment_records
+                SELECT 3 AS sort_order, 'shipment' AS document, COUNT(*) AS quantity FROM shipment_records
                  WHERE factory_id = :factoryId AND customer_id = :customerId AND deleted_at IS NULL
                 UNION ALL
-                SELECT 4 AS sort_order, '销售退货单' AS document, COUNT(*) AS quantity FROM return_orders
+                SELECT 4 AS sort_order, 'salesReturn' AS document, COUNT(*) AS quantity FROM return_orders
                  WHERE factory_id = :factoryId AND counterparty_id = :customerId AND deleted_at IS NULL AND return_type = 'SALES_RETURN'
                 UNION ALL
-                SELECT 5 AS sort_order, '应收及预收账务记录' AS document, COUNT(*) AS quantity FROM ar_ap_transactions
+                SELECT 5 AS sort_order, 'receivables' AS document, COUNT(*) AS quantity FROM ar_ap_transactions
                  WHERE factory_id = :factoryId AND counterparty_id = :customerId AND deleted_at IS NULL AND counterparty_type = 'CUSTOMER'
                 UNION ALL
-                SELECT 6 AS sort_order, '应收补账记录' AS document, COUNT(*) AS quantity FROM ar_posting_pending
+                SELECT 6 AS sort_order, 'pendingReceivable' AS document, COUNT(*) AS quantity FROM ar_posting_pending
                  WHERE factory_id = :factoryId AND customer_id = :customerId AND deleted_at IS NULL
                 UNION ALL
-                SELECT 7 AS sort_order, '客户收款记录' AS document, COUNT(*) AS quantity FROM payment_records
+                SELECT 7 AS sort_order, 'payment' AS document, COUNT(*) AS quantity FROM payment_records
                  WHERE factory_id = :factoryId AND customer_id = :customerId AND deleted_at IS NULL
                 UNION ALL
-                SELECT 8 AS sort_order, '客户开票记录' AS document, COUNT(*) AS quantity FROM invoice_records
+                SELECT 8 AS sort_order, 'invoice' AS document, COUNT(*) AS quantity FROM invoice_records
                  WHERE factory_id = :factoryId AND customer_id = :customerId AND deleted_at IS NULL
                 UNION ALL
-                SELECT 9 AS sort_order, '客户退款申请' AS document, COUNT(*) AS quantity FROM payment_requests
+                SELECT 9 AS sort_order, 'refund' AS document, COUNT(*) AS quantity FROM payment_requests
                  WHERE factory_id = :factoryId AND customer_id = :customerId AND deleted_at IS NULL
                 UNION ALL
-                SELECT 10 AS sort_order, '客户价目' AS document, COUNT(*) AS quantity FROM price_lists
+                SELECT 10 AS sort_order, 'priceList' AS document, COUNT(*) AS quantity FROM price_lists
                  WHERE factory_id = :factoryId AND customer_id = :customerId AND deleted_at IS NULL
                 UNION ALL
-                SELECT 11 AS sort_order, '客户报价单' AS document, COUNT(*) AS quantity FROM operational_quotes
+                SELECT 11 AS sort_order, 'quote' AS document, COUNT(*) AS quantity FROM operational_quotes
                  WHERE factory_id = :factoryId AND customer_id = :customerId AND deleted_at IS NULL
                 UNION ALL
-                SELECT 12 AS sort_order, '销售需求' AS document, COUNT(*) AS quantity FROM sales_needs
+                SELECT 12 AS sort_order, 'salesNeed' AS document, COUNT(*) AS quantity FROM sales_needs
                  WHERE factory_id = :factoryId AND customer_id = :customerId AND deleted_at IS NULL
                 UNION ALL
-                SELECT 13 AS sort_order, '销售商机' AS document, COUNT(*) AS quantity FROM sales_opportunities
+                SELECT 13 AS sort_order, 'opportunity' AS document, COUNT(*) AS quantity FROM sales_opportunities
                  WHERE factory_id = :factoryId AND customer_id = :customerId AND deleted_at IS NULL
                 UNION ALL
-                SELECT 14 AS sort_order, '客户来料通知' AS document, COUNT(*) AS quantity FROM customer_material_arrival_notices
+                SELECT 14 AS sort_order, 'materialNotice' AS document, COUNT(*) AS quantity FROM customer_material_arrival_notices
                  WHERE factory_id = :factoryId AND customer_id = :customerId AND deleted_at IS NULL
                 UNION ALL
-                SELECT 15 AS sort_order, '销售订单客供料需求' AS document, COUNT(*) AS quantity FROM sales_order_supplied_material_requirements
+                SELECT 15 AS sort_order, 'materialRequirement' AS document, COUNT(*) AS quantity FROM sales_order_supplied_material_requirements
                  WHERE factory_id = :factoryId AND customer_id = :customerId AND deleted_at IS NULL
                 UNION ALL
-                SELECT 16 AS sort_order, '客户生产计划' AS document, COUNT(*) AS quantity FROM production_plans
+                SELECT 16 AS sort_order, 'productionPlan' AS document, COUNT(*) AS quantity FROM production_plans
                  WHERE factory_id = :factoryId AND customer_id = :customerId AND deleted_at IS NULL
                 UNION ALL
-                SELECT 17 AS sort_order, '客户原料批次（含委外）' AS document, COUNT(*) AS quantity FROM material_batches
+                SELECT 17 AS sort_order, 'materialBatch' AS document, COUNT(*) AS quantity FROM material_batches
                  WHERE factory_id = :factoryId AND owner_customer_id = :customerId AND deleted_at IS NULL
                 UNION ALL
-                SELECT 18 AS sort_order, '客户成品批次（含委外）' AS document, COUNT(*) AS quantity FROM finished_goods_batches
+                SELECT 18 AS sort_order, 'finishedGoodsBatch' AS document, COUNT(*) AS quantity FROM finished_goods_batches
                  WHERE factory_id = :factoryId AND owner_customer_id = :customerId AND deleted_at IS NULL
                 UNION ALL
-                SELECT 19 AS sort_order, '客户半成品库存' AS document, COUNT(*) AS quantity FROM semi_finished_inventory
+                SELECT 19 AS sort_order, 'semiFinishedStock' AS document, COUNT(*) AS quantity FROM semi_finished_inventory
                  WHERE factory_id = :factoryId AND owner_customer_id = :customerId AND deleted_at IS NULL
                 UNION ALL
-                SELECT 20 AS sort_order, '客户周转器具记录' AS document, COUNT(*) AS quantity FROM reusable_container_transactions
+                SELECT 20 AS sort_order, 'reusableContainer' AS document, COUNT(*) AS quantity FROM reusable_container_transactions
                  WHERE factory_id = :factoryId AND customer_id = :customerId AND deleted_at IS NULL
                 UNION ALL
-                SELECT 21 AS sort_order, '客户专用产品' AS document, COUNT(*) AS quantity FROM product_types
+                SELECT 21 AS sort_order, 'product' AS document, COUNT(*) AS quantity FROM product_types
                  WHERE factory_id = :factoryId AND customer_id = :customerId AND deleted_at IS NULL
                 UNION ALL
-                SELECT 22 AS sort_order, '客户专用包材' AS document, COUNT(*) AS quantity FROM raw_material_types
+                SELECT 22 AS sort_order, 'packaging' AS document, COUNT(*) AS quantity FROM raw_material_types
                  WHERE factory_id = :factoryId AND associated_customer_id = :customerId AND deleted_at IS NULL
                 UNION ALL
-                SELECT 23 AS sort_order, '客户质量标准' AS document, COUNT(*) AS quantity FROM customer_quality_standards
+                SELECT 23 AS sort_order, 'qualityStandard' AS document, COUNT(*) AS quantity FROM customer_quality_standards
                  WHERE factory_id = :factoryId AND customer_id = :customerId AND deleted_at IS NULL
                 UNION ALL
-                SELECT 24, '召回事件', COUNT(DISTINCT r.id)
+                SELECT 24, 'recall', COUNT(DISTINCT r.id)
                   FROM recall_events r
                  WHERE r.factory_id = :factoryId AND r.deleted_at IS NULL
                    AND (EXISTS (
@@ -303,20 +303,20 @@ public interface CustomerRepository extends JpaRepository<Customer, String> {
     @Query(value = """
             SELECT EXISTS (
                 SELECT 1 FROM customers
-                WHERE factory_id = :factoryId AND code IN (:codes) AND deleted_at IS NOT NULL
+                WHERE factory_id = :factoryId AND (code = :code OR customer_code = :code)
             )
             """, nativeQuery = true)
-    boolean hasDeletedCustomerWithReservedCode(@Param("factoryId") String factoryId,
-                                               @Param("codes") java.util.Collection<String> codes);
+    boolean existsReservedImportCode(@Param("factoryId") String factoryId, @Param("code") String code);
 
     interface DocumentCustomerName {
         String getId();
         String getName();
+        String getCode();
     }
 
     /** Display only: archived counterparties still have a name on their documents. */
     @Query(value = """
-            SELECT id, name FROM customers
+            SELECT id, name, code FROM customers
             WHERE factory_id = :factoryId AND id IN (:customerIds)
             """, nativeQuery = true)
     List<DocumentCustomerName> findDocumentCustomerNames(@Param("factoryId") String factoryId,

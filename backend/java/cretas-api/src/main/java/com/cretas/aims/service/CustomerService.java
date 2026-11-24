@@ -125,7 +125,9 @@ public interface CustomerService {
     /**
      * 从Excel文件批量导入客户
       */
-    com.cretas.aims.dto.common.ImportResult<CustomerDTO> importCustomersFromExcel(String factoryId, java.io.InputStream inputStream);
+    com.cretas.aims.dto.common.ImportResult<CustomerDTO> importCustomersFromExcel(String factoryId,
+                                                                               java.io.InputStream inputStream,
+                                                                               Long userId);
      /**
      * 批量导入客户
       */

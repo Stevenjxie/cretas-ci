@@ -1,34 +1,42 @@
 package com.cretas.aims.repository;
 
 import com.cretas.aims.controller.CustomerController;
+import com.cretas.aims.controller.SalesOpportunityController;
 import com.cretas.aims.controller.ShipmentController;
 import com.cretas.aims.controller.inventory.SalesController;
 import com.cretas.aims.dto.customer.CustomerExportDTO;
 import com.cretas.aims.dto.user.UserDTO;
 import com.cretas.aims.entity.Customer;
 import com.cretas.aims.entity.Factory;
+import com.cretas.aims.entity.SalesOpportunity;
 import com.cretas.aims.entity.ShipmentRecord;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.enums.ReturnType;
+import com.cretas.aims.entity.enums.OpportunityStage;
 import com.cretas.aims.entity.enums.SalesOrderStatus;
 import com.cretas.aims.entity.inventory.ReturnOrder;
 import com.cretas.aims.entity.inventory.SalesOrder;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.exception.GlobalExceptionHandler;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.integration.DisposablePostgresTargetGuard;
 import com.cretas.aims.mapper.CustomerMapper;
 import com.cretas.aims.repository.inventory.ReturnOrderRepository;
 import com.cretas.aims.repository.inventory.SalesOrderRepository;
 import com.cretas.aims.security.DataScopeResolver;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.security.DataScopeRouteInterceptor;
 import com.cretas.aims.service.CustomerService;
 import com.cretas.aims.service.MobileService;
+import com.cretas.aims.service.SalesOpportunityService;
 import com.cretas.aims.service.ShipmentRecordService;
 import com.cretas.aims.service.impl.CustomerServiceImpl;
 import com.cretas.aims.service.inventory.impl.ReturnOrderServiceImpl;
 import com.cretas.aims.service.inventory.impl.SalesServiceImpl;
 import com.cretas.aims.utils.ExcelUtil;
 import jakarta.persistence.EntityManager;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -56,6 +64,8 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.sql.Connection;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.math.BigDecimal;
@@ -103,6 +113,9 @@ class CustomerDeletionPostgresRepositoryQueryValidationTest {
     @Autowired private SalesOrderRepository salesOrders;
     @Autowired private ShipmentRecordRepository shipments;
     @Autowired private ReturnOrderRepository returns;
+    @Autowired private SalesOpportunityRepository opportunities;
+    @Autowired private OpportunityStageHistoryRepository opportunityHistory;
+    @Autowired private UserRepository users;
     @Autowired private CustomerService customerService;
     @Autowired private ExcelUtil excelUtil;
     @Autowired private PlatformTransactionManager transactionManager;
@@ -166,7 +179,9 @@ class CustomerDeletionPostgresRepositoryQueryValidationTest {
         var salesController = new SalesController(salesService, null, null, null, salesOrders, null,
                 null, null, null, null, null, null);
         var shipmentController = new ShipmentController(new ShipmentRecordService(shipments, customers));
-        mvc = MockMvcBuilders.standaloneSetup(customerController, salesController, shipmentController)
+        var opportunityController = new SalesOpportunityController(
+                new SalesOpportunityService(opportunities, opportunityHistory), customers, users);
+        mvc = MockMvcBuilders.standaloneSetup(customerController, salesController, shipmentController, opportunityController)
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
     }
@@ -292,7 +307,69 @@ class CustomerDeletionPostgresRepositoryQueryValidationTest {
     }
 
     @Test
-    void historicalCodeReturnsConflictAndSameNameCanBeCreatedAgain() throws Exception {
+    void archivedCustomerNameMatchesBetweenReturnListAndDetail() throws Exception {
+        mvc.perform(delete(CUSTOMER_PATH)).andExpect(status().isOk());
+        for (String factoryId : List.of(FACTORY, OTHER_FACTORY)) {
+            var returned = new ReturnOrder();
+            returned.setId(factoryId);
+            returned.setFactoryId(factoryId);
+            returned.setReturnNumber(factoryId);
+            returned.setCounterpartyId(CUSTOMER);
+            returned.setReturnType(ReturnType.SALES_RETURN);
+            returned.setReturnDate(LocalDate.of(2026, 11, 24));
+            returned.setCreatedBy(actorId);
+            em.persist(returned);
+        }
+        flushAndClear();
+
+        var returnService = new ReturnOrderServiceImpl(returns, null, null, null);
+        ReflectionTestUtils.setField(returnService, "customerRepository", customers);
+        for (String factoryId : List.of(FACTORY, OTHER_FACTORY)) {
+            var detail = returnService.getReturnOrderDetail(factoryId, factoryId);
+            assertThat(detail.getCounterpartyName()).isEqualTo(factoryId.equals(FACTORY) ? NAME : null);
+            em.clear();
+            assertThat(returnService.getReturnOrders(factoryId, ReturnType.SALES_RETURN, null, 1, 10).getContent())
+                    .extracting(ReturnOrder::getCounterpartyName).containsExactly(detail.getCounterpartyName());
+        }
+    }
+
+    @Test
+    void archivedCustomerRemainsVisibleOnOpportunityListAndDetail() throws Exception {
+        mvc.perform(delete(CUSTOMER_PATH)).andExpect(status().isOk());
+        flushAndClear();
+        var opportunity = SalesOpportunity.builder().factoryId(FACTORY).customerId(CUSTOMER)
+                .title("Historical opportunity").stage(OpportunityStage.LEAD).ownerId(actorId).createdBy(actorId).build();
+        em.persist(opportunity);
+        flushAndClear();
+
+        String path = "/api/mobile/" + FACTORY + "/sales-opportunity";
+        mvc.perform(get(path + "/" + opportunity.getId())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.customer.name").value(NAME));
+        em.clear();
+        mvc.perform(get(path)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content[0].customer.name").value(NAME));
+    }
+
+    @Test
+    void deletionConflictUsesRequestedLanguageForDocumentAndHint() throws Exception {
+        salesOrder("localized-blocker", FACTORY, false);
+        flushAndClear();
+        for (String[] translation : List.of(
+                new String[]{"zh-CN", "销售订单", "对应业务页面"},
+                new String[]{"en-US", "Sales orders", "business pages"},
+                new String[]{"it-IT", "Ordini di vendita", "pagine operative"})) {
+            try (var ignored = RequestLocaleContext.bind(translation[0])) {
+                mvc.perform(delete(CUSTOMER_PATH)).andExpect(status().isConflict())
+                        .andExpect(jsonPath("$.message").value(containsString(translation[1])))
+                        .andExpect(jsonPath("$.message").value(containsString("1")))
+                        .andExpect(jsonPath("$.actionHint").value(containsString(translation[2])));
+            }
+        }
+        assertThat(deletionTime()).isNull();
+    }
+
+    @Test
+    void historicalNameCanBeCreatedAgain() throws Exception {
         mvc.perform(delete(CUSTOMER_PATH)).andExpect(status().isOk());
         flushAndClear();
         mvc.perform(post(CUSTOMERS_PATH).header("Authorization", "Bearer fixture-token")
@@ -305,11 +382,77 @@ class CustomerDeletionPostgresRepositoryQueryValidationTest {
                     assertThat(customer.getName()).isEqualTo(NAME);
                     assertThat(customer.getCustomerCode()).isNotBlank().isNotEqualTo(CODE);
                 });
-        mvc.perform(multipart(CUSTOMERS_PATH + "/import").file(customerFile(CODE)))
-                .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.message").value(containsString("客户编码")))
-                .andExpect(jsonPath("$.actionHint").value(containsString("其他客户编码")));
         assertThat(deletionTime()).isNotNull();
+    }
+
+    @Test
+    void excelRowsUseAuthenticatedCreatorAndRejectMissingOrCrossFactoryActor() throws Exception {
+        var actor = seedImportFactory("CREATOR");
+        String path = "/api/mobile/" + actor.factoryId() + "/customers/import";
+        var file = customerFile(importRow("B322-NEW"));
+        mvc.perform(multipart(path).file(file)).andExpect(status().isUnauthorized());
+        mvc.perform(multipart(path).file(file).requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE,
+                        new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, actorId, FACTORY, "factory_super_admin")))
+                .andExpect(status().isForbidden());
+        mvc.perform(multipart(path).file(file).requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.successCount").value(1))
+                .andExpect(jsonPath("$.data.successData[0].createdBy").value(actor.id()));
+        assertThat(customers.findByFactoryId(actor.factoryId())).extracting(Customer::getCreatedBy).containsExactly(actor.id());
+    }
+
+    @Test
+    void excelConstraintFailureDoesNotRollBackOtherRowsOrCaller() throws Exception {
+        var actor = seedImportFactory("TRANSACTION");
+        String path = "/api/mobile/" + actor.factoryId() + "/customers/import";
+        var caller = new TransactionTemplate(transactionManager);
+        caller.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        caller.executeWithoutResult(transaction -> {
+            org.junit.jupiter.api.Assertions.assertDoesNotThrow(() ->
+                    mvc.perform(multipart(path).file(customerFile(importRow("x".repeat(51)), importRow("B322-AFTER"),
+                                    importRow("B322-LAST"))).requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor))
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.data.failureDetails[0].rowNumber").value(2))
+                            .andExpect(jsonPath("$.data.successCount").value(2)));
+            assertThat(transaction.isRollbackOnly()).isFalse();
+        });
+        assertThat(customers.findByFactoryId(actor.factoryId())).extracting(Customer::getCustomerCode)
+                .containsExactlyInAnyOrder("B322-AFTER", "B322-LAST");
+    }
+
+    @Test
+    void excelReportsArchivedCodeAndContinuesAfterTheConflict() throws Exception {
+        var actor = seedImportFactory("ARCHIVE");
+        var fixture = new TransactionTemplate(transactionManager);
+        fixture.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        fixture.executeWithoutResult(status -> {
+            var archived = new Customer();
+            archived.setFactoryId(actor.factoryId());
+            archived.setCustomerCode(CODE);
+            archived.setCode(CODE);
+            archived.setName("Archived customer");
+            archived.setCreatedBy(actor.id());
+            archived.setDeletedAt(LocalDateTime.now());
+            em.persist(archived);
+        });
+        String path = "/api/mobile/" + actor.factoryId() + "/customers/import";
+        var exported = customerFile(importRow(CODE), importRow("B322-VALID"));
+        byte[] shiftedBytes;
+        try (var workbook = new XSSFWorkbook(new ByteArrayInputStream(exported.getBytes()));
+             var output = new ByteArrayOutputStream()) {
+            workbook.getSheetAt(0).shiftRows(1, 2, 1);
+            workbook.write(output);
+            shiftedBytes = output.toByteArray();
+        }
+        var file = new MockMultipartFile("file", "customers.xlsx", exported.getContentType(), shiftedBytes);
+        mvc.perform(multipart(path).file(file)
+                        .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.failureDetails[0].rowNumber").value(3))
+                .andExpect(jsonPath("$.data.failureDetails[0].reason").value(containsString("第3行")))
+                .andExpect(jsonPath("$.data.failureDetails[0].reason").value(containsString(CODE)))
+                .andExpect(jsonPath("$.data.successCount").value(1));
+        assertThat(customers.findByFactoryId(actor.factoryId())).extracting(Customer::getCustomerCode)
+                .containsExactly("B322-VALID");
     }
 
     @ParameterizedTest(name = "{0} isolates factory and deletion state")
@@ -525,9 +668,25 @@ class CustomerDeletionPostgresRepositoryQueryValidationTest {
         );
     }
 
-    private MockMultipartFile customerFile(String code) {
-        byte[] bytes = excelUtil.exportToExcel(List.of(CustomerExportDTO.builder().name(NAME)
-                .customerCode(code).status("启用").build()), CustomerExportDTO.class, "客户");
+    private AuthenticatedActor seedImportFactory(String suffix) {
+        var fixture = new TransactionTemplate(transactionManager);
+        fixture.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        return fixture.execute(status -> {
+            String id = "IT-B322-" + suffix;
+            var factory = new Factory();
+            factory.setId(id);
+            factory.setName(id);
+            em.persist(factory);
+            return new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, persistUser(id), id, "factory_super_admin");
+        });
+    }
+
+    private CustomerExportDTO importRow(String code) {
+        return CustomerExportDTO.builder().name("Import " + code).customerCode(code).status("启用").build();
+    }
+
+    private MockMultipartFile customerFile(CustomerExportDTO... rows) {
+        byte[] bytes = excelUtil.exportToExcel(List.of(rows), CustomerExportDTO.class, "客户");
         return new MockMultipartFile("file", "customers.xlsx",
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", bytes);
     }

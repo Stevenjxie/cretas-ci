@@ -787,7 +787,7 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
                 Page<ReturnOrder> result = returnOrderRepository.findByFactoryIdAndFiltersAndCreatedByIn(
                         factoryId, returnType, status, chain, pageRequest);
                 List<ReturnOrder> scoped = result.getContent();
-                enrichForDisplay(scoped);
+                enrichForDisplay(factoryId, scoped);
                 return PageResponse.of(scoped, page, size, result.getTotalElements());
             }
         }
@@ -807,7 +807,7 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
         }
 
         List<ReturnOrder> rows = result.getContent();
-        enrichForDisplay(rows);
+        enrichForDisplay(factoryId, rows);
         return PageResponse.of(rows, page, size, result.getTotalElements());
     }
 
@@ -833,14 +833,14 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
      * <h4>⚠️ 必须批量，⛔ 不能逐行 findById</h4>
      *
      * 详情页一次只处理一单，逐个 {@code findById} 无所谓；列表一页 200 行就是 600 次查询。
-     * 这里按 id 去重后一次 {@code findAllById}，每类最多一次查询。
+     * 客户名称与详情使用相同的工厂内历史投影，每页批量查一次。
      *
      * <h4>fail-soft</h4>
      *
      * 与详情页同一纪律：任一 enrich 失败只 log，⛔ 不阻断列表加载 ——
      * 名称展示不是退货单状态机的关键路径。
      */
-    private void enrichForDisplay(List<ReturnOrder> orders) {
+    private void enrichForDisplay(String factoryId, List<ReturnOrder> orders) {
         if (orders == null || orders.isEmpty()) return;
 
         try {
@@ -851,18 +851,21 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
                 if (o.getReturnType() == ReturnType.SALES_RETURN) customerIds.add(o.getCounterpartyId());
                 else if (o.getReturnType() == ReturnType.PURCHASE_RETURN) supplierIds.add(o.getCounterpartyId());
             }
-            java.util.Map<String, String> nameById = new java.util.HashMap<>();
+            java.util.Map<String, String> customerNameById = new java.util.HashMap<>();
+            java.util.Map<String, String> supplierNameById = new java.util.HashMap<>();
             if (!customerIds.isEmpty() && customerRepository != null) {
-                customerRepository.findAllById(customerIds)
-                        .forEach(c -> nameById.put(c.getFactoryId() + "|" + c.getId(), c.getName()));
+                customerRepository.findDocumentCustomerNames(factoryId, customerIds)
+                        .forEach(c -> customerNameById.put(c.getId(), c.getName()));
             }
             if (!supplierIds.isEmpty() && supplierRepository != null) {
                 supplierRepository.findAllById(supplierIds)
-                        .forEach(s -> nameById.put(s.getFactoryId() + "|" + s.getId(), s.getName()));
+                        .forEach(s -> supplierNameById.put(s.getFactoryId() + "|" + s.getId(), s.getName()));
             }
             for (ReturnOrder o : orders) {
-                if (o.getCounterpartyId() != null) {
-                    o.setCounterpartyName(nameById.get(o.getFactoryId() + "|" + o.getCounterpartyId()));
+                if (o.getReturnType() == ReturnType.SALES_RETURN && factoryId.equals(o.getFactoryId())) {
+                    o.setCounterpartyName(customerNameById.get(o.getCounterpartyId()));
+                } else if (o.getReturnType() == ReturnType.PURCHASE_RETURN) {
+                    o.setCounterpartyName(supplierNameById.get(o.getFactoryId() + "|" + o.getCounterpartyId()));
                 }
             }
         } catch (Exception e) {

@@ -2,6 +2,8 @@ package com.cretas.aims.utils;
 
 import com.alibaba.excel.EasyExcel;
 import com.alibaba.excel.ExcelWriter;
+import com.alibaba.excel.context.AnalysisContext;
+import com.alibaba.excel.event.AnalysisEventListener;
 import com.alibaba.excel.write.metadata.WriteSheet;
 import com.alibaba.excel.write.style.column.LongestMatchColumnWidthStyleStrategy;
 import lombok.extern.slf4j.Slf4j;
@@ -183,6 +185,25 @@ public class ExcelUtil {
             log.error("Excel数据导入失败: class={}", clazz.getSimpleName(), e);
             throw new RuntimeException("Excel文件解析失败: " + e.getMessage(), e);
         }
+    }
+
+    /** Preserve worksheet row numbers even when the reader skips empty rows. */
+    public <T> List<ExcelRow<T>> importRowsFromExcel(InputStream inputStream, Class<T> clazz) {
+        List<ExcelRow<T>> rows = new ArrayList<>();
+        EasyExcel.read(inputStream, clazz, new AnalysisEventListener<T>() {
+            @Override
+            public void invoke(T data, AnalysisContext context) {
+                rows.add(new ExcelRow<>(context.readRowHolder().getRowIndex() + 1, data));
+            }
+
+            @Override
+            public void doAfterAllAnalysed(AnalysisContext context) {
+            }
+        }).sheet(0).doRead();
+        return rows;
+    }
+
+    public record ExcelRow<T>(int number, T data) {
     }
 
     /**

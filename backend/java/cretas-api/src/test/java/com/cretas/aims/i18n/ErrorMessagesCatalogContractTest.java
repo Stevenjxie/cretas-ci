@@ -59,6 +59,13 @@ class ErrorMessagesCatalogContractTest {
     }
 
     @Test
+    void foreignKeyCatalogOmitsUnusedTableNameVariants() {
+        for (String language : SupportedLocale.LANGUAGES) {
+            assertThat(ErrorMessages.keys(language)).noneMatch(key -> key.matches("fk\\.(create|update|delete)\\.table\\..+"));
+        }
+    }
+
+    @Test
     void placeholdersMatchAcrossLanguagesForEveryKey() {
         for (String key : ErrorMessages.keys(SupportedLocale.DEFAULT)) {
             Set<String> expected = placeholders(ErrorMessages.template(SupportedLocale.DEFAULT, key));

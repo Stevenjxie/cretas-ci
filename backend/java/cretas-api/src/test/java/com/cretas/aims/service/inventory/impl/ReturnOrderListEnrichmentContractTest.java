@@ -1,7 +1,6 @@
 package com.cretas.aims.service.inventory.impl;
 
 import com.cretas.aims.dto.common.PageResponse;
-import com.cretas.aims.entity.Customer;
 import com.cretas.aims.entity.enums.ReturnType;
 import com.cretas.aims.entity.inventory.PurchaseOrder;
 import com.cretas.aims.entity.inventory.ReturnOrder;
@@ -29,6 +28,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -98,12 +98,14 @@ class ReturnOrderListEnrichmentContractTest {
         return o;
     }
 
-    private static Customer customer(String id, String name) {
-        Customer c = new Customer();
-        c.setId(id);
-        c.setFactoryId(FACTORY);
-        c.setName(name);
-        return c;
+    private record NamedCustomer(String id, String name) implements CustomerRepository.DocumentCustomerName {
+        @Override public String getId() { return id; }
+        @Override public String getName() { return name; }
+        @Override public String getCode() { return null; }
+    }
+
+    private static CustomerRepository.DocumentCustomerName customer(String id, String name) {
+        return new NamedCustomer(id, name);
     }
 
     private static SalesOrder salesOrder(String id, String number) {
@@ -122,7 +124,7 @@ class ReturnOrderListEnrichmentContractTest {
                 salesReturn("r2", CUSTOMER_B, null));
         when(returnOrderRepository.findByFactoryIdOrderByCreatedAtDesc(anyString(), any(Pageable.class)))
                 .thenReturn(new PageImpl<>(rows));
-        when(customerRepository.findAllById(any()))
+        when(customerRepository.findDocumentCustomerNames(eq(FACTORY), any()))
                 .thenReturn(List.of(customer(CUSTOMER_A, "六膳门优选"), customer(CUSTOMER_B, "叮咚好食光")));
         when(salesOrderRepository.findAllById(any()))
                 .thenReturn(List.of(salesOrder(ORDER_A, "SO-20260820-0007")));
@@ -148,14 +150,14 @@ class ReturnOrderListEnrichmentContractTest {
                 salesReturn("r3", CUSTOMER_A, ORDER_A));
         when(returnOrderRepository.findByFactoryIdOrderByCreatedAtDesc(anyString(), any(Pageable.class)))
                 .thenReturn(new PageImpl<>(rows));
-        when(customerRepository.findAllById(any()))
+        when(customerRepository.findDocumentCustomerNames(eq(FACTORY), any()))
                 .thenReturn(List.of(customer(CUSTOMER_A, "六膳门优选"), customer(CUSTOMER_B, "叮咚好食光")));
         when(salesOrderRepository.findAllById(any()))
                 .thenReturn(List.of(salesOrder(ORDER_A, "SO-20260820-0007")));
 
         service.getReturnOrders(FACTORY, null, null, 1, 20);
 
-        verify(customerRepository, times(1)).findAllById(any());
+        verify(customerRepository, times(1)).findDocumentCustomerNames(eq(FACTORY), any());
         verify(salesOrderRepository, times(1)).findAllById(any());
         // ⚠️ 阴性断言一律用 any() —— eq(...) 在实参为 null 时不匹配, 会让断言恒真。
         verify(customerRepository, never()).findById(any());
@@ -168,7 +170,7 @@ class ReturnOrderListEnrichmentContractTest {
         List<ReturnOrder> rows = List.of(salesReturn("r1", CUSTOMER_A, ORDER_A));
         when(returnOrderRepository.findByFactoryIdOrderByCreatedAtDesc(anyString(), any(Pageable.class)))
                 .thenReturn(new PageImpl<>(rows));
-        when(customerRepository.findAllById(any())).thenThrow(new RuntimeException("db down"));
+        when(customerRepository.findDocumentCustomerNames(eq(FACTORY), any())).thenThrow(new RuntimeException("db down"));
         when(salesOrderRepository.findAllById(any()))
                 .thenReturn(List.of(salesOrder(ORDER_A, "SO-20260820-0007")));
 

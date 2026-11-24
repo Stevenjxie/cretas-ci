@@ -18,6 +18,9 @@ import com.cretas.aims.service.MobileService;
 import com.cretas.aims.utils.TokenUtils;
 import com.cretas.aims.util.ErrorSanitizer;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.enums.ErrorCode;
+import com.cretas.aims.i18n.ErrorMessages;
+import com.cretas.aims.security.AuthenticatedActor;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -749,6 +752,12 @@ public class CustomerController {
             @Parameter(description = "Excel文件（.xlsx格式，最大10MB）", required = true)
             @RequestParam("file") org.springframework.web.multipart.MultipartFile file) {
 
+        var actor = AuthenticatedActor.fromCurrentRequest()
+                .orElseThrow(() -> new BusinessException(401, ErrorCode.UNAUTHORIZED.getUserMessage()));
+        if (actor.isPlatformAdmin() || !factoryId.equals(actor.factoryId())) {
+            throw new BusinessException(403, ErrorMessages.text("auth.factoryDenied"));
+        }
+
         log.info("从Excel批量导入客户: factoryId={}, filename={}", factoryId, file.getOriginalFilename());
 
         // 验证文件类型
@@ -763,7 +772,7 @@ public class CustomerController {
 
         try {
             com.cretas.aims.dto.common.ImportResult<CustomerDTO> result =
-                    customerService.importCustomersFromExcel(factoryId, file.getInputStream());
+                    customerService.importCustomersFromExcel(factoryId, file.getInputStream(), actor.id());
 
             if (result.getIsFullSuccess()) {
                 log.info("客户批量导入完全成功: factoryId={}, count={}", factoryId, result.getSuccessCount());

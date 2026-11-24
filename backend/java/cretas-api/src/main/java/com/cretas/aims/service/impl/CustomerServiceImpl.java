@@ -2,13 +2,17 @@ package com.cretas.aims.service.impl;
 
 import com.cretas.aims.dto.common.PageRequest;
 import com.cretas.aims.dto.common.PageResponse;
+import com.cretas.aims.dto.common.ImportResult;
+import com.cretas.aims.dto.customer.CustomerExportDTO;
 import com.cretas.aims.dto.customer.CreateCustomerRequest;
 import com.cretas.aims.dto.customer.UpdateCustomerRequest;
 import com.cretas.aims.dto.customer.CustomerDTO;
 import com.cretas.aims.entity.Customer;
 import com.cretas.aims.entity.CustomerSalesUserHistory;
+import com.cretas.aims.enums.ErrorCode;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.exception.EntityNotFoundException;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.mapper.CustomerMapper;
 import com.cretas.aims.repository.CustomerRepository;
 import com.cretas.aims.security.DataScopeContext;
@@ -16,17 +20,21 @@ import com.cretas.aims.security.DataScopeResolver;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.service.CustomerService;
 import com.cretas.aims.annotation.DataScope;
+import com.cretas.aims.utils.ExcelUtil.ExcelRow;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.cache.annotation.Caching;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Propagation;
+import java.io.InputStream;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.*;
@@ -160,20 +168,27 @@ public class CustomerServiceImpl implements CustomerService {
                 .orElseThrow(() -> new EntityNotFoundException("Customer", customerId));
         DataScopeResolver.requireRecordAccess(dataScopeResolver, factoryId, customer.getCreatedBy(), "customers");
         List<String> references = customerRepository.findDeletionReferences(factoryId, customerId).stream()
-                .map(ref -> ref.getDocument() + " " + ref.getQuantity() + " 条")
+                .map(ref -> deletionReference(ref.getDocumentKey(), ref.getQuantity()))
                 .collect(Collectors.toCollection(ArrayList::new));
         if (customerRepository.hasLegacyPrepaymentTable()) {
             long count = customerRepository.countLegacyPrepayments(factoryId, customerId);
             if (count > 0) {
-                references.add("历史预收款 " + count + " 条");
+                references.add(deletionReference("legacyPrepayment", count));
             }
         }
         if (!references.isEmpty()) {
-            throw new BusinessException(409, "客户仍关联" + String.join("、", references) + "，无法删除")
-                    .withHint("请到对应业务页面核对并处理关联记录。需要保留的单据可继续保留，并将客户停用。");
+            throw new BusinessException(409, ErrorMessages.text("customer.delete.references",
+                    "references", String.join(ErrorMessages.text("customer.delete.separator"), references)))
+                    .withHint(ErrorMessages.text("customer.delete.hint"));
         }
         customer.setDeletedAt(LocalDateTime.now());
         log.info("客户删除成功: id={}", customerId);
+    }
+
+    private String deletionReference(String documentKey, long count) {
+        return ErrorMessages.text("customer.delete.referenceCount",
+                "document", ErrorMessages.text("customer.delete.document." + documentKey),
+                "count", Long.toString(count));
     }
 
     @Override
@@ -513,77 +528,50 @@ public class CustomerServiceImpl implements CustomerService {
     }
 
     @Override
-    // 不使用@Transactional，让每个save操作独立进行，避免单行失败导致整体回滚
-    public com.cretas.aims.dto.common.ImportResult<CustomerDTO> importCustomersFromExcel(String factoryId, java.io.InputStream inputStream) {
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    @Caching(evict = {
+        @CacheEvict(value = "customerList", key = "#factoryId"),
+        @CacheEvict(value = "customerStats", key = "#factoryId")
+    })
+    public ImportResult<CustomerDTO> importCustomersFromExcel(String factoryId, InputStream inputStream, Long userId) {
         log.info("开始从Excel批量导入客户: factoryId={}", factoryId);
 
-        // 1. 解析Excel文件
-        List<com.cretas.aims.dto.customer.CustomerExportDTO> excelData;
-        try {
-            excelData = excelUtil.importFromExcel(inputStream, com.cretas.aims.dto.customer.CustomerExportDTO.class);
-        } catch (Exception e) {
-            log.error("Excel文件解析失败: factoryId={}", factoryId, e);
-            throw new RuntimeException("Excel文件格式错误或无法解析: " + e.getMessage());
-        }
+        List<ExcelRow<CustomerExportDTO>> rows = excelUtil.importRowsFromExcel(inputStream, CustomerExportDTO.class);
+        ImportResult<CustomerDTO> result = ImportResult.create(rows.size());
 
-        // The DB reserves (factory_id, code) even after deletion. Check the explicit
-        // Excel codes before saving any rows so that this conflict can return HTTP 409.
-        Set<String> suppliedCodes = excelData.stream()
-                .map(com.cretas.aims.dto.customer.CustomerExportDTO::getCustomerCode)
-                .filter(code -> code != null && !code.isBlank())
-                .collect(Collectors.toSet());
-        if (!suppliedCodes.isEmpty() && customerRepository.hasDeletedCustomerWithReservedCode(factoryId, suppliedCodes)) {
-            throw new BusinessException(409, "客户编码已被历史客户记录占用")
-                    .withHint("请在导入文件中使用其他客户编码后重试").withHintTarget("customerCode");
-        }
-
-        com.cretas.aims.dto.common.ImportResult<CustomerDTO> result =
-                com.cretas.aims.dto.common.ImportResult.create(excelData.size());
-
-        // 2. 逐行验证并导入
-        for (int i = 0; i < excelData.size(); i++) {
-            com.cretas.aims.dto.customer.CustomerExportDTO exportDTO = excelData.get(i);
-            int rowNumber = i + 2; // Excel行号（从2开始，1是表头）
-
+        for (ExcelRow<CustomerExportDTO> row : rows) {
+            CustomerExportDTO exportDTO = row.data();
+            int rowNumber = row.number();
+            String code = exportDTO.getCustomerCode();
             try {
-                // 2.1 验证必填字段
                 if (exportDTO.getName() == null || exportDTO.getName().trim().isEmpty()) {
                     result.addFailure(rowNumber, "客户名称不能为空", toJsonString(exportDTO));
                     continue;
                 }
 
-                // 2.2 验证编码唯一性（如果提供了编码）
-                if (exportDTO.getCustomerCode() != null && !exportDTO.getCustomerCode().trim().isEmpty()) {
-                    if (customerRepository.existsByFactoryIdAndCustomerCode(factoryId, exportDTO.getCustomerCode())) {
-                        result.addFailure(rowNumber, "客户编码已存在: " + exportDTO.getCustomerCode(), toJsonString(exportDTO));
-                        continue;
-                    }
+                if (code != null && !code.isBlank() && customerRepository.existsReservedImportCode(factoryId, code)) {
+                    result.addFailure(rowNumber, importCodeConflict(rowNumber, code), toJsonString(exportDTO));
+                    continue;
                 }
 
-                // 2.3 验证名称唯一性
                 if (customerRepository.existsByFactoryIdAndName(factoryId, exportDTO.getName())) {
                     result.addFailure(rowNumber, "客户名称已存在: " + exportDTO.getName(), toJsonString(exportDTO));
                     continue;
                 }
 
-                // 2.4 转换为Entity
-                Customer customer = convertFromExportDTO(exportDTO, factoryId);
-
-                // 2.5 保存
-                Customer saved = customerRepository.save(customer);
-
-                // 2.6 转换为DTO并记录成功
-                CustomerDTO dto = customerMapper.toDTO(saved);
-                result.addSuccess(dto);
-
-                log.debug("成功导入客户: row={}, name={}", rowNumber, exportDTO.getName());
-
-            } catch (org.springframework.dao.DataIntegrityViolationException e) {
-                // The transaction is no longer writable. Let the HTTP advice return a safe conflict.
-                throw e;
-            } catch (Exception e) {
-                log.error("导入客户失败: factoryId={}, row={}, data={}", factoryId, rowNumber, exportDTO, e);
-                result.addFailure(rowNumber, "保存失败: " + e.getMessage(), toJsonString(exportDTO));
+                Customer customer = convertFromExportDTO(exportDTO, factoryId, userId);
+                // The repository commits this row before returning. A rejected row cannot poison the next one.
+                Customer saved = customerRepository.saveAndFlush(customer);
+                result.addSuccess(customerMapper.toDTO(saved));
+            } catch (DataIntegrityViolationException e) {
+                // A concurrent insert may reserve the code after the precheck.
+                String reason = code != null && !code.isBlank() && customerRepository.existsReservedImportCode(factoryId, code)
+                        ? importCodeConflict(rowNumber, code) : ErrorCode.DATA_WRITE_ERROR.getUserMessage();
+                log.warn("客户导入行违反数据约束: factoryId={}, row={}", factoryId, rowNumber);
+                result.addFailure(rowNumber, reason, toJsonString(exportDTO));
+            } catch (RuntimeException e) {
+                log.error("客户导入行失败: factoryId={}, row={}", factoryId, rowNumber, e);
+                result.addFailure(rowNumber, ErrorCode.DATA_WRITE_ERROR.getUserMessage(), toJsonString(exportDTO));
             }
         }
 
@@ -592,13 +580,19 @@ public class CustomerServiceImpl implements CustomerService {
         return result;
     }
 
+    private String importCodeConflict(int rowNumber, String code) {
+        return ErrorMessages.text("validation.row", "row", Integer.toString(rowNumber), "message",
+                ErrorMessages.text("customer.import.codeReserved", "code", code));
+    }
+
     /**
      * 从ExportDTO转换为Entity
      */
-    private Customer convertFromExportDTO(com.cretas.aims.dto.customer.CustomerExportDTO dto, String factoryId) {
+    private Customer convertFromExportDTO(CustomerExportDTO dto, String factoryId, Long userId) {
         Customer customer = new Customer();
         customer.setId(java.util.UUID.randomUUID().toString());  // 生成UUID作为ID
         customer.setFactoryId(factoryId);
+        customer.setCreatedBy(userId);
         customer.setCustomerCode(dto.getCustomerCode());
         customer.setCode(dto.getCustomerCode());  // code字段也使用customerCode
         customer.setName(dto.getName());
