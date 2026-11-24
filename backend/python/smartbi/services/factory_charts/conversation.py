@@ -25,6 +25,7 @@ from fastapi import HTTPException
 
 from common.ai_output_language import DEFAULT_AI_LOCALE
 from common.smartbi_analysis_cache import AnalysisScope, analysis_result, normalize_question, result_key
+from smartbi.services.insights.answer_language import ANSWER_TERMS as _ANSWER_TERMS
 from .blacklake_ask import UNIT_COST_LIMIT as _BLACKLAKE_UNIT_COST_GAP
 from .planner_catalog import catalog_limit, rule_selection, shortlist
 
@@ -558,29 +559,6 @@ def limitations_for(selected: Sequence[Mapping[str, Any]], catalog: Sequence[Map
     if len(required_families) > 1:
         limitations.append("各类联合关系分别核验，并不代表已合成一张跨域明细表")
     return list(dict.fromkeys(limitations))[:16]
-
-
-_ANSWER_TERMS = {
-    "生产趋势": ("Production trend", "Andamento della produzione"),
-    "质量表现": ("Quality performance", "Risultati della qualità"),
-    "合计": ("total", "totale"),
-    "累计口径": ("cumulative value", "valore cumulativo"),
-    "产量": ("Production quantity", "Quantità prodotta"),
-    "良品率": ("Pass rate", "Tasso di conformità"),
-    "出成率": ("Production yield", "Resa di produzione"),
-    "营业收入": ("Revenue", "Fatturato"),
-    "销售额": ("Sales", "Vendite"),
-    "总成本": ("Total cost", "Costo totale"),
-    "件": ("pieces", "pezzi"),
-    "箱": ("boxes", "scatole"),
-    "盒": ("boxes", "scatole"),
-    "袋": ("bags", "sacchetti"),
-    "吨": ("t", "t"),
-    "公斤": ("kg", "kg"),
-    "千克": ("kg", "kg"),
-    "元": ("CNY", "CNY"),
-    "次": ("occurrences", "occorrenze"),
-}
 
 
 def render_quantity(value: str, unit: str, locale: str) -> str:

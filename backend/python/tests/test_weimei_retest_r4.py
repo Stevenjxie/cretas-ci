@@ -155,11 +155,14 @@ async def ask(monkeypatch, question, tables, *, answer="（桩）", plans=None, 
     payload = {"query": question, "sheet_id": sheet_id, **(request_options or {})}
     if post:
         from fastapi import FastAPI
+        from fastapi.middleware.gzip import GZipMiddleware
         from httpx import ASGITransport, AsyncClient
         from auth_middleware import JWTAuthMiddleware
         from tests.test_chart_insight_answer_cache import SECRET, headers
 
         app = FastAPI()
+        if observe_event:
+            app.add_middleware(GZipMiddleware, minimum_size=1000)
         app.add_middleware(JWTAuthMiddleware, jwt_secret=SECRET)
         app.include_router(chat_mod.router, prefix="/api/chat")
         monkeypatch.setattr(chat_mod, "_capture_qa_distillation", _log_fallback)

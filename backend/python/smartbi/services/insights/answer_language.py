@@ -13,6 +13,31 @@ class AnswerLanguageError(ValueError):
     """The requested language could not be produced and verified."""
 
 
+# English and Italian labels for program-rendered SmartBI answers.
+ANSWER_TERMS = {
+    "生产趋势": ("Production trend", "Andamento della produzione"),
+    "质量表现": ("Quality performance", "Risultati della qualità"),
+    "合计": ("total", "totale"),
+    "累计口径": ("cumulative value", "valore cumulativo"),
+    "产量": ("Production quantity", "Quantità prodotta"),
+    "出货数量": ("Shipment quantity", "Quantità spedita"),
+    "良品率": ("Pass rate", "Tasso di conformità"),
+    "出成率": ("Production yield", "Resa di produzione"),
+    "营业收入": ("Revenue", "Fatturato"),
+    "销售额": ("Sales", "Vendite"),
+    "总成本": ("Total cost", "Costo totale"),
+    "件": ("pieces", "pezzi"),
+    "箱": ("boxes", "scatole"),
+    "盒": ("boxes", "scatole"),
+    "袋": ("bags", "sacchetti"),
+    "吨": ("t", "t"),
+    "公斤": ("kg", "kg"),
+    "千克": ("kg", "kg"),
+    "元": ("CNY", "CNY"),
+    "次": ("occurrences", "occorrenze"),
+}
+
+
 MESSAGES = {
     "en-US": {
         "progress": "Analyzing the data…",

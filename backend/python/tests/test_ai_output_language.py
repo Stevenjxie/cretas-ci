@@ -43,9 +43,13 @@ ANSWERS = {
 
 def _events(response):
     assert response.status_code == 200, response.text
-    return {event.removeprefix("event: "): json.loads(data.removeprefix("data: "))
-            for frame in response.text.strip().split("\n\n")
-            for event, data in [frame.splitlines()]}
+    events = {}
+    for frame in response.text.strip().split("\n\n"):
+        event_line, data_line = frame.splitlines()
+        event = event_line.removeprefix("event: ")
+        value = json.loads(data_line.removeprefix("data: "))
+        events[event] = events.get(event, "") + value if event == "chunk" else value
+    return events
 
 
 @pytest.fixture

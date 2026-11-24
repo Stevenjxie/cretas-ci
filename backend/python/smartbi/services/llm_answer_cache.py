@@ -23,7 +23,7 @@ from typing import Any, Optional
 import asyncpg
 
 logger = logging.getLogger(__name__)
-ANSWER_CACHE_VERSION = "chat-general-answer-v4"
+ANSWER_CACHE_VERSION = "chat-general-answer-v6"
 
 
 def compute_cache_key(factory_id: str, normalized_q: str, upload_id: Optional[int], *,

@@ -295,8 +295,9 @@ _WEEKLY_RATIO_COLUMNS = {
 }
 
 
-def _date_column(df: pd.DataFrame, field_meta: Optional[Sequence[dict]] = None):
-    """仅在唯一日期字段的每一行都能定位到日期时，折算周/月。"""
+def _date_column(df: pd.DataFrame, field_meta: Optional[Sequence[dict]] = None, *,
+                 allow_missing: bool = False):
+    """Resolve a unique date column, optionally leaving undated rows as NaT."""
     roles = {f.get("original_name"): f for f in (field_meta or [])}
     dates = []
     for c in df.columns:
@@ -304,18 +305,18 @@ def _date_column(df: pd.DataFrame, field_meta: Optional[Sequence[dict]] = None):
             continue
         s = df[c]
         text = s.astype(str).str.strip().where(s.notna())
-        values = text.dropna()
-        if values.empty or not values.str.match(_DAY_VALUE_RE).all():
-            continue
         # Validate timestamp suffixes while allowing legacy slash dates.
-        if not values.str.replace(_DAY_VALUE_RE, "2000-01-01", regex=True).str.fullmatch(_ISO_DATE_VALUE_RE).all():
+        valid = text.str.match(_DAY_VALUE_RE, na=False) & text.str.replace(
+            _DAY_VALUE_RE, "2000-01-01", regex=True
+        ).str.fullmatch(_ISO_DATE_VALUE_RE, na=False)
+        if not valid.any() or (not allow_missing and not valid[text.notna()].all()):
             continue
-        days = text.str.extract(_DAY_VALUE_RE, expand=False).str.replace("/", "-", regex=False)
+        days = text.where(valid).str.extract(_DAY_VALUE_RE, expand=False).str.replace("/", "-", regex=False)
         d = pd.to_datetime(days, format="%Y-%m-%d", errors="coerce")
         dates.append((c, d))
     if len(dates) == 1:
         col, parsed = dates[0]
-        if pd.api.types.is_datetime64_any_dtype(parsed.dtype) and parsed.notna().all():
+        if pd.api.types.is_datetime64_any_dtype(parsed.dtype) and (allow_missing or parsed.notna().all()):
             return col, parsed
     return None, None
 

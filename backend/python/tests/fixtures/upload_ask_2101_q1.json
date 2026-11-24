@@ -1,0 +1,30 @@
+[
+  {
+    "locale": "en-US",
+    "run": 1,
+    "question": "What is the total production quantity in the «产量» column (kg), summed over all rows in the selected table?",
+    "body": "**Full table, without filtering for the requested dates**\n\nThe complete answer could not be verified. Rows in the source: 270.\n\n| Source column | Observed minimum | Observed maximum |\n| --- | ---: | ---: |\n| 产量 | 103.2 | 164.16 |",
+    "complete": false
+  },
+  {
+    "locale": "zh-CN",
+    "run": 1,
+    "question": "当前选中表里，「产量」列所有行加起来一共多少 kg？",
+    "body": "## 产量总计为 **35,640 kg**。\n\n**关键发现**：全量数据中，产量总计为 35,640 kg，平均每日产量为 132 kg，最大单日产量为 164.16 kg。\n\n- - **需先确认数据完整性**，并检查是否有异常值影响总产量。  \n- - **建议核查产品ID为 A01 的产量**，其单日产量为 120 kg，接近平均值。  \n- - **实施期限**：需在 2026-08-08 前完成数据校验。\n\n源表没有该指标的阈值，无法确认相关判定。",
+    "complete": true
+  },
+  {
+    "locale": "en-US",
+    "run": 2,
+    "question": "What is the total production quantity in the «产量» column (kg), summed over all rows in the selected table?",
+    "body": "Conclusion  \nThe total production quantity in the «产量» column is 35,640 kg.\n\nKey Findings  \n- The total production quantity is calculated by summing all rows in the «产量» column across the full dataset of 270 entries.  \n- The average production per row is 132.00 kg, with the highest single row production being 164.16 kg and the lowest 103.20 kg.\n\nAction Suggestions  \n- Check the production line for product A01 on 2026-08-08, as it had the highest production of 164.16 kg.  \n- Review the production process for product C01 on 2026-08-08, which had the second-highest production of 140.22 kg.  \n- Monitor the production of product B01 on 2026-08-08, which had the lowest production of 116.1 kg.",
+    "complete": true
+  },
+  {
+    "locale": "zh-CN",
+    "run": 2,
+    "question": "当前选中表里，「产量」列所有行加起来一共多少 kg？",
+    "body": "## 产量总计为 **35,640 kg**。\n\n**关键发现**：全量数据中，产量总计为 35,640 kg，平均每日产量为 132 kg，最大单日产量为 164.16 kg。\n\n- - **需先确认数据完整性**，并检查是否有异常值影响总产量。  \n- - **建议核查产品ID为 A01 的产量**，其单日产量为 120 kg，接近平均值。  \n- - **实施期限**：需在 2026-08-08 前完成数据校验。\n\n源表没有该指标的阈值，无法确认相关判定。",
+    "complete": true
+  }
+]
