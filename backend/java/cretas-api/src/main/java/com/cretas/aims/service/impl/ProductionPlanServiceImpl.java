@@ -37,6 +37,7 @@ import com.cretas.aims.entity.enums.MaterialSupplyMode;
 import com.cretas.aims.entity.enums.PlanSourceType;
 import com.cretas.aims.entity.enums.ProductionBatchStatus;
 import com.cretas.aims.entity.enums.ProductionPlanStatus;
+import com.cretas.aims.entity.workflow.ApprovalWorkflowInstance.InstanceStatus;
 import com.cretas.aims.entity.enums.SalesProcessingMode;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.exception.ResourceNotFoundException;
@@ -57,6 +58,7 @@ import com.cretas.aims.entity.enums.SalesOrderStatus;
 import com.cretas.aims.service.LinkArrayService;
 import com.cretas.aims.service.ProductionPlanService;
 import com.cretas.aims.service.SchedulingService;
+import com.cretas.aims.service.scheduling.PendingForceInsertSlotRelease;
 import com.cretas.aims.service.alerts.InventoryLowStockEventPublisher;
 import com.cretas.aims.service.factory.WarehouseResolver;
 import com.cretas.aims.service.processentry.ProductionInventoryOwnershipGuard;
@@ -212,6 +214,9 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
     /** SP12 T3: 生产撤回审批流引擎. required=false 兼容无 WorkflowEngine 环境 (e.g. 单测). */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.cretas.aims.service.workflow.WorkflowEngineService workflowEngine;
+
+    @Autowired(required = false)
+    private PendingForceInsertSlotRelease pendingForceInsertSlotRelease;
 
     /** 日常报工修正：待审批期间必须在任何结单库存动作之前 fail closed。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -3119,7 +3124,10 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
     @Override
     @Transactional
     public void deleteProductionPlan(String factoryId, String planId) {
-        ProductionPlan plan = productionPlanRepository.findById(planId)
+        if (pendingForceInsertSlotRelease != null) {
+            pendingForceInsertSlotRelease.lockBeforeCancelling(factoryId, planId);
+        }
+        ProductionPlan plan = productionPlanRepository.findByIdForUpdate(planId)
                 .orElseThrow(() -> new ResourceNotFoundException("生产计划", "id", planId));
         requireVisiblePlan(factoryId, plan);
 
@@ -3127,6 +3135,12 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         if (!plan.getFactoryId().equals(factoryId)) {
             throw new BusinessException(403, "无权操作该生产计划")
                     .withHint("当前生产计划不属于该工厂, 无法操作");
+        }
+
+        if (plan.isPendingForceInsert()) {
+            throw new BusinessException(409, "待审批的强制插单无法删除，请用取消")
+                    .withCode("FORCE_INSERT_CANCEL_REQUIRED")
+                    .withHint("请在「生产计划」列表对这条计划点「取消」，审批和占用的时段会一起释放");
         }
 
         // M-PREP-1: 草稿态 (PREPARED) 也允许删除 (丢弃草稿)
@@ -9480,6 +9494,9 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
     @Transactional
     public void cancelProductionPlan(String factoryId, String planId, String reason, Long operatorId,
                                      String viaSalesOrderId) {
+        if (pendingForceInsertSlotRelease != null) {
+            pendingForceInsertSlotRelease.lockBeforeCancelling(factoryId, planId);
+        }
         ProductionPlan plan = productionPlanRepository.findByIdForUpdate(planId)
             .orElseThrow(() -> new ResourceNotFoundException("生产计划", "id", planId));
         boolean belongsToCancelledOrder = viaSalesOrderId != null && factoryId.equals(plan.getFactoryId())
@@ -9603,17 +9620,24 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
     /** 强制插单画布的 module code (与 UrgentInsertServiceImpl.FORCE_INSERT_MODULE 一致) */
     private static final String FORCE_INSERT_WORKFLOW_MODULE = "FORCE_INSERT";
 
-    /**
-     * 计划取消时一并结束它还在跑的强制插单审批实例 (CANCELLED + CANCEL history 记原因/操作人)。
-     * 没有实例 / 实例已结束 = 什么都不做; 引擎缺失 (单测环境) 同理。
-     */
+    /** 结束强制插单仍在运行的审批，并释放终止于审批通过前的占位。 */
     private void cancelPendingForceInsertWorkflow(String factoryId, ProductionPlan plan, String reason, Long operatorId) {
-        if (workflowEngine == null || !Boolean.TRUE.equals(plan.getIsForceInserted())) {
+        if (!Boolean.TRUE.equals(plan.getIsForceInserted())) {
             return;
         }
-        workflowEngine.getCurrentInstance(factoryId, FORCE_INSERT_WORKFLOW_MODULE, plan.getId())
-                .ifPresent(instance -> workflowEngine.cancel(instance.getId(), operatorId,
-                        "计划已取消，审批同步结束：" + reason));
+        var instance = workflowEngine == null ? null
+                : workflowEngine.getLatestInstance(factoryId, FORCE_INSERT_WORKFLOW_MODULE, plan.getId()).orElse(null);
+        if (instance != null) {
+            if (instance.getStatus() == InstanceStatus.APPROVED) {
+                return;
+            }
+            if (instance.getStatus() == InstanceStatus.RUNNING) {
+                workflowEngine.cancel(instance.getId(), operatorId, "计划已取消，审批同步结束：" + reason);
+            }
+        }
+        if (pendingForceInsertSlotRelease != null && plan.isPendingForceInsert()) {
+            pendingForceInsertSlotRelease.release(plan);
+        }
     }
 
     /**

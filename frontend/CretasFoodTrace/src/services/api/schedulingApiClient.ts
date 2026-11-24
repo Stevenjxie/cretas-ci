@@ -982,7 +982,7 @@ class SchedulingApiClient {
    * @param productTypeId 产品类型ID
    * @param quantity 计划数量 (按产品自带单位)
    * @param factoryId 工厂ID
-   * @param quantityUnit 数量单位 PIECE / KG / BATCH; 不传则后端如实判产能未验证
+   * @param quantityUnit 产能核对单位 PIECE / KG / BATCH，省略时由后端按产品实际单位推导
    * @returns 完整的链式影响分析结果
    */
   async analyzeSlotImpact(

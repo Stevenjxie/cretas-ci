@@ -42,11 +42,10 @@ public class ConfirmUrgentInsertRequest {
     @Digits(integer = 8, fraction = 2, message = "计划数量最多8位整数、2位小数")
     private BigDecimal plannedQuantity;
 
-    @Schema(description = "产能核对单位 PIECE / KG / BATCH", required = true,
+    @Schema(description = "产能核对单位 PIECE / KG / BATCH，留空时由产品实际单位推导",
             allowableValues = {"PIECE", "KG", "BATCH"})
-    @NotBlank(message = "数量单位不能为空")
     @jakarta.validation.constraints.Pattern(
-            regexp = "(?i)PIECE|KG|BATCH",
+            regexp = "(?i)\\s*(?:(?:PIECE|KG|BATCH)\\s*)?",
             message = "数量单位只能是 PIECE / KG / BATCH")
     private String quantityUnit;
 

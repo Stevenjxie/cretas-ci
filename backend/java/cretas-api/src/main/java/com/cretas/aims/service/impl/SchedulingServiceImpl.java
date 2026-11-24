@@ -66,8 +66,8 @@ public class SchedulingServiceImpl implements SchedulingService {
     }
 
     @Override
-    public void cancelPlan(String factoryId, String planId, String reason) {
-        planCrudService.cancelPlan(factoryId, planId, reason);
+    public String cancelPlan(String factoryId, String planId, String reason) {
+        return planCrudService.cancelPlan(factoryId, planId, reason);
     }
 
     // ==================== 产线排程 ====================

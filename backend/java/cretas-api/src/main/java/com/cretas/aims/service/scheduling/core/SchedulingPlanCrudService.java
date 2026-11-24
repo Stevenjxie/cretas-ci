@@ -31,7 +31,7 @@ public interface SchedulingPlanCrudService {
 
     SchedulingPlanDTO confirmPlan(String factoryId, String planId, Long userId);
 
-    void cancelPlan(String factoryId, String planId, String reason);
+    String cancelPlan(String factoryId, String planId, String reason);
 
     // ==================== 产线管理 ====================
 

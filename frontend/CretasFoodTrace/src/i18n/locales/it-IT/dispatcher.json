@@ -728,6 +728,7 @@
     "fields": {
       "productType": "Tipo di prodotto",
       "quantity": "Quantità",
+      "missingProductUnit": "Il prodotto non ha un’unità di misura, quindi la capacità risulterà non verificata. Imposta prima l’unità di misura nel tipo di prodotto.",
       "deadline": "Data di consegna",
       "urgencyLevel": "Livello di urgenza",
       "customerName": "Nome del cliente",

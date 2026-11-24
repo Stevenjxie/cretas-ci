@@ -3,6 +3,7 @@ package com.cretas.aims.ai.tool.impl.scheduling;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.ai.tool.impl.scheduling.RushOrderRequestParser.SaidQuantity;
 import com.cretas.aims.dto.scheduling.GetInsertSlotsRequest;
+import com.cretas.aims.service.scheduling.LineCapacityEquipmentCheck;
 import com.cretas.aims.entity.InsertSlot;
 import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.repository.InsertSlotRepository;
@@ -465,7 +466,7 @@ public class RushOrderImpactTool extends AbstractBusinessTool {
 
     private List<SlotOutcome> evaluate(String factoryId, List<InsertSlot> candidates, ProductType product,
                                        BigDecimal qty, LocalDate deadline) {
-        String capacityUnit = capacityUnitForProduct(product.getUnit());
+        String capacityUnit = LineCapacityEquipmentCheck.capacityUnitForProduct(product.getUnit());
         List<SlotOutcome> out = new ArrayList<>();
         for (InsertSlot slot : candidates.subList(0, Math.min(MAX_SLOTS_EVALUATED, candidates.size()))) {
             GetInsertSlotsRequest req = GetInsertSlotsRequest.builder()
@@ -493,17 +494,6 @@ public class RushOrderImpactTool extends AbstractBusinessTool {
                         .thenComparingInt(SlotOutcome::affected)
                         .thenComparingInt(SlotOutcome::maxDelay))
                 .orElse(null);
-    }
-
-    /** 与插单服务同一张表: 产品单位 → 产能单位; 认不出返回 null (产能按未验证处理, 不套默认)。 */
-    static String capacityUnitForProduct(String productUnit) {
-        if (productUnit == null) return null;
-        return switch (productUnit.trim().toLowerCase(Locale.ROOT)) {
-            case "件", "个", "piece" -> "PIECE";
-            case "kg", "公斤", "千克" -> "KG";
-            case "批", "batch" -> "BATCH";
-            default -> null;
-        };
     }
 
     static Map<String, Object> lineSection(SlotOutcome best, List<SlotOutcome> evaluated, int candidateCount) {

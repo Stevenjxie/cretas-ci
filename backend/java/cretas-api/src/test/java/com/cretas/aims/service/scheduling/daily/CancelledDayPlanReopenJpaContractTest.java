@@ -111,7 +111,7 @@ class CancelledDayPlanReopenJpaContractTest {
         SchedulingPlanDTO first = generator.generate(F, request("PP-A"), 7L);
         String oldRowId = first.getLineSchedules().get(0).getId();
         assertThat(days(first)).containsExactly(DAY + "=100", DAY.plusDays(1) + "=100", DAY.plusDays(2) + "=50");
-        crud.cancelPlan(F, first.getId(), "这一天不排了");
+        simulateLegacyCancellation(first.getId(), "这一天不排了");
         flushClear();
 
         SchedulingPlanDTO again = generator.generate(F, request("PP-B"), 9L);
@@ -187,7 +187,7 @@ class CancelledDayPlanReopenJpaContractTest {
     void manualCreateAlsoReopensACancelledDay() {
         SchedulingPlanDTO first = generator.generate(F, request("PP-A"), 7L);
         String oldRowId = first.getLineSchedules().get(0).getId();
-        crud.cancelPlan(F, first.getId(), "取消");
+        simulateLegacyCancellation(first.getId(), "取消");
         flushClear();
 
         CreateSchedulingPlanRequest req = new CreateSchedulingPlanRequest();
@@ -316,6 +316,9 @@ class CancelledDayPlanReopenJpaContractTest {
         schedulingPlanRepository.saveAndFlush(stored);
         crud.cancelPlan(F, first.getId(), "取消");
         flushClear();
+        SchedulingPlan cancelled = schedulingPlanRepository.findById(first.getId()).orElseThrow();
+        assertThat(cancelled.getTotalBatches()).isEqualTo(1);
+        assertThat(cancelled.getTotalWorkers()).isEqualTo(1);
         plan(F, "PP-C", "PLAN-C", "PT-B", "60");
 
         generator.generate(F, request("PP-C"), 7L);
@@ -341,6 +344,14 @@ class CancelledDayPlanReopenJpaContractTest {
     }
 
     // ==================== 阴性: 活的和已完成的照旧 409 ====================
+
+    private void simulateLegacyCancellation(String planId, String reason) {
+        // 历史已取消容器仍可能挂着 pending 行，重开仍须作废这些旧行。
+        em.createNativeQuery("update scheduling_plans set status = 'cancelled', notes = :notes where id = :id")
+                .setParameter("notes", "取消原因: " + reason)
+                .setParameter("id", planId)
+                .executeUpdate();
+    }
 
     @Test
     void liveOrCompletedDaysAreStillA409OnBothEntrances() {

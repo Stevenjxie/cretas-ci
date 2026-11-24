@@ -47,6 +47,16 @@ public interface ProductionPlanRepository extends JpaRepository<ProductionPlan, 
      */
     Optional<ProductionPlan> findByIdAndFactoryId(String id, String factoryId);
 
+    boolean existsByIdAndFactoryIdAndIsForceInsertedTrue(String id, String factoryId);
+
+    @Query("SELECT COUNT(p) > 0 FROM ProductionPlan p WHERE p.factoryId = :factoryId "
+            + "AND p.startTime = :start AND p.status <> :cancelled AND p.deletedAt IS NULL "
+            + "AND (p.suggestedProductionLineId = :lineId OR p.suggestedProductionLineId IS NULL)")
+    boolean existsActivePlanAtInsertSlotStart(@Param("factoryId") String factoryId,
+                                              @Param("lineId") String lineId,
+                                              @Param("start") LocalDateTime start,
+                                              @Param("cancelled") ProductionPlanStatus cancelled);
+
     /** 批量按 id 取本厂计划 (避免逐个 findByIdAndFactoryId 的 N+1)。 */
     List<ProductionPlan> findByFactoryIdAndIdIn(String factoryId, Collection<String> ids);
 

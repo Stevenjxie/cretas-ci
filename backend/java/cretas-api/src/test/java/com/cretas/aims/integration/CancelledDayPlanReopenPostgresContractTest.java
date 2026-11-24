@@ -106,7 +106,6 @@ class CancelledDayPlanReopenPostgresContractTest {
     @Autowired PlatformTransactionManager transactionManager;
     @Autowired EntityManager em;
     @Autowired DailyCapacityScheduleGenerator generator;
-    @Autowired SchedulingPlanCrudServiceImpl crud;
 
     private TransactionTemplate tx;
     private String factory;
@@ -174,7 +173,9 @@ class CancelledDayPlanReopenPostgresContractTest {
     @Test
     void twoGeneratesOnACancelledDayReopenItOnceAndTheLaterOneGets409() throws Exception {
         SchedulingPlanDTO first = generator.generate(factory, request("A"), 1L);
-        crud.cancelPlan(factory, first.getId(), "统一验收复现");
+        // 旧版本取消容器时只写状态，重开仍须处理这类存量未开工行。
+        jdbc.update("update scheduling_plans set status = 'cancelled' where factory_id = ? and id = ?",
+                factory, first.getId());
         String oldRow = jdbc.queryForObject("select id from line_schedules where plan_id = ?", String.class, first.getId());
         // 旧排程上派过一个人, 汇总数停在取消前 (1 条 / 1 人): 重开后要按剩下的排程现算 (缺口 18 后续)
         jdbc.update("insert into worker_assignments (id, schedule_id, user_id, status, is_temporary) "

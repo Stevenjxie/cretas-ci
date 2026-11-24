@@ -75,7 +75,7 @@ class UrgentInsertForceInsertCanvasContractTest {
     private static final String PT = "PT-1";
     private static final long SUBMITTER = 1L;
     private static final long APPROVER = 9L;
-    private final LocalDateTime start = LocalDateTime.of(2027, 1, 5, 9, 0);
+    private final LocalDateTime start = java.time.LocalDate.now().plusDays(3).atTime(9, 0);
 
     private InsertSlotRepository slots;
     private ProductionPlanRepository plans;
@@ -138,6 +138,10 @@ class UrgentInsertForceInsertCanvasContractTest {
         workflows = mock(com.cretas.aims.service.ApprovalWorkflowService.class);
         audit = mock(com.cretas.aims.service.DecisionAuditService.class);
         when(engine.canTransition(any(), any())).thenReturn(true);
+        SchedulingResourceWriteLock factoryLock = mock(SchedulingResourceWriteLock.class);
+        var slotRelease = new com.cretas.aims.service.scheduling.PendingForceInsertSlotRelease(
+                factoryLock, plans, slots, mock(com.cretas.aims.repository.DecisionAuditLogRepository.class),
+                new ObjectMapper());
         service = UrgentInsertTestSupport.construct(UrgentInsertServiceImpl.class, Map.ofEntries(
                 Map.entry(UrgentInsertScheduleService.class, scheduler),
                 Map.entry(UserRepository.class, users),
@@ -148,7 +152,8 @@ class UrgentInsertForceInsertCanvasContractTest {
                 Map.entry(ImpactAnalysisService.class, impact),
                 Map.entry(LineCapacityEquipmentCheck.class, lines),
                 Map.entry(WorkerShiftAvailabilityCheck.class, workers),
-                Map.entry(SchedulingResourceWriteLock.class, mock(SchedulingResourceWriteLock.class)),
+                Map.entry(SchedulingResourceWriteLock.class, factoryLock),
+                Map.entry(com.cretas.aims.service.scheduling.PendingForceInsertSlotRelease.class, slotRelease),
                 Map.entry(ObjectMapper.class, new ObjectMapper()),
                 Map.entry(ApprovalChainService.class, approvalChain),
                 Map.entry(WorkflowEngineService.class, engine),
@@ -219,6 +224,7 @@ class UrgentInsertForceInsertCanvasContractTest {
         when(plans.findById(planId)).thenReturn(Optional.of(p));
         slot.setStatus("selected");
         when(slots.findByFactoryIdAndStatus(F, "selected")).thenReturn(List.of(slot));
+        when(slots.findByFactoryIdAndProductionLineIdAndStatus(F, "L1", "selected")).thenReturn(List.of(slot));
         when(engine.getInstance(F, instanceId))
                 .thenReturn(Optional.of(instance(instanceId, planId, InstanceStatus.RUNNING)));
         when(engine.getLatestInstance(F, "FORCE_INSERT", planId))

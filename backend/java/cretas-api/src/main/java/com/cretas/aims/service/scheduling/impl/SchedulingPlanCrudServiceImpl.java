@@ -554,21 +554,28 @@ public class SchedulingPlanCrudServiceImpl implements SchedulingPlanCrudService 
 
     @Override
     @Transactional
-    public void cancelPlan(String factoryId, String planId, String reason) {
-        SchedulingPlan plan = planRepository.findByIdAndFactoryIdAndDeletedAtIsNull(planId, factoryId)
-            .orElseThrow(() -> new EntityNotFoundException("SchedulePlan", planId));
-        // 锁行读最新: 与「重开」串行, 已取消的不再取消一次 (否则旧页面上的取消会盖掉刚做的重开)
-        String current = planRepository.lockStatusForUpdate(planId, factoryId).orElse(null);
+    public String cancelPlan(String factoryId, String planId, String reason) {
+        // 与开工和重开使用同一锁顺序：先锁本厂调度计划，再作废排程行。
+        String current = planRepository.lockStatusForUpdate(planId, factoryId)
+                .orElseThrow(() -> new EntityNotFoundException("SchedulePlan", planId));
         if (SchedulingPlan.PlanStatus.cancelled.name().equals(current)) {
             throw new BusinessException(409, "该调度计划已取消").withHint("请刷新后查看该日期的调度计划");
         }
-        if (current != null && entityManager != null) {
-            entityManager.refresh(plan); // 已持锁: 备注接在最新内容后面
-        }
+        int voided = scheduleRepository.voidNotStartedRows(planId, NOT_STARTED_STATUSES,
+                LineSchedule.ScheduleStatus.cancelled, "所属调度计划取消，未开工的排程随之取消", LocalDateTime.now());
+        SchedulingPlan plan = planRepository.findByIdAndFactoryIdAndDeletedAtIsNull(planId, factoryId)
+                .orElseThrow(() -> new EntityNotFoundException("SchedulePlan", planId));
+        entityManager.refresh(plan);
 
+        SchedulingPlanTotals.Totals totals = new SchedulingPlanTotals(scheduleRepository, planRepository)
+                .count(factoryId, planId);
         plan.setStatus(SchedulingPlan.PlanStatus.cancelled);
         plan.setNotes(plan.getNotes() != null ? plan.getNotes() + "\n取消原因: " + reason : "取消原因: " + reason);
+        plan.setTotalBatches(totals.batches());
+        plan.setTotalWorkers(totals.workers());
         planRepository.save(plan);
+        return "调度计划已取消，已作废 " + voided + " 条未开工排程"
+                + (totals.batches() > 0 ? "，保留 " + totals.batches() + " 条已开工或已完成排程" : "");
     }
 
     // ==================== 产线管理 ====================

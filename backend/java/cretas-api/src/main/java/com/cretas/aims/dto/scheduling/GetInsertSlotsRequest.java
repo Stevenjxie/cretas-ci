@@ -33,8 +33,8 @@ public class GetInsertSlotsRequest {
     @DecimalMin(value = "0.01", message = "需求数量必须大于0")
     private BigDecimal requiredQuantity;
 
-    @Schema(description = "需求数量的单位: PIECE 件 / KG 千克 / BATCH 批; 不填则产能判为未验证 (不套默认单位)")
-    @Pattern(regexp = "(?i)PIECE|KG|BATCH", message = "数量单位只能是 PIECE / KG / BATCH")
+    @Schema(description = "产能核对单位 PIECE / KG / BATCH，留空时由产品实际单位推导")
+    @Pattern(regexp = "(?i)\\s*(?:(?:PIECE|KG|BATCH)\\s*)?", message = "数量单位只能是 PIECE / KG / BATCH")
     private String quantityUnit;
 
     @Schema(description = "交期", required = true)

@@ -48,6 +48,14 @@ const factoryId = computed(() => authStore.factoryId);
  * 若不同时把这一页的闸修对, 调度就彻底没有配工序的入口了(⇒ 去掉面板会变成一次回归)。
  */
 const canWrite = computed(() => canWriteProductProcess((module) => permissionStore.canWrite(module)));
+// Keep in sync with CanvasAIController.chat and the platform role bypass in RequireRoleInterceptor.
+const canUseCanvasAi = computed(() => {
+  const role = authStore.currentRole?.trim().toLowerCase();
+  if (authStore.isPlatform) {
+    return ['super_admin', 'platform_admin', 'developer', 'platform_super_admin'].some(allowed => allowed === role);
+  }
+  return role === 'factory_super_admin' || role === 'permission_admin';
+});
 
 interface WorkflowOwnerOption {
   id: string;
@@ -1288,6 +1296,7 @@ async function onCustomFieldsSaved() {
         :product-type-id="selectedProductId"
         :product-name="selectedProductName"
         :can-write="canWrite"
+        :can-use-canvas-ai="canUseCanvasAi"
         :raw-owner-mode="selectedOwnerIsRaw"
         @topology-change="canvasTopologyType = $event"
       />

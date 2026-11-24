@@ -55,6 +55,13 @@ public class LineScheduleServiceImpl implements LineScheduleService {
         return schedule;
     }
 
+    private static void requireLiveSchedule(LineSchedule schedule) {
+        if (schedule.getStatus() == LineSchedule.ScheduleStatus.cancelled) {
+            throw new BusinessException(409, "这条排程已作废，不能更新生产状态")
+                    .withHint("请刷新调度计划，按当前的排程执行");
+        }
+    }
+
     @Override
     public LineScheduleDTO getSchedule(String factoryId, String scheduleId) {
         LineSchedule schedule = findScopedSchedule(factoryId, scheduleId);
@@ -106,6 +113,10 @@ public class LineScheduleServiceImpl implements LineScheduleService {
             throw new BusinessException(409, "这条排程已作废，不能开工")
                     .withHint("请刷新调度计划，按当前的排程开工");
         }
+        if (SchedulingPlan.PlanStatus.cancelled.name().equals(dayPlanStatus)) {
+            throw new BusinessException(409, "所属调度计划已取消，不能开工")
+                    .withHint("请在有效调度计划下重新排程");
+        }
         // D-S4-CANCEL-GHOST-DAILY: 所属生产计划 (直接或经批次) 已取消的排程, 开工就等于把取消了的计划复活。
         // 级联上线之前取消的计划, 它的排程还是待开始, 页面上仍有「开始」按钮 —— 在这里拦住。
         if (cancelledPlanSchedules.ownerPlanCancelled(factoryId, scheduleId)) {
@@ -130,6 +141,7 @@ public class LineScheduleServiceImpl implements LineScheduleService {
     @Transactional
     public LineScheduleDTO completeSchedule(String factoryId, String scheduleId, Integer completedQuantity) {
         LineSchedule schedule = findScopedSchedule(factoryId, scheduleId);
+        requireLiveSchedule(schedule);
 
         schedule.setStatus(LineSchedule.ScheduleStatus.completed);
         schedule.setActualEndTime(LocalDateTime.now());
@@ -156,6 +168,7 @@ public class LineScheduleServiceImpl implements LineScheduleService {
     @Transactional
     public LineScheduleDTO updateProgress(String factoryId, String scheduleId, Integer completedQuantity) {
         LineSchedule schedule = findScopedSchedule(factoryId, scheduleId);
+        requireLiveSchedule(schedule);
 
         schedule.setCompletedQuantity(completedQuantity);
 

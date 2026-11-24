@@ -659,6 +659,14 @@ public class ProductionPlan extends BaseEntity {
     }
 
     /**
+     * 待审批的强制插单：只供删除 / 取消时判断要不要释放审批和时段；开工一律走 PendingApprovalStartGuard。
+     */
+    @JsonIgnore
+    public boolean isPendingForceInsert() {
+        return Boolean.TRUE.equals(isForceInserted) && isPendingApproval();
+    }
+
+    /**
      * 判断是否已批准
      */
     public boolean isApproved() {

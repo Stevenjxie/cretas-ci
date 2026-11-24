@@ -1,26 +1,17 @@
-import { toCapacityUnit } from '../capacityUnit';
+import { getPreviewCapacityUnit } from '../capacityUnit';
 
-describe('toCapacityUnit', () => {
-  it('maps the three units capacity can be configured in', () => {
-    expect(toCapacityUnit('件')).toBe('PIECE');
-    expect(toCapacityUnit('个')).toBe('PIECE');
-    expect(toCapacityUnit('kg')).toBe('KG');
-    expect(toCapacityUnit('KG')).toBe('KG');
-    expect(toCapacityUnit(' 公斤 ')).toBe('KG');
-    expect(toCapacityUnit('千克')).toBe('KG');
-    expect(toCapacityUnit('批')).toBe('BATCH');
+describe('getPreviewCapacityUnit', () => {
+  it.each(['PIECE', 'KG', 'BATCH'])('preserves the server preview code %s', code => {
+    expect(getPreviewCapacityUnit(code)).toBe(code);
   });
 
-  it('does not guess or convert units it cannot check against', () => {
-    expect(toCapacityUnit('盒')).toBeNull();
-    expect(toCapacityUnit('袋')).toBeNull();
-    expect(toCapacityUnit('斤')).toBeNull();
-    expect(toCapacityUnit('吨')).toBeNull();
-  });
+  it.each(['件', '个', '盒', '袋', '批', 'piece', 'kg', ' 公斤 ', '千克', '斤', '吨'])(
+    'does not infer a preview code from the product label %s', label => {
+      expect(getPreviewCapacityUnit(label)).toBeNull();
+    },
+  );
 
-  it('never defaults a missing unit to kg', () => {
-    expect(toCapacityUnit(undefined)).toBeNull();
-    expect(toCapacityUnit(null)).toBeNull();
-    expect(toCapacityUnit('')).toBeNull();
+  it.each([undefined, null, ''])('requires a server code when the response value is %s', unit => {
+    expect(getPreviewCapacityUnit(unit)).toBeNull();
   });
 });

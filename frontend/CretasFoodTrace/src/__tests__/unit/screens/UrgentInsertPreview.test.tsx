@@ -51,16 +51,41 @@ describe('urgent insert immutable preview UI', () => {
 
   afterEach(() => jest.restoreAllMocks());
 
-  it('submits the server preview and product capacity unit unchanged', async () => {
+  it.each(['个', '盒'])('uses the server capacity decision and displays the product unit %s', async unit => {
+    jest.mocked(productTypeApiClient.getProductTypes).mockResolvedValue({
+      data: [{ id: 'PRODUCT', name: 'count product', unit, factoryId: 'F006', productCode: 'COUNT',
+        isActive: true, createdAt: '2027-01-01T00:00:00' }],
+    });
+    jest.mocked(schedulingApiClient.createInsertPreview).mockResolvedValue({
+      success: true, message: 'ok', data: { ...preview, plannedUnit: unit },
+    });
     await selectAndLoadSlots();
+    expect(screen.getByText(`数量 (${unit})`, { exact: false })).toBeTruthy();
+    expect(screen.queryByText('urgentInsert.fields.missingProductUnit')).toBeNull();
+    expect(jest.mocked(schedulingApiClient.getAvailableSlots).mock.calls[0]?.[2])
+      .not.toHaveProperty('quantityUnit');
     fireEvent.press(screen.getByText('actual line'));
     await waitFor(() => expect(screen.getByText('资源已核对，可行')).toBeTruthy());
+    expect(jest.mocked(schedulingApiClient.createInsertPreview).mock.calls[0]?.[1])
+      .not.toHaveProperty('quantityUnit');
     fireEvent.press(screen.getByText('确认插单'));
     fireEvent.press(screen.getByText('确认'));
     await waitFor(() => expect(schedulingApiClient.confirmUrgentInsert).toHaveBeenCalledWith(expect.objectContaining({
       previewId: 'immutable-preview', slotId: 'SLOT', productTypeId: 'PRODUCT', plannedQuantity: 17,
       quantityUnit: 'PIECE', requestedDeadline: '2027-01-05T18:00',
     })));
+  });
+
+  it('shows the localized unit hint after choosing a product without a unit', async () => {
+    jest.mocked(productTypeApiClient.getProductTypes).mockResolvedValue({
+      data: [{ id: 'PRODUCT', name: 'count product', unit: '', factoryId: 'F006', productCode: 'COUNT',
+        isActive: true, createdAt: '2027-01-01T00:00:00' }],
+    });
+    render(<UrgentInsertScreen />);
+    expect(screen.queryByText('urgentInsert.fields.missingProductUnit')).toBeNull();
+    fireEvent.press(screen.getByText('请选择产品类型'));
+    fireEvent.press(await screen.findByText('count product'));
+    expect(screen.getByText('urgentInsert.fields.missingProductUnit')).toBeTruthy();
   });
 
   it('clears a loaded preview when the quantity changes', async () => {

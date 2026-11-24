@@ -32,10 +32,12 @@ import com.cretas.aims.service.ApprovalChainService;
 import com.cretas.aims.service.DecisionAuditService;
 import com.cretas.aims.service.ImpactAnalysisService;
 import com.cretas.aims.service.scheduling.LineCapacityEquipmentCheck;
+import com.cretas.aims.service.scheduling.PendingForceInsertSlotRelease;
 import com.cretas.aims.service.scheduling.SchedulingResourceWriteLock;
 import com.cretas.aims.service.scheduling.UrgentInsertMaterialAssessor;
 import com.cretas.aims.service.scheduling.UrgentInsertScheduleService;
 import com.cretas.aims.service.scheduling.WorkerShiftAvailabilityCheck;
+import com.cretas.aims.service.unit.impl.UnitContractServiceImpl;
 import com.cretas.aims.service.ImpactAnalysisService.*;
 import com.cretas.aims.service.LinkArrayService;
 import com.cretas.aims.service.PushNotificationService;
@@ -87,6 +89,7 @@ public class UrgentInsertServiceImpl implements UrgentInsertService {
     private final LineCapacityEquipmentCheck lineChecks;
     private final WorkerShiftAvailabilityCheck workerShifts;
     private final SchedulingResourceWriteLock resourceWriteLock;
+    private final PendingForceInsertSlotRelease pendingForceInsertSlotRelease;
     private final ApprovalChainService approvalChainService;
     private final PushNotificationService pushNotificationService;
     /** 缺口 17: 按生效配方版本 + 库存 + 在途评估原料, 并产出确认时比对用的指纹。 */
@@ -199,10 +202,12 @@ public class UrgentInsertServiceImpl implements UrgentInsertService {
                     || slot.getStartTime() == null || slot.getEndTime() == null) {
                 return null;
             }
-            String quantityUnit = tryNormalizeQuantityUnit(request.getQuantityUnit());
-            String productCapacityUnit = capacityUnitForProduct(product.getUnit());
+            String productCapacityUnit = LineCapacityEquipmentCheck.capacityUnitForProduct(product.getUnit());
+            String quantityUnit = resolveQuantityUnit(request.getQuantityUnit(), productCapacityUnit);
             if (quantityUnit == null || productCapacityUnit == null
-                    || !sameCapacityDimension(productCapacityUnit, quantityUnit)) {
+                    || !sameCapacityDimension(productCapacityUnit, quantityUnit)
+                    || !allowsInsertCapacity(factoryId, product.getId(), product.getUnit(),
+                            productCapacityUnit, slot)) {
                 return null;
             }
             validatePreviewQuantity(request.getRequiredQuantity(), false);
@@ -233,13 +238,13 @@ public class UrgentInsertServiceImpl implements UrgentInsertService {
         if (createPreview) {
             resourceWriteLock.lockFactory(factoryId);
         }
-        String quantityUnit = tryNormalizeQuantityUnit(request.getQuantityUnit());
         ProductType product = (createPreview
                 ? productTypeRepository.findByIdAndFactoryIdForUpdate(request.getProductTypeId(), factoryId)
                 : productTypeRepository.findByIdAndFactoryId(request.getProductTypeId(), factoryId))
                 .orElseThrow(() -> new EntityNotFoundException("ProductType", request.getProductTypeId()));
         String plannedUnit = product.getUnit();
-        String productCapacityUnit = capacityUnitForProduct(plannedUnit);
+        String productCapacityUnit = LineCapacityEquipmentCheck.capacityUnitForProduct(plannedUnit);
+        String quantityUnit = resolveQuantityUnit(request.getQuantityUnit(), productCapacityUnit);
         if (createPreview) {
             validatePreviewQuantity(request.getRequiredQuantity(), false);
         }
@@ -286,25 +291,19 @@ public class UrgentInsertServiceImpl implements UrgentInsertService {
         ResourceCheckResult materialCheck = toMaterialCheck(materialPlan, request.getRequiredQuantity());
         // S4: 产能与设备只读对话建厂 / 工厂配置写下的配置 (同单位、显式设备), 缺配置 = 未验证
         ResourceCheckResult equipmentCheck = lineChecks.checkEquipment(factoryId, request.getProductTypeId());
-        boolean productSpecificCapacityRequired = "个".equals(
-                plannedUnit == null ? null : plannedUnit.trim());
-        boolean productSpecificCapacity = !productSpecificCapacityRequired
-                || !physicalLineBound
-                || hasProductSpecificCapacity(factoryId, request.getProductTypeId(),
-                slot.getProductionLineId(), quantityUnit, slot.getStartTime());
+        boolean productSpecificCapacity = !physicalLineBound || allowsInsertCapacity(
+                factoryId, product.getId(), plannedUnit, productCapacityUnit, slot);
         boolean unitCompatible = quantityUnit != null
                 && productCapacityUnit != null
                 && sameCapacityDimension(productCapacityUnit, quantityUnit)
                 && productSpecificCapacity;
         ResourceCheckResult capacityCheck = unitCompatible && physicalLineBound
-                ? lineChecks.checkCapacity(factoryId, request.getProductTypeId(),
-                        request.getRequiredQuantity(), quantityUnit, slot.getProductionLineId(),
-                        slot.getStartTime(), slot.getEndTime())
+                ? checkInsertCapacity(factoryId, product, request.getRequiredQuantity(), quantityUnit, slot)
                 : ResourceCheckResult.unverified("CAPACITY",
                         productCapacityUnit == null
                                 ? "产能未验证: 产品实际单位无法映射到 PIECE / KG / BATCH"
                                 : !productSpecificCapacity
-                                ? "产能未验证: 个单位必须有该产品在实际产线上的专用 PIECE 产能配置"
+                                ? missingSpecificPieceCapacity(plannedUnit)
                                 : "产能未验证: 产品实际单位与请求数量单位不一致",
                         request.getRequiredQuantity());
         WorkerShiftAvailabilityCheck.Result workerCheck = checkWorkers(factoryId, slot);
@@ -461,7 +460,7 @@ public class UrgentInsertServiceImpl implements UrgentInsertService {
         // 原料无法核对 (无指纹) 时不签发预览: 确认本来就会拒绝, 而无指纹的预览永远复用不上, 会一条条占满额度
         // 设备 / 产能没核对过或不够时同样不签发: 确认时 (INSERT_RESOURCE_RECHECK_FAILED) 一定会拒绝, 预览放行、确认再拦是
         // 口径不一致 (验收: 产品没配设备, 预览照给 previewId, 确认 409; 配上设备同样的流程就是 200)。理由写在
-        // unverifiedReasons / infeasibleReason 里, 用户看得到该补什么。单位对不上 / 个单位缺专用产能本来就不签发, 这是同一条规则。
+        // unverifiedReasons / infeasibleReason 里, 用户看得到该补什么。单位对不上或缺产品专用产能也不签发。
         boolean confirmCanPassResourceRecheck = equipmentCheck.isVerified() && equipmentCheck.isAvailable()
                 && capacityCheck.isVerified() && capacityCheck.isAvailable();
         if (createPreview && unitCompatible && plannedUnit != null && !plannedUnit.isBlank()
@@ -658,29 +657,13 @@ public class UrgentInsertServiceImpl implements UrgentInsertService {
         }
     }
 
-    private String normalizeQuantityUnit(String unit) {
-        String normalized = tryNormalizeQuantityUnit(unit);
-        if (normalized == null) {
-            throw new BusinessException(400, "数量单位只能是 PIECE / KG / BATCH")
-                    .withHint("请选择与产品实际单位一致的 PIECE、KG 或 BATCH");
+    private String resolveQuantityUnit(String unit, String productCapacityUnit) {
+        if (unit == null || unit.isBlank()) {
+            return productCapacityUnit;
         }
-        return normalized;
-    }
-
-    private String tryNormalizeQuantityUnit(String unit) {
         com.cretas.aims.entity.ProductionLineCapacityConfig.CapacityUnit parsed =
                 LineCapacityEquipmentCheck.parseUnit(unit);
         return parsed == null ? null : parsed.name();
-    }
-
-    private String capacityUnitForProduct(String productUnit) {
-        if (productUnit == null) return null;
-        return switch (productUnit.trim().toLowerCase(Locale.ROOT)) {
-            case "件", "个", "piece" -> "PIECE";
-            case "kg", "公斤", "千克" -> "KG";
-            case "批", "batch" -> "BATCH";
-            default -> null;
-        };
     }
 
     /** Capacity compatibility is a closed enum contract, never label equality. */
@@ -698,16 +681,34 @@ public class UrgentInsertServiceImpl implements UrgentInsertService {
     private record ProductUnitIdentity(String productTypeId, String exactStoredLabel) {
     }
 
-    private boolean hasProductSpecificCapacity(String factoryId, String productTypeId,
-                                               String productionLineId, String quantityUnit,
-                                               LocalDateTime at) {
-        com.cretas.aims.entity.ProductionLineCapacityConfig.CapacityUnit unit =
-                LineCapacityEquipmentCheck.parseUnit(quantityUnit);
-        return unit != null && capacityConfigRepository.findEffectiveForProduct(
-                        factoryId, productTypeId, at).stream()
+    private boolean allowsInsertCapacity(String factoryId, String productTypeId, String productUnit,
+                                         String productCapacityUnit, InsertSlot slot) {
+        if (!requiresProductSpecificPieceCapacity(productUnit, productCapacityUnit)) {
+            return true;
+        }
+        return capacityConfigRepository.findEffectiveForProduct(factoryId, productTypeId, slot.getStartTime()).stream()
                 .anyMatch(config -> productTypeId.equals(config.getProductTypeId())
-                        && productionLineId.equals(config.getProductionLineId())
-                        && unit == config.getCapacityUnit());
+                        && slot.getProductionLineId().equals(config.getProductionLineId())
+                        && config.getCapacityUnit() == com.cretas.aims.entity.ProductionLineCapacityConfig.CapacityUnit.PIECE);
+    }
+
+    private boolean requiresProductSpecificPieceCapacity(String productUnit, String capacityUnit) {
+        return "PIECE".equals(capacityUnit) && !"件".equals(UnitContractServiceImpl.crossLanguageCode(productUnit));
+    }
+
+    private ResourceCheckResult checkInsertCapacity(String factoryId, ProductType product, BigDecimal quantity,
+                                                    String quantityUnit, InsertSlot slot) {
+        // Read-only analyses do not hold the factory lock. Enforce the scope on the rows used for the calculation.
+        if (requiresProductSpecificPieceCapacity(product.getUnit(), quantityUnit)) {
+            return lineChecks.checkProductSpecificPieceCapacity(factoryId, product.getId(), quantity, product.getUnit(),
+                    slot.getProductionLineId(), slot.getStartTime(), slot.getEndTime());
+        }
+        return lineChecks.checkCapacity(factoryId, product.getId(), quantity, quantityUnit,
+                slot.getProductionLineId(), slot.getStartTime(), slot.getEndTime());
+    }
+
+    private String missingSpecificPieceCapacity(String productUnit) {
+        return "产能未验证: 「" + productUnit + "」必须有该产品在实际产线上的专用 PIECE 产能配置";
     }
 
     private void validatePreviewQuantity(BigDecimal quantity, boolean confirmation) {
@@ -784,9 +785,7 @@ public class UrgentInsertServiceImpl implements UrgentInsertService {
                     .withHint("使用同一份最新预览的时段和产品参数");
         }
 
-        String quantityUnit = normalizeQuantityUnit(request.getQuantityUnit());
-        if (!sameCapacityDimension(quantityUnit, preview.getQuantityUnit())
-                || request.getPlannedQuantity() == null
+        if (request.getPlannedQuantity() == null
                 || request.getPlannedQuantity().compareTo(preview.getPreviewQuantity()) != 0) {
             throw new BusinessException(409, "预览快照的数量或单位已变化，请重新分析，未创建计划")
                     .withCode("INSERT_PREVIEW_MISMATCH")
@@ -802,6 +801,17 @@ public class UrgentInsertServiceImpl implements UrgentInsertService {
             throw new BusinessException(409, "产品实际单位已变化，请重新分析，未创建计划")
                     .withCode("INSERT_PREVIEW_PRODUCT_CHANGED")
                     .withHint("重新分析当前产品后再确认");
+        }
+        String productCapacityUnit = LineCapacityEquipmentCheck.capacityUnitForProduct(plannedUnit);
+        String quantityUnit = resolveQuantityUnit(request.getQuantityUnit(), productCapacityUnit);
+        if (quantityUnit == null && request.getQuantityUnit() != null && !request.getQuantityUnit().isBlank()) {
+            throw new BusinessException(400, "数量单位只能是 PIECE / KG / BATCH")
+                    .withHint("请选择与产品实际单位一致的 PIECE、KG 或 BATCH");
+        }
+        if (!sameCapacityDimension(quantityUnit, preview.getQuantityUnit())) {
+            throw new BusinessException(409, "预览快照的数量或单位已变化，请重新分析，未创建计划")
+                    .withCode("INSERT_PREVIEW_MISMATCH")
+                    .withHint("返回影响分析并创建新的确认预览");
         }
 
         // The slot is loaded only after factory and product locks, and all
@@ -819,20 +829,16 @@ public class UrgentInsertServiceImpl implements UrgentInsertService {
         }
 
         ResourceCheckResult equipmentCheck = lineChecks.checkEquipment(factoryId, request.getProductTypeId());
-        String productCapacityUnit = capacityUnitForProduct(plannedUnit);
-        boolean productSpecificCapacity = !"个".equals(plannedUnit.trim())
-                || hasProductSpecificCapacity(factoryId, request.getProductTypeId(),
-                slot.getProductionLineId(), quantityUnit, slot.getStartTime());
-        ResourceCheckResult capacityCheck = lineChecks.checkCapacity(
-                factoryId, request.getProductTypeId(), request.getPlannedQuantity(), quantityUnit,
-                slot.getProductionLineId(), slot.getStartTime(), slot.getEndTime());
+        boolean productSpecificCapacity = allowsInsertCapacity(factoryId, product.getId(), plannedUnit,
+                productCapacityUnit, slot);
+        ResourceCheckResult capacityCheck = productSpecificCapacity
+                ? checkInsertCapacity(factoryId, product, request.getPlannedQuantity(), quantityUnit, slot)
+                : ResourceCheckResult.unverified("CAPACITY", missingSpecificPieceCapacity(plannedUnit),
+                        request.getPlannedQuantity());
         // 说清是哪一项没过 (设备检修 / 没配设备 / 没配产能 / 产能配置还没生效 / 单位对不上 …), 不再只说「复核未通过」
         List<String> recheckFailures = new ArrayList<>();
         if (!sameCapacityDimension(quantityUnit, productCapacityUnit)) {
             recheckFailures.add("产能未验证: 产品实际单位与请求数量单位不一致");
-        }
-        if (!productSpecificCapacity) {
-            recheckFailures.add("产能未验证: 个单位必须有该产品在实际产线上的专用 PIECE 产能配置");
         }
         if (!equipmentCheck.isVerified() || !equipmentCheck.isAvailable()) {
             recheckFailures.add(equipmentCheck.getMessage());
@@ -1455,10 +1461,22 @@ public class UrgentInsertServiceImpl implements UrgentInsertService {
         if (updated.getStatus() == ApprovalWorkflowInstance.InstanceStatus.APPROVED) {
             return applyDecision(factoryId, plan, actorId, actor, true, auditNotes, approvedSlot, selfDecision);
         }
-        if (updated.getStatus() == ApprovalWorkflowInstance.InstanceStatus.REJECTED) {
+        var status = updated.getStatus();
+        boolean endedWithoutDecision = status == ApprovalWorkflowInstance.InstanceStatus.TIMEOUT
+                || status == ApprovalWorkflowInstance.InstanceStatus.CANCELLED;
+        if (status == ApprovalWorkflowInstance.InstanceStatus.REJECTED || endedWithoutDecision) {
             if (!planStillPending) {
-                // 计划早已取消 (时段已经释放, 可能已被别的计划占用): 只结束审批, 不再动计划和时段
+                // 时段已释放且可能已被别的计划占用，只结束本次审批。
                 return productionPlanMapper.toDTO(plan);
+            }
+            if (endedWithoutDecision) {
+                String terminalReason = "强制插单审批结束：" + status;
+                plan.setCancelReason(terminalReason);
+                plan.setCancelledAt(LocalDateTime.now());
+                plan.setCancelledBy(actorId);
+                if (auditNotes == null || auditNotes.isBlank()) {
+                    auditNotes = terminalReason;
+                }
             }
             return applyDecision(factoryId, plan, actorId, actor, false, auditNotes, null, selfDecision);
         }
@@ -1566,8 +1584,10 @@ public class UrgentInsertServiceImpl implements UrgentInsertService {
         if (!factoryId.equals(plan.getFactoryId())) {
             throw new RuntimeException("无权审批该计划");
         }
-        if (!plan.isPendingApproval()) {
-            throw new RuntimeException("该计划不在待审批状态");
+        if (!plan.isPendingApproval() || plan.getStatus() == ProductionPlanStatus.CANCELLED) {
+            throw new BusinessException(409, "该计划不在待审批状态")
+                    .withCode("FORCE_INSERT_NOT_PENDING")
+                    .withHint("请刷新强制插单审批列表");
         }
         return plan;
     }
@@ -1637,24 +1657,15 @@ public class UrgentInsertServiceImpl implements UrgentInsertService {
             plan.reject(approverId, approver.getFullName(), comment);
             plan.setStatus(ProductionPlanStatus.CANCELLED);
 
-            // 释放这张计划占的时段 (同一开始时间 + 同一产线; 原来只比开始时间, 会放掉别的产线同一时刻的时段)。
-            // 计划没记产线 (旧数据) 时退回只比开始时间, 与改动前一致。
-            insertSlotRepository.findByFactoryIdAndStatus(factoryId, "selected").stream()
-                    .filter(s -> Objects.equals(s.getStartTime(), plan.getStartTime())
-                            && (plan.getSuggestedProductionLineId() == null
-                                || Objects.equals(s.getProductionLineId(), plan.getSuggestedProductionLineId())))
-                    .findFirst()
-                    .ifPresent(slot -> {
-                        slot.setStatus("available");
-                        insertSlotRepository.save(slot);
-                    });
-
             cancelUnstartedBatchesOfRejectedPlan(factoryId, plan);
             log.info("强制插单已拒绝: planId={}", planId);
         }
 
         // 保存更新
         ProductionPlan updatedPlan = productionPlanRepository.save(plan);
+        if (!approved) {
+            pendingForceInsertSlotRelease.release(updatedPlan);
+        }
 
         // 记录审批决策
         decisionAuditService.logApproval(

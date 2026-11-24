@@ -9,12 +9,16 @@ import com.cretas.aims.dto.orchestration.MaterialShortfall;
 import com.cretas.aims.entity.InsertSlot;
 import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.ProductionPlan;
+import com.cretas.aims.entity.ProductionLine;
+import com.cretas.aims.entity.ProductionLineCapacityConfig;
 import com.cretas.aims.entity.bom.BomRecipe;
 import com.cretas.aims.entity.enums.ProductionPlanStatus;
 import com.cretas.aims.repository.InsertSlotPreviewRepository;
 import com.cretas.aims.repository.InsertSlotRepository;
 import com.cretas.aims.repository.ProductTypeRepository;
 import com.cretas.aims.repository.ProductionPlanRepository;
+import com.cretas.aims.repository.ProductionLineRepository;
+import com.cretas.aims.repository.ProductionLineCapacityConfigRepository;
 import com.cretas.aims.repository.bom.BomRecipeRepository;
 import com.cretas.aims.repository.shortage.ShortageSupplyQueryRepository;
 import com.cretas.aims.service.ImpactAnalysisService;
@@ -85,6 +89,8 @@ class RushOrderImpactToolDataContractTest {
     private final List<ProductionPlan> pendingPlans = new ArrayList<>();
     private RushOrderImpactTool tool;
     private ProductTypeRepository products;
+    private ProductionLineCapacityConfigRepository capacityConfigs;
+    private UrgentInsertService service;
     private String shortUnit = "kg";
 
     /** 每千克酱牛肉: 牛腱 1.25 kg, 酱料包 0.05 kg。 */
@@ -181,11 +187,13 @@ class RushOrderImpactToolDataContractTest {
         when(lines.checkCapacity(anyString(), anyString(), any(), any(), any(), any(), any())).thenReturn(ready);
         workers = mock(WorkerShiftAvailabilityCheck.class);
         staffed(6, 6);
-        UrgentInsertService service = UrgentInsertTestSupport.construct(UrgentInsertServiceImpl.class, Map.ofEntries(
+        capacityConfigs = mock(ProductionLineCapacityConfigRepository.class);
+        service = UrgentInsertTestSupport.construct(UrgentInsertServiceImpl.class, Map.ofEntries(
                 Map.entry(InsertSlotRepository.class, slots),
                 Map.entry(ProductionPlanRepository.class, plans),
                 Map.entry(InsertSlotPreviewRepository.class, previews),
                 Map.entry(ProductTypeRepository.class, products),
+                Map.entry(ProductionLineCapacityConfigRepository.class, capacityConfigs),
                 Map.entry(ImpactAnalysisService.class, impact),
                 Map.entry(LineCapacityEquipmentCheck.class, lines),
                 Map.entry(WorkerShiftAvailabilityCheck.class, workers),
@@ -479,6 +487,53 @@ class RushOrderImpactToolDataContractTest {
         assertThat(message).contains("按「演示·酱卤牛肉250g」计算")
                 .contains("2 吨 = 2000 千克 ÷ 0.25 千克/盒 = 8000 盒");
         assertThat(section(root, "MATERIAL").path("status").asText()).isEqualTo("ENOUGH");
+    }
+
+    @Test
+    void packagedRushOrderUsesPieceCapacityOnlyWhenTheProductHasItsOwnRow() throws Exception {
+        ProductType boxedProduct = demoProduct(PT, "演示·酱卤牛肉250g", "盒");
+        useProducts(boxedProduct);
+        when(products.findByIdAndFactoryId(PT, F)).thenReturn(Optional.of(boxedProduct));
+        slotThursdayMorning();
+        var line = new ProductionLine();
+        line.setId("QA-LINE-1");
+        line.setName("QA-一号线");
+        line.setStatus(ProductionLine.LineStatus.active);
+        var lines = mock(ProductionLineRepository.class);
+        when(lines.findByFactoryIdAndDeletedAtIsNull(F)).thenReturn(List.of(line));
+        var checks = org.mockito.Mockito.spy(new LineCapacityEquipmentCheck(capacityConfigs, null, lines, null));
+        org.mockito.Mockito.doReturn(ResourceCheckResult.available("EQUIPMENT", BigDecimal.ONE, BigDecimal.ONE))
+                .when(checks).checkEquipment(F, PT);
+        ReflectionTestUtils.setField(service, "lineChecks", checks);
+        var generic = new ProductionLineCapacityConfig();
+        generic.setProductionLineId(line.getId());
+        generic.setCapacityUnit(ProductionLineCapacityConfig.CapacityUnit.PIECE);
+        generic.setCapacityPerHour(new BigDecimal("1000"));
+        when(capacityConfigs.findEffectiveForProduct(eq(F), eq(PT), any())).thenReturn(List.of(generic));
+
+        String order = "周五要交 1500 盒酱卤牛肉急单，产线排不排得开？";
+        JsonNode withoutSpecific = section(run(order), "LINE_AND_LABOR");
+        assertThat(withoutSpecific.path("status").asText()).isEqualTo("UNVERIFIED");
+        assertThat(withoutSpecific.path("text").asText()).contains("「盒」", "专用 PIECE");
+
+        var specific = new ProductionLineCapacityConfig();
+        specific.setProductionLineId(line.getId());
+        specific.setProductTypeId(PT);
+        specific.setCapacityUnit(ProductionLineCapacityConfig.CapacityUnit.PIECE);
+        specific.setCapacityPerHour(new BigDecimal("300"));
+        when(capacityConfigs.findEffectiveForProduct(eq(F), eq(PT), any()))
+                .thenReturn(List.of(generic, specific));
+        JsonNode result = run(order);
+        JsonNode withSpecific = section(result, "LINE_AND_LABOR");
+        assertThat(withSpecific.path("status").asText()).isEqualTo("FITS");
+        assertThat(withSpecific.path("text").asText()).contains("本时段最多 1800 盒");
+        assertThat(result.path("data").path("data").path("quantityInProductUnit").decimalValue())
+                .isEqualByComparingTo("1500");
+
+        // The dedicated row can retire between the eligibility and capacity reads of this read-only entry.
+        when(capacityConfigs.findEffectiveForProduct(eq(F), eq(PT), any()))
+                .thenReturn(List.of(generic, specific), List.of(generic));
+        assertThat(section(run(order), "LINE_AND_LABOR").path("status").asText()).isEqualTo("UNVERIFIED");
     }
 
     @Test

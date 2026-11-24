@@ -90,7 +90,7 @@ class ProductionPlanForceInsertCancelContractTest {
     @Test
     void cancellingAPendingForceInsertAlsoCancelsItsRunningApprovalInstance() {
         ProductionPlan p = plan("P-1", true);
-        when(engine.getCurrentInstance(F, "FORCE_INSERT", "P-1")).thenReturn(Optional.of(running("INST-1", "P-1")));
+        when(engine.getLatestInstance(F, "FORCE_INSERT", "P-1")).thenReturn(Optional.of(running("INST-1", "P-1")));
 
         service.cancelProductionPlan(F, "P-1", "客户撤单", OPERATOR);
 
@@ -101,7 +101,7 @@ class ProductionPlanForceInsertCancelContractTest {
     @Test
     void cancellingAPlanWithNoRunningInstanceDoesNotTouchTheWorkflowEngine() {
         ProductionPlan p = plan("P-2", true);
-        when(engine.getCurrentInstance(F, "FORCE_INSERT", "P-2")).thenReturn(Optional.empty());
+        when(engine.getLatestInstance(F, "FORCE_INSERT", "P-2")).thenReturn(Optional.empty());
 
         service.cancelProductionPlan(F, "P-2", "客户撤单", OPERATOR);
 
@@ -116,7 +116,7 @@ class ProductionPlanForceInsertCancelContractTest {
         service.cancelProductionPlan(F, "P-3", "排错了", OPERATOR);
 
         assertThat(p.getStatus()).isEqualTo(ProductionPlanStatus.CANCELLED);
-        verify(engine, never()).getCurrentInstance(any(), any(), any());
+        verify(engine, never()).getLatestInstance(any(), any(), any());
         verify(engine, never()).cancel(any(), any(), any());
     }
 

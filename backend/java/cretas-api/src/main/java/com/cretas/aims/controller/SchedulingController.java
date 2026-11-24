@@ -193,8 +193,7 @@ public class SchedulingController {
             @Parameter(description = "取消原因", example = "客户订单取消")
             @RequestParam(required = false) String reason) {
         log.info("取消调度计划: factoryId={}, planId={}, reason={}", factoryId, planId, reason);
-        schedulingService.cancelPlan(factoryId, planId, reason);
-        return ApiResponse.success("取消成功", null);
+        return ApiResponse.success(schedulingService.cancelPlan(factoryId, planId, reason), null);
     }
 
     // ==================== 产线排程管理 ====================

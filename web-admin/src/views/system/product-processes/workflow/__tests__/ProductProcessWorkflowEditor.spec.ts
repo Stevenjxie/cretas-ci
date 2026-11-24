@@ -1,11 +1,14 @@
 import { flushPromises, shallowMount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ElMessage, ElMessageBox } from 'element-plus';
+import { i18n, loadLocaleModule } from '@/i18n';
 import ProductProcessWorkflowEditor from '../ProductProcessWorkflowEditor.vue';
 import WorkProcessAIChatPanel from '@/views/system/components/WorkProcessAIChatPanel.vue';
 import { BOM_OVERLAY_PREFIX, isBomOverlayNode, stripBomOverlay, stripBomOverlayEdges } from '../bomOverlay';
 import type { ProductProcessWorkflowDefinition } from '../types';
 import { previewWorkflowAiDefinitions } from '../workflowAiPreview';
+
+await loadLocaleModule('production');
 
 const apiMocks = vi.hoisted(() => ({
   get: vi.fn(),
@@ -373,6 +376,19 @@ describe('ProductProcessWorkflowEditor process branch integration', () => {
         canCompleteAutomatically: true,
       },
     });
+  });
+
+  it.each([false, true])('keeps manual editing available and gates the AI input when Canvas AI access is %s', async allowed => {
+    const wrapper = await mountEditorWrapper(false, true, allowed);
+
+    expect(wrapper.get('[data-testid="add-raw-cell"]').attributes('disabled')).toBeUndefined();
+    expect(wrapper.findComponent(WorkProcessAIChatPanel).exists()).toBe(allowed);
+    const notice = wrapper.find('[data-testid="workflow-ai-permission-notice"]');
+    expect(notice.exists()).toBe(!allowed);
+    if (!allowed) {
+      expect(notice.text()).toBe(i18n.global.t('production.workflow_ai.permission_required'));
+    }
+    expect(apiMocks.post).not.toHaveBeenCalled();
   });
 
   it('workflow spec reply and cancel leave the real editor untouched; apply then creates and builds', async () => {
@@ -1868,13 +1884,14 @@ function newestRawMaterial(vm: EditorVm): EditorNode {
   return created;
 }
 
-async function mountEditorWrapper(rawOwnerMode = false, realAiPanel = false): Promise<VueWrapper> {
+async function mountEditorWrapper(rawOwnerMode = false, realAiPanel = false, canUseCanvasAi = true): Promise<VueWrapper> {
   const wrapper: VueWrapper = shallowMount(ProductProcessWorkflowEditor, {
     props: {
       factoryId: 'F006',
       productTypeId: 'PT-PIG-400',
       productName: '五香去骨猪蹄 400g',
       canWrite: true,
+      canUseCanvasAi,
       rawOwnerMode,
     },
     global: realAiPanel ? { stubs: {

@@ -41,7 +41,7 @@ import {
 import { schedulingApiClient } from '../../../services/api/schedulingApiClient';
 import { productTypeApiClient } from '../../../services/api/productTypeApiClient';
 import { getErrorMsg } from '../../../utils/errorHandler';
-import { toCapacityUnit } from '../../../utils/capacityUnit';
+import { getPreviewCapacityUnit } from '../../../utils/capacityUnit';
 
 /** 影响分析的加载状态: 没拿到分析 ≠ 可行 */
 type ImpactLoadState = 'idle' | 'loading' | 'loaded' | 'failed';
@@ -119,11 +119,11 @@ export default function UrgentInsertScreen() {
   const latestInputKey = useRef(inputKey);
   latestInputKey.current = inputKey;
   const analysisSequence = useRef(0);
-  const capacityUnit = toCapacityUnit(productUnit);
+  const capacityUnit = getPreviewCapacityUnit(selectedImpact?.quantityUnit);
   const requestDeadline = deadline.trim().replace(' ', 'T');
   const previewIsCurrent = previewInputKey === inputKey && impactLoadState === 'loaded' && !!selectedImpact?.previewId
     && selectedImpact.slotId === selectedSlot?.id
-    && selectedImpact.quantityUnit === capacityUnit
+    && capacityUnit !== null
     && selectedImpact.plannedUnit === productUnit
     && selectedImpact.previewQuantity === Number(quantity);
   const feasibility = resolveUrgentInsertFeasibility(impactLoadState === 'loaded' ? selectedImpact : null);
@@ -205,7 +205,7 @@ export default function UrgentInsertScreen() {
     try {
       // 调用真实 API 获取可用时段
       const response = await schedulingApiClient.getAvailableSlots(3, undefined, {
-        productTypeId, requiredQuantity: Number(quantity), quantityUnit: capacityUnit, deadline: requestDeadline,
+        productTypeId, requiredQuantity: Number(quantity), deadline: requestDeadline,
       });
       if (latestInputKey.current !== requestedInput) return;
 
@@ -243,7 +243,7 @@ export default function UrgentInsertScreen() {
       setImpactLoadState('loading');
       try {
         const response = await schedulingApiClient.createInsertPreview(slot.id, {
-          productTypeId, requiredQuantity: Number(quantity), quantityUnit: capacityUnit,
+          productTypeId, requiredQuantity: Number(quantity),
           deadline: requestDeadline, preferredProductionLineId: slot.productionLineId,
         });
         if (sequence !== analysisSequence.current || requestedInput !== latestInputKey.current) return;
@@ -273,7 +273,7 @@ export default function UrgentInsertScreen() {
       return;
     }
 
-    if (!previewIsCurrent || !capacityUnit) {
+    if (!previewIsCurrent) {
       Alert.alert(t('common.info'), '预览已失效或数量单位未验证，请重新选择时段并分析');
       return;
     }
@@ -587,11 +587,9 @@ export default function UrgentInsertScreen() {
               placeholder="请输入数量"
               placeholderTextColor="#999"
             />
-            {productTypeId !== '' && toCapacityUnit(productUnit) === null && (
+            {productTypeId !== '' && !productUnit && (
               <Text style={styles.unitHint}>
-                {productUnit
-                  ? `该产品单位「${productUnit}」不能按产线产能核对（产能只按 件 / kg / 批 配），结果会显示产能未验证`
-                  : '该产品没设计量单位，产能会显示未验证；可先在产品类型里补上单位'}
+                {t('urgentInsert.fields.missingProductUnit')}
               </Text>
             )}
           </View>

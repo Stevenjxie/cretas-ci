@@ -10,6 +10,7 @@ import com.cretas.aims.repository.ProductEquipmentRequirementRepository;
 import com.cretas.aims.repository.ProductionLineCapacityConfigRepository;
 import com.cretas.aims.repository.ProductionLineRepository;
 import com.cretas.aims.service.ImpactAnalysisService.ResourceCheckResult;
+import com.cretas.aims.service.unit.impl.UnitContractServiceImpl;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -105,6 +106,15 @@ public class LineCapacityEquipmentCheck {
         return check(factoryId, productTypeId, quantity, preferredLineId, start, end,
                 c -> c.getCapacityUnit() == orderUnit, unitLabel(orderUnit),
                 () -> notYetEffective(factoryId, productTypeId, preferredLineId, orderUnit, start));
+    }
+
+    /** PIECE on this product's own row is measured in the product's stored unit. */
+    public ResourceCheckResult checkProductSpecificPieceCapacity(
+            String factoryId, String productTypeId, BigDecimal quantity, String productUnit,
+            String preferredLineId, LocalDateTime start, LocalDateTime end) {
+        return check(factoryId, productTypeId, quantity, preferredLineId, start, end,
+                c -> productTypeId.equals(c.getProductTypeId()) && c.getCapacityUnit() == CapacityUnit.PIECE,
+                productUnit, () -> null);
     }
 
     /**
@@ -269,6 +279,21 @@ public class LineCapacityEquipmentCheck {
         } catch (IllegalArgumentException e) {
             return null;
         }
+    }
+
+    /** Resolve the capacity dimension of the stored product unit without converting quantities. */
+    public static String capacityUnitForProduct(String productUnit) {
+        if (productUnit == null) {
+            return null;
+        }
+        if (UnitContractServiceImpl.isBuiltInCountingUnit(productUnit)) {
+            return CapacityUnit.PIECE.name();
+        }
+        return switch (productUnit.trim().toLowerCase(Locale.ROOT)) {
+            case "kg", "公斤", "千克" -> CapacityUnit.KG.name();
+            case "批", "batch" -> CapacityUnit.BATCH.name();
+            default -> null;
+        };
     }
 
     private static String label(ProductionLineCapacityConfig c) {

@@ -362,6 +362,7 @@
     "fields": {
       "productType": "Product Type",
       "quantity": "Quantity",
+      "missingProductUnit": "This product has no unit of measure, so capacity will be shown as unverified. Set the unit in the product type first.",
       "deadline": "Deadline",
       "urgencyLevel": "Urgency Level",
       "customerName": "Customer Name",

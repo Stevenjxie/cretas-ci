@@ -4,6 +4,7 @@
   "production.analysis_tabs.labor-efficiency": "Labor productivity by two measures",
   "production.workflow_completeness.unnamed_process": "Unnamed production step",
   "production.workflow_completeness.whole_graph": "Entire workflow",
+  "production.workflow_ai.permission_required": "Workflow AI requires the Lead factory administrator or Permissions administrator role. Contact an administrator for help.",
   "production.workflow_completeness.confirm_issues": "{count} issues found. Review them or continue. Required fields must be completed.",
   "production.workflow_completeness.confirm_failed": "Check incomplete. Go back to retry or continue.",
   "production.trace_dag.guide": "Trace materials through to customers. Select a node for details and related steps.",

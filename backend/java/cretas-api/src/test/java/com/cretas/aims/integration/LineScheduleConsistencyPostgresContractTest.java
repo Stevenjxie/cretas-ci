@@ -254,6 +254,115 @@ class LineScheduleConsistencyPostgresContractTest {
     }
 
     @Test
+    void cancellingDayPlanVoidsItsPendingRowAndRecounts() {
+        String rowId = oneGeneratedRow();
+        String planId = dayPlanIdOf(rowId);
+        assertThat(totalBatches(planId)).isEqualTo(1);
+
+        var facade = new com.cretas.aims.service.impl.SchedulingServiceImpl(
+                crud, schedules, workerAssignmentService, schedulingAIService);
+        var controller = new com.cretas.aims.controller.SchedulingController(facade,
+                org.mockito.Mockito.mock(com.cretas.aims.service.UrgentInsertService.class),
+                org.mockito.Mockito.mock(com.cretas.aims.service.LinUCBService.class));
+        var response = controller.cancelPlan(factory, planId, "取消未执行排程");
+
+        assertThat(response.getMessage()).contains("作废 1 条").doesNotContain("保留");
+        assertThat(scheduleStatus(rowId)).isEqualTo("cancelled");
+        assertThat(totalBatches(planId)).isZero();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"in_progress", "completed", "delayed"})
+    void cancellingDayPlanKeepsStartedOrCompletedRowsAndTheirHistory(String status) {
+        GenerateScheduleRequest request = generateFor("A");
+        request.setPlanIds(List.of(planId("A"), planId("B")));
+        String planId = generator.generate(factory, request, 2L).getId();
+        String voidedRow = rowOfProductionPlan(planId, planId("A"));
+        String keptRow = rowOfProductionPlan(planId, planId("B"));
+        jdbc.update("""
+                update line_schedules set status = ?, actual_start_time = case when ? = 'completed'
+                    then null else planned_start_time end,
+                    actual_end_time = case when ? = 'completed' then planned_end_time else null end
+                where id = ?
+                """, status, status, status, keptRow);
+        assertThat(totalBatches(planId)).isEqualTo(2);
+        var before = jdbc.queryForMap("select * from line_schedules where id = ?", keptRow);
+
+        String response = crud.cancelPlan(factory, planId, "只取消未开工的排程");
+
+        assertThat(response).contains("作废 1 条", "保留 1 条");
+        assertThat(scheduleStatus(voidedRow)).isEqualTo("cancelled");
+        assertThat(jdbc.queryForMap("select * from line_schedules where id = ?", keptRow)).isEqualTo(before);
+        assertThat(totalBatches(planId)).isEqualTo(1);
+    }
+
+    @Test
+    void cancellationCannotTouchAnotherFactorysDayPlan() {
+        String rowId = oneGeneratedRow();
+        String planId = dayPlanIdOf(rowId);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> crud.cancelPlan(factory + "-other", planId, "跨厂"))
+                .isInstanceOf(com.cretas.aims.exception.EntityNotFoundException.class);
+        assertThat(scheduleStatus(rowId)).isEqualTo("pending");
+        assertThat(totalBatches(planId)).isEqualTo(1);
+    }
+
+    @Test
+    void startThatCommitsBeforeDayPlanCancellationKeepsTheRow() throws Exception {
+        String rowId = oneGeneratedRow();
+        String planId = dayPlanIdOf(rowId);
+        List<String> result = holdThenRace(
+                () -> schedules.startSchedule(factory, rowId).getId(),
+                () -> crud.cancelPlan(factory, planId, "取消尚未开始的排程"));
+
+        assertThat(result.get(0)).isEqualTo(rowId);
+        assertThat(result.get(1)).contains("作废 0 条", "保留 1 条");
+        assertThat(scheduleStatus(rowId)).isEqualTo("in_progress");
+        assertThat(totalBatches(planId)).isEqualTo(1);
+    }
+
+    @Test
+    void startAfterDayPlanCancellationWaitsAndCannotReviveTheRow() throws Exception {
+        String rowId = oneGeneratedRow();
+        String planId = dayPlanIdOf(rowId);
+        List<String> result = holdThenRace(
+                () -> crud.cancelPlan(factory, planId, "先取消"),
+                () -> schedules.startSchedule(factory, rowId).getId());
+
+        assertThat(result.get(0)).contains("作废 1 条").doesNotContain("保留");
+        assertThat(result.get(1)).isEqualTo("409");
+        assertThat(scheduleStatus(rowId)).isEqualTo("cancelled");
+        assertThat(totalBatches(planId)).isZero();
+    }
+
+    @Test
+    void legacyCancelledDayPlanCannotStartALeftoverRow() {
+        String rowId = oneGeneratedRow();
+        jdbc.update("update scheduling_plans set status = 'cancelled' where id = ?", dayPlanIdOf(rowId));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> schedules.startSchedule(factory, rowId))
+                .isInstanceOfSatisfying(BusinessException.class, e ->
+                        assertThat(e.getMessage()).contains("调度计划已取消"));
+        assertThat(scheduleStatus(rowId)).isEqualTo("pending");
+    }
+
+    @Test
+    void cancelledRowsCannotBeRevivedByProgressOrCompletion() {
+        String rowId = oneGeneratedRow();
+        crud.cancelPlan(factory, dayPlanIdOf(rowId), "取消未执行排程");
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> schedules.completeSchedule(factory, rowId, 10))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(409));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> schedules.updateProgress(factory, rowId, 10))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(409));
+        assertThat(scheduleStatus(rowId)).isEqualTo("cancelled");
+    }
+
+    private int totalBatches(String planId) {
+        return jdbc.queryForObject("select total_batches from scheduling_plans where factory_id = ? and id = ?",
+                Integer.class, factory, planId);
+    }
+
+    @Test
     void positiveControlBothEntriesWriteRowsWhenNobodyCancels() {
         SchedulingPlanDTO manual = crud.createPlan(factory, manualFor(batchOfPlanA), 3L);
         assertThat(rowsOfBatch(batchOfPlanA)).isEqualTo(1);
@@ -267,6 +376,19 @@ class LineScheduleConsistencyPostgresContractTest {
     private String oneGeneratedRow() {
         SchedulingPlanDTO plan = generator.generate(factory, generateFor("A"), 2L);
         return jdbc.queryForObject("select id from line_schedules where plan_id = ?", String.class, plan.getId());
+    }
+
+    private String dayPlanIdOf(String rowId) {
+        return jdbc.queryForObject("select plan_id from line_schedules where id = ?", String.class, rowId);
+    }
+
+    private String scheduleStatus(String rowId) {
+        return jdbc.queryForObject("select status from line_schedules where id = ?", String.class, rowId);
+    }
+
+    private String rowOfProductionPlan(String dayPlanId, String productionPlanId) {
+        return jdbc.queryForObject("select id from line_schedules where plan_id = ? and production_plan_id = ?",
+                String.class, dayPlanId, productionPlanId);
     }
 
     private String cancelPlanA() {

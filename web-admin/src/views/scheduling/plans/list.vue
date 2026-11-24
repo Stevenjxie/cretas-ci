@@ -137,7 +137,7 @@ async function handleCancel(row: SchedulingPlan) {
     loading.value = true;
     const response = await cancelSchedulingPlan(factoryId.value!, row.id, reason);
     if (response.success) {
-      ElMessage.success('计划已取消');
+      ElMessage.success(response.message || '计划已取消');
       loadData();
     } else {
       ElMessage.error(response.message || '取消失败');

@@ -576,7 +576,7 @@
           </div>
           <div id="workflow-ai-composer" v-show="!aiCollapsed" class="workflow-ai-dock__composer">
             <WorkProcessAIChatPanel
-              v-if="factoryId"
+              v-if="factoryId && canUseCanvasAi"
               :key="`${factoryId}:${productTypeId}`"
               :factory-id="factoryId"
               :product-type-id="productTypeId"
@@ -592,6 +592,9 @@
               :apply-spec="applyWorkflowAIDraft"
               @apply-draft="applyWorkflowAIDraft"
             />
+            <p v-else-if="factoryId" class="workflow-ai-dock__permission" data-testid="workflow-ai-permission-notice">
+              {{ i18n.global.t('production.workflow_ai.permission_required') }}
+            </p>
           </div>
         </section>
       </div>
@@ -1402,6 +1405,7 @@ interface SkuBindingTarget {
 }
 
 const props = defineProps<{
+  canUseCanvasAi?: boolean;
   factoryId: string;
   productTypeId: string;
   productName: string;
@@ -8336,6 +8340,13 @@ function identitiesMatch(left: WorkflowIdentity, right: WorkflowIdentity): boole
   max-height: 210px;
   overflow: auto;
   border-radius: 18px;
+}
+.workflow-ai-dock__permission {
+  margin: 0;
+  padding: 10px 14px;
+  background: var(--el-bg-color);
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
 }
 .workflow-ai-dock :deep(.work-process-ai-chat-panel) {
   width: 100%;

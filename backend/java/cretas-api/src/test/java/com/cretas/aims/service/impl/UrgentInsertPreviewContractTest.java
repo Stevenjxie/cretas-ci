@@ -6,11 +6,15 @@ import com.cretas.aims.dto.scheduling.ConfirmUrgentInsertRequest;
 import com.cretas.aims.entity.InsertSlot;
 import com.cretas.aims.entity.InsertSlotPreview;
 import com.cretas.aims.entity.ProductType;
+import com.cretas.aims.entity.ProductionLine;
 import com.cretas.aims.entity.ProductionLineCapacityConfig;
 import com.cretas.aims.repository.InsertSlotPreviewRepository;
 import com.cretas.aims.repository.InsertSlotRepository;
 import com.cretas.aims.repository.ProductTypeRepository;
 import com.cretas.aims.repository.ProductionLineCapacityConfigRepository;
+import com.cretas.aims.repository.ProductionLineRepository;
+import com.cretas.aims.repository.ProductEquipmentRequirementRepository;
+import com.cretas.aims.repository.EquipmentRepository;
 import com.cretas.aims.service.ImpactAnalysisService;
 import com.cretas.aims.service.ImpactAnalysisService.ResourceCheckResult;
 import com.cretas.aims.service.scheduling.LineCapacityEquipmentCheck;
@@ -88,6 +92,8 @@ class UrgentInsertPreviewContractTest {
                 .thenReturn(ResourceCheckResult.available("EQUIPMENT", BigDecimal.ONE, BigDecimal.ONE));
         when(lineChecks.checkCapacity(anyString(), anyString(), any(), anyString(), anyString(), any(), any()))
                 .thenReturn(ResourceCheckResult.available("CAPACITY", BigDecimal.TEN, BigDecimal.ONE));
+        when(lineChecks.checkProductSpecificPieceCapacity(anyString(), anyString(), any(), anyString(), anyString(), any(), any()))
+                .thenReturn(ResourceCheckResult.available("CAPACITY", BigDecimal.TEN, BigDecimal.ONE));
 
         WorkerShiftAvailabilityCheck workers = mock(WorkerShiftAvailabilityCheck.class);
         when(workers.check(anyString(), any(), any(), anyInt()))
@@ -122,6 +128,22 @@ class UrgentInsertPreviewContractTest {
         return request;
     }
 
+    @Test
+    void requestValidationAllowsServerDerivedCapacityCodesAndRejectsProductLabels() {
+        try (var factory = jakarta.validation.Validation.buildDefaultValidatorFactory()) {
+            var validator = factory.getValidator();
+            var confirmation = confirmRequest();
+            for (String unit : java.util.Arrays.asList(null, "", " ", "PIECE", "KG", "BATCH")) {
+                confirmation.setQuantityUnit(unit);
+                assertThat(validator.validateProperty(request(unit), "quantityUnit")).isEmpty();
+                assertThat(validator.validateProperty(confirmation, "quantityUnit")).isEmpty();
+            }
+            confirmation.setQuantityUnit("盒");
+            assertThat(validator.validateProperty(request("盒"), "quantityUnit")).isNotEmpty();
+            assertThat(validator.validateProperty(confirmation, "quantityUnit")).isNotEmpty();
+        }
+    }
+
     private void product(String unit) {
         ProductType product = new ProductType();
         product.setId(PRODUCT);
@@ -148,6 +170,18 @@ class UrgentInsertPreviewContractTest {
         product(productUnit);
 
         Map<String, Object> result = service.analyzeInsertImpact(FACTORY, SLOT, request("KG"));
+
+        assertThat(result).containsEntry("previewId", null)
+                .containsEntry("feasibilityStatus", "UNVERIFIED");
+        verify(previews, never()).save(any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"g", "L", "箱(6袋)", "未知规格"})
+    void unrecognizedPieceCapacityCannotIssuePreview(String productUnit) {
+        product(productUnit);
+
+        Map<String, Object> result = service.createInsertPreview(FACTORY, 1L, SLOT, request("PIECE"));
 
         assertThat(result).containsEntry("previewId", null)
                 .containsEntry("feasibilityStatus", "UNVERIFIED");
@@ -201,26 +235,81 @@ class UrgentInsertPreviewContractTest {
                 .containsEntry("previewQuantity", new BigDecimal("5.00"));
     }
 
-    @Test
-    void individualUnitRequiresProductSpecificPieceCapacity() {
-        product("个");
-        ProductionLineCapacityConfig generic = new ProductionLineCapacityConfig();
-        generic.setProductionLineId("LINE-1");
-        generic.setProductTypeId(null);
-        generic.setCapacityUnit(ProductionLineCapacityConfig.CapacityUnit.PIECE);
-        when(capacityConfigs.findEffectiveForProduct(eq(FACTORY), eq(PRODUCT), any()))
-                .thenReturn(List.of(generic));
-
-        Map<String, Object> result = service.createInsertPreview(FACTORY, 1L, SLOT, request("PIECE"));
+    @ParameterizedTest
+    @ValueSource(strings = {"盒", "箱", "袋", "托盘", "个"})
+    void individualUnitRequiresProductSpecificPieceCapacity(String unit) {
+        BigDecimal quantity = genericPieceCapacity(unit);
+        GetInsertSlotsRequest previewRequest = request("PIECE");
+        previewRequest.setRequiredQuantity(quantity);
+        Map<String, Object> result = service.createInsertPreview(FACTORY, 1L, SLOT, previewRequest);
 
         assertThat(result).containsEntry("previewId", null)
                 .containsEntry("feasibilityStatus", "UNVERIFIED");
         verify(previews, never()).save(any());
     }
 
-    @Test
-    void individualUnitUsesProductSpecificPieceCapacityWithoutConversion() {
-        product("个");
+    @ParameterizedTest
+    @ValueSource(strings = {"盒", "箱", "袋", "托盘", "个"})
+    void confirmationRechecksProductSpecificPieceCapacity(String unit) {
+        BigDecimal quantity = genericPieceCapacity(unit);
+        // Simulate a preview issued before the product-specific row was removed.
+        ReflectionTestUtils.setField(currentPreview, "plannedUnit", unit);
+        ReflectionTestUtils.setField(currentPreview, "previewQuantity", quantity);
+        ConfirmUrgentInsertRequest confirmation = confirmRequest();
+        confirmation.setQuantityUnit(" ");
+        confirmation.setPlannedQuantity(quantity);
+        assertThatThrownBy(() -> service.confirmInsert(FACTORY, 1L, confirmation))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("「" + unit + "」")
+                .hasMessageContaining("专用 PIECE");
+        verify(slots, never()).claimAvailableSlot(anyString(), anyString(), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"件", "pcs", "piece"})
+    void genericPieceCapacityStillAppliesToPieceAliases(String unit) {
+        BigDecimal quantity = genericPieceCapacity(unit);
+        GetInsertSlotsRequest previewRequest = request("");
+        previewRequest.setRequiredQuantity(quantity);
+
+        Map<String, Object> result = service.createInsertPreview(FACTORY, 1L, SLOT, previewRequest);
+
+        assertThat(result.get("previewId")).isNotNull();
+        assertThat(result).containsEntry("quantityUnit", "PIECE").containsEntry("plannedUnit", unit);
+    }
+
+    private BigDecimal genericPieceCapacity(String unit) {
+        product(unit);
+        ProductionLineCapacityConfig generic = new ProductionLineCapacityConfig();
+        generic.setProductionLineId("LINE-1");
+        generic.setProductTypeId(null);
+        generic.setCapacityUnit(ProductionLineCapacityConfig.CapacityUnit.PIECE);
+        generic.setCapacityPerHour(new BigDecimal("1000"));
+        when(capacityConfigs.findEffectiveForProduct(eq(FACTORY), eq(PRODUCT), any()))
+                .thenReturn(List.of(generic));
+
+        ProductionLineRepository lines = mock(ProductionLineRepository.class);
+        ProductionLine line = new ProductionLine();
+        line.setId("LINE-1");
+        line.setName("实际产线");
+        line.setStatus(ProductionLine.LineStatus.active);
+        when(lines.findByFactoryIdAndDeletedAtIsNull(FACTORY)).thenReturn(List.of(line));
+        var checks = spy(new LineCapacityEquipmentCheck(capacityConfigs,
+                mock(ProductEquipmentRequirementRepository.class), lines, mock(EquipmentRepository.class)));
+        doReturn(ResourceCheckResult.available("EQUIPMENT", BigDecimal.ONE, BigDecimal.ONE))
+                .when(checks).checkEquipment(FACTORY, PRODUCT);
+        ReflectionTestUtils.setField(service, "lineChecks", checks);
+
+        BigDecimal quantity = new BigDecimal("1500");
+        assertThat(checks.checkCapacity(FACTORY, PRODUCT, quantity, "PIECE", "LINE-1",
+                slot.getStartTime(), slot.getEndTime()).isAvailable()).isTrue();
+        return quantity;
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"个", "盒", "袋", "包", "箱", "片", "box", "case", "pack", "slice", " PCS "})
+    void countUnitsUseProductSpecificPieceCapacityWithoutConversion(String unit) {
+        product(unit);
         ProductionLineCapacityConfig specific = new ProductionLineCapacityConfig();
         specific.setProductionLineId("LINE-1");
         specific.setProductTypeId(PRODUCT);
@@ -228,11 +317,12 @@ class UrgentInsertPreviewContractTest {
         when(capacityConfigs.findEffectiveForProduct(eq(FACTORY), eq(PRODUCT), any()))
                 .thenReturn(List.of(specific));
 
-        Map<String, Object> result = service.createInsertPreview(FACTORY, 1L, SLOT, request("PIECE"));
+        Map<String, Object> result = service.createInsertPreview(FACTORY, 1L, SLOT, request(null));
 
         assertThat(result.get("previewId")).isNotNull();
         assertThat(result).containsEntry("quantityUnit", "PIECE")
-                .containsEntry("plannedUnit", "个");
+                .containsEntry("plannedUnit", unit)
+                .containsEntry("previewQuantity", new BigDecimal("5.00"));
     }
 
     private ConfirmUrgentInsertRequest confirmRequest() {
