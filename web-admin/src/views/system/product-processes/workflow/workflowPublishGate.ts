@@ -17,6 +17,7 @@ export function canPublishWorkflowWithBomSync(
 
 export function workflowBomSyncBlockingIssues(
   preflight: WorkflowBomSyncPreflight | null,
+  t: (key: string) => string,
 ): WorkflowBomSyncIssue[] {
   if (!preflight || canPublishWorkflowWithBomSync(preflight)) return [];
   // New servers mirror missingItems into conflicts for USER_INPUT_REQUIRED.
@@ -32,25 +33,26 @@ export function workflowBomSyncBlockingIssues(
     processNodeId: null,
     field: null,
     message: preflight.classification === 'CONFLICT'
-      ? '当前 BOM 或 Workflow 草稿存在冲突，系统无法安全自动同步。'
-      : '当前 BOM 与 Workflow 还需要人工补充信息后才能发布。',
-    action: '请按提示处理冲突或缺失项，然后重新执行自动同步。',
+      ? t('production.workflow_apply.preflight_conflict_body')
+      : t('production.workflow_apply.preflight_input_body'),
+    action: t('production.workflow_apply.preflight_resolution'),
   }];
 }
 
 export function workflowBomSyncStatusTitle(
   preflight: WorkflowBomSyncPreflight,
+  t: (key: string) => string,
 ): string {
   if (preflight.classification === 'READY') {
-    return 'BOM 与 Workflow 已一致，可以直接发布';
+    return t('production.workflow_apply.preflight_ready');
   }
   if (preflight.classification === 'AUTO_MIGRATABLE') {
-    return '系统已准备好自动同步 BOM 并发布 Workflow';
+    return t('production.workflow_apply.preflight_auto_migratable');
   }
   if (preflight.classification === 'CONFLICT') {
-    return '发现 BOM 或 Workflow 草稿冲突，尚未执行发布';
+    return t('production.workflow_apply.preflight_conflict');
   }
-  return '还需要补充信息，尚未执行发布';
+  return t('production.workflow_apply.preflight_input');
 }
 
 export async function executeWorkflowPublishMutation<T>(

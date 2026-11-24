@@ -94,7 +94,7 @@
             :disabled="!canEdit"
             :loading="activationChanging"
             @click="deactivateWorkflow"
-          >停用 Workflow</el-button>
+          >{{ workflowText('production.workflow_apply.deactivate') }}</el-button>
           <!--
             🔴 全屏开关排在工具栏**行内最后**, ⛔ 不再 position:absolute。
             2026-09-01 owner 实拍: 绝对定位的「⤢ 全屏」正好压在「生产版本记录」上 ——
@@ -127,7 +127,7 @@
         type="warning"
         :closable="false"
         show-icon
-        title="SKU 单位契约需要复核：请创建新草稿并重新发布；已有计划不受影响。"
+        :title="workflowText('production.workflow_apply.unit_review_republish')"
       />
 
       <el-alert
@@ -137,9 +137,9 @@
         type="info"
         :closable="false"
         show-icon
-        title="正在更新当前配置"
+        :title="workflowText('production.workflow_apply.updating_configuration')"
       >
-        不需要另存版本。更新生效后，未开始报工的计划自动使用新配置；已经报工的计划保留旧配置并进入生产版本记录。
+        {{ workflowText('production.workflow_apply.update_plan_behavior') }}
       </el-alert>
 
       <el-alert
@@ -150,11 +150,11 @@
         show-icon
       >
         <template #title>
-          发布前还有 {{ publishBindingErrors.length }} 个 Cell 未绑定 SKU
+          {{ workflowText('production.workflow_apply.sku_missing_title', { count: publishBindingErrors.length }) }}
         </template>
         <template #default>
-          <span>画布中已用红框标出；请逐个选择正确的 SKU。</span>
-          <el-button link type="danger" @click="focusFirstPublishBindingError">定位第一个 →</el-button>
+          <span>{{ workflowText('production.workflow_apply.sku_missing_body') }}</span>
+          <el-button link type="danger" @click="focusFirstPublishBindingError">{{ workflowText('production.workflow_apply.sku_missing_locate') }}</el-button>
         </template>
       </el-alert>
 
@@ -179,7 +179,7 @@
         >
           <span class="version-status-dot" aria-hidden="true"></span>
           <span v-if="definition?.status === 'DRAFT' && activation?.enabled" class="version-chip">
-            工艺 草稿 v{{ definition.version }} · 生产用 v{{ activation.activeDefinitionVersion }}
+            {{ workflowText('production.workflow_apply.version_summary', { draft: definition.version, active: activation.activeDefinitionVersion }) }}
           </span>
           <template v-if="previewingVersion === null">
             <span v-for="line in bomVersionLines" :key="line.productId" class="version-chip">
@@ -195,8 +195,8 @@
 
         <div v-if="bomVersionPanelOpen" class="version-status-detail">
           <p v-if="definition?.status === 'DRAFT' && activation?.enabled" class="version-status-row">
-            <strong>工艺</strong>
-            当前编辑草稿 v{{ definition.version }}；生产继续使用已启用 Workflow v{{ activation.activeDefinitionVersion }}。
+            <strong>{{ workflowText('production.workflow_apply.workflow_label') }}</strong>
+            {{ workflowText('production.workflow_apply.version_detail', { draft: definition.version, active: activation.activeDefinitionVersion }) }}
           </p>
           <!--
             逐产品那几行已经挂到对应成品 Cell 的气泡上(离要动手的地方更近)。
@@ -241,7 +241,7 @@
         :type="workflowBomSyncBlocked ? 'error' : 'success'"
         :closable="false"
         show-icon
-        :title="workflowBomSyncStatusTitle(workflowBomSyncPreflight)"
+        :title="workflowBomSyncStatusTitle(workflowBomSyncPreflight, workflowText)"
       >
         <template v-if="workflowBomSyncBlocked" #default>
           <ul>
@@ -264,10 +264,10 @@
           </ul>
         </template>
         <template v-else-if="workflowBomSyncPreflight.classification === 'AUTO_MIGRATABLE'" #default>
-          系统将保留已有 BOM 内容，并把可唯一确定的原料入口迁移到当前 Workflow。
+          {{ workflowText('production.workflow_apply.preflight_migration_body') }}
         </template>
         <template v-else-if="definition?.status === 'DRAFT' && activation?.enabled" #default>
-          本次检查对象为草稿 v{{ definition.version }}；发布前生产仍使用 Workflow v{{ activation.activeDefinitionVersion }}。
+          {{ workflowText('production.workflow_apply.preflight_version_body', { draft: definition.version, active: activation.activeDefinitionVersion }) }}
         </template>
       </el-alert>
 
@@ -1453,7 +1453,7 @@ const workflowBomSyncPreflight = ref<WorkflowBomSyncPreflight | null>(null);
 // dry-run must not drop them merely because it has no persistence side effect.
 const workflowAiRejectionWarnings = ref<string[]>([]);
 const workflowBomSyncIssues = computed(() => (
-  workflowBomSyncBlockingIssues(workflowBomSyncPreflight.value)
+  workflowBomSyncBlockingIssues(workflowBomSyncPreflight.value, workflowText)
 ));
 const workflowBomSyncBlocked = computed(() => workflowBomSyncIssues.value.length > 0);
 const repairingSeasoning = ref(false);
@@ -2710,7 +2710,7 @@ const editingEnabledWorkflow = computed(() => (
   && activation.value.activeWorkflowId === definition.value.id
   && activation.value.activeDefinitionVersion === definition.value.version
 ));
-const saveActionLabel = computed(() => '保存当前配置');
+const saveActionLabel = computed(() => workflowText('production.workflow_apply.save_label'));
 const publishActionLabel = computed(() => (
   publishActionCompleted.value ? workflowText('production.workflow_apply.applied') : workflowText('production.workflow_apply.apply')
 ));
@@ -3370,7 +3370,7 @@ async function reconcileForPersistence(
     current = currentDefinition();
     if (seq === editSeq) break;
     if (attempt === 2) {
-      if (showErrors) ElMessage.warning('单位校验期间内容仍在变化，请停止编辑后重试');
+      if (showErrors) ElMessage.warning(workflowText('production.workflow_apply.unit_check_changed'));
       return null;
     }
   }
@@ -3390,7 +3390,7 @@ async function reconcileForPersistence(
 function showUnitIssues(issues: WorkflowUnitIssue[]): void {
   void ElMessageBox.alert(
     issues.slice(0, 8).map((issue) => `• ${issue.message}`).join('\n'),
-    'Workflow 单位契约未通过',
+    workflowText('production.workflow_apply.unit_check_failed'),
     { type: 'warning' },
   );
 }
@@ -6743,7 +6743,7 @@ async function confirmWorkflowCompleteness(action: 'save' | 'apply'): Promise<Co
 function sameCheckedGraph(key: string): boolean {
   const current = completenessInput.value;
   if (current?.key === key) return true;
-  if (current) ElMessage.warning('检查期间配置已变化，请重新检查后再操作');
+  if (current) ElMessage.warning(workflowText('production.workflow_apply.graph_changed'));
   return false;
 }
 
@@ -6786,7 +6786,7 @@ async function saveDraft(options: {
     );
     if (generation !== saveGeneration || !isLoadedIdentityCurrent(identity)) return false;
     if (!response.success || !response.data) {
-      ElMessage.error(response.message || 'Workflow 草稿保存失败');
+      ElMessage.error(response.message || workflowText('production.workflow_apply.save_failed'));
       return false;
     }
     if (!definitionMatchesIdentity(response.data, identity)) return false;
@@ -6796,8 +6796,8 @@ async function saveDraft(options: {
       definition.value = toPlainWorkflowValue(response.data);
       if (!options.silent) {
         ElMessage.success(response.data.autoForked
-          ? `当前配置已保存；正在报工的旧配置 v${response.data.forkedFromVersion ?? '?'} 已自动保留`
-          : '当前 Workflow 配置已保存');
+          ? workflowText('production.workflow_apply.saved_fork', { version: response.data.forkedFromVersion ?? '?' })
+          : workflowText('production.workflow_apply.saved'));
       }
       scheduleAutoSave();
       return true;
@@ -6810,8 +6810,8 @@ async function saveDraft(options: {
     }
     if (!options.silent) {
       ElMessage.success(response.data.autoForked
-        ? `当前配置已保存；正在报工的旧配置 v${response.data.forkedFromVersion ?? '?'} 已自动保留`
-        : '当前 Workflow 配置已保存');
+        ? workflowText('production.workflow_apply.saved_fork', { version: response.data.forkedFromVersion ?? '?' })
+        : workflowText('production.workflow_apply.saved'));
     }
     return true;
   } catch (error) {
@@ -6843,11 +6843,11 @@ async function publishWorkflow(): Promise<void> {
   const identity = currentLoadedIdentity();
   if (!identity || !canEdit.value || manualCompletenessInProgress.value || publishConfirming.value || publishing.value) return;
   if (currentDefinitionIsEnabled.value && !dirty.value) {
-    ElMessage.info(`Workflow v${definition.value?.version} 已发布并启用，当前没有待发布变更`);
+    ElMessage.info(workflowText('production.workflow_apply.enabled', { version: definition.value?.version }));
     return;
   }
   if (definition.value?.status === 'PUBLISHED' && !dirty.value) {
-    ElMessage.info(`Workflow v${definition.value.version} 已发布；请先修改并保存为新草稿后再发布`);
+    ElMessage.info(workflowText('production.workflow_apply.published', { version: definition.value.version }));
     return;
   }
   if (definition.value && definition.value.status !== 'DRAFT' && !dirty.value) {
@@ -6858,7 +6858,7 @@ async function publishWorkflow(): Promise<void> {
   try {
     await withAutoSaveBarrier(async () => {
       if (!(await waitForWorkflowSave())) {
-        ElMessage.warning('Workflow 自动保存仍未完成，请稍后再发布');
+        ElMessage.warning(workflowText('production.workflow_apply.autosave_pending'));
         return;
       }
       const decision = await confirmWorkflowCompleteness('apply');
@@ -6882,7 +6882,7 @@ async function publishCheckedWorkflow(identity: WorkflowIdentity, decision: Conf
       type: 'error',
       duration: 0,
       showClose: true,
-      message: `还有 ${pendingItems.length} 项待确认，补齐后才能发布：${pendingItems.map((item) => item.text).join('；')}`,
+      message: workflowText('production.workflow_apply.pending_items', { count: pendingItems.length, items: pendingItems.map((item) => item.text).join(workflowText('production.workflow_apply.pending_item_separator')) }),
     });
     return;
   }
@@ -6915,9 +6915,9 @@ async function confirmSeasoningAbsence(identity: WorkflowIdentity): Promise<bool
   }
   if (!warning) return true;
   try {
-    await ElMessageBox.confirm(warning.message, '未配置辅料', {
-      confirmButtonText: '继续发布',
-      cancelButtonText: '去配置辅料',
+    await ElMessageBox.confirm(workflowText('production.workflow_apply.auxiliary_absent_body'), workflowText('production.workflow_apply.auxiliary_absent'), {
+      confirmButtonText: workflowText('production.workflow_apply.continue_publish'),
+      cancelButtonText: workflowText('production.workflow_apply.configure_auxiliary'),
       type: 'warning',
     });
     return true;
@@ -6935,13 +6935,13 @@ async function publishWorkflowUnderBarrier(
   identity = currentLoadedIdentity();
   if (!identity || !canEdit.value) return;
   if (!definition.value?.lockVersion && definition.value?.lockVersion !== 0) {
-    ElMessage.warning('请先保存草稿');
+    ElMessage.warning(workflowText('production.workflow_apply.save_first'));
     return;
   }
   const errors = validateWorkflow(currentDefinition(), 'publish');
   if (errors.length > 0) {
     await markPublishBindingErrors(errors);
-    void ElMessageBox.alert(errors.slice(0, 8).map((error) => `• ${error.message}`).join('\n'), '发布前检查未通过', {
+    void ElMessageBox.alert(errors.slice(0, 8).map((error) => `• ${error.message}`).join('\n'), workflowText('production.workflow_apply.checks_failed'), {
       type: 'warning',
     });
     return;
@@ -6961,13 +6961,13 @@ async function publishWorkflowUnderBarrier(
     );
     if (generation !== publishGeneration || !isLoadedIdentityCurrent(identity)) return;
     if (!preflightResponse.success || !preflightResponse.data) {
-      ElMessage.error(preflightResponse.message || 'BOM 与 Workflow 发布前检查失败');
+      ElMessage.error(preflightResponse.message || workflowText('production.workflow_apply.preflight_failed'));
       return;
     }
     const freshPreflight = preflightResponse.data;
     workflowBomSyncPreflight.value = freshPreflight;
     if (!canPublishWorkflowWithBomSync(freshPreflight)) {
-      ElMessage.warning('发布前检查发现仍需处理的项目；本次未修改 BOM，也未发布 Workflow');
+      ElMessage.warning(workflowText('production.workflow_apply.preflight_blocked'));
       return;
     }
 
@@ -6981,7 +6981,7 @@ async function publishWorkflowUnderBarrier(
     if (generation !== publishGeneration || !isLoadedIdentityCurrent(identity)) return;
     if (!refreshedResponse.success || !refreshedResponse.data
       || !definitionMatchesIdentity(refreshedResponse.data, identity)) {
-      ElMessage.error(refreshedResponse.message || 'Workflow 修订身份刷新失败');
+      ElMessage.error(refreshedResponse.message || workflowText('production.workflow_apply.revision_refresh_failed'));
       return;
     }
     if (!samePersistedWorkflowGraph(
@@ -6990,37 +6990,42 @@ async function publishWorkflowUnderBarrier(
     )) {
       hydrate(refreshedResponse.data);
       dirty.value = false;
-      ElMessage.warning('预检期间 Workflow 内容已变化，已加载最新草稿，请重新检查后发布');
+      ElMessage.warning(workflowText('production.workflow_apply.preflight_graph_changed'));
       return;
     }
     const inputSelectionMigrated = hydrate(refreshedResponse.data);
     dirty.value = inputSelectionMigrated;
     if (inputSelectionMigrated) {
-      ElMessage.warning('最新草稿需要补存投入槽身份，请先保存后再发布');
+      ElMessage.warning(workflowText('production.workflow_apply.input_slots_unsaved'));
       return;
     }
     if (freshPreflight.targetWorkflowRevisionId !== null
       && freshPreflight.targetWorkflowRevisionId !== definition.value?.revisionId) {
-      ElMessage.warning('Workflow 修订在预检后再次变化，请重新检查后发布');
+      ElMessage.warning(workflowText('production.workflow_apply.revision_changed'));
       return;
     }
     const lockVersion = definition.value?.lockVersion;
     if (definition.value?.status !== 'DRAFT'
       || lockVersion === undefined
       || lockVersion === null) {
-      ElMessage.warning('Workflow 草稿状态已变化，请重新检查后发布');
+      ElMessage.warning(workflowText('production.workflow_apply.draft_state_changed'));
       return;
     }
 
     publishConfirming.value = true;
     try {
       const confirmMessage = freshPreflight.classification === 'AUTO_MIGRATABLE'
-        ? '系统将同步 BOM 并更新当前 Workflow。未开始报工的生产计划会自动使用新配置；已经报工的计划保持旧配置并进入生产版本记录。'
-        : '更新后，未开始报工的生产计划会自动使用新配置；已经报工的计划保持旧配置并进入生产版本记录。';
+        ? workflowText('production.workflow_apply.sync_bom_body')
+        : workflowText('production.workflow_apply.sync_workflow_body');
       await ElMessageBox.confirm(
         confirmMessage,
-        '自动同步并发布',
-        { type: 'warning', confirmButtonText: '确认同步并发布' },
+        workflowText('production.workflow_apply.sync_publish'),
+        {
+          type: 'warning',
+          confirmButtonText: workflowText('production.workflow_apply.confirm_sync_publish'),
+          cancelButtonText: workflowText('common.action.cancel'),
+          customStyle: { '--el-messagebox-width': 'min(520px, calc(100vw - 32px))' },
+        },
       );
     } catch {
       return;
@@ -7029,7 +7034,7 @@ async function publishWorkflowUnderBarrier(
     }
     if (generation !== publishGeneration || !isLoadedIdentityCurrent(identity)) return;
     if (definition.value?.lockVersion !== lockVersion || dirty.value) {
-      ElMessage.warning('确认期间草稿已变化，请重新执行自动同步并发布');
+      ElMessage.warning(workflowText('production.workflow_apply.confirmation_stale'));
       return;
     }
 
@@ -7058,12 +7063,12 @@ async function publishWorkflowUnderBarrier(
     if (!response) return;
     if (generation !== publishGeneration || !isLoadedIdentityCurrent(identity)) return;
     if (!response.success || !response.data) {
-      ElMessage.error(response.message || 'Workflow 自动同步发布失败');
+      ElMessage.error(response.message || workflowText('production.workflow_apply.sync_publish_failed'));
       return;
     }
     workflowBomSyncPreflight.value = response.data.bomSync;
     if (!canPublishWorkflowWithBomSync(response.data.bomSync)) {
-      ElMessage.warning('服务端重新检查后发现仍需处理的项目；本次未完成发布');
+      ElMessage.warning(workflowText('production.workflow_apply.recheck_blocked'));
       return;
     }
     const publishedWorkflow = response.data.workflow;
@@ -7072,7 +7077,7 @@ async function publishWorkflowUnderBarrier(
       || !publishedActivation
       || !definitionMatchesIdentity(publishedWorkflow, identity)
       || !activationMatchesIdentity(publishedActivation, identity)) {
-      ElMessage.error('自动同步发布返回的数据不完整，页面未切换到新版本');
+      ElMessage.error(workflowText('production.workflow_apply.sync_response_incomplete'));
       return;
     }
     hydrate(publishedWorkflow);
@@ -7083,14 +7088,14 @@ async function publishWorkflowUnderBarrier(
     await loadProductBom({ force: true });
     const planRebind = response.data.planRebind;
     const appliedMessage = planRebind?.reboundPlanCount
-      ? `，${planRebind.reboundPlanCount} 个未报工计划已同步更新`
+      ? workflowText('production.workflow_apply.plans_updated', { count: planRebind.reboundPlanCount })
       : '';
     const historyMessage = planRebind?.preservedStartedPlanCount
-      ? `，${planRebind.preservedStartedPlanCount} 个已报工计划保留旧版`
+      ? workflowText('production.workflow_apply.plans_preserved', { count: planRebind.preservedStartedPlanCount })
       : '';
     ElMessage.success(response.data.replayed
-      ? '已确认上次更新结果，Workflow 与 BOM 均已生效'
-      : `当前 Workflow 配置已更新并生效${appliedMessage}${historyMessage}`);
+      ? workflowText('production.workflow_apply.replay_confirmed')
+      : workflowText('production.workflow_apply.applied_success', { updated: appliedMessage, preserved: historyMessage }));
   } catch (error) {
     if (generation !== publishGeneration || !isLoadedIdentityCurrent(identity)) return;
     if (isWorkflowConflict(error)) {
@@ -7114,7 +7119,7 @@ async function publishWorkflowUnderBarrier(
       }
     }
     console.error('[ProductProcessWorkflow] atomic publish failed', error);
-    ElMessage.error('自动同步发布失败；可以直接重试，系统会复用同一幂等命令');
+    ElMessage.error(workflowText('production.workflow_apply.sync_retry'));
   } finally {
     if (generation === publishGeneration) {
       publishing.value = false;
@@ -7128,9 +7133,13 @@ async function activateWorkflow(): Promise<void> {
   if (!identity || !canEdit.value || definition.value?.status !== 'PUBLISHED' || !workflowId) return;
   try {
     await ElMessageBox.confirm(
-      '只影响之后新建的生产批次；正在生产的批次不会变化。',
-      '启用 Workflow 版本',
-      { type: 'warning', confirmButtonText: '确认启用' },
+      workflowText('production.workflow_apply.activate_body'),
+      workflowText('production.workflow_apply.activate'),
+      {
+        type: 'warning',
+        confirmButtonText: workflowText('production.workflow_apply.confirm_activate'),
+        cancelButtonText: workflowText('common.action.cancel'),
+      },
     );
   } catch {
     return;
@@ -7144,7 +7153,7 @@ async function activateWorkflow(): Promise<void> {
     if (!response.success || !response.data
       || !activationMatchesIdentity(response.data, identity)) return;
     activation.value = response.data;
-    ElMessage.success(`Workflow v${response.data.activeDefinitionVersion} 已启用`);
+    ElMessage.success(workflowText('production.workflow_apply.activated', { version: response.data.activeDefinitionVersion }));
   } catch (error) {
     if (generation === activationMutationGeneration && isLoadedIdentityCurrent(identity)) {
       console.error('[ProductProcessWorkflow] activation failed', error);
@@ -7160,9 +7169,13 @@ async function deactivateWorkflow(): Promise<void> {
   if (!identity || !canEdit.value || !current?.enabled) return;
   try {
     await ElMessageBox.confirm(
-      '停用后新批次恢复旧工序配置；已有批次继续当前 Workflow。',
-      '停用 Workflow',
-      { type: 'warning', confirmButtonText: '确认停用' },
+      workflowText('production.workflow_apply.deactivate_body'),
+      workflowText('production.workflow_apply.deactivate'),
+      {
+        type: 'warning',
+        confirmButtonText: workflowText('production.workflow_apply.confirm_deactivate'),
+        cancelButtonText: workflowText('common.action.cancel'),
+      },
     );
   } catch {
     return;
@@ -7180,14 +7193,14 @@ async function deactivateWorkflow(): Promise<void> {
     if (!response.success || !response.data
       || !activationMatchesIdentity(response.data, identity)) return;
     activation.value = response.data;
-    ElMessage.success('Workflow 已停用');
+    ElMessage.success(workflowText('production.workflow_apply.deactivated'));
   } catch (error) {
     if (generation === activationMutationGeneration && isLoadedIdentityCurrent(identity)) {
       console.error('[ProductProcessWorkflow] deactivation failed', error);
       // Rich business 409 is already shown by request.ts; only add a local message for
       // transport/unclassified failures to avoid duplicate toasts.
       if (!workflowErrorCode(error)) {
-        ElMessage.error(workflowErrorMessage(error, 'Workflow 停用失败，请稍后重试'));
+        ElMessage.error(workflowErrorMessage(error, workflowText('production.workflow_apply.deactivate_failed')));
       }
     }
   } finally {
@@ -7263,12 +7276,12 @@ async function recoverWorkflowConflict(
 ): Promise<void> {
   try {
     await ElMessageBox.confirm(
-      '该 Workflow 已被其他人更新。重新加载会读取服务器最新版本；也可以先复制当前本地草稿 JSON 留存。',
-      'Workflow 版本冲突',
+      workflowText('production.workflow_apply.conflict_body'),
+      workflowText('production.workflow_apply.conflict'),
       {
         type: 'warning',
-        confirmButtonText: '重新加载最新版本',
-        cancelButtonText: '复制当前草稿 JSON',
+        confirmButtonText: workflowText('production.workflow_apply.reload_latest'),
+        cancelButtonText: workflowText('production.workflow_apply.copy_draft'),
         distinguishCancelAndClose: true,
         closeOnClickModal: false,
       },
@@ -7280,10 +7293,10 @@ async function recoverWorkflowConflict(
     if (!isLoadedIdentityCurrent(identity)) return;
     try {
       await navigator.clipboard.writeText(JSON.stringify(currentDefinition(), null, 2));
-      ElMessage.success('当前 Workflow 草稿 JSON 已复制');
+      ElMessage.success(workflowText('production.workflow_apply.copied'));
     } catch (error) {
       console.error('[ProductProcessWorkflow] copy conflict draft failed', error);
-      ElMessage.error('复制草稿 JSON 失败，请保持当前页面并稍后重试');
+      ElMessage.error(workflowText('production.workflow_apply.copy_failed'));
     }
   }
 }
@@ -7307,11 +7320,11 @@ async function reloadLatestDefinition(identity: WorkflowIdentity): Promise<void>
     await nextTick();
     if (!isCurrentLoad(generation, identity)) return;
     await setViewport(response.data.viewport);
-    ElMessage.success('已重新加载服务器最新 Workflow 版本');
+    ElMessage.success(workflowText('production.workflow_apply.reloaded'));
   } catch (error) {
     if (!isCurrentLoad(generation, identity)) return;
     console.error('[ProductProcessWorkflow] conflict reload failed', error);
-    ElMessage.error('最新 Workflow 版本加载失败，本地草稿仍保留');
+    ElMessage.error(workflowText('production.workflow_apply.reload_failed'));
   } finally {
     if (isCurrentLoad(generation, identity)) {
       loading.value = false;

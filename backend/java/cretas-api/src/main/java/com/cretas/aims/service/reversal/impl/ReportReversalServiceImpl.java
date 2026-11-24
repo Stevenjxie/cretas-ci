@@ -20,6 +20,7 @@ import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
 import com.cretas.aims.entity.inventory.SalesOrderItem;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.i18n.ErrorMessages;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.repository.MaterialBatchRepository;
 import com.cretas.aims.repository.ProductionBatchRepository;
@@ -257,18 +258,6 @@ public class ReportReversalServiceImpl implements ReportReversalService {
      */
     static final int FAST_PATH_WINDOW_MINUTES = 5;
 
-    /**
-     * C4 (2026-11-10): 入库流水不全时的下一步。⛔ 不再叫人「先用半成品盘点校正」—— 盘点会留下未归零的调整量,
-     * 撤回随即被 WIP_ADJUSTMENT_PRESENT 拦住, 两条提示互相指路。两处拦截都指向同一个出口。
-     */
-    static final String WIP_LEDGER_GAP_HINT =
-            "这批半成品缺少可冲销的入库流水, 系统无法自动撤回。请联系管理员核对该批次的入库记录后再处理";
-
-    /** C4: 有盘点调整的半成品同样无法自动撤回, 出口与 {@link #WIP_LEDGER_GAP_HINT} 相同。 */
-    static final String WIP_ADJUSTMENT_HINT =
-            "这批半成品做过盘点调整, 系统无法判断调整量归属哪次报工, 不能自动撤回。请联系管理员核对后再处理";
-
-
     // ==================== 提交撤回申请 ====================
 
     @Override
@@ -283,10 +272,10 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         if (txnRepo.existsDownstreamConsumed(factoryId, batchRef)
                 || hasExternalDownstreamConsumption(factoryId, batchId, currentReportIds)
                 || clerkWipStockTouched(factoryId, batchId, false)) {
-            throw new BusinessException(409, String.format(
-                    "批次 %d 的半成品已被下道工序领用，无法整单撤回", batchId))
+            throw new BusinessException(409, ErrorMessages.text("reportReversal.downstreamConsumed",
+                    "batch", String.valueOf(batchId)))
                     .withCode("DOWNSTREAM_CONSUMED")
-                    .withHint("请先处理下游领用记录后再申请撤回");
+                    .withHint(ErrorMessages.text("reportReversal.downstreamConsumedHint"));
         }
 
         // 加载批次获取 planId (G2 需要)
@@ -297,15 +286,16 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                             batchId, ReportReversalLog.ReversalScope.WHOLE_ORDER)
                     .filter(reversal -> factoryId.equals(reversal.getFactoryId()))
                     .filter(reversal -> reversal.getStatus() == ReportReversalLog.ReversalStatus.DONE)
-                    .orElseThrow(() -> new BusinessException(404, "生产批次不存在: " + batchId));
+                    .orElseThrow(() -> new BusinessException(404, ErrorMessages.text("reportReversal.batchMissing",
+                            "batch", String.valueOf(batchId))));
             if (processSheetRowRepository != null && done.getPlanId() != null
                     && !historicalClerkRows(done).isEmpty()) {
                 ReportReversalLog locked = findReversalLogForUpdate(done.getId(), factoryId);
                 // The old carrier is archived. Serialize repair on its still-live parent plan.
                 if (productionPlanRepository == null || productionPlanRepository.findByIdForUpdate(locked.getPlanId())
                         .filter(plan -> factoryId.equals(plan.getFactoryId())).isEmpty()) {
-                    throw malformedWipTransaction("已归档的承载批次无法核对原生产计划: " + batchId,
-                            "PROCESS_SHEET_OUTPUT_UNPROVEN");
+                    throw malformedWipTransaction(ErrorMessages.text("reportReversal.archivedPlanUnverified",
+                            "batch", String.valueOf(batchId)), "PROCESS_SHEET_OUTPUT_UNPROVEN");
                 }
                 if (entityManager != null) {
                     entityManager.refresh(locked);
@@ -314,8 +304,8 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                 if (!residual.isEmpty()) {
                     if (locked.getStatus() != ReportReversalLog.ReversalStatus.DONE
                             || isNoOpDoneThatNeverExecuted(locked)) {
-                        throw malformedWipTransaction("已归档批次缺少原撤回执行记录，请联系审批人核对: " + batchId,
-                                "PROCESS_SHEET_OUTPUT_UNPROVEN");
+                        throw malformedWipTransaction(ErrorMessages.text("reportReversal.archivedExecutionMissing",
+                                "batch", String.valueOf(batchId)), "PROCESS_SHEET_OUTPUT_UNPROVEN");
                     }
                     repairHistoricalClerkRows(factoryId, locked, residual);
                 }
@@ -324,7 +314,8 @@ public class ReportReversalServiceImpl implements ReportReversalService {
             return done;
         }
         if (batch == null) {
-            throw new BusinessException(404, "生产批次不存在: " + batchId);
+            throw new BusinessException(404, ErrorMessages.text("reportReversal.batchMissing",
+                    "batch", String.valueOf(batchId)));
         }
 
         Optional<ReportReversalLog> existing = reversalLogRepo.findByBatchIdAndReversalScopeAndDeletedAtIsNull(
@@ -335,10 +326,10 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         // G2: 成品出货检查
         if (batch.getProductionPlanId() != null) {
             if (fgbRepo.existsShippedByFactoryIdAndProductionPlanId(factoryId, batch.getProductionPlanId())) {
-                throw new BusinessException(409, String.format(
-                        "批次 %d 对应计划的成品已出货，无法整单撤回", batchId))
+                throw new BusinessException(409, ErrorMessages.text("reportReversal.planGoodsShipped",
+                        "batch", String.valueOf(batchId)))
                         .withCode("FG_SHIPPED")
-                        .withHint("请确认出货记录后处理退货再申请撤回");
+                        .withHint(ErrorMessages.text("reportReversal.shippedHint"));
             }
             if (!replayingDone) {
                 refuseWhileInterimSessionCovers(factoryId, batchId, batch.getProductionPlanId());
@@ -377,17 +368,16 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                     LocalDateTime revertedAt = ex.getUpdatedAt() != null ? ex.getUpdatedAt() : ex.getCreatedAt();
                     String when = revertedAt != null
                             ? revertedAt.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
-                            : "更早时间";
-                    throw new BusinessException(409, String.format(
-                            "批次 %d 已于 %s 撤回过。之后这个批次又新报了 %d 条报工, "
-                                    + "它们不在那次撤回的范围里 —— 这次提交不会把它们撤掉",
-                            batchId, when, liveReports.size()))
+                            : ErrorMessages.text("reportReversal.earlierTime");
+                    throw new BusinessException(409, ErrorMessages.text("reportReversal.alreadyReversedWithNewReports",
+                            "batch", String.valueOf(batchId),
+                            "time", when,
+                            "count", String.valueOf(liveReports.size())))
                             .withCode("REVERSAL_SUPERSEDED")
                             // 当前只有 WHOLE_ORDER 一种 scope, 没有"单条撤回"这个功能 ——
                             // ⛔ 不要给一句用户做不到的指引。
-                            .withHint(String.format(
-                                    "同一个批次目前只支持整单撤回一次。这 %d 条是上次撤回之后新报的, "
-                                            + "需要联系管理员处理", liveReports.size()))
+                            .withHint(ErrorMessages.text("reportReversal.alreadyReversedWithNewReportsHint",
+                                    "count", String.valueOf(liveReports.size())))
                             .withSeverity("BLOCKING")
                             .withHintTarget(String.valueOf(batchId));
                 }
@@ -425,9 +415,9 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                     refuseWhileInterimSessionCovers(factoryId, batchId, batch.getProductionPlanId());
                     residualRows = historicalClerkRows(ex);
                     if (!reportRepo.findYieldReportsByBatch(factoryId, batchId).isEmpty()) {
-                        throw new BusinessException(409, "批次已有新的报工，请联系管理员处理后再撤回")
+                        throw new BusinessException(409, ErrorMessages.text("reportReversal.newReportsPresent"))
                                 .withCode("REVERSAL_SUPERSEDED")
-                                .withHint("请把批次号发给系统管理员核对后再处理，不要重复提交撤回");
+                                .withHint(ErrorMessages.text("reportReversal.newReportsPresentHint"));
                     }
                     Set<Long> historicalRowIds = residualRows.stream().map(ProcessSheetRow::getId)
                             .collect(Collectors.toSet());
@@ -465,10 +455,11 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                 return ex;
             }
             if (ReportReversalLog.ReversalStatus.PENDING == ex.getStatus()) {
-                throw new BusinessException(409, String.format(
-                        "批次 %d 已有待审批的撤回申请 (id=%d)", batchId, ex.getId()))
+                throw new BusinessException(409, ErrorMessages.text("reportReversal.alreadyPending",
+                        "batch", String.valueOf(batchId),
+                        "request", String.valueOf(ex.getId())))
                         .withCode("ALREADY_PENDING")
-                        .withHint("请等待审批结果或联系管理员");
+                        .withHint(ErrorMessages.text("reportReversal.alreadyPendingHint"));
             }
         }
 
@@ -542,7 +533,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
     public void executeReversal(Long logId, String factoryId) {
         ReportReversalLog log_ = findReversalLogForUpdate(logId, factoryId);
         if (!factoryId.equals(log_.getFactoryId())) {
-            throw new BusinessException(403, "工厂 ID 不匹配");
+            throw new BusinessException(403, ErrorMessages.text("reportReversal.factoryMismatch"));
         }
         // 幂等: 已 DONE 直接返回
         if (ReportReversalLog.ReversalStatus.DONE == log_.getStatus()) {
@@ -595,7 +586,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         List<ProductionReport> lockedReports = reportRepo.findYieldReportsByBatch(factoryId, batchId);
         Set<Long> lockedReportIds = reportIds(lockedReports);
         if (!reportIds.equals(lockedReportIds)) {
-            throw new BusinessException(409, "撤回失败: 加锁期间报工集合发生变化，请重试")
+            throw new BusinessException(409, ErrorMessages.text("reportReversal.reportsChangedWhileLocking"))
                     .withCode("WIP_LEDGER_CHANGED");
         }
         Map<Long, List<SemiFinishedInventoryTransaction>> lockedReportTxns = new HashMap<>();
@@ -607,7 +598,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
             List<SemiFinishedInventoryTransaction> safeTxns = txns == null ? List.of() : txns;
             List<SemiFinishedInventoryTransaction> beforeTxns = reportTxns.getOrDefault(report.getId(), List.of());
             if (!sameTransactionSnapshot(beforeTxns, safeTxns)) {
-                throw new BusinessException(409, "撤回失败: 加锁期间半成品流水发生变化，请重试")
+                throw new BusinessException(409, ErrorMessages.text("reportReversal.ledgerChangedWhileLocking"))
                         .withCode("WIP_LEDGER_CHANGED");
             }
             lockedReportTxns.put(report.getId(), safeTxns);
@@ -621,7 +612,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
             }
         }
         if (!involvedSfiIds.containsAll(lockedSnapshotSfiIds)) {
-            throw new BusinessException(409, "撤回失败: 加锁期间半成品流水发生变化，请重试")
+            throw new BusinessException(409, ErrorMessages.text("reportReversal.ledgerChangedWhileLocking"))
                     .withCode("WIP_LEDGER_CHANGED");
         }
         reports = lockedReports;
@@ -631,34 +622,34 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         validateReportWipTransactions(factoryId, batchId, reports, reportTxns);
         if (hasExternalDownstreamConsumption(factoryId, batchId, reportIds)
                 || clerkWipStockTouched(factoryId, batchId, true)) {
-            throw new BusinessException(409, String.format(
-                    "批次 %d 的半成品已被下道工序领用，无法整单撤回", batchId))
+            throw new BusinessException(409, ErrorMessages.text("reportReversal.downstreamConsumed",
+                    "batch", String.valueOf(batchId)))
                     .withCode("DOWNSTREAM_CONSUMED")
-                    .withHint("请先处理下游领用记录后再申请撤回");
+                    .withHint(ErrorMessages.text("reportReversal.downstreamConsumedHint"));
         }
         List<SemiFinishedInventory> lockedWips =
                 wipRepo.findByFactoryIdAndBatchIdAndDeletedAtIsNull(factoryId, batchId);
         if (lockedWips == null) {
-            throw new BusinessException(409, "撤回失败: 无法读取批次半成品库存")
+            throw new BusinessException(409, ErrorMessages.text("reportReversal.batchStockUnreadable"))
                     .withCode("WIP_LEDGER_INCOMPLETE");
         }
         Set<Long> preMutationWipIds = new HashSet<>(involvedSfiIds);
         for (SemiFinishedInventory wip : lockedWips) {
             if (wip == null || wip.getId() == null) {
-                throw malformedWipTransaction("批次半成品库存行为空", "WIP_LEDGER_INVALID");
+                throw malformedWipTransaction(ErrorMessages.text("reportReversal.batchStockRowMissing"), "WIP_LEDGER_INVALID");
             }
             preMutationWipIds.add(wip.getId());
         }
         for (Long wipId : preMutationWipIds) {
             SemiFinishedInventory lockedWip = wipRepo.findByIdForUpdate(wipId)
-                    .orElseThrow(() -> malformedWipTransaction("半成品库存不存在", "WIP_NOT_FOUND"));
+                    .orElseThrow(() -> malformedWipTransaction(ErrorMessages.text("reportReversal.stockMissing"), "WIP_NOT_FOUND"));
             assertNoOutstandingSample(factoryId, lockedWip);
             BigDecimal adjustment = Optional.ofNullable(lockedWip.getAdjustmentQuantity())
                     .orElse(BigDecimal.ZERO);
             if (adjustment.signum() != 0) {
-                throw new BusinessException(409, "撤回失败: 半成品存在未归零的盘点调整，不能自动猜测其归属")
+                throw new BusinessException(409, ErrorMessages.text("reportReversal.unresolvedStockAdjustment"))
                         .withCode("WIP_ADJUSTMENT_PRESENT")
-                        .withHint(WIP_ADJUSTMENT_HINT)
+                        .withHint(ErrorMessages.text("reportReversal.stockAdjustmentHint"))
                         .withSeverity("BLOCKING");
             }
         }
@@ -669,12 +660,11 @@ public class ReportReversalServiceImpl implements ReportReversalService {
             if ((produced.signum() > 0 || available.signum() > 0)
                     && !inSfiIds.contains(wip.getId())) {
                 BigDecimal strandedQuantity = available.signum() > 0 ? available : produced;
-                throw new BusinessException(409, String.format(
-                        "撤回失败: 半成品 %s 还有 %s 挂在账上，但缺少本次报工对应的入库流水",
-                        wip.getIntermediateBatchNo(),
-                        strandedQuantity.stripTrailingZeros().toPlainString()))
+                throw new BusinessException(409, ErrorMessages.text("reportReversal.stockMissingReceipt",
+                        "stock", String.valueOf(wip.getIntermediateBatchNo()),
+                        "quantity", String.valueOf(strandedQuantity.stripTrailingZeros().toPlainString())))
                         .withCode("WIP_NOT_LEDGERED")
-                        .withHint(WIP_LEDGER_GAP_HINT)
+                        .withHint(ErrorMessages.text("reportReversal.ledgerGapHint"))
                         .withSeverity("BLOCKING")
                         .withHintTarget(String.valueOf(batchId));
             }
@@ -837,13 +827,13 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         Set<Long> finalWipIds = new HashSet<>(involvedSfiIds);
         for (SemiFinishedInventory wip : lockedWips) {
             if (wip == null || wip.getId() == null) {
-                throw malformedWipTransaction("批次半成品库存行为空", "WIP_LEDGER_INVALID");
+                throw malformedWipTransaction(ErrorMessages.text("reportReversal.batchStockRowMissing"), "WIP_LEDGER_INVALID");
             }
             finalWipIds.add(wip.getId());
         }
         for (Long finalWipId : finalWipIds) {
             SemiFinishedInventory finalWip = wipRepo.findByIdForUpdate(finalWipId)
-                    .orElseThrow(() -> malformedWipTransaction("回放后半成品库存不存在", "WIP_NOT_FOUND"));
+                    .orElseThrow(() -> malformedWipTransaction(ErrorMessages.text("reportReversal.stockMissingAfterReplay"), "WIP_NOT_FOUND"));
             validateFinalWipState(finalWip, true);
         }
 
@@ -874,12 +864,11 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                 }
             }
             if (stranded.compareTo(BigDecimal.ZERO) > 0) {
-                throw new BusinessException(409, String.format(
-                        "撤回失败: 批次 %d 还有 %s 半成品挂在账上, 而流水账里找不到对应的入库(IN)行, "
-                                + "撤回没法把它退回去 —— 若就这样标记完成, 报工没了而货还在, 账就对不上了",
-                        batchId, stranded.stripTrailingZeros().toPlainString()))
+                throw new BusinessException(409, ErrorMessages.text("reportReversal.batchStockMissingReceipt",
+                        "batch", String.valueOf(batchId),
+                        "quantity", String.valueOf(stranded.stripTrailingZeros().toPlainString())))
                         .withCode("WIP_NOT_LEDGERED")
-                        .withHint(WIP_LEDGER_GAP_HINT)
+                        .withHint(ErrorMessages.text("reportReversal.ledgerGapHint"))
                         .withSeverity("BLOCKING")
                         .withHintTarget(String.valueOf(batchId));
             }
@@ -912,8 +901,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                 settlementOwnsPlanFeeds, log_, givenBackByMaterialBatch);
         for (Long settlementSemiWipId : settlementSemiWipIds) {
             SemiFinishedInventory restored = wipRepo.findByIdForUpdate(settlementSemiWipId)
-                    .orElseThrow(() -> malformedWipTransaction(
-                            "结单恢复后半成品库存不存在", "WIP_NOT_FOUND"));
+                    .orElseThrow(() -> malformedWipTransaction(ErrorMessages.text("reportReversal.stockMissingAfterSettlementRestore"), "WIP_NOT_FOUND"));
             validateFinalWipState(restored, false);
         }
 
@@ -927,7 +915,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         // 错关联数据写成 IN_PROGRESS；任何关联不一致都会让外层事务整体回滚。
         if (settlementRestored) {
             if (settlementScope == null) {
-                throw new BusinessException(409, "撤回失败: 已恢复结单但缺少计划/批次作用域")
+                throw new BusinessException(409, ErrorMessages.text("reportReversal.restoredSettlementScopeMissing"))
                         .withCode("REVERSAL_SCOPE_INVALID");
             }
             reopenPlanAndBatchAfterSettlementReversal(settlementScope);
@@ -973,9 +961,9 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                             .map(b -> "MATERIAL_REQUISITION".equals(b.getSourceDocType()))
                             .orElse(false);
                     if (fromRequisition) {
-                        throw new BusinessException(500, "撤回失败: 领料单退料服务未初始化, 无法判断生产仓的料是否要退回原料仓")
+                        throw new BusinessException(500, ErrorMessages.text("reportReversal.requisitionServiceUnavailable"))
                                 .withCode("REVERSAL_REQUISITION_SERVICE_UNAVAILABLE")
-                                .withHint("请联系管理员检查后端领料服务配置")
+                                .withHint(ErrorMessages.text("reportReversal.requisitionServiceUnavailableHint"))
                                 .withSeverity("BLOCKING");
                     }
                 }
@@ -1059,7 +1047,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                     && wip.getStatus() != SemiFinishedInventory.Status.AVAILABLE)
                     || (available.signum() == 0
                     && wip.getStatus() != SemiFinishedInventory.Status.DEPLETED)))) {
-            throw new BusinessException(409, "撤回失败: 半成品回放后的库存账本不一致")
+            throw new BusinessException(409, ErrorMessages.text("reportReversal.ledgerInvalidAfterReplay"))
                     .withCode("WIP_LEDGER_INVALID");
         }
     }
@@ -1069,64 +1057,63 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                                                List<ProductionReport> reports,
                                                Map<Long, List<SemiFinishedInventoryTransaction>> reportTxns) {
         if (reports == null || reportTxns == null) {
-            throw malformedWipTransaction("无法读取报工流水集合", "WIP_LEDGER_INVALID");
+            throw malformedWipTransaction(ErrorMessages.text("reportReversal.reportTransactionsUnreadable"), "WIP_LEDGER_INVALID");
         }
         for (ProductionReport report : reports) {
             if (report == null || report.getId() == null) {
-                throw malformedWipTransaction("报工记录为空或缺少 ID", "WIP_LEDGER_INVALID");
+                throw malformedWipTransaction(ErrorMessages.text("reportReversal.reportRecordInvalid"), "WIP_LEDGER_INVALID");
             }
             for (SemiFinishedInventoryTransaction txn : reportTxns.getOrDefault(report.getId(), List.of())) {
                 if (txn == null) {
-                    throw malformedWipTransaction("流水为空", "WIP_LEDGER_INVALID");
+                    throw malformedWipTransaction(ErrorMessages.text("reportReversal.transactionMissing"), "WIP_LEDGER_INVALID");
                 }
                 if (!Objects.equals(factoryId, txn.getFactoryId())
                         || !Objects.equals(report.getId(), txn.getReportId())) {
-                    throw malformedWipTransaction("流水工厂不匹配", "WIP_FACTORY_MISMATCH");
+                    throw malformedWipTransaction(ErrorMessages.text("reportReversal.transactionFactoryMismatch"), "WIP_FACTORY_MISMATCH");
                 }
                 if (txn.getSemiFinishedId() == null) {
-                    throw malformedWipTransaction("流水缺少半成品库存", "WIP_LEDGER_INVALID");
+                    throw malformedWipTransaction(ErrorMessages.text("reportReversal.transactionStockMissing"), "WIP_LEDGER_INVALID");
                 }
                 SemiFinishedInventory sfi = wipRepo.findByIdForUpdate(txn.getSemiFinishedId())
-                        .orElseThrow(() -> malformedWipTransaction("半成品库存不存在", "WIP_NOT_FOUND"));
+                        .orElseThrow(() -> malformedWipTransaction(ErrorMessages.text("reportReversal.stockMissing"), "WIP_NOT_FOUND"));
                 if (!Objects.equals(factoryId, sfi.getFactoryId())
                         || !Objects.equals(batchId, sfi.getBatchId())) {
-                    throw malformedWipTransaction("半成品不属于本工厂本批次", "WIP_SCOPE_INVALID");
+                    throw malformedWipTransaction(ErrorMessages.text("reportReversal.stockOutsideBatch"), "WIP_SCOPE_INVALID");
                 }
                 if (SemiFinishedInventoryTransaction.TxnType.IN.equals(txn.getTxnType())) {
                     if (!SemiFinishedInventoryTransaction.SourceType.PRODUCTION_OUTPUT.equals(txn.getSourceType())
                             || txn.getQuantity() == null || txn.getQuantity().signum() <= 0) {
-                        throw malformedWipTransaction("IN 流水缺少半成品或有效数量", "WIP_LEDGER_INVALID");
+                        throw malformedWipTransaction(ErrorMessages.text("reportReversal.invalidReceiptTransaction"), "WIP_LEDGER_INVALID");
                     }
                     continue;
                 }
                 if (SemiFinishedInventoryTransaction.TxnType.REVERSE.equals(txn.getTxnType())) {
                     if (!SemiFinishedInventoryTransaction.SourceType.REVERSAL.equals(txn.getSourceType())
                             || txn.getQuantity() == null || txn.getQuantity().signum() == 0) {
-                        throw malformedWipTransaction("报工关联 REVERSE 来源非法", "WIP_LEDGER_INVALID");
+                        throw malformedWipTransaction(ErrorMessages.text("reportReversal.invalidReportReverseSource"), "WIP_LEDGER_INVALID");
                     }
                     continue;
                 }
                 if (SemiFinishedInventoryTransaction.TxnType.ADJUST.equals(txn.getTxnType())) {
                     if (WipLedgerEntries.REPORT_CORRECTION_SOURCE_TYPE.equals(txn.getSourceType())) {
-                        throw new BusinessException(409,
-                                "该报工已存在已审批的 WIP 数量更正，不能直接撤回原报工")
+                        throw new BusinessException(409, ErrorMessages.text("reportReversal.approvedCorrectionConflict"))
                                 .withCode("WIP_CORRECTION_REVERSAL_CONFLICT")
-                                .withHint("请继续使用已审批的报工修正流程，或先由负责人核对更正流水后再撤回")
+                                .withHint(ErrorMessages.text("reportReversal.approvedCorrectionConflictHint"))
                                 .withHintTarget("报工修正审批");
                     }
-                    throw malformedWipTransaction("报工关联 ADJUST 不属于撤回集合", "WIP_LEDGER_INVALID");
+                    throw malformedWipTransaction(ErrorMessages.text("reportReversal.reportAdjustmentOutsideReversal"), "WIP_LEDGER_INVALID");
                 }
                 if (!SemiFinishedInventoryTransaction.TxnType.OUT.equals(txn.getTxnType()))
-                    throw malformedWipTransaction("报工关联流水类型非法", "WIP_LEDGER_INVALID");
+                    throw malformedWipTransaction(ErrorMessages.text("reportReversal.invalidReportTransactionType"), "WIP_LEDGER_INVALID");
                 if (!SemiFinishedInventoryTransaction.SourceType.SECONDARY_CONSUME.equals(txn.getSourceType())
                         || !Objects.equals(report.getId(), txn.getReportId())
                         || txn.getSemiFinishedId() == null || txn.getQuantity() == null
                         || txn.getQuantity().signum() >= 0) {
-                    throw malformedWipTransaction("OUT 必须是同报工负量 SECONDARY_CONSUME 流水", "WIP_LEDGER_INVALID");
+                    throw malformedWipTransaction(ErrorMessages.text("reportReversal.invalidReportOut"), "WIP_LEDGER_INVALID");
                 }
                 String ref = txn.getSourceRef();
                 if (ref == null || !ref.startsWith("TASK-")) {
-                    throw malformedWipTransaction("OUT 缺少可验证的 TASK 引用", "WIP_LEDGER_INVALID");
+                    throw malformedWipTransaction(ErrorMessages.text("reportReversal.outTaskMissing"), "WIP_LEDGER_INVALID");
                 }
                 try {
                     Long taskId = Long.valueOf(ref.substring("TASK-".length()));
@@ -1134,27 +1121,30 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                     if (task == null || task.isEmpty()
                             || !Objects.equals(batchId, task.get().getProductionBatchId())
                             || !Objects.equals(taskId, report.getWorkProcessTaskId())) {
-                        throw malformedWipTransaction("OUT 的 TASK 不属于本批次", "WIP_SCOPE_INVALID");
+                        throw malformedWipTransaction(ErrorMessages.text("reportReversal.outTaskOutsideBatch"), "WIP_SCOPE_INVALID");
                     }
                 } catch (NumberFormatException ex) {
-                    throw malformedWipTransaction("OUT 的 TASK 引用无效", "WIP_LEDGER_INVALID");
+                    throw malformedWipTransaction(ErrorMessages.text("reportReversal.outTaskInvalid"), "WIP_LEDGER_INVALID");
                 }
             }
         }
     }
 
     private static BusinessException malformedWipTransaction(String message, String code) {
-        return new BusinessException(409, "撤回失败: " + message).withCode(code);
+        return new BusinessException(409, ErrorMessages.text("reportReversal.failureWithReason",
+                "reason", message)).withCode(code);
     }
 
     private void lockInvolvedWips(String factoryId, Set<Long> sfiIds) {
         if (sfiIds == null || sfiIds.isEmpty()) return;
         sfiIds.stream().sorted(Comparator.naturalOrder()).forEach(id -> {
             SemiFinishedInventory sfi = wipRepo.findByIdForUpdate(id).orElseThrow(() ->
-                    new BusinessException(409, "撤回失败: 半成品库存行不存在或已删除: " + id)
+                    new BusinessException(409, ErrorMessages.text("reportReversal.stockRowNotFound",
+                            "stock", String.valueOf(id)))
                             .withCode("WIP_NOT_FOUND"));
             if (!factoryId.equals(sfi.getFactoryId())) {
-                throw new BusinessException(403, "半成品库存工厂不匹配: " + id);
+                throw new BusinessException(403, ErrorMessages.text("reportReversal.stockFactoryMismatch",
+                        "stock", String.valueOf(id)));
             }
         });
     }
@@ -1173,15 +1163,16 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                 || request.getOriginalOutTxnIds().isEmpty()
                 || request.getOriginalOutTxnIds().stream().anyMatch(Objects::isNull)
                 || new HashSet<>(request.getOriginalOutTxnIds()).size() != request.getOriginalOutTxnIds().size()) {
-            throw repairRejected("reversalLogId 与 originalOutTxnIds 必须非空且不得重复", "INVALID_REQUEST");
+            throw repairRejected(ErrorMessages.text("reportReversal.repairIdsInvalid"), "INVALID_REQUEST");
         }
         ReportReversalLog reversal = findRepairLogForUpdate(request.getReversalLogId())
-                .orElseThrow(() -> repairRejected("撤回日志不存在: " + request.getReversalLogId(), "NOT_FOUND"));
+                .orElseThrow(() -> repairRejected(ErrorMessages.text("reportReversal.repairLogMissing",
+                        "request", String.valueOf(request.getReversalLogId())), "NOT_FOUND"));
         if (!Objects.equals(factoryId, reversal.getFactoryId())) {
-            throw repairRejected("撤回日志工厂不匹配", "FACTORY_MISMATCH");
+            throw repairRejected(ErrorMessages.text("reportReversal.repairLogFactoryMismatch"), "FACTORY_MISMATCH");
         }
         if (reversal.getStatus() != ReportReversalLog.ReversalStatus.DONE) {
-            throw repairRejected("仅允许修复已完成的撤回日志", "INVALID_STATUS");
+            throw repairRejected(ErrorMessages.text("reportReversal.repairLogNotCompleted"), "INVALID_STATUS");
         }
 
         // Read first, then acquire all WIP locks in one stable order, then re-read every row.
@@ -1189,7 +1180,8 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         Set<Long> sfiIds = new HashSet<>();
         for (Long id : request.getOriginalOutTxnIds()) {
             SemiFinishedInventoryTransaction txn = txnRepo.findById(id)
-                    .orElseThrow(() -> repairRejected("原 OUT 流水不存在: " + id, "OUT_NOT_FOUND"));
+                    .orElseThrow(() -> repairRejected(ErrorMessages.text("reportReversal.repairOutMissing",
+                            "transaction", String.valueOf(id)), "OUT_NOT_FOUND"));
             validateRepairOut(factoryId, reversal, txn);
             originals.put(id, txn);
             sfiIds.add(txn.getSemiFinishedId());
@@ -1198,7 +1190,8 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         originals.clear();
         for (Long id : request.getOriginalOutTxnIds()) {
             SemiFinishedInventoryTransaction txn = txnRepo.findById(id)
-                    .orElseThrow(() -> repairRejected("加锁后原 OUT 流水不存在: " + id, "LEDGER_CHANGED"));
+                    .orElseThrow(() -> repairRejected(ErrorMessages.text("reportReversal.repairOutMissingAfterLock",
+                            "transaction", String.valueOf(id)), "LEDGER_CHANGED"));
             validateRepairOut(factoryId, reversal, txn);
             originals.put(id, txn);
         }
@@ -1212,7 +1205,8 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         for (Long id : request.getOriginalOutTxnIds()) {
             SemiFinishedInventoryTransaction original = originals.get(id);
             SemiFinishedInventory sfi = wipRepo.findByIdForUpdate(original.getSemiFinishedId())
-                    .orElseThrow(() -> repairRejected("半成品库存不存在: " + original.getSemiFinishedId(), "WIP_NOT_FOUND"));
+                    .orElseThrow(() -> repairRejected(ErrorMessages.text("reportReversal.repairStockMissing",
+                            "stock", String.valueOf(original.getSemiFinishedId())), "WIP_NOT_FOUND"));
             BigDecimal quantity = original.getQuantity().abs();
             BigDecimal beforeProduced = sfi.getProducedQuantity();
             BigDecimal beforeConsumed = sfi.getConsumedQuantity();
@@ -1222,9 +1216,9 @@ public class ReportReversalServiceImpl implements ReportReversalService {
             List<SemiFinishedInventoryTransaction> txns = txnRepo
                     .findBySemiFinishedIdOrderByCreatedAtAsc(sfi.getId());
             ProductionReport report = reportRepo.findById(original.getReportId()).orElseThrow(
-                    () -> repairRejected("原 OUT 的 report 不存在", "REPORT_NOT_FOUND"));
+                    () -> repairRejected(ErrorMessages.text("reportReversal.repairReportMissing"), "REPORT_NOT_FOUND"));
             if (!isReversalOwnedOut(reversal, original, report, txns)) {
-                throw repairRejected("原 OUT 无法证明属于该撤回日志，拒绝修复", "REVERSAL_LINK_UNPROVEN");
+                throw repairRejected(ErrorMessages.text("reportReversal.repairLinkUnproven"), "REVERSAL_LINK_UNPROVEN");
             }
             List<SemiFinishedInventoryTransaction> allPositiveCompensations = txns.stream()
                     .filter(t -> SemiFinishedInventoryTransaction.TxnType.REVERSE.equals(t.getTxnType()))
@@ -1245,20 +1239,20 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                         || !Objects.equals(owner.getReportId(), t.getReportId())
                         || !Objects.equals(owner.getSemiFinishedId(), t.getSemiFinishedId());
             })) {
-                throw repairRejected("原 OUT 存在非本次日志的正量补偿，无法判定归属", "AMBIGUOUS_COMPENSATION");
+                throw repairRejected(ErrorMessages.text("reportReversal.repairAmbiguousCompensation"), "AMBIGUOUS_COMPENSATION");
             }
             if (matching.size() > 1) {
-                throw repairRejected("原 OUT 已存在多条正量 REVERSE，拒绝继续", "NON_UNIQUE_COMPENSATION");
+                throw repairRejected(ErrorMessages.text("reportReversal.repairMultipleCompensations"), "NON_UNIQUE_COMPENSATION");
             }
             Long reverseId = null;
             boolean idempotent = false;
             if (!matching.isEmpty()) {
                 SemiFinishedInventoryTransaction existing = matching.get(0);
                 if (existing.getQuantity().compareTo(quantity) != 0) {
-                    throw repairRejected("原 OUT 已存在部分补偿，拒绝继续", "PARTIAL_COMPENSATION");
+                    throw repairRejected(ErrorMessages.text("reportReversal.repairPartialCompensation"), "PARTIAL_COMPENSATION");
                 }
                 if (!sameCost(existing.getUnitCostAtTxn(), original.getUnitCostAtTxn())) {
-                    throw repairRejected("原 OUT 已存在异成本补偿，拒绝继续", "COST_MISMATCH");
+                    throw repairRejected(ErrorMessages.text("reportReversal.repairCompensationCostMismatch"), "COST_MISMATCH");
                 }
                 reverseId = existing.getId();
                 idempotent = true;
@@ -1284,7 +1278,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
             }
             replayMovingAverage(sfi.getId(), factoryId, LocalDateTime.now());
             SemiFinishedInventory after = wipRepo.findByIdForUpdate(sfi.getId())
-                    .orElseThrow(() -> repairRejected("回放后半成品库存不存在", "WIP_NOT_FOUND"));
+                    .orElseThrow(() -> repairRejected(ErrorMessages.text("reportReversal.stockMissingAfterReplay"), "WIP_NOT_FOUND"));
             result.add(new WipOutHistoryRepairResultDTO.Item(id, reverseId, after.getId(), quantity,
                     beforeProduced, after.getProducedQuantity(), beforeConsumed, after.getConsumedQuantity(),
                     beforeAvailable, after.getAvailableQuantity(), beforeStatus, after.getStatus(), idempotent));
@@ -1301,7 +1295,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
 
     private Optional<ReportReversalLog> findRepairLogForUpdate(Long id) {
         if (entityManager == null) {
-            throw repairRejected("历史 WIP 修复无法取得撤回日志锁，拒绝执行", "REPAIR_LOCK_UNAVAILABLE");
+            throw repairRejected(ErrorMessages.text("reportReversal.repairLockUnavailable"), "REPAIR_LOCK_UNAVAILABLE");
         }
         return Optional.ofNullable(entityManager.find(ReportReversalLog.class, id, LockModeType.PESSIMISTIC_WRITE));
     }
@@ -1336,36 +1330,36 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                 || !SemiFinishedInventoryTransaction.SourceType.SECONDARY_CONSUME.equals(txn.getSourceType())
                 || txn.getSemiFinishedId() == null || txn.getQuantity() == null
                 || txn.getQuantity().signum() >= 0 || txn.getReportId() == null) {
-            throw repairRejected("原流水不是同厂、负量 SECONDARY_CONSUME OUT 或缺少 reportId", "INVALID_OUT");
+            throw repairRejected(ErrorMessages.text("reportReversal.repairInvalidOut"), "INVALID_OUT");
         }
         ProductionReport report = reportRepo.findById(txn.getReportId())
-                .orElseThrow(() -> repairRejected("原 OUT 的 report 不存在", "REPORT_NOT_FOUND"));
+                .orElseThrow(() -> repairRejected(ErrorMessages.text("reportReversal.repairReportMissing"), "REPORT_NOT_FOUND"));
         if (!Objects.equals(factoryId, report.getFactoryId())
                 || !Objects.equals(reversal.getBatchId(), report.getBatchId())
                 || report.getDeletedAt() == null) {
-            throw repairRejected("report 必须属于同厂同批且已软删除", "REPORT_SCOPE_INVALID");
+            throw repairRejected(ErrorMessages.text("reportReversal.repairReportScopeInvalid"), "REPORT_SCOPE_INVALID");
         }
         String ref = txn.getSourceRef();
         if (ref == null || !ref.startsWith("TASK-")) {
-            throw repairRejected("OUT sourceRef 不是 TASK-<id>", "TASK_REF_INVALID");
+            throw repairRejected(ErrorMessages.text("reportReversal.repairTaskRefFormat"), "TASK_REF_INVALID");
         }
         final Long taskId;
         try {
             taskId = Long.valueOf(ref.substring("TASK-".length()));
         } catch (NumberFormatException ex) {
-            throw repairRejected("OUT sourceRef 的 taskId 无效", "TASK_REF_INVALID");
+            throw repairRejected(ErrorMessages.text("reportReversal.repairTaskIdInvalid"), "TASK_REF_INVALID");
         }
         WorkProcessTask task = workProcessTaskRepository.findByFactoryIdAndId(factoryId, taskId)
-                .orElseThrow(() -> repairRejected("OUT sourceRef 指向的 task 不存在", "TASK_NOT_FOUND"));
+                .orElseThrow(() -> repairRejected(ErrorMessages.text("reportReversal.repairTaskMissing"), "TASK_NOT_FOUND"));
         if (!Objects.equals(reversal.getBatchId(), task.getProductionBatchId())
                 || !Objects.equals(taskId, report.getWorkProcessTaskId())) {
-            throw repairRejected("OUT sourceRef 指向跨批或非该 report 的 task", "TASK_SCOPE_INVALID");
+            throw repairRejected(ErrorMessages.text("reportReversal.repairTaskScopeInvalid"), "TASK_SCOPE_INVALID");
         }
         SemiFinishedInventory sfi = wipRepo.findById(txn.getSemiFinishedId())
-                .orElseThrow(() -> repairRejected("原 OUT 的半成品库存不存在", "WIP_NOT_FOUND"));
+                .orElseThrow(() -> repairRejected(ErrorMessages.text("reportReversal.repairOriginalStockMissing"), "WIP_NOT_FOUND"));
         if (!Objects.equals(factoryId, sfi.getFactoryId())
                 || !Objects.equals(reversal.getBatchId(), sfi.getBatchId())) {
-            throw repairRejected("半成品库存不属于同厂同生产批次", "WIP_SCOPE_INVALID");
+            throw repairRejected(ErrorMessages.text("reportReversal.repairStockScopeInvalid"), "WIP_SCOPE_INVALID");
         }
     }
 
@@ -1417,8 +1411,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
             }
             if (externalNet.signum() < 0) {
                 // 还回多于领用: 账不平 —— 与 SFI_REVERSE_OVER_CONSUMED 同一纪律, ⛔ 不静默放行
-                throw malformedWipTransaction("外部领用净额为负 (还回多于领用), 账不平, 请先盘点该半成品批次",
-                        "WIP_LEDGER_INVALID");
+                throw malformedWipTransaction(ErrorMessages.text("reportReversal.negativeExternalWithdrawals"), "WIP_LEDGER_INVALID");
             }
             if (externalNet.signum() > 0) {
                 return true; // 还有别批领走没还回来的量 ⇒ 业务拒绝 DOWNSTREAM_CONSUMED (这条要保留)
@@ -1578,7 +1571,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
             if (original == null || original.getId() == null || original.getReportId() == null
                     || original.getSemiFinishedId() == null || original.getQuantity() == null
                     || original.getQuantity().signum() == 0) {
-                throw new BusinessException(409, "撤回失败: 原始半成品流水无法建立补偿键")
+                throw new BusinessException(409, ErrorMessages.text("reportReversal.compensationKeyMissing"))
                         .withCode("WIP_LEDGER_INVALID");
             }
             BigDecimal reverseQuantity = SemiFinishedInventoryTransaction.TxnType.IN.equals(original.getTxnType())
@@ -1593,14 +1586,14 @@ public class ReportReversalServiceImpl implements ReportReversalService {
             if (reversal == null || reversal.getQuantity() == null || reversal.getQuantity().signum() == 0
                     || !SemiFinishedInventoryTransaction.TxnType.REVERSE.equals(reversal.getTxnType())
                     || !SemiFinishedInventoryTransaction.SourceType.REVERSAL.equals(reversal.getSourceType())) {
-                throw new BusinessException(409, "撤回失败: 既有补偿流水来源或数量非法")
+                throw new BusinessException(409, ErrorMessages.text("reportReversal.invalidExistingCompensation"))
                         .withCode("PARTIAL_COMPENSATION");
             }
             CompensationKey key = compensationKey(reversal.getReportId(), reversal.getSemiFinishedId(),
                     reversal.getQuantity());
             List<Long> owners = originalsByKey.get(key);
             if (owners == null || owners.isEmpty()) {
-                throw new BusinessException(409, "撤回失败: 存在多余、部分或超量补偿流水")
+                throw new BusinessException(409, ErrorMessages.text("reportReversal.unexpectedCompensation"))
                         .withCode("PARTIAL_COMPENSATION");
             }
             compensated.add(owners.remove(0));
@@ -1618,7 +1611,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
             Set<Long> involvedSfiIds,
             Map<Long, List<SemiFinishedInventoryTransaction>> reportTxns) {
         if (involvedSfiIds == null || reportTxns == null) {
-            throw malformedWipTransaction("无法读取完整半成品流水", "WIP_LEDGER_INVALID");
+            throw malformedWipTransaction(ErrorMessages.text("reportReversal.fullLedgerUnreadable"), "WIP_LEDGER_INVALID");
         }
         // 撤回日志认领过的流水 id 并集 —— 只在真的读到「无 report_id 的负量 REVERSE」时才去查库,
         // 且整次校验只查一次 (工厂级日志条数是每批次一条, 量级很小)。
@@ -1628,12 +1621,12 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                 () -> claimedCache.computeIfAbsent(factoryId, this::loadClaimedTxnIds);
         for (Long sfiId : new TreeSet<>(involvedSfiIds)) {
             if (sfiId == null) {
-                throw malformedWipTransaction("半成品流水缺少库存 ID", "WIP_LEDGER_INVALID");
+                throw malformedWipTransaction(ErrorMessages.text("reportReversal.ledgerStockIdMissing"), "WIP_LEDGER_INVALID");
             }
             List<SemiFinishedInventoryTransaction> ledger =
                     txnRepo.findBySemiFinishedIdOrderByCreatedAtAsc(sfiId);
             if (ledger == null) {
-                throw malformedWipTransaction("无法读取完整半成品流水", "WIP_LEDGER_INVALID");
+                throw malformedWipTransaction(ErrorMessages.text("reportReversal.fullLedgerUnreadable"), "WIP_LEDGER_INVALID");
             }
             Set<Long> ledgerIds = new HashSet<>();
             List<SemiFinishedInventoryTransaction> originals = new ArrayList<>();
@@ -1645,13 +1638,12 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                         || !Objects.equals(factoryId, txn.getFactoryId())
                         || !Objects.equals(sfiId, txn.getSemiFinishedId())
                         || txn.getQuantity() == null || txn.getQuantity().signum() == 0) {
-                    throw malformedWipTransaction("完整半成品流水存在空值、重复 ID、跨工厂或零数量",
-                            "WIP_LEDGER_INVALID");
+                    throw malformedWipTransaction(ErrorMessages.text("reportReversal.fullLedgerInvalid"), "WIP_LEDGER_INVALID");
                 }
                 if (isExternalConsumptionOut(txn)) {
                     // 外部领用: 不属于任何报工 ⇒ 不进配对 (originals), 但它真的动过余额 ⇒ 计入 consumed
                     if (txn.getQuantity().signum() >= 0) {
-                        throw malformedWipTransaction("外部领用 OUT 流水数量非法", "WIP_LEDGER_INVALID");
+                        throw malformedWipTransaction(ErrorMessages.text("reportReversal.externalOutQuantityInvalid"), "WIP_LEDGER_INVALID");
                     }
                     rawConsumed = rawConsumed.add(txn.getQuantity().abs());
                     continue;
@@ -1659,34 +1651,32 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                 if (isExternalConsumptionReverse(txn)) {
                     // 外部领用的还回: 同理不进配对 (reversals), 余额上抵消 consumed
                     if (txn.getQuantity().signum() <= 0) {
-                        throw malformedWipTransaction("外部领用还回流水数量非法", "PARTIAL_COMPENSATION");
+                        throw malformedWipTransaction(ErrorMessages.text("reportReversal.externalReturnQuantityInvalid"), "PARTIAL_COMPENSATION");
                     }
                     rawConsumed = rawConsumed.subtract(txn.getQuantity());
                     continue;
                 }
                 if (SemiFinishedInventoryTransaction.TxnType.IN.equals(txn.getTxnType())) {
                     if (txn.getQuantity().signum() <= 0 || txn.getReportId() == null) {
-                        throw malformedWipTransaction("IN 流水来源或数量非法", "WIP_LEDGER_INVALID");
+                        throw malformedWipTransaction(ErrorMessages.text("reportReversal.receiptSourceOrQuantityInvalid"), "WIP_LEDGER_INVALID");
                     }
                     originals.add(txn);
                     rawProduced = rawProduced.add(txn.getQuantity());
                 } else if (SemiFinishedInventoryTransaction.TxnType.OUT.equals(txn.getTxnType())) {
                     if (txn.getQuantity().signum() >= 0 || txn.getReportId() == null) {
-                        throw malformedWipTransaction("OUT 流水来源或数量非法", "WIP_LEDGER_INVALID");
+                        throw malformedWipTransaction(ErrorMessages.text("reportReversal.outSourceOrQuantityInvalid"), "WIP_LEDGER_INVALID");
                     }
                     originals.add(txn);
                     rawConsumed = rawConsumed.add(txn.getQuantity().abs());
                 } else if (SemiFinishedInventoryTransaction.TxnType.REVERSE.equals(txn.getTxnType())) {
                     if (!SemiFinishedInventoryTransaction.SourceType.REVERSAL.equals(txn.getSourceType())) {
-                        throw malformedWipTransaction("存在孤立或非法来源的 REVERSE 流水",
-                                "PARTIAL_COMPENSATION");
+                        throw malformedWipTransaction(ErrorMessages.text("reportReversal.reverseSourceInvalid"), "PARTIAL_COMPENSATION");
                     }
                     if (txn.getReportId() == null) {
                         // 遗留 IN 腿补偿 (#391 之前的写法, 无 report_id): 血缘由撤回日志的
                         // reverted_txn_ids 认领 —— 认领得到就照算余额, 认领不到照旧 fail-closed。
                         if (!isLegacyInLegCompensation(txn, claimedTxnIds.get())) {
-                            throw malformedWipTransaction("存在孤立或非法来源的 REVERSE 流水",
-                                    "PARTIAL_COMPENSATION");
+                            throw malformedWipTransaction(ErrorMessages.text("reportReversal.reverseSourceInvalid"), "PARTIAL_COMPENSATION");
                         }
                         // ⛔ 不进 reversals: 没有 reportId 就配不成对 (CompensationKey 第一维就是它)。
                         //    但它确实冲减过产出 ⇒ rawProduced 照算 (负量相加 = 减)。
@@ -1700,14 +1690,14 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                         rawConsumed = rawConsumed.subtract(txn.getQuantity());
                     }
                 } else if (!SemiFinishedInventoryTransaction.TxnType.ADJUST.equals(txn.getTxnType())) {
-                    throw malformedWipTransaction("完整半成品流水包含未知类型", "WIP_LEDGER_INVALID");
+                    throw malformedWipTransaction(ErrorMessages.text("reportReversal.unknownLedgerType"), "WIP_LEDGER_INVALID");
                 }
             }
 
             Set<Long> alreadyCompensated = matchExistingCompensations(originals, reversals);
             for (List<SemiFinishedInventoryTransaction> rows : reportTxns.values()) {
                 if (rows == null) {
-                    throw malformedWipTransaction("报工流水集合为空", "WIP_LEDGER_INVALID");
+                    throw malformedWipTransaction(ErrorMessages.text("reportReversal.reportLedgerEmpty"), "WIP_LEDGER_INVALID");
                 }
                 for (SemiFinishedInventoryTransaction original : rows) {
                     if (original == null || !Objects.equals(sfiId, original.getSemiFinishedId())
@@ -1722,8 +1712,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                 }
             }
             if (rawProduced.signum() < 0 || rawConsumed.signum() < 0) {
-                throw new BusinessException(409,
-                        "撤回失败: 应用本次冲销后半成品完整流水出现负产出或超额恢复")
+                throw new BusinessException(409, ErrorMessages.text("reportReversal.invalidLedgerAfterCompensation"))
                         .withCode("PARTIAL_COMPENSATION");
             }
         }
@@ -1796,8 +1785,8 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                         com.cretas.aims.dto.processentry.ProcessSheetRowRequest.class);
             } catch (Exception e) {
                 // 读不懂的载荷不能让整单撤回静默漏还 —— 抛出来 (与本方法其它 loud-fail 同口径)
-                throw malformedWipTransaction("报工行载荷无法解析, 无法判断有没有提交时扣的回料: rowId="
-                        + row.getId(), "PROCESS_SHEET_PAYLOAD_INVALID");
+                throw malformedWipTransaction(ErrorMessages.text("reportReversal.reworkPayloadInvalid",
+                        "row", String.valueOf(row.getId())), "PROCESS_SHEET_PAYLOAD_INVALID");
             }
             if (req.getUpstreamSources() == null) {
                 continue;
@@ -1809,8 +1798,8 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                     continue;
                 }
                 if (wipInventoryService == null) {
-                    throw new BusinessException(500, "半成品库存服务未就绪, 无法还回提交时扣的回料 (来源: "
-                            + ref.getSourceBatchNumber() + ")").withCode("WIP_SERVICE_UNAVAILABLE");
+                    throw new BusinessException(500, ErrorMessages.text("reportReversal.reworkRestoreUnavailable",
+                            "batch", String.valueOf(ref.getSourceBatchNumber()))).withCode("WIP_SERVICE_UNAVAILABLE");
                 }
                 String batchNo = ref.getSourceBatchNumber().trim();
                 com.cretas.aims.service.wip.WipInventoryService.ClerkSemiRestore restore = wipInventoryService.restoreClerkSemiStrict(
@@ -1891,9 +1880,9 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         Long batchId = locked.getBatchId();
         String planId = locked.getPlanId();
         if (residual.stream().anyMatch(row -> row.getInterimSettledAt() != null)) {
-            throw new BusinessException(409, "历史残留报工已小结，请先撤销小结后再处理")
+            throw new BusinessException(409, ErrorMessages.text("reportReversal.historicalReportSettled"))
                     .withCode(INTERIM_SETTLED_REVERSAL_CODE)
-                    .withHint("请先在「生产计划」列表该计划的「更多 → 申请撤销小结」撤销小结 (审批通过后生效)，再撤回这道报工")
+                    .withHint(ErrorMessages.text("reportReversal.historicalReportSettledHint"))
                     .withHintTarget(planId);
         }
         List<Long> txns = new ArrayList<>(locked.getRevertedTxnIds() == null ? List.of() : locked.getRevertedTxnIds());
@@ -1992,13 +1981,14 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                     || !anchor.equals(WipInventoryService.clerkSemiAnchor(row.getPlanId(), output.getProductTypeId()))
                     || !positive(quantity) || !Boolean.TRUE.equals(output.getMultiOutputMember())
                     || output.getCostAllocationBasis() == null) {
-            throw malformedWipTransaction("逐道半成品入库的数量或成本来源无法核实，不能撤回: rowId="
-                    + row.getId(), "PROCESS_SHEET_OUTPUT_UNPROVEN");
+            throw malformedWipTransaction(ErrorMessages.text("reportReversal.clerkOutputUnverified",
+                    "row", String.valueOf(row.getId())), "PROCESS_SHEET_OUTPUT_UNPROVEN");
         }
         SemiFinishedInventory pool = (lock
                 ? wipRepo.findForUpdateByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(factoryId, anchor)
                 : wipRepo.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(factoryId, anchor))
-                .orElseThrow(() -> malformedWipTransaction("逐道半成品入库批次不存在: " + anchor, "WIP_NOT_FOUND"));
+                .orElseThrow(() -> malformedWipTransaction(ErrorMessages.text("reportReversal.clerkOutputStockMissing",
+                        "batch", String.valueOf(anchor)), "WIP_NOT_FOUND"));
         BigDecimal pendingReports = reportRepo.sumPendingInputBySourceWipNo(factoryId, anchor, null);
         var pending = pendingInterimFeedService == null ? PendingInterimFeedService.Snapshot.empty()
                 : pendingInterimFeedService.pendingSemiFeedSnapshot(factoryId);
@@ -2012,12 +2002,12 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                     .withHintTarget(anchor);
         }
         if (positive(pendingReports) || pending.isUnresolved(anchor) || positive(pending.pendingOf(anchor))) {
-            throw malformedWipTransaction("半成品池 " + anchor + " 有下游待扣用量，请先处理相关报工或小结",
-                    "DOWNSTREAM_CONSUMED");
+            throw malformedWipTransaction(ErrorMessages.text("reportReversal.poolPendingWithdrawals",
+                    "batch", String.valueOf(anchor)), "DOWNSTREAM_CONSUMED");
         }
         if (pool.getAdjustmentQuantity() != null && pool.getAdjustmentQuantity().signum() != 0) {
-            throw malformedWipTransaction("半成品池 " + anchor + " 有盘点调整，请先联系仓管核对库存",
-                    "WIP_ADJUSTMENT_PRESENT");
+            throw malformedWipTransaction(ErrorMessages.text("reportReversal.poolAdjustmentPresent",
+                    "batch", String.valueOf(anchor)), "WIP_ADJUSTMENT_PRESENT");
         }
         assertNoOutstandingSample(factoryId, pool);
         var ledger = WipLedgerEntries.poolProduction(txnRepo.findBySemiFinishedIdOrderByCreatedAtAsc(pool.getId())
@@ -2034,12 +2024,12 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         BigDecimal remaining = ledger.quantity().subtract(ledgerQuantity);
         if (sourceQuantity.compareTo(ledger.quantity()) != 0 || remaining.signum() < 0
                 || !ledger.agreesWith(pool.getProducedQuantity())) {
-            throw malformedWipTransaction("半成品池产出流水与库存不一致，请先核对: " + anchor,
-                    "PROCESS_SHEET_OUTPUT_UNPROVEN");
+            throw malformedWipTransaction(ErrorMessages.text("reportReversal.poolOutputMismatch",
+                    "batch", String.valueOf(anchor)), "PROCESS_SHEET_OUTPUT_UNPROVEN");
         }
         if (pool.getUnitCost() == null && pool.getAccumulatedCost() != null && remaining.signum() > 0) {
-            throw malformedWipTransaction("半成品池含未知成本，无法确认冲销后的单价: " + anchor,
-                    "PROCESS_SHEET_OUTPUT_UNPROVEN");
+            throw malformedWipTransaction(ErrorMessages.text("reportReversal.poolCostUnknown",
+                    "batch", String.valueOf(anchor)), "PROCESS_SHEET_OUTPUT_UNPROVEN");
         }
         BigDecimal allocated = output.getAllocatedCost();
         BigDecimal postedCost = allocated == null ? null
@@ -2050,8 +2040,8 @@ public class ReportReversalServiceImpl implements ReportReversalService {
     private BigDecimal clerkPoolSourceQuantity(ProcessSheetRow row) {
         BigDecimal quantity = readReversedRowPayload(row).getOutputQuantity();
         if (!positive(quantity) || quantity.setScale(6, RoundingMode.HALF_UP).signum() == 0) {
-            throw malformedWipTransaction("逐道半成品入库的数量无法核实: rowId=" + row.getId(),
-                    "PROCESS_SHEET_OUTPUT_UNPROVEN");
+            throw malformedWipTransaction(ErrorMessages.text("reportReversal.clerkOutputQuantityUnverified",
+                    "row", String.valueOf(row.getId())), "PROCESS_SHEET_OUTPUT_UNPROVEN");
         }
         return quantity.setScale(6, RoundingMode.HALF_UP);
     }
@@ -2078,8 +2068,8 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                         }
                         total = total.add(quantity.setScale(6, RoundingMode.HALF_UP));
                     } catch (NumberFormatException ex) {
-                        throw malformedWipTransaction("半成品池小结入库量无法核对: " + anchor,
-                                "PROCESS_SHEET_OUTPUT_UNPROVEN");
+                        throw malformedWipTransaction(ErrorMessages.text("reportReversal.poolSettlementQuantityUnverified",
+                                "batch", String.valueOf(anchor)), "PROCESS_SHEET_OUTPUT_UNPROVEN");
                     }
                 }
             }
@@ -2104,7 +2094,8 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                     WipInventoryService.clerkHoldRef(row.getPlanId(), row.getProcessCode(), row.getClientRowId()),
                     reversal.getId());
             if (txnId == null) {
-                throw malformedWipTransaction("逐道半成品入库冲销未生成流水: " + anchor, "WIP_LEDGER_INCOMPLETE");
+                throw malformedWipTransaction(ErrorMessages.text("reportReversal.clerkReverseTransactionMissing",
+                        "batch", String.valueOf(anchor)), "WIP_LEDGER_INCOMPLETE");
             }
             revertedTxnIds.add(txnId);
             hiddenSources.merge(anchor, output.quantity().negate(), BigDecimal::add);
@@ -2115,8 +2106,8 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         try {
             return payloadMapper().readValue(row.getRowPayload(), ProcessSheetRowRequest.class);
         } catch (Exception e) {
-            throw malformedWipTransaction("撤回的逐道报工行载荷无法解析: rowId=" + row.getId(),
-                    "PROCESS_SHEET_PAYLOAD_INVALID");
+            throw malformedWipTransaction(ErrorMessages.text("reportReversal.reversedClerkPayloadInvalid",
+                    "row", String.valueOf(row.getId())), "PROCESS_SHEET_PAYLOAD_INVALID");
         }
     }
 
@@ -2258,8 +2249,8 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         ReportReversalLog log_ = findReversalLogForUpdate(logId, factoryId);
         // 跨租户校验: 撤回日志须属于当前工厂 (防止越权批准其它工厂的撤回执行)
         if (log_.getFactoryId() == null || !log_.getFactoryId().equals(factoryId)) {
-            throw new BusinessException(403, "无权操作该撤回申请 / 该撤回申请不属于当前工厂")
-                    .withHint("请确认撤回申请 ID 是否属于本工厂");
+            throw new BusinessException(403, ErrorMessages.text("reportReversal.requestForbidden"))
+                    .withHint(ErrorMessages.text("reportReversal.requestForbiddenHint"));
         }
         // 兼容旧版本在无外层事务时留下的 APPROVED 半执行记录。再次审批只恢复执行，
         // 不改原审批人/审批时间；executeReversal 本身按 DONE 幂等，并在本事务内原子收尾。
@@ -2270,8 +2261,9 @@ public class ReportReversalServiceImpl implements ReportReversalService {
             return;
         }
         if (ReportReversalLog.ReversalStatus.PENDING != log_.getStatus()) {
-            throw new BusinessException(409, String.format(
-                    "只有待审批状态的撤回申请可审批，当前状态: %s (logId=%d)", log_.getStatus(), logId))
+            throw new BusinessException(409, ErrorMessages.text("reportReversal.approveInvalidStatus",
+                    "status", String.valueOf(log_.getStatus()),
+                    "request", String.valueOf(logId)))
                     .withCode("INVALID_STATUS");
         }
         // W6 #27: 4 眼原则 — 审批人不能与提交人相同 (防自批漏洞)。
@@ -2283,10 +2275,9 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                         log_.getSubmittedBy() != null && log_.getSubmittedBy().equals(approvedBy),
                         selfApprovalReason);
         if (selfDecision.forbidden()) {
-            throw new BusinessException(403, "审批人不能与提交人相同 (4 眼原则)")
+            throw new BusinessException(403, ErrorMessages.text("reportReversal.selfApprovalForbidden"))
                     .withCode("SELF_APPROVAL_FORBIDDEN")
-                    .withHint("请使用其他主管账号审批此撤回申请; "
-                            + com.cretas.aims.service.workflow.FactorySelfApprovalGate.SWITCH_HINT)
+                    .withHint(ErrorMessages.text("reportReversal.selfApprovalForbiddenHint"))
                     .withHintTarget("审批人");
         }
         if (selfDecision.selfApproved()) {
@@ -2309,12 +2300,13 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         ReportReversalLog log_ = findReversalLogForUpdate(logId, factoryId);
         // 跨租户校验: 撤回日志须属于当前工厂 (防止越权驳回其它工厂的撤回申请)
         if (log_.getFactoryId() == null || !log_.getFactoryId().equals(factoryId)) {
-            throw new BusinessException(403, "无权操作该撤回申请 / 该撤回申请不属于当前工厂")
-                    .withHint("请确认撤回申请 ID 是否属于本工厂");
+            throw new BusinessException(403, ErrorMessages.text("reportReversal.requestForbidden"))
+                    .withHint(ErrorMessages.text("reportReversal.requestForbiddenHint"));
         }
         if (ReportReversalLog.ReversalStatus.PENDING != log_.getStatus()) {
-            throw new BusinessException(409, String.format(
-                    "撤回申请 %d 当前状态为 %s，无法拒绝", logId, log_.getStatus()))
+            throw new BusinessException(409, ErrorMessages.text("reportReversal.rejectInvalidStatus",
+                    "request", String.valueOf(logId),
+                    "status", String.valueOf(log_.getStatus())))
                     .withCode("INVALID_STATUS");
         }
         Long submitter = log_.getSubmittedBy();
@@ -2358,7 +2350,8 @@ public class ReportReversalServiceImpl implements ReportReversalService {
             try {
                 statusEnum = ReportReversalLog.ReversalStatus.valueOf(status.toUpperCase());
             } catch (IllegalArgumentException e) {
-                throw new BusinessException(400, "无效的状态值: " + status + "，合法值: PENDING/APPROVED/DONE/REJECTED");
+                throw new BusinessException(400, ErrorMessages.text("reportReversal.invalidStatus",
+                        "status", String.valueOf(status)));
             }
             logs = reversalLogRepo
                     .findByFactoryIdAndStatusAndDeletedAtIsNullOrderByCreatedAtDesc(factoryId, statusEnum);
@@ -2394,7 +2387,8 @@ public class ReportReversalServiceImpl implements ReportReversalService {
     /** Approval/rejection/execution all enter through the same pessimistic row lock. */
     private ReportReversalLog findReversalLogForUpdate(Long logId, String factoryId) {
         return reversalLogRepo.findByIdAndFactoryIdForUpdate(logId, factoryId)
-                .orElseThrow(() -> new BusinessException(404, "撤回申请不存在: " + logId));
+                .orElseThrow(() -> new BusinessException(404, ErrorMessages.text("reportReversal.requestMissing",
+                        "request", String.valueOf(logId))));
     }
 
     /**
@@ -2551,18 +2545,18 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                         reversalLogId, settlement.getId(), line.getId(), operatorId)) {
                     restoredSemi++;
                 } else {
-                    throw new BusinessException(409, String.format(
-                            "撤回失败: 半成品消耗恢复失败 (sfiId=%s, qty=%s) — 库存未还, 已回滚, 请修正数据后重试",
-                            line.getSemiFinishedInventoryId(), qty));
+                    throw new BusinessException(409, ErrorMessages.text("reportReversal.restoreSemiConsumptionFailed",
+                            "stock", String.valueOf(line.getSemiFinishedInventoryId()),
+                            "quantity", String.valueOf(qty)));
                 }
             } else {
                 if (restoreMaterialBatchConsumption(factoryId, line.getMaterialBatchId(), qty,
                         givenBackByMaterialBatch)) {
                     restoredMaterial++;
                 } else {
-                    throw new BusinessException(409, String.format(
-                            "撤回失败: 原料批次消耗恢复失败 (materialBatchId=%s, qty=%s) — 库存未还, 已回滚, 请修正数据后重试",
-                            line.getMaterialBatchId(), qty));
+                    throw new BusinessException(409, ErrorMessages.text("reportReversal.restoreRawConsumptionFailed",
+                            "stock", String.valueOf(line.getMaterialBatchId()),
+                            "quantity", String.valueOf(qty)));
                 }
             }
         }
@@ -2624,10 +2618,10 @@ public class ReportReversalServiceImpl implements ReportReversalService {
             }
             List<String> unrecorded = legacySettlementStockFeeds(factoryId, planId, settlement);
             if (!unrecorded.isEmpty()) {
-                throw new BusinessException(409, "这张结单在投料明细上线前完成, 结单时按逐道录入扣掉的半成品/成品没有逐笔记录 ("
-                        + String.join("、", unrecorded) + "), 撤回无法原样还回")
+                throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementFeedDetailMissing",
+                        "batches", String.join(ErrorMessages.text("reportReversal.batchSeparator"), unrecorded)))
                         .withCode("SETTLEMENT_STOCK_FEED_DETAIL_MISSING")
-                        .withHint("请联系管理员按结单当时的扣减量人工核对这几批半成品/成品库存后再处理, 直接撤回会让它们在重新结单时再被扣一次")
+                        .withHint(ErrorMessages.text("reportReversal.settlementFeedDetailMissingHint"))
                         .withSeverity("BLOCKING")
                         .withHintTarget(planId);
             }
@@ -2646,30 +2640,30 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                     || entry.quantity() == null || entry.quantity().signum() <= 0
                     || !(com.cretas.aims.service.production.SettlementStockFeedDetail.KIND_SEMI.equals(entry.kind())
                         || com.cretas.aims.service.production.SettlementStockFeedDetail.KIND_FINISHED.equals(entry.kind()))) {
-                throw new BusinessException(409, "结单的投料扣减明细不完整, 不能撤回")
+                throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementFeedDetailIncomplete"))
                         .withCode("SETTLEMENT_STOCK_FEED_DETAIL_INVALID")
-                        .withHint("请联系管理员核对这张结单的投料扣减明细");
+                        .withHint(ErrorMessages.text("reportReversal.settlementFeedDetailIncompleteHint"));
             }
             if (com.cretas.aims.service.production.SettlementStockFeedDetail.KIND_FINISHED.equals(entry.kind())) {
                 anyFinished = true;
                 continue;
             }
             if (reportSfiBatchNos.contains(entry.batchNumber().trim())) {
-                throw new BusinessException(409, "撤回失败: 半成品 " + entry.batchNumber()
-                        + " 同时是本次撤回的报工产出和结单投料来源, 无法判断先还哪一笔")
+                throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementFeedOverlapsOutput",
+                        "batch", String.valueOf(entry.batchNumber())))
                         .withCode("WIP_SCOPE_INVALID")
-                        .withHint("请联系管理员核对这批半成品的入库与结单投料记录, 人工处理后再撤回");
+                        .withHint(ErrorMessages.text("reportReversal.settlementFeedOverlapsOutputHint"));
             }
         }
         if (!entries.isEmpty() && wipInventoryService == null) {
-            throw new BusinessException(409, "撤回失败: 半成品库存服务未就绪, 无法还回结单投料")
+            throw new BusinessException(409, ErrorMessages.text("reportReversal.semiFeedServiceUnavailable"))
                     .withCode("REVERSAL_SETTLEMENT_DEPENDENCY_MISSING")
-                    .withHint("这是系统配置问题, 请联系管理员检查服务部署后再撤回, 本次没有改动任何库存");
+                    .withHint(ErrorMessages.text("reportReversal.settlementFeedServiceUnavailableHint"));
         }
         if (anyFinished && finishedGoodsFeedService == null) {
-            throw new BusinessException(409, "撤回失败: 成品投料服务未就绪, 无法还回结单投料")
+            throw new BusinessException(409, ErrorMessages.text("reportReversal.finishedFeedServiceUnavailable"))
                     .withCode("REVERSAL_SETTLEMENT_DEPENDENCY_MISSING")
-                    .withHint("这是系统配置问题, 请联系管理员检查服务部署后再撤回, 本次没有改动任何库存");
+                    .withHint(ErrorMessages.text("reportReversal.settlementFeedServiceUnavailableHint"));
         }
         return entries;
     }
@@ -2709,8 +2703,8 @@ public class ReportReversalServiceImpl implements ReportReversalService {
             try {
                 req = mapper.readValue(row.getRowPayload(), com.cretas.aims.dto.processentry.ProcessSheetRowRequest.class);
             } catch (Exception e) {
-                throw malformedWipTransaction("报工行载荷无法解析, 无法判断结单扣过哪些投料: rowId="
-                        + row.getId(), "PROCESS_SHEET_PAYLOAD_INVALID");
+                throw malformedWipTransaction(ErrorMessages.text("reportReversal.settlementFeedPayloadInvalid",
+                        "row", String.valueOf(row.getId())), "PROCESS_SHEET_PAYLOAD_INVALID");
             }
             for (com.cretas.aims.dto.processentry.ProcessSheetRowRequest.UpstreamRef ref
                     : req.getUpstreamSources() == null
@@ -2835,7 +2829,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
             return;
         }
         if (wipInventoryService == null) {
-            throw new BusinessException(500, "半成品入库撤回服务未初始化, 不能撤回")
+            throw new BusinessException(500, ErrorMessages.text("reportReversal.semiReceiptServiceUnavailable"))
                     .withCode("SETTLEMENT_SEMI_STOCKING_UNAVAILABLE");
         }
         for (var slice : slices) {
@@ -2846,11 +2840,11 @@ public class ReportReversalServiceImpl implements ReportReversalService {
             }
             if (!restoreMaterialBatchConsumption(factoryId, slice.materialBatchId(), slice.storageQuantity(),
                     givenBackByMaterialBatch)) {
-                throw new BusinessException(409, String.format(
-                        "撤回失败: 半成品入库对应的在制批次恢复失败 (materialBatchId=%s, qty=%s) — 已回滚",
-                        slice.materialBatchId(), slice.storageQuantity()))
+                throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementWipRestoreFailed",
+                        "stock", String.valueOf(slice.materialBatchId()),
+                        "quantity", String.valueOf(slice.storageQuantity())))
                         .withCode("SETTLEMENT_SEMI_WIP_RESTORE_FAILED")
-                        .withHint("请刷新原结单和在制批次库存，核对半成品入库记录后再重试撤回；仍不一致请联系管理员");
+                        .withHint(ErrorMessages.text("reportReversal.settlementWipRestoreFailedHint"));
             }
         }
     }
@@ -2869,13 +2863,13 @@ public class ReportReversalServiceImpl implements ReportReversalService {
             return null;
         }
         if (productionPlanRepository == null) {
-            throw new BusinessException(409, "撤回失败: 生产计划仓储未配置")
+            throw new BusinessException(409, ErrorMessages.text("reportReversal.planRepositoryUnavailable"))
                     .withCode("REVERSAL_SCOPE_INVALID");
         }
         if (!Objects.equals(factoryId, settlement.getFactoryId())
                 || !Objects.equals(planId, settlement.getProductionPlanId())
                 || settlement.getId() == null) {
-            throw new BusinessException(409, "撤回失败: 结单不属于当前工厂或计划")
+            throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementScopeMismatch"))
                     .withCode("REVERSAL_SCOPE_INVALID");
         }
         List<ProductionBatch> planBatches = batchRepo
@@ -2888,22 +2882,22 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                 .toList();
         if (validFormalBatches.size() != 1
                 || !Objects.equals(batchId, validFormalBatches.get(0).getId())) {
-            throw new BusinessException(409, "撤回失败: 计划必须唯一对应一个可撤回正式批次")
+            throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementBatchAmbiguous"))
                     .withCode("REVERSAL_SETTLEMENT_BATCH_SCOPE_INVALID");
         }
         ProductionBatch batch = batchRepo.findByIdAndFactoryIdForUpdate(batchId, factoryId).orElseThrow(() ->
-                new BusinessException(409, "撤回失败: 批次不存在或不属于当前工厂")
+                new BusinessException(409, ErrorMessages.text("reportReversal.settlementBatchMissing"))
                         .withCode("REVERSAL_SCOPE_INVALID"));
         if (!Objects.equals(factoryId, batch.getFactoryId())
                 || !Objects.equals(planId, batch.getProductionPlanId())) {
-            throw new BusinessException(409, "撤回失败: 批次工厂或计划关联不匹配")
+            throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementBatchScopeMismatch"))
                     .withCode("REVERSAL_SCOPE_INVALID");
         }
         ProductionPlan plan = productionPlanRepository.findByIdForUpdate(planId).orElseThrow(() ->
-                new BusinessException(409, "撤回失败: 生产计划不存在或已删除")
+                new BusinessException(409, ErrorMessages.text("reportReversal.settlementPlanMissing"))
                         .withCode("REVERSAL_SCOPE_INVALID"));
         if (!Objects.equals(factoryId, plan.getFactoryId())) {
-            throw new BusinessException(409, "撤回失败: 生产计划不属于当前工厂")
+            throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementPlanFactoryMismatch"))
                     .withCode("REVERSAL_SCOPE_INVALID");
         }
         return new SettlementReversalScope(batch, plan);
@@ -2920,7 +2914,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
     }
 
     private BusinessException settlementDependencyMissing() {
-        return new BusinessException(409, "撤回失败: 结单恢复依赖未配置")
+        return new BusinessException(409, ErrorMessages.text("reportReversal.settlementRestoreUnavailable"))
                 .withCode("REVERSAL_SETTLEMENT_DEPENDENCY_MISSING");
     }
 
@@ -2993,10 +2987,11 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         if (stampedRows == 0 && stampedConsumptions == 0) {
             return;
         }
-        throw new BusinessException(409, "这一道已经小结过 (" + stampedRows + " 条录入行、" + stampedConsumptions
-                + " 条原料消耗已结), 小结扣的投料和建的成品只能由撤销小结还回, 不能直接撤回报工")
+        throw new BusinessException(409, ErrorMessages.text("reportReversal.operationAlreadySettled",
+                "rows", String.valueOf(stampedRows),
+                "consumptions", String.valueOf(stampedConsumptions)))
                 .withCode(INTERIM_SETTLED_REVERSAL_CODE)
-                .withHint("请先在「生产计划」列表该计划的「更多 → 申请撤销小结」撤销盖过这一道的小结 (审批通过后生效), 再撤回这道报工")
+                .withHint(ErrorMessages.text("reportReversal.operationAlreadySettledHint"))
                 .withSeverity("BLOCKING")
                 .withHintTarget(planId);
     }
@@ -3011,12 +3006,12 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         if (!Objects.equals(factoryId, settlement.getFactoryId())
                 || !Objects.equals(planId, settlement.getProductionPlanId())
                 || settlement.getId() == null) {
-            throw new BusinessException(409, "撤回失败: 结单不属于当前工厂或计划")
+            throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementScopeMismatch"))
                     .withCode("WIP_SCOPE_INVALID");
         }
         List<ProductionSettlementConsumption> lines = productionSettlementConsumptionRepository
                 .findBySettlementIdAndDeletedAtIsNull(settlement.getId());
-        if (lines == null) throw new BusinessException(409, "撤回失败: 无法读取结单消耗").withCode("WIP_LEDGER_INVALID");
+        if (lines == null) throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementConsumptionUnreadable")).withCode("WIP_LEDGER_INVALID");
         Set<Long> ids = new TreeSet<>();
         Map<Long, BigDecimal> requestedBySfi = new HashMap<>();
         Map<Long, List<ProductionSettlementConsumption>> linesBySfi = new HashMap<>();
@@ -3025,7 +3020,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                     || !Objects.equals(settlement.getId(), line.getSettlementId())
                     || !Objects.equals(factoryId, line.getFactoryId())
                     || !Objects.equals(planId, line.getProductionPlanId())) {
-                throw new BusinessException(409, "撤回失败: 结单消耗行不属于当前工厂、计划或结单")
+                throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementConsumptionScopeMismatch"))
                         .withCode("WIP_SCOPE_INVALID");
             }
             if (!"SEMI_FINISHED".equals(line.getSourceType())) {
@@ -3033,45 +3028,46 @@ public class ReportReversalServiceImpl implements ReportReversalService {
             }
             if (line.getQuantity() == null || line.getQuantity().signum() <= 0
                     || line.getSemiFinishedInventoryId() == null) {
-                throw new BusinessException(409, "撤回失败: 结单半成品缺少库存行")
+                throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementStockRowMissing"))
                         .withCode("WIP_LEDGER_INVALID");
             }
             Long sfiId = line.getSemiFinishedInventoryId();
             ids.add(sfiId);
             if (reportSfiIds != null && reportSfiIds.contains(sfiId)) {
-                throw new BusinessException(409, "撤回失败: 同一半成品同时参与报工与结单恢复")
+                throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementStockUsedByBoth"))
                         .withCode("WIP_SCOPE_INVALID");
             }
             requestedBySfi.merge(sfiId, line.getQuantity(), BigDecimal::add);
             linesBySfi.computeIfAbsent(sfiId, ignored -> new ArrayList<>()).add(line);
         }
         for (Long id : ids) {
-            if (id == null) throw new BusinessException(409, "撤回失败: 结单半成品缺少库存行")
+            if (id == null) throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementStockRowMissing"))
                     .withCode("WIP_NOT_FOUND");
             SemiFinishedInventory sfi = wipRepo.findByIdForUpdate(id)
-                    .orElseThrow(() -> new BusinessException(409, "撤回失败: 结单半成品库存不存在: " + id)
+                    .orElseThrow(() -> new BusinessException(409, ErrorMessages.text("reportReversal.settlementStockMissing",
+                            "stock", String.valueOf(id)))
                             .withCode("WIP_NOT_FOUND"));
             if (!Objects.equals(factoryId, sfi.getFactoryId())) {
-                throw new BusinessException(403, "撤回失败: 结单半成品跨工厂")
+                throw new BusinessException(403, ErrorMessages.text("reportReversal.settlementStockCrossFactory"))
                         .withCode("WIP_SCOPE_INVALID");
             }
             assertNoOutstandingSample(factoryId, sfi);
             if (Optional.ofNullable(sfi.getAdjustmentQuantity()).orElse(BigDecimal.ZERO).signum() != 0) {
-                throw new BusinessException(409, "撤回失败: 结单半成品存在未归零盘点调整")
+                throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementStockAdjustment"))
                         .withCode("WIP_ADJUSTMENT_PRESENT");
             }
 
             BigDecimal requested = requestedBySfi.get(id);
             BigDecimal consumed = Optional.ofNullable(sfi.getConsumedQuantity()).orElse(BigDecimal.ZERO);
             if (consumed.compareTo(requested) < 0) {
-                throw new BusinessException(409, "撤回失败: 结单半成品消耗量超过库存已领量，无法证明完整反冲")
+                throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementConsumptionExceedsStock"))
                         .withCode("WIP_LEDGER_INCOMPLETE");
             }
 
             List<SemiFinishedInventoryTransaction> ledger = txnRepo
                     .findBySemiFinishedIdOrderByCreatedAtAsc(id);
             if (ledger == null) {
-                throw new BusinessException(409, "撤回失败: 无法读取结单半成品流水")
+                throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementLedgerUnreadable"))
                         .withCode("WIP_LEDGER_INVALID");
             }
             String currentSettlementPrefix = WipLedgerEntries.SETTLEMENT_CONSUMPTION_REF_PREFIX
@@ -3080,7 +3076,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
             for (ProductionSettlementConsumption line : linesBySfi.getOrDefault(id, List.of())) {
                 String expectedRef = currentSettlementPrefix + line.getId();
                 if (expectedQtyByRef.put(expectedRef, line.getQuantity().negate()) != null) {
-                    throw new BusinessException(409, "撤回失败: 结单半成品消耗行 ID 重复")
+                    throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementConsumptionDuplicateId"))
                             .withCode("WIP_LEDGER_INVALID");
                 }
             }
@@ -3088,7 +3084,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
             for (SemiFinishedInventoryTransaction txn : ledger) {
                 if (txn == null || !Objects.equals(factoryId, txn.getFactoryId())
                         || !Objects.equals(id, txn.getSemiFinishedId())) {
-                    throw new BusinessException(409, "撤回失败: 结单半成品流水跨工厂或库存行")
+                    throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementLedgerScopeMismatch"))
                             .withCode("WIP_SCOPE_INVALID");
                 }
                 String sourceRef = txn.getSourceRef();
@@ -3098,7 +3094,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                 if (sourceRef != null && sourceRef.startsWith(currentSettlementPrefix)) {
                     BigDecimal expectedQuantity = expectedQtyByRef.get(sourceRef);
                     if (expectedQuantity == null) {
-                        throw new BusinessException(409, "撤回失败: 结单半成品存在孤立 OUT 流水")
+                        throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementOutUnmatched"))
                                 .withCode("WIP_LEDGER_INVALID");
                     }
                     if (!SemiFinishedInventoryTransaction.TxnType.OUT.equals(txn.getTxnType())
@@ -3106,19 +3102,19 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                             .equals(txn.getSourceType())
                             || txn.getQuantity() == null
                             || txn.getQuantity().compareTo(expectedQuantity) != 0) {
-                        throw new BusinessException(409, "撤回失败: 结单半成品存在孤立、部分或方向错误的 OUT 流水")
+                        throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementOutInvalid"))
                                 .withCode("WIP_LEDGER_INVALID");
                     }
                     int matching = matchingByRef.merge(sourceRef, 1, Integer::sum);
                     if (matching > 1) {
-                        throw new BusinessException(409, "撤回失败: 结单半成品存在重复 OUT 配对")
+                        throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementOutDuplicate"))
                                 .withCode("WIP_LEDGER_INVALID");
                     }
                 }
             }
             for (String expectedRef : expectedQtyByRef.keySet()) {
             if (matchingByRef.getOrDefault(expectedRef, 0) != 1) {
-                    throw new BusinessException(409, "撤回失败: 结单半成品消耗与 OUT 流水不是一一配对")
+                    throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementOutNotOneToOne"))
                             .withCode("WIP_LEDGER_INCOMPLETE");
                 }
             }
@@ -3214,12 +3210,12 @@ public class ReportReversalServiceImpl implements ReportReversalService {
             return false;
         }
         if (!Objects.equals(factoryId, sfi.getFactoryId())) {
-            throw new BusinessException(403, "撤回失败: 结单半成品跨工厂")
+            throw new BusinessException(403, ErrorMessages.text("reportReversal.settlementStockCrossFactory"))
                     .withCode("WIP_SCOPE_INVALID");
         }
         BigDecimal consumed = sfi.getConsumedQuantity() != null ? sfi.getConsumedQuantity() : BigDecimal.ZERO;
         if (qty == null || qty.signum() <= 0 || consumed.compareTo(qty) < 0) {
-            throw new BusinessException(409, "撤回失败: 结单半成品消耗量超过已领量，无法完整反冲")
+            throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementConsumptionCannotReverse"))
                     .withCode("WIP_LEDGER_INCOMPLETE");
         }
         BigDecimal newConsumed = consumed.subtract(qty);
@@ -3357,7 +3353,8 @@ public class ReportReversalServiceImpl implements ReportReversalService {
             return;
         }
         if (!factoryId.equals(sfi.getFactoryId())) {
-            throw new BusinessException(403, "半成品库存工厂不匹配: " + sfiId);
+            throw new BusinessException(403, ErrorMessages.text("reportReversal.stockFactoryMismatch",
+                    "stock", String.valueOf(sfiId)));
         }
 
         List<SemiFinishedInventoryTransaction> allTxns =
@@ -3472,15 +3469,13 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         BigDecimal producedOnRecord = sfi.getProducedQuantity() != null
                 ? sfi.getProducedQuantity() : BigDecimal.ZERO;
         if (producedOnRecord.compareTo(ledgerInTotal) > 0) {
-            throw new BusinessException(409, String.format(
-                    "撤回失败: 半成品 %s 账面产出 %s, 而流水账里只记过 %s 的入库 —— "
-                            + "差额 %s 没有入库流水可冲销, 强行重算会把这批库存抹平",
-                    sfi.getIntermediateBatchNo(),
-                    producedOnRecord.stripTrailingZeros().toPlainString(),
-                    ledgerInTotal.stripTrailingZeros().toPlainString(),
-                    producedOnRecord.subtract(ledgerInTotal).stripTrailingZeros().toPlainString()))
+            throw new BusinessException(409, ErrorMessages.text("reportReversal.receiptQuantityGap",
+                    "stock", String.valueOf(sfi.getIntermediateBatchNo()),
+                    "produced", String.valueOf(producedOnRecord.stripTrailingZeros().toPlainString()),
+                    "receipts", String.valueOf(ledgerInTotal.stripTrailingZeros().toPlainString()),
+                    "difference", String.valueOf(producedOnRecord.subtract(ledgerInTotal).stripTrailingZeros().toPlainString())))
                     .withCode("WIP_LEDGER_INCOMPLETE")
-                    .withHint(WIP_LEDGER_GAP_HINT)
+                    .withHint(ErrorMessages.text("reportReversal.ledgerGapHint"))
                     .withSeverity("BLOCKING")
                     .withHintTarget(sfi.getIntermediateBatchNo());
         }
@@ -3551,29 +3546,31 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         }
         planGoods = live;
         if (batchLineageEdgeRepository == null) {
-            throw new BusinessException(503, "成品归属判断服务未就绪, 无法只撤回本批次的成品")
+            throw new BusinessException(503, ErrorMessages.text("reportReversal.goodsOwnershipUnavailable"))
                     .withCode("FG_OWNERSHIP_UNAVAILABLE")
-                    .withHint("请稍后重试; 仍不行请联系管理员");
+                    .withHint(ErrorMessages.text("reportReversal.retryOrContactHint"));
         }
         com.cretas.aims.service.quality.PlanGoodsOwnership.Ownership ownership =
                 com.cretas.aims.service.quality.PlanGoodsOwnership.attribute(
-                        batchLineageEdgeRepository, factoryId, planGoods, planBatches);
+                        batchLineageEdgeRepository, factoryId, planGoods, planBatches,
+                        RequestLocaleContext.currentLanguage());
         String why = ownership.outsidePlan() != null ? ownership.outsidePlan() : ownership.unknown();
         List<FinishedGoodsBatch> mine = new ArrayList<>();
         for (FinishedGoodsBatch fg : planGoods) {
             Set<Long> owners = ownership.of(fg);
             if (owners.contains(batchId) && owners.size() > 1 && why == null) {
-                why = "成品批 " + fg.getBatchNumber() + " 由本批次和同计划别的生产批次一起产出";
+                why = ErrorMessages.text("reportReversal.goodsShared", "batch", String.valueOf(fg.getBatchNumber()));
             }
             if (owners.contains(batchId)) {
                 mine.add(fg);
             }
         }
         if (why != null) {
-            throw new BusinessException(409, "撤回批次 " + batchId + " 时分不清同计划的成品哪些是它产出的: " + why)
+            throw new BusinessException(409, ErrorMessages.text("reportReversal.goodsOwnershipUnclear",
+                    "batch", String.valueOf(batchId),
+                    "reason", why))
                     .withCode("FG_OWNERSHIP_UNCLEAR")
-                    .withHint("同一计划有多个生产批次, 成品只能作废本批次产出的那部分; 请先补齐成品的生产批次来源 (血缘), "
-                            + "或联系管理员核对后再撤回")
+                    .withHint(ErrorMessages.text("reportReversal.goodsOwnershipUnclearHint"))
                     .withSeverity("BLOCKING")
                     .withHintTarget(String.valueOf(batchId));
         }
@@ -3586,15 +3583,17 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                 : txnRepo.sumBySourceType(factoryId, wip.getId(),
                         SemiFinishedInventoryTransaction.SourceType.QC_SAMPLE_CONSUMPTION);
         if (net != null && net.signum() < 0) {
-            throw sampleOutstanding("半成品 " + wip.getIntermediateBatchNo(), net.negate());
+            throw sampleOutstanding(ErrorMessages.text("reportReversal.sampleSemiFinished",
+                    "batch", String.valueOf(wip.getIntermediateBatchNo())), net.negate());
         }
     }
 
     private static BusinessException sampleOutstanding(String what, BigDecimal quantity) {
-        return new BusinessException(409, "撤回失败: " + what + " 已有抽样消耗 "
-                + quantity.stripTrailingZeros().toPlainString() + "，样品没有冲销前不能撤回产出")
+        return new BusinessException(409, ErrorMessages.text("reportReversal.sampleOutstanding",
+                "stock", what,
+                "quantity", String.valueOf(quantity.stripTrailingZeros().toPlainString())))
                 .withCode("QC_SAMPLE_OUTSTANDING")
-                .withHint("样品退回后先冲销抽样记录再撤回；样品已拆毁或送检时不能撤回这批产出")
+                .withHint(ErrorMessages.text("reportReversal.sampleOutstandingHint"))
                 .withSeverity("BLOCKING");
     }
 
@@ -3602,13 +3601,15 @@ public class ReportReversalServiceImpl implements ReportReversalService {
     private static List<FinishedGoodsBatch> refuseIfShipped(Long batchId, List<FinishedGoodsBatch> goods) {
         for (FinishedGoodsBatch fg : goods) {
             if (fg.getSampleConsumedQuantity() != null && fg.getSampleConsumedQuantity().signum() > 0) {
-                throw sampleOutstanding("成品 " + fg.getBatchNumber(), fg.getSampleConsumedQuantity());
+                throw sampleOutstanding(ErrorMessages.text("reportReversal.sampleFinished",
+                        "batch", String.valueOf(fg.getBatchNumber())), fg.getSampleConsumedQuantity());
             }
             if (fg.getShippedQuantity() != null && fg.getShippedQuantity().signum() > 0) {
-                throw new BusinessException(409, String.format(
-                        "批次 %d 的成品 %s 已出货, 无法整单撤回", batchId, fg.getBatchNumber()))
+                throw new BusinessException(409, ErrorMessages.text("reportReversal.batchGoodsShipped",
+                        "batch", String.valueOf(batchId),
+                        "stock", String.valueOf(fg.getBatchNumber())))
                         .withCode("FG_SHIPPED")
-                        .withHint("请确认出货记录后处理退货再申请撤回");
+                        .withHint(ErrorMessages.text("reportReversal.shippedHint"));
             }
         }
         return goods;

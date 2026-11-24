@@ -65,6 +65,10 @@ import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.spy;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @DisplayName("产品工序 Workflow 服务")
 @ExtendWith(MockitoExtension.class)
@@ -72,6 +76,65 @@ class ProductProcessWorkflowServiceImplTest {
 
     private static final String FACTORY_ID = "F001";
     private static final String PRODUCT_ID = "PT-PIG-TROTTER";
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"[]", "null"})
+    void emptyCanvasCanBeCheckedAndOnlyAMissingNodeListIsRejectedOnSave(String nodes) throws Exception {
+        var actualCatalog = new ProductProcessWorkflowCatalogValidator(null, null, null, null, null, null);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "completenessChecker",
+                new com.cretas.aims.service.validation.ProductProcessWorkflowCompletenessChecker(
+                        validator, actualCatalog, unitValidator, null, null, productTypeRepository, null));
+        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(
+                        new com.cretas.aims.controller.ProductProcessWorkflowController(service))
+                .setControllerAdvice(new com.cretas.aims.exception.GlobalExceptionHandler()).build();
+        String url = "/api/mobile/" + FACTORY_ID + "/product-process-workflows/" + PRODUCT_ID;
+        String json = "{\"nodes\":" + nodes + "}";
+        mvc.perform(post(url + "/completeness-check").contentType("application/json").content(json))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[?(@.code == 'FINISHED_OUTPUT_REQUIRED')].actionKey").isNotEmpty())
+                .andExpect(jsonPath("$.data[?(@.code == 'RAW_INPUT_REQUIRED')].actionKey").isNotEmpty());
+        if ("[]".equals(nodes)) {
+            when(repository.saveAndFlush(any(ProductProcessWorkflow.class))).thenAnswer(invocation -> {
+                ProductProcessWorkflow saved = invocation.getArgument(0);
+                saved.setId(91L);
+                saved.setLockVersion(0L);
+                return saved;
+            });
+            mvc.perform(put(url + "/draft").contentType("application/json").content(json))
+                    .andExpect(status().isOk());
+            ArgumentCaptor<ProductProcessWorkflow> saved = ArgumentCaptor.forClass(ProductProcessWorkflow.class);
+            verify(repository, org.mockito.Mockito.atLeastOnce()).saveAndFlush(saved.capture());
+            assertEquals("[]", saved.getValue().getNodesJson());
+            return;
+        }
+        mvc.perform(put(url + "/draft").contentType("application/json").content(json))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.errorCode").value("PRODUCT_PROCESS_WORKFLOW_EMPTY"))
+                .andExpect(jsonPath("$.actionHint").isNotEmpty());
+        verify(repository, never()).save(any());
+        verify(repository, never()).saveAndFlush(any());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"[]", "null"})
+    void publishingLegacyEmptyDraftReturnsBusinessRejection(String nodes) throws Exception {
+        ProductProcessWorkflowDTO definition = validDefinition();
+        ProductProcessWorkflow draft = entityFrom(definition);
+        draft.setNodesJson(nodes);
+        draft.setEdgesJson("[]");
+        draft.setViewportJson(new ObjectMapper().writeValueAsString(definition.getViewport()));
+        draft.setLockVersion(3L);
+        when(repository.findFirstByFactoryIdAndProductTypeIdAndStatusOrderByDefinitionVersionDesc(
+                FACTORY_ID, PRODUCT_ID, ProductProcessWorkflow.Status.DRAFT)).thenReturn(Optional.of(draft));
+
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> service.publish(FACTORY_ID, PRODUCT_ID, 3L, 77L));
+        assertEquals(422, error.getCode());
+        assertEquals("PRODUCT_PROCESS_WORKFLOW_EMPTY", error.getErrorCode());
+        assertFalse(error.getActionHint().isBlank());
+        verify(repository, never()).saveAndFlush(any());
+        verifyNoInteractions(workflowActivationService);
+    }
 
     @Mock
     private ProductProcessWorkflowRepository repository;

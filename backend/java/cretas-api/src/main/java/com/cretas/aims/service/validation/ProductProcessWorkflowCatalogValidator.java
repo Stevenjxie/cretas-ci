@@ -67,6 +67,7 @@ public class ProductProcessWorkflowCatalogValidator {
             String productTypeId,
             ProductProcessWorkflowDTO definition,
             boolean requireActiveBom) {
+        ProductProcessWorkflowValidator.requireCanvasNodes(definition);
         Map<String, ProductProcessWorkflowDTO.Node> nodesById = definition.getNodes().stream()
                 .collect(Collectors.toMap(
                         ProductProcessWorkflowDTO.Node::getId,
@@ -83,7 +84,7 @@ public class ProductProcessWorkflowCatalogValidator {
                     .orElseGet(() -> definition.getNodes().stream()
                             .filter(node -> "RAW_MATERIAL".equals(node.getKind()))
                             .findFirst()
-                            .orElse(definition.getNodes().getFirst()));
+                            .orElseGet(() -> definition.getNodes().getFirst()));
             mismatch(relatedMaterial, "Workflow 没有工序 Cell，无法验证产出目录绑定",
                     "请在原料与成品之间添加真实工序 Cell");
         }

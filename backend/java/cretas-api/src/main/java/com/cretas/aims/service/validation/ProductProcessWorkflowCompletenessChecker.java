@@ -124,7 +124,8 @@ public class ProductProcessWorkflowCompletenessChecker {
         graph.setVersion(submitted.getVersion());
         graph.setViewport(submitted.getViewport());
         graph.setEdges(submitted.getEdges());
-        graph.setNodes(submitted.getNodes().stream()
+        List<Node> submittedNodes = submitted.getNodes() == null ? List.of() : submitted.getNodes();
+        graph.setNodes(submittedNodes.stream()
                 .map(node -> node == null ? null : new Node(node.getId(), node.getKind(), node.getPosition(), node.getData()))
                 .toList());
         // Use the same normalized view as draft persistence, leaving the submitted/saved graph intact.

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { i18n, loadLocaleModule } from '@/i18n';
 import type { WorkflowBomSyncPreflight } from '../types';
 import {
   canPublishWorkflowWithBomSync,
@@ -7,6 +8,9 @@ import {
   seasoningAbsenceWarning,
   workflowBomSyncStatusTitle,
 } from '../workflowPublishGate';
+
+await loadLocaleModule('production');
+const t = (key: string) => i18n.global.t(key);
 
 function preflight(
   overrides: Partial<WorkflowBomSyncPreflight> = {},
@@ -52,8 +56,8 @@ describe('workflowPublishGate', () => {
       });
 
       expect(canPublishWorkflowWithBomSync(result)).toBe(false);
-      expect(workflowBomSyncBlockingIssues(result)).toEqual(result.missingItems);
-      expect(workflowBomSyncStatusTitle(result)).toContain('尚未执行发布');
+      expect(workflowBomSyncBlockingIssues(result, t)).toEqual(result.missingItems);
+      expect(workflowBomSyncStatusTitle(result, t)).toContain('尚未执行发布');
     },
   );
 
@@ -64,7 +68,7 @@ describe('workflowPublishGate', () => {
     });
 
     expect(canPublishWorkflowWithBomSync(result)).toBe(false);
-    expect(workflowBomSyncBlockingIssues(result)).toHaveLength(1);
+    expect(workflowBomSyncBlockingIssues(result, t)).toHaveLength(1);
   });
 
   it.each(['USER_INPUT_REQUIRED', 'CONFLICT'] as const)(

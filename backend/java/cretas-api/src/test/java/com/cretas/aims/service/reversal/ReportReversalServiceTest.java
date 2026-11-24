@@ -51,6 +51,9 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * SP2 ReportReversalService 单元测试。
@@ -121,6 +124,29 @@ class ReportReversalServiceTest {
         ReflectionTestUtils.setField(service, "productionPlanRepository", productionPlanRepository);
         lenient().when(reversalLogRepo.findByIdAndFactoryIdForUpdate(anyLong(), anyString()))
                 .thenAnswer(invocation -> reversalLogRepo.findById(invocation.getArgument(0)));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"en-US", "it-IT"})
+    void downstreamConflictIsLocalizedInHttpResponse(String language) throws Exception {
+        when(txnRepo.existsDownstreamConsumed(FACTORY_ID, String.valueOf(BATCH_ID))).thenReturn(true);
+        var controller = new com.cretas.aims.controller.ReportReversalController();
+        ReflectionTestUtils.setField(controller, "reversalService", service);
+        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new com.cretas.aims.exception.GlobalExceptionHandler()).build();
+        try (var ignored = com.cretas.aims.i18n.RequestLocaleContext.bind(language)) {
+            mvc.perform(post("/api/mobile/{factoryId}/processing/batches/{batchId}/reversal", FACTORY_ID, BATCH_ID)
+                            .requestAttr("userId", SUBMITTED_BY).contentType("application/json").content("{}"))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.errorCode").value("DOWNSTREAM_CONSUMED"))
+                    .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString(BATCH_ID.toString())))
+                    .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.not(
+                            org.hamcrest.Matchers.matchesPattern("(?s).*\\p{IsHan}.*"))))
+                    .andExpect(jsonPath("$.actionHint").isNotEmpty())
+                    .andExpect(jsonPath("$.actionHint").value(org.hamcrest.Matchers.not(
+                            org.hamcrest.Matchers.matchesPattern("(?s).*\\p{IsHan}.*"))));
+        }
+        verify(reversalLogRepo, never()).save(any());
     }
 
     // ==================== submitReversal ====================

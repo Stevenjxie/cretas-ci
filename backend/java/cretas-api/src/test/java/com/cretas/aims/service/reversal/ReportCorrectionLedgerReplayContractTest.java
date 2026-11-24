@@ -1,5 +1,6 @@
 package com.cretas.aims.service.reversal;
 
+import com.cretas.aims.i18n.ErrorMessages;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -37,17 +38,22 @@ class ReportCorrectionLedgerReplayContractTest {
     void directReversalHasAnActionableCorrectionConflict() throws IOException {
         String source = source();
         assertThat(source).contains("WIP_CORRECTION_REVERSAL_CONFLICT",
-                "请继续使用已审批的报工修正流程", ".withHintTarget(\"报工修正审批\")");
+                ".withHint(ErrorMessages.text(\"reportReversal.approvedCorrectionConflictHint\"))",
+                ".withHintTarget(\"报工修正审批\")");
+        assertThat(ErrorMessages.textIn("zh-CN", "reportReversal.approvedCorrectionConflictHint"))
+                .contains("请继续使用已审批的报工修正流程");
     }
 
     @Test
     void ordinaryAdjustStillUsesExistingMalformedLedgerBoundary() throws IOException {
         String source = source();
         int dedicated = source.indexOf("WipLedgerEntries.REPORT_CORRECTION_SOURCE_TYPE");
-        int malformed = source.indexOf("报工关联 ADJUST 不属于撤回集合");
+        int malformed = source.indexOf("malformedWipTransaction(ErrorMessages.text(\"reportReversal.reportAdjustmentOutsideReversal\")");
         assertThat(dedicated).isGreaterThan(0);
         assertThat(malformed).isGreaterThan(dedicated);
         assertThat(source).contains("WIP_LEDGER_INVALID");
+        assertThat(ErrorMessages.textIn("zh-CN", "reportReversal.reportAdjustmentOutsideReversal"))
+                .isEqualTo("报工关联 ADJUST 不属于撤回集合");
     }
 
     @Test

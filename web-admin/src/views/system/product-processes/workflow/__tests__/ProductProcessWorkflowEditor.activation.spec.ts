@@ -374,6 +374,40 @@ describe('ProductProcessWorkflowEditor activation controls', () => {
     expect(apiMocks.publishAndActivateProductProcessWorkflow).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['zh-CN', '未配置辅料', '自动同步并发布', '确认同步并发布', '当前没有配置辅料'],
+    ['en-US', 'No auxiliary ingredients configured', 'Sync and publish automatically', 'Confirm sync and publish', 'No auxiliary ingredients are configured'],
+    ['it-IT', 'Ingredienti ausiliari non configurati', 'Sincronizza e pubblica automaticamente', 'Conferma sincronizzazione e pubblicazione', 'Non sono configurati ingredienti ausiliari'],
+  ] as const)('localizes both republish confirmations in %s', async (locale, auxiliary, sync, confirm, body) => {
+    await setExplicitLocale(locale);
+    apiMocks.getProductProcessWorkflowActivation.mockResolvedValue({ success: true, data: activation('PT-A', 44, 1) });
+    apiMocks.getProductConfigurationReadiness.mockResolvedValue({
+      success: true,
+      data: { issues: [{ code: 'BOM_SEASONING_ABSENT', message: '当前没有配置辅料', severity: 'WARNING' }] },
+    });
+    apiMocks.getWorkflowBomSyncPreflight.mockResolvedValue({
+      success: true,
+      data: workflowBomPreflight('AUTO_MIGRATABLE'),
+    });
+    const wrapper = mountEditor();
+    try {
+      await flushPromises();
+      await wrapper.get('[data-testid="publish-workflow"]').trigger('click');
+      await flushPromises();
+      const calls = vi.mocked(ElMessageBox.confirm).mock.calls;
+      expect(calls).toHaveLength(2);
+      expect(calls[0][0]).toContain(body);
+      expect(calls[0][1]).toBe(auxiliary);
+      expect(calls[1][1]).toBe(sync);
+      expect(calls[1][2]).toMatchObject({ confirmButtonText: confirm });
+      if (locale !== 'zh-CN') expect(JSON.stringify(calls)).not.toMatch(/\p{Script=Han}/u);
+      expect(apiMocks.publishAndActivateProductProcessWorkflow).toHaveBeenCalledTimes(1);
+    } finally {
+      wrapper.unmount();
+      await setExplicitLocale(undefined);
+    }
+  });
+
   it('keeps publish available for a saved v2 draft while v1 is enabled', async () => {
     apiMocks.getProductProcessWorkflow.mockResolvedValue({
       success: true,

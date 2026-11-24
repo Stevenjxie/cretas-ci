@@ -2,6 +2,7 @@ package com.cretas.aims.service.validation;
 
 import com.cretas.aims.dto.ProductProcessWorkflowDTO;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.service.workflow.WorkflowActualIoSemantics;
 import com.cretas.aims.service.workflow.WorkflowPendingConfirmations;
 import org.springframework.stereotype.Component;
@@ -138,6 +139,7 @@ public class ProductProcessWorkflowValidator {
      * opens BOM configuration in the workflow-first product-definition state machine.
      */
     public void validateStructureComplete(ProductProcessWorkflowDTO definition) {
+        requireCanvasNodes(definition);
         validateForDraft(definition);
         long rawCount = definition.getNodes().stream()
                 .filter(node -> "RAW_MATERIAL".equals(node.getKind()))
@@ -509,6 +511,15 @@ public class ProductProcessWorkflowValidator {
 
     private boolean isBlank(String value) {
         return value == null || value.isBlank();
+    }
+
+    public static void requireCanvasNodes(ProductProcessWorkflowDTO definition) {
+        if (definition.getNodes() == null || definition.getNodes().isEmpty()) {
+            throw new BusinessException(422, ErrorMessages.text("workflowCanvas.empty"))
+                    .withCode("PRODUCT_PROCESS_WORKFLOW_EMPTY")
+                    .withHint(ErrorMessages.text("workflowCanvas.emptyHint"))
+                    .withSeverity("warning");
+        }
     }
 
     private void invalid(String message) {

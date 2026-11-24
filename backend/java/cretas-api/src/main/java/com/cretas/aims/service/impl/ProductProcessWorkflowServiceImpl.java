@@ -221,6 +221,8 @@ public class ProductProcessWorkflowServiceImpl implements ProductProcessWorkflow
             ProductProcessWorkflowDTO definition) {
         requireWorkflowOwner(factoryId, productTypeId);
         requireEditableGraph(factoryId, productTypeId, definition);
+        // An empty canvas stays a savable draft (autosave after clearing); only a missing node list is rejected.
+        if (definition.getNodes() == null) ProductProcessWorkflowValidator.requireCanvasNodes(definition);
         lockWorkflowOwner(factoryId, productTypeId);
         WorkflowActualIoSemantics.normalizeDraft(definition);
         validator.validateForDraft(definition);

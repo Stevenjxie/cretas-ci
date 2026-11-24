@@ -4,6 +4,8 @@ import com.cretas.aims.dto.quality.FactoryRecallDTO.MatchBasis;
 import com.cretas.aims.entity.ProductionBatch;
 import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
 import com.cretas.aims.entity.lineage.BatchLineageEdge;
+import com.cretas.aims.i18n.ErrorMessages;
+import com.cretas.aims.i18n.SupportedLocale;
 import com.cretas.aims.repository.lineage.BatchLineageEdgeRepository;
 import com.cretas.aims.repository.ProductionBatchRepository.RecallProducer;
 import com.cretas.aims.service.lineage.LineageEdgeRecorder;
@@ -36,6 +38,12 @@ public final class PlanGoodsOwnership {
      */
     public static Ownership attribute(BatchLineageEdgeRepository batchLineageEdgeRepository, String factoryId,
                                       List<FinishedGoodsBatch> goods, List<ProductionBatch> planBatches) {
+        return attribute(batchLineageEdgeRepository, factoryId, goods, planBatches, SupportedLocale.DEFAULT);
+    }
+
+    public static Ownership attribute(BatchLineageEdgeRepository batchLineageEdgeRepository, String factoryId,
+                                      List<FinishedGoodsBatch> goods, List<ProductionBatch> planBatches,
+                                      String language) {
         if (batchLineageEdgeRepository == null) {
             throw new IllegalStateException("血缘边仓储未注入，无法判断成品属于哪个生产批次");
         }
@@ -52,7 +60,8 @@ public final class PlanGoodsOwnership {
             Long source = LineageEdgeRecorder.NODE_PRODUCTION_BATCH.equals(edge.getSourceType())
                     ? parseLong(edge.getSourceId()) : null;
             if (source == null || !planIds.contains(source)) {
-                outsidePlan = "成品批 " + byId.get(edge.getTargetId()).getBatchNumber() + " 的血缘指向本计划以外的生产批次";
+                outsidePlan = ErrorMessages.textIn(language, "reportReversal.goodsLineageOutside",
+                        "batch", String.valueOf(byId.get(edge.getTargetId()).getBatchNumber()));
                 continue;
             }
             edges.computeIfAbsent(edge.getTargetId(), k -> new LinkedHashSet<>()).add(source);
@@ -64,7 +73,8 @@ public final class PlanGoodsOwnership {
             if (fromEdges != null) {
                 owners.put(fg.getId(), fromEdges);
             } else if (!edges.isEmpty()) {
-                unknown = "成品批 " + fg.getBatchNumber() + " 没有血缘记录而同计划别的成品有（血缘不全）";
+                unknown = ErrorMessages.textIn(language, "reportReversal.goodsLineageIncomplete",
+                        "batch", String.valueOf(fg.getBatchNumber()));
             } else if (planBatches.size() == 1) {
                 owners.put(fg.getId(), idSet(planBatches.get(0)));
             } else {
@@ -74,7 +84,8 @@ public final class PlanGoodsOwnership {
                 if (sameNumber != null) {
                     owners.put(fg.getId(), idSet(sameNumber));
                 } else {
-                    unknown = "成品批 " + fg.getBatchNumber() + " 没有血缘记录，批号也对不上本计划的任何生产批次";
+                    unknown = ErrorMessages.textIn(language, "reportReversal.goodsLineageUnmatched",
+                        "batch", String.valueOf(fg.getBatchNumber()));
                 }
             }
         }

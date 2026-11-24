@@ -2,12 +2,20 @@ package com.cretas.aims.i18n;
 
 import com.cretas.aims.enums.ErrorCode;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
@@ -17,6 +25,30 @@ import static org.mockito.Mockito.mockStatic;
 class ErrorMessagesCatalogContractTest {
     private static final Pattern PLACEHOLDER = Pattern.compile("\\{(\\w+)}");
     private static final Pattern CJK = Pattern.compile("[\\u3400-\\u9fff\\uff00-\\uffef\\u3000-\\u303f]");
+    private static final Pattern REVERSAL_KEY = Pattern.compile("\"(reportReversal\\.\\w+)\"");
+
+    @ParameterizedTest(name = "{0} {1}")
+    @MethodSource("reversalLanguagesAndKeys")
+    void everyReversalErrorKeyHasNativeText(String language, String key) {
+        String template = ErrorMessages.template(language, key);
+        assertThat(template).as("%s %s", language, key).isNotBlank();
+        assertThat(CJK.matcher(template).find()).as("%s %s", language, key).isFalse();
+        assertThat(placeholders(template)).isEqualTo(placeholders(ErrorMessages.template("zh-CN", key)));
+    }
+
+    static Stream<Arguments> reversalLanguagesAndKeys() throws IOException {
+        Path services = Path.of("src/main/java/com/cretas/aims/service");
+        Set<String> keys = new TreeSet<>();
+        for (String file : List.of("reversal/impl/ReportReversalServiceImpl.java", "quality/PlanGoodsOwnership.java")) {
+            REVERSAL_KEY.matcher(Files.readString(services.resolve(file))).results()
+                    .map(match -> match.group(1)).forEach(keys::add);
+        }
+        Set<String> catalogKeys = new TreeSet<>(ErrorMessages.keys("zh-CN"));
+        catalogKeys.removeIf(key -> !key.startsWith("reportReversal."));
+        assertThat(keys).isNotEmpty().isEqualTo(catalogKeys);
+        return Stream.of("en-US", "it-IT")
+                .flatMap(language -> keys.stream().map(key -> Arguments.of(language, key)));
+    }
 
     /** zh-CN text of every ErrorCode as it was before the catalog existed (verbatim copy of the old enum literals). */
     private static final Map<String, String> ERROR_CODE_ZH_BEFORE_CATALOG = Map.ofEntries(

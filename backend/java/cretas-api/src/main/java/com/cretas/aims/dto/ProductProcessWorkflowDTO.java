@@ -49,8 +49,8 @@ public class ProductProcessWorkflowDTO {
     @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     private boolean completenessAcknowledged;
 
+    // The completeness endpoint treats null as an empty canvas. Write paths validate it separately.
     @Valid
-    @NotNull
     private List<Node> nodes = new ArrayList<>();
 
     @Valid
