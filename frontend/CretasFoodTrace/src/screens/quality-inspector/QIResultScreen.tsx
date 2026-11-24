@@ -3,6 +3,7 @@
  * Quality Inspector - Inspection Result Screen
  */
 
+import { getIntlLocale } from '../../i18n/formatting';
 import React, { useEffect, useState } from 'react';
 import {
   View,
@@ -124,7 +125,7 @@ export default function QIResultScreen() {
           <View style={styles.divider} />
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>{t('result.inspectionTime')}</Text>
-            <Text style={styles.detailValue}>{new Date().toLocaleString('zh-CN')}</Text>
+            <Text style={styles.detailValue}>{new Date().toLocaleString(getIntlLocale())}</Text>
           </View>
           <View style={styles.divider} />
           <View style={styles.detailRow}>

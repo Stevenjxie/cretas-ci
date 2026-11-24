@@ -1,3 +1,4 @@
+import { getIntlLocale } from '../../i18n/formatting';
 import React, { useState, useEffect } from 'react';
 import { appAlert } from '../../components/ui/AppDialog';
 import { View, Text, ScrollView, TouchableOpacity, TextInput, StyleSheet, ActivityIndicator } from 'react-native';
@@ -355,7 +356,7 @@ const TeamBatchReportScreen: React.FC = () => {
             <View style={styles.timeRow}>
               <MaterialCommunityIcons name="clock-outline" size={16} color="#6B7280" />
               <Text style={styles.timeText}>
-                报工时间: {new Date().toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}（自动）
+                报工时间: {new Date().toLocaleString(getIntlLocale(), { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}（自动）
               </Text>
             </View>
 

@@ -14,6 +14,7 @@
  * @version 1.0.0
  * @since 2025-12-29
  */
+import { getIntlLocale } from '../../../i18n/formatting';
 import React, { useState, useCallback, useEffect } from 'react';
 import {
   View,
@@ -252,8 +253,8 @@ export default function AIScheduleGenerateScreen() {
               lineName: schedule.productionLineName ?? schedule.lineName ?? '产线未标明',
               lineId: schedule.productionLineId ?? '',
               workerCount: schedule.assignedWorkers ?? 0,
-              startTime: schedule.plannedStartTime ? new Date(schedule.plannedStartTime).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) : '-',
-              endTime: schedule.plannedEndTime ? new Date(schedule.plannedEndTime).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) : '-',
+              startTime: schedule.plannedStartTime ? new Date(schedule.plannedStartTime).toLocaleTimeString(getIntlLocale(), { hour: '2-digit', minute: '2-digit' }) : '-',
+              endTime: schedule.plannedEndTime ? new Date(schedule.plannedEndTime).toLocaleTimeString(getIntlLocale(), { hour: '2-digit', minute: '2-digit' }) : '-',
               dateRange: describeDateRange(schedule.dailyAllocations),
               daysText: describeDays(schedule.dailyAllocations),
               capacityText: describeCapacity(schedule.dailyAllocations),

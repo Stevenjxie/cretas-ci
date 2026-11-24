@@ -9,6 +9,7 @@
  * 违反 CLAUDE.md 核心原则 1「禁止降级处理 —— 不返回假数据，明确显示错误」。
  * 回归闸: src/__tests__/unit/screens/workshopSupervisorNoFabricatedDataContract.test.ts
  */
+import { getIntlLocale } from '../../../i18n/formatting';
 import React, { useState, useCallback, useEffect } from 'react';
 import {
   View,
@@ -121,7 +122,7 @@ function formatTime(iso?: string): string | undefined {
   if (!iso) return undefined;
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return undefined;
-  return d.toLocaleString('zh-CN', {
+  return d.toLocaleString(getIntlLocale(), {
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',

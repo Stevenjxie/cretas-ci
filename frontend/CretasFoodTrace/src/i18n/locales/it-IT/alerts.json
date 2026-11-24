@@ -1,0 +1,97 @@
+{
+  "exception": {
+    "title": "Avvisi di anomalia",
+    "activeAlerts": "Avvisi attivi",
+    "critical": "Critico",
+    "warning": "Avvertenza",
+    "info": "Avviso",
+    "total": "Totale",
+    "all": "Tutti",
+    "active": "Attivo",
+    "resolved": "Risolto",
+    "searchPlaceholder": "Cercare avvisi…",
+    "noAlerts": "Nessun avviso",
+    "refresh": "Aggiornare",
+    "resolveSuccess": "Avviso risolto",
+    "resolveFailed": "Impossibile risolvere l’avviso",
+    "cannotGetUserInfo": "Impossibile recuperare i dati utente. Accedere di nuovo.",
+    "cannotGetFactoryInfo": "Impossibile recuperare i dati dello stabilimento. Accedere di nuovo.",
+    "loadFailed": "Impossibile caricare l’elenco degli avvisi"
+  },
+  "types": {
+    "materialExpiry": "Scadenza materie prime",
+    "costOverrun": "Costi oltre budget",
+    "conversionAbnormal": "Tasso di conversione anomalo",
+    "equipmentFault": "Guasto attrezzatura",
+    "employeeLate": "Ritardo del dipendente"
+  },
+  "levels": {
+    "critical": "Critico",
+    "warning": "Avvertenza",
+    "info": "Avviso"
+  },
+  "status": {
+    "active": "Attivo",
+    "resolved": "Risolto",
+    "pending": "Da gestire"
+  },
+  "create": {
+    "title": "Segnalazione anomalia",
+    "step": "Fase {{current}}/{{total}}",
+    "step1Title": "Fase 1: che cosa è successo?",
+    "step2Title": "Fase 2: dettagli",
+    "step3Title": "Fase 3: confermare la segnalazione",
+    "exceptionTypes": {
+      "equipment": "Guasto attrezzatura",
+      "material": "Problema con le materie prime",
+      "safety": "Rischio per la sicurezza",
+      "other": "Altri problemi"
+    },
+    "describeIssue": "Descrivere il problema…",
+    "clickToTakePhoto": "Scattare foto (facoltativo)",
+    "type": "Tipo",
+    "description": "Descrizione",
+    "photo": "Foto",
+    "photoAdded": "Aggiunte {{count}} foto",
+    "photoAdded_one": "Aggiunta {{count}} foto",
+    "photoAdded_other": "Aggiunte {{count}} foto",
+    "previousStep": "Tornare indietro",
+    "nextStep": "Proseguire",
+    "confirmReport": "Confermare invio",
+    "selectType": "Selezionare un tipo",
+    "enterDescription": "Inserire una descrizione",
+    "selectExceptionType": "Selezionare il tipo di anomalia",
+    "cameraPermissionRequired": "Accesso alla fotocamera richiesto",
+    "submitSuccess": "Dati inviati",
+    "exceptionReported": "Anomalia segnalata. Attendere la presa in carico.",
+    "submitFailed": "Invio non riuscito",
+    "pleaseRetryLater": "Riprovare più tardi"
+  },
+  "time": {
+    "minutesAgo": "{{count}} minuti fa",
+    "minutesAgo_one": "{{count}} minuto fa",
+    "minutesAgo_other": "{{count}} minuti fa",
+    "hoursAgo": "{{count}} ore fa",
+    "hoursAgo_one": "{{count}} ora fa",
+    "hoursAgo_other": "{{count}} ore fa",
+    "daysAgo": "{{count}} giorni fa",
+    "daysAgo_one": "{{count}} giorno fa",
+    "daysAgo_other": "{{count}} giorni fa"
+  },
+  "equipment": {
+    "title": "Avvisi sulle attrezzature",
+    "equipmentName": "Nome attrezzatura",
+    "alertType": "Tipo di avviso",
+    "alertLevel": "Livello di avviso",
+    "alertTime": "Data e ora dell’avviso",
+    "resolveTime": "Data e ora di risoluzione",
+    "resolvedBy": "Addetto alla gestione",
+    "resolutionNotes": "Note di risoluzione"
+  },
+  "actions": {
+    "resolve": "Risolvere",
+    "ignore": "Ignorare",
+    "escalate": "Segnalare",
+    "viewDetails": "Vedere i dettagli"
+  }
+}

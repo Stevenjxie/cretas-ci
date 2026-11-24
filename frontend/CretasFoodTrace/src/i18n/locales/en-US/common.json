@@ -6,7 +6,16 @@
   "uncategorized": "Uncategorized",
   "pleaseSelect": "Please select",
   "cancel": "Cancel",
-  "confirm": "Confirm",
+  "confirm": {
+    "delete": "Are you sure you want to delete?",
+    "deleteTitle": "Confirm Delete",
+    "cancel": "Are you sure you want to cancel?",
+    "cancelTitle": "Confirm Cancel",
+    "save": "Are you sure you want to save?",
+    "submit": "Are you sure you want to submit?",
+    "unsavedChanges": "You have unsaved changes. Are you sure you want to leave?",
+    "logout": "Are you sure you want to log out?"
+  },
   "buttons": {
     "confirm": "Confirm",
     "cancel": "Cancel",
@@ -96,16 +105,6 @@
     "startDate": "Start Date",
     "endDate": "End Date",
     "dateRange": "Date Range"
-  },
-  "confirm": {
-    "delete": "Are you sure you want to delete?",
-    "deleteTitle": "Confirm Delete",
-    "cancel": "Are you sure you want to cancel?",
-    "cancelTitle": "Confirm Cancel",
-    "save": "Are you sure you want to save?",
-    "submit": "Are you sure you want to submit?",
-    "unsavedChanges": "You have unsaved changes. Are you sure you want to leave?",
-    "logout": "Are you sure you want to log out?"
   },
   "empty": {
     "list": "No data available",
@@ -423,6 +422,23 @@
         "success": "SUCCESS",
         "failed": "FAILED"
       }
+    },
+    "pushNotification": {
+      "title": "Push notification test",
+      "send": "Send test notification",
+      "sendSuccess": "Notification sent",
+      "sendFailed": "Could not send notification",
+      "permissionRequired": "Notification permission required",
+      "permissionDenied": "Notification permission denied"
+    },
+    "batchOperations": {
+      "title": "Bulk operations test",
+      "selectAll": "Select all",
+      "unselectAll": "Deselect all",
+      "deleteSelected": "Delete selected items",
+      "exportSelected": "Export selected items",
+      "selectedCount": "{{count}} items selected",
+      "noSelection": "No items selected"
     }
   },
   "traceability": {
@@ -580,6 +596,10 @@
     "required_help": "If download or installation fails, check your network and install permissions, then contact your administrator if needed.",
     "required_missing_url": "The server has not provided an install link. Contact your administrator, then recheck.",
     "required_open_failed": "The install link could not be opened. Check your network and try again, or contact your administrator."
+  },
+  "screenActions": {
+    "factoryHomeRetry": "Retry",
+    "qualityCheckRetry": "Retry",
+    "conversationClosed": "Success"
   }
 }
-

@@ -1,3 +1,4 @@
+import { getIntlLocale } from '../../i18n/formatting';
 import React, { useMemo, useState, useCallback } from 'react';
 import { View, StyleSheet, ScrollView, TouchableOpacity, Dimensions, Modal } from 'react-native';
 import { Text, Surface } from 'react-native-paper';
@@ -110,7 +111,7 @@ function formatNumber(value: number, compact = false): string {
   if (compact && Math.abs(value) >= 10000) {
     return (value / 10000).toFixed(1) + '万';
   }
-  return value.toLocaleString('zh-CN');
+  return value.toLocaleString(getIntlLocale());
 }
 
 /**

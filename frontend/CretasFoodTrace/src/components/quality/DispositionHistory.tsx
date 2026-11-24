@@ -1,3 +1,4 @@
+import { getIntlLocale } from '../../i18n/formatting';
 import React, { useState, useEffect } from 'react';
 import { View, StyleSheet, ScrollView } from 'react-native';
 import {
@@ -88,7 +89,7 @@ export const DispositionHistory: React.FC<DispositionHistoryProps> = ({
    */
   const formatDateTime = (dateStr: string): string => {
     const date = new Date(dateStr);
-    return date.toLocaleString('zh-CN', {
+    return date.toLocaleString(getIntlLocale(), {
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',

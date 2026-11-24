@@ -1,3 +1,4 @@
+import { getIntlLocale } from '../../i18n/formatting';
 import React, { useState, useCallback } from 'react';
 import { View, StyleSheet, ScrollView, RefreshControl, Alert } from 'react-native';
 import {
@@ -360,12 +361,12 @@ export default function AttendanceHistoryScreen() {
     setEditingRecord(record);
     setEditingClockIn(
       record.checkInTime
-        ? record.checkInTime.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+        ? record.checkInTime.toLocaleTimeString(getIntlLocale(), { hour: '2-digit', minute: '2-digit' })
         : ''
     );
     setEditingClockOut(
       record.checkOutTime
-        ? record.checkOutTime.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+        ? record.checkOutTime.toLocaleTimeString(getIntlLocale(), { hour: '2-digit', minute: '2-digit' })
         : ''
     );
     setEditReason('');
@@ -514,7 +515,7 @@ export default function AttendanceHistoryScreen() {
                   onPress={() => setShowStartPicker(true)}
                   style={styles.dateChip}
                 >
-                  {startDate.toLocaleDateString('zh-CN')}
+                  {startDate.toLocaleDateString(getIntlLocale())}
                 </Chip>
               </View>
 
@@ -531,7 +532,7 @@ export default function AttendanceHistoryScreen() {
                   onPress={() => setShowEndPicker(true)}
                   style={styles.dateChip}
                 >
-                  {endDate.toLocaleDateString('zh-CN')}
+                  {endDate.toLocaleDateString(getIntlLocale())}
                 </Chip>
               </View>
             </View>
@@ -654,14 +655,14 @@ export default function AttendanceHistoryScreen() {
               paginatedRecords.map((record) => (
                 <DataTable.Row key={record.id}>
                   <DataTable.Cell>
-                    {record.date.toLocaleDateString('zh-CN', {
+                    {record.date.toLocaleDateString(getIntlLocale(), {
                       month: '2-digit',
                       day: '2-digit',
                     })}
                   </DataTable.Cell>
                   <DataTable.Cell>
                     {record.checkInTime
-                      ? record.checkInTime.toLocaleTimeString('zh-CN', {
+                      ? record.checkInTime.toLocaleTimeString(getIntlLocale(), {
                           hour: '2-digit',
                           minute: '2-digit',
                         })
@@ -669,7 +670,7 @@ export default function AttendanceHistoryScreen() {
                   </DataTable.Cell>
                   <DataTable.Cell>
                     {record.checkOutTime
-                      ? record.checkOutTime.toLocaleTimeString('zh-CN', {
+                      ? record.checkOutTime.toLocaleTimeString(getIntlLocale(), {
                           hour: '2-digit',
                           minute: '2-digit',
                         })
@@ -740,7 +741,7 @@ export default function AttendanceHistoryScreen() {
           <Dialog.Title>{t('attendance.history.editDialog.title')}</Dialog.Title>
           <Dialog.Content>
             <Text variant="bodyMedium" style={styles.dialogDescription}>
-              {t('attendance.history.editDialog.modifyDate')}{editingRecord?.date.toLocaleDateString('zh-CN')}
+              {t('attendance.history.editDialog.modifyDate')}{editingRecord?.date.toLocaleDateString(getIntlLocale())}
             </Text>
 
             <TextInput

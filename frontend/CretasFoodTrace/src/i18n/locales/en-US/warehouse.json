@@ -15,7 +15,8 @@
       "todayInbound": "Today Inbound",
       "todayOutbound": "Today Outbound",
       "pendingOutbound": "Pending Outbound",
-      "alertCount": "Stock Alerts"
+      "alertCount": "Stock Alerts",
+      "pendingInbound": "Awaiting receipt"
     },
     "units": {
       "kg": "kg",
@@ -28,7 +29,8 @@
       "quantity": "Quantity",
       "urgent": "[Urgent]",
       "startPacking": "Start Packing",
-      "finishPacking": "Finish Packing"
+      "finishPacking": "Finish Packing",
+      "startShipping": "Start shipping"
     },
     "inboundTask": {
       "supplier": "Supplier",
@@ -391,11 +393,11 @@
     "batchIdentityMismatch": "The batch does not belong to the current factory; data was not shown.",
     "traceBatchNumberMissing": "This batch has no valid batch number for traceability.",
     "traceIdentityMismatch": "The trace response belongs to another factory; data was not shown.",
-  "loadInventoryDetailFailed": "Inventory details failed to load. Retry.",
-  "loadTraceFailed": "Traceability data failed to load. Retry.",
-  "printIdentityMismatch": "The label response does not match the current batch or factory; printing was cancelled",
-  "printLabelUnavailable": "No trusted label QR code is available; printing was cancelled. Retry.",
-  "parentNavigationUnavailable": "Recall management is unavailable right now. Go back and retry."
+    "loadInventoryDetailFailed": "Inventory details failed to load. Retry.",
+    "loadTraceFailed": "Traceability data failed to load. Retry.",
+    "printIdentityMismatch": "The label response does not match the current batch or factory; printing was cancelled",
+    "printLabelUnavailable": "No trusted label QR code is available; printing was cancelled. Retry.",
+    "parentNavigationUnavailable": "Recall management is unavailable right now. Go back and retry."
   },
   "profile": {
     "title": "My Profile",
@@ -507,7 +509,14 @@
   "outbound": {
     "title": "Outbound Management",
     "headerSubtitle": "Pending {{pending}} | Today Outbound {{weight}} kg",
-    "loading": "Loading...",
+    "loading": {
+      "title": "Loading Management",
+      "loading": "Loading...",
+      "vehicleInfo": "Vehicle Information",
+      "loadedItems": "Loaded Items",
+      "confirmLoading": "Confirm Loading",
+      "success": "Loading completed"
+    },
     "loadingData": "Loading outbound data...",
     "notice": "Sorted by dispatch time, prioritize urgent orders",
     "actions": {
@@ -577,14 +586,6 @@
       "vehicle": "Vehicle",
       "confirmShip": "Confirm Ship",
       "success": "Shipped successfully"
-    },
-    "loading": {
-      "title": "Loading Management",
-      "loading": "Loading...",
-      "vehicleInfo": "Vehicle Information",
-      "loadedItems": "Loaded Items",
-      "confirmLoading": "Confirm Loading",
-      "success": "Loading completed"
     },
     "tracking": {
       "title": "Logistics Tracking",
@@ -866,8 +867,8 @@
     "movingAvgPrice": "Moving average price",
     "status": "Inventory status",
     "statusUnavailable": "No reliable stock threshold",
-  "totalFromApi": "Actual stock total for one matching unit",
-  "loadedSummary": "Actual total for loaded batches",
+    "totalFromApi": "Actual stock total for one matching unit",
+    "loadedSummary": "Actual total for loaded batches",
     "mixedUnits": "Different units; shown separately",
     "unknownUnit": "Unit unknown",
     "unassignedLocation": "Location not registered",
@@ -911,5 +912,49 @@
     "expiryDate": "Expiry Date",
     "unitCost": "Unit Cost",
     "storageLocation": "Location"
+  },
+  "conversion": {
+    "title": "Conversion rate analysis",
+    "subtitle": "AI analysis of production efficiency",
+    "period": {
+      "today": "Today",
+      "week": "This week",
+      "month": "This month",
+      "quarter": "Quarter"
+    },
+    "mainCard": {
+      "title": "Overall conversion rate this month",
+      "aiTag": "AI analysis",
+      "comparedToLastMonth": "Compared with last month",
+      "industryAvg": "Industry average",
+      "target": "Set target",
+      "gap": "Gap"
+    },
+    "categoryAnalysis": "Conversion rate by category",
+    "input": "Input quantity",
+    "output": "Output quantity",
+    "exceed": "Above target",
+    "belowIndustry": "Below industry average",
+    "meetTarget": "Target met",
+    "excellent": "Excellent",
+    "lossAnalysis": "Loss analysis",
+    "normalLoss": "Normal loss",
+    "abnormalLoss": "Abnormal loss",
+    "abnormalDetails": "Abnormal loss details",
+    "trendAnalysis": "Conversion rate trend",
+    "actualRate": "Actual conversion rate",
+    "targetLine": "Target line (93%)",
+    "industryLine": "Industry average (91%)",
+    "aiOptimization": "AI optimization suggestions",
+    "smartAnalysis": "Smart analysis",
+    "aiAnalyzedAt": "Analyzed by AI at {{time}}",
+    "generateReport": "Generate report",
+    "supplierImpact": "Supplier impact analysis",
+    "grade": "Grade {{grade}}",
+    "conversionRate": "Conversion rate for supplied materials",
+    "qualityRate": "Quality inspection pass rate",
+    "sharePercent": "Share of supply",
+    "exportReport": "Export report",
+    "deepAnalysis": "In-depth AI analysis"
   }
 }

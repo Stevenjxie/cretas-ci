@@ -510,7 +510,6 @@
     "notConfigured": "暂未配置",
     "infoText": "点击原料卡片查看详情并配置转换率",
     "materialList": "原料列表",
-    "empty": "暂无数据",
     "errors": {
       "noFactory": "无法获取工厂信息，请重新登录"
     },

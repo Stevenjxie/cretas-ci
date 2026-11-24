@@ -6,7 +6,11 @@
   "uncategorized": "未分类",
   "pleaseSelect": "请选择",
   "cancel": "取消",
-  "confirm": "确认",
+  "screenActions": {
+    "factoryHomeRetry": "Retry",
+    "qualityCheckRetry": "重试",
+    "conversationClosed": "成功"
+  },
   "buttons": {
     "confirm": "确认",
     "cancel": "取消",

@@ -8,6 +8,7 @@
  * - 操作按钮：手动计数、验证标签、暂停/恢复、结束会话
  */
 
+import { getIntlLocale } from '../../i18n/formatting';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
@@ -501,7 +502,7 @@ export function WorkstationMonitorScreen() {
               <Text style={styles.resultLabel}>时间:</Text>
               <Text style={styles.resultValue}>
                 {workstation.frameStats.lastFrameTime
-                  ? new Date(workstation.frameStats.lastFrameTime).toLocaleTimeString('zh-CN')
+                  ? new Date(workstation.frameStats.lastFrameTime).toLocaleTimeString(getIntlLocale())
                   : '--'}
               </Text>
             </View>

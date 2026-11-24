@@ -1,3 +1,4 @@
+import { getIntlLocale } from '../../i18n/formatting';
 import React, { useState, useCallback, useMemo } from 'react';
 import {
   View,
@@ -663,7 +664,7 @@ export default function KPIReportScreen() {
 
           {/* Update time */}
           <Text style={styles.updateTime}>
-            更新时间: {kpiData?.updatedAt ? new Date(kpiData.updatedAt).toLocaleString('zh-CN') : '--'}
+            更新时间: {kpiData?.updatedAt ? new Date(kpiData.updatedAt).toLocaleString(getIntlLocale()) : '--'}
           </Text>
         </ScrollView>
       ) : (

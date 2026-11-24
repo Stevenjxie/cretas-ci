@@ -1,0 +1,965 @@
+{
+  "home": {
+    "title": "Area operativa di magazzino",
+    "headerSubtitle": "Ricevimenti di oggi: {{inbound}} | Da spedire: {{pending}}",
+    "tabs": {
+      "outbound": "Attività di spedizione",
+      "inbound": "Attività di ricevimento"
+    },
+    "sections": {
+      "todayOutbound": "Spedizioni di oggi, per ora di partenza",
+      "todayInbound": "Ricevimenti previsti oggi",
+      "viewAll": "Visualizzare tutto >"
+    },
+    "stats": {
+      "todayInbound": "Ricevimenti di oggi",
+      "pendingInbound": "Da ricevere",
+      "pendingOutbound": "Da spedire",
+      "alertCount": "Avvisi sulle scorte"
+    },
+    "units": {
+      "kg": "kg",
+      "orders": "ordini",
+      "items": "voci"
+    },
+    "outboundTask": {
+      "customer": "Cliente",
+      "product": "Prodotto",
+      "quantity": "Quantità",
+      "urgent": "[Urgente]",
+      "startPacking": "Avviare l’imballaggio",
+      "startShipping": "Avviare spedizione",
+      "finishPacking": "Completare imballo"
+    },
+    "inboundTask": {
+      "supplier": "Fornitore",
+      "goods": "Merce",
+      "expectedQuantity": "Quantità prevista",
+      "confirmInbound": "Confermare ricezione",
+      "finishInbound": "Completare ricezione",
+      "inboundTime": "Ora di ricevimento"
+    },
+    "status": {
+      "waiting": "Da imballare",
+      "packing": "Imballaggio in corso",
+      "packed": "Imballato",
+      "shipped": "Spedito",
+      "pending": "Da ricevere",
+      "arrived": "Arrivato",
+      "inspecting": "In controllo",
+      "completed": "Ricevuto"
+    },
+    "alerts": {
+      "title": "Avvisi sulle scorte",
+      "safetyStock": "Scorta di sicurezza",
+      "expiring": "In scadenza"
+    },
+    "tempMonitor": {
+      "noData": "Nessun dato di temperatura",
+      "title": "Monitoraggio temperatura",
+      "online": "Online",
+      "offline": "Offline",
+      "normal": "Normale",
+      "warning": "Avvertenza",
+      "error": "Anomalia"
+    },
+    "tempZones": {
+      "coldStorage": "Zona refrigerata",
+      "freezer": "Zona surgelati"
+    }
+  },
+  "inventory": {
+    "title": "Gestione delle scorte",
+    "headerSubtitle": "In magazzino: {{total}} tipi | Totale: {{weight}} kg",
+    "loading": "Caricamento…",
+    "quickActions": {
+      "check": "Contare le scorte",
+      "transfer": "Trasferire",
+      "location": "Ubicazione",
+      "expire": "Scaduto"
+    },
+    "search": {
+      "placeholder": "Cercare per materiale o lotto"
+    },
+    "filter": {
+      "all": "Tutti",
+      "fresh": "Fresco",
+      "frozen": "Surgelato",
+      "dry": "Prodotti secchi"
+    },
+    "card": {
+      "batch": "Lotto",
+      "location": "Ubicazione",
+      "status": "Stato",
+      "warning": "Allerta",
+      "updated": "Aggiornato",
+      "viewDetail": "Vedere i dettagli"
+    },
+    "warning": {
+      "expired": "Scaduto",
+      "expiringSoon": "Scade tra {{days}} giorni",
+      "expiring": "In scadenza",
+      "lowStock": "Scorte insufficienti",
+      "normal": "Normale"
+    },
+    "overview": {
+      "title": "Panoramica delle scorte",
+      "materialTypes": "Tipi di materiali",
+      "totalStock": "Scorte totali (kg)",
+      "stockValue": "Valore delle scorte",
+      "warningCount": "Numero di avvisi"
+    }
+  },
+  "inbound": {
+    "title": "Gestione dei ricevimenti",
+    "headerSubtitle": "Da confermare: {{pending}} | Ricevuti oggi: {{weight}} kg",
+    "create": {
+      "title": "Nuovo ricevimento",
+      "materialInfo": "Informazioni sul materiale",
+      "materialName": "Nome del materiale",
+      "materialType": "Tipo di materiale",
+      "supplier": "Fornitore",
+      "quantityPrice": "Quantità e prezzi",
+      "quantity": "Quantità (kg)",
+      "unitPrice": "Prezzo unitario (¥/kg)",
+      "qualityInfo": "Informazioni sulla conservazione",
+      "productionDate": "Data di produzione",
+      "expiryDate": "Scadenza",
+      "storageTemp": "Temperatura di conservazione",
+      "remarks": "Note",
+      "required": "*",
+      "placeholders": {
+        "materialName": "Inserire il nome del materiale",
+        "supplier": "Selezionare o inserire il fornitore",
+        "quantity": "0",
+        "unitPrice": "0.00",
+        "productionDate": "YYYY-MM-DD",
+        "expiryDate": "YYYY-MM-DD",
+        "storageTemp": "Es.: -2°C ~ 4°C",
+        "remarks": "Inserire le note"
+      },
+      "submit": "Registrare entrata",
+      "submitting": "Invio in corso…",
+      "cancel": "Annullare",
+      "success": "Operazione riuscita",
+      "successMessage": "Ricevimento registrato",
+      "confirm": "Confermare",
+      "alert": "Avviso",
+      "fillRequired": "Compilare i campi obbligatori",
+      "confirmSubmit": "Confermare l’invio",
+      "confirmMessage": "Creare questo ricevimento?"
+    },
+    "detail": {
+      "title": "Dettagli del ricevimento",
+      "loading": "Caricamento…",
+      "notFound": "Ricevimento non trovato",
+      "basicInfo": "Informazioni di base",
+      "qualityInfo": "Informazioni sulla conservazione",
+      "logisticsInfo": "Informazioni logistiche",
+      "supplier": "Fornitore",
+      "contact": "Referente",
+      "unitPrice": "Prezzo unitario",
+      "amount": "Importo",
+      "productionDate": "Data di produzione",
+      "expiryDate": "Scadenza",
+      "storageTemp": "Temperatura di conservazione",
+      "arrivalTime": "Ora di arrivo",
+      "vehicleNo": "Targa",
+      "driver": "Conducente",
+      "phone": "Telefono",
+      "remarks": "Note",
+      "back": "Tornare indietro",
+      "confirmInbound": "Confermare ricezione",
+      "confirmTitle": "Confermare ricezione",
+      "confirmMessage": "Confermare questo ricevimento?",
+      "cancel": "Annullare",
+      "confirm": "Confermare",
+      "success": "Operazione riuscita",
+      "successMessage": "Ricevimento confermato. Passare al controllo qualità.",
+      "status": {
+        "available": "Ricevuto",
+        "reserved": "Riservato",
+        "depleted": "Esaurito",
+        "expired": "Scaduto",
+        "pending": "In attesa di conferma"
+      }
+    },
+    "inspect": {
+      "title": "Controllo qualità",
+      "loading": "Caricamento…",
+      "notFound": "Dati del lotto non trovati",
+      "inspecting": "In controllo",
+      "material": "Materiale",
+      "supplier": "Fornitore",
+      "inspectionItems": "Voci del controllo qualità",
+      "progress": "{{current}}/{{total}}",
+      "items": {
+        "appearance": "Aspetto: colore normale, nessun corpo estraneo",
+        "smell": "Odore: nessun odore anomalo",
+        "temp": "Temperatura: conforme ai requisiti della catena del freddo",
+        "package": "Confezionamento",
+        "certificate": "Certificati: completi e validi"
+      },
+      "inspectionData": "Dati del controllo qualità",
+      "sampleWeight": "Peso del campione (kg)",
+      "actualTemp": "Temperatura rilevata (°C)",
+      "inspectionRemarks": "Note del controllo qualità",
+      "placeholders": {
+        "sampleWeight": "0",
+        "actualTemp": "-18",
+        "remarks": "Inserire le note del controllo…"
+      },
+      "reject": "Respingere",
+      "pass": "Approvare il lotto",
+      "passing": "Invio in corso…",
+      "alert": "Avviso",
+      "completeAll": "Completare tutte le verifiche",
+      "passTitle": "Controllo qualità superato",
+      "passMessage": "Approvare il lotto dopo il controllo qualità?",
+      "rejectTitle": "Controllo qualità non superato",
+      "rejectMessage": "Respingere il lotto dopo il controllo qualità?",
+      "cancel": "Annullare",
+      "confirm": "Confermare",
+      "success": "Operazione riuscita",
+      "passSuccess": "Controllo superato. Procedere allo stoccaggio.",
+      "rejectSuccess": "Lotto segnato come non conforme al controllo qualità",
+      "error": "Errore",
+      "invalidBatchId": "Impossibile inviare il controllo qualità: ID lotto non valido",
+      "notLoggedIn": "Accesso richiesto"
+    },
+    "putaway": {
+      "title": "Confermare stoccaggio",
+      "loading": "Caricamento…",
+      "notFound": "Dati del lotto non trovati",
+      "material": "Materiale",
+      "supplier": "Fornitore",
+      "quantity": "Quantità",
+      "storageTemp": "Temperatura di conservazione",
+      "selectLocation": "Selezionare l’ubicazione",
+      "recommend": "Consigliato",
+      "putawayQuantity": "Quantità da stoccare",
+      "quantityMismatch": "La quantità da stoccare è diversa da quella ricevuta",
+      "remarks": "Note",
+      "placeholders": {
+        "remarks": "Inserire le note sullo stoccaggio…"
+      },
+      "back": "Tornare indietro",
+      "confirm": "Confermare stoccaggio",
+      "confirming": "Invio in corso…",
+      "alert": "Avviso",
+      "selectLocationAlert": "Selezionare l’ubicazione di stoccaggio",
+      "confirmTitle": "Confermare stoccaggio",
+      "confirmMessage": "Stoccare la merce nell’ubicazione selezionata?",
+      "cancel": "Annullare",
+      "success": "Operazione riuscita",
+      "successMessage": "Stoccaggio completato",
+      "inspectPass": "Controllo qualità superato",
+      "inspectPending": "In attesa del controllo qualità"
+    },
+    "list": {
+      "title": "Gestione dei ricevimenti",
+      "headerSubtitle": "Da ricevere: {{pending}}",
+      "loading": "Caricamento…",
+      "newInbound": "Nuovo ricevimento",
+      "scanInbound": "Ricevere con scansione",
+      "search": "Cercare per lotto, materiale o fornitore",
+      "filter": {
+        "all": "Tutti",
+        "pending": "In attesa di conferma",
+        "inspecting": "In controllo",
+        "completed": "Completato"
+      },
+      "status": {
+        "pending": "In attesa di conferma",
+        "inspecting": "In controllo",
+        "putaway": "Da stoccare",
+        "completed": "Completato"
+      },
+      "actions": {
+        "confirmInbound": "Confermare ricezione",
+        "continueInspect": "Riprendere controllo",
+        "confirmPutaway": "Confermare stoccaggio",
+        "viewDetail": "Vedere i dettagli"
+      },
+      "material": "Materiale",
+      "supplier": "Fornitore",
+      "quantity": "Quantità",
+      "stats": {
+        "title": "Statistiche dei lotti caricati",
+        "inboundOrders": "Numero di ricevimenti",
+        "inboundWeight": "Subtotale in kg",
+        "supplierCount": "Fornitori",
+        "passRate": "Percentuale di lotti conformi"
+      }
+    }
+  },
+  "batch": {
+    "detail": {
+      "title": "Dettagli del lotto",
+      "loading": "Caricamento dei dettagli del lotto…",
+      "noData": "Nessun dato sul lotto",
+      "expiryUnknown": "Data di scadenza sconosciuta",
+      "expired": "Scaduto",
+      "daysRemainingShort": "giorni alla scadenza",
+      "daysUnit": "giorni",
+      "storageType": "Tipo di conservazione",
+      "movingAvgPrice": "Prezzo medio mobile",
+      "analysisUnavailable": "Nessun dato di analisi disponibile",
+      "consumptionUnavailable": "Nessun consumo registrato",
+      "print": "Stampare etichetta",
+      "printing": "Preparazione…",
+      "printFailed": "Stampa non riuscita. Controllare la stampante e riprovare.",
+      "statusLabel": "Stato della scadenza",
+      "status": {
+        "normal": "Normale",
+        "warning": "Scadenza vicina",
+        "danger": "Scaduto",
+        "expiringSoon": "In scadenza"
+      },
+      "daysRemaining": "Restano {{days}} giorni | Usare prima questo lotto",
+      "batchInfo": "Informazioni sul lotto",
+      "batchNumber": "Numero di lotto",
+      "materialName": "Nome del materiale",
+      "materialType": "Tipo di materiale",
+      "currentQty": "Quantità attuale",
+      "initialQty": "Quantità iniziale",
+      "consumed": "Consumato",
+      "timeInfo": "Date e orari",
+      "inboundDate": "Data di ricevimento",
+      "productionDate": "Data di produzione",
+      "shelfLife": "Durata di conservazione",
+      "expiryDate": "Data di scadenza",
+      "daysLater": "Tra {{days}} giorni",
+      "storageInfo": "Informazioni sullo stoccaggio",
+      "location": "Ubicazione",
+      "temperature": "Temperatura di conservazione",
+      "tempStatus": "Conforme",
+      "qualityGrade": "Classe di qualità",
+      "sourceInfo": "Provenienza",
+      "supplier": "Fornitore",
+      "inboundNumber": "Numero del ricevimento",
+      "inspector": "Addetto al controllo qualità",
+      "unitPrice": "Prezzo unitario",
+      "batchValue": "Valore del lotto",
+      "aiAnalysis": "Analisi qualità con AI",
+      "smartAnalysis": "Analisi intelligente",
+      "qualityScore": "Punteggio di qualità",
+      "qualityDetails": {
+        "freshness": "Freschezza",
+        "tempCompliance": "Conformità della temperatura",
+        "appearance": "Qualità dell’aspetto"
+      },
+      "correlationAnalysis": "Analisi dei fattori correlati",
+      "correlationFactors": {
+        "supplierRating": "Valutazione del fornitore",
+        "coldChain": "Controllo della catena del freddo",
+        "turnover": "Rotazione delle scorte",
+        "shelfLifePressure": "Rischio di scadenza",
+        "desc": {
+          "supplierA": "{{supplier}}, fornitore di classe A",
+          "tempControl": "Temperatura costante di {{temp}} per tutto il percorso",
+          "turnoverDays": "Rotazione: {{days}} giorni, media di settore: {{avgDays}} giorni",
+          "expiring": "Restano {{days}} giorni. Utilizzare al più presto.",
+          "good": "Restano {{days}} giorni. Il lotto è in buone condizioni."
+        }
+      },
+      "consumptionLog": "Registro dei consumi",
+      "currentStock": "Scorte attuali: {{qty}} kg",
+      "actions": {
+        "trace": "Consultare la traccia",
+        "expireHandle": "Gestire scadenza"
+      }
+    }
+  },
+  "messages": {
+    "loadFailed": "Impossibile caricare i dati del magazzino",
+    "loadInventoryFailed": "Impossibile caricare i dati delle scorte",
+    "unknownCustomer": "Cliente sconosciuto",
+    "unknownSupplier": "Fornitore sconosciuto",
+    "unknownMaterial": "Materiale sconosciuto",
+    "defaultLocation": "Ubicazione predefinita",
+    "toBeArranged": "Da programmare",
+    "loadBatchFailed": "Impossibile caricare le informazioni sul lotto",
+    "loadDetailFailed": "Impossibile caricare i dettagli del ricevimento",
+    "createFailed": "Impossibile registrare il ricevimento",
+    "submitInspectionFailed": "Impossibile inviare il controllo qualità",
+    "putawayFailed": "Impossibile registrare lo stoccaggio",
+    "loadListFailed": "Impossibile caricare l’elenco dei ricevimenti",
+    "loadBatchDetailFailed": "Impossibile caricare i dettagli del lotto",
+    "retry": "Riprovare",
+    "factoryUnavailable": "Impossibile verificare lo stabilimento attuale. Accedere di nuovo.",
+    "batchIdentityMissing": "Mancano gli identificativi del lotto o del materiale. Caricamento interrotto.",
+    "batchIdentityMismatch": "Il lotto non corrisponde allo stabilimento attuale. Dati non visualizzati.",
+    "traceBatchNumberMissing": "Impossibile risalire al lotto: manca un numero di lotto valido.",
+    "traceIdentityMismatch": "I dati di tracciabilità rimandano a un altro stabilimento. Dati non visualizzati.",
+    "loadInventoryDetailFailed": "Impossibile caricare i dettagli delle scorte. Riprovare.",
+    "loadTraceFailed": "Impossibile caricare i dati di tracciabilità. Riprovare.",
+    "printIdentityMismatch": "L’etichetta non corrisponde al lotto o allo stabilimento attuale. Stampa annullata.",
+    "printLabelUnavailable": "Nessun codice QR verificato per l’etichetta. Stampa annullata. Riprovare.",
+    "parentNavigationUnavailable": "Gestione dei richiami temporaneamente non disponibile. Tornare indietro e riprovare."
+  },
+  "profile": {
+    "title": "Profilo",
+    "loading": "Caricamento…",
+    "loadStatsError": "Impossibile caricare le statistiche",
+    "role": "Responsabile di magazzino",
+    "edit": "Modificare",
+    "todayStats": "Statistiche di oggi",
+    "stats": {
+      "inbound": "Ricevimento",
+      "outbound": "Ordine di uscita",
+      "check": "Inventario fisico",
+      "alert": "Anomalia"
+    },
+    "sections": {
+      "commonFeatures": "Collegamenti rapidi",
+      "systemFeatures": "Funzioni di sistema",
+      "helpFeedback": "Guida e feedback"
+    },
+    "menu": {
+      "ioStats": "Statistiche di entrata e uscita",
+      "operationLog": "Registro operazioni",
+      "checkRecord": "Registro inventari",
+      "expireHandle": "Gestire scadenza",
+      "settings": "Impostazioni",
+      "tempMonitor": "Monitoraggio temperatura",
+      "scan": "Aprire scansione",
+      "recall": "Gestione dei richiami",
+      "help": "Guida all’uso",
+      "feedback": "Feedback",
+      "about": "Informazioni",
+      "language": "Lingua"
+    },
+    "dialogs": {
+      "helpTitle": "Guida all’uso",
+      "helpMessage": "Funzione in sviluppo…",
+      "feedbackTitle": "Feedback",
+      "feedbackMessage": "Funzione in sviluppo…",
+      "aboutTitle": "Informazioni",
+      "aboutMessage": "Cretas AI Agent v1.0.0",
+      "logoutTitle": "Uscire",
+      "logoutMessage": "Uscire dall’account?",
+      "cancel": "Annullare",
+      "confirm": "Confermare"
+    },
+    "logout": "Uscire",
+    "version": "v1.0.0"
+  },
+  "settings": {
+    "title": "Impostazioni",
+    "sections": {
+      "general": "Impostazioni generali",
+      "notification": "Impostazioni delle notifiche",
+      "security": "Impostazioni di sicurezza",
+      "about": "Informazioni"
+    },
+    "language": "Lingua",
+    "theme": "Tema",
+    "fontSize": "Dimensione del testo",
+    "enableNotifications": "Attivare le notifiche",
+    "enableSound": "Attivare l’audio",
+    "changePassword": "Modificare la password",
+    "clearCache": "Svuotare la cache",
+    "version": "Versione",
+    "checkUpdate": "Verificare gli aggiornamenti"
+  },
+  "operationLog": {
+    "title": "Registro operazioni",
+    "headerSubtitle": "Consultare lo storico delle operazioni",
+    "loading": "Caricamento…",
+    "noLogs": "Nessuna operazione registrata",
+    "filter": {
+      "all": "Tutti",
+      "inbound": "Ricevimento",
+      "outbound": "Uscita merci",
+      "transfer": "Trasferimento",
+      "check": "Inventario fisico"
+    },
+    "search": "Cercare nelle operazioni",
+    "operation": "Operazione",
+    "operator": "Operatore",
+    "time": "Ora",
+    "details": "Dettagli"
+  },
+  "profileEdit": {
+    "title": "Modificare il profilo",
+    "loading": "Caricamento…",
+    "saving": "Salvataggio in corso…",
+    "save": "Salvare",
+    "cancel": "Annullare",
+    "fields": {
+      "avatar": "Foto del profilo",
+      "name": "Nome e cognome",
+      "email": "Indirizzo email",
+      "phone": "Telefono",
+      "department": "Reparto",
+      "position": "Posizione"
+    },
+    "placeholders": {
+      "name": "Inserire il nome",
+      "email": "Inserire un indirizzo email",
+      "phone": "Inserire il numero di telefono",
+      "department": "Inserire il reparto",
+      "position": "Inserire la posizione"
+    },
+    "success": "Salvataggio riuscito",
+    "error": "Salvataggio non riuscito"
+  },
+  "outbound": {
+    "title": "Gestione delle spedizioni",
+    "headerSubtitle": "Da gestire: {{pending}} | Uscite di oggi: {{weight}} kg",
+    "loading": {
+      "title": "Gestione del carico",
+      "loading": "Caricamento…",
+      "vehicleInfo": "Informazioni sul veicolo",
+      "loadedItems": "Colli caricati",
+      "confirmLoading": "Confermare il carico",
+      "success": "Carico completato"
+    },
+    "loadingData": "Caricamento delle spedizioni…",
+    "notice": "Ordini per orario di partenza. Dare priorità agli ordini urgenti.",
+    "actions": {
+      "loadingManage": "Gestione del carico",
+      "scanOutbound": "Uscita con scansione",
+      "startPacking": "Avviare l’imballaggio",
+      "continuePacking": "Riprendere l’imballo",
+      "confirmShip": "Confermare spedizione",
+      "viewLogistics": "Seguire la spedizione",
+      "viewDetails": "Vedere i dettagli"
+    },
+    "filter": {
+      "all": "Tutti",
+      "waiting": "Da imballare",
+      "packing": "Imballaggio in corso",
+      "ready": "Da spedire",
+      "shipped": "Spedito"
+    },
+    "status": {
+      "waiting": "Da imballare",
+      "packing": "Imballaggio in corso",
+      "ready": "Da spedire",
+      "shipped": "Spedito",
+      "delivered": "Consegnato"
+    },
+    "card": {
+      "orderNumber": "Numero d’ordine",
+      "urgent": "Urgente",
+      "customer": "Cliente",
+      "product": "Prodotto",
+      "quantity": "Quantità",
+      "dispatchBefore": "Spedire entro le {{time}}",
+      "packingProgress": "Imballaggio: {{progress}}",
+      "packed": "Imballato, da caricare",
+      "delivered": "Consegnato alle {{time}}"
+    },
+    "stats": {
+      "title": "Statistiche delle spedizioni di oggi",
+      "outboundOrders": "Numero di spedizioni",
+      "outboundWeight": "Peso della spedizione (kg)",
+      "customerCount": "Clienti",
+      "onTimeRate": "Percentuale di spedizioni puntuali"
+    },
+    "detail": {
+      "title": "Dettagli di spedizione",
+      "loading": "Caricamento…",
+      "basicInfo": "Informazioni di base",
+      "productInfo": "Informazioni sul prodotto",
+      "logisticsInfo": "Informazioni logistiche",
+      "back": "Tornare indietro"
+    },
+    "packing": {
+      "title": "Imballaggio",
+      "loading": "Caricamento…",
+      "selectBatch": "Selezionare il lotto",
+      "packingList": "Distinta di imballaggio",
+      "scannedItems": "Articoli scansionati",
+      "confirmPacking": "Confermare imballo",
+      "success": "Imballaggio completato"
+    },
+    "shipping": {
+      "title": "Confermare spedizione",
+      "loading": "Caricamento…",
+      "selectLogistics": "Selezionare il vettore",
+      "trackingNumber": "Numero di spedizione",
+      "driver": "Conducente",
+      "vehicle": "Veicolo",
+      "confirmShip": "Confermare spedizione",
+      "success": "Spedizione confermata"
+    },
+    "tracking": {
+      "title": "Tracciamento spedizione",
+      "loading": "Caricamento…",
+      "trackingNumber": "Numero di spedizione",
+      "logistics": "Vettore",
+      "status": "Stato",
+      "timeline": "Cronologia della spedizione"
+    }
+  },
+  "shared": {
+    "batchTrace": {
+      "title": "Tracciabilità del lotto",
+      "loading": "Caricamento…",
+      "batchNumber": "Numero di lotto",
+      "traceability": "Dati di tracciabilità",
+      "upstream": "Informazioni a monte",
+      "downstream": "Informazioni a valle",
+      "productionImpact": "Lotti di produzione interessati",
+      "qualityRecords": "Registro controlli",
+      "inbound": "Ricevimento",
+      "usage": "Consumo",
+      "shipment": "Uscita merci",
+      "events": "Registrazioni disponibili",
+      "noData": "Nessun dato di tracciabilità",
+      "noQualityRecords": "Nessun controllo qualità registrato",
+      "qualityUnavailable": "Il servizio di analisi dell’impatto sui materiali non fornisce il registro dei controlli qualità",
+      "partialFailure": "Alcuni dati di tracciabilità non sono stati caricati. Riprovare.",
+      "recall": "Gestione dei richiami",
+      "recallUnavailable": "Gestione dei richiami non disponibile",
+      "recallUnavailableHint": "Questo account di magazzino non può aprire la gestione dei richiami. Contattare il responsabile di magazzino."
+    },
+    "recall": {
+      "title": "Gestione dei richiami",
+      "loading": "Caricamento…",
+      "createRecall": "Avviare richiamo",
+      "recallList": "Elenco dei richiami",
+      "status": {
+        "pending": "Da gestire",
+        "processing": "In corso",
+        "completed": "Completato"
+      },
+      "reason": "Motivo del richiamo",
+      "affectedBatches": "Lotti interessati",
+      "actions": "Misure adottate"
+    },
+    "scanOperation": {
+      "title": "Operazioni con scansione",
+      "inbound": "Ricevere con scansione",
+      "outbound": "Uscita con scansione",
+      "transfer": "Trasferire con lettura",
+      "check": "Inventario con lettura",
+      "scanPrompt": "Scansionare il codice QR o a barre",
+      "scanSuccess": "Scansione riuscita",
+      "scanError": "Scansione non riuscita",
+      "invalidCode": "Codice QR non valido"
+    },
+    "alertList": {
+      "title": "Avvisi sulle scorte",
+      "headerSubtitle": "{{count}} avvisi da gestire",
+      "headerSubtitle_one": "{{count}} avviso da gestire",
+      "headerSubtitle_other": "{{count}} avvisi da gestire",
+      "loading": "Caricamento…",
+      "filter": {
+        "all": "Tutti",
+        "lowStock": "Scorte insufficienti",
+        "expiring": "In scadenza",
+        "expired": "Scaduto",
+        "tempAlert": "Anomalia di temperatura"
+      },
+      "types": {
+        "lowStock": "Scorte insufficienti",
+        "expiring": "In scadenza",
+        "expired": "Scaduto",
+        "tempAlert": "Anomalia di temperatura"
+      },
+      "handle": "Gestire",
+      "handled": "Gestito"
+    },
+    "alertHandle": {
+      "title": "Gestire l’avviso",
+      "loading": "Caricamento…",
+      "alertInfo": "Dettagli dell’avviso",
+      "alertType": "Tipo di avviso",
+      "handleAction": "Misure adottate",
+      "handleRemark": "Note sulla gestione",
+      "confirmHandle": "Confermare gestione",
+      "success": "Gestione confermata"
+    },
+    "conversion": {
+      "title": "Analisi della conversione",
+      "loading": "Caricamento…",
+      "sourceMaterial": "Materiale di origine",
+      "targetProduct": "Prodotto finale",
+      "conversionRate": "Tasso di conversione",
+      "analysis": "Relazione di analisi"
+    }
+  },
+  "tempMonitor": {
+    "title": "Monitoraggio temperatura",
+    "headerSubtitle": "Temperatura del magazzino in tempo reale",
+    "loading": "Caricamento…",
+    "zones": {
+      "coldStorage": "Zona refrigerata",
+      "freezer": "Zona surgelati",
+      "dry": "Zona a temperatura ambiente"
+    },
+    "status": {
+      "normal": "Normale",
+      "warning": "Avvertenza",
+      "error": "Anomalia",
+      "offline": "Offline"
+    },
+    "currentTemp": "Temperatura corrente",
+    "targetTemp": "Temperatura obiettivo",
+    "humidity": "Umidità",
+    "lastUpdate": "Ultimo aggiornamento",
+    "alerts": "Avvisi di temperatura",
+    "history": "Storico"
+  },
+  "locationManage": {
+    "title": "Gestione delle ubicazioni",
+    "headerSubtitle": "Gestire le ubicazioni di magazzino",
+    "loading": "Caricamento…",
+    "addLocation": "Aggiungere ubicazione",
+    "locationCode": "Codice ubicazione",
+    "locationType": "Tipo di ubicazione",
+    "capacity": "Capacità",
+    "utilization": "Tasso di utilizzo",
+    "status": {
+      "empty": "Libera",
+      "inUse": "In uso",
+      "full": "Piena",
+      "disabled": "Disabilitata"
+    },
+    "edit": "Modificare",
+    "delete": "Eliminare"
+  },
+  "inventoryTransfer": {
+    "title": "Trasferimento scorte",
+    "loading": "Caricamento…",
+    "sourceLocation": "Ubicazione di origine",
+    "targetLocation": "Ubicazione di destinazione",
+    "material": "Materiale",
+    "quantity": "Quantità",
+    "reason": "Motivo del trasferimento",
+    "confirmTransfer": "Confermare passaggio",
+    "success": "Trasferimento riuscito"
+  },
+  "inventoryCheck": {
+    "title": "Inventario fisico",
+    "loading": "Caricamento…",
+    "createCheck": "Avviare inventario",
+    "checkList": "Elenco degli inventari",
+    "status": {
+      "pending": "Da inventariare",
+      "checking": "In conteggio",
+      "completed": "Completato"
+    },
+    "checkType": {
+      "full": "Inventario completo",
+      "partial": "Inventario a campione",
+      "cycle": "Inventario ciclico"
+    },
+    "systemQty": "Quantità a sistema",
+    "actualQty": "Quantità effettiva",
+    "difference": "Differenza",
+    "confirmCheck": "Confermare inventario",
+    "success": "Inventario completato",
+    "error": "Errore",
+    "factoryNotFound": "Impossibile recuperare i dati dello stabilimento. Accedere di nuovo.",
+    "loadFailed": "Caricamento non riuscito",
+    "cannotLoadBatches": "Impossibile caricare i dati dei lotti. Riprovare più tardi.",
+    "hint": "Avviso",
+    "pleaseSelectBatch": "Selezionare prima un lotto",
+    "pleaseEnterValidQuantity": "Inserire una quantità effettiva valida",
+    "recordAdded": "Conteggio aggiunto",
+    "confirmDelete": "Confermare rimozione",
+    "confirmDeleteRecord": "Eliminare questa registrazione d’inventario?",
+    "pleaseAddAtLeastOneRecord": "Aggiungere almeno una registrazione d’inventario",
+    "partialFailed": "Salvataggio parziale",
+    "partialFailedMessage": "Registrazioni d’inventario salvate: {{saved}}/{{total}}\n\nRegistrazioni non salvate: {{failed}}. Controllare e riprovare.",
+    "checkComplete": "Inventario completato",
+    "checkCompleteMessage": "Registrazioni d’inventario salvate: {{count}}\n\nDifferenze sincronizzate con le giacenze.",
+    "checkCompleteMessage_one": "Salvata {{count}} registrazione d’inventario\n\nDifferenze sincronizzate con le giacenze.",
+    "checkCompleteMessage_other": "Salvate {{count}} registrazioni d’inventario\n\nDifferenze sincronizzate con le giacenze.",
+    "saveFailed": "Salvataggio non riuscito",
+    "saveError": "Errore nel salvataggio delle registrazioni d’inventario",
+    "statusNormal": "Normale",
+    "statusDeviation": "Scarto",
+    "statusAbnormal": "Anomalia",
+    "selectBatch": "Selezionare il lotto",
+    "batchNumber": "Numero di lotto",
+    "materialType": "Tipo di materiale:",
+    "systemQuantity": "Quantità a sistema:",
+    "actualQuantityLabel": "Quantità effettiva ({{unit}})",
+    "enterActualQuantityHint": "Inserire la quantità effettivamente contata",
+    "addRecord": "Aggiungere conteggio",
+    "checkRecords": "Registro inventari",
+    "batch": "Lotto",
+    "system": "Sistema",
+    "actual": "Effettivo",
+    "deleteLastRecord": "Eliminare ultima voce",
+    "summary": "Riepilogo",
+    "checkedBatches": "Lotti inventariati",
+    "surplusBatches": "Lotti con eccedenze",
+    "deficitBatches": "Lotti con ammanchi",
+    "saveCheckResult": "Salvare inventario"
+  },
+  "inventoryStats": {
+    "title": "Statistiche delle scorte",
+    "inventoryValue": "Valore delle scorte",
+    "totalInventoryValue": "Valore totale delle scorte",
+    "totalCost": "Costo totale",
+    "averageUnitPrice": "Prezzo medio unitario",
+    "statisticsDate": "Data di rilevazione",
+    "batchStatusDistribution": "Distribuzione dei lotti per stato",
+    "totalBatches": "Totale lotti",
+    "available": "Disponibile",
+    "reserved": "Riservato",
+    "depleted": "Esaurito",
+    "availableBatches": "Lotti disponibili",
+    "reservedBatches": "Lotti riservati",
+    "lowStockWarning": "Avviso di scorte insufficienti",
+    "batchNumber": "Numero di lotto",
+    "material": "Materiale",
+    "remaining": "Residuo",
+    "status": "Stato",
+    "urgent": "Urgente",
+    "warning": "Allerta",
+    "hint": "Avviso",
+    "viewAllComingSoon": "L’elenco completo dei lotti con scorte insufficienti sarà disponibile a breve",
+    "viewAllWarnings": "Vedere {{count}} avvisi",
+    "viewAllWarnings_one": "Vedere {{count}} avviso",
+    "viewAllWarnings_other": "Vedere {{count}} avvisi",
+    "allBatchesSufficient": "Tutti i lotti hanno scorte sufficienti"
+  },
+  "expireHandle": {
+    "title": "Gestione scadenze",
+    "headerSubtitle": "Gestire i materiali in scadenza o scaduti",
+    "loading": "Caricamento…",
+    "filter": {
+      "all": "Tutti",
+      "expiring": "In scadenza",
+      "expired": "Scaduto"
+    },
+    "daysRemaining": "Restano {{days}} giorni",
+    "expired": "Scaduto",
+    "handleAction": {
+      "consume": "Utilizzare per primo",
+      "discount": "Vendere con sconto",
+      "dispose": "Smaltire",
+      "return": "Rendere al fornitore"
+    },
+    "confirmHandle": "Confermare gestione",
+    "success": "Gestione confermata"
+  },
+  "ioStatistics": {
+    "title": "Statistiche di entrata e uscita",
+    "headerSubtitle": "Consultare il report dei movimenti di magazzino",
+    "loading": "Caricamento…",
+    "dateRange": "Intervallo di date",
+    "inboundStats": "Statistiche dei ricevimenti",
+    "outboundStats": "Statistiche delle uscite",
+    "totalInbound": "Quantità totale ricevuta",
+    "totalOutbound": "Quantità totale in uscita",
+    "netChange": "Variazione netta",
+    "trend": "Grafico delle tendenze",
+    "export": "Esportare"
+  },
+  "inventoryDetail": {
+    "title": "Dettagli delle scorte",
+    "loading": "Caricamento…",
+    "basicInfo": "Informazioni di base",
+    "stockInfo": "Informazioni sulle scorte",
+    "batchList": "Elenco dei lotti",
+    "operationLog": "Registro operazioni",
+    "materialName": "Nome del materiale",
+    "currentStock": "Scorte attuali",
+    "availableStock": "Scorte disponibili",
+    "reservedStock": "Scorte riservate",
+    "location": "Ubicazione",
+    "unitPrice": "Prezzo unitario",
+    "totalValue": "Valore totale",
+    "movingAvgPrice": "Prezzo medio mobile",
+    "status": "Stato delle scorte",
+    "statusUnavailable": "Nessuna soglia verificata per le scorte",
+    "totalFromApi": "Scorte effettive per unità di misura",
+    "loadedSummary": "Scorte effettive dei lotti caricati",
+    "mixedUnits": "Unità diverse, visualizzate separatamente",
+    "unknownUnit": "Unità sconosciuta",
+    "unassignedLocation": "Ubicazione non registrata",
+    "noData": "Nessun dettaglio sulle scorte"
+  },
+  "batchDetail": {
+    "title": "Dettagli del lotto",
+    "consumptionLog": "Registro dei consumi",
+    "currentStock": "Scorte attuali: {{qty}} kg",
+    "actions": {
+      "trace": "Consultare la traccia",
+      "expireHandle": "Gestire scadenza"
+    }
+  },
+  "orderDetail": {
+    "title": "Dettagli dell’ordine",
+    "loading": "Caricamento…",
+    "orderInfo": "Informazioni sull'ordine",
+    "customerInfo": "Informazioni sul cliente",
+    "productList": "Elenco dei prodotti",
+    "deliveryInfo": "Informazioni sulla consegna",
+    "paymentInfo": "Informazioni sul pagamento",
+    "orderStatus": "Stato dell'ordine",
+    "totalAmount": "Importo totale"
+  },
+  "conversion": {
+    "title": "Analisi del tasso di conversione",
+    "subtitle": "Analisi dell’efficienza produttiva con l’AI",
+    "period": {
+      "today": "Oggi",
+      "week": "Questa settimana",
+      "month": "Questo mese",
+      "quarter": "Trimestre"
+    },
+    "mainCard": {
+      "title": "Tasso di conversione complessivo del mese",
+      "aiTag": "Analisi AI",
+      "comparedToLastMonth": "Rispetto al mese scorso",
+      "industryAvg": "Media di settore",
+      "target": "Impostare obiettivo",
+      "gap": "Scostamento"
+    },
+    "categoryAnalysis": "Tasso di conversione per categoria",
+    "input": "Quantità in ingresso",
+    "output": "Quantità prodotta",
+    "exceed": "Sopra l’obiettivo",
+    "belowIndustry": "Sotto la media di settore",
+    "meetTarget": "Obiettivo raggiunto",
+    "excellent": "Eccellente",
+    "lossAnalysis": "Analisi delle perdite",
+    "normalLoss": "Perdite nella norma",
+    "abnormalLoss": "Perdite anomale",
+    "abnormalDetails": "Dettaglio delle perdite anomale",
+    "trendAnalysis": "Andamento del tasso di conversione",
+    "actualRate": "Tasso di conversione effettivo",
+    "targetLine": "Linea obiettivo (93%)",
+    "industryLine": "Media di settore (91%)",
+    "aiOptimization": "Suggerimenti di ottimizzazione dell’AI",
+    "smartAnalysis": "Analisi intelligente",
+    "aiAnalyzedAt": "Analisi AI alle {{time}}",
+    "generateReport": "Generare report",
+    "supplierImpact": "Analisi dell’impatto dei fornitori",
+    "grade": "Classe {{grade}}",
+    "conversionRate": "Tasso di conversione delle forniture",
+    "qualityRate": "Percentuale di lotti conformi",
+    "sharePercent": "Quota delle forniture",
+    "exportReport": "Esportare report",
+    "deepAnalysis": "Analisi approfondita con l’AI"
+  },
+  "finishedGoods": {
+    "title": "Scorte di prodotti finiti",
+    "loadFailed": "Impossibile caricare le scorte di prodotti finiti",
+    "empty": "Nessun prodotto finito in magazzino",
+    "status": {
+      "soldOut": "Esaurito",
+      "lowStock": "Scorte ridotte",
+      "sufficient": "Sufficiente"
+    },
+    "stats": {
+      "total": "Totale",
+      "available": "Disponibile",
+      "reserved": "Riservato"
+    },
+    "productionDate": "Data di produzione",
+    "expiryDate": "Scadenza",
+    "unitCost": "Costo unitario",
+    "storageLocation": "Ubicazione"
+  }
+}

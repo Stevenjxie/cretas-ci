@@ -510,7 +510,10 @@
     "notConfigured": "Not configured",
     "infoText": "Click material card to view details and configure conversion rates",
     "materialList": "Material List",
-    "empty": "No data",
+    "empty": {
+      "noRates": "No conversion rates yet",
+      "hint": "Click the \"+\" button at bottom right to add conversion rate"
+    },
     "errors": {
       "noFactory": "Unable to get factory info, please login again"
     },
@@ -521,10 +524,6 @@
       "materialTypes": "Material Types",
       "productTypes": "Product Types",
       "configured": "Configured"
-    },
-    "empty": {
-      "noRates": "No conversion rates yet",
-      "hint": "Click the \"+\" button at bottom right to add conversion rate"
     },
     "add": "Add Conversion Rate",
     "edit": "Edit Conversion Rate",
@@ -687,7 +686,7 @@
       "driver": "Driver",
       "driverPlaceholder": "e.g.: Zhang San",
       "vehicle": "Vehicle",
-      "vehiclePlaceholder": "e.g.: 京A12345",
+      "vehiclePlaceholder": "e.g.: AB12345",
       "notes": "Notes",
       "notesPlaceholder": "Optional notes"
     },
@@ -1380,6 +1379,169 @@
     "messages": {
       "loadFailed": "Load Failed",
       "factoryIdError": "Unable to get factory information"
+    }
+  },
+  "qualityAnalysis": {
+    "title": "Quality analysis",
+    "loadFailed": "Unable to load quality data",
+    "noTrendData": "No trend data",
+    "dayUnit": "Day",
+    "last7DaysTrend": "Trend over the last 7 days",
+    "days": "{{count}} days",
+    "days_one": "{{count}} day",
+    "days_other": "{{count}} days",
+    "averagePassRate": "Average pass rate",
+    "totalInspections": "Total inspections",
+    "passedBatches": "Conforming batches",
+    "failedBatches": "Nonconforming batches",
+    "passRateTrend": "Pass rate trend",
+    "detailedStats": "Detailed statistics",
+    "totalSampleSize": "Total samples",
+    "passCount": "Passed",
+    "failCount": "Failed",
+    "conditionalPass": "Conditional pass"
+  },
+  "schemaConfig": {
+    "title": "Form configuration center",
+    "subtitle": "Configure and manage form templates",
+    "stats": {
+      "total": "Form types",
+      "configured": "Configured",
+      "fieldCount": "Total fields"
+    },
+    "entityTypes": {
+      "QUALITY_CHECK": "Quality inspection form",
+      "MATERIAL_BATCH": "Raw material batch",
+      "PROCESSING_BATCH": "Production batch",
+      "SHIPMENT": "Shipment document",
+      "EQUIPMENT": "Equipment information",
+      "DISPOSAL_RECORD": "Disposal record",
+      "PRODUCT_TYPE": "Product type",
+      "PRODUCTION_PLAN": "Production plan",
+      "SCALE_DEVICE": "Weighing device",
+      "SCALE_PROTOCOL": "Weighing protocol",
+      "ISAPI_DEVICE": "ISAPI device",
+      "RAW_MATERIAL_TYPE": "Raw material type",
+      "PURCHASE_ORDER": "Purchase order"
+    },
+    "actions": {
+      "preview": "Preview",
+      "configure": "Configure",
+      "aiAdd": "Add with AI",
+      "aiModify": "Edit with AI"
+    },
+    "tabs": {
+      "fields": "Field list",
+      "form": "Form preview",
+      "analyze": "AI analysis"
+    },
+    "preview": {
+      "title": "Configuration: {{name}}",
+      "fieldCount": "Total: {{count}} fields",
+      "fieldCount_one": "Total: {{count}} field",
+      "fieldCount_other": "Total: {{count}} fields",
+      "formPreviewHint": "This preview may differ slightly from the actual form"
+    },
+    "fieldList": {
+      "required": "Required",
+      "type": "Type",
+      "component": "Component"
+    },
+    "analyze": {
+      "title": "AI form analysis",
+      "noSchema": "First select the form type to analyze",
+      "failed": "Analysis failed",
+      "failedMessage": "An error occurred during AI analysis. Try again later.",
+      "overallScore": "Overall score",
+      "usability": "Ease of use",
+      "validation": "Validation coverage",
+      "completeness": "Field coverage",
+      "structure": "Structure quality",
+      "summary": "Assessment summary",
+      "suggestions": "Optimization suggestions ({{count}})",
+      "suggestions_one": "Optimization suggestions ({{count}})",
+      "suggestions_other": "Optimization suggestions ({{count}})",
+      "expectedBenefit": "Expected benefit",
+      "applySelected": "Apply selection ({{count}})",
+      "applySelected_one": "Apply selection ({{count}})",
+      "applySelected_other": "Apply selection ({{count}})",
+      "reanalyze": "Run analysis again",
+      "empty": "Use the button below to have AI analyze the form structure and suggest improvements",
+      "start": "Start AI analysis",
+      "priority": {
+        "high": "High priority",
+        "medium": "Medium priority",
+        "low": "Low priority"
+      },
+      "type": {
+        "add_field": "Add field",
+        "modify_field": "Modify field",
+        "remove_field": "Remove field",
+        "reorder": "Reorder fields",
+        "validation": "Improve validation"
+      },
+      "applySuccess": "Improvements applied",
+      "applySuccessMessage": "Applied {{count}} optimization suggestions",
+      "applySuccessMessage_one": "Applied {{count}} optimization suggestion",
+      "applySuccessMessage_other": "Applied {{count}} optimization suggestions",
+      "applyFailed": "Unable to apply improvements",
+      "applyFailedMessage": "An error occurred while applying the suggested improvements"
+    },
+    "editField": {
+      "title": "Edit field",
+      "fieldTitle": "Field title",
+      "fieldTitlePlaceholder": "Enter the display name for this field",
+      "required": "Required",
+      "delete": "Delete",
+      "save": "Save",
+      "deleteConfirm": "Delete this field?",
+      "deleteSuccess": "Field deleted",
+      "saveSuccess": "Field updated",
+      "saveFailed": "Could not save"
+    },
+    "aiModify": {
+      "title": "Edit fields with AI",
+      "description": "Describe what you want to change",
+      "placeholder": "Example: Set the temperature range to −20 to 40 degrees",
+      "execute": "Apply changes",
+      "enterDescription": "Enter a description of the change",
+      "examples": "Example changes:",
+      "example1": "Make the quantity field required",
+      "example2": "Change the temperature range to 0–100",
+      "example3": "Add a unit hint to the weight field",
+      "success": "Changes applied",
+      "successMessage": "The form was updated as requested",
+      "failed": "Unable to apply changes",
+      "failedMessage": "An error occurred while AI was editing the fields. Try again."
+    },
+    "aiAdd": {
+      "title": "Add fields with AI",
+      "description": "Describe the fields you want to add",
+      "placeholder": "Example: Add a numeric shipping temperature field with a range of −30 to 30 degrees",
+      "generate": "Generate fields",
+      "previewTitle": "Preview generated fields ({{count}})",
+      "previewTitle_one": "Preview generated fields ({{count}})",
+      "previewTitle_other": "Preview generated fields ({{count}})",
+      "save": "Save to form",
+      "reject": "AI cannot process this request",
+      "rejectReason": "Reason for rejection",
+      "suggestion": "Suggested next steps",
+      "justificationLabel": "Explain why you still need to add the field",
+      "retry": "Try again",
+      "success": "Added successfully",
+      "successMessage": "Added {{count}} new fields",
+      "successMessage_one": "Added {{count}} new field",
+      "successMessage_other": "Added {{count}} new fields"
+    },
+    "version": {
+      "title": "Version history",
+      "current": "Current version",
+      "rollback": "Restore previous version"
+    },
+    "messages": {
+      "loadFailed": "Could not load",
+      "saveFailed": "Could not save",
+      "saveSuccess": "Saved successfully"
     }
   }
 }

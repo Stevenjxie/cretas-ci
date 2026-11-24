@@ -13,7 +13,7 @@ import { useTranslation } from "react-i18next";
 import * as Application from 'expo-application';
 import { WSProfileStackParamList } from "../../../types/navigation";
 import { useAuthStore } from "../../../store/authStore";
-import { useLanguageStore, LANGUAGE_NAMES, type SupportedLanguage } from "../../../store/languageStore";
+import { useLanguageStore, LANGUAGE_NAMES } from "../../../store/languageStore";
 import { getUserRole, ROLE_METADATA } from '../../../types/auth';
 
 const APP_VERSION = Application.nativeApplicationVersion;
@@ -46,7 +46,7 @@ export function WSProfileScreen() {
   const navigation = useNavigation<NavigationProp>();
   const { user, logout } = useAuthStore();
   const { t } = useTranslation('workshop');
-  const { language, setLanguage } = useLanguageStore();
+  const { language, cycleLanguage } = useLanguageStore();
   const insets = useSafeAreaInsets();
   const role = user ? getUserRole(user) : '';
   const roleName = role === 'workshop_supervisor'
@@ -54,11 +54,6 @@ export function WSProfileScreen() {
     : role === 'department_admin'
       ? t('profile.departmentAdminRole')
       : ROLE_METADATA[role]?.displayName || role || '-';
-
-  const toggleLanguage = () => {
-    const newLang: SupportedLanguage = language === 'zh-CN' ? 'en-US' : 'zh-CN';
-    setLanguage(newLang);
-  };
 
   const handleLogout = () => {
     // Rule 2: 退出弹窗带账号上下文
@@ -130,7 +125,7 @@ export function WSProfileScreen() {
             <MenuItem
               icon="translate"
               title={t('profile.menu.language') || '语言'}
-              onPress={toggleLanguage}
+              onPress={cycleLanguage}
               rightText={LANGUAGE_NAMES[language]}
               showArrow={false}
             />

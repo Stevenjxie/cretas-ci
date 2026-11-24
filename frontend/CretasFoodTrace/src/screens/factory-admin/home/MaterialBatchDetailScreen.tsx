@@ -2,6 +2,7 @@
  * 原材料批次详情页面
  * 显示单个原材料批次的详细信息
  */
+import { getIntlLocale } from '../../../i18n/formatting';
 import React, { useEffect, useState, useCallback } from 'react';
 import {
   View,
@@ -100,7 +101,7 @@ export function MaterialBatchDetailScreen() {
 
   const formatDate = (dateStr?: string): string => {
     if (!dateStr) return '-';
-    return new Date(dateStr).toLocaleDateString('zh-CN', {
+    return new Date(dateStr).toLocaleDateString(getIntlLocale(), {
       year: 'numeric',
       month: 'long',
       day: 'numeric',

@@ -1,7 +1,8 @@
+import { getIntlLocale } from '../i18n/formatting';
 // 日期格式化工具
 export const formatDate = (date: Date | string): string => {
   const d = new Date(date);
-  return d.toLocaleDateString('zh-CN', {
+  return d.toLocaleDateString(getIntlLocale(), {
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
@@ -10,7 +11,7 @@ export const formatDate = (date: Date | string): string => {
 
 export const formatDateTime = (date: Date | string): string => {
   const d = new Date(date);
-  return d.toLocaleString('zh-CN', {
+  return d.toLocaleString(getIntlLocale(), {
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',

@@ -1,5 +1,6 @@
 import { Platform } from 'react-native';
 import { REACT_APP_API_URL } from '@env';
+import { SUPPORTED_LANGUAGES } from '../i18n/locales';
 
 // API配置 - 使用本地Java Spring Boot后端
 // 注意：
@@ -55,7 +56,7 @@ export const APP_CONFIG = {
   NAME: '白垩纪AI Agent',
   VERSION: '1.0.0',
   COMPANY_CODE: 'CRETAS',
-  SUPPORTED_LANGUAGES: ['zh-CN'],
+  SUPPORTED_LANGUAGES,
 };
 
 // 权限配置

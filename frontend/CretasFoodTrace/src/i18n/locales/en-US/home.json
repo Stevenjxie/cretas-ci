@@ -768,7 +768,15 @@
       "available": "Available",
       "reserved": "Reserved",
       "depleted": "Depleted",
-      "expired": "Expired"
+      "expired": "Expired",
+      "usedUp": "Depleted",
+      "inStock": "In stock",
+      "fresh": "Fresh",
+      "frozen": "Frozen",
+      "producingReserved": "Reserved for production",
+      "scrapped": "Scrapped",
+      "inspecting": "Inspection in progress",
+      "defective": "Defective items"
     }
   },
   "formTemplate": {
@@ -891,7 +899,13 @@
       "reserved": "Reserved",
       "depleted": "Depleted",
       "expired": "Expired",
-      "frozen": "Frozen"
+      "frozen": "Frozen",
+      "usedUp": "Depleted",
+      "inStock": "In stock",
+      "producingReserved": "Reserved for production",
+      "scrapped": "Scrapped",
+      "inspecting": "Inspection in progress",
+      "defective": "Defective items"
     }
   },
   "aiAnalysis": {

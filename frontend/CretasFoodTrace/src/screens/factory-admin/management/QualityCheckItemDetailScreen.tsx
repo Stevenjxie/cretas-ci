@@ -7,6 +7,7 @@
  * @since 2026-01-22
  */
 
+import { getIntlLocale } from '../../../i18n/formatting';
 import React, { useState, useCallback, useEffect } from 'react';
 import {
   View,
@@ -370,7 +371,7 @@ const QualityCheckItemDetailScreen: React.FC = () => {
   // 格式化日期
   const formatDate = (dateStr?: string): string => {
     if (!dateStr) return '-';
-    return new Date(dateStr).toLocaleDateString('zh-CN', {
+    return new Date(dateStr).toLocaleDateString(getIntlLocale(), {
       year: 'numeric',
       month: 'long',
       day: 'numeric',
@@ -406,7 +407,7 @@ const QualityCheckItemDetailScreen: React.FC = () => {
           <Icon source="alert-circle" size={48} color="#e53e3e" />
           <Text style={styles.errorText}>{error || t('qualityCheckItemDetail.notFound', '质检项不存在')}</Text>
           <TouchableOpacity style={styles.retryBtn} onPress={loadItem}>
-            <Text style={styles.retryText}>{t('dispatcher-complete:common.retry', '重试')}</Text>
+            <Text style={styles.retryText}>{t('common:screenActions.qualityCheckRetry')}</Text>
           </TouchableOpacity>
         </View>
       </SafeAreaView>

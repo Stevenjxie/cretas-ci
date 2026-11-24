@@ -1,3 +1,4 @@
+import { getIntlLocale } from '../../i18n/formatting';
 import React, { useState, useCallback, useMemo } from 'react';
 import { View, StyleSheet, FlatList, RefreshControl, TouchableOpacity } from 'react-native';
 import { Text, Appbar, Searchbar, IconButton, SegmentedButtons } from 'react-native-paper';
@@ -110,7 +111,7 @@ export default function BatchListScreen() {
         <View style={styles.cardHeader}>
           <View>
             <Text variant="titleMedium" style={styles.batchNumber}>{item.batchNumber}</Text>
-            <Text variant="bodySmall" style={styles.timestamp}>{new Date(item.createdAt).toLocaleDateString('zh-CN')}</Text>
+            <Text variant="bodySmall" style={styles.timestamp}>{new Date(item.createdAt).toLocaleDateString(getIntlLocale())}</Text>
           </View>
           <BatchStatusBadge status={item.status as BatchStatus} size="small" />
         </View>

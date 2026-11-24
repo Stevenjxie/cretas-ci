@@ -19,6 +19,7 @@
  *   - Read-only display (no editing in mobile view, per RN best practice)
  *   - Shows loading/empty states
  */
+import { getIntlLocale } from '../../i18n/formatting';
 import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ActivityIndicator, ScrollView } from 'react-native';
 import { canvasApiClient, EffectiveField } from '../../services/api/canvasApiClient';
@@ -91,7 +92,7 @@ export const DynamicFieldsView: React.FC<Props> = ({
     if (field.type === 'boolean') return value ? '是' : '否';
     if (field.type === 'date' || field.type === 'datetime') {
       try {
-        return new Date(value).toLocaleString('zh-CN');
+        return new Date(value).toLocaleString(getIntlLocale());
       } catch {
         return String(value);
       }

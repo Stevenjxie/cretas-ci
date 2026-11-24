@@ -1,3 +1,4 @@
+import { getIntlLocale } from '../../../i18n/formatting';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { ActivityIndicator, Appbar, Divider, TextInput } from 'react-native-paper';
@@ -66,7 +67,7 @@ function formatQty(value?: number | null, unit?: string | null): string {
   if (value == null || Number.isNaN(Number(value))) {
     return '-';
   }
-  return `${Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 4 })}${unit ? ` ${unit}` : ''}`;
+  return `${Number(value).toLocaleString(getIntlLocale(), { maximumFractionDigits: 4 })}${unit ? ` ${unit}` : ''}`;
 }
 
 function hasMoreThanFourFractionDigits(value: string | undefined): boolean {

@@ -73,6 +73,15 @@ export interface UpdateFactorySettingsRequest {
 // ========== API客户端类 ==========
 
 class FactoryApiClient {
+  async getDisplayLanguage(factoryId: string, signal: AbortSignal): Promise<unknown> {
+    const response = await apiClient.get<{ success: boolean; data?: { language?: string }; message?: string }>(
+      '/api/mobile/' + encodeURIComponent(factoryId) + '/settings/display',
+      { signal, timeout: 3000 },
+    );
+    if (!response.success) throw new Error(response.message ?? 'Display settings request failed');
+    return response.data?.language;
+  }
+
   private getPath(factoryId?: string) {
     const currentFactoryId = getCurrentFactoryId(factoryId);
     if (!currentFactoryId) {

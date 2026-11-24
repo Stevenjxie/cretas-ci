@@ -1,3 +1,4 @@
+import { getIntlLocale } from '../../i18n/formatting';
 import React, { useState, useEffect } from 'react';
 import { appAlert } from '../../components/ui/AppDialog';
 import { View, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
@@ -320,7 +321,7 @@ export default function BatchComparisonScreen() {
                 <View style={styles.infoRow}>
                   <Text variant="bodySmall" style={styles.label}>时间:</Text>
                   <Text variant="bodySmall" style={styles.value}>
-                    {new Date(batch.createdAt).toLocaleDateString('zh-CN')}
+                    {new Date(batch.createdAt).toLocaleDateString(getIntlLocale())}
                   </Text>
                 </View>
               )}

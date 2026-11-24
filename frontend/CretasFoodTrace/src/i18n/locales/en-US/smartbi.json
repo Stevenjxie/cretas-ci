@@ -53,7 +53,8 @@
       "at_risk": "Win back immediately, send exclusive coupons",
       "hibernating": "Reactivate, push new product info",
       "lost": "Analyze churn reasons, low-cost outreach"
-    }
+    },
+    "not_available_message": "Customer RFM analysis is not yet integrated. No data to display."
   },
   "ratios": {
     "title": "Financial Ratios Analysis",
@@ -81,7 +82,8 @@
       "liquidity": "Liquidity",
       "efficiency": "Efficiency",
       "leverage": "Leverage"
-    }
+    },
+    "not_available_message": "Financial ratio analysis is not yet integrated. No data to display."
   },
   "menu": {
     "cashflow_title": "Cash Flow Analysis",

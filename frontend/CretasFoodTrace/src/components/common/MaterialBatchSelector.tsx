@@ -1,3 +1,4 @@
+import { getIntlLocale } from '../../i18n/formatting';
 import React, { useState, useEffect } from 'react';
 import { View, StyleSheet, FlatList, TouchableOpacity, Alert } from 'react-native';
 import { Text, Card, List, Divider, Checkbox, Button, ActivityIndicator, Chip } from 'react-native-paper';
@@ -304,7 +305,7 @@ export const MaterialBatchSelector: React.FC<MaterialBatchSelectorProps> = ({
                         <List.Icon icon="calendar" style={styles.detailIcon} />
                         <Text variant="bodySmall" style={styles.detailText}>
                           {t('materialBatchSelector.inboundDate')}: <Text style={styles.detailValue}>
-                            {new Date(item.inboundDate).toLocaleDateString('zh-CN')}
+                            {new Date(item.inboundDate).toLocaleDateString(getIntlLocale())}
                           </Text>
                         </Text>
                       </View>
@@ -317,7 +318,7 @@ export const MaterialBatchSelector: React.FC<MaterialBatchSelectorProps> = ({
                               styles.detailValue,
                               isExpiringSoon && styles.expiryWarning
                             ]}>
-                              {new Date(item.expiryDate).toLocaleDateString('zh-CN')}
+                              {new Date(item.expiryDate).toLocaleDateString(getIntlLocale())}
                               {daysToExpiry !== null && ` (${daysToExpiry}${t('materialBatchSelector.days')})`}
                             </Text>
                           </Text>

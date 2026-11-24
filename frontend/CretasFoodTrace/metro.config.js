@@ -1,4 +1,5 @@
 const { getDefaultConfig } = require('expo/metro-config');
+require('./scripts/build-i18n.cjs').buildI18n();
 
 const config = getDefaultConfig(__dirname);
 

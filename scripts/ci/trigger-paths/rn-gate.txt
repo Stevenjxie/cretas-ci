@@ -5,6 +5,8 @@
 
 frontend/CretasFoodTrace/**
 .github/workflows/rn-gate.yml
+web-admin/src/locales/locales.json
+backend/python/common/ai_output_glossary.json
 # 🔴 2026-08-27: 下面这些是 RN 的契约测试用 readFileSync **真读**的后端源码
 # (transferEnumLabels / editBatchAccountFieldsLockContract / warehouseBatchAllocation
 #  等，做枚举标签、字段锁、批次分配口径的两份一致比对)。

@@ -7,6 +7,7 @@
  * @version 1.0.0
  * @since 2025-12-29
  */
+import { getIntlLocale } from '../../../i18n/formatting';
 import React, { useEffect, useState, useCallback } from 'react';
 import {
   View,
@@ -1049,7 +1050,7 @@ export function SchemaConfigScreen() {
                     <View style={styles.versionInfo}>
                       <Text style={styles.versionNumber}>{t('schemaConfig.versionLabel', { version: ver.version })}</Text>
                       <Text style={styles.versionDate}>
-                        {new Date(ver.createdAt).toLocaleString('zh-CN')}
+                        {new Date(ver.createdAt).toLocaleString(getIntlLocale())}
                       </Text>
                       {ver.changeSummary && (
                         <Text style={styles.versionSummary}>{ver.changeSummary}</Text>

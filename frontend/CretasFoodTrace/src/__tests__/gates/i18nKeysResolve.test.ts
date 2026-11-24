@@ -43,6 +43,7 @@
  */
 import fs from 'fs';
 import path from 'path';
+import ts from 'typescript';
 
 const SRC = path.join(__dirname, '../..');
 const LOCALE_DIR = path.join(SRC, 'i18n/locales/zh-CN');
@@ -158,34 +159,26 @@ function scan(): Scan {
   return res;
 }
 
-/**
- * locale JSON 里同一层级的重复键 —— `JSON.parse` 后**写在后面的赢**, 前面那个静默失效。
- *
- * ⚠️ 缩进用 `[ \t]*` 不能用 `\s*`: 本仓 JSON 是 **CRLF**, `\s` 会把 `\r` 也算进缩进 (2 → 3),
- *    层级过滤于是把**全部**键丢掉、重复键读成 0 —— 与「一处重复都没有」完全同形。
- *    (2026-09-07 首跑实测踩到; 本仓另有「JS 的 `.` 不匹配 `\r`」同族教训, 2026-08-28。)
- *    ⇒ 本仓所有**按行/按缩进**的正则, 先想清楚 `\r` 落在哪一边。
- */
-function duplicateKeys(): string[] {
-  const out: string[] = [];
-  for (const f of fs.readdirSync(LOCALE_DIR)) {
-    if (!f.endsWith('.json')) continue;
-    const src = fs.readFileSync(path.join(LOCALE_DIR, f), 'utf8');
-    const seen = new Map<string, number>();
-    for (const m of src.matchAll(/^([ \t]*)"([^"]+)"\s*:/gm)) {
-      const indent = (m[1] ?? '').length;
-      if (indent > 2) continue;               // 只看顶层与次层; 深层同名是正常的
-      const k = `${indent}|${m[2]}`;
-      seen.set(k, (seen.get(k) ?? 0) + 1);
+/** JSON.parse keeps the last occurrence of a key. Inspect each object before parsing. */
+function duplicateKeys(src: string): string[] {
+  const ast = ts.parseJsonText('locale.json', src);
+  const duplicates: string[] = [];
+  function visit(node: ts.Node, prefix: string) {
+    if (!ts.isObjectLiteralExpression(node)) return;
+    const keys = new Set<string>();
+    for (const property of node.properties) {
+      if (!ts.isPropertyAssignment(property) || !ts.isStringLiteral(property.name)) continue;
+      const key = property.name.text;
+      const full = prefix ? prefix + '.' + key : key;
+      if (keys.has(key)) duplicates.push(full);
+      keys.add(key);
+      visit(property.initializer, full);
     }
-    for (const [k, n] of seen) if (n > 1) out.push(`${f}: "${k.split('|')[1]}" ×${n}`);
   }
-  return out.sort();
+  const statement = ast.statements[0];
+  if (statement && ts.isExpressionStatement(statement)) visit(statement.expression, '');
+  return duplicates;
 }
-
-/** 2026-09-07 实测 3 处 (zh-CN)。含 `common.json` 的 `confirm`: 第 8 行是字符串、第 99 行是对象,
- *  对象赢 ⇒ `t('common:confirm')` **今天返回的是一个对象**。修它要决定谁改名, 归 owner。 */
-const DUPLICATE_KEY_BUDGET = 3;
 
 describe('每个字面量 t() 键都要取得到译文', () => {
   const result = scan();
@@ -198,13 +191,17 @@ describe('每个字面量 t() 键都要取得到译文', () => {
     expect(typeof lookup(loadBundles(), 'common', 'cancel')).toBe('string');
   });
 
-  it(`locale JSON 不许新增重复键（当前 ${DUPLICATE_KEY_BUDGET}，JSON.parse 后写在后面的赢）`, () => {
-    const dups = duplicateKeys();
-    expect(
-      dups.length <= DUPLICATE_KEY_BUDGET ? '' : `重复键 ${dups.length} > 预算 ${DUPLICATE_KEY_BUDGET}:\n  ${dups.join('\n  ')}`,
-    ).toBe('');
-    // 钉住那条**活的**缺陷不许被悄悄改掉记录: common.json 的 confirm 同时是字符串与对象
-    expect(dups.some((d) => d.startsWith('common.json') && d.includes('"confirm"'))).toBe(true);
+  it('扫描器可识别同一个对象中的重复键，并允许不同对象各自使用同名键', () => {
+    expect(duplicateKeys('{"first":{"label":"A","label":"B"},"second":{"label":"C"}}')).toEqual(['first.label']);
+    expect(duplicateKeys('{"first":{"label":"A"},"second":{"label":"B"}}')).toEqual([]);
+  });
+
+  it('中文源词典无重复键，T0 导出可读取每个命名空间', () => {
+    const duplicates = fs.readdirSync(LOCALE_DIR)
+      .filter(file => file.endsWith('.json'))
+      .flatMap(file => duplicateKeys(fs.readFileSync(path.join(LOCALE_DIR, file), 'utf8'))
+        .map(key => file + ':' + key));
+    expect(duplicates).toEqual([]);
   });
 
   it('扫描器自检：文件数与 key 数没有掉到地板以下', () => {

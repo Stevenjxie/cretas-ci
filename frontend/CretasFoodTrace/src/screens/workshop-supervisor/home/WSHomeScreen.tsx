@@ -2,6 +2,7 @@
  * Workshop Supervisor 首页 Dashboard
  * 任务导向设计: 下一批任务最醒目 + 任务统计 + 进行中批次 + 人员/设备状态
  */
+import { getIntlLocale } from '../../../i18n/formatting';
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
   View,
@@ -374,7 +375,7 @@ export function WSHomeScreen() {
             progress,
             currentOutput: batch.actualQuantity || 0,
             targetOutput: batch.targetQuantity,
-            estimatedTime: batch.endTime ? new Date(batch.endTime).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false }) : '--:--',
+            estimatedTime: batch.endTime ? new Date(batch.endTime).toLocaleTimeString(getIntlLocale(), { hour: '2-digit', minute: '2-digit', hour12: false }) : '--:--',
           };
         });
         setInProgressBatches(batches);
@@ -390,7 +391,7 @@ export function WSHomeScreen() {
             batchNumber: batch.batchNumber,
             productName: batch.productType,
             targetQuantity: batch.targetQuantity,
-            plannedStartTime: batch.startTime ? new Date(batch.startTime).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false }) : '--:--',
+            plannedStartTime: batch.startTime ? new Date(batch.startTime).toLocaleTimeString(getIntlLocale(), { hour: '2-digit', minute: '2-digit', hour12: false }) : '--:--',
             workshopLocation: 'A区', // Note: Workshop location not in ProcessingBatch, using default
             assignedWorkers: 0, // Note: Assigned workers not in ProcessingBatch
             equipment: '', // Note: Equipment not in ProcessingBatch
@@ -660,9 +661,9 @@ export function WSHomeScreen() {
                     {task.productName || '待排产'} · 计划{task.plannedQuantity}kg
                   </Text>
                   <Text style={styles.scheduleTaskTime}>
-                    {new Date(task.plannedStartTime).toLocaleTimeString('zh-CN', {
+                    {new Date(task.plannedStartTime).toLocaleTimeString(getIntlLocale(), {
                       hour: '2-digit', minute: '2-digit', hour12: false
-                    })} - {new Date(task.plannedEndTime).toLocaleTimeString('zh-CN', {
+                    })} - {new Date(task.plannedEndTime).toLocaleTimeString(getIntlLocale(), {
                       hour: '2-digit', minute: '2-digit', hour12: false
                     })}
                   </Text>

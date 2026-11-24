@@ -1,3 +1,5 @@
+require('./scripts/build-i18n.cjs').buildI18n();
+
 module.exports = {
   preset: 'react-native',
   testEnvironment: 'node',

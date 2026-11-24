@@ -1,3 +1,4 @@
+import { getIntlLocale } from '../../i18n/formatting';
 import React, { useState, useCallback } from 'react';
 import { View, StyleSheet, ScrollView, RefreshControl, Alert } from 'react-native';
 import { Text, Appbar, Surface, Divider, ActivityIndicator, Card } from 'react-native-paper';
@@ -105,7 +106,7 @@ export default function RealtimeReportScreen() {
           <Text variant="bodySmall" style={styles.timestampLabel}>{t('realtime.lastUpdate')}</Text>
           <Text variant="bodyMedium" style={styles.timestampValue}>
             {realtimeData?.timestamp
-              ? realtimeData.timestamp.toLocaleTimeString('zh-CN')
+              ? realtimeData.timestamp.toLocaleTimeString(getIntlLocale())
               : '--:--:--'}
           </Text>
         </Surface>

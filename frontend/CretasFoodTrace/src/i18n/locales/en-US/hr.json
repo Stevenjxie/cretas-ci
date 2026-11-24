@@ -913,5 +913,86 @@
     "todayAttendanceAnomalies": "Today's Attendance Anomalies",
     "viewAllRecords": "View all {{count}} records",
     "quickActions": "Quick Actions"
+  },
+  "legacy": {
+    "employeeAI": {
+      "title": "AI employee analysis",
+      "loading": "Analyzing employee data…",
+      "loadingSubtext": "AI is running an in-depth analysis. Please wait.",
+      "noEmployeeId": "Employee ID not specified",
+      "noData": "No analysis data",
+      "overallGrade": "Overall rating",
+      "overallScore": "Overall score",
+      "attendance": "Attendance",
+      "workHours": "Hours worked",
+      "production": "Production",
+      "compared": "Change from previous period",
+      "departmentRank": "Top {{percent}}% in the department",
+      "attendancePerformance": "Attendance performance",
+      "workHoursEfficiency": "Work-hour efficiency",
+      "productionContribution": "Production contribution",
+      "skillDistribution": "Skill distribution",
+      "aiSuggestions": "AI suggestions",
+      "aiAssistant": "AI assistant",
+      "askPlaceholder": "Enter a question to learn more about employee performance…",
+      "thinking": "Thinking…",
+      "attendanceRate": "Attendance rate",
+      "attendanceDays": "Days attended",
+      "lateCount": "Late arrivals",
+      "absentDays": "Days absent",
+      "avgDailyHours": "Average daily work hours",
+      "overtimeHours": "Overtime hours",
+      "efficiency": "Efficiency",
+      "workTypeCount": "Work types",
+      "batchCount": "Batches worked",
+      "outputQuantity": "Output",
+      "qualityRate": "Conforming unit rate",
+      "productivityRate": "Labor productivity",
+      "hours": "Hours",
+      "days": "days",
+      "times": "times",
+      "count": "units",
+      "kg": "kg",
+      "kgPerHour": "kg/h",
+      "proficiency": {
+        "master": "Expert",
+        "skilled": "Proficient",
+        "learning": "Learning",
+        "beginner": "Beginner"
+      },
+      "suggestionTypes": {
+        "advantage": "Strength",
+        "suggestion": "Suggestion",
+        "attention": "Attention"
+      },
+      "defaultPosition": "Operator",
+      "defaultDepartment": "No department assigned",
+      "joinedMonths": "Tenure: {{months}} months",
+      "reloadButton": "Reload"
+    },
+    "dashboard": {
+      "title": "HR dashboard",
+      "loadFailed": "Unable to load HR dashboard data"
+    }
+  },
+  "workType": {
+    "title": "Work type",
+    "list": {
+      "title": "Work types",
+      "empty": "No work types yet",
+      "add": "Add work type"
+    },
+    "form": {
+      "title": "Work type form",
+      "name": "Type name",
+      "namePlaceholder": "Enter the work type name",
+      "description": "Description",
+      "descriptionPlaceholder": "Enter a description",
+      "save": "Save",
+      "cancel": "Cancel",
+      "createSuccess": "Created successfully",
+      "updateSuccess": "Updated successfully",
+      "saveFailed": "Could not save"
+    }
   }
 }

@@ -10,6 +10,7 @@
  * @since 2025-12-31
  */
 
+import { getIntlLocale } from '../../../i18n/formatting';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
@@ -206,7 +207,7 @@ export default function ApprovalListScreen() {
   const formatDateTime = (dateTime?: string) => {
     if (!dateTime) return '-';
     const date = new Date(dateTime);
-    return date.toLocaleString('zh-CN', {
+    return date.toLocaleString(getIntlLocale(), {
       month: '2-digit',
       day: '2-digit',
       hour: '2-digit',

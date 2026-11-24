@@ -1,0 +1,1014 @@
+{
+  "home": {
+    "title": "Gestione del personale",
+    "loading": "Caricamento in corso…",
+    "stats": {
+      "onSite": "Personale in servizio",
+      "totalStaff": "Totale dipendenti",
+      "lateToday": "Ritardi di oggi",
+      "pendingWhitelist": "Numeri autorizzati in attesa di attivazione",
+      "thisMonthNewHires": "Assunzioni del mese",
+      "lastMonth": "Mese scorso"
+    },
+    "attendance": {
+      "title": "Tasso di presenza odierno"
+    },
+    "quickActions": {
+      "title": "Azioni rapide"
+    },
+    "anomaly": {
+      "title": "Anomalie delle presenze",
+      "viewAll": "Visualizzare tutto",
+      "noAnomalies": "Nessuna anomalia di presenza oggi"
+    },
+    "notifications": {
+      "comingSoon": "Notifiche in arrivo"
+    },
+    "newHires": {
+      "title": "Nuovi assunti",
+      "empty": "Nessun nuovo assunto",
+      "status": {
+        "pending": "Da assumere",
+        "active": "In servizio",
+        "cancelled": "Annullato"
+      },
+      "missingHireDate": "Manca la data di assunzione di {{count}} dipendenti, che quindi non compaiono qui. Aggiungere la data nelle schede dei dipendenti.",
+      "missingHireDate_one": "Manca la data di assunzione di {{count}} dipendente, che quindi non compare qui. Aggiungere la data nella scheda del dipendente.",
+      "missingHireDate_other": "Manca la data di assunzione di {{count}} dipendenti, che quindi non compaiono qui. Aggiungere la data nelle schede dei dipendenti."
+    }
+  },
+  "staff": {
+    "title": "Gestione del personale",
+    "list": {
+      "title": "Elenco dei dipendenti",
+      "searchPlaceholder": "Cercare un dipendente…",
+      "empty": "Nessun dato sui dipendenti",
+      "filter": {
+        "title": "Filtri",
+        "all": "Tutti"
+      }
+    },
+    "detail": {
+      "title": "Dettagli del dipendente",
+      "basicInfo": "Informazioni di base",
+      "workInfo": "Informazioni lavorative",
+      "contactInfo": "Recapiti",
+      "actions": "Azioni",
+      "edit": "Modificare dati",
+      "changeStatus": "Cambiare stato",
+      "viewAttendance": "Registro presenze",
+      "viewPerformance": "Storico delle prestazioni",
+      "noDepartment": "Nessun reparto assegnato",
+      "employee": "Dipendente",
+      "aiAnalysis": "Analisi AI",
+      "notFound": "Dati del dipendente non trovati",
+      "loadFailed": "Impossibile caricare i dettagli del dipendente",
+      "sections": {
+        "basicInfo": "Informazioni di base",
+        "monthlyAttendance": "Presenze del mese",
+        "workSummary": "Riepilogo delle ore lavorate",
+        "recentBatches": "Lotti recenti"
+      },
+      "fields": {
+        "phone": "Telefono",
+        "email": "Indirizzo email",
+        "hireDate": "Data di assunzione",
+        "employeeCode": "Matricola"
+      },
+      "attendance": {
+        "workDays": "Giorni di presenza",
+        "late": "Ingresso in ritardo",
+        "earlyLeave": "Uscita anticipata",
+        "absent": "Assente"
+      },
+      "work": {
+        "batches": "Lotti lavorati",
+        "totalHours": "Ore di lavoro totali",
+        "earnings": "Retribuzione totale"
+      }
+    },
+    "add": {
+      "title": "Aggiungere dipendente",
+      "success": "Dipendente aggiunto",
+      "failed": "Impossibile aggiungere il dipendente",
+      "sections": {
+        "basicInfo": "Informazioni di base",
+        "workInfo": "Informazioni lavorative"
+      },
+      "fields": {
+        "username": "Nome utente per l’accesso",
+        "fullName": "Nome e cognome",
+        "phone": "Numero di cellulare",
+        "email": "Indirizzo email",
+        "position": "Mansione"
+      },
+      "selectDepartment": "Selezionare il reparto",
+      "submit": "Salvare",
+      "successMessage": "Dipendente aggiunto. L’account è inattivo. Abilitalo in Gestione account prima di accedere.",
+      "roles": {
+        "worker": "Dipendente",
+        "teamLeader": "Capo squadra",
+        "departmentAdmin": "Amministratore di reparto",
+        "qualityInspector": "Addetto al controllo qualità",
+        "warehouseKeeper": "Magazziniere"
+      },
+      "validation": {
+        "usernameRequired": "Inserire il nome utente",
+        "usernameMinLength": "Il nome utente deve avere almeno 3 caratteri",
+        "nameRequired": "Inserire nome e cognome",
+        "phoneRequired": "Inserire il numero di cellulare",
+        "phoneInvalid": "Inserire un numero di cellulare di 11 cifre",
+        "emailInvalid": "Il formato email non è valido"
+      }
+    },
+    "aiAnalysis": {
+      "title": "Analisi AI",
+      "analyzing": "Analisi in corso",
+      "result": "Risultato dell’analisi",
+      "noData": "Nessun dato di analisi"
+    },
+    "ai": {
+      "title": "Analisi del personale con l’AI",
+      "loading": "Analisi in corso…",
+      "noData": "Nessun dato di analisi",
+      "startHint": "Toccare il pulsante qui sotto per avviare l’analisi con l’AI",
+      "startAnalysis": "Avviare l’analisi",
+      "overallScore": "Punteggio complessivo",
+      "analysisDate": "Data dell’analisi",
+      "sections": {
+        "ability": "Valutazione delle capacità",
+        "strengths": "Punti di forza",
+        "improvements": "Aree di miglioramento",
+        "suggestions": "Suggerimenti per lo sviluppo"
+      },
+      "scores": {
+        "efficiency": "Efficienza",
+        "quality": "Qualità",
+        "attendance": "Presenze",
+        "teamwork": "Lavoro di squadra"
+      }
+    },
+    "search": {
+      "placeholder": "Cercare un dipendente…"
+    },
+    "filter": {
+      "label": "Filtri",
+      "all": "Tutti",
+      "active": "In servizio",
+      "onLeave": "In congedo",
+      "resigned": "Cessato",
+      "suspended": "Sospeso"
+    },
+    "card": {
+      "noDepartment": "Nessun reparto assegnato",
+      "defaultPosition": "Dipendente"
+    },
+    "empty": {
+      "title": "Nessun dato sui dipendenti"
+    },
+    "status": {
+      "active": "In servizio",
+      "onLeave": "In congedo",
+      "resigned": "Cessato",
+      "suspended": "Sospeso"
+    },
+    "form": {
+      "name": "Nome del dipendente",
+      "namePlaceholder": "Inserire il nome del dipendente invitato",
+      "nameRequired": "Inserire il nome del dipendente",
+      "phone": "Numero di cellulare",
+      "phonePlaceholder": "Inserire un numero di cellulare",
+      "phoneRequired": "Inserire un numero di cellulare",
+      "phoneInvalid": "Inserire un numero di cellulare valido di 11 cifre",
+      "email": "Indirizzo email",
+      "emailPlaceholder": "Inserire un indirizzo email",
+      "department": "Reparto",
+      "departmentPlaceholder": "Selezionare il reparto",
+      "position": "Mansione",
+      "positionPlaceholder": "Inserire la mansione",
+      "hireDate": "Data di assunzione",
+      "cancel": "Annullare",
+      "submit": "Inviare",
+      "create": "Creare"
+    }
+  },
+  "attendance": {
+    "title": "Gestione delle presenze",
+    "manage": {
+      "title": "Gestione delle presenze",
+      "currentMonth": "Mese corrente",
+      "todayRange": "Oggi",
+      "unknownDate": "Data sconosciuta",
+      "ai": "Analizzare le presenze",
+      "aiDenied": "L’account non dispone dell’autorizzazione per l’analisi aziendale.",
+      "noPermission": "L’account non può visualizzare le presenze oppure il modulo del personale è disattivato.",
+      "loadFailed": "Impossibile caricare le presenze. Scorrere verso il basso per riprovare.",
+      "malformed": "Il server ha restituito dati sulle presenze in un formato non valido.",
+      "empty": "Nessuna presenza registrata nell’intervallo selezionato.",
+      "status": {
+        "normal": "Normale",
+        "late": "Ingresso in ritardo",
+        "earlyLeave": "Uscita anticipata",
+        "lateAndEarlyLeave": "Ritardo e uscita anticipata",
+        "absent": "Assente",
+        "working": "Al lavoro",
+        "ended": "Terminato",
+        "unknown": "Stato sconosciuto"
+      },
+      "summary": {
+        "records": "Record caricati",
+        "users": "Dipendenti caricati",
+        "apiTotal": "Totale API"
+      }
+    },
+    "anomaly": {
+      "title": "Registro delle anomalie",
+      "empty": "Nessuna anomalia registrata",
+      "resolve": "Gestire"
+    },
+    "stats": {
+      "title": "Statistiche e analisi",
+      "period": {
+        "week": "Questa settimana",
+        "month": "Questo mese",
+        "quarter": "Questo trimestre"
+      },
+      "avgAttendanceRate": "Tasso di presenza medio",
+      "avgHoursPerDay": "Ore medie giornaliere",
+      "onSiteCount": "Personale in servizio",
+      "totalHours": "Ore di lavoro totali",
+      "anomalyStats": "Statistiche sulle anomalie",
+      "late": "Ingresso in ritardo",
+      "earlyLeave": "Uscita anticipata",
+      "absent": "Assente",
+      "departmentRanking": "Classifica delle presenze per reparto",
+      "noData": "Nessun dato disponibile",
+      "loadFailedTitle": "Statistiche sulle presenze non disponibili",
+      "loadFailedBody": "Impossibile ottenere i dati sulle presenze dal server. Per questo non sono mostrati valori. Scorrere verso il basso per riprovare."
+    },
+    "myAttendance": {
+      "title": "Le mie presenze",
+      "today": "Presenze di oggi",
+      "clockIn": "Entrata",
+      "clockOut": "Uscita",
+      "workDuration": "Ore lavorate",
+      "monthSummary": "Riepilogo del mese",
+      "workDays": "Giorni di presenza",
+      "totalHours": "Ore di lavoro totali",
+      "lateDays": "Ingresso in ritardo",
+      "avgHoursPerDay": "Media giornaliera",
+      "quickActions": "Azioni rapide",
+      "statsAnalysis": "Statistiche e analisi",
+      "anomalyRecords": "Registro delle anomalie",
+      "manage": "Gestione delle presenze",
+      "status": {
+        "completed": "Completato",
+        "working": "Al lavoro",
+        "notStarted": "Entrata non timbrata"
+      },
+      "clockInBtn": "Timbrare l’entrata",
+      "clockOutBtn": "Timbrare l’uscita",
+      "completedToday": "Timbrature di oggi completate",
+      "alerts": {
+        "loginRequired": "Accedere prima di continuare",
+        "clockInSuccess": "Entrata registrata",
+        "clockOutSuccess": "Uscita registrata",
+        "clockFailed": "Timbratura non riuscita",
+        "clockFailedRetry": "Timbratura non riuscita. Riprovare."
+      }
+    },
+    "department": {
+      "title": "Presenze per reparto",
+      "queryDate": "Data da consultare",
+      "selectDepartment": "Selezionare il reparto",
+      "attendanceStats": "Statistiche sulle presenze",
+      "loading": "Caricamento in corso…",
+      "shouldAttend": "Presenze previste",
+      "actualAttend": "Presenze effettive",
+      "attendanceRate": "Tasso di presenza",
+      "employeeRecords": "Timbrature dei dipendenti",
+      "name": "Nome e cognome",
+      "clockInTime": "Entrata",
+      "clockOutTime": "Uscita",
+      "workHours": "Ore di lavoro",
+      "status": "Stato",
+      "noRecords": "Nessuna presenza registrata",
+      "today": "Oggi",
+      "yesterday": "Ieri",
+      "departments": {
+        "processing": "Reparto lavorazione",
+        "quality": "Reparto controllo qualità",
+        "logistics": "Reparto logistica",
+        "management": "Amministrazione"
+      },
+      "statusLabels": {
+        "present": "Normale",
+        "late": "Ingresso in ritardo",
+        "earlyLeave": "Uscita anticipata",
+        "absent": "Assente",
+        "onLeave": "In permesso"
+      },
+      "errors": {
+        "noFactory": "Impossibile recuperare i dati dello stabilimento. Accedere di nuovo.",
+        "loadFailed": "Impossibile caricare le presenze del reparto. Riprovare più tardi."
+      }
+    },
+    "timeClock": {
+      "title": "Timbratura presenze",
+      "currentTime": "Ora attuale",
+      "currentLocation": "Posizione attuale",
+      "locating": "Rilevamento della posizione…",
+      "locationUnavailable": "Impossibile rilevare la posizione. Attivare la geolocalizzazione e riprovare.",
+      "locationTimedOut": "Posizione non rilevata entro 15 secondi. Riprovare dove il segnale è più forte.",
+      "locationPermissionRequired": "Accesso alla posizione non autorizzato. Consentirlo e riprovare.",
+      "locationSuccess": "Posizione rilevata",
+      "clockInBtn": "Timbrare l’entrata",
+      "clockOutBtn": "Timbrare l’uscita",
+      "todayRecords": "Timbrature di oggi",
+      "noRecords": "Nessuna registrazione",
+      "quickLinks": "Funzioni frequenti",
+      "historyRecords": "Cronologia timbrature",
+      "timeStatistics": "Statistiche sulle ore lavorate",
+      "workRecords": "Registri di lavoro",
+      "departmentAttendance": "Presenze per reparto",
+      "status": {
+        "notClocked": "Entrata non timbrata",
+        "working": "Al lavoro",
+        "offWork": "Uscita registrata",
+        "unknown": "Sconosciuto",
+        "clockIn": "Entrata",
+        "clockOut": "Uscita"
+      },
+      "statusDesc": {
+        "notClocked": "Nessuna timbratura oggi",
+        "working": "Entrata registrata",
+        "offWork": "Giornata conclusa"
+      },
+      "alerts": {
+        "locationDenied": "Accesso alla posizione negato",
+        "locationDeniedMsg": "La timbratura richiede l’accesso alla posizione",
+        "locationFailed": "Rilevamento non riuscito",
+        "locationFailedMsg": "Impossibile ottenere la posizione",
+        "clockOutFirst": "Timbrare prima l’uscita",
+        "locatingWait": "Rilevamento della posizione…",
+        "notClockedIn": "Entrata non ancora registrata",
+        "confirmClockIn": "Confermare l’entrata",
+        "confirmClockOut": "Confermare l’uscita",
+        "currentTime": "Ora attuale:",
+        "clockInSuccess": "Entrata registrata",
+        "clockOutSuccess": "Uscita registrata",
+        "clockFailed": "Timbratura non riuscita",
+        "clockFailedRetry": "Timbratura non riuscita. Riprovare."
+      }
+    },
+    "history": {
+      "title": "Storico presenze",
+      "startDate": "Data di inizio",
+      "endDate": "Data di fine",
+      "quickDates": {
+        "last7Days": "Ultimi 7 giorni",
+        "last30Days": "Ultimi 30 giorni",
+        "thisMonth": "Questo mese"
+      },
+      "statsOverview": "Panoramica delle statistiche",
+      "totalWorkHours": "Ore di lavoro totali",
+      "overtimeHours": "Ore di straordinario",
+      "normalDays": "Giorni senza anomalie",
+      "lateDays": "Ritardi",
+      "searchPlaceholder": "Cercare per mansione o data",
+      "tableHeaders": {
+        "date": "Data",
+        "clockIn": "Entrata",
+        "clockOut": "Uscita",
+        "workHours": "Ore di lavoro",
+        "status": "Stato",
+        "actions": "Azioni"
+      },
+      "noRecords": "Nessuna presenza registrata",
+      "editDialog": {
+        "title": "Modificare timbratura",
+        "modifyDate": "Data da modificare:",
+        "clockInTime": "Ora di entrata (es.: 08:30)",
+        "clockOutTime": "Ora di uscita (es.: 17:30)",
+        "reason": "Motivo della modifica (obbligatorio)",
+        "reasonPlaceholder": "Indicare il motivo, ad esempio timbratura dimenticata o guasto del dispositivo",
+        "saving": "Salvataggio in corso…",
+        "cancel": "Annullare",
+        "save": "Salvare",
+        "reasonRequired": "Indicare il motivo della modifica",
+        "invalidTimeFormat": "Formato orario non valido. Usare il formato a 24 ore (es.: 08:30).",
+        "editSuccess": "Modifiche applicate",
+        "editSuccessMsg": "Registrazione delle presenze aggiornata",
+        "editFailed": "Modifica non riuscita",
+        "noFactory": "Impossibile recuperare le informazioni sullo stabilimento"
+      },
+      "statusLabels": {
+        "normal": "Normale",
+        "late": "Ingresso in ritardo",
+        "earlyLeave": "Uscita anticipata",
+        "absent": "Assente"
+      },
+      "errors": {
+        "noUser": "Impossibile recuperare i dati dell’utente. Accedere di nuovo.",
+        "loadFailed": "Impossibile caricare il registro presenze. Riprovare più tardi."
+      }
+    },
+    "statistics": {
+      "title": "Statistiche sulle ore lavorate",
+      "timeRange": "Intervallo temporale",
+      "dimension": "Dimensione",
+      "periods": {
+        "today": "Oggi",
+        "week": "Questa settimana",
+        "month": "Questo mese",
+        "custom": "Personalizzato"
+      },
+      "dimensions": {
+        "personal": "Personale",
+        "department": "Reparto",
+        "factory": "Stabilimento"
+      },
+      "dimensionLabels": {
+        "personal": "Ore lavorate individuali",
+        "department": "Ore lavorate per reparto",
+        "factory": "Ore lavorate nello stabilimento"
+      },
+      "loading": "Caricamento in corso…",
+      "totalHours": "Ore di lavoro totali",
+      "regularHours": "Ore ordinarie",
+      "overtimeHours": "Ore di straordinario",
+      "avgDailyHours": "Media giornaliera delle ore lavorate",
+      "avgEmployeeHours": "Ore medie per dipendente",
+      "regularPercent": "Percentuale di ore ordinarie",
+      "overtimePercent": "Percentuale di ore di straordinario",
+      "employeeDetails": "Ore lavorate per dipendente",
+      "normal": "Ordinarie",
+      "overtime": "Straordinario",
+      "hours": "ore",
+      "noData": "Nessuna ora lavorata registrata nel periodo",
+      "noDataHint": "Timbrare prima l’entrata",
+      "errors": {
+        "noUserId": "ID utente non trovato",
+        "loadFailed": "Caricamento delle statistiche non riuscito"
+      }
+    },
+    "timeStats": {
+      "title": "Analisi delle ore lavorate",
+      "periods": {
+        "daily": "Oggi",
+        "weekly": "Questa settimana",
+        "monthly": "Questo mese"
+      },
+      "overview": "Panoramica delle statistiche",
+      "loading": "Caricamento in corso…",
+      "totalHours": "Ore di lavoro totali",
+      "regularHours": "Ore ordinarie",
+      "overtimeHours": "Ore di straordinario",
+      "employeeCount": "Numero di dipendenti",
+      "avgHoursPerEmployee": "Ore lavorate per dipendente",
+      "efficiencyAnalysis": "Analisi dell’efficienza",
+      "attendanceRate": "Tasso di presenza",
+      "productivityRate": "Produttività",
+      "overtimeRate": "Percentuale di straordinario",
+      "performanceRanking": "Classifica delle prestazioni",
+      "topPerformers": "Top 10",
+      "rank": "Posizione",
+      "employee": "Dipendente",
+      "workHours": "Ore di lavoro",
+      "efficiency": "Efficienza",
+      "errors": {
+        "noFactory": "ID dello stabilimento non trovato",
+        "loadFailed": "Impossibile caricare le statistiche sulle ore lavorate. Riprovare più tardi."
+      }
+    }
+  },
+  "department": {
+    "title": "Gestione dei reparti",
+    "list": {
+      "title": "Elenco dei reparti",
+      "empty": "Nessun dato sui reparti",
+      "searchPlaceholder": "Cercare un reparto…",
+      "totalPrefix": "Totale",
+      "totalSuffix": "reparti",
+      "noManager": "Nessun responsabile",
+      "memberCount": "{{count}} persone",
+      "memberCount_one": "{{count}} persona",
+      "memberCount_other": "{{count}} persone",
+      "deleteConfirm": "Confermare l’eliminazione",
+      "deleteMessage": "Eliminare il reparto «{{name}}»?",
+      "deleteFailed": "Eliminazione non riuscita",
+      "status": {
+        "active": "Normale",
+        "disabled": "Disattivato"
+      }
+    },
+    "add": {
+      "title": "Aggiungere reparto",
+      "name": "Nome del reparto",
+      "namePlaceholder": "Inserire il nome del reparto",
+      "nameRequired": "Inserire il nome del reparto",
+      "description": "Descrizione del reparto",
+      "descriptionPlaceholder": "Inserire la descrizione del reparto",
+      "manager": "Responsabile del reparto",
+      "managerPlaceholder": "Selezionare un responsabile",
+      "notSpecified": "Non specificato",
+      "isActive": "Stato attivo",
+      "isActiveHint": "Il reparto non sarà disponibile se disattivato",
+      "cancel": "Annullare",
+      "create": "Creare",
+      "success": "Reparto creato",
+      "failed": "Creazione non riuscita",
+      "fields": {
+        "name": "Nome del reparto",
+        "description": "Descrizione del reparto",
+        "manager": "Responsabile",
+        "status": "Stato attivo"
+      },
+      "placeholders": {
+        "name": "Es.: reparto lavorazione",
+        "description": "Funzioni del reparto (facoltativo)",
+        "manager": "Selezionare un responsabile (facoltativo)"
+      },
+      "noManager": "Non specificato",
+      "statusHint": "Dopo la disattivazione, il reparto non apparirà più tra quelli selezionabili per i dipendenti.",
+      "submit": "Salvare",
+      "successMessage": "Reparto aggiunto",
+      "createFailed": "Impossibile aggiungere il reparto. Riprovare.",
+      "validation": {
+        "nameRequired": "Inserire il nome del reparto"
+      }
+    },
+    "detail": {
+      "title": "Dettagli del reparto",
+      "basicInfo": "Informazioni di base",
+      "members": "Membri del reparto",
+      "manager": "Responsabile",
+      "memberCount": "Numero di membri",
+      "memberCountValue": "{{count}} persone",
+      "memberCountValue_one": "{{count}} persona",
+      "memberCountValue_other": "{{count}} persone",
+      "createdAt": "Data e ora di creazione",
+      "statusActive": "Operativo",
+      "statusInactive": "Disattivato",
+      "noMembers": "Nessun membro",
+      "noManager": "Nessun responsabile",
+      "notFound": "Reparto non trovato",
+      "loadFailed": "Impossibile caricare i dettagli del reparto",
+      "employee": "Dipendente",
+      "status": {
+        "active": "Operativo",
+        "disabled": "Disattivato"
+      },
+      "sections": {
+        "basicInfo": "Informazioni di base",
+        "members": "Membri del reparto"
+      },
+      "fields": {
+        "manager": "Responsabile",
+        "memberCount": "Numero di membri",
+        "createdAt": "Data e ora di creazione"
+      }
+    }
+  },
+  "whitelist": {
+    "title": "Gestione dell’elenco di autorizzazione",
+    "list": {
+      "title": "Elenco di autorizzazione",
+      "empty": "Nessuna voce nell’elenco di autorizzazione",
+      "search": "Cercare per numero di cellulare…",
+      "searchPlaceholder": "Cercare nell’elenco di autorizzazione…",
+      "delete": "Eliminare",
+      "deleteConfirm": "Eliminare {phone}?",
+      "deleteSuccess": "Eliminazione riuscita",
+      "deleteFailed": "Eliminazione non riuscita",
+      "unsetRole": "Ruolo non assegnato",
+      "addedAt": "Aggiunto il",
+      "noRole": "Ruolo non assegnato"
+    },
+    "add": {
+      "title": "Aggiungere voce",
+      "phone": "Numero di cellulare",
+      "phonePlaceholder": "Inserire un numero di cellulare",
+      "phoneRequired": "Inserire un numero di cellulare",
+      "phoneInvalid": "Inserire un numero di cellulare valido di 11 cifre",
+      "role": "Ruolo preimpostato",
+      "rolePlaceholder": "Selezionare il ruolo",
+      "roleRequired": "Selezionare un ruolo",
+      "remark": "Note",
+      "remarkPlaceholder": "Inserire le note",
+      "tip": "Quando la registrazione autonoma via cellulare è disattivata, creare gli account nelle schede del personale della console Web. Quando è attiva, i dipendenti possono registrarsi con il numero associato all’invito.",
+      "cancel": "Annullare",
+      "create": "Creare",
+      "add": "Aggiungere",
+      "success": "Invito a creare l’account inviato",
+      "failed": "Aggiunta non riuscita",
+      "tipTitle": "Avviso",
+      "errorTitle": "Errore",
+      "name": "Nome e cognome",
+      "namePlaceholder": "Nome del dipendente",
+      "nameRequired": "Inserire nome e cognome"
+    }
+  },
+  "schedule": {
+    "title": "Gestione dei turni",
+    "dateFormat": "{{weekday}} {{day}}/{{month}}",
+    "noSchedule": "Nessun turno previsto per questo giorno",
+    "addHint": "Toccare il pulsante qui sotto per aggiungere un turno",
+    "weekdays": {
+      "sunday": "Dom",
+      "monday": "Lun",
+      "tuesday": "Mar",
+      "wednesday": "Mer",
+      "thursday": "Gio",
+      "friday": "Ven",
+      "saturday": "Sab"
+    }
+  },
+  "scheduling": {
+    "title": "Gestione dei turni",
+    "workSchedule": {
+      "title": "Gestione dei turni",
+      "loading": "Caricamento in corso…",
+      "days": {
+        "sunday": "Dom",
+        "monday": "Lun",
+        "tuesday": "Mar",
+        "wednesday": "Mer",
+        "thursday": "Gio",
+        "friday": "Ven",
+        "saturday": "Sab"
+      },
+      "confirmed": "Confermato",
+      "pending": "In attesa di conferma",
+      "empty": "Nessun turno previsto per questo giorno",
+      "emptyHint": "Toccare il pulsante qui sotto per aggiungere un turno",
+      "addShift": "Aggiungere turno",
+      "shifts": {
+        "morning": "Turno del mattino",
+        "afternoon": "Turno del pomeriggio",
+        "night": "Turno serale"
+      },
+      "assignedCount": "Assegnato/Totale",
+      "confirmedCount": "Confermato",
+      "pendingCount": "In attesa di conferma",
+      "noFactory": "Nessuno stabilimento associato all’account. Impossibile caricare i turni.",
+      "readFailed": "Impossibile caricare i turni. Riprovare.",
+      "permissionTitle": "Autorizzazione di modifica dei turni mancante",
+      "permissionRequired": "Questo account può visualizzare i turni. Per salvarli o rimuoverli serve un’autorizzazione.",
+      "permissionChanged": "L’identità dell’account o le autorizzazioni sono cambiate. Riaprire la pagina.",
+      "noShiftTitle": "Turni da configurare",
+      "noShiftConfigured": "Nessun turno disponibile configurato per lo stabilimento",
+      "noShiftNextStep": "Prima di assegnare i dipendenti, chiedere a un amministratore di configurare e attivare i turni",
+      "previousDay": "Giorno precedente",
+      "nextDay": "Giorno successivo",
+      "addTitle": "Aggiungere turno",
+      "employee": "Dipendente",
+      "chooseEmployee": "Selezionare un dipendente",
+      "shift": "Turno",
+      "chooseShift": "Selezionare un turno",
+      "notes": "Note (facoltative)",
+      "confirmTitle": "Confermare turno",
+      "saveConfirm": "Assegnare {{employee}} al turno {{shift}} del {{date}}?",
+      "overwriteConfirm": "{{employee}} ha già un turno il {{date}}. Sostituirlo con {{shift}}?",
+      "saveSuccess": "Turno salvato e verificato",
+      "saveFailedTitle": "Impossibile salvare il turno",
+      "saveFailed": "Impossibile salvare. Verificare le autorizzazioni e riprovare.",
+      "clearTitle": "Rimuovere turno",
+      "clearConfirm": "Rimuovere il turno di {{employee}} per il {{date}}?",
+      "clearSuccess": "Rimozione del turno verificata",
+      "clearFailedTitle": "Impossibile rimuovere il turno",
+      "clearFailed": "Impossibile rimuovere. Verificare le autorizzazioni e riprovare.",
+      "invalidFormTitle": "Informazioni incomplete",
+      "invalidForm": "Selezionare un dipendente e un turno configurato",
+      "unknownShift": "La configurazione del turno non è più disponibile",
+      "statusUnknown": "Stato sconosciuto"
+    }
+  },
+  "production": {
+    "batchAssignment": {
+      "title": "Assegnazione di lotti",
+      "search": "Cercare per numero di lotto o nome del prodotto…",
+      "assigned": "Assegnato",
+      "required": "persone",
+      "workHours": "Ore di lavoro",
+      "laborCost": "Costo",
+      "empty": "Nessuna attività per i lotti",
+      "accessDenied": "Autorizzazione al modulo Pianificazione della produzione mancante",
+      "accessDeniedHint": "L’account non può visualizzare le attività dei lotti di produzione. Contattare l’amministratore di stabilimento.",
+      "factoryDisabled": "Modulo dei piani di produzione disattivato",
+      "factoryDisabledHint": "Il modulo dei piani di produzione è disattivato per questo stabilimento.",
+      "loadFailed": "Impossibile caricare le attività del lotto",
+      "loadFailedHint": "Impossibile visualizzare le attività del lotto. Riprovare più tardi.",
+      "status": {
+        "inProgress": "In corso",
+        "pending": "Da elaborare",
+        "completed": "Completato",
+        "unknown": "Sconosciuto"
+      }
+    },
+    "batchWorkers": {
+      "title": "Addetti al lotto",
+      "totalCount": "Totale addetti",
+      "totalHours": "Ore di lavoro totali",
+      "working": "Al lavoro",
+      "empty": "Nessun dipendente assegnato",
+      "emptyHint": "Nessun dipendente assegnato a questo lotto",
+      "addWorker": "Aggiungere addetto",
+      "removeWorker": "Rimuovere addetto",
+      "removeConfirm": "Rimuovere {name} da questo lotto?",
+      "removeSuccess": "Addetto rimosso",
+      "removeFailed": "Impossibile rimuovere l’addetto. Riprovare.",
+      "staleAction": "Le autorizzazioni dell’account o lo stabilimento sono cambiati. Aggiornare e riprovare.",
+      "accessDenied": "Autorizzazione al modulo Pianificazione della produzione mancante",
+      "accessDeniedHint": "L’account non può visualizzare i dipendenti del lotto. Contattare l’amministratore di stabilimento.",
+      "factoryDisabled": "Modulo dei piani di produzione disattivato",
+      "factoryDisabledHint": "Il modulo dei piani di produzione è disattivato per questo stabilimento.",
+      "loadFailed": "Impossibile caricare i dipendenti del lotto",
+      "loadFailedHint": "Impossibile visualizzare i dipendenti del lotto. Riprovare più tardi.",
+      "noDepartment": "Nessun reparto assegnato",
+      "workDuration": "Ore di lavoro",
+      "status": {
+        "assigned": "Assegnato",
+        "working": "Al lavoro",
+        "completed": "Completato",
+        "paused": "In pausa",
+        "unknown": "Sconosciuto"
+      }
+    }
+  },
+  "profile": {
+    "title": "Profilo",
+    "role": "Amministratore delle risorse umane",
+    "noFactory": "Nessuno stabilimento assegnato",
+    "sections": {
+      "management": "Gestione",
+      "personal": "Impostazioni personali",
+      "system": "Sistema"
+    },
+    "menu": {
+      "departmentManage": "Gestione dei reparti",
+      "whitelistManage": "Gestione dell’elenco di autorizzazione",
+      "schedulingManage": "Gestione dei turni",
+      "myInfo": "Informazioni personali",
+      "myAttendance": "Le mie presenze",
+      "notifications": "Notifiche",
+      "settings": "Impostazioni di sistema",
+      "help": "Centro assistenza",
+      "about": "Informazioni",
+      "language": "Lingua"
+    },
+    "stats": {
+      "activeStaff": "Personale attivo",
+      "departmentCount": "Reparti",
+      "monthlyAttendance": "Presenze del mese"
+    },
+    "logout": "Disconnettersi",
+    "logoutConfirm": "Confermare uscita",
+    "logoutMessage": "Disconnettersi?",
+    "cancel": "Annullare",
+    "confirm": "Disconnettersi",
+    "version": "Versione",
+    "comingSoon": "Funzionalità in arrivo",
+    "myInfo": {
+      "title": "Informazioni personali",
+      "changeAvatar": "Cambiare foto",
+      "basicInfo": "Informazioni di base",
+      "username": "Nome utente",
+      "realName": "Nome e cognome",
+      "phone": "Numero di cellulare",
+      "email": "Indirizzo email",
+      "workInfo": "Informazioni lavorative",
+      "role": "Ruolo",
+      "factory": "Stabilimento",
+      "hireDate": "Data di assunzione",
+      "employeeCode": "Matricola",
+      "security": "Sicurezza dell’account",
+      "changePassword": "Modificare la password",
+      "bindDevice": "Associare dispositivo",
+      "cancel": "Annullare",
+      "save": "Salvare",
+      "form": {
+        "namePlaceholder": "Inserire nome e cognome",
+        "nameRequired": "Inserire nome e cognome",
+        "phonePlaceholder": "Inserire un numero di cellulare",
+        "emailPlaceholder": "Inserire un indirizzo email"
+      },
+      "alerts": {
+        "updateSuccess": "Informazioni aggiornate con successo",
+        "updateFailed": "Aggiornamento non riuscito",
+        "updateError": "Aggiornamento non riuscito. Riprovare."
+      }
+    }
+  },
+  "analytics": {
+    "laborCost": {
+      "title": "Costo del lavoro",
+      "period": {
+        "week": "Questa settimana",
+        "month": "Questo mese",
+        "quarter": "Questo trimestre"
+      },
+      "stats": {
+        "totalCost": "Costo totale",
+        "totalHours": "Ore di lavoro totali",
+        "participants": "Dipendenti coinvolti",
+        "avgHourlyRate": "Tariffa oraria media"
+      },
+      "departmentDistribution": "Costi per reparto",
+      "employeeRanking": "Classifica delle ore lavorate per dipendente",
+      "empty": "Nessun dato disponibile",
+      "noAssigned": "Non assegnato"
+    },
+    "performance": {
+      "title": "Analisi delle prestazioni",
+      "period": {
+        "week": "Questa settimana",
+        "month": "Questo mese",
+        "quarter": "Questo trimestre",
+        "year": "Quest’anno"
+      },
+      "stats": {
+        "avgScore": "Punteggio medio del campione ({{count}} persone)",
+        "avgScore_one": "Punteggio medio del campione ({{count}} persona)",
+        "avgScore_other": "Punteggio medio del campione ({{count}} persone)",
+        "excellent": "Eccellente",
+        "needsAttention": "Da monitorare"
+      },
+      "gradeDistribution": "Distribuzione dei livelli di prestazione",
+      "employeeList": "Prestazioni per dipendente",
+      "empty": "Nessun dato sulle prestazioni",
+      "readFailed": "Impossibile caricare i dati sulle prestazioni. Riprovare."
+    }
+  },
+  "anomalyTypes": {
+    "late": "Ingresso in ritardo",
+    "earlyLeave": "Uscita anticipata",
+    "absent": "Assente",
+    "overtime": "Anomalie degli straordinari",
+    "missingCheckIn": "Entrata non timbrata",
+    "missingCheckOut": "Uscita non timbrata"
+  },
+  "quickActions": {
+    "staffList": "Elenco dei dipendenti",
+    "attendance": "Registro presenze",
+    "whitelist": "Elenco di autorizzazione",
+    "newHires": "Nuove assunzioni",
+    "leave": "Gestione delle richieste di permesso",
+    "reports": "Report"
+  },
+  "messages": {
+    "loadFailed": "Impossibile caricare i dati del pannello delle risorse umane",
+    "loadStaffFailed": "Impossibile caricare l’elenco dei dipendenti",
+    "error": "Errore",
+    "success": "Operazione riuscita",
+    "retryLater": "Impossibile caricare i dati. Riprovare più tardi.",
+    "tip": "Avviso",
+    "failed": "Operazione non riuscita",
+    "hint": "Avviso"
+  },
+  "common": {
+    "user": "Utente",
+    "cancel": "Annullare",
+    "confirm": "Confermare",
+    "save": "Salvare",
+    "delete": "Eliminare",
+    "edit": "Modificare",
+    "add": "Aggiungere",
+    "search": "Cercare",
+    "filter": "Filtrare",
+    "all": "Tutti",
+    "loading": "Caricamento in corso…",
+    "noData": "Nessun dato disponibile",
+    "retry": "Riprovare",
+    "back": "Tornare indietro"
+  },
+  "legacy": {
+    "employeeAI": {
+      "title": "Analisi del personale con l’AI",
+      "loading": "Analisi dei dati del personale in corso…",
+      "loadingSubtext": "L’AI sta eseguendo un’analisi approfondita. Attendere.",
+      "noEmployeeId": "ID dipendente non specificato",
+      "noData": "Nessun dato di analisi",
+      "overallGrade": "Valutazione complessiva",
+      "overallScore": "Punteggio complessivo",
+      "attendance": "Presenze",
+      "workHours": "Ore di lavoro",
+      "production": "Produzione",
+      "compared": "Variazione rispetto al periodo precedente",
+      "departmentRank": "Tra i migliori del reparto (primo {{percent}}%)",
+      "attendancePerformance": "Andamento delle presenze",
+      "workHoursEfficiency": "Efficienza oraria",
+      "productionContribution": "Contributo alla produzione",
+      "skillDistribution": "Distribuzione delle competenze",
+      "aiSuggestions": "Suggerimenti AI",
+      "aiAssistant": "Assistente AI",
+      "askPlaceholder": "Inserire una domanda per approfondire le prestazioni del dipendente…",
+      "thinking": "Elaborazione in corso…",
+      "attendanceRate": "Tasso di presenza",
+      "attendanceDays": "Giorni di presenza",
+      "lateCount": "Ritardi",
+      "absentDays": "Giorni di assenza",
+      "avgDailyHours": "Ore medie giornaliere",
+      "overtimeHours": "Ore di straordinario",
+      "efficiency": "Efficienza",
+      "workTypeCount": "Mansioni svolte",
+      "batchCount": "Lotti lavorati",
+      "outputQuantity": "Quantità prodotta",
+      "qualityRate": "Percentuale di pezzi conformi",
+      "productivityRate": "Produttività per addetto",
+      "hours": "ore",
+      "days": "giorni",
+      "times": "volte",
+      "count": "unità",
+      "kg": "kg",
+      "kgPerHour": "kg/h",
+      "proficiency": {
+        "master": "Esperto",
+        "skilled": "Qualificato",
+        "learning": "In formazione",
+        "beginner": "Principiante"
+      },
+      "suggestionTypes": {
+        "advantage": "Punto di forza",
+        "suggestion": "Suggerimento",
+        "attention": "Da monitorare"
+      },
+      "defaultPosition": "Operatore",
+      "defaultDepartment": "Nessun reparto assegnato",
+      "joinedMonths": "Anzianità: {{months}} mesi",
+      "reloadButton": "Ricaricare"
+    },
+    "dashboard": {
+      "title": "Pannello risorse umane",
+      "loadFailed": "Impossibile caricare i dati del pannello delle risorse umane"
+    }
+  },
+  "dashboard": {
+    "title": "Amministratore delle risorse umane",
+    "loadFailed": "Impossibile caricare i dati. Riprovare più tardi.",
+    "dateFormat": "{{day}} {{date}}/{{month}}/{{year}}",
+    "weekdays": {
+      "sun": "Dom",
+      "mon": "Lun",
+      "tue": "Mar",
+      "wed": "Mer",
+      "thu": "Gio",
+      "fri": "Ven",
+      "sat": "Sab"
+    },
+    "greetings": {
+      "earlyMorning": "Buonanotte",
+      "morning": "Buongiorno",
+      "lateMorning": "Buongiorno",
+      "noon": "Buon pomeriggio",
+      "afternoon": "Buon pomeriggio",
+      "evening": "Buonasera",
+      "lateNight": "È tardi"
+    },
+    "greetingSuffix": ", ",
+    "defaultHRAdmin": "Amministratore delle risorse umane",
+    "todayOverview": "Personale di oggi",
+    "onDutyCount": "Personale in servizio",
+    "lateCount": "Dipendenti in ritardo",
+    "needsAttention": "Da monitorare",
+    "whitelistPending": "Numeri autorizzati da attivare",
+    "thisMonthNewHires": "Assunzioni del mese",
+    "pendingItems": "Da gestire",
+    "pendingCount": "{{count}} da gestire",
+    "pendingCount_one": "{{count}} da gestire",
+    "pendingCount_other": "{{count}} da gestire",
+    "pendingActivation": "{{count}} persone da attivare",
+    "pendingActivation_one": "{{count}} persona da attivare",
+    "pendingActivation_other": "{{count}} persone da attivare",
+    "attendanceAnomaly": "Anomalie delle presenze",
+    "needsProcessing": "{{count}} dipendenti da verificare",
+    "needsProcessing_one": "{{count}} persona da gestire",
+    "needsProcessing_other": "{{count}} persone da gestire",
+    "noPendingItems": "Nessuna attività da gestire",
+    "todayAttendanceAnomalies": "Anomalie delle presenze di oggi",
+    "viewAllRecords": "Vedere tutte ({{count}})",
+    "viewAllRecords_one": "Visualizzare {{count}} record",
+    "viewAllRecords_other": "Visualizzare tutti i {{count}} record",
+    "quickActions": "Azioni rapide"
+  },
+  "workType": {
+    "title": "Mansioni",
+    "list": {
+      "title": "Elenco mansioni",
+      "empty": "Nessuna mansione",
+      "add": "Aggiungere mansione"
+    },
+    "form": {
+      "title": "Scheda mansione",
+      "name": "Nome della mansione",
+      "namePlaceholder": "Inserire il nome della mansione",
+      "description": "Descrizione",
+      "descriptionPlaceholder": "Inserire una descrizione",
+      "save": "Salvare",
+      "cancel": "Annullare",
+      "createSuccess": "Mansione creata",
+      "updateSuccess": "Mansione aggiornata",
+      "saveFailed": "Salvataggio non riuscito"
+    }
+  }
+}

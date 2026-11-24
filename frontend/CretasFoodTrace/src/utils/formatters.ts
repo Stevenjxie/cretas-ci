@@ -1,10 +1,9 @@
 /**
- * Hermes-safe formatting utilities.
+ * Display formatting and ISO date helpers for form and API values.
  *
- * Hermes (React Native JS engine) has incomplete Intl support.
- * toLocaleString / toLocaleDateString / toLocaleTimeString all crash
- * or return wrong results.  These helpers use manual string formatting.
+ * Keep a manual formatter available for runtimes with incomplete Intl support.
  */
+import { getIntlLocale } from '../i18n/formatting';
 
 // ─── Numbers ────────────────────────────────────────────────────────
 
@@ -13,7 +12,15 @@ export function formatNumberWithCommas(value: number | string | null | undefined
   const n = typeof value === 'string' ? parseFloat(value) : value;
   if (n == null || isNaN(n as number)) return '0';
   const v = n as number;
-  const parts = v.toFixed(v % 1 === 0 ? 0 : 2).split('.');
+  const digitsAfterDecimal = v % 1 === 0 ? 0 : 2;
+  const locale = getIntlLocale();
+  if (Number.isFinite(v) && globalThis.Intl?.NumberFormat?.supportedLocalesOf(locale).length) {
+    return new Intl.NumberFormat(locale, {
+      minimumFractionDigits: digitsAfterDecimal,
+      maximumFractionDigits: digitsAfterDecimal,
+    }).format(v);
+  }
+  const parts = v.toFixed(digitsAfterDecimal).split('.');
   const intPart = parts[0] ?? '0';
   const decPart = parts[1];
   const signed = intPart.startsWith('-');

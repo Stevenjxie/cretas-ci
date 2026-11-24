@@ -1,3 +1,4 @@
+import { getIntlLocale } from '../../i18n/formatting';
 import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { View, StyleSheet, FlatList, RefreshControl, TouchableOpacity } from 'react-native';
 import {
@@ -477,7 +478,7 @@ export default function EquipmentAlertsScreen() {
               {getStatusLabel(item.status)}
             </Chip>
             <Text style={styles.timestamp}>
-              {item.triggeredAt.toLocaleString('zh-CN', {
+              {item.triggeredAt.toLocaleString(getIntlLocale(), {
                 month: 'short',
                 day: 'numeric',
                 hour: '2-digit',
@@ -489,7 +490,7 @@ export default function EquipmentAlertsScreen() {
           {item.acknowledgedBy && (
             <Text style={styles.acknowledgedInfo}>
               {t('equipmentAlerts.acknowledgedInfo')} · {item.acknowledgedBy} ·{' '}
-              {item.acknowledgedAt?.toLocaleString('zh-CN', {
+              {item.acknowledgedAt?.toLocaleString(getIntlLocale(), {
                 month: 'short',
                 day: 'numeric',
                 hour: '2-digit',

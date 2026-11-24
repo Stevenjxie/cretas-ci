@@ -1,0 +1,568 @@
+{
+  "common": {
+    "loading": "Caricamento…",
+    "retry": "Riprovare",
+    "cancel": "Annullare",
+    "confirm": "Confermare",
+    "save": "Salvare",
+    "search": "Cercare",
+    "viewAll": "Visualizzare tutto",
+    "noData": "Nessun dato disponibile"
+  },
+  "home": {
+    "title": "Area responsabile di reparto",
+    "greeting": {
+      "earlyMorning": "Buongiorno",
+      "morning": "Buongiorno",
+      "forenoon": "Buongiorno",
+      "noon": "Buongiorno",
+      "afternoon": "Buon pomeriggio",
+      "evening": "Buonasera",
+      "lateNight": "È tardi"
+    },
+    "subtitle": "Il programma delle attività di oggi è stato aggiornato",
+    "nextTask": {
+      "title": "Prossima attività",
+      "urgent": "Urgente",
+      "assignedWorkers": "{{count}} addetti assegnati",
+      "assignedWorkers_one": "{{count}} persona assegnata",
+      "assignedWorkers_other": "{{count}} persone assegnate",
+      "plannedStart": "Inizio previsto alle {{time}}",
+      "startTask": "Avviare attività"
+    },
+    "todayOverview": "Attività di oggi",
+    "stats": {
+      "assigned": "Assegnato",
+      "inProgress": "In corso",
+      "completed": "Completato"
+    },
+    "inProgressBatches": "Lotti in corso",
+    "personnelStatus": "Stato del personale",
+    "personnel": {
+      "onDuty": "In servizio",
+      "onLeave": "In permesso",
+      "absent": "Assente"
+    },
+    "equipmentStatus": "Stato delle attrezzature",
+    "equipment": {
+      "running": "In funzione",
+      "idle": "Inattivo",
+      "needMaintenance": "Da manutenere"
+    },
+    "batch": {
+      "output": "{{current}} kg / {{target}} kg",
+      "estimated": "Previsto: {{time}}"
+    },
+    "draftBanner": "Registrazioni della produzione salvate come bozze dopo l’invio non riuscito: {{count}}",
+    "draftBanner_one": "{{count}} registrazione della produzione non inviata e salvata come bozza",
+    "draftBanner_other": "{{count}} registrazioni della produzione non inviate e salvate come bozze",
+    "draftBannerAction": "Gestire bozze"
+  },
+  "notifications": {
+    "title": "Notifiche",
+    "markAllRead": "Segnare tutte lette",
+    "empty": "Nessuna notifica",
+    "types": {
+      "task": "Nuova attività assegnata",
+      "alert": "Avvisi sulle attrezzature",
+      "info": "Permessi del personale",
+      "success": "Lotto completato"
+    },
+    "time": {
+      "minutesAgo": "{{count}} minuti fa",
+      "minutesAgo_one": "{{count}} minuto fa",
+      "minutesAgo_other": "{{count}} minuti fa",
+      "hoursAgo": "{{count}} ore fa",
+      "hoursAgo_one": "{{count}} ora fa",
+      "hoursAgo_other": "{{count}} ore fa",
+      "yesterday": "Ieri {{time}}"
+    }
+  },
+  "taskGuide": {
+    "title": "Esecuzione delle attività",
+    "steps": {
+      "step1": "Fase 1/3: raggiungere la postazione",
+      "step2": "Fase 2/3: confermare l’attrezzatura",
+      "step3": "Fase 3/3: avviare la produzione"
+    },
+    "location": {
+      "workshop": "Reparto",
+      "line": "Linea di produzione",
+      "station": "Postazione",
+      "equipment": "Attrezzatura"
+    },
+    "viewMap": "Vedere mappa reparto",
+    "arrivedConfirm": "Arrivato in postazione",
+    "nextStep": "Fase successiva: confermare l’attrezzatura",
+    "targetOutput": "Obiettivo: {{quantity}} kg"
+  },
+  "profile": {
+    "title": "Profilo",
+    "role": "Responsabile di reparto",
+    "departmentAdminRole": "Amministratore di reparto",
+    "stats": {
+      "managedBatches": "Lotti gestiti",
+      "onDutyPersonnel": "Addetti in servizio",
+      "runningEquipment": "Attrezzature in funzione"
+    },
+    "sections": {
+      "accountSettings": "Impostazioni account",
+      "systemSettings": "Impostazioni di sistema",
+      "helpSupport": "Guida e assistenza"
+    },
+    "menu": {
+      "personalInfo": "Informazioni personali",
+      "changePassword": "Modificare la password",
+      "notificationSettings": "Impostazioni delle notifiche",
+      "settings": "Impostazioni di sistema",
+      "about": "Informazioni",
+      "logout": "Uscire",
+      "language": "Lingua"
+    }
+  },
+  "workers": {
+    "title": "Gestione del personale",
+    "searchPlaceholder": "Cercare per nome o matricola…",
+    "filters": {
+      "all": "Tutti",
+      "onDuty": "In servizio",
+      "onLeave": "In permesso",
+      "temporary": "Temporaneo"
+    },
+    "stats": {
+      "onDuty": "In servizio",
+      "onLeave": "In permesso",
+      "absent": "Assente",
+      "temporary": "Temporaneo"
+    },
+    "status": {
+      "onDuty": "In servizio",
+      "offDuty": "Fuori turno",
+      "onLeave": "In permesso",
+      "absent": "Assente",
+      "unknown": "Sconosciuto",
+      "available": "Disponibile",
+      "busy": "Occupato",
+      "normal": "Normale",
+      "late": "Ingresso in ritardo",
+      "early": "Uscita anticipata",
+      "leave": "Riposo"
+    },
+    "tempBadge": "Temporaneo",
+    "currentTask": "Attività attuale: {{task}}",
+    "hours": "{{hours}} h",
+    "efficiency": {
+      "gradeA": "A",
+      "gradeB": "B",
+      "gradeC": "C",
+      "gradeD": "D",
+      "label": "Efficienza {{value}}%"
+    },
+    "assign": {
+      "title": "Assegnare addetti",
+      "batchInfo": "Informazioni sul lotto",
+      "productName": "Nome del prodotto",
+      "requiredWorkers": "Addetti necessari: {{required}} · Selezionati: {{selected}}",
+      "selectWorkers": "Selezionare addetti",
+      "confirmButton": "Assegnare ({{selected}}/{{required}})",
+      "minWorkersAlert": "Selezionare almeno {{required}} addetti",
+      "confirmTitle": "Confermare assegnazione",
+      "confirmMessage": "Assegnare {{workers}} al lotto {{batch}}?",
+      "successMessage": "Addetti assegnati"
+    },
+    "attendance": {
+      "title": "Storico presenze",
+      "monthSelector": "Selezionare mese",
+      "stats": {
+        "workDays": "Giorni di presenza",
+        "late": "Ingresso in ritardo",
+        "absent": "Assente",
+        "totalHours": "Ore di lavoro totali"
+      },
+      "listHeaders": {
+        "date": "Data",
+        "clockTime": "Timbratura",
+        "workHours": "Ore di lavoro",
+        "status": "Stato"
+      },
+      "weekdays": {
+        "monday": "Lun",
+        "tuesday": "Mar",
+        "wednesday": "Mer",
+        "thursday": "Gio",
+        "friday": "Ven",
+        "saturday": "Sab",
+        "sunday": "Dom"
+      }
+    },
+    "clockIn": {
+      "title": "Gestione timbrature",
+      "currentTime": "Ora attuale",
+      "todayStats": {
+        "clockedIn": "Timbrato",
+        "late": "Ingresso in ritardo",
+        "absent": "Assente",
+        "expected": "Previsto"
+      },
+      "todayRecords": "Timbrature di oggi",
+      "notClockedIn": "Da timbrare",
+      "clockTime": "Ora della timbratura: {{time}}"
+    },
+    "detail": {
+      "title": "Dettagli dipendente",
+      "basicInfo": {
+        "title": "Informazioni di base",
+        "phone": "Telefono",
+        "joinDate": "Data di assunzione",
+        "department": "Reparto"
+      },
+      "statsCard": {
+        "todayHours": "Ore di lavoro di oggi",
+        "efficiencyGrade": "Classe di efficienza",
+        "overallEfficiency": "Efficienza complessiva"
+      },
+      "aiScore": {
+        "title": "Punteggio di efficienza AI",
+        "attendance": "Tasso di presenza",
+        "quality": "Qualità",
+        "speed": "Efficienza",
+        "trend": "Efficienza +{{percent}}% negli ultimi 7 giorni"
+      },
+      "recentTasks": {
+        "title": "Attività recenti",
+        "today": "Oggi",
+        "yesterday": "Ieri",
+        "dayBefore": "2 giorni fa",
+        "statusInProgress": "In corso",
+        "statusCompleted": "Completato"
+      }
+    }
+  },
+  "batches": {
+    "title": "Gestione dei lotti",
+    "searchPlaceholder": "Cercare numero di lotto…",
+    "filters": {
+      "all": "Tutti",
+      "inProgress": "In corso",
+      "pending": "Da avviare",
+      "completed": "Completato"
+    },
+    "stats": {
+      "inProgress": "In corso",
+      "pending": "Da avviare",
+      "completed": "Completato"
+    },
+    "status": {
+      "urgent": "[Urgente]",
+      "pending": "Da avviare",
+      "inProgress": "In corso",
+      "completed": "Completato"
+    },
+    "fields": {
+      "product": "Prodotto",
+      "target": "Obiettivo",
+      "output": "Quantità prodotta",
+      "completedTime": "Data e ora di completamento",
+      "plannedStart": "Inizio programmato",
+      "progress": "Avanzamento"
+    },
+    "progressInfo": "{{current}} kg / {{target}} kg",
+    "estimated": "Previsto: {{time}}"
+  },
+  "equipment": {
+    "title": "Gestione delle attrezzature",
+    "searchPlaceholder": "Cercare per nome o codice attrezzatura…",
+    "status": {
+      "running": "In funzione",
+      "idle": "Inattivo",
+      "maintenance": "In manutenzione",
+      "offline": "Offline",
+      "fault": "Guasto",
+      "unknown": "Sconosciuto"
+    },
+    "stats": {
+      "running": "In funzione",
+      "idle": "Inattivo",
+      "needMaintenance": "Da manutenere",
+      "total": "Totale"
+    },
+    "sections": {
+      "needAttention": "Da verificare",
+      "running": "In funzione",
+      "idle": "Inattivo"
+    },
+    "currentTask": "Attività attuale: {{task}}",
+    "alert": {
+      "title": "Dettagli avviso",
+      "priority": {
+        "high": "Priorità alta",
+        "medium": "Priorità media",
+        "low": "Priorità bassa",
+        "unknown": "Sconosciuto"
+      },
+      "handled": "Gestito",
+      "equipmentInfo": "Informazioni sulle attrezzature",
+      "equipmentName": "Nome dell'apparecchiatura",
+      "equipmentId": "Codice attrezzatura",
+      "location": "Posizione",
+      "suggestedActions": "Azioni suggerite",
+      "handleHistory": "Storico interventi",
+      "confirmHandle": "Confermare gestione",
+      "confirmHandleMsg": "Confermare che l’avviso è stato gestito?",
+      "escalate": "Segnalare",
+      "escalateMsg": "Inviare l’avviso al responsabile delle attrezzature?",
+      "escalateConfirm": "Confermare invio",
+      "handleSuccess": "Avviso contrassegnato come gestito",
+      "escalateSuccess": "Avviso inviato al responsabile delle attrezzature",
+      "confirmButton": "Confermare gestione"
+    },
+    "maintenance": {
+      "title": "Registro manutenzioni",
+      "lastMaintenance": "Ultima manutenzione",
+      "nextMaintenance": "Prossima manutenzione",
+      "maintenanceCycle": "Ciclo di manutenzione",
+      "daysRemaining": "Restano {{days}} giorni",
+      "overdue": "Scaduto",
+      "days": "{{days}} giorni",
+      "history": "Storico manutenzioni",
+      "types": {
+        "routine": "Manutenzione periodica",
+        "repair": "Riparazione",
+        "inspection": "Controllo",
+        "other": "Altro"
+      },
+      "status": {
+        "completed": "Completato",
+        "pending": "In corso",
+        "scheduled": "Programmato",
+        "unknown": "Sconosciuto"
+      },
+      "requestMaintenance": "Richiedere intervento",
+      "requestConfirm": "Confermare la richiesta di manutenzione?",
+      "requestSuccess": "Richiesta inviata. In attesa della pianificazione da parte del responsabile delle attrezzature."
+    }
+  },
+  "taskGuideDetail": {
+    "title": "Esecuzione delle attività",
+    "batchProduct": "{{product}} · Obiettivo: {{target}} kg",
+    "step1": {
+      "title": "Fase 1/3: raggiungere la postazione",
+      "workshop": "Reparto",
+      "line": "Linea di produzione",
+      "station": "Postazione",
+      "equipment": "Attrezzatura",
+      "viewMap": "Vedere mappa reparto",
+      "arrivedConfirm": "Arrivato in postazione",
+      "nextStep": "Fase successiva: confermare l’attrezzatura"
+    },
+    "step2": {
+      "title": "Fase 2/3: confermare l’attrezzatura",
+      "equipmentStatus": {
+        "running": "In funzione",
+        "starting": "Avvio in corso…",
+        "idle": "Inattivo"
+      },
+      "oee": "OEE",
+      "lastMaintenance": "Ultima manutenzione",
+      "startEquipment": "Avviare attrezzatura",
+      "starting": "Avvio in corso…",
+      "started": "Avviato",
+      "reportIssue": "Segnalare guasto",
+      "reportIssueTitle": "Segnalare un guasto all’attrezzatura",
+      "reportIssueMsg": "Segnalare il guasto? Il responsabile delle attrezzature riceverà una notifica.",
+      "reportIssueConfirm": "Inviare segnalazione",
+      "issueReported": "Inviato",
+      "issueReportedMsg": "Segnalazione inviata. Il responsabile delle attrezzature interverrà al più presto.",
+      "equipmentReady": "Attrezzatura avviata e in funzione regolare",
+      "nextStep": "Fase successiva: radunare gli addetti"
+    },
+    "step3": {
+      "title": "Fase 3/3: radunare gli addetti",
+      "stats": {
+        "ready": "Tutti presenti",
+        "pending": "In attesa di conferma",
+        "total": "Totale addetti"
+      },
+      "assignedWorkers": "Addetti assegnati dal sistema",
+      "personnelReady": "Tutti gli addetti sono presenti",
+      "startProduction": "Confermare avvio",
+      "confirmStart": "Confermare avvio",
+      "confirmStartMsg": "Avviare la produzione del lotto {{batchNumber}}?",
+      "confirmButton": "Confermare avvio"
+    }
+  },
+  "batchDetail": {
+    "title": "Dettagli del lotto",
+    "status": {
+      "inProgress": "In corso"
+    },
+    "currentStage": "Fase di produzione attuale",
+    "processFlow": "Ciclo di lavorazione",
+    "participants": "Addetti coinvolti",
+    "equipment": "Attrezzature utilizzate",
+    "stages": {
+      "defrost": "Scongelamento",
+      "clean": "Lavaggio",
+      "slice": "Affettatura",
+      "package": "Confezionamento",
+      "warehouse": "Ricevimento"
+    },
+    "stageStatus": {
+      "completed": "Completato",
+      "inProgress": "In corso",
+      "pending": "Da avviare"
+    },
+    "stageDuration": {
+      "inProgress": "In corso",
+      "estimated": "Termine previsto tra {{minutes}} min"
+    },
+    "time": {
+      "start": "Inizio",
+      "estimated": "Previsto"
+    },
+    "equipmentStatus": {
+      "running": "In funzione"
+    },
+    "actions": {
+      "enterData": "Inserire dati",
+      "completeBatch": "Completare lotto"
+    }
+  },
+  "batchStage": {
+    "title": "{{stageName}} - Inserimento dati",
+    "submit": "Inviare",
+    "autoData": {
+      "title": "Dati automatici (sola lettura)",
+      "refresh": "Aggiornare",
+      "duration": "Durata",
+      "envTemp": "Temperatura ambiente",
+      "inputWeight": "Quantità in ingresso (peso)",
+      "outputWeight": "Quantità prodotta (peso)",
+      "dataSource": "Fonte dei dati",
+      "updatedAt": "Aggiornato a"
+    },
+    "aiData": {
+      "title": "Valori rilevati dall’AI (confermare o correggere)",
+      "productCount": "Conteggio prodotti (AI)",
+      "confidence": "Affidabilità",
+      "confirmedDefects": "Pezzi non conformi confermati",
+      "viewDefects": "Vedere foto AI",
+      "unit": {
+        "pieces": "pz",
+        "percent": "%"
+      }
+    },
+    "manualData": {
+      "title": "Inserimento manuale",
+      "reworkCount": "Quantità da rilavorare (pz)",
+      "thicknessStd": "Deviazione standard dello spessore delle fette (mm)",
+      "actualWorkers": "Numero di addetti coinvolti"
+    },
+    "notes": {
+      "title": "Note e segnalazioni",
+      "placeholder": "Inserire note o segnalazioni…"
+    },
+    "comparison": {
+      "title": "Confronto con AI",
+      "lossRate": "Percentuale di perdita attuale",
+      "passRate": "Percentuale di conformità attuale",
+      "industryAvg": "Media di settore"
+    },
+    "actions": {
+      "save": "Salvare dati"
+    },
+    "alerts": {
+      "submitSuccess": "Dati inviati",
+      "dataSaved": "Dati della fase di produzione salvati"
+    }
+  },
+  "batchComplete": {
+    "title": "Completare lotto",
+    "summary": {
+      "title": "Produzione del lotto completata",
+      "productionData": "Sintesi dei dati di produzione"
+    },
+    "data": {
+      "targetQuantity": "Quantità obiettivo",
+      "actualQuantity": "Quantità prodotta",
+      "qualifiedQuantity": "Quantità conforme",
+      "qualityRate": "Percentuale di conformità",
+      "totalTime": "Tempo totale",
+      "workers": "Addetti coinvolti",
+      "people": " pers."
+    },
+    "checklist": {
+      "title": "Verifiche prima della chiusura",
+      "qualityCheck": "Controllo qualità completato",
+      "dataComplete": "Inserimento dati completato",
+      "equipmentReset": "Attrezzatura ripristinata e pulita"
+    },
+    "actions": {
+      "confirm": "Confermare chiusura"
+    },
+    "alerts": {
+      "confirmTitle": "Confermare chiusura",
+      "confirmMessage": "Completare il lotto {{batchNumber}}?",
+      "successTitle": "Operazione riuscita",
+      "successMessage": "Lotto completato"
+    }
+  },
+  "materialConsumption": {
+    "title": "Consumo di materie prime",
+    "batchInfo": {
+      "currentStage": "{{stage}}"
+    },
+    "stats": {
+      "batches": "Lotti consumati",
+      "plannedTotal": "Totale previsto",
+      "actualUsage": "Consumo effettivo"
+    },
+    "list": {
+      "title": "Registro dei consumi"
+    },
+    "record": {
+      "status": {
+        "consumed": "Consumato",
+        "pending": "Da consumare"
+      },
+      "plannedQuantity": "Quantità prevista",
+      "actualQuantity": "Consumo effettivo",
+      "variance": "Scarto",
+      "consumedAt": "Data e ora del consumo",
+      "operator": "Operatore"
+    },
+    "actions": {
+      "add": "Registrare consumo"
+    },
+    "alerts": {
+      "addConsumption": "Aggiungere consumo",
+      "selectFromInventory": "Selezionare il lotto di materie prime dalle scorte per registrare il consumo."
+    }
+  },
+  "batchStart": {
+    "title": "Creare un lotto",
+    "selectProduct": "Selezionare il prodotto *",
+    "targetQuantity": "Quantità obiettivo (kg) *",
+    "notes": "Note (facoltative)",
+    "placeholder": {
+      "targetQuantity": "Inserire la quantità obiettivo",
+      "notes": "Inserire le note…"
+    },
+    "info": {
+      "title": "Avviso",
+      "message": "Dopo la creazione del lotto, il sistema assegna postazioni, attrezzature e personale. Completare la procedura guidata prima di iniziare l’attività."
+    },
+    "actions": {
+      "cancel": "Annullare",
+      "create": "Creare un lotto"
+    },
+    "alerts": {
+      "selectProduct": "Selezionare un prodotto",
+      "enterQuantity": "Inserire la quantità obiettivo",
+      "confirmCreate": "Confermare creazione",
+      "confirmMessage": "Creare un nuovo lotto?\nProdotto: {{product}}\nQuantità prevista: {{quantity}} kg",
+      "successTitle": "Operazione riuscita",
+      "successMessage": "Lotto creato"
+    }
+  }
+}

@@ -1,3 +1,4 @@
+import { getIntlLocale } from '../i18n/formatting';
 /**
  * 质检模块类型定义
  * Quality Inspector Module Types
@@ -463,7 +464,7 @@ export function calculateTotalScore(form: Partial<QualityInspectionForm>): numbe
  */
 export function formatDateTime(dateStr: string): string {
   const date = new Date(dateStr);
-  return date.toLocaleString('zh-CN', {
+  return date.toLocaleString(getIntlLocale(), {
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
@@ -477,7 +478,7 @@ export function formatDateTime(dateStr: string): string {
  */
 export function formatDate(dateStr: string): string {
   const date = new Date(dateStr);
-  return date.toLocaleDateString('zh-CN', {
+  return date.toLocaleDateString(getIntlLocale(), {
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',

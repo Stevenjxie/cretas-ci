@@ -26,13 +26,21 @@
       "title": "Workshop Real-time Status",
       "viewAll": "View All >",
       "workers": "workers",
-      "batches": "batches"
+      "batches": "batches",
+      "statusDetail": "Workshop status details"
     },
     "personnel": {
       "title": "Personnel Allocation",
       "transfer": "Transfer Staff >",
       "floatingStaff": "Floating Staff",
-      "aiOptimize": "AI Optimize"
+      "aiOptimize": "AI Optimize",
+      "onDuty": "Staff on duty",
+      "capacity": "Planned staffing",
+      "temporaryWorkers": "Including {{count}} temporary workers",
+      "temporaryWorkers_one": "Including {{count}} temporary worker",
+      "temporaryWorkers_other": "Including {{count}} temporary workers",
+      "understaffed": "Understaffed",
+      "temporaryMark": "* Temporary workers"
     },
     "approval": {
       "title": "Pending Approvals",
@@ -41,13 +49,45 @@
       "plan": "Plan",
       "transfer": "Transfer",
       "newPlanRequest": "New Production Plan Request",
-      "transferRequest": "Staff Transfer Request"
+      "transferRequest": "Staff Transfer Request",
+      "submittedBy": "Submitted by {{name}}"
     },
     "workshops": {
       "slicing": "Slicing Workshop",
       "packaging": "Packaging Workshop",
-      "freezing": "Freezing Workshop"
-    }
+      "freezing": "Freezing Workshop",
+      "storage": "Warehouse"
+    },
+    "date": "{{date}}",
+    "userName": "{{name}}",
+    "status": {
+      "running": "Running",
+      "idle": "Idle",
+      "maintenance": "Under maintenance"
+    },
+    "taskStatus": {
+      "completed": "Completed",
+      "inProgress": "In progress",
+      "pending": "Pending start"
+    },
+    "sections": {
+      "supervisor": "Person in charge",
+      "todayTasks": "Today's tasks",
+      "taskProgress": "Task progress",
+      "currentTaskGroups": "Current task groups",
+      "equipmentStatus": "Equipment status",
+      "noTasks": "No tasks yet"
+    },
+    "equipment": {
+      "slicingMachineA": "Slicer A",
+      "slicingMachineB": "Slicer B",
+      "washingLine": "Washing line",
+      "sealingMachineA": "Sealer A",
+      "sealingMachineB": "Sealer B",
+      "quickFreezingA": "Quick freezer A",
+      "quickFreezingB": "Quick freezer B"
+    },
+    "emptySlot": "Vacancies"
   },
   "planList": {
     "title": "Production Plans",
@@ -644,5 +684,514 @@
     "copyLastWeekTitle": "Copy Last Week",
     "copyLastWeekMessage": "Copy last week's schedule to this week?",
     "copyLastWeekSuccess": "Successfully copied last week's schedule"
+  },
+  "planCreate": {
+    "title": "New production plan",
+    "source": {
+      "title": "Plan source *",
+      "select": "Select a plan source",
+      "customerOrder": "Customer order",
+      "aiPredict": "AI forecast",
+      "safetyStock": "Safety stock",
+      "manual": "Create manually",
+      "urgentInsert": "Rush-order insertion",
+      "descriptions": {
+        "customerOrder": "Production orders from customers",
+        "aiPredict": "Generated from the AI demand forecast",
+        "safetyStock": "Triggered when stock falls below the threshold",
+        "manual": "Entered manually by a dispatcher",
+        "urgentInsert": "Quickly insert an urgent order"
+      }
+    },
+    "planType": {
+      "title": "Raw material plan type",
+      "fromInventory": "Produce from stock",
+      "fromInventoryDesc": "Use existing raw materials",
+      "future": "Preliminary plan",
+      "futureDesc": "Raw materials to purchase"
+    },
+    "product": {
+      "title": "Product type *",
+      "select": "Select a product type",
+      "empty": "No product types yet"
+    },
+    "quantity": {
+      "title": "Planned quantity *",
+      "placeholder": "Enter a quantity"
+    },
+    "priority": {
+      "title": "Priority",
+      "highest": "Highest",
+      "high": "High",
+      "medium": "Medium",
+      "low": "Low"
+    },
+    "date": {
+      "plannedDate": "Planned start date *",
+      "deadline": "Delivery deadline *",
+      "today": "Today",
+      "tomorrow": "Tomorrow",
+      "daysLater": "In {{days}} days",
+      "crLabel": "CR value:",
+      "crLevels": {
+        "urgent": "Urgent",
+        "tight": "Tight",
+        "sufficient": "Ample"
+      }
+    },
+    "mixedBatch": {
+      "title": "Allow combined-batch production",
+      "description": "When enabled, similar orders can be produced together"
+    },
+    "customerOrder": {
+      "title": "Customer order number (optional)",
+      "placeholder": "Enter the customer order number"
+    },
+    "notes": {
+      "title": "Notes (optional)",
+      "placeholder": "Enter notes"
+    },
+    "submit": {
+      "creating": "Creating…",
+      "create": "Create plan",
+      "success": "Success",
+      "successMessage": "Production plan created",
+      "failed": "Failed",
+      "failedMessage": "Unable to create. Try again.",
+      "error": "Error",
+      "errorMessage": "Unable to create. Check your network connection."
+    },
+    "validation": {
+      "selectProduct": "Select a product type",
+      "enterQuantity": "Enter a valid planned quantity",
+      "selectPlannedDate": "Select the plan date",
+      "selectDeadline": "Select the delivery deadline"
+    }
+  },
+  "ai": {
+    "schedule": {
+      "title": "AI production scheduling",
+      "subtitle": "Powered by Monte Carlo + OR-Tools + LLM",
+      "mode": {
+        "batch": "Schedule by batch",
+        "plan": "Schedule by plan"
+      },
+      "dateRange": {
+        "title": "Scheduling dates",
+        "startDate": "Start date",
+        "endDate": "End date"
+      },
+      "config": {
+        "title": "Schedule settings",
+        "shiftType": "Shift type",
+        "dayShift": "Day shift",
+        "nightShift": "Night shift",
+        "fullDay": "All day",
+        "shiftHours": {
+          "day": "08:00 - 17:00",
+          "night": "18:00 - 02:00",
+          "fullDay": "08:00 - 22:00"
+        },
+        "autoAssignWorkers": "Assign workers automatically",
+        "linUCBOptimize": "LinUCB optimization"
+      },
+      "batches": {
+        "title": "Batches awaiting scheduling",
+        "count": "{{count}}",
+        "count_one": "{{count}}",
+        "count_other": "{{count}}",
+        "selectAll": "Select all",
+        "cancelAll": "Deselect all",
+        "empty": "No batches to schedule",
+        "emptyHint": "Check the date range or refresh the page",
+        "planNumber": "Plan number:",
+        "deadline": "Delivery deadline:",
+        "completionProb": "Completion probability:",
+        "urgent": "Urgent",
+        "normal": "Standard"
+      },
+      "plans": {
+        "title": "Select production plans",
+        "count": "{{count}}",
+        "count_one": "{{count}}",
+        "count_other": "{{count}}",
+        "selectAll": "Select all",
+        "cancelAll": "Deselect all",
+        "empty": "No production plans awaiting execution",
+        "emptyHint": "Create a production plan first",
+        "planNumber": "Plan number:",
+        "customer": "Customer:",
+        "loading": "Loading…"
+      },
+      "start": {
+        "selectBatches": "AI scheduling ({{count}} batches)",
+        "selectBatches_one": "AI scheduling ({{count}} batch)",
+        "selectBatches_other": "AI scheduling ({{count}} batches)",
+        "selectPlans": "AI scheduling ({{count}} plans)",
+        "selectPlans_one": "AI scheduling ({{count}} plan)",
+        "selectPlans_other": "AI scheduling ({{count}} plans)",
+        "validationBatch": "Select at least one batch",
+        "validationPlan": "Select at least one production plan"
+      },
+      "analyzing": {
+        "title": "AI analysis in progress…",
+        "subtitle": "Running Monte Carlo simulation (10,000 runs)"
+      },
+      "result": {
+        "completionProb": {
+          "title": "Estimated completion probability",
+          "badge": "Monte Carlo",
+          "onTimeCompletion": "Complete on time",
+          "description": "Estimated on-time completion probability: {{probability}}%, based on {{simulations}} simulations",
+          "detail": "Details >"
+        },
+        "lineAssignment": {
+          "title": "Suggested line assignments",
+          "badge": "OR-Tools",
+          "load": "Load: {{load}}%"
+        },
+        "workerOptimization": {
+          "title": "Staffing recommendations",
+          "badge": "LinUCB",
+          "detail": "Details >",
+          "currentPosition": "{{position}}",
+          "skill": "{{skill}}",
+          "targetLine": "{{line}}",
+          "aiTip": "AI recommendation: The adjustment is expected to raise efficiency by {{efficiency}}% and bring the completion probability to {{probability}}%"
+        },
+        "actions": {
+          "reanalyze": "Run analysis again",
+          "apply": "Apply schedule",
+          "applying": "Applying…"
+        }
+      },
+      "success": {
+        "title": "Schedule applied",
+        "message": "{{count}} production plans confirmed. The personnel transfer request was submitted for approval.",
+        "message_one": "{{count}} production plan confirmed. The personnel transfer request was submitted for approval.",
+        "message_other": "{{count}} production plans confirmed. The personnel transfer request was submitted for approval.",
+        "confirm": "Confirm"
+      },
+      "error": {
+        "title": "Error",
+        "failed": "AI scheduling failed. Try again later.",
+        "applyFailed": "Unable to apply the schedule",
+        "noPlansToConfirm": "No schedules to confirm",
+        "confirmFailed": "Unable to confirm {{count}} plans",
+        "confirmFailed_one": "Unable to confirm {{count}} plan",
+        "confirmFailed_other": "Unable to confirm {{count}} plans"
+      }
+    },
+    "completionProb": {
+      "title": "Completion probability analysis",
+      "description": "Monte Carlo simulation analysis"
+    },
+    "workerOptimize": {
+      "title": "Staff allocation optimization",
+      "description": "LinUCB recommendations"
+    }
+  },
+  "personnel": {
+    "list": {
+      "title": "Personnel management",
+      "tabs": {
+        "all": "All",
+        "idle": "Idle",
+        "working": "Working",
+        "leave": "Leave",
+        "floating": "Floating"
+      },
+      "stats": {
+        "total": "Total headcount",
+        "onDuty": "On duty",
+        "idle": "Idle",
+        "leave": "Leave"
+      },
+      "search": "Search by employee ID or name…",
+      "card": {
+        "temporary": "Temporary",
+        "floating": "Floating",
+        "currentTask": "Current task:",
+        "idle": "Idle",
+        "attendance": "Attendance:",
+        "days": "days",
+        "viewDetail": "View details"
+      },
+      "empty": "No staff data"
+    },
+    "detail": {
+      "title": "Employee details",
+      "tabs": {
+        "info": "Basic information",
+        "tasks": "Task history",
+        "attendance": "Attendance records"
+      },
+      "info": {
+        "employeeId": "Employee ID",
+        "name": "Full name",
+        "workshop": "Workshop",
+        "position": "Position",
+        "type": "Type",
+        "status": "Status",
+        "skills": "Skills",
+        "joinDate": "Hire date",
+        "contact": "Contact details"
+      },
+      "types": {
+        "regular": "Regular",
+        "temporary": "Temporary",
+        "floating": "Floating"
+      },
+      "status": {
+        "idle": "Idle",
+        "working": "Working",
+        "leave": "Leave"
+      },
+      "tasks": {
+        "recent": "Recent tasks",
+        "product": "Product:",
+        "duration": "Duration:",
+        "hours": "Hours",
+        "completed": "Completed",
+        "inProgress": "In progress",
+        "empty": "No task records"
+      },
+      "attendance": {
+        "thisMonth": "Attendance this month",
+        "checkIn": "Clock in:",
+        "checkOut": "Clock out:",
+        "workHours": "Work hours:",
+        "hours": "Hours",
+        "normal": "Normal",
+        "late": "Late arrival",
+        "leave": "Leave",
+        "empty": "No attendance records"
+      }
+    },
+    "transfer": {
+      "title": "Staff transfer",
+      "from": "Source department",
+      "to": "Destination department",
+      "selectWorkshop": "Select a department",
+      "selectStaff": "Select staff",
+      "reason": "Transfer reason",
+      "reasonPlaceholder": "Enter the reason for the transfer (optional)",
+      "confirmTransfer": "Confirm transfer",
+      "success": "Transfer completed",
+      "failed": "Transfer failed",
+      "validation": {
+        "selectFrom": "Select the source department",
+        "selectTo": "Select the destination department",
+        "selectStaff": "Select at least one person"
+      }
+    },
+    "schedule": {
+      "title": "Shift scheduling",
+      "weekView": "This week's shift schedule",
+      "editSchedule": "Edit shift schedule",
+      "shifts": {
+        "morning": "Morning shift",
+        "afternoon": "Afternoon shift",
+        "night": "Evening shift",
+        "off": "Day off"
+      },
+      "stats": {
+        "morning": "Morning shift",
+        "afternoon": "Afternoon shift",
+        "night": "Evening shift",
+        "people": "people"
+      },
+      "save": "Save shift schedule",
+      "saveSuccess": "Shift schedule saved",
+      "saveFailed": "Unable to save shift schedule"
+    },
+    "attendance": {
+      "title": "Attendance statistics",
+      "dateRange": "Date range",
+      "export": "Export",
+      "stats": {
+        "totalDays": "Total attendance",
+        "normalDays": "Normal",
+        "lateDays": "Late arrival",
+        "leaveDays": "Leave"
+      },
+      "list": {
+        "date": "Date",
+        "checkIn": "Clock-in",
+        "checkOut": "Clock-out",
+        "hours": "Hours worked",
+        "status": "Status"
+      },
+      "status": {
+        "normal": "Normal",
+        "late": "Late arrival",
+        "leave": "Leave",
+        "absent": "Absent"
+      },
+      "empty": "No attendance data"
+    }
+  },
+  "profile": {
+    "title": "Dispatcher workspace",
+    "statistics": {
+      "title": "Statistics"
+    }
+  },
+  "approval": {
+    "title": "Approval management",
+    "loadFailed": "Could not load",
+    "approved": "Plan {{planNumber}} approved",
+    "rejected": "Plan {{planNumber}} rejected",
+    "noPending": "No items awaiting approval",
+    "allProcessed": "All forced order insertion requests have been processed",
+    "stats": {
+      "pending": "Pending approval",
+      "urgent": "Expedited",
+      "critical": "Urgent"
+    },
+    "card": {
+      "unknownProduct": "Unknown product",
+      "forceInsertReason": "Reason for forced order insertion:",
+      "submitTime": "Submitted at:",
+      "deadline": "Delivery deadline:",
+      "pendingApproval": "Pending approval"
+    },
+    "priority": {
+      "normal": "Standard",
+      "urgent": "Urgent",
+      "critical": "Expedited"
+    }
+  },
+  "batchWorkers": {
+    "title": "Staff assignments",
+    "cannotSelect": "Unable to select",
+    "workerBusy": "This employee is working on another task",
+    "insufficientStaff": "Not enough staff",
+    "aiSuggest": "AI recommends at least {{count}} people",
+    "aiSuggest_one": "AI recommends at least {{count}} person",
+    "aiSuggest_other": "AI recommends at least {{count}} people",
+    "assignSuccess": "Assignment completed",
+    "status": {
+      "pending": "Unassigned",
+      "inProgress": "In progress"
+    },
+    "fields": {
+      "product": "Product",
+      "quantity": "Quantity",
+      "workshop": "Workshop",
+      "suggestedStaff": "Recommended headcount",
+      "estimatedHours": "Estimated work hours"
+    },
+    "assigned": {
+      "title": "Assigned employees",
+      "empty": "No employees assigned"
+    },
+    "available": {
+      "title": "Available employees",
+      "selectAll": "Select all",
+      "clear": "Deselect all",
+      "search": "Search by employee ID or name…",
+      "tabs": {
+        "idle": "Available in this department",
+        "working": "Working in this department",
+        "floating": "Floating staff",
+        "transferable": "Staff available for transfer"
+      },
+      "badges": {
+        "temporary": "Temporary",
+        "working": "Working",
+        "idle": "Idle",
+        "transferable": "Available for transfer"
+      }
+    },
+    "actions": {
+      "cancel": "Cancel",
+      "confirmAssign": "Confirm assignment"
+    }
+  },
+  "taskAssignment": {
+    "title": "Task assignment",
+    "tabs": {
+      "pending": "Unassigned",
+      "inProgress": "In progress",
+      "assigned": "Assigned",
+      "completed": "Completed"
+    },
+    "filters": {
+      "all": "All",
+      "highPriority": "High priority",
+      "mediumPriority": "Medium priority",
+      "lowPriority": "Low priority"
+    },
+    "card": {
+      "deadline": "Due:",
+      "needsStaff": "{{count}} people needed",
+      "needsStaff_one": "{{count}} person needed",
+      "needsStaff_other": "{{count}} people needed",
+      "supervisor": "Owner:",
+      "staff": "Staff:",
+      "insufficientStaff": "Understaffed",
+      "progress": "Progress"
+    },
+    "actions": {
+      "assignNow": "Assign now",
+      "addStaff": "Add staff"
+    },
+    "empty": "No tasks yet",
+    "priority": {
+      "normal": "Standard",
+      "high": "High priority",
+      "medium": "Medium priority",
+      "low": "Low priority"
+    }
+  },
+  "mixedBatch": {
+    "title": "Combined-batch scheduling",
+    "subtitle": "Group similar orders to improve production efficiency",
+    "tabs": {
+      "pending": "Pending confirmation",
+      "confirmed": "Confirmed"
+    },
+    "filters": {
+      "all": "All",
+      "sameMaterial": "Same raw material",
+      "sameProcess": "Same process"
+    },
+    "stats": {
+      "mixedGroups": "Combined batch groups",
+      "timeSaved": "Savings (min)"
+    },
+    "card": {
+      "materialBatch": "Raw material batch:",
+      "process": "Process:",
+      "orderCount": "Includes {{count}} orders",
+      "orderCount_one": "Includes {{count}} order",
+      "orderCount_other": "Includes {{count}} orders",
+      "timeSave": "Estimated changeover time saved:",
+      "minutes": "Minutes",
+      "confirmBatch": "Confirm combined batch",
+      "reject": "Reject",
+      "planGenerated": "Plan generated:"
+    },
+    "detail": {
+      "title": "Basic information",
+      "orderCount": "Order count:",
+      "totalQuantity": "Total output:",
+      "timeSaved": "Time saved:",
+      "ordersTitle": "Included orders",
+      "product": "Product:",
+      "quantity": "Quantity:",
+      "deadline": "Delivery deadline:"
+    },
+    "actions": {
+      "rejectSuggestion": "Reject suggestion",
+      "confirmBatch": "Confirm combined batch",
+      "confirmed": "Combined batch confirmed",
+      "detectionComplete": "Analysis complete"
+    },
+    "empty": {
+      "title": "No combined-batch suggestions",
+      "subtitle": "Clusters orders by similarity"
+    }
   }
 }

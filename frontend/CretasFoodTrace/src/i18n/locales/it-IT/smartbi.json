@@ -1,0 +1,96 @@
+{
+  "cashflow": {
+    "title": "Analisi dei flussi di cassa",
+    "operating_cf": "Flusso di cassa operativo",
+    "investing_cf": "Flusso di cassa da investimenti",
+    "financing_cf": "Flusso di cassa da finanziamenti",
+    "net_cf": "Flusso di cassa netto",
+    "three_activities": "Flussi di cassa per tipo di attività",
+    "operating_activity": "Attività operative",
+    "investing_activity": "Attività di investimento",
+    "financing_activity": "Attività di finanziamento",
+    "trend_title": "Andamento dei flussi di cassa",
+    "health_tip": "Indicazioni sui flussi di cassa",
+    "tip_positive_ocf": "Il flusso di cassa operativo positivo indica una buona tenuta dell’attività principale.",
+    "tip_negative_ocf": "Il flusso di cassa operativo è negativo. Monitorare la redditività dell’attività principale.",
+    "tip_positive_net": "Il flusso di cassa netto è positivo. La liquidità è buona.",
+    "tip_negative_net": "Il flusso di cassa netto è negativo. Si consiglia di monitorare la liquidità.",
+    "demo_data_message": "Sono visualizzati dati dimostrativi. Il server non ha ancora restituito i flussi di cassa.",
+    "legend": {
+      "operating": "Attività operative",
+      "investing": "Investimenti",
+      "financing": "Finanziamenti"
+    }
+  },
+  "rfm": {
+    "title": "Analisi RFM dei clienti",
+    "demo_data_message": "Sono visualizzati dati dimostrativi. I dati effettivi saranno disponibili dopo la configurazione dell’analisi RFM.",
+    "not_available_message": "L’analisi RFM dei clienti non è ancora integrata. Nessun dato da visualizzare.",
+    "total_customers": "Totale clienti",
+    "segments_count": "Segmenti di clienti",
+    "high_value_ratio": "Percentuale di clienti ad alto valore",
+    "segments_distribution": "Distribuzione dei clienti per segmento",
+    "tap_segment_hint": "Toccare un segmento per visualizzarne i dettagli",
+    "segment_detail": "Dettagli di {{name}}",
+    "rfm_score": "Punteggio RFM",
+    "recency_label": "R (ultimo acquisto)",
+    "frequency_label": "F (frequenza)",
+    "monetary_label": "M (spesa)",
+    "avg_customer_value": "Valore medio dell’ordine",
+    "marketing_suggestion": "Suggerimento commerciale",
+    "all_segments_strategies": "Strategie di marketing per segmento",
+    "segments": {
+      "champions": "Clienti ad alto valore",
+      "loyal": "Clienti fedeli",
+      "potential": "Clienti potenziali",
+      "at_risk": "Clienti a rischio",
+      "hibernating": "Clienti inattivi",
+      "lost": "Clienti persi"
+    },
+    "suggestions": {
+      "champions": "Curare il rapporto e riservare offerte ai clienti VIP",
+      "loyal": "Proporre prodotti complementari per aumentare il valore medio dell’ordine",
+      "potential": "Incentivare i riacquisti e favorire la fidelizzazione",
+      "at_risk": "Inviare subito buoni sconto esclusivi per recuperare i clienti",
+      "hibernating": "Riattivare i clienti inviando informazioni sui nuovi prodotti",
+      "lost": "Capire perché i clienti sono andati persi e ricontattarli a basso costo"
+    }
+  },
+  "ratios": {
+    "title": "Analisi degli indici finanziari",
+    "demo_data_message": "Sono visualizzati dati dimostrativi. I dati effettivi saranno disponibili dopo la configurazione dell’analisi degli indici finanziari.",
+    "not_available_message": "L’analisi degli indici finanziari non è ancora integrata. Nessun dato da visualizzare.",
+    "health_score": "Punteggio di solidità finanziaria",
+    "total_metrics": "Totale indicatori",
+    "detail_section": "Dettagli degli indici finanziari",
+    "expand_hint": "Toccare una categoria per mostrare o nascondere i dettagli",
+    "legend_title": "Legenda",
+    "benchmark_line": "Riferimento di settore",
+    "benchmark_label": "Media di settore: {{value}}{{unit}}",
+    "status": {
+      "good": "Buono",
+      "caution": "Da monitorare",
+      "warning": "Avvertenza",
+      "good_above": "Buono (sopra il valore di riferimento)",
+      "caution_near": "Da monitorare (vicino al valore di riferimento)",
+      "warning_below": "Avvertenza (sotto il valore di riferimento)",
+      "danger": "Critico",
+      "danger_below": "Critico (molto sotto il valore di riferimento)",
+      "warning_near": "Avvertenza (vicino al limite inferiore)"
+    },
+    "categories": {
+      "profitability": "Redditività",
+      "liquidity": "Liquidità",
+      "efficiency": "Efficienza operativa",
+      "leverage": "Solvibilità"
+    }
+  },
+  "menu": {
+    "cashflow_title": "Analisi dei flussi di cassa",
+    "cashflow_desc": "Flussi di cassa da attività operative, investimenti e finanziamenti",
+    "rfm_title": "Analisi RFM dei clienti",
+    "rfm_desc": "Segmentazione dei clienti e marketing mirato",
+    "ratios_title": "Analisi degli indici finanziari",
+    "ratios_desc": "Indici di redditività, liquidità, efficienza e solvibilità"
+  }
+}

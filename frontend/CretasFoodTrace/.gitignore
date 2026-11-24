@@ -2,6 +2,7 @@
 
 # dependencies
 node_modules/
+/src/i18n/generated/
 
 # Expo
 .expo/

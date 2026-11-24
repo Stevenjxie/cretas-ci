@@ -135,7 +135,7 @@ export default function AIConversationHistoryScreen() {
 
               await aiApiClient.closeConversation(sessionId, factoryId);
               conversationLogger.info('AI会话已关闭', { sessionId, factoryId });
-              appAlert(t('dispatcher-complete:common.success') || 'Success', t('aiConversationHistory.closeSuccess'), [
+              appAlert(t('common:screenActions.conversationClosed'), t('aiConversationHistory.closeSuccess'), [
                 { text: t('common.ok') || 'OK', onPress: () => navigation.goBack() },
               ]);
             },

@@ -2,6 +2,7 @@
  * AI 告警页面
  * 显示设备告警和智能预警
  */
+import { getIntlLocale } from '../../../i18n/formatting';
 import React, { useEffect, useState, useCallback } from 'react';
 import {
   View,
@@ -142,7 +143,7 @@ export function AIAlertsScreen() {
     } else if (hours < 24) {
       return t('alerts.time.hoursAgo', { count: hours });
     } else {
-      return date.toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' });
+      return date.toLocaleDateString(getIntlLocale(), { month: 'short', day: 'numeric' });
     }
   };
 

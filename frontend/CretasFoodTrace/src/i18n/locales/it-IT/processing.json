@@ -1,0 +1,1395 @@
+{
+  "common": {
+    "retry": "Riprovare",
+    "cancel": "Annullare",
+    "confirm": "Confermare",
+    "save": "Salvare",
+    "delete": "Eliminare",
+    "edit": "Modificare",
+    "back": "Tornare indietro",
+    "loading": "Caricamento…",
+    "search": "Cercare",
+    "filter": "Filtrare",
+    "all": "Tutti",
+    "submit": "Inviare",
+    "create": "Creare",
+    "update": "Aggiornare",
+    "close": "Chiudere"
+  },
+  "batchStatus": {
+    "planned": "Programmato",
+    "planning": "In pianificazione",
+    "producing": "In produzione",
+    "inProgress": "In corso",
+    "paused": "In pausa",
+    "qualityCheck": "In controllo",
+    "completed": "Completato",
+    "failed": "Non riuscito",
+    "cancelled": "Annullato",
+    "unknown": "Sconosciuto"
+  },
+  "dashboard": {
+    "title": "Dashboard di produzione",
+    "todayOverview": "Produzione di oggi",
+    "stats": {
+      "inProgressBatches": "Lotti in corso",
+      "completedBatches": "Lotti completati",
+      "pendingInspection": "In attesa del controllo qualità",
+      "onDutyWorkers": "Addetti in servizio",
+      "allActiveBatches": "Tutti in corso"
+    },
+    "quickActions": {
+      "title": "Azioni rapide",
+      "materialInbound": "Ricevere materie prime",
+      "createProductionPlan": "Creare piano",
+      "batchList": "Elenco dei lotti",
+      "qualityRecords": "Registro controlli",
+      "materialManagement": "Gestione materie prime",
+      "equipmentMonitoring": "Monitorare impianti",
+      "costAnalysis": "Analisi dei costi",
+      "qualityStats": "Statistiche qualità",
+      "inventoryCheck": "Inventario fisico",
+      "consumptionHistory": "Registro dei consumi",
+      "exceptionAlert": "Avvisi di anomalia",
+      "traceability": "Tracciare prodotto",
+      "materialRequisitions": "Richieste di prelievo",
+      "teamReport": "Registrazione della produzione della squadra",
+      "visionVerify": "Verificare con foto",
+      "sourceIndividual": "Individui di origine"
+    },
+    "aiAnalysis": {
+      "title": "Analisi AI",
+      "subtitle": "Analisi dei costi con l’AI",
+      "aiReport": "Report di analisi AI",
+      "costComparison": "Confronto dei costi",
+      "timeRangeAnalysis": "Analisi per periodo"
+    },
+    "recentBatches": {
+      "title": "Lotti recenti",
+      "viewAll": "Visualizzare tutto",
+      "noData": "Nessun dato sul lotto",
+      "unit": "pz"
+    },
+    "platformAdminNotice": {
+      "title": "L’account amministratore di piattaforma consente solo la consultazione.",
+      "hint": "Ricevimento materie prime e piani di produzione sono riservati agli utenti dello stabilimento."
+    },
+    "costDialog": {
+      "title": "Selezionare il tipo di analisi",
+      "byBatch": "Analizzare per lotto",
+      "byTimeRange": "Analizzare per periodo"
+    },
+    "messages": {
+      "needTwoBatches": "Per il confronto sono necessari almeno 2 lotti. Creare prima i lotti di produzione.",
+      "loadFailed": "Impossibile caricare la dashboard. Riprovare.",
+      "dataFormatError": "L’API ha restituito dati in un formato non valido. Riprovare."
+    }
+  },
+  "batchList": {
+    "title": "Elenco dei lotti",
+    "searchPlaceholder": "Cercare lotti…",
+    "filter": {
+      "all": "Tutti",
+      "inProgress": "In corso",
+      "completed": "Completato"
+    },
+    "labels": {
+      "product": "Prodotto",
+      "supervisor": "Responsabile",
+      "targetQuantity": "Quantità obiettivo",
+      "actualQuantity": "Quantità prodotta",
+      "pending": "Da definire",
+      "notAssigned": "Non specificato"
+    },
+    "status": {
+      "inProgress": "In corso",
+      "completed": "Completato"
+    },
+    "empty": {
+      "noMatch": "Nessun lotto corrispondente",
+      "loading": "Caricamento…",
+      "noData": "Nessun dato sul lotto",
+      "goToProductionPlan": "Aprire piani"
+    },
+    "messages": {
+      "loadFailed": "Impossibile caricare l’elenco dei lotti"
+    }
+  },
+  "batchDetail": {
+    "title": "Dettagli del lotto",
+    "tabs": {
+      "detail": "Dettagli",
+      "consumption": "Registro dei consumi"
+    },
+    "basicInfo": "Informazioni di base",
+    "materialInfo": "Dati delle materie prime",
+    "quickActions": "Azioni rapide",
+    "labels": {
+      "batchNumber": "Numero di lotto",
+      "productType": "Tipo di prodotto",
+      "supervisor": "Responsabile",
+      "targetQuantity": "Quantità obiettivo",
+      "actualQuantity": "Quantità prodotta",
+      "createdAt": "Data e ora di creazione",
+      "completedAt": "Data e ora di completamento",
+      "notSpecified": "Non specificato"
+    },
+    "actions": {
+      "qualityRecord": "Registro controlli",
+      "costAnalysis": "Analisi dei costi",
+      "rawMaterialInspection": "Controllo materie prime",
+      "processInspection": "Controllo di processo",
+      "finalProductInspection": "Controllo del prodotto finito"
+    },
+    "consumption": {
+      "stats": {
+        "count": "Numero di prelievi",
+        "totalQuantity": "Quantità totale consumata",
+        "totalCost": "Costo totale"
+      },
+      "labels": {
+        "quantity": "Quantità consumata",
+        "unitPrice": "Prezzo unitario",
+        "time": "Data e ora del consumo",
+        "notes": "Note"
+      },
+      "empty": "Nessun consumo registrato",
+      "emptyHint": "Qui vengono mostrati i consumi di materie prime durante la produzione."
+    },
+    "messages": {
+      "loadFailed": "Impossibile caricare i dettagli del lotto",
+      "notFound": "Dati del lotto non trovati"
+    }
+  },
+  "createBatch": {
+    "title": "Ricevimento materie prime",
+    "editTitle": "Modificare lotto",
+    "loadingTitle": "Caricamento",
+    "hint": "Registrare il ricevimento delle materie prime. Il prodotto da realizzare si potrà scegliere in seguito.",
+    "sections": {
+      "materialInfo": "Dati delle materie prime",
+      "supervisorInfo": "Dati del responsabile"
+    },
+    "fields": {
+      "materialType": "Tipo di materia prima",
+      "selectMaterialType": "Selezionare il tipo di materia prima",
+      "quantity": "Quantità di materia prima (kg)",
+      "quantityPlaceholder": "Ad es. 1200",
+      "cost": "Costo della materia prima (¥)",
+      "costPlaceholder": "Ad esempio, 30000",
+      "supplier": "Fornitore",
+      "selectSupplier": "Selezionare il fornitore",
+      "supervisor": "Responsabile di produzione",
+      "selectSupervisor": "Selezionare il responsabile",
+      "notes": "Note",
+      "notesPlaceholder": "Facoltativo"
+    },
+    "buttons": {
+      "create": "Creare un lotto",
+      "update": "Aggiornare il lotto"
+    },
+    "validation": {
+      "selectMaterialType": "Selezionare il tipo di materia prima",
+      "invalidQuantity": "Inserire una quantità valida",
+      "invalidCost": "Inserire il costo della materia prima",
+      "selectSupplier": "Selezionare un fornitore",
+      "selectSupervisor": "Selezionare il responsabile di produzione"
+    },
+    "messages": {
+      "loadFailed": "Caricamento non riuscito",
+      "createSuccess": "Ricevimento registrato",
+      "updateSuccess": "Informazioni sul lotto aggiornate",
+      "createFailed": "Impossibile registrare il ricevimento",
+      "updateFailed": "Aggiornamento non riuscito",
+      "noPermission": "Operazione non autorizzata",
+      "factoryUserOnly": "Riservato agli utenti dello stabilimento"
+    }
+  },
+  "qualityInspection": {
+    "title": "Registro controlli"
+  },
+  "materialBatch": {
+    "title": "Gestione materie prime",
+    "searchPlaceholder": "Cercare per lotto, materia prima o ubicazione",
+    "tabs": {
+      "all": "Tutti",
+      "expiring": "In scadenza",
+      "expired": "Scaduto",
+      "lowStock": "Scorte ridotte"
+    },
+    "stats": {
+      "totalBatches": "Totale lotti",
+      "available": "Disponibile",
+      "warning": "Allerta"
+    },
+    "fifo": {
+      "title": "Suggerimenti FIFO",
+      "badge": "Utilizzare per primo",
+      "description": "Secondo il criterio FIFO (primo entrato, primo uscito), utilizzare prima i lotti indicati:",
+      "recommendedBadge": "Consigliato",
+      "inboundDate": "Data di ricevimento",
+      "remaining": "Residuo"
+    },
+    "batch": {
+      "quantity": "Residuo/totale",
+      "used": "Usato",
+      "reserved": "Riservato",
+      "inbound": "Ricevimento",
+      "expiry": "Scadenza",
+      "unitPrice": "Prezzo unitario",
+      "totalCost": "Costo totale"
+    },
+    "actions": {
+      "export": "Esportare",
+      "convertToFrozen": "Passare a congelato",
+      "undoFrozen": "Annullare passaggio",
+      "handleExpired": "Gestire lotti scaduti",
+      "aiInbound": "Ricevimento con AI"
+    },
+    "dialogs": {
+      "deleteTitle": "Confermare rimozione",
+      "deleteMessage": "Eliminare il lotto",
+      "deleteWarning": "L’operazione è irreversibile.",
+      "undoFrozenTitle": "Annullamento passaggio a congelato",
+      "undoFrozenWarning": "⚠️ Il passaggio a congelato si può annullare entro 10 minuti.",
+      "undoReason": "Motivo dell’annullamento *",
+      "undoReasonPlaceholder": "Esempio: operazione errata, lotto errato o lavorazione da proseguire",
+      "confirmUndo": "Confermare annullo"
+    },
+    "messages": {
+      "exportSuccess": "Dati sulle scorte esportati",
+      "exportFailed": "Impossibile esportare i dati sulle scorte. Riprovare.",
+      "deleteSuccess": "Eliminato",
+      "deleteFailed": "Impossibile eliminare il lotto. Riprovare.",
+      "convertSuccess": "Stato del lotto aggiornato a congelato",
+      "convertFailed": "Impossibile impostare lo stato congelato. Riprovare.",
+      "undoSuccess": "Stato del lotto ripristinato a fresco",
+      "undoFailed": "Annullamento non riuscito",
+      "handleExpiredSuccess": "Lotti scaduti gestiti",
+      "handleExpiredFailed": "Impossibile gestire lotti scaduti. Riprovare."
+    },
+    "empty": {
+      "noData": "Nessun dato sul lotto",
+      "noBatches": "Nessun lotto di materie prime",
+      "noExpiring": "✅ Nessun lotto in scadenza",
+      "noExpired": "✅ Nessun lotto scaduto",
+      "noLowStock": "✅ Nessun lotto con scorte ridotte"
+    }
+  },
+  "equipment": {
+    "title": "Monitoraggio delle apparecchiature",
+    "sections": {
+      "overview": "Panoramica delle apparecchiature",
+      "statusDistribution": "Distribuzione per stato",
+      "assetValue": "Valore degli impianti",
+      "alerts": "Avvisi e promemoria"
+    },
+    "stats": {
+      "total": "Totale attrezzature",
+      "active": "In funzione",
+      "maintenance": "In manutenzione",
+      "inactive": "Fuori servizio"
+    },
+    "status": {
+      "running": "In funzione",
+      "maintenance": "In manutenzione",
+      "inactiveOrScrapped": "Fuori servizio / dismesso"
+    },
+    "value": {
+      "original": "Valore iniziale totale",
+      "depreciated": "Valore ammortizzato",
+      "retentionRate": "Valore residuo percentuale"
+    },
+    "alerts": {
+      "maintenanceDue": "Manutenzione necessaria",
+      "warrantyExpiring": "Garanzia in scadenza",
+      "view": "Visualizzare"
+    },
+    "actions": {
+      "management": "Gestire attrezzature",
+      "alerts": "Vedere avvisi"
+    },
+    "messages": {
+      "loadFailed": "Caricamento non riuscito",
+      "retryMessage": "Impossibile caricare le statistiche delle apparecchiature. Riprovare.",
+      "noData": "Nessun dato statistico trovato"
+    }
+  },
+  "inventory": {
+    "title": "Inventario fisico"
+  },
+  "consumption": {
+    "title": "Registro dei consumi"
+  },
+  "exception": {
+    "title": "Avvisi di anomalia"
+  },
+  "equipmentAlerts": {
+    "title": "Avvisi sulle attrezzature",
+    "statsBar": {
+      "critical": "Critico",
+      "warning": "Avvertenza",
+      "active": "Attivo"
+    },
+    "searchPlaceholder": "Cercare per attrezzatura o tipo di avviso…",
+    "filters": {
+      "active": "Attivo",
+      "acknowledged": "Confermato",
+      "resolved": "Risolto",
+      "all": "Tutti"
+    },
+    "level": {
+      "critical": "Critico",
+      "warning": "Avvertenza",
+      "info": "Avviso"
+    },
+    "status": {
+      "active": "Attivo",
+      "acknowledged": "Confermato",
+      "resolved": "Risolto"
+    },
+    "acknowledgedInfo": "Confermato",
+    "empty": {
+      "title": "Nessun avviso",
+      "description": "Attrezzature in funzione regolare"
+    },
+    "messages": {
+      "loadFailed": "Caricamento non riuscito",
+      "loadError": "Impossibile caricare gli avvisi sulle apparecchiature. Riprovare.",
+      "acknowledgeSuccess": "Operazione riuscita",
+      "acknowledgeMessage": "Avviso confermato",
+      "acknowledgeFailed": "Operazione non riuscita",
+      "acknowledgeError": "Impossibile confermare l’avviso. Riprovare.",
+      "resolveTitle": "Risolvere avviso",
+      "resolvePrompt": "Inserire le note sulla soluzione (facoltativo)",
+      "resolveSuccess": "Operazione riuscita",
+      "resolveMessage": "Avviso risolto",
+      "resolveFailed": "Operazione non riuscita",
+      "resolveError": "Impossibile risolvere l’avviso. Riprovare.",
+      "factoryIdError": "Errore",
+      "factoryIdMessage": "Impossibile recuperare l’ID dello stabilimento"
+    },
+    "loading": "Caricamento…"
+  },
+  "equipmentDetail": {
+    "title": "Dettagli attrezzatura",
+    "hours": "{{value}} ore",
+    "missingValue": "Non fornito",
+    "sections": {
+      "basicInfo": "Informazioni di base",
+      "realtimeParams": "Parametri in tempo reale",
+      "performanceAnalysis": "Analisi delle prestazioni",
+      "maintenanceRecords": "Registro manutenzioni"
+    },
+    "stats": {
+      "uptime": "Disponibilità operativa",
+      "activeAlerts": "Avvisi attivi",
+      "maintenanceCount": "Registro manutenzioni",
+      "unknown": "Sconosciuto",
+      "alertsHint": "Consultare gli avvisi sulle attrezzature nell’elenco avvisi dello stabilimento.",
+      "reportHint": "Gli indicatori si basano sui dati del server. I tempi di funzionamento non registrati possono valere 0. L’OEE è stimato con i parametri predefiniti di prestazione e qualità."
+    },
+    "basicInfo": {
+      "equipmentId": "Codice attrezzatura",
+      "manufacturer": "Produttore",
+      "location": "Ubicazione",
+      "installDate": "Data di installazione",
+      "operator": "Operatore",
+      "lastMaintenance": "Ultima manutenzione",
+      "nextMaintenance": "Prossima manutenzione"
+    },
+    "realtimeParams": {
+      "temperature": "Temperatura",
+      "pressure": "Pressione",
+      "speed": "Velocità di rotazione",
+      "power": "Potenza",
+      "notConnected": "Dati in tempo reale non ancora disponibili"
+    },
+    "performance": {
+      "oee": "OEE (stima)",
+      "availability": "Disponibilità",
+      "performance": "Indice di prestazione",
+      "quality": "Indice di qualità",
+      "depreciatedValue": "Valore attuale ammortizzato",
+      "totalRuntime": "Tempo di funzionamento (da server)",
+      "downtime": "Tempo di fermo",
+      "utilizationRate": "Tasso di utilizzo delle attrezzature",
+      "mtbf": "Tempo medio fra guasti (MTBF)",
+      "mttr": "Tempo medio di riparazione (MTTR)"
+    },
+    "maintenanceRecords": {
+      "date": "Data",
+      "type": "Tipo",
+      "content": "Intervento",
+      "technician": "Tecnico",
+      "cost": "Costo",
+      "empty": "Nessun registro di manutenzione",
+      "expand": "Mostrare tutti",
+      "collapse": "Ridurre elenco",
+      "missingDate": "Data non indicata",
+      "missingTechnician": "Tecnico non indicato",
+      "missingDescription": "Intervento non indicato",
+      "missingCost": "Costo non indicato"
+    },
+    "actions": {
+      "viewAlerts": "Vedere avvisi",
+      "maintenanceRecord": "Registro manutenzioni"
+    },
+    "status": {
+      "running": "In funzione",
+      "idle": "Inattivo",
+      "inactive": "Fuori servizio",
+      "maintenance": "In manutenzione",
+      "offline": "Offline"
+    },
+    "messages": {
+      "loadFailed": "Caricamento non riuscito",
+      "loadError": "Impossibile caricare i dettagli dell'attrezzatura. Riprovare.",
+      "notFound": "Attrezzatura non trovata",
+      "unknownDevice": "Dispositivo sconosciuto"
+    },
+    "loading": "Caricamento…",
+    "retry": "Riprovare"
+  },
+  "equipmentManagement": {
+    "title": "Gestione delle attrezzature",
+    "searchPlaceholder": "Cercare attrezzature…",
+    "filters": {
+      "all": "Tutti",
+      "active": "In funzione",
+      "maintenance": "In manutenzione",
+      "inactive": "Fuori servizio"
+    },
+    "status": {
+      "active": "In funzione",
+      "inactive": "Fuori servizio",
+      "maintenance": "In manutenzione",
+      "scrapped": "Dismesso",
+      "idle": "Inattivo",
+      "unknown": "Stato sconosciuto"
+    },
+    "type": {
+      "processing": "Lavorazione",
+      "refrigeration": "Refrigerazione",
+      "packaging": "Confezionamento",
+      "transport": "Trasporto",
+      "other": "Altro",
+      "missing": "Non inserito",
+      "unknown": "Tipo sconosciuto"
+    },
+    "info": {
+      "type": "Tipo",
+      "location": "Posizione",
+      "model": "Modello",
+      "operator": "Operatore"
+    },
+    "actions": {
+      "create": "Creare attrezzatura",
+      "status": "Stato",
+      "detail": "Dettagli"
+    },
+    "dialogs": {
+      "createTitle": "Creare attrezzatura",
+      "editTitle": "Modificare",
+      "deleteTitle": "Confermare rimozione",
+      "deleteMessage": "Eliminare questa attrezzatura?",
+      "fields": {
+        "name": "Nome",
+        "nameRequired": "Inserire il nome dell’attrezzatura",
+        "code": "Codice",
+        "model": "Modello",
+        "location": "Posizione",
+        "operator": "Operatore",
+        "selectOperator": "Selezionare operatore",
+        "noOperator": "Lasciare non assegnato",
+        "operatorReadRequired": "Per scegliere un operatore servono i permessi di lettura del personale. Si può lasciare il campo vuoto.",
+        "operatorBindingRetained": "Operatore attuale confermato",
+        "operatorLoadFailed": "Impossibile caricare l’elenco degli operatori. Riprovare.",
+        "retryOperators": "Riprovare",
+        "loadingOperators": "Caricamento…",
+        "notes": "Note"
+      },
+      "buttons": {
+        "cancel": "Annullare",
+        "create": "Creare",
+        "save": "Salvare",
+        "delete": "Eliminare"
+      }
+    },
+    "statusMenu": {
+      "running": "In funzione",
+      "maintenance": "In manutenzione",
+      "inactive": "Disattivare"
+    },
+    "empty": {
+      "title": "Nessuna attrezzatura",
+      "action": "Creare attrezzatura"
+    },
+    "messages": {
+      "loadFailed": "Errore",
+      "factoryIdError": "Impossibile recuperare le informazioni sullo stabilimento",
+      "createSuccess": "Attrezzatura creata",
+      "createFailed": "Creazione dell'apparecchiatura non riuscita",
+      "updateSuccess": "Attrezzatura aggiornata",
+      "updateFailed": "Aggiornamento dell'apparecchiatura non riuscito",
+      "deleteSuccess": "Attrezzatura eliminata",
+      "deleteFailed": "Eliminazione dell'apparecchiatura non riuscita",
+      "statusUpdateSuccess": "Stato dell'apparecchiatura aggiornato con successo",
+      "statusUpdateFailed": "Aggiornamento dello stato dell'apparecchiatura non riuscito",
+      "duplicateCode": "Il codice attrezzatura esiste già. Scegliere un altro codice o tornare all’elenco.",
+      "mutationErrorRetry": "Controllare i dati inseriti o la connessione e riprovare."
+    }
+  },
+  "equipmentMonitoring": {
+    "title": "Monitoraggio delle apparecchiature",
+    "currency": "¥{{value}} × 10.000",
+    "sections": {
+      "overview": "Panoramica delle apparecchiature",
+      "statusDistribution": "Distribuzione per stato",
+      "assetValue": "Valore degli impianti",
+      "alerts": "Avvisi e promemoria"
+    },
+    "stats": {
+      "total": "Totale attrezzature",
+      "active": "In funzione",
+      "maintenance": "In manutenzione",
+      "inactive": "Fuori servizio"
+    },
+    "statusDistribution": {
+      "running": "In funzione",
+      "maintenance": "In manutenzione",
+      "inactiveOrScrapped": "Fuori servizio / dismesso"
+    },
+    "assetValue": {
+      "original": "Valore iniziale totale",
+      "depreciated": "Valore ammortizzato",
+      "retentionRate": "Valore residuo percentuale"
+    },
+    "alerts": {
+      "maintenanceDue": "Manutenzione necessaria",
+      "warrantyExpiring": "Garanzia in scadenza",
+      "view": "Visualizzare"
+    },
+    "actions": {
+      "management": "Gestire attrezzature",
+      "alerts": "Vedere avvisi"
+    },
+    "messages": {
+      "loadFailed": "Caricamento non riuscito",
+      "loadError": "Impossibile caricare le statistiche delle apparecchiature. Riprovare.",
+      "notFound": "Nessun dato statistico trovato"
+    },
+    "loading": "Caricamento…",
+    "retry": "Riprovare"
+  },
+  "productionPlan": {
+    "title": "Gestione dei piani di produzione",
+    "management": "Gestione dei piani",
+    "create": "Creare piano",
+    "edit": "Modificare piano",
+    "createPlan": "Creare piano",
+    "refresh": "Aggiornare",
+    "filter": {
+      "all": "Tutti",
+      "pending": "Da produrre",
+      "inProgress": "In produzione",
+      "completed": "Completato"
+    },
+    "stats": {
+      "totalPlans": "Totale piani",
+      "inProgress": "In produzione",
+      "completed": "Completato"
+    },
+    "status": {
+      "pending": "Da produrre",
+      "inProgress": "In produzione",
+      "completed": "Completato",
+      "shipped": "Spedito",
+      "cancelled": "Annullato",
+      "unknown": "Sconosciuto"
+    },
+    "planType": {
+      "title": "Tipo di piano",
+      "future": "Piano futuro",
+      "fromInventory": "Da scorte",
+      "fromInventoryIcon": "Da scorte",
+      "futureIcon": "Piano futuro",
+      "selectHint": "Selezionare il tipo di piano da creare",
+      "fromInventoryHint": "Creare il piano dalle scorte disponibili, selezionando i lotti di materie prime.",
+      "futureHint": "Pianificare la produzione e assegnare i lotti in seguito."
+    },
+    "fields": {
+      "planNumber": "Numero del piano",
+      "planName": "Nome del piano",
+      "productType": "Tipo di prodotto (SKU)",
+      "selectProductType": "Selezionare lo SKU",
+      "plannedQuantity": "Quantità prevista (kg)",
+      "plannedQuantityPlaceholder": "Ad esempio: 100",
+      "plannedDate": "Data del piano",
+      "expectedCompletion": "Completamento previsto",
+      "expectedCompletionDate": "Data di completamento prevista",
+      "targetCustomer": "Cliente destinatario",
+      "selectCustomer": "Selezionare il cliente",
+      "notes": "Note",
+      "notesPlaceholder": "Note sul piano di produzione (facoltative)",
+      "product": "Prodotto",
+      "customer": "Cliente",
+      "notSpecified": "Non specificato",
+      "createdDate": "Data di creazione",
+      "estimatedMaterial": "Stima materie prime",
+      "actualQuantity": "Quantità prodotta"
+    },
+    "actions": {
+      "startProduction": "Avviare produzione",
+      "completeProduction": "Completare produzione",
+      "recordShipment": "Registrare spedizione",
+      "viewDetails": "Vedere i dettagli"
+    },
+    "empty": {
+      "noPlans": "Nessun piano di produzione",
+      "hint": "Toccare «+» in basso a destra per creare un piano di produzione.",
+      "hintNoPermission": "Questo ruolo non può creare piani di produzione nell’app. Creare, aggiornare e chiudere i piani da PC. Registrare la produzione nella relativa attività."
+    },
+    "dialog": {
+      "confirmStart": "Confermare avvio",
+      "confirmStartMessage": "Avviare la produzione? Dopo l’avvio non si potranno modificare i dati del piano.",
+      "start": "Avviare",
+      "completeTitle": "Completare produzione",
+      "productType": "Tipo di prodotto:",
+      "plannedQuantity": "Quantità prevista:",
+      "actualQuantityLabel": "Quantità prodotta (kg) *",
+      "actualQuantityPlaceholder": "Inserire la quantità effettivamente prodotta",
+      "completionRate": "Avanzamento",
+      "confirmComplete": "Confermare chiusura"
+    },
+    "estimation": {
+      "title": "Fabbisogno stimato di materie prime",
+      "about": "Circa",
+      "conversionRate": "Tasso di conversione",
+      "wastageRate": "Percentuale di perdita",
+      "estimatedUsage": "Consumo stimato"
+    },
+    "stock": {
+      "title": "Scorte disponibili",
+      "available": "Disponibile",
+      "batches": "lotti"
+    },
+    "batch": {
+      "sectionTitle": "Lotti di materie prime",
+      "loading": "Caricamento delle scorte…",
+      "selectProductFirst": "Selezionare prima il tipo di prodotto",
+      "noConversion": "Tasso di conversione non configurato",
+      "noConversionHint": "Configurare prima il tasso di conversione per questo prodotto.",
+      "goToConfig": "Aprire configurazione",
+      "noStock": "Nessuna scorta disponibile",
+      "noStockHint": "Registrare prima il ricevimento delle materie prime.",
+      "enterQuantityFirst": "Inserire la quantità prevista per calcolare le materie prime necessarie.",
+      "shortage": "Scorte insufficienti",
+      "shortageMessage": "Lotti selezionati: {{selected}} kg. Mancano {{shortage}} kg.\n\nCreare comunque il piano?",
+      "continueCreate": "Proseguire creazione"
+    },
+    "futurePlan": {
+      "autoMatch": "Assegnazione automatica delle materie prime",
+      "autoMatchInfo": "Quando arrivano nuove materie prime, il sistema le assegna automaticamente al piano. Seguire l’avanzamento nell’elenco dei piani.",
+      "fullyMatched": "Materie prime assegnate",
+      "waitingMaterial": "In attesa di materie prime",
+      "allocated": "Assegnato",
+      "progress": "Avanzamento"
+    },
+    "conversion": {
+      "configured": "Configurato",
+      "notConfigured": "Non configurato"
+    },
+    "readOnly": {
+      "notice": "👁️ Amministratore di piattaforma: sola lettura",
+      "mode": "👁️ Sola lettura"
+    },
+    "validation": {
+      "requiredFields": "Compilare tipo di prodotto, cliente e quantità prevista.",
+      "invalidActualQuantity": "Inserire una quantità prodotta valida"
+    },
+    "messages": {
+      "loadFailed": "Caricamento dei piani di produzione non riuscito",
+      "createSuccess": "Piano di produzione creato",
+      "createSuccessWithBatches": "Piano di produzione creato\nScorte riservate per {{count}} lotti",
+      "createSuccessWithBatches_one": "Piano di produzione creato\nScorte riservate per {{count}} lotto",
+      "createSuccessWithBatches_other": "Piano di produzione creato\nScorte riservate per {{count}} lotti",
+      "createFailed": "Creazione non riuscita",
+      "startSuccess": "Produzione iniziata",
+      "startFailed": "Operazione non riuscita",
+      "completeSuccess": "Produzione completata. Quantità prodotta: {{quantity}} kg",
+      "completeFailed": "Operazione non riuscita",
+      "shipmentPlaceholder": "Registrazione delle spedizioni",
+      "dateHint": "💡 Data di completamento predefinita: data del piano + 1 giorno. È possibile modificarla."
+    }
+  },
+  "packaging": {
+    "title": "Confezionamento del prodotto",
+    "create": "Crea operazione di confezionamento",
+    "step": "Fase",
+    "stepOf": "Fase {{current}}/{{total}}",
+    "steps": {
+      "selectProduct": "Fase 1: selezionare il prodotto",
+      "specAndQuantity": "Fase 2: specifica e quantità",
+      "confirmAndPrint": "Fase 3: confermare e stampare"
+    },
+    "products": {
+      "frozenBass": "Filetti di spigola congelati",
+      "shrimp": "Gamberi freschi sgusciati",
+      "ribbonFish": "Pesce sciabola a tranci",
+      "squidRings": "Anelli di calamari"
+    },
+    "fields": {
+      "product": "Prodotto",
+      "weightPerBox": "Peso per cartone (kg)",
+      "boxCount": "Numero di cartoni",
+      "specification": "Specifica",
+      "quantity": "Quantità",
+      "totalWeight": "Peso totale"
+    },
+    "actions": {
+      "previous": "Tornare indietro",
+      "next": "Proseguire",
+      "printAndComplete": "Stampare e completare"
+    },
+    "print": {
+      "preview": "Verranno stampate automaticamente {{count}} etichette",
+      "preview_one": "Verrà stampata automaticamente {{count}} etichetta",
+      "preview_other": "Verranno stampate automaticamente {{count}} etichette"
+    },
+    "dialog": {
+      "completeTitle": "Imballaggio completato",
+      "completeMessage": "Etichette stampate. Applicarle alle confezioni.",
+      "ok": "Confermare"
+    },
+    "validation": {
+      "selectProduct": "Selezionare un prodotto",
+      "enterWeight": "Inserire il peso"
+    },
+    "messages": {
+      "failed": "Non riuscito",
+      "retry": "Riprovare"
+    }
+  },
+  "batchComparison": {
+    "title": "Confronto tra lotti",
+    "selectedBatchesHint": "{{count}} lotti selezionati (min. 2, max. 5)",
+    "selectedBatchesHint_one": "{{count}} lotto selezionato (min. 2, max. 5)",
+    "selectedBatchesHint_other": "{{count}} lotti selezionati (min. 2, max. 5)",
+    "quotaRemaining": "Analisi rimanenti: {{remaining}}",
+    "thinkingMode": {
+      "title": "Ragionamento approfondito",
+      "enabled": "Ragionamento AI approfondito per risultati più precisi",
+      "disabled": "Modalità standard per risposte più rapide"
+    },
+    "dimension": {
+      "title": "Selezionare il criterio di confronto",
+      "cost": "Confronto dei costi",
+      "efficiency": "Confronto dell’efficienza",
+      "quality": "Confronto qualità",
+      "comprehensive": "Confronto globale"
+    },
+    "batchList": {
+      "title": "Selezionare i lotti",
+      "loading": "Caricamento…",
+      "empty": "Nessun lotto completato",
+      "product": "Prodotto:",
+      "quantity": "Quantità prodotta:",
+      "time": "Ora:",
+      "pending": "Da definire"
+    },
+    "loadFailed": "Caricamento non riuscito",
+    "selectMinBatches": "Selezionare almeno 2 lotti per il confronto",
+    "maxBatchesHint": "Per il confronto è possibile selezionare un massimo di 5 lotti",
+    "userInfoIncomplete": "Informazioni utente incomplete",
+    "quotaInsufficient": "Quota settimanale di analisi AI esaurita. Si rinnova la prossima settimana.",
+    "aiComparison": {
+      "title": "Confronto con AI",
+      "loading": "Analisi AI in corso…",
+      "startAnalysis": "Avviare confronto AI",
+      "quickQuestions": "Domande suggerite",
+      "customQuestion": "Domanda personalizzata",
+      "enterQuestion": "Inserire la domanda",
+      "cancel": "Annullare",
+      "submit": "Inviare"
+    },
+    "quickQuestionsList": {
+      "costEfficiency": "Quale lotto ha il miglior rapporto costi-benefici?",
+      "optimizeEfficiency": "Come ottimizzare i lotti meno efficienti?",
+      "qualityDifference": "Quali sono le principali ragioni delle differenze qualitative?"
+    },
+    "aiFailed": "Analisi AI non riuscita"
+  },
+  "materialReceiptAI": {
+    "title": "Ricevimento con AI",
+    "subtitle": "Registrazione dei lotti di materie prime",
+    "loadingSchema": "Caricamento della configurazione del modulo…",
+    "loadingSuppliers": "Caricamento dei fornitori…",
+    "cancelConfirm": {
+      "title": "Confermare l’annullamento",
+      "message": "Annullare il ricevimento? I dati inseriti andranno persi.",
+      "continue": "Continuare a inserire",
+      "cancel": "Annullare ricezione"
+    },
+    "aiBanner": "Assistente AI attivo. Per compilare automaticamente il modulo, toccare il pulsante in basso a destra e dire «Registrare 100 kg di salmone in entrata a 45 yuan al kg».",
+    "aiStatus": {
+      "filled": "L’AI ha compilato {{count}} campi",
+      "filled_one": "L’AI ha compilato {{count}} campo",
+      "filled_other": "L’AI ha compilato {{count}} campi",
+      "confidence": "Affidabilità: {{value}}%"
+    },
+    "customSchema": {
+      "badge": "+{{count}} campi personalizzati",
+      "badge_one": "+{{count}} campo personalizzato",
+      "badge_other": "+{{count}} campi personalizzati",
+      "version": "v{{version}}"
+    },
+    "messages": {
+      "error": "Errore",
+      "success": "Ricevimento registrato",
+      "batchNumber": "Lotto: {{number}}",
+      "aiFilled": "({{count}} campi compilati con l’AI)",
+      "aiFilled_one": "({{count}} campo compilato con l’AI)",
+      "aiFilled_other": "({{count}} campi compilati con l’AI)",
+      "continueInbound": "Registrare altro",
+      "backToList": "Tornare all’elenco",
+      "aiFillSuccess": "Modulo compilato con l’AI",
+      "aiFillDetail": "{{count}} campi compilati automaticamente\nAffidabilità: {{confidence}}%\n\nControllare e confermare i dati inseriti.",
+      "aiFillDetail_one": "{{count}} campo compilato automaticamente\nAffidabilità: {{confidence}}%\n\nControllare e confermare i dati inseriti.",
+      "aiFillDetail_other": "{{count}} campi compilati automaticamente\nAffidabilità: {{confidence}}%\n\nControllare e confermare i dati inseriti.",
+      "ok": "OK",
+      "aiFillFailed": "Impossibile compilare il modulo con l’AI",
+      "inboundFailed": "Impossibile registrare il ricevimento",
+      "retryLater": "Riprovare più tardi"
+    }
+  },
+  "materialReceipt": {
+    "title": "Ricevimento materie prime",
+    "basicInfo": "Informazioni di base",
+    "storageInfo": "Informazioni sullo stoccaggio",
+    "qualityInfo": "Dati del controllo qualità",
+    "otherInfo": "Altre informazioni",
+    "fields": {
+      "supplier": "Fornitore",
+      "selectSupplier": "Selezionare un fornitore",
+      "materialType": "Tipo di materia prima",
+      "materialTypePlaceholder": "Esempio: salmone, gamberi sgusciati",
+      "quantity": "Peso ricevuto (kg)",
+      "quantityPlaceholder": "Es.: 100,5",
+      "unitPrice": "Prezzo unitario (¥/kg)",
+      "unitPricePlaceholder": "Es.: 45,00",
+      "totalAmount": "Importo totale (calcolato automaticamente)",
+      "storageType": "Tipo di conservazione",
+      "fresh": "Fresco",
+      "frozen": "Congelato",
+      "storageLocation": "Ubicazione di stoccaggio",
+      "storageLocationPlaceholder": "Esempio: cella frigorifera A, scaffale 3",
+      "shelfLife": "Durata di conservazione (giorni)",
+      "shelfLifePlaceholder": "Es.: 30",
+      "expiryDate": "Data di scadenza (calcolata automaticamente)",
+      "inspector": "Addetto al controllo qualità",
+      "inspectorPlaceholder": "Es.: Zhang San",
+      "qualityStatus": "Stato del controllo qualità",
+      "qualified": "Conforme",
+      "unqualified": "Non conforme",
+      "qualityScore": "Punteggio di freschezza (0–100)",
+      "qualityScorePlaceholder": "Esempio: 95",
+      "qualityNotes": "Note del controllo qualità",
+      "qualityNotesPlaceholder": "Note del controllo qualità",
+      "qualityPhotos": "Caricamento foto del controllo qualità (di prossima disponibilità)",
+      "notes": "Note",
+      "notesPlaceholder": "Altre note"
+    },
+    "buttons": {
+      "cancel": "Annullare",
+      "confirm": "Confermare ricezione"
+    },
+    "validation": {
+      "selectSupplier": "Selezionare un fornitore",
+      "enterMaterialType": "Inserire il tipo di materia prima",
+      "enterQuantity": "Inserire un peso ricevuto valido",
+      "enterUnitPrice": "Inserire un prezzo unitario valido",
+      "enterStorageLocation": "Inserire l’ubicazione di stoccaggio",
+      "enterShelfLife": "Inserire una durata di conservazione valida",
+      "enterInspector": "Indicare l’addetto al controllo qualità",
+      "validationFailed": "Convalida non riuscita",
+      "fillAllRequired": "Compilare tutti i campi obbligatori"
+    },
+    "messages": {
+      "success": "Ricevimento materie prime registrato",
+      "failed": "Impossibile registrare il ricevimento",
+      "loadSuppliersFailed": "Impossibile caricare l'elenco dei fornitori",
+      "cancelConfirm": "Confermare l’annullamento",
+      "cancelMessage": "Annullare il ricevimento? I dati inseriti andranno persi.",
+      "continueEdit": "Continuare a inserire",
+      "cancelInbound": "Annullare ricezione"
+    }
+  },
+  "consumptionHistory": {
+    "title": "Registro dei consumi",
+    "searchPlaceholder": "Cercare per lotto o materia prima",
+    "filters": {
+      "all": "Tutti",
+      "today": "Oggi",
+      "week": "Ultimi 7 giorni",
+      "month": "Ultimi 30 giorni"
+    },
+    "stats": {
+      "count": "Numero di prelievi",
+      "totalQuantity": "Quantità totale consumata",
+      "totalCost": "Costo totale"
+    },
+    "labels": {
+      "quantity": "Quantità consumata",
+      "unitPrice": "Prezzo unitario",
+      "productionBatch": "Lotto di produzione",
+      "time": "Data e ora del consumo",
+      "operator": "Operatore",
+      "notes": "Note"
+    },
+    "empty": {
+      "title": "Nessun consumo registrato",
+      "hint": "Qui vengono mostrati i consumi di materie prime durante la produzione."
+    },
+    "messages": {
+      "loadFailed": "Impossibile caricare il registro dei consumi",
+      "retryMessage": "Impossibile caricare il registro dei consumi. Riprovare più tardi."
+    }
+  },
+  "aiReports": {
+    "title": "Report di analisi AI",
+    "types": {
+      "all": "Tutti",
+      "batch": "Lotto",
+      "weekly": "Report settimanale",
+      "monthly": "Report mensile"
+    },
+    "reportType": {
+      "batch": "Analisi del lotto",
+      "weekly": "Report settimanale",
+      "monthly": "Report mensile",
+      "custom": "Personalizzato"
+    },
+    "metadata": {
+      "batch": "Lotto:",
+      "time": "Ora:",
+      "cost": "Costo:"
+    },
+    "stats": {
+      "findings": "{{count}} risultati",
+      "findings_one": "{{count}} risultato",
+      "findings_other": "{{count}} risultati",
+      "suggestions": "{{count}} suggerimenti",
+      "suggestions_one": "{{count}} suggerimento",
+      "suggestions_other": "{{count}} suggerimenti"
+    },
+    "time": {
+      "justNow": "Proprio ora",
+      "minutesAgo": "{{minutes}} minuti fa",
+      "hoursAgo": "{{hours}} ore fa",
+      "daysAgo": "{{days}} giorni fa"
+    },
+    "empty": {
+      "title": "Nessun report di analisi AI",
+      "hint": "Toccare il pulsante in basso a destra per generare un report di analisi AI."
+    },
+    "fab": "Generare report",
+    "loading": "Caricamento…",
+    "messages": {
+      "loadFailed": "Caricamento non riuscito",
+      "retry": "Riprovare più tardi",
+      "userInfoError": "Informazioni utente incomplete"
+    }
+  },
+  "aiConversation": {
+    "title": "Cronologia conversazioni",
+    "roles": {
+      "user": "Utente",
+      "assistant": "Assistente AI"
+    },
+    "sessionInfo": {
+      "sessionId": "ID sessione",
+      "status": "Stato",
+      "active": "Attivo",
+      "closed": "Chiuso",
+      "relatedBatch": "Lotto associato",
+      "createdAt": "Data e ora di creazione",
+      "messageCount": "Numero di messaggi",
+      "messages": "{{count}} messaggi",
+      "messages_one": "{{count}} messaggio",
+      "messages_other": "{{count}} messaggi"
+    },
+    "tokenInfo": "{{count}} token utilizzati",
+    "tokenInfo_one": "{{count}} token utilizzato",
+    "tokenInfo_other": "{{count}} token utilizzati",
+    "closeSession": {
+      "title": "Confermare chiusura",
+      "message": "Chiudere la sessione? La conversazione non potrà proseguire.",
+      "cancel": "Annullare",
+      "confirm": "Confermare",
+      "success": "Sessione chiusa"
+    },
+    "timeAgo": {
+      "justNow": "Proprio ora",
+      "minutesAgo": "{{count}} minuti fa",
+      "minutesAgo_one": "{{count}} minuto fa",
+      "minutesAgo_other": "{{count}} minuti fa",
+      "hoursAgo": "{{count}} ore fa",
+      "hoursAgo_one": "{{count}} ora fa",
+      "hoursAgo_other": "{{count}} ore fa"
+    },
+    "empty": {
+      "title": "Nessuna conversazione"
+    },
+    "messages": {
+      "loadFailed": "Caricamento non riuscito",
+      "retryMessage": "Riprovare più tardi",
+      "userInfoIncomplete": "Informazioni utente incomplete",
+      "missingSessionId": "ID sessione mancante",
+      "closeFailed": "Impossibile chiudere la sessione"
+    }
+  },
+  "aiAnalysisDetail": {
+    "defaultTitles": {
+      "batch": "Report dei costi per lotto",
+      "weekly": "Report settimanale dei costi",
+      "monthly": "Report mensile dei costi",
+      "custom": "Report di analisi personalizzato",
+      "default": "Report di analisi AI"
+    },
+    "reportType": {
+      "batch": "Analisi del lotto",
+      "weekly": "Report settimanale",
+      "monthly": "Report mensile",
+      "custom": "Personalizzato"
+    },
+    "loading": "Caricamento…",
+    "shareReport": "Condividere report",
+    "shareTitle": "Cretas AI Agent - Report di analisi AI",
+    "reportTitle": "Titolo del report",
+    "reportTypeLabel": "Tipo di report",
+    "generatedAt": "Generato il",
+    "expiresAt": "Scade il",
+    "sessionId": "ID sessione",
+    "messageCount": "Numero di messaggi",
+    "cacheHit": "Recuperato dalla cache",
+    "realTimeGenerated": "Generato in tempo reale",
+    "analysisContent": "Contenuto dell'analisi",
+    "copySuccess": "Copiato negli appunti",
+    "copyFailed": "Copia non riuscita. Riprovare.",
+    "errorInfo": "Dettagli dell’errore",
+    "aiQuota": "Quota AI",
+    "quotaUsed": "Analisi utilizzate: {{used}}/{{limit}}",
+    "resetTime": "Data e ora del rinnovo",
+    "reportNotFound": "Report mancante o scaduto",
+    "userInfoIncomplete": "Informazioni utente incomplete",
+    "loadFailed": "Caricamento non riuscito",
+    "unknown": "Sconosciuto",
+    "messages": " messaggi"
+  },
+  "costAnalysisDashboard": {
+    "title": "Analisi dei costi",
+    "loading": "Caricamento dati sui costi…",
+    "noData": "Nessun dato sui costi",
+    "batchNumber": "Numero di lotto",
+    "costOverview": {
+      "title": "Panoramica dei costi",
+      "rawMaterialCost": "Costo delle materie prime",
+      "laborCost": "Costo della manodopera",
+      "equipmentCost": "Costo dell'attrezzatura",
+      "totalCost": "Costo totale"
+    },
+    "laborStats": {
+      "title": "Dettagli manodopera",
+      "subtitle": "{{personnel}} addetti • Totale {{hours}} h",
+      "totalPersonnel": "Totale addetti",
+      "personnelUnit": "{{count}} persone",
+      "personnelUnit_one": "{{count}} persona",
+      "personnelUnit_other": "{{count}} persone",
+      "totalHours": "Ore di lavoro totali",
+      "hoursMinutes": "{{hours}} ore e {{minutes}} minuti",
+      "laborCost": "Costo della manodopera",
+      "workerDetails": "Dettagli per addetto",
+      "hours": "Ore",
+      "minutes": "Minuti",
+      "persons": " pers.",
+      "uses": "Impieghi",
+      "running": "In funzione"
+    },
+    "equipmentStats": {
+      "title": "Dettagli attrezzatura",
+      "subtitle": "{{usages}} utilizzi • {{hours}} h di funzionamento",
+      "usageCount": "Numero di utilizzi",
+      "usageUnit": "{{count}} utilizzi",
+      "usageUnit_one": "{{count}} utilizzo",
+      "usageUnit_other": "{{count}} utilizzi",
+      "runTime": "Durata di funzionamento",
+      "hoursMinutes": "{{hours}} ore e {{minutes}} minuti",
+      "equipmentCost": "Costo dell'attrezzatura",
+      "equipmentDetails": "Dettagli dell'attrezzatura"
+    },
+    "profitAnalysis": {
+      "title": "Analisi degli utili",
+      "expectedRevenue": "Ricavi previsti",
+      "totalCost": "Costo totale",
+      "profit": "Utile",
+      "profitRate": "Margine di profitto",
+      "breakEvenPrice": "Prezzo di pareggio"
+    },
+    "aiAnalysis": {
+      "title": "Analisi AI",
+      "subtitle": "Suggerimenti AI per ottimizzare i costi",
+      "description": "Toccare il pulsante per analizzare con l’AI i costi del lotto e ottenere suggerimenti di ottimizzazione.",
+      "getAISuggestions": "Chiedere consigli AI",
+      "quotaExhausted": "Quota settimanale esaurita",
+      "quotaExhaustedHint": "Quota settimanale di analisi AI esaurita. Si rinnova la prossima settimana.",
+      "quotaRemaining": "{{remaining}}/{{limit}} volte",
+      "quotaHint": "Analisi rimanenti questa settimana: {{remaining}}",
+      "analyzing": "Analisi AI dei costi in corso…",
+      "analysisResult": "Risultato dell'analisi",
+      "sessionId": "ID sessione",
+      "continueAsking": "Fare altre domande",
+      "customQuestion": "Domanda personalizzata",
+      "enterQuestion": "Inserire la domanda",
+      "questionPlaceholder": "Es.: come ridurre le perdite di materie prime?",
+      "ask": "Inviare domanda",
+      "resetTomorrow": "Rinnovo domani",
+      "resetIn1Day": "Rinnovo tra 1 giorno",
+      "resetInDays": "Rinnovo tra {{days}} giorni",
+      "times": " volte"
+    }
+  },
+  "costComparison": {
+    "title": "Confronto dei costi",
+    "loading": "Caricamento…",
+    "noData": "Nessun dato sui costi del lotto",
+    "loadFailed": "Impossibile caricare il confronto dei costi",
+    "summary": {
+      "comparedBatches": "Lotti a confronto",
+      "avgTotalCost": "Costo totale medio",
+      "avgUnitCost": "Costo unitario medio"
+    },
+    "performance": {
+      "title": "Andamento dei costi",
+      "best": "Migliore",
+      "needsOptimization": "Da ottimizzare",
+      "costDifference": "Differenza di costo"
+    },
+    "detailComparison": "Confronto delle voci di costo",
+    "totalCostComparison": "Confronto dei costi totali",
+    "unitCostTrend": "Tendenza dei costi unitari",
+    "costStructure": "Confronto della struttura dei costi",
+    "labels": {
+      "date": "Data",
+      "quantity": "Quantità",
+      "totalCost": "Costo totale",
+      "laborCost": "Costo della manodopera",
+      "labor": "Manodopera",
+      "materialCost": "Costo delle materie prime",
+      "material": "Materia prima",
+      "equipmentCost": "Costo dell'attrezzatura",
+      "equipment": "Attrezzatura",
+      "otherCost": "Altri costi",
+      "other": "Altro",
+      "unitCost": "Costo unitario"
+    },
+    "actions": {
+      "exportReport": "Esportare report",
+      "aiAnalysis": "Analisi AI"
+    }
+  },
+  "aiConversationHistory": {
+    "title": "Cronologia conversazioni",
+    "loading": "Caricamento…",
+    "missingSessionId": "ID sessione mancante",
+    "userInfoIncomplete": "Informazioni utente incomplete",
+    "loadFailed": "Caricamento non riuscito",
+    "closeConfirmTitle": "Confermare chiusura",
+    "closeConfirmMessage": "Chiudere la sessione? La conversazione non potrà proseguire.",
+    "closeSuccess": "Sessione chiusa",
+    "closeFailed": "Impossibile chiudere la sessione",
+    "sessionId": "ID sessione",
+    "relatedBatch": "Lotto associato",
+    "createdAt": "Data e ora di creazione",
+    "messageCount": "Numero di messaggi",
+    "noRecords": "Nessuna conversazione",
+    "status": {
+      "active": "Attivo",
+      "closed": "Chiuso"
+    },
+    "role": {
+      "user": "Utente",
+      "assistant": "Assistente AI"
+    },
+    "time": {
+      "justNow": "Proprio ora",
+      "minutesAgo": "{{minutes}} minuti fa",
+      "hoursAgo": "{{hours}} ore fa"
+    },
+    "tokensConsumed": "Token {{tokens}} consumati"
+  },
+  "sourceIndividual": {
+    "vision": {
+      "title": "Verificare con foto",
+      "template": {
+        "earTag": "Lettura della targhetta",
+        "meatCut": "Valutazione preliminare del taglio di carne"
+      },
+      "scan": "Scansionare codice",
+      "takePhoto": "Scattare foto",
+      "gallery": "Scegliere da galleria",
+      "scannerTitle": "Scansionare il codice a barre sulla targhetta",
+      "scanPreferredHint": "Se la targhetta ha un codice a barre, scansionarlo. La scansione legge il valore esatto, mentre la foto dà una stima.",
+      "working": "Riconoscimento in corso…",
+      "failedTitle": "Verifica non riuscita",
+      "failedUnknown": "Riprovare più tardi",
+      "permissionTitle": "Autorizzazioni insufficienti",
+      "cameraDenied": "Consentire l’accesso alla fotocamera per scattare foto",
+      "galleryDenied": "Consentire l’accesso alla galleria per scegliere immagini",
+      "unreadableTitle": "Lettura non riuscita",
+      "modelRawText": "Output originale del modello",
+      "retake": "Scattare di nuovo",
+      "earTagResultTitle": "Esito della lettura della targhetta",
+      "meatCutResultTitle": "Esito della valutazione preliminare della carne",
+      "viaScan": "Da scansione (lettura esatta)",
+      "viaModel": "Da foto (lettura stimata)",
+      "tagUnreadable": "Numero illeggibile nella foto. Scattarne un’altra.",
+      "notQueried": "Nessun numero disponibile. Ricerca della scheda non eseguita.",
+      "noMatch": "Nessuna scheda registrata per questo numero",
+      "multipleMatches": "Il codice corrisponde a {{count}} schede (la targhetta potrebbe essere stata riutilizzata). Verificare l’animale.",
+      "multipleMatches_one": "Il codice corrisponde a {{count}} scheda (la targhetta potrebbe essere stata riutilizzata). Verificare l’animale.",
+      "multipleMatches_other": "Il codice corrisponde a {{count}} schede (la targhetta potrebbe essere stata riutilizzata). Verificare l’animale.",
+      "confidence": "Affidabilità: {{value}}%",
+      "openProfile": "Aprire scheda",
+      "registerNew": "Registrare capo",
+      "aiPreliminary": "Valutazione preliminare AI · verifica manuale richiesta",
+      "cut": "Taglio",
+      "cutUnknown": "Taglio non riconosciuto: cubetti e fette non mostrano la forma del pezzo intero.",
+      "cutConfidence": "Affidabilità del riconoscimento del taglio: {{value}}%",
+      "marbling": "Punteggio di marezzatura (1–5)",
+      "foreignObject": "Possibile corpo estraneo",
+      "contamination": "Contaminazione sospetta",
+      "suspected": "Possibile presenza",
+      "notSuspected": "Non osservato"
+    },
+    "fields": {
+      "individualCode": "Codice scheda",
+      "tagNumber": "Numero targhetta",
+      "species": "Specie",
+      "breed": "Razza",
+      "sex": "Sesso",
+      "birthDate": "Data di nascita",
+      "originFarm": "Allevamento di origine",
+      "externalGeneBankId": "ID della banca genetica esterna",
+      "dnaSampleCode": "Codice del campione",
+      "dnaStatus": "Stato del confronto del DNA",
+      "notes": "Note",
+      "sire": "Padre",
+      "dam": "Madre"
+    },
+    "dnaStatus": {
+      "UNSAMPLED": "Nessun campione",
+      "SAMPLED": "Campione prelevato",
+      "MATCHED": "DNA corrispondente",
+      "MISMATCH": "DNA non corrispondente",
+      "meaning": {
+        "UNSAMPLED": "Nessun campione prelevato. La genealogia è quella dichiarata.",
+        "SAMPLED": "Campione prelevato, in attesa dell’esito del laboratorio",
+        "MATCHED": "Il campione analizzato è compatibile con il padre registrato.",
+        "MISMATCH": "Il campione analizzato non corrisponde al padre registrato. Il campione potrebbe essere stato scambiato o la genealogia potrebbe essere errata. La parentela resta da verificare."
+      },
+      "nextStep": {
+        "MISMATCH": "Controllare il registro di prelievo, prelevare un nuovo campione o correggere il padre registrato."
+      },
+      "fixSire": "Correggere il padre"
+    },
+    "detail": {
+      "title": "Scheda del capo",
+      "edit": "Modificare",
+      "missingParam": "Impossibile aprire la scheda: manca l’ID del capo.",
+      "loadFailed": "Impossibile caricare la scheda",
+      "retry": "Riprovare",
+      "notRegistered": "Non registrato",
+      "parentNotRegistered": "{{parent}} non registrato",
+      "unavailable": "Scheda non più disponibile",
+      "pedigreeSection": "Genealogia",
+      "whereaboutsSection": "Destinazione",
+      "siblingsSection": "Altri capi dallo stesso padre",
+      "offspringSection": "Discendenti",
+      "materialBatches": "Lotti di materie prime",
+      "productionBatches": "Lotti di produzione",
+      "finishedBatches": "Lotti di prodotti finiti",
+      "shipments": "Documenti di spedizione",
+      "noBatches": "Il capo non è ancora associato a un lotto di materie prime",
+      "notInProduction": "Non ancora in produzione",
+      "noSiblings": "Nessun altro capo con lo stesso padre",
+      "siblingsNoSire": "Padre non registrato. Impossibile trovare altri capi con lo stesso padre.",
+      "noOffspring": "Nessun discendente registrato",
+      "unnamedBatch": "Lotto senza nome",
+      "batchUnresolved": "Registrazione del lotto non più disponibile",
+      "receiptDate": "Ricevimento",
+      "tagShort": "Ultime 4 cifre della targhetta: {{tail}}"
+    },
+    "form": {
+      "createTitle": "Registrare capo",
+      "editTitle": "Scheda del capo",
+      "save": "Salvare",
+      "ok": "OK",
+      "savedTitle": "Salvato",
+      "savedBody": "Scheda salvata",
+      "saveFailedTitle": "Salvataggio non riuscito",
+      "saveFailedUnknown": "Riprovare più tardi",
+      "loadFailed": "Impossibile caricare la scheda",
+      "invalidTitle": "Impossibile salvare",
+      "codeRequired": "Il codice scheda è obbligatorio",
+      "codeImmutable": "Dopo la registrazione il codice scheda resta fisso per mantenere l’associazione con le etichette già stampate.",
+      "tagNotUnique": "Il numero di targhetta può ripetersi, per esempio dopo una sostituzione o un trasferimento da un altro allevamento.",
+      "dnaSection": "DNA / confronto genetico",
+      "dnaExternalOnly": "Il sistema registra il prelievo e l’esito del confronto. I dati genetici restano nella banca genetica esterna.",
+      "pedigreeSection": "Genealogia",
+      "pedigreeHint": "I genitori devono avere già una scheda. Un codice sconosciuto viene rifiutato.",
+      "pedigreeNotSet": "Non impostato",
+      "pedigreeChoose": "Scegliere",
+      "pedigreeClear": "Cancellare",
+      "pedigreeSearchLabel": "Cercare per codice scheda o numero targhetta",
+      "pedigreeSearch": "Cercare",
+      "pedigreeCancel": "Annullare",
+      "pedigreeNoResult": "Nessuna scheda corrispondente",
+      "pedigreeSearchFailed": "Ricerca non riuscita"
+    },
+    "list": {
+      "title": "Individui di origine",
+      "add": "Registrare capo",
+      "searchPlaceholder": "Cercare per codice scheda o numero targhetta",
+      "total": "{{count}} capi in totale",
+      "total_one": "{{count}} capo in totale",
+      "total_other": "{{count}} capi in totale",
+      "loadFailed": "Impossibile caricare l’elenco delle schede",
+      "retry": "Riprovare",
+      "emptyTitle": "Nessun capo registrato",
+      "emptyAction": "Registrare primo capo",
+      "noMatch": "Nessuna scheda corrispondente",
+      "openDetail": "Aprire scheda {{code}}"
+    }
+  },
+  "traceability": {
+    "lineage": {
+      "sourceCount": "Fonti: {{n}}",
+      "directSource": "Fonti dirette",
+      "upstreamLevel": "Origini a monte, livello {{depth}}",
+      "rawSource": "Origine delle materie prime"
+    },
+    "entry": {
+      "title": "Consultare la traccia",
+      "scan": "Scansionare etichetta",
+      "scanHint": "Inquadrare il codice QR o a barre sull’etichetta",
+      "scannerTitle": "Oppure inserire il codice",
+      "orManual": "Scansionare l’etichetta di tracciabilità",
+      "inputLabel": "Numero di lotto o codice di tracciabilità",
+      "inputPlaceholder": "Es.: SL-DEMO-BATCH-V1",
+      "go": "Consultare la traccia",
+      "recentTitle": "Ricerche recenti",
+      "recentClear": "Svuotare"
+    }
+  }
+}

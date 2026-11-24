@@ -3,6 +3,7 @@
  * Quality Inspector - Clock In Screen
  */
 
+import { getIntlLocale } from '../../i18n/formatting';
 import React, { useState, useEffect } from 'react';
 import { appAlert } from '../../components/ui/AppDialog';
 import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, ScrollView } from 'react-native';
@@ -79,7 +80,7 @@ export default function QIClockInScreen() {
   };
 
   const formatTime = (date: Date) => {
-    return date.toLocaleTimeString('zh-CN', {
+    return date.toLocaleTimeString(getIntlLocale(), {
       hour: '2-digit',
       minute: '2-digit',
       second: '2-digit',
@@ -88,7 +89,7 @@ export default function QIClockInScreen() {
   };
 
   const formatDate = (date: Date) => {
-    return date.toLocaleDateString('zh-CN', {
+    return date.toLocaleDateString(getIntlLocale(), {
       year: 'numeric',
       month: 'long',
       day: 'numeric',

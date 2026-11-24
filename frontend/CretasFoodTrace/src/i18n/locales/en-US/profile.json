@@ -168,5 +168,15 @@
     "cacheCleared": "Cache cleared",
     "updateAvailable": "Update available",
     "noUpdate": "Already up to date"
+  },
+  "membership": {
+    "title": "Membership center",
+    "level": "Membership tier",
+    "benefits": "Membership benefits",
+    "points": "Points",
+    "expiry": "Validity period",
+    "comingSoon": "Feature in development",
+    "upgrade": "Upgrade membership",
+    "viewHistory": "View history"
   }
 }

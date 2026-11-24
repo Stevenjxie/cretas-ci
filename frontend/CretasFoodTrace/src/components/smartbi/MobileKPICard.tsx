@@ -1,3 +1,4 @@
+import { getIntlLocale } from '../../i18n/formatting';
 import React from 'react';
 import { View, StyleSheet } from 'react-native';
 import { Text, Surface } from 'react-native-paper';
@@ -68,7 +69,7 @@ const TREND_ICONS: Record<TrendDirection, string> = {
  * Format number with thousand separators
  */
 function formatNumber(value: number, isCurrency?: boolean, currencySymbol = '\u00a5'): string {
-  const formatted = value.toLocaleString('zh-CN', {
+  const formatted = value.toLocaleString(getIntlLocale(), {
     minimumFractionDigits: isCurrency ? 2 : 0,
     maximumFractionDigits: isCurrency ? 2 : 2,
   });

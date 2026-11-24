@@ -1,3 +1,4 @@
+import { getIntlLocale } from '../../i18n/formatting';
 import React, { useState, useEffect } from 'react';
 import { appAlert } from '../../components/ui/AppDialog';
 import { View, StyleSheet, FlatList, RefreshControl, TouchableOpacity } from 'react-native';
@@ -225,7 +226,7 @@ export default function AIReportListScreen() {
     if (diffHours < 24) return t('aiReports.time.hoursAgo', { hours: diffHours });
     if (diffDays < 7) return t('aiReports.time.daysAgo', { days: diffDays });
 
-    return date.toLocaleDateString('zh-CN', {
+    return date.toLocaleDateString(getIntlLocale(), {
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',
@@ -286,7 +287,7 @@ export default function AIReportListScreen() {
               <View style={styles.metadataRow}>
                 <Text variant="bodySmall" style={styles.metadataLabel}>{t('aiReports.metadata.time')}</Text>
                 <Text variant="bodySmall" style={styles.metadataValue}>
-                  {new Date(item.startDate).toLocaleDateString('zh-CN')} - {new Date(item.endDate).toLocaleDateString('zh-CN')}
+                  {new Date(item.startDate).toLocaleDateString(getIntlLocale())} - {new Date(item.endDate).toLocaleDateString(getIntlLocale())}
                 </Text>
               </View>
             )}

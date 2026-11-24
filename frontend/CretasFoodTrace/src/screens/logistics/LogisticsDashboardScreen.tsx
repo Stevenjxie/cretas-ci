@@ -1,3 +1,4 @@
+import { getIntlLocale } from '../../i18n/formatting';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
@@ -82,7 +83,7 @@ function ShipmentItem({
   onPress: () => void;
 }) {
   const date = shipment.shipmentDate
-    ? new Date(shipment.shipmentDate).toLocaleDateString('zh-CN', {
+    ? new Date(shipment.shipmentDate).toLocaleDateString(getIntlLocale(), {
         month: '2-digit',
         day: '2-digit',
       })

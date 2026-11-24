@@ -1,3 +1,4 @@
+import { getIntlLocale } from '../../i18n/formatting';
 import React, { useState, useCallback } from 'react';
 import { appAlert } from '../../components/ui/AppDialog';
 import { View, StyleSheet, ScrollView, RefreshControl, Dimensions } from 'react-native';
@@ -179,7 +180,7 @@ export default function CostComparisonScreen() {
     if (!dateString) return '--';
     try {
       const date = new Date(dateString);
-      return date.toLocaleDateString('zh-CN', {
+      return date.toLocaleDateString(getIntlLocale(), {
         month: '2-digit',
         day: '2-digit',
       });

@@ -1,3 +1,4 @@
+import { getIntlLocale } from '../../i18n/formatting';
 import React, { useMemo } from 'react';
 import { View, StyleSheet, Dimensions } from 'react-native';
 import { Text, Surface } from 'react-native-paper';
@@ -58,7 +59,7 @@ const DEFAULT_FUNNEL_COLORS = [
  * Format number with thousand separators
  */
 function formatNumber(value: number): string {
-  return value.toLocaleString('zh-CN');
+  return value.toLocaleString(getIntlLocale());
 }
 
 /**

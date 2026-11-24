@@ -12,7 +12,7 @@ import { Icon } from "react-native-paper";
 import { useTranslation } from "react-i18next";
 import { FAProfileStackParamList } from "../../../types/navigation";
 import { useAuthStore } from "../../../store/authStore";
-import { useLanguageStore, LANGUAGE_NAMES, type SupportedLanguage } from "../../../store/languageStore";
+import { useLanguageStore, LANGUAGE_NAMES } from "../../../store/languageStore";
 
 type NavigationProp = NativeStackNavigationProp<FAProfileStackParamList, "FAProfile">;
 
@@ -42,12 +42,7 @@ export function FAProfileScreen() {
   const navigation = useNavigation<NavigationProp>();
   const { user, logout } = useAuthStore();
   const { t } = useTranslation('profile');
-  const { language, setLanguage } = useLanguageStore();
-
-  const toggleLanguage = () => {
-    const newLang: SupportedLanguage = language === 'zh-CN' ? 'en-US' : 'zh-CN';
-    setLanguage(newLang);
-  };
+  const { language, cycleLanguage } = useLanguageStore();
 
   const handleLogout = () => {
     // Rule 2: 退出弹窗带账号上下文
@@ -132,7 +127,7 @@ export function FAProfileScreen() {
             <MenuItem
               icon="translate"
               title={t('menu.language') || '语言'}
-              onPress={toggleLanguage}
+              onPress={cycleLanguage}
               rightText={LANGUAGE_NAMES[language]}
               showArrow={false}
             />

@@ -13,6 +13,7 @@
  * @since 2025-12-28
  */
 
+import { getIntlLocale } from '../../../i18n/formatting';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
@@ -201,7 +202,7 @@ export default function DSHomeScreen() {
           <View style={styles.headerInfo}>
             <View>
               <Text style={styles.headerSubtitle}>
-                调度员 · {new Date().toLocaleDateString('zh-CN')}
+                调度员 · {new Date().toLocaleDateString(getIntlLocale())}
               </Text>
               <Text style={styles.headerName}>{user?.fullName ?? '调度员'}</Text>
             </View>

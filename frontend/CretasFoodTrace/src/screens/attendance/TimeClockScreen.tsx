@@ -1,3 +1,4 @@
+import { getIntlLocale } from '../../i18n/formatting';
 import React, { useState, useEffect, useRef } from 'react';
 import { View, StyleSheet, ScrollView, Alert } from 'react-native';
 import {
@@ -180,8 +181,8 @@ export default function TimeClockScreen() {
     ]);
   };
 
-  const formatTime = (date: Date) => date.toLocaleTimeString('zh-CN', { hour12: false });
-  const formatDate = (date: Date) => date.toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' });
+  const formatTime = (date: Date) => date.toLocaleTimeString(getIntlLocale(), { hour12: false });
+  const formatDate = (date: Date) => date.toLocaleDateString(getIntlLocale(), { year: 'numeric', month: 'long', day: 'numeric' });
 
   const getCurrentStatus = () => {
     if (!lastClockIn || todayRecords.length === 0) return { text: t('attendance.timeClock.status.notClocked'), variant: 'default' as const, desc: t('attendance.timeClock.statusDesc.notClocked') };
@@ -291,13 +292,13 @@ export default function TimeClockScreen() {
                 {record.clockInTime && (
                   <View style={styles.recordRow}>
                     <StatusBadge status={t('attendance.timeClock.status.clockIn')} variant="success" />
-                    <Text style={styles.recordTime}>{new Date(record.clockInTime).toLocaleTimeString('zh-CN')}</Text>
+                    <Text style={styles.recordTime}>{new Date(record.clockInTime).toLocaleTimeString(getIntlLocale())}</Text>
                   </View>
                 )}
                 {record.clockOutTime && (
                   <View style={[styles.recordRow, { marginTop: 8 }]}>
                     <StatusBadge status={t('attendance.timeClock.status.clockOut')} variant="info" />
-                    <Text style={styles.recordTime}>{new Date(record.clockOutTime).toLocaleTimeString('zh-CN')}</Text>
+                    <Text style={styles.recordTime}>{new Date(record.clockOutTime).toLocaleTimeString(getIntlLocale())}</Text>
                   </View>
                 )}
               </View>

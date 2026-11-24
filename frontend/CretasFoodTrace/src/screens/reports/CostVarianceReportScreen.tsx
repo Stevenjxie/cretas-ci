@@ -1,3 +1,4 @@
+import { getIntlLocale } from '../../i18n/formatting';
 import React, { useState, useCallback, useMemo } from 'react';
 import { View, StyleSheet, ScrollView, RefreshControl, Alert, Dimensions } from 'react-native';
 import {
@@ -141,7 +142,7 @@ export default function CostVarianceReportScreen() {
    */
   const formatCurrency = (value: number | null | undefined): string => {
     if (!isReading(value)) return '—';
-    return `¥${value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    return `¥${value.toLocaleString(getIntlLocale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   };
 
   /**

@@ -1,3 +1,4 @@
+import { getIntlLocale } from '../../i18n/formatting';
 import React, { useState } from 'react';
 import { View, StyleSheet, ScrollView, RefreshControl, TouchableOpacity, FlatList } from 'react-native';
 import { Text, Appbar, Divider, ActivityIndicator, IconButton, Menu, SegmentedButtons, Surface } from 'react-native-paper';
@@ -210,7 +211,7 @@ export default function BatchDetailScreen() {
 
   const formatDate = (dateStr: string) => {
     const date = new Date(dateStr);
-    return date.toLocaleString('zh-CN', {
+    return date.toLocaleString(getIntlLocale(), {
       month: '2-digit',
       day: '2-digit',
       hour: '2-digit',
@@ -477,12 +478,12 @@ export default function BatchDetailScreen() {
           
           <View style={styles.rowBetween}>
              <Text style={styles.label}>创建时间</Text>
-             <Text style={styles.valueSmall}>{new Date(batch.createdAt).toLocaleString('zh-CN')}</Text>
+             <Text style={styles.valueSmall}>{new Date(batch.createdAt).toLocaleString(getIntlLocale())}</Text>
           </View>
           {batch.completedAt && (
              <View style={[styles.rowBetween, { marginTop: 8 }]}>
                 <Text style={styles.label}>完成时间</Text>
-                <Text style={styles.valueSmall}>{new Date(batch.completedAt).toLocaleString('zh-CN')}</Text>
+                <Text style={styles.valueSmall}>{new Date(batch.completedAt).toLocaleString(getIntlLocale())}</Text>
              </View>
           )}
         </NeoCard>

@@ -1,0 +1,627 @@
+{
+  "hint": "Avviso",
+  "aiImageNotice": "Le immagini vengono inviate all’AI per il riconoscimento.",
+  "confirmDelete": "Confermare rimozione",
+  "deleteFailed": "Eliminazione non riuscita",
+  "uncategorized": "Senza categoria",
+  "pleaseSelect": "Selezionare un’opzione",
+  "cancel": "Annullare",
+  "confirm": {
+    "delete": "Eliminare l’elemento?",
+    "deleteTitle": "Confermare rimozione",
+    "cancel": "Annullare l’operazione?",
+    "cancelTitle": "Confermare l’annullamento",
+    "save": "Salvare le modifiche?",
+    "submit": "Inviare i dati?",
+    "unsavedChanges": "Ci sono modifiche non salvate. Uscire comunque?",
+    "logout": "Uscire dall’account?"
+  },
+  "buttons": {
+    "confirm": "Confermare",
+    "cancel": "Annullare",
+    "save": "Salvare",
+    "delete": "Eliminare",
+    "edit": "Modificare",
+    "add": "Aggiungere",
+    "search": "Cercare",
+    "refresh": "Aggiornare",
+    "submit": "Inviare",
+    "back": "Tornare indietro",
+    "next": "Proseguire",
+    "previous": "Tornare indietro",
+    "retry": "Riprovare",
+    "close": "Chiudere",
+    "ok": "Confermare",
+    "done": "Completare",
+    "create": "Creare",
+    "update": "Aggiornare",
+    "view": "Visualizzare",
+    "more": "Altro",
+    "less": "Ridurre",
+    "selectAll": "Selezionare tutto",
+    "unselectAll": "Deselezionare tutto",
+    "export": "Esportare",
+    "import": "Importare",
+    "download": "Scaricare",
+    "upload": "Caricare",
+    "filter": "Filtrare",
+    "reset": "Reimpostare",
+    "apply": "Applicare",
+    "start": "Avviare",
+    "stop": "Arrestare",
+    "pause": "Sospendere",
+    "resume": "Riprendere"
+  },
+  "status": {
+    "loading": "Caricamento…",
+    "saving": "Salvataggio in corso…",
+    "deleting": "Eliminazione in corso…",
+    "submitting": "Invio in corso…",
+    "success": "Operazione riuscita",
+    "failed": "Operazione non riuscita",
+    "noData": "Nessun dato disponibile",
+    "noMore": "Nessun altro dato",
+    "pullToRefresh": "Scorrere verso il basso per aggiornare",
+    "releaseToRefresh": "Rilasciare per aggiornare",
+    "refreshing": "Aggiornamento in corso…"
+  },
+  "validation": {
+    "required": "Questo campo è obbligatorio",
+    "invalidEmail": "Formato email non valido",
+    "invalidPhone": "Formato del numero di telefono non valido",
+    "passwordTooShort": "La password deve essere di almeno 8 caratteri",
+    "passwordMismatch": "Le password non corrispondono",
+    "invalidFormat": "Formato non valido",
+    "minLength": "Minimo {{min}} caratteri",
+    "maxLength": "Massimo {{max}} caratteri",
+    "minValue": "Il valore minimo è {{min}}",
+    "maxValue": "Il valore massimo è {{max}}",
+    "positiveNumber": "Inserire un numero positivo",
+    "integer": "Inserire un intero"
+  },
+  "network": {
+    "connectionFailed": "Connessione non riuscita. Controllare le impostazioni di rete e riprovare.",
+    "timeout": "Richiesta scaduta. Riprovare più tardi.",
+    "serverError": "Server occupato. Riprovare più tardi.",
+    "unauthorized": "Sessione scaduta. Accedere di nuovo.",
+    "forbidden": "Operazione non autorizzata.",
+    "notFound": "La risorsa richiesta non è stata trovata.",
+    "offline": "Modalità offline."
+  },
+  "time": {
+    "today": "Oggi",
+    "yesterday": "Ieri",
+    "tomorrow": "Domani",
+    "thisWeek": "Questa settimana",
+    "lastWeek": "Settimana scorsa",
+    "thisMonth": "Questo mese",
+    "lastMonth": "Mese scorso",
+    "thisYear": "Quest'anno",
+    "lastYear": "L'anno scorso",
+    "justNow": "Proprio ora",
+    "minutesAgo": "{{count}} minuti fa",
+    "minutesAgo_one": "{{count}} minuto fa",
+    "minutesAgo_other": "{{count}} minuti fa",
+    "hoursAgo": "{{count}} ore fa",
+    "hoursAgo_one": "{{count}} ora fa",
+    "hoursAgo_other": "{{count}} ore fa",
+    "daysAgo": "{{count}} giorni fa",
+    "daysAgo_one": "{{count}} giorno fa",
+    "daysAgo_other": "{{count}} giorni fa",
+    "startDate": "Data di inizio",
+    "endDate": "Data di fine",
+    "dateRange": "Intervallo di date"
+  },
+  "empty": {
+    "list": "Nessun dato disponibile",
+    "search": "Nessun risultato corrispondente",
+    "filter": "Nessun dato corrisponde ai criteri di filtro"
+  },
+  "error": {
+    "general": "Operazione non riuscita. Riprovare più tardi.",
+    "unknown": "Si è verificato un errore sconosciuto",
+    "loadFailed": "Caricamento non riuscito",
+    "saveFailed": "Salvataggio non riuscito",
+    "deleteFailed": "Eliminazione non riuscita",
+    "submitFailed": "Invio non riuscito"
+  },
+  "units": {
+    "kg": "kg",
+    "g": "g",
+    "ton": "t",
+    "piece": "Unità",
+    "box": "Scatola",
+    "bag": "Sacchetto",
+    "bottle": "Bottiglia",
+    "yuan": "CNY",
+    "percent": "%",
+    "hour": "ore",
+    "minute": "min",
+    "people": " pers.",
+    "days": "giorni",
+    "times": " volte",
+    "ten_thousand": "× 10.000",
+    "hundred_million": "× 100 milioni"
+  },
+  "pagination": {
+    "total": "Totale: {{total}} voci",
+    "page": "Pagina {{current}} di {{total}}",
+    "itemsPerPage": "{{count}} voci per pagina",
+    "itemsPerPage_one": "{{count}} voce per pagina",
+    "itemsPerPage_other": "{{count}} voci per pagina"
+  },
+  "materialBatchSelector": {
+    "title": "Selezione lotti di materie prime",
+    "fifoRecommended": "Suggerimenti FIFO",
+    "requiredQuantity": "Quantità richiesta",
+    "selectedQuantity": "Quantità selezionata",
+    "stillNeed": "Quantità mancante",
+    "satisfied": "Fabbisogno coperto",
+    "noBatchesAvailable": "Nessun lotto disponibile",
+    "pleaseInboundFirst": "Registrare prima il ricevimento di questa materia prima.",
+    "available": "Disponibile",
+    "unitPrice": "Prezzo unitario",
+    "supplier": "Fornitore",
+    "inboundDate": "Ricevimento",
+    "expiryDate": "Durata di conservazione",
+    "days": "giorni",
+    "allocated": "Quantità assegnata",
+    "cost": "Costo",
+    "grade": "Classe",
+    "summary": "Riepilogo dei lotti selezionati",
+    "total": "Totale",
+    "insufficientWarning": "⚠️ I lotti selezionati non bastano. Mancano {{shortage}} kg.",
+    "fifoHint": "I lotti sono suggeriti secondo il criterio FIFO (primo entrato, primo uscito). È possibile modificare la selezione.",
+    "manualHint": "Selezionare i lotti per coprire il fabbisogno di produzione.",
+    "demandSatisfied": "Fabbisogno coperto",
+    "noNeedMore": "Il fabbisogno è coperto. Non occorre selezionare altri lotti.",
+    "exceedsAvailable": "Quantità disponibile: {{max}} kg. Il valore inserito la supera."
+  },
+  "moduleStatus": {
+    "comingSoon": "In arrivo",
+    "locked": "Bloccato"
+  },
+  "ui": {
+    "statusBadge": {
+      "active": "Attivo",
+      "inactive": "Disattivato",
+      "pending": "Da gestire",
+      "approved": "Approvato",
+      "rejected": "Rifiutato",
+      "completed": "Completato",
+      "inProgress": "In corso"
+    }
+  },
+  "form": {
+    "validation": {
+      "title": "Impossibile convalidare il modulo",
+      "foundErrors": "Rilevati {{count}} errori di convalida",
+      "foundErrors_one": "Rilevato {{count}} errore di convalida",
+      "foundErrors_other": "Rilevati {{count}} errori di convalida",
+      "currentValue": "Valore attuale",
+      "aiSuggestion": "Suggerimenti AI",
+      "correctedValue": "Valore corretto",
+      "aiAnalysis": "Analisi AI",
+      "confidence": "Affidabilità",
+      "additionalInstructions": "Istruzioni aggiuntive (facoltativo)",
+      "aiAnalyzing": "Analisi AI in corso…",
+      "manualEdit": "Modificare a mano",
+      "applySuggestions": "Applicare suggerimenti",
+      "validationError": "Errore di convalida",
+      "aiFailed": "Analisi AI non riuscita. Correggere i dati a mano.",
+      "aiUnavailable": "Servizio AI momentaneamente non disponibile"
+    },
+    "missingFields": {
+      "title": "Ulteriori informazioni richieste",
+      "pleaseComplete": "Compilare i seguenti {{count}} campi obbligatori",
+      "pleaseComplete_one": "Compilare il seguente campo obbligatorio ({{count}})",
+      "pleaseComplete_other": "Compilare i seguenti {{count}} campi obbligatori",
+      "required": "Obbligatorio",
+      "placeholder": "Digitare o dettare",
+      "recording": "Registrazione in corso…",
+      "skip": "Saltare",
+      "continue": "Proseguire",
+      "tip": "Digitare o toccare il microfono per dettare.",
+      "aiProcessing": "Analisi AI in corso…"
+    }
+  },
+  "quality": {
+    "disposition": {
+      "history": "Storico delle azioni correttive",
+      "suggestion": "Azione correttiva proposta",
+      "action": "Azione correttiva"
+    }
+  },
+  "selectors": {
+    "customer": {
+      "title": "Selezionare il cliente",
+      "label": "Cliente",
+      "placeholder": "Selezionare il cliente",
+      "search": "Cercare per nome, codice o referente…",
+      "notFound": "Nessun cliente corrispondente",
+      "empty": "Nessun cliente",
+      "addNew": "Aggiungere un cliente",
+      "addNewTitle": "Aggiungere un cliente",
+      "name": "Nome del cliente",
+      "namePlaceholder": "Es.: RT-Mart Supermarket",
+      "contactPerson": "Referente",
+      "contactPersonPlaceholder": "Es.: Wang, acquisti",
+      "phone": "Telefono",
+      "phonePlaceholder": "Es.: +8613700000002",
+      "address": "Indirizzo",
+      "addressPlaceholder": "Es.: centro commerciale del distretto di Futian, Shenzhen",
+      "businessType": "Tipo di impresa",
+      "businessTypes": {
+        "supermarket": "Supermercato",
+        "restaurant": "Ristorazione",
+        "wholesale": "Commercio all'ingrosso",
+        "other": "Altro"
+      },
+      "createFailed": "Creazione non riuscita",
+      "pleaseEnterName": "Inserire il nome del cliente"
+    },
+    "supplier": {
+      "title": "Selezionare il fornitore",
+      "label": "Fornitore",
+      "placeholder": "Selezionare il fornitore",
+      "search": "Cercare per nome, codice o referente…",
+      "notFound": "Nessun fornitore corrispondente",
+      "empty": "Nessun fornitore",
+      "addNew": "Aggiungere fornitore",
+      "addNewTitle": "Aggiungere fornitore",
+      "name": "Nome del fornitore",
+      "namePlaceholder": "Es.: Chen, grossista di prodotti ittici",
+      "contactPerson": "Referente",
+      "contactPersonPlaceholder": "Es.: sig. Chen",
+      "phone": "Telefono",
+      "phonePlaceholder": "Per esempio, +8613800000001",
+      "address": "Indirizzo",
+      "addressPlaceholder": "Ad esempio, mercato all'ingrosso di frutti di mare, Shenzhen",
+      "businessType": "Tipo di impresa",
+      "businessTypes": {
+        "wholesale": "Commercio all'ingrosso",
+        "import": "Importazione",
+        "other": "Altro"
+      },
+      "createFailed": "Creazione non riuscita",
+      "pleaseEnterName": "Inserire il nome del fornitore"
+    },
+    "productType": {
+      "title": "Selezionare il tipo di prodotto"
+    },
+    "materialType": {
+      "title": "Selezionare il tipo di materia prima"
+    },
+    "supervisor": {
+      "title": "Selezionare il supervisore"
+    }
+  },
+  "config": {
+    "diffPreview": {
+      "title": "Anteprima modifiche",
+      "before": "Prima",
+      "after": "Dopo"
+    },
+    "dryRunPreview": {
+      "title": "Anteprima simulazione"
+    }
+  },
+  "quickStats": {
+    "todayWorkHours": "Ore di lavoro di oggi",
+    "hours": "ore",
+    "clockStatus": "Stato timbratura",
+    "notClockedIn": "Da timbrare",
+    "inProgressBatches": "Lotti in corso",
+    "batches": "Unità",
+    "todayAttendance": "Presenze di oggi",
+    "pending": "Da gestire",
+    "items": "voci",
+    "todayOutput": "Quantità prodotta oggi",
+    "completedBatches": "Lotti completati",
+    "onDutyWorkers": "Addetti in servizio",
+    "equipmentRunning": "Attrezzature in funzione",
+    "activeFactories": "Stabilimenti attivi",
+    "totalUsers": "Totale utenti",
+    "people": " pers.",
+    "todayBatches": "Lotti di oggi",
+    "platformOutput": "Quantità prodotta sulla piattaforma",
+    "activatedUsers": "Utenti attivati",
+    "pendingReview": "In attesa di verifica",
+    "viewerWelcome": "Il profilo di sola lettura consente di consultare i dati dello stabilimento.",
+    "factoryInfoIncomplete": "Impossibile caricare le statistiche: dati dello stabilimento incompleti.",
+    "apiReturnedFailure": "Richiesta API non riuscita. Riprovare più tardi."
+  },
+  "demo": {
+    "formily": {
+      "title": "Demo moduli dinamici Formily",
+      "subtitle": "Verificare il funzionamento dell’adattatore React Native Paper",
+      "features": {
+        "title": "Caratteristiche",
+        "schemaDriven": "Visualizzazione basata sullo schema",
+        "fieldLinkage": "Dipendenze tra campi",
+        "realtimeValidation": "Convalida in tempo reale",
+        "conditionalDisplay": "Visualizzazione condizionale",
+        "aiAssistant": "Assistente AI"
+      },
+      "form": {
+        "title": "Modulo di controllo qualità (qualityCheckSchema)",
+        "aiEnabled": "Assistente AI attivo. Toccare il pulsante in basso a destra."
+      },
+      "operations": {
+        "title": "Operazioni sul modulo",
+        "validate": "Convalidare",
+        "getValues": "Leggere valori",
+        "fillExample": "Compilare esempio",
+        "reset": "Reimpostare"
+      },
+      "realtimeValues": "Valori del modulo in tempo reale",
+      "submitResult": "Esito dell’invio",
+      "aiFillResult": "Esito della compilazione con AI",
+      "confidence": "Affidabilità",
+      "aiGuide": {
+        "title": "Guida all’assistente AI del modulo",
+        "step1": "1. Toccare il pulsante AI in basso a destra",
+        "step2": "2. Scegliere come inserire i dati:",
+        "textInput": "• Testo: descrivere i dati da inserire, ad esempio «Lotto di pesce sciabola, temperatura -20 °C, conforme».",
+        "voiceInput": "• Dettatura: tenere premuto per parlare, poi rilasciare per inviare",
+        "photoInput": "• Foto: fotografare il documento di controllo qualità o scegliere dalla galleria. L’AI riconosce i dati e compila i campi",
+        "step3": "3. L’AI esamina i dati e compila automaticamente il modulo",
+        "step4": "4. Controllare i dati, correggerli se necessario e inviare"
+      },
+      "linkageRules": {
+        "title": "Regole di collegamento",
+        "rule1": "1. Se l’esito del controllo è «Non conforme», il campo «Motivo della non conformità» è visibile e obbligatorio.",
+        "rule2": "2. Quando cambia l’esito del controllo, il campo «Motivo della non conformità» viene svuotato e nascosto.",
+        "rule3": "3. Temperatura ammessa: da -50°C a 100°C",
+        "rule4": "4. Selezionare «Conferma addetto al controllo qualità» prima dell’invio"
+      },
+      "aiBanner": "Assistente AI attivo. Toccare il pulsante in basso a destra per compilare il modulo con voce, testo o foto.",
+      "aiAssistantOn": "Assistente AI attivo",
+      "aiAssistantOff": "Assistente AI disattivato",
+      "aiFillSuccess": "Modulo compilato con l’AI",
+      "aiFillFailed": "Impossibile compilare il modulo con l’AI",
+      "filledFields": "Compilati {{count}} campi",
+      "filledFields_one": "Compilato {{count}} campo",
+      "filledFields_other": "Compilati {{count}} campi"
+    }
+  },
+  "test": {
+    "pushNotification": {
+      "title": "Test notifiche push",
+      "send": "Inviare notifica di prova",
+      "sendSuccess": "Notifica inviata",
+      "sendFailed": "Impossibile inviare la notifica",
+      "permissionRequired": "Permesso per le notifiche richiesto",
+      "permissionDenied": "Permesso per le notifiche negato"
+    },
+    "batchOperations": {
+      "title": "Test operazioni in blocco",
+      "selectAll": "Selezionare tutto",
+      "unselectAll": "Deselezionare tutto",
+      "deleteSelected": "Eliminare selezione",
+      "exportSelected": "Esportare selezione",
+      "selectedCount": "{{count}} elementi selezionati",
+      "selectedCount_one": "{{count}} elemento selezionato",
+      "selectedCount_other": "{{count}} elementi selezionati",
+      "noSelection": "Nessun elemento selezionato"
+    },
+    "serverConnectivity": {
+      "title": "Test della connettività del server",
+      "cardTitle": "Test della connettività del server",
+      "server": "Server",
+      "networkStatus": {
+        "online": "Online",
+        "offline": "Offline",
+        "unknown": "Sconosciuto"
+      },
+      "progress": {
+        "title": "Avanzamento complessivo",
+        "completed": "{{completed}}/{{total}} ({{percentage}}%)"
+      },
+      "phase": "Fase {{number}}",
+      "summary": {
+        "title": "Riepilogo test",
+        "passed": "Superato",
+        "failed": "Non riuscito",
+        "skipped": "Saltato",
+        "duration": "Durata"
+      },
+      "actions": {
+        "runAllTests": "Eseguire tutti i test",
+        "clearResults": "Cancellare risultati"
+      },
+      "logs": {
+        "title": "Log dei test",
+        "empty": "Nessun log. Toccare «Eseguire tutti i test» per iniziare.",
+        "startTest": "Avvio del test di connessione al server…",
+        "serverUrl": "Server: {{url}}",
+        "startIntegrity": "Avvio del test di integrità dei dati…",
+        "testName": "Test: {{name}}",
+        "passed": "{{name}} superato",
+        "failed": "{{name}} non riuscito: {{error}}",
+        "skipped": "Test di integrità dei dati saltato (autenticazione non riuscita)",
+        "completed": "Test completati",
+        "exception": "Errore durante il test: {{error}}"
+      },
+      "phases": {
+        "1": "Controllo della rete e dello stato del servizio",
+        "2": "Autenticazione",
+        "3": "API di base",
+        "4": "Integrità dei dati"
+      },
+      "status": {
+        "pending": "Da gestire",
+        "running": "In corso",
+        "success": "Operazione riuscita",
+        "failed": "Non riuscito"
+      }
+    }
+  },
+  "traceability": {
+    "public": {
+      "title": "Consultazione pubblica della tracciabilità",
+      "scanPrompt": "Scansionare il QR del prodotto",
+      "inputBatchNumber": "Oppure inserire il numero di lotto",
+      "batchNumberPlaceholder": "Inserire il numero di lotto",
+      "query": "Cercare",
+      "batchInfo": "Informazioni sul lotto",
+      "productionDate": "Data di produzione",
+      "expiryDate": "Durata di conservazione",
+      "status": "Stato",
+      "traceInfo": "Informazioni sulla tracciabilità",
+      "noData": "Nessun dato di tracciabilità trovato",
+      "invalidBatchNumber": "Inserire un numero di lotto valido"
+    },
+    "detail": {
+      "title": "Dettagli sulla tracciabilità",
+      "batchNumber": "Numero di lotto",
+      "productInfo": "Informazioni sul prodotto",
+      "productName": "Nome del prodotto",
+      "productionDate": "Data di produzione",
+      "expiryDate": "Durata di conservazione",
+      "quantity": "Quantità",
+      "materialTrace": "Tracciabilità delle materie prime",
+      "materialName": "Nome della materia prima",
+      "supplier": "Fornitore",
+      "inboundDate": "Data di ricevimento",
+      "qualityCheck": "Registro controlli",
+      "checkDate": "Data del controllo",
+      "result": "Risultato",
+      "inspector": "Addetto al controllo qualità",
+      "processing": "Registro di lavorazione",
+      "stage": "Fase",
+      "operator": "Operatore",
+      "completed": "Data e ora di completamento",
+      "share": "Condividere",
+      "export": "Esportare"
+    },
+    "screen": {
+      "title": "Consultare la traccia",
+      "scanToQuery": "Cercare con scansione",
+      "recentQueries": "Ricerche recenti",
+      "noHistory": "Nessuna ricerca registrata"
+    }
+  },
+  "notification": {
+    "center": {
+      "title": "Centro notifiche",
+      "tabs": {
+        "all": "Tutti",
+        "unread": "Non letto",
+        "system": "Sistema",
+        "production": "Produzione",
+        "quality": "Qualità"
+      },
+      "markAllRead": "Segnare tutte lette",
+      "noNotifications": "Nessuna notifica",
+      "types": {
+        "system": "Sistema",
+        "production": "Produzione",
+        "quality": "Qualità",
+        "alert": "Avviso",
+        "approval": "Approvazione"
+      },
+      "actions": {
+        "markRead": "Segnare come letto",
+        "delete": "Eliminare"
+      },
+      "timeAgo": {
+        "justNow": "Proprio ora",
+        "minutesAgo": "{{count}} minuti fa",
+        "minutesAgo_one": "{{count}} minuto fa",
+        "minutesAgo_other": "{{count}} minuti fa",
+        "hoursAgo": "{{count}} ore fa",
+        "hoursAgo_one": "{{count}} ora fa",
+        "hoursAgo_other": "{{count}} ore fa",
+        "daysAgo": "{{count}} giorni fa",
+        "daysAgo_one": "{{count}} giorno fa",
+        "daysAgo_other": "{{count}} giorni fa"
+      }
+    }
+  },
+  "table": {
+    "rank": "Classifica",
+    "employee": "Dipendente",
+    "workHours": "Ore di lavoro",
+    "efficiency": "Efficienza"
+  },
+  "employee": "Dipendente",
+  "all": "Tutti",
+  "enable": "Abilitare",
+  "disable": "Disabilitare",
+  "enabled": "Abilitato",
+  "disabled": "Disabilitato",
+  "loading": "Caricamento…",
+  "user": "Utente",
+  "tip": "Avviso",
+  "comingSoon": "Funzione in sviluppo",
+  "viewAll": "Visualizzare tutto",
+  "askAI": "Chiedere all’AI",
+  "periods": {
+    "today": "Oggi",
+    "week": "Questa settimana",
+    "month": "Questo mese",
+    "quarter": "Questo trimestre",
+    "year": "Quest'anno"
+  },
+  "kpi": {
+    "sales": "Valore delle vendite",
+    "orders": "Numero di ordini",
+    "completionRate": "Tasso di completamento",
+    "profit": "Utile"
+  },
+  "ranking": {
+    "department": "Classifica per reparto",
+    "region": "Classifica per area"
+  },
+  "insights": {
+    "title": "Approfondimenti AI"
+  },
+  "executiveDashboard": {
+    "title": "Cruscotto direzionale"
+  },
+  "dateRange": {
+    "last7days": "Ultimi 7 giorni",
+    "last30days": "Ultimi 30 giorni",
+    "thisQuarter": "Questo trimestre",
+    "thisYear": "Quest'anno",
+    "selectRange": "Selezionare periodo"
+  },
+  "quick_actions": "Azioni rapide",
+  "see_all": "Visualizzare tutto",
+  "noData": "Nessun dato disponibile",
+  "legend": "Legenda",
+  "ota": {
+    "update_ready_title": "Aggiornamento disponibile",
+    "update_ready_message": "Preparazione della nuova versione avviata. Aggiornare ora per ottenere le ultime correzioni.",
+    "updating_title": "Aggiornamento di Cretas",
+    "updating_message": "Tenere aperta l’app. Si riavvierà automaticamente al termine.",
+    "later": "Più tardi",
+    "update_now": "Aggiornare ora",
+    "check_title": "Verificare gli aggiornamenti",
+    "checking": "Verifica in corso…",
+    "up_to_date_message": "È già installata la versione più recente.",
+    "timeout_message": "Tempo di connessione scaduto. Connettersi a una rete stabile e riprovare.",
+    "download_timeout_message": "Tempo di scaricamento scaduto. Verificare la connessione e riprovare.",
+    "check_failed_title": "Impossibile verificare gli aggiornamenti",
+    "failed_message": "Verifica aggiornamenti non riuscita: {{error}}",
+    "disabled_message": "Questa versione non consente di cercare aggiornamenti manualmente.",
+    "required_checking_title": "Controllo della versione dell'app",
+    "required_checking_message": "Attendere il controllo della versione.",
+    "required_badge": "Aggiornamento obbligatorio",
+    "required_title": "Questa versione non è più supportata",
+    "required_message": "Per garantire la correttezza dei dati e delle operazioni, installare la versione supportata più recente. L’app si sbloccherà al termine.",
+    "current_version": "Versione corrente",
+    "minimum_version": "Versione minima supportata",
+    "required_retry": "Verificare di nuovo",
+    "required_help": "Se lo scaricamento o l’installazione non riescono, controllare la rete e i permessi di installazione. Se il problema persiste, contattare l’amministratore.",
+    "required_missing_url": "Il server non ha fornito un link di installazione. Chiedere all’amministratore di configurarlo e selezionare «Verificare di nuovo».",
+    "required_open_failed": "Impossibile aprire il link di installazione. Controllare la rete e riprovare. Se il problema persiste, contattare l’amministratore."
+  },
+  "screenActions": {
+    "factoryHomeRetry": "Riprova",
+    "qualityCheckRetry": "Riprova",
+    "conversationClosed": "Operazione riuscita"
+  },
+  "amountsHidden": "Gli importi non sono visibili con le autorizzazioni attuali."
+}

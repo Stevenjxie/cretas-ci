@@ -18,7 +18,7 @@ import { useTranslation } from 'react-i18next';
 
 import { useAuthStore } from '../../../store/authStore';
 import { HR_THEME } from '../../../types/hrNavigation';
-import { useLanguageStore, LANGUAGE_NAMES, type SupportedLanguage } from '../../../store/languageStore';
+import { useLanguageStore, LANGUAGE_NAMES } from '../../../store/languageStore';
 
 type MCIconName = React.ComponentProps<typeof MaterialCommunityIcons>['name'];
 
@@ -36,12 +36,7 @@ export default function HRProfileScreen() {
   const { user, logout } = useAuthStore();
   const [loading, setLoading] = useState(false);
   const { t } = useTranslation('hr');
-  const { language, setLanguage } = useLanguageStore();
-
-  const toggleLanguage = () => {
-    const newLang: SupportedLanguage = language === 'zh-CN' ? 'en-US' : 'zh-CN';
-    setLanguage(newLang);
-  };
+  const { language, cycleLanguage } = useLanguageStore();
 
   const handleLogout = async () => {
     // 单一路径: web 与原生都走 appAlert (RN <Modal>); Alert.alert 在 Expo Web 是 no-op, window.confirm 在内置浏览器里被吞
@@ -80,7 +75,7 @@ export default function HRProfileScreen() {
     {
       title: t('profile.sections.system'),
       items: [
-        { id: 'language', icon: 'translate', label: t('profile.menu.language') || '语言', onPress: toggleLanguage },
+        { id: 'language', icon: 'translate', label: t('profile.menu.language') || '语言', onPress: cycleLanguage },
         { id: 'settings', icon: 'cog', label: t('profile.menu.settings') },
         { id: 'help', icon: 'help-circle', label: t('profile.menu.help') },
         { id: 'about', icon: 'information', label: t('profile.menu.about') },

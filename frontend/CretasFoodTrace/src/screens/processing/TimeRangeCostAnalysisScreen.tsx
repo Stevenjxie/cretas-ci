@@ -1,3 +1,4 @@
+import { getIntlLocale } from '../../i18n/formatting';
 import React, { useState, useEffect } from 'react';
 import { View, ScrollView, StyleSheet } from 'react-native';
 import { appAlert } from '../../components/ui/AppDialog';
@@ -290,7 +291,7 @@ export default function TimeRangeCostAnalysisScreen() {
 
   // 格式化日期
   const formatDate = (date: Date) => {
-    return date.toLocaleDateString('zh-CN', {
+    return date.toLocaleDateString(getIntlLocale(), {
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',
@@ -299,7 +300,7 @@ export default function TimeRangeCostAnalysisScreen() {
 
   // 格式化金额
   const formatCurrency = (amount: number) => {
-    return `¥${amount.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}`;
+    return `¥${amount.toLocaleString(getIntlLocale(), { minimumFractionDigits: 2 })}`;
   };
 
   // 配额重置文本

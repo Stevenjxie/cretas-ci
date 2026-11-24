@@ -1,16 +1,18 @@
 {
-  "recall.transferReversed": "Reversed ({{count}}). Verify where the goods are.",
-  "recall.transferWarning": "Recall trace is incomplete. {{linked}} internal finished goods transfers are linked and {{possible}} more may be related.",
-  "recall.transferProvenance": "A transfer records only its first source batch. Stock and shipments shown for each child batch cover the whole batch. The share from each source is unknown.",
-  "recall.transferShipped": "Shipped, child batch missing ({{count}})",
-  "recall.transferReceived": "Received, child batch missing ({{count}})",
-  "recall.transferUnresolved": "Child batch unverified ({{count}})",
-  "recall.transferCancelled": "Cancelled ({{count}})",
-  "recall.transferRejected": "Rejected ({{count}})",
-  "recall.transferLimited": "Some downstream batches still need verification due to repeated links or a trace limit.",
-  "recall.transferChild": "Transfer child batch",
-  "recall.historicalBatch": "Historical shipment batch",
-  "recall.incompleteShipment": "Shipment coverage is incomplete",
+  "recall": {
+    "transferReversed": "Reversed ({{count}}). Verify where the goods are.",
+    "transferWarning": "Recall trace is incomplete. {{linked}} internal finished goods transfers are linked and {{possible}} more may be related.",
+    "transferProvenance": "A transfer records only its first source batch. Stock and shipments shown for each child batch cover the whole batch. The share from each source is unknown.",
+    "transferShipped": "Shipped, child batch missing ({{count}})",
+    "transferReceived": "Received, child batch missing ({{count}})",
+    "transferUnresolved": "Child batch unverified ({{count}})",
+    "transferCancelled": "Cancelled ({{count}})",
+    "transferRejected": "Rejected ({{count}})",
+    "transferLimited": "Some downstream batches still need verification due to repeated links or a trace limit.",
+    "transferChild": "Transfer child batch",
+    "historicalBatch": "Historical shipment batch",
+    "incompleteShipment": "Shipment coverage is incomplete"
+  },
   "home": {
     "title": "Quality Workstation",
     "welcomeBack": "Welcome back",
@@ -38,7 +40,8 @@
     "exceptionAlert": "Exception Alert",
     "batchesFailedToday": "{{count}} batches failed inspection today. Please handle promptly.",
     "quantity": "Quantity",
-    "source": "Source"
+    "source": "Source",
+    "loadDataFailed": "Could not load data"
   },
   "form": {
     "title": "Inspection Form",

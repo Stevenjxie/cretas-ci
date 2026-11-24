@@ -1,125 +1,111 @@
-// @ts-nocheck
-/**
- * languageStore 单元测试
- * 测试语言切换、系统语言跟随、初始化逻辑
- */
-
 jest.mock('expo-localization', () => ({ getLocales: jest.fn(() => [{ languageCode: 'zh' }]) }));
-jest.mock('../../../i18n', () => ({ changeLanguage: jest.fn() }));
-jest.mock('../../../i18n/types', () => ({
-  DEFAULT_LANGUAGE: 'zh-CN',
-  SUPPORTED_LANGUAGES: ['zh-CN', 'en-US'],
-  LANGUAGE_NAMES: { 'zh-CN': '中文', 'en-US': 'English' },
-}));
 
-import { useLanguageStore } from '../../../store/languageStore';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getLocales } from 'expo-localization';
-import { changeLanguage } from '../../../i18n';
+import i18n from '../../../i18n';
+import { getIntlLocale } from '../../../i18n/formatting';
+import { useLanguageStore } from '../../../store/languageStore';
+import { formatNumberWithCommas } from '../../../utils/formatters';
 
-const resetStore = () => {
+const language = useLanguageStore.getState;
+const deviceLocales = jest.mocked(getLocales);
+const locales = (...languageTags: string[]): ReturnType<typeof getLocales> =>
+  languageTags.map(languageTag => ({ languageTag } as ReturnType<typeof getLocales>[number]));
+
+beforeEach(async () => {
+  await useLanguageStore.persist.rehydrate();
   useLanguageStore.setState({
     language: 'zh-CN',
-    isSystemLanguage: true,
+    isSystemLanguage: false,
+    preferences: {},
+    context: 'anonymous',
+    factoryLanguage: undefined,
   });
-};
+  language().initializeLanguage();
+  deviceLocales.mockReturnValue(locales('zh-Hans-CN'));
+});
 
-describe('languageStore', () => {
-  beforeEach(() => {
-    resetStore();
-    jest.clearAllMocks();
-  });
+test('defaults to Chinese even on an Italian device until system language is chosen', () => {
+  deviceLocales.mockReturnValue(locales('ja-JP', 'it-CH'));
+  language().initializeLanguage();
+  expect(language().language).toBe('zh-CN');
+  expect(language().getSystemLanguage()).toBe('it-IT');
 
-  describe('default state', () => {
-    it('should have zh-CN as default language', () => {
-      const state = useLanguageStore.getState();
-      expect(state.language).toBe('zh-CN');
-    });
+  language().setSystemLanguage(true);
+  expect(language().isSystemLanguage).toBe(true);
+  expect(i18n.resolvedLanguage).toBe('it-IT');
+  language().setSystemLanguage(false);
+  expect(language().isSystemLanguage).toBe(false);
+  expect(language().language).toBe('it-IT');
+});
 
-    it('should have isSystemLanguage true by default', () => {
-      const state = useLanguageStore.getState();
-      expect(state.isSystemLanguage).toBe(true);
-    });
-  });
+test('cycles from the login and profile action through the enabled catalog and persists the selection', async () => {
+  const label = i18n.t('common:buttons.retry');
+  expect(label).toBe('重试');
+  language().cycleLanguage();
+  expect(i18n.t('common:buttons.retry')).toBe('Retry');
+  language().cycleLanguage();
+  expect(i18n.t('common:buttons.retry')).toBe('Riprovare');
+  expect(getIntlLocale()).toBe('it-IT');
+  expect(formatNumberWithCommas(12345.5)).toBe('12.345,50');
+  expect(new Intl.DateTimeFormat(getIntlLocale(), {
+    year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'UTC',
+  }).format(new Date('2026-11-24'))).toBe('24/11/2026');
+  const saved = await AsyncStorage.getItem('language-storage');
+  expect(JSON.parse(saved ?? '{}').state.preferences.anonymous).toEqual({ language: 'it-IT' });
+  language().cycleLanguage();
+  expect(i18n.t('common:buttons.retry')).toBe('重试');
+});
 
-  describe('setLanguage', () => {
-    it('should set language to en-US', () => {
-      useLanguageStore.getState().setLanguage('en-US');
-      expect(useLanguageStore.getState().language).toBe('en-US');
-    });
+test('applies personal preference before the factory language and rejects late responses after switching accounts', () => {
+  language().setLocaleContext('person-1');
+  language().setFactoryLanguage('person-1', 'it-IT');
+  expect(language().language).toBe('it-IT');
+  language().setLanguage('en-US');
+  language().setFactoryLanguage('person-1', 'it-IT');
+  expect(language().language).toBe('en-US');
+  language().setLocaleContext('person-2');
+  language().setFactoryLanguage('person-1', 'it-IT');
+  expect(language().language).toBe('zh-CN');
+  language().setFactoryLanguage('person-2', 'unregistered');
+  expect(language().language).toBe('zh-CN');
+  language().setLocaleContext('person-1');
+  expect(language().language).toBe('en-US');
+});
 
-    it('should call changeLanguage with new language', () => {
-      useLanguageStore.getState().setLanguage('en-US');
-      expect(changeLanguage).toHaveBeenCalledWith('en-US');
-    });
+test('migrates the old device setting without storing the derived factory default', async () => {
+  await AsyncStorage.setItem('language-storage', JSON.stringify({
+    version: 0, state: { language: 'en-US', isSystemLanguage: false },
+  }));
+  await useLanguageStore.persist.rehydrate();
+  expect(language().language).toBe('en-US');
+  language().setLocaleContext('factory-user');
+  language().setFactoryLanguage('factory-user', 'it-IT');
+  expect(language().language).toBe('en-US');
+  language().setLocaleContext('other-factory-user');
+  language().setFactoryLanguage('other-factory-user', 'it-IT');
+  expect(language().language).toBe('it-IT');
+  const saved = JSON.parse(await AsyncStorage.getItem('language-storage') ?? '{}');
+  expect(saved.state.preferences['factory-user']).toEqual({ language: 'en-US' });
+  expect(saved.state.preferences['other-factory-user']).toBeUndefined();
+});
 
-    it('should set isSystemLanguage to false when manually setting language', () => {
-      useLanguageStore.getState().setLanguage('en-US');
-      expect(useLanguageStore.getState().isSystemLanguage).toBe(false);
-    });
+test.each([
+  ['zh-CN', 'Retry', '重试', '成功'],
+  ['en-US', 'Retry', 'Retry', 'Success'],
+  ['it-IT', 'Riprova', 'Riprova', 'Operazione riuscita'],
+])('resolves the three feedback references in %s', (locale, factoryRetry, qualityRetry, success) => {
+  language().setLanguage(locale);
+  expect(i18n.t('common:screenActions.factoryHomeRetry')).toBe(factoryRetry);
+  expect(i18n.t('common:screenActions.qualityCheckRetry')).toBe(qualityRetry);
+  expect(i18n.t('common:screenActions.conversationClosed')).toBe(success);
+});
 
-    it('should handle setting the same language', () => {
-      useLanguageStore.getState().setLanguage('zh-CN');
-      expect(useLanguageStore.getState().language).toBe('zh-CN');
-    });
-
-    it('should accept unsupported language codes without crashing', () => {
-      expect(() => useLanguageStore.getState().setLanguage('fr-FR')).not.toThrow();
-    });
-  });
-
-  describe('setSystemLanguage', () => {
-    it('should set isSystemLanguage to true', () => {
-      useLanguageStore.setState({ isSystemLanguage: false });
-      useLanguageStore.getState().setSystemLanguage(true);
-      expect(useLanguageStore.getState().isSystemLanguage).toBe(true);
-    });
-
-    it('should set isSystemLanguage to false', () => {
-      useLanguageStore.getState().setSystemLanguage(false);
-      expect(useLanguageStore.getState().isSystemLanguage).toBe(false);
-    });
-
-    it('should update language to system language when set to true', () => {
-      useLanguageStore.setState({ language: 'en-US', isSystemLanguage: false });
-      useLanguageStore.getState().setSystemLanguage(true);
-      expect(useLanguageStore.getState().isSystemLanguage).toBe(true);
-    });
-  });
-
-  describe('initializeLanguage', () => {
-    it('should use system language when isSystemLanguage is true', () => {
-      useLanguageStore.setState({ isSystemLanguage: true });
-      useLanguageStore.getState().initializeLanguage();
-      expect(getLocales).toHaveBeenCalled();
-    });
-
-    it('should keep manual language when isSystemLanguage is false', () => {
-      useLanguageStore.setState({ language: 'en-US', isSystemLanguage: false });
-      useLanguageStore.getState().initializeLanguage();
-      expect(useLanguageStore.getState().language).toBe('en-US');
-    });
-
-    it('should call changeLanguage during initialization', () => {
-      useLanguageStore.getState().initializeLanguage();
-      expect(changeLanguage).toHaveBeenCalled();
-    });
-  });
-
-  describe('getSystemLanguage', () => {
-    it('should return system language code from expo-localization', () => {
-      const result = useLanguageStore.getState().getSystemLanguage();
-      expect(result).toBeDefined();
-    });
-
-    it('should call getLocales', () => {
-      useLanguageStore.getState().getSystemLanguage();
-      expect(getLocales).toHaveBeenCalled();
-    });
-
-    it('should fallback to default when system locale is unsupported', () => {
-      (getLocales as jest.Mock).mockReturnValueOnce([{ languageCode: 'ja' }]);
-      const result = useLanguageStore.getState().getSystemLanguage();
-      expect(typeof result).toBe('string');
-    });
-  });
+test('selects Italian one and other with i18next and falls back for an untranslated platform page', () => {
+  language().setLanguage('it-IT');
+  expect(i18n.t('management:productTypeManagement.sku.steps', { count: 1 })).toBe('1 fase di produzione');
+  expect(i18n.t('management:productTypeManagement.sku.steps', { count: 2 })).toBe('2 fasi di produzione');
+  expect(i18n.t('platform:common.sessionExpired')).toBe('Sessione scaduta. Accedere di nuovo.');
+  expect(i18n.t('platform:errors.loadFailed')).toBe('Caricamento non riuscito');
+  expect(i18n.t('platform:title')).toBe('平台管理中心');
 });

@@ -1,6 +1,7 @@
 /**
  * 通知列表页面
  */
+import { getIntlLocale } from '../../../i18n/formatting';
 import React, { useState, useCallback, useEffect } from 'react';
 import {
   View,
@@ -56,7 +57,7 @@ function formatRelativeTime(dateStr: string): string {
   if (diffMins < 60) return `${diffMins}分钟前`;
   if (diffHours < 24) return `${diffHours}小时前`;
   if (diffDays < 7) return `${diffDays}天前`;
-  return date.toLocaleDateString('zh-CN');
+  return date.toLocaleDateString(getIntlLocale());
 }
 
 export function NotificationsScreen() {

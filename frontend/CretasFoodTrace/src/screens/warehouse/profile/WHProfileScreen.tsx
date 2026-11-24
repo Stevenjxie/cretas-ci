@@ -28,7 +28,7 @@ import { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useTranslation } from 'react-i18next';
 import { WHProfileStackParamList } from "../../../types/navigation";
 import { useAuthStore } from "../../../store/authStore";
-import { useLanguageStore, LANGUAGE_NAMES, type SupportedLanguage } from "../../../store/languageStore";
+import { useLanguageStore, LANGUAGE_NAMES } from "../../../store/languageStore";
 import { dashboardApiClient } from "../../../services/api/dashboardApiClient";
 import { handleError } from "../../../utils/errorHandler";
 
@@ -61,12 +61,7 @@ export function WHProfileScreen() {
   const theme = useTheme();
   const navigation = useNavigation<NavigationProp>();
   const { user, logout } = useAuthStore();
-  const { language, setLanguage } = useLanguageStore();
-
-  const toggleLanguage = () => {
-    const newLang: SupportedLanguage = language === 'zh-CN' ? 'en-US' : 'zh-CN';
-    setLanguage(newLang);
-  };
+  const { language, cycleLanguage } = useLanguageStore();
 
   // 状态管理
   const [loading, setLoading] = useState(true);
@@ -169,7 +164,7 @@ export function WHProfileScreen() {
           label: t('profile.menu.language') || '语言',
           icon: "translate",
           description: LANGUAGE_NAMES[language],
-          onPress: toggleLanguage,
+          onPress: cycleLanguage,
         },
         {
           // 2026-08-21 收敛: 原来"设置"/"温控监控"/"扫码作业"三个菜单项各自

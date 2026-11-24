@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import Toast from 'react-native-toast-message';
 import { AppNavigator } from './src/navigation/AppNavigator';
 import { useLanguageStore } from './src/store/languageStore';
+import { useFactoryLanguage } from './src/i18n/useFactoryLanguage';
 import {
   checkAppMinVersion,
   type AppVersionCheckResult,
@@ -27,6 +28,7 @@ import './src/i18n';
  *   只有用户确认才显示全屏反馈并 reload。
  */
 export default function App() {
+  useFactoryLanguage();
   const initializeLanguage = useLanguageStore((state) => state.initializeLanguage);
   const [checkingVersion, setCheckingVersion] = useState(true);
   const [versionResult, setVersionResult] = useState<AppVersionCheckResult | null>(null);

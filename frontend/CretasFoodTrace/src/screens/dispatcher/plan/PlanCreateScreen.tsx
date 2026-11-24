@@ -14,6 +14,7 @@
  * @version 1.0.0
  * @since 2025-12-29
  */
+import { getIntlLocale } from '../../../i18n/formatting';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
@@ -195,7 +196,7 @@ export function PlanCreateScreen() {
   };
 
   const formatDate = (dateStr: string): string => {
-    return new Date(dateStr).toLocaleDateString('zh-CN', {
+    return new Date(dateStr).toLocaleDateString(getIntlLocale(), {
       year: 'numeric',
       month: 'long',
       day: 'numeric',

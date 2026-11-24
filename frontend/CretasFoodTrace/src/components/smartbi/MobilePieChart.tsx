@@ -1,3 +1,4 @@
+import { getIntlLocale } from '../../i18n/formatting';
 import React, { useMemo, useState } from 'react';
 import { View, StyleSheet, Modal, Pressable } from 'react-native';
 import { Text, Surface, IconButton } from 'react-native-paper';
@@ -77,7 +78,7 @@ function LegendItem({
       <View style={legendStyles.textContainer}>
         <Text style={legendStyles.name} numberOfLines={1}>{name}</Text>
         <Text style={legendStyles.value}>
-          {value.toLocaleString('zh-CN')} ({percentage.toFixed(1)}%)
+          {value.toLocaleString(getIntlLocale())} ({percentage.toFixed(1)}%)
         </Text>
       </View>
     </Pressable>
@@ -295,7 +296,7 @@ export default function MobilePieChart({
                   <View style={styles.detailRow}>
                     <Text style={styles.detailLabel}>Value</Text>
                     <Text style={styles.detailValue}>
-                      {selectedItem.value.toLocaleString('zh-CN')}
+                      {selectedItem.value.toLocaleString(getIntlLocale())}
                     </Text>
                   </View>
                   <View style={styles.detailRow}>
@@ -309,7 +310,7 @@ export default function MobilePieChart({
                   <View style={styles.detailRow}>
                     <Text style={styles.detailLabel}>Total</Text>
                     <Text style={styles.detailValue}>
-                      {total.toLocaleString('zh-CN')}
+                      {total.toLocaleString(getIntlLocale())}
                     </Text>
                   </View>
                 </View>

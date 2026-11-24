@@ -9,6 +9,7 @@
  * - 今日统计数据展示
  */
 
+import { getIntlLocale } from '../../i18n/formatting';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
@@ -389,7 +390,7 @@ export function LabelRecognitionMonitorScreen() {
           )}
           {config.lastTriggerTime && (
             <Text style={styles.configInfoText}>
-              上次: {new Date(config.lastTriggerTime).toLocaleTimeString('zh-CN')}
+              上次: {new Date(config.lastTriggerTime).toLocaleTimeString(getIntlLocale())}
             </Text>
           )}
         </View>
@@ -442,7 +443,7 @@ export function LabelRecognitionMonitorScreen() {
   };
 
   const renderRecordItem = ({ item }: { item: LabelRecognitionRecord }) => {
-    const time = new Date(item.recognitionTime).toLocaleTimeString('zh-CN', {
+    const time = new Date(item.recognitionTime).toLocaleTimeString(getIntlLocale(), {
       hour: '2-digit',
       minute: '2-digit',
       second: '2-digit',

@@ -1,0 +1,1221 @@
+{
+  "home": {
+    "title": "Console di pianificazione",
+    "role": "Addetto alla pianificazione",
+    "date": "{{date}}",
+    "userName": "{{name}}",
+    "aiCenter": {
+      "title": "Centro di pianificazione AI",
+      "subtitle": "Monte Carlo + OR-Tools + LLM",
+      "todayProbability": "Probabilità di completamento di oggi",
+      "pendingBatches": "Lotti da pianificare",
+      "optimizationSpace": "Margine di ottimizzazione",
+      "oneClickSchedule": "Pianificare con l’AI"
+    },
+    "aiRisk": {
+      "title": "Avviso di rischio AI",
+      "description": "Rilevati {{count}} lotti con probabilità di completamento inferiore al 70%. Si consiglia di rivedere il personale assegnato o le scadenze.",
+      "description_one": "Rilevato {{count}} lotto con probabilità di completamento inferiore al 70%. Si consiglia di rivedere il personale assegnato o la scadenza.",
+      "description_other": "Rilevati {{count}} lotti con probabilità di completamento inferiore al 70%. Si consiglia di rivedere il personale assegnato o le scadenze.",
+      "view": "Visualizzare"
+    },
+    "pendingTasks": {
+      "title": "Attività da gestire oggi",
+      "subtitle": "Ordine di priorità",
+      "unassigned": "Attività non assegnate",
+      "inProgress": "Attività in corso",
+      "pendingApproval": "Richieste da approvare"
+    },
+    "workshop": {
+      "title": "Stato del reparto in tempo reale",
+      "viewAll": "Visualizzare tutto >",
+      "workers": "persone",
+      "batches": "lotti",
+      "statusDetail": "Dettagli sullo stato del reparto"
+    },
+    "personnel": {
+      "title": "Assegnazione del personale",
+      "transfer": "Trasferire addetti >",
+      "floatingStaff": "Personale jolly",
+      "aiOptimize": "Ottimizzare con l’AI →",
+      "onDuty": "Personale in servizio",
+      "capacity": "Organico previsto",
+      "temporaryWorkers": "Di cui {{count}} lavoratori temporanei",
+      "temporaryWorkers_one": "Di cui {{count}} lavoratore temporaneo",
+      "temporaryWorkers_other": "Di cui {{count}} lavoratori temporanei",
+      "understaffed": "Personale insufficiente",
+      "temporaryMark": "* Lavoratori temporanei"
+    },
+    "approval": {
+      "title": "Richieste da approvare",
+      "pendingCount": "{{count}} da gestire >",
+      "pendingCount_one": "{{count}} da gestire >",
+      "pendingCount_other": "{{count}} da gestire >",
+      "pending": "In attesa di approvazione",
+      "plan": "Piano",
+      "transfer": "Trasferimento",
+      "newPlanRequest": "Richiesta di un nuovo piano di produzione",
+      "transferRequest": "Richiesta di trasferimento del personale",
+      "submittedBy": "Inviato da {{name}}"
+    },
+    "workshops": {
+      "slicing": "Reparto di affettazione",
+      "packaging": "Reparto di confezionamento",
+      "freezing": "Reparto di congelamento",
+      "storage": "Magazzino"
+    },
+    "status": {
+      "running": "In funzione",
+      "idle": "Inattivo",
+      "maintenance": "In manutenzione"
+    },
+    "taskStatus": {
+      "completed": "Completato",
+      "inProgress": "In corso",
+      "pending": "Da avviare"
+    },
+    "sections": {
+      "supervisor": "Responsabile",
+      "todayTasks": "Attività di oggi",
+      "taskProgress": "Avanzamento delle attività",
+      "currentTaskGroups": "Gruppi di attività in corso",
+      "equipmentStatus": "Stato delle attrezzature",
+      "noTasks": "Nessuna attività"
+    },
+    "equipment": {
+      "slicingMachineA": "Affettatrice A",
+      "slicingMachineB": "Affettatrice B",
+      "washingLine": "Linea di lavaggio",
+      "sealingMachineA": "Sigillatrice A",
+      "sealingMachineB": "Sigillatrice B",
+      "quickFreezingA": "Surgelatore A",
+      "quickFreezingB": "Surgelatore B"
+    },
+    "emptySlot": "Posti vacanti"
+  },
+  "planList": {
+    "title": "Piani di produzione",
+    "create": "+ Creare piano",
+    "filters": {
+      "allStatus": "Tutti gli stati",
+      "pending": "Da avviare",
+      "inProgress": "In corso",
+      "completed": "Completato",
+      "allWorkshop": "Tutti i reparti",
+      "dateRange": "Intervallo di date",
+      "today": "Oggi",
+      "thisWeek": "Questa settimana",
+      "thisMonth": "Questo mese",
+      "allSource": "Tutte le fonti",
+      "customerOrder": "Ordine cliente",
+      "aiPredict": "Previsione AI",
+      "safetyStock": "Scorta di sicurezza",
+      "mixedBatch": "Lotti accorpati",
+      "all": "Tutti",
+      "urgentOnly": "Solo urgenti",
+      "pendingApproval": "In attesa di approvazione"
+    },
+    "search": {
+      "placeholder": "Cercare per numero del piano o nome del prodotto…"
+    },
+    "quickEntry": {
+      "gantt": "Grafico Gantt",
+      "urgentInsert": "Inserire ordine urgente",
+      "mixedBatch": "Pianificare lotti uniti",
+      "resource": "Panoramica delle risorse"
+    },
+    "urgentCount": "{{count}} urgenti",
+    "urgentCount_one": "{{count}} urgente",
+    "urgentCount_other": "{{count}} urgenti",
+    "section": {
+      "urgentPlans": "Piani urgenti",
+      "pendingApproval": "Piani da approvare",
+      "todayPlans": "Piani di produzione di oggi",
+      "count": "({{count}})",
+      "count_one": "({{count}})",
+      "count_other": "({{count}})"
+    },
+    "card": {
+      "source": "Fonte:",
+      "customerOrder": "Ordine cliente",
+      "mixedBatch": "Lotti accorpati",
+      "aiPredict": "Previsione AI",
+      "safetyStock": "Scorta di sicurezza",
+      "crValue": "Valore CR:",
+      "deadline": "Data di consegna",
+      "earliestDeadline": "Prima scadenza di consegna",
+      "confidence": "Attendibilità della previsione:",
+      "seasonality": "Stagionalità:",
+      "currentStock": "Scorte attuali:",
+      "stockTrigger": "Scatta se le scorte scendono sotto il 30%",
+      "mergedOrders": "({{count}} ordini accorpati)",
+      "mergedOrders_one": "({{count}} ordine accorpato)",
+      "mergedOrders_other": "({{count}} ordini accorpati)",
+      "mixedDetails": "Dettagli del lotto accorpato"
+    },
+    "status": {
+      "pending": "Da avviare",
+      "inProgress": "In corso",
+      "completed": "Completato",
+      "cancelled": "Annullato"
+    },
+    "crLevel": {
+      "urgent": "Urgente",
+      "tight": "Tempo limitato",
+      "sufficient": "Tempo sufficiente"
+    },
+    "tags": {
+      "matched": "Abbinato",
+      "partialMatched": "Corrispondenza parziale",
+      "pendingMatch": "Da abbinare",
+      "urgent": "Urgente",
+      "highPriority": "Priorità alta",
+      "mediumPriority": "Priorità media"
+    },
+    "approval": {
+      "required": "Da approvare",
+      "forceInsert": "Forzare inserimento",
+      "reason": "Motivo:",
+      "approve": "Approvare",
+      "reject": "Rifiutare",
+      "approveTitle": "Approvare l’inserimento",
+      "rejectTitle": "Rifiutare l’inserimento",
+      "commentOptional": "Nota di approvazione (facoltativa)",
+      "rejectReasonRequired": "Motivo del rifiuto (richiesto)",
+      "enterComment": "Inserire una nota di approvazione…",
+      "enterRejectReason": "Inserire il motivo del rifiuto…",
+      "confirmApprove": "Approvare l’ordine",
+      "confirmReject": "Rifiutare l’ordine",
+      "success": "Operazione riuscita",
+      "approved": "Inserimento forzato approvato",
+      "rejected": "Inserimento forzato rifiutato",
+      "fillRejectReason": "Fornire un motivo di rifiuto",
+      "failed": "Non riuscito",
+      "operationFailed": "Decisione non registrata. Riprovare più tardi."
+    },
+    "empty": {
+      "title": "Nessun piano disponibile"
+    },
+    "loadMore": "Caricare altri risultati…",
+    "loading": "Caricamento in corso…"
+  },
+  "planCreate": {
+    "title": "Nuovo piano di produzione",
+    "source": {
+      "title": "Origine del piano *",
+      "select": "Selezionare l’origine del piano",
+      "customerOrder": "Ordine cliente",
+      "aiPredict": "Previsione AI",
+      "safetyStock": "Scorta di sicurezza",
+      "manual": "Creare manualmente",
+      "urgentInsert": "Inserimento di un ordine urgente",
+      "descriptions": {
+        "customerOrder": "Ordini di produzione dei clienti",
+        "aiPredict": "Generato dalla previsione AI della domanda",
+        "safetyStock": "Attivato quando le scorte scendono sotto la soglia",
+        "manual": "Inserito manualmente dall’addetto alla pianificazione",
+        "urgentInsert": "Inserire rapidamente un ordine urgente"
+      }
+    },
+    "planType": {
+      "title": "Piano materie prime",
+      "fromInventory": "Produrre con le scorte",
+      "fromInventoryDesc": "Utilizzare le materie prime disponibili",
+      "future": "Piano preliminare",
+      "futureDesc": "Materie prime da acquistare"
+    },
+    "product": {
+      "title": "Tipo di prodotto *",
+      "select": "Selezionare il tipo di prodotto",
+      "empty": "Nessun tipo di prodotto"
+    },
+    "quantity": {
+      "title": "Quantità pianificata *",
+      "placeholder": "Inserire una quantità"
+    },
+    "priority": {
+      "title": "Priorità",
+      "highest": "Massima",
+      "high": "Alta",
+      "medium": "Media",
+      "low": "Bassa"
+    },
+    "date": {
+      "plannedDate": "Data di inizio prevista *",
+      "deadline": "Scadenza di consegna *",
+      "today": "Oggi",
+      "tomorrow": "Domani",
+      "daysLater": "Tra {{days}} giorni",
+      "crLabel": "Valore CR:",
+      "crLevels": {
+        "urgent": "Urgente",
+        "tight": "Tempo limitato",
+        "sufficient": "Tempo sufficiente"
+      }
+    },
+    "mixedBatch": {
+      "title": "Consentire la produzione in lotti accorpati",
+      "description": "Se attiva, l’opzione consente di produrre insieme ordini simili"
+    },
+    "customerOrder": {
+      "title": "Numero dell’ordine cliente (facoltativo)",
+      "placeholder": "Inserire il numero dell’ordine cliente"
+    },
+    "notes": {
+      "title": "Note (facoltative)",
+      "placeholder": "Inserire le note"
+    },
+    "submit": {
+      "creating": "Creazione in corso…",
+      "create": "Creare il piano",
+      "success": "Operazione riuscita",
+      "successMessage": "Piano di produzione creato",
+      "failed": "Non riuscito",
+      "failedMessage": "Creazione non riuscita. Riprovare.",
+      "error": "Errore",
+      "errorMessage": "Creazione non riuscita. Verificare la connessione di rete."
+    },
+    "validation": {
+      "selectProduct": "Selezionare un tipo di prodotto",
+      "enterQuantity": "Inserire una quantità pianificata valida",
+      "selectPlannedDate": "Selezionare la data del piano",
+      "selectDeadline": "Selezionare la scadenza di consegna"
+    }
+  },
+  "ai": {
+    "schedule": {
+      "title": "Pianificazione con l’AI",
+      "subtitle": "Basato su Monte Carlo + OR-Tools + LLM",
+      "mode": {
+        "batch": "Pianificare per lotto",
+        "plan": "Pianificare per piano"
+      },
+      "dateRange": {
+        "title": "Date di pianificazione",
+        "startDate": "Data di inizio",
+        "endDate": "Data di fine"
+      },
+      "config": {
+        "title": "Impostazioni di pianificazione",
+        "shiftType": "Tipo di turno",
+        "dayShift": "Turno diurno",
+        "nightShift": "Turno notturno",
+        "fullDay": "Intera giornata",
+        "shiftHours": {
+          "day": "08:00 - 17:00",
+          "night": "18:00 - 02:00",
+          "fullDay": "08:00 - 22:00"
+        },
+        "autoAssignWorkers": "Assegnare gli addetti automaticamente",
+        "linUCBOptimize": "Ottimizzazione LinUCB"
+      },
+      "batches": {
+        "title": "Lotti da pianificare",
+        "count": "{{count}}",
+        "count_one": "{{count}}",
+        "count_other": "{{count}}",
+        "selectAll": "Selezionare tutto",
+        "cancelAll": "Deselezionare tutto",
+        "empty": "Nessun lotto da pianificare",
+        "emptyHint": "Verificare l’intervallo di date o aggiornare la pagina",
+        "planNumber": "Numero del piano:",
+        "deadline": "Scadenza di consegna:",
+        "completionProb": "Probabilità di completamento:",
+        "urgent": "Urgente",
+        "normal": "Standard"
+      },
+      "plans": {
+        "title": "Selezionare i piani di produzione",
+        "count": "{{count}}",
+        "count_one": "{{count}}",
+        "count_other": "{{count}}",
+        "selectAll": "Selezionare tutto",
+        "cancelAll": "Deselezionare tutto",
+        "empty": "Nessun piano di produzione da eseguire",
+        "emptyHint": "Creare prima un piano di produzione",
+        "planNumber": "Numero del piano:",
+        "customer": "Cliente:",
+        "loading": "Caricamento in corso…"
+      },
+      "start": {
+        "selectBatches": "Pianificare {{count}} lotti",
+        "selectBatches_one": "Pianificazione AI ({{count}} lotto)",
+        "selectBatches_other": "Pianificazione AI ({{count}} lotti)",
+        "selectPlans": "Pianificare {{count}} piani",
+        "selectPlans_one": "Pianificazione AI ({{count}} piano)",
+        "selectPlans_other": "Pianificazione AI ({{count}} piani)",
+        "validationBatch": "Selezionare almeno un lotto",
+        "validationPlan": "Selezionare almeno un piano di produzione"
+      },
+      "analyzing": {
+        "title": "Analisi AI in corso…",
+        "subtitle": "Simulazione Monte Carlo in corso (10.000 iterazioni)"
+      },
+      "result": {
+        "completionProb": {
+          "title": "Probabilità di completamento stimata",
+          "badge": "Monte Carlo",
+          "onTimeCompletion": "Completamento entro la scadenza",
+          "description": "Probabilità stimata di completamento in tempo: {{probability}}%, in base a {{simulations}} simulazioni",
+          "detail": "Vedere dettagli >"
+        },
+        "lineAssignment": {
+          "title": "Assegnazione consigliata delle linee",
+          "badge": "OR-Tools",
+          "load": "Carico: {{load}}%"
+        },
+        "workerOptimization": {
+          "title": "Suggerimenti per l’assegnazione del personale",
+          "badge": "LinUCB",
+          "detail": "Vedere dettagli >",
+          "currentPosition": "{{position}}",
+          "skill": "{{skill}}",
+          "targetLine": "{{line}}",
+          "aiTip": "Suggerimento AI: dopo la modifica, l’efficienza dovrebbe aumentare del {{efficiency}}% e la probabilità di completamento raggiungere il {{probability}}%"
+        },
+        "actions": {
+          "reanalyze": "Ripetere l’analisi",
+          "apply": "Applicare il piano",
+          "applying": "Applicazione in corso…"
+        }
+      },
+      "success": {
+        "title": "Piano di produzione applicato",
+        "message": "Confermati {{count}} piani di produzione. La richiesta di trasferimento del personale è stata inviata per l’approvazione.",
+        "message_one": "Confermato {{count}} piano di produzione. La richiesta di trasferimento del personale è in attesa di approvazione.",
+        "message_other": "Confermati {{count}} piani di produzione. La richiesta di trasferimento del personale è in attesa di approvazione.",
+        "confirm": "Confermare"
+      },
+      "error": {
+        "title": "Errore",
+        "failed": "Pianificazione AI non riuscita. Riprovare più tardi.",
+        "applyFailed": "Impossibile applicare il piano di produzione",
+        "noPlansToConfirm": "Nessun piano da confermare",
+        "confirmFailed": "Impossibile confermare {{count}} piani",
+        "confirmFailed_one": "Impossibile confermare {{count}} piano",
+        "confirmFailed_other": "Impossibile confermare {{count}} piani"
+      }
+    },
+    "completionProb": {
+      "title": "Analisi della probabilità di completamento",
+      "description": "Analisi della simulazione Monte Carlo"
+    },
+    "workerOptimize": {
+      "title": "Ottimizzazione del personale",
+      "description": "Raccomandazioni LinUCB"
+    }
+  },
+  "personnel": {
+    "list": {
+      "title": "Gestione del personale",
+      "tabs": {
+        "all": "Tutti",
+        "idle": "Disponibile",
+        "working": "Al lavoro",
+        "leave": "In permesso",
+        "floating": "Addetti jolly"
+      },
+      "stats": {
+        "total": "Numero totale di persone",
+        "onDuty": "In servizio",
+        "idle": "Disponibile",
+        "leave": "In permesso"
+      },
+      "search": "Cercare per matricola o nome…",
+      "card": {
+        "temporary": "Temporaneo",
+        "floating": "Addetto jolly",
+        "currentTask": "Attività in corso:",
+        "idle": "Disponibile",
+        "attendance": "Presenze:",
+        "days": "giorni",
+        "viewDetail": "Vedere dettagli"
+      },
+      "empty": "Nessun dato sul personale"
+    },
+    "detail": {
+      "title": "Dettagli del dipendente",
+      "tabs": {
+        "info": "Informazioni di base",
+        "tasks": "Cronologia delle attività",
+        "attendance": "Registro presenze"
+      },
+      "info": {
+        "employeeId": "Matricola",
+        "name": "Nome e cognome",
+        "workshop": "Reparto",
+        "position": "Mansione",
+        "type": "Tipo",
+        "status": "Stato",
+        "skills": "Competenze",
+        "joinDate": "Data di assunzione",
+        "contact": "Recapiti"
+      },
+      "types": {
+        "regular": "Fisso",
+        "temporary": "Temporaneo",
+        "floating": "Addetto jolly"
+      },
+      "status": {
+        "idle": "Disponibile",
+        "working": "Al lavoro",
+        "leave": "In permesso"
+      },
+      "tasks": {
+        "recent": "Attività recenti",
+        "product": "Prodotto:",
+        "duration": "Durata:",
+        "hours": "Ore",
+        "completed": "Completato",
+        "inProgress": "In corso",
+        "empty": "Nessuna attività registrata"
+      },
+      "attendance": {
+        "thisMonth": "Presenze del mese",
+        "checkIn": "Entrata:",
+        "checkOut": "Uscita:",
+        "workHours": "Ore lavorate:",
+        "hours": "Ore",
+        "normal": "Normale",
+        "late": "Ingresso in ritardo",
+        "leave": "In permesso",
+        "empty": "Nessuna presenza registrata"
+      }
+    },
+    "transfer": {
+      "title": "Trasferimento del personale",
+      "from": "Reparto di provenienza",
+      "to": "Reparto di destinazione",
+      "selectWorkshop": "Selezionare un reparto",
+      "selectStaff": "Selezionare il personale",
+      "reason": "Motivo del trasferimento",
+      "reasonPlaceholder": "Indicare il motivo del trasferimento (facoltativo)",
+      "confirmTransfer": "Trasferire addetti",
+      "success": "Trasferimento completato",
+      "failed": "Trasferimento non riuscito",
+      "validation": {
+        "selectFrom": "Selezionare il reparto di provenienza",
+        "selectTo": "Selezionare il reparto di destinazione",
+        "selectStaff": "Selezionare almeno una persona"
+      }
+    },
+    "schedule": {
+      "title": "Gestione dei turni",
+      "weekView": "Turni di questa settimana",
+      "editSchedule": "Modificare i turni",
+      "shifts": {
+        "morning": "Turno del mattino",
+        "afternoon": "Turno del pomeriggio",
+        "night": "Turno serale",
+        "off": "Riposo"
+      },
+      "stats": {
+        "morning": "Turno del mattino",
+        "afternoon": "Turno del pomeriggio",
+        "night": "Turno serale",
+        "people": "persone"
+      },
+      "save": "Salvare i turni",
+      "saveSuccess": "Turni salvati",
+      "saveFailed": "Impossibile salvare i turni"
+    },
+    "attendance": {
+      "title": "Statistiche sulle presenze",
+      "dateRange": "Intervallo di date",
+      "export": "Esportare",
+      "stats": {
+        "totalDays": "Totale presenze",
+        "normalDays": "Normale",
+        "lateDays": "Ingresso in ritardo",
+        "leaveDays": "Permessi"
+      },
+      "list": {
+        "date": "Data",
+        "checkIn": "Entrata",
+        "checkOut": "Uscita",
+        "hours": "Ore lavorate",
+        "status": "Stato"
+      },
+      "status": {
+        "normal": "Normale",
+        "late": "Ingresso in ritardo",
+        "leave": "In permesso",
+        "absent": "Assente"
+      },
+      "empty": "Nessun dato sulle presenze"
+    }
+  },
+  "profile": {
+    "title": "Area pianificazione",
+    "statistics": {
+      "title": "Statistiche"
+    }
+  },
+  "messages": {
+    "loadFailed": "Impossibile caricare i dati della schermata di pianificazione",
+    "loadPlansFailed": "Impossibile caricare i piani di produzione. Controllare la rete.",
+    "usingDefaultThreshold": "Utilizzo della soglia di urgenza predefinita: 0,6",
+    "refreshing": "Aggiornamento in corso…"
+  },
+  "workshop": {
+    "status": {
+      "title": "Dettagli sullo stato del reparto",
+      "filters": {
+        "all": "Tutti",
+        "slicing": "Affettatura",
+        "packaging": "Confezionamento",
+        "freezing": "Congelamento",
+        "storage": "Stoccaggio"
+      },
+      "statusLabels": {
+        "running": "In funzione",
+        "idle": "Inattivo",
+        "maintenance": "In manutenzione"
+      },
+      "sections": {
+        "supervisor": "Responsabile",
+        "todayTasks": "Attività di oggi",
+        "taskProgress": "Avanzamento delle attività",
+        "currentTaskGroups": "Gruppi di attività in corso",
+        "equipmentStatus": "Stato delle attrezzature",
+        "personnelOnDuty": "Personale in servizio"
+      },
+      "taskStatus": {
+        "completed": "Completato",
+        "inProgress": "In corso",
+        "pending": "Da avviare"
+      },
+      "personnel": {
+        "capacity": "Organico previsto",
+        "temporaryWorkers": "Di cui {{count}} lavoratori temporanei",
+        "temporaryWorkers_one": "Di cui {{count}} lavoratore temporaneo",
+        "temporaryWorkers_other": "Di cui {{count}} lavoratori temporanei",
+        "understaffed": "Personale insufficiente",
+        "temporaryMark": "* Lavoratori temporanei"
+      },
+      "equipment": {
+        "slicingMachineA": "Affettatrice A",
+        "slicingMachineB": "Affettatrice B",
+        "washingLine": "Linea di lavaggio",
+        "sealingMachineA": "Sigillatrice A",
+        "sealingMachineB": "Sigillatrice B",
+        "quickFreezingA": "Surgelatore A",
+        "quickFreezingB": "Surgelatore B"
+      },
+      "emptySlot": "Posti vacanti",
+      "noTasks": "Nessuna attività",
+      "warning": "Attenzione"
+    }
+  },
+  "planDetail": {
+    "title": "Dettagli del piano",
+    "edit": "Modificare",
+    "sections": {
+      "basicInfo": "Informazioni sul piano",
+      "progress": "Avanzamento della produzione",
+      "materialMatch": "Abbinamento delle materie prime",
+      "assignedWorkers": "Dipendenti assegnati",
+      "relatedBatches": "Lotti di produzione associati"
+    },
+    "fields": {
+      "planNumber": "Numero del piano",
+      "product": "Prodotto",
+      "quantity": "Quantità",
+      "workshop": "Reparto",
+      "supervisor": "Responsabile",
+      "planDate": "Data del piano",
+      "priority": "Priorità",
+      "completionProgress": "Avanzamento",
+      "completed": "Completato",
+      "remaining": "Rimanente",
+      "estimatedCompletion": "Completamento previsto"
+    },
+    "priority": {
+      "high": "Alta",
+      "medium": "Media",
+      "low": "Bassa"
+    },
+    "material": {
+      "matched": "Abbinato",
+      "unmatched": "Non abbinato",
+      "batch": "Lotto",
+      "required": "Fabbisogno",
+      "available": "Disponibile",
+      "rematch": "Abbinare di nuovo"
+    },
+    "workers": {
+      "assign": "+ Assegnare",
+      "totalWorkHours": "Ore di lavoro totali",
+      "laborCost": "Costo della manodopera"
+    },
+    "batch": {
+      "producing": "In produzione",
+      "pending": "Da avviare",
+      "progress": "Avanzamento"
+    },
+    "actions": {
+      "pause": "Sospendere il piano",
+      "complete": "Completare il piano",
+      "pauseConfirm": "Sospendere questo piano di produzione?",
+      "completeConfirm": "Contrassegnare il piano come completato?",
+      "paused": "Piano sospeso",
+      "completed": "Piano completato"
+    }
+  },
+  "resource": {
+    "title": "Panoramica delle risorse",
+    "subtitle": "Disponibilità delle risorse del reparto in tempo reale",
+    "tabs": {
+      "workshop": "Reparto",
+      "equipment": "Attrezzature",
+      "alert": "Avvisi"
+    },
+    "stats": {
+      "runningLines": "Linee di produzione attive",
+      "onDutyPersonnel": "In servizio",
+      "normalAbnormalEquipment": "Attrezzature operative / con anomalie",
+      "avgUtilization": "Utilizzo medio"
+    },
+    "workshop": {
+      "productionLines": "linee di produzione",
+      "utilization": "Tasso di utilizzo",
+      "lineStatus": {
+        "running": "In funzione",
+        "idle": "Inattivo",
+        "maintenance": "In manutenzione",
+        "error": "Guasto"
+      },
+      "capacity": "Capacità produttiva",
+      "personnel": "Personale",
+      "available": "Disponibile"
+    },
+    "equipment": {
+      "status": {
+        "normal": "Normale",
+        "warning": "Attenzione",
+        "error": "Guasto",
+        "offline": "Offline"
+      },
+      "runtime": "Durata di funzionamento",
+      "hours": "ore",
+      "lastMaintenance": "Ultima manutenzione",
+      "nextMaintenance": "Prossima manutenzione"
+    },
+    "alert": {
+      "criticalWarning": "{{count}} avvisi critici da gestire",
+      "criticalWarning_one": "{{count}} avviso critico da gestire",
+      "criticalWarning_other": "{{count}} avvisi critici da gestire",
+      "noAlerts": "Nessuna segnalazione",
+      "allNormal": "Tutte le risorse funzionano regolarmente",
+      "level": {
+        "critical": "Critico",
+        "warning": "Avvertenza",
+        "info": "Avviso"
+      },
+      "type": {
+        "capacity": "Capacità",
+        "worker": "Personale",
+        "equipment": "Attrezzatura",
+        "material": "Materiale"
+      }
+    },
+    "realtime": "Dati in tempo reale",
+    "loadError": "Impossibile caricare i dati delle risorse. Riprovare."
+  },
+  "urgentInsert": {
+    "title": "Inserimento di un ordine urgente",
+    "orderInfo": "Informazioni sull'ordine",
+    "fields": {
+      "productType": "Tipo di prodotto",
+      "quantity": "Quantità",
+      "deadline": "Data di consegna",
+      "urgencyLevel": "Livello di urgenza",
+      "customerName": "Nome del cliente",
+      "urgentReason": "Motivo dell’urgenza",
+      "notes": "Note",
+      "selectProductType": "Selezionare un tipo di prodotto",
+      "enterQuantity": "Inserire una quantità",
+      "deadlinePlaceholder": "Es.: 2025-12-29 18:00",
+      "reasonPlaceholder": "Indicare il motivo dell’inserimento urgente, ad esempio un ordine cliente urgente o il recupero della produzione dopo un guasto",
+      "notesPlaceholder": "Inserire le note"
+    },
+    "urgency": {
+      "normal": "Standard",
+      "urgent": "Urgente",
+      "critical": "Massima urgenza"
+    },
+    "analyze": {
+      "button": "Analizzare fasce (AI)",
+      "analyzing": "Analisi AI in corso…",
+      "reanalyze": "Ripetere l’analisi"
+    },
+    "slots": {
+      "title": "Fasce orarie disponibili",
+      "noSlots": "Nessuna fascia oraria disponibile",
+      "impact": {
+        "none": "Nessun impatto",
+        "low": "Impatto basso",
+        "medium": "Impatto medio",
+        "high": "Impatto alto"
+      },
+      "capacity": "Capacità produttiva",
+      "workers": "Personale",
+      "switchCost": "Cambio produzione",
+      "minutes": "min",
+      "aiRecommend": "Consigliato dall’AI",
+      "scoreBreakdown": {
+        "capacity": "Capacità produttiva",
+        "worker": "Personale",
+        "deadline": "Data di consegna",
+        "impact": "Impatto",
+        "switchCost": "Cambio produzione"
+      },
+      "impactedPlans": "Piani interessati:",
+      "delay": "Ritardo",
+      "viewDetailedImpact": "Vedere impatto"
+    },
+    "confirm": {
+      "button": "Inserire ordine",
+      "title": "Confermare l’inserimento dell’ordine?",
+      "description": "Verrà creato un piano di produzione urgente sulla linea {{line}}. Potrebbe influire su {{count}} piani esistenti.",
+      "description_one": "Verrà creato un piano di produzione urgente sulla linea {{line}}. Potrebbe influire su {{count}} piano esistente.",
+      "description_other": "Verrà creato un piano di produzione urgente sulla linea {{line}}. Potrebbe influire su {{count}} piani esistenti.",
+      "highImpactWarning": "L’impatto in questa fascia è «{{level}}». Confermare l’inserimento dell’ordine? Potrebbe servire l’approvazione di un amministratore.",
+      "success": "Ordine inserito",
+      "approvalSuccess": "Inviato per l’approvazione",
+      "approvalMessage": "Piano urgente {{planNumber}} creato. In attesa dell’approvazione del responsabile di stabilimento.\n\nLivello di impatto: {{level}}\nPiani interessati: {{count}}",
+      "approvalMessage_one": "Piano urgente {{planNumber}} creato. In attesa dell’approvazione del responsabile di stabilimento.\n\nLivello di impatto: {{level}}\nPiani interessati: {{count}}",
+      "approvalMessage_other": "Piano urgente {{planNumber}} creato. In attesa dell’approvazione del responsabile di stabilimento.\n\nLivello di impatto: {{level}}\nPiani interessati: {{count}}",
+      "successMessage": "Piano urgente {{planNumber}} creato e da pianificare. Prima di avviarlo, verificare fasi di lavorazione, materie prime e personale.",
+      "failed": "Impossibile inserire l’ordine"
+    },
+    "impactAnalysis": {
+      "title": "Dettagli dell'analisi dell'impatto",
+      "impactLevel": "Livello d'impatto",
+      "requiresApproval": "Approvazione richiesta: {{role}}",
+      "chainImpact": "Dati sugli effetti a cascata",
+      "directConflicts": "Conflitti diretti",
+      "cascadeDelays": "Ritardi in cascata",
+      "maxDelay": "Ritardo massimo (min)",
+      "criticalCrPlans": "Piani con CR critico",
+      "affectsVipCustomer": "Impatto su ordini di clienti VIP",
+      "resourceImpact": "Impatto sulle risorse",
+      "workerOvertime": "Sono necessari {{minutes}} min di straordinario",
+      "equipmentConflicts": "Sovrapposizioni sulle attrezzature: {{equipment}}",
+      "materialShortage": "Scorte di materie prime insufficienti",
+      "affectedPlans": "Piani interessati",
+      "originalEndTime": "Fine originariamente prevista:",
+      "estimatedDelay": "Ritardo previsto:",
+      "crValue": "Valore CR:",
+      "aiRecommendation": "Raccomandazione AI",
+      "close": "Chiudere"
+    },
+    "validation": {
+      "selectProductAndQuantity": "Inserire il tipo di prodotto e la quantità",
+      "selectSlot": "Selezionare una fascia oraria",
+      "enterReason": "Indicare il motivo dell’urgenza"
+    },
+    "roles": {
+      "factoryManager": "Responsabile di stabilimento",
+      "productionSupervisor": "Supervisore della produzione"
+    }
+  },
+  "approval": {
+    "title": "Approvazioni",
+    "loadFailed": "Caricamento non riuscito",
+    "approved": "Piano {{planNumber}} approvato",
+    "rejected": "Piano {{planNumber}} rifiutato",
+    "noPending": "Nessun elemento in attesa di approvazione",
+    "allProcessed": "Tutte le richieste di inserimento forzato sono state gestite",
+    "stats": {
+      "pending": "Da approvare",
+      "urgent": "Massima urgenza",
+      "critical": "Urgente"
+    },
+    "card": {
+      "unknownProduct": "Prodotto sconosciuto",
+      "forceInsertReason": "Motivo dell’inserimento forzato:",
+      "submitTime": "Data di invio:",
+      "deadline": "Scadenza di consegna:",
+      "pendingApproval": "Da approvare"
+    },
+    "priority": {
+      "normal": "Standard",
+      "urgent": "Urgente",
+      "critical": "Massima urgenza"
+    }
+  },
+  "batchWorkers": {
+    "title": "Assegnazione del personale",
+    "cannotSelect": "Impossibile selezionare",
+    "workerBusy": "Il dipendente è impegnato in un’altra attività",
+    "insufficientStaff": "Personale insufficiente",
+    "aiSuggest": "L’AI consiglia almeno {{count}} persone",
+    "aiSuggest_one": "L’AI consiglia almeno {{count}} persona",
+    "aiSuggest_other": "L’AI consiglia almeno {{count}} persone",
+    "assignSuccess": "Assegnazione completata",
+    "status": {
+      "pending": "Da assegnare",
+      "inProgress": "In corso"
+    },
+    "fields": {
+      "product": "Prodotto",
+      "quantity": "Quantità",
+      "workshop": "Reparto",
+      "suggestedStaff": "Numero di addetti consigliato",
+      "estimatedHours": "Ore di lavoro stimate"
+    },
+    "assigned": {
+      "title": "Dipendenti assegnati",
+      "empty": "Nessun dipendente assegnato"
+    },
+    "available": {
+      "title": "Dipendenti disponibili",
+      "selectAll": "Selezionare tutto",
+      "clear": "Deselezionare tutto",
+      "search": "Cercare per matricola o nome…",
+      "tabs": {
+        "idle": "Disponibili nel reparto",
+        "working": "Al lavoro nel reparto",
+        "floating": "Personale jolly",
+        "transferable": "Personale trasferibile"
+      },
+      "badges": {
+        "temporary": "Temporaneo",
+        "working": "Al lavoro",
+        "idle": "Disponibile",
+        "transferable": "Trasferibile"
+      }
+    },
+    "actions": {
+      "cancel": "Annullare",
+      "confirmAssign": "Assegnare"
+    }
+  },
+  "taskAssignment": {
+    "title": "Assegnazione delle attività",
+    "tabs": {
+      "pending": "Da assegnare",
+      "inProgress": "In corso",
+      "assigned": "Assegnato",
+      "completed": "Completato"
+    },
+    "filters": {
+      "all": "Tutti",
+      "highPriority": "Priorità alta",
+      "mediumPriority": "Priorità media",
+      "lowPriority": "Priorità bassa"
+    },
+    "card": {
+      "deadline": "Scadenza:",
+      "needsStaff": "Servono {{count}} persone",
+      "needsStaff_one": "Serve {{count}} persona",
+      "needsStaff_other": "Servono {{count}} persone",
+      "supervisor": "Responsabile:",
+      "staff": "Personale:",
+      "insufficientStaff": "Personale insufficiente",
+      "progress": "Avanzamento"
+    },
+    "actions": {
+      "assignNow": "Assegnare subito",
+      "addStaff": "Aggiungere personale"
+    },
+    "empty": "Nessuna attività",
+    "priority": {
+      "normal": "Standard",
+      "high": "Priorità alta",
+      "medium": "Priorità media",
+      "low": "Priorità bassa"
+    }
+  },
+  "mixedBatch": {
+    "title": "Pianificazione dei lotti accorpati",
+    "subtitle": "Accorpare gli ordini simili per migliorare l’efficienza produttiva",
+    "tabs": {
+      "pending": "In attesa di conferma",
+      "confirmed": "Confermato"
+    },
+    "filters": {
+      "all": "Tutti",
+      "sameMaterial": "Stessa materia prima",
+      "sameProcess": "Stesso processo"
+    },
+    "stats": {
+      "mixedGroups": "Gruppi di lotti accorpati",
+      "timeSaved": "Risparmio (min)"
+    },
+    "card": {
+      "materialBatch": "Lotto di materia prima:",
+      "process": "Processo:",
+      "orderCount": "Contiene {{count}} ordini",
+      "orderCount_one": "Contiene {{count}} ordine",
+      "orderCount_other": "Contiene {{count}} ordini",
+      "timeSave": "Risparmio stimato sui tempi di cambio produzione:",
+      "minutes": "min",
+      "confirmBatch": "Confermare il lotto",
+      "reject": "Rifiutare",
+      "planGenerated": "Piano generato:"
+    },
+    "detail": {
+      "title": "Informazioni di base",
+      "orderCount": "Numero di ordini:",
+      "totalQuantity": "Produzione totale:",
+      "timeSaved": "Tempo risparmiato:",
+      "ordersTitle": "Ordini inclusi",
+      "product": "Prodotto:",
+      "quantity": "Quantità:",
+      "deadline": "Scadenza di consegna:"
+    },
+    "actions": {
+      "rejectSuggestion": "Rifiutare il suggerimento",
+      "confirmBatch": "Confermare il lotto",
+      "confirmed": "Lotto accorpato confermato",
+      "detectionComplete": "Analisi completata"
+    },
+    "empty": {
+      "title": "Nessun suggerimento di accorpamento",
+      "subtitle": "Raggruppamento degli ordini in base alla somiglianza"
+    }
+  },
+  "common": {
+    "confirm": "Confermare",
+    "cancel": "Annullare",
+    "save": "Salvare",
+    "delete": "Eliminare",
+    "edit": "Modificare",
+    "back": "Tornare indietro",
+    "loading": "Caricamento in corso…",
+    "submitting": "Invio in corso…",
+    "success": "Operazione riuscita",
+    "failed": "Non riuscito",
+    "error": "Errore",
+    "warning": "Avvertenza",
+    "info": "Avviso",
+    "retry": "Riprovare",
+    "refresh": "Aggiornare",
+    "search": "Cercare",
+    "filter": "Filtrare",
+    "all": "Tutti",
+    "more": "Altro",
+    "viewAll": "Visualizzare tutto",
+    "viewDetail": "Vedere dettagli",
+    "selectAll": "Selezionare tutto",
+    "deselectAll": "Deselezionare tutto",
+    "noData": "Nessun dato disponibile",
+    "networkError": "Errore di rete. Controllare la connessione.",
+    "required": "*"
+  },
+  "personnelDetailScreen": {
+    "title": "Dettagli del dipendente",
+    "editInDevelopment": "Funzione di modifica in sviluppo",
+    "confirmDisable": "Disattivazione dipendente",
+    "disableWarning": "Disattivare il dipendente {{name}}? Dopo la disattivazione, non potrà ricevere incarichi.",
+    "confirmDisableButton": "Disattivare",
+    "status": {
+      "working": "Al lavoro",
+      "idle": "Disponibile",
+      "offDuty": "Fuori servizio",
+      "onLeave": "In permesso"
+    },
+    "contractType": {
+      "fullTime": "Dipendente fisso",
+      "partTime": "Part-time",
+      "temporary": "Lavoratore temporaneo",
+      "dispatch": "Lavoratore interinale"
+    },
+    "taskStatus": {
+      "completed": "Completato",
+      "inProgress": "In corso",
+      "cancelled": "Annullato"
+    },
+    "workInfo": "Informazioni lavorative",
+    "workshop": "Reparto",
+    "position": "Mansione",
+    "hireDate": "Data di assunzione",
+    "tenure": "Anzianità di servizio",
+    "weeklyHours": "Ore lavorate questa settimana",
+    "overtime": "Straordinario",
+    "skillLevel": "Livello di competenza",
+    "performanceMetrics": "Indicatori di prestazione",
+    "recentTasks": "Attività recenti",
+    "transfer": "Trasferire",
+    "disable": "Disattivare"
+  },
+  "personnelTransferScreen": {
+    "title": "Trasferimento del personale",
+    "transferConfig": "Configurazione del trasferimento",
+    "sourceWorkshop": "Reparto di provenienza",
+    "targetWorkshop": "Reparto di destinazione",
+    "selectSourceWorkshop": "Selezionare il reparto di provenienza",
+    "selectTargetWorkshop": "Selezionare il reparto di destinazione",
+    "startTime": "Ora di inizio",
+    "endTime": "Ora di fine",
+    "selectWorkers": "Selezionare i dipendenti",
+    "selectedCount": "{{count}} persone selezionate",
+    "selectedCount_one": "{{count}} persona selezionata",
+    "selectedCount_other": "{{count}} persone selezionate",
+    "temporary": "Temporaneo",
+    "efficiency": "Efficienza",
+    "currentTask": "Attività in corso",
+    "status": {
+      "idle": "Disponibile",
+      "working": "Al lavoro"
+    },
+    "transferReason": "Motivo del trasferimento",
+    "selectReason": "Selezionare il motivo del trasferimento",
+    "reasons": {
+      "urgentStaffing": "Riassegnazione urgente per carenza di personale",
+      "skillMatching": "Riassegnazione per competenze",
+      "crossWorkshopSupport": "Supporto tra reparti",
+      "regularRotation": "Rotazione regolare",
+      "trainingLearning": "Formazione",
+      "other": "Altro motivo"
+    },
+    "customReasonPlaceholder": "Specificare il motivo...",
+    "impactPreview": "Impatto del trasferimento",
+    "impact": {
+      "source": "Reparto di provenienza",
+      "target": "Reparto di destinazione",
+      "personnel": "Personale",
+      "utilization": "Tasso di utilizzo"
+    },
+    "warnings": {
+      "lowUtilization": "Dopo il trasferimento, l’utilizzo del personale di {{workshop}} scenderà sotto il 50%",
+      "nearCapacity": "Dopo il trasferimento, {{workshop}} sarà vicino alla capacità massima"
+    },
+    "submitTransfer": "Inviare richiesta",
+    "confirmTransfer": "Confermare",
+    "confirmTransferMessage": "Confermare il trasferimento di {{count}} dipendenti da {{source}} a {{target}}?",
+    "confirmTransferMessage_one": "Confermare il trasferimento di {{count}} dipendente da {{source}} a {{target}}?",
+    "confirmTransferMessage_other": "Confermare il trasferimento di {{count}} dipendenti da {{source}} a {{target}}?",
+    "submitSuccess": "Richiesta di trasferimento inviata, in attesa di approvazione",
+    "validation": {
+      "selectSourceWorkshop": "Selezionare il reparto di provenienza",
+      "selectTargetWorkshop": "Selezionare il reparto di destinazione",
+      "sameWorkshop": "I reparti di provenienza e destinazione devono essere diversi",
+      "selectWorkers": "Selezionare i lavoratori da trasferire",
+      "selectReason": "Selezionare il motivo del trasferimento",
+      "enterCustomReason": "Inserire un motivo specifico"
+    }
+  },
+  "schedulingSettings": {
+    "title": "Impostazioni di pianificazione",
+    "loading": "Caricamento in corso…",
+    "save": "Salvare le impostazioni",
+    "automationMode": {
+      "title": "Modalità di automazione",
+      "description": "Selezionare il livello di automazione della pianificazione AI",
+      "fullAuto": "Automazione completa",
+      "fullAutoDesc": "L’AI genera ed esegue automaticamente i piani di produzione, senza intervento manuale",
+      "humanConfirm": "Conferma manuale",
+      "humanConfirmDesc": "L’AI propone piani di produzione da verificare e confermare prima dell’esecuzione",
+      "disabled": "Disabilitato",
+      "disabledDesc": "Pianificazione interamente manuale, senza AI",
+      "recommended": "Raccomandato"
+    },
+    "riskThreshold": {
+      "title": "Soglie di rischio",
+      "description": "Impostare le soglie di probabilità di completamento che definiscono i livelli di rischio",
+      "lowRisk": "Soglia di rischio basso",
+      "lowRiskHint": "La probabilità di completamento al di sopra di questo valore è considerata a basso rischio",
+      "lowRiskLabel": "Rischio basso: >{{lowRisk}}%",
+      "mediumRisk": "Soglia di rischio medio",
+      "mediumRiskHint": "Sopra questa soglia il rischio è medio, sotto è alto",
+      "mediumRiskLabel": "Rischio medio: {{mediumRisk}}%–{{lowRisk}}%",
+      "highRiskLabel": "Rischio alto: <{{mediumRisk}}%"
+    },
+    "notifications": {
+      "title": "Impostazioni delle notifiche",
+      "enable": "Attivare le notifiche",
+      "enableDesc": "Ricevere notifiche push e avvisi sulla pianificazione della produzione"
+    },
+    "messages": {
+      "loadFailed": "Caricamento delle impostazioni non riuscito",
+      "saveSuccess": "Impostazioni salvate",
+      "saveFailed": "Salvataggio delle impostazioni non riuscito"
+    }
+  },
+  "personnelListScreen": {
+    "dispatch": "Interinale",
+    "intern": "Tirocinio",
+    "leaveReason": "Motivo del permesso",
+    "expectedReturn": "Rientro previsto",
+    "contractExpiry": "Scadenza del contratto",
+    "daysRemaining": "Rimangono {{count}} giorni",
+    "daysRemaining_one": "Rimane {{count}} giorno",
+    "daysRemaining_other": "Rimangono {{count}} giorni",
+    "type": "Tipo",
+    "fullTime": "Fisso",
+    "dispatchCompany": "Agenzia interinale",
+    "efficiency": "Efficienza",
+    "weeklyHours": "Ore lavorate questa settimana",
+    "overtimeAvailable": "Disponibile per straordinari",
+    "transfer": "Trasferire",
+    "temp": "Temporaneo",
+    "people": "persone",
+    "contractExpiringAlert": "Contratto in scadenza",
+    "searchPlaceholder": "Cercare per matricola (es. 001) o nome…",
+    "filters": {
+      "allWorkshops": "Tutti i reparti",
+      "slicing": "Reparto di affettazione",
+      "packaging": "Reparto di confezionamento",
+      "freezing": "Reparto di congelamento",
+      "allTypes": "Tutti i tipi",
+      "fullTime": "Dipendente fisso",
+      "temporary": "Lavoratore temporaneo",
+      "dispatch": "Lavoratore interinale",
+      "intern": "Stagista",
+      "allStatus": "Tutti gli stati",
+      "working": "Al lavoro",
+      "idle": "Disponibile",
+      "leave": "In permesso"
+    },
+    "workshops": {
+      "slicing": "Reparto di affettazione",
+      "packaging": "Reparto di confezionamento",
+      "freezing": "Reparto di congelamento"
+    },
+    "taskGroups": "Gruppi di attività",
+    "taskGroup": "Gruppo di attività",
+    "running": "In funzione",
+    "moreMembers": "Più membri",
+    "more": "Altro",
+    "idlePersonnel": "Personale disponibile",
+    "transferable": "Trasferibile"
+  },
+  "error": {
+    "loadFailed": "Caricamento non riuscito. Controllare la rete.",
+    "retry": "Riprovare"
+  },
+  "personnelScheduleScreen": {
+    "title": "Turni del personale",
+    "viewModes": {
+      "week": "Vista settimanale",
+      "month": "Vista mensile",
+      "list": "Elenco"
+    },
+    "weekTitle": "{{month}}/{{year}}, settimana {{week}}",
+    "weekRange": "{{startDay}}/{{startMonth}} – {{endDay}}/{{endMonth}}",
+    "stats": {
+      "thisWeek": "Turni di questa settimana",
+      "confirmed": "Confermato",
+      "pending": "In attesa di conferma",
+      "conflicts": "Conflitti"
+    },
+    "workshops": {
+      "all": "Tutti",
+      "slicing": "Affettatura",
+      "packaging": "Confezionamento",
+      "freezing": "Congelamento",
+      "storage": "Stoccaggio"
+    },
+    "shifts": {
+      "morning": "Turno del mattino",
+      "afternoon": "Turno del pomeriggio",
+      "evening": "Turno serale"
+    },
+    "copyLastWeekTitle": "Copiare i turni",
+    "copyLastWeekMessage": "Copiare i turni della settimana scorsa in questa settimana?",
+    "copyLastWeekSuccess": "Turni della settimana scorsa copiati"
+  }
+}

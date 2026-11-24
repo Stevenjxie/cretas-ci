@@ -8,6 +8,7 @@
  * @since 2026-01-08
  */
 
+import { getIntlLocale } from '../../i18n/formatting';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   View,
@@ -60,7 +61,7 @@ function MessageBubble({ role, content, timestamp }: MessageBubbleProps) {
       </Text>
       {timestamp && (
         <Text style={styles.messageTime}>
-          {new Date(timestamp).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}
+          {new Date(timestamp).toLocaleTimeString(getIntlLocale(), { hour: '2-digit', minute: '2-digit' })}
         </Text>
       )}
     </View>

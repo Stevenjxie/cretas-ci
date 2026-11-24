@@ -1,6 +1,7 @@
 /**
  * 打卡管理页面
  */
+import { getIntlLocale } from '../../../i18n/formatting';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
@@ -42,7 +43,7 @@ function transformClockRecord(record: ClockRecord, index: number): AttendanceRec
 
   if (clockInTime) {
     const date = new Date(clockInTime);
-    time = date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+    time = date.toLocaleTimeString(getIntlLocale(), { hour: '2-digit', minute: '2-digit' });
 
     // Determine if late (after 8:00 AM)
     const clockHour = date.getHours();
@@ -131,7 +132,7 @@ export function ClockInScreen() {
   }, [loadAttendance]);
 
   const formatTime = (date: Date) => {
-    return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+    return date.toLocaleTimeString(getIntlLocale(), { hour: '2-digit', minute: '2-digit' });
   };
 
   const getStatusStyle = (status: string) => {
@@ -185,7 +186,7 @@ export function ClockInScreen() {
         <View style={styles.timeCard}>
           <Text style={styles.currentTime}>{formatTime(currentTime)}</Text>
           <Text style={styles.currentDate}>
-            {currentTime.toLocaleDateString('zh-CN', {
+            {currentTime.toLocaleDateString(getIntlLocale(), {
               year: 'numeric',
               month: 'long',
               day: 'numeric',

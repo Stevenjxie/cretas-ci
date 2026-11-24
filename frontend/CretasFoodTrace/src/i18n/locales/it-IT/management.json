@@ -1,0 +1,1583 @@
+{
+  "title": "Centro di gestione",
+  "subtitle": "Configurazione di stabilimento e gestione del sistema",
+  "deviceCenter": {
+    "title": "Gestione dispositivi",
+    "tabs": {
+      "scale": "Bilance elettroniche",
+      "camera": "Telecamere",
+      "equipment": "Attrezzature generiche"
+    }
+  },
+  "sections": {
+    "productionConfig": {
+      "title": "Configurazione produzione",
+      "productTypes": {
+        "title": "Tipi di prodotto",
+        "desc": "Configurare i tipi di prodotto, ad esempio filetti e teste di pesce"
+      },
+      "materialTypes": {
+        "title": "Tipi di materia prima",
+        "desc": "Configurare materie prime come branzino e pesce sciabola"
+      },
+      "conversionRates": {
+        "title": "Tassi di conversione",
+        "desc": "Configurare la resa da materia prima a prodotto"
+      },
+      "workTypes": {
+        "title": "Mansioni",
+        "desc": "Configurare mansioni e tariffe orarie"
+      },
+      "disposalRecords": {
+        "title": "Registro degli scarti",
+        "desc": "Gestire le registrazioni di scarti e dismissioni"
+      }
+    },
+    "systemManagement": {
+      "title": "Gestione del sistema",
+      "departments": {
+        "title": "Gestione dei reparti",
+        "desc": "Struttura organizzativa e informazioni sui reparti"
+      },
+      "users": {
+        "title": "Gestione degli utenti",
+        "desc": "Utenti, ruoli e autorizzazioni"
+      },
+      "whitelist": {
+        "title": "Elenco di autorizzazione",
+        "desc": "Gestire i numeri abilitati alla registrazione"
+      },
+      "workSessions": {
+        "title": "Sessioni di lavoro",
+        "desc": "Ore lavorate e costi del personale"
+      }
+    },
+    "businessPartners": {
+      "title": "Partner commerciali",
+      "suppliers": {
+        "title": "Gestione dei fornitori",
+        "desc": "Gestire le informazioni sui fornitori"
+      },
+      "customers": {
+        "title": "Gestione dei clienti",
+        "desc": "Gestire le informazioni sui clienti"
+      },
+      "shipments": {
+        "title": "Gestione delle spedizioni",
+        "desc": "Registro delle spedizioni e delle consegne"
+      }
+    },
+    "factoryConfig": {
+      "title": "Configurazione stabilimento",
+      "factorySettings": {
+        "title": "Impostazioni di stabilimento",
+        "desc": "Configurazione dei dati di base dello stabilimento"
+      }
+    }
+  },
+  "export": {
+    "title": "Esportare dati",
+    "preparing": "Preparazione dell’esportazione",
+    "notAvailable": "La funzione sarà disponibile dopo l’implementazione delle API del server.",
+    "allConfig": "Esportare tutto",
+    "productTypes": "Esportare tipi prodotto",
+    "materialTypes": "Esportare tipi materia prima",
+    "users": "Esportare utenti",
+    "departments": "Esportare reparti",
+    "failed": "Esportazione non riuscita",
+    "failedMessage": "Impossibile esportare i dati. Riprovare più tardi."
+  },
+  "tips": {
+    "title": "Avviso",
+    "configFirst": "Configurare i tipi di prodotto e di materia prima prima di impostare i tassi di conversione.",
+    "adminOnly": "Alcune funzioni sono riservate agli amministratori."
+  },
+  "locked": {
+    "adminOnlyBadge": "Solo amministratori",
+    "adminOnlyReason": "Per usare questa funzione, rivolgersi a un amministratore."
+  },
+  "common": {
+    "adminOnly": "Solo amministratori",
+    "loading": "Caricamento in corso…",
+    "noPermission": "Accesso a questa pagina non autorizzato",
+    "permissionHint": "Solo super amministratori di stabilimento, amministratori delle autorizzazioni e amministratori di reparto",
+    "permissionHintSuperAdmin": "Solo super amministratori di stabilimento e amministratori della piattaforma",
+    "confirm": "Confermare",
+    "cancel": "Annullare",
+    "save": "Salvare",
+    "create": "Creare",
+    "update": "Aggiornare",
+    "edit": "Modificare",
+    "delete": "Eliminare",
+    "success": "Operazione riuscita",
+    "error": "Errore",
+    "searchPlaceholder": "Cercare",
+    "total": "Totale",
+    "active": "Attivo",
+    "inactive": "Disattivato",
+    "enabled": "Abilitare",
+    "disabled": "Disabilitare",
+    "all": "Tutti",
+    "enable": "Abilitare",
+    "disable": "Disabilitare",
+    "activate": "Attivare",
+    "deactivate": "Disabilitare"
+  },
+  "userManagement": {
+    "title": "Gestione degli utenti",
+    "searchPlaceholder": "Cercare per nome utente, nome o cellulare",
+    "filter": {
+      "all": "Tutti",
+      "operator": "Operatore",
+      "departmentAdmin": "Amministratore di reparto",
+      "superAdmin": "Super amministratore"
+    },
+    "stats": {
+      "totalUsers": "Totale utenti",
+      "active": "Attivi",
+      "inactive": "Disattivati"
+    },
+    "empty": {
+      "noUsers": "Nessun utente",
+      "hint": "Toccare «+» in basso a destra per creare un utente"
+    },
+    "createUser": "Creare utente",
+    "editUser": "Modificare utente",
+    "form": {
+      "username": "Nome utente",
+      "usernamePlaceholder": "Nome utente per l’accesso",
+      "password": "Password",
+      "passwordPlaceholder": "Almeno 8 caratteri con lettere e numeri",
+      "realName": "Nome e cognome",
+      "realNamePlaceholder": "Es.: Mario Rossi",
+      "phone": "Numero di cellulare",
+      "phonePlaceholder": "Es.: +8613800138000",
+      "email": "Indirizzo email",
+      "emailPlaceholder": "Ad esempio: user@example.com",
+      "role": "Ruolo",
+      "department": "Reparto",
+      "position": "Mansione",
+      "positionPlaceholder": "Ad esempio: Supervisore della produzione",
+      "selectPlaceholder": "Selezionare un’opzione"
+    },
+    "roles": {
+      "operator": "Operatore",
+      "departmentAdmin": "Amministratore di reparto",
+      "permissionAdmin": "Amministratore delle autorizzazioni",
+      "factorySuperAdmin": "Super amministratore di stabilimento",
+      "viewer": "Utente in sola lettura",
+      "unactivated": "Non attivato",
+      "unknown": "Ruolo sconosciuto"
+    },
+    "departments": {
+      "processing": "Reparto lavorazione",
+      "logistics": "Reparto logistica",
+      "quality": "Reparto controllo qualità",
+      "management": "Direzione",
+      "unassigned": "Non assegnato"
+    },
+    "actions": {
+      "edit": "Modificare",
+      "activate": "Attivare",
+      "deactivate": "Disabilitare",
+      "delete": "Eliminare"
+    },
+    "confirmDelete": {
+      "title": "Confermare l’eliminazione",
+      "message": "Eliminare l’utente «{{name}}»? L’operazione è irreversibile."
+    },
+    "messages": {
+      "loadFailed": "Impossibile caricare l’elenco degli utenti",
+      "searchFailed": "Ricerca non riuscita",
+      "requiredFields": "Inserire nome utente, nome e ruolo",
+      "passwordRequired": "La password è necessaria quando si crea un utente",
+      "updateSuccess": "Dati utente aggiornati",
+      "createSuccess": "Utente creato",
+      "saveFailed": "Operazione non riuscita",
+      "deleteSuccess": "Utente eliminato",
+      "deleteFailed": "Eliminazione non riuscita",
+      "activateSuccess": "Utente attivato",
+      "deactivateSuccess": "Utente disattivato",
+      "toggleStatusFailed": "Operazione non riuscita"
+    },
+    "noPermission": {
+      "title": "Accesso a questa pagina non autorizzato",
+      "hint": "Solo super amministratori di stabilimento e amministratori della piattaforma"
+    }
+  },
+  "departmentManagement": {
+    "title": "Gestione dei reparti",
+    "searchPlaceholder": "Cercare per codice o nome del reparto",
+    "initializeDefaults": "Creare reparti standard",
+    "initializeConfirm": "Verranno creati quattro reparti predefiniti (Lavorazione, Logistica, Qualità e Amministrazione). Gli stabilimenti con reparti già presenti saranno saltati.",
+    "initializeSuccess": "Reparti predefiniti creati",
+    "initializeFailed": "Inizializzazione non riuscita",
+    "stats": {
+      "total": "Totale reparti",
+      "enabled": "Attivo",
+      "totalEmployees": "Totale dipendenti"
+    },
+    "empty": {
+      "noDepartments": "Nessun reparto",
+      "hint": "Toccare «+» in basso a destra per aggiungere un reparto"
+    },
+    "add": "Aggiungere reparto",
+    "edit": "Modificare reparto",
+    "form": {
+      "name": "Nome del reparto",
+      "namePlaceholder": "Es.: Produzione / Controllo qualità / Logistica",
+      "code": "Codice del reparto",
+      "codePlaceholder": "Es.: DEPT001",
+      "description": "Descrizione",
+      "descriptionPlaceholder": "Descrizione dettagliata del reparto",
+      "displayOrder": "Ordine di visualizzazione",
+      "displayOrderPlaceholder": "I numeri più bassi vengono mostrati per primi",
+      "departmentColor": "Colore del reparto",
+      "isActive": "Attivo",
+      "manager": "Responsabile",
+      "employees": "Dipendenti",
+      "employeeCount": "{{count}} persone",
+      "employeeCount_one": "{{count}} persona",
+      "employeeCount_other": "{{count}} persone",
+      "parentDepartment": "Reparto superiore"
+    },
+    "colors": {
+      "blue": "Blu",
+      "green": "Verde",
+      "orange": "Arancione",
+      "red": "Rosso",
+      "purple": "Viola",
+      "cyan": "Ciano",
+      "pink": "Rosa",
+      "brown": "Marrone"
+    },
+    "messages": {
+      "nameRequired": "Inserire il nome del reparto",
+      "updateSuccess": "Reparto aggiornato",
+      "createSuccess": "Reparto creato",
+      "deleteSuccess": "Reparto eliminato",
+      "deleteConfirm": "Eliminare il reparto «{{name}}»? L’operazione è irreversibile.\n\nNon è possibile eliminare reparti con sottoreparti o dipendenti.",
+      "statusUpdated": "Disattivato",
+      "statusActivated": "Attivo"
+    }
+  },
+  "productTypeManagement": {
+    "title": "Gestione tipi di prodotto",
+    "stats": {
+      "total": "Totale",
+      "active": "Attivo",
+      "configured": "SKU configurati"
+    },
+    "empty": {
+      "noProducts": "Nessun tipo di prodotto",
+      "hint": "Toccare «+» in basso a destra per aggiungere un tipo di prodotto"
+    },
+    "add": "Aggiungere tipo prodotto",
+    "edit": "Modificare tipo prodotto",
+    "configureSku": "Configurare SKU",
+    "form": {
+      "name": "Nome del prodotto",
+      "namePlaceholder": "Es.: pesce sciabola",
+      "code": "Codice prodotto (generato automaticamente)",
+      "unit": "Unità",
+      "category": "Categoria",
+      "codeAutoGenerate": "Il codice prodotto sarà generato automaticamente"
+    },
+    "categories": {
+      "seafood": "Frutti di mare",
+      "frozenSeafood": "Frutti di mare congelati",
+      "processed": "Prodotto finito",
+      "semiFinished": "Semifiniti"
+    },
+    "sku": {
+      "steps": "{{count}} fasi di produzione",
+      "steps_one": "{{count}} fase di produzione",
+      "steps_other": "{{count}} fasi di produzione",
+      "complexity": "Complessità: {{score}}",
+      "workHours": "{{hours}}h",
+      "configTitle": "Configurare lo SKU: {{name}}",
+      "workHoursConfig": "Impostazione tempi di lavoro",
+      "standardWorkHours": "Ore di lavoro standard",
+      "workHoursPlaceholder": "Es.: 2,5",
+      "complexityScore": "Punteggio di complessità (parametro LinUCB)",
+      "complexityOptions": {
+        "simple": "1 - Semplice",
+        "fairlySimple": "2 - Abbastanza semplice",
+        "medium": "3 - Medio",
+        "fairlyComplex": "4 - Abbastanza complesso",
+        "complex": "5 - Complesso"
+      },
+      "processingSteps": "Fasi di lavorazione",
+      "skillRequirements": "Competenze richieste",
+      "minLevel": "Livello minimo",
+      "preferredLevel": "Livello preferito",
+      "levelRange": "Livello da 1 a 5",
+      "relatedEquipment": "Attrezzature associate",
+      "relatedQualityCheck": "Voci di controllo associate",
+      "noEquipment": "Nessuna attrezzatura disponibile",
+      "noQualityCheck": "Nessuna voce di controllo qualità disponibile",
+      "saveConfig": "Salvare impostazioni",
+      "saveSuccess": "Configurazione SKU salvata",
+      "saveFailed": "Salvataggio non riuscito"
+    },
+    "messages": {
+      "nameRequired": "Inserire il nome del prodotto",
+      "updateSuccess": "Tipo di prodotto aggiornato con successo",
+      "createSuccess": "Tipo di prodotto creato con successo",
+      "deleteConfirm": "Eliminare il tipo di prodotto «{{name}}»?",
+      "deleteSuccess": "Tipo di prodotto eliminato con successo",
+      "statusUpdated": "Disattivato",
+      "statusActivated": "Attivo"
+    }
+  },
+  "materialTypeManagement": {
+    "title": "Gestione tipi di materia prima",
+    "searchPlaceholder": "Cercare per codice, nome o categoria della materia prima",
+    "stats": {
+      "total": "Totale",
+      "active": "Attivo",
+      "categories": "Categorie"
+    },
+    "empty": {
+      "noMaterials": "Nessun tipo di materia prima",
+      "hint": "Toccare «+» in basso a destra per aggiungere un tipo di materia prima"
+    },
+    "add": "Aggiungere tipo materia prima",
+    "edit": "Modificare tipo materia prima",
+    "form": {
+      "code": "Codice materia prima",
+      "name": "Nome della materia prima",
+      "namePlaceholder": "Es.: salmone",
+      "category": "Categoria",
+      "unit": "Unità",
+      "shelfLife": "Durata di conservazione (giorni)",
+      "shelfLifePlaceholder": "Es.: 7",
+      "storageType": "Tipo di conservazione",
+      "notes": "Note",
+      "notesPlaceholder": "Descrizione della materia prima (facoltativa)"
+    },
+    "categories": {
+      "seafood": "Frutti di mare",
+      "meat": "Carne",
+      "vegetables": "Ortaggi",
+      "fruits": "Frutta",
+      "flour": "Farine",
+      "rice": "Riso e pasta",
+      "oil": "Olio",
+      "seasoning": "Condimenti",
+      "other": "Altro"
+    },
+    "storageTypes": {
+      "fresh": "Fresco",
+      "frozen": "Congelato",
+      "dried": "Essiccato",
+      "ambient": "Temperatura ambiente"
+    },
+    "messages": {
+      "requiredFields": "Inserire nome, categoria, unità e tipo di conservazione della materia prima",
+      "updateSuccess": "Tipo di materia prima aggiornato",
+      "createSuccess": "Tipo di materia prima creato",
+      "deleteConfirm": "Eliminare il tipo di materia prima «{{name}}»? L’operazione è irreversibile.",
+      "deleteSuccess": "Tipo di materia prima eliminato",
+      "statusUpdated": "Disattivato",
+      "statusActivated": "Attivo"
+    },
+    "chips": {
+      "unit": "Unità: {{unit}}",
+      "shelfLife": "{{days}} giorni"
+    }
+  },
+  "supplierManagement": {
+    "title": "Gestione dei fornitori",
+    "searchPlaceholder": "Cercare per nome, codice o referente del fornitore",
+    "filter": {
+      "all": "Tutti",
+      "active": "Attivo",
+      "inactive": "Disattivato"
+    },
+    "stats": {
+      "total": "Totale",
+      "enabled": "Attivi",
+      "disabled": "Disattivati"
+    },
+    "empty": {
+      "noSuppliers": "Nessun fornitore",
+      "hint": "Toccare «+» in basso a destra per creare un fornitore"
+    },
+    "create": "Creare fornitore",
+    "edit": "Modificare fornitore",
+    "form": {
+      "code": "Codice del fornitore",
+      "codePlaceholder": "Es.: SUP001",
+      "name": "Nome del fornitore",
+      "namePlaceholder": "Es.: fornitore alimentare XX",
+      "contactPerson": "Referente",
+      "contactPersonPlaceholder": "Es.: Mario Rossi",
+      "phone": "Telefono di contatto",
+      "phonePlaceholder": "Es.: 13800138000",
+      "email": "Indirizzo email",
+      "emailPlaceholder": "Es.: supplier@example.com",
+      "address": "Indirizzo",
+      "addressPlaceholder": "Indirizzo dettagliato",
+      "businessType": "Tipo di attività",
+      "businessTypePlaceholder": "Es.: fornitura di prodotti ittici"
+    },
+    "messages": {
+      "requiredFields": "Inserire il nome e il recapito telefonico del fornitore",
+      "updateSuccess": "Informazioni sul fornitore aggiornate",
+      "createSuccess": "Fornitore creato",
+      "deleteConfirm": "Eliminare il fornitore «{{name}}»? L’operazione è irreversibile.",
+      "deleteSuccess": "Fornitore eliminato",
+      "statusDeactivated": "Fornitore disattivato",
+      "statusActivated": "Fornitore attivato"
+    },
+    "labels": {
+      "code": "Codice: {{code}}"
+    }
+  },
+  "customerManagement": {
+    "modal": {
+      "createTitle": "Nuovo cliente",
+      "editTitle": "Modificare cliente"
+    },
+    "title": "Gestione dei clienti",
+    "searchPlaceholder": "Cercare per nome, codice o referente del cliente",
+    "filter": {
+      "all": "Tutti",
+      "active": "Attivo",
+      "inactive": "Disattivato"
+    },
+    "stats": {
+      "total": "Totale",
+      "enabled": "Attivi",
+      "disabled": "Disattivati"
+    },
+    "empty": {
+      "noCustomers": "Nessun cliente",
+      "hint": "Toccare «+» in basso a destra per creare un cliente"
+    },
+    "create": "Creare cliente",
+    "createCustomer": "Creare cliente",
+    "edit": "Modificare cliente",
+    "form": {
+      "code": "Codice cliente",
+      "codePlaceholder": "Es.: CUS001",
+      "name": "Nome del cliente",
+      "namePlaceholder": "Es.: supermercato XX",
+      "contactPerson": "Referente",
+      "contactPersonPlaceholder": "Es.: Lucia Bianchi",
+      "phone": "Telefono di contatto",
+      "phonePlaceholder": "Es.: 13800138000",
+      "email": "Indirizzo email",
+      "emailPlaceholder": "Es.: customer@example.com",
+      "address": "Indirizzo",
+      "addressPlaceholder": "Indirizzo dettagliato",
+      "businessType": "Tipo di attività",
+      "businessTypePlaceholder": "Es.: vendita al dettaglio di prodotti ittici",
+      "customerType": "Tipo di cliente",
+      "industry": "Settore"
+    },
+    "customerTypes": {
+      "distributor": "Distributore",
+      "retailer": "Rivenditore",
+      "direct": "Cliente diretto",
+      "other": "Altro",
+      "uncategorized": "Non categorizzato"
+    },
+    "industries": {
+      "restaurant": "Ristorazione",
+      "supermarket": "Supermercato",
+      "ecommerce": "Commercio elettronico",
+      "foodProcessing": "Trasformazione alimentare",
+      "other": "Altro",
+      "uncategorized": "Non categorizzato"
+    },
+    "messages": {
+      "requiredFields": "Inserire il nome e il recapito telefonico del cliente",
+      "updateSuccess": "Informazioni sul cliente aggiornate",
+      "createSuccess": "Cliente creato",
+      "deleteConfirm": "Eliminare il cliente «{{name}}»? L’operazione è irreversibile.",
+      "deleteSuccess": "Cliente eliminato",
+      "statusDeactivated": "Cliente disattivato",
+      "statusActivated": "Cliente attivato"
+    },
+    "labels": {
+      "code": "Codice: {{code}}"
+    }
+  },
+  "conversionRate": {
+    "title": "Gestione dei tassi di conversione",
+    "searchPlaceholder": "Cercare per nome della materia prima o del prodotto",
+    "products": "Conversioni per prodotto",
+    "avgConversionRate": "Tasso di conversione medio",
+    "avgWastageRate": "Tasso medio di perdita",
+    "notConfigured": "Non configurato",
+    "infoText": "Toccare la scheda della materia prima per visualizzare i dettagli e configurare i tassi di conversione",
+    "materialList": "Elenco materie prime",
+    "empty": {
+      "noRates": "Nessun tasso di conversione configurato",
+      "hint": "Toccare «+» in basso a destra per aggiungere un tasso di conversione"
+    },
+    "errors": {
+      "noFactory": "Impossibile recuperare i dati dello stabilimento. Accedere di nuovo."
+    },
+    "stats": {
+      "total": "Totale configurazioni",
+      "materials": "Tipi di materia prima",
+      "products": "Tipi di prodotto",
+      "materialTypes": "Tipi di materia prima",
+      "productTypes": "Tipi di prodotto",
+      "configured": "Configurato"
+    },
+    "add": "Aggiungere tasso",
+    "edit": "Modificare tasso",
+    "viewDetail": "Vedere dettagli",
+    "form": {
+      "material": "Materia prima",
+      "materialPlaceholder": "Selezionare il tipo di materia prima",
+      "product": "Prodotto",
+      "productPlaceholder": "Selezionare il tipo di prodotto",
+      "rate": "Tasso di conversione (%)",
+      "ratePlaceholder": "Es.: 60",
+      "wastage": "Tasso di perdita (%)",
+      "wastagePlaceholder": "Es.: 5",
+      "notes": "Note",
+      "notesPlaceholder": "Note facoltative"
+    },
+    "labels": {
+      "configured": "{{count}} prodotti configurati",
+      "configured_one": "{{count}} prodotto configurato",
+      "configured_other": "{{count}} prodotti configurati",
+      "rate": "Tasso di conversione: {{rate}}%",
+      "wastage": "Perdita: {{wastage}}%"
+    },
+    "messages": {
+      "requiredFields": "Selezionare materia prima e prodotto e inserire il tasso di conversione",
+      "invalidRate": "Il tasso di conversione deve essere compreso tra 0 e 100",
+      "updateSuccess": "Tasso di conversione aggiornato",
+      "createSuccess": "Tasso di conversione creato",
+      "deleteConfirm": "Eliminare questo tasso di conversione?",
+      "deleteSuccess": "Tasso di conversione eliminato"
+    }
+  },
+  "conversionDetail": {
+    "title": "Tassi di conversione per {{material}}",
+    "searchPlaceholder": "Cercare per nome del prodotto o SKU…",
+    "statsBar": "Tassi di conversione configurati per {{count}} prodotti",
+    "statsBar_one": "{{count}} tasso di conversione prodotto configurato",
+    "statsBar_other": "{{count}} tassi di conversione prodotto configurati",
+    "empty": {
+      "noConversions": "Nessun tasso di conversione corrispondente",
+      "noConfigured": "Nessun tasso di conversione configurato. Toccare il pulsante in basso a destra per aggiungerne uno."
+    },
+    "add": "Aggiungere tasso",
+    "edit": "Modificare tasso",
+    "form": {
+      "material": "Materia prima:",
+      "selectProduct": "Selezionare il prodotto *",
+      "product": "Prodotto *",
+      "conversionRate": "Tasso di conversione (%) *",
+      "conversionRatePlaceholder": "Es.: 60",
+      "wastageRate": "Tasso di perdita (%)",
+      "wastageRatePlaceholder": "Es.: 5",
+      "notes": "Note",
+      "searchProduct": "Cercare un prodotto…",
+      "changeProduct": "Sostituire"
+    },
+    "messages": {
+      "noFactory": "Impossibile recuperare i dati dello stabilimento. Accedere di nuovo.",
+      "loadError": "Impossibile caricare i dati",
+      "selectProductFirst": "Selezionare un prodotto",
+      "enterRate": "Inserire il tasso di conversione",
+      "invalidRate": "Il tasso di conversione deve essere compreso tra 0 e 100",
+      "updateSuccess": "Tasso di conversione aggiornato",
+      "createSuccess": "Tasso di conversione creato",
+      "deleteConfirm": "Eliminare la configurazione del tasso di conversione per «{{name}}»?",
+      "deleteSuccess": "Eliminato",
+      "saveFailed": "Salvataggio non riuscito",
+      "deleteFailed": "Eliminazione non riuscita"
+    },
+    "suggestion": {
+      "calculating": "Calcolo dei valori suggeriti…",
+      "basedOnData": "Dai dati storici di {{count}} lotti",
+      "basedOnData_one": "Basato sui dati storici di {{count}} lotto",
+      "basedOnData_other": "Basato sui dati storici di {{count}} lotti",
+      "suggestedRate": "Tasso di conversione suggerito:",
+      "suggestedWastage": "Tasso di perdita suggerito:",
+      "confidence": "Attendibilità:",
+      "high": "Alta",
+      "medium": "Media",
+      "low": "Bassa",
+      "useValue": "Usare valore proposto",
+      "noData": "Nessun dato storico per formulare un suggerimento",
+      "autoCalculated": "Calcolato automaticamente dai dati storici di {{count}} lotti",
+      "autoCalculated_one": "Calcolato automaticamente dai dati storici di {{count}} lotto",
+      "autoCalculated_other": "Calcolato automaticamente dai dati storici di {{count}} lotti"
+    },
+    "product": {
+      "noAvailable": "Nessun prodotto disponibile",
+      "allConfigured": "I tassi di conversione sono configurati per tutti i prodotti",
+      "noMatch": "Nessun prodotto corrispondente",
+      "moreProducts": "Ci sono ancora {{count}} prodotti. Usare la ricerca per restringere i risultati.",
+      "moreProducts_one": "C’è ancora {{count}} prodotto. Usare la ricerca per restringere i risultati.",
+      "moreProducts_other": "Ci sono ancora {{count}} prodotti. Usare la ricerca per restringere i risultati.",
+      "sku": "SKU: {{code}}"
+    },
+    "card": {
+      "rate": "Tasso di conversione",
+      "wastage": "Tasso di perdita",
+      "sku": "SKU: {{code}}"
+    }
+  },
+  "factorySettings": {
+    "title": "Impostazioni di stabilimento",
+    "basicInfo": {
+      "title": "Informazioni di base",
+      "factoryName": "Nome dello stabilimento",
+      "factoryCode": "Codice di stabilimento",
+      "contactPerson": "Referente",
+      "contactPhone": "Telefono di contatto",
+      "address": "Indirizzo",
+      "description": "Descrizione"
+    },
+    "operationConfig": {
+      "title": "Impostazioni operative",
+      "workingHours": "Orario di lavoro",
+      "from": "Da",
+      "to": "A",
+      "timezone": "Fuso orario",
+      "currency": "Valuta"
+    },
+    "advancedSettings": {
+      "title": "Impostazioni avanzate",
+      "batchPrefix": "Prefisso del numero di lotto",
+      "batchPrefixPlaceholder": "Es.: BATCH",
+      "autoApproval": "Approvazione automatica",
+      "autoApprovalDesc": "Se attiva, approva automaticamente alcune operazioni",
+      "enableNotifications": "Attivare le notifiche",
+      "notificationsDesc": "Notifiche per eventi di sistema e avvisi"
+    },
+    "messages": {
+      "loadFailed": "Caricamento delle impostazioni non riuscito",
+      "saveSuccess": "Impostazioni salvate",
+      "saveFailed": "Salvataggio non riuscito"
+    }
+  },
+  "shipment": {
+    "title": "Gestione delle spedizioni",
+    "searchPlaceholder": "Cercare per numero di spedizione o nome del cliente",
+    "filter": {
+      "all": "Tutti",
+      "pending": "Da spedire",
+      "shipped": "Spedito",
+      "delivered": "Consegnato",
+      "returned": "Reso"
+    },
+    "stats": {
+      "total": "Totale spedizioni",
+      "pending": "Da spedire",
+      "shipped": "Spedito"
+    },
+    "empty": {
+      "noShipments": "Nessuna spedizione registrata",
+      "hint": "Toccare «+» in basso a destra per creare un documento di spedizione"
+    },
+    "create": "Creare spedizione",
+    "edit": "Modificare spedizione",
+    "detail": "Dettagli della spedizione",
+    "form": {
+      "shipmentNumber": "Numero di spedizione",
+      "customer": "Cliente",
+      "customerPlaceholder": "Selezionare il cliente",
+      "productBatch": "Lotto di prodotto",
+      "batchPlaceholder": "Selezionare il lotto",
+      "quantity": "Quantità",
+      "quantityPlaceholder": "Es.: 100",
+      "unit": "Unità",
+      "shipmentDate": "Data di spedizione",
+      "expectedDelivery": "Consegna prevista",
+      "actualDelivery": "Consegna effettiva",
+      "driver": "Autista",
+      "driverPlaceholder": "Es.: Mario Rossi",
+      "vehicle": "Veicolo",
+      "vehiclePlaceholder": "Es.: AB123CD",
+      "notes": "Note",
+      "notesPlaceholder": "Note facoltative"
+    },
+    "status": {
+      "pending": "Da spedire",
+      "shipped": "Spedito",
+      "delivered": "Consegnato",
+      "returned": "Reso",
+      "cancelled": "Annullato"
+    },
+    "actions": {
+      "markShipped": "Segnare come spedito",
+      "markDelivered": "Segnare consegna",
+      "markReturned": "Segnare reso"
+    },
+    "labels": {
+      "customer": "Cliente:",
+      "batch": "Lotto:",
+      "quantity": "Quantità:",
+      "shipmentDate": "Spedito:",
+      "expectedDelivery": "Consegna prevista:",
+      "actualDelivery": "Consegna effettiva:",
+      "driver": "Autista:",
+      "vehicle": "Veicolo:"
+    },
+    "messages": {
+      "requiredFields": "Selezionare cliente e lotto di prodotto e inserire la quantità",
+      "updateSuccess": "Documento di spedizione aggiornato",
+      "createSuccess": "Documento di spedizione creato",
+      "deleteConfirm": "Eliminare il documento di spedizione «{{number}}»?",
+      "deleteSuccess": "Documento di spedizione eliminato",
+      "statusUpdated": "Stato aggiornato"
+    }
+  },
+  "workSession": {
+    "title": "Gestione delle sessioni di lavoro",
+    "searchPlaceholder": "Cercare per nome del dipendente o tipo di mansione",
+    "filter": {
+      "all": "Tutti",
+      "inProgress": "In corso",
+      "completed": "Completato",
+      "cancelled": "Annullato"
+    },
+    "stats": {
+      "total": "Totale sessioni",
+      "inProgress": "In corso",
+      "totalHours": "Ore di lavoro totali"
+    },
+    "empty": {
+      "noSessions": "Nessuna sessione di lavoro",
+      "hint": "La sessione di lavoro viene creata automaticamente quando il dipendente timbra l’entrata"
+    },
+    "detail": "Dettagli della sessione",
+    "form": {
+      "employee": "Dipendente",
+      "workType": "Mansione",
+      "startTime": "Ora di inizio",
+      "endTime": "Ora di fine",
+      "duration": "Durata",
+      "hourlyRate": "Tariffa oraria",
+      "totalCost": "Costo totale",
+      "notes": "Note"
+    },
+    "status": {
+      "inProgress": "In corso",
+      "completed": "Completato",
+      "cancelled": "Annullato"
+    },
+    "labels": {
+      "employee": "Dipendente:",
+      "workType": "Mansione:",
+      "duration": "Durata: {{hours}} h {{minutes}} min",
+      "hours": "ore",
+      "minutes": "min",
+      "hourlyRate": "Tariffa oraria: ¥{{rate}}/h",
+      "totalCost": "Costo: ¥{{cost}}",
+      "startTime": "Inizio:",
+      "endTime": "Fine:",
+      "ongoing": "In corso…"
+    },
+    "messages": {
+      "updateSuccess": "Sessione aggiornata",
+      "deleteConfirm": "Eliminare questa sessione di lavoro?",
+      "deleteSuccess": "Sessione eliminata",
+      "endConfirm": "Terminare questa sessione di lavoro?",
+      "endSuccess": "Sessione terminata"
+    }
+  },
+  "rule": {
+    "title": "Configurazione regole",
+    "searchPlaceholder": "Cercare per gruppo di regole o tipo di entità",
+    "tabs": {
+      "groups": "Gruppi di regole",
+      "ai": "Assistente AI"
+    },
+    "groups": {
+      "dataValidation": "Convalida dei dati",
+      "businessLogic": "Logica operativa",
+      "notifications": "Regole di notifica",
+      "workflow": "Flusso di lavoro",
+      "custom": "Regole personalizzate"
+    },
+    "entities": {
+      "materialBatch": "Lotto di materia prima",
+      "productBatch": "Lotto di prodotto",
+      "qualityCheck": "Registrazione del controllo qualità",
+      "shipment": "Documento di spedizione",
+      "workSession": "Sessione di lavoro",
+      "equipment": "Attrezzatura",
+      "user": "Utente",
+      "all": "Tutte le entità"
+    },
+    "empty": {
+      "noRules": "Nessuna regola in questo gruppo",
+      "hint": "Toccare «+» in basso a destra per aggiungere una regola"
+    },
+    "add": "Aggiungere regola",
+    "edit": "Modificare regola",
+    "form": {
+      "name": "Nome della regola",
+      "namePlaceholder": "Es.: verifica del peso del lotto",
+      "entityType": "Tipo di entità",
+      "ruleGroup": "Gruppo di regole",
+      "condition": "Condizione di attivazione",
+      "conditionPlaceholder": "Es.: weight < 0",
+      "action": "Azione",
+      "actionPlaceholder": "Es.: mostrare un errore",
+      "priority": "Priorità",
+      "enabled": "Attivare regola"
+    },
+    "priority": {
+      "high": "Alta",
+      "medium": "Media",
+      "low": "Bassa"
+    },
+    "ai": {
+      "title": "Assistente AI per le regole",
+      "description": "Descrivere la regola in linguaggio naturale. L’AI genera la configurazione.",
+      "inputPlaceholder": "Es.: se il lotto di materia prima pesa meno di 50 kg, avvisare il responsabile del magazzino.",
+      "generate": "Generare regola",
+      "generating": "Generazione della regola con l’AI…",
+      "preview": "Anteprima della regola generata",
+      "apply": "Applicare questa regola",
+      "regenerate": "Rigenerare",
+      "example1": "Esempio 1: se il controllo qualità ha esito negativo, creare automaticamente una richiesta di smaltimento.",
+      "example2": "Esempio 2: se la quantità da spedire supera 1.000 kg, richiedere l’approvazione del responsabile.",
+      "example3": "Esempio 3: se l’attrezzatura è in funzione da più di 8 ore, inviare un promemoria di manutenzione.",
+      "noResult": "L’AI non ha generato una regola valida. Provare con una descrizione più dettagliata."
+    },
+    "messages": {
+      "nameRequired": "Inserire il nome della regola",
+      "updateSuccess": "Regola aggiornata",
+      "createSuccess": "Regola creata",
+      "deleteConfirm": "Eliminare la regola «{{name}}»?",
+      "deleteSuccess": "Regola eliminata",
+      "statusEnabled": "Regola attivata",
+      "statusDisabled": "Regola disattivata",
+      "aiGenerateSuccess": "Configurazione della regola generata dall’AI",
+      "aiGenerateFailed": "Generazione non riuscita. Riprovare."
+    }
+  },
+  "workType": {
+    "title": "Gestione mansioni",
+    "searchPlaceholder": "Cercare per nome o codice della mansione",
+    "filter": {
+      "all": "Tutti i reparti",
+      "processing": "Reparto lavorazione",
+      "logistics": "Reparto logistica",
+      "quality": "Reparto controllo qualità",
+      "management": "Direzione"
+    },
+    "stats": {
+      "total": "Totale mansioni",
+      "active": "Attivo",
+      "departments": "Numero di reparti"
+    },
+    "empty": {
+      "noWorkTypes": "Nessuna mansione",
+      "hint": "Toccare «+» in basso a destra per aggiungere una mansione"
+    },
+    "add": "Aggiungere mansione",
+    "edit": "Modificare mansione",
+    "form": {
+      "name": "Nome della mansione",
+      "namePlaceholder": "Es.: addetto al taglio",
+      "code": "Codice mansione",
+      "codePlaceholder": "Es.: WT001",
+      "department": "Reparto",
+      "hourlyRate": "Tariffa oraria (¥/ora)",
+      "hourlyRatePlaceholder": "Es.: 25",
+      "overtimeRate": "Tariffa straordinari (¥/ora)",
+      "overtimeRatePlaceholder": "Es.: 37,5",
+      "description": "Descrizione",
+      "descriptionPlaceholder": "Descrizione della mansione",
+      "skillLevel": "Livello di competenza richiesto",
+      "isActive": "Attivo"
+    },
+    "departments": {
+      "processing": "Reparto lavorazione",
+      "logistics": "Reparto logistica",
+      "quality": "Reparto controllo qualità",
+      "management": "Direzione",
+      "other": "Altro"
+    },
+    "skillLevels": {
+      "entry": "Base",
+      "intermediate": "Intermedio",
+      "advanced": "Avanzato",
+      "expert": "Esperto"
+    },
+    "labels": {
+      "department": "Reparto: {{dept}}",
+      "hourlyRate": "Tariffa oraria: ¥{{rate}}",
+      "overtimeRate": "Straordinario: ¥{{rate}}",
+      "skillLevel": "Livello: {{level}}"
+    },
+    "messages": {
+      "requiredFields": "Inserire nome della mansione, reparto e tariffa oraria",
+      "updateSuccess": "Mansione aggiornata",
+      "createSuccess": "Mansione creata",
+      "deleteConfirm": "Eliminare la mansione «{{name}}»?",
+      "deleteSuccess": "Mansione eliminata",
+      "statusEnabled": "Mansione attivata",
+      "statusDisabled": "Mansione disattivata"
+    }
+  },
+  "materialSpec": {
+    "title": "Specifiche delle materie prime",
+    "searchPlaceholder": "Cercare per nome o codice della specifica",
+    "stats": {
+      "total": "Specifiche totali",
+      "active": "Attivo",
+      "categories": "Categorie"
+    },
+    "empty": {
+      "noSpecs": "Nessuna specifica per le materie prime",
+      "hint": "Toccare «+» in basso a destra per aggiungere una specifica"
+    },
+    "add": "Aggiungere specifica",
+    "edit": "Modificare specifica",
+    "form": {
+      "materialType": "Tipo di materia prima",
+      "materialTypePlaceholder": "Selezionare il tipo di materia prima",
+      "specName": "Nome della specifica",
+      "specNamePlaceholder": "Es.: extra grande",
+      "specCode": "Codice della specifica",
+      "minWeight": "Peso minimo (kg)",
+      "minWeightPlaceholder": "Es.: 1,5",
+      "maxWeight": "Peso massimo (kg)",
+      "maxWeightPlaceholder": "Es.: 2,5",
+      "unitPrice": "Prezzo unitario (¥/kg)",
+      "unitPricePlaceholder": "Es.: 45",
+      "notes": "Note"
+    },
+    "labels": {
+      "weight": "{{min}}-{{max}}kg",
+      "price": "¥{{price}}/kg",
+      "material": "Materia prima: {{name}}"
+    },
+    "messages": {
+      "requiredFields": "Selezionare il tipo di materia prima e inserire il nome della specifica",
+      "updateSuccess": "Specifica aggiornata",
+      "createSuccess": "Specifica creata",
+      "deleteConfirm": "Eliminare la specifica «{{name}}»?",
+      "deleteSuccess": "Specifica eliminata"
+    }
+  },
+  "disposal": {
+    "title": "Gestione del registro degli scarti",
+    "searchPlaceholder": "Cercare per numero di lotto o addetto",
+    "filter": {
+      "all": "Tutti",
+      "quality": "Problema di qualità",
+      "expired": "Scaduto",
+      "damaged": "Danneggiato",
+      "other": "Altro"
+    },
+    "stats": {
+      "total": "Totale registrazioni",
+      "thisMonth": "Questo mese",
+      "totalQuantity": "Quantità totale scartata"
+    },
+    "empty": {
+      "noRecords": "Nessuno scarto registrato",
+      "hint": "Registrare gli scarti dopo un controllo qualità con esito negativo"
+    },
+    "detail": "Dettagli dello scarto",
+    "form": {
+      "batchNumber": "Numero di lotto",
+      "disposalType": "Tipo di scarto",
+      "reason": "Motivo dello scarto",
+      "quantity": "Quantità scartata",
+      "unit": "Unità",
+      "handler": "Addetto",
+      "disposalDate": "Data dello scarto",
+      "notes": "Note",
+      "photos": "Foto"
+    },
+    "types": {
+      "quality": "Problema di qualità",
+      "expired": "Scaduto",
+      "damaged": "Danneggiato",
+      "contaminated": "Contaminazione",
+      "other": "Altro"
+    },
+    "labels": {
+      "batch": "Lotto: {{number}}",
+      "type": "Tipo: {{type}}",
+      "quantity": "Quantità: {{qty}} {{unit}}",
+      "handler": "Addetto: {{name}}",
+      "date": "Data: {{date}}"
+    },
+    "messages": {
+      "loadFailed": "Caricamento non riuscito",
+      "deleteConfirm": "Eliminare questa registrazione di scarto?",
+      "deleteSuccess": "Registrazione eliminata"
+    }
+  },
+  "sop": {
+    "title": "Configurazione SOP",
+    "searchPlaceholder": "Cercare per nome o codice SOP",
+    "filter": {
+      "all": "Tutti",
+      "production": "Produzione",
+      "quality": "Controllo qualità",
+      "safety": "Sicurezza",
+      "maintenance": "Manutenzione"
+    },
+    "stats": {
+      "total": "Totale SOP",
+      "active": "Attivo",
+      "categories": "Categorie"
+    },
+    "empty": {
+      "noSops": "Nessuna SOP",
+      "hint": "Toccare «+» in basso a destra per creare una SOP"
+    },
+    "create": "Creare SOP",
+    "edit": "Modificare SOP",
+    "view": "Vedere SOP",
+    "form": {
+      "name": "Nome SOP",
+      "namePlaceholder": "Es.: confezionamento del prodotto",
+      "code": "Codice SOP",
+      "codePlaceholder": "Es.: SOP-001",
+      "category": "Categoria",
+      "version": "Versione",
+      "effectiveDate": "Data di entrata in vigore",
+      "steps": "Passaggi operativi",
+      "addStep": "Aggiungere passaggio",
+      "stepTitle": "Passaggio {{number}}",
+      "stepDescription": "Descrizione del passaggio",
+      "stepPhoto": "Foto del passaggio",
+      "notes": "Note"
+    },
+    "categories": {
+      "production": "Produzione",
+      "quality": "Controllo qualità",
+      "safety": "Sicurezza",
+      "maintenance": "Manutenzione",
+      "cleaning": "Pulizia",
+      "emergency": "Emergenza",
+      "other": "Altro"
+    },
+    "labels": {
+      "code": "Codice: {{code}}",
+      "version": "Versione: {{version}}",
+      "steps": "{{count}} passaggi",
+      "steps_one": "{{count}} passaggio",
+      "steps_other": "{{count}} passaggi",
+      "effectiveDate": "In vigore dal {{date}}"
+    },
+    "messages": {
+      "requiredFields": "Inserire nome e categoria della SOP",
+      "updateSuccess": "SOP aggiornata",
+      "createSuccess": "SOP creata",
+      "deleteConfirm": "Eliminare la SOP «{{name}}»?",
+      "deleteSuccess": "SOP eliminata",
+      "statusEnabled": "SOP attivata",
+      "statusDisabled": "SOP disattivata"
+    }
+  },
+  "whitelist": {
+    "title": "Gestione dell’elenco di autorizzazione",
+    "searchPlaceholder": "Cercare per cellulare o nome",
+    "stats": {
+      "total": "Totale",
+      "unused": "Non utilizzato",
+      "used": "Utilizzato"
+    },
+    "empty": {
+      "noWhitelist": "Nessuna voce nell’elenco di autorizzazione",
+      "hint": "Toccare il pulsante «+» in basso a destra per aggiungere una voce all’elenco"
+    },
+    "add": "Aggiungere voce",
+    "edit": "Modificare voce",
+    "batchAdd": "Aggiungere più voci",
+    "form": {
+      "phone": "Numero di cellulare",
+      "phonePlaceholder": "Es.: 13800138000",
+      "name": "Nome e cognome",
+      "namePlaceholder": "Es.: Mario Rossi",
+      "role": "Ruolo preassegnato",
+      "department": "Reparto preassegnato",
+      "notes": "Note",
+      "notesPlaceholder": "Note facoltative"
+    },
+    "batchForm": {
+      "title": "Aggiungere più voci all’elenco di autorizzazione",
+      "description": "Un numero di cellulare per riga. Formato: cellulare,nome,ruolo",
+      "example": "Esempio:\n13800138000,Zhang San,Operatore\n13800138001,Li Si,Amministratore di reparto",
+      "textareaPlaceholder": "Inserire qui…",
+      "parse": "Analizzare",
+      "preview": "Anteprima ({{count}} voci)",
+      "preview_one": "Anteprima ({{count}} voce)",
+      "preview_other": "Anteprima ({{count}} voci)",
+      "import": "Importare"
+    },
+    "labels": {
+      "unused": "Non utilizzato",
+      "used": "Già utilizzato ({{username}})",
+      "role": "Ruolo: {{role}}",
+      "department": "Reparto: {{dept}}"
+    },
+    "messages": {
+      "phoneRequired": "Inserire il numero di cellulare",
+      "invalidPhone": "Formato del numero di telefono non valido",
+      "updateSuccess": "Elenco di autorizzazione aggiornato",
+      "createSuccess": "Voce aggiunta all’elenco di autorizzazione",
+      "batchSuccess": "Aggiunta in blocco completata. Totale: {{count}} voci.",
+      "batchSuccess_one": "Aggiunta in blocco completata. Totale: {{count}} voce.",
+      "batchSuccess_other": "Aggiunta in blocco completata. Totale: {{count}} voci.",
+      "deleteConfirm": "Eliminare il numero di cellulare «{{phone}}»?",
+      "deleteSuccess": "Voce rimossa dall’elenco di autorizzazione",
+      "parseSuccess": "Analisi completata. Totale: {{count}} voci valide.",
+      "parseSuccess_one": "Analisi completata. Totale: {{count}} voce valida.",
+      "parseSuccess_other": "Analisi completata. Totale: {{count}} voci valide.",
+      "parseFailed": "Analisi non riuscita. Controllare il formato."
+    }
+  },
+  "entityExport": {
+    "title": "Importazione ed esportazione dei dati",
+    "selectDataType": "Selezionare il tipo di dati",
+    "selectOperation": "Selezionare un’operazione",
+    "operationPreview": "Anteprima dell’operazione",
+    "dataType": "Tipo di dati:",
+    "operationType": "Tipo di operazione:",
+    "entities": {
+      "customer": "Cliente",
+      "supplier": "Fornitore",
+      "equipment": "Attrezzatura",
+      "user": "Utente",
+      "materialType": "Tipo di materia prima"
+    },
+    "entityDescriptions": {
+      "customer": "Dati del cliente: codice, nome, recapiti, condizioni di pagamento ecc.",
+      "supplier": "Dati del fornitore: codice, nome, materie fornite, tempi di consegna ecc.",
+      "equipment": "Dati dell’attrezzatura: codice, modello, produttore, stato di manutenzione ecc.",
+      "user": "Dati dell’utente: nome utente, ruolo, reparto, retribuzione ecc.",
+      "materialType": "Tipo di materia prima: codice, nome, categoria, unità di misura ecc."
+    },
+    "operations": {
+      "export": "Esportare dati",
+      "template": "Scaricare il modello",
+      "import": "Importare in blocco"
+    },
+    "operationHints": {
+      "export": "• Esportare tutti i dati correnti in un file Excel",
+      "template": "• Scaricare il modello vuoto, compilarlo e importare i dati in blocco",
+      "import": "• Caricare il file Excel compilato per importare i dati in blocco"
+    },
+    "buttons": {
+      "execute": "Eseguire",
+      "processing": "Elaborazione in corso…",
+      "viewLater": "Vedere più tardi",
+      "share": "Condividere il file",
+      "shareTemplate": "Condividere il modello",
+      "close": "Chiudere"
+    },
+    "messages": {
+      "noFactory": "Impossibile recuperare i dati dello stabilimento. Accedere di nuovo.",
+      "exportSuccess": "Esportazione riuscita",
+      "exportSuccessDetail": "Dati esportati per {{entity}}\n\nDimensione del file: {{size}} KB",
+      "exportSaved": "Dati esportati per {{entity}}\n\nFile salvato in: {{path}}",
+      "downloadSuccess": "Scaricamento riuscito",
+      "downloadSuccessDetail": "Modello di importazione scaricato per {{entity}}",
+      "templateSaved": "Modello salvato in: {{path}}",
+      "importSuccess": "Importazione riuscita",
+      "importSuccessDetail": "Importati {{count}} record per {{entity}}",
+      "importSuccessDetail_one": "Importato {{count}} record per {{entity}}",
+      "importSuccessDetail_other": "Importati {{count}} record per {{entity}}",
+      "exportFailed": "Esportazione non riuscita",
+      "exportError": "Errore durante l’esportazione dei dati. Riprovare.",
+      "downloadFailed": "Scaricamento non riuscito",
+      "downloadError": "Errore durante lo scaricamento del modello. Riprovare.",
+      "importFailed": "Importazione non riuscita",
+      "importError": "Errore durante l’importazione dei dati. Riprovare.",
+      "shareFailed": "Condivisione non riuscita",
+      "shareError": "Impossibile condividere il file. Riprovare più tardi.",
+      "noFile": "Nessun file selezionato",
+      "fileTooLarge": "File troppo grande",
+      "fileSizeLimit": "Il file non deve superare 10 MB. Suddividere i dati in più importazioni.",
+      "downloadFailed2": "Scaricamento non riuscito. Codice HTTP: {{status}}",
+      "processingWait": "Elaborazione in corso. Attendere…"
+    },
+    "importResult": {
+      "title": "Risultato dell’importazione",
+      "total": "Totale: {{count}} voci",
+      "total_one": "Totale: {{count}} voce",
+      "total_other": "Totale: {{count}} voci",
+      "success": "Riuscite: {{count}}",
+      "success_one": "Riuscite: {{count}} voce",
+      "success_other": "Riuscite: {{count}} voci",
+      "failed": "Non riuscite: {{count}}",
+      "failed_one": "Non riuscite: {{count}} voce",
+      "failed_other": "Non riuscite: {{count}} voci",
+      "failureDetails": "Dettagli degli errori:",
+      "row": "Riga {{number}}"
+    }
+  },
+  "qualityAnalysis": {
+    "title": "Analisi della qualità",
+    "loadFailed": "Impossibile caricare i dati sulla qualità",
+    "noTrendData": "Nessun dato sull’andamento",
+    "dayUnit": "giorno",
+    "last7DaysTrend": "Andamento degli ultimi 7 giorni",
+    "days": "{{count}} giorni",
+    "days_one": "{{count}} giorno",
+    "days_other": "{{count}} giorni",
+    "averagePassRate": "Percentuale media di conformità",
+    "totalInspections": "Totale controlli",
+    "passedBatches": "Lotti conformi",
+    "failedBatches": "Lotti non conformi",
+    "passRateTrend": "Andamento della percentuale di conformità",
+    "detailedStats": "Statistiche dettagliate",
+    "totalSampleSize": "Totale campioni",
+    "passCount": "Conformi",
+    "failCount": "Non conformi",
+    "conditionalPass": "Conformità con riserva"
+  },
+  "aiCostAnalysis": {
+    "title": "Analisi dei costi",
+    "timeRange": "Intervallo temporale",
+    "startDate": "Data di inizio",
+    "endDate": "Data di fine",
+    "last7Days": "Ultimi 7 giorni",
+    "last30Days": "Ultimi 30 giorni",
+    "last90Days": "Ultimi 90 giorni",
+    "analysisDimension": "Dimensione di analisi",
+    "overallAnalysis": "Analisi globale",
+    "dailyAnalysis": "Analisi giornaliera",
+    "weeklyAnalysis": "Analisi settimanale",
+    "realtimeStreaming": "Risposta in streaming",
+    "streamingOnHint": "Con questa opzione attiva, l’analisi AI viene mostrata in tempo reale",
+    "streamingOffHint": "Con questa opzione disattivata, viene mostrato il risultato completo quando è disponibile",
+    "startAnalysis": "Avviare l’analisi",
+    "analyzing": "Analisi in corso…",
+    "startingAnalysis": "Avvio dell’analisi…",
+    "aiThinkingProcess": "Elaborazione dell’AI",
+    "aiAnswering": "Risposta dell’AI in corso…",
+    "analysisResult": "Risultato dell'analisi",
+    "quota": "Quota residua: {{remaining}}/{{total}}",
+    "responseTime": "Tempo di risposta: {{time}} ms{{cached}}",
+    "cached": "In cache",
+    "noResult": "Nessun risultato dell'analisi",
+    "analysisFailed": "Analisi non riuscita. Riprovare più tardi.",
+    "networkError": "Errore di rete. Controllare la connessione.",
+    "quickMode": "Modalità rapida",
+    "deepMode": "Analisi approfondita",
+    "estimated": "Previsto"
+  },
+  "aiSettings": {
+    "title": "Impostazioni dell’analisi AI",
+    "loading": "Caricamento delle impostazioni…",
+    "quota": {
+      "title": "📊 Quota di utilizzo",
+      "weeklyLimit": "Limite settimanale: {{count}} utilizzi",
+      "weeklyLimit_one": "Limite settimanale: {{count}} utilizzo",
+      "weeklyLimit_other": "Limite settimanale: {{count}} utilizzi",
+      "quotaHint": "* La quota è gestita dagli amministratori della piattaforma. Gli amministratori di stabilimento non possono modificarla.",
+      "weeklyUsed": "Utilizzi della settimana:",
+      "remaining": "Residuo:",
+      "times": "{{count}} volte",
+      "times_one": "{{count}} volta",
+      "times_other": "{{count}} volte",
+      "resetHint": "* Ripristino automatico ogni lunedì alle 00:00"
+    },
+    "basic": {
+      "title": "🔧 Impostazioni di base",
+      "enableAI": "Attivare l’analisi AI",
+      "enableHint": "Se disattivata, l’analisi AI non sarà disponibile per i dipendenti",
+      "tone": "Tono",
+      "goal": "Obiettivo dell'analisi",
+      "detailLevel": "Livello di dettaglio"
+    },
+    "tones": {
+      "professional": "Professionale",
+      "professionalDesc": "Usare una terminologia di settore precisa e obiettiva",
+      "friendly": "Amichevole",
+      "friendlyDesc": "Usare un linguaggio chiaro e cordiale",
+      "concise": "Conciso",
+      "conciseDesc": "Andare al punto con poche parole"
+    },
+    "goals": {
+      "costOptimization": "Ottimizzazione dei costi",
+      "costOptimizationDesc": "Concentrarsi sul controllo dei costi e sul miglioramento dell’efficienza",
+      "qualityImprovement": "Miglioramento della qualità",
+      "qualityImprovementDesc": "Concentrarsi sul controllo della qualità e sulle proposte di miglioramento",
+      "efficiencyBoost": "Miglioramento dell’efficienza",
+      "efficiencyBoostDesc": "Concentrarsi sull’ottimizzazione dei processi e sul miglioramento dell’efficienza",
+      "comprehensive": "Analisi complessiva",
+      "comprehensiveDesc": "Analisi completa di tutti gli indicatori"
+    },
+    "detailLevels": {
+      "simple": "Sintetico",
+      "simpleDesc": "Conclusioni essenziali per una lettura rapida",
+      "standard": "Standard",
+      "standardDesc": "Conclusioni e dati principali (consigliato)",
+      "detailed": "Dettagliato",
+      "detailedDesc": "Analisi approfondita con tutti i dati di supporto"
+    },
+    "industry": {
+      "title": "📊 Parametri di riferimento del settore",
+      "description": "L’AI usa questi parametri per valutare se la struttura dei costi è adeguata",
+      "laborCost": "Percentuale di riferimento del costo del personale",
+      "equipmentUtilization": "Obiettivo di utilizzo delle attrezzature",
+      "profitMargin": "Obiettivo del margine di profitto",
+      "percentage": "%"
+    },
+    "custom": {
+      "title": "✏️ Istruzioni personalizzate (facoltative)",
+      "description": "Aggiungere requisiti da applicare a ogni analisi AI",
+      "label": "Requisiti di analisi personalizzati",
+      "placeholder": "Es.: concentrarsi sul risparmio energetico, sulla riduzione delle emissioni e sull’impatto ambientale"
+    },
+    "usage": {
+      "title": "📈 Statistiche di utilizzo della settimana",
+      "totalCalls": "Totale chiamate",
+      "analysisRequests": "Richieste di analisi",
+      "questions": "Numero di domande di approfondimento",
+      "byUser": "Per utente:",
+      "userTimes": "{{count}} volte",
+      "userTimes_one": "{{count}} volta",
+      "userTimes_other": "{{count}} volte"
+    },
+    "buttons": {
+      "save": "Salvare impostazioni"
+    },
+    "messages": {
+      "loadFailed": "Caricamento delle impostazioni non riuscito",
+      "saveSuccess": "Impostazioni salvate",
+      "saveFailed": "Salvataggio non riuscito"
+    }
+  },
+  "createPlan": {
+    "title": "Creare un piano di produzione",
+    "planType": "Tipo di piano",
+    "inventoryProduction": "Produrre con le scorte",
+    "useExistingMaterials": "Utilizzare le materie prime disponibili",
+    "futurePlan": "Piano futuro",
+    "pendingMaterials": "Materie prime da assegnare",
+    "productTypeRequired": "Tipo di prodotto *",
+    "selectProductType": "Selezionare un tipo di prodotto",
+    "selectProductTypePlaceholder": "Selezionare un tipo di prodotto",
+    "noProductTypes": "Nessun tipo di prodotto",
+    "plannedQuantityRequired": "Quantità pianificata *",
+    "enterValidQuantity": "Inserire una quantità valida",
+    "enterQuantity": "Inserire una quantità",
+    "plannedDateRequired": "Data del piano *",
+    "selectPlanDate": "Selezionare la data del piano",
+    "today": "Oggi",
+    "tomorrow": "Domani",
+    "daysLater": "Tra {{days}} giorni",
+    "customerOrderOptional": "Numero dell’ordine cliente (facoltativo)",
+    "enterCustomerOrder": "Inserire il numero dell’ordine cliente",
+    "notesOptional": "Note (facoltative)",
+    "enterNotes": "Inserire le note",
+    "createPlanBtn": "Creare piano",
+    "creating": "Creazione in corso…",
+    "createSuccess": "Piano di produzione creato",
+    "createFailed": "Creazione del piano di produzione non riuscita",
+    "networkError": "Errore di rete. Riprovare più tardi."
+  },
+  "equipmentManagement": {
+    "title": "Gestione delle attrezzature",
+    "searchPlaceholder": "Cercare per nome o codice dell’attrezzatura…",
+    "filters": {
+      "all": "Tutti"
+    },
+    "empty": {
+      "title": "Nessuna attrezzatura"
+    },
+    "info": {
+      "type": "Tipo",
+      "location": "Posizione",
+      "model": "Modello",
+      "operator": "Operatore"
+    },
+    "actions": {
+      "create": "Aggiungere attrezzatura",
+      "status": "Stato",
+      "detail": "Dettagli"
+    },
+    "statusMenu": {
+      "running": "In funzione",
+      "maintenance": "In manutenzione",
+      "inactive": "Disattivato"
+    },
+    "dialogs": {
+      "createTitle": "Aggiungere attrezzatura",
+      "editTitle": "Modificare attrezzatura",
+      "deleteTitle": "Eliminare attrezzatura",
+      "deleteMessage": "Eliminare questa attrezzatura? L’operazione è irreversibile.",
+      "fields": {
+        "name": "Nome dell’attrezzatura",
+        "code": "Codice dell’attrezzatura",
+        "model": "Modello",
+        "location": "Posizione",
+        "operator": "Operatore",
+        "selectOperator": "Selezionare l’operatore",
+        "loadingOperators": "Caricamento in corso…",
+        "noOperator": "Nessun operatore",
+        "notes": "Note"
+      },
+      "buttons": {
+        "cancel": "Annullare",
+        "create": "Creare",
+        "save": "Salvare",
+        "delete": "Eliminare"
+      }
+    },
+    "messages": {
+      "loadFailed": "Caricamento non riuscito",
+      "factoryIdError": "Impossibile recuperare le informazioni sullo stabilimento"
+    }
+  },
+  "schemaConfig": {
+    "title": "Centro di configurazione dei moduli",
+    "subtitle": "Configurare e gestire i modelli di modulo",
+    "stats": {
+      "total": "Tipi di modulo",
+      "configured": "Configurato",
+      "fieldCount": "Totale campi"
+    },
+    "entityTypes": {
+      "QUALITY_CHECK": "Modulo di controllo qualità",
+      "MATERIAL_BATCH": "Lotto di materia prima",
+      "PROCESSING_BATCH": "Lotto di produzione",
+      "SHIPMENT": "Documento di spedizione",
+      "EQUIPMENT": "Informazioni sulle attrezzature",
+      "DISPOSAL_RECORD": "Registro degli scarti",
+      "PRODUCT_TYPE": "Tipo di prodotto",
+      "PRODUCTION_PLAN": "Piano di produzione",
+      "SCALE_DEVICE": "Dispositivo di pesatura",
+      "SCALE_PROTOCOL": "Protocollo di pesatura",
+      "ISAPI_DEVICE": "Dispositivo ISAPI",
+      "RAW_MATERIAL_TYPE": "Tipo di materia prima",
+      "PURCHASE_ORDER": "Ordine di acquisto"
+    },
+    "actions": {
+      "preview": "Vedere anteprima",
+      "configure": "Configurare",
+      "aiAdd": "Aggiungere con l’AI",
+      "aiModify": "Modificare con l’AI"
+    },
+    "tabs": {
+      "fields": "Elenco dei campi",
+      "form": "Anteprima del modulo",
+      "analyze": "Analisi AI"
+    },
+    "preview": {
+      "title": "Configurazione: {{name}}",
+      "fieldCount": "Totale: {{count}} campi",
+      "fieldCount_one": "Totale: {{count}} campo",
+      "fieldCount_other": "Totale: {{count}} campi",
+      "formPreviewHint": "L’aspetto del modulo effettivo può differire leggermente dall’anteprima"
+    },
+    "fieldList": {
+      "required": "Obbligatorio",
+      "type": "Tipo",
+      "component": "Componente"
+    },
+    "analyze": {
+      "title": "Analisi del modulo con l’AI",
+      "noSchema": "Selezionare prima il tipo di modulo da analizzare",
+      "failed": "Analisi non riuscita",
+      "failedMessage": "Errore durante l’analisi con l’AI. Riprovare più tardi.",
+      "overallScore": "Punteggio complessivo",
+      "usability": "Facilità d’uso",
+      "validation": "Completezza delle convalide",
+      "completeness": "Completezza dei campi",
+      "structure": "Qualità della struttura",
+      "summary": "Sintesi della valutazione",
+      "suggestions": "Suggerimenti di ottimizzazione ({{count}})",
+      "suggestions_one": "Suggerimenti di ottimizzazione ({{count}})",
+      "suggestions_other": "Suggerimenti di ottimizzazione ({{count}})",
+      "expectedBenefit": "Beneficio atteso",
+      "applySelected": "Applicare ({{count}})",
+      "applySelected_one": "Applicare la selezione ({{count}})",
+      "applySelected_other": "Applicare la selezione ({{count}})",
+      "reanalyze": "Ripetere l’analisi",
+      "empty": "Toccare il pulsante qui sotto per far analizzare la struttura del modulo all’AI e ricevere suggerimenti",
+      "start": "Avviare analisi AI",
+      "priority": {
+        "high": "Priorità alta",
+        "medium": "Priorità media",
+        "low": "Priorità bassa"
+      },
+      "type": {
+        "add_field": "Aggiungere un campo",
+        "modify_field": "Modificare un campo",
+        "remove_field": "Eliminare un campo",
+        "reorder": "Riordinare i campi",
+        "validation": "Migliorare la convalida"
+      },
+      "applySuccess": "Miglioramenti applicati",
+      "applySuccessMessage": "Applicati {{count}} suggerimenti di ottimizzazione",
+      "applySuccessMessage_one": "Applicato {{count}} suggerimento di ottimizzazione",
+      "applySuccessMessage_other": "Applicati {{count}} suggerimenti di ottimizzazione",
+      "applyFailed": "Impossibile applicare i miglioramenti",
+      "applyFailedMessage": "Errore durante l’applicazione dei miglioramenti suggeriti"
+    },
+    "editField": {
+      "title": "Modificare il campo",
+      "fieldTitle": "Titolo del campo",
+      "fieldTitlePlaceholder": "Inserire il nome da visualizzare per il campo",
+      "required": "Obbligatorio",
+      "delete": "Eliminare",
+      "save": "Salvare",
+      "deleteConfirm": "Eliminare questo campo?",
+      "deleteSuccess": "Campo eliminato",
+      "saveSuccess": "Campo aggiornato",
+      "saveFailed": "Salvataggio non riuscito"
+    },
+    "aiModify": {
+      "title": "Modificare i campi con l’AI",
+      "description": "Descrivere le modifiche da apportare",
+      "placeholder": "Es.: impostare l’intervallo di temperatura da −20 a 40 gradi",
+      "execute": "Applicare modifiche",
+      "enterDescription": "Descrivere la modifica",
+      "examples": "Esempi di modifica:",
+      "example1": "Rendere obbligatorio il campo Quantità",
+      "example2": "Impostare l’intervallo di temperatura da 0 a 100",
+      "example3": "Aggiungere un’indicazione dell’unità al campo Peso",
+      "success": "Modifiche applicate",
+      "successMessage": "Il modulo è stato aggiornato come richiesto",
+      "failed": "Modifica non riuscita",
+      "failedMessage": "Errore durante la modifica con l’AI. Riprovare."
+    },
+    "aiAdd": {
+      "title": "Aggiungere campi con l’AI",
+      "description": "Descrivere i campi da aggiungere",
+      "placeholder": "Es.: aggiungere un campo numerico per la temperatura di trasporto, da −30 a 30 gradi",
+      "generate": "Generare i campi",
+      "previewTitle": "Anteprima dei campi generati ({{count}})",
+      "previewTitle_one": "Anteprima dei campi generati ({{count}})",
+      "previewTitle_other": "Anteprima dei campi generati ({{count}})",
+      "save": "Salvare nel modulo",
+      "reject": "L’AI non può elaborare questa richiesta",
+      "rejectReason": "Motivo del rifiuto",
+      "suggestion": "Operazioni suggerite",
+      "justificationLabel": "Spiegare perché è ancora necessario aggiungere il campo",
+      "retry": "Riprovare",
+      "success": "Aggiunta completata",
+      "successMessage": "Aggiunti {{count}} nuovi campi",
+      "successMessage_one": "Aggiunto {{count}} nuovo campo",
+      "successMessage_other": "Aggiunti {{count}} nuovi campi"
+    },
+    "version": {
+      "title": "Cronologia delle versioni",
+      "current": "Versione corrente",
+      "rollback": "Ripristinare versione"
+    },
+    "messages": {
+      "loadFailed": "Caricamento non riuscito",
+      "saveFailed": "Salvataggio non riuscito",
+      "saveSuccess": "Dati salvati"
+    }
+  }
+}

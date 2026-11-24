@@ -1,3 +1,4 @@
+import { getIntlLocale } from '../../i18n/formatting';
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { View, StyleSheet, ScrollView, RefreshControl } from 'react-native';
 import {
@@ -396,7 +397,7 @@ function DepartmentAttendanceContent({ capturedUser, actorKey: renderActorKey }:
                 onPress={() => setShowDatePicker(true)}
                 style={styles.dateChip}
               >
-                {selectedDate.toLocaleDateString('zh-CN')}
+                {selectedDate.toLocaleDateString(getIntlLocale())}
               </Chip>
 
               {/* 快捷日期 */}
@@ -519,7 +520,7 @@ function DepartmentAttendanceContent({ capturedUser, actorKey: renderActorKey }:
                   </DataTable.Cell>
                   <DataTable.Cell>
                     {record.clockInTime
-                      ? new Date(record.clockInTime).toLocaleTimeString('zh-CN', {
+                      ? new Date(record.clockInTime).toLocaleTimeString(getIntlLocale(), {
                           hour: '2-digit',
                           minute: '2-digit',
                         })
@@ -527,7 +528,7 @@ function DepartmentAttendanceContent({ capturedUser, actorKey: renderActorKey }:
                   </DataTable.Cell>
                   <DataTable.Cell>
                     {record.clockOutTime
-                      ? new Date(record.clockOutTime).toLocaleTimeString('zh-CN', {
+                      ? new Date(record.clockOutTime).toLocaleTimeString(getIntlLocale(), {
                           hour: '2-digit',
                           minute: '2-digit',
                         })

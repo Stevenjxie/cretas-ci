@@ -1,3 +1,4 @@
+import { getIntlLocale } from '../../i18n/formatting';
 import React, { useState, useCallback, useMemo } from 'react';
 import {
   View,
@@ -182,7 +183,7 @@ export default function MaterialConsumptionHistoryScreen() {
 
   const formatDate = (dateStr: string) => {
     const date = new Date(dateStr);
-    return date.toLocaleString('zh-CN', {
+    return date.toLocaleString(getIntlLocale(), {
       month: '2-digit',
       day: '2-digit',
       hour: '2-digit',

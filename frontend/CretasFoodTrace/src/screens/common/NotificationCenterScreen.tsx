@@ -14,6 +14,7 @@
  * @since 2025-12-31
  */
 
+import { getIntlLocale } from '../../i18n/formatting';
 import React, { useState, useCallback, useEffect } from 'react';
 import {
   View,
@@ -281,7 +282,7 @@ export default function NotificationCenterScreen() {
     if (minutes < 60) return `${minutes}分钟前`;
     if (hours < 24) return `${hours}小时前`;
     if (days < 7) return `${days}天前`;
-    return date.toLocaleDateString('zh-CN');
+    return date.toLocaleDateString(getIntlLocale());
   };
 
   // 渲染通知项

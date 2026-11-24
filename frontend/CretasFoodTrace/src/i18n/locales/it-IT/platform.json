@@ -1,0 +1,8 @@
+{
+  "common": {
+    "sessionExpired": "Sessione scaduta. Accedere di nuovo."
+  },
+  "errors": {
+    "loadFailed": "Caricamento non riuscito"
+  }
+}

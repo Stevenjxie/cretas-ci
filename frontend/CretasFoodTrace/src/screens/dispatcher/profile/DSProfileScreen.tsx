@@ -28,7 +28,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useNavigation } from '@react-navigation/native';
 import { Ionicons, MaterialCommunityIcons, Feather } from '@expo/vector-icons';
-import { useLanguageStore, LANGUAGE_NAMES, type SupportedLanguage } from '../../../store/languageStore';
+import { useLanguageStore, LANGUAGE_NAMES } from '../../../store/languageStore';
 import { useAuthStore } from '../../../store/authStore';
 import { CommonActions } from '@react-navigation/native';
 import { appAlert } from '../../../components/ui/AppDialog';
@@ -185,7 +185,7 @@ export default function DSProfileScreen() {
   const { user } = useAuthStore();
   const [todayStats, setTodayStats] = useState<TodayStats>({ pendingApprovals: 0, processed: 0, transfers: 0, plans: 0 });
   const [metrics, setMetrics] = useState<PerformanceMetric[]>([]);
-  const { language, setLanguage } = useLanguageStore();
+  const { language, cycleLanguage } = useLanguageStore();
   const logout = useAuthStore((state) => state.logout);
 
   // Real profile from auth store
@@ -197,11 +197,6 @@ export default function DSProfileScreen() {
     hireDate: (user as any)?.hireDate || '-',
     tenure: '',
     avatar: (user?.fullName || '调').charAt(0),
-  };
-
-  const toggleLanguage = () => {
-    const newLang: SupportedLanguage = language === 'zh-CN' ? 'en-US' : 'zh-CN';
-    setLanguage(newLang);
   };
 
   // Load real stats from production-plans
@@ -313,7 +308,7 @@ export default function DSProfileScreen() {
   // 菜单项点击 - 处理跨 Tab 导航
   const handleMenuPress = (item: MenuItem) => {
     if (item.id === 'language') {
-      toggleLanguage();
+      cycleLanguage();
       return;
     }
     if (item.screen) {

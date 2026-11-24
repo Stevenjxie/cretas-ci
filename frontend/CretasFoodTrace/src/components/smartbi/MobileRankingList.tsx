@@ -1,3 +1,4 @@
+import { getIntlLocale } from '../../i18n/formatting';
 import React, { useCallback } from 'react';
 import { View, StyleSheet, FlatList, ListRenderItem } from 'react-native';
 import { Text, Surface } from 'react-native-paper';
@@ -119,7 +120,7 @@ function RankingListItem<T extends RankingItem>({
   // Format value
   const formattedValue = valueFormatter
     ? valueFormatter(value)
-    : `${valuePrefix}${value.toLocaleString('zh-CN')}${valueSuffix}`;
+    : `${valuePrefix}${value.toLocaleString(getIntlLocale())}${valueSuffix}`;
 
   // Determine bar color based on rank
   const barColor = rank <= 3

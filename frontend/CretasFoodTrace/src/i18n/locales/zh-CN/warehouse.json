@@ -508,7 +508,6 @@
   "outbound": {
     "title": "发货管理",
     "headerSubtitle": "待处理 {{pending}} 单 | 今日出库 {{weight}} kg",
-    "loading": "加载中...",
     "loadingData": "加载发货数据...",
     "notice": "按调度安排的发出时间排序，请优先处理紧急订单",
     "actions": {

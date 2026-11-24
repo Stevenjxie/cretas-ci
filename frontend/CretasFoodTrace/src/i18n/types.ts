@@ -4,16 +4,7 @@
  */
 import 'i18next';
 
-// 支持的语言
-export const SUPPORTED_LANGUAGES = ['zh-CN', 'en-US'] as const;
-export type SupportedLanguage = (typeof SUPPORTED_LANGUAGES)[number];
-export const DEFAULT_LANGUAGE: SupportedLanguage = 'zh-CN';
-
-// 语言显示名称
-export const LANGUAGE_NAMES: Record<SupportedLanguage, string> = {
-  'zh-CN': '简体中文',
-  'en-US': 'English',
-};
+export * from './locales';
 
 // 命名空间列表
 export const NAMESPACES = [
@@ -32,7 +23,6 @@ export const NAMESPACES = [
   'errors',
   'platform',
   'workshop',
-  'restaurant',
   'smartbi',
   'logistics',
   'voice',

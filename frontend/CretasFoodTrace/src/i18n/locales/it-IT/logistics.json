@@ -1,0 +1,23 @@
+{
+  "title": "Gestione logistica",
+  "shipment_overview": "Panoramica delle spedizioni",
+  "recent_shipments": "Spedizioni recenti",
+  "no_shipments": "Nessuna spedizione registrata",
+  "status": {
+    "pending": "Da spedire",
+    "shipped": "In transito",
+    "delivered": "Ricevuto",
+    "returned": "Reso"
+  },
+  "quick_action": {
+    "create_shipment": "Creare spedizione",
+    "shipment_list": "Elenco delle spedizioni",
+    "tracking": "Tracciare la spedizione"
+  },
+  "error": {
+    "load_failed": "Impossibile caricare i dati. Scorrere verso il basso per riprovare.",
+    "load_exception": "Errore durante il caricamento dei dati. Riprovare più tardi.",
+    "use_admin_module": "Creare le spedizioni dal modulo Gestione.",
+    "tracking_coming_soon": "Il tracciamento delle spedizioni sarà disponibile a breve."
+  }
+}

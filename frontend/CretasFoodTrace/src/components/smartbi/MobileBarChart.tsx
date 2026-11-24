@@ -1,3 +1,4 @@
+import { getIntlLocale } from '../../i18n/formatting';
 import React, { useMemo } from 'react';
 import { View, StyleSheet, ScrollView } from 'react-native';
 import { Text, Surface } from 'react-native-paper';
@@ -86,7 +87,7 @@ function HorizontalBarItem({
           {label}
         </Text>
         <Text style={horizontalStyles.value}>
-          {value.toLocaleString('zh-CN')}{suffix}
+          {value.toLocaleString(getIntlLocale())}{suffix}
         </Text>
       </View>
       <View style={horizontalStyles.barBackground}>

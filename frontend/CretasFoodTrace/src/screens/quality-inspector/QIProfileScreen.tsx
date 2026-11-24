@@ -10,7 +10,7 @@ import * as Application from 'expo-application';
 import { useTranslation } from 'react-i18next';
 
 import { useAuthStore } from '../../store/authStore';
-import { LANGUAGE_NAMES, type SupportedLanguage, useLanguageStore } from '../../store/languageStore';
+import { LANGUAGE_NAMES, useLanguageStore } from '../../store/languageStore';
 import { QI_COLORS, QualityInspectorStackParamList } from '../../types/qualityInspector';
 
 type NavigationProp = NativeStackNavigationProp<QualityInspectorStackParamList>;
@@ -20,13 +20,8 @@ export default function QIProfileScreen() {
   const navigation = useNavigation<NavigationProp>();
   const insets = useSafeAreaInsets();
   const { user, logout } = useAuthStore();
-  const { language, setLanguage } = useLanguageStore();
+  const { language, cycleLanguage } = useLanguageStore();
   const { t } = useTranslation('quality');
-
-  const toggleLanguage = () => {
-    const next: SupportedLanguage = language === 'zh-CN' ? 'en-US' : 'zh-CN';
-    setLanguage(next);
-  };
 
   const handleLogout = () => {
     const account = user?.fullName
@@ -64,7 +59,7 @@ export default function QIProfileScreen() {
       <View style={styles.menuCard}>
         <TouchableRipple
           style={styles.menuItem}
-          onPress={toggleLanguage}
+          onPress={cycleLanguage}
           borderless={false}
           accessibilityRole="button"
           accessibilityLabel="切换语言"

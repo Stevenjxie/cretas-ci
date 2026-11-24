@@ -1,0 +1,8 @@
+{
+  "error": {
+    "no_speech_detected": "Nessun parlato rilevato. Riprovare.",
+    "recognition_failed": "Controllare la connessione di rete e riprovare.",
+    "permission_required": "Consentire l’accesso al microfono per dettare.",
+    "service_connecting": "Connessione al servizio di riconoscimento vocale…"
+  }
+}

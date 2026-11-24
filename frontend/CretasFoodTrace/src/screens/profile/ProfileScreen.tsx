@@ -3,7 +3,7 @@ import { View, StyleSheet, ScrollView, Alert, TouchableOpacity } from 'react-nat
 import { Text, Avatar, List, Divider, Portal, Dialog, TextInput, HelperText, ActivityIndicator, Chip, Card } from 'react-native-paper';
 import { useAuthStore } from '../../store/authStore';
 import { useNavigation, CommonActions } from '@react-navigation/native';
-import { useLanguageStore, LANGUAGE_NAMES, type SupportedLanguage } from '../../store/languageStore';
+import { useLanguageStore, LANGUAGE_NAMES } from '../../store/languageStore';
 import { userApiClient } from '../../services/api/userApiClient';
 import { platformAPI } from '../../services/api/platformApiClient';
 import { NeoCard, NeoButton, ScreenWrapper, StatusBadge } from '../../components/ui';
@@ -20,13 +20,8 @@ const profileLogger = logger.createContextLogger('ProfileScreen');
 export default function ProfileScreen() {
   const { user, logout, getUserRole } = useAuthStore();
   const navigation = useNavigation();
-  const { language, setLanguage } = useLanguageStore();
+  const { language, cycleLanguage } = useLanguageStore();
   const { isScreenEnabled } = useFactoryFeatureStore();
-
-  const toggleLanguage = () => {
-    const newLang: SupportedLanguage = language === 'zh-CN' ? 'en-US' : 'zh-CN';
-    setLanguage(newLang);
-  };
 
   const [passwordDialogVisible, setPasswordDialogVisible] = useState(false);
   const [oldPassword, setOldPassword] = useState('');
@@ -283,7 +278,7 @@ export default function ProfileScreen() {
             <Text style={styles.sectionTitle}>更多功能</Text>
 
             {/* 语言切换 */}
-            <TouchableOpacity style={styles.settingItem} onPress={toggleLanguage}>
+            <TouchableOpacity style={styles.settingItem} onPress={cycleLanguage}>
                 <View style={styles.settingLeft}>
                     <List.Icon icon="translate" color="#9C27B0" />
                     <Text style={styles.settingText}>语言 / Language</Text>

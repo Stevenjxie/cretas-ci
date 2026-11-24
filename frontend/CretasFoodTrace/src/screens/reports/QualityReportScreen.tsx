@@ -1,3 +1,4 @@
+import { getIntlLocale } from '../../i18n/formatting';
 import React, { useState, useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import { View, StyleSheet, ScrollView, RefreshControl, Alert, TouchableOpacity } from 'react-native';
 import {
@@ -389,7 +390,7 @@ export default function QualityReportScreen() {
     const formatDetectedTime = (detectedAt: string) => {
       try {
         const date = new Date(detectedAt);
-        return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+        return date.toLocaleTimeString(getIntlLocale(), { hour: '2-digit', minute: '2-digit' });
       } catch {
         return detectedAt ?? '--:--';
       }

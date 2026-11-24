@@ -47,7 +47,7 @@ import { useLogin } from '../../hooks/useLogin';
 const APP_VERSION = Application.nativeApplicationVersion;
 import { getPostLoginRoute } from '../../utils/navigationHelper';
 import { useAuthStore } from '../../store/authStore';
-import { useLanguageStore, LANGUAGE_NAMES, type SupportedLanguage } from '../../store/languageStore';
+import { useLanguageStore, LANGUAGE_NAMES } from '../../store/languageStore';
 import { NeoButton, ScreenWrapper } from '../../components/ui';
 import { theme } from '../../theme';
 import { logger } from '../../utils/logger';
@@ -61,17 +61,12 @@ interface LoginScreenProps {
 
 // ========== 语言切换按钮组件 ==========
 const LanguageSwitchButton: React.FC<{ light?: boolean }> = ({ light = false }) => {
-  const { language, setLanguage } = useLanguageStore();
-
-  const toggleLanguage = () => {
-    const newLang: SupportedLanguage = language === 'zh-CN' ? 'en-US' : 'zh-CN';
-    setLanguage(newLang);
-  };
+  const { language, cycleLanguage } = useLanguageStore();
 
   return (
     <TouchableOpacity
       style={[styles.languageButton, light && styles.languageButtonLight]}
-      onPress={toggleLanguage}
+      onPress={cycleLanguage}
       activeOpacity={0.7}
     >
       <Ionicons
