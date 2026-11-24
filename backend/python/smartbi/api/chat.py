@@ -3279,13 +3279,14 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             _rl_active = False
             _rl_text_answer = None
             _rl_answer_charts = []
+            _rl_answer_blocks = None
             _upload_aggregate_answer = False
             _rl_result = None  # 已执行的精确计算，供最终正文核对。
             _rl_df = df
             _rl_fm = field_meta if 'field_meta' in locals() else None
             full_source = False
             from smartbi.services.upload_daily_ask import (
-                answer_upload_aggregate, grouped_daily_refusal, grouped_daily_request,
+                cached_upload_aggregate, grouped_daily_refusal, grouped_daily_request, upload_missing_field_blocks,
             )
 
             _grouped_daily = upload_grounding and grouped_daily_request(request.effective_query or "")
@@ -3328,8 +3329,12 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     row_cache_fields = {}
                     _rl_out = None
                     if upload_grounding and full_source and not chat_session_parent:
-                        _rl_out = answer_upload_aggregate(request.effective_query, _rl_df, _rl_fm, locale)
+                        _rl_out, direct_cache_fields = await cached_upload_aggregate(
+                            request.effective_query, _rl_df, _rl_fm, locale, cache_scope, row_upload_id, row_data_version,
+                        )
                         _upload_aggregate_answer = _rl_out is not None
+                        if _upload_aggregate_answer:
+                            row_cache_fields.update(direct_cache_fields)
                     if _rl_out is None and not _grouped_daily:
                         _rl_out = await _rl_answer(
                             request.effective_query, _rl_df, _rl_names(_rl_fm, _rl_df), _rl_llm,
@@ -3341,16 +3346,21 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                         _rl_out = grouped_daily_refusal(locale)
                         _upload_aggregate_answer = True
                     if _rl_out.kind == "refuse":
+                        refusal_blocks = upload_missing_field_blocks(
+                            _rl_out.missing, request.effective_query, _rl_df, _rl_fm, locale,
+                        ) if upload_grounding and full_source else None
                         for i in range(0, len(_rl_out.text), 60):
                             yield _sse_event("chunk", _rl_out.text[i:i + 60])
                         yield _sse_event("done", {
                             "success": True,
                             "answer": _rl_out.text,
                             "charts": [],
+                            **({"blocks": refusal_blocks} if refusal_blocks else {}),
                             "source": "field_metric_mismatch_refusal",
                             "processingTimeMs": int((time.time() - start_time) * 1000),
                         })
                         return
+                    _rl_answer_blocks = _rl_out.blocks
                     if _rl_out.kind == "text_listing":
                         _rl_text_answer = _rl_out.text
                     elif _rl_out.answer is not None:
@@ -3507,6 +3517,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                 ready_payload = {
                     "success": True,
                     "answer": _ready_text,
+                    **({"blocks": _rl_answer_blocks} if _rl_answer_blocks else {}),
                     **_ready_meta,
                     "processingTimeMs": int((time.time() - start_time) * 1000),
                 }

@@ -284,3 +284,40 @@ async def test_live_general_chat_rejects_generated_number_in_all_sse_frames(entr
         assert "仅分析非金额经营数据" in events["chunk"]
         assert not events["done"]["cacheHit"] and not events["done"]["cacheToken"]
     assert dangerous.await_count == 2
+
+
+async def test_upload_answer_blocks_cannot_replay_financial_results_after_revocation(entry, monkeypatch):
+    from tests.test_chart_insight_answer_cache import OTHER_FACTORY
+    from tests.test_general_analysis_answer_grounding import fields
+    from tests.test_weimei_retest_r4 import FakeConn, _Pool
+
+    client, policy = entry
+    rows = [
+        {"产品ID": "A01", "毛利金额元": 96170, "产量": 21},
+        {"产品ID": "B01", "毛利金额元": 70185, "产量": 32},
+    ]
+    class OwnedUpload(FakeConn):
+        async def fetchrow(self, sql, upload, factory):
+            assert "factory_id = $2" in sql
+            return {"id": upload} if (upload, factory) == (77, FACTORY) else None
+
+    pool = _Pool(OwnedUpload({77: (rows, fields(rows))}, []))
+    monkeypatch.setattr("smartbi.config.get_pg_pool", AsyncMock(return_value=pool))
+    monkeypatch.setattr("smartbi.services.template_rag.cosine_topk", AsyncMock(return_value=[]))
+    monkeypatch.setattr(chat, "_v2_writeback_bg", lambda *args, **kwargs: None)
+    auth = headers(role="viewer", stream=True)
+    path = "/api/chat/general-analysis-stream"
+    args = {"json": {"query": "按「产品ID」汇总「毛利金额元」", "sheet_id": "77"}, "headers": auth}
+    policy.allowed = True
+    permitted = dict(_events(await client.post(path, **args)))["done"]
+    values = [row[1]["value"] for row in permitted["blocks"]["items"][0]["rows"]]
+    assert values == [96170, 70185]
+    assert dict(_events(await client.post(path, **args)))["done"]["cacheHit"]
+    denied = await client.post(path, json=args["json"], headers=headers(OTHER_FACTORY, role="viewer", stream=True))
+    assert denied.status_code == 404 and "blocks" not in denied.text
+    policy.allowed = False
+    response = await client.post(path, **args)
+    restricted = dict(_events(response))["done"]
+    assert restricted["success"] and "仅分析非金额经营数据" in restricted["answer"]
+    assert "blocks" not in restricted and not restricted["charts"]
+    assert all(value not in response.text for value in ("96170", "96,170", "70185", "70,185", "毛利"))

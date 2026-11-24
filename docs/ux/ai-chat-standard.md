@@ -128,6 +128,25 @@
 | G1 | 手机宽度下表格所有列都看得见，不横向滚动；宽表改成「一条记录一张卡」或拆行 | 375 宽下列表结果容器 `scrollWidth` ≤ `clientWidth`；没有横向 ScrollView |
 | G2 | 单元格只放值，说明放到表下 | — |
 
+### 2.10 上传表问答的结构化结果（SSE schema 1）
+
+`POST /api/chat/general-analysis-stream` 的 `done.blocks` 是可选对象。消费端仅在认识 `schema` 时渲染结构化结果。字段缺失、版本未知、旧缓存和模型生成的正文都继续渲染 `done.answer`。`answer` 是完整的可复制正文，和拼接全部 `chunk` 后的文本一致。沿用 `done.charts`，结构化块里不重复传图表数据。
+
+| 字段 | 契约 |
+|---|---|
+| `blocks.schema` | 整数 `1` |
+| `blocks.conclusion` | `{text, emphasis: string[]}`。用纯文本显示 `text`，将 `emphasis` 中的完整数值和单位一起加粗、保持同一行 |
+| `blocks.items` | 按序显示的块，`type` 为 `metrics`、`table`、`details` 或 `note` |
+| `metrics` | `items: [{label, display, context?}]`，至多 4 项。`display` 已格式化并带单位。`context` 可包含并列日期的前三项和总数 |
+| `table` | `columns: [{label, kind, unit?}]`，`kind` 为 `text`、`number` 或 `percent`。每行按列顺序返回字符串或 `{value, display}`。百分比的 `value` 是百分点数，如 `38` 表示 `38%`。根据数字列的 `unit` 渲染表头。数字右对齐并用等宽数字 |
+| `table` 的展示字段 | `rowCount` 为完整行数。超过 20 行时 `rows` 只有前 10 行。沿用有权限的现有导出入口获取完整结果。`initialView` 为 `table` 或 `chart`，适用于至少 3 点的时间序列。`tableCollapsed` 在时间序列超过 31 点时为真。图表存在时可提供图/表切换 |
+| `details` | `kind: dates` 含 `title` 与 `items: [{label, values: string[]}]`。保存完整的并列日期。 `kind: calculation` 含 `title, fields, formula, filter, scope, dateRange?`，其中 `dateRange` 是两端 ISO 日期。 `kind: fields` 含 `title, fields, followUps?`，`followUps` 最多两项，每项为 `{label, question}` |
+| `note` | `{type: "note", text}`，用于日期范围或样本覆盖提示 |
+
+用户上传的字段名与表格文字均作为纯文本处理。只有系统直接计算的答案提供 calculation 详情，模型正文沿用已有显示。表格布局遵循 G1/G2，窄屏仅在所有列均可见时保留表格。复制表格样式时按照列定义渲染，流式完成前禁用复制表格和导出。
+
+正文、图表和结构化块沿用同一套上传所有权、价格权限和租户检查。块内标签使用与正文相同的断行归一方式，以纯文本返回。块内遇到 V2 所述的 UUID 时，省略 `blocks`，保留原有正文和图表。带块结果使用独立缓存命名空间，并把 schema 版本纳入缓存键。原有正文缓存键仍可读取。
+
 ---
 
 ## 3. web-admin 与手机端的差异

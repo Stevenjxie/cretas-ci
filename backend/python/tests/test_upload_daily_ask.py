@@ -36,8 +36,8 @@ def source_rows():
     return rows
 
 
-async def post(monkeypatch, question, rows, **options):
-    cache = MemoryCache()
+async def post(monkeypatch, question, rows, *, cache=None, **options):
+    cache = cache if cache is not None else MemoryCache()
     monkeypatch.setattr("common.smartbi_analysis_cache.get_cache", lambda: cache)
     monkeypatch.setattr("tests.test_weimei_retest_r4.FACTORY", "F006")
     monkeypatch.setattr("smartbi.services.template_rag.cosine_topk", AsyncMock(return_value=[]))

@@ -1400,6 +1400,8 @@ class RowLevelOutcome:
     result: Optional[ExecResult] = None
     answer: Optional[str] = None  # 可直接发布的确定性正文
     charts: List[dict] = field(default_factory=list)
+    blocks: Optional[dict] = None
+    missing: Optional[str] = None
 
 
 def _production_detail_answer(
@@ -1567,11 +1569,11 @@ async def answer_row_level(
             if week:
                 rule = ("plan", week)
     if rule and rule[0] == "refuse":
-        return RowLevelOutcome("refuse", build_refusal(rule[1], field_names))
+        return RowLevelOutcome("refuse", build_refusal(rule[1], field_names), missing=rule[1])
 
     missing = find_missing_concept(question, field_names)
     if missing:
-        return RowLevelOutcome("refuse", build_refusal(missing, field_names))
+        return RowLevelOutcome("refuse", build_refusal(missing, field_names), missing=missing)
 
     if rule and rule[0] == "plan":
         try:
@@ -1627,8 +1629,8 @@ async def answer_row_level(
         if intent == "none":
             return RowLevelOutcome("none", plan=plan)
         if intent == "no_metric":
-            return RowLevelOutcome("refuse", build_refusal(
-                str(plan.get("missing") or "被问的"), field_names), plan=plan)
+            missing = str(plan.get("missing") or "被问的")
+            return RowLevelOutcome("refuse", build_refusal(missing, field_names), plan=plan, missing=missing)
         try:
             vplan = validate_plan(plan, df)
             # 严格模式: 筛选值在列里不存在就报错, 交回规划器重写; 重写后 (第二次) 仍然没有 -> 如实按 0 行回答。
