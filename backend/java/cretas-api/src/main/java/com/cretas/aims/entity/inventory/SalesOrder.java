@@ -1,7 +1,6 @@
 package com.cretas.aims.entity.inventory;
 
 import com.cretas.aims.entity.BaseEntity;
-import com.cretas.aims.entity.Customer;
 import com.cretas.aims.entity.Factory;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.enums.SalesOrderStatus;
@@ -38,7 +37,7 @@ import java.util.UUID;
  */
 @Data
 @EqualsAndHashCode(callSuper = true)
-@ToString(exclude = {"factory", "customer", "createdByUser", "items", "suppliedMaterials", "deliveryRecords"})
+@ToString(exclude = {"factory", "createdByUser", "items", "suppliedMaterials", "deliveryRecords"})
 @AllArgsConstructor
 @NoArgsConstructor
 @Entity
@@ -88,7 +87,8 @@ public class SalesOrder extends BaseEntity {
     @Column(name = "customer_id", nullable = false, length = 191)
     private String customerId;
 
-    @Formula("(SELECT c.name FROM customers c WHERE c.id = customer_id)")
+    // The customer ID stays persisted; display resolves its same-factory name without a lazy Customer proxy.
+    @Formula("(SELECT c.name FROM customers c WHERE c.id = customer_id AND c.factory_id = factory_id)")
     private String customerName;
 
     @NotNull
@@ -373,11 +373,6 @@ public class SalesOrder extends BaseEntity {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "factory_id", referencedColumnName = "id", insertable = false, updatable = false)
     private Factory factory;
-
-    @JsonIgnore
-    @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "customer_id", referencedColumnName = "id", insertable = false, updatable = false)
-    private Customer customer;
 
     @JsonIgnore
     @ManyToOne(fetch = FetchType.LAZY)

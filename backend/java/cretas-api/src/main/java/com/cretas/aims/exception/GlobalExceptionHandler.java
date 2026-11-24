@@ -70,7 +70,7 @@ public class GlobalExceptionHandler {
     // =====================================================================
     // FK 引用阻删 — 模块导航映射
     // tableName → (中文模块名, 前端路由, filterParam)
-    // route 必须对照 router/index.ts 真实存在的路由; 拿不准的保持 null (fallback 裸表名)
+    // route 必须对照 router/index.ts 真实存在的路由; 未登记的表使用通用业务提示
     // =====================================================================
     private record FkModuleMeta(String moduleKey, String targetRoute, String filterParam) {
         String moduleName() {
@@ -96,6 +96,7 @@ public class GlobalExceptionHandler {
         Map.entry("inquiry_quote_supplier_prices", new FkModuleMeta("inquiry_quote_supplier_prices", "/procurement/inquiry-quotes", "inquiryQuoteId")),
         // 销售
         Map.entry("customers",                  new FkModuleMeta("customers",     "/sales/customers", null)),
+        Map.entry("sales_orders",               new FkModuleMeta("sales_orders",  "/sales/orders", null)),
         Map.entry("customer_sales_user_history",new FkModuleMeta("customer_sales_user_history", "/sales/customers", null)),
         Map.entry("sales_opportunities",        new FkModuleMeta("sales_opportunities",     "/crm/opportunity", "customerId")),
         // 质量
@@ -639,12 +640,19 @@ public class GlobalExceptionHandler {
      */
     /** 只有这条约束对应的表单 (SKU) 支持「编码留空自动生成」; 其它表的 code 不一定能留空。 */
     static final String PRODUCT_CODE_UNIQUE_CONSTRAINT = "uk_product_types_factory_code";
+    private static final String CUSTOMER_CODE_UNIQUE_CONSTRAINT = "uk11956pk7eu4novhikr1sg25gd";
+    private static final String CUSTOMER_CODE_BOOTSTRAP_CONSTRAINT = "uk_customers_factory_code";
 
     static UniqueConflictText describeUniqueConflict(String columns) {
         return describeUniqueConflict(columns, null);
     }
 
     static UniqueConflictText describeUniqueConflict(String columns, String constraintName) {
+        if (CUSTOMER_CODE_UNIQUE_CONSTRAINT.equalsIgnoreCase(constraintName)
+                || CUSTOMER_CODE_BOOTSTRAP_CONSTRAINT.equalsIgnoreCase(constraintName)) {
+            return new UniqueConflictText(msg("unique.customerCode.message"),
+                    msg("unique.customerCode.hint"), "customerCode");
+        }
         String field = null;
         for (String c : columns.split(",")) {
             String col = c.trim().toLowerCase();
@@ -757,18 +765,11 @@ public class GlobalExceptionHandler {
                 actionHint = msg("fk.create.hint");
                 if (mTarget.find()) {
                     String target = mTarget.group(1);
-                    // 优先翻成中文模块名 + 指路; 没映射才回落裸表名(原行为)。
-                    // 裸表名对用户是天书 —— 2026-08-01 六膳门建发货单撞到的就是
-                    // 「关联资源「product_types」不存在」, 用户无从知道该去哪修。
                     FkModuleMeta meta = FK_MODULE_MAP.get(target);
                     if (meta != null) {
                         message = msg("fk.create.module.message", "module", meta.moduleName());
                         actionHint = msg("fk.create.module.hint", "module", meta.moduleName());
                         hintTarget = meta.targetRoute();
-                    } else {
-                        message = msg("fk.create.table.message", "table", target);
-                        actionHint = msg("fk.create.table.hint", "table", target);
-                        hintTarget = target;
                     }
                 }
             } else if ("PUT".equalsIgnoreCase(method) || "PATCH".equalsIgnoreCase(method)) {
@@ -782,16 +783,12 @@ public class GlobalExceptionHandler {
                         message = msg("fk.update.module.message", "module", meta.moduleName());
                         actionHint = msg("fk.update.module.hint", "module", meta.moduleName());
                         hintTarget = meta.targetRoute();
-                    } else {
-                        message = msg("fk.update.table.message", "table", target);
-                        actionHint = msg("fk.update.table.hint", "table", target);
-                        hintTarget = target;
                     }
                 }
             } else {
-                // DELETE / 其他: 引用阻删场景
-                // FK_BLOCK 防呆导航: 从 PG 错误消息提取 referenced 表名 → 查模块映射表
-                // 未命中保留原有裸表名行为 (graceful fallback)
+                // DELETE / 其他: 已知模块可指路，未知引用给出通用业务提示。
+                message = msg("fk.delete.other.message");
+                actionHint = msg("fk.delete.hint");
                 if (mReferenced.find()) {
                     String referencingTable = mReferenced.group(1);
                     FkModuleMeta meta = FK_MODULE_MAP.get(referencingTable);
@@ -804,16 +801,7 @@ public class GlobalExceptionHandler {
                         ApiResponse<?> resp = ApiResponse.errorWithCode(409, "FK_BLOCK", message, actionHint, "warning");
                         resp.setHintTarget(hintTarget);
                         return resp;
-                    } else {
-                        // 未命中: fallback 裸表名 (原有行为)
-                        message = msg("fk.delete.table.message", "table", referencingTable);
-                        actionHint = msg("fk.delete.hint");
-                        hintTarget = referencingTable;
                     }
-                } else {
-                    // 无法从错误消息提取 referenced 表名 (非 PG / 旧驱动)
-                    message = msg("fk.delete.other.message");
-                    actionHint = msg("fk.delete.hint");
                 }
             }
         } else {

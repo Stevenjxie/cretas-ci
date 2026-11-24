@@ -719,8 +719,8 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
         try {
             if (order.getCounterpartyId() != null) {
                 if (order.getReturnType() == ReturnType.SALES_RETURN && customerRepository != null) {
-                    customerRepository.findByIdAndFactoryId(order.getCounterpartyId(), order.getFactoryId())
-                            .ifPresent(c -> order.setCounterpartyName(c.getName()));
+                    customerRepository.findDocumentCustomerNames(order.getFactoryId(), List.of(order.getCounterpartyId()))
+                            .stream().findFirst().ifPresent(c -> order.setCounterpartyName(c.getName()));
                 } else if (order.getReturnType() == ReturnType.PURCHASE_RETURN && supplierRepository != null) {
                     supplierRepository.findByIdAndFactoryId(order.getCounterpartyId(), order.getFactoryId())
                             .ifPresent(s -> order.setCounterpartyName(s.getName()));

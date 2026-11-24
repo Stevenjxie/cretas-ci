@@ -775,9 +775,8 @@ public class CustomerController {
                         String.format("导入完成：成功%d条，失败%d条", result.getSuccessCount(), result.getFailureCount()),
                         result);
             }
-        } catch (BusinessException be) {
-            throw be;
-
+        } catch (BusinessException | org.springframework.dao.DataIntegrityViolationException e) {
+            throw e;
         } catch (Exception e) {
             log.error("客户批量导入失败: factoryId={}", factoryId, e);
             throw new BusinessException(500, "导入失败: " + ErrorSanitizer.sanitize(e), e);

@@ -1,6 +1,7 @@
 package com.cretas.aims.service;
 
 import com.cretas.aims.entity.ShipmentRecord;
+import com.cretas.aims.repository.CustomerRepository;
 import com.cretas.aims.repository.ShipmentRecordRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -9,7 +10,9 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 /**
  * 出货记录服务层
@@ -23,7 +26,7 @@ import java.util.Optional;
 public class ShipmentRecordService {
 
     private final ShipmentRecordRepository shipmentRecordRepository;
-    private final com.cretas.aims.repository.CustomerRepository customerRepository;
+    private final CustomerRepository customerRepository;
 
     /**
      * 分页查询工厂出货记录
@@ -32,7 +35,7 @@ public class ShipmentRecordService {
         Pageable pageable = PageRequest.of(page, size);
         Page<ShipmentRecord> result = shipmentRecordRepository
                 .findByFactoryIdOrderByShipmentDateDesc(factoryId, pageable);
-        fillCustomerNames(result.getContent());
+        fillCustomerNames(factoryId, result.getContent());
         return result;
     }
 
@@ -52,7 +55,7 @@ public class ShipmentRecordService {
         }
         Page<ShipmentRecord> result = shipmentRecordRepository.searchFiltered(factoryId, customerId, status,
                 shipmentDateFrom, shipmentDateTo, PageRequest.of(page, size));
-        fillCustomerNames(result.getContent());
+        fillCustomerNames(factoryId, result.getContent());
         return result;
     }
 
@@ -60,31 +63,24 @@ public class ShipmentRecordService {
         Pageable pageable = PageRequest.of(page, size);
         Page<ShipmentRecord> result = shipmentRecordRepository
                 .findByFactoryIdAndStatusOrderByShipmentDateDesc(factoryId, status, pageable);
-        fillCustomerNames(result.getContent());
+        fillCustomerNames(factoryId, result.getContent());
         return result;
     }
 
     /**
-     * 批量补客户名 —— 出货记录只存 customer_id，界面上直接显示就是一串 UUID。
-     *
-     * ⚠️ 一次 findAllById，⛔ 不逐行查(那是 1+N)。
-     * ⚠️ 查不到就**留空**，⛔ 不回落成 id —— 回落等于把「查不到」伪装成一个像模像样的答案，
-     *    调用方分不出「这个客户就叫这串字符」和「我没查到」。前端自己决定怎么显示。
+     * 批量补本厂客户名（含已删除的历史客户），查不到时留空。
      */
-    private void fillCustomerNames(java.util.List<ShipmentRecord> records) {
-        if (records == null || records.isEmpty()) {
-            return;
-        }
-        java.util.Set<String> ids = records.stream()
+    private void fillCustomerNames(String factoryId, List<ShipmentRecord> records) {
+        var ids = records.stream()
                 .map(ShipmentRecord::getCustomerId)
-                .filter(java.util.Objects::nonNull)
-                .collect(java.util.stream.Collectors.toSet());
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
         if (ids.isEmpty()) {
             return;
         }
-        java.util.Map<String, String> nameById = new java.util.HashMap<>();
-        customerRepository.findAllById(ids)
-                .forEach(c -> nameById.put(c.getId(), c.getName()));
+        var nameById = customerRepository.findDocumentCustomerNames(factoryId, ids).stream()
+                .collect(Collectors.toMap(CustomerRepository.DocumentCustomerName::getId,
+                        CustomerRepository.DocumentCustomerName::getName));
         records.forEach(r -> r.setCustomerName(nameById.get(r.getCustomerId())));
     }
 
@@ -94,7 +90,7 @@ public class ShipmentRecordService {
      */
     public List<ShipmentRecord> getByCustomer(String factoryId, String customerId) {
         List<ShipmentRecord> result = shipmentRecordRepository.findByFactoryIdAndCustomerIdOrderByShipmentDateDesc(factoryId, customerId);
-        fillCustomerNames(result);
+        fillCustomerNames(factoryId, result);
         return result;
     }
 
@@ -103,7 +99,7 @@ public class ShipmentRecordService {
      */
     public List<ShipmentRecord> getByDateRange(String factoryId, LocalDate startDate, LocalDate endDate) {
         List<ShipmentRecord> result = shipmentRecordRepository.findByFactoryIdAndDateRange(factoryId, startDate, endDate);
-        fillCustomerNames(result);
+        fillCustomerNames(factoryId, result);
         return result;
     }
 
@@ -126,7 +122,7 @@ public class ShipmentRecordService {
      */
     public Optional<ShipmentRecord> getByIdAndFactoryId(String id, String factoryId) {
         Optional<ShipmentRecord> found = shipmentRecordRepository.findByIdAndFactoryId(id, factoryId);
-        found.ifPresent(r -> fillCustomerNames(java.util.List.of(r)));
+        found.ifPresent(r -> fillCustomerNames(factoryId, List.of(r)));
         return found;
     }
 

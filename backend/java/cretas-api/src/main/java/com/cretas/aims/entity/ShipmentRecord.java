@@ -97,7 +97,7 @@ public class ShipmentRecord extends BaseEntity {
      *
      * ⛔ 没有改成「在实体上加个懒加载 getter」: 那会在事务外触发
      * LazyInitializationException，或者为了躲它去开 open-in-view —— 两条都更糟。
-     * ⇒ service 查完之后用一次 findAllById 批量补(⛔ 不是逐行查, 那是 1+N)。
+     * ⇒ service 用一次同厂批量查询补名称，包含已软删的历史客户。
      */
     @jakarta.persistence.Transient
     private String customerName;

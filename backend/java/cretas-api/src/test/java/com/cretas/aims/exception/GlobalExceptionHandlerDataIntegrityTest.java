@@ -63,9 +63,7 @@ class GlobalExceptionHandlerDataIntegrityTest {
         assertNotNull(resp.getActionHint(), "actionHint 必填 (FE interceptor 用它分流)");
         assertTrue(resp.getActionHint().contains("请确认"),
                 "POST 的 actionHint 应提示 '请确认 X 已存在', 实际: " + resp.getActionHint());
-        // hintTarget should be extracted from FK message
-        assertEquals("factories", resp.getHintTarget(),
-                "应从 FK 错误消息提取被引用的表名 'factories'");
+        assertNoTableName(resp, "factories");
     }
 
     @Test
@@ -85,7 +83,7 @@ class GlobalExceptionHandlerDataIntegrityTest {
         assertNotNull(resp.getActionHint());
         assertTrue(resp.getActionHint().contains("刷新页面"),
                 "PUT 的 actionHint 应提示 '刷新页面后重新选择', 实际: " + resp.getActionHint());
-        assertEquals("factories", resp.getHintTarget());
+        assertNoTableName(resp, "factories");
     }
 
     @Test
@@ -100,12 +98,43 @@ class GlobalExceptionHandlerDataIntegrityTest {
         assertNotNull(resp.getMessage());
         assertTrue(resp.getMessage().contains("无法删除"),
                 "DELETE 应保留 '无法删除' wording, 实际: " + resp.getMessage());
-        assertTrue(resp.getMessage().contains("users"),
-                "应提取 referenced from 表名, 实际: " + resp.getMessage());
-        assertEquals("users", resp.getHintTarget());
+        assertNoTableName(resp, "users");
         assertNotNull(resp.getActionHint());
         assertTrue(resp.getActionHint().contains("先处理"),
                 "DELETE 的 actionHint 应提示 '先处理引用的记录'");
+    }
+
+    @Test
+    void deleteFkReferencedBySalesOrderReturnsBusinessNameAndRoute() {
+        MockHttpServletRequest request = new MockHttpServletRequest("DELETE", "/api/mobile/F001/customers/C1");
+        var error = new DataIntegrityViolationException(
+                FK_REFERENCED_FROM_MSG.replace("factories", "customers").replace("users", "sales_orders"));
+        ApiResponse<?> response = handler.handleDataIntegrityViolationException(error, request);
+        assertEquals(409, response.getCode());
+        assertEquals("FK_BLOCK", response.getErrorCode());
+        assertTrue(response.getMessage().contains("销售订单"));
+        assertFalse(response.getMessage().contains("sales_orders"));
+        assertFalse(response.getActionHint().contains("sales_orders"));
+        assertEquals("/sales/orders", response.getHintTarget());
+    }
+
+    @Test
+    void reservedCustomerCodeReturnsCustomerSpecificConflict() {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/mobile/F001/customers");
+        var error = new DataIntegrityViolationException(
+                "duplicate key value violates unique constraint \"uk11956pk7eu4novhikr1sg25gd\"\n"
+                        + "Detail: Key (factory_id, code)=(F001, C1) already exists.");
+        ApiResponse<?> response = handler.handleDataIntegrityViolationException(error, request);
+        assertEquals(409, response.getCode());
+        assertTrue(response.getMessage().contains("客户编码"));
+        assertTrue(response.getActionHint().contains("其他客户编码"));
+        assertEquals("customerCode", response.getHintTarget());
+    }
+
+    private static void assertNoTableName(ApiResponse<?> response, String table) {
+        assertFalse(response.getMessage().contains(table));
+        assertFalse(response.getActionHint().contains(table));
+        assertNull(response.getHintTarget());
     }
 
     @Test

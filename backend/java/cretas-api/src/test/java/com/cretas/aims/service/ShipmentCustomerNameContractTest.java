@@ -1,6 +1,5 @@
 package com.cretas.aims.service;
 
-import com.cretas.aims.entity.Customer;
 import com.cretas.aims.entity.ShipmentRecord;
 import com.cretas.aims.repository.CustomerRepository;
 import com.cretas.aims.repository.ShipmentRecordRepository;
@@ -9,9 +8,9 @@ import org.mockito.Mockito;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -35,10 +34,10 @@ class ShipmentCustomerNameContractTest {
     }
 
     private void customerExists(String id, String name) {
-        Customer c = new Customer();
-        c.setId(id);
-        c.setName(name);
-        when(customerRepo.findAllById(any())).thenReturn(List.of(c));
+        var customer = mock(CustomerRepository.DocumentCustomerName.class);
+        when(customer.getId()).thenReturn(id);
+        when(customer.getName()).thenReturn(name);
+        when(customerRepo.findDocumentCustomerNames("F006", Set.of(id))).thenReturn(List.of(customer));
     }
 
     @Test
@@ -61,7 +60,7 @@ class ShipmentCustomerNameContractTest {
     @Test
     void unknownCustomerStaysNullNotId() {
         when(shipmentRepo.findByIdAndFactoryId("s1", "F006")).thenReturn(Optional.of(shipment("s1", "c-gone")));
-        when(customerRepo.findAllById(any())).thenReturn(List.of());
+        when(customerRepo.findDocumentCustomerNames("F006", Set.of("c-gone"))).thenReturn(List.of());
         ShipmentRecord r = service.getByIdAndFactoryId("s1", "F006").orElseThrow();
         assertThat(r.getCustomerName()).isNull();
     }

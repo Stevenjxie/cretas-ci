@@ -156,15 +156,23 @@ public class CustomerServiceImpl implements CustomerService {
     })
     public void deleteCustomer(String factoryId, String customerId) {
         log.info("删除客户: factoryId={}, customerId={}", factoryId, customerId);
-        Customer customer = customerRepository.findByIdAndFactoryId(customerId, factoryId)
+        Customer customer = customerRepository.findForDeletion(factoryId, customerId)
                 .orElseThrow(() -> new EntityNotFoundException("Customer", customerId));
         DataScopeResolver.requireRecordAccess(dataScopeResolver, factoryId, customer.getCreatedBy(), "customers");
-        // 检查是否有关联的出货记录
-        if (customerRepository.hasRelatedShipments(customerId)) {
-            throw new BusinessException(409, "客户有关联的出货记录，无法删除")
-                    .withHint("请先归档或转移该客户的出货记录后再删除");
+        List<String> references = customerRepository.findDeletionReferences(factoryId, customerId).stream()
+                .map(ref -> ref.getDocument() + " " + ref.getQuantity() + " 条")
+                .collect(Collectors.toCollection(ArrayList::new));
+        if (customerRepository.hasLegacyPrepaymentTable()) {
+            long count = customerRepository.countLegacyPrepayments(factoryId, customerId);
+            if (count > 0) {
+                references.add("历史预收款 " + count + " 条");
+            }
         }
-        customerRepository.delete(customer);
+        if (!references.isEmpty()) {
+            throw new BusinessException(409, "客户仍关联" + String.join("、", references) + "，无法删除")
+                    .withHint("请到对应业务页面核对并处理关联记录。需要保留的单据可继续保留，并将客户停用。");
+        }
+        customer.setDeletedAt(LocalDateTime.now());
         log.info("客户删除成功: id={}", customerId);
     }
 
@@ -518,6 +526,17 @@ public class CustomerServiceImpl implements CustomerService {
             throw new RuntimeException("Excel文件格式错误或无法解析: " + e.getMessage());
         }
 
+        // The DB reserves (factory_id, code) even after deletion. Check the explicit
+        // Excel codes before saving any rows so that this conflict can return HTTP 409.
+        Set<String> suppliedCodes = excelData.stream()
+                .map(com.cretas.aims.dto.customer.CustomerExportDTO::getCustomerCode)
+                .filter(code -> code != null && !code.isBlank())
+                .collect(Collectors.toSet());
+        if (!suppliedCodes.isEmpty() && customerRepository.hasDeletedCustomerWithReservedCode(factoryId, suppliedCodes)) {
+            throw new BusinessException(409, "客户编码已被历史客户记录占用")
+                    .withHint("请在导入文件中使用其他客户编码后重试").withHintTarget("customerCode");
+        }
+
         com.cretas.aims.dto.common.ImportResult<CustomerDTO> result =
                 com.cretas.aims.dto.common.ImportResult.create(excelData.size());
 
@@ -559,6 +578,9 @@ public class CustomerServiceImpl implements CustomerService {
 
                 log.debug("成功导入客户: row={}, name={}", rowNumber, exportDTO.getName());
 
+            } catch (org.springframework.dao.DataIntegrityViolationException e) {
+                // The transaction is no longer writable. Let the HTTP advice return a safe conflict.
+                throw e;
             } catch (Exception e) {
                 log.error("导入客户失败: factoryId={}, row={}, data={}", factoryId, rowNumber, exportDTO, e);
                 result.addFailure(rowNumber, "保存失败: " + e.getMessage(), toJsonString(exportDTO));
