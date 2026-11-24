@@ -269,6 +269,16 @@ async def factory_recommendations(request: FactoryRecommendationRequest, http_re
         scoped_datasets, window_excluded, window_records = native_period.apply_to_datasets(
             scoped_datasets, request.start_date, request.end_date)
     candidates, gaps = await run_in_threadpool(engine.build, scoped_datasets, request, can_price)
+    inbound_question = getattr(http_request.state, 'native_inbound_question', None)
+    if inbound_question:
+        http_request.state.native_inbound_totals = []
+        if (request.start_date and request.start_date == request.end_date
+                and not any(error.get('source') == 'purchase' for error in errors)
+                and not native_period.has_object_evidence({'inbound'}, candidates)):
+            # A daily trend needs two dates. For a one-day inbound question,
+            # the same authorized, period-filtered receipts can support a
+            # quantity fact without fabricating a second chart point.
+            http_request.state.native_inbound_totals = native_period.inbound_totals(scoped_datasets, inbound_question)
     stock_readings = None
     if request.include_current_stock:
         balances, failed_stock = native_period.stock_totals(stock_datasets)
@@ -496,6 +506,8 @@ async def factory_analysis(request: FactoryAnalysisRequest, http_request: Reques
     from common.tenant_identity import require_same_factory
 
     factory_id = require_same_factory(http_request, request.factory_id)
+    if native_period.inbound_quantity_question(request.question, native_period.business_objects(request.question)):
+        http_request.state.native_inbound_question = request.question
     if native_period.stock_topic(request.question):
         http_request.state.native_stock_question = request
     owner = conversation._owner(http_request)
@@ -592,6 +604,8 @@ async def factory_analysis(request: FactoryAnalysisRequest, http_request: Reques
         natural_scope.pop(native_period.STOCK_KEY, None)
     hard_explicit = (request.period_type in {'year', 'month_range'} or
                      (request.period_type is None and any(value is not None for value in (request.year, request.start_month, request.end_month))))
+    if not natural_error and hard_explicit and native_period.matches_explicit_calendar(period_question, base_scope, natural_scope):
+        natural_scope = base_scope
     if not natural_error and hard_explicit and natural_scope != base_scope:
         natural_error = '问题中的自然语言期间与显式期间不一致，请只指定一个期间'
     if natural_error:
@@ -729,7 +743,10 @@ async def _factory_analysis_turn(request: FactoryAnalysisRequest, http_request: 
                                   subjects=subjects, follow_up_questions=factory_analysis_prompts(locale, 'product', 'cancel'))
     # An unsupported period must be corrected before a bare follow-up can
     # broaden to the saved baseline.  A valid explicit/NL period clears it.
-    if context.unresolved_period and scope == context.scope:
+    has_period_correction = (native_period.has_token(request.question, context.source)
+                             or native_period.calendar_spans(request.question)
+                             or request.period_type in {'year', 'month_range'})
+    if context.unresolved_period and scope == context.scope and not has_period_correction:
         conversation.touch_context(context, request.question, [], unresolved_product=False,
                                    unresolved_period=True, period_error=context.period_error)
         return await _render_factory_analysis_turn(request, http_request, factory_id, context,
@@ -818,15 +835,33 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
     locale = request_ai_locale(http_request)
     stock_topic = context.source == 'business' and native_period.stock_topic(request.question)
 
-    def rephrase_stock():
-        answer, prompt = native_period.stock_rephrase(request.question, locale)
-        conversation.touch_context(context, request.question, [], scope=effective_scope,
-                                   unresolved_period=False, period_error=None)
+    def clarify(answer, prompt, *, period=False):
+        conversation.touch_context(context, request.question, [], scope=None if period else effective_scope,
+                                   unresolved_period=period, period_error=answer if period else None)
         return _analysis_response(recommendation_data, factory_id=factory_id, source=context.source,
                                   question=request.question, status='clarification', answer=answer,
                                   selected_ids=[], recommendations=[], catalog=[], facts=[],
                                   limitations=[answer], context_id=context.context_id, subjects=subjects,
                                   follow_up_questions=[prompt])
+
+    period_question = request.question
+    for item in subjects:
+        if str(item.get('id')) == effective_scope.get('analysis_subject'):
+            period_question = period_question.replace(str(item.get('label', '')), ' ')
+            break
+    window = native_period.window_of(effective_scope)
+    consumed = native_period.calendar_spans(period_question)
+    if window:
+        consumed.extend(native_period.relative_spans(period_question, context.source))
+    elif request.period_type in {'year', 'month_range'}:
+        if request.start_month and request.end_month:
+            consumed.extend(native_period.selected_quarter_spans(period_question, request.start_month, request.end_month))
+        parsed, error = native_period.resolve(period_question, effective_scope, source=context.source)
+        if not error and native_period.matches_explicit_calendar(period_question, effective_scope, parsed):
+            consumed.extend(native_period.relative_spans(period_question, context.source))
+    period_phrase = native_period.unconsumed_period(
+        period_question, consumed, bounded=bool(window or effective_scope.get('period_type') != 'all'))
+    question_locale = configured_blacklake_ask._question_locale(request.question, locale)
 
     if stock_topic and (period_error or native_period.stock_change_question(request.question)
                         or native_period.stock_in_transit_question(request.question)):
@@ -924,7 +959,6 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                                   recommendations=[], catalog=catalog, facts=[], limitations=[subject_error],
                                   context_id=context.context_id, subjects=subjects,
                                   follow_up_questions=factory_analysis_prompts(locale, 'product', 'cancel'))
-    window = native_period.window_of(effective_scope)
     stock_question = (context.source == 'business' and native_period.stock_question(request.question)
                       and conversation._joint_axes(request.question) <= {'production', 'inventory'})
     current_stock_scope = 'currentStock' in recommendation_data or (
@@ -985,7 +1019,8 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                                       answer=answer, selected_ids=[], recommendations=[], catalog=catalog, facts=facts,
                                       limitations=limitations, context_id=context.context_id, subjects=subjects,
                                       follow_up_questions=[], planner_mode=stock_mode)
-    if window and not stock_analysis and recommendation_data.get('windowRecords') == 0 and not recommendation_data.get('sourceErrors'):
+    if (window and not period_phrase and not stock_analysis
+            and recommendation_data.get('windowRecords') == 0 and not recommendation_data.get('sourceErrors')):
         # Relative period with no source rows at all: say so, never widen to all history or show 0.
         # (Rows but too few for any chart is a different case and keeps the normal path.)
         conversation.touch_context(context, request.question, [], scope=scope)
@@ -1001,7 +1036,27 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                                   follow_up_questions=[stock_prompt] if stock_prompt else factory_analysis_prompts(locale, 'different_period'))
     from common.smartbi_analysis_cache import request_scope
 
-    cache_scope = request_scope(http_request)
+    cache_scope = None if period_phrase else request_scope(http_request)
+    objects = native_period.business_objects(request.question) if context.source == 'business' else set()
+    if 'cost' in objects:
+        from smartbi.api.factory_production_gold import _can_view_cost
+
+        if not _can_view_cost(getattr(http_request.state, 'role', None)):
+            objects.discard('cost')
+    if stock_analysis or historical_stock:
+        objects.difference_update({'inventory', 'production'})
+    inbound = getattr(http_request.state, 'native_inbound_totals', [])
+    if inbound and not period_phrase and window:
+        label = {'en-US': 'Purchase receipt quantity', 'it-IT': 'Quantità ricevuta da acquisti'}.get(locale, '采购入库数量')
+        facts = [conversation.quantity_fact(label, row['source'], row, '') for row in inbound]
+        readings = [f"{label}: {conversation.render_quantity(fact['value'], fact['unit'], locale)}" for fact in facts]
+        answer = '\n'.join([native_period.opening(*window, locale), *readings])
+        conversation.touch_context(context, request.question, [], scope=scope)
+        return _analysis_response(recommendation_data, factory_id=factory_id, source=context.source,
+                                  question=request.question, status='answered', answer=answer,
+                                  selected_ids=[], recommendations=[], catalog=catalog, facts=facts, limitations=[],
+                                  context_id=context.context_id, subjects=subjects, follow_up_questions=[],
+                                  planner_mode={'mode': 'rule'})
     if stock_analysis:
         selected_ids, planner_mode = stock_chart_ids, stock_mode
     else:
@@ -1014,12 +1069,18 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                                 if item['sourceKey'] not in native_period.CURRENT_STOCK_SOURCES]
             planning_ids = {item['id'] for item in planning_catalog}
             planning_candidates = [item for item in planning_candidates if item['id'] in planning_ids]
+        candidates_by_id = conversation._catalog_by_id(planning_candidates)
+
+        def selection_cacheable(ids):
+            return native_period.has_object_evidence(objects, (candidates_by_id[i] for i in ids if i in candidates_by_id))
+
         selected_ids, planner_mode = await conversation.plan(
             request.question, planning_catalog, context.history, factory_id=factory_id,
             authorized_subjects=subjects,
             authorized_recommendations=planning_candidates,
             cache_scope=cache_scope,
             allow_cache=cache_scope is not None,
+            **({'selection_cacheable': selection_cacheable} if objects else {}),
             data_version={
                 'scope': effective_scope, 'source': context.source, 'uploadId': context.upload_id,
                 'period': recommendation_data.get('period'), 'blacklake': report,
@@ -1027,6 +1088,8 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                 'sourceErrors': recommendation_data.get('sourceErrors'),
                 **({'nativeWindowVersion': native_period.WINDOW_CACHE_VERSION} if window else {}),
             })
+    if period_phrase:
+        return clarify(*native_period.rephrase_period(period_phrase, question_locale), period=True)
     if planner_mode.get('mode') not in {'ai', 'rule'} or not selected_ids:
         reason = planner_mode.get('reason', '图表规划不可用')
         conversation.touch_context(context, request.question, [], scope=scope)
@@ -1137,7 +1200,9 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                                       follow_up_questions=factory_analysis_prompts(locale, 'joint'))
     facts = conversation.facts_for(selected)
     if guard_stock_selection and not native_period.has_stock_evidence(selected, facts):
-        return rephrase_stock()
+        return clarify(*native_period.stock_rephrase(request.question, locale))
+    if objects and not native_period.has_object_evidence(objects, [*selected, *facts]):
+        return clarify(*native_period.rephrase_object(objects, question_locale))
     limitations = conversation.limitations_for(selected, catalog, request.question)
     if conversation.is_joint_intent(request.question):
         required_families = required_joint_families

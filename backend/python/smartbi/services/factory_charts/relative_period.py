@@ -9,6 +9,7 @@ FOREIGN_PERIOD_WORDS = {
     "today": "今天", "oggi": "今天", "yesterday": "昨天", "ieri": "昨天",
     "last week": "上周", "settimana scorsa": "上周", "this week": "本周", "questa settimana": "本周",
     "this month": "本月", "questo mese": "本月", "last month": "上月", "mese scorso": "上月",
+    "current month": "本月",
 }
 FOREIGN_PERIOD = re.compile(r"\b(?:" + "|".join(FOREIGN_PERIOD_WORDS) + r")\b", re.I)
 FOREIGN_RECENT = re.compile(r"\b(?:(?:last|past)\s+(\d{1,3})\s+days?|ultim[io]\s+(\d{1,3})\s+giorn[io])\b", re.I)

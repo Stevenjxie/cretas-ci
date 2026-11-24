@@ -26,7 +26,7 @@ WINDOW_KEY = "dayWindow"
 STOCK_KEY = "includeCurrentStock"
 WINDOW_CACHE_VERSION = 2
 _LAST_MONTH = ("上个月", "上月")
-_THIS_MONTH = ("本月", "这个月")
+_THIS_MONTH = ("本月", "这个月", "当月")
 _MONTHS = {*_LAST_MONTH, *_THIS_MONTH}
 _DAY_WORDS = {"今天": 0, "昨天": 1, "昨日": 1, "前天": 2}
 _CN_DIGITS = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
@@ -40,6 +40,36 @@ _UNSUPPORTED = re.compile(
     r"上上(?:个)?(?:周|星期|礼拜|月)|下(?:个)?(?:周|星期|礼拜|月)"
     r"|(?:上|本|这)(?:个)?(?:周|星期|礼拜)(?:[一二三四五六日天]|末)"
     r"|周[一二三四五六日天末]|星期[一二三四五六日天]|礼拜[一二三四五六日天]"
+)
+# Calendar grammar shared with the legacy resolver. Keeping the match objects
+# lets the exit guard distinguish a parsed month from an unread modifier.
+YEAR = re.compile(r"(?<!\d)(20\d{2})(?:年度|年)")
+MONTH = re.compile(r"(?<!\d)(1[0-2]|[1-9])\s*月")
+LEGACY_RELATIVE = re.compile(r"今年|去年|(?<![目当以之])前年|本月|上月|上个月|(?:最近|近)[一二两三四五六七八九十\d]+个月")
+_DAY_PART = r"\d{1,2}\s*[日号]"
+_SHORT_DATE = r"(?:0?[1-9]|1[0-2])[./-](?:0?[1-9]|[12]\d|3[01])"
+_DATE_JOIN = r"\s*(?:至|到|[-–—~～])\s*"
+_SHORT_DATE_RANGE = re.compile(rf"(?<![\d.-]){_SHORT_DATE}{_DATE_JOIN}{_SHORT_DATE}(?![\d.-])")
+_SPEC_SUFFIX = re.compile(r"\s*(?:(?:kg|mg|g)(?![A-Za-z])|公斤|千克|克|袋|盒|箱|包|件|瓶|规格|包装|装)", re.I)
+_CN_PERIOD_COUNT = r"[一二两三四五六七八九十百\d]+"
+_CALENDAR_DATE = re.compile(r"(?<![\w-])(20\d{2})-(\d{2})-(\d{2})(?![\w-])", re.ASCII)
+_QUARTER = re.compile(r"(?<![A-Za-z0-9_])Q([1-4])(?![A-Za-z0-9_]|\s*产品)", re.I)
+_PERIOD_PHRASE = re.compile(
+    rf"{_DAY_PART}{_DATE_JOIN}(?:\d{{1,2}}月)?{_DAY_PART}"
+    rf"|(?:{MONTH.pattern})\s*(?:{_DAY_PART}(?!\s*\d+\s*[件盒袋箱包瓶个])|(?:上|中|下)旬|(?:前|后|上|下)半月|以来|起至今)"
+    rf"|(?:过去|此前|未来|最近|近|(?<![目当以之])前(?=\s*{_CN_PERIOD_COUNT}))"
+    rf"\s*(?:{_CN_PERIOD_COUNT}\s*)?个?(?:年|月|周(?!转|期)|星期|天)"
+    r"|(?:上|下|前|后)半月|(?:月|年)(?:初|末|底)|[上下本这近]半年"
+    r"|\b(?:year|month|quarter|week)\s+to\s+date\b"
+    r"|\b(?:(?:quest|quell)['’]anno|(?:dell|l)['’]anno scorso)\b"
+    r"|\b(?:the\s+)?(?:season|week|month|quarter|year)\s+(?:before|after)\s+(?:the\s+)?"
+    r"(?:(?:last|previous|next)\s+)?(?:holiday|season|week|month|quarter|year)\b"
+    r"|\b(?:last|previous|past|current|this|next|recent)\s+(?:(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)"
+    r"\s+)?(?:days?|weeks?|months?|years?|quarters?|fortnights?|holidays?)\b"
+    r"|\b(?:settiman[ae]|mes[ei]|ann[io]|trimestr[ei])\s+(?:passat[oaie]|scors[oaie]|prossim[oaie])\b"
+    r"|\b(?:ultim[oaie]|prossim[oaie]|passat[oaie])\s+(?:(?:\d+|un[ao]?|due|tre|quattro|cinque|sei|sette)\s+)?"
+    r"(?:giorn[io]|settiman[ae]|mes[ei]|ann[io]|trimestr[ei])\b",
+    re.I,
 )
 MULTIPLE = "问题包含多个不明确期间，请明确一个期间"
 # Current/period-end snapshots are not daily records, so a day window cannot count them.
@@ -86,10 +116,15 @@ _IT_WAREHOUSE_BALANCE = re.compile(
 _OTHER_STOCK_METRIC = re.compile(
     r"账龄|库龄|效期|周转|金额|估值|流水|流转|\b(?:aging|ageing|expiry|turnover|valuation|movements?|value)\b"
     r"|scadenz|rotazion|valore|moviment|anzianit[àa]", re.I)
+_INBOUND = re.compile(
+    r"入库|收货|\b(?:inbound|incoming|receipts?|receiving|received|unloaded|"
+    r"entrate|ricezion\w*|scaricat[oaie]|ricevut[oaie])\b", re.I)
+_OUTBOUND = re.compile(
+    r"出库|发货|领料|\b(?:outbound|outgoing|shipments?|shipping|goods issue|dispatched|shipped|"
+    r"uscite|spedizion\w*|preliev\w*|spedit[oaie])\b", re.I)
 _STOCK_FLOW = re.compile(
-    r"入库|出库|收货|发货|领料|退料|盘点|\b(?:inbound|outbound|incoming|outgoing|receipts?|receiving|shipments?|shipping|"
-    r"goods issue|returns?|stocktak(?:e|ing)|stock count|received|dispatched|shipped|unloaded)\b"
-    r"|\b(?:entrate|uscite|ricezion\w*|spedizion\w*|preliev\w*|res[oi]|inventariazion\w*|spedit[oaie]|scaricat[oaie]|ricevut[oaie])\b", re.I)
+    rf"{_INBOUND.pattern}|{_OUTBOUND.pattern}|退料|盘点|"
+    r"\b(?:returns?|stocktak(?:e|ing)|stock count|res[oi]|inventariazion\w*)\b", re.I)
 _WAREHOUSE_LOCATION = re.compile(
     r"\b(?:dove|ubicazion\w*|indirizz\w*|organizzat\w*|orari|accesso|lavor\w*)\b", re.I
 )
@@ -154,6 +189,68 @@ def has_stock_evidence(selected: Iterable[Mapping[str, Any]], facts: Iterable[Ma
                for item in chain(selected, facts))
 
 
+_OBJECT_SOURCES = {
+    "inventory": STOCK_EVIDENCE_SOURCES,
+    "purchase": {"purchase", "purchase-batch-lineage"},
+    "inbound": {"purchase", "purchase-batch-lineage", "finished-goods-inbound"},
+    "outbound": {"finished-goods-shipment", "commerce-joint"},
+    "sales": {"sales", "customer-source-sales", "commerce-joint", "finished-goods-shipment"},
+    "cost": {"financial", "finance", "blacklake-cost", "external-cost"},
+    "production": {"production"},
+}
+_OBJECT_FAMILIES = {"cost": ("cost.", "production.fused", "production.inspection_fused"),
+                    "sales": ("sales.", "finance.margin"), "purchase": ("purchase.",)}
+_OBJECT_ALIASES = {
+    "cost": re.compile(r"\bcost[oi]\b", re.I),
+    "sales": re.compile(r"毛利|\b(?:gross margin|vendite|fatturato|margine lordo)\b", re.I),
+    "purchase": re.compile(r"\bacquist[oi]\b", re.I),
+}
+
+
+def business_objects(question: str) -> set[str]:
+    from .conversation import _joint_axes
+
+    objects = _joint_axes(question) & (_OBJECT_SOURCES.keys() - {"production"})
+    objects.update(name for name, pattern in _OBJECT_ALIASES.items() if pattern.search(question))
+    if _INBOUND.search(question):
+        objects.add("inbound")
+    if _OUTBOUND.search(question):
+        objects.add("outbound")
+    if stock_topic(question) and not _STOCK_FLOW.search(question):
+        objects.add("inventory")
+    if objects == {"inventory"} and production_question(question):
+        objects.add("production")
+    return objects
+
+
+def has_object_evidence(objects: set[str], items: Iterable[Mapping[str, Any]]) -> bool:
+    sources = set().union(*(_OBJECT_SOURCES[obj] for obj in objects))
+    families = tuple(prefix for obj in objects for prefix in _OBJECT_FAMILIES.get(obj, ()))
+    for item in items:
+        source = str(item.get("sourceKey") or item.get("source") or "").split(" · ", 1)[0]
+        family = str(item.get("familyId") or (item.get("analysis") or {}).get("familyId") or "")
+        if source in sources or family.startswith(families) or family.removeprefix(f"{source}.").startswith(families):
+            return True
+    return False
+
+
+def rephrase_object(objects: set[str], locale: str) -> tuple[str, str]:
+    examples = {
+        "inbound": ("本月入库量", "Inbound receipts this month", "Entrate in magazzino questo mese"),
+        "outbound": ("本月发货量", "Shipments this month", "Spedizioni di questo mese"),
+        "purchase": ("本月采购金额", "Purchase totals this month", "Acquisti di questo mese"),
+        "sales": ("本月销售额", "Sales this month", "Vendite di questo mese"),
+        "cost": ("本月单位成本", "Unit cost this month", "Costo unitario di questo mese"),
+        "inventory": ("现在库存多少", "How much stock is available now?", "Quanto c'è in magazzino?"),
+    }
+    index = {"en-US": 1, "it-IT": 2}.get(locale, 0)
+    prompt = examples[next(key for key in examples if key in objects)][index]
+    messages = (f"所选图表无法回答这个问题，请换一种说法，例如「{prompt}」。",
+                f"The selected charts do not answer this question. Please rephrase, for example “{prompt}”.",
+                f"I grafici selezionati non rispondono alla domanda. Puoi riformularla, ad esempio «{prompt}»?")
+    return messages[index], prompt
+
+
 def stock_rephrase(question: str, locale: str) -> tuple[str, str]:
     topic = _stock_topic_match(question)
     language = {"zh": "zh-CN", "en": "en-US", "it": "it-IT", "warehouse": "it-IT"}.get(
@@ -184,10 +281,53 @@ def stock_sources(question: str) -> set[str]:
 
 
 def _period_words(question: str, source: str) -> str:
-    if source == "business" and _stock_topic_match(question):
+    if source == "business":
         question = FOREIGN_PERIOD.sub(lambda match: FOREIGN_PERIOD_WORDS[match[0].lower()], question)
         question = FOREIGN_RECENT.sub(lambda match: f"近{match[1] or match[2]}天", question)
     return question
+
+
+def calendar_spans(question: str) -> list[tuple[int, int]]:
+    return [match.span() for pattern in (YEAR, MONTH, LEGACY_RELATIVE) for match in pattern.finditer(question)]
+
+
+def relative_spans(question: str, source: str = "business") -> list[tuple[int, int]]:
+    patterns = (_TOKEN, _RECENT, FOREIGN_PERIOD, FOREIGN_RECENT) if source == "business" else ()
+    return [match.span() for pattern in patterns for match in pattern.finditer(question)]
+
+
+def selected_quarter_spans(question: str, start_month: int, end_month: int) -> list[tuple[int, int]]:
+    return [match.span() for match in _QUARTER.finditer(question)
+            if (start_month, end_month) == (int(match[1]) * 3 - 2, int(match[1]) * 3)]
+
+
+def unconsumed_period(question: str, consumed: Iterable[tuple[int, int]], *, bounded: bool) -> str | None:
+    """Return the original unparsed slice of a period, using parser offsets."""
+    spans = list(consumed) if bounded else []
+    patterns = (_PERIOD_PHRASE, _SHORT_DATE_RANGE, _QUARTER, _UNSUPPORTED, _RECENT, FOREIGN_RECENT, FOREIGN_PERIOD, _TOKEN,
+                YEAR, LEGACY_RELATIVE, _CALENDAR_DATE)
+    candidates = sorted((match for pattern in patterns for match in pattern.finditer(question)),
+                        key=lambda match: (match.start(), -len(match[0])))
+    for match in candidates:
+        if match.re is _SHORT_DATE_RANGE and _SPEC_SUFFIX.match(question, match.end()):
+            continue
+        if match.re is _CALENDAR_DATE:
+            try:
+                date(*map(int, match.groups()))
+            except ValueError:
+                continue  # Invalid calendar dates can be identifiers.
+        remaining = [i for i in range(*match.span()) if not any(start <= i < end for start, end in spans)]
+        if remaining:
+            return question[remaining[0]:remaining[-1] + 1].strip()
+    return None
+
+
+def rephrase_period(phrase: str, locale: str) -> tuple[str, str]:
+    if locale == "it-IT":
+        return f"Indica un solo periodo più preciso per «{phrase}», ad esempio «questo mese».", "questo mese"
+    if locale == "en-US":
+        return f"Please rephrase the period “{phrase}”, for example “this month”.", "this month"
+    return f"请换一种说法指定期间「{phrase}」，例如「本月」。", "本月"
 
 
 def _unsupported_message(phrase: str) -> str:
@@ -199,6 +339,18 @@ def window_of(scope: Mapping[str, Any] | None) -> Optional[tuple[date, date]]:
     if not value:
         return None
     return date.fromisoformat(value[0]), date.fromisoformat(value[1])
+
+
+def matches_explicit_calendar(question: str, requested: Mapping[str, Any], resolved: Mapping[str, Any]) -> bool:
+    """Keep the existing month representation when a new alias binds to the same dates."""
+    from types import SimpleNamespace
+
+    from .sources import dates
+
+    window = window_of(resolved)
+    return bool(window and requested.get("period_type") in {"year", "month_range"}
+                and not stock_topic(question) and has_foreign_period(question)
+                and window == dates(SimpleNamespace(**requested)))
 
 
 def label(start: date, end: date) -> str:
@@ -224,6 +376,10 @@ def strip(question: str, source: str = "business") -> str:
 def has_token(question: str, source: str = "business") -> bool:
     tokens, recent = _ours(question, source)
     return bool(tokens or recent)
+
+
+def has_foreign_period(question: str) -> bool:
+    return bool(FOREIGN_PERIOD.search(question) or FOREIGN_RECENT.search(question))
 
 
 def resolve(question: str, scope: Mapping[str, Any], today: Optional[date] = None,
@@ -391,6 +547,29 @@ def production_totals(datasets: Iterable[Any]) -> list[dict[str, Any]]:
             frame = frame.loc[frame[names["output"]].map(number).ge(0)]
             totals.extend(_unit_totals(frame, names["output"], names["unit"]))
     return totals
+
+
+def inbound_quantity_question(question: str, objects: set[str]) -> bool:
+    return ("inbound" in objects and objects <= {"inbound", "purchase"}
+            and stock_sources(question) & CURRENT_STOCK_SOURCES != {"finished-goods-inventory"}
+            and not production_question(question) and not _OTHER_STOCK_METRIC.search(question))
+
+
+def inbound_totals(datasets: Iterable[Any], question: str) -> list[dict[str, Any]]:
+    from .metrics import number
+
+    nonempty = [dataset for dataset in datasets if not dataset.frame.empty]
+    purchase_question = "purchase" in business_objects(question) or stock_sources(question) == {"inventory"}
+    if not purchase_question and any(_source_head(dataset) == "finished-goods-inbound" for dataset in nonempty):
+        return []
+    inbound = [dataset for dataset in nonempty if _source_head(dataset) == "purchase"]
+    if len(inbound) != 1:
+        return []
+    dataset = inbound[0]
+    frame = dataset.frame
+    if "入库数量" not in frame or not frame["入库数量"].map(number).ge(0).all():
+        return []
+    return [{**row, "source": dataset.source} for row in _unit_totals(frame, "入库数量", "单位")]
 
 
 def read_at() -> str:

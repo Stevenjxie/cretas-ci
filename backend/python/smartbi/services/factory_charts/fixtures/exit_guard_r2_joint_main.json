@@ -1,0 +1,23 @@
+{
+  "综合看成本和毛利": {
+    "status": "answered",
+    "sources": [
+      "production · 已完成生产批次"
+    ],
+    "answer": "产品单位成本（累计口径）为0.06元/袋。\n分析：需关注：产品单位成本累计口径 0.06元/袋；需关注：按分子 70 / 分母 1,220 计算，未平均各组比率；建议：核查成本归集、对应产量和计价单位；优先回查演示产品A（0.06元/袋），不据此推测原因"
+  },
+  "同时看销售和毛利": {
+    "status": "answered",
+    "sources": [
+      "finance · fixture"
+    ],
+    "answer": "品类毛利额（合计）为1,400,000.00元。\n分析：需关注：合计 1.4e+06元（事实汇总）；需关注：加权毛利率 10.00%（毛利额/收入）；建议：可回查品类明细"
+  },
+  "confronta costi e vendite": {
+    "status": "answered",
+    "sources": [
+      "production · 已完成生产批次"
+    ],
+    "answer": "Grafico selezionato, valore cumulativo: 0,06 nell'unità del grafico."
+  }
+}

@@ -19,7 +19,7 @@ import secrets
 import time
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Any, Mapping, Optional, Sequence
+from typing import Any, Callable, Mapping, Optional, Sequence
 
 from fastapi import HTTPException
 
@@ -247,7 +247,8 @@ async def plan(question: str, catalog: Sequence[Mapping[str, Any]],
                authorized_subjects: Sequence[Mapping[str, Any]] = (),
                authorized_recommendations: Sequence[Mapping[str, Any]] = (),
                *, background: bool | None = None, data_version: Any = None,
-               cache_scope: AnalysisScope | None = None, allow_cache: bool = True) -> tuple[list[str], dict[str, Any]]:
+               cache_scope: AnalysisScope | None = None, allow_cache: bool = True,
+               selection_cacheable: Callable[[Sequence[str]], bool] | None = None) -> tuple[list[str], dict[str, Any]]:
     question = normalize_question(question)
     if background is None:
         background = os.getenv("SMARTBI_CHART_PLANNER_BACKGROUND") == "1"
@@ -256,7 +257,9 @@ async def plan(question: str, catalog: Sequence[Mapping[str, Any]],
     prior_turns = list(history or [])
     while prior_turns and normalize_question(str(prior_turns[-1].get("question", ""))) == question:
         prior_turns.pop()
-    if allow_cache and cache_scope is None and factory_id and owner:
+    if not allow_cache:
+        cache_scope = None
+    elif cache_scope is None and factory_id and owner:
         permission = str(owner[1]).strip().lower() if owner else "planner:service"
         cache_scope = AnalysisScope(factory_id, permission)
     key = result_key(cache_scope, "factory-analysis", {
@@ -275,16 +278,24 @@ async def plan(question: str, catalog: Sequence[Mapping[str, Any]],
     }, prompt_version=PLANNER_PROMPT_VERSION, model_version=PLANNER_MODEL_VERSION, question=question)
     async with analysis_result(key) as cached:
         if cached.entry.hit:
-            logger.info("Factory conversation planner cache hit")
             saved = cached.entry.value
-            return saved["selected"], {**saved["mode"], "cache": "hit", **cached.response_fields}
+            if selection_cacheable is None or selection_cacheable(saved["selected"]):
+                logger.info("Factory conversation planner cache hit")
+                return saved["selected"], {**saved["mode"], "cache": "hit", **cached.response_fields}
+            from redis.exceptions import RedisError
+
+            try:
+                await cached.cache.invalidate(key.scope, cached.entry.token)
+            except RedisError:
+                logger.warning("Invalid factory chart selection was bypassed but could not be evicted")
         selected, mode = await _plan_once(question, catalog, prior_turns, factory_id,
                                           authorized_subjects, authorized_recommendations, background, limit)
-        if mode.get("mode") == "ai":
+        if mode.get("mode") == "ai" and (selection_cacheable is None or selection_cacheable(selected)):
             await cached.store({"selected": selected, "mode": mode})
         if mode.get("mode") == "unavailable":
             return selected, mode
-        return selected, {**mode, "cache": "miss", **cached.response_fields}
+        fields = {"cacheHit": False} if cached.entry.hit else cached.response_fields
+        return selected, {**mode, "cache": "miss", **fields}
 
 
 async def _plan_once(question, catalog, history, factory_id, authorized_subjects,
@@ -771,11 +782,13 @@ def resolve_subject(question: str, subjects: Sequence[Mapping[str, Any]], explic
 
 def resolve_period(question: str, scope: Mapping[str, Any], *, today=None) -> tuple[dict[str, Any], Optional[str]]:
     """Resolve common periods; unsupported period language fails closed."""
+    from .native_period import LEGACY_RELATIVE, MONTH, YEAR
+
     if "季度" in question:
         return dict(scope), "季度表达暂不支持，请明确年份或月份区间"
-    years = {int(value) for value in re.findall(r"(?<!\d)(20\d{2})(?:年|年度)", question)}
-    months = [int(value) for value in re.findall(r"(?<!\d)(1[0-2]|[1-9])\s*月", question)]
-    relative = re.findall(r"今年|去年|前年|本月|上月|上个月|最近(?:[一二两三四五六七八九十\d]+)个月|近(?:[一二两三四五六七八九十\d]+)个月", question)
+    years = {int(value) for value in YEAR.findall(question)}
+    months = [int(value) for value in MONTH.findall(question)]
+    relative = LEGACY_RELATIVE.findall(question)
     if len(years) > 1 or len(relative) > 1:
         return dict(scope), "问题包含多个不明确期间，请明确一个期间"
     rolling = False
@@ -878,10 +891,13 @@ def scope_for_context(context: ConversationContext, question: str, explicit_subj
         return scope, None, period_error or explicit_error
     hard_explicit = (period_type in {"year", "month_range"} or
                      (period_type is None and any(value is not None for value in (year, start_month, end_month))))
+    if hard_explicit and native_period.matches_explicit_calendar(period_question, scope, question_scope):
+        question_scope = scope
     if hard_explicit and question_scope != context.scope and question_scope != scope:
         return scope, None, "问题中的自然语言期间与显式期间不一致，请只指定一个期间"
     if not explicit_present or (not hard_explicit and (native_period.stock_topic(question)
-                                                       or context.scope.get(native_period.STOCK_KEY))
+                                                       or context.scope.get(native_period.STOCK_KEY)
+                                                       or context.source == "business" and native_period.has_foreign_period(period_question))
                                 and question_scope != context.scope):
         scope = question_scope
     if subject:

@@ -33,7 +33,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from smartbi.agent.synthesis_engine import ComprehensiveSynthesisEngine
-from smartbi.agent.synthesis_dates import factory_window
+from smartbi.agent.synthesis_dates import factory_window, unconsumed_factory_period
 from smartbi.agent.synthesis_production import (
     has_explicit_factory_product, is_factory_synthesis, localized, production_source, require_factory_analytics,
 )
@@ -96,6 +96,13 @@ def _parse_date(s: str, field: str) -> date:
 
 
 def _resolve_factory_window(question, locale, start_date=None, end_date=None):
+    from smartbi.services.factory_charts import configured_blacklake_ask, native_period
+
+    phrase = unconsumed_factory_period(question)
+    if phrase:
+        wording_locale = configured_blacklake_ask._question_locale(question, locale)
+        answer, _ = native_period.rephrase_period(phrase, wording_locale)
+        raise HTTPException(400, answer)
     if has_explicit_factory_product(question):
         return None, None  # The shared synthesis gate refers the user before reading any facts.
     try:

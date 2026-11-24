@@ -791,6 +791,49 @@ async def test_configured_period_guard_uses_question_language(configured_totals,
     _assert_period_guard(data, read, language)
 
 
+@pytest.mark.parametrize(("locale", "question", "phrase"), [
+    ("zh-CN", "10月上旬产量", "上旬"),
+    ("zh-CN", "10月前半月产量", "前半月"),
+    ("zh-CN", "8月以来产量", "以来"),
+    ("zh-CN", "过去三个月产量", "过去三个月"),
+    ("zh-CN", "前三个月产量", "前三个月"),
+    ("zh-CN", "过去一年产量", "过去一年"),
+    ("zh-CN", "10-01到10-15产量", "10-01到10-15"),
+    ("zh-CN", "10.1-10.15产量", "10.1-10.15"),
+    ("zh-CN", "1号到15号产量", "1号到15号"),
+    ("zh-CN", "上半月产量", "上半月"),
+    ("zh-CN", "月初产量", "月初"),
+    ("zh-CN", "综合分析Q3", "Q3"),
+    ("en-US", "Show production in the season before the last holiday.", "the season before the last holiday"),
+    ("en-US", "Show production in the last two weeks.", "last two weeks"),
+    ("en-US", "Show production year to date.", "year to date"),
+    ("it-IT", "Mostra la produzione della settimana passata.", "settimana passata"),
+    ("it-IT", "Mostra la produzione di quest’anno.", "quest’anno"),
+])
+async def test_configured_exit_guard_quotes_unconsumed_period(configured_totals, locale, question, phrase):
+    app, read = configured_totals
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        data = await _localized_ask(client, question, locale)
+    assert data["status"] == "clarification" and phrase in data["answer"], data
+    assert not data["selectedIds"] and not data["facts"]
+    read.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("locale", "question", "first_day"), [
+    ("zh-CN", "这个月产量", "2026-11-01"),
+    ("zh-CN", "当月产量", "2026-11-01"),
+    ("zh-CN", "最近两个星期产量", "2026-11-11"),
+    ("en-US", "Show production in the current month.", "2026-11-01"),
+])
+async def test_configured_exit_guard_keeps_recognized_window(configured_totals, locale, question, first_day):
+    app, read = configured_totals
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        data = await _localized_ask(client, question, locale)
+    assert data["status"] != "clarification", data
+    assert data["period"]["startDate"] == first_day
+    read.assert_awaited_once()
+
+
 @pytest.mark.parametrize("can_view_cost", [False, True])
 async def test_configured_period_guard_respects_cost_access(configured_totals, monkeypatch, can_view_cost):
     from smartbi.api import factory_production_gold

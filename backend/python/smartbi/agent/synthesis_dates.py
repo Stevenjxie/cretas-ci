@@ -51,6 +51,19 @@ _FACTORY_YEAR_MONTH = re.compile(
     rf"(?<!\d)(?:20\d{{2}}(?:年度|年)(?:\s*{_MONTH_PART})?|{_MONTH_PART})"
     rf"(?:{_RANGE_JOIN}(?:20\d{{2}}年\s*)?{_MONTH_PART})?", re.I,
 )
+
+
+def unconsumed_factory_period(question: str) -> str | None:
+    from smartbi.services.factory_charts import blacklake_ask, native_period
+
+    consumed = native_period.relative_spans(question)
+    for pattern in (blacklake_ask.CHINESE_EXACT_DAY_RANGE, _ISO_DAY_RANGE, _ISO_DAY,
+                    _FACTORY_YEAR_MONTH, _ISO_MONTH, _NAMED_MONTH, _YEAR_NAMED_MONTH, _LOCAL_PERIOD):
+        consumed.extend(match.span() for match in pattern.finditer(question))
+    # The window parser still validates multiple expressions and invalid dates.
+    return native_period.unconsumed_period(question, consumed, bounded=bool(consumed))
+
+
 # 成本 is an existing out-of-scope dimension; its 本 is not a period marker.
 _PERIOD_RESIDUE = re.compile(r"\d|[年月日周季上下这]|(?<!成)本|星期|礼拜|最近|过去")
 

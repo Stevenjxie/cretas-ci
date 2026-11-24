@@ -1,0 +1,852 @@
+{
+  "产量多少": {
+    "status": "answered",
+    "answer": "产品产量（合计）为1,220袋。\n分析：需关注：产品产量合计 1,220袋；需关注：最高为演示产品A 610袋；最低为演示产品A 610袋；建议：核对批次、报工记录和实际单位；优先回查演示产品A（610袋），不据此推测原因",
+    "sources": [
+      "production · 已完成生产批次"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "看良品率": {
+    "status": "answered",
+    "answer": "生产良品率（袋口径）（累计口径）为100%。\n分析：需关注：生产良品率（袋口径）累计口径 100%；需关注：按分子 1,220 / 分母 1,220 计算，未平均各组比率；建议：核对批次、报工记录和实际单位；优先回查演示产品A（100%），不据此推测原因",
+    "sources": [
+      "production · 已完成生产批次"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "入库多少": {
+    "status": "answered",
+    "answer": "采购入库数量（合计）为49kg。\n分析：需关注：采购入库数量合计 49kg；需关注：最高为2026-10-15 7kg；最低为2026-10-15 7kg；建议：对照确认收货明细复核供应商、数量和价格单位；优先回查2026-10-15（7kg），不据此推测原因\n限制：仅汇总有记录的日期；缺期不补零，空白不表示停产或没有业务",
+    "sources": [
+      "purchase · fixture"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "出库多少": {
+    "status": "answered",
+    "answer": "成品批次已记录发货数量（单位守恒）（合计）为2,440袋。\n分析：需关注：成品批次已记录发货数量（单位守恒）合计 2,440袋；需关注：最高为演示产品A（袋） 1,220袋；最低为演示产品A（袋） 1,220袋；建议：核对批次余额、到期日并安排库存处理；优先回查演示产品A（袋）（1,220袋），不据此推测原因\n限制：allocation合计必须等于申报发货数量；不做单位换算",
+    "sources": [
+      "finished-goods-shipment · fixture"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "当前库存多少": {
+    "status": "answered",
+    "answer": "当前库存（读取于 2026-11-23T09:00:00+08:00，上海时间）\n物料库存: 17,000kg\n成品库存: 456盒\n成品库存: 123袋\n半成品库存: 52kg",
+    "sources": [
+      "finished-goods-inventory · 独立成品库存当前快照",
+      "finished-goods-inventory · 独立成品库存当前快照",
+      "inventory · 物料批次可用库存快照"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "库存排行": {
+    "status": "answered",
+    "answer": "可用库存数量（合计）为17,000kg。\n分析：需关注：可用库存数量合计 17,000kg；需关注：最高为盐 9,000kg；最低为糖 8,000kg；建议：核对批次余额、到期日并安排库存处理；优先回查盐（9,000kg），不据此推测原因",
+    "sources": [
+      "inventory · 物料批次可用库存快照"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "库存最多的原料": {
+    "status": "answered",
+    "answer": "可用库存数量（合计）为17,000kg。\n分析：需关注：可用库存数量合计 17,000kg；需关注：最高为盐 9,000kg；最低为糖 8,000kg；建议：核对批次余额、到期日并安排库存处理；优先回查盐（9,000kg），不据此推测原因",
+    "sources": [
+      "inventory · 物料批次可用库存快照"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "哪些物料库存不足": {
+    "status": "answered",
+    "answer": "可用库存数量（合计）为17,000kg。\n分析：需关注：可用库存数量合计 17,000kg；需关注：最高为盐 9,000kg；最低为糖 8,000kg；建议：核对批次余额、到期日并安排库存处理；优先回查盐（9,000kg），不据此推测原因",
+    "sources": [
+      "inventory · 物料批次可用库存快照"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "采购情况": {
+    "status": "answered",
+    "answer": "采购入库数量（合计）为49kg。\n分析：需关注：采购入库数量合计 49kg；需关注：最高为2026-10-15 7kg；最低为2026-10-15 7kg；建议：对照确认收货明细复核供应商、数量和价格单位；优先回查2026-10-15（7kg），不据此推测原因\n限制：仅汇总有记录的日期；缺期不补零，空白不表示停产或没有业务",
+    "sources": [
+      "purchase · fixture"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "发货情况": {
+    "status": "answered",
+    "answer": "成品批次已记录发货数量（单位守恒）（合计）为2,440袋。\n分析：需关注：成品批次已记录发货数量（单位守恒）合计 2,440袋；需关注：最高为演示产品A（袋） 1,220袋；最低为演示产品A（袋） 1,220袋；建议：核对批次余额、到期日并安排库存处理；优先回查演示产品A（袋）（1,220袋），不据此推测原因\n限制：allocation合计必须等于申报发货数量；不做单位换算",
+    "sources": [
+      "finished-goods-shipment · fixture"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "成本多少": {
+    "status": "answered",
+    "answer": "产品单位成本（累计口径）为0.06元/袋。\n分析：需关注：产品单位成本累计口径 0.06元/袋；需关注：按分子 70 / 分母 1,220 计算，未平均各组比率；建议：核查成本归集、对应产量和计价单位；优先回查演示产品A（0.06元/袋），不据此推测原因",
+    "sources": [
+      "production · 已完成生产批次"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "毛利如何": {
+    "status": "answered",
+    "answer": "品类毛利额（合计）为1,400,000.00元。\n分析：需关注：合计 1.4e+06元（事实汇总）；需关注：加权毛利率 10.00%（毛利额/收入）；建议：可回查品类明细",
+    "sources": [
+      "finance · fixture"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "本月产量": {
+    "status": "answered",
+    "answer": "统计期间：2026-11-01 至 2026-11-23（上海时区）。产品产量（合计）为1,160袋。\n分析：需关注：产品产量合计 1,160袋；需关注：最高为演示产品A 580袋；最低为演示产品A 580袋；建议：核对批次、报工记录和实际单位；优先回查演示产品A（580袋），不据此推测原因",
+    "sources": [
+      "production · 已完成生产批次"
+    ],
+    "period": {
+      "label": "2026-11-01 至 2026-11-23",
+      "year": 2026,
+      "periodType": "month_range",
+      "startMonth": 11,
+      "endMonth": 11,
+      "startDate": "2026-11-01",
+      "endDate": "2026-11-23"
+    }
+  },
+  "上月产量": {
+    "status": "answered",
+    "answer": "统计期间：2026-10-01 至 2026-10-31（上海时区）。产品产量（合计）为40袋。\n分析：需关注：产品产量合计 40袋；需关注：最高为演示产品A 20袋；最低为演示产品A 20袋；建议：核对批次、报工记录和实际单位；优先回查演示产品A（20袋），不据此推测原因",
+    "sources": [
+      "production · 已完成生产批次"
+    ],
+    "period": {
+      "label": "2026-10-01 至 2026-10-31",
+      "year": 2026,
+      "periodType": "month_range",
+      "startMonth": 10,
+      "endMonth": 10,
+      "startDate": "2026-10-01",
+      "endDate": "2026-10-31"
+    }
+  },
+  "昨天产量": {
+    "status": "answered",
+    "answer": "统计期间：2026-11-22 至 2026-11-22（上海时区）。产品产量（合计）为30袋。\n分析：需关注：产品产量合计 30袋；需关注：最高为演示产品A 15袋；最低为演示产品A 15袋；建议：核对批次、报工记录和实际单位；优先回查演示产品A（15袋），不据此推测原因",
+    "sources": [
+      "production · 已完成生产批次"
+    ],
+    "period": {
+      "label": "2026-11-22 至 2026-11-22",
+      "year": 2026,
+      "periodType": "month_range",
+      "startMonth": 11,
+      "endMonth": 11,
+      "startDate": "2026-11-22",
+      "endDate": "2026-11-22"
+    }
+  },
+  "最近7天产量": {
+    "status": "answered",
+    "answer": "统计期间：2026-11-17 至 2026-11-23（上海时区）。产品产量（合计）为1,050袋。\n分析：需关注：产品产量合计 1,050袋；需关注：最高为演示产品A 525袋；最低为演示产品A 525袋；建议：核对批次、报工记录和实际单位；优先回查演示产品A（525袋），不据此推测原因",
+    "sources": [
+      "production · 已完成生产批次"
+    ],
+    "period": {
+      "label": "2026-11-17 至 2026-11-23",
+      "year": 2026,
+      "periodType": "month_range",
+      "startMonth": 11,
+      "endMonth": 11,
+      "startDate": "2026-11-17",
+      "endDate": "2026-11-23"
+    }
+  },
+  "10月采购": {
+    "status": "answered",
+    "answer": "采购入库数量（合计）为14kg。\n分析：需关注：采购入库数量合计 14kg；需关注：最高为2026-10-15 7kg；最低为2026-10-15 7kg；建议：对照确认收货明细复核供应商、数量和价格单位；优先回查2026-10-15（7kg），不据此推测原因\n限制：仅汇总有记录的日期；缺期不补零，空白不表示停产或没有业务",
+    "sources": [
+      "purchase · fixture"
+    ],
+    "period": {
+      "label": "2026年10–10月",
+      "year": 2026,
+      "periodType": "month_range",
+      "startMonth": 10,
+      "endMonth": 10
+    }
+  },
+  "2026年产量": {
+    "status": "answered",
+    "answer": "产品产量（合计）为1,220袋。\n分析：需关注：产品产量合计 1,220袋；需关注：最高为演示产品A 610袋；最低为演示产品A 610袋；建议：核对批次、报工记录和实际单位；优先回查演示产品A（610袋），不据此推测原因",
+    "sources": [
+      "production · 已完成生产批次"
+    ],
+    "period": {
+      "label": "2026年1–12月",
+      "year": 2026,
+      "periodType": "year",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "产量和库存": {
+    "status": "answered",
+    "answer": "可用库存数量（合计）为17,000kg。\n分析：需关注：可用库存数量合计 17,000kg；需关注：最高为盐 9,000kg；最低为糖 8,000kg；建议：核对批次余额、到期日并安排库存处理；优先回查盐（9,000kg），不据此推测原因",
+    "sources": [
+      "inventory · 物料批次可用库存快照"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "Q3产量": {
+    "status": "answered",
+    "answer": "产品产量（合计）为20袋。\n分析：需关注：产品产量合计 20袋；需关注：最高为演示产品A 10袋；最低为演示产品A 10袋；建议：核对批次、报工记录和实际单位；优先回查演示产品A（10袋），不据此推测原因",
+    "sources": [
+      "production · 已完成生产批次"
+    ],
+    "period": {
+      "label": "2026年7–9月",
+      "year": 2026,
+      "periodType": "month_range",
+      "startMonth": 7,
+      "endMonth": 9
+    }
+  },
+  "Q3产品的产量": {
+    "status": "clarification",
+    "answer": "问题中的产品不在当前工厂授权数据目录中。请明确一个当前工厂产品，或明确取消。",
+    "sources": [],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "2026 新品产量": {
+    "status": "answered",
+    "answer": "产品产量（合计）为1,220袋。\n分析：需关注：产品产量合计 1,220袋；需关注：最高为演示产品A 610袋；最低为演示产品A 610袋；建议：核对批次、报工记录和实际单位；优先回查演示产品A（610袋），不据此推测原因",
+    "sources": [
+      "production · 已完成生产批次"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "2026-13-45 的产量": {
+    "status": "answered",
+    "answer": "产品产量（合计）为1,220袋。\n分析：需关注：产品产量合计 1,220袋；需关注：最高为演示产品A 610袋；最低为演示产品A 610袋；建议：核对批次、报工记录和实际单位；优先回查演示产品A（610袋），不据此推测原因",
+    "sources": [
+      "production · 已完成生产批次"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "3月31日60件新品产量": {
+    "status": "unavailable",
+    "answer": "fixture has no selected source。",
+    "sources": [],
+    "period": {
+      "label": "2026年3–3月",
+      "year": 2026,
+      "periodType": "month_range",
+      "startMonth": 3,
+      "endMonth": 3
+    }
+  },
+  "Show output": {
+    "status": "answered",
+    "answer": "Selected chart, total: 1,220 bags.",
+    "sources": [
+      "production · 已完成生产批次"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "Show good yield": {
+    "status": "answered",
+    "answer": "Selected chart, cumulative value: 100%.",
+    "sources": [
+      "production · 已完成生产批次"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "Inbound receipts": {
+    "status": "answered",
+    "answer": "Selected chart, total: 49 kg.\nSee the charts for the limitations of the available data.",
+    "sources": [
+      "purchase · fixture"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "Outbound shipments": {
+    "status": "answered",
+    "answer": "Selected chart, total: 2,440 bags.\nSee the charts for the limitations of the available data.",
+    "sources": [
+      "finished-goods-shipment · fixture"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "How much stock is available now?": {
+    "status": "answered",
+    "answer": "Current stock (read at 2026-11-23T09:00:00+08:00, Shanghai time)\nmaterial stock: 17,000 kg\nfinished goods stock: 456 boxes\nfinished goods stock: 123 bags\nwork-in-progress stock: 52 kg",
+    "sources": [
+      "finished-goods-inventory · 独立成品库存当前快照",
+      "finished-goods-inventory · 独立成品库存当前快照",
+      "inventory · 物料批次可用库存快照"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "Inventory ranking": {
+    "status": "answered",
+    "answer": "Selected chart, total: 17,000 kg.",
+    "sources": [
+      "inventory · 物料批次可用库存快照"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "Which materials have the most stock?": {
+    "status": "answered",
+    "answer": "Selected chart, total: 17,000 kg.",
+    "sources": [
+      "inventory · 物料批次可用库存快照"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "Which materials are low on stock?": {
+    "status": "answered",
+    "answer": "Selected chart, total: 17,000 kg.",
+    "sources": [
+      "inventory · 物料批次可用库存快照"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "Purchase overview": {
+    "status": "answered",
+    "answer": "Selected chart, total: 49 kg.\nSee the charts for the limitations of the available data.",
+    "sources": [
+      "purchase · fixture"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "Shipments overview": {
+    "status": "answered",
+    "answer": "Selected chart, total: 2,440 bags.\nSee the charts for the limitations of the available data.",
+    "sources": [
+      "finished-goods-shipment · fixture"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "Unit cost": {
+    "status": "answered",
+    "answer": "Selected chart, cumulative value: 0.06 in the chart's unit.",
+    "sources": [
+      "production · 已完成生产批次"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "Gross margin": {
+    "status": "answered",
+    "answer": "Selected chart, total: 1,400,000.00 CNY.",
+    "sources": [
+      "finance · fixture"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "Output in 2026年": {
+    "status": "answered",
+    "answer": "Selected chart, total: 1,220 bags.",
+    "sources": [
+      "production · 已完成生产批次"
+    ],
+    "period": {
+      "label": "2026年1–12月",
+      "year": 2026,
+      "periodType": "year",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "Stock this month": {
+    "status": "unavailable",
+    "answer": "The system does not save daily stock balances. Only current stock is available. Try asking “How much stock is available now?”",
+    "sources": [],
+    "period": {
+      "label": "2026-11-01 至 2026-11-23",
+      "year": 2026,
+      "periodType": "month_range",
+      "startMonth": 11,
+      "endMonth": 11,
+      "startDate": "2026-11-01",
+      "endDate": "2026-11-23"
+    }
+  },
+  "Output last month": {
+    "status": "answered",
+    "answer": "Selected chart, total: 1,220 bags.",
+    "sources": [
+      "production · 已完成生产批次"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "Output current month": {
+    "status": "answered",
+    "answer": "Selected chart, total: 1,220 bags.",
+    "sources": [
+      "production · 已完成生产批次"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "Output yesterday": {
+    "status": "answered",
+    "answer": "Selected chart, total: 1,220 bags.",
+    "sources": [
+      "production · 已完成生产批次"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "Output last 7 days": {
+    "status": "answered",
+    "answer": "Selected chart, total: 1,220 bags.",
+    "sources": [
+      "production · 已完成生产批次"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "May I see output for the mar dec set?": {
+    "status": "answered",
+    "answer": "Selected chart, total: 1,220 bags.",
+    "sources": [
+      "production · 已完成生产批次"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "Production and inventory": {
+    "status": "answered",
+    "answer": "Selected chart, total: 17,000 kg.",
+    "sources": [
+      "inventory · 物料批次可用库存快照"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "Mostra la produzione": {
+    "status": "answered",
+    "answer": "Grafico selezionato, totale: 1.220 sacchetti.",
+    "sources": [
+      "production · 已完成生产批次"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "Qual è la resa?": {
+    "status": "answered",
+    "answer": "Grafico selezionato, valore cumulativo: 100%.",
+    "sources": [
+      "production · 已完成生产批次"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "Entrate in magazzino": {
+    "status": "answered",
+    "answer": "Grafico selezionato, totale: 49 kg.\nConsulta i grafici per i limiti dei dati disponibili.",
+    "sources": [
+      "purchase · fixture"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "Uscite dal magazzino": {
+    "status": "answered",
+    "answer": "Grafico selezionato, totale: 2.440 sacchetti.\nConsulta i grafici per i limiti dei dati disponibili.",
+    "sources": [
+      "finished-goods-shipment · fixture"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "Quanto c'è in magazzino?": {
+    "status": "answered",
+    "answer": "Giacenza attuale (rilevata alle 2026-11-23T09:00:00+08:00, ora di Shanghai)\ngiacenza materiali: 17.000 kg\ngiacenza prodotti finiti: 456 scatole\ngiacenza prodotti finiti: 123 sacchetti\ngiacenza semilavorati: 52 kg",
+    "sources": [
+      "finished-goods-inventory · 独立成品库存当前快照",
+      "finished-goods-inventory · 独立成品库存当前快照",
+      "inventory · 物料批次可用库存快照"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "Classifica delle giacenze": {
+    "status": "answered",
+    "answer": "Grafico selezionato, totale: 17.000 kg.",
+    "sources": [
+      "inventory · 物料批次可用库存快照"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "Quali materiali hanno più giacenza?": {
+    "status": "answered",
+    "answer": "Grafico selezionato, totale: 17.000 kg.",
+    "sources": [
+      "inventory · 物料批次可用库存快照"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "Quali materiali hanno scorte insufficienti?": {
+    "status": "answered",
+    "answer": "Grafico selezionato, totale: 17.000 kg.",
+    "sources": [
+      "inventory · 物料批次可用库存快照"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "Riepilogo acquisti": {
+    "status": "answered",
+    "answer": "Grafico selezionato, totale: 49 kg.\nConsulta i grafici per i limiti dei dati disponibili.",
+    "sources": [
+      "purchase · fixture"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "Riepilogo spedizioni": {
+    "status": "answered",
+    "answer": "Grafico selezionato, totale: 2.440 sacchetti.\nConsulta i grafici per i limiti dei dati disponibili.",
+    "sources": [
+      "finished-goods-shipment · fixture"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "Costo unitario": {
+    "status": "answered",
+    "answer": "Grafico selezionato, valore cumulativo: 0,06 nell'unità del grafico.",
+    "sources": [
+      "production · 已完成生产批次"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "Margine lordo": {
+    "status": "answered",
+    "answer": "Grafico selezionato, totale: 1.400.000,00 CNY.",
+    "sources": [
+      "finance · fixture"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "Produzione ieri": {
+    "status": "answered",
+    "answer": "Grafico selezionato, totale: 1.220 sacchetti.",
+    "sources": [
+      "production · 已完成生产批次"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "Mostra produzione ultimi 7 giorni": {
+    "status": "answered",
+    "answer": "Grafico selezionato, totale: 1.220 sacchetti.",
+    "sources": [
+      "production · 已完成生产批次"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "Produzione questo mese": {
+    "status": "answered",
+    "answer": "Grafico selezionato, totale: 1.220 sacchetti.",
+    "sources": [
+      "production · 已完成生产批次"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  },
+  "Produzione e inventario": {
+    "status": "answered",
+    "answer": "Grafico selezionato, totale: 17.000 kg.",
+    "sources": [
+      "inventory · 物料批次可用库存快照"
+    ],
+    "period": {
+      "label": "全部历史",
+      "year": 2026,
+      "periodType": "all",
+      "startMonth": 1,
+      "endMonth": 12
+    }
+  }
+}

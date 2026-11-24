@@ -597,6 +597,45 @@ async def test_final_period_refusals(pg, monkeypatch, locale, question, hint):
     reader.assert_not_called()
 
 
+@pytest.mark.parametrize(("locale", "question", "phrase"), [
+    ("zh-CN", "综合分析10月上旬产量", "上旬"),
+    ("zh-CN", "综合分析10月前半月产量", "前半月"),
+    ("zh-CN", "综合分析8月以来产量", "以来"),
+    ("zh-CN", "综合分析过去三个月产量", "过去三个月"),
+    ("zh-CN", "综合分析前三个月产量", "前三个月"),
+    ("zh-CN", "综合分析过去一年产量", "过去一年"),
+    ("zh-CN", "综合分析10-01到10-15产量", "10-01到10-15"),
+    ("zh-CN", "综合分析10.1-10.15产量", "10.1-10.15"),
+    ("zh-CN", "综合分析1号到15号产量", "1号到15号"),
+    ("zh-CN", "综合分析上半月产量", "上半月"),
+    ("zh-CN", "综合分析月初产量", "月初"),
+    ("zh-CN", "综合分析Q3", "Q3"),
+    ("en-US", "Comprehensive analysis of output in the season before the last holiday", "the season before the last holiday"),
+    ("en-US", "Comprehensive analysis of output over the last two weeks", "last two weeks"),
+    ("en-US", "Comprehensive analysis of output year to date", "year to date"),
+    ("it-IT", "Analisi complessiva della produzione settimana passata", "settimana passata"),
+    ("it-IT", "Analisi complessiva della produzione quest’anno", "quest’anno"),
+])
+async def test_synthesis_exit_guard_quotes_unconsumed_period(pg, locale, question, phrase):
+    client, _ = pg
+    for factory in (FACTORY, BLACKLAKE):
+        for path, field in ((PATH, "question"), (PATH + "-stream", "question"), (CHAT, "query")):
+            response = await client.post(path, headers=headers(factory, locale), json={field: question})
+            assert response.status_code == 400, response.text
+            assert phrase in response.json()["detail"], response.text
+
+
+@pytest.mark.parametrize(("locale", "question", "first_line"), [
+    ("zh-CN", "综合分析当月产量", "2026-11-01 至 2026-11-23"),
+    ("en-US", "Comprehensive analysis of output in the current month", "2026-11-01 to 2026-11-23"),
+])
+async def test_synthesis_exit_guard_preserves_supported_window(pg, locale, question, first_line):
+    client, _ = pg
+    for factory in (FACTORY, BLACKLAKE):
+        async for answer in factory_answers(client, question, locale=locale, factory=factory):
+            assert first_line in answer.splitlines()[0], answer
+
+
 @pytest.mark.parametrize(("factory", "question", "conflict", "match", "amount"), [
     pytest.param(FACTORY, "综合分析2026年10月产品产量", ("2026-11-01", "2026-11-30"),
                  ("2026-10-01", "2026-10-31"), "1,300 kg", id="r6-native-window-conflict"),

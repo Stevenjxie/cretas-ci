@@ -391,9 +391,9 @@ MATERIAL_STOCK_ANSWER_ZH = (
     ("it-IT", "Quali materiali hanno più giacenza?", "inventory", "answered",
      "Grafico selezionato, totale: 17.000 kg."),
     ("it-IT", "Entrate in magazzino oggi", "purchase", "answered",
-     "Grafico selezionato, totale: 1.160 kg.\nConsulta i grafici per i limiti dei dati disponibili."),
+     "1.000 kg"),
     ("it-IT", "Uscite dal magazzino oggi", "finished-goods-shipment", "answered",
-     "Grafico selezionato, totale: 2.320 sacchetti.\nConsulta i grafici per i limiti dei dati disponibili."),
+     "2.000 sacchetti"),
     ("it-IT", "Come è organizzato il magazzino?", None, "unavailable",
      "Nessun grafico per la sede del magazzino。"),
 ])
@@ -435,12 +435,22 @@ async def test_stock_chart_selection_preserves_main(locale, question, source, st
     monkeypatch.setattr(sources, "load", load)
     monkeypatch.setattr(conversation, "plan", choose)
     result = await ask(question, locale=locale)
-    assert calls == ([] if status == "clarification" else [question])
+    inbound_today = question == "Entrate in magazzino oggi"
+    assert calls == ([] if status == "clarification" or inbound_today else [question])
     assert result["status"] == status
     chosen = [item["source"].split(" · ", 1)[0] for item in result["recommendations"]]
+    if inbound_today:
+        assert chosen == []
+        chosen = [fact["source"].split(" · ", 1)[0] for fact in result["facts"]]
     assert chosen == ([source] if source else [])
-    assert result["period"]["periodType"] == "all"
-    assert result["answer"] == answer
+    if question in {"Entrate in magazzino oggi", "Uscite dal magazzino oggi"}:
+        assert result["period"]["periodType"] == "month_range"
+        assert result["period"]["startDate"] == result["period"]["endDate"] == TODAY.isoformat()
+        assert answer in result["answer"]
+        assert "1.160" not in result["answer"] and "2.320" not in result["answer"]
+    else:
+        assert result["period"]["periodType"] == "all"
+        assert result["answer"] == answer
 
 
 @pytest.mark.parametrize("question", ["今天库存", "今天成品库存"])
