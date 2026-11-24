@@ -138,7 +138,7 @@ def local_only(monkeypatch, egress_as_factory_request):
 
 
 @asynccontextmanager
-async def routes(monkeypatch, luna_policy="factory"):
+async def routes(monkeypatch, luna_policy="factory", matcher_timeout=OLD_BUDGET_SECONDS * 2):
     supplier = FakeSupplier()
     server = await asyncio.start_server(supplier.serve, "127.0.0.1", 0)
     port = server.sockets[0].getsockname()[1]
@@ -149,7 +149,7 @@ async def routes(monkeypatch, luna_policy="factory"):
     Instrumentator().expose(app, endpoint="/metrics")
     app.state.ai_orchestrator = Orchestrator(
         semantic_matcher=Empty(), classifier_matcher=Empty(), llm_matcher=Empty(),
-        candidate_retriever=Empty(), decision_matcher=Matcher(timeout_s=OLD_BUDGET_SECONDS * 2),
+        candidate_retriever=Empty(), decision_matcher=Matcher(timeout_s=matcher_timeout),
         config=AIConfig(decision_business_types="FACTORY", decision_special_options=True,
                         decision_fallback="combo", decision_luna_policy=luna_policy))
 
@@ -225,22 +225,54 @@ def test_choices_have_their_own_pool_and_predicate_saturation_does_not_block_the
 
 @pytest.mark.usefixtures("local_only")
 def test_fifty_slow_requests_fall_back_with_capped_admission_and_no_retry(monkeypatch):
+    # The slow path must be abandoned within the old budget, then fall back.
+    # Observe the actual outer cancellation deadline instead of scheduler latency.
+    deadlines = []
+    admitted_peak = Counter()
+    original_wait_for = asyncio.wait_for
+    original_admit = llm_router._decisions_guard.admit
+
+    def observe_admit(endpoint, slot):
+        admission, reason = original_admit(endpoint, slot)
+        if admission is not None:
+            lanes = llm_router._decisions_guard._inflight[admission.egress]
+            admitted_peak[slot] = max(admitted_peak[slot], lanes[slot])
+        return admission, reason
+
+    async def observe_deadline(awaitable, timeout):
+        if getattr(awaitable, "__qualname__", "").endswith("_post_decisions.<locals>.send"):
+            deadlines.append((awaitable.cr_frame.f_locals["slot_label"], timeout))
+        return await original_wait_for(awaitable, timeout)
+
+    monkeypatch.setattr(asyncio, "wait_for", observe_deadline)
+    monkeypatch.setattr(llm_router._decisions_guard, "admit", observe_admit)
+
     async def run():
-        async with routes(monkeypatch) as (supplier, client):
-            # Time steady-state handling rather than one-time SSL context construction.
+        async with routes(monkeypatch, matcher_timeout=60) as (supplier, client):
+            # Warm the route before exercising the burst.
             assert (await match(client))[0] == "ORDER_LIST"
+            client._transport.app.state.ai_orchestrator.decision_matcher.timeout_s = OLD_BUDGET_SECONDS * 2
+            deadlines.clear()
+            admitted_peak.clear()
             supplier.calls.clear()
             supplier.mode = dict.fromkeys(supplier.mode, "slow")
-            baseline = {reason: outcome("choice", reason) for reason in ("timeout", "busy")}
+            baseline = {(lane, reason): outcome(lane, reason)
+                        for lane in ("choice", "predicate") for reason in ("timeout", "busy", "cancelled")}
             results = await asyncio.gather(*(match(client) for _ in range(50)))
-            latency = p95([elapsed for _, elapsed in results])
-            print(f"burst p95={latency:.4f}s wire_calls={dict(supplier.calls)}")
             assert all(code == "ORDER_STATUS" for code, _ in results)
-            assert latency < OLD_BUDGET_SECONDS + 0.4
-            assert 1 <= supplier.calls["choice"] <= 16
-            assert 1 <= supplier.calls["predicate"] <= 4
-            assert outcome("choice", "busy") - baseline["busy"] == 50 - supplier.calls["choice"]
-            assert outcome("choice", "timeout") - baseline["timeout"] == supplier.calls["choice"]
+            choice_timeouts = outcome("choice", "timeout") - baseline["choice", "timeout"]
+            choice_busy = outcome("choice", "busy") - baseline["choice", "busy"]
+            predicate_timeouts = outcome("predicate", "timeout") - baseline["predicate", "timeout"]
+            predicate_cancelled = outcome("predicate", "cancelled") - baseline["predicate", "cancelled"]
+            assert choice_timeouts + choice_busy == 50
+            assert sum(slot == "decision_choice" for slot, _ in deadlines) == choice_timeouts
+            assert sum(slot == "decision_predicate" for slot, _ in deadlines) == predicate_timeouts + predicate_cancelled
+            assert deadlines and all(0 < deadline <= OLD_BUDGET_SECONDS for _, deadline in deadlines)
+            assert choice_timeouts >= 1
+            assert 1 <= admitted_peak["decision_choice"] <= 16
+            assert admitted_peak["decision_predicate"] <= 4
+            assert supplier.calls["choice"] <= choice_timeouts
+            assert supplier.calls["predicate"] <= predicate_timeouts + predicate_cancelled
 
     asyncio.run(run())
 
@@ -248,22 +280,36 @@ def test_fifty_slow_requests_fall_back_with_capped_admission_and_no_retry(monkey
 @pytest.mark.usefixtures("local_only")
 def test_disconnect_and_429_open_then_only_one_probe_restores_primary(monkeypatch):
     async def run():
-        async with routes(monkeypatch, luna_policy="v1") as (supplier, client):
+        async with routes(monkeypatch, luna_policy="v1", matcher_timeout=60) as (supplier, client):
+            clock = SimpleNamespace(monotonic=lambda: 100.0)
+            monkeypatch.setattr(llm_decision_guard, "time", clock)
+            assert (await match(client))[0] == "ORDER_LIST"
+            supplier.calls.clear()
             for mode in ("drop", "429"):
                 supplier.mode["choice"] = mode
                 assert (await match(client))[0] == "ORDER_STATUS"
             assert supplier.calls["choice"] == 2
-            assert (await match(client))[0] == "ORDER_STATUS"
-            assert supplier.calls["choice"] == 2
-            circuit_open_since = time.perf_counter()
-            await asyncio.sleep(0.35)
-            healthy_at = time.perf_counter()
             supplier.mode["choice"] = "hold"
             supplier.arrived.clear()
-            await asyncio.sleep(max(0, circuit_open_since + 5.0 - time.perf_counter()))
+            clock.monotonic = lambda: 104.999
+            assert (await match(client))[0] == "ORDER_STATUS"
+            assert supplier.calls["choice"] == 2
+            clock.monotonic = lambda: 105.0
             cancelled_probe = asyncio.create_task(match(client))
             try:
-                await asyncio.wait_for(supplier.arrived.wait(), 0.8)
+                arrived = asyncio.create_task(supplier.arrived.wait())
+                try:
+                    done, _ = await asyncio.wait({arrived, cancelled_probe}, timeout=3,
+                                                 return_when=asyncio.FIRST_COMPLETED)
+                    assert arrived in done and supplier.calls["choice"] == 3, "probe must enter at cooldown boundary"
+                    endpoint = (os.environ["LLM_OPENAI_BASE_URL"] + "/decisions", os.environ["LLM_EGRESS_PROXY"])
+                    admission, reason = llm_router._decisions_guard.admit(endpoint, "decision_choice")
+                    if admission is not None:
+                        llm_router._decisions_guard.finish(admission, healthy=None)
+                    assert admission is None and reason == "cb_open", "only one half-open probe may enter"
+                finally:
+                    arrived.cancel()
+                    await asyncio.gather(arrived, return_exceptions=True)
             finally:
                 cancelled_probe.cancel()
                 await asyncio.gather(cancelled_probe, return_exceptions=True)
@@ -271,16 +317,16 @@ def test_disconnect_and_429_open_then_only_one_probe_restores_primary(monkeypatc
             wave = [asyncio.create_task(match(client)) for _ in range(15)]
             try:
                 await asyncio.wait_for(supplier.arrived.wait(), 0.8)
-                await asyncio.wait(wave, timeout=0.07)
+                async def wait_for_blocked_requests():
+                    while sum(task.done() for task in wave) < 14:
+                        await asyncio.sleep(0)
+                await asyncio.wait_for(wait_for_blocked_requests(), 3)
                 assert supplier.calls["choice"] == 4
             finally:
                 supplier.release.set()
                 results = await asyncio.gather(*wave)
             assert sum(code == "ORDER_LIST" for code, _ in results) == 1
             assert (await match(client))[0] == "ORDER_LIST"
-            recovery = time.perf_counter() - healthy_at
-            print(f"half-open positive latency={recovery:.3f}s, cooldown=5.0s")
-            assert recovery <= 5.0
 
     asyncio.run(run())
 
@@ -345,8 +391,17 @@ def test_success_from_before_open_does_not_close_circuit(monkeypatch):
 def test_httpx_pool_timeout_has_short_wait_and_does_not_trip_circuit(monkeypatch):
     from common.llm_decision_guard import DECISIONS_MAX_INFLIGHT
 
+    pool_timeouts = []
+    original_post = llm_client._RedactingLLMClient.post
+
+    async def observe_post(self, url, **kwargs):
+        pool_timeouts.append(kwargs["timeout"].pool)
+        return await original_post(self, url, **kwargs)
+
+    monkeypatch.setattr(llm_client._RedactingLLMClient, "post", observe_post)
+
     async def run():
-        async with routes(monkeypatch, luna_policy="v1") as (supplier, client):
+        async with routes(monkeypatch, luna_policy="v1", matcher_timeout=60) as (supplier, client):
             # Shrink just the actual HTTPX pool to exercise backpressure independently of admission.
             with monkeypatch.context() as pool_limit:
                 pool_limit.setitem(DECISIONS_MAX_INFLIGHT, "decision_choice", 1)
@@ -357,7 +412,9 @@ def test_httpx_pool_timeout_has_short_wait_and_does_not_trip_circuit(monkeypatch
                 await asyncio.wait_for(supplier.arrived.wait(), 0.8)
                 baseline = outcome("choice", "pool_timeout")
                 results = await asyncio.gather(match(client), match(client))
-                assert all(code == "ORDER_STATUS" and elapsed < 0.35 for code, elapsed in results)
+                assert all(code == "ORDER_STATUS" for code, _ in results)
+                assert len(pool_timeouts) == 3
+                assert all(0 < timeout <= 0.05 for timeout in pool_timeouts)
                 assert outcome("choice", "pool_timeout") == baseline + 2
                 assert supplier.calls["choice"] == 1
             finally:
