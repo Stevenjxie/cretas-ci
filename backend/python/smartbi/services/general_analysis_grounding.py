@@ -75,6 +75,17 @@ _CONDITION_START = re.compile(
 _SENTENCES = re.compile(r"[^\n。！？!?；;]+?(?:[。！？!?；;]|\.(?=\s|$)|(?=\n|$))|[\n。！？!?；;]")
 _CLAUSES = re.compile(r"[，；;]|,(?!\d)|(?<!\d),")
 _NUMBER = r"\d+(?:,\d{3})*(?:\.\d+)?"
+_DAILY_AVERAGE = re.compile(
+    r"日均|(?:每天|每日)平均|\b(?:daily (?:averages?|means?)|(?:average|mean) daily|media giornalier[ae])\b", re.I,
+)
+_IT_DAILY_NUMBER = r"\d+(?:\.\d{3})*(?:,\d+)?"
+_DAILY_VALUE = re.compile(rf"(?<![\w.,-])[+-]?(?:{_IT_DAILY_NUMBER}|{_NUMBER})(?![\d-]|[.,]\d)")
+_COUNT_AFTER_VALUE = re.compile(r"\s*\**\s*(?:天|日(?!均)|行|条|\b(?:days?|rows?|records?|giorni|righe)\b)", re.I)
+_DAILY_CORRECTION = {
+    "zh-CN": "无法核实该日均值。日均应按有记录的日期数计算。",
+    "en-US": "That daily average could not be verified. Use the number of recorded dates to calculate it.",
+    "it-IT": "Non è stato possibile verificare la media giornaliera. Il calcolo richiede il numero di date registrate.",
+}
 _ROW_UNIT = r"趟|次|批|条|笔|记录|起|(?:rows?|records?|volte|registrazioni)\b"
 _COUNT = re.compile(rf"(?P<n>{_NUMBER})\s*\**\s*(?P<unit>{_ROW_UNIT}|项|箱|件|卷|个|人|行|"
                     r"(?:trips?|items?|units?|cases?|lotti|righe|viaggi)\b)", re.I)
@@ -820,6 +831,64 @@ def upload_line_needs_context(line: str) -> bool:
     ))
 
 
+def daily_average_claim_present(answer: str) -> bool:
+    return bool(_DAILY_AVERAGE.search(answer))
+
+
+class _DailyAverageAudit:
+    def __init__(self, frame, field_meta, query, result):
+        from smartbi.services.question_chart import is_rate_column
+        from smartbi.services.upload_daily_ask import _INTENSIVE, _detail_rows, _numeric_values
+
+        if result and result.filters_desc:
+            if result.verification_scope is None:
+                frame = frame.iloc[:0]
+            else:
+                frame, _ = result.verification_scope
+        _, dates = _date_column(frame, field_meta, allow_missing=True)
+        self.averages = {}
+        self.metrics = _JudgmentAudit(frame, query)
+        self.query = query
+        if dates is None:
+            return
+        window = _calendar_window(_QUOTED.sub("", query))
+        scope = _rows_in_window(dates, window) if window else pd.Series(True, index=frame.index)
+        if scope is None:
+            return
+        for metric in self.metrics.labels:
+            if _INTENSIVE.search(metric) or is_rate_column(metric):
+                continue
+            detail = scope & _detail_rows(frame, metric)
+            values = _numeric_values(frame.loc[detail, metric]).dropna()
+            measured_dates = dates.loc[values.index]
+            days = measured_dates.nunique()
+            rows = int(detail.sum())
+            if days and rows != days:
+                dated_values = values[measured_dates.notna()]
+                self.averages[metric] = (values.sum() / rows, dated_values.sum() / days)
+
+    def wrong(self, sentence: str, locale: str) -> bool:
+        from smartbi.services.upload_daily_ask import _PRODUCTION_HEADERS, _PRODUCTION
+        from smartbi.services.row_level_qa import _metric_base
+
+        marker = _DAILY_AVERAGE.search(sentence)
+        if marker is None or not self.averages:
+            return False
+        metrics = self.metrics.mentioned(sentence) or self.metrics.mentioned(self.query)
+        if not metrics and _PRODUCTION.search(sentence):
+            metrics = {name for name in self.averages if _metric_base(name).casefold() in _PRODUCTION_HEADERS}
+        bases = [self.averages[name] for name in (metrics or self.averages.keys()) if name in self.averages]
+        for match in _DAILY_VALUE.finditer(sentence, marker.end()):
+            if _COUNT_AFTER_VALUE.match(sentence, match.end()):
+                continue
+            literal = match[0]
+            italian = locale == "it-IT" and re.fullmatch(rf"[+-]?{_IT_DAILY_NUMBER}", literal)
+            number = Decimal(literal.replace(".", "").replace(",", ".") if italian else literal.replace(",", ""))
+            tolerance = Decimal(1).scaleb(number.as_tuple().exponent) / 2
+            return any(abs(row_mean - number) <= tolerance < abs(day_mean - number) for row_mean, day_mean in bases)
+        return False
+
+
 def reconcile_free_answer(answer: str, frame: pd.DataFrame, locale: str, *,
                           query: str = "", result: ExecResult | None = None,
                           missing_chart: bool = False, full_source: bool = False,
@@ -833,6 +902,7 @@ def reconcile_free_answer(answer: str, frame: pd.DataFrame, locale: str, *,
                      if re.search(r"天数|days|giorni", name, re.I) for value in values.unique()}
     judgment = _JudgmentAudit(frame, query) if _JUDGMENT.search(answer) else None
     screening = None
+    daily_audit = _DailyAverageAudit(frame, field_meta, query, result) if full_source and daily_average_claim_present(answer) else None
     if full_source and not (result and result.filters_desc) and _DAY_COUNT.search(answer):
         screening = _ScreeningDayCount(frame, query, field_meta, judgment or _JudgmentAudit(frame, query))
     audit = _GroupClaimAudit(frame, result, query, full_source) if group_claim_present(answer) else None
@@ -869,6 +939,9 @@ def reconcile_free_answer(answer: str, frame: pd.DataFrame, locale: str, *,
         if audit and not line.lstrip().startswith("|"):
             audit.table = None
         for sentence in _SENTENCES.findall(line):
+            if daily_audit and daily_audit.wrong(sentence, locale):
+                parts.append(_DAILY_CORRECTION[locale] + (" " if sentence.endswith(" ") else ""))
+                continue
             sentence = _rewrite_vague_share(sentence, result, locale, share_window)
             corrected = _correct_explicit_count_total(sentence, result, query)
             corrected_total |= corrected != sentence

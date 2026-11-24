@@ -1766,7 +1766,9 @@ async def _general_analysis(
                     charts.append(chart_entry)
         except Exception as chart_err:
             logger.warning(f"Chart generation failed in general_analysis: {chart_err}")
-        from smartbi.services.general_analysis_grounding import group_claim_present, reconcile_free_answer
+        from smartbi.services.general_analysis_grounding import (
+            daily_average_claim_present, group_claim_present, reconcile_free_answer,
+        )
         from smartbi.services.question_chart import guard_requested_chart_metrics, is_rate_column, requested_metric_patterns
 
         grounding_failed = False
@@ -1783,7 +1785,7 @@ async def _general_analysis(
                 answer, _ = _reconcile_answer_with_question_chart(answer, charts)
                 grounding_frame = df
                 full_source = False
-                if group_claim_present(answer):
+                if group_claim_present(answer) or daily_average_claim_present(answer):
                     pool = await get_pg_pool()
                     if pool is not None:
                         async with pool.acquire() as conn:
@@ -3290,6 +3292,11 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             _rl_df = df
             _rl_fm = field_meta if 'field_meta' in locals() else None
             full_source = False
+            from smartbi.services.upload_daily_ask import (
+                answer_upload_aggregate, grouped_daily_refusal, grouped_daily_request,
+            )
+
+            _grouped_daily = upload_grounding and grouped_daily_request(request.effective_query or "")
             if request.effective_query:
                 try:
                     from smartbi.services.row_level_qa import (
@@ -3329,17 +3336,18 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     row_cache_fields = {}
                     _rl_out = None
                     if upload_grounding and full_source and not chat_session_parent:
-                        from smartbi.services.upload_daily_ask import answer_upload_aggregate
-
                         _rl_out = answer_upload_aggregate(request.effective_query, _rl_df, _rl_fm, locale)
                         _upload_aggregate_answer = _rl_out is not None
-                    if _rl_out is None:
+                    if _rl_out is None and not _grouped_daily:
                         _rl_out = await _rl_answer(
                             request.effective_query, _rl_df, _rl_names(_rl_fm, _rl_df), _rl_llm,
                             field_meta=_rl_fm,
                             upload_key=(trusted_factory_id, _question_chart_upload_id)
                             if use_legacy_cache and _question_chart_upload_id is not None else None,
                         )
+                    if _rl_out is None:
+                        _rl_out = grouped_daily_refusal(locale)
+                        _upload_aggregate_answer = True
                     if _rl_out.kind == "refuse":
                         for i in range(0, len(_rl_out.text), 60):
                             yield _sse_event("chunk", _rl_out.text[i:i + 60])
@@ -3374,6 +3382,10 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                         "哪一行/哪个产品, 不得对比率求平均, 并明说本次未能逐行计算。\n"
                     )
                     _rl_active = True
+
+            if _grouped_daily and _rl_text_answer is None:
+                _rl_text_answer = grouped_daily_refusal(locale).text
+                _upload_aggregate_answer = True
 
             # Bug #19 fix (Apr 17 2026): inject authoritative full-data aggregates
             # so LLM doesn't guess from 200-row sample.
@@ -3548,7 +3560,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             # case is caught by post-loop safety net below.
             key = result_key(cache_scope, "chat-general-sse",
                              (data, prompt, system_role, upload_id,
-                              *(("upload-grounding-v6",) if upload_grounding else ()),
+                              *(("upload-grounding-v7",) if upload_grounding else ()),
                               trusted_session_user_id if chat_session_parent else None,
                               *(("upload-language-v6",) if upload_grounding and locale != DEFAULT_AI_LOCALE else ())),
                              prompt_version="chat-general-sse-v3" if upload_grounding else "chat-general-sse-v1",

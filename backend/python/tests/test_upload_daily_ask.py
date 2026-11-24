@@ -415,6 +415,112 @@ async def test_monthly_daily_average_without_for_answers_directly(monkeypatch, s
     assert "400.94 kg" in done["answer"] and "Recorded dates: 2026-11-01 to 2026-11-05 (5 days)." in done["answer"]
 
 
+@pytest.mark.parametrize("locale,question", [
+    ("zh-CN", "按月分别计算日均产量：先按「日期」汇总「产量」，再分别计算每个月有记录日期的日均 kg。"),
+    ("en-US", "For each month, what is the average daily production in kg? Sum «产量» by «日期», "
+     "then average recorded days separately within each month."),
+    ("it-IT", "Per ogni mese, qual è la produzione media giornaliera in kg? Somma «产量» per «日期» "
+     "e calcola la media dei giorni registrati separatamente per ciascun mese."),
+])
+async def test_grouped_monthly_daily_averages_match_f006(monkeypatch, source_rows, locale, question):
+    events, done, prompts, planner = await post(monkeypatch, question, source_rows, locale=locale)
+    assert_complete(events, done)
+    assert done["source"] == "upload_daily_rollup" and not prompts and not planner
+    expected = [
+        ("2026-08", Decimal("9474.48") / 24, 24),
+        ("2026-09", Decimal("11909.52") / 30, 30),
+        ("2026-10", Decimal("12251.28") / 31, 31),
+        ("2026-11", Decimal("2004.72") / 5, 5),
+    ]
+    day_word = {"zh-CN": "天", "en-US": "days", "it-IT": "giorni"}[locale]
+    assert done["answer"].splitlines()[1:] == [
+        f"{key}: {number(value, locale)} kg ({count} {day_word})" for key, value, count in expected
+    ]
+    [chart] = done["charts"]
+    assert chart["option"]["xAxis"]["data"] == [key for key, _, _ in expected]
+    assert chart["option"]["series"][0]["data"] == pytest.approx([float(value) for _, value, _ in expected])
+
+
+@pytest.fixture
+def uneven_groups():
+    return [{"日期": day, "产品名称": product, "产量": amount, "单位": "kg"} for day, product, amount in [
+        ("2026-12-31", "A", 8), ("2026-12-31", "A", 4), ("2027-01-03", "A", 0),
+        ("2027-01-03", "B", 60), ("2027-01-04", "B", 8), ("2027-01-06", "B", 0),
+        ("2027-01-06", "B", 4), ("2027-01-10", "B", ""), (None, "A", 900),
+        ("2027-01-06", "Subtotal", 72),
+    ]]
+
+
+@pytest.mark.parametrize("locale,question,expected", [
+    ("zh-CN", "按周的日均产量是多少？", {"2026-12-28": 36, "2027-01-04": 6}),
+    ("en-US", "What is the average daily production by week?", {"2026-12-28": 36, "2027-01-04": 6}),
+    ("it-IT", "Qual è la produzione media giornaliera per settimana?", {"2026-12-28": 36, "2027-01-04": 6}),
+    ("zh-CN", "按产品的日均产量是多少？", {"A": 6, "B": 24}),
+    ("en-US", "What is the daily average production by product?", {"A": 6, "B": 24}),
+    ("it-IT", "Qual è la produzione media giornaliera per prodotto?", {"A": 6, "B": 24}),
+    ("en-US", "Daily average production by «产品名称»?", {"A": 6, "B": 24}),
+])
+async def test_grouped_daily_averages_use_each_groups_recorded_days(monkeypatch, uneven_groups, locale, question, expected):
+    events, done, prompts, planner = await post(monkeypatch, question, uneven_groups, locale=locale)
+    assert_complete(events, done)
+    assert done["source"] == "upload_daily_rollup" and not prompts and not planner
+    assert all(f"{key}: {number(value, locale)} kg" in done["answer"] for key, value in expected.items())
+    [chart] = done["charts"]
+    assert chart["option"]["xAxis"]["data"] == list(expected)
+    assert chart["option"]["series"][0]["data"] == list(expected.values())
+
+
+@pytest.mark.parametrize("locale,question,refusal", [
+    ("zh-CN", "按班组的日均产量是多少？", "无法按所问分组计算日均"),
+    ("en-US", "What is the average daily production by shift?", "cannot be calculated for the requested groups"),
+    ("it-IT", "Qual è la produzione media giornaliera per reparto?", "Non è possibile calcolare"),
+    ("en-US", "What is the average daily production by month, only for A01?", "cannot be calculated for the requested groups"),
+    ("en-US", "What is the average daily production by month and product?", "cannot be calculated for the requested groups"),
+])
+async def test_grouped_daily_average_refuses_unknown_or_ambiguous_scope(monkeypatch, source_rows, locale, question, refusal):
+    events, done, prompts, planner = await post(monkeypatch, question, source_rows, locale=locale)
+    assert_complete(events, done)
+    assert refusal in done["answer"] and not done["charts"] and not prompts and not planner
+    assert "396" not in done["answer"] and "132" not in done["answer"]
+
+
+async def test_filtered_daily_average_does_not_return_overall_average(monkeypatch, source_rows):
+    question = "What is the average daily production only for product A01?"
+    plan = {"intent": "compute", "filters": [{"col": "产品ID", "op": "==", "value": "A01"}],
+            "metrics": [{"name": "Production", "func": "sum", "col": "产量"}]}
+    expected = number(Decimal(FIXTURE["byCode"]["A01"]) / 90, "en-US")
+    answer = f"The daily average production for product A01 is {expected} kg."
+    events, done, prompts, planner = await post(
+        monkeypatch, question, source_rows, locale="en-US", plans=[plan], answer=answer,
+    )
+    assert_complete(events, done)
+    assert prompts and planner and done.get("source") != "upload_daily_rollup"
+    assert "A01" in prompts[-1] and done["answer"] == answer and "396.00" not in done["answer"]
+
+
+@pytest.mark.parametrize("locale,question,wrong,correct,notice", [
+    ("zh-CN", "解释一下产量数据。", "日均产量为 132.00 kg。", "日均产量为 396.00 kg。", "无法核实该日均值"),
+    ("en-US", "Explain the production data.", "The average daily production is 132.00 kg.",
+     "The daily average production is 396.00 kg.", "That daily average could not be verified"),
+    ("it-IT", "Spiega i dati di produzione.", "La produzione media giornaliera è pari a 132,00 kg.",
+     "La produzione media giornaliera è pari a 396,00 kg.", "Non è stato possibile verificare"),
+])
+@pytest.mark.parametrize("bad_claim", [True, False], ids=["row-mean", "day-mean"])
+async def test_model_daily_average_guard_on_post_sse(monkeypatch, source_rows, locale, question, wrong, correct, notice, bad_claim):
+    async def body():
+        yield wrong if bad_claim else correct
+        yield "\n"
+
+    events, done, prompts, planner = await post(monkeypatch, question, source_rows, locale=locale, answer=body())
+    assert_complete(events, done)
+    assert prompts and planner and done.get("source") != "upload_daily_rollup"
+    if bad_claim:
+        assert notice in done["answer"] and "132" not in done["answer"]
+        assert all("132" not in chunk for event, chunk in events if event == "chunk")
+    else:
+        assert correct in done["answer"] and notice not in done["answer"]
+
+
 @pytest.mark.parametrize("locale,question,expected", [
     ("zh-CN", "「良品率(良品数/抽检件数)」每天平均是多少？", "25.37%"),
     ("en-US", "Daily average for «良品率(良品数/抽检件数)»?", "25.37%"),
