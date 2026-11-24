@@ -16,6 +16,7 @@ import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.RawMaterialType;
 import com.cretas.aims.entity.enums.ProductCategory;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.repository.ProductProcessWorkflowActivationRepository;
 import com.cretas.aims.repository.ProductProcessWorkflowRepository;
 import com.cretas.aims.repository.ProductProcessWorkflowRevisionRepository;
@@ -514,10 +515,10 @@ public class ProductProcessWorkflowServiceImpl implements ProductProcessWorkflow
                             ? null
                             : preflight.getMissingItems().getFirst();
             throw new BusinessException(409,
-                    firstIssue == null ? "BOM 与 Workflow 当前状态不能自动同步"
+                    firstIssue == null ? ErrorMessages.text("bom.syncUnavailable")
                             : firstIssue.getMessage())
                     .withCode("WORKFLOW_BOM_SYNC_" + preflight.getClassification().name())
-                    .withHint(firstIssue == null ? "请刷新 BOM 与 Workflow 后重试"
+                    .withHint(firstIssue == null ? ErrorMessages.text("bom.syncUnavailableHint")
                             : firstIssue.getAction())
                     .withHintTarget(firstIssue == null ? "bom" : firstIssue.getField())
                     .withSeverity("warning");

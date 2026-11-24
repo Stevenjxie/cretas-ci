@@ -298,8 +298,11 @@ export interface WorkflowCompletenessIssue {
   code: string;
   nodeId: string | null;
   portId: string | null;
-  message: string;
-  action: string;
+  messageKey?: string;
+  actionKey?: string;
+  parameters?: Record<string, string>;
+  message?: string;
+  action?: string;
 }
 
 export interface WorkflowCompletenessGroup {

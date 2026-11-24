@@ -14,7 +14,7 @@ const apiSource = readFileSync(
 describe('Workflow 自动分叉与历史预览编辑闸', () => {
   it('用户只管理当前配置，生产历史由真实报工自动形成', () => {
     expect(source).toContain("const saveActionLabel = computed(() => '保存当前配置')");
-    expect(source).toContain("publishActionCompleted.value ? '当前配置已生效' : '更新并应用'");
+    expect(source).toMatch(/publishActionCompleted\.value\s*\?\s*workflowText\('production\.workflow_apply\.applied'\)\s*:\s*workflowText\('production\.workflow_apply\.apply'\)/);
     expect(source).toContain('不需要另存版本');
     expect(source).not.toContain('>另存独立版本</el-button>');
     expect(source).not.toContain('data-testid="snapshot-workflow"');

@@ -440,6 +440,43 @@ class BomTerminalRebindPostgresContractTest {
     }
 
     @Test
+    void missingCoProductRecipeMatchesPublishInEveryLanguageAndCanBePreparedFromTheDraft() {
+        BomRecipe original = publishFirstBom(false);
+        String coProduct = java.util.UUID.randomUUID().toString();
+        saveProduct(coProduct);
+        ProductType sku = products.findByIdAndFactoryId(coProduct, factory).orElseThrow();
+        sku.setName("QA Co-product");
+        sku.setCode("QA-CO");
+        products.saveAndFlush(sku);
+        var target = saveGraph(Map.of("m:fg", product, "m:fg2", coProduct));
+
+        for (String language : List.of("zh-CN", "en-US", "it-IT")) {
+            try (var ignored = com.cretas.aims.i18n.RequestLocaleContext.bind(language)) {
+                var preflight = workflows.bomSyncPreflight(factory, product);
+                assertThat(preflight.getClassification())
+                        .isEqualTo(com.cretas.aims.dto.workflow.WorkflowBomSyncPreflightResponse.Classification.USER_INPUT_REQUIRED);
+                assertThat(preflight.getConflicts()).isNotEmpty();
+                var issue = preflight.getConflicts().getFirst();
+                BusinessException rejection = assertThrows(BusinessException.class,
+                        () -> publish(target, "missing-co-product"));
+                assertThat(rejection.getCode()).isEqualTo(409);
+                assertThat(rejection.getErrorCode()).isEqualTo("WORKFLOW_BOM_SYNC_USER_INPUT_REQUIRED");
+                assertThat(rejection.getMessage()).isEqualTo(issue.getMessage())
+                        .contains(sku.getName()).doesNotContain(coProduct);
+                assertThat(rejection.getActionHint()).isNotBlank().isEqualTo(issue.getAction());
+                if (!"zh-CN".equals(language)) {
+                    assertThat(rejection.getMessage() + rejection.getActionHint()).doesNotMatch("(?s).*\\p{IsHan}.*");
+                }
+            }
+        }
+        assertOriginalRemainsCurrent(original);
+        // Same exact-revision draft preparation used by the canvas packaging editor.
+        recipes.ensureDraft(factory, coProduct, target.getRevisionId());
+        assertThat(workflows.bomSyncPreflight(factory, product).isCanCompleteAutomatically()).isTrue();
+        publish(target, "prepared-co-product");
+    }
+
+    @Test
     void extendsSharedSeasoningWhenAddingCoProduct() {
         BomRecipe original = publishFirstBom(true);
         String coProduct = product + "-CO";

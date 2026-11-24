@@ -1,3 +1,7 @@
+import { useT } from '@/i18n-pilot/useT';
+
+const { t } = useT();
+
 /**
  * BOM 行标记体系 —— 默认状态不标，只标异常。
  *
@@ -104,7 +108,7 @@ export function markersForPackagingRow(row: PackagingRowInput): BomRowMarker[] {
     markers.push({
       glyph: '⇄',
       kind: 'sub',
-      title: `有 ${row.substituteCount} 个替代物料`,
+      title: t('production.workflow_apply.substitutes', { count: row.substituteCount }),
     });
   }
 
@@ -112,7 +116,7 @@ export function markersForPackagingRow(row: PackagingRowInput): BomRowMarker[] {
     markers.push({
       glyph: '○',
       kind: 'opt',
-      title: '配方可选项',
+      title: t('production.workflow_apply.optional'),
     });
   }
 
@@ -120,12 +124,12 @@ export function markersForPackagingRow(row: PackagingRowInput): BomRowMarker[] {
     markers.push({
       glyph: '⊞',
       kind: 'portion',
-      title: '按份数投料',
+      title: t('production.workflow_apply.per_portion'),
     });
   }
 
   if (row.packagingSpecId != null) {
-    const levelName = row.packagingSpecNameSnapshot ?? '包装层级';
+    const levelName = row.packagingSpecNameSnapshot ?? t('production.workflow_apply.packaging_level');
     markers.push({
       glyph: '▤',
       kind: 'lvl',

@@ -27,8 +27,26 @@ vi.mock('element-plus', () => ({
 }));
 
 import request from '../request';
+import { setExplicitLocale } from '@/i18n/preferences';
 
 describe('409 without actionHint no longer goes silent', () => {
+  it.each(['en-US', 'it-IT'] as const)('localizes a rich 409 title in %s', async (locale) => {
+    setExplicitLocale(locale);
+    try {
+      await expect(request.delete('/F006/sales/customers/C-1', {
+        adapter: rejecting409({ message: 'Linked records', actionHint: 'Review the records' }),
+      })).rejects.toBeTruthy();
+      await waitForSurface(() => elementMocks.notification.mock.calls.length > 0);
+      const [{ title, message }] = elementMocks.notification.mock.lastCall!;
+      expect(title).toBeTruthy();
+      expect(title).not.toMatch(/[\p{Script=Han}]/u);
+      expect(message).toContain('Linked records');
+      expect(message).toContain('Review the records');
+    } finally {
+      setExplicitLocale(undefined);
+    }
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     elementMocks.notification.mockReturnValue({ close: vi.fn() });

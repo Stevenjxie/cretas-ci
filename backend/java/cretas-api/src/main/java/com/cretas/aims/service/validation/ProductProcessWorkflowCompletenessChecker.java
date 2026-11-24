@@ -102,12 +102,12 @@ public class ProductProcessWorkflowCompletenessChecker {
         if (!hasFinished) {
             Node target = nodes.stream().filter(node -> kind(node, "PROCESS")).reduce((a, b) -> b).orElse(null);
             add(issues, "FINISHED_OUTPUT_REQUIRED", target, null,
-                    "整张图还没有成品出口", "在最后一道工序添加并连接成品");
+                    "finished_output", "finished_output_action");
         }
         if (nodes.stream().noneMatch(node -> kind(node, "RAW_MATERIAL"))) {
             Node target = nodes.stream().filter(node -> kind(node, "PROCESS")).findFirst().orElse(null);
             add(issues, "RAW_INPUT_REQUIRED", target, null,
-                    "整张图还没有原料入口", "添加原料并接到第一道工序");
+                    "raw_input", "raw_input_action");
         }
         appendPublishChecks(factoryId, productTypeId, graph, byId, issues);
         return List.copyOf(issues);
@@ -139,29 +139,28 @@ public class ProductProcessWorkflowCompletenessChecker {
         Map<String, Object> data = data(node);
         if (text(data.get("processCategory")) == null) {
             add(issues, "PROCESS_CATEGORY_REQUIRED", node, null,
-                    "还没选工序类型", "打开「编辑工序」，选择工序类别");
+                    "process_category", "process_category_action");
         }
         List<Map<?, ?>> ports = rows(data.get("ports"));
         List<Map<?, ?>> inputs = direction(ports, "INPUT");
         List<Map<?, ?>> outputs = direction(ports, "OUTPUT");
         if (inputs.isEmpty() || to.isEmpty()) {
-            add(issues, "INPUT_REQUIRED", node, null, "还没有投入", "把原料或上游产出接到这道工序");
+            add(issues, "INPUT_REQUIRED", node, null, "input", "input_action");
         }
         if (outputs.isEmpty()) {
-            add(issues, "OUTPUT_REQUIRED", node, null, "还没有产出", "在这道工序添加半成品或成品");
+            add(issues, "OUTPUT_REQUIRED", node, null, "output", "output_action");
         }
         for (Map<?, ?> input : inputs) {
             String portId = text(input.get("id"));
             if (text(input.get("unit")) == null) {
                 add(issues, "INPUT_UNIT_REQUIRED", node, portId,
-                        item(input, "这项投入") + "还没填单位", "选择投入的计量单位");
+                        "input_unit", "input_unit_action", itemParams(input, "input_item"));
             }
             try {
                 InputShareRatios.parsePercent(input.get("inputShareRatio"));
             } catch (IllegalArgumentException error) {
                 add(issues, "INPUT_RATIO_INVALID", node, portId,
-                        item(input, "这项投入") + "的配比须在 0% 到 100% 之间",
-                        "填写 0% 到 100% 的数值，填 0% 表示这项投入不参与推算");
+                        "input_ratio", "input_ratio_action", itemParams(input, "input_item"));
             }
         }
         Map<?, ?> rule = data.get("conversionRule") instanceof Map<?, ?> value ? value : Map.of();
@@ -169,26 +168,26 @@ public class ProductProcessWorkflowCompletenessChecker {
         boolean fixedRatio = fixedMode && hasFixedRatio(rule, inputs, outputs);
         if (fixedMode && !fixedRatio) {
             add(issues, "FIXED_RATIO_REQUIRED", node, null,
-                    "固定配比还没填完整", "在换算规则中填写大于 0 的投入量和产出量");
+                    "fixed_ratio", "fixed_ratio_action");
         }
         List<String> inputUnits = inputs.stream().map(port -> text(port.get("unit")))
                 .filter(Objects::nonNull).distinct().toList();
         for (Map<?, ?> port : outputs) {
             String portId = text(port.get("id"));
             Node material = nodes.get(text(port.get("materialNodeId")));
-            String output = item(port, "这项产出");
+            Map<String, String> itemParams = itemParams(port, "output_item");
             boolean connected = from.stream().anyMatch(edge -> Objects.equals(portId, edge.getSourceHandle())
                     && material != null && Objects.equals(material.getId(), edge.getTarget()));
             if (!connected || (!kind(material, "FINISHED_GOOD") && !specialOutput(material)
                     && outgoing.getOrDefault(material.getId(), List.of()).stream()
                     .noneMatch(edge -> kind(nodes.get(edge.getTarget()), "PROCESS")))) {
                 add(issues, "OUTPUT_UNCONNECTED", node, portId,
-                        output + "还没接到下一道工序或成品出口", "连接下游工序，或把这项产出设为成品");
+                        "output_unconnected", "output_unconnected_action", itemParams);
             }
             String outputUnit = text(port.get("unit"));
             if (outputUnit == null) {
                 add(issues, "OUTPUT_UNIT_REQUIRED", node, portId,
-                        output + "还没填单位", "选择产出的计量单位");
+                        "output_unit", "output_unit_action", itemParams);
                 continue;
             }
             String sku = material == null ? null : text(data(material).get("skuId"));
@@ -198,14 +197,14 @@ public class ProductProcessWorkflowCompletenessChecker {
                     || (sku != null && canConvert(factoryId, sku, outputUnit, "g", now)));
             if (counted && "ACTUAL_WEIGHT".equals(rule.get("mode")) && !pieceWeight) {
                 add(issues, "COUNT_WEIGHT_REQUIRED", node, portId,
-                        output + "按件数计，但按实际重量换算", "在产出档案补每件净重，或改用固定配比");
+                        "count_weight", "count_weight_action", itemParams);
             }
             boolean formula = "FORMULA".equals(rule.get("mode")) && text(rule.get("expression")) != null;
             if (!fixedRatio && !formula && inputUnits.stream().anyMatch(inputUnit ->
                     !(pieceWeight && dimension(factoryId, inputUnit).orElse(null) == UnitDimension.MASS)
                             && !canConvert(factoryId, sku, inputUnit, outputUnit, now))) {
                 add(issues, "CONVERSION_REQUIRED", node, portId,
-                        output + "的单位和投入不同，还缺换算", "选择现有换算关系，或填写固定配比");
+                        "conversion", "conversion_action", itemParams);
             }
         }
         BigDecimal yield = number(data.get("standardYieldRate"));
@@ -214,33 +213,32 @@ public class ProductProcessWorkflowCompletenessChecker {
         }
         if (!inRange(yield, BigDecimal.ONE) && !(yield == null && fixedRatio)) {
             add(issues, "STANDARD_YIELD_INVALID", node, null,
-                    yield == null || yield.signum() == 0 ? "还没填标准出成率" : "标准出成率不在 0% 到 100% 之间",
-                    "在产品的工序配置填写大于 0% 且不超过 100% 的标准出成率");
+                    yield == null || yield.signum() == 0 ? "yield_missing" : "yield_invalid",
+                    "yield_missing_action");
         }
         checkUsage(node, rows(data.get("materialBindings")), "dosagePerKgG",
-                "AUX_USAGE_REQUIRED", "这项辅料", "打开辅料配置，填写每公斤投入用量", issues);
+                "AUX_USAGE_REQUIRED", "aux_usage", "auxiliary_item", "aux_usage_action", issues);
         ProductProcessWorkflowDTO singleNode = new ProductProcessWorkflowDTO();
         singleNode.setNodes(List.of(node));
-        for (String pending : WorkflowPendingConfirmations.blockers(singleNode)) {
-            issues.add(new WorkflowCompletenessIssue("PENDING_CONFIRMATION", node.getId(), null,
-                    pending, "打开工序，补齐标有「待确认」的项目后再应用"));
+        for (var pending : WorkflowPendingConfirmations.details(singleNode)) {
+            add(issues, "PENDING_CONFIRMATION", node, null, pending.key(), "pending_action", pending.parameters());
         }
     }
 
     private void checkMaterial(Node node, List<Edge> from, List<Edge> to, Map<String, Node> nodes,
                                List<WorkflowCompletenessIssue> issues) {
         if (from.isEmpty() && to.isEmpty()) {
-            add(issues, "MATERIAL_UNCONNECTED", node, null, "还没有连到工序", "将物料与相应工序连起来");
+            add(issues, "MATERIAL_UNCONNECTED", node, null, "material_unconnected", "material_unconnected_action");
         }
         if (text(data(node).get("skuId")) == null) {
             add(issues, "MATERIAL_BINDING_REQUIRED", node, null,
-                    "还没绑定物料档案", "打开物料卡片，选择对应的物料或成品");
+                    "material_binding", "material_binding_action");
         }
         Edge producer = to.stream().filter(edge -> kind(nodes.get(edge.getSource()), "PROCESS"))
                 .findFirst().orElse(null);
         Node target = producer == null ? node : nodes.get(producer.getSource());
         checkUsage(target, rows(data(node).get("packagingBindings")), "standardQuantity",
-                "PACKAGING_USAGE_REQUIRED", "这项包材", "打开成品的包材配置，填写每份成品用量", issues);
+                "PACKAGING_USAGE_REQUIRED", "packaging_usage", "packaging_item", "packaging_usage_action", issues);
     }
 
     private void appendPublishChecks(String factoryId, String productTypeId, ProductProcessWorkflowDTO graph,
@@ -249,7 +247,7 @@ public class ProductProcessWorkflowCompletenessChecker {
             structure.validateForDraft(graph);
         } catch (BusinessException error) {
             add(issues, "DRAFT_GRAPH_INVALID", relatedNode(error, nodes), null,
-                    "画布中的物料和工序连线有冲突", "检查投入与产出的连线，删除无效或成环的连线");
+                    "draft_graph", "draft_graph_action");
             return; // The catalog and compiler expect a structurally valid draft.
         }
         var unitResult = units.validate(factoryId, graph);
@@ -262,17 +260,17 @@ public class ProductProcessWorkflowCompletenessChecker {
             }
             Node target = nodes.get(issue.nodeId());
             String message = switch (issue.code()) {
-                case "SKU_UNIT_UNKNOWN" -> "绑定的物料档案找不到，或档案没有单位";
-                case "WORKFLOW_UNIT_UNKNOWN" -> "计量单位无法识别";
-                case "WORKFLOW_MATERIAL_UNIT_STALE" -> "单位与物料档案里的单位不一致";
-                case "WORKFLOW_PROCESS_UNIT_STALE" -> "工序单位与主要投入或产出单位不一致";
-                case "WORKFLOW_CONVERSION_REQUIRED" -> "当前单位与档案单位之间缺少换算关系";
-                case "WORKFLOW_CONVERSION_STALE" -> "之前选择的单位换算已失效";
-                case "WORKFLOW_CONVERSION_GRAPH_INVALID" -> "产品档案里的单位换算关系有冲突";
-                default -> "计量单位需要重新核对";
+                case "SKU_UNIT_UNKNOWN" -> "sku_unit_unknown";
+                case "WORKFLOW_UNIT_UNKNOWN" -> "unit_unknown";
+                case "WORKFLOW_MATERIAL_UNIT_STALE" -> "material_unit_stale";
+                case "WORKFLOW_PROCESS_UNIT_STALE" -> "process_unit_stale";
+                case "WORKFLOW_CONVERSION_REQUIRED" -> "conversion_required";
+                case "WORKFLOW_CONVERSION_STALE" -> "conversion_stale";
+                case "WORKFLOW_CONVERSION_GRAPH_INVALID" -> "conversion_invalid";
+                default -> "unit_verify";
             };
             add(issues, issue.code(), target, issue.portId(), message,
-                    "核对当前工厂的物料档案，重新选择单位或有效换算关系");
+                    "unit_verify_action");
         }
         try {
             structure.validateStructureComplete(graph);
@@ -283,7 +281,7 @@ public class ProductProcessWorkflowCompletenessChecker {
                     "MATERIAL_UNCONNECTED", "MATERIAL_BINDING_REQUIRED", "INPUT_REQUIRED", "OUTPUT_REQUIRED",
                     "INPUT_UNIT_REQUIRED", "OUTPUT_UNIT_REQUIRED", "OUTPUT_UNCONNECTED").contains(issue.code()))) {
                 add(issues, "PUBLISH_STRUCTURE_INVALID", null, null,
-                        "工艺路线还没配完整", "核对原料入口、工序投入与产出、成品出口");
+                        "publish_structure", "publish_structure_action");
             }
         }
         try {
@@ -294,7 +292,7 @@ public class ProductProcessWorkflowCompletenessChecker {
             boolean unbound = target != null && !kind(target, "PROCESS") && text(data(target).get("skuId")) == null;
             if (!unbound) {
                 add(issues, "PUBLISH_CATALOG_INVALID", target, null,
-                        "工序或物料与当前工厂的档案不匹配", "重新选择工序、投入原料或产出成品");
+                        "publish_catalog", "publish_catalog_action");
             }
         }
         if (issues.stream().anyMatch(issue -> List.of("PENDING_CONFIRMATION", "MATERIAL_BINDING_REQUIRED",
@@ -304,7 +302,7 @@ public class ProductProcessWorkflowCompletenessChecker {
             compiler.compile(graph);
         } catch (BusinessException error) {
             add(issues, "PUBLISH_RUNTIME_INVALID", relatedNode(error, nodes), null,
-                    "工序的报工设置还没配完整", "核对各工序的投入、产出及固定分摊比例");
+                    "publish_runtime", "publish_runtime_action");
         }
     }
 
@@ -318,10 +316,10 @@ public class ProductProcessWorkflowCompletenessChecker {
     }
 
     private void checkUsage(Node target, List<Map<?, ?>> bindings, String field, String code,
-                            String label, String action, List<WorkflowCompletenessIssue> issues) {
+                            String message, String itemKey, String action, List<WorkflowCompletenessIssue> issues) {
         for (Map<?, ?> row : bindings) {
             if (text(row.get("materialTypeId")) != null && !positive(number(row.get(field)))) {
-                add(issues, code, target, null, item(row, label) + "已经绑定，但还没填用量", action);
+                add(issues, code, target, null, message, action, itemParams(row, itemKey));
             }
         }
     }
@@ -400,15 +398,22 @@ public class ProductProcessWorkflowCompletenessChecker {
         return positive(value) && value.compareTo(max) <= 0;
     }
 
-    private static String item(Map<?, ?> row, String fallback) {
+    private static Map<String, String> itemParams(Map<?, ?> row, String fallbackKey) {
         String name = text(row.get("materialName"));
-        return name == null ? fallback : "「" + name + "」";
+        return name == null ? Map.of("itemKey", fallbackKey) : Map.of("item", name);
     }
 
     private static void add(List<WorkflowCompletenessIssue> issues, String code, Node node, String portId,
-                            String message, String action) {
+                            String messageKey, String actionKey) {
+        add(issues, code, node, portId, messageKey, actionKey, Map.of());
+    }
+
+    private static void add(List<WorkflowCompletenessIssue> issues, String code, Node node, String portId,
+                            String messageKey, String actionKey, Map<String, String> parameters) {
         String label = node == null ? null : text(data(node).get(kind(node, "PROCESS") ? "processName" : "name"));
+        Map<String, String> values = new LinkedHashMap<>(parameters);
+        if (label != null) values.put("node", label);
         issues.add(new WorkflowCompletenessIssue(code, node == null ? null : node.getId(), portId,
-                label == null ? message : "「" + label + "」" + message, action));
+                messageKey, actionKey, Map.copyOf(values)));
     }
 }

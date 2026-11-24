@@ -5,6 +5,8 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import ProductProcessWorkflowEditor from '../ProductProcessWorkflowEditor.vue';
 import { BOM_OVERLAY_PREFIX } from '../bomOverlay';
 import type { WorkflowBomSyncPreflight } from '../types';
+import { loadLocaleModule } from '@/i18n';
+import { setExplicitLocale } from '@/i18n/preferences';
 
 // jsdom lacks the native top-layer API; real browser acceptance verifies showModal and hit targets.
 const showModalDescriptor = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
@@ -674,6 +676,24 @@ describe('只读用户点 BOM 行: 到只读明细, 不到写编辑器', () => {
     // 只读用户没有「进入编辑」这颗按钮, 但必须被明确告知为什么(⛔ 不是静默少一颗按钮)。
     expect(wrapper.find('[data-testid="bom-detail-edit"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="bom-detail-readonly-hint"]').exists()).toBe(true);
+  });
+
+  it.each(['en-US', 'it-IT'] as const)('localizes the read-only packaging panel in %s', async (locale) => {
+    await loadLocaleModule('production');
+    setExplicitLocale(locale);
+    try {
+      const { wrapper, outputNodeId } = await readonlyEditorWithBomRows();
+      await wrapper.get(`[data-id="${BOM_OVERLAY_PREFIX}pack:${outputNodeId}"] .packaging-row`).trigger('click');
+      await flushPromises();
+      const panel = wrapper.get('[data-testid="bom-detail-panel"]');
+      expect(panel.get('.bom-detail-eyebrow').text()).toMatch(/packaging|imballaggi/i);
+      for (const selector of ['.bom-detail-eyebrow', '.bom-detail-scope', '.bom-detail-readonly-hint', '.bom-detail-foot']) {
+        expect(panel.get(selector).text()).not.toMatch(/[\p{Script=Han}]/u);
+      }
+      expect(panel.get('.bom-detail-row-name').text()).toContain('塑料桶');
+    } finally {
+      setExplicitLocale(undefined);
+    }
   });
 
   it('包材行: 点一下开只读明细, 且没有进入写入口', async () => {

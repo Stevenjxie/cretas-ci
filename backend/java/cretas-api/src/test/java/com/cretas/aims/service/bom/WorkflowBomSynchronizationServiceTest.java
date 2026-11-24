@@ -195,6 +195,7 @@ class WorkflowBomSynchronizationServiceTest {
         outputs = List.of(output(
                 "terminal:new-main", MAIN_PRODUCT, BomRecipe.OutputRole.MAIN, "100"));
         stubMultiOutputFamily(List.of(item(1L, main.getId())));
+        when(revisionService.outputProductLabel(FACTORY, CO_PRODUCT)).thenReturn("Secondary product");
 
         WorkflowBomSyncPreflightResponse result =
                 service.preflight(FACTORY, OWNER, target);
@@ -207,7 +208,9 @@ class WorkflowBomSynchronizationServiceTest {
                         WorkflowBomSyncPreflightResponse.SyncIssue::getCode,
                         WorkflowBomSyncPreflightResponse.SyncIssue::getMaterialName)
                 .containsExactly(org.assertj.core.groups.Tuple.tuple(
-                        "BOM_FAMILY_OUTPUT_REMOVED", CO_PRODUCT));
+                        "BOM_FAMILY_OUTPUT_REMOVED", "Secondary product"));
+        assertThat(result.getConflicts().getFirst().getMessage())
+                .contains("Secondary product").doesNotContain(CO_PRODUCT);
         verifyNoInteractions(recipeService);
     }
 
@@ -264,6 +267,7 @@ class WorkflowBomSynchronizationServiceTest {
         assertThat(result.getMissingItems()).extracting(
                         WorkflowBomSyncPreflightResponse.SyncIssue::getCode)
                 .contains("BOM_FAMILY_OUTPUTS_INCOMPLETE");
+        assertThat(result.getConflicts()).containsAll(result.getMissingItems());
     }
 
     @Test

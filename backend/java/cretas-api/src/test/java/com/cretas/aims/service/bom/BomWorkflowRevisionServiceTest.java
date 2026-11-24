@@ -5,11 +5,13 @@ import com.cretas.aims.dto.bom.BomWorkflowRevisionPinRequest;
 import com.cretas.aims.entity.ProductProcessWorkflow;
 import com.cretas.aims.entity.ProductProcessWorkflowRevision;
 import com.cretas.aims.entity.ProductProcessWorkflowActivation;
+import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.bom.BomRecipe;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.ProductProcessWorkflowActivationRepository;
 import com.cretas.aims.repository.ProductProcessWorkflowRepository;
 import com.cretas.aims.repository.ProductProcessWorkflowRevisionRepository;
+import com.cretas.aims.repository.ProductTypeRepository;
 import com.cretas.aims.repository.bom.BomRecipeRepository;
 import com.cretas.aims.service.validation.ProductProcessWorkflowCatalogValidator;
 import com.cretas.aims.service.validation.ProductProcessWorkflowValidator;
@@ -56,6 +58,7 @@ class BomWorkflowRevisionServiceTest {
     @Mock ProductProcessWorkflowRevisionRepository revisionRepository;
     @Mock ProductProcessWorkflowActivationRepository activationRepository;
     @Mock ProductProcessWorkflowCatalogValidator catalogValidator;
+    @Mock ProductTypeRepository productTypeRepository;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private ProductProcessWorkflowValidator validator;
@@ -68,7 +71,7 @@ class BomWorkflowRevisionServiceTest {
         snapshotService = new WorkflowRevisionSnapshotService(
                 revisionRepository, recipeRepository, validator, objectMapper);
         service = new BomWorkflowRevisionService(recipeRepository, workflowRepository, revisionRepository,
-                activationRepository, validator, catalogValidator, snapshotService, objectMapper, null);
+                activationRepository, validator, catalogValidator, snapshotService, objectMapper, productTypeRepository);
     }
 
     @Test
@@ -426,6 +429,10 @@ class BomWorkflowRevisionServiceTest {
     @Test
     void publishGatePointsToTheWorkflowCanvasActionForAnOlderBomRevision() throws Exception {
         ProductProcessWorkflowRevision revision = revision(oneToOne());
+        ProductType product = new ProductType();
+        product.setCode("FG-BOX");
+        product.setName(" ");
+        when(productTypeRepository.findByIdAndFactoryId(PRODUCT, FACTORY)).thenReturn(Optional.of(product));
         when(recipeRepository.findByFactoryIdAndWorkflowRevisionIdAndStatusOrderByProductTypeIdAsc(
                 FACTORY, revision.getId(), BomRecipe.Status.ACTIVE)).thenReturn(List.of());
 
@@ -433,6 +440,7 @@ class BomWorkflowRevisionServiceTest {
                 () -> service.requireActiveBomPinsRevision(FACTORY, PRODUCT, revision));
 
         assertEquals("WORKFLOW_ACTIVE_BOM_REVISION_MISMATCH", error.getErrorCode());
+        assertTrue(error.getMessage().contains("FG-BOX"));
         assertTrue(error.getActionHint().contains("工艺画布"));
         assertTrue(error.getActionHint().contains("保存草稿"));
         assertTrue(error.getActionHint().contains("更新并应用"));
@@ -509,9 +517,19 @@ class BomWorkflowRevisionServiceTest {
         definition.getNodes().stream().filter(node -> "byproduct".equals(node.getId()))
                 .forEach(node -> node.getData().put("skuId", PRODUCT));
 
-        BusinessException error = assertThrows(BusinessException.class, () ->
-                service.resolvePinnedGraph(FACTORY, recipe(snapshot(definition))));
-        assertEquals("BOM_WORKFLOW_TARGET_TERMINAL_INVALID", error.getErrorCode());
+        for (String language : List.of("zh-CN", "en-US", "it-IT")) {
+            try (var ignored = com.cretas.aims.i18n.RequestLocaleContext.bind(language)) {
+                BusinessException error = assertThrows(BusinessException.class, () ->
+                        service.resolvePinnedGraph(FACTORY, recipe(snapshot(definition))));
+                assertEquals("BOM_WORKFLOW_TARGET_TERMINAL_INVALID", error.getErrorCode());
+                assertEquals(409, error.getCode());
+                assertTrue(error.getActionHint() != null && !error.getActionHint().isBlank());
+                assertFalse(error.getMessage().contains("Cell"));
+                if (!"zh-CN".equals(language)) {
+                    assertFalse((error.getMessage() + error.getActionHint()).matches("(?s).*\\p{IsHan}.*"));
+                }
+            }
+        }
     }
 
     @Test

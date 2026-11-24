@@ -37,7 +37,7 @@
         class="packaging-row nodrag"
         role="button"
         tabindex="0"
-        :aria-label="`查看包材明细：${row.materialName} ${quantityDisplay(row)}`"
+        :aria-label="t('production.workflow_apply.view_packaging_row', { name: row.materialName, quantity: quantityDisplay(row) })"
         @click.stop="emit('open-row-detail', row.id)"
         @keydown.enter.prevent.stop="emit('open-row-detail', row.id)"
         @keydown.space.prevent.stop="emit('open-row-detail', row.id)"
@@ -76,7 +76,7 @@
       class="packaging-add nodrag"
       data-testid="pack-add"
       @click.stop="emit('add-row')"
-    >+ 添加包材</button>
+    >{{ t('production.workflow_apply.add_packaging') }}</button>
   </div>
   </WorkflowFusedStrip>
 </template>
@@ -94,6 +94,7 @@
  */
 import { workflowDisplayUnit } from './workflowUnits';
 import { computed } from 'vue';
+import { useT } from '@/i18n-pilot/useT';
 import { Handle, Position } from '@vue-flow/core';
 import WorkflowFusedStrip from './WorkflowFusedStrip.vue';
 import { FUSED_MATERIAL_OWNER_WIDTH } from './workflowFusedGroups';
@@ -104,6 +105,8 @@ import type { PackagingCellData, PackagingCellRow } from './bomOverlayTypes';
 // 原地 re-export 保留既有导入路径 —— WorkflowPackagingNode.spec.ts 从本文件
 // `import type { PackagingCellData } from '../WorkflowPackagingNode.vue'` 不需要改。
 export type { PackagingCellRow, PackagingCellData } from './bomOverlayTypes';
+
+const { t } = useT();
 
 const props = defineProps<{
   id: string;

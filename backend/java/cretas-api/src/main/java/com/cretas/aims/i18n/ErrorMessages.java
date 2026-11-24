@@ -8,6 +8,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
@@ -15,7 +16,7 @@ import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Fixed error/hint text catalog, one UTF-8 properties file per supported language with identical keys.
+ * Fixed error/hint text catalogs, with matching UTF-8 properties for each supported language.
  * Placeholders are {@code {name}}, filled by name (never positional, never machine-translated).
  *
  * <p>Language comes from {@link RequestLocaleContext}; with nothing bound (async/scheduled work,
@@ -24,6 +25,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class ErrorMessages {
     private static final Logger log = LoggerFactory.getLogger(ErrorMessages.class);
     private static final Map<String, Properties> CATALOGS = new ConcurrentHashMap<>();
+    private static final List<String> CATALOG_NAMES = List.of("errors", "workflow_bom");
 
     private ErrorMessages() {
     }
@@ -93,7 +95,19 @@ public final class ErrorMessages {
     }
 
     private static Properties load(String language) {
-        String path = "i18n/errors/errors_" + language + ".properties";
+        Properties catalog = new Properties();
+        for (String name : CATALOG_NAMES) {
+            String path = "i18n/errors/" + name + "_" + language + ".properties";
+            for (var entry : readCatalog(path).entrySet()) {
+                if (catalog.putIfAbsent(entry.getKey(), entry.getValue()) != null) {
+                    throw new IllegalStateException("Duplicate error message key in " + path + ": " + entry.getKey());
+                }
+            }
+        }
+        return catalog;
+    }
+
+    private static Properties readCatalog(String path) {
         try (InputStream in = ErrorMessages.class.getClassLoader().getResourceAsStream(path)) {
             if (in == null) throw new IllegalStateException("Missing error message catalog: " + path);
             Properties properties = new Properties();

@@ -18,6 +18,8 @@ import {
   isFactoryViewReadonlyPost,
 } from '@/store/modules/platformFactoryContext';
 
+const t = i18n.global.t;
+
 const CORRELATION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 
 function newCorrelationId(): string {
@@ -130,24 +132,28 @@ const showGateDiagnosisCard = async (message: string, diagnoses: GateDiagnosis[]
   const { h } = await import('vue');
   const qty = (d: GateDiagnosis) =>
     d.shortBy != null && d.shortBy > 0
-      ? `要 ${d.required}${d.unit ?? ''}，可用 ${d.available}${d.unit ?? ''}，缺 ${d.shortBy}${d.unit ?? ''}`
+      ? t('errors.gate_quantity', {
+          required: `${d.required}${d.unit ?? ''}`,
+          available: `${d.available}${d.unit ?? ''}`,
+          shortBy: `${d.shortBy}${d.unit ?? ''}`,
+        })
       : '';
   const card = (d: GateDiagnosis) =>
     h('div', { class: 'gate-diagnosis-card', style: 'border:1px solid #f3d19e;border-radius:6px;padding:8px 12px;margin-top:8px;text-align:left' }, [
       h('div', { style: 'font-weight:600' }, `${d.gateLabel}${d.subjectRef ? ' · ' + d.subjectRef : ''}`),
-      d.cause ? h('div', { style: 'color:#909399' }, `原因：${d.cause}`) : null,
+      d.cause ? h('div', { style: 'color:#909399' }, t('errors.gate_cause', { cause: d.cause })) : null,
       qty(d) ? h('div', null, qty(d)) : null,
-      h('div', { style: 'color:var(--cs-primary)' }, `怎么解开：${d.howToResolve}`),
+      h('div', { style: 'color:var(--cs-primary)' }, t('errors.gate_resolution', { resolution: d.howToResolve })),
     ]);
   const route = diagnoses.find(d => d.resolveRoute)?.resolveRoute ?? null;
   try {
     await ElMessageBox({
-      title: `操作被 ${diagnoses.length} 道闸拦住`,
+      title: t('errors.gate_title', { count: diagnoses.length }),
       message: h('div', null, [h('div', null, message), ...diagnoses.map(card)]),
       type: 'warning',
       showCancelButton: !!route,
-      confirmButtonText: route ? '去解开' : '我知道了',
-      cancelButtonText: '关闭',
+      confirmButtonText: route ? t('errors.gate_resolve') : t('errors.acknowledge'),
+      cancelButtonText: t('errors.close'),
       distinguishCancelAndClose: true,
     });
     if (route) {
@@ -171,9 +177,9 @@ const showRichError = async (
     // (RBAC denial, destructive-confirm, critical business-rule violation).
     try {
       await ElMessageBox.alert(
-        `${message}${opts.actionHint ? '\n\n提示: ' + opts.actionHint : ''}`,
-        '操作被拒绝',
-        { type: 'error', confirmButtonText: '我知道了' }
+        `${message}${opts.actionHint ? '\n\n' + t('errors.hint') + ': ' + opts.actionHint : ''}`,
+        t('errors.operation_denied_title'),
+        { type: 'error', confirmButtonText: t('errors.acknowledge') }
       );
     } catch { /* user closed */ }
     if (opts.hintTarget) pulseHintTarget(opts.hintTarget);
@@ -183,7 +189,7 @@ const showRichError = async (
     // Rich notification with action button.
     const { showSingletonNotification } = await import('@/utils/singletonNotification');
     const n = showSingletonNotification({
-      title: '操作无法完成',
+      title: t('errors.operation_failed_title'),
       message: `${message}\n\n${opts.actionHint}`,
       type: 'error',
       duration: 0,
@@ -260,11 +266,11 @@ request.interceptors.request.use(
     try {
       viewToken = factoryViewTokenForRequest(effectiveUrl, method);
     } catch (error) {
-      return Promise.reject(new AxiosError(error instanceof Error ? error.message : '工厂查看凭证无效', 'FACTORY_VIEW_INVALID', config));
+      return Promise.reject(new AxiosError(error instanceof Error ? error.message : t('errors.factory_view_invalid'), 'FACTORY_VIEW_INVALID', config));
     }
     if (viewToken && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)
       && !(method === 'POST' && isFactoryViewReadonlyPost(effectiveUrl, config.data))) {
-      return Promise.reject(new AxiosError('工厂只读查看不允许业务写操作', 'FACTORY_VIEW_READ_ONLY', config));
+      return Promise.reject(new AxiosError(t('errors.factory_view_read_only'), 'FACTORY_VIEW_READ_ONLY', config));
     }
     const token = viewToken || localStorage.getItem('cretas_access_token');
     if (token) {
@@ -282,7 +288,7 @@ request.interceptors.request.use(
         config.params = undefined;
       }
     } catch (error) {
-      return Promise.reject(new AxiosError(error instanceof Error ? error.message : '演示沙盒请求已停止', 'SANDBOX_NOT_READY', config));
+      return Promise.reject(new AxiosError(error instanceof Error ? error.message : t('errors.sandbox_stopped'), 'SANDBOX_NOT_READY', config));
     }
     config.headers['X-Correlation-ID'] = correlationIdFrom(config.headers) || newCorrelationId();
     config.headers['X-Activity-Client'] = 'web-admin';
@@ -380,7 +386,7 @@ request.interceptors.response.use(
           });
         }
         if (!cfg._silent) {
-          showRichError(data.message || '操作失败', {
+          showRichError(data.message || t('errors.operation_failed'), {
             actionHint: rich.actionHint,
             severity: rich.severity,
             hintTarget: rich.hintTarget,
@@ -400,7 +406,7 @@ request.interceptors.response.use(
       if (timeLimitWarning && !(response.config as { _silent?: boolean })._silent) {
         void import('@/utils/singletonNotification').then(({ showSingletonNotification }) => {
           showSingletonNotification({
-            title: '投料时限提醒',
+            title: t('errors.time_limit_title'),
             message: timeLimitWarning,
             type: 'warning',
             duration: 0,
@@ -431,7 +437,7 @@ request.interceptors.response.use(
     // explicit expired state so subsequent calls fail closed as well.
     if (status === 401 && isFactoryViewRequest(originalRequest ? request.getUri(originalRequest) : '', originalRequest?.method)) {
       window.dispatchEvent(new CustomEvent('cretas:factory-view-expired'));
-      return Promise.reject(new ApiError('工厂查看凭证已过期，请返回平台后重新进入', 'FACTORY_VIEW_EXPIRED', 401));
+      return Promise.reject(new ApiError(t('errors.factory_view_expired'), 'FACTORY_VIEW_EXPIRED', 401));
     }
 
     // Apr 20 Bug BR-01 fix: 用户点浏览器回退/路由切换时, 进行中的 axios 请求会被 abort,
@@ -517,7 +523,7 @@ request.interceptors.response.use(
           router.push('/login');
         }, 0);
 
-        showMessage('登录已过期，请重新登录', 'error');
+        showMessage(t('errors.session_expired'), 'error');
         return Promise.reject(refreshError);
       } finally {
         isRefreshing = false;
@@ -526,7 +532,7 @@ request.interceptors.response.use(
 
     // 403 禁止访问 — always blocking (per user 进阶方向 2)
     if (status === 403) {
-      const backendMsg = error.response?.data?.message || '您没有权限执行此操作';
+      const backendMsg = error.response?.data?.message || t('errors.permission_denied');
       const rich = (error.response?.data as unknown as Record<string, string | null>) || {};
       if (!originalRequest._silent) {
         showRichError(backendMsg, {
@@ -535,7 +541,7 @@ request.interceptors.response.use(
           hintTarget: rich.hintTarget,
         });
       }
-      return rejectReportedApiError(new ApiError('权限不足', 'FORBIDDEN', 403));
+      return rejectReportedApiError(new ApiError(t('errors.forbidden'), 'FORBIDDEN', 403));
     }
 
     // 404 Spring 默认 NoResourceFoundException 的"请求资源不存在"对用户太神秘,
@@ -549,7 +555,7 @@ request.interceptors.response.use(
       // 接口路径只写 console，不展示给用户；同一句文案不带路径，并发多个 404 会被 showMessage 去重成一条。
       if (isSpringDefault || !backendMsg) console.warn(`[api 404] ${method} ${url}`);
       const friendly = isSpringDefault || !backendMsg
-        ? '该功能暂未开通或当前账号无权访问，请联系管理员。'
+        ? t('errors.not_found')
         : backendMsg;
       // Sprint 12 Phase D (#266): business-level 404 (e.g. 指标不存在) carries actionHint +
       // hintTarget — render rich notification with next-action button instead of plain toast.
@@ -586,13 +592,13 @@ request.interceptors.response.use(
       if (!originalRequest._silent) {
         showMessage(
           isMigrated
-            ? '该功能已迁移升级，请刷新页面重试。如反复出现请联系运维。'
-            : (rawMsg || '该资源已下线 (410)'),
+            ? t('errors.feature_moved_hint')
+            : (rawMsg || t('errors.gone')),
           'warning'  // warning level (3s auto-dismiss) vs error (sticky)
         );
       }
       return rejectReportedApiError(new ApiError(
-        isMigrated ? '该功能已迁移升级' : (rawMsg || '410 Gone'),
+        isMigrated ? t('errors.feature_moved') : (rawMsg || t('errors.gone')),
         isMigrated ? 'SMARTBI_MIGRATED' : 'GONE',
         410
       ));
@@ -607,14 +613,16 @@ request.interceptors.response.use(
     if (rawMessage) {
       message = rawMessage;
     } else if (status === 502 || status === 504) {
-      message = `服务暂时不可用,请稍后重试 (${status === 502 ? '后端未就绪' : '网关超时'})`;
+      message = t(status === 502 ? 'errors.gateway_unavailable' : 'errors.gateway_timeout');
     } else if (status === 503) {
-      message = '服务繁忙,请稍后重试';
+      message = t('errors.service_busy');
     } else if (status === 500) {
-      message = '服务器内部错误,请联系管理员';
+      message = t('errors.server_error');
     } else if (typeof status === 'number' && status >= 500) {
-      message = `服务异常 (${status}),请稍后重试`;
-    } else if (isAxiosDefault || !error.message) {
+      message = t('errors.service_error', { status });
+    } else if (error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT') {
+      message = t('errors.timeout');
+    } else if (error.code === 'ERR_NETWORK' || isAxiosDefault || !error.message) {
       message = i18n.global.t('errors.network');
     } else {
       message = error.message;
@@ -625,17 +633,17 @@ request.interceptors.response.use(
     // 用 ElMessageBox.confirm 询问用户是否跳转，确认则带 _returnTo 参数导航
     const richAll = (error.response?.data as unknown as Record<string, string | null>) || {};
     if (status === 409 && richAll.errorCode === 'FK_BLOCK' && !originalRequest._silent) {
-      const fkMessage = (error.response?.data?.message as string) || '无法删除: 该数据被其他记录引用';
-      const fkHint = richAll.actionHint || '请先处理引用该数据的相关记录';
+      const fkMessage = (error.response?.data?.message as string) || t('errors.delete_referenced');
+      const fkHint = richAll.actionHint || t('errors.delete_reference_hint');
       const targetRoute = richAll.hintTarget;
       try {
         const { ElMessageBox } = await import('element-plus');
         await ElMessageBox.confirm(
           `${fkMessage}\n\n${fkHint}`,
-          '删除被阻止',
+          t('errors.delete_blocked'),
           {
-            confirmButtonText: '前往处理',
-            cancelButtonText: '稍后处理',
+            confirmButtonText: t('errors.review_now'),
+            cancelButtonText: t('errors.review_later'),
             distinguishCancelAndClose: true,
             type: 'warning',
           }
@@ -661,8 +669,8 @@ request.interceptors.response.use(
     // 权限门控: 仅当用户可访问 warehouse 模块时才提供跳转 (镜像 T136 canAccess pattern).
     if (status === 409 && richAll.errorCode === 'MATERIAL_UOM_UNCONFIGURED' && !originalRequest._silent) {
       const uomMessage = (error.response?.data?.message as string)
-        || '原料 BOM 单位与库存单位无法换算，无法校验库存';
-      const uomHint = richAll.actionHint || '请核对该原料 BOM 配方单位与入库称重单位是否同一计量维度';
+        || t('errors.unit_conversion_failed');
+      const uomHint = richAll.actionHint || t('errors.unit_conversion_hint');
       try {
         // 2026-09-07 (清单收敛刀 A): 原来 await import('@/utils/permission') 读的是一份没人维护的第三份手写矩阵
         // (legacy read_write 值域, 与 L1 漂), 现在用 permission store —— 它是 L1+L2 (DB) 优先、fallback 兜底的同一份真值。
@@ -672,10 +680,10 @@ request.interceptors.response.use(
         if (canConfig) {
           await ElMessageBox.confirm(
             `${uomMessage}\n\n${uomHint}`,
-            '原料单位无法换算',
+            t('errors.unit_conversion_title'),
             {
-              confirmButtonText: '去核对单位配置',
-              cancelButtonText: '稍后处理',
+              confirmButtonText: t('errors.review_units'),
+              cancelButtonText: t('errors.review_later'),
               distinguishCancelAndClose: true,
               type: 'warning',
             }
@@ -689,8 +697,8 @@ request.interceptors.response.use(
           // 无权限配置 → 仅显示信息 + 提示联系管理员 (不给 dead-end 跳转)
           await ElMessageBox.alert(
             `${uomMessage}\n\n${uomHint}\n\n(需要仓库管理权限配置, 请联系管理员)`,
-            '原料单位无法换算',
-            { confirmButtonText: '我知道了', type: 'warning' }
+            t('errors.unit_conversion_title'),
+            { confirmButtonText: t('errors.acknowledge'), type: 'warning' }
           );
         }
       } catch {

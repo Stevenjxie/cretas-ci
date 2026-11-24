@@ -79,8 +79,8 @@ class ProductProcessWorkflowCompletenessServiceContractTest {
     void recordsEveryIssueAgainstTheSavedRevisionWithoutCopyingRecipeNames() {
         var graph = definition();
         when(checker.check("F006", "raw-owner", graph)).thenReturn(List.of(
-                new WorkflowCompletenessIssue("MATERIAL_UNCONNECTED", "finished", null, "内部配方名未连接", "连接"),
-                new WorkflowCompletenessIssue("RAW_INPUT_REQUIRED", null, null, "缺入口", "添加")));
+                new WorkflowCompletenessIssue("MATERIAL_UNCONNECTED", "finished", null, "material_unconnected", "material_unconnected_action", java.util.Map.of("node", "内部配方名")),
+                new WorkflowCompletenessIssue("RAW_INPUT_REQUIRED", null, null, "raw_input", "raw_input_action", java.util.Map.of())));
 
         service.recordAcknowledgedCompleteness("F006", "raw-owner", graph, "仍然保存工艺配置");
 

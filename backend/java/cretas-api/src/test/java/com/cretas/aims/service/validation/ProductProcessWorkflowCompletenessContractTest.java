@@ -112,8 +112,8 @@ class ProductProcessWorkflowCompletenessContractTest {
         }
         assertThat(check(graph)).anySatisfy(issue -> {
             assertThat(issue.code()).isEqualTo(rule);
-            assertThat(issue.message()).isNotBlank();
-            assertThat(issue.action()).isNotBlank();
+            assertThat(issue.messageKey()).isNotBlank();
+            assertThat(issue.actionKey()).isNotBlank();
         });
     }
 
@@ -217,7 +217,8 @@ class ProductProcessWorkflowCompletenessContractTest {
                 .validateForBomConfiguration(eq(FACTORY), eq(PRODUCT), any());
         doThrow(new BusinessException("internal runtime error")).when(compiler).compile(any());
         assertThat(codes(graph)).contains("WORKFLOW_CONVERSION_STALE", "PUBLISH_CATALOG_INVALID", "PUBLISH_RUNTIME_INVALID");
-        assertThat(check(graph)).noneMatch(issue -> issue.message().contains("internal"));
+        assertThat(check(graph)).noneMatch(issue -> issue.messageKey().contains("internal")
+                || issue.parameters().values().stream().anyMatch(value -> value.contains("internal")));
         assertThat(check(graph)).anyMatch(issue -> "process".equals(issue.nodeId()) && "out".equals(issue.portId()));
     }
 

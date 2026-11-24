@@ -49,7 +49,7 @@ public class WorkflowBomSynchronizationService {
             // Replacing that SKU must not take the first-publish projection path.
             List<WorkflowBomSyncPreflightResponse.SyncIssue> removedOutputs =
                     revisionService.findRemovedPublishedBomOutputs(factoryId, requestedTarget).stream()
-                            .map(this::removedOutput).toList();
+                            .map(id -> removedOutput(factoryId, id)).toList();
             if (!removedOutputs.isEmpty()) {
                 return WorkflowBomSyncPreflightResponse.builder()
                         .classification(WorkflowBomSyncPreflightResponse.Classification.CONFLICT)
@@ -85,6 +85,7 @@ public class WorkflowBomSynchronizationService {
                     .targetWorkflowRevisionId(
                             requestedTarget == null ? null : requestedTarget.getId())
                     .missingItems(draftIssues)
+                    .conflicts(draftIssues)
                     .canCompleteAutomatically(draftIssues.isEmpty())
                     .build();
         }
@@ -139,7 +140,7 @@ public class WorkflowBomSynchronizationService {
                                 null, null, null, "bomFamily",
                                 error.getMessage(),
                                 error.getActionHint() == null
-                                        ? "请补齐并激活完整 BOM Family"
+                                        ? ErrorMessages.text("bom.syncUnavailableHint")
                                         : error.getActionHint())))
                         .canCompleteAutomatically(false)
                         .build();
@@ -172,7 +173,7 @@ public class WorkflowBomSynchronizationService {
                 .collect(Collectors.toCollection(LinkedHashSet::new));
         for (BomRecipe member : family) {
             if (!targetOutputProductIds.contains(member.getProductTypeId())) {
-                conflicts.add(removedOutput(member.getProductTypeId()));
+                conflicts.add(removedOutput(factoryId, member.getProductTypeId()));
             }
         }
         if (conflicts.isEmpty()) {
@@ -191,12 +192,13 @@ public class WorkflowBomSynchronizationService {
         for (BomWorkflowRevisionService.TerminalOutput output : outputs) {
             BomRecipe member = familyByProduct.get(output.productTypeId());
             if (member == null) {
+                String productName = revisionService.outputProductLabel(factoryId, output.productTypeId());
                 missing.add(issue(
                         "BOM_FAMILY_OUTPUTS_INCOMPLETE",
-                        null, output.productTypeId(), output.producerProcessNodeId(),
+                        null, productName, output.producerProcessNodeId(),
                         "bomFamily",
-                        "终端产出 " + output.productTypeId() + " 缺少生效 BOM",
-                        "请补齐并激活同一 BOM Family"));
+                        ErrorMessages.text("bom.outputMissing", "product", productName),
+                        ErrorMessages.text("bom.outputMissingHint")));
                 continue;
             }
             targetTerminalByRecipeId.put(member.getId(), output.terminalNodeId());
@@ -250,8 +252,8 @@ public class WorkflowBomSynchronizationService {
                         "BOM_WORKFLOW_UPGRADE_SLOT_AMBIGUOUS",
                         slot.materialTypeId(), null, slot.processNodeId(),
                         "workflowInputPortId",
-                        "同一产出范围内的原料对应多个投入槽",
-                        "请在 Workflow 中保留唯一投入槽"));
+                        ErrorMessages.text("bom.syncSlotAmbiguous"),
+                        ErrorMessages.text("bom.syncSlotAmbiguousHint")));
                 continue;
             }
             List<BomRecipeItem> matches = items.stream()
@@ -264,16 +266,16 @@ public class WorkflowBomSynchronizationService {
                 conflicts.add(issue(
                         "BOM_WORKFLOW_UPGRADE_MATERIAL_AMBIGUOUS",
                         slot.materialTypeId(), null, slot.processNodeId(), "materialTypeId",
-                        "BOM 中存在多条同原料主规则",
-                        "请保留唯一一条主料规则"));
+                        ErrorMessages.text("bom.syncMaterialAmbiguous"),
+                        ErrorMessages.text("bom.syncMaterialAmbiguousHint")));
                 continue;
             }
             if (matches.isEmpty()) {
                 missing.add(issue(
                         "BOM_WORKFLOW_INPUT_ITEM_MISSING",
                         slot.materialTypeId(), null, slot.processNodeId(), "materialTypeId",
-                        "目标工艺新增了尚未配置的原料",
-                        "请补充该原料的 BOM 配置"));
+                        ErrorMessages.text("bom.syncInputMissing"),
+                        ErrorMessages.text("bom.syncInputMissingHint")));
                 continue;
             }
             BomRecipeItem item = matches.getFirst();
@@ -281,8 +283,8 @@ public class WorkflowBomSynchronizationService {
                 conflicts.add(issue(
                         "BOM_WORKFLOW_UPGRADE_UNIT_INCOMPATIBLE",
                         item.getMaterialTypeId(), item.getMaterialName(), slot.processNodeId(), "unit",
-                        "BOM 单位与目标工艺投入单位不兼容",
-                        "请统一计量单位"));
+                        ErrorMessages.text("bom.syncUnitIncompatible"),
+                        ErrorMessages.text("bom.syncUnitIncompatibleHint")));
                 continue;
             }
             mappings.add(WorkflowBomSyncPreflightResponse.AutomaticMapping.builder()
@@ -319,11 +321,10 @@ public class WorkflowBomSynchronizationService {
                 // 终审 #509: 两个都合格时 ⛔ 不按 OrderByProductTypeIdAsc 静默择一 —— 报冲突让人选
                 conflicts.add(issue(
                         "BOM_FAMILY_ADOPTION_AMBIGUOUS",
-                        null, active.getProductTypeId(), null,
+                        null, null, null,
                         "bomFamily",
-                        "目标修订上有 " + adoptable.size() + " 个都覆盖全部终端的 BOM 草稿 Family: "
-                                + String.join(", ", adoptable),
-                        "请删除多余的草稿 Family, 只保留要发布的那一个"));
+                        ErrorMessages.text("bom.syncDraftAmbiguous", "count", String.valueOf(adoptable.size())),
+                        ErrorMessages.text("bom.syncDraftAmbiguousHint")));
             } else if (adoptable.size() == 1) {
                 adoptableDraftRecipeId = adoptable.getFirst();
                 missing.clear();
@@ -346,16 +347,19 @@ public class WorkflowBomSynchronizationService {
                         .filter(Objects::nonNull).toList())
                 .automaticMappings(mappings)
                 .missingItems(missing)
-                .conflicts(conflicts)
+                // Keep the original missingItems contract for existing clients.
+                .conflicts(classification == WorkflowBomSyncPreflightResponse.Classification.USER_INPUT_REQUIRED
+                        ? missing : conflicts)
                 .canCompleteAutomatically(classification
                         == WorkflowBomSyncPreflightResponse.Classification.AUTO_MIGRATABLE)
                 .adoptableDraftRecipeId(adoptableDraftRecipeId)
                 .build();
     }
 
-    private WorkflowBomSyncPreflightResponse.SyncIssue removedOutput(String productTypeId) {
-        return issue("BOM_FAMILY_OUTPUT_REMOVED", null, productTypeId, null, "bomFamily",
-                "生效 BOM Family 中的产出 " + productTypeId + " 已从目标 Workflow 删除",
+    private WorkflowBomSyncPreflightResponse.SyncIssue removedOutput(String factoryId, String productTypeId) {
+        String productName = revisionService.outputProductLabel(factoryId, productTypeId);
+        return issue("BOM_FAMILY_OUTPUT_REMOVED", null, productName, null, "bomFamily",
+                ErrorMessages.text("bom.outputRemoved", "product", productName),
                 ErrorMessages.text("bom.restoreRemovedOutputHint"));
     }
 

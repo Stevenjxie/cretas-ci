@@ -249,7 +249,7 @@
               v-for="issue in workflowBomSyncIssues"
               :key="[issue.code, issue.repairProductTypeId, issue.materialTypeId, issue.processNodeId, issue.field].join(':')"
             >
-              {{ issue.materialName ? `${issue.materialName}：` : '' }}{{ issue.message }}
+              {{ issue.materialName && !issue.message.includes(issue.materialName) ? `${issue.materialName}：` : '' }}{{ issue.message }}
               <span v-if="issue.action">（{{ issue.action }}）</span>
               <el-button
                 v-if="canEdit && issue.repairProductTypeId && issue.repairActionLabel"
@@ -919,26 +919,26 @@
          beginEditingBomDetail 与两个写入口第一行的 canEdit 闸仍各挡一道。
     -->
       <dialog v-if="bomDetailVisible" ref="bomDetailDialogRef" class="bom-detail-mask" data-testid="bom-detail-mask"
-        aria-modal="true" :aria-label="bomDetailContext?.title || 'BOM 明细'" @click.self="closeBomDetail()">
+        aria-modal="true" :aria-label="bomDetailContext?.title || workflowText('production.workflow_apply.detail')" @click.self="closeBomDetail()">
         <div
           ref="bomDetailPanelRef"
           class="bom-detail-panel"
           role="document"
           tabindex="-1"
-          :aria-label="bomDetailContext?.title || 'BOM 明细'"
+          :aria-label="bomDetailContext?.title || workflowText('production.workflow_apply.detail')"
           data-testid="bom-detail-panel"
         >
         <div class="bom-detail-head">
           <div>
-            <div class="bom-detail-eyebrow">{{ bomDetailContext?.kind === 'packaging' ? '包材明细' : '辅料明细' }}（只读）</div>
+            <div class="bom-detail-eyebrow">{{ bomDetailContext?.kind === 'packaging' ? workflowText('production.workflow_apply.packaging_readonly') : workflowText('production.workflow_apply.auxiliary_readonly') }}</div>
             <div class="bom-detail-title" data-testid="bom-detail-title">{{ bomDetailContext?.title }}</div>
             <div class="bom-detail-subtitle" data-testid="bom-detail-subtitle">{{ bomDetailContext?.subtitle }}</div>
           </div>
-          <button type="button" class="bom-detail-close" data-testid="bom-detail-close" aria-label="关闭明细" @click="closeBomDetail()">✕</button>
+          <button type="button" class="bom-detail-close" data-testid="bom-detail-close" :aria-label="workflowText('production.workflow_apply.close_detail')" @click="closeBomDetail()">✕</button>
         </div>
 
         <div v-if="!bomDetailContext || bomDetailContext.rows.length === 0" class="bom-detail-empty" data-testid="bom-detail-empty">
-          尚未配置任何明细行。
+          {{ workflowText('production.workflow_apply.empty_detail') }}
         </div>
         <ul v-else class="bom-detail-rows">
           <li
@@ -965,20 +965,20 @@
         <!-- ⛔ 不要把这句写成「全部明细」: 单价/备注/替代物料仍然只在编辑弹窗里,
              这里如实说明缺什么, 而不是让用户以为看到的就是全部。 -->
         <div class="bom-detail-scope" data-testid="bom-detail-scope">
-          这里显示的是画布 Cell 上的用量与标记；备注、单价、替代物料明细目前只在编辑弹窗内。
+          {{ workflowText('production.workflow_apply.scope') }}
         </div>
 
         <div class="bom-detail-foot">
-          <button type="button" class="el-button" data-testid="bom-detail-dismiss" @click="closeBomDetail()">关闭</button>
+          <button type="button" class="el-button" data-testid="bom-detail-dismiss" @click="closeBomDetail()">{{ workflowText('production.workflow_apply.close') }}</button>
           <button
             v-if="canEdit"
             type="button"
             class="el-button el-button--primary"
             data-testid="bom-detail-edit"
             @click="beginEditingBomDetail"
-          >进入编辑</button>
+          >{{ workflowText('production.workflow_apply.edit') }}</button>
           <span v-else class="bom-detail-readonly-hint" data-testid="bom-detail-readonly-hint">
-            当前无编辑权限，仅可查看。
+            {{ workflowText('production.workflow_apply.read_only') }}
           </span>
         </div>
         </div>
@@ -1168,6 +1168,7 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { useRouter } from 'vue-router';
 import { get, patch, post, put } from '@/api/request';
 import { i18n } from '@/i18n';
+import { useT } from '@/i18n-pilot/useT';
 import { getUnitCatalog, type UnitCatalogItem } from '@/api/unitContract';
 import {
   createWorkProcess,
@@ -1412,6 +1413,8 @@ interface SkuBindingTarget {
   processId: string;
   portId: string;
 }
+
+const { t: workflowText } = useT();
 
 const props = defineProps<{
   canUseCanvasAi?: boolean;
@@ -2709,28 +2712,28 @@ const editingEnabledWorkflow = computed(() => (
 ));
 const saveActionLabel = computed(() => '保存当前配置');
 const publishActionLabel = computed(() => (
-  publishActionCompleted.value ? '当前配置已生效' : '更新并应用'
+  publishActionCompleted.value ? workflowText('production.workflow_apply.applied') : workflowText('production.workflow_apply.apply')
 ));
 const publishDisabledReason = computed(() => {
-  if (workflowSecretRestricted.value) return '该产品工艺已设为保密，需要保密负责人授权才能修改';
-  if (publishConfirming.value || publishing.value) return '正在发布 Workflow，请勿重复提交';
-  if (manualCompletenessInProgress.value) return '正在检查工艺遗漏，请稍候';
-  if (!canEdit.value) return '当前正在加载、预览历史版本或没有编辑权限，暂不能发布';
+  if (workflowSecretRestricted.value) return workflowText('production.workflow_apply.secret');
+  if (publishConfirming.value || publishing.value) return workflowText('production.workflow_apply.publishing');
+  if (manualCompletenessInProgress.value) return workflowText('production.workflow_apply.checking');
+  if (!canEdit.value) return workflowText('production.workflow_apply.cannot_publish');
   // 只在“当前显示的版本”已经发布并启用、且没有新的本地草稿改动时禁用。
   // 已启用 v1 但当前定义是 v2 草稿时必须仍可发布 v2。
   if (currentDefinitionIsEnabled.value && !dirty.value) {
-    return `Workflow v${definition.value?.version} 已发布并启用，当前没有待发布变更`;
+    return workflowText('production.workflow_apply.enabled', { version: definition.value?.version });
   }
   if (definition.value?.status === 'PUBLISHED' && !dirty.value) {
-    return `Workflow v${definition.value.version} 已发布；请先修改并保存为新草稿后再发布`;
+    return workflowText('production.workflow_apply.published', { version: definition.value.version });
   }
   if (definition.value && definition.value.status !== 'DRAFT' && !dirty.value) {
-    return '当前没有待应用的配置修改；请先修改并保存当前配置';
+    return workflowText('production.workflow_apply.nothing_to_apply');
   }
-  if (flowNodes.value.length === 0) return '请先在画布中配置 Workflow Cell';
+  if (flowNodes.value.length === 0) return workflowText('production.workflow_apply.empty_canvas');
   const outputContractError = validateWorkflow(currentDefinition(), 'publish')
     .find((error) => error.code === 'OUTPUT_CONTRACT_INVALID');
-  if (outputContractError) return outputContractError.message;
+  if (outputContractError) return workflowText('production.workflow_apply.output_contract');
   return '';
 });
 
@@ -3816,11 +3819,11 @@ async function loadBomOverlayData(options: {
       const outputNode = finishedNodes.find((node) => String(node.data.skuId) === skuId);
       outputNameByRecipe[recipe.id] = String(outputNode?.data.name ?? '未命名产出');
       // 禁止降级处理: 基本单位缺失时占位「未配」, 不能拼出 "0.05 个/undefined" 这种半成品字符串。
-      const outputBaseUnit = String(outputNode?.data.baseUnit ?? '未配');
+      const outputBaseUnit = String(outputNode?.data.baseUnit ?? workflowText('production.workflow_apply.unset_unit'));
       const packagingItems = (recipe.items || []).filter((item) => item.materialCategory === 'PACKAGING');
       const rows: PackagingCellRow[] = packagingItems.map((item) => ({
         id: String(item.id),
-        materialName: item.materialName || '未命名物料',
+        materialName: item.materialName || workflowText('production.workflow_apply.unnamed_material'),
         dosageText: formatPackagingDosageText(item.standardQuantity, item.unit, outputBaseUnit),
         naturalHint: formatPackagingNaturalHint(
           item.standardQuantity,
@@ -4408,14 +4411,14 @@ let bomDetailTriggerElement: HTMLElement | null = null;
 function openBomDetail(kind: BomDetailKind, ownerNodeId: string, rowId?: string): void {
   const identity = currentLoadedIdentity();
   if (!identity || !isBomOverlayIdentityCurrent(identity)) {
-    ElMessage.warning('画布正在切换产品，当前 BOM 明细已失效，请等待加载完成后重试');
+    ElMessage.warning(workflowText('production.workflow_apply.detail_loading'));
     return;
   }
   const overlayId = `${BOM_OVERLAY_PREFIX}${kind === 'auxiliary' ? 'aux' : 'pack'}:${ownerNodeId}`;
   const node = flowNodes.value.find((candidate) => candidate.id === overlayId);
   if (!node) {
     // 禁止降级处理: 拿不到浮层节点就说拿不到, 不要开一个空抽屉冒充「没配」。
-    ElMessage.warning('未找到该 Cell 的 BOM 明细数据，请刷新画布后重试');
+    ElMessage.warning(workflowText('production.workflow_apply.detail_unavailable'));
     return;
   }
   const activeElement = document.activeElement instanceof HTMLElement
@@ -4430,14 +4433,14 @@ function openBomDetail(kind: BomDetailKind, ownerNodeId: string, rowId?: string)
       kind,
       ownerNodeId,
       rowId: rowId ?? null,
-      title: `${data.processName} · 辅料`,
+      title: workflowText('production.workflow_apply.auxiliary_title', { name: data.processName }),
       subtitle: data.rows.length > 0
-        ? `${data.rows.length} 种辅料`
-        : '该工序尚未配置辅料',
+        ? workflowText('production.workflow_apply.auxiliary_subtitle', { count: data.rows.length })
+        : workflowText('production.workflow_apply.auxiliary_empty'),
       rows: data.rows.map((row): BomDetailRowView => ({
         id: row.id,
         materialName: row.materialName,
-        dosageText: row.dosageText && row.dosageText.trim() ? row.dosageText : '未填用量',
+        dosageText: row.dosageText && row.dosageText.trim() ? row.dosageText : workflowText('production.workflow_apply.missing_dosage'),
         // 辅料没有「折算前的原始表达」这一维(那是包材的 naturalHint) —— 恒 null。
         naturalHint: null,
         markers: row.markers,
@@ -4450,14 +4453,14 @@ function openBomDetail(kind: BomDetailKind, ownerNodeId: string, rowId?: string)
       kind,
       ownerNodeId,
       rowId: rowId ?? null,
-      title: `${data.outputName} · 包材`,
+      title: workflowText('production.workflow_apply.packaging_title', { name: data.outputName }),
       subtitle: data.rows.length > 0
-        ? `${data.rows.length} 种包材 · 每 1 ${data.baseUnit}成品`
-        : '该产出尚未配置包材',
+        ? workflowText('production.workflow_apply.packaging_subtitle', { count: data.rows.length, unit: data.baseUnit })
+        : workflowText('production.workflow_apply.packaging_empty'),
       rows: data.rows.map((row) => ({
         id: row.id,
         materialName: row.materialName,
-        dosageText: row.dosageText && row.dosageText.trim() ? row.dosageText : '未填用量',
+        dosageText: row.dosageText && row.dosageText.trim() ? row.dosageText : workflowText('production.workflow_apply.missing_dosage'),
         naturalHint: row.naturalHint && row.naturalHint.trim() ? row.naturalHint : null,
         markers: row.markers,
       })),
@@ -6619,9 +6622,9 @@ function groupCompletenessIssues(
   }
   const labels = new Map(processes.map((process, index) => {
     const name = processName(process);
-    const label = name || i18n.global.t('production.workflow_completeness.unnamed_process');
+    const label = name || workflowText('production.workflow_completeness.unnamed_process');
     return [process.id, (names.get(name) ?? 0) > 1
-      ? i18n.global.t('production.workflow_completeness.duplicate_process', { name: label, step: index + 1 })
+      ? workflowText('production.workflow_completeness.duplicate_process', { name: label, step: index + 1 })
       : label] as const;
   }));
   const groups = new Map<string, WorkflowCompletenessGroup>();
@@ -6632,7 +6635,7 @@ function groupCompletenessIssues(
       .find((id) => nodes.get(id)?.kind === 'PROCESS');
     const id = processId ?? '';
     const group = groups.get(id) ?? {
-      id, label: labels.get(id) ?? i18n.global.t('production.workflow_completeness.whole_graph'), issues: [],
+      id, label: labels.get(id) ?? workflowText('production.workflow_completeness.whole_graph'), issues: [],
     };
     group.issues.push(issue);
     groups.set(id, group);
@@ -6708,7 +6711,7 @@ interface ConfirmedCompleteness {
   acknowledged: boolean;
 }
 
-async function confirmWorkflowCompleteness(action: '保存' | '应用'): Promise<ConfirmedCompleteness | null> {
+async function confirmWorkflowCompleteness(action: 'save' | 'apply'): Promise<ConfirmedCompleteness | null> {
   const input = completenessInput.value;
   if (!input) return null;
   const issues = await refreshCompleteness();
@@ -6716,14 +6719,14 @@ async function confirmWorkflowCompleteness(action: '保存' | '应用'): Promise
   if (issues?.length === 0) return { key: input.key, acknowledged: false };
   const groups = groupCompletenessIssues(issues ?? [], input.graph);
   const content = issues ? h('div', [
-    h('p', i18n.global.t('production.workflow_completeness.confirm_issues', { count: issues.length })),
+    h('p', workflowText('production.workflow_completeness.confirm_issues', { count: issues.length })),
     h('div', { style: { maxHeight: '45vh', overflow: 'auto' } }, [h(WorkflowCompletenessList, { groups })]),
-  ]) : i18n.global.t('production.workflow_completeness.confirm_failed');
+  ]) : workflowText('production.workflow_completeness.confirm_failed');
   try {
-    await ElMessageBox.confirm(content, `${action}前检查`, {
+    await ElMessageBox.confirm(content, action === 'apply' ? workflowText('production.workflow_apply.check_apply') : workflowText('production.workflow_apply.check_save'), {
       type: 'warning',
-      confirmButtonText: `仍然${action}`,
-      cancelButtonText: '去修改',
+      confirmButtonText: action === 'apply' ? workflowText('production.workflow_apply.apply_anyway') : workflowText('production.workflow_apply.save_anyway'),
+      cancelButtonText: workflowText('production.workflow_apply.revise'),
       autofocus: false,
       customClass: 'workflow-completeness-confirm',
     });
@@ -6749,7 +6752,7 @@ async function saveDraftWithCompleteness(): Promise<void> {
   manualCompletenessInProgress.value = true;
   try {
     await withAutoSaveBarrier(async () => {
-      const decision = await confirmWorkflowCompleteness('保存');
+      const decision = await confirmWorkflowCompleteness('save');
       if (!decision || !sameCheckedGraph(decision.key)) return;
       pausedAutoSaveGraphKey = null;
       await saveDraft({ completenessAcknowledged: decision.acknowledged });
@@ -6848,7 +6851,7 @@ async function publishWorkflow(): Promise<void> {
     return;
   }
   if (definition.value && definition.value.status !== 'DRAFT' && !dirty.value) {
-    ElMessage.info('当前没有待应用的配置修改；请先修改并保存当前配置');
+    ElMessage.info(workflowText('production.workflow_apply.nothing_to_apply'));
     return;
   }
   manualCompletenessInProgress.value = true;
@@ -6858,7 +6861,7 @@ async function publishWorkflow(): Promise<void> {
         ElMessage.warning('Workflow 自动保存仍未完成，请稍后再发布');
         return;
       }
-      const decision = await confirmWorkflowCompleteness('应用');
+      const decision = await confirmWorkflowCompleteness('apply');
       if (!decision || !isLoadedIdentityCurrent(identity)) return;
       await publishCheckedWorkflow(identity, decision);
     });

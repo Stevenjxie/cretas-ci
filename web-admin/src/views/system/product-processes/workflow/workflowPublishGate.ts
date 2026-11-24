@@ -19,7 +19,10 @@ export function workflowBomSyncBlockingIssues(
   preflight: WorkflowBomSyncPreflight | null,
 ): WorkflowBomSyncIssue[] {
   if (!preflight || canPublishWorkflowWithBomSync(preflight)) return [];
-  const issues = [...preflight.missingItems, ...preflight.conflicts];
+  // New servers mirror missingItems into conflicts for USER_INPUT_REQUIRED.
+  const issues = preflight.classification === 'USER_INPUT_REQUIRED' && preflight.conflicts.length > 0
+    ? preflight.conflicts
+    : [...preflight.missingItems, ...preflight.conflicts];
   if (issues.length > 0) return issues;
 
   return [{

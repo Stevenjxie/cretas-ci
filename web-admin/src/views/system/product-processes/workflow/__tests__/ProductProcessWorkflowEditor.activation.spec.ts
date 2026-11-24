@@ -1,8 +1,9 @@
-import { flushPromises, shallowMount } from '@vue/test-utils';
+import { flushPromises, mount, shallowMount } from '@vue/test-utils';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { nextTick } from 'vue';
+import { defineComponent, nextTick, type VNode } from 'vue';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { loadLocaleModule } from '@/i18n';
+import { i18n, loadLocaleModule } from '@/i18n';
+import { setExplicitLocale } from '@/i18n/preferences';
 import ProductProcessWorkflowEditor from '../ProductProcessWorkflowEditor.vue';
 import type {
   ProductProcessWorkflowActivation,
@@ -79,6 +80,32 @@ vi.mock('@vue-flow/controls', async () => {
 });
 
 describe('ProductProcessWorkflowEditor activation controls', () => {
+  it.each(['en-US', 'it-IT'] as const)('localizes the apply controls and check dialog in %s', async (locale) => {
+    setExplicitLocale(locale);
+    const wrapper = mountEditor();
+    try {
+      await flushPromises();
+      expect(wrapper.get('[data-testid="publish-workflow"]').text()).not.toMatch(/[\p{Script=Han}]/u);
+      apiMocks.checkProductProcessWorkflowCompleteness.mockResolvedValue({ success: true, data: [missingCategory] });
+      await (wrapper.vm as unknown as { publishWorkflow: () => Promise<void> }).publishWorkflow();
+      const call = vi.mocked(ElMessageBox.confirm).mock.calls[0];
+      expect(call).toBeDefined();
+      expect(JSON.stringify(call.slice(1))).not.toMatch(/[\p{Script=Han}]/u);
+      const dialog = mount(defineComponent({ render: () => call[0] as VNode }));
+      try {
+        expect(dialog.text()).toContain('Cut');
+        expect(dialog.get('small').text()).toBeTruthy();
+        expect(dialog.text()).not.toMatch(/[\p{Script=Han}]/u);
+        expect(dialog.text()).not.toContain('production.workflow_completeness.');
+      } finally {
+        dialog.unmount();
+      }
+    } finally {
+      wrapper.unmount();
+      setExplicitLocale(undefined);
+    }
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm');
@@ -131,7 +158,7 @@ describe('ProductProcessWorkflowEditor activation controls', () => {
 
   const missingCategory = {
     code: 'PROCESS_CATEGORY_REQUIRED', nodeId: 'process', portId: null,
-    message: '「Cut」还没选工序类型', action: '打开「编辑工序」，选择工序类别',
+    messageKey: 'process_category', actionKey: 'process_category_action', parameters: { node: 'Cut' },
   };
 
   it('rechecks after an edit and locates the issue from the grouped canvas panel', async () => {
@@ -254,7 +281,8 @@ describe('ProductProcessWorkflowEditor activation controls', () => {
       }).onViewportChangeEnd({ x: 24, y: 18, zoom: 1 });
       await vi.advanceTimersByTimeAsync(3000);
       expect(apiMocks.saveProductProcessWorkflowDraft).not.toHaveBeenCalled();
-      expect(wrapper.get('[data-testid="workflow-completeness-panel"]').text()).toContain(missingCategory.message);
+      expect(wrapper.get('[data-testid="workflow-completeness-panel"]').text())
+        .toContain(i18n.global.t('production.workflow_completeness.process_category'));
     } finally {
       wrapper.unmount();
       vi.useRealTimers();
@@ -267,8 +295,8 @@ describe('ProductProcessWorkflowEditor activation controls', () => {
       await flushPromises();
       apiMocks.checkProductProcessWorkflowCompleteness.mockResolvedValue({ success: true, data: [missingCategory] });
       await (wrapper.vm as unknown as { publishWorkflow: () => Promise<void> }).publishWorkflow();
-      expect(ElMessageBox.confirm).toHaveBeenCalledWith(expect.any(Object), '应用前检查',
-        expect.objectContaining({ confirmButtonText: '仍然应用' }));
+      expect(ElMessageBox.confirm).toHaveBeenCalledWith(expect.any(Object), i18n.global.t('production.workflow_apply.check_apply'),
+        expect.objectContaining({ confirmButtonText: i18n.global.t('production.workflow_apply.apply_anyway') }));
       expect(apiMocks.publishAndActivateProductProcessWorkflow).toHaveBeenCalledWith('F006', 'PT-A',
         expect.objectContaining({ completenessAcknowledged: true, revisionId: 71, revisionHash: 'revision-current' }));
     } finally {
@@ -289,7 +317,7 @@ describe('ProductProcessWorkflowEditor activation controls', () => {
       };
       const publish = vm.publishWorkflow();
       await flushPromises();
-      expect(ElMessageBox.confirm).toHaveBeenCalledWith(expect.any(Object), '应用前检查', expect.any(Object));
+      expect(ElMessageBox.confirm).toHaveBeenCalledWith(expect.any(Object), i18n.global.t('production.workflow_apply.check_apply'), expect.any(Object));
       expect(apiMocks.getProductConfigurationReadiness).toHaveBeenCalledTimes(1);
       vm.updateProcessData('process', { processCategory: '包装' });
       readiness.resolve({ success: true, data: { issues: [] } });
@@ -339,7 +367,7 @@ describe('ProductProcessWorkflowEditor activation controls', () => {
     expect(vm.publishDisabledReason).toContain('v2 已发布并启用');
     const publishButton = wrapper.get('[data-testid="publish-workflow"]');
     expect(publishButton.attributes('disabled')).toBeDefined();
-    expect(publishButton.text()).toBe('当前配置已生效');
+    expect(publishButton.text()).toBe(i18n.global.t('production.workflow_apply.applied'));
     expect(publishButton.attributes('plain')).toBe('true');
 
     await vm.publishWorkflow();
@@ -366,7 +394,7 @@ describe('ProductProcessWorkflowEditor activation controls', () => {
     expect(vm.publishDisabledReason).toBe('');
     const publishButton = wrapper.get('[data-testid="publish-workflow"]');
     expect(publishButton.attributes('disabled')).toBe('false');
-    expect(publishButton.text()).toBe('更新并应用');
+    expect(publishButton.text()).toBe(i18n.global.t('production.workflow_apply.apply'));
     await vm.publishWorkflow();
     await flushPromises();
     expect(apiMocks.publishAndActivateProductProcessWorkflow).toHaveBeenCalledTimes(1);

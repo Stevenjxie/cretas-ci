@@ -47,7 +47,7 @@ class ProductProcessWorkflowCompletenessRouteContractTest {
 
         when(service.checkCompleteness(eq("F006"), eq("mock-400g"), any()))
                 .thenReturn(List.of(new WorkflowCompletenessIssue("INPUT_REQUIRED", "wash", null,
-                        "「清洗」还没有投入", "把原料接到清洗工序")));
+                        "input", "input_action", java.util.Map.of("node", "清洗"))));
         MockMvcBuilders.standaloneSetup(controller).build()
                 .perform(post("/api/mobile/F006/product-process-workflows/mock-400g/completeness-check")
                         .contentType(APPLICATION_JSON).content("""

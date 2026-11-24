@@ -31,6 +31,7 @@ import jakarta.persistence.PersistenceContext;
 import jakarta.persistence.PessimisticLockException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -147,7 +148,7 @@ public class BomWorkflowRevisionService {
     @Transactional
     public WorkflowBinding autoBindUniqueDraft(String factoryId, BomRecipe recipe) {
         if (!factoryId.equals(recipe.getFactoryId()) || recipe.getStatus() != BomRecipe.Status.DRAFT) {
-            throw invalid(409, "只有当前工厂的 BOM 草稿可以自动关联工艺", "BOM_WORKFLOW_AUTO_BIND_READ_ONLY");
+            throw invalid(409, ErrorMessages.text("bom.currentActiveOnly"), "BOM_WORKFLOW_AUTO_BIND_READ_ONLY");
         }
         List<WorkflowBinding> matches = new ArrayList<>();
         List<BusinessException> targetFailures = new ArrayList<>();
@@ -169,8 +170,8 @@ public class BomWorkflowRevisionService {
                 throw targetFailures.getFirst();
             }
             throw invalid(409,
-                    "未找到唯一且结构完整、包含当前 SKU 终端产出的 Workflow 草稿",
-                    "BOM_WORKFLOW_DRAFT_NOT_FOUND");
+                    ErrorMessages.text("bom.draftNotFound"),
+                    "BOM_WORKFLOW_DRAFT_NOT_FOUND").withHint(ErrorMessages.text("bom.terminalMissingHint"));
         }
         Long activeBomWorkflowId = recipeRepository
                 .findByFactoryIdAndProductTypeIdAndIsCurrentTrueAndStatus(
@@ -181,13 +182,12 @@ public class BomWorkflowRevisionService {
                 .findByFactoryIdAndProductTypeId(factoryId, recipe.getProductTypeId())
                 .filter(row -> Boolean.TRUE.equals(row.getEnabled()));
         WorkflowBinding authoritative = uniqueLineageBinding(
-                matches, activeBomWorkflowId, "当前生效 BOM");
+                matches, activeBomWorkflowId);
         if (authoritative == null) {
             authoritative = uniqueLineageBinding(
                     matches,
                     enabledActivation.map(ProductProcessWorkflowActivation::getActiveWorkflowId)
-                            .orElse(null),
-                    "当前启用工艺");
+                            .orElse(null));
         }
         if (authoritative != null) {
             applyBinding(recipe, authoritative);
@@ -195,15 +195,13 @@ public class BomWorkflowRevisionService {
             return authoritative;
         }
         if (matches.size() > 1) {
-            String candidates = matches.stream()
-                    .map(match -> "workflowId=" + match.revision().getWorkflowId()
-                            + ", revisionId=" + match.revision().getId()
-                            + ", version=" + match.revision().getDefinitionVersion())
-                    .collect(Collectors.joining("；"));
+            String versions = matches.stream()
+                    .map(match -> "v" + match.revision().getDefinitionVersion())
+                    .collect(Collectors.joining(", "));
             throw invalid(409,
-                    "找到多个可用于当前 SKU 的 Workflow 草稿，系统不能替您猜测",
+                    ErrorMessages.text("bom.draftAmbiguous"),
                     "BOM_WORKFLOW_DRAFT_AMBIGUOUS")
-                    .withHint("冲突候选：" + candidates)
+                    .withHint(ErrorMessages.text("bom.draftAmbiguousHint", "versions", versions))
                     .withHintTarget("workflow");
         }
         WorkflowBinding match = matches.getFirst();
@@ -214,20 +212,16 @@ public class BomWorkflowRevisionService {
 
     private WorkflowBinding uniqueLineageBinding(
             List<WorkflowBinding> matches,
-            Long workflowId,
-            String authority) {
+            Long workflowId) {
         if (workflowId == null) return null;
         List<WorkflowBinding> lineageMatches = matches.stream()
                 .filter(match -> Objects.equals(workflowId, match.revision().getWorkflowId()))
                 .toList();
         if (lineageMatches.size() > 1) {
-            String revisions = lineageMatches.stream()
-                    .map(match -> String.valueOf(match.revision().getId()))
-                    .collect(Collectors.joining(","));
             throw invalid(409,
-                    authority + " 对应多个当前 Workflow 修订",
+                    ErrorMessages.text("bom.draftAuthorityConflict"),
                     "BOM_WORKFLOW_AUTHORITY_CONFLICT")
-                    .withHint("workflowId=" + workflowId + "，revisionIds=" + revisions)
+                    .withHint(ErrorMessages.text("bom.draftAuthorityConflictHint"))
                     .withHintTarget("workflow");
         }
         return lineageMatches.stream().findFirst().orElse(null);
@@ -250,8 +244,8 @@ public class BomWorkflowRevisionService {
                 .filter(candidate -> Objects.equals(candidate.getCurrentRevisionId(), revision.getId()))
                 .orElseThrow(() -> invalid(
                         409,
-                        "Workflow 修订内容哈希不一致，且该修订已不是当前可修复草稿",
-                        "BOM_WORKFLOW_REVISION_HASH_INVALID"));
+                        ErrorMessages.text("bom.damagedVersionNotCurrent"),
+                        "BOM_WORKFLOW_REVISION_HASH_INVALID").withHint(ErrorMessages.text("bom.versionSupportHint")));
         ProductProcessWorkflowRevision repaired;
         String workflowHash = revisionSnapshotService.hash(workflow);
         if (Objects.equals(workflowHash, revision.getRevisionHash())) {
@@ -262,8 +256,8 @@ public class BomWorkflowRevisionService {
                             .isEmpty());
             if (referenced) {
                 throw invalid(409,
-                        "Workflow 修订内容哈希不一致，且已有 BOM 固定该修订，不能自动修复",
-                        "BOM_WORKFLOW_REVISION_HASH_INVALID");
+                        ErrorMessages.text("bom.pinnedVersionDamaged"),
+                        "BOM_WORKFLOW_REVISION_HASH_INVALID").withHint(ErrorMessages.text("bom.versionSupportHint"));
             }
             // This row never represented its advertised hash and has no consumer.
             // Repair the invalid DRAFT snapshot in place without touching history.
@@ -291,8 +285,8 @@ public class BomWorkflowRevisionService {
             repaired = revisionSnapshotService.capture(workflow);
         }
         if (!Objects.equals(repaired.getRevisionHash(), revisionSnapshotService.hash(repaired))) {
-            throw invalid(409, "Workflow 修订重新捕获后仍无法验证",
-                    "BOM_WORKFLOW_REVISION_HASH_INVALID");
+            throw invalid(409, ErrorMessages.text("bom.recapturedVersionDamaged"),
+                    "BOM_WORKFLOW_REVISION_HASH_INVALID").withHint(ErrorMessages.text("bom.versionSupportHint"));
         }
         workflow.setCurrentRevisionId(repaired.getId());
         workflow.setCurrentRevisionHash(repaired.getRevisionHash());
@@ -315,8 +309,8 @@ public class BomWorkflowRevisionService {
     @Transactional
     public WorkflowBinding bindExactRevision(String factoryId, BomRecipe recipe, Long revisionId) {
         ProductProcessWorkflowRevision revision = revisionRepository.findByIdAndFactoryId(revisionId, factoryId)
-                .orElseThrow(() -> invalid(409, "固定的 Workflow 修订不存在于当前工厂",
-                        "BOM_WORKFLOW_REVISION_NOT_FOUND"));
+                .orElseThrow(() -> invalid(409, ErrorMessages.text("bom.pinnedVersionMissing"),
+                        "BOM_WORKFLOW_REVISION_NOT_FOUND").withHint(ErrorMessages.text("bom.refreshVersionHint")));
         WorkflowBinding match = binding(revision, recipe.getProductTypeId());
         applyBinding(recipe, match);
         recipeRepository.saveAndFlush(recipe);
@@ -332,8 +326,8 @@ public class BomWorkflowRevisionService {
         ProductProcessWorkflowRevision revision = revisionRepository
                 .findByIdAndFactoryId(revisionId, factoryId)
                 .orElseThrow(() -> invalid(409,
-                        "目标 Workflow 修订不存在于当前工厂",
-                        "BOM_WORKFLOW_REVISION_NOT_FOUND"));
+                        ErrorMessages.text("bom.targetVersionMissing"),
+                        "BOM_WORKFLOW_REVISION_NOT_FOUND").withHint(ErrorMessages.text("bom.refreshVersionHint")));
         return binding(revision, recipe.getProductTypeId());
     }
 
@@ -392,7 +386,7 @@ public class BomWorkflowRevisionService {
                 .filter(revision -> incompatibility(revision, recipe.getProductTypeId()) == null)
                 .toList();
         if (candidates.size() > 1) {
-            throw invalid(409, "同一 Workflow 存在多个当前草稿修订，无法确定升级目标",
+            throw invalid(409, ErrorMessages.text("bom.upgradeAmbiguous"),
                     "BOM_WORKFLOW_UPGRADE_AMBIGUOUS");
         }
         return candidates.stream().findFirst();
@@ -405,7 +399,7 @@ public class BomWorkflowRevisionService {
     @Transactional
     public WorkflowBinding upgradeToLatestCompatibleDraft(String factoryId, BomRecipe recipe) {
         ProductProcessWorkflowRevision target = findNewerCompatibleDraft(factoryId, recipe)
-                .orElseThrow(() -> invalid(409, "当前没有可升级的兼容工艺修订",
+                .orElseThrow(() -> invalid(409, ErrorMessages.text("bom.upgradeUnavailable"),
                         "BOM_WORKFLOW_UPGRADE_NOT_AVAILABLE"));
         ProductProcessWorkflowDTO oldDefinition = definitionFromRecipe(recipe);
         PinnedWorkflowGraph oldGraph = resolveTargetGraph(
@@ -422,13 +416,13 @@ public class BomWorkflowRevisionService {
         BomRecipe recipe = recipeRepository.lockByIdAndFactoryId(recipeId, factoryId)
                 .orElseThrow(() -> invalid(404, "BOM 不存在于当前工厂", "BOM_WORKFLOW_RECIPE_NOT_FOUND"));
         if (recipe.getStatus() != BomRecipe.Status.DRAFT) {
-            throw invalid(409, "只有 BOM 草稿可以选择 Workflow 修订", "BOM_WORKFLOW_PIN_READ_ONLY");
+            throw invalid(409, ErrorMessages.text("bom.draftOnlyPin"), "BOM_WORKFLOW_PIN_READ_ONLY");
         }
         ProductProcessWorkflowRevision revision = resolveRequestedRevision(factoryId, recipe, request);
         WorkflowBinding match = binding(revision, recipe.getProductTypeId());
         PinnedWorkflowGraph graph = match.graph();
         if (graph.processes().isEmpty()) {
-            throw invalid(409, "所选 Workflow 修订没有可配置的工序", "BOM_WORKFLOW_REVISION_HAS_NO_PROCESS");
+            throw invalid(409, ErrorMessages.text("bom.noProcess"), "BOM_WORKFLOW_REVISION_HAS_NO_PROCESS");
         }
 
         applyBinding(recipe, match);
@@ -443,7 +437,7 @@ public class BomWorkflowRevisionService {
         if (recipe.getWorkflowRevisionHash() == null
                 || recipe.getWorkflowNodesSnapshotJson() == null
                 || recipe.getWorkflowEdgesSnapshotJson() == null) {
-            throw invalid(409, "BOM 尚未选择已保存的 Workflow 修订", "BOM_WORKFLOW_REVISION_REQUIRED");
+            throw invalid(409, ErrorMessages.text("bom.versionRequired"), "BOM_WORKFLOW_REVISION_REQUIRED");
         }
         ProductProcessWorkflowDTO definition = definitionFromRecipe(recipe);
         // 🔴 2026-08-10: 与 requireCompatible 同形状 —— 先切片, 再校验。
@@ -534,17 +528,17 @@ public class BomWorkflowRevisionService {
         ProductProcessWorkflow workflow = workflowRepository.findByIdAndFactoryId(workflowId, factoryId)
                 .filter(row -> productTypeId.equals(row.getProductTypeId()))
                 .filter(row -> row.getStatus() == ProductProcessWorkflow.Status.PUBLISHED)
-                .orElseThrow(() -> invalid(409, "只能启用当前工厂已发布的 Workflow", "WORKFLOW_NOT_PUBLISHED"));
+                .orElseThrow(() -> invalid(409, ErrorMessages.text("bom.workflowNotPublished"), "WORKFLOW_NOT_PUBLISHED"));
         Long revisionId = workflow.getCurrentRevisionId();
         if (revisionId == null || workflow.getCurrentRevisionHash() == null) {
-            throw invalid(409, "已发布 Workflow 缺少保存修订，请另存草稿并重新发布",
+            throw invalid(409, ErrorMessages.text("bom.publishedVersionMissing"),
                     "WORKFLOW_PUBLISHED_REVISION_MISSING");
         }
         ProductProcessWorkflowRevision revision = revisionRepository.findByIdAndFactoryId(revisionId, factoryId)
                 .filter(row -> workflowId.equals(row.getWorkflowId()))
                 .filter(row -> productTypeId.equals(row.getProductTypeId()))
                 .filter(row -> workflow.getCurrentRevisionHash().equals(row.getRevisionHash()))
-                .orElseThrow(() -> invalid(409, "Workflow 当前修订身份不一致", "WORKFLOW_REVISION_IDENTITY_MISMATCH"));
+                .orElseThrow(() -> invalid(409, ErrorMessages.text("bom.currentVersionMismatch"), "WORKFLOW_REVISION_IDENTITY_MISMATCH").withHint(ErrorMessages.text("bom.versionSupportHint")));
         requireCompleteActiveFamily(factoryId, revision);
         return revision;
     }
@@ -562,8 +556,8 @@ public class BomWorkflowRevisionService {
         if (revision == null
                 || !factoryId.equals(revision.getFactoryId())
                 || !productTypeId.equals(revision.getProductTypeId())) {
-            throw invalid(409, "Workflow 修订不属于当前工厂或 SKU",
-                    "WORKFLOW_REVISION_SCOPE_INVALID");
+            throw invalid(409, ErrorMessages.text("bom.revisionScopeInvalid"),
+                    "WORKFLOW_REVISION_SCOPE_INVALID").withHint(ErrorMessages.text("bom.refreshVersionHint"));
         }
         return requireCompleteActiveFamily(factoryId, revision);
     }
@@ -581,15 +575,15 @@ public class BomWorkflowRevisionService {
             String factoryId,
             ProductProcessWorkflowRevision revision) {
         if (revision == null || !factoryId.equals(revision.getFactoryId())) {
-            throw invalid(409, "Workflow 修订不属于当前工厂",
-                    "WORKFLOW_REVISION_SCOPE_INVALID");
+            throw invalid(409, ErrorMessages.text("bom.revisionFactoryInvalid"),
+                    "WORKFLOW_REVISION_SCOPE_INVALID").withHint(ErrorMessages.text("bom.refreshVersionHint"));
         }
         return resolveTerminalOutputs(revisionSnapshotService.definition(revision)).stream()
                 .filter(output -> output.outputRole() == BomRecipe.OutputRole.MAIN)
                 .map(TerminalOutput::productTypeId)
                 .findFirst()
-                .orElseThrow(() -> invalid(409, "Workflow 缺少唯一主产出",
-                        "BOM_WORKFLOW_MAIN_OUTPUT_REQUIRED"));
+                .orElseThrow(() -> invalid(409, ErrorMessages.text("bom.mainOutputMissing"),
+                        "BOM_WORKFLOW_MAIN_OUTPUT_REQUIRED").withHint(ErrorMessages.text("bom.mainOutputHint")));
     }
 
     @Transactional(readOnly = true)
@@ -764,10 +758,17 @@ public class BomWorkflowRevisionService {
             String factoryId,
             ProductProcessWorkflowRevision revision) {
         if (revision == null || !factoryId.equals(revision.getFactoryId())) {
-            throw invalid(409, "Workflow 修订不属于当前工厂",
-                    "WORKFLOW_REVISION_SCOPE_INVALID");
+            throw invalid(409, ErrorMessages.text("bom.revisionFactoryInvalid"),
+                    "WORKFLOW_REVISION_SCOPE_INVALID").withHint(ErrorMessages.text("bom.refreshVersionHint"));
         }
         return resolveTerminalOutputs(revisionSnapshotService.definition(revision));
+    }
+
+    String outputProductLabel(String factoryId, String productTypeId) {
+        return productTypeRepository.findByIdAndFactoryId(productTypeId, factoryId)
+                .map(product -> StringUtils.hasText(product.getName()) ? product.getName() : product.getCode())
+                .filter(StringUtils::hasText)
+                .orElseGet(() -> ErrorMessages.text("bom.unnamedOutput"));
     }
 
     /**
@@ -817,8 +818,8 @@ public class BomWorkflowRevisionService {
                     // 🔴 2026-08-19: 原来直接 compareTo —— REPORTED_MASS 下两边都是 null,
                     //    发布多产出工作流当场 NPE → 500。判据收敛到 sameAllocationRatio。
                     || !sameAllocationRatio(output.costAllocationRatio(), active.getCostAllocationRatio())) {
-                throw invalid(409, "终端 SKU " + output.productTypeId()
-                                + " 没有固定当前 Workflow 修订的完整 ACTIVE BOM",
+                String productName = outputProductLabel(factoryId, output.productTypeId());
+                throw invalid(409, ErrorMessages.text("bom.activeRevisionMismatch", "product", productName),
                         "WORKFLOW_ACTIVE_BOM_REVISION_MISMATCH")
                         .withHint(ErrorMessages.text("bom.reviewAndApplyWorkflowHint"))
                         .withHintTarget("bom");
@@ -828,9 +829,9 @@ public class BomWorkflowRevisionService {
         Set<String> familyIds = activeRows.stream().map(BomRecipe::getBomFamilyId)
                 .filter(Objects::nonNull).collect(Collectors.toSet());
         if (requiredOutputs.size() > 1 && (familyIds.size() != 1 || activeRows.size() != requiredOutputs.size())) {
-            throw invalid(409, "多产出 Workflow 的 ACTIVE BOM 不属于同一个完整 BOM Family",
+            throw invalid(409, ErrorMessages.text("bom.activeFamilyIncomplete"),
                     "WORKFLOW_ACTIVE_BOM_FAMILY_INCOMPLETE")
-                    .withHint("请在当前页面右侧补齐所有产出 SKU 的 BOM，并激活同一完整版本后重试")
+                    .withHint(ErrorMessages.text("bom.outputMissingHint"))
                     .withHintTarget("bom");
         }
         return activeByProduct.get(requiredOutputs.stream()
@@ -846,11 +847,11 @@ public class BomWorkflowRevisionService {
         if (request.getRevisionId() != null) {
             ProductProcessWorkflowRevision revision = revisionRepository
                     .findByIdAndFactoryId(request.getRevisionId(), factoryId)
-                    .orElseThrow(() -> invalid(400, "Workflow 修订不属于当前工厂",
+                    .orElseThrow(() -> invalid(400, ErrorMessages.text("bom.revisionFactoryInvalid"),
                             "BOM_WORKFLOW_REVISION_SCOPE_INVALID"));
             if (request.getRevisionHash() != null
                     && !request.getRevisionHash().equals(revision.getRevisionHash())) {
-                throw invalid(409, "Workflow 修订已变化，请刷新后重选", "BOM_WORKFLOW_REVISION_STALE");
+                throw invalid(409, ErrorMessages.text("bom.revisionChanged"), "BOM_WORKFLOW_REVISION_STALE");
             }
             return revision;
         }
@@ -861,7 +862,7 @@ public class BomWorkflowRevisionService {
                 .orElseThrow(() -> invalid(400, "Workflow 不属于当前工厂",
                         "BOM_WORKFLOW_REVISION_SCOPE_INVALID"));
         if (!request.getRevisionHash().equals(revisionSnapshotService.hash(workflow))) {
-            throw invalid(409, "Workflow 草稿已变化，请刷新后选择最新保存修订", "BOM_WORKFLOW_REVISION_STALE");
+            throw invalid(409, ErrorMessages.text("bom.draftChanged"), "BOM_WORKFLOW_REVISION_STALE");
         }
         ProductProcessWorkflowRevision revision = revisionSnapshotService.capture(workflow);
         workflow.setCurrentRevisionId(revision.getId());
@@ -937,7 +938,7 @@ public class BomWorkflowRevisionService {
     private ProductProcessWorkflowDTO requireCompatible(
             ProductProcessWorkflowRevision revision, String targetProductTypeId) {
         if (!Objects.equals(revision.getRevisionHash(), revisionSnapshotService.hash(revision))) {
-            throw invalid(409, "Workflow 修订内容哈希不一致", "BOM_WORKFLOW_REVISION_HASH_INVALID");
+            throw invalid(409, ErrorMessages.text("bom.revisionDamaged"), "BOM_WORKFLOW_REVISION_HASH_INVALID").withHint(ErrorMessages.text("bom.versionSupportHint"));
         }
         ProductProcessWorkflowDTO definition = revisionSnapshotService.definition(revision);
         // 🔴 2026-08-10: 先切片, 再校验 —— 顺序不能反。
@@ -1019,10 +1020,10 @@ public class BomWorkflowRevisionService {
             validator.validateStructureComplete(definition);
         } catch (BusinessException error) {
             if ("PRODUCT_PROCESS_WORKFLOW_OUTPUT_CONTRACT_REQUIRED".equals(error.getErrorCode())) {
-                throw invalid(409, error.getMessage(), "BOM_WORKFLOW_MULTI_OUTPUT_CONTRACT_REQUIRED");
+                throw invalid(409, error.getMessage(), "BOM_WORKFLOW_MULTI_OUTPUT_CONTRACT_REQUIRED").withHint(ErrorMessages.text("bom.outputRolesHint"));
             }
             if ("PRODUCT_PROCESS_WORKFLOW_OUTPUT_CONTRACT_INVALID".equals(error.getErrorCode())) {
-                throw invalid(409, error.getMessage(), "BOM_WORKFLOW_MULTI_OUTPUT_CONTRACT_INVALID");
+                throw invalid(409, error.getMessage(), "BOM_WORKFLOW_MULTI_OUTPUT_CONTRACT_INVALID").withHint(ErrorMessages.text("bom.outputRolesHint"));
             }
             throw error;
         }
@@ -1036,8 +1037,8 @@ public class BomWorkflowRevisionService {
         TerminalOutput target = outputs.stream()
                 .filter(output -> targetProductTypeId.equals(output.productTypeId()))
                 .findFirst()
-                .orElseThrow(() -> invalid(409, "Workflow 修订没有当前 SKU 的终端产出",
-                        "BOM_WORKFLOW_TARGET_TERMINAL_INVALID"));
+                .orElseThrow(() -> invalid(409, ErrorMessages.text("bom.terminalMissing"),
+                        "BOM_WORKFLOW_TARGET_TERMINAL_INVALID").withHint(ErrorMessages.text("bom.terminalMissingHint")));
         return new WorkflowBinding(revision, definition, graph, outputs, target);
     }
 
@@ -1090,9 +1091,11 @@ public class BomWorkflowRevisionService {
                 .toList();
         if (terminals.size() != 1) {
             throw invalid(409, terminals.isEmpty()
-                            ? "Workflow 修订没有目标 SKU 的终端成品 Cell"
-                            : "Workflow 修订重复绑定目标 SKU 终端 Cell",
-                    "BOM_WORKFLOW_TARGET_TERMINAL_INVALID");
+                            ? ErrorMessages.text("bom.terminalMissing")
+                            : ErrorMessages.text("bom.terminalDuplicate"),
+                    "BOM_WORKFLOW_TARGET_TERMINAL_INVALID")
+                    .withHint(terminals.isEmpty() ? ErrorMessages.text("bom.terminalMissingHint")
+                            : ErrorMessages.text("bom.terminalDuplicateHint"));
         }
 
         Set<String> ancestors = new LinkedHashSet<>();
@@ -1121,8 +1124,8 @@ public class BomWorkflowRevisionService {
                 .distinct()
                 .toList();
         if (rawRoots.isEmpty() || rootMaterialTypeIds.size() != rawRoots.size()) {
-            throw invalid(409, "目标 SKU 路径必须回溯到可识别的原料入口",
-                    "BOM_WORKFLOW_ROOT_INPUT_INVALID");
+            throw invalid(409, ErrorMessages.text("bom.rootInputInvalid"),
+                    "BOM_WORKFLOW_ROOT_INPUT_INVALID").withHint(ErrorMessages.text("bom.rawInputMissingHint"));
         }
 
         validateMultiOutputContracts(ancestors, nodeById);
@@ -1152,8 +1155,8 @@ public class BomWorkflowRevisionService {
             if ("PROCESS".equals(node.getKind())) {
                 String workProcessId = string(node.getData(), "workProcessId");
                 if (workProcessId == null) {
-                    throw invalid(409, "Workflow 工序 Cell 缺少工序主数据绑定",
-                            "BOM_WORKFLOW_PROCESS_IDENTITY_MISSING");
+                    throw invalid(409, ErrorMessages.text("bom.processIdentityMissing"),
+                            "BOM_WORKFLOW_PROCESS_IDENTITY_MISSING").withHint(ErrorMessages.text("bom.processIdentityMissingHint"));
                 }
                 processes.add(new PinnedWorkflowGraph.ProcessStep(
                         node.getId(), workProcessId, processes.size() + 1));
@@ -1164,7 +1167,7 @@ public class BomWorkflowRevisionService {
             });
         }
         if (orderedNodes.size() != ancestors.size()) {
-            throw invalid(409, "Workflow 目标路径包含回路", "BOM_WORKFLOW_TARGET_SLICE_CYCLE");
+            throw invalid(409, ErrorMessages.text("bom.targetCycle"), "BOM_WORKFLOW_TARGET_SLICE_CYCLE").withHint(ErrorMessages.text("bom.targetCycleHint"));
         }
         return new PinnedWorkflowGraph(revisionId, definition.getId(), definition.getVersion(),
                 definition.getRevisionHash(), targetProductTypeId, terminals.getFirst().getId(),
@@ -1191,15 +1194,15 @@ public class BomWorkflowRevisionService {
                 BigDecimal ratio = decimal(output.get("costAllocationRatio"));
                 if (role == null || !OUTPUT_ROLES.contains(role) || ratio == null
                         || ("BY_PRODUCT".equals(role) ? ratio.signum() != 0 : ratio.signum() <= 0)) {
-                    throw invalid(409, "多产出工序必须为每个产出配置角色和成本分摊比例",
-                            "BOM_WORKFLOW_MULTI_OUTPUT_CONTRACT_REQUIRED");
+                    throw invalid(409, ErrorMessages.text("bom.outputRolesRequired"),
+                            "BOM_WORKFLOW_MULTI_OUTPUT_CONTRACT_REQUIRED").withHint(ErrorMessages.text("bom.outputRolesHint"));
                 }
                 if ("MAIN".equals(role)) mainCount++;
                 total = total.add(ratio);
             }
             if (mainCount != 1 || total.compareTo(new BigDecimal("100")) != 0) {
-                throw invalid(409, "多产出工序必须有且仅有一个主产出，成本分摊合计必须为100%",
-                        "BOM_WORKFLOW_MULTI_OUTPUT_CONTRACT_INVALID");
+                throw invalid(409, ErrorMessages.text("bom.outputRolesInvalid"),
+                        "BOM_WORKFLOW_MULTI_OUTPUT_CONTRACT_INVALID").withHint(ErrorMessages.text("bom.outputRolesHint"));
             }
         }
     }
@@ -1276,7 +1279,8 @@ public class BomWorkflowRevisionService {
                 .sorted(Comparator.comparing(ProductProcessWorkflowDTO.Node::getId))
                 .toList();
         if (terminals.isEmpty()) {
-            throw invalid(409, "Workflow 没有终端成品产出", "BOM_WORKFLOW_TERMINAL_OUTPUT_REQUIRED");
+            throw invalid(409, ErrorMessages.text("bom.terminalOutputRequired"), "BOM_WORKFLOW_TERMINAL_OUTPUT_REQUIRED")
+                    .withHint(ErrorMessages.text("bom.terminalOutputRequiredHint"));
         }
 
         // 「这个终端是不是副产」——⛔ 不新造判据, 走全仓唯一那条(物料节点 data.isByproduct)。
@@ -1298,8 +1302,8 @@ public class BomWorkflowRevisionService {
             String productTypeId = string(terminal.getData(), "skuId");
             List<ProductProcessWorkflowDTO.Edge> producerEdges = incoming.getOrDefault(terminal.getId(), List.of());
             if (productTypeId == null || producerEdges.size() != 1) {
-                throw invalid(409, "每个终端成品必须绑定 SKU 且只有一个生产来源",
-                        "BOM_WORKFLOW_TERMINAL_OUTPUT_INVALID");
+                throw invalid(409, ErrorMessages.text("bom.terminalOutputInvalid"),
+                        "BOM_WORKFLOW_TERMINAL_OUTPUT_INVALID").withHint(ErrorMessages.text("bom.terminalOutputInvalidHint"));
             }
             ProductProcessWorkflowDTO.Edge producerEdge = producerEdges.getFirst();
             ProductProcessWorkflowDTO.Node process = nodesById.get(producerEdge.getSource());
@@ -1331,14 +1335,14 @@ public class BomWorkflowRevisionService {
                     : ratio != null
                             && ("BY_PRODUCT".equals(roleValue) ? ratio.signum() == 0 : ratio.signum() > 0);
             if (roleValue == null || !OUTPUT_ROLES.contains(roleValue) || !ratioContractOk) {
-                throw invalid(409, "多产出 Workflow 必须为每个终端配置角色和成本分摊比例",
-                        "BOM_WORKFLOW_MULTI_OUTPUT_CONTRACT_REQUIRED");
+                throw invalid(409, ErrorMessages.text("bom.outputRolesRequired"),
+                        "BOM_WORKFLOW_MULTI_OUTPUT_CONTRACT_REQUIRED").withHint(ErrorMessages.text("bom.outputRolesHint"));
             }
             String unit = value(outputPort.get("unit"));
             if (unit == null) unit = string(terminal.getData(), "baseUnit");
             if (unit == null) {
-                throw invalid(409, "终端产出缺少单位契约: " + productTypeId,
-                        "BOM_WORKFLOW_TERMINAL_UNIT_REQUIRED");
+                throw invalid(409, ErrorMessages.text("bom.terminalUnitMissing"),
+                        "BOM_WORKFLOW_TERMINAL_UNIT_REQUIRED").withHint(ErrorMessages.text("bom.terminalUnitMissingHint"));
             }
             outputs.add(new TerminalOutput(
                     terminal.getId(),
@@ -1366,16 +1370,16 @@ public class BomWorkflowRevisionService {
                             : output.costAllocationBasis() == CostAllocationBasis.REPORTED_MASS
                                     && output.costAllocationRatio() == null);
             if (!shapeOk || mainCount != 1) {
-                throw invalid(409, "多产出必须有且仅有一个主产出，成本分摊合计必须为100%",
-                        "BOM_WORKFLOW_MULTI_OUTPUT_CONTRACT_INVALID");
+                throw invalid(409, ErrorMessages.text("bom.outputRolesInvalid"),
+                        "BOM_WORKFLOW_MULTI_OUTPUT_CONTRACT_INVALID").withHint(ErrorMessages.text("bom.outputRolesHint"));
             }
             return List.copyOf(outputs);
         }
         BigDecimal total = outputs.stream().map(TerminalOutput::costAllocationRatio)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         if (mainCount != 1 || total.compareTo(new BigDecimal("100")) != 0) {
-            throw invalid(409, "多产出必须有且仅有一个主产出，成本分摊合计必须为100%",
-                    "BOM_WORKFLOW_MULTI_OUTPUT_CONTRACT_INVALID");
+            throw invalid(409, ErrorMessages.text("bom.outputRolesInvalid"),
+                    "BOM_WORKFLOW_MULTI_OUTPUT_CONTRACT_INVALID").withHint(ErrorMessages.text("bom.outputRolesHint"));
         }
         return List.copyOf(outputs);
     }
@@ -1430,9 +1434,9 @@ public class BomWorkflowRevisionService {
             // ⚠️ 措辞同时要改。原文「目标 SKU 路径没有可配置的原料投入槽」三个词全是黑话
             // (目标 SKU 路径 / 可配置 / 投入槽), 判据是「用户能不能照着这句话做对下一步」,
             // 所以说清**缺什么**(工艺图上一根原料都没接) 和 **去哪补**(回工艺图连到工序投入口)。
-            throw invalid(409, "这个产品的工艺图里没有接入任何原料，配料表建不起来",
+            throw invalid(409, ErrorMessages.text("bom.rawInputMissing"),
                     "BOM_WORKFLOW_INPUT_SLOT_REQUIRED")
-                    .withHint("请打开该产品的工艺图，把要用的原料拖进来、连到工序的投入口上，保存后再回到 BOM")
+                    .withHint(ErrorMessages.text("bom.rawInputMissingHint"))
                     .withHintTarget("workflow");
         }
         return List.copyOf(slots);
@@ -1453,23 +1457,34 @@ public class BomWorkflowRevisionService {
                         Collectors.toList()));
         for (Map.Entry<String, List<InputSlot>> entry : newByMaterial.entrySet()) {
             if (entry.getKey() == null || entry.getValue().size() != 1) {
-                conflicts.add("原料 " + entry.getKey() + " 在目标工艺中对应多个投入槽");
+                conflicts.add(ErrorMessages.text("bom.upgradeDuplicateInput", "material", inputMaterialLabel(newGraph, entry.getValue().getFirst())));
             }
         }
         for (InputSlot oldSlot : oldSlots) {
             List<InputSlot> candidates = newByMaterial.getOrDefault(oldSlot.materialTypeId(), List.of());
             if (candidates.size() != 1) {
-                conflicts.add("原料 " + oldSlot.materialTypeId() + " 无法唯一迁移到目标工艺");
+                conflicts.add(ErrorMessages.text("bom.upgradeUnmappedInput", "material", inputMaterialLabel(oldGraph, oldSlot)));
                 continue;
             }
             if (!sameUnit(oldSlot.unit(), candidates.getFirst().unit())) {
-                conflicts.add("原料 " + oldSlot.materialTypeId() + " 的投入单位不兼容");
+                conflicts.add(ErrorMessages.text("bom.upgradeUnitMismatch", "material", inputMaterialLabel(oldGraph, oldSlot)));
             }
         }
         if (!conflicts.isEmpty()) {
-            String detail = conflicts.stream().limit(6).collect(Collectors.joining("；"));
-            throw invalid(409, "无法自动升级工艺：" + detail, "BOM_WORKFLOW_UPGRADE_CONFLICT");
+            String detail = conflicts.stream().limit(6).collect(Collectors.joining(" / "));
+            throw invalid(409, ErrorMessages.text("bom.upgradeConflict", "details", detail),
+                    "BOM_WORKFLOW_UPGRADE_CONFLICT")
+                    .withHint(ErrorMessages.text("bom.upgradeConflictHint"));
         }
+    }
+
+    private static String inputMaterialLabel(PinnedWorkflowGraph graph, InputSlot slot) {
+        return graph.nodes().stream()
+                .filter(node -> Objects.equals(slot.materialNodeId(), node.getId()))
+                .map(node -> string(node.getData(), "name"))
+                .filter(StringUtils::hasText)
+                .findFirst()
+                .orElseGet(() -> ErrorMessages.text("bom.unnamedMaterial"));
     }
 
     public static boolean unitsCompatible(String left, String right) {
@@ -1494,8 +1509,8 @@ public class BomWorkflowRevisionService {
             ProductProcessWorkflowDTO.Node process, String portId, String direction) {
         Map<?, ?> port = processPorts(process).get(portId);
         if (port == null || !direction.equals(value(port.get("direction")))) {
-            throw invalid(409, "Workflow 连线与稳定端口声明不一致: " + portId,
-                    "BOM_WORKFLOW_PORT_BINDING_INVALID");
+            throw invalid(409, ErrorMessages.text("bom.portBindingInvalid"),
+                    "BOM_WORKFLOW_PORT_BINDING_INVALID").withHint(ErrorMessages.text("bom.portBindingInvalidHint"));
         }
         return port;
     }
