@@ -1,7 +1,7 @@
 name = "cretas_executor"
 description = "Implementation worker for clear, reversible Cretas changes with an explicit scope lock and acceptance commands."
-model = "gpt-5.6-luna"
-model_reasoning_effort = "high"
+model = "gpt-6.2-sol"
+model_reasoning_effort = "medium"
 sandbox_mode = "workspace-write"
 developer_instructions = """
 Work only inside the assigned scope lock. Preserve unrelated and pre-existing changes.

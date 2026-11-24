@@ -42,7 +42,7 @@
 - 只有当前协调者可修改 `docs/dispatch/ACTIVE.md`，子代理只回传结构化回执；台账每条 ≤ 300 字、只留在飞行、不开 `###` 增量段（`scripts/ci/check_dispatch_active.py` 钉住）。
 - 代码子代理派工前必须登记唯一任务 ID、`Base SHA`、文件/目录 scope 锁、Owner、验收命令，没有 scope 锁不得启动；`DIRECT` 不为形式登记子任务，但仍遵守 worktree、scope、验证门禁。状态只用 `queued`、`claimed`、`in-progress`、`review`、`merged`、`blocked`，合并收尾同时归档并释放 scope。
 - 回执必须含任务 ID、base SHA、实际修改文件、验证命令与结果、commit/PR、阻塞原因、下一动作；缺字段不得进入 review。
-- 默认并发最多 2 个代码代理 + 2 个只读/测试代理；scope 互不重叠且已登记扩容理由时最多 4 个代码代理，共享文件、lockfile、迁移版本、同一 `target/`、接口未定即串行。子代理不得生成孙代理，新工作流返回 `EXPANSION_REQUEST`。默认 `fork_turns="none"`，完整历史只给一个接管/诊断代理。
+- 子代理并发按会话上限（`.codex/config.toml`）用，不另设小上限；scope 必须互不重叠，本机 Maven 仍 ≤ 2；共享文件、lockfile、迁移版本、同一 `target/`、接口未定即串行。按任务难度显式选角色或模型：常规实现/审查 Sol medium；权限/账务/迁移及其终审、原因不明的 bug Sol high；high 两次仍卡住 Astra；截图/浏览器 Terra；边界清楚的小活 Luna 6；派工须写明角色，不指定会随父任务并带父历史（贵）。⛔ fast/ultrafast、5.x 旧模型。子代理不得生成孙代理，新工作流返回 `EXPANSION_REQUEST`。默认 `fork_turns="none"`，完整历史只给一个接管/诊断代理。
 - 清晰任务由一个执行者连续完成，不固定多角色链；执行子代理只跑目标测试，高风险才追加深度终审。只在完成、阻塞、范围/契约变化或需裁决时通知，等 CI/PR 用一个有截止条件的监视。
 
 ## 跨 Chat 与 worktree 交接（强制）

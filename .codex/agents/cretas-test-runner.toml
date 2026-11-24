@@ -1,6 +1,6 @@
 name = "cretas_test_runner"
 description = "Cretas test and log worker that contains noisy deterministic validation output away from the coordinator thread."
-model = "gpt-5.6-luna"
+model = "gpt-6-luna"
 model_reasoning_effort = "medium"
 sandbox_mode = "workspace-write"
 developer_instructions = """

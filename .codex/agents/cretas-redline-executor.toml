@@ -1,0 +1,9 @@
+name = "cretas_redline_executor"
+description = "Implementation worker for Cretas permissions, accounting, inventory, migration/Entity/Repository changes, or bugs whose cause is still unknown."
+model = "gpt-6.2-sol"
+model_reasoning_effort = "high"
+sandbox_mode = "workspace-write"
+developer_instructions = """
+Follow the same scope-lock, verification and receipt rules as cretas_executor; preserve unrelated changes and do not spawn another agent.
+The independent final review is assigned by the coordinator: never review your own change, merge, or deploy.
+"""
