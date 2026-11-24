@@ -539,6 +539,31 @@ public abstract class AbstractBusinessTool extends AbstractTool {
         return result;
     }
 
+    protected Map<String, Object> buildPageResult(List<?> content, long totalElements, int totalPages,
+                                                  int currentPage, int size) {
+        Map<String, Object> result = buildPageResult(content, totalElements, totalPages, currentPage);
+        result.put("size", size);
+        return result;
+    }
+
+    protected Map<String, Object> buildPageResult(List<?> content, com.cretas.aims.dto.common.PageResponse<?> page) {
+        Map<String, Object> result = new HashMap<>();
+        result.put("content", content);
+        result.put("totalElements", page.getTotalElements());
+        result.put("totalPages", page.getTotalPages());
+        result.put("currentPage", page.getPage());
+        result.put("size", page.getSize());
+        if (page.getLast() != null) result.put("hasMore", !page.getLast());
+        return result;
+    }
+
+    protected void addPageResult(Map<String, Object> result, org.springframework.data.domain.Page<?> page, int base) {
+        result.put("currentPage", page.getNumber() + base);
+        result.put("size", page.getSize());
+        result.put("totalPages", page.getTotalPages());
+        result.put("hasMore", page.hasNext());
+    }
+
     /**
      * 构建简单成功结果
      */

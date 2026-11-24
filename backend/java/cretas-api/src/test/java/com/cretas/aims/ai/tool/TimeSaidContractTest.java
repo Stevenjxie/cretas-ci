@@ -1,6 +1,10 @@
 package com.cretas.aims.ai.tool;
 
+import com.cretas.aims.i18n.ChatReadMessages;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -31,5 +35,19 @@ class TimeSaidContractTest {
     @Test
     void nullIsNotTimed() {
         assertThat(TimeRangeFilter.mentionsTime(null)).isFalse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"en-US", "it-IT"})
+    void fixedReadNoticesUseTheRequestedLocale(String language) {
+        try (var ignored = RequestLocaleContext.bind(language)) {
+            assertThat(ChatReadMessages.text("page.rows", 34, 1, 20, 20)).contains("34", "20")
+                    .doesNotContainPattern("\\p{IsHan}");
+            String period = ChatReadMessages.text("period.monthEnd", "2026-05-31");
+            assertThat(ChatReadMessages.text("period.notice", period, "2026-05-01", "2026-05-14"))
+                    .contains("2026-05-31", "2026-05-01", "2026-05-14").doesNotContainPattern("\\p{IsHan}");
+            String snapshot = ChatReadMessages.text("period.inventorySnapshot");
+            assertThat(snapshot).isNotBlank().doesNotContainPattern("\\p{IsHan}");
+        }
     }
 }

@@ -264,15 +264,7 @@ public class MaterialBatchQueryTool extends AbstractBusinessTool {
         List<MaterialBatchDTO> content = pageResponse.getContent();
 
         // 构建返回结果
-        Map<String, Object> result = buildPageResult(
-                content != null ? content : Collections.emptyList(),
-                pageResponse.getTotalElements() != null ? pageResponse.getTotalElements() : 0L,
-                pageResponse.getTotalPages() != null ? pageResponse.getTotalPages() : 0,
-                page
-        );
-
-        // Keep the service's actual page size so server-owned pagination never infers it from the row count.
-        result.put("size", pageResponse.getSize() != null ? pageResponse.getSize() : size);
+        Map<String, Object> result = buildPageResult(content != null ? content : Collections.emptyList(), pageResponse);
 
         // 添加查询条件摘要
         Map<String, Object> queryConditions = new HashMap<>();

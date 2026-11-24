@@ -117,7 +117,7 @@ public class CameraEventsTool extends AbstractBusinessTool {
         Map<String, Object> result = new HashMap<>();
         result.put("events", eventList);
         result.put("totalElements", events.getTotalElements());
-        result.put("totalPages", events.getTotalPages());
+        addPageResult(result, events, 0);
         result.put("message", String.format("共 %d 条告警记录", events.getTotalElements()));
 
         log.info("摄像头告警事件查询完成 - 总数: {}", events.getTotalElements());

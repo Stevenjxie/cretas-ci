@@ -78,6 +78,11 @@ public class IntentExecuteRequest {
      */
     private String sessionId;
 
+    public enum PageAction { NEXT, PREVIOUS }
+
+    private PageAction pageAction;
+    private String paginationToken;
+
     /**
      * 是否启用AI思考过程 (可选)
      * 启用后AI会进行深度推理分析，适用于咨询类问题

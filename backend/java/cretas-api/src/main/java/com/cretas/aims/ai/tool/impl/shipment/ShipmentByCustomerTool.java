@@ -199,7 +199,7 @@ public class ShipmentByCustomerTool extends AbstractBusinessTool {
         }
 
         // 8. 构建返回结果
-        Map<String, Object> result = buildPageResult(shipmentList, totalElements, totalPages, page);
+        Map<String, Object> result = buildPageResult(shipmentList, totalElements, totalPages, page, size);
 
         // 添加查询条件摘要
         Map<String, Object> queryConditions = new HashMap<>();

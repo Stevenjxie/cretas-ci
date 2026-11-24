@@ -268,6 +268,32 @@ class MaterialBatchStatusFilterContractTest {
     }
 
     @Test
+    void equalTimestampsUseBatchIdAsTheStablePageBoundary() {
+        LocalDate day = LocalDate.of(2026, 10, 30);
+        for (int i = 34; i >= 1; i--) {
+            MaterialBatch row = batch(F, "TIE-%02d".formatted(i), MaterialBatchStatus.AVAILABLE, CREATOR);
+            row.setReceiptDate(day);
+            repo.saveAndFlush(row);
+        }
+        assertThat(jdbcTemplate.update("UPDATE material_batches SET created_at = ? WHERE factory_id = ? AND id LIKE 'TIE-%'",
+                day.atStartOfDay(), F)).isEqualTo(34);
+        var filter = new com.cretas.aims.dto.material.MaterialBatchListFilter(null, day, day);
+        var request = new PageRequest();
+        request.setSize(20);
+        var first = service.getMaterialBatchList(F, request, filter);
+        request.setPage(2);
+        var second = service.getMaterialBatchList(F, request, filter);
+        assertThat(first.getTotalElements()).isEqualTo(34);
+        assertThat(second.getTotalElements()).isEqualTo(34);
+        assertThat(first.getContent()).extracting(MaterialBatchDTO::getId).containsExactlyElementsOf(tiedIds(1, 20));
+        assertThat(second.getContent()).extracting(MaterialBatchDTO::getId).containsExactlyElementsOf(tiedIds(21, 34));
+    }
+
+    private static List<String> tiedIds(int first, int last) {
+        return java.util.stream.IntStream.rangeClosed(first, last).mapToObj(i -> "TIE-%02d".formatted(i)).toList();
+    }
+
+    @Test
     @DisplayName("认不出的状态 400 并列出可选值, 不静默当成「不筛」")
     void unknownStatusIsRejected() {
         PageRequest request = new PageRequest();

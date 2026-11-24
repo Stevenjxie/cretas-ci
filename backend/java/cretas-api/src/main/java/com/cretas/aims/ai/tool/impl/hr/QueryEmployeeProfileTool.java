@@ -56,6 +56,7 @@ public class QueryEmployeeProfileTool extends AbstractBusinessTool {
         page.put("type", "integer");
         page.put("description", "页码，从1开始");
         page.put("default", 1);
+        page.put("minimum", 1);
         properties.put("page", page);
 
         Map<String, Object> size = new HashMap<>();
@@ -89,6 +90,9 @@ public class QueryEmployeeProfileTool extends AbstractBusinessTool {
         Map<String, Object> result = new HashMap<>();
         result.put("employees", users.getContent());
         result.put("total", users.getTotalElements());
+        result.put("page", users.getPage());
+        result.put("size", users.getSize());
+        result.put("totalPages", users.getTotalPages());
 
         String message = users.getTotalElements() == 0
                 ? "未找到匹配的员工。请核实姓名或工号后重试。"

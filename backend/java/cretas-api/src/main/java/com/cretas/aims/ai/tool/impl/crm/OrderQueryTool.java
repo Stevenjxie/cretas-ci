@@ -58,7 +58,7 @@ public class OrderQueryTool extends AbstractBusinessTool {
                 SalesOrderStatus.FINANCE_REJECTED, List.of("财务驳回"),
                 SalesOrderStatus.PROCESSING, List.of("备货中", "拣货中"),
                 SalesOrderStatus.SHORT_CLOSED, List.of("短交")))));
-        properties.put("page", Map.of("type", "integer", "default", 1));
+        properties.put("page", Map.of("type", "integer", "default", 1, "minimum", 1));
         properties.put("size", Map.of("type", "integer", "default", 20));
         return Map.of(
                 "type", "object",

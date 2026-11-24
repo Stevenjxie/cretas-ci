@@ -324,7 +324,7 @@ class ReadTurnParameterEntryContractTest {
         IntentExecuteResponse response = h.say("上个月产品销售排行，看第2页");
 
         assertThat(response.getStatus()).isEqualTo("PAGINATION_REFUSED");
-        assertThat(response.getMessage()).contains("不支持按页码查看");
+        assertThat(response.getMessage()).isEqualTo("这页数据翻不了，请重新问一次。");
         verify(h.ranking, never()).rank(anyString(), any(), any());
     }
 

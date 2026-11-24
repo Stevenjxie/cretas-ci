@@ -542,6 +542,7 @@ public class IntentExecutionOrchestrator {
             response = enrichWithClarificationQuestions(response, request, intent, factoryId, userId);
         }
 
+        captureReadMemory(request, response, intent);
         boolean priceMasked = applyCallerPriceView(response, userId);
         applyResultFormatting(response, userId);
         applyFormattedTextFallback(factoryId, response, priceMasked);
@@ -2224,9 +2225,12 @@ public class IntentExecutionOrchestrator {
             ConversationMessage assistant = intentResult != null && intentResult.getBestMatch() != null
                     ? ConversationMessage.assistant(assistantMessage, intentResult.getBestMatch().getIntentCode())
                     : ConversationMessage.assistant(assistantMessage);
-            Map<String, Object> readMetadata = readTurnMemoryMetadata(request, response, intentResult);
-            if (!readMetadata.isEmpty()) assistant.setMetadata(readMetadata);
+            Map<String, Object> readMetadata = response.getReadMemoryMetadata();
+            if (readMetadata != null && !readMetadata.isEmpty()) assistant.setMetadata(readMetadata);
             conversationMemoryService.addMessage(sessionId, assistant);
+            if (readMetadata != null && readMetadata.get(ReadPaginationSupport.METADATA_KEY) instanceof Map<?, ?> page) {
+                ReadPaginationSupport.publishActions(response, page);
+            }
             // Extract entities from response data
             extractAndUpdateEntitySlots(sessionId, response, intentResult);
             if (intentResult != null && intentResult.getBestMatch() != null) {
@@ -2241,11 +2245,10 @@ public class IntentExecutionOrchestrator {
      * INTENT-DISTILL D1: 成功的只读查询把「本次实际执行的参数与来源」(readQuery) 和服务端分页元数据挂在助手消息上,
      * 与 SSE 入口写进同一份会话记忆 —— 下一轮续句沿用、「下一页」翻页都只从这里取。
      */
-    private Map<String, Object> readTurnMemoryMetadata(IntentExecuteRequest request, IntentExecuteResponse response,
-                                                       IntentMatchResult intentResult) {
+    void captureReadMemory(IntentExecuteRequest request, IntentExecuteResponse response, AIIntentConfig intent) {
         if (response == null
                 || !("SUCCESS".equals(response.getStatus()) || "COMPLETED".equals(response.getStatus()))) {
-            return Map.of();
+            return;
         }
         Map<String, Object> readQuery = response.getMetadata() != null
                 && response.getMetadata().get(ReadTurnParameters.METADATA_KEY) instanceof Map<?, ?> rq ? new LinkedHashMap<>() : null;
@@ -2253,14 +2256,13 @@ public class IntentExecutionOrchestrator {
             ((Map<?, ?>) response.getMetadata().get(ReadTurnParameters.METADATA_KEY))
                     .forEach((k, v) -> { if (k != null) readQuery.put(String.valueOf(k), v); });
         }
-        AIIntentConfig intent = intentResult != null ? intentResult.getBestMatch() : null;
         // readQuery 优先; 工具没给 readQuery 时按这一轮的意图与绑定工具 (两入口一份, PR-3: 原流式那一份就这样记翻页)
         String intentCode = readQuery != null && readQuery.get("intentCode") instanceof String code ? code
                 : intent != null ? intent.getIntentCode() : null;
         String toolName = readQuery != null && readQuery.get("toolName") instanceof String tool ? tool
                 : intent != null ? intent.getToolName() : null;
         if (intentCode == null || toolName == null || toolName.isBlank()) {
-            return Map.of();
+            return;
         }
         Map<String, Object> metadata = new LinkedHashMap<>();
         if (readQuery != null) metadata.put(ReadTurnParameters.METADATA_KEY, readQuery);
@@ -2269,10 +2271,10 @@ public class IntentExecutionOrchestrator {
                 && !(writeGuardService != null && writeGuardService.isWriteTool(executor.get()))
                 && !(intent != null && writeGuardService != null && writeGuardService.isWriteIntent(intent))) {
             Map<String, Object> pagination = ReadPaginationSupport.buildMetadata(request, intentCode, toolName,
-                    executor.get(), response.getResultData(), readQuery);
+                    executor.get(), response, readQuery);
             if (pagination != null) metadata.put(ReadPaginationSupport.METADATA_KEY, pagination);
         }
-        return metadata;
+        response.setReadMemoryMetadata(metadata);
     }
 
     /**

@@ -1,6 +1,7 @@
 package com.cretas.aims.ai.tool.impl.workdesk;
 
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
+import com.cretas.aims.ai.tool.TimeRangeFilter;
 import com.cretas.aims.dto.finance.report.BalanceSheetDTO;
 import com.cretas.aims.service.finance.BalanceSheetService;
 import com.cretas.aims.service.finance.StatementAmountAccess;
@@ -58,6 +59,7 @@ public class BalanceSheetQueryTool extends AbstractBusinessTool {
     public Map<String, Object> getParametersSchema() {
         Map<String, Object> schema = new HashMap<>();
         schema.put("type", "object");
+        schema.put(TimeRangeFilter.MODE, TimeRangeFilter.MONTH_END);
 
         Map<String, Object> properties = new HashMap<>();
 

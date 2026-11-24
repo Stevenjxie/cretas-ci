@@ -148,9 +148,11 @@ public class OrderListTool extends AbstractBusinessTool {
         Map<String, Object> result = new HashMap<>();
         result.put("orders", toSummaries(orders.getContent()));
         result.put("total", orders.getTotalElements());
-        result.put("page", orders.getPage());
-        result.put("size", orders.getSize());
-        result.put("totalPages", orders.getTotalPages());
+        if (!byCustomer) {
+            result.put("page", orders.getPage());
+            result.put("size", orders.getSize());
+            result.put("totalPages", orders.getTotalPages());
+        }
         result.put("source", "sales_orders");
         result.put("message", "查询到 " + orders.getTotalElements() + " 个销售订单");
         if (windowNotice != null) {

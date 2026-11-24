@@ -100,12 +100,7 @@ public class SupplierListTool extends AbstractBusinessTool {
 
         PageResponse<SupplierDTO> pageResponse = supplierService.getSupplierList(factoryId, pageRequest);
 
-        Map<String, Object> result = buildPageResult(
-                pageResponse.getContent() != null ? pageResponse.getContent() : Collections.emptyList(),
-                pageResponse.getTotalElements() != null ? pageResponse.getTotalElements() : 0L,
-                pageResponse.getTotalPages() != null ? pageResponse.getTotalPages() : 0,
-                page
-        );
+        Map<String, Object> result = buildPageResult(pageResponse.getContent() != null ? pageResponse.getContent() : Collections.emptyList(), pageResponse);
 
         log.info("供应商列表查询完成 - 总记录数: {}, 当前页: {}",
                 pageResponse.getTotalElements(), page);

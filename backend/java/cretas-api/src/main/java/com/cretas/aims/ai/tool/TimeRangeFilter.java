@@ -2,6 +2,7 @@ package com.cretas.aims.ai.tool;
 
 import com.cretas.aims.util.DateRangeUtils;
 import com.cretas.aims.config.TimeNormalizationRules;
+import com.cretas.aims.i18n.ChatReadMessages;
 
 import java.text.Normalizer;
 import java.time.DateTimeException;
@@ -39,9 +40,13 @@ public final class TimeRangeFilter {
     public static final String NOT_APPLIED = "timeRangeNotApplied";
     /**
      * schema 顶层: {@code "none"} = 声明了 startDate/endDate 但并不按它们过滤 (如库存报表是当前时点快照)。
-     * 这样的工具收到句子里的时间时, 时间参数被拿掉, 回复说明不能按时间查 —— ⛔ 不把快照标成「上个月」。
+     * 快照移除句子日期并说明限制，月度报表按声明粒度投影日期并核对实际返回的期间。
      */
     public static final String MODE = "x-time-range";
+    /** 整月区间，工具用 startYear/startMonth/endYear/endMonth 接收并返回实际期间。 */
+    public static final String MONTH_RANGE = "month-range";
+    /** 月末快照，工具用 year/month 接收并返回实际报表月。 */
+    public static final String MONTH_END = "month-end";
     /** MODE 值: 工具使用独立的单日参数，执行后显式回报实际应用的日期。 */
     public static final String SINGLE_DAY = "single-day";
     /** schema 顶层: 不能按时间查时的说明 (替换通用措辞), 如「库存报表是当前时点的库存, 不能按过去的时间查」。 */
@@ -74,6 +79,9 @@ public final class TimeRangeFilter {
     private static final Pattern CALENDAR_MONTH = Pattern.compile(
             "(?<![\\d/-])(\\d{4})(?:\\h*年\\h*(\\d{1,2})\\h*月(?:份)?+|[-/](\\d{1,2}))"
                     + "(?![\\d/-]|\\h*(?:\\d|[一二两三四五六七八九十廿]+\\h*[日号]))");
+    private static final Pattern CALENDAR_MONTH_RANGE = Pattern.compile(
+            CALENDAR_MONTH.pattern() + "\\h*" + JOIN + "\\h*(?:" + CALENDAR_MONTH.pattern()
+                    + "|(\\d{1,2})\\h*月(?:份)?+(?![\\d/-]|\\h*(?:\\d|[一二两三四五六七八九十廿]+\\h*[日号])))");
     private static final Pattern RANGE_AFTER = Pattern.compile("^\\h*(?:" + JOIN + "|以来|至今|之前|以前|以后|之后|起|[、和与]\\h*\\d)");
     private static final Pattern RANGE_BEFORE = Pattern.compile("(?:" + JOIN + ")\\h*$");
     private static final Pattern CHINESE_DAY = Pattern.compile(
@@ -237,6 +245,7 @@ public final class TimeRangeFilter {
             return;
         }
         String[] range = said.split("~", 2);
+        declaredPeriodParameters(parametersSchema, said).forEach(params::putIfAbsent);
         if (range.length == 2 && range[0].equals(String.valueOf(params.get("startDate")))
                 && range[1].equals(String.valueOf(params.get("endDate")))) {
             params.remove("startDate");
@@ -252,6 +261,8 @@ public final class TimeRangeFilter {
         }
         String[] range = said.split("~", 2);
         Map<String, String> requested = Map.of("from", range[0], "to", range[1]);
+        String mode = periodMode(parametersSchema);
+        if (mode != null) return annotateMonthPeriod(mode, requested, result);
         if (parametersSchema != null && SINGLE_DAY.equals(parametersSchema.get(MODE))
                 && range[0].equals(range[1]) && requested.equals(result.get(APPLIED))) {
             return result;
@@ -266,6 +277,93 @@ public final class TimeRangeFilter {
                 notApplied.put("notice", custom);
             }
             out.put(NOT_APPLIED, notApplied);
+        }
+        return out;
+    }
+
+    private static String periodMode(Map<String, Object> schema) {
+        if (schema != null && schema.get(MODE) instanceof String mode
+                && (MONTH_END.equals(mode) || MONTH_RANGE.equals(mode))) return mode;
+        return null;
+    }
+
+    /** Parse absolute periods for tools with a month or month-end contract. Relative dates use the shared preprocessor. */
+    public static DateRangeUtils.DateRange explicitDeclaredPeriod(Map<String, Object> schema, String input, LocalDate today) {
+        if (periodMode(schema) == null || input == null) return null;
+        String text = Normalizer.normalize(input, Normalizer.Form.NFKC);
+        var months = CALENDAR_MONTH_RANGE.matcher(text);
+        try {
+            DateRangeUtils.DateRange period;
+            if (months.find()) {
+                requireSingleCalendarExpression(text, months.start(), months.end());
+                YearMonth from = calendarMonth(months, 1);
+                YearMonth to;
+                if (months.group(7) != null) {
+                    int endMonth = Integer.parseInt(months.group(7));
+                    int endYear = from.getYear() + (endMonth < from.getMonthValue() ? 1 : 0);
+                    to = YearMonth.of(endYear, endMonth);
+                } else {
+                    to = calendarMonth(months, 4);
+                }
+                period = DateRangeUtils.range(from.atDay(1), to.atEndOfMonth());
+            } else {
+                period = explicitCalendarRange(input, today);
+            }
+            if (period != null && period.getStartDate().isAfter(period.getEndDate())) {
+                throw new DateTimeException("开始日期晚于结束日期");
+            }
+            return period;
+        } catch (DateTimeException invalid) {
+            throw new DateTimeParseException("无效的报表期间", text, 0, invalid);
+        }
+    }
+
+    private static YearMonth calendarMonth(java.util.regex.Matcher match, int yearGroup) {
+        String month = match.group(yearGroup + 1);
+        if (month == null) month = match.group(yearGroup + 2);
+        return YearMonth.of(Integer.parseInt(match.group(yearGroup)), Integer.parseInt(month));
+    }
+
+    /** Translate a normalized current-turn date range into the tool's native period parameters as a unit. */
+    public static Map<String, Object> declaredPeriodParameters(Map<String, Object> schema, String said) {
+        String mode = periodMode(schema);
+        if (mode == null || said == null) return Map.of();
+        String[] range = said.split("~", 2);
+        if (range.length != 2) return Map.of();
+        YearMonth from = YearMonth.from(parseDate(range[0], "startDate"));
+        YearMonth to = YearMonth.from(parseDate(range[1], "endDate"));
+        if (MONTH_END.equals(mode)) return Map.of("year", to.getYear(), "month", to.getMonthValue());
+        return Map.of("startYear", from.getYear(), "startMonth", from.getMonthValue(),
+                "endYear", to.getYear(), "endMonth", to.getMonthValue());
+    }
+
+    private static YearMonth readMonth(Map<?, ?> result, String year, String month) {
+        if (result.get(year) instanceof Integer y && result.get(month) instanceof Integer m) {
+            return YearMonth.of(y, m);
+        }
+        return null;
+    }
+
+    private static Map<String, Object> annotateMonthPeriod(String mode, Map<String, String> requested,
+                                                           Map<String, Object> result) {
+        boolean monthEnd = MONTH_END.equals(mode);
+        Map<?, ?> data = result.get("data") instanceof Map<?, ?> nested ? nested : result;
+        var to = monthEnd ? readMonth(data, "year", "month") : readMonth(data, "endYear", "endMonth");
+        var from = monthEnd ? to : readMonth(data, "startYear", "startMonth");
+        var out = new LinkedHashMap<>(result);
+        if (from == null || to == null) {
+            out.put(NOT_APPLIED, Map.of("from", requested.get("from"), "to", requested.get("to"),
+                    "notice", ChatReadMessages.text("period.missing")));
+            return out;
+        }
+        String actualTo = to.atEndOfMonth().toString();
+        String actualFrom = monthEnd ? actualTo : from.atDay(1).toString();
+        out.put(APPLIED, Map.of("from", actualFrom, "to", actualTo));
+        if (!actualTo.equals(requested.get("to")) || (!monthEnd && !actualFrom.equals(requested.get("from")))) {
+            String actual = monthEnd ? ChatReadMessages.text("period.monthEnd", actualTo)
+                    : ChatReadMessages.text("period.monthRange", actualFrom, actualTo);
+            out.put(NOT_APPLIED, Map.of("from", requested.get("from"), "to", requested.get("to"),
+                    "notice", actual));
         }
         return out;
     }
@@ -290,10 +388,9 @@ public final class TimeRangeFilter {
         resultData = toolResultOf(resultData);
         if (resultData instanceof Map<?, ?> data && data.get(NOT_APPLIED) instanceof Map<?, ?> r) {
             if (r.get("notice") instanceof String custom) {
-                return "注意：" + custom + "（你说的是 " + r.get("from") + " 至 " + r.get("to") + "）。";
+                return ChatReadMessages.text("period.notice", custom, r.get("from"), r.get("to"));
             }
-            return "注意：这个查询不能按时间筛选（你说的是 " + r.get("from") + " 至 " + r.get("to")
-                    + "），下面是不限时间的结果。";
+            return ChatReadMessages.text("period.unsupported", r.get("from"), r.get("to"));
         }
         return null;
     }

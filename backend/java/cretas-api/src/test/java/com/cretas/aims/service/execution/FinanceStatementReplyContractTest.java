@@ -18,6 +18,8 @@ import com.cretas.aims.dto.finance.report.BalanceSheetDTO;
 import com.cretas.aims.dto.finance.report.CashFlowDTO;
 import com.cretas.aims.dto.finance.report.IncomeStatementDTO;
 import com.cretas.aims.controller.AIPublicDemoController;
+import com.cretas.aims.config.ColloquialMappings;
+import com.cretas.aims.config.TimeNormalizationRules;
 import com.cretas.aims.dto.intent.IntentMatchResult;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.auth.UserMenuPermission;
@@ -50,6 +52,7 @@ import com.cretas.aims.service.finance.StatementAmountAccess;
 import com.cretas.aims.service.finance.VoucherReportScope;
 import com.cretas.aims.service.finance.VoucherReportScopeTestSupport;
 import com.cretas.aims.service.impl.PermissionServiceImpl;
+import com.cretas.aims.service.impl.QueryPreprocessorServiceImpl;
 import com.cretas.aims.service.impl.ResultFormatterServiceImpl;
 import com.cretas.aims.service.platform.PlatformEmployeeModulePermissions;
 import com.cretas.aims.testutil.PermissionRepositoryFixtures;
@@ -83,6 +86,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doCallRealMethod;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
@@ -408,7 +412,7 @@ class FinanceStatementReplyContractTest {
 
     @ParameterizedTest
     @EnumSource(Entry.class)
-    void unsupportedDateRangeStillShowsNoticeAndActualReportPeriod(Entry entry) throws Exception {
+    void monthEndMismatchShowsRequestedAndActualReportPeriod(Entry entry) throws Exception {
         var tool = balanceTool(ASSETS, true);
         bindTool(tool, Caller.FINANCE_MANAGER);
         var arguments = Map.of("year", 2026, "month", 5, "startDate", "2026-01-01", "endDate", "2026-01-14",
@@ -418,8 +422,50 @@ class FinanceStatementReplyContractTest {
         IntentExecuteResponse reply = dispatcher.parseToolResultToResponse(raw, statementIntent(tool.getToolName()));
         assertThat(TimeRangeFilter.notAppliedNotice(reply.getResultData())).contains("2026-01-01", "2026-01-14");
         IntentExecuteResponse result = replyAtExit(entry, Caller.FINANCE_MANAGER, reply);
-        assertThat(result.getFormattedText()).contains("不能按时间筛选", "2026-01-01", "2026-01-14", "2026-05 资产负债表");
+        assertThat(result.getFormattedText()).doesNotContain("不能按时间筛选")
+                .contains("按月末取数", "2026-01-01", "2026-01-14", "2026-05-31", "2026-05 资产负债表");
         assertThat(result.getMessage()).isEqualTo(result.getFormattedText());
+    }
+
+    @ParameterizedTest
+    @EnumSource(Entry.class)
+    void declaredStatementCapabilitiesUseTheRequestedMonths(Entry entry) throws Exception {
+        ReflectionTestUtils.setField(dispatcher, "queryPreprocessorService",
+                new QueryPreprocessorServiceImpl(new TimeNormalizationRules(), new ColloquialMappings(),
+                        null, null, mapper, null, null));
+        dispatcher = spy(dispatcher);
+        doReturn(Map.of("month", 1, "endMonth", 1, "startYear", 2025)).when(dispatcher)
+                .extractParametersWithLLM(eq(FACTORY), anyString(), any(), any());
+        assertStatementPeriod(entry, positiveIncomeTool(), "查询2026年5月的利润表", "2026-05-01 至 2026-05-31");
+        assertStatementPeriod(entry, cashTool(ASSETS), "查询2026年5月至2026年6月的现金流量表", "2026-05-01 至 2026-06-30");
+        assertStatementPeriod(entry, cashTool(ASSETS), "查询2026年5月至6月的现金流量表", "2026-05-01 至 2026-06-30");
+        assertStatementPeriod(entry, balanceTool(ASSETS, true), "查询2026-04-01至2026-05-31的资产负债表", "2026-05-31 至 2026-05-31");
+    }
+
+    @Test
+    void malformedAndReversedAbsolutePeriodsDoNotExecuteAStatement() {
+        var tool = balanceTool(ASSETS, true);
+        bindTool(tool, Caller.FINANCE_MANAGER);
+        var intent = statementIntent(tool.getToolName());
+        for (String question : List.of("查询2026年13月的资产负债表", "查询2026年6月至2026年5月的资产负债表")) {
+            var request = IntentExecuteRequest.builder().intentCode(intent.getIntentCode()).userInput(question).build();
+            var reply = dispatcher.executeWithTool(tool, FACTORY, request, intent, FINANCE, "finance_manager", null);
+            assertThat(reply.getStatus()).isEqualTo("FAILED");
+            assertThat(reply.getMessage()).contains("报表期间无效");
+        }
+        verifyNoInteractions(ReflectionTestUtils.getField(tool, "balanceSheetService"));
+    }
+
+    private void assertStatementPeriod(Entry entry, AbstractBusinessTool tool, String question, String appliedPeriod)
+            throws Exception {
+        bindTool(tool, Caller.FINANCE_MANAGER);
+        var intent = statementIntent(tool.getToolName());
+        var request = IntentExecuteRequest.builder().intentCode(intent.getIntentCode()).userInput(question).build();
+        var reply = dispatcher.executeWithTool(tool, FACTORY, request, intent, FINANCE, "finance_manager", null);
+        assertThat(reply.getStatus()).as(reply.getMessage()).isEqualTo("SUCCESS");
+        assertThat(TimeRangeFilter.appliedLabel(reply.getResultData())).isEqualTo(appliedPeriod);
+        assertThat(replyAtExit(entry, Caller.FINANCE_MANAGER, reply).getFormattedText())
+                .doesNotContain("不能按时间筛选", "按整月取数", "按月末取数");
     }
 
     @Test

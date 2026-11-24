@@ -163,12 +163,7 @@ public class QualityCheckQueryTool extends AbstractBusinessTool {
                 Collections.emptyList();
 
         // 构建返回结果
-        Map<String, Object> result = buildPageResult(
-                inspectionList,
-                pageResponse.getTotalElements() != null ? pageResponse.getTotalElements() : 0L,
-                pageResponse.getTotalPages() != null ? pageResponse.getTotalPages() : 0,
-                page
-        );
+        Map<String, Object> result = buildPageResult(inspectionList, pageResponse);
 
         // 添加查询条件摘要
         Map<String, Object> queryConditions = new HashMap<>();

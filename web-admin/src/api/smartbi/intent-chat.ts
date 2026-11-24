@@ -20,6 +20,13 @@ export interface IntentExecuteResponse {
   /** NEED_CLARIFICATION 的可点选项: actionCode=SELECT_INTENT 的 actionName 是要重问的问题。 */
   suggestedActions?: Array<{ actionCode?: string; actionName?: string }> | null;
   sessionId?: string | null;
+  pagination?: {
+    pageInfo: { totalPages: number | null };
+    displayPage: number;
+    token: string;
+    canGoNext: boolean;
+    canGoPrevious: boolean;
+  } | null;
   /** AI read/write separation (2026-07-23): which mode the backend resolved. */
   aiMode?: string;           // "READ" | "WRITE"
   /** Permission code required by the blocked intent, e.g. "inventory:write". */
@@ -59,6 +66,8 @@ export interface IntentExecuteResponse {
 
 export interface ChatExecuteOptions {
   sessionId?: string;
+  pageAction?: PageAction;
+  paginationToken?: string;
   skipSlotFilling?: boolean;
   context?: Record<string, unknown>;
   /** AI read/write tabs: READ = 咨询 tab (write intents blocked), OPERATE = 操作 tab. Omitted = OPERATE (backend default). */
@@ -66,6 +75,8 @@ export interface ChatExecuteOptions {
   /** TCC: re-send after WRITE_CONFIRM_REQUIRED to get a PREVIEW + confirmableAction without executing. */
   previewOnly?: boolean;
 }
+
+export type PageAction = 'NEXT' | 'PREVIOUS';
 
 export interface IntentFeedbackPayload {
   userInput: string;
@@ -94,6 +105,10 @@ export async function executeIntent(
 ): Promise<IntentExecuteResponse> {
   const body: Record<string, unknown> = { userInput };
   if (options.sessionId) body.sessionId = options.sessionId;
+  if (options.pageAction) {
+    body.pageAction = options.pageAction;
+    body.paginationToken = options.paginationToken;
+  }
   if (options.skipSlotFilling) body.skipSlotFilling = true;
   if (options.context) body.context = options.context;
   if (options.mode) body.mode = options.mode;

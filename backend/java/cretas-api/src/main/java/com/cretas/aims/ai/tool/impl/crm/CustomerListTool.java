@@ -98,12 +98,7 @@ public class CustomerListTool extends AbstractBusinessTool {
 
         PageResponse<CustomerDTO> pageResponse = customerService.getCustomerList(factoryId, pageRequest);
 
-        Map<String, Object> result = buildPageResult(
-                pageResponse.getContent() != null ? pageResponse.getContent() : Collections.emptyList(),
-                pageResponse.getTotalElements() != null ? pageResponse.getTotalElements() : 0L,
-                pageResponse.getTotalPages() != null ? pageResponse.getTotalPages() : 0,
-                page
-        );
+        Map<String, Object> result = buildPageResult(pageResponse.getContent() != null ? pageResponse.getContent() : Collections.emptyList(), pageResponse);
 
         log.info("客户列表查询完成 - 总记录数: {}, 当前页: {}",
                 pageResponse.getTotalElements(), page);

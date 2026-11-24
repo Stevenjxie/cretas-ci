@@ -89,12 +89,7 @@ public class EquipmentListTool extends AbstractBusinessTool {
 
         PageResponse<EquipmentDTO> pageResponse = equipmentService.getEquipmentList(factoryId, pageRequest);
 
-        Map<String, Object> result = buildPageResult(
-                pageResponse.getContent() != null ? pageResponse.getContent() : Collections.emptyList(),
-                pageResponse.getTotalElements() != null ? pageResponse.getTotalElements() : 0L,
-                pageResponse.getTotalPages() != null ? pageResponse.getTotalPages() : 0,
-                page
-        );
+        Map<String, Object> result = buildPageResult(pageResponse.getContent() != null ? pageResponse.getContent() : Collections.emptyList(), pageResponse);
 
         log.info("设备列表查询完成 - 总记录数: {}, 当前页: {}",
                 pageResponse.getTotalElements(), page);

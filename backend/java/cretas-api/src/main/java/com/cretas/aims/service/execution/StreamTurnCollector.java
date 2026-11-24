@@ -77,7 +77,8 @@ public class StreamTurnCollector {
 
     /** 这一轮走哪条路 (只读判定, 不调模型): 带显式意图码 → 编排器显式意图路径, 其余 → 流式管线。 */
     public Route route(IntentExecuteRequest request) {
-        if (request != null && request.getIntentCode() != null && !request.getIntentCode().isBlank()) {
+        if (request != null && request.getPageAction() == null
+                && request.getIntentCode() != null && !request.getIntentCode().isBlank()) {
             return Route.EXPLICIT_INTENT;
         }
         return Route.STREAM;

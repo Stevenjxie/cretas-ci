@@ -188,12 +188,11 @@ public class QualityRecordQueryTool extends AbstractBusinessTool {
                 .collect(Collectors.toList());
 
         // 构建返回结果
-        Map<String, Object> resultData = buildPageResult(
-                records,
-                content.size(), // 筛选后的数量
-                (int) Math.ceil((double) content.size() / size),
-                page
-        );
+        boolean filteredAfterPaging = (result != null && !result.isBlank())
+                || dateFrom != null || dateTo != null || inspectorId != null;
+        Map<String, Object> resultData = filteredAfterPaging
+                ? buildPageResult(records, content.size(), (int) Math.ceil((double) content.size() / size), page)
+                : buildPageResult(records, pageResponse);
 
         // 添加查询条件摘要
         Map<String, Object> queryConditions = new HashMap<>();

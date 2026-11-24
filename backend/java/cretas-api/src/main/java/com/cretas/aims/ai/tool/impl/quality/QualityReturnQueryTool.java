@@ -49,7 +49,7 @@ public class QualityReturnQueryTool extends AbstractBusinessTool {
                 "type", "string", "description", "关联质检 ID 过滤 (可选)"));
         properties.put("targetId", Map.of(
                 "type", "string", "description", "接收方 ID 过滤 (可选)"));
-        properties.put("page", Map.of("type", "integer", "description", "页码, 默认 1"));
+        properties.put("page", Map.of("type", "integer", "description", "页码, 默认 1", "minimum", 1));
         properties.put("size", Map.of("type", "integer", "description", "每页, 默认 20, 最大 200"));
 
         Map<String, Object> schema = new HashMap<>();
@@ -85,6 +85,7 @@ public class QualityReturnQueryTool extends AbstractBusinessTool {
         result.put("total", pageResult.getTotalElements());
         result.put("page", pageResult.getPage());
         result.put("size", pageResult.getSize());
+        result.put("totalPages", pageResult.getTotalPages());
         result.put("rows", rows);
         result.put("message", String.format("共 %d 个退回单, 当前第 %d 页",
                 pageResult.getTotalElements(), pageResult.getPage()));

@@ -96,7 +96,7 @@ public class CameraListTool extends AbstractBusinessTool {
         Map<String, Object> result = new HashMap<>();
         result.put("devices", deviceList);
         result.put("totalElements", totalCount);
-        result.put("totalPages", devices.getTotalPages());
+        addPageResult(result, devices, 0);
         result.put("statusStatistics", statusStats);
         result.put("message", String.format("共 %d 台摄像头，%d 台在线", totalCount, onlineCount));
 

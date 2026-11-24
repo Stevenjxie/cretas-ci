@@ -1140,6 +1140,10 @@ public class MaterialBatchServiceImpl implements MaterialBatchService {
                 Sort.Direction.DESC : Sort.Direction.ASC,
                 pageRequest.getSortBy()
         );
+        // Batches can share a receipt timestamp. Give successive offset pages a stable order.
+        if (!"id".equals(pageRequest.getSortBy())) {
+            sort = sort.and(Sort.by("id"));
+        }
 
         org.springframework.data.domain.PageRequest pageable =
             org.springframework.data.domain.PageRequest.of(

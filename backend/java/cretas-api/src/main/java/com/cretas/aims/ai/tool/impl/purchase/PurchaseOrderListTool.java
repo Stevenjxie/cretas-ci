@@ -50,6 +50,7 @@ public class PurchaseOrderListTool extends AbstractBusinessTool {
         page.put("type", "integer");
         page.put("description", "页码，从1开始");
         page.put("default", 1);
+        page.put("minimum", 1);
         properties.put("page", page);
 
         Map<String, Object> size = new HashMap<>();
@@ -85,12 +86,7 @@ public class PurchaseOrderListTool extends AbstractBusinessTool {
             result = purchaseService.getPurchaseOrders(factoryId, page, size);
         }
 
-        return buildPageResult(
-                result.getContent() != null ? result.getContent() : Collections.emptyList(),
-                result.getTotalElements() != null ? result.getTotalElements() : 0L,
-                result.getTotalPages() != null ? result.getTotalPages() : 0,
-                page
-        );
+        return buildPageResult(result.getContent() != null ? result.getContent() : Collections.emptyList(), result);
     }
 
     /** spec §8.2 只读查询, 无副作用 */

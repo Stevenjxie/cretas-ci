@@ -155,7 +155,7 @@ public class ScaleListDevicesTool extends AbstractBusinessTool {
                         Collectors.counting()));
 
         // 构建返回结果
-        Map<String, Object> result = buildPageResult(deviceSummaries, totalElements, totalPages, page);
+        Map<String, Object> result = buildPageResult(deviceSummaries, totalElements, totalPages, page, size);
         result.put("statusDistribution", statusDistribution);
 
         // 添加查询条件摘要

@@ -99,6 +99,7 @@ public class ApprovalPendingQueryTool extends AbstractBusinessTool {
         Map<String, Object> page = new HashMap<>();
         page.put("type", "integer");
         page.put("description", "页码 (1-based, 默认 1)");
+        page.put("minimum", 1);
         properties.put("page", page);
 
         Map<String, Object> size = new HashMap<>();
@@ -233,8 +234,8 @@ public class ApprovalPendingQueryTool extends AbstractBusinessTool {
         Map<String, Object> data = new HashMap<>();
         data.put("count", (int) instances.getTotalElements());
         data.put("returned", items.size());
-        data.put("page", page);
-        data.put("size", size);
+        data.put("page", instances.getNumber() + 1);
+        addPageResult(data, instances, 1);
         data.put("items", items);
         data.put("userRole", userRole);
         data.put("moduleCodeFilter", moduleCode);

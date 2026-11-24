@@ -144,6 +144,40 @@ const clarifyResponse = {
   sessionId: 's1',
 };
 
+describe('翻页拒绝', () => {
+  it.each([false, true])('无论用文字还是按钮都只展示友好提示 (button=%s)', async (button) => {
+    const diagnostic = '分页元数据中的 hasMore 无效，无法安全翻页。';
+    const refusal = { status: 'PAGINATION_REFUSED', intentRecognized: true, message: diagnostic, formattedText: diagnostic };
+    const wrapper = await mountPage('FACTORY');
+    try {
+      if (button) {
+        executeIntentMock.mockResolvedValueOnce({
+          status: 'SUCCESS', intentRecognized: true, intentCode: 'MATERIAL_BATCH_QUERY',
+          sessionId: 'page-session', formattedText: '查询完成',
+          pagination: { displayPage: 1, pageInfo: { totalPages: null }, token: 'current-page', canGoNext: true },
+        });
+        await send(wrapper, '查询批次');
+        expect(wrapper.text()).toContain('第 1 页');
+      }
+      executeIntentMock.mockResolvedValueOnce(refusal);
+      if (button) {
+        const next = wrapper.findAll('button').find(candidate => candidate.text() === '下一页');
+        expect(next).toBeDefined();
+        await next!.trigger('click');
+        await flushPromises();
+        expect(executeIntentMock.mock.lastCall?.[2]).toMatchObject({ pageAction: 'NEXT', paginationToken: 'current-page' });
+      } else {
+        await send(wrapper, '下一页');
+      }
+      expect(wrapper.text()).toContain('这页数据翻不了，请重新问一次。');
+      expect(wrapper.text()).not.toContain('hasMore');
+      expect(chatAnalysisStreamMock).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount();
+    }
+  });
+});
+
 describe('PR2 ①: 路由', () => {
   it('咨询页选了数据源: 不调 Java executeIntent, 直接走 Python 流式', async () => {
     const w = await mountPage('FACTORY');

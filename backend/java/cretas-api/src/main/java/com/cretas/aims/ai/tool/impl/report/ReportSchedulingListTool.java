@@ -58,6 +58,7 @@ public class ReportSchedulingListTool extends AbstractBusinessTool {
         page.put("type", "integer");
         page.put("description", "页码，从0开始，默认0");
         page.put("default", 0);
+        page.put("minimum", 0);
         properties.put("page", page);
 
         Map<String, Object> size = new HashMap<>();
@@ -112,8 +113,7 @@ public class ReportSchedulingListTool extends AbstractBusinessTool {
         Map<String, Object> result = new HashMap<>();
         result.put("plans", plans.getContent().stream().map(com.cretas.aims.ai.tool.impl.scheduling.SchedulingPlanViews::toMap).collect(java.util.stream.Collectors.toList()));
         result.put("total", plans.getTotalElements());
-        result.put("totalPages", plans.getTotalPages());
-        result.put("currentPage", pageNum);
+        addPageResult(result, plans, 0);
         result.put("period", startDate + " 至 " + endDate);
 
         StringBuilder sb = new StringBuilder();

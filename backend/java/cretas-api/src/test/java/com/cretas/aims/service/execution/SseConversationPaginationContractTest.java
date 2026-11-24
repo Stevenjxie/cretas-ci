@@ -4,36 +4,64 @@ import com.cretas.aims.ai.capability.FactoryCapabilityPackRegistry;
 import com.cretas.aims.ai.capability.FactoryCapabilityPackRoutingPolicy;
 import com.cretas.aims.ai.capability.FactoryCapabilityPackSelector;
 import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.tool.ToolRbacEnforcer;
 import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.ai.tool.ToolRegistry;
 import com.cretas.aims.ai.tool.WriteGuardService;
+import com.cretas.aims.ai.tool.impl.material.MaterialBatchQueryTool;
 import com.cretas.aims.config.DashScopeConfig;
 import com.cretas.aims.config.IntentKnowledgeBase;
 import com.cretas.aims.dto.ai.IntentExecuteRequest;
 import com.cretas.aims.dto.ai.IntentExecuteResponse;
 import com.cretas.aims.dto.conversation.ConversationContext;
 import com.cretas.aims.dto.conversation.ConversationMessage;
+import com.cretas.aims.dto.common.PageRequest;
+import com.cretas.aims.dto.common.PageResponse;
+import com.cretas.aims.dto.common.ApiResponse;
+import com.cretas.aims.dto.material.MaterialBatchDTO;
+import com.cretas.aims.dto.material.MaterialBatchListFilter;
 import com.cretas.aims.entity.Factory;
+import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.config.AIIntentConfig;
 import com.cretas.aims.entity.enums.FactoryType;
 import com.cretas.aims.repository.FactoryRepository;
+import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.security.PriceFieldResponseAdvice;
+import com.cretas.aims.security.PriceSensitiveContext;
 import com.cretas.aims.service.AIIntentService;
 import com.cretas.aims.service.AnalysisRouterService;
 import com.cretas.aims.service.ConversationMemoryService;
+import com.cretas.aims.service.MaterialBatchService;
+import com.cretas.aims.service.ParameterExtractionLearningService;
+import com.cretas.aims.service.PermissionService;
 import com.cretas.aims.service.SemanticCacheService;
+import com.cretas.aims.service.calibration.CorrectionAgentService;
+import com.cretas.aims.service.calibration.ExternalVerifierService;
+import com.cretas.aims.service.calibration.SelfCorrectionService;
+import com.cretas.aims.service.calibration.ToolCallRedundancyService;
+import com.cretas.aims.service.calibration.ToolResultValidatorService;
+import com.cretas.aims.utils.SecurityUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.springframework.http.MediaType;
+import org.springframework.http.server.ServletServerHttpRequest;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -56,6 +84,119 @@ import static org.mockito.Mockito.when;
  * returns distinct rows per page so a source-only test cannot satisfy this gate.
  */
 class SseConversationPaginationContractTest {
+    private static final String PUBLIC_REFUSAL = "这页数据翻不了，请重新问一次。";
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void executedWidthIsRequiredAndWinsOverTheRequestedWidth(boolean ordinary) throws Exception {
+        var h = new Harness(true);
+        h.readIntent();
+        var request = IntentExecuteRequest.builder().userInput("今天入库的物料批次")
+                .intentCode("MATERIAL_BATCH_QUERY").sessionId(Harness.SESSION).mode("READ")
+                .context(Map.of("size", 7, "startDate", h.receiptDay.toString(), "endDate", h.receiptDay.toString()))
+                .build();
+        try {
+            h.omitExecutedWidth = true;
+            var withoutWidth = h.readResult(request, ordinary, Harness.USER);
+            assertThat(withoutWidth.getStatus()).isEqualTo("SUCCESS");
+            assertThat(withoutWidth.getPagination()).isNull();
+            assertThat(ReadPaginationSupport.latestPaginationMetadata(h.context)).isNull();
+
+            h.omitExecutedWidth = false;
+            var page = h.readResult(request, ordinary, Harness.USER);
+            assertThat(page.getPagination().pageInfo().size()).isEqualTo(20);
+            var metadata = ReadPaginationSupport.latestPaginationMetadata(h.context);
+            assertThat(metadata).containsEntry("size", 20);
+            metadata.put("hasMore", "invalid persisted fixture");
+            h.context.getRecentMessages().getLast().setMetadata(Map.of(ReadPaginationSupport.METADATA_KEY, metadata));
+            var action = pageAction(page, IntentExecuteRequest.PageAction.NEXT, "下一页");
+            var refused = h.readResult(action, ordinary, Harness.USER);
+            assertThat(refused.getStatus()).isEqualTo("PAGINATION_REFUSED");
+            assertThat(refused.getMessage()).isEqualTo(PUBLIC_REFUSAL);
+            assertThat(refused.getFormattedText()).isEqualTo(PUBLIC_REFUSAL);
+            var batchCalls = ArgumentCaptor.forClass(PageRequest.class);
+            verify(h.batches, times(2)).getMaterialBatchList(anyString(), batchCalls.capture(), any(MaterialBatchListFilter.class));
+            assertThat(batchCalls.getAllValues()).extracting(PageRequest::getSize).containsExactly(7, 7);
+        } finally {
+            h.service.destroy();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void warehousePaginationSurvivesRealMaskingInBothEntries(boolean ordinary) throws Exception {
+        var h = new Harness(true);
+        h.readIntent();
+        var first = IntentExecuteRequest.builder()
+                .userInput("今天入库的物料批次").intentCode("MATERIAL_BATCH_QUERY").sessionId(Harness.SESSION)
+                .mode("READ").context(Map.of("startDate", h.receiptDay.toString(), "endDate", h.receiptDay.toString()))
+                .build();
+        try {
+            var empty = IntentExecuteRequest.builder().userInput("Next page").sessionId(Harness.SESSION)
+                    .pageAction(IntentExecuteRequest.PageAction.NEXT).paginationToken("no-stored-page").build();
+            assertThat(h.readResult(empty, ordinary, Harness.USER).getMessage()).isEqualTo(PUBLIC_REFUSAL);
+            var pageOne = h.readResult(first, ordinary, Harness.USER);
+            assertThat(ids(pageOne, 1)).hasSize(20);
+            assertThat(pageOne.getPagination().canGoNext()).isTrue();
+            assertThat(pageOne.getPagination().canGoPrevious()).isFalse();
+            var next = pageAction(pageOne, IntentExecuteRequest.PageAction.NEXT, ordinary ? "下一页" : "Pagina successiva");
+
+            assertThat(h.readResult(next, ordinary, 99L).getStatus()).isEqualTo("SESSION_OWNERSHIP_DENIED");
+            h.context.setFactoryId("OTHER");
+            assertThat(h.readResult(next, ordinary, Harness.USER).getStatus()).isEqualTo("SESSION_OWNERSHIP_DENIED");
+            h.context.setFactoryId(Harness.FACTORY);
+            next.setSessionId(null);
+            assertThat(h.readResult(next, ordinary, Harness.USER).getStatus()).isEqualTo("PAGINATION_REFUSED");
+            next.setSessionId(Harness.SESSION);
+            String token = next.getPaginationToken();
+            next.setPaginationToken("stale-token");
+            assertThat(h.readResult(next, ordinary, Harness.USER).getStatus()).isEqualTo("PAGINATION_REFUSED");
+            next.setPaginationToken(token);
+
+            var pageTwo = h.readResult(next, ordinary, Harness.USER);
+            var firstIds = ids(pageOne, 1);
+            var secondIds = ids(pageTwo, 2);
+            assertThat(secondIds).hasSize(14).doesNotContainAnyElementsOf(firstIds);
+            assertThat(pageTwo.getPagination().canGoNext()).isFalse();
+            assertThat(pageTwo.getPagination().canGoPrevious()).isTrue();
+            assertThat(h.readResult(pageAction(pageTwo, IntentExecuteRequest.PageAction.NEXT, "Next page"),
+                    ordinary, Harness.USER).getMessage()).isEqualTo(PUBLIC_REFUSAL);
+            var back = h.readResult(pageAction(pageTwo, IntentExecuteRequest.PageAction.PREVIOUS, ordinary ? "上一页" : "Previous page"),
+                    ordinary, Harness.USER);
+            assertThat(ids(back, 1)).containsExactlyElementsOf(firstIds);
+
+            var requests = ArgumentCaptor.forClass(PageRequest.class);
+            verify(h.batches, times(3)).getMaterialBatchList(eq(Harness.FACTORY), requests.capture(),
+                    eq(new MaterialBatchListFilter(null, h.receiptDay, h.receiptDay)));
+            assertThat(requests.getAllValues()).extracting(PageRequest::getPage).containsExactly(1, 2, 1);
+            assertThat(requests.getAllValues()).extracting(PageRequest::getSize).containsOnly(20);
+        } finally {
+            h.service.destroy();
+        }
+    }
+
+    private static IntentExecuteRequest pageAction(IntentExecuteResponse response, IntentExecuteRequest.PageAction action,
+                                                   String label) {
+        return IntentExecuteRequest.builder().userInput(label).sessionId(Harness.SESSION).mode("READ")
+                .pageAction(action).paginationToken(response.getPagination().token()).build();
+    }
+
+    private static List<String> ids(IntentExecuteResponse response, int page) {
+        assertThat(response.getStatus()).as(response.getMessage()).isEqualTo("SUCCESS");
+        var result = new ObjectMapper().findAndRegisterModules().valueToTree(response.getResultData());
+        assertThat(result.path("currentPage").isNull()).isTrue();
+        assertThat(result.path("page").asInt()).isEqualTo(page);
+        assertThat(result.path("totalElements").asLong()).isEqualTo(34);
+        assertThat(response.getPagination().pageInfo()).isEqualTo(new IntentExecuteResponse.ReadPage(page, 20, 2L, page == 1));
+        assertThat(response.getPagination().displayPage()).isEqualTo(page);
+        List<String> ids = new ArrayList<>();
+        result.path("content").forEach(row -> {
+            assertThat(row.path("unitPrice").isNumber()).isFalse();
+            ids.add(row.path("id").asText());
+        });
+        assertThat(ids).doesNotContain("").doesNotHaveDuplicates();
+        return ids;
+    }
 
     @Test
     void successfulReadPageTwoReplaysServerIntentFiltersAndOriginalPageSize() throws Exception {
@@ -205,7 +346,7 @@ class SseConversationPaginationContractTest {
         IntentExecuteResponse refusal = (IntentExecuteResponse) results.getAllValues().get(1);
         assertThat(refusal.getStatus()).isEqualTo("PAGINATION_REFUSED");
         assertThat(refusal.getIntentCode()).isEqualTo("PAGINATION_PREVIOUS");
-        assertThat(refusal.getMessage()).contains("第一页");
+        assertThat(refusal.getMessage()).isEqualTo(PUBLIC_REFUSAL);
     }
 
     @Test
@@ -303,6 +444,14 @@ class SseConversationPaginationContractTest {
                 eq(h.intent), eq(Harness.USER), eq(Harness.ROLE), any());
         assertThat(requests.getAllValues().stream().map(r -> r.getContext().get("page")).toList())
                 .containsExactly(1, 2, 1);
+        var answers = ArgumentCaptor.forClass(Object.class);
+        verify(h.service, times(4)).sendSseEvent(eq(h.emitter), eq("result"), answers.capture());
+        var first = (IntentExecuteResponse) answers.getAllValues().get(0);
+        var tail = (IntentExecuteResponse) answers.getAllValues().get(1);
+        assertThat(first.getPagination().pageInfo().totalPages()).isNull();
+        assertThat(first.getPagination().canGoNext()).isTrue();
+        assertThat(tail.getPagination().canGoPrevious()).isTrue();
+        assertThat(tail.getPagination().canGoNext()).isFalse();
     }
 
     @Test
@@ -320,7 +469,7 @@ class SseConversationPaginationContractTest {
         IntentExecuteResponse firstRefusal = (IntentExecuteResponse) firstResults.getAllValues().get(1);
         assertThat(firstRefusal.getStatus()).isEqualTo("PAGINATION_REFUSED");
         assertThat(firstRefusal.getIntentCode()).isEqualTo("PAGINATION_PREVIOUS");
-        assertThat(firstRefusal.getMessage()).contains("第一页");
+        assertThat(firstRefusal.getMessage()).isEqualTo(PUBLIC_REFUSAL);
 
         h.execute(h.nextPageRequest(), Harness.USER);
         h.execute(h.nextPageRequest(), Harness.USER);
@@ -356,8 +505,8 @@ class SseConversationPaginationContractTest {
                 .containsExactly(1, 2);
         ArgumentCaptor<Object> results = ArgumentCaptor.forClass(Object.class);
         verify(h.service, times(4)).sendSseEvent(eq(h.emitter), eq("result"), results.capture());
-        assertThat(((IntentExecuteResponse) results.getAllValues().get(1)).getMessage()).contains("基准未知");
-        assertThat(((IntentExecuteResponse) results.getAllValues().get(3)).getMessage()).contains("基准未知");
+        assertThat(((IntentExecuteResponse) results.getAllValues().get(1)).getMessage()).isEqualTo(PUBLIC_REFUSAL);
+        assertThat(((IntentExecuteResponse) results.getAllValues().get(3)).getMessage()).isEqualTo(PUBLIC_REFUSAL);
     }
 
     @Test
@@ -462,7 +611,7 @@ class SseConversationPaginationContractTest {
         IntentExecuteResponse refusal = (IntentExecuteResponse) results.getAllValues().get(1);
         assertThat(refusal.getStatus()).isEqualTo("PAGINATION_REFUSED");
         assertThat(refusal.getIntentCode()).isEqualTo("PAGINATION_PREVIOUS");
-        assertThat(refusal.getMessage()).contains("基准未知");
+        assertThat(refusal.getMessage()).isEqualTo(PUBLIC_REFUSAL);
     }
 
     private static void assertPaginationRefusal(Harness h, String message, String intentCode) throws Exception {
@@ -472,7 +621,7 @@ class SseConversationPaginationContractTest {
         IntentExecuteResponse refusal = (IntentExecuteResponse) results.getAllValues().get(1);
         assertThat(refusal.getStatus()).isEqualTo("PAGINATION_REFUSED");
         assertThat(refusal.getIntentCode()).isEqualTo(intentCode);
-        assertThat(refusal.getMessage()).contains(message);
+        assertThat(refusal.getMessage()).as(message).isEqualTo(PUBLIC_REFUSAL);
     }
 
     @Test
@@ -490,7 +639,7 @@ class SseConversationPaginationContractTest {
         verify(h.toolDispatchService, times(1)).executeWithTool(any(), anyString(), any(), any(), any(), anyString(), any());
         ArgumentCaptor<Object> results = ArgumentCaptor.forClass(Object.class);
         verify(h.service, times(2)).sendSseEvent(eq(h.emitter), eq("result"), results.capture());
-        assertThat(((IntentExecuteResponse) results.getAllValues().get(1)).getMessage()).contains("基准未知");
+        assertThat(((IntentExecuteResponse) results.getAllValues().get(1)).getMessage()).isEqualTo(PUBLIC_REFUSAL);
     }
 
     @Test
@@ -531,7 +680,7 @@ class SseConversationPaginationContractTest {
         verify(h.service, times(2)).sendSseEvent(eq(h.emitter), eq("result"), results.capture());
         IntentExecuteResponse refusal = (IntentExecuteResponse) results.getAllValues().get(1);
         assertThat(refusal.getStatus()).isEqualTo("PAGINATION_REFUSED");
-        assertThat(refusal.getMessage()).contains("超出");
+        assertThat(refusal.getMessage()).isEqualTo(PUBLIC_REFUSAL);
     }
 
     private static IntentExecuteRequest hRequestWithSession(String sessionId) {
@@ -551,14 +700,20 @@ class SseConversationPaginationContractTest {
 
         private final AIIntentService aiIntentService = mock(AIIntentService.class);
         private final ToolRegistry toolRegistry = mock(ToolRegistry.class);
-        private final ToolDispatchService toolDispatchService = mock(ToolDispatchService.class);
+        private final ToolDispatchService toolDispatchService;
         private final WriteGuardService writeGuardService = mock(WriteGuardService.class);
         private final BusinessTypeGate businessTypeGate = mock(BusinessTypeGate.class);
         private final IntentPermissionGate permissionGate = mock(IntentPermissionGate.class);
         private final ConversationMemoryService memory = mock(ConversationMemoryService.class);
         private final FactoryRepository factoryRepository = mock(FactoryRepository.class);
         private final SseStreamingService service;
+        private final IntentExecutionOrchestrator steps;
         private final SseEmitter emitter = mock(SseEmitter.class);
+        private final ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
+        private final LocalDate receiptDay = LocalDate.now();
+        private final boolean realTools;
+        private boolean omitExecutedWidth;
+        private final MaterialBatchService batches = mock(MaterialBatchService.class);
         private final ConversationContext context = ConversationContext.builder()
                 .sessionId(SESSION).factoryId(FACTORY).userId(USER)
                 .recentMessages(new ArrayList<>()).build();
@@ -577,6 +732,12 @@ class SseConversationPaginationContractTest {
         private long totalPages = 2;
 
         private Harness() throws Exception {
+            this(false);
+        }
+
+        private Harness(boolean realTools) throws Exception {
+            this.realTools = realTools;
+            toolDispatchService = realTools ? realDispatch() : mock(ToolDispatchService.class);
             Factory factory = new Factory();
             factory.setId(FACTORY);
             factory.setType(FactoryType.FACTORY);
@@ -585,10 +746,10 @@ class SseConversationPaginationContractTest {
             FactoryCapabilityPackRoutingPolicy policy = new FactoryCapabilityPackRoutingPolicy(
                     factoryRepository,
                     new FactoryCapabilityPackSelector(new FactoryCapabilityPackRegistry()),
-                    false);
+                    realTools);
             service = org.mockito.Mockito.spy(new SseStreamingService(
                     aiIntentService, mock(SemanticCacheService.class), mock(IntentKnowledgeBase.class),
-                    mock(AnalysisRouterService.class), new ObjectMapper(), toolRegistry, toolDispatchService,
+                    mock(AnalysisRouterService.class), mapper, toolRegistry, toolDispatchService,
                     mock(DynamicToolSelectionService.class), mock(DashScopeClient.class), mock(DashScopeConfig.class)));
             ReflectionTestUtils.setField(service, "factoryCapabilityPackRoutingPolicy", policy);
             ReflectionTestUtils.setField(service, "writeGuardService", writeGuardService);
@@ -597,8 +758,20 @@ class SseConversationPaginationContractTest {
             ReflectionTestUtils.setField(service, "intentPermissionGate", permissionGate);
             ReflectionTestUtils.setField(service, "conversationMemoryService", memory);
             // 生产上管线每轮都接编排器的共用步骤 (对话记忆只有那一份, PR-3)
-            OrdinaryEntryPipeline.attachTurnSteps(service);
-            doNothing().when(service).sendSseEvent(any(), anyString(), any());
+            if (realTools) {
+                var priceView = new PriceFieldResponseAdvice();
+                var users = mock(UserRepository.class);
+                var warehouseUser = new User();
+                warehouseUser.setId(USER);
+                warehouseUser.setFactoryId(FACTORY);
+                warehouseUser.setRoleCode("warehouse_manager");
+                when(users.findById(USER)).thenReturn(Optional.of(warehouseUser));
+                ReflectionTestUtils.setField(priceView, "userRepository", users);
+                ReflectionTestUtils.setField(priceView, "permissionService", mock(PermissionService.class));
+                ReflectionTestUtils.setField(service, "priceView", priceView);
+            }
+            steps = OrdinaryEntryPipeline.attachTurnSteps(service);
+            if (!realTools) doNothing().when(service).sendSseEvent(any(), anyString(), any());
             when(memory.getOrCreateContext(eq(FACTORY), eq(USER), isNull())).thenReturn(context);
             when(memory.getOrCreateContext(eq(FACTORY), eq(USER), eq(SESSION))).thenReturn(context);
             when(memory.getContext(SESSION)).thenReturn(context);
@@ -606,13 +779,59 @@ class SseConversationPaginationContractTest {
                 context.getRecentMessages().add(invocation.getArgument(1));
                 return null;
             }).when(memory).addMessage(eq(SESSION), any(ConversationMessage.class));
-            doAnswer(invocation -> {
+            if (!realTools) doAnswer(invocation -> {
                 IntentExecuteRequest request = invocation.getArgument(2);
                 int page = ((Number) request.getContext().getOrDefault("page", 1)).intValue();
                 return pageResponse(page, onlyOnePage, totalPages, forceHasMore,
                         omitHasMore, omitTotalPages, hasMoreOverride, schemaPageBase, responseCurrentPage,
                         responseTotalPages);
             }).when(toolDispatchService).executeWithTool(any(), eq(FACTORY), any(), any(), eq(USER), eq(ROLE), any());
+        }
+
+        private ToolDispatchService realDispatch() {
+            var dispatch = new ToolDispatchService(toolRegistry, mapper, mock(DashScopeClient.class),
+                    mock(ToolCallRedundancyService.class), mock(SelfCorrectionService.class),
+                    mock(CorrectionAgentService.class), mock(ExternalVerifierService.class),
+                    mock(ToolResultValidatorService.class), mock(ParameterExtractionLearningService.class));
+            var rbac = mock(ToolRbacEnforcer.class);
+            when(rbac.check(any(), any())).thenReturn(ToolRbacEnforcer.Decision.allow());
+            when(toolRegistry.isToolEnabledForFactory(eq(FACTORY), anyString())).thenReturn(true);
+            ReflectionTestUtils.setField(dispatch, "toolRbacEnforcer", rbac);
+            ReflectionTestUtils.setField(dispatch, "writeGuardService", writeGuardService);
+            return dispatch;
+        }
+
+        private IntentExecuteResponse readResult(IntentExecuteRequest request, boolean ordinary, long user) throws Exception {
+            try (var actor = AuthenticatedActor.trustedAsyncScope(
+                    new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, user, FACTORY, "warehouse_manager"));
+                 var viewer = SecurityUtils.trustedUserIdScope(user)) {
+                if (ordinary) {
+                    var response = new StreamTurnCollector(service, steps).collect(FACTORY, request, user, "warehouse_manager");
+                    var advice = (PriceFieldResponseAdvice) ReflectionTestUtils.getField(service, "priceView");
+                    var servlet = new MockHttpServletRequest();
+                    servlet.setAttribute("userId", user);
+                    Object envelope = advice.beforeBodyWrite(ApiResponse.success(response), null,
+                            MediaType.APPLICATION_JSON, null, new ServletServerHttpRequest(servlet), null);
+                    return mapper.treeToValue(mapper.valueToTree(envelope).path("data"), IntentExecuteResponse.class);
+                }
+                var payloads = new ArrayList<String>();
+                var wire = new SseEmitter() {
+                    @Override
+                    public void send(SseEventBuilder builder) {
+                        var event = builder.build();
+                        if (event.stream().anyMatch(item -> String.valueOf(item.getData()).contains("event:result\n"))) {
+                            event.stream().map(DataWithMediaType::getData)
+                                    .filter(item -> item instanceof String json && json.startsWith("{"))
+                                    .map(String.class::cast).forEach(payloads::add);
+                        }
+                    }
+                };
+                ReflectionTestUtils.invokeMethod(service, "executeStreamAsync", wire, FACTORY, request, user, "warehouse_manager");
+                assertThat(payloads).hasSize(1);
+                return mapper.readValue(payloads.getFirst(), IntentExecuteResponse.class);
+            } finally {
+                PriceSensitiveContext.clear();
+            }
         }
 
         private void readIntent() {
@@ -622,6 +841,35 @@ class SseConversationPaginationContractTest {
                     .toolName("material_batch_query").requiredPermission("warehouse:read").build();
             when(aiIntentService.getIntentByCode(FACTORY, intent.getIntentCode())).thenReturn(Optional.of(intent));
             when(aiIntentService.hasPermission(intent.getIntentCode(), ROLE)).thenReturn(true);
+            if (realTools) {
+                var materialTool = new MaterialBatchQueryTool();
+                ReflectionTestUtils.setField(materialTool, "objectMapper", mapper);
+                ReflectionTestUtils.setField(materialTool, "materialBatchService", batches);
+                ReflectionTestUtils.setField(materialTool, "entityResolver", new com.cretas.aims.service.entity.FactoryEntityResolver(
+                        mock(com.cretas.aims.repository.FactoryEntityDirectoryRepository.class),
+                        mock(com.cretas.aims.repository.intent.FlywheelMasterDataRepository.class)));
+                var rows = IntStream.rangeClosed(1, 34).mapToObj(i -> {
+                    var row = new MaterialBatchDTO();
+                    row.setId("BATCH-" + i);
+                    row.setUnitPrice(BigDecimal.TEN);
+                    return row;
+                }).toList();
+                when(batches.getMaterialBatchList(eq(FACTORY), any(), any(MaterialBatchListFilter.class)))
+                        .thenAnswer(call -> {
+                            PageRequest page = call.getArgument(1);
+                            int executedWidth = 20;
+                            int start = (page.getPage() - 1) * executedWidth;
+                            var result = PageResponse.of(rows.subList(start, Math.min(start + executedWidth, rows.size())),
+                                    page.getPage(), executedWidth, (long) rows.size());
+                            if (omitExecutedWidth) result.setSize(null);
+                            return result;
+                        });
+                when(toolRegistry.getExecutor(materialTool.getToolName())).thenReturn(Optional.of(materialTool));
+                executor = materialTool;
+                when(permissionGate.check(eq(intent), eq(USER), eq("warehouse_manager")))
+                        .thenReturn(IntentPermissionGate.PermissionCheck.allowed());
+                return;
+            }
             executor = mock(ToolExecutor.class);
             when(executor.getToolName()).thenReturn("material_batch_query");
             when(executor.getAccessMode()).thenReturn(ToolExecutor.AccessMode.READ);
@@ -688,6 +936,7 @@ class SseConversationPaginationContractTest {
                 result.put("totalPages", responseTotalPages == null ? totalPages : responseTotalPages);
             }
             result.put("currentPage", responseCurrentPage == null ? page : responseCurrentPage);
+            result.put("size", 2);
             long nextPage = (long) page + 1L;
             boolean schemaHasMore = schemaPageBase != null && schemaPageBase == 0
                     ? nextPage < totalPages : page < totalPages;
@@ -698,7 +947,8 @@ class SseConversationPaginationContractTest {
             result.put("queryConditions", Map.of("status", "AVAILABLE"));
             return IntentExecuteResponse.builder().intentRecognized(true)
                     .intentCode("MATERIAL_BATCH_QUERY").status("COMPLETED")
-                    .message("原料批次查询完成").resultData(result).build();
+                    .message("原料批次查询完成").resultData(result)
+                    .readPage(ReadPaginationSupport.readPageFromResult(result)).build();
         }
 
         private static Map<String, Object> pageSchema(Integer pageBase,

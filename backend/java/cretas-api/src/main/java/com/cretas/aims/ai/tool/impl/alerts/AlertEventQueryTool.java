@@ -53,6 +53,7 @@ public class AlertEventQueryTool extends AbstractBusinessTool {
         Map<String, Object> page = new HashMap<>();
         page.put("type", "integer");
         page.put("description", "页码 (从 0 开始, 默认 0)");
+        page.put("minimum", 0);
 
         Map<String, Object> size = new HashMap<>();
         size.put("type", "integer");
@@ -109,9 +110,7 @@ public class AlertEventQueryTool extends AbstractBusinessTool {
         Map<String, Object> data = new HashMap<>();
         data.put("content", content);
         data.put("totalElements", result.getTotalElements());
-        data.put("totalPages", result.getTotalPages());
-        data.put("currentPage", result.getNumber());
-        data.put("hasMore", result.getNumber() < result.getTotalPages() - 1);
+        addPageResult(data, result, 0);
         data.put("status", status != null ? status.name() : "ALL");
 
         return buildSimpleResult(String.format(

@@ -56,6 +56,7 @@ public class ReturnOrderListTool extends AbstractBusinessTool {
         page.put("type", "integer");
         page.put("description", "页码，从1开始");
         page.put("default", 1);
+        page.put("minimum", 1);
         properties.put("page", page);
 
         Map<String, Object> size = new HashMap<>();
@@ -97,12 +98,7 @@ public class ReturnOrderListTool extends AbstractBusinessTool {
             return buildSimpleResult("当前没有退货单记录。如需创建退货, 可以说「创建退货单」。",
                     Map.of("content", Collections.emptyList(), "totalElements", 0));
         }
-        return buildPageResult(
-                result.getContent() != null ? result.getContent() : Collections.emptyList(),
-                total,
-                result.getTotalPages() != null ? result.getTotalPages() : 0,
-                page
-        );
+        return buildPageResult(result.getContent() != null ? result.getContent() : Collections.emptyList(), result);
     }
 
     /** spec §8.2 只读查询, 无副作用 */

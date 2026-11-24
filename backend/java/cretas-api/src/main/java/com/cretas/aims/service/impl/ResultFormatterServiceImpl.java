@@ -217,6 +217,7 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
         List<Map<String, Object>> content = getList(data, "content");
         Integer total = getInteger(data, "totalElements");
         Integer currentPage = getInteger(data, "currentPage");
+        if (currentPage == null) currentPage = getInteger(data, "page");
         Integer totalPages = getInteger(data, "totalPages");
 
         if (content == null || content.isEmpty()) {

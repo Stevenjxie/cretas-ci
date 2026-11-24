@@ -513,7 +513,7 @@ class SupplierComparisonStreamingContractTest {
                             .sessionId(StreamingFixture.SESSION).build());
 
             assertThat(response.getStatus()).isEqualTo("PAGINATION_REFUSED");
-            assertThat(response.getMessage()).contains("不可用");
+            assertThat(response.getMessage()).isEqualTo("这页数据翻不了，请重新问一次。");
             verifyNoInteractions(fixture.toolDispatch);
         } finally {
             fixture.close();

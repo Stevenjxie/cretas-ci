@@ -174,12 +174,10 @@ public class ShipmentQueryTool extends AbstractBusinessTool {
                 mapStatus(status), dateFrom, dateTo, page, size);
 
         // 构建分页结果
-        Map<String, Object> result = buildPageResult(
-                pageResult.getContent(),
-                pageResult.getTotalElements(),
-                pageResult.getTotalPages(),
-                page
-        );
+        Map<String, Object> result = new HashMap<>();
+        result.put("content", pageResult.getContent());
+        result.put("totalElements", pageResult.getTotalElements());
+        addPageResult(result, pageResult, 0);
 
         // 添加查询条件摘要
         Map<String, Object> queryConditions = new HashMap<>();

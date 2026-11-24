@@ -130,12 +130,7 @@ public class AlertListTool extends AbstractBusinessTool {
         List<EquipmentAlertDTO> content = pageResponse.getContent();
 
         // 构建返回结果
-        Map<String, Object> result = buildPageResult(
-                content != null ? content : Collections.emptyList(),
-                pageResponse.getTotalElements() != null ? pageResponse.getTotalElements() : 0L,
-                pageResponse.getTotalPages() != null ? pageResponse.getTotalPages() : 0,
-                page
-        );
+        Map<String, Object> result = buildPageResult(content != null ? content : Collections.emptyList(), pageResponse);
 
         // 添加查询条件摘要
         Map<String, Object> queryConditions = new HashMap<>();
