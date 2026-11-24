@@ -13,7 +13,9 @@ from smartbi.services.question_chart import (
 from smartbi.tests.test_question_chart import _sales_df
 
 _LLM_WRONG = "按销售金额看，产品A占 65.0%，排第一；产品B占 20.0%。"
-_QUESTION = "各产品的销售额占比是多少？"
+# Generic share reconciliation retains its tolerance and verbatim behavior.
+# Explicit product revenue shares have their own presentation in test_question_share_presentation.
+_QUESTION = "各产品的金额占比是多少？"
 
 
 def _share_chart(df=None):

@@ -46,7 +46,9 @@ from services.insight_dimensions import (
 )
 from services.insight_generator import InsightGenerator
 from smartbi.services.insights.llm_client import StreamCompletion
-from smartbi.services.question_chart import explicitly_requested_metrics
+from smartbi.services.question_chart import (
+    PRODUCT_SHARE_CACHE_VERSION, explicitly_requested_metrics, is_product_revenue_share, product_revenue_share_month,
+)
 from smartbi.services.insight_price_visibility import (
     OPERATING_MEASURE, can_view_insight_prices, contains_amount, contains_amount_label, redact_amounts,
     restricted_chat_scope,
@@ -1416,6 +1418,7 @@ async def _general_analysis(
         query=request.effective_query,
         data=request.data,
         context=analysis_context,
+        **({"share_version": PRODUCT_SHARE_CACHE_VERSION} if is_product_revenue_share(request.effective_query) else {}),
     ) if use_legacy_cache else None
     cached = _chat_cache_get(cache_key)
     if cached is not None:
@@ -1772,7 +1775,7 @@ async def _general_analysis(
 
                 if any(is_rate_column(str(column)) for column in df.columns) or requested_metric_patterns(query):
                     charts = _build_charts_for_query(query, df, data)
-                charts = _prefer_question_chart(query, df, charts)
+                charts = _prefer_question_chart(query, df, charts, locale=locale)
                 charts, missing_chart = guard_requested_chart_metrics(query, charts)
                 answer, _ = _reconcile_answer_with_question_chart(answer, charts)
                 grounding_frame = df
@@ -1797,7 +1800,7 @@ async def _general_analysis(
                 answer, charts = original_answer, []
                 grounding_failed = True
         else:
-            charts = _prefer_question_chart(query, df, charts, upload_grounding=False)
+            charts = _prefer_question_chart(query, df, charts, upload_grounding=False, locale=locale)
             answer, _ = _reconcile_answer_with_question_chart(answer, charts)
 
         # Sanitize insights to remove NaN/Infinity before JSON serialization
@@ -1870,6 +1873,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
     from smartbi.agent.synthesis_router import match_factory_synthesis
 
     user_question = (request.effective_query or "").strip()
+    product_share = is_product_revenue_share(user_question)
     production_synthesis = (validated_upload_id is None and not request.data and request.allow_tenant_data_fallback
                             and match_factory_synthesis(user_question)
                             and await is_factory_synthesis(trusted_factory_id))
@@ -2352,7 +2356,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     # (matched_code stays None until first call).
                     if matched_code is None:
                         matched_code = await match_template_hybrid(user_q, pool)
-                    if matched_code:
+                    if matched_code and not (product_share and product_revenue_share_month(user_q) is not None):
                         # Factory-scoped load
                         from smartbi.services.materialized_analytics.persistence import (
                             load_materialization_results
@@ -3508,6 +3512,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                         _lac_svc = LlmAnswerCache(_lac_pool)
                         _llm_cache_hit = await _lac_svc.get(
                             _session_factory_id, _normalized_q, upload_id, upload_grounding=upload_grounding,
+                            product_share=product_share,
                         )
                         if _llm_cache_hit:
                             logger.info(
@@ -3584,7 +3589,8 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                              (data, prompt, system_role, upload_id,
                               *(("upload-grounding-v8",) if upload_grounding else ()),
                               trusted_session_user_id if chat_session_parent else None,
-                              *(("upload-language-v6",) if upload_grounding and locale != DEFAULT_AI_LOCALE else ())),
+                              *(("upload-language-v6",) if upload_grounding and locale != DEFAULT_AI_LOCALE else ()),
+                              *((PRODUCT_SHARE_CACHE_VERSION,) if product_share else ())),
                              prompt_version="chat-general-sse-v3" if upload_grounding else "chat-general-sse-v1",
                              model_version="insights-routing-v1",
                              question=request.effective_query)
@@ -3801,6 +3807,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                             _norm_q_fb = normalize_for_match(request.effective_query)
                             _cache_fallback = await _LAC_FB(_fb_pool).get(
                                 _session_factory_id, _norm_q_fb, upload_id, upload_grounding=upload_grounding,
+                                product_share=product_share,
                             )
                     except Exception as _fb_err:
                         logger.warning(f"[stream] cache fallback lookup failed: {_fb_err}")
@@ -3934,10 +3941,10 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                 elif _question_chart_upload_id is not None:
                     charts = await _prefer_question_chart_for_upload(
                         query, df, charts, _question_chart_upload_id, trusted_factory_id,
-                        upload_grounding=upload_grounding,
+                        upload_grounding=upload_grounding, locale=locale,
                     )
                 else:
-                    charts = _prefer_question_chart(query, df, charts, upload_grounding=upload_grounding)
+                    charts = _prefer_question_chart(query, df, charts, upload_grounding=upload_grounding, locale=locale)
                 if upload_grounding:
                     charts, missing_chart = guard_requested_chart_metrics(query, charts)
             except Exception:
@@ -3946,6 +3953,10 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
 
             # 问题 51: 文字结论必须和图同源。图表口径可能改写结论，因此这类问题先完成核对。
             full_text, _answer_corrected = _reconcile_answer_with_question_chart(full_text, charts)
+            formatted_share = next((chart["question_chart"]["display_answer"] for chart in charts
+                                    if chart.get("question_chart", {}).get("display_answer")), None)
+            if formatted_share and locale != DEFAULT_AI_LOCALE:
+                answer_names.update(point["name"] for point in charts[0]["option"]["series"][0]["data"])
 
             # 味美 11-19 复测: 「全月一共多少卷」答成最大品类的 52 (总数 133)。提示词里已写明合计, 小模型
             # 仍会答错, 所以最终回答里没有代码算的合计就换掉那一句 (done.answer + answer_corrected)。
@@ -4088,10 +4099,11 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                 try:
                     if _guard_warning:
                         raise AnswerLanguageError
-                    full_text = await localize_answer(
-                        plain_model_answer(full_text), locale, cache_scope, insight_gen._call_llm_stream_text,
-                        names=answer_names,
-                    )
+                    if full_text != formatted_share:
+                        full_text = await localize_answer(
+                            plain_model_answer(full_text), locale, cache_scope, insight_gen._call_llm_stream_text,
+                            names=answer_names,
+                        )
                 except AnswerLanguageError:
                     yield verified_upload_fallback()
                     return
@@ -4139,6 +4151,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                             charts=charts,
                             warning=_guard_warning,
                             upload_grounding=upload_grounding,
+                            product_share=product_share,
                         ))
                 except Exception as _lac_w_err:
                     logger.warning(f"[llm-cache] writeback failed (non-fatal): {_lac_w_err}")
@@ -4876,11 +4889,11 @@ async def multi_dimension_analysis_stream(request: MultiDimensionRequest, http_r
 
 
 def _prefer_question_chart(query: Optional[str], df, charts: List[Dict[str, Any]], *,
-                           upload_grounding: bool = True) -> List[Dict[str, Any]]:
+                           upload_grounding: bool = True, locale: str = DEFAULT_AI_LOCALE) -> List[Dict[str, Any]]:
     """问题点名了维度时返回 [按问题现算的那张图]; 认不出就原样返回 charts。"""
     try:
         from smartbi.services.question_chart import build_question_chart, guard_requested_chart_metrics
-        qchart = build_question_chart(query or "", df)
+        qchart = build_question_chart(query or "", df, **({"locale": locale} if locale != DEFAULT_AI_LOCALE else {}))
     except Exception as exc:  # 出图失败不影响文字答案
         logger.warning(f"[question-chart] build failed (keep generic charts): {exc}")
         return charts
@@ -4908,7 +4921,7 @@ def _reconcile_answer_with_question_chart(answer: str, charts: List[Dict[str, An
 async def _prefer_question_chart_for_upload(
     query: Optional[str], sample_df, charts: List[Dict[str, Any]],
     upload_id: int, factory_id: str,
-    *, upload_grounding: bool = True,
+    *, upload_grounding: bool = True, locale: str = DEFAULT_AI_LOCALE,
 ) -> List[Dict[str, Any]]:
     """同 _prefer_question_chart, 但 sample_df 只是样本: 数在库里对整份上传汇总。"""
     try:
@@ -4920,6 +4933,7 @@ async def _prefer_question_chart_for_upload(
         async with pool.acquire() as conn:
             qchart = await build_question_chart_for_upload(
                 conn, upload_id, factory_id, query or "", sample_df,
+                **({"locale": locale} if locale != DEFAULT_AI_LOCALE else {}),
             )
     except Exception as exc:  # 出图失败不影响文字答案
         logger.warning(f"[question-chart] upload aggregate failed (keep generic charts): {exc}")

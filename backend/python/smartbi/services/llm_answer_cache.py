@@ -22,12 +22,14 @@ from typing import Any, Optional
 
 import asyncpg
 
+from smartbi.services.question_chart import PRODUCT_SHARE_CACHE_VERSION
+
 logger = logging.getLogger(__name__)
 ANSWER_CACHE_VERSION = "chat-general-answer-v7"
 
 
 def compute_cache_key(factory_id: str, normalized_q: str, upload_id: Optional[int], *,
-                      upload_grounding: bool = True) -> str:
+                      upload_grounding: bool = True, product_share: bool = False) -> str:
     """Deterministic SHA256 over normalized inputs.
 
     Returns 64-char hex (full SHA256). Inputs joined with '|' which is rare
@@ -39,6 +41,7 @@ def compute_cache_key(factory_id: str, normalized_q: str, upload_id: Optional[in
         (factory_id or "").strip(),
         (normalized_q or "").strip().lower(),  # lowered to match more variations
         str(upload_id or 0),
+        *([PRODUCT_SHARE_CACHE_VERSION] if product_share else []),
     ]
     raw = "|".join(parts).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()
@@ -56,6 +59,7 @@ class LlmAnswerCache:
 
     async def get(
         self, factory_id: str, normalized_q: str, upload_id: Optional[int], *, upload_grounding: bool = True,
+        product_share: bool = False,
     ) -> Optional[dict[str, Any]]:
         """Lookup. Returns dict {answer_text, charts, warning} or None.
 
@@ -75,7 +79,8 @@ class LlmAnswerCache:
         if not factory_id or not normalized_q:
             LLM_CACHE_LOOKUP.labels(outcome='miss').inc()
             return None
-        key = compute_cache_key(factory_id, normalized_q, upload_id, upload_grounding=upload_grounding)
+        key = compute_cache_key(factory_id, normalized_q, upload_id, upload_grounding=upload_grounding,
+                                product_share=product_share)
         try:
             async with self._pool.acquire() as conn:
                 async with conn.transaction():
@@ -128,7 +133,7 @@ class LlmAnswerCache:
         answer_text: str,
         charts: Optional[list] = None,
         warning: Optional[str] = None,
-        *, upload_grounding: bool = True,
+        *, upload_grounding: bool = True, product_share: bool = False,
     ) -> None:
         """Write a new cache entry. ON CONFLICT updates the answer + resets TTL."""
         from smartbi.services.smartbi_metrics import LLM_CACHE_WRITE
@@ -139,7 +144,8 @@ class LlmAnswerCache:
         if len(answer_text.strip()) < 30:
             LLM_CACHE_WRITE.labels(outcome='skipped_short').inc()
             return
-        key = compute_cache_key(factory_id, normalized_q, upload_id, upload_grounding=upload_grounding)
+        key = compute_cache_key(factory_id, normalized_q, upload_id, upload_grounding=upload_grounding,
+                                product_share=product_share)
         try:
             async with self._pool.acquire() as conn:
                 # Apr 27 2026 (F11 fix): set GUC for RLS tenant_isolation

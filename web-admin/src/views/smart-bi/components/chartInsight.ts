@@ -31,6 +31,7 @@
 
 import { i18n } from '@/i18n';
 import { defaultLocale, localeChain } from '@/i18n/localeRegistry';
+import { requestLanguage } from '@/i18n/network';
 
 // ============================================================
 // Contracts (locked — mirrors plan U2 §契约)
@@ -262,6 +263,9 @@ function isPctMetric(meta: ChartMeta): boolean {
 function fmtValue(format: InsightFormat, v: number, meta: ChartMeta, pointUnit?: string): string {
   const { t, decimal, amount, unit, quantity, grouped, localizedAmount, preserve } = format;
   if (isPctMetric(meta)) return t('percent', { number: decimal(v, 1) });
+  if (!preserve && !pointUnit && FINANCE_METRICS.has(meta.yMetric) && meta.unit === '万元') {
+    return t('yuanRounded', { number: grouped(v * 10_000, 0, 2), unit: 'CNY' });
+  }
   if (isMoneyMetric(meta)) {
     const money = t('money', { number: amount(v) });
     return pointUnit ? t('per', { amount: money, unit: unit(pointUnit) }) : money;
@@ -937,6 +941,14 @@ export function buildChartInsight(
   if (!chart?.meta) return null;
 
   const ct = chart.chartType?.toLowerCase() ?? '';
+  const first = chart.config?.series?.[0]?.data?.[0];
+  if (isAskChart(chart.meta) && first && typeof first === 'object' && 'questionShareFinding' in first) {
+    const { questionShareFinding, name } = first as { questionShareFinding?: unknown; name?: unknown };
+    if (typeof questionShareFinding === 'string' && typeof name === 'string') {
+      if (!permissions.canViewFinance) return null;
+      return finish(questionShareFinding, insightFormat(locale).t('inspectDetails', { label: name }));
+    }
+  }
 
   // FLOW family：漏斗 / 桑基（环节接环节）
   if (chart.flow || ct === 'funnel' || ct === 'sankey') {
@@ -1246,6 +1258,7 @@ interface Tier2Request {
   factory_id: string;
   series_values: number[];
   series_labels: string[];
+  series_unit?: '万元';
 }
 
 interface Tier2ResponseData {
@@ -1353,6 +1366,7 @@ export async function fetchTier2Insight(
       factory_id: factoryId,
       series_values: seriesValues,
       series_labels: seriesLabels,
+      ...(meta.unit === '万元' && requestLanguage() !== defaultLocale && { series_unit: meta.unit }),
     };
 
     // Auth header — same pattern as getPythonAuthHeaders() in common.ts

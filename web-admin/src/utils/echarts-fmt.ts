@@ -37,6 +37,16 @@ const ANIM_REGISTRY: Record<string, (idx: number) => number> = {
 
 // ---- Formatter registry ----
 const FMT_REGISTRY: Record<string, (...args: unknown[]) => string> = {
+  question_share_label: (p: unknown) => {
+    const param = p as EChartsParam;
+    const point = param.data as { shareText?: string; amountText?: string } | undefined;
+    return [param.name, point?.shareText || point?.amountText].filter(Boolean).join('\n');
+  },
+  question_share_tooltip: (p: unknown) => {
+    const param = p as EChartsParam;
+    const point = param.data as { shareText?: string; amountText?: string } | undefined;
+    return [param.name, point?.amountText, point?.shareText].filter(Boolean).join('\n');
+  },
   thousands_sep: (v: unknown) => {
     const num = typeof v === 'number' ? v : Number(v);
     if (typeof num !== 'number' || isNaN(num)) return v == null ? '-' : String(v);

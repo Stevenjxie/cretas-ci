@@ -17,7 +17,10 @@ from __future__ import annotations
 
 import math
 import re
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Dict, Iterable, List, Optional, Tuple
+
+from common.ai_output_language import DEFAULT_AI_LOCALE
 
 # 问题里的说法 → 语义维度
 _QUERY_DIM_WORDS: List[Tuple[str, Tuple[str, ...]]] = [
@@ -54,6 +57,70 @@ _COST_COLUMN_WORDS = ("销售成本", "成本")
 _NOT_MEASURE_WORDS = ("单价", "价格", "单位", "币种", "率", "%")
 
 _SHARE_WORDS = ("占比", "份额", "构成", "比例", "比重", "分布", "结构")
+_REVENUE = re.compile(r"销售额|销售金额|销售收入|营收|营业额|营业收入|\b(?:sales|revenue|vendite|fatturato|ricavi)\b", re.I)
+PRODUCT_SHARE_CACHE_VERSION = "share-v2"
+_SHARE_MONTH_NAMES = {
+    "en": "january february march april may june july august september october november december".split(),
+    "it": "gennaio febbraio marzo aprile maggio giugno luglio agosto settembre ottobre novembre dicembre".split(),
+}
+_SHARE_MONTHS = {name: index for names in _SHARE_MONTH_NAMES.values() for index, name in enumerate(names, 1)}
+_EN_MONTH = "|".join(_SHARE_MONTH_NAMES["en"])
+_IT_MONTH = "|".join(_SHARE_MONTH_NAMES["it"])
+_EN_SALES = r"(?:sales revenue|sales|revenue)"
+_EN_SHARE = r"(?:share|percentage|breakdown|composition)"
+_IT_SALES = r"(?:vendite|fatturato|ricavi)"
+_PRODUCT_SHARE_QUESTIONS = (
+    re.compile(
+        r"(?:(?P<month>1[0-2]|0?[1-9])\s*月(?:份)?[，,：:\s]*)?"
+        r"(?:各个?|每个|全部|所有)\s*产品\s*(?:的\s*)?(?:销售额|销售金额|销售收入|营收|营业额|营业收入)"
+        r"\s*(?:的\s*)?(?:占比|构成|份额|比例)(?:\s*(?:是)?多少)?"
+        r"(?:\s*[（(]\s*(?P<end_month>1[0-2]|0?[1-9])\s*月(?:份)?\s*[）)])?"
+        r"(?:[？?，,。\s]*(?:请\s*)?(?:用图表展示|用图展示|画饼图|画环形图|用饼图展示))?[？?。.!！\s]*"
+    ),
+    re.compile(
+        rf"(?:(?:in|for)\s+(?P<month>{_EN_MONTH})[,\s]+)?"
+        rf"(?:(?:what (?:is|was) (?:the )?)?{_EN_SALES} {_EN_SHARE} (?:by product|(?:for|of) (?:each product|every product|all products))"
+        rf"|(?:what (?:is|was) (?:the )?)?{_EN_SHARE} of {_EN_SALES} (?:by product|(?:for|of) (?:each product|every product|all products))"
+        rf"|what {_EN_SHARE} of {_EN_SALES} does (?:each|every) product account for"
+        rf"|(?:what (?:is|was) )?(?:each|every) product['’]s (?:{_EN_SHARE} of {_EN_SALES}|{_EN_SALES} {_EN_SHARE}))"
+        rf"(?:\s+(?:in|for)\s+(?P<end_month>{_EN_MONTH}))?"
+        r"(?:[,.?\s]+(?:please )?(?:show|draw|plot)(?: it| this)? (?:as |in |with )?(?:a |the )?(?:pie chart|doughnut chart|donut chart|chart))?[.?!\s]*",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        rf"(?:(?:a|in|per)\s+(?P<month>{_IT_MONTH})[,\s]+)?"
+        rf"(?:(?:qual (?:è|era) )?(?:la )?(?:quota|percentuale|ripartizione|composizione) "
+        rf"(?:delle |del |dei |di )?{_IT_SALES} (?:per prodotto|(?:di|per) (?:ogni|ciascun) prodotto|di tutti i prodotti))"
+        rf"(?:\s+(?:a|in|per)\s+(?P<end_month>{_IT_MONTH}))?"
+        r"(?:[,.?\s]+(?:per favore[, ]+)?(?:mostra(?:lo|la)?|disegna|visualizza) (?:in |con )?un grafico(?: a torta| ad anello)?)?[.?!\s]*",
+        re.IGNORECASE,
+    ),
+)
+
+
+def _product_share_match(query: str) -> Optional[re.Match]:
+    for pattern in _PRODUCT_SHARE_QUESTIONS:
+        match = pattern.fullmatch((query or "").strip())
+        if match and not (match["month"] and match["end_month"]):
+            return match
+    return None
+
+
+def is_product_revenue_share(query: str) -> bool:
+    """Match only a complete, standalone request for revenue share across all products."""
+    return _product_share_match(query) is not None
+
+
+def product_revenue_share_month(query: str) -> Optional[int]:
+    match = _product_share_match(query)
+    if not match:
+        return None
+    month = match["month"] or match["end_month"]
+    if month:
+        return int(month) if month.isdecimal() else _SHARE_MONTHS[month.casefold()]
+    return None
+
+
 _MONTH_RE = re.compile(r"(?<![\d年-])(1[0-2]|0?[1-9])\s*月(?:份)?(?!\s*\d{1,2}\s*[日号])")
 _DATE_COLUMN_WORDS = ("日期", "时间", "date", "Date", "月份")
 
@@ -521,16 +588,17 @@ def plan_question_chart(query: str, sample_df) -> Optional[Dict[str, Any]]:
     """
     if sample_df is None or getattr(sample_df, "empty", True) or not query:
         return None
-    semantic = asked_dimension(query)
+    product_share = is_product_revenue_share(query)
+    semantic = "product" if product_share else asked_dimension(query)
     if not semantic:
         return None
     dim_col = dimension_column([str(c) for c in sample_df.columns], semantic)
     if not dim_col:
         return None
     measure = _measure_column(sample_df, query)
-    if not measure:
+    if not measure or (product_share and not _REVENUE.search(measure)):
         return None
-    month = asked_month(query)
+    month = product_revenue_share_month(query) if product_share else asked_month(query)
     date_col = _date_column(sample_df) if month is not None else None
     if month is not None and not date_col:
         return None
@@ -540,13 +608,114 @@ def plan_question_chart(query: str, sample_df) -> Optional[Dict[str, Any]]:
         "measure": measure,
         "month": month,
         "date_column": date_col,
-        "wants_share": any(w in query for w in _SHARE_WORDS),
+        "wants_share": product_share or any(w in query for w in _SHARE_WORDS),
+        **({"product_share": True} if product_share else {}),
     }
 
 
+def _share_number(value: Decimal, digits: int, locale: str, *, group: bool = False) -> str:
+    text = format(value, f"{',' if group else ''}.{digits}f")
+    return text.translate(str.maketrans(",.", ".,")) if locale == "it-IT" else text
+
+
+def _product_share_chart(plan: dict, groups: list, year: Optional[int], rows: int, locale: str) -> Optional[dict]:
+    pairs = sorted(((str(label), Decimal(str(value))) for label, value in groups
+                    if label is not None and str(label).strip() and math.isfinite(value)),
+                   key=lambda pair: pair[1], reverse=True)
+    if not pairs or is_unit_category(plan["dimension"]):
+        return None
+    measure = plan["measure"]
+    total = sum(value for _, value in pairs)
+    has_share = total > 0 and all(value >= 0 for _, value in pairs)
+    unit_match = re.search(r"[（(]\s*(万元|元|CNY)\s*[）)]\s*$|(?<![亿千百十万])(万元)$", measure, re.I)
+    unit = next((unit for unit in unit_match.groups() if unit), "") if unit_match else ""
+    scale = 10_000 if unit == "万元" and locale != DEFAULT_AI_LOCALE else 1
+    if unit and locale != DEFAULT_AI_LOCALE:
+        unit = "CNY"
+    digits = 0 if scale > 1 and all(value * scale == (value * scale).to_integral_value()
+                                  for _, value in pairs) else 2
+
+    def percentage(value: Decimal) -> Decimal:
+        return (value / total * 100).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+
+    points = []
+    for name, value in pairs:
+        pct = percentage(value) if has_share else None
+        amount = _share_number(value * scale, digits, locale, group=True)
+        points.append({"name": name, "value": float(value),
+                       "shareText": f"{_share_number(pct, 1, locale)}%" if pct is not None else "",
+                       "amountText": f"{amount} {unit}" if unit else amount})
+    title, no_share, rounding, rest = {
+        "zh-CN": (f"各产品{measure}占比", "销售额含负值或合计为零，未计算占比。",
+                  "各项占比四舍五入后，合计可能偏离 100.0%。", "其余 {count} 项合计占 {share}"),
+        "en-US": ("Sales share by product", "Shares are unavailable when sales include negative values or total zero.",
+                  "Rounding can make the shares add up to a value other than 100.0%.",
+                  "The remaining {count} products account for {share}"),
+        "it-IT": ("Quota delle vendite per prodotto", "Le quote non sono calcolabili con valori negativi o con un totale pari a zero.",
+                  "Per effetto dell’arrotondamento, la somma delle quote può differire dal 100,0%.",
+                  "Gli altri {count} prodotti rappresentano il {share}"),
+    }[locale]
+    if not has_share:
+        title = {"zh-CN": "各产品销售额", "en-US": "Sales by product", "it-IT": "Vendite per prodotto"}[locale]
+    if year and plan.get("month"):
+        title = f"{year}-{plan['month']:02d} · {title}"
+    separator, end = ("；", "。") if locale == DEFAULT_AI_LOCALE else ("; ", ".")
+
+    def detail(point: dict) -> str:
+        share = point["shareText"]
+        amount = point["amountText"]
+        name = point["name"]
+        if not share:
+            return f"{name} · {amount}"
+        if locale == DEFAULT_AI_LOCALE:
+            return f"{name}占 {share}（{amount}）"
+        return f"{name} · {share} ({amount})"
+
+    parts = [detail(point) for point in points[:2]]
+    if has_share and len(points) > 2:
+        rest_pct = _share_number(percentage(sum(value for _, value in pairs[2:])), 1, locale)
+        parts.append(rest.format(count=len(points) - 2, share=f"{rest_pct}%"))
+    prefix = f"按{measure}看，" if locale == DEFAULT_AI_LOCALE else f"{title} · "
+    if year and plan.get("month") and locale == DEFAULT_AI_LOCALE:
+        prefix = f"{year}年{plan['month']}月{prefix}"
+    answer = prefix + separator.join(parts) + end
+    displayed = [value for _, value in pairs[:2]]
+    if len(pairs) > 2:
+        displayed.append(sum(value for _, value in pairs[2:]))
+    note = no_share if not has_share else (
+        rounding if sum(percentage(value) for _, value in pairs) != 100
+        or sum(percentage(value) for value in displayed) != 100 else ""
+    )
+    if note:
+        answer += f"\n\n{note}"
+    points[0]["questionShareFinding"] = detail(points[0]) + end + (f" {note}" if note else "")
+    pie = has_share and len(points) <= PIE_MAX_SLICES
+    chart_type = "pie" if pie else "bar"
+    series = {"name": measure, "type": chart_type, "data": points if pie else points[:BAR_MAX_BARS],
+              "label": {"show": True, "formatter": "__FMT__question_share_label"}}
+    option = {"title": {"text": title, "left": "center"}, "series": [series],
+              "tooltip": {"trigger": "item", "renderMode": "richText", "formatter": "__FMT__question_share_tooltip"}}
+    if pie:
+        series.update(radius=["38%", "66%"], center=["50%", "48%"], stillShowZeroSum=False)
+        option["legend"] = {"type": "scroll", "bottom": 0}
+    else:
+        series["label"]["position"] = "top"
+        option.update(xAxis={"type": "category", "data": [point["name"] for point in series["data"]]},
+                      yAxis={"type": "value", "name": measure},
+                      grid={"left": "3%", "right": "4%", "bottom": "3%", "containLabel": True})
+    return {"type": chart_type, "title": title, "option": option, "question_chart": {
+        "dimension": plan["dimension"], "measure": measure, "month": plan.get("month"), "year": year,
+        "rows": rows, "groups": len(pairs), "total": float(total), "display_answer": answer,
+        "shares": [{"label": label, "value": float(value), "pct": float(value / total * 100) if has_share else None}
+                   for label, value in pairs],
+    }}
+
+
 def chart_from_groups(plan: Dict[str, Any], groups: List[Tuple[str, float]],
-                      year: Optional[int], rows: int) -> Optional[Dict[str, Any]]:
+                      year: Optional[int], rows: int, *, locale: str = DEFAULT_AI_LOCALE) -> Optional[Dict[str, Any]]:
     """按口径和分组合计出图；少于 2 组 (画不出对比) 返回 None。"""
+    if plan.get("product_share"):
+        return _product_share_chart(plan, groups, year, rows, locale)
     pairs = [(str(k), round(float(v), 2)) for k, v in groups if k is not None and v]
     pairs.sort(key=lambda p: p[1], reverse=True)
     if not meaningful_chart_category(plan["dimension"], (label for label, _ in pairs)):
@@ -620,7 +789,7 @@ def chart_from_groups(plan: Dict[str, Any], groups: List[Tuple[str, float]],
     }
 
 
-def build_question_chart(query: str, df) -> Optional[Dict[str, Any]]:
+def build_question_chart(query: str, df, *, locale: str = DEFAULT_AI_LOCALE) -> Optional[Dict[str, Any]]:
     """df 就是全量数据时用 (非流式接口 / 前端直接传了数据)：pandas 现算。"""
     plan = plan_question_chart(query, df)
     if not plan:
@@ -633,7 +802,7 @@ def build_question_chart(query: str, df) -> Optional[Dict[str, Any]]:
     grouped = (scope.dropna(subset=[plan["dimension"]])
                .groupby(plan["dimension"], sort=False)[plan["measure"]].sum(min_count=1)
                .dropna())
-    return chart_from_groups(plan, list(grouped.items()), year, len(scope))
+    return chart_from_groups(plan, list(grouped.items()), year, len(scope), locale=locale)
 
 
 _NUMERIC_TEXT_RE = r"^\s*-?[0-9]+(\.[0-9]+)?\s*$"
@@ -641,7 +810,7 @@ _ISO_MONTH_PREFIX_RE = re.compile(r"^\d{4}-\d{2}")
 
 
 async def build_question_chart_for_upload(conn, upload_id: int, factory_id: str,
-                                          query: str, sample_df) -> Optional[Dict[str, Any]]:
+                                          query: str, sample_df, *, locale: str = DEFAULT_AI_LOCALE) -> Optional[Dict[str, Any]]:
     """上传数据在库里：口径看样本，数在 SQL 里对整份上传汇总 (只读，带 factory_id)。"""
     plan = plan_question_chart(query, sample_df)
     if not plan:
@@ -683,8 +852,9 @@ async def build_question_chart_for_upload(conn, upload_id: int, factory_id: str,
         """,
         *params,
     )
-    groups = [(r["label"], float(r["total"])) for r in rows if r["total"] is not None]
-    return chart_from_groups(plan, groups, year, sum(int(r["n"]) for r in rows))
+    groups = [(r["label"], r["total"] if plan.get("product_share") else float(r["total"]))
+              for r in rows if r["total"] is not None]
+    return chart_from_groups(plan, groups, year, sum(int(r["n"]) for r in rows), locale=locale)
 
 
 def _chart_type_from_option(option: Any) -> Optional[str]:
@@ -740,6 +910,15 @@ def adapt_category_distribution(payload: Dict[str, Any], query: str) -> Dict[str
     shares: List[Any] = raw_shares if isinstance(raw_shares, list) else []
     primary = _primary_dim_of(data, all_dims, shares)
     asked_label = DIM_LABELS.get(semantic, semantic)
+
+    if (target and is_product_revenue_share(query) and _REVENUE.search(measure)
+            and product_revenue_share_month(query) is None):
+        groups = [(row.get("label"), row["total"]) for row in all_dims.get(target, [])
+                  if isinstance(row, dict) and row.get("total") is not None]
+        chart = chart_from_groups({"dimension": target, "measure": measure, "product_share": True}, groups, None, 0)
+        if chart:
+            return {**payload, "answer": chart["question_chart"]["display_answer"], "charts": [chart],
+                    "data": {**data, "primary_dim": target}}
 
     if not target:
         if primary:
@@ -831,6 +1010,8 @@ _UNIFORM_PCT_RE = re.compile(r"(?:均为|均是|都是|都为|皆为|均占|都�
 
 def chart_conclusion(qc: Dict[str, Any]) -> Optional[str]:
     """由 question_chart 元数据 (和图同一份数) 写一句结论；数据不足返回 None。"""
+    if display := qc.get("display_answer"):
+        return display
     shares = qc.get("shares") or []
     if len(shares) < 2:
         return None
@@ -870,6 +1051,8 @@ def reconcile_answer_with_chart(answer: str, chart: Optional[Dict[str, Any]]) ->
     if not chart or not isinstance(chart, dict):
         return answer, False
     qc = chart.get("question_chart")
+    if isinstance(qc, dict) and (display := qc.get("display_answer")):
+        return display, display != answer
     if not isinstance(qc, dict) or answer_matches_chart(answer, qc):
         return answer, False
     conclusion = chart_conclusion(qc)

@@ -94,6 +94,7 @@ class ChartInsightContext:
     series_labels: List[str] = field(default_factory=list)
     data_version: str = ""   # Optional source snapshot and requested date range
     locale: str = DEFAULT_AI_LOCALE
+    series_unit: str = ""
 
 
 @dataclass
@@ -528,9 +529,11 @@ _STAT_PREFIX_RE = re.compile(
 )
 _STAT_SUFFIX_RE = re.compile(
     r"\s*(?:[%％‰]|[万亿]?元|倍|件|箱|吨|公斤|个(?:月|季度)?|天"
-    r"|(?:kg|yuan|euros?|dollars?|times|volte|units?|unità|boxes|scatole|days?|giorni)\b)", re.I,
+    r"|(?:kg|CNY|yuan|euros?|dollars?|times|volte|units?|unità|boxes|scatole|days?|giorni)\b)", re.I,
 )
 _AMBIGUOUS_RATIO_RE = re.compile(r"\b(?:times (?:more|higher)|volte in più)\b", re.IGNORECASE)
+_YUAN_SUFFIX = re.compile(r"\s*CNY\b", re.I)
+_WAN_MULTIPLICATION = re.compile(r"[×x*]\s*10[.,]?000\s*CNY\b", re.I)
 
 
 def _prose_number_context(prose: str, labels: List[str], locale: str = DEFAULT_AI_LOCALE) -> tuple[List[re.Match[str]], Dict[int, str]]:
@@ -660,6 +663,10 @@ def _validate_claims(
     full_prose = " ".join(prose_fields)
     if ctx.locale != DEFAULT_AI_LOCALE and _AMBIGUOUS_RATIO_RE.search(full_prose):
         return None
+    scaled_yuan = (ctx.series_unit == "万元" and ctx.locale != DEFAULT_AI_LOCALE
+                   and ctx.permission_tier != "finance_hidden")
+    if scaled_yuan and _WAN_MULTIPLICATION.search(full_prose):
+        return None
 
     # --- Gate: every statistic in the prose must anchor to a TRUE recomputed stat ---
     # (Fable MF1: validate against the full arithmetic closure of the series, not just the
@@ -681,8 +688,10 @@ def _validate_claims(
         if ctx.locale != DEFAULT_AI_LOCALE and char_pos and full_prose[char_pos - 1] in {"-", "−"}:
             num_val = -num_val
 
-        candidates = _truth_candidates(num_val, ctx, tolerance_pct, tolerance_ratio)
-        if ctx.x_dim == "time" and infer_sign_from_prose(full_prose, char_pos, locale=ctx.locale) is False:
+        yuan_claim = scaled_yuan and _YUAN_SUFFIX.match(full_prose, match.end())
+        candidates = _truth_candidates(num_val / 10_000 if yuan_claim else num_val,
+                                       ctx, tolerance_pct, tolerance_ratio, money_only=bool(yuan_claim))
+        if not yuan_claim and ctx.x_dim == "time" and infer_sign_from_prose(full_prose, char_pos, locale=ctx.locale) is False:
             growth = recompute_claim(None, "growth", ctx.series_values, ctx.series_labels)
             if growth is not None and growth < 0 and abs(num_val + growth) <= tolerance_pct:
                 candidates.append((None, "growth"))
@@ -714,7 +723,7 @@ def _validate_claims(
 
 
 def _truth_candidates(
-    num_val: float, ctx: "ChartInsightContext", tol_pct: float, tol_ratio: float
+    num_val: float, ctx: "ChartInsightContext", tol_pct: float, tol_ratio: float, *, money_only: bool = False,
 ) -> List[tuple]:
     """Return [(entity, stat_type), ...] whose recomputed value ≈ num_val (within tolerance).
 
@@ -729,6 +738,8 @@ def _truth_candidates(
     # B's complement and bypass swap detection. The LLM states each entity's own share directly,
     # so excluding complement costs nothing while keeping the swap gate sound.
     stats = ("share", "ratio") if ctx.permission_tier == "finance_hidden" else ("value", "share", "ratio", "diff")
+    if money_only:
+        stats = () if ctx.permission_tier == "finance_hidden" else ("value", "diff")
     for stat in stats:
         tol = tol_ratio if stat in _RATIO_STAT_TYPES else tol_pct
         for ent in labels:
@@ -736,8 +747,10 @@ def _truth_candidates(
             if tv is not None and abs(num_val - tv) <= tol:
                 cands.append((ent, stat))
             # also accept a fraction form (LLM wrote 0.62 for 62%) for pct stats
-            elif tv is not None and stat not in _RATIO_STAT_TYPES and abs(num_val * 100 - tv) <= tol:
+            elif not money_only and tv is not None and stat not in _RATIO_STAT_TYPES and abs(num_val * 100 - tv) <= tol:
                 cands.append((ent, stat))
+    if money_only:
+        return cands
     agnostic = ("top2_share", "count")
     if ctx.x_dim == "time":
         agnostic = ("top2_share", "growth", "count")  # growth only meaningful for time series
@@ -879,6 +892,8 @@ def _chart_data(ctx: ChartInsightContext) -> dict:
         "series_values": ctx.series_values,
         "series_labels": ctx.series_labels,
         "data_version": ctx.data_version,
+        **({"series_unit": "万元"} if ctx.locale != DEFAULT_AI_LOCALE and ctx.series_unit == "万元"
+           and ctx.permission_tier != "finance_hidden" else {}),
     }
 
 
@@ -1455,6 +1470,12 @@ def _build_insight_prompt(ctx: ChartInsightContext, permission_tier: str) -> str
         "\nFor a ratio, say 'times as high as' or 'pari a ... volte' and avoid ambiguous 'times more'."
         if ctx.locale != DEFAULT_AI_LOCALE else ""
     )
+    currency_instruction = (
+        "\nAbsolute amounts in the statistics are in 万元. Multiply each by 10000 before writing it in prose. "
+        "Use the full amount followed by CNY with the locale’s grouping, for example 1,234,500 CNY (en-US) "
+        "or 1.234.500 CNY (it-IT). Keep any fractional yuan and leave percentages and ratios unchanged."
+        if ctx.series_unit == "万元" and ctx.locale != DEFAULT_AI_LOCALE and permission_tier != "finance_hidden" else ""
+    )
     return f"""请为以下图表生成结构化洞察（JSON格式）。
 
 图表信息：
@@ -1497,4 +1518,4 @@ stat_type 取值范围（必须是以下之一）：
   例：❌"环比下降5.6%" → ✅"比上个月少了5.6%"
   例：❌"客单价承压" → ✅"每位客人平均花得少了"
 - 不用英文缩写。
-- 短句口语化，直接说该干什么，不只罗列数字。{ratio_instruction}"""
+- 短句口语化，直接说该干什么，不只罗列数字。{ratio_instruction}{currency_instruction}"""

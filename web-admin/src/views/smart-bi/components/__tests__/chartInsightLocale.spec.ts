@@ -32,15 +32,15 @@ describe('localized rule insight formatting', () => {
   });
 
   it.each([
-    ['en-US', 13543.2, '13,543'],
-    ['en-US', 99999.6, '100,000'],
-    ['en-US', 123456.78, '123,457'],
-    ['en-US', -123456.5, '-123,457'],
-    ['it-IT', 13543.2, '13.543'],
-    ['it-IT', 99999.6, '100.000'],
-    ['it-IT', 123456.78, '123.457'],
-    ['it-IT', -123456.5, '-123.457'],
-  ])('rounds raw quantities and amounts to whole units in %s (%s)', (locale, value, number) => {
+    ['en-US', 13543.2, '13,543', '135,432,000'],
+    ['en-US', 99999.6, '100,000', '999,996,000'],
+    ['en-US', 123456.78, '123,457', '1,234,567,800'],
+    ['en-US', -123456.5, '-123,457', '-1,234,565,000'],
+    ['it-IT', 13543.2, '13.543', '135.432.000'],
+    ['it-IT', 99999.6, '100.000', '999.996.000'],
+    ['it-IT', 123456.78, '123.457', '1.234.567.800'],
+    ['it-IT', -123456.5, '-123.457', '-1.234.565.000'],
+  ])('rounds raw quantities and amounts to whole units in %s (%s)', (locale, value, number, yuan) => {
     const trend: ChartWithMeta = {
       chartType: 'line',
       meta: { ...meta, xDim: 'time', aggregation: 'avg', unit: 'kg' },
@@ -48,7 +48,7 @@ describe('localized rule insight formatting', () => {
     };
     const english = locale === 'en-US';
     const money = english ? `CN¥${number}` : `${number} CN¥`;
-    const scaled = `${number} × ${english ? '10,000' : '10.000'} CNY`;
+    const scaled = `${yuan} CNY`;
     const flatFinding = (amount: string) => english
       ? `All 3 dates were around ${amount}, with a spread below 2%.`
       : `Tutte le 3 date si attestano intorno a ${amount}, con uno scarto inferiore a 2%.`;

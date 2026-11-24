@@ -1,0 +1,182 @@
+{
+  "compare-months-en-US": {
+    "payload_sha256": "537cdd52565132ede3b03ec4d0a2e6766f4286648f2175bbce87d47ffbfb4cd8",
+    "sse": [
+      "7aa44396e355c5ebde52978e9b25d2cd7ca0d1e0fd8cec4baec1fb6258daacff:285fc2dc47b13b068714ad53e4e2cf1335a69ff91857bb636512836a175e7c2f"
+    ],
+    "legacy": [
+      "7ce943d7c470c568603b426a2a92f9d7f8583be3826e2651b1c85ee18b3d4fb0",
+      "a35bf4bf3a74e9d4d53133faff086fdba3c8959a9ba88a85e38afd629c9532e5"
+    ]
+  },
+  "compare-months-it-IT": {
+    "payload_sha256": "3d073110e654081bd172d1b4232f918a307600c858da422ec054419a804e936f",
+    "sse": [
+      "5fbd35de7d52ee7b8a0e31bdeee01ae68ea96873496b19609eb848ec8f677863:9fed6c9802c0aad3a29966c24d8e825459614b89cc9f601b27ab86f3453e300b"
+    ],
+    "legacy": [
+      "c7fbf77e02fef6430dfcd9e239c7835d59f5552db6979800bb5943b5513b5723",
+      "3a446493f6cc22aab7efb0b4e35087e261015716bd8365c05077331eb97ca329"
+    ]
+  },
+  "compare-months-zh-CN": {
+    "payload_sha256": "a615f35c152e4097a09a9dba6683921d8073557d920a8f72fc3939584463e243",
+    "sse": [
+      "bf28421d48570040ee003d5142b45e65cbcf0146b758ced7a89286dfb3bb781e:995249c3e00b11682279adc8d8b5d98bf290ac5741c0251293b3a38c6d9225be"
+    ],
+    "legacy": [
+      "ddd4d55186717eb904d44181e3a2e01c3bbc3d80c0bf1b624831adfbbd96216e",
+      "ec8ac1313d496a5d11e62aa0460c231104c09c703b7431bb5d71d0092521f30c"
+    ]
+  },
+  "explain-decline-en-US": {
+    "payload_sha256": "537cdd52565132ede3b03ec4d0a2e6766f4286648f2175bbce87d47ffbfb4cd8",
+    "sse": [
+      "7aa44396e355c5ebde52978e9b25d2cd7ca0d1e0fd8cec4baec1fb6258daacff:c78c89534f8aea3be7b5a5161612f2db03302f1116905f9017fa79cb2327dd01"
+    ],
+    "legacy": [
+      "bcdb746958fe93eee795849c29c093531c4f1f27ade56c69704956d7aefeaed3",
+      "47a98e3cabf60748838044fcde114dad38c8beffd5bd2059cd3d58be9fb3a7cd"
+    ]
+  },
+  "explain-decline-it-IT": {
+    "payload_sha256": "3d073110e654081bd172d1b4232f918a307600c858da422ec054419a804e936f",
+    "sse": [
+      "5fbd35de7d52ee7b8a0e31bdeee01ae68ea96873496b19609eb848ec8f677863:8f0ea22e1fe0cebac8de5934cc903403d24536397444edd3235ce8e6d477113f"
+    ],
+    "legacy": [
+      "93e9bd798c4a45cbeaef5e089ed860cc26306ade7506208a86b7d31a73f485aa",
+      "2f207a874cd4db0fdcea9bcbf70f20fa9c322309fedf6100c5593c0af11d5a93"
+    ]
+  },
+  "explain-decline-zh-CN": {
+    "payload_sha256": "513053e28f1c73126f50d84ba92a5af129243d85f1139a5cc274fde9e1fdf0f9",
+    "sse": [
+      "bf28421d48570040ee003d5142b45e65cbcf0146b758ced7a89286dfb3bb781e:fe28573b57025b0664f6ad3bcf4c188199ab1d2849b64e4771d9fc51f49e96dc"
+    ],
+    "legacy": [
+      "b645056d47b035d8abc54cd0534732a8be769ac3135b33d6c8e1f9d10db21c96",
+      "42300375f3753517ee5c9681e17042cad3f68d5b0007d687bdf472d7480a51e3"
+    ]
+  },
+  "margin-en-US": {
+    "payload_sha256": "537cdd52565132ede3b03ec4d0a2e6766f4286648f2175bbce87d47ffbfb4cd8",
+    "sse": [
+      "7aa44396e355c5ebde52978e9b25d2cd7ca0d1e0fd8cec4baec1fb6258daacff:c46596c51de35022c1a762a9f578cb22eb85447fc87a2a4f1d155a5474f75055"
+    ],
+    "legacy": [
+      "5da8a52e554af8700fe45ac81d406589505f53d6991bf513da9ad07ed754000f",
+      "443ac03f9db1e54687097c1799da891143939bfdc258b01aa560b81ae024bfce"
+    ]
+  },
+  "margin-it-IT": {
+    "payload_sha256": "3d073110e654081bd172d1b4232f918a307600c858da422ec054419a804e936f",
+    "sse": [
+      "5fbd35de7d52ee7b8a0e31bdeee01ae68ea96873496b19609eb848ec8f677863:6d2f9c71f5cad11390b83f70b8b1ffb2f86a76fbac42eb2eaccc892ec5f0bb58"
+    ],
+    "legacy": [
+      "fce47635d26928092ec66cb584991a4d9e19ad5daf44501cb77705ee175ec3ba",
+      "26070c1665be3927f3b894b71530f01726ae289397281c3a7c614198fb0b7811"
+    ]
+  },
+  "margin-zh-CN": {
+    "payload_sha256": "6df82ba0060dd508570a73f44bd34e600b6e4eb3c22ae6d01a19fab79a363653",
+    "sse": [
+      "bf28421d48570040ee003d5142b45e65cbcf0146b758ced7a89286dfb3bb781e:c2dea71174895424b37b97aece6b2b0eaa335d38c477af4a99df13c88e98aec4"
+    ],
+    "legacy": [
+      "c0b1b22531c1afc3e975799c70b682b04579b2534d2633d44aae73411c5350d3",
+      "cf0ec45fa005283254b2e732cc0ac3296e7b22c5ea96560d15f6d09d24835bd2"
+    ]
+  },
+  "one-product-en-US": {
+    "payload_sha256": "537cdd52565132ede3b03ec4d0a2e6766f4286648f2175bbce87d47ffbfb4cd8",
+    "sse": [
+      "7aa44396e355c5ebde52978e9b25d2cd7ca0d1e0fd8cec4baec1fb6258daacff:20b37a74f902f23efd7135efe235d5f84df5ee61a70fb96bd7019a82796ca476"
+    ],
+    "legacy": [
+      "e718905401ce6d9624501cb67913762f259768277e94fdfde5515a000b4dfff5",
+      "c48291ac5203ad582829eaf0cf352089e7cb2b54867244ee1f63d087781a91b3"
+    ]
+  },
+  "one-product-it-IT": {
+    "payload_sha256": "3d073110e654081bd172d1b4232f918a307600c858da422ec054419a804e936f",
+    "sse": [
+      "5fbd35de7d52ee7b8a0e31bdeee01ae68ea96873496b19609eb848ec8f677863:0782863e2de0c31e35304db9c19c466d1e91e5cce65b0776025360d1d9e33484"
+    ],
+    "legacy": [
+      "abca973edc8584e1ce9c2658c3b6738a3268e09fc8a8d18bc4e82bd41ed99b1f",
+      "ecd92142538b4cc41d2eeceb0c61f33aaf8102c0bc597ca3f2d208d0075b0a8c"
+    ]
+  },
+  "one-product-zh-CN": {
+    "payload_sha256": "513053e28f1c73126f50d84ba92a5af129243d85f1139a5cc274fde9e1fdf0f9",
+    "sse": [
+      "bf28421d48570040ee003d5142b45e65cbcf0146b758ced7a89286dfb3bb781e:71d8e8bc98a1614e8fac896d19a56a6153082ab86f106890a249d6bd8d67dbd6"
+    ],
+    "legacy": [
+      "fb6d2e76b8655345387d9fb6b94049f4247a655292ae8ae213a87727ae165d13",
+      "8435368797d903a9cfc5fdda2b76c2b2fe1cb3a05789b45c196a9bb45d639beb"
+    ]
+  },
+  "selected-products-en-US": {
+    "payload_sha256": "537cdd52565132ede3b03ec4d0a2e6766f4286648f2175bbce87d47ffbfb4cd8",
+    "sse": [
+      "7aa44396e355c5ebde52978e9b25d2cd7ca0d1e0fd8cec4baec1fb6258daacff:860a5c8a3bab51064a1005476176e544e0646595354309ccf13bbff27003fd86"
+    ],
+    "legacy": [
+      "d51ffb6282eabc718632eb74996d6dd9f6ca164fdc4b95eabbedc276c0d6236f",
+      "59981b61031cb15f4928769f21f9ddc53fb35be2f9cd2b546c0f90def18d519e"
+    ]
+  },
+  "selected-products-it-IT": {
+    "payload_sha256": "3d073110e654081bd172d1b4232f918a307600c858da422ec054419a804e936f",
+    "sse": [
+      "5fbd35de7d52ee7b8a0e31bdeee01ae68ea96873496b19609eb848ec8f677863:1502f9ff1279a4e42722515d4157280acd3aea86bf8c37c7a2c235f5513f9807"
+    ],
+    "legacy": [
+      "71d21dc9405994739cbdbb10bc114b0fc63767b7a1bcac6776e33d269c323e46",
+      "da2075f74110a7cb29bf6a404a418f4c12479b932354fbb870f102059608091f"
+    ]
+  },
+  "selected-products-zh-CN": {
+    "payload_sha256": "513053e28f1c73126f50d84ba92a5af129243d85f1139a5cc274fde9e1fdf0f9",
+    "sse": [
+      "bf28421d48570040ee003d5142b45e65cbcf0146b758ced7a89286dfb3bb781e:ed77db607fb65e762d3995345faa438ba42bdb6dfe65706cf655c266dd193e1e"
+    ],
+    "legacy": [
+      "aa1b33cf00654c4f4f3890d993aa6c28793463c3341194999b58f41f519b36b0",
+      "7d4274b3a9c3e6fa068b40093d63cb11fe9dbb16861db15d784c6c5f852a8fc0"
+    ]
+  },
+  "trend-en-US": {
+    "payload_sha256": "537cdd52565132ede3b03ec4d0a2e6766f4286648f2175bbce87d47ffbfb4cd8",
+    "sse": [
+      "7aa44396e355c5ebde52978e9b25d2cd7ca0d1e0fd8cec4baec1fb6258daacff:afd7fbb5dfadd969706756721bd3cf224b34a316d8ade17a10418dd5fefd6329"
+    ],
+    "legacy": [
+      "2de06e860dec49d99b98715b09f7c3a2b59c63db10cca6b751cbfced620d9b37",
+      "91aee4e974895e966d020979437d9037cc8ad14f97c33e36d778dc9dd49f3c7f"
+    ]
+  },
+  "trend-it-IT": {
+    "payload_sha256": "3d073110e654081bd172d1b4232f918a307600c858da422ec054419a804e936f",
+    "sse": [
+      "5fbd35de7d52ee7b8a0e31bdeee01ae68ea96873496b19609eb848ec8f677863:9de3d4e4adea280756a5028c1d5a7976ef11c5a51af5c1130ffd2f4b0d0545fe"
+    ],
+    "legacy": [
+      "702101a4b60d2e4aab58e586ba1e5f2b8fdb1a1d13a574028dcf8228c92d7a74",
+      "44848615b5352979151634f75e58787eee5993ebd74fde7174512f6824d07964"
+    ]
+  },
+  "trend-zh-CN": {
+    "payload_sha256": "2c65eb81b9ce4ca45a6ff77e1d7e785a14dee6d1526fe2fff7d91098f90125f1",
+    "sse": [
+      "bf28421d48570040ee003d5142b45e65cbcf0146b758ced7a89286dfb3bb781e:d457de69feac8ae9d6c60bfd2c1e6ff510f293e84c179387ad51479892e810aa"
+    ],
+    "legacy": [
+      "396eba48790587b6a13a2c9f382bff5f95cbc731b338716c1b8effc1a57fe786",
+      "3e3719255f81c30eb035b448f6fb0d26c71d89ed6451565adfdf307e94150171"
+    ]
+  }
+}

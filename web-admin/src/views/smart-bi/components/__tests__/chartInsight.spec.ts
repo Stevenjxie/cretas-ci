@@ -31,6 +31,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { setExplicitLocale } from '@/i18n/preferences';
 import {
   buildChartInsight,
   buildProportionInsight,
@@ -1302,6 +1303,23 @@ describe('fetchTier2Insight', () => {
       series: [{ type: 'pie', data: [{ name: '堂食', value: 600000 }, { name: '外卖', value: 400000 }] }],
     },
   };
+
+  it.each([
+    ['zh-CN', '万元', false], ['en-US', '元', false], ['en-US', '万元', true], ['it-IT', '万元', true],
+  ] as const)('only sends 万元 series units for foreign formatting (%s, %s)', async (locale, unit, sent) => {
+    setExplicitLocale(locale);
+    const request = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: true, json: async () => ({ success: false }),
+    } as Response);
+    try {
+      await fetchTier2Insight({ ...pieChart, meta: { ...pieChart.meta!, unit } }, finPerms, 'F001');
+      const body = JSON.parse(request.mock.calls[0][1]?.body as string);
+      expect(body.series_unit).toBe(sent ? '万元' : undefined);
+    } finally {
+      setExplicitLocale(undefined);
+      request.mockRestore();
+    }
+  });
 
   it('does not send restaurant charts to the factory/finance-only endpoint', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch');

@@ -177,6 +177,63 @@ beforeEach(() => {
 });
 
 describe('BP 环形图销售收入', () => {
+  it.each([
+    ['zh-CN', '17.2%', '161.90 万元', '16.2%', '152.00 万元'],
+    ['en-US', '17.2%', '1,619,000 CNY', '16.2%', '1,520,000 CNY'],
+    ['it-IT', '17,2%', '1.619.000 CNY', '16,2%', '1.520.000 CNY'],
+  ])('使用 %s 服务端统一格式渲染正文、图标签、提示框和图下分析', async (locale, share, amount, secondShare, secondAmount) => {
+    await setExplicitLocale(locale as 'zh-CN' | 'en-US' | 'it-IT');
+    const [series] = WAN_YUAN_PIE.option.series;
+    const finding = `酱牛肉 · ${share} (${amount})`;
+    const data = [
+      { ...series.data[0], shareText: share, amountText: amount, questionShareFinding: finding },
+      { ...series.data[1], shareText: secondShare, amountText: secondAmount },
+      ...series.data.slice(2),
+    ];
+    replyChart = {
+      ...WAN_YUAN_PIE,
+      option: {
+        ...WAN_YUAN_PIE.option,
+        tooltip: { trigger: 'item', renderMode: 'richText', formatter: '__FMT__question_share_tooltip' },
+        series: [{ ...series, data, label: { formatter: '__FMT__question_share_label' } }],
+      },
+    } as typeof WAN_YUAN_PIE;
+    replyAnswer = `${finding} · 卤鸭脖 ${secondShare} (${secondAmount})`;
+    const w = await askShareAs('factory_super_admin');
+    try {
+      expect(w.text().replace(/\u00a0/g, ' ')).toContain(replyAnswer);
+      expect(insightText(w)).toContain(finding);
+      const [option] = h.setOption.mock.calls.at(-1)!;
+      expect(option.series[0].label.formatter({ name: '酱牛肉', data: data[0], percent: 17.24 })).toBe(`酱牛肉\n${share}`);
+      expect(option.tooltip.formatter({ name: '酱牛肉', data: data[0] })).toBe(`酱牛肉\n${amount}\n${share}`);
+    } finally {
+      w.unmount();
+      await setExplicitLocale('zh-CN');
+    }
+  });
+
+  it.each([
+    ['en-US', '1,234,500 CNY'],
+    ['it-IT', '1.234.500 CNY'],
+  ])('把没有预格式化读数的 %s 万元图下金额换成整元', async (locale, amount) => {
+    await setExplicitLocale(locale as 'en-US' | 'it-IT');
+    const [series] = WAN_YUAN_PIE.option.series;
+    replyChart = {
+      ...WAN_YUAN_PIE,
+      option: { ...WAN_YUAN_PIE.option, series: [{ ...series, data: [
+        { name: 'Alpha', value: 123.45 }, { name: 'Beta', value: 76.55 },
+      ] }] },
+    };
+    const w = await askShareAs('factory_super_admin');
+    try {
+      expect(insightText(w)).toContain(amount);
+      expect(insightText(w)).not.toContain('×');
+    } finally {
+      w.unmount();
+      await setExplicitLocale('zh-CN');
+    }
+  });
+
   it('给标题和底部图例留出独立区域，原始图表数据照常送入 ECharts', async () => {
     replyChart = WAN_YUAN_PIE;
     await askShareAs('factory_super_admin');
