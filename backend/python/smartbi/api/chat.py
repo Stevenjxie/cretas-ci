@@ -298,7 +298,7 @@ async def _v2_conv_lookup(http_request, session_id: Optional[str]) -> tuple[Opti
     if not session_id or not factory_id or user_id is None:
         return (None, factory_id, user_id)
     try:
-        from smartbi.services.chat_session_service import ChatSessionService
+        from smartbi.services.chat_session_service import ChatSessionService, parent_for_upload
         from smartbi.config import get_pg_pool as _gp
         pool = await _gp()
         if pool is None:
@@ -306,7 +306,7 @@ async def _v2_conv_lookup(http_request, session_id: Optional[str]) -> tuple[Opti
         parent = await ChatSessionService(pool).lookup(
             session_id, factory_id, user_id=user_id
         )
-        return (parent, factory_id, user_id)
+        return (parent_for_upload(parent, None), factory_id, user_id)
     except Exception:
         logger.warning("[v2-conv-lookup] failed (non-fatal): error_code=SESSION_LOOKUP_FAILED")
         return (None, factory_id, user_id)
@@ -621,6 +621,7 @@ class RootCauseResponse(BaseModel):
 class GeneralAnalysisRequest(BaseModel):
     """Request for general analysis (accepts both Python and Java field names)"""
     sheet_id: Optional[str] = Field(None, description="Sheet identifier (optional for standalone queries)")
+    upload_explicitly_selected: bool = Field(False, description="True when the caller explicitly selected sheet_id")
     query: Optional[str] = Field(None, description="Analysis query/question")
     message: Optional[str] = Field(None, description="Alias for query (Java compat)")
     data: Optional[List[Dict[str, Any]]] = Field(None, description="Data to analyze")
@@ -645,6 +646,9 @@ class GeneralAnalysisRequest(BaseModel):
     @property
     def effective_query(self) -> str:
         return self.query or self.message or ""
+
+    def has_selected_upload(self, owned_upload_id: Optional[int]) -> bool:
+        return owned_upload_id is not None and self.upload_explicitly_selected
 
 
 class GeneralAnalysisResponse(BaseModel):
@@ -1217,7 +1221,7 @@ async def _general_analysis_rows(request: GeneralAnalysisRequest, factory_id: st
 
 
 async def _general_analysis_source(request: GeneralAnalysisRequest, factory_id: str, upload_id: Optional[int]):
-    if request.data or not request.allow_tenant_data_fallback:
+    if not request.has_selected_upload(upload_id) and (request.data or not request.allow_tenant_data_fallback):
         return request.data, None
     if request.sheet_id:
         cached_rows = get_sheet_data(factory_id, request.sheet_id)
@@ -1354,8 +1358,11 @@ async def _restricted_general_analysis(
 @router.post("/general-analysis", response_model=GeneralAnalysisResponse)
 async def general_analysis(request: GeneralAnalysisRequest, http_request: Request) -> GeneralAnalysisResponse:
     factory_id = _require_trusted_factory_id(http_request)
-    analysis_context = _validated_analysis_context(request.context)
     upload_id = await _require_owned_upload_id(request.sheet_id, factory_id)
+    if request.has_selected_upload(upload_id):
+        analysis_context = _selected_upload_context(request.context, upload_id) or {}
+    else:
+        analysis_context = _validated_analysis_context(request.context)
     locale = request_ai_locale(http_request)
     if not await can_view_insight_prices(http_request):
         return await _restricted_general_analysis(request, http_request, factory_id, upload_id, locale)
@@ -1412,8 +1419,9 @@ async def _general_analysis(
     # cache pollution).
     # No-capture signal: no cache key at all, so every cache read / write below is a no-op.
     no_capture = _no_capture_requested(http_request)
+    selected_upload = request.has_selected_upload(validated_upload_id)
     cache_scope = None if no_capture else request_scope(http_request)
-    use_legacy_cache = (locale == DEFAULT_AI_LOCALE and not no_capture
+    use_legacy_cache = (locale == DEFAULT_AI_LOCALE and not no_capture and not selected_upload
                         and not getattr(http_request.state, "auth_method", None))
     cache_key = _make_chat_cache_key(
         "general_analysis_v4",
@@ -1451,7 +1459,7 @@ async def _general_analysis(
             # it also discarded every genuine short user question. Relax to a
             # 2-char minimum so a real short query gets a real LLM answer; the
             query = request.effective_query
-            if query and len(query.strip()) >= 2:
+            if not selected_upload and query and len(query.strip()) >= 2:
                 # Use LLM to analyze the text directly
                 try:
                     insight_gen = InsightGenerator()
@@ -1571,7 +1579,7 @@ async def _general_analysis(
         query = request.effective_query
         insight_gen = InsightGenerator()
         # Build analysis context from query + any extra context
-        analysis_ctx = _build_analysis_ctx(query, request.context)
+        analysis_ctx = _build_analysis_ctx(query, analysis_context if selected_upload else request.context)
         insights_result = await insight_gen.generate_insights(
             data,
             analysis_context=analysis_ctx,
@@ -1887,12 +1895,17 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
     no_capture = _no_capture_requested(http_request)
     locale = request_ai_locale(http_request)
     cache_scope = None if no_capture else request_scope(http_request)
-    use_legacy_cache = (locale == DEFAULT_AI_LOCALE and not no_capture
-                        and not getattr(http_request.state, "auth_method", None))
     validated_upload_id = await _require_owned_upload_id(
         request.sheet_id,
         trusted_factory_id,
     )
+    selected_upload = request.has_selected_upload(validated_upload_id)
+    question_context = (
+        _selected_upload_context(request.context, validated_upload_id) if selected_upload else request.context
+    )
+    allow_upload_read = selected_upload or request.allow_tenant_data_fallback
+    use_legacy_cache = (locale == DEFAULT_AI_LOCALE and not no_capture and not selected_upload
+                        and not getattr(http_request.state, "auth_method", None))
 
     from smartbi.agent.synthesis_production import is_factory_synthesis, require_factory_analytics
     from smartbi.agent.synthesis_router import match_factory_synthesis
@@ -1900,7 +1913,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
     user_question = (request.effective_query or "").strip()
     product_share = is_product_revenue_share(user_question)
     from smartbi.services.upload_daily_ask import upload_rollup_intent, upload_rollup_refusal
-    selected_rollup = validated_upload_id is not None and not request.data and upload_rollup_intent(user_question)
+    selected_rollup = validated_upload_id is not None and (selected_upload or not request.data) and upload_rollup_intent(user_question)
     production_synthesis = (not request.template_code and validated_upload_id is None and not request.data and request.allow_tenant_data_fallback
                             and match_factory_synthesis(user_question)
                             and await is_factory_synthesis(trusted_factory_id))
@@ -2035,7 +2048,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     # (实测切源后新问题原样复读上一题答案)。
                     _parent_before_upload_check = chat_session_parent
                     chat_session_parent = parent_for_upload(
-                        chat_session_parent, validated_upload_id,
+                        chat_session_parent, validated_upload_id, require_same_source=selected_upload,
                     )
                     if _parent_before_upload_check and not chat_session_parent:
                         logger.info(
@@ -2044,7 +2057,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                         )
                     if request.turn_id and chat_session_parent and any(
                         item.get("turn_id") == str(request.turn_id)
-                        for item in coerce_turns_history(chat_session_parent.get("turns_history"))
+                        for item in coerce_turns_history(_parent_before_upload_check.get("turns_history"))
                     ):
                         # The browser already sends the original history snapshot on retries.
                         chat_session_parent = None
@@ -2071,7 +2084,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             try:
                 user_q = (request.effective_query or "").strip()
                 factory_id_hdr = trusted_factory_id
-                if user_q and factory_id_hdr and not request.template_code:
+                if not selected_upload and user_q and factory_id_hdr and not request.template_code:
                     from smartbi.agent.synthesis_router import match_comprehensive_synthesis
                     if (
                         production_synthesis or match_comprehensive_synthesis(user_q)
@@ -2174,7 +2187,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             try:
                 upload_id = (
                     validated_upload_id
-                    if request.allow_tenant_data_fallback
+                    if allow_upload_read
                     else None
                 )
                 user_q = (request.effective_query or "").strip()
@@ -2367,15 +2380,15 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             yield _sse_event("status", "📊 加载你的数据中...")
 
             # ── Data loading (same as general_analysis) ──
-            data = request.data
+            data = None if selected_upload else request.data
             # 问题 51: 下面从库里读的只是前 200 行样本; 按问题出图要对整份上传汇总。
             _question_chart_upload_id: Optional[int] = None
             sheet_cache_source = False
-            if request.allow_tenant_data_fallback and not data and request.sheet_id:
+            if allow_upload_read and not data and request.sheet_id:
                 data = get_sheet_data(trusted_factory_id, request.sheet_id)
                 sheet_cache_source = bool(data and validated_upload_id)
 
-            if not data and request.allow_tenant_data_fallback:
+            if not data and allow_upload_read:
                 try:
                     from smartbi.config import get_pg_pool as _get_pg_pool
 
@@ -2834,7 +2847,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                 # 2-char minimum so short cache-miss queries still get a real
                 # streamed LLM answer instead of the upload-Excel placeholder.
                 query = request.effective_query
-                if query and len(query.strip()) >= 2:
+                if not selected_upload and query and len(query.strip()) >= 2:
                     try:
                         yield _sse_event("status", "正在分析...")
                         full_text = ""
@@ -2945,7 +2958,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             insight_gen = InsightGenerator()
 
             query = request.effective_query
-            analysis_ctx = _build_analysis_ctx(query, request.context)
+            analysis_ctx = _build_analysis_ctx(query, question_context)
 
             # Bug #17 fix: include field_definitions in prompt so LLM knows
             # which columns are measures/dimensions/times for the selected upload.
@@ -3498,7 +3511,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                 }
                 native_foreign_answer = _upload_aggregate_answer and locale != DEFAULT_AI_LOCALE
                 if _session_can_persist and turn:
-                    stage_turn(request.effective_query or "", None, upload_id)
+                    stage_turn(request.effective_query or "", None, source_upload_id)
                 if native_foreign_answer:
                     yield _sse_event("verified-upload-chunk", _ready_text)
                 else:
@@ -3521,7 +3534,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                                 parent_query=request.effective_query or "",
                                 parent_answer_summary=_ready_text,
                                 parent_template_code=None,
-                                parent_upload_id=upload_id,
+                                parent_upload_id=source_upload_id,
                                 user_id=_session_user_id,  # H2 binding
                             ))
                     except Exception as _e:
@@ -3554,10 +3567,10 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     hit = {**hit, "answer": clean_answer(hit["answer"]),
                            "charts": _verified_upload_charts(hit.get("charts", []), truncated_upload_chart)}
                 if _session_can_persist and turn and not (upload_grounding and no_usable_plan):
-                    stage_turn(request.effective_query, None, validated_upload_id)
+                    stage_turn(request.effective_query, None, source_upload_id)
                 elif not turn:
                     _v2_writeback_bg(request.session_id, trusted_factory_id, trusted_session_user_id,
-                                     query=request.effective_query, answer=hit["answer"], upload_id=validated_upload_id)
+                                     query=request.effective_query, answer=hit["answer"], upload_id=source_upload_id)
                 if upload_grounding and locale == DEFAULT_AI_LOCALE:
                     for sentence in _upload_answer_sentences(hit["answer"]):
                         yield _sse_event("chunk", sentence)
@@ -4052,8 +4065,8 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
 
                 _log_pool = await _get_pg_pool_log()
                 _history = None
-                if request.context and isinstance(request.context, dict):
-                    _h = request.context.get("history")
+                if question_context:
+                    _h = question_context.get("history")
                     if isinstance(_h, list):
                         _history = _h
                 _factory_for_log = trusted_factory_id
@@ -4195,7 +4208,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             # Apr 26 2026 v2 conversation memory: write back parent context
             # BEFORE done event for the same reason as cache write above.
             if _session_can_persist and turn and completion.completed and not _llm_truncated:
-                stage_turn(request.effective_query or "", None, validated_upload_id)
+                stage_turn(request.effective_query or "", None, source_upload_id)
             elif _session_can_persist and not turn and full_text and not _llm_truncated:
                 try:
                     from smartbi.services.chat_session_service import ChatSessionService
@@ -4204,19 +4217,13 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     _wb_pool = await _get_pool_writeback()
                     if _wb_pool is not None:
                         _wb_svc = ChatSessionService(_wb_pool)
-                        _wb_upload = None
-                        try:
-                            if request.sheet_id:
-                                _wb_upload = int(request.sheet_id)
-                        except (ValueError, TypeError):
-                            pass
                         _spawn_bg(_wb_svc.upsert(
                             session_id=request.session_id,
                             factory_id=_session_factory_id,
                             parent_query=request.effective_query or "",
                             parent_answer_summary=full_text,
                             parent_template_code=None,  # LLM path, no template
-                            parent_upload_id=_wb_upload,
+                            parent_upload_id=source_upload_id,
                             user_id=_session_user_id,  # H2 binding
                         ))
                 except Exception as e:
@@ -4583,6 +4590,21 @@ async def _stream_llm_response(
 
 def _analysis_stream_scope(http_request: Request):
     return None if _no_capture_requested(http_request) else request_scope(http_request)
+
+
+def _selected_upload_context(context: Optional[Dict[str, Any]], upload_id: Optional[int]) -> Optional[Dict[str, Any]]:
+    """Pass only browser history tagged with the validated upload ID."""
+    history = (context or {}).get("history")
+    if not isinstance(history, list):
+        return None
+    selected_history = [
+        {"role": item["role"], "content": item["content"], "upload_id": upload_id}
+        for item in history if isinstance(item, dict)
+        and type(item.get("upload_id")) is int and item["upload_id"] == upload_id
+        and item.get("role") in ("user", "assistant")
+        and isinstance(item.get("content"), str) and item["content"].strip()
+    ]
+    return {"history": selected_history} if selected_history else None
 
 
 def _build_analysis_ctx(query: str, context: Optional[Dict[str, Any]]) -> str:

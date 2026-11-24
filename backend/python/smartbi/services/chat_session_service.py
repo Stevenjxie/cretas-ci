@@ -538,6 +538,7 @@ class ChatSessionService:
         new_turn = {
             "q": (parent_query or "")[:200],
             "a_summary": summary[:500],
+            "upload_id": parent_upload_id,
             "ts": datetime.utcnow().isoformat() + "Z",
         }
         safe_context = compact_structured_context(structured_context)
@@ -624,14 +625,7 @@ class ChatSessionService:
                                 turn_count            = turn_count + 1,
                                 updated_at            = NOW(),
                                 expires_at            = NOW() + INTERVAL '1 hour',
-                                -- A7: 换了数据源就从新历史开始, 旧表的问答不再喂给下一轮
-                                turns_history = (
-                                    CASE
-                                        WHEN parent_upload_id <> $7
-                                        THEN '[]'::jsonb
-                                        ELSE COALESCE(turns_history, '[]'::jsonb)
-                                    END
-                                ) || $8::jsonb
+                                turns_history         = COALESCE(turns_history, '[]'::jsonb) || $8::jsonb
                             WHERE factory_id = $1
                               AND user_id = $2
                               AND session_id = $3
@@ -740,27 +734,43 @@ class ChatSessionService:
             return 0
 
 
+def turns_for_upload(history: Any, upload_id: Optional[int], *, include_legacy: bool = False) -> list:
+    """Filter individual turns by the source recorded when each answer was written."""
+    return [turn for turn in coerce_turns_history(history) if (
+        turn["upload_id"] == upload_id if "upload_id" in turn else include_legacy
+    )]
+
+
 def parent_for_upload(
-    parent: Optional[Dict[str, Any]], upload_id: Optional[int],
+    parent: Optional[Dict[str, Any]], upload_id: Optional[int], *, require_same_source: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """Drop the session parent when it was produced on a different data source.
 
     A7 (2026-11-19): in one conversation the user switched the data source and the
     next question came back as a verbatim repeat of the previous answer, because
     the previous turn (a different upload) was injected as "延续上一轮的实体和数字".
-    The parent is only valid on the upload it was written for. When either side
-    does not know its upload (factory-wide synthesis turns write None) we keep it.
+    A selected upload uses only tagged turns, even when the most recent answer
+    came from a different source. Older untagged turns are ambiguous.
     """
-    if not parent or upload_id is None:
-        return parent
+    if not parent:
+        return None
+    if require_same_source:
+        if upload_id is None:
+            return None
+        turns = turns_for_upload(parent.get("turns_history"), upload_id)
+        if not turns:
+            return None
+        latest = turns[-1]
+        return {"turns_history": turns, "parent_query": latest.get("q"), "parent_answer_summary": latest.get("a_summary")}
     parent_upload = parent.get("parent_upload_id")
-    if parent_upload is None:
-        return parent
-    try:
-        same = int(parent_upload) == int(upload_id)
-    except (TypeError, ValueError):
-        return parent
-    return parent if same else None
+    if upload_id is not None and parent_upload is not None:
+        try:
+            if int(parent_upload) != int(upload_id):
+                return None
+        except (TypeError, ValueError):
+            pass
+    history = turns_for_upload(parent.get("turns_history"), parent_upload, include_legacy=True)
+    return {**parent, "turns_history": history} if history != coerce_turns_history(parent.get("turns_history")) else parent
 
 
 def build_context_block(parent: Dict[str, Any]) -> str:

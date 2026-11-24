@@ -142,6 +142,7 @@ interface ChatMessage {
   timestamp: Date;
   /** 发出这条消息时选中的上传数据源 (null=未选); 历史上下文与洞察页脚按它隔离, 切源不串 (A7/A8) */
   sourceUploadId?: number | null;
+  historyUploadId?: number;
   chart?: {
     type: 'line' | 'bar' | 'pie';
     data: Record<string, unknown>;
@@ -456,9 +457,21 @@ const currentTableType = ref<string>('');
 // 数据源：自动加载最新上传作为分析上下文
 const dataSources = ref<UploadHistoryItem[]>([]);
 const selectedUploadId = ref<number | null>(null);
+const defaultUploadId = ref<number | null>(null);
+// Show the automatic source as the placeholder so choosing that same file is an explicit selection.
+const sourcePickerValue = computed({
+  get: () => defaultUploadId.value !== null && defaultUploadId.value === selectedUploadId.value
+    ? null : selectedUploadId.value,
+  set: (uploadId: number | null) => {
+    defaultUploadId.value = null;
+    selectedUploadId.value = uploadId;
+  },
+});
+const defaultUpload = computed(() => dataSources.value.find(d => d.id === defaultUploadId.value));
 const { isRestaurant: isRestaurantTenant } = useBusinessMode();
 /** 实际发给后端的上传 id: 「全部数据」(0) 与未选一样记 null。 */
 const effectiveUploadId = computed<number | null>(() => selectedUploadId.value || null);
+const hasExplicitUpload = computed(() => effectiveUploadId.value !== null && effectiveUploadId.value !== defaultUploadId.value);
 /** 问题落在上传数据上: 选了具体表, 或选了「全部数据」且确有上传 (后端按问题选表)。 */
 const hasUploadScope = computed<boolean>(() =>
   Boolean(selectedUploadId.value)
@@ -1023,6 +1036,7 @@ function handleIncompleteRetry(message: ChatMessage) {
     content: '',
     loading: true,
     sourceUploadId: message.sourceUploadId,
+    historyUploadId: message.historyUploadId,
     userMessageId: message.userMessageId,
     analysisRequest: request,
   };
@@ -1076,6 +1090,7 @@ onMounted(async () => {
       // 味美 11-19 (B3): 工厂默认「全部数据」(后端按问题选表), 餐饮仍按 #8 规则选默认文件。
       const chosenId = pickInitialDataSourceId(deduped, isRestaurantTenant.value);
       if (chosenId !== null) {
+        if (isRestaurantTenant.value) defaultUploadId.value = chosenId;
         selectedUploadId.value = chosenId;
       }
     }
@@ -1770,6 +1785,7 @@ function sendBlockFollowUp(item: FollowUp, message: ChatMessage) {
   if (isTyping.value) return;
   const uploadId = message.autoSourceUploadId ?? message.sourceUploadId;
   if (uploadId && uploadId !== effectiveUploadId.value) {
+    defaultUploadId.value = null;
     selectedUploadId.value = uploadId;
   }
   inputQuery.value = item.question;
@@ -1782,7 +1798,7 @@ function handleSendMessage() {
 
 function canPageMessage(message: ChatMessage): boolean {
   const session = activeAiTab.value === 'operate' ? operateSessionId.value : javaIntentSessionId.value;
-  return !!message.pagination && message.pagination.sessionId === session && message === lastAssistantAnswer();
+  return !hasExplicitUpload.value && !!message.pagination && message.pagination.sessionId === session && message === lastAssistantAnswer();
 }
 
 function sendPage(message: ChatMessage, action: PageAction) {
@@ -1798,8 +1814,10 @@ async function sendMessage(
 ) {
   const query = pageRequest ? displayLabel : inputQuery.value.trim();
   if (!query) return;
+  const uploadId = effectiveUploadId.value;
+  const explicitlySelected = hasExplicitUpload.value;
   // P1: try local glossary/chartGuide answer first (0 LLM).
-  if (!pageRequest && !templateCode && tryLocalMetaAnswer(query)) return;
+  if (!explicitlySelected && !pageRequest && !templateCode && tryLocalMetaAnswer(query)) return;
 
   // Cancel any in-flight stream
   if (activeStreamController) {
@@ -1815,6 +1833,7 @@ async function sendMessage(
     query: displayLabel ? query : undefined,
     timestamp: new Date(),
     sourceUploadId: effectiveUploadId.value,
+    historyUploadId: explicitlySelected ? uploadId ?? undefined : undefined,
   };
   chatHistory.value.push(userMessage);
 
@@ -1830,6 +1849,7 @@ async function sendMessage(
     timestamp: new Date(),
     loading: true,
     sourceUploadId: effectiveUploadId.value,
+    historyUploadId: explicitlySelected ? uploadId ?? undefined : undefined,
     userMessageId: userMessage.id,
   };
   chatHistory.value.push(loadingMessage);
@@ -1842,7 +1862,8 @@ async function sendMessage(
   // ── AI Chat Unification primary route: try Java AIIntentService first.
   // Falls through to Python chatAnalysisStream only when Java didn't help
   // AND user has a data source loaded.
-  const intentResult = templateCode ? undefined : await tryJavaIntentChat(query, assistantId, pageRequest);
+  const intentResult = templateCode || explicitlySelected
+    ? undefined : await tryJavaIntentChat(query, assistantId, pageRequest);
   if (intentResult === 'handled') {
     pendingOwnerActionScenario.value = '';
     isTyping.value = false;
@@ -1857,8 +1878,10 @@ async function sendMessage(
   // placeholder, and the current user message just pushed above.
   const historyForContext = historyForSource(
     chatHistory.value,
-    effectiveUploadId.value,
+    uploadId,
     ['welcome', assistantId, userMessage.id],
+    undefined,
+    explicitlySelected,
   );
 
   const requestParams = {
@@ -1867,7 +1890,8 @@ async function sendMessage(
     data: currentData.value.length > 0 ? currentData.value : undefined,
     fields: currentFields.value.length > 0 ? currentFields.value : undefined,
     table_type: currentTableType.value || undefined,
-    uploadId: selectedUploadId.value ? String(selectedUploadId.value) : undefined,
+    uploadId: uploadId !== null ? String(uploadId) : undefined,
+    uploadExplicitlySelected: uploadId !== null ? explicitlySelected : undefined,
     history: historyForContext.length > 0 ? historyForContext : undefined,
     sessionId: getOrCreateChatSessionId(),
     turnId: createChatSessionId(),
@@ -2089,6 +2113,8 @@ function startAnalysisStream(assistantId: string, requestParams: NonNullable<Cha
               table: response.table as ChatMessage['table'],
               loading: false,
               sourceUploadId: requestParams.uploadId ? Number(requestParams.uploadId) : null,
+              historyUploadId: chatHistory.value[idx].historyUploadId,
+              userMessageId: chatHistory.value[idx].userMessageId,
             };
             await nextTick();
             if (chart) {
@@ -2669,8 +2695,8 @@ function handleKeydown(event: KeyboardEvent) {
       <div class="header-right">
         <el-select
           v-if="dataSources.length > 0 && !false"
-          v-model="selectedUploadId"
-          :placeholder="t('common.ask.sourceSelect')"
+          v-model="sourcePickerValue"
+          :placeholder="defaultUpload ? formatDataSourceLabel(defaultUpload) : t('common.ask.sourceSelect')"
           class="data-source-select"
         >
           <el-option

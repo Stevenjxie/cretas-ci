@@ -24,7 +24,9 @@ from smartbi.services.chat_session_service import (
     SUMMARY_CHAR_BUDGET,
     build_context_block,
     build_session_state_summary,
+    coerce_turns_history,
     compact_structured_context,
+    parent_for_upload,
     sanitize_for_storage,
     truncate_summary,
 )
@@ -782,6 +784,18 @@ async def test_upsert_same_session_increments_turn_and_refreshes(pool):
     assert got["turn_count"] == 2
     assert got["parent_query"] == "q2"
     assert got["parent_answer_summary"] == "a2"
+
+
+@pytest.mark.asyncio
+async def test_postgres_retains_upload_history_across_source_switches(pool):
+    svc = ChatSessionService(pool)
+    sid = str(uuid.uuid4())
+    for upload, question in [(5246, "首轮"), (5555, "异表"), (None, "系统"), (5246, "再问")]:
+        await svc.upsert(sid, _TENANT_A, question, "回答" + question, parent_upload_id=upload, user_id=_USER_A)
+    saved = await svc.lookup(sid, _TENANT_A, user_id=_USER_A)
+    assert [turn["upload_id"] for turn in coerce_turns_history(saved["turns_history"])] == [5246, 5555, None, 5246]
+    selected = parent_for_upload(saved, 5246, require_same_source=True)
+    assert [turn["q"] for turn in selected["turns_history"]] == ["首轮", "再问"]
 
 
 @pytest.mark.asyncio

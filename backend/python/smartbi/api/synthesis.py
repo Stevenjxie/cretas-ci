@@ -241,13 +241,13 @@ async def _lookup_conversation_history(
     if not session_id or user_id is None or user_id <= 0:
         return None
     try:
-        from smartbi.services.chat_session_service import ChatSessionService
+        from smartbi.services.chat_session_service import ChatSessionService, turns_for_upload
         parent = await ChatSessionService(pool).lookup(
             session_id,
             factory_id,
             user_id=user_id,
         )
-        return parent.get("turns_history") if parent else None
+        return turns_for_upload(parent.get("turns_history"), None, include_legacy=True) if parent else None
     except Exception as e:
         logger.warning(f"[synthesis] conversation_history lookup failed (non-fatal): {e}")
         return None

@@ -362,7 +362,7 @@ async def test_review_multilingual_ratio_axis(monkeypatch, field):
     assert option["series"][1]["data"] == [97, 91] and option["series"][1]["yAxisIndex"] == 1
 
 
-async def test_review_synthesis_fallback_with_upload_keeps_original(monkeypatch, caplog):
+async def test_review_synthesis_fallback_with_default_upload_keeps_original(monkeypatch, caplog):
     from smartbi.agent import synthesis_router
     from smartbi.api import synthesis
 
@@ -375,7 +375,11 @@ async def test_review_synthesis_fallback_with_upload_keeps_original(monkeypatch,
     monkeypatch.setattr(synthesis_router, "match_comprehensive_synthesis", matches)
     monkeypatch.setattr(synthesis, "_resolve_window", unavailable)
     answer = "温度为 43℃，无异常。\n- 建议立即复核。"
-    done, _ = await run(monkeypatch, "综合分析温度是否正常？", [{"温度℃": 43}], answer)
+    rows = [{"温度℃": 43}]
+    _, done, _, _ = await ask(
+        monkeypatch, "综合分析温度是否正常？", {71: (rows, fields(rows))}, sheet_id="71", answer=answer,
+        request_options={"upload_explicitly_selected": False}, post=True,
+    )
     assert "synthesis fixture unavailable" in caplog.text
     assert done["answer"] == answer and not done["answer_corrected"]
 

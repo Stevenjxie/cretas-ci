@@ -1,0 +1,244 @@
+"""Keep selected Ask uploads isolated at the authenticated HTTP entry points."""
+
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
+import pytest
+
+from auth_middleware import JWTAuthMiddleware
+from smartbi.agent import synthesis_engine, synthesis_production
+from smartbi.api import chat, synthesis
+from smartbi.services import chat_session_service, llm_answer_cache, upload_auto_select
+from tests.analysis_cache_fixtures import analysis_cache, configured_price_grant  # noqa: F401
+from tests.test_chart_insight_answer_cache import SECRET, headers
+from tests.test_chat_session_service import _IdentityContractPool
+from tests.test_general_analysis_answer_grounding import fields
+from tests.test_weimei_retest_r4 import FakeConn, _Pool, _clean_agg_cache, _parse_sse  # noqa: F401
+
+
+QUESTION = "结合八款产品的销售收入、销量和毛利，详细分析各产品贡献差异及潜在风险，并说明数据限制"
+UPLOAD = 5246
+SELECTED = {"sheet_id": str(UPLOAD), "upload_explicitly_selected": True}
+ROWS = [
+    {"产品": name, "销售收入": 1619 - 79 * index, "销量": 217 - 2 * index, "毛利": 473 - 31 * index}
+    for index, name in enumerate(("酱牛肉", "卤鸭脖", "卤鸡爪", "酱鸭翅", "香辣鸭锁骨", "五香豆干", "卤鸭掌", "卤猪蹄"))
+]
+OLD_ANSWER = "藤椒掌中宝等门店商品。"
+UPLOAD_ANSWER = "酱牛肉的销售收入为1619。"
+ALTERNATE = {"产品": "其他表的菜品", "销售收入": 79123, "销量": 831, "毛利": 1453}
+
+
+@pytest.fixture
+async def route(monkeypatch, analysis_cache):
+    state = SimpleNamespace(rows=ROWS, reads=[], prompts=[], insight_rows=[], insight_contexts=[])
+
+    class Connection(FakeConn):
+        async def fetchrow(self, sql, *args):
+            if "WHERE id = $1 AND factory_id = $2" in sql:
+                if args[0] == UPLOAD and args[1] in {"F006", "RESTAURANT-DEFAULT"}:
+                    return {"id": UPLOAD}
+                if args == (5555, "F006"):
+                    return {"id": 5555}
+                return None
+            if "SELECT id FROM smart_bi_pg_excel_uploads" in sql:
+                return {"id": 5555}
+            return None
+
+        async def fetch(self, sql, *args):
+            if "SELECT d.row_data" in sql and "LIMIT 200" in sql:
+                state.reads.append(args)
+            elif "SELECT d.row_data" in sql:
+                return []
+            return await super().fetch(sql, *args)
+
+    async def pool():
+        return _Pool(Connection({UPLOAD: (state.rows, fields(ROWS)), 5555: ([ALTERNATE], fields([ALTERNATE]))}, []))
+
+    async def stream(_self, prompt, *args, completion, **kwargs):
+        state.prompts.append(prompt)
+        yield "其他表的菜品销售收入为79123。" if ALTERNATE["产品"] in prompt else UPLOAD_ANSWER
+        completion.completed = True
+
+    async def insights(_self, rows, *args, **kwargs):
+        state.insight_rows.extend(rows)
+        state.insight_contexts.append(kwargs["analysis_context"])
+        return {"summary": UPLOAD_ANSWER, "insights": []}
+
+    synthesize = AsyncMock(return_value=SimpleNamespace(
+        answer=OLD_ANSWER, charts=[], source="llm", cache_hit=False, cache_token=None, plan={}, fact_check={},
+    ))
+    monkeypatch.setattr(synthesis_engine.ComprehensiveSynthesisEngine, "synthesize", synthesize)
+    monkeypatch.setattr(synthesis, "_resolve_window", AsyncMock(return_value=(None, None)))
+    state.factory_source = object()
+    state.factory_inputs = AsyncMock(return_value=(state.factory_source, (None, None)))
+    monkeypatch.setattr(synthesis, "_factory_inputs", state.factory_inputs)
+    monkeypatch.setattr(synthesis_production, "is_factory_synthesis", AsyncMock(side_effect=lambda factory: factory == "F006"))
+    monkeypatch.setattr(chat, "can_view_insight_prices", configured_price_grant)
+    monkeypatch.setattr("smartbi.config.get_pg_pool", pool)
+    monkeypatch.setattr(chat.InsightGenerator, "_call_llm_stream_text", stream)
+    monkeypatch.setattr(chat.InsightGenerator, "_call_llm", AsyncMock(return_value='{"intent":"none"}'))
+    monkeypatch.setattr(chat.InsightGenerator, "generate_insights", insights)
+    monkeypatch.setattr(chat, "_capture_qa_distillation", AsyncMock())
+    monkeypatch.setattr("smartbi.services.llm_fallback_logger.log_fallback", AsyncMock())
+    auto_pick = AsyncMock(return_value=None)
+    monkeypatch.setattr(upload_auto_select, "pick_upload_for_question", auto_pick)
+    legacy_cache = AsyncMock(return_value={"answer_text": OLD_ANSWER, "hit_count": 1})
+    monkeypatch.setattr(llm_answer_cache.LlmAnswerCache, "get", legacy_cache)
+    app = FastAPI()
+    app.add_middleware(JWTAuthMiddleware, jwt_secret=SECRET)
+    app.include_router(chat.router, prefix="/api/chat")
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        yield client, state, synthesize, auto_pick, legacy_cache
+
+
+async def post(client, body, *, factory="F006", stream=True, status=200):
+    path = "/api/chat/general-analysis" + ("-stream" if stream else "")
+    response = await client.post(path, json={"query": QUESTION, **body}, headers=headers(factory, stream=stream))
+    assert response.status_code == status, response.text
+    if not stream or status != 200:
+        return response.json()
+    return dict(_parse_sse(response.text))["done"]
+
+
+@pytest.mark.parametrize("source", ["selected", "selected-with-inline-rows", "system", "page-default", "missing-marker"])
+async def test_original_question_preserves_system_and_default_routes(route, source):
+    client, state, synthesize, auto_pick, legacy_cache = route
+    selected = source.startswith("selected")
+    body = SELECTED.copy() if selected else {}
+    if source == "selected-with-inline-rows":
+        body["data"] = [ALTERNATE]
+    factory = "F006"
+    if source in {"page-default", "missing-marker"}:
+        factory = "RESTAURANT-DEFAULT"
+        body = {"sheet_id": str(UPLOAD)}
+        if source == "page-default":
+            body["upload_explicitly_selected"] = False
+
+    result = await post(client, body, factory=factory)
+    assert result["success"]
+    if selected:
+        assert result.get("source") != "comprehensive_synthesis"
+        assert "酱牛肉" in result["answer"] and "1619" in result["answer"]
+        assert [(UPLOAD, factory)] == list(dict.fromkeys(state.reads))
+        assert "酱牛肉" in state.prompts[0] and ALTERNATE["产品"] not in state.prompts[0]
+        synthesize.assert_not_awaited()
+    else:
+        assert result["source"] == "comprehensive_synthesis" and result["answer"] == OLD_ANSWER
+        assert synthesize.await_args.args[:2] == (factory, QUESTION)
+        assert not state.reads and not state.prompts
+    if source == "system":
+        state.factory_inputs.assert_awaited_once_with("F006", QUESTION, "zh-CN")
+        assert synthesize.await_args.kwargs["factory_production"] is state.factory_source
+    else:
+        state.factory_inputs.assert_not_awaited()
+    auto_pick.assert_not_awaited()
+    legacy_cache.assert_not_awaited()
+
+
+async def test_answer_cache_isolated_between_owned_uploads(route):
+    client, state, *_ = route
+    other = await post(client, {**SELECTED, "sheet_id": "5555"})
+    chosen = await post(client, SELECTED)
+    reused = await post(client, SELECTED)
+    assert "79123" in other["answer"] and not other["cacheHit"]
+    assert chosen["answer"] == reused["answer"] == UPLOAD_ANSWER
+    assert not chosen["cacheHit"] and reused["cacheHit"]
+    assert reused["cacheToken"] == chosen["cacheToken"] != other["cacheToken"]
+    assert len(state.prompts) == 2
+
+
+@pytest.mark.parametrize("interruption", ["none", "other-upload", "system"])
+async def test_selected_session_keeps_first_turn_excluding_interleaved_sources(route, monkeypatch, interruption):
+    client, state, synthesize, *_ = route
+    synthesize.return_value.answer = "系统口径金额为980001。"
+    db = _IdentityContractPool()
+    fetchval = db.conn.fetchval
+
+    async def find_previous(sql, *args):
+        if "FOR UPDATE" in sql:
+            return None  # Each POST below has a new turn ID.
+        return await fetchval(sql, *args)
+
+    monkeypatch.setattr(db.conn, "fetchval", find_previous)
+    init = chat_session_service.ChatSessionService.__init__
+    monkeypatch.setattr(chat_session_service.ChatSessionService, "__init__", lambda self, _: init(self, db))
+    row_key = ("F006", 42, "selected-source")
+    db.conn.rows[row_key] = {
+        "parent_upload_id": UPLOAD, "parent_query": "旧问题", "parent_answer_summary": "旧数字702389。",
+        "turns_history": json.dumps([{"q": "旧问题", "a_summary": "旧数字702389。"}]), "turn_count": 1,
+    }
+
+    async def ask(question, source):
+        result = await post(client, {**source, "query": question, "session_id": row_key[-1], "turn_id": str(uuid4())})
+        assert result["success"] and not result.get("incompleteReason"), result
+
+    await ask("概述首轮产品记录", SELECTED)
+    await ask("看看第二轮产品记录", SELECTED)
+    if interruption == "other-upload":
+        await ask("概述其他表记录", {**SELECTED, "sheet_id": "5555"})
+    elif interruption == "system":
+        await ask("综合分析生产", {})
+    await ask("回到第一轮那个产品", SELECTED)
+
+    latest = state.prompts[-1]
+    assert "第 1 轮提问**: 概述首轮产品记录" in latest and "1619" in latest
+    assert "第 2 轮提问**: 看看第二轮产品记录" in latest
+    assert all(marker not in latest for marker in ("79123", "980001", "702389"))
+    turns = json.loads(db.conn.rows[row_key]["turns_history"])
+    assert "upload_id" not in turns[0]  # Legacy row is retained but excluded from the prompt.
+    assert [turn["upload_id"] for turn in turns[1:]] == {
+        "none": [UPLOAD, UPLOAD, UPLOAD],
+        "other-upload": [UPLOAD, UPLOAD, 5555, UPLOAD],
+        "system": [UPLOAD, UPLOAD, None, UPLOAD],
+    }[interruption]
+
+
+@pytest.mark.parametrize("stream", [True, False], ids=["sse", "json"])
+async def test_selected_browser_history_is_checked_per_message(route, stream):
+    client, state, *_ = route
+    history = [
+        {"role": "assistant", "content": "同表上一轮销量217。", "upload_id": UPLOAD},
+        {"role": "assistant", "content": "另一张表的数字702985。", "upload_id": 5555},
+        {"role": "assistant", "content": "未标注的旧数字702389。"},
+        {"role": "assistant", "content": "系统数据790015。", "upload_id": None},
+    ]
+    result = await post(client, {**SELECTED, "context": {"history": history}}, stream=stream)
+    assert result["success"]
+    [prompt] = state.prompts if stream else state.insight_contexts
+    assert "790015" not in prompt and "702389" not in prompt and "702985" not in prompt
+    assert "同表上一轮销量217。" in prompt
+
+
+@pytest.mark.parametrize("stream", [True, False], ids=["sse", "json"])
+async def test_empty_selected_table_cannot_use_other_rows_or_query_only_model(route, stream):
+    client, state, synthesize, auto_pick, legacy_cache = route
+    state.rows = []
+    result = await post(client, {**SELECTED, "data": [ALTERNATE]}, stream=stream)
+    assert "暂无可分析的数据" in result["answer"]
+    assert not state.prompts and not state.insight_rows
+    assert state.reads and set(state.reads) == {(UPLOAD, "F006")}
+    synthesize.assert_not_awaited()
+    auto_pick.assert_not_awaited()
+    legacy_cache.assert_not_awaited()
+
+
+async def test_non_stream_fallback_reads_selected_upload_even_if_inline_rows_are_present(route):
+    client, state, *_ = route
+    result = await post(client, {**SELECTED, "data": [ALTERNATE]}, stream=False)
+    assert result["success"] and result["answer"] == UPLOAD_ANSWER
+    assert state.insight_rows == ROWS and state.reads == [(UPLOAD, "F006")]
+
+
+@pytest.mark.parametrize("stream", [True, False], ids=["sse", "json"])
+async def test_cross_tenant_sheet_is_rejected_before_routing(route, stream):
+    client, state, synthesize, auto_pick, *_ = route
+    response = await post(client, {"sheet_id": str(UPLOAD)}, factory="ANOTHER-TENANT", stream=stream, status=404)
+    assert response.get("detail", response.get("message")) == "UPLOAD_NOT_FOUND"
+    assert not state.reads
+    synthesize.assert_not_awaited()
+    auto_pick.assert_not_awaited()

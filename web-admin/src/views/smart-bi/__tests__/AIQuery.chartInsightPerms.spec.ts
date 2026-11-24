@@ -101,7 +101,7 @@ vi.mock('@/api/smartbi', () => ({
   chatAnalysis: vi.fn(async () => ({ success: false })),
   chatAnalysisStream: (p: unknown, cb: StreamCallbacks) => chatAnalysisStreamMock(p, cb),
   getUploadHistory: vi.fn(async () => []),
-  deduplicateUploads: vi.fn(async () => ({})),
+  deduplicateUploads: vi.fn((uploads: unknown[]) => uploads),
   logFeedback: vi.fn(async () => true),
 }));
 vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => h.authState }));
@@ -125,7 +125,7 @@ vi.mock('@/api/smartbi/materialized', () => ({
 import AIQuery from '../AIQuery.vue';
 import ChartInsightProvider from '../components/ChartInsightProvider.vue';
 import { usePermissionStore } from '@/store/modules/permission';
-import { logFeedback } from '@/api/smartbi';
+import { getUploadHistory, logFeedback, type UploadHistoryItem } from '@/api/smartbi';
 import { listFactoryTemplates } from '@/api/smartbi/materialized';
 import { executeIntent } from '@/api/smartbi/intent-chat';
 
@@ -140,8 +140,11 @@ const globalStubs = {
   'el-tooltip': { template: '<div><slot /></div>' },
   'el-table': { template: '<table class="el-table"><slot /></table>' },
   'el-table-column': { template: '<th />' },
-  'el-select': { template: '<select><slot /></select>' },
-  'el-option': { template: '<option><slot /></option>' },
+  'el-select': {
+    emits: ['update:modelValue'],
+    template: '<select @change="$emit(\'update:modelValue\', Number($event.target.value))"><slot /></select>',
+  },
+  'el-option': { props: ['value'], template: '<option :value="value"><slot /></option>' },
   'el-switch': { template: '<input type="checkbox" />' },
   'el-empty': { template: '<div><slot /></div>' },
   'el-alert': { props: ['title'], template: '<div class="el-alert">{{ title }}<slot /></div>' },
@@ -153,6 +156,64 @@ interface Vm {
   selectedUploadId: number | null;
   handleSendMessage: () => Promise<void>;
 }
+
+it.each([false, true])('marks an upload as explicit only after user selection (restaurant default: %s)', async restaurant => {
+  h.authState.user = { id: 1, factoryType: restaurant ? 'RESTAURANT' : 'FACTORY' };
+  vi.mocked(getUploadHistory).mockResolvedValueOnce({ success: true, data: [
+    { id: 5246, fileName: '八款产品.xlsx', rowCount: 8, status: 'COMPLETED', createdAt: '2026-11-01' } as UploadHistoryItem,
+    { id: 5555, fileName: '对照表.xlsx', rowCount: 2, status: 'COMPLETED', createdAt: '2026-10-01' } as UploadHistoryItem,
+  ] });
+  vi.mocked(executeIntent).mockClear();
+  usePermissionStore().setRole('factory_super_admin', 'F006', 'FACTORY', 1, { skipDbLoad: true });
+  const w = mount(AIQuery, { global: { stubs: globalStubs }, attachTo: document.body });
+  const vm = w.vm as unknown as Vm;
+  const send = async (query: string) => {
+    vm.inputQuery = query;
+    await vm.handleSendMessage();
+    await flushPromises();
+  };
+  try {
+    await flushPromises();
+    await send('结合销售收入和销量分析贡献');
+    expect(chatAnalysisStreamMock).toHaveBeenLastCalledWith(expect.objectContaining({
+      uploadId: restaurant ? '5246' : undefined,
+      uploadExplicitlySelected: restaurant ? false : undefined,
+    }), expect.any(Object));
+
+    const select = async (id: string) => {
+      const picker = w.get<HTMLSelectElement>('select.data-source-select');
+      picker.element.value = id;
+      await picker.trigger('change');
+      await flushPromises();
+    };
+    await select('5246');
+    replyAnswer = '本表第一轮读数1619。';
+    await send('请修改上述图表为可按销量比较的图');
+    expect(chatAnalysisStreamMock).toHaveBeenLastCalledWith(expect.objectContaining({
+      uploadId: '5246', uploadExplicitlySelected: true, history: undefined,
+    }), expect.any(Object));
+    expect(executeIntent).not.toHaveBeenCalled();
+
+    replyAnswer = '本表第二轮读数217。';
+    await send('再看销量');
+    await select('5555');
+    replyAnswer = '其他表读数790015。';
+    await send('对照表数据');
+    await select('5246');
+    await send('请沿用第一轮的数');
+    expect(chatAnalysisStreamMock.mock.lastCall?.[0]).toEqual(expect.objectContaining({
+      history: [
+        { role: 'user', content: '请修改上述图表为可按销量比较的图', upload_id: 5246 },
+        { role: 'assistant', content: '本表第一轮读数1619。', upload_id: 5246 },
+        { role: 'user', content: '再看销量', upload_id: 5246 },
+        { role: 'assistant', content: '本表第二轮读数217。', upload_id: 5246 },
+      ],
+    }));
+  } finally {
+    w.unmount();
+    h.authState.user = { id: 1 };
+  }
+});
 
 async function askShareAs(role: string, selectUpload = true): Promise<VueWrapper> {
   usePermissionStore().setRole(role, 'F006', 'FACTORY', 1, { skipDbLoad: true });
