@@ -78,7 +78,11 @@ def harness(monkeypatch):
     async def allowed(*_a):
         return True
 
+    async def empty_stock_minimums(_factory):
+        return []
+
     monkeypatch.setattr(sources, "load", load)
+    monkeypatch.setattr(sources, "load_stock_minimums", empty_stock_minimums)
     for adapter in (finance_sources, operational_sources, captured_sources, trusted_business_sources):
         monkeypatch.setattr(adapter, "load", empty)
     monkeypatch.setattr("smartbi.services.factory_charts.finance_auth.full_factory_finance_access", allowed)
@@ -354,7 +358,7 @@ async def test_planner_failure_on_stock_question_is_not_blamed_on_wording(monkey
         return [], {"mode": "unavailable", "reason": "规划服务暂不可用"}
 
     monkeypatch.setattr(conversation, "plan", broken)
-    result = await ask("哪些物料库存不足")
+    result = await ask("请看当前物料库存分布")
     assert result["status"] == "unavailable"
     assert "请换一种说法" not in result["answer"]
 
@@ -450,7 +454,19 @@ async def test_stock_chart_selection_preserves_main(locale, question, source, st
         assert "1.160" not in result["answer"] and "2.320" not in result["answer"]
     else:
         assert result["period"]["periodType"] == "all"
-        assert result["answer"] == answer
+        if native_period.stock_listing_mode(question) or question == "猪肉还有多少库存":
+            lead = result["answer"].splitlines()[0]
+            assert [(fact["value"], fact["unit"]) for fact in result["facts"]] == [("17,000", "kg")]
+            assert all(line.count("需关注：") <= 1 for line in result["answer"].splitlines())
+            assert "成本" not in result["answer"] and "发货" not in result["answer"]
+            if native_period.stock_listing_mode(question) == "low":
+                assert "没有设置最低库存，无法判断不足" in lead
+            elif native_period.stock_listing_mode(question):
+                assert "猪肉" in lead and conversation.render_quantity("9,000", "kg", locale) in lead
+            else:
+                assert "17,000kg" in lead
+        else:
+            assert result["answer"] == answer
 
 
 @pytest.mark.parametrize("question", ["今天库存", "今天成品库存"])

@@ -26,6 +26,7 @@ from fastapi import HTTPException
 from common.ai_output_language import DEFAULT_AI_LOCALE
 from common.smartbi_analysis_cache import AnalysisScope, analysis_result, normalize_question, result_key
 from smartbi.services.insights.answer_language import ANSWER_TERMS as _ANSWER_TERMS
+from . import native_period
 from .blacklake_ask import UNIT_COST_LIMIT as _BLACKLAKE_UNIT_COST_GAP
 from .planner_catalog import catalog_limit, rule_selection, shortlist
 
@@ -588,6 +589,47 @@ def quantity_fact(label: str, source: str, row: Mapping[str, Any], candidate_id:
             "value": row["value"], "unit": row["unit"], "source": source}
 
 
+def render_stock_order(mode, balances, locale):
+    from .metrics import display
+
+    lines = []
+    for unit, points in sorted(balances.items()):
+        ordered = sorted(points, key=lambda item: (item[1] if mode == "least" else -item[1], item[0]))
+        shown = ordered[:10] if mode == "rank" else [item for item in ordered if item[1] == ordered[0][1]]
+        amounts = [f"{name} {render_quantity(display(value), unit, locale)}" for name, value in shown]
+        lines.append(("；" if locale == DEFAULT_AI_LOCALE else "; ").join(amounts))
+    return "\n".join(lines)
+
+
+def render_stock_minimums(rows, locale):
+    from .metrics import display
+
+    configured, checked, low, unchecked = native_period.stock_minimum_status(rows)
+    language = {"en-US": 1, "it-IT": 2}.get(locale, 0)
+    no_settings = ("没有设置最低库存，无法判断不足。", "No minimum stock levels are configured.",
+                   "Non sono impostate soglie minime di giacenza.")
+    no_shortage = ("已核对的物料没有低于最低库存。", "No verified materials are below their minimum stock.",
+                   "Nessun materiale verificato è sotto la soglia minima.")
+    no_comparable = ("没有可按同一单位核对最低库存的物料。", "No materials could be checked in the configured unit.",
+                     "Nessun materiale è verificabile nell’unità configurata.")
+    limit_label = ("最低库存", "minimum", "soglia minima")[language]
+    lines = []
+    for name, available, minimum, unit in low:
+        actual = render_quantity(display(available), unit, locale)
+        limit = render_quantity(display(minimum), unit, locale)
+        lines.append(f"{name} {actual}（{limit_label} {limit}）")
+    if not lines:
+        messages = no_shortage if checked else no_comparable if configured else no_settings
+        lines.append(messages[language])
+    reasons = {
+        "unconfigured": ("未设最低库存，未判断", "Minimum not configured; unchecked", "Soglia non impostata; non verificato"),
+        "unit": ("单位不一致，未判断", "Units differ; unchecked", "Unità diverse; non verificato"),
+        "unavailable": ("余额不可核对，未判断", "Balance unavailable; unchecked", "Saldo non verificabile"),
+    }
+    limitations = [f"{reasons[key][language]}：{'、'.join(names)}" for key, names in unchecked.items()]
+    return "\n".join([*lines, *limitations]), limitations
+
+
 def _daily_series(question, selected):
     if not selected or not re.search(r"每天|每日|逐日|\bdaily\b|\bper day\b|\bgiornalier[aoie]\b|\bogni giorno\b",
                                      question, re.I):
@@ -654,6 +696,27 @@ def render_answer(question: str, selected: Sequence[Mapping[str, Any]], facts: S
     from smartbi.services.external_production import UNAVAILABLE_MESSAGE
 
     daily = _daily_series(question, selected)
+    # Date and product are two views of the same native production quantity.
+    # Keep the structured facts for both charts and state shared totals once.
+    quantity_ids = {
+        str(item["id"]) for item in selected
+        if str(item.get("source", "")).split(" · ", 1)[0] == "production"
+        and _canonical_family(item) in {"production.products", "production.output", "production.heatmap"}
+    }
+    compact = len(quantity_ids) > 1 and not is_joint_intent(question) and not native_period.stock_topic(question)
+    stock_wording = (len(selected) == 1 and native_period.business_objects(question) == {"inventory"}
+                     and not is_joint_intent(question))
+    if compact:
+        seen = set()
+        unique = []
+        for fact in facts:
+            key = (fact["source"], fact["value"], fact["unit"])
+            if fact["candidateId"] in quantity_ids and fact["label"] == "合计":
+                if key in seen:
+                    continue
+                seen.add(key)
+            unique.append(fact)
+        facts = unique
     if locale != DEFAULT_AI_LOCALE:
         return _render_foreign_facts(selected, facts, limitations, locale, daily)
 
@@ -669,6 +732,8 @@ def render_answer(question: str, selected: Sequence[Mapping[str, Any]], facts: S
             label = f"{title}（{label}）"
         readings.append(f"{label}为{value}{fact['unit']}")
     lines = ["；".join(readings[:8]) + "。" if readings else "暂无可直接汇总的数值，请查看下方图表明细。"]
+    if compact and readings:
+        lines = [reading + "。" for reading in readings[:8]]
     if _BLACKLAKE_UNIT_COST_GAP in limitations:
         lines.insert(0, _BLACKLAKE_UNIT_COST_GAP + "。")
     elif UNAVAILABLE_MESSAGE in limitations and re.search(r"出成率|\byield rate\b", question, re.I):
@@ -680,12 +745,23 @@ def render_answer(question: str, selected: Sequence[Mapping[str, Any]], facts: S
         detail = "，".join(f"{row['label']}为{display(row['value'])}{unit}" for row in rows)
         lines.insert(0, f"{title}：{detail}。")
     findings = []
+    grouped = {"good": [], "attention": [], "suggestions": []}
+    labels = {"good": "做得好", "attention": "需关注", "suggestions": "建议"}
     for candidate in selected:
         raw_findings = candidate.get("findings") if isinstance(candidate.get("findings"), Mapping) else {}
         for bucket in ("good", "attention", "suggestions"):
             values = raw_findings.get(bucket) if isinstance(raw_findings.get(bucket), list) else []
-            labels = {"good": "做得好", "attention": "需关注", "suggestions": "建议"}
+            if compact or stock_wording:
+                for value in values:
+                    if not value or value in limitations or value in grouped[bucket]:
+                        continue
+                    if bucket == "attention" and candidate["id"] in quantity_ids and value.startswith(f"{candidate['title']}合计 "):
+                        continue
+                    grouped[bucket].append(value)
+                continue
             findings.extend(f"{labels[bucket]}：{value}" for value in values[:2] if value)
+    if compact or stock_wording:
+        findings = [f"{labels[bucket]}：" + "；".join(values[:2]) for bucket, values in grouped.items() if values]
     if findings:
         lines.append("分析：" + "；".join(findings[:8]))
     if limitations:
@@ -870,6 +946,8 @@ def scope_for_context(context: ConversationContext, question: str, explicit_subj
                       subjects: Sequence[Mapping[str, Any]] = (),
                       *, year: Optional[int] = None, period_type: Optional[str] = None,
                       start_month: Optional[int] = None, end_month: Optional[int] = None) -> tuple[dict[str, Any], Optional[str], Optional[str]]:
+    from . import native_period
+
     subject, subject_error = resolve_subject(question, subjects, explicit_subject)
     period_question = question
     if subject:
@@ -877,7 +955,6 @@ def scope_for_context(context: ConversationContext, question: str, explicit_subj
             if str(item.get("id")) == subject:
                 period_question = period_question.replace(str(item.get("label", "")), " ")
                 break
-    from . import native_period
     window_scope, period_error = native_period.resolve(period_question, context.scope, source=context.source)
     question_scope = window_scope
     if not period_error:

@@ -229,6 +229,8 @@ FINISHED_GOODS_SHIPMENT_SQL = """
 SELECT sdi.id::text AS "发货行ID", sdi.sales_order_item_id AS "销售订单行ID", sdr.id AS "发货单ID", sdr.sales_order_id AS "订单ID",
        sdr.customer_id AS "客户ID", sdr.delivery_date AS "发货日期", sdr.status AS "发货状态",
        sdi.finished_goods_batch_id AS "成品批次ID", sdi.product_type_id AS "产品ID",
+       COALESCE(NULLIF(BTRIM(pt.name), ''), NULLIF(BTRIM(fgb.product_name), '')) AS "产品",
+       fgb.batch_number AS "批次",
        sdi.delivered_quantity AS "发货数量", sdi.unit AS "发货单位",
        sdi.delivered_quantity AS "申报发货数量", sdi.unit AS "申报发货单位",
        sdi.id::text AS "发货关系ID", 'DELIVERY_ITEM_FK' AS "关系来源",
@@ -239,6 +241,8 @@ JOIN sales_delivery_records sdr ON sdr.id = sdi.delivery_record_id
  AND sdr.factory_id = $1 AND sdr.deleted_at IS NULL
 JOIN finished_goods_batches fgb ON fgb.id = sdi.finished_goods_batch_id
  AND fgb.factory_id = sdr.factory_id AND fgb.deleted_at IS NULL
+LEFT JOIN product_types pt
+ ON pt.id = fgb.product_type_id AND pt.factory_id = sdr.factory_id AND pt.deleted_at IS NULL
 WHERE sdr.factory_id = $1 AND sdi.deleted_at IS NULL
   AND sdr.status IN ('SHIPPED', 'DELIVERED')
   AND COALESCE(sdr.record_role, 'LEGACY') <> 'MASTER'
@@ -255,6 +259,8 @@ UNION ALL
 SELECT sdi.id::text AS "发货行ID", sdi.sales_order_item_id AS "销售订单行ID", sdr.id AS "发货单ID", sdr.sales_order_id AS "订单ID",
        sdr.customer_id AS "客户ID", sdr.delivery_date AS "发货日期", sdr.status AS "发货状态",
        a.finished_goods_batch_id AS "成品批次ID", sdi.product_type_id AS "产品ID",
+       COALESCE(NULLIF(BTRIM(pt.name), ''), NULLIF(BTRIM(fgb.product_name), '')) AS "产品",
+       fgb.batch_number AS "批次",
        a.allocated_qty AS "发货数量", COALESCE(a.unit, sdi.unit) AS "发货单位",
        sdi.delivered_quantity AS "申报发货数量", sdi.unit AS "申报发货单位",
        a.id AS "发货关系ID", 'BATCH_ALLOCATION' AS "关系来源",
@@ -267,6 +273,8 @@ JOIN sales_delivery_records sdr ON sdr.id = sdi.delivery_record_id
  AND sdr.factory_id = $1 AND sdr.deleted_at IS NULL
 JOIN finished_goods_batches fgb ON fgb.id = a.finished_goods_batch_id
  AND fgb.factory_id = sdr.factory_id AND fgb.deleted_at IS NULL
+LEFT JOIN product_types pt
+ ON pt.id = fgb.product_type_id AND pt.factory_id = sdr.factory_id AND pt.deleted_at IS NULL
 WHERE a.factory_id = $1 AND a.deleted_at IS NULL
   AND sdr.status IN ('SHIPPED', 'DELIVERED')
   AND COALESCE(sdr.record_role, 'LEGACY') <> 'MASTER'
@@ -389,6 +397,17 @@ def qualify_purchase_batch_rows(
     return qualified, gaps
 
 
+def _finished_goods_label(row, unit):
+    internal_ids = {str(row.get("产品ID")), str(row.get("成品批次ID"))}
+    for key in ("产品", "批次"):
+        value = row.get(key)
+        if value is not None and not pd.isna(value):
+            label = str(value).strip()
+            if label and label not in internal_ids:
+                return f"{label}（{unit}）"
+    return ""
+
+
 def qualify_finished_goods_rows(
     rows: Iterable[dict[str, Any]], factory_id: str,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -432,8 +451,7 @@ def qualify_finished_goods_rows(
         clean = dict(row)
         clean["数量"] = available
         clean["数量单位"] = unit
-        product_label = row.get("产品") or row.get("产品ID")
-        clean["产品（单位）"] = f"{product_label}（{unit}）"
+        clean["产品（单位）"] = _finished_goods_label(row, unit)
         clean["事实限定"] = "当前AVAILABLE成品批次余额；非历史倒推"
         qualified.append(clean)
     gaps = ([{"id": "finished_goods.current_snapshot", "title": "当前独立成品库存",
@@ -536,7 +554,9 @@ def qualify_finished_goods_shipments(
         clean = dict(row)
         clean["数量"] = qty
         clean["数量单位"] = row.get("批次单位")
-        clean["产品（单位）"] = f"{row.get('产品ID')}（{row.get('批次单位')}）"
+        # These labels come from the same tenant-scoped batch relation as the
+        # quantity. Keep opaque IDs for reconciliation only.
+        clean["产品（单位）"] = _finished_goods_label(row, row["批次单位"])
         clean["事实限定"] = "已记录发货行/批次关系；未用于销售金额或跨单位分配"
         qualified.append(clean)
     gaps = ([{"id": "finished_goods.shipment.relationship", "title": "成品批次发货关系",

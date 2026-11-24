@@ -131,9 +131,10 @@ def _subject_identity(identity, name):
     return 'name:' + str(name)
 
 
-def _subject_id(identity_kind, identity_value):
+def _subject_id(identity_kind, identity_value, *, material_stock=False):
+    namespace = 'smartbi-material-subject-v1' if material_stock else 'smartbi-subject-v2'
     return 'product-' + hashlib.sha256(
-        ('smartbi-subject-v2:' + identity_kind + ':' + identity_value).encode('utf-8')).hexdigest()[:16]
+        f'{namespace}:{identity_kind}:{identity_value}'.encode('utf-8')).hexdigest()[:16]
 
 
 def _blacklake_sku_source(source):
@@ -143,17 +144,25 @@ def _blacklake_sku_source(source):
     return source in (SOURCE_KEY, COST_SOURCE_KEY)
 
 
-def _catalog_entries(datasets, can_price):
+def _subject_columns(frame, material_stock):
+    if material_stock:
+        return ("原料" if "原料" in frame else None, "物料ID" if "物料ID" in frame else None)
+    return _product_columns(frame)
+
+
+def _catalog_entries(datasets, can_price, *, material_stock=False):
     entries = {}
     names_to_ids = {}
     for dataset in datasets:
         source = str(dataset.source).split(' · ', 1)[0].lower()
+        if material_stock and source != "inventory":
+            continue
         if source.startswith(_UNSCOPABLE_SUBJECT_SOURCES):
             continue
         if getattr(dataset, 'financial', False) and not can_price:
             continue
         blacklake_sku = _blacklake_sku_source(source)
-        name_col, id_col = _product_columns(dataset.frame)
+        name_col, id_col = _subject_columns(dataset.frame, material_stock)
         if not name_col or name_col not in dataset.frame:
             continue
         for _, row in dataset.frame.iterrows():
@@ -161,12 +170,14 @@ def _catalog_entries(datasets, can_price):
             if pd.isna(name) or not str(name).strip():
                 continue
             name = str(name)
+            if material_stock and name == "未关联物料":
+                continue
             identity = row.get(id_col) if id_col is not None else None
             if identity is not None and pd.notna(identity) and str(identity).strip():
                 kind, value = 'id', str(identity).strip()
             else:
                 kind, value = 'name', name
-            sid = _subject_id(kind, value)
+            sid = _subject_id(kind, value, material_stock=material_stock)
             sku = row.get('产品编码') if blacklake_sku else None
             if blacklake_sku and not sku:
                 continue
@@ -222,9 +233,9 @@ def _analysis_metadata(candidate):
     return candidate
 
 
-def analysis_subjects(datasets, can_price):
+def analysis_subjects(datasets, can_price, *, material_stock=False):
     """Build the guided product catalogue from already-authorized data only."""
-    found, names_to_ids = _catalog_entries(datasets, can_price)
+    found, names_to_ids = _catalog_entries(datasets, can_price, material_stock=material_stock)
     labels = {}
     for name, ids in names_to_ids.items():
         if len(ids) > 1:
@@ -236,14 +247,14 @@ def analysis_subjects(datasets, can_price):
                    for sid, entry in found.items()), key=lambda item: (item['label'], item['id']))
 
 
-def scope_datasets(datasets, request, subjects, can_price):
+def scope_datasets(datasets, request, subjects, can_price, *, material_stock=False):
     """Apply an opaque subject to product-bearing frames before build()."""
     if not getattr(request, 'guided', False):
         return list(datasets), None, '全厂范围'
     if not getattr(request, 'analysis_subject', None):
         return list(datasets), None, '全厂范围'
     requested = str(request.analysis_subject)
-    entries, names_to_ids = _catalog_entries(datasets, can_price)
+    entries, names_to_ids = _catalog_entries(datasets, can_price, material_stock=material_stock)
     chosen = entries.get(requested)
     if not chosen:
         return [], {'id': 'analysis.subject', 'title': '分析主题',
@@ -254,11 +265,13 @@ def scope_datasets(datasets, request, subjects, can_price):
     excluded_sources = []
     for dataset in datasets:
         source = str(dataset.source).split(' · ', 1)[0].lower()
+        if material_stock and source != "inventory":
+            continue
         if bool(chosen.get('sku')) != _blacklake_sku_source(source):
             # External SKU identity is not a verified join to native products.
             excluded_sources.append(source)
             continue
-        product_col, identity_col = _product_columns(dataset.frame)
+        product_col, identity_col = _subject_columns(dataset.frame, material_stock)
         if source.startswith(_UNSCOPABLE_SUBJECT_SOURCES):
             # A product-scoped answer must not retain full-factory OEE/cash
             # frames: they cannot prove the selected product and would leak
@@ -274,7 +287,7 @@ def scope_datasets(datasets, request, subjects, can_price):
                 return False
             identity = row.get(identity_col) if identity_col is not None else None
             if identity is not None and pd.notna(identity) and str(identity).strip():
-                return _subject_id('id', str(identity).strip()) == requested
+                return _subject_id('id', str(identity).strip(), material_stock=material_stock) == requested
             # A name-only source can join only when its exact name maps to one
             # canonical catalog identity; ambiguous names are excluded.
             name = str(name)

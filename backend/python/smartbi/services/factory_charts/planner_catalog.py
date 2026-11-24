@@ -6,6 +6,14 @@ from smartbi.services.external_production import SOURCE_KEY
 
 
 DEFAULT_CATALOG_LIMIT = 40
+_RANKING = r"排行|排名|\b(?:rank(?:ing)?|top|classifica)\b"
+_THRESHOLD = r"(?:最低|安全)库存"
+_NON_ORDER_PHRASE = re.compile(r"\b(?:at\s+(?:least|most)|most\s+recent)\b", re.I)
+_STOCK_ORDER = re.compile(
+    rf"(?P<low>库存不足|在库不足|低于{_THRESHOLD}|{_THRESHOLD}\s*(?:够不够|是否达标)|\b(?:low on stock|low stock|shortages?|scorte insufficienti|sotto scorta)\b)"
+    rf"|(?P<least>最少|最低(?!库存)|\b(?:least|lowest|fewest|meno|minor[ei])\b)"
+    rf"|(?P<most>最多|最高|\b(?:most|highest|largest|più|maggior[ei])\b)"
+    rf"|(?P<rank>{_RANKING})", re.I)
 
 # Match question language against server-owned metric IDs and labels. Separate
 # metrics from chart axes so, for example, a daily rate outranks a daily count.
@@ -21,13 +29,18 @@ _SIGNALS = (
     (r"各工序|按工序|出料(?:工序)?|by process", r"按工序|\bprocess\b", 9),
     (r"出料.{0,20}比成品入库", r"按工序|\bprocess\b", 12),
     (r"每日|每天|哪天|逐日|趋势|变化|daily|trend", r"每日|每天|日趋势|趋势|daily|trend|\bline\b", 6),
-    (r"哪几个|哪款|排行|排名|最多的产品|top\b|ranking", r"排行|排名|ranking|top\b", 16),
+    (rf"哪几个|哪款|最多的产品|{_RANKING}", r"排行|排名|ranking|top\b", 16),
 )
 _UNIT = re.compile(r"(?<![a-z])(?:kg|g|mg|ml|l|t)(?![a-z])|千克|公斤|克|吨|盒|袋|箱|件|包|瓶|桶|支|个(?=计量)", re.I)
 _UNIT_ALIASES = {"千克": "kg", "公斤": "kg", "克": "g", "吨": "t"}
 _UNIT_SCOPE = re.compile(r"按\s*([^\s，。]+?)\s*计量")
 _TERM = re.compile(r"[a-z][a-z0-9]*|[\u3400-\u9fff]+")
 _FIELDS = ("familyId", "familyLabel", "metric", "domain", "sourceKey", "chartType")
+
+
+def stock_order(question):
+    match = _STOCK_ORDER.search(_NON_ORDER_PHRASE.sub(" ", question))
+    return match.lastgroup if match else None
 
 
 def catalog_limit(maximum):

@@ -258,10 +258,27 @@ async def factory_recommendations(request: FactoryRecommendationRequest, http_re
     # before chart generation so a missing subject cannot silently become a
     # full-factory answer.
     stock_read_at = native_period.read_at() if request.include_current_stock else None
-    subjects = engine.analysis_subjects(datasets, can_price)
+    material_stock = bool(stock_ask and native_period.material_stock_listing(stock_ask.question))
+    subject_options = {'material_stock': True} if material_stock else {}
+    subjects = engine.analysis_subjects(datasets, can_price, **subject_options)
     scoped_datasets, subject_gap, scope_label = engine.scope_datasets(
-        datasets, request, subjects, can_price)
+        datasets, request, subjects, can_price, **subject_options)
+    if material_stock:
+        material_ids = {
+            str(value) for dataset in scoped_datasets if dataset.source.startswith("inventory ·")
+            for value in dataset.frame.get("物料ID", pd.Series(dtype=str)).dropna()
+        } if request.analysis_subject else set()
+        http_request.state.native_material_id = next(iter(material_ids)) if len(material_ids) == 1 else None
     stock_datasets = native_period.current_stock_datasets(scoped_datasets) if request.include_current_stock else []
+    if stock_ask and native_period.stock_listing_mode(stock_ask.question):
+        http_request.state.native_named_balances = native_period.named_stock_balances(scoped_datasets, stock_ask.question)
+    inbound_question = (getattr(http_request.state, 'native_inbound_question', None)
+                        if request.source == 'business' else None)
+    inbound = None
+    if (inbound_question and request.start_date and request.end_date and not subject_gap
+            and not any(error.get('source') == 'purchase' for error in errors)):
+        inbound = native_period.inbound_totals(
+            scoped_datasets, inbound_question, request.start_date, request.end_date)
     if request.source != 'upload' and request.start_date and request.end_date:
         # Names resolve and the product is selected against the full catalogue (same single
         # fetch); only then is the day window applied, so a product with no rows in the window
@@ -269,16 +286,18 @@ async def factory_recommendations(request: FactoryRecommendationRequest, http_re
         scoped_datasets, window_excluded, window_records = native_period.apply_to_datasets(
             scoped_datasets, request.start_date, request.end_date)
     candidates, gaps = await run_in_threadpool(engine.build, scoped_datasets, request, can_price)
-    inbound_question = getattr(http_request.state, 'native_inbound_question', None)
-    if inbound_question:
-        http_request.state.native_inbound_totals = []
-        if (request.start_date and request.start_date == request.end_date
-                and not any(error.get('source') == 'purchase' for error in errors)
-                and not native_period.has_object_evidence({'inbound'}, candidates)):
-            # A daily trend needs two dates. For a one-day inbound question,
-            # the same authorized, period-filtered receipts can support a
-            # quantity fact without fabricating a second chart point.
-            http_request.state.native_inbound_totals = native_period.inbound_totals(scoped_datasets, inbound_question)
+    http_request.state.native_inbound_totals = None
+    if inbound is not None:
+        if native_period.purchase_inbound_question(inbound_question):
+            # A trend requires two dates per unit. When the read is empty or
+            # has units a single chart cannot represent, answer from the rows.
+            if len(inbound) != 1 or not any(
+                candidate['id'].startswith('purchase.purchase.quantity@') for candidate in candidates
+            ):
+                http_request.state.native_inbound_totals = inbound
+        elif (inbound and request.start_date == request.end_date
+              and not native_period.has_object_evidence({'inbound'}, candidates)):
+            http_request.state.native_inbound_totals = inbound
     stock_readings = None
     if request.include_current_stock:
         balances, failed_stock = native_period.stock_totals(stock_datasets)
@@ -600,7 +619,7 @@ async def factory_analysis(request: FactoryAnalysisRequest, http_request: Reques
         natural_scope, natural_error = conversation.resolve_period(native_period.strip(period_question, source), window_scope)
     if not natural_error:
         natural_scope, natural_error = native_period.finish(period_question, window_scope, natural_scope, source)
-    if not native_period.stock_question(request.question):
+    if not native_period.requests_stock_snapshot(request.question):
         natural_scope.pop(native_period.STOCK_KEY, None)
     hard_explicit = (request.period_type in {'year', 'month_range'} or
                      (request.period_type is None and any(value is not None for value in (request.year, request.start_month, request.end_month))))
@@ -689,7 +708,7 @@ async def _factory_analysis_turn(request: FactoryAnalysisRequest, http_request: 
             return _configured_blacklake_response(request, factory_id, context, result)
     locale = request_ai_locale(http_request)
     had_stock = context.source == 'business' and bool(base_scope.get(native_period.STOCK_KEY))
-    allow_stock = native_period.stock_question(request.question)
+    allow_stock = native_period.requests_stock_snapshot(request.question)
     if had_stock and not allow_stock:
         base_scope.pop(native_period.STOCK_KEY, None)
         explicit_scope.pop(native_period.STOCK_KEY, None)
@@ -795,7 +814,13 @@ def _stock_analysis_text(data, question, window, locale):
         return f"{fact['label']}: {conversation.render_quantity(fact['value'], fact['unit'], locale)}"
 
     lines = [native_period.stock_opening(stock['readAt'], locale)]
-    lines.extend(map(render, facts))
+    stock_lines = [render(fact) for fact in facts if fact['value'] != '0']
+    lines.extend(stock_lines)
+    if facts and not stock_lines:
+        lines.append({
+            'en-US': 'There are no on-hand quantities.',
+            'it-IT': 'Non ci sono quantità in giacenza.',
+        }.get(locale, '没有在库数量。'))
     read_sources = sources.intersection(stock['readSources'])
     required_sources = native_period.CORE_STOCK_SOURCES if sources == native_period.CURRENT_STOCK_SOURCES else sources
     confirmed_empty = (not facts and required_sources <= read_sources
@@ -965,9 +990,11 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
         effective_scope.get(native_period.STOCK_KEY)
         and (native_period.is_today(*window) if window else effective_scope.get('period_type', 'all') == 'all')
     )
+    requested_listing = native_period.stock_listing_mode(request.question) if stock_topic else None
     historical_stock = stock_topic and (
         native_period.historical_stock_question(request.question)
-        or (stock_question and (window or effective_scope.get('period_type', 'all') != 'all') and not current_stock_scope)
+        or ((stock_question or requested_listing) and (window or effective_scope.get('period_type', 'all') != 'all')
+            and not current_stock_scope)
     )
     history_notice, history_prompt = native_period.history_notice(locale) if historical_stock else ('', '')
     stock_fallback, stock_prompt = native_period.history_notice(locale) if stock_topic else ('', '')
@@ -1019,12 +1046,14 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                                       answer=answer, selected_ids=[], recommendations=[], catalog=catalog, facts=facts,
                                       limitations=limitations, context_id=context.context_id, subjects=subjects,
                                       follow_up_questions=[], planner_mode=stock_mode)
+    inbound = getattr(http_request.state, 'native_inbound_totals', None)
     if (window and not period_phrase and not stock_analysis
-            and recommendation_data.get('windowRecords') == 0 and not recommendation_data.get('sourceErrors')):
+            and (inbound == [] or (recommendation_data.get('windowRecords') == 0
+                                  and not recommendation_data.get('sourceErrors')))):
         # Relative period with no source rows at all: say so, never widen to all history or show 0.
         # (Rows but too few for any chart is a different case and keeps the normal path.)
         conversation.touch_context(context, request.question, [], scope=scope)
-        text = stock_fallback or native_period.empty_answer(*window, locale)
+        text = stock_fallback or native_period.empty_answer(*window, locale, purchase=inbound == [])
         notice = '' if stock_fallback else native_period.excluded_notice(
             recommendation_data.get('windowExcluded') or [], request.question, locale)
         if notice:
@@ -1038,6 +1067,7 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
 
     cache_scope = None if period_phrase else request_scope(http_request)
     objects = native_period.business_objects(request.question) if context.source == 'business' else set()
+    focus_stock = guard_stock_selection and objects == {'inventory'}
     if 'cost' in objects:
         from smartbi.api.factory_production_gold import _can_view_cost
 
@@ -1045,7 +1075,6 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
             objects.discard('cost')
     if stock_analysis or historical_stock:
         objects.difference_update({'inventory', 'production'})
-    inbound = getattr(http_request.state, 'native_inbound_totals', [])
     if inbound and not period_phrase and window:
         label = {'en-US': 'Purchase receipt quantity', 'it-IT': 'Quantità ricevuta da acquisti'}.get(locale, '采购入库数量')
         facts = [conversation.quantity_fact(label, row['source'], row, '') for row in inbound]
@@ -1072,6 +1101,8 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
         candidates_by_id = conversation._catalog_by_id(planning_candidates)
 
         def selection_cacheable(ids):
+            if focus_stock and native_period.focused_stock_ids(request.question, ids) != ids:
+                return False
             return native_period.has_object_evidence(objects, (candidates_by_id[i] for i in ids if i in candidates_by_id))
 
         selected_ids, planner_mode = await conversation.plan(
@@ -1090,6 +1121,51 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
             })
     if period_phrase:
         return clarify(*native_period.rephrase_period(period_phrase, question_locale), period=True)
+    listing_mode = (requested_listing if focus_stock and
+                    (current_stock_scope or effective_scope.get('period_type', 'all') == 'all') else None)
+    listing_answer, listing_limits = '', []
+    if listing_mode:
+        listing_sources = native_period.stock_listing_sources(request.question)
+        prefixes = tuple(prefix for source in listing_sources for prefix in native_period.QUANTITY_CHART_PREFIXES[source])
+        verified_ids = [item['id'] for item in catalog if item['id'].startswith(prefixes)]
+        if listing_mode == 'low' and listing_sources == {'inventory'}:
+            from asyncpg import PostgresError
+
+            from smartbi.services.factory_charts import sources
+
+            material_id = getattr(http_request.state, 'native_material_id', None)
+            if effective_scope.get('analysis_subject') and not material_id:
+                _, prompt = native_period.stock_rephrase(request.question, locale)
+                return clarify('所选物料当前没有可按主体限定的明细数据。', prompt)
+            try:
+                minimum_rows = await (sources.load_stock_minimums(factory_id, material_id) if material_id
+                                      else sources.load_stock_minimums(factory_id))
+            except (RuntimeError, ValueError, OSError, PostgresError):
+                logger.warning('Stock minimum source unavailable', exc_info=True)
+            else:
+                listing_answer, listing_limits = conversation.render_stock_minimums(minimum_rows, locale)
+        elif listing_mode != 'low':
+            listing_answer = conversation.render_stock_order(
+                listing_mode, getattr(http_request.state, 'native_named_balances', {}), locale)
+        if listing_answer and listing_sources == {'inventory'} and not effective_scope.get('analysis_subject'):
+            scope_label = {
+                'en-US': 'Scope: all factory materials. ',
+                'it-IT': 'Ambito: tutti i materiali dello stabilimento. ',
+            }.get(locale, '范围：全厂物料。')
+            listing_answer = scope_label + listing_answer
+        if not listing_answer or not verified_ids:
+            answer = listing_answer or {
+                'en-US': 'The stock information needed to answer is unavailable.',
+                'it-IT': 'Le informazioni di giacenza necessarie non sono disponibili.',
+            }.get(locale, '暂时没有可核对的库存数据来回答这个问题。')
+            conversation.touch_context(context, request.question, [], scope=scope)
+            return _analysis_response(recommendation_data, factory_id=factory_id, source=context.source,
+                                      question=request.question, status='answered' if listing_answer else 'unavailable',
+                                      answer=answer, selected_ids=[], recommendations=[], catalog=catalog, facts=[],
+                                      limitations=listing_limits, context_id=context.context_id, subjects=subjects,
+                                      follow_up_questions=[], planner_mode={'mode': 'rule'})
+        if not any(item_id in verified_ids for item_id in selected_ids):
+            selected_ids, planner_mode = verified_ids[:conversation.MAX_SELECTED_CHARTS], {'mode': 'rule'}
     if planner_mode.get('mode') not in {'ai', 'rule'} or not selected_ids:
         reason = planner_mode.get('reason', '图表规划不可用')
         conversation.touch_context(context, request.question, [], scope=scope)
@@ -1109,6 +1185,10 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
                                   recommendations=[], catalog=catalog, facts=[],
                                   limitations=['所选图表不在当前授权目录中'], context_id=context.context_id,
                                   subjects=subjects, follow_up_questions=factory_analysis_prompts(locale, 'ask_again'))
+    if focus_stock:
+        selected_ids = native_period.focused_stock_ids(request.question, selected_ids)
+        if listing_mode and not any(item_id in verified_ids for item_id in selected_ids):
+            selected_ids = verified_ids[:conversation.MAX_SELECTED_CHARTS]
     # The planner only saw a metadata catalogue.  Re-read the same authorized
     # source/scope and lazily allocate contexts for its actual 1-4 selections.
     # This second pass also prevents stale IDs, source changes, or unit changes
@@ -1213,13 +1293,17 @@ async def _render_factory_analysis_turn(request: FactoryAnalysisRequest, http_re
         limitations = list(dict.fromkeys(limitations))[:16]
     notice = (native_period.excluded_notice(recommendation_data.get('windowExcluded') or [], request.question,
                                             request_ai_locale(http_request)) if window else '')
-    answer = conversation.render_answer(
-        request.question, selected, facts, limitations, locale=request_ai_locale(http_request),
-    )
+    if listing_answer:
+        answer = "\n".join([listing_answer, *limitations])
+        limitations = [*listing_limits, *limitations]
+    else:
+        answer = conversation.render_answer(
+            request.question, selected, facts, limitations, locale=request_ai_locale(http_request),
+        )
     status = 'answered'
     if stock_analysis:
         answer, facts, limitations, status = _stock_analysis_text(recommendation_data, request.question, window, locale)
-    elif window:
+    elif window and not listing_answer:
         answer = f'{native_period.opening(*window, request_ai_locale(http_request))}{answer}'
     if notice and not stock_analysis:
         # Appended after rendering: the English/Italian renderer replaces free-text limitations.

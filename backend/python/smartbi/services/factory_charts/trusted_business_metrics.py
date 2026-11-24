@@ -102,29 +102,37 @@ def _quantity_candidates(
     normalized_frame = frame.assign(_normalized_quantity_unit=normalized_units)
     for unit, unit_frame in normalized_frame.groupby("_normalized_quantity_unit", sort=True):
         unit_frame = unit_frame.drop(columns=["_normalized_quantity_unit"])
-        points = [
-            (str(point), float(group[value_column].sum()))
-            for point, group in unit_frame.groupby(point_dimension, dropna=False)
-        ]
+        # If a finished-goods row lacks a verified label, the total remains exact but
+        # this unit's business-dimension breakdown cannot be shown in full.
+        show_dimension = (key not in {"finished_goods.shipment", "finished_goods.inventory.current"}
+                          or unit_frame[point_dimension].fillna("").astype(str).str.strip().ne("").all())
+        if show_dimension:
+            points = [(str(point), float(group[value_column].sum()))
+                      for point, group in unit_frame.groupby(point_dimension, dropna=False)]
+        else:
+            points = [("合计", float(unit_frame[value_column].sum()))]
         if not points:
             continue
-        candidates.append(
-            _candidate(
-                unit_frame,
-                source,
-                request,
-                f"{key}@{unit}",
-                title,
-                domain,
-                unit,
-                points,
-                fact=fact,
-                detail=detail,
-                role=role,
-                limitations=limitations,
-                point_dimension=point_dimension,
-            )
+        candidate = _candidate(
+            unit_frame,
+            source,
+            request,
+            f"{key}@{unit}",
+            title,
+            domain,
+            unit,
+            points,
+            fact=fact,
+            detail=detail,
+            role=role,
+            limitations=limitations,
+            point_dimension=point_dimension if show_dimension else "",
         )
+        if not show_dimension:
+            candidate["engine"]["pointDrilldown"] = False
+            candidate["findings"]["attention"] = list(limitations)
+            candidate["findings"]["suggestions"] = []
+        candidates.append(candidate)
     return candidates, []
 
 

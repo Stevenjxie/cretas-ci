@@ -57,14 +57,29 @@ WHERE pr.factory_id=$1 AND pr.deleted_at IS NULL AND pr.status='CONFIRMED'
 ORDER BY pr.receive_date, pr.id, pri.id LIMIT 10001
 """
 INVENTORY_SQL = """
-SELECT CURRENT_DATE AS "日期", COALESCE(rmt.name, mb.material_type_id, mb.product_type_id, '未关联物料') AS "原料",
-       mb.quantity_unit AS "单位",
+SELECT CURRENT_DATE AS "日期", COALESCE(NULLIF(BTRIM(rmt.name), ''), '未关联物料') AS "原料",
+       rmt.id AS "物料ID", mb.quantity_unit AS "单位",
        mb.receipt_quantity - COALESCE(mb.used_quantity,0) - COALESCE(mb.reserved_quantity,0) AS "库存数量",
        CURRENT_DATE - mb.inbound_date::date AS "库龄天数", mb.expire_date::date - CURRENT_DATE AS "距到期天数"
 FROM material_batches mb
 LEFT JOIN raw_material_types rmt ON rmt.id=mb.material_type_id AND rmt.factory_id=mb.factory_id AND rmt.deleted_at IS NULL
 WHERE mb.factory_id=$1 AND mb.deleted_at IS NULL AND mb.status='AVAILABLE'
 ORDER BY mb.id LIMIT 10001
+"""
+STOCK_MINIMUM_SQL = """
+SELECT rmt.id AS material_id, rmt.name AS material_name, rmt.unit AS minimum_unit,
+       rmt.min_stock AS minimum, mb.quantity_unit AS stock_unit, COUNT(mb.id) AS batch_count,
+       CASE WHEN COUNT(mb.id) = 0 THEN 0
+            WHEN COUNT(mb.receipt_quantity) = COUNT(mb.id)
+            THEN SUM(mb.receipt_quantity - COALESCE(mb.used_quantity, 0) - COALESCE(mb.reserved_quantity, 0))
+       END AS available
+FROM raw_material_types rmt
+LEFT JOIN material_batches mb ON mb.factory_id = rmt.factory_id AND mb.material_type_id = rmt.id
+ AND mb.deleted_at IS NULL AND mb.status = 'AVAILABLE'
+WHERE rmt.factory_id = $1 AND rmt.deleted_at IS NULL AND rmt.is_active
+  AND ($2::text IS NULL OR rmt.id::text = $2)
+GROUP BY rmt.id, rmt.name, rmt.unit, rmt.min_stock, mb.quantity_unit
+ORDER BY rmt.id, mb.quantity_unit LIMIT 10001
 """
 QUALITY_SQL = """
 SELECT qi.inspection_date AS "日期", qi.production_batch_id AS "生产批次ID", pb.product_type_id AS "产品ID",
@@ -130,6 +145,13 @@ async def _tenant_rows(get_pool, factory_id, sql, params):
 async def load_completed_batch_rows(factory_id, start, end):
     """Quantity-only completed-batch projection shared by ask and synthesis."""
     return await _tenant_rows(config.get_pg_pool, factory_id, PRODUCTION_ID_SQL, (factory_id, start, end))
+
+
+async def load_stock_minimums(factory_id, material_id=None):
+    rows = await _tenant_rows(config.get_cretas_pool, factory_id, STOCK_MINIMUM_SQL, (factory_id, material_id))
+    if len(rows) > 10000:
+        raise ValueError("Stock minimum source exceeds the row limit")
+    return rows
 
 
 async def load(factory_id, request, can_price, auth_request=None):

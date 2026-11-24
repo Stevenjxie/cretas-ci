@@ -285,11 +285,13 @@ async def test_same_fixture_as_main(choose, monkeypatch):
     path = Path(__file__).with_name("fixtures") / "exit_guard_main_512d61c854.json"
     monkeypatch.setattr(native_period, "read_at", lambda: "2026-11-23T09:00:00+08:00")
     observed = {}
+    readings = {}
     for locale, examples in CONTROLS.items():
         for question, source in examples:
             choose["source"] = source
             scope = {"periodType": "month_range", "startMonth": 7, "endMonth": 9} if question == "Q3产量" else {}
             result = await ask(question, locale=locale, **scope)
+            readings[question] = (locale, [(fact["value"], fact["unit"]) for fact in result["facts"]])
             observed[question] = {
                 "status": result["status"], "answer": result["answer"],
                 "sources": [item["source"] for item in result["recommendations"]],
@@ -308,8 +310,44 @@ async def test_same_fixture_as_main(choose, monkeypatch):
         if question in EXPECTED_WINDOW:
             assert main[question]["period"]["periodType"] == "all", question
             assert (result["period"]["startDate"], result["period"]["endDate"]) == EXPECTED_WINDOW[question], question
+        elif stock_listing_snapshot(question):
+            expected = main[question]
+            assert {key: value for key, value in result.items() if key != "answer"} == {
+                key: value for key, value in expected.items() if key != "answer"
+            }, question
+            locale, facts = readings[question]
+            assert facts == [("17,000", "kg")]
+            assert conversation.render_quantity("17,000", "kg", locale) in expected["answer"]
+            lead = result["answer"].splitlines()[0]
+            if native_period.stock_listing_mode(question) == "low":
+                assert any(message in lead for message in (
+                    "没有设置最低库存", "No minimum stock levels", "Non sono impostate soglie minime",
+                )), question
+            else:
+                assert "盐" in lead and conversation.render_quantity("9,000", "kg", locale) in lead, question
+            assert all(line.count("需关注：") <= 1 for line in result["answer"].splitlines())
         else:
             assert result == main[question], question
+
+
+def stock_listing_snapshot(question):
+    return question in {
+        "库存排行", "库存最多的原料", "哪些物料库存不足",
+        "Inventory ranking", "Which materials have the most stock?", "Which materials are low on stock?",
+        "Classifica delle giacenze", "Quali materiali hanno più giacenza?",
+        "Quali materiali hanno scorte insufficienti?",
+    }
+
+
+def test_restaurant_upload_branch_matches_main_word_for_word():
+    from smartbi.services.materialized_analytics.tests.test_factory_wording_and_monthly_regroup import (
+        Domain, MonthlyTrend, PolarsBackend, _rows, _schema,
+    )
+
+    path = Path(__file__).with_name("fixtures") / "ask_quality_main_restaurant.json"
+    baseline = json.loads(path.read_text(encoding="utf-8"))
+    result = MonthlyTrend().run(PolarsBackend.from_rows(_rows([100, 1000, 900, 950])), _schema(Domain.RESTAURANT))
+    assert result.applies and result.insight_text == baseline["insight_text"]
 
 
 async def test_stale_wrong_object_and_all_history_plans_are_bypassed(harness, monkeypatch, analysis_cache):

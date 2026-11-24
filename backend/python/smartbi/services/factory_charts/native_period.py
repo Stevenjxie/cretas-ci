@@ -28,6 +28,11 @@ WINDOW_CACHE_VERSION = 2
 _LAST_MONTH = ("上个月", "上月")
 _THIS_MONTH = ("本月", "这个月", "当月")
 _MONTHS = {*_LAST_MONTH, *_THIS_MONTH}
+_CURRENT_CALENDAR_WORD = r"(?:当前|目前)(?P<unit>[月年])(?:度)?|本年度"
+_CURRENT_CALENDAR_ALIAS = re.compile(
+    rf"(?:{_CURRENT_CALENDAR_WORD})(?=$|[\s，。？！、:：]|的|内|以来|起至今|上旬|中旬|下旬"
+    r"|(?:产量|生产|销量|销售|库存|在库|采购|入库|出库|发货|成本|收入|良品率|产销存|统计|合计|共))"
+)
 _DAY_WORDS = {"今天": 0, "昨天": 1, "昨日": 1, "前天": 2}
 _CN_DIGITS = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
 _RECENT = re.compile(r"(?:最近|近|过去)\s*(\d{1,3}|[一二两三四五六七八九十])\s*(天|周|个星期)")
@@ -56,12 +61,13 @@ _CALENDAR_DATE = re.compile(r"(?<![\w-])(20\d{2})-(\d{2})-(\d{2})(?![\w-])", re.
 _QUARTER = re.compile(r"(?<![A-Za-z0-9_])Q([1-4])(?![A-Za-z0-9_]|\s*产品)", re.I)
 _PERIOD_PHRASE = re.compile(
     rf"{_DAY_PART}{_DATE_JOIN}(?:\d{{1,2}}月)?{_DAY_PART}"
-    rf"|(?:{MONTH.pattern})\s*(?:{_DAY_PART}(?!\s*\d+\s*[件盒袋箱包瓶个])|(?:上|中|下)旬|(?:前|后|上|下)半月|以来|起至今)"
+    rf"|(?:{MONTH.pattern}|{_CURRENT_CALENDAR_WORD})\s*(?:{_DAY_PART}(?!\s*\d+\s*[件盒袋箱包瓶个])|(?:上|中|下)旬|(?:前|后|上|下)半月|以来|起至今)"
+    r"|(?:(?:当前|目前|本)[月年](?:度)?均|年均|月均)"
     rf"|(?:过去|此前|未来|最近|近|(?<![目当以之])前(?=\s*{_CN_PERIOD_COUNT}))"
     rf"\s*(?:{_CN_PERIOD_COUNT}\s*)?个?(?:年|月|周(?!转|期)|星期|天)"
     r"|(?:上|下|前|后)半月|(?:月|年)(?:初|末|底)|[上下本这近]半年"
     r"|\b(?:year|month|quarter|week)\s+to\s+date\b"
-    r"|\b(?:(?:quest|quell)['’]anno|(?:dell|l)['’]anno scorso)\b"
+    r"|\b(?:(?:quest|quell)['’]anno|(?:dell|l)['’]anno scorso|anno (?:corrente|attuale))\b"
     r"|\b(?:the\s+)?(?:season|week|month|quarter|year)\s+(?:before|after)\s+(?:the\s+)?"
     r"(?:(?:last|previous|next)\s+)?(?:holiday|season|week|month|quarter|year)\b"
     r"|\b(?:last|previous|past|current|this|next|recent)\s+(?:(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)"
@@ -179,7 +185,8 @@ def historical_stock_question(question: str) -> bool:
     if not stock_topic(question) or _STOCK_FLOW.search(question) or _OTHER_STOCK_METRIC.search(question):
         return False
     tokens, recent = _ours(question, "business")
-    return bool(_HISTORY_STOCK.search(question) or recent or any(token != "今天" for token in tokens))
+    return bool(_HISTORY_STOCK.search(_period_words(question, "business"))
+                or recent or any(token != "今天" for token in tokens))
 
 
 def has_stock_evidence(selected: Iterable[Mapping[str, Any]], facts: Iterable[Mapping[str, Any]]) -> bool:
@@ -280,8 +287,110 @@ def stock_sources(question: str) -> set[str]:
     return specific or CURRENT_STOCK_SOURCES
 
 
+def focused_stock_ids(question: str, selected_ids: list[str]) -> list[str]:
+    """Prefer authorized balance charts over incidental inventory evidence."""
+    if (_OTHER_STOCK_METRIC.search(question) or _STOCK_FLOW.search(question)
+            or _STOCK_CHANGE.search(question) or _STOCK_IN_TRANSIT.search(question)
+            or historical_stock_question(question)):
+        return selected_ids
+    sources = stock_listing_sources(question) if stock_listing_mode(question) else stock_sources(question)
+    prefixes = tuple(prefix for source in sources
+                     for prefix in QUANTITY_CHART_PREFIXES[source])
+    matching = [candidate_id for candidate_id in selected_ids if candidate_id.startswith(prefixes)]
+    return matching or selected_ids
+
+
+def stock_listing_mode(question: str) -> str | None:
+    from .planner_catalog import stock_order
+
+    if (business_objects(question) == {"inventory"} and not (
+        _OTHER_STOCK_METRIC.search(question) or _STOCK_FLOW.search(question)
+        or _STOCK_CHANGE.search(question) or _STOCK_IN_TRANSIT.search(question)
+        or historical_stock_question(question) or production_question(question)
+    )):
+        return stock_order(question)
+    return None
+
+
+def stock_listing_sources(question: str) -> set[str]:
+    sources = stock_sources(question)
+    return {"inventory"} if sources == CURRENT_STOCK_SOURCES else sources
+
+
+def material_stock_listing(question: str) -> bool:
+    return bool(stock_listing_mode(question) and stock_listing_sources(question) == {"inventory"})
+
+
+def requests_stock_snapshot(question: str) -> bool:
+    return stock_question(question) or bool(stock_listing_mode(question))
+
+
+def named_stock_balances(datasets: Iterable[Any], question: str) -> dict[str, list[tuple[str, float]]]:
+    """Group complete authorized balances by name and original unit."""
+    from .metrics import grouped
+
+    columns = {
+        "inventory": ("原料", "库存数量", "单位"),
+        "finished-goods-inventory": ("产品（单位）", "数量", "数量单位"),
+        "wip-inventory": ("产品", "可用量", "单位"),
+    }
+    balances = {}
+    for dataset in datasets:
+        source = _source_head(dataset)
+        if source not in stock_listing_sources(question):
+            continue
+        name, value, unit = columns[source]
+        frame = dataset.frame
+        if not {name, value, unit} <= set(frame.columns):
+            continue
+        if source == "wip-inventory":
+            frame = frame.loc[frame["状态"].eq("AVAILABLE")] if "状态" in frame else frame.iloc[:0]
+        for actual_unit, rows in frame.groupby(unit):
+            if str(actual_unit).strip():
+                points = grouped(rows.dropna(subset=[name]), name, value) or []
+                if source == "finished-goods-inventory":
+                    points = [(label.removesuffix(f"（{actual_unit}）"), quantity) for label, quantity in points]
+                balances.setdefault(str(actual_unit), []).extend(
+                    (label, quantity) for label, quantity in points
+                    if label.strip() and label != "未关联物料"
+                    and not re.search(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", label, re.I)
+                )
+    return {unit: points for unit, points in balances.items() if points}
+
+
+def stock_minimum_status(rows: Iterable[Mapping[str, Any]]) -> tuple[bool, bool, list, dict[str, list[str]]]:
+    """Compare only one verified material and unit. An absent balance is zero only on a completed read."""
+    from itertools import groupby
+
+    configured = checked = False
+    low = []
+    unchecked: dict[str, list[str]] = {}
+    for _, group in groupby(sorted(rows, key=lambda row: row["material_id"]), key=lambda row: row["material_id"]):
+        material = list(group)
+        first = material[0]
+        name, unit, minimum = first["material_name"], first["minimum_unit"], first["minimum"]
+        if minimum is None:
+            unchecked.setdefault("unconfigured", []).append(name)
+            continue
+        configured = True
+        if not unit or any(row["batch_count"] and row["stock_unit"] != unit for row in material):
+            unchecked.setdefault("unit", []).append(name)
+            continue
+        if any(row["available"] is None for row in material):
+            unchecked.setdefault("unavailable", []).append(name)
+            continue
+        checked = True
+        available = sum(row["available"] for row in material)
+        if available < minimum:
+            low.append((name, available, minimum, unit))
+    return configured, checked, low, unchecked
+
+
 def _period_words(question: str, source: str) -> str:
     if source == "business":
+        question = _CURRENT_CALENDAR_ALIAS.sub(
+            lambda match: "本月" if match["unit"] == "月" else "今年", question
+        )
         question = FOREIGN_PERIOD.sub(lambda match: FOREIGN_PERIOD_WORDS[match[0].lower()], question)
         question = FOREIGN_RECENT.sub(lambda match: f"近{match[1] or match[2]}天", question)
     return question
@@ -390,7 +499,7 @@ def resolve(question: str, scope: Mapping[str, Any], today: Optional[date] = Non
     bare follow-ups).  Several tokens, unsupported phrasings and day/week
     windows on uploaded reports fail closed with a message.
     """
-    if source == "business" and not stock_question(question):
+    if source == "business" and not requests_stock_snapshot(question):
         scope = {key: value for key, value in scope.items() if key != STOCK_KEY}
     unsupported = _UNSUPPORTED.search(question)
     if unsupported:
@@ -430,7 +539,7 @@ def resolve(question: str, scope: Mapping[str, Any], today: Optional[date] = Non
     result = dict(scope)
     result.pop(STOCK_KEY, None)
     result[WINDOW_KEY] = [start.isoformat(), end.isoformat()]
-    if tokens == ["今天"] and stock_question(question) and not historical_stock_question(question):
+    if tokens == ["今天"] and requests_stock_snapshot(question) and not historical_stock_question(question):
         result[STOCK_KEY] = True
     if start.year == end.year:
         result.update(year=start.year, period_type="month_range", start_month=start.month, end_month=end.month)
@@ -550,26 +659,56 @@ def production_totals(datasets: Iterable[Any]) -> list[dict[str, Any]]:
 
 
 def inbound_quantity_question(question: str, objects: set[str]) -> bool:
+    from .planner_catalog import stock_order
+
     return ("inbound" in objects and objects <= {"inbound", "purchase"}
             and stock_sources(question) & CURRENT_STOCK_SOURCES != {"finished-goods-inventory"}
-            and not production_question(question) and not _OTHER_STOCK_METRIC.search(question))
+            and not production_question(question) and not _OTHER_STOCK_METRIC.search(question)
+            and not stock_order(question)
+            and not re.search(
+                r"价格|单价|均价|趋势|按(?:供应商|物料|原料)|(?:多少|几)(?:次|笔)|次数|笔数|平均|每次|占比|对比|比较"
+                r"|\b(?:prices?|trend|by|average|mean|per\s+(?:receipt|delivery)|number\s+of|how\s+often"
+                r"|how\s+many\s+(?:receipts?|deliveries|times|shipments?)|frequency|share|proportion|percentage|compare|versus)\b"
+                r"|prezz|andamento|per fornitore|\b(?:medi[aoei]|quant[ei]\s+volt[ae]|numero\s+di|frequenza"
+                r"|percentual[ei]|quota|confront\w*|rispetto\s+a)\b",
+                question, re.I,
+            ))
 
 
-def inbound_totals(datasets: Iterable[Any], question: str) -> list[dict[str, Any]]:
+def purchase_inbound_question(question: str) -> bool:
+    return "purchase" in business_objects(question) or stock_sources(question) == {"inventory"}
+
+
+def inbound_totals(datasets: Iterable[Any], question: str, start: date,
+                   end: date) -> list[dict[str, Any]] | None:
+    """Return None for unknown coverage and [] for a successful empty read."""
     from .metrics import number
 
-    nonempty = [dataset for dataset in datasets if not dataset.frame.empty]
-    purchase_question = "purchase" in business_objects(question) or stock_sources(question) == {"inventory"}
-    if not purchase_question and any(_source_head(dataset) == "finished-goods-inbound" for dataset in nonempty):
-        return []
-    inbound = [dataset for dataset in nonempty if _source_head(dataset) == "purchase"]
+    if not purchase_inbound_question(question):
+        for dataset in datasets:
+            if _source_head(dataset) == "finished-goods-inbound" and "日期" in dataset.frame:
+                days = pd.to_datetime(dataset.frame["日期"], errors="coerce").dt.date
+                if days.between(start, end).any():
+                    return None
+    inbound = [dataset for dataset in datasets if _source_head(dataset) == "purchase"]
     if len(inbound) != 1:
-        return []
+        return None
     dataset = inbound[0]
     frame = dataset.frame
-    if "入库数量" not in frame or not frame["入库数量"].map(number).ge(0).all():
+    if frame.empty:
         return []
-    return [{**row, "source": dataset.source} for row in _unit_totals(frame, "入库数量", "单位")]
+    if "日期" not in frame:
+        return None
+    days = pd.to_datetime(frame["日期"], errors="coerce").dt.date
+    if days.isna().any():
+        return None
+    frame = frame.loc[days.between(start, end)]
+    if frame.empty:
+        return []
+    if "入库数量" not in frame or not frame["入库数量"].map(number).ge(0).all():
+        return None
+    totals = _unit_totals(frame, "入库数量", "单位")
+    return [{**row, "source": dataset.source} for row in totals] if totals else None
 
 
 def read_at() -> str:
@@ -690,7 +829,13 @@ def opening(start: date, end: date, locale: str) -> str:
     return f"统计期间：{label(start, end)}（上海时区）。"
 
 
-def empty_answer(start: date, end: date, locale: str) -> str:
+def empty_answer(start: date, end: date, locale: str, *, purchase: bool = False) -> str:
+    if purchase:
+        prefix = opening(start, end, locale)
+        return prefix + {
+            "en-US": " No purchase receipts were recorded for this period.",
+            "it-IT": " Nessuna registrazione per questo periodo per le ricezioni da acquisti.",
+        }.get(locale, "该期间没有采购入库记录。")
     if locale == "en-US":
         return f"{opening(start, end, locale)} There are no records for this period."
     if locale == "it-IT":
