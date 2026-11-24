@@ -1725,6 +1725,10 @@ class StreamTurnCollectorEntryParityContractTest {
             ReflectionTestUtils.setField(s, "writeGuardService", new WriteGuardService());
             ReflectionTestUtils.setField(s, "conversationService", conversations);
             ReflectionTestUtils.setField(s, "intentPermissionGate", permissionGate);
+            if (org.springframework.util.ReflectionUtils.findField(SseStreamingService.class, "toolRbacEnforcer") != null) {
+                ReflectionTestUtils.setField(s, "toolRbacEnforcer",
+                        ReflectionTestUtils.getField(toolDispatch, "toolRbacEnforcer"));
+            }
             ReflectionTestUtils.setField(s, "queryPreprocessorService", preprocessor);
             ReflectionTestUtils.setField(s, "chatBusinessFactGuard", guard);
             ReflectionTestUtils.setField(s, "resultFormatterService", formatter);

@@ -31,6 +31,9 @@ import java.util.Set;
  */
 @Service
 public class ClarificationCandidateService {
+    private static final java.util.regex.Pattern UNSPECIFIED_CONSUMPTION_WEIGHT = java.util.regex.Pattern.compile(
+            "(上个月|上月|本月|这个月|本周|上周|昨天|今天)?\\h*(?:一共|总共)?\\h*用(?:掉|了)?\\h*多少\\h*(公斤|千克|kg)[？?。]?",
+            java.util.regex.Pattern.CASE_INSENSITIVE);
 
     private static final int MAX_BUSINESS_CHOICES = 3;
     /**
@@ -144,6 +147,19 @@ public class ClarificationCandidateService {
         boolean noBusinessChoice = actions.stream().noneMatch(a -> a != null && "SELECT_INTENT".equals(a.getActionCode()));
         if (noBusinessChoice && topPermissionDenial[0] != null) {
             return new Clarification(actions, topPermissionDenial[0], STATUS_PERMISSION_DENIED);
+        }
+        if (matchResult != null && matchResult.getUserInput() != null
+                && actions.stream().anyMatch(a -> "SELECT_INTENT".equals(a.getActionCode())
+                        && "BATCH_CONSUMPTION_QUERY".equals(a.getParameters().get("intentCode")))) {
+            var weight = UNSPECIFIED_CONSUMPTION_WEIGHT.matcher(matchResult.getUserInput().strip());
+            if (weight.matches()) {
+                String period = weight.group(1) == null ? "" : weight.group(1);
+                String question = "您想查" + period + "哪种物料用了多少" + weight.group(2)
+                        + "？请说出物料名称，或者说明要统计全部物料。";
+                var rephrase = IntentExecuteResponse.SuggestedAction.builder()
+                        .actionCode("REPHRASE").actionName("补充要统计的物料").build();
+                return new Clarification(List.of(rephrase), question, STATUS_NEED_CLARIFICATION);
+            }
         }
         return new Clarification(actions, clarificationMessage(actions), STATUS_NEED_CLARIFICATION);
     }

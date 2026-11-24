@@ -32,6 +32,11 @@ public final class BusinessQueryPhrases {
     private static final Pattern EXPIRY_WEEK = Pattern.compile(WEEK_EXPIRY + END);
     private static final Pattern EXPIRY_DISPOSAL = Pattern.compile(
             WEEK_EXPIRY + "[？?，,。\\h]+(?:该|应该|要)?怎么处理" + END);
+    private static final String LOOKUP = "(?:(?:请(?:帮我)?|帮我|给我)\\h*)?(?:(?:查询|查看|查一下|看一下|查|看)\\h*)?";
+    private static final Pattern QUANTITY_RANKING = Pattern.compile(
+            LOOKUP + "(?:(?:本月|上个月|上月|这个月|当月|本周|这周|上周|今年|去年|近\\h*\\d+\\h*天)的?\\h*)?"
+                    + "产品销售(?:排行|排名)\\h*[,，]?\\h*按(?:销售)?(?:数量|销量|件数)(?:排序|排)"
+                    + "(?:\\h*[,，]?\\h*不按(?:销售)?金额(?:排)?)?(?:\\h*[,，]?\\h*有哪些)?" + END);
 
     private BusinessQueryPhrases() {
     }
@@ -44,8 +49,10 @@ public final class BusinessQueryPhrases {
         if (EXPIRY_LIST.matcher(text).matches() || EXPIRY_WEEK.matcher(text).matches()) {
             return Optional.of("MATERIAL_EXPIRING_ALERT");
         }
+        if (QUANTITY_RANKING.matcher(text).matches()) return Optional.of("PRODUCT_PRODUCT_SALES_RANKING");
         return Optional.empty();
     }
+
 
     public static Optional<String> salesOrderNumber(String input) {
         return argument(ORDER_PROGRESS, input);

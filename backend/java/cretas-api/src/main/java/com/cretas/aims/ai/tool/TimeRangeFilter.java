@@ -1,7 +1,17 @@
 package com.cretas.aims.ai.tool;
 
+import com.cretas.aims.util.DateRangeUtils;
+import com.cretas.aims.config.TimeNormalizationRules;
+
+import java.text.Normalizer;
+import java.time.DateTimeException;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.YearMonth;
+import java.time.format.DateTimeParseException;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * 用户在对话里说的时间 (「上个月」「昨天」) 有没有真的用在查询上 —— 用了要说按什么时间查的, 没用要说出来。
@@ -51,6 +61,123 @@ public final class TimeRangeFilter {
     /** 原话里有没有时间说法 (故意宽: 宁可保留提示也不吞掉用户真说了的时间)。 */
     private static final java.util.regex.Pattern TIME_WORDS = java.util.regex.Pattern.compile(
             "[0-9０-９]|[今昨明周月年季天日号刚]|最近|近期|早上|上午|下午|晚上|前天|后天|当月|本月");
+
+    private static final String YEAR_PREFIX = "(?:\\d{4}\\h*年|今年|本年|去年|明年)\\h*";
+    private static final String CHINESE_DAY_SUFFIX = "(?:\\h*[日号]|(?=\\h*(?:的|[，,。？?；;]|$)))";
+    private static final String CALENDAR_DAY = "(?:\\d{4}-\\d{1,2}-\\d{1,2}|\\d{4}/\\d{1,2}/\\d{1,2}|"
+            + "(?:" + YEAR_PREFIX + ")?\\d{1,2}\\h*月\\h*\\d{1,2}" + CHINESE_DAY_SUFFIX + ")";
+    private static final String JOIN = "(?:至(?!今)|到|[~—–-])";
+    private static final Pattern CALENDAR_RANGE = Pattern.compile(
+            "(?<![\\d/-])(" + CALENDAR_DAY + ")\\h*" + JOIN + "\\h*("
+                    + CALENDAR_DAY + "|\\d{1,2}\\h*[日号])(?![\\d/-])");
+    private static final Pattern SINGLE_CALENDAR_DAY = Pattern.compile("(?<![\\d/-])" + CALENDAR_DAY + "(?![\\d/-])");
+    private static final Pattern CALENDAR_MONTH = Pattern.compile(
+            "(?<![\\d/-])(\\d{4})(?:\\h*年\\h*(\\d{1,2})\\h*月(?:份)?+|[-/](\\d{1,2}))"
+                    + "(?![\\d/-]|\\h*(?:\\d|[一二两三四五六七八九十廿]+\\h*[日号]))");
+    private static final Pattern RANGE_AFTER = Pattern.compile("^\\h*(?:" + JOIN + "|以来|至今|之前|以前|以后|之后|起|[、和与]\\h*\\d)");
+    private static final Pattern RANGE_BEFORE = Pattern.compile("(?:" + JOIN + ")\\h*$");
+    private static final Pattern CHINESE_DAY = Pattern.compile(
+            "(?:(\\d{4})年|(今年|本年|去年|明年))?(\\d{1,2})月(\\d{1,2})[日号]?");
+    private static final Pattern MONTH_WITH_UNPARSED_DAY = Pattern.compile("\\d{1,2}\\h*月\\h*\\d");
+    private static final Pattern ORDER_TIME_HINT = Pattern.compile(
+            "[0-9一二两三四五六七八九十廿]+\\h*(?:年|月|日|号|天|周|季|个工作日)|(?<![A-Za-z0-9/_-])\\d{4}[-/]"
+                    + "|(?:上|本|这|下|前|后)(?:一|个)?(?:季|星期|礼拜|周|年度)|今年|去年|前年|明年|本年|跨年"
+                    + "|最近|近期|过去|未来|改天|上半年|下半年|年初|年底|月初|月底|月中|期间|某天|日期为|至今"
+                    + "|节日期间|春节|国庆节|元旦|清明节|劳动节|端午节|中秋节");
+    private static final Pattern NORMALIZED_TIME_SPAN = Pattern.compile(
+            "\\[\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2} 至 \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}\\]");
+    private static final TimeNormalizationRules RELATIVE_TIME = new TimeNormalizationRules();
+
+    /** 用户写明的公历日期。识别到无效日期或不完整区间时，请调用方要求更正。 */
+    public static DateRangeUtils.DateRange explicitCalendarRange(String input, LocalDate today) {
+        if (input == null) return null;
+        String text = Normalizer.normalize(input, Normalizer.Form.NFKC);
+        var range = CALENDAR_RANGE.matcher(text);
+        try {
+            if (range.find()) {
+                requireSingleCalendarExpression(text, range.start(), range.end());
+                LocalDate from = calendarDay(range.group(1), today.getYear(), today.getYear());
+                String end = range.group(2);
+                if (end.matches("\\d{1,2}\\h*[日号]")) end = from.getMonthValue() + "月" + end;
+                int endYear = from.getYear();
+                var endDay = CHINESE_DAY.matcher(end.replaceAll("\\h+", ""));
+                if (endDay.matches() && endDay.group(1) == null && endDay.group(2) == null
+                        && Integer.parseInt(endDay.group(3)) < from.getMonthValue()) {
+                    endYear++;
+                }
+                return DateRangeUtils.range(from, calendarDay(end, today.getYear(), endYear));
+            }
+            var day = SINGLE_CALENDAR_DAY.matcher(text);
+            if (day.find()) {
+                requireSingleCalendarExpression(text, day.start(), day.end());
+                LocalDate date = calendarDay(day.group(), today.getYear(), today.getYear());
+                return DateRangeUtils.range(date, date);
+            }
+            var month = CALENDAR_MONTH.matcher(text);
+            if (month.find()) {
+                requireSingleCalendarExpression(text, month.start(), month.end());
+                String rawMonth = month.group(2) == null ? month.group(3) : month.group(2);
+                YearMonth period = YearMonth.of(Integer.parseInt(month.group(1)), Integer.parseInt(rawMonth));
+                return DateRangeUtils.range(period.atDay(1), period.atEndOfMonth());
+            }
+            return null;
+        } catch (DateTimeException invalid) {
+            throw new DateTimeParseException("无效或不完整的日期", text, 0, invalid);
+        }
+    }
+
+    private static void requireSingleCalendarExpression(String text, int start, int end) {
+        String before = text.substring(0, start);
+        String after = text.substring(end);
+        if (RANGE_BEFORE.matcher(before).find() || RANGE_AFTER.matcher(after).find()
+                || SINGLE_CALENDAR_DAY.matcher(before + " " + after).find()
+                || CALENDAR_MONTH.matcher(before + " " + after).find()) {
+            throw new DateTimeException("不支持不完整或并列的日期区间");
+        }
+    }
+
+    private static LocalDate calendarDay(String raw, int currentYear, int inheritedYear) {
+        if (raw.indexOf('-') >= 0 || raw.indexOf('/') >= 0) {
+            String[] parts = raw.split("[-/]");
+            return LocalDate.of(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]), Integer.parseInt(parts[2]));
+        }
+        var date = CHINESE_DAY.matcher(raw.replaceAll("\\h+", ""));
+        if (!date.matches()) throw new DateTimeException("无效日期");
+        int year = inheritedYear;
+        if (date.group(1) != null) year = Integer.parseInt(date.group(1));
+        if (date.group(2) != null) {
+            year = currentYear + switch (date.group(2)) {
+                case "去年" -> -1;
+                case "明年" -> 1;
+                default -> 0;
+            };
+        }
+        return LocalDate.of(year, Integer.parseInt(date.group(3)), Integer.parseInt(date.group(4)));
+    }
+
+    public static boolean mentionsOrderTime(String input) {
+        if (input == null) return false;
+        String text = Normalizer.normalize(input, Normalizer.Form.NFKC);
+        return ORDER_TIME_HINT.matcher(text).find() || RELATIVE_TIME.containsTimeExpression(text);
+    }
+
+    /** The order list must resolve a time phrase from the original text or ask for a valid date. */
+    public static DateRangeUtils.DateRange orderRangeFromSentence(String input, LocalDate today) {
+        if (!mentionsOrderTime(input)) return null;
+        var explicit = explicitCalendarRange(input, today);
+        if (explicit != null) return explicit;
+        String text = Normalizer.normalize(input, Normalizer.Form.NFKC);
+        if (MONTH_WITH_UNPARSED_DAY.matcher(text).find()) {
+            throw new DateTimeParseException("无法解析订单日期", text, 0);
+        }
+        var relative = RELATIVE_TIME.extractAndReplace(text, today.atTime(LocalTime.NOON));
+        String remainder = NORMALIZED_TIME_SPAN.matcher(relative.getProcessedText()).replaceAll("");
+        if (relative.getExtractedRanges().size() != 1 || mentionsOrderTime(remainder)) {
+            throw new DateTimeParseException("无法解析订单日期", text, 0);
+        }
+        var period = relative.getExtractedRanges().getFirst();
+        return DateRangeUtils.range(period.getStart().toLocalDate(), period.getEnd().toLocalDate());
+    }
 
     /** 用户原话里是否说了时间; 没说时预处理补出的日期不能算「你说的」。 */
     public static boolean mentionsTime(String userInput) {

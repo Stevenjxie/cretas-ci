@@ -2,6 +2,8 @@ package com.cretas.aims.integration;
 
 import com.cretas.aims.ai.capability.FactoryCapabilityPackRoutingPolicy;
 import com.cretas.aims.ai.client.PythonLLMClient;
+import com.cretas.aims.ai.tool.ToolRbacEnforcer;
+import com.cretas.aims.ai.tool.ToolRbacGuard;
 import com.cretas.aims.ai.tool.WriteGuardService;
 import com.cretas.aims.audit.PlatformDataAccessLogInterceptor;
 import com.cretas.aims.client.AgentInsightsClient;
@@ -161,7 +163,8 @@ class LocalePostgresRepositoryQueryValidationTest {
             SmartBIDashboardController.class, InsightPriceAccess.class, PriceVisibility.class,
             PythonSmartBIConfig.class, AgentInsightsClient.class,
             FinanceAnalysisServiceImpl.class, AIIntentConfigController.class, IntentExecutorServiceImpl.class,
-            MultiIntentExecutionService.class, PythonLLMClient.class})
+            MultiIntentExecutionService.class, PythonLLMClient.class,
+            ToolRbacEnforcer.class, ToolRbacGuard.class})
     static class Runtime {
         @Bean
         SseStreamingService sseStreamingService(AIIntentService intents, ObjectMapper mapper) {

@@ -13,12 +13,14 @@ import com.cretas.aims.mapper.CustomerMapper;
 import com.cretas.aims.repository.CustomerRepository;
 import com.cretas.aims.security.DataScopeContext;
 import com.cretas.aims.security.DataScopeResolver;
+import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.service.CustomerService;
 import com.cretas.aims.annotation.DataScope;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
@@ -235,7 +237,7 @@ public class CustomerServiceImpl implements CustomerService {
                                             com.cretas.aims.entity.enums.CustomerStatus customerStatus,
                                             com.cretas.aims.entity.enums.CustomerImportance importance,
                                             com.cretas.aims.entity.enums.CustomerSource source,
-                                            org.springframework.data.domain.PageRequest pageable) {
+                                            Pageable pageable) {
         if (dsCtx == null || !dsCtx.isFiltered() || dsCtx.getUserId() == null) {
             return customerRepository.searchByFiltersPaged(
                     factoryId, escapedKeyword, customerStatus, importance, source, pageable);
@@ -281,6 +283,38 @@ public class CustomerServiceImpl implements CustomerService {
         return customers.stream()
                 .map(customerMapper::toDTO)
                 .collect(Collectors.toList());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<CustomerDTO> searchCustomersInActorScope(String factoryId, String keyword) {
+        DataScopeContext scope = trustedCustomerScope(factoryId);
+        if ((scope == null || !scope.isFiltered()) && keyword != null) {
+            return searchCustomersByName(factoryId, keyword);
+        }
+        String escaped = keyword == null ? null : com.cretas.aims.util.SqlLikeEscaper.escape(keyword);
+        Page<Customer> rows = dispatchByScope(scope, factoryId, escaped, null, null, null, Pageable.unpaged());
+        // The list query also searches contacts. Keep the legacy AI search restricted to name and code.
+        return rows.stream().filter(row -> keyword == null || row.getName().contains(keyword)
+                        || (row.getCustomerCode() != null && row.getCustomerCode().startsWith(keyword)))
+                .map(customerMapper::toDTO).toList();
+    }
+
+    private DataScopeContext trustedCustomerScope(String factoryId) {
+        AuthenticatedActor actor = AuthenticatedActor.fromCurrentExecution()
+                .orElseThrow(() -> new BusinessException(401, "缺少已认证数据访问身份"));
+        if (factoryId == null || factoryId.isBlank()) throw new BusinessException(403, "无有效工厂数据身份");
+        if (actor.hasFactoryBypass()) return null;
+        if (actor.isPlatformAdmin() || !factoryId.equals(actor.factoryId())) {
+            throw new BusinessException(403, "无权访问其他工厂数据");
+        }
+        if (dataScopeResolver == null) throw new BusinessException(503, "数据范围组件未就绪，访问已停止");
+        DataScopeContext scope = dataScopeResolver.resolve(actor.id());
+        if (scope == null || !actor.id().equals(scope.getUserId()) || !factoryId.equals(scope.getFactoryId())
+                || scope.getScope() == null || scope.getScope() == com.cretas.aims.entity.enums.DataScope.CUSTOM) {
+            throw new BusinessException(403, "无有效工厂数据身份");
+        }
+        return scope;
     }
 
     @Override

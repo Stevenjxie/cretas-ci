@@ -9,6 +9,7 @@
 #       following the module that owns the work (organizer ruling, 2026-11-03).
 sales-orders	GATE	SalesOrderRepository|SalesOrderItemRepository|SalesDeliveryRecordRepository|SalesPlanService	SalesController#listOrders	销售订单、明细、发货与销售计划 (金额、客户、数量) 在 App 里经销售订单接口给到; 参考数据下拉只给编号名称不给明细, 不作口径
 sales-crm	GATE	SalesOpportunityRepository|CallRecordRepository|WechatRecordRepository|CommissionRepository	SalesOpportunityController#list,CallRecordController#list,WechatRecordController#list,CommissionController#list	商机、通话、微信跟进与提成在 App 里都按 sales:view 给到
+customer-roster	GATE	CustomerService	CustomerController#getCustomerList,CustomerController#searchCustomers	未直接由接口调用的客户查档方法读取销售和财务可见的完整名单，按客户列表和搜索权限校验；已登记的下拉等接口方法继续按各自入口校验。
 procurement	GATE	PurchaseOrderRepository|PurchaseOrderItemRepository|PurchaseReceiveRecordRepository|PurchaseGrantCallerService	PurchaseController#listOrders,PurchaseController#getOrder,PurchaseController#getReceivingTasks	采购单 (含明细与收货记录, 随采购单一起加载) 在 App 里经采购单列表/详情与仓库收货任务给到 (采购、财务、仓储读); 采购价另按 #1305 配置的采购读权限脱敏, 读采购价汇总的工具单独裁定
 pricing	GATE	PricingEngine|PricingStrategyRepository	PricingStrategyController#listStrategies	定价引擎按定价策略试算, 策略在 App 里只给财务/销售经理与管理员
 hr-attendance	GATE	TimeClockRecordRepository	TimeClockController#getAllEmployeesClockHistory	全员打卡记录在 App 里只给 hr 读; 本人打卡走 TimeClockService 的本人接口

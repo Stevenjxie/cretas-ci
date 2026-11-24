@@ -75,6 +75,16 @@ class ClarificationCandidateEntryContractTest {
     private static final String ROLE = "dispatcher";
     private static final String INPUT = "看看那个单子";
 
+    @ParameterizedTest
+    @EnumSource(Entry.class)
+    void weightQuestionOffersBusinessChoices(Entry entry) throws Exception {
+        Harness h = new Harness(entry);
+        IntentExecuteResponse response = h.clarifyInput("上个月一共用了多少公斤", "BATCH_CONSUMPTION_QUERY",
+                "BATCH_CONSUMPTION_QUERY", "REPORT_INVENTORY", "REPORT_PRODUCTION");
+        assertThat(response.getMessage()).contains("上个月", "公斤", "哪种物料", "全部物料")
+                .doesNotContain("可能匹配多个操作", "库存报表", "生产报表");
+    }
+
     // ------------------------------------------------------------------ 权限过滤 + 两入口一致
 
     @ParameterizedTest(name = "{0}")
@@ -190,7 +200,9 @@ class ClarificationCandidateEntryContractTest {
             for (String[] c : new String[][]{
                     {"ORDER_LIST", "销售订单查询", "QUERY"}, {"FINANCE_REPORT", "财务报表", "QUERY"},
                     {"SHIPMENT_QUERY", "出货记录查询", "QUERY"}, {"OUT_OF_DOMAIN", "域外对话", "SYSTEM"},
-                    {"UNSUPPORTED_CAPABILITY", "能力不支持-明确拒答", "SYSTEM"}, {"PAGINATION_NEXT", "下一页", "SYSTEM"}}) {
+                    {"UNSUPPORTED_CAPABILITY", "能力不支持-明确拒答", "SYSTEM"}, {"PAGINATION_NEXT", "下一页", "SYSTEM"},
+                    {"BATCH_CONSUMPTION_QUERY", "生产耗料查询", "QUERY"}, {"REPORT_INVENTORY", "库存报表", "QUERY"},
+                    {"REPORT_PRODUCTION", "生产报表", "QUERY"}}) {
                 AIIntentConfig config = AIIntentConfig.builder().intentCode(c[0]).intentName(c[1]).intentCategory(c[2])
                         .businessType("COMMON").sensitivityLevel("LOW").requiredPermission("any:read").build();
                 config.setIsActive(true);
@@ -215,6 +227,10 @@ class ClarificationCandidateEntryContractTest {
 
         /** 识别的最佳意图 = bestCode, 候选 = 后面那些 (可以不含 bestCode)。 */
         IntentExecuteResponse clarifyWithBest(String bestCode, String... candidateCodes) throws Exception {
+            return clarifyInput(INPUT, bestCode, candidateCodes);
+        }
+
+        IntentExecuteResponse clarifyInput(String input, String bestCode, String... candidateCodes) throws Exception {
             AIIntentConfig best = configService.getIntentByCode(FACTORY, bestCode).orElseThrow();
             IntentMatchResult match = IntentMatchResult.builder()
                     .bestMatch(best)
@@ -224,13 +240,13 @@ class ClarificationCandidateEntryContractTest {
                     .confidence(0.42).matchMethod(IntentMatchResult.MatchMethod.LLM)
                     .requiresConfirmation(true)
                     .questionType(IntentKnowledgeBase.QuestionType.OPERATIONAL_COMMAND)
-                    .userInput(INPUT)
+                    .userInput(input)
                     .build();
             when(recognizer.recognizeIntentWithConfidence(anyString(), anyString(), anyInt(), any(), any(), any(),
                     any(), any())).thenReturn(match);
             when(recognizer.recognizeIntentWithConfidence(anyString(), anyString(), anyInt(), any(), any(), any(),
                     any(), any(), any())).thenReturn(match);
-            IntentExecuteRequest request = IntentExecuteRequest.builder().userInput(INPUT).build();
+            IntentExecuteRequest request = IntentExecuteRequest.builder().userInput(input).build();
             try (AuthenticatedActor.ActorScope ignored = AuthenticatedActor.trustedAsyncScope(
                     new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, USER, FACTORY, ROLE))) {
                 if (entry == Entry.ORDINARY) {

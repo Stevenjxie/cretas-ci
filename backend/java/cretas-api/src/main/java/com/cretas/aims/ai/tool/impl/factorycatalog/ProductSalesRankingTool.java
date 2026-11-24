@@ -100,10 +100,20 @@ public class ProductSalesRankingTool extends AbstractBusinessTool {
             if (replyShowsAmount(context, "amount")) item.put("amount", row.getAmount());
             ranking.add(item);
         }
+        StringBuilder message = new StringBuilder(start + " 至 " + end + " 的产品销售排行（按销售金额排序）。");
+        if (ranking.isEmpty()) {
+            message.append("这段时间没有可用于排行的销售订单明细。");
+        } else {
+            message.append("\n按顺序列出前 ").append(Math.min(5, ranking.size())).append(" 名：");
+            for (int i = 0; i < Math.min(5, ranking.size()); i++) {
+                Object name = ranking.get(i).get("productName");
+                message.append("\n").append(i + 1).append(". ").append(name == null ? "未命名产品" : name);
+            }
+        }
         return Map.of("status", preview ? "PREVIEW" : "COMPLETED",
                 "startDate", start, "endDate", end, "ranking", ranking,
                 "source", "SALES_ORDER_ITEMS", "quantityGrouping", "PRODUCT_AND_NORMALIZED_UNIT",
-                "message", "按产品销售总金额排序；无法换算的数量按单位分桶，数量不跨单位相加。", "willWrite", false);
+                "message", message.toString(), "willWrite", false);
     }
 
     // ------------------------------------------------------------------ 「X月比Y月涨了, 主要是哪个客户/产品带来的」

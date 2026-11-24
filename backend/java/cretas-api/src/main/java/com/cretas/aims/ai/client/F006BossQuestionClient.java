@@ -16,6 +16,7 @@ import org.springframework.stereotype.Component;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -47,6 +48,10 @@ public class F006BossQuestionClient {
             cancelled.set(true);
             Call call = active.get();
             if (call != null) call.cancel();
+        }
+
+        public boolean isCancelled() {
+            return cancelled.get();
         }
 
         private void attach(Call call) {
@@ -199,9 +204,11 @@ public class F006BossQuestionClient {
     }
 
     private static IOException streamError(String code) {
+        if ("MINI_TIMEOUT".equals(code)) {
+            return new SocketTimeoutException("本地 AI 响应超时，请重试");
+        }
         return new IOException(switch (code) {
             case "MINI_BUSY" -> "本地 AI 正忙，请稍后重试";
-            case "MINI_TIMEOUT" -> "本地 AI 响应超时，请重试";
             // 2026-11-17 F006 数字成本会计: 只显示「未能完成回答」, 看不出是没连上还是答一半断了。原因说出来, 不静默
             case "MINI_UNAVAILABLE" -> "本地 AI 没能回答：本地模型服务连不上或返回了无法使用的内容，请稍后重试";
             case "MINI_INCOMPLETE" -> "本地 AI 没能回答：回答中途中断，请重试";

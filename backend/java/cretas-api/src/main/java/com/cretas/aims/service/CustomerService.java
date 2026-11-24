@@ -58,6 +58,9 @@ public interface CustomerService {
      * 按名称搜索客户
       */
     List<CustomerDTO> searchCustomersByName(String factoryId, String keyword);
+
+    /** AI customer lookup within the authenticated actor's customer rows. A null keyword loads the scoped directory. */
+    List<CustomerDTO> searchCustomersInActorScope(String factoryId, String keyword);
      /**
      * 按客户类型获取客户
       */

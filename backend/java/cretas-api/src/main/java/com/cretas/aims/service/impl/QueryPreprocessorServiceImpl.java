@@ -371,6 +371,15 @@ public class QueryPreprocessorServiceImpl implements QueryPreprocessorService {
      */
     private TimeNormalizationRules.NormalizationResult timeFromOriginalIfRewrittenAway(
             TimeNormalizationRules.NormalizationResult rewritten, String original, LocalDateTime now) {
+        try {
+            var explicit = com.cretas.aims.ai.tool.TimeRangeFilter.explicitCalendarRange(original, now.toLocalDate());
+            if (explicit != null && !explicit.getStartDate().isAfter(explicit.getEndDate())) {
+                return new TimeNormalizationRules.NormalizationResult(rewritten.getProcessedText(), List.of(
+                        TimeNormalizationRules.TimeRange.of(explicit.getStartDateTime(), explicit.getEndDateTime())));
+            }
+        } catch (java.time.format.DateTimeParseException invalidDate) {
+            // Invalid explicit dates are reported by the query tool that owns its date filter.
+        }
         if (rewritten.hasTimeRange() || original == null || original.isBlank()) {
             return rewritten;
         }

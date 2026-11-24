@@ -5,6 +5,7 @@ import java.time.LocalDate;
 import com.cretas.aims.ai.tool.TimeRangeFilter;
 import com.cretas.aims.ai.tool.StatusFilter;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
+import com.cretas.aims.dto.ai.IntentExecuteRequest;
 import com.cretas.aims.dto.common.PageResponse;
 import com.cretas.aims.entity.enums.SalesOrderStatus;
 import com.cretas.aims.entity.inventory.SalesOrder;
@@ -90,11 +91,31 @@ public class OrderListTool extends AbstractBusinessTool {
 
         // 待财务审核: 与 SalesController 同一道二次拦截 (#736), 工具路径上 controller 不运行
         FinanceReviewStatusGuard.check(statusValue, getUserRole(context), "销售单");
-        LocalDate from = TimeRangeFilter.parseDate(params.get("startDate"), "startDate");
-        LocalDate to = TimeRangeFilter.parseDate(params.get("endDate"), "endDate");
-
         boolean byCustomer = wantsCustomerSummary(params);
         boolean defaultWindow = Boolean.TRUE.equals(params.get(TimeRangeFilter.DEFAULT_WINDOW));
+        String input = context.get("request") instanceof IntentExecuteRequest request
+                ? request.getUserInput() : getString(params, "originalUserInput", getString(params, "userInput"));
+        LocalDate today = LocalDate.now();
+        LocalDate from;
+        LocalDate to;
+        try {
+            var spoken = TimeRangeFilter.orderRangeFromSentence(input, today);
+            if (spoken != null) {
+                from = spoken.getStartDate();
+                to = spoken.getEndDate();
+                defaultWindow = false;
+                params.put(TimeRangeFilter.SAID, from + "~" + to);
+                params.remove(TimeRangeFilter.DEFAULT_WINDOW);
+            } else {
+                from = TimeRangeFilter.parseDate(params.get("startDate"), "startDate");
+                to = TimeRangeFilter.parseDate(params.get("endDate"), "endDate");
+            }
+        } catch (java.time.format.DateTimeParseException invalidDate) {
+            throw new IllegalArgumentException("订单日期无效，请换一种说法，给出具体日期或起止日期。");
+        }
+        if (from != null && to != null && from.isAfter(to)) {
+            throw new IllegalArgumentException("订单开始日期不能晚于结束日期，请核对后重试。");
+        }
         SalesOrderStatus status = null;
         if (statusValue != null && !statusValue.isBlank()) {
             try {
@@ -105,7 +126,8 @@ public class OrderListTool extends AbstractBusinessTool {
         }
         // 汇总要看完整窗口内的订单 (不分页), 其余仍按页
         int querySize = byCustomer ? 100 : size;
-        PageResponse<SalesOrder> orders = query(factoryId, status, from, to, byCustomer ? 1 : page, querySize);
+        int queryPage = byCustomer ? 1 : page;
+        PageResponse<SalesOrder> orders = query(factoryId, status, from, to, queryPage, querySize);
         String windowNotice = null;
         if (defaultWindow && orders.getTotalElements() == 0 && from != null && to != null) {
             // 默认「最近 N 天」没有订单: 不回「没有记录」, 找最近一次有订单的日期, 给出以它结尾的同长度一段

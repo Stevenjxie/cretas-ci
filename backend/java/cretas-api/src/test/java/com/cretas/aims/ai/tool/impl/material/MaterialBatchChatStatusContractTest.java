@@ -106,6 +106,9 @@ class MaterialBatchChatStatusContractTest {
             return MaterialBatchDTO.builder().id(b.getId()).status(b.getStatus()).build();
         });
         tool = new MaterialBatchQueryTool();
+        ReflectionTestUtils.setField(tool, "entityResolver", new com.cretas.aims.service.entity.FactoryEntityResolver(
+                org.mockito.Mockito.mock(com.cretas.aims.repository.FactoryEntityDirectoryRepository.class),
+                org.mockito.Mockito.mock(com.cretas.aims.repository.intent.FlywheelMasterDataRepository.class)));
         ReflectionTestUtils.setField(tool, "materialBatchService",
                 new MaterialBatchServiceImpl(repo, null, null, batchMapper, mock(com.cretas.aims.repository.MaterialConsumptionRepository.class), null, null, null));
         ReflectionTestUtils.setField(tool, "objectMapper", mapper);

@@ -25,6 +25,7 @@ import com.cretas.aims.integration.DisposablePostgresTargetGuard;
 import com.cretas.aims.repository.config.FactoryToolConfigRepository;
 import com.cretas.aims.repository.config.FactoryTriggerChainRepository;
 import com.cretas.aims.service.MaterialBatchService;
+import com.cretas.aims.service.entity.FactoryEntityResolver;
 import com.cretas.aims.service.PermissionService;
 import com.cretas.aims.service.PreviewTokenService;
 import com.cretas.aims.service.execution.ToolPermissionChain;
@@ -98,7 +99,7 @@ import static org.mockito.Mockito.when;
 @EnableJpaRepositories(basePackages = "com.cretas.aims.repository")
 @Import({DefaultToolExecutionGateway.class, ToolPrincipalPolicy.class, ToolExecutionLedgerService.class,
         ToolConfirmationLease.class, LegacyToolMigrationRegistry.class, AuthenticatedToolPrincipalFactory.class,
-        ToolRegistry.class, MaterialExpiredQueryTool.class,
+        ToolRegistry.class, MaterialExpiredQueryTool.class, FactoryEntityResolver.class,
         com.cretas.aims.ai.tool.impl.material.MaterialBatchQueryTool.class, AutonomousToolRunner.class, AutonomousGrantService.class,
         AutonomousGrantIssuer.class, TriggerChainExecutor.class, SkillExecutorImpl.class,
         SkillParameterContractValidator.class, FactoryScopedReferenceChecker.class, SkillRunStore.class,

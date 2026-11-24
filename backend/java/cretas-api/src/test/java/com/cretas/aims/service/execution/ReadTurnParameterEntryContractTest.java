@@ -446,6 +446,9 @@ class ReadTurnParameterEntryContractTest {
             MaterialBatchQueryTool materialTool = new MaterialBatchQueryTool();
             ReflectionTestUtils.setField(materialTool, "objectMapper", mapper);
             ReflectionTestUtils.setField(materialTool, "materialBatchService", materials);
+            ReflectionTestUtils.setField(materialTool, "entityResolver", new com.cretas.aims.service.entity.FactoryEntityResolver(
+                    org.mockito.Mockito.mock(com.cretas.aims.repository.FactoryEntityDirectoryRepository.class),
+                    org.mockito.Mockito.mock(com.cretas.aims.repository.intent.FlywheelMasterDataRepository.class)));
             ProductSalesRankingTool rankingTool = new ProductSalesRankingTool(ranking);
             ReflectionTestUtils.setField(rankingTool, "objectMapper", mapper);
             org.mockito.Mockito.doReturn("{\"success\":true,\"message\":\"ok\"}").when(costTool).execute(any(), anyMap());

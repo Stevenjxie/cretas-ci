@@ -9,7 +9,7 @@ import java.util.Map;
 /**
  * 口径规则 8 (Steve 2026-11-12, INTENT-DISTILL-20261111): 只读查询里名字命中多个人/物时,
  * ⛔ 不先问、不只取第一个, 全部列出来并标出区分字段 (车间/部门、工号、规格…); 超过
- * {@link #LIST_LIMIT} 个时列前 {@value #LIST_LIMIT} 个, 说共几个、请说得更具体。
+ * {@link #LIST_LIMIT} 个时默认列前 {@value #LIST_LIMIT} 个, 说共几个、请说得更具体。档案查询列出全部精确命中。
  *
  * <p>工具把匹配情况写进结果顶层的 {@link #KEY} (与 StatusFilter/TimeRangeFilter 的标记同一层),
  * {@link #reply} 由结果格式化在两个入口共用 —— 不靠各意图的模板, 否则同名列表会被
@@ -82,6 +82,23 @@ public final class SameNameMatches {
         return annotate(result, kind, resolution.query(), resolution.matches().size(), listed);
     }
 
+    /** 档案查询把每个精确命中列出来，包括恰好一个命中的情况。 */
+    public static Map<String, Object> archiveResult(String kind, FactoryEntityResolver.Resolution resolution,
+                                                    List<Match> rows) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        if (!annotateSuggestions(result, kind, resolution)) {
+            annotate(result, kind, resolution, rows);
+        }
+        result.put("archiveLookup", true);
+        result.put("message", reply(result));
+        return result;
+    }
+
+    public static Map<String, Object> archiveNameRequired(String kind) {
+        String question = "请说清要查询的" + kind + "名称，一次查询一个名称。";
+        return Map.of(KEY, Map.of("clarification", question), "message", question);
+    }
+
     /**
      * 全名零命中、但有候选 (称呼核心 / 包含): 记 total=0 + 候选 (前 {@link #LIST_LIMIT} 个, 带区分字段)。
      * 没有候选时返回 false, 结果不动 (工具走它原来的「没找到」)。
@@ -128,11 +145,14 @@ public final class SameNameMatches {
         return String.join("，", parts);
     }
 
-    /** 回复文本: 0 个或 ≥2 个命中时给出; 恰好 1 个 (或没有标记) 时 null, 走原来的格式化。 */
+    /** 回复文本: 档案单条或同名、零命中走共用正文；单条标记没有档案行时走原来的格式化。 */
     public static String reply(Object resultData) {
         resultData = TimeRangeFilter.toolResultOf(resultData);
         if (!(resultData instanceof Map<?, ?> data) || !(data.get(KEY) instanceof Map<?, ?> marker)) {
             return null;
+        }
+        if (marker.get("clarification") instanceof String question) {
+            return question;
         }
         int total = marker.get("total") instanceof Number n ? n.intValue() : -1;
         String kind = String.valueOf(marker.get("kind"));
@@ -150,10 +170,15 @@ public final class SameNameMatches {
         if (total == 0) {
             return "本厂没有找到叫「" + name + "」的" + kind + "，请核对名称，或改用编号/工号。";
         }
-        if (total < 2) {
+        List<?> listed = marker.get("listed") instanceof List<?> l ? l : List.of();
+        if (total < 1 || (total == 1 && (!Boolean.TRUE.equals(data.get("archiveLookup")) || listed.isEmpty()))) {
             return null;
         }
-        List<?> listed = marker.get("listed") instanceof List<?> l ? l : List.of();
+        if (total == 1) {
+            StringBuilder single = new StringBuilder(kind + "档案：");
+            appendRows(single, listed);
+            return single.toString();
+        }
         // 人: 「2 位叫「张三」的员工」; 物/单位按名称搜索 (可能是包含匹配): 「2 个名称匹配「华联」的客户」
         boolean person = kind.contains("员工");
         String unit = person ? "位" : "个";

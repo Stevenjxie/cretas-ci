@@ -161,6 +161,9 @@ class SseFactoryFollowUpContractTest {
                     new DataScopeResolver(users, mock(RoleDefinitionRepository.class)));
             MaterialBatchQueryTool inventory = new MaterialBatchQueryTool();
             ReflectionTestUtils.setField(inventory, "materialBatchService", materialService);
+            ReflectionTestUtils.setField(inventory, "entityResolver", new com.cretas.aims.service.entity.FactoryEntityResolver(
+                    org.mockito.Mockito.mock(com.cretas.aims.repository.FactoryEntityDirectoryRepository.class),
+                    org.mockito.Mockito.mock(com.cretas.aims.repository.intent.FlywheelMasterDataRepository.class)));
             when(inspections.searchFiltered(eq("F006"), any(), any(), any(), any(), any(), any(Pageable.class))).thenReturn(Page.empty());
             QualityInspection own = new QualityInspection(); own.setId("Q-D"); own.setFactoryId("F006"); own.setInspectorId(7L);
             when(inspections.findById("Q-D")).thenReturn(Optional.of(own));

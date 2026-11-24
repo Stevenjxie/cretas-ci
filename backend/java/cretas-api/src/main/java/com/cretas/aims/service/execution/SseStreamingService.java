@@ -1,9 +1,15 @@
 package com.cretas.aims.service.execution;
 
+import com.cretas.aims.ai.tool.impl.crm.CustomerSearchTool;
+import com.cretas.aims.ai.tool.impl.material.MaterialBatchQueryTool;
+import com.cretas.aims.ai.tool.ToolRbacEnforcer;
+import com.cretas.aims.config.NamedReadPhrases;
+
 import com.cretas.aims.i18n.AiOutputLanguage;
 import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.utils.SecurityUtils;
 import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.client.F006BossQuestionClient;
 import com.cretas.aims.ai.capability.FactoryCapabilityPack;
 import com.cretas.aims.ai.capability.FactoryCapabilityPackRoutingPolicy;
 import com.cretas.aims.ai.dto.ChatCompletionRequest;
@@ -40,10 +46,14 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
+import org.springframework.web.context.request.async.WebAsyncUtils;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
@@ -71,6 +81,24 @@ public class SseStreamingService {
     private final ExecutorService sseExecutor = java.util.concurrent.Executors.newFixedThreadPool(
             8, r -> { Thread t = new Thread(r, "intent-sse"); t.setDaemon(true); return t; });
 
+    private final Map<SseEmitter, StreamLifecycle> streamLifecycles =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
+    /** Serializes writes with the timeout callback. Disconnect can signal cancellation without taking the write lock. */
+    private static final class StreamLifecycle {
+        private final F006BossQuestionClient.Cancellation cancellation;
+        private boolean terminalStarted;
+        private volatile boolean terminalFinished;
+
+        private StreamLifecycle(F006BossQuestionClient.Cancellation cancellation) {
+            this.cancellation = cancellation;
+        }
+
+        private boolean closed() {
+            return terminalFinished || cancellation.isCancelled();
+        }
+    }
+
     private final AIIntentService aiIntentService;
     private final SemanticCacheService semanticCacheService;
     private final IntentKnowledgeBase knowledgeBase;
@@ -78,6 +106,9 @@ public class SseStreamingService {
     private final ObjectMapper objectMapper;
     private final ToolRegistry toolRegistry;
     private final ToolDispatchService toolDispatchService;
+
+    @Autowired
+    private ToolRbacEnforcer toolRbacEnforcer;
     private final DynamicToolSelectionService dynamicToolSelectionService;
     private final DashScopeClient dashScopeClient;
 
@@ -290,11 +321,17 @@ public class SseStreamingService {
                                      Long userId, String userRole) {
         SseEmitter emitter = new com.cretas.aims.util.Utf8SseEmitter(SSE_TIMEOUT_MS);
 
-        emitter.onCompletion(() -> log.debug("SSE connection completed: factoryId={}", factoryId));
-        emitter.onTimeout(() -> log.warn("SSE connection timeout: factoryId={}", factoryId));
-        emitter.onError(e -> log.error("SSE connection error: factoryId={}", factoryId, e));
-
-        var miniCancellation = registerMiniCancellation(emitter);
+        var miniCancellation = new F006BossQuestionClient.Cancellation();
+        registerStreamLifecycle(emitter, miniCancellation);
+        long startedAt = System.currentTimeMillis();
+        if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes) {
+            var asyncRequest = WebAsyncUtils.getAsyncManager(attributes.getRequest()).getAsyncWebRequest();
+            if (asyncRequest != null) {
+                // Register before MVC installs its emitter callback, which marks the emitter complete before invoking onTimeout.
+                asyncRequest.addTimeoutHandler(RequestLocaleContext.capture(
+                        () -> streamTimeout(emitter, request.getSessionId(), startedAt)));
+            }
+        }
         // 流在 intent-sse 工作线程上跑, 没有 Servlet 请求, SecurityUtils.currentUserId() 读不到人 ——
         // 库存等「必须有登录上下文」的服务 (#921) 会抛 "Authenticated inventory context is required"
         // (2026-10-06 prod: 仓库员「查库存」每次失败; #944 用 SecurityContext 传递没生效, 因为身份读的是这里)。
@@ -326,21 +363,24 @@ public class SseStreamingService {
      */
     private void executeStreamAsync(SseEmitter emitter, String factoryId,
                                      IntentExecuteRequest request, Long userId, String userRole) {
-        executeStreamAsync(emitter, factoryId, request, userId, userRole, registerMiniCancellation(emitter));
+        executeStreamAsync(emitter, factoryId, request, userId, userRole, new F006BossQuestionClient.Cancellation());
     }
 
-    private com.cretas.aims.ai.client.F006BossQuestionClient.Cancellation registerMiniCancellation(SseEmitter emitter) {
-        var cancellation = new com.cretas.aims.ai.client.F006BossQuestionClient.Cancellation();
-        emitter.onCompletion(cancellation::cancel);
-        emitter.onTimeout(cancellation::cancel);
-        emitter.onError(error -> cancellation.cancel());
-        return cancellation;
+    private StreamLifecycle registerStreamLifecycle(SseEmitter emitter, F006BossQuestionClient.Cancellation cancellation) {
+        return streamLifecycles.computeIfAbsent(emitter, key -> {
+            key.onCompletion(cancellation::cancel);
+            key.onTimeout(cancellation::cancel);
+            key.onError(error -> cancellation.cancel());
+            return new StreamLifecycle(cancellation);
+        });
     }
 
     /** package-private so the trace wiring can be tested through the real executeStream worker */
     void executeStreamAsync(SseEmitter emitter, String factoryId,
                                      IntentExecuteRequest request, Long userId, String userRole,
                                      com.cretas.aims.ai.client.F006BossQuestionClient.Cancellation miniCancellation) {
+        StreamLifecycle lifecycle = registerStreamLifecycle(emitter, miniCancellation);
+        if (lifecycle.closed()) return;
         try {
             long startTime = System.currentTimeMillis();
 
@@ -655,6 +695,12 @@ public class SseStreamingService {
                 return;
             }
 
+            // A clearly delimited archive request can still answer after the normal recognizer abstains.
+            if (trustedFactoryActor && !factoryPackConstrained && negation == QueryPreprocessorService.NegationKind.NONE
+                    && !matchResult.hasMatch() && matchResult.getMatchMethod() == IntentMatchResult.MatchMethod.NONE) {
+                matchResult = namedArchiveAfterAbstention(factoryId, userInput, matchResult);
+            }
+
             // 5. 处理识别结果
             if (!matchResult.hasMatch()) {
                 if (factoryPackConstrained) {
@@ -871,6 +917,7 @@ public class SseStreamingService {
                     matchResult, factoryPackRoute, true);
 
         } catch (Exception e) {
+            if (lifecycle.closed()) return;
             log.error("SSE 执行失败: factoryId={}, error={}", factoryId, e.getMessage(), e);
             try {
                 sendSseEvent(emitter, "error", Map.of(
@@ -879,8 +926,46 @@ public class SseStreamingService {
                 ));
             } catch (Exception ignored) {
             }
-            emitter.completeWithError(e);
+            if (!lifecycle.cancellation.isCancelled()) emitter.completeWithError(e);
         }
+    }
+
+    private Optional<String> namedArchiveIntent(String factoryId, NamedReadPhrases.Domain domain, String name,
+                                                Long userId, String userRole) {
+        String toolName = domain == NamedReadPhrases.Domain.MATERIAL ? "material_batch_query" : "customer_search";
+        var tool = toolRegistry.getExecutor(toolName).orElse(null);
+        if (tool == null || tool.getAccessMode() != ToolExecutor.AccessMode.READ || toolRbacEnforcer == null
+                || !toolRbacEnforcer.check(tool, TrustedExecutionContext.merge(null, factoryId, userId, userRole)).isAllowed()) {
+            return Optional.empty();
+        }
+        if (tool instanceof MaterialBatchQueryTool material && material.matchesArchiveTarget(factoryId, name)) {
+            return Optional.of("MATERIAL_BATCH_QUERY");
+        }
+        if (tool instanceof CustomerSearchTool customer && customer.matchesArchiveTarget(factoryId, name)) {
+            return Optional.of("CUSTOMER_SEARCH");
+        }
+        return Optional.empty();
+    }
+
+    private IntentMatchResult namedArchiveAfterAbstention(String factoryId, String input, IntentMatchResult original) {
+        if (!NamedReadPhrases.hasExplicitReadVerb(input)) return original;
+        for (var domain : NamedReadPhrases.Domain.values()) {
+            if (NamedReadPhrases.archiveTarget(input, domain).filter(NamedReadPhrases.ArchiveTarget::canReportMissing).isEmpty()) {
+                continue;
+            }
+            boolean material = domain == NamedReadPhrases.Domain.MATERIAL;
+            var configured = resolveStreamingIntentByCode(factoryId, material ? "MATERIAL_BATCH_QUERY" : "CUSTOMER_SEARCH")
+                    .filter(intent -> (material ? "material_batch_query" : "customer_search").equals(intent.getToolName()));
+            if (configured.isPresent()) {
+                var match = original.toBuilder().bestMatch(configured.get())
+                        .confidence(0.96).matchMethod(IntentMatchResult.MatchMethod.REGEX)
+                        .requiresConfirmation(false).build();
+                com.cretas.aims.service.intent.flywheel.IntentFlywheelTurnContext.noteRecognition(match);
+                return match;
+            }
+            break;
+        }
+        return original;
     }
 
     /**
@@ -895,6 +980,18 @@ public class SseStreamingService {
         try {
             // 否定说法 (别查库存了 / 不要报工) 由调用方 (管线 1.4) 按本轮唯一一次判定挡掉, 这里不再判第二遍
             Optional<String> completeQuery = com.cretas.aims.config.BusinessQueryPhrases.intentCode(userInput);
+            if (completeQuery.isEmpty()) {
+                for (var domain : NamedReadPhrases.Domain.values()) {
+                    var archive = NamedReadPhrases.archiveTarget(userInput, domain);
+                    if (archive.isEmpty()) continue;
+                    var shortcut = NamedReadPhrases.shortcutTarget(userInput, domain);
+                    var actor = AuthenticatedActor.fromCurrentExecution().orElse(null);
+                    if (shortcut.isEmpty() || actor == null || !hasBoundFactoryActor(factoryId, actor.id())) return null;
+                    completeQuery = namedArchiveIntent(factoryId, domain, shortcut.get().name(), actor.id(), actor.role());
+                    if (completeQuery.isEmpty()) return null;
+                    break;
+                }
+            }
             if (completeQuery.isEmpty()
                     && com.cretas.aims.config.BusinessQueryPhrases.costProductName(userInput).isPresent()) {
                 var costTool = toolRegistry.getExecutor("report_cost_query").orElse(null);
@@ -2088,6 +2185,7 @@ public class SseStreamingService {
                                         String userRole, String sessionId, String userInput,
                                         boolean thinking, long startTime,
                                         com.cretas.aims.ai.client.F006BossQuestionClient.Cancellation cancellation) throws IOException {
+        if (cancellation.isCancelled()) return;
         // 问题里的号码 / 人名 / 公司名 / 保密产品名换代号再发 (Python 侧取数自己的; 这里只管原话); 脱敏不了就不发
         com.cretas.aims.service.consent.LlmEgressRedactor.Result redacted =
                 llmEgressGuard.texts(MINI_EGRESS_SITE, factoryId, userInput);
@@ -2163,12 +2261,47 @@ public class SseStreamingService {
             // Throwing from the transport callback closes the upstream response immediately.
             throw disconnected.getCause();
         } catch (IOException unavailable) {
+            if (cancellation.isCancelled()) return;
+            if (unavailable instanceof java.net.SocketTimeoutException
+                    || (unavailable instanceof InterruptedIOException && "timeout".equalsIgnoreCase(unavailable.getMessage()))) {
+                streamTimeout(emitter, sessionId, startTime);
+                return;
+            }
             log.warn("F006 Mini question failed: userId={}, elapsedMs={}",
                     userId, System.currentTimeMillis() - startTime);
             // 说明先脱敏再下发 (两入口同一句; 本地通道地址 / 内部类名不出门)
             sendSseEvent(emitter, "error", Map.of("status", "FAILED",
                     "message", ErrorSanitizer.sanitize(unavailable.getMessage())));
             emitter.complete();
+        }
+    }
+
+    private void streamTimeout(SseEmitter emitter, String sessionId, long startedAt) {
+        StreamLifecycle lifecycle = streamLifecycles.get(emitter);
+        synchronized (lifecycle) {
+            if (lifecycle.closed()) return;
+            String language = RequestLocaleContext.currentLanguage();
+            String guidance = AiOutputLanguage.foreign(language) ? AiOutputLanguage.unavailable(language)
+                    : "AI 响应超时，暂时无法完成查询。请缩小查询范围、指定日期或指标后重试。";
+            IntentExecuteResponse result = lifecycle.terminalStarted ? lastStreamedResult.get(emitter) : null;
+            try {
+                if (result == null) {
+                    result = IntentExecuteResponse.builder().intentRecognized(false).status("FAILED").sessionId(sessionId)
+                            .message(guidance).formattedText(guidance).executedAt(LocalDateTime.now()).build();
+                    sendSseEvent(emitter, "result", result);
+                }
+                Map<String, Object> complete = new LinkedHashMap<>();
+                complete.put("status", result.getStatus() == null ? "COMPLETED" : result.getStatus());
+                if (result.getSessionId() != null) complete.put("sessionId", result.getSessionId());
+                complete.put("fullContent", result.getFormattedText() == null ? result.getMessage() : result.getFormattedText());
+                complete.put("totalLatencyMs", System.currentTimeMillis() - startedAt);
+                sendSseEvent(emitter, "complete", complete);
+                if (!lifecycle.cancellation.isCancelled()) emitter.complete();
+            } catch (IOException | IllegalStateException disconnected) {
+                log.debug("SSE timeout response could not be delivered: {}", disconnected.getMessage());
+            } finally {
+                lifecycle.cancellation.cancel();
+            }
         }
     }
 
@@ -2288,6 +2421,36 @@ public class SseStreamingService {
     }
 
     void sendSseEvent(SseEmitter emitter, String eventName, Object data) throws IOException {
+        StreamLifecycle lifecycle = streamLifecycles.get(emitter);
+        if (lifecycle == null) {
+            writeSseEvent(emitter, eventName, data, null);
+            return;
+        }
+        synchronized (lifecycle) {
+            if (lifecycle.closed()) return;
+            boolean terminalEnd = "complete".equals(eventName) || "error".equals(eventName);
+            writeSseEvent(emitter, eventName, data, lifecycle.cancellation);
+            if (terminalEnd || "result".equals(eventName)) lifecycle.terminalStarted = true;
+            if (terminalEnd) lifecycle.terminalFinished = true;
+        }
+    }
+
+    private void writeSseEvent(SseEmitter emitter, String eventName, Object data,
+                               F006BossQuestionClient.Cancellation cancellation) throws IOException {
+        String json;
+        try {
+            json = objectMapper.writeValueAsString(priceMaskedWire(eventName, data));
+        } catch (JsonProcessingException e) {
+            log.warn("序列化 SSE 事件数据失败: {}", e.getMessage());
+            throw new IOException("Failed to serialize SSE event data", e);
+        }
+        try {
+            if (cancellation != null && cancellation.isCancelled()) return;
+            emitter.send(SseEmitter.event().name(eventName).data(json));
+        } catch (IOException | IllegalStateException disconnected) {
+            if (cancellation != null) cancellation.cancel();
+            throw disconnected;
+        }
         if ("result".equals(eventName) && data instanceof IntentExecuteResponse streamed) {
             lastStreamedResult.put(emitter, streamed); // read back once, when the streamed run ends
         } else if ("complete".equals(eventName) && data instanceof Map<?, ?> done
@@ -2301,13 +2464,6 @@ public class SseStreamingService {
                 Object message = data instanceof Map<?, ?> error ? error.get("message") : null;
                 erroredEmitters.put(emitter, message instanceof String text ? text : "");
             }
-        }
-        try {
-            String json = objectMapper.writeValueAsString(priceMaskedWire(eventName, data));
-            emitter.send(SseEmitter.event().name(eventName).data(json));
-        } catch (JsonProcessingException e) {
-            log.warn("序列化 SSE 事件数据失败: {}", e.getMessage());
-            throw new IOException("Failed to serialize SSE event data", e);
         }
     }
 

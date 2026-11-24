@@ -19,7 +19,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.mockito.Mockito;
 import org.springframework.http.MediaType;
 import org.springframework.http.server.ServletServerHttpRequest;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -245,11 +244,8 @@ class ChatReplyPriceTextContractTest {
 
     /** SSE: 不经过 HTTP 响应层, 推送的 result 由 sendSseEvent 自己按看的人遮蔽。 */
     private JsonNode sseResult(IntentExecuteResponse response, long userId) throws Exception {
-        SseStreamingService sse = mock(SseStreamingService.class, Mockito.CALLS_REAL_METHODS);
-        ReflectionTestUtils.setField(sse, "objectMapper", json);
+        SseStreamingService sse = new SseStreamingService(null, null, null, null, json, null, null, null, null, null);
         ReflectionTestUtils.setField(sse, "priceView", advice);
-        ReflectionTestUtils.setField(sse, "lastStreamedResult", new HashMap<>());
-        ReflectionTestUtils.setField(sse, "streamedCompleteStatus", new HashMap<>());
         List<Object> sent = new ArrayList<>();
         SseEmitter emitter = new SseEmitter() {
             @Override
@@ -261,6 +257,8 @@ class ChatReplyPriceTextContractTest {
         };
         try (SecurityUtils.Scope ignored = SecurityUtils.trustedUserIdScope(userId)) {
             sse.sendSseEvent(emitter, "result", response);
+        } finally {
+            sse.destroy();
         }
         String payload = sent.stream().filter(o -> o instanceof String s && s.startsWith("{"))
                 .map(String::valueOf).findFirst().orElseThrow();

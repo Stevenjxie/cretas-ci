@@ -203,6 +203,9 @@ class OptionalFilterChatEntryContractTest {
                 .thenReturn(PageResponse.of(List.of(), 1, 10, 0L));
         MaterialBatchQueryTool tool = withMapper(new MaterialBatchQueryTool());
         ReflectionTestUtils.setField(tool, "materialBatchService", batches);
+        ReflectionTestUtils.setField(tool, "entityResolver", new com.cretas.aims.service.entity.FactoryEntityResolver(
+                org.mockito.Mockito.mock(com.cretas.aims.repository.FactoryEntityDirectoryRepository.class),
+                org.mockito.Mockito.mock(com.cretas.aims.repository.intent.FlywheelMasterDataRepository.class)));
 
         QueryPreprocessorService preprocessor = mock(QueryPreprocessorService.class);
         PreprocessedQuery rules = PreprocessedQuery.builder()
@@ -243,6 +246,9 @@ class OptionalFilterChatEntryContractTest {
                 .thenReturn(PageResponse.of(List.of(), 1, 10, 0L));
         MaterialBatchQueryTool tool = withMapper(new MaterialBatchQueryTool());
         ReflectionTestUtils.setField(tool, "materialBatchService", batches);
+        ReflectionTestUtils.setField(tool, "entityResolver", new com.cretas.aims.service.entity.FactoryEntityResolver(
+                org.mockito.Mockito.mock(com.cretas.aims.repository.FactoryEntityDirectoryRepository.class),
+                org.mockito.Mockito.mock(com.cretas.aims.repository.intent.FlywheelMasterDataRepository.class)));
         QueryPreprocessorService preprocessor = mock(QueryPreprocessorService.class);
         when(preprocessor.preprocessRulesOnly("上个月的原料批次")).thenReturn(PreprocessedQuery.builder()
                 .originalInput("上个月的原料批次").finalQuery("上个月的原料批次")

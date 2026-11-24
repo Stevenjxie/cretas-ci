@@ -1,7 +1,12 @@
 package com.cretas.aims.ai.tool.impl.crm;
 
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
+import com.cretas.aims.ai.tool.NamedReadQuery;
+import com.cretas.aims.ai.tool.SameNameMatches;
+import com.cretas.aims.config.NamedReadPhrases;
+import com.cretas.aims.dto.ai.IntentExecuteRequest;
 import com.cretas.aims.dto.customer.CustomerDTO;
+import com.cretas.aims.service.entity.FactoryEntityResolver;
 import com.cretas.aims.service.CustomerService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,6 +29,9 @@ public class CustomerSearchTool extends AbstractBusinessTool {
 
     @Autowired
     private CustomerService customerService;
+
+    @Autowired
+    private FactoryEntityResolver entityResolver;
 
     @Override
     public String getToolName() {
@@ -69,29 +77,42 @@ public class CustomerSearchTool extends AbstractBusinessTool {
         return Collections.emptyList();
     }
 
+    public boolean matchesArchiveTarget(String factoryId, String name) {
+        return !entityResolver.customerReadCatalog(customerService.searchCustomersInActorScope(factoryId, null))
+                .resolveExact(name).matches().isEmpty();
+    }
+
     @Override
     protected Map<String, Object> doExecute(String factoryId, Map<String, Object> params, Map<String, Object> context) throws Exception {
         log.info("执行客户搜索 - 工厂ID: {}, 参数: {}", factoryId, params);
 
+        String input = context.get("request") instanceof IntentExecuteRequest request
+                ? request.getUserInput() : getString(params, "originalUserInput", getString(params, "userInput"));
+        int limit = Math.clamp(getInteger(params, "limit", 20), 1, 100);
         String keyword = getString(params, "keyword", "");
-        Integer limit = getInteger(params, "limit", 20);
-
-        List<CustomerDTO> customers = customerService.searchCustomersByName(factoryId, keyword);
-
-        // 应用数量限制
-        if (customers != null && customers.size() > limit) {
-            customers = customers.subList(0, limit);
+        List<CustomerDTO> customers = customerService.searchCustomersInActorScope(factoryId,
+                keyword.isBlank() ? null : keyword);
+        if (keyword.isBlank() && input != null && !input.isBlank()) {
+            var query = NamedReadQuery.resolve(input, NamedReadPhrases.Domain.CUSTOMER,
+                    entityResolver.customerReadCatalog(customers));
+            if (query.targets().size() > 1) {
+                return SameNameMatches.archiveNameRequired("客户");
+            }
+            if (!query.targets().isEmpty()) {
+                var named = query.targets().get(0);
+                if (query.archive() || named.status() != FactoryEntityResolver.Status.UNIQUE) {
+                    var matches = named.matches().stream().map(candidate -> SameNameMatches.matchOf(candidate, null)).toList();
+                    return SameNameMatches.archiveResult("客户", named, matches);
+                }
+                String customerId = named.unique().orElseThrow().id();
+                customers = customers.stream().filter(customer -> customerId.equals(customer.getId())).toList();
+                keyword = named.query();
+            }
         }
+        customers = customers.stream().limit(limit).toList();
 
-        Map<String, Object> result = new HashMap<>();
-        result.put("customers", customers != null ? customers : Collections.emptyList());
-        result.put("count", customers != null ? customers.size() : 0);
-        result.put("keyword", keyword);
-
-        log.info("客户搜索完成 - 关键词: {}, 找到: {} 条记录", keyword,
-                customers != null ? customers.size() : 0);
-
-        return result;
+        log.info("客户搜索完成 - 找到: {} 条记录", customers.size());
+        return Map.of("customers", customers, "count", customers.size(), "keyword", keyword);
     }
 
     /** spec §8.2 只读查询, 无副作用 */

@@ -10,6 +10,7 @@ import com.cretas.aims.ai.tool.WriteGuardService;
 import com.cretas.aims.ai.tool.impl.alert.AlertListTool;
 import com.cretas.aims.ai.tool.impl.crm.OrderListTool;
 import com.cretas.aims.ai.tool.impl.crm.OrderQueryTool;
+import com.cretas.aims.ai.tool.impl.crm.CustomerSearchTool;
 import com.cretas.aims.ai.tool.impl.foodsafety.BatchTraceByCustomerDateTool;
 import com.cretas.aims.ai.tool.impl.material.MaterialBatchQueryTool;
 import com.cretas.aims.ai.tool.impl.material.MaterialExpiringAlertTool;
@@ -94,6 +95,8 @@ import com.cretas.aims.service.yield.balance.MaterialBalanceCalculator;
 import com.cretas.aims.service.yield.balance.MaterialBalanceService;
 import com.cretas.aims.service.yield.balance.MaterialBalanceThresholdProvider;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -129,6 +132,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -148,7 +152,8 @@ class DateFilterChatEntryContractTest {
     private static final String ROLE = "factory_super_admin";
     private static final LocalDate LOSS_TODAY = LocalDate.of(2026, 11, 19);
 
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final ObjectMapper mapper = new ObjectMapper().registerModule(new JavaTimeModule())
+            .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
     private ToolDispatchService dispatch;
     private ToolRegistry registry;
     private QueryPreprocessorServiceImpl preprocessor;
@@ -175,6 +180,310 @@ class DateFilterChatEntryContractTest {
     }
 
     // ------------------------------------------------------------------ 销售订单
+
+    @ParameterizedTest
+    @ValueSource(strings = {"2026年11月1日至2026年11月24日", "2026-11-01 至 2026-11-24", "2026年11月1日至24日"})
+    void explicitOrderDatesWinOverTheDefaultWindow(String dates) throws Exception {
+        SalesService sales = salesReturning();
+        IntentExecuteResponse response = run(withMapper(new OrderListTool(sales)), "ORDER_LIST", "CRM",
+                "查询" + dates + "的销售订单，按下单时间从近到远列第一页", true, ROLE);
+        verify(sales).getSalesOrdersFiltered(F, null, LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 24), 1, 20);
+        verify(sales, never()).getSalesOrders(anyString(), anyInt(), anyInt());
+        assertThat(mapper.writeValueAsString(response.getResultData()))
+                .contains("appliedTimeRange", "2026-11-01", "2026-11-24");
+        assertThat(response.getMessage()).doesNotContain("没说时间");
+    }
+
+    @Test
+    void invalidExplicitOrderRangeAsksForCorrectionWithoutReadingOrders() throws Exception {
+        SalesService sales = salesReturning();
+        IntentExecuteResponse response = run(withMapper(new OrderListTool(sales)), "ORDER_LIST", "CRM",
+                "查询2026年11月31日至2026年12月1日的销售订单", true, ROLE);
+        assertThat(response.getStatus()).isEqualTo("FAILED");
+        assertThat(response.getMessage()).contains("订单日期无效");
+        verifyNoInteractions(sales);
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "2024年11月8日,2024-11-08,2024-11-08",
+            "2024-11-08,2024-11-08,2024-11-08",
+            "2024/11/08,2024-11-08,2024-11-08",
+            "２０２４／１１／０８～２０２４／１１／１０,2024-11-08,2024-11-10",
+            "2024年2月,2024-02-01,2024-02-29",
+            "2024-02,2024-02-01,2024-02-29",
+            "2024年12月30日至1月2日,2024-12-30,2025-01-02",
+            "2023年12月30日至2月29日,2023-12-30,2024-02-29"
+    })
+    void spokenCalendarDatesUseTheExactBounds(String phrase, LocalDate from, LocalDate to) throws Exception {
+        SalesService sales = salesReturning();
+        var response = run(withMapper(new OrderListTool(sales)), "ORDER_LIST", "CRM",
+                "查询" + phrase + "的销售订单", true, ROLE);
+
+        verify(sales).getSalesOrdersFiltered(F, null, from, to, 1, 20);
+        verifyNoMoreInteractions(sales);
+        assertThat(response.getMessage()).doesNotContain("没说时间");
+        assertThat(mapper.writeValueAsString(response.getResultData()))
+                .contains("appliedTimeRange", from.toString(), to.toString());
+    }
+
+    @Test
+    void thisYearWithASpecificDayDoesNotQueryTheWholeYear() throws Exception {
+        SalesService sales = salesReturning();
+        LocalDate day = LocalDate.now().withDayOfYear(1);
+        var response = run(withMapper(new OrderListTool(sales)), "ORDER_LIST", "CRM",
+                "查询今年1月1日的销售订单", false, ROLE);
+
+        verify(sales).getSalesOrdersFiltered(F, null, day, day, 1, 20);
+        verifyNoMoreInteractions(sales);
+        assertThat(mapper.writeValueAsString(response.getResultData())).contains("appliedTimeRange", day.toString());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"2024/02/30", "上季度", "2024年11月8日到改天", "今年十三月二日", "国庆节"})
+    void unparsedTimeNeverBroadensTheOrderQuery(String phrase) throws Exception {
+        SalesService sales = salesReturning();
+        var response = run(withMapper(new OrderListTool(sales)), "ORDER_LIST", "CRM",
+                "查询" + phrase + "的销售订单", true, ROLE);
+
+        assertThat(response.getStatus()).isEqualTo("FAILED");
+        assertThat(response.getMessage()).contains("日期", "请");
+        verifyNoInteractions(sales);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true,true", "true,false", "false,true", "false,false"})
+    void aFutureOrderDateQueriesOnlyItsExactWindow(boolean spoken, boolean hasDraft) throws Exception {
+        LocalDate today = LocalDate.now();
+        LocalDate future = today.plusDays(1);
+        var older = draftOrder(today.minusMonths(6), "OLDER-ORDER");
+        var draft = draftOrder(future, "FUTURE-DRAFT");
+        var sales = salesWithOrders(hasDraft ? List.of(older, draft) : List.of(older));
+        var tool = withMapper(new OrderListTool(sales));
+        String result;
+        if (spoken) {
+            var response = run(tool, "ORDER_LIST", "CRM", "查询明天的销售订单", true, ROLE);
+            assertThat(response.getMessage()).contains(hasDraft ? "1" : "0").doesNotContain("没说时间");
+            result = mapper.writeValueAsString(response.getResultData());
+            assertThat(result).contains(future.toString());
+        } else {
+            var call = new com.cretas.aims.ai.dto.ToolCall();
+            var function = new com.cretas.aims.ai.dto.ToolCall.FunctionCall();
+            function.setName(tool.getToolName());
+            function.setArguments(mapper.writeValueAsString(Map.of("startDate", future.toString(), "endDate", future.toString())));
+            call.setFunction(function);
+            result = tool.execute(call, Map.of("factoryId", F, "userId", 42L));
+            assertThat(mapper.readTree(result).at("/data/total").asLong(-1)).isEqualTo(hasDraft ? 1 : 0);
+        }
+        assertThat(result).doesNotContain("OLDER-ORDER", "windowNotice");
+        if (hasDraft) assertThat(result).contains("FUTURE-DRAFT");
+        else assertThat(result).doesNotContain("FUTURE-DRAFT");
+        verify(sales).getSalesOrdersFiltered(F, null, future, future, 1, 20);
+        verifyNoMoreInteractions(sales);
+    }
+
+    @Test
+    void aCalendarDayWithoutTheDaySuffixDoesNotIncludeOtherDaysInTheMonth() throws Exception {
+        LocalDate requested = LocalDate.of(LocalDate.now().getYear(), 11, 8);
+        var sales = salesWithOrders(List.of(draftOrder(requested, "REQUESTED-DRAFT"),
+                draftOrder(requested.plusDays(17), "OTHER-DRAFT")));
+        var response = run(withMapper(new OrderListTool(sales)), "ORDER_LIST", "CRM",
+                "查询11月8的销售订单", true, ROLE);
+
+        assertThat(mapper.writeValueAsString(response.getResultData())).contains("REQUESTED-DRAFT")
+                .doesNotContain("OTHER-DRAFT");
+        verify(sales).getSalesOrdersFiltered(F, null, requested, requested, 1, 20);
+        verifyNoMoreInteractions(sales);
+    }
+
+    private static SalesOrder draftOrder(LocalDate day, String orderNumber) {
+        var order = new SalesOrder();
+        order.setOrderDate(day);
+        order.setOrderNumber(orderNumber);
+        order.setStatus(SalesOrderStatus.DRAFT);
+        return order;
+    }
+
+    private SalesService salesWithOrders(List<SalesOrder> orders) {
+        var sales = mock(SalesService.class);
+        when(sales.getSalesOrdersFiltered(eq(F), isNull(), any(), any(), anyInt(), anyInt())).thenAnswer(call -> {
+            LocalDate from = call.getArgument(2);
+            LocalDate to = call.getArgument(3);
+            var matches = orders.stream()
+                    .filter(order -> !order.getOrderDate().isBefore(from) && !order.getOrderDate().isAfter(to))
+                    .toList();
+            return PageResponse.of(matches, call.getArgument(4), call.getArgument(5), (long) matches.size());
+        });
+        return sales;
+    }
+
+    @Test
+    void namedCustomerSearchListsEveryExactMatchWithACode() throws Exception {
+        var customers = mock(com.cretas.aims.service.CustomerService.class);
+        var cachedCalls = mock(com.cretas.aims.repository.calibration.ToolCallCacheRepository.class);
+        var callRecords = mock(com.cretas.aims.repository.calibration.ToolCallRecordRepository.class);
+        when(cachedCalls.findValidCache(anyString(), any())).thenReturn(Optional.of(
+                com.cretas.aims.entity.calibration.ToolCallCache.builder()
+                        .cachedResult("{\"success\":true,\"data\":{\"message\":\"旧缓存未按名筛选\"}}").build()));
+        when(callRecords.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        var replay = new com.cretas.aims.service.calibration.impl.ToolCallRedundancyServiceImpl(callRecords, cachedCalls, mapper);
+        ReflectionTestUtils.setField(dispatch, "redundancyService", replay);
+        var directory = mock(com.cretas.aims.repository.FactoryEntityDirectoryRepository.class);
+        var resolver = new com.cretas.aims.service.entity.FactoryEntityResolver(directory,
+                mock(com.cretas.aims.repository.intent.FlywheelMasterDataRepository.class));
+        when(customers.searchCustomersInActorScope(F, null)).thenReturn(java.util.stream.IntStream.rangeClosed(1, 6)
+                .mapToObj(i -> com.cretas.aims.dto.customer.CustomerDTO.builder()
+                        .id("customer-" + i).name("华联").customerCode("HL-" + i)
+                        .shippingAddress("测试地址").phone("18800009999").isActive(true).build())
+                .toList());
+        CustomerSearchTool tool = withMapper(new CustomerSearchTool());
+        ReflectionTestUtils.setField(tool, "customerService", customers);
+        ReflectionTestUtils.setField(tool, "entityResolver", resolver);
+
+        IntentExecuteResponse response = run(tool, "CUSTOMER_SEARCH", "CRM",
+                "查询名叫华联的客户档案，有同名的请全部列出来", true, ROLE);
+
+        verify(customers).searchCustomersInActorScope(F, null);
+        verifyNoMoreInteractions(customers);
+        verifyNoInteractions(directory);
+        verifyNoInteractions(cachedCalls);
+        assertThat(response.getMessage()).contains("华联", "HL-1", "HL-2", "HL-3", "HL-4", "HL-5", "HL-6")
+                .doesNotContain("测试地址", "18800009999", "9999");
+        assertThat(mapper.writeValueAsString(response.getResultData())).doesNotContain("测试地址", "18800009999");
+    }
+
+    @Test
+    void twoCatalogTargetsAskForOneNameBeforeReadingAnyBatchOrArchive() throws Exception {
+        var customers = mock(com.cretas.aims.service.CustomerService.class);
+        var batches = mock(MaterialBatchService.class);
+        var customerTool = withMapper(new CustomerSearchTool());
+        var materialTool = withMapper(new MaterialBatchQueryTool());
+        ReflectionTestUtils.setField(customerTool, "customerService", customers);
+        ReflectionTestUtils.setField(materialTool, "materialBatchService", batches);
+        var directory = mock(com.cretas.aims.repository.FactoryEntityDirectoryRepository.class);
+        var resolver = new com.cretas.aims.service.entity.FactoryEntityResolver(directory,
+                mock(com.cretas.aims.repository.intent.FlywheelMasterDataRepository.class));
+        ReflectionTestUtils.setField(customerTool, "entityResolver", resolver);
+        ReflectionTestUtils.setField(materialTool, "entityResolver", resolver);
+        when(customers.searchCustomersInActorScope(F, null)).thenReturn(List.of(
+                com.cretas.aims.dto.customer.CustomerDTO.builder().id("C1").name("华联").build(),
+                com.cretas.aims.dto.customer.CustomerDTO.builder().id("C2").name("联华").build()));
+        when(directory.findMaterialRows(F)).thenReturn(List.of(
+                new Object[]{"M1", "鲜牛腱", "RM-01", "肉类", "kg", true},
+                new Object[]{"M2", "食品盒", "RM-02", "包装", "个", true}));
+
+        var customer = run(customerTool, "CUSTOMER_SEARCH", "CRM", "查询客户华联，联华的档案", true, ROLE);
+        var material = run(materialTool, "MATERIAL_BATCH_QUERY", "MATERIAL", "查一下物料鲜牛腱，食品盒的档案", true, ROLE);
+
+        assertThat(customer.getMessage()).contains("客户名称");
+        assertThat(material.getMessage()).contains("物料名称");
+        verify(customers).searchCustomersInActorScope(F, null);
+        verifyNoMoreInteractions(customers);
+        verify(directory).findMaterialRows(F);
+        verifyNoInteractions(batches);
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+            "101,F-DATE-1,SELF,OWN",
+            "102,F-DATE-1,SELF,COLLEAGUE",
+            "101,F-DATE-1,ALL,BOTH",
+            "101,F-OTHER,SELF,DENIED",
+            "101,F-DATE-1,MISSING,DENIED",
+            "101,F-DATE-1,UNAUTHENTICATED,DENIED"
+    })
+    void customerArchiveSuggestionsAndLegacySearchUseTheAuthenticatedScope(
+            long actorId, String factory, String scope, String expected) throws Exception {
+        var repository = mock(com.cretas.aims.repository.CustomerRepository.class);
+        var directory = mock(com.cretas.aims.repository.FactoryEntityDirectoryRepository.class);
+        var service = new com.cretas.aims.service.impl.CustomerServiceImpl(
+                repository, new com.cretas.aims.mapper.CustomerMapper(), null);
+        var own = customer(101L, F, "OWN");
+        var colleague = customer(102L, F, "COLLEAGUE");
+        var foreign = customer(103L, "F-OTHER", "FOREIGN");
+        var rows = List.of(own, colleague, foreign);
+        when(repository.searchByName(eq(F), anyString())).thenReturn(List.of(own, colleague));
+        when(directory.findCustomerRows(F)).thenReturn(List.of(own, colleague).stream()
+                .map(row -> new Object[]{row.getId(), row.getName(), row.getCustomerCode(), null, null, null, true})
+                .toList());
+        when(repository.searchByFiltersPaged(eq(F), any(), isNull(), isNull(), isNull(), any()))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(own, colleague)));
+        when(repository.searchByFiltersPagedAndCreatedBy(eq(F), any(), isNull(), isNull(), isNull(), any(), any()))
+                .thenAnswer(call -> new org.springframework.data.domain.PageImpl<>(rows.stream()
+                        .filter(row -> F.equals(row.getFactoryId()) && row.getCreatedBy().equals(call.getArgument(5))).toList()));
+        var resolver = mock(com.cretas.aims.security.DataScopeResolver.class);
+        if (!List.of("MISSING", "UNAUTHENTICATED").contains(scope)) {
+            when(resolver.resolve(actorId)).thenReturn(com.cretas.aims.security.DataScopeContext.builder()
+                    .factoryId(factory).userId(actorId).roleCode(ROLE)
+                    .scope(com.cretas.aims.entity.enums.DataScope.valueOf(scope)).build());
+        }
+        ReflectionTestUtils.setField(service, "dataScopeResolver", resolver);
+        var tool = withMapper(new CustomerSearchTool());
+        ReflectionTestUtils.setField(tool, "customerService", service);
+        ReflectionTestUtils.setField(tool, "entityResolver", new com.cretas.aims.service.entity.FactoryEntityResolver(
+                directory, mock(com.cretas.aims.repository.intent.FlywheelMasterDataRepository.class)));
+        var actor = "UNAUTHENTICATED".equals(scope) ? null
+                : new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, actorId, factory, ROLE);
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
+            for (String input : List.of("查询客户蓝桉公司的档案", "查询客户“蓝桉”的档案",
+                    "搜索客户名为蓝桉公司", "列出本厂所有客户")) {
+                var response = run(tool, "CUSTOMER_SEARCH", "CRM", input, true, ROLE);
+                String data = mapper.writeValueAsString(response.getResultData());
+                String text = response.getMessage() + " " + response.getFormattedText();
+                assertThat(text + data).doesNotContain("FOREIGN");
+                if ("DENIED".equals(expected)) {
+                    assertThat(response.getStatus()).as(input)
+                            .isEqualTo("UNAUTHENTICATED".equals(scope) ? "FAILED" : "PERMISSION_DENIED");
+                    assertThat(text + data).doesNotContain("OWN", "COLLEAGUE");
+                } else {
+                    assertThat(data).as(input).contains("BOTH".equals(expected) ? "OWN" : expected);
+                    if (input.contains("档案")) assertThat(text).as(input).contains("BOTH".equals(expected) ? "OWN" : expected);
+                    if (input.contains("“蓝桉”")) assertThat(text).contains("没有名称正好是", "你是不是要找");
+                    if (!"BOTH".equals(expected)) {
+                        assertThat(text + data).as(input).doesNotContain("OWN".equals(expected) ? "COLLEAGUE" : "OWN");
+                    } else {
+                        assertThat(data).as(input).contains("COLLEAGUE");
+                    }
+                }
+            }
+        }
+        if ("DENIED".equals(expected)) {
+            verifyNoInteractions(repository, directory);
+        } else if ("SELF".equals(scope)) {
+            verify(repository, org.mockito.Mockito.times(4)).searchByFiltersPagedAndCreatedBy(
+                    eq(F), isNull(), isNull(), isNull(), isNull(), eq(actorId), any());
+            verify(repository, never()).searchByName(anyString(), anyString());
+        }
+    }
+
+    private static com.cretas.aims.entity.Customer customer(long owner, String factory, String code) {
+        var row = new com.cretas.aims.entity.Customer();
+        row.setId("id-" + code);
+        row.setFactoryId(factory);
+        row.setCreatedBy(owner);
+        row.setName("蓝桉公司");
+        row.setCustomerCode(code);
+        row.setIsActive(true);
+        return row;
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"查一下青禾的客户档案", "请问客户“青禾”的资料", "查一下叫青禾的客户档案"})
+    void namedCustomerWithoutAUsableMatchNeverRunsTheLegacyBlankSearch(String input) throws Exception {
+        var customers = mock(com.cretas.aims.service.CustomerService.class);
+        var directory = mock(com.cretas.aims.repository.FactoryEntityDirectoryRepository.class);
+        var tool = withMapper(new CustomerSearchTool());
+        ReflectionTestUtils.setField(tool, "customerService", customers);
+        ReflectionTestUtils.setField(tool, "entityResolver", new com.cretas.aims.service.entity.FactoryEntityResolver(
+                directory, mock(com.cretas.aims.repository.intent.FlywheelMasterDataRepository.class)));
+
+        var response = run(tool, "CUSTOMER_SEARCH", "CRM", input, true, ROLE);
+
+        assertThat(response.getMessage()).contains("青禾", "没有找到");
+        verify(customers).searchCustomersInActorScope(F, null);
+        verifyNoMoreInteractions(customers);
+        verifyNoInteractions(directory);
+    }
 
     @ParameterizedTest(name = "识别分支={0}")
     @ValueSource(booleans = {true, false})
@@ -468,6 +777,9 @@ class DateFilterChatEntryContractTest {
                 .thenReturn(PageResponse.of(List.of(), 1, 20, 0L));
         MaterialBatchQueryTool tool = withMapper(new MaterialBatchQueryTool());
         ReflectionTestUtils.setField(tool, "materialBatchService", service);
+        ReflectionTestUtils.setField(tool, "entityResolver", new com.cretas.aims.service.entity.FactoryEntityResolver(
+                mock(com.cretas.aims.repository.FactoryEntityDirectoryRepository.class),
+                mock(com.cretas.aims.repository.intent.FlywheelMasterDataRepository.class)));
 
         var response = run(tool, "MATERIAL_BATCH_QUERY", "MATERIAL",
                 "最近 7 天入库的批次", true, "factory_super_admin");
