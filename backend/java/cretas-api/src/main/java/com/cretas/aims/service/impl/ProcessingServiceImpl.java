@@ -18,6 +18,7 @@ import com.cretas.aims.service.AIAnalysisService;
 import com.cretas.aims.service.CacheService;
 import com.cretas.aims.service.WageRecordTriggerService;
 import com.cretas.aims.service.scheduling.SchedulingResourceWriteLock;
+import com.cretas.aims.service.scheduling.daily.ScheduleProductNames;
 import com.cretas.aims.entity.config.QualityCheckItemBinding;
 import com.cretas.aims.repository.QualityCheckItemBindingRepository;
 import com.cretas.aims.service.alerts.InventoryLowStockEventPublisher;
@@ -27,6 +28,7 @@ import com.cretas.aims.dto.processing.ProcessingStageRecordDTO;
 import com.cretas.aims.event.BatchCompletedEvent;
 import com.cretas.aims.util.QuantityFormat;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.slf4j.Logger;
@@ -512,17 +514,22 @@ public class ProcessingServiceImpl implements ProcessingService {
     }
 
     public ProductionBatch getBatchById(String factoryId, String batchId) {
-        Long id = parseBatchId(batchId);
-        ProductionBatch batch = productionBatchRepository.findByIdAndFactoryId(id, factoryId)
+        return toBatchDetail(findBatchEntity(factoryId, batchId));
+    }
+
+    private ProductionBatch findBatchEntity(String factoryId, String batchId) {
+        return productionBatchRepository.findByIdAndFactoryId(parseBatchId(batchId), factoryId)
                 .orElseThrow(() -> new ResourceNotFoundException("批次不存在"));
+    }
+
+    private ProductionBatch toBatchDetail(ProductionBatch batch) {
         // BUG-2 修复: 填充 batchSourceType (@Transient) 从关联计划的 planSourceType。
         // null-safe: productionPlanId 为 null 或计划已删除时 batchSourceType 保持 null。
         if (batch.getProductionPlanId() != null) {
             productionPlanRepository.findById(batch.getProductionPlanId())
                     .ifPresent(plan -> batch.setBatchSourceType(plan.getPlanSourceType()));
         }
-        enrichBatchDisplayFields(batch);
-        return batch;
+        return enrichBatchDisplayFields(batch);
     }
 
     @Override
@@ -537,8 +544,7 @@ public class ProcessingServiceImpl implements ProcessingService {
                 .orElseThrow(() -> new ResourceNotFoundException("批次不存在: " + exactBatchNumber)
                         .withHint("请核对批次号，或从待检批次列表选择")
                         .withHintTarget("批次号"));
-        enrichBatchDisplayFields(batch);
-        return batch;
+        return enrichBatchDisplayFields(batch);
     }
 
     /**
@@ -553,26 +559,38 @@ public class ProcessingServiceImpl implements ProcessingService {
      *   <li>productName 为空 → 按 productTypeId 查 product_types 表回填 (只读, 不落库)</li>
      *   <li>plannedQuantity 为空 → 退回 quantity (NOT NULL, 创建时必填的"初始数量")</li>
      * </ul>
-     * 批次对象此时已 detached (repository 方法各自独立事务、已提交关闭), 内存赋值不会
-     * 被 Hibernate 脏检查回写数据库, 与 {@link #getBatchById} 已有的
-     * {@code batchSourceType} 回填模式一致。
+     * 展示字段写入响应副本，避免事务内的读取触发历史快照回写。
      */
-    private void enrichBatchDisplayFields(ProductionBatch batch) {
-        if (batch == null) {
-            return;
+    private ProductionBatch enrichBatchDisplayFields(ProductionBatch batch) {
+        String displayName = resolveBatchDisplayName(batch);
+        boolean missingPlannedQuantity = batch.getPlannedQuantity() == null;
+        boolean fillPlannedQuantity = missingPlannedQuantity && batch.getQuantity() != null;
+        boolean fillPlannedUnit = missingPlannedQuantity && batch.getPlannedUnit() == null && batch.getUnit() != null;
+        if (Objects.equals(batch.getProductName(), displayName) && !fillPlannedQuantity && !fillPlannedUnit) {
+            return batch;
         }
-        if ((batch.getProductName() == null || batch.getProductName().isBlank())
-                && batch.getProductTypeId() != null) {
-            productTypeRepository.findById(batch.getProductTypeId())
-                    .ifPresent(pt -> batch.setProductName(pt.getName()));
+        ProductionBatch response = new ProductionBatch();
+        BeanUtils.copyProperties(batch, response);
+        response.setProductName(displayName);
+        if (fillPlannedQuantity) {
+            response.setPlannedQuantity(batch.getQuantity());
         }
-        if (batch.getPlannedQuantity() == null) {
-            batch.setPlannedQuantity(batch.getQuantity());
-            // D-W-01: 补的是批次自己的数量, 按批次单位计
-            if (batch.getPlannedUnit() == null) {
-                batch.setPlannedUnit(batch.getUnit());
-            }
+        // D-W-01: 补的是批次自己的数量, 按批次单位计
+        if (fillPlannedUnit) {
+            response.setPlannedUnit(batch.getUnit());
         }
+        return response;
+    }
+
+    private String resolveBatchDisplayName(ProductionBatch batch) {
+        String name = batch.getProductName();
+        if ((name == null || name.isBlank()) && batch.getProductTypeId() != null) {
+            name = productTypeRepository.findByIdAndFactoryId(batch.getProductTypeId(), batch.getFactoryId())
+                    .map(ProductType::getName)
+                    .orElse(name);
+        }
+        return ScheduleProductNames.displaySnapshotName(
+                rawMaterialTypeRepository, batch.getFactoryId(), name);
     }
 
     private void enrichClerkWipSourceFields(String factoryId, List<ProductionBatch> batches) {
@@ -675,9 +693,8 @@ public class ProcessingServiceImpl implements ProcessingService {
         } else {
             page = productionBatchRepository.findByFactoryId(factoryId, pageable);
         }
-        page.getContent().forEach(this::enrichBatchDisplayFields);
         return PageResponse.of(
-                page.getContent(),
+                page.map(this::enrichBatchDisplayFields).getContent(),
                 pageRequest.getPage(),
                 pageRequest.getSize(),
                 page.getTotalElements()
@@ -701,8 +718,7 @@ public class ProcessingServiceImpl implements ProcessingService {
                     .filter(batch -> batch.getStatus() == ProductionBatchStatus.COMPLETED)
                     .ifPresent(batch -> batchesById.putIfAbsent(batch.getId(), batch));
         }
-        List<ProductionBatch> batches = new ArrayList<>(batchesById.values());
-        batches.forEach(this::enrichBatchDisplayFields);
+        List<ProductionBatch> batches = batchesById.values().stream().map(this::enrichBatchDisplayFields).toList();
         return PageResponse.of(batches, pageRequest.getPage(), pageRequest.getSize(), pendingPage.getTotalElements());
     }
 
@@ -747,9 +763,8 @@ public class ProcessingServiceImpl implements ProcessingService {
         } else {
             page = productionBatchRepository.findByFactoryIdAndIsTrial(factoryId, isTrial, pageable);
         }
-        page.getContent().forEach(this::enrichBatchDisplayFields);
         return PageResponse.of(
-                page.getContent(),
+                page.map(this::enrichBatchDisplayFields).getContent(),
                 pageRequest.getPage(),
                 pageRequest.getSize(),
                 page.getTotalElements()
@@ -773,9 +788,8 @@ public class ProcessingServiceImpl implements ProcessingService {
         } else {
             page = productionBatchRepository.findByFactoryIdAndSupervisorId(factoryId, supervisorId, pageable);
         }
-        page.getContent().forEach(this::enrichBatchDisplayFields);
         return PageResponse.of(
-                page.getContent(),
+                page.map(this::enrichBatchDisplayFields).getContent(),
                 pageRequest.getPage(),
                 pageRequest.getSize(),
                 page.getTotalElements()
@@ -826,12 +840,12 @@ public class ProcessingServiceImpl implements ProcessingService {
                     ? productionBatchRepository.findByFactoryIdAndSupervisorIdIncludingClerkWip(factoryId, supervisorId, pageable)
                     : productionBatchRepository.findByFactoryIdAndSupervisorId(factoryId, supervisorId, pageable);
         }
-        page.getContent().forEach(this::enrichBatchDisplayFields);
+        List<ProductionBatch> batches = page.map(this::enrichBatchDisplayFields).getContent();
         if (includeClerkWip) {
-            enrichClerkWipSourceFields(factoryId, page.getContent());
+            enrichClerkWipSourceFields(factoryId, batches);
         }
         return PageResponse.of(
-                page.getContent(),
+                batches,
                 pageRequest.getPage(),
                 pageRequest.getSize(),
                 page.getTotalElements()
@@ -1018,7 +1032,7 @@ public class ProcessingServiceImpl implements ProcessingService {
     public void recordMaterialConsumption(String factoryId, String productionBatchId,
                                          List<Map<String, Object>> consumptions, Long userId) {
         log.info("记录原材料消耗: factoryId={}, productionBatchId={}, userId={}", factoryId, productionBatchId, userId);
-        ProductionBatch productionBatch = getBatchById(factoryId, productionBatchId);
+        ProductionBatch productionBatch = findBatchEntity(factoryId, productionBatchId);
         // 排查 2026-11-10 A4: 与其它领料入口同一套硬拦 (状态 + 归属)。批次挂了计划按计划判归属;
         // 挂的计划查不到 (别厂 / 已删) 一律拒绝, 不退化成「无计划」口径。
         String planId = productionBatch.getProductionPlanId();
@@ -1185,7 +1199,7 @@ public class ProcessingServiceImpl implements ProcessingService {
     public Map<String, Object> submitDynamicInspection(String factoryId, String batchId,
             com.cretas.aims.dto.quality.DynamicQualityInspectionRequest request, Long inspectorId) {
         if (inspectorId == null) throw new BusinessException(401, "无法确认当前质检员身份");
-        ProductionBatch batch = getBatchById(factoryId, batchId);
+        ProductionBatch batch = findBatchEntity(factoryId, batchId);
         List<QualityCheckItemBinding> bindings = dynamicBindings(factoryId, batch);
         if (bindings.isEmpty()) throw new BusinessException(409, "该产品未配置启用的质检标准")
                 .withHint("请先为产品配置并启用质检标准").withHintTarget("质检标准");
@@ -1353,7 +1367,7 @@ public class ProcessingServiceImpl implements ProcessingService {
         if (reviewNotificationService == null) {
             return;
         }
-        String title = "质检待决定：" + (batch.getProductName() != null ? batch.getProductName() : "")
+        String title = "质检待决定：" + Objects.toString(resolveBatchDisplayName(batch), "")
                 + " (" + batch.getBatchNumber() + ")";
         String content = "以下项目不合格，按本厂设置不判整批不合格，请决定放行还是处置：" + String.join("、", reviewItems);
         String sourceId = saved == null || saved.getId() == null ? null : String.valueOf(saved.getId());
@@ -2544,8 +2558,8 @@ public class ProcessingServiceImpl implements ProcessingService {
         return analysis;
     }
     public ProductionBatch recalculateBatchCost(String factoryId, String batchId) {
-        ProductionBatch batch = getBatchById(factoryId, batchId);
-        Long batchIdLong = parseBatchId(batchId);
+        ProductionBatch batch = findBatchEntity(factoryId, batchId);
+        Long batchIdLong = batch.getId();
 
         // 重新计算原材料成本
         BigDecimal materialCost = MaterialConsumptionCostTotals.forBatch(
@@ -2585,7 +2599,7 @@ public class ProcessingServiceImpl implements ProcessingService {
 
         // 重新计算总成本
         batch.calculateMetrics();
-        return productionBatchRepository.save(batch);
+        return toBatchDetail(productionBatchRepository.save(batch));
     }
     public Map<String, Object> getAICostAnalysis(String factoryId, String batchId) {
         ProductionBatch batch = getBatchById(factoryId, batchId);

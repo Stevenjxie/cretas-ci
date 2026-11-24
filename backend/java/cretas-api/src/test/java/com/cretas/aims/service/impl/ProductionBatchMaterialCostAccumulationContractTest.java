@@ -3,9 +3,12 @@ package com.cretas.aims.service.impl;
 import com.cretas.aims.dto.orchestration.MaterialAllocation;
 import com.cretas.aims.dto.orchestration.MaterialCheckResult;
 import com.cretas.aims.dto.orchestration.MaterialRequirement;
+import com.cretas.aims.entity.BatchEquipmentUsage;
+import com.cretas.aims.entity.BatchWorkSession;
 import com.cretas.aims.entity.MaterialBatch;
 import com.cretas.aims.entity.MaterialConsumption;
 import com.cretas.aims.entity.ProductionBatch;
+import com.cretas.aims.entity.RawMaterialType;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.exception.ResourceNotFoundException;
 import com.cretas.aims.repository.MaterialBatchRepository;
@@ -38,6 +41,9 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -45,8 +51,11 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -65,6 +74,8 @@ class ProductionBatchMaterialCostAccumulationContractTest {
 
     private static final String FACTORY = "F006";
     private static final Long BATCH_ID = 11017L;
+    private static final String RAW_TYPE_ID = "RMT-F006";
+    private static final String RAW_OWNER_SNAPSHOT = "__RAW_WORKFLOW_OWNER__" + RAW_TYPE_ID;
 
     @Mock private ProductionBatchRepository processingBatchRepository;
     @Mock private MaterialBatchRepository processingMaterialBatchRepository;
@@ -170,6 +181,62 @@ class ProductionBatchMaterialCostAccumulationContractTest {
                 .findByProductionBatchIdAndFactoryId(BATCH_ID, FACTORY);
         verify(processingConsumptionRepository, never()).findByProductionBatchId(BATCH_ID);
         verify(processingConsumptionRepository, never()).calculateTotalCostByProductionBatch(BATCH_ID);
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = "鲜牛腱")
+    void recalculateSavesOriginalBatchAndOnlyResolvesNameInResponse(String displayName) {
+        ProductionBatch batch = productionBatch();
+        batch.setProductName(RAW_OWNER_SNAPSHOT);
+        batch.setActualQuantity(BigDecimal.ONE);
+        when(processingBatchRepository.findByIdAndFactoryId(BATCH_ID, FACTORY)).thenReturn(Optional.of(batch));
+        if (displayName != null) {
+            RawMaterialType rawType = new RawMaterialType();
+            rawType.setName(displayName);
+            when(processingRawMaterialTypeRepository.findByIdAndFactoryId(RAW_TYPE_ID, FACTORY))
+                    .thenReturn(Optional.of(rawType));
+        }
+        when(processingConsumptionRepository.findByProductionBatchIdAndFactoryId(BATCH_ID, FACTORY))
+                .thenReturn(rows("8.30"));
+        BatchEquipmentUsage equipment = new BatchEquipmentUsage();
+        equipment.setEquipmentCost(new BigDecimal("2.00"));
+        when(processingBatchEquipmentUsageRepository.findByBatchId(BATCH_ID)).thenReturn(List.of(equipment));
+        BatchWorkSession session = new BatchWorkSession();
+        session.setLaborCost(new BigDecimal("3.00"));
+        when(processingBatchWorkSessionRepository.findByBatchId(BATCH_ID)).thenReturn(List.of(session));
+        expectOriginalBatchAtSave(batch, "8.30");
+
+        ProductionBatch response = processingService.recalculateBatchCost(FACTORY, BATCH_ID.toString());
+
+        verify(processingBatchRepository).save(any(ProductionBatch.class));
+        assertNotSame(batch, response);
+        assertEquals(RAW_OWNER_SNAPSHOT, batch.getProductName());
+        assertEquals(displayName, response.getProductName());
+        assertEquals(0, new BigDecimal("2.00").compareTo(batch.getEquipmentCost()));
+        assertEquals(0, new BigDecimal("3.00").compareTo(batch.getLaborCost()));
+        assertEquals(0, new BigDecimal("13.30").compareTo(batch.getTotalCost()));
+        assertEquals(batch.getTotalCost(), response.getTotalCost());
+    }
+
+    @Test
+    void manualWriterSavesOriginalBatchWhenRawMaterialNameIsMissing() {
+        ProductionBatch batch = productionBatch();
+        batch.setProductName(RAW_OWNER_SNAPSHOT);
+        MaterialBatch rawBatch = materialBatch("MB-RAW", "1.00");
+        when(processingBatchRepository.findByIdAndFactoryId(BATCH_ID, FACTORY)).thenReturn(Optional.of(batch));
+        when(processingMaterialBatchRepository.findByIdAndFactoryId("MB-RAW", FACTORY))
+                .thenReturn(Optional.of(rawBatch));
+        when(processingConsumptionRepository.findByProductionBatchIdAndFactoryId(BATCH_ID, FACTORY))
+                .thenReturn(rows("10.00", "1.00"));
+        expectOriginalBatchAtSave(batch, "11.00");
+
+        processingService.recordMaterialConsumption(FACTORY, BATCH_ID.toString(),
+                List.of(manualLine("MB-RAW", "1")), 7L);
+
+        verify(processingBatchRepository).save(any(ProductionBatch.class));
+        verify(processingRawMaterialTypeRepository, never()).findByIdAndFactoryId(RAW_TYPE_ID, FACTORY);
+        assertEquals(RAW_OWNER_SNAPSHOT, batch.getProductName());
     }
 
     @Test
@@ -333,6 +400,16 @@ class ProductionBatchMaterialCostAccumulationContractTest {
         batch.setId(BATCH_ID);
         batch.setFactoryId(FACTORY);
         return batch;
+    }
+
+    private void expectOriginalBatchAtSave(ProductionBatch original, String materialCost) {
+        when(processingBatchRepository.save(any(ProductionBatch.class))).thenAnswer(invocation -> {
+            ProductionBatch saved = invocation.getArgument(0);
+            assertSame(original, saved, "save must receive the repository entity");
+            assertEquals(RAW_OWNER_SNAPSHOT, saved.getProductName());
+            assertEquals(0, new BigDecimal(materialCost).compareTo(saved.getMaterialCost()));
+            return saved;
+        });
     }
 
     private static MaterialBatch materialBatch(String id, String unitPrice) {

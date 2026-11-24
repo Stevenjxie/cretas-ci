@@ -82,15 +82,16 @@ const warehouseOptions = ref<FactoryWarehouse[]>([]);
 const selectedWarehouseId = ref('');
 const warehouseLoading = ref(false);
 
-async function loadWarehouses() {
-  if (!ownFactoryId.value || !selectedFactoryId.value) return;
+async function loadWarehouses(factoryId: string, isCurrentFactory: () => boolean) {
+  if (!ownFactoryId.value) return;
   warehouseLoading.value = true;
   try {
-    const isCrossFactory = selectedFactoryId.value !== ownFactoryId.value;
+    const isCrossFactory = factoryId !== ownFactoryId.value;
     const url = isCrossFactory
-      ? `/${ownFactoryId.value}/inventory/warehouses?targetFactoryId=${encodeURIComponent(selectedFactoryId.value)}`
+      ? `/${ownFactoryId.value}/inventory/warehouses?targetFactoryId=${encodeURIComponent(factoryId)}`
       : `/${ownFactoryId.value}/factory/warehouses`;
     const resp = await get<FactoryWarehouse[]>(url);
+    if (!isCurrentFactory()) return;
     if (resp.success && Array.isArray(resp.data)) {
       warehouseOptions.value = resp.data.filter((w) => w.isActive !== false);
       // Default: WH-LOG (总仓) if available, else first
@@ -104,11 +105,12 @@ async function loadWarehouses() {
       selectedWarehouseId.value = '';
     }
   } catch (e) {
+    if (!isCurrentFactory()) return;
     console.error('加载仓库失败:', e);
     warehouseOptions.value = [];
     selectedWarehouseId.value = '';
   } finally {
-    warehouseLoading.value = false;
+    if (isCurrentFactory()) warehouseLoading.value = false;
   }
 }
 
@@ -214,21 +216,25 @@ const aggregateRows = computed(() => {
 let inventoryRequest = 0;
 async function loadInventory() {
   const requestId = ++inventoryRequest;
-  if (!ownFactoryId.value || !selectedFactoryId.value || !selectedWarehouseId.value) {
+  const factoryId = selectedFactoryId.value;
+  const warehouseId = selectedWarehouseId.value;
+  if (!ownFactoryId.value || !factoryId || !warehouseId) {
     return;
   }
+  const isCurrentRequest = () => requestId === inventoryRequest
+    && factoryId === selectedFactoryId.value && warehouseId === selectedWarehouseId.value;
   loading.value = true;
   inventoryError.value = '';
   data.value = null;
   try {
     const url =
       `/${ownFactoryId.value}/inventory/by-warehouse?` +
-      `targetFactoryId=${encodeURIComponent(selectedFactoryId.value)}` +
-      `&warehouseId=${encodeURIComponent(selectedWarehouseId.value)}`;
+      `targetFactoryId=${encodeURIComponent(factoryId)}` +
+      `&warehouseId=${encodeURIComponent(warehouseId)}`;
     const resp = await get<InventoryByWarehouseData>(url);
-    if (requestId !== inventoryRequest) return;
+    if (!isCurrentRequest()) return;
     if (resp.success && resp.data) {
-      if (resp.data.factoryId !== selectedFactoryId.value || resp.data.warehouseId !== selectedWarehouseId.value
+      if (resp.data.factoryId !== factoryId || resp.data.warehouseId !== warehouseId
         || !Array.isArray(resp.data.materials) || !Array.isArray(resp.data.products)
         || !isCompleteInventory(resp.data.materials, resp.data.materialCount)
         || !isCompleteInventory(resp.data.products, resp.data.productCount)) {
@@ -241,7 +247,7 @@ async function loadInventory() {
       data.value = null;
     }
   } catch (e) {
-    if (requestId !== inventoryRequest) return;
+    if (!isCurrentRequest()) return;
     inventoryError.value = e instanceof Error ? e.message : '查询库存失败';
     console.error('查询库存失败:', e);
     data.value = null;
@@ -370,50 +376,48 @@ const productEmptyText = computed<string>(() =>
 
 // 默认仓库没有任何批次时，自动换到第一个有批次的仓库（只在用户没有手动选过仓库时做一次）。
 const warehousePickedByUser = ref(false);
-let autoPickingWarehouse = false;
 function inventoryBatchTotal(): number {
   // 页面默认先看「原料库存」，所以以原料批次数为准；仓库只有成品批次时用户仍会看到空的原料表。
   return data.value?.materialCount ?? 0;
 }
-async function autoSelectWarehouseWithBatches(): Promise<void> {
+async function autoSelectWarehouseWithBatches(isCurrentFactory: () => boolean): Promise<void> {
   if (warehousePickedByUser.value || !data.value || inventoryBatchTotal() > 0) return;
   const original = selectedWarehouseId.value;
   const others = warehouseOptions.value.filter((w) => w.id !== original);
   if (others.length === 0) return;
-  autoPickingWarehouse = true;
-  try {
-    for (const w of others) {
-      selectedWarehouseId.value = w.id;
-      await loadInventory();
-      if (inventoryBatchTotal() > 0) return;
-    }
-    selectedWarehouseId.value = original;
+  for (const w of others) {
+    selectedWarehouseId.value = w.id;
     await loadInventory();
-  } finally {
-    autoPickingWarehouse = false;
+    if (warehousePickedByUser.value || !isCurrentFactory() || inventoryBatchTotal() > 0) return;
   }
+  selectedWarehouseId.value = original;
+  await loadInventory();
 }
 
-watch(selectedFactoryId, async (v) => {
-  if (!v) return;
+let factoryRequest = 0;
+watch(selectedFactoryId, async (factoryId) => {
+  const requestId = ++factoryRequest;
+  const isCurrentFactory = () => requestId === factoryRequest && factoryId === selectedFactoryId.value;
+  ++inventoryRequest;
+  loading.value = false;
+  data.value = null;
+  inventoryError.value = '';
+  warehouseOptions.value = [];
+  selectedWarehouseId.value = '';
+  if (!factoryId) return;
   warehousePickedByUser.value = false;
-  await loadWarehouses();
+  await loadWarehouses(factoryId, isCurrentFactory);
+  if (!isCurrentFactory() || warehousePickedByUser.value) return;
   if (selectedWarehouseId.value) {
     await loadInventory();
-    await autoSelectWarehouseWithBatches();
-  } else {
-    data.value = null;
+    if (isCurrentFactory()) await autoSelectWarehouseWithBatches(isCurrentFactory);
   }
 });
 
-watch(selectedWarehouseId, async (v) => {
-  if (!v) {
-    data.value = null;
-    return;
-  }
-  if (autoPickingWarehouse) return;
-  await loadInventory();
-});
+function handleWarehouseChange() {
+  warehousePickedByUser.value = true;
+  void loadInventory();
+}
 
 function handleRefresh() {
   keywordFilter.value = '';
@@ -461,7 +465,7 @@ onMounted(async () => {
           <el-select
             v-model="selectedWarehouseId"
             :loading="warehouseLoading"
-            @change="warehousePickedByUser = true"
+            @change="handleWarehouseChange"
             :disabled="!selectedFactoryId"
             placeholder="选择仓库"
             style="width: 220px"

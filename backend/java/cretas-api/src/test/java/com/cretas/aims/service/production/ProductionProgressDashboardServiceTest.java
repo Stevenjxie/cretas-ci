@@ -3,11 +3,13 @@ package com.cretas.aims.service.production;
 import com.cretas.aims.entity.Factory;
 import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.ProductionPlan;
+import com.cretas.aims.entity.RawMaterialType;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.enums.ProductionPlanStatus;
 import com.cretas.aims.repository.FactoryRepository;
 import com.cretas.aims.repository.ProductTypeRepository;
 import com.cretas.aims.repository.ProductionPlanRepository;
+import com.cretas.aims.repository.RawMaterialTypeRepository;
 import com.cretas.aims.repository.UserRepository;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
@@ -58,6 +60,8 @@ class ProductionProgressDashboardServiceTest {
 
     @Autowired
     private FactoryRepository factoryRepository;
+    @Autowired
+    private RawMaterialTypeRepository rawMaterialTypeRepository;
 
     private ProductionProgressDashboardService service;
 
@@ -66,7 +70,7 @@ class ProductionProgressDashboardServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new ProductionProgressDashboardService();
+        service = new ProductionProgressDashboardService(rawMaterialTypeRepository);
         ReflectionTestUtils.setField(service, "entityManager", entityManager);
 
         Factory factory = new Factory();
@@ -92,17 +96,51 @@ class ProductionProgressDashboardServiceTest {
     }
 
     private void plan(String id, BigDecimal plannedQty, ProductionPlanStatus status, LocalDate batchDate) {
+        plan(id, plannedQty, status, batchDate, "PT-B2");
+    }
+
+    private void plan(String id, BigDecimal plannedQty, ProductionPlanStatus status, LocalDate batchDate, String productTypeId) {
         ProductionPlan p = new ProductionPlan();
         p.setId(id);
         p.setFactoryId(FID);
         p.setPlanNumber("PLAN-B2-" + id);
-        p.setProductTypeId("PT-B2");
+        p.setProductTypeId(productTypeId);
         p.setPlannedQuantity(plannedQty);
         p.setPlannedUnit("kg");
         p.setStatus(status);
         p.setBatchDate(batchDate);
         p.setCreatedBy(UID);
         planRepository.saveAndFlush(p);
+    }
+
+    @Test
+    void displaysRawOwnerNameAlongsideOrdinaryProductName() {
+        String rawId = "RMT-B2";
+        RawMaterialType raw = new RawMaterialType();
+        raw.setId(rawId);
+        raw.setFactoryId(FID);
+        raw.setCode(rawId);
+        raw.setName("鲜牛腱");
+        raw.setUnit("kg");
+        rawMaterialTypeRepository.saveAndFlush(raw);
+        ProductType anchor = new ProductType();
+        anchor.setId(rawId);
+        anchor.setFactoryId(FID);
+        anchor.setCode(rawId);
+        anchor.setName("__RAW_WORKFLOW_OWNER__" + rawId);
+        anchor.setUnit("kg");
+        anchor.setCreatedBy(UID);
+        productTypeRepository.saveAndFlush(anchor);
+
+        LocalDate today = LocalDate.now();
+        plan("PP-RAW", BigDecimal.TEN, ProductionPlanStatus.IN_PROGRESS, today, rawId);
+        plan("PP-REGULAR", BigDecimal.ONE, ProductionPlanStatus.IN_PROGRESS, today);
+
+        @SuppressWarnings("unchecked")
+        java.util.List<Map<String, Object>> plans =
+                (java.util.List<Map<String, Object>>) service.getDashboard(FID, today).get("plans");
+        assertEquals(java.util.Set.of("鲜牛腱", "测试产品"),
+                plans.stream().map(row -> row.get("productName")).collect(java.util.stream.Collectors.toSet()));
     }
 
     @Test

@@ -1,6 +1,6 @@
 import { mount, flushPromises } from '@vue/test-utils';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import ElementPlus from 'element-plus';
+import ElementPlus, { ElSelect } from 'element-plus';
 import InventoryByWarehouse from '../index.vue';
 
 /**
@@ -51,7 +51,7 @@ const requestedWarehouses = () => apiGet.mock.calls
   .map(([url]) => String(url).match(/warehouseId=([^&]+)/)?.[1])
   .filter(Boolean);
 
-beforeEach(() => apiGet.mockReset());
+beforeEach(() => { apiGet.mockReset(); });
 
 describe('分仓库存查询 —— 默认仓库自动换到有批次的仓库', () => {
   it('总仓为空、原料仓有批次：最终停在原料仓并加载其批次', async () => {
@@ -63,6 +63,50 @@ describe('分仓库存查询 —— 默认仓库自动换到有批次的仓库',
     expect(calls[calls.length - 1]).toBe('wh-raw');
     expect(wrapper.text()).toContain('原料仓');
     wrapper.unmount();
+  });
+
+  it('自动查原料仓期间手动选盐化仓，迟到的原料仓响应不影响盐化仓汇总', async () => {
+    const salted = { id: 'wh-salted', factoryId: 'F001', code: 'SALTED-01', name: '盐化仓(代加工)', type: 'RAW', isActive: true };
+    let resolveRaw!: (snapshot: ReturnType<typeof inventoryFor>) => void;
+    const pendingRaw = new Promise<ReturnType<typeof inventoryFor>>((resolve) => { resolveRaw = resolve; });
+    const saltedSnapshot = inventoryFor(salted.id, []);
+    Object.assign(saltedSnapshot.data, { warehouseCode: salted.code, warehouseName: salted.name });
+    apiGet.mockImplementation((url: string) => {
+      if (url.includes('/factories/network')) return { success: true, data: [{ factoryId: 'F001', factoryName: '测试厂' }] };
+      if (url.includes('/factory/warehouses')) return { success: true, data: [...warehouses, salted] };
+      if (url.endsWith('warehouseId=wh-log')) return inventoryFor('wh-log', []);
+      if (url.endsWith('warehouseId=wh-raw')) return pendingRaw;
+      if (url.endsWith('warehouseId=wh-salted')) return saltedSnapshot;
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+
+    const wrapper = mount(InventoryByWarehouse, { global: { plugins: [ElementPlus] } });
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await settle();
+      const requestsBeforeManualPick = requestedWarehouses();
+      expect(requestsBeforeManualPick[requestsBeforeManualPick.length - 1]).toBe('wh-raw');
+      const warehouseSelect = wrapper.findAllComponents(ElSelect)[1];
+      warehouseSelect.vm.$emit('update:modelValue', salted.id);
+      warehouseSelect.vm.$emit('change', salted.id);
+      await settle();
+      const summaryBeforeRawReturns = wrapper.element.querySelector('.summary-card')?.textContent;
+
+      resolveRaw(inventoryFor('wh-raw', [{ id: 'raw-1', materialName: '鲜牛腱' }]));
+      await settle();
+
+      expect(consoleError.mock.calls.flat().map(String).join('\n'))
+        .not.toContain('库存响应范围不一致或批次数据不完整');
+      expect(summaryBeforeRawReturns).toContain('SALTED-01');
+      expect(requestedWarehouses().slice(requestsBeforeManualPick.length)).toEqual(['wh-salted']);
+      expect(wrapper.get('.summary-card').text()).toContain('SALTED-01');
+      expect(wrapper.findAll('.summary-card .summary-item .summary-value').slice(1).map((item) => item.text()))
+        .toEqual(['0', '0']);
+      expect(wrapper.text()).not.toContain('库存响应范围不一致或批次数据不完整');
+    } finally {
+      consoleError.mockRestore();
+      wrapper.unmount();
+    }
   });
 
   it('阴性对照: 总仓本身有批次时不换仓，从不请求别的仓', async () => {

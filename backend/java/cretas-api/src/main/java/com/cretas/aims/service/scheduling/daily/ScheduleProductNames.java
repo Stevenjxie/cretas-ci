@@ -26,10 +26,8 @@ public final class ScheduleProductNames {
                 || ProductCategory.RAW_MATERIAL.equals(product.getProductCategory())
                 || ProductCategory.RAW_MATERIAL.equals(product.getCategory());
         if (rawAnchor) {
-            Optional<String> rawName = rawMaterialTypeRepository == null ? Optional.empty()
-                    : rawMaterialTypeRepository.findByIdAndFactoryId(product.getId(), factoryId)
-                            .map(r -> r.getName());
-            if (rawName.isPresent() && !rawName.get().isBlank()) {
+            Optional<String> rawName = rawOwnerName(rawMaterialTypeRepository, factoryId, product.getId());
+            if (rawName.isPresent()) {
                 return rawName.get();
             }
             if (name != null && name.startsWith(RAW_OWNER_PREFIX)) {
@@ -37,5 +35,19 @@ public final class ScheduleProductNames {
             }
         }
         return name != null ? name : product.getId();
+    }
+
+    /** Resolves an anchor in a stored name or query projection without reloading the product type. */
+    public static String displaySnapshotName(RawMaterialTypeRepository repository, String factoryId, String name) {
+        if (name == null || !name.startsWith(RAW_OWNER_PREFIX)) {
+            return name;
+        }
+        return rawOwnerName(repository, factoryId, name.substring(RAW_OWNER_PREFIX.length())).orElse(null);
+    }
+
+    private static Optional<String> rawOwnerName(RawMaterialTypeRepository repository, String factoryId, String id) {
+        return repository == null ? Optional.empty() : repository.findByIdAndFactoryId(id, factoryId)
+                .map(raw -> raw.getName())
+                .filter(name -> !name.isBlank());
     }
 }

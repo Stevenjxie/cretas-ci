@@ -1,7 +1,10 @@
 package com.cretas.aims.service.production;
 
+import com.cretas.aims.repository.RawMaterialTypeRepository;
+import com.cretas.aims.service.scheduling.daily.ScheduleProductNames;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
@@ -16,7 +19,10 @@ import java.util.*;
  */
 @Slf4j
 @Service
+@RequiredArgsConstructor
 public class ProductionProgressDashboardService {
+
+    private final RawMaterialTypeRepository rawMaterialTypeRepository;
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -136,7 +142,7 @@ public class ProductionProgressDashboardService {
             Map<String, Object> plan = new LinkedHashMap<>();
             plan.put("planId", planId);
             plan.put("planNumber", planNumber);
-            plan.put("productName", productName);
+            plan.put("productName", ScheduleProductNames.displaySnapshotName(rawMaterialTypeRepository, factoryId, productName));
             plan.put("customerName", customerName != null ? customerName : "-");
             plan.put("plannedQuantity", plannedQty);
             plan.put("reportedQuantity", reportedQty);
@@ -216,7 +222,7 @@ public class ProductionProgressDashboardService {
             m.put("outputUnit", r[5]);
             m.put("inputQuantity", r[6]);
             m.put("inputUnit", r[7]);
-            m.put("productName", r[8]);
+            m.put("productName", ScheduleProductNames.displaySnapshotName(rawMaterialTypeRepository, factoryId, (String) r[8]));
             m.put("processName", r[9]);
             recent.add(m);
         }

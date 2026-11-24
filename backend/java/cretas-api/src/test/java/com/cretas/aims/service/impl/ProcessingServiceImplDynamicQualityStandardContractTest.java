@@ -3,6 +3,7 @@ package com.cretas.aims.service.impl;
 import com.cretas.aims.dto.quality.DynamicQualityInspectionRequest;
 import com.cretas.aims.entity.ProductionBatch;
 import com.cretas.aims.entity.QualityInspection;
+import com.cretas.aims.entity.RawMaterialType;
 import com.cretas.aims.entity.config.QualityCheckItem;
 import com.cretas.aims.entity.config.QualityCheckItemBinding;
 import com.cretas.aims.exception.BusinessException;
@@ -423,6 +424,33 @@ class ProcessingServiceImplDynamicQualityStandardContractTest {
         org.mockito.Mockito.clearInvocations(notifications);
         submitOutOfRange(com.cretas.aims.entity.enums.QualitySeverity.MAJOR, null);   // 整张 FAIL: 走原来的告警, 不发这条
         verify(notifications, never()).sendByPolicy(any(), any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void conditionalInspectionResolvesTheNotificationNameAfterCreatingTheInspection() {
+        NotificationService notifications = mock(NotificationService.class);
+        ReflectionTestUtils.setField(service, "reviewNotificationService", notifications);
+        binding.getQualityCheckItem().setSeverity(com.cretas.aims.entity.enums.QualitySeverity.MINOR);
+        String revision = (String) service.getDynamicQualityForm(FACTORY, BATCH).get("standardRevision");
+        String snapshot = "__RAW_WORKFLOW_OWNER__RMT-F006";
+        batch.setProductName(snapshot);
+        RawMaterialType rawType = new RawMaterialType();
+        rawType.setName("鲜牛腱");
+        when(rawMaterialTypeRepository.findByIdAndFactoryId("RMT-F006", FACTORY))
+                .thenReturn(Optional.of(rawType));
+        DynamicQualityInspectionRequest failing = request(revision, "binding-temp", "item-temp", 3, "15");
+        failing.setNotes("中心温度超标");
+
+        Map<String, Object> result = service.submitDynamicInspection(FACTORY, BATCH, failing, 1557L);
+
+        assertEquals("CONDITIONAL", ((QualityInspection) result.get("inspection")).getResult());
+        var ordered = inOrder(qualityInspectionService, rawMaterialTypeRepository, notifications);
+        ordered.verify(qualityInspectionService).createInspection(eq(FACTORY), any(QualityInspection.class));
+        ordered.verify(rawMaterialTypeRepository).findByIdAndFactoryId("RMT-F006", FACTORY);
+        ordered.verify(notifications).sendByPolicy(eq(FACTORY), any(), any(),
+                eq("质检待决定：鲜牛腱 (PB-1885)"), any(), any(), eq("QUALITY_INSPECTION_REVIEW"), any());
+        verify(rawMaterialTypeRepository).findByIdAndFactoryId("RMT-F006", FACTORY);
+        assertEquals(snapshot, batch.getProductName());
     }
 
     @Test
