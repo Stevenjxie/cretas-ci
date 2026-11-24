@@ -945,7 +945,7 @@ async def get_history(
     if is_foreign_factory(request, item["factoryId"]):
         raise HTTPException(
             status_code=403,
-            detail=f"非 platform_admin 仅可查看自己工厂的队列项 (该项属于 {item['factoryId']!r})",
+            detail="非 platform_admin 仅可查看自己工厂的队列项",
         )
 
     # Step 2: fetch entity_type + raw_name, then historical rows — all in one

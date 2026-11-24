@@ -11,12 +11,13 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
+from common.tenant_identity import require_platform_role
 from smartbi.config import get_pg_pool
 
 logger = logging.getLogger(__name__)
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_platform_role)])
 
 
 async def _fetch(query: str, *args) -> List[Dict[str, Any]]:

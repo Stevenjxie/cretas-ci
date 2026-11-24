@@ -1,10 +1,14 @@
 import asyncio
 import json
+from time import time
 
+import jwt
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 from starlette.requests import Request
 
+from auth_middleware import JWTAuthMiddleware
 from smartbi.api import financial_ratios
 
 
@@ -91,11 +95,29 @@ def test_database_failure_never_returns_demo_success(monkeypatch) -> None:
     assert "数据库不可用" in payload["message"]
 
 
-def test_missing_factory_id_is_an_explicit_error() -> None:
-    # 工厂用户不传 factoryId 时取自己的工厂; 平台角色不点名工厂是明确的 400, 不会退化成「全部工厂」
-    with pytest.raises(HTTPException) as err:
-        asyncio.run(financial_ratios.get_financial_ratios(_caller(None, role="super_admin"), factory_id=None))
-    assert err.value.status_code == 400
+@pytest.mark.parametrize("identity, status, detail", [
+    pytest.param(
+        {"factoryId": "PLATFORM", "actorType": "PLATFORM_ADMIN"},
+        400, "factory_id is required for platform callers", id="platform-without-target",
+    ),
+    pytest.param({}, 401, "Authenticated tenant identity required", id="jwt-without-factory"),
+])
+def test_missing_factory_id_is_an_explicit_error(identity, status, detail) -> None:
+    secret = "test-only-financial-ratios-signing-key"
+    app = FastAPI()
+    app.include_router(financial_ratios.router, prefix="/api/smartbi")
+    app.add_middleware(JWTAuthMiddleware, jwt_secret=secret, enabled=True)
+    token = jwt.encode(
+        {"userId": 7, "role": "super_admin", "exp": int(time()) + 60, **identity},
+        secret,
+        algorithm="HS256",
+    )
+
+    with TestClient(app) as client:
+        response = client.get("/api/smartbi/financial-ratios", headers={"Authorization": f"Bearer {token}"})
+
+    assert response.status_code == status
+    assert response.json()["detail"] == detail
 
 
 def test_foreign_factory_is_refused() -> None:

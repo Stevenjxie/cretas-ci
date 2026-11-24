@@ -238,13 +238,13 @@ def test_data_date_range_cross_factory_returns_403(client):
     assert r.status_code == 403
 
 
-def test_data_date_range_platform_admin_no_factoryid_succeeds(client):
-    """Privileged role can call any factory URL without a factoryId claim."""
+def test_data_date_range_platform_admin_no_factoryid_returns_403(client):
+    """Factory aliases require a factoryId."""
     r = client.get(
         "/api/mobile/F001/smart-bi/data-date-range",
         headers=_auth_header(factory_id=None, role="platform_admin"),
     )
-    assert r.status_code == 200
+    assert r.status_code == 403
 
 
 # ============================================================

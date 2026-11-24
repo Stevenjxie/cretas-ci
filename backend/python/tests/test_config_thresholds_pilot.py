@@ -7,8 +7,7 @@ metric-formulas / chart-templates / reload+status / data-sources).
 
 Coverage:
 
-* Auth (``verify_jwt_admin``) — Bearer required, JWT decode, factoryId
-  vs privileged-role gating.
+* Auth — real JWT middleware and threshold authorization dependencies.
 * DTO validation (``CreateAlertThresholdRequest``) — required fields,
   length constraints, optional field nullability.
 * Helpers (``_operation_result`` Rule 9 / ``_row_to_dict`` Rule 8 + 11).
@@ -20,17 +19,14 @@ Spec: ``docs/superpowers/specs/2026-05-09-phase-2c-tier-1-config-design.md``
 """
 from __future__ import annotations
 
-import os
 from datetime import datetime, timezone
 from decimal import Decimal
 
 import jwt
 import pytest
 
-# ── Test JWT secret (must be set before importing config_thresholds) ──
-os.environ.setdefault("JWT_SECRET", "phase-2c-tier-1-pilot-test-secret")
-
-from smartbi_compat.api import config_thresholds  # noqa: E402
+from auth_middleware import JWTAuthMiddleware
+from smartbi_compat.api import config_thresholds
 from smartbi_compat.api.config_thresholds import (  # noqa: E402
     CreateAlertThresholdRequest,
     _CONFIG_TYPE_THRESHOLD,
@@ -58,24 +54,6 @@ pytestmark = [
 
 
 JWT_SECRET = "phase-2c-tier-1-pilot-test-secret"
-
-
-@pytest.fixture(autouse=True)
-def _jwt_env(monkeypatch):
-    """Force JWT_SECRET to this file's value for the duration of each test.
-
-    模块顶部的 ``os.environ.setdefault`` 只在**本文件先跑**时生效: 只要另一个 pilot
-    文件先被导入并设了自己的 secret, setdefault 就什么也不做, 而本文件仍用自己的
-    字面量签名 → 应用侧 (`smartbi_compat.auth._get_secret`, 调用时才读 env) 用另一个
-    secret 验签 → 全部 401。
-
-    2026-07-31 python 门禁首次真跑全量时, 6 个 pilot 文件同时以 `assert 401 == 200` /
-    `Invalid token: Signature verification failed` 暴露 —— 此前 ci.yml 那步
-    `pytest ... || true` 一直把它吞掉。test_analysis_department_pilot /
-    test_analysis_drilldown_pilot 本来就有这个 fixture, 是其余几份漏了。
-    """
-    monkeypatch.setenv("JWT_SECRET", JWT_SECRET)
-    yield
 
 
 def _make_token(
@@ -107,12 +85,12 @@ def _auth_header(token: str | None = None, **token_kwargs) -> dict:
 
 
 class _FakeConn:
-    """asyncpg.Connection stub for tests — replay fetch / fetchrow / execute."""
+    """asyncpg.Connection stub for tests — replay fetch and fetchrow."""
 
     def __init__(self):
         self.fetch_results: list = []
         self.fetchrow_results: list = []
-        self.executes: list[tuple] = []
+        self.writes: list[tuple] = []
         self._fetch_idx = 0
         self._fetchrow_idx = 0
 
@@ -122,14 +100,13 @@ class _FakeConn:
         return result
 
     async def fetchrow(self, sql, *args):
+        if sql.startswith(("INSERT ", "UPDATE ")):
+            self.writes.append((sql, args))
         if not self.fetchrow_results:
             return None
         result = self.fetchrow_results[self._fetchrow_idx]
         self._fetchrow_idx += 1
         return result
-
-    async def execute(self, sql, *args):
-        self.executes.append((sql, args))
 
 
 class _FakePool:
@@ -177,6 +154,7 @@ def client(patched_pool):
 
     app = FastAPI()
     app.include_router(router)
+    app.add_middleware(JWTAuthMiddleware, jwt_secret=JWT_SECRET, enabled=True)
     return TestClient(app)
 
 
@@ -233,13 +211,12 @@ def test_auth_token_with_factory_id_succeeds(client):
     assert r.status_code == 200
 
 
-def test_auth_privileged_role_no_factory_id_succeeds(client):
-    """platform_admin without factoryId can call admin endpoints."""
+def test_auth_privileged_role_no_factory_id_returns_403(client):
     r = client.get(
         "/api/mobile/smartbi-config/thresholds",
         headers=_auth_header(factory_id=None, role="platform_admin"),
     )
-    assert r.status_code == 200
+    assert r.status_code == 403
 
 
 def test_auth_no_factory_id_non_privileged_returns_403(client):
@@ -471,7 +448,7 @@ def test_post_create_happy(client, fake_conn):
     assert body["data"]["affectedCount"] == 1
     assert body["data"]["data"]["id"] == "new-uuid-001"
     # INSERT statement executed once
-    assert any("INSERT INTO smart_bi_alert_thresholds" in e[0] for e in fake_conn.executes)
+    assert any("INSERT INTO smart_bi_alert_thresholds" in e[0] for e in fake_conn.writes)
 
 
 def test_post_create_applies_default_comparison_operator(client, fake_conn):
@@ -484,7 +461,7 @@ def test_post_create_applies_default_comparison_operator(client, fake_conn):
     )
     assert r.status_code == 200
     # Inspect the INSERT args — comparison_operator (positional arg 6, 1-indexed = $6)
-    insert = next(e for e in fake_conn.executes if "INSERT" in e[0])
+    insert = next(e for e in fake_conn.writes if "INSERT" in e[0])
     # Args: (id, threshold_type, metric_code, warning_value, critical_value,
     #        comparison_operator, unit, description, factory_id, is_active)
     assert insert[1][5] == "GT"
@@ -498,7 +475,7 @@ def test_post_create_applies_default_is_active(client, fake_conn):
         json={"thresholdType": "SALES", "metricCode": "SALES_AMOUNT"},
         headers=_auth_header(),
     )
-    insert = next(e for e in fake_conn.executes if "INSERT" in e[0])
+    insert = next(e for e in fake_conn.writes if "INSERT" in e[0])
     assert insert[1][9] is True  # is_active at $10
 
 
@@ -517,7 +494,7 @@ def test_post_create_missing_required_returns_422(client, fake_conn):
 
 
 def test_put_update_happy(client, fake_conn):
-    fake_conn.fetchrow_results = [{"id": "uuid-fake-001"}, _make_row()]
+    fake_conn.fetchrow_results = [_make_row()]
     r = client.put(
         "/api/mobile/smartbi-config/thresholds/uuid-fake-001",
         json={"thresholdType": "SALES", "metricCode": "SALES_AMOUNT"},
@@ -527,7 +504,7 @@ def test_put_update_happy(client, fake_conn):
     body = r.json()
     assert body["data"]["operationType"] == "UPDATE"
     assert body["data"]["affectedCount"] == 1
-    assert any("UPDATE smart_bi_alert_thresholds" in e[0] for e in fake_conn.executes)
+    assert any("UPDATE smart_bi_alert_thresholds" in e[0] for e in fake_conn.writes)
 
 
 def test_put_update_not_found_returns_404(client, fake_conn):
@@ -566,7 +543,7 @@ def test_delete_happy(client, fake_conn):
     assert body["data"]["operationType"] == "DELETE"
     assert body["data"]["affectedCount"] == 1
     # Verify soft-delete SQL contains deleted_at = NOW()
-    update = next(e for e in fake_conn.executes if "UPDATE smart_bi_alert_thresholds" in e[0])
+    update = next(e for e in fake_conn.writes if "UPDATE smart_bi_alert_thresholds" in e[0])
     assert "deleted_at = NOW()" in update[0]
 
 

@@ -4,7 +4,7 @@ Covers:
   - Binding resolver: plain, format helpers, missing fields, mixed, computed,
     array resolution, edge cases (None/nested-None)
   - Schema renderer: all 7 element types, empty data, regression (no exceptions)
-  - FastAPI endpoint /api/printing/preview-template: happy path + 4 error paths
+  - FastAPI endpoint /api/printing/preview-template: happy paths and validation errors
 
 Run from backend/python:
   pytest tests/test_template_renderer.py -v
@@ -14,7 +14,9 @@ from __future__ import annotations
 import json
 import sys
 import pathlib
+from time import time
 
+import jwt
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -22,6 +24,7 @@ from fastapi.testclient import TestClient
 # Make 'printing.*' importable.
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 
+from auth_middleware import JWTAuthMiddleware  # noqa: E402
 from printing.services.template_renderer import (  # noqa: E402
     render_schema_to_pdf,
     unwrap_schema,
@@ -314,24 +317,23 @@ class TestUnwrap:
 # ============================================================
 
 
+_JWT_SECRET = "test-only-preview-template-signing-key"
+
+
+def _auth_headers(**identity):
+    token = jwt.encode({"userId": 7, "exp": int(time()) + 60, **identity}, _JWT_SECRET, algorithm="HS256")
+    return {"Authorization": f"Bearer {token}"}
+
+
 @pytest.fixture
 def client():
-    app = FastAPI()
     from printing.api import print as printing_api
 
-    @app.middleware("http")
-    async def _authenticated(request, call_next):
-        # 生产上 Java 转发用户 JWT, AuthMiddleware 把身份写进 request.state;
-        # 这里按测试头模拟 (默认 F001 工厂用户)
-        request.state.auth_method = "jwt"
-        request.state.role = request.headers.get("X-Test-Role", "factory_super_admin")
-        factory = request.headers.get("X-Test-Factory", "F001")
-        if factory:
-            request.state.factory_id = factory
-        return await call_next(request)
-
+    app = FastAPI()
     app.include_router(printing_api.router, prefix="/api/printing")
-    return TestClient(app)
+    app.add_middleware(JWTAuthMiddleware, jwt_secret=_JWT_SECRET, enabled=True)
+    with TestClient(app, headers=_auth_headers(role="factory_super_admin", factoryId="F001")) as client:
+        yield client
 
 
 _VALID_SCHEMA_JSON = json.dumps(
@@ -386,17 +388,24 @@ class TestEndpoint:
         )
         assert resp.status_code == 403
 
-    def test_missing_factory_id_returns_400(self, client):
-        # 平台模板编辑器 (平台角色, 身份里没有工厂) 必须点名工厂
+    @pytest.mark.parametrize("identity, status, detail", [
+        pytest.param(
+            {"factoryId": "PLATFORM", "actorType": "PLATFORM_ADMIN"},
+            400, "factory_id is required for platform callers", id="platform-without-target",
+        ),
+        pytest.param({}, 401, "Authenticated tenant identity required", id="jwt-without-factory"),
+    ])
+    def test_missing_factory_id_is_refused(self, client, identity, status, detail):
         resp = client.post(
             "/api/printing/preview-template",
-            headers={"X-Test-Role": "super_admin", "X-Test-Factory": ""},
+            headers=_auth_headers(role="super_admin", **identity),
             json={
                 "inlineSchemaJson": _VALID_SCHEMA_JSON,
                 "entityType": "PRINT_SALES_ORDER",
             },
         )
-        assert resp.status_code == 400
+        assert resp.status_code == status
+        assert resp.json()["detail"] == detail
 
     def test_malformed_schema_returns_400(self, client):
         resp = client.post(

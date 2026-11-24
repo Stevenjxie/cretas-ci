@@ -20,6 +20,8 @@ from typing import Optional
 
 from fastapi import HTTPException, Request
 
+from smartbi.canonical.provenance._admin_auth import is_foreign_factory
+
 
 def caller_factory(request: Request) -> str:
     factory_id = getattr(request.state, "factory_id", None)
@@ -35,12 +37,14 @@ def require_same_factory(request: Request, claimed: Optional[str]) -> str:
     return own
 
 
-PLATFORM_ROLES = frozenset({"super_admin", "platform_admin", "developer"})
-
-
 def is_platform_caller(request: Request) -> bool:
-    role = getattr(request.state, "role", None)
-    return getattr(request.state, "auth_method", None) == "jwt" and str(role or "").lower() in PLATFORM_ROLES
+    state = request.state
+    if getattr(state, "auth_method", None) != "jwt":
+        return False
+    # The current Web login issues super_admin in the verified platform namespace.
+    return not is_foreign_factory(request, None) or (
+        getattr(state, "verified_platform_actor", False) and getattr(state, "role", None) == "super_admin"
+    )
 
 
 def require_platform_role(request: Request) -> None:

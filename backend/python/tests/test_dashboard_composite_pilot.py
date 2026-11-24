@@ -925,11 +925,10 @@ def test_unified_endpoint_cross_factory_returns_403(endpoint_client):
     assert r.status_code == 403
 
 
-def test_unified_endpoint_platform_admin_no_factoryid_succeeds(endpoint_client):
-    """Privileged role (platform_admin) without factoryId token claim
-    can call any factory URL — gate in ``verify_jwt_and_factory``."""
+def test_unified_endpoint_platform_admin_no_factoryid_returns_403(endpoint_client):
+    """A role name does not confer tenant identity."""
     r = endpoint_client.get(
         "/api/mobile/F001/smart-bi/dashboard",
         headers=_auth_header(factory_id=None, role="platform_admin"),
     )
-    assert r.status_code == 200
+    assert r.status_code == 403

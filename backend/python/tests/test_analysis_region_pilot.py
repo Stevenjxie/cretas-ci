@@ -1064,8 +1064,8 @@ def test_endpoint_no_factory_id_non_privileged_role_returns_403(client):
     assert r.status_code == 403
 
 
-def test_endpoint_privileged_role_no_factory_id_succeeds(monkeypatch, client):
-    """platform_admin without factoryId can call any factory's endpoint."""
+def test_endpoint_privileged_role_no_factory_id_returns_403(monkeypatch, client):
+    """Factory aliases require a tenant even for platform role names."""
     async def _fake_get(*_a, **_kw):
         return {
             "heatmap": {}, "targetCompletion": [], "dateRange": {},
@@ -1080,7 +1080,7 @@ def test_endpoint_privileged_role_no_factory_id_succeeds(monkeypatch, client):
         "?startDate=2026-01-01&endDate=2026-03-31",
         headers=_auth_header(factory_id=None, role="platform_admin"),
     )
-    assert r.status_code == 200
+    assert r.status_code == 403
 
 
 # ============================================================

@@ -72,3 +72,15 @@ def test_config_thresholds_endpoints_wired(app):
         f"config_thresholds endpoints not wired into main.app: {missing}. "
         "Check the smartbi_compat block in backend/python/main.py."
     )
+
+
+def test_llm_usage_routes_keep_platform_dependency_on_main(app):
+    from common.tenant_identity import require_platform_role
+
+    routes = [
+        route for route in app.routes
+        if getattr(route, "path", "").startswith("/api/smartbi/admin/llm-usage/")
+    ]
+    assert len(routes) == 8
+    for route in routes:
+        assert require_platform_role in [dep.call for dep in route.dependant.dependencies]

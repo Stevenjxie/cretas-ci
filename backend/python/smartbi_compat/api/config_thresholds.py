@@ -23,15 +23,9 @@ Pilot scope decisions (documented in PR body):
   pilot uses Option C (no cache, reload is no-op success). Sister chats
   add the shared `config_cache.py` later — Tier 1 cutover orchestrator
   decides timing. Reload endpoint returns success for contract parity.
-* **Auth**: new `verify_jwt_admin` dep (no URL `factory_id` required;
-  Tier 1 endpoints have no `{factoryId}` in path per spec §5.1). Reuses
-  `PRIVILEGED_ROLES` gate from `smartbi_compat.auth` for cross-factory
-  tokens. Q2 `@RequirePermission` semantics deferred to follow-up — Java
-  side keeps the aspect-level check during cutover window.
-* **RLS**: admin endpoints serve cross-factory queries; tenant context
-  set to `__internal__` sentinel via `smartbi.tenant_ctx.set_factory_id(None)`.
-  `smart_bi_alert_thresholds` has no RLS policy so `__internal__` does
-  NOT block reads (sanity-checked via spec §5.4).
+* **Auth**: platform administrators manage thresholds globally. Factory users
+  read their own and the system defaults. Factory administrators write only
+  within their JWT factory. SQL scopes access because the table has no RLS.
 
 Rule compliance (`.claude/rules/python-java-port.md`):
 
@@ -57,17 +51,16 @@ Java references:
 from __future__ import annotations
 
 import logging
-import os
 import uuid
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, Optional
 
-import jwt
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from smartbi_compat.auth import JWT_ALGORITHM, PRIVILEGED_ROLES, AuthContext
+from common.tenant_identity import is_platform_caller
+from smartbi.canonical.provenance._admin_auth import require_admin
 from smartbi_compat.schema_compat import _java_isoformat, wrap_response
 
 logger = logging.getLogger(__name__)
@@ -79,56 +72,32 @@ router = APIRouter()
 # ============================================================
 
 
-def _get_secret() -> str:
-    secret = os.environ.get("JWT_SECRET")
-    if not secret:
-        raise RuntimeError(
-            "JWT_SECRET env var not set. systemd cretas-python.service must "
-            "have EnvironmentFile=/www/wwwroot/cretas/.env.prod."
-        )
-    return secret
+async def threshold_factory(request: Request) -> str | None:
+    """Return the JWT factory or None for a platform administrator."""
+    if getattr(request.state, "auth_method", None) != "jwt":
+        raise HTTPException(401, "需要登录")
+    if is_platform_caller(request):
+        return None
+    factory = getattr(request.state, "factory_id", None)
+    if not isinstance(factory, str) or not factory.strip() or factory.strip().upper() == "PLATFORM":
+        raise HTTPException(403, "需要有效的工厂身份")
+    return factory
 
 
-async def verify_jwt_admin(request: Request) -> AuthContext:
-    """JWT verify for Tier 1 admin endpoints (no factory_id in path).
+async def verify_jwt_admin(
+    request: Request, factory: str | None = Depends(threshold_factory),
+) -> str | None:
+    if factory is not None:
+        require_admin(request, action_name="阈值配置")
+    return factory
 
-    Returns ``AuthContext`` with ``factory_id`` from JWT claim (or empty
-    string for privileged tokens without ``factoryId``). Rejects:
 
-    * missing / invalid Bearer token → 401
-    * expired token → 401
-    * token without ``factoryId`` AND role NOT in ``PRIVILEGED_ROLES`` → 403
-
-    Tier 1 endpoints are admin-only per spec §5.1; cross-factory queries
-    are served via ``__internal__`` tenant sentinel (see ``set_factory_id``
-    call sites in the endpoint handlers below).
-    """
-    auth_header = request.headers.get("Authorization", "")
-    if not auth_header.startswith("Bearer "):
-        raise HTTPException(401, "Missing Bearer token in Authorization header")
-    token = auth_header[len("Bearer "):]
-    try:
-        payload = jwt.decode(token, _get_secret(), algorithms=[JWT_ALGORITHM])
-    except jwt.ExpiredSignatureError:
-        raise HTTPException(401, "Token expired")
-    except jwt.InvalidTokenError as e:
-        raise HTTPException(401, f"Invalid token: {e}")
-
-    token_factory: Optional[str] = payload.get("factoryId")
-    role: str = payload.get("role") or ""
-
-    if token_factory is None and role not in PRIVILEGED_ROLES:
-        raise HTTPException(
-            403,
-            "Token without factoryId requires platform_admin role for Tier 1 admin access",
-        )
-
-    return AuthContext(
-        user_id=int(payload["userId"]),
-        username=payload.get("username") or "",
-        factory_id=token_factory or "",
-        role=role,
-    )
+def _write_factory(factory: str | None, claimed: str | None) -> str | None:
+    if factory is None:
+        return claimed
+    if claimed is not None and claimed != factory:
+        raise HTTPException(403, "只能修改本厂阈值")
+    return factory
 
 
 # ============================================================
@@ -247,7 +216,7 @@ async def _get_pool():
 @router.get("/api/mobile/smartbi-config/thresholds")
 async def list_thresholds(
     type: Optional[str] = Query(None, max_length=64, description="Filter by threshold type"),
-    auth: AuthContext = Depends(verify_jwt_admin),
+    factory: str | None = Depends(threshold_factory),
 ):
     """List active thresholds. Optional ``type`` filter — mirrors Java
     ``AlertThresholdService.getThresholdsByType(thresholdType)`` when
@@ -258,21 +227,24 @@ async def list_thresholds(
     if pool is None:
         return wrap_response([], message="数据库不可用")
 
-    token = set_factory_id(None)
+    token = set_factory_id(factory)
     try:
         async with pool.acquire() as conn:
             if type is not None:
                 rows = await conn.fetch(
                     f"SELECT {_SELECT_COLUMNS} FROM smart_bi_alert_thresholds "
                     "WHERE deleted_at IS NULL AND threshold_type = $1 AND is_active = true "
+                    "AND ($2::text IS NULL OR factory_id IS NULL OR factory_id = $2) "
                     "ORDER BY created_at DESC",
-                    type,
+                    type, factory,
                 )
             else:
                 rows = await conn.fetch(
                     f"SELECT {_SELECT_COLUMNS} FROM smart_bi_alert_thresholds "
                     "WHERE deleted_at IS NULL AND is_active = true "
+                    "AND ($1::text IS NULL OR factory_id IS NULL OR factory_id = $1) "
                     "ORDER BY created_at DESC",
+                    factory,
                 )
     finally:
         reset_factory_id(token)
@@ -283,13 +255,14 @@ async def list_thresholds(
 @router.post("/api/mobile/smartbi-config/thresholds")
 async def create_threshold(
     body: CreateAlertThresholdRequest,
-    auth: AuthContext = Depends(verify_jwt_admin),
+    factory: str | None = Depends(verify_jwt_admin),
 ):
     """Create a threshold. Service applies defaults per Java
     ``AlertThresholdServiceImpl.saveThreshold`` + Issue #320 fix:
     ``comparisonOperator`` → ``GT``, ``isActive`` → ``true`` when null."""
     from smartbi.tenant_ctx import reset_factory_id, set_factory_id
 
+    target_factory = _write_factory(factory, body.factoryId)
     pool = await _get_pool()
     if pool is None:
         raise HTTPException(503, "数据库不可用")
@@ -298,23 +271,20 @@ async def create_threshold(
     comparison_operator = body.comparisonOperator or "GT"
     is_active = body.isActive if body.isActive is not None else True
 
-    token = set_factory_id(None)
+    token = set_factory_id(factory)
     try:
         async with pool.acquire() as conn:
-            await conn.execute(
+            row = await conn.fetchrow(
                 "INSERT INTO smart_bi_alert_thresholds "
                 "(id, threshold_type, metric_code, warning_value, critical_value, "
                 "comparison_operator, unit, description, factory_id, is_active, "
                 "created_at, updated_at) "
-                "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW(), NOW())",
+                "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW(), NOW()) "
+                f"RETURNING {_SELECT_COLUMNS}",
                 new_id, body.thresholdType, body.metricCode,
                 body.warningValue, body.criticalValue,
                 comparison_operator, body.unit, body.description,
-                body.factoryId, is_active,
-            )
-            row = await conn.fetchrow(
-                f"SELECT {_SELECT_COLUMNS} FROM smart_bi_alert_thresholds WHERE id = $1",
-                new_id,
+                target_factory, is_active,
             )
     finally:
         reset_factory_id(token)
@@ -329,11 +299,12 @@ async def create_threshold(
 async def update_threshold(
     body: CreateAlertThresholdRequest,
     id: str = Path(..., min_length=1, max_length=64),
-    auth: AuthContext = Depends(verify_jwt_admin),
+    factory: str | None = Depends(verify_jwt_admin),
 ):
     """Update a threshold by UUID. 404 if not found or soft-deleted."""
     from smartbi.tenant_ctx import reset_factory_id, set_factory_id
 
+    target_factory = _write_factory(factory, body.factoryId)
     pool = await _get_pool()
     if pool is None:
         raise HTTPException(503, "数据库不可用")
@@ -341,32 +312,25 @@ async def update_threshold(
     comparison_operator = body.comparisonOperator or "GT"
     is_active = body.isActive if body.isActive is not None else True
 
-    token = set_factory_id(None)
+    token = set_factory_id(factory)
     try:
         async with pool.acquire() as conn:
-            existing = await conn.fetchrow(
-                "SELECT id FROM smart_bi_alert_thresholds WHERE id = $1 AND deleted_at IS NULL",
-                id,
-            )
-            if existing is None:
-                raise HTTPException(404, f"Threshold not found: {id}")
-
-            await conn.execute(
+            row = await conn.fetchrow(
                 "UPDATE smart_bi_alert_thresholds SET "
                 "threshold_type=$2, metric_code=$3, warning_value=$4, critical_value=$5, "
                 "comparison_operator=$6, unit=$7, description=$8, factory_id=$9, is_active=$10, "
-                "updated_at=NOW() WHERE id=$1",
+                "updated_at=NOW() WHERE id=$1 AND deleted_at IS NULL "
+                "AND ($11::text IS NULL OR factory_id = $11) "
+                f"RETURNING {_SELECT_COLUMNS}",
                 id, body.thresholdType, body.metricCode,
                 body.warningValue, body.criticalValue,
                 comparison_operator, body.unit, body.description,
-                body.factoryId, is_active,
-            )
-            row = await conn.fetchrow(
-                f"SELECT {_SELECT_COLUMNS} FROM smart_bi_alert_thresholds WHERE id = $1",
-                id,
+                target_factory, is_active, factory,
             )
     finally:
         reset_factory_id(token)
+    if row is None:
+        raise HTTPException(404, "Threshold not found")
 
     return wrap_response(
         _operation_result("UPDATE", "更新成功", data=_row_to_dict(row), affected=1),
@@ -377,7 +341,7 @@ async def update_threshold(
 @router.delete("/api/mobile/smartbi-config/thresholds/{id}")
 async def delete_threshold(
     id: str = Path(..., min_length=1, max_length=64),
-    auth: AuthContext = Depends(verify_jwt_admin),
+    factory: str | None = Depends(verify_jwt_admin),
 ):
     """Soft-delete a threshold (set ``deleted_at = NOW()``)."""
     from smartbi.tenant_ctx import reset_factory_id, set_factory_id
@@ -386,23 +350,19 @@ async def delete_threshold(
     if pool is None:
         raise HTTPException(503, "数据库不可用")
 
-    token = set_factory_id(None)
+    token = set_factory_id(factory)
     try:
         async with pool.acquire() as conn:
-            existing = await conn.fetchrow(
-                "SELECT id FROM smart_bi_alert_thresholds WHERE id = $1 AND deleted_at IS NULL",
-                id,
-            )
-            if existing is None:
-                raise HTTPException(404, f"Threshold not found: {id}")
-
-            await conn.execute(
+            row = await conn.fetchrow(
                 "UPDATE smart_bi_alert_thresholds SET deleted_at = NOW(), updated_at = NOW() "
-                "WHERE id = $1",
-                id,
+                "WHERE id = $1 AND deleted_at IS NULL "
+                "AND ($2::text IS NULL OR factory_id = $2) RETURNING id",
+                id, factory,
             )
     finally:
         reset_factory_id(token)
+    if row is None:
+        raise HTTPException(404, "Threshold not found")
 
     return wrap_response(
         _operation_result("DELETE", "删除成功", affected=1),
@@ -412,7 +372,7 @@ async def delete_threshold(
 
 @router.post("/api/mobile/smartbi-config/thresholds/reload")
 async def reload_thresholds(
-    auth: AuthContext = Depends(verify_jwt_admin),
+    factory: str | None = Depends(verify_jwt_admin),
 ):
     """Reload threshold config cache.
 

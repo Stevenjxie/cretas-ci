@@ -221,6 +221,8 @@ def test_platform_factory_without_the_platform_role_is_not_platform(client):
 def test_other_factorys_admin_is_still_refused(client):
     for name, response in _calls(client, _bearer(factoryId=OTHER)).items():
         assert response.status_code == 403, (name, response.status_code)
+        if name == "history":
+            assert OWN not in response.text, response.text
 
 
 def test_own_factory_admin_still_passes_every_check(client):

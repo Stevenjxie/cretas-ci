@@ -4,8 +4,7 @@ Used as a FastAPI Depends(...) on every alias route under
 /api/mobile/{factory_id}/smart-bi/*. Verifies HS256-signed JWT against
 shared secret, enforces:
   - bearer token present, signature valid, not expired
-  - if token has factoryId, must equal URL path factory_id
-  - if token has no factoryId, role must be in PRIVILEGED_ROLES
+  - token must carry the factoryId in the requested path
 """
 from __future__ import annotations
 import os
@@ -33,7 +32,7 @@ def _get_secret() -> str:
 class AuthContext:
     user_id: int
     username: str
-    factory_id: str   # 始终非 None；null-factoryId token 时取 URL path 的值
+    factory_id: str
     role: str
 
 
@@ -56,18 +55,8 @@ async def verify_jwt_and_factory(
     token_factory: Optional[str] = payload.get("factoryId")
     role: str = payload.get("role") or ""
 
-    if token_factory is None:
-        if role not in PRIVILEGED_ROLES:
-            raise HTTPException(
-                403,
-                "Token without factoryId requires platform_admin role for SmartBI access",
-            )
-    else:
-        if token_factory != factory_id:
-            raise HTTPException(
-                403,
-                f"Cross-factory access denied: token factoryId={token_factory} URL factoryId={factory_id}",
-            )
+    if not token_factory or token_factory != factory_id:
+        raise HTTPException(403, "请求工厂与登录身份不一致")
 
     return AuthContext(
         user_id=int(payload["userId"]),

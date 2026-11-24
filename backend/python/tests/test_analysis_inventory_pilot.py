@@ -755,8 +755,7 @@ def test_endpoint_cross_factory_token_returns_403(client):
 
 
 def test_endpoint_no_factory_id_non_privileged_role_returns_403(client):
-    """Token without factoryId AND role not in PRIVILEGED_ROLES → 403
-    (auth.py L59-63)."""
+    """A missing factoryId fails the tenant guard."""
     r = client.get(
         _INV_PATH,
         params=_DEFAULT_QS,
@@ -765,12 +764,9 @@ def test_endpoint_no_factory_id_non_privileged_role_returns_403(client):
     assert r.status_code == 403
 
 
-def test_endpoint_no_factory_id_privileged_role_succeeds(client, monkeypatch):
-    """Token without factoryId BUT role=platform_admin → auth allows through.
-
-    Mock _get_default_mode so business logic doesn't hit DB — isolates the
-    auth-only branch (auth.py L59-64 else-path).
-    """
+@pytest.mark.parametrize("factory, expected", [(None, 403), ("F002", 403), ("F001", 200)])
+def test_endpoint_platform_role_uses_its_factory_scope(client, monkeypatch, factory, expected):
+    """Factory scope applies even when the role name is platform_admin."""
 
     async def _fake_default_mode(factory_id, start_date, end_date, **_kw):
         return {
@@ -783,9 +779,11 @@ def test_endpoint_no_factory_id_privileged_role_succeeds(client, monkeypatch):
     r = client.get(
         _INV_PATH,
         params=_DEFAULT_QS,
-        headers=_auth_header(factory_id=None, role="platform_admin"),
+        headers=_auth_header(factory_id=factory, role="platform_admin"),
     )
-    assert r.status_code == 200
+    assert r.status_code == expected
+    if expected == 403:
+        assert "F001" not in r.text and "F002" not in r.text
 
 
 # ============================================================
