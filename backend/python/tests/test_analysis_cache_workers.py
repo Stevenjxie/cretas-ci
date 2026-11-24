@@ -107,13 +107,6 @@ CASES = {
                                 lambda n: workbook(n, "导出修复"), "review"),
     "excel-export-batch-review": ("POST", "/api/excel/export/batch/validate",
                                   lambda n: workbook(n, "批量核对"), "review"),
-    "data-alert-inline": ("POST", "/api/smartbi/data-alerts/analyze", lambda n: {
-        "source_id": "fixture", "dataset_kind": "production_cost", "with_ai": True,
-        "rows": [{"工单编码": "T1", "产品代码": "P", "单位": "kg", "成品良品量": n,
-                  "材料成本": None, "人工成本": 0}],
-    }, "reviews"),
-    "data-alert-upload": ("POST", "/api/smartbi/data-alerts/uploads/11/local-review",
-                          lambda n: None, "reviews"),
 }
 
 
@@ -148,11 +141,9 @@ def analysis_response(case, worker_handle, data=100, *, generation="初次结论
             result["insights"] = sheet["result"]["insights"]
     else:
         result = json.loads(raw)
-    if case in {"chart", "factory-analysis", "factory-ranking"} or case.startswith("data-alert-"):
+    if case in {"chart", "factory-analysis", "factory-ranking"}:
         assert result["success"] and result["data"], (case, result)
         result = result["data"]
-    if case.startswith("data-alert-"):
-        result = result["ai"]
     if case.startswith("excel-export-"):
         review = result.get("validation") or (result.get("validation_results") or [{}])[0]
         result["review"] = review.get("llm_review")

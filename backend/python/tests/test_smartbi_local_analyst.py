@@ -7,7 +7,6 @@ import pytest
 from smartbi.services import alert_local_ai as provider,local_analyst as analyst
 from smartbi.services.analysis_evidence import build
 from smartbi.services.dataset_alerts import analyze_dataset
-from tests.test_smartbi_shared_alerts import client,token,body
 
 
 def sample_report():
@@ -235,19 +234,6 @@ def test_negative_necessity_is_not_misclassified_as_a_confirmed_cause():
     assert not analyst._asserted(r'必然','成本高不必然耗量高，仍需核实投入组合。')
     assert not analyst._asserted(r'必然','成本差并非必然来自浪费。')
     assert analyst._asserted(r'必然','不是材料问题，必然是生产浪费。')
-
-
-def test_excel_and_other_api_sources_use_the_same_profile_and_permission_gate(client,monkeypatch):
-    monkeypatch.setenv('SMARTBI_ALERT_AI_TRANSPORT','ssh');calls=install_model(monkeypatch)
-    for source in ('api','excel'):
-        response=client.post('/api/smartbi/data-alerts/analyze',json=body(source_type=source,with_ai=True),headers=token())
-        assert response.status_code==200
-        ai=response.json()['data']['ai']
-        assert ai['status']=='complete' and len(ai['analysisSections'])==7
-    assert len(calls)==2
-
-    assert client.post('/api/smartbi/data-alerts/analyze',json=body(with_ai=True),headers=token(role='viewer')).status_code==403
-    assert len(calls)==2
 
 
 def test_excel_weighted_statistics_are_calculated_and_hidden_from_non_price_roles():

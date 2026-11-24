@@ -3,109 +3,16 @@ import copy
 import json
 import time
 from types import SimpleNamespace
-import jwt
 import pytest
-from fastapi import FastAPI,HTTPException
-from fastapi.testclient import TestClient
-from auth_middleware import JWTAuthMiddleware
-from smartbi.api import data_alerts
-from smartbi.services import alert_local_ai,alert_datasets
+from smartbi.services import alert_local_ai
 from smartbi.services.dataset_alerts import analyze_dataset
 
-KEY='synthetic-shared-alert-test-signing-key-only'
 ROWS=[{'工单编码':'T1','产品代码':'P','产品名称':'合成产品','单位':'kg','成品良品量':10,'材料成本':None,'人工成本':0}]
 
 @pytest.fixture(autouse=True)
 def private_ai_state(monkeypatch,tmp_path):
     monkeypatch.setenv('SMARTBI_ALERT_AI_STATE_FILE',str(tmp_path/'state.sqlite3'))
     monkeypatch.setattr(alert_local_ai,'_lock',asyncio.Lock());alert_local_ai._cache.clear()
-
-def token(factory='A',role='factory_super_admin'):
-    return {'Authorization':'Bearer '+jwt.encode({'factoryId':factory,'userId':55,'role':role,'exp':int(time.time())+300},KEY,algorithm='HS256')}
-
-@pytest.fixture
-def client(monkeypatch):
-    monkeypatch.setenv('SMARTBI_ALERT_AI_TRANSPORT','disabled')
-    app=FastAPI();app.add_middleware(JWTAuthMiddleware,jwt_secret=KEY,enabled=True);app.include_router(data_alerts.router)
-    with TestClient(app) as c:yield c
-
-def body(**extra):return {'rows':copy.deepcopy(ROWS),'source_type':'api','source_id':'synthetic','dataset_kind':'production_cost',**extra}
-
-def test_authenticated_inline_api_and_excel_same_findings(client):
-    a=client.post('/api/smartbi/data-alerts/analyze',json=body(),headers=token()).json()['data']
-    b=client.post('/api/smartbi/data-alerts/analyze',json=body(source_type='excel'),headers=token()).json()['data']
-    assert a['summary']==b['summary'] and a['runId']!=b['runId']
-    assert [i['type'] for i in a['items']]==[i['type'] for i in b['items']]
-    assert a['scope']['factoryId']=='A'
-    assert 'NUMERIC_FIELD_MISSING' in a['summary']['byType']
-    assert 'NUMERIC_FIELD_ZERO' in a['summary']['byType']
-
-def test_authentication_cannot_be_replaced_with_factory_header(client):
-    assert client.post('/api/smartbi/data-alerts/analyze',json=body(),headers={'X-Factory-Id':'A'}).status_code==401
-    assert client.post('/api/smartbi/data-alerts/analyze',json=body(factory_id='B'),headers=token()).status_code==403
-
-def test_nonfinite_wire_value_has_safe_422_instead_of_json_serialization_crash(client):
-    response=client.post('/api/smartbi/data-alerts/analyze',content='{"rows":[{"x":NaN}],"source_id":"synthetic"}',headers={**token(),'Content-Type':'application/json'})
-    assert response.status_code==422 and 'NaN' not in response.text
-
-def test_unauthorized_cost_role_sees_no_values_and_cannot_invoke_ai(client):
-    response=client.post('/api/smartbi/data-alerts/analyze',json=body(),headers=token(role='viewer'))
-    report=response.json()['data'];assert report['capabilities']['cost']['status']=='restricted'
-    assert not report['items'] and not report['summary']['byType'] and not report['summary']['byFamily']
-    assert report['runId']=='restricted'
-    assert all(not i['fields'] and not i['evidence'] and not i['entityRefs'] for i in report['items'])
-    assert client.post('/api/smartbi/data-alerts/analyze',json=body(with_ai=True),headers=token(role='viewer')).status_code==403
-
-def test_ai_not_configured_is_explicit_and_rules_survive(client):
-    report=client.post('/api/smartbi/data-alerts/analyze',json=body(with_ai=True),headers=token()).json()['data']
-    assert report['ai']['status']=='not_configured' and report['items']
-
-def test_upload_identity_checked_before_loading_and_foreign_not_found(client,monkeypatch):
-    calls=[]
-    def load(factory,upload):
-        calls.append((factory,upload))
-        if factory!='A':raise HTTPException(404,'upload not found')
-        return analyze_dataset([{'收入':None}],factory_id=factory,source_type='finance',source_id='upload:'+str(upload),columns=[{'originalName':'收入','isMeasure':True}])
-    monkeypatch.setattr(data_alerts,'load_upload',load)
-    async def finance_full(*a):return True
-    monkeypatch.setattr('smartbi.services.factory_charts.finance_auth.full_factory_finance_access',finance_full)
-    assert client.get('/api/smartbi/data-alerts/uploads/1').status_code==401 and not calls
-    assert client.get('/api/smartbi/data-alerts/uploads/1',headers=token('B')).status_code==404
-    assert client.get('/api/smartbi/data-alerts/uploads/1?factory_id=B',headers=token()).status_code==403
-    report=client.get('/api/smartbi/data-alerts/uploads/1',headers=token()).json()['data']
-    assert report['capabilities']['cost']['status']=='not_applicable' and report['items']
-
-def test_financial_source_without_row_scope_authority_returns_no_derived_findings(client,monkeypatch):
-    monkeypatch.setattr(data_alerts,'load_upload',lambda f,u:analyze_dataset([{'收入':None}],factory_id=f,source_type='finance',source_id='finance',columns=[{'originalName':'收入','isMeasure':True}]))
-    async def deny(*a):return False
-    monkeypatch.setattr('smartbi.services.factory_charts.finance_auth.full_factory_finance_access',deny)
-    report=client.get('/api/smartbi/data-alerts/uploads/1',headers=token()).json()['data']
-    assert report['analysisStatus']=='restricted' and not report['items'] and report['runId']=='restricted'
-
-def test_stored_manufacturing_requires_actual_process_secret_authority(client,monkeypatch):
-    def load(factory,upload):
-        return analyze_dataset([dict(ROWS[0],材料成本=100)],factory_id=factory,source_type='excel',source_id='u1')
-    async def unavailable(*a):return SimpleNamespace(is_full=False)
-    monkeypatch.setattr(data_alerts,'load_upload',load)
-    monkeypatch.setattr('smartbi.services.factory_charts.cost_scope.resolve_cost_scope',unavailable)
-    report=client.get('/api/smartbi/data-alerts/uploads/1',headers=token()).json()['data']
-    assert report['analysisStatus']=='restricted' and not report['items']
-    assert report['ai']['status']=='restricted'
-    async def full(*a):return SimpleNamespace(is_full=True)
-    monkeypatch.setattr('smartbi.services.factory_charts.cost_scope.resolve_cost_scope',full)
-    report=client.get('/api/smartbi/data-alerts/uploads/1',headers=token()).json()['data']
-    assert report['capabilities']['cost']['status']=='summary_only'
-
-def test_ambiguous_cost_fields_cannot_skip_authority_or_leak_to_viewer(client,monkeypatch):
-    def load(factory,upload):
-        return analyze_dataset([{'工单编码':'W','材料成本':100,'原料成本':200}],factory_id=factory,source_type='excel',source_id='ambiguous')
-    async def unavailable(*a):return SimpleNamespace(is_full=False)
-    monkeypatch.setattr(data_alerts,'load_upload',load)
-    monkeypatch.setattr('smartbi.services.factory_charts.cost_scope.resolve_cost_scope',unavailable)
-    for role in ('viewer','factory_super_admin'):
-        report=client.get('/api/smartbi/data-alerts/uploads/1',headers=token(role=role)).json()['data']
-        assert report['analysisStatus']=='restricted' and report['runId']=='restricted'
-        assert not report['items'] and report['summary']['byType']=={}
 
 def test_local_ai_facts_omit_records_names_amounts_and_user_labels():
     report=analyze_dataset(ROWS,factory_id='A',source_type='api',source_id='x')

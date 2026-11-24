@@ -19,7 +19,6 @@ import ExecutiveDashboardScreen from '../screens/smartbi/ExecutiveDashboardScree
 import SalesAnalysisScreen from '../screens/smartbi/SalesAnalysisScreen';
 import FinanceAnalysisScreen from '../screens/smartbi/FinanceAnalysisScreen';
 import ExcelUploadScreen from '../screens/smartbi/ExcelUploadScreen';
-import NLQueryScreen from '../screens/smartbi/NLQueryScreen';
 import AIChatScreen from '../screens/factory-admin/ai-analysis/AIChatScreen';
 import { SmartBIDataAnalysisScreen } from '../screens/smartbi/SmartBIDataAnalysisScreen';
 

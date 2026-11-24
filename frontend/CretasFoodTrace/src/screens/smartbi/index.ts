@@ -7,7 +7,6 @@ export { default as ExecutiveDashboardScreen } from './ExecutiveDashboardScreen'
 export { default as SalesAnalysisScreen } from './SalesAnalysisScreen';
 export { default as FinanceAnalysisScreen } from './FinanceAnalysisScreen';
 export { default as ExcelUploadScreen } from './ExcelUploadScreen';
-export { default as NLQueryScreen } from './NLQueryScreen';
 export { default as SmartBIHomeScreen } from './SmartBIHomeScreen';
 
 // 生产与质量分析

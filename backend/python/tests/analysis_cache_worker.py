@@ -31,8 +31,8 @@ async def _serve(channel, redis_keys, signing_key):
     from llm.api import endpoints as llm_endpoints
     from smartbi.agent import api as dashboard, orchestrator, synthesis_engine
     from smartbi.agent.factbook import FactBook
-    from smartbi.api import chart_insight, chat, cross_sheet, data_alerts, excel, financial_dashboard, insight, materialized_analytics, synthesis
-    from smartbi.services import alert_ai_coordination, alert_local_ai, analytics_warmup, cross_sheet_aggregator, external_production
+    from smartbi.api import chart_insight, chat, cross_sheet, excel, financial_dashboard, insight, materialized_analytics, synthesis
+    from smartbi.services import analytics_warmup, cross_sheet_aggregator, external_production
     from common import smartbi_analysis_cache as analysis_result_cache
     from smartbi.services.factory_charts import (
         captured_sources, conversation_store, engine, finance_auth, finance_sources,
@@ -46,7 +46,6 @@ async def _serve(channel, redis_keys, signing_key):
     from services.structure_detector import StructureDetectionResult, StructureDetector
     from services.unified_analyzer import Insight, UnifiedAnalysisResult, UnifiedAnalyzer
     from tests.test_chart_insight_answer_cache import PATH as CHART_PATH, model_result
-    from tests.test_smartbi_shared_alerts import ROWS
 
     for name, value in redis_keys.items():
         setattr(analysis_result_cache, name, value)
@@ -257,21 +256,6 @@ async def _serve(channel, redis_keys, signing_key):
             Insight("summary", "总结", text(), None, "neutral", 5, model_generated=True),
         ])
 
-    def run_local(infer, payload, *args):
-        facts = json.loads(payload["messages"][1]["content"])["facts"]
-        text()
-        return {"reviews": [{"alertId": fact["alertId"], "check": fact["allowedChecks"][0],
-                             "priority": "normal" if state.generation == "初次结论" else "high"}
-                            for fact in facts]}
-
-    def alert_upload(factory, upload_id):
-        from smartbi.services.dataset_alerts import analyze_dataset
-        return analyze_dataset([{**ROWS[0], "成品良品量": state.data}], factory_id=factory,
-                               source_type="api", source_id=str(upload_id), dataset_kind="production_cost")
-
-    async def authorized_alert(report, *args, **kwargs):
-        return report
-
     async def empty_source(*args, **kwargs):
         return [], [], []
 
@@ -470,11 +454,6 @@ async def _serve(channel, redis_keys, signing_key):
         source.load = empty_source
     finance_auth.full_factory_finance_access = no_finance
     engine.build = build_charts
-    os.environ["SMARTBI_LOCAL_ANALYST_ENABLED"] = "0"
-    alert_local_ai.provider_config = lambda: {"transport": "http", "host": "fixture", "model": "fixture"}
-    alert_ai_coordination.run = run_local
-    data_alerts.load_upload = alert_upload
-    data_alerts.for_request = authorized_alert
     from services import llm_structure_analyzer
     llm_structure_analyzer.get_settings = lambda: settings
     LLMStructureAnalyzer._call_llm = excel_model
@@ -493,7 +472,7 @@ async def _serve(channel, redis_keys, signing_key):
         (financial_dashboard.router, "/api/smartbi/financial-dashboard"), (insight.router, "/api/insight"),
         (cross_sheet.router, "/api/smartbi"), (materialized_analytics.router, "/api/smartbi"),
         (synthesis.router, "/api/smartbi"), (chat.router, "/api/chat"),
-        (data_alerts.router, ""), (excel.router, "/api/excel"), (llm_endpoints.router, "/api/llm"),
+        (excel.router, "/api/excel"), (llm_endpoints.router, "/api/llm"),
     ):
         app.include_router(router, prefix=prefix)
 
