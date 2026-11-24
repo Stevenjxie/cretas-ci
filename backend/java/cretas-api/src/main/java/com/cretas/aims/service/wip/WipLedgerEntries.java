@@ -6,6 +6,7 @@ import com.cretas.aims.entity.SemiFinishedInventoryTransaction;
 import com.cretas.aims.entity.workprocess.WorkProcessTask;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 /**
  * 半成品流水行的构造器（纯函数，不碰仓储、不依赖调用顺序）。
@@ -35,6 +36,28 @@ public final class WipLedgerEntries {
     public static final String REPORT_CORRECTION_REF_PREFIX = "report-correction:";
 
     private WipLedgerEntries() {
+    }
+
+    public record PoolProduction(BigDecimal quantity, BigDecimal roundingTolerance) {
+        public boolean agreesWith(BigDecimal stockQuantity) {
+            return stockQuantity != null
+                    && stockQuantity.subtract(quantity).abs().compareTo(roundingTolerance) <= 0;
+        }
+    }
+
+    /** Net production at ledger precision. Each stock update can round by half a cent of quantity. */
+    public static PoolProduction poolProduction(List<SemiFinishedInventoryTransaction> transactions) {
+        BigDecimal quantity = BigDecimal.ZERO;
+        int postings = 0;
+        for (var txn : transactions) {
+            if (SemiFinishedInventoryTransaction.TxnType.IN.equals(txn.getTxnType())
+                    || (SemiFinishedInventoryTransaction.TxnType.REVERSE.equals(txn.getTxnType())
+                        && txn.getQuantity().signum() < 0)) {
+                quantity = quantity.add(txn.getQuantity());
+                postings++;
+            }
+        }
+        return new PoolProduction(quantity, new BigDecimal("0.005").multiply(BigDecimal.valueOf(postings)));
     }
 
     private static BigDecimal nz(BigDecimal v) {

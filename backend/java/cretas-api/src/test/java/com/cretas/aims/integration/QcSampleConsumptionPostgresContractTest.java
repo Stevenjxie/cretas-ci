@@ -901,6 +901,52 @@ class QcSampleConsumptionPostgresContractTest {
         assertThat(count("qc_sample_stock_movements")).isEqualTo(sampled ? 1 : 0);
     }
 
+    @Test
+    void singleMemberResaveKeepsServerGroupIdentity() throws Exception {
+        prepareSavedWip(false);
+        String table = "process_sheet_rows";
+        // A legacy row can be edited independently of its original output group.
+        outside.update("update " + table + " set client_row_id='ROW#1', "
+                + "row_payload=row_payload || '{\"clientRowId\":\"ROW#1\",\"multiOutputMember\":true,"
+                + "\"multiOutputBaseRowId\":\"ROW\",\"allocatedCost\":4,\"costAllocationBasis\":\"MASS\"}'::jsonb "
+                + "where client_row_id='ROW-1'");
+        var request = sheetRow(BigDecimal.ZERO);
+        request.setClientRowId("ROW#1");
+        request.setMultiOutputBaseRowId("untrusted");
+        request.setAllocatedCost(new BigDecimal("999"));
+        sheet.saveRow(FACTORY, "PLAN-1", request, OPERATOR);
+        assertThat(outside.queryForObject("select row_payload->>'multiOutputBaseRowId' from " + table
+                + " where client_row_id='ROW#1'", String.class)).isEqualTo("ROW");
+        assertThat(outside.queryForObject("select row_payload->>'multiOutputMember' from " + table
+                + " where client_row_id='ROW#1'", String.class)).isEqualTo("true");
+        assertThat(outside.queryForObject("select row_payload->>'allocatedCost' from " + table
+                + " where client_row_id='ROW#1'", BigDecimal.class)).isEqualByComparingTo("4");
+    }
+
+    @Test
+    void deferredPoolFeedWaitsForWithdrawalAndCannotSaveWithTheOldBalance() throws Exception {
+        prepareSavedWip(false);
+        String anchor = "CLK-SEMI-PLAN-1-P1";
+        long stock = semi(anchor, "1", null);
+        when(wipInventory.resolveSemiFeedQtyInSourceUnit(FACTORY, anchor, BigDecimal.ONE))
+                .thenReturn(BigDecimal.ONE);
+        var request = sheetRow(BigDecimal.ONE);
+        request.setClientRowId("after-pool-withdrawal");
+        var input = new ProcessSheetRowRequest.UpstreamRef();
+        input.setSourceBatchNumber(anchor);
+        input.setSemiFinished(true);
+        input.setFeedQuantityKg(BigDecimal.ONE);
+        input.setStockConsumedAtSubmit(true); // The legacy endpoint must ignore a client-supplied debit marker.
+        request.setUpstreamSources(List.of(input));
+        Throwable failure = afterWaitingForTransaction(() -> entityManager.createNativeQuery(
+                        "update semi_finished_inventory set produced_quantity=0, available_quantity=0, status='DEPLETED' where id=:id")
+                .setParameter("id", stock).executeUpdate(),
+                () -> sheet.saveRow(FACTORY, "PLAN-1", request, OPERATOR));
+        assertThat(failure).isInstanceOfSatisfying(BusinessException.class,
+                exception -> assertThat(exception.getErrorCode()).isEqualTo("SFI_INSUFFICIENT"));
+        assertThat(text("select count(*) from process_sheet_rows where client_row_id='after-pool-withdrawal'")).isEqualTo("0");
+    }
+
     private void prepareSavedWip(boolean sampled) throws Exception {
         insert("product_types", cols("id", "P1", "factory_id", FACTORY, "code", "P1", "name", "酱鸭", "unit", "kg"));
         insert("production_plans", cols("id", "PLAN-1", "factory_id", FACTORY, "plan_number", "PLAN-1",

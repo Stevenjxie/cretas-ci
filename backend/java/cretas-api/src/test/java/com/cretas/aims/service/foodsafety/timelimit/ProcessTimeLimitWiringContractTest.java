@@ -37,7 +37,9 @@ class ProcessTimeLimitWiringContractTest {
     void webFeedRunsBeforeMultiOutputBranch() throws IOException {
         String source = read("service/processentry/impl/ProcessSheetServiceImpl.java")
                 .replace("\r\n", "\n");
-        String body = methodBody(source, "public ProcessSheetRowResult saveRow(");
+        assertTrue(methodBody(source, "public ProcessSheetRowResult saveRow(").contains("return saveRowInternal("),
+                "saveRow 必须走 saveRowInternal");
+        String body = methodBody(source, "private ProcessSheetRowResult saveRowInternal(");
         int gate = body.indexOf("assertProcessTimeLimit(");
         int multi = body.indexOf("saveMultiOutputRow(");
         assertTrue(gate >= 0 && gate < multi, "时限闸必须在多产出分支之前");

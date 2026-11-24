@@ -151,11 +151,16 @@ class GateDiagnosisContractTest {
                 new Wiring("wip/impl/WipInventoryServiceImpl.java", GateId.INSUFFICIENT_BALANCE, 2),
                 new Wiring("inventory/impl/FinishedGoodsFeedServiceImpl.java", GateId.INSUFFICIENT_BALANCE, 1),
                 new Wiring("workflow/ReworkRatioCheck.java", GateId.REWORK_RATIO, 2),
-                new Wiring("foodsafety/timelimit/ProcessTimeLimitService.java", GateId.TIME_LIMIT, 2));
+                new Wiring("foodsafety/timelimit/ProcessTimeLimitService.java", GateId.TIME_LIMIT, 3));
         Pattern p = Pattern.compile(
                 "withDiagnosis\\(\\s*(?:[\\w.]*\\.)?GateDiagnosis\\.of\\(\\s*(?:[\\w.]*\\.)?GateId\\.(\\w+)");
+        Pattern timeLimitRejection = Pattern.compile("\\.withCode\\(\\s*(?:CODE_START_MISSING|CODE_EXCEEDED)\\s*\\)");
         for (Wiring w : wirings) {
             String src = Files.readString(root.resolve(w.file()));
+            if (w.gate() == GateId.TIME_LIMIT) {
+                assertEquals(w.sites(), timeLimitRejection.matcher(src).results().count(),
+                        w.file() + " 投料拒绝点数");
+            }
             Matcher m = p.matcher(src);
             int n = 0;
             while (m.find()) {

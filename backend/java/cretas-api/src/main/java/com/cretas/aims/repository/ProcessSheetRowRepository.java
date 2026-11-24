@@ -3,6 +3,7 @@ package com.cretas.aims.repository;
 import com.cretas.aims.entity.processentry.ProcessSheetRow;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDateTime;
 import java.util.Collection;
@@ -71,6 +72,27 @@ public interface ProcessSheetRowRepository extends JpaRepository<ProcessSheetRow
      * 下游道 semiFinished 投料的 getSemiUnitCost 移动均价传导, 无需在此单独读)。
      */
     List<ProcessSheetRow> findByFactoryIdAndBatchId(String factoryId, Long batchId);
+
+    /** A deleted carrier still owns its output group. Include its original physical rows. */
+    @Query(value = """
+            SELECT r.* FROM process_sheet_rows r
+            WHERE r.factory_id = :factoryId AND r.plan_id = :planId
+              AND r.process_code = :processCode AND r.batch_id IS NOT NULL
+              AND r.row_payload ->> 'multiOutputBaseRowId' = :baseRowId
+              AND r.row_status <> 'DRAFT' AND r.submission_status IS DISTINCT FROM 'DRAFT'
+            """, nativeQuery = true)
+    List<ProcessSheetRow> findPhysicalOutputGroupHistory(
+            @Param("factoryId") String factoryId, @Param("planId") String planId,
+            @Param("processCode") String processCode, @Param("baseRowId") String baseRowId);
+
+    @Query(value = """
+            SELECT r.* FROM process_sheet_rows r
+            WHERE r.factory_id = :factoryId AND r.plan_id = :planId AND r.batch_id = :batchId
+              AND r.deleted_at IS NOT NULL AND r.row_status <> 'DRAFT'
+              AND r.submission_status IS DISTINCT FROM 'DRAFT'
+            """, nativeQuery = true)
+    List<ProcessSheetRow> findArchivedRowsForReversal(
+            @Param("factoryId") String factoryId, @Param("planId") String planId, @Param("batchId") Long batchId);
 
     List<ProcessSheetRow> findByFactoryIdAndBatchIdIn(String factoryId, Collection<Long> batchIds);
 

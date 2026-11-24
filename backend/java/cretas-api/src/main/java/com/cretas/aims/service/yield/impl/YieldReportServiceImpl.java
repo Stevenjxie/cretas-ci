@@ -119,6 +119,9 @@ public class YieldReportServiceImpl implements YieldReportService {
     @Autowired
     private WorkflowTaskPortRepository workflowTaskPortRepository;
 
+    @Autowired(required = false)
+    private com.cretas.aims.service.processentry.WorkflowTaskProgressWriter workflowTaskProgressWriter;
+
     /** 工艺参数产品标准: 取本任务所属运行时实例(=计划锁定的工艺版本快照)里的画布参数; 未注入 = 旧行为。 */
     @Autowired(required = false)
     private com.cretas.aims.repository.workflow.ProductionWorkflowInstanceRepository workflowInstanceRepo;
@@ -251,9 +254,9 @@ public class YieldReportServiceImpl implements YieldReportService {
      * <p>放行: IN_PROGRESS / PRODUCING / PAUSED。拦: PLANNED/PLANNING (尚未开工) + COMPLETED/CANCELLED (终态)。
      * 批次不存在 (旧数据/边界) → 不在此拦, 交下游处理 (向后兼容)。</p>
      */
-    private void assertBatchStartedForReport(String factoryId, Long batchId, String action) {
+    private ProductionBatch assertBatchStartedForReport(String factoryId, Long batchId, String action) {
         if (batchId == null) {
-            return;
+            return null;
         }
         ProductionBatch pb;
         try {
@@ -262,10 +265,10 @@ public class YieldReportServiceImpl implements YieldReportService {
             // fail-open: 读不到批次状态 (DB 瞬时故障) 不阻塞报工; report 真存不下时下游 save 会失败。
             // 与本服务既有 fail-soft 哲学一致 (rollup/lineage 写入失败也不阻塞)。
             log.warn("批次开工状态校验读取失败 (fail-open 放行): batchId={}, err={}", batchId, e.getMessage());
-            return;
+            return null;
         }
         if (pb == null) {
-            return;
+            return null;
         }
         ProductionBatchStatus st = pb.getStatus();
         if (st == ProductionBatchStatus.PLANNED || st == ProductionBatchStatus.PLANNING) {
@@ -276,6 +279,7 @@ public class YieldReportServiceImpl implements YieldReportService {
             throw new BusinessException(409, "批次已" + st.getDescription() + "，不可再" + action)
                     .withHint("如需调整请走撤回/重开流程");
         }
+        return pb;
     }
 
     @Override
@@ -331,7 +335,19 @@ public class YieldReportServiceImpl implements YieldReportService {
                     .withHint("请选择工序任务").withHintTarget("workProcessTaskId");
         }
         // A-F1/F2: 批次须已开工 (开工→报工 是六扇门明确需求顺序)。
-        assertBatchStartedForReport(factoryId, batchId, "报工");
+        ProductionBatch reportBatch = assertBatchStartedForReport(factoryId, batchId, "报工");
+        boolean workflowReport = reportBatch != null && reportBatch.getProductionPlanId() != null
+                && reportBatch.getWorkflowSelectionMode() == ProductionBatch.WorkflowSelectionMode.WORKFLOW;
+        if (workflowReport) {
+            // 和逐道提交、整单撤回一样先锁计划，再读任务。防止撤回已复位后写回 App 读取的旧状态。
+            String planId = reportBatch.getProductionPlanId();
+            productionPlanRepository.findByIdAndFactoryId(planId, factoryId)
+                    .flatMap(plan -> productionPlanRepository.findByIdForUpdate(planId))
+                    .filter(plan -> factoryId.equals(plan.getFactoryId()))
+                    .orElseThrow(() -> new BusinessException(409, "生产计划状态已变化，请刷新后重试")
+                            .withCode("PRODUCTION_PLAN_CONFLICT")
+                            .withHint("请刷新后重新打开该计划，确认状态再报工"));
+        }
         // 三阶段报工 (单元1): 阶段标记 INPUT/SEGMENT/OUTPUT; null = 旧式整合报工 (向后兼容)。
         String reportKind = normalizeReportKind(req.getReportKind());
         boolean isInput = "INPUT".equals(reportKind);
@@ -344,7 +360,9 @@ public class YieldReportServiceImpl implements YieldReportService {
             throw new BusinessException(400, "缺少必填字段: outputQuantity")
                     .withHint("请填写本道产出量").withHintTarget("outputQuantity");
         }
-        WorkProcessTask t = taskRepo.findByFactoryIdAndId(factoryId, req.getWorkProcessTaskId())
+        WorkProcessTask t = (workflowReport
+                ? taskRepo.findByFactoryIdAndIdForUpdate(factoryId, req.getWorkProcessTaskId())
+                : taskRepo.findByFactoryIdAndId(factoryId, req.getWorkProcessTaskId()))
                 .orElseThrow(() -> new BusinessException(404, "工序任务不存在: " + req.getWorkProcessTaskId()));
         if (!Objects.equals(batchId, t.getProductionBatchId())) {
             throw new BusinessException(409, "工序任务不属于当前生产批次")
@@ -679,13 +697,16 @@ public class YieldReportServiceImpl implements YieldReportService {
         // 双写 WorkProcessTask.actualQuantity = Σ该任务 YIELD output (权威=YIELD, 老字段保兼容)
         // 已有报工产出 + 本次 (显式加本次, 不依赖 JPQL flush 时序)
         BigDecimal taskTotal = existingTaskReports.stream()
+                .filter(report -> !workflowReport || !"REJECTED".equalsIgnoreCase(report.getApprovalStatus()))
                 .map(ProductionReport::getOutputQuantity)
                 .filter(Objects::nonNull)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         if (saved.getOutputQuantity() != null) {
             taskTotal = taskTotal.add(saved.getOutputQuantity());
         }
-        t.setActualQuantity(taskTotal);
+        t.setActualQuantity(workflowReport && workflowTaskProgressWriter != null
+                ? workflowTaskProgressWriter.quantityAfterAppReport(factoryId, reportBatch.getProductionPlanId(), t)
+                : taskTotal);
         // 同单未完结续报 (部分产出/继续产出): OUTPUT/Legacy 报工后是否置任务 COMPLETED 由 markComplete 决定。
         //   markComplete == null  → 向后兼容: 立即 COMPLETED (历史行为, 零回归)。
         //   markComplete == TRUE  → 显式完工: 累加产出后 COMPLETED (出成率锁定)。

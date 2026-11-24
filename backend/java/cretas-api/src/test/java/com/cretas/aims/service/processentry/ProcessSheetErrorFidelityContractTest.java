@@ -138,7 +138,9 @@ class ProcessSheetErrorFidelityContractTest {
         String src = raw.replaceAll("(?s)/\\*.*?\\*/", "").replaceAll("(?m)^\\s*//.*$", "");
         int submitAt = src.indexOf("public ProcessSheetRowResult submitRow");
         org.junit.jupiter.api.Assertions.assertTrue(submitAt > 0, "没找到 submitRow, 这道闸在读空气");
-        String body = src.substring(submitAt, src.indexOf("saveRow(factoryId, planId, req, userId)", submitAt));
+        int saveAt = src.indexOf("saveRowInternal(factoryId, planId, req, userId)", submitAt);
+        org.junit.jupiter.api.Assertions.assertTrue(saveAt > submitAt, "submitRow 里没找到落库调用, 这道闸在读空气");
+        String body = src.substring(submitAt, saveAt);
         int limitAt = body.indexOf("assertColumnLimits(req)");
         org.junit.jupiter.api.Assertions.assertTrue(limitAt > 0,
                 "submitRow 里没有 assertColumnLimits —— 它会被更早的 workflow 校验挡在前面");

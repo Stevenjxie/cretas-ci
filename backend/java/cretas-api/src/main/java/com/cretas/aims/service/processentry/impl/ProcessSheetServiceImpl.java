@@ -49,6 +49,7 @@ import com.cretas.aims.repository.workprocess.WorkProcessTaskRepository;
 import com.cretas.aims.entity.factory.FactoryMaterialRequisition;
 import com.cretas.aims.service.factory.WarehouseResolver;
 import com.cretas.aims.service.processentry.ClerkProcessEntryService;
+import com.cretas.aims.service.processentry.ProcessSheetOutputGroup;
 import com.cretas.aims.service.processentry.ProcessSheetService;
 import com.cretas.aims.service.processentry.ProductionStockAllocationService;
 import com.cretas.aims.service.unit.CanonicalUnit;
@@ -234,6 +235,7 @@ public class ProcessSheetServiceImpl implements ProcessSheetService {
     public ProcessSheetRowResult saveDraft(String factoryId, String planId,
                                             ProcessSheetRowRequest req, Long userId) {
         assertAuthenticatedPlan(factoryId, planId, userId);
+        clearOutputGroupIdentity(req);
         // Drafts may be intentionally incomplete. Formal submission validates the
         // Workflow ports and derives every authoritative unit/weight before writing stock.
         validateCustomFields(factoryId, req);
@@ -253,6 +255,7 @@ public class ProcessSheetServiceImpl implements ProcessSheetService {
                         .withHint("请新建草稿；已提交记录需按既有撤销流程处理")
                         .withSeverity("BLOCKING");
             }
+            restoreOutputGroupIdentity(req, row, before);
             updateRowInPlace(row, req, null, null, "DRAFT");
             row.setSubmissionStatus(ProcessSheetRow.SUBMISSION_DRAFT);
             rowRepo.save(row);
@@ -410,11 +413,7 @@ public class ProcessSheetServiceImpl implements ProcessSheetService {
 
         // stockConsumedAtSubmit 是服务端 exactly-once 事实，客户端传 true 也不能绕过库存扣减。
         // 先全部清零；consumeReworkInputs 只会在回料严格扣减成功后重新置 true，随后随 row_payload 落库。
-        if (req.getUpstreamSources() != null) {
-            req.getUpstreamSources().stream()
-                    .filter(Objects::nonNull)
-                    .forEach(ref -> ref.setStockConsumedAtSubmit(false));
-        }
+        clearClientStockConsumption(req);
 
         // 回料按配比自动扣减: 主料已定 (inputQuantity 已由分摊/客户端给出), 在这里按画布 reworkPolicy
         // 追加回料投料 (semiFinished + automaticRework), 然后与手工回料走同一条严格扣减路。
@@ -437,7 +436,7 @@ public class ProcessSheetServiceImpl implements ProcessSheetService {
         List<ProcessSheetRowResult.InputAllocation> reworkAllocations =
                 consumeReworkInputs(factoryId, planId, req, allocations.size());
 
-        ProcessSheetRowResult result = saveRow(factoryId, planId, req, userId);
+        ProcessSheetRowResult result = saveRowInternal(factoryId, planId, req, userId);
         List<ProcessSheetRow> submittedRows = resolveSubmittedRows(factoryId, planId, req, result);
         if (submittedRows.isEmpty()) {
             throw new BusinessException(500, "正式提交后未能读取工序行")
@@ -1186,6 +1185,24 @@ public class ProcessSheetServiceImpl implements ProcessSheetService {
         assertMaxLength("批次号 batchNumber", req.getBatchNumber(), 64);
     }
 
+    private static void clearOutputGroupIdentity(ProcessSheetRowRequest req) {
+        // 客户端不能指定组身份。重存已有成员时从持久化行恢复。
+        req.setMultiOutputMember(null);
+        req.setMultiOutputBaseRowId(null);
+    }
+
+    private static void restoreOutputGroupIdentity(ProcessSheetRowRequest req, ProcessSheetRow existing,
+                                                   ProcessSheetRowRequest stored) {
+        ProcessSheetOutputGroup.of(existing).ifPresent(group -> {
+            req.setMultiOutputMember(true);
+            req.setMultiOutputBaseRowId(group.baseRowId());
+            req.setCostAllocationBasis(stored == null ? null : stored.getCostAllocationBasis());
+            req.setCostAllocationRatio(stored == null ? null : stored.getCostAllocationRatio());
+            req.setWorkflowFixedCostShare(stored == null ? null : stored.getWorkflowFixedCostShare());
+            req.setAllocatedCost(stored == null ? null : stored.getAllocatedCost());
+        });
+    }
+
     private static void assertMaxLength(String label, String value, int max) {
         if (value != null && value.length() > max) {
             throw new BusinessException(400,
@@ -1221,6 +1238,19 @@ public class ProcessSheetServiceImpl implements ProcessSheetService {
     @Transactional
     public ProcessSheetRowResult saveRow(String factoryId, String planId,
                                          ProcessSheetRowRequest req, Long userId) {
+        clearClientStockConsumption(req);
+        return saveRowInternal(factoryId, planId, req, userId);
+    }
+
+    private static void clearClientStockConsumption(ProcessSheetRowRequest req) {
+        if (req.getUpstreamSources() != null) {
+            req.getUpstreamSources().stream().filter(Objects::nonNull)
+                    .forEach(ref -> ref.setStockConsumedAtSubmit(false));
+        }
+    }
+
+    private ProcessSheetRowResult saveRowInternal(String factoryId, String planId,
+                                                  ProcessSheetRowRequest req, Long userId) {
         if (userId == null) {
             throw new BusinessException(401, "未登录，无法保存工序行 (userId 为 null)");
         }
@@ -1232,6 +1262,7 @@ public class ProcessSheetServiceImpl implements ProcessSheetService {
 
         // 1a. 列长前置校验 —— 事先拦住, 而不是等数据库拒绝后包成一句误导的话。
         assertColumnLimits(req);
+        clearOutputGroupIdentity(req);
 
         // 1b. 缺口 04: 按工艺图解锁。有正数产出的行会把这道工序记成已报 (WorkflowTaskProgressWriter),
         //     所以上游产出的料还没到时在这里拒绝; 草稿 (saveDraft) 不走本方法, 照常可存。
@@ -1240,6 +1271,7 @@ public class ProcessSheetServiceImpl implements ProcessSheetService {
         assertSecondaryFeedWithinPlan(factoryId, planId, req);
 
         // 1c. 缺口 14: 工序间 / 投料时限。放在多产出分支之前。正式提交已在扣回料之前判过 (见 submitRow)。
+        lockClerkPoolFeeds(factoryId, planId, req);
         if (!req.isTimeLimitChecked()) {
             assertProcessTimeLimit(factoryId, planId, req, userId);
         }
@@ -2990,6 +3022,7 @@ public class ProcessSheetServiceImpl implements ProcessSheetService {
 
         // SP-G P3: 捕获变更前 payload (在任何 updateRowInPlace 之前), 供 UPDATE diff 审计。
         ProcessSheetRowRequest beforeReq = tryDeserialize(existing.getRowPayload());
+        restoreOutputGroupIdentity(req, existing, beforeReq);
 
         // F2(b): 自定义字段 merge (不整体覆盖) —— 字段被 admin 禁用后前端 buildRequest 不再发它,
         //   若整体覆盖 row_payload 会静默销毁该行已存的禁用键值。把 beforeReq 里已存、本次 req 未提交的
@@ -3027,7 +3060,11 @@ public class ProcessSheetServiceImpl implements ProcessSheetService {
             // #1252 纯外部库存 (SFI/FG) 非成品道 (output>0) → 保存时即 SFI IN 入库 (同 create 路径);
             //   输入 SFI/FG 在小结扣减。产出入库使下游道小结前即可选到。
             if (!req.isFinished() && isPureStockFed(req)) {
-                String anchor = postSfiOutput(factoryId, planId, req, warnings);
+                BigDecimal unitCost = computeInjectionOutputUnitCost(factoryId, req, warnings);
+                if (Boolean.TRUE.equals(req.getMultiOutputMember())) {
+                    req.setAllocatedCost(unitCost == null ? null : unitCost.multiply(newOutput));
+                }
+                String anchor = postSfiOutput(factoryId, planId, req, unitCost);
                 updateRowInPlace(existing, req, null, anchor, ProcessSheetRow.STATUS_SAVED_SFI);
                 logChange(factoryId, planId, req, "UPDATE", beforeReq, req, userId);
                 stampWorkflowTaskIfApplicable(factoryId, planId, req, workflowConfig);
@@ -4399,6 +4436,41 @@ public class ProcessSheetServiceImpl implements ProcessSheetService {
         return sourceRequest == null ? null : sourceRequest.getProductTypeId();
     }
 
+    /** 暂未扣库的逐道领用也要和池撤回串行，锁后重新核对还可领的数量。 */
+    private void lockClerkPoolFeeds(String factoryId, String planId, ProcessSheetRowRequest req) {
+        if (req.getUpstreamSources() == null) {
+            return;
+        }
+        Map<String, BigDecimal> feeds = new java.util.TreeMap<>();
+        for (var ref : req.getUpstreamSources()) {
+            if (ref != null && ref.isSemiFinished() && !ref.isStockConsumedAtSubmit()
+                    && ref.getSourceBatchNumber() != null && ref.getSourceBatchNumber().startsWith("CLK-SEMI-")
+                    && ref.getFeedQuantityKg() != null && ref.getFeedQuantityKg().signum() > 0) {
+                feeds.merge(ref.getSourceBatchNumber(), ref.getFeedQuantityKg(), BigDecimal::add);
+            }
+        }
+        for (var feed : feeds.entrySet()) {
+            SemiFinishedInventory source = wipRepo.findForUpdateByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(
+                    factoryId, feed.getKey()).orElseThrow(() -> new BusinessException(409,
+                            "半成品库存不存在: " + feed.getKey()).withCode("SFI_NOT_FOUND")
+                            .withHint("请重新选择仍有库存的半成品批次"));
+            if (entityManager != null) {
+                entityManager.refresh(source);
+            }
+            if (isOwnSecondarySource(factoryId, planId, feed.getKey())) {
+                // 开工已为该返工计划扣取的料，沿用该计划自己的预留来源。
+                continue;
+            }
+            BigDecimal requested = wipInventoryService.resolveSemiFeedQtyInSourceUnit(factoryId, feed.getKey(), feed.getValue());
+            if (requested != null && requested.compareTo(source.drawableBalance()) > 0) {
+                throw new BusinessException(409, "半成品池 " + feed.getKey() + " 可领余量不足，请刷新并重新选择投料批次")
+                        .withCode("SFI_INSUFFICIENT")
+                        .withHint("请刷新报工页面，减少这批的投料量或改选还有余量的半成品批次")
+                        .withHintTarget(feed.getKey());
+            }
+        }
+    }
+
     /**
      * 跨计划投料的早期校验 (2026-09-06): 普通半成品来源必须是<b>还活着</b> 的库存行 (status=AVAILABLE)。
      *
@@ -5450,9 +5522,13 @@ public class ProcessSheetServiceImpl implements ProcessSheetService {
      */
     private String postSfiOutput(String factoryId, String planId, ProcessSheetRowRequest req,
                                  List<String> warnings) {
+        return postSfiOutput(factoryId, planId, req, computeInjectionOutputUnitCost(factoryId, req, warnings));
+    }
+
+    private String postSfiOutput(String factoryId, String planId, ProcessSheetRowRequest req,
+                                 BigDecimal outUnitCost) {
         String anchor = WipInventoryService.clerkSemiAnchor(planId, req.getProductTypeId());
         BigDecimal outQty = req.getOutputQuantity();
-        BigDecimal outUnitCost = computeInjectionOutputUnitCost(factoryId, req, warnings);
         // postClerkOutput: inQty≤0 → no-op (saveRow 上游 gate 已保证 output>0)。
         wipInventoryService.postClerkOutput(factoryId, anchor, req.getProductTypeId(),
                 outQty, req.getUnit() != null ? req.getUnit() : "kg",
@@ -5475,7 +5551,9 @@ public class ProcessSheetServiceImpl implements ProcessSheetService {
         }
         String anchor = WipInventoryService.clerkSemiAnchor(planId, beforeReq.getProductTypeId());
         BigDecimal qty = beforeReq.getOutputQuantity();
-        BigDecimal oldUnitCost = computeInjectionOutputUnitCost(factoryId, beforeReq, new ArrayList<>());
+        BigDecimal oldUnitCost = Boolean.TRUE.equals(beforeReq.getMultiOutputMember()) && beforeReq.getCostAllocationBasis() != null
+                ? unitPrice(beforeReq.getAllocatedCost(), qty)
+                : computeInjectionOutputUnitCost(factoryId, beforeReq, new ArrayList<>());
         BigDecimal totalCost = oldUnitCost == null ? null : oldUnitCost.multiply(qty);
         wipInventoryService.reverseClerkOutput(factoryId, anchor, qty, totalCost, null,
                 WipInventoryService.clerkHoldRef(planId, beforeReq.getProcessCode(), beforeReq.getClientRowId()));   // 缺口 11 质检分笔凭据

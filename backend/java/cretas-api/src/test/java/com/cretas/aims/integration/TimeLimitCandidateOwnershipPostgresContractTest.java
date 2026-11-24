@@ -90,7 +90,8 @@ class TimeLimitCandidateOwnershipPostgresContractTest {
     @EnableAutoConfiguration(exclude = {SecurityAutoConfiguration.class, UserDetailsServiceAutoConfiguration.class})
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories("com.cretas.aims.repository")
-    @Import({ProcessTimeLimitService.class, IntermediateOwnershipGuard.class})
+    @Import({ProcessTimeLimitService.class, IntermediateOwnershipGuard.class,
+            com.cretas.aims.service.lineage.ReworkPoolProducerAttribution.class})
     static class Runtime { }
 
     @DynamicPropertySource

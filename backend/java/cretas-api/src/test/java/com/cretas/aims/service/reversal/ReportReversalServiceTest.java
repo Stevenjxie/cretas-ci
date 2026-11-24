@@ -422,8 +422,10 @@ class ReportReversalServiceTest {
                     .id(LOG_ID).factoryId(FACTORY_ID).batchId(BATCH_ID)
                     .status(ReportReversalLog.ReversalStatus.DONE)
                     .reversalScope(ReportReversalLog.ReversalScope.WHOLE_ORDER)
+                    .planId("plan-001")
                     .approvedBy(1552L).approvedAt(LocalDateTime.of(2026, 10, 28, 10, 0))
                     .build();
+            when(reversalLogRepo.findById(LOG_ID)).thenReturn(Optional.of(existing));
             when(reversalLogRepo.findByBatchIdAndReversalScopeAndDeletedAtIsNull(
                     BATCH_ID, ReportReversalLog.ReversalScope.WHOLE_ORDER))
                     .thenReturn(Optional.of(existing));
@@ -431,6 +433,7 @@ class ReportReversalServiceTest {
             row.setId(88L);
             row.setFactoryId(FACTORY_ID);
             row.setBatchId(BATCH_ID);
+            row.setCreatedAt(existing.getApprovedAt().minusHours(1));
             when(processSheetRowRepository.findByFactoryIdAndPlanId(FACTORY_ID, "plan-001"))
                     .thenReturn(List.of(row));
             // 显式前提: 这条走的是"残留 process_sheet_rows 但报工已被软删"的老数据修复路径。
@@ -458,10 +461,13 @@ class ReportReversalServiceTest {
 
             ReportReversalLog bogus = ReportReversalLog.builder()
                     .id(LOG_ID).factoryId(FACTORY_ID).batchId(BATCH_ID)
+                    .planId("plan-001")
                     .status(ReportReversalLog.ReversalStatus.DONE)
                     .reversalScope(ReportReversalLog.ReversalScope.WHOLE_ORDER)
                     .reason("QA")
                     .build();
+            bogus.setCreatedAt(LocalDateTime.of(2026, 10, 28, 10, 0));
+            when(reversalLogRepo.findById(LOG_ID)).thenReturn(Optional.of(bogus));
             when(reversalLogRepo.findByBatchIdAndReversalScopeAndDeletedAtIsNull(
                     BATCH_ID, ReportReversalLog.ReversalScope.WHOLE_ORDER))
                     .thenReturn(Optional.of(bogus));
@@ -470,6 +476,7 @@ class ReportReversalServiceTest {
             row.setId(89L);
             row.setFactoryId(FACTORY_ID);
             row.setBatchId(BATCH_ID);
+            row.setCreatedAt(bogus.getCreatedAt().minusHours(1));
             when(processSheetRowRepository.findByFactoryIdAndPlanId(FACTORY_ID, "plan-001"))
                     .thenReturn(List.of(row));
             when(reportRepo.findYieldReportsByBatch(FACTORY_ID, BATCH_ID)).thenReturn(List.of());

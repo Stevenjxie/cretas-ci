@@ -34,9 +34,11 @@ import com.cretas.aims.repository.workprocess.WorkProcessTaskRepository;
 import com.cretas.aims.service.factory.WarehouseResolver;
 import com.cretas.aims.service.foodsafety.timelimit.ProcessTimeLimitConfig.StartEvent;
 import com.cretas.aims.service.lineage.LineageEdgeRecorder;
+import com.cretas.aims.service.lineage.ReworkPoolProducerAttribution;
 import com.cretas.aims.service.quality.release.QcInspectionGuard;
 import com.cretas.aims.service.quality.release.QcReleaseService;
 import com.cretas.aims.service.unit.UnitDisplayNames;
+import com.cretas.aims.service.wip.WipLedgerEntries;
 import com.cretas.aims.repository.ProductProcessWorkflowRevisionRepository;
 import com.cretas.aims.service.yield.PendingInterimFeedService;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -125,7 +127,7 @@ public class ProcessTimeLimitService {
     public static final class State {
         /** 起算事实还没发生 (上道没完工 / 原料没领到生产仓): 可领, 计时没开始。 */
         public static final String NOT_STARTED = "NOT_STARTED";
-        /** 配了要登记解冻, 但没登记: 不能领。 */
+        /** 缺少规则所需的起算事实，按工厂开关拦截或警告。 */
         public static final String START_MISSING = "START_MISSING";
         public static final String OK = "OK";
         public static final String WARNING = "WARNING";
@@ -165,6 +167,9 @@ public class ProcessTimeLimitService {
     private final ObjectMapper objectMapper;
     /** 缺口 16: 时限列表 = 这道可领来源清单, 归属与领用计划不同的半成品 / 在制批不出现在这里 (领用闸同一口径)。 */
     private final IntermediateOwnershipGuard ownershipGuard;
+
+    @Autowired
+    private ReworkPoolProducerAttribution reworkPoolProducers;
 
     /**
      * 逐道录入是延迟扣减: 已录入还没小结的量账上还在。按笔判可领量时要减掉, 否则两行各领一次就把超时的料领走了。
@@ -393,6 +398,22 @@ public class ProcessTimeLimitService {
         String label = label(e.source());
         boolean block = s.blockOnExceed();
         if (State.START_MISSING.equals(s.state())) {
+            if (inheritsReworkStart(e.source().semi(), e.config())) {
+                String cause = "找不到回料原生产批次的开工时间";
+                String resolve = "请核对回料来源及原生产批次的开工记录";
+                if (!block) {
+                    recordEvent(factoryId, e, userId, ProcessTimeLimitEvent.RecordKind.WARN_START_MISSING);
+                    return label + " " + cause + "，算不出「" + e.processName()
+                            + "」的投料时限。本厂超时只警告，这次照常投料，已记复盘记录。" + resolve;
+                }
+                throw new BusinessException(409, label + " " + cause + "，「" + e.processName() + "」不能投料")
+                        .withCode(CODE_START_MISSING).withHint(resolve).withSeverity("BLOCKING")
+                        .withHintTarget(e.source().batchNumber())
+                        .withDiagnosis(com.cretas.aims.service.gate.GateDiagnosis.of(
+                                        com.cretas.aims.service.gate.GateId.TIME_LIMIT, CODE_START_MISSING,
+                                        "BATCH", e.source().batchNumber())
+                                .cause(cause).resolve(resolve, null).build());
+            }
             if (!block) {
                 log.info("[时限] 只警告: 未登记开始解冻仍投料 factory={} target={}:{} user={}",
                         factoryId, s.targetType(), s.targetId(), userId);
@@ -891,6 +912,8 @@ public class ProcessTimeLimitService {
             List<ProcessClock.Span> pauses = pausesOf(factoryId, source.type(), List.of(source.id()), config);
             paused = pauses.stream().anyMatch(p -> p.to() == null);
             clocks = semiClocks(factoryId, source.semi(), config, pauses, releases, consumer, port, now);
+            startMissing = inheritsReworkStart(source.semi(), config)
+                    && clocks.stream().anyMatch(clock -> clock.start() == null);
         } else if (TargetType.RAW_MATERIAL_BATCH.equals(source.type())) {
             List<MaterialBatch> chain = config.inheritsSplit()
                     ? lineageChain(factoryId, source.material()) : List.of(source.material());
@@ -988,14 +1011,18 @@ public class ProcessTimeLimitService {
 
     private String reason(Source source, ProcessTimeLimitConfig config, String processName, String state,
                           LotClock shown, LocalDateTime now, boolean paused, boolean blockOnExceed) {
+        boolean inheritsRework = inheritsReworkStart(source.semi(), config);
         return switch (state) {
-            case State.START_MISSING -> blockOnExceed
-                    ? "还没有登记开始解冻，不能投料"
-                    : "还没有登记开始解冻，算不出时限（本厂超时只警告，可以投料；请补登开始解冻）";
+            case State.START_MISSING -> inheritsRework
+                    ? "找不到回料原生产批次的开工时间，算不出时限"
+                            + (blockOnExceed ? "，不能投料" : "（本厂超时只警告，可以投料）")
+                    : (blockOnExceed ? "还没有登记开始解冻，不能投料"
+                            : "还没有登记开始解冻，算不出时限（本厂超时只警告，可以投料；请补登开始解冻）");
             case State.NOT_STARTED -> "还没有开始计时（" + startText(config.startEvent()) + "后开始算）";
             case State.RELEASED -> "超时后已复检放行";
             case State.EXPIRED -> label(source) + " 从 " + shown.start().format(TIME_TEXT) + "（"
-                    + startText(config.startEvent()) + "）起算，「" + processName + "」限 " + duration(config.maxMinutes())
+                    + (inheritsRework ? "原生产批次开工" : startText(config.startEvent()))
+                    + "）起算，「" + processName + "」限 " + duration(config.maxMinutes())
                     + "，已超时 " + duration(minutesBetween(shown.deadline(), now))
                     + (blockOnExceed ? "，不能领用" : "（本厂超时只警告，可以领用，会留一条超时记录供复盘）");
             default -> paused ? "冷藏暂停中，暂不计时" : null;
@@ -1008,9 +1035,15 @@ public class ProcessTimeLimitService {
         List<SemiFinishedInventoryTransaction> txns = semiTxnRepository.findBySemiFinishedIdOrderByCreatedAtAsc(semi.getId());
         Map<Long, ProductionReport> reports = reportsOf(txns, config, semi);
         boolean rework = Boolean.TRUE.equals(semi.getIsRework());
+        String number = semi.getIntermediateBatchNo();
+        boolean inheritClerkPool = inheritsReworkStart(semi, config)
+                && number != null && number.startsWith("CLK-SEMI-");
+        LocalDateTime poolStart = inheritClerkPool ? clerkPoolStart(factoryId, semi, txns) : null;
+        List<ProcessTimeLimitEvent> applicableReleases = inheritClerkPool ? poolReleases(txns, releases) : releases;
         int limit = rework && config.reworkMaxMinutes() != null ? config.reworkMaxMinutes() : config.maxMinutes();
-        Function<ProcessClock.Lot, LocalDateTime> startOf = lot ->
-                semiLotStart(factoryId, semi, lot, config, reports, consumer, port, rework);
+        Function<ProcessClock.Lot, LocalDateTime> startOf = inheritClerkPool
+                ? lot -> poolStart == null ? null : earliest(lot.at(), poolStart)
+                : lot -> semiLotStart(factoryId, semi, lot, config, reports, consumer, port, rework);
         List<ProcessClock.Txn> facts = txns.stream()
                 .map(t -> new ProcessClock.Txn(t.getTxnType(), t.getSourceRef(), t.getReportId(),
                         t.getQuantity(), t.getCreatedAt()))
@@ -1020,11 +1053,56 @@ public class ProcessTimeLimitService {
                     LocalDateTime start = startOf.apply(lot);
                     return start != null
                             && ProcessClock.deadline(start, limit, pauses, config.maxPauseMinutes(), at).isBefore(at)
-                            && !waived(start, releases, at);
+                            && !waived(start, applicableReleases, at);
                 } : null);
         return lots.stream()
-                .map(lot -> clock(startOf.apply(lot), limit, lot.open(), config, pauses, releases, now))
+                .map(lot -> clock(startOf.apply(lot), limit, lot.open(), config, pauses, applicableReleases, now))
                 .toList();
+    }
+
+    private static boolean inheritsReworkStart(SemiFinishedInventory semi, ProcessTimeLimitConfig config) {
+        return semi != null && Boolean.TRUE.equals(semi.getIsRework())
+                && ProcessTimeLimitConfig.ReworkRule.INHERIT_BATCH_START.equals(config.reworkRule());
+    }
+
+    private static List<ProcessTimeLimitEvent> poolReleases(List<SemiFinishedInventoryTransaction> txns,
+                                                            List<ProcessTimeLimitEvent> releases) {
+        if (releases.isEmpty()) {
+            return releases;
+        }
+        LocalDateTime latestCredit = txns.stream()
+                .filter(txn -> txn.getQuantity().signum() > 0)
+                .map(SemiFinishedInventoryTransaction::getCreatedAt)
+                .max(Comparator.naturalOrder()).orElse(null);
+        // 复检覆盖的是当时的库存，继承来的早开工时间不能让之后混进池里的料共用这次放行。
+        return releases.stream().filter(event -> event.getBlockedAt() != null
+                && (latestCredit == null || !latestCredit.isAfter(event.getBlockedAt()))).toList();
+    }
+
+    private LocalDateTime clerkPoolStart(String factoryId, SemiFinishedInventory semi,
+                                         List<SemiFinishedInventoryTransaction> txns) {
+        var sources = reworkPoolProducers.sourcesForClock(factoryId, semi.getIntermediateBatchNo()).orElse(null);
+        if (sources == null || semi.getProducedQuantity() == null) {
+            return null;
+        }
+        var ledgerOutput = WipLedgerEntries.poolProduction(txns);
+        // 历史撤回可能删了来源行却没冲库存；不能把剩下的来源当成整池来源。
+        if (sources.quantity().compareTo(ledgerOutput.quantity()) != 0
+                || !ledgerOutput.agreesWith(semi.getProducedQuantity())) {
+            return null;
+        }
+        LocalDateTime firstStart = null;
+        for (ReworkPoolProducerAttribution.Producer producer : sources.producers()) {
+            LocalDateTime start = productionBatchRepository
+                    .findHistoricalStartTime(producer.batchId(), factoryId, producer.planId())
+                    .orElse(null);
+            if (start == null) {
+                return null;
+            }
+            // 锚把多批的回料混在一行，库存流水没有逐笔原批键；整锚继承最早开工，不能用新批延长旧料时限。
+            firstStart = earliest(firstStart, start);
+        }
+        return firstStart;
     }
 
     private LotClock clock(LocalDateTime start, int limit, BigDecimal quantity, ProcessTimeLimitConfig config,
@@ -1066,8 +1144,10 @@ public class ProcessTimeLimitService {
             if (ProcessTimeLimitConfig.ReworkRule.FROM_REWORK_OUTPUT.equals(config.reworkRule())) {
                 return lot.at();
             }
-            Long batchId = report != null ? report.getBatchId() : semi.getBatchId();
-            return earliest(lot.at(), batchStart(factoryId, batchId));
+            Long batchId = lot.reportId() == null ? semi.getBatchId()
+                    : report != null && factoryId.equals(report.getFactoryId()) ? report.getBatchId() : null;
+            LocalDateTime start = batchStart(factoryId, batchId);
+            return start == null ? null : earliest(lot.at(), start);
         }
         return switch (config.startEvent()) {
             case StartEvent.OUTPUT_REPORTED -> report != null && report.getCreatedAt() != null
@@ -1085,7 +1165,7 @@ public class ProcessTimeLimitService {
             return null;
         }
         return productionBatchRepository.findByIdAndFactoryId(batchId, factoryId)
-                .map(b -> b.getStartTime() != null ? b.getStartTime() : b.getCreatedAt())
+                .map(ProductionBatch::getStartTime)
                 .orElse(null);
     }
 

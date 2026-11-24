@@ -4,6 +4,7 @@ import com.cretas.aims.entity.SemiFinishedInventory;
 import com.cretas.aims.entity.processentry.ProcessSheetRow;
 import com.cretas.aims.repository.ProcessSheetRowRepository;
 import com.cretas.aims.repository.SemiFinishedInventoryRepository;
+import com.cretas.aims.service.processentry.ProcessSheetOutputGroup;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
@@ -11,10 +12,15 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * 回料池「这次领走的回料是哪几个生产批次产的」—— 缺口 03 (Steve 2026-11-03: 回料从哪批来、去了哪批、用了多少都进追溯)。
@@ -45,6 +51,46 @@ public class ReworkPoolProducerAttribution {
 
     /** 一段归属: 这么多量来自这个生产批次。 */
     public record Slice(Long producerBatchId, BigDecimal quantity) {
+    }
+
+    public record Producer(Long batchId, String planId) {}
+
+    public record ClockSources(Set<Producer> producers, BigDecimal quantity) {}
+
+    /**
+     * 池中每笔入账的生产批次。计时需要全部来源，不能复用只返回可归属片段的领用 FIFO。
+     * 任一有效入账缺数量或同组物化批次时，让调用方显示起点缺失。
+     */
+    public Optional<ClockSources> sourcesForClock(String factoryId, String intermediateBatchNo) {
+        List<ProcessSheetRow> intakes = rowRepository.findByFactoryIdAndBatchNumberAndRowStatus(
+                factoryId, intermediateBatchNo, ProcessSheetRow.STATUS_SAVED_SFI);
+        Map<ProcessSheetOutputGroup, List<ProcessSheetRow>> historyByGroup = new HashMap<>();
+        Set<Producer> producers = new LinkedHashSet<>();
+        BigDecimal quantity = BigDecimal.ZERO;
+        for (ProcessSheetRow intake : intakes) {
+            if (ProcessSheetRow.SUBMISSION_DRAFT.equals(intake.getSubmissionStatus())) {
+                continue;
+            }
+            BigDecimal output = outputQuantityOf(intake);
+            if (output == null || output.signum() <= 0) {
+                return Optional.empty();
+            }
+            var group = ProcessSheetOutputGroup.of(intake);
+            if (group.isEmpty()) {
+                return Optional.empty();
+            }
+            List<ProcessSheetRow> siblings = historyByGroup.computeIfAbsent(group.get(), key ->
+                    materializedSiblings(intake, rowRepository.findPhysicalOutputGroupHistory(
+                            factoryId, key.planId(), key.processCode(), key.baseRowId())));
+            // An active carrier or sibling must still attest this pool entry. Archived siblings can
+            // preserve an earlier opening, but cannot on their own establish a live entry's origin.
+            if (siblings.stream().noneMatch(row -> row.getDeletedAt() == null)) {
+                return Optional.empty();
+            }
+            siblings.forEach(row -> producers.add(new Producer(row.getBatchId(), row.getPlanId())));
+            quantity = quantity.add(output.setScale(6, RoundingMode.HALF_UP));
+        }
+        return producers.isEmpty() ? Optional.empty() : Optional.of(new ClockSources(producers, quantity));
     }
 
     /** 回料池的锚是回料行吗 (只对回料池做归属, 普通半成品不走这里)。 */
@@ -108,18 +154,23 @@ public class ReworkPoolProducerAttribution {
 
     /** 多产出组 {@code <base>#i}: 同计划同工序里已物化出生产批次的兄弟行里最早的那个。 */
     private Long producerBatchOf(String factoryId, ProcessSheetRow intake) {
-        String clientRowId = intake.getClientRowId();
-        int hash = clientRowId == null ? -1 : clientRowId.lastIndexOf('#');
-        if (hash <= 0) {
-            return null; // 不是多产出组: 没有兄弟批次可指
-        }
-        String prefix = clientRowId.substring(0, hash + 1);
-        return rowRepository.findByFactoryIdAndPlanIdAndProcessCode(factoryId, intake.getPlanId(), intake.getProcessCode())
-                .stream()
-                .filter(r -> r.getClientRowId() != null && r.getClientRowId().startsWith(prefix))
-                .filter(r -> r.getBatchId() != null)
+        return materializedSiblings(intake, rowRepository.findByFactoryIdAndPlanIdAndProcessCode(
+                        factoryId, intake.getPlanId(), intake.getProcessCode())).stream()
                 .min(Comparator.comparing(ProcessSheetRow::getId))
                 .map(ProcessSheetRow::getBatchId)
                 .orElse(null);
+    }
+
+    private static List<ProcessSheetRow> materializedSiblings(ProcessSheetRow intake, List<ProcessSheetRow> rows) {
+        Optional<ProcessSheetOutputGroup> group = ProcessSheetOutputGroup.of(intake);
+        if (group.isEmpty()) {
+            return List.of();
+        }
+        return rows.stream()
+                .filter(row -> row.getBatchId() != null)
+                .filter(row -> !ProcessSheetRow.SUBMISSION_DRAFT.equals(row.getSubmissionStatus()))
+                .filter(row -> !"DRAFT".equals(row.getRowStatus()))
+                .filter(row -> group.equals(ProcessSheetOutputGroup.of(row)))
+                .toList();
     }
 }

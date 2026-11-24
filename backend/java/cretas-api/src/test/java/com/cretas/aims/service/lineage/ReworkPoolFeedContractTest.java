@@ -69,6 +69,11 @@ class ReworkPoolFeedContractTest {
         r.setBatchId(batchId);
         r.setBatchNumber(batchId == null ? ANCHOR : "B" + batchId);
         r.setRowStatus(status);
+        if (clientRowId.contains("#")) {
+            String base = clientRowId.substring(0, clientRowId.lastIndexOf('#'));
+            String fields = "\"multiOutputMember\":true,\"multiOutputBaseRowId\":\"" + base + "\"";
+            payload = "{" + fields + (payload.length() > 2 ? "," + payload.substring(1) : "}");
+        }
         r.setRowPayload(payload);
         return r;
     }

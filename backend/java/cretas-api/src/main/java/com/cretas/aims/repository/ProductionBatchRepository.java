@@ -59,6 +59,14 @@ public interface ProductionBatchRepository extends JpaRepository<ProductionBatch
      */
     Optional<ProductionBatch> findByIdAndFactoryId(Long id, String factoryId);
 
+    /** The opening time remains historical evidence after a sibling output batch is withdrawn. */
+    @Query(value = """
+            SELECT b.start_time FROM production_batches b
+            WHERE b.id = :id AND b.factory_id = :factoryId AND b.production_plan_id = :planId
+            """, nativeQuery = true)
+    Optional<java.time.LocalDateTime> findHistoricalStartTime(
+            @Param("id") Long id, @Param("factoryId") String factoryId, @Param("planId") String planId);
+
     /**
      * Factory-scoped row lock for terminal-state transitions.
      * Completion and reversal paths must use this method before changing a batch.

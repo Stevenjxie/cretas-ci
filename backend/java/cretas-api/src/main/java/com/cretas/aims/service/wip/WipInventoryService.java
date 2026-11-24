@@ -360,6 +360,11 @@ public interface WipInventoryService {
         reverseClerkOutput(factoryId, intermediateBatchNo, qty, totalCost, operatorId);
     }
 
+    /** 整单撤回的即时入库冲销，返回负量流水 ID 供撤回日志记账。 */
+    Long reverseClerkOutputForReport(String factoryId, String intermediateBatchNo, BigDecimal qty,
+                                    BigDecimal remainingProducedQuantity,
+                                    BigDecimal totalCost, Long operatorId, String qcHoldRef, Long reversalLogId);
+
     /**
      * 撤销小结 — {@link #consumeClerkSemi} / {@link #consumeClerkSemiStrict} 的逆 (SFI OUT restore, 还回消耗)。
      *

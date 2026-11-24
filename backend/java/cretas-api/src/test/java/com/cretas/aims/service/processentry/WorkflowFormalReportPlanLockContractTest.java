@@ -19,7 +19,7 @@ class WorkflowFormalReportPlanLockContractTest {
         int lock = source.indexOf("lockWorkflowPlanForFormalReport(factoryId, planId);", submit);
         int workflowValidation = source.indexOf(
                 "validateWorkflowSubmissionSelections(factoryId, planId, req);", submit);
-        int persistence = source.indexOf("ProcessSheetRowResult result = saveRow(", submit);
+        int persistence = source.indexOf("ProcessSheetRowResult result = saveRowInternal(", submit);
 
         assertTrue(submit >= 0 && lock > submit, "正式报工入口必须调用计划锁");
         assertTrue(lock < workflowValidation, "计划锁必须早于 Workflow 正式选择校验");

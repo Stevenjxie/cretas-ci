@@ -1,12 +1,19 @@
 package com.cretas.aims.integration;
 
 import com.cretas.aims.dto.processentry.ProcessSheetRowRequest;
+import com.cretas.aims.entity.SemiFinishedInventory;
+import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
+import com.cretas.aims.repository.ReportReversalLogRepository;
+import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
+import com.cretas.aims.service.workprocess.WorkflowStepUnlockGuard;
+import com.cretas.aims.dto.yield.YieldReportRequest;
 import com.cretas.aims.entity.MaterialBatch;
 import com.cretas.aims.entity.MaterialConsumption;
 import com.cretas.aims.entity.ProductionBatch;
 import com.cretas.aims.entity.ProductionPlan;
 import com.cretas.aims.entity.ProductionReport;
 import com.cretas.aims.entity.ReportReversalLog;
+import com.cretas.aims.entity.SemiFinishedInventoryTransaction;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.enums.InventoryOwnership;
 import com.cretas.aims.entity.enums.MaterialBatchStatus;
@@ -16,16 +23,25 @@ import com.cretas.aims.entity.factory.FactoryMaterialRequisition;
 import com.cretas.aims.entity.factory.FactoryMaterialRequisitionItem;
 import com.cretas.aims.entity.enums.PlanSourceType;
 import com.cretas.aims.entity.processentry.ProcessSheetRow;
+import com.cretas.aims.entity.workflow.ProductionWorkflowInstance;
+import com.cretas.aims.entity.workflow.WorkflowTaskPort;
+import com.cretas.aims.entity.workprocess.WorkProcessTask;
+import com.cretas.aims.event.WorkflowTaskProgressRequestedEvent;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.mapper.ProductionPlanMapper;
 import com.cretas.aims.repository.MaterialBatchRepository;
 import com.cretas.aims.repository.MaterialConsumptionRepository;
 import com.cretas.aims.repository.ProcessSheetRowRepository;
+import com.cretas.aims.repository.SemiFinishedInventoryRepository;
+import com.cretas.aims.repository.SemiFinishedInventoryTransactionRepository;
 import com.cretas.aims.repository.ProductionBatchRepository;
 import com.cretas.aims.repository.ProductionPlanRepository;
 import com.cretas.aims.repository.ProductionReportRepository;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.repository.factory.FactoryMaterialRequisitionRepository;
+import com.cretas.aims.repository.workflow.ProductionWorkflowInstanceRepository;
+import com.cretas.aims.repository.workflow.WorkflowTaskPortRepository;
+import com.cretas.aims.repository.workprocess.WorkProcessTaskRepository;
 import com.cretas.aims.service.NotificationService;
 import com.cretas.aims.service.PermissionService;
 import com.cretas.aims.service.SchedulingService;
@@ -36,23 +52,32 @@ import com.cretas.aims.service.factory.impl.FactoryMaterialRequisitionServiceImp
 import com.cretas.aims.service.impl.ProductionPlanServiceImpl;
 import com.cretas.aims.service.inventory.impl.FinishedGoodsFeedServiceImpl;
 import com.cretas.aims.service.processentry.IntermediateOwnershipGuard;
+import com.cretas.aims.service.processentry.WorkflowTaskProgressWriter;
 import com.cretas.aims.service.production.SecondaryPlanFeedService;
 import com.cretas.aims.service.production.SettlementSemiStockingService;
 import com.cretas.aims.service.production.WorkshopReportReservationService;
+import com.cretas.aims.service.quality.release.QcInspectionPolicy;
+import com.cretas.aims.service.quality.release.SemiQcHoldLots;
 import com.cretas.aims.service.reversal.ReportReversalService;
 import com.cretas.aims.service.reversal.ReversalConsumptionCleanupService;
 import com.cretas.aims.service.reversal.impl.ReportReversalServiceImpl;
 import com.cretas.aims.service.unit.UnitContractService;
 import com.cretas.aims.service.wip.ProductFamilyResolver;
+import com.cretas.aims.service.wip.WipInventoryService;
 import com.cretas.aims.service.wip.impl.WipInventoryServiceImpl;
+import com.cretas.aims.service.workflow.impl.WorkflowClerkSheetServiceImpl;
 import com.cretas.aims.service.yield.InterimSettleReversalService;
 import com.cretas.aims.service.yield.InterimSettleService;
+import com.cretas.aims.service.yield.YieldReportService;
+import com.cretas.aims.service.yield.impl.YieldReportServiceImpl;
 import com.cretas.aims.utils.ExcelUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.persistence.EntityManagerFactory;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.autoconfigure.domain.EntityScan;
@@ -73,6 +98,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import javax.sql.DataSource;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.time.LocalDate;
@@ -91,6 +117,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
@@ -138,6 +165,8 @@ class ClosedRequisitionReversalReturnPostgresContractTest {
     @Import({ProductionPlanServiceImpl.class, WipInventoryServiceImpl.class, SecondaryPlanFeedService.class,
             SettlementSemiStockingService.class, FinishedGoodsFeedServiceImpl.class,
             ReportReversalServiceImpl.class, ReversalConsumptionCleanupService.class,
+            WorkflowTaskProgressWriter.class, WorkflowClerkSheetServiceImpl.class, WorkflowStepUnlockGuard.class,
+            YieldReportServiceImpl.class, SemiQcHoldLots.class,
             FactoryMaterialRequisitionServiceImpl.class,
             com.cretas.aims.service.yield.impl.InterimSettleServiceImpl.class,
             com.cretas.aims.service.yield.impl.InterimSettleReversalServiceImpl.class})
@@ -181,6 +210,13 @@ class ClosedRequisitionReversalReturnPostgresContractTest {
     @MockBean WarehouseResolver warehouseResolver;
     @MockBean com.cretas.aims.service.processentry.ClerkProcessEntryService clerkProcessEntryService;
     @MockBean com.cretas.aims.service.foodsafety.ccp.CcpMonitoringService ccpMonitoringService;
+    @MockBean com.cretas.aims.service.bom.BomItemSubstituteService bomItemSubstituteService;
+    @MockBean com.cretas.aims.service.workflow.WorkflowReportingUnitResolver reportingUnitResolver;
+    @MockBean com.cretas.aims.service.yield.YieldCalculationService yieldCalculationService;
+    @MockBean com.cretas.aims.service.yield.CostReconcileService costReconcileService;
+    @MockBean com.cretas.aims.service.ProcessingService processingService;
+    @MockBean com.cretas.aims.service.production.TaskMaterialBatchPickerService taskMaterialBatchPickerService;
+    @MockBean QcInspectionPolicy qcInspectionPolicy;
 
     @Autowired JdbcTemplate jdbc;
     @Autowired DataSource dataSource;
@@ -197,6 +233,18 @@ class ClosedRequisitionReversalReturnPostgresContractTest {
     @Autowired ProcessSheetRowRepository rows;
     @Autowired InterimSettleService interimSettle;
     @Autowired InterimSettleReversalService undoInterim;
+    @Autowired WorkflowTaskProgressWriter progress;
+    @Autowired WorkProcessTaskRepository tasks;
+    @Autowired WorkflowTaskPortRepository ports;
+    @Autowired ProductionWorkflowInstanceRepository instances;
+    @Autowired WipInventoryService wip;
+    @Autowired SemiFinishedInventoryRepository semi;
+    @Autowired SemiFinishedInventoryTransactionRepository semiLedger;
+    @Autowired YieldReportService appReporting;
+    @Autowired SemiQcHoldLots holdLots;
+    @Autowired ReportReversalLogRepository reversalLogRepository;
+    @Autowired WorkflowStepUnlockGuard unlockGuard;
+    @Autowired FinishedGoodsBatchRepository finishedGoods;
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -217,11 +265,797 @@ class ClosedRequisitionReversalReturnPostgresContractTest {
         when(ownershipGuard.ofClerkAnchor(any(), any())).thenReturn(IntermediateOwnershipGuard.Owner.COMPANY);
         when(clerkProcessEntryService.resolveLaborRate(any(), any())).thenReturn(BigDecimal.ZERO);
         when(clerkProcessEntryService.computeLaborCost(any(), any())).thenReturn(BigDecimal.ZERO);
+        when(reportingUnitResolver.resolve(anyString(), anyString(), anyString(), anyString())).thenReturn("kg");
+        when(qcInspectionPolicy.finishedGoodsStatusForOutput(any(), any(), any(), any(), any(String[].class)))
+                .thenAnswer(invocation -> invocation.getArgument(3));
     }
 
     /** 领料 100 已搬到生产仓、报工占了 30 的现场。 */
     private record Fixture(String planId, Long batchId, String requisitionId, String itemId,
                            String sourceBatchId, String workshopBatchId) {
+    }
+
+    @Test
+    void fastClerkReversalReaggregatesRemainingPrimaryRowsAndReplayIsIdempotent() {
+        var f = clerkWorkflow();
+        Long first = clerkRow(f, "one", true);
+        Long kept = clerkRow(f, "two", true);
+        Long removed = clerkRow(f, "three", true);
+        saveClerkRow(f, "draft", null, "20", "main", ProcessSheetRow.SUBMISSION_DRAFT);
+        saveClerkRow(f, "byproduct", null, "10", "byproduct", ProcessSheetRow.SUBMISSION_SUBMITTED);
+        progress.stamp(f.event());
+        assertActual(f, "2.4", WorkProcessTask.Status.COMPLETED);
+
+        ReportReversalLog result = reversalService.submitReversal(F, removed, OPERATOR, "quick");
+        assertThat(result.getStatus()).isEqualTo(ReportReversalLog.ReversalStatus.DONE);
+        assertThat(result.getFastPath()).isTrue();
+        assertThat(rows.findByFactoryIdAndBatchId(F, removed)).isEmpty();
+        assertThat(rows.findByFactoryIdAndBatchId(F, first)).hasSize(1);
+        assertThat(rows.findByFactoryIdAndBatchId(F, kept)).hasSize(1);
+        assertActual(f, "1.6", WorkProcessTask.Status.COMPLETED);
+
+        reversalService.executeReversal(result.getId(), F);
+        assertThat(reversalService.submitReversal(F, removed, OPERATOR, "retry").getId()).isEqualTo(result.getId());
+        assertActual(f, "1.6", WorkProcessTask.Status.COMPLETED);
+    }
+
+    @Test
+    void reversedClerkMaterializationLeavesPlanCostBatchSetAndCanBeReplayed() {
+        var f = clerkWorkflow();
+        Long changed = clerkRow(f, "finished", true);
+        Long kept = clerkRow(f, "other", true);
+        var materialized = batches.findByIdAndFactoryId(changed, F).orElseThrow();
+        materialized.setBatchNumber("CLK-B-" + UUID.randomUUID());
+        materialized.setEquipmentCost(new BigDecimal("17"));
+        batches.saveAndFlush(materialized);
+        assertThat(batches.findByFactoryIdAndProductionPlanId(F, f.planId()))
+                .extracting(ProductionBatch::getId).containsExactlyInAnyOrder(changed, kept, f.workflowBatchId());
+
+        var done = reversalService.submitReversal(F, changed, OPERATOR, "retire withdrawn materialization");
+        assertThat(done.getStatus()).isEqualTo(ReportReversalLog.ReversalStatus.DONE);
+        assertThat(batches.findByFactoryIdAndProductionPlanId(F, f.planId()))
+                .extracting(ProductionBatch::getId).containsExactlyInAnyOrder(kept, f.workflowBatchId());
+        assertThat(reversalService.submitReversal(F, changed, OPERATOR, "replay").getId()).isEqualTo(done.getId());
+        assertThatThrownBy(() -> reversalService.submitReversal("WIP1124-OTHER", changed, OPERATOR, "foreign"))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getCode()).isEqualTo(404));
+    }
+
+    @Test
+    void approvalOfLastClerkRowReopensTaskAndLateCompletionEventCannotCloseItAgain() {
+        var f = clerkWorkflow();
+        Long removed = clerkRow(f, "last", false);
+        appOutput(f, "4", "REJECTED");
+        progress.stamp(f.event());
+        var completed = tasks.findByFactoryIdAndId(F, f.taskId()).orElseThrow();
+        completed.setCompletedBy(OPERATOR);
+        completed.setCompletedAt(LocalDateTime.now());
+        tasks.saveAndFlush(completed);
+        assertActual(f, "0.8", WorkProcessTask.Status.COMPLETED);
+
+        ReportReversalLog pending = reversalService.submitReversal(F, removed, OPERATOR, "out of window");
+        assertThat(pending.getStatus()).isEqualTo(ReportReversalLog.ReversalStatus.PENDING);
+        assertActual(f, "0.8", WorkProcessTask.Status.COMPLETED);
+        reversalService.approveReversal(F, pending.getId(), OPERATOR + 1);
+        assertThat(reversalService.listReversals(F, "DONE")).extracting(ReportReversalLog::getId)
+                .contains(pending.getId());
+        assertThat(rows.findByFactoryIdAndBatchId(F, removed)).isEmpty();
+        assertActual(f, null, WorkProcessTask.Status.PENDING);
+        var reopened = tasks.findByFactoryIdAndId(F, f.taskId()).orElseThrow();
+        assertThat(reopened.getCompletedBy()).isNull();
+        assertThat(reopened.getCompletedAt()).isNull();
+
+        progress.stamp(f.event());
+        assertActual(f, null, WorkProcessTask.Status.PENDING);
+    }
+
+    @Test
+    void removingLastClerkRowPreservesLiveAppOutputForTheSameTask() {
+        var f = clerkWorkflow();
+        Long removed = clerkRow(f, "clerk", true);
+        var app = appOutput(f, "0.6", "APPROVED");
+        var rejected = appOutput(f, "4", "REJECTED");
+        progress.stamp(f.event());
+        assertActual(f, "0.8", WorkProcessTask.Status.COMPLETED);
+
+        reversalService.submitReversal(F, removed, OPERATOR, "clerk only");
+        assertThat(reports.findYieldReportsByTask(F, f.taskId())).extracting(ProductionReport::getId)
+                .containsExactlyInAnyOrder(app.getId(), rejected.getId());
+        assertActual(f, "0.6", WorkProcessTask.Status.COMPLETED);
+        progress.stamp(new WorkflowTaskProgressRequestedEvent(F, f.planId(), f.event().workflowInstanceId(),
+                "cut", 1, null, "main", false));
+        assertActual(f, "0.6", WorkProcessTask.Status.COMPLETED);
+    }
+
+    private ProductionReport appOutput(ClerkWorkflow f, String quantity, String approval) {
+        var app = new ProductionReport();
+        app.setFactoryId(F);
+        app.setWorkerId(OPERATOR);
+        app.setReportType("YIELD");
+        app.setReportDate(LocalDate.now());
+        app.setBatchId(f.workflowBatchId());
+        app.setWorkProcessTaskId(f.taskId());
+        app.setProcessOrder(1);
+        app.setProductTypeId("FG-1");
+        app.setOutputQuantity(new BigDecimal(quantity));
+        app.setApprovalStatus(approval);
+        return reports.saveAndFlush(app);
+    }
+
+    @Test
+    void reversingMultiOutputClerkRowUnwindsOnlyItsPoolQuantityAndCost() {
+        var f = clerkWorkflow();
+        Long removed = clerkRow(f, "remove#0", true, "remove");
+        clerkRow(f, "keep#0", true, "keep");
+        String sku = "PG-REWORK";
+        String anchor = WipInventoryService.clerkSemiAnchor(f.planId(), sku);
+        clerkPoolOutput(f, anchor, sku, "remove#1", "0.4", "4");
+        clerkPoolOutput(f, anchor, sku, "keep#1", "1.0", "15");
+        assertThat(semi.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(F, anchor).orElseThrow()
+                .getAccumulatedCost()).isEqualByComparingTo("19");
+
+        var log = reversalService.submitReversal(F, removed, OPERATOR, "withdraw non-posted multi-output row");
+        assertThat(log.getStatus()).isEqualTo(ReportReversalLog.ReversalStatus.DONE);
+        assertThat(rows.findByFactoryIdAndBatchNumberAndRowStatus(F, anchor, ProcessSheetRow.STATUS_SAVED_SFI))
+                .extracting(ProcessSheetRow::getClientRowId).containsExactly("keep#1");
+        var remaining = semi.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(F, anchor).orElseThrow();
+        assertThat(remaining.getProducedQuantity()).isEqualByComparingTo("1.0");
+        assertThat(remaining.getAvailableQuantity()).isEqualByComparingTo("1.0");
+        assertThat(remaining.getAccumulatedCost()).isEqualByComparingTo("15");
+        assertThat(remaining.getUnitCost()).isEqualByComparingTo("15");
+        assertThat(log.getRevertedTxnIds()).singleElement().satisfies(id -> {
+            var txn = semiLedger.findById(id).orElseThrow();
+            assertThat(txn.getSemiFinishedId()).isEqualTo(remaining.getId());
+            assertThat(txn.getSourceRef()).isEqualTo("reversal-log:" + log.getId());
+            assertThat(txn.getQuantity()).isEqualByComparingTo("-0.4");
+        });
+        reversalService.executeReversal(log.getId(), F);
+        assertThat(semiLedger.findBySemiFinishedIdOrderByCreatedAtAsc(remaining.getId()))
+                .filteredOn(txn -> SemiFinishedInventoryTransaction.TxnType.REVERSE.equals(txn.getTxnType()))
+                .extracting(SemiFinishedInventoryTransaction::getId).containsExactlyElementsOf(log.getRevertedTxnIds());
+    }
+
+    @Test
+    void returnsExactPostedCurrencyWhenAnExpandedUnitPriceRoundsUp() {
+        var f = clerkWorkflow();
+        Long removed = clerkRow(f, "remove#0", true, "remove");
+        String sku = "PG-REWORK";
+        String anchor = WipInventoryService.clerkSemiAnchor(f.planId(), sku);
+        clerkPoolOutput(f, anchor, sku, "remove#1", "150", "0.01");
+        assertThat(semi.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(F, anchor).orElseThrow()
+                .getAccumulatedCost()).isEqualByComparingTo("0.02");
+        reversalService.submitReversal(F, removed, OPERATOR, "rounded cost");
+        var remaining = semi.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(F, anchor).orElseThrow();
+        assertThat(remaining.getProducedQuantity()).isZero();
+        assertThat(remaining.getAccumulatedCost()).isZero();
+        assertThat(remaining.getUnitCost()).isNull();
+    }
+
+    @Test
+    void subCentStockQuantityReversesPersistedBalanceAndOriginalLedgerAmount() {
+        var f = clerkWorkflow();
+        Long removed = clerkRow(f, "remove#0", true, "remove");
+        String sku = "PG-REWORK";
+        String anchor = WipInventoryService.clerkSemiAnchor(f.planId(), sku);
+        when(qcInspectionPolicy.shouldHoldSemi(anyString(), any())).thenReturn(true);
+        clerkPoolOutput(f, anchor, sku, "remove#1", "0.005", "0.01");
+        var before = semi.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(F, anchor).orElseThrow();
+        assertThat(before.getAvailableQuantity()).isEqualByComparingTo("0.01");
+        assertThat(before.getInspectionPendingQuantity()).isEqualByComparingTo("0.01");
+        assertThat(holdLots.openLots(F, before.getId())).singleElement()
+                .satisfies(lot -> assertThat(lot.getQuantityOpen()).isEqualByComparingTo("0.01"));
+        var log = reversalService.submitReversal(F, removed, OPERATOR, "sub-cent stock quantity");
+        var remaining = semi.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(F, anchor).orElseThrow();
+        assertThat(remaining.getProducedQuantity()).isZero();
+        assertThat(remaining.getAvailableQuantity()).isZero();
+        assertThat(remaining.getAccumulatedCost()).isZero();
+        assertThat(remaining.getInspectionPendingQuantity()).isZero();
+        assertThat(holdLots.openLots(F, remaining.getId())).isEmpty();
+        assertThat(log.getRevertedTxnIds()).singleElement().satisfies(id -> {
+            var txn = semiLedger.findById(id).orElseThrow();
+            assertThat(txn.getQuantity()).isEqualByComparingTo("-0.005");
+            assertThat(txn.getBalanceAfter()).isZero();
+        });
+    }
+
+    @Test
+    void independentSamePrefixWithdrawalLeavesJointOutputStockAndReportsIntact() {
+        var f = clerkWorkflow();
+        Long primary = clerkRow(f, "group#0", true, "group");
+        Long unrelated = clerkRow(f, "group#2", true);
+        String sku = "PG-REWORK";
+        String anchor = WipInventoryService.clerkSemiAnchor(f.planId(), sku);
+        clerkPoolOutput(f, anchor, sku, "group#1", "0.4", "4");
+        var log = reversalService.submitReversal(F, unrelated, OPERATOR, "independent row");
+        assertThat(log.getRevertedTxnIds()).isEmpty();
+        assertThat(rows.findByFactoryIdAndBatchId(F, primary)).hasSize(1);
+        assertThat(rows.findByFactoryIdAndBatchNumberAndRowStatus(F, anchor, ProcessSheetRow.STATUS_SAVED_SFI))
+                .extracting(ProcessSheetRow::getClientRowId).containsExactly("group#1");
+        assertThat(semi.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(F, anchor).orElseThrow()
+                .getAvailableQuantity()).isEqualByComparingTo("0.4");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void multiplePhysicalBatchesReverseIndependentlyAndOnlyCarrierReversesPool(boolean carrierFirst) {
+        var f = clerkWorkflow();
+        Long first = clerkRow(f, "group#0", true, "group");
+        Long second = clerkRow(f, "group#1", false, "group");
+        jdbc.update("update production_batches set batch_number=?, equipment_cost=3 where id=?", "CLK-W-R1-" + first, first);
+        jdbc.update("update production_batches set batch_number=?, equipment_cost=7 where id=?", "CLK-B-R1-" + second, second);
+        var wipStock = materialBatch("WIP-CLK-R1-" + first, WORKSHOP_WH, "0.8", "0", MaterialBatchStatus.AVAILABLE);
+        wipStock.setSourceDocType("PRODUCTION_BATCH");
+        wipStock.setSourceDocId(first.toString());
+        String wipId = materialBatches.saveAndFlush(wipStock).getId();
+        var fgStock = new FinishedGoodsBatch();
+        fgStock.setFactoryId(F);
+        fgStock.setProductionPlanId(f.planId());
+        fgStock.setBatchNumber("CLK-B-R1-" + second);
+        fgStock.setProductTypeId("FG-SECONDARY");
+        fgStock.setProducedQuantity(new BigDecimal("0.8"));
+        fgStock.setUnit("kg");
+        fgStock.setUnitCost(new BigDecimal("8.75"));
+        fgStock.setWarehouseId("FG-WH");
+        String fgId = finishedGoods.saveAndFlush(fgStock).getId();
+        jdbc.update("update process_sheet_rows set row_payload=jsonb_set(row_payload,'{workflowPortId}',"
+                + "'\"secondary\"') where batch_id=?", second);
+        progress.stamp(f.event());
+        String sku = "PG-REWORK";
+        String anchor = WipInventoryService.clerkSemiAnchor(f.planId(), sku);
+        clerkPoolOutput(f, anchor, sku, "group#2", "0.4", "4");
+        var pending = ReportReversalLog.builder().factoryId(F).batchId(second)
+                .planId(f.planId()).submittedBy(OPERATOR)
+                .reversalScope(ReportReversalLog.ReversalScope.WHOLE_ORDER)
+                .status(ReportReversalLog.ReversalStatus.PENDING).build();
+        pending = reversalLogRepository.saveAndFlush(pending);
+        if (carrierFirst) {
+            assertThat(reversalService.submitReversal(F, first, OPERATOR, "carrier").getRevertedTxnIds()).hasSize(1);
+            assertThat(rows.findByFactoryIdAndBatchId(F, second)).hasSize(1);
+            assertThat(batches.findByIdAndFactoryId(second, F).orElseThrow().getEquipmentCost()).isEqualByComparingTo("7");
+            assertThat(finishedGoods.findById(fgId).orElseThrow()).satisfies(stock -> {
+                assertThat(stock.getProducedQuantity()).isEqualByComparingTo("0.8");
+                assertThat(stock.getUnitCost()).isEqualByComparingTo("8.75");
+                assertThat(stock.getStatus()).isNotEqualTo(FinishedGoodsBatch.Status.REVERSED);
+            });
+            reversalService.approveReversal(F, pending.getId(), OPERATOR + 1);
+        } else {
+            reversalService.approveReversal(F, pending.getId(), OPERATOR + 1);
+            assertThat(rows.findByFactoryIdAndBatchId(F, first)).hasSize(1);
+            assertThat(batches.findByIdAndFactoryId(first, F).orElseThrow().getEquipmentCost()).isEqualByComparingTo("3");
+            assertThat(materialBatches.findById(wipId).orElseThrow().getReceiptQuantity()).isEqualByComparingTo("0.8");
+            assertThat(pool(anchor).getAvailableQuantity()).isEqualByComparingTo("0.4");
+            assertThat(pool(anchor).getAccumulatedCost()).isEqualByComparingTo("4");
+            assertActual(f, "0.8", WorkProcessTask.Status.COMPLETED);
+            assertThat(reversalService.submitReversal(F, first, OPERATOR, "carrier").getRevertedTxnIds()).hasSize(1);
+        }
+        assertThat(reversalLogRepository.findById(pending.getId()).orElseThrow().getRevertedTxnIds()).isEmpty();
+        assertThat(rows.findByFactoryIdAndBatchId(F, first)).isEmpty();
+        assertThat(rows.findByFactoryIdAndBatchId(F, second)).isEmpty();
+        assertThat(reports.findYieldReportsByBatch(F, second)).isEmpty();
+        assertThat(batches.findByIdAndFactoryId(first, F)).isEmpty();
+        assertThat(batches.findByIdAndFactoryId(second, F)).isEmpty();
+        assertThat(materialBatches.findById(wipId)).isEmpty();
+        assertThat(finishedGoods.findById(fgId).orElseThrow().getStatus()).isEqualTo(FinishedGoodsBatch.Status.REVERSED);
+        assertThat(pool(anchor).getAvailableQuantity()).isZero();
+        assertThat(pool(anchor).getAccumulatedCost()).isZero();
+        assertActual(f, null, WorkProcessTask.Status.PENDING);
+    }
+
+    private SemiFinishedInventory pool(String anchor) {
+        return semi.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(F, anchor).orElseThrow();
+    }
+
+    @Test
+    void withdrawingFinishedRowOnRuntimeBatchKeepsBothLiveStepTotalsAndStates() {
+        var f = clerkWorkflow();
+        Long upstreamBatch = clerkRow(f, "upstream", true);
+        jdbc.update("update production_batches set batch_number=? where id=?", "CLK-W-R1-" + upstreamBatch, upstreamBatch);
+        jdbc.update("update process_sheet_rows set row_payload=jsonb_set(row_payload,'{outputQuantity}','2.4') "
+                + "where batch_id=?", upstreamBatch);
+        progress.stamp(f.event());
+        var upstream = tasks.findByFactoryIdAndId(F, f.taskId()).orElseThrow();
+        var downstream = tasks.saveAndFlush(WorkProcessTask.builder().factoryId(F)
+                .productionBatchId(f.workflowBatchId()).workflowInstanceId(upstream.getWorkflowInstanceId())
+                .workflowNodeId("pack").workProcessId("PG-PACK").processOrder(2).productTypeId("FG-1")
+                .plannedUnit("kg").plannedQuantity(new BigDecimal("10")).actualQuantity(new BigDecimal("2"))
+                .status(WorkProcessTask.Status.COMPLETED).assignedTo(OPERATOR).build());
+        outputPort(downstream);
+        WorkflowTaskPort upstreamInput = workflowPort(downstream);
+        upstreamInput.setWorkflowPortId("in");
+        upstreamInput.setDirection(WorkflowTaskPort.Direction.INPUT);
+        upstreamInput.setRequired(true);
+        ports.saveAndFlush(upstreamInput);
+        saveClerkRow(f, "finish-on-runtime", f.workflowBatchId(), "1.2", "main", ProcessSheetRow.SUBMISSION_SUBMITTED);
+        Long keep = clerkRow(f, "finish-keep", true);
+        jdbc.update("update process_sheet_rows set process_order=2, process_code='step2' where batch_id in (?,?)",
+                f.workflowBatchId(), keep);
+        var pending = reversalService.submitReversal(F, f.workflowBatchId(), OPERATOR, "runtime finished row");
+        reversalService.approveReversal(F, pending.getId(), OPERATOR + 1);
+        assertActual(f, "2.4", WorkProcessTask.Status.COMPLETED);
+        var remaining = tasks.findByFactoryIdAndId(F, downstream.getId()).orElseThrow();
+        assertThat(remaining.getActualQuantity()).isEqualByComparingTo("0.8");
+        assertThat(remaining.getStatus()).isEqualTo(WorkProcessTask.Status.COMPLETED);
+        assertThat(unlockGuard.evaluate(F, remaining).unlocked()).isTrue();
+    }
+
+    @Test
+    void appAndWithdrawalUseTaskSnapshotEvenWithAnUnrelatedWorkflowPin() {
+        var f = clerkWorkflow();
+        Long removed = clerkRow(f, "remove", true);
+        Long keep = clerkRow(f, "keep", true);
+        progress.stamp(f.event());
+        Long unrelated = newClerkBatch(f.planId(), "10");
+        jdbc.update("update production_batches set workflow_selection_mode='WORKFLOW', "
+                + "selected_workflow_id=20, selected_workflow_version=1 where id=?", unrelated);
+        var otherInstance = instances.saveAndFlush(ProductionWorkflowInstance.create(F, unrelated, "FG-1", 20L, 1,
+                "[]", "[]", LocalDateTime.now()));
+        var otherTask = tasks.saveAndFlush(WorkProcessTask.builder().factoryId(F).productionBatchId(unrelated)
+                .workflowInstanceId(otherInstance.getId()).workflowNodeId("cut").workProcessId("PG-CUT")
+                .processOrder(1).productTypeId("FG-1").plannedUnit("kg")
+                .plannedQuantity(new BigDecimal("10")).assignedTo(OPERATOR).build());
+        outputPort(otherTask);
+        var other = new ClerkWorkflow(f.planId(), unrelated, otherTask.getId(), null);
+        appOutput(other, "4", "APPROVED");
+        appReporting.submitReport(F, unrelated, OPERATOR, appSegment(other));
+        assertActual(other, "4", WorkProcessTask.Status.IN_PROGRESS);
+        appReporting.submitReport(F, f.workflowBatchId(), OPERATOR, appSegment(f));
+        assertActual(f, "1.6", WorkProcessTask.Status.COMPLETED);
+        assertThat(reversalService.submitReversal(F, removed, OPERATOR, "withdraw despite unrelated snapshot").getStatus())
+                .isEqualTo(ReportReversalLog.ReversalStatus.DONE);
+        assertThat(rows.findByFactoryIdAndBatchId(F, keep)).hasSize(1);
+        assertActual(f, "0.8", WorkProcessTask.Status.COMPLETED);
+    }
+
+    @Test
+    void roundedPoolUsesRemainingLedgerAndReversalKeepsSixDecimalEvidence() {
+        var f = clerkWorkflow();
+        Long removed = clerkRow(f, "remove#0", true, "remove");
+        Long keep = clerkRow(f, "keep#0", true, "keep");
+        String sku = "PG-REWORK";
+        String anchor = WipInventoryService.clerkSemiAnchor(f.planId(), sku);
+        clerkPoolOutput(f, anchor, sku, "remove#1", "0.335", "4");
+        clerkPoolOutput(f, anchor, sku, "keep#1", "0.335", "5");
+        assertThat(pool(anchor).getProducedQuantity()).isEqualByComparingTo("0.68");
+        Long extra = clerkRow(f, "extra#0", true, "extra");
+        clerkPoolOutput(f, anchor, sku, "extra#1", "0.334", "2");
+        reversalService.submitReversal(F, extra, OPERATOR, "round the remaining sum");
+        assertThat(pool(anchor).getProducedQuantity()).isEqualByComparingTo("0.67");
+        var log = reversalService.submitReversal(F, removed, OPERATOR, "fractional pool");
+        assertThat(pool(anchor).getProducedQuantity()).isEqualByComparingTo("0.34");
+        assertThat(pool(anchor).getAvailableQuantity()).isEqualByComparingTo("0.34");
+        assertThat(pool(anchor).getAccumulatedCost()).isEqualByComparingTo("5");
+        assertThat(semiLedger.findById(log.getRevertedTxnIds().getFirst()).orElseThrow().getQuantity())
+                .isEqualByComparingTo("-0.335");
+        reversalService.submitReversal(F, keep, OPERATOR, "last fractional credit");
+        assertThat(pool(anchor).getProducedQuantity()).isZero();
+        assertThat(pool(anchor).getAccumulatedCost()).isZero();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"领用", "待扣", "盘点"})
+    void pendingWithdrawalRejectsTouchedPoolBeforeCreatingApproval(String cause) {
+        var f = clerkWorkflow();
+        Long removed = clerkRow(f, "remove#0", false, "remove");
+        String sku = "PG-REWORK";
+        String anchor = WipInventoryService.clerkSemiAnchor(f.planId(), sku);
+        clerkPoolOutput(f, anchor, sku, "remove#1", "0.4", "4");
+        if ("领用".equals(cause)) {
+            wip.consumeClerkSemiStrict(F, IntermediateOwnershipGuard.Owner.COMPANY, anchor, new BigDecimal("0.1"));
+        } else if ("待扣".equals(cause)) {
+            var pendingReport = appOutput(f, "0.1", "PENDING");
+            pendingReport.setSourceWipNo(anchor);
+            pendingReport.setInputQuantity(new BigDecimal("0.1"));
+            reports.saveAndFlush(pendingReport);
+        } else {
+            jdbc.update("update semi_finished_inventory set adjustment_quantity=0.1 where id=?", pool(anchor).getId());
+        }
+        assertThatThrownBy(() -> reversalService.submitReversal(F, removed, OPERATOR, "needs approval"))
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getErrorCode()).isEqualTo("盘点".equals(cause) ? "WIP_ADJUSTMENT_PRESENT" : "DOWNSTREAM_CONSUMED");
+                    assertThat(e.getMessage()).contains(anchor, cause);
+                });
+        assertThat(reversalLogRepository.findByBatchIdAndReversalScopeAndDeletedAtIsNull(
+                removed, ReportReversalLog.ReversalScope.WHOLE_ORDER)).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1, 2})
+    void replayOfOldDoneReconcilesLivePoolRowsAndTaskExactlyOnce(int archiveLevel) {
+        var f = clerkWorkflow();
+        Long removed = clerkRow(f, "remove#0", true, "remove");
+        jdbc.update("update production_batches set batch_number=? where id=?", "CLK-W-R1-" + removed, removed);
+        clerkRow(f, "keep", true);
+        progress.stamp(f.event());
+        String sku = "PG-REWORK";
+        String anchor = WipInventoryService.clerkSemiAnchor(f.planId(), sku);
+        clerkPoolOutput(f, anchor, sku, "remove#1", "0.4", "4");
+        jdbc.update("update production_reports set deleted_at=now() where batch_id=?", removed);
+        if (archiveLevel > 0) {
+            jdbc.update("update process_sheet_rows set deleted_at=now() where batch_id=?", removed);
+        }
+        if (archiveLevel == 2) {
+            jdbc.update("update production_batches set deleted_at=now() where id=?", removed);
+        }
+        var oldDone = reversalLogRepository.saveAndFlush(ReportReversalLog.builder().factoryId(F).batchId(removed)
+                .planId(f.planId()).submittedBy(OPERATOR).fastPath(true)
+                .reversalScope(ReportReversalLog.ReversalScope.WHOLE_ORDER)
+                .status(ReportReversalLog.ReversalStatus.DONE).build());
+        if (archiveLevel < 2) {
+            saveClerkRow(f, "newer-row", removed, "0.2", "main", ProcessSheetRow.SUBMISSION_SUBMITTED);
+        }
+        var repaired = reversalService.submitReversal(F, removed, OPERATOR, "replay historical DONE");
+        assertThat(repaired.getId()).isEqualTo(oldDone.getId());
+        assertThat(repaired.getRevertedTxnIds()).hasSize(1);
+        assertThat(pool(anchor).getAvailableQuantity()).isZero();
+        assertThat(pool(anchor).getAccumulatedCost()).isZero();
+        assertActual(f, archiveLevel < 2 ? "1.0" : "0.8", WorkProcessTask.Status.COMPLETED);
+        assertThat(reversalService.submitReversal(F, removed, OPERATOR, "repeat").getRevertedTxnIds())
+                .containsExactlyElementsOf(repaired.getRevertedTxnIds());
+        if (archiveLevel < 2) {
+            assertThat(rows.findByFactoryIdAndBatchId(F, removed)).extracting(ProcessSheetRow::getClientRowId)
+                    .containsExactly("newer-row");
+            assertThat(batches.findByIdAndFactoryId(removed, F)).isPresent();
+        }
+    }
+
+    @Test
+    void archivedFalseDoneCannotUnwindAGroupWithoutApproval() {
+        var f = clerkWorkflow();
+        Long removed = clerkRow(f, "old#0", true, "old");
+        String sku = "PG-REWORK";
+        String anchor = WipInventoryService.clerkSemiAnchor(f.planId(), sku);
+        clerkPoolOutput(f, anchor, sku, "old#1", "0.4", "4");
+        jdbc.update("update production_batches set deleted_at=now() where id=?", removed);
+        jdbc.update("update production_reports set deleted_at=now() where batch_id=?", removed);
+        jdbc.update("update process_sheet_rows set deleted_at=now() where batch_id=?", removed);
+        var falseDone = reversalLogRepository.saveAndFlush(ReportReversalLog.builder().factoryId(F).batchId(removed)
+                .planId(f.planId()).submittedBy(OPERATOR).fastPath(false)
+                .reversalScope(ReportReversalLog.ReversalScope.WHOLE_ORDER)
+                .status(ReportReversalLog.ReversalStatus.DONE).build());
+        assertThatThrownBy(() -> reversalService.submitReversal(F, removed, OPERATOR, "archived false DONE"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo("PROCESS_SHEET_OUTPUT_UNPROVEN"));
+        assertThat(pool(anchor).getAvailableQuantity()).isEqualByComparingTo("0.4");
+        assertThat(reversalLogRepository.findById(falseDone.getId()).orElseThrow().getRevertedTxnIds()).isNullOrEmpty();
+    }
+
+    @Test
+    void uncreditedPoolRowCannotReverseAnotherGroupsStockOrCost() {
+        var f = clerkWorkflow();
+        Long removed = clerkRow(f, "orphan#0", true, "orphan");
+        clerkRow(f, "real#0", true, "real");
+        String sku = "PG-REWORK";
+        String anchor = WipInventoryService.clerkSemiAnchor(f.planId(), sku);
+        clerkPoolOutput(f, anchor, sku, "real#1", "0.4", "4");
+        var real = rows.findByFactoryIdAndBatchNumberAndRowStatus(F, anchor, ProcessSheetRow.STATUS_SAVED_SFI).getFirst();
+        var orphan = new ProcessSheetRow();
+        orphan.setFactoryId(F);
+        orphan.setPlanId(f.planId());
+        orphan.setProcessCode(real.getProcessCode());
+        orphan.setProcessOrder(real.getProcessOrder());
+        orphan.setClientRowId("orphan#1");
+        orphan.setBatchNumber(anchor);
+        orphan.setRowStatus(ProcessSheetRow.STATUS_SAVED_SFI);
+        orphan.setSubmissionStatus(ProcessSheetRow.SUBMISSION_SUBMITTED);
+        orphan.setRowPayload(real.getRowPayload().replace("\"real\"", "\"orphan\""));
+        rows.saveAndFlush(orphan);
+        assertThatThrownBy(() -> reversalService.submitReversal(F, removed, OPERATOR, "uncredited output"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo("PROCESS_SHEET_OUTPUT_UNPROVEN"));
+        assertThat(pool(anchor).getAvailableQuantity()).isEqualByComparingTo("0.4");
+        assertThat(pool(anchor).getAccumulatedCost()).isEqualByComparingTo("4");
+        assertThat(rows.findByFactoryIdAndBatchId(F, removed)).hasSize(1);
+    }
+
+    @Test
+    void poolWithdrawalKeepsOtherInterimStockAndCost() {
+        var f = clerkWorkflow();
+        Long removed = clerkRow(f, "remove#0", true, "remove");
+        String sku = "PG-REWORK";
+        String anchor = WipInventoryService.clerkSemiAnchor(f.planId(), sku);
+        clerkPoolOutput(f, anchor, sku, "remove#1", "0.4", "4");
+        wip.postClerkOutput(F, anchor, sku, new BigDecimal("0.6"), "kg", new BigDecimal("10"), null, 2);
+        jdbc.update("""
+                insert into production_interim_settlement
+                    (id, factory_id, production_plan_id, session_seq, summary, created_at, updated_at, posted_at, posted_by)
+                values (cast(? as uuid), ?, ?, 1, cast(? as jsonb), now(), now(), now(), ?)
+                """, UUID.randomUUID().toString(), F, f.planId(),
+                "{\"reversalDetail\":{\"sfiIn\":[{\"anchor\":\"" + anchor + "\",\"qty\":\"0.6\"}]}}", OPERATOR);
+        assertThat(reversalService.submitReversal(F, removed, OPERATOR, "keep interim stock").getRevertedTxnIds())
+                .hasSize(1);
+        assertThat(pool(anchor).getAvailableQuantity()).isEqualByComparingTo("0.6");
+        assertThat(pool(anchor).getAccumulatedCost()).isEqualByComparingTo("6");
+    }
+
+    @Test
+    void normalizingRemainingRoundingDoesNotReleaseUninspectedStock() {
+        var f = clerkWorkflow();
+        Long removed = clerkRow(f, "remove#0", true, "remove");
+        clerkRow(f, "keep-one#0", true, "keep-one");
+        clerkRow(f, "keep-two#0", true, "keep-two");
+        String sku = "PG-REWORK";
+        String anchor = WipInventoryService.clerkSemiAnchor(f.planId(), sku);
+        when(qcInspectionPolicy.shouldHoldSemi(anyString(), any())).thenReturn(true);
+        clerkPoolOutput(f, anchor, sku, "keep-one#1", "0.334", "1");
+        clerkPoolOutput(f, anchor, sku, "keep-two#1", "0.334", "1");
+        clerkPoolOutput(f, anchor, sku, "remove#1", "0.001", "0");
+        assertThat(pool(anchor).drawableBalance()).isZero();
+        reversalService.submitReversal(F, removed, OPERATOR, "keep surviving output on hold");
+        assertThat(pool(anchor).getProducedQuantity()).isEqualByComparingTo("0.67");
+        assertThat(pool(anchor).pendingInspectionQuantity()).isEqualByComparingTo("0.67");
+        assertThat(pool(anchor).drawableBalance()).isZero();
+    }
+
+    @Test
+    void partiallyConsumedPoolRejectsReversalEvenWhenPooledBalanceCouldCoverIt() {
+        var f = clerkWorkflow();
+        Long removed = clerkRow(f, "remove#0", true, "remove");
+        clerkRow(f, "keep#0", true, "keep");
+        String sku = "PG-REWORK";
+        String anchor = WipInventoryService.clerkSemiAnchor(f.planId(), sku);
+        clerkPoolOutput(f, anchor, sku, "remove#1", "0.4", "4");
+        clerkPoolOutput(f, anchor, sku, "keep#1", "1.0", "15");
+        assertThat(wip.consumeClerkSemiStrict(F, IntermediateOwnershipGuard.Owner.COMPANY, anchor,
+                new BigDecimal("0.1"))).isEqualByComparingTo("0.1");
+
+        assertThatThrownBy(() -> reversalService.submitReversal(F, removed, OPERATOR, "pool partly consumed"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo("DOWNSTREAM_CONSUMED"));
+        assertThat(rows.findByFactoryIdAndBatchId(F, removed)).hasSize(1);
+        assertThat(reports.findYieldReportsByBatch(F, removed)).hasSize(1);
+        assertThat(semi.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(F, anchor).orElseThrow()
+                .getAvailableQuantity()).isEqualByComparingTo("1.3");
+    }
+
+    @Test
+    void concurrentClerkApprovalsRecomputeAgainstBothCommittedReversalsOnlyInTheirFactory() throws Exception {
+        var f = clerkWorkflow();
+        Long left = clerkRow(f, "left", false);
+        Long right = clerkRow(f, "right", false);
+        Long kept = clerkRow(f, "kept", true);
+        var other = tasks.saveAndFlush(WorkProcessTask.builder().factoryId("WIP1124-OTHER")
+                .productionBatchId(f.workflowBatchId()).workflowInstanceId(f.event().workflowInstanceId())
+                .workflowNodeId(f.event().workflowNodeId()).workProcessId("PG-CUT").processOrder(1)
+                .productTypeId("FG-1").actualQuantity(new BigDecimal("7"))
+                .status(WorkProcessTask.Status.COMPLETED).build());
+        progress.stamp(f.event());
+        assertActual(f, "2.4", WorkProcessTask.Status.COMPLETED);
+        Long leftLog = reversalService.submitReversal(F, left, OPERATOR, "left").getId();
+        Long rightLog = reversalService.submitReversal(F, right, OPERATOR, "right").getId();
+
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            var ready = new CountDownLatch(2);
+            var go = new CountDownLatch(1);
+            Future<Void> first = pool.submit(approval(leftLog, ready, go));
+            Future<Void> second = pool.submit(approval(rightLog, ready, go));
+            try (Connection lock = dataSource.getConnection();
+                 PreparedStatement statement = lock.prepareStatement(
+                         "select id from production_plans where factory_id=? and id=? for update")) {
+                lock.setAutoCommit(false);
+                statement.setString(1, F);
+                statement.setString(2, f.planId());
+                assertThat(statement.executeQuery().next()).isTrue();
+                assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+                go.countDown();
+                awaitLockWaiters(2);
+                lock.commit();
+            }
+            first.get(30, TimeUnit.SECONDS);
+            second.get(30, TimeUnit.SECONDS);
+        }
+        assertThat(rows.findByFactoryIdAndBatchId(F, left)).isEmpty();
+        assertThat(rows.findByFactoryIdAndBatchId(F, right)).isEmpty();
+        assertThat(rows.findByFactoryIdAndBatchId(F, kept)).hasSize(1);
+        assertActual(f, "0.8", WorkProcessTask.Status.COMPLETED);
+        assertThat(tasks.findById(other.getId()).orElseThrow().getActualQuantity()).isEqualByComparingTo("7");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void concurrentAppReportSeesTaskStateAndQuantityAfterClerkWithdrawal(boolean keepClerkOutput) throws Exception {
+        var f = clerkWorkflow();
+        Long removed = clerkRow(f, "clerk", false);
+        if (keepClerkOutput) {
+            clerkRow(f, "kept-a", true);
+            clerkRow(f, "kept-b", true);
+        }
+        progress.stamp(f.event());
+        assertActual(f, keepClerkOutput ? "2.4" : "0.8", WorkProcessTask.Status.COMPLETED);
+        Long logId = reversalService.submitReversal(F, removed, OPERATOR, "withdraw before app").getId();
+        var app = appSegment(f);
+
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            Future<?> reversed;
+            Future<Map<String, Object>> posted;
+            try (Connection lock = dataSource.getConnection();
+                 PreparedStatement statement = lock.prepareStatement(
+                         "select id from production_plans where factory_id=? and id=? for update")) {
+                lock.setAutoCommit(false);
+                statement.setString(1, F);
+                statement.setString(2, f.planId());
+                assertThat(statement.executeQuery().next()).isTrue();
+                reversed = pool.submit(() -> reversalService.approveReversal(F, logId, OPERATOR + 1));
+                awaitLockWaiters(1);
+                posted = pool.submit(() -> appReporting.submitReport(F, f.workflowBatchId(), OPERATOR, app));
+                awaitLockWaiters(2);
+                lock.commit();
+            }
+            reversed.get(30, TimeUnit.SECONDS);
+            assertThat(posted.get(30, TimeUnit.SECONDS).get("reportId")).isNotNull();
+        }
+        assertThat(rows.findByFactoryIdAndBatchId(F, removed)).isEmpty();
+        assertThat(reports.findYieldReportsByTask(F, f.taskId())).singleElement()
+                .satisfies(report -> assertThat(report.getReportKind()).isEqualTo("SEGMENT"));
+        assertActual(f, keepClerkOutput ? "1.6" : null,
+                keepClerkOutput ? WorkProcessTask.Status.COMPLETED : WorkProcessTask.Status.IN_PROGRESS);
+    }
+
+    @Test
+    void appSegmentCommittedBeforeWithdrawalKeepsTaskInProgress() {
+        var f = clerkWorkflow();
+        Long removed = clerkRow(f, "clerk", false);
+        progress.stamp(f.event());
+        var log = reversalService.submitReversal(F, removed, OPERATOR, "withdraw after app");
+        assertThat(appReporting.submitReport(F, f.workflowBatchId(), OPERATOR, appSegment(f)).get("reportId"))
+                .isNotNull();
+        assertActual(f, "0.8", WorkProcessTask.Status.COMPLETED);
+        reversalService.approveReversal(F, log.getId(), OPERATOR + 1);
+        assertActual(f, null, WorkProcessTask.Status.IN_PROGRESS);
+    }
+
+    private static YieldReportRequest appSegment(ClerkWorkflow f) {
+        var app = new YieldReportRequest();
+        app.setWorkProcessTaskId(f.taskId());
+        app.setReportKind("SEGMENT");
+        app.setBusinessDate(LocalDate.now());
+        app.setWorkerCount(1);
+        app.setWorkMinutes(10);
+        return app;
+    }
+
+    private Callable<Void> approval(Long logId, CountDownLatch ready, CountDownLatch go) {
+        return () -> {
+            ready.countDown();
+            if (!go.await(10, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Concurrent approvals did not start");
+            }
+            reversalService.approveReversal(F, logId, OPERATOR + 1);
+            return null;
+        };
+    }
+
+    private record ClerkWorkflow(String planId, Long workflowBatchId, Long taskId,
+                                 WorkflowTaskProgressRequestedEvent event) {}
+
+    private ClerkWorkflow clerkWorkflow() {
+        var plan = new ProductionPlan();
+        plan.setId(UUID.randomUUID().toString());
+        plan.setFactoryId(F);
+        plan.setPlanNumber("CLERK-" + plan.getId().substring(0, 8));
+        plan.setProductTypeId("FG-1");
+        plan.setPlannedQuantity(new BigDecimal("10"));
+        plan.setPlannedUnit("kg");
+        plan.setStatus(ProductionPlanStatus.IN_PROGRESS);
+        plan.setCreatedBy(OPERATOR);
+        plans.saveAndFlush(plan);
+        Long batchId = newClerkBatch(plan.getId(), "10");
+        jdbc.update("update production_batches set workflow_selection_mode='WORKFLOW', "
+                + "selected_workflow_id=19, selected_workflow_version=1 where id=?", batchId);
+        var instance = instances.save(ProductionWorkflowInstance.create(F, batchId, "FG-1", 19L, 1,
+                "[]", "[]", LocalDateTime.now()));
+        var task = tasks.saveAndFlush(WorkProcessTask.builder().factoryId(F).productionBatchId(batchId)
+                .workflowInstanceId(instance.getId()).workflowNodeId("cut").workProcessId("PG-CUT")
+                .processOrder(1).productTypeId("FG-1").plannedUnit("kg")
+                .plannedQuantity(new BigDecimal("10")).assignedTo(OPERATOR).build());
+        outputPort(task);
+        return new ClerkWorkflow(plan.getId(), batchId, task.getId(), new WorkflowTaskProgressRequestedEvent(
+                F, plan.getId(), instance.getId(), "cut", 1, new BigDecimal("0.8"), "main", true));
+    }
+
+    private void outputPort(WorkProcessTask task) {
+        ports.saveAndFlush(workflowPort(task));
+    }
+
+    private WorkflowTaskPort workflowPort(WorkProcessTask task) {
+        var port = new WorkflowTaskPort();
+        port.setFactoryId(F);
+        port.setWorkflowInstanceId(task.getWorkflowInstanceId());
+        port.setTaskId(task.getId());
+        port.setWorkflowPortId("main");
+        port.setDirection(WorkflowTaskPort.Direction.OUTPUT);
+        port.setOrdinal(0);
+        port.setMaterialNodeId("m:output");
+        port.setMaterialKind("SEMI_FINISHED");
+        port.setSkuId("FG-1");
+        port.setUnit("kg");
+        port.setUnitCode("kg");
+        return port;
+    }
+
+    private Long clerkRow(ClerkWorkflow f, String key, boolean quick) {
+        return clerkRow(f, key, quick, null);
+    }
+
+    private Long newClerkBatch(String planId, String quantity) {
+        var batch = new ProductionBatch();
+        batch.setFactoryId(F);
+        batch.setProductionPlanId(planId);
+        batch.setBatchNumber(UUID.randomUUID().toString());
+        batch.setProductTypeId("FG-1");
+        batch.setQuantity(new BigDecimal(quantity));
+        batch.setUnit("kg");
+        batch.setStatus(ProductionBatchStatus.IN_PROGRESS);
+        return batches.saveAndFlush(batch).getId();
+    }
+
+    private Long clerkRow(ClerkWorkflow f, String key, boolean quick, String group) {
+        Long batchId = newClerkBatch(f.planId(), "0.8");
+        var report = new ProductionReport();
+        report.setFactoryId(F);
+        report.setWorkerId(OPERATOR);
+        report.setReportType("YIELD");
+        report.setReportDate(LocalDate.now());
+        report.setBatchId(batchId);
+        report.setProcessOrder(1);
+        report.setProductTypeId("FG-1");
+        report.setOutputQuantity(new BigDecimal("0.8"));
+        report.setApprovalStatus("APPROVED");
+        if (!quick) {
+            report.setCreatedAt(LocalDateTime.now().minusHours(2));
+        }
+        reports.saveAndFlush(report);
+        saveClerkRow(f, key, batchId, "0.8", "main", ProcessSheetRow.SUBMISSION_SUBMITTED, group);
+        return batchId;
+    }
+
+    private void saveClerkRow(ClerkWorkflow f, String key, Long batchId, String qty, String port, String submission) {
+        saveClerkRow(f, key, batchId, qty, port, submission, null);
+    }
+
+    private void saveClerkRow(ClerkWorkflow f, String key, Long batchId, String qty, String port,
+                              String submission, String group) {
+        var row = new ProcessSheetRow();
+        row.setFactoryId(F);
+        row.setPlanId(f.planId());
+        row.setProcessCode("step1");
+        row.setProcessOrder(1);
+        row.setClientRowId(key);
+        row.setBatchId(batchId);
+        row.setSubmissionStatus(submission);
+        String membership = group == null ? "" : ",\"multiOutputMember\":true,\"multiOutputBaseRowId\":\"" + group + "\"";
+        row.setRowPayload("{\"outputQuantity\":" + qty + ",\"unit\":\"kg\",\"workflowPortId\":\"" + port + "\""
+                + membership + "}");
+        rows.saveAndFlush(row);
+    }
+
+    private void clerkPoolOutput(ClerkWorkflow f, String anchor, String sku, String key, String qty, String cost) {
+        var row = new ProcessSheetRow();
+        row.setFactoryId(F);
+        row.setPlanId(f.planId());
+        row.setProcessCode("step1");
+        row.setProcessOrder(1);
+        row.setClientRowId(key);
+        row.setBatchNumber(anchor);
+        row.setRowStatus(ProcessSheetRow.STATUS_SAVED_SFI);
+        row.setSubmissionStatus(ProcessSheetRow.SUBMISSION_SUBMITTED);
+        row.setRowPayload("{\"outputQuantity\":" + qty + ",\"unit\":\"kg\",\"productTypeId\":\"" + sku
+                + "\",\"multiOutputMember\":true,\"multiOutputBaseRowId\":\"" + key.substring(0, key.lastIndexOf('#'))
+                + "\",\"workflowPortId\":\"rework\",\"costAllocationBasis\":\"MASS\","
+                + "\"allocatedCost\":" + cost + "}");
+        BigDecimal quantity = new BigDecimal(qty);
+        wip.postClerkOutput(F, anchor, sku, quantity, "kg",
+                new BigDecimal(cost).divide(quantity, 4, RoundingMode.HALF_UP), null, 1, true,
+                WipInventoryService.clerkHoldRef(f.planId(), row.getProcessCode(), key));
+        rows.saveAndFlush(row);
+    }
+
+    private void assertActual(ClerkWorkflow f, String expected, WorkProcessTask.Status status) {
+        var task = tasks.findByFactoryIdAndId(F, f.taskId()).orElseThrow();
+        if (expected == null) {
+            assertThat(task.getActualQuantity()).isNull();
+        } else {
+            assertThat(task.getActualQuantity()).isEqualByComparingTo(expected);
+        }
+        assertThat(task.getStatus()).isEqualTo(status);
     }
 
     private Fixture issuedAndReported(String reportedKg) {
