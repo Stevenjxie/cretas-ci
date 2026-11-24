@@ -90,6 +90,8 @@ class ListSummaryPriceIsolationContractTest {
 
         JsonNode stats = response.path("data").path("stats");
         assertEquals(4L, stats.get(0).path("value").asLong());
+        assertEquals("Total", stats.get(0).path("localizedLabel").asText());
+        assertEquals(" batches", stats.get(0).path("localizedUnit").asText());
         assertDecimal("12.50", stats.get(1));
         assertJsonNull(stats.get(2), "value");
         assertJsonNull(stats.get(2), "trendDelta");
@@ -249,10 +251,13 @@ class ListSummaryPriceIsolationContractTest {
     }
 
     private ListSummaryResponse fixture() {
+        var count = stat("共", 4L, "number", "批", false, null, null);
+        count.setLocalizedLabel("Total");
+        count.setLocalizedUnit(" batches");
         return ListSummaryResponse.builder()
                 .entityType("inventory")
                 .stats(List.of(
-                        stat("共", 4L, "number", "批", false, null, null),
+                        count,
                         stat("可用数量", new BigDecimal("12.50"), "number", "", null, null, null),
                         stat("总价值", new BigDecimal("100.00"), "currency", "¥", true, "down", new BigDecimal("-2.00")),
                         stat("零价值", BigDecimal.ZERO, "currency", "¥", true, "flat", BigDecimal.ZERO),

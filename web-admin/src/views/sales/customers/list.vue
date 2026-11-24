@@ -396,7 +396,7 @@ async function handleDelete(row: TableRow) {
   <div class="page-wrapper">
     <ConceptDisambiguationAlert
       :here-name="t('sales.customers_list.here_name_ad4af312dbc2')"
-      :here="t('sales.customers_list.here_2a66c3baaf61', { value1: '华东冷链商贸', value2: '南方食品批发', value3: '康乐超市' })"
+      :here="t('sales.customers_list.here_2a66c3baaf61', { value1: t('sales.customers_list.example_cold_chain'), value2: t('sales.customers_list.example_wholesaler'), value3: t('sales.customers_list.example_supermarket') })"
       :other-name="t('sales.customers_list.other_name_e32ecf0ba7f8')"
       :other="t('sales.customers_list.other_22d3f83f7bb3')"
       other-path="/procurement/suppliers"

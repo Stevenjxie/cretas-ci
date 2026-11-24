@@ -1,4 +1,7 @@
 {
+  "production.analysis_tabs.bom-achievement": "BOM用量对比",
+  "production.analysis_tabs.process-io": "工序投入产出对比",
+  "production.analysis_tabs.labor-efficiency": "人效双口径对比",
   "production.workflow_completeness.unnamed_process": "未命名工序",
   "production.workflow_completeness.whole_graph": "整张图",
   "production.workflow_completeness.confirm_issues": "发现 {count} 个遗漏。可先修改，也可继续。必填项仍需补齐。",

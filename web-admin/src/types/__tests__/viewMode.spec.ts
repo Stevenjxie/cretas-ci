@@ -5,7 +5,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import {
   type ViewMode,
   DEFAULT_VIEW_MODES,
-  VIEW_MODE_LABELS,
+  VIEW_MODE_LABEL_KEYS,
   loadViewMode,
   saveViewMode,
 } from '../viewMode';
@@ -17,7 +17,7 @@ describe('viewMode types', () => {
 
   it('has a Chinese label for every mode', () => {
     for (const mode of DEFAULT_VIEW_MODES) {
-      expect(VIEW_MODE_LABELS[mode]).toBeTruthy();
+      expect(VIEW_MODE_LABEL_KEYS[mode]).toBe(`list-ui.view.${mode}`);
     }
   });
 });

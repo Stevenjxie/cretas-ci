@@ -1,0 +1,17 @@
+{
+  "list-ui.view.table": "Tabella",
+  "list-ui.view.grid": "Schede",
+  "list-ui.view.kanban": "Kanban",
+  "list-ui.view.timeline": "Cronologia",
+  "list-ui.view.calendar": "Calendario",
+  "list-ui.workflow.pending-review": "In attesa di verifica",
+  "list-ui.workflow.in-progress": "In corso",
+  "list-ui.workflow.done": "Completati",
+  "list-ui.workflow.pending-production": "In attesa di produzione",
+  "list-ui.workflow.pending-invoice": "Da fatturare",
+  "list-ui.workflow.pending-payment": "In attesa di incasso",
+  "list-ui.workflow.paid": "Incassati",
+  "list-ui.workflow.needs-attention": "Da monitorare",
+  "list-ui.workflow.in-use": "In uso",
+  "list-ui.workflow.available": "Disponibili"
+}

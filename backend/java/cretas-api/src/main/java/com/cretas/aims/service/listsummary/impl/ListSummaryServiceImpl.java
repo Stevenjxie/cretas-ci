@@ -4,6 +4,9 @@ import com.cretas.aims.dto.listsummary.ListSummaryRequest;
 import com.cretas.aims.dto.listsummary.ListSummaryResponse;
 import com.cretas.aims.dto.listsummary.ListSummaryResponse.SummaryStat;
 import com.cretas.aims.entity.enums.ProductionPlanStatus;
+import com.cretas.aims.i18n.OutputMessages;
+import com.cretas.aims.i18n.RequestLocaleContext;
+import com.cretas.aims.i18n.SupportedLocale;
 import com.cretas.aims.annotation.DataScope;
 import com.cretas.aims.security.DataScopeContext;
 import com.cretas.aims.security.DataScopeResolver;
@@ -110,9 +113,9 @@ public class ListSummaryServiceImpl implements ListSummaryService {
         BigDecimal avg = count > 0
                 ? total.divide(BigDecimal.valueOf(count), 2, RoundingMode.HALF_UP) : BigDecimal.ZERO;
         List<SummaryStat> stats = new ArrayList<>();
-        stats.add(stat("共", count, "number", "条", false));
-        stats.add(stat("总金额", total, "currency", "¥", true));
-        stats.add(stat("平均金额", avg, "currency", "¥", true));
+        stats.add(stat("total", count, "number", "条", false));
+        stats.add(stat("totalAmount", total, "currency", "¥", true));
+        stats.add(stat("averageAmount", avg, "currency", "¥", true));
         return ListSummaryResponse.builder().entityType("salesOrder").stats(stats).build();
     }
 
@@ -133,9 +136,9 @@ public class ListSummaryServiceImpl implements ListSummaryService {
         BigDecimal avg = count > 0
                 ? total.divide(BigDecimal.valueOf(count), 2, RoundingMode.HALF_UP) : BigDecimal.ZERO;
         List<SummaryStat> stats = new ArrayList<>();
-        stats.add(stat("共", count, "number", "条", false));
-        stats.add(stat("总金额", total, "currency", "¥", true));
-        stats.add(stat("平均金额", avg, "currency", "¥", true));
+        stats.add(stat("total", count, "number", "条", false));
+        stats.add(stat("totalAmount", total, "currency", "¥", true));
+        stats.add(stat("averageAmount", avg, "currency", "¥", true));
         return ListSummaryResponse.builder().entityType("purchaseOrder").stats(stats).build();
     }
 
@@ -165,10 +168,10 @@ public class ListSummaryServiceImpl implements ListSummaryService {
         // any configured business threshold.
         long lowStock = materialBatchService.getLowStockWarnings(factoryId).size();
         List<SummaryStat> stats = new ArrayList<>();
-        stats.add(stat("共", count, "number", "批", false));
-        stats.add(stat("可用数量", availQty, "number", "", false));
-        stats.add(stat("总价值", totalValue, "currency", "¥", true));
-        stats.add(stat("低库存", lowStock, "number", "项", false));
+        stats.add(stat("total", count, "number", "批", false));
+        stats.add(stat("availableQuantity", availQty, "number", "", false));
+        stats.add(stat("totalValue", totalValue, "currency", "¥", true));
+        stats.add(stat("lowStock", lowStock, "number", "项", false));
         return ListSummaryResponse.builder().entityType("inventory").stats(stats).build();
     }
 
@@ -224,8 +227,8 @@ public class ListSummaryServiceImpl implements ListSummaryService {
         long count = ((Number) row[0]).longValue();
         BigDecimal totalQty = (BigDecimal) row[1];
         List<SummaryStat> stats = new ArrayList<>();
-        stats.add(stat("共", count, "number", "条", false));
-        stats.add(stat("损耗数量", totalQty, "number", "", false));
+        stats.add(stat("total", count, "number", "条", false));
+        stats.add(stat("wasteQuantity", totalQty, "number", "", false));
         return ListSummaryResponse.builder().entityType("wastage").stats(stats).build();
     }
 
@@ -244,8 +247,8 @@ public class ListSummaryServiceImpl implements ListSummaryService {
         long count = ((Number) row[0]).longValue();
         long distinctUsers = ((Number) row[1]).longValue();
         List<SummaryStat> stats = new ArrayList<>();
-        stats.add(stat("共", count, "number", "条", false));
-        stats.add(stat("打卡人数", distinctUsers, "number", "人", false));
+        stats.add(stat("total", count, "number", "条", false));
+        stats.add(stat("peopleClockedIn", distinctUsers, "number", "人", false));
         return ListSummaryResponse.builder().entityType("attendance").stats(stats).build();
     }
 
@@ -264,8 +267,8 @@ public class ListSummaryServiceImpl implements ListSummaryService {
         long count = ((Number) row[0]).longValue();
         BigDecimal total = (BigDecimal) row[1];
         List<SummaryStat> stats = new ArrayList<>();
-        stats.add(stat("共", count, "number", "条", false));
-        stats.add(stat("退货金额", total, "currency", "¥", true));
+        stats.add(stat("total", count, "number", "条", false));
+        stats.add(stat("returnAmount", total, "currency", "¥", true));
         return ListSummaryResponse.builder().entityType("returnOrder").stats(stats).build();
     }
 
@@ -290,10 +293,10 @@ public class ListSummaryServiceImpl implements ListSummaryService {
         long outbound = ((Number) row[2]).longValue();
         long inbound = ((Number) row[3]).longValue();
         List<SummaryStat> stats = new ArrayList<>();
-        stats.add(stat("共", count, "number", "条", false));
-        stats.add(stat("调出", outbound, "number", "条", false));
-        stats.add(stat("调入", inbound, "number", "条", false));
-        stats.add(stat("总金额", total, "currency", "¥", true));
+        stats.add(stat("total", count, "number", "条", false));
+        stats.add(stat("outbound", outbound, "number", "条", false));
+        stats.add(stat("inbound", inbound, "number", "条", false));
+        stats.add(stat("totalAmount", total, "currency", "¥", true));
         return ListSummaryResponse.builder().entityType("internalTransfer").stats(stats).build();
     }
 
@@ -332,12 +335,12 @@ public class ListSummaryServiceImpl implements ListSummaryService {
         // 口径: 合格率 = 合格 / 全部 (含待判定、有条件放行), 与此前一致; 页面上标明口径。
         double passRate = count > 0 ? (pass * 100.0 / count) : 0.0;
         List<SummaryStat> stats = new ArrayList<>();
-        stats.add(stat("共", count, "number", "项", false));
-        stats.add(stat("合格", pass, "number", "项", false));
-        stats.add(stat("不合格", fail, "number", "项", false));
-        stats.add(stat("有条件放行", conditional, "number", "项", false));
-        stats.add(stat("待判定", other, "number", "项", false));
-        stats.add(stat("合格率(合格÷全部)", BigDecimal.valueOf(passRate).setScale(1, RoundingMode.HALF_UP),
+        stats.add(stat("total", count, "number", "项", false));
+        stats.add(stat("passed", pass, "number", "项", false));
+        stats.add(stat("failed", fail, "number", "项", false));
+        stats.add(stat("conditional", conditional, "number", "项", false));
+        stats.add(stat("pendingResult", other, "number", "项", false));
+        stats.add(stat("passRate", BigDecimal.valueOf(passRate).setScale(1, RoundingMode.HALF_UP),
                 "percent", "%", false));
         return ListSummaryResponse.builder().entityType("qualityInspection").stats(stats).build();
     }
@@ -415,7 +418,7 @@ public class ListSummaryServiceImpl implements ListSummaryService {
         List<Object[]> rows = q.getResultList();
         long count = rows.stream().mapToLong(row -> ((Number) row[1]).longValue()).sum();
         List<SummaryStat> stats = new ArrayList<>();
-        stats.add(stat("共", count, "number", "条", false));
+        stats.add(stat("total", count, "number", "条", false));
         boolean multipleUnits = rows.size() > 1;
         for (Object[] row : rows) {
             String canonicalUnit = row[0] == null ? "unknown" : String.valueOf(row[0]);
@@ -425,10 +428,10 @@ public class ListSummaryServiceImpl implements ListSummaryService {
             BigDecimal completionRate = planned.signum() > 0
                     ? actual.multiply(BigDecimal.valueOf(100)).divide(planned, 1, RoundingMode.HALF_UP)
                     : BigDecimal.ZERO;
-            String suffix = multipleUnits ? "（" + displayUnit + "）" : "";
-            stats.add(stat("计划数量" + suffix, planned, "number", displayUnit, false));
-            stats.add(stat("完成数量" + suffix, actual, "number", displayUnit, false));
-            stats.add(stat("完成率" + suffix, completionRate, "percent", "%", false));
+            String groupUnit = multipleUnits ? displayUnit : null;
+            stats.add(stat("plannedQuantity", planned, "number", displayUnit, false, groupUnit));
+            stats.add(stat("completedQuantity", actual, "number", displayUnit, false, groupUnit));
+            stats.add(stat("completionRate", completionRate, "percent", "%", false, groupUnit));
         }
         return ListSummaryResponse.builder().entityType("productionPlan").stats(stats).build();
     }
@@ -485,10 +488,10 @@ public class ListSummaryServiceImpl implements ListSummaryService {
         long pending = ((Number) row[2]).longValue();
         long completed = ((Number) row[3]).longValue();
         List<SummaryStat> stats = new ArrayList<>();
-        stats.add(stat("共", count, "number", "条", false));
-        stats.add(stat("待发货", pending, "number", "条", false));
-        stats.add(stat("已完成", completed, "number", "条", false));
-        stats.add(stat("总金额", total, "currency", "¥", true));
+        stats.add(stat("total", count, "number", "条", false));
+        stats.add(stat("pendingShipment", pending, "number", "条", false));
+        stats.add(stat("completed", completed, "number", "条", false));
+        stats.add(stat("totalAmount", total, "currency", "¥", true));
         return ListSummaryResponse.builder().entityType("shipment").stats(stats).build();
     }
 
@@ -530,13 +533,42 @@ public class ListSummaryServiceImpl implements ListSummaryService {
         if (to != null) q.setParameter("dateTo", to);
     }
 
-    private static SummaryStat stat(String label, Object value, String format, String unit, boolean priceRelated) {
+    private static SummaryStat stat(String labelKey, Object value, String format, String unit, boolean priceRelated) {
+        return stat(labelKey, value, format, unit, priceRelated, null);
+    }
+
+    private static SummaryStat stat(String labelKey, Object value, String format, String unit,
+                                    boolean priceRelated, String groupUnit) {
+        String language = RequestLocaleContext.currentLanguage();
         return SummaryStat.builder()
-                .label(label)
+                .label(summaryLabel(SupportedLocale.DEFAULT, labelKey, groupUnit))
+                .localizedLabel(summaryLabel(language, labelKey, groupUnit))
                 .value(value)
                 .format(format)
                 .unit(unit)
+                .localizedUnit(summaryUnit(language, unit))
                 .canViewPrice(priceRelated)
                 .build();
+    }
+
+    private static String summaryLabel(String language, String key, String groupUnit) {
+        String label = OutputMessages.render("list-summary", language, key);
+        return groupUnit == null ? label
+                : label + OutputMessages.render("list-summary", language, "unitSuffix", summaryUnit(language, groupUnit).strip());
+    }
+
+    private static String summaryUnit(String language, String unit) {
+        String key = switch (unit) {
+            case "条" -> "unit.record";
+            case "批" -> "unit.batch";
+            case "项" -> "unit.item";
+            case "人" -> "unit.person";
+            case "盒" -> "unit.box";
+            case "箱" -> "unit.case";
+            case "片" -> "unit.slice";
+            case "未归类" -> "unit.unknown";
+            default -> null;
+        };
+        return key == null ? unit : OutputMessages.render("list-summary", language, key);
     }
 }

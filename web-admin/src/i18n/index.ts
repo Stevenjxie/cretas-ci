@@ -5,12 +5,12 @@ import { defaultLocale, effectiveLocale, supportedLocales } from './preferences'
 import { localeChain } from './localeRegistry';
 import { pseudoLocale, pseudoMessage } from './pseudoLocale';
 
-const shared = import.meta.glob<string>('../locales/*/{common,nav,validation,errors}.json', {
+const shared = import.meta.glob<string>('../locales/*/{common,nav,validation,errors,list-ui}.json', {
   eager: true, query: '?raw', import: 'default',
 });
 const modules = import.meta.glob<string>([
   '../locales/*/*.json',
-  '!../locales/*/{common,nav,validation,errors}.json',
+  '!../locales/*/{common,nav,validation,errors,list-ui}.json',
 ], { query: '?raw', import: 'default' });
 
 const loadedCatalogs = Object.fromEntries(supportedLocales.map(value => [

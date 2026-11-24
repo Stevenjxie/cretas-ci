@@ -16,6 +16,8 @@ export interface SummaryStat {
   canViewPrice?: boolean
   trend?: SummaryTrend
   trendDelta?: number
+  localizedLabel?: string
+  localizedUnit?: string
 }
 
 export interface ListSummaryPagination {

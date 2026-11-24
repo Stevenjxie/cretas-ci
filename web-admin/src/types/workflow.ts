@@ -4,6 +4,8 @@
  * backend `WorkflowStatsController` response.
  */
 
+import { useT } from '@/i18n-pilot/useT';
+
 export type WorkflowNodeStatus = 'PENDING' | 'IN_PROGRESS' | 'DONE';
 
 export type WorkflowModule =
@@ -77,15 +79,26 @@ export const BUCKET_PRIMARY_STATUS: Record<WorkflowModule, Record<string, string
   },
 };
 
-/**
- * Bucket label 中文 (toast 提示用). 跟后端 WorkflowStatsService 的 label 对齐.
- */
-export const BUCKET_LABEL: Record<WorkflowModule, Record<string, string>> = {
-  sales: { pending: '待审', in_progress: '进行中', done: '已完成' },
-  purchase: { pending: '待审', in_progress: '进行中', done: '已完成' },
-  production: { pending: '待生产', in_progress: '进行中', done: '已完成' },
-  finance: { pending: '待开票', in_progress: '待回款', done: '已收款' },
-  inventory: { pending: '需关注', in_progress: '使用中', done: '可用' },
+const orderBucketKeys = {
+  pending: 'list-ui.workflow.pending-review',
+  in_progress: 'list-ui.workflow.in-progress',
+  done: 'list-ui.workflow.done',
+};
+
+const bucketLabelKeys: Record<WorkflowModule, Readonly<Record<string, string>>> = {
+  sales: orderBucketKeys,
+  purchase: orderBucketKeys,
+  production: { ...orderBucketKeys, pending: 'list-ui.workflow.pending-production' },
+  finance: {
+    pending: 'list-ui.workflow.pending-invoice',
+    in_progress: 'list-ui.workflow.pending-payment',
+    done: 'list-ui.workflow.paid',
+  },
+  inventory: {
+    pending: 'list-ui.workflow.needs-attention',
+    in_progress: 'list-ui.workflow.in-use',
+    done: 'list-ui.workflow.available',
+  },
 };
 
 /**
@@ -100,14 +113,7 @@ export function getBucketPrimaryStatus(
   return moduleMap[bucket] ?? '';
 }
 
-/**
- * Lookup bucket → 中文 label.
- */
-export function getBucketLabel(
-  module: WorkflowModule | string,
-  bucket: string,
-): string {
-  const moduleMap = BUCKET_LABEL[module as WorkflowModule];
-  if (!moduleMap) return bucket;
-  return moduleMap[bucket] ?? bucket;
+export function getBucketLabel(module: WorkflowModule, bucket: string, fallback = bucket): string {
+  const keys = bucketLabelKeys[module];
+  return Object.hasOwn(keys, bucket) ? useT().t(keys[bucket]) : fallback;
 }

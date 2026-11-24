@@ -711,6 +711,8 @@ public class PriceFieldResponseAdvice implements ResponseBodyAdvice<Object> {
                 .canViewPrice(source.getCanViewPrice())
                 .trend(source.getTrend())
                 .trendDelta(source.getTrendDelta())
+                .localizedLabel(source.getLocalizedLabel())
+                .localizedUnit(source.getLocalizedUnit())
                 .build();
     }
 

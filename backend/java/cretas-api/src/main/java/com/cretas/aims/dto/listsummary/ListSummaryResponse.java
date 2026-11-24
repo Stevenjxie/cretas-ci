@@ -45,6 +45,9 @@ public class ListSummaryResponse {
         private String trend;
         /** Optional delta value paired with trend */
         private Number trendDelta;
+        /** Request-language equivalents. Legacy clients still receive label and unit. */
+        private String localizedLabel;
+        private String localizedUnit;
     }
 
     @Data

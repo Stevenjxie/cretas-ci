@@ -1,6 +1,7 @@
 import { mount, flushPromises } from '@vue/test-utils';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import ElementPlus from 'element-plus';
+import { i18n, loadLocaleModule } from '@/i18n';
 import type { ExternalProductionData } from '@/api/smartbi/factoryGold';
 
 // 成品出厂核算 tab (PAYieldCost = M67YieldCost.vue) 静态 import `@/utils/echarts`，
@@ -87,6 +88,27 @@ beforeEach(() => {
 function mountHub() {
   return mount(ProductionAnalysisHub, { global: { plugins: [ElementPlus] } });
 }
+
+describe('production comparison tab localization', () => {
+  it.each([
+    ['zh-CN', ['BOM用量对比', '工序投入产出对比', '人效双口径对比']],
+    ['en-US', ['BOM usage comparison', 'Input quantity vs. output quantity by production step', 'Labor productivity by two measures']],
+    ['it-IT', ['Confronto dei consumi della distinta base', 'Quantità in ingresso e quantità prodotta per fase di produzione', 'Produttività del lavoro secondo due criteri']],
+  ])('renders the three comparison tabs in %s', async (locale, expected) => {
+    await loadLocaleModule('production');
+    i18n.global.locale.value = locale;
+    mockFactoryType = 'FACTORY';
+    mockRoute.query = { tab: 'process-io' };
+    const wrapper = mountHub();
+    try {
+      await flushPromises();
+      expect(wrapper.findAll('.hub-tabs > .el-tabs__header [role="tab"]').map(tab => tab.text())).toEqual(expected);
+    } finally {
+      wrapper.unmount();
+      i18n.global.locale.value = 'zh-CN';
+    }
+  });
+});
 
 describe('生产分析 hub —— 6 个视角逐一挂载真实子页面 (LIUSHANMEN IA 收拢)', () => {
   it('默认 tab (BOM用量对比): 只有这一个子组件被真实挂载, 并调用它自己原来的接口', async () => {

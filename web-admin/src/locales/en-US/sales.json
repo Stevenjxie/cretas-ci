@@ -1,4 +1,7 @@
 {
+  "sales.customers_list.example_cold_chain": "regional cold chain distributor",
+  "sales.customers_list.example_wholesaler": "local food wholesaler",
+  "sales.customers_list.example_supermarket": "neighborhood supermarket",
   "sales.orders_list.label_117c2289a030": "All shipment statuses",
   "sales.orders_list.label_1d53c5ee4419": "Partially shipped",
   "sales.orders_list.label_31751632667a": "Partially paid",

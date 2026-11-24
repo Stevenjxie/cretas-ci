@@ -1,4 +1,7 @@
 {
+  "sales.customers_list.example_cold_chain": "distributore regionale della catena del freddo",
+  "sales.customers_list.example_wholesaler": "grossista alimentare locale",
+  "sales.customers_list.example_supermarket": "supermercato di quartiere",
   "sales.orders_list.label_117c2289a030": "Tutti gli stati di uscita",
   "sales.orders_list.label_1d53c5ee4419": "Uscita parziale",
   "sales.orders_list.label_31751632667a": "Incasso parziale",

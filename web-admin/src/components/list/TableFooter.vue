@@ -54,7 +54,8 @@ const visibleStats = computed(() =>
 )
 
 function formatValue(stat: SummaryStat): string {
-  const { value, format, unit } = stat
+  const { value, format } = stat
+  const unit = stat.localizedUnit ?? stat.unit
   if (value == null || value === '') return '—'
   const isNum = typeof value === 'number' || (typeof value === 'string' && !Number.isNaN(Number(value)))
   if (!isNum && format !== 'currency' && format !== 'percent' && format !== 'number') {
@@ -88,7 +89,7 @@ function formatValue(stat: SummaryStat): string {
       </template>
       <template v-else>
         <span v-for="(stat, i) in visibleStats" :key="`${stat.label}-${i}`" class="stat-item">
-          <span class="stat-label">{{ stat.label }}</span>
+          <span class="stat-label">{{ stat.localizedLabel ?? stat.label }}</span>
           <span class="stat-value">
             {{ formatValue(stat) }}
             <span v-if="stat.trend" :class="['trend', stat.trend]">

@@ -1,6 +1,6 @@
-import { ref, watch, type Ref } from 'vue';
+import { computed, ref, watch, type Ref } from 'vue';
 import { fetchWorkflowStats } from '@/api/workflowStats';
-import type { WorkflowModule, WorkflowStatsPayload } from '@/types/workflow';
+import { getBucketLabel, type WorkflowModule, type WorkflowStatsPayload } from '@/types/workflow';
 
 export interface UseWorkflowStatsResult {
   stats: Ref<WorkflowStatsPayload | null>;
@@ -20,20 +20,27 @@ export function useWorkflowStats(
   factoryId: Ref<string | undefined>,
   module: WorkflowModule,
 ): UseWorkflowStatsResult {
-  const stats = ref<WorkflowStatsPayload | null>(null);
+  const payload = ref<WorkflowStatsPayload | null>(null);
+  const stats = computed(() => {
+    const current = payload.value;
+    return current && {
+      ...current,
+      nodes: current.nodes?.map(node => ({ ...node, label: getBucketLabel(module, node.id, node.label) })) ?? [],
+    };
+  });
   const loading = ref(false);
   const error = ref<Error | null>(null);
 
   async function refresh(): Promise<void> {
     const id = factoryId.value;
     if (!id) {
-      stats.value = null;
+      payload.value = null;
       return;
     }
     loading.value = true;
     error.value = null;
     try {
-      stats.value = await fetchWorkflowStats(id, module);
+      payload.value = await fetchWorkflowStats(id, module);
     } catch (e) {
       error.value = e instanceof Error ? e : new Error(String(e));
     } finally {

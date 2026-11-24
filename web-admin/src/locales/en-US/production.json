@@ -1,4 +1,7 @@
 {
+  "production.analysis_tabs.bom-achievement": "BOM usage comparison",
+  "production.analysis_tabs.process-io": "Input quantity vs. output quantity by production step",
+  "production.analysis_tabs.labor-efficiency": "Labor productivity by two measures",
   "production.workflow_completeness.unnamed_process": "Unnamed production step",
   "production.workflow_completeness.whole_graph": "Entire workflow",
   "production.workflow_completeness.confirm_issues": "{count} issues found. Review them or continue. Required fields must be completed.",

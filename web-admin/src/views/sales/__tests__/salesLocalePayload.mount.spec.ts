@@ -3,6 +3,8 @@ import { flushPromises, mount, shallowMount } from '@vue/test-utils';
 import { i18n, loadLocaleModule } from '@/i18n';
 import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import SalesOrders from '../orders/list.vue';
+import Customers from '../customers/list.vue';
+import ConceptDisambiguationAlert from '@/components/common/ConceptDisambiguationAlert.vue';
 import PaymentRequests from '../payment-requests/list.vue';
 
 const io = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn() }));
@@ -49,6 +51,32 @@ const rejectReasons = [
   '金额不符', '客户信息有误', '缺少凭证', '超出预算', '不符合付款条件',
 ];
 const paymentMethods = ['BANK_TRANSFER', 'CASH', 'WECHAT', 'ALIPAY'];
+
+describe('customer example localization', () => {
+  it.each([
+    ['zh-CN', '向我们采购的下游买家（如「华东冷链商贸」「南方食品批发」「康乐超市」），用于销售订单 / 应收账款'],
+    ['en-US', 'Buyers who purchase from us (e.g. regional cold chain distributor, local food wholesaler, neighborhood supermarket), used for sales orders / accounts receivable'],
+    ['it-IT', 'Acquirenti che comprano da noi (ad es. distributore regionale della catena del freddo, grossista alimentare locale, supermercato di quartiere), per ordini di vendita / crediti verso clienti'],
+  ])('renders the original or localized example sentence in %s', async (locale, expected) => {
+    i18n.global.locale.value = locale;
+    const wrapper = shallowMount(Customers, {
+      global: {
+        stubs: {
+          ...stubs,
+          ConceptDisambiguationAlert: false,
+          UAlert: { template: '<div><span class="alert-title"><slot name="title" /></span><slot name="description" /></div>' },
+        },
+        directives: { loading: () => {} },
+      },
+    });
+    try {
+      await flushPromises();
+      expect(wrapper.getComponent(ConceptDisambiguationAlert).get('.alert-title').text()).toContain(expected);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+});
 
 describe('sales orders locale binding', () => {
   it.each(['BANK_TRANSFER', 'CASH', 'CHECK'])('keeps the quick receipt amount, notes and method %s', async (method) => {

@@ -1,0 +1,17 @@
+{
+  "list-ui.view.table": "表格",
+  "list-ui.view.grid": "卡片",
+  "list-ui.view.kanban": "看板",
+  "list-ui.view.timeline": "时间线",
+  "list-ui.view.calendar": "日历",
+  "list-ui.workflow.pending-review": "待审",
+  "list-ui.workflow.in-progress": "进行中",
+  "list-ui.workflow.done": "已完成",
+  "list-ui.workflow.pending-production": "待生产",
+  "list-ui.workflow.pending-invoice": "待开票",
+  "list-ui.workflow.pending-payment": "待回款",
+  "list-ui.workflow.paid": "已收款",
+  "list-ui.workflow.needs-attention": "需关注",
+  "list-ui.workflow.in-use": "使用中",
+  "list-ui.workflow.available": "可用"
+}

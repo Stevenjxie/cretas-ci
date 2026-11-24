@@ -5,7 +5,7 @@ import { useRoute } from 'vue-router';
 import { Grid, Files, Tickets, Clock, Calendar } from '@element-plus/icons-vue';
 import {
   type ViewMode,
-  VIEW_MODE_LABELS,
+  VIEW_MODE_LABEL_KEYS,
   DEFAULT_VIEW_MODES,
   loadViewMode,
   saveViewMode,
@@ -80,7 +80,7 @@ function handleChange(v: string | number | boolean | undefined): void {
       <el-icon :size="14" style="vertical-align: -2px; margin-right: 4px">
         <component :is="iconMap[mode]" />
       </el-icon>
-      {{ VIEW_MODE_LABELS[mode] }}
+      {{ localize(VIEW_MODE_LABEL_KEYS[mode]) }}
     </el-radio-button>
   </el-radio-group>
 </template>

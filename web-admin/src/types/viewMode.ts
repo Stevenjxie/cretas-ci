@@ -11,13 +11,13 @@
 
 export type ViewMode = 'table' | 'grid' | 'kanban' | 'timeline' | 'calendar';
 
-export const VIEW_MODE_LABELS: Record<ViewMode, string> = {
-  table: '表格',
-  grid: '卡片',
-  kanban: '看板',
-  timeline: '时间线',
-  calendar: '日历',
-};
+export const VIEW_MODE_LABEL_KEYS = {
+  table: 'list-ui.view.table',
+  grid: 'list-ui.view.grid',
+  kanban: 'list-ui.view.kanban',
+  timeline: 'list-ui.view.timeline',
+  calendar: 'list-ui.view.calendar',
+} satisfies Record<ViewMode, string>;
 
 export const VIEW_MODE_ICONS: Record<ViewMode, string> = {
   table: 'Grid',

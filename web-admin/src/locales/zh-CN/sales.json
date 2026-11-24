@@ -1,4 +1,7 @@
 {
+  "sales.customers_list.example_cold_chain": "华东冷链商贸",
+  "sales.customers_list.example_wholesaler": "南方食品批发",
+  "sales.customers_list.example_supermarket": "康乐超市",
   "sales.customers_list.action_051836569928": "编辑",
   "sales.customers_list.action_2f9daa828907": "删除",
   "sales.customers_list.action_44ce7ae909bb": "搜索",

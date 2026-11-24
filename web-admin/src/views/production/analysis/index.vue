@@ -19,6 +19,7 @@
  * '/production-analytics/yield-cost'
  */
 import { computed, ref, watch } from 'vue';
+import { useT } from '@/i18n-pilot/useT';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
 import { useExternalProduction } from '@/composables/useProductionGold';
@@ -32,6 +33,7 @@ import {
   canSeeFactoryTypeGatedTabs, canSeeProductionDataAnalysis, resolveProductionAnalysisTab,
 } from '../productionAnalysisTab';
 
+const { t } = useT();
 const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
@@ -81,13 +83,13 @@ function syncQuery(name: string | number) {
       <el-tab-pane v-if="showDataAnalysis" label="生产数据分析" name="data-analysis" lazy>
         <PAProduction />
       </el-tab-pane>
-      <el-tab-pane label="BOM用量对比" name="bom-achievement" lazy>
+      <el-tab-pane :label="t('production.analysis_tabs.bom-achievement')" name="bom-achievement" lazy>
         <BomAchievement />
       </el-tab-pane>
-      <el-tab-pane label="工序投入产出对比" name="process-io" lazy>
+      <el-tab-pane :label="t('production.analysis_tabs.process-io')" name="process-io" lazy>
         <ProcessIOComparison />
       </el-tab-pane>
-      <el-tab-pane label="人效双口径对比" name="labor-efficiency" lazy>
+      <el-tab-pane :label="t('production.analysis_tabs.labor-efficiency')" name="labor-efficiency" lazy>
         <LaborEfficiency />
       </el-tab-pane>
       <el-tab-pane v-if="showAnalyticsTabs" label="成品出厂核算" name="yield-cost" lazy>

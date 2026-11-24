@@ -1,0 +1,17 @@
+{
+  "list-ui.view.table": "Table",
+  "list-ui.view.grid": "Cards",
+  "list-ui.view.kanban": "Kanban",
+  "list-ui.view.timeline": "Timeline",
+  "list-ui.view.calendar": "Calendar",
+  "list-ui.workflow.pending-review": "Pending review",
+  "list-ui.workflow.in-progress": "In progress",
+  "list-ui.workflow.done": "Completed",
+  "list-ui.workflow.pending-production": "Awaiting production",
+  "list-ui.workflow.pending-invoice": "Awaiting invoice",
+  "list-ui.workflow.pending-payment": "Awaiting payment",
+  "list-ui.workflow.paid": "Payment received",
+  "list-ui.workflow.needs-attention": "Needs attention",
+  "list-ui.workflow.in-use": "In use",
+  "list-ui.workflow.available": "Available"
+}
