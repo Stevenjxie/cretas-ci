@@ -136,7 +136,7 @@ describe('销售侧私有状态表与后端枚举对齐（客户点名的两处�
   });
 
   it('销售付款申请：兜底走 enumLabel，且清单只有一份', () => {
-    expect(paymentPage).toContain("import { enumLabel } from '@/utils/enumDisplay'");
+    expect(paymentPage).toMatch(/import \{[^}]*\benumLabel\b[^}]*\} from '@\/utils\/enumDisplay'/);
     expect(paymentPage).toContain('enumLabel(s)');
     expect(paymentPage, '仍在把后端英文原码当兜底显示').not.toContain('return map[s] ?? s');
 

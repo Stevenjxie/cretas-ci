@@ -100,13 +100,24 @@ public class ListSummaryServiceImpl implements ListSummaryService {
 
     private ListSummaryResponse computeSalesOrderSummary(String factoryId, Map<String, Object> filter,
                                                           LocalDate from, LocalDate to) {
+        String keyword = literalKeywordPattern(filter);
         StringBuilder sql = new StringBuilder(
-                "SELECT COUNT(*), COALESCE(SUM(total_amount), 0) FROM sales_orders " +
-                "WHERE factory_id = :fid AND deleted_at IS NULL");
+                "SELECT COUNT(*), COALESCE(SUM(total_amount), 0) FROM sales_orders o");
+        sql.append(" WHERE o.factory_id = :fid AND o.deleted_at IS NULL");
+        List<Long> createdByIds = createdByFilter();
+        appendCreatedByScope(sql, createdByIds);
         appendStatusFilter(sql, filter);
-        appendDateRange(sql, "order_date", from, to);
+        appendDateRange(sql, "o.order_date", from, to);
+        if (keyword != null) {
+            sql.append(" AND (LOWER(COALESCE(o.order_number, '')) LIKE LOWER(:keyword) ESCAPE '\\'")
+                            .append(" OR EXISTS (SELECT 1 FROM customers party WHERE party.id = o.customer_id "
+                            + "AND party.factory_id = :fid AND party.deleted_at IS NULL AND LOWER(COALESCE(party.name, '')) LIKE LOWER(:keyword) ESCAPE '\\')")
+                            .append(" OR LOWER(COALESCE(o.salesperson, '')) LIKE LOWER(:keyword) ESCAPE '\\'")
+                            .append(" OR LOWER(COALESCE(o.remark, '')) LIKE LOWER(:keyword) ESCAPE '\\')");
+        }
         Query q = em.createNativeQuery(sql.toString());
-        bindParams(q, factoryId, filter, from, to);
+        bindParams(q, factoryId, filter, from, to, createdByIds);
+        if (keyword != null) q.setParameter("keyword", keyword);
         Object[] row = (Object[]) q.getSingleResult();
         long count = ((Number) row[0]).longValue();
         BigDecimal total = (BigDecimal) row[1];
@@ -123,13 +134,22 @@ public class ListSummaryServiceImpl implements ListSummaryService {
 
     private ListSummaryResponse computePurchaseOrderSummary(String factoryId, Map<String, Object> filter,
                                                              LocalDate from, LocalDate to) {
+        String keyword = literalKeywordPattern(filter);
         StringBuilder sql = new StringBuilder(
-                "SELECT COUNT(*), COALESCE(SUM(total_amount), 0) FROM purchase_orders " +
-                "WHERE factory_id = :fid AND deleted_at IS NULL");
+                "SELECT COUNT(*), COALESCE(SUM(total_amount), 0) FROM purchase_orders o");
+        sql.append(" WHERE o.factory_id = :fid AND o.deleted_at IS NULL");
+        List<Long> createdByIds = createdByFilter();
+        appendCreatedByScope(sql, createdByIds);
         appendStatusFilter(sql, filter);
-        appendDateRange(sql, "order_date", from, to);
+        appendDateRange(sql, "o.order_date", from, to);
+        if (keyword != null) {
+            sql.append(" AND (LOWER(COALESCE(o.order_number, '')) LIKE LOWER(:keyword) ESCAPE '\\'")
+                            .append(" OR EXISTS (SELECT 1 FROM suppliers party WHERE party.id = o.supplier_id "
+                            + "AND party.factory_id = :fid AND party.deleted_at IS NULL AND LOWER(COALESCE(party.name, '')) LIKE LOWER(:keyword) ESCAPE '\\'))");
+        }
         Query q = em.createNativeQuery(sql.toString());
-        bindParams(q, factoryId, filter, from, to);
+        bindParams(q, factoryId, filter, from, to, createdByIds);
+        if (keyword != null) q.setParameter("keyword", keyword);
         Object[] row = (Object[]) q.getSingleResult();
         long count = ((Number) row[0]).longValue();
         BigDecimal total = (BigDecimal) row[1];
@@ -140,6 +160,13 @@ public class ListSummaryServiceImpl implements ListSummaryService {
         stats.add(stat("totalAmount", total, "currency", "¥", true));
         stats.add(stat("averageAmount", avg, "currency", "¥", true));
         return ListSummaryResponse.builder().entityType("purchaseOrder").stats(stats).build();
+    }
+
+    private static String literalKeywordPattern(Map<String, Object> filter) {
+        Object value = filter.get("keyword");
+        if (!(value instanceof String keyword) || keyword.isBlank()) return null;
+        return "%" + keyword.trim()
+                .replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
     }
 
     // ==================== 库存 (material_batches) ====================
@@ -155,8 +182,18 @@ public class ListSummaryServiceImpl implements ListSummaryService {
         List<Long> createdByIds = createdByFilter();
         appendCreatedByScope(sql, createdByIds);
         appendStatusFilter(sql, filter);
+        String keyword = literalKeywordPattern(filter);
+        if (keyword != null) {
+            sql.append(" AND (batch_number LIKE SUBSTRING(:keyword, 2) ESCAPE '\\'")
+                    .append(" OR contract_number LIKE :keyword ESCAPE '\\'")
+                    .append(" OR supplier_batch_number LIKE :keyword ESCAPE '\\'")
+                    .append(" OR factory_number LIKE :keyword ESCAPE '\\'")
+                    .append(" OR EXISTS (SELECT 1 FROM raw_material_types mt WHERE mt.id = material_batches.material_type_id")
+                    .append(" AND mt.factory_id = :fid AND mt.deleted_at IS NULL AND mt.name LIKE :keyword ESCAPE '\\'))");
+        }
         Query q = em.createNativeQuery(sql.toString());
         bindParams(q, factoryId, filter, null, null, createdByIds);
+        if (keyword != null) q.setParameter("keyword", keyword);
         Object[] row = (Object[]) q.getSingleResult();
         long count = ((Number) row[0]).longValue();
         BigDecimal availQty = (BigDecimal) row[1];
@@ -317,6 +354,21 @@ public class ListSummaryServiceImpl implements ListSummaryService {
         if (filter.containsKey("result") && filter.get("result") != null) {
             sql.append(" AND result = :resultFilter");
         }
+        String keyword = filter.get("keyword") instanceof String value
+                ? value.replaceAll("[%_\\\\]", "").trim().toUpperCase(java.util.Locale.ROOT) : "";
+        List<String> batchNos = filter.get("batchNos") instanceof List<?> list
+                ? list.stream().filter(String.class::isInstance).map(String.class::cast)
+                      .map(String::trim).filter(value -> !value.isEmpty()).distinct().toList()
+                : List.of();
+        if (!keyword.isEmpty()) {
+            sql.append(" AND (UPPER(inspection_number) LIKE :containsKeyword OR UPPER(id) LIKE :prefixKeyword")
+                    .append(" OR EXISTS (SELECT 1 FROM production_batches b WHERE b.id = quality_inspections.production_batch_id")
+                    .append(" AND b.factory_id = :fid AND b.deleted_at IS NULL AND UPPER(b.batch_number) LIKE :containsKeyword))");
+        }
+        if (!batchNos.isEmpty()) {
+            sql.append(" AND EXISTS (SELECT 1 FROM production_batches b WHERE b.id = quality_inspections.production_batch_id")
+                    .append(" AND b.factory_id = :fid AND b.deleted_at IS NULL AND b.batch_number IN (:batchNos))");
+        }
         appendDateRange(sql, "inspection_date", from, to);
         Query q = em.createNativeQuery(sql.toString());
         q.setParameter("fid", factoryId);
@@ -325,6 +377,11 @@ public class ListSummaryServiceImpl implements ListSummaryService {
         }
         if (from != null) q.setParameter("dateFrom", from);
         if (to != null) q.setParameter("dateTo", to);
+        if (!keyword.isEmpty()) {
+            q.setParameter("containsKeyword", "%" + keyword + "%");
+            q.setParameter("prefixKeyword", keyword + "%");
+        }
+        if (!batchNos.isEmpty()) q.setParameter("batchNos", batchNos);
         Object[] row = (Object[]) q.getSingleResult();
         long count = ((Number) row[0]).longValue();
         long pass = ((Number) row[1]).longValue();

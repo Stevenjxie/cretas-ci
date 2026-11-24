@@ -18,7 +18,6 @@ import type { WorkflowPortDescriptor } from '@/api/processSheet';
 import { handleCatchError } from '@/utils/errorToast';
 import { displayProcessUnit } from '@/utils/processSheetUnits';
 import {
-  TIME_LIMIT_STATE_LABELS,
   TIME_LIMIT_STATE_TAGS,
   crossedDeadline,
   hasPartialExpiry,
@@ -26,6 +25,7 @@ import {
   remainingMinutesAt,
   remainingText,
   timeLimitBlocks,
+  timeLimitWarns,
 } from '@/utils/processTimeLimit';
 
 const props = defineProps<{
@@ -50,6 +50,20 @@ let timer: ReturnType<typeof setInterval> | null = null;
 const pausablePortIds = computed(() => new Set(props.inputPorts
   .filter((port) => port.timeLimit?.pauseCodes?.includes('COLD_STORAGE'))
   .map((port) => port.workflowPortId)));
+
+const stateLabels = {
+  NOT_STARTED: 'production.process_time_limit_panel.state_not_started',
+  START_MISSING: 'production.process_time_limit_panel.state_start_missing',
+  OK: 'production.process_time_limit_panel.state_ok',
+  WARNING: 'production.process_time_limit_panel.state_warning',
+  EXPIRED: 'production.process_time_limit_panel.state_expired',
+  RELEASED: 'production.process_time_limit_panel.state_released',
+} as const;
+function stateLabel(row: ProcessTimeLimitStatus): string {
+  return t(timeLimitWarns(row) && row.state === 'START_MISSING'
+    ? 'production.process_time_limit_panel.state_start_missing_warning'
+    : stateLabels[row.state]);
+}
 
 const targetKey = (row: ProcessTimeLimitStatus) => `${row.targetType}:${row.targetId}`;
 const rowKey = (row: ProcessTimeLimitStatus) => `${row.workflowPortId ?? ''}:${targetKey(row)}`;
@@ -218,8 +232,8 @@ defineExpose({ reload });
         <tr v-for="row in rows" :key="rowKey(row)" data-testid="time-limit-row">
           <td>{{ row.batchNumber || '—' }}</td>
           <td>
-            <el-tag :type="TIME_LIMIT_STATE_TAGS[row.state]" size="small" data-testid="time-limit-state">
-              {{ TIME_LIMIT_STATE_LABELS[row.state] }}
+            <el-tag :type="timeLimitWarns(row) ? 'warning' : TIME_LIMIT_STATE_TAGS[row.state]" size="small" data-testid="time-limit-state">
+              {{ stateLabel(row) }}
             </el-tag>
           </td>
           <td data-testid="time-limit-remaining">{{ timeText(row) ?? '—' }}</td>

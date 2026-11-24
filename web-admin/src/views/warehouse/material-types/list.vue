@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { enumLabel } from '@/utils/enumDisplay';
 import { CompatAlert, CompatButton, CompatInput, CompatInputNumber, CompatRadio, CompatRadioGroup, CompatSwitch, CompatTag, CompatTooltip } from '@/components/compat';
 
 import { CompatDialog, CompatForm, CompatFormItem, CompatOption, CompatPagination, CompatSelect, CompatTable, CompatTableColumn } from '@/components/compat';
@@ -180,6 +181,24 @@ async function loadDictionaries() {
  * ⚠️ `raw_material_types.storage_type` 是 varchar(20) 自由文本, 后端没有任何按具体值
  * 分支的逻辑(只有一个按值查询的接口), 所以并入区域名是安全的; 超长的区域名会被跳过。
  */
+const materialCategoryLabels = computed(() => ({
+  RAW_MATERIAL: t('warehouse.material_types_list.enum_raw_material'),
+  PACKAGING: t('warehouse.material_types_list.enum_packaging'),
+}));
+const materialStorageLabels = computed<Record<string, string>>(() => ({
+  DRY: t('warehouse.material_types_list.enum_dry'),
+  FRESH: t('warehouse.material_types_list.enum_fresh'),
+  FROZEN: t('warehouse.material_types_list.enum_frozen'),
+  NORMAL: t('warehouse.material_types_list.enum_normal'),
+}));
+
+function materialDictionaryLabel(value: unknown, labels: Record<string, string>): string {
+  const text = String(value ?? '').trim();
+  // Factory-defined category and storage names are data, including Chinese labels.
+  if (!text || !/^[a-z][a-z0-9_]*$/i.test(text)) return text || '—';
+  return labels[text.toUpperCase()] ?? enumLabel(text);
+}
+
 const STORAGE_TYPE_MAX_LEN = 20;
 const storageZoneNames = ref<string[]>([]);
 
@@ -190,14 +209,21 @@ function storageTypeChoices(current?: string): { value: string; label: string }[
     const v = (name || '').trim();
     if (!v || seen.has(v) || v.length > STORAGE_TYPE_MAX_LEN) return;
     seen.add(v);
-    out.push({ value: v, label: suffix ? `${v} ${suffix}` : v });
+    const label = suffix ? v : materialDictionaryLabel(v, materialStorageLabels.value);
+    out.push({ value: v, label: suffix ? label + ' ' + suffix : label });
   };
   storageTypeOptions.value.forEach((c) => push(c.enumLabel));
   MATERIAL_STORAGE_TYPE_ENUM_VALUES.forEach((v) => push(v));
   storageZoneNames.value.forEach((n) => push(n, t('warehouse.material_types_list.text_3370f9a8d806')));
   seenStorageTypes.value.forEach((v) => push(v));
   const cur = (current || '').trim();
-  if (cur && !seen.has(cur)) out.unshift({ value: cur, label: t('warehouse.material_types_list.message_2ce5c8d0bb95', { value1: String(cur) }) });
+  if (cur && !seen.has(cur)) {
+    out.unshift({
+      value: cur,
+      label: materialStorageLabels.value[cur.toUpperCase()]
+        ?? t('warehouse.material_types_list.message_2ce5c8d0bb95', { value1: cur }),
+    });
+  }
   return out;
 }
 
@@ -1652,11 +1678,15 @@ function handleSizeChange(size: number) {
             </UBadge>
           </template>
         </CompatTableColumn>
-        <CompatTableColumn prop="category" :label="t('warehouse.material_types_list.label_0d12cbd6562b')" width="120" />
+        <CompatTableColumn prop="category" :label="t('warehouse.material_types_list.label_0d12cbd6562b')" width="120">
+          <template #default="{ row }">{{ materialDictionaryLabel(row.category, materialCategoryLabels) }}</template>
+        </CompatTableColumn>
         <CompatTableColumn prop="unit" :label="t('warehouse.material_types_list.label_80b19d68b149')" width="80">
           <template #default="{ row }">{{ displayUnit(row.unit) }}</template>
         </CompatTableColumn>
-        <CompatTableColumn prop="storageType" :label="t('warehouse.material_types_list.label_b2f0fcd336bd')" width="100" />
+        <CompatTableColumn prop="storageType" :label="t('warehouse.material_types_list.label_b2f0fcd336bd')" width="100">
+          <template #default="{ row }">{{ materialDictionaryLabel(row.storageType, materialStorageLabels) }}</template>
+        </CompatTableColumn>
         <CompatTableColumn prop="shelfLifeDays" :label="t('warehouse.material_types_list.label_4d1d935843cd')" width="120">
           <template #default="{ row }">{{ row.shelfLifeDays ?? '-' }}</template>
         </CompatTableColumn>

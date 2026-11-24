@@ -373,6 +373,12 @@ async function handleLogout() {
     height: var(--header-height, 56px);
     padding: 0 12px;
   }
+  .header-right {
+    gap: 6px;
+  }
+  .header-right .header-action {
+    padding: 5px;
+  }
   .user-detail {
     display: none !important;
   }

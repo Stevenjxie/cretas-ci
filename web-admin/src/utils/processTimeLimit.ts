@@ -47,14 +47,9 @@ export function remainingText(minutes: number | null): string | null {
   return minutes === 0 ? '还剩不到 1 分钟' : `还剩 ${formatDuration(minutes)}`;
 }
 
-export const TIME_LIMIT_STATE_LABELS: Record<ProcessTimeLimitState, string> = {
-  NOT_STARTED: '还没开始计时',
-  START_MISSING: '要先登记解冻',
-  OK: '时限内',
-  WARNING: '快到时限',
-  EXPIRED: '已超时',
-  RELEASED: '已复检放行',
-};
+export function timeLimitWarns(status: Pick<ProcessTimeLimitStatus, 'state' | 'blockOnExceed'>): boolean {
+  return !timeLimitBlocks(status) && (status.state === 'EXPIRED' || status.state === 'START_MISSING');
+}
 
 export const TIME_LIMIT_STATE_TAGS: Record<ProcessTimeLimitState, 'info' | 'success' | 'warning' | 'danger'> = {
   NOT_STARTED: 'info',

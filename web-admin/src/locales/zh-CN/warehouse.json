@@ -1,4 +1,10 @@
 {
+  "warehouse.material_types_list.enum_raw_material": "原料",
+  "warehouse.material_types_list.enum_packaging": "包材",
+  "warehouse.material_types_list.enum_dry": "干货",
+  "warehouse.material_types_list.enum_fresh": "新鲜",
+  "warehouse.material_types_list.enum_frozen": "冻货",
+  "warehouse.material_types_list.enum_normal": "常温",
   "warehouse.material_types_list.action_033ed5945254": "供应商",
   "warehouse.material_types_list.action_051836569928": "编辑",
   "warehouse.material_types_list.action_1285895aeb88": "新建原料类型",

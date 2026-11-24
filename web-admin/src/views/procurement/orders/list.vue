@@ -261,9 +261,7 @@ const createdOrderId = ref('');
 const attachmentQueue = ref({ total: 0, pending: 0, failed: 0 });
 
 // U-FOOTER-1: sticky summary stats
-const summaryRequest = computed<ListSummaryRequest>(() => ({
-  filterConditions: statusFilter.value ? { status: statusFilter.value } : {},
-}));
+const summaryRequest = ref<ListSummaryRequest>({ filterConditions: {} });
 const { summary: footerSummary, loading: footerLoading, refresh: refreshFooter } = useListSummary('purchaseOrder', summaryRequest);
 
 interface ProcurementOrderItem {
@@ -881,20 +879,22 @@ onBeforeUnmount(() => { window.removeEventListener('beforeunload', handleBeforeU
 
 async function loadData() {
   if (!factoryId.value) return;
-  void refreshFooter();
   loading.value = true;
   try {
     const url = statusFilter.value
       ? `/${factoryId.value}/purchase/orders/by-status`
       : `/${factoryId.value}/purchase/orders`;
     const params: TableRow = { page: pagination.value.page, size: pagination.value.size };
-    if (statusFilter.value) params.status = statusFilter.value;
-    // 关键词(订单号/供应商名) + 订单日期由服务端过滤, 分页总数随之变化 (以前只在当前页 includes, 翻页后搜不到)
-    const kw = searchKeyword.value.trim();
-    if (kw) params.keyword = kw;
-    if (dateRange.value && dateRange.value[0] && dateRange.value[1]) {
-      params.startDate = dateRange.value[0];
-      params.endDate = dateRange.value[1];
+    const status = statusFilter.value || undefined;
+    const keyword = searchKeyword.value.trim() || undefined;
+    const [dateFrom, dateTo] = dateRange.value ?? [];
+    Object.assign(params, { status, keyword, startDate: dateFrom, endDate: dateTo });
+    const previous = summaryRequest.value;
+    if (previous.dateFrom === dateFrom && previous.dateTo === dateTo
+      && previous.filterConditions?.status === status && previous.filterConditions?.keyword === keyword) {
+      void refreshFooter();
+    } else {
+      summaryRequest.value = { filterConditions: { status, keyword }, dateFrom, dateTo };
     }
     const response = await get(url, { params });
     if (response.success && response.data) {
@@ -1716,8 +1716,8 @@ async function handleAiFill(params: TableRow) {
 
       <TableFooter
         price-gate="purchase"
-        :stats="footerSummary?.stats ?? []"
-        :loading="footerLoading"
+        :stats="loading || footerLoading ? [] : footerSummary?.stats ?? []"
+        :loading="loading || footerLoading"
         :show-export="false"
         @ai-analyze="() => ElMessage.info({ message: t('procurement.orders_list.message_6993764e4d25', { value1: String(formatSummaryForAI(footerSummary, { filter: { status: statusFilter } })) }), duration: 8000, showClose: true })"
       />

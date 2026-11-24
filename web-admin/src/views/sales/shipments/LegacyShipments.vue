@@ -90,6 +90,7 @@ const pagination = ref({ page: 1, size: 10, total: 0 });
 const customerMap = ref<Record<string, string>>({});
 const searchKeyword = ref('');
 const dateRange = ref<[string, string] | null>(null);
+const shipmentDateFilterApplied = ref(false);
 const statusFilter = ref('');
 
 // U-FOOTER-1
@@ -129,6 +130,8 @@ async function loadCustomers() {
 
 async function loadData() {
   const version = ++requestVersion;
+  const appliedDates = dateRange.value;
+  shipmentDateFilterApplied.value = Boolean(appliedDates?.[0] && appliedDates[1]);
   tableData.value = [];
   pagination.value.total = 0;
   loadError.value = '';
@@ -150,8 +153,8 @@ async function loadData() {
       // Client-side date filter (Apr 21 2026) — backend supports status
       // and keyword server-side; daterange filtered locally until backend
       // accepts startDate/endDate params.
-      if (dateRange.value && dateRange.value[0] && dateRange.value[1]) {
-        const [from, to] = dateRange.value;
+      if (appliedDates?.[0] && appliedDates[1]) {
+        const [from, to] = appliedDates;
         rows = rows.filter((r: TableRow) => {
           const d = String(r.shipmentDate || r.createdAt || '').slice(0, 10);
           return d && d >= from && d <= to;
@@ -330,15 +333,14 @@ watch(factoryId, () => {
         </el-descriptions>
       </el-dialog>
 
-      <TableFooter
-        v-if="!footerError"
+      <TableFooter v-if="!shipmentDateFilterApplied && !footerError"
         :stats="footerSummary?.stats ?? []"
         :loading="footerLoading"
         :show-export="false"
         @ai-analyze="() => ElMessage.info({ message: `AI 分析 (待接 SmartBI): 分析当前出货${formatSummaryForAI(footerSummary, { filter: { status: statusFilter } })}`, duration: 8000, showClose: true })"
       />
 
-      <el-alert v-else :title="footerError.message || '历史出货汇总加载失败'" type="error" :closable="false" />
+      <el-alert v-else-if="!shipmentDateFilterApplied && footerError" :title="footerError.message || '历史出货汇总加载失败'" type="error" :closable="false" />
 
       <el-pagination
         v-model:current-page="pagination.page"

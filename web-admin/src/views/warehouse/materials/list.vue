@@ -1522,6 +1522,14 @@ async function handleGenerateLabel(row: TableRow) {
 }
 
 .inbound-status-tabs { margin-top: 0; }
+@media (max-width: 768px) {
+  .inbound-status-tabs :deep([data-slot="list"]) { flex-wrap: wrap; }
+  .inbound-status-tabs :deep([data-slot="trigger"]) { flex: 0 0 auto; white-space: nowrap; }
+  .inbound-status-tabs :deep([data-slot="indicator"]) { display: none; }
+  .inbound-status-tabs :deep([data-slot="trigger"][data-state="active"]) {
+    box-shadow: inset 0 -2px var(--cs-primary);
+  }
+}
 .batch-toolbar { margin-top: 4px; }
 
 .summary-hint {

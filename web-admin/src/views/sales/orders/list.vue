@@ -70,7 +70,7 @@ import type { RowAction } from '@/types/rowActions';
 import { TableFooter } from '@/components/list';
 import { useListSummary } from '@/composables/useListSummary';
 import { formatSummaryForAI } from '@/utils/aiSummaryContext';
-import type { ListSummaryRequest } from '@/types/listSummary';
+import type { ListSummaryRequest, SummaryStat } from '@/types/listSummary';
 import { canonicalUnitCode, canonicalUnitCodeKeepingCount, displayUnit, mergeCanonicalUnitOptions, storageUnitCode } from '@/utils/unitPricing';
 import { displayProductSpecification } from '@/utils/productSpecification';
 import {
@@ -462,14 +462,13 @@ const hasBatchDeletable = computed(() =>
   selectedRows.value.some((r) => BATCH_DELETE_STATUSES.includes(String(r.status || '')))
 );
 
+const searchKeyword = ref('');
+const dateRange = ref<[string, string] | null>(null);
+
 // U-FOOTER-1: sticky summary stats
-const summaryRequest = computed<ListSummaryRequest>(() => ({
-  filterConditions: statusFilter.value ? { status: statusFilter.value } : {},
-}));
+const summaryRequest = ref<ListSummaryRequest>({ filterConditions: {} });
 const { summary: footerSummary, loading: footerLoading, refresh: refreshFooter } = useListSummary('salesOrder', summaryRequest);
 
-// Apr 20 Bug BR-07 fix: 客户报告"未见检索功能", 补 keyword 搜索 (订单号/客户名)
-const searchKeyword = ref('');
 const dialogVisible = ref(false);
 
 // 一级分页只表达互斥订单生命周期；出库和收款是可组合的正交筛选维度。
@@ -501,6 +500,17 @@ const visibleOrderTotal = computed(() => hasClientSideFilters.value
   ? filteredTableData.value.length
   : pagination.value.total
 );
+const salesFooterStats = computed<SummaryStat[]>(() => {
+  if (salesFooterLoading.value) return [];
+  if (!hasLocalFooterCount.value) return footerSummary.value?.stats ?? [];
+
+  return [{
+    label: t('sales.orders_list.text_76e547a8fa54'),
+    value: hasPageColumnFilters.value ? visibleRows.value.length : visibleOrderTotal.value,
+    unit: t('sales.orders_list.text_f004f1d84cf9'),
+    format: 'number',
+  }];
+});
 const displayedTableData = computed(() => {
   if (!hasClientSideFilters.value) return filteredTableData.value;
   const start = (pagination.value.page - 1) * pagination.value.size;
@@ -982,6 +992,9 @@ const PAYMENT_METHOD_ITEMS = computed<SelectItem[]>(() => [
 
 // 原 el-table 表头筛选 → 工具栏下拉: 只筛当前已加载的这一页, 不改分页总数 (与旧行为一致)。
 const columnFilters = ref({ processingMode: 'all', materialSupplyMode: 'all', invoiceStatus: 'all', status: 'all' });
+const hasPageColumnFilters = computed(() => Object.values(columnFilters.value).some(value => value !== 'all'));
+const hasLocalFooterCount = computed(() => hasClientSideFilters.value || hasPageColumnFilters.value);
+const salesFooterLoading = computed(() => loading.value || (!hasLocalFooterCount.value && footerLoading.value));
 const processingModeFilterItems = computed<SelectItem[]>(() => [{ label: t('sales.orders_list.label_bc42eb1fd3c0'), value: 'all' }, ...processingModeFilters.map((f) => ({ label: f.text, value: f.value }))]);
 const materialSupplyFilterItems = computed<SelectItem[]>(() => [{ label: t('sales.orders_list.label_4a26d97a1862'), value: 'all' }, ...materialSupplyModeFilters.map((f) => ({ label: f.text, value: f.value }))]);
 const invoiceStatusFilterItems = computed<SelectItem[]>(() => [{ label: t('sales.orders_list.label_656549bf3ef5'), value: 'all' }, ...invoiceStatusFilters.map((f) => ({ label: f.text, value: f.value }))]);
@@ -1127,7 +1140,6 @@ onBeforeUnmount(() => { window.removeEventListener('beforeunload', handleBeforeU
 
 async function loadData() {
   if (!factoryId.value) return;
-  void refreshFooter();
   loading.value = true;
   // T131 Part 3 — 每次刷新/翻页/筛选清空选择, 避免跨页 stale selection (mirror finance/adjustments).
   selectedRows.value = [];
@@ -1138,10 +1150,17 @@ async function loadData() {
     // 生命周期/出库/收款组合筛选目前由前端在已加载结果上组合；激活时扩大工作集。
     const effectiveSize = hasClientSideFilters.value ? 200 : pagination.value.size;
     const params: TableRow = { page: pagination.value.page, size: effectiveSize };
-    if (statusFilter.value) params.status = statusFilter.value;
-    // 关键词由服务端过滤 (订单号 / 客户 / 销售员 / 备注), 分页总数随之变化; 以前只在当前页 includes, 翻页后的单号搜不到
-    const kw = searchKeyword.value.trim();
-    if (kw) params.keyword = kw;
+    const status = statusFilter.value || undefined;
+    const keyword = searchKeyword.value.trim() || undefined;
+    const [dateFrom, dateTo] = dateRange.value ?? [];
+    Object.assign(params, { status, keyword, startDate: dateFrom, endDate: dateTo });
+    const previous = summaryRequest.value;
+    if (previous.dateFrom === dateFrom && previous.dateTo === dateTo
+      && previous.filterConditions?.status === status && previous.filterConditions?.keyword === keyword) {
+      void refreshFooter();
+    } else {
+      summaryRequest.value = { filterConditions: { status, keyword }, dateFrom, dateTo };
+    }
     const res = await get(url, { params });
     if (res.success && res.data) {
       const rows = res.data.content || [];
@@ -1156,6 +1175,11 @@ async function loadData() {
     }
   } catch { /* axios interceptor already displayed error toast */ }
   finally { loading.value = false; }
+}
+
+function handleOrderSearch() {
+  pagination.value.page = 1;
+  loadData();
 }
 
 function handleLifecycleTabChange() {
@@ -2291,9 +2315,11 @@ function handleSizeChange(size: number) {
 function handleRefresh() {
   statusFilter.value = '';
   searchKeyword.value = '';
+  dateRange.value = null;
   activeLifecycle.value = 'all';
   shipmentFilter.value = 'all';
   paymentFilter.value = 'all';
+  columnFilters.value = { processingMode: 'all', materialSupplyMode: 'all', invoiceStatus: 'all', status: 'all' };
   pagination.value.page = 1;
   loadData();
 }
@@ -2585,11 +2611,22 @@ function handleMergePurchase() {
 
       <div class="search-bar">
         <!-- Apr 20 Bug BR-07 fix: 加 keyword 搜索 (订单号/客户名) -->
-        <UInput v-model="searchKeyword" icon="i-lucide-search" :placeholder="t('sales.orders_list.placeholder_35ab9e7c5284')" class="w-60" data-testid="sales-order-keyword" @keyup.enter="loadData">
+        <UInput v-model="searchKeyword" icon="i-lucide-search" :placeholder="t('sales.orders_list.placeholder_35ab9e7c5284')" class="w-60" data-testid="sales-order-keyword" @keyup.enter="handleOrderSearch">
           <template v-if="searchKeyword" #trailing>
-            <UButton color="neutral" variant="link" size="xs" icon="i-lucide-x" :aria-label="t('sales.orders_list.aria_label_1ef3de06b32e')" @click="searchKeyword = ''; loadData()" />
+            <UButton color="neutral" variant="link" size="xs" icon="i-lucide-x" :aria-label="t('sales.orders_list.aria_label_1ef3de06b32e')" @click="searchKeyword = ''; handleOrderSearch()" />
           </template>
         </UInput>
+        <CompatDatePicker
+          v-model="dateRange"
+          type="daterange"
+          :range-separator="t('procurement.orders_list.range_separator_65edbf9f1c67')"
+          :start-placeholder="t('procurement.orders_list.start_placeholder_3865d3e91785')"
+          :end-placeholder="t('procurement.orders_list.end_placeholder_227208c5328e')"
+          value-format="YYYY-MM-DD"
+          style="width: min(280px, 100%)"
+          data-testid="sales-order-date-range"
+          @change="handleOrderSearch"
+        />
         <USelectMenu v-model="shipmentFilter" :items="SHIPMENT_FILTER_ITEMS" value-key="value" :search-input="false" :aria-label="t('sales.orders_list.aria_label_8773900415a5')" class="w-36" @update:model-value="handleLifecycleTabChange" />
         <USelectMenu v-model="paymentFilter" :items="PAYMENT_FILTER_ITEMS" value-key="value" :search-input="false" :aria-label="t('sales.orders_list.aria_label_935b420fa94c')" class="w-36" @update:model-value="handleLifecycleTabChange" />
         <!-- 原表头筛选 (加工方式/物料供应/开票状态/订单状态) 搬到这里: 仍只筛当前已加载这一页, 不影响分页总数 -->
@@ -2597,7 +2634,7 @@ function handleMergePurchase() {
         <USelectMenu v-if="salesColumnVisible('materialSupply')" v-model="columnFilters.materialSupplyMode" :items="materialSupplyFilterItems" value-key="value" :search-input="false" :aria-label="t('sales.orders_list.aria_label_f2ae9e6b4870')" class="w-36" data-testid="sales-filter-material-supply" />
         <USelectMenu v-if="salesColumnVisible('invoiceStatus')" v-model="columnFilters.invoiceStatus" :items="invoiceStatusFilterItems" value-key="value" :search-input="false" :aria-label="t('sales.orders_list.aria_label_568d56759cba')" class="w-36" data-testid="sales-filter-invoice-status" />
         <USelectMenu v-model="columnFilters.status" :items="orderStatusFilterItems" value-key="value" :search-input="false" :aria-label="t('sales.orders_list.aria_label_0e9d13c9ab8f')" class="w-36" data-testid="sales-filter-status" />
-        <UButton icon="i-lucide-search" @click="loadData">{{ t('sales.orders_list.action_44ce7ae909bb') }}</UButton>
+        <UButton icon="i-lucide-search" @click="handleOrderSearch">{{ t('sales.orders_list.action_44ce7ae909bb') }}</UButton>
         <UButton color="neutral" variant="outline" icon="i-lucide-rotate-ccw" @click="handleRefresh">{{ t('sales.orders_list.action_cb5d682bac3d') }}</UButton>
         <UBadge v-if="statusFilter" color="neutral" variant="soft" class="status-filter-badge">
           {{ t('sales.orders_list.text_5b23502e5684') }}{{ salesStatusLabel(statusFilter) || t('sales.orders_list.text_ec0d9bdb00a4') }}
@@ -2837,8 +2874,9 @@ function handleMergePurchase() {
       </UTable>
 
       <TableFooter
-        :stats="footerSummary?.stats ?? []"
-        :loading="footerLoading"
+        :stats="salesFooterStats"
+        :loading="salesFooterLoading"
+        :show-ai="!hasLocalFooterCount"
         :show-export="false"
         @ai-analyze="() => ElMessage.info({ message: `AI 分析 (待接 SmartBI): 分析当前销售订单${formatSummaryForAI(footerSummary, { filter: { status: statusFilter } })}`, duration: 8000, showClose: true })"
       />

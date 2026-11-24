@@ -1,4 +1,10 @@
 {
+  "warehouse.material_types_list.enum_raw_material": "Materia prima",
+  "warehouse.material_types_list.enum_packaging": "Imballaggio",
+  "warehouse.material_types_list.enum_dry": "Prodotti secchi",
+  "warehouse.material_types_list.enum_fresh": "Fresco",
+  "warehouse.material_types_list.enum_frozen": "Surgelato",
+  "warehouse.material_types_list.enum_normal": "Temperatura ambiente",
   "warehouse.storage_locations_index.label_669dd509df4c": "Ubicazioni di stoccaggio",
   "warehouse.storage_locations_index.label_a19c42ce1aa0": "Inventario in loco",
   "warehouse.storage_locations_index.label_f3ed1b30aa0c": "Planimetria del magazzino",

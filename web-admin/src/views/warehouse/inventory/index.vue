@@ -107,8 +107,12 @@ const statusFilter = ref('');
 // (低库存预警 stat is separately sourced from loadStatistics(), which is
 // intentionally factory-wide/unfiltered — see MaterialBatchServiceImpl
 // getLowStockWarnings; not affected by this filter mirror.)
+const appliedSearch = ref('');
 const summaryRequest = computed<ListSummaryRequest>(() => ({
-  filterConditions: statusFilter.value ? { status: statusFilter.value } : {},
+  filterConditions: {
+    ...(statusFilter.value ? { status: statusFilter.value } : {}),
+    ...(appliedSearch.value ? { keyword: appliedSearch.value } : {}),
+  },
 }));
 const { summary: footerSummary, loading: footerLoading } = useListSummary('inventory', summaryRequest);
 
@@ -213,7 +217,8 @@ async function loadData() {
       page: pagination.value.page,
       size: pagination.value.size,
     };
-    if (searchKeyword.value) params.keyword = searchKeyword.value;
+    appliedSearch.value = searchKeyword.value.trim();
+    if (appliedSearch.value) params.keyword = appliedSearch.value;
     if (statusFilter.value) params.status = statusFilter.value;
 
     const response = await get(`/${factoryId.value}/material-batches`, { params });

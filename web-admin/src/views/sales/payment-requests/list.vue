@@ -3,7 +3,7 @@
     <!-- 页面标题 -->
     <div class="page-header">
       <h2 class="page-title">{{ t('sales.payment_requests_list.text_3a05ab16ab6a') }}</h2>
-      <p class="page-subtitle">{{ t('sales.payment_requests_list.text_92e1c7738fd7') }}</p>
+      <p class="page-subtitle">{{ t('sales.payment_requests_list.text_e11be32d6db9') }}</p>
     </div>
 
     <!-- 过滤栏 -->
@@ -89,7 +89,7 @@
         </CompatTableColumn>
         <CompatTableColumn :label="t('sales.payment_requests_list.label_4e3c13589f98')" prop="paymentMethod" width="100">
           <template #default="{ row }">
-            {{ row.paymentMethod || '—' }}
+            {{ paymentMethodText(row.paymentMethod) }}
           </template>
         </CompatTableColumn>
         <CompatTableColumn :label="t('sales.payment_requests_list.label_6320b4a8722a')" prop="status" width="110">
@@ -104,7 +104,7 @@
             {{ formatDate(row.createdAt) }}
           </template>
         </CompatTableColumn>
-        <CompatTableColumn :label="t('sales.payment_requests_list.label_ed31fbb483ee')" width="260" fixed="right">
+        <CompatTableColumn :label="t('sales.payment_requests_list.label_ed31fbb483ee')" min-width="160">
           <template #default="{ row }">
             <!-- 提交审核：PENDING → FINANCE_REVIEW (sales:read_write) -->
             <UButton
@@ -170,7 +170,7 @@
         :closable="false"
         style="margin-bottom: 16px"
       >
-        {{ t('sales.payment_requests_list.text_3d688e907233') }}
+        {{ t('sales.payment_requests_list.text_79dfd15f9f01') }}
       </CompatAlert>
 
       <CompatForm
@@ -287,7 +287,7 @@
           <CompatDescriptionsItem :label="t('sales.payment_requests_list.label_10d91e07c599')">
             {{ currentRow.amount !== null && currentRow.amount !== undefined ? `¥${formatAmount(currentRow.amount)}` : '—' }}
           </CompatDescriptionsItem>
-          <CompatDescriptionsItem :label="t('sales.payment_requests_list.label_4e3c13589f98')">{{ currentRow.paymentMethod || '—' }}</CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('sales.payment_requests_list.label_4e3c13589f98')">{{ paymentMethodText(currentRow.paymentMethod) }}</CompatDescriptionsItem>
           <CompatDescriptionsItem :label="t('sales.payment_requests_list.label_fe1f2b577fda')" :span="2">{{ currentRow.remark || '—' }}</CompatDescriptionsItem>
         </CompatDescriptions>
       </div>
@@ -388,7 +388,7 @@
           <CompatDescriptionsItem :label="t('sales.payment_requests_list.label_10d91e07c599')">
             {{ currentRow.amount !== null && currentRow.amount !== undefined ? `¥${formatAmount(currentRow.amount)}` : '—' }}
           </CompatDescriptionsItem>
-          <CompatDescriptionsItem :label="t('sales.payment_requests_list.label_4e3c13589f98')">{{ currentRow.paymentMethod || '—' }}</CompatDescriptionsItem>
+          <CompatDescriptionsItem :label="t('sales.payment_requests_list.label_4e3c13589f98')">{{ paymentMethodText(currentRow.paymentMethod) }}</CompatDescriptionsItem>
           <CompatDescriptionsItem :label="t('sales.payment_requests_list.label_6320b4a8722a')">
             <CompatTag :type="statusTag(currentRow.status)" size="small">{{ statusLabel(currentRow.status) }}</CompatTag>
           </CompatDescriptionsItem>
@@ -422,7 +422,9 @@ import type { CompatFormInstance as FormInstance, CompatFormRules as FormRules }
 import { get, post, put } from '@/api/request'
 import { useAuthStore } from '@/store/modules/auth'
 import { usePermissionStore } from '@/store/modules/permission'
-import { enumLabel } from '@/utils/enumDisplay'
+import { enumLabel, PAYMENT_METHOD_LABELS } from '@/utils/enumDisplay'
+
+const paymentMethodText = (code: unknown) => enumLabel(code, PAYMENT_METHOD_LABELS)
 
 // ─── 类型定义 ────────────────────────────────────────────────
 /** 从 PAYMENT_REQUEST_STATUS_META 推导, 不再手写第二份(手写那份漏了 CANCELLED)。 */
@@ -877,6 +879,10 @@ onMounted(fetchData)
 .data-card {
   border-radius: 10px;
   box-shadow: 0 2px 12px rgba(27, 101, 168, 0.06);
+}
+
+.data-card :deep(th) {
+  white-space: nowrap;
 }
 
 .pagination-wrap {

@@ -106,22 +106,8 @@ function onDateChange(range: RelativeRange | null) {
 }
 
 // U-FOOTER-1
-// KPI-vs-list drift fix (2026-07): filterResult MUST be declared BEFORE this
-// computed (TDZ — see sales/shipments/list.vue Issue #716). Previously this
-// was a static `{ filterConditions: {} }` so the footer "共"/"合格"/"不合格"
-// always showed the ALL-result totals while loadData() sends
-// `result: filterResult.value` to /processing/quality/inspections — footer
-// and paginator would diverge as soon as a result filter was applied.
-// NOTE: key is "result" (not "status") — matches computeQualityInspectionSummary,
-// which reads filter.get("result") since this entity has no generic status field.
-const summaryRequest = computed<ListSummaryRequest>(() => ({
-  filterConditions: {
-    ...(filterResult.value ? { result: filterResult.value } : {}),
-  },
-}));
+const summaryRequest = ref<ListSummaryRequest>({ filterConditions: {} });
 const { summary: footerSummary, loading: footerLoading } = useListSummary('qualityInspection', summaryRequest);
-// 口径: 后端汇总的「共/合格/不合格…」数的是质检记录条数(quality_inspections 行数), 单位原为「项」,
-// 且只受结果筛选影响; 标题的条数受关键字/批次号/日期筛选。两处都是「条」, 但范围不同, 文案上区分。
 const FOOTER_LABELS: Record<string, string> = { '共': '全部记录' };
 const footerStats = computed(() => (unref(footerSummary)?.stats ?? []).map((st) => ({
   ...st,
@@ -307,6 +293,17 @@ async function loadData() {
   loading.value = true;
   const currentContext = contextRequest;
   try {
+    if (!hasBatchContext.value) {
+      summaryRequest.value = {
+        filterConditions: {
+          ...(filterResult.value ? { result: filterResult.value } : {}),
+          ...(searchKeyword.value ? { keyword: searchKeyword.value } : {}),
+          ...(batchNos.value.length ? { batchNos: [...batchNos.value] } : {}),
+        },
+        dateFrom: dateRange.value?.from,
+        dateTo: dateRange.value?.to,
+      };
+    }
     const response = await get(`/${factoryId.value}/processing/quality/inspections`, {
       params: {
         page: pagination.value.page,

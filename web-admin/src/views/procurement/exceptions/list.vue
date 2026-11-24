@@ -8,8 +8,8 @@
 
     <!-- 过滤栏 -->
     <UCard class="filter-card" >
-      <CompatRow :gutter="16" align="middle">
-        <CompatCol :span="6">
+      <CompatRow :gutter="16" align="middle" class="exception-filters">
+        <CompatCol :span="6" :xs="24">
           <CompatSelect
             v-model="filterStatus"
             placeholder="状态"
@@ -22,7 +22,7 @@
             <CompatOption label="已处理" value="RESOLVED" />
           </CompatSelect>
         </CompatCol>
-        <CompatCol :span="6">
+        <CompatCol :span="6" :xs="24">
           <CompatInput
             v-model="filterKeyword"
             placeholder="搜索供应商/PO单号"
@@ -32,7 +32,7 @@
             @keyup.enter="handleFilterChange"
           />
         </CompatCol>
-        <CompatCol :span="4">
+        <CompatCol :span="6" :xs="24" class="exception-filter-actions">
           <UButton color="primary" @click="handleFilterChange">查询</UButton>
           <UButton color="neutral" variant="outline" @click="resetFilter">重置</UButton>
         </CompatCol>
@@ -541,6 +541,10 @@ onMounted(fetchData)
   margin-bottom: 16px;
   box-shadow: 0 2px 12px rgba(27, 101, 168, 0.06);
 }
+
+.exception-filters { row-gap: 8px; }
+.exception-filter-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.exception-filter-actions :deep(button) { white-space: nowrap; }
 
 .data-card {
   border-radius: 10px;

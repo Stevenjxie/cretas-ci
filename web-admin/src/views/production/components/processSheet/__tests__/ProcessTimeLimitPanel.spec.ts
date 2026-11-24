@@ -1,5 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { defineComponent, h } from 'vue';
 import ElementPlus, { ElMessageBox } from 'element-plus';
 import {
   crossedDeadline,
@@ -48,7 +49,15 @@ const plainPort = port({ maxMinutes: 120, startEvent: 'RAW_OUTBOUND', pauseCodes
 function mountPanel(inputPorts: WorkflowPortDescriptor[] = [plainPort]) {
   return mount(Panel, {
     props: { factoryId: 'F-1', planId: 'P-1', processOrder: 2, inputPorts },
-    global: { plugins: [ElementPlus] },
+    global: {
+      plugins: [ElementPlus],
+      stubs: {
+        ElTag: defineComponent({
+          props: { type: String },
+          setup: (props, { slots }) => () => h('span', { 'data-tag-type': props.type }, slots.default?.()),
+        }),
+      },
+    },
   });
 }
 
@@ -122,6 +131,25 @@ describe('ProcessTimeLimitPanel', () => {
   afterEach(() => {
     vi.useRealTimers();
     setExplicitLocale('zh-CN');
+  });
+
+  it.each([
+    ['EXPIRED', '已超时', '已超时'],
+    ['START_MISSING', '未登记开始解冻', '要先登记解冻'],
+  ] as const)('%s 的警告档与硬拦截标签各自对应后端开关', async (stateCode, warningLabel, blockingLabel) => {
+    setExplicitLocale('zh-CN');
+    state.get.mockResolvedValue(ok([
+      status({ state: stateCode, blockOnExceed: false }),
+      status({ state: stateCode, blockOnExceed: true, targetId: 'mb-2' }),
+    ]));
+    const wrapper = mountPanel();
+    await flushPromises();
+    const [warning, blocking] = wrapper.findAll('[data-testid="time-limit-state"]');
+    expect(warning.attributes('data-tag-type')).toBe('warning');
+    expect(warning.text()).toBe(warningLabel);
+    expect(blocking.attributes('data-tag-type')).toBe('danger');
+    expect(blocking.text()).toBe(blockingLabel);
+    wrapper.unmount();
   });
 
   it('这道工序没有状态: 整块不显示', async () => {

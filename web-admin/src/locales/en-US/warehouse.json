@@ -1,4 +1,10 @@
 {
+  "warehouse.material_types_list.enum_raw_material": "Raw material",
+  "warehouse.material_types_list.enum_packaging": "Packaging",
+  "warehouse.material_types_list.enum_dry": "Dry goods",
+  "warehouse.material_types_list.enum_fresh": "Fresh",
+  "warehouse.material_types_list.enum_frozen": "Frozen",
+  "warehouse.material_types_list.enum_normal": "Ambient",
   "warehouse.storage_locations_index.label_669dd509df4c": "Storage locations",
   "warehouse.storage_locations_index.label_a19c42ce1aa0": "On-site stocktake",
   "warehouse.storage_locations_index.label_f3ed1b30aa0c": "Warehouse floor plan",

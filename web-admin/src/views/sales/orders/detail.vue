@@ -1069,7 +1069,12 @@ async function loadAssociatedProductionPlans() {
   if (!factoryId.value || !orderId.value) return;
   productionPlansLoading.value = true;
   productionPlansFailed.value = false;
-  productionPlansForbidden.value = false;
+  productionPlansForbidden.value = !permissionStore.canAccess('production');
+  if (productionPlansForbidden.value) {
+    associatedProductionPlans.value = [];
+    productionPlansLoading.value = false;
+    return;
+  }
   try {
     // 🔴 2026-08-22: 加 _silent。这是**可选区块**(关联生产计划), 本函数自己已经
     //   catch 并置 productionPlansFailed 降级, 但全局拦截器会先弹一个红框

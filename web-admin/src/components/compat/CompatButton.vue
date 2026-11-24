@@ -12,7 +12,7 @@ const variant = computed(() => props.link ? 'link' : props.text ? 'ghost' : prop
 
 <template>
   <UButton :type="nativeType ?? 'button'" :size="elementSize(size)" :color="elementColor(type)" :variant="variant"
-    :disabled="disabled" :loading="loading" :autofocus="autofocus" :class="{ 'rounded-full': round || circle }"
+    :disabled="disabled" :loading="loading" :autofocus="autofocus" class="shrink-0 whitespace-nowrap" :class="{ 'rounded-full': round || circle }"
     :icon="typeof icon === 'string' ? icon : undefined" :loading-icon="typeof loadingIcon === 'string' ? loadingIcon : undefined">
     <template v-if="(loading && typeof loadingIcon === 'object') || typeof icon === 'object' || typeof icon === 'function'" #leading>
       <component :is="loading ? (typeof loadingIcon !== 'string' && loadingIcon || undefined) : icon" v-if="!loading || loadingIcon && typeof loadingIcon !== 'string'" />
