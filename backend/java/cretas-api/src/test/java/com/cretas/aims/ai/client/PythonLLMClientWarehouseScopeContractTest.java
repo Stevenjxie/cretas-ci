@@ -1,5 +1,8 @@
 package com.cretas.aims.ai.client;
 
+import com.cretas.aims.ai.dto.ChatCompletionRequest;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import okhttp3.OkHttpClient;
 import okhttp3.mockwebserver.MockResponse;
@@ -66,17 +69,51 @@ class PythonLLMClientWarehouseScopeContractTest {
     }
 
     @Test
-    void genericVisionRetainsItsExistingTransportAndDoesNotReceiveInternalCredentials() throws Exception {
+    void genericVisionWithoutFactoryDoesNotReachHttp() {
         enqueueSuccess();
-        assertThat(client.visionChat(new byte[] {1, 2}, "image/png", "other image"))
+        assertThatThrownBy(() -> client.visionChat(null, new byte[] {1, 2}, "image/png", "other image"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(server.getRequestCount()).isZero();
+    }
+
+    @Test
+    void genericVisionUsesTheSameIsolatedTransport() throws Exception {
+        enqueueSuccess();
+        assertThat(client.visionChat(FACTORY, new byte[] {1, 2}, "image/png", "read photo"))
                 .isEqualTo("warehouse-result");
         var request = server.takeRequest(1, TimeUnit.SECONDS);
         assertThat(request).isNotNull();
-        assertThat(request.getHeader("X-Factory-Id")).isNull();
-        assertThat(request.getHeader("X-Internal-Secret")).isNull();
+        assertThat(request.getHeader("X-Factory-Id")).isEqualTo(FACTORY);
+        assertThat(request.getHeader("X-Internal-Secret")).isEqualTo(SECRET);
         assertThat(request.getBody().readUtf8()).contains("\r\nvl\r\n");
-        assertThat(applicationCalls.get()).isEqualTo(1);
-        assertThat(networkCalls.get()).isEqualTo(1);
+        assertThat(applicationCalls.get()).isZero();
+        assertThat(networkCalls.get()).isZero();
+    }
+
+    @Test
+    void generalVisionRejectsCrossTenantAndPlatformActorBeforeHttp() {
+        var factoryActor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 42L, FACTORY, "viewer");
+        try (var scope = AuthenticatedActor.trustedAsyncScope(factoryActor)) {
+            assertThatThrownBy(() -> client.visionChat("OTHER", new byte[] {1}, "image/png", "test"))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+        var platformActor = new AuthenticatedActor(AuthenticatedActorType.PLATFORM_ADMIN, 42L, "PLATFORM", "super_admin");
+        try (var scope = AuthenticatedActor.trustedAsyncScope(platformActor)) {
+            assertThatThrownBy(() -> client.visionChat(FACTORY, new byte[] {1}, "image/png", "test"))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThat(server.getRequestCount()).isZero();
+    }
+
+    @Test
+    void mediaChatWithoutATrustedFactoryDoesNotReachHttp() {
+        var request = ChatCompletionRequest.vision("vision", "read photo", "AA==");
+        assertThatThrownBy(() -> client.chatCompletion(request)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> client.chatCompletionStream(request, ignored -> {}, ignored -> {}))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> client.chatCompletionWithTools(request.getMessages(), java.util.List.of(), "auto"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(server.getRequestCount()).isZero();
     }
 
     @Test

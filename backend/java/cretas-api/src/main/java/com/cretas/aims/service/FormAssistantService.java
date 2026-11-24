@@ -268,6 +268,7 @@ public class FormAssistantService {
      */
     public OCRParseResult parseFormOCR(String imageBase64, String entityType,
                                        List<Map<String, Object>> formFields, String factoryId) {
+        requireVisionFactory(factoryId);
         if (!visionClient.isAvailable()) {
             return OCRParseResult.error("视觉AI服务未配置");
         }
@@ -285,7 +286,7 @@ public class FormAssistantService {
                     .temperature(0.3)
                     .build();
 
-            ChatCompletionResponse response = dashScopeClient.chatCompletion(request);
+            ChatCompletionResponse response = dashScopeClient.chatCompletionForVision(factoryId, request);
 
             if (response.hasError()) {
                 return OCRParseResult.error("OCR识别失败: " + response.getErrorMessage());
@@ -809,6 +810,10 @@ public class FormAssistantService {
      */
     public boolean isAvailable() {
         return dashScopeClient.isAvailable();
+    }
+
+    public void requireVisionFactory(String factoryId) {
+        visionClient.requireVisionFactory(factoryId);
     }
 
     /**

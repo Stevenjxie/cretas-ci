@@ -74,8 +74,8 @@ class WorkstationCountingTenantIsolationTest {
         assertThat(service.getWorkstationStatus("F007", WS).getStatus())
                 .isEqualTo(WorkstationCountingService.WorkstationStatus.INACTIVE);
 
-        verify(vision, never()).analyzeCompletionGesture(anyString(), any());
-        verify(vision, never()).recognizeLabel(anyString(), any(), any());
+        verify(vision, never()).analyzeCompletionGesture(anyString(), anyString(), any());
+        verify(vision, never()).recognizeLabel(anyString(), anyString(), any(), any());
         verify(stages, never()).save(any());
         // 本厂工位仍在跑、计数没动
         WorkstationCountingService.WorkstationStatusInfo own = service.getWorkstationStatus("F006", WS);

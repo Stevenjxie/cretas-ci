@@ -241,7 +241,7 @@ public class WorkstationCountingService {
         context.put("workerId", state.getWorkerId());
         context.put("factoryId", state.getFactoryId());
 
-        CompletionGestureResult gestureResult = visionClient.analyzeCompletionGesture(imageBase64, context);
+        CompletionGestureResult gestureResult = visionClient.analyzeCompletionGesture(state.getFactoryId(), imageBase64, context);
 
         if (!gestureResult.isSuccess()) {
             return CountingResult.builder()
@@ -370,7 +370,7 @@ public class WorkstationCountingService {
         context.put("factoryId", state.getFactoryId());
 
         LabelRecognitionResult result = visionClient.recognizeLabel(
-                labelImageBase64, expectedBatchId, context);
+                state.getFactoryId(), labelImageBase64, expectedBatchId, context);
 
         if (!result.isSuccess()) {
             return LabelVerifyResult.builder()

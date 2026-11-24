@@ -8,6 +8,7 @@ import com.cretas.aims.entity.inventory.SupplierDeliveryNote;
 import com.cretas.aims.entity.inventory.SupplierDeliveryNoteLine;
 import com.cretas.aims.entity.inventory.DeliveryNoteStatus;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.SupplierDeliveryOcrMessages;
 import com.cretas.aims.repository.inventory.SupplierDeliveryNoteRepository;
 import com.cretas.aims.service.inventory.SupplierDeliveryNoteService;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -87,9 +88,8 @@ public class FactorySupplierDeliveryController {
         LocalDate date = StringUtils.hasText(deliveryDate) ? LocalDate.parse(deliveryDate) : LocalDate.now();
         SupplierDeliveryNote note = service.parseAndDraft(
                 factoryId, userId, bytes, photo.getContentType(), date, supplierId);
-        return note.getOcrErrorMessage() == null
-                ? ApiResponse.success("识别完成", toDto(note))
-                : ApiResponse.success(note.getOcrErrorMessage(), toDto(note));
+        SupplierDeliveryNoteDto dto = toDto(note);
+        return ApiResponse.success(dto.getOcrErrorMessage() == null ? "识别完成" : dto.getOcrErrorMessage(), dto);
     }
 
     // ==================== 人工录入 ====================
@@ -330,7 +330,7 @@ public class FactorySupplierDeliveryController {
                 .noteNumber(n.getNoteNumber())
                 .totalAmount(n.getTotalAmount())
                 .ocrConfidence(n.getOcrConfidence())
-                .ocrErrorMessage(n.getOcrErrorMessage())
+                .ocrErrorMessage(SupplierDeliveryOcrMessages.localize(n.getOcrErrorMessage()))
                 .status(n.getStatus() != null ? n.getStatus().name() : null)
                 .postingStatus(n.getPostingStatus() != null ? n.getPostingStatus().name() : null)
                 .receiveRecordId(n.getReceiveRecordId())

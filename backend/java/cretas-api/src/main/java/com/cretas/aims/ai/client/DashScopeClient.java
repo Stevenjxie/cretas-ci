@@ -34,6 +34,10 @@ public class DashScopeClient {
         return delegate.chatCompletion(request);
     }
 
+    public ChatCompletionResponse chatCompletionForVision(String factoryId, ChatCompletionRequest request) {
+        return delegate.chatCompletionForVision(factoryId, request);
+    }
+
     public String chat(String systemPrompt, String userInput) {
         return delegate.chat(systemPrompt, userInput);
     }

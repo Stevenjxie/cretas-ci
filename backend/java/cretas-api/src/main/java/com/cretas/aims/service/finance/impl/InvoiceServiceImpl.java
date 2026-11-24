@@ -540,7 +540,7 @@ public class InvoiceServiceImpl implements InvoiceService {
         }
         try {
             DashScopeVisionClient.InvoiceParseResult result =
-                    dashScopeVisionClient.parseInvoicePdf(pdfFile.getBytes());
+                    dashScopeVisionClient.parseInvoicePdf(record.getFactoryId(), pdfFile.getBytes());
             if (result == null) {
                 record.setOcrErrorMessage("OCR 返回 null");
                 return;

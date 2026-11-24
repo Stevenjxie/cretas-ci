@@ -26,14 +26,15 @@ from __future__ import annotations
 import base64
 import json
 import logging
+from contextlib import nullcontext
 from typing import Any, AsyncIterator, Dict, List, Optional, Union
 
 from fastapi import APIRouter, Form, HTTPException, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
-from common.llm_client import EgressRedactionError
-from common.llm_router import SLOT, LLMChainExhausted, call_chain, call_chain_stream
+from common.llm_client import EgressRedactionError, _egress_factory
+from common.llm_router import SLOT, LLMChainExhausted, call_chain, call_chain_stream, is_vision_request
 from common.llm_metrics import llm_caller_context
 from common.responses import ErrorCode, error_response
 
@@ -171,29 +172,39 @@ def _redaction_blocked(exc: EgressRedactionError) -> JSONResponse:
     )
 
 
+def _missing_visual_factory() -> JSONResponse:
+    return _redaction_blocked(EgressRedactionError("NoEgressFactoryError"))
+
+
 @router.post("/chat", response_model=None)
 async def chat(req: LLMRequest) -> Union[Dict[str, Any], JSONResponse]:
     """Synchronous chat passthrough — returns complete call_chain response."""
     slot = _parse_slot(req.slot)
     _validate_tool_choice(req.tool_choice)
     payload = _build_payload(req)
-    with llm_caller_context(req.caller or "llm_api.chat"), utterance_egress():
+    visual = is_vision_request(slot, req.messages)
+    if visual and not _egress_factory():
+        return _missing_visual_factory()
+    with llm_caller_context(req.caller or "llm_api.chat"), nullcontext() if visual else utterance_egress():
         try:
             return await call_chain(slot, payload)
         except EgressRedactionError as exc:
             return _redaction_blocked(exc)
 
 
-@router.post("/chat-stream")
-async def chat_stream(req: LLMRequest) -> StreamingResponse:
+@router.post("/chat-stream", response_model=None)
+async def chat_stream(req: LLMRequest) -> Union[StreamingResponse, JSONResponse]:
     """SSE streaming chat. Each event: 'data: <json>\\n\\n'. Ends with 'data: [DONE]\\n\\n'."""
     slot = _parse_slot(req.slot)
     payload = _build_payload(req)
     _caller = req.caller or "llm_api.chat_stream"
+    visual = is_vision_request(slot, req.messages)
+    if visual and not _egress_factory():
+        return _missing_visual_factory()
 
     async def _generate() -> AsyncIterator[str]:
         try:
-            with llm_caller_context(_caller), utterance_egress():
+            with llm_caller_context(_caller), nullcontext() if visual else utterance_egress():
                 async for event in call_chain_stream(slot, payload, include_completion=True):
                     yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
         except RuntimeError as e:
@@ -225,7 +236,10 @@ async def tool_call(req: LLMRequest) -> Union[Dict[str, Any], JSONResponse]:
     slot = _parse_slot(req.slot)
     _validate_tool_choice(req.tool_choice)
     payload = _build_payload(req)
-    with llm_caller_context(req.caller or "llm_api.tool_call"), utterance_egress():
+    visual = is_vision_request(slot, req.messages)
+    if visual and not _egress_factory():
+        return _missing_visual_factory()
+    with llm_caller_context(req.caller or "llm_api.tool_call"), nullcontext() if visual else utterance_egress():
         try:
             return await call_chain(slot, payload)
         except EgressRedactionError as exc:
@@ -249,21 +263,26 @@ async def intent_classify(req: LLMRequest) -> Union[Dict[str, Any], JSONResponse
     payload = _build_payload(req)
     # Override temperature regardless of what caller sent
     payload["temperature"] = 0.1
-    with llm_caller_context(req.caller or "llm_api.intent_classify"), utterance_egress():
+    visual = is_vision_request(slot, req.messages)
+    if visual and not _egress_factory():
+        return _missing_visual_factory()
+    with llm_caller_context(req.caller or "llm_api.intent_classify"), nullcontext() if visual else utterance_egress():
         try:
             return await call_chain(slot, payload)
         except EgressRedactionError as exc:
             return _redaction_blocked(exc)
 
 
-@router.post("/vision")
+@router.post("/vision", response_model=None)
 async def vision(
     image: UploadFile,
     prompt: str = Form(...),
     slot: str = Form(default="vl"),
-) -> Dict[str, Any]:
+) -> Union[Dict[str, Any], JSONResponse]:
     """Multipart vision endpoint — encodes image to base64, calls SLOT.VL."""
     parsed_slot = _parse_slot(slot)
+    if not _egress_factory():
+        return _missing_visual_factory()
 
     # Read image bytes and encode to base64 data-URI
     image_bytes = await image.read(MAX_IMAGE_BYTES + 1)
@@ -295,6 +314,9 @@ async def vision(
         # 平面图只需要短 JSON，限制单次输出与异常计费；不影响其它拍照业务。
         payload["max_tokens"] = 2048
     with llm_caller_context("llm_api.vision"):
-        return await call_chain(parsed_slot, payload,
-                                timeout=VL_ATTEMPT_TIMEOUT_S,
-                                total_timeout=VL_TOTAL_TIMEOUT_S)
+        try:
+            return await call_chain(parsed_slot, payload,
+                                    timeout=VL_ATTEMPT_TIMEOUT_S,
+                                    total_timeout=VL_TOTAL_TIMEOUT_S)
+        except EgressRedactionError as exc:
+            return _redaction_blocked(exc)

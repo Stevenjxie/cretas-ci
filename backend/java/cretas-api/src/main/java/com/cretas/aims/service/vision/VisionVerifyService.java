@@ -73,9 +73,10 @@ public class VisionVerifyService {
         String contentType = StringUtils.hasText(request.getContentType())
                 ? request.getContentType().trim() : "image/jpeg";
 
+        pythonLLMClient.requireVisionFactory(factoryId);
         String rawText;
         try {
-            rawText = pythonLLMClient.visionChat(imageBytes, contentType, template.prompt());
+            rawText = pythonLLMClient.visionChat(factoryId, imageBytes, contentType, template.prompt());
         } catch (Exception e) {
             // 上游不可用是 502, ⛔ 不是「识别不出来」—— 两者的下一步动作完全不同
             // (一个是重试/找运维, 一个是重拍)。

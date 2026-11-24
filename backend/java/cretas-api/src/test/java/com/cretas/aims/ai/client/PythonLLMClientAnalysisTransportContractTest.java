@@ -69,17 +69,19 @@ class PythonLLMClientAnalysisTransportContractTest {
             var request = new ChatCompletionRequest();
             request.setMessages(List.of(ChatMessage.userWithImageUrl("Read this attachment", image)));
             var localClient = client(server.url("/").toString().replaceFirst("/$", ""));
-            var result = localClient.chatCompletion(request);
+            var result = localClient.chatCompletionForVision("F006", request);
 
             var sent = server.takeRequest(1, TimeUnit.SECONDS);
             assertThat(sent).isNotNull();
             var body = new ObjectMapper().readTree(sent.getBody().readUtf8());
             assertThat(body.path("slot").asText()).isEqualTo("vl");
+            assertThat(sent.getHeader("X-Factory-Id")).isEqualTo("F006");
+            assertThat(sent.getHeader("X-Internal-Secret")).isEqualTo("test-only-secret");
             assertThat(body.path("messages").toString()).contains(image);
             assertThat(result.hasError()).isTrue();
             assertThat(result.getErrorMessage()).doesNotContain("test-signature");
-            assertThat(localClient.chatCompletion(request).hasError()).isTrue();
-            assertThat(localClient.chatCompletion(request).getContent()).isEqualTo(image);
+            assertThat(localClient.chatCompletionForVision("F006", request).hasError()).isTrue();
+            assertThat(localClient.chatCompletionForVision("F006", request).getContent()).isEqualTo(image);
             assertThat(capture.list).extracting(ILoggingEvent::getFormattedMessage)
                     .anyMatch(message -> message.contains("media HTTP error"))
                     .anyMatch(message -> message.contains("[LLM_USAGE]") && message.contains("status=error"))

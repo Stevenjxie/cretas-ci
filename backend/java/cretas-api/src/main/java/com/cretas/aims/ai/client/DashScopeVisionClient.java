@@ -74,7 +74,8 @@ public class DashScopeVisionClient {
      * @param imageType   图片类型: 铭牌, 规格书, 接口图
      * @return 识别结果
      */
-    public ScaleRecognitionResult parseScaleImage(String imageBase64, String imageType) {
+    public ScaleRecognitionResult parseScaleImage(String factoryId, String imageBase64, String imageType) {
+        requireVisionFactory(factoryId);
         if (!delegate.isAvailable()) {
             return ScaleRecognitionResult.error("Python LLM 服务未配置");
         }
@@ -86,7 +87,7 @@ public class DashScopeVisionClient {
             byte[] imageBytes = Base64.getDecoder().decode(imageBase64);
 
             // 委托给 PythonLLMClient.visionChat()
-            String content = delegate.visionChat(imageBytes, "image/jpeg", prompt);
+            String content = delegate.visionChat(factoryId, imageBytes, "image/jpeg", prompt);
 
             return parseRecognitionResult(content);
 
@@ -258,6 +259,10 @@ public class DashScopeVisionClient {
         return delegate.isAvailable();
     }
 
+    public void requireVisionFactory(String factoryId) {
+        delegate.requireVisionFactory(factoryId);
+    }
+
     /**
      * 通用图片分析方法
      *
@@ -267,7 +272,8 @@ public class DashScopeVisionClient {
      * @param prompt   分析提示词
      * @return 分析结果文本
      */
-    public String analyzeImage(String imageUrl, String prompt) {
+    public String analyzeImage(String factoryId, String imageUrl, String prompt) {
+        requireVisionFactory(factoryId);
         if (!delegate.isAvailable()) {
             throw new RuntimeException("Python LLM 服务未配置");
         }
@@ -280,7 +286,7 @@ public class DashScopeVisionClient {
                 }
                 byte[] imageBytes = resp.body().bytes();
                 String contentType = resp.header("Content-Type", "image/jpeg");
-                return analyzeImage(imageBytes, contentType, prompt);
+                return analyzeImage(factoryId, imageBytes, contentType, prompt);
             }
         } catch (Exception e) {
             log.error("图片分析失败: {}", e.getClass().getSimpleName());
@@ -288,8 +294,8 @@ public class DashScopeVisionClient {
         }
     }
 
-    public String analyzeImage(byte[] imageBytes, String contentType, String prompt) {
-        return delegate.visionChat(imageBytes, contentType, prompt);
+    public String analyzeImage(String factoryId, byte[] imageBytes, String contentType, String prompt) {
+        return delegate.visionChat(factoryId, imageBytes, contentType, prompt);
     }
 
     // ==================== 摄像头告警图片分析 ====================
@@ -308,7 +314,8 @@ public class DashScopeVisionClient {
      * @param context     附加上下文 (设备名称、位置等)
      * @return 分析结果
      */
-    public CameraAlertAnalysisResult analyzeCameraAlert(String imageBase64, String eventType, Map<String, Object> context) {
+    public CameraAlertAnalysisResult analyzeCameraAlert(String factoryId, String imageBase64, String eventType, Map<String, Object> context) {
+        requireVisionFactory(factoryId);
         if (!delegate.isAvailable()) {
             return CameraAlertAnalysisResult.error("Python LLM 服务未配置");
         }
@@ -320,7 +327,7 @@ public class DashScopeVisionClient {
             byte[] imageBytes = Base64.getDecoder().decode(imageBase64);
 
             // 委托给 PythonLLMClient.visionChat()
-            String content = delegate.visionChat(imageBytes, "image/jpeg", prompt);
+            String content = delegate.visionChat(factoryId, imageBytes, "image/jpeg", prompt);
 
             return parseCameraAlertResult(content, eventType);
 
@@ -479,7 +486,8 @@ public class DashScopeVisionClient {
      * @param context     上下文信息（工位ID、工人ID等）
      * @return 识别结果
      */
-    public CompletionGestureResult analyzeCompletionGesture(String imageBase64, Map<String, Object> context) {
+    public CompletionGestureResult analyzeCompletionGesture(String factoryId, String imageBase64, Map<String, Object> context) {
+        requireVisionFactory(factoryId);
         if (!delegate.isAvailable()) {
             return CompletionGestureResult.error("Python LLM 服务未配置");
         }
@@ -491,7 +499,7 @@ public class DashScopeVisionClient {
             byte[] imageBytes = Base64.getDecoder().decode(imageBase64);
 
             // 委托给 PythonLLMClient.visionChat()
-            String content = delegate.visionChat(imageBytes, "image/jpeg", prompt);
+            String content = delegate.visionChat(factoryId, imageBytes, "image/jpeg", prompt);
 
             return parseCompletionGestureResult(content);
 
@@ -592,7 +600,8 @@ public class DashScopeVisionClient {
      * @param context         上下文信息
      * @return 识别结果
      */
-    public LabelRecognitionResult recognizeLabel(String imageBase64, String expectedBatchId, Map<String, Object> context) {
+    public LabelRecognitionResult recognizeLabel(String factoryId, String imageBase64, String expectedBatchId, Map<String, Object> context) {
+        requireVisionFactory(factoryId);
         if (!delegate.isAvailable()) {
             return LabelRecognitionResult.error("Python LLM 服务未配置");
         }
@@ -604,7 +613,7 @@ public class DashScopeVisionClient {
             byte[] imageBytes = Base64.getDecoder().decode(imageBase64);
 
             // 委托给 PythonLLMClient.visionChat()
-            String content = delegate.visionChat(imageBytes, "image/jpeg", prompt);
+            String content = delegate.visionChat(factoryId, imageBytes, "image/jpeg", prompt);
 
             return parseLabelRecognitionResult(content, expectedBatchId);
 
@@ -764,7 +773,8 @@ public class DashScopeVisionClient {
      * @param pdfBytes 发票 PDF 字节内容 (issueInvoice 入参)
      * @return 解析结果 (成功含 invoiceNumber/amount/taxAmount/totalAmount;失败含 message)
      */
-    public InvoiceParseResult parseInvoicePdf(byte[] pdfBytes) {
+    public InvoiceParseResult parseInvoicePdf(String factoryId, byte[] pdfBytes) {
+        requireVisionFactory(factoryId);
         if (pdfBytes == null || pdfBytes.length == 0) {
             return InvoiceParseResult.error("PDF 内容为空");
         }
@@ -794,7 +804,7 @@ public class DashScopeVisionClient {
         // Call vision LLM
         String llmResponse;
         try {
-            llmResponse = delegate.visionChat(pngBytes, "image/png", INVOICE_OCR_PROMPT);
+            llmResponse = delegate.visionChat(factoryId, pngBytes, "image/png", INVOICE_OCR_PROMPT);
         } catch (Exception e) {
             log.warn("发票 OCR vision 调用失败", e);
             return InvoiceParseResult.error("Vision 调用失败: " + ErrorSanitizer.sanitize(e));

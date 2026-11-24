@@ -22,6 +22,8 @@ import com.cretas.aims.service.inventory.impl.SupplierDeliveryNoteServiceImpl;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -73,6 +75,35 @@ class SupplierDeliveryNoteServiceContractTest {
     private static final String FACTORY = "F006";
     private static final byte[] PHOTO = "fake-jpeg-bytes".getBytes();
 
+    @Test
+    void missingFactoryIsRejectedBeforeHealthStorageOrDraft() {
+        doThrow(new IllegalArgumentException("missing factory")).when(visionClient).requireVisionFactory(null);
+        assertThrows(IllegalArgumentException.class, () ->
+                service.parseAndDraft(null, 1L, PHOTO, "image/jpeg", LocalDate.now(), null));
+        verify(visionClient, never()).isAvailable();
+        verifyNoInteractions(ossService, noteRepository);
+    }
+
+    @Test
+    void providerFailureStoresTheKeyForLaterTranslation() {
+        when(visionClient.isAvailable()).thenReturn(true);
+        when(visionClient.analyzeImage(eq(FACTORY), eq(PHOTO), eq("image/jpeg"), anyString()))
+                .thenThrow(new IllegalStateException("provider offline"));
+        when(noteRepository.save(any(SupplierDeliveryNote.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        var note = service.parseAndDraft(FACTORY, 1L, PHOTO, "image/jpeg", LocalDate.now(), null);
+        assertEquals("deliveryNote.ocrFailed", note.getOcrErrorMessage());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"unreadable", "{invalid json}"})
+    void invalidRecognitionStoresTheUnreadableKey(String response) {
+        when(visionClient.isAvailable()).thenReturn(true);
+        when(visionClient.analyzeImage(eq(FACTORY), eq(PHOTO), eq("image/jpeg"), anyString())).thenReturn(response);
+        when(noteRepository.save(any(SupplierDeliveryNote.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        var note = service.parseAndDraft(FACTORY, 1L, PHOTO, "image/jpeg", LocalDate.now(), null);
+        assertEquals("deliveryNote.ocrUnreadable", note.getOcrErrorMessage());
+    }
+
     // ---- 1. duplicate hash → 409 ----
     @Test
     @DisplayName("parseAndDraft 重复照片 hash 抛 409")
@@ -86,8 +117,8 @@ class SupplierDeliveryNoteServiceContractTest {
         assertEquals(409, ex.getCode());
         assertEquals("DUPLICATE_PHOTO", ex.getErrorCode());
         assertEquals("SDN-EXIST", ex.getHintTarget());
-        verify(visionClient, never()).analyzeImage(anyString(), anyString());
-        verify(visionClient, never()).analyzeImage(any(byte[].class), anyString(), anyString());
+        verify(visionClient, never()).analyzeImage(eq(FACTORY), anyString(), anyString());
+        verify(visionClient, never()).analyzeImage(eq(FACTORY), any(byte[].class), anyString(), anyString());
     }
 
     // ---- 4. vision unavailable → BusinessException ----
@@ -116,7 +147,7 @@ class SupplierDeliveryNoteServiceContractTest {
                 "\"supplier_name\":\"鑫农\",\"items\":[{\"ingredient_name\":\"猪肉\"," +
                 "\"quantity\":10,\"unit\":\"kg\",\"unit_price\":12.5,\"line_amount\":125}]," +
                 "\"total_amount\":125,\"confidence\":0.6}";
-        when(visionClient.analyzeImage(eq(PHOTO), eq("image/jpeg"), anyString())).thenReturn(json);
+        when(visionClient.analyzeImage(eq(FACTORY), eq(PHOTO), eq("image/jpeg"), anyString())).thenReturn(json);
 
         // soft-match returns a raw material type for "猪肉"
         RawMaterialType rmt = new RawMaterialType();
@@ -150,7 +181,7 @@ class SupplierDeliveryNoteServiceContractTest {
         when(ossService.isAvailable()).thenReturn(true);
         when(ossService.uploadBytes(any(), anyString(), anyString(), anyString(), anyString()))
                 .thenReturn("https://oss/x.jpg");
-        when(visionClient.analyzeImage(eq(PHOTO), eq("image/jpeg"), anyString()))
+        when(visionClient.analyzeImage(eq(FACTORY), eq(PHOTO), eq("image/jpeg"), anyString()))
                 .thenReturn("{\"items\":[],\"confidence\":0.9}");
         when(noteRepository.save(any(SupplierDeliveryNote.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
@@ -158,11 +189,12 @@ class SupplierDeliveryNoteServiceContractTest {
         var draft = service.parseAndDraft(FACTORY, 1L, PHOTO, "image/jpeg", LocalDate.now(), null);
         assertTrue(draft.getLines().isEmpty());
         assertNotNull(draft.getOcrErrorMessage(), "An empty recognition result requires manual entry");
+        assertEquals("deliveryNote.ocrEmpty", draft.getOcrErrorMessage());
         assertEquals("https://oss/x.jpg", draft.getPhotoOssUrl());
 
         org.mockito.ArgumentCaptor<String> promptCaptor = org.mockito.ArgumentCaptor.forClass(String.class);
-        verify(visionClient).analyzeImage(eq(PHOTO), eq("image/jpeg"), promptCaptor.capture());
-        verify(visionClient, never()).analyzeImage(anyString(), anyString());
+        verify(visionClient).analyzeImage(eq(FACTORY), eq(PHOTO), eq("image/jpeg"), promptCaptor.capture());
+        verify(visionClient, never()).analyzeImage(eq(FACTORY), anyString(), anyString());
         String prompt = promptCaptor.getValue();
         assertTrue(prompt.contains("物料名称"), "工厂 prompt 应含『物料名称』");
         assertFalse(prompt.contains("中餐厅供应链单据识别专家"), "工厂 prompt 不应含中餐厅措辞");

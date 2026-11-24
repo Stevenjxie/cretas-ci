@@ -285,6 +285,7 @@ public class AutoLabelRecognitionService {
             context.put("deviceName", capture.getDeviceName());
 
             LabelRecognitionResult result = visionClient.recognizeLabel(
+                    config.getFactoryId(),
                     capture.getPictureBase64(),
                     config.getDefaultBatchId(),
                     context);

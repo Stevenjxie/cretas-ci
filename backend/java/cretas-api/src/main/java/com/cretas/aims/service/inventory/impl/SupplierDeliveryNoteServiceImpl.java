@@ -3,6 +3,7 @@ package com.cretas.aims.service.inventory.impl;
 import com.cretas.aims.i18n.NotificationText;
 import com.cretas.aims.ai.client.DashScopeVisionClient;
 import com.cretas.aims.i18n.ErrorMessages;
+import com.cretas.aims.i18n.SupplierDeliveryOcrMessages;
 import com.cretas.aims.client.SupplierPriceGoldClient;
 import com.cretas.aims.dto.inventory.SupplierDeliveryNoteDto;
 import com.cretas.aims.entity.RawMaterialType;
@@ -149,6 +150,7 @@ public class SupplierDeliveryNoteServiceImpl implements SupplierDeliveryNoteServ
         if (photoBytes == null || photoBytes.length == 0) {
             throw new BusinessException(400, "照片内容为空").withHint("请重新上传清晰的送货单照片");
         }
+        visionClient.requireVisionFactory(factoryId);
         // 1. SHA-256 幂等检查 (Rule 4)
         String photoHash = sha256(photoBytes);
         var dup = noteRepository.findByFactoryIdAndPhotoHash(factoryId, photoHash);
@@ -196,10 +198,10 @@ public class SupplierDeliveryNoteServiceImpl implements SupplierDeliveryNoteServ
 
         String rawResponse;
         try {
-            rawResponse = visionClient.analyzeImage(photoBytes, contentType, resolveOcrPrompt(factoryId));
+            rawResponse = visionClient.analyzeImage(factoryId, photoBytes, contentType, resolveOcrPrompt(factoryId));
         } catch (Exception e) {
             log.warn("送货单 OCR vision 调用失败: {}", e.getClass().getSimpleName());
-            note.setOcrErrorMessage(ErrorMessages.text("deliveryNote.ocrFailed"));
+            note.setOcrErrorMessage(SupplierDeliveryOcrMessages.FAILED);
             note.setOcrConfidence(BigDecimal.ZERO);
             return noteRepository.save(note);  // 留草稿, 用户可手工补行项
         }
@@ -207,7 +209,7 @@ public class SupplierDeliveryNoteServiceImpl implements SupplierDeliveryNoteServ
         // 5. 解析 JSON
         parseOcrJsonIntoNote(note, factoryId, rawResponse);
         if (note.getLines().isEmpty() && note.getOcrErrorMessage() == null) {
-            note.setOcrErrorMessage(ErrorMessages.text("deliveryNote.ocrEmpty"));
+            note.setOcrErrorMessage(SupplierDeliveryOcrMessages.EMPTY);
             note.setOcrConfidence(BigDecimal.ZERO);
         }
         refreshPriceAnomalies(note);
@@ -222,7 +224,7 @@ public class SupplierDeliveryNoteServiceImpl implements SupplierDeliveryNoteServ
             Pattern pattern = Pattern.compile("\\{[\\s\\S]*\\}");
             Matcher matcher = pattern.matcher(rawResponse != null ? rawResponse : "");
             if (!matcher.find()) {
-                note.setOcrErrorMessage(ErrorMessages.text("deliveryNote.ocrUnreadable"));
+                note.setOcrErrorMessage(SupplierDeliveryOcrMessages.UNREADABLE);
                 note.setOcrConfidence(BigDecimal.ZERO);
                 return;
             }
@@ -263,7 +265,7 @@ public class SupplierDeliveryNoteServiceImpl implements SupplierDeliveryNoteServ
             }
         } catch (Exception e) {
             log.warn("送货单 OCR JSON 解析失败: {}", e.getClass().getSimpleName());
-            note.setOcrErrorMessage(ErrorMessages.text("deliveryNote.ocrUnreadable"));
+            note.setOcrErrorMessage(SupplierDeliveryOcrMessages.UNREADABLE);
             if (note.getOcrConfidence() == null) {
                 note.setOcrConfidence(BigDecimal.ZERO);
             }

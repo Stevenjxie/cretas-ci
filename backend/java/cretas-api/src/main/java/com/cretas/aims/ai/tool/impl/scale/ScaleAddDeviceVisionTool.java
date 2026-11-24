@@ -165,6 +165,7 @@ public class ScaleAddDeviceVisionTool extends AbstractBusinessTool {
         }
 
         // 检查视觉服务是否可用
+        visionClient.requireVisionFactory(factoryId);
         if (!visionClient.isAvailable()) {
             throw new IllegalStateException("图片识别服务未配置，请联系管理员检查 DashScope API 配置");
         }
@@ -177,7 +178,7 @@ public class ScaleAddDeviceVisionTool extends AbstractBusinessTool {
         log.debug("调用 DashScopeVisionClient 进行设备铭牌识别, imageType={}", imageType);
 
         // 调用视觉服务识别图片
-        DashScopeVisionClient.ScaleRecognitionResult visionResult = visionClient.parseScaleImage(imageBase64, imageType);
+        DashScopeVisionClient.ScaleRecognitionResult visionResult = visionClient.parseScaleImage(factoryId, imageBase64, imageType);
 
         if (!visionResult.isSuccess()) {
             log.error("图片识别失败: {}", visionResult.getMessage());

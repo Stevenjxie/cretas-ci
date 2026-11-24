@@ -518,6 +518,7 @@ public class FormAssistantController {
                 request.getImageBase64() != null ? request.getImageBase64().length() : 0);
 
         // 2. 检查 DashScope 视觉服务是否可用
+        formAssistantService.requireVisionFactory(factoryId);
         if (!formAssistantService.isAvailable()) {
             log.warn("DashScope 视觉服务不可用");
             OCRParseResponse fallback = new OCRParseResponse();

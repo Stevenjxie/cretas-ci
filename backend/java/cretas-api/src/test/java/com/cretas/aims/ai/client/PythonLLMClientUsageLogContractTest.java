@@ -77,6 +77,7 @@ class PythonLLMClientUsageLogContractTest {
 
         // Construct PythonLLMClient using the 3-arg constructor (value injection via ReflectionTestUtils)
         client = new PythonLLMClient(baseUrl, httpClient, objectMapper);
+        org.springframework.test.util.ReflectionTestUtils.setField(client, "warehouseVisionInternalSecret", "test-only-secret");
 
         // Attach a ListAppender to the client's logger so we can inspect log output
         clientLogger = (Logger) LoggerFactory.getLogger(PythonLLMClient.class);
@@ -236,7 +237,7 @@ class PythonLLMClientUsageLogContractTest {
         assertThat(warehouseRequest.getPath()).isEqualTo("/api/llm/vision");
         assertThat(warehouseRequest.getBody().readUtf8()).contains("name=\"slot\"", "warehouse_vl");
 
-        assertThat(client.visionChat(new byte[] {1, 2}, "image/png", "read image")).isEqualTo("{}");
+        assertThat(client.visionChat("F006", new byte[] {1, 2}, "image/png", "read image")).isEqualTo("{}");
         assertThat(mockServer.takeRequest().getBody().readUtf8()).contains("name=\"slot\"", "\r\nvl\r\n");
     }
 

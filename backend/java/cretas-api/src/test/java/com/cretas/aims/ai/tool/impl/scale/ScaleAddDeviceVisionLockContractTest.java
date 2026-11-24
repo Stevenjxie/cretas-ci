@@ -35,7 +35,7 @@ class ScaleAddDeviceVisionLockContractTest {
     @Test
     void recognitionCompletesBeforeMutexAndEveryEquipmentReadAndSaveAreInsideIt() throws Exception {
         when(vision.isAvailable()).thenReturn(true);
-        when(vision.parseScaleImage("mock-image", "铭牌")).thenReturn(
+        when(vision.parseScaleImage("F006", "mock-image", "铭牌")).thenReturn(
                 DashScopeVisionClient.ScaleRecognitionResult.builder().success(true).confidence(0.9).build());
         when(equipment.save(any(FactoryEquipment.class))).thenAnswer(call -> {
             FactoryEquipment row = call.getArgument(0); row.setId(17L); return row;
@@ -43,7 +43,7 @@ class ScaleAddDeviceVisionLockContractTest {
         tool.doExecute("F006", input, Map.of());
         var order = inOrder(vision, lock, equipment);
         order.verify(vision).isAvailable();
-        order.verify(vision).parseScaleImage("mock-image", "铭牌");
+        order.verify(vision).parseScaleImage("F006", "mock-image", "铭牌");
         order.verify(lock).lockFactory("F006");
         order.verify(equipment).countByFactoryId("F006");
         order.verify(equipment).existsByFactoryIdAndEquipmentCode("F006", "SCALE-0001");
@@ -53,7 +53,7 @@ class ScaleAddDeviceVisionLockContractTest {
     @Test
     void failedRecognitionDoesNotLockOrReadFactoryResourceFacts() {
         when(vision.isAvailable()).thenReturn(true);
-        when(vision.parseScaleImage("mock-image", "铭牌")).thenReturn(DashScopeVisionClient.ScaleRecognitionResult.error("test failure"));
+        when(vision.parseScaleImage("F006", "mock-image", "铭牌")).thenReturn(DashScopeVisionClient.ScaleRecognitionResult.error("test failure"));
         assertThatThrownBy(() -> tool.doExecute("F006", input, Map.of())).isInstanceOf(RuntimeException.class);
         verifyNoInteractions(lock, equipment);
     }

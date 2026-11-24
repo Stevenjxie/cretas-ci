@@ -19,6 +19,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -44,7 +45,7 @@ class IsapiAlertAnalysisCameraSwitchTest {
     void setUp() {
         vision = mock(DashScopeVisionClient.class);
         when(vision.isAvailable()).thenReturn(true);
-        when(vision.analyzeCameraAlert(anyString(), anyString(), any()))
+        when(vision.analyzeCameraAlert(eq(FACTORY), anyString(), anyString(), any()))
                 .thenReturn(CameraAlertAnalysisResult.error("stub: 模型已调用"));
         settings = mock(FactorySettingsRepository.class);
         events = mock(IsapiEventLogRepository.class);
@@ -77,7 +78,7 @@ class IsapiAlertAnalysisCameraSwitchTest {
 
         CameraAlertAnalysisResult r = service.analyzeAlert(snapshot(device(FACTORY)), device(FACTORY));
 
-        verify(vision, never()).analyzeCameraAlert(anyString(), anyString(), any());
+        verify(vision, never()).analyzeCameraAlert(eq(FACTORY), anyString(), anyString(), any());
         assertThat(r.isSuccess()).isFalse();
         assertThat(r.getMessage()).isEqualTo(IsapiAlertAnalysisService.CAMERA_AI_DISABLED_MESSAGE);
     }
@@ -88,7 +89,7 @@ class IsapiAlertAnalysisCameraSwitchTest {
 
         service.analyzeAlert(snapshot(device(FACTORY)), device(FACTORY));
 
-        verify(vision, never()).analyzeCameraAlert(anyString(), anyString(), any());
+        verify(vision, never()).analyzeCameraAlert(eq(FACTORY), anyString(), anyString(), any());
     }
 
     @Test
@@ -103,7 +104,7 @@ class IsapiAlertAnalysisCameraSwitchTest {
         service.analyzeAlert(snapshot(device("F007")), device("F007"));
 
         // 只有打开的那个厂发了一次; 另一个厂照旧不发
-        verify(vision).analyzeCameraAlert(anyString(), anyString(), any());
+        verify(vision).analyzeCameraAlert(eq(FACTORY), anyString(), anyString(), any());
     }
 
     @Test
@@ -113,15 +114,15 @@ class IsapiAlertAnalysisCameraSwitchTest {
 
         assertThat(service.reanalyzeEvent(FACTORY, 7L).getMessage())
                 .isEqualTo(IsapiAlertAnalysisService.CAMERA_AI_DISABLED_MESSAGE);
-        verify(vision, never()).analyzeCameraAlert(anyString(), anyString(), any());
+        verify(vision, never()).analyzeCameraAlert(eq(FACTORY), anyString(), anyString(), any());
 
         when(settings.findAiSettingsByFactoryId(FACTORY)).thenReturn("{\"cameraSnapshotAnalysis\":true}");
         service.reanalyzeEvent(FACTORY, 7L);
-        verify(vision).analyzeCameraAlert(anyString(), anyString(), any());
+        verify(vision).analyzeCameraAlert(eq(FACTORY), anyString(), anyString(), any());
 
         // 别厂按 URL 里自己的工厂来调, 拿不到这条事件, 也不会让它再发一次模型
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.reanalyzeEvent("F007", 7L))
                 .isInstanceOf(IllegalArgumentException.class);
-        verify(vision).analyzeCameraAlert(anyString(), anyString(), any());
+        verify(vision).analyzeCameraAlert(eq(FACTORY), anyString(), anyString(), any());
     }
 }

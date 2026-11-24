@@ -1,15 +1,21 @@
 package com.cretas.aims.ai.tool.impl.sop;
 
 import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.client.PythonLLMClient;
 import com.cretas.aims.ai.dto.ChatCompletionRequest;
 import com.cretas.aims.ai.dto.ChatCompletionResponse;
 import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.config.DashScopeConfig;
 import com.cretas.aims.event.SopUploadedEvent;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.service.OssService;
 import com.cretas.aims.service.consent.LlmEgressGuard;
 import com.cretas.aims.service.consent.ProcessSecretSampleFilter;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import okhttp3.OkHttpClient;
+import okhttp3.mockwebserver.MockResponse;
+import okhttp3.mockwebserver.MockWebServer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -20,6 +26,7 @@ import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -109,7 +116,7 @@ class SopEgressRedactionTest {
         when(vision.getContent()).thenReturn("{\"steps\":[{\"name\":\"Valid step\",\"description\":\"" + escaped
                 + "\"}],\"metadata\":{\"fileUrl\":\"" + signed + "\",\"echo\":[\"" + escaped + "\"]}}");
         ArgumentCaptor<ChatCompletionRequest> sent = ArgumentCaptor.forClass(ChatCompletionRequest.class);
-        when(llm.chatCompletion(sent.capture())).thenReturn(vision);
+        when(llm.chatCompletionForVision(eq(FACTORY), sent.capture())).thenReturn(vision);
         SopUploadedEvent upload = new SopUploadedEvent(this, FACTORY, "S1", stored, "IMAGE",
                 "SKU1", null, new com.cretas.aims.security.AuthenticatedActor(
                         com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 1L, FACTORY,
@@ -126,6 +133,31 @@ class SopEgressRedactionTest {
                 Map.of("factoryId", FACTORY, "userId", 1L, SopUploadedEvent.class.getName(), Map.of("fileUrl", stored)));
         assertThat(mapper.writeValueAsString(sent.getValue())).contains(stored).doesNotContain("test-signature");
         verifyNoMoreInteractions(oss);
+    }
+
+    @Test
+    void asyncSopOcrDoesNotTreatPlatformUploaderAsAFactoryUserWithTheSameId() throws Exception {
+        var tool = new SopParseDocumentTool();
+        wire(tool);
+        var oss = mock(OssService.class);
+        ReflectionTestUtils.setField(tool, "ossService", oss);
+        ReflectionTestUtils.setField(tool, "dashScopeConfig", new DashScopeConfig());
+        String stored = "https://media.example/F006/images/sop/example.webp";
+        when(oss.signBusinessRead(FACTORY, stored, "files/sop", "images/sop")).thenReturn(stored);
+        try (var server = new MockWebServer()) {
+            server.enqueue(new MockResponse().setBody("{\"choices\":[{\"message\":{\"content\":\"{}\"}}]}"));
+            var client = new PythonLLMClient(server.url("/").toString().replaceFirst("/$", ""),
+                    new OkHttpClient(), mapper);
+            ReflectionTestUtils.setField(client, "warehouseVisionInternalSecret", "sop-test-only");
+            ReflectionTestUtils.setField(tool, "dashScopeClient", new DashScopeClient(client));
+            var platform = new AuthenticatedActor(AuthenticatedActorType.PLATFORM_ADMIN, 1L, "PLATFORM", "super_admin");
+            var event = new SopUploadedEvent(this, FACTORY, "S1", stored, "IMAGE", "SKU1", null, platform, "sop.webp");
+            for (String fileUrl : Set.of(stored, "https://media.example/F006/images/sop/configured.png")) {
+                tool.execute(call(tool.getToolName(), Map.of("fileUrl", fileUrl, "fileType", "IMAGE")),
+                        Map.of("factoryId", FACTORY, "userId", 1L, SopUploadedEvent.class.getName(), event));
+            }
+            assertThat(server.getRequestCount()).isZero();
+        }
     }
 
     @Test

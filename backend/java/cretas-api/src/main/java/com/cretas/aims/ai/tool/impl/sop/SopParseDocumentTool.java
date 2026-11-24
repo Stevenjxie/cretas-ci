@@ -9,6 +9,7 @@ import com.cretas.aims.ai.dto.ChatMessage;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.config.DashScopeConfig;
 import com.cretas.aims.event.SopUploadedEvent;
+import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.service.OssService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.extern.slf4j.Slf4j;
@@ -132,11 +133,14 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
         Boolean forceOcr = getBoolean(params, "forceOcr", false);
         String readUrl = fileUrl;
         Object source = context.get(SopUploadedEvent.class.getName());
-        if (source instanceof SopUploadedEvent upload && factoryId.equals(upload.getFactoryId())
-                && fileUrl.equals(upload.getFileUrl())) {
-            readUrl = ossService.signBusinessRead(factoryId, fileUrl, "files/sop", "images/sop");
-            if (fileType == null || fileType.isEmpty()) {
-                fileType = upload.getFileType();
+        AuthenticatedActor uploader = null;
+        if (source instanceof SopUploadedEvent upload && factoryId.equals(upload.getFactoryId())) {
+            uploader = upload.getUploader();
+            if (fileUrl.equals(upload.getFileUrl())) {
+                readUrl = ossService.signBusinessRead(factoryId, fileUrl, "files/sop", "images/sop");
+                if (fileType == null || fileType.isEmpty()) {
+                    fileType = upload.getFileType();
+                }
             }
         }
 
@@ -150,27 +154,8 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
 
         // 根据文件类型选择解析策略
         SopParseResult result;
-        switch (fileType.toUpperCase()) {
-            case "PDF":
-                if (forceOcr) {
-                    result = parsePdfWithVision(readUrl, "用户请求强制使用OCR");
-                } else {
-                    result = parsePdfDocument(readUrl, factoryId);
-                }
-                break;
-            case "EXCEL":
-            case "XLS":
-            case "XLSX":
-                result = parseExcelDocument(readUrl);
-                break;
-            case "IMAGE":
-            case "PNG":
-            case "JPG":
-            case "JPEG":
-                result = parseImageDocument(readUrl);
-                break;
-            default:
-                throw new IllegalArgumentException("不支持的文件类型: " + fileType);
+        try (var scope = uploader == null ? null : AuthenticatedActor.trustedAsyncScope(uploader)) {
+            result = parseDocument(factoryId, readUrl, fileType, forceOcr);
         }
 
         log.info("SOP文档解析完成: 识别到 {} 个工序步骤, 解析方式: {}",
@@ -193,6 +178,16 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
                 result.getSteps().size(), result.getParseMethod()));
 
         return response;
+    }
+
+    private SopParseResult parseDocument(String factoryId, String readUrl, String fileType, boolean forceOcr) {
+        return switch (fileType.toUpperCase()) {
+            case "PDF" -> forceOcr ? parsePdfWithVision(factoryId, readUrl, "用户请求强制使用OCR")
+                    : parsePdfDocument(readUrl, factoryId);
+            case "EXCEL", "XLS", "XLSX" -> parseExcelDocument(readUrl);
+            case "IMAGE", "PNG", "JPG", "JPEG" -> parseImageDocument(factoryId, readUrl);
+            default -> throw new IllegalArgumentException("不支持的文件类型: " + fileType);
+        };
     }
 
     /**
@@ -242,13 +237,13 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
             log.error("PDF文本提取失败: {}", e.getClass().getSimpleName());
             // 尝试使用Vision AI作为备选方案
             log.info("尝试使用Vision AI解析PDF...");
-            return parsePdfWithVision(fileUrl, "PDF文本提取失败");
+            return parsePdfWithVision(factoryId, fileUrl, "PDF文本提取失败");
         }
 
         // 如果提取到的文本为空或太短，尝试Vision AI
         if (pdfText == null || pdfText.trim().length() < 10) {
             log.warn("PDF文本内容为空或太短，尝试使用Vision AI");
-            return parsePdfWithVision(fileUrl, "PDF文本内容为空或无法提取");
+            return parsePdfWithVision(factoryId, fileUrl, "PDF文本内容为空或无法提取");
         }
 
         // 2. 检测中文提取质量
@@ -259,7 +254,7 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
         // 如果中文提取质量差（乱码或无中文），使用Vision AI
         if (quality.score < 0.3) {
             log.warn("中文PDF提取质量差(score={}), 切换到Vision AI", quality.score);
-            return parsePdfWithVision(fileUrl, "中文字符提取质量差，使用OCR替代");
+            return parsePdfWithVision(factoryId, fileUrl, "中文字符提取质量差，使用OCR替代");
         }
 
         // 3. 使用AI来解析提取的文本内容
@@ -384,7 +379,7 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
      * 使用Vision AI解析PDF（作为备选方案）
      * 将PDF URL直接传递给Vision模型进行OCR识别
      */
-    private SopParseResult parsePdfWithVision(String fileUrl, String reason) {
+    private SopParseResult parsePdfWithVision(String factoryId, String fileUrl, String reason) {
         log.info("使用Vision AI解析PDF: reason={}", reason);
 
         String prompt = """
@@ -428,7 +423,7 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
                     .temperature(0.3)
                     .build();
 
-            ChatCompletionResponse response = dashScopeClient.chatCompletion(request);
+            ChatCompletionResponse response = dashScopeClient.chatCompletionForVision(factoryId, request);
 
             if (response.hasError()) {
                 log.error("Vision API 调用失败");
@@ -556,7 +551,7 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
     /**
      * 解析图片文档（通过Vision AI OCR）
      */
-    private SopParseResult parseImageDocument(String fileUrl) {
+    private SopParseResult parseImageDocument(String factoryId, String fileUrl) {
         String prompt = """
             你是一个SOP文档OCR专家。请识别图片中的SOP文档内容，提取以下信息：
             1. 工序步骤列表（按顺序）
@@ -597,7 +592,7 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
                     .temperature(0.3)
                     .build();
 
-            ChatCompletionResponse response = dashScopeClient.chatCompletion(request);
+            ChatCompletionResponse response = dashScopeClient.chatCompletionForVision(factoryId, request);
 
             if (response.hasError()) {
                 log.error("Vision API 调用失败");

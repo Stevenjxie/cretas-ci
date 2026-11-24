@@ -67,7 +67,7 @@ class VisionVerifyServiceTest {
     @Test
     @DisplayName("EAR_TAG 正向: 读出耳标号 → 归一化 → 反查命中 → matched 有值")
     void earTagHappyPathResolvesTheIndividual() {
-        when(llm.visionChat(any(), anyString(), anyString()))
+        when(llm.visionChat(eq(FACTORY), any(), anyString(), anyString()))
                 .thenReturn("{\"tagNumber\": \"118-0245\", \"confidence\": 0.92, \"notes\": null}");
         when(individuals.findByTagNumber(eq(FACTORY), eq("1180245")))
                 .thenReturn(SourceIndividualLookupResult.builder()
@@ -98,7 +98,7 @@ class VisionVerifyServiceTest {
     @Test
     @DisplayName("EAR_TAG: 读到号但库里没有 ⇒ matchCount=0 且 matched=null (⛔ 不是空对象)")
     void earTagUnmatchedIsZeroNotNull() {
-        when(llm.visionChat(any(), anyString(), anyString()))
+        when(llm.visionChat(eq(FACTORY), any(), anyString(), anyString()))
                 .thenReturn("{\"tagNumber\": \"9999999\", \"confidence\": 0.71}");
         when(individuals.findByTagNumber(eq(FACTORY), eq("9999999")))
                 .thenReturn(SourceIndividualLookupResult.builder()
@@ -115,7 +115,7 @@ class VisionVerifyServiceTest {
     @Test
     @DisplayName("🔴 EAR_TAG: 模型说读不出来(tagNumber=null) ⇒ matchCount **缺席**, 且不去查库")
     void earTagUnreadableIsNotTheSameAsUnmatched() {
-        when(llm.visionChat(any(), anyString(), anyString()))
+        when(llm.visionChat(eq(FACTORY), any(), anyString(), anyString()))
                 .thenReturn("{\"tagNumber\": null, \"confidence\": 0.12, \"notes\": \"标牌被泥遮住\"}");
 
         VisionVerifyResponse res = service.verify(FACTORY, request("EAR_TAG"));
@@ -136,7 +136,7 @@ class VisionVerifyServiceTest {
     @Test
     @DisplayName("MEAT_CUT 正向: assessmentLevel 固定 AI_PRELIMINARY, 且 markdown 围栏能剥掉")
     void meatCutAlwaysCarriesThePreliminaryStamp() {
-        when(llm.visionChat(any(), anyString(), anyString())).thenReturn("""
+        when(llm.visionChat(eq(FACTORY), any(), anyString(), anyString())).thenReturn("""
                 这是识别结果:
                 ```json
                 {"cut": "西冷", "marblingScore": 3, "foreignObjectSuspected": false,
@@ -170,7 +170,7 @@ class VisionVerifyServiceTest {
     @DisplayName("真实回放 EAR_TAG: qwen3.8-flash 的单行裸 JSON")
     void realQwen38FlashEarTagPayloadParses() {
         // 逐字来自 2026-09-15 本地冒烟(图片 md5 4dc45a41…, 合成标识牌样张)
-        when(llm.visionChat(any(), anyString(), anyString()))
+        when(llm.visionChat(eq(FACTORY), any(), anyString(), anyString()))
                 .thenReturn("{\"tagNumber\": \"1180245\", \"confidence\": 1.0, \"notes\": null}");
         when(individuals.findByTagNumber(eq(FACTORY), eq("1180245")))
                 .thenReturn(SourceIndividualLookupResult.builder()
@@ -192,7 +192,7 @@ class VisionVerifyServiceTest {
         //   ② `"cut": null` —— 模型**照 prompt 要求没有猜**。这是正确行为:
         //      键在、值是 null ⇒ 必需键检查通过, 而下游看到的是「模型说它判断不出」,
         //      ⛔ 不是「我们把它兜底成了某个部位」。
-        when(llm.visionChat(any(), anyString(), anyString())).thenReturn("""
+        when(llm.visionChat(eq(FACTORY), any(), anyString(), anyString())).thenReturn("""
                 {
                   "cut": null,
                   "marblingScore": 3,
@@ -220,7 +220,7 @@ class VisionVerifyServiceTest {
     @DisplayName("非 JSON ⇒ 抛 VisionResponseUnparseableException 并带上模型原文")
     void nonJsonResponseThrowsWithRawText() {
         String babble = "抱歉，我看不清这张图片里的内容。";
-        when(llm.visionChat(any(), anyString(), anyString())).thenReturn(babble);
+        when(llm.visionChat(eq(FACTORY), any(), anyString(), anyString())).thenReturn(babble);
 
         assertThatThrownBy(() -> service.verify(FACTORY, request("EAR_TAG")))
                 .isInstanceOf(VisionResponseUnparseableException.class)
@@ -233,7 +233,7 @@ class VisionVerifyServiceTest {
     @Test
     @DisplayName("缺 confidence ⇒ 抛解析异常, ⛔ 不补一个默认置信度")
     void missingConfidenceIsAnErrorNotADefault() {
-        when(llm.visionChat(any(), anyString(), anyString()))
+        when(llm.visionChat(eq(FACTORY), any(), anyString(), anyString()))
                 .thenReturn("{\"tagNumber\": \"1180245\"}");
 
         assertThatThrownBy(() -> service.verify(FACTORY, request("EAR_TAG")))
@@ -247,7 +247,7 @@ class VisionVerifyServiceTest {
     @Test
     @DisplayName("confidence 是字符串/null 一样算缺 —— 「有这个键」不等于「有这个读数」")
     void confidencePresentButUnusableIsStillAnError() {
-        when(llm.visionChat(any(), anyString(), anyString()))
+        when(llm.visionChat(eq(FACTORY), any(), anyString(), anyString()))
                 .thenReturn("{\"tagNumber\": \"1180245\", \"confidence\": null}");
 
         assertThatThrownBy(() -> service.verify(FACTORY, request("EAR_TAG")))
@@ -258,7 +258,7 @@ class VisionVerifyServiceTest {
     @Test
     @DisplayName("MEAT_CUT 缺 marblingScore 之外的必需键 ⇒ 解析异常, 逐个列出缺了什么")
     void meatCutMissingRequiredKeysAreListed() {
-        when(llm.visionChat(any(), anyString(), anyString()))
+        when(llm.visionChat(eq(FACTORY), any(), anyString(), anyString()))
                 .thenReturn("{\"cut\": \"西冷\", \"confidence\": 0.5}");
 
         assertThatThrownBy(() -> service.verify(FACTORY, request("MEAT_CUT")))
@@ -279,13 +279,13 @@ class VisionVerifyServiceTest {
                 .hasMessageContaining("MEAT_CUT");
 
         // 模板不认识就不该打上游 —— 省一次 VL 调用, 也让 400 与 502 不会混淆。
-        verify(llm, never()).visionChat(any(), anyString(), anyString());
+        verify(llm, never()).visionChat(eq(FACTORY), any(), anyString(), anyString());
     }
 
     @Test
     @DisplayName("上游异常 ⇒ 502 「服务不可用」, ⛔ 不伪装成「识别失败」")
     void upstreamFailureIs502NotAParseError() {
-        when(llm.visionChat(any(), anyString(), anyString()))
+        when(llm.visionChat(eq(FACTORY), any(), anyString(), anyString()))
                 .thenThrow(new RuntimeException("connect timed out"));
 
         assertThatThrownBy(() -> service.verify(FACTORY, request("EAR_TAG")))
@@ -296,7 +296,7 @@ class VisionVerifyServiceTest {
     @Test
     @DisplayName("data: 前缀会被剥掉, 传给 VL 的是解码后的字节 + contentType")
     void dataUrlPrefixIsStrippedBeforeCallingTheModel() {
-        when(llm.visionChat(any(), anyString(), anyString()))
+        when(llm.visionChat(eq(FACTORY), any(), anyString(), anyString()))
                 .thenReturn("{\"tagNumber\": null, \"confidence\": 0.1}");
 
         VisionVerifyRequest req = request("EAR_TAG");
@@ -306,7 +306,7 @@ class VisionVerifyServiceTest {
 
         ArgumentCaptor<byte[]> bytes = ArgumentCaptor.forClass(byte[].class);
         ArgumentCaptor<String> ct = ArgumentCaptor.forClass(String.class);
-        verify(llm).visionChat(bytes.capture(), ct.capture(), anyString());
+        verify(llm).visionChat(eq(FACTORY), bytes.capture(), ct.capture(), anyString());
         assertThat(new String(bytes.getValue(), StandardCharsets.UTF_8)).isEqualTo("fake-jpeg-bytes");
         assertThat(ct.getValue()).isEqualTo("image/png");
     }
@@ -320,7 +320,7 @@ class VisionVerifyServiceTest {
         assertThatThrownBy(() -> service.verify(FACTORY, req))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("Base64");
-        verify(llm, never()).visionChat(any(), anyString(), anyString());
+        verify(llm, never()).visionChat(eq(FACTORY), any(), anyString(), anyString());
     }
 
     private static VisionVerifyRequest request(String templateCode) {

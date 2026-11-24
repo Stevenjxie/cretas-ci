@@ -1,5 +1,6 @@
 package com.cretas.aims.service.inventory;
 
+import com.cretas.aims.ai.client.DashScopeVisionClient;
 import com.cretas.aims.entity.inventory.SupplierDeliveryNote;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.inventory.SupplierDeliveryNoteRepository;
@@ -19,6 +20,7 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 class SupplierPhotoTenantScopeContractTest {
     @Mock SupplierDeliveryNoteRepository repository;
+    @Mock DashScopeVisionClient visionClient;
     @InjectMocks SupplierDeliveryNoteServiceImpl service;
 
     @Test
@@ -35,5 +37,7 @@ class SupplierPhotoTenantScopeContractTest {
                 });
         verify(repository).findByFactoryIdAndPhotoHash(eq("F006"), anyString());
         verifyNoMoreInteractions(repository);
+        verify(visionClient).requireVisionFactory("F006");
+        verifyNoMoreInteractions(visionClient);
     }
 }

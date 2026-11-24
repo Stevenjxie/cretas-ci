@@ -75,6 +75,11 @@ public class IsapiAlertAnalysisService {
             log.info("本厂未开启摄像头抓拍 AI 识别, 不发给模型: eventId={}, factoryId={}", eventLog.getId(), factoryId);
             return CameraAlertAnalysisResult.error(CAMERA_AI_DISABLED_MESSAGE);
         }
+        try {
+            visionClient.requireVisionFactory(factoryId);
+        } catch (IllegalArgumentException | IllegalStateException invalidScope) {
+            return CameraAlertAnalysisResult.error(invalidScope.getMessage());
+        }
 
         // 检查是否有图片数据
         byte[] pictureData = eventLog.getPictureData();
@@ -121,6 +126,7 @@ public class IsapiAlertAnalysisService {
 
         // 调用 AI 分析
         CameraAlertAnalysisResult result = visionClient.analyzeCameraAlert(
+                factoryId,
                 imageBase64,
                 eventLog.getEventType(),
                 context

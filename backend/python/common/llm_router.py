@@ -71,6 +71,8 @@ import httpx
 
 from common.llm_client import (
     EgressRedactionError,
+    _egress_all_factories,
+    _egress_factory,
     current_egress_tokens,
     get_decision_http_client,
     get_llm_http_client,
@@ -2757,6 +2759,32 @@ async def text_with_finish_reason(generate: Awaitable[str]) -> Tuple[str, Option
         _finish_reason_observer.reset(token)
 
 
+_MEDIA_TYPES = frozenset({
+    "image_url", "video_url", "audio_url", "input_audio",
+    "input_image", "input_video", "file", "input_file",
+})
+
+
+def is_vision_request(slot: SLOT, messages: List[Any]) -> bool:
+    return slot in (SLOT.VL, SLOT.WAREHOUSE_VL) or any(
+        isinstance(part, dict) and isinstance(part.get("type"), str) and part["type"] in _MEDIA_TYPES
+        for message in messages
+        if isinstance(message, dict) and isinstance(message.get("content"), list)
+        for part in message["content"]
+    )
+
+
+def _require_vision_factory(slot: SLOT, payload: Dict[str, Any]) -> None:
+    # Public manual chat and authenticated internal callers can already have
+    # all-factory redaction enabled. The /api/llm endpoints check their own tenant.
+    if (
+        is_vision_request(slot, payload.get("messages") or [])
+        and not _egress_factory()
+        and not _egress_all_factories.get()
+    ):
+        raise EgressRedactionError("NoEgressFactoryError")
+
+
 async def call_chain(
     slot: SLOT,
     payload: Dict[str, Any],
@@ -2770,6 +2798,7 @@ async def call_chain(
 ) -> Dict[str, Any]:
     """见 ``_call_chain_attempts``。先查好本厂工艺保密产品名 (在每次尝试的超时之外, 库慢不会被当成供应商超时
     去熔断健康的供应商; 换下一家重试也不再查库); 查不了抛 EgressRedactionError, 一个字节都不发。"""
+    _require_vision_factory(slot, payload)
     names_token = await prefetch_names_for_request()
     try:
         body = await _call_chain_attempts(slot, payload, chain, timeout, total_timeout,
@@ -3474,6 +3503,7 @@ async def call_chain_stream(
     include_completion: bool = False,
 ) -> AsyncIterator[Dict[str, Any]]:
     """见 ``_call_chain_stream_attempts``; 与 ``call_chain`` 一样先查好保密产品名, 查不了就不发。"""
+    _require_vision_factory(slot, payload)
     names_token = await prefetch_names_for_request()
     try:
         async for event in _call_chain_stream_attempts(

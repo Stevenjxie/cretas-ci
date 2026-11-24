@@ -9,16 +9,109 @@ from __future__ import annotations
 import io
 from unittest import mock
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from auth_middleware import ALL_FACTORIES_EGRESS_PREFIXES, JWTAuthMiddleware
+from common.llm_client import EgressRedactionError, _egress_factory
+from common.llm_redactor import _egress_detect_names
 import llm.api.endpoints as endpoints
 
+INTERNAL_HEADERS = {"X-Internal-Secret": "vision-test-only", "X-Factory-Id": "F006"}
 
-def _client() -> TestClient:
+
+@pytest.fixture(autouse=True)
+def internal_auth(monkeypatch):
+    monkeypatch.setenv("INTERNAL_API_SECRET", INTERNAL_HEADERS["X-Internal-Secret"])
+
+
+def _client(headers=None) -> TestClient:
     app = FastAPI()
+    app.add_middleware(JWTAuthMiddleware, jwt_secret="", enabled=True)
     app.include_router(endpoints.router, prefix="/api/llm")
-    return TestClient(app, raise_server_exceptions=False)
+    return TestClient(app, headers=headers, raise_server_exceptions=False)
+
+
+def test_llm_visual_routes_are_outside_public_all_factories_mode() -> None:
+    for path in ("/api/llm/vision", "/api/llm/chat"):
+        assert not path.startswith(ALL_FACTORIES_EGRESS_PREFIXES)
+
+
+def test_vision_rejects_missing_factory_even_for_internal_calls() -> None:
+    for headers in (
+        {},
+        {"X-Factory-Id": "F006"},
+        {"X-Internal-Secret": "vision-test-only"},
+        {"X-Internal-Secret": "vision-test-only", "X-Factory-Id": "PLATFORM"},
+    ):
+        with mock.patch.object(endpoints, "call_chain", return_value={}) as call:
+            with _client(headers) as client:
+                response = client.post(
+                    "/api/llm/vision",
+                    files={"image": ("tag.jpg", b"test", "image/jpeg")},
+                    data={"prompt": "read label"},
+                )
+            assert response.status_code == 503, response.text
+            assert response.json()["data"]["reason"] == "EGRESS_REDACTION_FAILED"
+            call.assert_not_awaited()
+
+
+@pytest.mark.parametrize("route", ["chat", "chat-stream", "tool-call", "intent-classify"])
+@pytest.mark.parametrize("media_type", ["image_url", "input_image", "input_file"])
+@pytest.mark.parametrize("headers", [{}, {"X-Internal-Secret": INTERNAL_HEADERS["X-Internal-Secret"]}])
+def test_json_media_requires_a_verified_factory(route, media_type, headers) -> None:
+    stream_calls = []
+
+    async def stream(*_args, **_kwargs):
+        stream_calls.append(1)
+        yield {"type": "delta", "text": "stub"}
+
+    with mock.patch.object(endpoints, "call_chain", return_value={}) as call, \
+            mock.patch.object(endpoints, "call_chain_stream", stream):
+        with _client(headers) as client:
+            response = client.post("/api/llm/" + route, json={
+                "messages": [{"role": "user", "content": [
+                    {"type": media_type, "image_url": {"url": "data:image/png;base64,AA=="}},
+                ]}],
+            })
+    assert response.status_code == 503, response.text
+    assert response.json()["data"]["reason"] == "EGRESS_REDACTION_FAILED"
+    call.assert_not_awaited()
+    assert stream_calls == []
+
+
+def test_json_vision_and_text_keep_separate_egress_modes() -> None:
+    seen = []
+
+    async def fake_call_chain(slot, payload):
+        seen.append((slot, _egress_factory(), _egress_detect_names.get()))
+        return {}
+
+    with mock.patch.object(endpoints, "call_chain", fake_call_chain):
+        with _client(INTERNAL_HEADERS) as client:
+            for message in (
+                "read label",
+                [{"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}}],
+            ):
+                response = client.post("/api/llm/chat", json={
+                    "messages": [{"role": "user", "content": message}],
+                })
+                assert response.status_code == 200, response.text
+
+    assert seen == [(endpoints.SLOT.CHAT, "F006", False), (endpoints.SLOT.CHAT, "F006", True)]
+
+
+def test_vision_reports_redaction_failure_instead_of_unhandled_500() -> None:
+    with mock.patch.object(endpoints, "call_chain", side_effect=EgressRedactionError("lookup failed")):
+        with _client(INTERNAL_HEADERS) as client:
+            response = client.post(
+                "/api/llm/vision",
+                files={"image": ("tag.jpg", b"test", "image/jpeg")},
+                data={"prompt": "read label"},
+            )
+    assert response.status_code == 503, response.text
+    assert response.json()["data"]["reason"] == "EGRESS_REDACTION_FAILED"
 
 
 def test_vision_endpoint_passes_attempt_and_total_budget_to_call_chain() -> None:
@@ -30,7 +123,7 @@ def test_vision_endpoint_passes_attempt_and_total_budget_to_call_chain() -> None
         return {"choices": [{"message": {"content": "{}"}}]}
 
     with mock.patch.object(endpoints, "call_chain", fake_call_chain):
-        resp = _client().post(
+        resp = _client(INTERNAL_HEADERS).post(
             "/api/llm/vision",
             files={"image": ("tag.jpg", io.BytesIO(bytes([0xFF, 0xD8, 0xFF, 0xD9])), "image/jpeg")},
             data={"prompt": "读出编号, 返回 JSON"},
@@ -55,7 +148,7 @@ def test_warehouse_vision_slot_reaches_router_with_image() -> None:
         return {"choices": [{"message": {"content": "{}"}}]}
 
     with mock.patch.object(endpoints, "call_chain", fake_call_chain):
-        resp = _client().post(
+        resp = _client(INTERNAL_HEADERS).post(
             "/api/llm/vision",
             files={"image": ("map.png", io.BytesIO(b"\x89PNG\r\n"), "image/png")},
             data={"prompt": "仓库平面图 JSON", "slot": "warehouse_vl"},

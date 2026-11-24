@@ -4,6 +4,8 @@ import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.ai.dto.ChatCompletionRequest;
 import com.cretas.aims.ai.dto.ChatCompletionResponse;
 import com.cretas.aims.client.PythonAnalysisIdentity;
+import com.cretas.aims.i18n.ErrorMessages;
+import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.ai.dto.ChatMessage;
 import com.cretas.aims.ai.dto.Tool;
 import com.cretas.aims.ai.dto.ToolCall;
@@ -58,6 +60,7 @@ public class PythonLLMClient {
     private final String baseUrl;
     private final OkHttpClient httpClient;
     private final OkHttpClient analysisHttpClient;
+    private final OkHttpClient visionHttpClient;
     private final ObjectMapper objectMapper;
 
     /**
@@ -72,6 +75,8 @@ public class PythonLLMClient {
     private String warehouseVisionInternalSecret;
 
     private static final MediaType JSON_MEDIA = MediaType.get("application/json; charset=utf-8");
+    private static final java.util.regex.Pattern VISION_FACTORY =
+            java.util.regex.Pattern.compile("[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}");
 
     /**
      * 截断保护：超过此字符数的消息内容将被截断，防止 LLM token 上限错误。
@@ -91,6 +96,10 @@ public class PythonLLMClient {
                 .followSslRedirects(false)
                 .retryOnConnectionFailure(false)
                 .build();
+        OkHttpClient.Builder scoped = httpClient.newBuilder();
+        scoped.interceptors().clear();
+        scoped.networkInterceptors().clear();
+        this.visionHttpClient = scoped.followRedirects(false).followSslRedirects(false).build();
         this.objectMapper = objectMapper;
         log.info("PythonLLMClient 初始化: baseUrl={}", baseUrl);
     }
@@ -109,25 +118,35 @@ public class PythonLLMClient {
      * @return 响应
      */
     public ChatCompletionResponse chatCompletion(ChatCompletionRequest request) {
-        return chatCompletion(request, null);
+        return chatCompletion(request, null, null);
+    }
+
+    /** Factory supplied by an authenticated route or a server-owned business record. */
+    public ChatCompletionResponse chatCompletionForVision(String factoryId, ChatCompletionRequest request) {
+        return chatCompletion(request, null, requireVisionFactory(factoryId, false));
     }
 
     /** Dashboard and report model calls carry the same internal identity as their cache entry. */
     public ChatCompletionResponse chatCompletionForAnalysis(
             ChatCompletionRequest request, PythonAnalysisIdentity identity) {
-        return chatCompletion(request, identity);
+        return chatCompletion(request, identity, null);
     }
 
-    private ChatCompletionResponse chatCompletion(ChatCompletionRequest request, PythonAnalysisIdentity identity) {
+    private ChatCompletionResponse chatCompletion(ChatCompletionRequest request, PythonAnalysisIdentity identity,
+                                                   String visionFactory) {
         LlmRequest llmReq = buildLlmRequest(request, "chat");
-        if (llmReq.hasMedia() && !Boolean.TRUE.equals(request.getEnableThinking())) {
+        boolean media = llmReq.hasMedia();
+        if (media && !Boolean.TRUE.equals(request.getEnableThinking())) {
             llmReq.slot = "vl";
+        }
+        if (media && visionFactory == null) {
+            visionFactory = requireVisionFactory(identity == null ? currentActorFactory() : identity.factoryId(), false);
         }
         String slot = Boolean.TRUE.equals(request.getEnableThinking()) ? "reasoning" : llmReq.slot;
         try {
-            return post("/api/llm/chat", llmReq, ChatCompletionResponse.class, slot, identity);
+            return post("/api/llm/chat", llmReq, ChatCompletionResponse.class, slot, identity, visionFactory);
         } catch (Exception e) {
-            if (llmReq.hasMedia()) {
+            if (media) {
                 log.error("PythonLLMClient media chat failed: {}", e.getClass().getSimpleName());
                 return createErrorResponse("Python LLM 调用失败");
             }
@@ -171,6 +190,7 @@ public class PythonLLMClient {
                                      Consumer<ChatCompletionResponse> onComplete) {
         request.setStream(true);
         LlmRequest llmReq = buildLlmRequest(request, "chat");
+        String visionFactory = llmReq.hasMedia() ? requireVisionFactory(currentActorFactory(), false) : null;
 
         String jsonBody;
         try {
@@ -179,13 +199,17 @@ public class PythonLLMClient {
             throw new RuntimeException("PythonLLMClient stream 序列化失败: " + e.getMessage(), e);
         }
 
-        Request httpRequest = new Request.Builder()
+        Request.Builder httpRequest = new Request.Builder()
                 .header("Accept-Language", RequestLocaleContext.currentLanguage())
                 .url(baseUrl + "/api/llm/chat-stream")
-                .post(RequestBody.create(jsonBody, JSON_MEDIA))
-                .build();
+                .post(RequestBody.create(jsonBody, JSON_MEDIA));
+        OkHttpClient transport = httpClient;
+        if (visionFactory != null) {
+            addVisionIdentity(httpRequest, visionFactory);
+            transport = visionHttpClient;
+        }
 
-        try (Response response = httpClient.newCall(httpRequest).execute()) {
+        try (Response response = transport.newCall(httpRequest.build()).execute()) {
             if (!response.isSuccessful()) {
                 String errorBody = response.body() != null ? response.body().string() : "";
                 log.error("PythonLLMClient stream error: {} - {}", response.code(), errorBody);
@@ -307,10 +331,15 @@ public class PythonLLMClient {
         llmReq.slot = "chat";
         llmReq.tools = toolsRaw;
         llmReq.tool_choice = toolChoice;
+        String visionFactory = llmReq.hasMedia() ? requireVisionFactory(currentActorFactory(), false) : null;
 
         try {
-            return post("/api/llm/tool-call", llmReq, ChatCompletionResponse.class, "tool-call");
+            return post("/api/llm/tool-call", llmReq, ChatCompletionResponse.class, "tool-call", null, visionFactory);
         } catch (Exception e) {
+            if (visionFactory != null) {
+                log.error("PythonLLMClient media tool-call failed: {}", e.getClass().getSimpleName());
+                return createErrorResponse("Python LLM 调用失败");
+            }
             log.error("PythonLLMClient chatCompletionWithTools 失败", e);
             return createErrorResponse("Python LLM tool-call 失败: " + e.getMessage());
         }
@@ -626,25 +655,45 @@ public class PythonLLMClient {
      * @param prompt      文字提示
      * @return LLM 的文本描述
      */
-    public String visionChat(byte[] imageBytes, String contentType, String prompt) {
-        return visionChatWithSlot(imageBytes, contentType, prompt, "vl");
+    public String visionChat(String factoryId, byte[] imageBytes, String contentType, String prompt) {
+        return visionChatWithSlot(imageBytes, contentType, prompt, "vl", requireVisionFactory(factoryId, false));
     }
 
     /** 仓库平面图专用视觉链；其它拍照识别仍走 vl。 */
     public String visionChatWarehouse(String factoryId, byte[] imageBytes, String contentType, String prompt) {
-        // The controller supplies the JWT-validated route factory, never a body/header hint.
-        if (factoryId == null || !factoryId.matches("[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
-                || "PLATFORM".equalsIgnoreCase(factoryId)) {
-            throw new IllegalArgumentException("仓库识别缺少有效工厂范围");
-        }
-        if (warehouseVisionInternalSecret == null || warehouseVisionInternalSecret.isBlank()) {
-            throw new IllegalStateException("仓库识别内部服务认证配置缺失");
-        }
-        return visionChatWithSlot(imageBytes, contentType, prompt, "warehouse_vl", factoryId);
+        return visionChatWithSlot(imageBytes, contentType, prompt, "warehouse_vl",
+                requireVisionFactory(factoryId, true));
     }
 
-    private String visionChatWithSlot(byte[] imageBytes, String contentType, String prompt, String slot) {
-        return visionChatWithSlot(imageBytes, contentType, prompt, slot, null);
+    private static String currentActorFactory() {
+        return AuthenticatedActor.fromCurrentExecution().map(AuthenticatedActor::factoryId).orElse(null);
+    }
+
+    public void requireVisionFactory(String factoryId) {
+        requireVisionFactory(factoryId, false);
+    }
+
+    private String requireVisionFactory(String factoryId, boolean warehouseLayout) {
+        var actor = AuthenticatedActor.fromCurrentExecution().orElse(null);
+        if (actor != null && actor.isPlatformAdmin() && !(warehouseLayout && actor.hasFactoryBypass())) {
+            throw new IllegalArgumentException(ErrorMessages.text("guard.permissionPlatformDenied"));
+        }
+        if (factoryId == null || !VISION_FACTORY.matcher(factoryId).matches()
+                || "PLATFORM".equalsIgnoreCase(factoryId)
+                || (actor != null && !actor.isPlatformAdmin() && !factoryId.equals(actor.factoryId()))) {
+            throw new IllegalArgumentException(
+                    ErrorMessages.text("auth.factoryDenied") + " " + ErrorMessages.text("auth.factoryDeniedHint"));
+        }
+        if (warehouseVisionInternalSecret == null || warehouseVisionInternalSecret.isBlank()) {
+            throw new IllegalStateException(
+                    ErrorMessages.text("auth.internalDenied") + " " + ErrorMessages.text("code.SYS_004"));
+        }
+        return factoryId;
+    }
+
+    private void addVisionIdentity(Request.Builder request, String factoryId) {
+        request.header("X-Internal-Secret", warehouseVisionInternalSecret)
+                .header("X-Factory-Id", factoryId);
     }
 
     private String visionChatWithSlot(byte[] imageBytes, String contentType, String prompt,
@@ -665,18 +714,8 @@ public class PythonLLMClient {
                 .header("Accept-Language", RequestLocaleContext.currentLanguage())
                 .url(baseUrl + "/api/llm/vision")
                 .post(requestBody);
-        OkHttpClient transport = httpClient;
-        if (factoryId != null) {
-            request.header("X-Internal-Secret", warehouseVisionInternalSecret)
-                    .header("X-Factory-Id", factoryId);
-            // Keep internal credentials out of caller logging/interceptors and redirects.
-            OkHttpClient.Builder scoped = httpClient.newBuilder();
-            scoped.interceptors().clear();
-            scoped.networkInterceptors().clear();
-            transport = scoped.followRedirects(false).followSslRedirects(false).build();
-        }
-
-        try (Response response = transport.newCall(request.build()).execute()) {
+        addVisionIdentity(request, factoryId);
+        try (Response response = visionHttpClient.newCall(request.build()).execute()) {
             if (!response.isSuccessful()) {
                 String errorBody = response.body() != null ? response.body().string() : "";
                 log.error("PythonLLMClient visionChat error: {} - {}", response.code(), errorBody);
@@ -718,6 +757,11 @@ public class PythonLLMClient {
 
     private <T> T post(String path, Object body, Class<T> responseType, String slot,
                        PythonAnalysisIdentity identity) throws Exception {
+        return post(path, body, responseType, slot, identity, null);
+    }
+
+    private <T> T post(String path, Object body, Class<T> responseType, String slot,
+                       PythonAnalysisIdentity identity, String visionFactory) throws Exception {
         String jsonBody = objectMapper.writeValueAsString(body);
         boolean media = body instanceof LlmRequest request && request.hasMedia();
         if (media) {
@@ -736,7 +780,9 @@ public class PythonLLMClient {
                 .header("Accept-Language", RequestLocaleContext.currentLanguage())
                 .url(baseUrl + path)
                 .post(identity == null ? requestBody : oneShotAnalysisBody(requestBody));
-        if (identity != null) {
+        if (visionFactory != null) {
+            addVisionIdentity(builder, visionFactory);
+        } else if (identity != null) {
             if (warehouseVisionInternalSecret == null || warehouseVisionInternalSecret.isBlank()) {
                 throw new IOException("INTERNAL_API_SECRET not configured; cannot call Python analysis");
             }
@@ -744,7 +790,8 @@ public class PythonLLMClient {
             identity.apply(builder, true);
         }
 
-        OkHttpClient transport = identity == null ? httpClient : analysisHttpClient;
+        OkHttpClient transport = visionFactory != null ? visionHttpClient
+                : identity == null ? httpClient : analysisHttpClient;
         try (Response response = transport.newCall(builder.build()).execute()) {
             String responseBody = response.body() != null ? response.body().string() : "{}";
             if (media) {
