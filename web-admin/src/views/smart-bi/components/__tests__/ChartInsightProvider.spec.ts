@@ -89,14 +89,22 @@ describe('ChartInsightProvider', () => {
     vi.useFakeTimers();
     mockBuildChartInsight.mockReset();
     mockFetchTier2Insight.mockReset();
-    // Default: Tier1 returns a result (Tier2 never fires)
-    mockBuildChartInsight.mockReturnValue(TIER1_RESULT);
-    // Tier2 mock in case it fires: return null (honest-empty)
-    mockFetchTier2Insight.mockResolvedValue(null);
+    mockFetchTier2Insight.mockResolvedValue(TIER1_RESULT);
   });
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it.each([undefined, 'snapshot'])('only renders denial without the opt-out (%s)', async (dataVersion) => {
+    const props = { chart: makeRankingChart(), perms: NO_FINANCE_PERMS, dataVersion, requireTier2: true };
+    const wrapper = mount(ChartInsightProvider, { props: { ...props, hidePermissionDenied: true } });
+    await vi.runAllTimersAsync();
+    expect(wrapper.find('[role="status"]').exists()).toBe(false);
+    expect(wrapper.find('.chart-insight-finding').exists()).toBe(false);
+    await wrapper.setProps({ hidePermissionDenied: false });
+    expect(wrapper.get('[role="status"]').text()).toContain('当前账号无法查看这张图的分析');
+    wrapper.unmount();
   });
 
   it.each([
@@ -139,13 +147,13 @@ describe('ChartInsightProvider', () => {
 
   // ── Test 1: Tier1 hit → .chart-insight-finding rendered ───────────────────
 
-  it('RANKING chart (Tier1 hit) → renders .chart-insight-finding with the insight text', async () => {
+  it('renders the server finding when rules-only is requested', async () => {
     const wrapper = mount(ChartInsightProvider, {
       props: {
         chart: makeRankingChart(),
         perms: PERMS,
         factoryId: 'F001',
-        autoTier2: true,
+        autoTier2: false,
         depth: 'concise',
       },
       global: { stubs: elStubs },
@@ -162,8 +170,8 @@ describe('ChartInsightProvider', () => {
     expect(finding.text()).toBe(TIER1_FINDING);
     expect(wrapper.find('.chart-insight-rule-source').exists()).toBe(false);
 
-    // Tier2 must NOT have been called (Tier1 hit)
-    expect(mockFetchTier2Insight).not.toHaveBeenCalled();
+    expect(mockBuildChartInsight).not.toHaveBeenCalled();
+    expect(mockFetchTier2Insight).toHaveBeenCalledWith(expect.anything(), PERMS, 'F001', expect.any(AbortSignal), true);
   });
 
   // ── Test 2: N=3 instances in a v-for are independent (no cross-talk) ───────
@@ -203,13 +211,9 @@ describe('ChartInsightProvider', () => {
       },
     ];
 
-    // Each call to buildChartInsight returns the finding corresponding to that chart's index.
-    // We use a call counter to route findings.
-    let callIdx = 0;
-    mockBuildChartInsight.mockImplementation(() => {
-      const idx = callIdx++;
+    mockFetchTier2Insight.mockImplementation(async (chart) => {
       return {
-        finding: findings[idx % findings.length],
+        finding: findings[charts.findIndex(item => item.meta?.xDim === chart.meta?.xDim)],
         source: 'rules',
         tier: 1,
       } as InsightResult;
@@ -225,6 +229,7 @@ describe('ChartInsightProvider', () => {
             :key="i"
             :chart="c"
             :perms="perms"
+            :auto-tier2="false"
             factory-id="F001"
           />
         </div>
@@ -252,8 +257,8 @@ describe('ChartInsightProvider', () => {
       expect(allFindings[i].text()).toBe(findings[i]);
     }
 
-    // Tier2 must never have been called (Tier1 hit for all 3)
-    expect(mockFetchTier2Insight).not.toHaveBeenCalled();
+    expect(mockBuildChartInsight).not.toHaveBeenCalled();
+    expect(mockFetchTier2Insight).toHaveBeenCalledTimes(3);
   });
 
   // ── Test 3: null chart → renders nothing, no crash ────────────────────────
@@ -307,14 +312,15 @@ describe('ChartInsightProvider', () => {
     const findingB = '产品X 是最高';
 
     // First call returns findingA, second call returns findingB
-    mockBuildChartInsight
-      .mockReturnValueOnce({ finding: findingA, source: 'rules', tier: 1 } as InsightResult)
-      .mockReturnValueOnce({ finding: findingB, source: 'rules', tier: 1 } as InsightResult);
+    mockFetchTier2Insight
+      .mockResolvedValueOnce({ finding: findingA, source: 'rules', tier: 1 } as InsightResult)
+      .mockResolvedValueOnce({ finding: findingB, source: 'rules', tier: 1 } as InsightResult);
 
     const wrapper = mount(ChartInsightProvider, {
       props: {
         chart: chartA,
-        perms: NO_FINANCE_PERMS,
+        perms: PERMS,
+        factoryId: 'F001',
       },
       global: { stubs: elStubs },
     });
@@ -326,7 +332,7 @@ describe('ChartInsightProvider', () => {
 
     // Initial state: findingA
     expect(wrapper.find('.chart-insight-finding').text()).toBe(findingA);
-    expect(mockBuildChartInsight).toHaveBeenCalledOnce();
+    expect(mockFetchTier2Insight).toHaveBeenCalledOnce();
 
     // Change the chart prop to chartB
     await wrapper.setProps({ chart: chartB });
@@ -338,13 +344,11 @@ describe('ChartInsightProvider', () => {
 
     // After prop change: findingB
     expect(wrapper.find('.chart-insight-finding').text()).toBe(findingB);
-    expect(mockBuildChartInsight).toHaveBeenCalledTimes(2);
-
-    // Tier2 never fired (both Tier1 hits)
-    expect(mockFetchTier2Insight).not.toHaveBeenCalled();
+    expect(mockFetchTier2Insight).toHaveBeenCalledTimes(2);
+    expect(mockBuildChartInsight).not.toHaveBeenCalled();
   });
 
-  it('localizes public-review product charts as dish reputation, not generic projects', async () => {
+  it('preserves the server finding and advice for review charts', async () => {
     const chart: ChartWithMeta = {
       title: '\u5927\u4f17\u70b9\u8bc4\u83dc\u54c1\u53e3\u7891',
       chartType: 'bar',
@@ -354,16 +358,16 @@ describe('ChartInsightProvider', () => {
         series: [{ type: 'bar', data: [300, 200, 100] }],
       },
     };
-    mockBuildChartInsight.mockReturnValue({
-      finding: '\u9879\u76ee3\u6392\u7b2c\u4e00\uff0c\u5360\u6574\u4f5325.0%\uff1b\u672b\u4f4d\u662f\u9879\u76ee1',
-      implication: '\u5c11\u6570\u95e8\u5e97\u6216\u5c11\u6570\u83dc\u54c1\u62c9\u5f00\u5dee\u8ddd\u3002',
-      suggestion: '\u56f4\u7ed5\u4f9b\u7ed9\u3001\u4ef7\u683c\u3001\u66dd\u5149\u548c\u6267\u884c\u590d\u76d8\u3002',
+    mockFetchTier2Insight.mockResolvedValue({
+      finding: '\u83dc\u54c1\u53e3\u78913\u6392\u7b2c\u4e00\uff0c\u5360\u6574\u4f5325.0%\uff1b\u672b\u4f4d\u662f\u9879\u76ee1',
+      implication: '\u5173\u952e\u83dc\u54c1\u62c9\u5f00\u5dee\u8ddd\u3002',
+      suggestion: '\u56f4\u7ed5\u8bc4\u5206\u3001\u4f4e\u661f\u5360\u6bd4\u3001\u56de\u590d\u548c\u670d\u52a1\u4f53\u9a8c\u3002',
       source: 'rules',
       tier: 1,
     } as InsightResult);
 
     const wrapper = mount(ChartInsightProvider, {
-      props: { chart, perms: NO_FINANCE_PERMS, depth: 'detailed' },
+      props: { chart: { ...chart, datasetId: 1 }, perms: NO_FINANCE_PERMS, factoryId: 'F001', depth: 'detailed' },
       global: { stubs: elStubs },
     });
 
@@ -379,7 +383,7 @@ describe('ChartInsightProvider', () => {
     expect(text).not.toContain('\u5c11\u6570\u95e8\u5e97\u6216\u5c11\u6570\u83dc\u54c1');
   });
 
-  it('localizes restaurant store charts as store labels, not restaurant project labels', async () => {
+  it('keeps the verified entities even when the chart is retitled', async () => {
     const chart: ChartWithMeta = {
       title: '\u9910\u996e\u7ecf\u8425\u5206\u6790',
       chartType: 'bar',
@@ -389,14 +393,14 @@ describe('ChartInsightProvider', () => {
         series: [{ type: 'bar', data: [300, 200, 100] }],
       },
     };
-    mockBuildChartInsight.mockReturnValue({
-      finding: '\u9910\u996e\u9910\u996e\u9879\u76ee3\u6392\u7b2c\u4e00\uff1b\u672b\u4f4d\u662f\u9910\u996e\u9879\u76ee20',
+    mockFetchTier2Insight.mockResolvedValue({
+      finding: '\u95e8\u5e973\u6392\u7b2c\u4e00\uff1b\u672b\u4f4d\u662f\u95e8\u5e9720',
       source: 'rules',
       tier: 1,
     } as InsightResult);
 
     const wrapper = mount(ChartInsightProvider, {
-      props: { chart, perms: NO_FINANCE_PERMS },
+      props: { chart, perms: PERMS, factoryId: 'F001' },
       global: { stubs: elStubs },
     });
 

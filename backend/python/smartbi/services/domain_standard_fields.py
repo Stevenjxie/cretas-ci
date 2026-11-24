@@ -13,6 +13,18 @@ category ∈ {amount, rate, quantity, category, time, id}
 """
 from __future__ import annotations
 
+# ── 人工确认专用维度 ──────────────────────────────
+# 只能由复核确认选用；⛔ 不进 STANDARD_FIELDS，否则会进规则/向量/LLM 的自动映射候选，
+# 与 product 等近义字段相互稀释匹配分差。
+REVIEW_DIMENSION_FIELDS: dict[str, dict] = {
+    "store_name": {"synonyms": [], "category": "category", "description": "Registered store name"},
+    "product_name": {"synonyms": [], "category": "category", "description": "Registered product name"},
+    "team_name": {"synonyms": [], "category": "category", "description": "Registered work team name"},
+    "equipment_name": {"synonyms": [], "category": "category", "description": "Registered equipment name"},
+    "order_date": {"synonyms": [], "category": "time", "description": "Order date"},
+    "serial_number": {"synonyms": [], "category": "id", "description": "Record identifier"},
+}
+
 # ── 共享维度(各域通用,合并时只定义一次)──────────────────────────────
 COMMON_FIELDS: dict[str, dict] = {
     "period": {
@@ -265,7 +277,21 @@ STANDARD_FIELDS: dict[str, dict] = {
 }
 
 # LLM 兜底输出验证白名单(不在此集合 → 进复核队列,不写库)
-ALL_CANONICAL_FIELDS: frozenset[str] = frozenset(STANDARD_FIELDS.keys())
+ALL_CANONICAL_FIELDS: frozenset[str] = frozenset(STANDARD_FIELDS) | frozenset(REVIEW_DIMENSION_FIELDS)
+
+
+def canonical_field(name: str) -> dict | None:
+    """Look up a controlled field, including dimensions only a reviewer can confirm."""
+    return STANDARD_FIELDS.get(name) or REVIEW_DIMENSION_FIELDS.get(name)
+
+
+def registered_dimension_kind(confirmed_role: str | None) -> str | None:
+    """Only concrete registered dimensions are eligible for restricted chart analysis."""
+    field = canonical_field(confirmed_role) if confirmed_role else None
+    if not field or confirmed_role == "category":
+        return None
+    kind = field["category"]
+    return kind if kind in {"category", "id", "time"} else None
 
 
 def get_standard_fields(domain: str | None = None) -> dict[str, dict]:

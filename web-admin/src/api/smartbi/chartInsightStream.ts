@@ -1,7 +1,7 @@
 import { getPythonAuthHeaders } from './common';
 import { parseSseFrame, splitSseFrames } from './sse';
 import {
-  computeDataPattern,
+  chartFactRequest,
   type ChartWithMeta,
   type InsightResult,
   type UserPermissions,
@@ -31,15 +31,8 @@ export async function fetchChartInsightStream(
   onPreview: (result: InsightResult) => void,
   signal: AbortSignal,
 ): Promise<ChartInsightOutcome> {
-  const meta = chart.meta;
-  const chartType = chart.chartType?.toUpperCase();
-  const labels = chart.config?.xAxis?.data;
-  const values = chart.config?.series?.[0]?.data;
-  if (!meta || meta.domain !== 'factory' || (chartType !== 'LINE' && chartType !== 'BAR')
-      || !labels || !values || labels.length !== values.length
-      || !values.every((value): value is number => typeof value === 'number' && Number.isFinite(value))) {
-    return { reason: 'INSUFFICIENT_DATA' };
-  }
+  const body = chartFactRequest(chart, perms, factoryId, dataVersion);
+  if (!body) return { reason: 'INSUFFICIENT_DATA' };
 
   const authHeaders = await getPythonAuthHeaders();
   const url = import.meta.env.VITE_SMARTBI_URL ?? '/smartbi-api';
@@ -48,19 +41,7 @@ export async function fetchChartInsightStream(
     credentials: 'include',
     headers: { ...authHeaders, Accept: 'text/event-stream' },
     signal,
-    body: JSON.stringify({
-      chart_type: chartType,
-      x_dim: meta.xDim,
-      y_metric: meta.yMetric,
-      aggregation: meta.aggregation,
-      domain: meta.domain,
-      data_pattern: computeDataPattern(meta, values, labels, chart.chartType),
-      permission_tier: perms.canViewFinance ? 'finance_visible' : 'finance_hidden',
-      factory_id: factoryId,
-      data_version: dataVersion,
-      series_values: values,
-      series_labels: labels,
-    }),
+    body: JSON.stringify(body),
   });
   if (!response.ok) {
     if (response.status === 401) return { reason: 'UNAUTHORIZED' };

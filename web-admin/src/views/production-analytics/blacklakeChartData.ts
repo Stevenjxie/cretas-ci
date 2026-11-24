@@ -3,11 +3,14 @@ import type { ChartMeta, ChartWithMeta } from '@/views/smart-bi/components/chart
 export function blacklakeInsightChart(
   title: string, chartType: 'line' | 'bar', metric: ChartMeta['yMetric'],
   points: Array<{ label: string; value: number }>,
+  unit?: string,
 ): ChartWithMeta | null {
   if (!points.length) return null;
   return {
     chartType, title,
-    meta: { domain: 'factory', xDim: chartType === 'line' ? 'time' : 'product', yMetric: metric, aggregation: 'sum' },
+    ...(metric === 'quantity' && { businessQueryId: chartType === 'line' ? 'blacklake_good_daily' : 'blacklake_good_rank' }),
+    meta: { domain: 'factory', xDim: chartType === 'line' ? 'time' : 'product',
+      yMetric: metric, aggregation: 'sum', unit: metric === 'cost' ? '元' : unit },
     config: {
       xAxis: { data: points.map(point => point.label) },
       series: [{ name: title, type: chartType, data: points.map(point => point.value) }],

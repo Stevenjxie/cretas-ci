@@ -46,10 +46,12 @@
       </div>
       <!-- Chart container — ECharts mounts into this DOM id from script-side composable callbacks. -->
       <div :id="containerId" class="chart-container"></div>
-      <div v-if="miniInsight" class="chart-mini-insight">
- <span class="mini-insight-icon"></span>
-        <span class="mini-insight-text">{{ miniInsight }}</span>
-      </div>
+      <slot name="insight">
+        <div v-if="miniInsight" class="chart-mini-insight">
+          <span class="mini-insight-icon"></span>
+          <span class="mini-insight-text">{{ miniInsight }}</span>
+        </div>
+      </slot>
       <div v-if="totalItems" class="chart-view-more">
         <el-button type="primary" link size="small" @click="$emit('view-more')">
           查看更多 (共 {{ totalItems }} 项，当前显示 {{ displayedCount }} 项)
@@ -96,7 +98,7 @@ const props = defineProps<{
   yFields: string[];
   rowCount: number;
   switching: boolean;
-  miniInsight: string;
+  miniInsight?: string;
   displayedCount: number;
 }>();
 

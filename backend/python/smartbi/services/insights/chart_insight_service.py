@@ -1,29 +1,9 @@
-"""Chart Auto-Insight — Tier 2 backend service (v4 — claims-pinning architecture).
+"""Chart insight service with server-owned facts and fact-ID selection.
 
-Architecture (v4):
-  signature = SHA256(chartType|xDim|yMetric|agg|domain|dataPattern|permissionTier)
-              NOTE: factoryId is NOT in the signature (cross-tenant signature sharing).
-
-  get_insight serve flow:
-    1. Cross-tenant guard: jwt_factory_id != ctx.factory_id → None
-    2. Insufficient comparison data or missing budget tracker → explicit reason
-    3. budget.check_budget blocked → BUDGET_EXHAUSTED (outside the opt-in deterministic path)
-    4. _call_llm(ctx) → structured dict {claims, finding, implication, suggestion} or None
-    5. finance_hidden currency gate: reject amount-bearing text before validation and caching.
-    6. _validate_claims(llm_obj, ctx) — recompute values and check numeric attribution.
-       Missing or rejected model output can use a rule-generated comparison for supported charts.
-    7. Return InsightResult(source="llm", tier=2)
-
-  In-database template table (ai_insight_templates) is preserved for offline M4 curation;
-  this service no longer reads from or writes to it at serve time.
-
-🔒 RBAC (red-line):
-  - factoryId ALWAYS from JWT (jwt_factory_id param), NOT from context.factory_id
-  - Cross-tenant (jwt_factory_id != ctx.factory_id) → blocked immediately
-  - permission_tier is resolved from configured price access by the API endpoint
-  - finance_hidden callers: prompt excludes changeAmt + raw series; ¥ serve-gate hard-blocks
-  - budget_tracker=None → fail-closed (no LLM, return SERVICE_UNAVAILABLE + WARN)
-  - _validate_claims rejects hallucinated entity swaps and invented numbers (no-fake-data)
+The HTTP route supplies the verified tenant and configured price access. The
+service checks both before consulting caches or building an outbound prompt.
+JSON and SSE use the same fact vocabulary and renderer. The legacy claim
+scorers remain available to offline evaluations of previously recorded replies.
 """
 from __future__ import annotations
 
@@ -35,16 +15,18 @@ import math
 from common.process_secret_harness import with_process_secret_harness
 import os
 import re
+import time
 from collections import Counter
 from dataclasses import asdict, dataclass, field, replace
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from common.smartbi_analysis_cache import AnalysisScope, analysis_result, result_key
 from smartbi.services.insight_price_visibility import contains_amount_label
-from common.ai_output_language import DEFAULT_AI_LOCALE, output_prompt, valid_output
+from common.ai_output_language import DEFAULT_AI_LOCALE, output_prompt
 from .claim_recompute import recompute_claim, infer_sign_from_prose
 from .localized_chart_rules import chart_rules
+from .chart_facts import build_facts, can_build_facts, render_selection, select_facts
 from ..distillation_capture import persist_distillation_sample, compute_input_hash
 
 logger = logging.getLogger(__name__)
@@ -63,16 +45,13 @@ _POISON_VERB_RE = re.compile(r"复制|引流|加大|扩张|推广")
 
 # Default promote threshold (retained for test import compatibility)
 DEFAULT_PROMOTE_THRESHOLD = 3
-CHART_PROMPT_VERSION = "chart-insight-v4"
+CHART_PROMPT_VERSION = "chart-insight-v7-dimension"
 CHART_MODEL_VERSION = "chart-insight-routing-v1"
+_FAILURE_TTL_SECONDS = 30
 
 
 class _IncompleteChartAnswer(Exception):
     """The provider did not finish a chart analysis."""
-
-
-class _RestrictedChartAnswer(Exception):
-    """The provider returned an amount that this actor cannot see."""
 
 
 # ---------------------------------------------------------------------------
@@ -90,11 +69,14 @@ class ChartInsightContext:
     data_pattern: str        # canonical bucket string e.g. "ranking:top-share:65-80:cat-count:4-8"
     permission_tier: str     # "finance_visible"|"price_hidden"|"finance_hidden"
     factory_id: str          # tenant identifier (from request body — OVERRIDDEN by JWT)
-    series_values: List[float] = field(default_factory=list)
+    series_values: List[Optional[float]] = field(default_factory=list)
     series_labels: List[str] = field(default_factory=list)
     data_version: str = ""   # Optional source snapshot and requested date range
     locale: str = DEFAULT_AI_LOCALE
     series_unit: str = ""
+    series_metric: str = ""
+    source_class: str = "internal"
+    rules_only: bool = False
 
 
 @dataclass
@@ -151,7 +133,7 @@ def _is_comparison_chart(ctx: ChartInsightContext) -> bool:
         ctx.domain == "factory"
         and ctx.aggregation == "sum"
         and ctx.y_metric in {"cost", "quantity"}
-        and (ctx.chart_type, ctx.x_dim) in {("LINE", "time"), ("BAR", "time"), ("BAR", "product")}
+        and (ctx.chart_type, ctx.x_dim) in {("LINE", "time"), ("BAR", "time"), ("BAR", "product"), ("BAR", "category")}
     )
 
 
@@ -250,9 +232,28 @@ def _comparison_insight(ctx: ChartInsightContext) -> Optional[InsightResult]:
 
 
 def build_rule_preview(ctx: ChartInsightContext) -> Optional[InsightResult]:
-    result = _comparison_insight(ctx)
-    return replace(result, tier=1) if result is not None else None
+    if ctx.source_class == "unknown":
+        return None
+    facts = build_facts(ctx)
+    if not facts or facts[0].relation == "point":
+        return None
+    finding = render_selection([(facts[0], "")], ctx.locale)
+    return InsightResult(finding=finding, source="rules", tier=1) if finding else None
 
+
+async def _may_capture_factory_chart(factory_id: str) -> bool:
+    from smartbi.config import get_cretas_pool
+    from smartbi_compat.tenant import get_tenant_type
+
+    try:
+        pool = await get_cretas_pool()
+        if pool is None:
+            return False
+        async with pool.acquire() as conn:
+            return (await get_tenant_type(factory_id, conn)).is_factory_tenant
+    except Exception:
+        logger.info("[chart-insight] no verified factory type for capture")
+        return False
 
 def _deterministic_insight(ctx: ChartInsightContext) -> Optional[InsightResult]:
     values = [float(v) for v in (ctx.series_values or []) if v is not None]
@@ -866,6 +867,7 @@ def _annotate_direction_mismatch(
 _DOMAIN_TO_BUSINESS_TYPE: dict = {
     "finance": "factory",
     "factory": "factory",
+    "restaurant": "restaurant",
 }
 
 
@@ -892,8 +894,10 @@ def _chart_data(ctx: ChartInsightContext) -> dict:
         "series_values": ctx.series_values,
         "series_labels": ctx.series_labels,
         "data_version": ctx.data_version,
-        **({"series_unit": "万元"} if ctx.locale != DEFAULT_AI_LOCALE and ctx.series_unit == "万元"
-           and ctx.permission_tier != "finance_hidden" else {}),
+        "series_unit": ctx.series_unit,
+        "series_metric": ctx.series_metric,
+        "source_class": ctx.source_class,
+        "rules_only": ctx.rules_only,
     }
 
 
@@ -907,13 +911,13 @@ def _json_key(value: dict) -> str:
 
 def _corpus_input_text(ctx: ChartInsightContext) -> str:
     """Canonical, tenant-scoped corpus input shared by capture and read-back."""
-    data = _chart_data(ctx)
-    if ctx.permission_tier == "finance_hidden":
-        data["series_digest"] = hashlib.sha256(_json_key(data.pop("series_values")).encode()).hexdigest()
-        data["relative_stats"] = _stats_for_tier(_compute_slot_values(ctx), ctx.permission_tier)
-    fields = {**data, "factory_id": ctx.factory_id, "permission_tier": ctx.permission_tier}
-    if ctx.locale != DEFAULT_AI_LOCALE:
-        fields["locale"] = ctx.locale
+    fields = {
+        "factory_id": ctx.factory_id,
+        "permission_tier": ctx.permission_tier,
+        "locale": ctx.locale,
+        "snapshot": hashlib.sha256(_json_key(_chart_data(ctx)).encode()).hexdigest(),
+        "facts": [fact.record() for fact in build_facts(ctx)],
+    }
     return f"chart_insight:{CHART_PROMPT_VERSION}:{CHART_MODEL_VERSION}:" + _json_key(fields)
 
 
@@ -937,19 +941,10 @@ _FEEDBACK_DOWN_SERVE_THRESHOLD = 2
 
 # System prompt used in _call_llm — duplicated here so corpus persist can store it.
 _SYSTEM_PROMPT = (
-    "你是一名数据分析师，专门为ERP系统的图表生成结构化洞察。"
-    "你的输出必须是严格的JSON格式（不含代码块）。"
-    "使用观察动词（关注/排查/分析/了解），禁止因果归因动词（复制/引流/加大/扩张/推广）。"
-    "如果数据不足以得出有意义的业务观察，则将claims返回空数组[]，finding返回null，不要编造。"
-    "\n\n【语气风格 — 最重要】\n"
-    "用大白话写，像店长或仓管在聊天，不要堆砌术语。具体要求：\n"
-    "1. 禁止不解释就直接用：环比/同比/GMV/RFM/毛利率/ROI/客单价/坪效/动销率。"
-    "要么换成大白话（'环比'→'比上个月'，'客单价'→'每位客人平均花多少'），"
-    "要么用了立刻加括号解释（如'毛利率（卖出去的利润占收入的比例）'）。\n"
-    "2. 不用英文术语。\n"
-    "3. 短句、口语化，像跟人说话一样。\n"
-    "4. 直接说该干什么（可落地的建议），不只罗列数据。\n"
-    "5. 数字照样要准，只是用人话包起来。"
+    "从程序计算的图表事实中选择最相关的事实。"
+    "只返回 JSON 对象，如 {\"selections\":[{\"id\":\"F1\"},{\"id\":\"F2\",\"connector\":\"also\"}]}。"
+    "按展示顺序选择，最多三条。可以省略 connector，或填 also。"
+    "只使用给定 ID。没有可用事实就返回空数组。不要添加正文、数字、方向描述或建议。"
 )
 
 
@@ -958,15 +953,14 @@ _SYSTEM_PROMPT = (
 # ---------------------------------------------------------------------------
 
 class ChartInsightService:
-    """Tier 2 insight service: LLM claims-pinning serve (v4).
+    """Tier 2 insight service: server-rendered fact selections.
 
     🔒 RBAC contract (enforced here, not only at endpoint):
     - jwt_factory_id MUST be passed and used as the authoritative tenant identifier.
     - If jwt_factory_id != ctx.factory_id → blocked immediately (cross-tenant guard).
     - permission_tier ALWAYS server-derived (from caller_role via API endpoint) — body ignored.
-    - finance_hidden: prompt excludes changeAmt + raw series; ¥ serve-gate hard-blocks output.
-    - budget_tracker=None → fail-closed (return None + WARN, no LLM call).
-    - _validate_claims rejects hallucinated entity swaps and invented numbers (no-fake-data).
+    - finance_hidden: monetary and unclassified metrics do not produce facts.
+    - budget_tracker=None prevents model calls.
     """
 
     def __init__(
@@ -991,6 +985,7 @@ class ChartInsightService:
         caller_role: Optional[str] = None,
         jwt_factory_id: Optional[str] = None,
         serve_corpus: bool = True,
+        may_continue: Callable[[], Awaitable[bool]] | None = None,
     ) -> InsightResult | InsightUnavailable | None:
         """Return verified or rule-generated text, or a reason when analysis is unavailable.
 
@@ -999,7 +994,7 @@ class ChartInsightService:
         jwt_factory_id: factory_id from verified JWT; if provided, OVERRIDES ctx.factory_id.
         caller_role: role string from JWT for RBAC permission gating.
         """
-        if ctx.domain not in {"factory", "finance"}:
+        if ctx.domain not in {"factory", "finance", "restaurant"}:
             logger.warning("[chart-insight] unsupported domain=%s", ctx.domain)
             return None
 
@@ -1016,7 +1011,10 @@ class ChartInsightService:
 
         resolved_ctx = replace(ctx, factory_id=effective_factory_id)
 
-        if _is_comparison_chart(resolved_ctx) and sum(map(math.isfinite, resolved_ctx.series_values)) < 2:
+        if not can_build_facts(resolved_ctx):
+            return None
+        facts = build_facts(resolved_ctx)
+        if not facts or (_is_comparison_chart(resolved_ctx) and len(resolved_ctx.series_values) < 2):
             return InsightUnavailable.INSUFFICIENT_DATA
 
         # A closed browser connection may stop reading SSE while the provider is
@@ -1025,40 +1023,44 @@ class ChartInsightService:
                  if jwt_factory_id and not serve_corpus else None)
         key = result_key(scope, "chart-insight", _chart_data(resolved_ctx),
                          prompt_version=CHART_PROMPT_VERSION, model_version=CHART_MODEL_VERSION)
-        pending = asyncio.create_task(self._generate_and_store(key, resolved_ctx, serve_corpus))
+        pending = asyncio.create_task(self._generate_and_store(key, resolved_ctx, serve_corpus, may_continue))
         self._pending_answers.add(pending)
         pending.add_done_callback(self._pending_answers.discard)
         pending.add_done_callback(self._observe_generation_failure)
         return await asyncio.shield(pending)
 
-    async def _generate_and_store(self, key, ctx: ChartInsightContext, serve_corpus: bool) -> InsightResult | InsightUnavailable:
+    async def _generate_and_store(self, key, ctx, serve_corpus, may_continue):
         async with analysis_result(key) as cached:
-            if cached.entry.hit:
-                return replace(InsightResult(**cached.entry.value), cache_hit=True, cache_token=cached.entry.token)
-            try:
-                result = await self._generate_insight(ctx, serve_corpus=serve_corpus)
-            except _IncompleteChartAnswer:
-                return _comparison_insight(ctx) or InsightUnavailable.RESULT_UNAVAILABLE
-            except _RestrictedChartAnswer:
-                return _comparison_insight(ctx) or InsightResult(
-                    finding={
-                        "zh-CN": "当前价格权限下仅显示非金额图表洞察。",
-                        "en-US": "Only chart insights without monetary amounts are available with this access.",
-                        "it-IT": "Con queste autorizzazioni sono disponibili solo analisi senza importi monetari.",
-                    }[ctx.locale],
-                    source="rules",
-                )
-            if isinstance(result, InsightResult) and result.source in {"llm", "cache", "template", "rules"}:
-                stored_result = result
-                if result.source == "rules" and cached.entry.leased:
-                    # Allow a downvote to invalidate this entry without voting on a model corpus row.
-                    rules_hash = compute_input_hash(f"rules:{_corpus_input_text(ctx)}")
-                    stored_result = replace(result, input_hash=rules_hash)
-                await cached.store(asdict(stored_result))
-                token = cached.response_fields.get("cacheToken")
-                if token:
-                    return replace(stored_result, cache_token=token)
-            return result
+            if cached.entry.hit and "retry_after" in cached.entry.value:
+                if cached.entry.value["retry_after"] > time.time():
+                    return InsightUnavailable.RESULT_UNAVAILABLE
+                try:
+                    await cached.cache.invalidate(key.scope, cached.entry.token)
+                except Exception:
+                    logger.warning("[chart-insight] expired failure invalidation unavailable")
+                    return InsightUnavailable.RESULT_UNAVAILABLE
+            else:
+                return await self._complete_generation(cached, ctx, serve_corpus, may_continue)
+        async with analysis_result(key) as cached:
+            if cached.entry.hit and "retry_after" in cached.entry.value:
+                return InsightUnavailable.RESULT_UNAVAILABLE
+            return await self._complete_generation(cached, ctx, serve_corpus, may_continue)
+
+    async def _complete_generation(self, cached, ctx, serve_corpus, may_continue):
+        if cached.entry.hit:
+            return replace(InsightResult(**cached.entry.value), cache_hit=True, cache_token=cached.entry.token)
+        result = await self._generate_insight(ctx, serve_corpus=serve_corpus, may_continue=may_continue)
+        if result is InsightUnavailable.RESULT_UNAVAILABLE:
+            await cached.store({"retry_after": time.time() + _FAILURE_TTL_SECONDS})
+        elif isinstance(result, InsightResult):
+            if result.source == "rules" and cached.entry.leased:
+                rules_hash = compute_input_hash(f"rules:{_corpus_input_text(ctx)}")
+                result = replace(result, input_hash=rules_hash)
+            await cached.store(asdict(result))
+            token = cached.response_fields.get("cacheToken")
+            if token:
+                return replace(result, cache_token=token)
+        return result
 
     @staticmethod
     def _observe_generation_failure(pending: asyncio.Task) -> None:
@@ -1066,152 +1068,86 @@ class ChartInsightService:
         if not pending.cancelled() and (error := pending.exception()) is not None:
             logger.error("[chart-insight] generation failed", exc_info=error)
 
-    async def _generate_insight(self, resolved_ctx: ChartInsightContext, *, serve_corpus: bool = True) -> InsightResult | InsightUnavailable:
-        effective_factory_id = resolved_ctx.factory_id
-        # Demo/common-chart flywheel: serve accepted corpus rows or deterministic
-        # templates before any LLM budget gate. This keeps demo chart narration useful
-        # even when teacher-model budget is blocked, and repeat calls become cache hits.
+    async def _generate_insight(self, resolved_ctx: ChartInsightContext, *, serve_corpus: bool = True,
+                                may_continue: Callable[[], Awaitable[bool]] | None = None
+                                ) -> InsightResult | InsightUnavailable | None:
+        facts = build_facts(resolved_ctx)
+        if not facts:
+            return InsightUnavailable.INSUFFICIENT_DATA
         input_text = _corpus_input_text(resolved_ctx)
         input_hash = compute_input_hash(input_text)
-        deterministic_first = os.getenv("CHART_INSIGHT_DETERMINISTIC_FIRST") == "1"
-        if deterministic_first and serve_corpus:
-            cached = await self._serve_corpus_answer(input_hash, resolved_ctx.permission_tier)
+        selections = []
+        if serve_corpus:
+            cached = await self._read_corpus_cache(input_hash)
             if cached is not None:
-                return cached
+                cached_output, row_hash = cached
+                selections = select_facts(facts, _extract_json_object(cached_output))
+                if selections:
+                    finding = render_selection(selections, resolved_ctx.locale)
+                    if finding:
+                        return InsightResult(finding, source="cache", input_hash=row_hash, cache_hit=True)
+                    selections = []
 
-        if deterministic_first:
-            deterministic = (_comparison_insight(resolved_ctx) if resolved_ctx.permission_tier == "finance_hidden"
-                             else _deterministic_insight(resolved_ctx))
-            if deterministic is not None:
-                await persist_distillation_sample(
-                    self._pool,
-                    source="chart_insight",
-                    task_type="insights",
-                    input_text=input_text,
-                    teacher_output=json.dumps({
-                        "finding": deterministic.finding,
-                        "implication": deterministic.implication,
-                        "suggestion": deterministic.suggestion,
-                    }, ensure_ascii=False),
-                    business_type=_map_domain(resolved_ctx.domain),
-                    factory_id=resolved_ctx.factory_id,
-                    system_prompt="deterministic chart insight",
-                    teacher_model="deterministic-template",
-                    quality=4,
-                    metadata={
-                        "permission_tier": resolved_ctx.permission_tier,
-                        "locale": resolved_ctx.locale,
-                        "gate": "deterministic-pre-budget",
-                    },
-                )
-                return deterministic
+        budget = self._budget_tracker
+        rules_first = resolved_ctx.rules_only or os.getenv("CHART_INSIGHT_DETERMINISTIC_FIRST") == "1"
+        source = "rules"
+        if not rules_first:
+            from common.llm_client import EgressAuthorizationRevoked, llm_egress_authorization
 
-        # budget_tracker None → fail-closed
-        if self._budget_tracker is None:
-            logger.warning(
-                "[chart-insight] budget tracker unavailable — skipping the model"
+            if budget is None:
+                return InsightUnavailable.SERVICE_UNAVAILABLE
+            entitlement = await budget.check_budget(resolved_ctx.factory_id)
+            if entitlement.blocked:
+                return InsightUnavailable.BUDGET_EXHAUSTED
+            if may_continue is not None and not await may_continue():
+                return None
+            try:
+                with llm_egress_authorization(may_continue):
+                    llm_obj = await self._call_llm(resolved_ctx)
+                selections = select_facts(facts, llm_obj)
+            except EgressAuthorizationRevoked:
+                return None
+            except Exception:
+                logger.info("[chart-insight] provider did not complete a fact selection")
+                return InsightUnavailable.RESULT_UNAVAILABLE
+            finally:
+                await budget.consume(resolved_ctx.factory_id, 800)
+            if selections:
+                source = "llm"
+            else:
+                reason = "no_response" if not llm_obj else "selection_rejected"
+                logger.info("[chart-insight] fact selection unavailable reason=%s", reason)
+                return InsightUnavailable.RESULT_UNAVAILABLE
+        if not selections:
+            preferred = ("first_last_percent", "first_last_difference", "adjacent_percent", "adjacent_difference") \
+                if resolved_ctx.x_dim == "time" else ("share",)
+            by_relation = {fact.relation: fact for fact in facts}
+            extra = next((by_relation[relation] for relation in preferred if relation in by_relation), None)
+            selections = [(facts[0], "")] + ([(extra, "")] if extra else [])
+
+        finding = render_selection(selections, resolved_ctx.locale)
+        if not finding:
+            return InsightUnavailable.RESULT_UNAVAILABLE
+
+        # The existing distillation policy owns authorization, desensitization and retention.
+        # Keep fact IDs with the rendered result so a corpus hit is rendered again from current facts.
+        if (source == "llm" or rules_first) and not resolved_ctx.rules_only and resolved_ctx.domain != "restaurant" and resolved_ctx.source_class != "unknown" and (
+            serve_corpus or (self._pool is not None and await _may_capture_factory_chart(resolved_ctx.factory_id))
+        ) and (may_continue is None or await may_continue()):
+            await persist_distillation_sample(
+                self._pool, source="chart_insight", task_type="insights", input_text=input_text,
+                teacher_output=json.dumps({
+                    "finding": finding,
+                    "selections": [{"id": fact.id, "connector": connector} for fact, connector in selections],
+                }, ensure_ascii=False),
+                business_type=_map_domain(resolved_ctx.domain), factory_id=resolved_ctx.factory_id,
+                system_prompt=_SYSTEM_PROMPT,
+                teacher_model=self._get_teacher_model() if source == "llm" else "deterministic-template",
+                quality=5 if source == "llm" else 4,
+                metadata={"permission_tier": resolved_ctx.permission_tier, "locale": resolved_ctx.locale,
+                          "gate": source, "fact_version": CHART_PROMPT_VERSION},
             )
-            return InsightUnavailable.SERVICE_UNAVAILABLE
-
-        # Budget check
-        budget = await self._budget_tracker.check_budget(effective_factory_id)
-        if budget.blocked:
-            logger.info("[chart-insight] budget blocked for factory=%s", effective_factory_id)
-            return InsightUnavailable.BUDGET_EXHAUSTED
-
-        if not deterministic_first and serve_corpus:
-            cached = await self._serve_corpus_answer(input_hash, resolved_ctx.permission_tier)
-            if cached is not None:
-                return cached
-
-        # LLM call: returns structured {claims, finding, implication, suggestion} or None
-        try:
-            llm_obj = await self._call_llm(resolved_ctx)
-        finally:
-            # Count the attempt even when the upstream answer is incomplete.
-            await self._budget_tracker.consume(effective_factory_id, 800)
-
-        # C1.2: claims-pinning validation (recompute + numeric-adjacency gate)
-        if llm_obj is not None and resolved_ctx.permission_tier == "finance_hidden":
-            combined_text = " ".join(str(llm_obj.get(key) or "") for key in ("finding", "implication", "suggestion"))
-            if contains_amount_label(combined_text):
-                logger.info("[chart-insight] rejected amount in restricted answer")
-                raise _RestrictedChartAnswer
-        validated = _validate_claims(llm_obj, resolved_ctx) if llm_obj is not None else None
-        if validated is None:
-            logger.info(
-                "[chart-insight] model result unavailable for factory=%s chart=%s dimension=%s reason=%s",
-                effective_factory_id, resolved_ctx.chart_type, resolved_ctx.x_dim,
-                "no_response" if llm_obj is None else "claims_rejected",
-            )
-            return _comparison_insight(resolved_ctx) or InsightUnavailable.RESULT_UNAVAILABLE
-
-        # A6: direction-word check — annotate growth claims where prose direction ≠ recomputed sign
-        validated = _annotate_direction_mismatch(validated, llm_obj, resolved_ctx)
-
-        if resolved_ctx.locale != DEFAULT_AI_LOCALE and (
-            validated.get("direction_flag")
-            or not valid_output(
-                " ".join(str(val) for val in validated.values() if val),
-                resolved_ctx.locale, names=resolved_ctx.series_labels,
-            )
-        ):
-            return _comparison_insight(resolved_ctx) or InsightUnavailable.RESULT_UNAVAILABLE
-
-        # C2 MF2: gate-passed → persist accepted output into corpus (fire-and-forget).
-        # Only accepted outputs are stored. Rejected paths (validate None / ¥-gate None)
-        # return before this point and never reach here.
-        # persist_distillation_sample never raises (swallows all exceptions internally),
-        # so awaiting it directly is safe and does not risk the user-facing response.
-        await persist_distillation_sample(
-            self._pool,
-            source="chart_insight",
-            task_type="insights",
-            input_text=input_text,
-            teacher_output=json.dumps(validated, ensure_ascii=False),
-            business_type=_map_domain(resolved_ctx.domain),
-            factory_id=resolved_ctx.factory_id,
-            system_prompt=output_prompt(_SYSTEM_PROMPT, resolved_ctx.locale),
-            teacher_model=self._get_teacher_model(),
-            quality=5,  # claims-pinning verified: highest quality tier
-            metadata={
-                "permission_tier": resolved_ctx.permission_tier,
-                "locale": resolved_ctx.locale,
-                "gate": "passed",
-            },
-        )
-
-        return InsightResult(
-            finding=validated["finding"],
-            implication=validated.get("implication"),
-            suggestion=validated.get("suggestion"),
-            source="llm",
-            tier=2,
-            input_hash=input_hash,  # G4: expose for feedback
-        )
-
-    # ------------------------------------------------------------------
-    # C2 MF4 helpers: corpus read-back cache + teacher model name
-    # ------------------------------------------------------------------
-
-    async def _serve_corpus_answer(self, input_hash: str, permission_tier: str) -> Optional[InsightResult]:
-        row = await self._read_corpus_cache(input_hash)
-        if row is None:
-            return None
-        teacher_output, row_hash = row
-        obj = _extract_json_object(teacher_output)
-        if not obj or not isinstance(obj.get("finding"), str) or not obj["finding"].strip():
-            return None
-        finding, implication, suggestion = (obj.get(field) for field in ("finding", "implication", "suggestion"))
-        fields = (finding, implication, suggestion)
-        if any(value is not None and not isinstance(value, str) for value in fields):
-            return None
-        if permission_tier == "finance_hidden" and contains_amount_label(" ".join(filter(None, fields))):
-            return None
-        return InsightResult(
-            finding=finding, implication=implication, suggestion=suggestion,
-            source="cache", input_hash=row_hash, cache_hit=True,
-        )
+        return InsightResult(finding, source=source, input_hash=input_hash if source == "llm" else None)
 
     async def _read_corpus_cache(self, input_hash: str) -> Optional[tuple]:
         """Read back today's corpus row by input_hash.
@@ -1324,6 +1260,7 @@ class ChartInsightService:
         """
         try:
             from common.llm_router import call_chain, is_complete_finish_reason, SLOT
+            from common.llm_client import EgressAuthorizationRevoked
             from common.llm_metrics import llm_caller_context
         except ImportError:
             logger.warning("[chart-insight] llm_router not available, skipping LLM call")
@@ -1359,6 +1296,8 @@ class ChartInsightService:
         try:
             with llm_caller_context("chart_insight", factory_id=ctx.factory_id):
                 resp = await call_chain(_slot, payload)
+        except EgressAuthorizationRevoked:
+            raise
         except Exception as exc:
             logger.warning("[chart-insight] LLM call failed: %s", exc)
             raise _IncompleteChartAnswer from exc
@@ -1427,95 +1366,6 @@ def _stats_for_tier(slots: Dict[str, Any], permission_tier: str) -> Dict[str, An
 # ---------------------------------------------------------------------------
 
 def _build_insight_prompt(ctx: ChartInsightContext, permission_tier: str) -> str:
-    """Build the structured-claims prompt for Tier2b LLM call (C1.3).
-
-    Key changes vs the old slot-template prompt:
-    - Instructs the LLM to return *structured claims* in a JSON envelope:
-        {"claims":[{"entity":..,"stat_type":..,"value":..}],
-         "finding":.., "implication":.., "suggestion":..}
-      where stat_type ∈ {value,share,top2_share,complement,ratio,diff,growth,count}.
-    - Provides the server-computed stats (tier-filtered via _stats_for_tier) as reference
-      so the LLM can choose which claims to make — but number values must come from the
-      stats dict, not be invented.
-    - finance_hidden: raw series_values are NOT embedded; only relative stats are provided
-      (MF5 — no absolute ¥ leak to the LLM which would echo them into prose).
-    - finance_visible: may receive changeAmt and the full stats dict.
-
-    Args:
-        ctx: ChartInsightContext (series_values and series_labels used to compute stats).
-        permission_tier: server-derived permission tier (NOT from request body).
-
-    Returns:
-        Prompt string ready to pass to the LLM.
-    """
-    raw_slots = _compute_slot_values(ctx)
-    safe_stats = _stats_for_tier(raw_slots, permission_tier)
-
-    # Build a human-readable stats summary from the filtered safe stats
-    stats_lines = []
-    for k, v in safe_stats.items():
-        stats_lines.append(f"  {k}: {v}")
-    stats_summary = "\n".join(stats_lines) if stats_lines else "  (无可用统计数据)"
-
-    # For finance_visible, also provide context about value scale — but NOT for finance_hidden
-    series_info = ""
-    if permission_tier != "finance_hidden" and ctx.series_values:
-        series_info = (
-            f"\n数据规模参考（仅供理解量级，禁止直接引用原始数值到声明中）：\n"
-            f"  数据点数量: {len(ctx.series_values)}\n"
-            f"  维度标签: {', '.join(ctx.series_labels[:5]) if ctx.series_labels else '(无)'}\n"
-        )
-
-    ratio_instruction = (
-        "\nFor a ratio, say 'times as high as' or 'pari a ... volte' and avoid ambiguous 'times more'."
-        if ctx.locale != DEFAULT_AI_LOCALE else ""
-    )
-    currency_instruction = (
-        "\nAbsolute amounts in the statistics are in 万元. Multiply each by 10000 before writing it in prose. "
-        "Use the full amount followed by CNY with the locale’s grouping, for example 1,234,500 CNY (en-US) "
-        "or 1.234.500 CNY (it-IT). Keep any fractional yuan and leave percentages and ratios unchanged."
-        if ctx.series_unit == "万元" and ctx.locale != DEFAULT_AI_LOCALE and permission_tier != "finance_hidden" else ""
-    )
-    return f"""请为以下图表生成结构化洞察（JSON格式）。
-
-图表信息：
-- 图表类型: {ctx.chart_type}
-- X轴维度: {ctx.x_dim}
-- Y轴指标: {ctx.y_metric}
-- 聚合方式: {ctx.aggregation}
-- 业务域: {ctx.domain}
-- 数据模式: {ctx.data_pattern}
-
-服务端已计算的统计摘要（你的声明数值必须来自这里，不得编造其他数字）：
-{stats_summary}{series_info}
-
-**输出格式**（严格JSON，禁止代码块）：
-{{
-  "claims": [
-    {{"entity": "实体名或null（如"堂食"）", "stat_type": "share", "value": 62.0}},
-    {{"entity": null, "stat_type": "top2_share", "value": 80.0}}
-  ],
-  "finding": "观察发现句（散文，数值必须来自上面 claims，不得引入未声明的数字）",
-  "implication": "含义句（可选，可为null）",
-  "suggestion": "建议句（可选，可为null；只用观察动词：关注/排查/分析/了解）"
-}}
-
-stat_type 取值范围（必须是以下之一）：
-  value（绝对值）、share（占比%）、top2_share（前两名合计占比%）、
-  complement（1-topShare，尾部占比%）、ratio（倍数）、diff（差值）、
-  growth（增长率%）、count（数量）
-
-重要规则：
-1. claims 中的每个 value 必须来自上方"服务端已计算的统计摘要"，不得编造。
-2. finding/implication/suggestion 中出现的**每个阿拉伯数字**必须在 claims 中有对应条目。
-3. 建议只用观察动词（关注/排查/分析/了解），严禁因果归因（复制/引流/加大/扩张/推广）。
-4. 如果数据不足以得出有意义的业务观察，claims 返回空数组 []，finding 返回 null。
-5. 只返回 JSON，不要任何解释或代码块。
-
-【语气风格 — 最重要，违反即不合格】
-用大白话，像店长或仓管在聊天一样说话：
-- 禁止不解释就直接用：环比/同比/GMV/毛利率/客单价/坪效/动销率等行话——要么换成大白话，要么加括号解释。
-  例：❌"环比下降5.6%" → ✅"比上个月少了5.6%"
-  例：❌"客单价承压" → ✅"每位客人平均花得少了"
-- 不用英文缩写。
-- 短句口语化，直接说该干什么，不只罗列数字。{ratio_instruction}{currency_instruction}"""
+    """The provider receives only the facts eligible for this visibility tier."""
+    facts = build_facts(replace(ctx, permission_tier=permission_tier))
+    return json.dumps({"facts": [fact.record() for fact in facts]}, ensure_ascii=False, separators=(",", ":"))

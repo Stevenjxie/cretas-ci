@@ -13,6 +13,28 @@ from tests.test_upload_daily_ask import assert_complete, post, source_rows  # no
 QUESTION = "按产品ID分组，各产品产量合计是多少？"
 
 
+@pytest.mark.parametrize(("question", "kind", "expected"), [
+    ("按月展示产量的时间序列折线图。", "line",
+     {"2026-08": 9474.48, "2026-09": 11909.52, "2026-10": 12251.28, "2026-11": 2004.72}),
+    ("用饼图显示各产品产量占比。", "pie", {"A01": 11880, "B01": 10216.8, "C01": 13543.2}),
+])
+async def test_exact_f006_chart_questions_use_grouped_full_source(monkeypatch, source_rows, question, kind, expected):
+    events, done, prompts, planner = await post(monkeypatch, question, source_rows)
+    assert_complete(events, done)
+    assert not prompts and not planner
+    [chart] = done["charts"]
+    assert chart["type"] == kind
+    option = chart["option"]
+    [series] = option["series"]
+    if kind == "line":
+        assert len(option["xAxis"]["data"]) == len(expected)
+        actual = dict(zip(option["xAxis"]["data"], series["data"]))
+    else:
+        assert len(series["data"]) == len(expected)
+        actual = {point["name"]: point["value"] for point in series["data"]}
+    assert actual == pytest.approx(expected)
+
+
 @pytest.mark.parametrize("query,group,metric", [
     (QUESTION, "产品ID", "产量"),
     ("按班组分组，各班组的产量总计分别是多少？", "班组", "产量"),

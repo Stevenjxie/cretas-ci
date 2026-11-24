@@ -138,7 +138,7 @@ ChartInsightContext = _chart_svc_mod.ChartInsightContext
 _validate_claims = _chart_svc_mod._validate_claims
 _corpus_input_text = _chart_svc_mod._corpus_input_text
 _map_domain = _chart_svc_mod._map_domain
-_contains_amount_label = _import_from("smartbi.services.insight_price_visibility").contains_amount_label
+_facts_mod = _import_from("smartbi.services.insights.chart_facts")
 _SYSTEM_PROMPT = _chart_svc_mod._SYSTEM_PROMPT
 ChartInsightService = _chart_svc_mod.ChartInsightService
 persist_distillation_sample = _distill_mod.persist_distillation_sample
@@ -1217,6 +1217,12 @@ async def seed(
             family_counters[family] = {"generated": 0, "accepted": 0, "rejected": 0}
         family_counters[family]["generated"] += 1
 
+        facts = _facts_mod.build_facts(ctx)
+        if not facts or ctx.domain == "restaurant":
+            rej.claims_empty += 1
+            family_counters[family]["rejected"] += 1
+            continue
+
         # --- LLM call ---
         try:
             llm_obj = await svc._call_llm(ctx)
@@ -1232,41 +1238,20 @@ async def seed(
             family_counters[family]["rejected"] += 1
             continue
 
-        # --- Validate claims with structured reason tracking ---
-        rejection_reason = _classify_validation_rejection(llm_obj, ctx)
-        if rejection_reason != "ok":
-            logger.debug("[%d/%d] _validate_claims rejected (%s)",
-                         idx + 1, total_generated, rejection_reason)
-            if rejection_reason == "claims_empty":
-                rej.claims_empty += 1
-            elif rejection_reason == "recompute_mismatch":
-                rej.recompute_mismatch += 1
-            elif rejection_reason == "adjacency_fail":
-                rej.adjacency_fail += 1
+        selected = _facts_mod.select_facts(facts, llm_obj)
+        if not selected:
+            rej.claims_empty += 1
             family_counters[family]["rejected"] += 1
             continue
-
-        # Re-run _validate_claims to get the validated dict (already passed above)
-        validated = _validate_claims(llm_obj, ctx)
-        if validated is None:
-            # Safety net: should not happen after _classify returned 'ok', but guard it
-            rej.recompute_mismatch += 1
+        finding = _chart_svc_mod._render_allowed_facts(ctx, selected)
+        if not finding:
+            rej.y_gate += 1
             family_counters[family]["rejected"] += 1
             continue
-
-        # --- finance_hidden ¥ serve-gate ---
-        if ctx.permission_tier == "finance_hidden":
-            combined = " ".join(filter(None, [
-                validated.get("finding"),
-                validated.get("implication"),
-                validated.get("suggestion"),
-            ]))
-            if _contains_amount_label(combined):
-                logger.debug("[%d/%d] restricted price check blocked",
-                             idx + 1, total_generated)
-                rej.y_gate += 1
-                family_counters[family]["rejected"] += 1
-                continue
+        validated = {
+            "finding": finding,
+            "selections": [{"id": fact.id, "connector": connector} for fact, connector in selected],
+        }
 
         # --- Persist accepted sample ---
         input_text = _corpus_input_text(ctx)
@@ -1279,13 +1264,14 @@ async def seed(
             teacher_output=json.dumps(validated, ensure_ascii=False),
             business_type=_map_domain(ctx.domain),
             factory_id=ctx.factory_id,
-            quality=5,  # accepted = claims-pinning validated = highest tier (P0-1 G1)
+            quality=5,
             system_prompt=_SYSTEM_PROMPT,
             teacher_model=teacher_model,
             metadata={
                 "seeded":       True,
                 "permission_tier": ctx.permission_tier,
                 "gate":         "passed",
+                "fact_version": _chart_svc_mod.CHART_PROMPT_VERSION,
                 "source_kind":  "synthetic_seed",
                 "shape_source": shape_source,   # 'real' | 'library' | 'uniform'
             },

@@ -10,6 +10,8 @@ All DB access is mocked — NO real connection.
 """
 from __future__ import annotations
 
+import pytest
+
 from smartbi.services.distillation_capture import (
     compute_input_hash,
     persist_distillation_sample,
@@ -640,7 +642,9 @@ async def test_upsert_conflict_on_real_postgres_keeps_the_first_factorys_row():
         await conn.close()
 
 
-async def test_chart_insight_request_upserts_own_derived_sample_without_delete(monkeypatch):
+@pytest.mark.parametrize("tenant_type", ["FACTORY", "RESTAURANT", "BRANCH", None])
+async def test_chart_insight_request_upserts_own_derived_sample_without_delete(monkeypatch, tenant_type):
+    from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
     from starlette.requests import Request
@@ -656,6 +660,18 @@ async def test_chart_insight_request_upserts_own_derived_sample_without_delete(m
     monkeypatch.setattr(smartbi_analysis_cache, "get_cache", MemoryCache)
     statements = []
     service = ChartInsightService(_RecordingPool(statements, {"F006": "private"}), budget_tracker=None)
+    async def fetchrow(sql, factory):
+        assert "FROM factories WHERE id = $1" in sql
+        assert factory == "F006"
+        return {"type": tenant_type} if tenant_type else None
+
+    monkeypatch.setattr("smartbi.config.get_cretas_pool", AsyncMock(return_value=_OneConnPool(
+        SimpleNamespace(fetchrow=fetchrow),
+    )))
+    from smartbi.services.insights.chart_source import ChartMeasure
+    monkeypatch.setattr(api, "resolve_upload_chart", AsyncMock(
+        return_value=ChartMeasure("quantity", "kg", "operating", "sum", False),
+    ))
     monkeypatch.setattr(api, "_get_service", AsyncMock(return_value=service))
     request = Request({"type": "http", "headers": []})
     request.state.factory_id = "F006"
@@ -667,6 +683,9 @@ async def test_chart_insight_request_upserts_own_derived_sample_without_delete(m
 
     assert result["success"] and result["data"]["finding"]
     assert not any(sql.lstrip().upper().startswith("DELETE") for sql, _ in statements), statements
+    if tenant_type != "FACTORY":
+        assert statements == []
+        return
     (sql, args), = statements
     assert "INSERT INTO smart_bi_distillation_samples" in sql
     assert (args[0], args[2]) == ("chart_insight", "F006")

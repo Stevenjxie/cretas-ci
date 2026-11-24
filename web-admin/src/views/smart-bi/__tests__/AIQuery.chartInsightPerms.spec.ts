@@ -4,7 +4,7 @@
  * 根因: AIQuery.vue 两处 ChartInsightProvider 写死 :perms="{ canViewFinance: false }"。
  *
  * 断言跑在真实入口: 挂载 AIQuery → 选数据源 → 发问 → Python 流式回调送回饼图 → 页面上的图下分析。
- * 正向: 有价格查看权限的角色 (工厂总监) 看得到占比和金额; 阴性: 无权角色仍只说排序, 不出 % 和 ¥。
+ * 服务端图表事实通过 HTTP 响应夹具提供，页面负责显示权限状态与当前语言。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils';
@@ -126,6 +126,7 @@ import AIQuery from '../AIQuery.vue';
 import ChartInsightProvider from '../components/ChartInsightProvider.vue';
 import { usePermissionStore } from '@/store/modules/permission';
 import { logFeedback } from '@/api/smartbi';
+import { executeIntent } from '@/api/smartbi/intent-chat';
 
 const globalStubs = {
   UButton: { template: '<button><slot /></button>' },
@@ -152,17 +153,17 @@ interface Vm {
   handleSendMessage: () => Promise<void>;
 }
 
-async function askShareAs(role: string): Promise<VueWrapper> {
+async function askShareAs(role: string, selectUpload = true): Promise<VueWrapper> {
   usePermissionStore().setRole(role, 'F006', 'FACTORY', 1, { skipDbLoad: true });
   const w = mount(AIQuery, { global: { stubs: globalStubs }, attachTo: document.body });
   await flushPromises();
   const vm = w.vm as unknown as Vm;
-  vm.selectedUploadId = 1;
+  if (selectUpload) vm.selectedUploadId = 1;
   await flushPromises();
   vm.inputQuery = '各产品的销售额占比是多少？用图表展示';
   await vm.handleSendMessage();
   await flushPromises();
-  await flushPromises();
+  await settleChartFacts();
   return w;
 }
 
@@ -171,6 +172,76 @@ function insightText(w: VueWrapper): string {
   expect(findings.length).toBeGreaterThan(0); // 必然出现: 饼图下一定有一句分析
   return findings.map((f) => f.text()).join('\n');
 }
+
+const fetchChartFacts = vi.fn<typeof fetch>();
+type FactRequest = {
+  permission_tier: string;
+  series_labels: string[];
+  series_values: number[];
+  locale?: string;
+  dataset_id?: number;
+};
+const settleChartFacts = async () => {
+  await new Promise(resolve => setTimeout(resolve, 75));
+  await flushPromises();
+};
+
+const chartFactReplies: Array<{ finding: string; suggestion?: string }> = [];
+function replyWithChartFact(finding: string, suggestion?: string) {
+  chartFactReplies.push({ finding, suggestion });
+}
+
+it('shows the verified chart finding for allowed amounts and clears it on role change', async () => {
+  replyWithChartFact('营收合计 · DEMO产品C占44.0%。');
+  const visible = await askShareAs('factory_super_admin');
+  try {
+    expect(insightText(visible)).toContain('DEMO产品C占44.0%');
+    const requests = fetchChartFacts.mock.calls.filter(([url]) => String(url).endsWith('/chart-insight'));
+    expect(requests).toHaveLength(1);
+    expect(JSON.parse(String(requests[0][1]?.body))).toMatchObject({
+      factory_id: 'F006', series_values: [4399, 2845, 2756], dataset_id: 1, y_metric: 'other',
+    });
+    usePermissionStore().setRole('warehouse_manager', 'F006', 'FACTORY', 1, { skipDbLoad: true });
+    await flushPromises();
+    expect(visible.find('.chart-insight-finding').exists()).toBe(false);
+    await settleChartFacts();
+    expect(visible.find('.chart-insight-finding').exists()).toBe(false);
+    expect(visible.findComponent(ChartInsightProvider).props('hidePermissionDenied')).toBe(true);
+    expect(visible.text()).not.toContain('当前账号无法查看这张图的分析');
+  } finally {
+    visible.unmount();
+  }
+});
+
+it.each(['blocks', 'multiple'] as const)('keeps refused %s chart findings silent', async (surface) => {
+  if (surface === 'blocks') {
+    replyBlocks = {
+      schema: 1, conclusion: { text: '可见问数正文', emphasis: [] },
+      items: [{ type: 'table', initialView: 'chart', tableCollapsed: false, rowCount: 3, previewRows: 3,
+        chartRowIndices: [0, 1, 2], columns: [{ kind: 'text', label: '产品' }, { kind: 'number', label: '销售额' }],
+        rows: SHARE_PIE.option.series[0].data.map(row => [row.name, { value: row.value, display: String(row.value) }]),
+      }],
+    };
+  } else {
+    vi.mocked(executeIntent).mockResolvedValueOnce({
+      status: 'COMPLETED', intentRecognized: true, intentCode: 'FIND_SAMPLE', intentName: '合成图',
+      message: '可见问数正文', formattedText: '', resultData: { charts: [SHARE_PIE, WAN_YUAN_PIE] },
+    });
+  }
+  const wrapper = await askShareAs('warehouse_manager', surface === 'blocks');
+  try {
+    const charts = wrapper.findAllComponents(ChartInsightProvider);
+    expect(charts).toHaveLength(surface === 'blocks' ? 1 : 2);
+    expect(fetchChartFacts.mock.calls.filter(([url]) => String(url).endsWith('/chart-insight'))).toHaveLength(surface === 'blocks' ? 1 : 0);
+    for (const chart of charts) {
+      expect(chart.props('hidePermissionDenied')).toBe(true);
+      expect(chart.find('[role="status"]').exists()).toBe(false);
+      expect(chart.find('.chart-insight-finding').exists()).toBe(false);
+    }
+  } finally {
+    wrapper.unmount();
+  }
+});
 
 beforeEach(() => {
   setActivePinia(createPinia());
@@ -191,6 +262,23 @@ beforeEach(() => {
   replyLogId = undefined;
   beforeDone = undefined;
   vi.mocked(logFeedback).mockReset().mockResolvedValue(true);
+  chartFactReplies.length = 0;
+  fetchChartFacts.mockReset().mockImplementation(async (url, init) => {
+    if (!String(url).endsWith('/chart-insight')) return Response.json({});
+    const req = JSON.parse(String(init?.body)) as FactRequest;
+    const [label] = req.series_labels;
+    if (req.permission_tier === 'finance_hidden' && !['A01', 'SKU-A', 'SKU-C'].includes(label)) {
+      return Response.json({ success: true, data: null, code: 'PERMISSION_DENIED' });
+    }
+    const reply = chartFactReplies.shift();
+    if (reply) return Response.json({ success: true, data: { ...reply, source: 'rules' } });
+    const finding = `${label} · ${req.series_values[0]}`;
+    return Response.json({ success: true, data: {
+      finding, suggestion: 'Review the displayed rows.', source: 'rules',
+    } });
+  });
+  vi.stubGlobal('fetch', fetchChartFacts);
+
 });
 
 describe('BP 环形图销售收入', () => {
@@ -216,6 +304,7 @@ describe('BP 环形图销售收入', () => {
       },
     } as typeof WAN_YUAN_PIE;
     replyAnswer = `${finding} · 卤鸭脖 ${secondShare} (${secondAmount})`;
+    replyWithChartFact(finding);
     const w = await askShareAs('factory_super_admin');
     try {
       expect(w.text().replace(/\u00a0/g, ' ')).toContain(replyAnswer);
@@ -232,7 +321,7 @@ describe('BP 环形图销售收入', () => {
   it.each([
     ['en-US', '1,234,500 CNY'],
     ['it-IT', '1.234.500 CNY'],
-  ])('把没有预格式化读数的 %s 万元图下金额换成整元', async (locale, amount) => {
+  ])('不按 %s 万元标题换算未确认来源的金额', async (locale, amount) => {
     await setExplicitLocale(locale as 'en-US' | 'it-IT');
     const [series] = WAN_YUAN_PIE.option.series;
     replyChart = {
@@ -243,7 +332,8 @@ describe('BP 环形图销售收入', () => {
     };
     const w = await askShareAs('factory_super_admin');
     try {
-      expect(insightText(w)).toContain(amount);
+      expect(insightText(w)).toContain('Alpha · 123.45');
+      expect(insightText(w)).not.toContain(amount);
       expect(insightText(w)).not.toContain('×');
     } finally {
       w.unmount();
@@ -263,17 +353,13 @@ describe('BP 环形图销售收入', () => {
     }));
   });
 
-  it('页脚保留原表的万元口径和小数精度', async () => {
+  it('直接展示服务端核实的万元口径与小数精度', async () => {
     replyChart = WAN_YUAN_PIE;
+    replyWithChartFact('酱牛肉占17.2%（161.90 万元）');
     const w = await askShareAs('factory_super_admin');
     expect(chatAnalysisStreamMock).toHaveBeenCalledTimes(1);
-    const text = insightText(w);
-    expect(text).toContain('酱牛肉占17.2%（161.90 万元）');
-    expect(text).toContain('前3项合计占47.7%，其余5项占52.3%');
-    expect(text).not.toContain('¥');
-    const footer = w.get('.chart-insight-container').text();
-    expect(footer).not.toMatch(/数据驱动|各项较分散|一起看比只盯一项/);
-    expect(w.get('.chart-insight-suggestion').text()).toContain('酱牛肉和卤鸭脖合计占33.4%，先从这两项核对本期订单的销量和成交单价');
+    expect(insightText(w)).toContain('酱牛肉占17.2%（161.90 万元）');
+    w.unmount();
   });
 
   it('饼图没有切片时只展示正文，不生成图或读数', async () => {
@@ -291,10 +377,10 @@ describe('BP 环形图销售收入', () => {
 
   it('万元列仍受价格查看权限控制', async () => {
     replyChart = WAN_YUAN_PIE;
-    const text = insightText(await askShareAs('warehouse_manager'));
-    expect(text).toContain('酱牛肉是最大一项');
-    expect(text).toContain('无成本查看权限');
-    expect(text).not.toMatch(/161\.90|万元|¥/);
+    const wrapper = await askShareAs('warehouse_manager');
+    expect(wrapper.find('.chart-insight-finding').exists()).toBe(false);
+    expect(wrapper.find('.chart-insight-suggestion').exists()).toBe(false);
+    wrapper.unmount();
   });
 });
 
@@ -564,18 +650,17 @@ it('done-only SSE 跳过无效图、画出真实分类并启用标签避让', as
 afterEach(() => {
   setExplicitLocale(undefined);
   document.body.innerHTML = '';
+  vi.unstubAllGlobals();
 });
 
-it('保留问数页中文图下洞察的原始文案', async () => {
+it('保留服务端事实正文和建议', async () => {
   setExplicitLocale('zh-CN');
+  const finding = '营收合计 · DEMO产品C占图内合计的 44.0%。';
+  const suggestion = '可查看图表与明细核对这一项。';
+  replyWithChartFact(finding, suggestion);
   const wrapper = await askShareAs('factory_super_admin');
-  expect({ finding: insightText(wrapper), suggestion: wrapper.get('.chart-insight-suggestion').text() })
-    .toMatchInlineSnapshot(`
-      {
-        "finding": "DEMO产品C占44.0%（¥4,399），是最大一项；其次DEMO产品B28.4%、DEMO产品A27.6%。",
-        "suggestion": "建议：DEMO产品C占合计的44.0%，先从这一项核对本期订单的销量和成交单价，确认销售额主要来自哪些订单。",
-      }
-    `);
+  expect(insightText(wrapper)).toBe(finding);
+  expect(wrapper.get('.chart-insight-suggestion').text()).toContain(suggestion);
   wrapper.unmount();
 });
 
@@ -590,6 +675,7 @@ it('re-renders the mounted Ask Data insight when the interface language changes'
       }],
     },
   };
+  replyWithChartFact('SKU-C占44.0%（¥4,399）');
   const wrapper = await askShareAs('factory_super_admin');
   expect(insightText(wrapper)).toContain('SKU-C占44.0%（¥4,399）');
 
@@ -597,8 +683,11 @@ it('re-renders the mounted Ask Data insight when the interface language changes'
     ['en-US', ['44.0%', '28.4%', '27.6%'], 'CN¥4,399', 'Suggestion: SKU-C accounts for 44.0% of the total.'],
     ['it-IT', ['44,0%', '28,4%', '27,6%'], '4399 CN¥', 'Suggerimento: SKU-C rappresenta il 44,0% del totale.'],
   ] as const) {
+    replyWithChartFact(`SKU-C: ${shares.join(', ')} (${amount})`, suggestion.split(': ')[1]);
     setExplicitLocale(locale);
     await flushPromises();
+    expect(wrapper.find('.chart-insight-finding').exists()).toBe(false);
+    await settleChartFacts();
     const finding = insightText(wrapper);
     const advice = wrapper.get('.chart-insight-suggestion').text();
     expect(finding.match(/\d+[.,]\d+%/g)).toEqual(shares);
@@ -625,6 +714,7 @@ it.each([
 
 describe('AI 问答图下分析按权限配置判可见 (问题 51 余项)', () => {
   it('工厂总监 (factory_super_admin, 有价格查看权限): 图下分析出占比与金额, 不写「无成本查看权限」', async () => {
+    replyWithChartFact('DEMO产品C占44.0%（¥4,399）。');
     const w = await askShareAs('factory_super_admin');
     expect(chatAnalysisStreamMock).toHaveBeenCalledTimes(1);
     const text = insightText(w);
@@ -633,14 +723,13 @@ describe('AI 问答图下分析按权限配置判可见 (问题 51 余项)', () 
     expect(text).toContain('¥');
   });
 
-  it('阴性对照: 无价格查看权限的角色 (warehouse_manager) 仍只说排序, 不出 % 和 ¥', async () => {
+  it('阴性对照: 无价格查看权限的角色 (warehouse_manager) 无金额图洞察', async () => {
     expect(usePermissionStore().canViewPrice).toBe(false);
     const w = await askShareAs('warehouse_manager');
     expect(usePermissionStore().canViewPrice).toBe(false);
-    const text = insightText(w);
-    expect(text).toContain('无成本查看权限');
-    expect(text).toContain('DEMO产品C是最大一项');
-    expect(text.replace('（无成本查看权限，不显示金额和占比）', '')).not.toMatch(/[%¥]/);
+    expect(w.find('.chart-insight-finding').exists()).toBe(false);
+    expect(w.find('.chart-insight-suggestion').exists()).toBe(false);
+    w.unmount();
   });
 });
 
@@ -698,7 +787,7 @@ it('reopens an older structured answer after a second reply and uses the final c
     expect(first.findComponent(ChartInsightProvider).exists()).toBe(false);
     const [chart, table] = first.findAll('.view-switch button');
     await chart!.trigger('click');
-    await flushPromises();
+    await settleChartFacts();
     expect(h.setOption.mock.lastCall?.[0].series[0].data).toEqual([1, 2, 3]);
     expect(h.setOption.mock.lastCall?.[0].title.show).toBe(false);
     const insight = first.findComponent(ChartInsightProvider);
@@ -765,7 +854,7 @@ it('keeps each grouped daily chart paired with its table and localized insight',
     expect(second!.getComponent(ChartInsightProvider).props('perms')).toEqual({ canViewFinance: false });
     expect(second!.get('.chart-insight-suggestion').text()).toContain('Suggestion');
     setExplicitLocale('it-IT');
-    await flushPromises();
+    await settleChartFacts();
     expect(second!.get('.chart-insight-suggestion').text()).toContain('Suggerimento');
     await second!.findAll('.view-switch button')[1]!.trigger('click');
     expect(second!.get('.chart-insight-finding').isVisible()).toBe(false);

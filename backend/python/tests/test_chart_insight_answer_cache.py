@@ -38,19 +38,13 @@ def payload(**overrides):
         "domain": "factory", "aggregation": "sum", "data_pattern": "rank",
         "series_values": [60, 40], "series_labels": ["甲", "乙"],
         "data_version": '["2026-11-21T03:04:00Z","2026-11-01/2026-11-21"]',
+        "dataset_id": 72 if overrides.get("y_metric") == "cost" else 71,
         **overrides,
     }
 
 
 def model_result(ctx):
-    label = ctx.series_labels[0]
-    share = round(ctx.series_values[0] / sum(ctx.series_values) * 100, 1)
-    marker = "金额权限内" if ctx.permission_tier == "finance_visible" else "数量"
-    return {
-        "claims": [{"entity": label, "stat_type": "share", "value": share}],
-        "finding": f"{label}占{share:.1f}%，按{marker}口径统计。",
-        "suggestion": "可核对两种产品的报工范围是否一致。",
-    }
+    return {"selections": [{"id": "F1"}]}
 
 
 @pytest.fixture
@@ -60,6 +54,14 @@ async def entry(monkeypatch, analysis_cache):
         return request.state.role == "finance_manager"
 
     monkeypatch.setattr(chart_insight, "can_view_insight_prices", configured_prices)
+    from smartbi.services.insights.chart_source import ChartMeasure
+    async def registered(upload, *_):
+        return {
+            71: ChartMeasure("quantity", "", "operating", "sum", False),
+            72: ChartMeasure("cost", "元", "monetary", "sum", False),
+        }.get(upload)
+
+    monkeypatch.setattr(chart_insight, "resolve_upload_chart", registered)
     budget = SimpleNamespace(
         check_budget=AsyncMock(return_value=SimpleNamespace(blocked=False)),
         consume=AsyncMock(),
@@ -96,13 +98,14 @@ def answer(response):
 async def test_chart_claim_context_numbers_are_not_statistics(entry, caplog, finding, labels):
     client, model, _, _ = entry
     model.side_effect = None
-    model.return_value = {"finding": finding, "claims": []}
+    model.return_value = {"selections": [{"id": "F1"}]}
     body = payload(factory_id="LIUSHANMEN", series_values=[730, 270], series_labels=labels)
     with caplog.at_level("INFO", logger=chart_insight_service.__name__):
         first = answer(await client.post(PATH, json=body, headers=headers("LIUSHANMEN")))
         print(f"POST {PATH}: source={first['source']}, cacheHit={first['cacheHit']}, finding={first['finding']}")
         assert first["source"] == "llm"
-        assert first["finding"] == finding
+        assert labels[0] in first["finding"] and "730.00" in first["finding"]
+        assert finding not in first["finding"]
         assert first["cacheHit"] is False
         again = answer(await client.post(PATH, json=body, headers=headers("LIUSHANMEN")))
         assert again == {**first, "cacheHit": True}
@@ -124,31 +127,26 @@ async def test_chart_claim_context_numbers_are_not_statistics(entry, caplog, fin
     None,
 ], ids=["invented-total", "invented-share", "code-as-total", "code-as-share", "date-as-share",
         "decimal-total", "unseen-code", "swapped-code-share", "context-only", "no-response"])
-async def test_invalid_chart_model_result_stores_only_completed_rules(entry, caplog, finding):
+async def test_invalid_chart_model_result_shares_a_short_failure(entry, caplog, finding):
     client, model, budget, _ = entry
     model.side_effect = None
-    model.return_value = {"finding": finding, "claims": []} if finding is not None else None
+    model.return_value = {"selections": [{"id": "F1", "connector": finding}]} if finding is not None else None
     body = payload(series_values=[730, 270], series_labels=["蒸饺 · 2026100001", "锅贴"])
     with caplog.at_level("INFO", logger=chart_insight_service.__name__):
-        first = answer(await client.post(PATH, json=body, headers=headers()))
-        assert first["source"] == "rules"
-        assert first["finding"] == "参与比较的产品中，蒸饺的数量最高，锅贴最低。蒸饺占这些产品合计73.0%。"
-        assert first["suggestion"] and first["input_hash"] and first["cacheToken"]
-        assert first["cacheHit"] is False
-        model.assert_awaited_once()
-
-        again = answer(await client.post(PATH, json=body, headers=headers()))
-        assert again == {**first, "cacheHit": True}
-        print(f"POST {PATH} refresh: source={again['source']}, cacheHit={again['cacheHit']}, model_calls={model.await_count}")
+        for _ in range(2):
+            response = (await client.post(PATH, json=body, headers=headers())).json()
+            assert response["code"] == "RESULT_UNAVAILABLE" and response["data"] is None
+            assert not response.get("cacheToken")
+            if finding:
+                assert finding not in str(response)
         model.assert_awaited_once()
     budget.consume.assert_awaited_once()
-    assert ("reason=claims_rejected" if finding is not None else "reason=no_response") in caplog.text
+    assert ("reason=selection_rejected" if finding is not None else "reason=no_response") in caplog.text
 
 
-async def test_cached_rules_downvote_invalidates_only_the_callers_entry(entry):
+async def test_cached_rules_downvote_invalidates_only_the_callers_entry(entry, monkeypatch):
     client, model, _, _ = entry
-    model.side_effect = None
-    model.return_value = None
+    monkeypatch.setenv("CHART_INSIGHT_DETERMINISTIC_FIRST", "1")
     first = answer(await client.post(PATH, json=payload(), headers=headers()))
     assert first["source"] == "rules" and first["cacheHit"] is False
     vote = {"input_hash": first["input_hash"], "cache_token": first["cacheToken"],
@@ -159,21 +157,22 @@ async def test_cached_rules_downvote_invalidates_only_the_callers_entry(entry):
     wrong_factory = await client.post(feedback_path, json=vote, headers=headers(OTHER_FACTORY))
     assert wrong_factory.status_code == 403
     assert answer(await client.post(PATH, json=payload(), headers=headers())) == {**first, "cacheHit": True}
-    model.assert_awaited_once()
+    model.assert_not_awaited()
 
     assert answer(await client.post(feedback_path, json=vote, headers=headers()))["invalidated"] is True
-    model.side_effect = model_result
+    monkeypatch.delenv("CHART_INSIGHT_DETERMINISTIC_FIRST")
     refreshed = answer(await client.post(PATH, json=payload(), headers=headers()))
     assert refreshed["source"] == "llm" and refreshed["cacheHit"] is False
     assert refreshed["input_hash"] != first["input_hash"]
     assert refreshed["cacheToken"].split(".")[0] == first["cacheToken"].split(".")[0]
-    assert model.await_count == 2
+    model.assert_awaited_once()
 
 
-async def test_model_failure_without_rules_leaves_no_cache_entry(entry):
+async def test_model_failure_expires_and_recovers(entry, monkeypatch):
     client, model, _, _ = entry
     model.side_effect = None
     model.return_value = None
+    monkeypatch.setattr(chart_insight_service, "_FAILURE_TTL_SECONDS", -1)
     body = payload(chart_type="PIE")
     response = await client.post(PATH, json=body, headers=headers())
     assert response.status_code == 200
@@ -198,6 +197,20 @@ async def test_same_chart_hits_and_body_order_is_irrelevant(entry):
     assert again == {**first, "cacheHit": True}
     model.assert_awaited_once()
     budget.consume.assert_awaited_once()
+
+
+@pytest.mark.parametrize("old_version", ["chart-insight-v4", "chart-insight-v6-source"])
+async def test_legacy_cache_cannot_serve_dimension_verified_insight(entry, monkeypatch, old_version):
+    client, model, _, _ = entry
+    assert chart_insight_service.CHART_PROMPT_VERSION == "chart-insight-v7-dimension"
+    with monkeypatch.context() as past:
+        past.setattr(chart_insight_service, "CHART_PROMPT_VERSION", old_version)
+        old = answer(await client.post(PATH, json=payload(), headers=headers()))
+        assert not old["cacheHit"]
+    fresh = answer(await client.post(PATH, json=payload(), headers=headers()))
+    assert not fresh["cacheHit"] and model.await_count == 2
+    assert fresh["cacheToken"].split(".")[0] != old["cacheToken"].split(".")[0]
+    assert answer(await client.post(PATH, json=payload(), headers=headers()))["cacheHit"]
 
 
 async def test_same_chart_cannot_hit_another_factory(entry):
@@ -449,8 +462,8 @@ async def test_stream_never_previews_cost_for_hidden_role(entry):
     hidden = events(await client.post(PATH, json=body, headers=headers(role="warehouse_worker", stream=True)))
     assert [kind for kind, _ in privileged] == ["preview", "final"]
     assert [kind for kind, _ in hidden] == ["final"]
-    assert hidden[0][1]["data"]["cacheHit"] is False
-    assert model.await_count == 2
+    assert hidden[0][1]["data"] is None and hidden[0][1]["code"] == "PERMISSION_DENIED"
+    model.assert_awaited_once()
 
 
 async def test_feedback_is_tenant_scoped_and_invalidates_downvoted_answer(entry, monkeypatch):

@@ -29,7 +29,7 @@
       perms      — UserPermissions (canViewFinance gate).
       factoryId  — Optional factory ID string (forwarded to Tier2 request body).
                    Defaults to ''.
-      autoTier2  — Whether to automatically call Tier2 when Tier1 returns null.
+      autoTier2  — Whether server-side selection may use the model.
                    Defaults to true.
       depth      — Passed through to <ChartInsight>. 'concise' (default) or 'detailed'.
 
@@ -37,21 +37,22 @@
       Props are reactive. When the `chart` prop changes, the source getter re-fires
       and the watcher inside useChartInsight re-evaluates insight state.
   -->
-  <ChartInsight :insight="displayInsight" :loading="loading" :depth="depth" :factory-id="factoryId"
+  <ChartInsight :insight="insight" :loading="loading" :depth="depth" :factory-id="factoryId"
     :progressive="dataVersion !== undefined && chart !== null"
     :status-text="dataVersion !== undefined ? statusText : undefined" />
   <p v-if="emptyPie" role="status">暂无可计算占比的数据。</p>
-  <p v-else-if="(dataVersion === undefined || !chart) && statusText && !loading && !displayInsight" role="status">{{ statusText }}</p>
+  <p v-else-if="(dataVersion === undefined || !chart) && statusText && !loading && !insight" role="status">{{ statusText }}</p>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue';
+import { getActivePinia } from 'pinia';
+import { useAuthStore } from '@/store/modules/auth';
+import { usePermissionStore } from '@/store/modules/permission';
 import ChartInsight from './ChartInsight.vue';
 import { useChartInsight } from '@/composables/useChartInsight';
-import { i18n } from '@/i18n';
-import { defaultLocale, effectiveLocale } from '@/i18n/preferences';
-import { extractPieSlices, preservesChartFormat } from './chartInsight';
-import type { ChartWithMeta, InsightResult, UserPermissions } from './chartInsight';
+import { extractPieSlices } from './chartInsight';
+import type { ChartWithMeta, UserPermissions } from './chartInsight';
 
 const props = withDefaults(
   defineProps<{
@@ -71,8 +72,8 @@ const props = withDefaults(
      */
     factoryId?: string;
     /**
-     * Whether to automatically call Tier2 when Tier1 returns null.
-     * Defaults to true (Tier2 is called on Tier1-null by default).
+     * Whether server-side selection may use the model.
+     * Defaults to true.
      */
     autoTier2?: boolean;
     requireTier2?: boolean;
@@ -108,6 +109,8 @@ const props = withDefaults(
  */
 const emptyPie = computed(() => props.chart?.chartType?.toLowerCase() === 'pie'
   && !extractPieSlices(props.chart.config).some(({ value }) => value > 0));
+const auth = getActivePinia() ? useAuthStore() : undefined;
+const permission = getActivePinia() ? usePermissionStore() : undefined;
 
 const { insight, loading, unavailableReason } = useChartInsight(
   // source: reactive getter — returns { chart } when chart prop is non-null, null otherwise
@@ -118,11 +121,12 @@ const { insight, loading, unavailableReason } = useChartInsight(
     factoryId: () => props.factoryId ?? '',
     autoTier2: props.autoTier2 !== false,
     requireTier2: props.requireTier2,
+    preferFacts: true,
     dataVersion: () => props.dataVersion,
+    actorKey: () => JSON.stringify([auth?.factoryId, auth?.currentRole, auth?.user?.id,
+      permission?.currentRole, permission?.currentUserId]),
   },
 );
-
-const displayInsight = computed(() => props.requireTier2 ? insight.value : localizeInsight(insight.value, props.chart, effectiveLocale.value));
 
 const unavailableMessages = new Map([
   ['INSUFFICIENT_DATA', '当前只有一条或没有可比较的记录。可扩大日期范围，或放宽图表筛选条件。'],
@@ -138,122 +142,11 @@ const statusText = computed(() => {
   if (reason) {
     return unavailableMessages.get(reason) ?? unavailableMessages.get('RESULT_UNAVAILABLE');
   }
-  if (props.requireTier2 && props.chart && !displayInsight.value) {
+  if (props.requireTier2 && props.chart && !insight.value) {
     return unavailableMessages.get('RESULT_UNAVAILABLE');
   }
-  if (props.dataVersion !== undefined && displayInsight.value) return undefined;
+  if (props.dataVersion !== undefined && insight.value) return undefined;
   return props.unavailableText;
 });
 
-function localizeInsight(raw: InsightResult | null, chart: ChartWithMeta | null, locale: string): InsightResult | null {
-  if (!raw || !chart) return raw;
-  const legacyCopy = raw.tier !== 1 || preservesChartFormat(locale);
-  const context = insightContext(chart);
-  const apply = (value?: string) => {
-    if (!value) return value;
-    const replaceLooseProject = (text: string) =>
-      text
-        .replace(/餐饮餐饮项目(\d+)/g, `${context.noun}$1`)
-        .replace(/餐饮项目(\d+)/g, `${context.noun}$1`)
-        .replace(/(^|[^\u4e00-\u9fa5])项目(\d+)/g, `$1${context.noun}$2`);
-    return replaceLooseProject(value)
-      .replace(/第(\d+)项/g, `${context.noun}$1`)
-      .replace(/少数门店或少数菜品/g, `少数${context.noun}或关键环节`)
-      .replace(/门店或菜品/g, context.noun)
-      .replace(/供给、价格、曝光和执行/g, context.action)
-      .replace(/整体效率/g, context.efficiency);
-  };
-  const applyLabels = (value?: string) => {
-    if (!value) return value;
-    if (chart.meta?.domain === 'restaurant') return value;
-    let localized = value;
-    const labels = chart.config?.xAxis?.data ?? [];
-    labels.slice(0, 6).forEach((label, index) => {
-      const name = String(label);
-      localized = localized
-        .replace(new RegExp(`${context.noun}${index + 1}`, 'g'), name)
-        .replace(new RegExp(`项目${index + 1}`, 'g'), name);
-    });
-    return localized;
-  };
-  const finding = (legacyCopy && applyLabels(apply(raw.finding))) || raw.finding;
-  const implication = legacyCopy ? applyLabels(apply(raw.implication)) : raw.implication;
-  const suggestion = legacyCopy ? applyLabels(apply(raw.suggestion)) : raw.suggestion;
-  const contextMessage = (kind: 'cleaned' | 'mixed' | 'top' | 'week') => {
-    const copyLocale = raw.tier === 1 ? locale : defaultLocale;
-    const t = (part: string) => i18n.global.t(`common.chartinsight.rules.context.${kind}.${part}`, {}, { locale: copyLocale });
-    return { ...raw, finding: t('finding'), implication: t('implication'), suggestion: t('suggestion') };
-  };
-  const title = chart.title || '';
-  const labels = [
-    ...axisData(chart.config?.xAxis),
-    ...axisData(chart.config?.yAxis),
-  ].map((label) => String(label));
-  const labelText = labels.join(' ');
-  const hasNonDishLine = /无需餐具|测试商品|打包费|配送费/.test(labelText);
-  if ((/慢销|滞销/.test(title) && !hasNonDishLine)) {
-    return contextMessage('cleaned');
-  }
-  if (/慢销|滞销/.test(title) || hasNonDishLine) {
-    return contextMessage('mixed');
-  }
-  if (/畅销|热销|菜品|销量|Top\s*\d*/i.test(title) && chart.meta?.domain === 'restaurant' && context.noun === '菜品') {
-    return contextMessage('top');
-  }
-  if (/周末|周中/.test(title) && /头尾大约差1\.0倍|差距很小/.test(finding)) {
-    return contextMessage('week');
-  }
-  return {
-    ...raw,
-    finding,
-    implication,
-    suggestion,
-  };
-}
-
-function axisData(axis: unknown): unknown[] {
-  const firstAxis = Array.isArray(axis) ? axis[0] : axis;
-  if (!firstAxis || typeof firstAxis !== 'object') return [];
-  const data = (firstAxis as { data?: unknown }).data;
-  return Array.isArray(data) ? data : [];
-}
-
-function insightContext(chart: ChartWithMeta) {
-  const title = chart.title || '';
-  const xDim = String(chart.meta?.xDim || '');
-  const yMetric = String(chart.meta?.yMetric || '');
-  const isReviewChart = /评价|口碑|点评|美团|差评|星级|好评/.test(title)
-    || (chart.meta?.domain === 'restaurant' && /review|rating|star|score|comment/.test(yMetric));
-  if (isReviewChart) {
-    if (xDim === 'store') {
-      return { noun: '门店评价', action: '评分、差评占比、回复和服务体验', efficiency: '口碑管理效率' };
-    }
-    if (xDim === 'channel') {
-      return { noun: '评价平台', action: '平台结构、回复率和曝光质量', efficiency: '口碑运营效率' };
-    }
-    if (xDim === 'product') {
-      return { noun: '菜品口碑', action: '评分、低星占比、回复和服务体验', efficiency: '口碑管理效率' };
-    }
-    return { noun: '评价分项', action: '评分、低星占比、回复和服务体验', efficiency: '口碑管理效率' };
-  }
-  if (chart.meta?.domain === 'restaurant') {
-    if (/周末|周中|工作日|午市|晚市|早餐|夜宵|时段|小时|日期|月份|星期/.test(title)) {
-      return { noun: '时段', action: '不同时段的客流、客单价、排班、出餐速度和活动节奏', efficiency: '时段经营效率' };
-    }
-    if (xDim === 'store') {
-      return { noun: '门店', action: '门店客流、客单价、渠道结构和班次执行', efficiency: '门店经营效率' };
-    }
-    if (xDim === 'product') {
-      return { noun: '菜品', action: '菜品结构、价格带、出品稳定性和曝光', efficiency: '菜品经营效率' };
-    }
-    if (xDim === 'channel') {
-      return { noun: '渠道', action: '堂食外卖结构、平台活动、客单价和履约', efficiency: '渠道经营效率' };
-    }
-    if (xDim === 'meal_period' || xDim === 'period' || xDim === 'time') {
-      return { noun: '时段', action: '午市晚市客流、排班、出餐速度和活动节奏', efficiency: '时段经营效率' };
-    }
-    return { noun: '经营分项', action: '门店、菜品、渠道和执行', efficiency: '经营管理效率' };
-  }
-  return { noun: '项目', action: '结构、执行和数据录入', efficiency: '整体效率' };
-}
 </script>

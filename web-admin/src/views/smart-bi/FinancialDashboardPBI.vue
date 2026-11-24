@@ -442,6 +442,7 @@ function buildFinanceChartWithMeta(chartType: string): ChartWithMeta | null {
 
   const opt = result.echartsOption as {
     xAxis?: { data?: string[] };
+    yAxis?: Array<{ name?: string }> | { name?: string };
     series?: NonNullable<ChartWithMeta['config']>['series'];
     [key: string]: unknown;
   };
@@ -452,11 +453,15 @@ function buildFinanceChartWithMeta(chartType: string): ChartWithMeta | null {
   // The net bar already includes the three activity series; the running
   // balance and budget are separate measures.
   const insightSeries = chartType === 'cashflow_trend' ? series.filter(s => s.type === 'bar') : series;
+  const axisName = (Array.isArray(opt.yAxis) ? opt.yAxis[0] : opt.yAxis)?.name ?? '';
+  const cashflowUnit = axisName.endsWith('(亿元)') ? '亿元' : axisName.endsWith('(万)') ? '万元' : '元';
 
   return {
     chartType: mapping.chartType,
     title: result.title,
-    meta: mapping.meta,
+    meta: chartType === 'cashflow_trend'
+      ? { ...mapping.meta, seriesMetric: '净现金流', unit: cashflowUnit }
+      : mapping.meta,
     config: {
       xAxis: xAxis ? { data: xAxis.data ?? [] } : undefined,
       series: insightSeries.map((s) => ({

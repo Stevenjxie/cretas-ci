@@ -148,8 +148,8 @@ describe('黑湖生产分析页面', () => {
     await flushPromises();
 
     for (const [page, wanted] of [
-      [cost, ['cost/time', 'cost/product']],
-      [production, ['quantity/time', 'quantity/product']],
+      [cost, ['other/time', 'other/product']],
+      [production, ['other/time', 'other/product']],
     ] as const) {
       const blocks = page.findAll('.blacklake-chart-analysis');
       expect(blocks).toHaveLength(2);
@@ -178,10 +178,13 @@ describe('黑湖生产分析页面', () => {
     });
     expect(bodies).toHaveLength(4);
     expect(bodies.every(body => body.factory_id === 'LIUSHANMEN')).toBe(true);
-    expect(bodies.find(body => body.y_metric === 'cost' && body.x_dim === 'time')?.series_labels)
+    expect(bodies.every(body => body.y_metric === 'other' && body.aggregation === 'unknown')).toBe(true);
+    expect(bodies.find(body => !body.business_query_id && body.x_dim === 'time')?.series_labels)
       .toEqual(['2026-11-18']);
-    expect(bodies.find(body => body.y_metric === 'cost' && body.x_dim === 'product')?.series_values)
+    expect(bodies.find(body => !body.business_query_id && body.x_dim === 'product')?.series_values)
       .toEqual([1234.56]);
+    expect(bodies.filter(body => body.business_query_id).map(body => body.business_query_id).sort())
+      .toEqual(['blacklake_good_daily', 'blacklake_good_rank']);
     expect(cost.text()).toContain('不含制费');
     expect(cost.text()).toContain('有产出的零单价工单按缺失处理，未计入平均单位成本');
     cost.unmount();
@@ -191,7 +194,7 @@ describe('黑湖生产分析页面', () => {
   it('先显示逐图规则结论，独立替换成最终分析，并按快照和区间取消旧请求', async () => {
     const encoder = new TextEncoder();
     const requests: Array<{
-      body: { x_dim: string; data_version: string };
+      body: { business_query_id: string; data_version: string };
       signal: AbortSignal | null | undefined;
       stream: ReadableStreamDefaultController<Uint8Array>;
     }> = [];
@@ -213,9 +216,10 @@ describe('黑湖生产分析页面', () => {
     await vi.advanceTimersByTimeAsync(300);
     await flushPromises();
     expect(requests).toHaveLength(2);
-    const daily = requests.find(row => row.body.x_dim === 'time')!;
-    const rank = requests.find(row => row.body.x_dim === 'product')!;
+    const daily = requests.find(row => row.body.business_query_id === 'blacklake_good_daily')!;
+    const rank = requests.find(row => row.body.business_query_id === 'blacklake_good_rank')!;
     const [dailyBlock, rankBlock] = page.findAll('.blacklake-chart-analysis');
+    expect(page.find('.chart-insight-finding').exists()).toBe(false);
     const send = (request: typeof daily, event: 'preview' | 'final', finding: string) => {
       const data = event === 'preview'
         ? { finding, source: 'rules', tier: 1 }
@@ -287,7 +291,7 @@ describe('黑湖生产分析页面', () => {
     expect(labels.map(label => chart.yAxis.axisLabel.formatter(label)))
       .toEqual(['进口原切牛腩块500g', '样品 · C P2026100021', '样品 · P22', 'P23']);
     const request = fetchInsight.mock.calls.map(([, init]) => JSON.parse(String(init.body)))
-      .find(body => body.y_metric === 'cost' && body.x_dim === 'product');
+      .find(body => body.y_metric === 'other' && body.x_dim === 'product' && !body.business_query_id);
     expect(request?.series_labels).toEqual(labels);
     page.unmount();
   });

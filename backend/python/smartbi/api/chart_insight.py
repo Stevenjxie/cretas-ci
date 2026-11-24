@@ -27,19 +27,24 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Annotated, Any, Dict, List, Optional
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from common.smartbi_analysis_cache import AnalysisCacheUnavailable, fingerprint, invalidate, request_scope
-from smartbi.services.insight_price_visibility import can_view_insight_prices, contains_amount_label, restricted_chat_scope
+from smartbi.services.insight_price_visibility import (
+    can_view_insight_prices, contains_amount_label, financial_chart_scope, restricted_chat_scope,
+)
 from common.ai_output_language import DEFAULT_AI_LOCALE, request_ai_locale
 from common.locale import CONTENT_LANGUAGE
+from .chart_errors import ChartInputRoute, chart_error
+from smartbi.services.insights.chart_facts import chart_number
+from smartbi.services.insights.chart_source import resolve_business_chart, resolve_upload_chart
 
 logger = logging.getLogger(__name__)
-router = APIRouter(tags=["Chart Auto-Insight"])
+router = APIRouter(tags=["Chart Auto-Insight"], route_class=ChartInputRoute)
 
 async def _derive_permission_tier(request: Request) -> str:
     return "finance_visible" if await can_view_insight_prices(request) else "finance_hidden"
@@ -48,6 +53,11 @@ async def _derive_permission_tier(request: Request) -> str:
 # ---------------------------------------------------------------------------
 # Request / Response models
 # ---------------------------------------------------------------------------
+
+class ChartStackSeries(BaseModel):
+    name: str = Field(min_length=1, max_length=256)
+    values: list[Annotated[float, Field(allow_inf_nan=False)] | None] = Field(max_length=2000)
+
 
 class ChartInsightRequest(BaseModel):
     """Request body for POST /api/smartbi/chart-insight.
@@ -64,13 +74,29 @@ class ChartInsightRequest(BaseModel):
     x_dim: str = Field(..., description="time|store|product|channel|category|other")
     y_metric: str = Field(..., description="revenue|quantity|margin|cost|count|pct|other")
     aggregation: str = Field("sum", description="sum|avg|max|count")
-    domain: str = Field("factory", description="factory|finance")
+    domain: str = Field("factory", description="factory|finance|restaurant")
     data_pattern: str = Field(..., description="Canonical bucket string e.g. ranking:top-share:65-80:n4-8")
     factory_id: str = Field(..., description="Tenant ID (must match JWT factoryId; body value used for context only)")
-    series_values: List[float] = Field(default_factory=list, description="Numeric series data")
-    series_labels: List[str] = Field(default_factory=list, description="Labels for series items")
-    series_unit: str = Field("", max_length=8, description="Explicit unit of the numeric series")
+    series_values: list[Annotated[float, Field(allow_inf_nan=False)] | None] = Field(default_factory=list, max_length=2000)
+    series_labels: List[str] = Field(default_factory=list, max_length=2000)
+    dataset_id: int | None = Field(default=None, gt=0)
+    business_query_id: str | None = Field(default=None, max_length=64)
+    projected_stack: bool = False
+    stack_series: list[ChartStackSeries] = Field(default_factory=list, max_length=8)
+    rules_only: bool = False
+    series_unit: str = Field("", max_length=32, description="Explicit unit of the numeric series")
+    series_metric: str = Field("", max_length=120, description="Display name of the numeric series")
     data_version: str = Field("", max_length=256, description="Source snapshot and requested date range")
+
+    @field_validator("series_values", mode="before")
+    @classmethod
+    def parse_values(cls, values):
+        if not isinstance(values, list) or len(values) > 2000:
+            raise ValueError("Invalid series")
+        parsed = [chart_number(value) if value is not None else None for value in values]
+        if any(raw is not None and value is None for raw, value in zip(values, parsed)):
+            raise ValueError("Invalid series value")
+        return [float(value) if value is not None else None for value in parsed]
 
 
 # ---------------------------------------------------------------------------
@@ -169,20 +195,16 @@ async def chart_insight(request: Request, body: ChartInsightRequest) -> Dict[str
             status_code=403,
             content={
                 "success": False,
-                "message": (
-                    f"Access denied: your JWT identifies factory '{jwt_factory_id}', "
-                    f"but the request body specifies '{body.factory_id}'. "
-                    "These must match."
-                ),
+                "message": "Access denied for this factory.",
                 "code": "FACTORY_MISMATCH",
             },
         )
-    if body.domain not in {"factory", "finance"}:
+    if body.domain not in {"factory", "finance", "restaurant"}:
         return JSONResponse(
             status_code=400,
             content={
                 "success": False,
-                "message": "Unsupported chart domain; use factory or finance.",
+                "message": "Unsupported chart domain.",
                 "code": "UNSUPPORTED_DOMAIN",
             },
         )
@@ -193,59 +215,81 @@ async def chart_insight(request: Request, body: ChartInsightRequest) -> Dict[str
     from smartbi.services.insights.chart_insight_service import ChartInsightContext
 
     server_permission_tier = await _derive_permission_tier(request)
-    restricted = server_permission_tier == "finance_hidden"
     locale = request_ai_locale(request)
+    stack = [(part.name, part.values) for part in body.stack_series] if body.projected_stack else []
+    try:
+        if body.business_query_id and not body.dataset_id and not body.projected_stack:
+            measure = await resolve_business_chart(body.business_query_id, jwt_factory_id, caller_role,
+                                                   body.data_version, body.series_labels, body.series_values)
+        elif body.projected_stack:
+            measure = await resolve_upload_chart(
+                body.dataset_id, jwt_factory_id, body.series_labels, body.series_values, stack,
+            ) if len(stack) >= 2 else None
+        else:
+            measure = await resolve_upload_chart(body.dataset_id, jwt_factory_id, body.series_labels, body.series_values)
+    except Exception:
+        logger.warning("[chart-insight] source verification unavailable")
+        measure = None
+    if measure and server_permission_tier == "finance_hidden" and not measure.category_verified:
+        measure = None
 
-    def safe_metadata(value: str, default: str) -> str:
-        return default if restricted and contains_amount_label(value) else value
-
+    verified_values = [float(value) for value in measure.points] if measure and measure.points is not None else None
+    if verified_values is None:
+        verified_values = stack[0][1] if stack and measure is None else body.series_values
     ctx = ChartInsightContext(
-        chart_type=safe_metadata(body.chart_type, "other"),
-        x_dim=safe_metadata(body.x_dim, "other"),
-        y_metric=safe_metadata(body.y_metric, "other"),
-        aggregation=safe_metadata(body.aggregation, "sum"),
+        chart_type=body.chart_type if body.chart_type in {"BAR", "LINE", "PIE"} else "other",
+        x_dim="time" if measure and measure.time_axis else "category",
+        y_metric=measure.metric if measure else "other",
+        aggregation=measure.aggregation if measure else "unknown",
         domain=body.domain,
-        data_pattern=safe_metadata(body.data_pattern, "other"),
+        data_pattern="source-verified" if measure else "source-unknown",
         permission_tier=server_permission_tier,  # U1.4: server-derived, body ignored
         factory_id=jwt_factory_id,  # Use JWT factoryId, NOT body.factory_id
-        series_values=body.series_values,
-        series_labels=[safe_metadata(label, f"分组{index}") for index, label in enumerate(body.series_labels, 1)],
-        series_unit="万元" if not restricted and locale != DEFAULT_AI_LOCALE and body.series_unit == "万元" else "",
-        data_version=body.data_version,
+        series_values=verified_values,
+        series_labels=body.series_labels,
+        series_unit=measure.unit if measure else "",
+        data_version=f"{body.dataset_id or body.business_query_id or ''}:{body.data_version}",
         locale=locale,
+        source_class=measure.price_class if measure else "unknown",
+        rules_only=body.rules_only,
     )
+    from smartbi.services.insights.chart_insight_service import InsightUnavailable, can_build_facts
 
-    svc = await _get_service()
-    if svc is None:
-        return JSONResponse(
-            status_code=503,
-            content={
-                "success": False,
-                "message": "ChartInsightService unavailable (pool not initialized)",
-                "code": "SERVICE_UNAVAILABLE",
-            },
-        )
+    allowed = can_build_facts(ctx) and (not body.projected_stack or bool(stack))
+
+    async def may_send():
+        return allowed and await _derive_permission_tier(request) == server_permission_tier
 
     async def generate():
+        if not await may_send():
+            return None
+        svc = await _get_service()
+        if svc is None:
+            return InsightUnavailable.SERVICE_UNAVAILABLE
         return await svc.get_insight(
             ctx,
             caller_role=caller_role,
             jwt_factory_id=jwt_factory_id,  # Pass explicitly for internal cross-tenant guard
             serve_corpus=False,  # Redis is the sole serve cache for HTTP feedback.
+            may_continue=may_send,
         )
 
     if request.headers.get("accept") == "text/event-stream":
         from smartbi.services.insights.chart_insight_service import build_rule_preview
 
         async def events():
-            preview = build_rule_preview(ctx)
-            if preview is not None:
-                yield _insight_event("preview", _insight_response(preview, ctx.locale))
             try:
-                yield _insight_event("final", _insight_response(await generate(), ctx.locale))
+                preview = build_rule_preview(ctx)
+                if preview is not None:
+                    if not await may_send():
+                        yield _insight_event("final", _insight_response(None, ctx.locale))
+                        return
+                    yield _insight_event("preview", _insight_response(preview, ctx.locale))
+                result = await generate()
+                yield _insight_event("final", _insight_response(result if await may_send() else None, ctx.locale))
             except Exception:
                 logger.exception("[chart-insight] stream error for factory=%s", jwt_factory_id)
-                yield _insight_event("final", {"success": False, "data": None, "code": "SERVICE_UNAVAILABLE"})
+                yield _insight_event("final", _insight_response(InsightUnavailable.SERVICE_UNAVAILABLE, ctx.locale))
 
         return StreamingResponse(
             events(),
@@ -255,17 +299,14 @@ async def chart_insight(request: Request, body: ChartInsightRequest) -> Dict[str
 
     try:
         result = await generate()
-    except Exception as exc:
+        if not await may_send():
+            result = None
+    except Exception:
         logger.exception("[chart-insight] unexpected error for factory=%s", jwt_factory_id)
-        return JSONResponse(
-            status_code=500,
-            content={
-                "success": False,
-                "message": f"Internal error: {exc}",
-                "code": "INTERNAL_ERROR",
-            },
-        )
+        return chart_error(500, "INTERNAL_ERROR", "Chart analysis failed.")
 
+    if result is InsightUnavailable.SERVICE_UNAVAILABLE:
+        return chart_error(503, result.value, "Chart analysis is unavailable.")
     return _insight_response(result, ctx.locale)
 
 
@@ -281,6 +322,14 @@ _ITALIAN_CHART_STATUS = {
     "RESULT_UNAVAILABLE": "Per questo grafico non è disponibile un’analisi verificata.",
 }
 
+_CHINESE_CHART_STATUS = {
+    "PERMISSION_DENIED": "当前账号无法查看这张图的分析。",
+    "INSUFFICIENT_DATA": "这张图没有可用于分析的数据。",
+    "BUDGET_EXHAUSTED": "工厂的图表分析用量已达上限。",
+    "SERVICE_UNAVAILABLE": "图表分析服务暂不可用。",
+    "RESULT_UNAVAILABLE": "暂时没有可核实的分析结论，请查看图表与明细。",
+}
+
 
 def _insight_response(result, locale: str = DEFAULT_AI_LOCALE) -> Dict[str, Any]:
     from smartbi.services.insights.chart_insight_service import InsightUnavailable
@@ -291,7 +340,7 @@ def _insight_response(result, locale: str = DEFAULT_AI_LOCALE) -> Dict[str, Any]
             "success": True,
             "data": None,
             "code": code,
-            "message": (_ITALIAN_CHART_STATUS if locale == "it-IT" else {
+            "message": (_CHINESE_CHART_STATUS if locale == "zh-CN" else _ITALIAN_CHART_STATUS if locale == "it-IT" else {
                 "PERMISSION_DENIED": "Chart analysis access denied.",
                 "INSUFFICIENT_DATA": "At least two data points are needed for comparison.",
                 "BUDGET_EXHAUSTED": "The factory has reached its chart analysis usage limit.",
@@ -352,6 +401,8 @@ async def analysis_feedback(request: Request, body: AnalysisFeedbackRequest):
         removed = await invalidate(scope, body.cache_token)
         if not removed:
             removed = await invalidate(restricted_chat_scope(request), body.cache_token)
+        if not removed and await can_view_insight_prices(request):
+            removed = await invalidate(financial_chart_scope(request), body.cache_token)
     except AnalysisCacheUnavailable:
         return JSONResponse(status_code=503, content={"success": False, "code": "CACHE_UNAVAILABLE"})
     if body.upload_id is not None:

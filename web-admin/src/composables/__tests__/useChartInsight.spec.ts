@@ -21,7 +21,8 @@ import { effectScope, nextTick, ref } from 'vue';
 const mockBuildChartInsight = vi.fn();
 const mockFetchTier2Insight = vi.fn();
 
-vi.mock('@/views/smart-bi/components/chartInsight', () => ({
+vi.mock('@/views/smart-bi/components/chartInsight', async (original) => ({
+  ...await original<typeof import('@/views/smart-bi/components/chartInsight')>(),
   buildChartInsight: (...args: unknown[]) => mockBuildChartInsight(...args),
   fetchTier2Insight: (...args: unknown[]) => mockFetchTier2Insight(...args),
 }));
@@ -35,8 +36,9 @@ import type { ChartWithMeta, UserPermissions, InsightResult } from '@/views/smar
 function makeChart(chartType = 'bar'): ChartWithMeta {
   return {
     chartType,
+    datasetId: 71,
     meta: { xDim: 'time', yMetric: 'revenue', aggregation: 'sum', domain: 'factory' },
-    config: { series: [{ type: 'bar', data: [10, 20, 30, 40] }] },
+    config: { xAxis: { data: ['2026-01', '2026-02', '2026-03', '2026-04'] }, series: [{ type: 'bar', data: [10, 20, 30, 40] }] },
   };
 }
 
@@ -82,22 +84,19 @@ describe('useChartInsight', () => {
 
   // ─── Behavior 1: Tier1 hit → no Tier2 ───────────────────────────────────
 
-  it('Tier1 hit → insight set to Tier1 result; fetchTier2Insight NOT called', async () => {
+  it('rules-only mode uses the server gate and never produces local preview', async () => {
     mockBuildChartInsight.mockReturnValue(TIER1_RESULT);
-
+    mockFetchTier2Insight.mockResolvedValue(TIER1_RESULT);
     const chart = makeChart();
     const { insight, loading } = useChartInsight(
-      () => ({ chart }),
-      () => FINANCE_PERMS,
+      () => ({ chart }), () => FINANCE_PERMS, { factoryId: () => 'F001', autoTier2: false },
     );
-
-    // Advance fake timers past debounce (50ms)
+    expect(insight.value).toBeNull();
     await vi.runAllTimersAsync();
-    await nextTick();
-
     expect(insight.value).toEqual(TIER1_RESULT);
     expect(loading.value).toBe(false);
-    expect(mockFetchTier2Insight).not.toHaveBeenCalled();
+    expect(mockFetchTier2Insight).toHaveBeenCalledWith(chart, FINANCE_PERMS, 'F001', expect.any(AbortSignal), true);
+    expect(mockBuildChartInsight).not.toHaveBeenCalled();
   });
 
   it('source=null → insight null, Tier2 not called', async () => {
@@ -128,10 +127,10 @@ describe('useChartInsight', () => {
         factoryId: () => factory.value, requireTier2: true,
       }))!;
       await vi.runAllTimersAsync();
-      expect(mockFetchTier2Insight).toHaveBeenNthCalledWith(1, chart, FINANCE_PERMS, 'F001');
+      expect(mockFetchTier2Insight).toHaveBeenNthCalledWith(1, chart, FINANCE_PERMS, 'F001', expect.any(AbortSignal), false);
       factory.value = 'F002';
       await vi.runAllTimersAsync();
-      expect(mockFetchTier2Insight).toHaveBeenNthCalledWith(2, chart, FINANCE_PERMS, 'F002');
+      expect(mockFetchTier2Insight).toHaveBeenNthCalledWith(2, chart, FINANCE_PERMS, 'F002', expect.any(AbortSignal), false);
       resolveOld({ ...TIER2_RESULT, finding: '旧工厂结果' });
       await Promise.resolve();
       expect(result.insight.value).toEqual(TIER2_RESULT);
@@ -310,7 +309,7 @@ describe('useChartInsight', () => {
 
     // At this point: slots 1 and 2 should be in-flight, slot 3 queued.
     // Max concurrent should be exactly 2.
-    expect(maxConcurrent).toBeLessThanOrEqual(MAX_CONCURRENT_TIER2);
+    expect(maxConcurrent).toBe(MAX_CONCURRENT_TIER2);
 
     // Release all slots
     while (resolvers.length > 0) {
@@ -326,51 +325,35 @@ describe('useChartInsight', () => {
 
   // ─── Behavior 5: perms fail-safe ─────────────────────────────────────────
 
-  it('perms() throws → canViewFinance defaults to false (finance_hidden, no leakage)', async () => {
-    mockBuildChartInsight.mockImplementation((_chart: unknown, perms: UserPermissions) => {
-      // Capture and expose the permissions that were actually used
-      capturedPerms = perms;
-      return TIER1_RESULT;
-    });
+  it.each([() => { throw new Error('unavailable'); }, () => ({} as UserPermissions)])(
+    'rejects unknown charts when permissions cannot be established',
+    async (permissions) => {
+      const chart = { ...makeChart(), datasetId: undefined };
+      const state = useChartInsight(() => ({ chart }), permissions, { factoryId: () => 'F001' });
+      await vi.runAllTimersAsync();
+      expect(state.insight.value).toBeNull();
+      expect(state.unavailableReason.value).toBe('PERMISSION_DENIED');
+      expect(mockFetchTier2Insight).not.toHaveBeenCalled();
+      expect(mockBuildChartInsight).not.toHaveBeenCalled();
+    },
+  );
 
-    let capturedPerms: UserPermissions | null = null;
+  it('discards an existing result and fetches again on an actor change with the same permission', async () => {
+    const actor = ref('owner:1');
     const chart = makeChart();
-
-    // Provide a perms getter that throws
-    useChartInsight(
-      () => ({ chart }),
-      () => { throw new Error('perms unavailable'); },
-    );
-
+    mockFetchTier2Insight.mockResolvedValueOnce(TIER2_RESULT).mockResolvedValueOnce({ reason: 'PERMISSION_DENIED' });
+    const state = useChartInsight(() => ({ chart }), () => FINANCE_PERMS, {
+      factoryId: () => 'F001', actorKey: () => actor.value,
+    });
     await vi.runAllTimersAsync();
-    await nextTick();
-
-    // The composable should have used the fail-safe fallback
-    expect(capturedPerms).not.toBeNull();
-    expect(capturedPerms?.canViewFinance).toBe(false);
+    expect(state.insight.value).toEqual(TIER2_RESULT);
+    actor.value = 'owner:2';
+    expect(state.insight.value).toBeNull();
+    await vi.runAllTimersAsync();
+    expect(state.unavailableReason.value).toBe('PERMISSION_DENIED');
+    expect(mockFetchTier2Insight).toHaveBeenCalledTimes(2);
   });
 
-  it('perms() returns object without canViewFinance → defaults to false (finance_hidden)', async () => {
-    let capturedPerms: UserPermissions | null = null;
-
-    mockBuildChartInsight.mockImplementation((_chart: unknown, perms: UserPermissions) => {
-      capturedPerms = perms;
-      return TIER1_RESULT;
-    });
-
-    const chart = makeChart();
-
-    // Return an incomplete UserPermissions (canViewFinance missing/undefined)
-    useChartInsight(
-      () => ({ chart }),
-      () => ({} as UserPermissions),
-    );
-
-    await vi.runAllTimersAsync();
-    await nextTick();
-
-    expect(capturedPerms?.canViewFinance).toBe(false);
-  });
 });
 
 // Re-export constant for test assertions

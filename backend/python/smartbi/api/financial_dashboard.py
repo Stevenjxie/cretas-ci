@@ -8,11 +8,13 @@ from datetime import date
 from typing import Optional, Dict, List, Any, Literal
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
+from .chart_errors import ChartInputRoute, chart_error
 from pydantic import BaseModel, Field, validator, root_validator
 import pandas as pd
 import io
 
 from smartbi.services.financial_dashboard import FinancialDashboardService
+from smartbi.services.insight_price_visibility import can_view_insight_prices, financial_chart_scope
 from smartbi.services.financial.base import _sanitize_for_json
 from smartbi.services.financial.export_conclusions import conclusion_rows as _conclusion_rows
 from smartbi.services.factory_charts.export_guard import ExportGuardRoute, validate_export
@@ -1650,18 +1652,32 @@ async def batch_generate(request: FinancialDashboardRequest, http_request: Reque
         return {"success": False, "error": "批量生成失败，请检查数据格式后重试"}
 
 
-@router.post("/analyze")
+_chart_analysis_router = APIRouter(route_class=ChartInputRoute)
+
+
+@_chart_analysis_router.post("/analyze")
 async def analyze_chart(request: AnalyzeRequest, http_request: Request):
     """AI analysis for a single chart, with optional follow-up conversation."""
-    from common.smartbi_analysis_cache import cached_response, request_scope, result_key
+    from common.smartbi_analysis_cache import cached_response, result_key
+
+    def denied():
+        return chart_error(403, "PERMISSION_DENIED", "当前账号无法查看这张图的分析。")
+
+    if not await can_view_insight_prices(http_request):
+        return denied()
 
     key = result_key(
-        request_scope(http_request), "financial-chart-analysis", request.model_dump(exclude={'follow_up_question'}),
-        prompt_version="financial-analysis-v1", model_version="insights-routing-v1",
+        financial_chart_scope(http_request), "financial-chart-analysis",
+        request.model_dump(exclude={'follow_up_question'}),
+        prompt_version="financial-analysis-v2", model_version="insights-routing-v1",
         question=request.follow_up_question or "",
     )
-    return await cached_response(key, lambda: _analyze_chart(request),
-                                 cacheable=lambda value: value["success"] and bool(value["analysis"].strip()))
+    result = await cached_response(key, lambda: _analyze_chart(request),
+                                  cacheable=lambda value: value["success"] and bool(value["analysis"].strip()))
+    return result if await can_view_insight_prices(http_request) else denied()
+
+
+router.include_router(_chart_analysis_router)
 
 
 async def _analyze_chart(request: AnalyzeRequest):
@@ -1716,9 +1732,9 @@ async def _analyze_chart(request: AnalyzeRequest):
             "chartType": request.chart_type,
             "analysis": analysis_text,
         }
-    except Exception as e:
-        logger.error(f"Analysis failed: {e}", exc_info=True)
-        return {"success": False, "error": "AI 分析暂时不可用，请稍后重试"}
+    except Exception:
+        logger.error("Financial chart analysis failed")
+        raise
 
 
 @router.get("/templates")

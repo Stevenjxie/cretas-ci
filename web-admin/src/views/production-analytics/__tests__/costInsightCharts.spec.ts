@@ -19,7 +19,6 @@ const noFinance: UserPermissions = { canViewFinance: false };
 /** 11-17 评估里被扣分的模板话 + 中文旁边多余的空格 */
 const TEMPLATE_RE = /超过一半|分布相对均衡|头部集中|单调(上升|下降)|累计变幅|整体(上升|下降)|是末位|前二占|[一-龥] | [一-龥]/;
 const MONEY_RE = /¥|元/;
-const PCT_RE = /\d+(\.\d+)?%/;
 
 function row(statDate: string, material: number | null, labor: number | null) {
   return {
@@ -73,11 +72,10 @@ describe('成本结构占比', () => {
     expect(withPrev.finding).toContain('占比比上期高5.0个百分点');
   });
 
-  it('无价格权限：不出金额，也不出占比', () => {
-    const r = buildChartInsight(costPieInsightChart(current, null)!, noFinance)!;
-    expect(text(r)).not.toMatch(MONEY_RE);
-    expect(text(r)).not.toMatch(PCT_RE);
-    expect(r.finding).toContain('材料成本是最大一项');
+  it('无价格权限：金额、占比及由金额推断的排序都不出', () => {
+    const chart = costPieInsightChart(current, null)!;
+    expect(buildChartInsight(chart, noFinance)).toBeNull();
+    expect(buildChartInsight(chart, finance)?.finding).toContain('材料成本');
   });
 
   it('没有成本拆分 → 没有图也没有分析（不编）', () => {

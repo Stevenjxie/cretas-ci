@@ -92,6 +92,11 @@ def restricted_chat_scope(request):
     return request_scope(request, permission=f"general-analysis:price-hidden:{role}")
 
 
+def financial_chart_scope(request):
+    role = str(getattr(request.state, "role", "") or "").strip().lower()
+    return request_scope(request, permission=f"financial-chart:price-visible:{role}")
+
+
 async def can_view_insight_prices(request) -> bool:
     """Check the stored actor via Java's configured policy. No cached grant or client hint."""
     state = request.state

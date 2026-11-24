@@ -14,6 +14,7 @@ from common import llm_router
 from smartbi.api import chart_insight, chat
 from smartbi.services import insight_price_visibility
 from smartbi.services.insights import chart_insight_service
+from smartbi.services.insights.chart_source import ChartMeasure
 from tests.analysis_cache_fixtures import analysis_cache  # noqa: F401
 from tests.test_chart_insight_answer_cache import FACTORY, PATH, SECRET, headers, payload
 
@@ -39,6 +40,13 @@ async def entry(monkeypatch, analysis_cache):
     monkeypatch.delenv("CHART_INSIGHT_DETERMINISTIC_FIRST", raising=False)
     budget = SimpleNamespace(check_budget=AsyncMock(return_value=SimpleNamespace(blocked=False)),
                              consume=AsyncMock())
+    from smartbi.services.insights.chart_source import ChartMeasure
+    async def registered(upload, *_):
+        return {
+            73: ChartMeasure("revenue", "元", "monetary", "sum", True),
+            74: ChartMeasure("quantity", "kg", "operating", "sum", True),
+        }.get(upload)
+    monkeypatch.setattr(chart_insight, "resolve_upload_chart", registered)
     monkeypatch.setattr(chart_insight, "_service",
                         chart_insight_service.ChartInsightService(pool=None, budget_tracker=budget))
     app = FastAPI()
@@ -59,7 +67,7 @@ def _events(response):
 async def test_live_chart_grant_and_revoke_split_cached_prompt_and_output(entry, monkeypatch, stream):
     client, policy = entry
     body = payload(chart_type="LINE", x_dim="time", y_metric="revenue", series_values=[10000, 78123],
-                   series_labels=["甲", "乙"], permission_tier="finance_visible")
+                   series_labels=["2026-01", "2026-02"], series_unit="元", permission_tier="finance_visible", dataset_id=73)
     request_headers = {**headers(role="viewer", stream=stream), "X-User-Role": "finance_manager",
                        "X-User-Id": "8675309", "X-SmartBI-Price-View": "true"}
     prompts = []
@@ -67,8 +75,7 @@ async def test_live_chart_grant_and_revoke_split_cached_prompt_and_output(entry,
     async def model(_slot, request):
         prompt = request["messages"][1]["content"]
         prompts.append(prompt)
-        finding = "乙达到78123元，需核对本期变化。" if policy.allowed else "乙占88.7%，可核对统计范围。"
-        return {"choices": [{"message": {"content": json.dumps({"finding": finding}, ensure_ascii=False)},
+        return {"choices": [{"message": {"content": json.dumps({"selections": [{"id": "F1"}]})},
                              "finish_reason": "stop"}]}
 
     monkeypatch.setattr(llm_router, "call_chain", model)
@@ -76,25 +83,25 @@ async def test_live_chart_grant_and_revoke_split_cached_prompt_and_output(entry,
     async def analyse():
         response = await client.post(PATH, json=body, headers=request_headers)
         final = dict(_events(response))["final"] if stream else response.json()
-        assert final["success"] and final["data"]
-        return final["data"]
+        assert final["success"]
+        return final
 
     hidden = await analyse()
-    assert "78123" not in str(hidden) and not hidden["cacheHit"]
-    assert "68123" not in prompts[0] and "growthRate" in prompts[0]
+    assert hidden["data"] is None and hidden["code"] == "PERMISSION_DENIED"
+    assert not prompts and "78123" not in str(hidden)
     policy.allowed = True
-    visible = await analyse()
-    assert "78123元" in visible["finding"] and not visible["cacheHit"]
-    assert "changeAmt: 68123" in prompts[1]
-    assert (await analyse())["cacheHit"]
+    visible = (await analyse())["data"]
+    assert "78,123.00 元" in visible["finding"] and not visible["cacheHit"]
+    assert "68123.0" in prompts[0]
+    assert (await analyse())["data"]["cacheHit"]
     policy.allowed = False
-    assert await analyse() == {**hidden, "cacheHit": True}
+    assert await analyse() == hidden
     policy.available = False
-    assert await analyse() == {**hidden, "cacheHit": True}
-    assert len(prompts) == 2 and len(policy.calls) == 5
+    assert await analyse() == hidden
+    assert len(prompts) == 1 and len(policy.calls) == (12 if stream else 10)
 
 
-async def test_live_chart_model_currency_rejected_before_sse_or_cache(entry, monkeypatch):
+async def test_live_chart_hidden_cost_never_calls_model_or_creates_cache(entry, monkeypatch):
     client, _ = entry
     body = payload(y_metric="cost")
     reply = {"choices": [{"message": {"content": '{"finding":"甲占60.0%，总成本为九万八千元。"}'},
@@ -104,9 +111,25 @@ async def test_live_chart_model_currency_rejected_before_sse_or_cache(entry, mon
     for _ in range(2):
         response = await client.post(PATH, json=body, headers=headers(role="viewer", stream=True))
         assert "九万八千" not in response.text
-        final = dict(_events(response))["final"]["data"]
-        assert final["source"] == "rules" and not final["cacheHit"] and not final.get("cacheToken")
-    assert model.await_count == 2
+        final = dict(_events(response))["final"]
+        assert final["data"] is None and final["code"] == "PERMISSION_DENIED"
+    model.assert_not_awaited()
+
+
+@pytest.mark.parametrize("label", ["成本", "成本 78123 元"])
+async def test_hidden_price_category_cannot_enter_preview_final_or_model(entry, monkeypatch, label):
+    client, _ = entry
+    model = AsyncMock()
+    monkeypatch.setattr(llm_router, "call_chain", model)
+    monkeypatch.setattr(chart_insight, "resolve_upload_chart", AsyncMock(
+        return_value=ChartMeasure("quantity", "kg", "operating", "sum", False, category_verified=False),
+    ))
+    response = await client.post(PATH, json=payload(series_labels=[label, "订单"],
+                                 series_values=[78123, 19]), headers=headers(role="viewer", stream=True))
+    [(event, body)] = _events(response)
+    assert event == "final" and body["code"] == "PERMISSION_DENIED"
+    assert "78,123" not in response.text
+    model.assert_not_awaited()
 
 
 @pytest.mark.parametrize(("locale", "unsafe", "amount", "chart_rule", "chat_rule"), [
@@ -143,47 +166,46 @@ async def test_foreign_live_amount_is_rejected_without_caching(entry, monkeypatc
     for stream in (False, True):
         auth = {**headers(role="viewer", stream=stream), "Accept-Language": locale}
         chart_reply = await client.post(PATH, headers=auth, json=chart_body)
-        chart_result = (dict(_events(chart_reply))["final"] if stream else chart_reply.json())["data"]
-        assert chart_result["source"] == "rules" and chart_rule in chart_result["finding"]
-        assert not chart_result["cacheHit"] and not chart_result.get("cacheToken") and amount not in chart_reply.text
+        chart_result = dict(_events(chart_reply))["final"] if stream else chart_reply.json()
+        assert chart_result["code"] == "PERMISSION_DENIED" and chart_result["data"] is None
+        assert amount not in chart_reply.text
 
         path = "/api/chat/general-analysis" + ("-stream" if stream else "")
         chat_reply = await client.post(path, headers=auth, json=chat_body)
         chat_result = dict(_events(chat_reply))["done"] if stream else chat_reply.json()
         assert chat_rule in chat_result["answer"]
         assert not chat_result["cacheHit"] and not chat_result.get("cacheToken") and amount not in chat_reply.text
-    assert model.await_count == len(chat_calls) == 2
+    model.assert_not_awaited()
+    assert len(chat_calls) == 2
 
 
 async def test_live_chart_cache_separates_language_and_configured_price_tier(entry, monkeypatch):
     client, policy = entry
-    body = payload(chart_type="LINE", x_dim="time", y_metric="revenue", series_values=[10000, 78123],
-                   series_labels=["January", "February"])
+    body = payload(chart_type="LINE", x_dim="time", y_metric="quantity", series_unit="kg",
+                   series_values=[10000, 78123], series_labels=["January", "February"], dataset_id=74)
     cases = [
-        ("en-US", False, "The share of February was 88.7% of the total."),
-        ("it-IT", False, "La quota di February è del 88,7% sul totale."),
-        ("en-US", True, "The revenue for February was 78,123 EUR."),
-        ("it-IT", True, "Il fatturato di February è stato di 78.123 EUR."),
+        ("en-US", "Quantity total · February was highest at 78,123.00 kg."),
+        ("it-IT", "Quantità totale · February ha il valore più alto, 78.123,00 kg."),
     ]
-    model = AsyncMock(side_effect=[
-        {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps({"finding": finding})}}]}
-        for _, _, finding in cases
-    ])
+    model = AsyncMock(return_value={"choices": [{
+        "finish_reason": "stop", "message": {"content": '{"selections":[{"id":"F1"}]}'},
+    }]})
     monkeypatch.setattr(llm_router, "call_chain", model)
     tokens = {}
     for warm in (False, True):
-        for locale, allowed, expected in cases:
-            policy.allowed = allowed
-            auth = {**headers(role="viewer", stream=warm), "Accept-Language": locale}
-            response = await client.post(PATH, json=body, headers=auth)
-            final = dict(_events(response))["final"] if warm else response.json()
-            answer = final["data"]
-            assert answer["finding"] == expected and answer["cacheHit"] is warm
-            if warm:
-                assert answer["cacheToken"] == tokens[locale, allowed]
-            else:
-                tokens[locale, allowed] = answer["cacheToken"]
-    assert model.await_count == 4
+        for allowed in (False, True):
+            for locale, expected in cases:
+                policy.allowed = allowed
+                auth = {**headers(role="viewer", stream=warm), "Accept-Language": locale}
+                response = await client.post(PATH, json=body, headers=auth)
+                final = dict(_events(response))["final"] if warm else response.json()
+                answer = final["data"]
+                assert answer["finding"] == expected and answer["cacheHit"] is warm
+                if warm:
+                    assert answer["cacheToken"] == tokens[locale, allowed]
+                else:
+                    tokens[locale, allowed] = answer["cacheToken"]
+    assert len(set(tokens.values())) == model.await_count == 4
 
 
 async def test_live_chart_deterministic_mode_never_persists_or_serves_absolute_amount(entry, monkeypatch):
@@ -198,11 +220,9 @@ async def test_live_chart_deterministic_mode_never_persists_or_serves_absolute_a
     for warm in (False, True):
         response = await client.post(PATH, json=body, headers=headers(role="viewer"))
         assert "78123" not in response.text and "20650" not in response.text
-        assert response.json()["data"]["cacheHit"] is warm
-    model.assert_awaited_once()
-    capture.assert_awaited_once()
-    assert "78123" not in capture.await_args.kwargs["input_text"]
-    assert "78123" not in str(model.await_args.args[1])
+        assert response.json()["code"] == "PERMISSION_DENIED"
+    model.assert_not_awaited()
+    capture.assert_not_awaited()
 
 
 @pytest.mark.parametrize("source", ["body", "upload"])

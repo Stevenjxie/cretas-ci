@@ -72,7 +72,7 @@ const productLabel = (code: string, name: string) => {
 };
 const dailyMetric = computed(() => `${process.value}每日良品（${unit.value}）`);
 const dailyInsight = computed(() => blacklakeInsightChart(dailyMetric.value, 'line', 'quantity',
-  daily.value.map(row => ({ label: row.day, value: row.good }))));
+  daily.value.map(row => ({ label: row.day, value: row.good })), unit.value));
 const rankingPoints = computed(() => ranking.value.map(row => ({
   label: productLabel(row.code, row.name), value: row.good,
 })));
@@ -161,7 +161,7 @@ onBeforeUnmount(() => {
 
       <el-card shadow="never" class="blacklake-card">
         <template #header><h3>成品入库良品排行（{{ unit }}）</h3></template>
-        <BlacklakeBarChart :points="rankingPoints" :title="`成品入库良品排行（${unit}）`"
+        <BlacklakeBarChart :points="rankingPoints" :title="`成品入库良品排行（${unit}）`" :unit="unit"
           :factory-id="factoryId" :basis="`${reportBasis} 仅纳入有产品编码的成品入库记录。`"
           :data-version="rankingVersion" />
         <el-table :data="ranking" max-height="320" stripe empty-text="该单位暂无有编码的成品入库记录">

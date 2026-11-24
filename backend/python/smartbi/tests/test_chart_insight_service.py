@@ -252,8 +252,8 @@ class TestChartInsightService:
             result = await svc.get_insight(ctx, caller_role="factory_super_admin")
 
         assert result is not None
-        assert result.source == "template"
-        assert "建议" in result.suggestion
+        assert result.source == "rules"
+        assert "A店" in result.finding and "120.00" in result.finding
         svc._call_llm.assert_not_called()
         persist_mock.assert_awaited_once()
 
@@ -391,6 +391,7 @@ class TestEndpointRBAC:
 
         api = import_module("smartbi.api.chart_insight")
         lookup = AsyncMock(return_value=None)
+        monkeypatch.setattr(api, "can_view_insight_prices", AsyncMock(return_value=True))
         monkeypatch.setattr(api, "_get_service", lookup)
         app = FastAPI()
         app.include_router(api.router)
@@ -485,12 +486,7 @@ class TestU1Hardening:
                 return BudgetCheckResult(blocked=False, tokens_used=tokens, tokens_cap=50000)
 
         # Valid claims-pinning response so LLM path runs to completion
-        valid_resp = {
-            "claims": [{"entity": "堂食", "stat_type": "share", "value": 62.0}],
-            "finding": "堂食占62%，是主要渠道。",
-            "implication": None,
-            "suggestion": None,
-        }
+        valid_resp = {"selections": [{"id": "F1"}]}
         svc = self._make_service(llm_response=valid_resp, budget=CapturingBudget())
         await svc.get_insight(ctx, caller_role="factory_super_admin")
 
@@ -719,35 +715,12 @@ class TestPromptAndTierStats:
     # test 3: prompt uses structured-claims JSON contract + no raw ¥ for finance_hidden
     # ------------------------------------------------------------------
 
-    def test_prompt_asks_for_structured_claims(self):
-        """_build_insight_prompt(ctx, 'finance_hidden') must:
-        - request JSON with 'claims' array and 'stat_type' field
-        - NOT embed the literal '62000' (absolute changeAmt value) in the prompt
-        - NOT embed raw series absolute values for finance_hidden callers
-        """
-        ctx = _ctx(
-            values=[62000.0, 38000.0],
-            labels=["堂食", "外卖"],
-        )
-        # Override permission_tier on ctx for the test
-        ctx.permission_tier = "finance_hidden"
-
-        prompt = _build_insight_prompt(ctx, "finance_hidden")
-
-        # Prompt must instruct LLM to return a structured-claims JSON
-        assert "claims" in prompt, (
-            "Prompt must instruct LLM to return 'claims' array"
-        )
-        assert "stat_type" in prompt, (
-            "Prompt must reference 'stat_type' field in the claims contract"
-        )
-
-        # For finance_hidden, the literal absolute value '62000' must NOT appear in the prompt
-        # (the raw series_values are absolute ¥ — feeding them to the prompt leaks ¥ to the LLM
-        # which then echoes them in the prose)
-        assert "62000" not in prompt, (
-            "finance_hidden prompt must NOT contain the raw absolute series value '62000'"
-        )
+    def test_prompt_contains_only_authorized_facts(self):
+        ctx = _ctx(values=[62000.0, 38000.0], labels=["堂食", "外卖"])
+        assert json.loads(_build_insight_prompt(ctx, "finance_hidden")) == {"facts": []}
+        visible = json.loads(_build_insight_prompt(ctx, "finance_visible"))
+        assert visible["facts"][0]["value"] == "62000.0"
+        assert visible["facts"][0]["id"] == "F1"
 
 
 # ---------------------------------------------------------------------------
@@ -819,12 +792,7 @@ class TestGetInsightClaimsPinning:
 
         # Structured LLM response: claim is correct (堂食=62%), prose number 62 is present,
         # nearest label to 62 in prose is 堂食 → passes _validate_claims
-        structured_response = {
-            "claims": [{"entity": "堂食", "stat_type": "share", "value": 62.0}],
-            "finding": "堂食占62%，是主要渠道。",
-            "implication": "堂食渠道占据主导地位。",
-            "suggestion": "关注堂食表现。",
-        }
+        structured_response = {"selections": [{"id": "F1"}]}
         svc._call_llm = AsyncMock(return_value=structured_response)
 
         result = await svc.get_insight(ctx, caller_role="factory_super_admin", jwt_factory_id="F001")
@@ -858,8 +826,8 @@ class TestGetInsightClaimsPinning:
 
         result = await svc.get_insight(ctx, caller_role="warehouse_worker", jwt_factory_id="F001")
 
-        assert result.source == "rules"
-        assert "¥" not in result.finding and "12345" not in result.finding
+        assert result is None
+        svc._call_llm.assert_not_awaited()
 
     # ------------------------------------------------------------------
     # Test 3: entity-swap claim → _validate_claims rejects
@@ -973,12 +941,7 @@ class TestCorpus:
         svc, pool, conn = self._make_service_for_corpus()
         ctx = self._make_ctx(domain="factory")
 
-        valid_llm_response = {
-            "claims": [{"entity": "堂食", "stat_type": "share", "value": 62.0}],
-            "finding": "堂食占62%，是主要渠道。",
-            "implication": None,
-            "suggestion": None,
-        }
+        valid_llm_response = {"selections": [{"id": "F1"}]}
         svc._call_llm = AsyncMock(return_value=valid_llm_response)
 
         persist_calls = []
@@ -1101,7 +1064,7 @@ class TestCorpus:
 
     def test_map_domain(self):
         """_map_domain only maps supported factory-side domains."""
-        assert _map_domain("restaurant") == "unknown"
+        assert _map_domain("restaurant") == "restaurant"
         assert _map_domain("finance") == "factory"
         assert _map_domain("factory") == "factory"
         assert _map_domain("unknown_x") == "unknown"
@@ -1123,9 +1086,7 @@ class TestCorpus:
 
         assert text, "input_text must be non-empty"
         # Must contain chart_type
-        assert "PIE" in text or "pie" in text.lower(), (
-            f"input_text must contain chart_type, got: {text[:200]}"
-        )
+        assert '"factory_id":"F001"' in text and '"facts"' in text
         # Must contain series values (absolute: 62.0 or 38.0)
         assert "62" in text, (
             f"input_text must contain series absolute value 62.x for cross-tenant safety, got: {text[:300]}"
@@ -1417,69 +1378,14 @@ class TestPlainLanguageConstraint:
     # chart_insight: _SYSTEM_PROMPT constant
     # ------------------------------------------------------------------
 
-    def test_system_prompt_contains_plain_language_marker(self):
-        """_SYSTEM_PROMPT must contain key plain-language instruction."""
+    def test_chart_selections_are_id_only_and_chinese_copy_is_program_rendered(self):
+        from smartbi.services.insights.chart_facts import build_facts, render_fact
         from smartbi.services.insights.chart_insight_service import _SYSTEM_PROMPT
 
-        assert "大白话" in _SYSTEM_PROMPT, (
-            "_SYSTEM_PROMPT must instruct LLM to use plain language ('大白话')"
-        )
-
-    def test_system_prompt_forbids_jargon(self):
-        """_SYSTEM_PROMPT must explicitly prohibit unexplained jargon terms."""
-        from smartbi.services.insights.chart_insight_service import _SYSTEM_PROMPT
-
-        # At least one of the key jargon terms must be mentioned in the prohibition
-        jargon_terms = ["环比", "同比", "GMV", "客单价", "毛利率"]
-        found = any(term in _SYSTEM_PROMPT for term in jargon_terms)
-        assert found, (
-            "_SYSTEM_PROMPT must mention specific jargon terms that are prohibited "
-            f"without explanation. Checked: {jargon_terms}"
-        )
-
-    def test_system_prompt_no_english_rule(self):
-        """_SYSTEM_PROMPT must state rule against English terms."""
-        from smartbi.services.insights.chart_insight_service import _SYSTEM_PROMPT
-
-        assert "英文" in _SYSTEM_PROMPT, (
-            "_SYSTEM_PROMPT must forbid English terms ('不用英文')"
-        )
-
-    # ------------------------------------------------------------------
-    # chart_insight: _build_insight_prompt — claims contract must be intact
-    # ------------------------------------------------------------------
-
-    def test_build_insight_prompt_contains_plain_language(self):
-        """_build_insight_prompt() must include plain-language style block."""
         ctx = _ctx(values=[62.0, 38.0], labels=["堂食", "外卖"])
-        prompt = _build_insight_prompt(ctx, "finance_visible")
-
-        assert "大白话" in prompt, (
-            "_build_insight_prompt() must contain plain-language instruction ('大白话')"
-        )
-
-    def test_build_insight_prompt_claims_contract_intact(self):
-        """Adding plain-language must NOT break the claims-pinning JSON contract."""
-        ctx = _ctx(values=[62.0, 38.0], labels=["堂食", "外卖"])
-        prompt = _build_insight_prompt(ctx, "finance_visible")
-
-        # JSON contract fields must still be present
-        assert "claims" in prompt, (
-            "claims-pinning JSON contract must still contain 'claims' field"
-        )
-        assert "stat_type" in prompt, (
-            "claims-pinning JSON contract must still contain 'stat_type' field"
-        )
-        assert "finding" in prompt, (
-            "claims-pinning JSON contract must still contain 'finding' field"
-        )
-        assert "suggestion" in prompt, (
-            "claims-pinning JSON contract must still contain 'suggestion' field"
-        )
-
-    # ------------------------------------------------------------------
-    # prompt_builder: build_cacheable_system_prompt
-    # ------------------------------------------------------------------
+        assert '"selections"' in _SYSTEM_PROMPT and "不要添加正文" in _SYSTEM_PROMPT
+        finding = render_fact(build_facts(ctx)[0], "zh-CN")
+        assert "堂食最高" in finding and "62.00" in finding
 
     def test_prompt_builder_contains_plain_language(self):
         """build_cacheable_system_prompt() must include plain-language block."""

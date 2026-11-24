@@ -23,20 +23,20 @@ FACTORY = "FOOD_0000_001"
 ANSWERS = {
     "zh-CN": (
         "这批投入了6300 kg。", "这批产出了3087 kg。", "第一张表的成品出成率是49.0%。",
-        "从2026-11-16到2026-11-17，产量减少51.0%。",
-        "产品 · BCP2026100003占总量的73.0%。",
+        "数量合计 · 2026-11-17较图中上一期2026-11-16，下降 51.0%。",
+        "数量合计 · BCP2026100003占图内合计的 73.0%。",
     ),
     "en-US": (
         "The input for this batch was 6300 kg.", "The output for this batch was 3087 kg.",
         "The production yield was 49.0%.",
-        "From 2026-11-16 to 2026-11-17, the quantity decreased by 51.0%.",
-        "Product · BCP2026100003 accounted for 73.0% of the total quantity.",
+        "Quantity total · In 2026-11-17 compared with the previous plotted period 2026-11-16, down 51.0%.",
+        "Quantity total · BCP2026100003 accounted for 73.0% of the chart total.",
     ),
     "it-IT": (
         "Il peso in ingresso per il lotto è di 6300 kg.", "Il peso in uscita per il lotto è di 3087 kg.",
         "La resa di produzione è del 49,0%.",
-        "Dal 2026-11-16 al 2026-11-17, la quantità è diminuita del 51,0%.",
-        "Il prodotto · BCP2026100003 rappresenta il 73,0% della quantità totale.",
+        "Quantità totale · Nel periodo 2026-11-17 rispetto al precedente nel grafico 2026-11-16, in calo di 51,0%.",
+        "Quantità totale · BCP2026100003 rappresenta il 73,0% del totale del grafico.",
     ),
 }
 
@@ -60,6 +60,12 @@ async def entry(monkeypatch, analysis_cache):
         return request.state.role == "finance_manager"
 
     monkeypatch.setattr(chart_insight, "can_view_insight_prices", configured_price_grant)
+    from smartbi.services.insights.chart_source import ChartMeasure
+
+    async def registered(upload, *_):
+        return ChartMeasure("quantity", "", "operating", "sum", upload == 75)
+
+    monkeypatch.setattr(chart_insight, "resolve_upload_chart", registered)
     monkeypatch.setattr(chat, "can_view_insight_prices", configured_price_grant)
     monkeypatch.delenv("CHART_INSIGHT_DETERMINISTIC_FIRST", raising=False)
     budget = SimpleNamespace(check_budget=AsyncMock(return_value=SimpleNamespace(blocked=False)), consume=AsyncMock())
@@ -73,10 +79,13 @@ async def entry(monkeypatch, analysis_cache):
         prompt, data = (message["content"] for message in request["messages"])
         locale = next(locale for locale in LOCALES if f"({locale})" in prompt)
         assert "工序 =" in prompt
-        chart_num = 3 if "X轴维度: time" in data else 4
+        facts = json.loads(data)["facts"]
+        by_relation = {fact["relation"]: fact["id"] for fact in facts}
+        chart_num = 3 if "adjacent_percent" in by_relation else 4
         calls.append((locale, chart_num))
-        finding = ANSWERS[locale][chart_num]
-        return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps({"finding": finding, "claims": []})}}]}
+        fact_id = by_relation["adjacent_percent" if chart_num == 3 else "share"]
+        return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps({"selections": [{"id": fact_id}]})}}]}
+
 
     async def chat_stream(self, user, system, *, completion, **kwargs):
         locale = next((locale for locale in LOCALES if f"({locale})" in (system or "")), "zh-CN")
@@ -105,7 +114,7 @@ async def test_five_questions_and_charts_share_data_but_never_share_a_language_e
     client, calls, _, budget = entry
     artifact = {}
     fixtures = [
-        payload(factory_id=FACTORY, chart_type="LINE", x_dim="time",
+        payload(factory_id=FACTORY, chart_type="LINE", x_dim="time", dataset_id=75,
                 series_values=[6300, 3087], series_labels=["2026-11-16", "2026-11-17"]),
         payload(factory_id=FACTORY, series_values=[730, 270],
                 series_labels=["BCP2026100003", "BCP2026100004"]),
@@ -187,13 +196,11 @@ async def test_foreign_currency_does_not_bypass_price_visibility(entry, monkeypa
     }))
     fixture = payload(factory_id=FACTORY, series_values=[730, 270], series_labels=["P1", "P2"])
     visible = await client.post(PATH, json=fixture, headers={**headers(FACTORY), "Accept-Language": locale})
-    assert visible.json()["data"]["source"] == "llm"
+    assert visible.json()["code"] == "RESULT_UNAVAILABLE"
     hidden = await client.post(PATH, json=fixture,
                                headers={**headers(FACTORY, role="warehouse_worker"), "Accept-Language": locale})
-    restricted = hidden.json()["data"]
-    assert restricted["source"] == "rules" and not restricted.get("cacheToken")
-    assert text not in restricted["finding"] and "730" not in restricted["finding"]
-    assert valid_output(restricted["finding"], locale)
+    assert hidden.json()["code"] == "RESULT_UNAVAILABLE"
+    assert text not in hidden.text and text not in visible.text
 
 
 async def test_italian_chart_retries_incomplete_provider_output_before_caching(entry, monkeypatch):
@@ -201,14 +208,15 @@ async def test_italian_chart_retries_incomplete_provider_output_before_caching(e
 
     client, _, _, _ = entry
     model = AsyncMock(side_effect=[
-        {"choices": [{"finish_reason": reason, "message": {"content": json.dumps({"finding": ANSWERS["it-IT"][4]})}}]}
+        {"choices": [{"finish_reason": reason, "message": {"content": json.dumps({"selections": [{"id": "F4"}]})}}]}
         for reason in ("length", "stop")
     ])
     monkeypatch.setattr(llm_router, "call_chain", model)
     fixture = payload(factory_id=FACTORY, series_values=[730, 270], series_labels=["BCP2026100003", "BCP2026100004"])
     auth = {**headers(FACTORY), "Accept-Language": "it-IT"}
-    partial = (await client.post(PATH, json=fixture, headers=auth)).json()["data"]
-    assert partial["source"] == "rules" and not partial.get("cacheToken")
+    monkeypatch.setattr(chart_insight_service, "_FAILURE_TTL_SECONDS", -1)
+    partial = (await client.post(PATH, json=fixture, headers=auth)).json()
+    assert partial["data"] is None and partial["code"] == "RESULT_UNAVAILABLE"
     complete = (await client.post(PATH, json=fixture, headers=auth)).json()["data"]
     assert complete["source"] == "llm" and not complete["cacheHit"] and complete["cacheToken"]
     cached = (await client.post(PATH, json=fixture, headers=auth)).json()["data"]

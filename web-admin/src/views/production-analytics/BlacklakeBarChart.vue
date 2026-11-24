@@ -12,6 +12,7 @@ const props = defineProps<{
   basis: string;
   dataVersion?: string;
   cost?: boolean;
+  unit?: string;
 }>();
 const order = ref<'desc' | 'asc' | 'name'>('desc');
 const element = ref<HTMLDivElement>();
@@ -27,7 +28,7 @@ const sorted = computed(() => [...props.points].sort((a, b) => {
 }));
 // Changing the presentation order does not change the underlying insight.
 const insight = computed(() => blacklakeInsightChart(
-  props.title, 'bar', props.cost ? 'cost' : 'quantity', props.analysisPoints ?? props.points,
+  props.title, 'bar', props.cost ? 'cost' : 'quantity', props.analysisPoints ?? props.points, props.unit,
 ));
 
 watchEffect(() => {

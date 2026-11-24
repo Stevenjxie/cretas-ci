@@ -14,11 +14,12 @@ Both tables are FORCE RLS → every query sets ``app.factory_id`` in-transaction
 from __future__ import annotations
 from typing import List
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from smartbi.config import get_pg_pool
-from smartbi.services.domain_standard_fields import ALL_CANONICAL_FIELDS, DOMAIN_FIELDS
+from smartbi.services.domain_standard_fields import ALL_CANONICAL_FIELDS, DOMAIN_FIELDS, REVIEW_DIMENSION_FIELDS
+from smartbi.services.insight_price_visibility import can_view_insight_prices
 from smartbi_compat._rbac_role import require_analytics_read
 from smartbi_compat.auth import AuthContext
 
@@ -55,7 +56,7 @@ async def list_canonical_fields(
                 "description": meta.get("description", ""),
                 "category": meta.get("category", ""),
             }
-            for standard_name, meta in fields.items()
+            for standard_name, meta in {**REVIEW_DIMENSION_FIELDS, **fields}.items()
         ]
     return {"success": True, "data": data, "message": "ok"}
 
@@ -92,6 +93,7 @@ async def confirm_mapping(
     factory_id: str,
     upload_id: int,
     body: ConfirmRequest,
+    request: Request,
     auth: AuthContext = Depends(require_analytics_read),
 ):
     """Confirm column mappings → pin them (deterministic for future uploads)."""
@@ -107,6 +109,7 @@ async def confirm_mapping(
     if pool is None:
         raise HTTPException(503, "database unavailable")
 
+    chart_source_attested = await can_view_insight_prices(request)
     confirmed = 0
     async with pool.acquire() as conn:
         async with conn.transaction():
@@ -120,10 +123,11 @@ async def confirm_mapping(
                           SET review_status = 'CONFIRMED',
                               user_confirmed_standard = $3,
                               reviewed_by = $4,
+                              chart_source_attested = $6,
                               reviewed_at = now()
                         WHERE upload_id = $1 AND column_name = $2 AND factory_id = $5
                     RETURNING template_key""",
-                    upload_id, col, it.confirmed_standard, auth.username, auth.factory_id,
+                    upload_id, col, it.confirmed_standard, auth.username, auth.factory_id, chart_source_attested,
                 )
                 if not row:
                     continue

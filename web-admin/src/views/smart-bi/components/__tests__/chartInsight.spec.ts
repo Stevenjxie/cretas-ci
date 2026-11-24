@@ -409,11 +409,7 @@ describe('PROPORTION family (U2 — PIE)', () => {
       { name: '堂食', value: 600_000 },
       { name: '外卖', value: 400_000 },
     ]);
-    const hidden = buildProportionInsight(pie(), noFinancePerms)!;
-    const hiddenText = [hidden.finding, hidden.implication ?? '', hidden.suggestion ?? ''].join(' ');
-    expect(hiddenText).not.toMatch(ABS_YUAN_RE);
-    expect(hiddenText).not.toMatch(/\d+(\.\d+)?%/);
-    expect(hidden.finding).toContain('堂食是最大一项');
+    expect(buildProportionInsight(pie(), noFinancePerms)).toBeNull();
     const shown = buildProportionInsight(pie(), financePerms)!;
     expect(shown.finding).toMatch(ABS_YUAN_RE);
     expect(shown.finding).toContain('60.0%');
@@ -1305,8 +1301,8 @@ describe('fetchTier2Insight', () => {
   };
 
   it.each([
-    ['zh-CN', '万元', false], ['en-US', '元', false], ['en-US', '万元', true], ['it-IT', '万元', true],
-  ] as const)('only sends 万元 series units for foreign formatting (%s, %s)', async (locale, unit, sent) => {
+    ['zh-CN', '万元'], ['en-US', '元'], ['en-US', '万元'], ['it-IT', '万元'],
+  ] as const)('omits client-declared units from the authority contract (%s, %s)', async (locale, unit) => {
     setExplicitLocale(locale);
     const request = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
       ok: true, json: async () => ({ success: false }),
@@ -1314,21 +1310,22 @@ describe('fetchTier2Insight', () => {
     try {
       await fetchTier2Insight({ ...pieChart, meta: { ...pieChart.meta!, unit } }, finPerms, 'F001');
       const body = JSON.parse(request.mock.calls[0][1]?.body as string);
-      expect(body.series_unit).toBe(sent ? '万元' : undefined);
+      expect(body.series_unit).toBeUndefined();
     } finally {
       setExplicitLocale(undefined);
       request.mockRestore();
     }
   });
 
-  it('does not send restaurant charts to the factory/finance-only endpoint', async () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+  it('routes restaurant dashboard charts through the same verified endpoint', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({ success: true, data: null }));
     const restaurantChart: ChartWithMeta = {
       ...pieChart,
       meta: { ...pieChart.meta!, domain: 'restaurant' },
     };
     await expect(fetchTier2Insight(restaurantChart, finPerms, 'F006')).resolves.toBeNull();
-    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(fetchSpy.mock.calls[0][1]?.body)).domain).toBe('restaurant');
   });
 
   it('success path: maps response to InsightResult with tier:2 and correct source', async () => {
@@ -1364,7 +1361,7 @@ describe('fetchTier2Insight', () => {
     expect(body.permission_tier).toBe('finance_visible');
     expect(body.chart_type).toBe('PIE');
     expect(body.x_dim).toBe('channel');
-    expect(body.y_metric).toBe('revenue');
+    expect(body.y_metric).toBe('other');
     expect(body.domain).toBe('factory');
     expect(typeof body.data_pattern).toBe('string');
     expect(body.data_pattern.length).toBeGreaterThan(0);
@@ -1428,7 +1425,9 @@ describe('fetchTier2Insight', () => {
       json: async () => ({ success: true, data: null }),
     } as unknown as Response);
 
-    await fetchTier2Insight(pieChart, noFinPerms, 'F001');
+    expect(await fetchTier2Insight(pieChart, noFinPerms, 'F001')).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    await fetchTier2Insight({ ...pieChart, datasetId: 71, meta: { ...pieChart.meta!, yMetric: 'quantity' } }, noFinPerms, 'F001');
 
     const body = JSON.parse((fetchSpy.mock.calls[0][1] as RequestInit).body as string);
     expect(body.permission_tier).toBe('finance_hidden');

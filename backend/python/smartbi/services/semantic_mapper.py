@@ -78,6 +78,7 @@ class SemanticMappingResult:
 # ALL_CANONICAL_FIELDS is the LLM-output whitelist (unmapped -> review queue).
 from smartbi.services.domain_standard_fields import (  # noqa: E402
     STANDARD_FIELDS,
+    canonical_field,
 )
 
 # Table type patterns
@@ -395,8 +396,7 @@ class SemanticMapper:
         unmapped: List[str] = []
         for col in columns:
             r = pinned.get(norm[col])
-            if r and r["standard_name"] in STANDARD_FIELDS:
-                fi = STANDARD_FIELDS.get(r["standard_name"], {})
+            if r and (fi := canonical_field(r["standard_name"])):
                 pin_mappings.append(FieldMapping(
                     original=col,
                     standard=r["standard_name"],

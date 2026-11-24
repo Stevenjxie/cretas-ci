@@ -100,6 +100,7 @@ export function attachMetaToCharts(
       { xField: chart.xField, yFields: [], chartType: chart.chartType, title: chart.title };
 
     chart.meta = deriveChartMeta(plan, monthlyColumns, dataInfoText);
+
   }
 }
 

@@ -701,9 +701,9 @@ async def test_incomplete_model_answer_is_regenerated(analysis_cache, case, gene
     namespace = {name: getattr(storage, name) for name in ("_VALUES", "_INDEX", "_SEQUENCE", "_REVOKED")}
     method, path, body, _ = CASES[case]
     with worker(url, namespace) as handle:
-        for _ in range(2):
+        for attempt in range(2):
             status, raw, calls, _ = request(handle, method, path, body(100), generation=generation)
-            assert status == 200 and calls == 1, (case, calls, raw)
+            assert status == 200 and calls == (0 if case == "chart" and attempt else 1), (case, calls, raw)
             if case == "dashboard-sse":
                 frames = [json.loads(line[6:]) for line in raw.splitlines() if line.startswith("data: ")]
                 reply = next(frame for frame in frames if frame["type"] == "done")
@@ -713,8 +713,10 @@ async def test_incomplete_model_answer_is_regenerated(analysis_cache, case, gene
                              if frame.startswith("event: done\n"))
                 assert reply["incomplete"] and "AI 分析未完整生成" in reply["answer"]
             elif case == "chart":
-                reply = json.loads(raw)["data"]
-                assert reply["source"] == "rules" and generation not in reply["finding"]
+                reply = json.loads(raw)
+                assert reply["data"] is None and reply["code"] == "RESULT_UNAVAILABLE"
+                assert "cacheHit" not in reply and "cacheToken" not in reply
+                continue
             elif case == "chat-insight-json":
                 reply = json.loads(raw)
                 assert all(item.get("source") != "llm" for item in reply["insights"])
@@ -729,5 +731,10 @@ async def test_incomplete_model_answer_is_regenerated(analysis_cache, case, gene
                     assert generation in reply["answer"] and "AI 分析未完整生成" in reply["answer"]
             assert reply["cacheHit"] is False and not reply.get("cacheToken"), reply
 
+        if case == "chart":
+            recovered = {**body(100), "data_version": "recovery-snapshot"}
+            status, raw, calls, _ = request(handle, method, path, recovered, generation="provider-complete")
+            assert status == 200 and calls == 1 and json.loads(raw)["data"]["source"] == "llm"
+            return
         _, calls, _ = analysis_response(case, handle, generation="provider-complete")
         assert calls == 1

@@ -1,4 +1,39 @@
 """Phase 0: mapping_review router import + route registration smoke."""
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+from starlette.requests import Request
+
+
+@pytest.mark.parametrize("price_visible", [False, True])
+async def test_chart_authority_is_set_by_the_current_price_policy(monkeypatch, price_visible):
+    from smartbi_compat.api import mapping_review
+
+    @asynccontextmanager
+    async def context(value):
+        yield value
+
+    connection = SimpleNamespace(
+        transaction=lambda: context(None), execute=AsyncMock(),
+        fetchrow=AsyncMock(return_value={"template_key": "synthetic-1"}),
+    )
+    pool = SimpleNamespace(acquire=lambda: context(connection))
+    policy = AsyncMock(return_value=price_visible)
+    monkeypatch.setattr(mapping_review, "get_pg_pool", AsyncMock(return_value=pool))
+    monkeypatch.setattr(mapping_review, "can_view_insight_prices", policy)
+    body = mapping_review.ConfirmRequest(items=[{
+        "column_name": "output", "confirmed_standard": "output_quantity", "should_pin": False,
+        "chart_source_attested": not price_visible,
+    }])
+    request = Request({"type": "http"})
+    auth = mapping_review.AuthContext(42, "reviewer", "SEED", "viewer")
+    result = await mapping_review.confirm_mapping("SEED", 1, body, request, auth)
+    assert result["data"]["confirmed"] == 1
+    policy.assert_awaited_once_with(request)
+    statement, *_arguments, attested = connection.fetchrow.await_args.args
+    assert "chart_source_attested = $6" in statement and attested is price_visible
 
 
 def test_router_imports_and_registers_routes():
@@ -66,3 +101,15 @@ def test_canonical_fields_no_garbage_standard_names():
             assert sn in ALL_CANONICAL_FIELDS, (
                 f"{sn} in DOMAIN_FIELDS[{domain}] not in ALL_CANONICAL_FIELDS"
             )
+
+
+def test_review_only_dimensions_stay_out_of_automatic_mapping():
+    from smartbi.services.domain_standard_fields import (
+        ALL_CANONICAL_FIELDS, REVIEW_DIMENSION_FIELDS, STANDARD_FIELDS, registered_dimension_kind,
+    )
+    assert REVIEW_DIMENSION_FIELDS
+    assert not set(REVIEW_DIMENSION_FIELDS) & set(STANDARD_FIELDS)
+    assert set(REVIEW_DIMENSION_FIELDS) <= ALL_CANONICAL_FIELDS
+    assert all(registered_dimension_kind(name) for name in REVIEW_DIMENSION_FIELDS)
+    assert registered_dimension_kind("category") is None
+    assert registered_dimension_kind("revenue") is None

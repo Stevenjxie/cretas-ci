@@ -199,11 +199,13 @@ async def test_nonstream_legacy_adds_marker_only_for_exact_share(monkeypatch, qu
     assert (actual != make_key(name, **parts)) is exact
 
 
-@pytest.mark.parametrize("locale, unit, include", [
-    ("zh-CN", "万元", False), ("en-US", "", False), ("it-IT", "元", False),
-    ("en-US", "万元", True), ("it-IT", "万元", True),
+@pytest.mark.parametrize("locale, unit", [
+    ("zh-CN", "万元"), ("en-US", ""), ("it-IT", "元"),
+    ("en-US", "万元"), ("it-IT", "万元"),
 ])
-def test_chart_insight_key_keeps_v4_unless_foreign_wan_data_changes(locale, unit, include):
+def test_chart_insight_key_isolates_legacy_entries_and_preserves_currency_units(locale, unit):
+    from dataclasses import replace
+
     ctx = insight.ChartInsightContext("PIE", "product", "revenue", "sum", "factory", "share",
                                      "finance_visible", "TEST", [123.45, 76.55], ["A", "C"],
                                      series_unit=unit, locale=locale)
@@ -216,5 +218,7 @@ def test_chart_insight_key_keeps_v4_unless_foreign_wan_data_changes(locale, unit
                                model_version=insight.CHART_MODEL_VERSION)
     actual = chat.result_key(scope, "chart-insight", insight._chart_data(ctx),
                              prompt_version=insight.CHART_PROMPT_VERSION, model_version=insight.CHART_MODEL_VERSION)
-    assert insight.CHART_PROMPT_VERSION == "chart-insight-v4"
-    assert (actual != main_key) is include
+    assert actual != main_key
+    different = replace(ctx, series_unit="USD")
+    assert actual != chat.result_key(scope, "chart-insight", insight._chart_data(different),
+                                     prompt_version=insight.CHART_PROMPT_VERSION, model_version=insight.CHART_MODEL_VERSION)

@@ -316,14 +316,17 @@
                         :y-fields="extractYFieldsFromConfig(chart.config)"
                         :row-count="sheet.flowResult?.kpiSummary?.rowCount || 0"
                         :switching="switchingChart?.sheetIndex === sheet.sheetIndex && switchingChart?.chartIndex === originalIndex"
-                        :mini-insight="getChartInsightText(chart)"
                         :displayed-count="getDisplayedCount(chart)"
                         @switch-type="(type) => handleSwitchChartType(sheet, originalIndex, type)"
                         @apply-config="(config) => handleApplyChartConfig(sheet, originalIndex, config)"
                         @refresh="handleRefreshChart(sheet, originalIndex)"
                         @export="(cmd) => handleChartExport(cmd, sheet.sheetIndex, originalIndex, chart.title)"
                         @view-more="handleViewMoreData(sheet, originalIndex, chart)"
-                      />
+                      >
+                        <template #insight>
+                          <ChartInsightProvider :chart="{ ...chart, datasetId: sheet.uploadId }" :perms="userPermissions" :factory-id="factoryId ?? ''" />
+                        </template>
+                      </ChartGridItem>
                     </template>
                   </template>
                   <!-- Flat layout (few charts or no grouping match) -->
@@ -340,14 +343,17 @@
                     :y-fields="extractYFieldsFromConfig(chart.config)"
                     :row-count="sheet.flowResult?.kpiSummary?.rowCount || 0"
                     :switching="switchingChart?.sheetIndex === sheet.sheetIndex && switchingChart?.chartIndex === idx"
-                    :mini-insight="getChartInsightText(chart)"
                     :displayed-count="getDisplayedCount(chart)"
                     @switch-type="(type) => handleSwitchChartType(sheet, idx, type)"
                     @apply-config="(config) => handleApplyChartConfig(sheet, idx, config)"
                     @refresh="handleRefreshChart(sheet, idx)"
                     @export="(cmd) => handleChartExport(cmd, sheet.sheetIndex, idx, chart.title)"
                     @view-more="handleViewMoreData(sheet, idx, chart)"
-                  />
+                  >
+                    <template #insight>
+                      <ChartInsightProvider :chart="{ ...chart, datasetId: sheet.uploadId }" :perms="userPermissions" :factory-id="factoryId ?? ''" />
+                    </template>
+                  </ChartGridItem>
                   </template>
                 </div>
               </div>
@@ -553,12 +559,9 @@ import { getFactoryProductionFused } from '@/api/smartbi/factoryGold';
 import type { FusedTimeseriesRow, FusedDomain } from '@/api/smartbi/factoryGold';
 import { resolveAllHistoryRange } from './analysisDefaults';
 import { shouldDefaultToGold, pickDefaultBatchIndex } from './analysisGoldMode';
-// U2 — Chart Auto-Insight Tier 1 (replaces getChartMiniInsight)
-import { buildChartInsight } from './components/chartInsight';
-import { effectiveLocale } from '@/i18n/preferences';
 import { i18n } from '@/i18n';
-import type { ChartWithMeta, UserPermissions } from './components/chartInsight';
-import ChartInsight from './components/ChartInsight.vue';
+import type { UserPermissions } from './components/chartInsight';
+import ChartInsightProvider from './components/ChartInsightProvider.vue';
 import { toDateString } from '@/utils/dateFormat';
 
 const authStore = useAuthStore();
@@ -595,21 +598,9 @@ const permissionStore = usePermissionStore();
 const canUpload = computed(() => permissionStore.canWrite('analytics'));
 const canViewPrice = computed(() => permissionStore.canViewPrice);
 
-// U2 — Tier 1 insight permissions (gates absolute ¥ in chart insights per §2.6)
-// finance:read_write ↔ canWrite('finance') in permissionStore
 const userPermissions = computed((): UserPermissions => ({
-  canViewFinance: permissionStore.canWrite('finance'),
+  canViewFinance: canViewPrice.value === true,
 }));
-
-/**
- * Tier 1 insight text for ChartGridItem's mini-insight prop.
- * Replaces the old getChartMiniInsight() — uses buildChartInsight() rules-first engine.
- * Returns '' when data insufficient (honest-null → ChartGridItem hides the insight bar).
- */
-const getChartInsightText = (chart: ChartWithMeta): string => {
-  const result = buildChartInsight(chart, userPermissions.value, effectiveLocale.value);
-  return result?.finding ?? '';
-};
 
 // Defense-in-depth: drop money-shape KPIs from list when role lacks canViewPrice.
 // Backend @PriceSensitive already strips values, but ghost cards (empty value
@@ -2794,8 +2785,6 @@ const buildBasicOptions = (chartType: string, data: Record<string, unknown>): Re
   return null;
 };
 
-// === Per-chart mini insight — replaced by Tier 1 getChartInsightText (U2, 2026-06-10) ===
-// getChartMiniInsight() removed; ChartInsight is registered above near imports.
 
 // 获取 AI 分析
 const getAIAnalysis = (sheet: SheetResult): string => {
