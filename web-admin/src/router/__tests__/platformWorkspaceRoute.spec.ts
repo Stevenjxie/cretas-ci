@@ -1,12 +1,65 @@
-import { describe, expect, it } from 'vitest';
-import { isPlatformWorkspaceRoute } from '../guards';
+import { describe, expect, it, vi } from 'vitest';
+import { createMemoryHistory, createRouter } from 'vue-router';
+import { isPlatformWorkspaceRoute, setupRouterGuards } from '../guards';
+import officialRouter from '../index';
+import smartBIRoutes from '../modules/smartbi';
 import { isFactoryViewPageRoute } from '@/store/modules/platformFactoryContext';
 import { menuConfig, platformMenuConfig } from '@/components/layout/menuConfig';
+
+const auth = vi.hoisted(() => ({
+  isAuthenticated: true,
+  isPlatform: true,
+  currentRole: 'platform_admin',
+  factoryId: '',
+}));
+const factoryView = vi.hoisted(() => ({ isViewingFactory: false }));
+vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => auth }));
+vi.mock('@/store/modules/permission', () => ({
+  usePermissionStore: () => ({
+    canAccess: () => true,
+    setRole: () => undefined,
+    loadFromDb: async () => undefined,
+  }),
+}));
+vi.mock('@/store/modules/platformFactoryContext', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/store/modules/platformFactoryContext')>(),
+  usePlatformFactoryContextStore: () => factoryView,
+}));
+
+const allowedFactoryPages = [
+  '/dashboard', '/production/plans', '/warehouse/materials',
+  '/procurement/orders', '/sales/orders', '/quality/label-qc',
+];
+const platformPages = [...new Set(officialRouter.getRoutes()
+  .filter(route => !route.redirect && isPlatformWorkspaceRoute(route.path))
+  .map(route => route.path.replace(/:[A-Za-z_]\w*(?:\([^)]*\))?[?+*]?/g, 'test-id')))].sort();
+
+async function navigateInFactoryView(path: string) {
+  auth.isPlatform = true;
+  auth.currentRole = 'platform_admin';
+  auth.factoryId = 'FACTORY_A';
+  factoryView.isViewingFactory = true;
+  try {
+    const matched = officialRouter.resolve(path);
+    expect(matched.matched.length).toBeGreaterThan(0);
+    const page = { template: '<div />' };
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path, component: page, meta: matched.meta }, { path: '/403', component: page }],
+    });
+    setupRouterGuards(router);
+    await router.push(path + '?view=restored#section');
+    return router.currentRoute.value.path;
+  } finally {
+    factoryView.isViewingFactory = false;
+  }
+}
 
 describe('platform workspace route boundary', () => {
   it('keeps platform tools and factory console in the platform workspace', () => {
     expect(isPlatformWorkspaceRoute('/platform/factories')).toBe(true);
     expect(isPlatformWorkspaceRoute('/system/llm-usage')).toBe(true);
+    expect(isPlatformWorkspaceRoute('/smart-bi/fallback-log')).toBe(true);
   });
 
   it('keeps every platform-only tool reachable, including conversational factory building', () => {
@@ -22,6 +75,7 @@ describe('platform workspace route boundary', () => {
     const paths = tools.map((item) => item.path);
     expect(paths).toContain('/factory-onboarding');
     expect(paths).toContain('/platform/factories');
+    expect(paths).toContain('/smart-bi/fallback-log');
     expect(new Set(paths).size).toBe(paths.length);
     for (const item of tools) {
       expect(item.roles).toEqual(['platform_admin']);
@@ -29,6 +83,29 @@ describe('platform workspace route boundary', () => {
     // 工厂自己的就绪页、工厂超级管理员也能用的页面不进平台侧栏
     expect(paths).not.toContain('/factory-readiness');
     expect(paths).not.toContain('/ops/agent-ops');
+  });
+
+  it.each([
+    ['platform_admin', true, '/smart-bi/fallback-log'],
+    ['factory_super_admin', false, '/403'],
+    ['viewer', false, '/403'],
+  ])('routes %s (platform=%s) to %s for the fallback log', async (role, platform, expectedPath) => {
+    auth.currentRole = role;
+    auth.isPlatform = platform;
+    auth.factoryId = platform ? '' : 'FACTORY_A';
+    const fallback = smartBIRoutes[0].children?.find((route) => route.name === 'SmartBIFallbackLog');
+    expect(fallback?.meta?.roles).toEqual(['platform_admin']);
+    const page = { template: '<div />' };
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/smart-bi/fallback-log', component: page, meta: fallback?.meta },
+        { path: '/403', component: page },
+      ],
+    });
+    setupRouterGuards(router);
+    await router.push('/smart-bi/fallback-log');
+    expect(router.currentRoute.value.path).toBe(expectedPath);
   });
 
   it('keeps the factory-level permission matrix out of the platform sidebar (needs a factoryId)', () => {
@@ -49,13 +126,26 @@ describe('platform workspace route boundary', () => {
   });
 
   it('opens only the reviewed list pages in factory view', () => {
-    for (const path of ['/dashboard', '/production/plans', '/warehouse/materials',
-      '/procurement/orders', '/sales/orders', '/quality/label-qc']) {
+    for (const path of allowedFactoryPages) {
       expect(isFactoryViewPageRoute(path)).toBe(true);
     }
     for (const path of ['/system/features', '/finance', '/hr/employees', '/smart-bi/analysis',
       '/production/plans/1', '/production/plans-evil']) {
       expect(isFactoryViewPageRoute(path)).toBe(false);
     }
+  });
+
+  it('discovers platform pages including the console, usage, and fallback log', () => {
+    expect(platformPages).toEqual(expect.arrayContaining([
+      '/platform/factories', '/system/llm-usage', '/smart-bi/fallback-log',
+    ]));
+  });
+
+  it.each(platformPages)('blocks the platform page %s in factory view', async path => {
+    expect(await navigateInFactoryView(path)).toBe('/403');
+  });
+
+  it.each(allowedFactoryPages)('keeps factory-view page %s accessible', async path => {
+    expect(await navigateInFactoryView(path)).toBe(path);
   });
 });

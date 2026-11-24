@@ -209,6 +209,27 @@ def test_a_body_factory_is_only_honoured_for_internal_calls(client):
     assert [call.args[1] for call in client.loads.await_args_list] == [OWN, OWN]
 
 
+@pytest.mark.parametrize("target, accepted", [(OWN, True), (OTHER, False)])
+def test_internal_factory_header_must_agree_with_body(client, target, accepted):
+    headers = {
+        "X-Internal-Secret": INTERNAL,
+        "X-Factory-Id": OWN,
+        "X-User-Role": "factory_super_admin",
+    }
+    responses = _named(client, headers, factory=target)
+    assert responses["ack"].json()["success"] is accepted
+    if accepted:
+        assert client.acks.await_args.args[1] == OWN
+        assert responses["generate"].status_code == responses["batch"].status_code == 503
+        assert [call.args[1] for call in client.loads.await_args_list] == [OWN, OWN]
+    else:
+        assert responses["ack"].json()["message"] == "factory mismatch"
+        assert responses["generate"].status_code == responses["batch"].status_code == 403
+        assert all(OTHER not in response.text for response in responses.values())
+        client.acks.assert_not_awaited()
+        client.loads.assert_not_awaited()
+
+
 def test_platform_factory_without_the_platform_role_is_not_platform(client):
     headers = _bearer(factoryId="PLATFORM", role="factory_super_admin")
     for name, response in _calls(client, headers).items():
@@ -368,9 +389,12 @@ def _findings(tree: ast.AST):
             if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.And):
                 hit = (any(_requires_caller_present(v, names) for v in node.values)
                        and any(_refuses_mismatch(v, names) for v in node.values))
-            elif isinstance(node, ast.BoolOp):  # own or <something else>
-                hit = (any(_holds_caller(v, names) for v in node.values[:-1])
-                       and not isinstance(node.values[-1], ast.Constant))
+            elif isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or):
+                caller_values = [_holds_caller(value, names) for value in node.values]
+                hit = any(caller_values) and any(
+                    not is_caller and not isinstance(value, ast.Constant)
+                    for value, is_caller in zip(node.values, caller_values)
+                )
             elif isinstance(node, ast.IfExp):  # own if own else <something else>
                 hit = (_requires_caller_present(node.test, names) and _holds_caller(node.body, names)
                        and not isinstance(node.orelse, ast.Constant))
@@ -395,6 +419,13 @@ _SKIPPING = {
                 "    if ctx_factory and sent and ctx_factory != sent:\n        return 1\n",
     "F1 fallback": "def f(request, body):\n"
                    "    ctx = _get_factory_id(request)\n    chosen = ctx or body.get('factoryId')\n",
+    "body first": _OWN + "    chosen = body.get('factoryId') or own\n",
+    "body alias first": _OWN + "    claimed = body.get('factoryId')\n    chosen = claimed or own\n",
+    "body first with inline caller": "def f(request, body):\n"
+                                     "    return body.get('factoryId') or request.state.factory_id\n",
+    "body first with caller helper": "def f(request, body):\n"
+                                     "    return body.get('factoryId') or _get_factory_id(request)\n",
+    "body first with constant fallback": _OWN + "    return body.get('factoryId') or own or ''\n",
     "F2 nested": "def f(request, requested):\n"
                  "    token = getattr(request.state, 'factory_id', None)\n"
                  "    if token:\n        if requested and requested != token:\n            raise E\n"
@@ -413,6 +444,8 @@ _REFUSING = {
     "missing raises first": _OWN + "    if not own:\n        raise E\n    if x != own:\n        raise E\n",
     "client value may be absent": _OWN + "    if not own:\n        raise E\n    if x and x != own:\n        raise E\n",
     "empty default": "def f(request):\n    own = request.state.factory_id or ''\n    return own\n",
+    "empty literal first": _OWN + "    return '' or own\n",
+    "caller aliases only": _OWN + "    return own or request.state.factory_id or ''\n",
     "other factory variable": "def f(row, x):\n    if row.factory_id and x != row.factory_id:\n        raise E\n",
 }
 

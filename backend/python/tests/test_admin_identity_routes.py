@@ -1,24 +1,33 @@
 """Authorization contracts for the Python admin routes."""
 from __future__ import annotations
 
+import os
 import re
+import secrets
 import sqlite3
 import time
 from contextlib import asynccontextmanager, closing
+from pathlib import Path
 from unittest.mock import AsyncMock, Mock
+from urllib.parse import urlparse
 
+import asyncpg
+import httpx
 import jwt
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from auth_middleware import JWTAuthMiddleware
-from smartbi.api import llm_usage_admin, rfm
+from smartbi.api import _platform_telemetry, llm_egress_audit_admin, llm_fallback_admin, llm_usage_admin, rfm
 from smartbi_compat.api import config_thresholds
 
 SECRET = "test-only-admin-identity-route-signing-key"
+INTERNAL = "test-only-route-service-identity"
 THRESHOLDS = "/api/mobile/smartbi-config/thresholds"
 USAGE = "/api/smartbi/admin/llm-usage"
+EGRESS = "/api/smartbi/admin/llm-egress"
+FALLBACK = "/api/smartbi/admin/fallback-log"
 OWN, OTHER = "FACTORY_A", "FACTORY_B"
 BODY = {"thresholdType": "SALES", "metricCode": "EDITED"}
 
@@ -32,10 +41,12 @@ def bearer(role, factory, **extra):
 
 @pytest.fixture
 def client(monkeypatch):
-    monkeypatch.setenv("INTERNAL_API_SECRET", "test-only-route-service-identity")
+    monkeypatch.setenv("INTERNAL_API_SECRET", INTERNAL)
     app = FastAPI()
     app.include_router(config_thresholds.router)
     app.include_router(llm_usage_admin.router, prefix=USAGE)
+    app.include_router(llm_egress_audit_admin.router, prefix=EGRESS)
+    app.include_router(llm_fallback_admin.router, prefix=FALLBACK)
     app.include_router(rfm.router, prefix="/api/smartbi")
     app.add_middleware(JWTAuthMiddleware, jwt_secret=SECRET, enabled=True)
     return TestClient(app)
@@ -183,7 +194,7 @@ def test_platform_can_manage_system_thresholds(client, thresholds):
     pytest.param(bearer("platform_admin", OWN), "own", id="factory-role-alias"),
     pytest.param(bearer("factory_super_admin", "PLATFORM"), "own", id="platform-tenant-without-role"),
     pytest.param(bearer("auditor", "PLATFORM", actorType="PLATFORM_ADMIN"), "own", id="platform-auditor"),
-    pytest.param({"X-Internal-Secret": "test-only-route-service-identity"}, "internal", id="service"),
+    pytest.param({"X-Internal-Secret": INTERNAL}, "internal", id="service"),
 ])
 @pytest.mark.parametrize("suffix", [
     "/summary", "/by-model", "/by-caller", "/recent", "/hourly",
@@ -199,6 +210,215 @@ def test_usage_authorization_matrix(client, monkeypatch, headers, identity, suff
     else:
         assert response.status_code == (401 if identity == "anonymous" else 403)
         fetch.assert_not_awaited()
+
+
+@pytest.fixture
+def telemetry_store(monkeypatch):
+    conn = Mock(
+        fetch=AsyncMock(return_value=[]),
+        fetchrow=AsyncMock(return_value={"total": 3}),
+        execute=AsyncMock(return_value="UPDATE 1"),
+    )
+
+    @asynccontextmanager
+    async def acquire():
+        yield conn
+
+    @asynccontextmanager
+    async def transaction(*, readonly):
+        assert readonly is True
+        yield
+
+    conn.transaction = Mock(side_effect=transaction)
+    pool = AsyncMock(return_value=Mock(acquire=acquire))
+    monkeypatch.setattr(_platform_telemetry, "get_pg_pool", pool)
+    monkeypatch.setattr(llm_fallback_admin, "get_pg_pool", pool)
+    return pool, conn
+
+
+@pytest.mark.parametrize("headers, identity", [
+    *IDENTITIES,
+    pytest.param({"X-Internal-Secret": INTERNAL, "X-Factory-Id": OWN}, "internal", id="service"),
+])
+@pytest.mark.parametrize("path, expected_reads", [
+    (EGRESS + "/summary", 1),
+    (EGRESS + "/recent", 1),
+    (EGRESS + "/by-factory", 1),
+    (EGRESS + "/export.csv", 1),
+    (FALLBACK + "/stats", 2),
+    (FALLBACK + "/recent", 1),
+    (FALLBACK + "/by-similarity?query=example", 1),
+])
+def test_platform_telemetry_reads(client, monkeypatch, telemetry_store, headers, identity, path, expected_reads):
+    pool, conn = telemetry_store
+    embed = AsyncMock(return_value=[0.5])
+    monkeypatch.setattr(llm_fallback_admin, "get_embedding", embed)
+    response = client.get(path, headers=headers)
+    if identity == "platform":
+        assert response.status_code == 200
+        pool.assert_awaited_once()
+        conn.transaction.assert_called_once_with(readonly=True)
+        conn.execute.assert_awaited_once_with("SELECT set_config('app.factory_id', '', true)")
+        assert conn.fetch.await_count + conn.fetchrow.await_count == expected_reads
+        assert embed.await_count == int("by-similarity" in path)
+        if path.endswith("export.csv"):
+            assert response.headers["content-type"].startswith("text/csv")
+    else:
+        assert response.status_code == (401 if identity == "anonymous" else 403)
+        assert OTHER not in response.text
+        pool.assert_not_awaited()
+        embed.assert_not_awaited()
+
+
+@pytest.mark.parametrize("headers, status", [
+    pytest.param(bearer("super_admin", "PLATFORM", actorType="PLATFORM_ADMIN"), 403, id="platform"),
+    pytest.param(bearer("factory_super_admin", OWN), 200, id="factory-admin"),
+    pytest.param(bearer("viewer", OWN), 200, id="viewer"),
+    pytest.param(bearer("viewer", None), 401, id="factory-required"),
+    pytest.param(bearer("viewer", " "), 403, id="blank-factory"),
+    pytest.param({}, 401, id="anonymous"),
+    pytest.param({"X-Internal-Secret": INTERNAL}, 401, id="unscoped-service"),
+    pytest.param({"X-Internal-Secret": INTERNAL, "X-Factory-Id": OWN}, 200, id="scoped-service"),
+])
+def test_feedback_requires_a_factory(client, telemetry_store, headers, status):
+    pool, conn = telemetry_store
+    response = client.post(FALLBACK + "/42/feedback", headers=headers, json={"value": 1, "comment": "helpful"})
+    assert response.status_code == status
+    if status == 200:
+        assert response.json() == {"ok": True, "log_id": 42, "value": 1}
+        conn.execute.assert_awaited_once()
+        sql, *params = conn.execute.await_args.args
+        assert "WHERE id = $3 AND factory_id = $4" in sql
+        assert params == [1, "helpful", 42, OWN]
+    else:
+        pool.assert_not_awaited()
+        conn.execute.assert_not_awaited()
+
+
+@pytest.mark.parametrize("factory", [[], {"name": OWN}, 0, False])
+def test_invalid_factory_claim_returns_bad_request(client, monkeypatch, factory):
+    fetch = AsyncMock(return_value=[])
+    monkeypatch.setattr(llm_usage_admin, "_fetch", fetch)
+    response = client.get(USAGE + "/summary", headers=bearer("platform_admin", factory))
+    assert response.status_code == 400
+    assert response.json()["code"] == "INVALID_FACTORY_ID"
+    fetch.assert_not_awaited()
+
+
+def _telemetry_policy(migration: str, table: str, policy: str) -> str:
+    migrations = Path(__file__).resolve().parents[1] / "smartbi" / "database" / "migrations"
+    source = (migrations / migration).read_text(encoding="utf-8")
+    match = re.search(rf"CREATE POLICY {policy} ON {table} FOR .+?;", source, re.S)
+    assert match, (migration, table, policy)
+    return match[0]
+
+
+@pytest.mark.asyncio
+async def test_telemetry_read_scope_and_feedback_under_postgres_rls(client, monkeypatch):
+    dsn = os.getenv("SMARTBI_PG_DSN")
+    if not dsn:
+        pytest.skip("requires the disposable PostgreSQL from run-with-test-postgres.sh")
+    target = urlparse(dsn)
+    assert target.hostname == "127.0.0.1" and target.path == "/cretas_workflow_verify_test"
+    schema = f"telemetry_{secrets.token_hex(5)}"
+    role = f"{schema}_app"
+    fallback = "smart_bi_llm_fallback_log"
+    usage = "smart_bi_llm_usage"
+    egress = "smart_bi_llm_egress_audit"
+
+    admin = await asyncpg.connect(dsn)
+    try:
+        await admin.execute(f"CREATE SCHEMA {schema}; SET search_path TO {schema}")
+        await admin.execute(f"CREATE ROLE {role} LOGIN NOSUPERUSER NOBYPASSRLS")
+        await admin.execute(f"""
+            CREATE TABLE {fallback} (
+                id integer PRIMARY KEY, query text, factory_id text, upload_id integer,
+                answer text, user_feedback integer, feedback_comment text,
+                total_wall_ms integer, created_at timestamptz DEFAULT now()
+            );
+            CREATE TABLE {usage} (
+                ts timestamptz DEFAULT now(), provider text, model text, caller text,
+                input_tokens integer, output_tokens integer, total_tokens integer,
+                latency_ms integer, status_code integer, factory_id text, error_snippet text
+            );
+            CREATE TABLE {egress} (
+                created_at timestamptz DEFAULT now(), call_site text, slot text,
+                provider text, model text, factory_id text, sanitized boolean,
+                redacted_count integer, redacted_fields text[], data_window text,
+                prompt_chars integer, prompt_sha256 text, status_code integer
+            );
+            GRANT USAGE ON SCHEMA {schema} TO {role};
+            GRANT SELECT ON {fallback}, {usage}, {egress} TO {role};
+            GRANT UPDATE ON {fallback} TO {role};
+            ALTER TABLE {fallback} ENABLE ROW LEVEL SECURITY;
+            ALTER TABLE {fallback} FORCE ROW LEVEL SECURITY;
+            ALTER TABLE {usage} ENABLE ROW LEVEL SECURITY;
+            ALTER TABLE {usage} FORCE ROW LEVEL SECURITY;
+            ALTER TABLE {egress} ENABLE ROW LEVEL SECURITY;
+        """)
+        for migration, table, policy in [
+            ("V20260502_03__rls_uploads_analyses_fallback.sql", fallback, "tenant_select"),
+            ("V20260502_03__rls_uploads_analyses_fallback.sql", fallback, "tenant_update"),
+            ("V20260502_04__rls_sister_sweep_20_tables.sql", usage, "tenant_select"),
+            ("V20260531_01__create_llm_egress_audit.sql", egress, "tenant_select_egress"),
+        ]:
+            await admin.execute(_telemetry_policy(migration, table, policy))
+        await admin.executemany(f"INSERT INTO {fallback} (id, factory_id) VALUES ($1, $2)", [
+            (1, OWN), (2, OTHER), (3, None),
+        ])
+        for table in (usage, egress):
+            await admin.execute(f"INSERT INTO {table} (factory_id) VALUES ($1), ($2)", OWN, OTHER)
+
+        from smartbi.tenant_ctx import set_pg_connection_tenant
+
+        async def setup(conn):
+            await conn.execute(f"SET search_path TO {schema}")
+            await set_pg_connection_tenant(conn)
+
+        observed_scopes = []
+        async with asyncpg.create_pool(dsn, user=role, setup=setup, min_size=1, max_size=1) as pool:
+            @asynccontextmanager
+            async def acquire():
+                async with pool.acquire() as conn:
+                    previous_scope = await conn.fetchval("SHOW app.factory_id")
+                    assert await conn.fetchval("SELECT current_user") == role
+                    yield conn
+                    assert await conn.fetchval("SHOW app.factory_id") == previous_scope
+                    observed_scopes.append(previous_scope)
+
+            get_pool = AsyncMock(return_value=Mock(acquire=acquire))
+            monkeypatch.setattr(_platform_telemetry, "get_pg_pool", get_pool)
+            monkeypatch.setattr(llm_fallback_admin, "get_pg_pool", get_pool)
+            transport = httpx.ASGITransport(app=client.app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as api:
+                platform = bearer("super_admin", "PLATFORM", actorType="PLATFORM_ADMIN")
+                viewer = bearer("viewer", OWN)
+                for prefix in (USAGE, EGRESS, FALLBACK):
+                    response = await api.get(prefix + "/recent", headers=platform)
+                    assert response.status_code == 200
+                    rows = response.json()
+                    if prefix == FALLBACK:
+                        rows = rows["rows"]
+                    assert {row["factory_id"] for row in rows if row["factory_id"]} == {OWN, OTHER}
+
+                    pools_before = get_pool.await_count
+                    denied = await api.get(prefix + "/recent", headers=viewer)
+                    assert denied.status_code == 403 and OTHER not in denied.text
+                    assert get_pool.await_count == pools_before
+
+                feedback = {"value": -1, "comment": "needs more detail"}
+                accepted = await api.post(FALLBACK + "/1/feedback", headers=viewer, json=feedback)
+                assert accepted.status_code == 200
+                for log_id in (2, 3, 4):
+                    refused = await api.post(f"{FALLBACK}/{log_id}/feedback", headers=viewer, json=feedback)
+                    assert refused.status_code == 404 and OTHER not in refused.text
+
+        assert observed_scopes == ["PLATFORM"] * 3 + [OWN] * 4
+        stored = await admin.fetch(f"SELECT user_feedback, feedback_comment FROM {fallback} ORDER BY id")
+        assert [tuple(row) for row in stored] == [(-1, "needs more detail"), (None, None), (None, None)]
+    finally:
+        await admin.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE; DROP ROLE IF EXISTS {role}")
+        await admin.close()
 
 
 def test_rfm_keeps_factory_bound_roles_local(client, monkeypatch):

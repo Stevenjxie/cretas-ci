@@ -648,7 +648,7 @@ const rawMenuConfig: MenuItem[] = [
       { path: '/smart-bi/food-kb-feedback', title: '知识库反馈', icon: 'ChatDotRound', module: 'analytics', groupLabel: 'AI 运维',
         roles: ['platform_admin', 'permission_admin', 'factory_super_admin'] },
       { path: '/smart-bi/fallback-log', title: 'AI 追问日志', icon: 'DataLine', module: 'analytics',
-        roles: ['platform_admin', 'permission_admin', 'factory_super_admin'] },
+        roles: ['platform_admin'] },
       { path: '/smart-bi/calibration', title: '行为校准监控', icon: 'Aim', module: 'analytics', roles: ['platform_admin'] },
     ]
   },

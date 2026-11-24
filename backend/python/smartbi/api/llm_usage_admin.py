@@ -11,28 +11,25 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Query
 
-from common.tenant_identity import require_platform_role
-from smartbi.config import get_pg_pool
+from smartbi.api._platform_telemetry import PlatformTelemetryReader
 
 logger = logging.getLogger(__name__)
-router = APIRouter(dependencies=[Depends(require_platform_role)])
+router = APIRouter()
 
 
-async def _fetch(query: str, *args) -> List[Dict[str, Any]]:
-    pool = await get_pg_pool()
-    if pool is None:
-        raise HTTPException(500, "PG pool unavailable")
-    async with pool.acquire() as conn:
+async def _fetch(read: PlatformTelemetryReader, query: str, *args) -> List[Dict[str, Any]]:
+    async with read() as conn:
         rows = await conn.fetch(query, *args)
         return [dict(r) for r in rows]
 
 
 @router.get("/summary")
-async def summary(days: int = Query(7, ge=1, le=90)) -> Dict[str, Any]:
+async def summary(read: PlatformTelemetryReader, days: int = Query(7, ge=1, le=90)) -> Dict[str, Any]:
     """Aggregate calls/tokens/cost for the last N days + today."""
     rows = await _fetch(
+        read,
         """SELECT
              count(*) AS calls,
              sum(input_tokens) AS input_tok,
@@ -45,6 +42,7 @@ async def summary(days: int = Query(7, ge=1, le=90)) -> Dict[str, Any]:
         days,
     )
     today = await _fetch(
+        read,
         """SELECT
              count(*) AS calls,
              sum(total_tokens) AS total_tok,
@@ -56,8 +54,9 @@ async def summary(days: int = Query(7, ge=1, le=90)) -> Dict[str, Any]:
 
 
 @router.get("/by-model")
-async def by_model(days: int = Query(7, ge=1, le=90)) -> List[Dict[str, Any]]:
+async def by_model(read: PlatformTelemetryReader, days: int = Query(7, ge=1, le=90)) -> List[Dict[str, Any]]:
     return await _fetch(
+        read,
         """SELECT provider, model,
              count(*) AS calls,
              sum(input_tokens) AS input_tok,
@@ -74,8 +73,9 @@ async def by_model(days: int = Query(7, ge=1, le=90)) -> List[Dict[str, Any]]:
 
 
 @router.get("/by-caller")
-async def by_caller(days: int = Query(7, ge=1, le=90)) -> List[Dict[str, Any]]:
+async def by_caller(read: PlatformTelemetryReader, days: int = Query(7, ge=1, le=90)) -> List[Dict[str, Any]]:
     return await _fetch(
+        read,
         """SELECT caller, model,
              count(*) AS calls,
              sum(total_tokens) AS total_tok,
@@ -90,8 +90,9 @@ async def by_caller(days: int = Query(7, ge=1, le=90)) -> List[Dict[str, Any]]:
 
 
 @router.get("/recent")
-async def recent(limit: int = Query(100, ge=1, le=1000)) -> List[Dict[str, Any]]:
+async def recent(read: PlatformTelemetryReader, limit: int = Query(100, ge=1, le=1000)) -> List[Dict[str, Any]]:
     return await _fetch(
+        read,
         """SELECT ts, provider, model, caller,
              input_tokens, output_tokens, total_tokens,
              latency_ms, status_code, factory_id,
@@ -104,9 +105,10 @@ async def recent(limit: int = Query(100, ge=1, le=1000)) -> List[Dict[str, Any]]
 
 
 @router.get("/hourly")
-async def hourly(hours: int = Query(24, ge=1, le=168)) -> List[Dict[str, Any]]:
+async def hourly(read: PlatformTelemetryReader, hours: int = Query(24, ge=1, le=168)) -> List[Dict[str, Any]]:
     """Usage bucketed by hour — for burn-rate graphing."""
     return await _fetch(
+        read,
         """SELECT
              date_trunc('hour', ts) AS hour,
              model,
@@ -121,9 +123,10 @@ async def hourly(hours: int = Query(24, ge=1, le=168)) -> List[Dict[str, Any]]:
 
 
 @router.get("/by-factory")
-async def by_factory(days: int = Query(7, ge=1, le=90)) -> List[Dict[str, Any]]:
+async def by_factory(read: PlatformTelemetryReader, days: int = Query(7, ge=1, le=90)) -> List[Dict[str, Any]]:
     """Per-factory token consumption summary — for billing / ops visibility."""
     return await _fetch(
+        read,
         """SELECT
              COALESCE(factory_id, '(unknown)') AS factory_id,
              count(*) AS calls,
@@ -144,12 +147,14 @@ async def by_factory(days: int = Query(7, ge=1, le=90)) -> List[Dict[str, Any]]:
 
 @router.get("/by-factory-model")
 async def by_factory_model(
+    read: PlatformTelemetryReader,
     factory_id: Optional[str] = Query(None),
     days: int = Query(7, ge=1, le=90),
 ) -> List[Dict[str, Any]]:
     """Per-factory per-model breakdown. If factory_id omitted, returns all."""
     if factory_id:
         return await _fetch(
+            read,
             """SELECT factory_id, provider, model, caller,
                  count(*) AS calls,
                  sum(total_tokens) AS total_tok,
@@ -161,6 +166,7 @@ async def by_factory_model(
             days, factory_id,
         )
     return await _fetch(
+        read,
         """SELECT factory_id, provider, model,
              count(*) AS calls,
              sum(total_tokens) AS total_tok
@@ -173,9 +179,10 @@ async def by_factory_model(
 
 
 @router.get("/by-provider-account")
-async def by_provider_account(days: int = Query(7, ge=1, le=90)) -> List[Dict[str, Any]]:
+async def by_provider_account(read: PlatformTelemetryReader, days: int = Query(7, ge=1, le=90)) -> List[Dict[str, Any]]:
     """Per-provider summary to see which account pool is being drained fastest."""
     return await _fetch(
+        read,
         """SELECT provider,
              count(*) AS calls,
              count(DISTINCT model) AS models,

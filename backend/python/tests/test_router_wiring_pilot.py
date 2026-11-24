@@ -82,5 +82,10 @@ def test_llm_usage_routes_keep_platform_dependency_on_main(app):
         if getattr(route, "path", "").startswith("/api/smartbi/admin/llm-usage/")
     ]
     assert len(routes) == 8
+    def calls(dependant):
+        for dep in dependant.dependencies:
+            yield dep.call
+            yield from calls(dep)
+
     for route in routes:
-        assert require_platform_role in [dep.call for dep in route.dependant.dependencies]
+        assert require_platform_role in list(calls(route.dependant))

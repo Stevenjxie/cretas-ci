@@ -187,7 +187,8 @@ export function setupRouterGuards(router: Router) {
       return;
     }
 
-    if (authStore.isPlatform && isFactoryView && !isPlatformWorkspaceRoute(to.path)) {
+    // Factory view uses the same page allowlist as its sidebar, including for platform URLs.
+    if (authStore.isPlatform && isFactoryView) {
       const { isFactoryViewPageRoute } = await import('@/store/modules/platformFactoryContext');
       if (!isFactoryViewPageRoute(to.path)) {
         next('/403');

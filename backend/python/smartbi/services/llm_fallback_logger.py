@@ -11,7 +11,7 @@ blocked by logging.
 Public API:
     await log_fallback(pool, payload) -> Optional[int]  # returns row id
     await log_template_hit(...) -> Optional[int]         # returns row id
-    await update_feedback(pool, log_id, value, comment) -> bool
+    await update_feedback(pool, log_id, value, comment, factory_id=factory_id) -> bool
     await update_history(pool, log_id, history) -> None
     await run_capture_with_history(capture_coro, pool, history) -> Optional[int]
 """
@@ -163,14 +163,9 @@ async def log_template_hit(
 
 
 async def update_feedback(
-    pool, log_id: int, value: int, comment: Optional[str],
-    factory_id: Optional[str] = None,
+    pool, log_id: int, value: int, comment: Optional[str], *, factory_id: str,
 ) -> bool:
-    """Update user feedback on a logged fallback. value ∈ {-1, 0, 1}.
-
-    If factory_id is provided, the UPDATE is scoped to rows owned by that
-    factory — prevents cross-tenant writes when the endpoint is called by
-    a non-admin user. Returns True only when exactly one row is affected.
+    """Update a factory's feedback on its logged fallback. value ∈ {-1, 0, 1}.
 
     Returns True when exactly one row updated, False when no row matched
     (wrong id or wrong factory). Raises on DB errors so the caller can
@@ -178,22 +173,13 @@ async def update_feedback(
     """
     if value not in (-1, 0, 1):
         raise ValueError(f"feedback value must be -1/0/1, got {value}")
-    if factory_id is not None:
-        sql = """
-            UPDATE smart_bi_llm_fallback_log
-            SET user_feedback = $1, feedback_comment = $2
-            WHERE id = $3 AND factory_id = $4
-        """
-        args = (value, comment, log_id, factory_id)
-    else:
-        sql = """
-            UPDATE smart_bi_llm_fallback_log
-            SET user_feedback = $1, feedback_comment = $2
-            WHERE id = $3
-        """
-        args = (value, comment, log_id)
+    sql = """
+        UPDATE smart_bi_llm_fallback_log
+        SET user_feedback = $1, feedback_comment = $2
+        WHERE id = $3 AND factory_id = $4
+    """
     async with pool.acquire() as conn:
-        result = await conn.execute(sql, *args)
+        result = await conn.execute(sql, value, comment, log_id, factory_id)
     # asyncpg returns "UPDATE 1" when exactly one row was updated,
     # "UPDATE 0" when WHERE matched no rows.
     if not result.upper().startswith("UPDATE"):

@@ -275,7 +275,7 @@ async def test_run_capture_with_history_swallows_update_failure():
 async def test_update_feedback_sets_value_and_comment():
     pool, conn = _make_mock_pool()
 
-    updated = await update_feedback(pool, log_id=12345, value=-1, comment="数字不对")
+    updated = await update_feedback(pool, log_id=12345, value=-1, comment="数字不对", factory_id="F001")
 
     assert updated is True
     conn.execute.assert_called_once()
@@ -290,12 +290,12 @@ async def test_update_feedback_rejects_bad_values():
     pool, _ = _make_mock_pool()
 
     with pytest.raises(ValueError):
-        await update_feedback(pool, log_id=1, value=5, comment=None)  # out of range
+        await update_feedback(pool, log_id=1, value=5, comment=None, factory_id="F001")
 
 
 @pytest.mark.asyncio
-async def test_update_feedback_scopes_by_factory_when_provided():
-    """When factory_id is passed, SQL must include factory_id filter."""
+async def test_update_feedback_scopes_by_factory():
+    """Every feedback update includes the factory predicate."""
     pool, conn = _make_mock_pool()
     await update_feedback(pool, log_id=42, value=1, comment=None, factory_id="F001")
     sql = conn.execute.call_args[0][0]
@@ -312,7 +312,7 @@ async def test_update_feedback_returns_false_on_zero_rows():
     """UPDATE 0 → row didn't match (wrong id or wrong factory) → return False."""
     pool, conn = _make_mock_pool()
     conn.execute = AsyncMock(return_value="UPDATE 0")
-    ok = await update_feedback(pool, log_id=42, value=1, comment=None)
+    ok = await update_feedback(pool, log_id=42, value=1, comment=None, factory_id="F001")
     assert ok is False
 
 
@@ -324,4 +324,4 @@ async def test_update_feedback_raises_on_db_error():
     conn.execute = AsyncMock(side_effect=RuntimeError("connection lost"))
 
     with pytest.raises(RuntimeError, match="connection lost"):
-        await update_feedback(pool, log_id=1, value=1, comment=None)
+        await update_feedback(pool, log_id=1, value=1, comment=None, factory_id="F001")

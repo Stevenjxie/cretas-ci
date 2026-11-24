@@ -5,9 +5,8 @@ GET  /api/smartbi/admin/fallback-log/recent?limit=100
 GET  /api/smartbi/admin/fallback-log/by-similarity?query=xxx&limit=10
 POST /api/smartbi/admin/fallback-log/{log_id}/feedback  (value, comment)
 
-Read-only endpoints for the admin dashboard. Feedback POST is called by
-AIQuery.vue's 👍/👎 buttons and is the one non-admin write endpoint
-(authenticated via user JWT, not internal secret).
+Dashboard reads require platform administration. Feedback POST is used by
+AIQuery.vue's 👍/👎 buttons and requires an authenticated factory.
 """
 from __future__ import annotations
 
@@ -17,8 +16,11 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
+from common.tenant_identity import caller_factory
+from smartbi.api._platform_telemetry import PlatformTelemetryReader
 from smartbi.config import get_pg_pool
 from smartbi.services.llm_fallback_logger import update_feedback, get_embedding
+from smartbi.tenant_ctx import INTERNAL_SENTINEL
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -30,12 +32,9 @@ class FeedbackRequest(BaseModel):
 
 
 @router.get("/stats")
-async def stats(days: int = Query(30, ge=1, le=90)) -> Dict[str, Any]:
+async def stats(read: PlatformTelemetryReader, days: int = Query(30, ge=1, le=90)) -> Dict[str, Any]:
     """Time-bucketed counts + feedback rate for the admin dashboard."""
-    pool = await get_pg_pool()
-    if pool is None:
-        raise HTTPException(500, "PG pool unavailable")
-    async with pool.acquire() as conn:
+    async with read() as conn:
         summary = await conn.fetchrow(
             """SELECT
                  COUNT(*) AS total,
@@ -65,12 +64,9 @@ async def stats(days: int = Query(30, ge=1, le=90)) -> Dict[str, Any]:
 
 
 @router.get("/recent")
-async def recent(limit: int = Query(100, ge=1, le=500)) -> Dict[str, Any]:
+async def recent(read: PlatformTelemetryReader, limit: int = Query(100, ge=1, le=500)) -> Dict[str, Any]:
     """Most recent fallback entries — for spot-checking answer quality."""
-    pool = await get_pg_pool()
-    if pool is None:
-        raise HTTPException(500, "PG pool unavailable")
-    async with pool.acquire() as conn:
+    async with read() as conn:
         rows = await conn.fetch(
             """SELECT id, query, factory_id, upload_id,
                       LEFT(answer, 300) AS answer_preview,
@@ -84,19 +80,17 @@ async def recent(limit: int = Query(100, ge=1, le=500)) -> Dict[str, Any]:
 
 @router.get("/by-similarity")
 async def by_similarity(
+    read: PlatformTelemetryReader,
     query: str = Query(..., min_length=2),
     limit: int = Query(10, ge=1, le=50),
 ) -> Dict[str, Any]:
     """Given a new query, find historical fallback entries with similar
     embeddings. Preview of what Phase 3 RAG retrieval will do."""
-    pool = await get_pg_pool()
-    if pool is None:
-        raise HTTPException(500, "PG pool unavailable")
     emb = await get_embedding(query)
     if not emb:
         raise HTTPException(503, "embedding service unavailable")
     emb_literal = f"[{','.join(str(x) for x in emb)}]"
-    async with pool.acquire() as conn:
+    async with read() as conn:
         rows = await conn.fetch(
             """SELECT id, query, factory_id,
                       LEFT(answer, 300) AS answer_preview,
@@ -125,13 +119,12 @@ async def feedback(
     Returns 404 if no row matches (wrong id or wrong factory).
     Returns 500 if the DB call itself fails (update_feedback raises).
     """
+    factory_id = caller_factory(http_request)
+    if factory_id.strip().upper() in {"", "PLATFORM", INTERNAL_SENTINEL.upper()}:
+        raise HTTPException(403, "Factory context required for feedback")
     pool = await get_pg_pool()
     if pool is None:
         raise HTTPException(500, "PG pool unavailable")
-    factory_id = (
-        getattr(http_request.state, "factory_id", None)
-        if hasattr(http_request, "state") else None
-    )
     try:
         ok = await update_feedback(
             pool, log_id, req.value, req.comment, factory_id=factory_id

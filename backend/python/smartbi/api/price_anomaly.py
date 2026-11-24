@@ -166,8 +166,7 @@ async def ack(
     if not factory_id:
         return {"success": False, "message": "missing factory context"}
     if body_factory and factory_id != body_factory:
-        return {"success": False,
-                "message": f"factory mismatch: ctx={factory_id} body={body_factory}"}
+        return {"success": False, "message": "factory mismatch"}
 
     from smartbi.config import get_pg_pool
     import smartbi.gold.price_anomaly as mod

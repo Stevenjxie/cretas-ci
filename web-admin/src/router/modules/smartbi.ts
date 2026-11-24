@@ -85,7 +85,7 @@ const smartBIRoutes: RouteRecordRaw[] = [
         path: 'fallback-log',
         name: 'SmartBIFallbackLog',
         component: () => import('@/views/smart-bi/FallbackLogAdmin.vue'),
-        meta: { requiresAuth: true, title: 'AI 追问日志', icon: 'DataLine', module: 'analytics' },
+        meta: { requiresAuth: true, title: 'AI 追问日志', icon: 'DataLine', module: 'analytics', roles: platformAdminOnlyRoles },
       },
       {
         path: 'calibration',
