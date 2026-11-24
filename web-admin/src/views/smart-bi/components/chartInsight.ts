@@ -45,6 +45,11 @@ export interface ChartMeta {
   domain: 'restaurant' | 'factory' | 'finance';
   /** 数值单位：'元'（默认按金额写 ¥）、'%'、'kg'、'件'……；不给时金额类按 ¥，其余只写数字 */
   unit?: string;
+  /** Ask charts use the primary series name and chart precision in the finding. */
+  metricName?: string;
+  askChart?: boolean;
+  /** The Ask renderer projects series data but keeps a shared stack in the metadata. */
+  askStack?: string;
   /** 哪个方向算好：成本默认 lower，其余默认 higher；决定「最该看的那一项」 */
   betterWhen?: 'higher' | 'lower';
 }
@@ -73,7 +78,7 @@ export interface ChartWithMeta {
   meta?: ChartMeta | null;
   config?: {
     xAxis?: { data?: string[] };
-    series?: Array<{ name?: string; type?: string; data?: unknown[] }>;
+    series?: Array<{ name?: string; type?: string; stack?: string; data?: unknown[] }>;
     [key: string]: unknown;
   };
   /** 上一期同口径数据（同样的 config 形状）；不给 → 不写环比，⛔ 不编 */
@@ -264,7 +269,8 @@ function fmtValue(format: InsightFormat, v: number, meta: ChartMeta, pointUnit?:
   if (!pointUnit && FINANCE_METRICS.has(meta.yMetric) && meta.unit?.endsWith('元')) {
     return t('yuanRounded', { number: preserve ? grouped(v, 2) : localizedAmount(v, 2), unit: unit(meta.unit) });
   }
-  return quantity(amount(v), pointUnit ?? meta.unit ?? '', v);
+  const number = meta.metricName ? grouped(v, 0, 2) : amount(v);
+  return quantity(number, pointUnit ?? meta.unit ?? '', v);
 }
 
 /** 两个值的差：百分比指标说「个百分点」，其余说相对变化 %。 */
@@ -316,24 +322,52 @@ function numericAt(d: unknown): number | null {
   return null;
 }
 
-/** 按类目位置把所有系列相加（堆叠图看合计）；某位置所有系列都没值 → null（缺数据，不当 0）。 */
-function totalsByIndex(config: ChartWithMeta['config']): Array<number | null> {
-  const series = config?.series ?? [];
-  const len = Math.max(categoryLabels(config).length, ...series.map((s) => (Array.isArray(s.data) ? s.data.length : 0)), 0);
-  const out: Array<number | null> = [];
-  for (let i = 0; i < len; i++) {
-    let sum = 0;
-    let seen = false;
-    for (const s of series) {
-      const v = Array.isArray(s.data) ? numericAt(s.data[i]) : null;
-      if (v !== null) {
-        sum += v;
-        seen = true;
-      }
-    }
-    out.push(seen ? sum : null);
-  }
-  return out;
+/** 保留主系列的空位，让数值与原来的类目标签对齐。 */
+export function sharedSeriesStack(series?: ReadonlyArray<{ stack?: unknown }>): string | undefined {
+  const stack = series?.[0]?.stack;
+  return series && series.length > 1 && typeof stack === 'string' && stack.trim()
+    && series.every(item => item.stack === stack) ? stack : undefined;
+}
+
+function isAskChart(meta: ChartMeta): boolean {
+  return Boolean(meta.askChart || meta.metricName || meta.askStack);
+}
+
+function insightSeries(config: ChartWithMeta['config'], meta: ChartMeta) {
+  const all = config?.series ?? [];
+  const sumSeries = meta.askStack || sharedSeriesStack(all);
+  return sumSeries ? all : all.slice(0, 1);
+}
+
+function totalsByIndex(config: ChartWithMeta['config'], meta: ChartMeta): Array<number | null> {
+  const series = insightSeries(config, meta);
+  const length = Math.max(categoryLabels(config).length, ...series.map(item => item.data?.length ?? 0));
+  return Array.from({ length }, (_, index) => {
+    const values = series.map(item => numericAt(item.data?.[index])).filter(value => value !== null);
+    return values.length ? values.reduce((total, value) => total + value, 0) : null;
+  });
+}
+
+function hasDistinctLabels(labels: string[]): boolean {
+  const names = labels.map(label => label.trim());
+  return new Set(names).size === names.length;
+}
+
+function isAdditive(meta: ChartMeta): boolean {
+  return !isPctMetric(meta) && (meta.aggregation === 'sum' || meta.aggregation === 'count');
+}
+
+function repeatedCategoryInsight(chart: ChartWithMeta, permissions: UserPermissions, format: InsightFormat): InsightResult | null {
+  const meta = chart.meta!;
+  if (financeGated(meta, permissions)) return null;
+  const values = totalsByIndex(chart.config, meta).filter(value => value !== null);
+  if (!values.length) return null;
+  return finish(format.t('repeatedCategories', {
+    metric: meta.metricName || chart.title || format.t('details'),
+    count: format.decimal(values.length),
+    max: fmtValue(format, Math.max(...values), meta),
+    min: fmtValue(format, Math.min(...values), meta),
+  }, values.length));
 }
 
 function seriesTotals(config: ChartWithMeta['config'], { t }: InsightFormat): Array<{ name: string; total: number }> {
@@ -359,7 +393,7 @@ function buildTrendInsight(
   const { t, date, decimal, pct, points: percentagePoints } = format;
   const meta = chart.meta!;
   const labels = categoryLabels(chart.config);
-  const totals = totalsByIndex(chart.config);
+  const totals = totalsByIndex(chart.config, meta);
   const points: Point[] = totals
     .map((v, i) => (v === null ? null : { label: labels[i] === undefined ? t('period', { index: i + 1 }) : date(labels[i]), value: v }))
     .filter((p): p is Point => p !== null);
@@ -385,13 +419,14 @@ function buildTrendInsight(
       : t(halfDelta.dir === 'higher' ? 'trend.halvesHigher' : 'trend.halvesLower', { delta: halfDelta.text });
   const halfClause = halfText ? t('clauseSeparator') + halfText : '';
   const better = betterDirection(meta);
-  const averageLike = meta.aggregation === 'avg' || isPctMetric(meta);
+  const averageLike = isAskChart(meta) && !meta.askStack ? !isAdditive(meta) : meta.aggregation === 'avg' || isPctMetric(meta);
+  const prevValues = totalsByIndex(chart.previous?.config, meta);
 
   if (averageLike) {
     const worst = points.reduce((w, p) => (better === 'higher' ? (p.value < w.value ? p : w) : (p.value > w.value ? p : w)));
     const d = fmtDelta(format, worst.value, mean, meta);
     const extreme = t(better === 'higher' ? 'minimum' : 'maximum', { label: worst.label });
-    const prevTotals = chart.previous ? totalsByIndex(chart.previous.config).filter((v): v is number => v !== null) : [];
+    const prevTotals = prevValues.filter((v): v is number => v !== null);
     const prevMean = prevTotals.length ? prevTotals.reduce((s, v) => s + v, 0) / prevTotals.length : null;
     if (gated) {
       return finish(
@@ -432,10 +467,8 @@ function buildTrendInsight(
   const ratio = mean !== 0 ? peak.value / mean : null;
   const ratioText = ratio !== null ? t('trend.ratio', { ratio: decimal(ratio, 1) }) : '';
   const prevTotal = chart.previous
-    ? totalsByIndex(chart.previous.config).reduce<number>((s, v) => s + (v ?? 0), 0)
+    ? prevValues.reduce<number>((s, v) => s + (v ?? 0), 0)
     : null;
-  const parts = seriesTotals(chart.config, format).filter((s) => s.total > 0).sort((a, b) => b.total - a.total);
-  const mainPart = parts.length >= 2 && total > 0 ? parts[0] : null;
   const peakText = t('maximum', { label: peak.label });
 
   if (gated) {
@@ -444,14 +477,17 @@ function buildTrendInsight(
       t('checkDetails', { label: peak.label }),
     );
   }
-  const partText = mainPart ? t('trend.part', { series: mainPart.name, share: pct(mainPart.total / total) }) : '';
+  const parts = seriesTotals({ series: insightSeries(chart.config, meta) }, format)
+    .filter(item => item.total > 0).sort((a, b) => b.total - a.total);
+  const mainPart = parts.length >= 2 && total > 0 ? parts[0] : undefined;
+  const part = mainPart ? t('trend.part', { series: mainPart.name, share: pct(mainPart.total / total) }) : '';
   const finding = t('trend.sum', {
     total: fmtValue(format, total, meta),
     previous: vsPrevious(format, total, prevTotal && prevTotal > 0 ? prevTotal : null, meta, t('total')),
-    peak: peakText, value: fmtValue(format, peak.value, meta), ratio: ratioText, part: partText, half: halfClause, gaps: gapNote,
+    peak: peakText, value: fmtValue(format, peak.value, meta), ratio: ratioText, part, half: halfClause, gaps: gapNote,
   });
   const suggestion = ratio !== null && ratio >= 1.5
-    ? t('trend.checkPeak', { label: peak.label, delta: pct(ratio - 1), series: mainPart?.name ?? t('details') })
+    ? t('trend.checkPeak', { label: peak.label, delta: pct(ratio - 1), series: mainPart?.name ?? meta.metricName ?? t('details') })
     : undefined;
   return finish(finding, suggestion);
 }
@@ -468,7 +504,7 @@ function buildRankingInsight(
   const { t, decimal, pct, points, unit } = format;
   const meta = chart.meta!;
   const labels = categoryLabels(chart.config);
-  const totals = totalsByIndex(chart.config);
+  const totals = totalsByIndex(chart.config, meta);
   const all: Point[] = totals
     .map((v, i): Point | null => (v === null ? null : { label: labels[i] ?? t('item', { index: i + 1 }), value: v, unit: chart.pointUnits?.[i] }))
     .filter((p): p is Point => p !== null && p.value > 0);
@@ -503,7 +539,9 @@ function buildRankingInsight(
   const count = decimal(group.length);
   const scope = mixedUnits ? t('ranking.scope', { unit: topUnit ? unit(topUnit) : t('ranking.sameUnit'), count }) : '';
   const gated = financeGated(meta, permissions);
-  const sumLike = meta.aggregation === 'sum' || meta.aggregation === 'count';
+  const ask = isAskChart(meta);
+  const shareable = (ask ? isAdditive(meta) : meta.aggregation === 'sum' || meta.aggregation === 'count')
+    && !mixedUnits && total > 0 && (!ask || totals.every(value => value !== null && value >= 0));
   const better = betterDirection(meta);
   const flat = isPctMetric(meta) ? top.value - bottom.value < 0.5 : (top.value - bottom.value) / mean < 0.02;
   if (flat) {
@@ -535,12 +573,12 @@ function buildRankingInsight(
     );
   }
   const prevLabels = chart.previous ? categoryLabels(chart.previous.config) : [];
-  const prevTotals = chart.previous ? totalsByIndex(chart.previous.config) : [];
-  const prevIdx = prevLabels.indexOf(top.label);
+  const prevTotals = totalsByIndex(chart.previous?.config, meta);
+  const prevIdx = !ask || hasDistinctLabels(prevLabels) ? prevLabels.indexOf(top.label) : -1;
   const prevTop = prevIdx >= 0 ? prevTotals[prevIdx] : null;
-  const shareText = sumLike && !mixedUnits && total > 0 && group.length > 3
+  const shareText = shareable && (!ask || (labels.length === totals.length && labels.every(label => label.trim()))) && group.length > 3
     ? t('ranking.topThree', { share: pct((group[0].value + group[1].value + group[2].value) / total) })
-    : sumLike && !mixedUnits && total > 0
+    : shareable
       ? t('ranking.topShare', { share: pct(top.value / total) })
       : '';
   return finish(
@@ -905,11 +943,6 @@ export function buildChartInsight(
     return buildFlowInsight(chart, permissions, locale);
   }
 
-  // PIE = PROPORTION family (U2: now implemented, not null)
-  if (ct === 'pie') {
-    return buildProportionInsight(chart, permissions, locale);
-  }
-
   // KPI family: explicit chartType dispatch
   if (ct === 'kpi') {
     return buildKpiInsight(chart, permissions, locale);
@@ -920,20 +953,25 @@ export function buildChartInsight(
     return buildComparisonInsight(chart, permissions, locale);
   }
 
-  const meta = chart.meta;
-
-  // TREND family: LINE chart with time dimension
-  if (meta.xDim === 'time') {
-    return buildTrendInsight(chart, permissions, insightFormat(locale));
+  if (ct === 'pie') {
+    if (isAskChart(chart.meta)) {
+      const labels = extractPieSlices(chart.config, locale).map(slice => slice.label);
+      if (!hasDistinctLabels(labels)) return repeatedCategoryInsight(chart, permissions, insightFormat(locale));
+      if (!isAdditive(chart.meta)) return null;
+    }
+    return buildProportionInsight(chart, permissions, locale);
   }
 
-  // RANKING family: categorical dimension (store/product/channel/category)
-  if (RANKING_DIMS.has(meta.xDim)) {
-    return buildRankingInsight(chart, permissions, insightFormat(locale));
+  const { xDim, metricName } = chart.meta;
+  const format = insightFormat(locale);
+  if (isAskChart(chart.meta) && !hasDistinctLabels(categoryLabels(chart.config))) {
+    return repeatedCategoryInsight(chart, permissions, format);
   }
-
-  // Unrecognized family → null (no fabrication)
-  return null;
+  const result = xDim === 'time'
+    ? buildTrendInsight(chart, permissions, format)
+    : RANKING_DIMS.has(xDim) ? buildRankingInsight(chart, permissions, format) : null;
+  if (!result || !metricName || financeGated(chart.meta, permissions)) return result;
+  return { ...result, finding: format.t('metricFinding', { metric: metricName, finding: result.finding }) };
 }
 
 // ============================================================
@@ -1282,8 +1320,22 @@ export async function fetchTier2Insight(
     const isPie = chartType === 'PIE';
 
     // Extract series data — PIE uses .data[i].value/.name; others use xAxis + series[i].data
-    const seriesValues = isPie ? extractPieValues(chart.config) : extractValues(chart.config);
-    const seriesLabels = isPie ? extractPieLabels(chart.config) : extractLabels(chart.config);
+    let seriesValues = isPie ? extractPieValues(chart.config) : extractValues(chart.config);
+    let seriesLabels = isPie ? extractPieLabels(chart.config) : extractLabels(chart.config);
+    if (isAskChart(meta)) {
+      const labels = isPie ? seriesLabels : categoryLabels(chart.config);
+      if (!hasDistinctLabels(labels) || !isAdditive(meta)) return null;
+    }
+    if (isAskChart(meta) && !isPie) {
+      const labels = categoryLabels(chart.config);
+      // The fallback endpoint ranks categories and calculates shares. A row
+      // sample with repeating categories or an intensive metric cannot use it.
+      const points = totalsByIndex(chart.config, meta).flatMap((value, index) =>
+        value === null || !labels[index] ? [] : [{ label: labels[index], value }]);
+      if (!points.length) return null;
+      seriesValues = points.map(point => point.value);
+      seriesLabels = points.map(point => point.label);
+    }
 
     const dataPattern = computeDataPattern(meta, seriesValues, seriesLabels, chart.chartType);
     const permissionTier: 'finance_visible' | 'finance_hidden' = perms.canViewFinance

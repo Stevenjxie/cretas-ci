@@ -33,6 +33,8 @@
   "common.chartinsight.rules.item": "Item {index}",
   "common.chartinsight.rules.series": "Series {index}",
   "common.chartinsight.rules.period": "Period {index}",
+  "common.chartinsight.rules.repeatedCategories": "{metric}: {count} record, highest {max}, lowest {min}. | {metric}: {count} records, highest {max}, lowest {min}.",
+  "common.chartinsight.rules.metricFinding": "{metric}: {finding}",
   "common.chartinsight.rules.percent": "{number}%",
   "common.chartinsight.rules.points": "{number} percentage points",
   "common.chartinsight.rules.wan": "{number} × 10,000",

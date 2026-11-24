@@ -33,6 +33,8 @@
   "common.chartinsight.rules.item": "项目{index}",
   "common.chartinsight.rules.series": "系列{index}",
   "common.chartinsight.rules.period": "第{index}期",
+  "common.chartinsight.rules.repeatedCategories": "{metric}共{count}条，最高{max}，最低{min}。 | {metric}共{count}条，最高{max}，最低{min}。",
+  "common.chartinsight.rules.metricFinding": "{metric}：{finding}",
   "common.chartinsight.rules.percent": "{number}%",
   "common.chartinsight.rules.points": "{number}个百分点",
   "common.chartinsight.rules.wan": "{number}万",

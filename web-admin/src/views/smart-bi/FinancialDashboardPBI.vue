@@ -442,13 +442,16 @@ function buildFinanceChartWithMeta(chartType: string): ChartWithMeta | null {
 
   const opt = result.echartsOption as {
     xAxis?: { data?: string[] };
-    series?: Array<{ type?: string; name?: string; data?: unknown[] }>;
+    series?: NonNullable<ChartWithMeta['config']>['series'];
     [key: string]: unknown;
   };
 
   // Extract xAxis labels + series from echartsOption
   const xAxis = opt.xAxis as { data?: string[] } | undefined;
   const series = Array.isArray(opt.series) ? opt.series : [];
+  // The net bar already includes the three activity series; the running
+  // balance and budget are separate measures.
+  const insightSeries = chartType === 'cashflow_trend' ? series.filter(s => s.type === 'bar') : series;
 
   return {
     chartType: mapping.chartType,
@@ -456,10 +459,11 @@ function buildFinanceChartWithMeta(chartType: string): ChartWithMeta | null {
     meta: mapping.meta,
     config: {
       xAxis: xAxis ? { data: xAxis.data ?? [] } : undefined,
-      series: series.map((s) => ({
-        type: (s as { type?: string }).type,
-        name: (s as { name?: string }).name,
-        data: Array.isArray((s as { data?: unknown[] }).data) ? (s as { data?: unknown[] }).data : [],
+      series: insightSeries.map((s) => ({
+        type: s.type,
+        name: s.name,
+        stack: s.stack,
+        data: Array.isArray(s.data) ? s.data : [],
       })),
     },
   };

@@ -33,6 +33,8 @@
   "common.chartinsight.rules.item": "Voce {index}",
   "common.chartinsight.rules.series": "Serie {index}",
   "common.chartinsight.rules.period": "Periodo {index}",
+  "common.chartinsight.rules.repeatedCategories": "{metric}: {count} rilevazione, massimo {max}, minimo {min}. | {metric}: {count} rilevazioni, massimo {max}, minimo {min}.",
+  "common.chartinsight.rules.metricFinding": "{metric}: {finding}",
   "common.chartinsight.rules.percent": "{number}%",
   "common.chartinsight.rules.points": "{number} punti percentuali",
   "common.chartinsight.rules.wan": "{number} × 10.000",

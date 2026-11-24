@@ -3289,6 +3289,10 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                 cached_upload_aggregate, daily_followup, daily_refusal, daily_request, upload_missing_field_blocks,
                 single_row_day_lookup,
             )
+            from smartbi.services.question_chart import normalize_grouped_total_question, with_ask_chart_title_fit
+
+            grouped_query = normalize_grouped_total_question(request.effective_query or "", df.columns, _rl_fm)
+            explicit_grouped_total = upload_grounding and grouped_query != (request.effective_query or "")
 
             daily_question = None
             row_cache_fields = {}
@@ -3338,9 +3342,11 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                         return value["answer"]
 
                     _rl_out = None
-                    if upload_grounding and full_source and (not chat_session_parent or daily_question == request.effective_query):
+                    if upload_grounding and full_source and (
+                        not chat_session_parent or explicit_grouped_total or daily_question == request.effective_query
+                    ):
                         _rl_out, direct_cache_fields = await cached_upload_aggregate(
-                            request.effective_query, _rl_df, _rl_fm, locale, cache_scope, row_upload_id, row_data_version,
+                            grouped_query, _rl_df, _rl_fm, locale, cache_scope, row_upload_id, row_data_version,
                         )
                         _upload_aggregate_answer = _rl_out is not None
                         if _upload_aggregate_answer:
@@ -3515,7 +3521,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     _ready_text = _rl_text_answer
                     _ready_meta = {
                         "source": "upload_daily_rollup" if _upload_aggregate_answer else "row_level_text",
-                        "charts": _rl_answer_charts, **row_cache_fields,
+                        "charts": [with_ask_chart_title_fit(chart) for chart in _rl_answer_charts], **row_cache_fields,
                     }
                 else:
                     yield _sse_event("status", "正在读取近期分析结果...")
@@ -3575,7 +3581,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             # case is caught by post-loop safety net below.
             key = result_key(cache_scope, "chat-general-sse",
                              (data, prompt, system_role, upload_id,
-                              *(("upload-grounding-v7",) if upload_grounding else ()),
+                              *(("upload-grounding-v8",) if upload_grounding else ()),
                               trusted_session_user_id if chat_session_parent else None,
                               *(("upload-language-v6",) if upload_grounding and locale != DEFAULT_AI_LOCALE else ())),
                              prompt_version="chat-general-sse-v3" if upload_grounding else "chat-general-sse-v1",
@@ -3902,7 +3908,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     })
                 charts_extra = _build_charts_for_query(
                     query, df, data, field_meta if 'field_meta' in locals() else None,
-                    upload_grounding=upload_grounding)
+                    upload_grounding=upload_grounding, locale=locale)
                 if charts_extra:
                     charts.extend(charts_extra)
                 # (debug logging removed after Bug #20/#24 verified)
@@ -3920,7 +3926,11 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             original_answer = full_text
             missing_chart = grounding_failed = False
             try:
-                if _question_chart_upload_id is not None:
+                if explicit_grouped_total:
+                    # The verified rollup returns before this path. Never substitute
+                    # a row sample if the requested grouping could not be calculated.
+                    charts = []
+                elif _question_chart_upload_id is not None:
                     charts = await _prefer_question_chart_for_upload(
                         query, df, charts, _question_chart_upload_id, trusted_factory_id,
                         upload_grounding=upload_grounding,
@@ -4920,13 +4930,13 @@ async def _prefer_question_chart_for_upload(
 
 
 def _build_charts_for_query(query: str, df, data: list, field_meta: Optional[list] = None, *,
-                            upload_grounding: bool = True) -> List[Dict[str, Any]]:
+                            upload_grounding: bool = True, locale: str = DEFAULT_AI_LOCALE) -> List[Dict[str, Any]]:
     """Build charts based on the query keywords — extracted to share between stream and non-stream endpoints."""
     import re as _re
     from services.chart_builder import ChartBuilder
     from smartbi.services.question_chart import (
-        build_general_axis_chart, is_rate_column, meaningful_chart_category, pick_chart_category,
-        requested_metric_patterns,
+        build_general_axis_chart, format_ask_chart_annotations, is_rate_column, meaningful_chart_category,
+        pick_chart_category, requested_metric_patterns,
     )
     builder = ChartBuilder()
 
@@ -5014,6 +5024,7 @@ def _build_charts_for_query(query: str, df, data: list, field_meta: Optional[lis
         if not echart_option:
             return None
         echart_option = _humanize_echart_option(echart_option)
+        format_ask_chart_annotations(echart_option, locale)
         return {
             "type": chart_type,
             "title": title,

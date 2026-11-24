@@ -15,6 +15,7 @@
 """
 from __future__ import annotations
 
+import math
 import re
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -181,6 +182,113 @@ def is_rate_column(name: str) -> bool:
     base = name.split("(", 1)[0].replace("_", " ")
     words = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", base)
     return "%" in name or bool(_RATE_COLUMN.search(words))
+
+
+def normalize_grouped_total_question(
+    question: str, columns: Iterable[str], field_meta: Optional[List[Dict[str, Any]]] = None,
+) -> str:
+    """Route explicit grouping of a source column to the verified upload rollup."""
+    matches = (
+        r"按\s*(?P<group>.+?)\s*(?P<grouped>分组)\s*[,，]\s*各\s*(?P<detail>.+?)\s*(?:合计|总计|总和)"
+        r"\s*(?:分别)?\s*是?多少\s*[？?]?",
+        r"按\s*(?P<group>.+?)\s*统计\s*(?P<detail>.+?)\s*(?:合计|总计|总和)"
+        r"(?:\s*(?:分别)?\s*是?多少)?\s*[？?]?",
+    )
+    match = next((found for pattern in matches if (found := re.fullmatch(pattern, question.strip()))), None)
+    if match is None:
+        return question
+    fields = {str(column) for column in columns}
+    group = match["group"].strip().removeprefix("「").removesuffix("」")
+    if group not in fields or "「" in group or "」" in group:
+        return question
+    role = next((field for field in field_meta or [] if field.get("original_name") == group), {})
+    if role.get("is_measure") and not role.get("is_dimension"):
+        return question
+    detail = match["detail"].strip()
+    if match.groupdict().get("grouped"):
+        base = re.sub(r"(?:名称|编号|编码|代码|ID)$", "", group, flags=re.I)
+        prefixes = {group, base, f"「{group}」", f"「{base}」", "组", "分组"}
+        metric = next((detail[len(prefix):].strip().removeprefix("的").strip()
+                       for prefix in sorted(prefixes - {""}, key=len, reverse=True)
+                       if detail.startswith(prefix)), "")
+    else:
+        metric = detail
+    metric = metric.removeprefix("「").removesuffix("」")
+    if metric not in fields or metric == group or "「" in metric or "」" in metric:
+        return question
+    return f"按「{group}」汇总「{metric}」"
+
+
+def with_ask_chart_title_fit(chart: dict) -> dict:
+    """Let long, localized axis-chart titles wrap inside narrow canvases."""
+    option = chart.get("option")
+    title = option.get("title") if isinstance(option, dict) else None
+    if chart.get("type") not in {"bar", "line"} or not isinstance(title, dict) or not title.get("text"):
+        return chart
+    if option.get("media"):
+        return chart
+    desktop_style = title.get("textStyle") or {}
+    media = [
+        {"query": {"maxWidth": 360},
+         "option": {"title": {"textStyle": {**desktop_style, "width": 218, "overflow": "break"}}}},
+        {"query": {"maxWidth": 240},
+         "option": {"title": {"textStyle": {**desktop_style, "width": 178, "overflow": "break"}}}},
+        {"option": {"title": {"textStyle": {**desktop_style,
+                                            "width": desktop_style.get("width"),
+                                            "overflow": desktop_style.get("overflow", "none")}}}},
+    ]
+    return {**chart, "option": {**option, "media": media}}
+
+
+def format_ask_chart_annotations(option: dict, locale: str) -> None:
+    """Keep the primary mean and give its caption a row above the plot."""
+    series = option.get("series") or []
+    if not series or series[0].get("type") not in {"bar", "line"}:
+        return
+    for index, item in enumerate(series):
+        mark_line = item.get("markLine", {})
+        lines = mark_line.get("data", [])
+        mean_line = next((line for line in lines if isinstance(line, dict) and line.get("type") == "average"), None)
+        if mean_line is None:
+            continue
+        if index > 0:
+            other_lines = [line for line in lines if not isinstance(line, dict) or line.get("type") != "average"]
+            if other_lines:
+                mark_line["data"] = other_lines
+            else:
+                del item["markLine"]
+            continue
+        values = [value for value in item["data"] if isinstance(value, (int, float)) and math.isfinite(value)]
+        if not values:
+            continue
+        average = sum(values) / len(values)
+        value = f"{average:.2f}".rstrip("0").rstrip(".")
+        caption = {"zh-CN": "均值", "en-US": "Average", "it-IT": "Media"}.get(locale, "均值")
+        if locale == "it-IT":
+            value = value.replace(".", ",")
+        metric = item.get("name") or ""
+        suffix = "%" if is_rate_column(metric) else ""
+        # Pin the line to the mean of the plotted series even when the zoom
+        # slider changes the set of currently visible bars.
+        mean_line.pop("type")
+        mean_line.update(name=caption, yAxis=average, label={"show": False})
+        mark_line["symbol"] = ["none", "none"]
+        title = option.setdefault("title", {})
+        title.update(subtext=f"{metric} · {caption} {value}{suffix}" if metric else f"{caption} {value}{suffix}",
+                     subtextStyle={"fontSize": 12}, itemGap=4)
+        option.setdefault("grid", {})["top"] = 66
+
+    count = len((option.get("xAxis") or {}).get("data") or [])
+    if count > 6:
+        for item in series:
+            item.pop("markPoint", None)
+    if count * len(series) > 6 or any(item.get("markPoint") for item in series):
+        for item in series:
+            if item.get("type") == "bar":
+                item.setdefault("label", {})["show"] = False
+    if option.get("dataZoom"):
+        option["grid"]["bottom"] = 62
+        option["dataZoom"][0].update(bottom=30, height=16)
 
 
 def build_general_axis_chart(builder, kind: str, data: list, frame, label: Optional[str],

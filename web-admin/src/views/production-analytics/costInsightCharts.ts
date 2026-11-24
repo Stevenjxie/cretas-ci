@@ -72,6 +72,7 @@ function dailyCostConfig(data: CostStructureData | null): ChartWithMeta['config'
     series: COST_KEYS.map(([name, key]) => ({
       name: name.replace('成本', ''),
       type: 'bar',
+      stack: 'cost',
       data: days.map((d) => d.point?.[key] ?? null),
     })),
   };

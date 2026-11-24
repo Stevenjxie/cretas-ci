@@ -26,7 +26,7 @@ describe('localized rule insight formatting', () => {
     ['it-IT', 'le prime tre voci pari al 90,0% del totale'],
   ])('shows the top-three share for four ranked items in %s', (locale, share) => {
     const result = buildChartInsight({
-      ...chart, config: { series: [{ data: [40, 30, 20, 10] }] },
+      ...chart, config: { xAxis: { data: ['A', 'B', 'C', 'D'] }, series: [{ data: [40, 30, 20, 10] }] },
     }, perms, locale)!;
     expect(result.finding).toContain(share);
   });

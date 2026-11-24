@@ -925,3 +925,14 @@ body[style*="col-resize"],
   border-left: 2px solid var(--el-color-primary, var(--cs-primary));
   box-shadow: 0 0 0 1px rgb(255 255 255 / 90%);
 }
+
+/* Ask charts must fit the message column on narrow screens. */
+.ai-query-page .chat-message .message-content .message-chart .chart-container {
+  min-width: 0;
+}
+
+@media (max-width: 768px) {
+  .ai-query-page .chat-message .message-content .message-chart .chart-container {
+    height: 380px;
+  }
+}

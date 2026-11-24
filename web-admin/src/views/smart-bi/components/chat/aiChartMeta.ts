@@ -14,6 +14,7 @@
  *   5. 完全没线索时才回退到回答文字, 且只用来判断餐饮的营收/评价口径, 不产出百分比和单位。
  */
 import type { ChartMeta } from '../chartInsight';
+import { sharedSeriesStack } from '../chartInsight';
 
 export interface AiChartMetaInput {
   chartType: string;
@@ -22,8 +23,9 @@ export interface AiChartMetaInput {
   seriesNames?: string[];
   /** 坐标轴名 (xAxis.name / yAxis.name) */
   axisNames?: string[];
-  /** 全部数值点, 用于判断「是不是真的像百分数」 */
+  /** 主系列的数值点，用于判断百分比口径。 */
   values?: number[];
+  stack?: string;
   /** 回答正文; 仅在图本身没有任何指标线索时用来判断餐饮营收/评价口径 */
   content?: string;
 }
@@ -40,9 +42,10 @@ const UNIT_PATTERNS: Array<[RegExp, string]> = [
   [/箱/, '箱'],
 ];
 
-const MONEY_WORDS = /元|金额|营收|收入|销售额|营业额|成本|费用|利润|毛利|价|客单/;
+const MONEY_WORDS = /元|金额|营收|收入|销售额|营业额|成本|费用|利润|毛利|价|客单|\b(?:price|prezzo|cny|revenue|cost)\b/i;
 const SCALED_YUAN_UNIT = /(?:亿|千万|百万|十万|万|千|百)元/;
-const RATE_WORDS = /率|占比|比例|%|％|pct|percent|ratio/i;
+const RATE_WORDS = /率|占比|比例|%|％|\b(?:pct|percent(?:age)?|ratio|rate|resa|quota|percentuale|tasso)\b/i;
+const NON_ADDITIVE = /平均|均值|均价|单价|(?:单位|每[件个箱公斤千克吨])成本|\b(?:avg|average|mean|prezzo|medi[oaie]|unit price|unit cost|price per)\b/i;
 const REVIEW_WORDS = /评价|口碑|差评|星级|服务分|环境分|好评|低星|点评|美团/;
 const REST_REVENUE_WORDS = /收入|营收|营业额|销售额|堂食|外卖|客单/;
 
@@ -67,10 +70,10 @@ function looksLikePercentValues(values: number[] | undefined): boolean {
 
 export function inferAiChartMeta(input: AiChartMetaInput): NonNullable<ChartMeta> {
   const { chartType, title } = input;
-  const names = (input.seriesNames ?? []).filter(Boolean).join(' ');
+  const names = input.stack ? (input.seriesNames ?? []).join(' ') : input.seriesNames?.[0]?.trim() ?? '';
   const axes = (input.axisNames ?? []).filter(Boolean).join(' ');
   // 系列名优先; 没有系列名才看标题
-  const metricText = `${names} ${axes}`.trim() || title;
+  const metricText = (input.stack ? `${names} ${axes}`.trim() : names || axes) || title;
   const allText = `${title} ${names} ${axes}`;
   const hasClue = RATE_WORDS.test(metricText) || MONEY_WORDS.test(metricText) || detectUnit(metricText) !== undefined;
 
@@ -78,7 +81,8 @@ export function inferAiChartMeta(input: AiChartMetaInput): NonNullable<ChartMeta
   // 餐饮口径 (评价/营收) 沿用原判断: 标题 + 回答文字。只影响 domain / 评价类 yMetric, 不产出百分比和单位。
   const legacyText = `${allText} ${input.content ?? ''}`;
   const isReview = REVIEW_WORDS.test(legacyText);
-  const unit = detectUnit(metricText);
+  const axisUnit = detectUnit(axes);
+  const unit = axisUnit && SCALED_YUAN_UNIT.test(axisUnit) ? axisUnit : detectUnit(metricText) ?? axisUnit;
   const scaledMoney = unit !== undefined && SCALED_YUAN_UNIT.test(unit);
   // 饼图扇区值是绝对值, 占比由分析自己除合计, 永不判成 pct (LSM-COSTBI-F3 #1901: 金额 62031.8 曾被写成 62031.8%)。
   // values 未提供 (旧调用方只给系列名) 时不做数值范围核对; 提供了 (含空数组) 就必须都在 0–100。
@@ -106,22 +110,27 @@ export function inferAiChartMeta(input: AiChartMetaInput): NonNullable<ChartMeta
         : 'quantity';
 
   const meta: ChartMeta = {
+    askChart: true,
     xDim,
     yMetric,
-    aggregation: /平均|均值/.test(metricText) ? 'avg' : 'sum',
+    aggregation: RATE_WORDS.test(metricText) || NON_ADDITIVE.test(metricText) ? 'avg'
+      : /最高|最大|最低|最小|\b(?:max|min|maximum|minimum)\b/i.test(metricText) ? 'max' : 'sum',
     domain: isReview || REST_REVENUE_WORDS.test(legacyText) ? 'restaurant' : 'factory',
   };
   // 万元等显式金额单位照原样传递，无显式单位的金额仍走 ¥。
   if (unit && yMetric !== 'pct') meta.unit = unit;
+  if (input.stack) meta.askStack = input.stack;
+  else if (names) meta.metricName = names;
   return meta;
 }
 
 /** ECharts option 里取系列名 / 坐标轴名 / 数值点, 喂给 inferAiChartMeta。 */
-export function chartSignalsFromOption(option: Record<string, unknown>): Pick<AiChartMetaInput, 'seriesNames' | 'axisNames' | 'values'> {
+export function chartSignalsFromOption(option: Record<string, unknown>): Pick<AiChartMetaInput, 'seriesNames' | 'axisNames' | 'values' | 'stack'> {
   const seriesNames: string[] = [];
   const values: number[] = [];
   const series = Array.isArray(option['series']) ? (option['series'] as Array<Record<string, unknown>>) : [];
-  for (const s of series) {
+  const stack = sharedSeriesStack(series);
+  for (const s of stack ? series : series.slice(0, 1)) {
     if (typeof s['name'] === 'string') seriesNames.push(s['name']);
     const data = Array.isArray(s['data']) ? (s['data'] as unknown[]) : [];
     for (const d of data) {
@@ -134,11 +143,11 @@ export function chartSignalsFromOption(option: Record<string, unknown>): Pick<Ai
   }
   const axisNames: string[] = [];
   for (const key of ['xAxis', 'yAxis'] as const) {
-    const ax = option[key];
-    for (const a of Array.isArray(ax) ? ax : [ax]) {
-      const name = a && typeof a === 'object' ? (a as { name?: unknown }).name : undefined;
-      if (typeof name === 'string') axisNames.push(name);
-    }
+    const axes = option[key];
+    const index = series[0]?.[`${key}Index`];
+    const axis: unknown = Array.isArray(axes) ? axes[typeof index === 'number' ? index : 0] : axes;
+    if (!axis || typeof axis !== 'object' || ('data' in axis && Array.isArray(axis.data))) continue;
+    if ('name' in axis && typeof axis.name === 'string') axisNames.push(axis.name);
   }
-  return { seriesNames, axisNames, values };
+  return { seriesNames, axisNames, values, stack };
 }
