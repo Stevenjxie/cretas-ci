@@ -1,3 +1,5 @@
+import { useT } from '@/i18n-pilot/useT';
+
 /**
  * AI 读写分离 (2026-07-23): requiredPermission 权限码 → 中文名映射。
  * 与权限管理页文案一致。未知码回落显示原始 code。
@@ -18,6 +20,7 @@ const PERMISSION_NAME_MAP: Record<string, string> = {
 /** 权限码转中文显示名；未收录的码原样返回。 */
 export function permissionDisplayName(code: string | null | undefined): string {
   if (!code) return '';
+  if (code === 'finance:statement_amount:view') return useT().t('common.statementAmount.label');
   return PERMISSION_NAME_MAP[code] ?? code;
 }
 

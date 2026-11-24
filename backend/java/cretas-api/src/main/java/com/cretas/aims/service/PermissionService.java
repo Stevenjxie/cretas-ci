@@ -58,6 +58,8 @@ public interface PermissionService {
      */
     String PAYMENT_DISBURSE_PERMISSION = "payment:disburse";
 
+    String STATEMENT_AMOUNT_VIEW_PERMISSION = "finance:statement_amount:view";
+
     /**
      * 解除<b>已有消耗</b>(已领用 / 已耗尽 / 生产占用 / 已报废) 原料批次的来源个体挂载 (#1968 M-2 口径 a)。
      * 解除会让该批次及其下游从按个体的谱系/召回里消失, 所以比未消耗批次多一道门槛。

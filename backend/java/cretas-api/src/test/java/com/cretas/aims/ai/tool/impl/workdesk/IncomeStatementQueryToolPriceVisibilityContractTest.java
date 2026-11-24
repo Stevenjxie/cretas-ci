@@ -2,15 +2,18 @@ package com.cretas.aims.ai.tool.impl.workdesk;
 
 import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.config.PriceSensitiveJacksonConfig;
+import com.cretas.aims.controller.finance.FinanceReportController;
 import com.cretas.aims.dto.finance.report.BalanceSheetDTO;
 import com.cretas.aims.dto.finance.report.IncomeStatementDTO;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.security.PriceFieldResponseAdvice;
-import com.cretas.aims.security.PriceSensitive;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.security.PriceSensitiveContext;
 import com.cretas.aims.service.PermissionService;
 import com.cretas.aims.service.finance.IncomeStatementService;
+import com.cretas.aims.service.finance.StatementAmountAccess;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
@@ -37,19 +40,22 @@ import static org.mockito.Mockito.when;
 
 /**
  * 利润表 AI 工具的毛利 / 毛利率 / 金额可见性与 web 利润表同一判定 (#1788 漏网: 只读号拿到 grossMarginPercent / netMarginPercent)。
- * Steve 2026-11-17 定: 有价格查看就能看利润表金额 (与 web 一致), 不另要 finance:read_write。
+ * 三表金额查看权限由工厂配置，财务只读也可获授。
  *
- * <p>走工具真实入口 {@code execute(ToolCall, context)}, 判定用真实 {@link PriceFieldResponseAdvice}, 权限只来自一组配置的权限码
- * (不看角色名); 结论在原始结果和经 {@code maskedViewFor} (生产出口) 遮挡后两处都取。
+ * <p>走工具真实入口 {@code execute(ToolCall, context)} 及财务报表控制器，
+ * 校验工具原始结果和经 {@code maskedViewFor} 投影的结果。
  */
-@DisplayName("利润表 AI 工具: 毛利率 / 金额按价格查看权限配置给, 看不到就不出现, 也不变成 0")
+@DisplayName("利润表 AI 工具: 毛利率与金额按三表权限授权")
 class IncomeStatementQueryToolPriceVisibilityContractTest {
 
     private static final long USER_ID = 1L;
     private static final Set<String> VIEWER = Set.of("finance:read", "production:read");
-    private static final Set<String> PRICE_VIEW_FINANCE_READ = Set.of("finance:read", "procurement:price:view");
-    private static final Set<String> FINANCE_RW_NO_PRICE_VIEW = Set.of("finance:read_write");
-    private static final Set<String> FINANCE_MANAGER = Set.of("finance:read_write", "procurement:price:view");
+    private static final Set<String> STATEMENT_VIEW_FINANCE_READ = Set.of("finance:read",
+            PermissionService.STATEMENT_AMOUNT_VIEW_PERMISSION);
+    private static final Set<String> FINANCE_RW_LEGACY_PRICE_ONLY = Set.of("finance:read", "finance:read_write",
+            "procurement:price:view");
+    private static final Set<String> FINANCE_MANAGER = Set.of("finance:read", "finance:read_write",
+            "procurement:price:view", PermissionService.STATEMENT_AMOUNT_VIEW_PERMISSION);
 
     /** 金额 / 毛利 / 利润及由它们算出的比率: 无权限时一个都不许出现在结果里。 */
     private static final List<String> MONEY_AND_RATE_KEYS = List.of(
@@ -63,7 +69,9 @@ class IncomeStatementQueryToolPriceVisibilityContractTest {
         com.cretas.aims.security.PriceSensitiveContext.clear();
     }
 
-    private static PriceFieldResponseAdvice priceViewFor(Set<String> held) {
+    private record Views(StatementAmountAccess access, PriceFieldResponseAdvice fallback) {}
+
+    private static Views viewsFor(Set<String> held) {
         PermissionService permissions = mock(PermissionService.class);
         when(permissions.hasPermission(any(User.class), anyString()))
                 .thenAnswer(call -> held.contains(call.<String>getArgument(1)));
@@ -80,7 +88,7 @@ class IncomeStatementQueryToolPriceVisibilityContractTest {
         ReflectionTestUtils.setField(advice, "userRepository", users);
         ReflectionTestUtils.setField(advice, "objectMapper", new ObjectMapper().findAndRegisterModules()
                 .registerModule(new PriceSensitiveJacksonConfig().priceSensitiveJacksonModule()));
-        return advice;
+        return new Views(new StatementAmountAccess(permissions, users), advice);
     }
 
     /** 收入 100000 / 成本 60000 / 毛利 40000 (毛利率 40.00%) / 净利润 25000 (净利率 25.00%)。 */
@@ -105,12 +113,12 @@ class IncomeStatementQueryToolPriceVisibilityContractTest {
 
     @SuppressWarnings("unchecked")
     private Exit run(Set<String> held, IncomeStatementService service) throws Exception {
-        PriceFieldResponseAdvice priceView = priceViewFor(held);
+        Views views = viewsFor(held);
         IncomeStatementQueryTool tool = new IncomeStatementQueryTool();
         ReflectionTestUtils.setField(tool, "incomeStatementService", service);
         com.cretas.aims.service.finance.VoucherReportScopeTestSupport.callerSeesWholeFactory(tool);
         ReflectionTestUtils.setField(tool, "objectMapper", mapper);
-        ReflectionTestUtils.setField(tool, "priceView", priceView);
+        ReflectionTestUtils.setField(tool, "statementAmountAccess", views.access());
         // 与 ToolDispatchService 直调分支同样: 执行期间记录按口径可见的属性, 执行后绑定到结果数据, 再经出口 maskedViewFor
         PriceSensitiveContext.startRecordingVisible();
         String json;
@@ -126,16 +134,20 @@ class IncomeStatementQueryToolPriceVisibilityContractTest {
         Map<String, Object> raw = mapper.convertValue(r.get("data").get("data"), Map.class);
         PriceSensitiveContext.approveKeys(raw, visibleKeys);
         return new Exit(r.get("data").get("message").asText(), raw,
-                (Map<String, Object>) priceView.maskedViewFor(raw, USER_ID));
+                (Map<String, Object>) views.fallback().maskedViewFor(raw, USER_ID));
     }
 
-    /** web 对照: 同一个 advice 遮 web 利润表的类型化 DTO 后, 毛利还在不在。 */
-    @SuppressWarnings("unchecked")
+    /** Compare the tool against the actual web controller projection. */
     private static boolean webShowsGrossProfit(Set<String> held) {
-        IncomeStatementDTO dto = IncomeStatementDTO.builder()
-                .totalRevenue(new BigDecimal("100000")).grossProfit(new BigDecimal("40000")).build();
-        Map<String, Object> view = (Map<String, Object>) priceViewFor(held).maskedViewFor(dto, USER_ID);
-        return view.get("grossProfit") != null;
+        var incomes = service();
+        when(incomes.generate("F1", 2026, 11, 2026, 11, null)).thenAnswer(
+                call -> incomes.generate("F1", 2026, 11, 2026, 11));
+        var controller = new FinanceReportController(null, incomes, null, null);
+        ReflectionTestUtils.setField(controller, "statementAmountAccess", viewsFor(held).access());
+        var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, USER_ID, "F1", "finance_manager");
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
+            return controller.incomeStatement("F1", 2026, 11, 2026, 11).getBody().getData().getGrossProfit() != null;
+        }
     }
 
     private static void assertNoFigures(String message) {
@@ -150,7 +162,7 @@ class IncomeStatementQueryToolPriceVisibilityContractTest {
         IncomeStatementService service = service();
         Exit exit = run(VIEWER, service);
 
-        assertTrue(exit.message().contains("按当前账号的权限配置不显示"), exit.message());
+        assertEquals("没有查看报表金额的权限", exit.message());
         assertNoFigures(exit.message());
         for (Map<String, Object> data : List.of(exit.raw(), exit.masked())) {
             for (String key : MONEY_AND_RATE_KEYS) {
@@ -163,9 +175,9 @@ class IncomeStatementQueryToolPriceVisibilityContractTest {
     }
 
     @Test
-    @DisplayName("财务读写但不在价格查看配置里: 与 web 利润表 (@PriceSensitive 口径) 一致, 整份不给")
-    void financeReadWriteWithoutPriceViewFollowsWebSpec() throws Exception {
-        Exit exit = run(FINANCE_RW_NO_PRICE_VIEW, service());
+    @DisplayName("财务读写和采购价格权限不能代替三表授权")
+    void financeReadWriteWithOnlyLegacyPricePermissionGetsNoFigures() throws Exception {
+        Exit exit = run(FINANCE_RW_LEGACY_PRICE_ONLY, service());
         assertNoFigures(exit.message());
         for (String key : MONEY_AND_RATE_KEYS) {
             assertFalse(exit.raw().containsKey(key), key + ": " + exit.raw());
@@ -173,9 +185,9 @@ class IncomeStatementQueryToolPriceVisibilityContractTest {
     }
 
     @Test
-    @DisplayName("有价格查看、只有财务查看 (没有 finance:read_write): 与 web 一样金额、毛利率都给, 出口遮挡后金额仍在")
-    void priceViewFinanceReadSeesAmountsLikeWeb() throws Exception {
-        Exit exit = run(PRICE_VIEW_FINANCE_READ, service());
+    @DisplayName("有财务只读和三表金额权限时，金额与毛利率通过后续 Map 投影")
+    void statementViewFinanceReadSeesAmountsLikeWeb() throws Exception {
+        Exit exit = run(STATEMENT_VIEW_FINANCE_READ, service());
 
         assertTrue(exit.message().contains("营业收入 ¥100000"), exit.message());
         assertTrue(exit.message().contains("毛利 ¥40000"), exit.message());
@@ -198,7 +210,7 @@ class IncomeStatementQueryToolPriceVisibilityContractTest {
     @Test
     @DisplayName("web 对照: 同一账号 web 利润表上毛利在不在, AI 就给不给 (只读号不给, 价格查看给)")
     void aiFollowsWebForEachAccount() throws Exception {
-        for (Set<String> held : List.of(VIEWER, PRICE_VIEW_FINANCE_READ, FINANCE_RW_NO_PRICE_VIEW, FINANCE_MANAGER)) {
+        for (Set<String> held : List.of(VIEWER, STATEMENT_VIEW_FINANCE_READ, FINANCE_RW_LEGACY_PRICE_ONLY, FINANCE_MANAGER)) {
             PriceSensitiveContext.clear();
             boolean web = webShowsGrossProfit(held);
             Exit exit = run(held, service());
@@ -206,7 +218,7 @@ class IncomeStatementQueryToolPriceVisibilityContractTest {
             assertEquals(web, exit.message().contains("毛利 ¥40000"), held + ": " + exit.message());
         }
         assertFalse(webShowsGrossProfit(VIEWER));
-        assertTrue(webShowsGrossProfit(PRICE_VIEW_FINANCE_READ));
+        assertTrue(webShowsGrossProfit(STATEMENT_VIEW_FINANCE_READ));
     }
 
     @Test
@@ -224,22 +236,15 @@ class IncomeStatementQueryToolPriceVisibilityContractTest {
     }
 
     @Test
-    @DisplayName("口径就是 web 利润表 DTO 上的注解值 (价格查看), 不写死角色")
-    void specIsTheWebIncomeStatementAnnotation() throws Exception {
-        String web = IncomeStatementDTO.class.getDeclaredField("grossProfit").getAnnotation(PriceSensitive.class).permission();
-        assertEquals(web, IncomeStatementQueryTool.PRICE_SPEC);
-        assertEquals(PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION, IncomeStatementQueryTool.PRICE_SPEC);
+    void aStatementGrantDoesNotGrantEntryToTheFinanceModule() throws Exception {
+        Set<String> onlyStatement = Set.of(PermissionService.STATEMENT_AMOUNT_VIEW_PERMISSION);
+        assertFalse(webShowsGrossProfit(onlyStatement));
+        assertNoFigures(run(onlyStatement, service()).message());
     }
 
     @Test
-    @DisplayName("IncomeStatementDTO 里所有 @PriceSensitive 字段口径相同 (工具只问 grossProfit 那一个, 别的字段换口径就红)")
-    void everyPriceSensitiveFieldOfTheIncomeStatementSharesOneSpec() {
-        Map<String, String> specs = new java.util.TreeMap<>();
-        for (java.lang.reflect.Field f : IncomeStatementDTO.class.getDeclaredFields()) {
-            PriceSensitive ps = f.getAnnotation(PriceSensitive.class);
-            if (ps != null) specs.put(f.getName(), ps.permission());
-        }
-        assertEquals(10, specs.size(), "@PriceSensitive 字段数变了, 复核本工具的前置门: " + specs);
-        assertEquals(Set.of(IncomeStatementQueryTool.PRICE_SPEC), Set.copyOf(specs.values()), specs.toString());
+    void legacyPricePermissionAloneNeverGrantsProfitAmountAccess() throws Exception {
+        assertFalse(webShowsGrossProfit(FINANCE_RW_LEGACY_PRICE_ONLY));
+        assertNoFigures(run(FINANCE_RW_LEGACY_PRICE_ONLY, service()).message());
     }
 }

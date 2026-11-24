@@ -3,6 +3,7 @@
 # 分片脚本 scripts/ci/shard-tests.py 按类名哈希取模分片, 清单里的类必须存在, 否则红。
 ProductionScopePostgresContractTest
 FinanceScopePostgresContractTest
+StatementAmountPermissionMigrationPostgresContractTest
 VoucherLedgerScopePostgresContractTest
 ReportReversalLogRepositoryPostgresConcurrencyIT
 ProductionBatchRepositoryPostgresConcurrencyIT

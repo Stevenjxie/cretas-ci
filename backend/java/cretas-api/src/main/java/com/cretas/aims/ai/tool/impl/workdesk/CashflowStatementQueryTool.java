@@ -3,6 +3,7 @@ package com.cretas.aims.ai.tool.impl.workdesk;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.dto.finance.report.CashFlowDTO;
 import com.cretas.aims.service.finance.CashFlowService;
+import com.cretas.aims.service.finance.StatementAmountAccess;
 import com.cretas.aims.service.finance.VoucherReportScope;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -35,6 +36,9 @@ public class CashflowStatementQueryTool extends AbstractBusinessTool {
 
     @Autowired
     private VoucherReportScope voucherReportScope;
+
+    @Autowired
+    private StatementAmountAccess statementAmountAccess;
 
     @Override
     public String getToolName() {
@@ -105,9 +109,14 @@ public class CashflowStatementQueryTool extends AbstractBusinessTool {
         log.info("cashflow_statement_query — factory={} start={}-{} end={}-{}",
                 factoryId, startYear, startMonth, endYear, endMonth);
 
+        Long executorId = requireUserId(context, "现金流量表查询");
+        if (!statementAmountAccess.canView(factoryId, executorId)) {
+            return buildSimpleResult(StatementAmountAccess.deniedMessage(), Map.of("amountsHidden", true));
+        }
+
         // 行级范围与 web 现金流量表同一份判定, 身份只取服务端绑定的执行者 (SEC-INCOME-ROWSCOPE)
         CashFlowDTO dto = voucherReportScope.generateAs(factoryId,
-                requireUserId(context, "现金流量表查询"), getUserRole(context),
+                executorId, getUserRole(context),
                 () -> cashFlowService.generate(factoryId, startYear, startMonth, endYear, endMonth),
                 VoucherReportScope::applyMetadata);
 
@@ -139,6 +148,8 @@ public class CashflowStatementQueryTool extends AbstractBusinessTool {
                 ? String.format("%d-%02d", startYear, startMonth)
                 : String.format("%d-%02d 至 %d-%02d", startYear, startMonth, endYear, endMonth);
 
+        sameVisibilityAsRest(data);
+
         if (Boolean.TRUE.equals(dto.getScopeApplied())
                 && isEmpty(dto.getOperatingActivities()) && isEmpty(dto.getInvestingActivities())
                 && isEmpty(dto.getFinancingActivities()) && isZero(dto.getBeginningCash())
@@ -147,15 +158,10 @@ public class CashflowStatementQueryTool extends AbstractBusinessTool {
             return buildSimpleResult(VoucherReportScope.emptyInScopeMessage(periodLabel, "现金流量表"), data);
         }
 
-        // 文字与现金流各金额字段同进同出 (ERP-S6-MSG-TEXT-PRICE-LEAK-001)
-        String message = replyShowsAmounts(context, "operatingNetCashFlow", "investingNetCashFlow",
-                "financingNetCashFlow", "netIncreaseInCash")
-                ? String.format(
+        String message = String.format(
                 "%s 现金流: 经营 ¥%s / 投资 ¥%s / 筹资 ¥%s / 净增加 ¥%s",
-                periodLabel,
-                dto.getOperatingNetCashFlow(), dto.getInvestingNetCashFlow(),
-                dto.getFinancingNetCashFlow(), dto.getNetIncreaseInCash())
-                : String.format("%s 现金流 (金额按权限不显示)", periodLabel);
+                periodLabel, dto.getOperatingNetCashFlow(), dto.getInvestingNetCashFlow(),
+                dto.getFinancingNetCashFlow(), dto.getNetIncreaseInCash());
         return buildSimpleResult(message, data);
     }
 

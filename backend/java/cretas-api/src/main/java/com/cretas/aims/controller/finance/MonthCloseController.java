@@ -4,9 +4,11 @@ import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.dto.finance.MonthCloseReconciliationDTO;
 import com.cretas.aims.dto.finance.MonthCloseResultDTO;
+import com.cretas.aims.dto.finance.report.StatementAmountProjection;
 import com.cretas.aims.entity.finance.AccountingPeriod;
 import com.cretas.aims.service.finance.AccountingPeriodService;
 import com.cretas.aims.service.finance.MonthCloseService;
+import com.cretas.aims.service.finance.StatementAmountAccess;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
@@ -38,6 +40,7 @@ public class MonthCloseController {
 
     private final MonthCloseService monthCloseService;
     private final AccountingPeriodService periodService;
+    private final StatementAmountAccess statementAmountAccess;
 
     /**
      * 月结对账预览. 不写库. 防呆 R1: 用户点"一键月结"前先看对账状态.
@@ -48,7 +51,8 @@ public class MonthCloseController {
             @RequestParam Integer year,
             @RequestParam Integer month) {
         MonthCloseReconciliationDTO data = monthCloseService.previewClose(factoryId, year, month);
-        return ResponseEntity.ok(ApiResponse.success(data));
+        return ResponseEntity.ok(ApiResponse.success(statementAmountAccess.canView(factoryId, null)
+                ? data : StatementAmountProjection.withoutStatementAmounts(data, StatementAmountAccess.deniedMessage())));
     }
 
     /**
@@ -61,8 +65,16 @@ public class MonthCloseController {
             @PathVariable String factoryId,
             @RequestBody MonthCloseRequest req,
             @RequestAttribute(value = "userId", required = false) Long userId) {
+        boolean canViewAmounts = statementAmountAccess.canView(factoryId, userId);
         MonthCloseResultDTO data = monthCloseService.executeClose(
                 factoryId, req.year(), req.month(), userId);
+        if (!canViewAmounts) {
+            data = data.toBuilder()
+                    .incomeStatement(data.getIncomeStatement() == null ? null
+                            : StatementAmountProjection.withoutAmounts(data.getIncomeStatement()))
+                    .period(StatementAmountProjection.withoutStatementSnapshot(data.getPeriod(), StatementAmountAccess.deniedMessage()))
+                    .build();
+        }
         return ResponseEntity.ok(ApiResponse.success(data.getMessage(), data));
     }
 
@@ -73,6 +85,10 @@ public class MonthCloseController {
     public ResponseEntity<ApiResponse<List<AccountingPeriod>>> board(
             @PathVariable String factoryId) {
         List<AccountingPeriod> data = periodService.listByFactory(factoryId);
+        if (!statementAmountAccess.canView(factoryId, null)) {
+            String deniedMessage = StatementAmountAccess.deniedMessage();
+            data = data.stream().map(period -> StatementAmountProjection.withoutStatementSnapshot(period, deniedMessage)).toList();
+        }
         return ResponseEntity.ok(ApiResponse.success(data));
     }
 

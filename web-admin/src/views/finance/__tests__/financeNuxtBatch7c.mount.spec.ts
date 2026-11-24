@@ -156,9 +156,20 @@ describe('VoucherDetail 凭证详情', () => {
 describe('voucher-export 凭证导出', () => {
   const cfg = { id: 'c1', targetSystem: 'KINGDEE_YXSKY', colVoucherNo: '凭证字号', colDate: '日期', colSummary: '摘要', colSubjectCode: '科目编码', colSubjectName: '科目名称', colDebit: '借方金额', colCredit: '贷方金额', colAuxiliary: '辅助核算', colCurrency: '币别', isActive: true };
   const map = { id: 'm1', settlementType: 'MONTHLY', businessType: 'PURCHASE', debitSubjectCode: '1405', debitSubjectName: '原材料', creditSubjectCode: '2202', creditSubjectName: '应付账款', remark: null };
-  const setup = () => mocks.get.mockImplementation(async (url: string) => (url.endsWith('/finance/export-config')
-    ? { success: true, data: [cfg] }
-    : { success: true, data: [map] }));
+  const setup = (allowed = true) => mocks.get.mockImplementation(async (url: string) => {
+    if (url.endsWith('/finance/report/statement-amount-access')) return { success: true, data: allowed };
+    if (url.endsWith('/finance/export-config')) return { success: true, data: [cfg] };
+    return { success: true, data: [map] };
+  });
+
+  it.each([false, true])('只有利润表导出跟随三表金额权限 %s', async (allowed) => {
+    setup(allowed);
+    const w = mount(VoucherExport, { global: { stubs } });
+    await flushPromises();
+    expect(w.get('[data-testid="export-ledger-incomeStatement"]').attributes('disabled') !== undefined).toBe(!allowed);
+    expect(w.get('[data-testid="export-ledger-general"]').attributes('disabled')).toBeUndefined();
+    expect(w.text().includes('没有查看报表金额的权限')).toBe(!allowed);
+  });
 
   it('目标系统/状态/结算方式/业务类型显示中文, 备注为空显示「—」', async () => {
     setup();

@@ -5,6 +5,8 @@ import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.dto.finance.VoucherExportRequestDTO;
 import com.cretas.aims.entity.enums.VoucherExportFileFormat;
 import com.cretas.aims.entity.enums.VoucherTargetSystem;
+import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.service.finance.StatementAmountAccess;
 import com.cretas.aims.service.finance.VoucherExportService;
 import com.cretas.aims.service.finance.VoucherRowScopeContext;
 import com.cretas.aims.service.finance.VoucherRowScopeQuery;
@@ -42,6 +44,8 @@ import java.util.concurrent.Callable;
 public class VoucherExportController {
 
     private final VoucherExportService voucherExportService;
+    @Autowired
+    private StatementAmountAccess statementAmountAccess;
     @Autowired(required = false)
     private BusinessRowScope businessRowScope;
     @Autowired(required = false)
@@ -249,6 +253,9 @@ public class VoucherExportController {
             HttpServletRequest request,
             HttpServletResponse response) throws Exception {
 
+        if (!statementAmountAccess.canView(factoryId, null)) {
+            throw new BusinessException(403, StatementAmountAccess.deniedMessage());
+        }
         Long userId = currentUserId(request);
         VoucherExportRequestDTO req = buildRequest(startDate, endDate, targetSystem);
         response.setContentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");

@@ -234,7 +234,7 @@ public class CanvasThresholdsController {
         String thresholdKey = required(body, "thresholdKey");
         String category = required(body, "category");
         String valueType = required(body, "valueType");
-        String thresholdValue = required(body, "thresholdValue");
+        String thresholdValue = requiredThresholdValue(body, thresholdKey);
         String defaultValue = required(body, "defaultValue");
 
         validateLengths(thresholdKey, thresholdValue, body.get("description"), body.get("unit"));
@@ -309,7 +309,7 @@ public class CanvasThresholdsController {
 
         // PATCH semantics: only apply fields present in body.
         if (body.containsKey("thresholdValue")) {
-            String newValue = required(body, "thresholdValue");
+            String newValue = requiredThresholdValue(body, t.getThresholdKey());
             if (newValue.length() > VALUE_MAX_LENGTH) {
                 throw new BusinessException(400,
                         "阈值最长 " + VALUE_MAX_LENGTH + " 字符 (当前 " + newValue.length() + ")")
@@ -413,6 +413,14 @@ public class CanvasThresholdsController {
     }
 
     // ==================== Helpers ====================
+
+    private static String requiredThresholdValue(Map<String, Object> body, String thresholdKey) {
+        if (ThresholdKeys.FINANCE_PERMISSION_STATEMENT_AMOUNT_VIEW.equals(thresholdKey)
+                && body.get("thresholdValue") instanceof String roles) {
+            return roles.trim();
+        }
+        return required(body, "thresholdValue");
+    }
 
     private static String required(Map<String, Object> body, String key) {
         Object v = body.get(key);

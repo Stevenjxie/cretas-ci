@@ -80,10 +80,10 @@ class ReplyTextPriceSweepContractTest {
         reviewed("report/ReportCostVarianceTool.java", Verdict.SAME_AS_REST, "sameVisibilityAsRest(");
         reviewed("report/SkuGrossMarginTool.java", Verdict.CHECKED, "revenue / cost / price / unitCost");
         reviewed("workdesk/AccountsReceivableAgingTool.java", Verdict.CHECKED, "totalAmount / highRiskAmount");
-        reviewed("workdesk/BalanceSheetQueryTool.java", Verdict.CHECKED, "totalAssets / totalLiabilities / totalEquity");
-        reviewed("workdesk/CashflowStatementQueryTool.java", Verdict.CHECKED, "四项净现金流");
+        reviewed("workdesk/BalanceSheetQueryTool.java", Verdict.OWN_GATE, "statementAmountAccess.canView(");
+        reviewed("workdesk/CashflowStatementQueryTool.java", Verdict.OWN_GATE, "statementAmountAccess.canView(");
         reviewed("workdesk/CommissionPendingTotalTool.java", Verdict.CHECKED, "totalAmount");
-        reviewed("workdesk/IncomeStatementQueryTool.java", Verdict.CHECKED, "利润表五项");
+        reviewed("workdesk/IncomeStatementQueryTool.java", Verdict.OWN_GATE, "statementAmountAccess.canView(");
         reviewed("workdesk/OpportunityFunnelStatsTool.java", Verdict.CHECKED, "activeValue / activeExpected / totalValue");
         reviewed("workdesk/RequisitionCreateTool.java", Verdict.CHECKED, "estimatedUnitPrice / estimatedBudget");
         reviewed("workdesk/WageCostSummaryTool.java", Verdict.CHECKED, "totalAmount / totalPieceRate / totalHourly / totalOvertime");

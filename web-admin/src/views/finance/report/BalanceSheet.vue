@@ -8,9 +8,11 @@
       <div class="flex items-center gap-2">
         <UInput v-model="selectedMonth" type="month" :max="maxMonth" aria-label="选择月份" data-testid="balance-month" />
         <UButton :loading="loading" @click="load">刷新</UButton>
-        <UButton color="success" variant="soft" :loading="exporting" :disabled="!data" @click="doExport">导出 Excel</UButton>
+        <UButton color="success" variant="soft" :loading="exporting"
+          :disabled="!data || !canViewStatementAmounts" data-testid="balance-sheet-export" @click="doExport">导出 Excel</UButton>
       </div>
     </header>
+    <p v-if="statementExportNote" class="px-4 pt-3 text-sm text-muted">{{ statementExportNote }}</p>
 
     <div class="flex flex-col gap-4 p-4">
       <UAlert v-if="data?.scopeApplied" color="info" variant="subtle" :title="data.scopeLabel">
@@ -101,10 +103,12 @@ import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { useAuthStore } from '@/store/modules/auth';
 import { getBalanceSheet, exportBalanceSheet, type BalanceSheetDTO } from '@/api/financeReport';
+import { useStatementAmountAccess } from './useStatementAmountAccess';
 
 const router = useRouter();
 const authStore = useAuthStore();
 const factoryId = computed(() => authStore.factoryId);
+const { canViewStatementAmounts, statementExportNote } = useStatementAmountAccess(factoryId);
 
 const today = new Date();
 const selectedMonth = ref<string>(
@@ -175,7 +179,7 @@ async function load() {
 }
 
 async function doExport() {
-  if (!factoryId.value) return;
+  if (!factoryId.value || !canViewStatementAmounts.value) return;
   exporting.value = true;
   try {
     await exportBalanceSheet(factoryId.value, year.value, month.value);

@@ -28,7 +28,7 @@ import java.util.List;
  * @since 2026-05-20 Sprint 7 T3
  */
 @Data
-@Builder
+@Builder(toBuilder = true)
 @AllArgsConstructor
 @NoArgsConstructor
 public class CashFlowDTO {
@@ -86,7 +86,7 @@ public class CashFlowDTO {
      * 单笔现金活动 — 对手科目 + 流入流出.
      */
     @Data
-    @Builder
+    @Builder(toBuilder = true)
     @AllArgsConstructor
     @NoArgsConstructor
     public static class Activity {

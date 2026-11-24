@@ -20,7 +20,7 @@ import java.time.LocalDateTime;
  * @since 2026-06-04 Wave2 月结自动闭环
  */
 @Data
-@Builder
+@Builder(toBuilder = true)
 @AllArgsConstructor
 @NoArgsConstructor
 public class MonthCloseResultDTO {

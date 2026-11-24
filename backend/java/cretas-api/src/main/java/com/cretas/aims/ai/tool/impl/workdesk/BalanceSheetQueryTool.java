@@ -3,6 +3,7 @@ package com.cretas.aims.ai.tool.impl.workdesk;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.dto.finance.report.BalanceSheetDTO;
 import com.cretas.aims.service.finance.BalanceSheetService;
+import com.cretas.aims.service.finance.StatementAmountAccess;
 import com.cretas.aims.service.finance.VoucherReportScope;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -36,6 +37,9 @@ public class BalanceSheetQueryTool extends AbstractBusinessTool {
 
     @Autowired
     private VoucherReportScope voucherReportScope;
+
+    @Autowired
+    private StatementAmountAccess statementAmountAccess;
 
     @Override
     public String getToolName() {
@@ -92,9 +96,14 @@ public class BalanceSheetQueryTool extends AbstractBusinessTool {
 
         log.info("balance_sheet_query — factory={} year={} month={}", factoryId, year, month);
 
+        Long executorId = requireUserId(context, "资产负债表查询");
+        if (!statementAmountAccess.canView(factoryId, executorId)) {
+            return buildSimpleResult(StatementAmountAccess.deniedMessage(), Map.of("amountsHidden", true));
+        }
+
         // 行级范围与 web 资产负债表同一份判定, 身份只取服务端绑定的执行者 (SEC-INCOME-ROWSCOPE)
         BalanceSheetDTO dto = voucherReportScope.generateAs(factoryId,
-                requireUserId(context, "资产负债表查询"), getUserRole(context),
+                executorId, getUserRole(context),
                 () -> balanceSheetService.generate(factoryId, year, month),
                 VoucherReportScope::applyMetadata);
 
@@ -119,6 +128,8 @@ public class BalanceSheetQueryTool extends AbstractBusinessTool {
         // R5 dead-end nav → 三表页 (P0.1 修复后真页)
         data.put("actionHint", "/finance/three-statements?type=balance-sheet&year=" + year + "&month=" + month);
 
+        sameVisibilityAsRest(data);
+
         if (Boolean.TRUE.equals(dto.getScopeApplied()) && isEmpty(dto.getAssets())
                 && isEmpty(dto.getLiabilities()) && isEmpty(dto.getEquity())) {
             data.put("noPostedData", true);
@@ -127,14 +138,8 @@ public class BalanceSheetQueryTool extends AbstractBusinessTool {
         }
 
         StringBuilder msg = new StringBuilder();
-        // 文字与 totalAssets / totalLiabilities / totalEquity 字段同进同出 (ERP-S6-MSG-TEXT-PRICE-LEAK-001)
-        msg.append(replyShowsAmounts(context, "totalAssets", "totalLiabilities", "totalEquity")
-                ? String.format("%d-%02d 资产负债表: 总资产 ¥%s / 总负债 ¥%s / 所有者权益 ¥%s",
-                year, month,
-                dto.getTotalAssets(),
-                dto.getTotalLiabilities(),
-                dto.getTotalEquity())
-                : String.format("%d-%02d 资产负债表 (金额按权限不显示)", year, month));
+        msg.append(String.format("%d-%02d 资产负债表: 总资产 ¥%s / 总负债 ¥%s / 所有者权益 ¥%s",
+                year, month, dto.getTotalAssets(), dto.getTotalLiabilities(), dto.getTotalEquity()));
         if (dto.getBalanceCheck() != null && !dto.getBalanceCheck()) {
             msg.append(" ⚠️ 借贷不平衡 (账目缺陷)");
         }

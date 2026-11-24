@@ -22,10 +22,12 @@ import java.util.List;
  * @since 2026-06-04 Wave2 月结自动闭环
  */
 @Data
-@Builder
+@Builder(toBuilder = true)
 @AllArgsConstructor
 @NoArgsConstructor
 public class MonthCloseReconciliationDTO {
+
+    public static final String INCOME_STATEMENT_CHECK_NAME = "利润表数据";
 
     private String factoryId;
     private Integer year;
@@ -47,7 +49,7 @@ public class MonthCloseReconciliationDTO {
      * 单项对账校验结果.
      */
     @Data
-    @Builder
+    @Builder(toBuilder = true)
     @AllArgsConstructor
     @NoArgsConstructor
     public static class CheckItem {

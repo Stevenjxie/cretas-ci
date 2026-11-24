@@ -2,13 +2,17 @@ package com.cretas.aims.controller.finance;
 
 import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.dto.common.ApiResponse;
+import com.cretas.aims.dto.finance.report.StatementAmountProjection;
 import com.cretas.aims.entity.finance.AccountingPeriod;
+import com.cretas.aims.security.BusinessRowScope;
 import com.cretas.aims.service.finance.AccountingPeriodService;
+import com.cretas.aims.service.finance.StatementAmountAccess;
 import com.cretas.aims.service.inventory.InventoryLedgerSnapshotService;
 import com.cretas.aims.exception.BusinessException;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -44,6 +48,11 @@ public class AccountingPeriodController {
     private final AccountingPeriodService periodService;
     private final InventoryLedgerSnapshotService inventoryLedgerSnapshotService;
 
+    @Autowired
+    private StatementAmountAccess statementAmountAccess;
+    @Autowired
+    private BusinessRowScope businessRowScope;
+
     /**
      * 列出 factory 内全部期间, 按年月 DESC. admin UI grid 用.
      */
@@ -51,6 +60,10 @@ public class AccountingPeriodController {
     public ResponseEntity<ApiResponse<List<AccountingPeriod>>> list(
             @PathVariable String factoryId) {
         List<AccountingPeriod> data = periodService.listByFactory(factoryId);
+        if (!canViewStatementSnapshot(factoryId)) {
+            String deniedMessage = StatementAmountAccess.deniedMessage();
+            data = data.stream().map(period -> StatementAmountProjection.withoutStatementSnapshot(period, deniedMessage)).toList();
+        }
         return ResponseEntity.ok(ApiResponse.success(data));
     }
 
@@ -71,7 +84,7 @@ public class AccountingPeriodController {
         body.put("year", year);
         body.put("month", month);
         body.put("status", status);
-        body.put("period", period);  // null 时前端按 backwards compat OPEN 显示
+        body.put("period", statementSnapshotView(factoryId, period)); // null 时前端按 OPEN 显示
         return ResponseEntity.ok(ApiResponse.success(body));
     }
 
@@ -86,7 +99,7 @@ public class AccountingPeriodController {
         AccountingPeriod p = periodService.findPeriod(factoryId, year, month)
                 .orElseThrow(() -> new com.cretas.aims.exception.BusinessException(404,
                         String.format("%d-%02d 期间无记录", year, month)));
-        return ResponseEntity.ok(ApiResponse.success(p));
+        return ResponseEntity.ok(ApiResponse.success(statementSnapshotView(factoryId, p)));
     }
 
     /**
@@ -99,7 +112,7 @@ public class AccountingPeriodController {
             @RequestBody PeriodRequest req,
             @RequestAttribute(value = "userId", required = false) Long userId) {
         AccountingPeriod p = periodService.openPeriod(factoryId, req.year(), req.month(), userId);
-        return ResponseEntity.ok(ApiResponse.success("期间已打开", p));
+        return ResponseEntity.ok(ApiResponse.success("期间已打开", statementSnapshotView(factoryId, p)));
     }
 
     /**
@@ -112,7 +125,8 @@ public class AccountingPeriodController {
             @RequestBody PeriodRequest req,
             @RequestAttribute(value = "userId", required = false) Long userId) {
         AccountingPeriod p = periodService.requestClose(factoryId, req.year(), req.month(), userId);
-        return ResponseEntity.ok(ApiResponse.success("结账请求已提交, 等待 finance director 审批", p));
+        return ResponseEntity.ok(ApiResponse.success("结账请求已提交, 等待 finance director 审批",
+                statementSnapshotView(factoryId, p)));
     }
 
     /**
@@ -126,7 +140,7 @@ public class AccountingPeriodController {
             @RequestBody PeriodRequest req,
             @RequestAttribute(value = "userId", required = false) Long userId) {
         AccountingPeriod p = periodService.confirmClose(factoryId, req.year(), req.month(), userId);
-        return ResponseEntity.ok(ApiResponse.success("期间已结账, 凭证写入已锁定", p));
+        return ResponseEntity.ok(ApiResponse.success("期间已结账, 凭证写入已锁定", statementSnapshotView(factoryId, p)));
     }
 
     /**
@@ -141,7 +155,8 @@ public class AccountingPeriodController {
             @RequestAttribute(value = "userId", required = false) Long userId) {
         AccountingPeriod p = periodService.reopenPeriod(factoryId, req.year(), req.month(),
                 req.reason(), userId);
-        return ResponseEntity.ok(ApiResponse.success("期间已反结账, voucher 可继续修改", p));
+        return ResponseEntity.ok(ApiResponse.success("期间已反结账, voucher 可继续修改",
+                statementSnapshotView(factoryId, p)));
     }
 
     /**
@@ -155,7 +170,18 @@ public class AccountingPeriodController {
             @RequestBody PeriodRequest req,
             @RequestAttribute(value = "userId", required = false) Long userId) {
         AccountingPeriod p = periodService.forceLockAndClose(factoryId, req.year(), req.month(), userId);
-        return ResponseEntity.ok(ApiResponse.success("期间已锁定并结转损益", p));
+        return ResponseEntity.ok(ApiResponse.success("期间已锁定并结转损益", statementSnapshotView(factoryId, p)));
+    }
+
+    private AccountingPeriod statementSnapshotView(String factoryId, AccountingPeriod period) {
+        return canViewStatementSnapshot(factoryId)
+                ? period : StatementAmountProjection.withoutStatementSnapshot(period, StatementAmountAccess.deniedMessage());
+    }
+
+    private boolean canViewStatementSnapshot(String factoryId) {
+        // Period metadata is available to restricted roles, but the frozen report covers the whole factory.
+        return statementAmountAccess.canView(factoryId, null)
+                && BusinessRowScope.creators(businessRowScope, factoryId) == null;
     }
 
     /**

@@ -12,7 +12,7 @@ import { voucherTypeText } from '@/utils/enumDisplay';
 
 const api = vi.hoisted(() => ({
   income: vi.fn(), balance: vi.fn(), cash: vi.fn(), exportBalance: vi.fn(),
-  getVoucher: vi.fn(), push: vi.fn(),
+  getVoucher: vi.fn(), push: vi.fn(), statementAccess: vi.fn(),
 }));
 const auth = reactive({ factoryId: 'F006', user: { id: 7 } });
 const route = reactive<{ name: string; params: Record<string, string>; query: Record<string, unknown> }>({
@@ -21,6 +21,7 @@ const route = reactive<{ name: string; params: Record<string, string>; query: Re
 vi.mock('@/api/financeReport', () => ({
   getIncomeStatement: api.income, getBalanceSheet: api.balance, getCashFlow: api.cash,
   exportBalanceSheet: api.exportBalance, exportCashFlow: vi.fn(),
+  getStatementAmountAccess: api.statementAccess,
 }));
 vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => auth }));
 vi.mock('@/store/modules/permission', () => ({
@@ -57,6 +58,7 @@ function incomeData(over: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   api.income.mockReset(); api.balance.mockReset(); api.cash.mockReset(); api.getVoucher.mockReset();
+  api.statementAccess.mockReset().mockResolvedValue({ success: true, data: true });
   auth.factoryId = 'F006';
   route.query = {};
 });
@@ -115,6 +117,14 @@ describe('资产负债表 (Nuxt UI)', () => {
     expect(w.text()).toContain('平衡校验失败');
     expect(w.text()).not.toContain('平衡校验通过');
   });
+  it.each([false, true])('资产负债表导出跟随服务端权限 %s', async (allowed) => {
+    api.balance.mockResolvedValue(bs({ totalAssets: allowed ? 800 : null }));
+    api.statementAccess.mockResolvedValue({ success: true, data: allowed });
+    const w = mount(BalanceSheet, { global: { stubs } });
+    await flushPromises();
+    expect(w.get('[data-testid="balance-sheet-export"]').attributes('disabled') !== undefined).toBe(!allowed);
+    expect(w.text().includes('没有查看报表金额的权限')).toBe(!allowed);
+  });
 });
 
 describe('现金流量表 (Nuxt UI)', () => {
@@ -137,6 +147,14 @@ describe('现金流量表 (Nuxt UI)', () => {
     expect(w.get('[data-testid="cashflow-kpi-financing"]').text()).not.toContain('0.00');
     expect(w.get('[data-testid="cashflow-section-operating"]').text()).toContain('销售回款');
     expect(w.get('[data-testid="cashflow-section-investing"]').text()).toContain('无相关活动');
+  });
+  it.each([false, true])('现金流量表导出跟随服务端权限 %s', async (allowed) => {
+    api.cash.mockResolvedValue(cf({ operatingNetCashFlow: allowed ? 120 : null }));
+    api.statementAccess.mockResolvedValue({ success: true, data: allowed });
+    const w = mount(CashFlow, { global: { stubs } });
+    await flushPromises();
+    expect(w.get('[data-testid="cash-flow-export"]').attributes('disabled') !== undefined).toBe(!allowed);
+    expect(w.text().includes('没有查看报表金额的权限')).toBe(!allowed);
   });
 });
 

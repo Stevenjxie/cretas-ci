@@ -12,7 +12,7 @@ import { languageHeader, requestLanguage } from '@/i18n/network';
 export interface LineItem {
   accountCode: string;
   accountName: string;
-  amount: number;
+  amount: number | null;
 }
 
 export interface BalanceSheetDTO {
@@ -27,12 +27,12 @@ export interface BalanceSheetDTO {
   assets: LineItem[];
   liabilities: LineItem[];
   equity: LineItem[];
-  totalAssets: number;
-  totalLiabilities: number;
-  totalEquity: number;
-  totalLiabilitiesAndEquity: number;
+  totalAssets: number | null;
+  totalLiabilities: number | null;
+  totalEquity: number | null;
+  totalLiabilitiesAndEquity: number | null;
   /** true 当 |totalAssets - totalLiabilitiesAndEquity| <= 0.01. */
-  balanceCheck: boolean;
+  balanceCheck: boolean | null;
   generatedAt: string;
   /**
    * F006 财务审计 Bug 6 (2026-07-04): 官方报表已切 POSTED-only (人工审核制, DRAFT 待审草稿
@@ -64,16 +64,16 @@ export interface IncomeStatementDTO {
   /** F006 财务审计 Bug 6 (2026-07-04): 期间内待过账 (DRAFT) 凭证数, 见 BalanceSheetDTO 同名字段. */
   pendingDraftVoucherCount?: number;
   costDataAvailable?: boolean;
-  grossMarginStatus?: 'CALCULABLE' | 'MISSING_COST_DATA' | 'NO_REVENUE';
-  grossMarginStatusMessage?: string;
+  grossMarginStatus?: 'CALCULABLE' | 'MISSING_COST_DATA' | 'NO_REVENUE' | null;
+  grossMarginStatusMessage?: string | null;
 }
 
 export interface CashFlowActivity {
   counterpartCode: string;
   counterpartName: string;
-  inflow: number;
-  outflow: number;
-  netAmount: number;
+  inflow: number | null;
+  outflow: number | null;
+  netAmount: number | null;
 }
 
 export interface CashFlowDTO {
@@ -88,18 +88,22 @@ export interface CashFlowDTO {
   operatingActivities: CashFlowActivity[];
   investingActivities: CashFlowActivity[];
   financingActivities: CashFlowActivity[];
-  operatingNetCashFlow: number;
-  investingNetCashFlow: number;
-  financingNetCashFlow: number;
-  netIncreaseInCash: number;
-  beginningCash: number;
-  endingCash: number;
+  operatingNetCashFlow: number | null;
+  investingNetCashFlow: number | null;
+  financingNetCashFlow: number | null;
+  netIncreaseInCash: number | null;
+  beginningCash: number | null;
+  endingCash: number | null;
   generatedAt: string;
   /**
    * F006 财务审计 Bug 6 follow-up (2026-07-04): 期间内待过账 (DRAFT) 凭证数, 见
    * BalanceSheetDTO 同名字段.
    */
   pendingDraftVoucherCount?: number;
+}
+
+export function getStatementAmountAccess(factoryId: string) {
+  return get<boolean>(`/${factoryId}/finance/report/statement-amount-access`, { _silent: true });
 }
 
 /**

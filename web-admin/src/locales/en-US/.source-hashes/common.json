@@ -1049,5 +1049,9 @@
   "common.mergepurchasedialog.raw_e63280c7ebcc": "e63280c7ebcc9af611636b217a7dc9fcbc24f62762c126f57684b4ce674df9f6",
   "common.mergepurchasedialog.auxiliary_5c1f8bc4209c": "5c1f8bc4209c7b237bac68719870bc2da4dd7744e0b8dbd44faa716b069c1dea",
   "common.mergepurchasedialog.packaging_1837b3d86062": "1837b3d86062c0b0c63d1e2a6546ba235dc6b3098ed13804cec2fabfa0ddfba6",
-  "common.compatpagination.text_d24d3c99460c": "d24d3c99460c7e3aca18732df7e5f21626ba0378fd1add65872ca9ac59187d36"
+  "common.compatpagination.text_d24d3c99460c": "d24d3c99460c7e3aca18732df7e5f21626ba0378fd1add65872ca9ac59187d36",
+  "common.statementAmount.label": "bcb551d4123b9bd7f14aedf246fc6a5901a9cdb2a349b36610156e9bf346278a",
+  "common.statementAmount.denied": "0b3cfc5e1211b56aa8f720249400bccaaac7c58c4780ff3b24bf93599fe2fcae",
+  "common.statementAmount.unavailable": "a6eaa21c3cd86c58d1adbd24e5f756b2ead33cdacc99600b30ae9b9df5781027",
+  "common.statementAmount.thresholdHelp": "cdc0de8120bce90ec422c5809194bad0b372dd62860372c894fc686360f5a91f"
 }

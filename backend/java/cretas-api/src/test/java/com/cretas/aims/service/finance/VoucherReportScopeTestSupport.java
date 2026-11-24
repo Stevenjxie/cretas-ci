@@ -20,6 +20,14 @@ public final class VoucherReportScopeTestSupport {
                 Mockito.withSettings().strictness(org.mockito.quality.Strictness.LENIENT));
         Mockito.when(scope.creatorIdsForExecution(any(), any(), any())).thenReturn(null);
         ReflectionTestUtils.setField(tool, "voucherReportScope", new VoucherReportScope(scope));
+        callerCanViewAmounts(tool);
         return tool;
+    }
+
+    public static void callerCanViewAmounts(Object tool) {
+        StatementAmountAccess access = Mockito.mock(StatementAmountAccess.class,
+                Mockito.withSettings().strictness(org.mockito.quality.Strictness.LENIENT));
+        Mockito.when(access.canView(any(), any())).thenReturn(true);
+        ReflectionTestUtils.setField(tool, "statementAmountAccess", access);
     }
 }

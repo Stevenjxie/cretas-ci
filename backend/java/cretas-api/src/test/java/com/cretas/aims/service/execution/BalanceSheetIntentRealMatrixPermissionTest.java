@@ -75,6 +75,8 @@ class BalanceSheetIntentRealMatrixPermissionTest {
         UserRepository users = mock(UserRepository.class);
         when(users.findById(PRODUCTION_MANAGER)).thenReturn(Optional.of(user(PRODUCTION_MANAGER, "production_manager")));
         when(users.findById(FINANCE_MANAGER)).thenReturn(Optional.of(user(FINANCE_MANAGER, "finance_manager")));
+        ReflectionTestUtils.setField(tool, "statementAmountAccess",
+                new com.cretas.aims.service.finance.StatementAmountAccess(permissions, users));
         ToolRbacGuard guard = new ToolRbacGuard();
         ReflectionTestUtils.setField(guard, "userRepository", users);
         ReflectionTestUtils.setField(guard, "permissionService", permissions);

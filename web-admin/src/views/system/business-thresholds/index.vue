@@ -22,6 +22,7 @@
 import { ref, computed, onMounted } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
 import { thresholdDisplayName } from './thresholdLabel';
+import { useT } from '@/i18n-pilot/useT';
 import { usePermissionStore } from '@/store/modules/permission';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
@@ -36,6 +37,7 @@ import {
 } from '@/api/thresholdsHub';
 
 const authStore = useAuthStore();
+const { t } = useT();
 const permissionStore = usePermissionStore();
 const factoryId = computed(() => authStore.factoryId);
 
@@ -53,6 +55,14 @@ const CATEGORY_ORDER: ThresholdCategory[] = [
 interface EditableRow extends FactoryThreshold {
   _editValue: string;
   _editEnabled: boolean;
+}
+
+function thresholdName(row: FactoryThreshold): string {
+  return isStatementAmountThreshold(row) ? t('common.statementAmount.label') : thresholdDisplayName(row);
+}
+
+function isStatementAmountThreshold(row: FactoryThreshold): boolean {
+  return row.thresholdKey === 'finance.permission.statement_amount_view';
 }
 
 const activeCategory = ref<ThresholdCategory>('INVENTORY');
@@ -122,14 +132,14 @@ async function onSaveRow(row: EditableRow) {
         maxValue: row.maxValue,
         enabled: row._editEnabled,
       });
-      ElMessage.success(`「${thresholdDisplayName(row)}」已保存为本厂配置`);
+      ElMessage.success(`「${thresholdName(row)}」已保存为本厂配置`);
     } else {
       await updateThreshold(factoryId.value, row.id, {
         thresholdValue: row._editValue,
         enabled: row._editEnabled,
         version: row.version,
       });
-      ElMessage.success(`「${thresholdDisplayName(row)}」已保存`);
+      ElMessage.success(`「${thresholdName(row)}」已保存`);
     }
     await loadCurrent();
   } catch (e) {
@@ -228,7 +238,7 @@ onMounted(() => {
           <el-table-column prop="thresholdKey" label="配置项" min-width="230">
             <template #default="{ row }">
               <el-tooltip :content="`配置键：${row.thresholdKey}`" placement="top">
-                <span class="key-cell" :data-key="row.thresholdKey">{{ thresholdDisplayName(row) }}</span>
+                <span class="key-cell" :data-key="row.thresholdKey">{{ thresholdName(row) }}</span>
               </el-tooltip>
               <!-- 继承行必须一眼看得出来: 它现在用的是全局默认值, 本厂还没有自己的配置。
                    不标出来的话, 用户分不清"这是本厂设的"还是"这是所有厂共用的"。 -->
@@ -237,7 +247,11 @@ onMounted(() => {
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column prop="description" label="描述" min-width="220" />
+          <el-table-column prop="description" label="描述" min-width="220">
+            <template #default="{ row }">
+              {{ isStatementAmountThreshold(row) ? t('common.statementAmount.thresholdHelp') : row.description }}
+            </template>
+          </el-table-column>
           <el-table-column label="类型" width="90">
             <template #default="{ row }">
               <el-tag size="small" :type="valueTypeTagType(row.valueType)">{{ row.valueType }}</el-tag>

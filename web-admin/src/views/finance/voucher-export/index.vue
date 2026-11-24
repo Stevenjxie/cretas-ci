@@ -35,6 +35,7 @@ import type { CsTableColumn } from '@/types/csTable';
 import SalesConfirmModal from '@/views/sales/components/SalesConfirmModal.vue';
 import { get, post, put, del } from '@/api/request';
 import request from '@/api/request';
+import { useStatementAmountAccess } from '@/views/finance/report/useStatementAmountAccess';
 
 // ============================================================
 // Types — mirror backend DTOs (camelCase, backend truth)
@@ -90,6 +91,9 @@ const permissionStore = usePermissionStore();
 const factoryId = computed(() => authStore.factoryId ?? '');
 const canRead = computed(() => permissionStore.canAccess('finance'));
 const canWrite = computed(() => permissionStore.canWrite('finance'));
+const { canViewStatementAmounts, statementExportNote } = useStatementAmountAccess(
+  computed(() => canRead.value ? factoryId.value : null),
+);
 
 const confirmRef = ref<InstanceType<typeof SalesConfirmModal>>();
 
@@ -408,6 +412,7 @@ async function handleKingdeeImportTemplate() {
 }
 
 async function handleLedgerExport(report: LedgerReportDefinition) {
+  if (report.type === 'incomeStatement' && !canViewStatementAmounts.value) return;
   if (!canExport.value) {
     ElMessage({ message: '请先选择日期范围', type: 'warning', duration: 3000 });
     return;
@@ -751,11 +756,14 @@ onMounted(async () => {
                 size="xs" color="neutral" variant="outline"
                 icon="i-lucide-download"
                 :loading="ledgerExportLoading[report.type]"
-                :disabled="!canExport || !canRead"
+                :disabled="!canExport || !canRead || (report.type === 'incomeStatement' && !canViewStatementAmounts)"
                 :data-testid="`export-ledger-${report.type}`"
                 @click="handleLedgerExport(report)"
               >导出</UButton>
             </div>
+            <p v-if="report.type === 'incomeStatement' && statementExportNote" class="text-sm text-muted">
+              {{ statementExportNote }}
+            </p>
             <div class="ledger-header-preview">
               <UBadge
                 v-for="header in report.headers"

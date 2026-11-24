@@ -207,6 +207,10 @@ class FinanceStatementChatRowScopePostgresContractTest {
         rest = new FinanceReportController(balance, income, cash, mock(ShipmentSkuMarginService.class));
         ReflectionTestUtils.setField(rest, "businessRowScope", businessRowScope);
         ReflectionTestUtils.setField(rest, "voucherRowScopeQuery", voucherRowScopeQuery);
+        var amountAccess = mock(com.cretas.aims.service.finance.StatementAmountAccess.class);
+        // Role grants are covered by StatementAmountAccessContractTest; this class isolates the real PG row policy.
+        when(amountAccess.canView(org.mockito.ArgumentMatchers.eq(FACTORY), any())).thenReturn(true);
+        ReflectionTestUtils.setField(rest, "statementAmountAccess", amountAccess);
 
         IncomeStatementQueryTool incomeTool = new IncomeStatementQueryTool();
         ReflectionTestUtils.setField(incomeTool, "incomeStatementService", income);
@@ -219,6 +223,7 @@ class FinanceStatementChatRowScopePostgresContractTest {
         tools.values().forEach(tool -> {
             ReflectionTestUtils.setField(tool, "objectMapper", mapper);
             ReflectionTestUtils.setField(tool, "voucherReportScope", voucherReportScope);
+            ReflectionTestUtils.setField(tool, "statementAmountAccess", amountAccess);
             ToolPriceViewTestSupport.callerSeesAllAmounts(tool);
         });
 

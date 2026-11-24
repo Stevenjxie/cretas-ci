@@ -35,7 +35,7 @@ import java.util.List;
  * @since 2026-05-20 Sprint 7 T3
  */
 @Data
-@Builder
+@Builder(toBuilder = true)
 @AllArgsConstructor
 @NoArgsConstructor
 public class BalanceSheetDTO {
@@ -98,7 +98,7 @@ public class BalanceSheetDTO {
      * 报表行项 — accountCode/name + amount.
      */
     @Data
-    @Builder
+    @Builder(toBuilder = true)
     @AllArgsConstructor
     @NoArgsConstructor
     public static class LineItem {

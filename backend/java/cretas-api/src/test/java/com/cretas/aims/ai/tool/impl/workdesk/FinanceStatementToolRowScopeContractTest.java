@@ -124,6 +124,7 @@ class FinanceStatementToolRowScopeContractTest {
         for (AbstractBusinessTool tool : List.of(incomeTool, balanceTool, cashTool)) {
             ReflectionTestUtils.setField(tool, "objectMapper", mapper);
             ReflectionTestUtils.setField(tool, "voucherReportScope", scope);
+            com.cretas.aims.service.finance.VoucherReportScopeTestSupport.callerCanViewAmounts(tool);
             ToolPriceViewTestSupport.callerSeesAllAmounts(tool);
             tools.put(tool.getToolName(), tool);
         }

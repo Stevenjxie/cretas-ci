@@ -11,6 +11,7 @@ import com.cretas.aims.security.BusinessRowScope;
 import com.cretas.aims.service.finance.BalanceSheetService;
 import com.cretas.aims.service.finance.CashFlowService;
 import com.cretas.aims.service.finance.IncomeStatementService;
+import com.cretas.aims.service.finance.StatementAmountAccess;
 import com.cretas.aims.service.finance.VoucherRowScopeQuery;
 import com.cretas.aims.service.finance.VoucherOwnershipSql;
 import com.cretas.aims.service.voucher.VoucherService;
@@ -46,6 +47,7 @@ class VoucherAndFinanceReportRowScopeControllerContractTest {
     @Mock private BalanceSheetService balanceSheetService;
     @Mock private IncomeStatementService incomeStatementService;
     @Mock private CashFlowService cashFlowService;
+    @Mock private StatementAmountAccess statementAmountAccess;
     @Mock private com.cretas.aims.service.finance.ShipmentSkuMarginService shipmentSkuMarginService;
 
     private VoucherController voucherController;
@@ -59,6 +61,7 @@ class VoucherAndFinanceReportRowScopeControllerContractTest {
         reportController = new FinanceReportController(balanceSheetService, incomeStatementService, cashFlowService, shipmentSkuMarginService);
         ReflectionTestUtils.setField(reportController, "businessRowScope", businessRowScope);
         ReflectionTestUtils.setField(reportController, "voucherRowScopeQuery", voucherRowScopeQuery);
+        ReflectionTestUtils.setField(reportController, "statementAmountAccess", statementAmountAccess);
     }
 
     @Test
@@ -98,6 +101,7 @@ class VoucherAndFinanceReportRowScopeControllerContractTest {
         BalanceSheetDTO dto = new BalanceSheetDTO();
         when(businessRowScope.creatorIds("F1")).thenReturn(owners);
         when(balanceSheetService.generate("F1", 2026, 5, null)).thenReturn(dto);
+        when(statementAmountAccess.canView("F1", null)).thenReturn(true);
 
         var response = reportController.balanceSheet("F1", 2026, 5);
 

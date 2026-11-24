@@ -1340,5 +1340,9 @@
   "common.mergepurchasedialog.raw_e63280c7ebcc": "Raw material",
   "common.mergepurchasedialog.auxiliary_5c1f8bc4209c": "Auxiliary material",
   "common.mergepurchasedialog.packaging_1837b3d86062": "Packaging material",
-  "common.compatpagination.text_d24d3c99460c": "Page"
+  "common.compatpagination.text_d24d3c99460c": "Page",
+  "common.statementAmount.label": "Financial statement amounts",
+  "common.statementAmount.denied": "You do not have permission to view statement amounts.",
+  "common.statementAmount.unavailable": "Could not check statement amount permissions. Refresh and try again.",
+  "common.statementAmount.thresholdHelp": "Enter comma-separated role codes to allow viewing and exporting amounts on the income statement, balance sheet, and cash flow statement. Leave blank to allow only factory directors and platform accounts with access to this factory."
 }

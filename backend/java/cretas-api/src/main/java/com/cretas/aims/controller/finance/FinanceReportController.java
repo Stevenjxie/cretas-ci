@@ -7,10 +7,13 @@ import com.cretas.aims.dto.finance.report.BalanceSheetDTO;
 import com.cretas.aims.dto.finance.report.CashFlowDTO;
 import com.cretas.aims.dto.finance.report.IncomeStatementDTO;
 import com.cretas.aims.dto.finance.report.ShipmentSkuMarginDTO;
+import com.cretas.aims.dto.finance.report.StatementAmountProjection;
+import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.service.finance.BalanceSheetService;
 import com.cretas.aims.service.finance.CashFlowService;
 import com.cretas.aims.service.finance.IncomeStatementService;
 import com.cretas.aims.service.finance.ShipmentSkuMarginService;
+import com.cretas.aims.service.finance.StatementAmountAccess;
 import org.springframework.format.annotation.DateTimeFormat;
 import java.time.LocalDate;
 import com.cretas.aims.service.finance.VoucherReportScope;
@@ -46,9 +49,7 @@ import java.nio.charset.StandardCharsets;
  *       — 期间累计现金流量表 (直接法)</li>
  * </ul>
  *
- * <p>RBAC: finance:read / finance:read_write (跟 VoucherController 对齐). 价格敏感字段
- * 由 GlobalPriceSensitiveAdvice 在 BigDecimal 上自动 mask, 三表 DTO 用 BigDecimal 直接
- * 反映 voucher_entry 金额, 因此非 finance role 看不到任何金额数字.
+ * <p>财务读权限控制准入，三表金额另按工厂配置判定。
  *
  * @since 2026-05-20 Sprint 7 T3
  */
@@ -64,12 +65,27 @@ public class FinanceReportController {
     private final CashFlowService cashFlowService;
     private final ShipmentSkuMarginService shipmentSkuMarginService;
 
+    @Autowired
+    private StatementAmountAccess statementAmountAccess;
+
+    @GetMapping("/statement-amount-access")
+    @RequireModule("finance")
+    @RowScopeSupported
+    public ResponseEntity<ApiResponse<Boolean>> statementAmountAccess(@PathVariable String factoryId) {
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(ApiResponse.success(statementAmountAccess.canView(factoryId, null)));
+    }
+
     @GetMapping("/shipment-sku-margin")
     public ResponseEntity<ApiResponse<ShipmentSkuMarginDTO>> shipmentSkuMargin(
             @PathVariable String factoryId,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate periodStart,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate periodEnd) {
-        return ResponseEntity.ok(ApiResponse.success(shipmentSkuMarginService.generate(factoryId, periodStart, periodEnd)));
+        ShipmentSkuMarginDTO report = shipmentSkuMarginService.generate(factoryId, periodStart, periodEnd);
+        if (!statementAmountAccess.canView(factoryId, null)) {
+            report = report.toBuilder().financialStatement(null).build();
+        }
+        return ResponseEntity.ok(ApiResponse.success(report));
     }
 
     /**
@@ -108,7 +124,8 @@ public class FinanceReportController {
             dto = balanceSheetService.generate(factoryId, year, month, null);
         }
         VoucherReportScope.applyMetadata(dto, creators != null);
-        return response.body(ApiResponse.success(dto));
+        return response.body(ApiResponse.success(statementAmountAccess.canView(factoryId, null)
+                ? dto : StatementAmountProjection.withoutAmounts(dto)));
     }
 
     /**
@@ -131,7 +148,8 @@ public class FinanceReportController {
                     factoryId, startYear, startMonth, endYear, endMonth, null);
         }
         VoucherReportScope.applyMetadata(dto, creators != null);
-        return response.body(ApiResponse.success(dto));
+        return response.body(ApiResponse.success(statementAmountAccess.canView(factoryId, null)
+                ? dto : StatementAmountProjection.withoutAmounts(dto)));
     }
 
     /**
@@ -154,7 +172,8 @@ public class FinanceReportController {
                     factoryId, startYear, startMonth, endYear, endMonth, null);
         }
         VoucherReportScope.applyMetadata(dto, creators != null);
-        return response.body(ApiResponse.success(dto));
+        return response.body(ApiResponse.success(statementAmountAccess.canView(factoryId, null)
+                ? dto : StatementAmountProjection.withoutAmounts(dto)));
     }
 
     // -------------------------------------------------------------------------
@@ -174,6 +193,9 @@ public class FinanceReportController {
             @RequestParam Integer year,
             @RequestParam Integer month,
             HttpServletResponse response) throws Exception {
+        if (!statementAmountAccess.canView(factoryId, null)) {
+            throw new BusinessException(403, StatementAmountAccess.deniedMessage());
+        }
         response.setContentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
         java.util.List<Long> creators = scopedCreators(factoryId);
         addScopeHeader(response, creators);
@@ -202,6 +224,9 @@ public class FinanceReportController {
             @RequestParam Integer endYear,
             @RequestParam Integer endMonth,
             HttpServletResponse response) throws Exception {
+        if (!statementAmountAccess.canView(factoryId, null)) {
+            throw new BusinessException(403, StatementAmountAccess.deniedMessage());
+        }
         response.setContentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
         java.util.List<Long> creators = scopedCreators(factoryId);
         addScopeHeader(response, creators);

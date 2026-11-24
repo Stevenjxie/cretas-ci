@@ -1340,5 +1340,9 @@
   "common.mergepurchasedialog.raw_e63280c7ebcc": "原料",
   "common.mergepurchasedialog.auxiliary_5c1f8bc4209c": "辅料",
   "common.mergepurchasedialog.packaging_1837b3d86062": "包材",
-  "common.compatpagination.text_d24d3c99460c": "页"
+  "common.compatpagination.text_d24d3c99460c": "页",
+  "common.statementAmount.label": "三表金额查看",
+  "common.statementAmount.denied": "没有查看报表金额的权限",
+  "common.statementAmount.unavailable": "暂时无法确认报表金额权限，请刷新后重试。",
+  "common.statementAmount.thresholdHelp": "填写逗号分隔的英文岗位码，控制谁能查看和导出利润表、资产负债表和现金流量表的金额。留空时仅厂长和有该厂访问权的平台账号可查看。"
 }

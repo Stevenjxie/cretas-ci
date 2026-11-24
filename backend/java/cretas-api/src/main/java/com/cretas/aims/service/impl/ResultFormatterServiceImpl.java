@@ -4,6 +4,7 @@ import com.cretas.aims.ai.tool.impl.production.ProductionDemandQueryTool;
 import com.cretas.aims.dto.ai.IntentExecuteResponse;
 import com.cretas.aims.entity.enums.MaterialBatchStatus;
 import com.cretas.aims.service.ResultFormatterService;
+import com.cretas.aims.service.finance.StatementAmountAccess;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
@@ -14,6 +15,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 /**
  * 结果格式化服务实现
@@ -671,19 +673,27 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
             case "COST_QUERY", "COST_TREND_ANALYSIS" -> formatCostQueryResult(topLevel);
             case "SCHEDULING_LIST" -> formatSchedulingListResult(topLevel);
             case "PRODUCTION_STATUS_QUERY" -> formatProductionStatus(data);
-            case "INCOME_STATEMENT_QUERY" -> restrictedScope(data)
-                    ? formatReportDefault(topLevel, data) : formatIncomeStatement(topLevel);
-            case "BALANCE_SHEET_QUERY" -> restrictedScope(data)
-                    ? formatReportDefault(topLevel, data) : formatBalanceSheet(topLevel);
-            case "CASHFLOW_STATEMENT_QUERY" -> restrictedScope(data)
-                    ? formatReportDefault(topLevel, data) : formatCashflowStatement(topLevel);
+            case "INCOME_STATEMENT_QUERY" -> formatStatementResult(topLevel, data, this::formatIncomeStatement);
+            case "BALANCE_SHEET_QUERY" -> formatStatementResult(topLevel, data, this::formatBalanceSheet);
+            case "CASHFLOW_STATEMENT_QUERY" -> formatStatementResult(topLevel, data, this::formatCashflowStatement);
             default -> formatReportDefault(topLevel, data);
         };
     }
 
-    /** 三表按行级范围算的 (SEC-INCOME-ROWSCOPE): 用工具自己的话, 模板里的「本月暂无…数据」会被读成全厂没有。 */
-    private static boolean restrictedScope(Map<String, Object> data) {
-        return Boolean.TRUE.equals(data.get("scopeApplied"));
+    private String formatStatementResult(Map<String, Object> result, Map<String, Object> data,
+                                         Function<Map<String, Object>, String> legacyFormatter) {
+        if (Boolean.TRUE.equals(data.get("amountsHidden"))) {
+            return StatementAmountAccess.deniedMessage();
+        }
+        // The three tools build the summary from the approved data and its row scope.
+        String message = getString(result, "message");
+        if (message != null && !message.isBlank()) {
+            return message.trim();
+        }
+        if (Boolean.TRUE.equals(data.get("scopeApplied"))) {
+            return formatReportGeneric(data);
+        }
+        return legacyFormatter.apply(data);
     }
 
     /**

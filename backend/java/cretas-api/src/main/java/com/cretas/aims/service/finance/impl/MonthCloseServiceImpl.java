@@ -125,7 +125,7 @@ public class MonthCloseServiceImpl implements MonthCloseService {
         boolean hasData = pl != null
                 && (isNonZero(pl.getTotalRevenue()) || isNonZero(pl.getTotalCost()));
         checks.add(MonthCloseReconciliationDTO.CheckItem.builder()
-                .name("利润表数据")
+                .name(MonthCloseReconciliationDTO.INCOME_STATEMENT_CHECK_NAME)
                 .passed(true)  // INFO — 即使无数据也允许结账 (空账期也能关账)
                 .severity(SEV_INFO)
                 .detail(hasData

@@ -3,6 +3,7 @@ package com.cretas.aims.ai.tool.impl.workdesk;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.dto.finance.report.IncomeStatementDTO;
 import com.cretas.aims.service.finance.IncomeStatementService;
+import com.cretas.aims.service.finance.StatementAmountAccess;
 import com.cretas.aims.service.finance.VoucherReportScope;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -37,6 +38,9 @@ public class IncomeStatementQueryTool extends AbstractBusinessTool {
 
     @Autowired
     private VoucherReportScope voucherReportScope;
+
+    @Autowired
+    private StatementAmountAccess statementAmountAccess;
 
     @Override
     public String getToolName() {
@@ -126,20 +130,9 @@ public class IncomeStatementQueryTool extends AbstractBusinessTool {
                 ? String.format("%d-%02d", startYear, startMonth)
                 : String.format("%d-%02d 至 %d-%02d", startYear, startMonth, endYear, endMonth);
 
-        // 与 web 利润表 (GET /api/mobile/{factoryId}/finance/report/income-statement: 类门 finance:read | finance:read_write, 金额字段按
-        // IncomeStatementDTO 上 @PriceSensitive 的口径遮) 同一判定, 经 PriceFieldResponseAdvice#showsSpec 按权限配置判:
-        // 看不到 ⇒ 收入 / 成本 / 毛利 / 利润 / 毛利率 / 净利率整份不给, 不查库; 看得到 ⇒ 全部给 (不再另看 finance:read_write)。
-        // 毛利率 / 净利率由这些金额算出, 只由这一道门守。
-        if (!replyShowsPriceSpec(context, PRICE_SPEC)) {
-            Map<String, Object> hidden = new LinkedHashMap<>();
-            hidden.put("factoryId", factoryId);
-            hidden.put("startYear", startYear);
-            hidden.put("startMonth", startMonth);
-            hidden.put("endYear", endYear);
-            hidden.put("endMonth", endMonth);
-            hidden.put("amountsHidden", true);
-            hidden.put("marginHidden", true);
-            return buildSimpleResult(periodLabel + " " + HIDDEN_MESSAGE, hidden);
+        if (!statementAmountAccess.canView(factoryId, executorId)) {
+            return buildSimpleResult(StatementAmountAccess.deniedMessage(),
+                    Map.of("amountsHidden", true, "marginHidden", true));
         }
 
         // 行级范围与 web 利润表同一份判定, 身份只取服务端绑定的执行者 (SEC-INCOME-ROWSCOPE)
@@ -216,9 +209,7 @@ public class IncomeStatementQueryTool extends AbstractBusinessTool {
         }
         data.put("grossMarginPercent", grossMarginPercent);
         data.put("netMarginPercent", netMarginPercent);
-        // 与 web 同一份 DTO、同一个门: 这些属性按 @PriceSensitive 口径可见, 出口 (maskedViewFor) 不再按键名
-        // (Rule 2b, 要 finance:read_write) 剥掉 —— 有价格查看的账号对话里与 web 上看到的一样 (参照 ReportCostVarianceTool)
-        sameVisibilityAsRest(dto);
+        sameVisibilityAsRest(data);
 
         data.put("actionHint", "/finance/three-statements?type=income-statement"
                 + "&startYear=" + startYear + "&startMonth=" + startMonth
@@ -258,28 +249,6 @@ public class IncomeStatementQueryTool extends AbstractBusinessTool {
                     : " / 净利率暂不可计算";
         }
         return buildSimpleResult(message, data);
-    }
-
-    /**
-     * web 利润表 ({@link IncomeStatementDTO}) 金额字段上 {@code @PriceSensitive} 的口径, 直接读注解 (web 改口径, 这里跟着变)。
-     * 毛利率 / 净利率由这些金额算出, 同一口径; 不写死角色, 谁能看由权限配置决定。
-     */
-    static final String PRICE_SPEC = webIncomeStatementSpec();
-
-    static final String HIDDEN_MESSAGE = "利润表的营业收入、成本、毛利、利润及毛利率、净利率按当前账号的权限配置不显示"
-            + "（与 web 利润表同一判定，需要价格查看权限）；需要请联系工厂管理员开通。";
-
-    private static String webIncomeStatementSpec() {
-        try {
-            com.cretas.aims.security.PriceSensitive annotation = IncomeStatementDTO.class
-                    .getDeclaredField("grossProfit").getAnnotation(com.cretas.aims.security.PriceSensitive.class);
-            if (annotation == null) {
-                throw new IllegalStateException("IncomeStatementDTO.grossProfit 没有 @PriceSensitive");
-            }
-            return annotation.permission();
-        } catch (NoSuchFieldException e) {
-            throw new IllegalStateException("IncomeStatementDTO.grossProfit 不存在", e);
-        }
     }
 
     static YearMonth[] resolvePeriod(Map<String, Object> params, LocalDate today) {

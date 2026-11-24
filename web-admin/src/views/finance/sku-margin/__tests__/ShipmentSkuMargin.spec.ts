@@ -48,6 +48,21 @@ describe('实际出货SKU毛利', () => {
     expect(wrapper.find('[aria-label="整月退货与利润表核对"]').exists()).toBe(false);
     wrapper.unmount();
   });
+  it('完整会计月的利润表为空时保留出货毛利和对账提示', async () => {
+    api.get.mockResolvedValue({ success: true, data: { ...payload,
+      reconciliationReturnedRevenue: 75, reconciliationReturnedCost: 38.08,
+      reconciliationNetRevenue: 645, reconciliationNetCost: 308.04, reconciliationNetGrossProfit: 336.96,
+      financialStatement: null,
+    } });
+    const wrapper = page();
+    await flushPromises();
+    expect(wrapper.find('.financial-values').exists()).toBe(false);
+    expect(wrapper.find('[aria-label="整月退货与利润表核对"]').exists()).toBe(false);
+    expect(wrapper.text()).toContain(payload.reconciliationMessage);
+    expect(wrapper.text()).toContain('¥373.88');
+    expect(wrapper.text()).toContain('查看同期间利润表');
+    wrapper.unmount();
+  });
   it('明示退货核对中原值统一取分与显示金额相减的一分钱差额', async () => {
     api.get.mockResolvedValue({ success: true, data: { ...payload, totalCost: 441.62,
       reconciliationReturnedRevenue: 75, reconciliationReturnedCost: 41.08,

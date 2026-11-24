@@ -634,6 +634,9 @@ public class PermissionServiceImpl implements PermissionService {
                     com.cretas.aims.service.canvas.ThresholdKeys.CREDIT_PERMISSION_OVERRIDE, ""),
             PAYMENT_DISBURSE_PERMISSION, new ConfigurablePermission(
                     com.cretas.aims.service.canvas.ThresholdKeys.FINANCE_PERMISSION_PAYMENT_DISBURSE, "cashier"),
+            STATEMENT_AMOUNT_VIEW_PERMISSION, new ConfigurablePermission(
+                    com.cretas.aims.service.canvas.ThresholdKeys.FINANCE_PERMISSION_STATEMENT_AMOUNT_VIEW,
+                    "finance_manager,dispatcher,department_admin"),
             DISPOSAL_APPROVE_PERMISSION, new ConfigurablePermission(
                     com.cretas.aims.service.canvas.ThresholdKeys.INVENTORY_PERMISSION_DISPOSAL_APPROVE,
                     "finance_manager"),
