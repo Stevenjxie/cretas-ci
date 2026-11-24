@@ -295,6 +295,9 @@ async def test_upload_answer_blocks_cannot_replay_financial_results_after_revoca
     rows = [
         {"产品ID": "A01", "毛利金额元": 96170, "产量": 21},
         {"产品ID": "B01", "毛利金额元": 70185, "产量": 32},
+    ] + [
+        {"产品ID": f"P{i:02}", "毛利金额元": 75200 + i, "产量": 40 + i}
+        for i in range(22)
     ]
     class OwnedUpload(FakeConn):
         async def fetchrow(self, sql, upload, factory):
@@ -310,8 +313,10 @@ async def test_upload_answer_blocks_cannot_replay_financial_results_after_revoca
     args = {"json": {"query": "按「产品ID」汇总「毛利金额元」", "sheet_id": "77"}, "headers": auth}
     policy.allowed = True
     permitted = dict(_events(await client.post(path, **args)))["done"]
-    values = [row[1]["value"] for row in permitted["blocks"]["items"][0]["rows"]]
-    assert values == [96170, 70185]
+    table = permitted["blocks"]["items"][0]
+    assert table["previewRows"] == 10 and table["rowCount"] == len(table["rows"]) == 24
+    values = [row[1]["value"] for row in table["rows"]]
+    assert values == [96170, *range(75221, 75199, -1), 70185]
     assert dict(_events(await client.post(path, **args)))["done"]["cacheHit"]
     denied = await client.post(path, json=args["json"], headers=headers(OTHER_FACTORY, role="viewer", stream=True))
     assert denied.status_code == 404 and "blocks" not in denied.text
@@ -320,4 +325,4 @@ async def test_upload_answer_blocks_cannot_replay_financial_results_after_revoca
     restricted = dict(_events(response))["done"]
     assert restricted["success"] and "仅分析非金额经营数据" in restricted["answer"]
     assert "blocks" not in restricted and not restricted["charts"]
-    assert all(value not in response.text for value in ("96170", "96,170", "70185", "70,185", "毛利"))
+    assert all(value not in response.text for value in ("96170", "96,170", "70185", "70,185", "75200", "75,200", "毛利"))

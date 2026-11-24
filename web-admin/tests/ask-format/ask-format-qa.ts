@@ -21,13 +21,25 @@ import echarts from '../../src/utils/echarts';
 const fixture = window as Window & {
   fixtureAnswer?: string;
   chartLabelBoxes?: (labels: string[]) => Array<{ label: string; corners: number[][] }>;
+  structuredChartLayout?: () => { plotHeight: number; rotation: number; titleVisible: boolean };
+};
+fixture.structuredChartLayout = () => {
+  const container = document.querySelector<HTMLElement>('.structured-chart .chart-container')!;
+  const chart = echarts.getInstanceByDom(container)!;
+  const options = chart.getOption() as {
+    title: Array<{ show: boolean }>;
+    xAxis: Array<{ axisLabel: { rotate: number } }>;
+  };
+  const grid = chart.getModel().getComponent('grid') as unknown as { coordinateSystem: { getRect: () => { height: number } } };
+  return { plotHeight: grid.coordinateSystem.getRect().height, rotation: options.xAxis[0]!.axisLabel.rotate,
+    titleVisible: options.title[0]!.show };
 };
 fixture.chartLabelBoxes = labels => {
   const container = document.querySelector<HTMLElement>('.message-chart .chart-container');
   const items = container && echarts.getInstanceByDom(container)?.getZr().storage.getDisplayList();
   return (items || []).flatMap(item => {
     const text = item as typeof item & { style?: { text?: string } };
-    if (!text.style?.text || !labels.includes(text.style.text)) return [];
+    if (!text.style?.text || (labels.length && !labels.includes(text.style.text))) return [];
     const { x, y, width, height } = item.getBoundingRect();
     const [a, b, c, d, e, f] = item.transform ?? [1, 0, 0, 1, 0, 0];
     const corners = [[x, y], [x + width, y], [x + width, y + height], [x, y + height]]

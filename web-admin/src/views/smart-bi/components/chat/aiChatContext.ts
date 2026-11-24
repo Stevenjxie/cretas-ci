@@ -10,6 +10,7 @@ export interface HistoryMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
+  query?: string;
   loading?: boolean;
   /** 这条消息发出/生成时选中的上传数据源 id; 没选 (全部数据) 记 null */
   sourceUploadId?: number | null;
@@ -27,5 +28,5 @@ export function historyForSource(
     // undefined (旧消息/欢迎语以外的无标记消息) 按「没选数据源」算, 与 null 等价
     .filter((m) => (m.sourceUploadId ?? null) === current)
     .slice(-maxMessages)
-    .map((m) => ({ role: m.role, content: m.content }));
+    .map((m) => ({ role: m.role, content: m.query ?? m.content }));
 }

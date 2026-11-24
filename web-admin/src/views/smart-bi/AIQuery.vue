@@ -79,7 +79,8 @@ import {
 import { renderAiMarkdown } from '@/utils/aiMarkdown';
 import echarts from '@/utils/echarts';
 import { processEChartsOptions } from '@/utils/echarts-fmt';
-import { effectiveLocale } from '@/i18n/preferences';
+import { i18n } from '@/i18n';
+import { localeDate } from '@/i18n/format';
 import { AIInsightPanel } from '@/components/smartbi';
 import SmartBIEmptyState from '@/components/smartbi/SmartBIEmptyState.vue';
 import MaterializedAnalysisPanel from '@/components/smart-bi/MaterializedAnalysisPanel.vue';
@@ -93,8 +94,11 @@ import { chooseAiQueryRoute } from './components/chat/aiQueryRoute';
 import { sanitizeFactoryAiText } from './components/chat/factoryAiText';
 import FactoryAnalysisChat from './FactoryAnalysisChat.vue';
 import { markAnalysisUnhelpful } from '@/api/smartbi/analysis-feedback';
+import AnswerBlocksView from './components/chat/AnswerBlocksView.vue';
+import { answerTable, chartForAnswerTable, excelTableRows, parseAnswerBlocks, type AnswerBlocks, type AnswerTable, type FollowUp } from './components/chat/answerBlocks';
 
 const route = useRoute();
+const { t } = i18n.global;
 const authStore = useAuthStore();
 const permissionStore = usePermissionStore();
 const factoryId = computed(() => authStore.factoryId);
@@ -141,10 +145,13 @@ interface ChatMessage {
     data: Record<string, unknown>;
   };
   chartConfig?: ChartConfig;
+  blockCharts?: Array<ChartConfig | undefined>;
   // P2 综合分析 (2026-06-02): multi-chart answers (synthesis returns several
   // charts — 评价 pie / 门店 bar / VIP bar / 时段 line). Rendered as a stack of
   // chart containers below the answer. Single-chart tools keep using chartConfig.
   charts?: ChartConfig[];
+  blocks?: AnswerBlocks;
+  query?: string;
   insights?: AIInsightData;
   table?: {
     columns: string[];
@@ -176,6 +183,7 @@ interface ChatMessage {
   warning?: string | null;
   /** 「全部数据」时后端按问题自动选用的数据表名 (SSE data_source 事件) */
   autoSourceLabel?: string | null;
+  autoSourceUploadId?: number;
   // D1 (Apr 26 2026): set when backend response contains 25s timeout marker.
   // FE shows a "重试" button so user doesn't need to retype.
   truncated?: boolean;
@@ -268,8 +276,7 @@ function normalizeSeriesData(
   }));
 }
 
-function messageChartWithMeta(msg: ChatMessage): ChartWithMeta | null {
-  const cfg = msg.chartConfig;
+function messageChartWithMeta(msg: ChatMessage, cfg = msg.chartConfig): ChartWithMeta | null {
   if (!cfg || !cfg.option) return null;
   const ct = (cfg.type ?? '').toLowerCase();
   if (EXOTIC_CHART_TYPES_AIQUERY.has(ct)) return null;
@@ -397,7 +404,8 @@ function chartOptionToRows(
   return rows;
 }
 
-async function exportMessageData(msg: ChatMessage): Promise<void> {
+async function exportMessageData(msg: ChatMessage, structured?: { table: AnswerTable; notice: string; sheet: string }): Promise<void> {
+  if (msg.loading || msg.streaming || (structured && isTyping.value)) return;
   try {
     const XLSX = await import('xlsx');
     const wb = XLSX.utils.book_new();
@@ -409,7 +417,11 @@ async function exportMessageData(msg: ChatMessage): Promise<void> {
       usedNames.add(unique);
       return unique;
     };
-    const chartCfgs: ChartConfig[] = [
+    if (structured) {
+      const ws = XLSX.utils.aoa_to_sheet(excelTableRows(structured.table, structured.notice));
+      XLSX.utils.book_append_sheet(wb, ws, sheetName(structured.sheet, 'Data'));
+    }
+    const chartCfgs: ChartConfig[] = structured ? [] : [
       ...(msg.chartConfig?.option ? [msg.chartConfig] : []),
       ...(msg.charts ?? []),
     ];
@@ -421,7 +433,7 @@ async function exportMessageData(msg: ChatMessage): Promise<void> {
       const ws = XLSX.utils.json_to_sheet(rows);
       XLSX.utils.book_append_sheet(wb, ws, sheetName(chartOptionTitle(opt, cfg.title ?? ''), `图表${i + 1}`));
     });
-    if (msg.table?.data?.length) {
+    if (!structured && msg.table?.data?.length) {
       const ws = XLSX.utils.json_to_sheet(msg.table.data);
       XLSX.utils.book_append_sheet(wb, ws, sheetName('明细数据', '明细数据'));
     }
@@ -441,9 +453,11 @@ async function exportMessageData(msg: ChatMessage): Promise<void> {
       return;
     }
     const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
-    XLSX.writeFile(wb, `AI分析数据_${stamp}.xlsx`);
+    XLSX.writeFile(wb, `${structured?.sheet ?? 'AI分析数据'}_${stamp}.xlsx`);
   } catch (e) {
-    ElMessage({ message: `导出失败: ${e instanceof Error ? e.message : String(e)}`, type: 'error', duration: 0, showClose: true });
+    const error = structured ? t('common.ask.answer.exportFailed')
+      : `导出失败: ${e instanceof Error ? e.message : String(e)}`;
+    ElMessage({ message: error, type: 'error', duration: 0, showClose: true });
   }
 }
 
@@ -454,11 +468,6 @@ const currentTableType = ref<string>('');
 
 // 数据源：自动加载最新上传作为分析上下文
 const dataSources = ref<UploadHistoryItem[]>([]);
-const sourceLabelPrefix = computed(() => ({
-  'zh-CN': '数据源：',
-  'en-US': 'Data source: ',
-  'it-IT': 'Fonte dati: ',
-})[effectiveLocale.value]);
 const selectedUploadId = ref<number | null>(null);
 const { isRestaurant: isRestaurantTenant } = useBusinessMode();
 /** 实际发给后端的上传 id: 「全部数据」(0) 与未选一样记 null。 */
@@ -1724,7 +1733,21 @@ function pushLocalAssistant(content: string) {
 }
 
 // 发送消息
-async function handleSendMessage() {
+function sendBlockFollowUp(item: FollowUp, message: ChatMessage) {
+  if (isTyping.value) return;
+  const uploadId = message.autoSourceUploadId ?? message.sourceUploadId;
+  if (uploadId && uploadId !== effectiveUploadId.value) {
+    selectedUploadId.value = uploadId;
+  }
+  inputQuery.value = item.question;
+  void sendMessage(item.label);
+}
+
+function handleSendMessage() {
+  return sendMessage();
+}
+
+async function sendMessage(displayLabel?: string) {
   const query = inputQuery.value.trim();
   if (!query) return;
   // P1: try local glossary/chartGuide answer first (0 LLM).
@@ -1745,7 +1768,8 @@ async function handleSendMessage() {
   const userMessage: ChatMessage = {
     id: `user-${Date.now()}`,
     role: 'user',
-    content: query,
+    content: displayLabel ?? query,
+    query: displayLabel ? query : undefined,
     timestamp: new Date(),
     sourceUploadId: effectiveUploadId.value,
   };
@@ -1880,6 +1904,7 @@ async function handleSendMessage() {
       const idx = getMessageIndex();
       if (idx !== -1 && info?.autoSelected && info.label) {
         chatHistory.value[idx].autoSourceLabel = info.label;
+        chatHistory.value[idx].autoSourceUploadId = info.uploadId;
       }
     },
 
@@ -1889,7 +1914,7 @@ async function handleSendMessage() {
       if (idx !== -1 && chart) {
         chatHistory.value[idx].chartConfig = chart;
         await nextTick();
-        renderChartFromConfig(assistantId, chart);
+        if (!answerTable(chatHistory.value[idx]?.blocks)) renderChartFromConfig(assistantId, chart);
       }
     },
 
@@ -1903,24 +1928,27 @@ async function handleSendMessage() {
       const idx = getMessageIndex();
       if (idx !== -1) {
         const msg = chatHistory.value[idx];
-        // If still loading (no chunks arrived), content is just status text — prefer result.answer
-        // 后端发现 LLM 文字和图数据对不上时, done.answer 是由图数据写的结论 (answer_corrected),
-        // 必须覆盖已流出的 LLM 文字, 否则文字说 65% 图上是 43.99%。
+        // done carries the full answer, including any corrections made after streaming.
         const answerCorrected = (result as { answer_corrected?: boolean }).answer_corrected === true;
-        const finalContent = answerCorrected && result.answer
-          ? result.answer
-          : msg.loading
-            ? (result.answer || '分析完成')
-            : (msg.content || result.answer || '分析完成');
+        const finalContent = result.answer || (!msg.loading && msg.content) || '分析完成';
 
         const pendingChart = msg.chartConfig ? undefined : firstUsableAnalysisChart(result.charts);
+        msg.blocks = result.success && !result.answer_replaced && !answerCorrected
+          ? parseAnswerBlocks(result.blocks) : undefined;
+        const structuredTable = answerTable(msg.blocks);
 
-        // Direct mutation instead of object spread
-        // A9: 后端把建议里数据没有的金额改写了 (答案已流出, 以 done 里的终稿为准)
-        msg.content = customerSafeAnswer(
-          result.answer_replaced && result.answer ? result.answer : finalContent,
-        );
-        msg.chartConfig ??= pendingChart;
+        msg.content = customerSafeAnswer(finalContent);
+        if (structuredTable) {
+          let chartIndex = 0;
+          msg.blockCharts = msg.blocks?.items.map(block => {
+            if (block.type !== 'table') return undefined;
+            const chart = result.charts?.[chartIndex++];
+            return chartForAnswerTable(chart && firstUsableAnalysisChart([chart]), block);
+          });
+          chartInstances.get(msg.id)?.dispose();
+          chartInstances.delete(msg.id);
+          msg.chartConfig = undefined;
+        } else msg.chartConfig ??= pendingChart;
         msg.insights = result.insights;
         msg.table = result.table as ChatMessage['table'];
         msg.source = result.source;
@@ -1937,7 +1965,10 @@ async function handleSendMessage() {
         msg.streaming = false;
 
         // Render chart if not already rendered via onCharts
-        if (pendingChart) {
+        if (structuredTable) {
+          await Promise.all(msg.blocks?.items.map((block, index) => block.type === 'table' && block.initialView === 'chart'
+            ? setBlockChart(msg, index, true) : undefined) ?? []);
+        } else if (pendingChart) {
           await nextTick();
           renderChartFromConfig(assistantId, pendingChart);
         }
@@ -2138,10 +2169,14 @@ defineExpose({ setAnalysisContext, inputQuery, handleSendMessage, chatHistory, a
 // other). Applied to EVERY rendered option so both Python templates and gold
 // tools render clean inside the fixed-height chart container — no re-
 // materialization needed. Mutates `opt` in place.
-function normalizeChartLayout(opt: Record<string, unknown>): void {
+function normalizeChartLayout(opt: Record<string, unknown>, structured?: { conclusion: string; width: number }): void {
   if (!opt || typeof opt !== 'object') return;
   const titleObj = opt.title as { text?: string } | undefined;
-  const hasTitle = !!(titleObj && typeof titleObj === 'object' && titleObj.text);
+  const title = typeof titleObj?.text === 'string' ? titleObj.text.trim() : undefined;
+  if (structured && title && structured.conclusion.includes(title.replace(/[。.!?！？]+$/, ''))) {
+    opt.title = { ...titleObj, show: false };
+  }
+  const hasTitle = Boolean(title && (opt.title as { show?: boolean }).show !== false);
   if (hasTitle && Array.isArray(opt.series) && opt.series.length === 1 && opt.series[0]?.type === 'pie') {
     // 饼图不使用 grid。把整个饼图及其外侧标签的布局区域放在标题与底部图例之间。
     const pie = opt.series[0];
@@ -2186,7 +2221,16 @@ function normalizeChartLayout(opt: Record<string, unknown>): void {
     al.interval = 'auto';
     al.hideOverlap = true;
     xa.axisLabel = al;
-    if (cats.length > 4 || longest > 5) {
+    if (structured) {
+      const longestPx = Math.max(...cats.map(label => Array.from(String(label ?? ''))
+        .reduce((width, char) => width + (/[^\x00-\x7f]/.test(char) ? 13 : /[MWmw]/.test(char) ? 11 : 7), 0)), 0);
+      const slotWidth = (structured.width - 78) / Math.max(cats.length, 1);
+      const horizontal = cats.length <= 8 && longestPx + 4 <= slotWidth;
+      Object.assign(al, { interval: horizontal ? 0 : 'auto', rotate: horizontal ? 0 : 40,
+        hideOverlap: !horizontal, width: horizontal ? undefined : 90, overflow: horizontal ? undefined : 'truncate' });
+      Object.assign(grid, { containLabel: false, outerBoundsMode: 'none', left: 62, right: 16,
+        top: hasTitle ? 48 : 35, bottom: horizontal ? 42 : 76 });
+    } else if (cats.length > 4 || longest > 5) {
       if (al.rotate == null || (typeof al.rotate === 'number' && al.rotate < 35)) {
         al.rotate = (cats.length > 6 || longest > 7) ? 40 : 30;
       }
@@ -2198,11 +2242,14 @@ function normalizeChartLayout(opt: Record<string, unknown>): void {
   const ya = (Array.isArray(opt.yAxis) ? opt.yAxis[0] : opt.yAxis) as Record<string, unknown> | undefined;
   if (ya?.type === 'category') {
     ya.axisLabel = { ...(ya.axisLabel as Record<string, unknown> | undefined), interval: 'auto', hideOverlap: true };
+  } else if (structured && ya) {
+    ya.splitNumber = 4;
+    ya.axisLabel = { ...(ya.axisLabel as Record<string, unknown> | undefined), hideOverlap: true };
   }
   opt.grid = grid;
 }
 
-function renderChartFromConfig(messageId: string, chartConfig: ChartConfig) {
+function renderChartFromConfig(messageId: string, chartConfig: ChartConfig, conclusion?: string) {
   if (!chartConfig) return;
 
   // Try to get chart container — may need a small delay for Vue to render the v-if container
@@ -2232,7 +2279,7 @@ function renderChartFromConfig(messageId: string, chartConfig: ChartConfig) {
     // sentinel string as a formatter.
     if (chartConfig.option && typeof chartConfig.option === 'object') {
       const resolvedOption = processEChartsOptions(chartConfig.option as Record<string, unknown>);
-      normalizeChartLayout(resolvedOption as Record<string, unknown>);
+      normalizeChartLayout(resolvedOption, conclusion === undefined ? undefined : { conclusion, width: chartDom.clientWidth });
       chart.setOption(resolvedOption as echarts.EChartsOption);
       return;
     }
@@ -2242,6 +2289,22 @@ function renderChartFromConfig(messageId: string, chartConfig: ChartConfig) {
   };
 
   tryRender();
+}
+
+function blockChartId(message: ChatMessage, index: number): string {
+  return `${message.id}__block-${index}`;
+}
+
+async function setBlockChart(message: ChatMessage, index: number, show: boolean) {
+  const id = blockChartId(message, index);
+  chartInstances.get(id)?.dispose();
+  chartInstances.delete(id);
+  await nextTick();
+  const chart = message.blockCharts?.[index];
+  if (show && chart && document.getElementById(`chart-${id}`)) {
+    const singleChart = message.blockCharts?.filter(Boolean).length === 1;
+    renderChartFromConfig(id, chart, singleChart ? message.blocks?.conclusion.text : '');
+  }
 }
 
 // 渲染图表 (兼容旧格式)
@@ -2514,7 +2577,16 @@ function tableColumnMinWidth(columnCount: number): string | undefined {
 
 /** N2: 悬停出现的「复制」按钮 —— 复制这条消息的正文 (助手 / 用户都有)。 */
 async function handleCopyMessage(message: ChatMessage) {
-  const text = message.content || '';
+  if (message.loading || message.streaming) return;
+  let text = message.content || '';
+  if (message.role === 'assistant') {
+    const template = document.createElement('template');
+    template.innerHTML = renderAiMarkdown(customerSafeAnswer(text));
+    template.content.querySelectorAll('br').forEach(node => node.replaceWith('\n'));
+    template.content.querySelectorAll('th,td').forEach(node => node.append('\t'));
+    template.content.querySelectorAll('p,li,tr,pre,h1,h2,h3,h4,h5,h6').forEach(node => node.append('\n'));
+    text = (template.content.textContent ?? '').trim();
+  }
   if (!text) return;
   try {
     await navigator.clipboard.writeText(text);
@@ -2526,7 +2598,7 @@ async function handleCopyMessage(message: ChatMessage) {
 
 // 格式化时间
 function formatTime(date: Date): string {
-  return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+  return localeDate(date, { hour: '2-digit', minute: '2-digit' });
 }
 
 // 处理键盘事件
@@ -2696,6 +2768,28 @@ function handleKeydown(event: KeyboardEvent) {
                 <!-- 非餐饮租户加载中: 状态文字已在骨架屏下面那一行, 不再把同一句话当正文渲染第二遍 -->
                 <template v-else-if="message.role === 'assistant' && message.loading && !false"></template>
                 <div v-else-if="message.role === 'assistant' && message.streaming" class="message-text streaming-text">{{ customerSafeAnswer(message.content) }}</div>
+                <AnswerBlocksView
+                  v-else-if="message.role === 'assistant' && message.blocks"
+                  :blocks="message.blocks"
+                  :chart-blocks="message.blockCharts?.map(Boolean)"
+                  :busy="isTyping"
+                  @view="(index, show) => setBlockChart(message, index, show)"
+                  @export="(table, notice, sheet) => exportMessageData(message, { table, notice, sheet })"
+                  @follow-up="sendBlockFollowUp($event, message)"
+                >
+                  <template #chart="{ index }">
+                    <div class="message-chart structured-chart">
+                      <div :id="`chart-${blockChartId(message, index)}`" class="chart-container"></div>
+                      <ChartInsightProvider
+                        :key="`insight-${message.id}-${message.sourceUploadId ?? 'all'}`"
+                        :chart="messageChartWithMeta(message, message.blockCharts?.[index])"
+                        :perms="chartInsightPerms"
+                        :factory-id="factoryId ?? ''"
+                        depth="detailed"
+                      />
+                    </div>
+                  </template>
+                </AnswerBlocksView>
                 <div v-else-if="message.role === 'assistant'" class="message-text markdown-body ai-answer-markdown" v-html="renderAiMarkdown(customerSafeAnswer(message.content))"></div>
                 <div v-else class="message-text">{{ message.content }}</div>
                 <!-- 「全部数据」问答的来源元数据 -->
@@ -2703,7 +2797,7 @@ function handleKeydown(event: KeyboardEvent) {
                   v-if="message.role === 'assistant' && !message.loading && message.autoSourceLabel"
                   class="message-auto-source"
                   data-testid="aiq-auto-source"
-                >{{ sourceLabelPrefix }}{{ message.autoSourceLabel }}</div>
+                >{{ t('common.ask.answer.source', { label: message.autoSourceLabel }) }}</div>
 
                 <!-- AI Chat Unification (2026-05-13): user-clicked xlsx download -->
                 <div v-if="message.role === 'assistant' && message.downloadAttachment" class="download-attachment-bar">
@@ -2748,19 +2842,19 @@ function handleKeydown(event: KeyboardEvent) {
                 </div>
 
                 <!-- 数据导出 (Sheet 7/20 客户建议: 图表数据可导出 xlsx 做高级分析) -->
-                <div v-if="messageHasExportableData(message)" class="chart-export-row">
+                <div v-if="!answerTable(message.blocks) && messageHasExportableData(message)" class="chart-export-row">
                   <el-link type="primary" underline="never" @click="exportMessageData(message)">
                     <el-icon style="margin-right: 4px"><Download /></el-icon>{{ messageExportLabel(message) }}
                   </el-link>
                 </div>
 
                 <!-- 图表展示 (only show if chart has proper ECharts option) -->
-                <div v-if="(message.chartConfig && message.chartConfig.option) || message.chart" class="message-chart">
+                <div v-if="!answerTable(message.blocks) && ((message.chartConfig && message.chartConfig.option) || message.chart)" class="message-chart">
                   <div :id="`chart-${message.id}`" class="chart-container"></div>
                 </div>
                 <!-- Chart Insight for single-chart message (bar/line/pie wired; exotic→null→renders nothing) -->
                 <ChartInsightProvider
-                  v-if="shouldRenderAutoChartInsight(message)"
+                  v-if="!answerTable(message.blocks) && shouldRenderAutoChartInsight(message)"
                   :key="`insight-${message.id}-${message.sourceUploadId ?? 'all'}`"
                   :chart="messageChartWithMeta(message)"
                   :perms="chartInsightPerms"
@@ -2974,7 +3068,7 @@ function handleKeydown(event: KeyboardEvent) {
               </template>
             </div>
             <!-- N2: 悬停 (或键盘聚焦) 时出现「复制」; 助手和用户消息都有 -->
-            <div v-if="!false && !message.loading && message.content" class="message-actions">
+            <div v-if="!false && !message.loading && !message.streaming && message.content" class="message-actions">
               <el-button text :size="uiBtnSize" data-testid="aiq-copy" @click="handleCopyMessage(message)">复制</el-button>
             </div>
           </div>
@@ -3422,6 +3516,27 @@ function handleKeydown(event: KeyboardEvent) {
       height: 250px;
       width: 100%;
       min-width: 300px;
+    }
+
+    &.structured-chart {
+      margin-top: 0;
+
+      :deep(.chart-insight-container) {
+        border-left: 0;
+      }
+
+      :deep(:is(.chart-insight-loading, .chart-insight-implication, .chart-insight-suggestion, .feedback-ack)) {
+        font-size: 13px;
+      }
+
+      .chart-container {
+        height: 390px;
+        min-width: 0;
+
+        @container (max-width: 420px) {
+          height: 330px;
+        }
+      }
     }
   }
 

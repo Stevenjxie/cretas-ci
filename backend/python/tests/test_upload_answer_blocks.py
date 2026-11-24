@@ -48,7 +48,7 @@ async def test_blocks_for_fixture_answers(monkeypatch, source_rows, case):
             assert first["columns"][1]["unit"] == "kg"
             assert first["rows"] == [
                 [code, {"value": float(amount), "display": number(amount, locale)}]
-                for code, amount in FIXTURE["byCode"].items()
+                for code, amount in sorted(FIXTURE["byCode"].items(), key=lambda entry: float(entry[1]), reverse=True)
             ]
             assert all(f"{key}: {cell['display']} kg" in done["answer"] for key, cell in first["rows"])
         elif qid == "Q3":
@@ -98,15 +98,69 @@ async def test_average_blocks_use_recorded_days(monkeypatch, source_rows, locale
 async def test_time_series_table_limits(monkeypatch, days):
     rows = [{"日期": (date(2026, 8, 1) + timedelta(days=day)).isoformat(), "产量kg": day + 1}
             for day in range(days)]
-    events, done, prompts, plans = await post(monkeypatch, "按日期汇总「产量kg」", rows)
+    events, done, prompts, plans = await post(monkeypatch, "按日期汇总「产量kg」", rows[::-1])
     assert_complete(events, done)
     assert not prompts and not plans
     table = done["blocks"]["items"][0]
-    assert table["rowCount"] == days and len(table["rows"]) == (10 if days > 20 else days)
+    assert table["rowCount"] == len(table["rows"]) == days
+    assert table["previewRows"] == (10 if days > 20 else days)
     assert table["tableCollapsed"] is (days > 31)
     assert table["initialView"] == ("chart" if days >= 3 else "table")
     assert len(done["charts"][0]["option"]["series"][0]["data"]) == days
+    assert [row[0] for row in table["rows"]] == [row["日期"] for row in rows]
+    assert [row[1]["value"] for row in table["rows"]] == list(range(1, days + 1))
     assert f"{number(str(days), 'zh-CN')} kg" in done["answer"]
+
+
+@pytest.mark.parametrize("count", [21, 500, 501])
+async def test_export_rows_are_capped_without_changing_the_answer(monkeypatch, count):
+    rows = [{"产品ID": f"P{i:04}", "产量kg": i + 1} for i in range(count)]
+    events, done, _, _ = await post(monkeypatch, "按「产品ID」汇总「产量kg」，并给出占比", rows)
+    assert_complete(events, done)
+    table = done["blocks"]["items"][0]
+    assert table["rowCount"] == count and table["previewRows"] == 10
+    assert len(table["rows"]) == min(count, 500)
+    assert table.get("truncated", False) is (count > 500)
+    assert table["rows"][0][0] == f"P{count - 1:04}"
+    assert table["rows"][-1][0] == f"P{count - min(count, 500):04}"
+    assert table["chartRowIndices"] == list(range(count - 1, count - min(count, 500) - 1, -1))
+    assert table["rows"][10][2]["value"] == pytest.approx((count - 10) * 100 / sum(range(1, count + 1)))
+    assert f"P{count - 1:04}: {count}.00 kg" in done["answer"]
+
+
+async def test_group_preview_ranks_a_late_larger_value_without_reordering_answer(monkeypatch):
+    amounts = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 19000, *range(11, 21)]
+    rows = [{"产品ID": f"P{i:02}", "产量kg": value} for i, value in enumerate(amounts, 1)]
+    events, done, _, _ = await post(monkeypatch, "按「产品ID」汇总「产量kg」", rows)
+    assert_complete(events, done)
+    table = done["blocks"]["items"][0]
+    assert table["previewRows"] == 10 and table["rows"][0] == ["P11", {"value": 19000, "display": "19,000.00"}]
+    assert [row[1]["value"] for row in table["rows"][:10]] == [19000, *range(20, 11, -1)]
+    assert done["answer"].index("P03: 3.00 kg") < done["answer"].index("P11: 19,000.00 kg")
+    assert table["chartRowIndices"][0] == 10
+
+
+async def test_group_chart_positions_distinguish_normalized_labels(monkeypatch):
+    rows = [{"产品ID": key, "产量kg": value} for key, value in [("A\nB", 3), ("A B", 8)]]
+    events, done, _, _ = await post(monkeypatch, "按「产品ID」汇总「产量kg」", rows)
+    assert_complete(events, done)
+    table = done["blocks"]["items"][0]
+    assert [row[0] for row in table["rows"]] == ["A B", "A B"]
+    assert table["chartRowIndices"] == [1, 0]
+    data = done["charts"][0]["option"]["series"][0]["data"]
+    assert [data[index] for index in table["chartRowIndices"]] == [8, 3]
+
+
+@pytest.mark.parametrize("position", [11, 500])
+async def test_uuid_in_extended_export_rows_omits_blocks(monkeypatch, position):
+    uuid = "fedcba98-7654-4321-8000-123456789012"
+    keys = [f"A{i:04}" for i in range(position - 1)] + [uuid, "zzzzz"]
+    # Keep the UUID after the preview and within the 500 wire rows.
+    rows = [{"产品ID": key, "产量kg": len(keys) - i} for i, key in enumerate(keys)]
+    events, done, _, _ = await post(monkeypatch, "按「产品ID」汇总「产量kg」", rows)
+    assert_complete(events, done)
+    assert "blocks" not in done and not done.get("cacheToken")
+    assert uuid in done["answer"]
 
 
 async def test_group_share_and_single_row_presentation(monkeypatch, source_rows):
@@ -160,8 +214,8 @@ async def test_authorized_group_preserves_main_answer(monkeypatch, scenario, lab
         assert "blocks" not in done and not done.get("cacheToken")
     else:
         table = done["blocks"]["items"][0]
-        assert table["rows"] == [[key, {"display": f"{value}.00", "value": value}]
-                                 for key, value in sorted([(label, 32), ("PUBLIC", 21)])]
+        assert table["rows"] == [[label, {"display": "32.00", "value": 32}],
+                                 ["PUBLIC", {"display": "21.00", "value": 21}]]
 
 
 @pytest.mark.parametrize("scenario,field,extras,expected", TOTAL_FIELDS, ids=[case[0] for case in TOTAL_FIELDS])
@@ -193,6 +247,26 @@ async def test_blocks_cache_version_and_legacy_text_fallback(monkeypatch, source
     assert_complete(events, hit)
     assert not first["cacheHit"] and hit["cacheHit"]
     assert hit["blocks"] == first["blocks"] and hit["cacheToken"] == first["cacheToken"]
+
+    # Schema 1 originally carried preview rows only. It must have a distinct cache key.
+    current_result_key = answer_blocks.result_key
+    with monkeypatch.context() as legacy_key:
+        def preview_only_key(*args, **kwargs):
+            kwargs["prompt_version"] = "blocks-1"
+            return current_result_key(*args, **kwargs)
+
+        legacy_key.setattr(answer_blocks, "result_key", preview_only_key)
+        _, preview_cache, _, _ = await post(monkeypatch, question, source_rows, cache=cache)
+    assert not preview_cache["cacheHit"] and preview_cache["cacheToken"] != hit["cacheToken"]
+
+    with monkeypatch.context() as previous_version:
+        def v3_key(*args, **kwargs):
+            kwargs["model_version"] = "deterministic-v3"
+            return current_result_key(*args, **kwargs)
+
+        previous_version.setattr(answer_blocks, "result_key", v3_key)
+        _, v3, _, _ = await post(monkeypatch, question, source_rows, cache=cache)
+    assert not v3["cacheHit"] and v3["cacheToken"] != hit["cacheToken"]
 
     monkeypatch.setattr(answer_blocks, "SCHEMA", 2)
     _, changed, _, _ = await post(monkeypatch, question, source_rows, cache=cache)

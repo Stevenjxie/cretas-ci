@@ -8,6 +8,7 @@ from common.smartbi_analysis_cache import cached_response, result_key
 from smartbi.services.row_level_qa import _TEXT_MARKDOWN_CHARS
 
 SCHEMA = 1
+MAX_TABLE_ROWS = 500
 _UUID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I)
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _COPY = {
@@ -134,8 +135,11 @@ class AnswerBlocks:
         if counts:
             columns.append(self.column(self.words["days"], "number"))
         row_count = len(values)
+        chart_positions = {key: index for index, key in enumerate(values)}
         rows = []
-        for key in list(values)[:10 if row_count > 20 else row_count]:
+        ordered_keys = sorted(values) if time_series else sorted(values, key=values.get, reverse=True)
+        shown_keys = ordered_keys[:MAX_TABLE_ROWS]
+        for key in shown_keys:
             row = [key, self.number(values[key], percent=self.unit == "%")]
             if shares:
                 row.append(self.number(shares[key], percent=True))
@@ -144,6 +148,9 @@ class AnswerBlocks:
             rows.append(row)
         return heading, {
             "type": "table", "columns": columns, "rows": rows, "rowCount": row_count,
+            "chartRowIndices": [chart_positions[key] for key in shown_keys],
+            "previewRows": 10 if row_count > 20 else row_count,
+            **({"truncated": True} if row_count > MAX_TABLE_ROWS else {}),
             "initialView": "chart" if time_series and row_count >= 3 else "table",
             "tableCollapsed": time_series and row_count > 31,
         }
@@ -184,7 +191,7 @@ def missing_field_blocks(missing, question, fields, locale, *, metric=None, has_
 async def cached_upload_answer(scope, question, upload_id, data_version, field_meta, generate):
     """Version only the deterministic response cache, leaving text caches readable."""
     key = result_key(scope, "chat-upload-direct", (upload_id, data_version, field_meta),
-                     prompt_version=f"blocks-{SCHEMA}", model_version="deterministic-v3", question=question)
+                     prompt_version=f"blocks-{SCHEMA}-full-table", model_version="deterministic-v4", question=question)
 
     async def compute():
         outcome = generate()

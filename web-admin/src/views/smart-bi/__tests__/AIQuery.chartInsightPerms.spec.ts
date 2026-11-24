@@ -59,9 +59,12 @@ let sendChartEvent = true;
 const originalAnswer = '按销售金额看，以下是各产品占比。';
 let replyAnswer = originalAnswer;
 let autoSourceLabel: string | undefined;
+let replyBlocks: unknown;
+let replyChunk: string | undefined;
 
 type StreamCallbacks = {
   onDataSource?: (source: { uploadId: number; label: string; autoSelected: boolean }) => void;
+  onChunk?: (text: string) => void;
   onCharts?: (charts: unknown[]) => Promise<void> | void;
   onDone?: (result: Record<string, unknown>) => Promise<void> | void;
 };
@@ -69,9 +72,10 @@ type StreamCallbacks = {
 const chatAnalysisStreamMock = vi.fn((_params: unknown, cb: StreamCallbacks) => {
   void (async () => {
     if (autoSourceLabel) cb.onDataSource?.({ uploadId: 1, label: autoSourceLabel, autoSelected: true });
+    if (replyChunk) cb.onChunk?.(replyChunk);
     const charts = replyCharts ?? [replyChart];
     if (sendChartEvent) await cb.onCharts?.(charts);
-    await cb.onDone?.({ success: true, answer: replyAnswer, charts });
+    await cb.onDone?.({ success: true, answer: replyAnswer, charts, blocks: replyBlocks });
   })();
   return { abort: vi.fn() };
 });
@@ -110,9 +114,11 @@ vi.mock('@/api/smartbi/materialized', () => ({
 }));
 
 import AIQuery from '../AIQuery.vue';
+import ChartInsightProvider from '../components/ChartInsightProvider.vue';
 import { usePermissionStore } from '@/store/modules/permission';
 
 const globalStubs = {
+  UButton: { template: '<button><slot /></button>' },
   'el-button': { emits: ['click'], template: '<button class="el-button" @click="$emit(\'click\')"><slot /></button>' },
   'el-link': { emits: ['click'], template: '<a class="el-link" @click="$emit(\'click\')"><slot /></a>' },
   'el-icon': { template: '<i class="el-icon"><slot /></i>' },
@@ -166,6 +172,8 @@ beforeEach(() => {
   sendChartEvent = true;
   replyAnswer = originalAnswer;
   autoSourceLabel = undefined;
+  replyBlocks = undefined;
+  replyChunk = undefined;
 });
 
 describe('BP 环形图销售收入', () => {
@@ -333,4 +341,134 @@ describe('AI 问答图下分析按权限配置判可见 (问题 51 余项)', () 
     expect(text).toContain('DEMO产品C是最大一项');
     expect(text.replace('（无成本查看权限，不显示金额和占比）', '')).not.toMatch(/[%¥]/);
   });
+});
+
+it.each([undefined, { schema: 2 }, { schema: 1, conclusion: { text: 'broken' }, items: [] }])(
+  'shows the Markdown body and copies visible text with unsupported blocks (%j)',
+  async (blocks) => {
+    replyBlocks = blocks;
+    replyAnswer = '## Recorded total\n\n**123 kg**';
+    replyChunk = '## Recorded total';
+    replyCharts = [];
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    const wrapper = await askShareAs('factory_super_admin');
+    try {
+      expect(wrapper.find('[data-testid="ai-answer-blocks"]').exists()).toBe(false);
+      expect(wrapper.get('.ai-answer-markdown h2').text()).toBe('Recorded total');
+      expect(wrapper.get('.ai-answer-markdown strong').text()).toMatch(/123\s+kg/);
+      await wrapper.findAll('[data-testid="aiq-copy"]').at(-1)!.trigger('click');
+      expect(writeText).toHaveBeenCalledWith(expect.stringMatching(/^Recorded total\s+123\s+kg$/));
+    } finally {
+      if (original) Object.defineProperty(navigator, 'clipboard', original);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+      wrapper.unmount();
+    }
+  },
+);
+
+it('reopens an older structured answer after a second reply and uses the final chart', async () => {
+  replyAnswer = '已授权的生产记录';
+  replyBlocks = {
+    schema: 1, conclusion: { text: '最高 3 kg', emphasis: ['3 kg'] },
+    items: [{
+      type: 'table', initialView: 'table', tableCollapsed: false, rowCount: 3, previewRows: 3,
+      columns: [{ kind: 'text', label: '产品' }, { kind: 'number', label: '生产', unit: 'kg' }],
+      rows: [['A01', { value: 1, display: '1' }], ['B02', { value: 2, display: '2' }], ['C03', { value: 3, display: '3' }]],
+    }],
+  };
+  replyChart = {
+    type: 'bar', title: '最高 3 kg',
+    option: { title: { text: '最高 3 kg', left: 'center' }, xAxis: { type: 'category', data: ['A01', 'B02', 'C03'] },
+      series: [{ name: '生产', type: 'bar', data: [1, 2, 3] }] },
+  } as unknown as typeof SHARE_PIE;
+  const wrapper = await askShareAs('warehouse_manager');
+  try {
+    replyBlocks = undefined;
+    replyCharts = [];
+    replyAnswer = '第二条回答';
+    const vm = wrapper.vm as unknown as Vm;
+    vm.inputQuery = '再看一条生产记录';
+    await vm.handleSendMessage();
+    await flushPromises();
+    const first = wrapper.get('[data-testid="ai-answer-blocks"]');
+    expect(first.get('.conclusion strong').text()).toBe('3 kg');
+    expect(first.findComponent(ChartInsightProvider).exists()).toBe(false);
+    const [chart, table] = first.findAll('.view-switch button');
+    await chart!.trigger('click');
+    await flushPromises();
+    expect(h.setOption.mock.lastCall?.[0].series[0].data).toEqual([1, 2, 3]);
+    expect(h.setOption.mock.lastCall?.[0].title.show).toBe(false);
+    const insight = first.findComponent(ChartInsightProvider);
+    expect(insight.exists()).toBe(true);
+    expect(insight.props('perms')).toEqual({ canViewFinance: false });
+    expect(insight.props('chart')?.config.series[0]?.data).toEqual([1, 2, 3]);
+    await table!.trigger('click');
+    expect(first.findComponent(ChartInsightProvider).exists()).toBe(false);
+    expect(first.findAll('tbody tr').map(row => row.findAll('td').map(cell => cell.text())))
+      .toEqual([['A01', '1'], ['B02', '2'], ['C03', '3']]);
+    expect(wrapper.findAll('.ai-answer-markdown').at(-1)?.text()).toContain(replyAnswer);
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it('keeps an accompanying chart and its export for metric-only structured answers', async () => {
+  replyBlocks = {
+    schema: 1, conclusion: { text: '最高为 3 kg', emphasis: ['3 kg'] },
+    items: [{ type: 'metrics', items: [{ label: '最高', display: '3 kg' }] }],
+  };
+  const wrapper = await askShareAs('factory_super_admin');
+  try {
+    expect(wrapper.get('[data-testid="answer-metrics"]').text()).toContain('3 kg');
+    expect(wrapper.find('.message-chart').exists()).toBe(true);
+    expect(wrapper.find('.chart-export-row').exists()).toBe(true);
+    expect(h.setOption).toHaveBeenCalledOnce();
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it('keeps each grouped daily chart paired with its table and localized insight', async () => {
+  const labels = ['SKU-A', 'SKU-B', 'SKU-C'];
+  const high = [300, 301, 302];
+  const low = [250, 251, 252];
+  const table = (values: number[]) => ({
+    type: 'table', rowCount: 3, previewRows: 3, initialView: 'chart', tableCollapsed: false,
+    chartRowIndices: [2, 1, 0],
+    columns: [{ kind: 'text', label: 'Product' }, { kind: 'number', label: 'Yield', unit: 'kg' }],
+    rows: ([2, 1, 0]).map(i => [labels[i], { value: values[i], display: String(values[i]) }]),
+  });
+  replyBlocks = {
+    schema: 1, conclusion: { text: 'Maximum yield · Minimum yield', emphasis: [] },
+    items: [table(high), { type: 'details', kind: 'dates', title: 'Dates', items: [] }, table(low)],
+  };
+  replyCharts = [high, low].map((data, index) => ({
+    type: 'bar', title: index === 0 ? 'Maximum yield' : 'Minimum yield',
+    option: { title: { text: index === 0 ? 'Maximum yield' : 'Minimum yield' },
+      xAxis: { type: 'category', data: labels }, yAxis: { type: 'value', name: 'kg' },
+      series: [{ name: 'Yield', type: 'bar', data }] },
+  }));
+  setExplicitLocale('en-US');
+  const wrapper = await askShareAs('warehouse_manager');
+  try {
+    const [first, second] = wrapper.findAll('[data-testid="answer-table-block"]');
+    expect(h.setOption.mock.calls.map(([option]) => [option.title?.text, option.title?.show !== false]).slice(-2)).toEqual([
+      ['Maximum yield', true], ['Minimum yield', true],
+    ]);
+    expect(first!.getComponent(ChartInsightProvider).props('chart')?.config.series[0]?.data).toEqual([302, 301, 300]);
+    expect(second!.getComponent(ChartInsightProvider).props('chart')?.config.series[0]?.data).toEqual([252, 251, 250]);
+    expect(second!.getComponent(ChartInsightProvider).props('perms')).toEqual({ canViewFinance: false });
+    expect(second!.get('.chart-insight-suggestion').text()).toContain('Suggestion');
+    setExplicitLocale('it-IT');
+    await flushPromises();
+    expect(second!.get('.chart-insight-suggestion').text()).toContain('Suggerimento');
+    await second!.findAll('.view-switch button')[1]!.trigger('click');
+    expect(second!.findComponent(ChartInsightProvider).exists()).toBe(false);
+    expect(first!.findComponent(ChartInsightProvider).exists()).toBe(true);
+    expect(second!.findAll('tbody tr').map(row => row.findAll('td')[1]?.text())).toEqual(['252', '251', '250']);
+  } finally {
+    wrapper.unmount();
+  }
 });

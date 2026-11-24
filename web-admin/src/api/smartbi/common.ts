@@ -448,6 +448,7 @@ export interface ChartConfig {
 export interface AnalysisResult {
   success: boolean;
   answer?: string;
+  blocks?: unknown;
   insights?: AIInsightData;
   kpis?: KPIData[];
   charts?: ChartConfig[];

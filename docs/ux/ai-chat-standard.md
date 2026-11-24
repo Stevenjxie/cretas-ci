@@ -139,7 +139,8 @@
 | `blocks.items` | 按序显示的块，`type` 为 `metrics`、`table`、`details` 或 `note` |
 | `metrics` | `items: [{label, display, context?}]`，至多 4 项。`display` 已格式化并带单位。`context` 可包含并列日期的前三项和总数 |
 | `table` | `columns: [{label, kind, unit?}]`，`kind` 为 `text`、`number` 或 `percent`。每行按列顺序返回字符串或 `{value, display}`。百分比的 `value` 是百分点数，如 `38` 表示 `38%`。根据数字列的 `unit` 渲染表头。数字右对齐并用等宽数字 |
-| `table` 的展示字段 | `rowCount` 为完整行数。超过 20 行时 `rows` 只有前 10 行。沿用有权限的现有导出入口获取完整结果。`initialView` 为 `table` 或 `chart`，适用于至少 3 点的时间序列。`tableCollapsed` 在时间序列超过 31 点时为真。图表存在时可提供图/表切换 |
+| `table.chartRowIndices` | 每个显示行在同一结果图表中的原始位置，从 0 起。消费端按此位置取图表原值，保留排序和截断后的行范围。显示名归一后相同仍按不同位置对应 |
+| `table` 的展示字段 | `rowCount` 为完整行数。分组按指标值降序，时间序列按时间升序。超过 20 行时 `previewRows` 为 10，否则等于 `rowCount`。`rows` 提供最多前 500 行，展开、复制和现有 Excel 导出均使用同一组授权行。超过 500 行时 `truncated: true`，界面与工作簿均注明只含前 500 行。`initialView` 为 `table` 或 `chart`，适用于至少 3 点的时间序列。`tableCollapsed` 在时间序列超过 31 点时为真。图表存在时可提供图/表切换，图视图展示该图对应的权限内分析 |
 | `details` | `kind: dates` 含 `title` 与 `items: [{label, values: string[]}]`。保存完整的并列日期。 `kind: calculation` 含 `title, fields, formula, filter, scope, dateRange?`，其中 `dateRange` 是两端 ISO 日期。 `kind: fields` 含 `title, fields, followUps?`，`followUps` 最多两项，每项为 `{label, question}` |
 | `note` | `{type: "note", text}`，用于日期范围或样本覆盖提示 |
 
