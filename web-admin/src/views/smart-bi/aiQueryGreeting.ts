@@ -1,3 +1,5 @@
+import { i18n } from '@/i18n';
+
 /**
  * AI 问答的问候语与快捷问题 (LSM-COSTBI 第 9 项)。
  *
@@ -64,9 +66,8 @@ export function quickQuestionsFor(businessDomain: BusinessDomain, fileDomain: st
 }
 
 export function buildWelcomeText(businessDomain: BusinessDomain, dataSourceLabel: string): string {
-  const sourceHint = dataSourceLabel
-    ? `\n\n当前${dataSourceLabel}`
-    : '\n\n提示：暂无上传数据，建议先在"数据分析"页面上传 Excel 文件。';
-  const scope = isRestaurantDomain(businessDomain) ? '销售、财务、库存' : '生产、成本、采购、库存';
-  return `您好！我是 SmartBI 智能助手，可以帮您分析${scope}等数据。您可以选择下方的分析模板快速开始，或直接输入问题。${sourceHint}`;
+  const { t } = i18n.global;
+  const scope = isRestaurantDomain(businessDomain) ? t('common.ask.welcomeRestaurant') : t('common.ask.welcomeFactory');
+  const hint = dataSourceLabel ? t('common.ask.welcomeSource', { label: dataSourceLabel }) : t('common.ask.welcomeNoSource');
+  return t('common.ask.welcome', { scope }) + '\n\n' + hint;
 }

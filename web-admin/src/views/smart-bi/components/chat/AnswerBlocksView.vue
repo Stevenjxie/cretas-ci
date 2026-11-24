@@ -118,7 +118,7 @@ async function copy(table: AnswerTable) {
         <p v-if="block.fields.length">{{ block.title }} · {{ block.fields.join(' · ') }}</p>
         <div v-if="block.followUps?.length" class="follow-ups">
           <UButton v-for="(item, i) in block.followUps" :key="i" variant="outline" color="neutral" :disabled="busy"
-            @click="emit('followUp', item)">{{ item.label }}</UButton>
+            :title="item.label" @click="emit('followUp', item)"><span class="follow-up-label">{{ item.label }}</span></UButton>
         </div>
       </div>
       <details v-else class="answer-details" :data-kind="block.kind">
@@ -139,10 +139,10 @@ async function copy(table: AnswerTable) {
 </template>
 
 <style scoped>
-.answer-blocks { display: grid; gap: 12px; min-width: 0; container-type: inline-size; font-size: 16px; line-height: 1.5; overflow-wrap: anywhere; }
+.answer-blocks { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; container-type: inline-size; font-size: 16px; line-height: 1.5; overflow-wrap: anywhere; }
 .answer-blocks p, .answer-blocks dl, .answer-blocks dd { margin: 0; }
 .conclusion strong, .metric-value { white-space: nowrap; font-variant-numeric: tabular-nums; }
-.metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 8px; }
+.metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(145px, calc((100% - 8px) / 2)), 1fr)); gap: 8px; }
 .metric, .record { padding: 10px 12px; border: 1px solid var(--ui-border); border-radius: 8px; }
 .metric dt, .subtle, .answer-details { color: var(--ui-text-muted); font-size: 13px; }
 .metric-value { font-size: 20px; font-weight: 650; }
@@ -150,9 +150,10 @@ async function copy(table: AnswerTable) {
 .table-actions, .view-switch, .data-actions, .follow-ups { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .table-actions { width: 100%; justify-content: flex-end; gap: 8px; }
 .view-switch { margin-inline-end: auto; }
-.table-actions :deep(button), .table-block > :deep(button), .follow-ups :deep(button) { min-height: 32px; font-size: 13px; }
-.follow-ups { margin-top: 8px; gap: 8px; }
-.follow-ups :deep(button) { max-width: 220px; white-space: normal; font-size: 16px; }
+.table-actions :deep(button), .table-block > :deep(button), .follow-ups :deep(button) { min-height: 40px; min-width: 40px; font-size: 13px; }
+.follow-ups { margin-top: 8px; gap: 8px; flex-wrap: nowrap; overflow-x: auto; padding: 3px; }
+.follow-ups :deep(button) { flex: 0 0 auto; max-width: 220px; font-size: 16px; }
+.follow-up-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .responsive-results, .table-block :deep(.message-chart) { width: 100%; min-width: 0; }
 .result-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 13px; text-align: start; }
 .result-table th, .result-table td { padding: 7px 8px; text-align: start; border-bottom: 1px solid var(--ui-border); }
@@ -163,13 +164,14 @@ async function copy(table: AnswerTable) {
 .record-list, .wide-desktop .result-table { display: none; }
 .wide-desktop .record-list { display: grid; gap: 8px; }
 .record > div { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; }
-.answer-details summary { width: fit-content; min-height: 32px; padding-block: 5px; cursor: pointer; }
+.answer-details summary { width: fit-content; min-height: 40px; padding-block: 9px; cursor: pointer; }
 .answer-details dl { display: grid; gap: 6px; }
 .answer-details dt { font-weight: 650; }
 @container (max-width: 420px) {
-  .metrics { grid-template-columns: 1fr; }
   .share-track, .wide-mobile .result-table { display: none; }
   .wide-mobile .record-list { display: grid; gap: 8px; }
+  .metric { min-width: 0; padding-inline: 8px; }
+  .metric-value { font-size: clamp(16px, 5.5cqi, 20px); white-space: normal; }
   .result-table th, .result-table td { padding-inline: 4px; }
 }
 </style>

@@ -415,7 +415,7 @@ describe('W2: 超时和失败说「没有执行任何写操作」', () => {
     const bodies = w.findAll('[data-testid="aiq-assistant-body"]');
     const last = bodies[bodies.length - 1].text();
     expect(last).toContain('分析服务暂时不可用'); // 对照: 原有的人话还在
-    expect(last).toContain('没有执行任何写操作');
+    expect(last).toContain('（没有执行任何写操作）');
   });
 
   it('Java 返回 FAILED: 文案含这句话; 返回 SUCCESS 的正常答案不带 (阴性对照)', async () => {

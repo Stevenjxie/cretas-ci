@@ -34,7 +34,7 @@ describe('quickQuestionsFor', () => {
 
 describe('buildWelcomeText', () => {
   it('names the current data source', () => {
-    expect(buildWelcomeText('FACTORY', '数据源：B.xlsx')).toContain('当前数据源：B.xlsx');
+    expect(buildWelcomeText('FACTORY', 'B.xlsx')).toContain('当前数据源：B.xlsx');
     expect(buildWelcomeText('FACTORY', '')).toContain('暂无上传数据');
   });
 
@@ -49,7 +49,7 @@ describe('AIQuery.vue wiring', () => {
 
   it('rewrites the welcome message when the data source label changes', () => {
     // 之前只在 onMounted 写一次, 切数据源后问候语仍是旧文件名
-    expect(src).toMatch(/watch\(dataSourceLabel,[\s\S]{0,200}id === 'welcome'[\s\S]{0,120}buildWelcomeMessage\(\)/);
+    expect(src).toMatch(/watch\(\[dataSourceLabel, locale\],[\s\S]{0,200}id === 'welcome'[\s\S]{0,120}buildWelcomeMessage\(\)/);
   });
 
   it('chooses quick questions by the tenant business domain', () => {

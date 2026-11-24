@@ -1,6 +1,6 @@
 <template>
   <el-tabs v-model="topTab" class="ai-explore-top-tabs">
-    <el-tab-pane label="传 Excel 分析" name="analysis">
+    <el-tab-pane :label="i18n.global.t('common.ask.uploadTab')" name="analysis">
   <div ref="rootRef" class="smart-bi-analysis">
     <el-card class="upload-card">
       <template #header>
@@ -400,7 +400,7 @@
     </el-card>
   </div>
     </el-tab-pane>
-    <el-tab-pane label="问数据 (AI)" name="query">
+    <el-tab-pane :label="i18n.global.t('common.ask.queryTab')" name="query">
       <AIQuery />
     </el-tab-pane>
   </el-tabs>
@@ -556,6 +556,7 @@ import { shouldDefaultToGold, pickDefaultBatchIndex } from './analysisGoldMode';
 // U2 — Chart Auto-Insight Tier 1 (replaces getChartMiniInsight)
 import { buildChartInsight } from './components/chartInsight';
 import { effectiveLocale } from '@/i18n/preferences';
+import { i18n } from '@/i18n';
 import type { ChartWithMeta, UserPermissions } from './components/chartInsight';
 import ChartInsight from './components/ChartInsight.vue';
 import { toDateString } from '@/utils/dateFormat';

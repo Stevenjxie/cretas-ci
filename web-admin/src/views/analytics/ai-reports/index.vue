@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
+import { i18n } from '@/i18n';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
 import { exportAIReport, generateAIReport, getAIReport, listAIReports } from '@/api/aiReports';
@@ -10,6 +11,7 @@ import { formatReportTime, renderReportMarkdown } from './reportMarkdown';
 import { markdownToPlainSummary } from '@/utils/markdownPlain';
 import type { AIReportDetail, AIReportSummary, OperatingReportType } from '@/api/aiReports';
 
+const { t } = i18n.global;
 const auth = useAuthStore();
 const permissions = usePermissionStore();
 const route = useRoute();
@@ -19,7 +21,7 @@ const report = ref<AIReportDetail | null>(null);
 const loading = ref(false);
 // 首次读取完成前不许显示「暂无报告」: 列表还没回来时空表格会把空态文字露在加载遮罩下面 (E13: 首次打开像没有报告, 刷新才出现)
 const loaded = ref(false);
-const emptyText = computed(() => (loading.value || !loaded.value) && !error.value ? '报告加载中…' : '暂无报告');
+const emptyText = computed(() => (loading.value || !loaded.value) && !error.value ? t('common.operatingReport.loading') : t('common.operatingReport.empty'));
 const generating = ref(false);
 const detailLoading = ref(false);
 const error = ref('');
@@ -36,22 +38,24 @@ const canGenerate = computed(() => auth.factoryType === 'FACTORY' && permissions
 const body = computed(() => report.value?.reportAnalysis ?? report.value?.analysis ?? '');
 let readEpoch = 0;
 let detailSequence = 0;
-const labels: Record<string, string> = { daily: '日报', weekly: '周报', monthly: '月报', batch: '批次报告', custom: '自定义报告' };
+const labels = computed<Record<string, string>>(() => ({
+  daily: t('common.operatingReport.daily'), weekly: t('common.operatingReport.weekly'), monthly: t('common.operatingReport.monthly'), batch: t('common.operatingReport.batch'), custom: t('common.operatingReport.custom'),
+}));
 const dateText = formatReportTime;
 const bodyHtml = computed(() => renderReportMarkdown(body.value));
 const localDate = (value: Date) => `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`;
 // 列表预览：摘要里常带 Markdown 标记（# ## - **），先转纯文本再取前 80 字。
 // 说明列里的取数时间是纳秒 ISO，先格式化为 YYYY-MM-DD HH:mm 再截断（复用详情页的 formatReportTime）。
 const stripReportTimes = (text?: string | null) => (text ? formatReportTime(text) : '');
-const summaryPreview = (row: AIReportSummary) => markdownToPlainSummary(stripReportTimes(row.failureReason || row.financialSummaryText || row.summaryText), 80) || '打开查看全文';
-const failureText = (failure: unknown) => failure instanceof Error ? failure.message : '报告加载失败，请重试。';
+const summaryPreview = (row: AIReportSummary) => markdownToPlainSummary(stripReportTimes(row.failureReason || row.financialSummaryText || row.summaryText), 80) || t('common.operatingReport.viewFull');
+const failureText = (failure: unknown) => failure instanceof Error ? failure.message : t('common.operatingReport.loadFailed');
 async function load() {
-  if (!factoryId.value) { error.value = '请先选择工厂。'; reports.value = []; return; }
+  if (!factoryId.value) { error.value = t('common.operatingReport.chooseFactory'); reports.value = []; return; }
   const epoch = readEpoch;
   loading.value = true; error.value = ''; reports.value = [];
   try {
     const response = await listAIReports(factoryId.value, filter.value || undefined);
-    if (!response.success || !response.data) throw new Error(response.message || '报告列表读取失败。');
+    if (!response.success || !response.data) throw new Error(response.message || t('common.operatingReport.listFailed'));
     if (epoch === readEpoch) { reports.value = response.data.reports; loaded.value = true; }
   } catch (failure) { if (epoch === readEpoch) { error.value = failureText(failure); loaded.value = true; } }
   finally { if (epoch === readEpoch) loading.value = false; }
@@ -64,7 +68,7 @@ async function openReport(id: number, updateRoute = true) {
   if (updateRoute) void router.push({ name: 'AnalyticsAIReportDetail', params: { reportId: id } });
   try {
     const response = await getAIReport(factoryId.value, id);
-    if (!response.success || !response.data) throw new Error(response.message || '报告详情读取失败。');
+    if (!response.success || !response.data) throw new Error(response.message || t('common.operatingReport.detailFailed'));
     if (epoch === readEpoch && sequence === detailSequence) report.value = response.data;
   } catch (failure) { if (epoch === readEpoch && sequence === detailSequence) detailError.value = failureText(failure); }
   finally { if (epoch === readEpoch && sequence === detailSequence) detailLoading.value = false; }
@@ -81,10 +85,10 @@ async function generate() {
   generating.value = true;
   try {
     const response = await generateAIReport(factoryId.value, generationType.value, localDate(start), localDate(end));
-    if (!response.success || !response.data) throw new Error(response.message || '报告生成请求失败。');
+    if (!response.success || !response.data) throw new Error(response.message || t('common.operatingReport.generateFailed'));
     await load();
-    if (response.data.generationStatus === 'FAILED') ElMessage.error(response.data.errorMessage || '生成失败，原因已保存在报告历史中。');
-    else ElMessage.success('报告已生成。');
+    if (response.data.generationStatus === 'FAILED') ElMessage.error(response.data.errorMessage || t('common.operatingReport.failedHistory'));
+    else ElMessage.success(t('common.operatingReport.success'));
     await openReport(response.data.reportId);
   } catch (failure) { ElMessage.error(failureText(failure)); }
   finally { generating.value = false; }
@@ -92,7 +96,7 @@ async function generate() {
 function download() {
   if (!body.value || !report.value) return;
   const url = URL.createObjectURL(new Blob([body.value], { type: 'text/markdown;charset=utf-8' }));
-  const anchor = document.createElement('a'); anchor.href = url; anchor.download = `经营报告-${report.value.reportId}.md`; anchor.click();
+  const anchor = document.createElement('a'); anchor.href = url; anchor.download = `${t('common.operatingReport.filename')}-${report.value.reportId}.md`; anchor.click();
   URL.revokeObjectURL(url);
 }
 const exporting = ref<ReportExportFormat | ''>('');
@@ -102,7 +106,7 @@ async function exportFile(format: ReportExportFormat) {
   try {
     const blob = await exportAIReport(factoryId.value, report.value.reportId, format);
     const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a'); anchor.href = url; anchor.download = `经营报告-${report.value.reportId}.${format}`; anchor.click();
+    const anchor = document.createElement('a'); anchor.href = url; anchor.download = `${t('common.operatingReport.filename')}-${report.value.reportId}.${format}`; anchor.click();
     URL.revokeObjectURL(url);
   } catch (failure) { ElMessage.error(failureText(failure)); }
   finally { exporting.value = ''; }
@@ -120,57 +124,89 @@ onMounted(() => { void load(); if (route.params.reportId) void openReport(Number
 <template>
   <section class="report-page">
     <header class="page-heading">
-      <div><h1>AI 经营报告</h1><p>按日、周、月查看销售、毛利、应收与存货，保留取数时间和缺失说明。</p></div>
-      <el-button :loading="loading" @click="load">刷新报告</el-button>
+      <div><h1>{{ t('common.operatingReport.title') }}</h1><p>{{ t('common.operatingReport.description') }}</p></div>
+      <el-button :loading="loading" @click="load">{{ t('common.operatingReport.refresh') }}</el-button>
     </header>
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
     <div class="report-toolbar">
-      <el-select v-model="filter" aria-label="报告类型" style="width: 140px">
-        <el-option label="全部报告" value="" /><el-option label="日报" value="daily" />
-        <el-option label="周报" value="weekly" /><el-option label="月报" value="monthly" />
+      <el-select v-model="filter" :aria-label="t('common.operatingReport.type')" :placeholder="t('common.operatingReport.all')" class="report-filter">
+        <el-option :label="t('common.operatingReport.all')" value="" /><el-option :label="t('common.operatingReport.daily')" value="daily" />
+        <el-option :label="t('common.operatingReport.weekly')" value="weekly" /><el-option :label="t('common.operatingReport.monthly')" value="monthly" />
       </el-select>
       <div v-if="canGenerate" class="generation-controls">
-        <el-select v-model="generationType" aria-label="生成报告类型" style="width: 120px">
-          <el-option label="生成日报" value="daily" /><el-option label="生成周报" value="weekly" /><el-option label="生成月报" value="monthly" />
+        <el-select v-model="generationType" :aria-label="t('common.operatingReport.generationType')" class="generation-type">
+          <el-option :label="t('common.operatingReport.generateDaily')" value="daily" /><el-option :label="t('common.operatingReport.generateWeekly')" value="weekly" /><el-option :label="t('common.operatingReport.generateMonthly')" value="monthly" />
         </el-select>
         <el-date-picker v-model="selectedDate" :type="generationType === 'monthly' ? 'month' : 'date'"
-          :placeholder="generationType === 'weekly' ? '选择周起始日' : '选择报告期间'" :clearable="false" />
-        <el-button type="primary" :loading="generating" @click="generate">生成报告</el-button>
+          :placeholder="generationType === 'weekly' ? t('common.operatingReport.weekStart') : t('common.operatingReport.selectPeriod')" :clearable="false" />
+        <el-button type="primary" :loading="generating" @click="generate">{{ t('common.operatingReport.generate') }}</el-button>
       </div>
     </div>
-    <el-table v-loading="loading" :data="reports" :empty-text="emptyText" @row-click="rowClick">
-      <el-table-column label="类型" width="100"><template #default="{ row }">{{ labels[row.reportType] || row.reportType }}</template></el-table-column>
-      <el-table-column label="报告期间" min-width="210"><template #default="{ row }">{{ row.periodStart || '—' }} 至 {{ row.periodEnd || '—' }}</template></el-table-column>
-      <el-table-column label="状态与说明" min-width="320"><template #default="{ row }">
-        <el-tag :type="row.generationStatus === 'FAILED' ? 'danger' : 'success'">{{ row.generationStatus === 'FAILED' ? '生成失败' : '已生成' }}</el-tag>
+    <el-table v-loading="loading" :data="reports" :empty-text="emptyText" :scrollbar-tabindex="0" scrollbar-always-on @row-click="rowClick">
+      <el-table-column :label="t('common.operatingReport.type')" width="144"><template #default="{ row }">{{ labels[row.reportType] || row.reportType }}</template></el-table-column>
+      <el-table-column :label="t('common.operatingReport.period')" min-width="210"><template #default="{ row }">{{ t('common.operatingReport.range', { start: row.periodStart || '—', end: row.periodEnd || '—' }) }}</template></el-table-column>
+      <el-table-column :label="t('common.operatingReport.status')" min-width="320"><template #default="{ row }">
+        <el-tag :type="row.generationStatus === 'FAILED' ? 'danger' : 'success'">{{ row.generationStatus === 'FAILED' ? t('common.operatingReport.failed') : t('common.operatingReport.generated') }}</el-tag>
         <p class="summary">{{ summaryPreview(row) }}</p>
       </template></el-table-column>
-      <el-table-column label="生成时间" width="180"><template #default="{ row }">{{ dateText(row.createdAt) }}</template></el-table-column>
-      <el-table-column width="100"><template #default="{ row }"><el-button link type="primary" @click.stop="openReport(row.id)">查看全文</el-button></template></el-table-column>
+      <el-table-column :label="t('common.operatingReport.createdAt')" width="180"><template #default="{ row }">{{ dateText(row.createdAt) }}</template></el-table-column>
+      <el-table-column width="152"><template #default="{ row }"><el-button link type="primary" @click.stop="openReport(row.id)">{{ t('common.operatingReport.view') }}</el-button></template></el-table-column>
     </el-table>
-    <el-dialog v-model="detailOpen" title="经营报告全文" width="min(960px, 95vw)" @closed="closeDetail">
+    <el-dialog v-model="detailOpen" class="operating-report-dialog" :title="t('common.operatingReport.detail')" width="min(960px, calc(100vw - 24px))" @closed="closeDetail">
       <div v-loading="detailLoading" class="detail-content">
         <el-alert v-if="detailError" :title="detailError" type="error" :closable="false" show-icon />
         <template v-if="report">
-          <p class="detail-time">生成时间：{{ dateText(report.generatedAt) }}</p>
-          <el-alert v-if="report.generationStatus === 'FAILED' || !report.success" title="生成失败" :description="report.errorMessage || '报告生成失败，请重新生成。'" type="error" :closable="false" show-icon />
+          <p class="detail-time">{{ t('common.operatingReport.createdAtValue', { date: dateText(report.generatedAt) }) }}</p>
+          <el-alert v-if="report.generationStatus === 'FAILED' || !report.success" :title="t('common.operatingReport.failed')" :description="report.errorMessage || t('common.operatingReport.failedDetail')" type="error" :closable="false" show-icon />
           <div class="report-body ai-answer-markdown" data-testid="report-body" v-html="bodyHtml" />
         </template>
       </div>
-      <template #footer><template v-if="body && report && report.success"><el-button type="primary" :loading="exporting === 'pdf'" @click="exportFile('pdf')">导出 PDF</el-button><el-button :loading="exporting === 'pptx'" @click="exportFile('pptx')">导出 PPT</el-button></template><el-button v-if="body" @click="download">下载文本（.md）</el-button><el-button @click="detailOpen = false">关闭</el-button></template>
+      <template #footer>
+        <div class="report-actions">
+          <template v-if="body && report && report.success">
+            <el-button type="primary" :loading="exporting === 'pdf'" @click="exportFile('pdf')">{{ t('common.operatingReport.exportPdf') }}</el-button>
+            <el-button :loading="exporting === 'pptx'" @click="exportFile('pptx')">{{ t('common.operatingReport.exportPpt') }}</el-button>
+          </template>
+          <el-button v-if="body" @click="download">{{ t('common.operatingReport.download') }}</el-button>
+          <el-button @click="detailOpen = false">{{ t('common.operatingReport.close') }}</el-button>
+        </div>
+      </template>
     </el-dialog>
   </section>
 </template>
 <style scoped>
-.report-page { padding: 24px; }
+.report-page { padding: 24px; min-width: 0; }
 .page-heading { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 24px; }
 h1 { margin: 0 0 8px; font-size: 24px; color: #172c3e; }
 .page-heading p, .detail-time { color: #657786; margin: 0; line-height: 1.6; }
-.report-toolbar, .generation-controls { display: flex; align-items: center; gap: 12px; }
-.report-toolbar { justify-content: space-between; flex-wrap: wrap; margin: 20px 0; }
+.report-toolbar, .generation-controls { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-width: 0; }
+.report-toolbar { justify-content: space-between; margin: 20px 0; }
+.report-filter { width: min(180px, 100%); }
+.generation-type { width: min(200px, 100%); }
+.generation-controls :deep(.el-date-editor) { max-width: 100%; }
+.report-page :deep(:is(.el-button, .el-select__wrapper, .el-date-editor)),
+.report-actions :deep(.el-button) { min-height: 40px; min-width: 40px; }
 .summary { white-space: pre-wrap; max-height: 72px; overflow: hidden; color: #526170; line-height: 1.5; }
 .detail-content { min-height: 100px; }
 .report-body :deep(h1), .report-body :deep(h2), .report-body :deep(h3) { color: #172c3e; }
 .report-body { color: #243746; background: #f7f9fa; padding: 20px; border-radius: 8px; }
-@media (max-width: 700px) { .page-heading, .generation-controls { align-items: stretch; flex-direction: column; } .report-page { padding: 16px; } }
+.report-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.report-actions :deep(.el-button) { margin: 0; }
+:global(.operating-report-dialog .el-dialog__headerbtn) { width: 44px; height: 44px; }
+:global(.operating-report-dialog .el-dialog__body) { overflow-y: auto; min-height: 0; }
+@media (max-width: 700px) {
+  .page-heading { align-items: flex-start; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+  .report-page { padding: 12px; }
+  .report-toolbar, .generation-controls { gap: 8px; }
+  .report-toolbar { margin-block: 12px; }
+  .report-body { padding: 12px; }
+  .report-body :deep(table) { display: block; max-width: 100%; overflow-x: auto; }
+  .report-body :deep(:is(th, td)) { min-width: 5rem; }
+  :global(.operating-report-dialog) {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100dvh - 24px);
+    margin-block: 12px;
+  }
+}
 </style>

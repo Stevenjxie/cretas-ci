@@ -46,7 +46,7 @@ import AiOperationCard from './components/chat/AiOperationCard.vue';
 import { buildBackendColumnLabels, resolveColumnLabel, columnMinWidth } from './components/chat/aiTableColumns';
 import { listFactoryTemplates, type FactoryTemplate } from '@/api/smartbi/materialized';
 import { getTemplateTitle } from './composables/useTemplateMap';
-import { ALL_DATA_SOURCE_ID, ALL_DATA_SOURCE_LABEL, onlyCompletedUploads, pickInitialDataSourceId } from './composables/useDataSourceSelect';
+import { ALL_DATA_SOURCE_ID, onlyCompletedUploads, pickInitialDataSourceId } from './composables/useDataSourceSelect';
 import { useBusinessMode } from '@/composables/useBusinessMode';
 import { buildWelcomeText, quickQuestionsFor } from './aiQueryGreeting';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -78,6 +78,7 @@ import {
 } from '@element-plus/icons-vue';
 import { renderAiMarkdown } from '@/utils/aiMarkdown';
 import echarts from '@/utils/echarts';
+import { CS_TOKENS } from '@/styles/csTokens';
 import { processEChartsOptions } from '@/utils/echarts-fmt';
 import { i18n } from '@/i18n';
 import { localeDate } from '@/i18n/format';
@@ -92,13 +93,15 @@ import { sanitizeCustomerAiText } from './components/chat/customerAiText';
 import { buildJavaIntentChartOption } from './components/chat/javaIntentChartAdapter';
 import { chooseAiQueryRoute } from './components/chat/aiQueryRoute';
 import { sanitizeFactoryAiText } from './components/chat/factoryAiText';
+import { fitCompactCategoryLabels, localizeAskChartTitle } from './components/chat/askChartLabels';
+import { askPromptLabel } from './components/chat/askPromptLabel';
 import FactoryAnalysisChat from './FactoryAnalysisChat.vue';
 import { markAnalysisUnhelpful } from '@/api/smartbi/analysis-feedback';
 import AnswerBlocksView from './components/chat/AnswerBlocksView.vue';
 import { answerTable, chartForAnswerTable, excelTableRows, parseAnswerBlocks, type AnswerBlocks, type AnswerTable, type FollowUp } from './components/chat/answerBlocks';
 
 const route = useRoute();
-const { t } = i18n.global;
+const { t, locale } = i18n.global;
 const authStore = useAuthStore();
 const permissionStore = usePermissionStore();
 const factoryId = computed(() => authStore.factoryId);
@@ -368,8 +371,8 @@ function messageExportLabel(msg: ChatMessage): string {
     && !msg.chartConfig?.option
     && !msg.charts?.length
     && !msg.table?.data?.length
-    ? '导出分析模板 (xlsx)'
-    : '导出数据 (xlsx)';
+    ? t('common.ask.exportTemplate')
+    : t('common.ask.exportData');
 }
 
 function chartOptionToRows(
@@ -449,14 +452,13 @@ async function exportMessageData(msg: ChatMessage, structured?: { table: AnswerT
       XLSX.utils.book_append_sheet(wb, ws, sheetName('分析数据模板', '分析数据模板'));
     }
     if (!wb.SheetNames.length) {
-      ElMessage({ message: '本条回答没有可导出的结构化数据', type: 'info' });
+      ElMessage({ message: t('common.ask.noExport'), type: 'info' });
       return;
     }
     const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
     XLSX.writeFile(wb, `${structured?.sheet ?? 'AI分析数据'}_${stamp}.xlsx`);
   } catch (e) {
-    const error = structured ? t('common.ask.answer.exportFailed')
-      : `导出失败: ${e instanceof Error ? e.message : String(e)}`;
+    const error = t('common.ask.answer.exportFailed');
     ElMessage({ message: error, type: 'error', duration: 0, showClose: true });
   }
 }
@@ -479,7 +481,7 @@ const hasUploadScope = computed<boolean>(() =>
 const dataSourceLabel = computed(() => {
   if (!selectedUploadId.value) return '';
   const item = dataSources.value.find(d => d.id === selectedUploadId.value);
-  return item ? `数据源：${item.fileName || item.originalFileName || `上传#${item.id}`}` : '';
+  return item ? (item.fileName || item.originalFileName || t('common.ask.upload', { id: item.id })) : '';
 });
 
 const chatHistory = ref<ChatMessage[]>([]);
@@ -750,8 +752,8 @@ const quickQuestions = computed<string[]>(() => {
   return pickDefaultQuickQuestions(domainQuestions, domain === 'default', authStore.factoryType);
 });
 const queryPlaceholder = computed(() => {
-  if (nl2sqlMode.value) return '输入数据查询，例如：各产品的销售额汇总';
-  return '输入您的问题（下拉有 40+ 模板秒回问题可选）';
+  if (nl2sqlMode.value) return t('common.ask.sqlPlaceholder');
+  return t('common.ask.placeholder');
 });
 
 function buildWelcomeMessage(): string {
@@ -759,7 +761,7 @@ function buildWelcomeMessage(): string {
 }
 
 // 问候语随数据源更新: 之前只在挂载时写一次, 切换数据源后仍显示旧文件名 (LSM-COSTBI 第 9 项)
-watch(dataSourceLabel, () => {
+watch([dataSourceLabel, locale], () => {
   const welcome = chatHistory.value.find(m => m.id === 'welcome');
   if (welcome) welcome.content = buildWelcomeMessage();
 });
@@ -836,7 +838,12 @@ async function loadRecommendTemplates() {
 function handleRecommendChip(t: FactoryTemplate) {
   if (isTyping.value) return;
   inputQuery.value = recommendChipLabel(t);
-  handleSendMessage();
+  void sendMessage(recommendationLabel(t));
+}
+
+function recommendationLabel(chip: FactoryTemplate): string {
+  const key = `common.ask.recommendation.${chip.code}`;
+  return i18n.global.te(key) ? t(key) : recommendChipLabel(chip);
 }
 
 // 分析模板系统
@@ -844,39 +851,31 @@ interface QueryTemplate {
   id: string;
   category: string;
   icon: string;
-  label: string;
-  description: string;
   query: string;
-  params?: { name: string; label: string; type: 'text' | 'select'; options?: string[] }[];
 }
 
-const templateCategories = [
-  { key: 'sales', label: '销售分析', icon: 'TrendCharts', color: '#2D8B57' },
-  { key: 'finance', label: '财务分析', icon: 'Money', color: '#67C23A' },
-  { key: 'cost', label: '成本分析', icon: 'PieChart', color: '#E6A23C' },
-  { key: 'comparison', label: '对比分析', icon: 'DataAnalysis', color: '#F56C6C' },
-];
+const templateCategories = ['sales', 'finance', 'cost', 'comparison'];
 
 const queryTemplates: QueryTemplate[] = [
   // 销售分析
-  { id: 't1', category: 'sales', icon: 'TrendCharts', label: '销售趋势分析', description: '按月度/季度展示销售额变化趋势', query: '分析销售额的月度变化趋势，标注增长和下降的关键月份' },
-  { id: 't2', category: 'sales', icon: 'Histogram', label: '产品销售排名', description: '各产品/品类的销售额排名对比', query: '按产品或品类统计销售额排名，找出TOP5和末位产品' },
-  { id: 't3', category: 'sales', icon: 'Location', label: '区域销售对比', description: '不同区域的销售业绩对比', query: '对比各区域的销售业绩，分析区域差异的原因' },
+  { id: 't1', category: 'sales', icon: 'TrendCharts', query: '分析销售额的月度变化趋势，标注增长和下降的关键月份' },
+  { id: 't2', category: 'sales', icon: 'Histogram', query: '按产品或品类统计销售额排名，找出TOP5和末位产品' },
+  { id: 't3', category: 'sales', icon: 'Location', query: '对比各区域的销售业绩，分析区域差异的原因' },
 
   // 财务分析
-  { id: 't4', category: 'finance', icon: 'Money', label: '毛利率分析', description: '各产品/业务线的毛利率对比', query: '计算并对比各产品线的毛利率，识别高利润和低利润业务' },
-  { id: 't5', category: 'finance', icon: 'Coin', label: '费用结构分析', description: '各项费用的占比和趋势', query: '分析各项费用（管理费用、销售费用、财务费用）的占比和变化趋势' },
-  { id: 't6', category: 'finance', icon: 'DataLine', label: '收入利润对比', description: '收入与利润的变化关系', query: '对比分析收入和利润的变化趋势，计算利润率变动' },
+  { id: 't4', category: 'finance', icon: 'Money', query: '计算并对比各产品线的毛利率，识别高利润和低利润业务' },
+  { id: 't5', category: 'finance', icon: 'Coin', query: '分析各项费用（管理费用、销售费用、财务费用）的占比和变化趋势' },
+  { id: 't6', category: 'finance', icon: 'DataLine', query: '对比分析收入和利润的变化趋势，计算利润率变动' },
 
   // 成本分析
-  { id: 't7', category: 'cost', icon: 'PieChart', label: '成本构成分析', description: '各项成本的占比分布', query: '分析成本构成，找出占比最大的成本项目和优化空间' },
-  { id: 't8', category: 'cost', icon: 'Warning', label: '异常值检测', description: '检测数据中的异常波动', query: '检测数据中的异常值和突变点，分析可能的原因' },
+  { id: 't7', category: 'cost', icon: 'PieChart', query: '分析成本构成，找出占比最大的成本项目和优化空间' },
+  { id: 't8', category: 'cost', icon: 'Warning', query: '检测数据中的异常值和突变点，分析可能的原因' },
 
   // 对比分析
-  { id: 't9', category: 'comparison', icon: 'Sort', label: '同比环比分析', description: '与去年同期/上期的对比', query: '进行同比和环比分析，识别增长和下降趋势' },
-  { id: 't10', category: 'comparison', icon: 'SetUp', label: '预算达成分析', description: '实际值与预算目标的对比', query: '对比实际业绩与预算目标，计算达成率和差异' },
-  { id: 't11', category: 'comparison', icon: 'DataAnalysis', label: '综合经营分析', description: '多维度经营指标综合分析', query: '综合分析收入、成本、利润、费用等关键经营指标，给出经营建议' },
-  { id: 't12', category: 'comparison', icon: 'Flag', label: '行业对标分析', description: '与行业平均水平对比', query: '将关键指标与食品加工行业平均水平对比，评估竞争力和改进方向' },
+  { id: 't9', category: 'comparison', icon: 'Sort', query: '进行同比和环比分析，识别增长和下降趋势' },
+  { id: 't10', category: 'comparison', icon: 'SetUp', query: '对比实际业绩与预算目标，计算达成率和差异' },
+  { id: 't11', category: 'comparison', icon: 'DataAnalysis', query: '综合分析收入、成本、利润、费用等关键经营指标，给出经营建议' },
+  { id: 't12', category: 'comparison', icon: 'Flag', query: '将关键指标与食品加工行业平均水平对比，评估竞争力和改进方向' },
 ];
 
 const selectedCategory = ref('');
@@ -889,7 +888,7 @@ const filteredTemplates = computed(() => {
 const useTemplate = (tpl: QueryTemplate) => {
   inputQuery.value = tpl.query;
   // Auto-send the template query
-  handleSendMessage();
+  void sendMessage(t(`common.ask.template.${tpl.id}.label`));
 };
 
 // Fix 3 (Apr 23 2026): deep-analysis CTA handlers. Both just feed a
@@ -939,7 +938,7 @@ function relatedFollowups(templateCode?: string): string[] {
 function triggerRelatedFollowup(query: string, ownerActionScenario?: string) {
   inputQuery.value = query;
   pendingOwnerActionScenario.value = ownerActionScenario || '';
-  handleSendMessage();
+  void sendMessage(askPromptLabel(query));
 }
 
 async function sendFeedback(msg: ChatMessage, value: 1 | -1) {
@@ -952,9 +951,9 @@ async function sendFeedback(msg: ChatMessage, value: 1 | -1) {
   msg.feedbackValue = value;  // optimistic
   let comment: string | undefined;
   if (value === -1 && (msg.logId || msg.feedbackTarget)) {
-    const result = await ElMessageBox.prompt('说一下哪里不准确? (可选)', '反馈', {
-      confirmButtonText: '提交',
-      cancelButtonText: '取消',
+    const result = await ElMessageBox.prompt(t('common.ask.feedbackPrompt'), t('common.ask.feedbackTitle'), {
+      confirmButtonText: t('common.ask.feedbackSubmit'),
+      cancelButtonText: t('common.ask.feedbackCancel'),
       inputValidator: () => true,
     }).catch((): null => null);
     if (result === null) {
@@ -982,9 +981,9 @@ async function sendFeedback(msg: ChatMessage, value: 1 | -1) {
   }
   if (!ok) {
     msg.feedbackValue = prevValue;
-    ElMessage.warning('反馈提交失败, 请稍后重试');
+    ElMessage.warning(t('common.ask.feedbackFailed'));
   } else {
- ElMessage.success(value === 1 ? '感谢反馈 ' : '已记录, 我们会改进');
+    ElMessage.success(value === 1 ? t('common.ask.feedbackThanks') : t('common.ask.feedbackRecorded'));
   }
   msg.feedbackPending = false;
 }
@@ -1002,14 +1001,10 @@ const sseRetryVisible = ref(false);
  * AI 对话标准 W2 / H5: 超时和失败的文案必须明确说「没有执行任何写操作」
  * (用户在对话里发的可能是写请求, 超时 / 失败后最怕的是不知道「到底办没办」)。
  */
-// 餐饮租户不在本次标准范围内: 文案保持原样 (withNoWriteNote 原样返回, 超时文案用旧句)。
-const NO_WRITE_NOTE = '没有执行任何写操作';
-const SSE_TIMEOUT_TEXT_LEGACY = '连接超时，服务响应较慢。';
-const SSE_TIMEOUT_TEXT_STD = `连接超时，服务响应较慢（${NO_WRITE_NOTE}）。可以点「重新提问」再试一次。`;
-const sseTimeoutText = computed(() => SSE_TIMEOUT_TEXT_STD);
+const sseTimeoutText = computed(() => t('common.ask.timeout'));
 function withNoWriteNote(text: string): string {
-  if (text.includes(NO_WRITE_NOTE)) return text;
-  return `${text}（${NO_WRITE_NOTE}）`;
+  const note = t('common.ask.noWrite');
+  return text.includes(note) ? text : text + t('common.ask.noWriteSuffix', { note });
 }
 let sseWarningTimer: ReturnType<typeof setTimeout> | null = null;
 let sseRetryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1041,6 +1036,7 @@ function handleTruncatedRetry(message: ChatMessage) {
 
 // 图表实例缓存
 const chartInstances: Map<string, echarts.ECharts> = new Map();
+const refitChart = new WeakMap<echarts.ECharts, () => void>();
 
 // Container ref for ResizeObserver-based chart resize
 const pageRef = ref<HTMLElement>();
@@ -1145,8 +1141,12 @@ onUnmounted(() => {
 
 // ResizeObserver-based chart resize (also handles sidebar toggle)
 useChartResize(pageRef, () => {
-  chartInstances.forEach(chart => chart.resize());
+  chartInstances.forEach(chart => {
+    chart.resize();
+    refitChart.get(chart)?.();
+  });
 });
+watch(locale, () => chartInstances.forEach(chart => refitChart.get(chart)?.()));
 
 // Active stream controller (to cancel on new message or cleanup)
 let activeStreamController: AbortController | null = null;
@@ -1755,7 +1755,7 @@ async function sendMessage(displayLabel?: string) {
 
   // Route to NL2SQL handler if in SQL mode
   if (nl2sqlMode.value) {
-    return handleNL2SQLQuery(query);
+    return handleNL2SQLQuery(query, displayLabel);
   }
 
   // Cancel any in-flight stream
@@ -2057,7 +2057,7 @@ async function sendMessage(displayLabel?: string) {
 }
 
 // NL2SQL 查询处理
-async function handleNL2SQLQuery(query: string) {
+async function handleNL2SQLQuery(query: string, displayLabel?: string) {
   if (!selectedUploadId.value) {
     ElMessage.warning('SQL 直查要先在右上角选一张具体的数据表');
     return;
@@ -2067,7 +2067,8 @@ async function handleNL2SQLQuery(query: string) {
   chatHistory.value.push({
     id: `user-${Date.now()}`,
     role: 'user',
-    content: query,
+    content: displayLabel ?? query,
+    query: displayLabel ? query : undefined,
     timestamp: new Date()
   });
   inputQuery.value = '';
@@ -2151,10 +2152,10 @@ function setAnalysisContext(data: unknown[], fields: Array<{ original: string; s
 
 // Format data source label with sheet name and row count
 function formatDataSourceLabel(ds: UploadHistoryItem): string {
-  const name = ds.fileName || `上传#${ds.id}`;
+  const name = ds.fileName || t('common.ask.upload', { id: ds.id });
   const parts = [name];
   if (ds.sheetName) parts.push(ds.sheetName);
-  if (ds.rowCount) parts.push(`${ds.rowCount}行`);
+  if (ds.rowCount) parts.push(t('common.ask.count', { count: ds.rowCount }));
   return parts.join(' · ');
 }
 
@@ -2169,18 +2170,39 @@ defineExpose({ setAnalysisContext, inputQuery, handleSendMessage, chatHistory, a
 // other). Applied to EVERY rendered option so both Python templates and gold
 // tools render clean inside the fixed-height chart container — no re-
 // materialization needed. Mutates `opt` in place.
-function normalizeChartLayout(opt: Record<string, unknown>, structured?: { conclusion: string; width: number }): void {
+function normalizeChartLayout(opt: Record<string, unknown>, width: number, conclusion?: string): void {
   if (!opt || typeof opt !== 'object') return;
-  const titleObj = opt.title as { text?: string } | undefined;
+  const titleObj = opt.title as {
+    text?: string; subtext?: string; show?: boolean;
+    textStyle?: Record<string, unknown>; subtextStyle?: Record<string, unknown>;
+  } | undefined;
   const title = typeof titleObj?.text === 'string' ? titleObj.text.trim() : undefined;
-  if (structured && title && structured.conclusion.includes(title.replace(/[。.!?！？]+$/, ''))) {
-    opt.title = { ...titleObj, show: false };
+  const structured = conclusion !== undefined;
+  const compact = width <= 420;
+  const plotWidth = Math.max(1, width - 32);
+  if (titleObj && title) {
+    if (conclusion?.includes(title.replace(/[。.!?！？]+$/, ''))) titleObj.show = false;
+    else if (!Array.isArray(opt.series) || !opt.series.some(series => series?.name === title)) {
+      titleObj.text = localizeAskChartTitle(title);
+    }
+    if (compact) {
+      const fit = { width: plotWidth, overflow: 'break' };
+      Object.assign(titleObj, { left: 'center', top: 4,
+        textStyle: { ...titleObj.textStyle, ...fit, fontSize: 14, lineHeight: 18 },
+        subtextStyle: { ...titleObj.subtextStyle, ...fit, fontSize: 12, lineHeight: 16 } });
+    }
   }
-  const hasTitle = Boolean(title && (opt.title as { show?: boolean }).show !== false);
+  const hasTitle = Boolean(title && titleObj?.show !== false);
+  const textHeight = (text: string | undefined, font: string, lineHeight: number) => text
+    ? new echarts.graphic.Text({ style: { text, font, lineHeight, width: plotWidth, overflow: 'break' } }).getBoundingRect().height
+    : 0;
+  const titleHeight = compact && hasTitle && titleObj ? Math.max(42,
+    textHeight(titleObj.text, 'bold 14px sans-serif', 18) +
+    textHeight(titleObj.subtext, '12px sans-serif', 16) + 22) : 48;
   if (hasTitle && Array.isArray(opt.series) && opt.series.length === 1 && opt.series[0]?.type === 'pie') {
     // 饼图不使用 grid。把整个饼图及其外侧标签的布局区域放在标题与底部图例之间。
     const pie = opt.series[0];
-    pie.top = 48;
+    pie.top = compact ? titleHeight : 48;
     pie.bottom = typeof opt.legend === 'object' && opt.legend !== null ? 30 : 8;
     pie.center = ['50%', '50%'];
     return;
@@ -2192,13 +2214,14 @@ function normalizeChartLayout(opt: Record<string, unknown>, structured?: { concl
   if (grid.right == null) grid.right = '5%';
   // Leave vertical room for the title so it never overlaps the plot.
   if (grid.top == null) grid.top = hasTitle ? 62 : 28;
+  const yAxes = [opt.yAxis].flat().filter(axis => axis && typeof axis === 'object') as Record<string, unknown>[];
   // A value-axis `name` (e.g. "星级分") renders at the top-left and collides
   // with a centered title that already states the measure ("…(按 星级分)").
   // Drop the redundant axis name when a title is present.
   if (hasTitle) {
-    const ya = (Array.isArray(opt.yAxis) ? opt.yAxis[0] : opt.yAxis) as
-      Record<string, unknown> | undefined;
-    if (ya && typeof ya === 'object' && ya.name) ya.name = '';
+    for (const axis of yAxes) {
+      if (axis.name) axis.name = '';
+    }
   }
   if (Array.isArray(opt.series)) {
     for (const s of opt.series as Array<Record<string, unknown>>) {
@@ -2208,43 +2231,63 @@ function normalizeChartLayout(opt: Record<string, unknown>, structured?: { concl
     }
   }
 
-  // Long / many category labels on a horizontal (xAxis) category axis overlap
-  // when barely rotated. Rotate and let ECharts sample labels for the width.
-  // bottom room. Horizontal-bar charts (categories on yAxis) are untouched.
+  // Fit category labels to the plot, reserving space for both value axes when present.
   const xa = (Array.isArray(opt.xAxis) ? opt.xAxis[0] : opt.xAxis) as
     Record<string, unknown> | undefined;
+  let compactLabelBottom = 48;
   if (xa && xa.type === 'category' && Array.isArray(xa.data)) {
     const cats = xa.data as unknown[];
-    const longest = cats.reduce((m: number, c) => Math.max(m, String(c ?? '').length), 0);
     const al = (typeof xa.axisLabel === 'object' && xa.axisLabel
       ? xa.axisLabel : {}) as Record<string, unknown>;
-    al.interval = 'auto';
-    al.hideOverlap = true;
     xa.axisLabel = al;
-    if (structured) {
-      const longestPx = Math.max(...cats.map(label => Array.from(String(label ?? ''))
-        .reduce((width, char) => width + (/[^\x00-\x7f]/.test(char) ? 13 : /[MWmw]/.test(char) ? 11 : 7), 0)), 0);
-      const slotWidth = (structured.width - 78) / Math.max(cats.length, 1);
-      const horizontal = cats.length <= 8 && longestPx + 4 <= slotWidth;
-      Object.assign(al, { interval: horizontal ? 0 : 'auto', rotate: horizontal ? 0 : 40,
-        hideOverlap: !horizontal, width: horizontal ? undefined : 90, overflow: horizontal ? undefined : 'truncate' });
+    const labelSpace = width - (yAxes.length > 1 ? 108 : 78);
+    const longestPx = Math.max(...cats.map(label => Array.from(String(label ?? ''))
+      .reduce((total, char) => total + (/[^\x00-\x7f]/.test(char) ? 13 : /[MWmw]/.test(char) ? 11 : 7), 0)), 0);
+    const horizontal = longestPx + 4 <= labelSpace / Math.max(cats.length, 1);
+    Object.assign(al, { interval: horizontal && structured ? 0 : 'auto', rotate: horizontal ? 0 : 40,
+      hideOverlap: !structured || !horizontal, width: horizontal ? undefined : 90,
+      overflow: horizontal ? undefined : 'truncate' });
+    if (compact) {
+      const categoryNames = cats.map(category => String(
+        category && typeof category === 'object' && 'value' in category ? category.value : category ?? '',
+      ));
+      const fontFamily = typeof al.fontFamily === 'string' ? al.fontFamily : CS_TOKENS.fontFamily;
+      const { bottom, ...fit } = fitCompactCategoryLabels(categoryNames, labelSpace,
+        (text, fontSize) => echarts.format.getTextRect(text, `${fontSize}px ${fontFamily}`).width);
+      compactLabelBottom = bottom;
+      Object.assign(al, { ...fit, fontFamily, overflow: undefined, width: undefined, hideOverlap: false,
+        ...(cats.length <= 6 && { showMinLabel: true, showMaxLabel: true }) });
+    }
+    if (yAxes.length <= 1 && structured) {
       Object.assign(grid, { containLabel: false, outerBoundsMode: 'none', left: 62, right: 16,
         top: hasTitle ? 48 : 35, bottom: horizontal ? 42 : 76 });
-    } else if (cats.length > 4 || longest > 5) {
-      if (al.rotate == null || (typeof al.rotate === 'number' && al.rotate < 35)) {
-        al.rotate = (cats.length > 6 || longest > 7) ? 40 : 30;
-      }
-      if (al.fontSize == null) al.fontSize = 10;
-      if (al.width == null) { al.width = 84; al.overflow = 'truncate'; }
-      if (grid.bottom == null || grid.bottom === '3%') grid.bottom = 76;
     }
   }
-  const ya = (Array.isArray(opt.yAxis) ? opt.yAxis[0] : opt.yAxis) as Record<string, unknown> | undefined;
-  if (ya?.type === 'category') {
-    ya.axisLabel = { ...(ya.axisLabel as Record<string, unknown> | undefined), interval: 'auto', hideOverlap: true };
-  } else if (structured && ya) {
-    ya.splitNumber = 4;
-    ya.axisLabel = { ...(ya.axisLabel as Record<string, unknown> | undefined), hideOverlap: true };
+  for (const axis of yAxes) {
+    axis.axisLabel = { ...(axis.axisLabel as Record<string, unknown> | undefined), hideOverlap: true };
+    if (axis.type === 'category') {
+      Object.assign(axis.axisLabel as object, { interval: 'auto', ...(compact && { width: 100, overflow: 'truncate' }) });
+    } else if (structured || compact) axis.splitNumber = 4;
+  }
+  if (opt.xAxis || opt.yAxis) {
+    const legend = Array.isArray(opt.legend) ? opt.legend[0] : opt.legend;
+    const hasLegend = legend && typeof legend === 'object' && legend.show !== false && Array.isArray(opt.series) && opt.series.length > 1;
+    if (hasLegend) {
+      Object.assign(legend, { orient: 'horizontal', top: 'auto', bottom: 0, left: 'center' });
+      if (compact) Object.assign(legend, { type: 'scroll', left: 4, right: 4,
+        textStyle: { ...legend.textStyle, width: Math.max(20, Math.floor(plotWidth / 2) - 32), overflow: 'truncate' } });
+    }
+    const zoom = Array.isArray(opt.dataZoom) ? opt.dataZoom : [];
+    for (const slider of zoom) {
+      if (slider.type === 'slider' && (compact || hasLegend)) Object.assign(slider, { bottom: hasLegend ? 25 : 4, height: 16 });
+    }
+    const bottom = (hasLegend ? 26 : 4) + (zoom.some(slider => slider.type === 'slider') ? 20 : 0);
+    if (compact) {
+      grid.top = hasTitle ? titleHeight : 30;
+      grid.bottom = grid.containLabel ? bottom + 6 : bottom + compactLabelBottom;
+    } else if (hasLegend) {
+      grid.bottom = Math.max(typeof grid.bottom === 'number' ? grid.bottom : 0, bottom + 6);
+    }
   }
   opt.grid = grid;
 }
@@ -2278,9 +2321,19 @@ function renderChartFromConfig(messageId: string, chartConfig: ChartConfig, conc
     // ECharts throws "TypeError: f is not a function" when trying to call the
     // sentinel string as a formatter.
     if (chartConfig.option && typeof chartConfig.option === 'object') {
-      const resolvedOption = processEChartsOptions(chartConfig.option as Record<string, unknown>);
-      normalizeChartLayout(resolvedOption, conclusion === undefined ? undefined : { conclusion, width: chartDom.clientWidth });
-      chart.setOption(resolvedOption as echarts.EChartsOption);
+      let lastWidth = 0;
+      let lastLocale = '';
+      const fit = () => {
+        const width = chartDom.clientWidth || pageRef.value?.clientWidth || 768;
+        if (lastWidth === width && lastLocale === locale.value) return;
+        lastWidth = width;
+        lastLocale = locale.value;
+        const resolvedOption = processEChartsOptions(chartConfig.option as Record<string, unknown>);
+        normalizeChartLayout(resolvedOption, width, conclusion);
+        chart.setOption(resolvedOption as echarts.EChartsOption);
+      };
+      refitChart.set(chart, fit);
+      fit();
       return;
     }
 
@@ -2502,26 +2555,26 @@ function flushTypewriterImmediate() {
 // 处理快捷问题
 function handleQuickQuestion(question: string) {
   inputQuery.value = question;
-  handleSendMessage();
+  void sendMessage(askPromptLabel(question));
 }
 
 // 自动补全 — 从 autocompleteSuggestions 按 substring 过滤
 function fetchAutocomplete(
   queryString: string,
-  cb: (suggestions: { value: string }[]) => void,
+  cb: (suggestions: { value: string; query: string }[]) => void,
 ) {
   const q = (queryString || '').trim().toLowerCase();
   const list = autocompleteSuggestions
-    .filter((s) => !q || s.toLowerCase().includes(q))
-    .slice(0, 15)
-    .map((value) => ({ value }));
+    .map((query) => ({ value: askPromptLabel(query), query }))
+    .filter(item => !q || item.value.toLowerCase().includes(q) || item.query.toLowerCase().includes(q))
+    .slice(0, 15);
   cb(list);
 }
 
 // 选中建议后自动发送
-function handleSuggestionSelect(item: { value: string }) {
-  inputQuery.value = item.value;
-  handleSendMessage();
+function handleSuggestionSelect(item: { value: string; query: string }) {
+  inputQuery.value = item.query;
+  void sendMessage(item.value);
 }
 
 // 清空对话
@@ -2590,9 +2643,9 @@ async function handleCopyMessage(message: ChatMessage) {
   if (!text) return;
   try {
     await navigator.clipboard.writeText(text);
-    ElMessage.success('已复制');
+    ElMessage.success(t('common.ask.answer.copied'));
   } catch {
-    ElMessage.error('复制失败，请手动选中文字复制');
+    ElMessage.error(t('common.ask.copyFailed'));
   }
 }
 
@@ -2617,25 +2670,24 @@ function handleKeydown(event: KeyboardEvent) {
       <div class="header-left">
         <h1>
           <el-icon><ChatDotRound /></el-icon>
-          {{ 'AI 智能问答' }}
+          {{ t('common.ask.title') }}
         </h1>
         <div class="header-agent" data-testid="header-agent">
           <img class="header-agent-avatar" :src="agentAvatarSrc" alt="" width="32" height="32" />
-          <span class="header-agent-name">数字专员 · 数据分析</span>
+          <span class="header-agent-name">{{ t('common.ask.agent') }}</span>
         </div>
       </div>
       <div class="header-right">
         <el-select
           v-if="dataSources.length > 0 && !false"
           v-model="selectedUploadId"
-          placeholder="选择数据源"
-          size="small"
-          style="width: 280px; margin-right: 8px"
+          :placeholder="t('common.ask.sourceSelect')"
+          class="data-source-select"
         >
           <el-option
             v-if="!isRestaurantTenant"
             :key="ALL_DATA_SOURCE_ID"
-            :label="ALL_DATA_SOURCE_LABEL"
+            :label="t('common.ask.allData')"
             :value="ALL_DATA_SOURCE_ID"
             data-testid="ds-option-all"
           />
@@ -2650,19 +2702,19 @@ function handleKeydown(event: KeyboardEvent) {
             </el-tooltip>
           </el-option>
         </el-select>
-        <el-tooltip v-if="!false" content="SQL 直查：直接将问题转为 SQL 查询数据" placement="bottom">
+        <el-tooltip v-if="!false" :content="t('common.ask.sqlTooltip')" placement="bottom">
           <el-switch
             v-model="nl2sqlMode"
-            active-text="SQL 直查"
-            inactive-text="AI 分析"
-            style="margin-right: 12px"
+            :aria-label="t('common.ask.sql')"
+            :active-text="t('common.ask.sql')"
+            :inactive-text="t('common.ask.analysis')"
             :active-action-icon="Search"
             :inactive-action-icon="Cpu"
           />
         </el-tooltip>
-        <el-button :icon="Delete" @click="handleClearHistory">清空对话</el-button>
-        <el-tooltip content="开新会话: 下一句问题不引用前文上下文,但当前对话记录保留可见" placement="bottom">
-          <el-button :icon="ChatRound" @click="handleNewTopic">新话题</el-button>
+        <el-button :icon="Delete" @click="handleClearHistory">{{ t('common.ask.clear') }}</el-button>
+        <el-tooltip :content="t('common.ask.topicHint')" placement="bottom">
+          <el-button :icon="ChatRound" @click="handleNewTopic">{{ t('common.ask.topic') }}</el-button>
         </el-tooltip>
       </div>
     </div>
@@ -2672,10 +2724,10 @@ function handleKeydown(event: KeyboardEvent) {
     <div v-if="hasAnyWrite" class="ai-mode-tabs">
       <el-segmented
         v-model="activeAiTab"
-        :options="[{ label: '咨询', value: 'consult' }, { label: '操作', value: 'operate' }]"
+        :options="[{ label: t('common.ask.consult'), value: 'consult' }, { label: t('common.ask.operate'), value: 'operate' }]"
       />
       <span class="ai-mode-hint">
-        {{ activeAiTab === 'consult' ? '咨询模式：只查数据，不做修改' : '操作模式：可执行写操作，执行前需预览确认' }}
+        {{ activeAiTab === 'consult' ? t('common.ask.consultHint') : t('common.ask.operateHint') }}
       </span>
     </div>
     <div class="chat-container">
@@ -2702,7 +2754,7 @@ function handleKeydown(event: KeyboardEvent) {
           </div>
           <div class="message-content">
             <div v-if="false" class="message-header">
-              <span class="role-name">{{ message.role === 'user' ? '我' : 'AI 助手' }}</span>
+              <span class="role-name">{{ message.role === 'user' ? t('common.ask.me') : t('common.ask.assistant') }}</span>
               <span class="message-time">{{ formatTime(message.timestamp) }}</span>
             </div>
             <div class="message-body" :data-testid="message.role === 'assistant' ? 'aiq-assistant-body' : 'aiq-user-bubble'">
@@ -2722,23 +2774,23 @@ function handleKeydown(event: KeyboardEvent) {
                   :style="{ width: `${w}%` }"
                 ></span>
                 <div class="skeleton-caption">
-                  <span>{{ message.content || '正在思考...' }}</span>
+                  <span>{{ message.content || t('common.ask.thinking') }}</span>
                   <span v-if="sseWarningVisible && !sseRetryVisible" class="sse-warning-hint">
-                    <el-icon><Warning /></el-icon> 网络连接不稳定
+                    <el-icon><Warning /></el-icon> {{ t('common.ask.connection') }}
                   </span>
                 </div>
               </div>
               <div v-else-if="message.loading" class="loading-indicator">
                 <el-icon class="is-loading"><Loading /></el-icon>
-                <span>{{ message.content || '正在思考...' }}</span>
+                <span>{{ message.content || t('common.ask.thinking') }}</span>
                 <span v-if="sseWarningVisible && !sseRetryVisible" class="sse-warning-hint">
-                  <el-icon><Warning /></el-icon> 网络连接不稳定
+                  <el-icon><Warning /></el-icon> {{ t('common.ask.connection') }}
                 </span>
               </div>
               <!-- SSE retry button shown after 15s timeout -->
               <div v-if="sseRetryVisible && !message.loading && !message.streaming && message.content === sseTimeoutText" class="sse-retry-area" data-testid="aiq-timeout">
                 <span class="sse-retry-text">{{ message.content }}</span>
-                <el-button type="primary" :size="uiBtnSize" :icon="Refresh" @click="handleSseRetry">重新提问</el-button>
+                <el-button type="primary" :size="uiBtnSize" :icon="Refresh" @click="handleSseRetry">{{ t('common.ask.retry') }}</el-button>
               </div>
               <template v-else>
                 <!-- AI 读写分离: 咨询 tab 撞写意图 → 拦截卡 (前往操作页 / 只读提示) -->
@@ -2748,7 +2800,7 @@ function handleKeydown(event: KeyboardEvent) {
                 >
                   <div class="read-blocked-message">
                     <el-icon><Warning /></el-icon>
-                    {{ message.operationResponse?.message || '这是操作类请求，请切换到【操作】页处理。' }}
+                    {{ message.operationResponse?.message || t('common.ask.operationRequest') }}
                   </div>
                   <el-button
                     v-if="hasAnyWrite"
@@ -2756,8 +2808,8 @@ function handleKeydown(event: KeyboardEvent) {
                     :size="uiBtnSize"
                     class="read-blocked-jump"
                     @click="handleJumpToOperate(message)"
-                  >前往操作页</el-button>
-                  <div v-else class="read-blocked-readonly">您当前是只读账号，无法执行操作类请求</div>
+                  >{{ t('common.ask.goOperate') }}</el-button>
+                  <div v-else class="read-blocked-readonly">{{ t('common.ask.readOnly') }}</div>
                 </div>
                 <!-- AI 读写分离: 操作类状态 → 操作确认卡 (取代默认气泡) -->
                 <AiOperationCard
@@ -2806,7 +2858,7 @@ function handleKeydown(event: KeyboardEvent) {
                     :icon="Download"
                     :loading="message.downloadAttachment.downloading"
                     @click="handleAttachmentDownload(message)"
-                  >下载 Excel</el-button>
+                  >{{ t('common.ask.downloadExcel') }}</el-button>
                 </div>
 
                 <!-- D1 (Apr 26 2026): retry button when answer was truncated by 25s soft timeout -->
@@ -2817,7 +2869,7 @@ function handleKeydown(event: KeyboardEvent) {
                     :icon="Refresh"
                     plain
                     @click="handleTruncatedRetry(message)"
-                  >完整重试 (基于 25 秒截断,可换种问法)</el-button>
+                  >{{ t('common.ask.retryFull') }}</el-button>
                 </div>
 
                 <!-- P2 guardrail: warn when backend detected numeric hallucination -->
@@ -2835,7 +2887,7 @@ function handleKeydown(event: KeyboardEvent) {
                 <div v-if="message.insights && ((message.insights.positive?.items?.length ?? 0) > 0 || (message.insights.negative?.items?.length ?? 0) > 0 || (message.insights.suggestions?.items?.length ?? 0) > 0)" class="message-insights">
                   <AIInsightPanel
                     :insight="message.insights"
-                    title="AI 分析洞察"
+                    :title="t('common.ask.insights')"
                     :collapsible="true"
                     :default-expanded="true"
                   />
@@ -2843,9 +2895,9 @@ function handleKeydown(event: KeyboardEvent) {
 
                 <!-- 数据导出 (Sheet 7/20 客户建议: 图表数据可导出 xlsx 做高级分析) -->
                 <div v-if="!answerTable(message.blocks) && messageHasExportableData(message)" class="chart-export-row">
-                  <el-link type="primary" underline="never" @click="exportMessageData(message)">
+                  <el-button text type="primary" @click="exportMessageData(message)">
                     <el-icon style="margin-right: 4px"><Download /></el-icon>{{ messageExportLabel(message) }}
-                  </el-link>
+                  </el-button>
                 </div>
 
                 <!-- 图表展示 (only show if chart has proper ECharts option) -->
@@ -2875,7 +2927,7 @@ function handleKeydown(event: KeyboardEvent) {
                   v-if="message.source === 'restaurant_owner_action' && message.chartGuide"
                   class="owner-chart-guide"
                 >
-                  <strong>怎么看这几张图：</strong>{{ message.chartGuide }}
+                  <strong>{{ t('common.ask.chartGuideMany') }}</strong>{{ message.chartGuide }}
                 </div>
                 <template v-if="message.charts && message.charts.length">
                   <ChartInsightProvider
@@ -2900,11 +2952,11 @@ function handleKeydown(event: KeyboardEvent) {
                     @click="message.depthExpanded = !message.depthExpanded"
                   >
                     <el-icon><QuestionFilled /></el-icon>
-                    {{ message.depthExpanded ? '收起说明' : '字段说明 / 怎么看这张图' }}
+                    {{ message.depthExpanded ? t('common.ask.hideGuide') : t('common.ask.showGuide') }}
                   </el-link>
                   <div v-show="message.depthExpanded" class="depth-content">
                     <div v-if="message.chartGuide" class="depth-chart-guide">
-                      <strong>怎么看这张图：</strong>{{ message.chartGuide }}
+                      <strong>{{ t('common.ask.chartGuide') }}</strong>{{ message.chartGuide }}
                     </div>
                     <dl v-if="message.glossary && Object.keys(message.glossary).length > 0" class="depth-glossary">
                       <template v-for="(def, term) in message.glossary" :key="term">
@@ -2925,14 +2977,14 @@ function handleKeydown(event: KeyboardEvent) {
                         {{ message.sqlResult.intent || 'QUERY' }}
                       </el-tag>
                       <span v-if="message.sqlResult.confidence" class="sql-confidence" data-testid="aiq-sql-confidence">
-                        置信度 {{ (message.sqlResult.confidence * 100).toFixed(0) }}%
+                        {{ t('common.ask.confidence', { value: (message.sqlResult.confidence * 100).toFixed(0) }) }}
                       </span>
                       <span v-if="message.sqlResult.executionTimeMs" class="sql-time" data-testid="aiq-sql-time">
                         {{ message.sqlResult.executionTimeMs }}ms
                       </span>
                     </template>
                     <span v-if="message.sqlResult.rowCount != null" class="sql-rows" data-testid="aiq-sql-rows">
-                      共 {{ message.sqlResult.rowCount }} 行
+                      {{ t('common.ask.count', { count: message.sqlResult.rowCount }) }}
                     </span>
                   </div>
                   <template v-if="aiDebug">
@@ -2949,7 +3001,7 @@ function handleKeydown(event: KeyboardEvent) {
 
                 <!-- 表格展示: 一列都不隐藏 (V3 只换表头文字); ≤ 8 列自适应列宽不横滚 (G1) -->
                 <div v-if="message.table" class="message-table" data-testid="aiq-table">
-                  <el-table :data="message.table.data" stripe border size="small" max-height="400">
+                  <el-table :data="message.table.data" stripe border size="small" max-height="400" :scrollbar-tabindex="0">
                     <el-table-column
                       v-for="col in message.table.columns"
                       :key="col"
@@ -2976,14 +3028,14 @@ function handleKeydown(event: KeyboardEvent) {
                     :icon="ChatDotRound"
                     @click="triggerDeepAnalysis(message)"
                   >
-                    深入分析 / 为什么这样
+                    {{ t('common.ask.deepDive') }}
                   </el-button>
                   <el-button
                     :size="uiBtnSize"
                     plain
                     @click="triggerImprovementSuggestions(message)"
                   >
-                    给出改进建议
+                    {{ t('common.ask.improvements') }}
                   </el-button>
                 </div>
 
@@ -2992,7 +3044,7 @@ function handleKeydown(event: KeyboardEvent) {
                   v-if="message.role === 'assistant' && !message.loading && !message.streaming && message.source === 'materialized_cache' && relatedFollowups(message.templateCode).length > 0"
                   class="message-related-followups"
                 >
-                  <span class="related-label">相关追问:</span>
+                  <span class="related-label">{{ t('common.ask.related') }}</span>
                   <el-button
                     v-for="(q, i) in relatedFollowups(message.templateCode)"
                     :key="i"
@@ -3002,7 +3054,7 @@ function handleKeydown(event: KeyboardEvent) {
                     round
                     @click="triggerRelatedFollowup(q)"
                   >
-                    {{ q }}
+                    {{ askPromptLabel(q) }}
                   </el-button>
                 </div>
 
@@ -3013,7 +3065,7 @@ function handleKeydown(event: KeyboardEvent) {
                   v-if="message.role === 'assistant' && !message.loading && !message.streaming && (message.suggestedFollowups?.length ?? 0) > 0"
                   class="message-related-followups"
                 >
-                  <span class="related-label">继续追问:</span>
+                  <span class="related-label">{{ t('common.ask.followUp') }}</span>
                   <el-button
                     v-for="(f, i) in message.suggestedFollowups"
                     :key="i"
@@ -3050,26 +3102,26 @@ function handleKeydown(event: KeyboardEvent) {
                   v-if="message.role === 'assistant' && !message.loading && !message.streaming && (message.logId || message.feedbackTarget || message.cacheToken)"
                   class="message-feedback"
                 >
-                  <span class="feedback-label">这个回答有用吗?</span>
+                  <span class="feedback-label">{{ t('common.ask.feedback') }}</span>
                   <el-button
                     v-if="message.logId || message.feedbackTarget"
                     :size="uiBtnSize"
                     :type="message.feedbackValue === 1 ? 'success' : 'default'"
                     plain
                     @click="sendFeedback(message, 1)"
- > 有用</el-button>
+ > {{ t('common.ask.helpful') }}</el-button>
                   <el-button
                     :size="uiBtnSize"
                     :type="message.feedbackValue === -1 ? 'danger' : 'default'"
                     plain
                     @click="sendFeedback(message, -1)"
- > 不准确</el-button>
+ > {{ t('common.ask.inaccurate') }}</el-button>
                 </div>
               </template>
             </div>
             <!-- N2: 悬停 (或键盘聚焦) 时出现「复制」; 助手和用户消息都有 -->
             <div v-if="!false && !message.loading && !message.streaming && message.content" class="message-actions">
-              <el-button text :size="uiBtnSize" data-testid="aiq-copy" @click="handleCopyMessage(message)">复制</el-button>
+              <el-button text :size="uiBtnSize" data-testid="aiq-copy" @click="handleCopyMessage(message)">{{ t('common.ask.answer.copy') }}</el-button>
             </div>
           </div>
         </div>
@@ -3077,20 +3129,20 @@ function handleKeydown(event: KeyboardEvent) {
         <!-- Template section - shown when only welcome message exists (no real conversation) -->
         <div v-if="chatHistory.length <= 1 && !false" class="template-section">
           <h3 class="template-title">
-            <el-icon><Cpu /></el-icon> 选择分析模板
+            <el-icon><Cpu /></el-icon> {{ t('common.ask.templateSelect') }}
           </h3>
 
           <!-- Category tabs -->
           <div class="template-categories">
             <el-button
               v-for="cat in templateCategories"
-              :key="cat.key"
-              :type="selectedCategory === cat.key ? 'primary' : 'default'"
+              :key="cat"
+              :type="selectedCategory === cat ? 'primary' : 'default'"
               :size="uiBtnSize"
               round
-              @click="selectedCategory = selectedCategory === cat.key ? '' : cat.key"
+              @click="selectedCategory = selectedCategory === cat ? '' : cat"
             >
-              {{ cat.label }}
+              {{ t(`common.ask.category.${cat}`) }}
             </el-button>
             <el-button
               v-if="selectedCategory"
@@ -3098,24 +3150,25 @@ function handleKeydown(event: KeyboardEvent) {
               text
               @click="selectedCategory = ''"
             >
-              全部
+              {{ t('common.ask.allTemplates') }}
             </el-button>
           </div>
 
           <!-- Template cards grid -->
           <div class="template-grid">
-            <div
+            <button
               v-for="tpl in filteredTemplates"
               :key="tpl.id"
+              type="button"
               class="template-card"
               @click="useTemplate(tpl)"
             >
               <div class="template-card-header">
                 <el-icon :size="20"><component :is="tpl.icon" /></el-icon>
-                <span class="template-label">{{ tpl.label }}</span>
+                <span class="template-label">{{ t(`common.ask.template.${tpl.id}.label`) }}</span>
               </div>
-              <p class="template-desc">{{ tpl.description }}</p>
-            </div>
+              <p class="template-desc">{{ t(`common.ask.template.${tpl.id}.description`) }}</p>
+            </button>
           </div>
         </div>
         </div><!-- /.chat-thread -->
@@ -3123,7 +3176,7 @@ function handleKeydown(event: KeyboardEvent) {
 
       <!-- 快捷问题 (hide when conversation has started to save space) -->
       <div v-if="chatHistory.length <= 2" class="quick-questions">
-        <span class="label">快捷问题:</span>
+        <span class="label">{{ t('common.ask.quick') }}</span>
         <div class="questions-list">
           <el-button
             v-for="(q, index) in quickQuestions"
@@ -3132,7 +3185,7 @@ function handleKeydown(event: KeyboardEvent) {
             round
             @click="handleQuickQuestion(q)"
           >
-            {{ q }}
+            {{ askPromptLabel(q) }}
           </el-button>
         </div>
       </div>
@@ -3146,9 +3199,7 @@ function handleKeydown(event: KeyboardEvent) {
           :size="false ? 'default' : 'large'"
           :fetch-suggestions="fetchAutocomplete"
           :placeholder="queryPlaceholder"
-          :aria-label="false
-            ? '工厂 AI 问题'
-            : 'AI 智能问答输入'"
+          :aria-label="t('common.ask.input')"
           :disabled="isTyping"
           :trigger-on-focus="true"
           popper-class="query-autocomplete-popper"
@@ -3161,7 +3212,7 @@ function handleKeydown(event: KeyboardEvent) {
             <div class="suggestion-item">
               <span class="suggestion-text">{{ item.value }}</span>
  <!-- 「秒回」是命中缓存的内部标记 (E1「快速响应」徽标同类): 业务用户不看, ?aiDebug=1 才显示; 餐饮保持原样 -->
- <span v-if="aiDebug || false" class="suggestion-tag"> 秒回</span>
+ <span v-if="aiDebug || false" class="suggestion-tag"> {{ t('common.ask.instant') }}</span>
             </div>
           </template>
         </el-autocomplete>
@@ -3172,7 +3223,7 @@ function handleKeydown(event: KeyboardEvent) {
           :disabled="!inputQuery.trim()"
           @click="handleSendMessage"
         >
-          发送
+          {{ t('common.ask.send') }}
         </el-button>
       </div>
 
@@ -3180,7 +3231,7 @@ function handleKeydown(event: KeyboardEvent) {
            直接命中物化缓存 (0 token, ~230ms). 仅在有已物化模板时展示. -->
       <div v-if="recommendChips.length > 0 && !false" class="recommend-area">
         <span class="recommend-label">
-          <el-icon><MagicStick /></el-icon> 猜你想问:
+          <el-icon><MagicStick /></el-icon> {{ t('common.ask.recommended') }}
         </span>
         <div class="recommend-chips">
           <el-button
@@ -3194,7 +3245,7 @@ function handleKeydown(event: KeyboardEvent) {
             :disabled="isTyping"
             @click="handleRecommendChip(chip)"
           >
-            {{ recommendChipLabel(chip) }}
+            {{ recommendationLabel(chip) }}
             <!-- 「已物化 N」是缓存命中数, 开发者遥测: 只有 ?aiDebug=1 才显示 -->
             <el-tag
               v-if="aiDebug && chip.materializationCount > 0"
@@ -3203,7 +3254,7 @@ function handleKeydown(event: KeyboardEvent) {
               :type="chip.isRecommended ? 'success' : 'info'"
               effect="plain"
               round
-            >已物化 {{ chip.materializationCount }}</el-tag>
+            >{{ t('common.ask.materialized', { count: chip.materializationCount }) }}</el-tag>
           </el-button>
         </div>
       </div>
@@ -3217,6 +3268,13 @@ function handleKeydown(event: KeyboardEvent) {
   height: calc(100vh - var(--header-height, 64px) - 80px);
   display: flex;
   flex-direction: column;
+  min-width: 0;
+}
+
+.ai-query-page :deep(:is(.el-button, .el-switch, .el-select__wrapper, .el-segmented__item)),
+.message-clarify-actions button {
+  min-width: 40px;
+  min-height: 40px;
 }
 
 .page-header {
@@ -3227,6 +3285,17 @@ function handleKeydown(event: KeyboardEvent) {
   flex-shrink: 0;
   flex-wrap: wrap;  // E1 Apr 17 2026: mobile 窄屏 header-left + header-right 换行, 避免标题被挤竖排
   gap: 8px;
+
+  .header-right {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .header-right :deep(.el-button + .el-button) { margin-inline-start: 0; }
+  .data-source-select { width: min(280px, 100%); }
 
   .header-agent {
     display: flex;
@@ -3405,17 +3474,9 @@ function handleKeydown(event: KeyboardEvent) {
       white-space: normal;
 
       // 客户反馈 (Sheet 7/21): 大小标题需颜色区分, 快速识别重点。
-      // 层级: h1/h2 主色+左侧强调条 (章节), h3 深灰加粗 (小节), 正文默认色。
       :deep(h1), :deep(h2), :deep(h3) { font-weight: 600; }
-      :deep(h1) {
+      :deep(h1), :deep(h2) {
         color: var(--el-color-primary, #2D8B57);
-        border-left: 3px solid var(--el-color-primary, #2D8B57);
-        padding-left: 8px;
-      }
-      :deep(h2) {
-        color: var(--el-color-primary, #2D8B57);
-        border-left: 3px solid var(--el-color-primary, #2D8B57);
-        padding-left: 8px;
       }
       :deep(h3) { color: var(--el-text-color-primary, #303133); }
       :deep(li) { margin: 0.15em 0; }
@@ -3515,15 +3576,11 @@ function handleKeydown(event: KeyboardEvent) {
     .chart-container {
       height: 250px;
       width: 100%;
-      min-width: 300px;
+      min-width: 0;
     }
 
     &.structured-chart {
       margin-top: 0;
-
-      :deep(.chart-insight-container) {
-        border-left: 0;
-      }
 
       :deep(:is(.chart-insight-loading, .chart-insight-implication, .chart-insight-suggestion, .feedback-ack)) {
         font-size: 13px;
@@ -3667,6 +3724,8 @@ function handleKeydown(event: KeyboardEvent) {
 
   .chat-message {
     gap: 0;
+
+    :deep(.chart-insight-container) { border-inline-start: 0; }
 
     .message-content {
       min-width: 0;
@@ -3924,6 +3983,7 @@ function handleKeydown(event: KeyboardEvent) {
 
   .query-autocomplete {
     flex: 1;
+    min-width: 0;
 
     :deep(.el-input__wrapper) {
       border-radius: 8px;
@@ -4013,6 +4073,7 @@ function handleKeydown(event: KeyboardEvent) {
 }
 
 .template-card {
+  text-align: start;
   padding: 16px;
   background: var(--el-bg-color, #fff);
   border: 1px solid var(--el-border-color-light, #e4e7ed);
@@ -4095,11 +4156,9 @@ function handleKeydown(event: KeyboardEvent) {
 @media (max-width: 768px) {
   .ai-query-page {
     padding: 12px;
-    height: calc(100vh - var(--header-height, 56px) - 24px);
+    height: calc(100dvh - var(--header-height, 56px) - 24px);
   }
 
-  // E1 Apr 17 2026: 窄屏 header 改纵向排 (标题在上, 数据源在下)
-  // 避免 "AI 智能问答" 4 字被容器挤到竖排 (用户截图 bug)
   .page-header {
     flex-direction: column;
     align-items: stretch;
@@ -4124,10 +4183,22 @@ function handleKeydown(event: KeyboardEvent) {
     }
   }
 
-  .quick-questions {
-    .questions-list {
-      max-height: 120px;
-      overflow-y: auto;
+  .quick-questions, .recommend-area {
+    padding: 4px 12px;
+    min-width: 0;
+
+    .questions-list, .recommend-chips {
+      display: flex;
+      flex-wrap: nowrap;
+      gap: 8px;
+      min-width: 0;
+      overflow-x: auto;
+      padding: 3px;
+    }
+
+    :deep(.el-button) {
+      flex: 0 0 auto;
+      margin-inline-start: 0;
     }
   }
 
@@ -4147,6 +4218,54 @@ function handleKeydown(event: KeyboardEvent) {
   }
 }
 
+@media (max-width: 540px) {
+  .ai-query-page {
+    height: auto;
+    min-height: calc(100dvh - var(--header-height, 56px) - 70px);
+  }
+
+  .page-header {
+    margin-bottom: 8px;
+    .header-agent { display: none; }
+    .data-source-select { width: 100%; }
+    .header-right { gap: 4px 8px; }
+    .header-right :deep(.el-button) { padding-inline: 8px; }
+    .header-right :deep(.el-switch__label:not(.is-active)) { display: none; }
+  }
+
+  .chat-history {
+    min-height: calc(55dvh + 1px);
+    padding: 12px 16px;
+    flex-basis: calc(55dvh + 1px);
+  }
+
+  .chat-container { overflow: clip; }
+  .input-area { gap: 8px; padding: 6px 12px; }
+  .input-area .el-button { padding-inline: 10px; }
+  .ai-mode-hint, .quick-questions .label, .recommend-area .recommend-label {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+
+  .chat-message .message-related-followups {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding: 3px;
+    :deep(.el-button) { flex: 0 0 auto; margin-inline-start: 0; }
+  }
+
+  .chat-history.ai-std .chat-message .message-actions { opacity: 1; }
+  .message-text.markdown-body :deep(table) {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+  .message-text.markdown-body :deep(:is(th, td)) { min-width: 5rem; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .quick-questions--restaurant .restaurant-primary-questions .el-button,
   .template-card { transition: none; }
@@ -4161,6 +4280,7 @@ function handleKeydown(event: KeyboardEvent) {
   align-items: center;
   gap: 12px;
   margin-bottom: 12px;
+  :deep(.el-segmented__item-label) { overflow: visible; }
 }
 
 .ai-mode-hint {
