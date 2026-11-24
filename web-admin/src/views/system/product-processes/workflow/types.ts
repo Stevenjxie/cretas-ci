@@ -366,6 +366,8 @@ export interface WorkflowBomAutomaticMapping {
 
 export interface WorkflowBomSyncIssue {
   code: string;
+  repairProductTypeId?: string | null;
+  repairActionLabel?: string | null;
   materialTypeId: string | null;
   materialName: string | null;
   processNodeId: string | null;

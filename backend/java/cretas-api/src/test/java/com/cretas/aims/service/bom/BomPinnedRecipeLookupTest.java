@@ -67,7 +67,7 @@ class BomPinnedRecipeLookupTest {
         recipes = mock(BomRecipeRepository.class);
         workflows = mock(ProductProcessWorkflowRepository.class);
         revisions = mock(ProductProcessWorkflowRevisionRepository.class);
-        service = new BomWorkflowRevisionService(recipes, workflows, revisions, null, null, null, null, null);
+        service = new BomWorkflowRevisionService(recipes, workflows, revisions, null, null, null, null, null, null);
 
         when(workflows.findByIdAndFactoryId(1L, F)).thenReturn(Optional.of(workflow(1L, F)));
         when(workflows.findByIdAndFactoryId(2L, F)).thenReturn(Optional.of(workflow(2L, F)));

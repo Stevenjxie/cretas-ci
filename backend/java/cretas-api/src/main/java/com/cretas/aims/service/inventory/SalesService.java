@@ -296,9 +296,7 @@ public interface SalesService {
 
     /**
      * POST /finished-goods/{id}/void — 软删除（设 deleted_at）.
-     * <p>前提：shippedQuantity == 0 AND reservedQuantity == 0，否则抛 409。
-     *
-     * @throws com.cretas.aims.exception.BusinessException 409 已有出库/预留记录
+     * <p>有出库、预留、抽样消耗或有效小结引用时返回 409。
      */
     void voidFinishedGoodsBatch(String factoryId, String batchId, Long operatorId);
 

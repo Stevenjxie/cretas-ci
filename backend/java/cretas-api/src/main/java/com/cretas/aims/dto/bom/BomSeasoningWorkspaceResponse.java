@@ -93,5 +93,13 @@ public class BomSeasoningWorkspaceResponse {
         private String code;
         private String message;
         private Long bindingId;
+        private String recipeId;
+        private String materialTypeId;
+        private String materialName;
+        private String workflowProcessNodeId;
+
+        public Anomaly(String code, String message, Long bindingId) {
+            this(code, message, bindingId, null, null, null, null);
+        }
     }
 }

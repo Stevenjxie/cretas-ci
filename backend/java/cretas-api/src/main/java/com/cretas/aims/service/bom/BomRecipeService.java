@@ -6,6 +6,7 @@ import com.cretas.aims.dto.bom.BomFamilyOutputCostingResponse;
 import com.cretas.aims.dto.bom.CreateBomRecipeRequest;
 import com.cretas.aims.dto.bom.UpdateBomFamilyOutputCostingRequest;
 import com.cretas.aims.dto.bom.UpdateBomRecipeRequest;
+import com.cretas.aims.dto.workflow.WorkflowBomSyncPreflightResponse.SyncIssue;
 import com.cretas.aims.entity.ProductProcessWorkflowRevision;
 import com.cretas.aims.entity.bom.BomRecipe;
 import com.cretas.aims.entity.bom.BomRecipeItem;
@@ -34,6 +35,9 @@ public interface BomRecipeService {
      * A non-null revision id is authoritative and may not fall back to another Workflow lineage.
      */
     BomRecipe ensureDraft(String factoryId, String productTypeId, Long workflowRevisionId);
+
+    BomRecipe ensureDraftForSeasoningRepair(
+            String factoryId, String productTypeId, Long workflowRevisionId, String workflowRevisionHash);
 
     /**
      * @param dropObsoleteInputs 用户已在界面上逐行看过并确认「旧工艺遗留的投入行可以丢」。
@@ -69,6 +73,9 @@ public interface BomRecipeService {
 
     /** Read-only reuse of activation contracts before adopting an exact-revision draft family. */
     void validateDraftForPublish(String factoryId, String recipeId, ProductProcessWorkflowRevision target);
+
+    /** Read-only assessment of retained BOM lines against an exact Workflow revision. */
+    List<SyncIssue> findRetainedCostIssues(String factoryId, BomRecipe recipe, Long targetRevisionId);
 
     /** 克隆为新版本草稿: source ACTIVE/ARCHIVED → 新 DRAFT recipe, version+1. */
     BomRecipe cloneRecipe(String factoryId, String recipeId);

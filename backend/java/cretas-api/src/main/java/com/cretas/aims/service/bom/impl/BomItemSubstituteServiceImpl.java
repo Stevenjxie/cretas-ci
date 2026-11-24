@@ -106,6 +106,23 @@ public class BomItemSubstituteServiceImpl implements BomItemSubstituteService {
             Long parentSeasoningItemId,
             List<BomSubstituteInput> substitutes) {
         lockDraftRecipe(factoryId, recipeId);
+        if (substitutes == null || substitutes.isEmpty()) {
+            if (parentSeasoningItemId == null) {
+                throw error(400, "工序辅料主项不能为空", "BOM_SUBSTITUTE_PARENT_REQUIRED");
+            }
+            BomSeasoningItem parent = entityManager.find(
+                    BomSeasoningItem.class, parentSeasoningItemId, LockModeType.PESSIMISTIC_WRITE);
+            if (parent == null) {
+                throw error(404, "工序辅料主项不存在", "BOM_SUBSTITUTE_PARENT_NOT_FOUND");
+            }
+            validateParentOwnership(factoryId, recipeId, parent.getFactoryId(), parent.getRecipeId());
+            List<BomItemSubstitute> existing = seasoningRelations(factoryId, recipeId, parentSeasoningItemId);
+            if (!existing.isEmpty()) {
+                existing.forEach(BomItemSubstitute::softDelete);
+                repository.saveAllAndFlush(existing);
+            }
+            return List.of();
+        }
         ParentContext parent = ownedSeasoningItem(factoryId, recipeId, parentSeasoningItemId, true);
         return replace(parent, substitutes);
     }
@@ -160,23 +177,41 @@ public class BomItemSubstituteServiceImpl implements BomItemSubstituteService {
             String sourceRecipeId,
             String targetRecipeId,
             Long parentRecipeItemId) {
-        if (Objects.equals(sourceRecipeId, targetRecipeId)) {
-            return;
-        }
+        if (Objects.equals(sourceRecipeId, targetRecipeId)) return;
+        reassignRelations(factoryId, sourceRecipeId, targetRecipeId,
+                recipeId -> recipeRelations(factoryId, recipeId, parentRecipeItemId), relation -> {});
+    }
+
+    @Override
+    @Transactional
+    public void rebindSeasoningItemRelations(
+            String factoryId, String sourceRecipeId, String targetRecipeId,
+            Long parentSeasoningItemId, String workflowProcessNodeId, String workProcessId) {
+        reassignRelations(factoryId, sourceRecipeId, targetRecipeId,
+                recipeId -> seasoningRelations(factoryId, recipeId, parentSeasoningItemId),
+                relation -> {
+                    relation.setWorkflowProcessNodeIdSnapshot(workflowProcessNodeId);
+                    relation.setWorkProcessIdSnapshot(workProcessId);
+                });
+    }
+
+    private void reassignRelations(String factoryId, String sourceRecipeId, String targetRecipeId,
+                                   java.util.function.Function<String, List<BomItemSubstitute>> loadRelations,
+                                   java.util.function.Consumer<BomItemSubstitute> updateSnapshot) {
         lockCloneRecipes(factoryId, sourceRecipeId, targetRecipeId);
-        List<BomItemSubstitute> relations =
-                recipeRelations(factoryId, sourceRecipeId, parentRecipeItemId);
+        List<BomItemSubstitute> relations = loadRelations.apply(sourceRecipeId);
         if (relations.isEmpty()) {
             return;
         }
-        List<BomItemSubstitute> targetRelations =
-                recipeRelations(factoryId, targetRecipeId, parentRecipeItemId);
-        if (!targetRelations.isEmpty()) {
+        if (!Objects.equals(sourceRecipeId, targetRecipeId) && !loadRelations.apply(targetRecipeId).isEmpty()) {
             throw error(409,
                     "目标 BOM 已存在该主项的替代关系，不能自动迁移",
                     "BOM_SUBSTITUTE_REASSIGN_TARGET_CONFLICT");
         }
-        relations.forEach(relation -> relation.setRecipeId(targetRecipeId));
+        for (BomItemSubstitute relation : relations) {
+            relation.setRecipeId(targetRecipeId);
+            updateSnapshot.accept(relation);
+        }
         repository.saveAllAndFlush(relations);
     }
 
@@ -434,19 +469,41 @@ public class BomItemSubstituteServiceImpl implements BomItemSubstituteService {
         }
         all.addAll(proposed);
 
+        if (hasSubstitutionCycle(all)) {
+            throw error(409,
+                    "替代关系形成循环，请调整主项与替代物料",
+                    "BOM_SUBSTITUTE_CYCLE");
+        }
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<String> findSubstituteCycleProducts(
+            String factoryId, Map<String, String> productByRecipe, Map<Long, String> newProductBySeasoningItem) {
+        Map<String, List<BomItemSubstitute>> relationsByProduct = new java.util.TreeMap<>();
+        productByRecipe.forEach((recipeId, productId) -> {
+            for (BomItemSubstitute relation : repository.findByFactoryIdAndRecipeIdOrderByCreatedAtAsc(factoryId, recipeId)) {
+                Long seasoningId = relation.getParentSeasoningItemId();
+                String targetProduct = seasoningId == null ? productId
+                        : newProductBySeasoningItem.getOrDefault(seasoningId, productId);
+                relationsByProduct.computeIfAbsent(targetProduct, ignored -> new ArrayList<>()).add(relation);
+            }
+        });
+        return relationsByProduct.entrySet().stream()
+                .filter(entry -> hasSubstitutionCycle(entry.getValue())).map(Map.Entry::getKey).toList();
+    }
+
+    private boolean hasSubstitutionCycle(List<BomItemSubstitute> relations) {
         Map<String, Set<String>> graph = new HashMap<>();
-        for (BomItemSubstitute relation : all) {
+        for (BomItemSubstitute relation : relations) {
             graph.computeIfAbsent(relation.getParentMaterialTypeIdSnapshot(), ignored -> new HashSet<>())
                     .add(relation.getSubstituteMaterialTypeId());
         }
         Map<String, Integer> state = new HashMap<>();
         for (String node : graph.keySet()) {
-            if (hasCycle(node, graph, state)) {
-                throw error(409,
-                        "替代关系形成循环，请调整主项与替代物料",
-                        "BOM_SUBSTITUTE_CYCLE");
-            }
+            if (hasCycle(node, graph, state)) return true;
         }
+        return false;
     }
 
     private boolean hasCycle(String node, Map<String, Set<String>> graph, Map<String, Integer> state) {

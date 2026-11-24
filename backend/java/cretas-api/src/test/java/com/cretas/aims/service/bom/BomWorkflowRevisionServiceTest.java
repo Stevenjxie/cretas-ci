@@ -68,7 +68,7 @@ class BomWorkflowRevisionServiceTest {
         snapshotService = new WorkflowRevisionSnapshotService(
                 revisionRepository, recipeRepository, validator, objectMapper);
         service = new BomWorkflowRevisionService(recipeRepository, workflowRepository, revisionRepository,
-                activationRepository, validator, catalogValidator, snapshotService, objectMapper);
+                activationRepository, validator, catalogValidator, snapshotService, objectMapper, null);
     }
 
     @Test
@@ -424,7 +424,7 @@ class BomWorkflowRevisionServiceTest {
     }
 
     @Test
-    void publishGateExplainsHowToUpgradeAnActiveBomPinnedToAnOlderRevision() throws Exception {
+    void publishGatePointsToTheWorkflowCanvasActionForAnOlderBomRevision() throws Exception {
         ProductProcessWorkflowRevision revision = revision(oneToOne());
         when(recipeRepository.findByFactoryIdAndWorkflowRevisionIdAndStatusOrderByProductTypeIdAsc(
                 FACTORY, revision.getId(), BomRecipe.Status.ACTIVE)).thenReturn(List.of());
@@ -433,7 +433,9 @@ class BomWorkflowRevisionServiceTest {
                 () -> service.requireActiveBomPinsRevision(FACTORY, PRODUCT, revision));
 
         assertEquals("WORKFLOW_ACTIVE_BOM_REVISION_MISMATCH", error.getErrorCode());
-        assertTrue(error.getActionHint().contains("升级到最新工艺"));
+        assertTrue(error.getActionHint().contains("工艺画布"));
+        assertTrue(error.getActionHint().contains("保存草稿"));
+        assertTrue(error.getActionHint().contains("更新并应用"));
         assertEquals("bom", error.getHintTarget());
         assertEquals("warning", error.getSeverity());
     }

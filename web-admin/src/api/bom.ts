@@ -351,11 +351,13 @@ export const bomRecipeApi = {
      * **不表达删哪几行** —— 由后端自己重算, 判定权不外移。
      */
     dropObsoleteInputs?: boolean,
+    seasoningRepairRevisionHash?: string,
   ) =>
     post<BomRecipeSummary>(`${recipeBase(factoryId)}/ensure-draft`, {
       productTypeId,
       ...(workflowRevisionId == null ? {} : { workflowRevisionId }),
       ...(dropObsoleteInputs ? { dropObsoleteInputs: true } : {}),
+      ...(seasoningRepairRevisionHash == null ? {} : { seasoningRepairRevisionHash }),
     }),
 
   getCurrentByProduct: (factoryId: string, productTypeId: string) =>
@@ -694,9 +696,14 @@ export const bomSeasoningApi = {
     recipeId: string,
     bindingId: number,
     expectedRevision: number,
+    repairWorkflowRevisionId?: number,
+    repairWorkflowRevisionHash?: string,
   ) => del<SeasoningBindingMutationResponse>(
     `${seasoningBase(factoryId)}/${recipeId}/seasoning/bindings/${bindingId}`,
-    { params: { expectedRevision } },
+    { params: {
+      expectedRevision,
+      ...(repairWorkflowRevisionId == null ? {} : { repairWorkflowRevisionId, repairWorkflowRevisionHash }),
+    } },
   ),
 };
 
@@ -792,7 +799,10 @@ export interface SeasoningAnomaly {
   code: string;
   message: string;
   bindingId?: number | null;
+  recipeId?: string | null;
   materialTypeId?: string | null;
+  materialName?: string | null;
+  workflowProcessNodeId?: string | null;
   workProcessId?: string | null;
 }
 

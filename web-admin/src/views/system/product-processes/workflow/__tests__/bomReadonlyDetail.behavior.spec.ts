@@ -4,6 +4,7 @@ import { nextTick } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import ProductProcessWorkflowEditor from '../ProductProcessWorkflowEditor.vue';
 import { BOM_OVERLAY_PREFIX } from '../bomOverlay';
+import type { WorkflowBomSyncPreflight } from '../types';
 
 // jsdom lacks the native top-layer API; real browser acceptance verifies showModal and hit targets.
 const showModalDescriptor = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
@@ -100,6 +101,7 @@ const bomApiMocks = vi.hoisted(() => ({
   ensureDraft: vi.fn(),
   getVersionsByProduct: vi.fn(),
   getWorkspace: vi.fn(),
+  deleteBinding: vi.fn(),
   listSubstitutes: vi.fn(),
 }));
 
@@ -113,7 +115,11 @@ vi.mock('@/api/bom', async (importOriginal) => {
       getVersionsByProduct: bomApiMocks.getVersionsByProduct,
       listSubstitutes: bomApiMocks.listSubstitutes,
     },
-    bomSeasoningApi: { ...actual.bomSeasoningApi, getWorkspace: bomApiMocks.getWorkspace },
+    bomSeasoningApi: {
+      ...actual.bomSeasoningApi,
+      getWorkspace: bomApiMocks.getWorkspace,
+      deleteBinding: bomApiMocks.deleteBinding,
+    },
   };
 });
 
@@ -391,6 +397,67 @@ describe('catalog access follows readonly and writable modes', () => {
 
 const mountedWrappers: VueWrapper[] = [];
 const bomFixture = { processNodeId: '' };
+
+it('can remove one invalid seasoning from the exact draft after confirmation', async () => {
+  const recipeId = 'RECIPE-DRAFT-1';
+  const productTypeId = 'PT-PIG-400';
+  const draft = { id: recipeId, factoryId: 'F006', productTypeId, status: 'DRAFT', workflowRevisionId: 71 };
+  bomApiMocks.ensureDraft.mockResolvedValue({ success: true, data: draft });
+  bomApiMocks.getWorkspace.mockResolvedValue({ success: true, data: {
+    recipeId, productTypeId, editable: true, seasoningRevision: 4, workflowRevisionId: 71,
+    processes: [], materialSummaries: [],
+    anomalies: [{
+      code: 'INVALID_PROCESS', bindingId: 32, recipeId,
+      materialTypeId: 'AUX-STAR', materialName: '八角', workflowProcessNodeId: 'old-node',
+    }, {
+      code: 'INVALID_PROCESS', bindingId: 99, recipeId: 'ANOTHER-RECIPE',
+      materialTypeId: 'AUX-STAR', materialName: '八角', workflowProcessNodeId: 'old-node',
+    }],
+  } });
+  bomApiMocks.deleteBinding.mockResolvedValue({ success: true, data: { seasoningRevision: 5 } });
+
+  const wrapper = shallowMount(ProductProcessWorkflowEditor, {
+    props: { factoryId: 'F006', productTypeId, productName: '猪蹄', canWrite: true },
+    global: { stubs: { ElAlert: { template: '<div><slot /></div>' } } },
+  });
+  mountedWrappers.push(wrapper);
+  await flushPromises();
+  const state = wrapper.vm as unknown as { workflowBomSyncPreflight: WorkflowBomSyncPreflight; canEdit: boolean };
+  expect(state.canEdit).toBe(true);
+  state.workflowBomSyncPreflight = {
+    classification: 'USER_INPUT_REQUIRED', activeBomVersion: null, syncDraftVersion: null,
+    activeBomWorkflowRevisionId: null, targetWorkflowRevisionId: 71,
+    preservedItems: [], automaticMappings: [], conflicts: [], canCompleteAutomatically: false,
+    missingItems: [{
+      code: 'BOM_SEASONING_PROCESS_INVALID', processNodeId: 'old-node', materialName: '八角',
+      materialTypeId: 'AUX-STAR', field: 'seasoning', message: '旧工序的八角已失效', action: '请先移除',
+      repairProductTypeId: productTypeId, repairActionLabel: '移除失效调料',
+    }],
+  };
+  await nextTick();
+  const confirm = vi.spyOn(ElMessageBox, 'confirm')
+    .mockRejectedValueOnce('cancel')
+    .mockResolvedValueOnce('confirm');
+  await wrapper.get('[data-testid="repair-seasoning-binding"]').trigger('click');
+  await flushPromises();
+  expect(confirm).toHaveBeenCalledWith(
+    expect.stringContaining('八角'), '移除失效调料', expect.objectContaining({ type: 'warning' }));
+  expect(bomApiMocks.ensureDraft).not.toHaveBeenCalled();
+  expect(bomApiMocks.deleteBinding).not.toHaveBeenCalled();
+
+  apiMocks.getWorkflowBomSyncPreflight.mockResolvedValueOnce({ success: true, data: {
+    ...state.workflowBomSyncPreflight, classification: 'READY',
+    missingItems: [], canCompleteAutomatically: true,
+  } });
+  await wrapper.get('[data-testid="repair-seasoning-binding"]').trigger('click');
+  await flushPromises();
+  await nextTick();
+  expect(bomApiMocks.ensureDraft).toHaveBeenCalledWith('F006', productTypeId, 71, undefined, 'revision-current');
+  expect(bomApiMocks.deleteBinding).toHaveBeenCalledExactlyOnceWith('F006', recipeId, 32, 4, 71, 'revision-current');
+  expect(apiMocks.getWorkflowBomSyncPreflight).toHaveBeenCalledWith('F006', productTypeId);
+  expect(state.workflowBomSyncPreflight.classification).toBe('READY');
+  expect(wrapper.find('[data-testid="repair-seasoning-binding"]').exists()).toBe(false);
+});
 
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
   let resolve!: (value: T) => void;

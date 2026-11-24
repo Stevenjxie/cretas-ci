@@ -13,4 +13,7 @@ public interface BomSeasoningWorkspaceService {
                                                     Long bindingId, SeasoningBindingUpdateRequest request);
     SeasoningBindingMutationResponse deleteBinding(String factoryId, String recipeId,
                                                     Long bindingId, Long expectedRevision);
+
+    SeasoningBindingMutationResponse deleteBinding(String factoryId, String recipeId,
+            Long bindingId, Long expectedRevision, Long repairWorkflowRevisionId, String repairWorkflowRevisionHash);
 }

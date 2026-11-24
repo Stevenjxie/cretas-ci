@@ -174,7 +174,62 @@ export function preserveExistingWorkflowValues(
     }
     fill(oldData, newData, new Set(['ports']));
   }
+  retainFinishedTerminalIds(before, next);
   return { definition: next, preserved };
+}
+
+function finishedTerminalsBySku(definition: ProductProcessWorkflowDefinition) {
+  const sources = new Set(definition.edges.map(edge => edge.source));
+  const terminals = new Map<string, ProductProcessWorkflowNode[]>();
+  for (const node of definition.nodes) {
+    if (node.kind !== 'FINISHED_GOOD' || sources.has(node.id)) continue;
+    const skuId = node.data.skuId;
+    if (typeof skuId !== 'string' || !skuId.trim()) continue;
+    const matches = terminals.get(skuId) ?? [];
+    matches.push(node);
+    terminals.set(skuId, matches);
+  }
+  return terminals;
+}
+
+/** 成品终端 ID 是已发布 BOM 的引用键。只恢复新旧图中都唯一且明确绑定的 SKU。 */
+function retainFinishedTerminalIds(
+  before: ProductProcessWorkflowDefinition,
+  next: ProductProcessWorkflowDefinition,
+): void {
+  const compiledTerminals = finishedTerminalsBySku(next);
+  const occupiedIds = new Set(next.nodes.map(node => node.id));
+  const restoredIds = new Map<string, string>();
+  for (const [skuId, previous] of finishedTerminalsBySku(before)) {
+    const compiled = compiledTerminals.get(skuId);
+    if (previous.length !== 1 || compiled?.length !== 1) continue;
+    const oldId = previous[0].id;
+    if (occupiedIds.has(oldId)) continue;
+    const node = compiled[0];
+    restoredIds.set(node.id, oldId);
+    node.id = oldId;
+    occupiedIds.add(oldId);
+  }
+  if (!restoredIds.size) return;
+
+  const rewriteReferences = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      value.forEach(rewriteReferences);
+    } else if (record(value)) {
+      for (const [key, child] of Object.entries(value)) {
+        if (NODE_REF_KEYS.has(key) && typeof child === 'string') {
+          value[key] = restoredIds.get(child) ?? child;
+        } else {
+          rewriteReferences(child);
+        }
+      }
+    }
+  };
+  next.nodes.forEach(node => rewriteReferences(node.data));
+  for (const edge of next.edges) {
+    edge.source = restoredIds.get(edge.source) ?? edge.source;
+    edge.target = restoredIds.get(edge.target) ?? edge.target;
+  }
 }
 
 /** 新旧节点配对: 同 id 同类 → 工序按目录 id / 名称唯一匹配 → 物料按「类型+名称」/ SKU 唯一匹配。 */

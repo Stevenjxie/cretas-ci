@@ -196,6 +196,10 @@ public class BomRecipeController {
         processSecretAccessService.require(
                 com.cretas.aims.security.AuthenticatedActor.current(httpRequest).orElse(null), factoryId,
                 request.getProductTypeId(), ProcessSecretAction.EDIT, "POST /bom/recipes/ensure-draft");
+        if (request.getSeasoningRepairRevisionHash() != null) {
+            return ApiResponse.success(recipeService.ensureDraftForSeasoningRepair(factoryId,
+                    request.getProductTypeId(), request.getWorkflowRevisionId(), request.getSeasoningRepairRevisionHash()));
+        }
         return ApiResponse.success(recipeService.ensureDraft(
                 factoryId, request.getProductTypeId(), request.getWorkflowRevisionId(),
                 Boolean.TRUE.equals(request.getDropObsoleteInputs())));
@@ -440,9 +444,11 @@ public class BomRecipeController {
             @PathVariable String factoryId,
             @PathVariable String recipeId,
             @PathVariable Long bindingId,
-            @RequestParam Long expectedRevision) {
+            @RequestParam Long expectedRevision,
+            @RequestParam(required = false) Long repairWorkflowRevisionId,
+            @RequestParam(required = false) String repairWorkflowRevisionHash) {
         return ApiResponse.success(seasoningWorkspaceService.deleteBinding(
-                factoryId, recipeId, bindingId, expectedRevision));
+                factoryId, recipeId, bindingId, expectedRevision, repairWorkflowRevisionId, repairWorkflowRevisionHash));
     }
 
     /** 同厂配方的产品 ID; 配方不存在时为空 (由业务服务自己报 404)。 */

@@ -68,6 +68,8 @@ public class WorkflowBomSyncPreflightResponse {
         private String materialName;
         private String processNodeId;
         private String field;
+        private String repairProductTypeId;
+        private String repairActionLabel;
         private String message;
         private String action;
     }

@@ -297,11 +297,11 @@ public class SalesController {
 
     /**
      * POST /finished-goods/{batchId}/void — 软删除成品批次.
-     * <p>前提：shippedQuantity == 0 AND reservedQuantity == 0，否则 409。
+     * <p>有出库、预留、抽样消耗或有效小结引用时返回 409。
      */
     @PostMapping("/finished-goods/{batchId}/void")
     @Operation(summary = "作废成品批次 (T126 P1)",
-            description = "软删除（设 deleted_at）。前提：无已出库/预留记录，否则 409。" +
+            description = "软删除（设 deleted_at）。有出库、预留、抽样消耗或有效小结引用时返回 409。" +
                     "禁止物理删除。")
     @RequirePermission("sales:read_write")
     public ApiResponse<Void> voidFinishedGoods(

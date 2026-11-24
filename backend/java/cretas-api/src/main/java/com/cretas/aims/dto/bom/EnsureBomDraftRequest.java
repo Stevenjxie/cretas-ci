@@ -21,6 +21,10 @@ public class EnsureBomDraftRequest {
      */
     private Long workflowRevisionId;
 
+    /** When supplied by seasoning repair, the revision must still be the current editable canvas. */
+    @Size(max = 64, message = "seasoningRepairRevisionHash 长度不能超过 64")
+    private String seasoningRepairRevisionHash;
+
     /**
      * 用户已在界面上逐行看过并确认「旧工艺遗留的投入行可以丢」。
      *

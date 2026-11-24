@@ -40,6 +40,7 @@ import com.cretas.aims.entity.enums.ProductionPlanStatus;
 import com.cretas.aims.entity.workflow.ApprovalWorkflowInstance.InstanceStatus;
 import com.cretas.aims.entity.enums.SalesProcessingMode;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.exception.ResourceNotFoundException;
 import com.cretas.aims.mapper.ProductionPlanMapper;
 import com.cretas.aims.entity.ProductionLine;
@@ -4547,8 +4548,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                 throw new BusinessException(409,
                         "成品「" + resolveFinishedGoodLabel(productTypeId, recipe.getProductName()) + "」报的不是 BOM 钉住的那个工艺终端产出")
                         .withCode("WORKFLOW_TERMINAL_NODE_MISMATCH")
-                        .withHint("请回到报工页重新选择该成品对应的终端产出后重新结单; "
-                                + "若工艺图改过, 请先在 BOM成本管理 升级到最新工艺并激活")
+                        .withHint(ErrorMessages.text("productionPlan.selectPinnedTerminalHint"))
                         .withHintTarget("terminalOutputs");
             }
             // 🔴 坎 4: 「这是不是副产物」只问一处 —— BomWorkflowRevisionService#resolveOutputCostPolicy。

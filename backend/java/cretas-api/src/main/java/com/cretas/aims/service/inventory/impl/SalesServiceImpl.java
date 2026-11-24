@@ -29,6 +29,9 @@ import com.cretas.aims.entity.workflow.ApprovalWorkflowInstance.InstanceStatus;
 import com.cretas.aims.entity.workflow.ApprovalHistory.HistoryAction;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.exception.ResourceNotFoundException;
+import com.cretas.aims.i18n.ErrorMessages;
+import com.cretas.aims.entity.ProductionInterimSettlement;
+import com.cretas.aims.repository.ProductionInterimSettlementRepository;
 import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.repository.CustomerRepository;
 import com.cretas.aims.repository.ProductTypeRepository;
@@ -90,6 +93,8 @@ public class SalesServiceImpl implements SalesService {
     private final SalesOrderItemRepository salesOrderItemRepository;
     private final SalesDeliveryRecordRepository deliveryRecordRepository;
     private final FinishedGoodsBatchRepository finishedGoodsBatchRepository;
+    @org.springframework.beans.factory.annotation.Autowired
+    private ProductionInterimSettlementRepository interimSettlementRepository;
     private final CustomerRepository customerRepository;
     private final ProductTypeRepository productTypeRepository;
     private final com.cretas.aims.service.finance.ArApService arApService;
@@ -4796,8 +4801,19 @@ public class SalesServiceImpl implements SalesService {
     @Override
     @Transactional
     public void voidFinishedGoodsBatch(String factoryId, String batchId, Long operatorId) {
-        // F12: isolation check first
-        FinishedGoodsBatch batch = getFinishedGoodsBatchById(factoryId, batchId);
+        // Reversal locks settlement → finished batch. Recall locks recall/production rows → finished batch.
+        // Void starts with the shared batch lock and reads settlements without taking a settlement lock.
+        FinishedGoodsBatch batch = finishedGoodsBatchRepository.findByIdAndFactoryIdForUpdate(batchId, factoryId)
+                .orElseThrow(() -> {
+                    // Retain the existing 403 for a foreign batch and 404 for a missing batch.
+                    getFinishedGoodsBatchById(factoryId, batchId);
+                    return new ResourceNotFoundException("成品批次不存在");
+                });
+        if (isReferencedByActiveInterimSettlement(batch)) {
+            throw new BusinessException(409, ErrorMessages.text("finishedGoods.voidInterimActive"))
+                    .withCode("FG_VOID_INTERIM_SETTLEMENT_ACTIVE")
+                    .withHint(ErrorMessages.text("finishedGoods.voidInterimActiveHint"));
+        }
 
         // F5: precondition — no shipped or reserved records
         BigDecimal shipped  = batch.getShippedQuantity()  != null ? batch.getShippedQuantity()  : BigDecimal.ZERO;
@@ -4818,6 +4834,18 @@ public class SalesServiceImpl implements SalesService {
         batch.softDelete();
         finishedGoodsBatchRepository.save(batch);
         log.info("作废成品批次: factoryId={}, batchId={}, operatorId={}", factoryId, batchId, operatorId);
+    }
+
+    private boolean isReferencedByActiveInterimSettlement(FinishedGoodsBatch batch) {
+        String planId = batch.getProductionPlanId();
+        if (planId == null || planId.isBlank()) return false;
+        return interimSettlementRepository
+                .findByFactoryIdAndProductionPlanIdAndDeletedAtIsNullOrderBySessionSeqAsc(batch.getFactoryId(), planId)
+                .stream()
+                .map(ProductionInterimSettlement::getSummary)
+                .filter(Objects::nonNull)
+                .anyMatch(summary -> summary.get("finishedGoodsBatchNumbers") instanceof Collection<?> numbers
+                        && numbers.contains(batch.getBatchNumber()));
     }
 
     // ==================== 统计 ====================

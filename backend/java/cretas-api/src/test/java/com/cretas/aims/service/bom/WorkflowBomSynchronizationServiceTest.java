@@ -24,6 +24,7 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -184,7 +185,8 @@ class WorkflowBomSynchronizationServiceTest {
         assertThat(result.getMissingItems()).extracting(
                         WorkflowBomSyncPreflightResponse.SyncIssue::getCode)
                 .contains("BOM_WORKFLOW_INPUT_ITEM_MISSING");
-        verifyNoInteractions(recipeService);
+        verify(recipeService).findRetainedCostIssues(FACTORY, main, target.getId());
+        verifyNoMoreInteractions(recipeService);
     }
 
     @Test

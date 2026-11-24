@@ -74,6 +74,54 @@ const nodeData = (definition: ProductProcessWorkflowDefinition, id: string) => (
   definition.nodes.find(node => node.id === id)!.data as Record<string, unknown>
 );
 
+describe('AI 重编译保留唯一成品 SKU 的终端 ID', () => {
+  function finishedOutput(canvas: ProductProcessWorkflowDefinition, terminalId: string, skuId: string) {
+    const output = canvas.nodes.at(-1)!;
+    output.id = terminalId;
+    output.kind = 'FINISHED_GOOD';
+    Object.assign(output.data, { skuId, bound: true });
+    const process = canvas.nodes.find(node => node.kind === 'PROCESS')!;
+    const ports = (process.data as { ports: Array<Record<string, unknown>> }).ports;
+    Object.assign(ports.at(-1)!, { materialNodeId: terminalId, skuId, materialKind: 'FINISHED_GOOD' });
+    canvas.edges.at(-1)!.target = terminalId;
+    return canvas;
+  }
+
+  it('保留原终端 ID，重写边和端口引用并保留 AI 修改的参数', () => {
+    const before = finishedOutput(existingCanvas(), 'm:fg', 'SKU-LU');
+    const compiled = finishedOutput(compiledFromPartialSpec(), 'material:finished:-8', 'SKU-LU');
+    const parameters = [{ id: 'temperature', label: '温度', standardValue: 82, unit: '℃' }];
+    nodeData(compiled, 'gen-proc').processParams = parameters;
+
+    const { definition } = preserveExistingWorkflowValues(before, compiled);
+
+    expect(definition.nodes.at(-1)?.id).toBe('m:fg');
+    expect(definition.edges.at(-1)?.target).toBe('m:fg');
+    const process = nodeData(definition, 'gen-proc');
+    expect(process.ports).toContainEqual(expect.objectContaining({
+      materialNodeId: 'm:fg', skuId: 'SKU-LU', direction: 'OUTPUT',
+    }));
+    expect(process.processParams).toEqual(parameters);
+    expect(compiled.edges.at(-1)?.target).toBe('material:finished:-8');
+  });
+
+  it('SKU 变化、重复或原 ID 已被占用时保留编译结果的终端 ID', () => {
+    const before = finishedOutput(existingCanvas(), 'm:fg', 'SKU-LU');
+    const changed = finishedOutput(compiledFromPartialSpec(), 'new-fg', 'SKU-NEW');
+    const duplicate = finishedOutput(compiledFromPartialSpec(), 'new-fg', 'SKU-LU');
+    duplicate.nodes.unshift({ ...duplicate.nodes.at(-1)!, id: 'second-fg' });
+    const collision = finishedOutput(compiledFromPartialSpec(), 'new-fg', 'SKU-LU');
+    collision.nodes.unshift({ ...collision.nodes[0], id: 'm:fg' });
+
+    for (const compiled of [changed, duplicate, collision]) {
+      const { definition } = preserveExistingWorkflowValues(before, compiled);
+      expect(definition.nodes.at(-1)?.id).toBe('new-fg');
+      expect(definition.edges.at(-1)?.target).toBe('new-fg');
+      expect(new Set(definition.nodes.map(node => node.id)).size).toBe(definition.nodes.length);
+    }
+  });
+});
+
 describe('BP-38 AI 补丁不清空已有配置', () => {
   it('阳性对照: 不做保留时, 预览确实会出现把已有值清空的标红行', () => {
     const preview = previewWorkflowAiDefinitions(existingCanvas(), compiledFromPartialSpec());

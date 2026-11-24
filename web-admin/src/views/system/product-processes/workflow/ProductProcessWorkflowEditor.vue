@@ -247,10 +247,19 @@
           <ul>
             <li
               v-for="issue in workflowBomSyncIssues"
-              :key="[issue.code, issue.materialTypeId, issue.processNodeId, issue.field].join(':')"
+              :key="[issue.code, issue.repairProductTypeId, issue.materialTypeId, issue.processNodeId, issue.field].join(':')"
             >
               {{ issue.materialName ? `${issue.materialName}：` : '' }}{{ issue.message }}
               <span v-if="issue.action">（{{ issue.action }}）</span>
+              <el-button
+                v-if="canEdit && issue.repairProductTypeId && issue.repairActionLabel"
+                link
+                type="danger"
+                size="small"
+                data-testid="repair-seasoning-binding"
+                :disabled="repairingSeasoning || publishing"
+                @click="repairInvalidSeasoning(issue)"
+              >{{ issue.repairActionLabel }}</el-button>
             </li>
           </ul>
         </template>
@@ -1248,7 +1257,7 @@ import {
   pickOwningProductId,
 } from './bomEditableRecipe';
 import type { DraftBomNotice } from './bomEditableRecipe';
-import type { WorkflowCompletenessGroup, WorkflowCompletenessIssue, WorkflowMaterialBinding, WorkflowPackagingBinding } from './types';
+import type { WorkflowBomSyncIssue, WorkflowCompletenessGroup, WorkflowCompletenessIssue, WorkflowMaterialBinding, WorkflowPackagingBinding } from './types';
 import {
   allowsInjection,
   allowsPotRatio,
@@ -1444,6 +1453,70 @@ const workflowBomSyncIssues = computed(() => (
   workflowBomSyncBlockingIssues(workflowBomSyncPreflight.value)
 ));
 const workflowBomSyncBlocked = computed(() => workflowBomSyncIssues.value.length > 0);
+const repairingSeasoning = ref(false);
+
+async function repairInvalidSeasoning(issue: WorkflowBomSyncIssue): Promise<void> {
+  const identity = currentLoadedIdentity();
+  const revisionId = definition.value?.revisionId;
+  const revisionHash = definition.value?.revisionHash;
+  const targetProduct = issue.repairProductTypeId;
+  const action = issue.repairActionLabel;
+  if (!identity || !revisionId || !revisionHash || !targetProduct || !action || !canEdit.value || dirty.value
+      || workflowBomSyncPreflight.value?.targetWorkflowRevisionId !== revisionId
+      || repairingSeasoning.value || publishing.value) return;
+
+  const stillCurrent = () => propsMatchIdentity(identity)
+    && definition.value?.revisionId === revisionId && definition.value?.revisionHash === revisionHash
+    && canEdit.value && !dirty.value;
+  repairingSeasoning.value = true;
+  try {
+    await ElMessageBox.confirm([issue.message, issue.action].filter(Boolean).join('\n'), action, {
+      type: 'warning',
+      confirmButtonText: action,
+    });
+    if (!stillCurrent()) return;
+    const prepared = await bomRecipeApi.ensureDraft(identity.factoryId, targetProduct, revisionId, undefined, revisionHash);
+    const draft = prepared.data;
+    if (!prepared.success || !draft) {
+      throw new Error(prepared.message || i18n.global.t('production.workflow_seasoning_repair.draft_failed'));
+    }
+    const response = await bomSeasoningApi.getWorkspace(identity.factoryId, draft.id);
+    if (!stillCurrent()) return;
+    const workspace = response.data;
+    const invalid = workspace?.anomalies.filter((row) => row.code === 'INVALID_PROCESS'
+      && row.recipeId === draft.id && row.workflowProcessNodeId === issue.processNodeId
+      && (row.materialTypeId ?? null) === issue.materialTypeId
+      && (issue.materialTypeId != null || row.materialName === issue.materialName));
+    const bindingId = invalid?.[0]?.bindingId;
+    if (!response.success || !workspace?.editable || workspace.workflowRevisionId !== revisionId
+        || invalid?.length !== 1 || bindingId == null) {
+      throw new Error(i18n.global.t('production.workflow_seasoning_repair.binding_not_found'));
+    }
+    const deleted = await bomSeasoningApi.deleteBinding(
+      identity.factoryId, draft.id, bindingId, workspace.seasoningRevision, revisionId, revisionHash,
+    );
+    if (!deleted.success) {
+      throw new Error(deleted.message || i18n.global.t('production.workflow_seasoning_repair.delete_failed'));
+    }
+    const preflight = await getWorkflowBomSyncPreflight(identity.factoryId, identity.productTypeId);
+    if (!stillCurrent()) return;
+    if (!preflight.success || !preflight.data) {
+      throw new Error(preflight.message || i18n.global.t('production.workflow_seasoning_repair.refresh_failed'));
+    }
+    workflowBomSyncPreflight.value = preflight.data;
+    await loadBomOverlayData({ preferredDraft: draft });
+  } catch (error) {
+    if (error === 'cancel' || error === 'close' || !stillCurrent()) return;
+    ElMessage({
+      type: 'error',
+      message: error instanceof Error ? error.message : i18n.global.t('production.workflow_seasoning_repair.delete_failed'),
+      duration: 0,
+      showClose: true,
+    });
+  } finally {
+    repairingSeasoning.value = false;
+  }
+}
 // 发布确认框显示期间也要锁住动作，避免连续点击叠加多个确认框/发布请求。
 const publishConfirming = ref(false);
 const activationChanging = ref(false);

@@ -318,7 +318,8 @@ class FinishedGoodsBatchManagementTest {
         @DisplayName("正常作废 → batch 软删除 (deletedAt 非 null)")
         void void_clean_softDeletesEntity() {
             FinishedGoodsBatch batch = buildBatch(FACTORY_ID, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.ZERO);
-            when(finishedGoodsBatchRepository.findById(BATCH_ID)).thenReturn(Optional.of(batch));
+            when(finishedGoodsBatchRepository.findByIdAndFactoryIdForUpdate(BATCH_ID, FACTORY_ID))
+                    .thenReturn(Optional.of(batch));
             when(finishedGoodsBatchRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
             salesService.voidFinishedGoodsBatch(FACTORY_ID, BATCH_ID, OPERATOR_ID);
@@ -332,7 +333,8 @@ class FinishedGoodsBatchManagementTest {
         @DisplayName("有已出库记录 → 409")
         void void_shippedQtyGtZero_409() {
             FinishedGoodsBatch batch = buildBatch(FACTORY_ID, BigDecimal.TEN, BigDecimal.ONE, BigDecimal.ZERO);
-            when(finishedGoodsBatchRepository.findById(BATCH_ID)).thenReturn(Optional.of(batch));
+            when(finishedGoodsBatchRepository.findByIdAndFactoryIdForUpdate(BATCH_ID, FACTORY_ID))
+                    .thenReturn(Optional.of(batch));
 
             assertThatThrownBy(() -> salesService.voidFinishedGoodsBatch(FACTORY_ID, BATCH_ID, OPERATOR_ID))
                     .isInstanceOf(BusinessException.class)
@@ -344,7 +346,8 @@ class FinishedGoodsBatchManagementTest {
         @DisplayName("有预留记录 → 409")
         void void_reservedQtyGtZero_409() {
             FinishedGoodsBatch batch = buildBatch(FACTORY_ID, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.ONE);
-            when(finishedGoodsBatchRepository.findById(BATCH_ID)).thenReturn(Optional.of(batch));
+            when(finishedGoodsBatchRepository.findByIdAndFactoryIdForUpdate(BATCH_ID, FACTORY_ID))
+                    .thenReturn(Optional.of(batch));
 
             assertThatThrownBy(() -> salesService.voidFinishedGoodsBatch(FACTORY_ID, BATCH_ID, OPERATOR_ID))
                     .isInstanceOf(BusinessException.class)
