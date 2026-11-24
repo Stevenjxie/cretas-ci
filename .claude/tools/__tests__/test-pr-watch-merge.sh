@@ -6,6 +6,7 @@ set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SCRIPT="$HERE/../pr-watch-merge.sh"
 T=$(mktemp -d)
+trap 'rm -rf -- "$T"' EXIT
 FAKE="$T/gh"
 cat > "$FAKE" <<'EOF'
 #!/usr/bin/env bash
@@ -50,7 +51,13 @@ ok() { pass=$((pass+1)); echo "PASS $1"; }
 bad() { failn=$((failn+1)); echo "FAIL $1"; }
 setup() { S="$T/s$1"; rm -rf "$S"; mkdir -p "$S"; echo OPEN > "$S/state"; echo MERGEABLE > "$S/mergeable"; echo h1 > "$S/head"; : > "$S/calls"; }
 G=$'\t'
-run() { FAKE_GH_STATE="$S" PR_WATCH_GH="$FAKE" PR_WATCH_INTERVAL=0 bash "$SCRIPT" 99 --timeout-sec 90 "$@" > "$S/out" 2>&1; echo $? > "$S/rc"; }
+run_in() {
+  local cwd="$1" script="$2"
+  shift 2
+  (cd "$cwd" && FAKE_GH_STATE="$S" PR_WATCH_GH="$FAKE" PR_WATCH_INTERVAL=0 bash "$script" 99 --timeout-sec 90 "$@") > "$S/out" 2>&1
+  echo $? > "$S/rc"
+}
+run() { run_in "$PWD" "$SCRIPT" "$@"; }
 rc() { cat "$S/rc"; }
 called() { grep -q -- "$1" "$S/calls"; }
 
@@ -144,6 +151,65 @@ setup 19; echo true > "$S/queue"; printf "pass${G}build\n" > "$S/checks.h1.1"
 printf "OPEN false \nOPEN true \nOPEN false \nCLOSED false\n" > "$S/qseq"; run
 [ "$(rc)" = 4 ] && grep -q 'RESULT=CLOSED.*queue=on' "$S/out" && ok S19-queue-dequeue-then-closed || bad S19-queue-dequeue-then-closed
 
-rm -rf "$T"
+# A single-file copy is outside the checkout. Only the caller's origin/main ref contains its helper.
+scratch="$T/scratch"
+repo="$T/repo"
+mkdir -p "$scratch" "$repo/.claude/tools" || exit 1
+git init --quiet "$repo" || exit 1
+cp "$HERE/../merge-queue.sh" "$repo/.claude/tools/" || exit 1
+git -C "$repo" add -- .claude/tools/merge-queue.sh || exit 1
+git -C "$repo" -c user.name=Fixture -c user.email=fixture@example.test -c core.hooksPath=/dev/null \
+  commit --quiet -m "Track merge queue helper" || exit 1
+git -C "$repo" update-ref refs/remotes/origin/main HEAD || exit 1
+rm -- "$repo/.claude/tools/merge-queue.sh" || exit 1
+cp "$SCRIPT" "$scratch/watcher.sh" || exit 1
+
+setup_queue_merge() {
+  setup "$1"
+  echo true > "$S/queue"
+  printf "pass${G}build\n" > "$S/checks.h1.1"
+  printf "OPEN false\nOPEN true\nMERGED false shaQ\n" > "$S/qseq"
+}
+
+assert_queue_merge() {
+  if [ "$(rc)" = 0 ] && grep -q 'RESULT=MERGED.*sha=shaQ.*queue=on' "$S/out" && called "enqueuePullRequest" && called "h=h1"; then
+    return 0
+  fi
+  printf 'FAIL %s: expected queue merge with rc=0, got rc=%s\n' "$1" "$(rc)"
+  cat "$S/out"
+  return 1
+}
+
+assert_missing_helper() {
+  if [ "$(rc)" = 2 ] && grep -Fxq 'RESULT=UNMEASURED pr=99 reason=missing-merge-queue-helper' "$S/out" && [ ! -s "$S/calls" ]; then
+    return 0
+  fi
+  cat "$S/out" "$S/calls"
+  return 1
+}
+
+setup_queue_merge 20; run_in "$scratch" "$SCRIPT"
+assert_queue_merge adjacent && ok S20-adjacent-helper || bad S20-adjacent-helper
+
+setup_queue_merge 21; run_in "$repo" "$scratch/watcher.sh"
+assert_queue_merge copied-outside && ok S21-copied-outside || bad S21-copied-outside
+
+setup_queue_merge 22; run_in "$scratch" "$scratch/watcher.sh"
+assert_missing_helper && ok S22-unavailable-outside-repo || bad S22-unavailable-outside-repo
+
+git -C "$repo" update-ref -d refs/remotes/origin/main || exit 1
+setup_queue_merge 23; run_in "$repo" "$scratch/watcher.sh"
+assert_missing_helper && ok S23-unavailable-in-repo || bad S23-unavailable-in-repo
+git -C "$repo" update-ref refs/remotes/origin/main HEAD || exit 1
+
+# Disable only the Git fallback and repeat the copied-outside assertion.
+sed 's/^elif helper_source=.*; then$/elif false; then/' "$SCRIPT" > "$scratch/fallback-disabled.sh" || exit 1
+setup_queue_merge 24; run_in "$repo" "$scratch/fallback-disabled.sh"
+if ! assert_queue_merge copied-outside-mutation && assert_missing_helper; then
+  ok S24-fallback-mutation-rejected
+else
+  bad S24-fallback-mutation-rejected
+fi
+
 echo "TOTAL=$((pass+failn)) PASS=$pass FAIL=$failn"
 [ "$failn" = 0 ]

@@ -20,8 +20,9 @@ create_fixture() {
     git init --quiet -b main "$repo"
     git -C "$repo" config user.name "Fastlane Test"
     git -C "$repo" config user.email "fastlane@example.test"
-    mkdir -p "$repo/scripts/deploy" "$repo/docs/dispatch" "$repo/web-admin/src"
+    mkdir -p "$repo/scripts/deploy" "$repo/docs/dispatch" "$repo/web-admin/src" "$repo/.claude/tools"
     cp "$FASTLANE" "$repo/scripts/deploy/publish-main-fastlane.sh"
+    cp "$ROOT_DIR/.claude/tools/merge-queue.sh" "$repo/.claude/tools/"
     cat > "$repo/scripts/deploy/release-preflight.sh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -186,66 +187,171 @@ if grep -Ev '^\s*#' "$FASTLANE" | grep -Eq 'git push.*(--force|--force-with-leas
     fail "fastlane script contains a force-push path"
 fi
 
-# ---- PR 模式 (默认): 假 gh 记录调用; merge 时把裸仓 main 指到 PR 头, 模拟 GitHub 合并 ----
+# PR mode uses a fake gh and a local bare remote. Only the MERGED response moves main.
 FAKE_BIN="$TMP_ROOT/fake-bin"
 mkdir -p "$FAKE_BIN"
 cat > "$FAKE_BIN/gh" <<'EOF'
 #!/usr/bin/env bash
-# 只认 fastlane 用到的几种调用; 状态放在 $FAKE_GH_DIR。
 set -euo pipefail
 echo "$*" >> "$FAKE_GH_DIR/calls.log"
 head=$(git rev-parse HEAD)
 case "$1 $2" in
-    "pr list") echo "" ;;
+    "pr list")
+        if [[ "$SCENARIO" == reused ]]; then echo 77; fi
+        ;;
     "pr create") echo "https://github.example/o/r/pull/77" ;;
     "pr view")
+        [[ "$3 $4 $5 $6" == '77 --json id,headRefOid,state,statusCheckRollup --jq' ]] || exit 9
+        checks='[{"status":"COMPLETED","conclusion":"SUCCESS"},{"status":"COMPLETED","conclusion":"SKIPPED"},{"state":"SUCCESS"}]'
+        state=OPEN
+        case "$SCENARIO" in
+            empty) checks='[]' ;;
+            pending-then-green)
+                if [[ ! -f "$FAKE_GH_DIR/pending-reported" ]]; then
+                    touch "$FAKE_GH_DIR/pending-reported"
+                    checks='[{"status":"COMPLETED","conclusion":"SUCCESS"},{"state":"PENDING"}]'
+                elif [[ ! -f "$FAKE_GH_DIR/enqueued" ]]; then
+                    touch "$FAKE_GH_DIR/green-reported"
+                fi
+                ;;
+            red) checks='[{"state":"FAILURE"}]' ;;
+            head-before) head=1111111111111111111111111111111111111111 ;;
+            red-after)
+                if [[ -f "$FAKE_GH_DIR/enqueued" ]]; then
+                    checks='[{"status":"COMPLETED","conclusion":"CANCELLED"}]'
+                fi
+                ;;
+            flaky)
+                if [[ ! -f "$FAKE_GH_DIR/check-error" ]]; then
+                    touch "$FAKE_GH_DIR/check-error"
+                    echo 'gh: temporary check read failure' >&2
+                    exit 1
+                fi
+                ;;
+        esac
+        jq -nr --arg id PR_fixture --arg head "$head" --arg state "$state" --argjson checks "$checks" \
+            '{id:$id,headRefOid:$head,state:$state,statusCheckRollup:$checks} | '"$7"
+        ;;
+    "api graphql")
         case "$*" in
-            *statusCheckRollup*) echo "$head 0 ${FAKE_BAD:-0} 3" ;;
-            *mergeCommit*) echo "$head" ;;
-            *state*) if [[ -f "$FAKE_GH_DIR/merged" ]]; then echo MERGED; else echo OPEN; fi ;;
-        esac ;;
-    "pr merge")
-        remote=$(git remote get-url origin)
-        git --git-dir="$remote" update-ref refs/heads/main "$head"
-        touch "$FAKE_GH_DIR/merged" ;;
+            *enqueuePullRequest*)
+                [[ "$*" == *'expectedHeadOid:$h'* && "$*" == *'id=PR_fixture'* && "$*" == *"h=$head" ]] || exit 9
+                [[ ! -f "$FAKE_GH_DIR/enqueued" ]] || { echo 'duplicate enqueue' >&2; exit 9; }
+                if [[ "$SCENARIO" == pending-then-green ]]; then
+                    [[ -f "$FAKE_GH_DIR/green-reported" ]] || { echo 'enqueued with pending checks' >&2; exit 9; }
+                fi
+                if [[ "$SCENARIO" == flaky && ! -f "$FAKE_GH_DIR/enqueue-error" ]]; then
+                    touch "$FAKE_GH_DIR/enqueue-error"
+                    echo 'gh: temporary enqueue failure' >&2
+                    exit 1
+                fi
+                touch "$FAKE_GH_DIR/enqueued"
+                if [[ "$SCENARIO" == lost-response ]]; then
+                    echo 'gh: lost enqueue response' >&2
+                    exit 1
+                fi
+                echo '{"data":{"enqueuePullRequest":{"mergeQueueEntry":{"state":"QUEUED"}}}}'
+                ;;
+            *isInMergeQueue*)
+                [[ "$3 $4 $5 $7" == '-f id=PR_fixture -f --jq' ]] || exit 9
+                state=OPEN in_queue=false sha=''
+                if [[ -f "$FAKE_GH_DIR/enqueued" ]]; then
+                    if [[ "$SCENARIO" == flaky && ! -f "$FAKE_GH_DIR/queue-error" ]]; then
+                        touch "$FAKE_GH_DIR/queue-error"
+                        echo 'gh: temporary queue read failure' >&2
+                        exit 1
+                    fi
+                    in_queue=true
+                    if [[ "$SCENARIO" == head-after ]]; then
+                        head=1111111111111111111111111111111111111111
+                    fi
+                    if [[ ! -f "$FAKE_GH_DIR/seen-queued" ]]; then
+                        touch "$FAKE_GH_DIR/seen-queued"
+                    else
+                        case "$SCENARIO" in
+                            dequeued) in_queue=false ;;
+                            merged|flaky|lost-response|reused|pending-then-green|merged-off-main)
+                                remote=$(git remote get-url origin)
+                                sha=$(git commit-tree 'HEAD^{tree}' -p origin/main -m 'Squash merge fixture')
+                                printf '%s\n' "$sha" > "$FAKE_GH_DIR/merge-oid"
+                                if [[ "$SCENARIO" != merged-off-main ]]; then
+                                    git push --quiet "$remote" "$sha:refs/heads/main"
+                                fi
+                                state=MERGED in_queue=false
+                                ;;
+                        esac
+                    fi
+                fi
+                jq -nr --arg head "$head" --arg state "$state" --argjson queued "$in_queue" --arg sha "$sha" \
+                    '{data:{node:{headRefOid:$head,state:$state,isInMergeQueue:$queued,mergeCommit:{oid:$sha}}}} | '"$8"
+                ;;
+            *) echo "fake gh: unexpected GraphQL call: $*" >&2; exit 9 ;;
+        esac
+        ;;
     *) echo "fake gh: unexpected call: $*" >&2; exit 9 ;;
 esac
 EOF
-chmod +x "$FAKE_BIN/gh"
+# Virtual clock gives the full polling sequence on both fast and slow hosts.
+cat > "$FAKE_BIN/date" <<'EOF'
+#!/usr/bin/env bash
+cat "$FAKE_GH_DIR/clock"
+EOF
+cat > "$FAKE_BIN/sleep" <<'EOF'
+#!/usr/bin/env bash
+read -r now < "$FAKE_GH_DIR/clock"
+printf '%s\n' "$((now + $1))" > "$FAKE_GH_DIR/clock"
+EOF
+chmod +x "$FAKE_BIN/"*
 
-run_pr_mode() {
-    local repo="$1"
-    shift
-    (cd "$repo" && PATH="$FAKE_BIN:$PATH" FASTLANE_SETTLE_SECONDS=0 FASTLANE_POLL_SECONDS=0 \
-        bash scripts/deploy/publish-main-fastlane.sh "$@")
+assert_pr_case() {
+    local scenario="$1" expected_rc="$2" expected_enqueues="$3" diagnostic="$4"
+    local repo base head dir log rc=0 expected_main
+    repo=$(create_fixture "pr-$scenario")
+    base=$(git -C "$repo" rev-parse origin/main)
+    head=$(git -C "$repo" rev-parse HEAD)
+    dir="$TMP_ROOT/gh-$scenario"
+    mkdir -p "$dir"
+    printf '0\n' > "$dir/clock"
+    log="$dir/run.log"
+    (cd "$repo" && PATH="$FAKE_BIN:$PATH" SCENARIO="$scenario" FAKE_GH_DIR="$dir" \
+        FASTLANE_PUBLISH_MODE=pr FASTLANE_SETTLE_SECONDS=0 FASTLANE_POLL_SECONDS=1 FASTLANE_CHECK_TIMEOUT=5 \
+        bash scripts/deploy/publish-main-fastlane.sh --base-sha "$base" --confirm YES-DIRECT-MAIN) \
+        > "$log" 2>&1 || rc=$?
+    if [[ "$rc" != "$expected_rc" ]] || ! grep -Fq "$diagnostic" "$log"; then
+        cat "$log" >&2
+        fail "$scenario: expected rc=$expected_rc and '$diagnostic', got rc=$rc"
+    fi
+    expected_main="$base"
+    if [[ "$expected_rc" == 0 ]]; then
+        [[ -f "$dir/seen-queued" ]] || fail "$scenario: queue was never observed"
+        read -r expected_main < "$dir/merge-oid"
+        [[ "$expected_main" != "$head" ]] || fail "$scenario: fixture did not create a separate merge commit"
+        grep -Fxq "FASTLANE_PUBLISHED main=$expected_main pr=77" "$log" || fail "$scenario: missing publish receipt"
+    elif grep -q '^FASTLANE_PUBLISHED' "$log"; then
+        fail "$scenario: emitted a publish receipt on failure"
+    fi
+    [[ "$(git --git-dir="$repo-remote.git" rev-parse main)" == "$expected_main" ]] || fail "$scenario: wrong main OID"
+    [[ "$(git --git-dir="$repo-remote.git" rev-parse codex/fixture)" == "$head" ]] || fail "$scenario: branch was not pushed"
+    [[ "$(grep -c 'enqueuePullRequest' "$dir/calls.log" || true)" == "$expected_enqueues" ]] || fail "$scenario: wrong enqueue call count"
+    if grep -q '^pr merge ' "$dir/calls.log"; then fail "$scenario: called gh pr merge"; fi
+    if [[ "$scenario" == reused ]] && grep -q '^pr create ' "$dir/calls.log"; then fail "$scenario: opened an extra PR"; fi
+    printf 'ok - %s (rc=%s, enqueue calls=%s)\n' "$scenario" "$rc" "$expected_enqueues"
 }
 
-pr_repo=$(create_fixture prmode)
-pr_base=$(git -C "$pr_repo" rev-parse origin/main)
-pr_head=$(git -C "$pr_repo" rev-parse HEAD)
-export FAKE_GH_DIR="$TMP_ROOT/gh-ok"
-mkdir -p "$FAKE_GH_DIR"
-run_pr_mode "$pr_repo" --base-sha "$pr_base" --confirm YES-DIRECT-MAIN > "$TMP_ROOT/pr.log"
-[[ "$(git --git-dir="$TMP_ROOT/prmode-remote.git" rev-parse main)" == "$pr_head" ]] \
-    || fail "PR mode did not land the head on main"
-[[ "$(git --git-dir="$TMP_ROOT/prmode-remote.git" rev-parse codex/fixture)" == "$pr_head" ]] \
-    || fail "PR mode did not push the branch"
-grep -Fq "FASTLANE_PUBLISHED main=$pr_head pr=77" "$TMP_ROOT/pr.log" || fail "PR mode receipt missing"
-grep -Eq "^pr merge 77 --squash --match-head-commit $pr_head$" "$FAKE_GH_DIR/calls.log" \
-    || fail "PR mode did not merge with --match-head-commit"
+assert_pr_case merged 0 1 FASTLANE_PUBLISHED
+assert_pr_case dequeued 1 1 'left the merge queue while OPEN'
+assert_pr_case empty 1 0 '(pending=0 total=0)'
+assert_pr_case head-before 1 0 'head moved to'
+assert_pr_case head-after 1 1 'during merge queue processing'
+assert_pr_case timeout 1 1 'not merged within 5s (enqueue confirmed=1)'
+assert_pr_case red 1 0 '1 failing/cancelled check(s)'
+assert_pr_case red-after 1 1 '1 failing/cancelled check(s)'
+assert_pr_case flaky 0 2 'temporary queue read failure'
+grep -q 'temporary check read failure' "$TMP_ROOT/gh-flaky/run.log"
+grep -q 'temporary enqueue failure' "$TMP_ROOT/gh-flaky/run.log"
+assert_pr_case lost-response 0 1 'lost enqueue response'
+assert_pr_case reused 0 1 FASTLANE_PUBLISHED
+assert_pr_case pending-then-green 0 1 FASTLANE_PUBLISHED
+assert_pr_case merged-off-main 1 1 'is not on origin/main'
 
-# 有红检查: 不许合并, main 不动 (阴性对照)
-red_repo=$(create_fixture prred)
-red_base=$(git -C "$red_repo" rev-parse origin/main)
-export FAKE_GH_DIR="$TMP_ROOT/gh-red"
-mkdir -p "$FAKE_GH_DIR"
-if FAKE_BAD=1 run_pr_mode "$red_repo" --base-sha "$red_base" --confirm YES-DIRECT-MAIN > "$TMP_ROOT/prred.log" 2>&1; then
-    fail "PR mode merged despite a failing check"
-fi
-[[ "$(git --git-dir="$TMP_ROOT/prred-remote.git" rev-parse main)" == "$red_base" ]] \
-    || fail "PR mode moved main despite a failing check"
-if grep -q "^pr merge" "$FAKE_GH_DIR/calls.log"; then
-    fail "PR mode called gh pr merge despite a failing check"
-fi
-
-echo "PASS: fastlane guards confirmation, cleanliness, ACTIVE, stale base, risk, CRLF, no-force push; PR mode merges only after green checks"
+echo "PASS: fastlane guards confirmation, cleanliness, ACTIVE, stale base, risk, CRLF, no-force push; 13 PR queue cases"

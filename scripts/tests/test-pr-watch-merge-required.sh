@@ -51,7 +51,7 @@ fi
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 watch="$root/.claude/tools/pr-watch-merge.sh"
 tmp=$(mktemp -d)
-trap 'rm -f -- "$tmp/fake-gh" "$tmp/run.log" "$tmp/missing-guard-disabled.sh"; rmdir -- "$tmp"' EXIT
+trap 'rm -f -- "$tmp/fake-gh" "$tmp/run.log" "$tmp/missing-guard-disabled.sh" "$tmp/merge-queue.sh"; rmdir -- "$tmp"' EXIT
 cp -- "$0" "$tmp/fake-gh"
 chmod +x "$tmp/fake-gh"
 
@@ -81,6 +81,7 @@ assert_case pending 2 UNMEASURED 'pending=1 pass=1'
 assert_case changed-head 2 UNMEASURED 'unable to confirm checks head: new-head'
 
 # Disable the missing-context gate in a temporary copy and run the same assertion.
+cp -- "$root/.claude/tools/merge-queue.sh" "$tmp/merge-queue.sh"
 sed '/^  if \[ -n "\$missing" \]; then say /s/^/# /' "$watch" >"$tmp/missing-guard-disabled.sh"
 if assert_case missing 2 UNMEASURED missing=postgres-reversal-concurrency "$tmp/missing-guard-disabled.sh"; then
   printf 'FAIL: missing-context assertion survived disabling the gate\n'

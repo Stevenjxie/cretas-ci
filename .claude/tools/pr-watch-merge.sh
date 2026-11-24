@@ -15,9 +15,9 @@
 #   3 CONFLICT   和 base 冲突
 #   4 CLOSED     PR 被关了
 # 规矩 (全局 CLAUDE.md「等 CI」): 检查为空不算绿; 网络错误重试不当结论; 头 SHA 变了按新头判断; ⛔ 不带红合并。
-# 合并用 --match-head-commit, 合并前一刻头变了会被 GitHub 拒绝。
+# 非队列合并用 --match-head-commit, 队列入队用 expectedHeadOid。
 # 合并队列 (Steve 2026-11-18 拍板开): base 开了队列时, 全绿后不 update-branch (队列自己在最新 base 上叠合重跑),
-#   `gh pr merge` 只是入队, PR 仍 OPEN; 之后查 isInMergeQueue 等到 MERGED 或确认出队。仍 OPEN 时等一轮复查, 确认出队才报 RED。
+#   GraphQL 入队后 PR 仍 OPEN; 之后查 isInMergeQueue 等到 MERGED 或确认出队。仍 OPEN 时等一轮复查, 确认出队才报 RED。
 #   入队命令后连续 3 轮都不在队列也没合并 = UNMEASURED (没入上队, 要人看)。RESULT 行带 queue=on。
 set -u
 
@@ -35,11 +35,24 @@ while [ $# -gt 0 ]; do
 done
 INTERVAL="${PR_WATCH_INTERVAL:-45}"
 GH="${PR_WATCH_GH:-gh}"
+
+finish() { echo "RESULT=$1 pr=$PR ${2:-}"; exit "$3"; }
+
+# Standalone copies use the helper from the caller's local origin/main ref.
+helper="$(dirname "${BASH_SOURCE[0]}")/merge-queue.sh"
+if [[ -f "$helper" ]]; then
+  source "$helper" || finish UNMEASURED "reason=missing-merge-queue-helper" 2
+elif helper_source=$(MSYS_NO_PATHCONV=1 git show 'origin/main:.claude/tools/merge-queue.sh' 2>/dev/null); then
+  source /dev/stdin <<<"$helper_source" || finish UNMEASURED "reason=missing-merge-queue-helper" 2
+else
+  finish UNMEASURED "reason=missing-merge-queue-helper" 2
+fi
+declare -F enqueue_pull_request >/dev/null || finish UNMEASURED "reason=missing-merge-queue-helper" 2
+
 START=$(date +%s)
 updates=0; neterr=0; last=""
 
 say() { [ "$1" != "$last" ] && echo "$(date +%H:%M:%S) $1"; last="$1"; }
-finish() { echo "RESULT=$1 pr=$PR ${2:-}"; exit "$3"; }
 expired() { [ $(( $(date +%s) - START )) -ge "$TIMEOUT_SEC" ]; }
 nap() { sleep "$INTERVAL"; }
 # 每页先验证结构, 再输出标记和 context。合法的空规则页也有标记。
@@ -69,7 +82,7 @@ enqueue_and_wait() {
   # expectedHeadOid 保证入队的就是刚判绿的这个头。
   local nid
   nid=$("$GH" pr view "$PR" --json id --jq .id 2>&1)
-  out=$("$GH" api graphql -f query='mutation($id:ID!,$h:GitObjectID!){enqueuePullRequest(input:{pullRequestId:$id,expectedHeadOid:$h}){mergeQueueEntry{state}}}'     -f id="$nid" -f h="$head" 2>&1); mrc=$?
+  out=$(enqueue_pull_request "$GH" "$nid" "$head" 2>&1); mrc=$?
   while :; do
     expired && finish UNMEASURED "reason=timeout-in-queue head=$head seen=$seen queue=on" 2
     nap
