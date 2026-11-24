@@ -5,6 +5,9 @@ import com.cretas.aims.dto.ai.IntentExecuteResponse;
 import com.cretas.aims.entity.enums.MaterialBatchStatus;
 import com.cretas.aims.service.ResultFormatterService;
 import com.cretas.aims.service.finance.StatementAmountAccess;
+import com.cretas.aims.service.finance.VoucherReportScope;
+import com.cretas.aims.i18n.AiOutputLanguage;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
@@ -15,7 +18,6 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Function;
 
 /**
  * 结果格式化服务实现
@@ -38,11 +40,18 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.cretas.aims.security.PriceFieldResponseAdvice priceView;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private StatementAmountAccess statementAmountAccess;
+    private static final java.util.Set<String> STATEMENT_INTENTS = java.util.Set.of(
+            "INCOME_STATEMENT_QUERY", "BALANCE_SHEET_QUERY", "CASHFLOW_STATEMENT_QUERY");
+
     @Override
     public IntentExecuteResponse formatAndSet(IntentExecuteResponse response, Long viewerUserId) {
         if (response == null) {
             return null;
         }
+        if (response.getResultData() != null && STATEMENT_INTENTS.contains(String.valueOf(response.getIntentCode())))
+            return formatStatementReply(response, viewerUserId);
         IntentExecuteResponse view = response;
         if (response.getResultData() != null) {
             if (priceView == null) {
@@ -671,29 +680,41 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
             case "REPORT_ANOMALY" -> formatAnomalyReport(data);
             case "REPORT_TRENDS" -> formatTrendsReport(topLevel);
             case "COST_QUERY", "COST_TREND_ANALYSIS" -> formatCostQueryResult(topLevel);
-            case "SCHEDULING_LIST" -> formatSchedulingListResult(topLevel);
+            case "SCHEDULING_LIST" -> formatSchedulingListResult(data);
             case "PRODUCTION_STATUS_QUERY" -> formatProductionStatus(data);
-            case "INCOME_STATEMENT_QUERY" -> formatStatementResult(topLevel, data, this::formatIncomeStatement);
-            case "BALANCE_SHEET_QUERY" -> formatStatementResult(topLevel, data, this::formatBalanceSheet);
-            case "CASHFLOW_STATEMENT_QUERY" -> formatStatementResult(topLevel, data, this::formatCashflowStatement);
+            case "INCOME_STATEMENT_QUERY" -> formatIncomeStatement(data);
+            case "BALANCE_SHEET_QUERY" -> formatBalanceSheet(data);
+            case "CASHFLOW_STATEMENT_QUERY" -> formatCashflowStatement(data);
             default -> formatReportDefault(topLevel, data);
         };
     }
 
-    private String formatStatementResult(Map<String, Object> result, Map<String, Object> data,
-                                         Function<Map<String, Object>, String> legacyFormatter) {
-        if (Boolean.TRUE.equals(data.get("amountsHidden"))) {
-            return StatementAmountAccess.deniedMessage();
+    private IntentExecuteResponse formatStatementReply(IntentExecuteResponse response, Long viewer) {
+        Object visible = priceView == null ? response.getResultData()
+                : priceView.maskedViewFor(response.getResultData(), viewer);
+        Map<String, Object> envelope = asMap(visible);
+        Map<String, Object> data = envelope == null ? Map.of() : asMap(envelope.get("data"));
+        if (data == null) data = envelope;
+        String code = response.getIntentCode();
+        String factory = getString(data, "factoryId");
+        String text;
+        if (priceView != null && statementAmountAccess != null && viewer != null && factory != null
+                && statementAmountAccess.canView(factory, viewer) && !Boolean.TRUE.equals(data.get("amountsHidden"))) {
+            text = com.cretas.aims.ai.tool.ReadReplyNotices.prefix(format(IntentExecuteResponse.builder()
+                            .intentCode(code).intentCategory("ANALYSIS").resultData(visible).build()),
+                    com.cretas.aims.ai.tool.ReadReplyNotices.texts(response.getMetadata()));
+        } else {
+            Map<String, Object> safe = new java.util.LinkedHashMap<>(data);
+            safe.keySet().retainAll(List.of("factoryId", "year", "month", "startYear", "startMonth", "endYear", "endMonth",
+                    "periodStatus", "scopeApplied", "scopeLabel", "scopeNote", "actionHint"));
+            safe.put("amountsHidden", true);
+            if ("INCOME_STATEMENT_QUERY".equals(code)) safe.put("marginHidden", true);
+            text = formatReportResult(code, safe);
+            response.setResultData(Map.of("message", text, "data", safe));
         }
-        // The three tools build the summary from the approved data and its row scope.
-        String message = getString(result, "message");
-        if (message != null && !message.isBlank()) {
-            return message.trim();
-        }
-        if (Boolean.TRUE.equals(data.get("scopeApplied"))) {
-            return formatReportGeneric(data);
-        }
-        return legacyFormatter.apply(data);
+        response.setMessage(text);
+        response.setFormattedText(text);
+        return response;
     }
 
     /**
@@ -712,33 +733,23 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
     // instead of generic key/value dump (was "startYear: 2026 | startMonth: 5 ...").
     private String formatIncomeStatement(Map<String, Object> d) {
         if (d == null) return null;
-        Integer startYear = getInteger(d, "startYear");
-        Integer startMonth = getInteger(d, "startMonth");
-        Integer endYear = getInteger(d, "endYear");
-        Integer endMonth = getInteger(d, "endMonth");
         BigDecimal revenue = getBigDecimal(d, "totalRevenue");
         BigDecimal cost = getBigDecimal(d, "totalCost");
         BigDecimal grossProfit = getBigDecimal(d, "grossProfit");
         BigDecimal operatingProfit = getBigDecimal(d, "operatingProfit");
         BigDecimal netProfit = getBigDecimal(d, "netProfit");
         BigDecimal grossMargin = getBigDecimal(d, "grossMarginPercent");
-        String period = (startYear != null && startMonth != null)
-                ? String.format("%d-%02d 至 %d-%02d", startYear, startMonth,
-                        endYear != null ? endYear : startYear,
-                        endMonth != null ? endMonth : startMonth)
-                : "本期";
+        String period = formatStatementPeriod(d);
         StringBuilder sb = new StringBuilder();
-        sb.append(period).append(" 利润表: ");
         if (revenue != null) sb.append("营业收入 ¥").append(AMOUNT_FORMATTER.format(revenue)).append(" / ");
         if (cost != null) sb.append("营业成本 ¥").append(AMOUNT_FORMATTER.format(cost)).append(" / ");
         if (grossProfit != null) sb.append("毛利 ¥").append(AMOUNT_FORMATTER.format(grossProfit)).append(" / ");
         if (operatingProfit != null) sb.append("营业利润 ¥").append(AMOUNT_FORMATTER.format(operatingProfit)).append(" / ");
         if (netProfit != null) sb.append("净利润 ¥").append(AMOUNT_FORMATTER.format(netProfit));
-        if (grossMargin != null) sb.append(" (毛利率 ").append(grossMargin).append("%)");
-        if (revenue == null && cost == null && grossProfit == null) {
-            sb.append("本月暂无利润表数据 (营业收入 / 营业成本 / 毛利 / 营业利润 / 净利润均为空)。诊断建议: 1. 检查本期记账凭证是否已全部审核入账; 2. 确认会计期间状态是否已结账; 3. 查看月度经营月报或联系财务主管复核三大报表生成情况。");
-        }
-        return sb.toString();
+        BigDecimal netMargin = getBigDecimal(d, "netMarginPercent");
+        if (!sb.isEmpty() && grossMargin != null) sb.append(" / 毛利率 ").append(grossMargin).append("%");
+        if (!sb.isEmpty() && netMargin != null) sb.append(" / 净利率 ").append(netMargin).append("%");
+        return statementText(d, period, "利润表", sb, revenue, cost, grossProfit, operatingProfit, netProfit);
     }
 
     private String formatBalanceSheet(Map<String, Object> d) {
@@ -753,40 +764,71 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
         String period = (year != null && month != null)
                 ? String.format("%d-%02d", year, month) : "本期";
         StringBuilder sb = new StringBuilder();
-        sb.append(period).append(" 资产负债表: ");
         if (totalAssets != null) sb.append("总资产 ¥").append(AMOUNT_FORMATTER.format(totalAssets)).append(" / ");
         if (totalLiabilities != null) sb.append("总负债 ¥").append(AMOUNT_FORMATTER.format(totalLiabilities)).append(" / ");
         if (totalEquity != null) sb.append("所有者权益 ¥").append(AMOUNT_FORMATTER.format(totalEquity));
         if (currentAssets != null) sb.append(" / 流动资产 ¥").append(AMOUNT_FORMATTER.format(currentAssets));
         if (accountsPayable != null) sb.append(" / 应付账款 ¥").append(AMOUNT_FORMATTER.format(accountsPayable));
-        if (totalAssets == null && totalLiabilities == null) {
-            sb.append("本月暂无资产负债表数据 (总资产 / 总负债 / 所有者权益均为空)。诊断建议: 1. 确认本期期初余额已录入会计科目; 2. 检查记账凭证是否已全部审核入账; 3. 联系财务主管复核账目并生成报表。");
-        }
-        return sb.toString();
+        return statementText(d, period, "资产负债表", sb, totalAssets, totalLiabilities, totalEquity, currentAssets, accountsPayable);
     }
 
     private String formatCashflowStatement(Map<String, Object> d) {
         if (d == null) return null;
-        Integer startYear = getInteger(d, "startYear");
-        Integer startMonth = getInteger(d, "startMonth");
         BigDecimal operatingInflow = getBigDecimal(d, "operatingInflow");
         BigDecimal operatingOutflow = getBigDecimal(d, "operatingOutflow");
         BigDecimal investingInflow = getBigDecimal(d, "investingInflow");
         BigDecimal financingInflow = getBigDecimal(d, "financingInflow");
-        BigDecimal netCashFlow = getBigDecimal(d, "netCashFlow");
-        String period = (startYear != null && startMonth != null)
-                ? String.format("%d-%02d", startYear, startMonth) : "本期";
+        BigDecimal netCashFlow = getBigDecimal(d, d.containsKey("netIncreaseInCash") ? "netIncreaseInCash" : "netCashFlow");
+        String period = formatStatementPeriod(d);
         StringBuilder sb = new StringBuilder();
-        sb.append(period).append(" 现金流量表: ");
         if (operatingInflow != null) sb.append("经营流入 ¥").append(AMOUNT_FORMATTER.format(operatingInflow)).append(" / ");
         if (operatingOutflow != null) sb.append("经营流出 ¥").append(AMOUNT_FORMATTER.format(operatingOutflow)).append(" / ");
         if (investingInflow != null) sb.append("投资流入 ¥").append(AMOUNT_FORMATTER.format(investingInflow)).append(" / ");
         if (financingInflow != null) sb.append("筹资流入 ¥").append(AMOUNT_FORMATTER.format(financingInflow)).append(" / ");
+        BigDecimal operatingNet = getBigDecimal(d, "operatingNetCashFlow");
+        BigDecimal investingNet = getBigDecimal(d, "investingNetCashFlow");
+        BigDecimal financingNet = getBigDecimal(d, "financingNetCashFlow");
+        if (operatingNet != null) sb.append("经营净额 ¥").append(AMOUNT_FORMATTER.format(operatingNet)).append(" / ");
+        if (investingNet != null) sb.append("投资净额 ¥").append(AMOUNT_FORMATTER.format(investingNet)).append(" / ");
+        if (financingNet != null) sb.append("筹资净额 ¥").append(AMOUNT_FORMATTER.format(financingNet)).append(" / ");
         if (netCashFlow != null) sb.append("现金净增加 ¥").append(AMOUNT_FORMATTER.format(netCashFlow));
-        if (operatingInflow == null && operatingOutflow == null) {
-            sb.append("本月暂无现金流量数据 (经营 / 投资 / 筹资活动现金流均为空)。诊断建议: 1. 确认本期收付款凭证已全部录入并审核; 2. 检查银行流水勾兑及现金账核对情况; 3. 联系出纳或财务主管复核现金账并生成现金流量表。");
+        return statementText(d, period, "现金流量表", sb, operatingInflow, operatingOutflow,
+                investingInflow, financingInflow, operatingNet, investingNet, financingNet, netCashFlow);
+    }
+
+    private String formatStatementPeriod(Map<String, Object> data) {
+        Integer year = getInteger(data, "startYear"), month = getInteger(data, "startMonth");
+        if (year == null || month == null) return "本期";
+        Integer endYear = getInteger(data, "endYear"), endMonth = getInteger(data, "endMonth");
+        String start = String.format("%d-%02d", year, month);
+        return endYear != null && endMonth != null && !(year.equals(endYear) && month.equals(endMonth))
+                ? start + String.format(" 至 %d-%02d", endYear, endMonth) : start;
+    }
+
+    private String statementText(Map<String, Object> data, String period, String name, StringBuilder items, BigDecimal... amounts) {
+        boolean restricted = Boolean.TRUE.equals(data.get("scopeApplied"));
+        if (Boolean.TRUE.equals(data.get("noPostedData")) && java.util.Arrays.stream(amounts)
+                .noneMatch(amount -> amount != null && amount.signum() != 0)) {
+            return restricted ? VoucherReportScope.emptyInScopeMessage(period, name) : period + " 暂无" + name + "数据。";
         }
-        return sb.toString();
+        if (Boolean.TRUE.equals(data.get("amountsHidden")) || items.isEmpty()) {
+            String[] names = switch (name) {
+                case "利润表" -> new String[]{"Income statement", "Conto economico"};
+                case "资产负债表" -> new String[]{"Balance sheet", "Stato patrimoniale"};
+                default -> new String[]{"Cash flow statement", "Rendiconto finanziario"};
+            };
+            String range = "本期".equals(period) ? "" : period.replace(" 至 ", " – ") + " ";
+            return AiOutputLanguage.choose(RequestLocaleContext.currentLanguage(), period + " " + name + "：没有可显示的金额。",
+                    range + names[0] + ": There are no amounts to show for this statement.",
+                    range + names[1] + ": Non ci sono importi da mostrare per questo prospetto.");
+        }
+        String text = period + (restricted ? " 当前账号的数据范围内 " : " ") + name + "： "
+                + items.toString().replaceAll("^( / )+|( / )+$", "").replace(" /  / ", " / ");
+        if (Boolean.FALSE.equals(data.get("balanceCheck"))) text += "。借贷不平衡。";
+        if ("OPEN".equals(data.get("periodStatus"))) text += "。期间未结账，数据可能不准。";
+        if ("MISSING_COST_DATA".equals(data.get("grossMarginStatus"))) text += restricted
+                ? "。缺少已过账成本，无法计算利润和毛利率。范围外是否有成本凭证不在本次统计内。" : "。缺少已过账成本，无法计算利润和毛利率。";
+        return text;
     }
 
     static String buildPeriodLabel(String period, String startDate, String endDate) {
@@ -1247,13 +1289,17 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
         String endDate = getString(data, "endDate");
         if (startDate != null && endDate != null) {
             sb.append(" (").append(startDate).append(" ~ ").append(endDate).append(")");
+        } else if (getString(data, "period") != null) {
+            sb.append(" (").append(getString(data, "period")).append(")");
         }
         sb.append("\n");
 
         Integer total = getInteger(data, "totalElements");
+        if (total == null) total = getInteger(data, "total");
         if (total != null) sb.append("共 ").append(total).append(" 个排班计划\n");
 
         List<Map<String, Object>> content = getList(data, "content");
+        if (content == null) content = getList(data, "plans");
         if (content != null && !content.isEmpty()) {
             int shown = 0;
             for (Map<String, Object> plan : content) {

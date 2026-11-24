@@ -130,14 +130,12 @@ public class IncomeStatementQueryTool extends AbstractBusinessTool {
                 ? String.format("%d-%02d", startYear, startMonth)
                 : String.format("%d-%02d 至 %d-%02d", startYear, startMonth, endYear, endMonth);
 
-        if (!statementAmountAccess.canView(factoryId, executorId)) {
-            return buildSimpleResult(StatementAmountAccess.deniedMessage(),
-                    Map.of("amountsHidden", true, "marginHidden", true));
-        }
+        boolean canViewAmounts = statementAmountAccess.canView(factoryId, executorId);
 
         // 行级范围与 web 利润表同一份判定, 身份只取服务端绑定的执行者 (SEC-INCOME-ROWSCOPE)
         IncomeStatementDTO dto = voucherReportScope.generateAs(factoryId, executorId, getUserRole(context),
-                () -> incomeStatementService.generate(factoryId, startYear, startMonth, endYear, endMonth),
+                () -> canViewAmounts ? incomeStatementService.generate(factoryId, startYear, startMonth, endYear, endMonth)
+                        : IncomeStatementDTO.builder().factoryId(factoryId).startYear(startYear).startMonth(startMonth).endYear(endYear).endMonth(endMonth).build(),
                 VoucherReportScope::applyMetadata);
         boolean restricted = Boolean.TRUE.equals(dto.getScopeApplied());
 
@@ -209,18 +207,28 @@ public class IncomeStatementQueryTool extends AbstractBusinessTool {
         }
         data.put("grossMarginPercent", grossMarginPercent);
         data.put("netMarginPercent", netMarginPercent);
-        sameVisibilityAsRest(data);
-
         data.put("actionHint", "/finance/three-statements?type=income-statement"
                 + "&startYear=" + startYear + "&startMonth=" + startMonth
                 + "&endYear=" + endYear + "&endMonth=" + endMonth);
+
+        if (!canViewAmounts) {
+            data.keySet().retainAll(List.of("factoryId", "startYear", "startMonth", "endYear", "endMonth",
+                    "scopeApplied", "scopeLabel", "scopeNote", "actionHint"));
+            data.put("amountsHidden", true);
+            data.put("marginHidden", true);
+            return buildSimpleResult(StatementAmountAccess.deniedMessage(), data);
+        }
+        sameVisibilityAsRest(data);
 
         // Sheet 7/22 空成功类: 全零期间此前返回 "营业收入 ¥0.00 / … ¥0.00" 的
         // 零值 dump — 看似查询成功, 实为无数据。改为定向缺数说明, 不用零值替代。
         boolean revenueEmpty = dto.getTotalRevenue() == null || dto.getTotalRevenue().signum() == 0;
         boolean costEmpty = dto.getTotalCost() == null || dto.getTotalCost().signum() == 0;
         boolean expenseEmpty = dto.getTotalExpense() == null || dto.getTotalExpense().signum() == 0;
-        if (revenueEmpty && costEmpty && expenseEmpty) {
+        if (revenueEmpty && costEmpty && expenseEmpty && java.util.stream.Stream.of(dto.getRevenues(), dto.getCosts(), dto.getExpenses())
+                .allMatch(org.springframework.util.CollectionUtils::isEmpty)) {
+            if (dto.getNetProfit() != null && dto.getNetProfit().signum() != 0)
+                return buildSimpleResult(periodLabel + " 利润表: 净利润 ¥" + dto.getNetProfit(), data);
             data.put("noPostedData", true);
             String emptyMessage = restricted
                     ? VoucherReportScope.emptyInScopeMessage(periodLabel, "利润表")
@@ -246,7 +254,7 @@ public class IncomeStatementQueryTool extends AbstractBusinessTool {
                     dto.getOperatingProfit(), dto.getNetProfit());
             message += netMarginPercent != null
                     ? " / 净利率 " + netMarginPercent + "%"
-                    : " / 净利率暂不可计算";
+                    : "";
         }
         return buildSimpleResult(message, data);
     }

@@ -101,14 +101,19 @@ class FinanceStatementToolRowScopeContractTest {
         when(jdbc.queryForObject(anyString(), eq(Long.class), eq(FACTORY), eq("finance_manager"))).thenReturn(1L);
 
         IncomeStatementService incomes = mock(IncomeStatementService.class);
-        when(incomes.generate(anyString(), anyInt(), anyInt(), anyInt(), anyInt())).thenAnswer(c -> record(income));
+        when(incomes.generate(anyString(), anyInt(), anyInt(), anyInt(), anyInt())).thenAnswer(c -> record(income.toBuilder()
+                .startYear(c.getArgument(1)).startMonth(c.getArgument(2))
+                .endYear(c.getArgument(3)).endMonth(c.getArgument(4)).build()));
         BalanceSheetService balances = mock(BalanceSheetService.class);
         when(balances.generate(anyString(), anyInt(), anyInt())).thenAnswer(c -> record(BalanceSheetDTO.builder()
+                .factoryId(c.getArgument(0)).year(c.getArgument(1)).month(c.getArgument(2))
                 .assets(List.of()).liabilities(List.of()).equity(List.of()).totalAssets(BigDecimal.ZERO)
                 .totalLiabilities(BigDecimal.ZERO).totalEquity(BigDecimal.ZERO).build()));
         CashFlowService cashFlows = mock(CashFlowService.class);
         when(cashFlows.generate(anyString(), anyInt(), anyInt(), anyInt(), anyInt())).thenAnswer(c -> record(
                 CashFlowDTO.builder().operatingActivities(List.of()).investingActivities(List.of())
+                        .factoryId(c.getArgument(0)).startYear(c.getArgument(1)).startMonth(c.getArgument(2))
+                        .endYear(c.getArgument(3)).endMonth(c.getArgument(4))
                         .financingActivities(List.of()).operatingNetCashFlow(BigDecimal.ZERO)
                         .investingNetCashFlow(BigDecimal.ZERO).financingNetCashFlow(BigDecimal.ZERO)
                         .netIncreaseInCash(BigDecimal.ZERO).beginningCash(BigDecimal.ZERO).endingCash(BigDecimal.ZERO)
@@ -300,6 +305,8 @@ class FinanceStatementToolRowScopeContractTest {
             String message = data.get("message").asText();
             assertThat(message).contains("当前账号的数据范围内没有").contains("不代表全厂没有数据")
                     .doesNotContain("¥").doesNotContain("请先确认该期间的财务凭证已录入");
+            String period = java.time.YearMonth.now().toString();
+            assertThat(message).startsWith(period);
             assertThat(shown(entry.getKey(), data)).isEqualTo(message);
             assertThat(data.at("/data/scopeNote").asText()).contains("不等同完整法定报表");
         }
@@ -315,7 +322,9 @@ class FinanceStatementToolRowScopeContractTest {
         JsonNode data = assertSuccess(call(incomeTool, "{}", context(CLERK, "finance_manager")));
         assertThat(data.get("message").asText()).contains("当前账号的数据范围内").contains("范围外是否有成本凭证不在本次统计内")
                 .doesNotContain("请先补录");
-        assertThat(shown("income_statement_query", data)).isEqualTo(data.get("message").asText());
+        assertThat(shown("income_statement_query", data))
+                .contains("当前账号的数据范围内", "营业收入 ¥1,000.00", "范围外是否有成本凭证不在本次统计内")
+                .doesNotContain("请先补录", "毛利率 ", "净利率 ");
         assertThat(assertSuccess(call(incomeTool, "{}", context(BOSS, "factory_super_admin"))).get("message").asText())
                 .contains("请先补录或同步成本凭证");
     }

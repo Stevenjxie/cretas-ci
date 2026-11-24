@@ -576,6 +576,7 @@ class StatementAmountAccessContractTest {
         JsonNode fallback = mapper.valueToTree(priceAdvice.maskedViewFor(raw, userId));
         var formatter = new ResultFormatterServiceImpl();
         ReflectionTestUtils.setField(formatter, "priceView", priceAdvice);
+        ReflectionTestUtils.setField(formatter, "statementAmountAccess", new StatementAmountAccess(permissions, users));
         Map<String, Object> toolResult = Map.of("message", summary, "data", raw);
         var formatted = formatter.formatAndSet(IntentExecuteResponse.builder().status("SUCCESS").intentCategory("ANALYSIS")
                 .intentCode(report.tool().getToolName().toUpperCase(java.util.Locale.ROOT))
@@ -590,10 +591,12 @@ class StatementAmountAccessContractTest {
             }
         } else {
             assertThat(summary).isEqualTo(DENIED);
-            assertThat(formatted).isEqualTo(DENIED);
-            assertThat(raw).containsEntry("amountsHidden", true)
-                    .containsOnlyKeys(INCOME.equals(report.json()) ? new String[]{"amountsHidden", "marginHidden"}
-                            : new String[]{"amountsHidden"});
+            assertThat(formatted).contains("2026-10", "没有可显示的金额").doesNotContain("¥", "%");
+            assertThat(raw).containsEntry("amountsHidden", true).containsKeys("scopeApplied", "scopeLabel", "scopeNote", "actionHint");
+            if (INCOME.equals(report.json())) assertThat(raw).containsEntry("marginHidden", true);
+            assertThat(raw.keySet()).allMatch(Set.of("factoryId", "year", "month", "startYear", "startMonth",
+                    "endYear", "endMonth", "scopeApplied", "scopeLabel", "scopeNote", "actionHint",
+                    "amountsHidden", "marginHidden")::contains);
             assertThat(fallback).isEqualTo(result.at("/data/data"));
         }
     }

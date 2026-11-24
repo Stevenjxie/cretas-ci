@@ -110,14 +110,13 @@ public class CashflowStatementQueryTool extends AbstractBusinessTool {
                 factoryId, startYear, startMonth, endYear, endMonth);
 
         Long executorId = requireUserId(context, "现金流量表查询");
-        if (!statementAmountAccess.canView(factoryId, executorId)) {
-            return buildSimpleResult(StatementAmountAccess.deniedMessage(), Map.of("amountsHidden", true));
-        }
+        boolean canViewAmounts = statementAmountAccess.canView(factoryId, executorId);
 
         // 行级范围与 web 现金流量表同一份判定, 身份只取服务端绑定的执行者 (SEC-INCOME-ROWSCOPE)
         CashFlowDTO dto = voucherReportScope.generateAs(factoryId,
                 executorId, getUserRole(context),
-                () -> cashFlowService.generate(factoryId, startYear, startMonth, endYear, endMonth),
+                () -> canViewAmounts ? cashFlowService.generate(factoryId, startYear, startMonth, endYear, endMonth)
+                        : CashFlowDTO.builder().factoryId(factoryId).startYear(startYear).startMonth(startMonth).endYear(endYear).endMonth(endMonth).build(),
                 VoucherReportScope::applyMetadata);
 
         Map<String, Object> data = new LinkedHashMap<>();
@@ -148,14 +147,22 @@ public class CashflowStatementQueryTool extends AbstractBusinessTool {
                 ? String.format("%d-%02d", startYear, startMonth)
                 : String.format("%d-%02d 至 %d-%02d", startYear, startMonth, endYear, endMonth);
 
+        if (!canViewAmounts) {
+            data.keySet().retainAll(List.of("factoryId", "startYear", "startMonth", "endYear", "endMonth",
+                    "scopeApplied", "scopeLabel", "scopeNote", "actionHint"));
+            data.put("amountsHidden", true);
+            return buildSimpleResult(StatementAmountAccess.deniedMessage(), data);
+        }
         sameVisibilityAsRest(data);
 
-        if (Boolean.TRUE.equals(dto.getScopeApplied())
-                && isEmpty(dto.getOperatingActivities()) && isEmpty(dto.getInvestingActivities())
+        if (isEmpty(dto.getOperatingActivities()) && isEmpty(dto.getInvestingActivities())
                 && isEmpty(dto.getFinancingActivities()) && isZero(dto.getBeginningCash())
-                && isZero(dto.getEndingCash())) {
+                && isZero(dto.getEndingCash()) && isZero(dto.getOperatingNetCashFlow())
+                && isZero(dto.getInvestingNetCashFlow()) && isZero(dto.getFinancingNetCashFlow())
+                && isZero(dto.getNetIncreaseInCash())) {
             data.put("noPostedData", true);
-            return buildSimpleResult(VoucherReportScope.emptyInScopeMessage(periodLabel, "现金流量表"), data);
+            return buildSimpleResult(Boolean.TRUE.equals(dto.getScopeApplied())
+                    ? VoucherReportScope.emptyInScopeMessage(periodLabel, "现金流量表") : periodLabel + " 暂无现金流量表数据。", data);
         }
 
         String message = String.format(

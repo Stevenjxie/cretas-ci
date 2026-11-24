@@ -97,14 +97,13 @@ public class BalanceSheetQueryTool extends AbstractBusinessTool {
         log.info("balance_sheet_query — factory={} year={} month={}", factoryId, year, month);
 
         Long executorId = requireUserId(context, "资产负债表查询");
-        if (!statementAmountAccess.canView(factoryId, executorId)) {
-            return buildSimpleResult(StatementAmountAccess.deniedMessage(), Map.of("amountsHidden", true));
-        }
+        boolean canViewAmounts = statementAmountAccess.canView(factoryId, executorId);
 
         // 行级范围与 web 资产负债表同一份判定, 身份只取服务端绑定的执行者 (SEC-INCOME-ROWSCOPE)
         BalanceSheetDTO dto = voucherReportScope.generateAs(factoryId,
                 executorId, getUserRole(context),
-                () -> balanceSheetService.generate(factoryId, year, month),
+                () -> canViewAmounts ? balanceSheetService.generate(factoryId, year, month)
+                        : BalanceSheetDTO.builder().factoryId(factoryId).year(year).month(month).build(),
                 VoucherReportScope::applyMetadata);
 
         Map<String, Object> data = new LinkedHashMap<>();
@@ -128,13 +127,21 @@ public class BalanceSheetQueryTool extends AbstractBusinessTool {
         // R5 dead-end nav → 三表页 (P0.1 修复后真页)
         data.put("actionHint", "/finance/three-statements?type=balance-sheet&year=" + year + "&month=" + month);
 
+        if (!canViewAmounts) {
+            data.keySet().retainAll(List.of("factoryId", "year", "month",
+                    "scopeApplied", "scopeLabel", "scopeNote", "actionHint"));
+            data.put("amountsHidden", true);
+            return buildSimpleResult(StatementAmountAccess.deniedMessage(), data);
+        }
         sameVisibilityAsRest(data);
 
-        if (Boolean.TRUE.equals(dto.getScopeApplied()) && isEmpty(dto.getAssets())
-                && isEmpty(dto.getLiabilities()) && isEmpty(dto.getEquity())) {
+        if (isEmpty(dto.getAssets()) && isEmpty(dto.getLiabilities()) && isEmpty(dto.getEquity())
+                && java.util.stream.Stream.of(dto.getTotalAssets(), dto.getTotalLiabilities(), dto.getTotalEquity())
+                .noneMatch(total -> total != null && total.signum() != 0)) {
             data.put("noPostedData", true);
-            return buildSimpleResult(VoucherReportScope.emptyInScopeMessage(
-                    String.format("%d-%02d", year, month), "资产负债表"), data);
+            String period = String.format("%d-%02d", year, month);
+            return buildSimpleResult(Boolean.TRUE.equals(dto.getScopeApplied())
+                    ? VoucherReportScope.emptyInScopeMessage(period, "资产负债表") : period + " 暂无资产负债表数据。", data);
         }
 
         StringBuilder msg = new StringBuilder();
