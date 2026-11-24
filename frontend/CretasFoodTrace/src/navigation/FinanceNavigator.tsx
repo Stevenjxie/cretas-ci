@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import OperatingReportStackNavigator from './OperatingReportStackNavigator';
 import { canAccessOperatingReports } from '../utils/operatingReportAccess';
 import { useFactoryFeatureStore } from '../store/factoryFeatureStore';
@@ -26,12 +27,13 @@ type FinancialStackParamList = { ArApOverview: undefined; PriceList: undefined }
 const FinancialStack = createNativeStackNavigator<FinancialStackParamList>();
 
 function FinancialWorkspaceNavigator() {
+  const { t } = useTranslation('home');
   const user = useAuthStore((state) => state.user);
   const financeScope = getMobileFinancialScope(user, 'finance');
   const priceScope = getMobileFinancialScope(user, 'price');
   if (!financeScope && !priceScope) {
     return <View testID="finance-workspace-unavailable" style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
-      <Text>当前账号没有财务或价格读取权限</Text>
+      <Text>{t('navigation.financeReadRequired')}</Text>
     </View>;
   }
   return (
@@ -53,6 +55,7 @@ function CashierPaymentStackNavigator() {
 }
 
 export default function FinanceNavigator() {
+  const { t } = useTranslation('home');
   const { user } = useAuthStore();
   const actorRef = useRef({ user, generation: 0 });
   if (actorRef.current.user !== user) {
@@ -81,14 +84,14 @@ export default function FinanceNavigator() {
         component={HomeScreen}
         initialParams={{ moduleSet: 'finance' }}
         options={{
-          title: "首页",
+          title: t('navigation.home'),
           tabBarButtonTestID: "finance-tab-home",
           tabBarIcon: ({ color, size }) => <Icon source="home" size={size} color={color} />,
         }}
       />
       {(financeScope || priceScope) && (
         <Tab.Screen name="FinanceWorkspaceTab" component={FinancialWorkspaceNavigator}
-          options={{ title: '账务', tabBarButtonTestID: 'finance-tab-workspace',
+          options={{ title: t('navigation.accounts'), tabBarButtonTestID: 'finance-tab-workspace',
             tabBarIcon: ({ color, size }) => <Icon source="book-open-outline" color={color} size={size} /> }} />
       )}
       {todoEntry.visible && (
@@ -96,7 +99,7 @@ export default function FinanceNavigator() {
           name="FinanceTodoTab"
           component={OATodoStackNavigator}
           options={{
-            title: "待办",
+            title: t('frontlineNavigation.todo'),
             tabBarButtonTestID: "finance-tab-oa-todo",
             tabBarIcon: ({ color, size }) => <Icon source="clipboard-check-outline" size={size} color={color} />,
             tabBarBadge: todoEntry.count > 0 ? todoEntry.count : undefined,
@@ -108,7 +111,7 @@ export default function FinanceNavigator() {
           name="CashierPaymentTab"
           component={CashierPaymentStackNavigator}
           options={{
-            title: "付款",
+            title: t('navigation.payments'),
             tabBarButtonTestID: "cashier-tab-payment",
             tabBarIcon: ({ color, size }) => <Icon source="bank-transfer-out" size={size} color={color} />,
           }}
@@ -124,18 +127,18 @@ export default function FinanceNavigator() {
       <Tab.Screen
         name="FinanceAnalyticsTab"
         component={AnalyticsReportStackNavigator}
-        options={{ title: '分析', tabBarButton: () => null, tabBarItemStyle: { display: 'none' } }}
+        options={{ title: t('navigation.analytics'), tabBarButton: () => null, tabBarItemStyle: { display: 'none' } }}
       />
       {operatingReportsEnabled && (
         <Tab.Screen name="FinanceOperatingReportsTab" component={OperatingReportStackNavigator}
-          options={{ title: '经营', tabBarButtonTestID: 'finance-tab-operating-reports',
+          options={{ title: t('navigation.operations'), tabBarButtonTestID: 'finance-tab-operating-reports',
             tabBarIcon: ({ color, size }) => <Icon source="file-chart-outline" color={color} size={size} /> }} />
       )}
       <Tab.Screen
         name="FinanceProfileTab"
         component={ProfileStackNavigator}
         options={{
-          title: "我的",
+          title: t('frontlineNavigation.profile'),
           tabBarButtonTestID: "finance-tab-profile",
           tabBarIcon: ({ color, size }) => <Icon source="account" size={size} color={color} />,
         }}

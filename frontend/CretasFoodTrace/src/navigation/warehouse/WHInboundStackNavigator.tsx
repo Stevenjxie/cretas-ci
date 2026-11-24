@@ -3,6 +3,7 @@
  * 包含: 入库列表、入库详情、新建入库、质检、上架、扫码作业
  */
 
+import { useTranslation } from 'react-i18next';
 import React from "react";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { WHInboundStackParamList } from "../../types/navigation";
@@ -26,6 +27,7 @@ import { screenErrorBoundary } from '../../components/common/ScreenErrorBoundary
 const Stack = createNativeStackNavigator<WHInboundStackParamList>();
 
 export function WHInboundStackNavigator() {
+  const { t } = useTranslation('home');
   return (
     <Stack.Navigator screenLayout={screenErrorBoundary}
       screenOptions={{
@@ -39,14 +41,14 @@ export function WHInboundStackNavigator() {
       <Stack.Screen
         name="WHTransitLedger"
         component={WHTransitLedgerScreen}
-        options={{ title: "生产成品入库" }}
+        options={{ title: t('navigation.finishedInbound') }}
       />
 
       {/* 入库详情 */}
       <Stack.Screen
         name="WHInboundDetail"
         component={WHInboundDetailScreen}
-        options={{ title: "入库详情" }}
+        options={{ title: t('navigation.inboundDetail') }}
       />
 
       {/* 「新建入库」已删: 它调停用的 POST /material-batches(409), 而且**没有任何地方
@@ -56,41 +58,41 @@ export function WHInboundStackNavigator() {
       <Stack.Screen
         name="WHInspect"
         component={WHInspectScreen}
-        options={{ title: "质检" }}
+        options={{ title: t('navigation.inspection') }}
       />
 
       {/* 上架 */}
       <Stack.Screen
         name="WHPutaway"
         component={WHPutawayScreen}
-        options={{ title: "上架入库" }}
+        options={{ title: t('navigation.putaway') }}
       />
 
       {/* 扫码作业 */}
       <Stack.Screen
         name="WHScanOperation"
         component={WHScanOperationScreen}
-        options={{ title: "扫码作业" }}
+        options={{ title: t('navigation.scanWork') }}
       />
 
       {/* W-ABA-1 Day 5: PDF 扫码 → 2-字段收货页 */}
       <Stack.Screen
         name="WHReceiptCreate"
         component={WHReceiptCreateScreen}
-        options={{ title: "扫码入库录入" }}
+        options={{ title: t('navigation.scanInbound') }}
       />
 
       {/* SP6 Tier1 #25: 无扫码直接选单收货列表 */}
       <Stack.Screen
         name="WHPurchaseReceiveList"
         component={WHPurchaseReceiveListScreen}
-        options={{ title: "待收货任务" }}
+        options={{ title: t('navigation.pendingReceipts') }}
       />
 
       <Stack.Screen
         name="WHUnorderedInboundReceive"
         component={WHUnorderedInboundReceiveScreen}
-        options={{ title: "无订单入库" }}
+        options={{ title: t('navigation.unplannedInbound') }}
       />
       <Stack.Screen name="SupplierDeliveryList" component={SupplierDeliveryListScreen} />
       <Stack.Screen name="SupplierDeliveryCreate" component={SupplierDeliveryCreateScreen} />

@@ -9,6 +9,7 @@
  */
 import React from 'react';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import i18n from '../../../i18n';
 import type { FactoryUser } from '../../../types/auth';
 import { useAuthStore } from '../../../store/authStore';
 import DispatcherTabNavigator from '../../../navigation/DispatcherTabNavigator';
@@ -32,7 +33,7 @@ function mockCreateNavigator() {
   type Registration = {
     name: string;
     component: React.ComponentType;
-    options?: { tabBarButtonTestID?: string; tabBarBadge?: number };
+    options?: { tabBarLabel?: string; title?: string; tabBarButtonTestID?: string; tabBarBadge?: number };
   };
   return {
     Screen: () => null,
@@ -48,7 +49,7 @@ function mockCreateNavigator() {
               testID={s.props.options?.tabBarButtonTestID ?? `route-${s.props.name}`}
               onPress={() => select(s.props.name)}
             >
-              <Text>{s.props.name}</Text>
+              <Text>{s.props.options?.tabBarLabel ?? s.props.options?.title ?? s.props.name}</Text>
               {s.props.options?.tabBarBadge !== undefined && (
                 <Text testID={`badge-${s.props.name}`}>{String(s.props.options.tabBarBadge)}</Text>
               )}
@@ -171,4 +172,23 @@ describe('「待办」入口只认后端 /my-todos/types', () => {
     expect(view.queryByTestId('production-manager-tab-oa-todo')).toBeNull();
     expect(mockGetTypes).not.toHaveBeenCalled();
   });
+});
+
+it('renders the dispatcher tabs in Italian alongside the optional to-do tab', async () => {
+  try {
+    await i18n.changeLanguage('it-IT');
+    setActor(actor('dispatcher', 201));
+    mockGetCount.mockResolvedValue({ success: true, data: 2 });
+    mockGetTypes.mockResolvedValue({ success: true, data: ['FORCE_INSERT_APPROVAL'] });
+    const view = render(<DispatcherTabNavigator />);
+
+    await view.findByTestId('dispatcher-tab-oa-todo');
+    for (const label of ['Home', 'Piani', 'Profilo', 'Da fare']) {
+      expect(view.getByText(label)).toBeOnTheScreen();
+    }
+    expect(view.queryByText(/\p{Script=Han}/u)).toBeNull();
+  } finally {
+    setActor(null);
+    await i18n.changeLanguage('zh-CN');
+  }
 });

@@ -54,75 +54,79 @@ const stackScreenOptions = {
 };
 
 function HomeStack() {
+  const { t: navT } = useTranslation('home');
   const { t } = useTranslation('quality');
   return (
     <HomeStackNavigator.Navigator screenLayout={screenErrorBoundary} screenOptions={stackScreenOptions}>
-      <HomeStackNavigator.Screen name="QIHome" component={QIHomeScreen} options={{ title: '质检拍照' }} />
-      <HomeStackNavigator.Screen name="QIInspectList" component={QIInspectListScreen} options={{ title: '待检批次' }} />
+      <HomeStackNavigator.Screen name="QIHome" component={QIHomeScreen} options={{ title: navT('navigation.qualityPhotos') }} />
+      <HomeStackNavigator.Screen name="QIInspectList" component={QIInspectListScreen} options={{ title: navT('navigation.pendingInspection') }} />
       {/* 纪律排查 B14 App 端: 首页入口按 quality 模块权限出现; 页面内写/审批按钮再各按后端权限判 */}
-      <HomeStackNavigator.Screen name="QIDisposition" component={QIDispositionScreen} options={{ title: '不良品处置' }} />
-      <HomeStackNavigator.Screen name="QIDispositionExecute" component={QIDispositionExecuteScreen} options={{ title: '处置批次' }} />
+      <HomeStackNavigator.Screen name="QIDisposition" component={QIDispositionScreen} options={{ title: navT('navigation.nonconformance') }} />
+      <HomeStackNavigator.Screen name="QIDispositionExecute" component={QIDispositionExecuteScreen} options={{ title: navT('navigation.dispositionBatch') }} />
       <HomeStackNavigator.Screen name="QIRecall" component={QIRecallScreen} options={{ title: t('recallWork.listTitle') }} />
-      <HomeStackNavigator.Screen name="QIRecallCreate" component={QIRecallCreateScreen} options={{ title: '发起召回' }} />
+      <HomeStackNavigator.Screen name="QIRecallCreate" component={QIRecallCreateScreen} options={{ title: t('recallWork.create') }} />
       <HomeStackNavigator.Screen name="QIRecallDetail" component={QIRecallDetailScreen} options={{ title: t('recallWork.detailTitle') }} />
       {/* 食品 DAG 缺口 14: 超时处置 (网页同名页签搬到 App, 质检员不登网页) */}
-      <HomeStackNavigator.Screen name="QITimeout" component={QITimeoutScreen} options={{ title: '超时处置' }} />
-      <HomeStackNavigator.Screen name="QITimeoutDecision" component={QITimeoutDecisionScreen} options={{ title: '处置超时的料' }} />
+      <HomeStackNavigator.Screen name="QITimeout" component={QITimeoutScreen} options={{ title: navT('navigation.timeout') }} />
+      <HomeStackNavigator.Screen name="QITimeoutDecision" component={QITimeoutDecisionScreen} options={{ title: navT('navigation.timeoutDecision') }} />
     </HomeStackNavigator.Navigator>
   );
 }
 
 function CaptureStack() {
+  const { t } = useTranslation('home');
   return (
     <CaptureStackNavigator.Navigator screenLayout={screenErrorBoundary} screenOptions={stackScreenOptions}>
       <CaptureStackNavigator.Screen
         name="QILabelQcCreate"
         component={QILabelQcCreateScreen}
-        options={{ title: '发起标签拍检' }}
+        options={{ title: t('navigation.startLabelInspection') }}
       />
-      <CaptureStackNavigator.Screen name="QIInspectList" component={QIInspectListScreen} options={{ title: '待检批次' }} />
-      <CaptureStackNavigator.Screen name="QIBatchSelect" component={QIBatchSelectScreen} options={{ title: '选择批次' }} />
-      <CaptureStackNavigator.Screen name="QIScan" component={QIScanScreen} options={{ title: '扫描批次' }} />
-      <CaptureStackNavigator.Screen name="QIForm" component={QIFormScreen} options={{ title: '动态质检' }} />
-      <CaptureStackNavigator.Screen name="QIResult" component={QIResultScreen} options={{ title: '质检结果' }} />
+      <CaptureStackNavigator.Screen name="QIInspectList" component={QIInspectListScreen} options={{ title: t('navigation.pendingInspection') }} />
+      <CaptureStackNavigator.Screen name="QIBatchSelect" component={QIBatchSelectScreen} options={{ title: t('navigation.selectBatch') }} />
+      <CaptureStackNavigator.Screen name="QIScan" component={QIScanScreen} options={{ title: t('navigation.scanBatch') }} />
+      <CaptureStackNavigator.Screen name="QIForm" component={QIFormScreen} options={{ title: t('navigation.dynamicInspection') }} />
+      <CaptureStackNavigator.Screen name="QIResult" component={QIResultScreen} options={{ title: t('navigation.inspectionResult') }} />
       <CaptureStackNavigator.Screen
         name="QILabelQcSubmitted"
         component={QILabelQcSubmittedScreen}
-        options={{ title: '拍检状态', headerBackVisible: false }}
+        options={{ title: t('navigation.labelInspectionStatus'), headerBackVisible: false }}
       />
     </CaptureStackNavigator.Navigator>
   );
 }
 
 function RecordsStack() {
+  const { t } = useTranslation('home');
   return (
     <RecordsStackNavigator.Navigator screenLayout={screenErrorBoundary} screenOptions={stackScreenOptions}>
       <RecordsStackNavigator.Screen
         name="QILabelQcQueue"
         component={QILabelQcQueueScreen}
-        options={{ title: '拍检记录' }}
+        options={{ title: t('navigation.photoRecords') }}
       />
-      <RecordsStackNavigator.Screen name="QIRecords" component={QIRecordsScreen} options={{ title: '质检记录' }} />
-      <RecordsStackNavigator.Screen name="QIRecordDetail" component={QIRecordDetailScreen} options={{ title: '质检详情' }} />
+      <RecordsStackNavigator.Screen name="QIRecords" component={QIRecordsScreen} options={{ title: t('navigation.inspectionRecords') }} />
+      <RecordsStackNavigator.Screen name="QIRecordDetail" component={QIRecordDetailScreen} options={{ title: t('navigation.inspectionDetail') }} />
       <RecordsStackNavigator.Screen
         name="QILabelQcSubmitted"
         component={QILabelQcSubmittedScreen}
-        options={{ title: '拍检状态' }}
+        options={{ title: t('navigation.labelInspectionStatus') }}
       />
       <RecordsStackNavigator.Screen
         name="QILabelQcCreate"
         component={QILabelQcCreateScreen}
-        options={{ title: '发起标签拍检' }}
+        options={{ title: t('navigation.startLabelInspection') }}
       />
     </RecordsStackNavigator.Navigator>
   );
 }
 
 function ProfileStack() {
+  const { t } = useTranslation('home');
   return (
     <ProfileStackNavigator.Navigator screenLayout={screenErrorBoundary} screenOptions={stackScreenOptions}>
-      <ProfileStackNavigator.Screen name="QIProfile" component={QIProfileScreen} options={{ title: '我的' }} />
-      <ProfileStackNavigator.Screen name="QISettings" component={QISettingsScreen} options={{ title: '设置' }} />
+      <ProfileStackNavigator.Screen name="QIProfile" component={QIProfileScreen} options={{ title: t('frontlineNavigation.profile') }} />
+      <ProfileStackNavigator.Screen name="QISettings" component={QISettingsScreen} options={{ title: t('navigation.settings') }} />
     </ProfileStackNavigator.Navigator>
   );
 }
@@ -141,6 +145,7 @@ const TAB_ICONS: Record<string, TabIconName> = {
  * 入口在首页 (FrontlineAIEntry); AIChat 只在一线 AI 入口开关打开时注册。
  */
 export default function QualityInspectorNavigator() {
+  const { t } = useTranslation('home');
   const aiEntryEnabled = useFrontlineAIEntryEnabled();
   return (
     <RootStack.Navigator screenLayout={screenErrorBoundary} screenOptions={{ headerShown: false }}>
@@ -149,7 +154,7 @@ export default function QualityInspectorNavigator() {
         <RootStack.Screen
           name="AIChat"
           component={AIChatScreen}
-          options={{ ...stackScreenOptions, headerShown: true, title: 'AI 助手' }}
+          options={{ ...stackScreenOptions, headerShown: true, title: t('frontlineNavigation.assistant') }}
         />
       )}
     </RootStack.Navigator>
@@ -157,6 +162,7 @@ export default function QualityInspectorNavigator() {
 }
 
 function QualityInspectorTabNavigator() {
+  const { t } = useTranslation('home');
   const todoEntry = useMyTodoEntry();
   const insets = useSafeAreaInsets();
   const bottomInset = Math.max(insets.bottom, 6);
@@ -193,23 +199,23 @@ function QualityInspectorTabNavigator() {
       <Tab.Screen
         name="QIHomeTab"
         component={HomeStack}
-        options={{ tabBarLabel: '首页', tabBarButtonTestID: 'qi-tab-home' }}
+        options={{ tabBarLabel: t('navigation.home'), tabBarButtonTestID: 'qi-tab-home' }}
       />
       <Tab.Screen
         name="QIInspectTab"
         component={CaptureStack}
-        options={{ tabBarLabel: '发起拍检', tabBarButtonTestID: 'qi-tab-inspect' }}
+        options={{ tabBarLabel: t('navigation.startInspection'), tabBarButtonTestID: 'qi-tab-inspect' }}
       />
       <Tab.Screen
         name="QIRecordsTab"
         component={RecordsStack}
-        options={{ tabBarLabel: '拍检记录', tabBarButtonTestID: 'qi-tab-records' }}
+        options={{ tabBarLabel: t('navigation.photoRecordsTab'), tabBarButtonTestID: 'qi-tab-records' }}
       />
-      {todoTabScreen(Tab, todoEntry, 'qi-tab-oa-todo')}
+      {todoTabScreen(Tab, todoEntry, 'qi-tab-oa-todo', t('frontlineNavigation.todo'))}
       <Tab.Screen
         name="QIProfileTab"
         component={ProfileStack}
-        options={{ tabBarLabel: '我的', tabBarButtonTestID: 'qi-tab-profile' }}
+        options={{ tabBarLabel: t('frontlineNavigation.profile'), tabBarButtonTestID: 'qi-tab-profile' }}
       />
     </Tab.Navigator>
   );

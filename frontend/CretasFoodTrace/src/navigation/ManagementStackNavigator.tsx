@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import React from 'react';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { ManagementStackParamList } from '../types/navigation';
@@ -42,6 +43,7 @@ const Stack = createNativeStackNavigator<ManagementStackParamList>();
  * 管理模块导航器
  */
 export function ManagementStackNavigator() {
+  const { t } = useTranslation('home');
   return (
     <Stack.Navigator screenLayout={screenErrorBoundary}
       screenOptions={{
@@ -59,7 +61,7 @@ export function ManagementStackNavigator() {
       <Stack.Screen
         name="MaterialTypeManagement"
         component={MaterialTypeManagementScreen}
-        options={{ title: '原材料类型管理' }}
+        options={{ title: t('navigation.materialTypeManagement') }}
       />
       <Stack.Screen
         name="ConversionRate"
@@ -68,81 +70,81 @@ export function ManagementStackNavigator() {
       <Stack.Screen
         name="MaterialConversionDetail"
         component={MaterialConversionDetailScreen}
-        options={{ title: '原料转换率详情' }}
+        options={{ title: t('navigation.conversionRateDetail') }}
       />
       <Stack.Screen
         name="WorkTypeManagement"
         component={WorkTypeManagementScreen}
-        options={{ title: '工作类型管理' }}
+        options={{ title: t('navigation.workTypes') }}
       />
       <Stack.Screen
         name="AISettings"
         component={AISettingsScreen}
-        options={{ title: 'AI分析设置' }}
+        options={{ title: t('navigation.aiAnalyticsSettings') }}
       />
       <Stack.Screen
         name="IntentConfig"
         component={IntentConfigScreen}
-        options={{ title: 'AI意图配置' }}
+        options={{ title: t('navigation.aiIntentConfiguration') }}
       />
       <Stack.Screen
         name="DepartmentManagement"
         component={DepartmentManagementScreen}
-        options={{ title: '部门管理' }}
+        options={{ title: t('navigation.departments') }}
       />
       <Stack.Screen
         name="UserManagement"
         component={UserManagementScreen}
-        options={{ title: '用户管理' }}
+        options={{ title: t('navigation.users') }}
       />
       <Stack.Screen
         name="WhitelistManagement"
         component={WhitelistManagementScreen}
-        options={{ title: '白名单管理' }}
+        options={{ title: t('navigation.allowlistManagement') }}
       />
       <Stack.Screen
         name="SupplierManagement"
         component={SupplierManagementScreen}
-        options={{ title: '供应商管理' }}
+        options={{ title: t('navigation.supplierManagement') }}
       />
       <Stack.Screen
         name="SupplierAdmission"
         component={SupplierAdmissionScreen}
-        options={{ title: '供应商准入管理' }}
+        options={{ title: t('navigation.supplierAdmission') }}
       />
       <Stack.Screen
         name="CustomerManagement"
         component={CustomerManagementScreen}
-        options={{ title: '客户管理' }}
+        options={{ title: t('navigation.customerManagement') }}
       />
       <Stack.Screen
         name="ShipmentManagement"
         component={ShipmentManagementScreen}
-        options={{ title: '出货管理' }}
+        options={{ title: t('navigation.shipmentManagement') }}
       />
       <Stack.Screen
         name="DisposalRecordManagement"
         component={DisposalRecordManagementScreen}
-        options={{ title: '报废记录管理' }}
+        options={{ title: t('navigation.scrapRecordManagement') }}
       />
       <Stack.Screen
         name="WorkSessionManagement"
         component={WorkSessionManagementScreen}
-        options={{ title: '工作会话管理' }}
+        options={{ title: t('navigation.workSessions') }}
       />
 
       {/* Phase 3 P2 - 工厂设置 */}
       <Stack.Screen
         name="FactorySettings"
         component={FactorySettingsScreen}
-        options={{ title: '工厂设置' }}
+        options={{ title: t('navigation.factorySettings') }}
       />
 
       {/* S4-2 SOP配置 */}
       <Stack.Screen
         name="SopConfig"
         component={SopConfigScreen}
-        options={{ title: 'SOP流程配置' }}
+        options={{ title: t('navigation.sopConfiguration') }}
       />
 
       {/* HR管理员模块 - 已迁移到 HRNavigator
@@ -152,12 +154,12 @@ export function ManagementStackNavigator() {
       <Stack.Screen
         name="UserCreate"
         component={UserManagementScreen}
-        options={{ title: '添加员工' }}
+        options={{ title: t('navigation.addEmployee') }}
       />
       <Stack.Screen
         name="AttendanceStats"
         component={ManagementScreen}
-        options={{ title: '考勤统计' }}
+        options={{ title: t('navigation.attendanceStats') }}
       />
 
       {/* Phase 4启用：规格配置管理
@@ -176,17 +178,17 @@ export function ManagementStackNavigator() {
       <Stack.Screen
         name="WorkProcessList"
         component={WorkProcessListScreen}
-        options={{ title: '工序管理' }}
+        options={{ title: t('navigation.processManagement') }}
       />
       <Stack.Screen
         name="WorkProcessCreate"
         component={WorkProcessCreateScreen}
-        options={{ title: '新增工序' }}
+        options={{ title: t('navigation.addProcess') }}
       />
       <Stack.Screen
         name="ProductWorkProcessConfig"
         component={ProductWorkProcessConfigScreen}
-        options={{ title: '产品工序配置' }}
+        options={{ title: t('navigation.productProcessConfiguration') }}
       />
     </Stack.Navigator>
   );

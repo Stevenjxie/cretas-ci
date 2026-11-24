@@ -9,6 +9,7 @@
  * @since 2026-01-18
  */
 
+import { useTranslation } from 'react-i18next';
 import React from 'react';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { SmartBIStackParamList } from '../types/smartbi';
@@ -45,11 +46,12 @@ import { screenErrorBoundary } from '../components/common/ScreenErrorBoundary';
 const Stack = createNativeStackNavigator<SmartBIStackParamList>();
 
 export function SmartBIStackNavigator() {
+  const { t } = useTranslation('home');
   return (
     <Stack.Navigator screenLayout={screenErrorBoundary}
       screenOptions={{
         headerShown: true,
-        headerBackTitle: '返回',
+        headerBackTitle: t('navigation.back'),
         headerTitleStyle: {
           fontWeight: '600',
         },
@@ -66,42 +68,42 @@ export function SmartBIStackNavigator() {
       <Stack.Screen
         name="ExecutiveDashboard"
         component={ExecutiveDashboardScreen}
-        options={{ title: '经营驾驶舱' }}
+        options={{ title: t('navigation.businessDashboard') }}
       />
 
       {/* 销售分析 */}
       <Stack.Screen
         name="SalesAnalysis"
         component={SalesAnalysisScreen}
-        options={{ title: '销售分析' }}
+        options={{ title: t('navigation.salesAnalytics') }}
       />
 
       {/* 财务分析 */}
       <Stack.Screen
         name="FinanceAnalysis"
         component={FinanceAnalysisScreen}
-        options={{ title: '财务分析' }}
+        options={{ title: t('navigation.financialAnalytics') }}
       />
 
       {/* Excel 上传 */}
       <Stack.Screen
         name="ExcelUpload"
         component={ExcelUploadScreen}
-        options={{ title: 'Excel上传(旧)' }}
+        options={{ title: t('navigation.legacyExcelUpload') }}
       />
 
       {/* 智能数据分析 */}
       <Stack.Screen
         name="SmartBIDataAnalysis"
         component={SmartBIDataAnalysisScreen}
-        options={{ title: '智能数据分析' }}
+        options={{ title: t('navigation.smartDataAnalytics') }}
       />
 
       {/* AI 问答 — 统一使用 AIChatScreen */}
       <Stack.Screen
         name="NLQuery"
         component={AIChatScreen as React.ComponentType<any>}
-        options={{ title: 'AI问答' }}
+        options={{ title: t('navigation.aiQuestions') }}
       />
 
       {/* ==================== 生产与质量分析 ==================== */}
@@ -110,14 +112,14 @@ export function SmartBIStackNavigator() {
       <Stack.Screen
         name="ProductionDashboard"
         component={ProductionDashboardScreen}
-        options={{ title: 'OEE生产分析' }}
+        options={{ title: t('navigation.oeeAnalytics') }}
       />
 
       {/* 质量分析 */}
       <Stack.Screen
         name="QualityDashboard"
         component={QualityDashboardScreen}
-        options={{ title: '质量分析' }}
+        options={{ title: t('navigation.qualityAnalytics') }}
       />
 
       {/* ==================== 库存与采购分析 ==================== */}
@@ -126,14 +128,14 @@ export function SmartBIStackNavigator() {
       <Stack.Screen
         name="InventoryDashboard"
         component={InventoryDashboardScreen}
-        options={{ title: '库存分析' }}
+        options={{ title: t('navigation.inventoryAnalytics') }}
       />
 
       {/* 采购分析 */}
       <Stack.Screen
         name="ProcurementDashboard"
         component={ProcurementDashboardScreen}
-        options={{ title: '采购分析' }}
+        options={{ title: t('navigation.purchasingAnalytics') }}
       />
 
       {/* ==================== 销售与客户分析 ==================== */}
@@ -142,14 +144,14 @@ export function SmartBIStackNavigator() {
       <Stack.Screen
         name="SalesFunnel"
         component={SalesFunnelScreen}
-        options={{ title: '销售漏斗' }}
+        options={{ title: t('navigation.salesFunnel') }}
       />
 
       {/* 客户RFM分析 */}
       <Stack.Screen
         name="CustomerRFM"
         component={CustomerRFMScreen}
-        options={{ title: '客户RFM分析' }}
+        options={{ title: t('navigation.customerRfm') }}
       />
 
       {/* ==================== 财务深度分析 ==================== */}
@@ -158,30 +160,30 @@ export function SmartBIStackNavigator() {
       <Stack.Screen
         name="CashFlow"
         component={CashFlowScreen}
-        options={{ title: '现金流分析' }}
+        options={{ title: t('navigation.cashFlow') }}
       />
 
       {/* 财务比率分析 */}
       <Stack.Screen
         name="FinancialRatios"
         component={FinancialRatiosScreen}
-        options={{ title: '财务比率分析' }}
+        options={{ title: t('navigation.financialRatios') }}
       />
 
       <Stack.Screen
         name="FactoryCharts"
         component={FactoryChartsScreen}
-        options={{ title: '工厂经营分析' }}
+        options={{ title: t('navigation.factoryAnalytics') }}
       />
       <Stack.Screen
         name="FactoryAnalysisChat"
         component={FactoryAnalysisChatScreen}
-        options={{ title: '工厂经营分析 AI' }}
+        options={{ title: t('navigation.factoryAnalyticsAi') }}
       />
       <Stack.Screen
         name="FactoryChartDetails"
         component={FactoryChartDetails}
-        options={{ title: '原始明细' }}
+        options={{ title: t('navigation.sourceRows') }}
       />
     </Stack.Navigator>
   );

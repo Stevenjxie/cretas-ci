@@ -3,6 +3,7 @@
  * 包含: 报表仪表盘及11个报表子页面
  */
 
+import { useTranslation } from 'react-i18next';
 import React from "react";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { ReportStackParamList } from "../../types/navigation";
@@ -33,6 +34,7 @@ import { screenErrorBoundary } from '../../components/common/ScreenErrorBoundary
 const Stack = createNativeStackNavigator<ReportStackParamList>();
 
 export function FAReportsStackNavigator() {
+  const { t } = useTranslation('home');
   return (
     <Stack.Navigator screenLayout={screenErrorBoundary}
       screenOptions={{
@@ -49,119 +51,119 @@ export function FAReportsStackNavigator() {
       <Stack.Screen
         name="ProductionReport"
         component={ProductionReportScreen}
-        options={{ title: "生产报表" }}
+        options={{ title: t('navigation.productionReports') }}
       />
 
       {/* 质量报表 */}
       <Stack.Screen
         name="QualityReport"
         component={QualityReportScreen}
-        options={{ title: "质量报表" }}
+        options={{ title: t('navigation.qualityReports') }}
       />
 
       {/* 成本报表 */}
       <Stack.Screen
         name="CostReport"
         component={CostReportScreen}
-        options={{ title: "成本报表" }}
+        options={{ title: t('navigation.costReports') }}
       />
 
       {/* 效率报表 */}
       <Stack.Screen
         name="EfficiencyReport"
         component={EfficiencyReportScreen}
-        options={{ title: "效率报表" }}
+        options={{ title: t('navigation.efficiencyReports') }}
       />
 
       {/* 趋势报表 */}
       <Stack.Screen
         name="TrendReport"
         component={TrendReportScreen}
-        options={{ title: "趋势报表" }}
+        options={{ title: t('navigation.trendReports') }}
       />
 
       {/* 人员报表 */}
       <Stack.Screen
         name="PersonnelReport"
         component={PersonnelReportScreen}
-        options={{ title: "人员报表" }}
+        options={{ title: t('navigation.staffReports') }}
       />
 
       {/* KPI报表 */}
       <Stack.Screen
         name="KPIReport"
         component={KPIReportScreen}
-        options={{ title: "KPI报表" }}
+        options={{ title: t('navigation.kpiReports') }}
       />
 
       {/* 预测报表 */}
       <Stack.Screen
         name="ForecastReport"
         component={ForecastReportScreen}
-        options={{ title: "预测报表" }}
+        options={{ title: t('navigation.forecastReports') }}
       />
 
       {/* 异常报表 */}
       <Stack.Screen
         name="AnomalyReport"
         component={AnomalyReportScreen}
-        options={{ title: "异常报表" }}
+        options={{ title: t('navigation.exceptionReports') }}
       />
 
       {/* 实时报表 */}
       <Stack.Screen
         name="RealtimeReport"
         component={RealtimeReportScreen}
-        options={{ title: "实时报表" }}
+        options={{ title: t('navigation.liveReports') }}
       />
 
       {/* 数据导出 */}
       <Stack.Screen
         name="DataExport"
         component={DataExportScreen}
-        options={{ title: "数据导出" }}
+        options={{ title: t('navigation.exportData') }}
       />
 
       {/* OEE设备综合效率报表 (2026-01-14) */}
       <Stack.Screen
         name="OeeReport"
         component={OeeReportScreen}
-        options={{ title: "OEE报表" }}
+        options={{ title: t('navigation.oeeReports') }}
       />
 
       {/* 成本差异报表 (2026-01-14) */}
       <Stack.Screen
         name="CostVarianceReport"
         component={CostVarianceReportScreen}
-        options={{ title: "成本差异报表" }}
+        options={{ title: t('navigation.costVarianceReports') }}
       />
 
       {/* 产能利用率报表 (2026-01-14) */}
       <Stack.Screen
         name="CapacityUtilizationReport"
         component={CapacityUtilizationReportScreen}
-        options={{ title: "产能利用率" }}
+        options={{ title: t('navigation.capacityUtilization') }}
       />
 
       {/* 准时交付率报表 (2026-01-14) */}
       <Stack.Screen
         name="OnTimeDeliveryReport"
         component={OnTimeDeliveryReportScreen}
-        options={{ title: "准时交付率" }}
+        options={{ title: t('navigation.onTimeDelivery') }}
       />
 
       {/* 生产数据分析 (2026-02-13) */}
       <Stack.Screen
         name="ProductionAnalysis"
         component={ProductionAnalysisScreen}
-        options={{ title: "生产数据分析" }}
+        options={{ title: t('navigation.productionAnalytics') }}
       />
 
       {/* 人效分析 (2026-02-13) */}
       <Stack.Screen
         name="EfficiencyAnalysis"
         component={EfficiencyAnalysisScreen}
-        options={{ title: "人效分析" }}
+        options={{ title: t('navigation.laborProductivity') }}
       />
     </Stack.Navigator>
   );

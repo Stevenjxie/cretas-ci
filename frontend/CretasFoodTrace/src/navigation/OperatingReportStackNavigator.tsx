@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import React from 'react';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import type { FAAIStackParamList } from '../types/navigation';
@@ -9,9 +10,10 @@ const Stack = createNativeStackNavigator<Pick<FAAIStackParamList, 'AIReport' | '
 
 /** Read-only history and full details shared by factory owners, finance and warehouse managers. */
 export default function OperatingReportStackNavigator() {
+  const { t } = useTranslation('home');
   return <Stack.Navigator screenLayout={screenErrorBoundary}
-    screenOptions={{ headerShown: true, headerBackTitle: '返回' }}>
-    <Stack.Screen name="AIReport" component={AIReportScreen} options={{ title: '经营报告' }} />
-    <Stack.Screen name="AIReportDetail" component={AIReportDetailScreen} options={{ title: '报告详情' }} />
+    screenOptions={{ headerShown: true, headerBackTitle: t('navigation.back') }}>
+    <Stack.Screen name="AIReport" component={AIReportScreen} options={{ title: t('navigation.operatingReport') }} />
+    <Stack.Screen name="AIReportDetail" component={AIReportDetailScreen} options={{ title: t('navigation.reportDetail') }} />
   </Stack.Navigator>;
 }

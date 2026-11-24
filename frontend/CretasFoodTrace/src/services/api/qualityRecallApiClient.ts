@@ -5,6 +5,7 @@
  *   读: quality:read / quality:read_write;  写 (发起 / 客户联系 / 退货 / 结案): quality:read_write
  * 不新造后端; 召回范围、库存隔离、能否结案全部由后端计算, App 只展示与提交。
  */
+import i18n from '../../i18n';
 import { apiClient } from './apiClient';
 
 export interface RecallReturnOrderSummary {
@@ -165,12 +166,12 @@ export const qualityRecallAPI = {
   async preview(factoryId: string, batchId: number): Promise<RecallBatchContext> {
     return unwrap(
       await apiClient.get<Envelope<RecallBatchContext>>(`${base(factoryId)}/preview`, { params: { batchId } }),
-      '批次召回预览加载失败'
+      i18n.t('recallCreate.previewResponseFailed', { ns: 'quality' })
     );
   },
 
   async create(factoryId: string, payload: { batchId: number; reason: string }): Promise<FactoryRecallDetail> {
-    return unwrap(await apiClient.post<Envelope<FactoryRecallDetail>>(base(factoryId), payload), '发起召回失败');
+    return unwrap(await apiClient.post<Envelope<FactoryRecallDetail>>(base(factoryId), payload), i18n.t('recallCreate.createResponseFailed', { ns: 'quality' }));
   },
 
   async get(factoryId: string, id: number | string): Promise<FactoryRecallDetail> {
@@ -212,7 +213,7 @@ export const qualityRecallAPI = {
       `/api/mobile/${factoryId}/processing/batches`,
       { params: { size: 200 } }
     );
-    const data = unwrap(res, '生产批次读取失败');
+    const data = unwrap(res, i18n.t('recallCreate.batchLoadFailed', { ns: 'quality' }));
     return Array.isArray(data) ? data : data.content ?? [];
   },
 };

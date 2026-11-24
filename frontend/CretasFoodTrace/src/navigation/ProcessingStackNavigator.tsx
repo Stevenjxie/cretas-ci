@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import React from 'react';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { ProcessingStackParamList } from '../types/navigation';
@@ -109,6 +110,7 @@ const Stack = createNativeStackNavigator<ProcessingStackParamList>();
  * 包含所有生产相关页面的导航
  */
 export function ProcessingStackNavigator() {
+  const { t } = useTranslation('home');
   return (
     <Stack.Navigator screenLayout={screenErrorBoundary}
       screenOptions={{
@@ -135,7 +137,7 @@ export function ProcessingStackNavigator() {
       <Stack.Screen
         name="EditBatch"
         component={CreateBatchScreen}
-        options={{ title: '编辑批次' }}
+        options={{ title: t('navigation.editBatch') }}
       />
 
       {/* 质检管理 - 已迁移至 QualityInspectorNavigator */}

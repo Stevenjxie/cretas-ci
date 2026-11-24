@@ -9,6 +9,7 @@
  * equipmentApiClient.getEquipmentMaintenanceHistory，告警走 /equipment-alerts 接口。
  */
 
+import { useTranslation } from 'react-i18next';
 import React from "react";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { WSEquipmentStackParamList } from "../../types/navigation";
@@ -24,6 +25,7 @@ import { screenErrorBoundary } from '../../components/common/ScreenErrorBoundary
 const Stack = createNativeStackNavigator<WSEquipmentStackParamList>();
 
 export function WSEquipmentStackNavigator() {
+  const { t } = useTranslation('home');
   return (
     <Stack.Navigator screenLayout={screenErrorBoundary}
       screenOptions={{
@@ -37,7 +39,7 @@ export function WSEquipmentStackNavigator() {
       <Stack.Screen
         name="EquipmentDetail"
         component={EquipmentDetailScreen}
-        options={{ title: "设备详情" }}
+        options={{ title: t('navigation.equipmentDetail') }}
       />
       <Stack.Screen name="EquipmentAlerts" component={EquipmentAlertsScreen} />
     </Stack.Navigator>

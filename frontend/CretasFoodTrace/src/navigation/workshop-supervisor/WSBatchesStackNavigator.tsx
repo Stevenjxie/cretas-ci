@@ -4,6 +4,7 @@
  *       原料消耗记录、质检创建、质检详情
  */
 
+import { useTranslation } from 'react-i18next';
 import React from "react";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { WSBatchesStackParamList } from "../../types/navigation";
@@ -42,6 +43,7 @@ import { screenErrorBoundary } from '../../components/common/ScreenErrorBoundary
 const Stack = createNativeStackNavigator<WSBatchesStackParamList>();
 
 export function WSBatchesStackNavigator() {
+  const { t } = useTranslation('home');
   return (
     <Stack.Navigator screenLayout={screenErrorBoundary}
       screenOptions={{
@@ -55,101 +57,101 @@ export function WSBatchesStackNavigator() {
       <Stack.Screen
         name="BatchDetail"
         component={BatchDetailScreen}
-        options={{ title: "批次详情" }}
+        options={{ title: t('navigation.batchDetail') }}
       />
 
       {/* 开始生产 - 从生产计划创建批次 */}
       <Stack.Screen
         name="BatchStart"
         component={BatchStartScreen}
-        options={{ title: "开始生产" }}
+        options={{ title: t('navigation.startProduction') }}
       />
 
       {/* 工艺环节录入 */}
       <Stack.Screen
         name="BatchStage"
         component={BatchStageScreen}
-        options={{ title: "工艺环节" }}
+        options={{ title: t('navigation.processStages') }}
       />
 
       {/* 完成生产 */}
       <Stack.Screen
         name="BatchComplete"
         component={BatchCompleteScreen}
-        options={{ title: "完成生产" }}
+        options={{ title: t('navigation.finishProduction') }}
       />
 
       {/* 原料消耗记录 */}
       <Stack.Screen
         name="MaterialConsumption"
         component={MaterialConsumptionScreen}
-        options={{ title: "原料消耗" }}
+        options={{ title: t('navigation.materialConsumption') }}
       />
 
       {/* 调拨签收 */}
       <Stack.Screen
         name="TransferList"
         component={require("../../screens/factory-admin/inventory/TransferListScreen").default}
-        options={{ title: "物料调拨" }}
+        options={{ title: t('navigation.materialTransfer') }}
       />
       <Stack.Screen
         name="TransferDetail"
         component={require("../../screens/factory-admin/inventory/TransferDetailScreen").default}
-        options={{ title: "调拨详情" }}
+        options={{ title: t('navigation.transferDetail') }}
       />
 
       {/* 报工 —— 扫码报工已删除, 见 ProcessingStackNavigator 同处说明 */}
       <Stack.Screen
         name="TeamBatchReport"
         component={TeamBatchReportScreen}
-        options={{ title: "班组报工" }}
+        options={{ title: t('navigation.teamReporting') }}
       />
       <Stack.Screen
         name="DraftReports"
         component={DraftReportsScreen}
-        options={{ title: "草稿管理" }}
+        options={{ title: t('navigation.draftManagement') }}
       />
       <Stack.Screen
         name="LabelScan"
         component={LabelScanScreen}
-        options={{ title: "标签扫描" }}
+        options={{ title: t('navigation.labelScan') }}
       />
       <Stack.Screen
         name="AIAnalysis"
         component={AIAnalysisScreen}
-        options={{ title: "AI效率分析" }}
+        options={{ title: t('navigation.aiEfficiency') }}
       />
 
       {/* 工序制生产 */}
       <Stack.Screen
         name="ProcessTaskList"
         component={ProcessTaskListScreen}
-        options={{ title: "工序任务" }}
+        options={{ title: t('navigation.processTasks') }}
       />
       <Stack.Screen
         name="ProcessTaskDetail"
         component={ProcessTaskDetailScreen}
-        options={{ title: "任务详情" }}
+        options={{ title: t('navigation.taskDetail') }}
       />
       <Stack.Screen
         name="ProcessTaskHistory"
         component={ProcessTaskHistoryScreen}
-        options={{ title: "任务历史" }}
+        options={{ title: t('navigation.taskHistory') }}
       />
       <Stack.Screen
         name="ProcessRunOverview"
         component={ProcessRunOverviewScreen}
-        options={{ title: "生产运行概览" }}
+        options={{ title: t('navigation.productionRun') }}
       />
       <Stack.Screen
         name="YieldBatchSelect"
         component={YieldBatchSelectScreen}
-        options={{ title: "逐道报工" }}
+        options={{ title: t('navigation.stepReporting') }}
       />
       <Stack.Screen
         name="YieldStepReport"
         component={YieldStepReportScreen}
-        options={{ title: "逐道报工" }}
+        options={{ title: t('navigation.stepReporting') }}
       />
 
       {/* 质检已迁移至 QualityInspectorNavigator */}

@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Button, Card, Icon, Text } from 'react-native-paper';
@@ -11,6 +12,7 @@ import { screenErrorBoundary } from '../components/common/ScreenErrorBoundary';
 const Tab = createBottomTabNavigator<any>();
 
 function RestrictedRoleScreen() {
+  const { t } = useTranslation('home');
   const insets = useSafeAreaInsets();
   const logout = useAuthStore((state) => state.logout);
 
@@ -18,11 +20,11 @@ function RestrictedRoleScreen() {
     <View style={[styles.container, { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 24 }]}>
       <Card style={styles.card}>
         <Card.Content>
-          <Text variant="headlineSmall" style={styles.title}>暂无可用的移动工作台</Text>
+          <Text variant="headlineSmall" style={styles.title}>{t('navigation.mobileWorkspaceUnavailable')}</Text>
           <Text style={styles.body}>
-            当前账号角色尚未配置 RN 工作路径。请联系管理员核对角色；系统不会自动开放通用业务入口。
+            {t('navigation.mobileRoleRequired')}
           </Text>
-          <Button mode="contained" onPress={logout} style={styles.button}>退出登录</Button>
+          <Button mode="contained" onPress={logout} style={styles.button}>{t('navigation.signOut')}</Button>
         </Card.Content>
       </Card>
     </View>
@@ -34,6 +36,7 @@ function RestrictedRoleScreen() {
  * (只开放待办, 不开放别的业务入口); 没有待办时只剩锁定页, 底栏隐藏 —— 与改前一致。
  */
 export default function RestrictedRoleNavigator() {
+  const { t } = useTranslation('home');
   const todoEntry = useMyTodoEntry();
   return (
     <Tab.Navigator screenLayout={screenErrorBoundary}
@@ -42,12 +45,12 @@ export default function RestrictedRoleNavigator() {
         name="RestrictedHomeTab"
         component={RestrictedRoleScreen}
         options={{
-          title: '首页',
+          title: t('navigation.home'),
           tabBarButtonTestID: 'restricted-tab-home',
           tabBarIcon: ({ color, size }) => <Icon source="lock-outline" size={size} color={color} />,
         }}
       />
-      {todoTabScreen(Tab, todoEntry, 'restricted-tab-oa-todo')}
+      {todoTabScreen(Tab, todoEntry, 'restricted-tab-oa-todo', t('frontlineNavigation.todo'))}
     </Tab.Navigator>
   );
 }

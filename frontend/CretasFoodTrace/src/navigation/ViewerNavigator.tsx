@@ -8,6 +8,7 @@
  * 由后端权限拦截器保护。
  */
 
+import { useTranslation } from 'react-i18next';
 import React from "react";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
@@ -68,6 +69,7 @@ function PurchaseViewStackNavigator() {
 }
 
 export function ViewerNavigator() {
+  const { t } = useTranslation('home');
   const todoEntry = useMyTodoEntry();
   return (
     <Tab.Navigator screenLayout={screenErrorBoundary}
@@ -94,7 +96,7 @@ export function ViewerNavigator() {
         component={HomeScreen}
         initialParams={{ moduleSet: 'viewer' }}
         options={{
-          title: "首页",
+          title: t('navigation.home'),
           tabBarIcon: ({ color, size }) => (
             <Icon source="home" size={size} color={color} />
           ),
@@ -105,7 +107,7 @@ export function ViewerNavigator() {
         name="VWSalesTab"
         component={SalesViewStackNavigator}
         options={{
-          title: "销售",
+          title: t('navigation.sales'),
           tabBarIcon: ({ color, size }) => (
             <Icon source="cart-outline" size={size} color={color} />
           ),
@@ -116,19 +118,19 @@ export function ViewerNavigator() {
         name="VWPurchaseTab"
         component={PurchaseViewStackNavigator}
         options={{
-          title: "采购",
+          title: t('navigation.purchasing'),
           tabBarIcon: ({ color, size }) => (
             <Icon source="package-down" size={size} color={color} />
           ),
         }}
       />
 
-      {todoTabScreen(Tab, todoEntry, 'vw-tab-oa-todo')}
+      {todoTabScreen(Tab, todoEntry, 'vw-tab-oa-todo', t('frontlineNavigation.todo'))}
       <Tab.Screen
         name="VWProfileTab"
         component={ProfileStackNavigator}
         options={{
-          title: "我的",
+          title: t('frontlineNavigation.profile'),
           tabBarIcon: ({ color, size }) => (
             <Icon source="account" size={size} color={color} />
           ),

@@ -3,6 +3,7 @@
  * 包含: 库存列表、库存详情、批次详情、盘点、库位管理、过期处理、温控监测、出入库统计、批次溯源
  */
 
+import { useTranslation } from 'react-i18next';
 import React from "react";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { WHInventoryStackParamList } from "../../types/navigation";
@@ -34,6 +35,7 @@ import { screenErrorBoundary } from '../../components/common/ScreenErrorBoundary
 const Stack = createNativeStackNavigator<WHInventoryStackParamList>();
 
 export function WHInventoryStackNavigator() {
+  const { t } = useTranslation('home');
   return (
     <Stack.Navigator screenLayout={screenErrorBoundary}
       screenOptions={{
@@ -47,118 +49,118 @@ export function WHInventoryStackNavigator() {
       <Stack.Screen
         name="WHInventoryDetail"
         component={WHInventoryDetailScreen}
-        options={{ title: "库存详情" }}
+        options={{ title: t('navigation.inventoryDetail') }}
       />
 
       {/* 批次详情 */}
       <Stack.Screen
         name="WHBatchDetail"
         component={WHBatchDetailScreen}
-        options={{ title: "批次详情" }}
+        options={{ title: t('navigation.batchDetail') }}
       />
 
       {/* 盘点 */}
       <Stack.Screen
         name="WHInventoryCheck"
         component={WHInventoryCheckScreen}
-        options={{ title: "库存盘点" }}
+        options={{ title: t('navigation.stocktake') }}
       />
 
       {/* 库位管理 */}
       <Stack.Screen
         name="WHLocationManage"
         component={WHLocationManageScreen}
-        options={{ title: "库位管理" }}
+        options={{ title: t('navigation.locations') }}
       />
 
       {/* 过期处理 */}
       <Stack.Screen
         name="WHExpireHandle"
         component={WHExpireHandleScreen}
-        options={{ title: "过期处理" }}
+        options={{ title: t('navigation.expiryHandling') }}
       />
 
       {/* 温控监测 */}
       <Stack.Screen
         name="WHTempMonitor"
         component={WHTempMonitorScreen}
-        options={{ title: "温控监测" }}
+        options={{ title: t('navigation.temperatureMonitoring') }}
       />
 
       {/* 出入库统计 */}
       <Stack.Screen
         name="WHIOStatistics"
         component={WHIOStatisticsScreen}
-        options={{ title: "出入库统计" }}
+        options={{ title: t('navigation.stockMovementStats') }}
       />
 
       {/* 批次溯源 */}
       <Stack.Screen
         name="WHBatchTrace"
         component={WHBatchTraceScreen}
-        options={{ title: "批次溯源" }}
+        options={{ title: t('navigation.batchTrace') }}
       />
 
       {/* 库存预警列表 */}
       <Stack.Screen
         name="WHInventoryAlert"
         component={InventoryAlertScreen}
-        options={{ title: "库存预警" }}
+        options={{ title: t('navigation.inventoryAlerts') }}
       />
 
       {/* 预警详情处理 */}
       <Stack.Screen
         name="WHAlertDetail"
         component={AlertDetailScreen}
-        options={{ title: "预警处理" }}
+        options={{ title: t('navigation.resolveAlert') }}
       />
 
       {/* 库存预警综合管理（即将过期 / 已过期 / 低库存 三 Tab） */}
       <Stack.Screen
         name="WHInventoryWarnings"
         component={InventoryWarningsScreen}
-        options={{ title: "库存预警管理" }}
+        options={{ title: t('navigation.manageInventoryAlerts') }}
       />
 
       {/* SP7: 盘点录入（每屏一品，F4 防呆）*/}
       <Stack.Screen
         name="WHTransitLedger"
         component={WHTransitLedgerScreen}
-        options={{ title: "\u4e2d\u8f6c\u5b9e\u6536\u786e\u8ba4" }}
+        options={{ title: t('navigation.confirmTransferReceipt') }}
       />
 
       <Stack.Screen
         name="StocktakeEntry"
         component={StocktakeEntryScreen}
-        options={{ title: "盘点录入" }}
+        options={{ title: t('navigation.recordStocktake') }}
       />
 
       {/* SP7: 报损提交（必须照片，双轨审批）*/}
       <Stack.Screen
         name="WastageReport"
         component={WastageReportScreen}
-        options={{ title: "报损单" }}
+        options={{ title: t('navigation.lossOrder') }}
       />
 
       {/* SP7: 调拨接收（差异自动记录）*/}
       <Stack.Screen
         name="TransferReceive"
         component={TransferReceiveScreen}
-        options={{ title: "调拨接收" }}
+        options={{ title: t('navigation.receiveTransfer') }}
       />
 
       {/* 2026-07-30: 盘点记录列表（今日/历史提交记录）*/}
       <Stack.Screen
         name="WHStocktakeList"
         component={WHStocktakeListScreen}
-        options={{ title: "盘点记录" }}
+        options={{ title: t('navigation.stocktakeRecords') }}
       />
 
       {/* 2026-07-30: 盘点记录只读详情 */}
       <Stack.Screen
         name="WHStocktakeDetail"
         component={WHStocktakeDetailScreen}
-        options={{ title: "盘点详情" }}
+        options={{ title: t('navigation.stocktakeDetail') }}
       />
     </Stack.Navigator>
   );

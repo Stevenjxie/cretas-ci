@@ -3,6 +3,7 @@
  * 包含: 个人中心、个人信息、修改密码、通知设置、系统设置、帮助中心、关于、反馈
  */
 
+import { useTranslation } from 'react-i18next';
 import React from "react";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { FAProfileStackParamList } from "../../types/navigation";
@@ -24,6 +25,7 @@ import { screenErrorBoundary } from '../../components/common/ScreenErrorBoundary
 const Stack = createNativeStackNavigator<FAProfileStackParamList>();
 
 export function FAProfileStackNavigator() {
+  const { t } = useTranslation('home');
   return (
     <Stack.Navigator screenLayout={screenErrorBoundary}
       screenOptions={{
@@ -37,56 +39,56 @@ export function FAProfileStackNavigator() {
       <Stack.Screen
         name="PersonalInfo"
         component={PersonalInfoScreen}
-        options={{ title: "个人信息" }}
+        options={{ title: t('navigation.personalInfo') }}
       />
 
       {/* 修改密码 */}
       <Stack.Screen
         name="ChangePassword"
         component={ChangePasswordScreen}
-        options={{ title: "修改密码" }}
+        options={{ title: t('navigation.changePassword') }}
       />
 
       {/* 通知设置 */}
       <Stack.Screen
         name="NotificationSettings"
         component={NotificationSettingsScreen}
-        options={{ title: "通知设置" }}
+        options={{ title: t('navigation.notificationSettings') }}
       />
 
       {/* 系统设置 */}
       <Stack.Screen
         name="SystemSettings"
         component={SystemSettingsScreen}
-        options={{ title: "系统设置" }}
+        options={{ title: t('navigation.systemSettings') }}
       />
 
       {/* 帮助中心 */}
       <Stack.Screen
         name="HelpCenter"
         component={HelpCenterScreen}
-        options={{ title: "帮助中心" }}
+        options={{ title: t('navigation.helpCenter') }}
       />
 
       {/* 关于 */}
       <Stack.Screen
         name="About"
         component={AboutScreen}
-        options={{ title: "关于" }}
+        options={{ title: t('navigation.about') }}
       />
 
       {/* 意见反馈 (复用现有) */}
       <Stack.Screen
         name="Feedback"
         component={FeedbackScreen}
-        options={{ title: "意见反馈" }}
+        options={{ title: t('navigation.feedback') }}
       />
 
       {/* 数据导出 (复用现有) */}
       <Stack.Screen
         name="DataExport"
         component={DataExportScreen}
-        options={{ title: "数据导出" }}
+        options={{ title: t('navigation.exportData') }}
       />
     </Stack.Navigator>
   );

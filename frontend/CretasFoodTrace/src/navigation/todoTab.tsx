@@ -7,7 +7,7 @@
  * 用法（必须是 Tab.Navigator 的直接子元素，所以是函数调用，不是组件）：
  *   const todoEntry = useMyTodoEntry();
  *   ...
- *   {todoTabScreen(Tab, todoEntry, 'dispatcher-tab-oa-todo')}
+ *   {todoTabScreen(Tab, todoEntry, 'dispatcher-tab-oa-todo', t('frontlineNavigation.todo'))}
  */
 import React from 'react';
 import { Icon } from 'react-native-paper';
@@ -19,7 +19,7 @@ export const TODO_TAB_ROUTE = 'OATodoTab';
 
 type TabWithScreen = { Screen: React.ComponentType<any> };
 
-export function todoTabScreen(Tab: TabWithScreen, entry: MyTodoEntry, testID: string, title = '待办'): React.ReactElement | null {
+export function todoTabScreen(Tab: TabWithScreen, entry: MyTodoEntry, testID: string, title: string): React.ReactElement | null {
   if (!entry.visible) return null;
   return (
     <Tab.Screen

@@ -6,6 +6,8 @@
  */
 import React from 'react';
 import { act, render, waitFor } from '@testing-library/react-native';
+import i18n from '../../../i18n';
+import homeZh from '../../../i18n/locales/zh-CN/home.json';
 import type { FactoryUser } from '../../../types/auth';
 import { useAuthStore } from '../../../store/authStore';
 import FinanceNavigator from '../../../navigation/FinanceNavigator';
@@ -138,11 +140,15 @@ describe('餐饮管理底栏待办按后端类型', () => {
 });
 
 describe('兜底锁定页待办', () => {
+  beforeAll(async () => {
+    await i18n.changeLanguage('zh-CN');
+  });
+
   it('阴性: 没待办 → 只有锁定说明, 没有待办格', async () => {
     mockGetTypes.mockResolvedValue({ success: true, data: [] });
     const view = render(<RestrictedRoleNavigator />);
     await waitFor(() => expect(mockGetTypes).toHaveBeenCalled());
-    expect(view.getByText('暂无可用的移动工作台')).toBeTruthy();
+    expect(view.getByText(homeZh.navigation.mobileWorkspaceUnavailable)).toBeTruthy();
     expect(view.queryByTestId('restricted-tab-oa-todo')).toBeNull();
   });
 
@@ -150,6 +156,6 @@ describe('兜底锁定页待办', () => {
     mockGetTypes.mockResolvedValue({ success: true, data: ['PURCHASE'] });
     const view = render(<RestrictedRoleNavigator />);
     await waitFor(() => expect(view.getByTestId('restricted-tab-oa-todo')).toBeTruthy());
-    expect(view.getByText('暂无可用的移动工作台')).toBeTruthy();
+    expect(view.getByText(homeZh.navigation.mobileWorkspaceUnavailable)).toBeTruthy();
   });
 });

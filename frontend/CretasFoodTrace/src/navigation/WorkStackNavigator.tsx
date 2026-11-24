@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import React from 'react';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 // import { WorkStackParamList } from '../types/navigation';
@@ -11,6 +12,7 @@ const Stack = createNativeStackNavigator<any>();
  * Operator专用 - 工作类型和工作记录
  */
 export function WorkStackNavigator() {
+  const { t } = useTranslation('home');
   return (
     <Stack.Navigator screenLayout={screenErrorBoundary}
       screenOptions={{
@@ -29,7 +31,7 @@ export function WorkStackNavigator() {
         name="WorkTypeList"
         component={WorkTypeListScreen}
         options={{
-          title: '我的工作',
+          title: t('navigation.myWork'),
           headerShown: false, // 列表页自己有标题
         }}
       />
@@ -39,7 +41,7 @@ export function WorkStackNavigator() {
         name="WorkTypeForm"
         component={WorkTypeFormScreen}
         options={({ route }) => ({
-          title: route.params?.workTypeName || '工作记录',
+          title: route.params?.workTypeName || t('navigation.workHistory'),
         })}
       />
     </Stack.Navigator>

@@ -3,6 +3,7 @@
  * 包含: 待发货确认、历史发货列表与详情、物流跟踪、订单详情、扫码作业
  */
 
+import { useTranslation } from 'react-i18next';
 import React from "react";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { WHOutboundStackParamList } from "../../types/navigation";
@@ -24,6 +25,7 @@ import { screenErrorBoundary } from '../../components/common/ScreenErrorBoundary
 const Stack = createNativeStackNavigator<WHOutboundStackParamList>();
 
 export function WHOutboundStackNavigator() {
+  const { t } = useTranslation('home');
   return (
     <Stack.Navigator screenLayout={screenErrorBoundary}
       initialRouteName="WHDeliveryConfirmList"
@@ -38,7 +40,7 @@ export function WHOutboundStackNavigator() {
       <Stack.Screen
         name="WHDeliveryConfirm"
         component={WHDeliveryConfirmScreen}
-        options={{ title: "发货确认" }}
+        options={{ title: t('navigation.confirmShipment') }}
       />
 
       {/* 手工发货登记 (旧 SH-* 流程, 不扣库存) — 降级为二级入口 */}
@@ -48,28 +50,28 @@ export function WHOutboundStackNavigator() {
       <Stack.Screen
         name="WHOutboundDetail"
         component={WHOutboundDetailScreen}
-        options={{ title: "发货详情" }}
+        options={{ title: t('navigation.shipmentDetail') }}
       />
 
       {/* 物流跟踪 */}
       <Stack.Screen
         name="WHTrackingDetail"
         component={WHTrackingDetailScreen}
-        options={{ title: "物流跟踪" }}
+        options={{ title: t('navigation.trackShipment') }}
       />
 
       {/* 订单详情 */}
       <Stack.Screen
         name="WHOrderDetail"
         component={WHOrderDetailScreen}
-        options={{ title: "订单详情" }}
+        options={{ title: t('navigation.orderDetail') }}
       />
 
       {/* 扫码作业 */}
       <Stack.Screen
         name="WHScanOperation"
         component={WHScanOperationScreen}
-        options={{ title: "扫码作业" }}
+        options={{ title: t('navigation.scanWork') }}
       />
 
       {/*
@@ -81,19 +83,19 @@ export function WHOutboundStackNavigator() {
       <Stack.Screen
         name="TransferList"
         component={TransferListScreen as any}
-        options={{ title: "领料调拨" }}
+        options={{ title: t('navigation.materialPickingTransfer') }}
       />
       <Stack.Screen
         name="TransferDetail"
         component={TransferDetailScreen as any}
-        options={{ title: "调拨详情" }}
+        options={{ title: t('navigation.transferDetail') }}
       />
 
       {/* 扫码出库确认 (领料/出库, 扫物料批次标签后 2 字段闭环) */}
       <Stack.Screen
         name="WHOutboundIssue"
         component={WHOutboundIssueScreen}
-        options={{ title: "扫码出库确认" }}
+        options={{ title: t('navigation.scanOutbound') }}
       />
     </Stack.Navigator>
   );

@@ -4,6 +4,7 @@
  * 4个Tab: 首页 | 采购 | 供应商 | 我的
  */
 
+import { useTranslation } from 'react-i18next';
 import React from "react";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
@@ -86,6 +87,7 @@ function SupplierStackNavigator() {
 }
 
 export function ProcurementManagerNavigator() {
+  const { t } = useTranslation('home');
   const todoEntry = useMyTodoEntry();
   return (
     <Tab.Navigator screenLayout={screenErrorBoundary}
@@ -113,7 +115,7 @@ export function ProcurementManagerNavigator() {
         initialParams={{ moduleSet: 'procurement' }}
         options={{
           tabBarButtonTestID: "pm-tab-home",
-          title: "首页",
+          title: t('navigation.home'),
           tabBarIcon: ({ color, size }) => (
             <Icon source="home" size={size} color={color} />
           ),
@@ -125,7 +127,7 @@ export function ProcurementManagerNavigator() {
         component={PurchaseStackNavigator}
         options={{
           tabBarButtonTestID: "pm-tab-purchase",
-          title: "采购",
+          title: t('navigation.purchasing'),
           tabBarIcon: ({ color, size }) => (
             <Icon source="package-down" size={size} color={color} />
           ),
@@ -137,20 +139,20 @@ export function ProcurementManagerNavigator() {
         component={SupplierStackNavigator}
         options={{
           tabBarButtonTestID: "pm-tab-supplier",
-          title: "供应商",
+          title: t('navigation.suppliers'),
           tabBarIcon: ({ color, size }) => (
             <Icon source="truck-delivery-outline" size={size} color={color} />
           ),
         }}
       />
 
-      {todoTabScreen(Tab, todoEntry, 'pm-tab-oa-todo')}
+      {todoTabScreen(Tab, todoEntry, 'pm-tab-oa-todo', t('frontlineNavigation.todo'))}
       <Tab.Screen
         name="PMProfileTab"
         component={ProfileStackNavigator}
         options={{
           tabBarButtonTestID: "pm-tab-profile",
-          title: "我的",
+          title: t('frontlineNavigation.profile'),
           tabBarIcon: ({ color, size }) => (
             <Icon source="account" size={size} color={color} />
           ),

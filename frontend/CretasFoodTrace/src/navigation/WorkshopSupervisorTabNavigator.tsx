@@ -4,6 +4,7 @@
  * 用于车间主任 (department_admin) 角色
  */
 
+import { useTranslation } from 'react-i18next';
 import React from "react";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { Icon } from "react-native-paper";
@@ -29,6 +30,7 @@ const TAB_COLORS = {
 };
 
 export function WorkshopSupervisorTabNavigator() {
+  const { t } = useTranslation('home');
   const todoEntry = useMyTodoEntry();
   const { isScreenEnabled } = useFactoryFeatureStore();
 
@@ -58,7 +60,7 @@ export function WorkshopSupervisorTabNavigator() {
         name="WSHomeTab"
         component={WSHomeStackNavigator}
         options={{
-          title: "首页",
+          title: t('navigation.home'),
           tabBarButtonTestID: "tab-home",
           tabBarIcon: ({ color, size }) => (
             <Icon source="home" size={size} color={color} />
@@ -72,7 +74,7 @@ export function WorkshopSupervisorTabNavigator() {
         name="WSBatchesTab"
         component={WSBatchesStackNavigator}
         options={{
-          title: "批次",
+          title: t('navigation.batches'),
           tabBarButtonTestID: "tab-batches",
           tabBarIcon: ({ color, size }) => (
             <Icon source="view-grid" size={size} color={color} />
@@ -87,7 +89,7 @@ export function WorkshopSupervisorTabNavigator() {
         name="WSWorkersTab"
         component={WSWorkersStackNavigator}
         options={{
-          title: "人员",
+          title: t('navigation.staff'),
           tabBarButtonTestID: "tab-workers",
           tabBarIcon: ({ color, size }) => (
             <Icon source="account-group" size={size} color={color} />
@@ -109,7 +111,7 @@ export function WorkshopSupervisorTabNavigator() {
         name="WSEquipmentTab"
         component={WSEquipmentStackNavigator}
         options={{
-          title: "设备",
+          title: t('navigation.equipment'),
           tabBarButtonTestID: "tab-equipment",
           tabBarIcon: ({ color, size }) => (
             <Icon source="cog" size={size} color={color} />
@@ -119,12 +121,12 @@ export function WorkshopSupervisorTabNavigator() {
       )}
 
       {/* 我的Tab - 永远显示 */}
-      {todoTabScreen(Tab, todoEntry, 'ws-tab-oa-todo')}
+      {todoTabScreen(Tab, todoEntry, 'ws-tab-oa-todo', t('frontlineNavigation.todo'))}
       <Tab.Screen
         name="WSProfileTab"
         component={WSProfileStackNavigator}
         options={{
-          title: "我的",
+          title: t('frontlineNavigation.profile'),
           tabBarButtonTestID: "tab-profile",
           tabBarIcon: ({ color, size }) => (
             <Icon source="account" size={size} color={color} />

@@ -6,6 +6,7 @@
  *    见下方那段退役留痕。它们仍然存在, 只是各自只剩一个 WH 前缀的注册名。
  */
 
+import { useTranslation } from 'react-i18next';
 import React from "react";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { WHHomeStackParamList } from "../../types/navigation";
@@ -22,6 +23,7 @@ import { screenErrorBoundary } from '../../components/common/ScreenErrorBoundary
 const Stack = createNativeStackNavigator<WHHomeStackParamList>();
 
 export function WHHomeStackNavigator() {
+  const { t } = useTranslation('home');
   return (
     <Stack.Navigator screenLayout={screenErrorBoundary}
       screenOptions={{
@@ -61,7 +63,7 @@ export function WHHomeStackNavigator() {
       <Stack.Screen
         name="WHLocationManage"
         component={WHLocationManageScreen}
-        options={{ title: "库位与仓库地图" }}
+        options={{ title: t('navigation.warehouseLocations') }}
       />
 
       {/* 同一个温控屏的第二个注册名。WHLocationManageScreen 里写死 navigate("WHTempMonitor"),
@@ -69,19 +71,19 @@ export function WHHomeStackNavigator() {
       <Stack.Screen
         name="WHTempMonitor"
         component={WHTempMonitorScreen}
-        options={{ title: "温控监测" }}
+        options={{ title: t('navigation.temperatureMonitoring') }}
       />
 
       {/* 调拨（领料审批） */}
       <Stack.Screen
         name="TransferList"
         component={TransferListScreen as any}
-        options={{ title: "领料调拨" }}
+        options={{ title: t('navigation.materialPickingTransfer') }}
       />
       <Stack.Screen
         name="TransferDetail"
         component={TransferDetailScreen as any}
-        options={{ title: "调拨详情" }}
+        options={{ title: t('navigation.transferDetail') }}
       />
     </Stack.Navigator>
   );

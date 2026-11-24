@@ -1,7 +1,8 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import QIRecallCreateScreen from '../../screens/quality-inspector/QIRecallCreateScreen';
 import QIRecallDetailScreen from '../../screens/quality-inspector/QIRecallDetailScreen';
+import i18n from '../../i18n';
 import { appAlert } from '../../components/ui/AppDialog';
 import { qualityRecallAPI, type FactoryRecallDetail } from '../../services/api/qualityRecallApiClient';
 
@@ -17,7 +18,7 @@ jest.mock('../../utils/qualityClosurePermissions', () => ({ canWriteQualityClosu
 jest.mock('../../components/ui/AppDialog', () => ({ appAlert: jest.fn(), appPrompt: jest.fn() }));
 jest.mock('../../services/api/qualityRecallApiClient', () => ({
   ...jest.requireActual('../../services/api/qualityRecallApiClient'),
-  qualityRecallAPI: { listBatchOptions: jest.fn(), preview: jest.fn(), get: jest.fn() },
+  qualityRecallAPI: { listBatchOptions: jest.fn(), preview: jest.fn(), create: jest.fn(), get: jest.fn() },
 }));
 
 const event: FactoryRecallDetail = {
@@ -77,4 +78,47 @@ it('confirms the selected finished lots and counts one document shared by two ba
   fireEvent.press(screen.getByTestId('qi-recall-submit'));
   expect(appAlert).toHaveBeenCalledWith(expect.any(String), expect.stringContaining('FG-A、FG-B'), expect.any(Array));
   expect(appAlert).toHaveBeenCalledWith(expect.any(String), expect.stringContaining('已关联 1 张出货单'), expect.any(Array));
+});
+
+it('renders the recall preview, reasons and confirmation in Italian', async () => {
+  try {
+    await i18n.changeLanguage('it-IT');
+    jest.mocked(qualityRecallAPI.listBatchOptions).mockResolvedValue([{ id: 7, batchNumber: 'PB-7', productName: 'QA lot' }]);
+    jest.mocked(qualityRecallAPI.preview).mockResolvedValue({
+      ...event, productName: 'QA lot', traceWarning: undefined,
+      trace: {
+        status: 'MATCHED', reason: null, remainingInventory: 5, unit: 'kg',
+        finishedBatches: [{
+          id: 'finished-7', batchNumber: 'FG-7', productName: 'QA lot', basis: 'LINEAGE',
+          reason: null, remainingInventory: 5, unit: 'kg',
+          shipments: [{ ...event.shipments[0]!, customerName: 'QA customer', status: 'RETURNED' }],
+        }],
+      },
+    });
+    render(<QIRecallCreateScreen />);
+
+    fireEvent.press(await screen.findByTestId('qi-recall-batch-7'));
+    expect(await screen.findByText('Avvia richiamo e isola i prodotti rimanenti')).toBeOnTheScreen();
+    const reason = screen.getByTestId('qi-recall-reason-产品质量异常');
+    expect(screen.getByText('Problema di qualità del prodotto')).toBeOnTheScreen();
+    expect(screen.getByText(/DLV-7.*Reso/)).toBeOnTheScreen();
+    expect(screen.queryByText(/\p{Script=Han}/u)).toBeNull();
+    fireEvent.press(reason);
+    fireEvent.changeText(screen.getByTestId('qi-recall-reason-text'), 'Nota QA');
+    fireEvent.press(screen.getByTestId('qi-recall-submit'));
+    expect(appAlert).toHaveBeenCalledWith(
+      'Conferma richiamo — PB-7',
+      expect.stringContaining('Problema di qualità del prodotto'),
+      expect.any(Array),
+    );
+    const [, message, buttons] = jest.mocked(appAlert).mock.calls[0]!;
+    expect(message).not.toMatch(/\p{Script=Han}/u);
+    jest.mocked(qualityRecallAPI.create).mockResolvedValue(event);
+    await act(async () => buttons?.[1]?.onPress?.());
+    expect(qualityRecallAPI.create).toHaveBeenCalledWith(
+      'QA-RECALL', { batchId: 7, reason: '产品质量异常：Nota QA' },
+    );
+  } finally {
+    await i18n.changeLanguage('zh-CN');
+  }
 });

@@ -3,6 +3,7 @@
  * 包含: 个人中心、编辑资料、设置、操作记录、预警列表、预警处理、召回管理、转化分析
  */
 
+import { useTranslation } from 'react-i18next';
 import React from "react";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { WHProfileStackParamList } from "../../types/navigation";
@@ -32,6 +33,7 @@ import { screenErrorBoundary } from '../../components/common/ScreenErrorBoundary
 const Stack = createNativeStackNavigator<WHProfileStackParamList>();
 
 export function WHProfileStackNavigator() {
+  const { t } = useTranslation('home');
   return (
     <Stack.Navigator screenLayout={screenErrorBoundary}
       screenOptions={{
@@ -45,35 +47,35 @@ export function WHProfileStackNavigator() {
       <Stack.Screen
         name="WHProfileEdit"
         component={WHProfileEditScreen}
-        options={{ title: "编辑资料" }}
+        options={{ title: t('navigation.editProfile') }}
       />
 
       {/* 设置 */}
       <Stack.Screen
         name="WHSettings"
         component={WHSettingsScreen}
-        options={{ title: "设置" }}
+        options={{ title: t('navigation.settings') }}
       />
 
       {/* 操作记录 */}
       <Stack.Screen
         name="WHOperationLog"
         component={WHOperationLogScreen}
-        options={{ title: "操作记录" }}
+        options={{ title: t('navigation.activityLog') }}
       />
 
       {/* 出入库统计 */}
       <Stack.Screen
         name="WHIOStatistics"
         component={WHIOStatisticsScreen}
-        options={{ title: "出入库统计" }}
+        options={{ title: t('navigation.stockMovementStats') }}
       />
 
       {/* 发起盘点 (选仓库 → 生成新盘点任务) */}
       <Stack.Screen
         name="WHInventoryCheck"
         component={WHInventoryCheckScreen}
-        options={{ title: "发起盘点" }}
+        options={{ title: t('navigation.startStocktake') }}
       />
 
       {/* 2026-07-30: 盘点记录列表 —— "常用功能 > 盘点记录" 菜单项的真正目的地
@@ -82,70 +84,70 @@ export function WHProfileStackNavigator() {
       <Stack.Screen
         name="WHStocktakeList"
         component={WHStocktakeListScreen}
-        options={{ title: "盘点记录" }}
+        options={{ title: t('navigation.stocktakeRecords') }}
       />
 
       {/* 2026-07-30: 盘点记录只读详情 */}
       <Stack.Screen
         name="WHStocktakeDetail"
         component={WHStocktakeDetailScreen}
-        options={{ title: "盘点详情" }}
+        options={{ title: t('navigation.stocktakeDetail') }}
       />
 
       {/* 2026-07-30: 未完成盘点续录 (从盘点记录列表跳入) */}
       <Stack.Screen
         name="StocktakeEntry"
         component={StocktakeEntryScreen}
-        options={{ title: "盘点录入" }}
+        options={{ title: t('navigation.recordStocktake') }}
       />
 
       {/* 过期处理 */}
       <Stack.Screen
         name="WHExpireHandle"
         component={WHExpireHandleScreen}
-        options={{ title: "过期处理" }}
+        options={{ title: t('navigation.expiryHandling') }}
       />
 
       {/* 报损提交 */}
       <Stack.Screen
         name="WastageReport"
         component={WastageReportScreen}
-        options={{ title: "报损提交" }}
+        options={{ title: t('navigation.submitLoss') }}
       />
 
       {/* 预警列表 */}
       <Stack.Screen
         name="WHAlertList"
         component={WHAlertListScreen}
-        options={{ title: "预警列表" }}
+        options={{ title: t('navigation.alertList') }}
       />
 
       {/* 预警处理 */}
       <Stack.Screen
         name="WHAlertHandle"
         component={WHAlertHandleScreen}
-        options={{ title: "预警处理" }}
+        options={{ title: t('navigation.resolveAlert') }}
       />
 
       {/* 召回管理 */}
       <Stack.Screen
         name="WHRecallManage"
         component={WHRecallManageScreen}
-        options={{ title: "召回管理" }}
+        options={{ title: t('navigation.recallManagement') }}
       />
 
       {/* 转化分析 */}
       <Stack.Screen
         name="WHConversionAnalysis"
         component={WHConversionAnalysisScreen}
-        options={{ title: "转化分析" }}
+        options={{ title: t('navigation.conversionAnalytics') }}
       />
 
       {/* 意见反馈 */}
       <Stack.Screen
         name="Feedback"
         component={FeedbackScreen}
-        options={{ title: "意见反馈" }}
+        options={{ title: t('navigation.feedback') }}
       />
     </Stack.Navigator>
   );

@@ -3,6 +3,7 @@
  * 包含: 首页Dashboard、批次详情、员工详情、设备详情、通知、任务引导
  */
 
+import { useTranslation } from 'react-i18next';
 import React from "react";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { WSHomeStackParamList } from "../../types/navigation";
@@ -73,6 +74,7 @@ import { screenErrorBoundary } from '../../components/common/ScreenErrorBoundary
 const Stack = createNativeStackNavigator<WSHomeStackParamList>();
 
 export function WSHomeStackNavigator() {
+  const { t } = useTranslation('home');
   return (
     <Stack.Navigator screenLayout={screenErrorBoundary}
       /*
@@ -105,74 +107,74 @@ export function WSHomeStackNavigator() {
       <Stack.Screen
         name="BatchDetail"
         component={BatchDetailScreen}
-        options={{ title: "批次详情" }}
+        options={{ title: t('navigation.batchDetail') }}
       />
 
       {/* 员工详情 */}
       <Stack.Screen
         name="WorkerDetail"
         component={WorkerDetailScreen}
-        options={{ title: "员工详情" }}
+        options={{ title: t('navigation.employeeDetail') }}
       />
 
       {/* 设备详情 (复用现有) */}
       <Stack.Screen
         name="EquipmentDetail"
         component={EquipmentDetailScreen}
-        options={{ title: "设备详情" }}
+        options={{ title: t('navigation.equipmentDetail') }}
       />
 
       {/* 通知 */}
       <Stack.Screen
         name="Notifications"
         component={NotificationsScreen}
-        options={{ title: "通知" }}
+        options={{ title: t('navigation.notifications') }}
       />
 
       {/* 任务引导流程 - 步骤1: 前往工位 */}
       <Stack.Screen
         name="TaskGuide"
         component={TaskGuideScreen}
-        options={{ title: "任务引导" }}
+        options={{ title: t('navigation.taskGuide') }}
       />
 
       {/* 任务引导流程 - 步骤2: 确认设备 */}
       <Stack.Screen
         name="TaskGuideStep2"
         component={TaskGuideStep2Screen}
-        options={{ title: "确认设备" }}
+        options={{ title: t('navigation.confirmEquipment') }}
       />
 
       {/* 任务引导流程 - 步骤3: 召集人员 */}
       <Stack.Screen
         name="TaskGuideStep3"
         component={TaskGuideStep3Screen}
-        options={{ title: "召集人员" }}
+        options={{ title: t('navigation.assembleStaff') }}
       />
 
       {/* 快捷操作入口 */}
-      <Stack.Screen name="TeamBatchReport" component={TeamBatchReportScreen} options={{ title: "班组报工" }} />
-      <Stack.Screen name="DraftReports" component={DraftReportsScreen} options={{ title: "草稿管理" }} />
+      <Stack.Screen name="TeamBatchReport" component={TeamBatchReportScreen} options={{ title: t('navigation.teamReporting') }} />
+      <Stack.Screen name="DraftReports" component={DraftReportsScreen} options={{ title: t('navigation.draftManagement') }} />
 
       {/* 生产报工 */}
-      <Stack.Screen name="DynamicReport" component={DynamicReportScreen} options={{ title: "生产报工" }} />
-      <Stack.Screen name="NfcCheckin" component={NfcCheckinScreen} options={{ title: "扫码签到" }} />
-      <Stack.Screen name="MyWorkReports" component={MyWorkReportsScreen} options={{ title: "我的报工" }} />
-      <Stack.Screen name="ProcessTaskList" component={ProcessTaskListScreen} options={{ title: "工序任务" }} />
-      <Stack.Screen name="ProcessTaskApproval" component={ProcessTaskApprovalScreen} options={{ title: "报工审批" }} />
-      <Stack.Screen name="ProcessTaskDetail" component={ProcessTaskDetailScreen} options={{ title: "任务详情" }} />
-      <Stack.Screen name="ProcessRunOverview" component={ProcessRunOverviewScreen} options={{ title: "生产单总览" }} />
-      <Stack.Screen name="YieldBatchSelect" component={YieldBatchSelectScreen} options={{ title: "逐道报工" }} />
-      <Stack.Screen name="YieldStepReport" component={YieldStepReportScreen} options={{ title: "逐道报工" }} />
-      <Stack.Screen name="ProcessOperation" component={ProcessOperationScreen} options={{ title: "工序操作" }} />
+      <Stack.Screen name="DynamicReport" component={DynamicReportScreen} options={{ title: t('navigation.productionReporting') }} />
+      <Stack.Screen name="NfcCheckin" component={NfcCheckinScreen} options={{ title: t('navigation.scanCheckIn') }} />
+      <Stack.Screen name="MyWorkReports" component={MyWorkReportsScreen} options={{ title: t('navigation.myReports') }} />
+      <Stack.Screen name="ProcessTaskList" component={ProcessTaskListScreen} options={{ title: t('navigation.processTasks') }} />
+      <Stack.Screen name="ProcessTaskApproval" component={ProcessTaskApprovalScreen} options={{ title: t('navigation.reportApproval') }} />
+      <Stack.Screen name="ProcessTaskDetail" component={ProcessTaskDetailScreen} options={{ title: t('navigation.taskDetail') }} />
+      <Stack.Screen name="ProcessRunOverview" component={ProcessRunOverviewScreen} options={{ title: t('navigation.productionOrderOverview') }} />
+      <Stack.Screen name="YieldBatchSelect" component={YieldBatchSelectScreen} options={{ title: t('navigation.stepReporting') }} />
+      <Stack.Screen name="YieldStepReport" component={YieldStepReportScreen} options={{ title: t('navigation.stepReporting') }} />
+      <Stack.Screen name="ProcessOperation" component={ProcessOperationScreen} options={{ title: t('navigation.processOperation') }} />
 
       {/* 业务流程图节点的下钻目标 */}
-      <Stack.Screen name="ProductionPlanManagement" component={ProductionPlanManagementScreen} options={{ title: "生产计划" }} />
+      <Stack.Screen name="ProductionPlanManagement" component={ProductionPlanManagementScreen} options={{ title: t('navigation.productionPlans') }} />
 
       {/* 经营分析 (2026-11-04): 入口屏 + 全部下一跳 */}
-      <Stack.Screen name="AIReportList" component={AIReportListScreen} options={{ title: "AI 分析报告" }} />
-      <Stack.Screen name="AIAnalysisDetail" component={AIAnalysisDetailScreen} options={{ title: "报告详情" }} />
-      <Stack.Screen name="TimeRangeCostAnalysis" component={TimeRangeCostAnalysisScreen} options={{ title: "时间范围成本分析" }} />
+      <Stack.Screen name="AIReportList" component={AIReportListScreen} options={{ title: t('navigation.aiAnalysisReport') }} />
+      <Stack.Screen name="AIAnalysisDetail" component={AIAnalysisDetailScreen} options={{ title: t('navigation.reportDetail') }} />
+      <Stack.Screen name="TimeRangeCostAnalysis" component={TimeRangeCostAnalysisScreen} options={{ title: t('navigation.periodCostAnalysis') }} />
     </Stack.Navigator>
   );
 }

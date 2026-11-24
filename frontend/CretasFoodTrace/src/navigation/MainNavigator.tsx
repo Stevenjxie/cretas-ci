@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import React, { useEffect, useLayoutEffect, useRef } from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Icon } from 'react-native-paper';
@@ -34,6 +35,7 @@ const Tab = createBottomTabNavigator<MainTabParamList>();
  * 根据用户权限动态显示不同的Tab
  */
 export function MainNavigator() {
+  const { t } = useTranslation('home');
   const { user } = useAuthStore();
   const navigation = useNavigation();
 
@@ -176,7 +178,7 @@ export function MainNavigator() {
         component={HomeScreen}
         initialParams={{ moduleSet: 'main' }}
         options={{
-          title: '首页',
+          title: t('navigation.home'),
           tabBarButtonTestID: 'main-tab-home',
           tabBarIcon: ({ color, size }) => (
             <Icon source="home" size={size} color={color} />
@@ -190,7 +192,7 @@ export function MainNavigator() {
           name="AttendanceTab"
           component={AttendanceStackNavigator}
           options={{
-            title: '考勤',
+            title: t('navigation.attendance'),
             tabBarButtonTestID: 'main-tab-attendance',
             tabBarIcon: ({ color, size }) => (
               <Icon source="clock-outline" size={size} color={color} />
@@ -205,7 +207,7 @@ export function MainNavigator() {
           name="ProcessingTab"
           component={ProcessingStackNavigator}
           options={{
-            title: '生产',
+            title: t('navigation.production'),
             tabBarButtonTestID: 'main-tab-processing',
             tabBarIcon: ({ color, size }) => (
               <Icon source="cube-outline" size={size} color={color} />
@@ -220,7 +222,7 @@ export function MainNavigator() {
           name="LogisticsTab"
           component={LogisticsStackNavigator}
           options={{
-            title: '物流',
+            title: t('navigation.logistics'),
             tabBarButtonTestID: 'main-tab-logistics',
             tabBarIcon: ({ color, size }) => (
               <Icon source="truck-delivery" size={size} color={color} />
@@ -238,7 +240,7 @@ export function MainNavigator() {
             name="ManagementTab"
             component={ManagementStackNavigator}
             options={{
-              title: '管理',
+              title: t('navigation.management'),
               tabBarButtonTestID: 'main-tab-management',
               tabBarIcon: ({ color, size }) => (
                 <Icon source="cog" size={size} color={color} />
@@ -253,7 +255,7 @@ export function MainNavigator() {
           name="PlatformTab"
           component={PlatformStackNavigator}
           options={{
-            title: '平台',
+            title: t('navigation.platform'),
             tabBarButtonTestID: 'main-tab-platform',
             tabBarIcon: ({ color, size }) => (
               <Icon source="shield-crown" size={size} color={color} />
@@ -263,14 +265,14 @@ export function MainNavigator() {
       )}
 
       {/* OA 待办中心 - 有能办的待办类型才显示（后端判定） */}
-      {todoTabScreen(Tab, todoEntry, 'main-tab-oa-todo')}
+      {todoTabScreen(Tab, todoEntry, 'main-tab-oa-todo', t('frontlineNavigation.todo'))}
 
       {/* 个人中心 - 所有用户可见 */}
       <Tab.Screen
         name="ProfileTab"
         component={ProfileStackNavigator}
         options={{
-          title: '我的',
+          title: t('frontlineNavigation.profile'),
           tabBarButtonTestID: 'main-tab-profile',
           tabBarIcon: ({ color, size }) => (
             <Icon source="account" size={size} color={color} />

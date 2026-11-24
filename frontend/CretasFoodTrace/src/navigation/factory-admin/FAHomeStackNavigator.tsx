@@ -3,6 +3,7 @@
  * 包含: 首页Dashboard、今日生产、今日批次、原材料批次、AI预警详情
  */
 
+import { useTranslation } from 'react-i18next';
 import React from "react";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { FAHomeStackParamList } from "../../types/navigation";
@@ -36,6 +37,7 @@ import { screenErrorBoundary } from '../../components/common/ScreenErrorBoundary
 const Stack = createNativeStackNavigator<FAHomeStackParamList>();
 
 export function FAHomeStackNavigator() {
+  const { t } = useTranslation('home');
   return (
     <Stack.Navigator screenLayout={screenErrorBoundary}
       screenOptions={{
@@ -49,63 +51,63 @@ export function FAHomeStackNavigator() {
       <Stack.Screen
         name="TodayProduction"
         component={TodayProductionScreen}
-        options={{ title: "今日生产" }}
+        options={{ title: t('navigation.todayProduction') }}
       />
 
       {/* 今日批次列表 */}
       <Stack.Screen
         name="TodayBatches"
         component={TodayBatchesScreen}
-        options={{ title: "今日批次" }}
+        options={{ title: t('navigation.todayBatches') }}
       />
 
       {/* 原材料批次管理 */}
       <Stack.Screen
         name="MaterialBatch"
         component={MaterialBatchScreen}
-        options={{ title: "原材料批次" }}
+        options={{ title: t('navigation.materialBatches') }}
       />
 
       {/* AI预警详情 */}
       <Stack.Screen
         name="AIAlerts"
         component={AIAlertsScreen}
-        options={{ title: "AI预警" }}
+        options={{ title: t('navigation.aiAlerts') }}
       />
 
       {/* 建厂就绪（本厂只读）：采购/生产/发货是否具备开展条件，满足后跳首笔业务 */}
       <Stack.Screen
         name="FactoryReadiness"
         component={FactoryReadinessScreen}
-        options={{ title: "建厂就绪" }}
+        options={{ title: t('navigation.factoryReadiness') }}
       />
 
       {/* 首页生产工作台入口必须落在当前 FA Home stack 内，否则导航动作无人处理。 */}
       <Stack.Screen
         name="ProductionPlanManagement"
         component={ProductionPlanManagementScreen}
-        options={{ title: "生产计划管理" }}
+        options={{ title: t('navigation.productionPlanManagement') }}
       />
 
       {/* 批次详情 (复用现有) */}
       <Stack.Screen
         name="BatchDetail"
         component={BatchDetailScreen}
-        options={{ title: "批次详情" }}
+        options={{ title: t('navigation.batchDetail') }}
       />
 
       {/* 原材料批次详情 (复用现有) */}
       <Stack.Screen
         name="MaterialBatchDetail"
         component={MaterialBatchDetailScreen}
-        options={{ title: "原材料详情" }}
+        options={{ title: t('navigation.materialDetail') }}
       />
 
       {/* 批次详情关联页面 - 从BatchDetail跳转 */}
       <Stack.Screen
         name="EditBatch"
         component={CreateBatchScreen}
-        options={{ title: "编辑批次" }}
+        options={{ title: t('navigation.editBatch') }}
       />
       {/* 质检已迁移至 QualityInspectorNavigator */}
       {/* <Stack.Screen
@@ -116,14 +118,14 @@ export function FAHomeStackNavigator() {
       <Stack.Screen
         name="CostAnalysisDashboard"
         component={CostAnalysisDashboard}
-        options={{ title: "成本分析" }}
+        options={{ title: t('navigation.costAnalytics') }}
       />
 
       {/* Formily 演示页面 - 用于验证动态表单功能 */}
       <Stack.Screen
         name="FormilyDemo"
         component={FormilyDemoScreen}
-        options={{ title: "Formily演示" }}
+        options={{ title: t('navigation.formilyDemo') }}
       />
 
       {/* 首页布局编辑器 */}
@@ -131,7 +133,7 @@ export function FAHomeStackNavigator() {
         name="HomeLayoutEditor"
         component={HomeLayoutEditorScreen}
         options={{
-          title: "首页布局编辑",
+          title: t('navigation.editHomeLayout'),
           headerShown: false,
           presentation: "modal",
         }}

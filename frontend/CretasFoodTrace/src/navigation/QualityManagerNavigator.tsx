@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import React, { useRef } from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -48,11 +49,12 @@ function QualityManagerQueueStack() {
 }
 
 function QualityUnavailableScreen() {
+  const { t } = useTranslation('home');
   return (
     <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, backgroundColor: '#F5F7FA' }} testID="quality-module-unavailable">
       <Icon source="lock-outline" size={44} color="#616161" />
-      <Text variant="titleLarge" style={{ marginTop: 12 }}>质量模块未开通</Text>
-      <Text variant="bodyLarge" style={{ marginTop: 8, textAlign: 'center', color: '#667085' }}>当前账号没有质量读取权限，请联系管理员开通后再操作。</Text>
+      <Text variant="titleLarge" style={{ marginTop: 12 }}>{t('navigation.qualityUnavailable')}</Text>
+      <Text variant="bodyLarge" style={{ marginTop: 8, textAlign: 'center', color: '#667085' }}>{t('navigation.qualityReadRequired')}</Text>
     </View>
   );
 }
@@ -66,6 +68,7 @@ function QualityManagerModuleScreen() {
 
 /** 质量经理：待审队列、审核/记录、考勤和账号；不暴露现场拍摄入口。 */
 export default function QualityManagerNavigator() {
+  const { t } = useTranslation('home');
   const todoEntry = useMyTodoEntry();
   const insets = useSafeAreaInsets();
   const user = useAuthStore((state) => state.user);
@@ -91,7 +94,7 @@ export default function QualityManagerNavigator() {
         name="QualityManagerQueueTab"
         component={QualityManagerModuleScreen}
         options={{
-          title: '标签拍检',
+          title: t('navigation.labelInspection'),
           tabBarButtonTestID: 'quality-manager-tab-queue',
           tabBarIcon: ({ color, size }) => <Icon source="clipboard-check-outline" color={color} size={size} />,
         }}
@@ -100,17 +103,17 @@ export default function QualityManagerNavigator() {
         name="QualityManagerAttendanceTab"
         component={AttendanceStackNavigator}
         options={{
-          title: '考勤',
+          title: t('navigation.attendance'),
           tabBarButtonTestID: 'quality-manager-tab-attendance',
           tabBarIcon: ({ color, size }) => <Icon source="clock-outline" color={color} size={size} />,
         }}
       />
-      {todoTabScreen(Tab, todoEntry, 'quality-manager-tab-oa-todo')}
+      {todoTabScreen(Tab, todoEntry, 'quality-manager-tab-oa-todo', t('frontlineNavigation.todo'))}
       <Tab.Screen
         name="QualityManagerProfileTab"
         component={MobileAccountScreen}
         options={{
-          title: '我的',
+          title: t('frontlineNavigation.profile'),
           tabBarButtonTestID: 'quality-manager-tab-profile',
           tabBarIcon: ({ color, size }) => <Icon source="account-outline" color={color} size={size} />,
         }}

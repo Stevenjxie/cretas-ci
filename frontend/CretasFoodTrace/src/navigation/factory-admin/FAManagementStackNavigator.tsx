@@ -3,6 +3,7 @@
  * 包含: 管理中心、员工管理、设备管理、各类基础数据管理
  */
 
+import { useTranslation } from 'react-i18next';
 import React from "react";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { FAManagementStackParamList } from "../../types/navigation";
@@ -83,6 +84,7 @@ import { screenErrorBoundary } from '../../components/common/ScreenErrorBoundary
 const Stack = createNativeStackNavigator<FAManagementStackParamList>();
 
 export function FAManagementStackNavigator() {
+  const { t } = useTranslation('home');
 
   return (
     <Stack.Navigator screenLayout={screenErrorBoundary}
@@ -97,14 +99,14 @@ export function FAManagementStackNavigator() {
       <Stack.Screen
         name="EmployeeList"
         component={UserManagementScreen}
-        options={{ title: "员工管理" }}
+        options={{ title: t('navigation.employees') }}
       />
 
       {/* 员工详情 - 临时使用员工列表 */}
       <Stack.Screen
         name="EmployeeDetail"
         component={UserManagementScreen}
-        options={{ title: "员工详情" }}
+        options={{ title: t('navigation.employeeDetail') }}
       />
 
       {/* 🔴 2026-08-27: 这里原来是一整块 `{!isRestaurantMode && (…)}`，33 条注册，
@@ -132,223 +134,223 @@ export function FAManagementStackNavigator() {
       <Stack.Screen
         name="ProductTypeManagement"
         component={ProductTypeManagementScreen}
-        options={{ title: "产品类型" }}
+        options={{ title: t('navigation.productTypes') }}
       />
 
       {/* Track D2 — 工序管理 + 产品工序配置 (六扇门第四次会议) */}
       <Stack.Screen
         name="WorkProcessList"
         component={WorkProcessListScreen}
-        options={{ title: "工序管理" }}
+        options={{ title: t('navigation.processManagement') }}
       />
       <Stack.Screen
         name="WorkProcessCreate"
         component={WorkProcessCreateScreen}
-        options={{ title: "新增工序" }}
+        options={{ title: t('navigation.addProcess') }}
       />
       <Stack.Screen
         name="ProductWorkProcessConfig"
         component={ProductWorkProcessConfigScreen}
-        options={{ title: "产品工序配置" }}
+        options={{ title: t('navigation.productProcessConfiguration') }}
       />
 
       {/* 原材料类型管理 (复用现有) */}
       <Stack.Screen
         name="MaterialTypeManagement"
         component={MaterialTypeManagementScreen}
-        options={{ title: "原材料类型" }}
+        options={{ title: t('navigation.materialTypes') }}
       />
 
       {/* 部门管理 (复用现有) */}
       <Stack.Screen
         name="DepartmentManagement"
         component={DepartmentManagementScreen}
-        options={{ title: "部门管理" }}
+        options={{ title: t('navigation.departments') }}
       />
 
       {/* 供应商管理 (复用现有) */}
       <Stack.Screen
         name="SupplierManagement"
         component={SupplierManagementScreen}
-        options={{ title: "供应商管理" }}
+        options={{ title: t('navigation.supplierManagement') }}
       />
 
       {/* 客户管理 (复用现有) */}
       <Stack.Screen
         name="CustomerManagement"
         component={CustomerManagementScreen}
-        options={{ title: "客户管理" }}
+        options={{ title: t('navigation.customerManagement') }}
       />
 
       {/* 出货管理 (复用现有) */}
       <Stack.Screen
         name="ShipmentManagement"
         component={ShipmentManagementScreen}
-        options={{ title: "出货管理" }}
+        options={{ title: t('navigation.shipmentManagement') }}
       />
 
       {/* 报废记录管理 (复用现有) */}
       <Stack.Screen
         name="DisposalRecordManagement"
         component={DisposalRecordManagementScreen}
-        options={{ title: "报废记录" }}
+        options={{ title: t('navigation.scrapRecords') }}
       />
 
       {/* Schema 配置 (AI 创建字段) */}
       <Stack.Screen
         name="SchemaConfig"
         component={SchemaConfigScreen}
-        options={{ title: "表单配置" }}
+        options={{ title: t('navigation.formConfiguration') }}
       />
 
       {/* 低代码页面编辑器 (Track A C-CANVAS-PAGE) */}
       <Stack.Screen
         name="PageEditor"
         component={PageEditorScreen}
-        options={{ title: "页面编辑器", headerShown: true }}
+        options={{ title: t('navigation.pageEditor'), headerShown: true }}
       />
 
       {/* 表单模版管理 */}
       <Stack.Screen
         name="FormTemplateList"
         component={FormTemplateListScreen}
-        options={{ title: "表单模版" }}
+        options={{ title: t('navigation.formTemplates') }}
       />
       <Stack.Screen
         name="FormTemplateDetail"
         component={FormTemplateDetailScreen}
-        options={{ title: "模版详情" }}
+        options={{ title: t('navigation.templateDetail') }}
       />
 
       {/* 规则配置 (Drools 规则 + 状态机) */}
       <Stack.Screen
         name="RuleConfiguration"
         component={RuleConfigurationScreen}
-        options={{ title: "规则配置" }}
+        options={{ title: t('navigation.rules') }}
       />
 
       {/* AI 智能初始化业务数据 (P1.5) */}
       <Stack.Screen
         name="AIBusinessInit"
         component={AIBusinessInitScreen}
-        options={{ title: "AI 智能初始化" }}
+        options={{ title: t('navigation.aiInitialization') }}
       />
 
       {/* 编码规则配置 */}
       <Stack.Screen
         name="EncodingRuleConfig"
         component={EncodingRuleConfigScreen}
-        options={{ title: "编码规则" }}
+        options={{ title: t('navigation.codingRules') }}
       />
 
       {/* 编码规则详情/编辑 */}
       <Stack.Screen
         name="CodeRuleDetail"
         component={CodeRuleDetailScreen}
-        options={{ title: "编码规则详情" }}
+        options={{ title: t('navigation.codingRuleDetail') }}
       />
 
       {/* 意图配置查看 (只读) */}
       <Stack.Screen
         name="IntentView"
         component={FAIntentViewScreen}
-        options={{ title: "意图配置" }}
+        options={{ title: t('navigation.intentConfiguration') }}
       />
 
       {/* 意图配置详情 (编辑) */}
       <Stack.Screen
         name="IntentConfigDetail"
         component={IntentConfigDetailScreen}
-        options={{ title: "意图详情" }}
+        options={{ title: t('navigation.intentDetail') }}
       />
 
       {/* 进销存管理 (工厂版 + 餐饮版通用) */}
       <Stack.Screen
         name="PurchaseOrderList"
         component={PurchaseOrderListScreen}
-        options={{ title: "采购订单" }}
+        options={{ title: t('navigation.purchaseOrders') }}
       />
       <Stack.Screen
         name="PurchaseOrderCreate"
         component={PurchaseOrderCreateScreen}
-        options={{ title: "新建采购订单" }}
+        options={{ title: t('navigation.newPurchaseOrder') }}
       />
       <Stack.Screen
         name="PurchaseOrderDetail"
         component={PurchaseOrderDetailScreen}
-        options={{ title: "采购单详情" }}
+        options={{ title: t('navigation.purchaseOrderDetail') }}
       />
       <Stack.Screen
         name="SalesOrderList"
         component={SalesOrderListScreen}
-        options={{ title: "销售订单" }}
+        options={{ title: t('navigation.salesOrders') }}
       />
       <Stack.Screen
         name="SalesOrderDetail"
         component={SalesOrderDetailScreen}
-        options={{ title: "销售单详情" }}
+        options={{ title: t('navigation.salesOrderDetail') }}
       />
       <Stack.Screen
         name="SalesOrderShortageReview"
         component={SalesOrderShortageReviewScreen}
-        options={{ title: "销售单缺料分析" }}
+        options={{ title: t('navigation.salesOrderShortages') }}
       />
       <Stack.Screen
         name="FinishedGoodsList"
         component={FinishedGoodsListScreen}
-        options={{ title: "成品库存" }}
+        options={{ title: t('navigation.finishedInventory') }}
       />
       <Stack.Screen
         name="TransferList"
         component={TransferListScreen}
-        options={{ title: "调拨管理" }}
+        options={{ title: t('navigation.transferManagement') }}
       />
       <Stack.Screen
         name="TransferDetail"
         component={TransferDetailScreen}
-        options={{ title: "调拨详情" }}
+        options={{ title: t('navigation.transferDetail') }}
       />
       <Stack.Screen
         name="ArApOverview"
         component={ArApOverviewScreen}
-        options={{ title: "应收应付" }}
+        options={{ title: t('navigation.receivablesPayables') }}
       />
       <Stack.Screen
         name="PaymentRecord"
         component={PaymentRecordScreen}
-        options={{ title: "录入收款" }}
+        options={{ title: t('navigation.recordReceipt') }}
       />
       {/* SP6 出纳付款屏 (Tier1 #36) */}
       <Stack.Screen
         name="CashierPaymentList"
         component={CashierPaymentListScreen}
-        options={{ title: "出纳付款" }}
+        options={{ title: t('navigation.cashierPayment') }}
       />
       {/* SP6 采购异常决策屏 (Tier1 #36) */}
       <Stack.Screen
         name="PurchaseExceptionList"
         component={PurchaseExceptionListScreen}
-        options={{ title: "采购异常处理" }}
+        options={{ title: t('navigation.purchaseExceptions') }}
       />
       <Stack.Screen
         name="RdRequestCreate"
         component={RdRequestCreateScreen}
-        options={{ title: "新建研发需求" }}
+        options={{ title: t('navigation.newRdRequest') }}
       />
       <Stack.Screen
         name="PriceList"
         component={PriceListScreen}
-        options={{ title: "价格表" }}
+        options={{ title: t('navigation.priceList') }}
       />
       <Stack.Screen
         name="ReturnOrderList"
         component={ReturnOrderListScreen}
-        options={{ title: "退货管理" }}
+        options={{ title: t('navigation.returnManagement') }}
       />
       <Stack.Screen
         name="ReturnOrderDetail"
         component={ReturnOrderDetailScreen}
-        options={{ title: "退货详情" }}
+        options={{ title: t('navigation.returnDetail') }}
       />
       <Stack.Screen name="SupplierDeliveryList" component={SupplierDeliveryListScreen} />
       <Stack.Screen name="SupplierDeliveryCreate" component={SupplierDeliveryCreateScreen} />

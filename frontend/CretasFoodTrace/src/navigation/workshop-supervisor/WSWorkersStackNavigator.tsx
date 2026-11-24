@@ -3,6 +3,7 @@
  * 包含: 人员列表、员工详情、分配员工、打卡、考勤历史
  */
 
+import { useTranslation } from 'react-i18next';
 import React from "react";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { WSWorkersStackParamList } from "../../types/navigation";
@@ -18,6 +19,7 @@ import { screenErrorBoundary } from '../../components/common/ScreenErrorBoundary
 const Stack = createNativeStackNavigator<WSWorkersStackParamList>();
 
 export function WSWorkersStackNavigator() {
+  const { t } = useTranslation('home');
   return (
     <Stack.Navigator screenLayout={screenErrorBoundary}
       screenOptions={{
@@ -31,28 +33,28 @@ export function WSWorkersStackNavigator() {
       <Stack.Screen
         name="WorkerDetail"
         component={WorkerDetailScreen}
-        options={{ title: "员工详情" }}
+        options={{ title: t('navigation.employeeDetail') }}
       />
 
       {/* 分配员工到批次 */}
       <Stack.Screen
         name="WorkerAssign"
         component={WorkerAssignScreen}
-        options={{ title: "分配员工" }}
+        options={{ title: t('navigation.assignEmployee') }}
       />
 
       {/* 打卡页面 */}
       <Stack.Screen
         name="ClockIn"
         component={ClockInScreen}
-        options={{ title: "打卡" }}
+        options={{ title: t('navigation.punch') }}
       />
 
       {/* 考勤历史 */}
       <Stack.Screen
         name="AttendanceHistory"
         component={AttendanceHistoryScreen}
-        options={{ title: "考勤历史" }}
+        options={{ title: t('navigation.attendanceHistory') }}
       />
 
       {/* 工序段管理 (P1-1) */}

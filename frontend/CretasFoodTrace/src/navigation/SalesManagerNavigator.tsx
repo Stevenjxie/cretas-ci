@@ -4,6 +4,7 @@
  * 4个Tab: 首页 | 销售 | 客户 | 我的
  */
 
+import { useTranslation } from 'react-i18next';
 import React from "react";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
@@ -66,6 +67,7 @@ function CustomerStackNavigator() {
 }
 
 export function SalesManagerNavigator() {
+  const { t } = useTranslation('home');
   const todoEntry = useMyTodoEntry();
   return (
     <Tab.Navigator screenLayout={screenErrorBoundary}
@@ -93,7 +95,7 @@ export function SalesManagerNavigator() {
         initialParams={{ moduleSet: 'sales' }}
         options={{
           tabBarButtonTestID: "sm-tab-home",
-          title: "首页",
+          title: t('navigation.home'),
           tabBarIcon: ({ color, size }) => (
             <Icon source="home" size={size} color={color} />
           ),
@@ -105,7 +107,7 @@ export function SalesManagerNavigator() {
         component={SalesStackNavigator}
         options={{
           tabBarButtonTestID: "sm-tab-sales",
-          title: "销售",
+          title: t('navigation.sales'),
           tabBarIcon: ({ color, size }) => (
             <Icon source="cart-outline" size={size} color={color} />
           ),
@@ -117,20 +119,20 @@ export function SalesManagerNavigator() {
         component={CustomerStackNavigator}
         options={{
           tabBarButtonTestID: "sm-tab-customer",
-          title: "客户",
+          title: t('navigation.customers'),
           tabBarIcon: ({ color, size }) => (
             <Icon source="account-group-outline" size={size} color={color} />
           ),
         }}
       />
 
-      {todoTabScreen(Tab, todoEntry, 'sm-tab-oa-todo')}
+      {todoTabScreen(Tab, todoEntry, 'sm-tab-oa-todo', t('frontlineNavigation.todo'))}
       <Tab.Screen
         name="SMProfileTab"
         component={ProfileStackNavigator}
         options={{
           tabBarButtonTestID: "sm-tab-profile",
-          title: "我的",
+          title: t('frontlineNavigation.profile'),
           tabBarIcon: ({ color, size }) => (
             <Icon source="account" size={size} color={color} />
           ),

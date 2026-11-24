@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import React from 'react';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { ProfileStackParamList } from '../types/navigation';
@@ -29,6 +30,7 @@ const Stack = createNativeStackNavigator<ProfileStackParamList>();
  * Phase 3 P2新增
  */
 export function ProfileStackNavigator() {
+  const { t } = useTranslation('home');
   return (
     <Stack.Navigator screenLayout={screenErrorBoundary}
       screenOptions={{
@@ -38,7 +40,7 @@ export function ProfileStackNavigator() {
       <Stack.Screen
         name="ProfileHome"
         component={ProfileScreen}
-        options={{ title: '个人中心' }}
+        options={{ title: t('navigation.profileTitle') }}
       />
 
       {/*
@@ -52,42 +54,42 @@ export function ProfileStackNavigator() {
       <Stack.Screen
         name="MyWage"
         component={MyWageScreen}
-        options={{ title: '我的工资' }}
+        options={{ title: t('navigation.myPay') }}
       />
 
       {/* Phase 3 P2 - 意见反馈 */}
       <Stack.Screen
         name="Feedback"
         component={FeedbackScreen}
-        options={{ title: '意见反馈' }}
+        options={{ title: t('navigation.feedback') }}
       />
 
       {/* Phase 3 P2 - 数据导出 */}
       <Stack.Screen
         name="DataExport"
         component={DataExportScreen}
-        options={{ title: '数据导出' }}
+        options={{ title: t('navigation.exportData') }}
       />
 
       {/* 开发者工具 - 服务器连接测试 */}
       <Stack.Screen
         name="ServerConnectivityTest"
         component={ServerConnectivityTestScreen}
-        options={{ title: '服务器连接测试' }}
+        options={{ title: t('navigation.serverTest') }}
       />
 
       {/* 开发者工具 - 意图执行测试 */}
       <Stack.Screen
         name="IntentExecutionTest"
         component={IntentExecutionTestScreen}
-        options={{ title: '意图执行测试' }}
+        options={{ title: t('navigation.intentTest') }}
       />
 
       {/* S4-4 通知中心 - 所有角色可访问 */}
       <Stack.Screen
         name="NotificationCenter"
         component={NotificationCenterScreen}
-        options={{ title: '通知中心' }}
+        options={{ title: t('navigation.notificationCenter') }}
       />
     </Stack.Navigator>
   );

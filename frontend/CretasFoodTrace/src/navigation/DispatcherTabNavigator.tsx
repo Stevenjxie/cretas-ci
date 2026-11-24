@@ -13,6 +13,7 @@
  * @since 2025-12-28
  */
 
+import { useTranslation } from 'react-i18next';
 import React from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
@@ -33,6 +34,7 @@ import { todoTabScreen } from './todoTab';
 const Tab = createBottomTabNavigator<DispatcherTabParamList>();
 
 export function DispatcherTabNavigator() {
+  const { t } = useTranslation('home');
   const todoEntry = useMyTodoEntry();
   const { isScreenEnabled, loaded } = useFactoryFeatureStore();
 
@@ -62,7 +64,7 @@ export function DispatcherTabNavigator() {
         name="HomeTab"
         component={DSHomeStackNavigator}
         options={{
-          tabBarLabel: '首页',
+          tabBarLabel: t('navigation.home'),
           tabBarIcon: ({ color, size }) => (
             <MaterialCommunityIcons name="view-dashboard" size={size} color={color} />
           ),
@@ -72,18 +74,18 @@ export function DispatcherTabNavigator() {
         name="PlanTab"
         component={DSPlanStackNavigator}
         options={{
-          tabBarLabel: '计划',
+          tabBarLabel: t('navigation.plans'),
           tabBarIcon: ({ color, size }) => (
             <MaterialCommunityIcons name="clipboard-list" size={size} color={color} />
           ),
         }}
       />
-      {todoTabScreen(Tab, todoEntry, 'dispatcher-tab-oa-todo')}
+      {todoTabScreen(Tab, todoEntry, 'dispatcher-tab-oa-todo', t('frontlineNavigation.todo'))}
       <Tab.Screen
         name="ProfileTab"
         component={DSProfileStackNavigator}
         options={{
-          tabBarLabel: '我的',
+          tabBarLabel: t('frontlineNavigation.profile'),
           tabBarIcon: ({ color, size }) => (
             <MaterialCommunityIcons name="account-circle" size={size} color={color} />
           ),

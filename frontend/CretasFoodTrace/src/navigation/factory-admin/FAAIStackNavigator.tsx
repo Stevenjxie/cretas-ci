@@ -3,6 +3,7 @@
  * 包含: AI分析中心、成本分析、AI报告、AI对话、质量分析、生产计划
  */
 
+import { useTranslation } from 'react-i18next';
 import React from "react";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { FAAIStackParamList } from "../../types/navigation";
@@ -24,11 +25,12 @@ import { screenErrorBoundary } from '../../components/common/ScreenErrorBoundary
 const Stack = createNativeStackNavigator<FAAIStackParamList>();
 
 export function FAAIStackNavigator() {
+  const { t } = useTranslation('home');
   return (
     <Stack.Navigator screenLayout={screenErrorBoundary}
       screenOptions={{
         headerShown: true,
-        headerBackTitle: '返回',
+        headerBackTitle: t('navigation.back'),
       }}
     >
       {/* AI分析中心 - 主页 */}
@@ -42,56 +44,56 @@ export function FAAIStackNavigator() {
       <Stack.Screen
         name="AICostAnalysis"
         component={AICostAnalysisScreen}
-        options={{ title: "成本分析" }}
+        options={{ title: t('navigation.costAnalytics') }}
       />
 
       {/* AI报告列表 */}
       <Stack.Screen
         name="AIReport"
         component={AIReportScreen}
-        options={{ title: "数据报表" }}
+        options={{ title: t('navigation.dataReports') }}
       />
 
       {/* AI对话 (使用新的独立聊天屏幕) */}
       <Stack.Screen
         name="AIChat"
         component={AIChatScreen}
-        options={{ title: "AI对话" }}
+        options={{ title: t('navigation.aiChat') }}
       />
 
       {/* 质量分析 */}
       <Stack.Screen
         name="QualityAnalysis"
         component={QualityAnalysisScreen}
-        options={{ title: "质量分析" }}
+        options={{ title: t('navigation.qualityAnalytics') }}
       />
 
       {/* 创建生产计划 */}
       <Stack.Screen
         name="CreatePlan"
         component={CreatePlanScreen}
-        options={{ title: "新建计划" }}
+        options={{ title: t('navigation.newPlan') }}
       />
 
       {/* AI报告详情 */}
       <Stack.Screen
         name="AIReportDetail"
         component={AIReportDetailScreen}
-        options={{ title: "报告详情" }}
+        options={{ title: t('navigation.reportDetail') }}
       />
 
       {/* 意图建议列表 */}
       <Stack.Screen
         name="IntentSuggestionsList"
         component={IntentSuggestionsListScreen}
-        options={{ title: "意图优化建议" }}
+        options={{ title: t('navigation.intentSuggestions') }}
       />
 
       {/* 意图建议详情 */}
       <Stack.Screen
         name="IntentSuggestionDetail"
         component={IntentSuggestionDetailScreen}
-        options={{ title: "建议详情" }}
+        options={{ title: t('navigation.suggestionDetail') }}
       />
     </Stack.Navigator>
   );

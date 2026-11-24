@@ -26,7 +26,7 @@ describe('role-specific mobile navigator boundaries', () => {
     // 2026-11-11 #1611 起待办按权限出数, 厂长拿到全部类型 (含强制插单审批), 「永远空」的前提不在了。
     // 守的性质不变: 不出一个永远空的入口 —— 现在由后端 /my-todos/types 判定, 不再写死「这个岗位没有」(B4)。
     expect(source).not.toContain('OATodoStackNavigator');
-    expect(source).toContain("todoTabScreen(Tab, todoEntry, 'boss-tab-oa-todo')");
+    expect(source).toContain("todoTabScreen(Tab, todoEntry, 'boss-tab-oa-todo', t('frontlineNavigation.todo'))");
     expect(source).toContain('SmartBIStackNavigator');
     expect(source).toContain('MobileAccountScreen');
     expect(source).not.toContain('FAManagementStackNavigator');
@@ -70,8 +70,11 @@ describe('role-specific mobile navigator boundaries', () => {
 
   it('locks unknown roles instead of granting a generic business workspace', () => {
     const source = read('navigation/RestrictedRoleNavigator.tsx');
-    expect(source).toContain('不会自动开放通用业务入口');
-    expect(source).toContain('退出登录');
+    expect(source).toContain("t('navigation.mobileRoleRequired')");
+    expect(source).toContain("t('navigation.signOut')");
+    const { navigation } = JSON.parse(read('i18n/locales/zh-CN/home.json'));
+    expect(navigation.mobileRoleRequired).toContain('不会自动开放通用业务入口');
+    expect(navigation.signOut).toBe('退出登录');
   });
 
   /**
@@ -105,8 +108,7 @@ describe('role-specific mobile navigator boundaries', () => {
     const code = readCode(file);
     expect(code).toContain('useMyTodoEntry()');
     expect(code.match(/todoTabScreen\(/g) ?? []).toHaveLength(1);
-    const title = prefix === 'operator' || prefix === 'warehouse-worker' ? ", t('frontlineNavigation.todo')" : '';
-    expect(code).toContain(`todoTabScreen(Tab, todoEntry, '${prefix}-tab-oa-todo'${title})`);
+    expect(code).toContain(`todoTabScreen(Tab, todoEntry, '${prefix}-tab-oa-todo', t('frontlineNavigation.todo'))`);
     expect(code).not.toContain('OATodoStackNavigator');
     expect(code).not.toMatch(/isFinanceOrCashier/);
   });

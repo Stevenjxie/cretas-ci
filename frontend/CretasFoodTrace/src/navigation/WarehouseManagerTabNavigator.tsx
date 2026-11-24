@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import OperatingReportStackNavigator from './OperatingReportStackNavigator';
 import { canAccessOperatingReports } from '../utils/operatingReportAccess';
 import { useAuthStore } from '../store/authStore';
@@ -61,24 +62,28 @@ const TAB_COLORS = {
 export const SIMPLIFIED_WAREHOUSE_NAV = true;
 
 function InboundUnavailableScreen() {
-  return <WarehouseFeatureUnavailable title="入库功能未开通" />;
+  const { t } = useTranslation('home');
+  return <WarehouseFeatureUnavailable title={t('navigation.inboundUnavailable')} />;
 }
 
 function OutboundUnavailableScreen() {
-  return <WarehouseFeatureUnavailable title="发货功能未开通" />;
+  const { t } = useTranslation('home');
+  return <WarehouseFeatureUnavailable title={t('navigation.shippingUnavailable')} />;
 }
 
 function WarehouseFeatureUnavailable({ title }: { title: string }) {
+  const { t } = useTranslation('home');
   return (
     <View style={styles.unavailable} testID="wh-feature-unavailable">
       <Icon source="lock-outline" size={44} color="#616161" />
       <Text variant="titleLarge" style={styles.unavailableTitle}>{title}</Text>
-      <Text variant="bodyLarge" style={styles.unavailableHint}>请联系管理员开通后再操作。</Text>
+      <Text variant="bodyLarge" style={styles.unavailableHint}>{t('navigation.askAdminForAccess')}</Text>
     </View>
   );
 }
 
 export function WarehouseManagerTabNavigator() {
+  const { t } = useTranslation('home');
   const todoEntry = useMyTodoEntry();
   const { isScreenEnabled } = useFactoryFeatureStore();
   const inboundEnabled = isScreenEnabled('InboundManagement');
@@ -112,7 +117,7 @@ export function WarehouseManagerTabNavigator() {
         name="WHHomeTab"
         component={WHHomeStackNavigator}
         options={{
-          title: "首页",
+          title: t('navigation.home'),
           tabBarButtonTestID: "wh-tab-home",
           tabBarIcon: ({ color, size }) => (
             <Icon source="home" size={size} color={color} />
@@ -125,7 +130,7 @@ export function WarehouseManagerTabNavigator() {
         name="WHInboundTab"
         component={inboundEnabled ? WHInboundStackNavigator : InboundUnavailableScreen}
         options={{
-          title: "入库",
+          title: t('navigation.inbound'),
           tabBarButtonTestID: "wh-tab-inbound",
           tabBarIcon: ({ color, size }) => (
             <Icon source="package-down" size={size} color={color} />
@@ -138,7 +143,7 @@ export function WarehouseManagerTabNavigator() {
         name="WHOutboundTab"
         component={outboundEnabled ? WHOutboundStackNavigator : OutboundUnavailableScreen}
         options={{
-          title: "发货",
+          title: t('frontlineNavigation.shipping'),
           tabBarButtonTestID: "wh-tab-outbound",
           tabBarIcon: ({ color, size }) => (
             <Icon source="package-up" size={size} color={color} />
@@ -152,7 +157,7 @@ export function WarehouseManagerTabNavigator() {
         name="WHInventoryTab"
         component={WHInventoryStackNavigator}
         options={{
-          title: "库存",
+          title: t('frontlineNavigation.inventory'),
           tabBarButtonTestID: "wh-tab-inventory",
           tabBarIcon: ({ color, size }) => (
             <Icon source="warehouse" size={size} color={color} />
@@ -163,16 +168,16 @@ export function WarehouseManagerTabNavigator() {
 
       {operatingReportsEnabled && (
         <Tab.Screen name="WHOperatingReportsTab" component={OperatingReportStackNavigator}
-          options={{ title: '经营', tabBarButtonTestID: 'wh-tab-operating-reports',
+          options={{ title: t('navigation.operations'), tabBarButtonTestID: 'wh-tab-operating-reports',
             tabBarIcon: ({ color, size }) => <Icon source="file-chart-outline" color={color} size={size} /> }} />
       )}
-      {todoTabScreen(Tab, todoEntry, 'wh-tab-oa-todo')}
+      {todoTabScreen(Tab, todoEntry, 'wh-tab-oa-todo', t('frontlineNavigation.todo'))}
       {/* 我的Tab */}
       <Tab.Screen
         name="WHProfileTab"
         component={WHProfileStackNavigator}
         options={{
-          title: "我的",
+          title: t('frontlineNavigation.profile'),
           tabBarButtonTestID: "wh-tab-profile",
           tabBarIcon: ({ color, size }) => (
             <Icon source="account" size={size} color={color} />

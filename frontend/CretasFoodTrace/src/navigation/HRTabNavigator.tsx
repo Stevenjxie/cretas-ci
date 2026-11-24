@@ -4,6 +4,7 @@
  * 5 Tab 结构：首页 | 人员 | 考勤 | 白名单 | 我的
  */
 
+import { useTranslation } from 'react-i18next';
 import React from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
@@ -26,6 +27,7 @@ import { todoTabScreen } from './todoTab';
 const Tab = createBottomTabNavigator<HRTabParamList>();
 
 export default function HRTabNavigator() {
+  const { t } = useTranslation('home');
   const todoEntry = useMyTodoEntry();
   const { isScreenEnabled } = useFactoryFeatureStore();
   const { user } = useAuthStore();
@@ -54,7 +56,7 @@ export default function HRTabNavigator() {
         name="HomeTab"
         component={HRHomeStackNavigator}
         options={{
-          tabBarLabel: '首页',
+          tabBarLabel: t('navigation.home'),
           tabBarIcon: ({ color, size, focused }) => (
             <View style={focused ? styles.activeTab : undefined}>
               <MaterialCommunityIcons
@@ -70,7 +72,7 @@ export default function HRTabNavigator() {
         name="StaffTab"
         component={HRStaffStackNavigator}
         options={{
-          tabBarLabel: '人员',
+          tabBarLabel: t('navigation.staff'),
           tabBarIcon: ({ color, size, focused }) => (
             <View style={focused ? styles.activeTab : undefined}>
               <MaterialCommunityIcons
@@ -87,7 +89,7 @@ export default function HRTabNavigator() {
         name="AttendanceTab"
         component={HRAttendanceStackNavigator}
         options={{
-          tabBarLabel: '考勤',
+          tabBarLabel: t('navigation.attendance'),
           tabBarIcon: ({ color, size, focused }) => (
             <View style={focused ? styles.activeTab : undefined}>
               <MaterialCommunityIcons
@@ -106,7 +108,7 @@ export default function HRTabNavigator() {
         name="WhitelistTab"
         component={HRWhitelistStackNavigator}
         options={{
-          tabBarLabel: '白名单',
+          tabBarLabel: t('navigation.allowlist'),
           tabBarIcon: ({ color, size, focused }) => (
             <View style={focused ? styles.activeTab : undefined}>
               <MaterialCommunityIcons
@@ -119,12 +121,12 @@ export default function HRTabNavigator() {
         }}
       />
       )}
-      {todoTabScreen(Tab, todoEntry, 'hr-tab-oa-todo')}
+      {todoTabScreen(Tab, todoEntry, 'hr-tab-oa-todo', t('frontlineNavigation.todo'))}
       <Tab.Screen
         name="ProfileTab"
         component={HRProfileStackNavigator}
         options={{
-          tabBarLabel: '我的',
+          tabBarLabel: t('frontlineNavigation.profile'),
           tabBarIcon: ({ color, size, focused }) => (
             <View style={focused ? styles.activeTab : undefined}>
               <MaterialCommunityIcons

@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import React, { useRef } from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -38,11 +39,12 @@ function EquipmentStackNavigator() {
 }
 
 function EquipmentUnavailableScreen() {
+  const { t } = useTranslation('home');
   return (
     <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, backgroundColor: '#F5F7FA' }} testID="equipment-module-unavailable">
       <Icon source="lock-outline" size={44} color="#616161" />
-      <Text variant="titleLarge" style={{ marginTop: 12 }}>设备模块未开通</Text>
-      <Text variant="bodyLarge" style={{ marginTop: 8, textAlign: 'center', color: '#667085' }}>当前账号没有设备读取权限，请联系管理员开通后再操作。</Text>
+      <Text variant="titleLarge" style={{ marginTop: 12 }}>{t('navigation.equipmentUnavailable')}</Text>
+      <Text variant="bodyLarge" style={{ marginTop: 8, textAlign: 'center', color: '#667085' }}>{t('navigation.equipmentReadRequired')}</Text>
     </View>
   );
 }
@@ -56,6 +58,7 @@ function EquipmentAdminModuleScreen() {
 
 /** 设备管理员：设备工作台、考勤和账号，业务入口均复用现有页面。 */
 export default function EquipmentAdminNavigator() {
+  const { t } = useTranslation('home');
   const todoEntry = useMyTodoEntry();
   const insets = useSafeAreaInsets();
   const user = useAuthStore((state) => state.user);
@@ -81,7 +84,7 @@ export default function EquipmentAdminNavigator() {
         name="EquipmentAdminEquipmentTab"
         component={EquipmentAdminModuleScreen}
         options={{
-          title: '设备',
+          title: t('navigation.equipment'),
           tabBarButtonTestID: 'equipment-admin-tab-equipment',
           tabBarIcon: ({ color, size }) => <Icon source="cog-outline" color={color} size={size} />,
         }}
@@ -90,17 +93,17 @@ export default function EquipmentAdminNavigator() {
         name="EquipmentAdminAttendanceTab"
         component={AttendanceStackNavigator}
         options={{
-          title: '考勤',
+          title: t('navigation.attendance'),
           tabBarButtonTestID: 'equipment-admin-tab-attendance',
           tabBarIcon: ({ color, size }) => <Icon source="clock-outline" color={color} size={size} />,
         }}
       />
-      {todoTabScreen(Tab, todoEntry, 'equipment-admin-tab-oa-todo')}
+      {todoTabScreen(Tab, todoEntry, 'equipment-admin-tab-oa-todo', t('frontlineNavigation.todo'))}
       <Tab.Screen
         name="EquipmentAdminProfileTab"
         component={MobileAccountScreen}
         options={{
-          title: '我的',
+          title: t('frontlineNavigation.profile'),
           tabBarButtonTestID: 'equipment-admin-tab-profile',
           tabBarIcon: ({ color, size }) => <Icon source="account-outline" color={color} size={size} />,
         }}

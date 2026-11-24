@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import React from 'react';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import PlatformDashboardScreen from '../screens/platform/PlatformDashboardScreen';
@@ -219,6 +220,7 @@ const Stack = createNativeStackNavigator<PlatformStackParamList>();
  * 仅平台管理员可访问
  */
 export function PlatformStackNavigator() {
+  const { t } = useTranslation('home');
   return (
     <Stack.Navigator screenLayout={screenErrorBoundary}
       initialRouteName="PlatformDashboard"
@@ -362,15 +364,15 @@ export function PlatformStackNavigator() {
       <Stack.Screen name="QuotaUsageStats" component={QuotaUsageStatsScreen} />
 
       {/* ===== 电子秤协议管理 ===== */}
-      <Stack.Screen name="ScaleProtocolList" component={ScaleProtocolListScreen} options={{ title: '协议管理' }} />
-      <Stack.Screen name="ScaleProtocolDetail" component={ScaleProtocolDetailScreen} options={{ title: '协议详情' }} />
-      <Stack.Screen name="ScaleBrandModelList" component={ScaleBrandModelListScreen} options={{ title: '品牌型号' }} />
+      <Stack.Screen name="ScaleProtocolList" component={ScaleProtocolListScreen} options={{ title: t('navigation.protocols') }} />
+      <Stack.Screen name="ScaleProtocolDetail" component={ScaleProtocolDetailScreen} options={{ title: t('navigation.protocolDetail') }} />
+      <Stack.Screen name="ScaleBrandModelList" component={ScaleBrandModelListScreen} options={{ title: t('navigation.brandsModels') }} />
 
       {/* ===== ISAPI 摄像头设备管理 ===== */}
-      <Stack.Screen name="IsapiDeviceList" component={IsapiDeviceListScreen} options={{ title: '摄像头管理' }} />
-      <Stack.Screen name="IsapiDeviceDetail" component={IsapiDeviceDetailScreen} options={{ title: '摄像头详情' }} />
-      <Stack.Screen name="IsapiDeviceCreate" component={IsapiDeviceCreateScreen} options={{ title: '添加摄像头' }} />
-      <Stack.Screen name="IsapiSmartConfig" component={IsapiSmartConfigScreen} options={{ title: '智能分析配置' }} />
+      <Stack.Screen name="IsapiDeviceList" component={IsapiDeviceListScreen} options={{ title: t('navigation.cameras') }} />
+      <Stack.Screen name="IsapiDeviceDetail" component={IsapiDeviceDetailScreen} options={{ title: t('navigation.cameraDetail') }} />
+      <Stack.Screen name="IsapiDeviceCreate" component={IsapiDeviceCreateScreen} options={{ title: t('navigation.addCamera') }} />
+      <Stack.Screen name="IsapiSmartConfig" component={IsapiSmartConfigScreen} options={{ title: t('navigation.smartAnalyticsConfig') }} />
     </Stack.Navigator>
   );
 }

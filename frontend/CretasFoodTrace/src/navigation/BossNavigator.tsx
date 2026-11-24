@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import OperatingReportStackNavigator from './OperatingReportStackNavigator';
 import { canAccessOperatingReports } from '../utils/operatingReportAccess';
 import { useAuthStore } from '../store/authStore';
@@ -87,6 +88,7 @@ function BossOverviewStack() {
 }
 
 export default function BossNavigator() {
+  const { t } = useTranslation('home');
   const todoEntry = useMyTodoEntry();
   const insets = useSafeAreaInsets();
   const user = useAuthStore((state) => state.user);
@@ -107,7 +109,7 @@ export default function BossNavigator() {
       <Tab.Screen
         name="BossOverviewTab"
         component={BossOverviewStack}
-        options={{ title: '总览', tabBarIcon: ({ color, size }) => <Icon source="view-dashboard-outline" color={color} size={size} /> }}
+        options={{ title: t('navigation.overview'), tabBarIcon: ({ color, size }) => <Icon source="view-dashboard-outline" color={color} size={size} /> }}
       />
       {/*
         2026-08-15 移除「审批」tab —— 它对工厂超管**永远是空的**。
@@ -165,26 +167,26 @@ export default function BossNavigator() {
         <Tab.Screen
           name="BossReportsTab"
           component={FAReportsStackNavigator}
-          options={{ title: '报表', tabBarIcon: ({ color, size }) => <Icon source="file-chart-outline" color={color} size={size} /> }}
+          options={{ title: t('navigation.reports'), tabBarIcon: ({ color, size }) => <Icon source="file-chart-outline" color={color} size={size} /> }}
         />
       )}
       {smartBiEnabled && (
         <Tab.Screen
           name="BossAnalysisTab"
           component={SmartBIStackNavigator}
-          options={{ title: '分析', tabBarIcon: ({ color, size }) => <Icon source="chart-line" color={color} size={size} /> }}
+          options={{ title: t('navigation.analytics'), tabBarIcon: ({ color, size }) => <Icon source="chart-line" color={color} size={size} /> }}
         />
       )}
       {operatingReportsEnabled && (
         <Tab.Screen name="BossOperatingReportsTab" component={OperatingReportStackNavigator}
-          options={{ title: '经营', tabBarButtonTestID: 'boss-tab-operating-reports',
+          options={{ title: t('navigation.operations'), tabBarButtonTestID: 'boss-tab-operating-reports',
             tabBarIcon: ({ color, size }) => <Icon source="file-chart-outline" color={color} size={size} /> }} />
       )}
-      {todoTabScreen(Tab, todoEntry, 'boss-tab-oa-todo')}
+      {todoTabScreen(Tab, todoEntry, 'boss-tab-oa-todo', t('frontlineNavigation.todo'))}
       <Tab.Screen
         name="BossProfileTab"
         component={MobileAccountScreen}
-        options={{ title: '我的', tabBarIcon: ({ color, size }) => <Icon source="account-outline" color={color} size={size} /> }}
+        options={{ title: t('frontlineNavigation.profile'), tabBarIcon: ({ color, size }) => <Icon source="account-outline" color={color} size={size} /> }}
       />
     </Tab.Navigator>
   );

@@ -3,6 +3,7 @@
  * 包含: 个人中心、个人信息、修改密码、通知设置、系统设置、关于
  */
 
+import { useTranslation } from 'react-i18next';
 import React from "react";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { WSProfileStackParamList } from "../../types/navigation";
@@ -22,6 +23,7 @@ import { screenErrorBoundary } from '../../components/common/ScreenErrorBoundary
 const Stack = createNativeStackNavigator<WSProfileStackParamList>();
 
 export function WSProfileStackNavigator() {
+  const { t } = useTranslation('home');
   return (
     <Stack.Navigator screenLayout={screenErrorBoundary}
       screenOptions={{
@@ -35,42 +37,42 @@ export function WSProfileStackNavigator() {
       <Stack.Screen
         name="PersonalInfo"
         component={PersonalInfoScreen}
-        options={{ title: "个人信息" }}
+        options={{ title: t('navigation.personalInfo') }}
       />
 
       {/* 修改密码 */}
       <Stack.Screen
         name="ChangePassword"
         component={ChangePasswordScreen}
-        options={{ title: "修改密码" }}
+        options={{ title: t('navigation.changePassword') }}
       />
 
       {/* 通知设置 */}
       <Stack.Screen
         name="NotificationSettings"
         component={NotificationSettingsScreen}
-        options={{ title: "通知设置" }}
+        options={{ title: t('navigation.notificationSettings') }}
       />
 
       {/* 系统设置 */}
       <Stack.Screen
         name="Settings"
         component={SystemSettingsScreen}
-        options={{ title: "系统设置" }}
+        options={{ title: t('navigation.systemSettings') }}
       />
 
       {/* 关于 */}
       <Stack.Screen
         name="About"
         component={AboutScreen}
-        options={{ title: "关于" }}
+        options={{ title: t('navigation.about') }}
       />
 
       {/* 意见反馈 */}
       <Stack.Screen
         name="Feedback"
         component={FeedbackScreen}
-        options={{ title: "意见反馈" }}
+        options={{ title: t('navigation.feedback') }}
       />
     </Stack.Navigator>
   );

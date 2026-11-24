@@ -8,6 +8,7 @@
  * @since 2025-12-28
  */
 
+import { useTranslation } from 'react-i18next';
 import React from 'react';
 import { createStackNavigator } from '@react-navigation/stack';
 
@@ -100,6 +101,7 @@ export type DispatcherStackParamList = {
 const Stack = createStackNavigator<DispatcherStackParamList>();
 
 export function DispatcherNavigator() {
+  const { t } = useTranslation('home');
   return (
     <Stack.Navigator screenLayout={screenErrorBoundary}
       screenOptions={{
@@ -145,7 +147,7 @@ export function DispatcherNavigator() {
       <Stack.Screen name="ProcessRunOverview" component={ProcessRunOverviewScreen} />
 
       {/* AI 对话 (U-NAV-1 Sprint 2 Track G Day 9) */}
-      <Stack.Screen name="AIChat" component={AIChatScreen} options={{ headerShown: true, title: 'AI 对话' }} />
+      <Stack.Screen name="AIChat" component={AIChatScreen} options={{ headerShown: true, title: t('navigation.aiChatWithSpace') }} />
     </Stack.Navigator>
   );
 }

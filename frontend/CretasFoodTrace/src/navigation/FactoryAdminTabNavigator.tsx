@@ -3,6 +3,7 @@
  * 6个主Tab: 首页、AI分析、报表、智能分析、管理、我的
  */
 
+import { useTranslation } from 'react-i18next';
 import React from "react";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { Icon } from "react-native-paper";
@@ -29,6 +30,7 @@ const TAB_COLORS = {
 };
 
 export function FactoryAdminTabNavigator() {
+  const { t } = useTranslation('home');
   const { isScreenEnabled } = useFactoryFeatureStore();
   const user = useAuthStore(state => state.user);
   const todoEntry = useMyTodoEntry();
@@ -58,7 +60,7 @@ export function FactoryAdminTabNavigator() {
         name="FAHomeTab"
         component={FAHomeStackNavigator}
         options={{
-          title: "首页",
+          title: t('navigation.home'),
           tabBarIcon: ({ color, size }) => (
             <Icon source="home" size={size} color={color} />
           ),
@@ -71,7 +73,7 @@ export function FactoryAdminTabNavigator() {
         name="FAAITab"
         component={FAAIStackNavigator}
         options={{
-          title: "AI分析",
+          title: t('navigation.aiAnalytics'),
           tabBarIcon: ({ color, size }) => (
             <Icon source="chart-line" size={size} color={color} />
           ),
@@ -92,7 +94,7 @@ export function FactoryAdminTabNavigator() {
         name="FASmartBITab"
         component={SmartBIStackNavigator}
         options={{
-          title: "智能分析",
+          title: t('navigation.smartAnalytics'),
           tabBarIcon: ({ color, size }) => (
             <Icon source="chart-timeline-variant" size={size} color={color} />
           ),
@@ -105,7 +107,7 @@ export function FactoryAdminTabNavigator() {
         name="FAManagementTab"
         component={FAManagementStackNavigator}
         options={{
-          title: "管理",
+          title: t('navigation.management'),
           tabBarIcon: ({ color, size }) => (
             <Icon source="cog" size={size} color={color} />
           ),
@@ -113,14 +115,14 @@ export function FactoryAdminTabNavigator() {
       />
 
       {/* 待办Tab: 显不显示只认后端 /my-todos/types (B4) */}
-      {todoTabScreen(Tab, todoEntry, 'fa-tab-oa-todo')}
+      {todoTabScreen(Tab, todoEntry, 'fa-tab-oa-todo', t('frontlineNavigation.todo'))}
 
       {/* 我的Tab */}
       <Tab.Screen
         name="FAProfileTab"
         component={FAProfileStackNavigator}
         options={{
-          title: "我的",
+          title: t('frontlineNavigation.profile'),
           tabBarIcon: ({ color, size }) => (
             <Icon source="account" size={size} color={color} />
           ),

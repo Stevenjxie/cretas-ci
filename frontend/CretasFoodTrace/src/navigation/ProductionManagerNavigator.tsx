@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import React from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Icon } from 'react-native-paper';
@@ -15,6 +16,7 @@ const Tab = createBottomTabNavigator();
  * 手机端只查看生产计划与进度；排产、结单和入库留在 PC/对应岗位。
  */
 export default function ProductionManagerNavigator() {
+  const { t } = useTranslation('home');
   const todoEntry = useMyTodoEntry();
   const insets = useSafeAreaInsets();
 
@@ -36,19 +38,19 @@ export default function ProductionManagerNavigator() {
         name="ProductionOverviewTab"
         component={ProductionPlanManagementScreen}
         options={{
-          title: '生产',
+          title: t('navigation.production'),
           tabBarButtonTestID: 'production-manager-tab-overview',
           tabBarIcon: ({ color, size }) => (
             <Icon source="clipboard-text-clock-outline" color={color} size={size} />
           ),
         }}
       />
-      {todoTabScreen(Tab, todoEntry, 'production-manager-tab-oa-todo')}
+      {todoTabScreen(Tab, todoEntry, 'production-manager-tab-oa-todo', t('frontlineNavigation.todo'))}
       <Tab.Screen
         name="ProductionManagerProfileTab"
         component={MobileAccountScreen}
         options={{
-          title: '我的',
+          title: t('frontlineNavigation.profile'),
           tabBarButtonTestID: 'production-manager-tab-profile',
           tabBarIcon: ({ color, size }) => (
             <Icon source="account-outline" color={color} size={size} />

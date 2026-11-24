@@ -2,10 +2,19 @@ import fs from 'fs';
 import path from 'path';
 import ts from 'typescript';
 
+function navigatorFiles(directory: string): string[] {
+  return fs.readdirSync(path.resolve(__dirname, '../..', directory), { withFileTypes: true })
+    .flatMap(entry => {
+      const file = directory + '/' + entry.name;
+      if (entry.isDirectory()) return navigatorFiles(file);
+      return entry.name.endsWith('Navigator.tsx') ? [file] : [];
+    });
+}
+
 const screens = [
   'screens/processing/ProductionPlanManagementScreen.tsx',
-  'navigation/OperatorNavigator.tsx',
-  'navigation/WarehouseWorkerNavigator.tsx',
+  ...navigatorFiles('navigation'),
+  'screens/quality-inspector/QIRecallCreateScreen.tsx',
   'screens/quality-inspector/QIRecallScreen.tsx',
   'screens/quality-inspector/QIRecallDetailScreen.tsx',
   'screens/dispatcher/plan/UrgentInsertScreen.tsx',
@@ -13,8 +22,10 @@ const screens = [
 
 const namespaces = [
   ['home', 'frontlineNavigation'],
+  ['home', 'navigation'],
   ['processing', 'productionPlanMobile'],
   ['quality', 'recallWork'],
+  ['quality', 'recallCreate'],
   ['quality', 'recallStatus'],
   ['dispatcher', 'urgentInsertUi'],
 ] as const;

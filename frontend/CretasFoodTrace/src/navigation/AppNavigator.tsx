@@ -71,7 +71,7 @@ function RoleBasedNavigator() {
   // 处理收到前台通知
   const handleNotificationReceived = useCallback(
     (notification: Notifications.Notification) => {
-      pushLogger.info('收到前台通知', {
+      pushLogger.info("Received foreground notification", {
         title: notification.request.content.title,
         body: notification.request.content.body,
         data: notification.request.content.data,
@@ -84,11 +84,11 @@ function RoleBasedNavigator() {
   const handleNotificationTapped = useCallback(
     (response: Notifications.NotificationResponse) => {
       const data = response.notification.request.content.data as Record<string, unknown>;
-      pushLogger.info('用户点击通知', { data });
+      pushLogger.info("User tapped notification", { data });
 
       // 根据通知数据进行导航
       if (data?.screen) {
-        pushLogger.info('尝试导航到', { screen: data.screen });
+        pushLogger.info("Attempting navigation to", { screen: data.screen });
         // 通知导航由各个 Navigator 内部处理
         // 这里记录日志用于调试
       }

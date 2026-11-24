@@ -316,7 +316,7 @@ export function showConfirm(
  * @param error catch 块捕获的 unknown 类型错误
  * @returns 错误消息字符串
  */
-export function getErrorMsg(error: unknown): string {
+export function getErrorMsg(error: unknown, unknownMessage = '未知错误'): string {
   if (typeof error === 'string') {
     return error;
   }
@@ -345,7 +345,7 @@ export function getErrorMsg(error: unknown): string {
       return error.message;
     }
   }
-  return '未知错误';
+  return unknownMessage;
 }
 
 /** 仅网络不可达/超时才允许自动保存离线草稿；业务 4xx 不应伪装成网络失败。 */

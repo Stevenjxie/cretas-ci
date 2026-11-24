@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import React from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
@@ -34,6 +35,7 @@ function OperationsBusinessStack() {
 }
 
 export default function OperationsNavigator() {
+  const { t } = useTranslation('home');
   const todoEntry = useMyTodoEntry();
   const insets = useSafeAreaInsets();
 
@@ -55,7 +57,7 @@ export default function OperationsNavigator() {
         name="OperationsBusinessTab"
         component={OperationsBusinessStack}
         options={{
-          title: '业务查看',
+          title: t('navigation.businessView'),
           tabBarButtonTestID: 'operations-tab-business',
           tabBarIcon: ({ color, size }) => (
             <Icon source="view-dashboard-outline" color={color} size={size} />
@@ -66,19 +68,19 @@ export default function OperationsNavigator() {
         name="OperationsWorkTab"
         component={OperationsHomeScreen}
         options={{
-          title: '来料预告',
+          title: t('navigation.incomingNotice'),
           tabBarButtonTestID: 'operations-tab-work',
           tabBarIcon: ({ color, size }) => (
             <Icon source="truck-delivery-outline" color={color} size={size} />
           ),
         }}
       />
-      {todoTabScreen(Tab, todoEntry, 'operations-tab-oa-todo')}
+      {todoTabScreen(Tab, todoEntry, 'operations-tab-oa-todo', t('frontlineNavigation.todo'))}
       <Tab.Screen
         name="OperationsProfileTab"
         component={MobileAccountScreen}
         options={{
-          title: '我的',
+          title: t('frontlineNavigation.profile'),
           tabBarButtonTestID: 'operations-tab-profile',
           tabBarIcon: ({ color, size }) => (
             <Icon source="account-outline" color={color} size={size} />
