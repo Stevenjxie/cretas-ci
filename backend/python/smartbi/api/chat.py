@@ -55,7 +55,7 @@ from smartbi.services.insights.answer_language import (
     AnswerLanguageError, MESSAGES, business_names, collect_plain_answer, localize_answer, require_language,
     plain_model_answer, verified_source_summary,
 )
-from common.ai_output_language import DEFAULT_AI_LOCALE, output_prompt, request_ai_locale
+from common.ai_output_language import DEFAULT_AI_LOCALE, output_prompt, request_ai_locale, valid_output
 from common.locale import CONTENT_LANGUAGE
 from common.smartbi_analysis_cache import analysis_result, cached_response, fingerprint, request_scope, result_key
 from common.llm_router import is_complete_finish_reason, text_with_finish_reason
@@ -3611,6 +3611,9 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     "processingTimeMs": int((time.time() - start_time) * 1000),
                 })
 
+            if upload_grounding:
+                yield _sse_event("status", _UPLOAD_VERIFICATION_PROGRESS[locale])
+
             # Apr 28 2026: max_tokens 400 → 380. Initial reduction to 320
             # truncated real answers mid-sentence (verified prod test cut
             # at "(约 **170"). p95 of well-formed 3-段 answer is ~340 tokens
@@ -3662,7 +3665,13 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     closed, newline, open_line = full_text.rpartition("\n")
                     stable_parts = [closed, newline]
                     if not upload_line_needs_context(open_line):
-                        for sentence in _upload_answer_sentences(open_line)[:-1]:
+                        sentences = _upload_answer_sentences(open_line)
+                        # Ordinary Chinese prose can close at a full stop
+                        # during a provider pause. Numeric claims still need
+                        # their existing lookahead and reconciliation.
+                        if not (open_line.endswith("。") and not re.search(r"\d", open_line)):
+                            sentences = sentences[:-1]
+                        for sentence in sentences:
                             if upload_sentence_needs_context(sentence):
                                 break
                             stable_parts.append(sentence)
@@ -3692,6 +3701,8 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                                     continue
                                 if foreign_upload:
                                     require_language(sentence, locale, names=answer_names)
+                                elif not valid_output(plain_model_answer(sentence), locale):
+                                    break
                                 streamed += sentence
                                 yield _sse_event(verified_chunk_event, sentence)
                     except AnswerLanguageError:
@@ -3894,8 +3905,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                 logger.warning("[general-analysis-stream] upload chart verification failed", exc_info=True)
                 charts, grounding_failed = [], True
 
-            # 问题 51 返工 (LSM-COSTBI-F3): 文字结论必须和图同源。LLM 文字已流出去了,
-            # 对不上图数据就用代码结论覆盖 (done.answer + answer_corrected, 前端据此替换)。
+            # 问题 51: 文字结论必须和图同源。图表口径可能改写结论，因此这类问题先完成核对。
             full_text, _answer_corrected = _reconcile_answer_with_question_chart(full_text, charts)
 
             # 味美 11-19 复测: 「全月一共多少卷」答成最大品类的 52 (总数 133)。提示词里已写明合计, 小模型
@@ -3948,7 +3958,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                 })
                 return
 
-            if charts and (locale == DEFAULT_AI_LOCALE or not upload_grounding):
+            if charts and not upload_grounding:
                 yield _sse_event("charts", charts)
 
             # Phase 1 (Apr 23 2026): fire-and-forget log of this LLM fallback.
@@ -4060,6 +4070,13 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                 yield _sse_event("done", _upload_grounding_fallback(streamed + notice, incomplete=True))
                 return
 
+            if upload_grounding:
+                for sentence in _upload_answer_sentences(full_text[len(streamed):]):
+                    if sentence:
+                        yield _sse_event(verified_chunk_event, sentence)
+                if charts and not foreign_upload:
+                    yield _sse_event("charts", charts)
+
             # v4 B2-B (Apr 26 2026): write LLM answer to cache BEFORE done
             # event — async generator gets cancelled by client right after
             # yield done, so any code after yield never runs. _spawn_bg
@@ -4136,9 +4153,6 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             # + chat-session upsert above use _spawn_bg to schedule background
             # tasks anchored in _PENDING_BG_TASKS, so they survive generator
             # cancellation.
-            remaining_text = full_text[len(streamed):]
-            remaining_chunks = (_upload_answer_sentences(remaining_text) if upload_grounding and not foreign_upload
-                                else [])
             final = {
                 "success": True,
                 "answer": full_text,
@@ -4151,9 +4165,6 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             }
             if full_text.strip() and completion.completed and not _llm_truncated and not _guard_warning:
                 await cached.store({key: value for key, value in final.items() if key != "log_id"})
-            for sentence in remaining_chunks:
-                if sentence:
-                    yield _sse_event("chunk", sentence)
             event = "verified-upload-answer" if foreign_upload else "done"
             yield _sse_event(event, {**final, **cached.response_fields,
                                      "processingTimeMs": int((time.time() - start_time) * 1000)})
@@ -4208,6 +4219,13 @@ def _upload_answer_sentences(text: str) -> list[str]:
     return re.split(r"(?<=[。！？!?])(?![。！？!?」”）》】]|$)|(?<=\.)(?=\s)", text)
 
 
+_UPLOAD_VERIFICATION_PROGRESS = {
+    "zh-CN": "正在核对答复…",
+    "en-US": "Verifying the answer…",
+    "it-IT": "Verifica della risposta in corso…",
+}
+
+
 async def _localized_chat_events(events, locale, scope, names):
     """Forward verified upload chunks and localize other answers at completion."""
     sent_progress = False
@@ -4219,9 +4237,11 @@ async def _localized_chat_events(events, locale, scope, names):
             if kind == "chunk":
                 continue
             if kind == "status":
-                if not sent_progress:
+                if _json.loads(data_line.removeprefix("data: ")) == _UPLOAD_VERIFICATION_PROGRESS[locale]:
+                    yield raw
+                elif not sent_progress:
                     yield _sse_event("status", MESSAGES[locale]["progress"])
-                    sent_progress = True
+                sent_progress = True
                 continue
             if kind == "error":
                 raise AnswerLanguageError

@@ -173,6 +173,82 @@ async def test_unverified_tail_cannot_replace_verified_prefix(monkeypatch, compl
 Q1_RECORDINGS = json.loads((Path(__file__).parent / "fixtures" / "upload_ask_2101_q1.json").read_text(encoding="utf-8"))
 
 
+async def test_chinese_sentence_reaches_asgi_during_provider_pause(monkeypatch):
+    first = "源表保留了产品的生产记录。"
+    second = "可以在源表核对产品编号。"
+    sends, model = [], {}
+
+    async def tokens():
+        model["start"] = perf_counter()
+        await asyncio.sleep(0.04)
+        yield first
+        await asyncio.sleep(0.24)
+        yield second
+        await asyncio.sleep(0.06)
+        model["end"] = perf_counter()
+
+    events, done, prompts, _ = await post(
+        monkeypatch, "请概述源表记录。", tokens(), "zh-CN",
+        observe_event=lambda event: sends.append((perf_counter(), *event)),
+    )
+    assert len(prompts) == 1
+    assert_complete(events, done)
+    assert done["answer"] == first + second
+    [progress] = [at for at, kind, text in sends if kind == "status" and text == "正在核对答复…"]
+    chunks = [(at, text) for at, kind, text in sends if kind == "chunk"]
+    assert [text for _, text in chunks] == [first, second]
+    assert progress <= model["start"] <= chunks[0][0] < chunks[1][0] < model["end"]
+    assert chunks[0][0] - model["start"] < 0.60 * (model["end"] - model["start"])
+    assert chunks[0][0] - progress < 0.60 * (sends[-1][0] - progress)
+    print("zh-CN provider pause", {"firstBodyMs": round((chunks[0][0] - progress) * 1000),
+                                   "doneMs": round((sends[-1][0] - progress) * 1000)})
+
+
+@pytest.mark.parametrize("locale,progress,prose", [
+    ("en-US", "Verifying the answer…", "The source table lists the production records."),
+    ("it-IT", "Verifica della risposta in corso…", "La tabella contiene i dati della produzione."),
+])
+async def test_foreign_verification_progress_does_not_publish_mixed_sentence(monkeypatch, locale, progress, prose):
+    sends, snapshots = [], []
+
+    async def tokens():
+        snapshots.append(list(sends))
+        yield "源表记录包含未经核对的数据。"
+        yield " " + prose
+        snapshots.append(list(sends))
+
+    events, done, prompts, _ = await post(
+        monkeypatch, "请概述源表记录。", tokens(), locale, observe_event=sends.append,
+    )
+    assert len(prompts) == 1 and done["success"] and done["incomplete"]
+    assert ("status", progress) in snapshots[0]
+    assert not any(kind == "chunk" for kind, _ in snapshots[-1])
+    assert done["source"] == "verified_upload_summary"
+    assert "".join(text for kind, text in events if kind == "chunk") == done["answer"]
+    assert "未经核对的数据" not in done["answer"]
+
+
+async def test_chinese_incomplete_numeric_sentence_stays_buffered_during_provider_pause(monkeypatch):
+    events, done, prompts, _ = await post(
+        monkeypatch, "请概述源表记录。", "未经核对的数据是 999999 kg。", "zh-CN", complete=False,
+    )
+    assert len(prompts) == 1 and done["success"] and done["incomplete"]
+    assert "未能生成完整答复" in done["answer"] and "999999" not in done["answer"]
+    assert "".join(text for kind, text in events if kind == "chunk") == done["answer"]
+
+
+async def test_chinese_provider_interruption_never_sends_english_sentence(monkeypatch):
+    english = "The table lists shipment records。"
+    retry = "本次未能生成完整答复。请缩小日期范围或明确要核对的指标后重试。"
+
+    events, done, prompts, _ = await post(
+        monkeypatch, "请概述源表记录。", english, "zh-CN", complete=False,
+    )
+    assert len(prompts) == 1 and done["success"] and done["incomplete"]
+    assert [text for kind, text in events if kind == "chunk"] == [retry]
+    assert done["answer"] == retry
+
+
 @pytest.mark.parametrize("case", Q1_RECORDINGS, ids=lambda case: f"{case['locale']}-Q1-run{case['run']}")
 async def test_f006_q1_recorded_regressions(monkeypatch, source_rows, case):
     events, done, prompts, plans = await post_f006(

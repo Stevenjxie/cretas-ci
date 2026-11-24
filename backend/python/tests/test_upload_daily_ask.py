@@ -317,3 +317,120 @@ async def test_daily_group_label_uses_requested_language(monkeypatch, locale, qu
     assert done["answer"].splitlines()[0] == header
     assert done["charts"][0]["title"] == header.rstrip(":")
     assert done["charts"][0]["option"]["series"][0]["data"] == [12, 12, 6]
+
+
+@pytest.mark.parametrize("locale,question,value,basis", [
+    ("zh-CN", "当前选中表先按「日期」求每天的「产量」合计，再对有记录的日期求平均，日均产量是多少 kg？",
+     "396.00 kg", "共 90 天"),
+    ("en-US", "What is the daily average production in kg? Sum «产量» for each «日期» first, "
+     "then average the daily totals across the selected table.", "396.00 kg", "(90 days)"),
+    ("it-IT", "Qual è la produzione media giornaliera in kg? Somma prima la colonna «产量» per ciascuna «日期» "
+     "e calcola la media dei totali giornalieri della tabella selezionata.", "396,00 kg", "(90 giorni)"),
+])
+async def test_recorded_daily_average_uses_day_totals_without_model(monkeypatch, source_rows, locale, question, value, basis):
+    events, done, prompts, planner = await post(monkeypatch, question, source_rows, locale=locale)
+    assert_complete(events, done)
+    assert done["source"] == "upload_daily_rollup" and not prompts and not planner
+    assert value in done["answer"] and basis in done["answer"]
+    if locale != "zh-CN":
+        assert not any("\u3400" <= char <= "\u9fff" for char in done["answer"])
+    [chart] = done["charts"]
+    assert chart["option"]["xAxis"]["data"] == list(FIXTURE["byDay"])
+    assert chart["option"]["series"][0]["data"] == [float(day) for day in FIXTURE["byDay"].values()]
+
+
+@pytest.mark.parametrize("locale,question,value,basis", [
+    ("zh-CN", "产量每天平均是多少？", "4.00 kg", "共 2 天"),
+    ("en-US", "Daily average production in kg?", "4.00 kg", "(2 days)"),
+    ("it-IT", "Media giornaliera di «产量» in kg?", "4,00 kg", "(2 giorni)"),
+])
+async def test_daily_mean_counts_only_dated_measurements_including_zero(monkeypatch, locale, question, value, basis):
+    rows = [{"日期": day, "产量": amount, "单位": unit} for day, amount, unit in [
+        ("2026-11-03", 8, "公斤"), ("2026-11-10", 0, "kg"),
+        ("2026-11-11", "", None), (None, 900, "kg"),
+    ]]
+    events, done, prompts, planner = await post(monkeypatch, question, rows, locale=locale)
+    assert_complete(events, done)
+    assert done["source"] == "upload_daily_rollup" and not prompts and not planner
+    expected = value.replace("kg", "公斤") if locale == "zh-CN" else value
+    assert expected in done["answer"] and basis in done["answer"]
+    assert "2026-11-11" not in done["answer"]
+    [chart] = done["charts"]
+    assert chart["option"]["xAxis"]["data"] == ["2026-11-03", "2026-11-10"]
+    assert chart["option"]["series"][0]["data"] == [8.0, 0.0]
+
+
+@pytest.mark.parametrize("question,extra", [
+    ("What is the daily average production in kg for product A?", {}),
+    ("Qual è la produzione media giornaliera in kg prima di lunedì?", {}),
+    ("日均产量是多少 kg，只算产品 A？", {}),
+    ("What is the daily average «产量» in November 2026 only for product A?", {}),
+    ("What is the daily average production in kg?", {"生产量": 80}),
+    ("What is the daily average production in kg?", {"入库日期": "2026-11-09"}),
+])
+def test_daily_mean_abstains_on_filters_and_ambiguity(question, extra):
+    import pandas as pd
+    from smartbi.services.upload_daily_ask import answer_upload_aggregate
+
+    rows = [{"日期": "2026-11-03", "产量": n, "单位": "kg", "产品ID": code, **extra}
+            for n, code in ((8, "A"), (80, "B"))]
+    metadata = [{"original_name": name, "is_time": name in {"日期", "入库日期"}} for name in rows[0]]
+    assert answer_upload_aggregate(question, pd.DataFrame(rows), metadata, "en-US") is None
+
+
+@pytest.mark.parametrize("month,english,italian,mean,start,end,days", [
+    ("08", "August", "agosto", "394.77", "08", "31", 24),
+    ("09", "September", "settembre", "396.98", "01", "30", 30),
+    ("10", "October", "ottobre", "395.20", "01", "31", 31),
+    ("11", "November", "novembre", "400.94", "01", "05", 5),
+])
+@pytest.mark.parametrize("locale", ["en-US", "it-IT"])
+async def test_monthly_daily_average_uses_only_recorded_days(
+    monkeypatch, source_rows, locale, month, english, italian, mean, start, end, days,
+):
+    first, last = f"2026-{month}-{start}", f"2026-{month}-{end}"
+    if locale == "en-US":
+        question = f"What is the daily average for «产量» in {english} 2026?"
+        date_range = f"Recorded dates: {first} to {last} ({days} days)."
+    else:
+        question = f"Qual è la media giornaliera di «产量» a {italian} 2026?"
+        date_range = f"Date registrate: dal {first} al {last} ({days} giorni)."
+    events, done, prompts, planner = await post(monkeypatch, question, source_rows, locale=locale)
+    assert_complete(events, done)
+    assert done["source"] == "upload_daily_rollup" and not prompts and not planner
+    assert f"{number(mean, locale)} kg" in done["answer"] and date_range in done["answer"]
+    expected_dates = [(date.fromisoformat(first) + timedelta(days=offset)).isoformat() for offset in range(days)]
+    [chart] = done["charts"]
+    assert chart["type"] == "line"
+    assert chart["option"]["xAxis"]["data"] == expected_dates
+    assert chart["option"]["series"][0]["data"] == [float(FIXTURE["byDay"][day]) for day in expected_dates]
+
+
+async def test_monthly_daily_average_without_for_answers_directly(monkeypatch, source_rows):
+    events, done, prompts, planner = await post(
+        monkeypatch, "What is the daily average «产量» in November 2026?", source_rows, locale="en-US",
+    )
+    assert_complete(events, done)
+    assert done["source"] == "upload_daily_rollup" and not prompts and not planner
+    assert "400.94 kg" in done["answer"] and "Recorded dates: 2026-11-01 to 2026-11-05 (5 days)." in done["answer"]
+
+
+@pytest.mark.parametrize("locale,question,expected", [
+    ("zh-CN", "「良品率(良品数/抽检件数)」每天平均是多少？", "25.37%"),
+    ("en-US", "Daily average for «良品率(良品数/抽检件数)»?", "25.37%"),
+    ("it-IT", "Media giornaliera di «良品率(良品数/抽检件数)»?", "25,37%"),
+])
+async def test_daily_mean_rates_keep_denominator_weights(monkeypatch, locale, question, expected):
+    metric = "良品率(良品数/抽检件数)"
+    rows = [{"日期": day, metric: good / inspected, "良品数": good, "抽检件数": inspected}
+            for day, good, inspected in [
+                ("2026-11-03", 1, 1), ("2026-11-03", 10, 100),
+                ("2026-11-07", 20, 50), ("2026-11-09", 20, 50),
+            ]]
+    events, done, prompts, planner = await post(monkeypatch, question, rows, locale=locale)
+    assert_complete(events, done)
+    assert done["source"] == "upload_daily_rollup" and not prompts and not planner
+    assert expected in done["answer"]
+    if locale != "zh-CN":
+        assert not any("\u3400" <= char <= "\u9fff" for char in done["answer"])
+    assert done["charts"][0]["option"]["series"][0]["data"] == pytest.approx([100 * 11 / 101, 40, 40])

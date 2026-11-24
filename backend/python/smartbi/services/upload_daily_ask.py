@@ -42,8 +42,8 @@ _GROUP_FIELD = re.compile(
 )
 _GROUP_BY_DAY = re.compile(r"(?:按|逐)(?:日期|[日天])|每日|每天|\b(?:by (?:date|day)|per (?:day|(?:ogni )?giorno|data))\b", re.I)
 _PRODUCTION = re.compile(
-    r"(?<![好不良次废])产量|\b(?:daily production|total production|production quantity|quantity produced|"
-    r"produzione (?:totale|giornaliera)|quantità prodotta)\b", re.I,
+    r"(?<![好不良次废])产量|\b(?:(?:daily(?: average)?|average daily|total) production|production quantity|quantity produced|"
+    r"produzione (?:totale|(?:media )?giornaliera)|quantità prodotta)\b", re.I,
 )
 _PRODUCTION_HEADERS = {"产量", "总产量", "生产量", "production", "production quantity", "produzione", "quantità prodotta"}
 _ADDITIVE = re.compile(
@@ -91,6 +91,17 @@ _IT_DAILY = r"(?:media|massimo|minimo)(?: giornalier[aoie])?"
 _EN_DAY_ROLLUP = r"sum @ by ~(?: and report (?:both |the )?dates and (?:quantities|values)(?: in kg)?)?"
 _IT_DAY_ROLLUP = r"somma @ per ~(?: e indica (?:le due )?date e i valori(?: in kg)?)?"
 _ZH_DAY_ROLLUP = r"按~(?:列出每天)?(?:汇总)?@(?:的合计)?"
+# Only these complete forms may describe the calculation in a second clause.
+# In particular, "prima" here orders the sums and does not restrict the dates.
+_DAILY_MEAN_FORM = re.compile(
+    r"(?:(?:当前选中表里?[ ,]*)?(?:@(?:的)?(?:日均值?|每[日天]平均(?:值)?)|(?:日均|每[日天]平均)@)(?:是?多少)?(?: kg)?)"
+    r"|当前选中表先按~求每天的@合计,\s*再对有记录的~求平均,\s*日均@是多少(?: kg)?"
+    r"|(?:what (?:is|was) (?:the )?)?(?:daily average|average daily) (?:for |of )?@(?: in kg)?(?: in the selected table)?"
+    r"|what (?:is|was) (?:the )?daily average @ in kg\?\s*sum @ for each ~ first,\s*then average the daily totals across the selected table"
+    r"|(?:qual è la )?(?:media giornaliera (?:di |per )?@|@ media giornaliera)(?: in kg)?(?: nella tabella selezionata)?"
+    r"|qual è la @ media giornaliera in kg\?\s*somma prima la colonna @ per ciascuna ~ e calcola la media dei totali giornalieri della tabella selezionata",
+    re.I,
+)
 _QUESTION_FORMS = {
     "total": (
         r"(?:当前选中表里,?\s*)?(?:总@|@(?:列)?(?:所有(?:明细)?行|全部行|全表)?(?:合计|总计|总量|加起来一共|一共|总共))(?:是?多少)?(?: kg)?",
@@ -301,17 +312,20 @@ def answer_upload_aggregate(question, frame, field_meta, locale) -> RowLevelOutc
         return None  # Existing missing-field checks own refusals for absent columns.
     bare = _QUOTED.sub(" ", question)
     calendar = list(_CALENDAR.finditer(bare))
-    if len(calendar) > 1 or _COMPLEX_SCOPE.search(bare) or re.search(r"[\d@#~]", _CALENDAR.sub(" ", bare)):
+    if len(calendar) > 1 or re.search(r"[\d@#~]", _CALENDAR.sub(" ", bare)):
         return None
     year, month, day = _calendar_parts(calendar[0] if calendar else None)
     if month is not None and not 1 <= month <= 12:
         return None
     signals = {key for key, pattern in _WORDS.items() if pattern.search(bare)}
     anomaly = "anomaly" in signals
-    daily = bool(signals & {"high", "low", "mean"}) and "daily" in signals
+    extrema = signals & {"high", "low"}
+    daily = ("mean" in signals or bool(extrema)) and "daily" in signals
     total = "total" in signals
     if not (daily or total or (anomaly and day)) or (anomaly and (not day or not year)):
         return None
+    if daily and day is not None and not extrema:
+        return None  # Mean-only questions support a month, not a specific date.
 
     roles = {field.get("original_name"): field for field in field_meta or []}
     date_fields = {name for name in names if _has_date_role(frame[name], roles.get(name))}
@@ -345,7 +359,8 @@ def answer_upload_aggregate(question, frame, field_meta, locale) -> RowLevelOutc
     production = _metric_base(metric).casefold() in _PRODUCTION_HEADERS
     form = _question_form(question, metric, group, date_col, production, bool(calendar))
     kind = "anomaly" if anomaly else "daily" if daily else "group" if group else "total"
-    if not _QUESTION_FORMS[kind].fullmatch(form):
+    daily_mean = kind == "daily" and month is None and bool(_DAILY_MEAN_FORM.fullmatch(form))
+    if not daily_mean and (_COMPLEX_SCOPE.search(bare) or not _QUESTION_FORMS[kind].fullmatch(form)):
         return None
     rate = is_rate_column(metric)
     if rate and (not daily or anomaly):
@@ -356,6 +371,8 @@ def answer_upload_aggregate(question, frame, field_meta, locale) -> RowLevelOutc
         return None
 
     label = _PRODUCTION_LABELS[locale] if production else _column_label(metric, locale)
+    if daily_mean and locale != "zh-CN" and re.search(r"[\u3400-\u9fff]", label):
+        label = {"en-US": "the selected metric", "it-IT": "l’indicatore selezionato"}[locale]
     text = _TEXT[locale]
 
     def message(key, **values):
@@ -379,10 +396,13 @@ def answer_upload_aggregate(question, frame, field_meta, locale) -> RowLevelOutc
             detail &= dates.dt.year.eq(year)
         if day is not None:
             detail &= dates.dt.day.eq(day)
+    if daily_mean and not rate:
+        # Blank measurements contribute neither a value nor a recorded day.
+        detail &= frame[metric].notna() & frame[metric].astype(str).str.strip().ne("")
     source = frame.loc[detail]
     if source.empty:
         return RowLevelOutcome("text_listing", message("no_values"))
-    if daily and not dates[detail].duplicated().any():
+    if daily and not daily_mean and not dates[detail].duplicated().any():
         return None  # The existing daily path already handles one observation per day.
 
     header_units = list(_UNIT_IN_FIELD.finditer(metric))
@@ -396,6 +416,11 @@ def answer_upload_aggregate(question, frame, field_meta, locale) -> RowLevelOutc
         unit = units.iloc[0]
     if re.search(r"(?<!\w)kg\b", form, re.I) and unit.casefold() not in {"kg", "公斤", "千克"}:
         return None  # The direct path cannot convert an explicitly requested unit.
+    if daily_mean and locale != "zh-CN" and re.search(r"[\u3400-\u9fff]", unit):
+        translated = ANSWER_TERMS.get(unit)
+        if translated is None:
+            return None
+        unit = translated[locale == "it-IT"]
 
     def formatted(value, value_unit=unit):
         if isinstance(value, Fraction):
