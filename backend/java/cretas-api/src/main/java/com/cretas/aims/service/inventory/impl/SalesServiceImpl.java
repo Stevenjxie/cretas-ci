@@ -664,6 +664,8 @@ public class SalesServiceImpl implements SalesService {
     @Loggable(module = "SALES_ORDER", action = "CREATE", entityType = "SalesOrder",
               summary = "'创建销售单 客户=' + #request.customerId")
     public SalesOrder createSalesOrder(String factoryId, CreateSalesOrderRequest request, Long userId) {
+        com.cretas.aims.dto.inventory.OrderLineQuantity.requireOrderQuantities(
+                request.getItems(), CreateSalesOrderRequest.SalesOrderItemDTO::getQuantity);
         BigDecimal quotedGrossUnitPrice = null;
         if (request.getQuoteId() != null && !request.getQuoteId().isBlank()) {
             quotedGrossUnitPrice = operationalQuoteOrderGuard.validateCreate(factoryId, request);
@@ -2488,6 +2490,8 @@ public class SalesServiceImpl implements SalesService {
     @Loggable(module = "SALES_ORDER", action = "UPDATE", entityType = "SalesOrder",
               entityIdParam = "orderId")
     public SalesOrder updateSalesOrder(String factoryId, String orderId, UpdateSalesOrderRequest request) {
+        com.cretas.aims.dto.inventory.OrderLineQuantity.requireOrderQuantities(
+                request.getItems(), CreateSalesOrderRequest.SalesOrderItemDTO::getQuantity);
         SalesOrder order = getSalesOrderById(factoryId, orderId);
         if (order.getStatus() != SalesOrderStatus.DRAFT) {
             throw new BusinessException(409, "只有草稿状态的订单可以编辑")

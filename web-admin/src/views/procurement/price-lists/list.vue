@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import CsDateField from '@/components/cs/CsDateField.vue';
+import { useT } from '@/i18n-pilot/useT';
+import { toDateString } from '@/utils/dateFormat';
+import OrderDeliveryDatePicker from '@/views/sales/orders/components/OrderDeliveryDatePicker.vue';
 import { ref, computed, onMounted } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
@@ -9,6 +11,7 @@ import type { CsTableColumn as TableColumn } from '@/types/csTable';
 import { formatAmount } from '@/utils/tableFormatters';
 import type { TableRow } from '@/types/api';
 
+const { t } = useT();
 const authStore = useAuthStore();
 const permissionStore = usePermissionStore();
 const factoryId = computed(() => authStore.factoryId);
@@ -101,13 +104,31 @@ const itemColumns: TableColumn<TableRow>[] = [
   { id: 'maxPrice', header: '最高价', meta: { class: { th: 'text-right', td: 'text-right' } } },
 ];
 
-const form = ref({
-  name: '',
-  priceType: 'PURCHASE_PRICE',
-  effectiveFrom: '',
-  effectiveTo: '',
-  items: [{ itemName: '', unit: 'kg', standardPrice: 0, minPrice: 0, maxPrice: 0 }],
-});
+function emptyPriceItem() {
+  return { itemName: '', unit: 'kg', standardPrice: undefined as number | undefined, minPrice: 0, maxPrice: 0 };
+}
+
+function emptyPriceList() {
+  return {
+    name: '',
+    priceType: 'PURCHASE_PRICE',
+    effectiveFrom: toDateString(new Date()),
+    effectiveTo: '',
+    items: [emptyPriceItem()],
+  };
+}
+
+const form = ref(emptyPriceList());
+const creating = ref(false);
+const formError = ref('');
+const effectiveFromPicker = ref<InstanceType<typeof OrderDeliveryDatePicker>>();
+const effectiveToPicker = ref<InstanceType<typeof OrderDeliveryDatePicker>>();
+
+function openCreate() {
+  form.value = emptyPriceList();
+  formError.value = '';
+  dialogVisible.value = true;
+}
 
 onMounted(() => loadData());
 
@@ -132,7 +153,7 @@ async function loadData() {
 }
 
 function addItem() {
-  form.value.items.push({ itemName: '', unit: 'kg', standardPrice: 0, minPrice: 0, maxPrice: 0 });
+  form.value.items.push(emptyPriceItem());
 }
 
 function removeItem(idx: number) {
@@ -140,21 +161,31 @@ function removeItem(idx: number) {
 }
 
 async function handleCreate() {
-  if (!form.value.name) return ElMessage.warning('请输入价格表名称');
-  if (!form.value.priceType) return ElMessage.warning('请选择价格类型');
-  if (!form.value.effectiveFrom) return ElMessage.warning('请选择生效日期');
-  if (!Array.isArray(form.value.items) || form.value.items.length === 0) {
-    return ElMessage.warning('请至少添加一行价格明细');
+  if (creating.value) return;
+  const { name, priceType, items } = form.value;
+  if (!name.trim()) return (formError.value = t('procurement.priceEntry.nameRequired'));
+  if (!priceType) return (formError.value = t('procurement.priceEntry.typeRequired'));
+  if (effectiveFromPicker.value?.validate() === false || effectiveToPicker.value?.validate() === false) {
+    return (formError.value = t('procurement.priceEntry.dateInvalid'));
   }
-  const badPriceIdx = form.value.items.findIndex(i => i.standardPrice == null);
-  if (badPriceIdx >= 0) {
-    return ElMessage.warning(`第 ${badPriceIdx + 1} 行请填写标准价`);
-  }
+  if (!form.value.effectiveFrom) return (formError.value = t('procurement.priceEntry.fromRequired'));
+  if (!items.length) return (formError.value = t('procurement.priceEntry.rowsRequired'));
+  const missingName = items.findIndex(item => !item.itemName.trim());
+  if (missingName >= 0) return (formError.value = t('procurement.priceEntry.itemRequired', { row: missingName + 1 }));
+  const missingPrice = items.findIndex(item => !Number.isFinite(item.standardPrice));
+  if (missingPrice >= 0) return (formError.value = t('procurement.priceEntry.standardRequired', { row: missingPrice + 1 }));
+  formError.value = '';
+  creating.value = true;
   try {
-    const res = await post(`/${factoryId.value}/price-lists`, form.value);
+    const res = await post(`/${factoryId.value}/price-lists`, {
+      ...form.value,
+      name: name.trim(),
+      effectiveTo: form.value.effectiveTo || null,
+    });
     if (res.success) { ElMessage.success('创建成功'); dialogVisible.value = false; loadData(); }
     else { ElMessage.error(res.message || '创建失败'); }
   } catch { /* axios interceptor already displayed error toast */ }
+  finally { creating.value = false; }
 }
 
 async function handleDelete(id: string) {
@@ -180,7 +211,7 @@ function handleSearchClear() { searchKeyword.value = ''; handleSearch(); }
         <p>共 {{ pagination.total }} 条</p>
       </div>
       <div class="head-actions">
-        <UButton v-if="canWrite && canViewPrice" icon="i-lucide-plus" @click="dialogVisible = true">新建价格表</UButton>
+        <UButton v-if="canWrite && canViewPrice" icon="i-lucide-plus" @click="openCreate">新建价格表</UButton>
       </div>
     </div>
 
@@ -249,13 +280,14 @@ function handleSearchClear() { searchKeyword.value = ''; handleSearch(); }
     <UModal v-if="canViewPrice" v-model:open="dialogVisible" title="新建价格表" description="新建采购/销售/调拨价格表" :dismissible="false" :ui="{ footer: 'justify-end', content: 'max-w-[760px]', description: 'sr-only' }">
       <template #body>
         <div class="form">
-          <UFormField label="名称" required><UInput v-model="form.name" placeholder="例如:2025 Q2 采购标准价" class="w-full" /></UFormField>
+          <p v-if="formError" role="alert" class="text-error">{{ formError }}</p>
+          <UFormField label="名称" required><UInput v-model="form.name" :placeholder="t('procurement.priceEntry.nameExample')" class="w-full" /></UFormField>
           <UFormField label="类型" required>
             <URadioGroup v-model="form.priceType" orientation="horizontal" :items="priceTypeItems" />
           </UFormField>
           <div class="date-row">
-            <UFormField label="生效日期" required class="flex-1"><CsDateField v-model="form.effectiveFrom" class="w-full" /></UFormField>
-            <UFormField label="失效日期" class="flex-1"><CsDateField v-model="form.effectiveTo" clearable class="w-full" /></UFormField>
+            <UFormField :label="t('procurement.priceEntry.effectiveFrom')" required class="flex-1"><OrderDeliveryDatePicker ref="effectiveFromPicker" v-model="form.effectiveFrom" :input-label="t('procurement.priceEntry.effectiveFrom')" /></UFormField>
+            <UFormField :label="t('procurement.priceEntry.effectiveTo')" class="flex-1"><OrderDeliveryDatePicker ref="effectiveToPicker" v-model="form.effectiveTo" :input-label="t('procurement.priceEntry.effectiveTo')" /></UFormField>
           </div>
           <USeparator label="价格明细" />
           <div class="item-row item-header">
@@ -279,7 +311,7 @@ function handleSearchClear() { searchKeyword.value = ''; handleSearch(); }
       </template>
       <template #footer>
         <UButton color="neutral" variant="outline" @click="dialogVisible = false">取消</UButton>
-        <UButton @click="handleCreate">创建</UButton>
+        <UButton :loading="creating" @click="handleCreate">创建</UButton>
       </template>
     </UModal>
   </div>

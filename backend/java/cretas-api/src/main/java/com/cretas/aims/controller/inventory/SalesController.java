@@ -556,6 +556,20 @@ public class SalesController {
         return ApiResponse.success("查询成功", order);
     }
 
+    @GetMapping("/orders/{orderId}/creator")
+    @RequirePermission({"sales:read_write", "sales:read", "finance:read"})
+    public ApiResponse<String> getOrderCreator(
+            @PathVariable @NotBlank String factoryId,
+            @PathVariable @NotBlank String orderId) {
+        SalesOrder order = salesService.getSalesOrderById(factoryId, orderId);
+        String name = order.getCreatedBy() == null ? null :
+                userRepository.findByIdAndFactoryId(order.getCreatedBy(), factoryId)
+                        .map(User::getFullName)
+                        .filter(value -> !value.isBlank())
+                        .orElse(null);
+        return ApiResponse.success("查询成功", name);
+    }
+
     @GetMapping("/orders/{orderId}/reservations")
     @Operation(summary = "销售订单当前生效的成品预留批次（只读）")
     @RequirePermission({"sales:read_write", "sales:read"})

@@ -303,7 +303,7 @@ export async function updateSupplierStatus(
   reason: string,
 ): Promise<SupplierRecord> {
   const response = await request.put<SupplierRecord>(
-    `/${factoryId}/suppliers/${supplier.id}/status`,
+    `/${factoryId}/suppliers/${supplier.id}/lifecycle`,
     { isActive: active, reason: reason.trim(), version: supplier.version },
   );
   return response.data;

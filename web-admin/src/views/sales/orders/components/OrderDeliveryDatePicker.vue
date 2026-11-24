@@ -4,7 +4,7 @@ const { t } = useT();
 import { ref, watch } from 'vue';
 import { parseOrderDeliveryDate } from './orderDeliveryDate';
 
-const props = defineProps<{ modelValue: string }>();
+const props = defineProps<{ modelValue: string; inputLabel?: string }>();
 const emit = defineEmits<{
   (event: 'update:modelValue', value: string): void;
   (event: 'change', value: string): void;
@@ -37,7 +37,7 @@ defineExpose({ validate: commitText });
 <template>
   <div class="order-delivery-date">
     <div class="date-controls">
-      <el-input v-model="text" :aria-label="t('sales.orderdeliverydatepicker.aria_label_baa39a8e6fc5')" :placeholder="t('sales.orderdeliverydatepicker.placeholder_8caf46eeb4c3')"
+      <el-input v-model="text" :aria-label="inputLabel ?? t('sales.orderdeliverydatepicker.aria_label_baa39a8e6fc5')" :placeholder="t('sales.orderdeliverydatepicker.placeholder_8caf46eeb4c3')"
         :aria-invalid="Boolean(error)" @change="commitText" @keydown.enter.prevent="commitText" />
       <el-date-picker :model-value="modelValue" type="date" value-format="YYYY-MM-DD"
         :editable="false" :clearable="false" :aria-label="t('sales.orderdeliverydatepicker.aria_label_48d991bac9c1')"

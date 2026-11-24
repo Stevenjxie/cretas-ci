@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import OrderQuantityField from '@/views/procurement/orders/OrderQuantityField.vue';
+import { confirmPastDelivery, quantityIsValid } from '@/views/procurement/orders/orderEntryValidation';
+import { defaultFinishedWarehouse, isGramSalesUnit, salesTaxRateIsValid } from './salesOrderEntryFields';
 import { CompatAlert, CompatButton, CompatCol, CompatInput, CompatInputNumber, CompatRadioButton, CompatRadioGroup, CompatRow, CompatTag, CompatText, CompatTooltip } from '@/components/compat';
 
 import { CompatDatePicker, CompatDialog, CompatForm, CompatFormItem, CompatOption, CompatSelect, CompatTable, CompatTableColumn } from '@/components/compat';
@@ -832,20 +835,15 @@ function productOptionLabel(product: TableRow): string {
   ].filter(Boolean).join(' / ');
 }
 
-// T130 Feature C — 来源仓库 = OPERATOR memory. 记住该操作员上次选的仓库, 新行预填.
-// Key 按 user.id 隔离 (不同操作员各自记忆), anon 兜底.
+// Only a recognized finished warehouse can be prefilled on a new finished-product row.
 const warehouseMemoryKey = computed(
   () => `cretas_so_last_warehouse_${authStore.user?.id ?? 'anon'}`
 );
 function getRememberedWarehouse(): string {
-  // 🔴 BLOCKING fix (2026-07-03, Steve #1 客户优先级 "有货发不出"): fallback 从
-  // 'WH-LOG' 改为 '' (空). 空 = 让后端 G1 跨仓 FEFO 发现(在 WH-WKS 等任意有货仓里找批次);
-  // 显式 'WH-LOG' = 单仓严格匹配, 会挡住 G1 本来要修的路径(成品在 WH-WKS 时批次分配对话框空).
-  // 有记忆的显式选择(用户主动选过)仍然保留 — 只有"从未选过"时才 fallback 为空,不再硬编码仓库.
   try {
-    return localStorage.getItem(warehouseMemoryKey.value) || '';
+    return defaultFinishedWarehouse(warehouseList.value, localStorage.getItem(warehouseMemoryKey.value) || '');
   } catch {
-    return '';
+    return defaultFinishedWarehouse(warehouseList.value);
   }
 }
 function rememberWarehouse(code: string) {
@@ -871,7 +869,7 @@ function emptyOrderItem(): OrderItem {
     packagingSpecId: '',
     packagingSpecs: [],
     packagingLoadError: false,
-    sourceWarehouseCode: getRememberedWarehouse(),
+    sourceWarehouseCode: '',
     priceMemoryHint: null,
     contractPriceHint: null,
   };
@@ -1239,6 +1237,9 @@ function recalculateUnitPrice(item: OrderItem) {
 function onProductSelect(item: TableRow, productId: string) {
   const p = sellableOptions.value.find((x: TableRow) => x.id === productId);
   if (p) {
+    if (!editingOrderId.value && !p.__isMaterial && !item.sourceWarehouseCode) {
+      item.sourceWarehouseCode = getRememberedWarehouse();
+    }
     item.specification = p.specification || p.packageSpec || '';
     // 销售单位继承 SKU 基本单位。包装单位（箱等）是额外可选换算，不能把「盒」改写为「份」。
     // 🔴 2026-08-13: 用 KeepingCount 版本 —— 普通 canonicalUnitCode 会把 只/个 都并成 pcs,
@@ -1614,7 +1615,9 @@ async function handleCreate() {
   const selectedItems = getSubmittableItems();
   if (selectedItems.length === 0) return ElMessage.warning(t('sales.orders_list.message_b957291ca008'));
   // 数量校验: 已选产品行不允许0或负数 (有产品但数量空 → 报错, 不静默丢弃)
-  if (selectedItems.some((i) => !i.quantity || Number(i.quantity) <= 0)) return ElMessage.warning(t('sales.orders_list.message_7bc48fdbfe81'));
+  const invalidQtyIndex = form.value.items.findIndex(i => i.productTypeId && !quantityIsValid(i.quantity));
+  if (invalidQtyIndex >= 0) return ElMessage.warning(t('validation.order.rowMinimumQuantity', { row: invalidQtyIndex + 1 }));
+  if (selectedItems.some(i => !salesTaxRateIsValid(i.taxRate))) return ElMessage.warning(t('validation.order.salesTaxRange'));
   // 单位校验
   if (selectedItems.some((i) => !i.unit)) return ElMessage.warning(t('sales.orders_list.message_166b103cb567'));
   if (selectedItems.some((i) => i.packagingLoadError)) {
@@ -1633,6 +1636,7 @@ async function handleCreate() {
   const productIds = selectedItems.map((i) => i.productTypeId).filter(Boolean);
   if (new Set(productIds).size !== productIds.length) return ElMessage.warning(t('sales.orders_list.message_58edb4b12141'));
   try {
+    if (!await confirmPastDelivery(form.value.requiredDeliveryDate, ElMessageBox.confirm)) return;
     // 提交体只带已选行, 末尾空行永不发后端.
     const res = await post(`/${factoryId.value}/sales/orders`, {
       ...form.value,
@@ -2159,8 +2163,18 @@ async function handleEdit(row: TableRow) {
   dialogVisible.value = true;
 }
 
+const savingOrder = ref(false);
 async function handleSave() {
-  if (deliveryDatePicker.value?.validate() === false) return;
+  if (savingOrder.value || deliveryDatePicker.value?.validate() === false) return;
+  savingOrder.value = true;
+  try {
+    await saveOrder();
+  } finally {
+    savingOrder.value = false;
+  }
+}
+
+async function saveOrder() {
   if (editingOrderId.value) {
     // Update existing order
     if (!form.value.customerId) return ElMessage.warning(t('sales.orders_list.message_4dbaecc55e14'));
@@ -2171,7 +2185,9 @@ async function handleSave() {
     // T130 Feature A — 编辑提交同样剔除末尾空行, 并对已选行做与创建一致的校验.
     const selectedItems = getSubmittableItems();
     if (selectedItems.length === 0) return ElMessage.warning(t('sales.orders_list.message_b957291ca008'));
-    if (selectedItems.some((i) => !i.quantity || Number(i.quantity) <= 0)) return ElMessage.warning(t('sales.orders_list.message_7bc48fdbfe81'));
+    const invalidQtyIndex = form.value.items.findIndex(i => i.productTypeId && !quantityIsValid(i.quantity));
+    if (invalidQtyIndex >= 0) return ElMessage.warning(t('validation.order.rowMinimumQuantity', { row: invalidQtyIndex + 1 }));
+    if (selectedItems.some(i => !salesTaxRateIsValid(i.taxRate))) return ElMessage.warning(t('validation.order.salesTaxRange'));
     if (selectedItems.some((i) => !i.unit)) return ElMessage.warning(t('sales.orders_list.message_166b103cb567'));
     const incompatiblePackaging = selectedItems.find((i) => packagingSelectionError(i));
     if (incompatiblePackaging) {
@@ -2184,6 +2200,7 @@ async function handleSave() {
     const editProductIds = selectedItems.map((i) => i.productTypeId).filter(Boolean);
     if (new Set(editProductIds).size !== editProductIds.length) return ElMessage.warning(t('sales.orders_list.message_58edb4b12141'));
     try {
+      if (!await confirmPastDelivery(form.value.requiredDeliveryDate, ElMessageBox.confirm)) return;
       const res = await put(`/${factoryId.value}/sales/orders/${editingOrderId.value}`, {
         ...form.value,
         suppliedMaterials: suppliedMaterialsPayload(),
@@ -3123,10 +3140,10 @@ function handleMergePurchase() {
           <!-- T130 Feature D — 规格只读: 取产品字典 specification/packageSpec, 抄码品由 onProductSelect 识别. -->
           <CompatInput :model-value="specDisplay(item)" class="sticky-col sticky-spec" :placeholder="t('sales.orders_list.placeholder_381879e1e191')" style="width: 120px" disabled />
           <!-- T130 Feature D6 — 下单数量纳入 Tab 链; Tab/Shift+Tab 跨行跳, 末行 Tab → 创建按钮. -->
-          <CompatInputNumber
+          <OrderQuantityField
             v-model="item.quantity"
+            :show-error="Boolean(item.productTypeId)"
             class="sticky-col sticky-quantity"
-            :min="0"
             :ref="(el: any) => { quantityRefs[idx] = el; }"
             style="width: 130px"
             @change="() => calcBox(item)"
@@ -3136,6 +3153,7 @@ function handleMergePurchase() {
           <CompatSelect v-model="item.unit" class="sticky-col sticky-unit" filterable style="width: 80px" @change="() => onOrderUnitChange(item)">
             <CompatOption v-for="u in unitOptions(item)" :key="u" :label="displayUnit(u)" :value="u" />
           </CompatSelect>
+          <small v-if="isGramSalesUnit(item.unit)" class="text-warning">{{ t('sales.orderEntry.gramNetContentHint') }}</small>
           <div v-if="item.packagingLoadError" style="width: 150px; text-align: center;">
             <UButton color="error" variant="link" size="sm" @click="loadPackagingSpecs(item, item.productTypeId)">
               {{ t('sales.orders_list.action_48f52f6837bc') }}
@@ -3249,13 +3267,11 @@ function handleMergePurchase() {
           <!-- 🔒 2026-09-02: 税率变了, 未税单价 (item.unitPrice, 提交/毛利红线校验用)
                必须跟着重算 —— @change 触发 recalculateUnitPrice, 与含税单价输入框的
                @update:model-value 走同一个反算函数。 -->
-          <CompatSelect v-model="item.taxRate" :placeholder="t('sales.orders_list.placeholder_9401d14fdcb4')" style="width: 90px" size="default" @change="() => recalculateUnitPrice(item)">
-            <CompatOption :value="0" :label="t('sales.orders_list.label_696c9cf2abe1')" />
-            <CompatOption :value="3" :label="t('sales.orders_list.label_c03dd516f358')" />
-            <CompatOption :value="6" :label="t('sales.orders_list.label_b94cf751ef60')" />
-            <CompatOption :value="9" :label="t('sales.orders_list.label_918a0817d803')" />
-            <CompatOption :value="13" :label="t('sales.orders_list.label_5670283c5929')" />
-          </CompatSelect>
+          <div style="width: 90px">
+            <CompatInputNumber v-model="item.taxRate" :controls="false" :aria-label="t('sales.orders_list.placeholder_9401d14fdcb4')"
+              @change="() => recalculateUnitPrice(item)" />
+            <small>{{ t('validation.order.salesTaxRange') }}</small>
+          </div>
           <!-- T4-D1 (issue #525): 来源仓库 select.
                2026-07-02 fix: options come from the real warehouse list (DB name
                authoritative) instead of hardcoded 总仓/线边仓 — falls back to the
@@ -3278,7 +3294,7 @@ function handleMergePurchase() {
       <template #footer>
         <UButton color="neutral" variant="outline" @click="dialogVisible = false">{{ t('sales.orders_list.action_2cd0f3be8738') }}</UButton>
         <!-- T130 Feature D6 — 末行下单数量 Tab 跳到此按钮. -->
-        <UButton ref="submitButtonRef" color="primary" @click="handleSave">{{ editingOrderId ? t('sales.orders_list.text_a3030bf8f16d') : t('sales.orders_list.text_cde2cd071d25') }}</UButton>
+        <UButton ref="submitButtonRef" color="primary" :loading="savingOrder" @click="handleSave">{{ editingOrderId ? t('sales.orders_list.text_a3030bf8f16d') : t('sales.orders_list.text_cde2cd071d25') }}</UButton>
       </template>
     </CompatDialog>
 

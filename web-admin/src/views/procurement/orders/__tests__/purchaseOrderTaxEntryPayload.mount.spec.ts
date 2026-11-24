@@ -76,7 +76,7 @@ interface Vm {
   openCreateDialog: () => void;
   onSupplierChange: () => Promise<void>;
   handleCreate: () => Promise<void>;
-  form: { supplierId: string; items: FormItem[] };
+  form: { supplierId: string; expectedDeliveryDate: string; items: FormItem[] };
 }
 
 const PassThrough = (name: string) => defineComponent({
@@ -132,6 +132,8 @@ function mountList() {
         ElTableColumn: ElTableColumnStub,
         CompatSelect: InputStub('CompatSelect'),
         CompatInputNumber: InputStub('CompatInputNumber'),
+        UInput: InputStub('UInput'),
+        OrderQuantityField: false,
         ElForm: PassThrough('ElForm'),
         ElFormItem: PassThrough('ElFormItem'),
         ElCard: PassThrough('ElCard'),
@@ -147,7 +149,7 @@ function mountList() {
 
 type Wrapper = ReturnType<typeof mountList>;
 
-function byPlaceholder(wrapper: Wrapper, name: 'CompatSelect' | 'CompatInputNumber', placeholder: string) {
+function byPlaceholder(wrapper: Wrapper, name: 'CompatSelect' | 'CompatInputNumber' | 'UInput', placeholder: string) {
   const found = wrapper.findAllComponents({ name }).filter((c) => c.props('placeholder') === placeholder);
   // 阳性对照: 找不到控件时下面所有断言都在守空气。
   expect(found, `找不到 placeholder=「${placeholder}」的 ${name}`).toHaveLength(1);
@@ -176,7 +178,9 @@ async function typeTaxIncludedPrice(wrapper: Wrapper, value: number) {
 }
 
 async function pickTaxRate(wrapper: Wrapper, value: number | string) {
-  byPlaceholder(wrapper, 'CompatSelect', '请选择税率').vm.$emit('update:modelValue', value);
+  const input = document.createElement('input');
+  input.value = String(value);
+  byPlaceholder(wrapper, 'UInput', '请选择税率').vm.$emit('change', { target: input });
   await flushPromises();
 }
 
@@ -202,6 +206,54 @@ describe('PROTO-DEMO-PO-TAX 采购单录入含税单价 → 提交载荷 (挂载
     harness.listSupplierMaterials.mockResolvedValue([BOX_RELATION]);
     harness.listSupplierPurchaseSpecs.mockResolvedValue([]);
     harness.post.mockResolvedValue({ success: true, data: { id: 'po-new' } });
+  });
+
+  it('保留负数和不足最小值的输入，在明细行显示错误且不请求；修正后原样提交', async () => {
+    const wrapper = mountList();
+    const vm = await openWithBoxLine(wrapper);
+    await typeTaxIncludedPrice(wrapper, 2);
+    await pickTaxRate(wrapper, 9);
+    const quantity = wrapper.get<HTMLInputElement>('input[inputmode="decimal"]');
+    for (const invalid of ['-5', '0', '0.001']) {
+      await quantity.setValue(invalid);
+      expect(quantity.element.value).toBe(invalid);
+      expect(wrapper.get('[role="alert"]').text()).toContain('0.01');
+      await vm.handleCreate();
+      expect(purchaseCreates()).toHaveLength(0);
+    }
+    await quantity.setValue('0,015');
+    await vm.handleCreate();
+    expect(purchaseCreates()[0][1]).toMatchObject({ items: [{ quantity: 0.015 }] });
+    wrapper.unmount();
+  });
+
+  it('税率可直接输入小数，超出范围时不请求', async () => {
+    const wrapper = mountList();
+    const vm = await openWithBoxLine(wrapper);
+    await typeTaxIncludedPrice(wrapper, 2);
+    await pickTaxRate(wrapper, 101);
+    await vm.handleCreate();
+    expect(harness.warning).toHaveBeenLastCalledWith(expect.stringContaining('税率必须是 0-100 之间的数字'));
+    expect(purchaseCreates()).toHaveLength(0);
+    await pickTaxRate(wrapper, '9,75');
+    await vm.handleCreate();
+    expect(purchaseCreates()[0][1]).toMatchObject({ items: [{ taxRate: 9.75 }] });
+    wrapper.unmount();
+  });
+
+  it('过去的交货日期允许返回修改，确认后原样提交', async () => {
+    const wrapper = mountList();
+    const vm = await openWithBoxLine(wrapper);
+    await typeTaxIncludedPrice(wrapper, 2);
+    await pickTaxRate(wrapper, 9);
+    vm.form.expectedDeliveryDate = '2020-01-01';
+    harness.confirm.mockRejectedValueOnce(new Error('cancel'));
+    await vm.handleCreate();
+    expect(harness.confirm).toHaveBeenCalledOnce();
+    expect(purchaseCreates()).toHaveLength(0);
+    await vm.handleCreate();
+    expect(purchaseCreates()[0][1]).toMatchObject({ expectedDeliveryDate: '2020-01-01' });
+    wrapper.unmount();
   });
 
   it('含税 2、税率 9%、数量 10: 提交的 unitPrice 是未税 1.8349, 表单合计 18.35 + 1.65 = 20.00', async () => {

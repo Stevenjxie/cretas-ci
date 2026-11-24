@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
+import { quantityIsValid } from '@/views/procurement/orders/orderEntryValidation';
+import { salesTaxRateIsValid } from './salesOrderEntryFields';
 import { ref, computed, onMounted, nextTick } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
@@ -90,7 +93,9 @@ const orderId = computed(() => route.params.id as string);
 const loading = ref(false);
 const submitting = ref(false);
 const notFound = ref(false);
+const { t } = useT();
 const order = ref<TableRow | null>(null);
+const orderCreatorName = ref('');
 
 // 客户 2026-07-30: 单据上看不到上下游、也没有「返回原单」——「严重影响工作效率」
 const documentTraceVisible = ref(false);
@@ -809,7 +814,12 @@ function goCreateProductType() {
 }
 
 async function saveEditItems() {
-  if (!factoryId.value || !orderId.value) return;
+  if (!factoryId.value || !orderId.value || editItemsSaving.value) return;
+  const invalidQtyIndex = editItemsRows.value.findIndex(row => row.productTypeId && !quantityIsValid(row.quantity));
+  if (invalidQtyIndex >= 0) return ElMessage.warning(t('validation.order.rowMinimumQuantity', { row: invalidQtyIndex + 1 }));
+  if (editItemsRows.value.some(row => row.productTypeId && !salesTaxRateIsValid(row.taxRate))) {
+    return ElMessage.warning(t('validation.order.salesTaxRange'));
+  }
   const items = editItemsRows.value
     .filter((r) => r.productTypeId)
     // taxIncludedUnitPrice 仅供界面录入 (见 OrderItemsEditor.vue 顶部注释), 不进后端 DTO。
@@ -861,14 +871,24 @@ onMounted(async () => {
   }
 });
 
+async function loadOrderCreator(path: string, loadedOrder: TableRow) {
+  orderCreatorName.value = '';
+  try {
+    const res = await get<string>(`${path}/creator`, { _silent: true } as never);
+    if (order.value === loadedOrder && res.success) orderCreatorName.value = res.data || '';
+  } catch { /* The timeline shows the translated unavailable label. */ }
+}
+
 async function loadOrder() {
   if (!factoryId.value || !orderId.value) return;
   loading.value = true;
   notFound.value = false;
   try {
-    const res = await get(`/${factoryId.value}/sales/orders/${orderId.value}`);
+    const path = `/${factoryId.value}/sales/orders/${orderId.value}`;
+    const res = await get(path);
     if (res.success && res.data) {
       order.value = res.data;
+      if (order.value) void loadOrderCreator(path, order.value);
       if (res.data.customerStockFulfillmentMode === 'PRESTOCKED') {
         await loadActiveReservations();
       } else {
@@ -1909,7 +1929,7 @@ const approvalTimeline = computed<Array<{
     nodes.push({
       type: 'primary',
       title: '订单创建',
-      user: String(o.salesperson || o.createdByName || `用户#${o.createdBy || '?'}`),
+      user: orderCreatorName.value || String(o.createdByName || t('sales.orderEntry.creatorUnavailable')),
       time: String(o.createdAt),
     });
   }

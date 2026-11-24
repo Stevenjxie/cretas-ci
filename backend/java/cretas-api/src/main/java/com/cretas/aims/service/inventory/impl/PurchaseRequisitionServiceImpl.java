@@ -3,6 +3,7 @@ package com.cretas.aims.service.inventory.impl;
 import com.cretas.aims.dto.common.PageResponse;
 import com.cretas.aims.dto.inventory.CreatePurchaseOrderRequest;
 import com.cretas.aims.dto.inventory.CreatePurchaseRequisitionRequest;
+import com.cretas.aims.dto.inventory.OrderLineQuantity;
 import com.cretas.aims.entity.enums.PurchaseRequisitionStatus;
 import com.cretas.aims.entity.inventory.PurchaseOrder;
 import com.cretas.aims.entity.inventory.PurchaseRequisition;
@@ -56,6 +57,7 @@ public class PurchaseRequisitionServiceImpl implements PurchaseRequisitionServic
             throw new BusinessException(400, "请购行项目不能为空")
                     .withHint("请添加至少 1 行请购物料");
         }
+        OrderLineQuantity.requireRequisitionQuantities(request.getRequestedItems());
         PurchaseRequisition pr = new PurchaseRequisition();
         pr.setFactoryId(factoryId);
         pr.setRequisitionNumber(generateRequisitionNumber(factoryId));
@@ -163,14 +165,7 @@ public class PurchaseRequisitionServiceImpl implements PurchaseRequisitionServic
             throw new BusinessException(400, "请购行项目不能为空")
                     .withHint("请添加至少 1 行请购物料");
         }
-        // 数量必须 > 0: 转 PO 时数量 <=0 的行会被静默跳过(见 mapItemsToPoItems), 改量入口不能放它们进来
-        for (Map<String, Object> item : request.getRequestedItems()) {
-            BigDecimal q = item == null ? null : toBigDecimal(item.get("quantity"));
-            if (q == null || q.compareTo(BigDecimal.ZERO) <= 0) {
-                throw new BusinessException(400, "请购行数量必须大于 0")
-                        .withHint("请检查每一行的数量, 0 或负数不能保存");
-            }
-        }
+        OrderLineQuantity.requireRequisitionQuantities(request.getRequestedItems());
         pr.setRequestedItems(new ArrayList<>(request.getRequestedItems()));
         pr.setExpectedDate(request.getExpectedDate());
         pr.setReason(request.getReason());

@@ -11,8 +11,8 @@ describe('procurement order tax rate create entry', () => {
     expect(listSource).toContain(':model-value="item.taxRate"');
     expect(listSource).toContain('placeholder="请选择税率"');
     expect(listSource).toContain('0%');
-    expect(listSource).toContain('9%');
-    expect(listSource).toContain('13%');
+    expect(listSource).toContain('inputmode="decimal"');
+    expect(listSource).toContain('填写 0% 或 1% 至 100%');
     expect(listSource).toContain('validateTaxRate(item.taxRate)');
     expect(listSource).toContain('税率必须是 0-100 之间的数字');
     expect(listSource).toContain('请选择税率（免税请选择 0%）');

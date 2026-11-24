@@ -26,7 +26,7 @@ interface Vm {
   handleAiFill(params: Record<string, unknown>): void;
   editingOrderId: string | null;
   dialogVisible: boolean;
-  form: { shippingFee: number; extraFees: unknown[]; suppliedMaterials: unknown[]; customFields: Record<string, unknown>; processingMode: string };
+  form: { shippingFee: number; extraFees: unknown[]; suppliedMaterials: unknown[]; customFields: Record<string, unknown>; processingMode: string; items: { quantity: number }[] };
 }
 
 describe('sales AI entry starts a new order after editing', () => {
@@ -66,9 +66,15 @@ describe('sales AI entry starts a new order after editing', () => {
     expect(vm.form.customFields).toEqual({});
     expect(vm.form.processingMode).toBe('STANDARD_SALE');
     expect(wrapper.get('[data-editor]').attributes('data-title')).toBe('新建salesOrder');
-    await wrapper.findAll('button').find((item) => item.text() === '创建')!.trigger('click');
+    const create = wrapper.findAll('button').find((item) => item.text() === '创建')!;
+    vm.form.items[0]!.quantity = 0;
+    await create.trigger('click');
     await flushPromises();
-    expect(io.post).toHaveBeenCalledWith('/WHOLESALE_TEST/sales/orders', expect.objectContaining({ customerId: 'customer' }));
+    expect(io.post.mock.calls.filter(([path]) => path === '/WHOLESALE_TEST/sales/orders')).toHaveLength(0);
+    vm.form.items[0]!.quantity = 0.125;
+    await create.trigger('click');
+    await flushPromises();
+    expect(io.post).toHaveBeenCalledWith('/WHOLESALE_TEST/sales/orders', expect.objectContaining({ customerId: 'customer', items: [expect.objectContaining({ quantity: 0.125 })] }));
     expect(io.put).not.toHaveBeenCalled();
     wrapper.unmount();
   });

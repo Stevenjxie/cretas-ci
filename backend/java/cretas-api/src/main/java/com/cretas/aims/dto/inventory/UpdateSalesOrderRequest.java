@@ -58,6 +58,7 @@ public class UpdateSalesOrderRequest {
     private List<CreateSalesOrderRequest.SuppliedMaterialRequirementDTO> suppliedMaterials;
 
     /** 行项目更新 (为null时不更新行项) */
+    @Valid
     private List<CreateSalesOrderRequest.SalesOrderItemDTO> items;
 
     /** Canvas V3: 动态字段 (dual-track) — 为 null 时不修改 */

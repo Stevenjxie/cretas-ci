@@ -100,7 +100,7 @@ public class CreatePurchaseOrderRequest {
         //    于是用户照着这句提示【永远改不对】—— 他以为自己填的不是正数, 真实规则是不得小于 0.01。
         //    ⛔ 没有把约束放宽成 @Positive: 0.001 这种精度下游(折合入库量/单价换算/库存流水)
         //    能不能承受未经确认, 放宽是改业务规则, 对齐文案只是把已有规则说清楚。
-        @DecimalMin(value = "0.01", message = "采购数量不得小于 0.01")
+        @DecimalMin(value = OrderLineQuantity.ORDER_MINIMUM, message = OrderLineQuantity.ORDER_MINIMUM_MESSAGE)
         private BigDecimal quantity;
 
         @Size(max = 20, message = "单位长度不能超过20个字符")

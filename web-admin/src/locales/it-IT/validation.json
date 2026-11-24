@@ -1,5 +1,16 @@
 {
   "validation.login.account": "Inserisci il numero di telefono o il nome utente",
   "validation.login.password": "Inserisci la password",
-  "validation.login.passwordLength": "Usa almeno 6 caratteri"
+  "validation.login.passwordLength": "Usa almeno 6 caratteri",
+  "validation.order.quantityLabel": "Quantità",
+  "validation.order.positiveQuantity": "La quantità deve essere maggiore di 0",
+  "validation.order.minimumQuantity": "La quantità deve essere almeno {minimum}",
+  "validation.order.rowMinimumQuantity": "La quantità alla riga {row} deve essere almeno 0,01",
+  "validation.order.rowPositiveQuantity": "La quantità alla riga {row} deve essere maggiore di 0",
+  "validation.order.purchaseTaxRange": "Inserisci 0% o un valore tra 1% e 100%",
+  "validation.order.salesTaxRange": "Inserisci un valore tra 0% e 100%",
+  "validation.order.pastDelivery": "La data di consegna {date} è precedente a oggi. Salvare il documento?",
+  "validation.order.confirmDeliveryTitle": "Conferma la data di consegna",
+  "validation.order.continue": "Salva comunque",
+  "validation.order.back": "Torna indietro"
 }

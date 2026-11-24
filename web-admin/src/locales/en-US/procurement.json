@@ -354,5 +354,15 @@
   "procurement.suppliermanagement.label_e6161ef37a62": "Warehouse address",
   "procurement.materialdropdownemptystate.text_7770f60ed80a": "Select a supplier first",
   "procurement.materialdropdownemptystate.text_a18b5c7f814f": "This supplier has no purchasable raw materials configured",
-  "procurement.materialdropdownemptystate.text_8816c7d92277": "No matching raw materials"
+  "procurement.materialdropdownemptystate.text_8816c7d92277": "No matching raw materials",
+  "procurement.priceEntry.nameRequired": "Enter a price list name",
+  "procurement.priceEntry.typeRequired": "Select a price type",
+  "procurement.priceEntry.fromRequired": "Enter an effective date",
+  "procurement.priceEntry.dateInvalid": "Enter a valid date (YYYY-MM-DD)",
+  "procurement.priceEntry.rowsRequired": "Add at least one price line",
+  "procurement.priceEntry.itemRequired": "Enter the item name on line {row}",
+  "procurement.priceEntry.standardRequired": "Enter the standard price on line {row}",
+  "procurement.priceEntry.nameExample": "Example: Standard purchase prices",
+  "procurement.priceEntry.effectiveFrom": "Effective date",
+  "procurement.priceEntry.effectiveTo": "Expiration date"
 }

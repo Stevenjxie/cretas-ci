@@ -354,5 +354,15 @@
   "procurement.suppliermanagement.label_e6161ef37a62": "Indirizzo del magazzino",
   "procurement.materialdropdownemptystate.text_7770f60ed80a": "Selezionare prima un fornitore",
   "procurement.materialdropdownemptystate.text_a18b5c7f814f": "Il fornitore non ha materie prime acquistabili configurate",
-  "procurement.materialdropdownemptystate.text_8816c7d92277": "Nessuna materia prima corrispondente"
+  "procurement.materialdropdownemptystate.text_8816c7d92277": "Nessuna materia prima corrispondente",
+  "procurement.priceEntry.nameRequired": "Inserisci il nome del listino",
+  "procurement.priceEntry.typeRequired": "Seleziona un tipo di prezzo",
+  "procurement.priceEntry.fromRequired": "Inserisci la data di decorrenza",
+  "procurement.priceEntry.dateInvalid": "Inserisci una data valida (YYYY-MM-DD)",
+  "procurement.priceEntry.rowsRequired": "Aggiungi almeno una riga di prezzo",
+  "procurement.priceEntry.itemRequired": "Inserisci il nome dell'articolo alla riga {row}",
+  "procurement.priceEntry.standardRequired": "Inserisci il prezzo standard alla riga {row}",
+  "procurement.priceEntry.nameExample": "Esempio: prezzi di acquisto standard",
+  "procurement.priceEntry.effectiveFrom": "Data di decorrenza",
+  "procurement.priceEntry.effectiveTo": "Data di scadenza"
 }

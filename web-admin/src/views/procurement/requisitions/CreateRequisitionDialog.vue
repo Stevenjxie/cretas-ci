@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import OrderQuantityField from '@/views/procurement/orders/OrderQuantityField.vue';
+import { confirmPastDelivery, quantityIsValid } from '@/views/procurement/orders/orderEntryValidation';
+import { useT } from '@/i18n-pilot/useT';
+import { useCompatMessages } from '@/components/compat/messages';
 import CsDateField from '@/components/cs/CsDateField.vue';
 /**
  * 新建请购单 dialog — Sprint 6 W2-A.
@@ -42,6 +46,8 @@ const emit = defineEmits<{
   (e: 'created'): void;
 }>();
 
+const { t } = useT();
+const { ElMessageBox } = useCompatMessages();
 const authStore = useAuthStore();
 const factoryId = computed(() => authStore.factoryId);
 const isRestaurant = computed(() => authStore.factoryType === 'RESTAURANT');
@@ -213,16 +219,20 @@ const canSubmit = computed(() => {
   return form.items.every(
     (it) =>
       it.materialTypeId &&
-      it.unit &&
-      typeof it.quantity === 'number' &&
-      it.quantity > 0,
+      it.unit,
   );
 });
 
 async function handleCreate() {
   if (!canSubmit.value || submitting.value || !factoryId.value) return;
+  const invalidQtyIndex = form.items.findIndex(item => !quantityIsValid(item.quantity, 0));
+  if (invalidQtyIndex >= 0) {
+    ElMessage.warning(t('validation.order.rowPositiveQuantity', { row: invalidQtyIndex + 1 }));
+    return;
+  }
   submitting.value = true;
   try {
+    if (!await confirmPastDelivery(form.expectedDate, ElMessageBox.confirm)) return;
     const requestedItems: RequisitionItem[] = form.items.map((it) => ({
       materialTypeId: it.materialTypeId,
       materialName: it.materialName || null,
@@ -333,16 +343,7 @@ void _avoidUnusedWarning;
           >
             <template #empty>{{ materialEmptyText }}</template>
           </USelectMenu>
-          <UInputNumber
-            v-model="item.quantity"
-            :min="0.01"
-            :step-snapping="false"
-            :format-options="{ minimumFractionDigits: 2, maximumFractionDigits: 2 }"
-            :increment="false"
-            :decrement="false"
-            placeholder="数量"
-            class="c-qty"
-          />
+          <OrderQuantityField v-model="item.quantity" :minimum="0" class="c-qty" />
           <USelectMenu
             v-model="item.unit"
             :items="getMaterialUnits(item)"

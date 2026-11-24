@@ -45,7 +45,7 @@ describe('sales order ordinary create entry', () => {
   });
 
   it('preserves source warehouse through create, edit and payload submission', () => {
-    expect(source).toContain('sourceWarehouseCode: getRememberedWarehouse()');
+    expect(source).toContain('item.sourceWarehouseCode = getRememberedWarehouse()');
     expect(source).toContain('sourceWarehouseCode: String(item.sourceWarehouseCode || \'\')');
     expect(source).toContain('items: toOrderItemPayload(selectedItems)');
     expect(source).toContain('v-model="item.sourceWarehouseCode"');

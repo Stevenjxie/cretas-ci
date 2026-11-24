@@ -1,5 +1,8 @@
 <!-- web-admin/src/views/sales/orders/components/OrderItemsEditor.vue -->
 <script setup lang="ts">
+import OrderQuantityField from '@/views/procurement/orders/OrderQuantityField.vue';
+import { useT } from '@/i18n-pilot/useT';
+import { isGramSalesUnit } from '../salesOrderEntryFields';
 /**
  * OrderItemsEditor — 销售订单产品行受控编辑器（新建弹窗 + 详情页 DRAFT 编辑共用）。
  * 字段对齐后端 SalesOrderItemDTO。选产品时 emit product-change(index) 供父级跑价格逻辑。
@@ -45,6 +48,8 @@ const emit = defineEmits<{
 
 const rows = computed(() => props.items);
 function emitRows(next: OrderItemRow[]) { emit('update:items', next); }
+
+const { t } = useT();
 
 function emptyRow(): OrderItemRow { return { productTypeId: '', quantity: 0, unit: '份', unitPrice: 0, taxIncludedUnitPrice: 0, taxRate: 13 }; }
 function addRow() { emitRows([...rows.value, emptyRow()]); }
@@ -152,13 +157,14 @@ defineExpose({ productOptionLabel, derivedUntaxedUnitPrice, patchTaxIncludedPric
       </el-table-column>
       <el-table-column label="数量" width="120">
         <template #default="{ row, $index }">
-          <el-input-number v-if="row" :model-value="row.quantity" :min="0" controls-position="right"
+          <OrderQuantityField v-if="row" :model-value="row.quantity" :show-error="Boolean(row.productTypeId)"
             @update:model-value="(v: number) => patch($index, 'quantity', v)" />
         </template>
       </el-table-column>
       <el-table-column label="单位" width="90">
         <template #default="{ row, $index }">
           <el-input v-if="row" :model-value="row.unit" @update:model-value="(v: string) => patch($index, 'unit', v)" />
+          <small v-if="row && isGramSalesUnit(row.unit)" class="text-warning">{{ t('sales.orderEntry.gramNetContentHint') }}</small>
         </template>
       </el-table-column>
       <el-table-column label="含税单价" width="150">
@@ -174,8 +180,9 @@ defineExpose({ productOptionLabel, derivedUntaxedUnitPrice, patchTaxIncludedPric
       </el-table-column>
       <el-table-column label="税率%" width="100">
         <template #default="{ row, $index }">
-          <el-input-number v-if="row" :model-value="row.taxRate" :min="0" :max="100" controls-position="right"
+          <el-input-number v-if="row" :model-value="row.taxRate" :controls="false"
             @update:model-value="(v: number) => patchTaxRate($index, v)" />
+          <small>{{ t('validation.order.salesTaxRange') }}</small>
         </template>
       </el-table-column>
       <el-table-column label="规格" min-width="120">

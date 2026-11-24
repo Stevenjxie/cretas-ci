@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import OrderQuantityField from '@/views/procurement/orders/OrderQuantityField.vue';
+import { confirmPastDelivery, quantityIsValid } from '@/views/procurement/orders/orderEntryValidation';
 import { CompatDialog } from '@/components/compat';
 
 import { CompatAlert, CompatButton, CompatInput, CompatInputNumber, CompatRadio, CompatRadioGroup, CompatTag, CompatTooltip } from '@/components/compat';
@@ -284,12 +286,6 @@ interface ProcurementOrderItem {
   /** 行级合同号(如 SAN-16572); 为空时收货侧回落到单头框架合同号 */
   contractNumber?: string;
 }
-
-const commonTaxRateOptions = [
-  { label: '0%', value: 0 },
-  { label: '9%', value: 9 },
-  { label: '13%', value: 13 },
-];
 
 const confirmingTaxRate = ref(false);
 
@@ -676,6 +672,14 @@ function onTaxIncludedPriceEdited(item: ProcurementOrderItem): void {
     ? 'MANUAL' : 'MISSING';
 }
 
+async function onTaxRateInput(item: ProcurementOrderItem, event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const text = input.value.trim().replace(',', '.');
+  const numeric = Number(text);
+  await onTaxRateEdited(item, !text ? null : Number.isFinite(numeric) ? numeric : text);
+  input.value = String(item.taxRate ?? '');
+}
+
 async function onTaxRateEdited(item: ProcurementOrderItem, rate: number | string | null): Promise<void> {
   if (confirmingTaxRate.value) return;
   if (isFractionalTaxRate(Number(rate))) {
@@ -1002,9 +1006,9 @@ async function handleCreate() {
   if (form.value.items.some(i => !i.supplierMaterialId || !i.materialTypeId)) return ElMessage.warning(t('procurement.orders_list.message_123b3448cfd6'));
   const missingSpecIndex = form.value.items.findIndex(requiresPurchaseSpec);
   if (missingSpecIndex >= 0) return ElMessage.warning(t('procurement.orders_list.message_06c151dc27ac', { value1: String(missingSpecIndex + 1) }));
-  const invalidQtyIndex = form.value.items.findIndex(i => !(Number(i.quantity) > 0));
+  const invalidQtyIndex = form.value.items.findIndex(i => !quantityIsValid(i.quantity));
   if (invalidQtyIndex >= 0) {
-    return ElMessage.warning(t('procurement.orders_list.message_e0b08f3c0aee', { value1: String(invalidQtyIndex + 1) }));
+    return ElMessage.warning(t('validation.order.rowMinimumQuantity', { row: invalidQtyIndex + 1 }));
   }
   if (form.value.items.some(i => !i.unit)) return ElMessage.warning(t('procurement.orders_list.message_166b103cb567'));
   const invalidTaxRateIndex = form.value.items.findIndex((i) => validateTaxRate(i.taxRate));
@@ -1025,6 +1029,7 @@ async function handleCreate() {
   }
   submitting.value = true;
   try {
+    if (!await confirmPastDelivery(form.value.expectedDeliveryDate, ElMessageBox.confirm)) return;
     // W-12 fix (Round 15): previously relatedSalesOrderId was stripped from payload
     // and only embedded as "[关联销售订单: SO-XXX]" in remark. Now that the backend has
     // a proper sales_order_id column + filter (V20260424_03 + PurchaseService fix),
@@ -1963,7 +1968,7 @@ async function handleAiFill(params: TableRow) {
               :value="spec.id"
             />
           </CompatSelect>
-          <CompatInputNumber v-model="item.quantity" :min="0.01" :precision="3" :placeholder="t('procurement.orders_list.placeholder_f26eddda0778')" controls-position="right" style="width: 140px" />
+          <OrderQuantityField v-model="item.quantity" style="width: 140px" />
           <CompatInput :model-value="displayUnit(item.unit) || '-'" disabled style="width: 90px" />
           <div class="price-input-cell" style="width: 158px">
             <CompatInputNumber
@@ -1985,24 +1990,16 @@ async function handleAiFill(params: TableRow) {
           </div>
           <div class="tax-select-cell" style="width: 110px">
             <CompatTooltip :disabled="!validateTaxRate(item.taxRate)" :content="validateTaxRate(item.taxRate) || ''" placement="top">
-              <CompatSelect
+              <UInput
                 :model-value="item.taxRate"
                 :placeholder="t('procurement.orders_list.placeholder_dda4ec5efe8b')"
-                filterable
-                allow-create
-                default-first-option
-                style="width: 100%"
-                :class="{ 'is-error-select': validateTaxRate(item.taxRate) }"
-                @update:model-value="onTaxRateEdited(item, $event)"
-              >
-                <CompatOption
-                  v-for="opt in commonTaxRateOptions"
-                  :key="opt.value"
-                  :label="opt.label"
-                  :value="opt.value"
-                />
-              </CompatSelect>
+                inputmode="decimal"
+                class="w-full"
+                :aria-invalid="Boolean(validateTaxRate(item.taxRate))"
+                @change="onTaxRateInput(item, $event)"
+              />
             </CompatTooltip>
+            <small>{{ t('validation.order.purchaseTaxRange') }}</small>
           </div>
           <UInput
             v-model="item.contractNumber"

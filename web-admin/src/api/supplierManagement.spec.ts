@@ -44,7 +44,7 @@ describe('supplier management API boundary', () => {
   it('sends the auditable JSON status contract with isActive, reason and version', async () => {
     requestMock.put.mockResolvedValueOnce({ data: { id: 'S1', name: '供应商', isActive: false } });
     await updateSupplierStatus('F006', { id: 'S1', version: 7 }, false, '  品质整改  ');
-    expect(requestMock.put).toHaveBeenCalledWith('/F006/suppliers/S1/status', {
+    expect(requestMock.put).toHaveBeenCalledWith('/F006/suppliers/S1/lifecycle', {
       isActive: false,
       reason: '品质整改',
       version: 7,

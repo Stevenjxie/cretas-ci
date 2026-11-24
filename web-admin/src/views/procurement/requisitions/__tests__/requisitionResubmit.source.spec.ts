@@ -52,6 +52,7 @@ describe('请购详情: 提交前保存未保存的数量修改', () => {
 
   it('hasUnsavedEdits 由 editQuantities 推出, 数量输入框绑定它', () => {
     expect(src).toMatch(/const hasUnsavedEdits = computed\(/);
-    expect(src).toContain('v-model="editQuantities[$index]"');
+    expect(src).toContain(':model-value="editQuantities[$index] ?? Number(row.quantity)"');
+    expect(src).toContain('@update:model-value="value => editQuantities[$index] = value"');
   });
 });

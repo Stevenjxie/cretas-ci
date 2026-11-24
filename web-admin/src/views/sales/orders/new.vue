@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import OrderQuantityField from '@/views/procurement/orders/OrderQuantityField.vue';
+import { confirmPastDelivery, quantityIsValid } from '@/views/procurement/orders/orderEntryValidation';
+import { defaultFinishedWarehouse, isGramSalesUnit, salesTaxRateIsValid } from './salesOrderEntryFields';
+import { useT } from '@/i18n-pilot/useT';
 import { computed, nextTick, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -71,6 +75,7 @@ const route = useRoute();
 const requestedQuoteId = typeof route.query.quoteId === 'string' ? route.query.quoteId : '';
 const orderQuote = ref<OrderQuote | null>(null);
 const quoteLoadError = ref('');
+const { t } = useT();
 const authStore = useAuthStore();
 const permissionStore = usePermissionStore();
 const { label } = useBusinessMode();
@@ -241,7 +246,7 @@ async function addProduct(product: Product): Promise<void> {
     taxIncludedUnitPrice: taxIncludedPrice,
     taxRate,
     unitPrice: untaxedUnitPrice(taxIncludedPrice, taxRate),
-    sourceWarehouseCode: '',
+    sourceWarehouseCode: defaultFinishedWarehouse(sourceWarehouses.value),
     priceHint: null,
   });
   dirty.value = true;
@@ -359,8 +364,10 @@ function validate(): string | null {
   if (!form.value.customerId) return '请选择客户';
   if (!form.value.processingMode || !form.value.materialSupplyMode) return '请选择加工方式和物料供应方式';
   if (!form.value.items.length) return '请至少添加一个成品或半成品';
-  if (form.value.items.some((line) => line.quantity <= 0 || !line.unit || line.taxIncludedUnitPrice <= 0)) return '请完善产品数量、单位和含税销售单价';
-  if (form.value.items.some((line) => line.taxRate < 0 || line.taxRate > 100)) return '税点必须在 0% 到 100% 之间';
+  const invalidQtyIndex = form.value.items.findIndex(line => !quantityIsValid(line.quantity));
+  if (invalidQtyIndex >= 0) return t('validation.order.rowMinimumQuantity', { row: invalidQtyIndex + 1 });
+  if (form.value.items.some((line) => !line.unit || line.taxIncludedUnitPrice <= 0)) return '请完善产品数量、单位和含税销售单价';
+  if (form.value.items.some((line) => !salesTaxRateIsValid(line.taxRate))) return t('validation.order.salesTaxRange');
   for (const line of form.value.items) {
     const error = salesPackagingSelectionError(line.product, line.unit, line.packagingSpecId);
     if (error) return error;
@@ -408,12 +415,14 @@ function formatPickerStock(product: Product & { availableQuantity?: number; inve
 }
 
 async function submit(): Promise<void> {
+  if (loading.value) return;
   if (deliveryDatePicker.value?.validate() === false) return;
   const error = validate();
   if (error) { ElMessage.warning(error); await focusFirstInvalidSuppliedMaterial(); return; }
   if (!canWrite.value) { ElMessage.warning('当前账号没有销售订单写权限'); return; }
   loading.value = true;
   try {
+    if (!await confirmPastDelivery(form.value.requiredDeliveryDate, ElMessageBox.confirm)) return;
     const response = await post(`/${factoryId.value}/sales/orders`, {
       quoteId: orderQuote.value?.id,
       customerId: form.value.customerId,
@@ -591,15 +600,15 @@ onMounted(async () => {
         <el-alert type="success" :closable="false" title="可搜索中文名、产品编码、全拼或拼音首字母；这里只显示真实可销售成品/半成品。" />
         <el-table v-if="form.items.length" :data="form.items" border class="line-table">
           <el-table-column label="产品" min-width="240"><template #default="{ row }"><strong>{{ row.product.name || row.product.productName }}</strong><div class="muted">{{ row.product.code || '无编码' }} · {{ row.product.specification || row.product.packageSpec || '无规格' }}</div></template></el-table-column>
-          <el-table-column label="数量" width="150"><template #default="{ row }"><el-input-number v-model="row.quantity" :min="0.001" :precision="3" @change="dirty = true" /></template></el-table-column>
-          <el-table-column label="单位" width="150"><template #default="{ row }"><el-select v-model="row.unit" placeholder="选择规格单位" @change="row.packagingSpecId = undefined; dirty = true"><el-option v-for="unit in salesOrderUnitOptions(row.product)" :key="unit" :label="displayUnit(unit)" :value="unit" /></el-select></template></el-table-column>
+          <el-table-column label="数量" width="150"><template #default="{ row }"><OrderQuantityField v-model="row.quantity" @change="dirty = true" /></template></el-table-column>
+          <el-table-column label="单位" width="150"><template #default="{ row }"><el-select v-model="row.unit" placeholder="选择规格单位" @change="row.packagingSpecId = undefined; dirty = true"><el-option v-for="unit in salesOrderUnitOptions(row.product)" :key="unit" :label="displayUnit(unit)" :value="unit" /></el-select><small v-if="isGramSalesUnit(row.unit)" class="text-warning">{{ t('sales.orderEntry.gramNetContentHint') }}</small></template></el-table-column>
           <el-table-column label="包装规格" min-width="240"><template #default="{ row }"><SalesPackagingSelect v-model="row.packagingSpecId" :options="salesPackagingOptions(row.product, row.unit)" @update:model-value="dirty = true" /></template></el-table-column>
           <el-table-column label="含税单价" width="170"><template #default="{ row }"><el-input-number v-model="row.taxIncludedUnitPrice" :min="0.01" :precision="2" @update:model-value="recalculateSalesUnitPrice(row)" />
             <div v-if="row.priceHint" class="price-source" data-testid="price-source">
               <span v-if="priceSourceText(row)">{{ priceSourceText(row) }}</span>
               <el-button v-if="!row.priceHint.applied && Math.abs(row.unitPrice - row.priceHint.price) > 0.01" link type="primary" @click="adoptPriceHint(row)">采用{{ priceSourceLabel(row.priceHint.source) }}（未税 ¥{{ row.priceHint.price }}）</el-button>
             </div></template></el-table-column>
-          <el-table-column label="税点(%)" width="150"><template #default="{ row }"><el-input-number v-model="row.taxRate" :min="0" :max="100" :precision="2" @update:model-value="recalculateSalesUnitPrice(row)" /></template></el-table-column>
+          <el-table-column label="税点(%)" width="150"><template #default="{ row }"><el-input-number v-model="row.taxRate" :controls="false" @update:model-value="recalculateSalesUnitPrice(row)" /><small>{{ t('validation.order.salesTaxRange') }}</small></template></el-table-column>
           <el-table-column label="来源仓库" min-width="220"><template #default="{ row }"><el-select v-model="row.sourceWarehouseCode" filterable placeholder="请选择合法来源仓库" @change="dirty = true"><el-option-group v-for="group in warehouseGroups" :key="group.label" :label="group.label"><el-option v-for="warehouse in group.warehouses" :key="warehouse.code" :label="warehouseLabel(warehouse)" :value="warehouse.code" /></el-option-group></el-select></template></el-table-column>
           <el-table-column label="操作" width="80"><template #default="{ $index }"><el-button type="danger" link @click="removeProduct($index)">移除</el-button></template></el-table-column>
         </el-table>

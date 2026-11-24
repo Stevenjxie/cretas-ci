@@ -1,5 +1,16 @@
 {
   "validation.login.account": "请输入手机号或用户名",
   "validation.login.password": "请输入密码",
-  "validation.login.passwordLength": "密码长度至少6位"
+  "validation.login.passwordLength": "密码长度至少6位",
+  "validation.order.quantityLabel": "数量",
+  "validation.order.positiveQuantity": "数量必须大于 0",
+  "validation.order.minimumQuantity": "数量不得小于 {minimum}",
+  "validation.order.rowMinimumQuantity": "第 {row} 行数量不得小于 0.01",
+  "validation.order.rowPositiveQuantity": "第 {row} 行数量必须大于 0",
+  "validation.order.purchaseTaxRange": "填写 0% 或 1% 至 100%",
+  "validation.order.salesTaxRange": "填写 0% 至 100%",
+  "validation.order.pastDelivery": "交货日期 {date} 早于今天。是否继续保存？",
+  "validation.order.confirmDeliveryTitle": "确认交货日期",
+  "validation.order.continue": "继续保存",
+  "validation.order.back": "返回修改"
 }

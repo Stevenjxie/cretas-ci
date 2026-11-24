@@ -704,5 +704,7 @@
   "sales.salesorderlistux.label_ff9e1492d4ac": "Awaiting fulfillment",
   "sales.salesorderlistux.label_44643f0ded75": "Fulfilling",
   "sales.salesorderlistux.label_f28461bb49c8": "Completed",
-  "sales.salesorderlistux.label_6744b4c6a9aa": "Closed"
+  "sales.salesorderlistux.label_6744b4c6a9aa": "Closed",
+  "sales.orderEntry.gramNetContentHint": "The sales unit is grams. Check the product net content and the quantity on this line.",
+  "sales.orderEntry.creatorUnavailable": "Creator name unavailable"
 }

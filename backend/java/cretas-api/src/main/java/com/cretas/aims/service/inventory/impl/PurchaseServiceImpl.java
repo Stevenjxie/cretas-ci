@@ -377,6 +377,8 @@ public class PurchaseServiceImpl implements PurchaseService {
     @Loggable(module = "PURCHASE_ORDER", action = "CREATE", entityType = "PurchaseOrder",
               summary = "'创建采购单 ' + #request.supplierName")
     public PurchaseOrder createPurchaseOrder(String factoryId, CreatePurchaseOrderRequest request, Long userId) {
+        com.cretas.aims.dto.inventory.OrderLineQuantity.requireOrderQuantities(
+                request.getItems(), CreatePurchaseOrderRequest.PurchaseOrderItemDTO::getQuantity);
         // Canvas V2: DB-driven validation
         if (validationRuleEvaluator != null) {
             try {
@@ -1932,6 +1934,8 @@ public class PurchaseServiceImpl implements PurchaseService {
     @Loggable(module = "PURCHASE_ORDER", action = "UPDATE", entityType = "PurchaseOrder",
               entityIdParam = "orderId")
     public PurchaseOrder updateDraftOrder(String factoryId, String orderId, UpdatePurchaseOrderRequest request) {
+        com.cretas.aims.dto.inventory.OrderLineQuantity.requireOrderQuantities(
+                request.getItems(), CreatePurchaseOrderRequest.PurchaseOrderItemDTO::getQuantity);
         // Stable caller order: PO header first, then every old/new raw row.
         PurchaseOrder order = purchaseOrderRepository.findByIdAndFactoryIdForUpdate(orderId, factoryId)
                 .orElseThrow(() -> new ResourceNotFoundException("采购订单不存在或不属于当前组织"));

@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import OrderQuantityField from '@/views/procurement/orders/OrderQuantityField.vue';
+import { quantityIsValid } from '@/views/procurement/orders/orderEntryValidation';
+import { useT } from '@/i18n-pilot/useT';
 /**
  * 请购单详情 — Sprint 6 W2-A.
  *
@@ -90,6 +93,7 @@ const canEditDraft = computed(
   () => canManageOwnDraft.value && isMine.value && requisition.value?.status === 'DRAFT',
 );
 const approvalHistory = ref<RequisitionApprovalRecord[]>([]);
+const { t } = useT();
 const editQuantities = ref<Record<number, number | undefined>>({});
 // 有改了数量但还没保存的草稿: 提交前必须先保存, 否则后端提交的是旧数量, 当轮快照也记旧值
 const hasUnsavedEdits = computed(() =>
@@ -256,10 +260,11 @@ async function saveEdits(): Promise<boolean> {
   const r = requisition.value;
   const items = (r.requestedItems || []).map((it, idx) => ({
     ...it,
-    quantity: editQuantities.value[idx] ?? it.quantity,
+    quantity: editQuantities.value[idx] ?? Number(it.quantity),
   }));
-  if (items.some((it) => !(Number(it.quantity) > 0))) {
-    ElMessage.warning('数量必须大于 0');
+  const invalidQtyIndex = items.findIndex(item => !quantityIsValid(item.quantity, 0));
+  if (invalidQtyIndex >= 0) {
+    ElMessage.warning(t('validation.order.rowPositiveQuantity', { row: invalidQtyIndex + 1 }));
     return false;
   }
   submitting.value = true;
@@ -647,14 +652,11 @@ function goBack() {
           </el-table-column>
           <el-table-column label="数量" width="120" align="right">
             <template #default="{ row, $index }">
-              <el-input-number
+              <OrderQuantityField
                 v-if="canEditDraft"
-                v-model="editQuantities[$index]"
-                :min="0.001"
-                :precision="3"
-                size="small"
-                controls-position="right"
-                :placeholder="String(row.quantity ?? '')"
+                :model-value="editQuantities[$index] ?? Number(row.quantity)"
+                :minimum="0"
+                @update:model-value="value => editQuantities[$index] = value"
                 style="width: 110px"
               />
               <template v-else>{{ row.quantity ?? '-' }}</template>

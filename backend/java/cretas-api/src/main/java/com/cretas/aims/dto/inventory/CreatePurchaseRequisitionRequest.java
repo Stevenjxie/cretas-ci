@@ -1,7 +1,8 @@
 package com.cretas.aims.dto.inventory;
 
 import jakarta.validation.constraints.NotEmpty;
-import jakarta.validation.constraints.NotNull;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Size;
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -39,4 +40,10 @@ public class CreatePurchaseRequisitionRequest {
 
     @Size(max = 5000, message = "备注长度不能超过5000")
     private String remark;
+
+    @JsonIgnore
+    @AssertTrue(message = OrderLineQuantity.POSITIVE_MESSAGE)
+    public boolean isRequestedItemsQuantityValid() {
+        return OrderLineQuantity.firstInvalidRequisitionQuantity(requestedItems) < 0;
+    }
 }

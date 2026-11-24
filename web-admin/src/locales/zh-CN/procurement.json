@@ -354,5 +354,15 @@
   "procurement.suppliermanagement.label_e6161ef37a62": "仓库地址",
   "procurement.materialdropdownemptystate.text_7770f60ed80a": "请先选择供应商",
   "procurement.materialdropdownemptystate.text_a18b5c7f814f": "该供应商还没有配可采购的原料",
-  "procurement.materialdropdownemptystate.text_8816c7d92277": "没找到匹配的原料"
+  "procurement.materialdropdownemptystate.text_8816c7d92277": "没找到匹配的原料",
+  "procurement.priceEntry.nameRequired": "请输入价格表名称",
+  "procurement.priceEntry.typeRequired": "请选择价格类型",
+  "procurement.priceEntry.fromRequired": "请输入生效日期",
+  "procurement.priceEntry.dateInvalid": "请输入正确日期（YYYY-MM-DD）",
+  "procurement.priceEntry.rowsRequired": "请至少添加一行价格明细",
+  "procurement.priceEntry.itemRequired": "请填写第 {row} 行项目名称",
+  "procurement.priceEntry.standardRequired": "请填写第 {row} 行标准价",
+  "procurement.priceEntry.nameExample": "例如：采购标准价",
+  "procurement.priceEntry.effectiveFrom": "生效日期",
+  "procurement.priceEntry.effectiveTo": "失效日期"
 }

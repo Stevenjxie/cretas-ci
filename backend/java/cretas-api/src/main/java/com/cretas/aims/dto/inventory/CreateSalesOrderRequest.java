@@ -157,7 +157,7 @@ public class CreateSalesOrderRequest {
         private String productName;
 
         @NotNull(message = "数量不能为空")
-        @DecimalMin(value = "0.01", message = "销售数量必须大于0")
+        @DecimalMin(value = OrderLineQuantity.ORDER_MINIMUM, message = OrderLineQuantity.ORDER_MINIMUM_MESSAGE)
         private BigDecimal quantity;
 
         @NotBlank(message = "单位不能为空")

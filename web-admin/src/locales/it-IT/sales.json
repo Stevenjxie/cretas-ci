@@ -704,5 +704,7 @@
   "sales.salesorderlistux.label_ff9e1492d4ac": "In attesa di evasione",
   "sales.salesorderlistux.label_44643f0ded75": "In evasione",
   "sales.salesorderlistux.label_f28461bb49c8": "Completato",
-  "sales.salesorderlistux.label_6744b4c6a9aa": "Chiuso"
+  "sales.salesorderlistux.label_6744b4c6a9aa": "Chiuso",
+  "sales.orderEntry.gramNetContentHint": "L'unità di vendita è il grammo. Controlla il contenuto netto del prodotto e la quantità della riga.",
+  "sales.orderEntry.creatorUnavailable": "Nome dell'autore non disponibile"
 }
