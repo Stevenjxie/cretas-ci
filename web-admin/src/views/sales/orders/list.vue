@@ -5,7 +5,7 @@ import { CompatDatePicker, CompatDialog, CompatForm, CompatFormItem, CompatOptio
 import { useCompatMessages } from '@/components/compat/messages';
 const { ElMessage, ElMessageBox } = useCompatMessages();
 import { useT } from '@/i18n-pilot/useT';
-const { t } = useT();
+const { t, zh } = useT();
 
 import { useAiEntryLink } from '@/composables/useAiEntryLink';
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
@@ -202,7 +202,7 @@ function goConfigureProduct(_productTypeId?: string) {
 const SALES_VIEW_MODES: ViewMode[] = ['table', 'kanban'];
 const viewMode = ref<ViewMode>('table');
 const kanbanColumns = computed(() =>
-  Object.entries(statusMap).map(([status, v]: [string, { text: string }]) => ({ status, label: v.text }))
+  Object.entries(statusMap).map(([status, { labelKey }]) => ({ status, label: t(labelKey) }))
 );
 
 /**
@@ -318,7 +318,7 @@ function handleRowActionClick(actionId: string, row: TableRow) {
     case 'delete': void handleDeleteOrder(row); break;
     case 'return': openReturnDialog(row); break;
     case 'convert-to-production':
-      ElMessage.info(`请为订单 ${row.orderNumber || row.id} 创建生产计划`);
+      ElMessage.info(t('sales.orders_list.message_d2e4d49a6cf6', { value1: String(row.orderNumber || row.id) }));
       void router.push({
         path: '/production/plans',
         query: { salesOrderId: String(row.id), action: 'create' },
@@ -332,14 +332,14 @@ function handleRowActionClick(actionId: string, row: TableRow) {
     // (same wayfinding pattern already used for edit-price/view-price-history
     // on the purchaseOrder side) rather than leave a dead click.
     case 'convert-to-purchase':
-      ElMessage.info(`请在销售单 ${row.orderNumber || row.id} 详情页查看缺料情况后手动生成采购单`);
+      ElMessage.info(t('sales.orders_list.message_d4f113d42ce7', { value1: String(row.orderNumber || row.id) }));
       goDetail(String(row.id));
       break;
     case 'edit-price':
-      ElMessage.info(`请在销售单 ${row.orderNumber || row.id} 详情页维护行项目单价`);
+      ElMessage.info(t('sales.orders_list.message_468f3cdb22f3', { value1: String(row.orderNumber || row.id) }));
       goDetail(String(row.id));
       break;
-    default: ElMessage.warning(`该操作暂不支持: ${actionId}`);
+    default: ElMessage.warning(t('sales.orders_list.message_c90f01ece7d1', { value1: String(actionId) }));
   }
 }
 
@@ -349,7 +349,7 @@ async function handleCopyOrder(row: TableRow): Promise<void> {
   const orderNumber = String(row.orderNumber || row.id || '');
   try {
     await ElMessageBox.confirm(
-      `确认复制销售单 ${orderNumber} 为新草稿？复制内容包含客户、品项和价格，不复制审批/发货/收款状态。`,
+      t('sales.orders_list.message_3b137ae08bd2', { value1: String(orderNumber) }),
       t('sales.orders_list.message_94d759c83ef4'),
       { confirmButtonText: t('sales.orders_list.confirmbuttontext_63d90d977348'), cancelButtonText: t('sales.orders_list.cancelbuttontext_2cd0f3be8738'), type: 'info' }
     );
@@ -358,7 +358,7 @@ async function handleCopyOrder(row: TableRow): Promise<void> {
   }
   const res = await copySalesOrder(factoryId.value, String(row.id));
   if (res?.success && res.data) {
-    ElMessage.success(`已复制为 ${res.data.orderNumber}`);
+    ElMessage.success(t('sales.orders_list.message_43bcef525fff', { value1: String(res.data.orderNumber) }));
     await loadData();
   }
 }
@@ -369,7 +369,7 @@ async function handleDeleteOrder(row: TableRow): Promise<void> {
   const orderNumber = String(row.orderNumber || row.id || '');
   try {
     await ElMessageBox.confirm(
-      `确认删除草稿销售单 ${orderNumber}？此操作不可恢复。`,
+      t('sales.orders_list.message_603e32fe2ed3', { value1: String(orderNumber) }),
       t('sales.orders_list.message_1dfe58237bbf'),
       { confirmButtonText: t('sales.orders_list.confirmbuttontext_2f9daa828907'), cancelButtonText: t('sales.orders_list.cancelbuttontext_2cd0f3be8738'), type: 'warning' }
     );
@@ -379,13 +379,13 @@ async function handleDeleteOrder(row: TableRow): Promise<void> {
   try {
     const res = await del(`/${factoryId.value}/sales/orders/${row.id}`);
     if (res?.success) {
-      ElMessage.success(`已删除草稿 ${orderNumber}`);
+      ElMessage.success(t('sales.orders_list.message_67b429257fbc', { value1: String(orderNumber) }));
       await loadData();
     } else {
-      ElMessage({ message: res?.message || '删除失败', type: 'error', duration: 0, showClose: true });
+      ElMessage({ message: res?.message || t('sales.orders_list.text_c228558cf257'), type: 'error', duration: 0, showClose: true });
     }
   } catch (e: unknown) {
-    const msg = (e as { response?: { data?: { message?: string } } })?.response?.data?.message || '删除失败';
+    const msg = (e as { response?: { data?: { message?: string } } })?.response?.data?.message || t('sales.orders_list.text_c228558cf257');
     ElMessage({ message: msg, type: 'error', duration: 0, showClose: true });
   }
 }
@@ -412,7 +412,7 @@ function handleWorkflowNodeClick(nodeId: string) {
   paymentFilter.value = 'all';
   pagination.value.page = 1;
   loadData();
-  ElMessage.success(`已按“${getBucketLabel('sales', nodeId)}”的主要状态筛选；点击“重置”可返回全部订单。`);
+  ElMessage.success(t('sales.orders_list.message_690fda545265', { value1: String(getBucketLabel('sales', nodeId)) }));
 }
 
 const loading = ref(false);
@@ -510,7 +510,7 @@ function lifecycleTabCount(key: SalesOrderLifecycle): number {
 
 function shipmentStateLabel(row: TableRow): string {
   const state = salesOrderShipmentStateOf(row);
-  return state === 'SHIPPED' ? '已出库' : state === 'PARTIAL' ? '部分出库' : '未出库';
+  return state === 'SHIPPED' ? t('sales.orders_list.text_64467b42acf7') : state === 'PARTIAL' ? t('sales.orders_list.text_1d53c5ee4419') : t('sales.orders_list.text_4fb381a37768');
 }
 
 function shipmentStateTagType(row: TableRow): 'success' | 'warning' | 'info' {
@@ -520,7 +520,7 @@ function shipmentStateTagType(row: TableRow): 'success' | 'warning' | 'info' {
 
 function paymentStateLabel(row: TableRow): string {
   const state = salesOrderPaymentStateOf(row);
-  return state === 'PAID' ? '已收款' : state === 'PARTIAL' ? '部分收款' : '未收款';
+  return state === 'PAID' ? t('sales.orders_list.text_47bdb46b0bb1') : state === 'PARTIAL' ? t('sales.orders_list.text_31751632667a') : t('sales.orders_list.text_a787653501cb');
 }
 
 function paymentStateTagType(row: TableRow): 'success' | 'warning' | 'info' {
@@ -534,10 +534,10 @@ function orderItemsFor(row: TableRow): TableRow[] {
 
 function productSummaryFor(row: TableRow): string {
   const items = orderItemsFor(row);
-  if (!items.length) return '暂无产品明细';
+  if (!items.length) return t('sales.orders_list.text_fdf8db7e9d24');
   const first = items[0];
-  const name = String(first.productName || first.productTypeName || first.productTypeId || '未命名产品');
-  return items.length === 1 ? name : `${name} 等 ${items.length} 项`;
+  const name = String(first.productName || first.productTypeName || first.productTypeId || t('sales.orders_list.text_ea97d46ea6fd'));
+  return items.length === 1 ? name : t('sales.orders_list.message_14e247e52b6e', { value1: String(name), value2: String(items.length) });
 }
 
 const openProductPopoverKey = ref('');
@@ -552,13 +552,13 @@ function hideProductPopover(row: TableRow): void {
 }
 
 function primaryActionLabel(row: TableRow): string {
-  if (!canWrite.value) return '查看详情';
+  if (!canWrite.value) return t('sales.orders_list.text_a748cc074f78');
   switch (salesOrderPrimaryActionOf(row)) {
-    case 'submit-review': return String(row.status || '').toUpperCase() === 'FINANCE_REJECTED' ? '重新提交' : '提交审核';
-    case 'view-review': return '查看审批';
-    case 'create-delivery': return '创建发货单';
-    case 'continue-delivery': return '继续履约';
-    default: return '查看详情';
+    case 'submit-review': return String(row.status || '').toUpperCase() === 'FINANCE_REJECTED' ? t('sales.orders_list.text_24130c41807c') : t('sales.orders_list.text_034829aca81d');
+    case 'view-review': return t('sales.orders_list.text_13c2799ecbdd');
+    case 'create-delivery': return t('sales.orders_list.text_ab39e50b7364');
+    case 'continue-delivery': return t('sales.orders_list.text_ed9ac0e53f0f');
+    default: return t('sales.orders_list.text_a748cc074f78');
   }
 }
 
@@ -664,7 +664,7 @@ async function handleContractUpload(options: { file: File }) {
     if (json.success && json.data) {
       form.value.contractFileUrl = json.data.url;
       form.value.contractFileName = json.data.fileName || options.file.name;
-      ElMessage.success(`合同上传成功: ${options.file.name}`);
+      ElMessage.success(t('sales.orders_list.message_2a497de7292c', { value1: String(options.file.name) }));
     } else {
       ElMessage.error(json.message || t('sales.orders_list.message_5c898f54a3b3'));
     }
@@ -805,12 +805,12 @@ const warehouseSelectOptions = computed(() => {
 });
 
 const productCategoryLabels: Record<string, string> = {
-  FINISHED_PRODUCT: '成品',
-  RAW_MATERIAL: '原料',
-  PACKAGING: '包材',
-  SEASONING: '调味料',
-  CUSTOMER_MATERIAL: '客供料',
-  CONTRACT_MANUFACTURING: '代工',
+  get FINISHED_PRODUCT() { return t('sales.orders_list.text_55bf161cae0a'); },
+  get RAW_MATERIAL() { return t('sales.orders_list.text_e63280c7ebcc'); },
+  get PACKAGING() { return t('sales.orders_list.text_1837b3d86062'); },
+  get SEASONING() { return t('sales.orders_list.text_7d2b76daa4c3'); },
+  get CUSTOMER_MATERIAL() { return t('sales.orders_list.text_ec84d8cba196'); },
+  get CONTRACT_MANUFACTURING() { return t('sales.orders_list.text_49b9e8d3b9ba'); },
 };
 
 function textPart(value: unknown): string {
@@ -828,7 +828,7 @@ function productOptionLabel(product: TableRow): string {
     textPart(product.name) || textPart(product.productName),
     // 规格串里的英文单位码翻成中文 —— 与 SKU 管理页同一条口径, 别一处翻一处不翻。
     displayProductSpecification(textPart(product.specification) || textPart(product.packageSpec)),
-    product.__isMaterial ? `物料·${textPart(product.category) || '未分类'}` : productCategoryLabel(product),
+    product.__isMaterial ? t('sales.orders_list.message_cebbb472f096', { value1: String(textPart(product.category) || t('sales.orders_list.text_54b89f901274')) }) : productCategoryLabel(product),
   ].filter(Boolean).join(' / ');
 }
 
@@ -906,30 +906,35 @@ const salespersonTouched = ref(false);
 // T130 Feature D6 — 下单数量列的 el-input-number ref 集合, 供 Tab 跨行跳转.
 const quantityRefs = ref<Array<{ focus: () => void } | null>>([]);
 
-const statusMap: Record<string, { text: string; type: string }> = {
-  DRAFT: { text: '草稿', type: 'info' },
-  CONFIRMED: { text: '已确认', type: '' },
-  PENDING_FINANCE_REVIEW: { text: '待 OA 审批', type: 'warning' },
-  FINANCE_APPROVED: { text: '审批已通过', type: 'success' },
-  FINANCE_REJECTED: { text: '审批已驳回', type: 'danger' },
-  PROCESSING: { text: '处理中', type: 'warning' },
-  PARTIAL_DELIVERED: { text: '部分发货', type: 'warning' },
-  COMPLETED: { text: '已完成', type: 'success' },
-  CANCELLED: { text: '已取消', type: 'danger' },
-  SHORT_CLOSED: { text: '短交结案', type: 'info' },
+const statusMap: Record<string, { labelKey: string; type: string }> = {
+  DRAFT: { labelKey: 'sales.orders_list.label_2a2fd29bd27a', type: 'info' },
+  CONFIRMED: { labelKey: 'sales.orders_list.label_d56a511f498f', type: '' },
+  PENDING_FINANCE_REVIEW: { labelKey: 'sales.orders_list.label_8c69abe78f72', type: 'warning' },
+  FINANCE_APPROVED: { labelKey: 'sales.orders_list.label_1e8bd5729cd8', type: 'success' },
+  FINANCE_REJECTED: { labelKey: 'sales.orders_list.label_cc58efa15041', type: 'danger' },
+  PROCESSING: { labelKey: 'sales.orders_list.label_694b71bc8013', type: 'warning' },
+  PARTIAL_DELIVERED: { labelKey: 'sales.orders_list.label_ec28c4c8704a', type: 'warning' },
+  COMPLETED: { labelKey: 'sales.orders_list.label_f28461bb49c8', type: 'success' },
+  CANCELLED: { labelKey: 'sales.orders_list.label_a37778f17c5f', type: 'danger' },
+  SHORT_CLOSED: { labelKey: 'sales.orders_list.label_458b3d69003c', type: 'info' },
 };
 
 const processingModeFilters = SALES_PROCESSING_MODE_OPTIONS.map(({ value, label }) => ({ value, text: label }));
 const materialSupplyModeFilters = MATERIAL_SUPPLY_MODE_OPTIONS.map(({ value, label }) => ({ value, text: label }));
 const invoiceStatusFilters = [
-  { value: 'NOT_INVOICED', text: '未开票' },
-  { value: 'PARTIAL_INVOICED', text: '部分开票' },
-  { value: 'FULLY_INVOICED', text: '已开票' },
+  { value: 'NOT_INVOICED', get text() { return t('sales.orders_list.text_199ce577ba63'); } },
+  { value: 'PARTIAL_INVOICED', get text() { return t('sales.orders_list.text_5e328cbfaf08'); } },
+  { value: 'FULLY_INVOICED', get text() { return t('sales.orders_list.text_6dcfa5deeb48'); } },
 ];
-const salesStatusFilters = Object.entries(statusMap).map(([value, config]) => ({
+const salesStatusFilters = computed(() => Object.entries(statusMap).map(([value, config]) => ({
   value,
-  text: config.text,
-}));
+  text: t(config.labelKey),
+})));
+
+function salesStatusLabel(status: string): string {
+  const key = statusMap[status]?.labelKey;
+  return key ? t(key) : '';
+}
 
 function filterSalesColumn(value: unknown, row: TableRow, column: { property?: string }): boolean {
   const property = column.property;
@@ -965,7 +970,7 @@ const PAYMENT_FILTER_ITEMS = computed<{ label: string; value: SalesOrderPaymentS
   { label: t('sales.orders_list.label_31751632667a'), value: 'PARTIAL' },
   { label: t('sales.orders_list.label_47bdb46b0bb1'), value: 'PAID' },
 ]);
-const PAGE_SIZE_ITEMS: { label: string; value: number }[] = [10, 20, 50].map((n) => ({ label: `${n} 条/页`, value: n }));
+const PAGE_SIZE_ITEMS = computed(() => [10, 20, 50].map((n) => ({ label: t('sales.orders_list.message_267bca123794', { value1: String(n) }), value: n })));
 const DELIVERY_METHOD_ITEMS = computed(() => [
   { label: t('sales.orders_list.label_a9f48dcc47d2'), value: 'LOGISTICS' },
   { label: t('sales.orders_list.label_06a9874bf767'), value: 'SELF_DELIVERY' },
@@ -982,7 +987,7 @@ const columnFilters = ref({ processingMode: 'all', materialSupplyMode: 'all', in
 const processingModeFilterItems = computed<SelectItem[]>(() => [{ label: t('sales.orders_list.label_bc42eb1fd3c0'), value: 'all' }, ...processingModeFilters.map((f) => ({ label: f.text, value: f.value }))]);
 const materialSupplyFilterItems = computed<SelectItem[]>(() => [{ label: t('sales.orders_list.label_4a26d97a1862'), value: 'all' }, ...materialSupplyModeFilters.map((f) => ({ label: f.text, value: f.value }))]);
 const invoiceStatusFilterItems = computed<SelectItem[]>(() => [{ label: t('sales.orders_list.label_656549bf3ef5'), value: 'all' }, ...invoiceStatusFilters.map((f) => ({ label: f.text, value: f.value }))]);
-const orderStatusFilterItems = computed<SelectItem[]>(() => [{ label: t('sales.orders_list.label_a283d9166be0'), value: 'all' }, ...salesStatusFilters.map((f) => ({ label: f.text, value: f.value }))]);
+const orderStatusFilterItems = computed<SelectItem[]>(() => [{ label: t('sales.orders_list.label_a283d9166be0'), value: 'all' }, ...salesStatusFilters.value.map((f) => ({ label: f.text, value: f.value }))]);
 const visibleRows = computed<TableRow[]>(() => {
   const f = columnFilters.value;
   return displayedTableData.value.filter((row) =>
@@ -1002,9 +1007,9 @@ function customerNameOf(row: TableRow): string {
 }
 function productDetailTitle(row: TableRow): string {
   const items = orderItemsFor(row);
-  if (!items.length) return '暂无产品明细';
+  if (!items.length) return t('sales.orders_list.text_fdf8db7e9d24');
   return items
-    .map((item) => `${item.productName || item.productTypeName || item.productTypeId || '未命名产品'} · ${Number(item.quantity || 0)} ${displayUnit(item.unit || '')}`)
+    .map((item) => `${item.productName || item.productTypeName || item.productTypeId || t('sales.orders_list.text_ea97d46ea6fd')} · ${Number(item.quantity || 0)} ${displayUnit(item.unit || '')}`)
     .join('\n');
 }
 function orderRowId(row: TableRow, index: number): string {
@@ -1012,9 +1017,9 @@ function orderRowId(row: TableRow, index: number): string {
 }
 
 const SORTABLE_COLUMN_LABELS: Record<string, string> = {
-  orderNumber: '订单编号', customer: '客户', processingMode: '加工方式', materialSupply: '物料供应', salesperson: '业务员',
-  orderDate: '下单日期', totalAmount: '总金额', shippingFee: '运费', discountAmount: '折扣', invoiceStatus: '开票状态',
-  commissionPreview: '提成(预估)', commissionRatePct: '提成率', status: '订单状态',
+  get orderNumber() { return t('sales.orders_list.text_fbcefbb4c11a'); }, get customer() { return t('sales.orders_list.text_ad4af312dbc2'); }, get processingMode() { return t('sales.orders_list.text_c0c2e0296560'); }, get materialSupply() { return t('sales.orders_list.text_f2ae9e6b4870'); }, get salesperson() { return t('sales.orders_list.text_5403222964c4'); },
+  get orderDate() { return t('sales.orders_list.text_c0fe7b93ff48'); }, get totalAmount() { return t('sales.orders_list.text_89ba45487097'); }, get shippingFee() { return t('sales.orders_list.text_03b328540b0c'); }, get discountAmount() { return t('sales.orders_list.text_ec11d9abcf5a'); }, get invoiceStatus() { return t('sales.orders_list.text_568d56759cba'); },
+  get commissionPreview() { return t('sales.orders_list.text_e10df11183f4'); }, get commissionRatePct() { return t('sales.orders_list.text_2597bfa1614b'); }, get status() { return t('sales.orders_list.text_dd27be078659'); },
 };
 const SORTABLE_COLUMN_IDS = Object.keys(SORTABLE_COLUMN_LABELS);
 const sorting = ref<{ id: string; desc: boolean }[]>([]);
@@ -1037,24 +1042,27 @@ const salesTableColumns = computed<TableColumn<TableRow>[]>(() => {
   const cols: (TableColumn<TableRow> | false)[] = [
     salesBatchMode.value && { id: 'select' },
     { id: 'expand' },
-    { id: 'orderNumber', accessorKey: 'orderNumber', header: '订单编号', sortingFn: sortText },
-    { id: 'customer', accessorFn: customerNameOf, header: '客户', sortingFn: sortText },
-    vis('productSummary') && { id: 'productSummary', header: '产品', enableSorting: false },
-    vis('processingMode') && { id: 'processingMode', accessorFn: (r) => processingModeLabel(r.processingMode), header: '加工方式', sortingFn: sortText },
-    vis('materialSupply') && { id: 'materialSupply', accessorFn: (r) => String(r.materialSupplyMode ?? ''), header: '物料供应', sortingFn: sortText },
-    vis('salesperson') && { id: 'salesperson', accessorKey: 'salesperson', header: '业务员', sortingFn: sortText },
-    vis('orderDate') && { id: 'orderDate', accessorKey: 'orderDate', header: '下单日期', sortingFn: sortText },
-    price && vis('totalAmount') && { id: 'totalAmount', accessorFn: (r) => (r.totalAmount == null ? null : Number(r.totalAmount)), header: '总金额', meta: R },
-    price && vis('shippingFee') && { id: 'shippingFee', accessorFn: (r) => Number(r.shippingFee || 0), header: '运费', meta: R },
-    price && vis('discountAmount') && { id: 'discountAmount', accessorFn: (r) => Number(r.discountAmount || 0), header: '折扣', meta: R },
-    vis('invoiceStatus') && { id: 'invoiceStatus', accessorFn: (r) => String(r.invoiceStatus ?? ''), header: '开票状态', sortingFn: sortText },
-    price && vis('commissionPreview') && { id: 'commissionPreview', accessorFn: (r) => (r.commissionPreview == null ? null : Number(r.commissionPreview)), header: '提成(预估)', meta: R },
-    price && vis('commissionRate') && { id: 'commissionRatePct', accessorFn: (r) => (r.commissionRatePct == null ? null : Number(r.commissionRatePct)), header: '提成率', meta: R },
-    { id: 'status', accessorFn: (r) => statusMap[String(r.status ?? '')]?.text ?? '', header: '订单状态', sortingFn: sortText },
-    { id: 'shipment', header: '出库状态', enableSorting: false },
-    { id: 'payment', header: '收款状态', enableSorting: false },
-    vis('attachments') && { id: 'attachments', header: '附件', enableSorting: false },
-    { id: 'actions', header: '下一步', enableSorting: false, meta: { class: { th: 'text-center', td: 'text-center' } } },
+    { id: 'orderNumber', accessorKey: 'orderNumber', header: t('sales.orders_list.text_fbcefbb4c11a'), sortingFn: sortText },
+    { id: 'customer', accessorFn: customerNameOf, header: t('sales.orders_list.text_ad4af312dbc2'), sortingFn: sortText },
+    vis('productSummary') && { id: 'productSummary', header: t('sales.orders_list.text_aea82737cc01'), enableSorting: false },
+    vis('processingMode') && { id: 'processingMode', accessorFn: (r) => processingModeLabel(r.processingMode), header: t('sales.orders_list.text_c0c2e0296560'), sortingFn: sortText },
+    vis('materialSupply') && { id: 'materialSupply', accessorFn: (r) => String(r.materialSupplyMode ?? ''), header: t('sales.orders_list.text_f2ae9e6b4870'), sortingFn: sortText },
+    vis('salesperson') && { id: 'salesperson', accessorKey: 'salesperson', header: t('sales.orders_list.text_5403222964c4'), sortingFn: sortText },
+    vis('orderDate') && { id: 'orderDate', accessorKey: 'orderDate', header: t('sales.orders_list.text_c0fe7b93ff48'), sortingFn: sortText },
+    price && vis('totalAmount') && { id: 'totalAmount', accessorFn: (r) => (r.totalAmount == null ? null : Number(r.totalAmount)), header: t('sales.orders_list.text_89ba45487097'), meta: R },
+    price && vis('shippingFee') && { id: 'shippingFee', accessorFn: (r) => Number(r.shippingFee || 0), header: t('sales.orders_list.text_03b328540b0c'), meta: R },
+    price && vis('discountAmount') && { id: 'discountAmount', accessorFn: (r) => Number(r.discountAmount || 0), header: t('sales.orders_list.text_ec11d9abcf5a'), meta: R },
+    vis('invoiceStatus') && { id: 'invoiceStatus', accessorFn: (r) => String(r.invoiceStatus ?? ''), header: t('sales.orders_list.text_568d56759cba'), sortingFn: sortText },
+    price && vis('commissionPreview') && { id: 'commissionPreview', accessorFn: (r) => (r.commissionPreview == null ? null : Number(r.commissionPreview)), header: t('sales.orders_list.text_e10df11183f4'), meta: R },
+    price && vis('commissionRate') && { id: 'commissionRatePct', accessorFn: (r) => (r.commissionRatePct == null ? null : Number(r.commissionRatePct)), header: t('sales.orders_list.text_2597bfa1614b'), meta: R },
+    { id: 'status', accessorFn: (r) => {
+      const key = statusMap[String(r.status ?? '')]?.labelKey;
+      return key ? zh(key) : '';
+    }, header: t('sales.orders_list.text_dd27be078659'), sortingFn: sortText },
+    { id: 'shipment', header: t('sales.orders_list.text_8773900415a5'), enableSorting: false },
+    { id: 'payment', header: t('sales.orders_list.text_935b420fa94c'), enableSorting: false },
+    vis('attachments') && { id: 'attachments', header: t('sales.orders_list.text_c7225dbf105e'), enableSorting: false },
+    { id: 'actions', header: t('sales.orders_list.text_acfc4e74a650'), enableSorting: false, meta: { class: { th: 'text-center', td: 'text-center' } } },
   ];
   return cols.filter((c): c is TableColumn<TableRow> => c !== false);
 });
@@ -1095,7 +1103,7 @@ async function loadGoldSummary() {
   const today = toDateString(new Date());
   const ranges: Array<{ start: string; end: string; label: string }> = [
     { start: `${year}-01-01`, end: today, label: `${year} YTD` },
-    { start: `${year - 1}-01-01`, end: `${year - 1}-12-31`, label: `${year - 1} 全年` },
+    { start: `${year - 1}-01-01`, end: `${year - 1}-12-31`, label: t('sales.orders_list.message_67b424bf0f79', { value1: String(year - 1) }) },
   ];
   for (const rng of ranges) {
     try {
@@ -1305,7 +1313,7 @@ async function loadPackagingSpecs(item: OrderItem, productId: string) {
     if (packagingRequestSequence.get(item) !== requestSequence
       || item.productTypeId !== productId) return;
     if (!response.success || !Array.isArray(response.data)) {
-      throw new Error(response.message || '包装规格加载失败');
+      throw new Error(response.message || t('sales.orders_list.text_a4726db2468e'));
     }
     item.packagingSpecs = response.data.filter((spec) => spec.active !== false);
     if (historicalSpec && !item.packagingSpecs.some((spec) => spec.id === historicalSpec.id)) {
@@ -1642,7 +1650,7 @@ async function handleCreate() {
     const err = e as { status?: number; message?: string; response?: { status?: number; data?: { message?: string; actionHint?: string } } };
     const status = err.status || err.response?.status;
     if (status === 409) {
-      const msg = err.message || err.response?.data?.message || '同客户/同日期/同明细已有订单 (5 分钟防重) — 请刷新列表查看, 或修改任意字段重试';
+      const msg = err.message || err.response?.data?.message || t('sales.orders_list.text_53c74e555244');
       ElMessage({
         message: msg,
         type: 'warning',
@@ -1673,11 +1681,11 @@ async function handleAction(orderId: string, action: string) {
   const a = map[action];
   if (!a) return;
   try {
-    await ElMessageBox.confirm(`确认${a.label}此${label('salesOrder')}？`, t('sales.orders_list.message_eb3355268f3b'));
+    await ElMessageBox.confirm(t('sales.orders_list.message_a92ec2e3a0ac', { value1: String(a.label), value2: String(label('salesOrder')) }), t('sales.orders_list.message_eb3355268f3b'));
     const res = await post(a.url);
-    if (res.success) { ElMessage.success(`${a.label}成功`); loadData(); }
-    else { ElMessage.error(res.message || `${a.label}失败`); }
-  } catch (error) { if (error !== 'cancel') ElMessage.error(`${a.label}失败`); }
+    if (res.success) { ElMessage.success(t('sales.orders_list.message_b0512b6d34b3', { value1: String(a.label) })); loadData(); }
+    else { ElMessage.error(res.message || t('sales.orders_list.message_4e76f5cc2546', { value1: String(a.label) })); }
+  } catch (error) { if (error !== 'cancel') ElMessage.error(t('sales.orders_list.message_4e76f5cc2546', { value1: String(a.label) })); }
 }
 
 // ==================== T131 提交 OA 审批（链式）+ 多选批量 ====================
@@ -1707,15 +1715,15 @@ function responseOrderStatus(response: unknown): string {
 }
 
 function outcomeMessage(orderNumber: string, outcome: SubmitOutcome): string {
-  if (outcome === 'auto_approved') return `订单 ${orderNumber} 已按当前 OA 规则自动通过`;
-  if (outcome === 'pending_review') return `订单 ${orderNumber} 已进入 OA 审批`;
-  return `订单 ${orderNumber} 已提交 OA 审批`;
+  if (outcome === 'auto_approved') return t('sales.orders_list.message_064d1ef78b5a', { value1: String(orderNumber) });
+  if (outcome === 'pending_review') return t('sales.orders_list.message_086ea55b2eec', { value1: String(orderNumber) });
+  return t('sales.orders_list.message_1d142b54eb5a', { value1: String(orderNumber) });
 }
 
 function approvalDecisionHint(row: TableRow): string {
   const amount = Number(row.totalAmount || 0);
   const safeAmount = Number.isFinite(amount) ? amount : 0;
-  return `订单金额：${formatAmount(safeAmount)}。系统将按当前已发布的销售订单 OA 规则自动路由；提交后可在个人 OA 查看实际节点和处理人。`;
+  return t('sales.orders_list.message_459db5feb242', { value1: String(formatAmount(safeAmount)) });
 }
 
 /** 取后端错误信息 (api-response-handling: error.response.data.message). */
@@ -1739,7 +1747,7 @@ async function submitOrderForFinanceReview(
     const confirmRes = await post(`/${factoryId.value}/sales/orders/${orderId}/confirm`);
     if (!confirmRes?.success) {
       // confirm 失败 → 订单仍 DRAFT, 当彻底失败抛出.
-      throw new Error(confirmRes?.message || '确认订单失败');
+      throw new Error(confirmRes?.message || t('sales.orders_list.text_1027ae5dd1ac'));
     }
     const confirmedStatus = responseOrderStatus(confirmRes);
     if (confirmedStatus === 'PENDING_FINANCE_REVIEW') return 'pending_review';
@@ -1748,7 +1756,7 @@ async function submitOrderForFinanceReview(
     try {
       const submitRes = await post(`/${factoryId.value}/sales/orders/${orderId}/submit-for-review`);
       if (!submitRes?.success) {
-        throw new Error(submitRes?.message || '提交审核失败');
+        throw new Error(submitRes?.message || t('sales.orders_list.text_c20a9fd71a2a'));
       }
       const submittedStatus = responseOrderStatus(submitRes);
       if (submittedStatus === 'PENDING_FINANCE_REVIEW') return 'pending_review';
@@ -1756,7 +1764,7 @@ async function submitOrderForFinanceReview(
       return 'success';
     } catch (e) {
       // confirm OK 但 submit 失败 → 订单现为 CONFIRMED, 可恢复. 标 confirmed_only.
-      const err = new Error(extractErrMessage(e, '提交审核失败')) as Error & { confirmedOnly?: boolean };
+      const err = new Error(extractErrMessage(e, t('sales.orders_list.text_c20a9fd71a2a'))) as Error & { confirmedOnly?: boolean };
       err.confirmedOnly = true;
       throw err;
     }
@@ -1764,7 +1772,7 @@ async function submitOrderForFinanceReview(
   // 非 DRAFT (CONFIRMED / FINANCE_REJECTED) — 单次.
   const res = await post(`/${factoryId.value}/sales/orders/${orderId}/submit-for-review`);
   if (!res?.success) {
-    throw new Error(res?.message || '提交审核失败');
+    throw new Error(res?.message || t('sales.orders_list.text_c20a9fd71a2a'));
   }
   const submittedStatus = responseOrderStatus(res);
   if (submittedStatus === 'PENDING_FINANCE_REVIEW') return 'pending_review';
@@ -1781,8 +1789,8 @@ async function handleSubmitForReviewRow(row: TableRow): Promise<void> {
   if (submittingIds.value.has(orderId)) return; // 防重复点击
   // 确认框只陈述后端已发布 OA 规则会接管，不在前端预测阈值分支。
   const confirmMsg = fromDraft
-    ? `确认提交销售订单 ${orderNumber} 并进入 OA 路由？\n\n${approvalDecisionHint(row)}`
-    : `确认将销售订单 ${orderNumber} 重新提交 OA 审批？\n\n${approvalDecisionHint(row)}`;
+    ? t('sales.orders_list.message_09433f59b9a4', { value1: String(orderNumber), value2: String(approvalDecisionHint(row)) })
+    : t('sales.orders_list.message_60dd62822c60', { value1: String(orderNumber), value2: String(approvalDecisionHint(row)) });
   try {
     await ElMessageBox.confirm(confirmMsg, t('sales.orders_list.message_207dc7a06c50'), {
       confirmButtonText: t('sales.orders_list.confirmbuttontext_ae83498038a9'),
@@ -1802,14 +1810,14 @@ async function handleSubmitForReviewRow(row: TableRow): Promise<void> {
     if (err.confirmedOnly) {
       // 链式部分失败 — sticky toast 明示"已确认但提审失败", 引导对已确认行重试.
       ElMessage({
-        message: `订单 ${orderNumber} 已确认，但提交审核失败：${err.message} — 请对「已确认」行重试提审`,
+        message: t('sales.orders_list.message_24e9dc972e27', { value1: String(orderNumber), value2: String(err.message) }),
         type: 'error',
         duration: 0,
         showClose: true,
       });
     } else {
       // confirm 本身失败 (订单仍 DRAFT) — 标准错误 toast.
-      ElMessage({ message: `订单 ${orderNumber} 提交失败：${err.message}`, type: 'error', duration: 0, showClose: true });
+      ElMessage({ message: t('sales.orders_list.message_260a4c57136c', { value1: String(orderNumber), value2: String(err.message) }), type: 'error', duration: 0, showClose: true });
     }
     await loadData();
   } finally {
@@ -1821,17 +1829,17 @@ async function handleSubmitForReviewRow(row: TableRow): Promise<void> {
 // TODO(v2): 若批量规模常 >10, 改后端批量端点减少 N 次往返.
 
 /** 弹批量确认框, 列前 5 个订单号 + "等共 N 条". 返回 true=确认 / false=取消. */
-async function confirmBatch(actionLabel: string, rows: TableRow[]): Promise<boolean> {
+async function confirmBatch(actionLabel: string, rows: TableRow[], shouldShowApprovalPreview = false): Promise<boolean> {
   const nums = rows.map((r) => String(r.orderNumber || r.id || ''));
   const preview = nums.slice(0, 5).join('、');
-  const tail = nums.length > 5 ? ` 等共 ${nums.length} 条` : ` 共 ${nums.length} 条`;
-  const shouldShowApprovalPreview = actionLabel.includes('审批');
   const approvalPreview = shouldShowApprovalPreview
-    ? '\n\n系统将逐单按当前已发布的销售订单 OA 规则自动路由；提交后可在个人 OA 查看每张订单的实际节点和处理人。'
+    ? t('sales.orders_list.text_bbc6a3fa5d2c')
     : '';
   try {
-    await ElMessageBox.confirm(`确认对 ${preview}${tail} 执行「${actionLabel}」？${approvalPreview}`, `批量${actionLabel}`, {
-      confirmButtonText: shouldShowApprovalPreview ? '提交并判定' : '执行',
+    await ElMessageBox.confirm(t(nums.length > 5 ? 'sales.orders_list.message_c2480a7ef8e2' : 'sales.orders_list.message_b9c122dc6023', {
+      value1: preview, value2: nums.length, value3: actionLabel, value4: approvalPreview,
+    }), t('sales.orders_list.message_6c9d3fd7967e', { value1: String(actionLabel) }), {
+      confirmButtonText: shouldShowApprovalPreview ? t('sales.orders_list.text_ae83498038a9') : t('sales.orders_list.text_32c8d373afe0'),
       cancelButtonText: t('sales.orders_list.cancelbuttontext_2cd0f3be8738'),
       type: 'warning',
     });
@@ -1848,7 +1856,7 @@ async function handleBatchSubmitForReview(): Promise<void> {
     ElMessage.warning(t('sales.orders_list.message_3fecd052fffd'));
     return;
   }
-  if (!(await confirmBatch('提交审批判定', eligible))) return;
+  if (!(await confirmBatch(t('sales.orders_list.text_207dc7a06c50'), eligible, true))) return;
   batchLoading.value = true;
   try {
     const results = await Promise.allSettled(
@@ -1877,15 +1885,14 @@ async function handleBatchSubmitForReview(): Promise<void> {
           confirmedOnly++;
         } else {
           failed++;
-          failedList.push(`${orderNumber}: ${err?.message || '提交失败'}`);
+          failedList.push(`${orderNumber}: ${err?.message || t('sales.orders_list.text_1440c7e23865')}`);
         }
       }
     }
-    let msg = `已完成提审 ${success} 条；已确认待提审 ${confirmedOnly} 条（可对「已确认」行重试）；失败 ${failed} 条。`;
-    msg = `已提交 ${success} 条；进入 OA 审批 ${pendingReview} 条；按 OA 规则自动通过 ${autoApproved} 条；已确认待重试 ${confirmedOnly} 条；失败 ${failed} 条。`;
-    if (confirmedOnly > 0) {
-      msg += '已确认订单可直接「提交 OA 审批」重试，无需重走确认。';
-    }
+    const msg = t('sales.orders_list.message_22e65c7ab9c7', {
+      value1: success, value2: pendingReview, value3: autoApproved, value4: confirmedOnly,
+      value5: failed, value6: confirmedOnly > 0 ? t('sales.orders_list.text_fba3d1f55d97') : '',
+    });
     showSingletonNotification({
       title: t('sales.orders_list.title_60e304b796ea'),
       message: msg,
@@ -1910,7 +1917,7 @@ async function runBatchSimple(
 ): Promise<void> {
   const eligible = selectedRows.value.filter((r) => eligibleStatuses.includes(String(r.status || '')));
   if (eligible.length === 0) {
-    ElMessage.warning(`选中订单中没有可${actionLabel}的`);
+    ElMessage.warning(t('sales.orders_list.message_600efce7f17d', { value1: String(actionLabel) }));
     return;
   }
   if (!(await confirmBatch(actionLabel, eligible))) return;
@@ -1926,12 +1933,12 @@ async function runBatchSimple(
       if (res.status === 'fulfilled') success++;
       else {
         failed++;
-        failedList.push(`${orderNumber}: ${extractErrMessage(res.reason, actionLabel + '失败')}`);
+        failedList.push(`${orderNumber}: ${extractErrMessage(res.reason, t('sales.orders_list.message_4e76f5cc2546', { value1: actionLabel }))}`);
       }
     }
     showSingletonNotification({
-      title: `批量${actionLabel}结果`,
-      message: `成功 ${success} 条，失败 ${failed} 条。`,
+      title: t('sales.orders_list.message_1e80a34dfd86', { value1: String(actionLabel) }),
+      message: t('sales.orders_list.message_ac9a04424eda', { value1: String(success), value2: String(failed) }),
       type: failed > 0 ? 'warning' : 'success',
       duration: 0,
     });
@@ -1946,9 +1953,9 @@ async function runBatchSimple(
 }
 
 async function handleBatchConfirm(): Promise<void> {
-  await runBatchSimple('确认', BATCH_CONFIRM_STATUSES, async (row) => {
+  await runBatchSimple(t('sales.orders_list.text_36f33adaf094'), BATCH_CONFIRM_STATUSES, async (row) => {
     const res = await post(`/${factoryId.value}/sales/orders/${row.id}/confirm`);
-    if (!res?.success) throw new Error(res?.message || '确认失败');
+    if (!res?.success) throw new Error(res?.message || t('sales.orders_list.text_c33f6fccc13f'));
   });
 }
 
@@ -1971,7 +1978,14 @@ const cancelSubmitting = ref(false);
 const pendingCancelIds = ref<string[]>([]);
 const cancelReasonCode = ref('');
 const cancelReasonOther = ref('');
-const CANCEL_REASONS = ['客户撤单', '原料缺货', '质量问题', '排程冲突', '价格分歧', '其他'];
+const CANCEL_REASONS = computed(() => [
+  { label: t('sales.orders_list.label_ca6c3519dc81'), value: '客户撤单' },
+  { label: t('sales.orders_list.label_cfc2a6ce9529'), value: '原料缺货' },
+  { label: t('sales.orders_list.label_0f22786cfc73'), value: '质量问题' },
+  { label: t('sales.orders_list.label_5dceecd8b1ae'), value: '排程冲突' },
+  { label: t('sales.orders_list.label_9557ae0d4262'), value: '价格分歧' },
+  { label: t('sales.orders_list.label_d2909f1647e7'), value: '其他' },
+]);
 
 function openCancelDialog(ids: string[]) {
   pendingCancelIds.value = ids;
@@ -2016,14 +2030,14 @@ async function submitCancel(): Promise<void> {
       const results = await Promise.allSettled(
         ids.map((id) =>
           post(`/${factoryId.value}/sales/orders/${id}/cancel`, undefined, { params: { reason } })
-            .then((res) => { if (!res?.success) throw new Error(res?.message || '取消失败'); })
+            .then((res) => { if (!res?.success) throw new Error(res?.message || t('sales.orders_list.text_2a5d88777b6f')); })
         )
       );
       const success = results.filter((r) => r.status === 'fulfilled').length;
       const failed = results.length - success;
       showSingletonNotification({
         title: t('sales.orders_list.title_ba0edd4f8dea'),
-        message: `成功 ${success} 条，失败 ${failed} 条。`,
+        message: t('sales.orders_list.message_ac9a04424eda', { value1: String(success), value2: String(failed) }),
         type: failed > 0 ? 'warning' : 'success',
         duration: failed > 0 ? 0 : 4500,
       });
@@ -2036,9 +2050,9 @@ async function submitCancel(): Promise<void> {
 }
 
 async function handleBatchDelete(): Promise<void> {
-  await runBatchSimple('删除', BATCH_DELETE_STATUSES, async (row) => {
+  await runBatchSimple(t('sales.orders_list.text_2f9daa828907'), BATCH_DELETE_STATUSES, async (row) => {
     const res = await del(`/${factoryId.value}/sales/orders/${row.id}`);
-    if (!res?.success) throw new Error(res?.message || '删除失败');
+    if (!res?.success) throw new Error(res?.message || t('sales.orders_list.text_c228558cf257'));
   });
 }
 
@@ -2290,8 +2304,8 @@ function handleAiFill(params: TableRow) {
   const customerResolution = resolveReferenceByName(customerName, customers.value);
   if (customerResolution.status !== 'MATCHED') {
     ElMessage.warning(customerResolution.status === 'AMBIGUOUS'
-      ? `客户“${customerName}”匹配到多个候选，请明确名称`
-      : `未找到客户“${customerName}”，请先维护客户档案`);
+      ? t('sales.orders_list.message_83045d784aa0', { value1: String(customerName) })
+      : t('sales.orders_list.message_5542c62ee6cc', { value1: String(customerName) }));
     return;
   }
   form.value.customerId = customerResolution.id;
@@ -2311,7 +2325,7 @@ function handleAiFill(params: TableRow) {
       // AI 填表也必须认得, 否则「能选」与「AI 能填」两套口径必然漂。
       const productResolution = resolveReferenceByName(prodName, sellableOptions.value);
       if (productResolution.status !== 'MATCHED') {
-        throw new Error(`产品“${prodName}”${productResolution.status === 'AMBIGUOUS' ? '匹配到多个候选' : '未找到'}`);
+        throw new Error(t('sales.orders_list.message_08c7a9238b69', { value1: String(prodName), value2: String(productResolution.status === 'AMBIGUOUS' ? t('sales.orders_list.text_cfc46d6a621a') : t('sales.orders_list.text_12129b289261')) }));
       }
       // 🔒 2026-09-02: AI 从对话里抽出的"单价 X 元"跟人手填时是同一件事 —— 操作员说的是
       // 含税报价 (裁定原话:"一般…都是含税报价…他填的指的是含税报价")。AiEntryDrawer 的
@@ -2402,8 +2416,7 @@ async function submitQuickDelivery() {
             // Q3: 子单建成但有行没自动分配批次 (如规格不一致要确认换算) —— 原因原样告诉用户, 并指到能确认的地方
             onAllocationNotices: (notices) => ElMessage({
               type: 'warning',
-              message: `子发运单已创建，下面这些行没有自动分配批次：\n${allocationNoticeLines(notices).join('\n')}\n`
-                + '请打开这张销售订单的详情，在「发货记录」里点「分配批次」确认换算。',
+              message: t('sales.orders_list.message_369610134837', { value1: allocationNoticeLines(notices).join('\n') }),
               duration: 0,
               showClose: true,
             }),
@@ -2520,10 +2533,10 @@ function handleMergePurchase() {
       @ai-trigger="aiEntryVisible = true"
     />
     <ConceptDisambiguationAlert
-      here-name="销售订单"
-      here="客户向我们下的订单（出货方向、应收账款）"
-      other-name="采购管理 → 采购订单"
-      other="我们向供应商下的订单（进货方向、应付账款）"
+      :here-name="t('sales.orders_list.here_name_68bd4b5a1bf2')"
+      :here="t('sales.orders_list.here_984991874bac')"
+      :other-name="t('sales.orders_list.other_name_345ec89a5b18')"
+      :other="t('sales.orders_list.other_85e23e977064')"
       other-path="/procurement/orders"
     />
     <section class="cs-card page-card">
@@ -2570,7 +2583,7 @@ function handleMergePurchase() {
         <UButton icon="i-lucide-search" @click="loadData">{{ t('sales.orders_list.action_44ce7ae909bb') }}</UButton>
         <UButton color="neutral" variant="outline" icon="i-lucide-rotate-ccw" @click="handleRefresh">{{ t('sales.orders_list.action_cb5d682bac3d') }}</UButton>
         <UBadge v-if="statusFilter" color="neutral" variant="soft" class="status-filter-badge">
-          {{ t('sales.orders_list.text_5b23502e5684') }}{{ statusMap[statusFilter]?.text || t('sales.orders_list.text_ec0d9bdb00a4') }}
+          {{ t('sales.orders_list.text_5b23502e5684') }}{{ salesStatusLabel(statusFilter) || t('sales.orders_list.text_ec0d9bdb00a4') }}
           <UButton color="neutral" variant="link" size="xs" icon="i-lucide-x" :aria-label="t('sales.orders_list.aria_label_75e2f41719b1')" @click="statusFilter = ''; loadData()" />
         </UBadge>
         <UButton
@@ -2586,7 +2599,7 @@ function handleMergePurchase() {
           v-model="salesVisibleColumns"
           :columns="salesColumnOptions"
           :max="6"
-          fixed-summary="订单编号、客户、状态和操作固定显示"
+          :fixed-summary="t('sales.orders_list.fixed_summary_440ded9d327c')"
           @reset="resetSalesColumns"
         />
         <!-- U-VIEW-1 view-mode switcher (Sprint 4 Wave 2 Chat L) -->
@@ -2684,7 +2697,7 @@ function handleMergePurchase() {
           <UCheckbox :model-value="allSelectableChecked" :disabled="!selectableRows.length" :aria-label="t('sales.orders_list.aria_label_e0df56954a71')" @update:model-value="toggleAllSelectable(!!$event)" />
         </template>
         <template #select-cell="{ row }">
-          <UCheckbox :model-value="isRowChecked(row.original)" :disabled="!canSelectRow(row.original)" :aria-label="`选择订单 ${row.original.orderNumber || ''}`" @update:model-value="toggleRowChecked(row.original, !!$event)" />
+          <UCheckbox :model-value="isRowChecked(row.original)" :disabled="!canSelectRow(row.original)" :aria-label="t('sales.orders_list.message_bc216a7ab73b', { value1: String(row.original.orderNumber || '') })" @update:model-value="toggleRowChecked(row.original, !!$event)" />
         </template>
         <template #expand-cell="{ row }">
           <UButton color="neutral" variant="ghost" size="xs" :icon="row.getIsExpanded() ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'" :aria-label="row.getIsExpanded() ? t('sales.orders_list.aria_label_6f482e798651') : t('sales.orders_list.aria_label_c431df9d83c3')" data-testid="sales-order-expand" @click="row.toggleExpanded()" />
@@ -2724,7 +2737,7 @@ function handleMergePurchase() {
         <template #productSummary-header><span>{{ t('sales.orders_list.text_aea82737cc01') }}</span></template>
         <template #productSummary-cell="{ row }">
           <!-- 完整明细放 title (原生提示, 不用 UTooltip: 它未包 UApp 会整页渲染失败) -->
-          <span class="product-summary-trigger" tabindex="0" role="note" :aria-label="`${row.original.orderNumber || ''}的完整产品明细`" :title="productDetailTitle(row.original)">{{ productSummaryFor(row.original) }}</span>
+          <span class="product-summary-trigger" tabindex="0" role="note" :aria-label="t('sales.orders_list.message_c60e47926fe1', { value1: String(row.original.orderNumber || '') })" :title="productDetailTitle(row.original)">{{ productSummaryFor(row.original) }}</span>
         </template>
         <template #processingMode-cell="{ row }">{{ processingModeLabel(row.original.processingMode) }}</template>
         <template #materialSupply-cell="{ row }">
@@ -2768,7 +2781,7 @@ function handleMergePurchase() {
           <span v-else class="price-masked">—</span>
         </template>
         <template #status-cell="{ row }">
-          <UBadge :color="orderStatusColor(row.original.status)" variant="soft">{{ statusMap[row.original.status]?.text || t('sales.orders_list.text_ec0d9bdb00a4') }}</UBadge>
+          <UBadge :color="orderStatusColor(row.original.status)" variant="soft">{{ salesStatusLabel(String(row.original.status || '')) || t('sales.orders_list.text_ec0d9bdb00a4') }}</UBadge>
         </template>
         <template #shipment-cell="{ row }">
           <UBadge :color="badgeColor(shipmentStateTagType(row.original))" variant="soft">{{ shipmentStateLabel(row.original) }}</UBadge>
@@ -2796,7 +2809,7 @@ function handleMergePurchase() {
             <UButton variant="link" size="xs" @click="goDetail(row.original.id)">{{ t('sales.orders_list.action_979a332955c8') }}</UButton>
             <RowActionMenu
               :actions="rowActionsFor(row.original)"
-              button-label="更多"
+              :button-label="t('sales.orders_list.button_label_38844b135cf7')"
               @action-click="(id: string) => handleRowActionClick(id, row.original)"
               @ai-trigger="() => openAiForRow(row.original)"
             />
@@ -2903,7 +2916,7 @@ function handleMergePurchase() {
     </UModal>
 
     <!-- 新建/编辑订单: 高密度行内编辑明细 + Element 专有子组件 (CanvasDynamicFields / OrderDeliveryDatePicker / el-upload), 整弹层保留 Element, 不与 Nuxt UI 混用 -->
-    <CompatDialog v-model="dialogVisible" :title="editingOrderId ? `编辑${label('salesOrder')}` : `新建${label('salesOrder')}`" width="80%" destroy-on-close>
+    <CompatDialog v-model="dialogVisible" :title="editingOrderId ? t('sales.orders_list.message_93a2783e87f7', { value1: String(label('salesOrder')) }) : t('sales.orders_list.message_ad089d7024b4', { value1: String(label('salesOrder')) })" width="80%" destroy-on-close>
       <CompatAlert
         v-if="createOptionsLoading && !editingOrderId"
         class="create-options-loading"
@@ -2997,7 +3010,7 @@ function handleMergePurchase() {
                     <CompatOption
                       v-for="material in suppliedMaterialOptions"
                       :key="material.id"
-                      :label="`${material.name} (${material.code || '无编码'}) · ${suppliedMaterialCategory(material)}`"
+                      :label="`${material.name} (${material.code || t('sales.orders_list.text_c9b09ed0e611')}) · ${suppliedMaterialCategory(material)}`"
                       :value="String(material.id)"
                     />
                   </CompatSelect>
@@ -3161,7 +3174,7 @@ function handleMergePurchase() {
             />
             <CompatTooltip
               v-if="item.contractPriceHint"
-              :content="`${item.contractPriceHint.source === 'CUSTOMER' ? '协议价' : '全局价'} 含税¥${contractHintTaxIncludedPrice(item).toFixed(2)} (未税¥${item.contractPriceHint.price}) · ${item.contractPriceHint.priceListName}${item.contractPriceHint.source === 'CUSTOMER' ? ' · 已自动应用' : ' · 点击采用'}`"
+              :content="t(item.contractPriceHint.source === 'CUSTOMER' ? 'sales.orders_list.message_fffd65c87dec' : 'sales.orders_list.message_cf92fead5bb8', { value1: contractHintTaxIncludedPrice(item).toFixed(2), value2: item.contractPriceHint.price, value3: item.contractPriceHint.priceListName })"
               placement="top"
             >
               <CompatTag
@@ -3176,7 +3189,7 @@ function handleMergePurchase() {
             </CompatTooltip>
             <CompatTooltip
               v-if="item.priceMemoryHint"
-              :content="`上次成交 含税¥${priceMemoryHintTaxIncludedPrice(item).toFixed(2)} (未税¥${item.priceMemoryHint.unitPrice}) · ${item.priceMemoryHint.orderDate} · ${item.priceMemoryHint.sourceOrderNumber} · 点击采用`"
+              :content="t('sales.orders_list.message_4893b98f72f4', { value1: priceMemoryHintTaxIncludedPrice(item).toFixed(2), value2: item.priceMemoryHint.unitPrice, value3: item.priceMemoryHint.orderDate, value4: item.priceMemoryHint.sourceOrderNumber })"
               placement="top"
             >
               <UBadge
@@ -3280,14 +3293,14 @@ function handleMergePurchase() {
       v-model="mergePurchaseVisible"
       :factory-id="factoryId"
       :sales-orders="mergePurchaseSos"
-      @created="(poId: string) => { ElMessage.success(`合并采购单已创建 — 可在采购管理查看 (ID: ${poId})`); loadData(); }"
+      @created="(poId: string) => { ElMessage.success(t('sales.orders_list.message_b1905278797f', { value1: String(poId) })); loadData(); }"
     />
 
     <!-- PR #861: per-row operation log timeline (replaces the disabled "审计" chip). -->
     <AuditLogDrawer
       v-model:visible="auditDrawerVisible"
       entity-type="SalesOrder"
-      entity-type-label="销售订单"
+      :entity-type-label="t('sales.orders_list.entity_type_label_68bd4b5a1bf2')"
       :entity-id="auditEntityId"
       :entity-label="auditEntityLabel"
     />
@@ -3297,7 +3310,7 @@ function handleMergePurchase() {
       v-model:visible="forwardDialogVisible"
       :factory-id="factoryId"
       entity-type="SalesOrder"
-      entity-type-label="销售订单"
+      :entity-type-label="t('sales.orders_list.entity_type_label_68bd4b5a1bf2')"
       :entity-id="forwardEntityId"
       :entity-label="forwardEntityLabel"
     />
@@ -3322,7 +3335,7 @@ function handleMergePurchase() {
     <!-- E-FP-2 取消原因采集 dialog (fool-proof Rule 3): 标准原因 dropdown + "其他"展 textarea -->
     <UModal
       v-model:open="cancelDialogVisible"
-      :title="pendingCancelIds.length > 1 ? `批量取消 ${pendingCancelIds.length} 个销售订单` : t('sales.orders_list.title_9c9665fe6a57')"
+      :title="pendingCancelIds.length > 1 ? t('sales.orders_list.message_feef83aa8067', { value1: String(pendingCancelIds.length) }) : t('sales.orders_list.title_9c9665fe6a57')"
       :description="t('sales.orders_list.description_50d0d183fe01')"
       :ui="{ content: 'max-w-[480px]', description: 'sr-only', footer: 'justify-end' }"
     >
@@ -3336,7 +3349,7 @@ function handleMergePurchase() {
             :title="t('sales.orders_list.title_bcb9d8266a0f')"
           />
           <UFormField :label="t('sales.orders_list.label_b73005b16d22')" required>
-            <USelectMenu v-model="cancelReasonCode" :items="CANCEL_REASONS" :search-input="false" :placeholder="t('sales.orders_list.placeholder_59e5542fcb33')" class="w-full" />
+            <USelectMenu v-model="cancelReasonCode" :items="CANCEL_REASONS" value-key="value" :search-input="false" :placeholder="t('sales.orders_list.placeholder_59e5542fcb33')" class="w-full" />
           </UFormField>
           <UFormField v-if="cancelReasonCode === '其他'" :label="t('sales.orders_list.label_6f3ebd2d3e87')" required>
             <UTextarea v-model="cancelReasonOther" :rows="2" :placeholder="t('sales.orders_list.placeholder_f8f660b70738')" :maxlength="200" class="w-full" />

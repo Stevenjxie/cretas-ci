@@ -1,3 +1,6 @@
+import { useT } from '@/i18n-pilot/useT';
+const { t: localize } = useT();
+
 /**
  * Warehouse code → LEGACY hardcoded fallback label. NOT the source of truth.
  *
@@ -28,8 +31,8 @@
  */
 export function warehouseDisplayLabel(code: string | null | undefined): string {
   if (!code) return '-';
-  if (code === 'WH-WKS') return '线边仓';
-  if (code === 'WH-LOG') return '总仓';
+  if (code === 'WH-WKS') return localize('warehouse.warehouse.text_fa4c1e6fb53d');
+  if (code === 'WH-LOG') return localize('warehouse.warehouse.text_864b9e5ce575');
   return code; // fallback: surface raw code (forward-compat for future warehouse types)
 }
 
@@ -54,8 +57,8 @@ export function warehouseDisplayName(
   code: string | null | undefined,
 ): string {
   if (name) return name;
-  if (code === 'WH-WKS') return '线边仓';
-  if (code === 'WH-LOG') return '总仓';
+  if (code === 'WH-WKS') return localize('warehouse.warehouse.text_fa4c1e6fb53d');
+  if (code === 'WH-LOG') return localize('warehouse.warehouse.text_864b9e5ce575');
   if (code) return code;
   return '-';
 }
@@ -103,17 +106,17 @@ export type WarehouseTypeBadge = {
 };
 
 const WAREHOUSE_TYPE_BADGE_MAP: Record<string, WarehouseTypeBadge> = {
-  RAW:       { label: '原料仓', color: '#005EA8', textColor: '#FFFFFF' },
-  WIP:       { label: '生产仓', color: '#714800', textColor: '#FFFFFF' },
-  FINISHED:  { label: '生产仓', color: '#714800', textColor: '#FFFFFF' },
-  LINESIDE:  { label: '生产仓', color: '#714800', textColor: '#FFFFFF' },
-  OUTSOURCE: { label: '外仓',   color: '#4B5563', textColor: '#FFFFFF' },
-  TRANSFER:  { label: '外仓',   color: '#4B5563', textColor: '#FFFFFF' },
-  SALTED:    { label: '盐化仓', color: '#176B3A', textColor: '#FFFFFF' },
-  RETURNS:   { label: '退货仓', color: '#9D211C', textColor: '#FFFFFF' },
-  SCRAP:     { label: '报废仓', color: '#9D211C', textColor: '#FFFFFF' },
-  TEMP:      { label: '临时仓', color: '#4B5563', textColor: '#FFFFFF' },
-  QC:        { label: '质检仓', color: '#6521A7', textColor: '#FFFFFF' },
+  RAW:       { get label() { return localize('warehouse.warehouse.label_986158fb6281'); }, color: '#005EA8', textColor: '#FFFFFF' },
+  WIP:       { get label() { return localize('warehouse.warehouse.label_1011898d3e46'); }, color: '#714800', textColor: '#FFFFFF' },
+  FINISHED:  { get label() { return localize('warehouse.warehouse.label_1011898d3e46'); }, color: '#714800', textColor: '#FFFFFF' },
+  LINESIDE:  { get label() { return localize('warehouse.warehouse.label_1011898d3e46'); }, color: '#714800', textColor: '#FFFFFF' },
+  OUTSOURCE: { get label() { return localize('warehouse.warehouse.label_717b21894843'); },   color: '#4B5563', textColor: '#FFFFFF' },
+  TRANSFER:  { get label() { return localize('warehouse.warehouse.label_717b21894843'); },   color: '#4B5563', textColor: '#FFFFFF' },
+  SALTED:    { get label() { return localize('warehouse.warehouse.label_72c21039cfbd'); }, color: '#176B3A', textColor: '#FFFFFF' },
+  RETURNS:   { get label() { return localize('warehouse.warehouse.label_af07669fb2a4'); }, color: '#9D211C', textColor: '#FFFFFF' },
+  SCRAP:     { get label() { return localize('warehouse.warehouse.label_725031e4b89a'); }, color: '#9D211C', textColor: '#FFFFFF' },
+  TEMP:      { get label() { return localize('warehouse.warehouse.label_6542432be9f4'); }, color: '#4B5563', textColor: '#FFFFFF' },
+  QC:        { get label() { return localize('warehouse.warehouse.label_70bd27d499f4'); }, color: '#6521A7', textColor: '#FFFFFF' },
 };
 
 export function warehouseTypeBadge(type: string | null | undefined): WarehouseTypeBadge | null {

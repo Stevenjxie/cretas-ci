@@ -1,11 +1,12 @@
 import { readFileSync } from 'node:fs';
+import { sourceWithChinese } from '@/i18n-pilot/sourceForTests';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-const source = readFileSync(
+const source = sourceWithChinese(readFileSync(
   resolve(process.cwd(), 'src/views/production/components/processSheet/ProcessDataTable.vue'),
   'utf8',
-);
+));
 
 /**
  * 「表头加了、数据格没加」是本仓最高频的 bug 形状，而 ProcessDataTable.vue 同时维护

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
 /**
  * ReferenceSelector — 远程搜索下拉组件
  * 用于 reference 类型字段，支持远程搜索 + 分页加载
@@ -6,6 +7,8 @@
 import { ref, watch, onMounted } from 'vue'
 import request from '@/api/request'
 import { useAuthStore } from '@/store/modules/auth'
+
+const { t: localize } = useT();
 
 interface ReferenceConfig {
   entity: string
@@ -315,7 +318,7 @@ defineExpose({ search, handleChange, fetchById, emitProjectFields })
     :remote-method="search"
     :loading="loading"
     :disabled="disabled"
-    :placeholder="placeholder || '请选择'"
+    :placeholder="placeholder || localize('common.referenceselector.placeholder_da590a8fe3ce')"
     clearable
     @change="handleChange"
     style="width: 100%"

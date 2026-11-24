@@ -1,9 +1,12 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
 /**
  * DynamicArrayEditor — JSON 数组行内编辑器
  * 用于 json_array 类型字段 (如 extraFees)
  */
 import { computed } from 'vue'
+
+const { t: localize } = useT();
 
 interface ItemField {
   code: string
@@ -89,9 +92,9 @@ function updateField(rowIndex: number, fieldCode: string, value: unknown) {
           />
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="60" v-if="!disabled">
+      <el-table-column :label="localize('common.dynamicarrayeditor.label_ed31fbb483ee')" width="60" v-if="!disabled">
         <template #default="{ $index }">
-          <el-button type="danger" link size="small" @click="removeRow($index)">删除</el-button>
+          <el-button type="danger" link size="small" @click="removeRow($index)">{{ localize('common.dynamicarrayeditor.text_2f9daa828907') }}</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -103,7 +106,7 @@ function updateField(rowIndex: number, fieldCode: string, value: unknown) {
       style="margin-top: 8px"
       @click="addRow"
     >
-      + 添加行
+      {{ localize('common.dynamicarrayeditor.text_a27f5e856e12') }}
     </el-button>
   </div>
 </template>

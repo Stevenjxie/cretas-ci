@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { useT } from '@/i18n-pilot/useT';
 
 /**
  * 报工行必须把**真实工序名**存下来 —— 否则总览表只能显示「工序N」。
@@ -56,6 +57,8 @@ describe('报工行的 processName 持久化', () => {
     it('父组件确实把真名传下来了 —— 否则改了也还是 null', () => {
         expect(code(sheet)).toContain(':process-label="proc.label"');
         // proc.label 的兜底仍保留「工序N」: 后端没给名字时不编造, 只是退化显示
-        expect(code(sheet)).toContain('proc.processName || `工序${proc.processOrder}`');
+        const fallbackKey = code(sheet).match(/label: proc\.processName \|\| zh\('([^']+)', \{ order: proc\.processOrder \}\)/)?.[1];
+        expect(fallbackKey).toBeDefined();
+        expect(useT().zh(fallbackKey!, { order: 2 })).toBe('工序2');
     });
 });

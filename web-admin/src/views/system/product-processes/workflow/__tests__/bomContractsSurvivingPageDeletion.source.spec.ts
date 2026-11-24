@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { sourceWithChinese } from '@/i18n-pilot/sourceForTests';
+import { sourceWithInterpolatedChinese } from '@/i18n/__tests__/sourceWithInterpolatedChinese';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -21,7 +21,7 @@ import { describe, expect, it } from 'vitest';
  */
 const readSource = (path: string) => readFileSync(resolve(process.cwd(), path), 'utf8');
 
-const materialTypeSource = sourceWithChinese(readSource('src/views/warehouse/material-types/list.vue'));
+const materialTypeSource = sourceWithInterpolatedChinese(readSource('src/views/warehouse/material-types/list.vue'));
 const routerSource = readSource('src/router/index.ts');
 const bomCostDtoSource = readSource(
   '../backend/java/cretas-api/src/main/java/com/cretas/aims/dto/bom/BomCostSummaryDTO.java',

@@ -1,4 +1,7 @@
 <script setup lang="ts" generic="T extends Record<string, any>">
+import { useT } from '@/i18n-pilot/useT';
+const { t: localize } = useT();
+
 /**
  * U-VIEW-1 — grid view (responsive card layout, 2-4 cards per row).
  * Used as a presentational fallback for any list using ViewModeSwitcher.
@@ -15,7 +18,7 @@ defineProps<{
 </script>
 
 <template>
-  <div v-if="!rows.length" class="grid-view-empty">{{ emptyText ?? '暂无数据' }}</div>
+  <div v-if="!rows.length" class="grid-view-empty">{{ emptyText ?? localize('common.gridview.text_497c85690c4c') }}</div>
   <div v-else class="grid-view">
     <el-card
       v-for="row in rows"

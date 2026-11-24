@@ -2,7 +2,7 @@
   <div class="attachment-list">
     <el-skeleton v-if="loading" :rows="2" animated />
     <el-alert v-else-if="error" :title="error" type="error" :closable="false" />
-    <el-empty v-else-if="list.length === 0" :description="emptyText ?? '暂无附件'" :image-size="60" />
+    <el-empty v-else-if="list.length === 0" :description="emptyText ?? localize('common.attachmentlist.description_099b0fedd0eb')" :image-size="60" />
     <div v-else class="att-grid">
       <el-card
         v-for="att in list"
@@ -39,7 +39,7 @@
           </div>
           <!-- readonly 时只展示、不给删除入口。⛔ 默认仍是可删 (prop 缺省 = undefined =
                falsy), 所以既有三个调用点里没显式传 readonly 的行为一个字都没变。 -->
-          <el-button v-if="!readonly" text :icon="Delete" @click="handleDelete(att)" aria-label="删除附件" />
+          <el-button v-if="!readonly" text :icon="Delete" @click="handleDelete(att)" :aria-label="localize('common.attachmentlist.aria_label_c49eb9a278d3')" />
         </div>
       </el-card>
     </div>
@@ -47,6 +47,7 @@
 </template>
 
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
 import { ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { Delete } from '@element-plus/icons-vue';
@@ -57,6 +58,8 @@ import {
   type AttachmentEntityType,
   type AttachmentFileCategory,
 } from '@/api/attachment';
+
+const { t: localize } = useT();
 
 interface Props {
   entityType: AttachmentEntityType;
@@ -108,7 +111,7 @@ async function load(): Promise<void> {
     //   (b) API 调用失败 (网络/权限/服务) → 红色 alert
     list.value = [];
     emit('countChange', 0);   // 加载失败时按「没有附件」处理 —— 宁可挡住也别放行没凭证的入库
-    const msg = e instanceof Error ? e.message : '加载附件失败';
+    const msg = e instanceof Error ? e.message : localize('common.attachmentlist.text_d60dd47457f7');
     const isAuthIssue = /未登录|登录态|绑定工厂|factoryId/i.test(msg);
     if (isAuthIssue) {
       error.value = null; // 走 el-empty 暂无附件
@@ -138,19 +141,19 @@ function open(att: Attachment): void {
 
 async function handleDelete(att: Attachment): Promise<void> {
   try {
-    await ElMessageBox.confirm(`确定删除附件 "${att.fileName}" ?`, '确认', {
-      confirmButtonText: '删除',
-      cancelButtonText: '取消',
+    await ElMessageBox.confirm(localize('common.attachmentlist.text_d75067974d87', { name: att.fileName }), localize('common.attachmentlist.text_36f33adaf094'), {
+      confirmButtonText: localize('common.attachmentlist.text_2f9daa828907'),
+      cancelButtonText: localize('common.attachmentlist.text_2cd0f3be8738'),
       type: 'warning',
     });
     await deleteAttachment(att.id, props.factoryId);
     list.value = list.value.filter((x) => x.id !== att.id);
     emit('countChange', list.value.length);
     emit('deleted', att);
-    ElMessage.success('已删除');
+    ElMessage.success(localize('common.attachmentlist.text_077a6d37719a'));
   } catch (e: unknown) {
     if (e === 'cancel') return;
-    const msg = e instanceof Error ? e.message : '删除失败';
+    const msg = e instanceof Error ? e.message : localize('common.attachmentlist.text_c228558cf257');
     ElMessage.error(msg);
   }
 }

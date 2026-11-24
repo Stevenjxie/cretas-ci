@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
 // PR #861 (Sprint 4 Wave 2 follow-up) — entity-scoped operation log viewer.
 //
 // Right-side drawer rendering Spring Page<OperationLog> as an el-timeline.
@@ -17,6 +18,8 @@
 import { ref, watch, computed } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
 import { listOperationLogs, type OperationLog } from '@/api/auditLog';
+
+const { t: localize } = useT();
 
 const props = defineProps<{
   visible: boolean;
@@ -49,7 +52,7 @@ const drawerVisible = computed({
 
 const header = computed(() => {
   const t = props.entityTypeLabel || props.entityType;
-  return props.entityLabel ? `操作记录 — ${t} #${props.entityLabel}` : `操作记录 — ${t}`;
+  return props.entityLabel ? localize('common.auditlogdrawer.text_f746d0260df0', { type: t, label: props.entityLabel }) : localize('common.auditlogdrawer.text_b309d912e1e3', { type: t });
 });
 
 async function loadLogs(): Promise<void> {
@@ -123,12 +126,12 @@ function actionTagType(action: string): 'success' | 'warning' | 'danger' | 'info
 
 function actionLabel(action: string): string {
   const map: Record<string, string> = {
-    CREATE: '新建',
-    UPDATE: '修改',
-    DELETE: '删除',
-    EXPORT: '导出',
-    IMPORT: '导入',
-    OTHER: '其他',
+    get CREATE() { return localize('common.auditlogdrawer.create_50ef2f4cf6a4'); },
+    get UPDATE() { return localize('common.auditlogdrawer.update_37090f456516'); },
+    get DELETE() { return localize('common.auditlogdrawer.delete_2f9daa828907'); },
+    get EXPORT() { return localize('common.auditlogdrawer.export_76420433f22d'); },
+    get IMPORT() { return localize('common.auditlogdrawer.import_576d81bb0631'); },
+    get OTHER() { return localize('common.auditlogdrawer.other_d2909f1647e7'); },
   };
   return map[action] || action;
 }
@@ -148,7 +151,7 @@ function formatTime(ts?: string | null): string {
 }
 
 function prettyJson(v: unknown): string {
-  if (v == null) return '(空)';
+  if (v == null) return localize('common.auditlogdrawer.text_98057319c712');
   try {
     return JSON.stringify(v, null, 2);
   } catch {
@@ -168,7 +171,7 @@ function prettyJson(v: unknown): string {
     <div v-loading="loading" class="audit-drawer-body">
       <el-empty
         v-if="!loading && logs.length === 0"
-        description="暂无操作记录"
+        :description="localize('common.auditlogdrawer.description_68c16d82a9bf')"
       />
       <el-timeline v-else>
         <el-timeline-item
@@ -182,14 +185,14 @@ function prettyJson(v: unknown): string {
             <el-tag :type="actionTagType(log.action)" size="small" effect="plain">
               {{ actionLabel(log.action) }}
             </el-tag>
-            <span class="audit-entry-user">{{ log.username || '系统' }}</span>
+            <span class="audit-entry-user">{{ log.username || localize('common.auditlogdrawer.text_5b50d7c4b595') }}</span>
             <span v-if="log.ipAddress" class="audit-entry-meta">IP {{ log.ipAddress }}</span>
-            <span v-if="log.elapsedMs != null" class="audit-entry-meta">耗时 {{ log.elapsedMs }}ms</span>
-            <el-tag v-if="!log.success" type="danger" size="small">失败</el-tag>
+            <span v-if="log.elapsedMs != null" class="audit-entry-meta">{{ localize('common.auditlogdrawer.text_d791c3c7f186', { time: log.elapsedMs }) }}</span>
+            <el-tag v-if="!log.success" type="danger" size="small">{{ localize('common.auditlogdrawer.text_28384d7afd2e') }}</el-tag>
           </div>
           <div v-if="log.summary" class="audit-entry-summary">{{ log.summary }}</div>
           <div v-if="log.errorMessage" class="audit-entry-error">
-            <el-text type="danger" size="small">错误: {{ log.errorMessage }}</el-text>
+            <el-text type="danger" size="small">{{ localize('common.auditlogdrawer.text_32339ecc684f', { message: log.errorMessage }) }}</el-text>
           </div>
           <div class="audit-entry-actions">
             <el-button
@@ -197,17 +200,17 @@ function prettyJson(v: unknown): string {
               link
               size="small"
               @click="toggleExpand(log.id)"
-            >{{ isExpanded(log.id) ? '收起详情' : '查看变更详情' }}</el-button>
+            >{{ isExpanded(log.id) ? localize('common.auditlogdrawer.text_0ae7312510f4') : localize('common.auditlogdrawer.text_a1de55a134c4') }}</el-button>
           </div>
           <div v-if="isExpanded(log.id)" class="audit-entry-detail">
             <el-collapse>
-              <el-collapse-item v-if="log.diff && log.diff.length" title="字段变更" name="diff">
+              <el-collapse-item v-if="log.diff && log.diff.length" :title="localize('common.auditlogdrawer.title_4f8aab5c69d6')" name="diff">
                 <pre class="audit-json">{{ prettyJson(log.diff) }}</pre>
               </el-collapse-item>
-              <el-collapse-item v-if="log.oldValue" title="变更前快照" name="old">
+              <el-collapse-item v-if="log.oldValue" :title="localize('common.auditlogdrawer.title_c04d74ce1437')" name="old">
                 <pre class="audit-json">{{ prettyJson(log.oldValue) }}</pre>
               </el-collapse-item>
-              <el-collapse-item v-if="log.newValue" title="变更后快照" name="new">
+              <el-collapse-item v-if="log.newValue" :title="localize('common.auditlogdrawer.title_7cf4d3c614d3')" name="new">
                 <pre class="audit-json">{{ prettyJson(log.newValue) }}</pre>
               </el-collapse-item>
             </el-collapse>

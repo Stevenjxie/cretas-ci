@@ -47,9 +47,9 @@ const loading = ref(false);
 const loadError = ref('');
 
 const STATUS_LABEL: Record<BomPriceProposalStatus, string> = {
-  PENDING: '待审批',
-  APPROVED: '已批准',
-  REJECTED: '已驳回',
+  get PENDING() { return t('production.bom_priceadjustmentlist.text_dcb49342a5e5'); },
+  get APPROVED() { return t('production.bom_priceadjustmentlist.text_b42cb548c1d4'); },
+  get REJECTED() { return t('production.bom_priceadjustmentlist.text_4dbcdec8693b'); },
 };
 const STATUS_TAG: Record<BomPriceProposalStatus, 'warning' | 'success' | 'info'> = {
   PENDING: 'warning',
@@ -57,8 +57,8 @@ const STATUS_TAG: Record<BomPriceProposalStatus, 'warning' | 'success' | 'info'>
   REJECTED: 'info',
 };
 const SOURCE_LABEL: Record<string, string> = {
-  PURCHASE_RECEIVE: '采购收货',
-  MANUAL_CHECK: '手动核价',
+  get PURCHASE_RECEIVE() { return t('production.bom_priceadjustmentlist.text_e96a90b5c95c'); },
+  get MANUAL_CHECK() { return t('production.bom_priceadjustmentlist.text_cbcd8c9b8373'); },
 };
 
 function money(value?: number | null): string {
@@ -91,13 +91,13 @@ async function loadData() {
     } else {
       rows.value = [];
       total.value = 0;
-      loadError.value = res.message || '加载调价建议失败';
+      loadError.value = res.message || t('production.bom_priceadjustmentlist.text_5f99a641730a');
     }
   } catch (e) {
     rows.value = [];
     total.value = 0;
     const err = e as { message?: string } | undefined;
-    loadError.value = err?.message || '加载调价建议失败';
+    loadError.value = err?.message || t('production.bom_priceadjustmentlist.text_5f99a641730a');
   } finally {
     loading.value = false;
   }
@@ -136,9 +136,13 @@ async function handleApprove(row: BomPriceProposal) {
   if (!canApprove.value || row.status !== 'PENDING' || !currentUserId.value || !priceVisible(row)) return;
   try {
     await ElMessageBox.confirm(
-      `把配方行单价从 ${money(row.currentUnitPrice)} 改为 ${money(row.proposedUnitPrice)}（${percent(row.deltaPercent)}），`
-        + `影响 ${row.affectedProductCount} 个产品的标准成本。`,
-      `批准调价 — ${subject(row)}`,
+      t('production.bom_priceadjustmentlist.confirm_message_46fd4dec1f32', {
+        value1: money(row.currentUnitPrice),
+        value2: money(row.proposedUnitPrice),
+        value3: percent(row.deltaPercent),
+        value4: row.affectedProductCount,
+      }),
+      t('production.bom_priceadjustmentlist.text_c604aaac32d9', { value1: String(subject(row)) }),
       { type: 'warning', confirmButtonText: t('production.bom_priceadjustmentlist.confirmbuttontext_38034be43042'), cancelButtonText: t('production.bom_priceadjustmentlist.cancelbuttontext_2cd0f3be8738') },
     );
     await approveBomPriceProposal(factoryId.value, row.id, {
@@ -160,12 +164,12 @@ async function handleApprove(row: BomPriceProposal) {
 }
 
 // ---------------------------------------------------------------- 驳回 (原因必填, 标准原因 + 其他)
-const REJECT_REASONS = [
-  '供应商临时涨价，预计下批回落',
-  '收货单价录入有误',
-  '暂不调整配方标准成本',
-  '其他',
-] as const;
+const rejectReasons = computed(() => [
+  { value: '供应商临时涨价，预计下批回落', label: t('production.bom_priceadjustmentlist.reject_reason_ffdb0a356af9') },
+  { value: '收货单价录入有误', label: t('production.bom_priceadjustmentlist.reject_reason_f1a66bc81726') },
+  { value: '暂不调整配方标准成本', label: t('production.bom_priceadjustmentlist.reject_reason_d28102601361') },
+  { value: '其他', label: t('production.bom_priceadjustmentlist.reject_reason_d2909f1647e7') },
+]);
 const rejectOpen = ref(false);
 const rejectTarget = ref<BomPriceProposal | null>(null);
 const rejectChoice = ref('');
@@ -295,7 +299,7 @@ async function submitReject() {
       />
     </UCard>
 
-    <CompatDrawer v-model="detailOpen" :title="detail ? `调价建议 — ${subject(detail)}` : t('production.bom_priceadjustmentlist.title_6a74e40610b0')" size="440px">
+    <CompatDrawer v-model="detailOpen" :title="detail ? t('production.bom_priceadjustmentlist.text_2dafc759dcb0', { value1: String(subject(detail)) }) : t('production.bom_priceadjustmentlist.title_6a74e40610b0')" size="440px">
       <CompatDescriptions v-if="detail" :column="1" border data-testid="bpa-detail">
         <CompatDescriptionsItem :label="t('production.bom_priceadjustmentlist.label_6320b4a8722a')">{{ STATUS_LABEL[detail.status] || detail.status }}</CompatDescriptionsItem>
         <CompatDescriptionsItem :label="t('production.bom_priceadjustmentlist.label_6446454e8e36')">{{ detail.materialName || detail.materialTypeId }}</CompatDescriptionsItem>
@@ -325,7 +329,7 @@ async function submitReject() {
 
     <CompatDialog
       v-model="rejectOpen"
-      :title="rejectTarget ? `驳回调价 — ${subject(rejectTarget)}` : t('production.bom_priceadjustmentlist.title_9270b869888d')"
+      :title="rejectTarget ? t('production.bom_priceadjustmentlist.text_1dc337ace5d8', { value1: String(subject(rejectTarget)) }) : t('production.bom_priceadjustmentlist.title_9270b869888d')"
       width="480px"
       data-testid="bpa-reject-dialog"
     >
@@ -335,7 +339,7 @@ async function submitReject() {
       <CompatForm label-position="top">
         <CompatFormItem :label="t('production.bom_priceadjustmentlist.label_36a933aee61f')" required>
           <CompatSelect v-model="rejectChoice" :placeholder="t('production.bom_priceadjustmentlist.placeholder_d35fe2412948')" style="width: 100%" data-testid="bpa-reject-reason">
-            <CompatOption v-for="r in REJECT_REASONS" :key="r" :label="r" :value="r" />
+            <CompatOption v-for="r in rejectReasons" :key="r.value" :label="r.label" :value="r.value" />
           </CompatSelect>
         </CompatFormItem>
         <CompatFormItem v-if="rejectChoice === '其他'" :label="t('production.bom_priceadjustmentlist.label_f52e08403996')" required>

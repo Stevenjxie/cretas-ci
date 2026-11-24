@@ -8,9 +8,13 @@
  * 添加新字段只需在 entityFieldConfigs.ts 的数组中增加一行配置。
  */
 import { computed } from 'vue'
+import { useT } from '@/i18n-pilot/useT';
+
 import type { FieldConfig, EntityFieldGroup } from '@/config/entityFieldConfigs'
 import { groupFields } from '@/config/entityFieldConfigs'
 import { formatAmount } from '@/utils/tableFormatters'
+
+const { t } = useT();
 
 const props = withDefaults(defineProps<{
   fields: FieldConfig[]
@@ -49,7 +53,7 @@ function isFieldReadonly(field: FieldConfig): boolean {
 function displayValue(field: FieldConfig): string {
   const val = getFieldValue(field.key)
   if (val == null || val === '') return '-'
-  if (field.type === 'boolean') return val ? '是' : '否'
+  if (field.type === 'boolean') return val ? t('common.dynamic_entity_form.boolean_b5141d3d19e9') : t('common.dynamic_entity_form.boolean_0c70665b6eb6')
   if (field.type === 'select' && field.options) {
     const opt = field.options.find(o => o.value === String(val))
     return opt ? opt.label : String(val)
@@ -81,7 +85,7 @@ function displayValue(field: FieldConfig): string {
               <el-input
                 v-if="field.type === 'text'"
                 :model-value="getFieldValue(field.key) as string"
-                :placeholder="field.placeholder || `请输入${field.label}`"
+                :placeholder="field.placeholder || t('common.dynamic_entity_form.placeholder_41f13dc233ea', { label: field.label })"
                 @update:model-value="updateField(field.key, $event)"
               />
 
@@ -91,7 +95,7 @@ function displayValue(field: FieldConfig): string {
                 type="textarea"
                 :rows="3"
                 :model-value="getFieldValue(field.key) as string"
-                :placeholder="field.placeholder || `请输入${field.label}`"
+                :placeholder="field.placeholder || t('common.dynamic_entity_form.placeholder_41f13dc233ea', { label: field.label })"
                 @update:model-value="updateField(field.key, $event)"
               />
 
@@ -109,7 +113,7 @@ function displayValue(field: FieldConfig): string {
               <el-input
                 v-else-if="field.type === 'decimal'"
                 :model-value="getFieldValue(field.key) as string"
-                :placeholder="field.placeholder || `请输入${field.label}`"
+                :placeholder="field.placeholder || t('common.dynamic_entity_form.placeholder_41f13dc233ea', { label: field.label })"
                 @update:model-value="updateField(field.key, $event)"
               >
                 <template #suffix v-if="field.suffix">{{ field.suffix }}</template>
@@ -119,7 +123,7 @@ function displayValue(field: FieldConfig): string {
               <el-select
                 v-else-if="field.type === 'select'"
                 :model-value="getFieldValue(field.key) as string"
-                :placeholder="field.placeholder || `请选择${field.label}`"
+                :placeholder="field.placeholder || t('common.dynamic_entity_form.placeholder_196a456b688a', { label: field.label })"
                 clearable
                 filterable
                 :allow-create="field.allowCreate"
@@ -140,7 +144,7 @@ function displayValue(field: FieldConfig): string {
                 :model-value="getFieldValue(field.key) as string"
                 type="date"
                 value-format="YYYY-MM-DD"
-                :placeholder="field.placeholder || `选择${field.label}`"
+                :placeholder="field.placeholder || t('common.dynamic_entity_form.placeholder_a6625ea5110c', { label: field.label })"
                 style="width: 100%"
                 @update:model-value="updateField(field.key, $event)"
               />
@@ -151,7 +155,7 @@ function displayValue(field: FieldConfig): string {
                 :model-value="getFieldValue(field.key) as string"
                 type="datetime"
                 value-format="YYYY-MM-DDTHH:mm:ss"
-                :placeholder="field.placeholder || `选择${field.label}`"
+                :placeholder="field.placeholder || t('common.dynamic_entity_form.placeholder_a6625ea5110c', { label: field.label })"
                 style="width: 100%"
                 @update:model-value="updateField(field.key, $event)"
               />
@@ -167,7 +171,7 @@ function displayValue(field: FieldConfig): string {
               <el-input
                 v-else-if="field.type === 'image'"
                 :model-value="getFieldValue(field.key) as string"
-                placeholder="图片URL"
+                :placeholder="t('common.dynamic_entity_form.image_placeholder_1c953c43b826')"
                 @update:model-value="updateField(field.key, $event)"
               />
             </el-form-item>

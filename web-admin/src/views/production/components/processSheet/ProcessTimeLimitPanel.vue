@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 /**
  * 缺口 14 工序时限: 这道工序可选来源还能放多久, 以及登记解冻 / 冷藏。
  * 这里只显示和登记; 能不能投料由后端在保存时判定 (409 原话由请求拦截器常驻提示)。
@@ -83,7 +85,7 @@ async function runMark(row: ProcessTimeLimitStatus, action: () => Promise<void>)
   try {
     await action();
   } catch (e) {
-    handleCatchError(e, '登记失败，请重试');
+    handleCatchError(e, t('production.process_time_limit_panel.text_fc43cdb977a5'));
   } finally {
     busyKey.value = null;
     await reload();
@@ -91,12 +93,12 @@ async function runMark(row: ProcessTimeLimitStatus, action: () => Promise<void>)
 }
 
 async function startThaw(row: ProcessTimeLimitStatus): Promise<void> {
-  const batch = row.batchNumber ?? '这批料';
+  const batch = row.batchNumber ?? t('production.process_time_limit_panel.text_5a4dd048e270');
   try {
     await ElMessageBox.confirm(
-      `从现在开始算解冻时间，登记后不能改。`,
-      `开始解冻 — ${batch}`,
-      { type: 'warning', confirmButtonText: '开始解冻', cancelButtonText: '取消' },
+      t('production.process_time_limit_panel.text_0e510524d5e5'),
+      t('production.process_time_limit_panel.text_d1962a964276', { value1: String(batch) }),
+      { type: 'warning', confirmButtonText: t('production.process_time_limit_panel.text_8ef1e6841871'), cancelButtonText: t('production.process_time_limit_panel.text_2cd0f3be8738') },
     );
   } catch {
     return;
@@ -113,18 +115,22 @@ const backfillRow = ref<ProcessTimeLimitStatus | null>(null);
 const backfillAt = ref<string>('');
 const backfillReason = ref('');
 /** 防呆 Rule 3: 常用原因可选, 也允许直接输入。 */
-const BACKFILL_REASONS = ['开始解冻时忘了当场登记', '交接班漏登', '设备或网络故障当时登记不了'];
+const backfillReasons = computed(() => [
+  { value: '开始解冻时忘了当场登记', label: t('production.process_time_limit_panel.backfill_reason_858985e30328') },
+  { value: '交接班漏登', label: t('production.process_time_limit_panel.backfill_reason_5d1800ee3d52') },
+  { value: '设备或网络故障当时登记不了', label: t('production.process_time_limit_panel.backfill_reason_2e53b08bd363') },
+]);
 const backfillVisible = computed({
   get: () => backfillRow.value !== null,
   set: (open: boolean) => { if (!open) backfillRow.value = null; },
 });
 const backfillDisabledReason = computed(() => {
-  if (!backfillAt.value) return '请选择实际开始解冻的时间';
+  if (!backfillAt.value) return t('production.process_time_limit_panel.text_b5d726d4c713');
   // 补登时间是工厂本地时间 (东八区, 与后端 LocalDateTime 同口径), ⛔ 不用 new Date(字符串) 按浏览器时区解析
   const at = parseBackendTime(backfillAt.value);
-  if (at === null) return '请选择实际开始解冻的时间';
-  if (at > Date.now()) return '开始时间不能晚于现在';
-  if (!backfillReason.value.trim()) return '请填写补登原因';
+  if (at === null) return t('production.process_time_limit_panel.text_b5d726d4c713');
+  if (at > Date.now()) return t('production.process_time_limit_panel.text_87c577d88a96');
+  if (!backfillReason.value.trim()) return t('production.process_time_limit_panel.text_88f3c932a3bc');
   return '';
 });
 
@@ -191,22 +197,22 @@ defineExpose({ reload });
     v-if="rows.length > 0 || loadFailed || ownershipNotice"
     class="time-limit-panel"
     data-testid="process-time-limit-panel"
-    aria-label="工序时限"
+    :aria-label="t('production.process_time_limit_panel.aria_label_1b86fde19db3')"
   >
     <div class="time-limit-title">
-      <strong>工序时限</strong>
-      <span class="time-limit-sub">倒计时仅供参考，能不能投料以保存时系统判定为准</span>
+      <strong>{{ t('production.process_time_limit_panel.text_1b86fde19db3') }}</strong>
+      <span class="time-limit-sub">{{ t('production.process_time_limit_panel.text_ef16a7e8249f') }}</span>
     </div>
     <p v-if="loadFailed" class="time-limit-failed" data-testid="time-limit-load-failed">
-      时限状态没读到，保存时系统仍会判定。
-      <el-button link type="primary" size="small" @click="reload">重新读取</el-button>
+      {{ t('production.process_time_limit_panel.text_fb4247eb23a8') }}
+      <el-button link type="primary" size="small" @click="reload">{{ t('production.process_time_limit_panel.text_df7392cc96be') }}</el-button>
     </p>
     <p v-if="ownershipNotice" class="time-limit-owner-notice" data-testid="time-limit-owner-notice">
       {{ ownershipNotice }}
     </p>
     <table v-if="rows.length > 0" class="time-limit-table">
       <thead>
-        <tr><th>批次</th><th>状态</th><th>时间</th><th>说明</th><th>操作</th></tr>
+        <tr><th>{{ t('production.process_time_limit_panel.text_620226469b1a') }}</th><th>{{ t('production.process_time_limit_panel.text_6320b4a8722a') }}</th><th>{{ t('production.process_time_limit_panel.text_8b6ff498515b') }}</th><th>{{ t('production.process_time_limit_panel.text_4262c45dc797') }}</th><th>{{ t('production.process_time_limit_panel.text_ed31fbb483ee') }}</th></tr>
       </thead>
       <tbody>
         <tr v-for="row in rows" :key="rowKey(row)" data-testid="time-limit-row">
@@ -221,10 +227,10 @@ defineExpose({ reload });
             <div v-if="row.reason">{{ row.reason }}</div>
             <div v-if="hasPartialExpiry(row)" data-testid="time-limit-partial">
               <template v-if="timeLimitBlocks(row)">
-                可领 {{ qty(row.drawableQuantity, row) }}，已超时 {{ qty(row.expiredQuantity, row) }}
+                {{ t('production.process_time_limit_panel.time_partial_04ad46b71ab6', { available: qty(row.drawableQuantity, row), expired: qty(row.expiredQuantity, row) }) }}
               </template>
               <template v-else>
-                未超时 {{ qty(row.drawableQuantity, row) }}，已超时 {{ qty(row.expiredQuantity, row) }}（本厂只警告，都能投料）
+                {{ t('production.process_time_limit_panel.time_partial_warning_3cbae6fbbd35', { available: qty(row.drawableQuantity, row), expired: qty(row.expiredQuantity, row) }) }}
               </template>
             </div>
           </td>
@@ -236,7 +242,7 @@ defineExpose({ reload });
               :loading="busyKey === rowKey(row)"
               data-testid="time-limit-start-thaw"
               @click="startThaw(row)"
-            >开始解冻</el-button>
+            >{{ t('production.process_time_limit_panel.text_8ef1e6841871') }}</el-button>
             <el-button
               v-if="row.state === 'START_MISSING'"
               size="small"
@@ -245,14 +251,14 @@ defineExpose({ reload });
               :disabled="busyKey === rowKey(row)"
               data-testid="time-limit-backfill-thaw"
               @click="openBackfill(row)"
-            >补登实际开始时间</el-button>
+            >{{ t('production.process_time_limit_panel.text_6592a931c851') }}</el-button>
             <el-button
               v-if="canPause(row)"
               size="small"
               :loading="busyKey === rowKey(row)"
               data-testid="time-limit-start-cold"
               @click="startCold(row)"
-            >开始冷藏</el-button>
+            >{{ t('production.process_time_limit_panel.text_419b2a922a89') }}</el-button>
             <el-button
               v-if="row.paused && row.pauseMarkId != null"
               size="small"
@@ -260,57 +266,57 @@ defineExpose({ reload });
               :loading="busyKey === rowKey(row)"
               data-testid="time-limit-end-cold"
               @click="endCold(row)"
-            >结束冷藏</el-button>
+            >{{ t('production.process_time_limit_panel.text_b0cfec1f9f6f') }}</el-button>
           </td>
         </tr>
       </tbody>
     </table>
       <el-dialog
       v-model="backfillVisible"
-      :title="`补登开始解冻 — ${backfillRow?.batchNumber ?? '这批料'}`"
+      :title="t('production.process_time_limit_panel.backfill_title_d4110b24e997', { value1: backfillRow?.batchNumber ?? t('production.process_time_limit_panel.fallback_batch_5a4dd048e270') })"
       width="420px"
       append-to-body
       data-testid="time-limit-backfill-dialog"
     >
       <p class="time-limit-backfill-tip">
-        早于现在开始解冻却没当场登记时用。计时从你填的时间算（更早 = 更快到期），登记后不能改；补登原因会留痕。
+        {{ t('production.process_time_limit_panel.text_c2b18e4f4f7d') }}
       </p>
       <el-form label-position="top">
-        <el-form-item label="实际开始解冻时间" required>
+        <el-form-item :label="t('production.process_time_limit_panel.label_90ab32d22728')" required>
           <el-date-picker
             v-model="backfillAt"
             type="datetime"
             value-format="YYYY-MM-DDTHH:mm:ss"
             format="MM-DD HH:mm"
-            placeholder="选择时间"
+            :placeholder="t('production.process_time_limit_panel.placeholder_3b8e6032ab48')"
             :disabled-date="(d: Date) => d.getTime() > Date.now() + 86_400_000"
             style="width: 100%"
             data-testid="time-limit-backfill-at"
           />
         </el-form-item>
-        <el-form-item label="补登原因" required>
+        <el-form-item :label="t('production.process_time_limit_panel.label_b07435822604')" required>
           <el-select
             v-model="backfillReason"
             filterable
             allow-create
             default-first-option
-            placeholder="选择常用原因，或直接输入"
+            :placeholder="t('production.process_time_limit_panel.placeholder_561108e7f154')"
             style="width: 100%"
             data-testid="time-limit-backfill-reason"
           >
-            <el-option v-for="r in BACKFILL_REASONS" :key="r" :label="r" :value="r" />
+            <el-option v-for="r in backfillReasons" :key="r.value" :label="r.label" :value="r.value" />
           </el-select>
         </el-form-item>
       </el-form>
       <template #footer>
         <span v-if="backfillDisabledReason" class="time-limit-backfill-tip">{{ backfillDisabledReason }}</span>
-        <el-button @click="backfillVisible = false">取消</el-button>
+        <el-button @click="backfillVisible = false">{{ t('production.process_time_limit_panel.text_2cd0f3be8738') }}</el-button>
         <el-button
           type="primary"
           :disabled="!!backfillDisabledReason"
           data-testid="time-limit-backfill-submit"
           @click="submitBackfill"
-        >登记</el-button>
+        >{{ t('production.process_time_limit_panel.text_3cf1e4dc9adc') }}</el-button>
       </template>
     </el-dialog>
   </section>

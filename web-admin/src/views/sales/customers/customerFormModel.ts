@@ -1,8 +1,11 @@
+import { useT } from '@/i18n-pilot/useT';
+const { t: localize } = useT();
+
 export const CUSTOMER_TYPE_OPTIONS = [
-  { label: '经销商', value: 'DEALER' },
-  { label: '零售商', value: 'RETAILER' },
-  { label: '餐饮企业', value: 'RESTAURANT' },
-  { label: '企业客户', value: 'ENTERPRISE' },
+  { get label() { return localize('sales.customerformmodel.label_90488b6b3e8f'); }, value: 'DEALER' },
+  { get label() { return localize('sales.customerformmodel.label_09a12fe4cae0'); }, value: 'RETAILER' },
+  { get label() { return localize('sales.customerformmodel.label_ddb5b261e32e'); }, value: 'RESTAURANT' },
+  { get label() { return localize('sales.customerformmodel.label_b0665e060d02'); }, value: 'ENTERPRISE' },
 ] as const;
 
 export const CUSTOMER_ADVANCED_FIELDS = [
@@ -12,8 +15,8 @@ export const CUSTOMER_ADVANCED_FIELDS = [
 ] as const;
 
 export function customerTypeLabel(value: unknown): string {
-  if (value == null || String(value).trim() === '') return '未设置';
-  return CUSTOMER_TYPE_OPTIONS.find((option) => option.value === value)?.label || '未知类型';
+  if (value == null || String(value).trim() === '') return localize('sales.customerformmodel.text_2f5f1d6fbfb0');
+  return CUSTOMER_TYPE_OPTIONS.find((option) => option.value === value)?.label || localize('sales.customerformmodel.text_fb8761798475');
 }
 
 export function isSupportedCustomerPhone(value: unknown): boolean {

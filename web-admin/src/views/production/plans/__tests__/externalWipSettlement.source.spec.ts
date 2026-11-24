@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { sourceWithChinese } from '@/i18n-pilot/sourceForTests';
+import { useT } from '@/i18n-pilot/useT';
 import { parse } from '@vue/compiler-sfc';
 import { parse as parseTemplate, NodeTypes, type ElementNode, type TemplateChildNode } from '@vue/compiler-dom';
 
@@ -73,9 +74,14 @@ describe('clean settlement external WIP contract', () => {
   });
 
   it('blocks empty, sub-minimum, and over-available WIP quantities', () => {
-    expect(source).toContain('半成品领用数量必须至少为 0.01');
+    const validation = source.slice(source.indexOf('function wipLineDisabledReason'), source.indexOf('const firstRawLineError'));
+    const minimum = validation.match(/line\.quantity < 0\.01\) return t\('([^']+)', \{ value1: String\(index \+ 1\) \}\)/);
+    expect(minimum).not.toBeNull();
+    expect(useT().zh(minimum![1]!, { value1: 3 })).toBe('第 3 行半成品领用数量必须至少为 0.01');
     expect(source).toContain(':min="0.01"');
-    expect(source).toContain('半成品领用超出可用量');
+    const maximum = validation.match(/line\.quantity > available\) return t\('([^']+)'/);
+    expect(maximum).not.toBeNull();
+    expect(useT().zh(maximum![1]!, { value1: 3, value2: 5, value3: 'kg' })).toBe('第 3 行半成品领用超出可用量 5kg');
     expect(source).toContain('!firstWipLineError.value');
   });
 });

@@ -232,7 +232,7 @@ function handleWorkflowNodeClick(nodeId: string) {
   searchForm.value.status = primary;
   pagination.value.page = 1;
   loadData();
-  ElMessage.success(`已切到 "${getBucketLabel('production', nodeId)}" (显示状态: ${primary}). bucket 含多个状态, 想看其他请打开状态下拉切换.`);
+  ElMessage.success(t('production.plans_list.text_d4bef3dc7e35', { value1: String(getBucketLabel('production', nodeId)), value2: String(primary) }));
 }
 
 const loading = ref(false);
@@ -248,18 +248,18 @@ const settlementStatusAbsentMap = ref<Record<string, boolean>>({});
 const selectedPlans = ref<TableRow[]>([]);
 const productionBatchMode = ref(false);
 const productionStatusFilters = [
-  { text: '待生产', value: 'PENDING' },
-  { text: '进行中', value: 'IN_PROGRESS' },
-  { text: '已完成', value: 'COMPLETED' },
-  { text: '已取消', value: 'CANCELLED' },
+  { get text() { return t('production.plans_list.text_a8ea49009cbf'); }, value: 'PENDING' },
+  { get text() { return t('production.plans_list.text_dc9591e56d50'); }, value: 'IN_PROGRESS' },
+  { get text() { return t('production.plans_list.text_f28461bb49c8'); }, value: 'COMPLETED' },
+  { get text() { return t('production.plans_list.text_a37778f17c5f'); }, value: 'CANCELLED' },
 ];
 const productionSourceFilters = [
-  { text: '存货生产', value: 'SAFETY_STOCK' },
-  { text: '销售订单', value: 'CUSTOMER_ORDER' },
-  { text: '历史导入', value: 'EXCEL_IMPORT' },
-  { text: '历史 AI 创建', value: 'AI_CHAT' },
-  { text: '历史 AI 预测', value: 'AI_FORECAST' },
-  { text: '历史手动', value: 'MANUAL' },
+  { get text() { return t('production.plans_list.text_e391b8370ca2'); }, value: 'SAFETY_STOCK' },
+  { get text() { return t('production.plans_list.text_68bd4b5a1bf2'); }, value: 'CUSTOMER_ORDER' },
+  { get text() { return t('production.plans_list.text_c8c9686c6fa6'); }, value: 'EXCEL_IMPORT' },
+  { get text() { return t('production.plans_list.text_12dfb4d39763'); }, value: 'AI_CHAT' },
+  { get text() { return t('production.plans_list.text_da6ea11f4353'); }, value: 'AI_FORECAST' },
+  { get text() { return t('production.plans_list.text_a48c73756763'); }, value: 'MANUAL' },
 ];
 
 function compareNullableNumber(left: unknown, right: unknown): number {
@@ -319,7 +319,7 @@ async function openDocumentTrace(row: TableRow) {
     }
     documentTrace.value = response.data;
   } catch (error) {
-    handleCatchError(error, '加载单据追踪失败');
+    handleCatchError(error, t('production.plans_list.text_3c30ac3df247'));
   } finally {
     documentTraceLoading.value = false;
   }
@@ -357,7 +357,7 @@ async function ensureAssignOperatorCandidates(row: TableRow): Promise<void> {
       assignOperatorState.value[key] = {
         loading: false,
         candidates: null,
-        error: response.message || '加载生产批次信息失败',
+        error: response.message || t('production.plans_list.text_75c687d3f43e'),
       };
       return;
     }
@@ -369,7 +369,7 @@ async function ensureAssignOperatorCandidates(row: TableRow): Promise<void> {
     assignOperatorState.value[key] = {
       loading: false,
       candidates: null,
-      error: error instanceof Error ? error.message : '加载生产批次信息失败',
+      error: error instanceof Error ? error.message : t('production.plans_list.text_75c687d3f43e'),
     };
   }
 }
@@ -377,7 +377,7 @@ async function ensureAssignOperatorCandidates(row: TableRow): Promise<void> {
 /** 「分配工序操作员」灰显时展示的原因；可点时返回空串。 */
 function assignOperatorDisabledReason(row: TableRow): string {
   const state = assignOperatorState.value[String(row.id || '')];
-  if (!state || state.loading) return '正在获取该计划的生产批次…';
+  if (!state || state.loading) return t('production.plans_list.text_fceb54b5fdb2');
   if (state.error) return state.error;
   if (!state.candidates || state.candidates.length === 0) return PLAN_HAS_NO_FINISHED_BATCH_TOOLTIP;
   return '';
@@ -416,10 +416,10 @@ function toggleTraceDocument(document: ProductionTraceDocument) {
 }
 
 function traceDirectionLabel(direction?: string) {
-  if (direction === 'UPSTREAM') return '上游来源';
-  if (direction === 'EXECUTION') return '生产执行';
-  if (direction === 'DOWNSTREAM') return '结算与出库';
-  return '关联单据';
+  if (direction === 'UPSTREAM') return t('production.plans_list.text_0294db3aae00');
+  if (direction === 'EXECUTION') return t('production.plans_list.text_7c8f9520feeb');
+  if (direction === 'DOWNSTREAM') return t('production.plans_list.text_2921948f1090');
+  return t('production.plans_list.text_54e1bd9be06d');
 }
 function handleSelectionChange(rows: TableRow[]) {
   selectedPlans.value = rows;
@@ -472,7 +472,7 @@ function handleProductionDocumentCommand(command: ProductionDocumentCommand, row
     : command === 'material-requisition'
       ? 'consolidated-material-requisition'
       : 'batching-sheet';
-  const label = command === 'work-order' ? '生产工单' : command === 'material-requisition' ? '领料单' : '配料单';
+  const label = command === 'work-order' ? t('production.plans_list.text_ab2f0c85a7aa') : command === 'material-requisition' ? t('production.plans_list.text_17b4e90233e2') : t('production.plans_list.text_147ccc80903a');
   void safePrint(docType, factoryId.value, String(row.id), {
     fileName: `${label}_${row.planNumber || row.id}`,
   });
@@ -575,11 +575,11 @@ function canShowProductionActions(row: TableRow): boolean {
 }
 
 function processEntryActionLabel(row: TableRow): string {
-  return String(row.status || '').toUpperCase() === 'IN_PROGRESS' ? '继续录入' : '逐道录入';
+  return String(row.status || '').toUpperCase() === 'IN_PROGRESS' ? t('production.plans_list.text_e6d693b9ff6e') : t('production.plans_list.text_4ca7d1fb2508');
 }
 
 function settlementActionLabel(row: TableRow): string {
-  return row.sourceType === 'SAFETY_STOCK' ? '生产小结' : '核对结单';
+  return row.sourceType === 'SAFETY_STOCK' ? t('production.plans_list.text_c3a6363bc7c9') : t('production.plans_list.text_639203de03d3');
 }
 
 interface RowWorkflowPreviewState {
@@ -645,7 +645,7 @@ async function ensureRowWorkflowPreview(row: TableRow): Promise<void> {
   if (!key || rowWorkflowPreviews.value[key]?.candidate || rowWorkflowPreviews.value[key]?.loading) return;
   const outputIds = planFinishedGoodIds(row);
   if (!factoryId.value || outputIds.length === 0) {
-    rowWorkflowPreviews.value[key] = { loading: false, error: '该计划未记录可解析的成品标识' };
+    rowWorkflowPreviews.value[key] = { loading: false, error: t('production.plans_list.text_b58a08013e60') };
     return;
   }
   rowWorkflowPreviews.value[key] = { loading: true };
@@ -672,13 +672,13 @@ async function ensureRowWorkflowPreview(row: TableRow): Promise<void> {
       : {
           loading: false,
           error: hasPinnedWorkflow
-            ? `未读取到计划固定的工序路线 v${selectedWorkflowVersion}`
-            : response.message || '未找到已启用的工序路线',
+            ? t('production.plans_list.text_e3def2a9693e', { value1: String(selectedWorkflowVersion) })
+            : response.message || t('production.plans_list.text_0af83644b26f'),
         };
   } catch (error) {
     rowWorkflowPreviews.value[key] = {
       loading: false,
-      error: error instanceof Error ? error.message : '工序路线加载失败',
+      error: error instanceof Error ? error.message : t('production.plans_list.text_eaa98de04c35'),
     };
   }
 }
@@ -739,8 +739,8 @@ function handleProductionActionCommand(command: ProductionActionCommand, row: Ta
 
 function yieldCostActionLabel(row: TableRow): string {
   return String(row.status || '').toUpperCase() === 'COMPLETED'
-    ? '成品出厂核算'
-    : '成品出厂核算（结单后）';
+    ? t('production.plans_list.text_1115782be9ce')
+    : t('production.plans_list.text_ecd566a3264c');
 }
 
 /**
@@ -771,19 +771,19 @@ const searchForm = ref({
   status: 'UNFINISHED'
 });
 const STATUS_FILTER_LABELS: Record<string, string> = {
-  UNFINISHED: '未完成', PREPARED: '草稿', PLANNED: '待执行', PENDING: '待执行 (PENDING)',
-  IN_PROGRESS: '进行中', PAUSED: '暂停', COMPLETED: '已结单', CANCELLED: '已取消',
+  get UNFINISHED() { return t('production.plans_list.text_6707de42c29d'); }, get PREPARED() { return t('production.plans_list.text_2a2fd29bd27a'); }, get PLANNED() { return t('production.plans_list.text_637da5612300'); }, get PENDING() { return t('production.plans_list.text_fdbb297c4fe6'); },
+  get IN_PROGRESS() { return t('production.plans_list.text_dc9591e56d50'); }, get PAUSED() { return t('production.plans_list.text_8d12fc0d4eb2'); }, get COMPLETED() { return t('production.plans_list.text_8c09bfd463a1'); }, get CANCELLED() { return t('production.plans_list.text_a37778f17c5f'); },
 };
 // Rule 1 (fool-proof-design): 按编号/关键词搜索在受限状态筛选下 0 结果时, 提示切到"全部"重试,
 // 而不是让用户误以为查不到这个计划 (#3 blocking-bug 场景: 按已知计划号搜, 状态默认"未完成")。
 const emptyText = computed(() => {
-  if (loading.value || tableData.value.length > 0) return '暂无数据';
+  if (loading.value || tableData.value.length > 0) return t('production.plans_list.text_497c85690c4c');
   const status = searchForm.value.status;
   if (searchForm.value.keyword && status) {
     const label = STATUS_FILTER_LABELS[status] || status;
-    return `当前筛选[${label}]无结果，试试切换状态筛选为「全部」`;
+    return t('production.plans_list.text_326318a9c466', { value1: String(label) });
   }
-  return '暂无数据';
+  return t('production.plans_list.text_497c85690c4c');
 });
 
 // Keep list and footer on the exact same filter contract. The backend groups quantities
@@ -826,10 +826,10 @@ async function handleCreateSecondary() {
     if (res.success && Array.isArray(res.data)) {
       wipList.value = res.data;
     } else {
-      ElMessage({ message: res.message || '加载半成品库存失败', type: 'error', duration: 0, showClose: true });
+      ElMessage({ message: res.message || t('production.plans_list.text_1deef167bdb4'), type: 'error', duration: 0, showClose: true });
     }
   } catch (e) {
-    handleCatchError(e, '加载半成品库存失败');
+    handleCatchError(e, t('production.plans_list.text_1deef167bdb4'));
   } finally {
     wipListLoading.value = false;
   }
@@ -865,7 +865,7 @@ async function submitSecondaryPlan() {
   const wip = selectedWip.value;
   if (wip && form.quantity > Number(wip.availableQuantity)) {
     ElMessage({
-      message: `超出可用量: 需要 ${form.quantity}，可用 ${wip.availableQuantity}`,
+      message: t('production.plans_list.text_b0c843cc760e', { value1: String(form.quantity), value2: String(wip.availableQuantity) }),
       type: 'error',
       duration: 0,
       showClose: true,
@@ -885,10 +885,10 @@ async function submitSecondaryPlan() {
       secondaryDialogVisible.value = false;
       loadData();
     } else {
-      ElMessage({ message: res.message || '创建失败', type: 'error', duration: 0, showClose: true });
+      ElMessage({ message: res.message || t('production.plans_list.text_7e6a71efbf63'), type: 'error', duration: 0, showClose: true });
     }
   } catch (e) {
-    handleCatchError(e, '创建独立再加工/返工计划失败');
+    handleCatchError(e, t('production.plans_list.text_b25c3482eba7'));
   } finally {
     secondaryDialogLoading.value = false;
   }
@@ -984,9 +984,9 @@ const { customers, customerReadStatus, customerReadHint, canRetryCustomers, load
     const res = await get<ProductionPlanCustomerOption[] | { content: ProductionPlanCustomerOption[] }>(
       `/${factory}/customers`, { params: { size: 200 } },
     );
-    if (!res.success) throw new Error(res.message || '客户列表加载失败');
+    if (!res.success) throw new Error(res.message || t('production.plans_list.customer_list_error_04d5699c833c'));
     const rows = Array.isArray(res.data) ? res.data : res.data?.content;
-    if (!Array.isArray(rows)) throw new Error('客户列表响应无效，请重试');
+    if (!Array.isArray(rows)) throw new Error(t('production.plans_list.customer_list_invalid_ae0ab9afa24d'));
     return rows;
   },
 );
@@ -1028,7 +1028,7 @@ async function loadSelectableSalesOrders() {
     } catch (e) {
       // UX polish (2026-05-20): interceptor handles 4xx/5xx with backend message;
       // fallback only for network errors (避免双 toast).
-      handleCatchError(e, '加载销售订单失败');
+      handleCatchError(e, t('production.plans_list.text_537cbf7820e8'));
     } finally {
       salesOrdersLoading.value = false;
       _selectableSalesOrdersInflight = null;
@@ -1214,7 +1214,7 @@ async function loadSettlementStatuses(rows: TableRow[]) {
       const planId = String(row.id);
       const res = await getProductionSettlement(factoryId.value, planId, { _silent: true });
       if (!res.success || !res.data) {
-        throw new Error(res.message || '加载结单状态失败');
+        throw new Error(res.message || t('production.plans_list.text_e4e097972320'));
       }
       // 2026-08-19 起后端如实回答: 没有仓库确认单 → 200 + settled=false (不再抛 404)。
       // 老后端不返回这个字段, isNotSettledPayload 认 === false, 不会误判。
@@ -1264,9 +1264,9 @@ async function loadProductTypes() {
   } catch (error: any) {
     console.error('加载产品类型失败:', error);
     // 不再吞掉: 目录没拿到时页面会把没有服务端名称的产出写成「未知产品」, 用户必须知道那是因为目录没加载, 而不是产品真的不存在。
-    productCatalogError.value = error?.message || '产品目录加载失败';
+    productCatalogError.value = error?.message || t('production.plans_list.text_c12a496b5f53');
     ElMessage({
-      message: `产品目录没有加载成功（${productCatalogError.value}），列表里部分产品名可能显示为「未知产品」，请刷新重试`,
+      message: t('production.plans_list.text_91a3e40e92fd', { value1: String(productCatalogError.value) }),
       type: 'error', duration: 0, showClose: true,
     });
   } finally {
@@ -1475,7 +1475,7 @@ async function resolveTargetFinishedGoods(ids: string[]): Promise<void> {
     const res = await resolveWorkflowByOutputs(factoryId.value, ids);
     if (myGeneration !== workflowResolveGeneration) return; // 已被更新的选择取代, 丢弃过期响应
     if (!res.success || !res.data) {
-      handleCatchError(new Error(res.message || '解析工序图失败'), '解析工序图失败');
+      handleCatchError(new Error(res.message || t('production.plans_list.text_9cd9fe03d7b7')), t('production.plans_list.text_9cd9fe03d7b7'));
       return;
     }
     const resolution = resolvePlanWorkflowCandidates(ids, res.data.candidates || []);
@@ -1514,7 +1514,7 @@ async function resolveTargetFinishedGoods(ids: string[]): Promise<void> {
   } catch (e) {
     if (myGeneration === workflowResolveGeneration) {
       preferredWorkflowSelection = null;
-      handleCatchError(e, '解析工序图失败');
+      handleCatchError(e, t('production.plans_list.text_9cd9fe03d7b7'));
     }
   } finally {
     if (myGeneration === workflowResolveGeneration) resolvingWorkflow.value = false;
@@ -1778,7 +1778,7 @@ async function submitPlan() {
       }
       if (response.success) {
         const n = Array.isArray(response.data) ? response.data.length : planForm.value.sourceOrderItemIds.length;
-        ElMessage.success(`已生成 ${n} 张生产计划`);
+        ElMessage.success(t('production.plans_list.text_acca5f323e43', { value1: String(n) }));
         dialogVisible.value = false;
         loadData();
       } else {
@@ -1801,7 +1801,7 @@ async function submitPlan() {
     if (planForm.value.resolutionMode === 'NONE') {
       const hint = jointSupersetHint.value;
       ElMessage.warning(hint
-        ? `这个成品由联产工艺图产出，需要把 ${hint.extraNames.join('、')} 一起选上`
+        ? t('production.plans_list.text_98f6b2064548', { value1: String(hint.extraNames.join('、')) })
         : planForm.value.targetFinishedGoodIds.length === 1
           ? t('production.plans_list.message_8360d3c955d9')
           : t('production.plans_list.message_9a65c5b389c0'));
@@ -1885,7 +1885,7 @@ async function submitPlan() {
     }
     if (response.success) {
       const createdPlanNumber = (response.data as { planNumber?: string } | undefined)?.planNumber;
-      ElMessage.success(createdPlanNumber ? `创建成功：${createdPlanNumber}` : t('production.plans_list.message_1ab62884f4ee'));
+      ElMessage.success(createdPlanNumber ? t('production.plans_list.text_fe5f5a9ad918', { value1: String(createdPlanNumber) }) : t('production.plans_list.message_1ab62884f4ee'));
       dialogVisible.value = false;
       loadData();
     } else {
@@ -1964,10 +1964,10 @@ async function askForceStartReason(detail?: string): Promise<string | null> {
   try {
     const r = await ElMessageBox.prompt(
       (detail ? `${detail}\n\n` : '')
-        + '这个计划关联的缺料还没解决。确需先开工，请写明原因（会记入「缺料异常」的处理记录）。',
+        + t('production.plans_list.text_f1ed2054505a'),
       t('production.plans_list.message_eac9e9af1715'),
       {
-        inputValidator: (v: string) => (v && v.trim().length > 0) || '原因不能为空',
+        inputValidator: (v: string) => (v && v.trim().length > 0) || t('production.plans_list.text_aae88bfdc590'),
         confirmButtonText: t('production.plans_list.confirmbuttontext_3c6bdfd8a51d'),
         cancelButtonText: t('production.plans_list.cancelbuttontext_73dc65e0b4ef'),
         type: 'warning',
@@ -2061,7 +2061,7 @@ async function openProcessEntry(row: any) {
     // 无法确认/物化 Workflow 时不能打开 legacy 逐道录入，否则同一计划会混用两套工序单位。
     console.error('[production-plan] Workflow 批次物化失败，阻止逐道录入', error);
     // 业务/API 错误已由请求拦截器显示具体原因；只有纯网络错误才补充 fallback，避免双 toast。
-    handleCatchError(error, '生产批次准备失败，请检查网络后重试');
+    handleCatchError(error, t('production.plans_list.text_978b2a96bcb4'));
     return;
   } finally {
     if (entryPreparingPlanId.value === rowId) {
@@ -2327,10 +2327,10 @@ const bomFilterBlockedMessage = computed(() => {
   const eligibility = settlementBomEligibility.value;
   if (!eligibility || !eligibility.restricted) return '';
   if (!eligibility.bomFound) {
-    return '该产品当前没有生效 BOM，不能核对原料领用；请先配置该产品的 BOM 配方。';
+    return t('production.plans_list.text_a0ec491a7bb3');
   }
   if (eligibility.materialTypeIds.length === 0) {
-    return '该产品当前 BOM 没有原料明细，不能核对原料领用；请先维护 BOM 原料明细。';
+    return t('production.plans_list.text_598a8a649d78');
   }
   return '';
 });
@@ -2416,30 +2416,30 @@ function materialBatchUnit(batch: MaterialBatchOption | null): string {
 }
 
 function materialBatchLabel(batch: MaterialBatchOption): string {
-  const name = batch.materialName || batch.materialTypeName || batch.materialTypeId || '原料';
-  return `${name} | ${batch.batchNumber || batch.id} | 可用 ${materialBatchAvailable(batch)}${materialBatchUnit(batch)}`;
+  const name = batch.materialName || batch.materialTypeName || batch.materialTypeId || t('production.plans_list.text_e63280c7ebcc');
+  return t('production.plans_list.text_91b157176279', { value1: String(name), value2: String(batch.batchNumber || batch.id), value3: String(materialBatchAvailable(batch)), value4: String(materialBatchUnit(batch)) });
 }
 
 function rawLineDisabledReason(line: SettlementRawConsumptionForm, index: number): string {
-  if (!line.materialBatchId) return `第 ${index + 1} 行原料领用必须选择批次`;
-  if (!line.quantity || line.quantity <= 0) return `第 ${index + 1} 行原料领用数量必须大于 0`;
+  if (!line.materialBatchId) return t('production.plans_list.text_6f2417df4a9b', { value1: String(index + 1) });
+  if (!line.quantity || line.quantity <= 0) return t('production.plans_list.text_c07ba32778f8', { value1: String(index + 1) });
   // 逐道报工行已经由后端按计划、BOM、仓库和当前库存审计，不依赖“当前可选批次”下拉。
   // 报工后批次通常已从物流仓转入生产仓，不能因为它不在物流仓下拉里就丢弃真实领用。
   if (line.source === 'PROCESS_REPORT') return '';
   const batch = selectedMaterialBatch(line.materialBatchId);
-  if (!batch) return `第 ${index + 1} 行原料批次不存在或未加载`;
+  if (!batch) return t('production.plans_list.text_25ab6194a69e', { value1: String(index + 1) });
   const available = materialBatchAvailable(batch);
-  if (line.quantity > available) return `第 ${index + 1} 行原料领用超出可用量 ${available}${materialBatchUnit(batch)}`;
+  if (line.quantity > available) return t('production.plans_list.text_6cf6f8a3c37b', { value1: String(index + 1), value2: String(available), value3: String(materialBatchUnit(batch)) });
   return '';
 }
 
 function wipLineDisabledReason(line: SettlementWipConsumptionForm, index: number): string {
-  if (line.semiFinishedInventoryId == null) return `第 ${index + 1} 行半成品领用必须选择 WIP`;
+  if (line.semiFinishedInventoryId == null) return t('production.plans_list.text_d7fe61cdf6a9', { value1: String(index + 1) });
   const wip = selectedWipForSettlement(line.semiFinishedInventoryId);
-  if (!wip) return `第 ${index + 1} 行半成品库存不存在或未加载`;
-  if (!line.quantity || line.quantity < 0.01) return `第 ${index + 1} 行半成品领用数量必须至少为 0.01`;
+  if (!wip) return t('production.plans_list.text_f0039d7c07b9', { value1: String(index + 1) });
+  if (!line.quantity || line.quantity < 0.01) return t('production.plans_list.text_2a471e21f957', { value1: String(index + 1) });
   const available = Number(wip.availableQuantity || 0);
-  if (line.quantity > available) return `第 ${index + 1} 行半成品领用超出可用量 ${available}${wip.unit || ''}`;
+  if (line.quantity > available) return t('production.plans_list.text_3eb4f9301268', { value1: String(index + 1), value2: String(available), value3: String(wip.unit || '') });
   return '';
 }
 
@@ -2458,7 +2458,12 @@ const firstWipLineError = computed(() => {
   return '';
 });
 // 人工补录结单: 事实来自手填而不是报工, 后端要求原因并只认生产写权限 (审计落在结单上)。
-const MANUAL_OVERRIDE_REASON_OPTIONS = ['报工数据缺失，人工补录', '外部半成品领用补录', '报工与实际不符，人工核对', '其他'];
+const manualOverrideReasons = computed(() => [
+  { value: '报工数据缺失，人工补录', label: t('production.plans_list.manual_override_reason_0b76ceab7428') },
+  { value: '外部半成品领用补录', label: t('production.plans_list.manual_override_reason_0e962f0c9207') },
+  { value: '报工与实际不符，人工核对', label: t('production.plans_list.manual_override_reason_6b0f12ab55fb') },
+  { value: '其他', label: t('production.plans_list.manual_override_reason_d2909f1647e7') },
+]);
 const settlementNeedsManualReason = computed(
   () => !settlementPrefillClean.value || completeForm.value.semiFinishedConsumptions.length > 0,
 );
@@ -2470,21 +2475,21 @@ const settlementManualReason = computed(() => (
 const settlementManualBlockedReason = computed(() => {
   if (!settlementNeedsManualReason.value) return '';
   // 权限在后端判 (production:read_write, 403 文案说得清); 这里混进权限会抬「判不了的分支」上限
-  return settlementManualReason.value ? '' : '请选择人工补录原因';
+  return settlementManualReason.value ? '' : t('production.plans_list.text_b8af2a022255');
 });
 const completeSubmitDisabledReason = computed(() => {
   if (settlementPrefillClean.value && firstWipLineError.value) return firstWipLineError.value;
   if (settlementManualBlockedReason.value) return settlementManualBlockedReason.value;
-  if (completeActualQuantity.value + completeSemiFinishedOutputQuantity.value <= 0) return '请填写有效的成品或半成品实际产量';
-  if (!completeVarianceReasonReady.value) return '实际产量超过计划时必须选择差异原因';
+  if (completeActualQuantity.value + completeSemiFinishedOutputQuantity.value <= 0) return t('production.plans_list.text_b491e482b97a');
+  if (!completeVarianceReasonReady.value) return t('production.plans_list.text_1abad7d2ef28');
   const hasMaterialLines = completeForm.value.rawMaterialConsumptions.length > 0
     || completeForm.value.semiFinishedConsumptions.length > 0;
-  if (!hasMaterialLines) return '请至少录入一条原料/半成品实际领用明细';
+  if (!hasMaterialLines) return t('production.plans_list.text_ed3f1ecb606a');
   if (firstRawLineError.value) return firstRawLineError.value;
   if (firstWipLineError.value) return firstWipLineError.value;
   if (completeForm.value.laborSegments.length === 0 && !completeForm.value.laborDeferredReason) {
-    if (!completeForm.value.workerCount || completeForm.value.workerCount <= 0) return '请录入实际人数';
-    if (!completeForm.value.workMinutes || completeForm.value.workMinutes <= 0) return '请录入实际工时分钟';
+    if (!completeForm.value.workerCount || completeForm.value.workerCount <= 0) return t('production.plans_list.text_a1b401494892');
+    if (!completeForm.value.workMinutes || completeForm.value.workMinutes <= 0) return t('production.plans_list.text_4a21885e24bd');
   }
   return '';
 });
@@ -2534,10 +2539,10 @@ async function openSettlementManualWip() {
       wipList.value = res.data.filter((wip) => Number(wip.availableQuantity || 0) > 0);
     } else {
       wipList.value = [];
-      ElMessage({ message: res.message || '半成品可用库存加载失败，请刷新后重试', type: 'error', duration: 0, showClose: true });
+      ElMessage({ message: res.message || t('production.plans_list.text_6b8dd063f174'), type: 'error', duration: 0, showClose: true });
     }
   } catch (error: unknown) {
-    handleCatchError(error, '半成品可用库存加载失败');
+    handleCatchError(error, t('production.plans_list.text_e4a7dfb6f4cc'));
   } finally {
     wipListLoading.value = false;
   }
@@ -2567,7 +2572,7 @@ async function ensureSettlementEligibleWarehouses(): Promise<FactoryWarehouseOpt
   if (!factoryId.value) return [];
   const res = await get<unknown>(`/${factoryId.value}/factory/warehouses`);
   if (!res.success || !Array.isArray(res.data)) {
-    ElMessage({ message: res.message || '原料仓列表加载失败，请刷新后重试', type: 'error', duration: 0, showClose: true });
+    ElMessage({ message: res.message || t('production.plans_list.text_0be04934dce7'), type: 'error', duration: 0, showClose: true });
     return [];
   }
   const warehouses = res.data.filter(isFactoryWarehouseOption);
@@ -2717,7 +2722,7 @@ async function applySettlementPrefill(row: TableRow) {
       // 预填失败不阻塞结单 — 退回手填, 给出提示 (BLOCKER, 让人确认手填)
       settlementPrefillIssues.value = [{
         code: 'PREFILL_LOAD_FAILED',
-        message: res.message || '自动预填加载失败，请手工录入结单数据。',
+        message: res.message || t('production.plans_list.text_3210b6d73ba6'),
         severity: 'BLOCKER',
       }];
       return;
@@ -2875,7 +2880,7 @@ async function submitComplete() {
   if (!completeRow.value) return;
   if (!completeCanSubmit.value) {
     ElMessage({
-      message: completeSubmitDisabledReason.value || '请先完成结单核对项',
+      message: completeSubmitDisabledReason.value || t('production.plans_list.text_e68193172f2e'),
       type: 'error',
       duration: 0,
       showClose: true,
@@ -2939,11 +2944,11 @@ async function submitComplete() {
       searchForm.value.status = 'COMPLETED';
       loadData();
     } else {
-      ElMessage({ message: response.message || '结单提交失败', type: 'error', duration: 0, showClose: true });
+      ElMessage({ message: response.message || t('production.plans_list.text_3d94fb969542'), type: 'error', duration: 0, showClose: true });
     }
   } catch (error: unknown) {
     if (error !== 'cancel') console.error('[提交失败]', error);
-    handleCatchError(error, '结单提交失败，请检查网络');
+    handleCatchError(error, t('production.plans_list.text_9d87b42b6955'));
   } finally {
     actionLoading.value = false;
   }
@@ -3012,13 +3017,13 @@ function isSettlementAbsent(row: TableRow): boolean {
 
 function postingStatusText(status?: string | null): string {
   const map: Record<string, string> = {
-    PENDING_WAREHOUSE_RECEIPT: '待仓库确认',
-    PENDING_CLEARING: '中转挂账',
-    POSTED_WITH_TOLERANCE: '已入库(容差)',
-    POSTED: '已入库',
-    PENDING_POSTING: '待过账',
+    PENDING_WAREHOUSE_RECEIPT: t('production.plans_list.text_615e48a3af76'),
+    PENDING_CLEARING: t('production.plans_list.text_7a8a0cd31e02'),
+    POSTED_WITH_TOLERANCE: t('production.plans_list.text_06b0530a73e5'),
+    POSTED: t('production.plans_list.text_2bfa8a13150e'),
+    PENDING_POSTING: t('production.plans_list.text_173dcc8b78e3'),
   };
-  return map[String(status || '')] || String(status || '未结单');
+  return map[String(status || '')] || String(status || t('production.plans_list.text_cf7b528f8d2e'));
 }
 
 function postingStatusType(status?: string | null): string {
@@ -3066,12 +3071,12 @@ async function handleRecalculateSettledCost(row: TableRow) {
   try {
     const res = await recalculateSettledPlanCosts(factoryId.value, planId);
     if (!res.success || !res.data) {
-      ElMessage({ message: res.message || '成本重算失败', type: 'error', duration: 0, showClose: true });
+      ElMessage({ message: res.message || t('production.plans_list.text_c5ec564df5e8'), type: 'error', duration: 0, showClose: true });
       return;
     }
     const d = res.data;
     const sharedUnitCost = d.sharedUnitCost == null ? '—' : `¥${Number(d.sharedUnitCost).toFixed(4)}`;
-    let successMessage = `成本重算完成：总成本 ¥${Number(d.authoritativeTotalCost).toFixed(4)}，单位成本 ${sharedUnitCost}；同步成品 ${d.finishedGoodsBatchCount} 行、回料 ${d.reworkWipCount} 行`;
+    let successMessage = t('production.plans_list.text_ad18709bcd65', { value1: String(Number(d.authoritativeTotalCost).toFixed(4)), value2: String(sharedUnitCost), value3: String(d.finishedGoodsBatchCount), value4: String(d.reworkWipCount) });
     // 客供主料成本口径 (a)（owner 裁定，2026-09-04）：这次重算里按加工口径显式记 0 的客供料
     // (customerSuppliedItems) 之前只有字段没有消费方——直接展示后端已经拼好的人话版
     // (customerSuppliedNote)，⛔ 不在前端重新拼一遍格式（本仓形态 D：同一个东西有两份必定漂）。
@@ -3091,7 +3096,7 @@ async function handleRecalculateSettledCost(row: TableRow) {
     await loadSettlementStatuses([row]);
   } catch (error) {
     if (String(error).includes('cancel')) return;
-    handleCatchError(error, '成本重算失败');
+    handleCatchError(error, t('production.plans_list.text_c5ec564df5e8'));
   } finally {
     costRecalculatingPlanId.value = null;
   }
@@ -3150,28 +3155,28 @@ const receiptNeedsReason = computed(() => {
   return variance > 0 && variance > receiptTolerance.value;
 });
 const receiptSubmitDisabledReason = computed(() => {
-  if (!receiptSettlement.value) return '请先加载生产结单状态';
+  if (!receiptSettlement.value) return t('production.plans_list.text_febc5aa9c25a');
   if (receiptHasOutputLines.value) {
     const invalidIndex = receiptForm.value.outputLines.findIndex((line) => {
       const received = Number(line.receivedQuantity || 0);
       return received <= 0;
     });
     if (invalidIndex >= 0) {
-      return `第 ${invalidIndex + 1} 行本次实收必须大于 0`;
+      return t('production.plans_list.text_b1cca5058ff5', { value1: String(invalidIndex + 1) });
     }
     return '';
   }
-  if (!receiptReceivedQuantity.value || receiptReceivedQuantity.value <= 0) return '请输入仓库实际收到数量';
+  if (!receiptReceivedQuantity.value || receiptReceivedQuantity.value <= 0) return t('production.plans_list.text_0345648f1322');
   if (receiptExceedsAllowed.value) {
     return overReceiveBlockedMessage(
       receiptReportedQuantity.value, receiptDisplayUnit.value, receiptOverReceiveRule.value,
     );
   }
-  if (receiptNeedsReason.value && !receiptForm.value.varianceReason) return '超出容差的差异必须选择原因';
-  if (receiptNeedsReason.value && !receiptForm.value.responsibilitySide) return '超出容差的差异必须选择生产侧、仓库侧或称重误差';
-  if (receiptNeedsReason.value && receiptForm.value.responsibilitySide === 'PENDING') return '责任侧不能为待核对，请先明确归属';
+  if (receiptNeedsReason.value && !receiptForm.value.varianceReason) return t('production.plans_list.text_880944904888');
+  if (receiptNeedsReason.value && !receiptForm.value.responsibilitySide) return t('production.plans_list.text_4fa249102a05');
+  if (receiptNeedsReason.value && receiptForm.value.responsibilitySide === 'PENDING') return t('production.plans_list.text_7f7ed9425131');
   if (receiptNeedsReason.value && receiptForm.value.varianceReason === '其他' && !receiptForm.value.otherVarianceReason.trim()) {
-    return '请选择“其他”时必须补充说明';
+    return t('production.plans_list.text_9dd5f9eed3f6');
   }
   return '';
 });
@@ -3187,10 +3192,10 @@ const clearingPlanNumber = computed(() => {
   return String(r.planNumber || r.id || '');
 });
 const clearingDisabledReason = computed(() => {
-  if (!clearingSettlement.value) return '请先加载中转挂账状态';
-  if (!clearingForm.value.clearingReason) return '请选择清账原因';
+  if (!clearingSettlement.value) return t('production.plans_list.text_b07e5e1ab8e2');
+  if (!clearingForm.value.clearingReason) return t('production.plans_list.text_1be6f1099773');
   if (clearingForm.value.clearingReason === '其他' && !clearingForm.value.otherClearingReason.trim()) {
-    return '选择“其他”时必须补充清账原因';
+    return t('production.plans_list.text_26d62c6152cd');
   }
   return '';
 });
@@ -3214,7 +3219,7 @@ async function handleWarehouseReceipt(row: TableRow) {
   try {
     const res = await getProductionSettlement(factoryId.value, String(row.id));
     if (!res.success || !res.data) {
-      ElMessage({ message: res.message || '加载结单状态失败', type: 'error', duration: 0, showClose: true });
+      ElMessage({ message: res.message || t('production.plans_list.text_e4e097972320'), type: 'error', duration: 0, showClose: true });
       receiptDialogVisible.value = false;
       return;
     }
@@ -3256,7 +3261,7 @@ async function handleWarehouseReceipt(row: TableRow) {
       varianceNote: '',
     };
   } catch (error) {
-    handleCatchError(error, '加载结单状态失败');
+    handleCatchError(error, t('production.plans_list.text_e4e097972320'));
     receiptDialogVisible.value = false;
   } finally {
     receiptLoading.value = false;
@@ -3297,10 +3302,10 @@ async function submitWarehouseReceipt() {
       receiptDialogVisible.value = false;
       await loadData();
     } else {
-      ElMessage({ message: res.message || '仓库确认失败', type: 'error', duration: 0, showClose: true });
+      ElMessage({ message: res.message || t('production.plans_list.text_917e06d16983'), type: 'error', duration: 0, showClose: true });
     }
   } catch (error) {
-    handleCatchError(error, '仓库确认失败');
+    handleCatchError(error, t('production.plans_list.text_917e06d16983'));
   } finally {
     actionLoading.value = false;
   }
@@ -3320,7 +3325,7 @@ async function handleTransitClearing(row: TableRow) {
   try {
     const res = await getProductionSettlement(factoryId.value, String(row.id));
     if (!res.success || !res.data) {
-      ElMessage({ message: res.message || '加载中转挂账状态失败', type: 'error', duration: 0, showClose: true });
+      ElMessage({ message: res.message || t('production.plans_list.text_c30467caa0e9'), type: 'error', duration: 0, showClose: true });
       clearingDialogVisible.value = false;
       return;
     }
@@ -3338,7 +3343,7 @@ async function handleTransitClearing(row: TableRow) {
     clearingSettlement.value = res.data;
     if (res.data.postingStatus !== 'PENDING_CLEARING') {
       ElMessage({
-        message: `当前状态为 ${postingStatusText(res.data.postingStatus)}，没有待清账的中转挂账`,
+        message: t('production.plans_list.text_7efe31fa61f6', { value1: String(postingStatusText(res.data.postingStatus)) }),
         type: 'warning',
         duration: 0,
         showClose: true,
@@ -3346,7 +3351,7 @@ async function handleTransitClearing(row: TableRow) {
       clearingDialogVisible.value = false;
     }
   } catch (error) {
-    handleCatchError(error, '加载中转挂账状态失败');
+    handleCatchError(error, t('production.plans_list.text_c30467caa0e9'));
     clearingDialogVisible.value = false;
   } finally {
     clearingLoading.value = false;
@@ -3375,16 +3380,16 @@ async function submitTransitClearing() {
         settlementStatusMap.value[rowId] = {
           ...settlementStatusMap.value[rowId],
           postingStatus: res.data?.postingStatus || 'POSTED',
-          postingMessage: res.data?.message || res.message || '中转挂账已清账',
+          postingMessage: res.data?.message || res.message || t('production.plans_list.text_68ba15729a1d'),
         };
       }
       clearingDialogVisible.value = false;
       await loadData();
     } else {
-      ElMessage({ message: res.message || '中转挂账清账失败', type: 'error', duration: 0, showClose: true });
+      ElMessage({ message: res.message || t('production.plans_list.text_c9ee7c2818b6'), type: 'error', duration: 0, showClose: true });
     }
   } catch (error) {
-    handleCatchError(error, '中转挂账清账失败');
+    handleCatchError(error, t('production.plans_list.text_c9ee7c2818b6'));
   } finally {
     actionLoading.value = false;
   }
@@ -3468,20 +3473,20 @@ async function submitCancel() {
 function blockedEditMessage(status: string, isLocked?: boolean, lockReason?: string): string {
   if (isLocked) {
     // 锁定/解锁的后端 API 至今未实装 (#747), 界面上没有任何解锁入口 — 不要指给用户一条走不通的路
-    return `计划已锁定${lockReason ? `（${lockReason}）` : ''}，暂不可编辑，请联系管理员解除锁定后再试`;
+    return t('production.plans_list.text_874c183e32e8', { value1: String(lockReason ? `（${lockReason}）` : '') });
   }
   switch (status) {
     case 'IN_PROGRESS':
     case 'PAUSED':
-      return '生产已开始的计划不可编辑，如需调整数量/日期请先「暂停/停止生产」或联系车间主管';
+      return t('production.plans_list.text_4bbf900f65ff');
     case 'COMPLETED':
-      return '已完成的计划不可编辑';
+      return t('production.plans_list.text_861fd92d417f');
     case 'CANCELLED':
-      return '已取消的计划不可编辑';
+      return t('production.plans_list.text_6702078ea26a');
     case 'PENDING_APPROVAL':
-      return '该计划正在审批流程中，暂不可编辑';
+      return t('production.plans_list.text_7191c536ebb1');
     default:
-      return `当前状态 (${status}) 不可编辑，请刷新列表查看最新状态`;
+      return t('production.plans_list.text_32ddd4dba4b4', { value1: String(status) });
   }
 }
 
@@ -3529,7 +3534,7 @@ async function handleEditPlan(row: TableRow) {
   try {
     const response = await get(`/${factoryId.value}/production-plans/${row.id}`);
     if (!response.success || !response.data) {
-      ElMessage({ message: response.message || '加载生产计划详情失败', type: 'error', duration: 0, showClose: true });
+      ElMessage({ message: response.message || t('production.plans_list.text_a03ddd8bfdb4'), type: 'error', duration: 0, showClose: true });
       return;
     }
     const plan = response.data as TableRow;
@@ -3563,7 +3568,7 @@ async function handleEditPlan(row: TableRow) {
     };
     editDialogVisible.value = true;
   } catch (e) {
-    handleCatchError(e, '加载生产计划详情失败');
+    handleCatchError(e, t('production.plans_list.text_a03ddd8bfdb4'));
   } finally {
     editDialogLoading.value = false;
   }
@@ -3590,10 +3595,10 @@ async function submitEditPlan() {
         editDialogVisible.value = false;
         loadData();
       } else {
-        ElMessage({ message: response.message || '更新失败', type: 'error', duration: 0, showClose: true });
+        ElMessage({ message: response.message || t('production.plans_list.text_ec99e5c45d64'), type: 'error', duration: 0, showClose: true });
       }
     } catch (e) {
-      handleCatchError(e, '更新排产信息失败');
+      handleCatchError(e, t('production.plans_list.text_74f20361c3c1'));
     } finally {
       editDialogLoading.value = false;
     }
@@ -3647,10 +3652,10 @@ async function submitEditPlan() {
       editDialogVisible.value = false;
       loadData();
     } else {
-      ElMessage({ message: response.message || '更新失败', type: 'error', duration: 0, showClose: true });
+      ElMessage({ message: response.message || t('production.plans_list.text_ec99e5c45d64'), type: 'error', duration: 0, showClose: true });
     }
   } catch (e) {
-    handleCatchError(e, '更新生产计划失败');
+    handleCatchError(e, t('production.plans_list.text_00d817a9e660'));
   } finally {
     editDialogLoading.value = false;
   }
@@ -3663,7 +3668,7 @@ async function handleCopyPlan(row: TableRow): Promise<void> {
   const planNumber = String(row.planNumber || row.id || '');
   try {
     await ElMessageBox.confirm(
-      `确认复制生产计划 ${planNumber} 为新草稿？复制内容包含产品、数量、日期和成本预估，不复制实际值/审批/锁定状态。`,
+      t('production.plans_list.text_bebb7992f92d', { value1: String(planNumber) }),
       t('production.plans_list.message_401937123a39'),
       { confirmButtonText: t('production.plans_list.confirmbuttontext_63d90d977348'), cancelButtonText: t('production.plans_list.cancelbuttontext_2cd0f3be8738'), type: 'info' }
     );
@@ -3672,7 +3677,7 @@ async function handleCopyPlan(row: TableRow): Promise<void> {
   }
   const res = await copyProductionPlan(factoryId.value, String(row.id));
   if (res?.success && res.data) {
-    ElMessage.success(`已复制为 ${res.data.planNumber}`);
+    ElMessage.success(t('production.plans_list.text_43bcef525fff', { value1: String(res.data.planNumber) }));
     await loadData();
   }
 }
@@ -3696,7 +3701,7 @@ async function handleRepinAuthority(row: TableRow) {
   const planNumberLabel = String(row.planNumber || planId)
   try {
     await ElMessageBox.confirm(
-      `把「${planNumberLabel}」更新到当前生效的工艺版本与配方？仅未开工的计划可以更新；已投料/已报工的计划会被后端拒绝并保持原样。`,
+      t('production.plans_list.text_a58e9888b6ab', { value1: String(planNumberLabel) }),
       t('production.plans_list.message_d081b003835b'),
       { type: 'warning', confirmButtonText: t('production.plans_list.confirmbuttontext_3055a035f0eb'), cancelButtonText: t('production.plans_list.cancelbuttontext_2cd0f3be8738') }
     )
@@ -3727,14 +3732,14 @@ async function handleInterimSettle(row: TableRow) {
   let note = '';
   try {
     const promptResult = await ElMessageBox.prompt(
-      `小结「${planLabel}」将按当前已录入数量扣减已投入原料并产出半成品/成品入库，计划继续挂起。确认执行？`,
+      t('production.plans_list.text_a8b521761279', { value1: String(planLabel) }),
       t('production.plans_list.message_da701d8a08fc'),
       {
         type: 'warning',
         confirmButtonText: t('production.plans_list.confirmbuttontext_da701d8a08fc'),
         cancelButtonText: t('production.plans_list.cancelbuttontext_2cd0f3be8738'),
-        inputPlaceholder: '填写本次小结备注（选填，最多500字）',
-        inputValidator: (value: string) => value.trim().length <= 500 || '小结备注不能超过500个字符',
+        inputPlaceholder: t('production.plans_list.text_c3f17b875e7b'),
+        inputValidator: (value: string) => value.trim().length <= 500 || t('production.plans_list.text_a37dd3fffd61'),
       }
     );
     note = promptResult.value;
@@ -3749,10 +3754,10 @@ async function handleInterimSettle(row: TableRow) {
       ElMessage.success(res.data?.message as string || res.message || t('production.plans_list.message_7b83c0403051'));
       loadData();
     } else {
-      ElMessage({ message: res.message || '小结失败', type: 'error', duration: 0, showClose: true });
+      ElMessage({ message: res.message || t('production.plans_list.text_078020a80cef'), type: 'error', duration: 0, showClose: true });
     }
   } catch (e: unknown) {
-    const errMsg = (e as any)?.response?.data?.message || '小结失败';
+    const errMsg = (e as any)?.response?.data?.message || t('production.plans_list.text_078020a80cef');
     ElMessage({ message: errMsg, type: 'error', duration: 0, showClose: true });
   } finally {
     interimSettleLoadingId.value = null;
@@ -3774,14 +3779,14 @@ async function handleReverseInterimSettle(row: TableRow) {
   let reason = '';
   try {
     const { value } = await ElMessageBox.prompt(
-      `申请撤销「${planLabel}」的最近一次小结。撤销需审批，通过后才逆转入库并还回消耗（误结的逐道行恢复可编辑）；仅限小结后24小时内。请填写撤销原因：`,
+      t('production.plans_list.text_3fc613c694fb', { value1: String(planLabel) }),
       t('production.plans_list.message_220f14c4c9d7'),
       {
         type: 'warning',
         confirmButtonText: t('production.plans_list.confirmbuttontext_9cc5e4d81ec2'),
         cancelButtonText: t('production.plans_list.cancelbuttontext_2cd0f3be8738'),
-        inputPlaceholder: '如：产量录错 / 批次选错',
-        inputValidator: (v: string) => (v && v.trim() ? true : '请填写撤销原因'),
+        inputPlaceholder: t('production.plans_list.text_34868e00a7df'),
+        inputValidator: (v: string) => (v && v.trim() ? true : t('production.plans_list.text_fa6686580712')),
       }
     );
     reason = (value || '').trim();
@@ -3797,10 +3802,10 @@ async function handleReverseInterimSettle(row: TableRow) {
       loadData();
     } else {
       // sticky + 后端原样 message (含超时 WINDOW_EXPIRED / 下游已消耗 blocking 引用)
-      ElMessage({ message: res.message || '撤销申请失败', type: 'error', duration: 0, showClose: true });
+      ElMessage({ message: res.message || t('production.plans_list.text_4269ea423cdc'), type: 'error', duration: 0, showClose: true });
     }
   } catch (e: unknown) {
-    const errMsg = (e as any)?.response?.data?.message || '撤销申请失败';
+    const errMsg = (e as any)?.response?.data?.message || t('production.plans_list.text_4269ea423cdc');
     ElMessage({ message: errMsg, type: 'error', duration: 0, showClose: true });
   } finally {
     reverseInterimSettleLoadingId.value = null;
@@ -3840,11 +3845,11 @@ async function handleApproveReversal(reqRow: InterimSettleReversalRequest) {
       await loadReversalRequests();
       loadData();
     } else {
-      ElMessage({ message: res.message || '审批失败', type: 'error', duration: 0, showClose: true });
+      ElMessage({ message: res.message || t('production.plans_list.text_b3aff95e48b0'), type: 'error', duration: 0, showClose: true });
     }
   } catch (e: unknown) {
     // 执行侧下游已消耗 / 超时 → sticky 显示后端 blocking message
-    const errMsg = (e as any)?.response?.data?.message || '审批失败';
+    const errMsg = (e as any)?.response?.data?.message || t('production.plans_list.text_b3aff95e48b0');
     ElMessage({ message: errMsg, type: 'error', duration: 0, showClose: true });
   } finally {
     reversalActingId.value = null;
@@ -3856,7 +3861,7 @@ async function handleRejectReversal(reqRow: InterimSettleReversalRequest) {
   try {
     const { value } = await ElMessageBox.prompt(t('production.plans_list.message_1fa8eafb4592'), t('production.plans_list.message_f7d7443f0094'), {
       confirmButtonText: t('production.plans_list.confirmbuttontext_089e6ed3f55f'), cancelButtonText: t('production.plans_list.cancelbuttontext_2cd0f3be8738'),
-      inputValidator: (v: string) => (v && v.trim() ? true : '请填写驳回原因'),
+      inputValidator: (v: string) => (v && v.trim() ? true : t('production.plans_list.text_4efc016dbc36')),
     });
     reason = (value || '').trim();
   } catch {
@@ -3870,10 +3875,10 @@ async function handleRejectReversal(reqRow: InterimSettleReversalRequest) {
       ElMessage.success(res.message || t('production.plans_list.message_5279c5fed6dd'));
       await loadReversalRequests();
     } else {
-      ElMessage({ message: res.message || '驳回失败', type: 'error', duration: 0, showClose: true });
+      ElMessage({ message: res.message || t('production.plans_list.text_188fc644b59d'), type: 'error', duration: 0, showClose: true });
     }
   } catch (e: unknown) {
-    const errMsg = (e as any)?.response?.data?.message || '驳回失败';
+    const errMsg = (e as any)?.response?.data?.message || t('production.plans_list.text_188fc644b59d');
     ElMessage({ message: errMsg, type: 'error', duration: 0, showClose: true });
   } finally {
     reversalActingId.value = null;
@@ -3888,7 +3893,7 @@ async function handleStopProduction(row: TableRow) {
   const planLabel = productLabel ? `${productLabel} (${planNumberLabel})` : planNumberLabel;
   try {
     await ElMessageBox.confirm(
-      `停产「${planLabel}」?停产后计划关闭，不可再小结。`,
+      t('production.plans_list.text_fbe6b3cfa8dc', { value1: String(planLabel) }),
       t('production.plans_list.message_d13744a4c074'),
       { type: 'warning', confirmButtonText: t('production.plans_list.confirmbuttontext_37a9ba378c9f'), cancelButtonText: t('production.plans_list.cancelbuttontext_2cd0f3be8738') }
     );
@@ -3903,10 +3908,10 @@ async function handleStopProduction(row: TableRow) {
       ElMessage.success(res.data?.message as string || res.message || t('production.plans_list.message_aa81ab58eef2'));
       loadData();
     } else {
-      ElMessage({ message: res.message || '停产失败', type: 'error', duration: 0, showClose: true });
+      ElMessage({ message: res.message || t('production.plans_list.text_8746b445aa24'), type: 'error', duration: 0, showClose: true });
     }
   } catch (e: unknown) {
-    const errMsg = (e as any)?.response?.data?.message || '停产失败';
+    const errMsg = (e as any)?.response?.data?.message || t('production.plans_list.text_8746b445aa24');
     ElMessage({ message: errMsg, type: 'error', duration: 0, showClose: true });
   } finally {
     stopProductionLoadingId.value = null;
@@ -3919,12 +3924,7 @@ async function handleCreateBatch(row: TableRow) {
   try {
     // #748: 加流程决策提示 (基于 May10 六扇门会议确认)
     await ElMessageBox.confirm(
-      `确定将计划 "${row.planNumber}" 转为生产批次？\n\n` +
-      `这是 APP 逐道报工的可选分支；PC 文员主流程可以直接点"核对结单"，不需要先转批次。\n\n` +
-      `流程提示：\n` +
-      `• 原料不足只做预警，不阻断转批次或结单。\n` +
-      `• 需要仓库备料时可先生成调拨单，但不是开工前置条件。\n` +
-      `• 转批次后会自动创建批次和工序任务，现场可在 APP 报工；最终仍由文员核对实际产量、领用和工时后结单。`,
+      t('production.plans_list.convert_confirmation_3afd1530b372', { value1: String(row.planNumber) }),
       t('production.plans_list.message_b14b74f16e53'),
       { type: 'warning', confirmButtonText: t('production.plans_list.confirmbuttontext_dc9ae8c72ab6'), cancelButtonText: t('production.plans_list.cancelbuttontext_2cd0f3be8738') }
     );
@@ -3933,7 +3933,7 @@ async function handleCreateBatch(row: TableRow) {
     if (response === null) return; // 缺料未解决且用户放弃强制开工
     if (response.success) {
       const batch = response.data;
-      ElMessage.success(`批次创建成功！批次号: ${batch?.batchNumber || ''}`);
+      ElMessage.success(t('production.plans_list.text_fe8fc593ac5e', { value1: String(batch?.batchNumber || '') }));
       loadData();
     } else {
       ElMessage.error(response.message || t('production.plans_list.message_0567fe6493c4'));
@@ -3951,7 +3951,7 @@ async function handleGenerateTransfer(row: TableRow) {
   if (actionLoading.value) return;
   try {
     await ElMessageBox.confirm(
-      `确定为计划 "${row.planNumber}" 创建备料调拨草稿？\n\n系统会根据 BOM 配方计算所需原辅料及包材；创建后可在调拨详情调整数量，再提交统一 OA 审批。`,
+      t('production.plans_list.text_9cd6e7b526a4', { value1: String(row.planNumber) }),
       t('production.plans_list.message_4712399e10b3'),
       { type: 'info', confirmButtonText: t('production.plans_list.confirmbuttontext_1ad1463fe16f'), cancelButtonText: t('production.plans_list.cancelbuttontext_2cd0f3be8738') }
     );
@@ -3959,7 +3959,7 @@ async function handleGenerateTransfer(row: TableRow) {
     const response = await post(`/${factoryId.value}/production-plans/${row.id}/generate-transfer`);
     if (response.success) {
       const count = response.data?.items?.length || 0;
-      ElMessage.success(`备料调拨草稿已就绪，共 ${count} 项物料；请在调拨详情核对数量后提交 OA 审批`);
+      ElMessage.success(t('production.plans_list.text_4d1f96c52be2', { value1: String(count) }));
       if (response.data?.id) {
         // 调拨详情的路由是 /transfer/:id (router/index.ts TransferDetail), 不是
         // /transfer/detail/:id —— 多写一段就落到兜底 404。2026-09-03 客户实拍:
@@ -3970,11 +3970,11 @@ async function handleGenerateTransfer(row: TableRow) {
       }
       loadData();
     } else {
-      const msg = response.message || '生成失败';
+      const msg = response.message || t('production.plans_list.text_470f92db3d64');
       // If the error is about missing BOM, offer to navigate to BOM config
       if (msg.includes('BOM') || msg.includes('bom') || msg.includes('配方')) {
         ElMessageBox.confirm(
-          `${msg}\n\n是否前往配置该产品的BOM配方？`,
+          t('production.plans_list.text_0b2d5e29212c', { value1: String(msg) }),
           t('production.plans_list.message_8170af081ac5'),
           { type: 'warning', confirmButtonText: t('production.plans_list.confirmbuttontext_59710d83f9bc'), cancelButtonText: t('production.plans_list.cancelbuttontext_2cd0f3be8738') }
         ).then(() => {
@@ -4018,7 +4018,7 @@ function getPlanAdvisory(row: TableRow) {
 function getPlanAdvisorySummary(row: TableRow) {
   const advisory = getPlanAdvisory(row);
   if (!advisory) return '';
-  return advisory.message || '原料库存参考: 暂无缺料预警';
+  return advisory.message || t('production.plans_list.text_7f35ee4b4c71');
 }
 
 function advisoryNeedsUnitConfig(advisory: ProductionPlanMaterialAdvisory | null | undefined): boolean {
@@ -4075,31 +4075,31 @@ function needsWarehouseReceipt(row: TableRow): boolean {
 function nextStepText(row: TableRow) {
   const status = String(row.status || '').toUpperCase();
   if (status === 'COMPLETED') {
-    if (isSettlementAbsent(row)) return '无需仓库确认(小结已入库)';
-    if (getSettlementStatusError(row)) return '入库状态加载失败';
+    if (isSettlementAbsent(row)) return t('production.plans_list.text_3b9b0f543787');
+    if (getSettlementStatusError(row)) return t('production.plans_list.text_ab566b4f89c3');
     const settlement = getSettlementStatus(row);
-    if (!settlement) return '加载入库状态';
-    if (settlement.postingStatus === 'PENDING_WAREHOUSE_RECEIPT') return '仓库确认入库';
-    if (settlement.postingStatus === 'PENDING_CLEARING') return '中转挂账清账';
-    if (settlement.postingStatus === 'POSTED_WITH_TOLERANCE') return '已入库(容差)';
-    if (settlement.postingStatus === 'POSTED') return '成品库存已入库';
+    if (!settlement) return t('production.plans_list.text_2d0579d2a29d');
+    if (settlement.postingStatus === 'PENDING_WAREHOUSE_RECEIPT') return t('production.plans_list.text_c3e464c67c4e');
+    if (settlement.postingStatus === 'PENDING_CLEARING') return t('production.plans_list.text_615b303181b9');
+    if (settlement.postingStatus === 'POSTED_WITH_TOLERANCE') return t('production.plans_list.text_06b0530a73e5');
+    if (settlement.postingStatus === 'POSTED') return t('production.plans_list.text_c10cfffc1b17');
     return postingStatusText(settlement.postingStatus);
   }
   if (row.nextAction) return String(row.nextAction);
   if (status === 'IN_PROGRESS') {
     return row.sourceType === 'SAFETY_STOCK'
-      ? '继续逐道录入或生产小结'
-      : '继续逐道录入并核对结单';
+      ? t('production.plans_list.text_f2b41640d7eb')
+      : t('production.plans_list.text_688016ff8e8a');
   }
   if (status === 'PENDING') {
     if (row.sourceType === 'SAFETY_STOCK') {
-      return row.skipProcessReporting === false ? '逐道录入后生产小结' : '按实际产出执行生产小结';
+      return row.skipProcessReporting === false ? t('production.plans_list.text_1875850bb3e8') : t('production.plans_list.text_a7d22b3486b8');
     }
-    return row.skipProcessReporting === false ? '逐道录入后核对销售订单数量' : '核对销售订单数量后结单';
+    return row.skipProcessReporting === false ? t('production.plans_list.text_6f7af3c6e8f1') : t('production.plans_list.text_2802a76209d8');
   }
-  if (status === 'PLANNED' || status === 'PREPARED') return '确认后进入未完成';
-  if (status === 'CANCELLED') return '已取消';
-  return '查看详情';
+  if (status === 'PLANNED' || status === 'PREPARED') return t('production.plans_list.text_cf8966887516');
+  if (status === 'CANCELLED') return t('production.plans_list.text_a37778f17c5f');
+  return t('production.plans_list.text_a748cc074f78');
 }
 
 function nextStepTagType(row: TableRow) {
@@ -4131,13 +4131,13 @@ function getStatusText(status: string) {
 // 列表明确显示“按实际报工”，避免操作员把裸 0 / 破折号误读成异常或漏填。
 function formatPlannedQuantity(v: number | null | undefined, unit?: string | null): string {
   if (v == null || v === 0) return '—';
-  return unit ? `${v} ${displayUnit(unit)}` : `${v}（单位未配置）`;
+  return unit ? `${v} ${displayUnit(unit)}` : t('production.plans_list.text_d242431fbfec', { value1: String(v) });
 }
 
 function formatPlanDisplayQuantity(row: TableRow | null | undefined): string {
   if (!row) return '—';
   if (row.sourceType === 'SAFETY_STOCK') {
-    return '按实际报工';
+    return t('production.plans_list.text_8bcabb2c96ab');
   }
   const sourceQuantity = row.sourceDisplayQuantity as number | null | undefined;
   const sourceUnit = row.sourceDisplayUnit as string | null | undefined;
@@ -4282,17 +4282,17 @@ async function handleImportFile(uploadFile: { raw?: File }) {
     if (res?.data) {
       const r = res.data;
       const failureInfo = r.failureDetails?.length
-        ? '\n\n失败详情:\n' + r.failureDetails.map((f) => `第${f.rowNumber}行: ${f.reason}`).join('\n')
+        ? t('production.plans_list.import_error_details_dfa12e745335', { details: r.failureDetails.map((f) => t('production.plans_list.import_error_line_b29276fc3d93', { value1: f.rowNumber, value2: f.reason })).join('\n') })
         : '';
       ElMessageBox.alert(
-        `总计: ${r.totalCount} 条\n成功: ${r.successCount} 条\n失败: ${r.failureCount} 条` + failureInfo,
+        t('production.plans_list.import_result_0c94064a3d39', { total: r.totalCount, success: r.successCount, failed: r.failureCount, details: failureInfo }),
         t('production.plans_list.message_e4039a1684cb'),
         { confirmButtonText: t('production.plans_list.confirmbuttontext_fac2a67ad878'), callback: () => loadData() }
       );
     }
   } catch (e: unknown) {
-    const msg = e instanceof Error ? e.message : '请检查文件格式';
-    if (!(e as { actionHint?: unknown })?.actionHint) ElMessage.error('导入失败: ' + msg);
+    const msg = e instanceof Error ? e.message : t('production.plans_list.text_d2bfe13141e5');
+    if (!(e as { actionHint?: unknown })?.actionHint) ElMessage.error(t('production.plans_list.import_failed_daba46ff5114', { error: msg }));
   }
 }
 
@@ -4695,7 +4695,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
               <div
                 v-else-if="cancellationAuditFor(row)"
                 class="cancellation-audit"
-                :title="`取消原因：${cancellationAuditFor(row)?.reason}`"
+                :title="t('production.plans_list.text_3ffeaccb681b', { value1: String(cancellationAuditFor(row)?.reason) })"
               >
                 <div class="cancellation-audit__reason">
                   {{ t('production.plans_list.text_b9fbb8ede4cb') }}{{ cancellationAuditFor(row)?.reason }}
@@ -4910,7 +4910,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
                     :title="repinAuthorityBlockedReason(row)"
                   >{{ row.canRepinAuthority === true
                     ? t('production.plans_list.text_d081b003835b')
-                    : `更新到当前配方（${repinAuthorityBlockedReason(row)}）` }}</CompatDropdownItem>
+                    : t('production.plans_list.text_020b341e9223', { value1: String(repinAuthorityBlockedReason(row)) }) }}</CompatDropdownItem>
                   <CompatDropdownItem
                     v-if="hasProductionMoreCommand(row, 'cancel')"
                     command="cancel"
@@ -4951,7 +4951,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
 
     <CompatDrawer
       v-model="archiveCenterVisible"
-      :title="`档案与核算 — ${archiveCenterPlan?.planNumber || archiveCenterPlan?.id || ''}`"
+      :title="t('production.plans_list.text_5f1fd4094e86', { value1: String(archiveCenterPlan?.planNumber || archiveCenterPlan?.id || '') })"
       size="680px"
       destroy-on-close
     >
@@ -5436,7 +5436,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
             <CompatOption
               v-for="it in selectedOrderItems"
               :key="String(it.id)"
-              :label="`${it.productName || ''}${it.specification ? ' | ' + it.specification : ''} | 数量 ${it.quantity || 0} | 待发 ${it.remainingQty || 0}`"
+              :label="t('production.plans_list.text_028e51ef3ee8', { value1: String(it.productName || ''), value2: String(it.specification ? ' | ' + it.specification : ''), value3: String(it.quantity || 0), value4: String(it.remainingQty || 0) })"
               :value="String(it.id)"
             />
           </CompatSelect>
@@ -5448,8 +5448,8 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
             :description="t('production.plans_list.description_3ef7547b2642')"
             target-module="sales"
             :require-write="true"
-            action-text="去销售订单添加产品行"
-            contact-text="请联系销售或管理员为该订单补充产品行后再排产"
+            :action-text="t('production.plans_list.action_text_3e23e91a83f2')"
+            :contact-text="t('production.plans_list.contact_text_4d7041046796')"
             @action="goAddOrderItems(planForm.sourceOrderId || '')"
           />
         </CompatFormItem>
@@ -5730,7 +5730,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
         <CompatFormItem
           v-if="planForm.sourceType !== 'CUSTOMER_ORDER' && planForm.sourceType !== 'SAFETY_STOCK'"
           :label="hasResolvedWorkflowCandidate
-            ? `${planForm.resolutionMode === 'SHARED_MULTI_OUTPUT' ? 'Workflow 计划基准数量' : '计划成品数量'}（${resolvedWorkflowCandidate?.plannedUnit || '单位未配置'}）`
+            ? t('production.plans_list.unit_label_a822c733364e', { label: planForm.resolutionMode === 'SHARED_MULTI_OUTPUT' ? t('production.plans_list.workflow_baseline_name_29a6a560131e') : t('production.plans_list.finished_quantity_name_b4167e2ad6e0'), unit: resolvedWorkflowCandidate?.plannedUnit || t('production.plans_list.unconfigured_unit_0f5d79ae3ca4') })
             : t('production.plans_list.label_b4167e2ad6e0')"
           required
         >
@@ -5753,7 +5753,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
         <!-- 存货生产的产量由逐道报工/生产小结形成；此处只接受可选的排产参考数量。 -->
         <CompatFormItem
           v-if="planForm.sourceType === 'SAFETY_STOCK' && (hasActiveWorkflow || hasResolvedWorkflowCandidate)"
-          :label="`${planForm.resolutionMode === 'SHARED_MULTI_OUTPUT' ? 'Workflow 计划基准数量' : '计划成品数量'}（选填，${resolvedWorkflowCandidate?.plannedUnit || '单位未配置'}）`"
+          :label="t('production.plans_list.unit_label_optional_bb934a897ca7', { label: planForm.resolutionMode === 'SHARED_MULTI_OUTPUT' ? t('production.plans_list.workflow_baseline_name_29a6a560131e') : t('production.plans_list.finished_quantity_name_b4167e2ad6e0'), unit: resolvedWorkflowCandidate?.plannedUnit || t('production.plans_list.unconfigured_unit_0f5d79ae3ca4') })"
         >
           <CompatInputNumber
             v-model="planForm.plannedQuantity"
@@ -5882,7 +5882,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
             v-if="candidateExtraOutputNames(candidate).length > 0"
             color="warning"
             :close="false"
-            :title="`确认后会把额外联产成品加入本计划：${candidateExtraOutputNames(candidate).join('、')}`"
+            :title="t('production.plans_list.text_3ed7966cbf9d', { value1: String(candidateExtraOutputNames(candidate).join('、')) })"
           />
         </div>
       </CompatRadioGroup>
@@ -5902,7 +5902,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
     <!-- #742 / 6.12 核对结单 dialog -->
     <CompatDialog
       v-model="completeDialogVisible"
-      :title="completeProductName ? `核对结单 — ${completeProductName}` : t('production.plans_list.title_639203de03d3')"
+      :title="completeProductName ? t('production.plans_list.text_fd4557c6e8f2', { value1: String(completeProductName) }) : t('production.plans_list.title_639203de03d3')"
       width="760px"
       top="4vh"
       class="settlement-dialog"
@@ -6038,7 +6038,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
               :key="`recorded-labor-${index}`"
               class="settlement-reconciliation-row"
             >
-              <span>{{ segment.workType || `第 ${index + 1} 道工序` }}</span>
+              <span>{{ segment.workType || t('production.plans_list.text_69c048a98403', { value1: String(index + 1) }) }}</span>
               <strong>{{ segment.headcount }} {{ t('production.plans_list.text_dafefee2c6e7') }} {{ segment.minutes }} {{ t('production.plans_list.text_bd957bc497aa') }}</strong>
             </div>
           </div>
@@ -6085,7 +6085,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
                 <CompatOption
                   v-for="wip in wipList"
                   :key="wip.id"
-                  :label="`${wip.intermediateBatchNo} | 可用 ${wip.availableQuantity}${displayUnit(wip.unit)}`"
+                  :label="t('production.plans_list.text_76973c426d3f', { value1: String(wip.intermediateBatchNo), value2: String(wip.availableQuantity), value3: String(displayUnit(wip.unit)) })"
                   :value="wip.id"
                 />
               </CompatSelect>
@@ -6177,7 +6177,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
         </CompatFormItem>
         <CompatFormItem v-if="settlementNeedsManualReason" :label="t('production.plans_list.label_d7d0b2d05596')" required>
           <CompatSelect v-model="completeForm.manualOverrideReason" :placeholder="t('production.plans_list.placeholder_da590a8fe3ce')" style="width: 100%">
-            <CompatOption v-for="reason in MANUAL_OVERRIDE_REASON_OPTIONS" :key="reason" :label="reason" :value="reason" />
+            <CompatOption v-for="reason in manualOverrideReasons" :key="reason.value" :label="reason.label" :value="reason.value" />
           </CompatSelect>
           <CompatInput
             v-if="completeForm.manualOverrideReason === '其他'"
@@ -6327,7 +6327,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
             <CompatOption
               v-for="wip in wipList"
               :key="wip.id"
-              :label="`${wip.intermediateBatchNo} | 可用 ${wip.availableQuantity}${displayUnit(wip.unit)}`"
+              :label="t('production.plans_list.text_76973c426d3f', { value1: String(wip.intermediateBatchNo), value2: String(wip.availableQuantity), value3: String(displayUnit(wip.unit)) })"
               :value="wip.id"
             />
           </CompatSelect>
@@ -6433,7 +6433,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
     <!-- 6.12: 生产报产与仓库实收必须双方核对；差异进入中转挂账 -->
     <CompatDialog
       v-model="receiptDialogVisible"
-      :title="receiptProductName ? `仓库确认入库 — ${receiptProductName}` : t('production.plans_list.title_c3e464c67c4e')"
+      :title="receiptProductName ? t('production.plans_list.text_a5c13391447d', { value1: String(receiptProductName) }) : t('production.plans_list.title_c3e464c67c4e')"
       width="720px"
       top="6vh"
       class="settlement-dialog"
@@ -6543,7 +6543,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
 
         <CompatAlert
           v-if="receiptExceedsAllowed"
-          :title="`${receiptSubmitDisabledReason}。系统已禁止提交。`"
+          :title="t('production.plans_list.text_ff31e82934ba', { value1: String(receiptSubmitDisabledReason) })"
           type="error"
           show-icon
           :closable="false"
@@ -6626,7 +6626,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
 
     <CompatDialog
       v-model="clearingDialogVisible"
-      :title="clearingProductName ? `中转挂账清账 — ${clearingProductName}` : t('production.plans_list.title_615b303181b9')"
+      :title="clearingProductName ? t('production.plans_list.text_e30ef69bd19f', { value1: String(clearingProductName) }) : t('production.plans_list.title_615b303181b9')"
       width="560px"
       class="settlement-dialog"
       destroy-on-close
@@ -6712,7 +6712,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
     <!-- #743 取消原因 dialog (快捷下拉 + 品名) -->
     <CompatDialog
       v-model="cancelDialogVisible"
-      :title="cancelProductName ? `取消计划 — ${cancelProductName} (${cancelPlanNumber})` : t('production.plans_list.title_10c3a2e7a980')"
+      :title="cancelProductName ? t('production.plans_list.text_528e6c6f1953', { value1: String(cancelProductName), value2: String(cancelPlanNumber) }) : t('production.plans_list.title_10c3a2e7a980')"
       width="460px"
       destroy-on-close
       append-to-body
@@ -6756,7 +6756,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
     <!-- 编辑生产计划 dialog (更多→编辑 dead-stub 修复; 防呆 Rule 2: 标题带品名+单号) -->
     <CompatDialog
       v-model="editDialogVisible"
-      :title="editingProductName ? `编辑生产计划 — ${editingProductName} (${editingPlanNumber})` : t('production.plans_list.title_75dc8eb83cc1')"
+      :title="editingProductName ? t('production.plans_list.text_0774f85e2016', { value1: String(editingProductName), value2: String(editingPlanNumber) }) : t('production.plans_list.title_75dc8eb83cc1')"
       width="520px"
       destroy-on-close
       append-to-body
@@ -6852,7 +6852,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
               v-for="wip in wipList"
               :key="wip.id"
               :value="wip.id"
-              :label="`${wip.intermediateBatchNo} | 可用 ${wip.availableQuantity}${displayUnit(wip.unit)}`"
+              :label="t('production.plans_list.text_76973c426d3f', { value1: String(wip.intermediateBatchNo), value2: String(wip.availableQuantity), value3: String(displayUnit(wip.unit)) })"
             >
               <span style="float: left; font-weight: 500;">{{ wip.intermediateBatchNo }}</span>
               <span style="float: right; font-size: 12px; color: var(--cs-muted); margin-left: 12px;">
@@ -6936,7 +6936,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
     <!-- SP-F: 逐工序电子表格抽屉 -->
     <CompatDrawer
       v-model="entryDrawerVisible"
-      :title="`逐工序录入 — ${entryProductLabel}`"
+      :title="t('production.plans_list.text_3f2cb4da2132', { value1: String(entryProductLabel) })"
       size="80%"
       :close-on-click-modal="false"
       :destroy-on-close="false"

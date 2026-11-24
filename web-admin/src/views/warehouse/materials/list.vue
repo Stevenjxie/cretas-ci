@@ -61,8 +61,8 @@ const receivingCounts = ref<ReceivingLifecycleCounts>({
 const receivingFilter = computed<ReceivingTaskFilter>(() =>
   activeInboundTab.value === 'BATCHES' ? 'ALL' : activeInboundTab.value);
 const currentRecordCount = computed(() => activeInboundTab.value === 'BATCHES'
-  ? `${pagination.value.total} 个批次`
-  : `${receivingCounts.value[receivingFilter.value]} 项任务`);
+  ? t('warehouse.materials_list.message_d06fa75c1477', { value1: String(pagination.value.total) })
+  : t('warehouse.materials_list.message_e9035df7e2e5', { value1: String(receivingCounts.value[receivingFilter.value]) }));
 // 默认落点：没有待处理任务、但已有入库批次时，直接打开「已入库批次」，避免用户一进来看到空表。
 // 只在用户没有点过标签、URL 没指定 view 时自动切换一次。
 const inboundTabTouched = ref(false);
@@ -154,7 +154,7 @@ const groupedSummary = computed<MaterialSummaryGroup[]>(() => {
     const key = String(row.materialTypeId || row.materialName || row.materialTypeName || 'unknown');
     const qty = Number(row.currentQuantity ?? row.quantity ?? row.receiptQuantity ?? 0) || 0;
     const unit = String(row.quantityUnit || row.unit || '-');
-    const name = String(row.materialName || row.materialTypeName || '未命名物料');
+    const name = String(row.materialName || row.materialTypeName || t('warehouse.materials_list.text_68b9cc702268'));
     let group = map.get(key);
     if (!group) {
       group = {
@@ -344,7 +344,7 @@ function handleView(row: TableRow) {
 
 // ==================== Create / Edit Dialog ====================
 const formDialogVisible = ref(false);
-const formDialogTitle = ref('入库登记');
+const formDialogTitle = ref(t('warehouse.materials_list.text_c7f45f5e2b00'));
 const formRef = ref<FormInstance>();
 const formSaving = ref(false);
 const editingId = ref<string | null>(null);
@@ -393,7 +393,7 @@ async function handleScanQuery() {
     if (res.success && res.data) {
       scanResult.value = res.data as Record<string, unknown>;
     } else {
-      ElMessage({ message: res.message || '未找到对应批次', type: 'warning', duration: 0, showClose: true });
+      ElMessage({ message: res.message || t('warehouse.materials_list.text_0152f12e3e57'), type: 'warning', duration: 0, showClose: true });
     }
   } catch {
     ElMessage({ message: t('warehouse.materials_list.message_fbc1dd005b6b'), type: 'error', duration: 0, showClose: true });
@@ -496,7 +496,7 @@ function autoCalcWeightAndValue() {
     // Show hint once per dialog session so user knows why totalValue wasn't auto-filled
     // 同上: 守卫先置位, 再弹提示, 堵住 ElMessage.info() 的重入窗口(缺陷 C)。
     w02HintShown = true;
-    ElMessage.info({ message: `原料「${mat.name || '该原料'}」未配置单价，请手动输入总价值`, duration: 4000 });
+    ElMessage.info({ message: t('warehouse.materials_list.message_3a0fb8b4df80', { value1: String(mat.name || t('warehouse.materials_list.text_331bd3e7210a')) }), duration: 4000 });
   }
 }
 
@@ -507,7 +507,7 @@ function handleCreate() {
   editingId.value = null;
   editingSourceIndividualId.value = null;
   editingSourceIndividualCode.value = null;
-  formDialogTitle.value = '入库登记';
+  formDialogTitle.value = t('warehouse.materials_list.text_c7f45f5e2b00');
   w02HintShown = false;
   weightHintShown = false;
   selectedMaterialUnit.value = null;
@@ -517,7 +517,7 @@ function handleCreate() {
 
 function handleEdit(row: TableRow) {
   editingId.value = String(row.id || '');
-  formDialogTitle.value = '编辑批次';
+  formDialogTitle.value = t('warehouse.materials_list.text_df154084f502');
   w02HintShown = false;
   weightHintShown = false;
   selectedMaterialUnit.value = null;
@@ -568,7 +568,7 @@ async function handleUnlinkSourceIndividual() {
         confirmButtonText: t('warehouse.materials_list.confirmbuttontext_a21a394ffd2c'),
         cancelButtonText: t('warehouse.materials_list.cancelbuttontext_2cd0f3be8738'),
         inputType: 'textarea',
-        inputPlaceholder: `例如：挂错了个体（最多 ${UNLINK_REASON_MAX_LENGTH} 字）`,
+        inputPlaceholder: t('warehouse.materials_list.message_b9abe6f4a464', { value1: String(UNLINK_REASON_MAX_LENGTH) }),
         inputValidator: validateUnlinkReason,
       },
     );
@@ -586,7 +586,7 @@ async function handleUnlinkSourceIndividual() {
       loadData();
     } else {
       // ⛔ 不吞后端文案: 409「没挂个体」/ 403「无权」各有含义。
-      ElMessage({ message: res.message || '解除失败', type: 'error', duration: 0, showClose: true });
+      ElMessage({ message: res.message || t('warehouse.materials_list.text_f6b85c727838'), type: 'error', duration: 0, showClose: true });
     }
   } catch (error) {
     console.error('解除来源个体挂载失败:', error);
@@ -715,7 +715,7 @@ async function submitCostCorrection() {
       reason,
     });
     if (!res.success) {
-      ElMessage({ message: res.message || '估值更正失败', type: 'error', duration: 0, showClose: true });
+      ElMessage({ message: res.message || t('warehouse.materials_list.text_e354c2277f82'), type: 'error', duration: 0, showClose: true });
       return;
     }
     ElMessage.success(t('warehouse.materials_list.message_911788e724b3'));
@@ -745,7 +745,7 @@ async function submitCorrectReceiptDate() {
   if (newDate > todayIso) { ElMessage.warning(t('warehouse.materials_list.message_c4d210173c74')); return; }
   if (!reason) { ElMessage.warning(t('warehouse.materials_list.message_af8329e9763d')); return; }
   if (reason.length > CORRECTION_REASON_MAX_LENGTH) {
-    ElMessage.warning(`更正原因不能超过 ${CORRECTION_REASON_MAX_LENGTH} 字`);
+    ElMessage.warning(t('warehouse.materials_list.message_d04ce898a3d6', { value1: String(CORRECTION_REASON_MAX_LENGTH) }));
     return;
   }
 
@@ -764,7 +764,7 @@ async function submitCorrectReceiptDate() {
       if (isAggregateView()) loadSummaryData();
     } else {
       // ⛔ 不吞后端文案: 403 的时候它说的是"该找谁", 比一句通用"操作失败"有用得多。
-      ElMessage({ message: res.message || '更正失败', type: 'error', duration: 0, showClose: true });
+      ElMessage({ message: res.message || t('warehouse.materials_list.text_80e1d7e6f8ed'), type: 'error', duration: 0, showClose: true });
     }
   } catch (error) {
     console.error('更正入库日期失败:', error);
@@ -817,7 +817,7 @@ async function handleGenerateLabel(row: TableRow) {
   if (!batchId) { ElMessage.warning(t('warehouse.materials_list.message_1b204332830f')); return; }
   try {
     await ElMessageBox.confirm(
-      `确认为批次「${row.batchNumber || batchId}」生成物料标签？\n\n标签已存在则会提示先作废旧标签。`,
+      t('warehouse.materials_list.message_c441bc24e2e4', { value1: String(row.batchNumber || batchId) }),
       t('warehouse.materials_list.message_04a517d29df3'),
       { confirmButtonText: t('warehouse.materials_list.confirmbuttontext_1ad1463fe16f'), cancelButtonText: t('warehouse.materials_list.cancelbuttontext_2cd0f3be8738'), type: 'info' }
     );
@@ -828,13 +828,13 @@ async function handleGenerateLabel(row: TableRow) {
     const res = await post(`/${factoryId.value}/labels/material-batch/${batchId}`, {});
     if (res.success && res.data) {
       const code = (res.data as { labelCode?: string }).labelCode || '—';
-      ElMessage({ message: `标签已生成，编号：${code}`, type: 'success', duration: 5000, showClose: true });
+      ElMessage({ message: t('warehouse.materials_list.message_b95ed9486d98', { value1: String(code) }), type: 'success', duration: 5000, showClose: true });
     } else {
-      ElMessage({ message: res.message || '生成失败', type: 'error', duration: 0, showClose: true });
+      ElMessage({ message: res.message || t('warehouse.materials_list.text_470f92db3d64'), type: 'error', duration: 0, showClose: true });
     }
   } catch (err: unknown) {
     const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
-    ElMessage({ message: msg || '生成标签失败，请重试', type: 'error', duration: 0, showClose: true });
+    ElMessage({ message: msg || t('warehouse.materials_list.text_308704ecef6e'), type: 'error', duration: 0, showClose: true });
   } finally {
     labelGenerating.value = null;
   }
@@ -872,11 +872,11 @@ async function handleGenerateLabel(row: TableRow) {
       </template>
 
       <CompatTabs v-model="activeInboundTab" class="inbound-status-tabs" @tab-change="handleInboundTabChange">
-        <CompatTabPane :label="`全部任务 ${receivingCounts.ALL}`" name="ALL" />
-        <CompatTabPane :label="`待收货 ${receivingCounts.WAITING_RECEIVE}`" name="WAITING_RECEIVE" />
-        <CompatTabPane :label="`收货中 ${receivingCounts.RECEIVING}`" name="RECEIVING" />
-        <CompatTabPane :label="`部分入库 ${receivingCounts.PARTIAL}`" name="PARTIAL" />
-        <CompatTabPane :label="`已入库批次 ${pagination.total}`" name="BATCHES" />
+        <CompatTabPane :label="t('warehouse.materials_list.message_ef68949fe2fa', { value1: String(receivingCounts.ALL) })" name="ALL" />
+        <CompatTabPane :label="t('warehouse.materials_list.message_5988ca799b02', { value1: String(receivingCounts.WAITING_RECEIVE) })" name="WAITING_RECEIVE" />
+        <CompatTabPane :label="t('warehouse.materials_list.message_ea4037b5ef12', { value1: String(receivingCounts.RECEIVING) })" name="RECEIVING" />
+        <CompatTabPane :label="t('warehouse.materials_list.message_9952d07c9523', { value1: String(receivingCounts.PARTIAL) })" name="PARTIAL" />
+        <CompatTabPane :label="t('warehouse.materials_list.message_f93f8b5515c6', { value1: String(pagination.total) })" name="BATCHES" />
       </CompatTabs>
 
       <PendingPurchaseReceivingPanel
@@ -1068,7 +1068,7 @@ async function handleGenerateLabel(row: TableRow) {
       </template>
 
       <CompatTable v-if="viewMode === 'detail'" :data="tableData" v-loading="loading" stripe border style="width: 100%">
-        <template #empty><ListEmptyExplain empty-title="还没有入库批次" empty-hint="采购到货验收或生产完工入库后，批次会出现在这里；也可点「入库」手动登记。" /></template>
+        <template #empty><ListEmptyExplain :empty-title="t('warehouse.materials_list.empty_title_1344e5dc7af8')" :empty-hint="t('warehouse.materials_list.empty_hint_b3c79666f0f1')" /></template>
         <CompatTableColumn prop="batchNumber" :label="t('warehouse.materials_list.label_cb5386f1a98a')" width="160" />
         <CompatTableColumn :label="t('warehouse.materials_list.label_1eab99853e63')" min-width="150" show-overflow-tooltip>
           <template #default="{ row }">{{ row.materialTypeName || row.materialName || '-' }}</template>
@@ -1218,13 +1218,13 @@ async function handleGenerateLabel(row: TableRow) {
           <CompatSelect v-model="formData.materialTypeId" :placeholder="t('warehouse.materials_list.placeholder_656b207c73ef')" filterable :disabled="!!editingId" style="width: 100%">
             <CompatOption v-for="mt in materialTypes" :key="mt.id" :label="mt.name" :value="mt.id" />
           </CompatSelect>
-          <UpstreamMissingHint v-if="materialTypes.length === 0 && !editingId" :description="t('warehouse.materials_list.description_f799fa762fed')" target-module="warehouse" require-write action-text="去创建物料类型" contact-text="请联系仓库管理员先创建物料类型" @action="goCreate('/warehouse/material-types')" />
+          <UpstreamMissingHint v-if="materialTypes.length === 0 && !editingId" :description="t('warehouse.materials_list.description_f799fa762fed')" target-module="warehouse" require-write :action-text="t('warehouse.materials_list.action_text_58f40b8d7896')" :contact-text="t('warehouse.materials_list.contact_text_bc505e5a9e19')" @action="goCreate('/warehouse/material-types')" />
         </CompatFormItem>
         <CompatFormItem :label="t('warehouse.materials_list.label_033ed5945254')" prop="supplierId">
           <CompatSelect v-model="formData.supplierId" :placeholder="t('warehouse.materials_list.placeholder_a0106ac4aa3d')" filterable :disabled="!!editingId" style="width: 100%">
             <CompatOption v-for="s in suppliers" :key="s.id" :label="s.name" :value="s.id" />
           </CompatSelect>
-          <UpstreamMissingHint v-if="suppliers.length === 0 && !editingId" :description="t('warehouse.materials_list.description_e9c8318df7aa')" target-module="procurement" require-write action-text="去创建供应商" contact-text="请联系采购或管理员先创建供应商" @action="goCreate('/procurement/suppliers')" />
+          <UpstreamMissingHint v-if="suppliers.length === 0 && !editingId" :description="t('warehouse.materials_list.description_e9c8318df7aa')" target-module="procurement" require-write :action-text="t('warehouse.materials_list.action_text_36887b2ce017')" :contact-text="t('warehouse.materials_list.contact_text_313a73bd5a48')" @action="goCreate('/procurement/suppliers')" />
         </CompatFormItem>
         <CompatFormItem :label="t('warehouse.materials_list.label_5e29d121dda0')" prop="receiptQuantity">
           <!--
@@ -1261,7 +1261,7 @@ async function handleGenerateLabel(row: TableRow) {
             />
           </CompatSelect>
           <div v-if="selectedMaterialUnit && editingId === null" class="field-hint">
-            {{ t('warehouse.materials_list.text_3dd17eac2c88') }}{{ selectedMaterialUnit }}{{ t('warehouse.materials_list.text_59acdc369f8b') }}
+            {{ t('warehouse.materials_list.message_c85bc474faab', { value1: selectedMaterialUnit }) }}
           </div>
         </CompatFormItem>
         <CompatFormItem :label="t('warehouse.materials_list.label_e9722902ed67')">
@@ -1357,7 +1357,7 @@ async function handleGenerateLabel(row: TableRow) {
       </div>
       <CompatForm label-width="110px">
         <CompatFormItem :label="t('warehouse.materials_list.label_cb5386f1a98a')"><CompatInput :model-value="costCorrectionBatchNumber" disabled /></CompatFormItem>
-        <CompatFormItem :label="t('warehouse.materials_list.label_f7615229414c')"><CompatInput :model-value="costCorrectionOriginal ?? '未估值'" disabled /></CompatFormItem>
+        <CompatFormItem :label="t('warehouse.materials_list.label_f7615229414c')"><CompatInput :model-value="costCorrectionOriginal ?? t('warehouse.materials_list.text_eb61ecd05dd8')" disabled /></CompatFormItem>
         <CompatFormItem :label="t('warehouse.materials_list.label_eaf7eed714e3')" required>
           <CompatInputNumber v-model="costCorrectionForm.unitPrice" :min="0.000001" :precision="6" style="width: 100%" />
         </CompatFormItem>

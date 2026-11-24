@@ -1,3 +1,7 @@
+import { useT } from '@/i18n-pilot/useT';
+
+const { t } = useT();
+
 /**
  * Customer CRM enums — Sprint 4 W2 S-CRM-FULL-1
  *
@@ -31,17 +35,17 @@ export type CustomerStatusValue =
   | 'RECOVERED';
 
 export const CUSTOMER_STATUS_OPTIONS: EnumOption<CustomerStatusValue>[] = [
-  { value: 'LEAD',            label: '潜在客户',  tagType: 'info'    },
-  { value: 'INITIAL_CONTACT', label: '初步接触',  tagType: 'info'    },
-  { value: 'SAMPLE_SENT',     label: '样品已寄',  tagType: 'warning' },
-  { value: 'QUOTING',         label: '报价中',    tagType: 'warning' },
-  { value: 'NEGOTIATING',     label: '商务谈判',  tagType: 'warning' },
-  { value: 'SIGNING',         label: '签约中',    tagType: 'primary' },
-  { value: 'RECURRING',       label: '成交复购',  tagType: 'success' },
-  { value: 'INACTIVE',        label: '沉睡客户',  tagType: 'info'    },
-  { value: 'LOST',            label: '已流失',    tagType: 'danger'  },
-  { value: 'BLACKLIST',       label: '黑名单',    tagType: 'danger'  },
-  { value: 'RECOVERED',       label: '回流复活',  tagType: 'success' },
+  { value: 'LEAD',            get label() { return t('sales.customer_enum.customer_status.lead_label_87bc12fdb7fc'); },  tagType: 'info'    },
+  { value: 'INITIAL_CONTACT', get label() { return t('sales.customer_enum.customer_status.initial_contact_label_c950517f6666'); },  tagType: 'info'    },
+  { value: 'SAMPLE_SENT',     get label() { return t('sales.customer_enum.customer_status.sample_sent_label_731722383b1a'); },  tagType: 'warning' },
+  { value: 'QUOTING',         get label() { return t('sales.customer_enum.customer_status.quoting_label_958046b10eef'); },    tagType: 'warning' },
+  { value: 'NEGOTIATING',     get label() { return t('sales.customer_enum.customer_status.negotiating_label_e987a5986a7a'); },  tagType: 'warning' },
+  { value: 'SIGNING',         get label() { return t('sales.customer_enum.customer_status.signing_label_94602bd2fc49'); },    tagType: 'primary' },
+  { value: 'RECURRING',       get label() { return t('sales.customer_enum.customer_status.recurring_label_0fd2b29e5f62'); },  tagType: 'success' },
+  { value: 'INACTIVE',        get label() { return t('sales.customer_enum.customer_status.inactive_label_b4963bf8edbc'); },  tagType: 'info'    },
+  { value: 'LOST',            get label() { return t('sales.customer_enum.customer_status.lost_label_dd35a3e79dc8'); },    tagType: 'danger'  },
+  { value: 'BLACKLIST',       get label() { return t('sales.customer_enum.customer_status.blacklist_label_174ec5a4ab6a'); },    tagType: 'danger'  },
+  { value: 'RECOVERED',       get label() { return t('sales.customer_enum.customer_status.recovered_label_7c7ea5530fde'); },  tagType: 'success' },
 ];
 
 // ==================== 客户重要程度 (4 级) ====================
@@ -50,9 +54,9 @@ export type CustomerImportanceValue = 'VIP' | 'IMPORTANT' | 'NORMAL' | 'LOW';
 
 export const CUSTOMER_IMPORTANCE_OPTIONS: EnumOption<CustomerImportanceValue>[] = [
   { value: 'VIP',       label: 'VIP',  tagType: 'danger'  },
-  { value: 'IMPORTANT', label: '重要', tagType: 'warning' },
-  { value: 'NORMAL',    label: '普通', tagType: 'info'    },
-  { value: 'LOW',       label: '低',   tagType: 'info'    },
+  { value: 'IMPORTANT', get label() { return t('sales.customer_enum.customer_importance.important_label_a8cd9642aa48'); }, tagType: 'warning' },
+  { value: 'NORMAL',    get label() { return t('sales.customer_enum.customer_importance.normal_label_de907d10df98'); }, tagType: 'info'    },
+  { value: 'LOW',       get label() { return t('sales.customer_enum.customer_importance.low_label_aa9e366f68d3'); },   tagType: 'info'    },
 ];
 
 // ==================== 客户来源渠道 (11 渠道) ====================
@@ -71,17 +75,17 @@ export type CustomerSourceValue =
   | 'OTHER';
 
 export const CUSTOMER_SOURCE_OPTIONS: EnumOption<CustomerSourceValue>[] = [
-  { value: 'EXHIBITION',      label: '展会'           },
-  { value: 'REFERRAL',        label: '客户介绍'       },
-  { value: 'WEBSITE',         label: '官网'           },
-  { value: 'SEARCH_ENGINE',   label: '搜索引擎'       },
-  { value: 'WECHAT',          label: '微信'           },
-  { value: 'PHONE',           label: '电话'           },
-  { value: 'COLD_VISIT',      label: '陌拜'           },
-  { value: 'PLATFORM',        label: '平台'           },
-  { value: 'PARTNER',         label: '合作伙伴'       },
-  { value: 'REPEAT_PURCHASE', label: '老客户复购'     },
-  { value: 'OTHER',           label: '其他'           },
+  { value: 'EXHIBITION',      get label() { return t('sales.customer_enum.customer_source.exhibition_label_70ad91994620'); }           },
+  { value: 'REFERRAL',        get label() { return t('sales.customer_enum.customer_source.referral_label_f3fe413cef0d'); }       },
+  { value: 'WEBSITE',         get label() { return t('sales.customer_enum.customer_source.website_label_650738feecf7'); }           },
+  { value: 'SEARCH_ENGINE',   get label() { return t('sales.customer_enum.customer_source.search_engine_label_82cbe72ab9d9'); }       },
+  { value: 'WECHAT',          get label() { return t('sales.customer_enum.customer_source.wechat_label_81b430b69643'); }           },
+  { value: 'PHONE',           get label() { return t('sales.customer_enum.customer_source.phone_label_bf8b5d378f01'); }           },
+  { value: 'COLD_VISIT',      get label() { return t('sales.customer_enum.customer_source.cold_visit_label_1fb68098b248'); }           },
+  { value: 'PLATFORM',        get label() { return t('sales.customer_enum.customer_source.platform_label_910887705c7a'); }           },
+  { value: 'PARTNER',         get label() { return t('sales.customer_enum.customer_source.partner_label_b1a62b91bf0f'); }       },
+  { value: 'REPEAT_PURCHASE', get label() { return t('sales.customer_enum.customer_source.repeat_purchase_label_61eed4fefcd9'); }     },
+  { value: 'OTHER',           get label() { return t('sales.customer_enum.customer_source.other_label_d2909f1647e7'); }           },
 ];
 
 // ==================== 开票类型 (Sprint 4 W2 S-INVOICE-CLIENT-1, 6 类) ====================
@@ -89,12 +93,12 @@ export const CUSTOMER_SOURCE_OPTIONS: EnumOption<CustomerSourceValue>[] = [
 export type InvoiceTypeValue = 'NORMAL' | 'SPECIAL' | 'DIGITAL' | 'RECEIPT' | 'NONE' | 'OTHER';
 
 export const INVOICE_TYPE_OPTIONS: EnumOption<InvoiceTypeValue>[] = [
-  { value: 'NORMAL',  label: '普通发票',   description: '增值税普票' },
-  { value: 'SPECIAL', label: '增值税专票', description: '可抵扣进项' },
-  { value: 'DIGITAL', label: '数电票',     description: '电子发票 (数电化)' },
-  { value: 'RECEIPT', label: '收据',       description: '收款收据 (非税务发票)' },
-  { value: 'NONE',    label: '不开票',     description: '明确不开票' },
-  { value: 'OTHER',   label: '其他',       description: '其他类型, 备注说明' },
+  { value: 'NORMAL',  get label() { return t('sales.customer_enum.invoice_type.normal_label_55b8f1271a9e'); },   get description() { return t('sales.customer_enum.invoice_type.normal_description_853f7e0b0c00'); } },
+  { value: 'SPECIAL', get label() { return t('sales.customer_enum.invoice_type.special_label_fa948e7f7c6e'); }, get description() { return t('sales.customer_enum.invoice_type.special_description_c9a9835d1447'); } },
+  { value: 'DIGITAL', get label() { return t('sales.customer_enum.invoice_type.digital_label_27f6b5e6dbbb'); },     get description() { return t('sales.customer_enum.invoice_type.digital_description_7cee3a981801'); } },
+  { value: 'RECEIPT', get label() { return t('sales.customer_enum.invoice_type.receipt_label_f1bd7f7711b0'); },       get description() { return t('sales.customer_enum.invoice_type.receipt_description_944eb51e4521'); } },
+  { value: 'NONE',    get label() { return t('sales.customer_enum.invoice_type.none_label_b424784cb9bd'); },     get description() { return t('sales.customer_enum.invoice_type.none_description_e3936004f8b8'); } },
+  { value: 'OTHER',   get label() { return t('sales.customer_enum.invoice_type.other_label_d2909f1647e7'); },       get description() { return t('sales.customer_enum.invoice_type.other_description_281a1c8822bd'); } },
 ];
 
 // ==================== Helpers ====================

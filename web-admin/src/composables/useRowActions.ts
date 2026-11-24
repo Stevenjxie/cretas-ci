@@ -1,7 +1,11 @@
 import { computed, type ComputedRef } from 'vue';
+import { useT } from '@/i18n-pilot/useT';
+
 import { usePermissionStore } from '@/store/modules/permission';
 import { COMMON_ACTIONS, type RowAction, type EntityType } from '@/types/rowActions';
 import { getActionIdsForStatus, isWriteAction } from '@/config/rowActionsConfig';
+
+const { t } = useT();
 
 export interface RowContext {
   status: string;
@@ -62,7 +66,7 @@ export function computeRowActions(
       disabled: meta.disabled || !!forced || disabledByCanEdit,
       disabledReason:
         forced ??
-        (disabledByCanEdit ? '当前无编辑权限或单据已锁定' : meta.disabledReason),
+        (disabledByCanEdit ? t('common.row_action_menu.edit_disabled_d4f52c8053d7') : meta.disabledReason),
     });
   }
 

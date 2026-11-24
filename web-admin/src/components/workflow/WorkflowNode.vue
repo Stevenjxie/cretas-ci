@@ -1,7 +1,10 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
 import { computed } from 'vue';
 import type { WorkflowNode } from '@/types/workflow';
 import { formatWorkflowCount, getWorkflowPalette } from './tokens';
+
+const { t: localize } = useT();
 
 const props = withDefaults(
   defineProps<{
@@ -59,7 +62,7 @@ function handleClick() {
         '--status-summary-border': palette.border,
         '--status-summary-text': palette.text,
       }"
-      :aria-label="`${node.label}, ${node.count} 项`"
+      :aria-label="localize('common.workflownode.text_74d4a4a29930', { label: node.label, count: node.count })"
       @mousedown="startPress"
       @mouseup="cancelPress"
       @mouseleave="cancelPress"

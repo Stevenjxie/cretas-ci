@@ -1,6 +1,10 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
 import { computed } from 'vue';
 import type { RowAction } from '@/types/rowActions';
+
+const { t } = useT();
+const localize = t;
 
 /**
  * Web-admin "操作 ▾" dropdown for list rows. Mirrors the RN
@@ -27,8 +31,6 @@ const props = withDefaults(
   }>(),
   {
     aiTriggerEnabled: true,
- aiTriggerLabel: ' 跟 AI 说...',
-    buttonLabel: '操作',
     size: 'small',
   }
 );
@@ -64,7 +66,7 @@ function handleCommand(cmd: string | number | object) {
     @command="handleCommand"
   >
     <el-button :size="size">
-      {{ buttonLabel }}
+      {{ buttonLabel ?? t('common.row_action_menu.buttonlabel_ed31fbb483ee') }}
       <span class="row-action-menu__caret" aria-hidden="true">▾</span>
     </el-button>
 
@@ -75,7 +77,7 @@ function handleCommand(cmd: string | number | object) {
           command="__ai__"
           divided
         >
-          <span class="row-action-menu__ai">{{ aiTriggerLabel }}</span>
+          <span class="row-action-menu__ai">{{ aiTriggerLabel ?? t('common.row_action_menu.aitriggerlabel_9777415c32c2') }}</span>
         </el-dropdown-item>
 
         <template v-if="hasActions">
@@ -89,7 +91,7 @@ function handleCommand(cmd: string | number | object) {
               'row-action-menu__item--pending': action.pending,
             }"
             :title="action.pending
-              ? '此功能 API 开发中, 暂未上线'
+              ? localize('common.rowactionmenu.title_414c44a5f47d')
               : (action.disabled ? action.disabledReason : undefined)"
           >
             <span class="row-action-menu__icon" aria-hidden="true">{{ action.icon }}</span>
@@ -97,16 +99,16 @@ function handleCommand(cmd: string | number | object) {
             <span
               v-if="action.pending"
               class="row-action-menu__pending-tag"
-            >(开发中)</span>
+            >{{ localize('common.rowactionmenu.text_4315b20053ec') }}</span>
             <span
               v-else-if="action.requiresConfirm"
               class="row-action-menu__confirm-hint"
-            >需确认</span>
+            >{{ localize('common.rowactionmenu.text_466ca9a093e2') }}</span>
           </el-dropdown-item>
         </template>
 
         <el-dropdown-item v-else disabled>
-          <span class="row-action-menu__empty">无可用操作</span>
+          <span class="row-action-menu__empty">{{ localize('common.rowactionmenu.text_14ad2859f7f8') }}</span>
         </el-dropdown-item>
       </el-dropdown-menu>
     </template>

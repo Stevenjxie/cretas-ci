@@ -16,9 +16,11 @@
 // (or whose output unit isn't 'kg'/'盒'). The tests below (in the new describe block) prove
 // buildRequest now sources finished/unit from `workflowContext.output` when present, and leaves
 // legacy (workflowContext-less) rows byte-identical to before.
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import ElementPlus, { ElMessageBox } from 'element-plus';
+import { loadLocaleModule } from '@/i18n';
+import { setExplicitLocale } from '@/i18n/preferences';
 
 const getSemiFinishedInventory = vi.fn();
 const getFinishedGoodsInventory = vi.fn();
@@ -84,6 +86,8 @@ type MountOpts = {
   seasoningConfigured?: boolean;
   inputUnit?: string;
   processCategory?: string | null;
+  processLabel?: string;
+  processDisplayLabel?: string;
 };
 
 function mountChaoshuiTable({
@@ -92,6 +96,8 @@ function mountChaoshuiTable({
   seasoningConfigured = seasoningPotEnabled,
   inputUnit = 'kg',
   processCategory = null,
+  processLabel = '焯水',
+  processDisplayLabel,
 }: MountOpts = {}) {
   return mount(ProcessDataTable, {
     props: {
@@ -99,7 +105,8 @@ function mountChaoshuiTable({
       planId: 'PLAN-1',
       processCode: 'chaoshui', // 焯水: single-upstream archetype, NOT the finished-goods 'qidiao' one
       processOrder: 2,
-      processLabel: '焯水',
+      processLabel,
+      processDisplayLabel,
       allowMultipleUpstreamSources: false,
       productTypeId: 'PT-1',
       upstreamItems: [{
@@ -330,12 +337,16 @@ describe('ProcessDataTable.vue buildRequest sources finished/unit from the workf
     vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm');
   });
 
-  it('(1) workflow output finished=true, unit="盒": the built request has finished:true, unit:"盒" even though processCode ("chaoshui") is a non-qidiao archetype', async () => {
+  afterEach(() => setExplicitLocale('zh-CN'));
+
+  it.each(['zh-CN', 'it-IT'] as const)('(1) %s submits finished:true, unit:"盒" and the original Chinese process name for non-qidiao', async (locale) => {
     const wrapper = mountChaoshuiTable({
+      processLabel: '工序2',
+      processDisplayLabel: locale === 'it-IT' ? 'Fase di produzione 2' : '工序2',
       workflowContext: {
         workflowNodeId: 'N1',
         workProcessId: 'WP1',
-        processName: '气调包装(自定义命名不含气调二字)',
+        processName: '',
         defaultCostCategory: null,
         processOrder: 2,
         plannedUnit: '盒',
@@ -358,15 +369,24 @@ describe('ProcessDataTable.vue buildRequest sources finished/unit from the workf
     await selectUpstreamSource(wrapper, 'wip::WIP-UP-1');
     await setNumberField(wrapper, '投入(kg)', 10);
     await setNumberField(wrapper, '产出(盒)', 8);
-    await clickSave(wrapper);
+    await loadLocaleModule('production');
+    setExplicitLocale(locale);
+    await flushPromises();
+    if (locale === 'it-IT') {
+      expect(wrapper.text()).toContain('Prodotto previsto per la registrazione della quantità prodotta:');
+    }
+    await wrapper.get('[data-testid="process-report-submit"]').trigger('click');
+    await flushPromises();
 
     expect(saveRow).toHaveBeenCalledTimes(1);
     const [factoryId, planId, req] = saveRow.mock.calls[0] as [string, string, Record<string, unknown>];
     expect(factoryId).toBe('F006');
     expect(planId).toBe('PLAN-1');
     expect(req.processCode).toBe('chaoshui'); // confirms the non-qidiao archetype premise
+    expect(req.processName).toBe('工序2');
     expect(req.finished).toBe(true);
     expect(req.unit).toBe('盒');
+    wrapper.unmount();
   });
 
   it('(2) workflow output finished=false, unit="只" (semi-finished): the built request has finished:false, unit:"只"', async () => {

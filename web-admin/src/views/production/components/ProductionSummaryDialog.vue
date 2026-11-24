@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 import { ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getProductionSummary } from '@/api/productionPlan'
@@ -40,10 +42,10 @@ async function loadSummary() {
     if (res.success && res.data) {
       summary.value = res.data
     } else {
-      ElMessage({ message: res.message || '加载生产汇总失败', type: 'error', duration: 0, showClose: true })
+      ElMessage({ message: res.message || t('production.production_summary_dialog.text_281fac41cc29'), type: 'error', duration: 0, showClose: true })
     }
   } catch (e) {
-    handleCatchError(e, '加载生产汇总失败')
+    handleCatchError(e, t('production.production_summary_dialog.text_281fac41cc29'))
   } finally {
     loading.value = false
   }
@@ -60,7 +62,7 @@ function formatYieldRate(rate: number | null | undefined): string {
 }
 
 function formatCost(cost: number | null, masked: boolean): string {
-  if (masked) return '无权限'
+  if (masked) return t('production.production_summary_dialog.text_2a392451ca61')
   if (cost === null || cost === undefined) return '—'
   return `¥ ${cost.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 }
@@ -68,12 +70,12 @@ function formatCost(cost: number | null, masked: boolean): string {
 // Fix 7: add real item statuses ACTIVE (在制) and DEPLETED (已耗尽)
 function batchStatusLabel(status: string): string {
   const map: Record<string, string> = {
-    PENDING: '待处理',
-    IN_PROGRESS: '进行中',
-    ACTIVE: '在制',
-    COMPLETED: '已完成',
-    DEPLETED: '已耗尽',
-    CANCELLED: '已取消',
+    PENDING: t('production.production_summary_dialog.text_999a459c3f3f'),
+    IN_PROGRESS: t('production.production_summary_dialog.text_dc9591e56d50'),
+    ACTIVE: t('production.production_summary_dialog.text_82c1678dfb76'),
+    COMPLETED: t('production.production_summary_dialog.text_f28461bb49c8'),
+    DEPLETED: t('production.production_summary_dialog.text_ab7e26edb099'),
+    CANCELLED: t('production.production_summary_dialog.text_a37778f17c5f'),
   }
   return map[status] ?? status
 }
@@ -106,8 +108,8 @@ function hasProcessData(): boolean {
   <el-dialog
     :model-value="modelValue"
     :title="resolvedProductName() || resolvedPlanNumber()
-      ? `阅读汇总 — ${resolvedProductName()} (${resolvedPlanNumber()})`
-      : '阅读汇总'"
+      ? t('production.production_summary_dialog.text_699646983927', { value1: String(resolvedProductName()), value2: String(resolvedPlanNumber()) })
+      : t('production.production_summary_dialog.text_4433b03104c1')"
     width="760px"
     top="4vh"
     destroy-on-close
@@ -119,42 +121,42 @@ function hasProcessData(): boolean {
 
         <!-- Fix 6: empty state when no 逐道录入 data (no batches + no raw input) -->
         <template v-if="!hasProcessData()">
-          <el-empty description="此计划暂无逐道录入数据，无法生成阅读汇总" />
+          <el-empty :description="t('production.production_summary_dialog.description_bf8b991508f5')" />
         </template>
 
         <!-- Normal data view -->
         <template v-else>
           <!-- 5 核心指标 -->
           <el-descriptions :column="2" border style="margin-bottom: 20px;">
-            <el-descriptions-item label="计划单号" :span="1">
+            <el-descriptions-item :label="t('production.production_summary_dialog.label_167b0c9adcd9')" :span="1">
               <!-- Fix 3: prefer props, fall back to summary -->
               {{ resolvedPlanNumber() }}
             </el-descriptions-item>
-            <el-descriptions-item label="产品名称" :span="1">
+            <el-descriptions-item :label="t('production.production_summary_dialog.label_4198a6b3c066')" :span="1">
               <!-- Fix 3: prefer props, fall back to summary -->
               {{ resolvedProductName() }}
             </el-descriptions-item>
-            <el-descriptions-item label="总投入原料（kg）" :span="1">
+            <el-descriptions-item :label="t('production.production_summary_dialog.label_357ac2ac6ca3')" :span="1">
               <span style="font-size: 15px; font-weight: 600;">
                 {{ summary.totalRawInput.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 3 }) }} kg
               </span>
             </el-descriptions-item>
-            <el-descriptions-item label="总产出成品（盒）" :span="1">
+            <el-descriptions-item :label="t('production.production_summary_dialog.label_6b4f5e657ca6')" :span="1">
               <span style="font-size: 15px; font-weight: 600;">
                 {{ summary.totalFinishedOutput.toLocaleString('zh-CN', { minimumFractionDigits: 0, maximumFractionDigits: 0 }) }}
               </span>
             </el-descriptions-item>
-            <el-descriptions-item label="成品总重（kg）" :span="1">
+            <el-descriptions-item :label="t('production.production_summary_dialog.label_409c74e5954f')" :span="1">
               <span style="font-size: 15px; font-weight: 600;">
                 {{ summary.totalFinishedWeight != null
                   ? summary.totalFinishedWeight.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 3 }) + ' kg'
                   : '—' }}
               </span>
             </el-descriptions-item>
-            <el-descriptions-item label="剩余半成品（kg）" :span="1">
+            <el-descriptions-item :label="t('production.production_summary_dialog.label_1824061e559b')" :span="1">
               {{ summary.remainingSemiFinished.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 3 }) }} kg
             </el-descriptions-item>
-            <el-descriptions-item label="真实总出成率" :span="1">
+            <el-descriptions-item :label="t('production.production_summary_dialog.label_eca985ea298e')" :span="1">
               <span
                 v-if="summary.realYieldRate != null"
                 style="font-size: 16px; font-weight: 700;"
@@ -168,14 +170,14 @@ function hasProcessData(): boolean {
                 {{ summary.yieldNote || '—' }}
               </span>
             </el-descriptions-item>
-            <el-descriptions-item label="总成本" :span="2">
+            <el-descriptions-item :label="t('production.production_summary_dialog.label_62a99c3d0282')" :span="2">
               <span
                 :style="{ color: summary.priceMasked ? 'var(--cs-muted)' : 'inherit', fontStyle: summary.priceMasked ? 'italic' : 'normal' }"
                 style="font-size: 15px; font-weight: 600;"
               >
                 {{ formatCost(summary.totalCost, summary.priceMasked) }}
               </span>
-              <el-tag v-if="summary.priceMasked" type="info" size="small" style="margin-left: 8px;">无采购价权限</el-tag>
+              <el-tag v-if="summary.priceMasked" type="info" size="small" style="margin-left: 8px;">{{ t('production.production_summary_dialog.text_d17e65093d0e') }}</el-tag>
               <!-- 2026-09-02: 后端不再把「成本未知」折成 ¥0, 这里把原因说出来, 别让「—」看起来像还没算 -->
               <span
                 v-else-if="summary.totalCost == null && summary.costNote"
@@ -186,38 +188,38 @@ function hasProcessData(): boolean {
           </el-descriptions>
 
           <!-- 批次明细 -->
-          <div style="margin-bottom: 8px; font-weight: 600; color: var(--cs-text);">批次明细（共 {{ summary.batches.length }} 批）</div>
+          <div style="margin-bottom: 8px; font-weight: 600; color: var(--cs-text);">{{ t('production.production_summary_dialog.batch_details_39d1b05d7ae8', { count: summary.batches.length }) }}</div>
           <el-table
             :data="summary.batches"
             border
             size="small"
             style="width: 100%;"
             :max-height="320"
-            empty-text="暂无批次数据"
+            :empty-text="t('production.production_summary_dialog.empty_text_fb6be2937a27')"
           >
-            <el-table-column prop="batchNumber" label="批号" min-width="140" />
-            <el-table-column label="工序" min-width="100">
+            <el-table-column prop="batchNumber" :label="t('production.production_summary_dialog.label_5cbff62177f5')" min-width="140" />
+            <el-table-column :label="t('production.production_summary_dialog.label_648cd106a0b7')" min-width="100">
               <template #default="{ row }">
-                <span>{{ row.processName || `工序 ${row.processOrder}` }}</span>
+                <span>{{ row.processName || t('production.production_summary_dialog.text_0125effe87d8', { value1: String(row.processOrder) }) }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="本批产出 (kg)" min-width="110" align="right">
+            <el-table-column :label="t('production.production_summary_dialog.label_7f1897134f1b')" min-width="110" align="right">
               <template #default="{ row }">
                 {{ row.produced.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 3 }) }}
               </template>
             </el-table-column>
-            <el-table-column label="剩余 (kg)" min-width="100" align="right">
+            <el-table-column :label="t('production.production_summary_dialog.label_cb92b6aa7903')" min-width="100" align="right">
               <template #default="{ row }">
                 {{ row.remaining.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 3 }) }}
               </template>
             </el-table-column>
-            <el-table-column label="累计出成率" min-width="110" align="center">
+            <el-table-column :label="t('production.production_summary_dialog.label_a87227abddea')" min-width="110" align="center">
               <template #default="{ row }">
                 <!-- Fix 1: cumulativeYieldRate also already a percent, no ×100 -->
                 {{ formatYieldRate(row.cumulativeYieldRate) }}
               </template>
             </el-table-column>
-            <el-table-column label="状态" min-width="90" align="center">
+            <el-table-column :label="t('production.production_summary_dialog.label_6320b4a8722a')" min-width="90" align="center">
               <template #default="{ row }">
                 <!-- Fix 7: now handles ACTIVE / DEPLETED -->
                 <el-tag :type="batchStatusType(row.status)" size="small">
@@ -230,11 +232,11 @@ function hasProcessData(): boolean {
 
       </template>
 
-      <el-empty v-else-if="!loading && !summary" description="暂无汇总数据" />
+      <el-empty v-else-if="!loading && !summary" :description="t('production.production_summary_dialog.description_26eaef096424')" />
     </div>
 
     <template #footer>
-      <el-button @click="handleClose">关闭</el-button>
+      <el-button @click="handleClose">{{ t('production.production_summary_dialog.text_3fd47edce45b') }}</el-button>
     </template>
   </el-dialog>
 </template>

@@ -1,3 +1,7 @@
+import { useT } from '@/i18n-pilot/useT';
+
+const { t } = useT();
+
 export type PlanStatusTone = 'pending' | 'in-progress' | 'completed' | 'cancelled' | 'exception' | 'default';
 
 export function normalizePlanStatus(status: string | null | undefined): string {
@@ -39,16 +43,16 @@ export function getPlanStatusType(status: string | null | undefined): string {
 export function getPlanStatusText(status: string | null | undefined): string {
   const normalized = normalizePlanStatus(status);
   const map: Record<string, string> = {
-    PLANNED: '待执行',
-    PENDING: '未完成',
-    PREPARED: '草稿',
-    IN_PROGRESS: '进行中',
-    COMPLETED: '已完成',
-    CANCELLED: '已取消',
-    EXCEPTION: '异常',
-    ABNORMAL: '异常',
-    FAILED: '异常',
-    PAUSED: '暂停',
+    get PLANNED() { return t('production.statusvisuals.planned_637da5612300'); },
+    get PENDING() { return t('production.statusvisuals.pending_6707de42c29d'); },
+    get PREPARED() { return t('production.statusvisuals.prepared_2a2fd29bd27a'); },
+    get IN_PROGRESS() { return t('production.statusvisuals.in_progress_dc9591e56d50'); },
+    get COMPLETED() { return t('production.statusvisuals.completed_f28461bb49c8'); },
+    get CANCELLED() { return t('production.statusvisuals.cancelled_a37778f17c5f'); },
+    get EXCEPTION() { return t('production.statusvisuals.exception_428fb8bfeecf'); },
+    get ABNORMAL() { return t('production.statusvisuals.abnormal_428fb8bfeecf'); },
+    get FAILED() { return t('production.statusvisuals.failed_428fb8bfeecf'); },
+    get PAUSED() { return t('production.statusvisuals.paused_8d12fc0d4eb2'); },
   };
   return map[normalized] || String(status || '');
 }

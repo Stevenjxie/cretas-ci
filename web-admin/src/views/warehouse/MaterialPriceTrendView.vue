@@ -180,7 +180,7 @@ function initChart(materialId: string) {
       formatter: (params: { name: string; value: number }[]) => {
         if (!Array.isArray(params) || params.length === 0) return '';
         const p = params[0];
-        return `${p.name}<br/>单价: ¥${Number(p.value).toFixed(2)}`;
+        return t('warehouse.materialpricetrendview.message_4bcd3810595b', { value1: String(p.name), value2: String(Number(p.value).toFixed(2)) });
       },
     },
     grid: { left: 60, right: 20, top: 20, bottom: 30 },

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { useT } from '@/i18n-pilot/useT';
 
 const source = readFileSync(resolve(__dirname, '..', 'ProcessDataTable.vue'), 'utf8');
 
@@ -56,7 +57,9 @@ describe('finished-process input quantity (客户 2026-07-30)', () => {
   });
 
   it('never shows a nameless 半成品 option the operator cannot tell apart', () => {
-    expect(source).toContain('未命名半成品(${item.intermediateBatchNo})');
+    const fallbackKey = source.match(/item\.productTypeName \|\| item\.processName \|\| t\('([^']+)', \{ batch: item\.intermediateBatchNo \}\)/)?.[1];
+    expect(fallbackKey).toBeDefined();
+    expect(useT().zh(fallbackKey!, { batch: 'SFI-42' })).toBe('未命名半成品(SFI-42)');
     expect(source).not.toContain("item.productTypeName || item.processName || '半成品'");
   });
 });

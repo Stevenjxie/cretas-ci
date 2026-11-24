@@ -1,3 +1,4 @@
+import salesChinese from '@/locales/zh-CN/sales.json';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -36,7 +37,8 @@ describe('sales order OA web contract', () => {
     expect(detail).not.toContain('提交财务审核');
     expect(list).not.toContain('提交财务审核');
     expect(list).not.toContain('免审通过');
-    expect(list).toContain('按 OA 规则自动通过');
+    expect(list).toContain("const msg = t('sales.orders_list.message_22e65c7ab9c7',");
+    expect(salesChinese['sales.orders_list.message_22e65c7ab9c7']).toContain('按 OA 规则自动通过');
   });
 
   it('does not query or render linked purchase orders without procurement read access', () => {
@@ -49,6 +51,7 @@ describe('sales order OA web contract', () => {
   it('keeps batch submission truthful instead of aggregating guessed outcomes', () => {
     expect(list).not.toContain('pendingReviewCount');
     expect(list).not.toContain('exemptCount');
-    expect(list).toContain('系统将逐单按当前已发布的销售订单 OA 规则自动路由');
+    expect(list).toContain("t('sales.orders_list.text_bbc6a3fa5d2c')");
+    expect(salesChinese['sales.orders_list.text_bbc6a3fa5d2c']).toContain('系统将逐单按当前已发布的销售订单 OA 规则自动路由');
   });
 });

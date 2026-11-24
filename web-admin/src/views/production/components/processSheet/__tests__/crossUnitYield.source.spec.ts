@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { useT } from '@/i18n-pilot/useT';
 
 /**
  * 跨单位出成率的契约。
@@ -27,7 +28,10 @@ describe('cross-unit yield contract', () => {
   it('算不出出成率时说明原因，而不是只留一个「—」', () => {
     expect(source).toContain('function outputLineYieldBlocker');
     // 文案要点名物料与两端单位，让人知道该去补哪一个
-    expect(source).toContain('需要先设置「${line.materialName}」的每${outputUnit}重量');
+    const hintKey = source.match(/return t\('([^']+)', \{ inputUnit, outputUnit, material: line\.materialName \}\);/)?.[1];
+    expect(hintKey).toBeDefined();
+    expect(useT().zh(hintKey!, { inputUnit: 'kg', outputUnit: '盒', material: '样品' }))
+      .toBe('投入按kg、产出按盒，需要先设置「样品」的每盒重量才能算出成率');
     // 父组件把结果算进视图模型, 子组件负责显示 —— 两种视图因此不可能只有一边有说明条
     expect(source).toContain('blocker: outputLineYieldBlocker(row, line),');
     expect(outputTableSource).toContain('v-if="view.blocker"');

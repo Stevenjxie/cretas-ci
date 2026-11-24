@@ -1,5 +1,8 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
 import { computed, ref, watch } from 'vue';
+
+const { t: localize } = useT();
 
 type Value = Date | string | number;
 type Model = Value | Value[] | null | undefined;
@@ -9,7 +12,7 @@ const props = withDefaults(defineProps<{
   valueFormat?: string; format?: string; disabledDate?: (date: Date) => boolean; unlinkPanels?: boolean; disabled?: boolean; clearable?: boolean;
   placeholder?: string; startPlaceholder?: string; endPlaceholder?: string; rangeSeparator?: string;
   name?: string | string[]; id?: string | string[]; size?: 'small' | 'default' | 'large';
-}>(), { type: 'date', clearable: true, rangeSeparator: '至' });
+}>(), { type: 'date', clearable: true });
 const emit = defineEmits<{ change: [value: Model]; clear: [] }>();
 const range = computed(() => props.type.endsWith('range'));
 const inputType = computed(() => props.type.startsWith('datetime') ? 'datetime-local' : props.type.startsWith('month') ? 'month' : props.type === 'year' ? 'number' : 'date');
@@ -86,17 +89,17 @@ function at(value: string | string[] | undefined, index: number) { return Array.
   <div class="inline-flex max-w-full flex-wrap items-center gap-2">
     <UInput :id="at(id, 0)" :name="at(name, 0)" :size="size" :type="inputType" :disabled="disabled"
       :model-value="fields[0]" :placeholder="range ? startPlaceholder : placeholder"
-      :aria-label="(range ? startPlaceholder : placeholder) || (range ? '开始日期' : '日期')"
+      :aria-label="(range ? startPlaceholder : placeholder) || (range ? localize('common.compatdatepicker.aria_label_760506491eef') : localize('common.compatdatepicker.aria_label_70d0c1b33626'))"
       :step="inputType === 'datetime-local' ? 1 : undefined" :max="range ? fields[1] || undefined : undefined"
       @update:model-value="(value: string | number | null | undefined) => update(0, value)" />
     <template v-if="range">
-      <span>{{ rangeSeparator }}</span>
+      <span>{{ rangeSeparator ?? localize('common.compatdatepicker.text_65edbf9f1c67') }}</span>
       <UInput :id="at(id, 1)" :name="at(name, 1)" :size="size" :type="inputType" :disabled="disabled"
-        :model-value="fields[1]" :placeholder="endPlaceholder" :aria-label="endPlaceholder || '结束日期'"
+        :model-value="fields[1]" :placeholder="endPlaceholder" :aria-label="endPlaceholder || localize('common.compatdatepicker.aria_label_895cd52fbbb6')"
         :step="inputType === 'datetime-local' ? 1 : undefined" :min="fields[0] || undefined"
         @update:model-value="(value: string | number | null | undefined) => update(1, value)" />
     </template>
-    <UButton v-if="clearable && fields.some(Boolean)" type="button" aria-label="清除日期" size="xs"
+    <UButton v-if="clearable && fields.some(Boolean)" type="button" :aria-label="localize('common.compatdatepicker.aria_label_d68c450b1104')" size="xs"
       icon="i-lucide-x" color="neutral" variant="ghost" :disabled="disabled" @click="clear" />
   </div>
 </template>

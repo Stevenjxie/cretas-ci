@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
 /**
  * 半成品/成品/在制 投入来源 —— 紧凑行式布局 (「选用 + 名称 + 数量 + 来源批次」)。
  *
@@ -20,6 +21,8 @@
  */
 import { Delete, Plus } from '@element-plus/icons-vue';
 import { inputSourceGridTemplate, type InputSourceLineView } from './processSheetInputs';
+
+const { t } = useT();
 
 const props = defineProps<{
   views: InputSourceLineView[];
@@ -55,7 +58,7 @@ function gridStyle(): Record<string, string> {
 <template>
   <div class="sp-src">
     <div class="sp-src-title">
-      <span><b>①</b> 投入来源 — {{ views.length }} 项</span>
+      <span><b>①</b> {{ t('production.process_input_source_table.input_source_count_d10d15159e18', { count: views.length }) }}</span>
       <span>{{ hint }}</span>
       <el-button
         v-if="showAddSource"
@@ -68,10 +71,10 @@ function gridStyle(): Record<string, string> {
 
     <div class="sp-src-table">
       <div class="sp-src-head" :style="gridStyle()" aria-hidden="true">
-        <span v-if="withSelector()">选用</span>
-        <span>投入物料</span>
-        <span><i class="sp-required">*</i>投入数量</span>
-        <span>来源批次</span>
+        <span v-if="withSelector()">{{ t('production.process_input_source_table.text_ecf48370147e') }}</span>
+        <span>{{ t('production.processinputsource.input_material_e17d8fa4f58e') }}</span>
+        <span><i class="sp-required">*</i>{{ t('production.process_input_source_table.text_da588a086bec') }}</span>
+        <span>{{ t('production.process_input_source_table.text_a4152d73d258') }}</span>
         <span></span>
       </div>
 
@@ -89,7 +92,7 @@ function gridStyle(): Record<string, string> {
               :model-value="view.source.selected"
               :disabled="view.selectorDisabled"
               data-testid="port-selected"
-              :aria-label="`选用 ${view.materialName}`"
+              :aria-label="t('production.process_input_source_table.text_089b06fbebfd', { value1: String(view.materialName) })"
               @change="(selected: boolean) => emit('toggle-select', view.index, selected)"
             />
           </span>
@@ -99,7 +102,7 @@ function gridStyle(): Record<string, string> {
           </span>
 
           <span class="sp-src-cell" data-testid="input-source-quantity">
-            <span class="sp-inline-input" role="group" aria-label="投入数量与单位">
+            <span class="sp-inline-input" role="group" :aria-label="t('production.process_input_source_table.aria_label_b876a9596e4d')">
               <el-input-number
                 v-model="view.source.feedQuantityKg"
                 :min="0"
@@ -107,7 +110,7 @@ function gridStyle(): Record<string, string> {
                 :placeholder="view.quantityPlaceholder"
                 controls-position="right"
                 size="small"
-                :aria-label="`${view.materialName} 投入数量`"
+                :aria-label="t('production.process_input_source_table.text_f0b6194dcea4', { value1: String(view.materialName) })"
               />
               <span data-testid="input-unit-readonly" class="sp-fixed-unit">{{ view.unitLabel }}</span>
             </span>
@@ -132,7 +135,7 @@ function gridStyle(): Record<string, string> {
               clearable
               :filter-method="(query: string) => emit('filter-batches', query)"
               :loading="loading"
-              :aria-label="`${view.materialName} 来源批次`"
+              :aria-label="t('production.process_input_source_table.text_5437832be82a', { value1: String(view.materialName) })"
               data-testid="upstream-batch-select"
               size="small"
               class="sp-src-select"
@@ -162,8 +165,8 @@ function gridStyle(): Record<string, string> {
               link
               type="danger"
               :icon="Delete"
-              :title="`清除 ${view.materialName} 的来源批次`"
-              :aria-label="`清除 ${view.materialName} 的来源批次`"
+              :title="t('production.process_input_source_table.text_4a4ad096e10c', { value1: String(view.materialName) })"
+              :aria-label="t('production.process_input_source_table.text_4a4ad096e10c', { value1: String(view.materialName) })"
               @click="emit('remove', view.index)"
             />
             <el-button
@@ -171,8 +174,8 @@ function gridStyle(): Record<string, string> {
               link
               type="primary"
               :icon="Plus"
-              :title="`为 ${view.materialName} 再加一个来源批次`"
-              :aria-label="`为 ${view.materialName} 再加一个来源批次`"
+              :title="t('production.process_input_source_table.text_63d44503d439', { value1: String(view.materialName) })"
+              :aria-label="t('production.process_input_source_table.text_63d44503d439', { value1: String(view.materialName) })"
               @click="emit('add-same-material', view.index)"
             />
           </span>
@@ -180,7 +183,7 @@ function gridStyle(): Record<string, string> {
       </div>
 
       <div v-if="views.length === 0" class="sp-src-empty">
-        暂无来源批，点击「{{ addSourceLabel }}」添加
+        {{ t('production.process_input_source_table.copy_2a75293aaa59', { action: addSourceLabel }) }}
       </div>
     </div>
   </div>

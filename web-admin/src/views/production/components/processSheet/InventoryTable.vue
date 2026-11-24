@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 import { computed, ref, watch } from 'vue';
 import { getInventory, type ProcessSheetInventoryItem } from '@/api/processSheet';
 import { normalizeMassQuantityForReporting } from '@/utils/processSheetUnits';
@@ -45,7 +47,7 @@ async function refresh() {
   } catch {
     if (seq !== refreshSeq) return;
     rows.value = [];
-    errorMessage.value = '半成品库存加载失败，请刷新重试。';
+    errorMessage.value = t('production.inventory_table.text_ce77f232c735');
   } finally {
     if (seq === refreshSeq) loading.value = false;
   }
@@ -69,7 +71,7 @@ defineExpose({ refresh });
   >
     <template #default>
       <span>{{ errorMessage }}</span>
-      <el-button link type="primary" size="small" @click="refresh">刷新重试</el-button>
+      <el-button link type="primary" size="small" @click="refresh">{{ t('production.inventory_table.text_9e6320b91e09') }}</el-button>
     </template>
   </el-alert>
   <el-table
@@ -77,33 +79,33 @@ defineExpose({ refresh });
     v-loading="loading"
     size="small"
     border
-    empty-text="暂无半成品库存记录"
+    :empty-text="t('production.inventory_table.empty_text_02be53f8627b')"
     style="width:100%"
   >
-    <el-table-column prop="batchNumber" label="批次号" min-width="160" />
-    <el-table-column prop="produced" label="产出(kg)" width="90" align="right" />
-    <el-table-column prop="used" label="已用(kg)" width="90" align="right" />
-    <el-table-column prop="remaining" label="剩余(kg)" width="90" align="right">
+    <el-table-column prop="batchNumber" :label="t('production.inventory_table.label_cb5386f1a98a')" min-width="160" />
+    <el-table-column prop="produced" :label="t('production.inventory_table.label_fc59d2693952')" width="90" align="right" />
+    <el-table-column prop="used" :label="t('production.inventory_table.label_ed2b24a8ff2c')" width="90" align="right" />
+    <el-table-column prop="remaining" :label="t('production.inventory_table.label_83137cea0b82')" width="90" align="right">
       <template #default="{ row }">
         <span :style="{ color: row.remaining <= 0 ? 'var(--cs-danger)' : 'var(--cs-success)' }">
           {{ row.remaining }}
         </span>
       </template>
     </el-table-column>
-    <el-table-column prop="unitPrice" label="单价(¥/kg)" width="100" align="right">
+    <el-table-column prop="unitPrice" :label="t('production.inventory_table.label_bc8d3ef315d2')" width="100" align="right">
       <template #default="{ row }">
         {{ row.unitPrice ? row.unitPrice.toFixed(2) : '—' }}
       </template>
     </el-table-column>
-    <el-table-column prop="status" label="状态" width="80" align="center">
+    <el-table-column prop="status" :label="t('production.inventory_table.label_6320b4a8722a')" width="80" align="center">
       <template #default="{ row }">
         <el-tag :type="row.status === 'ACTIVE' ? 'success' : 'info'" size="small">
-          {{ row.status === 'ACTIVE' ? '可用' : '耗尽' }}
+          {{ row.status === 'ACTIVE' ? t('production.inventory_table.text_4d99c976beb8') : t('production.inventory_table.text_4f00787f5494') }}
         </el-tag>
       </template>
     </el-table-column>
   </el-table>
   <div v-if="rows.length === 0 && !loading && !errorMessage" style="text-align:center;color:var(--cs-muted);padding:12px;font-size:12px">
-    暂无半成品库存；保存当前工序有效产出后会生成批次库存。
+    {{ t('production.inventory_table.text_1213715c8bf6') }}
   </div>
 </template>

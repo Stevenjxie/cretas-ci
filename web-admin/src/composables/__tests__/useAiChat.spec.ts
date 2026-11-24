@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { ref } from 'vue';
 
 const mockParseFormInput = vi.fn();
@@ -12,7 +12,11 @@ vi.mock('@/composables/useFactoryId', () => ({
 }));
 
 import { useAiChat } from '../useAiChat';
-import { PRODUCTION_PLAN_CONFIG, PURCHASE_ORDER_CONFIG } from '@/components/ai-entry/types';
+import {
+  PROCESS_TASK_CONFIG, PRODUCT_CONFIG, PRODUCTION_PLAN_CONFIG, PURCHASE_ORDER_CONFIG,
+  SALES_ORDER_CONFIG, STOCKTAKING_CONFIG, WH_INBOUND_CONFIG,
+} from '@/components/ai-entry/types';
+import { setExplicitLocale, setLocaleContext } from '@/i18n/preferences';
 
 function ok(body: Record<string, unknown>) {
   return { success: true, data: { success: true, confidence: 0.9, ...body }, message: '' };
@@ -22,6 +26,29 @@ describe('useAiChat — /form-assistant/parse 迁移', () => {
   beforeEach(() => {
     mockParseFormInput.mockReset();
     mockFactoryId = 'FAC001';
+  });
+  afterEach(() => {
+    localStorage.clear();
+    setLocaleContext();
+  });
+
+  it.each([
+    [PRODUCTION_PLAN_CONFIG, ['产品名称', '计划数量', '数量单位', '计划日期', '客户名称', '工序', '批次日期', '备注']],
+    [PRODUCT_CONFIG, ['产品名称', '产品大类', '单位', '规格', '关联客户', '备注']],
+    [PURCHASE_ORDER_CONFIG, ['供应商', '采购类型', '期望交货日期', '采购明细', '备注']],
+    [SALES_ORDER_CONFIG, ['客户', '交货日期', '交货地址', '产品明细', '备注']],
+    [STOCKTAKING_CONFIG, ['批次号', '调整数量', '调整原因']],
+    [WH_INBOUND_CONFIG, ['供应商', '入库日期', '采购订单号', '入库明细', '备注']],
+    [PROCESS_TASK_CONFIG, ['产品名称', '计划数量', '单位', '备注']],
+  ] as const)('keeps the original AI field titles after localizing the preview for %#', async (config, titles) => {
+    setExplicitLocale('it-IT');
+    expect(config.fields.map(field => field.displayLabel).every(label => label && !/\p{Script=Han}/u.test(label)))
+      .toBe(true);
+    mockParseFormInput.mockResolvedValue(ok({ fieldValues: {} }));
+    await useAiChat(config).sendMessage(config.examples[0]);
+    expect(mockParseFormInput.mock.calls[0][1].userInput).toBe(config.examples[0]);
+    expect(mockParseFormInput.mock.calls[0][1].formFields.map((field: { title: string }) => field.title))
+      .toEqual(titles);
   });
 
   it('只传 entityType + formFields，不再发 systemPrompt', async () => {

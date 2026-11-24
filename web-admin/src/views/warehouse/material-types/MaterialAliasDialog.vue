@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 /**
  * 物料别名管理弹窗 (仅写权限角色可打开, 门禁在 list.vue)
  *
@@ -41,7 +43,7 @@ const newAlias = ref('');
 const errorText = ref('');
 
 const title = computed(() =>
-  props.material ? `别名 — ${props.material.name}（${props.material.code || '-'}）` : '别名',
+  props.material ? t('warehouse.materialaliasdialog.message_4c206dc4d85b', { value1: String(props.material.name), value2: String(props.material.code || '-') }) : t('warehouse.materialaliasdialog.text_55c4cb3d7464'),
 );
 const trimmed = computed(() => newAlias.value.trim());
 const tooLong = computed(() => trimmed.value.length > ALIAS_MAX_LEN);
@@ -55,7 +57,7 @@ async function load(): Promise<void> {
     const res = await listMaterialAliases(props.factoryId, props.material.id);
     aliases.value = res.data || [];
   } catch (e) {
-    errorText.value = getErrorMessage(e, '别名加载失败，请稍后重试');
+    errorText.value = getErrorMessage(e, t('warehouse.materialaliasdialog.text_6aab819738cf'));
   } finally {
     loading.value = false;
   }
@@ -80,11 +82,11 @@ async function handleAdd(): Promise<void> {
   try {
     await addMaterialAlias(props.factoryId, props.material.id, trimmed.value);
     newAlias.value = '';
-    ElMessage.success('别名已添加');
+    ElMessage.success(t('warehouse.materialaliasdialog.text_e1bc98c89c5e'));
     await load();
     emit('changed');
   } catch (e) {
-    errorText.value = getErrorMessage(e, '别名添加失败，请稍后重试');
+    errorText.value = getErrorMessage(e, t('warehouse.materialaliasdialog.text_4099fc93af33'));
   } finally {
     adding.value = false;
   }
@@ -95,11 +97,11 @@ async function handleDelete(item: MaterialAliasItem): Promise<void> {
   errorText.value = '';
   try {
     await deleteMaterialAlias(props.factoryId, props.material.id, item.id);
-    ElMessage.success('别名已删除');
+    ElMessage.success(t('warehouse.materialaliasdialog.text_28ef223c004f'));
     await load();
     emit('changed');
   } catch (e) {
-    errorText.value = getErrorMessage(e, '别名删除失败，请稍后重试');
+    errorText.value = getErrorMessage(e, t('warehouse.materialaliasdialog.text_fac58e28a6aa'));
   }
 }
 </script>
@@ -110,7 +112,7 @@ async function handleDelete(item: MaterialAliasItem): Promise<void> {
       type="info"
       :closable="false"
       show-icon
-      title="配方单、供应商单据上的叫法都可以加成别名，搜索时能直接找到这个物料"
+      :title="t('warehouse.materialaliasdialog.title_1aa735864345')"
     />
     <el-alert
       v-if="errorText"
@@ -122,32 +124,32 @@ async function handleDelete(item: MaterialAliasItem): Promise<void> {
     />
 
     <div v-loading="loading" class="alias-list">
-      <div v-if="!loading && aliases.length === 0" class="alias-empty">还没有别名</div>
+      <div v-if="!loading && aliases.length === 0" class="alias-empty">{{ t('warehouse.materialaliasdialog.text_939c4449883b') }}</div>
       <div v-for="item in aliases" :key="item.id" class="alias-row">
         <span class="alias-text">{{ item.alias }}</span>
-        <el-tag v-if="item.source === 'MERGE'" size="small" type="info">合并带入</el-tag>
+        <el-tag v-if="item.source === 'MERGE'" size="small" type="info">{{ t('warehouse.materialaliasdialog.text_7749f4c7ba98') }}</el-tag>
         <el-button
           link
           type="danger"
           :data-test="`alias-delete-${item.id}`"
           @click="handleDelete(item)"
-        >删除</el-button>
+        >{{ t('warehouse.materialaliasdialog.text_2f9daa828907') }}</el-button>
       </div>
     </div>
 
     <div class="alias-add">
       <el-input
         v-model="newAlias"
-        placeholder="输入别名，如：生抽"
+        :placeholder="t('warehouse.materialaliasdialog.placeholder_a9c7ca83b86d')"
         :maxlength="ALIAS_MAX_LEN + 20"
         data-test="alias-input"
         @keyup.enter="handleAdd"
       />
       <el-button type="primary" :loading="adding" :disabled="!canAdd" data-test="alias-add" @click="handleAdd">
-        添加
+        {{ t('warehouse.materialaliasdialog.text_7a8a11ead507') }}
       </el-button>
     </div>
-    <div v-if="tooLong" class="alias-too-long">别名最多 {{ ALIAS_MAX_LEN }} 个字，请缩短后再添加</div>
+    <div v-if="tooLong" class="alias-too-long">{{ t('warehouse.materialaliasdialog.message_1180f0be05f6', { value1: ALIAS_MAX_LEN }) }}</div>
   </el-dialog>
 </template>
 

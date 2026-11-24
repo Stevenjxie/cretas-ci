@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
 /**
  * AI 操作确认卡 (2026-07-23 AI 读写分离 P2)
  *
@@ -20,6 +21,8 @@ import { revokeControlledPurchase } from '@/api/controlledPurchase';
 import { permissionDisplayName } from './permissionNames';
 import { previewRows, isDiffPreview, type PreviewRow } from './aiWriteConfirmRows';
 
+const { t: localize, zh } = useT();
+
 const props = defineProps<{
   response: IntentExecuteResponse;
   factoryId: string;
@@ -38,11 +41,12 @@ const status = computed(() => String(props.response.status || '').toUpperCase())
  * 意图的中文名。⛔ 没有名字时不回退到 intentCode (内部编码 `MATERIAL_INBOUND` 不给业务用户看, 标准 V3),
  * 显示「这项操作」。
  */
-const GENERIC_INTENT_NAME = '这项操作';
-const intentName = computed(() => props.response.intentName || GENERIC_INTENT_NAME);
+const genericIntentName = () => localize('common.aioperationcard.text_5d03aade572a');
+const intentName = computed(() => props.response.intentName || genericIntentName());
 /** 句子里用的「意图名」: 有名字加书名号, 没有名字就是「这项操作」(不出现「「这项操作」」) */
 const intentLabel = computed(() => (
-  intentName.value === GENERIC_INTENT_NAME ? GENERIC_INTENT_NAME : `「${intentName.value}」`
+  !props.response.intentName || props.response.intentName === zh('common.aioperationcard.text_5d03aade572a')
+    ? intentName.value : `「${intentName.value}」`
 ));
 const confirmable = computed(() => props.response.confirmableAction ?? null);
 
@@ -64,9 +68,9 @@ const impactText = computed(() => {
   const backend = confirmable.value?.impactSummary;
   if (backend) return backend;
   const at = String(confirmable.value?.actionType || '').toUpperCase();
-  if (at === 'DELETE') return `此操作将删除${intentLabel.value}相关数据，确认后立即生效且不可自动恢复。`;
-  if (at === 'UPDATE') return '此操作将修改现有数据，确认后立即生效。';
-  return '此操作将写入数据，确认后立即生效。';
+  if (at === 'DELETE') return localize('common.aioperationcard.text_94c9bad99384', { intent: intentLabel.value });
+  if (at === 'UPDATE') return localize('common.aioperationcard.text_3e80eefecdf7');
+  return localize('common.aioperationcard.text_5b8fc25e6422');
 });
 
 /** 高危操作 (删除/HIGH/CRITICAL) 用更强确认措辞。 */
@@ -104,15 +108,15 @@ const isCanonicalPurchase = computed(() => props.response.intentCode === 'PURCHA
 watch(isUnknown, (unknown) => { if (unknown && isCanonicalPurchase.value) emit('uncertain'); });
 const recoveryMessage = computed(() => {
   const state = recovery.value?.state.toUpperCase();
-  if (!state) return '提交结果待核对，请先查询处理结果，避免重复下单。';
+  if (!state) return localize('common.aioperationcard.text_1bf2b8ee435a');
   if (state === 'DRAFT' && recovery.value?.purchaseOrderId) {
-    return '采购草稿已创建，请在采购模块查看并按原流程提交审批。';
+    return localize('common.aioperationcard.text_2fa3d2221978');
   }
-  if (state === 'REVOKED') return '本次处理已撤销，请先到采购模块核对单据。';
-  if (state === 'EXPIRED') return '本次确认已过期，请先到采购模块核对单据。';
-  if (state === 'FAILED') return '本次处理未完成，请先到采购模块核对单据。';
-  if (state === 'PENDING') return '本次处理尚待确认，请先核对采购模块，勿重复提交。';
-  return '处理结果仍待核对，请稍后查询，勿重复提交。';
+  if (state === 'REVOKED') return localize('common.aioperationcard.text_fbcc126e9976');
+  if (state === 'EXPIRED') return localize('common.aioperationcard.text_f9953834f6e9');
+  if (state === 'FAILED') return localize('common.aioperationcard.text_a114bc7191b7');
+  if (state === 'PENDING') return localize('common.aioperationcard.text_e8256c87091a');
+  return localize('common.aioperationcard.text_0d37e5e3301e');
 });
 
 async function handleCheckStatus() {
@@ -130,7 +134,7 @@ async function handleCheckStatus() {
     if (isCanonicalPurchase.value) emit('recovered', outcome);
   } catch {
     if (generation === responseGeneration) {
-      recoveryError.value = '暂时无法查询，请稍后重试或到采购模块核对。请勿重复提交。';
+      recoveryError.value = localize('common.aioperationcard.text_9ec6444fb30a');
     }
   } finally {
     if (generation === responseGeneration) checkingStatus.value = false;
@@ -197,7 +201,7 @@ async function handleConfirm() {
   if (!action || phase.value !== 'idle' || isExpired.value || confirmationError.value) return;
   const previewReference = responseReference(props.response);
   if (previewReference.inconsistent || (props.response.intentCode === 'PURCHASE_ORDER_CREATE' && !previewReference.id)) {
-    confirmationError.value = '确认请求未发送：处理参考无法核对，请重新生成预览或到采购模块查看。';
+    confirmationError.value = localize('common.aioperationcard.text_ffd454110372');
     return;
   }
   const frozenGrantId = previewReference.id;
@@ -209,9 +213,9 @@ async function handleConfirm() {
   try {
     await ElMessageBox.confirm(
       impactText.value,
-      isDestructive.value ? `再次确认: ${intentName.value} (高风险操作)` : `再次确认: ${intentName.value}`,
+      isDestructive.value ? localize('common.aioperationcard.text_479f9ae2bae2', { intent: intentName.value }) : localize('common.aioperationcard.text_79bbec84366d', { intent: intentName.value }),
       {
-        confirmButtonText: isDestructive.value ? '我已了解影响，确认执行' : '确认执行',
+        confirmButtonText: isDestructive.value ? localize('common.aioperationcard.text_1b7a1032914a') : localize('common.aioperationcard.text_68a35e224268'),
         cancelButtonText: '取消',
         type: isDestructive.value ? 'error' : 'warning',
       },
@@ -231,7 +235,7 @@ async function handleConfirm() {
     const returnedReference = responseReference(result);
     if (returnedReference.inconsistent || (frozenGrantId && returnedReference.id !== frozenGrantId)) {
       resultGrantId.value = frozenGrantId;
-      referenceError.value = '返回的处理参考无法与本次预览核对，请查询本次处理结果，勿重复提交。';
+      referenceError.value = localize('common.aioperationcard.text_db2373b03045');
       resultStatus.value = 'OUTCOME_UNKNOWN';
       phase.value = 'unknown';
       return;
@@ -241,7 +245,7 @@ async function handleConfirm() {
     phase.value = resultStatus.value === 'OUTCOME_UNKNOWN'
       || (isCanonicalPurchase.value && resultStatus.value !== 'SUCCESS') ? 'unknown' : 'done';
     resultMessage.value = result.message || result.formattedText
-      || (resultStatus.value === 'SUCCESS' ? '操作已执行。' : '操作未完成。');
+      || (resultStatus.value === 'SUCCESS' ? localize('common.aioperationcard.text_a506d47b3b8f') : localize('common.aioperationcard.text_156ca5914574'));
     emit('confirmed', result);
   } catch (e) {
     if (generation !== responseGeneration || factoryId !== props.factoryId) return;
@@ -257,7 +261,7 @@ async function handleConfirm() {
     }
     phase.value = 'idle';
     const msg = e instanceof Error ? e.message : String(e);
-    ElMessage({ message: `确认执行失败: ${msg}`, type: 'error', duration: 0, showClose: true });
+    ElMessage({ message: localize('common.aioperationcard.text_aa683d0f0cea', { detail: msg }), type: 'error', duration: 0, showClose: true });
   }
 }
 
@@ -293,26 +297,26 @@ const permissionLabel = computed(() => permissionDisplayName(props.response.requ
 
 <template>
   <!-- 已取消 → 收起成一行 -->
-  <div v-if="phase === 'cancelled'" class="op-card-cancelled">已取消</div>
+  <div v-if="phase === 'cancelled'" class="op-card-cancelled">{{ localize('common.aioperationcard.text_a37778f17c5f') }}</div>
 
   <div v-else-if="isUnknown" class="op-card op-card--confirm" data-testid="purchase-outcome-recovery" aria-live="polite">
     <div class="op-card-header">
       <el-icon><WarningFilled /></el-icon>
-      <span v-if="isCanonicalPurchase">{{ recovery?.state === 'DRAFT' && recovery.purchaseOrderId ? '采购草稿已创建' : '采购处理结果待核对' }}</span>
-      <span v-else data-testid="aiop-outcome-unknown">{{ intentLabel }}结果待核对</span>
+      <span v-if="isCanonicalPurchase">{{ recovery?.state === 'DRAFT' && recovery.purchaseOrderId ? localize('common.aioperationcard.text_50cd4ad2d5a8') : localize('common.aioperationcard.text_72a8bca10ef1') }}</span>
+      <span v-else data-testid="aiop-outcome-unknown">{{ localize('common.aioperationcard.text_90c5916ac168', { intent: intentLabel }) }}</span>
     </div>
     <div v-if="isCanonicalPurchase" class="op-card-body">
       <p>{{ recoveryMessage }}</p>
       <p v-if="referenceError" role="alert">{{ referenceError }}</p>
       <p v-if="recoveryError" role="alert">{{ recoveryError }}</p>
-      <p v-if="!recoveryGrantId">缺少处理参考，请到采购模块核对，勿重复提交。</p>
+      <p v-if="!recoveryGrantId">{{ localize('common.aioperationcard.text_1609d5533bc8') }}</p>
     </div>
     <!-- 非采购写操作结果不明 (可能已写入): 只让人去核对, ⛔ 不给重试 (会写两遍) -->
     <div v-else class="op-card-body">
-      <p>{{ resultMessage || '操作结果暂时无法确认（可能已经写入）。请先到业务页面核对这条记录，勿重复提交。' }}</p>
+      <p>{{ resultMessage || localize('common.aioperationcard.text_f3d6e52a27b8') }}</p>
     </div>
     <div v-if="recoveryGrantId" class="op-card-footer">
-      <el-button :loading="checkingStatus" :disabled="checkingStatus" @click="handleCheckStatus">查询处理结果</el-button>
+      <el-button :loading="checkingStatus" :disabled="checkingStatus" @click="handleCheckStatus">{{ localize('common.aioperationcard.text_1a3f708cc0d5') }}</el-button>
     </div>
   </div>
 
@@ -320,11 +324,11 @@ const permissionLabel = computed(() => permissionDisplayName(props.response.requ
   <div v-else-if="status === 'WRITE_CONFIRM_REQUIRED'" class="op-card op-card--confirm">
     <div class="op-card-header">
       <el-icon><WarningFilled /></el-icon>
-      <span>{{ intentLabel }}需要确认</span>
+      <span>{{ localize('common.aioperationcard.text_6c4a57140dec', { intent: intentLabel }) }}</span>
     </div>
     <div class="op-card-body op-card-transient">
       <el-icon class="is-loading"><Loading /></el-icon>
-      <span>正在生成操作预览…</span>
+      <span>{{ localize('common.aioperationcard.text_aee43bd5ce31') }}</span>
     </div>
   </div>
 
@@ -332,7 +336,7 @@ const permissionLabel = computed(() => permissionDisplayName(props.response.requ
   <div v-else-if="status === 'PREVIEW' && confirmable" class="op-card op-card--preview">
     <div class="op-card-header">
       <el-icon><WarningFilled /></el-icon>
-      <span>{{ intentName }} — 操作预览</span>
+      <span>{{ localize('common.aioperationcard.text_1ffe79f1cd08', { intent: intentName }) }}</span>
     </div>
     <!-- 确认成功后卡体替换为结果 -->
     <div v-if="phase === 'done'" class="op-card-body">
@@ -341,7 +345,7 @@ const permissionLabel = computed(() => permissionDisplayName(props.response.requ
         <el-icon v-if="resultStatus === 'SUCCESS' || resultStatus === 'ALREADY_EXECUTED'" class="op-result-icon-success"><CircleCheckFilled /></el-icon>
         <el-icon v-else><InfoFilled /></el-icon>
         <span class="op-result-message">{{ resultMessage }}</span>
-        <el-tag v-if="resultStatus === 'DEMO_WRITE_BLOCKED'" type="info" size="small" effect="plain">演示环境</el-tag>
+        <el-tag v-if="resultStatus === 'DEMO_WRITE_BLOCKED'" type="info" size="small" effect="plain">{{ localize('common.aioperationcard.text_591a20411e75') }}</el-tag>
       </div>
     </div>
     <template v-else>
@@ -357,9 +361,9 @@ const permissionLabel = computed(() => permissionDisplayName(props.response.requ
         />
         <!-- 改前/改后对比表 (写操作契约: 对比) -->
         <div v-if="isDiff && rows.length" class="op-diff-table" data-testid="aiop-rows">
-          <div class="op-diff-head">字段</div>
-          <div class="op-diff-head">当前</div>
-          <div class="op-diff-head">修改后</div>
+          <div class="op-diff-head">{{ localize('common.aioperationcard.text_49ecd0e342d6') }}</div>
+          <div class="op-diff-head">{{ localize('common.aioperationcard.text_cb62ebd689ee') }}</div>
+          <div class="op-diff-head">{{ localize('common.aioperationcard.text_8d6d51f14a6e') }}</div>
           <template v-for="row in rows" :key="row.key">
             <div class="op-diff-key">{{ row.label }}</div>
             <div class="op-diff-cur">{{ row.before }}</div>
@@ -375,9 +379,9 @@ const permissionLabel = computed(() => permissionDisplayName(props.response.requ
         <pre v-else class="op-preview-raw">{{ response.message }}</pre>
       </div>
       <div class="op-card-footer">
-        <span v-if="isExpired" class="op-expired-hint">预览已过期，请重新发起</span>
+        <span v-if="isExpired" class="op-expired-hint">{{ localize('common.aioperationcard.text_4765dea36caf') }}</span>
         <span v-else-if="remainingSeconds !== null" class="op-countdown">
-          <el-icon><Clock /></el-icon> {{ remainingSeconds }}s 后过期
+          <el-icon><Clock /></el-icon> {{ localize('common.aioperationcard.text_d15fbf69c5f0', { seconds: remainingSeconds }) }}
         </span>
         <el-button
           type="primary"
@@ -385,8 +389,8 @@ const permissionLabel = computed(() => permissionDisplayName(props.response.requ
           :loading="phase === 'pending'"
           :disabled="phase === 'pending' || isExpired || !!confirmationError"
           @click="handleConfirm"
-        >确认执行</el-button>
-        <el-button size="default" :disabled="phase === 'pending'" @click="handleCancel">取消</el-button>
+        >{{ localize('common.aioperationcard.text_68a35e224268') }}</el-button>
+        <el-button size="default" :disabled="phase === 'pending'" @click="handleCancel">{{ localize('common.aioperationcard.text_2cd0f3be8738') }}</el-button>
       </div>
     </template>
   </div>
@@ -397,20 +401,20 @@ const permissionLabel = computed(() => permissionDisplayName(props.response.requ
       <el-icon><InfoFilled /></el-icon>
       <span>{{ intentName }}</span>
     </div>
-    <div class="op-card-body">该操作暂不支持一键确认，请到对应功能页面手工操作。</div>
+    <div class="op-card-body">{{ localize('common.aioperationcard.text_965a1944a1b4') }}</div>
   </div>
 
   <!-- NO_PERMISSION / PERMISSION_DENIED -->
   <div v-else-if="status === 'NO_PERMISSION' || status === 'PERMISSION_DENIED'" class="op-card op-card--denied">
     <div class="op-card-header">
       <el-icon><Lock /></el-icon>
-      <span>权限不足</span>
+      <span>{{ localize('common.aioperationcard.text_5e3c8a262b61') }}</span>
     </div>
     <div class="op-card-body">
       <template v-if="response.requiredPermission">
-        需要 {{ permissionLabel }} 权限，请联系管理员开通
+        {{ localize('common.aioperationcard.text_7736f46eb453', { permission: permissionLabel }) }}
       </template>
-      <template v-else>{{ response.message || '您没有执行该操作的权限，请联系管理员。' }}</template>
+      <template v-else>{{ response.message || localize('common.aioperationcard.text_9193612bb0b9') }}</template>
     </div>
   </div>
 
@@ -419,18 +423,18 @@ const permissionLabel = computed(() => permissionDisplayName(props.response.requ
     <div class="op-card-header">
       <el-icon><InfoFilled /></el-icon>
       <span>{{ intentName }}</span>
-      <el-tag type="info" size="small" effect="plain">演示环境</el-tag>
+      <el-tag type="info" size="small" effect="plain">{{ localize('common.aioperationcard.text_591a20411e75') }}</el-tag>
     </div>
-    <div class="op-card-body">{{ response.message || '演示环境不落库，操作未实际执行。' }}</div>
+    <div class="op-card-body">{{ response.message || localize('common.aioperationcard.text_d9585141e95c') }}</div>
   </div>
 
   <!-- PENDING_APPROVAL -->
   <div v-else-if="status === 'PENDING_APPROVAL'" class="op-card op-card--info">
     <div class="op-card-header">
       <el-icon><Clock /></el-icon>
-      <span>已提交审批</span>
+      <span>{{ localize('common.aioperationcard.text_ff5df69ea554') }}</span>
     </div>
-    <div class="op-card-body">{{ response.message || '该操作已进入审批流程，请等待审批人处理。' }}</div>
+    <div class="op-card-body">{{ response.message || localize('common.aioperationcard.text_46f8c1ba2e20') }}</div>
   </div>
 
   <!-- 兜底: 未知操作状态按纯文本渲染 -->

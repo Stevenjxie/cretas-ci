@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
+import { sourceWithChinese } from '@/i18n-pilot/sourceForTests';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-const source = readFileSync(resolve(__dirname, '..', 'ProcessDataTable.vue'), 'utf8');
+const source = sourceWithChinese(readFileSync(resolve(__dirname, '..', 'ProcessDataTable.vue'), 'utf8'));
 
 /**
  * 取一个 function 的完整源码, 用来断言"这个数是从哪儿来的"。

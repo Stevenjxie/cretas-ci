@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { sourceWithChinese } from '@/i18n-pilot/sourceForTests';
 
-const listSource = readFileSync(resolve(__dirname, '..', 'list.vue'), 'utf8');
+const listSource = sourceWithChinese(readFileSync(resolve(__dirname, '..', 'list.vue'), 'utf8'));
 const apiSource = readFileSync(
   resolve(__dirname, '..', '..', '..', '..', 'api', 'productionPlan.ts'),
   'utf8',

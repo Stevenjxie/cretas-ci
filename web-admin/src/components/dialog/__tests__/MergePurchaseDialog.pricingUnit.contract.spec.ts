@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { sourceWithChinese } from '@/i18n-pilot/sourceForTests';
 
 import {
   purchaseOrderPricingPayload,
@@ -117,7 +118,7 @@ describe('MergePurchaseDialog pricing-unit contract', () => {
    */
   it('keeps the supplier optional while still offering a way to fill it', () => {
     expect(source).toContain('supplierId: supplierId.value || null');
-    expect(source).toContain('供应商（选填）');
+    expect(sourceWithChinese(source)).toContain('供应商（选填）');
     expect(source).toContain('`/${props.factoryId}/suppliers`');
   });
 

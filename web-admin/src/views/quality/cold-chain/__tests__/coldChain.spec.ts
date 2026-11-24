@@ -1,7 +1,9 @@
 import { flushPromises, mount } from '@vue/test-utils';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ElementPlus from 'element-plus';
 import { nuxtPilotStubs } from '@/components/compat/testStubs';
+import { loadLocaleModule } from '@/i18n';
+import { setExplicitLocale } from '@/i18n/preferences';
 
 /**
  * 冷链超温批次页 (缺口 15): 告警 → 受影响批次表 → 勾选转质检。
@@ -65,6 +67,8 @@ beforeEach(() => {
   state.confirm.mockResolvedValue('confirm');
 });
 
+afterEach(() => setExplicitLocale('zh-CN'));
+
 async function openDrawer() {
   const wrapper = mount(Page, { global: { plugins: [ElementPlus], stubs: { ...nuxtUiStubs, ...nuxtPilotStubs, UTabs: nuxtUiStubs.UTabs } }, attachTo: document.body });
   await flushPromises();
@@ -74,6 +78,21 @@ async function openDrawer() {
 }
 
 describe('冷链超温批次页', () => {
+  it.each([
+    ['en-US', 'High temperature alerts (1)', 'Equipment', 'Uncertain storage time · Up to 180 Minutes'],
+    ['it-IT', 'Avvisi di sovratemperatura (1)', 'Attrezzatura', 'Permanenza in magazzino incerta · Fino a 180 Minuti'],
+  ] as const)('用真实目录渲染 %s 的标题、表头和批次影响', async (locale, tab, column, uncertainty) => {
+    await loadLocaleModule('quality');
+    setExplicitLocale(locale);
+    const wrapper = await openDrawer();
+    expect(wrapper.text()).toContain(tab);
+    expect(wrapper.text()).toContain(column);
+    const table = document.querySelector('[data-testid="cc-affected-table"]')!;
+    expect(table.textContent).toContain('BN-B');
+    expect(table.textContent).toContain(uncertainty);
+    wrapper.unmount();
+  });
+
   it('点告警 → 请求该告警的受影响批次, 表里写出确定暴露时长和「在库时间不确定」', async () => {
     await openDrawer();
     expect(state.get).toHaveBeenCalledWith('/F-CC/cold-chain/alerts/7/affected-batches');

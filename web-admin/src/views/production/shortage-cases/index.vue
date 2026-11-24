@@ -50,15 +50,15 @@ const canRefreshCase = computed(() => permissionStore.canWrite('procurement') ||
   || permissionStore.canWrite('warehouse') || permissionStore.canWrite('quality'));
 
 const STAGE_LABEL: Record<ShortageCaseStage, string> = {
-  DETECTED: '待处理',
-  PLANNED: '已定方案',
-  EXECUTING: '执行中',
-  WAITING_SUPPLY: '等到货 / 放行',
-  PARTIALLY_RESOLVED: '部分解决',
-  GAP_RESOLVED: '缺口已解决',
-  CANCELLED: '已取消',
-  MANUAL: '转人工',
-  CLOSED: '已关闭',
+  get DETECTED() { return t('production.shortage_cases_index.text_999a459c3f3f'); },
+  get PLANNED() { return t('production.shortage_cases_index.text_b4f75f66fc32'); },
+  get EXECUTING() { return t('production.shortage_cases_index.text_5026a63b58cd'); },
+  get WAITING_SUPPLY() { return t('production.shortage_cases_index.text_3bdbd82b574c'); },
+  get PARTIALLY_RESOLVED() { return t('production.shortage_cases_index.text_7f9a4edbb760'); },
+  get GAP_RESOLVED() { return t('production.shortage_cases_index.text_d6d2695901c1'); },
+  get CANCELLED() { return t('production.shortage_cases_index.text_a37778f17c5f'); },
+  get MANUAL() { return t('production.shortage_cases_index.text_41f043872f9e'); },
+  get CLOSED() { return t('production.shortage_cases_index.text_6744b4c6a9aa'); },
 };
 const STAGE_TAG: Record<ShortageCaseStage, 'danger' | 'warning' | 'success' | 'info' | 'primary'> = {
   DETECTED: 'danger',
@@ -72,25 +72,25 @@ const STAGE_TAG: Record<ShortageCaseStage, 'danger' | 'warning' | 'success' | 'i
   CLOSED: 'info',
 };
 const ROLE_LABEL: Record<string, string> = {
-  procurement_manager: '采购',
-  quality_inspector: '质检（放行）',
-  warehouse_manager: '仓库（收货）',
-  production_manager: '生产',
+  get procurement_manager() { return t('production.shortage_cases_index.text_6e098153a586'); },
+  get quality_inspector() { return t('production.shortage_cases_index.text_ea7b84b1be55'); },
+  get warehouse_manager() { return t('production.shortage_cases_index.text_f6e126123188'); },
+  get production_manager() { return t('production.shortage_cases_index.text_76ab7d3b41f2'); },
 };
 const REASON_LABEL: Record<string, string> = {
-  SO_FINANCE_APPROVED: '订单财务审核通过',
-  MATERIAL_RECEIVED: '物料入库',
-  MATERIAL_BATCH_RELEASED: '质检放行',
-  MATERIAL_BATCH_QC_REJECTED: '质检判不合格',
-  PURCHASE_ORDER_SUPPLY_CHANGED: '采购单状态变化',
-  MANUAL_REFRESH: '手动核对',
-  PURCHASE_DRAFT_CREATED: '生成采购草稿',
-  RESCHEDULE_PROPOSED: '生成重排方案',
-  RESCHEDULE_APPLIED: '应用重排',
-  FORCED_START: '缺料未解决时强制开工',
-  DECISION_CANCEL: '取消',
-  DECISION_MANUAL: '转人工',
-  DECISION_CLOSE: '关闭',
+  get SO_FINANCE_APPROVED() { return t('production.shortage_cases_index.text_0cec615b057a'); },
+  get MATERIAL_RECEIVED() { return t('production.shortage_cases_index.text_acd00da4f202'); },
+  get MATERIAL_BATCH_RELEASED() { return t('production.shortage_cases_index.text_5c8740e1ee9b'); },
+  get MATERIAL_BATCH_QC_REJECTED() { return t('production.shortage_cases_index.text_7f02b5cbbb76'); },
+  get PURCHASE_ORDER_SUPPLY_CHANGED() { return t('production.shortage_cases_index.text_94a278aacb32'); },
+  get MANUAL_REFRESH() { return t('production.shortage_cases_index.text_c42f2eda2aab'); },
+  get PURCHASE_DRAFT_CREATED() { return t('production.shortage_cases_index.text_f84c85692e46'); },
+  get RESCHEDULE_PROPOSED() { return t('production.shortage_cases_index.text_9779dbcf8cbf'); },
+  get RESCHEDULE_APPLIED() { return t('production.shortage_cases_index.text_7c8b3e741bed'); },
+  get FORCED_START() { return t('production.shortage_cases_index.text_91e053d95367'); },
+  get DECISION_CANCEL() { return t('production.shortage_cases_index.text_2cd0f3be8738'); },
+  get DECISION_MANUAL() { return t('production.shortage_cases_index.text_41f043872f9e'); },
+  get DECISION_CLOSE() { return t('production.shortage_cases_index.text_3fd47edce45b'); },
 };
 
 const openOnly = ref(true);
@@ -114,7 +114,7 @@ const isManual = computed(() => detail.value?.case.stage === 'MANUAL');
 
 function qty(v: number | null | undefined, unit: string | null) {
   if (v === null || v === undefined) return '—';
-  return `${Number(v).toLocaleString()} ${unit ?? '（单位未知）'}`;
+  return `${Number(v).toLocaleString()} ${unit ?? t('production.shortage_cases_index.text_ea7188193496')}`;
 }
 function time(v: string | null) {
   return v ? v.replace('T', ' ').slice(0, 16) : '—';
@@ -201,8 +201,8 @@ async function draft(materialTypeId: string) {
     if (res.success && res.data) {
       ElMessage.success(
         res.data.reused
-          ? `已有在走的采购单 ${res.data.purchaseOrderNumber}，没有重复生成`
-          : `已生成采购草稿 ${res.data.purchaseOrderNumber}（${res.data.quantity} ${unitLabel}），请到采购单里核对后提交`,
+          ? t('production.shortage_cases_index.text_0c90a1549c40', { value1: String(res.data.purchaseOrderNumber) })
+          : t('production.shortage_cases_index.text_87dcc845bb30', { value1: String(res.data.purchaseOrderNumber), value2: String(res.data.quantity), value3: String(unitLabel) }),
       );
       await openDetail(detail.value.case);
     } else {
@@ -227,9 +227,9 @@ const VERDICT_TAG: Record<OutcomeVerdict, 'success' | 'warning' | 'danger' | 'in
   UNKNOWN: 'info',
 };
 const CHECK_TRIGGER_LABEL: Record<ShortageOutcomeCheck['trigger'], string> = {
-  RESCHEDULE_APPLIED: '应用重排后',
-  PURCHASE_DRAFT: '生成采购草稿后',
-  MANUAL_RECHECK: '手动核对',
+  RESCHEDULE_APPLIED: t('production.shortage_cases_index.text_663e5f542f88'),
+  PURCHASE_DRAFT: t('production.shortage_cases_index.text_b0a6d771e12e'),
+  MANUAL_RECHECK: t('production.shortage_cases_index.text_c42f2eda2aab'),
 };
 const latestCheck = computed(() => outcomeChecks.value[outcomeChecks.value.length - 1] ?? null);
 
@@ -261,7 +261,7 @@ async function recheck() {
       ElMessage.error(res.message || t('production.shortage_cases_index.message_39c3c2517f1d'));
     }
   } catch (e: unknown) {
-    ElMessage.error(errorText(e, '核对失败'));
+    ElMessage.error(errorText(e, t('production.shortage_cases_index.text_39c3c2517f1d')));
   } finally {
     rechecking.value = false;
   }
@@ -288,11 +288,11 @@ function candidateBasis(candidate: RescheduleProposal['candidates'][number]) {
 }
 
 function basisText(basis: NonNullable<RescheduleProposal['candidates'][number]['basis']>[number]) {
-  const source = basis.capacitySource === 'MANUAL' ? '人工日产能' : '历史估算日产能';
+  const source = basis.capacitySource === 'MANUAL' ? t('production.shortage_cases_index.text_daebcdb21a26') : t('production.shortage_cases_index.text_b83c1b6df4df');
   const bom = basis.bomFamilyId
-    ? `BOM 配方族 ${basis.bomFamilyId}`
-    : `BOM 配方 ${basis.bomRecipeId} v${basis.bomVersion}`;
-  return `依据：Workflow ID ${basis.workflowId} / v${basis.workflowVersion} / 修订 ${basis.workflowRevisionId}；${bom}；APS ${source} ${basis.capacityPerDay} ${basis.unit}/天（仅日期窗口，未验证工序级精确耗时）`;
+    ? t('production.shortage_cases_index.text_ee06731b7490', { value1: String(basis.bomFamilyId) })
+    : t('production.shortage_cases_index.text_8ccc2de5be8a', { value1: String(basis.bomRecipeId), value2: String(basis.bomVersion) });
+  return t('production.shortage_cases_index.text_13408904998e', { value1: String(basis.workflowId), value2: String(basis.workflowVersion), value3: String(basis.workflowRevisionId), value4: String(bom), value5: String(source), value6: String(basis.capacityPerDay), value7: String(basis.unit) });
 }
 
 async function propose() {
@@ -306,7 +306,7 @@ async function propose() {
       ElMessage.error(res.message || t('production.shortage_cases_index.message_d495e05d12a8'));
     }
   } catch (e: unknown) {
-    ElMessage.error(errorText(e, '生成重排方案失败'));
+    ElMessage.error(errorText(e, t('production.shortage_cases_index.text_d495e05d12a8')));
   } finally {
     proposing.value = false;
   }
@@ -315,7 +315,7 @@ async function propose() {
 async function applyCandidate(key: string, label: string) {
   if (!detail.value || !reschedule.value) return;
   try {
-    await ElMessageBox.confirm(`按「${label}」调整排程？`, t('production.shortage_cases_index.message_7c8b3e741bed'), { confirmButtonText: t('production.shortage_cases_index.confirmbuttontext_63c73c4730f4'), cancelButtonText: t('production.shortage_cases_index.cancelbuttontext_a4d2f6abc99e') });
+    await ElMessageBox.confirm(t('production.shortage_cases_index.text_cc04fa59ffff', { value1: String(label) }), t('production.shortage_cases_index.message_7c8b3e741bed'), { confirmButtonText: t('production.shortage_cases_index.confirmbuttontext_63c73c4730f4'), cancelButtonText: t('production.shortage_cases_index.cancelbuttontext_a4d2f6abc99e') });
   } catch {
     return;
   }
@@ -332,21 +332,27 @@ async function applyCandidate(key: string, label: string) {
     }
   } catch (e: unknown) {
     // 409 方案已过期: 丢掉旧方案, 让用户重新生成
-    ElMessage.error(errorText(e, '应用失败'));
+    ElMessage.error(errorText(e, t('production.shortage_cases_index.text_1aac91aa8634')));
     reschedule.value = null;
   } finally {
     applying.value = null;
   }
 }
 
-const DECISION_LABEL: Record<ShortageCaseDecision, string> = { CANCEL: '取消', MANUAL: '转人工', CLOSE: '关闭' };
+const DECISION_LABEL: Record<ShortageCaseDecision, string> = { CANCEL: t('production.shortage_cases_index.text_2cd0f3be8738'), MANUAL: t('production.shortage_cases_index.text_41f043872f9e'), CLOSE: t('production.shortage_cases_index.text_3fd47edce45b') };
+
+const decisionResultKeys: Record<ShortageCaseDecision, string> = {
+  CANCEL: 'production.shortage_cases_index.decision_result_a37778f17c5f',
+  MANUAL: 'production.shortage_cases_index.decision_result_bda8ceb11f4f',
+  CLOSE: 'production.shortage_cases_index.decision_result_6744b4c6a9aa',
+};
 
 async function decide(decision: ShortageCaseDecision) {
   if (!detail.value) return;
   let reason: string;
   try {
-    const r = await ElMessageBox.prompt(`请写明${DECISION_LABEL[decision]}的原因（必填）`, DECISION_LABEL[decision], {
-      inputValidator: (v: string) => (v && v.trim().length > 0) || '原因不能为空',
+    const r = await ElMessageBox.prompt(t('production.shortage_cases_index.text_28d437a739d4', { value1: String(DECISION_LABEL[decision]) }), DECISION_LABEL[decision], {
+      inputValidator: (v: string) => (v && v.trim().length > 0) || t('production.shortage_cases_index.text_aae88bfdc590'),
       confirmButtonText: t('production.shortage_cases_index.confirmbuttontext_fac2a67ad878'),
       cancelButtonText: t('production.shortage_cases_index.cancelbuttontext_a4d2f6abc99e'),
     });
@@ -358,7 +364,7 @@ async function decide(decision: ShortageCaseDecision) {
   try {
     const res = await decideShortageCase(factoryId.value, detail.value.case.id, { decision, reason });
     if (res.success) {
-      ElMessage.success(`已${DECISION_LABEL[decision]}`);
+      ElMessage.success(t(decisionResultKeys[decision]));
       await openDetail(detail.value.case);
       await load();
     } else {
@@ -551,7 +557,7 @@ onMounted(load);
               {{ t('production.shortage_cases_index.text_7135e62fccae') }} {{ latestCheck.lateScheduleCount }} {{ t('production.shortage_cases_index.text_84c5dd91e529') }} {{ latestCheck.openGapLines }} {{ t('production.shortage_cases_index.text_69d2115ea652') }} {{ latestCheck.supplyReadyDate ?? '—' }}
             </div>
             <CompatCollapse v-if="outcomeChecks.length > 1" class="check-history">
-              <CompatCollapseItem :title="`更早的核对（${outcomeChecks.length - 1} 次）`">
+              <CompatCollapseItem :title="t('production.shortage_cases_index.text_a7be2dad6c3b', { value1: String(outcomeChecks.length - 1) })">
                 <div v-for="c in outcomeChecks.slice(0, -1).reverse()" :key="c.id" class="hint">
                   {{ time(c.createdAt) }} {{ CHECK_TRIGGER_LABEL[c.trigger] }}：{{ c.detail }}
                 </div>

@@ -1,3 +1,4 @@
+import { useT } from '@/i18n-pilot/useT';
 /**
  * 请购单 API 客户端 — Sprint 6 W2-A (P-REQUISITION-1 frontend).
  *
@@ -19,6 +20,8 @@
  */
 import { get, post, put, del } from './request';
 import type { ApiResponse } from '@/types/api';
+
+const { t: localize } = useT();
 
 // ============================================================================
 // 类型
@@ -261,9 +264,9 @@ export const REQUISITION_STATUS_MAP: Record<
   PurchaseRequisitionStatus,
   { text: string; type: '' | 'success' | 'warning' | 'info' | 'danger' }
 > = {
-  DRAFT: { text: '草稿', type: 'info' },
-  PENDING_APPROVAL: { text: '待审批', type: 'warning' },
-  APPROVED: { text: '已审批', type: 'success' },
-  CONVERTED_TO_PO: { text: '已转PO', type: '' },
-  REJECTED: { text: '已驳回', type: 'danger' },
+  DRAFT: { get text() { return localize('procurement.purchaserequisition.status_2a2fd29bd27a'); }, type: 'info' },
+  PENDING_APPROVAL: { get text() { return localize('procurement.purchaserequisition.status_dcb49342a5e5'); }, type: 'warning' },
+  APPROVED: { get text() { return localize('procurement.purchaserequisition.status_180fcc4a4eec'); }, type: 'success' },
+  CONVERTED_TO_PO: { get text() { return localize('procurement.purchaserequisition.status_11532edbeeb1'); }, type: '' },
+  REJECTED: { get text() { return localize('procurement.purchaserequisition.status_4dbcdec8693b'); }, type: 'danger' },
 };

@@ -5,8 +5,6 @@ import { CompatDatePicker, CompatDialog, CompatForm, CompatFormItem, CompatOptio
 import { useCompatMessages } from '@/components/compat/messages';
 const { ElMessage, ElMessageBox } = useCompatMessages();
 import { useT } from '@/i18n-pilot/useT';
-const { t } = useT();
-
 import { ref, computed, nextTick, onMounted, reactive } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
@@ -56,16 +54,18 @@ import {
   type InvoiceTypeValue,
 } from '@/constants/customerEnums';
 
+const { t, zh } = useT();
+
 // 客户扩展字段 — 添加新字段只需在此数组加一行
 const customerExtendedFields = computed<FieldConfig[]>(() => [
-  { key: 'taxNumber', label: t('sales.customers_list.label_d83963e77003'), type: 'text', group: '开票信息', order: 1 },
-  { key: 'billingAddress', label: t('sales.customers_list.label_75bd433efe79'), type: 'text', group: '开票信息', order: 2 },
-  { key: 'bankName', label: t('sales.customers_list.label_c74687bbb415'), type: 'text', group: '开票信息', order: 3 },
-  { key: 'bankAccount', label: t('sales.customers_list.label_0cc3f24453f3'), type: 'text', group: '开票信息', order: 4 },
-  { key: 'creditLimit', label: t('sales.customers_list.label_fbf10f214232'), type: 'decimal', group: '信用管理', precision: 2, suffix: '元', order: 5 },
-  { key: 'paymentTerms', label: t('sales.customers_list.label_7f5aeeddec63'), type: 'text', group: '信用管理', order: 6, placeholder: t('sales.customers_list.placeholder_f09b5c3d167e') },
+  { key: 'taxNumber', label: t('sales.customers_list.label_d83963e77003'), type: 'text', group: zh('sales.customers_list.text_2b9c04a3e38b'), groupLabel: t('sales.customers_list.text_2b9c04a3e38b'), order: 1 },
+  { key: 'billingAddress', label: t('sales.customers_list.label_75bd433efe79'), type: 'text', group: zh('sales.customers_list.text_2b9c04a3e38b'), groupLabel: t('sales.customers_list.text_2b9c04a3e38b'), order: 2 },
+  { key: 'bankName', label: t('sales.customers_list.label_c74687bbb415'), type: 'text', group: zh('sales.customers_list.text_2b9c04a3e38b'), groupLabel: t('sales.customers_list.text_2b9c04a3e38b'), order: 3 },
+  { key: 'bankAccount', label: t('sales.customers_list.label_0cc3f24453f3'), type: 'text', group: zh('sales.customers_list.text_2b9c04a3e38b'), groupLabel: t('sales.customers_list.text_2b9c04a3e38b'), order: 4 },
+  { key: 'creditLimit', label: t('sales.customers_list.label_fbf10f214232'), type: 'decimal', group: zh('sales.customers_list.text_1cb90b6ed074'), groupLabel: t('sales.customers_list.text_1cb90b6ed074'), precision: 2, suffix: '元', order: 5 },
+  { key: 'paymentTerms', label: t('sales.customers_list.label_7f5aeeddec63'), type: 'text', group: zh('sales.customers_list.text_1cb90b6ed074'), groupLabel: t('sales.customers_list.text_1cb90b6ed074'), order: 6, placeholder: t('sales.customers_list.placeholder_f09b5c3d167e') },
   // P1 #23 S-CREDIT-1: 信用账期天数 + 信用状态
-  { key: 'creditPeriodDays', label: t('sales.customers_list.label_a1c8e9f8f90b'), type: 'decimal', group: '信用管理', precision: 0, suffix: '天', order: 7, placeholder: t('sales.customers_list.placeholder_1f86e08ac77b') },
+  { key: 'creditPeriodDays', label: t('sales.customers_list.label_a1c8e9f8f90b'), type: 'decimal', group: zh('sales.customers_list.text_1cb90b6ed074'), groupLabel: t('sales.customers_list.text_1cb90b6ed074'), precision: 0, suffix: '天', order: 7, placeholder: t('sales.customers_list.placeholder_1f86e08ac77b') },
 ]);
 
 const authStore = useAuthStore();
@@ -207,10 +207,10 @@ const defaultForm = {
 };
 const formData = reactive({ ...defaultForm });
 
-function requiredTextRule(label: string) {
+function requiredTextRule(labelKey: string) {
   return {
     validator: (_rule: unknown, value: unknown, callback: (error?: Error) => void) => {
-      if (!String(value ?? '').trim()) callback(new Error(`请输入${label}`));
+      if (!String(value ?? '').trim()) callback(new Error(t('sales.customers_list.message_21cba57cade6', { value1: t(labelKey) })));
       else callback();
     },
     trigger: ['blur', 'change'],
@@ -223,12 +223,12 @@ function requiredTextRule(label: string) {
 // 也就是说这三个必填是前端单方面加严的, 全仓只有这一处载体。
 // ⚠️ phone 的【格式】校验保留: 它本来就写成「空值放行, 非空才验格式」, 正好是选填要的行为。
 const formRules = computed(() => ({
-  name: [requiredTextRule('客户名称')],
+  name: [requiredTextRule('sales.customers_list.text_27375b325d9d')],
   phone: [
     {
       validator: (_rule: unknown, value: unknown, callback: (error?: Error) => void) => {
         if (!String(value ?? '').trim() || isSupportedCustomerPhone(value)) callback();
-        else callback(new Error('支持手机号、企业座机/分机或国际电话号码'));
+        else callback(new Error(t('sales.customers_list.text_e715b5a0e675')));
       },
       trigger: ['blur', 'change'],
     },
@@ -245,11 +245,11 @@ const advancedFilledCount = computed(() => countFilledCustomerAdvancedFields(for
 
 const dialogTitle = computed(() => {
   // S-CRM-FULL-1 防呆 R2: edit/view dialog title 必带客户身份信息 (name + code)
-  if (dialogMode.value === 'add') return '新增客户';
+  if (dialogMode.value === 'add') return t('sales.customers_list.text_c65d63c6a637');
   const ctx = formData.name
     ? ` — ${formData.name}${formData.customerCode ? ` (${formData.customerCode})` : ''}`
     : '';
-  return (dialogMode.value === 'edit' ? '编辑客户' : '查看客户') + ctx;
+  return (dialogMode.value === 'edit' ? t('sales.customers_list.text_30d645334423') : t('sales.customers_list.text_fd1ae7356273')) + ctx;
 });
 
 const isViewMode = computed(() => dialogMode.value === 'view');
@@ -373,7 +373,7 @@ async function handleSubmit() {
 
 async function handleDelete(row: TableRow) {
   try {
-    await ElMessageBox.confirm(`确定删除客户「${row.name}」吗？`, t('sales.customers_list.message_fe43bc43c294'), {
+    await ElMessageBox.confirm(t('sales.customers_list.message_ebfbd0a12e09', { value1: String(row.name) }), t('sales.customers_list.message_fe43bc43c294'), {
       type: 'warning',
       confirmButtonText: t('sales.customers_list.confirmbuttontext_fac2a67ad878'),
       cancelButtonText: t('sales.customers_list.cancelbuttontext_2cd0f3be8738'),
@@ -395,10 +395,10 @@ async function handleDelete(row: TableRow) {
 <template>
   <div class="page-wrapper">
     <ConceptDisambiguationAlert
-      here-name="客户"
-      here="向我们采购的下游买家（如「华东冷链商贸」「南方食品批发」「康乐超市」），用于销售订单 / 应收账款"
-      other-name="采购管理 → 供应商"
-      other="向我们供货的上游卖家（如肉联厂、包材厂），用于采购订单 / 应付账款"
+      :here-name="t('sales.customers_list.here_name_ad4af312dbc2')"
+      :here="t('sales.customers_list.here_2a66c3baaf61', { value1: '华东冷链商贸', value2: '南方食品批发', value3: '康乐超市' })"
+      :other-name="t('sales.customers_list.other_name_e32ecf0ba7f8')"
+      :other="t('sales.customers_list.other_22d3f83f7bb3')"
       other-path="/procurement/suppliers"
     />
     <UCard class="page-card" >

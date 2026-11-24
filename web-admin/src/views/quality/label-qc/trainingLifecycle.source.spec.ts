@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { sourceWithChinese } from '@/i18n-pilot/sourceForTests';
+import { useT } from '@/i18n-pilot/useT';
 
 const source = (path: string): string =>
   readFileSync(resolve(process.cwd(), path), 'utf8');
@@ -9,7 +10,7 @@ const source = (path: string): string =>
 describe('label QC training lifecycle UI contract', () => {
   const page = sourceWithChinese(source('src/views/quality/label-qc/index.vue'));
   const api = source('src/api/labelQc.ts');
-  const workbench = source('src/views/quality/label-qc/LabelQcReviewWorkbench.vue');
+const workbench = sourceWithChinese(source('src/views/quality/label-qc/LabelQcReviewWorkbench.vue'));
 
   it('separates daily review, reviewed-data management, and archives', () => {
     expect(page).toContain('待人工审核');
@@ -107,7 +108,9 @@ describe('label QC training lifecycle UI contract', () => {
     expect(workbench).toContain('v-for="tray in displayedObjectDraft.trays"');
     expect(workbench).toContain('v-for="label in tray.labels"');
     expect(workbench).toContain('标签校正（可选）');
-    expect(workbench).toContain('+ 补{{ objectLabelText(type) }}框');
+    const supplementLabel = workbench.match(/t\('([^']+)', \{ label: objectLabelText\(type\) \}\)/g);
+    const labels = (supplementLabel ?? []).map(call => useT().zh(call.match(/t\('([^']+)'/)![1]!, { label: '白标' }));
+    expect(labels).toContain('+ 补白标框');
   });
 
   it('separates optional existing-label supplementation from real missing-label defect review', () => {
@@ -138,11 +141,18 @@ describe('label QC training lifecycle UI contract', () => {
     expect(workbench.indexOf('<section class="must-act-card"'))
       .toBeLessThan(workbench.indexOf('class="object-review-card object-review-summary"'));
     expect(workbench).toContain("{ keys: 'Q / W / E / R / T', text: '确认 / 误报 / 缺白 / 缺彩 / 无法判断' }");
-    expect(workbench).toContain('<Check /> 确认问题：{{ labelText(selectedItem.aiLabel) }} <kbd>Q</kbd>');
+    const confirmLabel = workbench.match(/<Check \/> \{\{ t\('([^']+)', \{ label: labelText\(selectedItem\.aiLabel\) \}\) \}\} <kbd>Q<\/kbd>/);
+    expect(confirmLabel).not.toBeNull();
+    expect(useT().zh(confirmLabel![1]!, { label: '缺白标' })).toBe('确认问题：缺白标');
     expect(workbench).toContain('<Close /> 误报 / 无问题 <kbd>W</kbd>');
-    expect(workbench).toContain("resolveSelected('MISSING_WHITE_LABEL')\">缺白标 <kbd>E</kbd>");
-    expect(workbench).toContain("resolveSelected('MISSING_COLOR_LABEL')\">缺彩标 <kbd>R</kbd>");
-    expect(workbench).toContain("resolveSelected('UNJUDGEABLE')\">无法判断 <kbd>T</kbd>");
+    for (const [label, copy, shortcut] of [
+      ['MISSING_WHITE_LABEL', '缺白标', 'E'],
+      ['MISSING_COLOR_LABEL', '缺彩标', 'R'],
+      ['UNJUDGEABLE', '无法判断', 'T'],
+    ]) {
+      expect(workbench).toContain(`resolveSelected('${label}')">{{ labelText('${label}') }} <kbd>${shortcut}</kbd>`);
+      expect(workbench).toContain(`get ${label}() { return '${copy}'; }`);
+    }
     expect(workbench).toContain("white: { key: 'Z', text: '白标'");
     expect(workbench).toContain("color: { key: 'X', text: '彩标'");
   });
@@ -168,7 +178,9 @@ describe('label QC training lifecycle UI contract', () => {
   it('releases the submitting state before queue refresh and keeps timeout retries idempotent', () => {
     expect(page).toContain('prepareLabelQcReviewAttempt(');
     expect(page).toContain('reviewRequestId: attempt.requestId');
-    expect(page).toContain('本批暂未确认提交成功，标注已保留，可直接重试');
+    const warningKey = page.match(/ElMessage\.warning\(t\('([^']+)', \{ value1: String\(message\) \}\)\)/)?.[1];
+    expect(warningKey).toBeDefined();
+    expect(useT().zh(warningKey!, { value1: '超时' })).toBe('本批暂未确认提交成功，标注已保留，可直接重试：超时');
     expect(page).toContain('本批已提交成功，但待审列表刷新失败');
     expect(page.indexOf('submitting.value = false;', page.indexOf('async function submitReview')))
       .toBeLessThan(page.indexOf('await load();', page.indexOf('async function submitReview')));

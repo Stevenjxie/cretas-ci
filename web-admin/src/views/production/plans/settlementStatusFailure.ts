@@ -1,3 +1,7 @@
+import { useT } from '@/i18n-pilot/useT';
+
+const { t } = useT();
+
 /**
  * 生产计划列表批量拉「结单状态」失败时，这一条到底是**合法空态**还是**真失败**。
  *
@@ -31,7 +35,7 @@ export type SettlementFailure =
   /** 真失败：网络、权限、5xx…… 该说出来。 */
   | { kind: 'error'; message: string };
 
-const DEFAULT_MESSAGE = '入库状态加载失败，请刷新后重试';
+const DEFAULT_MESSAGE = t('production.settlementstatusfailure.text_30b2cfa94c37');
 
 /**
  * @param reason `Promise.allSettled` 的 rejection（通常是 `ApiError`）

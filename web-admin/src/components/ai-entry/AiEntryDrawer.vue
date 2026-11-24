@@ -1,9 +1,13 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
 import { ref, nextTick, watch, computed, onBeforeUnmount } from 'vue';
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import { useAiChat } from '@/composables/useAiChat';
-import { ITEM_KEY_LABELS, type AiEntryConfig } from './types';
+import { ITEM_KEY_LABELS, type AiEntryConfig, type FieldDef } from './types';
+
+const { t } = useT();
+const localize = t;
 
 const props = defineProps<{
   modelValue: boolean;
@@ -189,20 +193,24 @@ function isFieldFilled(key: string): boolean {
 }
 
 /** V1: 没填 / 算不出的值用文字写状态, 不写 `—` / `-` / 空 */
-const EMPTY_VALUE_TEXT = '暂无';
+const emptyValueText = () => t('common.ai_entry.empty_b336a174cd1f');
 
 /**
  * 明细项的键名: 有中文名的显示中文; 没有的英文键**照原样显示键名, 不藏**
  * (写入前用户要看得见 AI 收集到的全部内容 —— 标准 H3 优先于 V3; ⛔ 不回落成驼峰拆分)。
  */
+function fieldDisplayLabel(field: FieldDef): string {
+  return field.displayLabel ?? field.label;
+}
+
 function itemKeyLabel(key: string): string {
   return Object.prototype.hasOwnProperty.call(ITEM_KEY_LABELS, key) ? ITEM_KEY_LABELS[key] : key;
 }
 
 function formatPreviewValue(key: string, value: unknown): string {
-  if (value === null || value === undefined || value === '') return EMPTY_VALUE_TEXT;
+  if (value === null || value === undefined || value === '') return emptyValueText();
   if (Array.isArray(value)) {
-    if (value.length === 0) return EMPTY_VALUE_TEXT;
+    if (value.length === 0) return emptyValueText();
     return value.map((item, i) => {
       if (typeof item === 'object' && item !== null) {
         const parts = Object.entries(item)
@@ -215,15 +223,15 @@ function formatPreviewValue(key: string, value: unknown): string {
   }
   if (key === 'productCategory') {
     const map: Record<string, string> = {
-      FINISHED_PRODUCT: '成品', RAW_MATERIAL: '原料', PACKAGING: '包辅材',
-      SEMI_FINISHED: '半成品',
-      SEASONING: '调味品', CUSTOMER_MATERIAL: '客户自带原料加工',
-      CONTRACT_MANUFACTURING: '纯代工',
+      FINISHED_PRODUCT: t('common.ai_entry.preview_finished_product_55bf161cae0a'), RAW_MATERIAL: t('common.ai_entry.preview_raw_material_e63280c7ebcc'), PACKAGING: t('common.ai_entry.preview_packaging_32bd9e27c22a'),
+      SEMI_FINISHED: t('common.ai_entry.preview_semi_finished_763f1c2543bd'),
+      SEASONING: t('common.ai_entry.preview_seasoning_4b576d6c8a58'), CUSTOMER_MATERIAL: t('common.ai_entry.preview_customer_material_71fed5ec2839'),
+      CONTRACT_MANUFACTURING: t('common.ai_entry.preview_contract_manufacturing_b6f02a4656ed'),
     };
     return map[String(value)] || String(value);
   }
   if (key === 'purchaseType') {
-    const map: Record<string, string> = { DIRECT: '直接采购', HQ_UNIFIED: '总部统采', URGENT: '紧急采购' };
+    const map: Record<string, string> = { get DIRECT() { return localize('common.aientrydrawer.direct_ba6852c021fe'); }, get HQ_UNIFIED() { return localize('common.aientrydrawer.hq_unified_8b53dd35dea5'); }, get URGENT() { return localize('common.aientrydrawer.urgent_3560617612dd'); } };
     return map[String(value)] || String(value);
   }
   return String(value);
@@ -264,7 +272,7 @@ watch(() => props.modelValue, (visible) => {
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right: 4px; vertical-align: -2px">
             <circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/>
           </svg>
-          使用教程
+          {{ t('common.aientrydrawer.text_fec45092945f') }}
         </el-button>
         <el-button
           v-else
@@ -275,7 +283,7 @@ watch(() => props.modelValue, (visible) => {
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right: 4px; vertical-align: -2px">
             <line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/>
           </svg>
-          返回对话
+          {{ t('common.aientrydrawer.text_39755d00a27c') }}
         </el-button>
       </div>
     </template>
@@ -311,7 +319,7 @@ watch(() => props.modelValue, (visible) => {
               <!-- Visual demo area -->
               <div class="step-demo">
                 <div v-if="tutorialStep === 0" class="demo-input-mock">
-                  <div class="demo-label">输入框</div>
+                  <div class="demo-label">{{ t('common.aientrydrawer.text_8a5dcce3a970') }}</div>
                   <div class="demo-typing">
                     <span class="typing-text">{{ config.examples[0] }}</span>
                     <span class="typing-cursor">|</span>
@@ -319,21 +327,21 @@ watch(() => props.modelValue, (visible) => {
                 </div>
                 <div v-else-if="tutorialStep === 1" class="demo-chat-mock">
                   <div class="demo-bubble demo-user">{{ config.examples[0].slice(0, 20) }}...</div>
-                  <div class="demo-bubble demo-ai">请问交货日期是哪天？</div>
-                  <div class="demo-bubble demo-user">明天</div>
+                  <div class="demo-bubble demo-ai">{{ t('common.aientrydrawer.text_08c6972738ad') }}</div>
+                  <div class="demo-bubble demo-user">{{ t('common.aientrydrawer.text_b1d841b978fb') }}</div>
                 </div>
                 <div v-else-if="tutorialStep === 2" class="demo-preview-mock">
                   <div class="demo-preview-row" v-for="f in config.fields.slice(0, 3)" :key="f.key">
-                    <span class="demo-pv-label">{{ f.label }}</span>
+                    <span class="demo-pv-label">{{ fieldDisplayLabel(f) }}</span>
                     <span class="demo-pv-value">...</span>
                   </div>
                 </div>
                 <div v-else class="demo-form-mock">
                   <div class="demo-form-row" v-for="f in config.fields.slice(0, 3)" :key="f.key">
-                    <span class="demo-f-label">{{ f.label }}</span>
+                    <span class="demo-f-label">{{ fieldDisplayLabel(f) }}</span>
                     <div class="demo-f-input" />
                   </div>
-                  <div class="demo-form-btn">确定</div>
+                  <div class="demo-form-btn">{{ t('common.aientrydrawer.text_fac2a67ad878') }}</div>
                 </div>
               </div>
             </div>
@@ -341,18 +349,18 @@ watch(() => props.modelValue, (visible) => {
 
           <!-- Navigation buttons -->
           <div class="walkthrough-nav">
-            <el-button v-if="tutorialStep > 0" @click="prevStep" round>上一步</el-button>
+            <el-button v-if="tutorialStep > 0" @click="prevStep" round>{{ t('common.aientrydrawer.text_da336fdc0dbd') }}</el-button>
             <span v-else />
-            <el-button text @click="skipTutorial" class="skip-btn">跳过</el-button>
+            <el-button text @click="skipTutorial" class="skip-btn">{{ t('common.aientrydrawer.text_fc50a99caae0') }}</el-button>
             <el-button type="primary" @click="nextStep" round>
-              {{ tutorialStep < config.tutorialSteps.length - 1 ? '下一步' : '开始使用' }}
+              {{ tutorialStep < config.tutorialSteps.length - 1 ? t('common.aientrydrawer.text_acfc4e74a650') : t('common.aientrydrawer.text_715ee9dc842f') }}
             </el-button>
           </div>
         </div>
 
         <!-- ============ Tutorial Reference (after walkthrough done) ============ -->
         <div v-else-if="showTutorial && !tutorialActive" class="tutorial-panel" :key="'reference'">
-          <div class="tutorial-title">操作指南</div>
+          <div class="tutorial-title">{{ t('common.aientrydrawer.text_ea5689332762') }}</div>
 
           <div class="tutorial-steps">
             <div
@@ -370,7 +378,7 @@ watch(() => props.modelValue, (visible) => {
           </div>
 
           <div class="tutorial-section anim-section" style="animation-delay: 0.4s">
-            <div class="tutorial-subtitle">试试这些示例</div>
+            <div class="tutorial-subtitle">{{ t('common.aientrydrawer.text_849835915750') }}</div>
             <div class="tutorial-examples">
               <div
                 v-for="(ex, idx) in config.examples"
@@ -385,7 +393,7 @@ watch(() => props.modelValue, (visible) => {
           </div>
 
           <div class="tutorial-section anim-section" style="animation-delay: 0.5s">
-            <div class="tutorial-subtitle">需要收集的信息</div>
+            <div class="tutorial-subtitle">{{ t('common.aientrydrawer.text_d4fdba26a419') }}</div>
             <div class="field-list">
               <span
                 v-for="field in config.fields"
@@ -393,26 +401,26 @@ watch(() => props.modelValue, (visible) => {
                 class="field-tag"
                 :class="{ required: field.required }"
               >
-                {{ field.label }}
+                {{ fieldDisplayLabel(field) }}
                 <span v-if="field.required" class="req-dot">*</span>
               </span>
             </div>
-            <div class="field-hint">标 * 为必填项，其余可选</div>
+            <div class="field-hint">{{ t('common.aientrydrawer.text_93045448e8c7') }}</div>
           </div>
 
           <div class="tutorial-tip anim-section" style="animation-delay: 0.6s">
-            <div class="tip-title">提示</div>
+            <div class="tip-title">{{ t('common.aientrydrawer.text_f56c6c82203b') }}</div>
             <ul class="tip-list">
-              <li>支持自然语言，不需要按固定格式输入</li>
-              <li>日期可以说"明天""下周一"，AI 会自动转换</li>
-              <li>信息不全时 AI 会自动追问，不用一次说完</li>
-              <li>最终会弹出表单确认，AI 不会直接创建记录</li>
+              <li>{{ t('common.aientrydrawer.text_1623cd81ace5') }}</li>
+              <li>{{ t('common.aientrydrawer.text_47b0d26fe404') }}</li>
+              <li>{{ t('common.aientrydrawer.text_df259872efc2') }}</li>
+              <li>{{ t('common.aientrydrawer.text_ea2ff9886567') }}</li>
             </ul>
           </div>
 
           <div class="tutorial-bottom anim-section" style="animation-delay: 0.7s">
             <el-button type="primary" size="large" round @click="backToChat" style="width: 100%">
-              开始使用
+              {{ t('common.aientrydrawer.text_715ee9dc842f') }}
             </el-button>
           </div>
         </div>
@@ -425,7 +433,7 @@ watch(() => props.modelValue, (visible) => {
               <div v-if="messages.length === 0" class="welcome-area">
                 <!-- L3: 欢迎语也是助手消息 —— 全宽、无头像、无气泡 -->
                 <div class="welcome-text">{{ config.welcomeMessage }}</div>
-                <div class="welcome-hint">点击下方示例快速开始，或直接输入你的需求</div>
+                <div class="welcome-hint">{{ t('common.aientrydrawer.text_41267ac66e73') }}</div>
                 <div class="quick-examples">
                   <div
                     v-for="(ex, idx) in config.examples"
@@ -459,13 +467,13 @@ watch(() => props.modelValue, (visible) => {
                     />
                     <!-- W2 / H5: 解析失败或超时都明说「没有保存任何数据」, 并给重试 -->
                     <div v-if="msg.failed" class="failed-note" data-testid="aie-failed-note">
-                      <span class="failed-note-text">没有保存任何数据。</span>
+                      <span class="failed-note-text">{{ t('common.aientrydrawer.text_65d11782fce7') }}</span>
                       <el-button
                         class="retry-btn"
                         data-testid="aie-retry"
                         :disabled="loading"
                         @click="handleRetry"
-                      >重试</el-button>
+                      >{{ t('common.aientrydrawer.text_b8784c8dd563') }}</el-button>
                     </div>
                   </div>
                 </div>
@@ -488,7 +496,7 @@ watch(() => props.modelValue, (visible) => {
                         data-testid="aie-skeleton-bar"
                         :style="{ width: `${w}%` }"
                       />
-                      <span class="skeleton-caption">{{ slowLoading ? '正在处理…' : '正在理解你的话…' }}</span>
+                      <span class="skeleton-caption">{{ slowLoading ? t('common.aientrydrawer.text_574ec7517de1') : t('common.aientrydrawer.text_29283b967ab6') }}</span>
                     </div>
                   </div>
                 </div>
@@ -502,9 +510,9 @@ watch(() => props.modelValue, (visible) => {
                       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2D8B57" stroke-width="2" style="vertical-align: -3px; margin-right: 6px">
                         <path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
                       </svg>
-                      AI 收集到的信息
+                      {{ t('common.aientrydrawer.text_3851a3573bd7') }}
                     </span>
-                    <span class="preview-count">{{ filledFieldCount }}/{{ config.fields.length }} 已填</span>
+                    <span class="preview-count">{{ t('common.ai_entry.filled_count_64d56a24a858', { filled: filledFieldCount, total: config.fields.length }) }}</span>
                   </div>
                   <div class="preview-body" data-testid="ai-confirm-rows">
                     <div
@@ -516,7 +524,7 @@ watch(() => props.modelValue, (visible) => {
                     >
                       <span class="preview-label">
                         <span v-if="field.required" class="required-star">*</span>
-                        {{ field.label }}
+                        {{ fieldDisplayLabel(field) }}
                       </span>
                       <span class="preview-value" :class="{ 'is-array': Array.isArray(previewParams[field.key]) }">
                         {{ formatPreviewValue(field.key, previewParams[field.key]) }}
@@ -534,12 +542,12 @@ watch(() => props.modelValue, (visible) => {
                     <el-button v-if="guardMessage && guardActionLabel" type="warning" plain @click="$emit('guard-action')">
                       {{ guardActionLabel }}
                     </el-button>
-                    <el-button @click="handleContinueEdit" round>继续修改</el-button>
+                    <el-button @click="handleContinueEdit" round>{{ t('common.aientrydrawer.text_da61e553aea4') }}</el-button>
                     <el-button type="primary" :disabled="Boolean(guardMessage)" @click="handleFillForm" round>
                       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right: 4px; vertical-align: -2px">
                         <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>
                       </svg>
-                      填入表单
+                      {{ t('common.aientrydrawer.text_80d72ea94a50') }}
                     </el-button>
                   </div>
                 </div>
@@ -569,7 +577,7 @@ watch(() => props.modelValue, (visible) => {
                   </svg>
                 </button>
               </div>
-              <div class="input-hint">Enter 发送 · Shift+Enter 换行</div>
+              <div class="input-hint">{{ t('common.aientrydrawer.text_9223c3eef15c') }}</div>
             </div>
           </div>
         </template>

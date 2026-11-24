@@ -58,10 +58,10 @@ const columns = computed<TableColumn<PurchaseRequisition>[]>(() => [
 ]);
 
 // USelect 的选项值不能是空串: 页面内用 ALL 表示不筛
-const statusItems = [
+const statusItems = computed(() => [
   { label: '全部状态', value: 'ALL' },
   ...Object.entries(REQUISITION_STATUS_MAP).map(([value, v]) => ({ label: v.text, value })),
-];
+]);
 const statusSelect = computed({
   get: () => statusFilter.value || 'ALL',
   set: (v: string) => { statusFilter.value = v === 'ALL' ? '' : (v as PurchaseRequisitionStatus); },

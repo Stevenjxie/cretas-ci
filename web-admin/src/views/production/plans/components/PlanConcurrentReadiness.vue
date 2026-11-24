@@ -2,9 +2,9 @@
   <section class="readiness-card" data-testid="plan-concurrent-readiness">
     <div class="readiness-header">
       <div>
-        <p class="eyebrow">生产计划协同核算</p>
-        <h3>同期可用性建议</h3>
-        <p class="subtitle">只读核算，不改变排程、库存或生产状态</p>
+        <p class="eyebrow">{{ t('production.plan_concurrent_readiness.text_24fefd819ee2') }}</p>
+        <h3>{{ t('production.plan_concurrent_readiness.text_6ac71efe0d03') }}</h3>
+        <p class="subtitle">{{ t('production.plan_concurrent_readiness.text_b2f1129c8282') }}</p>
       </div>
       <button
         class="primary-button"
@@ -13,40 +13,40 @@
         data-testid="plan-concurrent-readiness-refresh"
         @click="refresh"
       >
-        {{ loading ? '核算中…' : '核算同期可用性' }}
+        {{ loading ? t('production.plan_concurrent_readiness.text_16647d227ff7') : t('production.plan_concurrent_readiness.text_1fa52c85cc3e') }}
       </button>
     </div>
 
     <p v-if="!hasScope" class="state-message warning" data-testid="readiness-no-scope">
-      缺少工厂或生产计划范围，暂不请求同期核算。
+      {{ t('production.plan_concurrent_readiness.text_b56e6323c9af') }}
     </p>
     <div v-else-if="error" class="state-message error" data-testid="readiness-error">
       <span>{{ error }}</span>
-      <button class="link-button" type="button" data-testid="readiness-retry" @click="refresh">重试</button>
+      <button class="link-button" type="button" data-testid="readiness-retry" @click="refresh">{{ t('production.plan_concurrent_readiness.text_b8784c8dd563') }}</button>
     </div>
     <p v-else-if="!result && !loading" class="state-message" data-testid="readiness-idle">
-      点击“核算同期可用性”后读取当前计划的只读建议。
+      {{ t('production.plan_concurrent_readiness.text_d4d172e22fb5') }}
     </p>
-    <p v-else-if="loading" class="state-message" data-testid="readiness-loading">正在读取服务器核算结果…</p>
+    <p v-else-if="loading" class="state-message" data-testid="readiness-loading">{{ t('production.plan_concurrent_readiness.text_8156aca6ea44') }}</p>
 
     <template v-if="result">
       <div class="summary-grid">
-        <div><span>生产计划</span><strong>{{ result.planNumber }}</strong></div>
-        <div><span>计划状态</span><strong>{{ planStatusText(result.planStatus) }}</strong></div>
-        <div><span>同期计划</span><strong>{{ result.consideredPlanCount }}</strong></div>
-        <div><span>需求截止</span><strong>{{ result.demandThroughDate || '未核验' }}</strong></div>
-        <div><span>核算时间</span><strong>{{ result.observedAt }}</strong></div>
-        <div><span>建议性质</span><strong>只读建议</strong></div>
+        <div><span>{{ t('production.plan_concurrent_readiness.text_d8393f4287a5') }}</span><strong>{{ result.planNumber }}</strong></div>
+        <div><span>{{ t('production.plan_concurrent_readiness.text_e555907c3189') }}</span><strong>{{ planStatusText(result.planStatus) }}</strong></div>
+        <div><span>{{ t('production.plan_concurrent_readiness.text_291ac1289402') }}</span><strong>{{ result.consideredPlanCount }}</strong></div>
+        <div><span>{{ t('production.plan_concurrent_readiness.text_1a584157bf99') }}</span><strong>{{ result.demandThroughDate || t('production.plan_concurrent_readiness.text_a19fcc35fc65') }}</strong></div>
+        <div><span>{{ t('production.plan_concurrent_readiness.text_b75848754858') }}</span><strong>{{ result.observedAt }}</strong></div>
+        <div><span>{{ t('production.plan_concurrent_readiness.text_69afe65b6b22') }}</span><strong>{{ t('production.plan_concurrent_readiness.text_14d85d4a68d9') }}</strong></div>
       </div>
 
       <div v-if="result.notes.length" class="notes" data-testid="readiness-notes">
-        <strong>说明</strong>
+        <strong>{{ t('production.plan_concurrent_readiness.text_4262c45dc797') }}</strong>
         <ul><li v-for="note in result.notes" :key="note">{{ note }}</li></ul>
       </div>
 
       <div class="section-heading">
         <div>
-          <h4>物料需求与可用量</h4>
+          <h4>{{ t('production.plan_concurrent_readiness.text_45ae590a290c') }}</h4>
           <p>{{ materialSummary(result.material.reason) }}</p>
         </div>
         <span class="status-pill" :class="statusClass(result.material.status)">{{ statusText(result.material.status) }}</span>
@@ -58,8 +58,8 @@
         <table class="material-table">
           <thead>
             <tr>
-              <th>物料</th><th>单位</th><th>需求</th><th>正式耗用</th>
-              <th>本计划预留</th><th>其他未占需求</th><th>净可用</th>
+              <th>{{ t('production.plan_concurrent_readiness.text_6446454e8e36') }}</th><th>{{ t('production.plan_concurrent_readiness.text_80b19d68b149') }}</th><th>{{ t('production.plan_concurrent_readiness.text_128a7a03668b') }}</th><th>{{ t('production.plan_concurrent_readiness.text_6e682e7162d9') }}</th>
+              <th>{{ t('production.plan_concurrent_readiness.text_e54261c4c17f') }}</th><th>{{ t('production.plan_concurrent_readiness.text_9eca9642672c') }}</th><th>{{ t('production.plan_concurrent_readiness.text_d6d4e70cf5cf') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -75,20 +75,20 @@
           </tbody>
         </table>
       </div>
-      <p v-else class="empty-line">当前没有可核验的物料明细。</p>
+      <p v-else class="empty-line">{{ t('production.plan_concurrent_readiness.text_77093e85b104') }}</p>
 
       <div class="section-heading progress-heading">
         <div>
-          <h4>成品入库进度</h4>
-          <p>按已确认的成品入库量核算；不等同于物料匹配或报工实时完工。</p>
+          <h4>{{ t('production.plan_concurrent_readiness.text_1b862a877f0c') }}</h4>
+          <p>{{ t('production.plan_concurrent_readiness.text_0905319d4b55') }}</p>
         </div>
         <span class="status-pill" :class="statusClass(result.progress.status)">{{ statusText(result.progress.status) }}</span>
       </div>
       <div class="progress-grid">
-        <div><span>计划数量</span><strong>{{ quantityText(result.progress.plannedQuantity, result.progress.unit) }}</strong></div>
-        <div><span>已入库</span><strong>{{ quantityText(result.progress.receivedQuantity, result.progress.unit) }}</strong></div>
-        <div><span>剩余</span><strong>{{ quantityText(result.progress.remainingQuantity, result.progress.unit) }}</strong></div>
-        <div><span>完成比例</span><strong>{{ percentText(result.progress.completionPercent) }}</strong></div>
+        <div><span>{{ t('production.plan_concurrent_readiness.text_19a908ffd1ae') }}</span><strong>{{ quantityText(result.progress.plannedQuantity, result.progress.unit) }}</strong></div>
+        <div><span>{{ t('production.plan_concurrent_readiness.text_2bfa8a13150e') }}</span><strong>{{ quantityText(result.progress.receivedQuantity, result.progress.unit) }}</strong></div>
+        <div><span>{{ t('production.plan_concurrent_readiness.text_d6822b04178d') }}</span><strong>{{ quantityText(result.progress.remainingQuantity, result.progress.unit) }}</strong></div>
+        <div><span>{{ t('production.plan_concurrent_readiness.text_87f4ca20271c') }}</span><strong>{{ percentText(result.progress.completionPercent) }}</strong></div>
       </div>
       <p v-if="result.progress.reason" class="progress-reason">{{ progressReasonText(result.progress.reason) }}</p>
     </template>
@@ -96,6 +96,8 @@
 </template>
 
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import {
   getPlanConcurrentReadiness,
@@ -122,7 +124,7 @@ watch(() => [props.factoryId, props.planId], () => {
 
 function errorText(value: unknown): string {
   if (value instanceof Error && value.message) return value.message
-  return '同期核算读取失败，请重试。'
+  return t('production.plan_concurrent_readiness.text_09128a034ca0')
 }
 
 async function refresh(): Promise<void> {
@@ -133,9 +135,9 @@ async function refresh(): Promise<void> {
   error.value = null
   try {
     const response = await getPlanConcurrentReadiness(props.factoryId, props.planId)
-    if (response?.success !== true) throw new Error('服务器未确认同期核算结果，请重试。')
+    if (response?.success !== true) throw new Error(t('production.plan_concurrent_readiness.text_0feb8ce5889d'))
     const parsed = parsePlanConcurrentReadiness(response?.data)
-    if (parsed.planId !== requestPlanId) throw new Error('服务器返回了其他生产计划的核算结果，请重试。')
+    if (parsed.planId !== requestPlanId) throw new Error(t('production.plan_concurrent_readiness.text_3f5a6449dd17'))
     if (disposed || sequence !== requestSequence) return
     result.value = parsed
   } catch (cause) {
@@ -148,48 +150,48 @@ async function refresh(): Promise<void> {
 }
 
 function quantityText(value: number | null, unit?: string | null): string {
-  if (value === null) return '未核验'
+  if (value === null) return t('production.plan_concurrent_readiness.text_a19fcc35fc65')
   return `${value}${unit ? ` ${unit}` : ''}`
 }
 
 function percentText(value: number | null): string {
-  return value === null ? '未核验' : `${value}%`
+  return value === null ? t('production.plan_concurrent_readiness.text_a19fcc35fc65') : `${value}%`
 }
 
 function rangeText(lower: number | null, upper: number | null): string {
-  if (lower === null || upper === null) return '先满足其他计划时/先满足本计划时：待核验'
-  return `先满足其他计划时：${lower}%；先满足本计划时：${upper}%`
+  if (lower === null || upper === null) return t('production.plan_concurrent_readiness.text_4558e85e54a0')
+  return t('production.plan_concurrent_readiness.text_54957193826a', { value1: String(lower), value2: String(upper) })
 }
 
 function planStatusText(status: string): string {
   const labels: Record<string, string> = {
-    PLANNED: '已计划',
-    PREPARED: '草稿',
-    PENDING: '待排产',
-    IN_PROGRESS: '进行中',
-    PAUSED: '暂停',
-    PENDING_APPROVAL: '撤回待审批',
-    COMPLETED: '已完成',
-    CANCELLED: '已取消',
+    PLANNED: t('production.plan_concurrent_readiness.text_c543d8e1dd10'),
+    PREPARED: t('production.plan_concurrent_readiness.text_2a2fd29bd27a'),
+    PENDING: t('production.plan_concurrent_readiness.text_f7b1916947e7'),
+    IN_PROGRESS: t('production.plan_concurrent_readiness.text_dc9591e56d50'),
+    PAUSED: t('production.plan_concurrent_readiness.text_8d12fc0d4eb2'),
+    PENDING_APPROVAL: t('production.plan_concurrent_readiness.text_e20fafecb51e'),
+    COMPLETED: t('production.plan_concurrent_readiness.text_f28461bb49c8'),
+    CANCELLED: t('production.plan_concurrent_readiness.text_a37778f17c5f'),
   }
-  return labels[status] || '状态待核验'
+  return labels[status] || t('production.plan_concurrent_readiness.text_b5b981626a27')
 }
 
 function statusText(status: string): string {
-  return status === 'VERIFIED' ? '已核算' : '待核对'
+  return status === 'VERIFIED' ? t('production.plan_concurrent_readiness.text_79a4615321a0') : t('production.plan_concurrent_readiness.text_33df16b4afab')
 }
 
 function materialReasonText(reason: string): string {
   const labels: Record<string, string> = {
-    OK: '物料来源和可用量已核验。',
-    NO_REMAINING_STANDARD_DEMAND: '没有可确认的剩余标准需求。',
-    NO_TARGET_DEMAND: '本计划不新增同期物料需求。',
-    UNKNOWN_COVERAGE: '部分同期计划来源未核验，不能视为确定可用。',
-    INVALID_FACT: '物料事实存在异常，暂不能确认可用量。',
-    MISSING_STOCK: '库存来源缺失，暂不能确认可用量。',
-    UNIT_CONFLICT: '物料单位不一致，暂不能确认可用量。',
+    OK: t('production.plan_concurrent_readiness.text_18a01cb8c5a8'),
+    NO_REMAINING_STANDARD_DEMAND: t('production.plan_concurrent_readiness.text_94b0b30b3cde'),
+    NO_TARGET_DEMAND: t('production.plan_concurrent_readiness.text_1323629a88ab'),
+    UNKNOWN_COVERAGE: t('production.plan_concurrent_readiness.text_85edb058a5fe'),
+    INVALID_FACT: t('production.plan_concurrent_readiness.text_8897f38f8baf'),
+    MISSING_STOCK: t('production.plan_concurrent_readiness.text_0afa281901dc'),
+    UNIT_CONFLICT: t('production.plan_concurrent_readiness.text_89ad8f96af23'),
   }
-  return labels[reason] || '物料核算原因待核对。'
+  return labels[reason] || t('production.plan_concurrent_readiness.text_fc4653ae706a')
 }
 
 function materialSummary(reason: string): string {
@@ -199,13 +201,13 @@ function materialSummary(reason: string): string {
 function progressReasonText(reason: string): string {
   const labels: Record<string, string> = {
     '实际成品入库口径，排除退货和已冲销入库；不代表尚未入库的报工量，终态不自动等于100%。':
-      '实际成品入库口径，排除退货和已冲销入库；不代表尚未入库的报工量，终态不自动等于100%。',
-    OK: '成品入库记录已核算。',
-    UNKNOWN_COVERAGE: '成品入库来源待核对。',
-    INVALID_FACT: '成品入库事实存在异常，暂不能确认进度。',
-    MISSING_FINISHED_GOODS: '缺少已确认的成品入库来源。',
+      t('production.plan_concurrent_readiness.text_80d0be42cbe8'),
+    OK: t('production.plan_concurrent_readiness.text_410b5ec6d58a'),
+    UNKNOWN_COVERAGE: t('production.plan_concurrent_readiness.text_ef028ee1b901'),
+    INVALID_FACT: t('production.plan_concurrent_readiness.text_9cbb2f0d949b'),
+    MISSING_FINISHED_GOODS: t('production.plan_concurrent_readiness.text_c3bfa386552c'),
   }
-  return labels[reason] || '成品入库进度原因待核对。'
+  return labels[reason] || t('production.plan_concurrent_readiness.text_21840dd68a0e')
 }
 
 function statusClass(status: string): string {

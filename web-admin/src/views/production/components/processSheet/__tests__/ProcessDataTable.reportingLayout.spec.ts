@@ -1,10 +1,11 @@
 import { readFileSync } from 'node:fs';
+import { sourceWithChinese } from '@/i18n-pilot/sourceForTests';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-const source = readFileSync(resolve(__dirname, '../ProcessDataTable.vue'), 'utf8');
-const sheetSource = readFileSync(resolve(__dirname, '../ProcessSheet.vue'), 'utf8');
-const outputTableSource = readFileSync(resolve(__dirname, '../ProcessOutputTable.vue'), 'utf8');
+const source = sourceWithChinese(readFileSync(resolve(__dirname, '../ProcessDataTable.vue'), 'utf8'));
+const sheetSource = sourceWithChinese(readFileSync(resolve(__dirname, '../ProcessSheet.vue'), 'utf8'));
+const outputTableSource = sourceWithChinese(readFileSync(resolve(__dirname, '../ProcessOutputTable.vue'), 'utf8'));
 
 describe('process reporting information architecture', () => {
   it('keeps the reporting sequence and quantity/unit controls explicit', () => {

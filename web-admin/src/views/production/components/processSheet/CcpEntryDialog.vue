@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 /**
  * 缺口 13: 正式报工前录入本工序的关键控制点 (CCP) 实测值。
  *
@@ -24,7 +26,7 @@ const missing = computed(() => checkpoints.value.filter((c) => values.value[c.ch
 const outOfLimit = computed(() => checkpoints.value.filter((c) =>
   isOutOfLimit(values.value[c.checkpointId], c.criticalLimitMin, c.criticalLimitMax)));
 const confirmDisabledReason = computed(() => (missing.value.length
-  ? `还差：${missing.value.map((c) => c.name).join('、')}`
+  ? t('production.ccp_entry_dialog.text_c2e39775f582', { value1: String(missing.value.map((c) => c.name).join('、')) })
   : null));
 
 function collect(cps: CcpStepCheckpoint[], dialogTitle: string): Promise<CcpReading[] | null> {
@@ -58,21 +60,21 @@ defineExpose({ collect });
 <template>
   <el-dialog
     v-model="visible"
-    :title="`录入关键控制点（CCP）— ${title}`"
+    :title="t('production.ccp_entry_dialog.text_e8fac12754d2', { value1: String(title) })"
     width="560px"
     :close-on-click-modal="false"
     @close="resolver && finish(null)"
   >
-    <p class="lead">本工序是关键控制点，正式报工前请按规定测量并填写实测值。</p>
+    <p class="lead">{{ t('production.ccp_entry_dialog.text_dc8fbe3feae7') }}</p>
     <el-form label-position="top">
       <el-form-item v-for="cp in checkpoints" :key="cp.checkpointId" :label="`${cp.name}（${cp.checkpointCode}）`" required>
-        <div class="limit">合格范围：<b>{{ formatLimit(cp) }}</b></div>
-        <div v-if="cp.monitoringProcedure" class="procedure">测量方法：{{ cp.monitoringProcedure }}</div>
+        <div class="limit">{{ t('production.ccp_entry_dialog.copy_023d7d33e38c') }}<b>{{ formatLimit(cp) }}</b></div>
+        <div v-if="cp.monitoringProcedure" class="procedure">{{ t('production.ccp_entry_dialog.copy_d051e55b86bd', { method: cp.monitoringProcedure }) }}</div>
         <el-input-number
           v-model="values[cp.checkpointId]"
           :precision="2"
           :controls="false"
-          :placeholder="`实测值（${cp.unit}）`"
+          :placeholder="t('production.ccp_entry_dialog.text_00dd8d7084d1', { value1: String(cp.unit) })"
           style="width: 220px"
           :data-testid="`ccp-input-${cp.checkpointCode}`"
         />
@@ -82,25 +84,25 @@ defineExpose({ collect });
           class="out-of-limit"
           :data-testid="`ccp-out-${cp.checkpointCode}`"
         >
-          超出合格范围：提交后会记录偏离，本批次转为「待检」，需质检员处理偏离后才能放行。
-          <template v-if="cp.correctiveAction">纠偏参考：{{ cp.correctiveAction }}</template>
+          {{ t('production.ccp_entry_dialog.text_6094ece7650d') }}
+          <template v-if="cp.correctiveAction">{{ t('production.ccp_entry_dialog.copy_ad31dc4ed4fd', { action: cp.correctiveAction }) }}</template>
         </div>
       </el-form-item>
-      <el-form-item label="备注（可选）">
-        <el-input v-model="notes" maxlength="200" show-word-limit placeholder="例如：测温计编号、测量位置" />
+      <el-form-item :label="t('production.ccp_entry_dialog.label_b405227c7e3f')">
+        <el-input v-model="notes" maxlength="200" show-word-limit :placeholder="t('production.ccp_entry_dialog.placeholder_9258818c7fe8')" />
       </el-form-item>
     </el-form>
     <template #footer>
       <span v-if="confirmDisabledReason" class="disabled-reason">{{ confirmDisabledReason }}</span>
-      <span v-else-if="outOfLimit.length" class="warn">有 {{ outOfLimit.length }} 项超出范围</span>
-      <el-button @click="finish(null)">返回修改</el-button>
+      <span v-else-if="outOfLimit.length" class="warn">{{ t('production.ccp_entry_dialog.copy_016034d1a39d', { count: outOfLimit.length }) }}</span>
+      <el-button @click="finish(null)">{{ t('production.ccp_entry_dialog.text_3160fc9159f0') }}</el-button>
       <el-button
         type="primary"
         :disabled="!!confirmDisabledReason"
         data-testid="ccp-confirm"
         @click="confirm"
       >
-        确认并正式报工
+        {{ t('production.ccp_entry_dialog.text_9dc1a4707597') }}
       </el-button>
     </template>
   </el-dialog>

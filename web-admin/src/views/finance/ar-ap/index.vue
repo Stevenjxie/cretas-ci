@@ -203,8 +203,8 @@ const txTypeMap: Record<string, { text: string; type: string }> = {
   AP_ADJUSTMENT: { text: '应付调整', type: 'info' },
 };
 
-const SETTLE_METHOD_ITEMS = ['BANK_TRANSFER', 'CASH', 'WECHAT', 'ALIPAY', 'CHECK', 'OTHER']
-  .map(value => ({ value, label: PAYMENT_METHOD_LABELS[value] }));
+const SETTLE_METHOD_ITEMS = computed(() => ['BANK_TRANSFER', 'CASH', 'WECHAT', 'ALIPAY', 'CHECK', 'OTHER']
+  .map(value => ({ value, label: PAYMENT_METHOD_LABELS[value] })));
 const PAGE_SIZE_ITEMS = [10, 20, 50].map(value => ({ value, label: `${value} 条/页` }));
 const methodText = (code: unknown) => (code ? enumLabel(code, PAYMENT_METHOD_LABELS) : '-');
 

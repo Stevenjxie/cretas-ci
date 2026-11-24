@@ -1,4 +1,7 @@
+import { useT } from '@/i18n-pilot/useT';
 import { formatDateTime } from '@/utils/dateFormat';
+
+const { t: localize } = useT();
 
 /**
  * 入库批次的展示层辅助 (只改显示, 不改库存状态机)。
@@ -28,6 +31,6 @@ export function batchStatusDisplay(
   row: { status?: unknown; currentQuantity?: unknown } | null | undefined,
   statusText: (status: string) => string,
 ): { text: string; depleted: boolean } {
-  if (isDepletedAvailableBatch(row)) return { text: '已用完', depleted: true };
+  if (isDepletedAvailableBatch(row)) return { text: localize('warehouse.batchdisplay.text_4db0a6fd5841'), depleted: true };
   return { text: statusText(String(row?.status ?? '')), depleted: false };
 }

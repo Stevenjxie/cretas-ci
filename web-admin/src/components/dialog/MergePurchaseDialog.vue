@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
 /**
  * MergePurchaseDialog.vue — 多销售订单合并生成一张采购单的弹窗.
  *
@@ -41,6 +42,8 @@ import {
   resolvePurchaseSuggestionUnits,
   resolveUnitSwitch,
 } from '@/utils/unitPricing';
+
+const { t: localize } = useT();
 
 // ── types ──────────────────────────────────────────────────────────────────
 
@@ -193,7 +196,7 @@ async function loadSupplierOptions() {
     suppliers.value = res.success && Array.isArray(res.data?.content) ? res.data.content : [];
   } catch {
     suppliers.value = [];
-    ElMessage.warning('供应商列表加载失败，可稍后在采购草稿中补填');
+    ElMessage.warning(localize('common.mergepurchasedialog.text_52ec2e6911d1'));
   } finally {
     suppliersLoading.value = false;
   }
@@ -345,7 +348,7 @@ async function onQuantityUnitChange(item: EditableItem) {
 
 // ── computed ───────────────────────────────────────────────────────────────
 
-const dialogTitle = computed(() => `合并采购 — 共 ${props.salesOrders.length} 张销售订单`);
+const dialogTitle = computed(() => localize('common.mergepurchasedialog.text_8afb36f21a9b', { count: props.salesOrders.length }));
 
 const hasNetRequired = computed(() =>
   editableItems.value.some((it) => !it._stockSufficient)
@@ -358,9 +361,9 @@ const noBomSummaries = computed(
 
 const categoryLabel = (cat: string) => {
   const map: Record<string, string> = {
-    RAW: '原料',
-    AUXILIARY: '辅料',
-    PACKAGING: '包材',
+    get RAW() { return localize('common.mergepurchasedialog.raw_e63280c7ebcc'); },
+    get AUXILIARY() { return localize('common.mergepurchasedialog.auxiliary_5c1f8bc4209c'); },
+    get PACKAGING() { return localize('common.mergepurchasedialog.packaging_1837b3d86062'); },
   };
   return map[cat] ?? cat;
 };
@@ -437,23 +440,23 @@ watch(
 async function handleConfirm() {
   if (editableItems.value.length === 0) {
     await ElMessageBox.alert(
-      '没有可采购的原料行（所选订单均未配置 BOM 或库存充足），无需创建采购单。',
-      '无需采购',
-      { type: 'info', confirmButtonText: '确定' }
+      localize('common.mergepurchasedialog.text_1926e53e3011'),
+      localize('common.mergepurchasedialog.text_f028821aaee2'),
+      { type: 'info', confirmButtonText: localize('common.mergepurchasedialog.text_fac2a67ad878') }
     );
     return;
   }
   // 防呆 Rule 1: 提交前先把边界说清楚, 不要等后端 4xx 回来才告诉用户。
   const invalidQuantityIndex = editableItems.value.findIndex((item) => !(Number(item.quantity) > 0));
   if (invalidQuantityIndex >= 0) {
-    ElMessage.warning(`第 ${invalidQuantityIndex + 1} 行采购数量必须大于 0`);
+    ElMessage.warning(localize('common.mergepurchasedialog.text_843d8dd2b973', { row: invalidQuantityIndex + 1 }));
     return;
   }
   const missingQuantityUnitIndex = editableItems.value.findIndex(
     (item) => !canonicalUnitCode(item.quantityUnit),
   );
   if (missingQuantityUnitIndex >= 0) {
-    ElMessage.warning(`第 ${missingQuantityUnitIndex + 1} 行请选择数量单位`);
+    ElMessage.warning(localize('common.mergepurchasedialog.text_2f05ff437028', { row: missingQuantityUnitIndex + 1 }));
     return;
   }
   const missingPriceUnitIndex = editableItems.value.findIndex(
@@ -504,7 +507,7 @@ async function handleConfirm() {
       payload
     );
     if (res.success && res.data?.id) {
-      ElMessage.success('合并采购单创建成功');
+      ElMessage.success(localize('common.mergepurchasedialog.text_0a99c68b62aa'));
       emit('update:modelValue', false);
       emit('created', res.data.id);
     }
@@ -534,10 +537,10 @@ function handleClose() {
     <!-- 全部无 BOM (防呆 Rule 5) -->
     <el-empty
       v-else-if="suggestion && !suggestion.hasBom"
-      description="所选销售订单关联的产品均未配置 BOM，无法自动展开原料需求。请先在「工序配置」中配置 BOM，再使用合并采购功能。"
+      :description="localize('common.mergepurchasedialog.description_272aa756c2ce')"
     >
       <template #extra>
-        <el-button type="primary" @click="handleClose">知道了</el-button>
+        <el-button type="primary" @click="handleClose">{{ localize('common.mergepurchasedialog.text_de32e20193ad') }}</el-button>
       </template>
     </el-empty>
 
@@ -545,26 +548,26 @@ function handleClose() {
       <!-- Context header (防呆 Rule 2) -->
       <div class="mp-context-header">
         <el-alert
-          :title="`合并 ${suggestion.salesOrderNumbers.length} 张订单: ${suggestion.salesOrderNumbers.join(' / ')}`"
+          :title="localize('common.mergepurchasedialog.text_4789df4810f2', { count: suggestion.salesOrderNumbers.length, orders: suggestion.salesOrderNumbers.join(' / ') })"
           type="info"
           :closable="false"
           show-icon
         />
         <el-alert
-          :title="`客户: ${suggestion.customerNames.length ? suggestion.customerNames.join('、') : '—'}  |  合并后共 ${suggestion.items.length} 种原辅包材`"
+          :title="localize('common.mergepurchasedialog.text_ce146ee51a24', { customers: suggestion.customerNames.length ? suggestion.customerNames.join('、') : '—', count: suggestion.items.length })"
           type="info"
           :closable="false"
         />
         <!-- 诚实暴露: 某些 SO 无 BOM 未贡献料 -->
         <el-alert
           v-if="noBomSummaries.length"
-          :title="`注意: ${noBomSummaries.map((s) => s.salesOrderNumber).join('、')} 未配置 BOM，未贡献原料需求。`"
+          :title="localize('common.mergepurchasedialog.text_e902c1c94894', { orders: noBomSummaries.map((s) => s.salesOrderNumber).join('、') })"
           type="warning"
           :closable="false"
         />
         <el-alert
           v-if="hasNetRequired"
-          title="橙色行: 库存不足需采购（净需求 > 0）；绿色行: 库存充足可跳过。库存已跨订单统一扣减一次。可手动调整数量或删除行。"
+          :title="localize('common.mergepurchasedialog.title_94519a0f942c')"
           type="warning"
           :closable="false"
           class="mp-hint"
@@ -579,7 +582,7 @@ function handleClose() {
         style="width: 100%; margin-top: 12px"
         :row-class-name="(row: { row: EditableItem }) => row.row._stockSufficient ? 'mp-row-sufficient' : 'mp-row-needed'"
       >
-        <el-table-column label="分类" width="66">
+        <el-table-column :label="localize('common.mergepurchasedialog.label_515559957fd3')" width="66">
           <template #default="{ row }">
             <el-tag
               :type="row.materialCategory === 'RAW' ? 'danger' : row.materialCategory === 'AUXILIARY' ? 'warning' : 'info'"
@@ -587,8 +590,8 @@ function handleClose() {
             >{{ categoryLabel(row.materialCategory) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="materialName" label="原料名称" min-width="130" />
-        <el-table-column label="合并自" min-width="150">
+        <el-table-column prop="materialName" :label="localize('common.mergepurchasedialog.label_a27f31ef6fa4')" min-width="130" />
+        <el-table-column :label="localize('common.mergepurchasedialog.label_54a2ea75e010')" min-width="150">
           <template #default="{ row }">
             <el-tag
               v-for="soNo in row._sourceSalesOrderNumbers"
@@ -602,26 +605,26 @@ function handleClose() {
         </el-table-column>
         <!-- 这三列的数字是后端按 BOM 口径给的, 换采购单位不会改动它们
              ⇒ 标签必须用**冻结**的 _suggestionUnit, 不能用可变的 quantityUnit。 -->
-        <el-table-column label="需要量" width="96" align="right">
+        <el-table-column :label="localize('common.mergepurchasedialog.label_ff028ff983ea')" width="96" align="right">
           <template #default="{ row }">
             <span class="mp-qty">{{ row._requiredQuantity?.toFixed(2) }} {{ displayUnit(row._suggestionUnit) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="现有库存" width="96" align="right">
+        <el-table-column :label="localize('common.mergepurchasedialog.label_2e8834723868')" width="96" align="right">
           <template #default="{ row }">
             <span :class="row._stockSufficient ? 'mp-stock-ok' : 'mp-stock-low'">
               {{ row._currentStock?.toFixed(2) }} {{ displayUnit(row._suggestionUnit) }}
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="净需求" width="96" align="right">
+        <el-table-column :label="localize('common.mergepurchasedialog.label_92fe1af2790b')" width="96" align="right">
           <template #default="{ row }">
             <span :class="row._stockSufficient ? 'mp-stock-ok' : 'mp-net-needed'">
               {{ row._netRequired?.toFixed(2) }} {{ displayUnit(row._suggestionUnit) }}
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="采购数量 / 单位" width="215">
+        <el-table-column :label="localize('common.mergepurchasedialog.label_81abfa167dc0')" width="215">
           <template #default="{ row }">
             <div class="mp-inline-editor">
               <el-input-number
@@ -638,7 +641,7 @@ function handleClose() {
                 filterable
                 size="small"
                 style="width: 82px"
-                placeholder="单位"
+                :placeholder="localize('common.mergepurchasedialog.placeholder_80b19d68b149')"
                 @change="onQuantityUnitChange(row)"
               >
                 <el-option
@@ -651,9 +654,9 @@ function handleClose() {
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="包装规格" width="180">
+        <el-table-column :label="localize('common.mergepurchasedialog.label_64a1c7faddfb')" width="180">
           <template #default="{ row }">
-            <el-input v-model="row.specification" size="small" placeholder="选填，如 10kg/箱" clearable />
+            <el-input v-model="row.specification" size="small" :placeholder="localize('common.mergepurchasedialog.placeholder_ba8f5aed8c46')" clearable />
             <div v-if="packagingSummary(row)" class="mp-packaging-hint">{{ packagingSummary(row) }}</div>
             <div v-if="row.boxQuantity != null" class="mp-packaging-hint">折算箱数：{{ row.boxQuantity }}</div>
           </template>
@@ -668,7 +671,7 @@ function handleClose() {
                 size="small"
                 style="width: 108px"
                 controls-position="right"
-                :placeholder="row.unitPrice == null ? '未知' : ''"
+                :placeholder="row.unitPrice == null ? localize('common.mergepurchasedialog.placeholder_4d8c1c5b4283') : ''"
               />
               <el-select
                 v-model="row.priceUnit"
@@ -697,24 +700,24 @@ function handleClose() {
             <span v-else class="mp-pending-amount">{{ amountPreview(row).message }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="62" align="center">
+        <el-table-column :label="localize('common.mergepurchasedialog.label_ed31fbb483ee')" width="62" align="center">
           <template #default="{ $index }">
             <el-button
               type="danger"
               link
               size="small"
               @click="editableItems.splice($index, 1)"
-            >删除</el-button>
+            >{{ localize('common.mergepurchasedialog.text_2f9daa828907') }}</el-button>
           </template>
         </el-table-column>
       </el-table>
 
       <div class="mp-meta-row" style="margin-top: 16px; display: flex; gap: 16px; align-items: flex-start">
-        <el-form-item label="供应商（选填）" style="flex: 1.4">
+        <el-form-item :label="localize('common.mergepurchasedialog.label_f9dd5dc83948')" style="flex: 1.4">
           <el-select
             v-model="supplierId"
             :loading="suppliersLoading"
-            placeholder="可稍后在采购草稿中补填"
+            :placeholder="localize('common.mergepurchasedialog.placeholder_335d13063574')"
             filterable
             clearable
             size="small"
@@ -728,13 +731,13 @@ function handleClose() {
             />
           </el-select>
         </el-form-item>
-        <el-form-item label="下单日期" style="flex: 1">
+        <el-form-item :label="localize('common.mergepurchasedialog.label_c0fe7b93ff48')" style="flex: 1">
           <el-input v-model="orderDateStr" type="date" size="small" />
         </el-form-item>
-        <el-form-item label="期望交货" style="flex: 1">
+        <el-form-item :label="localize('common.mergepurchasedialog.label_d57fee96cba3')" style="flex: 1">
           <el-input v-model="expectedDeliveryDate" type="date" size="small" />
         </el-form-item>
-        <el-form-item label="备注" style="flex: 2">
+        <el-form-item :label="localize('common.mergepurchasedialog.label_daede9881787')" style="flex: 2">
           <el-input
             v-model="remark"
             type="textarea"
@@ -748,12 +751,12 @@ function handleClose() {
         type="info"
         :closable="false"
         style="margin-top: 8px"
-        title="将先创建采购草稿；供应商可稍后补填，但提交审批前必须选择。全部销售订单号记入备注供溯源。"
+        :title="localize('common.mergepurchasedialog.title_b5c9402fa6e3')"
       />
     </template>
 
     <template #footer>
-      <el-button @click="handleClose">取消</el-button>
+      <el-button @click="handleClose">{{ localize('common.mergepurchasedialog.text_2cd0f3be8738') }}</el-button>
       <el-button
         v-if="suggestion && suggestion.hasBom"
         type="primary"
@@ -761,7 +764,7 @@ function handleClose() {
         :disabled="editableItems.length === 0"
         @click="handleConfirm"
       >
-        确认创建合并采购单 ({{ editableItems.length }} 行)
+        {{ localize('common.mergepurchasedialog.text_64e21fb71ef9', { count: editableItems.length }) }}
       </el-button>
     </template>
   </el-dialog>

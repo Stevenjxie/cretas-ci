@@ -29,6 +29,9 @@ import {
   type ReturnType,
 } from '@/api/returnOrder';
 import { toDateString } from '@/utils/dateFormat';
+import { useT } from '@/i18n-pilot/useT';
+
+const { t } = useT();
 
 interface ReturnSourceItem {
   /** Stable id for v-for key. */
@@ -110,26 +113,33 @@ const form = ref<{
 
 const rules = {
   returnDate: [
-    { required: true, message: '请选择退货日期', trigger: 'change' as const },
+    { required: true, get message() { return t('common.create_return.text_1607d4ba4eaf'); }, trigger: 'change' as const },
   ],
   reasonCategory: [
-    { required: true, message: '请选择退货原因', trigger: 'change' as const },
+    { required: true, get message() { return t('common.create_return.text_4237a66da960'); }, trigger: 'change' as const },
   ],
   reason: [
-    { required: true, message: '请填写退货原因', trigger: 'blur' as const },
-    { max: 1000, message: '退货原因不能超过1000个字符', trigger: 'blur' as const },
+    { required: true, get message() { return t('common.create_return.text_88c33593cedd'); }, trigger: 'blur' as const },
+    { max: 1000, get message() { return t('common.create_return.text_117e4b80d657'); }, trigger: 'blur' as const },
   ],
   remark: [
-    { max: 5000, message: '备注不能超过5000个字符', trigger: 'blur' as const },
+    { max: 5000, get message() { return t('common.create_return.text_c79bda2674c6'); }, trigger: 'blur' as const },
   ],
 };
 
 // fool-proof-design Rule 3 (约束选择而非自由翻找): 退货原因改标准 enum 下拉, 选"其他"才展开
 // textarea 补充说明. reasonCategory !== 其他 时, reasonCategory 本身就是提交的 reason 文本;
 // 选"其他"时 form.reason 走独立 textarea (必填, 与原规则一致).
-const REASON_OPTIONS = ['客户验收不合格', '包装破损', '滞销退仓', '质量问题', '其他'] as const;
+const OTHER_REASON = '其他';
+const REASON_OPTIONS = [
+  { value: '客户验收不合格', get label() { return t('common.create_return.customer_rejected_d0ab255c8037'); } },
+  { value: '包装破损', get label() { return t('common.create_return.damaged_packaging_85038944458c'); } },
+  { value: '滞销退仓', get label() { return t('common.create_return.unsold_stock_4b3d86ab2ff7'); } },
+  { value: '质量问题', get label() { return t('common.create_return.quality_issue_0f22786cfc73'); } },
+  { value: OTHER_REASON, get label() { return t('common.create_return.other_d2909f1647e7'); } },
+] as const;
 function onReasonCategoryChange(val: string): void {
-  if (val && val !== '其他') {
+  if (val && val !== OTHER_REASON) {
     form.value.reason = val;
   } else {
     form.value.reason = '';
@@ -137,10 +147,10 @@ function onReasonCategoryChange(val: string): void {
 }
 
 const typeLabel = computed(() =>
-  props.returnType === 'PURCHASE_RETURN' ? '采购退货' : '销售退货',
+  props.returnType === 'PURCHASE_RETURN' ? t('common.create_return.text_efbdd19252f4') : t('common.create_return.text_08e6ba1e5529'),
 );
 const counterpartyLabel = computed(() =>
-  props.returnType === 'PURCHASE_RETURN' ? '供应商' : '客户',
+  props.returnType === 'PURCHASE_RETURN' ? t('common.create_return.text_033ed5945254') : t('common.create_return.text_ad4af312dbc2'),
 );
 // 有货退货的库存动作两个方向完全相反 (采购=扣减出厂 / 销售=入成品仓不良品区),
 // 文案必须分开说, 见下方 withGoods 单选组的注释。
@@ -150,7 +160,7 @@ const isPurchaseReturn = computed(() => props.returnType === 'PURCHASE_RETURN');
 // (采购管理→采购退货 / 销售管理→销售退货, 见 menuConfig.ts). 采购侧同时补了缺失的
 // 侧边栏入口 (镜像销售退货已有的入口, 见 T-RTA fix 注释).
 const menuPathLabel = computed(() =>
-  props.returnType === 'PURCHASE_RETURN' ? '采购管理 → 采购退货' : '销售管理 → 销售退货',
+  props.returnType === 'PURCHASE_RETURN' ? t('common.create_return.text_eeee52841572') : t('common.create_return.text_0a7a55cdf4be'),
 );
 
 const selectedRows = computed(() =>
@@ -229,7 +239,7 @@ async function handleSubmit(): Promise<void> {
         type: 'error',
         duration: 0,
         showClose: true,
-        message: `${it.itemName} 退货数量 (${it.quantity}) 超过源单数量 (${it.maxQuantity})`,
+        message: t('common.create_return.text_b0f9fa9cd4fa', { itemName: it.itemName, quantity: it.quantity, maxQuantity: it.maxQuantity }),
       });
       return;
     }
@@ -264,8 +274,8 @@ async function handleSubmit(): Promise<void> {
     });
 
     ElMessage.success(created.status === 'DRAFT'
-      ? `退货单已创建 (DRAFT 草稿, ${created.returnNumber}). 请到 ${menuPathLabel.value} 菜单提交审批.`
-      : `该退货请求已处理 (${created.returnNumber})，请到 ${menuPathLabel.value} 查看当前状态。`);
+      ? t('common.create_return.text_66bc7eda53d6', { returnNumber: created.returnNumber, menuPath: menuPathLabel.value })
+      : t('common.create_return.text_68c693d88560', { returnNumber: created.returnNumber, menuPath: menuPathLabel.value }));
     emit('success', created);
     emit('update:modelValue', false);
   } catch (e: unknown) {
@@ -286,7 +296,7 @@ async function handleSubmit(): Promise<void> {
 <template>
   <el-dialog
     :model-value="modelValue"
-    :title="`申请${typeLabel}`"
+    :title="t('common.create_return.text_db4dee3f7345', { type: typeLabel })"
     width="820px"
     :close-on-click-modal="false"
     :show-close="!submitting"
@@ -299,8 +309,8 @@ async function handleSubmit(): Promise<void> {
       show-icon
       :closable="false"
       style="margin-bottom: 12px"
-      :title="`源单: ${sourceOrderNumber || sourceOrderId} ｜ ${counterpartyLabel}: ${counterpartyName || counterpartyId}`"
-      :description="isPurchaseReturn ? `请按下表库存单位填写数量。剩余可退已扣除其他待完成及已完成退货。提交后到 ${menuPathLabel} 完成业务审批、财务审批和出货；有货退货完成后生成待审批的应付调整，调整审批后余额才会变动。` : `提交后退货单为 DRAFT 草稿. 请到 ${menuPathLabel} 菜单提交审批; 财务/管理员审批通过后才会触发库存或退款动作. 退货数量不能超过源单数量.`"
+      :title="t('common.create_return.text_c401b0541759', { order: sourceOrderNumber || sourceOrderId, counterpartyLabel: counterpartyLabel, counterparty: counterpartyName || counterpartyId })"
+      :description="isPurchaseReturn ? t('common.create_return.text_4d32c4647371', { menuPath: menuPathLabel }) : t('common.create_return.text_7eda7fce0eb3', { menuPath: menuPathLabel })"
     />
 
     <el-form
@@ -315,29 +325,28 @@ async function handleSubmit(): Promise<void> {
            的销售/调拨/生产选择器都查不到它), 采购退货则是从原料仓【扣减】(货离厂退供应商)。
            说「入库总仓」会让用户去成品可用库存里找那批货, 找不到就报「说会退回却没有」。
            ⇒ 两个分支分别说实话, 并且把「不能直接再卖」这一层讲出来。 -->
-      <el-form-item label="退货类型" required>
+      <el-form-item :label="t('common.create_return.text_14692eb1e9db')" required>
         <el-radio-group v-model="form.withGoods">
           <el-radio :value="true">
-            {{ isPurchaseReturn ? '有货退回供应商 (从原料仓扣减 → 完成时 AP 冲减)'
-              : '有货退回 (入成品仓不良品区 → 完成时 AR 冲减)' }}
+            {{ isPurchaseReturn ? t('common.create_return.text_bcc76a74148b')
+              : t('common.create_return.text_c13e37b8acbe') }}
           </el-radio>
-          <el-radio :value="false">无食物退款 (审批立即 AR 冲减, 无库存动作)</el-radio>
+          <el-radio :value="false">{{ t('common.create_return.text_0887120ebf27') }}</el-radio>
         </el-radio-group>
         <div class="hint-text">
           <span v-if="form.withGoods && isPurchaseReturn">
-            实物退回供应商: 货物离厂 → 从原料仓按 FEFO 扣减退货数量 → 标记完成时触发 AP 冲减.
+            {{ t('common.create_return.text_4d29d13eefd2') }}
           </span>
           <span v-else-if="form.withGoods">
-            实物退货: 仓库收到货 → 入成品仓【不良品区】→ 标记完成时触发 AR 冲减.
-            ⚠️ 不良品不计入可售库存, 需质检合格后方可再次销售.
+            {{ t('common.create_return.text_627bc207eaab') }}
           </span>
-          <span v-else>无实物: 审批通过即触发 AR/AP 冲减, 不产生库存动作.</span>
+          <span v-else>{{ t('common.create_return.text_2af35d6a6ac3') }}</span>
         </div>
       </el-form-item>
 
       <el-row :gutter="16">
         <el-col :span="12">
-          <el-form-item label="退货日期" prop="returnDate">
+          <el-form-item :label="t('common.create_return.text_2934964f31bf')" prop="returnDate">
             <el-date-picker
               v-model="form.returnDate"
               type="date"
@@ -347,32 +356,32 @@ async function handleSubmit(): Promise<void> {
           </el-form-item>
         </el-col>
         <el-col :span="12">
-          <el-form-item label="退货原因" prop="reasonCategory">
+          <el-form-item :label="t('common.create_return.text_a71b520d3f49')" prop="reasonCategory">
             <el-select
               v-model="form.reasonCategory"
-              placeholder="请选择退货原因"
+              :placeholder="t('common.create_return.text_4237a66da960')"
               style="width: 100%"
               @change="onReasonCategoryChange"
             >
-              <el-option v-for="opt in REASON_OPTIONS" :key="opt" :label="opt" :value="opt" />
+              <el-option v-for="opt in REASON_OPTIONS" :key="opt.value" :label="opt.label" :value="opt.value" />
             </el-select>
           </el-form-item>
         </el-col>
       </el-row>
 
       <!-- fool-proof-design Rule 3: 选"其他"才展开自由文本, 其余标准分类不产生无统计价值的自由文本 -->
-      <el-form-item v-if="form.reasonCategory === '其他'" label="其他原因说明" prop="reason">
+      <el-form-item v-if="form.reasonCategory === OTHER_REASON" :label="t('common.create_return.text_2df494d504aa')" prop="reason">
         <el-input
           v-model="form.reason"
           type="textarea"
           :rows="2"
-          placeholder="请具体说明退货原因"
+          :placeholder="t('common.create_return.text_ef79a248861c')"
           maxlength="500"
           show-word-limit
         />
       </el-form-item>
 
-      <el-form-item label="备注" prop="remark">
+      <el-form-item :label="t('common.create_return.text_daede9881787')" prop="remark">
         <el-input
           v-model="form.remark"
           type="textarea"
@@ -382,13 +391,13 @@ async function handleSubmit(): Promise<void> {
         />
       </el-form-item>
 
-      <el-divider content-position="left">退货明细</el-divider>
+      <el-divider content-position="left">{{ t('common.create_return.text_4c97d2b42172') }}</el-divider>
 
       <el-table
         :data="form.items"
         border
         size="small"
-        empty-text="源单无明细, 无法发起退货"
+        :empty-text="t('common.create_return.text_ffac956d8c97')"
       >
         <el-table-column width="50" align="center">
           <template #default="{ row }">
@@ -396,19 +405,19 @@ async function handleSubmit(): Promise<void> {
           </template>
         </el-table-column>
         <el-table-column
-          label="品名"
+          :label="t('common.create_return.text_7d432cf3863b')"
           min-width="180"
           show-overflow-tooltip
         >
           <template #default="{ row }">{{ row.itemName }}</template>
         </el-table-column>
-        <el-table-column v-if="isPurchaseReturn" label="库存单位" width="95">
+        <el-table-column v-if="isPurchaseReturn" :label="t('common.create_return.text_95688379f417')" width="95">
           <template #default="{ row }">{{ row.unit || '—' }}</template>
         </el-table-column>
-        <el-table-column :label="isPurchaseReturn ? '剩余可退' : '源单数量'" width="110" align="right">
+        <el-table-column :label="isPurchaseReturn ? t('common.create_return.text_56eb0ea57338') : t('common.create_return.text_e9ecf43da506')" width="110" align="right">
           <template #default="{ row }">{{ row.maxQuantity }}</template>
         </el-table-column>
-        <el-table-column label="退货数量" width="160">
+        <el-table-column :label="t('common.create_return.text_81df29c6599f')" width="160">
           <template #default="{ row }">
             <!-- fool-proof-design Rule 1 (block-not-clamp fix): 不绑定 el-input-number 的 :max —
                  ElementPlus InputNumber 会在每次按键时把 modelValue 静默 clamp 回 max (见
@@ -426,16 +435,16 @@ async function handleSubmit(): Promise<void> {
               :class="{ 'over-limit-input': isRowOverflow(row) }"
             />
             <div v-if="row.selected && (isPurchaseReturn || row.maxQuantity > 0)" class="over-limit-hint" :class="{ 'over-limit-hint--danger': isRowOverflow(row) }">
-              最多可退 {{ row.maxQuantity }}
+              {{ t('common.create_return.text_00752d9c39c4', { quantity: row.maxQuantity }) }}
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="行原因" min-width="180">
+        <el-table-column :label="t('common.create_return.text_73ea3bb32a2d')" min-width="180">
           <template #default="{ row }">
             <el-input
               v-model="row.reason"
               size="small"
-              placeholder="(可选)"
+              :placeholder="t('common.create_return.text_4dc0652b94e5')"
               maxlength="500"
               :disabled="!row.selected"
             />
@@ -444,22 +453,22 @@ async function handleSubmit(): Promise<void> {
       </el-table>
 
       <div v-if="hasOverflow" class="overflow-hint">
-        有行的退货数量超过源单数量, 请调整后再提交.
+        {{ t('common.create_return.text_54e35f31d449') }}
       </div>
       <div v-else-if="selectedRows.length === 0" class="overflow-hint">
-        请勾选至少一行并填写退货数量.
+        {{ t('common.create_return.text_f51955294558') }}
       </div>
     </el-form>
 
     <template #footer>
-      <el-button :disabled="submitting" @click="close">取消</el-button>
+      <el-button :disabled="submitting" @click="close">{{ t('common.create_return.text_2cd0f3be8738') }}</el-button>
       <el-button
         type="primary"
         :loading="submitting"
         :disabled="!canSubmit"
         @click="handleSubmit"
       >
-        提交退货申请
+        {{ t('common.create_return.text_414909797108') }}
       </el-button>
     </template>
   </el-dialog>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
 /**
  * DynamicModulePage — 通用动态模块页面
  * 根据路由 /modules/:moduleCode 加载对应配置，渲染列表/表单
@@ -86,6 +87,8 @@ function resetSearch() {
 
 // Tab 布局配置（来自 layoutConfig.tabs）
 import type { TabConfig } from './components/TabLayoutRenderer.vue'
+
+const { t: localize } = useT();
 interface LayoutConfig { tabs?: TabConfig[] }
 const layoutTabs = computed<TabConfig[]>(() => {
   if (!config.value) return []
@@ -123,7 +126,7 @@ async function loadTableData() {
     }
   } catch (e) {
     console.error('加载列表失败:', e)
-    ElMessage.error('加载数据失败')
+    ElMessage.error(localize('common.dynamicmodulepage.text_d1abfa54a4ac'))
   } finally {
     loading.value = false
   }
@@ -133,11 +136,11 @@ async function loadTableData() {
 async function handleCreate(formData: TableRow) {
   try {
     await request.post(`/${factoryId.value}/${apiPath.value}`, formData)
-    ElMessage.success('创建成功')
+    ElMessage.success(localize('common.dynamicmodulepage.text_1ab62884f4ee'))
     currentView.value = 'list'
     loadTableData()
   } catch (e: any) {
-    ElMessage.error(e?.message || '创建失败')
+    ElMessage.error(e?.message || localize('common.dynamicmodulepage.text_7e6a71efbf63'))
   }
 }
 
@@ -153,7 +156,7 @@ async function handleUpdate(formData: TableRow) {
   }
   try {
     await request.put(`/${factoryId.value}/${apiPath.value}/${id}`, formData)
-    ElMessage.success('保存成功')
+    ElMessage.success(localize('common.dynamicmodulepage.text_e05ddf992cc5'))
     currentView.value = 'list'
     loadTableData()
   } catch (e: any) {
@@ -163,9 +166,9 @@ async function handleUpdate(formData: TableRow) {
     if (e?.status === 409 && !e?.actionHint) {
       try {
         await ElMessageBox.confirm(
-          '此记录已被其他用户修改。点击"确定"将刷新列表并放弃当前编辑。',
-          '并发编辑冲突',
-          { type: 'warning', confirmButtonText: '刷新列表', cancelButtonText: '取消' }
+          localize('common.dynamicmodulepage.text_a49e038120f9'),
+          localize('common.dynamicmodulepage.text_f38a7d8a0c52'),
+          { type: 'warning', confirmButtonText: localize('common.dynamicmodulepage.text_e28be7098db1'), cancelButtonText: localize('common.dynamicmodulepage.text_2cd0f3be8738') }
         )
         currentView.value = 'list'
         loadTableData()
@@ -177,7 +180,7 @@ async function handleUpdate(formData: TableRow) {
       // to the generic ElMessage.error below or we'd double-toast.)
       return
     }
-    ElMessage.error(e?.message || '保存失败')
+    ElMessage.error(e?.message || localize('common.dynamicmodulepage.text_6309a3bb5ba4'))
   }
 }
 
@@ -185,19 +188,19 @@ async function handleUpdate(formData: TableRow) {
 async function handleAction(row: TableRow, transition: WorkflowTransition) {
   try {
     await ElMessageBox.confirm(
-      `确定执行"${transition.label}"操作？`,
-      '操作确认',
+      localize('common.dynamicmodulepage.text_e4f6427344bb', { action: transition.label }),
+      localize('common.dynamicmodulepage.text_eb3355268f3b'),
       { type: 'warning' },
     )
     await request.post(`/${factoryId.value}/${apiPath.value}/${row.id}/${transition.action}`)
-    ElMessage.success(`${transition.label}成功`)
+    ElMessage.success(localize('common.dynamicmodulepage.text_296cc1cf84d4', { action: transition.label }))
     loadTableData()
   } catch (e: any) {
     // R40 BUG-6 fix (sister to R26): axios interceptor already toasts BusinessException
     // 409+actionHint. Only fall through to generic toast when there's no actionHint
     // (raw network/unknown errors). Avoids double toast on 404/409 from invariants.
     if (e !== 'cancel' && !e?.actionHint) {
-      ElMessage.error(e?.message || '操作失败')
+      ElMessage.error(e?.message || localize('common.dynamicmodulepage.text_0c3b4cf7aa25'))
     }
   }
 }
@@ -239,7 +242,7 @@ onMounted(() => {
     <div class="page-header">
       <div class="page-title">
         <span v-if="currentView !== 'list'" class="back-btn" @click="currentView = 'list'">
-          ← 返回列表
+          {{ localize('common.dynamicmodulepage.text_3534cbca34dc') }}
         </span>
         <h2>{{ config?.moduleName || moduleCode }}</h2>
         <el-tag v-if="config" size="small" type="info" style="margin-left: 8px">
@@ -248,8 +251,8 @@ onMounted(() => {
       </div>
       <div class="page-actions" v-if="currentView === 'list'">
         <!-- RBAC UI fix: canWrite=false 时隐藏 "新建" (viewer 不再误看到) -->
-        <el-button v-if="canWrite" type="primary" @click="currentView = 'create'">新建</el-button>
-        <el-button @click="loadTableData">刷新</el-button>
+        <el-button v-if="canWrite" type="primary" @click="currentView = 'create'">{{ localize('common.dynamicmodulepage.text_50ef2f4cf6a4') }}</el-button>
+        <el-button @click="loadTableData">{{ localize('common.dynamicmodulepage.text_aee887434131') }}</el-button>
       </div>
     </div>
 
@@ -259,7 +262,7 @@ onMounted(() => {
       <div class="dynamic-search-bar">
         <el-input
           :model-value="searchKeyword"
-          placeholder="搜索关键字 (订单号/客户/编号 等)"
+          :placeholder="localize('common.dynamicmodulepage.placeholder_cae9751b5563')"
           clearable
           style="width: 320px"
           @update:model-value="onSearchInput"
@@ -269,7 +272,7 @@ onMounted(() => {
             <el-icon><svg viewBox="0 0 1024 1024" width="14" height="14"><path fill="currentColor" d="M795.904 750.72l124.992 124.928a32 32 0 01-45.248 45.248L750.656 795.904a416 416 0 1145.248-45.248zM480 832a352 352 0 100-704 352 352 0 000 704z"/></svg></el-icon>
           </template>
         </el-input>
-        <el-button v-if="searchKeyword" @click="resetSearch">重置</el-button>
+        <el-button v-if="searchKeyword" @click="resetSearch">{{ localize('common.dynamicmodulepage.text_cb5d682bac3d') }}</el-button>
       </div>
       <SchemaTableRenderer
         :fields="config.fields"
@@ -347,13 +350,13 @@ onMounted(() => {
         @cancel="currentView = 'list'"
       />
       <div style="margin-top: 16px">
-        <el-button type="primary" @click="currentView = 'edit'">编辑</el-button>
-        <el-button @click="currentView = 'list'">返回</el-button>
+        <el-button type="primary" @click="currentView = 'edit'">{{ localize('common.dynamicmodulepage.text_051836569928') }}</el-button>
+        <el-button @click="currentView = 'list'">{{ localize('common.dynamicmodulepage.text_572cf45ba436') }}</el-button>
       </div>
     </template>
 
     <!-- 无配置 -->
-    <el-empty v-if="!config && !loading" description="未找到模块配置" />
+    <el-empty v-if="!config && !loading" :description="localize('common.dynamicmodulepage.description_2f71e1a4c0fa')" />
   </div>
 </template>
 

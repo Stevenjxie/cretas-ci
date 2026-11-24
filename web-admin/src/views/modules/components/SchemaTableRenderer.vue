@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
 /**
  * SchemaTableRenderer — Schema 驱动动态列表
  * 根据 EffectiveModuleConfig.fields (listVisible) 自动渲染表格列
@@ -7,6 +8,8 @@ import { computed } from 'vue'
 import dayjs from 'dayjs'
 import type { EffectiveField, WorkflowTransition } from '@/types/config'
 import { usePermissionStore } from '@/store/modules/permission'
+
+const { t: localize } = useT();
 
 const permissionStore = usePermissionStore()
 const canViewPrice = computed(() => permissionStore.canViewPrice)
@@ -79,7 +82,7 @@ function formatCell(value: unknown, field: EffectiveField): string {
     case 'datetime':
       return dayjs(String(value)).format('YYYY-MM-DD HH:mm')
     case 'boolean':
-      return value ? '是' : '否'
+      return value ? localize('common.schematablerenderer.text_b5141d3d19e9') : localize('common.schematablerenderer.text_0c70665b6eb6')
     default:
       return String(value)
   }
@@ -110,26 +113,26 @@ function getTagType(status: string): string {
  */
 function getStatusLabel(status: string): string {
   const map: Record<string, string> = {
-    DRAFT: '草稿',
-    CONFIRMED: '已确认',
-    PENDING_FINANCE_REVIEW: '待财务审核',
-    FINANCE_APPROVED: '财务通过',
-    FINANCE_REJECTED: '财务驳回',
-    PROCESSING: '处理中',
-    SHIPPED: '已发货',
-    PARTIAL_SHIPPED: '部分发货',
-    DELIVERED: '已送达',
-    COMPLETED: '已完成',
-    CANCELLED: '已取消',
-    ACTIVE: '合作中',
-    INACTIVE: '已停用',
-    DEPRECATED: '已弃用',
-    NOT_INVOICED: '未开票',
-    PARTIAL_INVOICED: '部分开票',
-    FULLY_INVOICED: '已开票',
-    UNPAID: '未收款',
-    PARTIAL: '部分收款',
-    PAID: '已收款',
+    get DRAFT() { return localize('common.schematablerenderer.status_draft_2a2fd29bd27a'); },
+    get CONFIRMED() { return localize('common.schematablerenderer.status_confirmed_d56a511f498f'); },
+    get PENDING_FINANCE_REVIEW() { return localize('common.schematablerenderer.status_pending_finance_review_dd0153cf1ef0'); },
+    get FINANCE_APPROVED() { return localize('common.schematablerenderer.status_finance_approved_b01639ecf025'); },
+    get FINANCE_REJECTED() { return localize('common.schematablerenderer.status_finance_rejected_18891a986f6a'); },
+    get PROCESSING() { return localize('common.schematablerenderer.status_processing_694b71bc8013'); },
+    get SHIPPED() { return localize('common.schematablerenderer.status_shipped_717318052793'); },
+    get PARTIAL_SHIPPED() { return localize('common.schematablerenderer.status_partial_shipped_ec28c4c8704a'); },
+    get DELIVERED() { return localize('common.schematablerenderer.status_delivered_1fb12e48bde3'); },
+    get COMPLETED() { return localize('common.schematablerenderer.status_completed_f28461bb49c8'); },
+    get CANCELLED() { return localize('common.schematablerenderer.status_cancelled_a37778f17c5f'); },
+    get ACTIVE() { return localize('common.schematablerenderer.status_active_0149d010d8ea'); },
+    get INACTIVE() { return localize('common.schematablerenderer.status_inactive_a8c3698b5b8c'); },
+    get DEPRECATED() { return localize('common.schematablerenderer.status_deprecated_d0d52ce21400'); },
+    get NOT_INVOICED() { return localize('common.schematablerenderer.status_not_invoiced_199ce577ba63'); },
+    get PARTIAL_INVOICED() { return localize('common.schematablerenderer.status_partial_invoiced_5e328cbfaf08'); },
+    get FULLY_INVOICED() { return localize('common.schematablerenderer.status_fully_invoiced_6dcfa5deeb48'); },
+    get UNPAID() { return localize('common.schematablerenderer.status_unpaid_a787653501cb'); },
+    get PARTIAL() { return localize('common.schematablerenderer.status_partial_31751632667a'); },
+    get PAID() { return localize('common.schematablerenderer.status_paid_47bdb46b0bb1'); },
   }
   return map[status] || status || '-'
 }
@@ -206,7 +209,7 @@ function isPriceSensitiveNull(row: Record<string, unknown>, field: EffectiveFiel
       </el-table-column>
 
       <!-- 操作列 (工作流按钮) -->
-      <el-table-column label="操作" fixed="right" min-width="180" v-if="workflowTransitions.length">
+      <el-table-column :label="localize('common.schematablerenderer.label_ed31fbb483ee')" fixed="right" min-width="180" v-if="workflowTransitions.length">
         <template #default="{ row }">
           <el-button
             v-for="t in getAvailableTransitions(row)"
@@ -219,7 +222,7 @@ function isPriceSensitiveNull(row: Record<string, unknown>, field: EffectiveFiel
             {{ t.label }}
           </el-button>
           <el-button type="primary" size="small" link @click.stop="emit('row-click', row)">
-            详情
+            {{ localize('common.schematablerenderer.text_979a332955c8') }}
           </el-button>
         </template>
       </el-table-column>

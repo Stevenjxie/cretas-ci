@@ -1,3 +1,4 @@
+import { useT } from '@/i18n-pilot/useT';
 /**
  * 关闭有未保存内容的 dialog/drawer 前二次确认
  *
@@ -11,6 +12,8 @@
  */
 import { ElMessageBox } from 'element-plus';
 
+const { t: localize } = useT();
+
 /**
  * @param isDirty 表单当前是否有相对快照的未保存改动
  * @returns true = 允许关闭 (用户确认丢弃或本就无改动), false = 用户选择继续编辑，调用方不应关闭
@@ -18,10 +21,10 @@ import { ElMessageBox } from 'element-plus';
 export async function confirmDiscardIfDirty(isDirty: boolean): Promise<boolean> {
   if (!isDirty) return true;
   try {
-    await ElMessageBox.confirm('有未保存内容，确认关闭？', '提示', {
+    await ElMessageBox.confirm(localize('common.confirmdiscardchanges.text_76c6b277ffa1'), localize('common.confirmdiscardchanges.text_f56c6c82203b'), {
       type: 'warning',
-      confirmButtonText: '确认关闭',
-      cancelButtonText: '继续编辑',
+      confirmButtonText: localize('common.confirmdiscardchanges.text_d2a806b12a7c'),
+      cancelButtonText: localize('common.confirmdiscardchanges.text_fd4b9e3b6c68'),
     });
     return true;
   } catch {

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 /**
  * 仓库平面图的两层叠加层 —— 结构层（储存区域几何）+ 标注层（自由图形/文字）。
  *
@@ -319,7 +321,7 @@ function zoneOf(zoneId: string): WarehouseZone | undefined {
  */
 function zoneLabel(zoneId: string): string {
   const zone = zoneOf(zoneId);
-  return zone ? `${zone.prefix} · ${zone.name}` : '已删除的区域（孤块）';
+  return zone ? `${zone.prefix} · ${zone.name}` : t('warehouse.warehouseflooroverlay.text_1c70e4971db3');
 }
 
 function isSelected(key: string): boolean {

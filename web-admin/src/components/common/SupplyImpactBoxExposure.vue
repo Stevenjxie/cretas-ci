@@ -1,22 +1,25 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
 import { computed } from 'vue'
 import { isSupplyImpactBoxExposure, type SupplyImpactBoxExposure, type SupplyImpactBoxSource, type SupplyImpactBoxTotals } from '@/api/supplyImpact'
+
+const { t: localize } = useT();
 
 const props = defineProps<{ exposure?: SupplyImpactBoxExposure | null }>()
 const validExposure = computed(() => props.exposure && isSupplyImpactBoxExposure(props.exposure) ? props.exposure : null)
 const invalidExposure = computed(() => props.exposure != null && !validExposure.value)
 
 function totalLabel(totals: SupplyImpactBoxTotals): string {
-  return totals.complete && totals.totalBoxQuantity !== null ? totals.totalBoxQuantity : '待核对'
+  return totals.complete && totals.totalBoxQuantity !== null ? totals.totalBoxQuantity : localize('common.supplyimpactboxexposure.text_33df16b4afab')
 }
 function subtotalLabel(totals: SupplyImpactBoxTotals): string {
   return totals.knownBoxSubtotal ?? '—'
 }
 function sourceQuantity(source: SupplyImpactBoxSource): string {
-  return source.sourceQuantity === null ? '未知' : `${source.sourceQuantity}${source.sourceUnit ? ` ${source.sourceUnit}` : ''}`
+  return source.sourceQuantity === null ? localize('common.supplyimpactboxexposure.text_4d8c1c5b4283') : `${source.sourceQuantity}${source.sourceUnit ? ` ${source.sourceUnit}` : ''}`
 }
 function boxQuantity(source: SupplyImpactBoxSource): string {
-  return source.boxQuantity ?? '待核对'
+  return source.boxQuantity ?? localize('common.supplyimpactboxexposure.text_33df16b4afab')
 }
 </script>
 
@@ -24,53 +27,53 @@ function boxQuantity(source: SupplyImpactBoxSource): string {
   <section class="box-exposure" data-testid="impact-box-exposure" aria-labelledby="box-exposure-title">
     <div class="section-heading">
       <div>
-        <h4 id="box-exposure-title">箱数折合暴露</h4>
-        <p class="explanation">按不可变包装快照折合，仅表示已发现链路中的数量，不是现场封箱清点。</p>
+        <h4 id="box-exposure-title">{{ localize('common.supplyimpactboxexposure.text_1ae5f55c5272') }}</h4>
+        <p class="explanation">{{ localize('common.supplyimpactboxexposure.text_10bfe18bd369') }}</p>
       </div>
     </div>
     <div v-if="!validExposure" class="unknown-state" role="status">
-      <strong>{{ invalidExposure ? '箱数折合结果无法核验' : '箱数折合暂待核对' }}</strong>
-      <p>后端未提供可完整核验的包装快照与扣减链路，不补零、不使用当前箱规。</p>
+      <strong>{{ invalidExposure ? localize('common.supplyimpactboxexposure.text_75448d4fbed4') : localize('common.supplyimpactboxexposure.text_15d8bd01fb3b') }}</strong>
+      <p>{{ localize('common.supplyimpactboxexposure.text_e595e9ca1527') }}</p>
     </div>
     <template v-else>
-      <div class="scope-note">库存口径：在库实物含预留；折合值分别使用库存和发货记录中的包装快照。</div>
+      <div class="scope-note">{{ localize('common.supplyimpactboxexposure.text_c083009acfd6') }}</div>
       <div class="totals-grid">
         <article class="total-card">
-          <span>实物在库含预留</span>
+          <span>{{ localize('common.supplyimpactboxexposure.text_e2d991a753fd') }}</span>
           <strong data-testid="box-stock-total">{{ totalLabel(validExposure.stock) }}</strong>
-          <small>已知来源小计：<b data-testid="box-known-subtotal">{{ subtotalLabel(validExposure.stock) }}</b></small>
-          <small>已知 {{ validExposure.stock.knownSourceCount }} 个来源；未知 {{ validExposure.stock.unknownSourceCount }} 个来源</small>
+          <small>{{ localize('common.supplyimpactboxexposure.text_8294d5001295') }}<b data-testid="box-known-subtotal">{{ subtotalLabel(validExposure.stock) }}</b></small>
+          <small>{{ localize('common.supplyimpactboxexposure.text_e186a6c384d6', { known: validExposure.stock.knownSourceCount, unknown: validExposure.stock.unknownSourceCount }) }}</small>
         </article>
         <article class="total-card">
-          <span>实际已发客户</span>
+          <span>{{ localize('common.supplyimpactboxexposure.text_06585d43a85a') }}</span>
           <strong data-testid="box-shipped-total">{{ totalLabel(validExposure.shipped) }}</strong>
-          <small>已知来源小计：<b data-testid="box-shipped-known-subtotal">{{ subtotalLabel(validExposure.shipped) }}</b></small>
-          <small>已知 {{ validExposure.shipped.knownSourceCount }} 个来源；未知 {{ validExposure.shipped.unknownSourceCount }} 个来源</small>
+          <small>{{ localize('common.supplyimpactboxexposure.text_8294d5001295') }}<b data-testid="box-shipped-known-subtotal">{{ subtotalLabel(validExposure.shipped) }}</b></small>
+          <small>{{ localize('common.supplyimpactboxexposure.text_e186a6c384d6', { known: validExposure.shipped.knownSourceCount, unknown: validExposure.shipped.unknownSourceCount }) }}</small>
         </article>
       </div>
       <div class="source-grid">
         <div>
-          <h5>在库来源</h5>
-          <table data-testid="box-stock-sources"><thead><tr><th>批次</th><th>原数量</th><th>包装快照</th><th>折合箱数</th></tr></thead><tbody>
-            <tr v-for="source in validExposure.stockSources" :key="`stock-${source.sourceId}`"><td>{{ source.batchNumber || source.finishedGoodsBatchId }}</td><td>{{ sourceQuantity(source) }}</td><td>{{ source.packagingUnit || '未知' }} / {{ source.packagingBaseUnit || '未知' }} × {{ source.packagingFactor || '未知' }}</td><td>{{ boxQuantity(source) }}<small v-if="source.gaps.length">；{{ source.gaps.join('、') }}</small></td></tr>
-            <tr v-if="!validExposure.stockSources.length"><td colspan="4">没有可展示的在库来源</td></tr>
+          <h5>{{ localize('common.supplyimpactboxexposure.text_a966b333ab4f') }}</h5>
+          <table data-testid="box-stock-sources"><thead><tr><th>{{ localize('common.supplyimpactboxexposure.text_620226469b1a') }}</th><th>{{ localize('common.supplyimpactboxexposure.text_1681ac44e084') }}</th><th>{{ localize('common.supplyimpactboxexposure.text_22084d5d45d4') }}</th><th>{{ localize('common.supplyimpactboxexposure.text_15a06d4bce8f') }}</th></tr></thead><tbody>
+            <tr v-for="source in validExposure.stockSources" :key="`stock-${source.sourceId}`"><td>{{ source.batchNumber || source.finishedGoodsBatchId }}</td><td>{{ sourceQuantity(source) }}</td><td>{{ source.packagingUnit || localize('common.supplyimpactboxexposure.text_4d8c1c5b4283') }} / {{ source.packagingBaseUnit || localize('common.supplyimpactboxexposure.text_4d8c1c5b4283') }} × {{ source.packagingFactor || localize('common.supplyimpactboxexposure.text_4d8c1c5b4283') }}</td><td>{{ boxQuantity(source) }}<small v-if="source.gaps.length">；{{ source.gaps.join('、') }}</small></td></tr>
+            <tr v-if="!validExposure.stockSources.length"><td colspan="4">{{ localize('common.supplyimpactboxexposure.text_8a10d0a9be96') }}</td></tr>
           </tbody></table>
         </div>
         <div>
-          <h5>发货来源</h5>
-          <table data-testid="box-shipment-sources"><thead><tr><th>发货记录</th><th>客户</th><th>原数量</th><th>包装快照</th><th>折合箱数</th></tr></thead><tbody>
-            <tr v-for="source in validExposure.shipmentSources" :key="`shipment-${source.sourceId}`"><td>{{ source.deliveryRecordId || source.deliveryItemId || source.sourceId }}</td><td>{{ source.customerName || source.customerId || '客户未知' }}</td><td>{{ sourceQuantity(source) }}</td><td>{{ source.packagingUnit || '未知' }} / {{ source.packagingBaseUnit || '未知' }} × {{ source.packagingFactor || '未知' }}</td><td>{{ boxQuantity(source) }}<small v-if="source.gaps.length">；{{ source.gaps.join('、') }}</small></td></tr>
-            <tr v-if="!validExposure.shipmentSources.length"><td colspan="5">没有可展示的发货来源</td></tr>
+          <h5>{{ localize('common.supplyimpactboxexposure.text_466bc0d325d9') }}</h5>
+          <table data-testid="box-shipment-sources"><thead><tr><th>{{ localize('common.supplyimpactboxexposure.text_8388c662bd48') }}</th><th>{{ localize('common.supplyimpactboxexposure.text_ad4af312dbc2') }}</th><th>{{ localize('common.supplyimpactboxexposure.text_1681ac44e084') }}</th><th>{{ localize('common.supplyimpactboxexposure.text_22084d5d45d4') }}</th><th>{{ localize('common.supplyimpactboxexposure.text_15a06d4bce8f') }}</th></tr></thead><tbody>
+            <tr v-for="source in validExposure.shipmentSources" :key="`shipment-${source.sourceId}`"><td>{{ source.deliveryRecordId || source.deliveryItemId || source.sourceId }}</td><td>{{ source.customerName || source.customerId || localize('common.supplyimpactboxexposure.text_25af4930e144') }}</td><td>{{ sourceQuantity(source) }}</td><td>{{ source.packagingUnit || localize('common.supplyimpactboxexposure.text_4d8c1c5b4283') }} / {{ source.packagingBaseUnit || localize('common.supplyimpactboxexposure.text_4d8c1c5b4283') }} × {{ source.packagingFactor || localize('common.supplyimpactboxexposure.text_4d8c1c5b4283') }}</td><td>{{ boxQuantity(source) }}<small v-if="source.gaps.length">；{{ source.gaps.join('、') }}</small></td></tr>
+            <tr v-if="!validExposure.shipmentSources.length"><td colspan="5">{{ localize('common.supplyimpactboxexposure.text_2a9195def429') }}</td></tr>
           </tbody></table>
         </div>
       </div>
       <div v-if="validExposure.customers.length" class="customer-section">
-        <h5>客户分布</h5>
-        <table data-testid="box-customers"><thead><tr><th>客户</th><th>已发折合箱数</th><th>已知来源小计</th><th>未知来源</th></tr></thead><tbody>
-          <tr v-for="customer in validExposure.customers" :key="customer.customerId || customer.customerName || 'unknown'"><td>{{ customer.customerName || customer.customerId || '客户未知' }}</td><td>{{ totalLabel(customer.totals) }}</td><td>{{ subtotalLabel(customer.totals) }}</td><td>{{ customer.totals.unknownSourceCount }}</td></tr>
+        <h5>{{ localize('common.supplyimpactboxexposure.text_48f1ba27e59e') }}</h5>
+        <table data-testid="box-customers"><thead><tr><th>{{ localize('common.supplyimpactboxexposure.text_ad4af312dbc2') }}</th><th>{{ localize('common.supplyimpactboxexposure.text_ab02d73dcaf8') }}</th><th>{{ localize('common.supplyimpactboxexposure.text_3cddfd8804f6') }}</th><th>{{ localize('common.supplyimpactboxexposure.text_cce894450069') }}</th></tr></thead><tbody>
+          <tr v-for="customer in validExposure.customers" :key="customer.customerId || customer.customerName || 'unknown'"><td>{{ customer.customerName || customer.customerId || localize('common.supplyimpactboxexposure.text_25af4930e144') }}</td><td>{{ totalLabel(customer.totals) }}</td><td>{{ subtotalLabel(customer.totals) }}</td><td>{{ customer.totals.unknownSourceCount }}</td></tr>
         </tbody></table>
       </div>
-      <div v-if="validExposure.gaps.length" class="gap-section" data-testid="box-exposure-gaps"><strong>数据缺口</strong><ul><li v-for="gap in validExposure.gaps" :key="`${gap.code}-${gap.message}`">{{ gap.message }}</li></ul></div>
+      <div v-if="validExposure.gaps.length" class="gap-section" data-testid="box-exposure-gaps"><strong>{{ localize('common.supplyimpactboxexposure.text_c82851388c2b') }}</strong><ul><li v-for="gap in validExposure.gaps" :key="`${gap.code}-${gap.message}`">{{ gap.message }}</li></ul></div>
     </template>
   </section>
 </template>

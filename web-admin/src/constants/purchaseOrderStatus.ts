@@ -1,3 +1,7 @@
+import { useT } from '@/i18n-pilot/useT';
+
+const { t } = useT();
+
 /**
  * 采购订单状态 — 精确状态文案 + 展示归类
  *
@@ -58,17 +62,17 @@ export interface PurchaseOrderStatusLabel {
 
 // ⛔ 防漂移核心 #1: Record<PurchaseOrderStatusValue, ...> 要求这里必须覆盖全部 11 个值。
 export const PURCHASE_ORDER_STATUS_LABELS: Record<PurchaseOrderStatusValue, PurchaseOrderStatusLabel> = {
-  DRAFT: { text: '草稿', type: 'info' },
-  SUBMITTED: { text: '已提交', type: 'warning' },
-  WORKFLOW_RUNNING: { text: '审批中', type: 'warning' },
-  APPROVED: { text: '已审批', type: '' },
-  PENDING_FINANCE_REVIEW: { text: '待财务审核', type: 'warning' },
-  FINANCE_APPROVED: { text: '财务已审核', type: 'success' },
-  FINANCE_REJECTED: { text: '财务驳回', type: 'danger' },
-  PARTIAL_RECEIVED: { text: '部分收货', type: 'warning' },
-  COMPLETED: { text: '已完成', type: 'success' },
-  CANCELLED: { text: '已取消', type: 'danger' },
-  CLOSED: { text: '已关闭', type: 'info' },
+  DRAFT: { get text() { return t('procurement.purchase_status.exact.draft_2a2fd29bd27a'); }, type: 'info' },
+  SUBMITTED: { get text() { return t('procurement.purchase_status.exact.submitted_bc37a6110a07'); }, type: 'warning' },
+  WORKFLOW_RUNNING: { get text() { return t('procurement.purchase_status.exact.workflow_running_0064d55f958f'); }, type: 'warning' },
+  APPROVED: { get text() { return t('procurement.purchase_status.exact.approved_180fcc4a4eec'); }, type: '' },
+  PENDING_FINANCE_REVIEW: { get text() { return t('procurement.purchase_status.exact.pending_finance_review_dd0153cf1ef0'); }, type: 'warning' },
+  FINANCE_APPROVED: { get text() { return t('procurement.purchase_status.exact.finance_approved_0aba1d6ad324'); }, type: 'success' },
+  FINANCE_REJECTED: { get text() { return t('procurement.purchase_status.exact.finance_rejected_18891a986f6a'); }, type: 'danger' },
+  PARTIAL_RECEIVED: { get text() { return t('procurement.purchase_status.exact.partial_received_6ad60745ea1d'); }, type: 'warning' },
+  COMPLETED: { get text() { return t('procurement.purchase_status.exact.completed_f28461bb49c8'); }, type: 'success' },
+  CANCELLED: { get text() { return t('procurement.purchase_status.exact.cancelled_a37778f17c5f'); }, type: 'danger' },
+  CLOSED: { get text() { return t('procurement.purchase_status.exact.closed_6744b4c6a9aa'); }, type: 'info' },
 };
 
 /**
@@ -97,13 +101,13 @@ export interface PurchaseOrderStatusTier {
   tagType: PurchaseOrderStatusTagType;
 }
 
-const TIER_DRAFT: PurchaseOrderStatusTier = { tierKey: 'DRAFT', tierLabel: '草稿', tagType: 'info' };
-const TIER_PENDING_REVIEW: PurchaseOrderStatusTier = { tierKey: 'PENDING_REVIEW', tierLabel: '待审核', tagType: 'warning' };
-const TIER_IN_PROGRESS: PurchaseOrderStatusTier = { tierKey: 'IN_PROGRESS', tierLabel: '进行中', tagType: '' };
-const TIER_COMPLETED: PurchaseOrderStatusTier = { tierKey: 'COMPLETED', tierLabel: '已完成', tagType: 'success' };
-const TIER_FINANCE_REJECTED: PurchaseOrderStatusTier = { tierKey: 'FINANCE_REJECTED', tierLabel: '已驳回', tagType: 'danger' };
-const TIER_CANCELLED: PurchaseOrderStatusTier = { tierKey: 'CANCELLED', tierLabel: '已取消', tagType: 'danger' };
-const TIER_CLOSED: PurchaseOrderStatusTier = { tierKey: 'CLOSED', tierLabel: '已关闭', tagType: 'info' };
+const TIER_DRAFT: PurchaseOrderStatusTier = { tierKey: 'DRAFT', get tierLabel() { return t('procurement.purchase_status.tier.draft_2a2fd29bd27a'); }, tagType: 'info' };
+const TIER_PENDING_REVIEW: PurchaseOrderStatusTier = { tierKey: 'PENDING_REVIEW', get tierLabel() { return t('procurement.purchase_status.tier.pending_review_7bf25421c6df'); }, tagType: 'warning' };
+const TIER_IN_PROGRESS: PurchaseOrderStatusTier = { tierKey: 'IN_PROGRESS', get tierLabel() { return t('procurement.purchase_status.tier.in_progress_dc9591e56d50'); }, tagType: '' };
+const TIER_COMPLETED: PurchaseOrderStatusTier = { tierKey: 'COMPLETED', get tierLabel() { return t('procurement.purchase_status.tier.completed_f28461bb49c8'); }, tagType: 'success' };
+const TIER_FINANCE_REJECTED: PurchaseOrderStatusTier = { tierKey: 'FINANCE_REJECTED', get tierLabel() { return t('procurement.purchase_status.tier.finance_rejected_4dbcdec8693b'); }, tagType: 'danger' };
+const TIER_CANCELLED: PurchaseOrderStatusTier = { tierKey: 'CANCELLED', get tierLabel() { return t('procurement.purchase_status.tier.cancelled_a37778f17c5f'); }, tagType: 'danger' };
+const TIER_CLOSED: PurchaseOrderStatusTier = { tierKey: 'CLOSED', get tierLabel() { return t('procurement.purchase_status.tier.closed_6744b4c6a9aa'); }, tagType: 'info' };
 
 // ⛔ 防漂移核心 #2: 同上，这里也必须覆盖全部 11 个值——少一个 TS 编译报错
 // ("Property 'XXX' is missing in type ... but required in type 'Record<PurchaseOrderStatusValue, ...>'")。

@@ -1,3 +1,7 @@
+import { useT } from '@/i18n-pilot/useT';
+
+const { t } = useT();
+
 /**
  * 列表页 0 条时的「说明式空状态」判定（LSMDEMO 演示：不能只显示裸的「暂无数据」）。
  *
@@ -30,16 +34,16 @@ export interface ListEmptyPresentation {
 export function resolveListEmpty(input: ListEmptyInput): ListEmptyPresentation {
   const err = (input.loadError ?? '').trim();
   if (err) {
-    return { kind: 'error', title: `加载失败：${err}`, hint: '这不代表没有数据，请点「重试」，仍失败请联系管理员。' };
+    return { kind: 'error', title: t('common.listemptystate.text_d39b4373a235', { detail: err }), hint: t('common.listemptystate.text_bf39246f73f9') };
   }
   if (input.filtered) {
-    return { kind: 'filtered', title: '没有符合当前筛选条件的记录', hint: '请调整或清空筛选条件后重新查询。' };
+    return { kind: 'filtered', title: t('common.listemptystate.text_8d624e4512b7'), hint: t('common.listemptystate.text_dcc519a73560') };
   }
   return { kind: 'empty', title: input.emptyTitle, hint: input.emptyHint ?? '' };
 }
 
 /** 取接口失败的可读原因（Error / 带 message 的对象 / 其它）。 */
-export function loadErrorText(e: unknown, fallback = '请稍后重试'): string {
+export function loadErrorText(e: unknown, fallback = t('common.listemptystate.text_9ba4b48c2d18')): string {
   if (e instanceof Error && e.message) return e.message;
   if (typeof e === 'string' && e) return e;
   if (e && typeof e === 'object' && 'message' in e) {

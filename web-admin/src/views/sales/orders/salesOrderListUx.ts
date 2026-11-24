@@ -1,3 +1,6 @@
+import { useT } from '@/i18n-pilot/useT';
+const { t: localize } = useT();
+
 export type SalesOrderLifecycle =
   | 'all'
   | 'todo'
@@ -35,13 +38,13 @@ export const SALES_ORDER_LIFECYCLE_TABS: ReadonlyArray<{
   key: SalesOrderLifecycle;
   label: string;
 }> = [
-  { key: 'all', label: '全部' },
-  { key: 'todo', label: '待处理' },
-  { key: 'reviewing', label: '审批中' },
-  { key: 'ready', label: '待履约' },
-  { key: 'fulfilling', label: '履约中' },
-  { key: 'completed', label: '已完成' },
-  { key: 'closed', label: '已关闭' },
+  { key: 'all', get label() { return localize('sales.salesorderlistux.label_5c55a67935af'); } },
+  { key: 'todo', get label() { return localize('sales.salesorderlistux.label_999a459c3f3f'); } },
+  { key: 'reviewing', get label() { return localize('sales.salesorderlistux.label_0064d55f958f'); } },
+  { key: 'ready', get label() { return localize('sales.salesorderlistux.label_ff9e1492d4ac'); } },
+  { key: 'fulfilling', get label() { return localize('sales.salesorderlistux.label_44643f0ded75'); } },
+  { key: 'completed', get label() { return localize('sales.salesorderlistux.label_f28461bb49c8'); } },
+  { key: 'closed', get label() { return localize('sales.salesorderlistux.label_6744b4c6a9aa'); } },
 ];
 
 const TODO_STATUSES = new Set(['DRAFT', 'FINANCE_REJECTED']);

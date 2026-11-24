@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
 /**
  * SchemaFormRenderer — Schema 驱动动态表单
  * 根据 EffectiveModuleConfig 自动渲染表单字段
@@ -15,6 +16,8 @@ import LineItemsEditor from './LineItemsEditor.vue'
 import SubTableEditor from './SubTableEditor.vue'
 import AttachmentUploader from './AttachmentUploader.vue'
 import type { TableRow } from '@/types/api';
+
+const { t: localize } = useT();
 
 const props = defineProps<{
   moduleCode: string
@@ -194,7 +197,7 @@ function handleSubmit() {
     if (field.required && !isReadonly(field)) {
       const val = formData.value[field.code]
       if (val === null || val === undefined || val === '') {
-        ElMessage.warning(`${getLabel(field)} 不能为空`)
+        ElMessage.warning(localize('common.schemaformrenderer.text_b8cb2280fd71', { label: getLabel(field) }))
         return
       }
     }
@@ -273,7 +276,7 @@ watch(
                 v-if="field.type === 'string' || field.type === 'text'"
                 v-model="formData[field.code]"
                 :disabled="isReadonly(field)"
-                :placeholder="field.extra?.autoGenerate && mode === 'create' ? '保存后自动生成' : `请输入${getLabel(field)}`"
+                :placeholder="field.extra?.autoGenerate && mode === 'create' ? localize('common.schemaformrenderer.placeholder_0527a383af1e') : localize('common.schemaformrenderer.text_41f13dc233ea', { label: getLabel(field) })"
               />
 
               <!-- textarea -->
@@ -283,7 +286,7 @@ watch(
                 type="textarea"
                 :rows="3"
                 :disabled="isReadonly(field)"
-                :placeholder="`请输入${getLabel(field)}`"
+                :placeholder="localize('common.schemaformrenderer.text_41f13dc233ea', { label: getLabel(field) })"
               />
 
               <!-- decimal -->
@@ -324,7 +327,7 @@ watch(
                 type="date"
                 value-format="YYYY-MM-DD"
                 :disabled="isReadonly(field)"
-                :placeholder="`请选择${getLabel(field)}`"
+                :placeholder="localize('common.schemaformrenderer.text_196a456b688a', { label: getLabel(field) })"
                 style="width: 220px"
               />
 
@@ -335,7 +338,7 @@ watch(
                 type="datetime"
                 value-format="YYYY-MM-DD HH:mm:ss"
                 :disabled="isReadonly(field)"
-                :placeholder="`请选择${getLabel(field)}`"
+                :placeholder="localize('common.schemaformrenderer.text_196a456b688a', { label: getLabel(field) })"
                 style="width: 240px"
               />
 
@@ -346,7 +349,7 @@ watch(
                 type="textarea"
                 :rows="3"
                 :disabled="isReadonly(field)"
-                :placeholder="`请输入${getLabel(field)}`"
+                :placeholder="localize('common.schemaformrenderer.text_41f13dc233ea', { label: getLabel(field) })"
                 style="width: 100%"
               />
 
@@ -355,7 +358,7 @@ watch(
                 v-else-if="field.type === 'select'"
                 v-model="formData[field.code]"
                 :disabled="isReadonly(field)"
-                :placeholder="`请选择${getLabel(field)}`"
+                :placeholder="localize('common.schemaformrenderer.text_196a456b688a', { label: getLabel(field) })"
                 clearable
                 style="width: 220px"
               >
@@ -373,7 +376,7 @@ watch(
                 v-model="formData[field.code]"
                 :config="(field.extra?.referenceConfig as any)"
                 :disabled="isReadonly(field)"
-                :placeholder="`请选择${getLabel(field)}`"
+                :placeholder="localize('common.schemaformrenderer.text_196a456b688a', { label: getLabel(field) })"
                 @project="onTopLevelProject"
               />
 
@@ -434,16 +437,16 @@ watch(
       <!-- 底部按钮 -->
       <el-form-item v-if="mode !== 'view'" style="margin-top: 24px">
         <el-button type="primary" @click="handleSubmit">
-          {{ mode === 'create' ? '创建' : '保存' }}
+          {{ mode === 'create' ? localize('common.schemaformrenderer.text_cde2cd071d25') : localize('common.schemaformrenderer.text_a3030bf8f16d') }}
         </el-button>
-        <el-button @click="emit('cancel')">取消</el-button>
+        <el-button @click="emit('cancel')">{{ localize('common.schemaformrenderer.text_2cd0f3be8738') }}</el-button>
       </el-form-item>
     </el-form>
   </div>
 
   <div v-else style="text-align: center; padding: 60px 0; color: #909399">
     <el-icon :size="32" style="margin-bottom: 12px"><Loading /></el-icon>
-    <div>加载配置中...</div>
+    <div>{{ localize('common.schemaformrenderer.text_e91619c7f703') }}</div>
   </div>
 </template>
 

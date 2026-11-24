@@ -16,6 +16,8 @@ import {
 } from '@/utils/processTimeLimit';
 import type { ProcessTimeLimitStatus } from '@/api/processTimeLimit';
 import type { WorkflowPortDescriptor } from '@/api/processSheet';
+import { loadLocaleModule } from '@/i18n';
+import { setExplicitLocale } from '@/i18n/preferences';
 
 /** 缺口 14 工序时限面板: 断言打在发出去的请求和按钮的有无上。 */
 const state = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
@@ -117,7 +119,10 @@ describe('ProcessTimeLimitPanel', () => {
     vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setInterval', 'clearInterval'] });
     state.post.mockResolvedValue(ok({ id: 7 }));
   });
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    setExplicitLocale('zh-CN');
+  });
 
   it('这道工序没有状态: 整块不显示', async () => {
     state.get.mockResolvedValue(ok([]));
@@ -298,5 +303,34 @@ describe('ProcessTimeLimitPanel', () => {
     vm.backfillReason = 'x';
     await flushPromises();
     expect(vm.backfillDisabledReason).toBe('开始时间不能晚于现在');
+  });
+
+  it.each([
+    ['开始解冻时忘了当场登记', 0],
+    ['交接班漏登', 1],
+    ['设备或网络故障当时登记不了', 2],
+  ] as const)('it-IT submits the original reason %s', async (original, index) => {
+    await loadLocaleModule('production');
+    setExplicitLocale('it-IT');
+    state.get.mockResolvedValue(ok([status({ state: 'START_MISSING', deadlineAt: null, remainingMinutes: null })]));
+    const wrapper = mountPanel();
+    await flushPromises();
+    await wrapper.get('[data-testid="time-limit-backfill-thaw"]').trigger('click');
+    const vm = wrapper.vm as unknown as {
+      backfillAt: string;
+      backfillReason: string;
+      backfillReasons: { label: string; value: string }[];
+      submitBackfill: () => Promise<void>;
+    };
+    const option = vm.backfillReasons[index]!;
+    expect(option.label).not.toMatch(/\p{Script=Han}/u);
+    vm.backfillAt = '2026-11-04T06:00:00';
+    vm.backfillReason = option.value;
+    await vm.submitBackfill();
+    expect(state.post).toHaveBeenCalledWith('/F-1/process-time-limits/marks', expect.objectContaining({
+      backfillReason: original,
+      startedAt: '2026-11-04T06:00:00',
+    }));
+    wrapper.unmount();
   });
 });

@@ -69,13 +69,25 @@ describe('useT 读取正式 vue-i18n 实例', () => {
     setExplicitLocale('en-US');
     expect(t(BATCH_TITLE_KEY)).toBe('Production batches');
     setExplicitLocale('it-IT');
-    // 意大利语目录里没有的 key：回退到中文，而不是裸 key
-    expect(i18n.global.messages.value['it-IT']).not.toHaveProperty('production.shortage_cases_index');
-    expect(t('production.shortage_cases_index.confirmbuttontext_fac2a67ad878')).toMatch(/[一-鿿]/);
+    await loadLocaleModule('warehouse');
+    const storageZoneKey = 'warehouse.storage_locations_index.text_7541a72299e6';
+    const translations = i18n.global.getLocaleMessage('it-IT');
+    const messagesWithoutWarehouse = { ...translations };
+    delete messagesWithoutWarehouse.warehouse;
+    expect(t(storageZoneKey)).toBe('Zona di magazzino');
+    i18n.global.setLocaleMessage('it-IT', messagesWithoutWarehouse);
+    try {
+      expect(t(storageZoneKey)).toBe('储存区域');
+    } finally {
+      i18n.global.setLocaleMessage('it-IT', translations);
+    }
     expect(t('no.such.key')).toBe('no.such.key');
     expect(zh(BATCH_TITLE_KEY)).toBe('生产批次列表');
     // 含 "|" 的中文文案不能被当成复数语法截断
-    expect(t('sales.payment_requests_list.text_77827f2b8b31')).toBe('| 销售订单：');
+    const salesOrderPrefix = 'sales.payment_requests_list.text_77827f2b8b31';
+    await loadLocaleModule('sales');
+    expect(zh(salesOrderPrefix)).toBe('| 销售订单：');
+    expect(t(salesOrderPrefix)).toBe('| Ordine di vendita:');
   });
 
   it('computed 里的译文随语言切换重算，目录懒加载完成后也重算', async () => {

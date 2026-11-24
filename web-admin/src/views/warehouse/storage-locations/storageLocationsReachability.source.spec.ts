@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { sourceWithChinese } from '@/i18n-pilot/sourceForTests';
+import { sourceWithInterpolatedChinese } from '@/i18n/__tests__/sourceWithInterpolatedChinese';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -13,7 +13,7 @@ import { describe, expect, it } from 'vitest';
  * 里没有登记，只能手打 URL 才进得去（形态 B：机制在、没接上）。
  */
 const MENU = readFileSync(resolve(__dirname, '../../../components/layout/menuConfig.ts'), 'utf8');
-const PAGE = sourceWithChinese(readFileSync(resolve(__dirname, 'index.vue'), 'utf8'));
+const PAGE = sourceWithInterpolatedChinese(readFileSync(resolve(__dirname, 'index.vue'), 'utf8'));
 
 describe('仓储空间必须能被用户找到（BUG-1：上线即不可达）', () => {
   it('侧边栏仓储菜单里登记了 /warehouse/storage-locations', () => {

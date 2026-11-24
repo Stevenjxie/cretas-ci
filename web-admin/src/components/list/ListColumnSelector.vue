@@ -1,7 +1,10 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
 import { computed } from 'vue';
 import { Operation } from '@element-plus/icons-vue';
 import type { BusinessTableColumn } from './businessTableColumns';
+
+const { t: localize } = useT();
 
 const props = withDefaults(defineProps<{
   modelValue: string[];
@@ -11,7 +14,6 @@ const props = withDefaults(defineProps<{
   fixedSummary?: string;
 }>(), {
   min: 1,
-  fixedSummary: '主字段、状态和操作固定显示',
 });
 
 const emit = defineEmits<{
@@ -38,16 +40,16 @@ function optionDisabled(key: string): boolean {
   <el-popover placement="bottom-end" :width="320" trigger="click">
     <template #reference>
       <el-button :icon="Operation">
-        显示列 {{ modelValue.length }}/{{ max }}
+        {{ localize('common.listcolumnselector.text_3cb047f0e562') }} {{ modelValue.length }}/{{ max }}
       </el-button>
     </template>
     <div class="column-selector">
       <div class="column-selector__heading">
         <div>
-          <strong>选择补充列</strong>
-          <p>{{ fixedSummary }}，最多再显示 {{ max }} 项。</p>
+          <strong>{{ localize('common.listcolumnselector.text_54f12da037df') }}</strong>
+          <p>{{ fixedSummary ?? localize('common.listcolumnselector.text_862249d641ea') }}{{ localize('common.listcolumnselector.text_29739bc0ba05', { count: max }) }}</p>
         </div>
-        <el-button link type="primary" @click="emit('reset')">恢复默认</el-button>
+        <el-button link type="primary" @click="emit('reset')">{{ localize('common.listcolumnselector.text_ba2e93e73037') }}</el-button>
       </div>
       <el-checkbox-group v-model="selection" class="column-selector__options">
         <el-checkbox
@@ -60,10 +62,10 @@ function optionDisabled(key: string): boolean {
         </el-checkbox>
       </el-checkbox-group>
       <div v-if="modelValue.length >= max" class="column-selector__limit">
-        已达到 {{ max }} 项上限；请先取消一项再选择。
+        {{ localize('common.listcolumnselector.text_0af1c6b2c918', { count: max }) }}
       </div>
       <div v-else-if="modelValue.length <= min" class="column-selector__limit">
-        至少保留 {{ min }} 项补充列；订单主字段、状态和操作始终显示。
+        {{ localize('common.listcolumnselector.text_e802e2cffec3', { count: min }) }}
       </div>
     </div>
   </el-popover>

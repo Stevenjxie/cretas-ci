@@ -1,6 +1,9 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
 import { computed } from 'vue';
 import { resolveListEmpty } from '@/utils/listEmptyState';
+
+const { t: localize } = useT();
 
 /** 说明式空状态：放进 el-table / UTable 的 #empty 插槽。判定见 utils/listEmptyState.ts。 */
 const props = defineProps<{
@@ -18,8 +21,8 @@ const view = computed(() => resolveListEmpty(props));
   <div class="list-empty-explain" :data-kind="view.kind" data-testid="list-empty-explain">
     <div class="list-empty-title">{{ view.title }}</div>
     <div v-if="view.hint" class="list-empty-hint">{{ view.hint }}</div>
-    <button v-if="view.kind === 'error'" type="button" class="list-empty-action" data-testid="list-empty-retry" @click="emit('retry')">重试</button>
-    <button v-else-if="view.kind === 'filtered'" type="button" class="list-empty-action" data-testid="list-empty-clear" @click="emit('clear-filter')">清空筛选</button>
+    <button v-if="view.kind === 'error'" type="button" class="list-empty-action" data-testid="list-empty-retry" @click="emit('retry')">{{ localize('common.listemptyexplain.text_b8784c8dd563') }}</button>
+    <button v-else-if="view.kind === 'filtered'" type="button" class="list-empty-action" data-testid="list-empty-clear" @click="emit('clear-filter')">{{ localize('common.listemptyexplain.text_d62e64a05006') }}</button>
   </div>
 </template>
 

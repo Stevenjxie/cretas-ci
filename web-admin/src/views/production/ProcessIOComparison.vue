@@ -117,11 +117,11 @@ function balanceTagType(level: BalanceRow['level']): string {
 }
 
 function balanceLabel(row: BalanceRow): string {
-  if (row.level === 'BALANCED') return '已对平';
-  if (row.level === 'WARN') return '差额偏大';
-  if (row.level === 'RED') return '差额过大';
-  if (row.level === 'UNIT_INCOMPARABLE') return '单位不可比';
-  return '未登记投入';
+  if (row.level === 'BALANCED') return t('production.processiocomparison.text_f86ebc42649d');
+  if (row.level === 'WARN') return t('production.processiocomparison.text_100218b43ad5');
+  if (row.level === 'RED') return t('production.processiocomparison.text_115ff907accf');
+  if (row.level === 'UNIT_INCOMPARABLE') return t('production.processiocomparison.text_aa19a3ff75a0');
+  return t('production.processiocomparison.text_1f071845c0a2');
 }
 
 function fmtQty(v: number | null, unit: string | null): string {
@@ -226,19 +226,19 @@ function handleReset() {
       <template #header>
         <div class="card-header">
           <div class="header-left">
-            <span class="page-title">工序级投入产出对比</span>
-            <span class="data-count">共 {{ tableData.length }} 个工序</span>
+            <span class="page-title">{{ t('production.processiocomparison.text_fd19bc2a7f6f') }}</span>
+            <span class="data-count">{{ t('production.processiocomparison.step_count_4d0ee9179aa7', { count: tableData.length }) }}</span>
           </div>
           <div class="header-right">
             <el-date-picker
               v-model="dateRange"
               type="daterange"
-              range-separator="至"
-              start-placeholder="报工开始日期"
-              end-placeholder="报工结束日期"
+              :range-separator="t('production.processiocomparison.range_separator_65edbf9f1c67')"
+              :start-placeholder="t('production.processiocomparison.start_placeholder_e83fe56f47b1')"
+              :end-placeholder="t('production.processiocomparison.end_placeholder_100ee69cd9ca')"
               value-format="YYYY-MM-DD"
               style="width: 280px"
-              title="按 YIELD 报工日期筛选"
+              :title="t('production.processiocomparison.title_3e145543d8a2')"
               @change="handleSearch"
             />
           </div>
@@ -246,33 +246,33 @@ function handleReset() {
       </template>
 
       <el-tabs v-model="activeTab" @tab-change="onTabChange">
-      <el-tab-pane label="工序汇总" name="summary">
+      <el-tab-pane :label="t('production.processiocomparison.label_336886e4ab8a')" name="summary">
       <!-- KPI Row -->
       <div class="kpi-row">
         <el-card shadow="hover" class="kpi-card">
           <div class="kpi-value" data-testid="kpi-process-count">
-            {{ kpi.processCount }} 道<span class="kpi-count-detail">（{{ kpi.comparableCount }} 道可计算）</span>
+            {{ kpi.processCount }} {{ t('production.processiocomparison.text_00a9d5bd97c2') }}<span class="kpi-count-detail">（{{ kpi.comparableCount }} {{ t('production.processiocomparison.text_fa5a3e37c963') }}</span>
           </div>
-          <div class="kpi-label">工序数量</div>
+          <div class="kpi-label">{{ t('production.processiocomparison.text_b92c9313fbcb') }}</div>
         </el-card>
         <el-card shadow="hover" class="kpi-card">
           <div class="kpi-value" data-testid="kpi-avg-conversion"
             :style="{ color: kpi.avgConversion == null ? 'var(--cs-muted)' : getConversionColor(kpi.avgConversion) }">
             {{ kpi.avgConversion == null ? '—' : `${kpi.avgConversion}%` }}
           </div>
-          <div class="kpi-label">平均转化率</div>
+          <div class="kpi-label">{{ t('production.processiocomparison.text_bb0c2309fe67') }}</div>
           <div class="kpi-note" data-testid="kpi-scope-note">{{ kpiScopeNote }}</div>
         </el-card>
         <el-card shadow="hover" class="kpi-card">
           <div class="kpi-value" :style="{ color: kpi.avgWastage == null ? 'var(--cs-muted)' : 'var(--cs-warning)' }">
             {{ kpi.avgWastage == null ? '—' : `${kpi.avgWastage}%` }}
           </div>
-          <div class="kpi-label">平均损耗率</div>
+          <div class="kpi-label">{{ t('production.processiocomparison.text_89939dd36217') }}</div>
           <div class="kpi-note">{{ kpiScopeNote }}</div>
         </el-card>
         <el-card shadow="hover" class="kpi-card">
           <div class="kpi-value" style="color: var(--cs-danger)">{{ kpi.lowEfficiencyCount }}</div>
-          <div class="kpi-label">低效工序数 (&lt;80%)</div>
+          <div class="kpi-label">{{ t('production.processiocomparison.text_eed4bf667a9c') }}</div>
         </el-card>
       </div>
 
@@ -280,7 +280,7 @@ function handleReset() {
       <div class="search-bar">
         <el-select
           v-model="selectedProduct"
-          placeholder="按产品筛选"
+          :placeholder="t('production.processiocomparison.placeholder_62a325c97f14')"
           clearable
           style="width: 220px"
           @change="handleSearch"
@@ -292,41 +292,41 @@ function handleReset() {
             :value="item.id"
           />
         </el-select>
-        <el-button type="primary" :icon="Search" @click="handleSearch">搜索</el-button>
-        <el-button :icon="Refresh" @click="handleReset">重置</el-button>
+        <el-button type="primary" :icon="Search" @click="handleSearch">{{ t('production.processiocomparison.text_44ce7ae909bb') }}</el-button>
+        <el-button :icon="Refresh" @click="handleReset">{{ t('production.processiocomparison.text_cb5d682bac3d') }}</el-button>
       </div>
 
       <!-- Main Table -->
       <el-table
         :data="tableData"
         v-loading="loading"
-        empty-text="本期暂无可显示的工序"
+        :empty-text="t('production.processiocomparison.empty_text_8fad63e27afb')"
         stripe
         border
         style="width: 100%"
       >
-        <el-table-column label="工序名称" min-width="150" show-overflow-tooltip>
+        <el-table-column :label="t('production.processiocomparison.label_b2d4837fbf2c')" min-width="150" show-overflow-tooltip>
           <template #default="{ row }">
             <span>{{ row.processName }}</span>
             <el-tag v-if="(row.stageRecordCount ?? 0) > 0" size="small" type="info" class="ml-1" data-testid="stage-record-source">
-              含 {{ row.stageRecordCount }} 条加工环节记录
+              {{ t('production.processiocomparison.stage_count_535180795be0', { count: row.stageRecordCount }) }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="投入量" width="150" align="right">
+        <el-table-column :label="t('production.processiocomparison.label_fda1fc944c20')" width="150" align="right">
           <template #default="{ row }">
             {{ row.inputRecordCount === 0 ? '—' : formatQuantity(row.inputQuantity, displayProcessUnit(row.inputUnit)) }}
           </template>
         </el-table-column>
-        <el-table-column label="产出量" width="150" align="right">
+        <el-table-column :label="t('production.processiocomparison.label_4d19b5c73a0f')" width="150" align="right">
           <template #default="{ row }">
             {{ row.outputRecordCount === 0 ? '—' : formatQuantity(row.outputQuantity, displayProcessUnit(row.outputUnit)) }}
           </template>
         </el-table-column>
-        <el-table-column label="转化率" min-width="210" align="center">
+        <el-table-column :label="t('production.processiocomparison.label_2acef1aa3345')" min-width="210" align="center">
           <template #default="{ row }">
             <div v-if="!canCalculate(row)" class="incomparable">
-              <span>无法计算</span>
+              <span>{{ t('production.processiocomparison.text_aa524057ccca') }}</span>
               <div>{{ calculationNote(row) }}</div>
             </div>
             <el-tag v-else :type="getConversionTagType(row.conversionRate)" size="small" effect="light">
@@ -334,7 +334,7 @@ function handleReset() {
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="损耗率" width="160" align="center">
+        <el-table-column :label="t('production.processiocomparison.label_95c52b9d8ede')" width="160" align="center">
           <template #default="{ row }">
             <span v-if="!canCalculate(row) || row.wastageRate == null">—</span>
             <el-tag v-else :type="getWastageTagType(row.wastageRate)" size="small" effect="light">
@@ -342,32 +342,32 @@ function handleReset() {
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="转化率进度" min-width="180">
+        <el-table-column :label="t('production.processiocomparison.label_f5b843d4c9cf')" min-width="180">
           <template #default="{ row }">
             <span v-if="!canCalculate(row)">—</span>
             <el-progress v-else :percentage="Math.min(row.conversionRate, 100)"
               :color="getConversionColor(row.conversionRate)" :stroke-width="10" :show-text="false" />
           </template>
         </el-table-column>
-        <el-table-column prop="batchCount" label="任务数" width="90" align="center" />
+        <el-table-column prop="batchCount" :label="t('production.processiocomparison.label_3a4078aa4cc1')" width="90" align="center" />
       </el-table>
 
       <!-- Legend -->
       <div class="rate-legend">
         <span class="legend-item">
           <span class="legend-dot success" />
-          &ge;90% 优良
+          {{ t('production.processiocomparison.text_d878ab2ad4b7') }}
         </span>
         <span class="legend-item">
           <span class="legend-dot warning" />
-          80%-90% 一般
+          {{ t('production.processiocomparison.text_7ce9b2e631dc') }}
         </span>
         <span class="legend-item">
           <span class="legend-dot danger" />
-          &lt;80% 需改进
+          {{ t('production.processiocomparison.text_193f95daf158') }}
         </span>
         <span class="legend-item">
-          平均转化率和损耗率仅统计可计算的工序
+          {{ t('production.processiocomparison.text_9c7862cb5f04') }}
         </span>
         <span class="legend-item">
           {{ t('quality.processChecks.redirectLead') }}
@@ -379,56 +379,55 @@ function handleReset() {
       </div>
       </el-tab-pane>
 
-      <el-tab-pane label="物料平衡表" name="balance">
+      <el-tab-pane :label="t('production.processiocomparison.label_0bccefd7cf1f')" name="balance">
         <div class="search-bar">
           <el-date-picker
             v-model="balanceDate"
             type="date"
             value-format="YYYY-MM-DD"
-            placeholder="报工日期"
+            :placeholder="t('production.processiocomparison.placeholder_194f14b5bc2b')"
             :clearable="false"
             data-testid="balance-date"
             @change="loadBalance"
           />
-          <el-button type="primary" :icon="Refresh" @click="loadBalance">刷新</el-button>
+          <el-button type="primary" :icon="Refresh" @click="loadBalance">{{ t('production.processiocomparison.text_aee887434131') }}</el-button>
           <span class="balance-hint">
-            投入 = 主产出 + 副产 + 已确认损耗(含留样) + 未解释差额;
-            未解释差额占投入 &gt;{{ balance.warnPct }}% 标黄, &gt;{{ balance.redPct }}% 标红
+            {{ t('production.processiocomparison.balance_formula_13a7b9fc72a3', { warn: balance.warnPct, red: balance.redPct }) }}
           </span>
         </div>
         <div v-loading="balanceLoading" data-testid="balance-tables">
           <el-empty v-if="!balanceLoading && balance.plans.length === 0"
-            description="这一天没有工序报工 — 换个日期试试" />
+            :description="t('production.processiocomparison.description_f8c84eb51729')" />
           <div v-for="plan in balance.plans" :key="plan.planId ?? 'none'" class="balance-plan">
             <div class="balance-plan-title">
-              {{ plan.productName ?? '未关联产品' }}
-              <span class="balance-plan-sub">计划 {{ plan.planNumber ?? '—' }} · 批次 {{ plan.batchNumbers.join('、') || '—' }}</span>
+              {{ plan.productName ?? t('production.processiocomparison.text_2f97da57eb51') }}
+              <span class="balance-plan-sub">{{ t('production.processiocomparison.plan_batches_6a522feb4abf', { plan: plan.planNumber ?? '—', batches: plan.batchNumbers.join('、') || '—' }) }}</span>
             </div>
             <el-table :data="plan.rows" border stripe style="width: 100%">
-              <el-table-column label="工序" min-width="120">
+              <el-table-column :label="t('production.processiocomparison.label_648cd106a0b7')" min-width="120">
                 <template #default="{ row }">
                   <span data-testid="balance-process-name">{{ balanceProcessLabel(row.processName, row.processOrder) }}</span>
                 </template>
               </el-table-column>
-              <el-table-column label="投入" width="120" align="right">
+              <el-table-column :label="t('production.processiocomparison.label_21477bfd41fb')" width="120" align="right">
                 <template #default="{ row }">{{ fmtQty(row.input, row.unit) }}</template>
               </el-table-column>
-              <el-table-column label="主产出" width="120" align="right">
+              <el-table-column :label="t('production.processiocomparison.label_bf158972cca2')" width="120" align="right">
                 <template #default="{ row }">{{ fmtQty(row.output, row.unit) }}</template>
               </el-table-column>
-              <el-table-column label="副产" width="110" align="right">
+              <el-table-column :label="t('production.processiocomparison.label_45102696658e')" width="110" align="right">
                 <template #default="{ row }">{{ fmtQty(row.byproducts, row.unit) }}</template>
               </el-table-column>
-              <el-table-column label="已确认损耗" width="120" align="right">
+              <el-table-column :label="t('production.processiocomparison.label_f8b10d1c5c61')" width="120" align="right">
                 <template #default="{ row }">{{ fmtQty(row.confirmedLoss, row.unit) }}</template>
               </el-table-column>
-              <el-table-column label="未解释差额" width="130" align="right">
+              <el-table-column :label="t('production.processiocomparison.label_fff54dd956a5')" width="130" align="right">
                 <template #default="{ row }">{{ fmtQty(row.unexplained, row.unit) }}</template>
               </el-table-column>
-              <el-table-column label="占投入" width="90" align="center">
+              <el-table-column :label="t('production.processiocomparison.label_cefa1f74e646')" width="90" align="center">
                 <template #default="{ row }">{{ row.unexplainedPct == null ? '—' : row.unexplainedPct + '%' }}</template>
               </el-table-column>
-              <el-table-column label="状态" min-width="150" align="center">
+              <el-table-column :label="t('production.processiocomparison.label_6320b4a8722a')" min-width="150" align="center">
                 <template #default="{ row }">
                   <el-tag :type="balanceTagType(row.level)" size="small" effect="light"
                     :data-testid="'balance-level-' + row.level">{{ balanceLabel(row) }}</el-tag>

@@ -8,6 +8,8 @@
  */
 import { flushPromises, shallowMount } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { loadLocaleModule } from '@/i18n';
+import { setExplicitLocale } from '@/i18n/preferences';
 
 const harness = vi.hoisted(() => ({
   get: vi.fn(),
@@ -68,6 +70,7 @@ interface Vm {
   rejectChoice: string;
   rejectOther: string;
   rejectInvalid: boolean;
+  rejectReasons: { label: string; value: string }[];
   openReject: (row: typeof ROW) => void;
   submitReject: () => Promise<void>;
   handleApprove: (row: typeof ROW) => Promise<void>;
@@ -83,6 +86,7 @@ async function mountPage() {
 }
 
 beforeEach(() => {
+  setExplicitLocale('zh-CN');
   harness.get.mockReset().mockResolvedValue({
     success: true,
     data: { content: [ROW], totalElements: 1, totalPages: 1 },
@@ -94,6 +98,37 @@ beforeEach(() => {
 });
 
 describe('BOM 调价建议页 (D-S5-09)', () => {
+  it.each([
+    [0, '供应商临时涨价，预计下批回落'],
+    [1, '收货单价录入有误'],
+    [2, '暂不调整配方标准成本'],
+  ])('it-IT 的标准原因 %i 保留中文请求值', async (index, original) => {
+    await loadLocaleModule('production');
+    setExplicitLocale('it-IT');
+    harness.levels.approval_bom_price_adjustment = 'rw';
+    const vm = await mountPage();
+    vm.openReject(ROW);
+    const option = vm.rejectReasons[index];
+    expect(option.label).not.toMatch(/\p{Script=Han}/u);
+    vm.rejectChoice = option.value;
+    await vm.submitReject();
+    expect(harness.post).toHaveBeenCalledWith('/F006/bom/price-adjustments/7/reject', { reason: original });
+  });
+
+  it('it-IT 的其他选项提交自填原因', async () => {
+    await loadLocaleModule('production');
+    setExplicitLocale('it-IT');
+    harness.levels.approval_bom_price_adjustment = 'rw';
+    const vm = await mountPage();
+    vm.openReject(ROW);
+    const option = vm.rejectReasons[3];
+    expect(option.label).toBe('Altro');
+    vm.rejectChoice = option.value;
+    vm.rejectOther = '供应商已重新确认报价';
+    await vm.submitReject();
+    expect(harness.post).toHaveBeenCalledWith('/F006/bom/price-adjustments/7/reject', { reason: '供应商已重新确认报价' });
+  });
+
   it('加载时按「待审批」查本厂的建议', async () => {
     const vm = await mountPage();
     expect(harness.get).toHaveBeenCalledWith('/F006/bom/price-adjustments', {

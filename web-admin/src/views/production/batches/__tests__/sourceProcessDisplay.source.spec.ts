@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { sourceWithChinese } from '@/i18n-pilot/sourceForTests';
+import { useT } from '@/i18n-pilot/useT';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -50,7 +51,9 @@ describe('生产批次「来源工序」列', () => {
 
     it('⛔ 解析不出时只显示「第N道」, 不编造名字也不回落到码', () => {
         const column = source.match(/label="来源工序"[\s\S]*?<\/el-table-column>/)?.[0] ?? '';
-        expect(column).toContain('第${row.sourceProcessOrder}道');
+        const sourceOrder = column.match(/t\('([^']+)', \{ value1: String\(row\.sourceProcessOrder\) \}\)/)?.[1];
+        expect(sourceOrder).toBeDefined();
+        expect(useT().zh(sourceOrder!, { value1: 2 })).toBe('第2道');
         expect(column).not.toContain('未知工序');
         // 反向断言: 不许「解析不出就退回码」——那等于没改
         expect(column).not.toContain('sourceProcessName || row.sourceProcessCode');

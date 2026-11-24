@@ -1,3 +1,6 @@
+import { useT } from '@/i18n-pilot/useT';
+const { t: localize } = useT();
+
 /**
  * 新建采购订单弹窗里「该供应商的原料」下拉的空态判定。
  *
@@ -62,7 +65,7 @@ export function resolveMaterialDropdownEmpty(
   if (!input.hasSupplier) {
     return {
       state: 'no-supplier',
-      text: '请先选择供应商',
+      text: localize('procurement.materialdropdownemptystate.text_7770f60ed80a'),
       // 供应商下拉就在同一行左边，用户一眼看得到 ⇒ 不需要额外指路。
       showConfigureAction: false,
       suggestSearchTips: false,
@@ -76,7 +79,7 @@ export function resolveMaterialDropdownEmpty(
     return {
       state: 'supplier-has-none',
       // ⛔ 刻意短：完整说明在上方那个全宽 alert 里，这里只做指认 + 动作。
-      text: '该供应商还没有配可采购的原料',
+      text: localize('procurement.materialdropdownemptystate.text_a18b5c7f814f'),
       showConfigureAction: true,
       suggestSearchTips: false,
     };
@@ -86,7 +89,7 @@ export function resolveMaterialDropdownEmpty(
     state: 'no-match',
     // ⚠️ 这里**有**东西可搜，所以搜索建议是成立的；同时保留「可能压根没配」这条,
     // 因为 owner 撞到的正是这一种 —— 供应商有原料, 只是要买的那个没配。
-    text: '没找到匹配的原料',
+    text: localize('procurement.materialdropdownemptystate.text_8816c7d92277'),
     showConfigureAction: true,
     suggestSearchTips: true,
   };

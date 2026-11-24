@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 import { computed } from 'vue';
 import { Plus, Delete } from '@element-plus/icons-vue';
 import type { LaborSegment } from '@/api/processSheet';
@@ -86,7 +88,7 @@ function removeRow(index: number) {
 <template>
   <div>
     <el-table :data="modelValue" size="small" border style="width:100%">
-      <el-table-column label="开始时间" width="145">
+      <el-table-column :label="t('production.work_hours_table.label_6a9906c79f26')" width="145">
         <template #default="{ row, $index }">
           <el-time-select
             :model-value="row.startTime"
@@ -94,12 +96,12 @@ function removeRow(index: number) {
             start="00:00"
             step="00:15"
             end="23:45"
-            placeholder="开始"
+            :placeholder="t('production.work_hours_table.placeholder_d2bb025a2e51')"
             style="width:125px"
           />
         </template>
       </el-table-column>
-      <el-table-column label="结束时间" width="180">
+      <el-table-column :label="t('production.work_hours_table.label_f50276449943')" width="180">
         <template #default="{ row, $index }">
           <div style="display:flex;align-items:center;gap:6px">
             <el-time-select
@@ -108,14 +110,14 @@ function removeRow(index: number) {
               start="00:00"
               step="00:15"
               end="23:45"
-              placeholder="结束"
+              :placeholder="t('production.work_hours_table.placeholder_c7b24e7997e9')"
               style="width:125px"
             />
-            <el-tag v-if="crossesMidnight(row)" size="small" type="warning">次日</el-tag>
+            <el-tag v-if="crossesMidnight(row)" size="small" type="warning">{{ t('production.work_hours_table.text_ed30362cba89') }}</el-tag>
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="人数" width="120">
+      <el-table-column :label="t('production.work_hours_table.label_389485a87c70')" width="120">
         <template #default="{ row, $index }">
           <el-input-number
             :model-value="row.workerCount"
@@ -127,10 +129,10 @@ function removeRow(index: number) {
           />
         </template>
       </el-table-column>
-      <el-table-column label="时长" width="90" align="right">
+      <el-table-column :label="t('production.work_hours_table.label_04a95e0654d3')" width="90" align="right">
         <template #default="{ row }">{{ segmentDurationHours(row).toFixed(2) }} h</template>
       </el-table-column>
-      <el-table-column label="人工工时" width="100" align="right">
+      <el-table-column :label="t('production.work_hours_table.label_3d1081af982b')" width="100" align="right">
         <template #default="{ row }">
           {{ (segmentDurationHours(row) * (row.workerCount || 0)).toFixed(2) }} h
         </template>
@@ -143,9 +145,9 @@ function removeRow(index: number) {
     </el-table>
 
     <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px">
-      <el-button size="small" :icon="Plus" @click="addRow">+ 工时段</el-button>
+      <el-button size="small" :icon="Plus" @click="addRow">{{ t('production.work_hours_table.text_2bf1af65c67b') }}</el-button>
       <span style="font-size:12px;color:var(--cs-muted)">
-        合计时长 <b>{{ elapsedHours.toFixed(2) }} h</b> · 人工工时 <b>{{ personHours.toFixed(2) }} h</b>
+        {{ t('production.work_hours_table.copy_25841e11e2a3') }} <b>{{ elapsedHours.toFixed(2) }} h</b> {{ t('production.work_hours_table.copy_09494e0663a3') }} <b>{{ personHours.toFixed(2) }} h</b>
       </span>
     </div>
   </div>

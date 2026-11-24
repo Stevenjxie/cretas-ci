@@ -1,3 +1,7 @@
+import { useT } from '@/i18n-pilot/useT';
+
+const { t } = useT();
+
 /**
  * 「核对结单」原料领用展示文案 —— 缺陷 48。
  *
@@ -20,7 +24,7 @@ export interface RawConsumptionDisplayLine {
 }
 
 /** 批次号缺失时的占位文案 —— 唯一允许出现在展示层的兜底。 */
-export const RAW_BATCH_NUMBER_PENDING_LABEL = '（批次号待加载）';
+export const RAW_BATCH_NUMBER_PENDING_LABEL = t('production.settlementrawbatchdisplay.text_968287cf4b99');
 
 /**
  * 结单摘要行的展示文案：`批次号 · 物料名`；批次号不在时给出诚实占位，

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 /**
  * 缺口 03 回料比例上限: 正式报工被后端以 REWORK_RATIO_REASON_REQUIRED 拦下时, 让用户选超限原因再重提。
  *
@@ -47,39 +49,39 @@ defineExpose({ collect });
 <template>
   <el-dialog
     v-model="visible"
-    :title="`回料超过上限 — ${title}`"
+    :title="t('production.rework_ratio_reason_dialog.text_2d4d1fb8d946', { value1: String(title) })"
     width="520px"
     :close-on-click-modal="false"
     @close="resolver && finish(null)"
   >
     <p class="lead" data-testid="rework-ratio-message">{{ message }}</p>
-    <p class="hint">请先核对回料投入量。确实要这样投的，选一个原因，原因会随这次报工记录下来。</p>
+    <p class="hint">{{ t('production.rework_ratio_reason_dialog.text_c3125f576bd3') }}</p>
     <el-form label-position="top">
-      <el-form-item label="超限原因" required>
+      <el-form-item :label="t('production.rework_ratio_reason_dialog.label_e615b449e121')" required>
         <el-select
           v-model="reason"
-          placeholder="选择原因"
+          :placeholder="t('production.rework_ratio_reason_dialog.placeholder_a33e22b19254')"
           style="width: 260px"
           data-testid="rework-ratio-reason"
         >
           <el-option v-for="r in REWORK_REASONS" :key="r" :label="r" :value="r" />
         </el-select>
       </el-form-item>
-      <el-form-item v-if="reason === REWORK_REASON_OTHER" label="请写明原因" required>
+      <el-form-item v-if="reason === REWORK_REASON_OTHER" :label="t('production.rework_ratio_reason_dialog.label_ac21602dca15')" required>
         <el-input
           v-model="note"
           maxlength="200"
           show-word-limit
-          placeholder="为什么回料占比超过上限"
+          :placeholder="t('production.rework_ratio_reason_dialog.placeholder_510c2683ebe5')"
           data-testid="rework-ratio-note"
         />
       </el-form-item>
     </el-form>
     <template #footer>
       <span v-if="blockReason" class="disabled-reason">{{ blockReason }}</span>
-      <el-button @click="finish(null)">返回修改</el-button>
+      <el-button @click="finish(null)">{{ t('production.rework_ratio_reason_dialog.text_3160fc9159f0') }}</el-button>
       <el-button type="primary" :disabled="!!blockReason" data-testid="rework-ratio-confirm" @click="confirm">
-        按此原因继续报工
+        {{ t('production.rework_ratio_reason_dialog.text_b87d77667fa4') }}
       </el-button>
     </template>
   </el-dialog>

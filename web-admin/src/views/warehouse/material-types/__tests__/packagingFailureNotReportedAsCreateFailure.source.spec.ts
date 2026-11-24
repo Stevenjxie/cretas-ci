@@ -1,10 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { sourceWithInterpolatedChinese } from '@/i18n/__tests__/sourceWithInterpolatedChinese';
 
-const source = readFileSync(
+const source = sourceWithInterpolatedChinese(readFileSync(
   resolve(process.cwd(), 'src/views/warehouse/material-types/list.vue'), 'utf8',
-);
+));
 
 /**
  * 测试同学 2026-08-10 报的「新建辅料SKU副产提示失败，但新建成功」。

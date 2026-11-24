@@ -133,7 +133,7 @@ function handlePageChange(page: number) {
 // ⇒ 取值域改为从 FactoryUserRole 枚举派生的单一副本, 由
 //   `src/constants/__tests__/factoryUserRoleDictionary.spec.ts` 钉住「两份一致」。
 //   ⛔ 不要在本文件里再抄一份角色表 —— 那道闸会红。
-const roleOptions = factoryUserRoleOptions();
+const roleOptions = computed(factoryUserRoleOptions);
 
 /**
  * 编辑弹窗的下拉 = 可选角色 + **这个账号的当前角色**(哪怕它已不可选)。
@@ -144,8 +144,8 @@ const roleOptions = factoryUserRoleOptions();
  */
 const editRoleOptions = computed(() => {
   const current = editForm.roleCode;
-  if (!current || roleOptions.some(o => o.value === current)) return roleOptions;
-  return [...roleOptions, { value: current, label: getRoleText(current) }];
+  if (!current || roleOptions.value.some(o => o.value === current)) return roleOptions.value;
+  return [...roleOptions.value, { value: current, label: getRoleText(current) }];
 });
 
 // 中文走 ROLE_LABELS (角色中文的单一来源), ⛔ 不在本页另抄一份。

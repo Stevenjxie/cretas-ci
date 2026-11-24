@@ -52,6 +52,7 @@ import AiPurchasePage from './index.vue';
 import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import { menuConfig } from '@/components/layout/menuConfig';
 import router from '@/router';
+import { i18n, loadLocaleModule } from '@/i18n';
 
 const stubs = {
   ...nuxtPilotStubs,
@@ -86,6 +87,27 @@ describe('AI controlled purchase page', () => {
     statusMock.mockResolvedValue({ grantId: 'preview-7', state: 'PENDING', version: 3 });
     revokeMock.mockResolvedValue({ grantId: 'preview-7', state: 'REVOKED', version: 4 });
     timerStatusMock.mockReset().mockResolvedValue(null);
+  });
+
+  it.each([
+    ['en-US', 'Controlled AI procurement'],
+    ['it-IT', 'Acquisti con AI soggetti ad autorizzazione'],
+  ] as const)('renders the controlled purchase page in %s', async (locale, heading) => {
+    await loadLocaleModule('procurement');
+    i18n.global.locale.value = locale;
+    getMock.mockImplementation(async (url: string) => ({
+      success: true,
+      data: url.includes('suppliers') ? [{ id: 's1', name: 'Supplier A' }] : [{ id: 'm1', name: 'Pork belly' }],
+    }));
+    const wrapper = mount(AiPurchasePage, { global: { stubs } });
+    try {
+      await flushPromises();
+      expect(wrapper.text()).toContain(heading);
+      expect(wrapper.text()).not.toMatch(/\p{Script=Han}/u);
+    } finally {
+      wrapper.unmount();
+      i18n.global.locale.value = 'zh-CN';
+    }
   });
 
   it.each([

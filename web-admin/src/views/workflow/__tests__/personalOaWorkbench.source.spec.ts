@@ -1,6 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { setExplicitLocale } from '@/i18n/preferences';
+import { enumLabel } from '@/utils/enumDisplay';
+
+afterEach(() => setExplicitLocale());
 
 function source(path: string): string {
   return readFileSync(resolve(process.cwd(), path), 'utf8');
@@ -66,11 +70,13 @@ describe('personal OA workbench contract', () => {
   });
 
   it('renders pending business identity, approver roles and local time without internal-code leakage', () => {
-    const enumDisplay = source('src/utils/enumDisplay.ts');
     const nodeLabel = source('src/views/workflow/nodeLabel.ts');
-    expect(enumDisplay).toContain("SALES_ORDER: '销售订单'");
-    expect(enumDisplay).toContain("PURCHASE_ORDER: '采购订单'");
-    expect(enumDisplay).toContain("finance_manager: '财务主管'");
+    setExplicitLocale('zh-CN');
+    expect(enumLabel('SALES_ORDER')).toBe('销售订单');
+    expect(enumLabel('PURCHASE_ORDER')).toBe('采购订单');
+    expect(enumLabel('finance_manager')).toBe('财务主管');
+    expect(pending).toContain("import { enumLabel } from '@/utils/enumDisplay'");
+    expect(pending).toContain('{{ row.moduleLabel || enumLabel(row.moduleCode, MODULE_LABELS) }}');
     expect(pending).toContain("import { formatDateTime } from '@/utils/dateFormat'");
     expect(pending).toContain('{{ formatDateTime(row.initiatedAt) }}');
 
@@ -81,12 +87,22 @@ describe('personal OA workbench contract', () => {
      * 变成了 approverHint()。断言因此变红, 但**行为并没有退化**。
      *
      * 形态 C‴: 断言好好地守着一个我们现在判定为冗余的行为。⇒ 抬到守**性质**:
-     * 「审批角色仍然被读取, 且经过 enumLabel 翻成中文」。
+     * 「审批角色仍然被读取, 且经过枚举字典翻译」。
      */
     expect(pending).toContain('currentNodeText(row)');
     expect(pending).toContain('approverHint(row)');
     expect(nodeLabel).toContain('row.approverRoles');
     expect(nodeLabel).toMatch(/approverRoles[\s\S]{0,160}enumLabel/);
+  });
+
+  it.each([
+    ['en-US', 'Sales order'],
+    ['it-IT', 'Ordine di vendita'],
+  ] as const)('uses the %s catalog for pending business identity', (locale, label) => {
+    setExplicitLocale(locale);
+    const salesOrderLabel = enumLabel('SALES_ORDER');
+    expect(salesOrderLabel).toBe(label);
+    expect(salesOrderLabel).not.toMatch(/\p{Script=Han}/u);
   });
 
   /**

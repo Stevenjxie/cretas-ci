@@ -1,3 +1,5 @@
+import { useT } from '@/i18n-pilot/useT';
+
 /**
  * 业务 catch 块统一错误处理辅助
  *
@@ -11,6 +13,8 @@
  */
 import { ElMessage } from 'element-plus';
 import { ApiError } from '@/types/api';
+
+const { t } = useT();
 
 /**
  * catch 块统一处理 — 有 status 说明 interceptor 已显示服务端消息, 不重复 toast.
@@ -37,7 +41,7 @@ export function handleCatchError(e: unknown, fallbackMsg: string): void {
  * @param fallback fallback message when error has no .message
  * @returns the error message or fallback
  */
-export function getErrorMessage(e: unknown, fallback = '未知错误'): string {
+export function getErrorMessage(e: unknown, fallback = t('common.errortoast.text_13a46616e16f')): string {
   if (e instanceof Error) return e.message;
   if (typeof e === 'string') return e;
   if (e && typeof e === 'object' && 'message' in e) {

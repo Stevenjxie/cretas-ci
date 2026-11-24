@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { useT } from '@/i18n-pilot/useT';
 
 const strip = (src: string) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
 const list = strip(readFileSync(resolve(process.cwd(), 'src/views/production/plans/list.vue'), 'utf8'));
@@ -20,7 +21,10 @@ describe('生产计划列表: 固定版本路线回落读取', () => {
   it('未在启用候选中命中固定版本时调用 findPinnedWorkflow, 且在报错文案之前', () => {
     const fn = list.slice(list.indexOf('async function ensureRowWorkflowPreview'));
     const callAt = fn.indexOf('findPinnedWorkflow(factoryId.value, selectedWorkflowId, selectedWorkflowVersion)');
-    const errorAt = fn.indexOf('未读取到计划固定的工序路线');
+    const error = fn.match(/t\('([^']+)', \{ value1: String\(selectedWorkflowVersion\) \}\)/);
+    expect(error).not.toBeNull();
+    expect(useT().zh(error![1]!, { value1: 7 })).toBe('未读取到计划固定的工序路线 v7');
+    const errorAt = error!.index!;
     expect(callAt).toBeGreaterThan(-1);
     expect(errorAt).toBeGreaterThan(callAt);
   });

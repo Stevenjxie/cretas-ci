@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
 /**
  * AttachmentUploader — 附件上传组件
  * 支持单文件 / 多文件上传，使用 el-upload
@@ -7,6 +8,8 @@ import { ref, computed } from 'vue'
 import { ElMessage } from 'element-plus'
 import type { UploadProps, UploadFile, UploadRawFile } from 'element-plus'
 import { Upload } from '@element-plus/icons-vue'
+
+const { t: localize } = useT();
 
 const props = defineProps<{
   modelValue: string | string[]
@@ -62,7 +65,7 @@ function formatSize(bytes: number): string {
 const beforeUpload: UploadProps['beforeUpload'] = (rawFile: UploadRawFile) => {
   const maxMB = props.maxSize ?? 10
   if (rawFile.size > maxMB * 1024 * 1024) {
-    ElMessage.error(`文件大小不能超过 ${maxMB}MB`)
+    ElMessage.error(localize('common.attachmentuploader.text_3c9b8bf39981', { max: maxMB }))
     return false
   }
   return true
@@ -79,7 +82,7 @@ const onSuccess: UploadProps['onSuccess'] = (response: unknown, uploadFile: Uplo
   }
 
   if (!url) {
-    ElMessage.error('上传失败：服务器未返回文件地址')
+    ElMessage.error(localize('common.attachmentuploader.text_0906f4751bbe'))
     return
   }
 
@@ -108,7 +111,7 @@ const onRemove: UploadProps['onRemove'] = (_uploadFile: UploadFile, uploadFiles:
 }
 
 const onError: UploadProps['onError'] = () => {
-  ElMessage.error('上传失败，请重试')
+  ElMessage.error(localize('common.attachmentuploader.text_9a5fc6f32695'))
 }
 </script>
 
@@ -128,12 +131,12 @@ const onError: UploadProps['onError'] = () => {
       :on-error="onError"
       list-type="text"
     >
-      <el-button v-if="!readonly" size="small" :icon="Upload">点击上传</el-button>
+      <el-button v-if="!readonly" size="small" :icon="Upload">{{ localize('common.attachmentuploader.text_61058d5170cd') }}</el-button>
       <template #tip>
         <div v-if="!readonly" class="el-upload__tip">
-          <span v-if="accept">支持格式: {{ accept }}，</span>
-          <span>最大 {{ maxSize ?? 10 }}MB</span>
-          <span v-if="isMultiple">，最多 {{ maxCount }} 个文件</span>
+          <span v-if="accept">{{ localize('common.attachmentuploader.text_2ae1880b2ade', { formats: accept }) }}</span>
+          <span>{{ localize('common.attachmentuploader.text_93a963efaede', { size: maxSize ?? 10 }) }}</span>
+          <span v-if="isMultiple">{{ localize('common.attachmentuploader.text_9659b49d211b', { count: maxCount }) }}</span>
         </div>
       </template>
     </el-upload>

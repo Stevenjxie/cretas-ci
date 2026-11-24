@@ -1,8 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { reactive, ref } from 'vue';
 import { flushPromises, shallowMount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { nuxtPilotStubs } from '@/components/compat/testStubs';
+import { loadLocaleModule } from '@/i18n';
+import { setExplicitLocale } from '@/i18n/preferences';
 import Plans from '../list.vue';
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), sales: '-', finance: '-',
@@ -20,6 +22,7 @@ vi.mock('@/composables/useWorkflowStats', () => ({ useWorkflowStats: () => ({ st
 vi.mock('@/composables/useListSummary', () => ({ useListSummary: () => ({ summary: ref(null), loading: ref(false), error: ref(null), refresh: vi.fn() }) }));
 
 describe('real mounted production plan page customer wiring', () => {
+  afterEach(() => setExplicitLocale('zh-CN'));
   beforeEach(() => {
     setActivePinia(createPinia()); vi.clearAllMocks(); mocks.sales = '-'; mocks.finance = '-'; mocks.customerFailure = false;
     mocks.customerMalformed = false;
@@ -37,6 +40,44 @@ describe('real mounted production plan page customer wiring', () => {
       stubs: { ...nuxtPilotStubs, ElTable: { template: '<div />' }, ElTableColumn: { template: '<div />' }, CompatTable: { template: '<div />' } },
       directives: { loading: () => {} }, config: { warnHandler: () => {} } } });
   }
+  it.each([
+    ['报工数据缺失，人工补录', 0],
+    ['外部半成品领用补录', 1],
+    ['报工与实际不符，人工核对', 2],
+    ['原始班组补录说明', 3],
+  ] as const)('it-IT sends the original manual closeout reason %s', async (original, optionIndex) => {
+    await loadLocaleModule('production');
+    setExplicitLocale('it-IT');
+    mocks.post.mockResolvedValue({ success: true });
+    const page = mountPage();
+    await flushPromises();
+    const vm = page.vm as unknown as {
+      completeRow: { id: string; unit: string; plannedQuantity: number };
+      manualOverrideReasons: { label: string; value: string }[];
+      materialBatchOptions: { id: string; currentQuantity: number; unit: string }[];
+      completeForm: {
+        actualQuantity: number;
+        manualOverrideReason: string;
+        otherManualOverrideReason: string;
+        rawMaterialConsumptions: unknown[];
+        laborDeferredReason: string;
+      };
+      submitComplete: () => Promise<void>;
+    };
+    vm.completeRow = { id: 'plan-i18n', unit: 'kg', plannedQuantity: 10 };
+    const option = vm.manualOverrideReasons[optionIndex]!;
+    expect(option.label).not.toMatch(/\p{Script=Han}/u);
+    vm.completeForm.actualQuantity = 1;
+    vm.completeForm.manualOverrideReason = option.value;
+    vm.completeForm.otherManualOverrideReason = optionIndex === 3 ? original : '';
+    vm.materialBatchOptions = [{ id: 'raw-1', currentQuantity: 2, unit: 'kg' }];
+    vm.completeForm.rawMaterialConsumptions = [{ materialBatchId: 'raw-1', quantity: 1, note: '', source: 'MANUAL' }];
+    vm.completeForm.laborDeferredReason = 'work log pending';
+    await vm.submitComplete();
+    expect(mocks.post).toHaveBeenCalledWith('/F006/production-plans/plan-i18n/settle',
+      expect.objectContaining({ manualOverride: true, manualOverrideReason: original }));
+    page.unmount();
+  });
   it('does not request the roster even when UI module access is granted; other production loads still run', async () => {
     const page = mountPage(); await flushPromises();
     expect(mocks.get.mock.calls.some(([url]) => String(url).endsWith('/customers'))).toBe(false);

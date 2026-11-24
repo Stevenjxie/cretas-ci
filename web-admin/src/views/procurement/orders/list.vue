@@ -7,8 +7,6 @@ import { CompatDatePicker, CompatForm, CompatFormItem, CompatOption, CompatPagin
 import { useCompatMessages } from '@/components/compat/messages';
 const { ElMessage, ElMessageBox } = useCompatMessages();
 import { useT } from '@/i18n-pilot/useT';
-const { t } = useT();
-
 import { useAiEntryLink } from '@/composables/useAiEntryLink';
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -93,6 +91,8 @@ import {
 import { nativeDemoState, useNativeDemoAdapters } from '@/demo/f006NativeBridge';
 import { commerceAdapter, entityFromResponse } from '@/demo/nativeCommerceSteps';
 
+const { t } = useT();
+
 const router = useRouter();
 const route = useRoute();
 const authStore = useAuthStore();
@@ -147,19 +147,19 @@ const {
   availability: getPurchaseReturnAvailability,
   async order(factory, id) {
     const response = await get<PurchaseReturnSourceOrder>(`/${factory}/purchase/orders/${encodeURIComponent(id)}`);
-    if (!response.success || !response.data) throw new Error('读取采购退货来源失败');
+    if (!response.success || !response.data) throw new Error(t('procurement.orders_list.text_5b9046857f7c'));
     return response.data;
   },
   async baseUnit(factory, id) {
     const material = await get<{ unit?: string }>(`/${factory}/raw-material-types/${encodeURIComponent(id)}`);
-    if (!material.success || !material.data?.unit) throw new Error('无法确定源物料的库存基本单位');
+    if (!material.success || !material.data?.unit) throw new Error(t('procurement.orders_list.text_5bbe3b01ed11'));
     return material.data.unit;
   },
 });
 async function openReturnDialog(row: TableRow): Promise<void> {
   try { await openReturnSource(String(row.id)); }
   catch (error: unknown) {
-    ElMessage({ type: 'error', message: error instanceof Error ? error.message : '读取采购退货来源失败', duration: 0, showClose: true });
+    ElMessage({ type: 'error', message: error instanceof Error ? error.message : t('procurement.orders_list.text_5b9046857f7c'), duration: 0, showClose: true });
   }
 }
 function handleReturnSuccess(): void {
@@ -179,11 +179,11 @@ function handleRowActionClick(actionId: string, row: TableRow) {
     case 'copy': void handleCopyOrder(row); break;
     case 'return': openReturnDialog(row); break;
     case 'edit-price':
-      ElMessage.info(`请在采购单 ${row.orderNumber || row.id} 详情页维护行项目单价`);
+      ElMessage.info(t('procurement.orders_list.message_a72748ea69d0', { value1: String(row.orderNumber || row.id) }));
       router.push({ path: `/procurement/orders/${row.id}`, query: { action: 'price' } });
       break;
     case 'view-price-history':
-      ElMessage.info(`请在采购单 ${row.orderNumber || row.id} 详情页查看价格上下文`);
+      ElMessage.info(t('procurement.orders_list.message_a2e45a001f46', { value1: String(row.orderNumber || row.id) }));
       router.push(`/procurement/orders/${row.id}`);
       break;
     case 'forward':
@@ -193,13 +193,13 @@ function handleRowActionClick(actionId: string, row: TableRow) {
       break;
     case 'undo-approval':
       ElMessage({
-        message: `采购单 ${row.orderNumber || row.id} 暂不支持列表撤销审批，请进入详情页按当前状态处理`,
+        message: t('procurement.orders_list.message_16ed45c7564d', { value1: String(row.orderNumber || row.id) }),
         type: 'warning',
         duration: 0,
         showClose: true,
       });
       break;
-    default: ElMessage.warning(`该操作暂不支持: ${actionId}`);
+    default: ElMessage.warning(t('procurement.orders_list.message_c90f01ece7d1', { value1: String(actionId) }));
   }
 }
 
@@ -209,7 +209,7 @@ async function handleCopyOrder(row: TableRow): Promise<void> {
   const orderNumber = String(row.orderNumber || row.id || '');
   try {
     await ElMessageBox.confirm(
-      `确认复制采购单 ${orderNumber} 为新草稿？复制内容包含供应商、品项和价格，不复制审批/到货状态。`,
+      t('procurement.orders_list.message_ecf26efca3f7', { value1: String(orderNumber) }),
       t('procurement.orders_list.message_7e1af26f6c73'),
       { confirmButtonText: t('procurement.orders_list.confirmbuttontext_63d90d977348'), cancelButtonText: t('procurement.orders_list.cancelbuttontext_2cd0f3be8738'), type: 'info' }
     );
@@ -218,7 +218,7 @@ async function handleCopyOrder(row: TableRow): Promise<void> {
   }
   const res = await copyPurchaseOrder(factoryId.value, String(row.id));
   if (res?.success && res.data) {
-    ElMessage.success(`已复制为 ${res.data.orderNumber}`);
+    ElMessage.success(t('procurement.orders_list.message_43bcef525fff', { value1: String(res.data.orderNumber) }));
     await loadData();
   }
 }
@@ -240,7 +240,7 @@ function handleWorkflowNodeClick(nodeId: string) {
   statusFilter.value = primary;
   pagination.value.page = 1;
   loadData();
-  ElMessage.success(`已切到 "${getBucketLabel('purchase', nodeId)}" (显示状态: ${primary}). bucket 含多个状态, 想看其他请打开状态下拉切换.`);
+  ElMessage.success(t('procurement.orders_list.message_d4bef3dc7e35', { value1: String(getBucketLabel('purchase', nodeId)), value2: String(primary) }));
 }
 
 const loading = ref(false);
@@ -300,16 +300,16 @@ function isFractionalTaxRate(rate: number): boolean {
 async function confirmFractionalTaxRate(rate: number, materialName: string): Promise<number | null> {
   const percent = Number((rate * 100).toPrecision(15));
   if (percent < 1) {
-    ElMessage.warning(`税率请按百分数填写，${rate} 换算为 ${percent}%，请填写 0 或 1–100 之间的税率`);
+    ElMessage.warning(t('procurement.orders_list.message_ab4cbe844a6e', { value1: String(rate), value2: String(percent) }));
     return null;
   }
   if (confirmingTaxRate.value) return null;
   confirmingTaxRate.value = true;
   try {
     await ElMessageBox.confirm(
-      `税率请按百分数填写。输入的是 ${rate}，是否指 ${percent}%？`,
-      materialName ? `确认采购税率 · ${materialName}` : t('procurement.orders_list.message_656e43295c08'),
-      { confirmButtonText: `使用 ${percent}%`, cancelButtonText: t('procurement.orders_list.cancelbuttontext_2cd0f3be8738'), type: 'warning' },
+      t('procurement.orders_list.message_c3564424b431', { value1: String(rate), value2: String(percent) }),
+      materialName ? t('procurement.orders_list.message_7a76b8abc018', { value1: String(materialName) }) : t('procurement.orders_list.message_656e43295c08'),
+      { confirmButtonText: t('procurement.orders_list.message_244e6531e203', { value1: String(percent) }), cancelButtonText: t('procurement.orders_list.cancelbuttontext_2cd0f3be8738'), type: 'warning' },
     );
     return percent;
   } catch {
@@ -320,12 +320,12 @@ async function confirmFractionalTaxRate(rate: number, materialName: string): Pro
 }
 
 function validateTaxRate(rate: unknown): string | null {
-  if (rate == null || String(rate).trim() === '') return '请选择税率（免税请选择 0%）';
+  if (rate == null || String(rate).trim() === '') return t('procurement.orders_list.text_25f3954a7646');
   const numeric = Number(rate);
   if (!Number.isFinite(numeric) || numeric < 0 || numeric > 100) {
-    return '税率必须是 0-100 之间的数字';
+    return t('procurement.orders_list.text_d24349723475');
   }
-  if (isFractionalTaxRate(numeric)) return '税率请按百分数填写，例如 13% 填 13，免税填 0';
+  if (isFractionalTaxRate(numeric)) return t('procurement.orders_list.text_e767e18b6c0e');
   return null;
 }
 
@@ -366,7 +366,7 @@ const backfillingDraftSupplier = computed(() => isEditing.value && !supplierLock
 const unmatchedDraftMaterials = ref<string[]>([]);
 /** 补录供应商前, 明细行的原料下拉是禁用且空白的 —— 把草稿里有什么原料、多少数量直接说出来。 */
 const draftLineSummary = computed(() => form.value.items
-  .map((item) => `${item.materialName || item.materialTypeId || '未命名原料'} ${Number(item.quantity || 0)} ${displayUnit(item.quantityUnit || item.unit) || ''}`.trim())
+  .map((item) => `${item.materialName || item.materialTypeId || t('procurement.orders_list.text_e3c62325f0a3')} ${Number(item.quantity || 0)} ${displayUnit(item.quantityUnit || item.unit) || ''}`.trim())
   .join('；'));
 
 function itemAmountPreview(item: ProcurementOrderItem) {
@@ -524,7 +524,7 @@ async function rebindDraftLinesToSupplier(): Promise<void> {
     syncTaxIncludedPrice(item);
   }
   unmatchedDraftMaterials.value = form.value.supplierId
-    ? unmatched.map((item) => item.materialName || item.materialTypeId || '未命名原料')
+    ? unmatched.map((item) => item.materialName || item.materialTypeId || t('procurement.orders_list.text_e3c62325f0a3'))
     : [];
   await Promise.all(matched.flatMap(({ relation }) => [
     loadPurchaseSpecs(relation.id),
@@ -653,16 +653,16 @@ function applyRelationPrice(
 
 function priceSourceLabel(source: string | null | undefined): string {
   const labels: Record<string, string> = {
-    SUPPLIER_SPEC: '供应商采购规格报价',
-    SUPPLIER_RELATION: '供应商—物料默认采购价',
+    SUPPLIER_SPEC: t('procurement.orders_list.text_c8245eaa3c40'),
+    SUPPLIER_RELATION: t('procurement.orders_list.text_916d2ad28002'),
     // 换算过的必须说出来 —— 采购员看到的数字不是他在供应商页面填的那个, 得知道它从哪来。
-    SUPPLIER_RELATION_CONVERTED: '供应商默认采购价 · 按本规格换算',
-    MATERIAL_REFERENCE: '原料档案采购参考价',
-    MANUAL: '本单手动价格',
-    ORDER_SNAPSHOT: '订单历史价格快照',
-    MISSING: '未配置采购价',
+    SUPPLIER_RELATION_CONVERTED: t('procurement.orders_list.text_16a99f5a2ed4'),
+    MATERIAL_REFERENCE: t('procurement.orders_list.text_b80c62102fa3'),
+    MANUAL: t('procurement.orders_list.text_5d07413fb8cb'),
+    ORDER_SNAPSHOT: t('procurement.orders_list.text_cc7e5a7226a8'),
+    MISSING: t('procurement.orders_list.text_5df5d3849c7c'),
   };
-  return labels[String(source || '')] || '价格来源待确认';
+  return labels[String(source || '')] || t('procurement.orders_list.text_41bf9e615634');
 }
 
 function syncTaxIncludedPrice(item: ProcurementOrderItem): void {
@@ -771,14 +771,14 @@ function requiresPurchaseSpec(item: ProcurementOrderItem): boolean {
 // 11 个后端精确状态在列表页折叠成 7 档 (3 档是多状态并集, 其余 4 档是需要单独区分的
 // 终态)。精确状态仍保留在 detail.vue。
 const purchaseTypeColumnFilters = [
-  { text: '直接采购', value: 'DIRECT' },
-  { text: '统一采购', value: 'UNIFIED' },
-  { text: '紧急采购', value: 'URGENT' },
+  { get text() { return t('procurement.orders_list.text_ba6852c021fe'); }, value: 'DIRECT' },
+  { get text() { return t('procurement.orders_list.text_aabb4cc1b44a'); }, value: 'UNIFIED' },
+  { get text() { return t('procurement.orders_list.text_3560617612dd'); }, value: 'URGENT' },
 ];
-const purchaseStatusColumnFilters = PURCHASE_ORDER_STATUS_TIER_OPTIONS.map((tier) => ({
+const purchaseStatusColumnFilters = computed(() => PURCHASE_ORDER_STATUS_TIER_OPTIONS.map((tier) => ({
   text: tier.tierLabel,
   value: tier.tierKey,
-}));
+})));
 function filterPurchaseType(value: string, row: TableRow): boolean {
   return String(row.purchaseType || '') === value;
 }
@@ -811,10 +811,10 @@ const kanbanRows = computed<Record<string, any>[]>(() =>
     __statusTierKey: getPurchaseOrderStatusTier(String(row.status || ''))?.tierKey || String(row.status || ''),
   }))
 );
-const kanbanStatusColumns = PURCHASE_ORDER_STATUS_TIER_OPTIONS.map((tier) => ({
+const kanbanStatusColumns = computed(() => PURCHASE_ORDER_STATUS_TIER_OPTIONS.map((tier) => ({
   status: tier.tierKey,
   label: tier.tierLabel,
-}));
+})));
 
 // D13: Dirty form guard — warn user before leaving with unsaved changes
 const isDirty = ref(false);
@@ -858,7 +858,7 @@ function launchEditDialog(orderId: string): void {
     // 清 query 会触发路由守卫清理消息；必须等导航结束后再展示本次错误。
     await clearEditQuery();
     ElMessage({
-      message: (error as Error)?.message || '采购单编辑打开失败',
+      message: (error as Error)?.message || t('procurement.orders_list.text_457dbee68e93'),
       type: 'error',
       duration: 0,
       showClose: true,
@@ -1001,20 +1001,20 @@ async function handleCreate() {
   }
   if (form.value.items.some(i => !i.supplierMaterialId || !i.materialTypeId)) return ElMessage.warning(t('procurement.orders_list.message_123b3448cfd6'));
   const missingSpecIndex = form.value.items.findIndex(requiresPurchaseSpec);
-  if (missingSpecIndex >= 0) return ElMessage.warning(`第 ${missingSpecIndex + 1} 行已配置采购规格，请选择规格`);
+  if (missingSpecIndex >= 0) return ElMessage.warning(t('procurement.orders_list.message_06c151dc27ac', { value1: String(missingSpecIndex + 1) }));
   const invalidQtyIndex = form.value.items.findIndex(i => !(Number(i.quantity) > 0));
   if (invalidQtyIndex >= 0) {
-    return ElMessage.warning(`第 ${invalidQtyIndex + 1} 行采购数量必须大于 0`);
+    return ElMessage.warning(t('procurement.orders_list.message_e0b08f3c0aee', { value1: String(invalidQtyIndex + 1) }));
   }
   if (form.value.items.some(i => !i.unit)) return ElMessage.warning(t('procurement.orders_list.message_166b103cb567'));
   const invalidTaxRateIndex = form.value.items.findIndex((i) => validateTaxRate(i.taxRate));
   if (invalidTaxRateIndex >= 0) {
-    return ElMessage.warning(`第 ${invalidTaxRateIndex + 1} 行${validateTaxRate(form.value.items[invalidTaxRateIndex].taxRate)}`);
+    return ElMessage.warning(t('procurement.orders_list.message_a48d15c522ab', { value1: String(invalidTaxRateIndex + 1), value2: String(validateTaxRate(form.value.items[invalidTaxRateIndex].taxRate)) }));
   }
   const missingPriceIndex = form.value.items.findIndex((i) =>
     !hasConfiguredPrice(i.taxIncludedUnitPrice) || i.unitPrice === null);
   if (missingPriceIndex >= 0) {
-    return ElMessage.warning(`第 ${missingPriceIndex + 1} 行尚未配置采购价，请维护供应商关系/采购规格报价或明确填写本单价格`);
+    return ElMessage.warning(t('procurement.orders_list.message_068ab7caca9c', { value1: String(missingPriceIndex + 1) }));
   }
   // 硬约束 8 登记 (故意不改): 纯粹的「是否为空」判断, canonicalUnitCode 与
   // canonicalUnitCodeKeepingCount 对任何非空输入都返回非空字符串(KeepingCount 只是
@@ -1202,7 +1202,7 @@ async function openEditDialog(orderId: string) {
     // 静默 return 会让用户第二次看到「点了没反应」, 且地址栏已经变了 —— 读不到单子必须说清楚.
     await clearEditQuery();
     ElMessage({
-      message: response.message || '采购单读取失败，无法进入编辑',
+      message: response.message || t('procurement.orders_list.text_a02b005286d7'),
       type: 'error',
       duration: 0,
       showClose: true,
@@ -1216,8 +1216,8 @@ async function openEditDialog(orderId: string) {
     // 按防呆规范「4 位一体」: 具体原因 + sticky + 下一步动作.
     await clearEditQuery();
     ElMessage({
-      message: `仅草稿采购单允许编辑，当前状态为「${getPurchaseOrderStatusLabel(String(order.status))?.text || enumLabel(String(order.status))}」。`
-        + '如需修改，请复制为新单据后编辑，或先取消本单。',
+      message: t('procurement.orders_list.message_9a10bbeaad3a', { value1: String(getPurchaseOrderStatusLabel(String(order.status))?.text || enumLabel(String(order.status))) })
+        + t('procurement.orders_list.text_b33812f3d474'),
       type: 'warning',
       duration: 0,
       showClose: true,
@@ -1304,18 +1304,18 @@ async function handleAction(orderId: string, action: string) {
     : '';
   try {
     await ElMessageBox.confirm(
-      ctx ? `确认${a.label}采购订单 ${ctx}？` : `确认${a.label}此${label('purchaseOrder')}？`,
-      `${a.label}采购订单`,
-      { type: 'warning', confirmButtonText: `确认${a.label}`, cancelButtonText: t('procurement.orders_list.cancelbuttontext_2cd0f3be8738') },
+      ctx ? t('procurement.orders_list.message_c44a831e3dbf', { value1: String(a.label), value2: String(ctx) }) : t('procurement.orders_list.message_a92ec2e3a0ac', { value1: String(a.label), value2: String(label('purchaseOrder')) }),
+      t('procurement.orders_list.message_04e1b06543c8', { value1: String(a.label) }),
+      { type: 'warning', confirmButtonText: t('procurement.orders_list.message_c447e931aca1', { value1: String(a.label) }), cancelButtonText: t('procurement.orders_list.cancelbuttontext_2cd0f3be8738') },
     );
     const res = await post(a.url);
     if (res.success) {
-      ElMessage.success(`${a.label}成功`);
+      ElMessage.success(t('procurement.orders_list.message_b0512b6d34b3', { value1: String(a.label) }));
       loadData();
     } else {
-      ElMessage.error(res.message || `${a.label}失败`);
+      ElMessage.error(res.message || t('procurement.orders_list.message_4e76f5cc2546', { value1: String(a.label) }));
     }
-  } catch (error) { if (error !== 'cancel') ElMessage.error(`${a.label}失败`); }
+  } catch (error) { if (error !== 'cancel') ElMessage.error(t('procurement.orders_list.message_4e76f5cc2546', { value1: String(a.label) })); }
 }
 
 function goDetail(id: string) {
@@ -1388,7 +1388,7 @@ function guardPurchaseAiQuote(params: TableRow): string | null {
     // 歧义税率由填单动作确认，确认后再校验档案税率和报价。
     if (suppliedRate !== null && isFractionalTaxRate(suppliedRate)) continue;
     if (configuredRate !== null && suppliedRate !== null && suppliedRate !== configuredRate) {
-      return `第 ${index + 1} 行 AI 识别税率 ${suppliedRate}% 与原料档案 ${configuredRate}% 不同，请继续修改；如需使用其他税率，请到普通采购表单核对办理。系统未创建采购单。`;
+      return t('procurement.orders_list.message_f0d6b0e8102e', { value1: String(index + 1), value2: String(suppliedRate), value3: String(configuredRate) });
     }
     const price = item.taxIncludedUnitPrice ?? item.unitPrice;
     if (price == null || price === '') continue;
@@ -1404,7 +1404,7 @@ function guardPurchaseAiQuote(params: TableRow): string | null {
     // Other units/conversions remain governed by the existing native form/server checks.
     if (!materialUnit || quantityUnit !== materialUnit || priceUnit !== materialUnit) continue;
     const difference = purchaseAiQuoteDifference(Number(item.quantity), Number(price), rate);
-    if (difference) return `第 ${index + 1} 行含税报价合计 ¥${difference.quoted}，当前计价规则保存后为 ¥${difference.stored}。含税报价保真尚待完善，本次不能填入表单；请继续修改并核对报价，系统未创建采购单。`;
+    if (difference) return t('procurement.orders_list.message_bcbc19f229c3', { value1: String(index + 1), value2: String(difference.quoted), value3: String(difference.stored) });
   }
   return null;
 }
@@ -1433,8 +1433,8 @@ async function handleAiFill(params: TableRow) {
   const supplierResolution = resolveReferenceByName(supplierName, suppliers.value);
   if (supplierResolution.status !== 'MATCHED') {
     ElMessage.warning(supplierResolution.status === 'AMBIGUOUS'
-      ? `供应商“${supplierName}”匹配到多个候选，请明确名称`
-      : `未找到供应商“${supplierName}”，请先维护供应商档案`);
+      ? t('procurement.orders_list.message_a52c8b9d9edb', { value1: String(supplierName) })
+      : t('procurement.orders_list.message_c85393d3fc82', { value1: String(supplierName) }));
     return;
   }
   form.value.supplierId = supplierResolution.id;
@@ -1450,10 +1450,10 @@ async function handleAiFill(params: TableRow) {
       const matName = String(item.materialName || '');
       const materialResolution = resolveReferenceByName(matName, materials.value);
       if (materialResolution.status !== 'MATCHED') {
-        throw new Error(`原料“${matName}”${materialResolution.status === 'AMBIGUOUS' ? '匹配到多个候选' : '未找到'}`);
+        throw new Error(t('procurement.orders_list.message_1ce61a90f98e', { value1: String(matName), value2: String(materialResolution.status === 'AMBIGUOUS' ? t('procurement.orders_list.text_cfc46d6a621a') : t('procurement.orders_list.text_12129b289261')) }));
       }
       const relation = supplierMaterialRelations.value.find((row) => String(row.materialTypeId) === materialResolution.id && row.active !== false);
-      if (!relation) throw new Error(`供应商“${supplierName}”尚未维护原料“${matName}”的供应关系，请先维护供应原料`);
+      if (!relation) throw new Error(t('procurement.orders_list.message_d633a533ca31', { value1: String(supplierName), value2: String(matName) }));
       const material = materials.value.find((row) => String(row.id) === materialResolution.id);
       const taxRate = materialTaxRate(material?.taxRate) ?? materialTaxRate(item.taxRate);
       return {
@@ -1495,10 +1495,10 @@ async function handleAiFill(params: TableRow) {
       @ai-trigger="aiEntryVisible = true"
     />
     <ConceptDisambiguationAlert
-      here-name="采购订单"
-      here="我们向供应商下的订单（进货方向、应付账款）"
-      other-name="销售管理 → 销售订单"
-      other="客户向我们下的订单（出货方向、应收账款）"
+      :here-name="t('procurement.orders_list.here_name_f000dd828332')"
+      :here="t('procurement.orders_list.here_85e23e977064')"
+      :other-name="t('procurement.orders_list.other_name_317f330575a2')"
+      :other="t('procurement.orders_list.other_984991874bac')"
       other-path="/sales/orders"
     />
     <UCard class="page-card" >
@@ -1531,7 +1531,7 @@ async function handleAiFill(params: TableRow) {
         <CompatDatePicker
           v-model="dateRange"
           type="daterange"
-          range-separator="至"
+          :range-separator="t('procurement.orders_list.range_separator_65edbf9f1c67')"
           :start-placeholder="t('procurement.orders_list.start_placeholder_3865d3e91785')"
           :end-placeholder="t('procurement.orders_list.end_placeholder_227208c5328e')"
           value-format="YYYY-MM-DD"
@@ -1552,7 +1552,7 @@ async function handleAiFill(params: TableRow) {
           v-model="procurementVisibleColumns"
           :columns="procurementColumnOptions"
           :max="4"
-          fixed-summary="订单编号、供应商、状态和操作固定显示"
+          :fixed-summary="t('procurement.orders_list.fixed_summary_34860ff1a960')"
           @reset="resetProcurementColumns"
         />
         <!-- U-VIEW-1 view-mode switcher (Sprint 4 Wave 2 Chat L) -->
@@ -1700,7 +1700,7 @@ async function handleAiFill(params: TableRow) {
               <UButton v-if="canSubmitPurchaseOrder(row.status, canWrite)" color="warning" variant="link" size="sm" @click="handleAction(row.id, 'submit')">{{ t('procurement.orders_list.action_08a85f4ab4ba') }}</UButton>
               <RowActionMenu
                 :actions="moreRowActionsFor(row)"
-                button-label="更多"
+                :button-label="t('procurement.orders_list.button_label_38844b135cf7')"
                 @action-click="(id: string) => handleRowActionClick(id, row)"
                 @ai-trigger="() => openAiForRow(row)"
               />
@@ -1714,7 +1714,7 @@ async function handleAiFill(params: TableRow) {
         :stats="footerSummary?.stats ?? []"
         :loading="footerLoading"
         :show-export="false"
-        @ai-analyze="() => ElMessage.info({ message: `AI 分析 (待接 SmartBI): 分析当前采购订单${formatSummaryForAI(footerSummary, { filter: { status: statusFilter } })}`, duration: 8000, showClose: true })"
+        @ai-analyze="() => ElMessage.info({ message: t('procurement.orders_list.message_6993764e4d25', { value1: String(formatSummaryForAI(footerSummary, { filter: { status: statusFilter } })) }), duration: 8000, showClose: true })"
       />
 
       <div class="pagination-wrapper">
@@ -1727,7 +1727,7 @@ async function handleAiFill(params: TableRow) {
 
     <!-- May 7 2026 用户反馈: "新建采购订单需要把页面放大,要不然很多明细的话是很小的".
          改全屏 dialog (full-screen modal),明细行有充足空间. -->
-    <CompatDialog :model-value="dialogVisible" :title="`${isEditing ? '编辑草稿' : '新建'}${label('purchaseOrder')}`" fullscreen destroy-on-close @update:model-value="(open: boolean) => { if (!open) closeOrderEditor() }">
+    <CompatDialog :model-value="dialogVisible" :title="`${isEditing ? t('procurement.orders_list.text_9d0eedd99d2b') : t('procurement.orders_list.text_50ef2f4cf6a4')}${label('purchaseOrder')}`" fullscreen destroy-on-close @update:model-value="(open: boolean) => { if (!open) closeOrderEditor() }">
       <CompatForm :model="form" label-width="100px">
         <CompatFormItem :label="label('supplier')" required>
           <CompatSelect
@@ -1759,8 +1759,8 @@ async function handleAiFill(params: TableRow) {
             :description="t('procurement.orders_list.description_43e4597fea53')"
             target-module="procurement"
             require-write
-            action-text="去创建供应商"
-            contact-text="请联系采购或管理员先创建供应商"
+            :action-text="t('procurement.orders_list.action_text_36887b2ce017')"
+            :contact-text="t('procurement.orders_list.contact_text_313a73bd5a48')"
             @action="goCreate('/procurement/suppliers')"
           />
           <!-- D-S411R-01: 缺料自动生成的草稿没有供应商; 告诉采购员这里能补、补了明细不会丢。 -->
@@ -1770,7 +1770,7 @@ async function handleAiFill(params: TableRow) {
             type="info"
             :closable="false"
             show-icon
-            :title="`这张采购草稿还没有供应商，提交前请先在这里选择。选好后明细（${draftLineSummary}）会按原料自动对应到该供应商，数量保持不变。`"
+            :title="t('procurement.orders_list.message_c284e79cca4b', { value1: String(draftLineSummary) })"
             style="margin-top: 8px"
           />
           <CompatAlert
@@ -1779,7 +1779,7 @@ async function handleAiFill(params: TableRow) {
             type="warning"
             :closable="false"
             show-icon
-            :title="`该供应商没有启用以下原料的供应关系：${unmatchedDraftMaterials.join('、')}。请换一家供应商，或在下方明细里重新选择/删除这些行。`"
+            :title="t('procurement.orders_list.message_73a87557fa63', { value1: String(unmatchedDraftMaterials.join('、')) })"
             style="margin-top: 8px"
           />
         </CompatFormItem>
@@ -2055,7 +2055,7 @@ async function handleAiFill(params: TableRow) {
       v-model:visible="forwardDialogVisible"
       :factory-id="factoryId"
       entity-type="PurchaseOrder"
-      entity-type-label="采购单"
+      :entity-type-label="t('procurement.orders_list.entity_type_label_d38021f36b77')"
       :entity-id="forwardEntityId"
       :entity-label="forwardEntityLabel"
     />

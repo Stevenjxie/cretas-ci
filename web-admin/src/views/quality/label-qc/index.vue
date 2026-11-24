@@ -50,14 +50,14 @@ import {
 import { toDateString } from '@/utils/dateFormat';
 
 const STATUS_LABELS: Record<LabelQcTaskStatus, string> = {
-  DRAFT: '草稿',
-  UPLOADING: '上传中',
-  QUEUED: '排队中',
-  ANALYZING: 'AI 初筛中',
-  NEEDS_REVIEW: '待人工审核',
-  AUTO_PASSED: 'AI 未见风险',
-  REVIEWED: '已审核',
-  ANALYSIS_FAILED: 'AI 异常',
+  get DRAFT() { return t('quality.label_qc_index.text_2a2fd29bd27a'); },
+  get UPLOADING() { return t('quality.label_qc_index.text_403b055e56f5'); },
+  get QUEUED() { return t('quality.label_qc_index.text_d6f766f2adf5'); },
+  get ANALYZING() { return t('quality.label_qc_index.text_ec6a0355d92f'); },
+  get NEEDS_REVIEW() { return t('quality.label_qc_index.text_8fb733f15296'); },
+  get AUTO_PASSED() { return t('quality.label_qc_index.text_dcb81ac103f9'); },
+  get REVIEWED() { return t('quality.label_qc_index.text_c0545d486e42'); },
+  get ANALYSIS_FAILED() { return t('quality.label_qc_index.text_20cfeead3f6a'); },
 };
 
 const authStore = useAuthStore();
@@ -196,7 +196,7 @@ async function submitReview(payload: LabelQcReviewRequest, keyboardConfirmed = f
   if (!keyboardConfirmed) {
     try {
       await ElMessageBox.confirm(
-        `即将提交 ${payload.photos.length} 张照片的人工真值。提交后仍需技术管理员确认，才会进入训练集。`,
+        t('quality.label_qc_index.text_074b66f5cde6', { value1: String(payload.photos.length) }),
         t('quality.label_qc_index.message_5b5d9b438757'),
         {
           type: 'warning',
@@ -238,8 +238,8 @@ async function submitReview(payload: LabelQcReviewRequest, keyboardConfirmed = f
     allowDrawerClose.value = true;
     pendingReviewAttempt.value = null;
   } catch (error) {
-    const message = error instanceof Error ? error.message : '网络异常';
-    ElMessage.warning(`本批暂未确认提交成功，标注已保留，可直接重试：${message}`);
+    const message = error instanceof Error ? error.message : t('quality.label_qc_index.text_d536d47bd3da');
+    ElMessage.warning(t('quality.label_qc_index.text_b674b169acfe', { value1: String(message) }));
     return;
   } finally {
     submitting.value = false;
@@ -254,7 +254,7 @@ async function submitReview(payload: LabelQcReviewRequest, keyboardConfirmed = f
       ? rows.value.find((row) => row.id !== taskId && row.status === 'NEEDS_REVIEW')
       : undefined;
     if (next) {
-      ElMessage.success(`本批已完成，继续下一批：${next.batchNumber || '未填写批次'}`);
+      ElMessage.success(t('quality.label_qc_index.next_batch_b07cdd23975e', { value1: next.batchNumber || t('quality.label_qc_index.batch_unspecified_fa21ec82ce7b') }));
       await openReview(next);
     } else {
       drawerVisible.value = false;
@@ -334,7 +334,7 @@ async function backupTask(row: LabelQcTaskSummary) {
     const recordResponse = await backupLabelQcTask(factoryId.value, row.id);
     if (!recordResponse.success) return;
     downloadPhotoArchive(archive);
-    ElMessage.success(`已下载 ${archive.photoCount} 张 JPG 照片，并记录本次备份时间`);
+    ElMessage.success(t('quality.label_qc_index.text_b3a812b0da2f', { value1: String(archive.photoCount) }));
     await load();
   } finally {
     actionTaskId.value = null;
@@ -346,11 +346,7 @@ async function backupSelectedTasks() {
   const selected = [...selectedPhotoTasks.value];
   try {
     await ElMessageBox.confirm(
-      `将把已选 ${selected.length} 批、共 ${selectedPhotoCount.value} 张照片整理成一个 ZIP。每批使用独立目录，照片仍按 SKU、提交日期和时间命名。${
-        selectedPhotoCount.value > 100
-          ? '照片较多，打包需要几分钟，期间请不要关闭或刷新页面。'
-          : ''
-      }`,
+      t('quality.label_qc_index.archive_confirm_5974e678b26b', { value1: selected.length, value2: selectedPhotoCount.value, value3: selectedPhotoCount.value > 100 ? t('quality.label_qc_index.archive_large_1546695b262c') : '' }),
       t('quality.label_qc_index.message_14c78ee55527'),
       {
         type: 'info',
@@ -368,7 +364,7 @@ async function backupSelectedTasks() {
     for (const task of selected) {
       const response = await getLabelQcTask(factoryId.value, task.id);
       if (!response.success) {
-        throw new Error(`${task.skuName}（${task.batchNumber || '未填写批次'}）详情读取失败，未下载残缺归档`);
+        throw new Error(t('quality.label_qc_index.archive_failure_ad2ce55fe1fc', { sku: task.skuName, batch: task.batchNumber || t('quality.label_qc_index.batch_unspecified_fa21ec82ce7b') }));
       }
       details.push(response.data);
     }
@@ -383,11 +379,11 @@ async function backupSelectedTasks() {
     const failedRecords = recordResults.filter((result) => result.status === 'rejected').length;
     if (failedRecords) {
       ElMessage.warning({
-        message: `已完整下载 ${selected.length} 批、${archive.photoCount} 张 JPG；其中 ${failedRecords} 批的备份时间记录失败，请稍后重试。`,
+        message: t('quality.label_qc_index.text_522adf5d708b', { value1: String(selected.length), value2: String(archive.photoCount), value3: String(failedRecords) }),
         duration: 7000,
       });
     } else {
-      ElMessage.success(`已完整下载 ${selected.length} 批、${archive.photoCount} 张 JPG，并记录备份时间`);
+      ElMessage.success(t('quality.label_qc_index.text_38df10df756a', { value1: String(selected.length), value2: String(archive.photoCount) }));
     }
     await load();
   } catch (error) {
@@ -407,7 +403,7 @@ async function decideTraining(row: LabelQcTaskSummary, approved: boolean) {
       approved ? t('quality.label_qc_index.message_c3f3067688bd') : t('quality.label_qc_index.message_8d8ace301355'),
       {
         type: approved ? 'warning' : 'info',
-        confirmButtonText: approved ? '确认批准' : '确认拒绝',
+        confirmButtonText: approved ? t('quality.label_qc_index.text_38034be43042') : t('quality.label_qc_index.text_de45b8ac34f3'),
         cancelButtonText: t('quality.label_qc_index.cancelbuttontext_2cd0f3be8738'),
       },
     );
@@ -518,7 +514,7 @@ async function exportTrainingData() {
     response.data,
     `label-qc-training-approved-${toDateString(to)}.json`,
   );
-  ElMessage.success(`已导出 ${response.data.length} 张已批准训练照片`);
+  ElMessage.success(t('quality.label_qc_index.text_afeac185a00d', { value1: String(response.data.length) }));
 }
 
 onMounted(load);
@@ -600,7 +596,7 @@ onMounted(load);
             unlink-panels
             clearable
             value-format="YYYY-MM-DD"
-            range-separator="至"
+            :range-separator="t('quality.label_qc_index.range_separator_65edbf9f1c67')"
             :start-placeholder="t('quality.label_qc_index.start_placeholder_422eac7d8c2d')"
             :end-placeholder="t('quality.label_qc_index.end_placeholder_dd45fc11025f')"
             style="width: 280px"
@@ -632,7 +628,7 @@ onMounted(load);
           <span>
             {{
               selectedPhotoTasks.length
-                ? `已选 ${selectedPhotoTasks.length} 批，共 ${selectedPhotoCount} 张照片`
+                ? t('quality.label_qc_index.text_3d7c5d289f27', { value1: String(selectedPhotoTasks.length), value2: String(selectedPhotoCount) })
                 : t('quality.label_qc_index.text_48d93d1f5de0')
             }}
           </span>

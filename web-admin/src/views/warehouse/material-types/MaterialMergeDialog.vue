@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
+const { t, zh } = useT();
 /**
  * 合并重复物料弹窗 (仅写权限角色可打开, 门禁在 list.vue)
  *
@@ -34,17 +36,23 @@ const emit = defineEmits<{
 
 const router = useRouter();
 
-const REASON_OTHER = '其他';
-const REASON_OPTIONS = ['同一物料不同叫法', '同类不同品牌整合', '重复录入', REASON_OTHER];
+const otherReasonKey = 'warehouse.materialmergedialog.label_d2909f1647e7';
+const REASON_OTHER = zh(otherReasonKey);
+const mergeReasonKeys = [
+  'warehouse.materialmergedialog.label_c76b645eafa9',
+  'warehouse.materialmergedialog.label_85aef025d109',
+  'warehouse.materialmergedialog.label_4b4ad782d65d',
+  otherReasonKey,
+] as const;
 const REASON_TEXT_MAX = 500;
 
 /** 拦截项 → 去处 (路由取自 router/index.ts; 没有对应页面的类型不给链接, 只显示 hint) */
 const BLOCKER_LINKS: Partial<Record<MaterialMergeBlockerCode, { path: string; label: string }>> = {
-  STOCK: { path: '/warehouse/materials', label: '去处理库存' },
-  BOM: { path: '/system/product-processes', label: '去产品工艺改配方' },
-  WORKFLOW: { path: '/system/product-processes', label: '去产品工艺改工艺图' },
-  SUPPLIER: { path: '/procurement/suppliers', label: '去处理供应商关系' },
-  PURCHASE_ORDER: { path: '/procurement/orders', label: '去处理采购单' },
+  STOCK: { path: '/warehouse/materials', get label() { return t('warehouse.materialmergedialog.text_bddd1ade3b2f'); } },
+  BOM: { path: '/system/product-processes', get label() { return t('warehouse.materialmergedialog.text_e4512a95ba29'); } },
+  WORKFLOW: { path: '/system/product-processes', get label() { return t('warehouse.materialmergedialog.text_7fb5b22eb497'); } },
+  SUPPLIER: { path: '/procurement/suppliers', get label() { return t('warehouse.materialmergedialog.text_5f848584683b'); } },
+  PURCHASE_ORDER: { path: '/procurement/orders', get label() { return t('warehouse.materialmergedialog.text_a144c7e5546d'); } },
 };
 
 const visible = computed({
@@ -53,7 +61,7 @@ const visible = computed({
 });
 
 const title = computed(() =>
-  props.material ? `合并重复物料 — ${props.material.name}（${props.material.code || '-'}）` : '合并重复物料',
+  props.material ? t('warehouse.materialmergedialog.message_7cca24b3a322', { value1: String(props.material.name), value2: String(props.material.code || '-') }) : t('warehouse.materialmergedialog.text_763337cad833'),
 );
 
 const candidates = ref<RawMaterialTypeRow[]>([]);
@@ -90,7 +98,7 @@ async function loadCandidates(): Promise<void> {
     candidates.value = Array.isArray(data) ? data : data?.content ?? [];
   } catch (e) {
     candidates.value = [];
-    checkError.value = getErrorMessage(e, '候选物料加载失败，请稍后重试');
+    checkError.value = getErrorMessage(e, t('warehouse.materialmergedialog.text_fdcc98a98a84'));
   } finally {
     candidatesLoading.value = false;
   }
@@ -129,7 +137,7 @@ async function onMasterChange(id: string): Promise<void> {
     check.value = res.data;
   } catch (e) {
     if (seq !== checkSeq) return;
-    checkError.value = getErrorMessage(e, '合并检查失败，请稍后重试');
+    checkError.value = getErrorMessage(e, t('warehouse.materialmergedialog.text_cb51f2a78d77'));
   } finally {
     if (seq === checkSeq) checking.value = false;
   }
@@ -158,7 +166,7 @@ async function handleConfirm(): Promise<void> {
   submitting.value = true;
   try {
     const result = await mergeMaterial(props.factoryId, props.material.id, masterId.value, reasonValue.value || undefined);
-    ElMessage.success(`已合并，「${oldName}」已成为「${masterName}」的别名`);
+    ElMessage.success(t('warehouse.materialmergedialog.message_f4ea59fb3c53', { value1: String(oldName), value2: String(masterName) }));
     const notes = result?.data?.replaced?.notes ?? [];
     if (notes.length > 0) {
       ElMessage({ message: notes.join('；'), type: 'warning', duration: 0, showClose: true });
@@ -167,7 +175,7 @@ async function handleConfirm(): Promise<void> {
     emit('merged');
   } catch (e) {
     // 拦截器已弹 sticky toast; 弹窗内保留一行, 并重查一次让拦截项与现状一致
-    checkError.value = getErrorMessage(e, '合并失败，请稍后重试');
+    checkError.value = getErrorMessage(e, t('warehouse.materialmergedialog.text_699904a372bb'));
     void onMasterChange(masterId.value);
   } finally {
     submitting.value = false;
@@ -181,16 +189,16 @@ async function handleConfirm(): Promise<void> {
       type="info"
       :closable="false"
       show-icon
-      title="合并后：被合并的物料会停用，它的名字变成主物料的别名；历史单据不会被改动。"
+      :title="t('warehouse.materialmergedialog.title_07387cf074fc')"
     />
 
     <el-form label-width="100px" class="merge-form">
-      <el-form-item label="合并到">
+      <el-form-item :label="t('warehouse.materialmergedialog.label_b2d6f12272dc')">
         <el-select
           v-model="masterId"
           filterable
           clearable
-          placeholder="搜索并选择要保留的主物料"
+          :placeholder="t('warehouse.materialmergedialog.placeholder_003808e6fb41')"
           style="width: 100%"
           :loading="candidatesLoading"
           data-test="merge-master"
@@ -214,11 +222,10 @@ async function handleConfirm(): Promise<void> {
 
       <template v-if="check">
         <div v-if="check.aliasesToAdd.length" class="merge-block" data-test="merge-aliases">
-          合并后主物料「{{ check.master.name }}」会新增别名：{{ check.aliasesToAdd.join('、') }}
-        </div>
+          {{ t('warehouse.materialmergedialog.message_eb64b41868e9', { value1: check.master.name, value2: check.aliasesToAdd.join('、') }) }}</div>
 
         <div v-if="check.replacements?.length" class="merge-block" data-test="merge-replacements">
-          <div>合并时会自动换成主物料「{{ check.master.name }}」：</div>
+          <div>{{ t('warehouse.materialmergedialog.message_65e9c7a892c4', { value1: check.master.name }) }}</div>
           <div
             v-for="r in check.replacements"
             :key="r.code"
@@ -240,7 +247,7 @@ async function handleConfirm(): Promise<void> {
         />
 
         <div v-if="check.blockers.length" class="merge-blockers" data-test="merge-blockers">
-          <div class="blockers-title">还不能合并，请先处理下面的问题：</div>
+          <div class="blockers-title">{{ t('warehouse.materialmergedialog.text_b5326b123e83') }}</div>
           <div v-for="b in check.blockers" :key="b.code" class="blocker" :data-test="`blocker-${b.code}`">
             <div class="blocker-message">{{ b.message }}</div>
             <ul v-if="b.items.length" class="blocker-items">
@@ -261,39 +268,39 @@ async function handleConfirm(): Promise<void> {
           type="success"
           :closable="false"
           show-icon
-          title="没有拦截项，可以合并"
+          :title="t('warehouse.materialmergedialog.title_51a3ff92ff40')"
         />
       </template>
     </div>
 
     <el-form label-width="100px" class="merge-form">
-      <el-form-item label="合并原因" required>
-        <el-select v-model="reason" placeholder="请选择原因" style="width: 100%" data-test="merge-reason">
-          <el-option v-for="r in REASON_OPTIONS" :key="r" :label="r" :value="r" />
+      <el-form-item :label="t('warehouse.materialmergedialog.label_53031aacb8a6')" required>
+        <el-select v-model="reason" :placeholder="t('warehouse.materialmergedialog.placeholder_9d68307d5906')" style="width: 100%" data-test="merge-reason">
+          <el-option v-for="key in mergeReasonKeys" :key="key" :label="t(key)" :value="zh(key)" />
         </el-select>
       </el-form-item>
-      <el-form-item v-if="reason === REASON_OTHER" label="补充说明" required>
+      <el-form-item v-if="reason === REASON_OTHER" :label="t('warehouse.materialmergedialog.label_6f3ebd2d3e87')" required>
         <el-input
           v-model="reasonText"
           type="textarea"
           :rows="2"
           :maxlength="REASON_TEXT_MAX"
           show-word-limit
-          placeholder="请写清楚为什么合并"
+          :placeholder="t('warehouse.materialmergedialog.placeholder_5512089d4dee')"
           data-test="merge-reason-text"
         />
       </el-form-item>
     </el-form>
 
     <template #footer>
-      <el-button @click="visible = false">取消</el-button>
+      <el-button @click="visible = false">{{ t('warehouse.materialmergedialog.text_2cd0f3be8738') }}</el-button>
       <el-button
         type="primary"
         :loading="submitting"
         :disabled="!canConfirm"
         data-test="merge-confirm"
         @click="handleConfirm"
-      >确认合并</el-button>
+      >{{ t('warehouse.materialmergedialog.text_06669a1ab0c7') }}</el-button>
     </template>
   </el-dialog>
 </template>

@@ -1,6 +1,10 @@
+import { useT } from '@/i18n-pilot/useT';
+
 import { computed, ref, watch, type Ref } from 'vue';
 import { getErrorMessage } from '@/utils/errorToast';
 import type { ProductionPlanCustomerOption } from './productionPlanCustomerSelection';
+
+const { t } = useT();
 
 interface CustomerReadPermissions {
   isDbLoaded: boolean;
@@ -40,7 +44,7 @@ export function useProductionPlanCustomerReadAccess(
     error.value = '';
     if (access.value === 'permission-error') {
       status.value = 'error';
-      error.value = '客户读取权限加载失败，请刷新后重试';
+      error.value = t('production.productionplancustomerreadaccess.text_b3c05c8c4e2c');
       return;
     }
     if (!factory || access.value === 'pending') { status.value = 'pending'; return; }
@@ -54,7 +58,7 @@ export function useProductionPlanCustomerReadAccess(
     } catch (cause) {
       if (!isCurrent()) return;
       status.value = 'error';
-      error.value = getErrorMessage(cause, '客户列表加载失败，请重试');
+      error.value = getErrorMessage(cause, t('production.productionplancustomerreadaccess.text_8ec0f3c49df7'));
     }
   }
 
@@ -64,11 +68,11 @@ export function useProductionPlanCustomerReadAccess(
     () => { void loadCustomers(); }, { immediate: true });
 
   const hint = computed(() => {
-    if (status.value === 'denied') return '当前账号无客户名单读取权限，可继续填写其他生产计划信息';
-    if (status.value === 'pending') return '正在确认客户读取权限';
-    if (status.value === 'loading') return '正在加载客户列表';
+    if (status.value === 'denied') return t('production.productionplancustomerreadaccess.text_a91c5279c83a');
+    if (status.value === 'pending') return t('production.productionplancustomerreadaccess.text_b06fd9916084');
+    if (status.value === 'loading') return t('production.productionplancustomerreadaccess.text_a2bd307fc6f7');
     if (status.value === 'error') return error.value;
-    return customers.value.length ? '' : '暂无可关联客户';
+    return customers.value.length ? '' : t('production.productionplancustomerreadaccess.text_da3023958cb1');
   });
   const canRetryCustomers = computed(() => status.value === 'error' && access.value === 'allowed');
   return { customers, customerReadStatus: status, customerReadHint: hint, canRetryCustomers, loadCustomers };

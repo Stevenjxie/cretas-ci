@@ -25,7 +25,7 @@
       </template>
       <template v-else-if="tab.type === 'ref_table'">
         <div class="ref-table-placeholder">
-          <el-empty description="关联记录加载中..." />
+          <el-empty :description="localize('common.tablayoutrenderer.description_b9d8ab6601a7')" />
         </div>
       </template>
     </el-tab-pane>
@@ -33,9 +33,12 @@
 </template>
 
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
 import { ref } from 'vue'
 import SchemaFormRenderer from './SchemaFormRenderer.vue'
 import SubTableEditor from './SubTableEditor.vue'
+
+const { t: localize } = useT();
 
 export interface TabConfig {
   code: string

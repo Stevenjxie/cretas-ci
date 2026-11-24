@@ -264,7 +264,7 @@ const EMPLOYEE_ROLE_CODES = [
   'viewer',
 ] as const;
 
-const roleOptions = EMPLOYEE_ROLE_CODES.map((value) => ({ value, label: enumLabel(value) }));
+const roleOptions = computed(() => EMPLOYEE_ROLE_CODES.map((value) => ({ value, label: enumLabel(value) })));
 
 const formRules = {
   fullName: [{ required: true, message: '请输入姓名', trigger: 'blur' }],

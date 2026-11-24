@@ -1,5 +1,8 @@
 <script setup lang="ts" generic="T extends Record<string, any>">
+import { useT } from '@/i18n-pilot/useT';
 import { computed } from 'vue';
+
+const { t: localize } = useT();
 
 /**
  * U-VIEW-1 — kanban view (columns grouped by statusField).
@@ -46,7 +49,7 @@ const grouped = computed(() => {
 </script>
 
 <template>
-  <div v-if="!rows.length" class="kanban-view-empty">{{ emptyText ?? '暂无数据' }}</div>
+  <div v-if="!rows.length" class="kanban-view-empty">{{ emptyText ?? localize('common.kanbanview.text_497c85690c4c') }}</div>
   <div v-else class="kanban-view">
     <div
       v-for="col in discoveredColumns"

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { sourceWithChinese } from '@/i18n-pilot/sourceForTests';
 import { resolve } from 'node:path';
 import {
   boundOutputRoleLabel,
@@ -7,7 +8,7 @@ import {
   partitionOutputPorts,
 } from '../processSheetOutputs';
 
-const OUTPUT_TABLE = readFileSync(resolve(__dirname, '../ProcessOutputTable.vue'), 'utf8');
+const OUTPUT_TABLE = sourceWithChinese(readFileSync(resolve(__dirname, '../ProcessOutputTable.vue'), 'utf8'));
 
 /**
  * owner 2026-09-01 原话：

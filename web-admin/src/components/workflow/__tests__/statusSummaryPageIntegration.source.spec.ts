@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { sourceWithChinese } from '@/i18n-pilot/sourceForTests';
+import { sourceWithInterpolatedChinese } from '@/i18n/__tests__/sourceWithInterpolatedChinese';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -19,7 +20,7 @@ describe('page-level status summary integration', () => {
   });
 
   it('uses the existing inbound tabs as the only warehouse receiving status navigation', () => {
-    const materials = sourceWithChinese(source('src/views/warehouse/materials/list.vue'));
+    const materials = sourceWithInterpolatedChinese(source('src/views/warehouse/materials/list.vue'));
 
     expect(materials).not.toContain('source-only-hint');
     expect(materials).not.toContain('receiving-workflow-overview');

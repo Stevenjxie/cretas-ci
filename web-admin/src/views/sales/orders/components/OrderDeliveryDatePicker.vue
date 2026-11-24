@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 import { ref, watch } from 'vue';
 import { parseOrderDeliveryDate } from './orderDeliveryDate';
 
@@ -22,7 +24,7 @@ function accept(value: string) {
 function commitText() {
   const parsed = parseOrderDeliveryDate(text.value);
   if (parsed === null) {
-    error.value = '日期无效，请输入 YYYYMMDD 或 YYYY-MM-DD';
+    error.value = t('sales.orderdeliverydatepicker.text_486401b1ef2f');
     return false;
   }
   accept(parsed);
@@ -35,10 +37,10 @@ defineExpose({ validate: commitText });
 <template>
   <div class="order-delivery-date">
     <div class="date-controls">
-      <el-input v-model="text" aria-label="交货日期" placeholder="YYYYMMDD 或 YYYY-MM-DD"
+      <el-input v-model="text" :aria-label="t('sales.orderdeliverydatepicker.aria_label_baa39a8e6fc5')" :placeholder="t('sales.orderdeliverydatepicker.placeholder_8caf46eeb4c3')"
         :aria-invalid="Boolean(error)" @change="commitText" @keydown.enter.prevent="commitText" />
       <el-date-picker :model-value="modelValue" type="date" value-format="YYYY-MM-DD"
-        :editable="false" :clearable="false" aria-label="从日历选择交货日期"
+        :editable="false" :clearable="false" :aria-label="t('sales.orderdeliverydatepicker.aria_label_48d991bac9c1')"
         class="calendar-picker" @update:model-value="chooseDate" />
     </div>
     <div class="date-feedback"><span v-if="error" class="date-error" role="alert">{{ error }}</span></div>

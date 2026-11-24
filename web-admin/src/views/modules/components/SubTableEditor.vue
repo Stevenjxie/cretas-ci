@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
 /**
  * SubTableEditor — 子表格编辑器
  * 渲染动态子表格作为可编辑的 el-table
@@ -7,6 +8,8 @@ import { ref, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import { getSubTableRows, addSubTableRow, updateSubTableRow, deleteSubTableRow } from '@/api/canvasApi'
+
+const { t: localize } = useT();
 
 interface SubTableColumn {
   code: string
@@ -125,7 +128,7 @@ async function saveAll() {
 
   // Clear dirty flags
   rows.value = rows.value.map((r) => ({ ...r, _dirty: false }))
-  ElMessage.success('保存成功')
+  ElMessage.success(localize('common.subtableeditor.text_e05ddf992cc5'))
 }
 
 defineExpose({ saveAll })
@@ -186,14 +189,14 @@ defineExpose({ saveAll })
           />
         </template>
       </el-table-column>
-      <el-table-column v-if="!readonly" label="操作" width="64">
+      <el-table-column v-if="!readonly" :label="localize('common.subtableeditor.label_ed31fbb483ee')" width="64">
         <template #default="{ $index }">
-          <el-button type="danger" link size="small" @click="deleteRow($index)">删除</el-button>
+          <el-button type="danger" link size="small" @click="deleteRow($index)">{{ localize('common.subtableeditor.text_2f9daa828907') }}</el-button>
         </template>
       </el-table-column>
     </el-table>
     <div v-if="!readonly" style="margin-top: 8px">
-      <el-button type="primary" link size="small" :icon="Plus" @click="addRow">添加行</el-button>
+      <el-button type="primary" link size="small" :icon="Plus" @click="addRow">{{ localize('common.subtableeditor.text_371b80cec18c') }}</el-button>
     </div>
   </div>
 </template>

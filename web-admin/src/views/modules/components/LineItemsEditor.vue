@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
 /**
  * LineItemsEditor — 订单行项目编辑器
  * 用于 line_items 类型字段 (如 销售订单明细)
@@ -13,6 +14,8 @@ import { computed, watch } from 'vue'
 import ReferenceSelector from './ReferenceSelector.vue'
 import { evaluateSpelBoolean, evaluateSpelValue } from '@/utils/spelEvaluator'
 import { usePermissionStore } from '@/store/modules/permission'
+
+const { t: localize } = useT();
 
 interface ItemField {
   code: string
@@ -236,14 +239,14 @@ defineExpose({ recomputeRow, onReferenceProject, updateField })
           </template>
         </el-table-column>
       </template>
-      <el-table-column label="操作" width="60" v-if="!disabled">
+      <el-table-column :label="localize('common.lineitemseditor.label_ed31fbb483ee')" width="60" v-if="!disabled">
         <template #default="{ $index }">
-          <el-button type="danger" link size="small" @click="removeRow($index)">删</el-button>
+          <el-button type="danger" link size="small" @click="removeRow($index)">{{ localize('common.lineitemseditor.text_8d3ba65b9421') }}</el-button>
         </template>
       </el-table-column>
     </el-table>
     <div style="display: flex; justify-content: space-between; margin-top: 8px; align-items: center">
-      <el-button v-if="!disabled" type="primary" link size="small" @click="addRow">+ 添加行</el-button>
+      <el-button v-if="!disabled" type="primary" link size="small" @click="addRow">{{ localize('common.lineitemseditor.text_a27f5e856e12') }}</el-button>
       <span v-if="showTotalAmount" style="font-weight: 600; color: var(--cs-primary)">合计: ¥{{ totalAmount.toFixed(2) }}</span>
     </div>
   </div>

@@ -194,10 +194,10 @@ function storageTypeChoices(current?: string): { value: string; label: string }[
   };
   storageTypeOptions.value.forEach((c) => push(c.enumLabel));
   MATERIAL_STORAGE_TYPE_ENUM_VALUES.forEach((v) => push(v));
-  storageZoneNames.value.forEach((n) => push(n, '(本厂储存区域)'));
+  storageZoneNames.value.forEach((n) => push(n, t('warehouse.material_types_list.text_3370f9a8d806')));
   seenStorageTypes.value.forEach((v) => push(v));
   const cur = (current || '').trim();
-  if (cur && !seen.has(cur)) out.unshift({ value: cur, label: `${cur} (历史)` });
+  if (cur && !seen.has(cur)) out.unshift({ value: cur, label: t('warehouse.material_types_list.message_2ce5c8d0bb95', { value1: String(cur) }) });
   return out;
 }
 
@@ -356,7 +356,7 @@ function packagingRuleText(rule: MaterialPackagingRule): string {
   if (!rule.packageUnit || !form.value.unit || !Number.isFinite(factor) || factor <= 0) return '';
   return `1 ${displayUnit(rule.packageUnit)} = ${factor} ${displayUnit(form.value.unit)}`;
 }
-const dialogTitle = computed(() => (editingId.value ? '编辑原料类型' : '新建原料类型'));
+const dialogTitle = computed(() => (editingId.value ? t('warehouse.material_types_list.text_84215f92d4a0') : t('warehouse.material_types_list.text_1285895aeb88')));
 
 // SP4: 含税单价 → 未税联动
 const preTaxUnitPrice = computed(() => {
@@ -382,7 +382,7 @@ interface SegmentNode {
 
 function formatSegmentOptionLabel(option: { segmentLabel?: string; label?: string }): string {
   const label = String(option.segmentLabel || option.label || '').trim();
-  return label || '未命名分类';
+  return label || t('warehouse.material_types_list.text_cfe29dbd9670');
 }
 
 function materialDisplayCode(row: TableRow): string {
@@ -402,6 +402,7 @@ const QUICK_CREATE_L3 = '__quick_create_l3__';
 const createL3DialogVisible = ref(false);
 const createL3Submitting = ref(false);
 const createL3Form = ref({ label: '' });
+const nameChangedHintKey = 'warehouse.material_types_list.text_c54bd613c3e4';
 const l3MatchHint = ref('');
 const l3ManuallyEdited = ref(false);
 const unitSuggestionHint = ref('');
@@ -610,7 +611,7 @@ async function applyTaxonomyCandidate(candidate: TaxonomyCandidate, manual: bool
     segmentL3.value = candidate.l3Id;
     l3ManuallyEdited.value = manual;
     taxonomyCandidates.value = [];
-    l3MatchHint.value = `${manual ? '已确认分类' : '已根据名称智能匹配'}：${candidate.l1Label} > ${candidate.l2Label} > ${candidate.l3Label}；${candidate.reason}`;
+    l3MatchHint.value = t(manual ? 'warehouse.material_types_list.message_9cdb1e8e50dd' : 'warehouse.material_types_list.message_ba7417169c05', { value1: candidate.l1Label, value2: candidate.l2Label, value3: candidate.l3Label, value4: candidate.reason });
   } finally {
     cascadeWriting.value = false;
   }
@@ -619,7 +620,7 @@ async function applyTaxonomyCandidate(candidate: TaxonomyCandidate, manual: bool
 function rematchTaxonomy(): void {
   l3ManuallyEdited.value = false;
   segmentL3.value = null;
-  l3MatchHint.value = '已允许重新匹配，请继续编辑名称或稍候系统重新推荐';
+  l3MatchHint.value = t('warehouse.material_types_list.text_1fb80cecac55');
   suggestionRefreshToken.value += 1;
 }
 
@@ -642,7 +643,7 @@ async function handleCreateL3(): Promise<void> {
     segmentL3.value = existing.id;
     l3ManuallyEdited.value = true;
     createL3DialogVisible.value = false;
-    ElMessage.success(`“${existing.segmentLabel}”已存在，已直接选中`);
+    ElMessage.success(t('warehouse.material_types_list.message_87917d588aeb', { value1: String(existing.segmentLabel) }));
     return;
   }
 
@@ -662,9 +663,9 @@ async function handleCreateL3(): Promise<void> {
     segmentL3.value = response.data.id;
     l3ManuallyEdited.value = true;
     createL3DialogVisible.value = false;
-    ElMessage.success(`已创建新品类「${response.data.segmentLabel}」`);
+    ElMessage.success(t('warehouse.material_types_list.message_ce6dea30227c', { value1: String(response.data.segmentLabel) }));
   } catch (error) {
-    handleCatchError(error, '创建三级分类失败');
+    handleCatchError(error, t('warehouse.material_types_list.text_9500e648978d'));
   } finally {
     createL3Submitting.value = false;
   }
@@ -695,7 +696,7 @@ watch(
         const option = segmentL3Options.value.find((node) => node.id === matchedL3);
         if (option && !l3ManuallyEdited.value) {
           segmentL3.value = option.id;
-          l3MatchHint.value = `已按历史物料「${String(matched?.name || '')}」匹配 ${option.segmentLabel}`;
+          l3MatchHint.value = t('warehouse.material_types_list.message_735c9560d936', { value1: String(String(matched?.name || '')), value2: String(option.segmentLabel) });
         }
       } catch {
         // 历史匹配失败不影响手工选择，也不虚构 L3。
@@ -720,12 +721,12 @@ function resetCodeContractPreview(): void {
 
 async function refreshCodeSuggestion(notifyError = true): Promise<boolean> {
   if (!form.value.category) {
-    codeSuggestionError.value = '请先选择基本类型，系统才能计算下一个可用料号';
+    codeSuggestionError.value = t('warehouse.material_types_list.text_c5cb9c7ea1cc');
     return false;
   }
   const hasPartialClassification = Boolean(segmentL1.value || segmentL2.value || segmentL3.value);
   if (hasPartialClassification && (!segmentL1.value || !segmentL2.value || !segmentL3.value)) {
-    codeSuggestionError.value = '分类如需填写，必须完整选择一级、二级、三级；也可以全部留空';
+    codeSuggestionError.value = t('warehouse.material_types_list.text_d03d8f031451');
     if (notifyError) ElMessage.warning(codeSuggestionError.value);
     return false;
   }
@@ -754,7 +755,7 @@ async function refreshCodeSuggestion(notifyError = true): Promise<boolean> {
       return true;
     } else {
       resetCodeContractPreview();
-      codeSuggestionError.value = res.message || '系统无法计算下一个可用料号';
+      codeSuggestionError.value = res.message || t('warehouse.material_types_list.text_7a79570685d1');
       if (notifyError) ElMessage.error(codeSuggestionError.value);
       return false;
     }
@@ -763,7 +764,7 @@ async function refreshCodeSuggestion(notifyError = true): Promise<boolean> {
       return false;
     }
     resetCodeContractPreview();
-    codeSuggestionError.value = '系统暂时无法计算下一个可用料号，请稍后重试';
+    codeSuggestionError.value = t('warehouse.material_types_list.text_d445d1d361fe');
     if (notifyError) handleCatchError(error, codeSuggestionError.value);
     return false;
   } finally {
@@ -907,7 +908,7 @@ watch(
             cascadeWriting.value = true;
             try {
               form.value.unit = unitRes.data;
-              unitSuggestionHint.value = `已根据同工厂相似原料智能匹配为「${displayUnit(unitRes.data)}」，可手动修改`;
+              unitSuggestionHint.value = t('warehouse.material_types_list.message_cf9aedd48b8e', { value1: String(displayUnit(unitRes.data)) });
             } finally { cascadeWriting.value = false; }
           }
           return;
@@ -919,12 +920,12 @@ watch(
         const candidates = (d.classificationCandidates || []).slice(0, 3);
         if (l3ManuallyEdited.value) {
           taxonomyCandidates.value = [];
-          l3MatchHint.value = '名称已变化，但分类已手动修改；如需采用新名称建议，请点击“重新匹配分类”';
+          l3MatchHint.value = nameChangedHintKey;
         } else if (d.classificationConfidence === 'HIGH' && candidates[0]) {
           await applyTaxonomyCandidate(candidates[0], false);
         } else if (d.classificationConfidence === 'MEDIUM') {
           taxonomyCandidates.value = candidates;
-          l3MatchHint.value = '找到可能的现有分类，请确认后再保存；系统不会自动创建分类';
+          l3MatchHint.value = t('warehouse.material_types_list.text_7b0d4db881fc');
         } else {
           taxonomyCandidates.value = [];
         }
@@ -934,8 +935,8 @@ watch(
         try {
           if (d.unit != null && !unitManuallyEdited.value && d.unitConfidence !== 'LOW') {
             form.value.unit = d.unit;
-            const source = d.matchedMaterialName ? `，参考相似原料「${d.matchedMaterialName}」` : '';
-            unitSuggestionHint.value = `已根据同工厂相似原料智能匹配为「${displayUnit(d.unit)}」${source}，可手动修改`;
+            const source = d.matchedMaterialName ? t('warehouse.material_types_list.message_9124f277b9cf', { value1: String(d.matchedMaterialName) }) : '';
+            unitSuggestionHint.value = t('warehouse.material_types_list.message_ecb2ed9705f1', { value1: String(displayUnit(d.unit)), value2: String(source) });
           }
           if (d.category != null && !categoryManuallyEdited.value) {
             const family = resolveMaterialFamily(d.category);
@@ -1298,12 +1299,12 @@ async function handleSave() {
       // 4 位一体: 说清「哪一半成了、哪一半没成」+ 下一步动作, 不要再谎报整体失败。
       handleCatchError(
         packagingError,
-        `${editingWas ? '物料已保存' : '物料已创建'}，但包装规格未保存。请在列表中编辑该物料重新填写包装规格`,
+        t('warehouse.material_types_list.message_22feb4c1bd4a', { value1: String(editingWas ? t('warehouse.material_types_list.text_9df37b6813b9') : t('warehouse.material_types_list.text_90d426a034ea')) }),
       );
     }
   } catch (e) {
     console.error(e);
-    handleCatchError(e, '原料类型保存失败，请稍后重试');
+    handleCatchError(e, t('warehouse.material_types_list.text_62fa01a71c4f'));
   } finally {
     submitting.value = false;
   }
@@ -1461,7 +1462,7 @@ async function deactivateMaterialRelation(row: SupplierMaterialRelation): Promis
   const supplierId = String(row.supplierId || '');
   if (!supplierId) return void ElMessage.warning(t('warehouse.material_types_list.message_319c64d9de4b'));
   await ElMessageBox.confirm(
-    `确定停用「${row.supplierName || supplierId}」与当前物料的供应关系吗？历史采购记录不会被删除。`,
+    t('warehouse.material_types_list.message_a0a1ba41d257', { value1: String(row.supplierName || supplierId) }),
     t('warehouse.material_types_list.message_e1d90e216041'),
     { type: 'warning', confirmButtonText: t('warehouse.material_types_list.confirmbuttontext_4e6fd0e28c55'), cancelButtonText: t('warehouse.material_types_list.cancelbuttontext_2cd0f3be8738') },
   );
@@ -1497,7 +1498,7 @@ function openMergeDialog(row: TableRow): void {
 async function handleDelete(row: TableRow) {
   try {
     await ElMessageBox.confirm(
-      `确定删除原料类型「${row.name}」? 该原料关联的批次仍保留, 但无法新建新批次.`,
+      t('warehouse.material_types_list.message_540785d7df5a', { value1: String(row.name) }),
       t('warehouse.material_types_list.message_fe43bc43c294'),
       { type: 'warning' },
     );
@@ -1541,12 +1542,12 @@ function handleSizeChange(size: number) {
 <template>
   <div class="page-wrapper">
     <ConceptDisambiguationAlert
-      here-name="原料类型字典"
-      here="原料的「分类抽象」（如「冻猪蹄」「吸塑盒2014-3.5」），定义后才能在采购订单 / 入库登记 / BOM 里被选择"
-      other-name="仓储管理 → 原料 / 物料 (采购入库)"
-      other="原料的「具体批次」，记录某次入库的数量、价格、保质期"
+      :here-name="t('warehouse.material_types_list.here_name_03134f6f725a')"
+      :here="t('warehouse.material_types_list.here_daba0190705b')"
+      :other-name="t('warehouse.material_types_list.other_name_eaee082172bd')"
+      :other="t('warehouse.material_types_list.other_4f11e099dc01')"
       other-path="/warehouse/materials"
-      consequence="先在这里建原料类型, 再去入库登记里给它建批次"
+      :consequence="t('warehouse.material_types_list.consequence_4ccad4ec3e4f')"
     />
     <UCard class="page-card" >
       <template #header>
@@ -1778,7 +1779,7 @@ function handleSizeChange(size: number) {
           <CompatSelect v-model="form.category" :placeholder="t('warehouse.material_types_list.placeholder_64a754862807')" style="width: 100%" filterable>
             <CompatOption
               v-if="editingId && form.category && !isMaterialFamily(form.category)"
-              :label="`${form.category} (历史)`"
+              :label="t('warehouse.material_types_list.message_2ce5c8d0bb95', { value1: String(form.category) })"
               :value="form.category"
               disabled
             />
@@ -1842,7 +1843,7 @@ function handleSizeChange(size: number) {
               {{ t('warehouse.material_types_list.text_68e9c3d5e56a') }}<strong>{{ t('warehouse.material_types_list.text_f9d2eb12de77') }}</strong>{{ t('warehouse.material_types_list.text_4ca5fd4a5782') }}{{ displayUnit(form.unit) }}{{ t('warehouse.material_types_list.text_ad830c699136') }}
             </div>
             <div v-if="!packagingRules.length" class="packaging-rule-empty">
-              {{ t('warehouse.material_types_list.text_dc444bb21cea') }} {{ displayUnit(form.unit) }} {{ t('warehouse.material_types_list.text_7c91db51d562') }}
+              {{ t('warehouse.material_types_list.message_1fb51558e458', { value1: displayUnit(form.unit) }) }}
             </div>
             <div
               v-for="(rule, index) in packagingRules"
@@ -1942,7 +1943,7 @@ function handleSizeChange(size: number) {
           -->
           <CompatFormItem
             :required="isPackagingMaterial"
-            :label="form.taxTreatment === 'EXEMPT' ? `免税采购参考价（元/${displayUnit(form.unit) || '库存主单位'}）` : `含税采购参考价（元/${displayUnit(form.unit) || '库存主单位'}）`"
+            :label="form.taxTreatment === 'EXEMPT' ? t('warehouse.material_types_list.message_4d6e85845a68', { value1: String(displayUnit(form.unit) || t('warehouse.material_types_list.text_e8efc119f943')) }) : t('warehouse.material_types_list.message_de81bd2b98f7', { value1: String(displayUnit(form.unit) || t('warehouse.material_types_list.text_e8efc119f943')) })"
           >
             <CompatInputNumber
               v-model="form.taxIncludedUnitPrice"
@@ -1958,7 +1959,7 @@ function handleSizeChange(size: number) {
                 : t('warehouse.material_types_list.text_92721bde9cab') }}
             </div>
           </CompatFormItem>
-          <CompatFormItem v-if="form.taxIncludedUnitPrice != null && (form.taxRate || form.taxTreatment === 'EXEMPT')" :label="`未税采购参考价（元/${displayUnit(form.unit) || '库存主单位'}）`">
+          <CompatFormItem v-if="form.taxIncludedUnitPrice != null && (form.taxRate || form.taxTreatment === 'EXEMPT')" :label="t('warehouse.material_types_list.message_3c82fb6c0347', { value1: String(displayUnit(form.unit) || t('warehouse.material_types_list.text_e8efc119f943')) })">
             <CompatInput
               :model-value="preTaxUnitPrice != null ? preTaxUnitPrice.toFixed(4) : '—'"
               disabled
@@ -1994,8 +1995,8 @@ function handleSizeChange(size: number) {
                   v-if="customerOptionsLoaded"
                   :description="t('warehouse.material_types_list.description_6d312ae85dd5')"
                   target-module="sales"
-                  action-text="去添加客户"
-                  contact-text="请联系销售或管理员先添加客户"
+                  :action-text="t('warehouse.material_types_list.action_text_0775ac842bdb')"
+                  :contact-text="t('warehouse.material_types_list.contact_text_ede4a3f0b22e')"
                   @action="goCreate('/sales/customers')"
                 />
                 <span v-else style="color: var(--cs-muted); font-size: 12px">{{ t('warehouse.material_types_list.text_4927a53bcc88') }}</span>
@@ -2085,7 +2086,7 @@ function handleSizeChange(size: number) {
               </CompatSelect>
               <div class="field-hint">{{ t('warehouse.material_types_list.text_6919f3917621') }}</div>
               <div v-if="!canManageClassification" class="field-hint">{{ t('warehouse.material_types_list.text_dbe1fcdbcb23') }}</div>
-              <div v-if="l3MatchHint" class="field-hint field-hint--matched">{{ l3MatchHint }}</div>
+              <div v-if="l3MatchHint" class="field-hint field-hint--matched">{{ l3MatchHint === nameChangedHintKey ? t(nameChangedHintKey) : l3MatchHint }}</div>
               <div v-if="taxonomyCandidates.length" class="taxonomy-candidates" :aria-label="t('warehouse.material_types_list.aria_label_c786aba92396')">
                 <UButton color="neutral"
                   v-for="candidate in taxonomyCandidates"
@@ -2098,7 +2099,7 @@ function handleSizeChange(size: number) {
                 </UButton>
               </div>
               <UButton
-                v-if="l3ManuallyEdited && l3MatchHint.includes('名称已变化')"
+                v-if="l3ManuallyEdited && l3MatchHint === nameChangedHintKey"
                 variant="link"
                 color="primary"
                 @click="rematchTaxonomy"
@@ -2146,7 +2147,7 @@ function handleSizeChange(size: number) {
     <!-- SupplierMaterial 双向关系：原料侧维护入口 -->
     <CompatDialog
       v-model="suppliersDialogVisible"
-      :title="`${suppliersDialogMaterialName} — 供应商关系`"
+      :title="t('warehouse.material_types_list.message_106032042f7a', { value1: String(suppliersDialogMaterialName) })"
       width="980px"
       destroy-on-close
     >
@@ -2184,7 +2185,7 @@ function handleSizeChange(size: number) {
           <template #default="{ row }">{{ row.minOrderQuantity ?? '-' }} {{ displayUnit(row.purchaseUnit || row.baseUnit) }}</template>
         </CompatTableColumn>
         <CompatTableColumn :label="t('warehouse.material_types_list.label_7d0e25d161e5')" width="90">
-          <template #default="{ row }">{{ row.leadTimeDays == null ? '-' : `${row.leadTimeDays}天` }}</template>
+          <template #default="{ row }">{{ row.leadTimeDays == null ? '-' : t('warehouse.material_types_list.message_b4baa30d48ff', { value1: String(row.leadTimeDays) }) }}</template>
         </CompatTableColumn>
         <CompatTableColumn :label="t('warehouse.material_types_list.label_6320b4a8722a')" width="100">
           <template #default="{ row }">
@@ -2250,7 +2251,7 @@ function handleSizeChange(size: number) {
           />
           <div class="field-hint">{{ t('warehouse.material_types_list.text_273c68fd6d22') }}</div>
         </CompatFormItem>
-        <CompatFormItem :label="`默认采购价（元/${displayUnit(relationForm.purchaseUnit) || '采购单位'}）`">
+        <CompatFormItem :label="t('warehouse.material_types_list.message_26b5aa32f567', { value1: String(displayUnit(relationForm.purchaseUnit) || t('warehouse.material_types_list.text_7023dd8f558a')) })">
           <CompatInputNumber v-model="relationForm.defaultPurchasePrice" :min="0" :precision="4" controls-position="right" style="width: 100%" />
           <div class="field-hint">{{ t('warehouse.material_types_list.text_fb16b58124c2') }}</div>
         </CompatFormItem>

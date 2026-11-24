@@ -1,3 +1,7 @@
+import { useT } from '@/i18n-pilot/useT';
+
+const { t } = useT();
+
 /**
  * Row action types — mirrors frontend/CretasFoodTrace/src/types/rowActions.ts.
  * Web-admin keeps a parallel copy because the two projects don't share a
@@ -69,42 +73,42 @@ export const COMMON_ACTIONS = {
   CONVERT_TO_PRODUCTION: {
     id: 'convert-to-production',
  icon: '',
-    label: '转生产任务',
+    get label() { return t('common.row_actions.convert_to_production_303b4eb3b012'); },
     aiHint: '我要把这单转成生产',
   },
   CONVERT_TO_PURCHASE: {
     id: 'convert-to-purchase',
  icon: '',
-    label: '转采购单',
+    get label() { return t('common.row_actions.convert_to_purchase_38ad1a0c7d34'); },
     aiHint: '我要采购这些料',
   },
   CONVERT_TO_OUTSOURCE: {
     id: 'convert-to-outsource',
  icon: '',
-    label: '转外购',
+    get label() { return t('common.row_actions.convert_to_outsource_a9b5e07f94db'); },
     aiHint: '我要找外购',
   },
-  RETURN: { id: 'return', icon: '↩️', label: '退货', aiHint: '我要退这单' },
- TRANSFER: { id: 'transfer', icon: '', label: '调拨', aiHint: '我要调拨' },
- PRINT_PDF: { id: 'print-pdf', icon: '', label: '打印 PDF', aiHint: '打印这单' },
- COPY: { id: 'copy', icon: '', label: '复制', aiHint: '复制这单' },
- LOCK: { id: 'lock', icon: '', label: '锁定', aiHint: '锁住这单不让人改' },
- UNLOCK: { id: 'unlock', icon: '', label: '解锁', aiHint: '解锁这单' },
- EDIT: { id: 'edit', icon: '️', label: '编辑', aiHint: '修改这单' },
- SUBMIT: { id: 'submit', icon: '', label: '提交审核', aiHint: '提交审核' },
- SUBMIT_FOR_REVIEW: { id: 'submit-for-review', icon: '', label: '提交/判定审批', aiHint: '按审批配置自动判定这张销售单' },
- APPROVE: { id: 'approve', icon: '', label: '通过', aiHint: '审批通过' },
+  RETURN: { id: 'return', icon: '↩️', get label() { return t('common.row_actions.return_28ea9851fa65'); }, aiHint: '我要退这单' },
+ TRANSFER: { id: 'transfer', icon: '', get label() { return t('common.row_actions.transfer_aa967b319af6'); }, aiHint: '我要调拨' },
+ PRINT_PDF: { id: 'print-pdf', icon: '', get label() { return t('common.row_actions.print_pdf_230698262cef'); }, aiHint: '打印这单' },
+ COPY: { id: 'copy', icon: '', get label() { return t('common.row_actions.copy_63d90d977348'); }, aiHint: '复制这单' },
+ LOCK: { id: 'lock', icon: '', get label() { return t('common.row_actions.lock_ff9872a023e3'); }, aiHint: '锁住这单不让人改' },
+ UNLOCK: { id: 'unlock', icon: '', get label() { return t('common.row_actions.unlock_70fba17fffb7'); }, aiHint: '解锁这单' },
+ EDIT: { id: 'edit', icon: '️', get label() { return t('common.row_actions.edit_051836569928'); }, aiHint: '修改这单' },
+ SUBMIT: { id: 'submit', icon: '', get label() { return t('common.row_actions.submit_034829aca81d'); }, aiHint: '提交审核' },
+ SUBMIT_FOR_REVIEW: { id: 'submit-for-review', icon: '', get label() { return t('common.row_actions.submit_for_review_de050a2d9f81'); }, aiHint: '按审批配置自动判定这张销售单' },
+ APPROVE: { id: 'approve', icon: '', get label() { return t('common.row_actions.approve_1e9f2561b7cf'); }, aiHint: '审批通过' },
   REJECT: {
     id: 'reject',
  icon: '',
-    label: '驳回',
+    get label() { return t('common.row_actions.reject_089e6ed3f55f'); },
     danger: true,
     aiHint: '驳回这单',
   },
   UNDO_APPROVAL: {
     id: 'undo-approval',
     icon: '↩️',
-    label: '撤销审批',
+    get label() { return t('common.row_actions.undo_approval_e975f9f0b213'); },
     danger: true,
     requiresConfirm: true,
     aiHint: '撤销这单的审批',
@@ -112,7 +116,7 @@ export const COMMON_ACTIONS = {
   CANCEL: {
     id: 'cancel',
  icon: '',
-    label: '取消订单',
+    get label() { return t('common.row_actions.cancel_0428aab4b444'); },
     danger: true,
     requiresConfirm: true,
     aiHint: '取消这单',
@@ -120,7 +124,7 @@ export const COMMON_ACTIONS = {
   DELETE: {
     id: 'delete',
  icon: '️',
-    label: '删除',
+    get label() { return t('common.row_actions.delete_2f9daa828907'); },
     danger: true,
     requiresConfirm: true,
     aiHint: '删除这条',
@@ -128,32 +132,32 @@ export const COMMON_ACTIONS = {
   EDIT_PRICE: {
     id: 'edit-price',
  icon: '',
-    label: '修改单价',
+    get label() { return t('common.row_actions.edit_price_2f6fa8f5eee6'); },
     priceRelated: true,
     aiHint: '改这单的价格',
   },
   VIEW_PRICE_HISTORY: {
     id: 'view-price-history',
  icon: '',
-    label: '价格历史',
+    get label() { return t('common.row_actions.view_price_history_f3291ee1fe33'); },
     priceRelated: true,
     aiHint: '看这单价格历史',
     // 2026-05-18: GET /customer-price-history endpoint shipped (#860 follow-up),
     // PriceHistoryDialog wired in 成品库存视图. Other entityTypes (salesOrder PENDING_APPROVAL,
     // purchaseOrder SUBMITTED/PENDING_APPROVAL) still pending wiring.
   },
- VIEW_DETAIL: { id: 'view-detail', icon: '', label: '查看详情', aiHint: '看这单详情' },
+ VIEW_DETAIL: { id: 'view-detail', icon: '', get label() { return t('common.row_actions.view_detail_a748cc074f78'); }, aiHint: '看这单详情' },
   ADJUST_INVENTORY: {
     id: 'adjust-inventory',
     icon: '⚖️',
-    label: '调整库存',
+    get label() { return t('common.row_actions.adjust_inventory_b63c06715b87'); },
     requiresConfirm: false,
     aiHint: '手动调整这批次的可用库存数量',
   },
   VOID_BATCH: {
     id: 'void-batch',
     icon: '🚫',
-    label: '作废批次',
+    get label() { return t('common.row_actions.void_batch_cb4c8f5e70fb'); },
     danger: true,
     requiresConfirm: true,
     aiHint: '作废这个成品批次 (不可逆)',

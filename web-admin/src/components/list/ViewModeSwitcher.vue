@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
 import { computed, watch, onMounted } from 'vue';
 import { useRoute } from 'vue-router';
 import { Grid, Files, Tickets, Clock, Calendar } from '@element-plus/icons-vue';
@@ -9,6 +10,8 @@ import {
   loadViewMode,
   saveViewMode,
 } from '@/types/viewMode';
+
+const { t: localize } = useT();
 
 /**
  * U-VIEW-1 — view-mode switcher (5 modes: table/grid/kanban/timeline/calendar).
@@ -66,7 +69,7 @@ function handleChange(v: string | number | boolean | undefined): void {
     :model-value="modelValue"
     :size="size"
     @change="handleChange"
-    aria-label="视图切换"
+    :aria-label="localize('common.viewmodeswitcher.aria_label_4e4c695dc2eb')"
   >
     <el-radio-button
       v-for="mode in modes"

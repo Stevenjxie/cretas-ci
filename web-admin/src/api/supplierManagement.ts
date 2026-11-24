@@ -1,5 +1,8 @@
+import { useT } from '@/i18n-pilot/useT';
 import type { AxiosRequestConfig, AxiosResponse } from 'axios';
 import request from '@/api/request';
+
+const { t: localize } = useT();
 
 export type SupplierStatus = 'ACTIVE' | 'INACTIVE';
 export type SupplierImportMode = 'STANDARD' | 'SMART';
@@ -65,21 +68,21 @@ export type SupplierAddressType =
 
 /** 与后端 SupplierContactType 枚举一一对应；改一边必须改另一边。 */
 export const SUPPLIER_CONTACT_TYPE_OPTIONS: Array<{ value: SupplierContactType; label: string }> = [
-  { value: 'OWNER', label: '负责人' },
-  { value: 'SALES', label: '业务对接' },
-  { value: 'FINANCE', label: '财务对账' },
-  { value: 'LOGISTICS', label: '送货/物流' },
-  { value: 'AFTER_SALES', label: '售后' },
-  { value: 'OTHER', label: '其他' },
+  { value: 'OWNER', get label() { return localize('procurement.suppliermanagement.label_a525346277ed'); } },
+  { value: 'SALES', get label() { return localize('procurement.suppliermanagement.label_0508e4378bb9'); } },
+  { value: 'FINANCE', get label() { return localize('procurement.suppliermanagement.label_aecd6df4f7a7'); } },
+  { value: 'LOGISTICS', get label() { return localize('procurement.suppliermanagement.label_e196c2d8ecc6'); } },
+  { value: 'AFTER_SALES', get label() { return localize('procurement.suppliermanagement.label_0787a8b9c281'); } },
+  { value: 'OTHER', get label() { return localize('procurement.suppliermanagement.label_d2909f1647e7'); } },
 ];
 
 /** 与后端 SupplierAddressType 枚举一一对应。 */
 export const SUPPLIER_ADDRESS_TYPE_OPTIONS: Array<{ value: SupplierAddressType; label: string }> = [
-  { value: 'BUSINESS', label: '注册/办公地址' },
-  { value: 'SHIPPING', label: '发货地址' },
-  { value: 'BILLING', label: '开票地址' },
-  { value: 'WAREHOUSE', label: '仓库地址' },
-  { value: 'OTHER', label: '其他' },
+  { value: 'BUSINESS', get label() { return localize('procurement.suppliermanagement.label_777b59df7294'); } },
+  { value: 'SHIPPING', get label() { return localize('procurement.suppliermanagement.label_a68ea437cfad'); } },
+  { value: 'BILLING', get label() { return localize('procurement.suppliermanagement.label_75bd433efe79'); } },
+  { value: 'WAREHOUSE', get label() { return localize('procurement.suppliermanagement.label_e6161ef37a62'); } },
+  { value: 'OTHER', get label() { return localize('procurement.suppliermanagement.label_d2909f1647e7'); } },
 ];
 
 export interface SupplierContact {

@@ -1,3 +1,7 @@
+import { useT } from '@/i18n-pilot/useT';
+
+const { t } = useT();
+
 export interface ProductionPlanTypeRow {
   sourceType?: unknown;
   sourceOrderId?: unknown;
@@ -15,6 +19,6 @@ export function productionPlanType(row: ProductionPlanTypeRow): ProductionPlanTy
   return hasSingleOrder || hasOrderList ? 'ORDER' : 'INVENTORY';
 }
 
-export function productionPlanTypeLabel(row: ProductionPlanTypeRow): '库存生产' | '订单生产' {
-  return productionPlanType(row) === 'ORDER' ? '订单生产' : '库存生产';
+export function productionPlanTypeLabel(row: ProductionPlanTypeRow): string {
+  return productionPlanType(row) === 'ORDER' ? t('production.productionplantype.text_de3e71b5c3a8') : t('production.productionplantype.text_6ae68c78d916');
 }

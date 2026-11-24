@@ -16,7 +16,7 @@
   <!-- Loading state: no insight yet, Tier 2 in flight -->
   <div v-if="!progressive && loading && !insight" class="chart-insight-loading">
     <span class="loading-dot" aria-hidden="true"></span>
-    AI 洞察生成中…
+    {{ localize('common.chartinsight.text_be149ef1d0f0') }}
   </div>
 
   <!-- Insight present -->
@@ -30,12 +30,12 @@
           {{ insight.implication }}
         </div>
         <div v-if="depth === 'detailed' && insight.suggestion" class="chart-insight-suggestion">
-          <span class="suggestion-prefix">建议：</span>{{ insight.suggestion }}
+          <span class="suggestion-prefix">{{ localize('common.chartinsight.text_98f7c0340484') }}</span>{{ insight.suggestion }}
         </div>
       </template>
       <div v-else-if="loading" class="chart-insight-skeleton" aria-hidden="true"><span /><span /></div>
       <p v-if="progressive && (loading || statusText)" class="chart-insight-status" role="status">
-        {{ loading ? (insight ? '正在补充分析…' : '正在分析这张图…') : statusText }}
+        {{ loading ? (insight ? localize('common.chartinsight.text_3054d0ac447e') : localize('common.chartinsight.text_142d24418727')) : statusText }}
       </p>
     </div>
 
@@ -50,25 +50,25 @@
       v-if="canVote"
       class="chart-insight-feedback"
       role="group"
-      aria-label="对此洞察评价"
+      :aria-label="localize('common.chartinsight.aria_label_0881b7aaea2c')"
     >
       <template v-if="voteState === 'idle'">
         <button
           class="feedback-btn feedback-btn--up"
-          title="有帮助"
-          aria-label="👍 有帮助"
+          :title="localize('common.chartinsight.title_28030e690447')"
+          :aria-label="localize('common.chartinsight.aria_label_604f4eb6ca84')"
           @click="handleVote('up')"
         >👍</button>
         <button
           class="feedback-btn feedback-btn--down"
-          title="无帮助"
-          aria-label="👎 无帮助"
+          :title="localize('common.chartinsight.title_2fe76bc90a8b')"
+          :aria-label="localize('common.chartinsight.aria_label_be4cbcd9a704')"
           @click="handleVote('down')"
         >👎</button>
       </template>
       <span v-else-if="voteState === 'submitting'" class="feedback-ack">…</span>
-      <span v-else-if="voteState === 'done'" class="feedback-ack">感谢反馈</span>
-      <span v-if="voteFailed" class="feedback-ack" role="status">反馈未提交，请重试</span>
+      <span v-else-if="voteState === 'done'" class="feedback-ack">{{ localize('common.chartinsight.text_372574f8559a') }}</span>
+      <span v-if="voteFailed" class="feedback-ack" role="status">{{ localize('common.chartinsight.text_e0ba9a7f4ff3') }}</span>
     </div>
 
     <!--
@@ -88,9 +88,12 @@
 </template>
 
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
 import { computed, ref, watch } from 'vue';
 import type { InsightResult } from './chartInsight';
 import { submitInsightFeedback } from './chartInsight';
+
+const { t: localize } = useT();
 
 const props = withDefaults(
   defineProps<{

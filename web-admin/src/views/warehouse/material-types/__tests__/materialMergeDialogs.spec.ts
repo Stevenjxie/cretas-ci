@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h as vh } from 'vue';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
-import ElementPlus, { ElSelect } from 'element-plus';
+import ElementPlus, { ElOption, ElSelect } from 'element-plus';
+import { i18n, loadLocaleModule } from '@/i18n';
 import MaterialMergeDialog from '../MaterialMergeDialog.vue';
 import MaterialAliasDialog from '../MaterialAliasDialog.vue';
 import type { MaterialMergeCheck } from '@/api/materialAliasMerge';
@@ -88,9 +89,31 @@ beforeEach(() => {
 });
 afterEach(() => {
   wrappers.splice(0).forEach((w) => w.unmount());
+  i18n.global.locale.value = 'zh-CN';
 });
 
 describe('合并重复物料弹窗', () => {
+  it.each([
+    ['Stesso materiale con nomi diversi', '同一物料不同叫法'],
+    ['Unire marche diverse dello stesso materiale', '同类不同品牌整合'],
+    ['Registrazione duplicata', '重复录入'],
+    ['Altro', '自定义说明'],
+  ])('submits the Chinese reason from the Italian option %s', async (label, reason) => {
+    await loadLocaleModule('warehouse');
+    i18n.global.locale.value = 'it-IT';
+    h.checkMaterialMerge.mockResolvedValue({ success: true, data: checkResult() });
+    h.mergeMaterial.mockResolvedValue({ success: true, data: { duplicateId: 'm1', masterId: 'm2', aliasesAdded: [] } });
+    const w = await mountMerge();
+    await chooseMaster(w);
+    const option = w.findAllComponents(ElOption).find(item => item.props('label') === label);
+    expect(option, label).toBeDefined();
+    await chooseReason(w, option!.props('value') as string);
+    if (label === 'Altro') await w.find('[data-test="merge-reason-text"]').setValue(reason);
+    await confirmBtn(w).trigger('click');
+    await flushPromises();
+    expect(h.mergeMaterial).toHaveBeenCalledExactlyOnceWith('F1', 'm1', 'm2', reason);
+  });
+
   it('标题带名称与料号, 候选里排除自己', async () => {
     const w = await mountMerge();
     expect(w.text()).toContain('合并重复物料 — 海天酱油（RM-001）');

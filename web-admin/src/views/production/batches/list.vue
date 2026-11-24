@@ -5,7 +5,7 @@ import { CompatDialog, CompatForm, CompatFormItem, CompatOption, CompatPaginatio
 import { useCompatMessages } from '@/components/compat/messages';
 const { ElMessage } = useCompatMessages();
 import { useT } from '@/i18n-pilot/useT';
-const { t } = useT();
+const { t, zh } = useT();
 
 import { ref, onMounted, computed, h } from 'vue';
 import { useRouter } from 'vue-router';
@@ -57,8 +57,8 @@ function rowActionsFor(row: TableRow) {
     {
       canViewPrice: canViewPrice.value,
       forceDisabled: {
-        edit: '批次编辑功能暂未上线 (无独立编辑表单)，如需修改请联系管理员',
-        lock: '锁定功能后端 API 对接中，暂不可用',
+        edit: t('production.batches_list.text_7b2d253283d0'),
+        lock: t('production.batches_list.text_f0f5da517568'),
       },
     }
   );
@@ -76,7 +76,7 @@ function handleRowActionClick(actionId: string, row: TableRow) {
       // 'lock' 已在 rowActionsFor() 用 forceDisabled 灰显; 保留仅作防御。
       ElMessage.info(t('production.batches_list.message_461f4ba2b59e'));
       break;
-    default: ElMessage.warning(`该操作暂不支持: ${actionId}`);
+    default: ElMessage.warning(t('production.batches_list.text_c90f01ece7d1', { value1: String(actionId) }));
   }
 }
 // AI 智能创建生产批次 (Day 9, Issue #780.3)
@@ -120,7 +120,7 @@ async function handleAiFill(params: Record<string, unknown>) {
   };
 
   if (!matched && productName) {
-    ElMessage.warning(`未找到匹配的产品类型 "${productName}"，请手动选择`);
+    ElMessage.warning(t('production.batches_list.text_8e18d058afd1', { value1: String(productName) }));
   }
 
   createDialogVisible.value = true;
@@ -232,9 +232,9 @@ const displayTableData = computed<BatchTableRow[]>(() => {
 // 会被用户读成「这批次不存在」(缺陷 50)。空态回显关键词, 让用户能核对自己输对了没有。
 const tableEmptyText = computed(() => {
   if (appliedBatchKeyword.value && displayTableData.value.length === 0) {
-    return `没有匹配「${searchForm.value.batchNumber.trim()}」的批次`;
+    return t('production.batches_list.text_41072f2a0090', { value1: String(searchForm.value.batchNumber.trim()) });
   }
-  return '暂无数据';
+  return t('production.batches_list.text_497c85690c4c');
 });
 
 /**
@@ -245,13 +245,13 @@ const tableEmptyText = computed(() => {
  * 视觉上完全继承单元格字体与颜色, 不额外套壳 (客户原话:「每个表头套了独立边框盒子」)。
  */
 function sortableHeader({ column }: { column: { label?: string } }) {
-  const label = column.label || '本列';
+  const label = column.label || t('production.batches_list.text_19401b2556a2');
   return h(
     'button',
     {
       type: 'button',
       class: 'batch-sort-trigger',
-      'aria-label': `按${label}排序，连续操作可切换升序和降序`,
+      'aria-label': t('production.batches_list.text_44a39c3051dd', { value1: String(label) }),
       title: t('production.batches_list.title_c1f50de56eac'),
     },
     label,
@@ -306,10 +306,10 @@ function productNameOf(row: BatchTableRow) {
   return String(row.productTypeName || row.productName || row.productTypeId || '-');
 }
 
-function sourceProcessOf(row: BatchTableRow) {
-  if (row.isSyntheticPlanGroup) return '生产计划';
+function sourceProcessOf(row: BatchTableRow, translate = zh) {
+  if (row.isSyntheticPlanGroup) return translate('production.batches_list.text_d8393f4287a5');
   if (row.batchType === 'CLERK_WIP' && row.sourceProcessOrder) {
-    return `第${row.sourceProcessOrder}道${row.sourceProcessCode ? ` / ${row.sourceProcessCode}` : ''}`;
+    return translate('production.batches_list.stage_order_3739c04215dd', { order: row.sourceProcessOrder, code: row.sourceProcessCode ? ' / ' + row.sourceProcessCode : '' });
   }
   return '-';
 }
@@ -319,12 +319,12 @@ const productFilters = computed(() => Array.from(new Set(tableData.value.map(pro
   .sort((a, b) => a.localeCompare(b, 'zh-CN'))
   .map((value) => ({ text: value, value })));
 
-const sourceProcessFilters = computed(() => Array.from(new Set(displayTableData.value.flatMap((row) => [
-  sourceProcessOf(row),
-  ...(row.children || []).map(sourceProcessOf)
-])))
-  .sort((a, b) => a.localeCompare(b, 'zh-CN'))
-  .map((value) => ({ text: value, value })));
+const sourceProcessFilters = computed(() => {
+  const rows = displayTableData.value.flatMap((row) => [row, ...(row.children || [])]);
+  const options = new Map(rows.map((row) => [sourceProcessOf(row), sourceProcessOf(row, t)]));
+  return Array.from(options, ([value, text]) => ({ text, value }))
+    .sort((a, b) => a.text.localeCompare(b.text, 'zh-CN'));
+});
 
 const supervisorFilters = computed(() => Array.from(new Set(tableData.value
   .map((row) => String(row.supervisorName || '-'))))
@@ -332,12 +332,12 @@ const supervisorFilters = computed(() => Array.from(new Set(tableData.value
   .map((value) => ({ text: value, value })));
 
 const statusFilters = [
-  { text: '待生产', value: 'PLANNED' },
-  { text: '生产中', value: 'IN_PROGRESS' },
-  { text: '已暂停', value: 'PAUSED' },
-  { text: '已完成', value: 'COMPLETED' },
-  { text: '已取消', value: 'CANCELLED' },
-  { text: '计划归组', value: 'SOURCE_PLAN_GROUP' }
+  { get text() { return t('production.batches_list.text_a8ea49009cbf'); }, value: 'PLANNED' },
+  { get text() { return t('production.batches_list.text_efc42eb363bc'); }, value: 'IN_PROGRESS' },
+  { get text() { return t('production.batches_list.text_eb0c326b60ae'); }, value: 'PAUSED' },
+  { get text() { return t('production.batches_list.text_f28461bb49c8'); }, value: 'COMPLETED' },
+  { get text() { return t('production.batches_list.text_a37778f17c5f'); }, value: 'CANCELLED' },
+  { get text() { return t('production.batches_list.text_7ecf934c6ca3'); }, value: 'SOURCE_PLAN_GROUP' }
 ];
 
 function openSourcePlan(row: BatchTableRow) {
@@ -353,6 +353,15 @@ const createDialogVisible = ref(false);
 const creating = ref(false);
 const productTypes = ref<TableRow[]>([]);
 const LEGACY_CREATE_UNITS = ['kg', '箱', '件', '吨'] as const;
+const createUnitLabelKeys: Readonly<Record<string, string>> = {
+  '箱': 'production.batches_list.unit_702dff992262',
+  '件': 'production.batches_list.unit_7c0025557708',
+  '吨': 'production.batches_list.unit_7d580ab209a5',
+};
+function createUnitLabel(unit: string): string {
+  const key = Object.hasOwn(createUnitLabelKeys, unit) ? createUnitLabelKeys[unit] : undefined;
+  return key ? t(key) : unit;
+}
 const createForm = ref({
   batchNumber: '',
   productTypeId: '',
@@ -523,14 +532,14 @@ function getStatusType(status: string) {
 
 function getStatusText(status: string) {
   const map: Record<string, string> = {
-    PLANNED: '待生产',
-    PLANNING: '待生产',
-    PENDING: '待生产',
-    IN_PROGRESS: '生产中',
-    PRODUCING: '生产中',
-    PAUSED: '已暂停',
-    COMPLETED: '已完成',
-    CANCELLED: '已取消'
+    get PLANNED() { return t('production.batches_list.text_a8ea49009cbf'); },
+    get PLANNING() { return t('production.batches_list.text_a8ea49009cbf'); },
+    get PENDING() { return t('production.batches_list.text_a8ea49009cbf'); },
+    get IN_PROGRESS() { return t('production.batches_list.text_efc42eb363bc'); },
+    get PRODUCING() { return t('production.batches_list.text_efc42eb363bc'); },
+    get PAUSED() { return t('production.batches_list.text_eb0c326b60ae'); },
+    get COMPLETED() { return t('production.batches_list.text_f28461bb49c8'); },
+    get CANCELLED() { return t('production.batches_list.text_a37778f17c5f'); }
   };
   return map[status?.toUpperCase()] || status;
 }
@@ -539,10 +548,10 @@ function getStatusText(status: string) {
 <template>
   <div class="page-wrapper">
     <ConceptDisambiguationAlert
-      here-name="生产批次"
-      :here="`已开工的实际「批次」（${getStatusText('IN_PROGRESS')} / ${getStatusText('COMPLETED')}，记录实际产量、消耗、报工）`"
-      other-name="生产管理 → 生产计划"
-      :other="`未来要做什么的「计划」（${getStatusText('PENDING')}状态，可调整数量、日期）`"
+      :here-name="t('production.batches_list.here_name_c675b0572236')"
+      :here="t('production.batches_list.text_f73aa9f1e1de', { value1: String(getStatusText('IN_PROGRESS')), value2: String(getStatusText('COMPLETED')) })"
+      :other-name="t('production.batches_list.other_name_86f61440178f')"
+      :other="t('production.batches_list.text_6631129facd3', { value1: String(getStatusText('PENDING')) })"
       other-path="/production/plans"
     />
     <UCard class="page-card" >
@@ -685,7 +694,7 @@ function getStatusText(status: string) {
               而该工厂 20 个工序名里没有一个叫这个。
               后端解析不出真名时返回 null, 这里就只显示「第N道」—— 不编名字。
             -->
-              {{ `第${row.sourceProcessOrder}道` }}{{ row.sourceProcessName ? ` / ${row.sourceProcessName}` : '' }}
+              {{ t('production.batches_list.text_a350da825adc', { value1: String(row.sourceProcessOrder) }) }}{{ row.sourceProcessName ? ` / ${row.sourceProcessName}` : '' }}
             </span>
             <span v-else>-</span>
           </template>
@@ -745,7 +754,7 @@ function getStatusText(status: string) {
             >{{ t('production.batches_list.action_051836569928') }}</UButton>
             <RowActionMenu
               :actions="rowActionsFor(row)"
-              button-label="更多"
+              :button-label="t('production.batches_list.button_label_38844b135cf7')"
               @action-click="(id: string) => handleRowActionClick(id, row)"
               @ai-trigger="() => openAiForRow(row)"
             />
@@ -793,7 +802,7 @@ function getStatusText(status: string) {
         <CompatFormItem :label="t('production.batches_list.label_19a908ffd1ae')" required>
           <CompatInputNumber v-model="createForm.plannedQuantity" :min="1" :precision="2" style="width: 200px" />
           <CompatSelect v-model="createForm.unit" style="width: 80px; margin-left: 8px">
-            <CompatOption v-for="unit in createUnitOptions" :key="unit" :label="unit" :value="unit" />
+            <CompatOption v-for="unit in createUnitOptions" :key="unit" :label="createUnitLabel(unit)" :value="unit" />
           </CompatSelect>
         </CompatFormItem>
         <CompatFormItem :label="t('production.batches_list.label_daede9881787')">

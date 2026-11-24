@@ -6,7 +6,7 @@ export const metrics = ['missing', 'stale', 'empty', 'placeholder', 'sourceText'
 // Keep the existing absolute limits for the shipped partial catalogs. The
 // per-key check below prevents these limits from permitting any new defect.
 const enabledPartialCatalogs = new Set(['en-US', 'it-IT']);
-const missingLimits = { procurement: 208, production: 614, quality: 142, sales: 470, warehouse: 434 };
+const missingLimits = {};
 
 function integrityLimit({ code, module }, metric) {
   if (!enabledPartialCatalogs.has(code)) return 0;

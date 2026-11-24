@@ -15,8 +15,14 @@
   "工单": { "en-US": ["work orders"], "it-IT": ["ordini di produzione"] },
   "报工": { "it-IT": ["registrazioni della produzione", "registrazione effettiva della produzione", "registrare la produzione", "registrano la produzione"] },
   "包装": { "it-IT": ["confezionamenti"] },
-  "投入": { "en-US": ["input quantities"] },
-  "产出": { "en-US": ["output quantities"], "it-IT": ["quantità prodotte", "quantità effettivamente prodotte"] },
+  "投入": {
+    "en-US": ["input quantities", { "source": "投入物料", "translation": "input material" }],
+    "it-IT": [{ "source": "投入物料", "translation": "materiale in ingresso" }]
+  },
+  "产出": {
+    "en-US": ["output quantities", { "source": "产出品", "translation": "output product" }],
+    "it-IT": ["quantità prodotte", "quantità effettivamente prodotte", { "source": "产出品", "translation": "prodotto in uscita" }]
+  },
   "出成率": { "en-US": ["production yields"], "it-IT": ["rese di produzione"] },
   "毛利率": { "en-US": ["gross margin percentages"], "it-IT": ["margini lordi percentuali"] },
   "净利率": { "en-US": ["net margins"], "it-IT": ["margini netti"] }

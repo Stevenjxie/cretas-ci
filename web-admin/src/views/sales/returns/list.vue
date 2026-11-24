@@ -74,7 +74,7 @@ async function runRowAction(
 ) {
   try {
     await ElMessageBox.confirm(
-      `退货单 ${row.returnNumber || '-'}　金额 ¥${row.totalAmount ?? '-'}\n${confirmText}`,
+      t('sales.returns_list.message_69cd804eea11', { value1: row.returnNumber || '-', value2: row.totalAmount ?? '-', value3: confirmText }),
       `${actionLabel}`,
       { type: 'warning' },
     );
@@ -84,12 +84,12 @@ async function runRowAction(
   submittingAction.value = true;
   try {
     await fn(factoryId.value, String(row.id));
-    ElMessage.success(`${actionLabel}成功`);
+    ElMessage.success(t('sales.returns_list.message_b0512b6d34b3', { value1: String(actionLabel) }));
     await loadData();
   } catch (err: unknown) {
     // 4位一体: 原样透传后端 message (含状态机/防呆 hint), sticky 不自动消失.
     const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message
-      || (err as Error)?.message || `${actionLabel}失败`;
+      || (err as Error)?.message || t('sales.returns_list.message_4e76f5cc2546', { value1: String(actionLabel) });
     ElMessage({ message: msg, type: 'error', duration: 0, showClose: true });
   } finally {
     submittingAction.value = false;
@@ -102,15 +102,15 @@ function handleRowActionClick(actionId: string, row: TableRow) {
     // Sales return 复用 sales-order 模板 (后端 RBAC 仍校验 sales:read)
     case 'print-pdf': void safePrint('sales-order', factoryId.value, String(row.id), { fileName: `销售退货单_${row.returnNumber || row.id}` }); break;
     case 'submit':
-      void runRowAction(row, '提交审核', '确认提交本退货单进入审批?', submitReturnOrder);
+      void runRowAction(row, t('sales.returns_list.text_034829aca81d'), t('sales.returns_list.text_8c03bb72d5ca'), submitReturnOrder);
       break;
     case 'approve':
       if (!canApprove.value) { ElMessage({ message: t('sales.returns_list.message_1f0fb0613229'), type: 'error', duration: 0, showClose: true }); break; }
-      void runRowAction(row, '审批通过', '审批通过后, 退货单状态推进. 确认审批?', approveReturnOrder);
+      void runRowAction(row, t('sales.returns_list.text_642cfa74e9d8'), t('sales.returns_list.text_4a0af93e5fa7'), approveReturnOrder);
       break;
     case 'reject':
       if (!canApprove.value) { ElMessage({ message: t('sales.returns_list.message_1f0fb0613229'), type: 'error', duration: 0, showClose: true }); break; }
-      void runRowAction(row, '驳回', '驳回后退货单状态置为已驳回, 不再处理. 确认驳回?', rejectReturnOrder);
+      void runRowAction(row, t('sales.returns_list.text_089e6ed3f55f'), t('sales.returns_list.text_ef4d1eb48c1a'), rejectReturnOrder);
       break;
     // 'edit'/'delete' (DRAFT/REJECTED 状态可配置项): 后端暂无对应写接口 — Rule 5
     // (dead-end 改导航) 引导用户到详情页处理, 不留静默无效按钮.
@@ -119,11 +119,11 @@ function handleRowActionClick(actionId: string, row: TableRow) {
       ElMessage.info(t('sales.returns_list.message_b91294ca2bff'));
       router.push(`/sales/returns/${row.id}`);
       break;
-    default: ElMessage.warning(`该操作暂不支持: ${actionId}`);
+    default: ElMessage.warning(t('sales.returns_list.message_c90f01ece7d1', { value1: String(actionId) }));
   }
 }
 function openAiForRow(row: TableRow) {
-  ElMessage.info(`AIChat: returnOrder/${row.returnNumber || row.id} — 接 AiEntryDrawer 待 Day 9`);
+  ElMessage.info(t('sales.returns_list.message_5a321d89d06c', { value1: String(row.returnNumber || row.id) }));
 }
 
 const loading = ref(false);
@@ -195,10 +195,10 @@ async function loadData() {
       pagination.value.total = res.data.totalElements || res.data.total || 0;
     } else if (res.success === false) {
       tableData.value = [];
-      loadError.value = res.message || '加载退货单失败';
+      loadError.value = res.message || t('sales.returns_list.text_1d9a72d15ccf');
       ElMessage.error(loadError.value);
     }
-  } catch (e) { tableData.value = []; loadError.value = loadErrorText(e, '加载退货单失败'); /* interceptor 已弹 toast */ }
+  } catch (e) { tableData.value = []; loadError.value = loadErrorText(e, t('sales.returns_list.text_1d9a72d15ccf')); /* interceptor 已弹 toast */ }
   finally { loading.value = false; }
 }
 
@@ -232,8 +232,8 @@ function viewDetail(row: TableRow) { router.push(`/sales/returns/${row.id}`); }
           <ListEmptyExplain
             :load-error="loadError"
             :filtered="!!filterStatus"
-            empty-title="还没有销售退货单"
-            empty-hint="客户退货时，在「销售订单」详情里登记退货，登记后会出现在这里，随后走提交、审批、处理流程。"
+            :empty-title="t('sales.returns_list.empty_title_a98799a53a85')"
+            :empty-hint="t('sales.returns_list.empty_hint_b8bb8f037acf')"
             @retry="loadData"
             @clear-filter="clearFilters"
           />
@@ -265,7 +265,7 @@ function viewDetail(row: TableRow) { router.push(`/sales/returns/${row.id}`); }
             <CompatButton :icon="View" link type="primary" @click="viewDetail(row)">{{ t('sales.returns_list.action_db8db0530432') }}</CompatButton>
             <RowActionMenu
               :actions="rowActionsFor(row)"
-              button-label="更多"
+              :button-label="t('sales.returns_list.button_label_38844b135cf7')"
               @action-click="(id: string) => handleRowActionClick(id, row)"
               @ai-trigger="() => openAiForRow(row)"
             />

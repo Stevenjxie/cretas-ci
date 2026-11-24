@@ -1,6 +1,10 @@
 import type { RouteLocationRaw } from 'vue-router';
 import { canonicalUnitCode, displayUnit } from '@/utils/unitPricing';
 import { RAW_WORKFLOW_OWNER_ANCHOR_LABEL, isRawWorkflowOwnerAnchorName } from '@/constants/rawWorkflowOwnerAnchor';
+import { useT } from '@/i18n-pilot/useT';
+
+const { t } = useT();
+const localize = t;
 
 export type ProductionPlanListRow = {
   id?: unknown;
@@ -36,7 +40,7 @@ export function formatPlanActualQuantity(row: ProductionPlanListRow | null | und
   const unit = canonicalUnitCode(row.plannedUnit);
   return unit
     ? `${formatQuantity(quantity)} ${displayUnit(unit)}`
-    : `${formatQuantity(quantity)}（单位未配置）`;
+    : localize('production.productionplanlistpresentation.text_d6a20f1e2258', { quantity: formatQuantity(quantity) });
 }
 
 export function sourceOrderBusinessNumber(row: ProductionPlanListRow | null | undefined): string | null {
@@ -48,7 +52,7 @@ export function sourceOrderDisplay(row: ProductionPlanListRow | null | undefined
   const number = sourceOrderBusinessNumber(row);
   if (number) return number;
   const sourceOrderId = String(row?.sourceOrderId ?? '').trim();
-  if (sourceOrderId) return '业务订单号未同步';
+  if (sourceOrderId) return t('production.productionplanlistpresentation.text_83ac3d55bda0');
   return '—';
 }
 
@@ -62,12 +66,12 @@ export function cancellationAudit(
   row: ProductionPlanListRow | null | undefined,
 ): { reason: string; actor: string; time: string } | null {
   if (String(row?.status ?? '').toUpperCase() !== 'CANCELLED') return null;
-  const reason = String(row?.cancelReason ?? '').trim() || '未记录原因';
+  const reason = String(row?.cancelReason ?? '').trim() || t('production.productionplanlistpresentation.text_480f1f598fbc');
   const actorName = String(row?.cancelledByName ?? '').trim();
   const actorId = String(row?.cancelledBy ?? '').trim();
-  const actor = actorName || (actorId ? `用户 ${actorId}` : '历史记录未标记操作人');
+  const actor = actorName || (actorId ? t('production.productionplanlistpresentation.text_4b17d6dd234f', { user: actorId }) : t('production.productionplanlistpresentation.text_7b2b112e5a31'));
   const rawTime = String(row?.cancelledAt ?? '').trim();
-  const time = rawTime ? rawTime.replace('T', ' ').slice(0, 19) : '历史记录未标记时间';
+  const time = rawTime ? rawTime.replace('T', ' ').slice(0, 19) : t('production.productionplanlistpresentation.text_04401b1cd5b7');
   return { reason, actor, time };
 }
 

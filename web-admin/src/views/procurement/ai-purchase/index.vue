@@ -54,9 +54,9 @@ async function schedulePurchase(): Promise<void> {
   timerInFlight.value = true;
   try {
     const result = await bindPurchaseTimer(factoryId.value, grantId.value, recoveryVersion.value, new Date(timerExecuteAt.value).toISOString());
-    if (isCurrent(scope, run)) { timerBinding.value = result; blockedReason.value = '一次定时已绑定；等待实际触发，禁止重复安排或手动执行。'; }
+    if (isCurrent(scope, run)) { timerBinding.value = result; blockedReason.value = t('procurement.ai_purchase_index.text_dd5ea755dbfe'); }
   } catch (error) {
-    if (isCurrent(scope, run)) { timerUncertain.value = true; blockedReason.value = error instanceof Error ? error.message : '定时绑定结果未知，请刷新原授权状态'; }
+    if (isCurrent(scope, run)) { timerUncertain.value = true; blockedReason.value = error instanceof Error ? error.message : t('procurement.ai_purchase_index.text_baa74c136869'); }
   } finally { if (isCurrent(scope, run)) timerInFlight.value = false; }
 }
 
@@ -67,7 +67,7 @@ async function reconcileTimer(): Promise<void> {
   try {
     const result = await reconcilePurchaseTimer(factoryId.value, grantId.value);
     if (isCurrent(scope, run)) timerBinding.value = result;
-  } catch (error) { if (isCurrent(scope, run)) blockedReason.value = error instanceof Error ? error.message : '持久结果核对失败'; }
+  } catch (error) { if (isCurrent(scope, run)) blockedReason.value = error instanceof Error ? error.message : t('procurement.ai_purchase_index.text_291274fe8770'); }
   finally { if (isCurrent(scope, run)) timerInFlight.value = false; }
 }
 const deferredInFlight = ref(false);
@@ -111,16 +111,16 @@ const canonicalRows = computed(() => {
     ? `${materials.value.find((x) => x.id === canonicalMaterialId)?.name} (ID: ${canonicalMaterialId})` : canonicalMaterialId;
   const format = (value: unknown) => value == null || value === '' ? '--' : String(value);
   return [
-    ['供应商', canonicalSupplierName || format(request?.supplierId)],
-    ['原料', canonicalMaterialName || format(item?.materialTypeId)],
-    ['数量', `${format(item?.quantity)} kg`],
-    ['未税单价', `${format(item?.unitPrice)} CNY/kg`],
-    ['税率', `${format(item?.taxRate)}%`],
-    ['币种', format(source.currency)],
-    ['未税金额', `${format(source.net)} CNY`],
-    ['税额', `${format(source.tax)} CNY`],
-    ['含税合计', `${format(source.gross)} CNY`],
-    ['含税预算上限', `${format(source.amountCap)} CNY`],
+    [t('procurement.ai_purchase_index.text_033ed5945254'), canonicalSupplierName || format(request?.supplierId)],
+    [t('procurement.ai_purchase_index.text_e63280c7ebcc'), canonicalMaterialName || format(item?.materialTypeId)],
+    [t('procurement.ai_purchase_index.text_5e29d121dda0'), `${format(item?.quantity)} kg`],
+    [t('procurement.ai_purchase_index.text_ac9627ec54b4'), `${format(item?.unitPrice)} CNY/kg`],
+    [t('procurement.ai_purchase_index.text_9401d14fdcb4'), `${format(item?.taxRate)}%`],
+    [t('procurement.ai_purchase_index.text_9677f386bdcd'), format(source.currency)],
+    [t('procurement.ai_purchase_index.text_f58a43633141'), `${format(source.net)} CNY`],
+    [t('procurement.ai_purchase_index.text_6b7628bb89b8'), `${format(source.tax)} CNY`],
+    [t('procurement.ai_purchase_index.text_44e2738ea40f'), `${format(source.gross)} CNY`],
+    [t('procurement.ai_purchase_index.text_f17be8ece355'), `${format(source.amountCap)} CNY`],
   ];
 });
 const storageKey = computed(() => `cretas:controlled-purchase:${scopeKey.value}`);
@@ -133,7 +133,7 @@ async function loadReferences(): Promise<void> {
     get<Option[]>(`/${factoryId.value}/suppliers/active`),
     get<Option[]>(`/${factoryId.value}/raw-material-types/active`),
   ]);
-  if (!supplierResponse.success || !materialResponse.success) throw new Error('供应商或原料读取失败，页面已锁定');
+  if (!supplierResponse.success || !materialResponse.success) throw new Error(t('procurement.ai_purchase_index.text_8a60ee47e2a0'));
   if (!isCurrent(scope, run)) return;
   suppliers.value = supplierResponse.data ?? [];
   materials.value = materialResponse.data ?? [];
@@ -160,30 +160,30 @@ async function recover(): Promise<void> {
     recoveryVersion.value = outcome.version ?? null;
     if (String(outcome.state).toUpperCase() === 'PENDING') {
       previewResponse.value = null;
-      blockedReason.value = '已有一笔采购已授权稍后执行，请先执行或撤销当前授权。';
+      blockedReason.value = t('procurement.ai_purchase_index.text_8dfe303adf4f');
     }
     if (outcome.state === 'DRAFT' && outcome.purchaseOrderId) {
       draftOrderId.value = outcome.purchaseOrderId;
-      blockedReason.value = '采购草稿已创建，请核对订单后再开始下一笔。';
+      blockedReason.value = t('procurement.ai_purchase_index.text_ef482dafba55');
       return;
     }
     if (outcome.state === 'DRAFT' && !outcome.purchaseOrderId) {
       recoveryState.value = 'UNKNOWN';
-      blockedReason.value = '采购草稿状态缺少订单号，请刷新授权状态后再继续。';
+      blockedReason.value = t('procurement.ai_purchase_index.text_c4f76943e005');
       return;
     }
     if (outcome.state === 'FAILED') {
       previewResponse.value = null;
-      blockedReason.value = '服务器已确认本次采购失败。核对失败原因后，可明确开始一笔新采购。';
+      blockedReason.value = t('procurement.ai_purchase_index.text_1c974c6a7b96');
       return;
     }
     if (outcome.state !== 'REVOKED' && outcome.state !== 'EXPIRED') {
       blockedReason.value = outcome.state === 'UNKNOWN'
-        ? '采购结果待核对，请先完成状态核对后再继续。'
-        : '已有一笔受控采购正在处理，请先取消或完成它。';
+        ? t('procurement.ai_purchase_index.text_ea3850451c08')
+        : t('procurement.ai_purchase_index.text_0ff92df04ef4');
     } else {
       if (timerBinding.value) {
-        blockedReason.value = `原授权已${outcome.state === 'REVOKED' ? '撤销' : '过期'}；请读取定时任务终态后核对结果。`;
+        blockedReason.value = t('procurement.ai_purchase_index.message_54b67510c9fa', { value1: String(outcome.state === 'REVOKED' ? t('procurement.ai_purchase_index.text_926a50b98ece') : t('procurement.ai_purchase_index.text_97399bd88226')) });
         return;
       }
       localStorage.removeItem(storageKey.value);
@@ -196,7 +196,7 @@ async function recover(): Promise<void> {
     }
   } catch (error) {
     if (!isCurrent(scope, run)) return;
-    blockedReason.value = error instanceof Error ? error.message : '无法读取采购恢复状态，请联系管理员。';
+    blockedReason.value = error instanceof Error ? error.message : t('procurement.ai_purchase_index.text_eddbea37a8d4');
     recoveryState.value = 'RECOVERY_ERROR';
   } finally {
     if (isCurrent(scope, run)) { recoveryLoading.value = false; recoveryReady.value = true; }
@@ -240,7 +240,7 @@ async function submitPreview(): Promise<void> {
     if (String(response.status).toUpperCase() !== 'PREVIEW'
       || String(response.intentCode || '').toUpperCase() !== 'PURCHASE_ORDER_CREATE'
       || !/^preview-[1-9][0-9]*$/.test(id) || !response.confirmableAction) {
-      throw new Error(response.message || '采购预览未通过，未生成确认凭据');
+      throw new Error(response.message || t('procurement.ai_purchase_index.text_05817ac61e5e'));
     }
     grantId.value = id;
     recoveryState.value = 'PENDING';
@@ -259,7 +259,7 @@ async function cancelPreview(): Promise<boolean> {
   try {
     const outcome = await revokeControlledPurchase(factoryId.value, grantId.value, recoveryVersion.value, '用户取消受控采购预览');
     if (!isCurrent(scope, run)) return false;
-    if (outcome.state !== 'REVOKED') throw new Error('服务器未确认撤销，当前采购仍被锁定');
+    if (outcome.state !== 'REVOKED') throw new Error(t('procurement.ai_purchase_index.text_bb90373bf6ba'));
     if (timerUncertain.value && !timerBinding.value) {
       try {
         const persistedTimer = await getPurchaseTimer(factoryId.value, grantId.value);
@@ -271,7 +271,7 @@ async function cancelPreview(): Promise<boolean> {
         recoveryState.value = 'REVOKED';
         recoveryVersion.value = outcome.version ?? null;
         previewResponse.value = null;
-        blockedReason.value = error instanceof Error ? `授权已撤销，但定时绑定仍待核对：${error.message}` : '授权已撤销，但定时绑定仍待核对';
+        blockedReason.value = error instanceof Error ? t('procurement.ai_purchase_index.message_7660cb4b8693', { value1: String(error.message) }) : t('procurement.ai_purchase_index.text_0ee63b4e923c');
         return true;
       }
     }
@@ -279,7 +279,7 @@ async function cancelPreview(): Promise<boolean> {
       recoveryState.value = 'REVOKED';
       recoveryVersion.value = outcome.version ?? null;
       previewResponse.value = null;
-      blockedReason.value = '采购授权已撤销；保留定时任务参考，等待真实触发拒绝或核对错过任务。';
+      blockedReason.value = t('procurement.ai_purchase_index.text_416372addad4');
       return true;
     }
     localStorage.removeItem(storageKey.value);
@@ -290,7 +290,7 @@ async function cancelPreview(): Promise<boolean> {
     previewResponse.value = null;
     timerBinding.value = null; timerUncertain.value = false;
     return true;
-  } catch (error) { if (isCurrent(scope, run)) blockedReason.value = error instanceof Error ? error.message : '撤销失败，请先核对授权状态'; }
+  } catch (error) { if (isCurrent(scope, run)) blockedReason.value = error instanceof Error ? error.message : t('procurement.ai_purchase_index.text_0f602b25faf7'); }
   finally { if (isCurrent(scope, run)) cancelInFlight.value = false; }
   return false;
 }
@@ -304,17 +304,17 @@ async function authorizeLater(): Promise<void> {
   try {
     const outcome = await authorizeControlledPurchaseForLater(factoryId.value, proof.confirmToken, proof.commandDigest, proof.expiresAt);
     if (!isCurrent(scope, run)) return;
-    if (outcome.grantId !== grantId.value || outcome.state !== 'PENDING') throw new Error('服务器未确认稍后执行授权');
+    if (outcome.grantId !== grantId.value || outcome.state !== 'PENDING') throw new Error(t('procurement.ai_purchase_index.text_06e79237ce48'));
     recoveryState.value = outcome.state;
     recoveryVersion.value = outcome.version ?? null;
     previewResponse.value = null;
-    blockedReason.value = '已授权稍后执行，请先执行或撤销当前授权。';
+    blockedReason.value = t('procurement.ai_purchase_index.text_fcbc3109e641');
     ElMessage.success(t('procurement.ai_purchase_index.message_0beb0fc62ff7'));
   } catch (error) {
     if (!isCurrent(scope, run)) return;
     recoveryState.value = 'UNKNOWN';
     previewResponse.value = null;
-    blockedReason.value = error instanceof Error ? error.message : '授权状态未知，请刷新后再处理';
+    blockedReason.value = error instanceof Error ? error.message : t('procurement.ai_purchase_index.text_95f4776583cd');
   } finally { if (isCurrent(scope, run)) deferredInFlight.value = false; }
 }
 
@@ -326,14 +326,14 @@ async function executeLater(): Promise<void> {
   try {
     const outcome = await executeDeferredControlledPurchase(factoryId.value, grantId.value, recoveryVersion.value, 'skill');
     if (!isCurrent(scope, run)) return;
-    if (outcome.grantId !== grantId.value || outcome.state !== 'DRAFT' || !outcome.purchaseOrderId) throw new Error('采购结果凭据不匹配，请刷新状态');
+    if (outcome.grantId !== grantId.value || outcome.state !== 'DRAFT' || !outcome.purchaseOrderId) throw new Error(t('procurement.ai_purchase_index.text_da63390a2c6e'));
     draftOrderId.value = outcome.purchaseOrderId;
     recoveryState.value = 'DRAFT';
-    blockedReason.value = '采购草稿已创建，请核对订单后再开始下一笔。';
+    blockedReason.value = t('procurement.ai_purchase_index.text_ef482dafba55');
   } catch (error) {
     if (!isCurrent(scope, run)) return;
     recoveryState.value = 'UNKNOWN';
-    blockedReason.value = error instanceof Error ? error.message : '执行结果未知，请刷新授权状态后再继续';
+    blockedReason.value = error instanceof Error ? error.message : t('procurement.ai_purchase_index.text_f199c3fee3f2');
   } finally { if (isCurrent(scope, run)) deferredInFlight.value = false; }
 }
 
@@ -345,35 +345,35 @@ function handleConfirmed(result: IntentExecuteResponse): void {
     if (resultGrantId === grantId.value && outcome?.purchaseOrderId) {
       draftOrderId.value = outcome.purchaseOrderId;
       recoveryState.value = 'DRAFT';
-      blockedReason.value = '采购草稿已创建，请核对订单后再开始下一笔。';
+      blockedReason.value = t('procurement.ai_purchase_index.text_ef482dafba55');
     } else {
       recoveryState.value = 'UNKNOWN';
-      blockedReason.value = '采购确认结果缺少匹配订单凭据，请刷新授权状态后再继续。';
+      blockedReason.value = t('procurement.ai_purchase_index.text_7166a2de6a90');
     }
   } else if (status === 'OUTCOME_UNKNOWN') {
     recoveryState.value = 'UNKNOWN';
-    blockedReason.value = '采购结果待核对，请查看授权状态；禁止重新下单。';
+    blockedReason.value = t('procurement.ai_purchase_index.text_6f2e600c6e52');
   } else {
     recoveryState.value = 'UNKNOWN';
-    blockedReason.value = '采购确认未完成，请刷新授权状态后再继续。';
+    blockedReason.value = t('procurement.ai_purchase_index.text_fe497ab562c9');
   }
 }
 
 function handleUncertain(): void {
   recoveryState.value = 'UNKNOWN';
-  blockedReason.value = '确认凭据已超时，结果待核对；请刷新授权状态后再继续。';
+  blockedReason.value = t('procurement.ai_purchase_index.text_6503d6cd0f75');
 }
 
 function handleRecovered(outcome: ControlledPurchaseOutcome): void {
   if (outcome.grantId !== grantId.value) {
     recoveryState.value = 'UNKNOWN';
-    blockedReason.value = '处理参考无法与当前采购核对，请勿重复提交。';
+    blockedReason.value = t('procurement.ai_purchase_index.text_a65ea8919919');
     return;
   }
   if (String(outcome.state).toUpperCase() !== 'PENDING') return;
   recoveryState.value = 'PENDING';
   recoveryVersion.value = outcome.version ?? null;
-  blockedReason.value = '采购处理仍待确认，请先撤销当前授权后再继续。';
+  blockedReason.value = t('procurement.ai_purchase_index.text_4d8a015120d3');
   previewResponse.value = null;
 }
 
@@ -388,7 +388,7 @@ async function initialize(): Promise<void> {
   if (!isCurrent(scope, run)) return;
   try { await loadReferences(); }
   catch (error) {
-    if (isCurrent(scope, run) && !blockedReason.value) blockedReason.value = error instanceof Error ? error.message : '基础数据读取失败，页面已锁定';
+    if (isCurrent(scope, run) && !blockedReason.value) blockedReason.value = error instanceof Error ? error.message : t('procurement.ai_purchase_index.text_6cc8037b1d44');
   }
   if (isCurrent(scope, run)) recoveryReady.value = true;
 }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
 /**
  * 产出明细 —— 紧凑表格布局。
  *
@@ -15,6 +16,8 @@
 import { ref } from 'vue';
 import { ArrowDown, ArrowRight, Warning } from '@element-plus/icons-vue';
 import { boundOutputRoleLabel, outputGridTemplate, type MultiOutputLine, type OutputLineView } from './processSheetOutputs';
+
+const { t } = useT();
 
 const props = defineProps<{
   views: OutputLineView[];
@@ -63,7 +66,7 @@ function gridStyle(): Record<string, string> {
 <template>
   <div class="sp-io">
     <div class="sp-io-title">
-      <span><b>③</b> 产出明细 — {{ views.length }} 项</span>
+      <span><b>③</b> {{ t('production.process_output_table.output_count_2465f0e7facb', { count: views.length }) }}</span>
       <span>{{ hint }}</span>
     </div>
 
@@ -74,14 +77,14 @@ function gridStyle(): Record<string, string> {
 
     <div class="sp-io-table">
       <div class="sp-io-head" :style="gridStyle()" aria-hidden="true">
-        <span v-if="withSelector()">选用</span>
-        <span>产出品</span>
-        <span><i class="sp-required">*</i>产出数量</span>
-        <span>出成率</span>
-        <span>开始时间</span>
-        <span>结束时间</span>
-        <span>人数</span>
-        <span>总工时</span>
+        <span v-if="withSelector()">{{ t('production.process_output_table.text_ecf48370147e') }}</span>
+        <span>{{ t('production.processoutput.output_product_821dabd951e0') }}</span>
+        <span><i class="sp-required">*</i>{{ t('production.process_output_table.text_655d269295bb') }}</span>
+        <span>{{ t('production.process_output_table.text_14026dc5dd7f') }}</span>
+        <span>{{ t('production.process_output_table.text_6a9906c79f26') }}</span>
+        <span>{{ t('production.process_output_table.text_f50276449943') }}</span>
+        <span>{{ t('production.process_output_table.text_389485a87c70') }}</span>
+        <span>{{ t('production.process_output_table.text_01a6dad57598') }}</span>
         <span></span>
       </div>
 
@@ -99,7 +102,7 @@ function gridStyle(): Record<string, string> {
               :model-value="view.line.selected"
               :disabled="view.selectorDisabled"
               data-testid="port-selected"
-              :aria-label="`选用 ${view.line.materialName}`"
+              :aria-label="t('production.process_output_table.text_089b06fbebfd', { value1: String(view.line.materialName) })"
               @change="(selected: boolean) => emit('toggle-select', view.line.workflowPortId, selected)"
             />
           </span>
@@ -121,20 +124,20 @@ function gridStyle(): Record<string, string> {
               data-testid="output-role-tag"
               :type="view.line.isByproduct ? 'info' : (view.line.finished ? 'success' : 'warning')"
             >
-              {{ view.line.isByproduct ? '副产' : (view.line.finished ? '成品' : '半成品') }}
+              {{ view.line.isByproduct ? t('production.process_output_table.text_45102696658e') : (view.line.finished ? t('production.process_output_table.text_55bf161cae0a') : t('production.process_output_table.text_763f1c2543bd')) }}
             </el-tag>
             <span v-if="view.line.batchNumber" class="sp-batch-num">{{ view.line.batchNumber }}</span>
           </span>
 
           <span class="sp-io-cell" data-testid="output-quantity">
-            <span class="sp-inline-input" role="group" aria-label="产出数量与单位">
+            <span class="sp-inline-input" role="group" :aria-label="t('production.process_output_table.aria_label_0d7143fb4db2')">
               <el-input-number
                 v-model="view.line.quantity"
                 :min="0"
                 :precision="view.quantityPrecision"
                 controls-position="right"
                 size="small"
-                :aria-label="`${view.line.materialName} 产出数量`"
+                :aria-label="t('production.process_output_table.text_522d10bc999e', { value1: String(view.line.materialName) })"
               />
               <span data-testid="output-unit-readonly" class="sp-fixed-unit">{{ view.unitLabel }}</span>
             </span>
@@ -158,9 +161,9 @@ function gridStyle(): Record<string, string> {
                 value-format="HH:mm"
                 format="HH:mm"
                 :editable="false"
-                placeholder="开始时间…"
+                :placeholder="t('production.process_output_table.placeholder_df0452285a58')"
                 size="small"
-                :aria-label="`${view.line.materialName} 开始时间`"
+                :aria-label="t('production.process_output_table.text_a7204aabe2f5', { value1: String(view.line.materialName) })"
               />
             </span>
             <span class="sp-io-exec-field" data-testid="output-end-time">
@@ -169,9 +172,9 @@ function gridStyle(): Record<string, string> {
                 value-format="HH:mm"
                 format="HH:mm"
                 :editable="false"
-                placeholder="结束时间…"
+                :placeholder="t('production.process_output_table.placeholder_7ba2b7fb0c63')"
                 size="small"
-                :aria-label="`${view.line.materialName} 结束时间`"
+                :aria-label="t('production.process_output_table.text_bd4987cdb37b', { value1: String(view.line.materialName) })"
               />
             </span>
             <span class="sp-io-exec-field" data-testid="output-worker-count">
@@ -181,7 +184,7 @@ function gridStyle(): Record<string, string> {
                 :precision="0"
                 controls-position="right"
                 size="small"
-                :aria-label="`${view.line.materialName} 人数`"
+                :aria-label="t('production.process_output_table.text_51f403d853fa', { value1: String(view.line.materialName) })"
               />
             </span>
             <span class="sp-io-exec-field sp-io-num sp-readonly">{{ view.totalHoursText }} h</span>
@@ -192,11 +195,11 @@ function gridStyle(): Record<string, string> {
               link
               size="small"
               :aria-expanded="detailOpen(view.line.workflowPortId)"
-              :title="`副产与成本分摊 — ${view.line.materialName}`"
+              :title="t('production.process_output_table.text_f99a5bd94765', { value1: String(view.line.materialName) })"
               @click="toggleDetail(view.line.workflowPortId)"
             >
               <el-icon><component :is="detailOpen(view.line.workflowPortId) ? ArrowDown : ArrowRight" /></el-icon>
-              副产
+              {{ t('production.process_output_table.text_45102696658e') }}
             </el-button>
           </span>
         </div>
@@ -208,14 +211,14 @@ function gridStyle(): Record<string, string> {
         <div v-if="view.blocker" class="sp-yield-blocked">
           <el-icon><Warning /></el-icon>
           <span>{{ view.blocker }}</span>
-          <el-button link type="primary" size="small" @click="emit('open-spec', view.line)">去设置</el-button>
+          <el-button link type="primary" size="small" @click="emit('open-spec', view.line)">{{ t('production.process_output_table.text_93112c231d6a') }}</el-button>
         </div>
 
         <div v-show="detailOpen(view.line.workflowPortId)" class="sp-io-detail">
           <div class="sp-io-detail-title">
             {{ view.byproductMode === 'BOUND'
-              ? '按需填写：本工序不良品/副产与成本分摊'
-              : '按需填写：不良品/副产与成本分摊' }}
+              ? t('production.process_output_table.text_9e66b6ff98e3')
+              : t('production.process_output_table.text_552a19a50ae9') }}
           </div>
           <!--
             二选一, 不并存 (同一个事实两份必然漂):
@@ -243,34 +246,34 @@ function gridStyle(): Record<string, string> {
                 >{{ boundOutputRoleLabel(bp.role) }}</el-tag>
                 <strong>{{ bp.materialName }}</strong>
               </span>
-              <label>数量
-                <span class="sp-inline-input" role="group" :aria-label="`${bp.materialName} ${boundOutputRoleLabel(bp.role)}数量与单位`">
+              <label>{{ t('production.process_output_table.text_5e29d121dda0') }}
+                <span class="sp-inline-input" role="group" :aria-label="t('production.process_output_table.text_90357c433479', { value1: String(bp.materialName), value2: String(boundOutputRoleLabel(bp.role)) })">
                   <el-input-number
                     v-model="bp.quantity"
                     :min="0"
                     :precision="6"
                     controls-position="right"
                     size="small"
-                    :aria-label="`${bp.materialName} ${boundOutputRoleLabel(bp.role)}数量`"
+                    :aria-label="t('production.process_output_table.text_75a37a6c324f', { value1: String(bp.materialName), value2: String(boundOutputRoleLabel(bp.role)) })"
                   />
                   <span class="sp-fixed-unit">{{ bp.unit }}</span>
                 </span>
               </label>
-              <label>回收单价
+              <label>{{ t('production.process_output_table.text_dc74ff35d468') }}
                 <el-input-number
                   v-model="bp.unitPrice"
                   :min="0"
                   :precision="4"
                   controls-position="right"
                   size="small"
-                  :aria-label="`${bp.materialName} ${boundOutputRoleLabel(bp.role)}回收单价`"
+                  :aria-label="t('production.process_output_table.text_466543eaaa0c', { value1: String(bp.materialName), value2: String(boundOutputRoleLabel(bp.role)) })"
                 />
               </label>
             </div>
           </div>
           <div v-else class="sp-io-detail-fields">
-            <label data-testid="byproduct-quantity">副产数量
-              <span class="sp-inline-input" role="group" aria-label="副产数量与单位">
+            <label data-testid="byproduct-quantity">{{ t('production.process_output_table.text_31b3bdd7a791') }}
+              <span class="sp-inline-input" role="group" :aria-label="t('production.process_output_table.aria_label_c1f8b5aa42ce')">
                 <el-input-number
                   v-model="view.line.byproductQuantity"
                   :min="0"
@@ -281,7 +284,7 @@ function gridStyle(): Record<string, string> {
                 <span data-testid="byproduct-unit-readonly" class="sp-fixed-unit">{{ view.byproductUnitLabel }}</span>
               </span>
             </label>
-            <label data-testid="byproduct-unit-price">副产回收单价
+            <label data-testid="byproduct-unit-price">{{ t('production.process_output_table.text_0b412ad1cd83') }}
               <el-input-number
                 v-model="view.line.byproductUnitPrice"
                 :min="0"
@@ -322,15 +325,15 @@ function gridStyle(): Record<string, string> {
                 :model-value="rw.line.selected"
                 :disabled="rw.selectorDisabled"
                 :data-testid="`rework-inline-selected-${rw.line.workflowPortId}`"
-                :aria-label="`选用 ${rw.line.materialName}`"
+                :aria-label="t('production.process_output_table.text_089b06fbebfd', { value1: String(rw.line.materialName) })"
                 @change="(selected: boolean) => emit('toggle-select', rw.line.workflowPortId, selected)"
               />
               <span class="sp-byproduct-name">
-                <el-tag size="small" type="warning" data-testid="rework-inline-role">回料</el-tag>
+                <el-tag size="small" type="warning" data-testid="rework-inline-role">{{ t('production.process_output_table.text_850cad59392d') }}</el-tag>
                 <strong>{{ rw.line.materialName }}</strong>
               </span>
-              <label>数量
-                <span class="sp-inline-input" role="group" :aria-label="`${rw.line.materialName} 回料产出数量与单位`">
+              <label>{{ t('production.process_output_table.text_5e29d121dda0') }}
+                <span class="sp-inline-input" role="group" :aria-label="t('production.process_output_table.text_f58ebcf02c68', { value1: String(rw.line.materialName) })">
                   <el-input-number
                     v-model="rw.line.quantity"
                     :min="0"
@@ -339,12 +342,12 @@ function gridStyle(): Record<string, string> {
                     size="small"
                     :data-testid="`rework-inline-quantity-${rw.line.workflowPortId}`"
                     @update:model-value="(quantity: number | null | undefined) => emit('output-quantity-change', rw.line.workflowPortId, quantity ?? null)"
-                    :aria-label="`${rw.line.materialName} 回料产出数量`"
+                    :aria-label="t('production.process_output_table.text_c3c5e1d84ef1', { value1: String(rw.line.materialName) })"
                   />
                   <span class="sp-fixed-unit">{{ rw.unitLabel }}</span>
                 </span>
               </label>
-              <span v-if="rw.line.batchNumber" class="sp-rework-batch">批次 {{ rw.line.batchNumber }}</span>
+              <span v-if="rw.line.batchNumber" class="sp-rework-batch">{{ t('production.process_output_table.copy_3a241f8adb1b', { batch: rw.line.batchNumber }) }}</span>
             </div>
           </div>
 
@@ -353,13 +356,13 @@ function gridStyle(): Record<string, string> {
             放进任一分支都会让另一种模式下它凭空消失。
           -->
           <div class="sp-io-detail-fields">
-            <label v-if="showCostAllocation" data-testid="cost-allocation-ratio">成本分摊比例(%)
+            <label v-if="showCostAllocation" data-testid="cost-allocation-ratio">{{ t('production.process_output_table.text_2aa036bbdc03') }}
               <span
                 v-if="view.line.workflowFixedCostShare != null"
                 class="sp-io-weight-hint"
                 data-testid="cost-allocation-workflow-share"
-              >工艺固定 {{ view.line.workflowFixedCostShare }}%{{ view.line.costAllocationRatio != null
-                && Math.abs(view.line.costAllocationRatio - view.line.workflowFixedCostShare) > 0.01 ? '（已改，会留记录）' : '' }}</span>
+              >{{ t('production.process_output_table.copy_40517bd4b1f8', { ratio: view.line.workflowFixedCostShare }) }}{{ view.line.costAllocationRatio != null
+                && Math.abs(view.line.costAllocationRatio - view.line.workflowFixedCostShare) > 0.01 ? t('production.process_output_table.text_deb85a06fe13') : '' }}</span>
               <el-input-number
                 v-model="view.line.costAllocationRatio"
                 :min="0"

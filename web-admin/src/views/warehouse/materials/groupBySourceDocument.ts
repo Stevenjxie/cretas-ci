@@ -1,3 +1,5 @@
+import { useT } from '@/i18n-pilot/useT';
+
 /**
  * 已入库批次 —— 按收货单(source_doc_id)分组 (2026-09-01)。
  *
@@ -35,22 +37,24 @@
  */
 import type { TableRow } from '@/types/api';
 
+const { t } = useT();
+
 /** 落不到任何真实来源单据的批次的分组键 —— 固定值, 不与任何真实 UUID 冲突。 */
 export const NO_SOURCE_DOC_KEY = '__NO_SOURCE_DOC__';
 
 /** `sourceDocType` → 中文名。仅用于「有 sourceDocId 但不是采购收货」时的表头 fallback。 */
 const SOURCE_DOC_TYPE_LABELS: Record<string, string> = {
-  PURCHASE_RECEIVE: '采购收货',
-  TRANSFER_IN: '调拨入库',
-  OPENING: '期初库存',
-  CUSTOMER_MATERIAL_RECEIPT: '客供来料',
-  CUSTOMER_MATERIAL_ARRIVAL: '客供到货',
-  LEGACY_IMPORT: '历史迁移',
-  BYPRODUCT: '副产品',
-  PRODUCTION_BATCH: '生产在制',
-  MATERIAL_REQUISITION_RETURN: '领料退回',
-  SALES_RETURN: '销售退回',
-  MANUAL_ADJUST: '人工调整',
+  get PURCHASE_RECEIVE() { return t('warehouse.groupbysourcedocument.purchase_receive_e96a90b5c95c'); },
+  get TRANSFER_IN() { return t('warehouse.groupbysourcedocument.transfer_in_1ac44556e9ff'); },
+  get OPENING() { return t('warehouse.groupbysourcedocument.opening_2c5f7e531f4d'); },
+  get CUSTOMER_MATERIAL_RECEIPT() { return t('warehouse.groupbysourcedocument.customer_material_receipt_54f21002e974'); },
+  get CUSTOMER_MATERIAL_ARRIVAL() { return t('warehouse.groupbysourcedocument.customer_material_arrival_f6a8cbddc458'); },
+  get LEGACY_IMPORT() { return t('warehouse.groupbysourcedocument.legacy_import_07847ba92ae8'); },
+  get BYPRODUCT() { return t('warehouse.groupbysourcedocument.byproduct_dc45d2cae848'); },
+  get PRODUCTION_BATCH() { return t('warehouse.groupbysourcedocument.production_batch_4c84292c0d91'); },
+  get MATERIAL_REQUISITION_RETURN() { return t('warehouse.groupbysourcedocument.material_requisition_return_5b14baf0f31a'); },
+  get SALES_RETURN() { return t('warehouse.groupbysourcedocument.sales_return_c6b48ba578ab'); },
+  get MANUAL_ADJUST() { return t('warehouse.groupbysourcedocument.manual_adjust_c0d70b989623'); },
 };
 
 /** 一个单位下的小计。`unknownCount` > 0 时前端要把它显示出来, 不能悄悄吞掉。 */
@@ -100,16 +104,16 @@ function pickUnit(row: TableRow): string {
 
 function docTypeLabel(sourceDocType: unknown): string {
   const key = String(sourceDocType || '').toUpperCase();
-  return SOURCE_DOC_TYPE_LABELS[key] || (key ? '其它来源' : '');
+  return SOURCE_DOC_TYPE_LABELS[key] || (key ? t('warehouse.groupbysourcedocument.text_2f5f9ca85314') : '');
 }
 
 function resolveDocLabel(key: string, members: TableRow[]): { docLabel: string; docTypeLabel: string } {
   if (key === NO_SOURCE_DOC_KEY) {
-    return { docLabel: '无关联单据', docTypeLabel: '' };
+    return { docLabel: t('warehouse.groupbysourcedocument.text_f38336274a23'), docTypeLabel: '' };
   }
   const withNumber = members.find((m) => m.sourceDocNumber);
   if (withNumber) {
-    return { docLabel: String(withNumber.sourceDocNumber), docTypeLabel: '采购收货' };
+    return { docLabel: String(withNumber.sourceDocNumber), docTypeLabel: t('warehouse.groupbysourcedocument.text_e96a90b5c95c') };
   }
   const sample = members[0];
   const type = docTypeLabel(sample?.sourceDocType);

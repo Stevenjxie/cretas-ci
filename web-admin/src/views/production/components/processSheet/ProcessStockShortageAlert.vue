@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 import type { StockShortagePresentation } from './processStockShortage';
 
 defineProps<{ presentation: StockShortagePresentation }>();
@@ -14,19 +16,19 @@ defineProps<{ presentation: StockShortagePresentation }>();
     <template #title>{{ presentation.title }}</template>
     <div class="stock-shortage-body">
       <template v-if="presentation.items.length">
-        <strong>缺什么 / 缺多少</strong>
+        <strong>{{ t('production.process_stock_shortage_alert.text_2e28b41405b3') }}</strong>
         <ul>
           <li v-for="item in presentation.items" :key="item.materialName">
             <span>{{ item.materialName }}</span>
-            <b>缺 {{ item.shortageText }}</b>
-            <small>需 {{ item.requiredText }}，可用 {{ item.availableText }}</small>
+            <b>{{ t('production.process_stock_shortage_alert.copy_25a6e0460313', { quantity: item.shortageText }) }}</b>
+            <small>{{ t('production.process_stock_shortage_alert.copy_aea540338c3b', { required: item.requiredText, available: item.availableText }) }}</small>
           </li>
         </ul>
       </template>
       <p v-else>{{ presentation.rawMessage }}</p>
-      <p><strong>去哪补：</strong>{{ presentation.action }}</p>
+      <p><strong>{{ t('production.process_stock_shortage_alert.copy_6b5ebca0f8c8') }}</strong>{{ presentation.action }}</p>
       <details v-if="presentation.items.length">
-        <summary>查看系统原始信息</summary>
+        <summary>{{ t('production.process_stock_shortage_alert.text_bde3ed74f07f') }}</summary>
         <span>{{ presentation.rawMessage }}</span>
       </details>
     </div>

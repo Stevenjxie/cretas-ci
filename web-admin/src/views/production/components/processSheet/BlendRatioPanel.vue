@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 /**
  * 缺口 06 配比核对: 多主料汇合时, 边填边显示「配方份额 vs 实际份额」, 超出 ±2 个百分点标红并要求选原因。
  * 只负责展示与收集原因; 判定在 ./blendRatio.ts (与后端 BlendRatioCheck 同口径), 提交拦截在父组件。
@@ -31,19 +33,19 @@ const isSecret = computed(() => props.evaluation.status === 'SECRET');
     class="blend-panel"
     :class="{ 'blend-panel--over': isOver }"
     data-testid="blend-ratio-panel"
-    aria-label="配比核对"
+    :aria-label="t('production.blend_ratio_panel.aria_label_9c11ecec2fe5')"
   >
     <div class="blend-title">
-      <strong>配比核对</strong>
-      <span v-if="checked" class="blend-sub">按工艺配方份额，允许偏差 ±{{ checked.tolerancePp }} 个百分点</span>
+      <strong>{{ t('production.blend_ratio_panel.text_9c11ecec2fe5') }}</strong>
+      <span v-if="checked" class="blend-sub">{{ t('production.blend_ratio_panel.copy_75dd30a423c4', { tolerance: checked.tolerancePp }) }}</span>
     </div>
     <p v-if="evaluation.status === 'SKIPPED'" class="blend-skip" data-testid="blend-ratio-skipped">{{ evaluation.reason }}</p>
     <p v-if="isSecret" class="blend-skip" data-testid="blend-ratio-secret">
-      该产品工艺已保密，本页不显示配方份额、不能预先核对；提交时如提示「配比偏差」，请在下面选择原因后再提交。
+      {{ t('production.blend_ratio_panel.text_78b2829d5536') }}
     </p>
     <table v-if="checked" class="blend-table">
       <thead>
-        <tr><th>主料</th><th>配方</th><th>实际</th><th>偏差</th></tr>
+        <tr><th>{{ t('production.blend_ratio_panel.text_b844e907f898') }}</th><th>{{ t('production.blend_ratio_panel.text_f25ff1efa238') }}</th><th>{{ t('production.blend_ratio_panel.text_e0ae9a3c77ae') }}</th><th>{{ t('production.blend_ratio_panel.text_51bdd99d5f13') }}</th></tr>
       </thead>
       <tbody>
         <tr
@@ -60,16 +62,16 @@ const isSecret = computed(() => props.evaluation.status === 'SECRET');
       </tbody>
     </table>
     <div v-if="isOver || isSecret" class="blend-reason" data-testid="blend-ratio-reason-area">
-      <span v-if="isOver" class="blend-reason-label"><i class="sp-required">*</i>配比超出允许范围，请选择原因</span>
-      <span v-else class="blend-sub">配比偏差原因（提交提示超差时必选）</span>
+      <span v-if="isOver" class="blend-reason-label"><i class="sp-required">*</i>{{ t('production.blend_ratio_panel.text_de336d63f1cd') }}</span>
+      <span v-else class="blend-sub">{{ t('production.blend_ratio_panel.text_6aaa7d2b4de9') }}</span>
       <el-select
         :model-value="reason"
-        placeholder="选择偏差原因"
+        :placeholder="t('production.blend_ratio_panel.placeholder_81ae60059a0e')"
         size="small"
         style="width:180px"
         :disabled="disabled"
         data-testid="blend-ratio-reason"
-        aria-label="配比偏差原因"
+        :aria-label="t('production.blend_ratio_panel.aria_label_e112ec2acf88')"
         @update:model-value="(v: string) => emit('update:reason', v)"
       >
         <el-option v-for="r in BLEND_REASONS" :key="r" :label="r" :value="r" />
@@ -77,13 +79,13 @@ const isSecret = computed(() => props.evaluation.status === 'SECRET');
       <el-input
         v-if="reason === BLEND_REASON_OTHER"
         :model-value="note"
-        placeholder="请写明原因"
+        :placeholder="t('production.blend_ratio_panel.placeholder_ac21602dca15')"
         size="small"
         maxlength="200"
         style="width:260px"
         :disabled="disabled"
         data-testid="blend-ratio-note"
-        aria-label="配比偏差说明"
+        :aria-label="t('production.blend_ratio_panel.aria_label_27c7b52f156c')"
         @update:model-value="(v: string) => emit('update:note', v)"
       />
     </div>

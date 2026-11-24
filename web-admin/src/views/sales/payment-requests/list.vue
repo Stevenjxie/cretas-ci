@@ -64,7 +64,7 @@
         row-key="id"
         style="width: 100%"
       >
-        <template #empty><ListEmptyExplain empty-title="还没有销售付款申请" empty-hint="客户需要预付或分期付款时，点右上角新建付款申请并关联销售订单；财务审批后进入收款。" /></template>
+        <template #empty><ListEmptyExplain :empty-title="t('sales.payment_requests_list.empty_title_e685f7ee2697')" :empty-hint="t('sales.payment_requests_list.empty_hint_e2b3937cdf88')" /></template>
         <CompatTableColumn :label="t('sales.payment_requests_list.label_ef8e791a45ca')" prop="requestNumber" width="170" />
         <!-- 销售方向: 显示销售订单号和客户名 -->
         <CompatTableColumn :label="t('sales.payment_requests_list.label_68bd4b5a1bf2')" prop="salesOrderId" width="160">
@@ -259,7 +259,7 @@
     <!-- ===== 提交审核 Dialog ===== -->
     <CompatDialog
       v-model="submitDialogVisible"
-      :title="`提交审核 — ${currentRow?.customerName || currentRow?.customerId || ''} (${currentRow?.requestNumber || ''})`"
+      :title="t('sales.payment_requests_list.message_8a029163e408', { value1: String(currentRow?.customerName || currentRow?.customerId || ''), value2: String(currentRow?.requestNumber || '') })"
       width="440px"
       :close-on-click-modal="false"
     >
@@ -280,7 +280,7 @@
     <!-- Rule 2: 含客户+金额+单号; Rule 3: 拒绝原因 dropdown -->
     <CompatDialog
       v-model="approveDialogVisible"
-      :title="`财务审批 — ${currentRow?.customerName || currentRow?.customerId || ''} (${currentRow?.requestNumber || ''})`"
+      :title="t('sales.payment_requests_list.message_141d9dc26530', { value1: String(currentRow?.customerName || currentRow?.customerId || ''), value2: String(currentRow?.requestNumber || '') })"
       width="520px"
       :close-on-click-modal="false"
     >
@@ -347,7 +347,7 @@
     <!-- Rule 1: 金额上限显示; Rule 2: 含客户+金额+单号 -->
     <CompatDialog
       v-model="markPaidDialogVisible"
-      :title="`确认付款 — ${currentRow?.customerName || currentRow?.customerId || ''} (${currentRow?.requestNumber || ''})`"
+      :title="t('sales.payment_requests_list.message_60e09e5a05dc', { value1: String(currentRow?.customerName || currentRow?.customerId || ''), value2: String(currentRow?.requestNumber || '') })"
       width="480px"
       :close-on-click-modal="false"
     >
@@ -378,7 +378,7 @@
     <!-- ===== 详情 Dialog ===== -->
     <CompatDialog
       v-model="detailDialogVisible"
-      :title="`销售付款申请详情 — ${currentRow?.requestNumber || ''}`"
+      :title="t('sales.payment_requests_list.message_f5b543a88de5', { value1: String(currentRow?.requestNumber || '') })"
       width="620px"
     >
       <div v-if="currentRow">
@@ -693,10 +693,10 @@ async function doCreate() {
         createDialogVisible.value = false
         fetchData()
       } else {
-        ElMessage({ message: res.message || '创建失败', type: 'error', duration: 0, showClose: true })
+        ElMessage({ message: res.message || t('sales.payment_requests_list.text_7e6a71efbf63'), type: 'error', duration: 0, showClose: true })
       }
     } catch (err: unknown) {
-      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message || '创建失败'
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message || t('sales.payment_requests_list.text_7e6a71efbf63')
       ElMessage({ message: msg, type: 'error', duration: 0, showClose: true })
     } finally {
       createSubmitting.value = false
@@ -721,10 +721,10 @@ async function doSubmit() {
       submitDialogVisible.value = false
       fetchData()
     } else {
-      ElMessage({ message: res.message || '提交失败', type: 'error', duration: 0, showClose: true })
+      ElMessage({ message: res.message || t('sales.payment_requests_list.text_1440c7e23865'), type: 'error', duration: 0, showClose: true })
     }
   } catch (err: unknown) {
-    const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message || '提交失败'
+    const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message || t('sales.payment_requests_list.text_1440c7e23865')
     ElMessage({ message: msg, type: 'error', duration: 0, showClose: true })
   } finally {
     submitting.value = false
@@ -764,17 +764,17 @@ async function doApprove() {
       }
       if (res.success) {
         ElMessage({
-          message: approveForm.value.action === 'approve' ? '已批准销售付款申请' : '已拒绝销售付款申请',
+          message: approveForm.value.action === 'approve' ? t('sales.payment_requests_list.text_6a47b8b47db3') : t('sales.payment_requests_list.text_3f48b0fc1068'),
           type: 'success',
           duration: 3000
         })
         approveDialogVisible.value = false
         fetchData()
       } else {
-        ElMessage({ message: res.message || '操作失败', type: 'error', duration: 0, showClose: true })
+        ElMessage({ message: res.message || t('sales.payment_requests_list.text_0c3b4cf7aa25'), type: 'error', duration: 0, showClose: true })
       }
     } catch (err: unknown) {
-      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message || '操作失败'
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message || t('sales.payment_requests_list.text_0c3b4cf7aa25')
       ElMessage({ message: msg, type: 'error', duration: 0, showClose: true })
     } finally {
       submitting.value = false
@@ -806,10 +806,10 @@ async function doMarkPaid() {
         markPaidDialogVisible.value = false
         fetchData()
       } else {
-        ElMessage({ message: res.message || '付款确认失败', type: 'error', duration: 0, showClose: true })
+        ElMessage({ message: res.message || t('sales.payment_requests_list.text_3b3fc4c1e7c3'), type: 'error', duration: 0, showClose: true })
       }
     } catch (err: unknown) {
-      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message || '付款确认失败'
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message || t('sales.payment_requests_list.text_3b3fc4c1e7c3')
       ElMessage({ message: msg, type: 'error', duration: 0, showClose: true })
     } finally {
       submitting.value = false

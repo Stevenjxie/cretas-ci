@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
 /**
  * Sprint 2 Track I — U-FOOTER-1 TableFooter.
  * Web-admin counterpart to RN frontend/CretasFoodTrace/src/components/list/StickyFooterSummary.tsx.
@@ -10,6 +11,8 @@ import { DataAnalysis, Download } from '@element-plus/icons-vue'
 import { usePermissionStore } from '@/store/modules/permission'
 import { factoryViewContext } from '@/store/modules/platformFactoryContext'
 import type { SummaryStat, ListSummaryPagination } from '@/types/listSummary'
+
+const { t: localize } = useT();
 
 interface Props {
   stats: SummaryStat[]
@@ -27,7 +30,6 @@ interface Props {
 
 const props = withDefaults(defineProps<Props>(), {
   loading: false,
-  emptyText: '暂无数据',
   showAi: true,
   showExport: true,
   priceGate: 'default',
@@ -76,13 +78,13 @@ function formatValue(stat: SummaryStat): string {
   <div class="table-footer">
     <div class="stats">
       <template v-if="factoryViewContext">
-        <span class="empty">工厂只读查看暂不提供列表合计</span>
+        <span class="empty">{{ localize('common.tablefooter.text_08e3beb3c2ec') }}</span>
       </template>
       <template v-else-if="loading">
-        <span class="loading">加载中…</span>
+        <span class="loading">{{ localize('common.tablefooter.text_4927a53bcc88') }}</span>
       </template>
       <template v-else-if="visibleStats.length === 0">
-        <span class="empty">{{ emptyText }}</span>
+        <span class="empty">{{ emptyText ?? localize('common.tablefooter.text_497c85690c4c') }}</span>
       </template>
       <template v-else>
         <span v-for="(stat, i) in visibleStats" :key="`${stat.label}-${i}`" class="stat-item">
@@ -109,13 +111,13 @@ function formatValue(stat: SummaryStat): string {
     />
 
     <div v-if="!factoryViewContext" class="actions">
-      <ElButton v-if="showAi" link size="small" @click="emit('ai-analyze')" title="AI 分析">
+      <ElButton v-if="showAi" link size="small" @click="emit('ai-analyze')" :title="localize('common.tablefooter.title_bb9b1e6e7712')">
         <ElIcon><DataAnalysis /></ElIcon>
-        <span class="action-text">AI 分析</span>
+        <span class="action-text">{{ localize('common.tablefooter.text_bb9b1e6e7712') }}</span>
       </ElButton>
-      <ElButton v-if="showExport" link size="small" @click="emit('export')" title="导出">
+      <ElButton v-if="showExport" link size="small" @click="emit('export')" :title="localize('common.tablefooter.title_76420433f22d')">
         <ElIcon><Download /></ElIcon>
-        <span class="action-text">导出</span>
+        <span class="action-text">{{ localize('common.tablefooter.text_76420433f22d') }}</span>
       </ElButton>
     </div>
   </div>

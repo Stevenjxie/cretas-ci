@@ -44,9 +44,9 @@ const statusFilter = ref(ALL);
 const paymentMethodFilter = ref(ALL);
 const searchKeyword = ref('');
 
-const STATUS_ITEMS = [{ label: '全部状态', value: ALL }, ...Object.entries(PAYMENT_RECORD_STATUS_LABELS).map(([value, label]) => ({ label, value }))];
-const METHOD_ITEMS = [{ label: '全部支付方式', value: ALL }, ...Object.entries(PAYMENT_METHOD_LABELS).map(([value, label]) => ({ label, value }))];
-const METHOD_FORM_ITEMS = Object.entries(PAYMENT_METHOD_LABELS).map(([value, label]) => ({ label, value }));
+const STATUS_ITEMS = computed(() => [{ label: '全部状态', value: ALL }, ...Object.entries(PAYMENT_RECORD_STATUS_LABELS).map(([value, label]) => ({ label, value }))]);
+const METHOD_FORM_ITEMS = computed(() => Object.entries(PAYMENT_METHOD_LABELS).map(([value, label]) => ({ label, value })));
+const METHOD_ITEMS = computed(() => [{ label: '全部支付方式', value: ALL }, ...METHOD_FORM_ITEMS.value]);
 
 const statusText = (c: unknown) => enumLabel(c, PAYMENT_RECORD_STATUS_LABELS);
 const methodText = (c: unknown) => enumLabel(c, PAYMENT_METHOD_LABELS);

@@ -1,3 +1,7 @@
+import { useT } from '@/i18n-pilot/useT';
+
+const { t } = useT();
+
 /**
  * 生产计划行「更多」下拉的**唯一判据**。
  *
@@ -83,24 +87,24 @@ export function planEditScope(row: ProductionMoreActionRow): PlanEditScope | nul
  */
 export function planEditBlockedReason(row: ProductionMoreActionRow): string | null {
   if (planEditScope(row) !== null) return null;
-  if (row.isLocked === true) return '已锁定';
+  if (row.isLocked === true) return t('production.productionmoreactions.text_56cee9095850');
   switch (normalizeStatus(row)) {
     case 'COMPLETED':
-      return '已完成';
+      return t('production.productionmoreactions.text_f28461bb49c8');
     case 'CANCELLED':
-      return '已取消';
+      return t('production.productionmoreactions.text_a37778f17c5f');
     case 'PENDING_APPROVAL':
-      return '审批中';
+      return t('production.productionmoreactions.text_0064d55f958f');
     default:
-      return '当前状态不可改';
+      return t('production.productionmoreactions.text_e41519cc21e1');
   }
 }
 
 /** 已开工时菜单项要说清「能改的只是排产信息」, 别让用户以为能改数量/日期。 */
 export function planEditMenuLabel(row: ProductionMoreActionRow): string {
   const blocked = planEditBlockedReason(row);
-  if (blocked) return `编辑（${blocked}）`;
-  return planEditScope(row) === 'schedule-meta' ? '编辑排产信息' : '编辑';
+  if (blocked) return t('production.productionmoreactions.text_07ac30766fb7', { reason: blocked });
+  return planEditScope(row) === 'schedule-meta' ? t('production.productionmoreactions.text_085ec56d21bb') : t('production.productionmoreactions.text_051836569928');
 }
 
 /**
@@ -162,5 +166,5 @@ export function hasProductionMoreCommand(
 export function repinAuthorityBlockedReason(row: ProductionMoreActionRow): string {
   if (row.canRepinAuthority === true) return '';
   const reason = typeof row.repinBlockedReason === 'string' ? row.repinBlockedReason.trim() : '';
-  return reason || '当前状态不可更新配方';
+  return reason || t('production.productionmoreactions.text_7a8d396cbd03');
 }

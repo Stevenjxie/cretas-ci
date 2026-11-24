@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
 /**
  * CanvasDynamicFields — 可嵌入任何表单的 Canvas 动态字段渲染器
  *
@@ -14,6 +15,8 @@ import { getDynamicFields } from '@/api/canvasApi'
 import { get } from '@/api/request'
 import { evaluateSpelBoolean, evaluateSpelValue } from '@/utils/spelEvaluator'
 import type { TableRow } from '@/types/api';
+
+const { t: localize } = useT();
 
 interface DynField {
   fieldCode: string
@@ -111,7 +114,7 @@ watch(localValues, () => {
 
 <template>
   <template v-if="fields.length > 0">
-    <el-divider>工厂自定义字段</el-divider>
+    <el-divider>{{ localize('common.canvasdynamicfields.text_e72192c7507b') }}</el-divider>
     <el-form-item v-for="field in visibleFields" :key="field.fieldCode" :label="field.label">
       <!-- NUMBER -->
       <el-input-number

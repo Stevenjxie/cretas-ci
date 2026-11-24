@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import {
@@ -14,6 +15,8 @@ import {
 } from '@/api/systemUnits';
 import { handleCatchError } from '@/utils/errorToast';
 
+const { t: localize } = useT();
+
 const props = withDefaults(defineProps<{
   modelValue?: string | null;
   factoryId?: string | null;
@@ -26,7 +29,6 @@ const props = withDefaults(defineProps<{
 }>(), {
   modelValue: '',
   factoryId: '',
-  placeholder: '请选择单位',
   clearable: true,
   disabled: false,
   usageScope: '',
@@ -69,16 +71,16 @@ const selectedModelValue = computed(() => {
 });
 
 const categoryOptions: Array<{ value: SystemUnitCategory; label: string }> = [
-  { value: 'COUNT', label: '数量' },
-  { value: 'WEIGHT', label: '重量' },
-  { value: 'VOLUME', label: '体积' },
-  { value: 'LENGTH', label: '长度' },
-  { value: 'TEMPERATURE', label: '温度' },
+  { value: 'COUNT', get label() { return localize('common.unitselect.text_5e29d121dda0'); } },
+  { value: 'WEIGHT', get label() { return localize('common.unitselect.text_5081ead9bbce'); } },
+  { value: 'VOLUME', get label() { return localize('common.unitselect.text_59899b92d943'); } },
+  { value: 'LENGTH', get label() { return localize('common.unitselect.text_fcd53935fd79'); } },
+  { value: 'TEMPERATURE', get label() { return localize('common.unitselect.text_3732e264dfa9'); } },
 ];
 
 const rules = {
-  unitName: [{ required: true, message: '请输入单位名称', trigger: 'blur' }],
-  category: [{ required: true, message: '请选择单位分类', trigger: 'change' }],
+  unitName: [{ required: true, get message() { return localize('common.unitselect.text_3d90a2fd5555'); }, trigger: 'blur' }],
+  category: [{ required: true, get message() { return localize('common.unitselect.text_0e9a3adbf7b4'); }, trigger: 'change' }],
 };
 
 async function loadUnits(): Promise<void> {
@@ -89,7 +91,7 @@ async function loadUnits(): Promise<void> {
     const response = await listSystemUnits(props.factoryId, props.usageScope || undefined);
     units.value = response.success && Array.isArray(response.data) ? response.data : [];
   } catch (error) {
-    handleCatchError(error, '加载计量单位失败');
+    handleCatchError(error, localize('common.unitselect.text_ef69af12b38d'));
   } finally {
     loading.value = false;
   }
@@ -143,7 +145,7 @@ async function submitUnit(): Promise<void> {
   const duplicate = findDuplicateUnit(units.value, [form.unitName, form.unitSymbol]);
   if (duplicate) {
     selectExisting(duplicate);
-    ElMessage.warning(`单位已存在，已选择「${duplicate.unitName}」`);
+    ElMessage.warning(localize('common.unitselect.text_fb30143c63a8', { name: duplicate.unitName }));
     dialogVisible.value = false;
     return;
   }
@@ -171,17 +173,17 @@ async function submitUnit(): Promise<void> {
     selectExisting(created);
     emit('created', created);
     dialogVisible.value = false;
-    ElMessage.success(`单位「${created.unitName}」已创建`);
+    ElMessage.success(localize('common.unitselect.text_77de3d7bb9ff', { name: created.unitName }));
   } catch (error) {
     await loadUnits();
     const duplicate = findDuplicateUnit(units.value, [form.unitName, form.unitSymbol]);
     if (duplicate) {
       selectExisting(duplicate);
       dialogVisible.value = false;
-      ElMessage.warning(`单位已存在，已选择「${duplicate.unitName}」`);
+      ElMessage.warning(localize('common.unitselect.text_fb30143c63a8', { name: duplicate.unitName }));
       return;
     }
-    handleCatchError(error, '创建计量单位失败');
+    handleCatchError(error, localize('common.unitselect.text_6466b8aa6f7a'));
   } finally {
     submitting.value = false;
   }
@@ -195,7 +197,7 @@ onMounted((): void => { void loadUnits(); });
   <div class="unit-select">
     <el-select
       :model-value="selectedModelValue"
-      :placeholder="placeholder"
+      :placeholder="placeholder ?? localize('common.unitselect.text_164cb209d751')"
       :clearable="clearable"
       :disabled="disabled"
       :loading="loading"
@@ -208,7 +210,7 @@ onMounted((): void => { void loadUnits(); });
         v-if="canCreate"
         :key="CREATE_VALUE"
         class="create-unit-option"
-        :label="`＋ 新增单位「${query.trim()}」`"
+        :label="localize('common.unitselect.text_765bb9ec4fd0', { name: query.trim() })"
         :value="CREATE_VALUE"
       />
       <el-option
@@ -219,24 +221,24 @@ onMounted((): void => { void loadUnits(); });
       />
     </el-select>
 
-    <el-dialog v-model="dialogVisible" title="新增计量单位" width="440px" append-to-body :close-on-click-modal="false">
+    <el-dialog v-model="dialogVisible" :title="localize('common.unitselect.title_0cc735d0cc33')" width="440px" append-to-body :close-on-click-modal="false">
       <el-form ref="formRef" :model="form" :rules="rules" label-width="86px">
-        <el-form-item label="单位名称" prop="unitName">
+        <el-form-item :label="localize('common.unitselect.label_21e4f26a7c46')" prop="unitName">
           <el-input v-model="form.unitName" maxlength="100" />
         </el-form-item>
-        <el-form-item label="单位符号">
-          <el-input v-model="form.unitSymbol" maxlength="20" placeholder="如 只、kg" />
+        <el-form-item :label="localize('common.unitselect.label_9f93ed956a2a')">
+          <el-input v-model="form.unitSymbol" maxlength="20" :placeholder="localize('common.unitselect.placeholder_fd9fe0f2d43e')" />
         </el-form-item>
-        <el-form-item label="单位分类" prop="category">
+        <el-form-item :label="localize('common.unitselect.label_71525b7fd81a')" prop="category">
           <el-select v-model="form.category" style="width: 100%">
             <el-option v-for="item in categoryOptions" :key="item.value" :label="item.label" :value="item.value" />
           </el-select>
         </el-form-item>
-        <div class="unit-dialog-tip">单位代码由系统自动生成；名称、符号或别名重复时，将直接选择已有单位。</div>
+        <div class="unit-dialog-tip">{{ localize('common.unitselect.text_9c5050f9d618') }}</div>
       </el-form>
       <template #footer>
-        <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="submitUnit">创建并选中</el-button>
+        <el-button @click="dialogVisible = false">{{ localize('common.unitselect.text_2cd0f3be8738') }}</el-button>
+        <el-button type="primary" :loading="submitting" @click="submitUnit">{{ localize('common.unitselect.text_eee33291914b') }}</el-button>
       </template>
     </el-dialog>
   </div>

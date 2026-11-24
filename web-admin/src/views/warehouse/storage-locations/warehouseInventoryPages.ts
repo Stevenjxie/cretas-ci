@@ -1,3 +1,6 @@
+import { useT } from '@/i18n-pilot/useT';
+const { t: localize } = useT();
+
 export interface WarehouseBatchPage<T> {
   content: T[];
   totalElements: number;
@@ -18,20 +21,20 @@ export async function loadAllWarehouseBatches<T extends { id: string; factoryId:
     signal?.throwIfAborted();
     if (!Array.isArray(result?.content) || !Number.isInteger(result.totalElements) || result.totalElements < 0
       || (expectedTotal !== undefined && expectedTotal !== result.totalElements)) {
-      throw new Error('库存分页结果不完整或总数发生变化，请刷新重试');
+      throw new Error(localize('warehouse.warehouseinventorypages.text_54ffb70feb25'));
     }
     expectedTotal = result.totalElements;
     for (const row of result.content) {
       if (!row.id || seen.has(row.id) || row.factoryId !== factoryId) {
-        throw new Error('库存批次重复或所属工厂不一致，无法显示完整盘点');
+        throw new Error(localize('warehouse.warehouseinventorypages.text_1f37c22fe4f9'));
       }
       seen.add(row.id);
       rows.push(row);
     }
     if (rows.length === expectedTotal) return rows;
     if (result.content.length === 0 || rows.length > expectedTotal) {
-      throw new Error('库存分页缺页，无法显示完整盘点');
+      throw new Error(localize('warehouse.warehouseinventorypages.text_8f32ccadde70'));
     }
   }
-  throw new Error('库存批次超过本次查询范围，无法显示完整盘点');
+  throw new Error(localize('warehouse.warehouseinventorypages.text_f1ac5109991b'));
 }

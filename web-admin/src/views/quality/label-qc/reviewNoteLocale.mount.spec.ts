@@ -1,0 +1,58 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { flushPromises, shallowMount } from '@vue/test-utils';
+import type { LabelQcTaskDetail } from '@/api/labelQc';
+import { loadLocaleModule } from '@/i18n';
+import { setExplicitLocale } from '@/i18n/preferences';
+import Workbench from './LabelQcReviewWorkbench.vue';
+
+vi.mock('@/api/labelQc', () => ({
+  getLabelQcPhotoImageBlob: vi.fn().mockRejectedValue(new Error('Fixture has no image file')),
+}));
+
+const detail: LabelQcTaskDetail = {
+  task: {
+    id: 'task-1', productTypeId: 'product-1', skuCode: 'SKU-1', skuName: 'Sample',
+    batchNumber: 'LOT-1', productionDate: '2026-11-24', createdBy: 1,
+    status: 'NEEDS_REVIEW', version: 1, photoCount: 1, aiCandidateCount: 1,
+    finalDefectCount: 0, archived: false, trainingStatus: 'PENDING',
+    createdAt: '2026-11-24T01:00:00', updatedAt: '2026-11-24T01:00:00',
+  },
+  photos: [{
+    id: 'photo-1', attachmentId: 'image-1', orderIndex: 0, imageWidth: 640, imageHeight: 480,
+    status: 'NEEDS_REVIEW',
+    annotations: [{ id: 'annotation-1', source: 'AI', aiLabel: 'MISSING_WHITE_LABEL',
+      bbox: { xMin: 0.1, yMin: 0.1, xMax: 0.2, yMax: 0.2 } }],
+  }],
+};
+
+afterEach(() => setExplicitLocale('zh-CN'));
+
+it('renders the default rejection note in Italian and emits the original Chinese note', async () => {
+  await loadLocaleModule('quality');
+  setExplicitLocale('it-IT');
+  const page = shallowMount(Workbench, {
+    props: { factoryId: 'F-1', detail, canReview: true, submitting: false, retrying: false },
+    global: { stubs: { ElInput: { props: ['modelValue'], template: '<input :value="modelValue" />' } } },
+  });
+  expect(page.findAll('[aria-label]').map((node) => node.attributes('aria-label')))
+    .toContain('Foto 1, In attesa di conferma');
+  const vm = page.vm as unknown as {
+    selectedKey: string | null;
+    rejectAiCandidate: () => void;
+    confirmCurrentPhoto: () => void;
+    submitReview: () => void;
+  };
+  vm.selectedKey = 'annotation-1';
+  vm.rejectAiCandidate();
+  await flushPromises();
+  vm.selectedKey = 'annotation-1';
+  await flushPromises();
+  expect((page.get('input.review-note').element as HTMLInputElement).value)
+    .toBe("Revisione manuale: anomalia segnalata dall'AI esclusa");
+  vm.confirmCurrentPhoto();
+  vm.submitReview();
+  expect(page.emitted('submit')?.[0]?.[0]).toMatchObject({
+    photos: [{ photoId: 'photo-1', annotations: [{ annotationId: 'annotation-1', label: 'NO_DEFECT', notes: '人工复核：AI 疑点不成立' }] }],
+  });
+  page.unmount();
+});

@@ -76,7 +76,7 @@ const INVITABLE_ROLE_CODES = [
   'viewer',
 ] as const;
 
-const roleOptions = INVITABLE_ROLE_CODES.map((value) => ({ value, label: enumLabel(value) }));
+const roleOptions = computed(() => INVITABLE_ROLE_CODES.map((value) => ({ value, label: enumLabel(value) })));
 
 onMounted(() => {
   loadData();

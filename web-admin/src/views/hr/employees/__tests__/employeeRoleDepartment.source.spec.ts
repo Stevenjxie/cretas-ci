@@ -1,8 +1,23 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { flushPromises, mount } from '@vue/test-utils';
+import ElementPlus from 'element-plus';
+import { defineComponent } from 'vue';
 
-import { enumLabel } from '@/utils/enumDisplay';
+import { setExplicitLocale } from '@/i18n/preferences';
+import * as enumDisplay from '@/utils/enumDisplay';
+import EmployeeList from '../list.vue';
+
+vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => ({}) }));
+vi.mock('@/store/modules/permission', () => ({ usePermissionStore: () => ({ canWrite: () => true }) }));
+
+const { enumLabel } = enumDisplay;
+
+afterEach(() => {
+    vi.restoreAllMocks();
+    setExplicitLocale();
+});
 
 /**
  * 员工档案的「角色」「部门」不许以英文码示人。
@@ -47,7 +62,7 @@ describe('员工档案的角色与部门显示', () => {
         expect(enumLabel('yield_operator')).not.toContain('未知状态');
     });
 
-    it('创建员工的角色下拉必须覆盖工厂可分配岗位，并用权威表显示名称', () => {
+    it('创建员工的角色下拉必须覆盖工厂可分配岗位，并用权威表显示名称', async () => {
         const roleCodesBlock = source.match(
             /const EMPLOYEE_ROLE_CODES = \[([\s\S]*?)\] as const;/,
         )?.[1];
@@ -70,9 +85,42 @@ describe('员工档案的角色与部门显示', () => {
         // 与出成率无关; 挂它的账号叫 baogong00X)。⇒ 守的东西没变(权威表给正确名字),
         // 变的是「什么才算正确」。
         expect(enumLabel('yield_operator')).toBe('报工操作员');
-        expect(source).toContain(
-            'const roleOptions = EMPLOYEE_ROLE_CODES.map((value) => ({ value, label: enumLabel(value) }));',
-        );
+        const expectedOptions = () => roleCodes.map(value => ({ value, label: enumLabel(value) }));
+        const expectedChinese = expectedOptions();
+        const renderLabel = vi.spyOn(enumDisplay, 'enumLabel');
+        const wrapper = mount(EmployeeList, {
+            global: {
+                plugins: [ElementPlus],
+                stubs: {
+                    ElDialog: defineComponent({
+                        props: { modelValue: Boolean },
+                        setup: (props, { slots }) => () => props.modelValue ? slots.default?.() : null,
+                    }),
+                },
+            },
+        });
+        const createButton = wrapper.findAll('button').find(button => button.text() === '添加员工');
+        expect(createButton).toBeDefined();
+        await createButton!.trigger('click');
+        await flushPromises();
+
+        const roleSelect = wrapper.findAllComponents({ name: 'ElSelect' })
+            .find(select => select.props('placeholder') === '请选择角色');
+        expect(roleSelect).toBeDefined();
+        const options = () => roleSelect!.findAllComponents({ name: 'ElOption' }).map(option => ({
+            value: option.props('value'),
+            label: option.props('label'),
+        }));
+        expect(options()).toEqual(expectedChinese);
+        expect(renderLabel.mock.calls).toEqual(roleCodes.map(value => [value]));
+
+        renderLabel.mockClear();
+        setExplicitLocale('en-US');
+        await flushPromises();
+        const englishOptions = options();
+        expect(renderLabel.mock.calls).toEqual(roleCodes.map(value => [value]));
+        expect(englishOptions).toEqual(expectedOptions());
+        expect(englishOptions.find(option => option.value === 'yield_operator')?.label).not.toBe('报工操作员');
     });
 
     it('非必填手机号为空时不向后端发送空字符串', () => {

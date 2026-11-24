@@ -50,6 +50,7 @@ describe('AI entry contracts', () => {
     expect(PRODUCTION_PLAN_CONFIG.fields).toContainEqual({
       key: 'quantityUnit',
       label: '数量单位',
+      displayLabel: '数量单位',
       required: true,
     });
   });

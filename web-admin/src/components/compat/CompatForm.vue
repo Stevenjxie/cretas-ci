@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
 import { computed, provide, reactive, toRaw, watch } from 'vue';
 import Schema, { type Rules, type RuleItem } from 'async-validator';
 import { formKey, type FieldPath, type FormCallback, type FormErrors, type FormItem } from './formContext';
 import { fieldValue } from './vnode';
+
+const { t: localize } = useT();
 
 type TriggerRule = RuleItem & { trigger?: string | string[] };
 const props = withDefaults(defineProps<{
@@ -55,7 +58,7 @@ async function validateField(paths?: FieldPath, callback?: FormCallback, trigger
       const fields = (error as { fields?: FormErrors }).fields;
       if (!fields?.[name]?.length) throw error;
       failures[name] = fields[name];
-      if (revision.get(name) === stamp) errors[name] = fields[name][0]?.message ?? '输入不符合要求';
+      if (revision.get(name) === stamp) errors[name] = fields[name][0]?.message ?? localize('common.compatform.text_4dd5b9b6b50d');
     }
   }));
   const valid = Object.keys(failures).length === 0;

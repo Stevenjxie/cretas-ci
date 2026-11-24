@@ -1,13 +1,13 @@
 <template>
   <div class="workflow-route-preview" data-testid="workflow-route-preview">
-    <div class="preview-legend" aria-label="Cell 类型图例">
+    <div class="preview-legend" :aria-label="t('production.workflow_route_preview.aria_label_380a9aa4b013')">
       <span v-for="item in legend" :key="item.kind" :class="['legend-item', `is-${kindClass(item.kind)}`]">
         <i />{{ item.label }}
       </span>
     </div>
 
     <div v-if="layout.nodes.length === 0" class="preview-empty">
-      该版本暂无可预览的 Cell 数据
+      {{ t('production.workflow_route_preview.text_2a59aacf11d3') }}
     </div>
     <div v-else class="preview-scroll">
       <div
@@ -59,6 +59,8 @@
 </template>
 
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 import { computed } from 'vue';
 import type {
   WorkflowResolutionPreviewEdge,
@@ -76,10 +78,10 @@ const props = withDefaults(defineProps<{
 });
 
 const legend: Array<{ kind: PreviewKind; label: string }> = [
-  { kind: 'RAW_MATERIAL', label: '原料' },
-  { kind: 'SEMI_FINISHED', label: '半成品' },
-  { kind: 'PROCESS', label: '工序' },
-  { kind: 'FINISHED_GOOD', label: '成品' },
+  { kind: 'RAW_MATERIAL', label: t('production.workflow_route_preview.text_e63280c7ebcc') },
+  { kind: 'SEMI_FINISHED', label: t('production.workflow_route_preview.text_763f1c2543bd') },
+  { kind: 'PROCESS', label: t('production.workflow_route_preview.text_648cd106a0b7') },
+  { kind: 'FINISHED_GOOD', label: t('production.workflow_route_preview.text_55bf161cae0a') },
 ];
 
 const CELL_HEIGHT = 72;
@@ -176,19 +178,19 @@ function kindClass(kind: PreviewKind): string {
 
 function kindLabel(kind: PreviewKind): string {
   return ({
-    RAW_MATERIAL: '原料',
-    PROCESS: '工序',
-    SEMI_FINISHED: '半成品',
-    FINISHED_GOOD: '成品',
+    RAW_MATERIAL: t('production.workflow_route_preview.text_e63280c7ebcc'),
+    PROCESS: t('production.workflow_route_preview.text_648cd106a0b7'),
+    SEMI_FINISHED: t('production.workflow_route_preview.text_763f1c2543bd'),
+    FINISHED_GOOD: t('production.workflow_route_preview.text_55bf161cae0a'),
   } as Record<PreviewKind, string>)[kind];
 }
 
 function kindGlyph(kind: PreviewKind): string {
   return ({
-    RAW_MATERIAL: '原',
-    PROCESS: '序',
-    SEMI_FINISHED: '半',
-    FINISHED_GOOD: '成',
+    RAW_MATERIAL: t('production.workflow_route_preview.text_109c3c1f43ae'),
+    PROCESS: t('production.workflow_route_preview.text_6f47a97d45b0'),
+    SEMI_FINISHED: t('production.workflow_route_preview.text_f30071fa503a'),
+    FINISHED_GOOD: t('production.workflow_route_preview.text_55466f4976ec'),
   } as Record<PreviewKind, string>)[kind];
 }
 </script>

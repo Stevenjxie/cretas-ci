@@ -1,4 +1,7 @@
+import { useT } from '@/i18n-pilot/useT';
 import type { WorkflowResolutionCandidate } from '@/api/productionPlan';
+
+const { t: localize } = useT();
 
 export type PlanWorkflowResolutionMode = 'SINGLE_OUTPUT' | 'SHARED_MULTI_OUTPUT' | 'NONE';
 
@@ -82,7 +85,7 @@ export function workflowCandidateBindingProductTypeId(
 
 export function workflowCandidateProcessSummary(candidate: WorkflowResolutionCandidate): string {
   const steps = (candidate.processSteps || []).map((step) => step.trim()).filter(Boolean);
-  return steps.length > 0 ? steps.join(' → ') : '未配置可识别的中间工序';
+  return steps.length > 0 ? steps.join(' → ') : localize('production.productionplanworkflowresolution.text_0d8323fa3d62');
 }
 
 export function workflowCandidateExtraOutputs(
@@ -94,14 +97,14 @@ export function workflowCandidateExtraOutputs(
 }
 
 export function workflowCandidateTopologyLabel(candidate: WorkflowResolutionCandidate): string {
-  if (candidate.workflowType === 'RAW_MATERIAL_SPLIT') return '1→多 · 单投入多成品';
-  if (candidate.workflowType === 'JOINT_PRODUCTION') return '多→多 · 多投入联产';
+  if (candidate.workflowType === 'RAW_MATERIAL_SPLIT') return localize('production.productionplanworkflowresolution.text_08e510ae41a3');
+  if (candidate.workflowType === 'JOINT_PRODUCTION') return localize('production.productionplanworkflowresolution.text_5d31ce0cbe17');
   if (candidate.workflowType === 'SINGLE_OUTPUT_PRODUCT') {
     if (candidate.logicalRootInputCount != null && candidate.logicalRootInputCount > 1) {
-      return '多→1 · 多投入单产出';
+      return localize('production.productionplanworkflowresolution.text_284302306b5d');
     }
-    if (candidate.logicalRootInputCount === 1) return '1→1 · 单投入单产出';
-    return '单成品工序链 · 投入关系待确认';
+    if (candidate.logicalRootInputCount === 1) return localize('production.productionplanworkflowresolution.text_41a8d34485c6');
+    return localize('production.productionplanworkflowresolution.text_c9d36b7ef417');
   }
-  return '工序链拓扑待确认';
+  return localize('production.productionplanworkflowresolution.text_15397500d2ed');
 }

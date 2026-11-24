@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { useT } from '@/i18n-pilot/useT';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -75,9 +76,13 @@ describe('多输入工序的 workflow 原料端口', () => {
 
     it('校验也要挂在 usesAutoMaterialTotals 上, 且在 archetype 分支之外', () => {
         const c = code(source);
-        expect(c).toContain('if (missing) return `请填写「${missing.materialName}」的投料总量`;');
+        const localized = c.match(/if \(missing\) return t\('([^']+)', \{ value1: String\(missing\.materialName\) \}\);/);
+        expect(localized).not.toBeNull();
+        expect(useT().zh(localized![1]!, { value1: '原料甲' })).toBe('请填写「原料甲」的投料总量');
         // 该校验至少出现两处: xiuyou 分支内一处 + 分支外的通用一处
-        const hits = c.split('请填写「${missing.materialName}」的投料总量').length - 1;
+        const localizedHits = [...c.matchAll(/if \(missing\) return t\('([^']+)', \{ value1: String\(missing\.materialName\) \}\);/g)]
+            .filter(([, key]) => useT().zh(key!, { value1: '原料甲' }) === '请填写「原料甲」的投料总量').length;
+        const hits = c.split('请填写「${missing.materialName}」的投料总量').length - 1 + localizedHits;
         expect(hits, '通用校验缺失 → 多输入工序的原料数量不会被校验').toBeGreaterThanOrEqual(2);
     });
 

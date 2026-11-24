@@ -1,9 +1,12 @@
 <script setup lang="ts" generic="T extends string | number | boolean | (string | number | boolean)[] | null | undefined">
+import { useT } from '@/i18n-pilot/useT';
 import { computed, ref, useSlots, type VNode } from 'vue';
 import { i18n } from '@/i18n';
 import { slotNodes } from './vnode';
 import CompatOption from './CompatOption';
 import { CompatOptionGroup, CompatSlot } from './declarations';
+
+const { t: localize } = useT();
 const { t } = i18n.global;
 
 type Value = string | number | boolean;
@@ -86,6 +89,6 @@ function clear() { update(props.multiple ? [] : undefined); emit('clear'); }
       </template>
     </USelectMenu>
     <UButton v-if="clearable && (Array.isArray(model) ? model.length > 0 : model != null && model !== '')"
-      aria-label="清除选择" type="button" size="xs" color="neutral" variant="ghost" icon="i-lucide-x" :disabled="disabled" @click="clear" />
+      :aria-label="localize('common.compatselect.aria_label_5288519d856d')" type="button" size="xs" color="neutral" variant="ghost" icon="i-lucide-x" :disabled="disabled" @click="clear" />
   </div>
 </template>

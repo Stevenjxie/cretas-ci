@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { sourceWithChinese } from '@/i18n-pilot/sourceForTests';
+import { useT } from '@/i18n-pilot/useT';
 
 const source = sourceWithChinese(readFileSync(resolve(__dirname, '../list.vue'), 'utf8'));
 const mainTableStart = source.indexOf('class="wide-table business-list-table"');
@@ -45,7 +46,9 @@ describe('production plan list information architecture', () => {
 
   it('consolidates documents, trace and accounting into one archive center', () => {
     expect(source).toContain('v-model="archiveCenterVisible"');
-    expect(source).toContain('档案与核算 —');
+    const archiveTitle = source.match(/:title="t\('([^']+)', \{ value1: String\(archiveCenterPlan\?\.planNumber \|\| archiveCenterPlan\?\.id \|\| ''\) \}\)"/);
+    expect(archiveTitle).not.toBeNull();
+    expect(useT().zh(archiveTitle![1]!, { value1: 'PLAN-1' })).toBe('档案与核算 — PLAN-1');
     expect(source).toMatch(/<(?:el-tab-pane|CompatTabPane) label="生产单据" name="documents">/);
     expect(source).toMatch(/<(?:el-tab-pane|CompatTabPane) label="计划档案" name="trace">/);
     expect(source).toMatch(/<(?:el-tab-pane|CompatTabPane) label="汇总与核算" name="accounting">/);
@@ -104,7 +107,9 @@ describe('production plan list information architecture', () => {
     expect(source).toContain('<WorkflowRoutePreview');
     expect(source).toContain('item.workflowId === selectedWorkflowId');
     expect(source).toContain('item.definitionVersion === selectedWorkflowVersion');
-    expect(source).toContain('未读取到计划固定的工序路线');
+    const pinnedRouteError = source.match(/t\('([^']+)', \{ value1: String\(selectedWorkflowVersion\) \}\)/);
+    expect(pinnedRouteError).not.toBeNull();
+    expect(useT().zh(pinnedRouteError![1]!, { value1: 7 })).toBe('未读取到计划固定的工序路线 v7');
   });
 
   it('separates inventory-production summaries from sales-order final settlement', () => {

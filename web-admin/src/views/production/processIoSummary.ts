@@ -8,6 +8,10 @@
  */
 
 import { displayProcessUnit } from '@/utils/processSheetUnits';
+import { useT } from '@/i18n-pilot/useT';
+
+const { t } = useT();
+const localize = t;
 
 export type IncomparableReason = 'UNIT_MISMATCH' | 'MIXED_UNITS' | 'NO_UNIT' | 'NO_INPUT' | 'MISSING_WEIGHT' | 'NO_RECORDS';
 
@@ -44,9 +48,9 @@ export function realUnit(unit: string | null | undefined): string | null {
 
 /** 数量 + 单位。没有单位写「无单位」; 数量为 null (一侧单位混杂) 写「多种单位，未合计」。 */
 export function formatQuantity(value: number | null | undefined, unit: string | null | undefined): string {
-  if (value == null) return '多种单位，未合计';
+  if (value == null) return localize('production.processiosummary.text_f49833ffc312');
   const u = realUnit(unit);
-  return u ? `${value} ${u}` : `${value}（无单位）`;
+  return u ? `${value} ${u}` : localize('production.processiosummary.text_79051ce5828c', { value });
 }
 
 /** 物料平衡表等只缺数量时显示「—」的场景用这个: 数量 null → 「—」。 */
@@ -58,25 +62,25 @@ export function formatQuantityOrDash(value: number | null | undefined, unit: str
 export function incomparableLabel(row: Pick<ProcessYieldAgg, 'conversionRate' | 'incomparableReason'>): string {
   if (row.conversionRate != null) return '';
   switch (row.incomparableReason) {
-    case 'UNIT_MISMATCH': return '单位不同，无法比较';
-    case 'MIXED_UNITS': return '单位不统一，无法比较';
-    case 'NO_UNIT': return '未登记单位，无法比较';
-    case 'NO_INPUT': return '无投入，无法计算';
-    case 'MISSING_WEIGHT': return '缺少可配对的投入和产出重量';
-    case 'NO_RECORDS': return '本期无记录';
-    default: return '无法比较';
+    case 'UNIT_MISMATCH': return t('production.processiosummary.text_2148c9464e12');
+    case 'MIXED_UNITS': return t('production.processiosummary.text_ccaade0d107d');
+    case 'NO_UNIT': return t('production.processiosummary.text_f874da6a2294');
+    case 'NO_INPUT': return t('production.processiosummary.text_8ecef15e05b4');
+    case 'MISSING_WEIGHT': return t('production.processiosummary.text_7518b889a3f7');
+    case 'NO_RECORDS': return t('production.processiosummary.text_891445424a11');
+    default: return t('production.processiosummary.text_8c7e7435900e');
   }
 }
 
 export function calculationNote(row: ProcessYieldAgg): string {
-  if (row.recordCount === 0) return '本期无记录';
-  if (row.missingInput && row.missingOutput) return '缺投入和产出重量';
+  if (row.recordCount === 0) return t('production.processiosummary.text_891445424a11');
+  if (row.missingInput && row.missingOutput) return t('production.processiosummary.text_44ef38653b55');
   if (row.missingOutput) {
     return row.outputRecordCount === 0 && row.inputRecordCount
-      ? `缺产出重量（${row.inputRecordCount} 条只有投入）`
-      : '缺产出重量';
+      ? t('production.processiosummary.text_1cb85931b458', { count: row.inputRecordCount })
+      : t('production.processiosummary.text_5ffb27037981');
   }
-  if (row.missingInput) return '缺投入重量';
+  if (row.missingInput) return t('production.processiosummary.text_87e2cd04686a');
   return incomparableLabel(row);
 }
 
@@ -112,7 +116,7 @@ export function summaryKpi(rows: ReadonlyArray<Pick<ProcessYieldAgg, 'computable
 
 /** KPI 卡下方的平均口径。 */
 export function averageScopeNote(kpi: Pick<SummaryKpi, 'processCount' | 'comparableCount'>): string {
-  if (kpi.processCount === 0) return '暂无工序';
-  if (kpi.comparableCount === 0) return '0 道工序可计算';
-  return `按 ${kpi.comparableCount} 道可计算工序平均`;
+  if (kpi.processCount === 0) return t('production.processiosummary.text_512189806291');
+  if (kpi.comparableCount === 0) return t('production.processiosummary.text_8dcb6a3ffa96');
+  return t('production.processiosummary.text_e4a965c32ae7', { count: kpi.comparableCount });
 }

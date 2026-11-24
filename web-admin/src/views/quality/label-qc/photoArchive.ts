@@ -1,5 +1,8 @@
+import { useT } from '@/i18n-pilot/useT';
 import { zipSync } from 'fflate';
 import type { LabelQcTaskDetail } from '@/api/labelQc';
+
+const { t: localize } = useT();
 
 const JPEG_MIME_TYPE = 'image/jpeg';
 const ZIP_MIME_TYPE = 'application/zip';
@@ -17,7 +20,7 @@ function twoDigits(value: number): string {
 export function archiveTimestamp(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) {
-    throw new Error('质检任务缺少有效的提交时间，无法生成归档文件名');
+    throw new Error(localize('quality.photoarchive.text_9bc3c1e14005'));
   }
   return [
     date.getFullYear(),
@@ -60,7 +63,7 @@ async function canvasToJpeg(canvas: HTMLCanvasElement): Promise<Blob> {
     canvas.toBlob(
       (blob) => {
         if (blob) resolve(blob);
-        else reject(new Error('照片转换为 JPG 失败'));
+        else reject(new Error(localize('quality.photoarchive.text_1d549186832a')));
       },
       JPEG_MIME_TYPE,
       0.92,
@@ -71,7 +74,7 @@ async function canvasToJpeg(canvas: HTMLCanvasElement): Promise<Blob> {
 async function convertToJpeg(blob: Blob, originalBytes: Uint8Array): Promise<Uint8Array> {
   if (isJpeg(originalBytes)) return originalBytes;
   if (typeof createImageBitmap !== 'function') {
-    throw new Error('当前浏览器不支持照片转 JPG，请升级浏览器后重试');
+    throw new Error(localize('quality.photoarchive.text_80527fe005e9'));
   }
 
   const bitmap = await createImageBitmap(blob);
@@ -80,7 +83,7 @@ async function convertToJpeg(blob: Blob, originalBytes: Uint8Array): Promise<Uin
     canvas.width = bitmap.width;
     canvas.height = bitmap.height;
     const context = canvas.getContext('2d');
-    if (!context) throw new Error('浏览器无法创建照片转换画布');
+    if (!context) throw new Error(localize('quality.photoarchive.text_bd1f92c090cb'));
     context.drawImage(bitmap, 0, 0);
     const jpeg = await canvasToJpeg(canvas);
     return new Uint8Array(await jpeg.arrayBuffer());
@@ -92,7 +95,7 @@ async function convertToJpeg(blob: Blob, originalBytes: Uint8Array): Promise<Uin
 async function fetchJpeg(url: string): Promise<Uint8Array> {
   const response = await fetch(url);
   if (!response.ok) {
-    throw new Error(`照片下载失败（HTTP ${response.status}）`);
+    throw new Error(localize('quality.photoarchive.text_3430f6d51d36', { status: response.status }));
   }
   const blob = await response.blob();
   const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -103,14 +106,14 @@ async function createTaskPhotoEntries(
   detail: LabelQcTaskDetail,
 ): Promise<Record<string, Uint8Array>> {
   if (!detail.photos.length) {
-    throw new Error('这一批没有可下载的照片');
+    throw new Error(localize('quality.photoarchive.text_035e4cff664b'));
   }
 
   const photos = [...detail.photos].sort((left, right) => left.orderIndex - right.orderIndex);
   const entries: Record<string, Uint8Array> = {};
   for (const [index, photo] of photos.entries()) {
     if (!photo.imageUrl) {
-      throw new Error(`第 ${index + 1} 张照片缺少下载地址，未生成残缺归档包`);
+      throw new Error(localize('quality.photoarchive.text_0793a3194db4', { number: index + 1 }));
     }
     const filename = photoArchiveEntryName(
       detail.task.skuName,
@@ -147,15 +150,15 @@ export async function createBulkPhotoArchive(
   exportedAt: string = new Date().toISOString(),
 ): Promise<PhotoArchive> {
   if (!details.length) {
-    throw new Error('请先选择需要下载的已审核任务');
+    throw new Error(localize('quality.photoarchive.text_1cec895a1eed'));
   }
 
   const folders = details.map((detail, index) => {
     if (detail.task.status !== 'REVIEWED') {
-      throw new Error(`${detail.task.skuName} 尚未完成审核，不能加入批量照片备份`);
+      throw new Error(localize('quality.photoarchive.text_539b0ee2e6b1', { sku: detail.task.skuName }));
     }
     if (!detail.photos.length) {
-      throw new Error(`${detail.task.skuName} 这一批没有可下载的照片`);
+      throw new Error(localize('quality.photoarchive.text_f9d3e7f1545c', { sku: detail.task.skuName }));
     }
     const batchName = safeArchiveName(detail.task.batchNumber.trim() || '未命名批次');
     return [

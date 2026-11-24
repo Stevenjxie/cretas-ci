@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
+const { t, zh } = useT();
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus';
@@ -116,9 +118,9 @@ const attachmentQueue = ref({ pending: 0, failed: 0 });
  */
 const attachmentCount = ref(0);
 const receiptBlockReason = computed(() => {
-  if (attachmentCount.value <= 0) return '请先上传供应商供货单或收货凭证, 再确认入库';
-  if (attachmentQueue.value.pending > 0) return '附件仍在上传, 请等待完成';
-  if (attachmentQueue.value.failed > 0) return '存在上传失败的附件, 请重试或删除后再确认';
+  if (attachmentCount.value <= 0) return t('warehouse.pendingpurchasereceivingpanel.text_86ffbadf136a');
+  if (attachmentQueue.value.pending > 0) return t('warehouse.pendingpurchasereceivingpanel.text_40e6d6a3eed9');
+  if (attachmentQueue.value.failed > 0) return t('warehouse.pendingpurchasereceivingpanel.text_fa043afa34ad');
   return '';
 });
 /**
@@ -134,7 +136,7 @@ interface AttachmentDropZoneExposed {
 const stagingAttachmentRef = ref<AttachmentDropZoneExposed>();
 const stagingQueue = ref({ total: 0, pending: 0, failed: 0 });
 const createBlockReason = computed(() => {
-  if (stagingQueue.value.total <= 0) return '请先添加供应商供货单或收货凭证, 再确认入库';
+  if (stagingQueue.value.total <= 0) return t('warehouse.pendingpurchasereceivingpanel.text_edbf9c03ed8a');
   return '';
 });
 /** M-15 (2026-08-20): 草稿作废中 loading 态, 与 confirming/submitting 分开互不干扰。 */
@@ -207,11 +209,11 @@ const closeForm = ref<{
   notes: '',
 });
 const closeReasonOptions: Array<{ value: PurchaseReceivingCloseReason; label: string }> = [
-  { value: 'SUPPLIER_SHORT_SHIPMENT', label: '供应商少发且不再补发' },
-  { value: 'QUALITY_REJECTION', label: '质检拒收造成少收' },
-  { value: 'PURCHASE_BALANCE_CANCELLED', label: '采购取消剩余数量' },
-  { value: 'DEMAND_CHANGED', label: '需求或计划发生变化' },
-  { value: 'OTHER', label: '其他原因' },
+  { value: 'SUPPLIER_SHORT_SHIPMENT', get label() { return t('warehouse.pendingpurchasereceivingpanel.text_0a67921f39ca'); } },
+  { value: 'QUALITY_REJECTION', get label() { return t('warehouse.pendingpurchasereceivingpanel.text_99a8fd744fc7'); } },
+  { value: 'PURCHASE_BALANCE_CANCELLED', get label() { return t('warehouse.pendingpurchasereceivingpanel.text_2b9281af2991'); } },
+  { value: 'DEMAND_CHANGED', get label() { return t('warehouse.pendingpurchasereceivingpanel.text_64122a54091d'); } },
+  { value: 'OTHER', get label() { return t('warehouse.pendingpurchasereceivingpanel.text_e1144b690ef5'); } },
 ];
 const selectedCustomerLine = computed(() => selectedCustomerTask.value
   ? customerTaskItem(selectedCustomerTask.value)
@@ -241,8 +243,8 @@ const form = ref({
 });
 
 const rules: FormRules = {
-  warehouseId: [{ required: true, message: '请选择实际入库仓库', trigger: 'change' }],
-  receiveDate: [{ required: true, message: '请选择收货日期', trigger: 'change' }],
+  warehouseId: [{ required: true, get message() { return t('warehouse.pendingpurchasereceivingpanel.text_91684156f375'); }, trigger: 'change' }],
+  receiveDate: [{ required: true, get message() { return t('warehouse.pendingpurchasereceivingpanel.text_082a3010e717'); }, trigger: 'change' }],
 };
 
 const exactPurchaseOrderId = computed(() => String(route.query.purchaseOrderId || '').trim());
@@ -290,7 +292,7 @@ function unitGroups(
 ) {
   const groups = new Map<string, number>();
   for (const item of task.items || []) {
-    const unit = displayUnit(item.unit) || '未配置';
+    const unit = displayUnit(item.unit) || t('warehouse.pendingpurchasereceivingpanel.text_80a57e03f071');
     groups.set(unit, (groups.get(unit) || 0) + Number(item[field] || 0));
   }
   return Array.from(groups.entries())
@@ -305,7 +307,7 @@ function shortfallForItem(item: PurchaseReceivingTaskItem): number {
 function confirmedShortfallGroups(task: WarehouseReceivingTask): string {
   const groups = new Map<string, number>();
   for (const item of task.items || []) {
-    const unit = displayUnit(item.unit) || '未配置';
+    const unit = displayUnit(item.unit) || t('warehouse.pendingpurchasereceivingpanel.text_80a57e03f071');
     groups.set(unit, (groups.get(unit) || 0) + shortfallForItem(item));
   }
   return Array.from(groups.entries())
@@ -384,7 +386,7 @@ async function loadWarehouses() {
 
 async function loadExistingReceipt(receiptId: string) {
   const response = await get<PurchaseReceiptDetail>(`/${props.factoryId}/warehouse/receiving/receipts/${receiptId}`);
-  if (!response.success || !response.data) throw new Error('活动收货单加载失败');
+  if (!response.success || !response.data) throw new Error(t('warehouse.pendingpurchasereceivingpanel.text_2a7e631ec4e2'));
   receipt.value = response.data;
 }
 
@@ -392,8 +394,8 @@ async function openReceive(task: PurchaseReceivingTask) {
   if (openingTaskId.value) return;
   if (task.receiptConflict) {
     ElMessage.error(task.activeReceiptCount > 1
-      ? `该采购单存在 ${task.activeReceiptCount} 张活动收货草稿，请先由仓储主管核对；系统不会自动取消或合并历史草稿`
-      : '该历史收货草稿缺少明确的采购订单行身份，系统无法安全分配同物料多行；请由仓储主管核对');
+      ? t('warehouse.pendingpurchasereceivingpanel.message_6c9ec74467fe', { value1: String(task.activeReceiptCount) })
+      : t('warehouse.pendingpurchasereceivingpanel.text_bcbbd3c2a22c'));
     return;
   }
   openingTaskId.value = task.purchaseOrderId;
@@ -417,7 +419,7 @@ async function openReceive(task: PurchaseReceivingTask) {
             const orderOption: PackagingOption = {
               key: '__ORDER__',
               id: item.materialPackagingSpecId || undefined,
-              name: '采购单规格',
+              name: t('warehouse.pendingpurchasereceivingpanel.text_ee395d5505ba'),
               packageUnit: item.unit,
               baseUnit: item.inventoryBaseUnit || item.unit,
               factor: Number(item.packageToBaseFactor || 1),
@@ -458,7 +460,7 @@ async function openReceive(task: PurchaseReceivingTask) {
     if (task.activeReceiptId) await loadExistingReceipt(task.activeReceiptId);
     dialogVisible.value = true;
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '收货任务加载失败，请刷新后重试');
+    ElMessage.error(error instanceof Error ? error.message : t('warehouse.pendingpurchasereceivingpanel.text_7af68a5f30d8'));
     selectedTask.value = null;
     receipt.value = null;
   } finally {
@@ -557,7 +559,7 @@ async function createReceipt() {
   if (!formRef.value || !await formRef.value.validate().catch(() => false)) return;
   const invalidLine = firstInvalidQuantityLine(form.value.items);
   if (invalidLine) {
-    ElMessage.error(`「${invalidLine.materialName}」本次实收必须大于 0`);
+    ElMessage.error(t('warehouse.pendingpurchasereceivingpanel.message_16ed31d93a3e', { value1: String(invalidLine.materialName) }));
     return;
   }
   submitting.value = true;
@@ -566,7 +568,7 @@ async function createReceipt() {
     const response = await post<PurchaseReceiptDetail>(`/${props.factoryId}/warehouse/receiving/receipts`, payload);
     if (response.success && response.data) {
       receipt.value = response.data;
-      ElMessage.success('收货单草稿已创建；请上传供货凭证并核对后确认入库');
+      ElMessage.success(t('warehouse.pendingpurchasereceivingpanel.text_f86a00504353'));
       await loadTasks();
     }
   } finally {
@@ -582,9 +584,9 @@ async function doConfirmReceive(): Promise<void> {
     .map((item) => `• ${item.materialName}：${fmtQty(item.receivedQuantity)}${displayUnit(item.unit)}`)
     .join('\n');
   await ElMessageBox.confirm(
-    `${lines}\n\n确认后才会生成库存批次；重复确认不会重复入库。`,
-    `确认收货入库 — ${receipt.value.receiveNumber}`,
-    { type: 'warning', confirmButtonText: '确认收货入库', cancelButtonText: '返回核对' },
+    t('warehouse.pendingpurchasereceivingpanel.message_97a66b297d4d', { value1: String(lines) }),
+    t('warehouse.pendingpurchasereceivingpanel.message_f435a1c9475b', { value1: String(receipt.value.receiveNumber) }),
+    { type: 'warning', confirmButtonText: t('warehouse.pendingpurchasereceivingpanel.text_36b5983ac355'), cancelButtonText: t('warehouse.pendingpurchasereceivingpanel.text_d2bd032084bf') },
   );
   const confirmedOrderId = selectedTask.value?.purchaseOrderId;
   await post(`/${props.factoryId}/warehouse/receiving/receipts/${receipt.value.id}/confirm`);
@@ -594,8 +596,8 @@ async function doConfirmReceive(): Promise<void> {
     && !tasks.value.some((task) =>
       isPurchaseTask(task) && task.purchaseOrderId === confirmedOrderId));
   ElMessage.success(automaticallyCompleted
-    ? '收货入库完成，计划已收齐，入库任务已自动完成'
-    : '本次收货入库完成，库存批次已生成');
+    ? t('warehouse.pendingpurchasereceivingpanel.text_3f831efee8c1')
+    : t('warehouse.pendingpurchasereceivingpanel.text_7c1a8c4fa1bd'));
   notifyTaskDataChanged();
 }
 
@@ -611,11 +613,11 @@ async function createAndConfirmReceipt(): Promise<void> {
   if (!formRef.value || !await formRef.value.validate().catch(() => false)) return;
   const invalidLine = firstInvalidQuantityLine(form.value.items);
   if (invalidLine) {
-    ElMessage.error(`「${invalidLine.materialName}」本次实收必须大于 0`);
+    ElMessage.error(t('warehouse.pendingpurchasereceivingpanel.message_16ed31d93a3e', { value1: String(invalidLine.materialName) }));
     return;
   }
   if (stagingQueue.value.total <= 0) {
-    ElMessage.warning('请先添加供应商供货单或收货凭证，再确认入库');
+    ElMessage.warning(t('warehouse.pendingpurchasereceivingpanel.text_bd3f3f5a235e'));
     return;
   }
   if (confirming.value) return;
@@ -632,7 +634,7 @@ async function createAndConfirmReceipt(): Promise<void> {
       receipt.value = created;
       attachmentCount.value = uploadResult?.succeeded ?? 0;
       await loadTasks();
-      ElMessage.error('收货单已创建，但部分凭证上传失败；请在下方重试或补传后再确认入库');
+      ElMessage.error(t('warehouse.pendingpurchasereceivingpanel.text_422d16fd588b'));
       return;
     }
     receipt.value = created;
@@ -652,7 +654,7 @@ async function updateAndConfirmReceipt(): Promise<void> {
   if (!receipt.value || confirming.value) return;
   const invalidLine = firstInvalidQuantityLine(receipt.value.items);
   if (invalidLine) {
-    ElMessage.error(`「${invalidLine.materialName}」本次实收必须大于 0`);
+    ElMessage.error(t('warehouse.pendingpurchasereceivingpanel.message_16ed31d93a3e', { value1: String(invalidLine.materialName) }));
     return;
   }
   confirming.value = true;
@@ -719,9 +721,9 @@ async function cancelDraftReceipt(): Promise<void> {
   const receiptToCancel = receipt.value;
   try {
     await ElMessageBox.confirm(
-      `确定要作废收货单 ${receiptToCancel.receiveNumber} 吗？\n作废后不会生成库存批次，且该采购单可以重新收货。`,
-      '作废本次收货',
-      { type: 'warning', confirmButtonText: '确认作废', cancelButtonText: '再想想' },
+      t('warehouse.pendingpurchasereceivingpanel.message_0688126d3bba', { value1: String(receiptToCancel.receiveNumber) }),
+      t('warehouse.pendingpurchasereceivingpanel.text_3d3492370d40'),
+      { type: 'warning', confirmButtonText: t('warehouse.pendingpurchasereceivingpanel.text_663d9eca3ea4'), cancelButtonText: t('warehouse.pendingpurchasereceivingpanel.text_0eb66cb4283f') },
     );
   } catch {
     return; // 用户点了「再想想」
@@ -731,7 +733,7 @@ async function cancelDraftReceipt(): Promise<void> {
     const response = await post<PurchaseReceiptDetail>(
       `/${props.factoryId}/warehouse/receiving/receipts/${receiptToCancel.id}/cancel`);
     if (!response.success) return;
-    ElMessage.success('收货单已作废，该采购单可以重新收货');
+    ElMessage.success(t('warehouse.pendingpurchasereceivingpanel.text_d3592c17ad20'));
     dialogVisible.value = false;
     await loadTasks();
     notifyTaskDataChanged();
@@ -742,7 +744,7 @@ async function cancelDraftReceipt(): Promise<void> {
 
 function openShortClose(task: PurchaseReceivingTask) {
   if (task.activeReceiptCount > 0 || task.activeReceiptId) {
-    ElMessage.warning('该任务仍有收货草稿，请先继续收货并确认入库后再决定是否少收关闭');
+    ElMessage.warning(t('warehouse.pendingpurchasereceivingpanel.text_e0efeffddc08'));
     return;
   }
   selectedCloseTask.value = task;
@@ -754,12 +756,12 @@ async function submitShortClose() {
   const task = selectedCloseTask.value;
   if (!task || closingTask.value) return;
   if (!closeForm.value.reasonCode) {
-    ElMessage.warning('请选择少收关闭原因');
+    ElMessage.warning(t('warehouse.pendingpurchasereceivingpanel.text_5972925b0401'));
     return;
   }
   const notes = closeForm.value.notes.trim();
   if (closeForm.value.reasonCode === 'OTHER' && !notes) {
-    ElMessage.warning('选择“其他原因”时必须填写补充说明');
+    ElMessage.warning(t('warehouse.pendingpurchasereceivingpanel.text_fcd8d39943f4'));
     return;
   }
   closingTask.value = true;
@@ -772,7 +774,7 @@ async function submitShortClose() {
     closeDialogVisible.value = false;
     selectedCloseTask.value = null;
     await loadTasks();
-    ElMessage.success(response.message || '入库任务已结束');
+    ElMessage.success(response.message || t('warehouse.pendingpurchasereceivingpanel.text_012286a7a777'));
     notifyTaskDataChanged();
   } finally {
     closingTask.value = false;
@@ -787,11 +789,11 @@ async function openCustomerReceive(task: CustomerSuppliedReceivingTask) {
   if (openingTaskId.value) return;
   const line = customerTaskItem(task);
   if (!line) {
-    ElMessage.error('客供料任务缺少物料明细，无法安全收货');
+    ElMessage.error(t('warehouse.pendingpurchasereceivingpanel.text_953881078188'));
     return;
   }
   if (!(Number(line.remainingReceivableQuantity) > 0)) {
-    ElMessage.warning('该客供料需求已无待收数量，请刷新任务列表');
+    ElMessage.warning(t('warehouse.pendingpurchasereceivingpanel.text_07fa8339452c'));
     return;
   }
   openingTaskId.value = task.taskId;
@@ -821,7 +823,7 @@ async function openCustomerReceive(task: CustomerSuppliedReceivingTask) {
     };
     customerDialogVisible.value = true;
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '客供料收货任务加载失败，请刷新后重试');
+    ElMessage.error(error instanceof Error ? error.message : t('warehouse.pendingpurchasereceivingpanel.text_236e14eda661'));
     selectedCustomerTask.value = null;
   } finally {
     openingTaskId.value = '';
@@ -833,16 +835,16 @@ async function confirmCustomerReceipt() {
   const line = task ? customerTaskItem(task) : null;
   if (!task || !line || customerConfirming.value) return;
   const quantity = Number(customerForm.value.receivedQuantity);
-  if (!(quantity > 0)) return ElMessage.warning('本次实收必须大于 0');
+  if (!(quantity > 0)) return ElMessage.warning(t('warehouse.pendingpurchasereceivingpanel.text_0ccebaad05bb'));
   if (quantity > Number(line.remainingReceivableQuantity)) {
-    return ElMessage.error(`本次实收不能超过待收 ${fmtQty(line.remainingReceivableQuantity)}${displayUnit(line.unit)}`);
+    return ElMessage.error(t('warehouse.pendingpurchasereceivingpanel.message_ec932c33b928', { value1: String(fmtQty(line.remainingReceivableQuantity)), value2: String(displayUnit(line.unit)) }));
   }
   if (customerAttachmentQueue.value.pending > 0) {
-    ElMessage.warning('附件仍在上传，请等待完成后再确认入库');
+    ElMessage.warning(t('warehouse.pendingpurchasereceivingpanel.text_456ea8d7f23e'));
     return;
   }
   if (customerAttachmentQueue.value.failed > 0) {
-    ElMessage.error('存在上传失败的附件，请重试或删除后再确认入库');
+    ElMessage.error(t('warehouse.pendingpurchasereceivingpanel.text_9cc1bc19a516'));
     return;
   }
   customerExpiredTouched.value = true;
@@ -850,9 +852,9 @@ async function confirmCustomerReceipt() {
   customerConfirming.value = true;
   try {
     await ElMessageBox.confirm(
-      `销售订单：${task.salesOrderNo}\n客户：${task.customerName}\n物料：${line.materialName}\n本次实收：${fmtQty(quantity)}${displayUnit(line.unit)}\n所有权：客户所有（仅限该客户/订单）${expiredConfirmLine(customerForm.value)}\n\n确认后将直接生成客户所有库存批次；重复请求不会重复入库。`,
-      '确认客户来料入库',
-      { type: 'warning', confirmButtonText: '确认客户来料入库', cancelButtonText: '返回核对' },
+      t('warehouse.pendingpurchasereceivingpanel.message_daa171703d15', { value1: String(task.salesOrderNo), value2: String(task.customerName), value3: String(line.materialName), value4: String(fmtQty(quantity)), value5: String(displayUnit(line.unit)), value6: String(expiredConfirmLine(customerForm.value)) }),
+      t('warehouse.pendingpurchasereceivingpanel.text_420cd1a45c65'),
+      { type: 'warning', confirmButtonText: t('warehouse.pendingpurchasereceivingpanel.text_420cd1a45c65'), cancelButtonText: t('warehouse.pendingpurchasereceivingpanel.text_d2bd032084bf') },
     );
     const response = await createCustomerSuppliedReceipt(props.factoryId, task.taskId, {
       ...customerForm.value,
@@ -861,7 +863,7 @@ async function confirmCustomerReceipt() {
       idempotencyKey: customerIdempotencyKey.value,
     });
     if (!response.success) return;
-    ElMessage.success('客户来料收货完成，客户所有库存批次已生成');
+    ElMessage.success(t('warehouse.pendingpurchasereceivingpanel.text_23941bcb9468'));
     customerDialogVisible.value = false;
     await loadTasks();
     notifyTaskDataChanged();
@@ -891,7 +893,12 @@ async function openArrivalReceive(task: CustomerMaterialArrivalTask) {
 }
 
 // ── P5 R35：到期日已过的批次允许入库，但要确认并写原因（服务端同口径兜底 409）──
-const EXPIRED_REASON_PRESETS = ['客户坚持送货，退回前暂存', '等质检判定是否可用', '已冷冻，保质期按冷冻品重新核定', '供应商补换货前暂存'];
+const expiredReasonKeys = [
+  'warehouse.pendingpurchasereceivingpanel.label_cb62cee5fea1',
+  'warehouse.pendingpurchasereceivingpanel.label_b2b96c5904a0',
+  'warehouse.pendingpurchasereceivingpanel.label_c3fd8570a138',
+  'warehouse.pendingpurchasereceivingpanel.label_a5b5c4a8177d',
+] as const;
 const arrivalExpiredTouched = ref(false);
 const customerExpiredTouched = ref(false);
 const arrivalExpiredErr = computed(() => (arrivalExpiredTouched.value
@@ -902,7 +909,9 @@ watch(arrivalDialogVisible, (v) => { if (v) arrivalExpiredTouched.value = false;
 watch(customerDialogVisible, (v) => { if (v) customerExpiredTouched.value = false; });
 function expiredConfirmLine(f: { expireDate: string; expiredReason: string }): string {
   const d = expiredDays(f.expireDate, new Date());
-  return d > 0 ? `\n⚠️ 该批次到期日 ${f.expireDate} 已过期 ${d} 天，仍要入库\n原因：${f.expiredReason.trim()}` : '';
+  const reason = f.expiredReason.trim();
+  const preset = expiredReasonKeys.find(key => zh(key) === reason);
+  return d > 0 ? t('warehouse.pendingpurchasereceivingpanel.message_c4ecc56c39ad', { value1: String(f.expireDate), value2: String(d), value3: preset ? t(preset) : reason }) : '';
 }
 /** 没过期不传原因（服务端也不存）。 */
 function expiredReasonToSend(f: { expireDate: string; expiredReason: string }): string | undefined {
@@ -917,33 +926,33 @@ function onArrivalMaterialChange() {
 
 function arrivalReasonLabel(task: CustomerMaterialArrivalTask): string {
   const labels: Record<CustomerMaterialArrivalTask['inboundReason'], string> = {
-    CUSTOMER_MATERIAL: '客户来料',
-    GIFT: '赠予',
-    OTHER: '其他无订单入库',
+    CUSTOMER_MATERIAL: t('warehouse.pendingpurchasereceivingpanel.text_e180e691f08b'),
+    GIFT: t('warehouse.pendingpurchasereceivingpanel.text_55e8301649e1'),
+    OTHER: t('warehouse.pendingpurchasereceivingpanel.text_0490ce5e2091'),
   };
   return labels[task.inboundReason || 'CUSTOMER_MATERIAL'];
 }
 
 function arrivalOwnershipLabel(task: CustomerMaterialArrivalTask): string {
   return task.inboundReason === 'CUSTOMER_MATERIAL'
-    ? `客户所有（${task.customerName || '客户待核对'}，未绑定销售订单）`
-    : '公司所有（本厂普通库存）';
+    ? t('warehouse.pendingpurchasereceivingpanel.message_1be7d9a621dc', { value1: String(task.customerName || t('warehouse.pendingpurchasereceivingpanel.text_5bc337f17c0b')) })
+    : t('warehouse.pendingpurchasereceivingpanel.text_d3b685bdfc04');
 }
 
 async function confirmArrivalReceipt() {
   const task = selectedArrivalTask.value;
   if (!task || arrivalConfirming.value) return;
-  if (!arrivalForm.value.materialTypeId) return ElMessage.warning('请选择现场实际收到的原料');
-  if (!arrivalForm.value.warehouseId) return ElMessage.warning('请选择实际入库仓库');
-  if (!(Number(arrivalForm.value.receivedQuantity) > 0)) return ElMessage.warning('本次实收必须大于 0');
+  if (!arrivalForm.value.materialTypeId) return ElMessage.warning(t('warehouse.pendingpurchasereceivingpanel.text_8dfcfb3c73c0'));
+  if (!arrivalForm.value.warehouseId) return ElMessage.warning(t('warehouse.pendingpurchasereceivingpanel.text_91684156f375'));
+  if (!(Number(arrivalForm.value.receivedQuantity) > 0)) return ElMessage.warning(t('warehouse.pendingpurchasereceivingpanel.text_0ccebaad05bb'));
   arrivalExpiredTouched.value = true;
   if (arrivalExpiredErr.value) return ElMessage.warning(arrivalExpiredErr.value);
   arrivalConfirming.value = true;
   try {
     await ElMessageBox.confirm(
-      `申请：${task.sourceNumber}\n原因：${arrivalReasonLabel(task)}\n关联客户：${task.customerName || '不关联客户'}\n物料：${arrivalForm.value.materialName}\n实收：${fmtQty(arrivalForm.value.receivedQuantity)}${displayUnit(arrivalForm.value.unit)}\n所有权：${arrivalOwnershipLabel(task)}${expiredConfirmLine(arrivalForm.value)}\n\n确认后直接生成原料库存批次，不触发来料质检。`,
-      '确认无订单入库',
-      { type: 'warning', confirmButtonText: '确认入库', cancelButtonText: '返回核对' },
+      t('warehouse.pendingpurchasereceivingpanel.message_5e01d84f269e', { value1: String(task.sourceNumber), value2: String(arrivalReasonLabel(task)), value3: String(task.customerName || t('warehouse.pendingpurchasereceivingpanel.text_d2be53d837ba')), value4: String(arrivalForm.value.materialName), value5: String(fmtQty(arrivalForm.value.receivedQuantity)), value6: String(displayUnit(arrivalForm.value.unit)), value7: String(arrivalOwnershipLabel(task)), value8: String(expiredConfirmLine(arrivalForm.value)) }),
+      t('warehouse.pendingpurchasereceivingpanel.text_cd7341373ad3'),
+      { type: 'warning', confirmButtonText: t('warehouse.pendingpurchasereceivingpanel.text_f1f3965f6080'), cancelButtonText: t('warehouse.pendingpurchasereceivingpanel.text_d2bd032084bf') },
     );
     const response = await createCustomerMaterialArrivalReceipt(props.factoryId, task.taskId, {
       ...arrivalForm.value,
@@ -956,8 +965,8 @@ async function confirmArrivalReceipt() {
     });
     if (!response.success) return;
     ElMessage.success(arrivalForm.value.completeNotice
-      ? '无订单入库完成，申请已结束'
-      : '本次到货已入库，申请保留等待下一次到货');
+      ? t('warehouse.pendingpurchasereceivingpanel.text_8a9bfefaf65e')
+      : t('warehouse.pendingpurchasereceivingpanel.text_e974bac873eb'));
     arrivalDialogVisible.value = false;
     await loadTasks();
     notifyTaskDataChanged();
@@ -967,8 +976,8 @@ async function confirmArrivalReceipt() {
 }
 
 function sourceLabel(task: WarehouseReceivingTask): string {
-  if (isPurchaseTask(task)) return '采购入库';
-  return isCustomerMaterialArrivalTask(task) ? arrivalReasonLabel(task) : '销售订单来料';
+  if (isPurchaseTask(task)) return t('warehouse.pendingpurchasereceivingpanel.text_3ce6fd8e54a1');
+  return isCustomerMaterialArrivalTask(task) ? arrivalReasonLabel(task) : t('warehouse.pendingpurchasereceivingpanel.text_0fb778667730');
 }
 
 function sourceNumber(task: WarehouseReceivingTask): string {
@@ -978,13 +987,13 @@ function sourceNumber(task: WarehouseReceivingTask): string {
 
 function counterparty(task: WarehouseReceivingTask): string {
   if (isPurchaseTask(task)) return task.supplierName || task.supplierId;
-  return task.customerName || '不关联客户';
+  return task.customerName || t('warehouse.pendingpurchasereceivingpanel.text_d2be53d837ba');
 }
 
 function expectedArrival(task: WarehouseReceivingTask): string {
   return isPurchaseTask(task)
-    ? (task.expectedDeliveryDate || '未维护')
-    : (task.expectedArrivalAt ? String(task.expectedArrivalAt).slice(0, 10) : '未维护');
+    ? (task.expectedDeliveryDate || t('warehouse.pendingpurchasereceivingpanel.text_071dc4c4f73b'))
+    : (task.expectedArrivalAt ? String(task.expectedArrivalAt).slice(0, 10) : t('warehouse.pendingpurchasereceivingpanel.text_071dc4c4f73b'));
 }
 
 function taskMaterialSummary(task: WarehouseReceivingTask): string {
@@ -1008,7 +1017,7 @@ function draftQuantity(task: WarehouseReceivingTask): string {
 }
 
 function taskWarehouse(task: WarehouseReceivingTask): string {
-  return task.warehouseName || (task.warehouseId ? '已选择' : '收货时选择');
+  return task.warehouseName || (task.warehouseId ? t('warehouse.pendingpurchasereceivingpanel.text_3f4ebc4aad97') : t('warehouse.pendingpurchasereceivingpanel.text_59175abf6c1d'));
 }
 
 function taskRowClass({ row }: { row: WarehouseReceivingTask }) {
@@ -1029,13 +1038,13 @@ defineExpose({ loadTasks });
 </script>
 
 <template>
-  <section class="receiving-task-panel" aria-label="仓储待收货任务">
+  <section class="receiving-task-panel" :aria-label="t('warehouse.pendingpurchasereceivingpanel.aria_label_fd942224b864')">
     <div v-if="showHeading" class="task-heading">
       <div>
-        <h3>待收货 / 待入库任务</h3>
-        <p>审批完成的采购订单、销售订单客供料和无订单入库申请会进入这里；打开和刷新只查询数据，不会创建收货单或库存。</p>
+        <h3>{{ t('warehouse.pendingpurchasereceivingpanel.text_f7b55466c6de') }}</h3>
+        <p>{{ t('warehouse.pendingpurchasereceivingpanel.text_f12168272c0d') }}</p>
       </div>
-      <el-button :icon="Refresh" :loading="loading" @click="loadTasks">刷新待办</el-button>
+      <el-button :icon="Refresh" :loading="loading" @click="loadTasks">{{ t('warehouse.pendingpurchasereceivingpanel.text_9ce0f4560e24') }}</el-button>
     </div>
 
     <el-alert
@@ -1043,65 +1052,65 @@ defineExpose({ loadTasks });
       type="warning"
       :closable="false"
       show-icon
-      :title="`未找到 ${highlightedSource} 的可收货任务`"
-      description="请确认来源订单已完成审批且仍有待收数量；本页面不会自动补写、桥接历史数据或创建库存。"
+      :title="t('warehouse.pendingpurchasereceivingpanel.message_ba391a980400', { value1: String(highlightedSource) })"
+      :description="t('warehouse.pendingpurchasereceivingpanel.description_d794d2487251')"
     />
 
     <el-table
       :data="filteredTasks"
       v-loading="loading"
       :row-class-name="taskRowClass"
-      empty-text="当前分类暂无入库任务；已入库的批次请看上方「已入库批次」标签"
+      :empty-text="t('warehouse.pendingpurchasereceivingpanel.empty_text_7c0142d0778c')"
       border
       row-key="taskId"
     >
-      <el-table-column label="状态" width="115" fixed="left">
+      <el-table-column :label="t('warehouse.pendingpurchasereceivingpanel.label_6320b4a8722a')" width="115" fixed="left">
         <template #default="{ row }">
-          <el-tag type="danger" effect="dark">{{ row.receiptConflict ? '收货草稿冲突' : receivingLifecycleLabel(row) }}</el-tag>
+          <el-tag type="danger" effect="dark">{{ row.receiptConflict ? t('warehouse.pendingpurchasereceivingpanel.text_19d8f821d1d5') : receivingLifecycleLabel(row) }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="来源" width="105"><template #default="{ row }">{{ sourceLabel(row) }}</template></el-table-column>
-      <el-table-column label="来源单号" min-width="175" show-overflow-tooltip>
+      <el-table-column :label="t('warehouse.pendingpurchasereceivingpanel.label_a488e93d69cc')" width="105"><template #default="{ row }">{{ sourceLabel(row) }}</template></el-table-column>
+      <el-table-column :label="t('warehouse.pendingpurchasereceivingpanel.label_1f71a4db5d58')" min-width="175" show-overflow-tooltip>
         <template #default="{ row }">{{ sourceNumber(row) }}</template>
       </el-table-column>
-      <el-table-column label="供应商 / 客户" min-width="170" show-overflow-tooltip>
+      <el-table-column :label="t('warehouse.pendingpurchasereceivingpanel.label_3b5cb3875aeb')" min-width="170" show-overflow-tooltip>
         <template #default="{ row }">{{ counterparty(row) }}</template>
       </el-table-column>
-      <el-table-column label="预计到货" width="125">
+      <el-table-column :label="t('warehouse.pendingpurchasereceivingpanel.label_7abda9467319')" width="125">
         <template #default="{ row }">
           <span :class="{ overdue: isPurchaseTask(row) && isOverdue(row) }">{{ expectedArrival(row) }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="物料 / 待收" min-width="260" show-overflow-tooltip>
+      <el-table-column :label="t('warehouse.pendingpurchasereceivingpanel.label_750506b1d100')" min-width="260" show-overflow-tooltip>
         <template #default="{ row }">{{ taskMaterialSummary(row) }}</template>
       </el-table-column>
-      <el-table-column label="计划数量" min-width="120">
+      <el-table-column :label="t('warehouse.pendingpurchasereceivingpanel.label_19a908ffd1ae')" min-width="120">
         <template #default="{ row }">{{ plannedQuantity(row) }}</template>
       </el-table-column>
-      <el-table-column label="已确认收货" min-width="120">
+      <el-table-column :label="t('warehouse.pendingpurchasereceivingpanel.label_b996e89ae522')" min-width="120">
         <template #default="{ row }">{{ receivedQuantity(row) }}</template>
       </el-table-column>
-      <el-table-column label="草稿待确认" min-width="120">
+      <el-table-column :label="t('warehouse.pendingpurchasereceivingpanel.label_1e3679dec639')" min-width="120">
         <template #default="{ row }">{{ draftQuantity(row) }}</template>
       </el-table-column>
-      <el-table-column label="待收数量" min-width="120">
+      <el-table-column :label="t('warehouse.pendingpurchasereceivingpanel.label_a28b8e374aff')" min-width="120">
         <template #default="{ row }"><strong>{{ remainingQuantity(row) }}</strong></template>
       </el-table-column>
-      <el-table-column label="仓库" min-width="130">
+      <el-table-column :label="t('warehouse.pendingpurchasereceivingpanel.label_89b2ecbe1f09')" min-width="130">
         <template #default="{ row }">{{ taskWarehouse(row) }}</template>
       </el-table-column>
-      <el-table-column label="责任人" width="125">
-        <template #default="{ row }">{{ row.responsibleName || '仓储待确认' }}</template>
+      <el-table-column :label="t('warehouse.pendingpurchasereceivingpanel.label_756122ee6296')" width="125">
+        <template #default="{ row }">{{ row.responsibleName || t('warehouse.pendingpurchasereceivingpanel.text_85274ef9ddb2') }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="205" fixed="right">
+      <el-table-column :label="t('warehouse.pendingpurchasereceivingpanel.label_ed31fbb483ee')" width="205" fixed="right">
         <template #default="{ row }">
           <div v-if="canWrite && isPurchaseTask(row)" class="task-actions">
             <el-button type="danger" :disabled="row.receiptConflict || Boolean(openingTaskId)"
               :loading="openingTaskId === row.purchaseOrderId" @click="openReceive(row)">
-              {{ row.activeReceiptId ? '继续收货' : '收货' }}
+              {{ row.activeReceiptId ? t('warehouse.pendingpurchasereceivingpanel.text_1fe4806d36b5') : t('warehouse.pendingpurchasereceivingpanel.text_f4c5c6e23dd4') }}
             </el-button>
             <el-tooltip
-              :content="row.activeReceiptCount > 0 ? '请先确认当前收货草稿，再处理剩余少收数量' : '保留已确认库存并关闭剩余未收数量'"
+              :content="row.activeReceiptCount > 0 ? t('warehouse.pendingpurchasereceivingpanel.text_1410c4f54799') : t('warehouse.pendingpurchasereceivingpanel.text_fc8977a57aeb')"
               placement="top"
             >
               <span>
@@ -1111,58 +1120,58 @@ defineExpose({ loadTasks });
                   :disabled="row.activeReceiptCount > 0 || Boolean(openingTaskId)"
                   @click="openShortClose(row)"
                 >
-                  少收关闭
+                  {{ t('warehouse.pendingpurchasereceivingpanel.text_dae985dfd1fa') }}
                 </el-button>
               </span>
             </el-tooltip>
           </div>
           <el-button v-else-if="canWrite && isCustomerSuppliedTask(row)" type="danger" :disabled="row.receiptConflict || Boolean(openingTaskId)"
             :loading="openingTaskId === row.taskId" @click="openCustomerReceive(row)">
-            {{ row.activeReceiptId ? '继续收货' : '收货' }}
+            {{ row.activeReceiptId ? t('warehouse.pendingpurchasereceivingpanel.text_1fe4806d36b5') : t('warehouse.pendingpurchasereceivingpanel.text_f4c5c6e23dd4') }}
           </el-button>
           <el-button v-else-if="canWrite && isCustomerMaterialArrivalTask(row)" type="danger"
             :disabled="Boolean(openingTaskId)" :loading="openingTaskId === row.taskId"
             @click="openArrivalReceive(row)">
-            核实并入库
+            {{ t('warehouse.pendingpurchasereceivingpanel.text_b6c1f6ad1426') }}
           </el-button>
-          <span v-else>只读</span>
+          <span v-else>{{ t('warehouse.pendingpurchasereceivingpanel.text_3b5ec3533b0e') }}</span>
         </template>
       </el-table-column>
     </el-table>
 
-    <el-dialog v-model="dialogVisible" :title="`采购收货 — ${selectedTask?.orderNumber || ''}`"
+    <el-dialog v-model="dialogVisible" :title="t('warehouse.pendingpurchasereceivingpanel.message_ae119f3a5f5a', { value1: String(selectedTask?.orderNumber || '') })"
       width="min(920px, calc(100vw - 32px))" :close-on-click-modal="false">
       <template v-if="selectedTask">
         <el-descriptions :column="3" border>
-          <el-descriptions-item label="来源">采购订单</el-descriptions-item>
-          <el-descriptions-item label="采购单号">{{ selectedTask.orderNumber }}</el-descriptions-item>
-          <el-descriptions-item label="供应商">{{ selectedTask.supplierName || selectedTask.supplierId }}</el-descriptions-item>
-          <el-descriptions-item label="预计到货">{{ selectedTask.expectedDeliveryDate || '未维护' }}</el-descriptions-item>
-          <el-descriptions-item label="已收">{{ unitGroups(selectedTask, 'receivedQuantity') }}</el-descriptions-item>
-          <el-descriptions-item label="待收">{{ unitGroups(selectedTask, 'remainingReceivableQuantity') }}</el-descriptions-item>
+          <el-descriptions-item :label="t('warehouse.pendingpurchasereceivingpanel.label_a488e93d69cc')">{{ t('warehouse.pendingpurchasereceivingpanel.text_f000dd828332') }}</el-descriptions-item>
+          <el-descriptions-item :label="t('warehouse.pendingpurchasereceivingpanel.label_0e1e9a37fb35')">{{ selectedTask.orderNumber }}</el-descriptions-item>
+          <el-descriptions-item :label="t('warehouse.pendingpurchasereceivingpanel.label_033ed5945254')">{{ selectedTask.supplierName || selectedTask.supplierId }}</el-descriptions-item>
+          <el-descriptions-item :label="t('warehouse.pendingpurchasereceivingpanel.label_7abda9467319')">{{ selectedTask.expectedDeliveryDate || t('warehouse.pendingpurchasereceivingpanel.text_071dc4c4f73b') }}</el-descriptions-item>
+          <el-descriptions-item :label="t('warehouse.pendingpurchasereceivingpanel.label_d1c248c2c30e')">{{ unitGroups(selectedTask, 'receivedQuantity') }}</el-descriptions-item>
+          <el-descriptions-item :label="t('warehouse.pendingpurchasereceivingpanel.label_4370b301672e')">{{ unitGroups(selectedTask, 'remainingReceivableQuantity') }}</el-descriptions-item>
           <!--
             超收上限直接印后端 label ("不限制" / "30%")。⛔ 不许在这里写死百分比 ——
             展示写死 30% 而执行侧按别的值拦, 就是仓管员点确认吃 409、货堵在门口那个缺陷。
           -->
-          <el-descriptions-item label="超收上限">{{ selectedTask.overReceiveLimitLabel || '不限制' }}</el-descriptions-item>
+          <el-descriptions-item :label="t('warehouse.pendingpurchasereceivingpanel.label_08c5d1b46cfa')">{{ selectedTask.overReceiveLimitLabel || t('warehouse.pendingpurchasereceivingpanel.text_65feea2c2ba2') }}</el-descriptions-item>
         </el-descriptions>
 
         <template v-if="!receipt">
           <el-form ref="formRef" :model="form" :rules="rules" label-width="110px" class="receive-form">
-            <el-form-item label="本次收货日期" prop="receiveDate">
+            <el-form-item :label="t('warehouse.pendingpurchasereceivingpanel.label_da285e139994')" prop="receiveDate">
               <el-date-picker v-model="form.receiveDate" type="date" value-format="YYYY-MM-DD" />
             </el-form-item>
-            <el-form-item label="目标仓库" prop="warehouseId">
-              <el-select v-model="form.warehouseId" filterable placeholder="选择实际入库仓库" style="width:100%">
+            <el-form-item :label="t('warehouse.pendingpurchasereceivingpanel.label_0f3f56c19ccd')" prop="warehouseId">
+              <el-select v-model="form.warehouseId" filterable :placeholder="t('warehouse.pendingpurchasereceivingpanel.placeholder_d78bda05fffb')" style="width:100%">
                 <el-option v-for="warehouse in warehouseOptions" :key="warehouse.id"
                   :label="`${warehouse.name} (${warehouse.code}) · ${WAREHOUSE_TYPE_LABELS[warehouse.type]}`" :value="warehouse.id" />
               </el-select>
             </el-form-item>
-            <el-form-item label="备注"><el-input v-model="form.remark" type="textarea" :rows="2" /></el-form-item>
+            <el-form-item :label="t('warehouse.pendingpurchasereceivingpanel.label_daede9881787')"><el-input v-model="form.remark" type="textarea" :rows="2" /></el-form-item>
           </el-form>
           <el-table :data="form.items" border>
-            <el-table-column prop="materialName" label="物料" min-width="210" />
-            <el-table-column label="实际到货包装" min-width="255">
+            <el-table-column prop="materialName" :label="t('warehouse.pendingpurchasereceivingpanel.label_6446454e8e36')" min-width="210" />
+            <el-table-column :label="t('warehouse.pendingpurchasereceivingpanel.label_da95a64c0c69')" min-width="255">
               <template #default="{ row }">
                 <el-select v-model="row.packagingKey" style="width:100%" @change="onPackagingChange(row)">
                   <el-option
@@ -1174,14 +1183,14 @@ defineExpose({ loadTasks });
                 </el-select>
               </template>
             </el-table-column>
-            <el-table-column label="本次实收" width="190">
+            <el-table-column :label="t('warehouse.pendingpurchasereceivingpanel.label_885e8b8750b6')" width="190">
               <template #default="{ row }">
                 <el-input-number v-model="row.receivedQuantity" :min="0.001" :max="remainingLimit(row)"
                   :precision="3" :controls="false" style="width:120px" />
                 <span class="unit-suffix">{{ displayUnit(row.unit) }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="折合基本量" width="150">
+            <el-table-column :label="t('warehouse.pendingpurchasereceivingpanel.label_def5aa735612')" width="150">
               <template #default="{ row }">{{ baseQuantityPreview(row) }}</template>
             </el-table-column>
           </el-table>
@@ -1191,7 +1200,7 @@ defineExpose({ loadTasks });
             -> confirm。「仅保存草稿」按钮仍走老的两步流程, 作为可选的中途退出出口。
           -->
           <el-divider content-position="left">
-            <span class="required-field-label"><span class="required-marker">*</span>供应商供货单 / 收货凭证</span>
+            <span class="required-field-label"><span class="required-marker">*</span>{{ t('warehouse.pendingpurchasereceivingpanel.text_2c9f223496fa') }}</span>
           </el-divider>
           <AttachmentDropZone
             v-if="canWrite"
@@ -1213,16 +1222,16 @@ defineExpose({ loadTasks });
 
         <template v-else>
           <el-alert type="warning" :closable="false" show-icon
-            :title="`现有收货单 ${receipt.receiveNumber} · ${receipt.status === 'DRAFT' ? '待确认' : '待质检'}`"
-            description="本订单已有活动收货单，系统不会重复创建；请继续上传凭证并核对后确认入库。" />
+            :title="t('warehouse.pendingpurchasereceivingpanel.message_98f3d1f3647a', { value1: String(receipt.receiveNumber), value2: String(receipt.status === 'DRAFT' ? t('warehouse.pendingpurchasereceivingpanel.text_a8b0bd9c65f7') : t('warehouse.pendingpurchasereceivingpanel.text_15fef04b7d3b')) })"
+            :description="t('warehouse.pendingpurchasereceivingpanel.description_0c1cc9e06ee5')" />
           <!--
             M-15 (2026-08-20): 「本次实收」始终是输入框(草稿态也是) —— 之前一建草稿就把它锁成
             纯文本, 分批收货想改小/改大都做不到, 只能删了重建, 而删除入口又不存在, 三条叠成死锁。
             这里改数量, 点「确认收货入库」时会先 PUT .../items 落到后端再确认(见 updateAndConfirmReceipt)。
           -->
           <el-table :data="receipt.items" border class="receipt-lines">
-            <el-table-column prop="materialName" label="物料" min-width="220" />
-            <el-table-column label="本次实收" width="200">
+            <el-table-column prop="materialName" :label="t('warehouse.pendingpurchasereceivingpanel.label_6446454e8e36')" min-width="220" />
+            <el-table-column :label="t('warehouse.pendingpurchasereceivingpanel.label_885e8b8750b6')" width="200">
               <template #default="{ row }">
                 <el-input-number v-model="row.receivedQuantity" :min="0.001" :max="remainingLimitForReceiptRow(row)"
                   :precision="3" :controls="false" style="width:120px" />
@@ -1231,13 +1240,13 @@ defineExpose({ loadTasks });
             </el-table-column>
           </el-table>
           <p class="draft-editable-hint">
-            分批收货：可在此调整本次实收数量后再确认；如需重新收货，请先「作废本次收货」。
+            {{ t('warehouse.pendingpurchasereceivingpanel.text_eb744e405eec') }}
           </p>
           <el-divider content-position="left">
-            <span class="required-field-label"><span class="required-marker">*</span>供应商供货单 / 收货凭证</span>
+            <span class="required-field-label"><span class="required-marker">*</span>{{ t('warehouse.pendingpurchasereceivingpanel.text_2c9f223496fa') }}</span>
           </el-divider>
           <AttachmentList entity-type="PURCHASE_RECEIPT" :entity-id="receipt.id" :factory-id="factoryId"
-            :refresh-key="attachmentRefreshKey" empty-text="必须上传供应商供货单或收货凭证才能确认入库"
+            :refresh-key="attachmentRefreshKey" :empty-text="t('warehouse.pendingpurchasereceivingpanel.empty_text_3265009e9d20')"
             @count-change="attachmentCount = $event" />
           <AttachmentDropZone v-if="canWrite" data-testid="purchase-receive-file" entity-type="PURCHASE_RECEIPT" :entity-id="receipt.id" :factory-id="factoryId"
             business-tag="RECEIVE_PHOTO" file-category="PHOTO" accept="image/*,.pdf,.xlsx,.xls"
@@ -1255,27 +1264,27 @@ defineExpose({ loadTasks });
       </template>
 
       <template #footer>
-        <el-button @click="dialogVisible = false">关闭</el-button>
+        <el-button @click="dialogVisible = false">{{ t('warehouse.pendingpurchasereceivingpanel.text_3fd47edce45b') }}</el-button>
         <template v-if="!receipt">
           <!-- M-14: 「仅保存草稿」是可选的中途退出出口, 不是必经之路 -->
-          <el-button data-testid="purchase-receive-save" link :disabled="confirming" :loading="submitting" @click="createReceipt">仅保存草稿（暂不上传/确认）</el-button>
+          <el-button data-testid="purchase-receive-save" link :disabled="confirming" :loading="submitting" @click="createReceipt">{{ t('warehouse.pendingpurchasereceivingpanel.text_232bdad3b1f6') }}</el-button>
           <el-button type="primary" :loading="confirming" :disabled="!!createBlockReason"
                 :title="createBlockReason || undefined"
-                @click="createAndConfirmReceipt">确认收货入库</el-button>
+                @click="createAndConfirmReceipt">{{ t('warehouse.pendingpurchasereceivingpanel.text_36b5983ac355') }}</el-button>
         </template>
         <template v-else-if="receipt.status === 'DRAFT'">
           <!-- M-15: 建错的草稿不再是死胡同, 可以作废后重新收货 -->
-          <el-button type="danger" link :loading="cancelling" :disabled="confirming" @click="cancelDraftReceipt">作废本次收货</el-button>
+          <el-button type="danger" link :loading="cancelling" :disabled="confirming" @click="cancelDraftReceipt">{{ t('warehouse.pendingpurchasereceivingpanel.text_3d3492370d40') }}</el-button>
             <el-button data-testid="purchase-receive-confirm" type="success" :loading="confirming"
                 :disabled="!!receiptBlockReason" :title="receiptBlockReason || undefined"
-                @click="updateAndConfirmReceipt">确认收货入库</el-button>
+                @click="updateAndConfirmReceipt">{{ t('warehouse.pendingpurchasereceivingpanel.text_36b5983ac355') }}</el-button>
         </template>
       </template>
     </el-dialog>
 
     <el-dialog
       v-model="arrivalDialogVisible"
-      :title="`无订单入库收货 — ${selectedArrivalTask?.sourceNumber || ''}`"
+      :title="t('warehouse.pendingpurchasereceivingpanel.message_2767ac1c7689', { value1: String(selectedArrivalTask?.sourceNumber || '') })"
       width="min(760px, calc(100vw - 32px))"
       :close-on-click-modal="false"
     >
@@ -1284,36 +1293,36 @@ defineExpose({ loadTasks });
           type="info"
           :closable="false"
           show-icon
-          title="申请只登记到货原因和可选客户。物料、数量和仓库以现场实物为准；本流程不做来料质检。"
+          :title="t('warehouse.pendingpurchasereceivingpanel.title_192cbfda0c7f')"
         />
         <el-descriptions :column="2" border class="customer-task-context">
-          <el-descriptions-item label="申请单号">{{ selectedArrivalTask.sourceNumber }}</el-descriptions-item>
-          <el-descriptions-item label="入库原因">{{ arrivalReasonLabel(selectedArrivalTask) }}</el-descriptions-item>
-          <el-descriptions-item label="关联客户">{{ selectedArrivalTask.customerName || '不关联客户' }}</el-descriptions-item>
-          <el-descriptions-item label="所有权">{{ arrivalOwnershipLabel(selectedArrivalTask) }}</el-descriptions-item>
-          <el-descriptions-item label="预计到达">{{ expectedArrival(selectedArrivalTask) }}</el-descriptions-item>
+          <el-descriptions-item :label="t('warehouse.pendingpurchasereceivingpanel.label_ef8e791a45ca')">{{ selectedArrivalTask.sourceNumber }}</el-descriptions-item>
+          <el-descriptions-item :label="t('warehouse.pendingpurchasereceivingpanel.label_13398c19a285')">{{ arrivalReasonLabel(selectedArrivalTask) }}</el-descriptions-item>
+          <el-descriptions-item :label="t('warehouse.pendingpurchasereceivingpanel.label_911d6bb9fd90')">{{ selectedArrivalTask.customerName || t('warehouse.pendingpurchasereceivingpanel.text_d2be53d837ba') }}</el-descriptions-item>
+          <el-descriptions-item :label="t('warehouse.pendingpurchasereceivingpanel.label_26b31ccc8041')">{{ arrivalOwnershipLabel(selectedArrivalTask) }}</el-descriptions-item>
+          <el-descriptions-item :label="t('warehouse.pendingpurchasereceivingpanel.label_b97972ddb778')">{{ expectedArrival(selectedArrivalTask) }}</el-descriptions-item>
         </el-descriptions>
         <el-form label-width="112px" class="receive-form">
-          <el-form-item label="实际原料" required>
-            <el-select v-model="arrivalForm.materialTypeId" filterable placeholder="按现场实物选择" style="width: 100%" @change="onArrivalMaterialChange">
+          <el-form-item :label="t('warehouse.pendingpurchasereceivingpanel.label_fcc6b7d90d73')" required>
+            <el-select v-model="arrivalForm.materialTypeId" filterable :placeholder="t('warehouse.pendingpurchasereceivingpanel.placeholder_991b791e12bf')" style="width: 100%" @change="onArrivalMaterialChange">
               <el-option
                 v-for="material in materialOptions"
                 :key="material.id"
-                :label="`${material.name} (${material.code || '无编码'})`"
+                :label="`${material.name} (${material.code || t('warehouse.pendingpurchasereceivingpanel.text_c9b09ed0e611')})`"
                 :value="material.id"
               />
             </el-select>
           </el-form-item>
           <el-row :gutter="12">
             <el-col :span="12">
-              <el-form-item label="本次实收" required>
+              <el-form-item :label="t('warehouse.pendingpurchasereceivingpanel.label_885e8b8750b6')" required>
                 <el-input-number v-model="arrivalForm.receivedQuantity" :min="0.01" :precision="2" :controls="false" style="width: 100%" />
-                <span class="unit-suffix">{{ displayUnit(arrivalForm.unit) || '按物料库存单位' }}</span>
+                <span class="unit-suffix">{{ displayUnit(arrivalForm.unit) || t('warehouse.pendingpurchasereceivingpanel.text_ec978b4daaaa') }}</span>
               </el-form-item>
             </el-col>
             <el-col :span="12">
-              <el-form-item label="实际仓库" required>
-                <el-select v-model="arrivalForm.warehouseId" filterable placeholder="选择入库仓库" style="width: 100%">
+              <el-form-item :label="t('warehouse.pendingpurchasereceivingpanel.label_f1cf819c956d')" required>
+                <el-select v-model="arrivalForm.warehouseId" filterable :placeholder="t('warehouse.pendingpurchasereceivingpanel.placeholder_cf2c462fe3d8')" style="width: 100%">
                   <el-option
                     v-for="warehouse in warehouseOptions"
                     :key="warehouse.id"
@@ -1325,42 +1334,42 @@ defineExpose({ loadTasks });
             </el-col>
           </el-row>
           <el-row :gutter="12">
-            <el-col :span="12"><el-form-item label="生产日期"><el-date-picker v-model="arrivalForm.productionDate" type="date" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item></el-col>
-            <el-col :span="12"><el-form-item label="到期日期"><el-date-picker v-model="arrivalForm.expireDate" type="date" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item></el-col>
+            <el-col :span="12"><el-form-item :label="t('warehouse.pendingpurchasereceivingpanel.label_5f7ee6022bd9')"><el-date-picker v-model="arrivalForm.productionDate" type="date" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item></el-col>
+            <el-col :span="12"><el-form-item :label="t('warehouse.pendingpurchasereceivingpanel.label_7589d263a38d')"><el-date-picker v-model="arrivalForm.expireDate" type="date" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item></el-col>
           </el-row>
           <template v-if="expiredDays(arrivalForm.expireDate, new Date()) > 0">
             <p class="expired-hint" data-testid="arrivalForm-expired-hint">{{ expiredHint(arrivalForm.expireDate, new Date()) }}</p>
-            <el-form-item label="已过期原因（必填）" :error="arrivalExpiredErr" required>
-              <el-select v-model="arrivalForm.expiredReason" filterable allow-create default-first-option placeholder="选一个，或直接写" style="width: 100%" data-testid="arrivalForm-expired-reason">
-                <el-option v-for="r in EXPIRED_REASON_PRESETS" :key="r" :label="r" :value="r" />
+            <el-form-item :label="t('warehouse.pendingpurchasereceivingpanel.label_3e627bd06eff')" :error="arrivalExpiredErr" required>
+              <el-select v-model="arrivalForm.expiredReason" filterable allow-create default-first-option :placeholder="t('warehouse.pendingpurchasereceivingpanel.placeholder_706968e9dd7f')" style="width: 100%" data-testid="arrivalForm-expired-reason">
+                <el-option v-for="key in expiredReasonKeys" :key="key" :label="t(key)" :value="zh(key)" />
               </el-select>
             </el-form-item>
           </template>
-          <el-form-item label="外部批次号"><el-input v-model="arrivalForm.externalBatchNumber" maxlength="100" /></el-form-item>
-          <el-form-item label="合同号"><el-input v-model="arrivalForm.contractNumber" maxlength="100" /></el-form-item>
+          <el-form-item :label="t('warehouse.pendingpurchasereceivingpanel.label_160ed1ca9f14')"><el-input v-model="arrivalForm.externalBatchNumber" maxlength="100" /></el-form-item>
+          <el-form-item :label="t('warehouse.pendingpurchasereceivingpanel.label_a9d0edf1196c')"><el-input v-model="arrivalForm.contractNumber" maxlength="100" /></el-form-item>
           <el-row :gutter="12">
-            <el-col :span="12"><el-form-item label="厂号"><el-input v-model="arrivalForm.factoryNumber" maxlength="100" /></el-form-item></el-col>
-            <el-col :span="12"><el-form-item label="件数"><el-input-number v-model="arrivalForm.boxCount" :min="0" :precision="0" :controls="false" style="width:100%" /></el-form-item></el-col>
+            <el-col :span="12"><el-form-item :label="t('warehouse.pendingpurchasereceivingpanel.label_3b1242372913')"><el-input v-model="arrivalForm.factoryNumber" maxlength="100" /></el-form-item></el-col>
+            <el-col :span="12"><el-form-item :label="t('warehouse.pendingpurchasereceivingpanel.label_bcd81d712b77')"><el-input-number v-model="arrivalForm.boxCount" :min="0" :precision="0" :controls="false" style="width:100%" /></el-form-item></el-col>
           </el-row>
-          <el-form-item label="产地"><el-input v-model="arrivalForm.originPlace" maxlength="200" /></el-form-item>
-          <el-form-item label="备注"><el-input v-model="arrivalForm.notes" type="textarea" :rows="2" maxlength="500" /></el-form-item>
-          <el-form-item label="本次后">
+          <el-form-item :label="t('warehouse.pendingpurchasereceivingpanel.label_f4807f3dc756')"><el-input v-model="arrivalForm.originPlace" maxlength="200" /></el-form-item>
+          <el-form-item :label="t('warehouse.pendingpurchasereceivingpanel.label_daede9881787')"><el-input v-model="arrivalForm.notes" type="textarea" :rows="2" maxlength="500" /></el-form-item>
+          <el-form-item :label="t('warehouse.pendingpurchasereceivingpanel.label_6b0607d22a1a')">
             <el-radio-group v-model="arrivalForm.completeNotice">
-              <el-radio-button :value="true">货已全部到齐，结束预告</el-radio-button>
-              <el-radio-button :value="false">还有下一车，保留待办</el-radio-button>
+              <el-radio-button :value="true">{{ t('warehouse.pendingpurchasereceivingpanel.text_ddde8bc2eca0') }}</el-radio-button>
+              <el-radio-button :value="false">{{ t('warehouse.pendingpurchasereceivingpanel.text_64383803c074') }}</el-radio-button>
             </el-radio-group>
           </el-form-item>
         </el-form>
       </template>
       <template #footer>
-        <el-button @click="arrivalDialogVisible = false">关闭</el-button>
-        <el-button type="success" :loading="arrivalConfirming" @click="confirmArrivalReceipt">确认入库</el-button>
+        <el-button @click="arrivalDialogVisible = false">{{ t('warehouse.pendingpurchasereceivingpanel.text_3fd47edce45b') }}</el-button>
+        <el-button type="success" :loading="arrivalConfirming" @click="confirmArrivalReceipt">{{ t('warehouse.pendingpurchasereceivingpanel.text_f1f3965f6080') }}</el-button>
       </template>
     </el-dialog>
 
     <el-dialog
       v-model="closeDialogVisible"
-      :title="`少收关闭 — ${selectedCloseTask?.orderNumber || ''}`"
+      :title="t('warehouse.pendingpurchasereceivingpanel.message_cebbb7bbc9c6', { value1: String(selectedCloseTask?.orderNumber || '') })"
       width="min(760px, calc(100vw - 32px))"
       :close-on-click-modal="false"
     >
@@ -1369,33 +1378,33 @@ defineExpose({ loadTasks });
           type="warning"
           :closable="false"
           show-icon
-          title="关闭后，已确认入库的库存保持不变；剩余未收数量不再生成待入库任务。"
-          description="本操作用于供应商不再补发或计划确实终止的少收场景。若仍会补货，请取消并继续收货。"
+          :title="t('warehouse.pendingpurchasereceivingpanel.title_9d2a639f38a3')"
+          :description="t('warehouse.pendingpurchasereceivingpanel.description_27934c303d79')"
         />
         <el-descriptions :column="2" border class="short-close-context">
-          <el-descriptions-item label="采购单号">{{ selectedCloseTask.orderNumber }}</el-descriptions-item>
-          <el-descriptions-item label="供应商">{{ selectedCloseTask.supplierName || selectedCloseTask.supplierId }}</el-descriptions-item>
-          <el-descriptions-item label="计划数量">{{ plannedQuantity(selectedCloseTask) }}</el-descriptions-item>
-          <el-descriptions-item label="已确认收货">{{ receivedQuantity(selectedCloseTask) }}</el-descriptions-item>
-          <el-descriptions-item label="少收差额" :span="2">
+          <el-descriptions-item :label="t('warehouse.pendingpurchasereceivingpanel.label_0e1e9a37fb35')">{{ selectedCloseTask.orderNumber }}</el-descriptions-item>
+          <el-descriptions-item :label="t('warehouse.pendingpurchasereceivingpanel.label_033ed5945254')">{{ selectedCloseTask.supplierName || selectedCloseTask.supplierId }}</el-descriptions-item>
+          <el-descriptions-item :label="t('warehouse.pendingpurchasereceivingpanel.label_19a908ffd1ae')">{{ plannedQuantity(selectedCloseTask) }}</el-descriptions-item>
+          <el-descriptions-item :label="t('warehouse.pendingpurchasereceivingpanel.label_b996e89ae522')">{{ receivedQuantity(selectedCloseTask) }}</el-descriptions-item>
+          <el-descriptions-item :label="t('warehouse.pendingpurchasereceivingpanel.label_2780febb2832')" :span="2">
             <strong class="shortfall-value">{{ remainingQuantity(selectedCloseTask) }}</strong>
           </el-descriptions-item>
         </el-descriptions>
         <el-table :data="selectedCloseTask.items" border class="short-close-lines">
-          <el-table-column prop="materialName" label="物料" min-width="220" />
-          <el-table-column label="计划" width="130">
+          <el-table-column prop="materialName" :label="t('warehouse.pendingpurchasereceivingpanel.label_6446454e8e36')" min-width="220" />
+          <el-table-column :label="t('warehouse.pendingpurchasereceivingpanel.label_0f6b1949b093')" width="130">
             <template #default="{ row }">{{ fmtQty(row.orderedQuantity) }}{{ displayUnit(row.unit) }}</template>
           </el-table-column>
-          <el-table-column label="已确认" width="130">
+          <el-table-column :label="t('warehouse.pendingpurchasereceivingpanel.label_d56a511f498f')" width="130">
             <template #default="{ row }">{{ fmtQty(row.receivedQuantity) }}{{ displayUnit(row.unit) }}</template>
           </el-table-column>
-          <el-table-column label="少收" width="130">
+          <el-table-column :label="t('warehouse.pendingpurchasereceivingpanel.label_38ef496a2b55')" width="130">
             <template #default="{ row }"><strong>{{ fmtQty(shortfallForItem(row)) }}{{ displayUnit(row.unit) }}</strong></template>
           </el-table-column>
         </el-table>
         <el-form label-width="110px" class="short-close-form">
-          <el-form-item label="关闭原因" required>
-            <el-select v-model="closeForm.reasonCode" placeholder="请选择标准原因" style="width: 100%">
+          <el-form-item :label="t('warehouse.pendingpurchasereceivingpanel.label_56ab35a1d421')" required>
+            <el-select v-model="closeForm.reasonCode" :placeholder="t('warehouse.pendingpurchasereceivingpanel.placeholder_1654ec1d7d00')" style="width: 100%">
               <el-option
                 v-for="option in closeReasonOptions"
                 :key="option.value"
@@ -1404,29 +1413,29 @@ defineExpose({ loadTasks });
               />
             </el-select>
           </el-form-item>
-          <el-form-item label="补充说明" :required="closeForm.reasonCode === 'OTHER'">
+          <el-form-item :label="t('warehouse.pendingpurchasereceivingpanel.label_6f3ebd2d3e87')" :required="closeForm.reasonCode === 'OTHER'">
             <el-input
               v-model="closeForm.notes"
               type="textarea"
               :rows="3"
               maxlength="500"
               show-word-limit
-              placeholder="可填写供应商确认、质检结论或计划变更依据"
+              :placeholder="t('warehouse.pendingpurchasereceivingpanel.placeholder_6cff4fd6badc')"
             />
           </el-form-item>
         </el-form>
       </template>
       <template #footer>
-        <el-button :disabled="closingTask" @click="closeDialogVisible = false">取消</el-button>
+        <el-button :disabled="closingTask" @click="closeDialogVisible = false">{{ t('warehouse.pendingpurchasereceivingpanel.text_2cd0f3be8738') }}</el-button>
         <el-button type="danger" :loading="closingTask" @click="submitShortClose">
-          确认少收并关闭
+          {{ t('warehouse.pendingpurchasereceivingpanel.text_f3295933bd45') }}
         </el-button>
       </template>
     </el-dialog>
 
     <el-dialog
       v-model="customerDialogVisible"
-      :title="`客户来料收货 — ${selectedCustomerTask?.salesOrderNo || ''}`"
+      :title="t('warehouse.pendingpurchasereceivingpanel.message_db220c7891ce', { value1: String(selectedCustomerTask?.salesOrderNo || '') })"
       width="min(820px, calc(100vw - 32px))"
       :close-on-click-modal="false"
     >
@@ -1435,24 +1444,24 @@ defineExpose({ loadTasks });
           type="warning"
           :closable="false"
           show-icon
-          title="来源、客户、物料、单位和目标仓库均由销售订单锁定，仓储只能填写本次实际收货事实。"
+          :title="t('warehouse.pendingpurchasereceivingpanel.title_144c61326068')"
         />
         <el-descriptions :column="2" border class="customer-task-context">
-          <el-descriptions-item label="来源">客供物料</el-descriptions-item>
-          <el-descriptions-item label="销售订单">{{ selectedCustomerTask.salesOrderNo }}</el-descriptions-item>
-          <el-descriptions-item label="客户">{{ selectedCustomerTask.customerName }}</el-descriptions-item>
-          <el-descriptions-item label="所有权">客户所有（仅限该客户 / 订单）</el-descriptions-item>
-          <el-descriptions-item label="物料">{{ selectedCustomerLine.materialName }}</el-descriptions-item>
-          <el-descriptions-item label="目标仓库">{{ taskWarehouse(selectedCustomerTask) }}</el-descriptions-item>
-          <el-descriptions-item label="预计来料">{{ fmtQty(selectedCustomerLine.orderedQuantity) }}{{ displayUnit(selectedCustomerLine.unit) }}</el-descriptions-item>
-          <el-descriptions-item label="已收 / 待收">
+          <el-descriptions-item :label="t('warehouse.pendingpurchasereceivingpanel.label_a488e93d69cc')">{{ t('warehouse.pendingpurchasereceivingpanel.text_4478d9d5afd5') }}</el-descriptions-item>
+          <el-descriptions-item :label="t('warehouse.pendingpurchasereceivingpanel.label_68bd4b5a1bf2')">{{ selectedCustomerTask.salesOrderNo }}</el-descriptions-item>
+          <el-descriptions-item :label="t('warehouse.pendingpurchasereceivingpanel.label_ad4af312dbc2')">{{ selectedCustomerTask.customerName }}</el-descriptions-item>
+          <el-descriptions-item :label="t('warehouse.pendingpurchasereceivingpanel.label_26b31ccc8041')">{{ t('warehouse.pendingpurchasereceivingpanel.text_0c5f3f6ccd45') }}</el-descriptions-item>
+          <el-descriptions-item :label="t('warehouse.pendingpurchasereceivingpanel.label_6446454e8e36')">{{ selectedCustomerLine.materialName }}</el-descriptions-item>
+          <el-descriptions-item :label="t('warehouse.pendingpurchasereceivingpanel.label_0f3f56c19ccd')">{{ taskWarehouse(selectedCustomerTask) }}</el-descriptions-item>
+          <el-descriptions-item :label="t('warehouse.pendingpurchasereceivingpanel.label_a433acb2fcb5')">{{ fmtQty(selectedCustomerLine.orderedQuantity) }}{{ displayUnit(selectedCustomerLine.unit) }}</el-descriptions-item>
+          <el-descriptions-item :label="t('warehouse.pendingpurchasereceivingpanel.label_b5a4d6618a16')">
             {{ fmtQty(selectedCustomerLine.receivedQuantity) }}{{ displayUnit(selectedCustomerLine.unit) }} /
             {{ fmtQty(selectedCustomerLine.remainingReceivableQuantity) }}{{ displayUnit(selectedCustomerLine.unit) }}
           </el-descriptions-item>
         </el-descriptions>
 
         <el-form label-width="112px" class="receive-form">
-          <el-form-item label="本次实收" required>
+          <el-form-item :label="t('warehouse.pendingpurchasereceivingpanel.label_885e8b8750b6')" required>
             <el-input-number
               v-model="customerForm.receivedQuantity"
               :min="0.0001"
@@ -1462,25 +1471,25 @@ defineExpose({ loadTasks });
               style="width: 220px"
             />
             <span class="unit-suffix">{{ displayUnit(selectedCustomerLine.unit) }}</span>
-            <span class="quantity-limit">最多可收 {{ fmtQty(selectedCustomerLine.remainingReceivableQuantity) }}{{ displayUnit(selectedCustomerLine.unit) }}</span>
+            <span class="quantity-limit">{{ t('warehouse.pendingpurchasereceivingpanel.text_89e1ff33ec9c') }} {{ fmtQty(selectedCustomerLine.remainingReceivableQuantity) }}{{ displayUnit(selectedCustomerLine.unit) }}</span>
           </el-form-item>
-          <el-form-item label="客户批次号">
-            <el-input v-model="customerForm.externalBatchNumber" maxlength="100" placeholder="客户/供应商给的批号，如 20251029" />
+          <el-form-item :label="t('warehouse.pendingpurchasereceivingpanel.label_c253b2d509e0')">
+            <el-input v-model="customerForm.externalBatchNumber" maxlength="100" :placeholder="t('warehouse.pendingpurchasereceivingpanel.placeholder_01cfb824501b')" />
           </el-form-item>
           <!-- 与采购收货同一套可追溯字段, 客户台账不区分来料是买的还是客户送的 -->
-          <el-form-item label="合同号">
-            <el-input v-model="customerForm.contractNumber" maxlength="100" placeholder="如 SAN-16572" />
+          <el-form-item :label="t('warehouse.pendingpurchasereceivingpanel.label_a9d0edf1196c')">
+            <el-input v-model="customerForm.contractNumber" maxlength="100" :placeholder="t('warehouse.pendingpurchasereceivingpanel.placeholder_51865d825991')" />
           </el-form-item>
           <el-row :gutter="12">
             <el-col :span="12">
-              <el-form-item label="厂号">
+              <el-form-item :label="t('warehouse.pendingpurchasereceivingpanel.label_3b1242372913')">
                 <el-select
                   v-model="customerForm.factoryNumber"
                   filterable
                   allow-create
                   clearable
                   default-first-option
-                  placeholder="选或填"
+                  :placeholder="t('warehouse.pendingpurchasereceivingpanel.placeholder_2af8421c9449')"
                   style="width: 100%"
                   @change="onCustomerFactoryNumberChange"
                 >
@@ -1494,30 +1503,30 @@ defineExpose({ loadTasks });
               </el-form-item>
             </el-col>
             <el-col :span="12">
-              <el-form-item label="件数">
+              <el-form-item :label="t('warehouse.pendingpurchasereceivingpanel.label_bcd81d712b77')">
                 <el-input-number v-model="customerForm.boxCount" :min="0" :precision="0" :controls="false" style="width: 100%" />
               </el-form-item>
             </el-col>
           </el-row>
           <el-row :gutter="12">
-            <el-col :span="12"><el-form-item label="生产日期"><el-date-picker v-model="customerForm.productionDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" /></el-form-item></el-col>
-            <el-col :span="12"><el-form-item label="到期日期"><el-date-picker v-model="customerForm.expireDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" /></el-form-item></el-col>
+            <el-col :span="12"><el-form-item :label="t('warehouse.pendingpurchasereceivingpanel.label_5f7ee6022bd9')"><el-date-picker v-model="customerForm.productionDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" /></el-form-item></el-col>
+            <el-col :span="12"><el-form-item :label="t('warehouse.pendingpurchasereceivingpanel.label_7589d263a38d')"><el-date-picker v-model="customerForm.expireDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" /></el-form-item></el-col>
           </el-row>
           <template v-if="expiredDays(customerForm.expireDate, new Date()) > 0">
             <p class="expired-hint" data-testid="customerForm-expired-hint">{{ expiredHint(customerForm.expireDate, new Date()) }}</p>
-            <el-form-item label="已过期原因（必填）" :error="customerExpiredErr" required>
-              <el-select v-model="customerForm.expiredReason" filterable allow-create default-first-option placeholder="选一个，或直接写" style="width: 100%" data-testid="customerForm-expired-reason">
-                <el-option v-for="r in EXPIRED_REASON_PRESETS" :key="r" :label="r" :value="r" />
+            <el-form-item :label="t('warehouse.pendingpurchasereceivingpanel.label_3e627bd06eff')" :error="customerExpiredErr" required>
+              <el-select v-model="customerForm.expiredReason" filterable allow-create default-first-option :placeholder="t('warehouse.pendingpurchasereceivingpanel.placeholder_706968e9dd7f')" style="width: 100%" data-testid="customerForm-expired-reason">
+                <el-option v-for="key in expiredReasonKeys" :key="key" :label="t(key)" :value="zh(key)" />
               </el-select>
             </el-form-item>
           </template>
-          <el-form-item label="产地"><el-input v-model="customerForm.originPlace" maxlength="200" /></el-form-item>
-          <el-form-item label="备注"><el-input v-model="customerForm.notes" type="textarea" :rows="2" maxlength="500" /></el-form-item>
+          <el-form-item :label="t('warehouse.pendingpurchasereceivingpanel.label_f4807f3dc756')"><el-input v-model="customerForm.originPlace" maxlength="200" /></el-form-item>
+          <el-form-item :label="t('warehouse.pendingpurchasereceivingpanel.label_daede9881787')"><el-input v-model="customerForm.notes" type="textarea" :rows="2" maxlength="500" /></el-form-item>
         </el-form>
 
-        <el-divider content-position="left">客户送货单 / 收货凭证</el-divider>
+        <el-divider content-position="left">{{ t('warehouse.pendingpurchasereceivingpanel.text_435eec1873f7') }}</el-divider>
         <AttachmentList entity-type="CUSTOMER_SUPPLIED_RECEIPT" :entity-id="selectedCustomerTask.taskId" :factory-id="factoryId"
-          :refresh-key="customerAttachmentRefreshKey" empty-text="尚未上传客户送货凭证" />
+          :refresh-key="customerAttachmentRefreshKey" :empty-text="t('warehouse.pendingpurchasereceivingpanel.empty_text_17ec0784885a')" />
         <AttachmentDropZone v-if="canWrite" entity-type="CUSTOMER_SUPPLIED_RECEIPT" :entity-id="selectedCustomerTask.taskId" :factory-id="factoryId"
           business-tag="RECEIVE_PHOTO" file-category="PHOTO" accept="image/*,.pdf,.xlsx,.xls"
           @uploaded="customerAttachmentRefreshKey++"
@@ -1525,8 +1534,8 @@ defineExpose({ loadTasks });
       </template>
 
       <template #footer>
-        <el-button @click="customerDialogVisible = false">关闭</el-button>
-        <el-button type="success" :loading="customerConfirming" @click="confirmCustomerReceipt">确认客户来料入库</el-button>
+        <el-button @click="customerDialogVisible = false">{{ t('warehouse.pendingpurchasereceivingpanel.text_3fd47edce45b') }}</el-button>
+        <el-button type="success" :loading="customerConfirming" @click="confirmCustomerReceipt">{{ t('warehouse.pendingpurchasereceivingpanel.text_420cd1a45c65') }}</el-button>
       </template>
     </el-dialog>
   </section>

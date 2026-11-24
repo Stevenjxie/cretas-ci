@@ -1,3 +1,7 @@
+import { useT } from '@/i18n-pilot/useT';
+
+const { t } = useT();
+
 /**
  * 批次「计划数量」这一列到底是什么数 (PROTO-YDWM-B4B8 · B4/B5)。
  *
@@ -38,15 +42,15 @@ export function plannedBasisOf(batch: BatchLike | null | undefined): PlannedQuan
 }
 
 export function plannedLabel(basis: PlannedQuantityBasis): string {
-  return basis === 'THEORETICAL_CAPACITY' ? '理论产能' : '计划数量';
+  return basis === 'THEORETICAL_CAPACITY' ? t('production.plannedquantitybasis.text_472f6f2310d6') : t('production.plannedquantitybasis.text_19a908ffd1ae');
 }
 
 /** 列表列头: 全是理论产能就叫「理论产能」; 混合时两个都写, 不让一个名字盖住两种数。 */
 export function plannedColumnLabel(rows: BatchLike[]): string {
   const bases = new Set(rows.filter((r) => num(r.plannedQuantity) != null && num(r.plannedQuantity)! > 0)
     .map((r) => plannedBasisOf(r)));
-  if (bases.size === 0) return '计划数量';
-  if (bases.size === 2) return '计划数量 / 理论产能';
+  if (bases.size === 0) return t('production.plannedquantitybasis.text_19a908ffd1ae');
+  if (bases.size === 2) return t('production.plannedquantitybasis.text_34093761c63f');
   return plannedLabel([...bases][0]);
 }
 
@@ -78,11 +82,11 @@ export function completionRatioPercent(batch: BatchLike | null | undefined): num
 }
 
 export function completionRatioLabel(basis: PlannedQuantityBasis): string {
-  return basis === 'THEORETICAL_CAPACITY' ? '总产量 ÷ 理论产能' : '总产量完成比例';
+  return basis === 'THEORETICAL_CAPACITY' ? t('production.plannedquantitybasis.text_85c6063eafc7') : t('production.plannedquantitybasis.text_fc388a852b2d');
 }
 
 export function completionRatioHint(basis: PlannedQuantityBasis): string {
   return basis === 'THEORETICAL_CAPACITY'
-    ? '含不良总产量 ÷ 理论产能（原始计划无数量，按产能估算）'
-    : '含不良总产量 ÷ 计划数量';
+    ? t('production.plannedquantitybasis.text_8fe17e0b74ba')
+    : t('production.plannedquantitybasis.text_fb282e414785');
 }

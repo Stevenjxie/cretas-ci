@@ -1,3 +1,7 @@
+import { useT } from '@/i18n-pilot/useT';
+
+const { t } = useT();
+
 /**
  * SP-F 逐工序电子表格 — 配置描述符
  *
@@ -95,16 +99,16 @@ export const PROCESS_SHEET_CONFIG: Record<string, ColDef[]> = {
   // SP-G G3c: 副产(肥油等) 列 — byproductQty/byproductPrice → byproducts[{name:'副产',...}]
   // -----------------------------------------------------------------------
   xiuyou: [
-    { key: 'rawBatch',        type: 'dropdown', label: '原料批次', source: 'raw' }, // → rawMaterialInputs (选原料 MaterialBatch)
-    { key: 'outWeight',       type: 'number',   label: '出库重量(kg)' },            // → rawInput.quantity
-    { key: 'batch',           type: 'readonly', label: '本道批次' },                // 系统生成, 作下游下拉项
-    { key: 'prodDate',        type: 'daterange', label: '生产日期' },
-    { key: 'output',          type: 'number',   label: '产出数量(kg)' },            // → outputQuantity
-    { key: 'feedWeight',      type: 'auto',     label: '投料重量(kg)' },            // 前端 = outWeight (即时反馈)
-    { key: 'yieldRate',       type: 'auto',     autoCalc: 'yield',      label: '出成率(%)' },
-    { key: 'byproductQty',   type: 'number',   label: '副产(kg)' },               // → byproducts[0].quantity (可空)
+    { key: 'rawBatch',        type: 'dropdown', get label() { return t('production.process_sheet_column.rawbatch_89c47ef5e018'); }, source: 'raw' }, // → rawMaterialInputs (选原料 MaterialBatch)
+    { key: 'outWeight',       type: 'number',   get label() { return t('production.process_sheet_column.outweight_59f257f75628'); } },            // → rawInput.quantity
+    { key: 'batch',           type: 'readonly', get label() { return t('production.process_sheet_column.batch_0e7bfc22e2c4'); } },                // 系统生成, 作下游下拉项
+    { key: 'prodDate',        type: 'daterange', get label() { return t('production.process_sheet_column.proddate_5f7ee6022bd9'); } },
+    { key: 'output',          type: 'number',   get label() { return t('production.process_sheet_column.output_ab174ab70771'); } },            // → outputQuantity
+    { key: 'feedWeight',      type: 'auto',     get label() { return t('production.process_sheet_column.feedweight_2bb6ca91b6df'); } },            // 前端 = outWeight (即时反馈)
+    { key: 'yieldRate',       type: 'auto',     autoCalc: 'yield',      get label() { return t('production.process_sheet_column.yieldrate_31c8dc6f97a1'); } },
+    { key: 'byproductQty',   type: 'number',   get label() { return t('production.process_sheet_column.byproductqty_999438c7ebcf'); } },               // → byproducts[0].quantity (可空)
     { key: 'byproductPrice', type: 'number',   label: '副产回收单价(元/kg)' },    // → byproducts[0].unitPrice (可空)
-    { key: 'totalHours',      type: 'auto',     autoCalc: 'totalHours', label: '总工时(h)' },
+    { key: 'totalHours',      type: 'auto',     autoCalc: 'totalHours', get label() { return t('production.process_sheet_column.totalhours_e4a6fd739d22'); } },
   ],
 
   // -----------------------------------------------------------------------
@@ -114,16 +118,16 @@ export const PROCESS_SHEET_CONFIG: Record<string, ColDef[]> = {
   // SP-G G3c: 副产列 — byproductQty/byproductPrice → byproducts[{name:'副产',...}]
   // -----------------------------------------------------------------------
   gunrou: [
-    { key: 'upstreamBatch',  type: 'dropdown', upstream: 'xiuyou',  label: '上游批次' },   // G0 动态接线: label 通用(上游随产品工序链变)
-    { key: 'batch',          type: 'readonly',                       label: '本道批次' },    // 系统生成
-    { key: 'date',           type: 'daterange',                      label: '流程日期' },
-    { key: 'before',         type: 'number',                         label: '投入(kg)' },    // → inputQuantity
-    { key: 'after',          type: 'number',                         label: '产出(kg)' },    // → outputQuantity
-    { key: 'yieldRate',      type: 'auto',     autoCalc: 'yield',      label: '出成率(%)' },
-    { key: 'remain',         type: 'auto',     autoCalc: 'remaining',  label: '剩余量(kg)' }, // 后端派生, 只读
-    { key: 'byproductQty',  type: 'number',   label: '副产(kg)' },                          // → byproducts[0].quantity (可空)
+    { key: 'upstreamBatch',  type: 'dropdown', upstream: 'xiuyou',  get label() { return t('production.process_sheet_column.upstreambatch_5f56e7efe9d4'); } },   // G0 动态接线: label 通用(上游随产品工序链变)
+    { key: 'batch',          type: 'readonly',                       get label() { return t('production.process_sheet_column.batch_0e7bfc22e2c4'); } },    // 系统生成
+    { key: 'date',           type: 'daterange',                      get label() { return t('production.process_sheet_column.date_f8e3274f8fc5'); } },
+    { key: 'before',         type: 'number',                         get label() { return t('production.process_sheet_column.before_905118441e2f'); } },    // → inputQuantity
+    { key: 'after',          type: 'number',                         get label() { return t('production.process_sheet_column.after_fc59d2693952'); } },    // → outputQuantity
+    { key: 'yieldRate',      type: 'auto',     autoCalc: 'yield',      get label() { return t('production.process_sheet_column.yieldrate_31c8dc6f97a1'); } },
+    { key: 'remain',         type: 'auto',     autoCalc: 'remaining',  get label() { return t('production.process_sheet_column.remain_674b78f1893a'); } }, // 后端派生, 只读
+    { key: 'byproductQty',  type: 'number',   get label() { return t('production.process_sheet_column.byproductqty_999438c7ebcf'); } },                          // → byproducts[0].quantity (可空)
     { key: 'byproductPrice', type: 'number',   label: '副产回收单价(元/kg)' },              // → byproducts[0].unitPrice (可空)
-    { key: 'totalHours',     type: 'auto',     autoCalc: 'totalHours', label: '总工时(h)' },
+    { key: 'totalHours',     type: 'auto',     autoCalc: 'totalHours', get label() { return t('production.process_sheet_column.totalhours_e4a6fd739d22'); } },
   ],
 
   // -----------------------------------------------------------------------
@@ -134,16 +138,16 @@ export const PROCESS_SHEET_CONFIG: Record<string, ColDef[]> = {
   // 六膳门修油工序实际角色 = chaoshui/gunrou (普通), 肥油副产录此.
   // -----------------------------------------------------------------------
   chaoshui: [
-    { key: 'upstreamBatch',  type: 'dropdown', upstream: 'gunrou',   label: '上游批次' },   // G0 动态接线: label 通用(上游随产品工序链变)
-    { key: 'batch',          type: 'readonly',                        label: '本道批次' },   // 系统生成
-    { key: 'date',           type: 'daterange',                       label: '流程日期' },
-    { key: 'before',         type: 'number',                          label: '投入(kg)' },   // → inputQuantity
-    { key: 'after',          type: 'number',                          label: '产出(kg)' },   // → outputQuantity
-    { key: 'yieldRate',      type: 'auto',     autoCalc: 'yield',      label: '出成率(%)' },
-    { key: 'remain',         type: 'auto',     autoCalc: 'remaining',  label: '剩余量(kg)' }, // 后端派生, 只读
-    { key: 'byproductQty',  type: 'number',   label: '副产(kg)' },                          // → byproducts[0].quantity (可空)
+    { key: 'upstreamBatch',  type: 'dropdown', upstream: 'gunrou',   get label() { return t('production.process_sheet_column.upstreambatch_5f56e7efe9d4'); } },   // G0 动态接线: label 通用(上游随产品工序链变)
+    { key: 'batch',          type: 'readonly',                        get label() { return t('production.process_sheet_column.batch_0e7bfc22e2c4'); } },   // 系统生成
+    { key: 'date',           type: 'daterange',                       get label() { return t('production.process_sheet_column.date_f8e3274f8fc5'); } },
+    { key: 'before',         type: 'number',                          get label() { return t('production.process_sheet_column.before_905118441e2f'); } },   // → inputQuantity
+    { key: 'after',          type: 'number',                          get label() { return t('production.process_sheet_column.after_fc59d2693952'); } },   // → outputQuantity
+    { key: 'yieldRate',      type: 'auto',     autoCalc: 'yield',      get label() { return t('production.process_sheet_column.yieldrate_31c8dc6f97a1'); } },
+    { key: 'remain',         type: 'auto',     autoCalc: 'remaining',  get label() { return t('production.process_sheet_column.remain_674b78f1893a'); } }, // 后端派生, 只读
+    { key: 'byproductQty',  type: 'number',   get label() { return t('production.process_sheet_column.byproductqty_999438c7ebcf'); } },                          // → byproducts[0].quantity (可空)
     { key: 'byproductPrice', type: 'number',   label: '副产回收单价(元/kg)' },              // → byproducts[0].unitPrice (可空)
-    { key: 'totalHours',     type: 'auto',     autoCalc: 'totalHours', label: '总工时(h)' },
+    { key: 'totalHours',     type: 'auto',     autoCalc: 'totalHours', get label() { return t('production.process_sheet_column.totalhours_e4a6fd739d22'); } },
   ],
 
   // -----------------------------------------------------------------------
@@ -152,15 +156,15 @@ export const PROCESS_SHEET_CONFIG: Record<string, ColDef[]> = {
   // feedQuantityKg = scrap + output (领用量 = 投入量)
   // -----------------------------------------------------------------------
   qushetou: [
-    { key: 'upstreamBatch', type: 'dropdown', upstream: 'chaoshui', label: '上游批次' },   // G0 动态接线: label 通用(上游随产品工序链变)
-    { key: 'batch',         type: 'readonly',                        label: '本道批次' },   // 系统生成
-    { key: 'date',          type: 'daterange',                       label: '去舌苔日期' },
-    { key: 'scrap',         type: 'number',                          label: '碎肉(kg)' },   // → 反推分量 (scrap)
-    { key: 'output',        type: 'number',                          label: '产出(kg)' },   // → outputQuantity
-    { key: 'input',         type: 'auto',     autoCalc: 'reverseInput', label: '投入(kg)' }, // = scrap + output, 只读
-    { key: 'yieldRate',     type: 'auto',     autoCalc: 'yield',        label: '出成率(%)' }, // = output / input × 100
-    { key: 'remain',        type: 'auto',     autoCalc: 'remaining',    label: '剩余(kg)' }, // 后端派生, 只读
-    { key: 'totalHours',    type: 'auto',     autoCalc: 'totalHours',   label: '总工时(h)' },
+    { key: 'upstreamBatch', type: 'dropdown', upstream: 'chaoshui', get label() { return t('production.process_sheet_column.upstreambatch_5f56e7efe9d4'); } },   // G0 动态接线: label 通用(上游随产品工序链变)
+    { key: 'batch',         type: 'readonly',                        get label() { return t('production.process_sheet_column.batch_0e7bfc22e2c4'); } },   // 系统生成
+    { key: 'date',          type: 'daterange',                       get label() { return t('production.process_sheet_column.date_90c79808ac19'); } },
+    { key: 'scrap',         type: 'number',                          get label() { return t('production.process_sheet_column.scrap_6115a85d1373'); } },   // → 反推分量 (scrap)
+    { key: 'output',        type: 'number',                          get label() { return t('production.process_sheet_column.output_fc59d2693952'); } },   // → outputQuantity
+    { key: 'input',         type: 'auto',     autoCalc: 'reverseInput', get label() { return t('production.process_sheet_column.input_905118441e2f'); } }, // = scrap + output, 只读
+    { key: 'yieldRate',     type: 'auto',     autoCalc: 'yield',        get label() { return t('production.process_sheet_column.yieldrate_31c8dc6f97a1'); } }, // = output / input × 100
+    { key: 'remain',        type: 'auto',     autoCalc: 'remaining',    get label() { return t('production.process_sheet_column.remain_83137cea0b82'); } }, // 后端派生, 只读
+    { key: 'totalHours',    type: 'auto',     autoCalc: 'totalHours',   get label() { return t('production.process_sheet_column.totalhours_e4a6fd739d22'); } },
   ],
 
   // -----------------------------------------------------------------------
@@ -169,14 +173,14 @@ export const PROCESS_SHEET_CONFIG: Record<string, ColDef[]> = {
   // 剩余量只读 (同焯水)
   // -----------------------------------------------------------------------
   shuzhi: [
-    { key: 'upstreamBatch', type: 'dropdown', upstream: 'qushetou', label: '上游批次(混锅)' }, // G0 动态接线: label 通用(上游随产品工序链变), 多选
-    { key: 'batch',         type: 'readonly',                        label: '本道批次' },        // 系统生成
-    { key: 'date',          type: 'daterange',                       label: '日期' },
-    { key: 'input',         type: 'number',                          label: '投入(kg)' },        // → inputQuantity
-    { key: 'output',        type: 'number',                          label: '产出(kg)' },        // → outputQuantity
-    { key: 'yieldRate',     type: 'auto',     autoCalc: 'yield',      label: '出成率(%)' },
-    { key: 'remain',        type: 'auto',     autoCalc: 'remaining',  label: '剩余(kg)' },       // 后端派生, 只读
-    { key: 'totalHours',    type: 'auto',     autoCalc: 'totalHours', label: '总工时(h)' },
+    { key: 'upstreamBatch', type: 'dropdown', upstream: 'qushetou', get label() { return t('production.process_sheet_column.upstreambatch_419db81fb6e8'); } }, // G0 动态接线: label 通用(上游随产品工序链变), 多选
+    { key: 'batch',         type: 'readonly',                        get label() { return t('production.process_sheet_column.batch_0e7bfc22e2c4'); } },        // 系统生成
+    { key: 'date',          type: 'daterange',                       get label() { return t('production.process_sheet_column.date_70d0c1b33626'); } },
+    { key: 'input',         type: 'number',                          get label() { return t('production.process_sheet_column.input_905118441e2f'); } },        // → inputQuantity
+    { key: 'output',        type: 'number',                          get label() { return t('production.process_sheet_column.output_fc59d2693952'); } },        // → outputQuantity
+    { key: 'yieldRate',     type: 'auto',     autoCalc: 'yield',      get label() { return t('production.process_sheet_column.yieldrate_31c8dc6f97a1'); } },
+    { key: 'remain',        type: 'auto',     autoCalc: 'remaining',  get label() { return t('production.process_sheet_column.remain_83137cea0b82'); } },       // 后端派生, 只读
+    { key: 'totalHours',    type: 'auto',     autoCalc: 'totalHours', get label() { return t('production.process_sheet_column.totalhours_e4a6fd739d22'); } },
   ],
 
   // -----------------------------------------------------------------------
@@ -185,16 +189,16 @@ export const PROCESS_SHEET_CONFIG: Record<string, ColDef[]> = {
   //   多包装规格属于仓储/销售，不进入生产报工。
   // -----------------------------------------------------------------------
   qidiao: [
-    { key: 'upstreamBatch', type: 'dropdown', upstream: 'shuzhi', label: '上游批次' }, // 熟制批次, 多选
-    { key: 'batch',         type: 'readonly',                      label: '订单批次' }, // 系统生成
-    { key: 'date',          type: 'daterange',                     label: '生产日期' },
-    { key: 'actualProd',    type: 'number',                        label: '实际生产(kg)' },
-    { key: 'sample',        type: 'number',                        label: '留样(kg)' },
-    { key: 'storage',       type: 'auto', autoCalc: 'finishedInbound',       label: '入库(kg)' },
-    { key: 'remainBox',     type: 'auto', autoCalc: 'finishedRemaining',     label: '剩余(kg)' },
-    { key: 'productWeight', type: 'auto', autoCalc: 'finishedWeight',        label: '成品重量(kg)' },
-    { key: 'inboundWeight', type: 'auto', autoCalc: 'finishedInboundWeight', label: '入库重量(kg)' },
-    { key: 'totalHours',    type: 'auto', autoCalc: 'totalHours',            label: '总工时(h)' },
+    { key: 'upstreamBatch', type: 'dropdown', upstream: 'shuzhi', get label() { return t('production.process_sheet_column.upstreambatch_5f56e7efe9d4'); } }, // 熟制批次, 多选
+    { key: 'batch',         type: 'readonly',                      get label() { return t('production.process_sheet_column.batch_297ad4ab4b1d'); } }, // 系统生成
+    { key: 'date',          type: 'daterange',                     get label() { return t('production.process_sheet_column.date_5f7ee6022bd9'); } },
+    { key: 'actualProd',    type: 'number',                        get label() { return t('production.process_sheet_column.actualprod_c2b581a18e3a'); } },
+    { key: 'sample',        type: 'number',                        get label() { return t('production.process_sheet_column.sample_b5c9190241a8'); } },
+    { key: 'storage',       type: 'auto', autoCalc: 'finishedInbound',       get label() { return t('production.process_sheet_column.storage_bc56d4011dc2'); } },
+    { key: 'remainBox',     type: 'auto', autoCalc: 'finishedRemaining',     get label() { return t('production.process_sheet_column.remainbox_83137cea0b82'); } },
+    { key: 'productWeight', type: 'auto', autoCalc: 'finishedWeight',        get label() { return t('production.process_sheet_column.productweight_2e57cc924a61'); } },
+    { key: 'inboundWeight', type: 'auto', autoCalc: 'finishedInboundWeight', get label() { return t('production.process_sheet_column.inboundweight_c8d5071dc64a'); } },
+    { key: 'totalHours',    type: 'auto', autoCalc: 'totalHours',            get label() { return t('production.process_sheet_column.totalhours_e4a6fd739d22'); } },
   ],
 };
 
@@ -213,14 +217,14 @@ export const PROCESS_SHEET_CONFIG: Record<string, ColDef[]> = {
  * 不会因为 PROCESS_SHEET_CONFIG[processCode] 查不到而变成空表格。
  */
 export const GENERIC_FALLBACK_COLS: ColDef[] = [
-  { key: 'upstreamBatch', type: 'dropdown',                       label: '上游批次' },
-  { key: 'batch',         type: 'readonly',                        label: '本道批次' },
-  { key: 'date',          type: 'daterange',                       label: '日期' },
-  { key: 'input',         type: 'number',                          label: '投入(kg)' },
-  { key: 'output',        type: 'number',                          label: '产出(kg)' },
-  { key: 'yieldRate',     type: 'auto',     autoCalc: 'yield',      label: '出成率(%)' },
-  { key: 'remain',        type: 'auto',     autoCalc: 'remaining',  label: '剩余(kg)' },
-  { key: 'totalHours',    type: 'auto',     autoCalc: 'totalHours', label: '总工时(h)' },
+  { key: 'upstreamBatch', type: 'dropdown',                       get label() { return t('production.process_sheet_column.upstreambatch_5f56e7efe9d4'); } },
+  { key: 'batch',         type: 'readonly',                        get label() { return t('production.process_sheet_column.batch_0e7bfc22e2c4'); } },
+  { key: 'date',          type: 'daterange',                       get label() { return t('production.process_sheet_column.date_70d0c1b33626'); } },
+  { key: 'input',         type: 'number',                          get label() { return t('production.process_sheet_column.input_905118441e2f'); } },
+  { key: 'output',        type: 'number',                          get label() { return t('production.process_sheet_column.output_fc59d2693952'); } },
+  { key: 'yieldRate',     type: 'auto',     autoCalc: 'yield',      get label() { return t('production.process_sheet_column.yieldrate_31c8dc6f97a1'); } },
+  { key: 'remain',        type: 'auto',     autoCalc: 'remaining',  get label() { return t('production.process_sheet_column.remain_83137cea0b82'); } },
+  { key: 'totalHours',    type: 'auto',     autoCalc: 'totalHours', get label() { return t('production.process_sheet_column.totalhours_e4a6fd739d22'); } },
 ];
 
 // =========================================================================

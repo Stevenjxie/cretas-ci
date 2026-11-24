@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
 import { computed } from 'vue';
 import { Loading } from '@element-plus/icons-vue';
 import type { WorkflowNode as WorkflowNodeData } from '@/types/workflow';
 import WorkflowNode from './WorkflowNode.vue';
+
+const { t: localize } = useT();
 
 const props = withDefaults(
   defineProps<{
@@ -18,9 +21,7 @@ const props = withDefaults(
     title: '',
     orientation: 'horizontal',
     loading: false,
-    emptyHint: '暂无工作流数据',
     aiTriggerEnabled: false,
-    aiTriggerLabel: '跟 AI 说',
   },
 );
 
@@ -37,7 +38,7 @@ const showHeader = computed(
 </script>
 
 <template>
-  <section class="workflow-bar" :aria-label="title ? `${title} 工作流` : '工作流'">
+  <section class="workflow-bar" :aria-label="title ? localize('common.workflowbar.text_9f5cf95e0392', { title }) : localize('common.workflowbar.aria_label_c71d0bca46eb')">
     <header v-if="showHeader" class="workflow-bar-header">
       <h3 v-if="title" class="workflow-bar-title">{{ title }}</h3>
       <span v-else />
@@ -47,17 +48,17 @@ const showHeader = computed(
         class="ai-trigger"
         @click="emit('ai-trigger')"
       >
-        {{ aiTriggerLabel }}
+        {{ aiTriggerLabel ?? localize('common.workflowbar.text_77573162fe08') }}
       </button>
     </header>
 
     <div v-if="loading" class="workflow-bar-state">
       <el-icon class="is-loading"><Loading /></el-icon>
-      <span>加载中…</span>
+      <span>{{ localize('common.workflowbar.text_4927a53bcc88') }}</span>
     </div>
 
     <div v-else-if="!nodes.length" class="workflow-bar-state">
-      <span>{{ emptyHint }}</span>
+      <span>{{ emptyHint ?? localize('common.workflowbar.text_654bc3987764') }}</span>
     </div>
 
     <div

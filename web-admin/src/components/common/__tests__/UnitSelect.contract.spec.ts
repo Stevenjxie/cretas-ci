@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { useT } from '@/i18n-pilot/useT';
 import UnitSelect from '../UnitSelect.vue';
 
 const source = readFileSync(resolve(import.meta.dirname, '../UnitSelect.vue'), 'utf8');
@@ -14,15 +15,20 @@ describe('shared UnitSelect contract', () => {
   });
 
   it('offers dictionary-backed create-first behavior without allow-create ghost values', () => {
+    const { zh } = useT();
     expect(apiSource).toContain('/system-config/units');
-    expect(source).toContain('＋ 新增单位「${query.trim()}」');
+    expect(source).toContain("localize('common.unitselect.text_765bb9ec4fd0', { name: query.trim() })");
+    expect(zh('common.unitselect.text_765bb9ec4fd0', { name: 'X' })).toBe('＋ 新增单位「X」');
     expect(source).toContain('findDuplicateUnit(units.value, [form.unitName, form.unitSymbol])');
     expect(source).toContain('form.unitCode = generatedUnitCode(form.unitName.trim())');
-    expect(source).toContain('单位代码由系统自动生成');
+    expect(source).toContain("localize('common.unitselect.text_9c5050f9d618')");
+    expect(zh('common.unitselect.text_9c5050f9d618')).toBe('单位代码由系统自动生成；名称、符号或别名重复时，将直接选择已有单位。');
     expect(source).not.toContain('<el-form-item label="单位代码"');
-    expect(source).toContain('创建并选中');
+    expect(source).toContain("localize('common.unitselect.text_eee33291914b')");
+    expect(zh('common.unitselect.text_eee33291914b')).toBe('创建并选中');
     expect(source).toContain('await loadUnits();');
-    expect(source).toContain('单位已存在，已选择');
+    expect(source.match(/ElMessage\.warning\(localize\('common\.unitselect\.text_fb30143c63a8', \{ name: duplicate\.unitName \}\)\)/g)).toHaveLength(2);
+    expect(zh('common.unitselect.text_fb30143c63a8', { name: 'X' })).toBe('单位已存在，已选择「X」');
     expect(source).not.toContain('allow-create');
   });
 

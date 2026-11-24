@@ -10,9 +10,11 @@
 // existing `getProductWorkProcesses` path byte-for-byte unchanged. These two branches are what
 // this spec proves; ProcessDataTable itself is stubbed so this spec stays scoped to
 // ProcessSheet.vue's branch-selection logic and does not re-test ProcessDataTable's internals.
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import ElementPlus from 'element-plus';
+import { loadLocaleModule } from '@/i18n';
+import { setExplicitLocale } from '@/i18n/preferences';
 
 const getInventory = vi.fn();
 const getRows = vi.fn();
@@ -43,7 +45,7 @@ import ProcessSheet from '../ProcessSheet.vue';
 const ProcessDataTableStub = {
   name: 'ProcessDataTable',
   props: [
-    'factoryId', 'planId', 'processCode', 'processOrder', 'productTypeId', 'processLabel',
+    'factoryId', 'planId', 'processCode', 'processOrder', 'productTypeId', 'processLabel', 'processDisplayLabel',
     'allowSemiFinishedInjection', 'allowMultipleUpstreamSources', 'isFirstProcess',
     'customFieldSchema', 'allowFinishedGoodsSource', 'workflowContext', 'inputUnit', 'outputUnit',
     'upstreamProcessLabel', 'upstreamItems', 'ownInventoryItems', 'initialRows', 'viewMode',
@@ -76,6 +78,8 @@ function mountSheet(plan: { plannedQuantity?: number; plannedUnit?: string | nul
 }
 
 describe('ProcessSheet.vue workflow-awareness (2B Task F1/F2)', () => {
+  afterEach(() => setExplicitLocale('zh-CN'));
+
   beforeEach(() => {
     getInventory.mockReset();
     getRows.mockReset();
@@ -508,7 +512,10 @@ describe('ProcessSheet.vue workflow-awareness (2B Task F1/F2)', () => {
     expect(tables[2].props().processCode).toBe('qidiao');
   });
 
-  it('(4) keeps a RAW-only to finished-good workflow on the raw-material intake form', async () => {
+  it.each([
+    ['定量包装', '定量包装', '定量包装'],
+    ['', '工序1', 'Fase di produzione 1'],
+  ])('(4) keeps a RAW-only workflow on the raw-material intake form (name: %j)', async (name, original, displayed) => {
     getWorkflowSheetConfig.mockResolvedValue({
       success: true,
       data: {
@@ -518,7 +525,7 @@ describe('ProcessSheet.vue workflow-awareness (2B Task F1/F2)', () => {
         processes: [{
           workflowNodeId: 'N-RAW-FIN',
           workProcessId: 'WP-RAW-FIN',
-          processName: '定量包装',
+          processName: name,
           defaultCostCategory: null,
           processOrder: 1,
           plannedUnit: 'kg',
@@ -535,6 +542,8 @@ describe('ProcessSheet.vue workflow-awareness (2B Task F1/F2)', () => {
       },
     });
 
+    await loadLocaleModule('production');
+    setExplicitLocale('it-IT');
     const wrapper = mountSheet();
     await flushPromises();
     await flushPromises();
@@ -543,5 +552,9 @@ describe('ProcessSheet.vue workflow-awareness (2B Task F1/F2)', () => {
     expect(tables).toHaveLength(1);
     expect(tables[0].props().processCode).toBe('xiuyou');
     expect(tables[0].props().workflowContext.inputs).toHaveLength(2);
+    expect(tables[0].props().processLabel).toBe(original);
+    expect(tables[0].props().processDisplayLabel).toBe(displayed);
+    expect(wrapper.get('[data-testid="process-tab-1"]').text()).toContain(displayed);
+    wrapper.unmount();
   });
 });

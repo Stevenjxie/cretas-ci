@@ -115,9 +115,9 @@ async function handleApprove(row: PurchaseRequisition) {
   // Fool-proof Rule 2 (context): 单号 + 行数 + 请购人 ID
   try {
     await ElMessageBox.confirm(
-      `确认审批通过请购单 ${row.requisitionNumber}?\n\n` +
-      `明细 ${lines} 行 · 请购人 #${row.requesterId}` +
-      `${row.expectedDate ? ' · 期望交货 ' + row.expectedDate : ''}`,
+      t('procurement.requisitions_pending_approval.message_c78506ca6d6b', { value1: String(row.requisitionNumber) }) +
+      t('procurement.requisitions_pending_approval.message_b6d11ff42bbf', { value1: String(lines), value2: String(row.requesterId) }) +
+      `${row.expectedDate ? t('procurement.requisitions_pending_approval.text_434a1c184912') + row.expectedDate : ''}`,
       t('procurement.requisitions_pending_approval.message_642cfa74e9d8'),
       { type: 'success', confirmButtonText: t('procurement.requisitions_pending_approval.confirmbuttontext_1e9f2561b7cf') },
     );
@@ -128,7 +128,7 @@ async function handleApprove(row: PurchaseRequisition) {
   try {
     const res = await approveRequisition(factoryId.value, row.id);
     if (res?.success) {
-      ElMessage.success(`已审批通过 ${row.requisitionNumber}`);
+      ElMessage.success(t('procurement.requisitions_pending_approval.message_a541e08dd329', { value1: String(row.requisitionNumber) }));
       await loadData();
     }
   } catch (e) {
@@ -171,7 +171,7 @@ async function confirmReject() {
       reason,
     );
     if (res?.success) {
-      ElMessage.success(`已驳回 ${rejectingRow.value.requisitionNumber}`);
+      ElMessage.success(t('procurement.requisitions_pending_approval.message_a103bf4d795f', { value1: String(rejectingRow.value.requisitionNumber) }));
       rejectDialogVisible.value = false;
       rejectingRow.value = null;
       await loadData();
@@ -216,7 +216,7 @@ async function confirmReject() {
         border
         style="width: 100%"
       >
-        <template #empty><ListEmptyExplain empty-title="当前没有待审批的请购单" empty-hint="请购单提交后会出现在这里等待审批；没有则说明都已处理。" /></template>
+        <template #empty><ListEmptyExplain :empty-title="t('procurement.requisitions_pending_approval.empty_title_1447a13a03b9')" :empty-hint="t('procurement.requisitions_pending_approval.empty_hint_2b292cb036b0')" /></template>
         <CompatTableColumn prop="requisitionNumber" :label="t('procurement.requisitions_pending_approval.label_5c2eb0883fd7')" width="200" />
         <CompatTableColumn prop="requesterId" :label="t('procurement.requisitions_pending_approval.label_a81fcb4a6474')" width="100" align="center">
           <template #default="{ row }">{{ personLabel(row.requesterId) }}</template>

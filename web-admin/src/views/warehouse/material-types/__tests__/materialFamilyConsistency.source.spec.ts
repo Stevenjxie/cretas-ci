@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
-import { sourceWithChinese } from '@/i18n-pilot/sourceForTests';
+import { sourceWithInterpolatedChinese } from '@/i18n/__tests__/sourceWithInterpolatedChinese';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-const source = sourceWithChinese(readFileSync(
+const source = sourceWithInterpolatedChinese(readFileSync(
   resolve(process.cwd(), 'src/views/warehouse/material-types/list.vue'),
   'utf8',
 ));

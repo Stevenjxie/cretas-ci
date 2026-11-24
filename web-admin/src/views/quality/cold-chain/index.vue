@@ -60,10 +60,10 @@ async function loadAlerts() {
   try {
     const res = await listColdChainAlerts(factoryId.value, 90);
     alerts.value = res.success && Array.isArray(res.data) ? res.data : [];
-    if (!res.success) alertsError.value = res.message || '告警加载失败';
+    if (!res.success) alertsError.value = res.message || t('quality.cold_chain_index.text_868008489f45');
   } catch (e) {
-    alertsError.value = '告警加载失败，请点「刷新」重试';
-    handleCatchError(e, '告警加载失败');
+    alertsError.value = t('quality.cold_chain_index.text_90768e6cc767');
+    handleCatchError(e, t('quality.cold_chain_index.text_868008489f45'));
   } finally {
     alertsLoading.value = false;
   }
@@ -71,32 +71,32 @@ async function loadAlerts() {
 
 const C = { class: { th: 'text-center', td: 'text-center' } };
 const ALERT_COLUMNS: TableColumn<ColdChainAlertView>[] = [
-  { accessorKey: 'alertTime', header: '告警时间' },
-  { id: 'equipment', header: '设备' },
-  { id: 'severity', header: '级别' },
-  { id: 'temp', header: '超温读数' },
-  { id: 'status', header: '状态' },
-  { accessorKey: 'heldBatchCount', header: '已转质检', meta: C },
-  { id: 'actions', header: '操作', meta: C },
+  { accessorKey: 'alertTime', get header() { return t('quality.cold_chain_index.header_742be95f8e09'); } },
+  { id: 'equipment', get header() { return t('quality.cold_chain_index.header_e1506406a5bd'); } },
+  { id: 'severity', get header() { return t('quality.cold_chain_index.header_3d9d02e83d39'); } },
+  { id: 'temp', get header() { return t('quality.cold_chain_index.header_bc49f3d18555'); } },
+  { id: 'status', get header() { return t('quality.cold_chain_index.header_6320b4a8722a'); } },
+  { accessorKey: 'heldBatchCount', get header() { return t('quality.cold_chain_index.header_0c77409730e3'); }, meta: C },
+  { id: 'actions', get header() { return t('quality.cold_chain_index.header_ed31fbb483ee'); }, meta: C },
 ];
 const EQUIPMENT_COLUMNS: TableColumn<ColdChainEquipmentView>[] = [
-  { id: 'equipment', header: '设备' },
-  { id: 'target', header: '目标温度' },
-  { id: 'warehouse', header: '现在所在仓库' },
-  { accessorKey: 'currentSince', header: '从何时起' },
-  { id: 'actions', header: '操作', meta: C },
+  { id: 'equipment', get header() { return t('quality.cold_chain_index.header_e1506406a5bd'); } },
+  { id: 'target', get header() { return t('quality.cold_chain_index.header_fd20e18350d5'); } },
+  { id: 'warehouse', get header() { return t('quality.cold_chain_index.header_d263f048cc68'); } },
+  { accessorKey: 'currentSince', get header() { return t('quality.cold_chain_index.header_a24098f131cd'); } },
+  { id: 'actions', get header() { return t('quality.cold_chain_index.header_ed31fbb483ee'); }, meta: C },
 ];
 const HISTORY_COLUMNS: TableColumn<ColdChainLocationView>[] = [
-  { accessorKey: 'warehouseName', header: '仓库' },
-  { accessorKey: 'effectiveFrom', header: '开始' },
-  { id: 'end', header: '结束' },
-  { accessorKey: 'remark', header: '备注' },
+  { accessorKey: 'warehouseName', get header() { return t('quality.cold_chain_index.header_89b2ecbe1f09'); } },
+  { accessorKey: 'effectiveFrom', get header() { return t('quality.cold_chain_index.header_d2bb025a2e51'); } },
+  { id: 'end', get header() { return t('quality.cold_chain_index.header_c7b24e7997e9'); } },
+  { accessorKey: 'remark', get header() { return t('quality.cold_chain_index.header_daede9881787'); } },
 ];
 const tabItems = computed<TabsItem[]>(() => [
-  { label: `超温告警 (${alerts.value.length})`, value: 'alerts', slot: 'alerts' },
+  { label: t('quality.cold_chain_index.text_03b7a2211486', { value1: String(alerts.value.length) }), value: 'alerts', slot: 'alerts' },
   { label: t('quality.cold_chain_index.label_92a4b9108e54'), value: 'equipment', slot: 'equipment' },
 ]);
-const STATUS_LABELS: Record<string, string> = { OPEN: '未处理', ACKNOWLEDGED: '已确认', RESOLVED: '已解决' };
+const STATUS_LABELS: Record<string, string> = { get OPEN() { return t('quality.cold_chain_index.text_83fbf42f9e87'); }, get ACKNOWLEDGED() { return t('quality.cold_chain_index.text_d56a511f498f'); }, get RESOLVED() { return t('quality.cold_chain_index.text_b7aae49b52a3'); } };
 
 // ------------------------------------------------------------ 受影响批次
 const drawerVisible = ref(false);
@@ -115,17 +115,17 @@ async function openAlert(alertId: number) {
   try {
     const res = await getColdChainAffectedBatches(factoryId.value, alertId);
     if (res.success && res.data) report.value = res.data;
-    else reportError.value = res.message || '受影响批次加载失败';
+    else reportError.value = res.message || t('quality.cold_chain_index.text_fc1a40e11a57');
   } catch (e) {
-    reportError.value = (e as { message?: string })?.message || '受影响批次加载失败';
-    handleCatchError(e, '受影响批次加载失败');
+    reportError.value = (e as { message?: string })?.message || t('quality.cold_chain_index.text_fc1a40e11a57');
+    handleCatchError(e, t('quality.cold_chain_index.text_fc1a40e11a57'));
   } finally {
     reportLoading.value = false;
   }
 }
 
 function exposureText(b: ColdChainAffectedBatch): string {
-  return b.verdict === 'AFFECTED' ? `${b.exposureMinutes} 分钟` : `不确定，最多 ${b.maxExposureMinutes} 分钟`;
+  return b.verdict === 'AFFECTED' ? t('quality.cold_chain_index.text_d28542b54a1e', { value1: String(b.exposureMinutes) }) : t('quality.cold_chain_index.text_92f1eca24a7e', { value1: String(b.maxExposureMinutes) });
 }
 
 function qty(b: ColdChainAffectedBatch): string {
@@ -138,12 +138,14 @@ async function holdSelected() {
   const r = report.value;
   if (!r || selected.value.length === 0) return;
   const lines = selected.value
-    .map((b) => `${b.formLabel} ${b.batchNumber ?? b.targetId}（${b.itemName ?? '—'}，暴露 ${exposureText(b)}）`)
+    .map((b) => t('quality.cold_chain_index.text_afca2c1f6582', { value1: String(b.formLabel), value2: String(b.batchNumber ?? b.targetId), value3: String(b.itemName ?? '—'), value4: String(exposureText(b)) }))
     .join('\n');
   try {
     await ElMessageBox.confirm(
-      `设备 ${r.alert.equipmentName ?? ''}（${r.alert.equipmentCode ?? ''}）${r.excursion.start} ~ ${r.excursion.end} 超温。\n`
-        + `下面 ${selected.value.length} 个批次将转为待检，放行前不能领用、分配或发货：\n${lines}`,
+      t('quality.cold_chain_index.hold_description_97c6a305d893', {
+        equipment: r.alert.equipmentName ?? '', code: r.alert.equipmentCode ?? '', start: r.excursion.start,
+        end: r.excursion.end, count: selected.value.length, lines,
+      }),
       t('quality.cold_chain_index.message_24d4552ef1dc'),
       { confirmButtonText: t('quality.cold_chain_index.confirmbuttontext_2401bd0e7fbf'), cancelButtonText: t('quality.cold_chain_index.cancelbuttontext_2cd0f3be8738'), type: 'warning', customStyle: { whiteSpace: 'pre-line' } },
     );
@@ -157,11 +159,12 @@ async function holdSelected() {
     if (res.success && Array.isArray(res.data)) {
       const held = res.data.filter((o) => o.outcome === 'HELD').length;
       const others = res.data.filter((o) => o.outcome !== 'HELD');
-      ElMessage.success(`已转质检 ${held} 个批次${others.length ? `；${others.length} 个未转：${others.map((o) => `${o.batchNumber ?? o.targetId} ${o.message}`).join('；')}` : ''}`);
+      ElMessage.success(others.length ? t('quality.cold_chain_index.hold_partial_d44e1f69e70f', { count: held, remaining: others.length, details: others.map((o) => `${o.batchNumber ?? o.targetId} ${o.message}`).join('；') })
+        : t('quality.cold_chain_index.hold_result_8371546cbaa5', { count: held }));
       await Promise.all([openAlert(r.alert.id), loadAlerts()]);
     }
   } catch (e) {
-    handleCatchError(e, '转质检失败，请重试');
+    handleCatchError(e, t('quality.cold_chain_index.text_351d53bb8500'));
   } finally {
     holding.value = false;
   }
@@ -189,7 +192,7 @@ async function loadEquipment() {
     equipment.value = eq.success && Array.isArray(eq.data) ? eq.data : [];
     warehouses.value = wh.success && Array.isArray(wh.data) ? wh.data : [];
   } catch (e) {
-    handleCatchError(e, '冷链设备加载失败');
+    handleCatchError(e, t('quality.cold_chain_index.text_d4af12a2262f'));
   } finally {
     equipmentLoading.value = false;
   }
@@ -201,7 +204,7 @@ async function showHistory(eq: ColdChainEquipmentView) {
     const res = await listColdChainLocations(factoryId.value, eq.id);
     history.value = res.success && Array.isArray(res.data) ? res.data : [];
   } catch (e) {
-    handleCatchError(e, '库位历史加载失败');
+    handleCatchError(e, t('quality.cold_chain_index.text_67f17b97f607'));
   }
 }
 
@@ -214,8 +217,8 @@ function openAssign(eq: ColdChainEquipmentView) {
 }
 
 const assignDisabledReason = computed(() => {
-  if (!assignWarehouseId.value) return '请选择仓库';
-  if (assignTarget.value?.currentWarehouseId === assignWarehouseId.value) return '设备现在就在这个仓库';
+  if (!assignWarehouseId.value) return t('quality.cold_chain_index.text_3b6b54061cd2');
+  if (assignTarget.value?.currentWarehouseId === assignWarehouseId.value) return t('quality.cold_chain_index.text_ce2591ffbfa9');
   return null;
 });
 
@@ -229,13 +232,13 @@ async function submitAssign() {
       remark: assignRemark.value.trim() || null,
     });
     if (res.success) {
-      ElMessage.success(`已登记：${assignTarget.value.equipmentName} 从 ${res.data.effectiveFrom} 起在 ${res.data.warehouseName ?? ''}`);
+      ElMessage.success(t('quality.cold_chain_index.text_462e8120f89e', { value1: String(assignTarget.value.equipmentName), value2: String(res.data.effectiveFrom), value3: String(res.data.warehouseName ?? '') }));
       assignVisible.value = false;
       await loadEquipment();
       if (historyFor.value?.id === assignTarget.value.id) await showHistory(assignTarget.value);
     }
   } catch (e) {
-    handleCatchError(e, '登记失败，请重试');
+    handleCatchError(e, t('quality.cold_chain_index.text_fc43cdb977a5'));
   } finally {
     assigning.value = false;
   }
@@ -384,7 +387,7 @@ onMounted(async () => {
       </template>
     </CompatDrawer>
 
-    <CompatDialog v-model="assignVisible" :title="`登记库位 — ${assignTarget?.equipmentName ?? ''}（${assignTarget?.equipmentCode ?? ''}）`" width="480px">
+    <CompatDialog v-model="assignVisible" :title="t('quality.cold_chain_index.text_ef8a6e1c4b73', { value1: String(assignTarget?.equipmentName ?? ''), value2: String(assignTarget?.equipmentCode ?? '') })" width="480px">
       <CompatForm label-position="top">
         <CompatFormItem :label="t('quality.cold_chain_index.label_d263f048cc68')">
           {{ assignTarget?.currentWarehouseName ?? t('quality.cold_chain_index.text_0db3db44213b') }}<span v-if="assignTarget?.currentSince" class="muted">{{ t('quality.cold_chain_index.text_8a54749f7246') }} {{ assignTarget.currentSince }}）</span>

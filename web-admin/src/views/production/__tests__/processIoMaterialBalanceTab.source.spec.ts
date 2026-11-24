@@ -1,12 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { sourceWithChinese } from '@/i18n-pilot/sourceForTests';
 
 /**
  * 缺口 #07 物料平衡表: 加在「工序级投入产出对比」页上, 不另造一页。
  * 钉住: 调的是后端那一份计算 (不在前端重算)、按日期查、单位不可比不显示数字、阈值取自后端。
  */
-const src = readFileSync(resolve(__dirname, '../ProcessIOComparison.vue'), 'utf-8');
+const src = sourceWithChinese(readFileSync(resolve(__dirname, '../ProcessIOComparison.vue'), 'utf-8'));
 
 describe('ProcessIOComparison 物料平衡表', () => {
   it('读后端 material-balance 接口并带报工日期, 不在前端算差额', () => {

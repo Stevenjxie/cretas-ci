@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { sourceWithInterpolatedChinese } from '@/i18n/__tests__/sourceWithInterpolatedChinese';
 
-const listSource = readFileSync(resolve(__dirname, '..', 'list.vue'), 'utf8');
+const listSource = sourceWithInterpolatedChinese(readFileSync(resolve(__dirname, '..', 'list.vue'), 'utf8'));
 
 /**
  * 客户反馈 (Google Sheet 2026-07-20, 采购订单):

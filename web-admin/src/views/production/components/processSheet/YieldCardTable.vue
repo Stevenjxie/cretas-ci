@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 /**
  * F006 双出成率: 计划级半成品库存卡 (全工序汇总视图).
  *
@@ -63,7 +65,7 @@ const missingCostRows = computed(() =>
 
 const missingCostCount = computed(() => missingCostRows.value.length);
 
-const LEGACY_COST_MISSING_HINT = '检查来源半成品单价、工序成本或成品成本结算数据。';
+const legacyCostMissingHint = computed(() => t('production.yield_card_table.cost_missing_hint_29b0a850d19a'));
 
 /**
  * 缺陷 A (2026-09-02, prod 实拍 plan PLAN-1788305552728-D94F7E22): 旧文案对「有 N 行成本未显示」
@@ -81,16 +83,16 @@ const missingCostHint = computed(() => {
   ).length;
   const other = missing.length - laborNotLogged;
   if (missing.length === 0) {
-    return LEGACY_COST_MISSING_HINT;
+    return legacyCostMissingHint.value;
   }
   const parts: string[] = [];
   if (laborNotLogged > 0) {
-    parts.push(`本道未录工时（${laborNotLogged} 道）`);
+    parts.push(t('production.yield_card_table.text_c8a5edf6aec4', { value1: String(laborNotLogged) }));
   }
   if (other > 0) {
     parts.push(laborNotLogged > 0
-      ? `其余 ${other} 行请${LEGACY_COST_MISSING_HINT}`
-      : LEGACY_COST_MISSING_HINT);
+      ? t('production.yield_card_table.text_d6e52b1a621a', { value1: String(other), value2: String(legacyCostMissingHint.value) })
+      : legacyCostMissingHint.value);
   }
   return parts.join('；');
 });
@@ -101,9 +103,9 @@ const processFilters = computed(() => Array.from(new Set(rows.value
   .map((value) => ({ text: value, value })));
 
 const statusFilters = [
-  { text: '可用', value: 'ACTIVE' },
-  { text: '成品', value: 'COMPLETED' },
-  { text: '耗尽', value: 'DEPLETED' },
+  { get text() { return t('production.yield_card_table.text_4d99c976beb8'); }, value: 'ACTIVE' },
+  { get text() { return t('production.yield_card_table.text_55bf161cae0a'); }, value: 'COMPLETED' },
+  { get text() { return t('production.yield_card_table.text_4f00787f5494'); }, value: 'DEPLETED' },
 ];
 
 function filterProcess(value: string, row: ProcessSheetInventoryItem): boolean {
@@ -122,11 +124,8 @@ function filterStatus(value: string, row: ProcessSheetInventoryItem): boolean {
  * 复用这两个 prop 名(如卡片模式)时不用再抄一遍。
  */
 const COLUMN_HELP: Record<string, string> = {
-  rowTotalCost: '本行归集到的实际成本 = 继承自上游批次的成本 + 本工序新增的人工、损耗等费用，'
-    + '按本行实际产出分摊得到。若本计划是客供料（工厂不承担原料成本），原料成本按口径算作 0 元 —— '
-    + '这是设计如此，不是数据缺失或系统故障。',
-  unitPrice: '单价 = 分摊成本 ÷ 本行产出数量，即每公斤（或对应单位）分摊到的成本，与「分摊成本」同一口径。'
-    + '客供料计划下原料成本按口径为 0，单价会相应偏低，同样是设计如此。',
+  get rowTotalCost() { return t('production.yield_card_table.allocated_cost_explanation_2edcb8e64fa5'); },
+  get unitPrice() { return t('production.yield_card_table.unit_price_explanation_275b55c1777b'); },
 };
 
 /**
@@ -145,7 +144,7 @@ const COLUMN_HELP: Record<string, string> = {
  * 不受这里影响, 见 handleSortClick)。
  */
 function sortableHeader({ column }: { column: { label?: string; property?: string } }) {
-  const label = column.label || '本列';
+  const label = column.label || t('production.yield_card_table.text_19401b2556a2');
   const help = column.property ? COLUMN_HELP[column.property] : undefined;
   const children: (string | VNode)[] = [label];
   if (help) {
@@ -158,7 +157,7 @@ function sortableHeader({ column }: { column: { label?: string; property?: strin
             ElIcon,
             {
               class: 'yield-header-help',
-              'aria-label': `${label}口径说明`,
+              'aria-label': t('production.yield_card_table.text_bef8db7ec7f1', { value1: String(label) }),
               // 图标自己也在同一个 <button> 里, 不额外 stopPropagation 也没关系 ——
               // 外层按钮本身已经挡住冒泡了, 这里显式写一次只是让「不会误触排序」不依赖外层实现细节。
               onClick: (event: MouseEvent) => event.stopPropagation(),
@@ -174,8 +173,8 @@ function sortableHeader({ column }: { column: { label?: string; property?: strin
     {
       type: 'button',
       class: 'yield-sort-trigger',
-      'aria-label': `${label}列标题，排序请点击右侧箭头图标`,
-      title: '排序请点击右侧箭头图标（点这段文字不会排序）',
+      'aria-label': t('production.yield_card_table.text_15188200e729', { value1: String(label) }),
+      title: t('production.yield_card_table.text_f469346b7c9c'),
       onClick: (event: MouseEvent) => event.stopPropagation(),
     },
     children,
@@ -239,7 +238,7 @@ async function refresh() {
   } catch {
     if (seq !== refreshSeq) return;
     rows.value = [];
-    errorMessage.value = '出成率数据加载失败，请刷新重试。';
+    errorMessage.value = t('production.yield_card_table.text_dc56333f2c17');
   } finally {
     if (seq === refreshSeq) loading.value = false;
   }
@@ -262,11 +261,11 @@ defineExpose({ refresh });
     class="yield-card-error"
   >
     <template #title>
-      出成率数据加载失败
+      {{ t('production.yield_card_table.text_3afaae138ad4') }}
     </template>
     <template #default>
       <span>{{ errorMessage }}</span>
-      <el-button link type="primary" size="small" @click="refresh">刷新重试</el-button>
+      <el-button link type="primary" size="small" @click="refresh">{{ t('production.yield_card_table.text_9e6320b91e09') }}</el-button>
     </template>
   </el-alert>
   <div v-if="missingYieldCount > 0 || missingCostCount > 0" class="yield-card-warnings">
@@ -278,10 +277,10 @@ defineExpose({ refresh });
       class="yield-card-warning"
     >
       <template #title>
-        有 {{ missingYieldCount }} 行累计出成率未显示
+        {{ t('production.yield_card_table.missing_yield_49d6ac2c013b', { count: missingYieldCount }) }}
       </template>
       <template #default>
-        检查来源批次、原料投入或 SKU 标准克重配置；未确认来源时系统不会硬算百分比。
+        {{ t('production.yield_card_table.text_416c6faac04e') }}
       </template>
     </el-alert>
     <el-alert
@@ -292,7 +291,7 @@ defineExpose({ refresh });
       class="yield-card-warning"
     >
       <template #title>
-        有 {{ missingCostCount }} 行成本未显示
+        {{ t('production.yield_card_table.missing_cost_ded48a3b6a1c', { count: missingCostCount }) }}
       </template>
       <template #default>
         {{ missingCostHint }}
@@ -300,7 +299,7 @@ defineExpose({ refresh });
     </el-alert>
   </div>
   <div v-if="rows.length > 0" class="yield-card-scroll-hint">
-    点击表头可升/降序，漏斗可筛选；拖动表头分隔线可调列宽（自动记住）；表格可左右滑动查看完整字段 →
+    {{ t('production.yield_card_table.text_957305da5577') }}
     <el-button
       v-if="hasStoredColumnWidths"
       link
@@ -308,7 +307,7 @@ defineExpose({ refresh });
       size="small"
       class="yield-card-reset-widths"
       @click="resetColumnWidths"
-    >恢复默认列宽</el-button>
+    >{{ t('production.yield_card_table.text_95902143ec62') }}</el-button>
   </div>
   <el-table
     :data="rows"
@@ -318,20 +317,20 @@ defineExpose({ refresh });
     stripe
     table-layout="fixed"
     class="yield-card-table resizable-column-table"
-    empty-text="暂无半成品库存记录"
+    :empty-text="t('production.yield_card_table.empty_text_02be53f8627b')"
     style="width: 100%"
     :row-class-name="() => ''"
     @header-dragend="handleHeaderDragend"
   >
-    <el-table-column prop="processOrder" label="序号" :width="Math.max(80, columnWidth('processOrder') || 80)" align="center" sortable :render-header="sortableHeader" />
-    <el-table-column prop="processDate" label="流程日期" :width="columnWidth('processDate')" align="center" sortable :render-header="sortableHeader">
+    <el-table-column prop="processOrder" :label="t('production.yield_card_table.label_1fc12f2e417b')" :width="Math.max(80, columnWidth('processOrder') || 80)" align="center" sortable :render-header="sortableHeader" />
+    <el-table-column prop="processDate" :label="t('production.yield_card_table.label_f8e3274f8fc5')" :width="columnWidth('processDate')" align="center" sortable :render-header="sortableHeader">
       <template #default="{ row }">
         {{ fmtDate(row.processDate) }}
       </template>
     </el-table-column>
     <el-table-column
       prop="processName"
-      label="工序"
+      :label="t('production.yield_card_table.label_648cd106a0b7')"
       min-width="180"
       :width="columnWidth('processName')"
       show-overflow-tooltip
@@ -344,62 +343,62 @@ defineExpose({ refresh });
         {{ row.processName || '—' }}
       </template>
     </el-table-column>
-    <el-table-column prop="batchNumber" label="批次号" min-width="230" :width="columnWidth('batchNumber')" show-overflow-tooltip sortable :render-header="sortableHeader" />
-    <el-table-column prop="sourceBatchNumber" label="来源批次" min-width="210" :width="columnWidth('sourceBatchNumber')" show-overflow-tooltip sortable :render-header="sortableHeader">
+    <el-table-column prop="batchNumber" :label="t('production.yield_card_table.label_cb5386f1a98a')" min-width="230" :width="columnWidth('batchNumber')" show-overflow-tooltip sortable :render-header="sortableHeader" />
+    <el-table-column prop="sourceBatchNumber" :label="t('production.yield_card_table.label_a4152d73d258')" min-width="210" :width="columnWidth('sourceBatchNumber')" show-overflow-tooltip sortable :render-header="sortableHeader">
       <template #default="{ row }">
         {{ row.sourceBatchNumber || '—' }}
       </template>
     </el-table-column>
-    <el-table-column prop="feedQuantity" label="领用(kg)" :width="columnWidth('feedQuantity')" align="right" sortable :render-header="sortableHeader">
+    <el-table-column prop="feedQuantity" :label="t('production.yield_card_table.label_883c5f0ae201')" :width="columnWidth('feedQuantity')" align="right" sortable :render-header="sortableHeader">
       <template #default="{ row }">
         {{ fmtQty(row.feedQuantity) }}
       </template>
     </el-table-column>
-    <el-table-column prop="sourceConsumedRatio" label="领用占比" :width="columnWidth('sourceConsumedRatio')" align="right" sortable :render-header="sortableHeader">
+    <el-table-column prop="sourceConsumedRatio" :label="t('production.yield_card_table.label_095a42ac2de1')" :width="columnWidth('sourceConsumedRatio')" align="right" sortable :render-header="sortableHeader">
       <template #default="{ row }">
         {{ fmtRate(row.sourceConsumedRatio) }}
       </template>
     </el-table-column>
-    <el-table-column prop="inheritedRawEquivalentQuantity" label="继承原料(kg)" :width="columnWidth('inheritedRawEquivalentQuantity')" align="right" sortable :render-header="sortableHeader">
+    <el-table-column prop="inheritedRawEquivalentQuantity" :label="t('production.yield_card_table.label_f765cffcb978')" :width="columnWidth('inheritedRawEquivalentQuantity')" align="right" sortable :render-header="sortableHeader">
       <template #default="{ row }">
         {{ fmtQty(row.inheritedRawEquivalentQuantity, 2) }}
       </template>
     </el-table-column>
-    <el-table-column prop="produced" label="产出" :width="columnWidth('produced')" align="right" sortable :render-header="sortableHeader">
+    <el-table-column prop="produced" :label="t('production.yield_card_table.label_4c97f9db086d')" :width="columnWidth('produced')" align="right" sortable :render-header="sortableHeader">
       <template #default="{ row }">
         {{ reportingQuantity(row, 'produced') }}
       </template>
     </el-table-column>
-    <el-table-column prop="used" label="已用" :width="columnWidth('used')" align="right" sortable :render-header="sortableHeader">
+    <el-table-column prop="used" :label="t('production.yield_card_table.label_937683da32c1')" :width="columnWidth('used')" align="right" sortable :render-header="sortableHeader">
       <template #default="{ row }">
         {{ reportingQuantity(row, 'used') }}
       </template>
     </el-table-column>
-    <el-table-column prop="remaining" label="剩余" :width="columnWidth('remaining')" align="right" sortable :render-header="sortableHeader">
+    <el-table-column prop="remaining" :label="t('production.yield_card_table.label_d6822b04178d')" :width="columnWidth('remaining')" align="right" sortable :render-header="sortableHeader">
       <template #default="{ row }">
         <span :style="{ color: (row.remaining ?? 0) <= 0 ? 'var(--cs-danger)' : 'var(--cs-success)' }">
           {{ reportingQuantity(row, 'remaining') }}
         </span>
       </template>
     </el-table-column>
-    <el-table-column prop="rowTotalCost" label="分摊成本" :width="columnWidth('rowTotalCost')" align="right" sortable :render-header="sortableHeader">
+    <el-table-column prop="rowTotalCost" :label="t('production.yield_card_table.label_2a54843297af')" :width="columnWidth('rowTotalCost')" align="right" sortable :render-header="sortableHeader">
       <template #default="{ row }">
         {{ fmtMoney(row.rowTotalCost) }}
       </template>
     </el-table-column>
-    <el-table-column prop="unitPrice" label="单价(¥)" :width="columnWidth('unitPrice')" align="right" sortable :render-header="sortableHeader">
+    <el-table-column prop="unitPrice" :label="t('production.yield_card_table.label_3cd1767d8eac')" :width="columnWidth('unitPrice')" align="right" sortable :render-header="sortableHeader">
       <template #default="{ row }">
         {{ fmtPrice(reportingUnitPrice(row)) }}
       </template>
     </el-table-column>
-    <el-table-column prop="stepYieldRate" label="对上工序出成" :width="columnWidth('stepYieldRate')" align="right" sortable :render-header="sortableHeader">
+    <el-table-column prop="stepYieldRate" :label="t('production.yield_card_table.label_8c02d17aa86f')" :width="columnWidth('stepYieldRate')" align="right" sortable :render-header="sortableHeader">
       <template #default="{ row }">
         <span :style="{ color: rateColor(row.stepYieldRate), fontWeight: 'bold' }">
           {{ fmtRate(row.stepYieldRate) }}
         </span>
       </template>
     </el-table-column>
-    <el-table-column prop="cumulativeYieldRate" label="对原料累计" :width="columnWidth('cumulativeYieldRate')" align="right" sortable :render-header="sortableHeader">
+    <el-table-column prop="cumulativeYieldRate" :label="t('production.yield_card_table.label_5910a1ce9213')" :width="columnWidth('cumulativeYieldRate')" align="right" sortable :render-header="sortableHeader">
       <template #default="{ row }">
         <span :style="{ color: rateColor(row.cumulativeYieldRate) }">
           {{ fmtRate(row.cumulativeYieldRate) }}
@@ -408,7 +407,7 @@ defineExpose({ refresh });
     </el-table-column>
     <el-table-column
       prop="status"
-      label="状态"
+      :label="t('production.yield_card_table.label_6320b4a8722a')"
       :width="columnWidth('status')"
       align="center"
       :filters="statusFilters"
@@ -416,13 +415,13 @@ defineExpose({ refresh });
     >
       <template #default="{ row }">
         <el-tag :type="row.status === 'ACTIVE' ? 'success' : (row.status === 'COMPLETED' ? 'primary' : 'info')" size="small">
-          {{ row.status === 'ACTIVE' ? '可用' : (row.status === 'COMPLETED' ? '成品' : '耗尽') }}
+          {{ row.status === 'ACTIVE' ? t('production.yield_card_table.text_4d99c976beb8') : (row.status === 'COMPLETED' ? t('production.yield_card_table.text_55bf161cae0a') : t('production.yield_card_table.text_4f00787f5494')) }}
         </el-tag>
       </template>
     </el-table-column>
   </el-table>
   <div v-if="rows.length === 0 && !loading && !errorMessage" class="yield-card-empty-hint">
-    暂无半成品库存；保存任一工序有效产出后会生成全工序出成率汇总。
+    {{ t('production.yield_card_table.text_400f47d4bfe2') }}
   </div>
 </template>
 

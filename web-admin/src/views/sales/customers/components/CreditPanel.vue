@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
+const { t } = useT();
 /**
  * P1 #23 S-CREDIT-1 — 客户信用状态面板 (2026-05-17).
  *
@@ -57,11 +59,11 @@ async function loadCreditStatus() {
     if (res.success && res.data) {
       data.value = res.data as CreditStatusDTO;
     } else {
-      error.value = res.message || '信用信息加载失败';
+      error.value = res.message || t('sales.creditpanel.text_0cc6ac5be363');
     }
   } catch (e) {
     const err = e as { message?: string };
-    error.value = err?.message || '信用信息加载失败';
+    error.value = err?.message || t('sales.creditpanel.text_0cc6ac5be363');
   } finally {
     loading.value = false;
   }
@@ -104,9 +106,9 @@ const utilizationPct = computed(() => {
 const statusLabel = computed(() => {
   if (!data.value) return '';
   switch (data.value.creditStatus) {
-    case 'NORMAL': return '正常';
-    case 'WARNING': return '预警';
-    case 'SUSPENDED': return '已冻结';
+    case 'NORMAL': return t('sales.creditpanel.text_296de0e31f8c');
+    case 'WARNING': return t('sales.creditpanel.text_75d5781e08db');
+    case 'SUSPENDED': return t('sales.creditpanel.text_795ef7978572');
     default: return data.value.creditStatus;
   }
 });
@@ -122,7 +124,7 @@ const statusTagType = computed(() => {
 });
 
 function formatMoney(v: number | null): string {
-  if (v === null || v === undefined) return '无限制';
+  if (v === null || v === undefined) return t('sales.creditpanel.text_9ee3c076a148');
   return '¥' + v.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 </script>
@@ -136,23 +138,23 @@ function formatMoney(v: number | null): string {
     <div v-else-if="data" class="credit-content">
       <!-- 标题 + 状态 tag -->
       <div class="credit-header">
-        <span class="credit-title">信用管理</span>
+        <span class="credit-title">{{ t('sales.creditpanel.text_1cb90b6ed074') }}</span>
         <el-tag :type="statusTagType" size="small">{{ statusLabel }}</el-tag>
-        <span class="credit-period">账期: {{ data.creditPeriodDays ?? '-' }} 天</span>
+        <span class="credit-period">{{ t('sales.creditpanel.text_d748f2b4be12', { value1: data.creditPeriodDays ?? '-' }) }}</span>
       </div>
 
       <!-- R1: KPI 横排 -->
       <div class="credit-kpi-row">
         <div class="credit-kpi">
-          <div class="credit-kpi-label">信用额度</div>
+          <div class="credit-kpi-label">{{ t('sales.creditpanel.text_fbf10f214232') }}</div>
           <div class="credit-kpi-value">{{ formatMoney(data.creditLimit) }}</div>
         </div>
         <div class="credit-kpi">
-          <div class="credit-kpi-label">已用</div>
+          <div class="credit-kpi-label">{{ t('sales.creditpanel.text_937683da32c1') }}</div>
           <div class="credit-kpi-value">{{ formatMoney(data.used) }}</div>
         </div>
         <div class="credit-kpi">
-          <div class="credit-kpi-label">可用</div>
+          <div class="credit-kpi-label">{{ t('sales.creditpanel.text_4d99c976beb8') }}</div>
           <div class="credit-kpi-value" :style="{ color: severityColor }">
             {{ formatMoney(data.available) }}
           </div>
@@ -166,7 +168,7 @@ function formatMoney(v: number | null): string {
           :color="severityColor"
           :stroke-width="10"
           :show-text="true"
-          :format="(p: number) => `已用 ${p}%`"
+          :format="(p: number) => t('sales.creditpanel.message_3f95d3d3f73d', { value1: String(p) })"
         />
       </div>
 
@@ -179,7 +181,7 @@ function formatMoney(v: number | null): string {
       <!-- R5: SUSPENDED 状态 CTA -->
       <div v-if="data.creditStatus === 'SUSPENDED'" class="credit-cta">
         <el-button type="danger" size="small" plain disabled>
-          需销售管理员在客户编辑中解除冻结
+          {{ t('sales.creditpanel.text_85bdcb37443c') }}
         </el-button>
       </div>
     </div>

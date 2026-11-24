@@ -1,3 +1,4 @@
+import { useT } from '@/i18n-pilot/useT';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, it, expect } from 'vitest';
@@ -14,9 +15,9 @@ describe('销售订单状态显示', () => {
     const start = listSource.indexOf('const statusMap');
     expect(start, '找不到 statusMap —— 闸没量到东西').toBeGreaterThan(-1);
     const block = listSource.slice(start, listSource.indexOf('};', start));
-    const re = /([A-Z_]+):\s*\{\s*text:\s*'([^']*)',\s*type:\s*'([^']*)'\s*\}/g;
+    const re = /([A-Z_]+):\s*\{\s*labelKey:\s*'([^']*)',\s*type:\s*'([^']*)'\s*\}/g;
     const fromList: Record<string, { text: string; type: string }> = {};
-    for (const m of block.matchAll(re)) fromList[m[1]] = { text: m[2], type: m[3] };
+    for (const m of block.matchAll(re)) fromList[m[1]] = { text: useT().zh(m[2]), type: m[3] };
     expect(Object.keys(fromList).length).toBeGreaterThan(5);
     expect(SALES_ORDER_STATUS_DISPLAY).toEqual(fromList);
   });

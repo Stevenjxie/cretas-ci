@@ -6,7 +6,7 @@ import { CompatDialog, CompatForm, CompatFormItem } from '@/components/compat';
 import { useCompatMessages } from '@/components/compat/messages';
 const { ElMessage, ElMessageBox } = useCompatMessages();
 import { useT } from '@/i18n-pilot/useT';
-const { t } = useT();
+const { t, zh } = useT();
 
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import AiUploadHint from '@/components/common/AiUploadHint.vue';
@@ -59,8 +59,8 @@ const permissions = usePermissionStore();
 const router = useRouter();
 const factoryId = computed(() => auth.factoryId);
 const canEditLayout = computed(() => ['factory_super_admin', 'warehouse_manager'].includes(auth.currentRole));
-const mapFullscreenLabel = computed(() => canEditLayout.value ? '全屏编辑' : '全屏查看');
-const mapFullscreenAriaLabel = computed(() => `${mapFullscreenLabel.value}平面图`);
+const mapFullscreenLabel = computed(() => canEditLayout.value ? t('warehouse.storage_locations_index.text_978ec3846aa4') : t('warehouse.storage_locations_index.text_11423aad226b'));
+const mapFullscreenAriaLabel = computed(() => t('warehouse.storage_locations_index.message_e6d94fdfecb6', { value1: String(mapFullscreenLabel.value) }));
 const canMoveInventory = computed(() => permissions.canWrite('warehouse'));
 const loading = ref(false);
 const saving = ref(false);
@@ -122,6 +122,24 @@ const showAnnotations = ref(true);
 const hasMapDraft = ref(false);
 const overlayRef = ref<InstanceType<typeof WarehouseFloorOverlay> | null>(null);
 const categoryOptions: ItemCategory[] = ['原料', '成品', '包材', '辅材'];
+const categoryLabels: Record<ItemCategory, string> = {
+  原料: 'warehouse.storage_locations_index.label_e63280c7ebcc',
+  成品: 'warehouse.storage_locations_index.label_55bf161cae0a',
+  包材: 'warehouse.storage_locations_index.label_1837b3d86062',
+  辅材: 'warehouse.storage_locations_index.label_316327cd8735',
+};
+const floorNameKey = 'warehouse.storage_locations_index.label_cd6e3b619c2c';
+const rackNameKey = 'warehouse.storage_locations_index.label_f529119bab62';
+
+function displayFloorName(name: string): string {
+  const number = /^(\d+) 层$/.exec(name)?.[1];
+  return number ? t(floorNameKey, { value1: number }) : name;
+}
+
+function displayRackName(name: string): string {
+  const number = /^(\d+) 号货架$/.exec(name)?.[1];
+  return number ? t(rackNameKey, { value1: number }) : name;
+}
 const navigationTabs = computed(() => [{ id: 'locations', label: t('warehouse.storage_locations_index.label_669dd509df4c') }, { id: 'check', label: t('warehouse.storage_locations_index.label_a19c42ce1aa0') }, { id: 'map', label: t('warehouse.storage_locations_index.label_f3ed1b30aa0c') }] as const);
 const zoneColors = ['#dbeafe', '#e0f2fe', '#ede9fe', '#fef3c7', '#dcfce7'];
 const annotationColors = ['#2563eb', '#d03050', '#0f9d58', '#b26a00', '#17243a'];
@@ -171,9 +189,9 @@ const visibleMaterials = computed(() => materials.value.slice(0, visibleMaterial
 const selectedBatches = computed(() => materials.value.find((material) => material.name === selectedMaterial.value)?.entries ?? []);
 const activeRackLocations = computed(() => layout.value.locations.filter((location) => location.rackId === selectedRackId.value));
 function warehouseLabel(id: string) {
-  if (!id) return '仓库未登记';
+  if (!id) return t('warehouse.storage_locations_index.text_090c935a3c77');
   const warehouse = warehouses.value.find((item) => item.id === id || item.code === id);
-  if (!warehouse) return `仓库 ${id}`;
+  if (!warehouse) return t('warehouse.storage_locations_index.message_44969e13e77f', { value1: String(id) });
   const type = WAREHOUSE_TYPE_LABELS[warehouse.type];
   return `${warehouse.name}${type ? `（${type}）` : ''}`;
 }
@@ -187,7 +205,7 @@ const flowNodes = computed<Node[]>(() => (activeFloor.value?.racks ?? []).map((r
   return {
     id: rack.id,
     position: { x: rack.x, y: rack.y },
-    data: { label: `${warning ? '⚠ ' : ''}${zone?.prefix ?? ''} · ${rack.name}\n${rack.levels} 层 · ${count} 位置` },
+    data: { label: t('warehouse.storage_locations_index.message_398c19748788', { value1: String(warning ? '⚠ ' : ''), value2: String(zone?.prefix ?? ''), value3: String(displayRackName(rack.name)), value4: String(rack.levels), value5: String(count) }) },
     style: {
       width: `${rack.width}px`, minHeight: `${rack.height}px`, whiteSpace: 'pre-line',
       border: warning ? '2px solid #d97706' : rack.id === selectedRackId.value ? '2px solid #2563eb' : '1px solid #cbd5e1',
@@ -203,19 +221,19 @@ const unplacedZones = computed(() => zonesMissingShapeOnFloor(layout.value.zones
 /** 只有「有编辑权限 **且** 全屏」时叠加层才接管指针；缩略图状态下画布交互与改动前一致。 */
 const canDesignMap = computed(() => canEditLayout.value && mapFullscreen.value);
 const mapHint = computed(() => {
-  if (!canEditLayout.value) return '只读视图：你的角色不能编辑平面图';
+  if (!canEditLayout.value) return t('warehouse.storage_locations_index.text_b658effe9ef9');
   if (!mapFullscreen.value) return '';
   switch (mapTool.value) {
     case 'zone':
       return activeZone.value
-        ? `拖出一块面积，作为「${activeZone.value.name}」在${activeFloor.value?.name ?? '本层'}的位置`
-        : '先在上面选一个储存区域，再在图上拖出它的位置';
-    case 'polygon': return '逐点单击画多边形，双击或按 Enter 收笔，Esc 放弃';
-    case 'freehand': return '按住拖动即可自由涂画';
-    case 'text': return '在图上点一下放置文字标注';
+        ? t('warehouse.storage_locations_index.message_0131de1d6acf', { value1: String(activeZone.value.name), value2: String(activeFloor.value ? displayFloorName(activeFloor.value.name) : t('warehouse.storage_locations_index.text_0246daeaec4a')) })
+        : t('warehouse.storage_locations_index.text_03326a3fe44b');
+    case 'polygon': return t('warehouse.storage_locations_index.text_8e95d95a010b');
+    case 'freehand': return t('warehouse.storage_locations_index.text_f98e7d358293');
+    case 'text': return t('warehouse.storage_locations_index.text_86401577de5c');
     case 'rect':
-    case 'ellipse': return '按住拖出一个图形';
-    default: return '拖区域的边框或标签牌可移动，选中后拖四角缩放；标注可直接拖动';
+    case 'ellipse': return t('warehouse.storage_locations_index.text_88d5f928451f');
+    default: return t('warehouse.storage_locations_index.text_bea1bc99bef4');
   }
 });
 
@@ -242,7 +260,7 @@ function addAnnotation(annotation: WarehouseAnnotation) {
   const current = floorAnnotations(floor);
   // ⛔ 有上限而且说清楚, 不是静默丢弃 —— 静默丢弃的长相是「我画的东西没了」。
   if (current.length >= MAX_ANNOTATIONS_PER_FLOOR) {
-    return ElMessage.warning(`本层标注已达 ${MAX_ANNOTATIONS_PER_FLOOR} 条上限，请先删除一些再画`);
+    return ElMessage.warning(t('warehouse.storage_locations_index.message_078bc2a14d04', { value1: String(MAX_ANNOTATIONS_PER_FLOOR) }));
   }
   floor.annotations = [...current, annotation];
   mapSelection.value = `annotation:${annotation.id}`;
@@ -269,7 +287,7 @@ async function requestAnnotationText(rect: WarehouseRectGeometry) {
     const result = await ElMessageBox.prompt(t('warehouse.storage_locations_index.message_76cd467fc8c9'), t('warehouse.storage_locations_index.message_2542aff1b103'), {
       confirmButtonText: t('warehouse.storage_locations_index.confirmbuttontext_7a8a11ead507'),
       cancelButtonText: t('warehouse.storage_locations_index.cancelbuttontext_2cd0f3be8738'),
-      inputValidator: (input: string) => (input && input.trim() ? true : '请输入文字'),
+      inputValidator: (input: string) => (input && input.trim() ? true : t('warehouse.storage_locations_index.text_91e09dc3da13')),
     }) as { value: string };
     const text = String(result.value ?? '').trim();
     if (!text) return;
@@ -291,11 +309,11 @@ async function removeSelectedShape() {
   const { kind, id } = parseMapSelection(mapSelection.value);
   if (kind === 'zone') {
     const zone = layout.value.zones.find((item) => item.id === id);
-    const name = zone ? `${zone.name} · ${zone.prefix}` : '这个孤块';
-    if (!await confirmRemove(`把「${name}」从${floor.name}的平面图上移除？区域本身和它下面的储位都保留。`)) return;
+    const name = zone ? `${zone.name} · ${zone.prefix}` : t('warehouse.storage_locations_index.text_ad26c4374bb2');
+    if (!await confirmRemove(t('warehouse.storage_locations_index.message_3dfd926c38aa', { value1: String(name), value2: String(displayFloorName(floor.name)) }))) return;
     floor.zoneShapes = floorZoneShapes(floor).filter((shape) => shape.zoneId !== id);
   } else if (kind === 'annotation') {
-    if (!await confirmRemove('删除这条标注？')) return;
+    if (!await confirmRemove(t('warehouse.storage_locations_index.text_70b71ae92fe0'))) return;
     floor.annotations = floorAnnotations(floor).filter((item) => item.id !== id);
   } else {
     return;
@@ -386,7 +404,7 @@ async function loadWorkspace() {
     if (!selectedFloorId.value && layout.value.floors[0]) selectedFloorId.value = layout.value.floors[0].id;
     const loadPages = (path: string, size: number) => loadAllWarehouseBatches(currentFactoryId, async (page) => {
       const response = await get<WarehouseBatchPage<RawWarehouseBatch>>(path, { params: { page, size }, signal });
-      if (!response.success || !response.data) throw new Error(response.message || '库存查询失败');
+      if (!response.success || !response.data) throw new Error(response.message || t('warehouse.storage_locations_index.text_ba139dcca0af'));
       return response.data;
     }, signal);
     try {
@@ -400,8 +418,8 @@ async function loadWorkspace() {
         warehouses.value = warehouseResult.value.data;
       } else {
         warehouseError.value = warehouseResult.status === 'rejected'
-          ? (warehouseResult.reason instanceof Error ? warehouseResult.reason.message : '业务仓库信息加载失败')
-          : '业务仓库信息加载失败';
+          ? (warehouseResult.reason instanceof Error ? warehouseResult.reason.message : t('warehouse.storage_locations_index.text_66c05e2031fd'))
+          : t('warehouse.storage_locations_index.text_66c05e2031fd');
       }
       if (materialResult.status === 'rejected') throw materialResult.reason;
       if (finishedResult.status === 'rejected') throw finishedResult.reason;
@@ -414,7 +432,7 @@ async function loadWorkspace() {
       visibleMaterialCount.value = 36;
     } catch (error) {
       if (!signal.aborted) {
-        inventoryError.value = error instanceof Error ? error.message : '库存查询失败';
+        inventoryError.value = error instanceof Error ? error.message : t('warehouse.storage_locations_index.text_ba139dcca0af');
         activeTab.value = 'map';
       }
     }
@@ -480,7 +498,7 @@ function openMoveDialog(batch: InventoryBatch) {
 async function addLocation() {
   if (!activeZone.value) return;
   const code = locationForm.code.trim().toUpperCase();
-  if (!code.startsWith(activeZone.value.prefix)) return ElMessage.warning(`位置编码须以 ${activeZone.value.prefix} 开头`);
+  if (!code.startsWith(activeZone.value.prefix)) return ElMessage.warning(t('warehouse.storage_locations_index.message_bc51a68b26df', { value1: String(activeZone.value.prefix) }));
   if (layout.value.locations.some((location) => location.code === code)) return ElMessage.warning(t('warehouse.storage_locations_index.message_75ba8599f44b'));
   layout.value.locations.push({ id: crypto.randomUUID(), zoneId: activeZone.value.id, code, name: locationForm.name.trim() || code, notes: locationForm.notes.trim() });
   locationDialogVisible.value = false;
@@ -488,7 +506,7 @@ async function addLocation() {
 }
 
 async function addFloor() {
-  const floor: WarehouseFloor = { id: crypto.randomUUID(), name: `${layout.value.floors.length + 1} 层`, racks: [], zoneShapes: [], annotations: [] };
+  const floor: WarehouseFloor = { id: crypto.randomUUID(), name: zh(floorNameKey, { value1: layout.value.floors.length + 1 }), racks: [], zoneShapes: [], annotations: [] };
   layout.value.floors.push(floor);
   selectedFloorId.value = floor.id;
   await persist();
@@ -498,7 +516,7 @@ async function addRack() {
   if (!activeFloor.value || !activeZone.value) return ElMessage.warning(t('warehouse.storage_locations_index.message_6339ba9203fb'));
   const index = activeFloor.value.racks.length;
   const rack: WarehouseRack = {
-    id: crypto.randomUUID(), zoneId: activeZone.value.id, name: `${index + 1} 号货架`,
+    id: crypto.randomUUID(), zoneId: activeZone.value.id, name: zh(rackNameKey, { value1: index + 1 }),
     x: 70 + (index % 3) * 190, y: 70 + Math.floor(index / 3) * 140, width: 155, height: 84, levels: 4,
   };
   activeFloor.value.racks.push(rack);
@@ -547,10 +565,10 @@ async function confirmRemove(message: string): Promise<boolean> {
 /** 删除区域: 区域下还有位置时拒绝, 不做级联删除(级联会静默带走已绑批次的位置)。 */
 async function removeZone(zone: WarehouseZone) {
   const owned = layout.value.locations.filter((item) => item.zoneId === zone.id);
-  if (owned.length) return ElMessage.warning(`「${zone.name}」下还有 ${owned.length} 个位置, 请先删除位置`);
+  if (owned.length) return ElMessage.warning(t('warehouse.storage_locations_index.message_d09fc2135239', { value1: String(zone.name), value2: String(owned.length) }));
   const usedByRack = layout.value.floors.some((floor) => floor.racks.some((rack) => rack.zoneId === zone.id));
-  if (usedByRack) return ElMessage.warning(`「${zone.name}」仍被平面图上的货架引用, 请先删除货架`);
-  if (!await confirmRemove(`删除储存区域「${zone.name} · ${zone.prefix}」?`)) return;
+  if (usedByRack) return ElMessage.warning(t('warehouse.storage_locations_index.message_086aa34026ad', { value1: String(zone.name) }));
+  if (!await confirmRemove(t('warehouse.storage_locations_index.message_bf91186a50ce', { value1: String(zone.name), value2: String(zone.prefix) }))) return;
   layout.value.zones = layout.value.zones.filter((item) => item.id !== zone.id);
   // 区域没了, 它在每一层平面图上的那块面积也必须跟着没 —— 留下来就是一个
   // 指向不存在区域的孤块(渲染成「已删除的区域」), 谁也不知道该拿它怎么办。
@@ -565,8 +583,8 @@ async function removeZone(zone: WarehouseZone) {
 /** 删除位置: 位置上还有批次时拒绝 —— 删掉会让那些批次指向一个不存在的编码。 */
 async function removeLocation(location: WarehouseLocation) {
   const held = countAt(location.code);
-  if (held.length) return ElMessage.warning(`「${location.code}」上还有 ${held.length} 个批次, 请先把批次移走`);
-  if (!await confirmRemove(`删除储存位置「${location.code}」?`)) return;
+  if (held.length) return ElMessage.warning(t('warehouse.storage_locations_index.message_d4f725879682', { value1: String(location.code), value2: String(held.length) }));
+  if (!await confirmRemove(t('warehouse.storage_locations_index.message_ee2698c148e5', { value1: String(location.code) }))) return;
   layout.value.locations = layout.value.locations.filter((item) => item.id !== location.id);
   await persist();
 }
@@ -575,8 +593,8 @@ async function removeLocation(location: WarehouseLocation) {
 async function removeRack(rack: WarehouseRack) {
   if (!activeFloor.value) return;
   const bound = layout.value.locations.filter((item) => item.rackId === rack.id);
-  const suffix = bound.length ? `, 其上 ${bound.length} 个位置会解绑但保留` : '';
-  if (!await confirmRemove(`删除「${rack.name}」?${suffix}`)) return;
+  const suffix = bound.length ? t('warehouse.storage_locations_index.message_748bf02b89ea', { value1: String(bound.length) }) : '';
+  if (!await confirmRemove(t('warehouse.storage_locations_index.message_159ba9f968b0', { value1: String(displayRackName(rack.name)), value2: String(suffix) }))) return;
   for (const item of bound) { item.rackId = undefined; item.level = undefined; }
   activeFloor.value.racks = activeFloor.value.racks.filter((item) => item.id !== rack.id);
   if (selectedRackId.value === rack.id) selectedRackId.value = '';
@@ -585,12 +603,12 @@ async function removeRack(rack: WarehouseRack) {
 
 /** 删除楼层: 楼层上还有货架时拒绝。 */
 async function removeFloor(floor: WarehouseFloor) {
-  if (floor.racks.length) return ElMessage.warning(`「${floor.name}」上还有 ${floor.racks.length} 个货架, 请先删除货架`);
+  if (floor.racks.length) return ElMessage.warning(t('warehouse.storage_locations_index.message_2215c9f40d12', { value1: String(displayFloorName(floor.name)), value2: String(floor.racks.length) }));
   // 楼层上画的区域面积和标注会一起消失 —— 说出来, ⛔ 不做无声的连带删除。
   const drawn = floorZoneShapes(floor).length;
   const marks = floorAnnotations(floor).length;
-  const carried = [drawn ? `${drawn} 块区域面积` : '', marks ? `${marks} 条标注` : ''].filter(Boolean).join('、');
-  if (!await confirmRemove(carried ? `删除「${floor.name}」? 图上的 ${carried} 会一并删除(区域和储位本身保留)。` : `删除「${floor.name}」?`)) return;
+  const carried = [drawn ? t('warehouse.storage_locations_index.message_aa681680b5db', { value1: String(drawn) }) : '', marks ? t('warehouse.storage_locations_index.message_f27f940e8b83', { value1: String(marks) }) : ''].filter(Boolean).join('、');
+  if (!await confirmRemove(carried ? t('warehouse.storage_locations_index.message_273ba4db77ef', { value1: String(displayFloorName(floor.name)), value2: String(carried) }) : t('warehouse.storage_locations_index.message_5645d6231169', { value1: String(displayFloorName(floor.name)) }))) return;
   layout.value.floors = layout.value.floors.filter((item) => item.id !== floor.id);
   if (selectedFloorId.value === floor.id) selectedFloorId.value = layout.value.floors[0]?.id ?? '';
   await persist();
@@ -625,7 +643,7 @@ async function handleImageUpload(event: Event) {
   const image = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new Error('图片读取失败'));
+    reader.onerror = () => reject(new Error(t('warehouse.storage_locations_index.text_ddc0de2f423d')));
     reader.readAsDataURL(file);
   });
   loading.value = true;
@@ -640,7 +658,7 @@ async function handleImageUpload(event: Event) {
     recognizeDialogKey.value += 1;
     recognizeDialogVisible.value = true;
   } catch (error) {
-    recognizeError.value = error instanceof Error ? error.message : 'AI 识别失败';
+    recognizeError.value = error instanceof Error ? error.message : t('warehouse.storage_locations_index.text_36c36d95e54c');
     recognizeDialogKey.value += 1;
     recognizeDialogVisible.value = true;
   } finally {
@@ -655,7 +673,7 @@ async function applyBackgroundOnly() {
   if (!image || !canEditLayout.value) return;
   let createdFloor: WarehouseFloor | null = null;
   if (!activeFloor.value) {
-    createdFloor = { id: crypto.randomUUID(), name: '1 层', racks: [], zoneShapes: [], annotations: [] };
+    createdFloor = { id: crypto.randomUUID(), name: zh(floorNameKey, { value1: 1 }), racks: [], zoneShapes: [], annotations: [] };
     layout.value.floors.push(createdFloor);
     selectedFloorId.value = createdFloor.id;
   }
@@ -702,7 +720,7 @@ async function applyRecognizedLayout() {
       layout.value.zones.push({ id, name: zone.name, prefix, color: zoneColors[layout.value.zones.length % zoneColors.length] });
     }
     if (!activeFloor.value) {
-      const floor: WarehouseFloor = { id: crypto.randomUUID(), name: '1 层', racks: [] as WarehouseRack[], zoneShapes: [], annotations: [] };
+      const floor: WarehouseFloor = { id: crypto.randomUUID(), name: zh(floorNameKey, { value1: 1 }), racks: [] as WarehouseRack[], zoneShapes: [], annotations: [] };
       layout.value.floors.push(floor);
       selectedFloorId.value = floor.id;
     }
@@ -755,7 +773,7 @@ function categoryCount(category: ItemCategory) {
   }
   return names.size;
 }
-function formatAge(value?: string) { const age = daysInStorage(value); return age === null ? '—' : `${age} 天`; }
+function formatAge(value?: string) { const age = daysInStorage(value); return age === null ? '—' : t('warehouse.storage_locations_index.message_f0f66c04b2c3', { value1: String(age) }); }
 function selectCategory(category: ItemCategory) { selectedCategory.value = category; selectedMaterial.value = ''; searchTerm.value = ''; visibleMaterialCount.value = 36; }
 watch([searchTerm, locationFilter], () => { visibleMaterialCount.value = 36; selectedMaterial.value = ''; });
 // 全屏时锁住页面滚动 —— 全屏面板是 position:fixed, 底下的页面还能滚会让人晕。
@@ -779,15 +797,15 @@ onUnmounted(() => {
 <template>
   <main v-loading="loading" class="storage-workspace">
     <header class="workspace-header">
-      <div><h1>{{ t('warehouse.storage_locations_index.text_8cceacb74c3c') }}</h1><span class="muted">{{ layout.zones.length }} {{ t('warehouse.storage_locations_index.text_24abae289b75') }} {{ layout.locations.length }} {{ t('warehouse.storage_locations_index.text_6329b40c5030') }}</span></div>
+      <div><h1>{{ t('warehouse.storage_locations_index.text_8cceacb74c3c') }}</h1><span class="muted">{{ t('warehouse.storage_locations_index.message_c759cf74b72d', { value1: layout.zones.length, value2: layout.locations.length }) }}</span></div>
       <CompatButton :icon="Box" @click="router.push('/warehouse/stocktakes')">{{ t('warehouse.storage_locations_index.action_c960f5010844') }}</CompatButton>
     </header>
 
     <nav class="workspace-tabs">
       <button v-for="tab in navigationTabs" :key="tab.id" :data-activity-action="`storage.tab.${tab.id}`" :class="{ active: activeTab === tab.id }" :disabled="!!inventoryError && tab.id !== 'map'" @click="activeTab = tab.id">{{ tab.label }}</button>
     </nav>
-    <CompatAlert v-if="inventoryError" class="inventory-load-error" type="error" :closable="false" show-icon :title="`库存未完整加载：${inventoryError}`"><UButton color="neutral" variant="outline" size="sm" @click="loadWorkspace">{{ t('warehouse.storage_locations_index.action_b306c43fa663') }}</UButton></CompatAlert>
-    <CompatAlert v-if="warehouseError" class="inventory-load-error" type="warning" :closable="false" show-icon :title="`业务仓库信息未加载：${warehouseError}`"><UButton color="neutral" variant="outline" size="sm" @click="loadWorkspace">{{ t('warehouse.storage_locations_index.action_b8784c8dd563') }}</UButton></CompatAlert>
+    <CompatAlert v-if="inventoryError" class="inventory-load-error" type="error" :closable="false" show-icon :title="t('warehouse.storage_locations_index.message_467d43e58b98', { value1: String(inventoryError) })"><UButton color="neutral" variant="outline" size="sm" @click="loadWorkspace">{{ t('warehouse.storage_locations_index.action_b306c43fa663') }}</UButton></CompatAlert>
+    <CompatAlert v-if="warehouseError" class="inventory-load-error" type="warning" :closable="false" show-icon :title="t('warehouse.storage_locations_index.message_237fdd371581', { value1: String(warehouseError) })"><UButton color="neutral" variant="outline" size="sm" @click="loadWorkspace">{{ t('warehouse.storage_locations_index.action_b8784c8dd563') }}</UButton></CompatAlert>
 
     <section v-if="activeTab === 'locations'" class="workspace-body">
       <aside class="zone-sidebar">
@@ -797,22 +815,22 @@ onUnmounted(() => {
             <span class="zone-prefix" :style="{ background: zone.color }">{{ zone.prefix }}</span>
             <span>{{ zone.name }}</span><small>{{ layout.locations.filter(item => item.zoneId === zone.id).length }}</small>
           </button>
-          <CompatButton v-if="canEditLayout" class="row-remove" data-activity-action="storage.delete-zone" link :icon="Delete" :aria-label="`删除区域 ${zone.name}`" :title="`删除区域 ${zone.name}`" @click.stop="removeZone(zone)" />
+          <CompatButton v-if="canEditLayout" class="row-remove" data-activity-action="storage.delete-zone" link :icon="Delete" :aria-label="t('warehouse.storage_locations_index.message_2c59ee2c6ee6', { value1: String(zone.name) })" :title="t('warehouse.storage_locations_index.message_2c59ee2c6ee6', { value1: String(zone.name) })" @click.stop="removeZone(zone)" />
         </div>
         <CompatEmpty v-if="!layout.zones.length" :description="t('warehouse.storage_locations_index.description_44ec0db28057')" :image-size="70" />
       </aside>
 
       <div class="primary-panel">
         <div class="section-heading"><h2>{{ activeZone?.name || t('warehouse.storage_locations_index.text_669dd509df4c') }}</h2><div class="toolbar"><CompatInput v-model="searchTerm" :prefix-icon="Search" :placeholder="t('warehouse.storage_locations_index.placeholder_2dd0c7682898')" clearable /><CompatButton v-if="canEditLayout" type="primary" :icon="Plus" @click="openLocationDialog">{{ t('warehouse.storage_locations_index.action_a79ad579bc8c') }}</CompatButton></div></div>
-        <div class="location-grid"><article v-for="location in visibleLocations" :key="location.id" class="location-card"><div class="card-top"><strong>{{ location.code }}</strong><span class="card-top-right"><span>{{ countAt(location.code).length }} {{ t('warehouse.storage_locations_index.text_3c7d528881fd') }}</span><CompatButton v-if="canEditLayout" data-activity-action="storage.delete-location" link :icon="Delete" :aria-label="`删除位置 ${location.code}`" :title="`删除位置 ${location.code}`" @click="removeLocation(location)" /></span></div><div>{{ location.name }}</div><small class="muted">{{ location.notes || (countAt(location.code).length ? `${new Set(countAt(location.code).map(item => item.name)).size} 种物料` : t('warehouse.storage_locations_index.text_dae661d17c2d')) }}</small><small v-if="countAt(location.code).length && !warehouseError" class="muted warehouse-occupancy">{{ warehouseSummaryAt(location.code) }}</small></article></div>
+        <div class="location-grid"><article v-for="location in visibleLocations" :key="location.id" class="location-card"><div class="card-top"><strong>{{ location.code }}</strong><span class="card-top-right"><span>{{ countAt(location.code).length }} {{ t('warehouse.storage_locations_index.text_3c7d528881fd') }}</span><CompatButton v-if="canEditLayout" data-activity-action="storage.delete-location" link :icon="Delete" :aria-label="t('warehouse.storage_locations_index.message_e81c91b81027', { value1: String(location.code) })" :title="t('warehouse.storage_locations_index.message_e81c91b81027', { value1: String(location.code) })" @click="removeLocation(location)" /></span></div><div>{{ location.name }}</div><small class="muted">{{ location.notes || (countAt(location.code).length ? t('warehouse.storage_locations_index.message_6ae35221d053', { value1: String(new Set(countAt(location.code).map(item => item.name)).size) }) : t('warehouse.storage_locations_index.text_dae661d17c2d')) }}</small><small v-if="countAt(location.code).length && !warehouseError" class="muted warehouse-occupancy">{{ warehouseSummaryAt(location.code) }}</small></article></div>
         <CompatEmpty v-if="!visibleLocations.length" :description="t('warehouse.storage_locations_index.description_62379706de99')" :image-size="90" />
       </div>
     </section>
 
     <section v-else-if="activeTab === 'check'" class="stock-panel">
-      <div class="category-grid"><button v-for="category in categoryOptions" :key="category" class="category-card" :class="{ selected: category === selectedCategory }" @click="selectCategory(category)"><strong>{{ category }}</strong><small>{{ categoryCount(category) }} {{ t('warehouse.storage_locations_index.text_49ccde43a154') }}</small></button></div>
-      <div class="section-heading"><h2>{{ selectedCategory }}</h2><div class="toolbar"><CompatInput v-model="searchTerm" :prefix-icon="Search" :placeholder="t('warehouse.storage_locations_index.placeholder_28579bf843d8')" clearable /><CompatSelect v-model="locationFilter" :placeholder="t('warehouse.storage_locations_index.placeholder_7990e5fdd73a')" clearable><CompatOptionGroup v-for="zone in layout.zones" :key="zone.id" :label="`${zone.name} · ${zone.prefix}`"><CompatOption v-for="location in layout.locations.filter(item => item.zoneId === zone.id)" :key="location.id" :label="location.code" :value="location.code" /></CompatOptionGroup></CompatSelect></div></div>
-      <div class="material-grid"><button v-for="material in visibleMaterials" :key="material.name" class="material-card" :class="{ selected: selectedMaterial === material.name }" @click="selectedMaterial = material.name"><strong>{{ material.name }}</strong><small v-if="material.unnamed" class="unnamed-tag">{{ t('warehouse.storage_locations_index.text_d389fba21e97') }}</small><span class="quantity">{{ formatQuantity(material.quantity) }} <small>{{ material.unit }}</small></span><span class="card-foot"><small>{{ material.entries.length }} {{ t('warehouse.storage_locations_index.text_620226469b1a') }}</small><small>{{ material.maxAge === null ? t('warehouse.storage_locations_index.text_4f5a2492f7fb') : `最长 ${material.maxAge} 天` }}</small></span></button></div>
+      <div class="category-grid"><button v-for="category in categoryOptions" :key="category" class="category-card" :class="{ selected: category === selectedCategory }" @click="selectCategory(category)"><strong>{{ t(categoryLabels[category]) }}</strong><small>{{ categoryCount(category) }} {{ t('warehouse.storage_locations_index.text_49ccde43a154') }}</small></button></div>
+      <div class="section-heading"><h2>{{ t(categoryLabels[selectedCategory]) }}</h2><div class="toolbar"><CompatInput v-model="searchTerm" :prefix-icon="Search" :placeholder="t('warehouse.storage_locations_index.placeholder_28579bf843d8')" clearable /><CompatSelect v-model="locationFilter" :placeholder="t('warehouse.storage_locations_index.placeholder_7990e5fdd73a')" clearable><CompatOptionGroup v-for="zone in layout.zones" :key="zone.id" :label="`${zone.name} · ${zone.prefix}`"><CompatOption v-for="location in layout.locations.filter(item => item.zoneId === zone.id)" :key="location.id" :label="location.code" :value="location.code" /></CompatOptionGroup></CompatSelect></div></div>
+      <div class="material-grid"><button v-for="material in visibleMaterials" :key="material.name" class="material-card" :class="{ selected: selectedMaterial === material.name }" @click="selectedMaterial = material.name"><strong>{{ material.name }}</strong><small v-if="material.unnamed" class="unnamed-tag">{{ t('warehouse.storage_locations_index.text_d389fba21e97') }}</small><span class="quantity">{{ formatQuantity(material.quantity) }} <small>{{ material.unit }}</small></span><span class="card-foot"><small>{{ material.entries.length }} {{ t('warehouse.storage_locations_index.text_620226469b1a') }}</small><small>{{ material.maxAge === null ? t('warehouse.storage_locations_index.text_4f5a2492f7fb') : t('warehouse.storage_locations_index.message_5ad61bb3fac2', { value1: String(material.maxAge) }) }}</small></span></button></div>
       <div v-if="materials.length > visibleMaterialCount" class="load-more-materials"><span>{{ t('warehouse.storage_locations_index.text_326fee0b9058') }} {{ visibleMaterials.length }} / {{ materials.length }} {{ t('warehouse.storage_locations_index.text_49ccde43a154') }}</span><UButton color="neutral" variant="outline" @click="visibleMaterialCount += 36">{{ t('warehouse.storage_locations_index.action_331af79f34e7') }}</UButton></div>
       <CompatEmpty v-if="!inventoryError && !materials.length" :description="t('warehouse.storage_locations_index.description_b0f8a0549006')" :image-size="75" />
       <template v-if="selectedMaterial"><div class="section-heading batch-heading"><h2>{{ selectedMaterial }}</h2><UButton color="primary" variant="outline" @click="router.push('/warehouse/stocktakes')">{{ t('warehouse.storage_locations_index.action_4b85ec0209bc') }}</UButton></div><div class="batch-grid"><article v-for="batch in selectedBatches" :key="batch.id" class="batch-card"><div class="card-top"><strong>{{ batch.batchNumber }}</strong><UButton v-if="canMoveInventory" variant="link" color="primary" @click="openMoveDialog(batch)">{{ t('warehouse.storage_locations_index.action_67371a4243a5') }}</UButton></div><div class="quantity">{{ formatQuantity(batch.quantity) }} <small>{{ batch.unit }}</small></div><small v-if="!warehouseError" class="muted warehouse-occupancy">{{ warehouseLabel(batch.warehouseId) }}</small><div class="card-foot"><span :class="{ 'bad-location': batch.location && !isConfiguredLocation(batch.location) }" :title="batch.location">{{ batch.location ? (isConfiguredLocation(batch.location) ? batch.location : t('warehouse.storage_locations_index.text_724dd72f45ea')) : t('warehouse.storage_locations_index.text_52496e5aeff4') }}</span><span>{{ t('warehouse.storage_locations_index.text_77a5541fefbd') }} {{ formatAge(batch.inboundDate) }}</span></div></article></div></template>
@@ -821,9 +839,9 @@ onUnmounted(() => {
     <section v-else class="map-panel" :class="{ 'is-fullscreen': mapFullscreen }">
       <div class="map-toolbar">
         <div>
-          <CompatRadioGroup v-model="selectedFloorId"><CompatRadioButton v-for="floor in layout.floors" :key="floor.id" :value="floor.id">{{ floor.name }}</CompatRadioButton></CompatRadioGroup>
+          <CompatRadioGroup v-model="selectedFloorId"><CompatRadioButton v-for="floor in layout.floors" :key="floor.id" :value="floor.id">{{ displayFloorName(floor.name) }}</CompatRadioButton></CompatRadioGroup>
           <CompatButton v-if="canEditLayout" link :icon="Plus" @click="addFloor">{{ t('warehouse.storage_locations_index.action_ce3b386bd714') }}</CompatButton>
-          <CompatButton v-if="canEditLayout && activeFloor" data-activity-action="storage.delete-floor" link :icon="Delete" :aria-label="`删除${activeFloor.name}`" :title="`删除${activeFloor.name}`" @click="removeFloor(activeFloor)" />
+          <CompatButton v-if="canEditLayout && activeFloor" data-activity-action="storage.delete-floor" link :icon="Delete" :aria-label="t('warehouse.storage_locations_index.message_d744d0a49097', { value1: String(displayFloorName(activeFloor.name)) })" :title="t('warehouse.storage_locations_index.message_d744d0a49097', { value1: String(displayFloorName(activeFloor.name)) })" @click="removeFloor(activeFloor)" />
         </div>
         <div class="toolbar">
           <!-- 全屏面板高于默认传送到 body 的弹层；选项留在面板内才能点到。 -->
@@ -853,7 +871,7 @@ onUnmounted(() => {
           <button
             v-for="color in annotationColors" :key="color" type="button" class="color-swatch"
             :class="{ active: annotationColor === color }" :style="{ background: color }"
-            :disabled="!canEditLayout" :aria-label="`标注颜色 ${color}`" :title="`标注颜色 ${color}`"
+            :disabled="!canEditLayout" :aria-label="t('warehouse.storage_locations_index.message_ef5029bbf63c', { value1: String(color) })" :title="t('warehouse.storage_locations_index.message_ef5029bbf63c', { value1: String(color) })"
             @click="annotationColor = color"
           />
         </div>
@@ -897,29 +915,29 @@ onUnmounted(() => {
             <strong>{{ t('warehouse.storage_locations_index.text_90ce0f66f094') }} {{ rackWarnings.length }} {{ t('warehouse.storage_locations_index.text_a9af41da9d53') }}</strong>
             <p>{{ t('warehouse.storage_locations_index.text_e1fbfc0380a9') }}</p>
             <button v-for="item in rackWarnings" :key="item.rack.id" type="button" @click="selectedRackId = item.rack.id">
-              {{ item.rack.name }} → {{ item.otherZone.name }}
+              {{ displayRackName(item.rack.name) }} → {{ item.otherZone.name }}
             </button>
           </div>
           <div v-if="canEditLayout && activeFloor && unplacedZones.length" class="unplaced-zones">
-            <h3>{{ t('warehouse.storage_locations_index.text_1d8ad05a6e90') }}{{ activeFloor.name }}{{ t('warehouse.storage_locations_index.text_6c7249638787') }}</h3>
+            <h3>{{ t('warehouse.storage_locations_index.message_cf9481c8e836', { value1: displayFloorName(activeFloor.name) }) }}</h3>
             <div class="chip-row">
               <button
                 v-for="zone in unplacedZones" :key="zone.id" type="button" class="place-zone-chip"
-                :style="{ background: zone.color }" :title="`把 ${zone.name} 放到平面图上`"
+                :style="{ background: zone.color }" :title="t('warehouse.storage_locations_index.message_bf8111d59266', { value1: String(zone.name) })"
                 @click="placeZoneOnFloor(zone)"
               >{{ zone.prefix }} · {{ zone.name }}</button>
             </div>
             <small class="muted">{{ t('warehouse.storage_locations_index.text_e332683afc8a') }}</small>
           </div>
           <template v-if="activeRack">
-            <div class="section-heading"><h2>{{ activeRack.name }}</h2><CompatButton v-if="canEditLayout" data-activity-action="storage.delete-rack" link :icon="Delete" :aria-label="`删除${activeRack.name}`" :title="`删除${activeRack.name}`" @click="removeRack(activeRack)" /></div>
+            <div class="section-heading"><h2>{{ displayRackName(activeRack.name) }}</h2><CompatButton v-if="canEditLayout" data-activity-action="storage.delete-rack" link :icon="Delete" :aria-label="t('warehouse.storage_locations_index.message_d744d0a49097', { value1: String(displayRackName(activeRack.name)) })" :title="t('warehouse.storage_locations_index.message_d744d0a49097', { value1: String(displayRackName(activeRack.name)) })" @click="removeRack(activeRack)" /></div>
             <span class="muted">{{ layout.zones.find(z => z.id === activeRack!.zoneId)?.name || t('warehouse.storage_locations_index.text_d1401d1ed5c2') }} · {{ activeRack.levels }} {{ t('warehouse.storage_locations_index.text_b6fd20c013e9') }}</span>
-            <p v-if="activeRackWarning" class="rack-warning-detail">{{ t('warehouse.storage_locations_index.text_40783bc9dc5f') }}{{ activeRackWarning.otherZone.name }}{{ t('warehouse.storage_locations_index.text_9a47dff65766') }}{{ layout.zones.find(z => z.id === activeRack!.zoneId)?.name || t('warehouse.storage_locations_index.text_d1401d1ed5c2') }}{{ t('warehouse.storage_locations_index.text_17b508cbdf41') }}</p>
+            <p v-if="activeRackWarning" class="rack-warning-detail">{{ t('warehouse.storage_locations_index.message_3448cf4eb58f', { value1: activeRackWarning.otherZone.name, value2: layout.zones.find(z => z.id === activeRack!.zoneId)?.name || t('warehouse.storage_locations_index.text_d1401d1ed5c2') }) }}</p>
             <div class="shelf-stack">
               <div v-for="level in Array.from({ length: activeRack.levels }, (_, index) => activeRack!.levels - index)" :key="level" class="shelf-level">
                 <span class="level-number">{{ level }}F</span>
                 <div class="shelf-content">
-                  <div v-for="location in activeRackLocations.filter(item => item.level === level)" :key="location.id" class="shelf-location"><strong>{{ location.code }}</strong><small>{{ inventoryError ? t('warehouse.storage_locations_index.text_6f4334e257f2') : `${countAt(location.code).length} 批` }}</small><small v-if="!inventoryError && countAt(location.code)[0]">{{ formatAge(countAt(location.code)[0]?.inboundDate) }}</small><CompatButton v-if="canEditLayout" link :icon="Delete" :aria-label="`把 ${location.code} 从本层解绑`" :title="`把 ${location.code} 从本层解绑`" @click="unbindLocation(location)" /></div>
+                  <div v-for="location in activeRackLocations.filter(item => item.level === level)" :key="location.id" class="shelf-location"><strong>{{ location.code }}</strong><small>{{ inventoryError ? t('warehouse.storage_locations_index.text_6f4334e257f2') : t('warehouse.storage_locations_index.message_4a9466197e7f', { value1: String(countAt(location.code).length) }) }}</small><small v-if="!inventoryError && countAt(location.code)[0]">{{ formatAge(countAt(location.code)[0]?.inboundDate) }}</small><CompatButton v-if="canEditLayout" link :icon="Delete" :aria-label="t('warehouse.storage_locations_index.message_9803ae4dc61c', { value1: String(location.code) })" :title="t('warehouse.storage_locations_index.message_9803ae4dc61c', { value1: String(location.code) })" @click="unbindLocation(location)" /></div>
                   <!-- @vue-generic {string} -->
                   <CompatDropdown v-if="canEditLayout" trigger="click" :teleported="false" @command="(id: string) => { const location = layout.locations.find(item => item.id === id); if (location) bindLocation(location, level); }"><CompatButton text :icon="Plus">{{ t('warehouse.storage_locations_index.action_5c6877179f34') }}</CompatButton><template #dropdown><CompatDropdownMenu><CompatDropdownItem v-for="location in layout.locations.filter(item => item.zoneId === activeRack!.zoneId && !item.rackId)" :key="location.id" :command="location.id">{{ location.code }}</CompatDropdownItem></CompatDropdownMenu></template></CompatDropdown>
                 </div>

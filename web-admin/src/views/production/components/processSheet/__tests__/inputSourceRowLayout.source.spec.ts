@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { useT } from '@/i18n-pilot/useT';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -60,9 +61,11 @@ describe('半成品/成品投入的行式实现只有一份 (两套模板早已�
 
   it('行式表格的每个控件都有无障碍名 (表头只做视觉对齐)', () => {
     expect(inputTableSource).toContain('aria-hidden="true"');
-    expect(inputTableSource).toContain(':aria-label="`选用 ${view.materialName}`"');
-    expect(inputTableSource).toContain(':aria-label="`${view.materialName} 投入数量`"');
-    expect(inputTableSource).toContain(':aria-label="`${view.materialName} 来源批次`"');
+    const rowLabels = Array.from(
+      inputTableSource.matchAll(/:aria-label="t\('([^']+)', \{ value1: String\(view\.materialName\) \}\)"/g),
+      ([, key]) => useT().zh(key!, { value1: '原料甲' }),
+    );
+    expect(rowLabels).toEqual(expect.arrayContaining(['选用 原料甲', '原料甲 投入数量', '原料甲 来源批次']));
     expect(inputTableSource).toContain('class="sp-required"');
     // 窄屏下投入表自己横向滚动, 不把整页撑宽 (与产出表同一处理)
     expect(inputTableSource).toContain('overflow-x: auto');

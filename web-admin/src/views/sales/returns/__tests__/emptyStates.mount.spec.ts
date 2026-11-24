@@ -1,3 +1,4 @@
+import { i18n, loadLocaleModule } from '@/i18n';
 /**
  * 销售退货列表：0 条时的三态必须走真实页面入口——
  * 本来没有数据（说明为什么为空）/ 筛选后为空 / 接口报错（不能说成没数据）。
@@ -5,7 +6,7 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { ref } from 'vue';
 import { nuxtPilotStubs } from '@/components/compat/testStubs';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ReturnsList from '../list.vue';
 
 const api = vi.hoisted(() => ({ get: vi.fn() }));
@@ -39,6 +40,24 @@ async function mountPage() {
 
 describe('销售退货空状态', () => {
   beforeEach(() => api.get.mockReset());
+  afterEach(() => { i18n.global.locale.value = 'zh-CN'; });
+
+  it.each([
+    ['en-US', 'No sales returns yet'],
+    ['it-IT', 'Nessun reso di vendita'],
+  ] as const)('renders the returns empty state in %s', async (locale, title) => {
+    await loadLocaleModule('sales');
+    i18n.global.locale.value = locale;
+    api.get.mockResolvedValue({ success: true, data: { content: [], totalElements: 0 } });
+    const w = await mountPage();
+    try {
+      const empty = w.get('[data-testid="list-empty-explain"]');
+      expect(empty.text()).toContain(title);
+      expect(empty.text()).not.toMatch(/\p{Script=Han}/u);
+    } finally {
+      w.unmount();
+    }
+  });
 
   it('本来没有数据：说明如何产生退货单', async () => {
     api.get.mockResolvedValue({ success: true, data: { content: [], totalElements: 0 } });

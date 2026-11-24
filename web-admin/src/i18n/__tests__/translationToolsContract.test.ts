@@ -123,6 +123,19 @@ describe('i18n maintenance tools', () => {
       .toEqual(['工序：禁用译法 passo di produzione']);
   });
 
+  it.each([
+    ['投入物料', '投入数量', 'Input material', 'Materiale in ingresso'],
+    ['产出品', '产出数量', 'Output product', 'Prodotto in uscita'],
+  ])('allows the column heading %s without accepting it for the quantity column', (heading, quantity, english, italian) => {
+    const glossary = readGlossary();
+    expect(validateTranslation(heading, english, glossary, 'en-US')).toEqual({});
+    expect(validateTranslation(heading, italian, glossary, 'it-IT')).toEqual({});
+    expect(validateTranslation(quantity, english, glossary, 'en-US').terminology).toHaveLength(1);
+    expect(validateTranslation(quantity, italian, glossary, 'it-IT').terminology).toHaveLength(1);
+    expect(validateTranslation(heading + ' · 工序', italian + ' · passo di produzione', glossary, 'it-IT').terminology)
+      .toContain('工序：禁用译法 passo di produzione');
+  });
+
   it('imports the flat translation-line format and aggregates every rejected message without writing it', () => {
     const dir = mkdtempSync(join(tmpdir(), 'cretas-i18n-'));
     try {

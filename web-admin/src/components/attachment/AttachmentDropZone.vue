@@ -6,7 +6,7 @@
       role="button"
       tabindex="0"
       :aria-disabled="disabled"
-      aria-label="添加附件，可点击选择或拖拽多个文件"
+      :aria-label="localize('common.attachmentdropzone.aria_label_a938bba9b220')"
       @click="openPicker"
       @keydown.enter.prevent="openPicker"
       @keydown.space.prevent="openPicker"
@@ -25,8 +25,8 @@
         @change="handleInput"
       />
       <el-icon class="attachment-drop-zone__icon"><UploadFilled /></el-icon>
-      <strong>{{ dragging ? '松开即可上传' : '拖拽附件到这里，或点击选择文件' }}</strong>
-      <span>支持多文件；单个不超过 {{ formatAttachmentSize(maxSize) }}，最多 {{ maxFiles }} 个</span>
+      <strong>{{ dragging ? localize('common.attachmentdropzone.text_2c70ae14f671') : localize('common.attachmentdropzone.text_092e9d1aee82') }}</strong>
+      <span>{{ localize('common.attachmentdropzone.text_dad5e7a941bd', { size: formatAttachmentSize(maxSize), count: maxFiles }) }}</span>
     </div>
 
     <el-alert
@@ -52,13 +52,13 @@
           <span v-if="entry.error" class="attachment-drop-zone__failure">{{ entry.error }}</span>
         </div>
         <div class="attachment-drop-zone__actions" @click.stop>
-          <el-button v-if="entry.status === 'error'" type="primary" link @click="retry(entry)">重试</el-button>
+          <el-button v-if="entry.status === 'error'" type="primary" link @click="retry(entry)">{{ localize('common.attachmentdropzone.text_b8784c8dd563') }}</el-button>
           <el-button
             v-if="entry.status !== 'uploading'"
             type="danger"
             link
             @click="remove(entry)"
-          >删除</el-button>
+          >{{ localize('common.attachmentdropzone.text_2f9daa828907') }}</el-button>
         </div>
       </div>
     </div>
@@ -66,6 +66,7 @@
 </template>
 
 <script setup lang="ts">
+import { useT } from '@/i18n-pilot/useT';
 import { computed, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import { UploadFilled } from '@element-plus/icons-vue';
@@ -83,6 +84,8 @@ import {
   validateAttachmentFiles,
   type AttachmentValidationError,
 } from './attachmentUploadModel';
+
+const { t: localize } = useT();
 
 type UploadStatus = 'queued' | 'uploading' | 'success' | 'error';
 interface UploadEntry {
@@ -183,7 +186,7 @@ async function uploadOne(entry: UploadEntry, entityId: string): Promise<boolean>
     return true;
   } catch (error) {
     entry.status = 'error';
-    entry.error = error instanceof Error ? error.message : '上传失败';
+    entry.error = error instanceof Error ? error.message : localize('common.attachmentdropzone.text_219481a6dde7');
     return false;
   } finally {
     emitSummary();
@@ -192,7 +195,7 @@ async function uploadOne(entry: UploadEntry, entityId: string): Promise<boolean>
 
 async function uploadQueued(entityIdOverride?: string): Promise<{ succeeded: number; failed: number }> {
   const entityId = entityIdOverride || props.entityId;
-  if (!entityId) throw new Error('附件尚未绑定业务单据，请先保存采购订单');
+  if (!entityId) throw new Error(localize('common.attachmentdropzone.text_46f61c4d0e2f'));
   const targets = entries.value.filter((entry) => entry.status === 'queued' || entry.status === 'error');
   const results = await Promise.all(targets.map((entry) => uploadOne(entry, entityId)));
   return { succeeded: results.filter(Boolean).length, failed: results.filter((result) => !result).length };
@@ -200,7 +203,7 @@ async function uploadQueued(entityIdOverride?: string): Promise<{ succeeded: num
 
 async function retry(entry: UploadEntry): Promise<void> {
   const entityId = props.entityId;
-  if (!entityId) return void ElMessage.warning('请先保存采购订单，再重试附件上传');
+  if (!entityId) return void ElMessage.warning(localize('common.attachmentdropzone.text_50941e5c6c1b'));
   await uploadOne(entry, entityId);
 }
 
@@ -214,7 +217,7 @@ async function remove(entry: UploadEntry): Promise<void> {
 }
 
 function statusText(entry: UploadEntry): string {
-  return { queued: '等待绑定单据', uploading: '上传中', success: '上传成功', error: '上传失败' }[entry.status];
+  return { queued: localize('common.attachmentdropzone.text_5193bcc6807c'), uploading: localize('common.attachmentdropzone.text_403b055e56f5'), success: localize('common.attachmentdropzone.text_844759c9f55f'), error: localize('common.attachmentdropzone.text_219481a6dde7') }[entry.status];
 }
 
 function emitSummary(): void {
