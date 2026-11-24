@@ -6,6 +6,7 @@
  */
 
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
@@ -53,6 +54,7 @@ const stackScreenOptions = {
 };
 
 function HomeStack() {
+  const { t } = useTranslation('quality');
   return (
     <HomeStackNavigator.Navigator screenLayout={screenErrorBoundary} screenOptions={stackScreenOptions}>
       <HomeStackNavigator.Screen name="QIHome" component={QIHomeScreen} options={{ title: '质检拍照' }} />
@@ -60,9 +62,9 @@ function HomeStack() {
       {/* 纪律排查 B14 App 端: 首页入口按 quality 模块权限出现; 页面内写/审批按钮再各按后端权限判 */}
       <HomeStackNavigator.Screen name="QIDisposition" component={QIDispositionScreen} options={{ title: '不良品处置' }} />
       <HomeStackNavigator.Screen name="QIDispositionExecute" component={QIDispositionExecuteScreen} options={{ title: '处置批次' }} />
-      <HomeStackNavigator.Screen name="QIRecall" component={QIRecallScreen} options={{ title: '批次召回' }} />
+      <HomeStackNavigator.Screen name="QIRecall" component={QIRecallScreen} options={{ title: t('recallWork.listTitle') }} />
       <HomeStackNavigator.Screen name="QIRecallCreate" component={QIRecallCreateScreen} options={{ title: '发起召回' }} />
-      <HomeStackNavigator.Screen name="QIRecallDetail" component={QIRecallDetailScreen} options={{ title: '召回详情' }} />
+      <HomeStackNavigator.Screen name="QIRecallDetail" component={QIRecallDetailScreen} options={{ title: t('recallWork.detailTitle') }} />
       {/* 食品 DAG 缺口 14: 超时处置 (网页同名页签搬到 App, 质检员不登网页) */}
       <HomeStackNavigator.Screen name="QITimeout" component={QITimeoutScreen} options={{ title: '超时处置' }} />
       <HomeStackNavigator.Screen name="QITimeoutDecision" component={QITimeoutDecisionScreen} options={{ title: '处置超时的料' }} />

@@ -9,7 +9,7 @@ const screenSource = fs.readFileSync(
 describe('production plan customer display contract', () => {
   it('shows the persisted source customer name before legacy nested customer data', () => {
     expect(screenSource).toContain(
-      "plan.sourceCustomerName || plan.customerName || plan.customer?.name || '未指定'",
+      "plan.sourceCustomerName || plan.customerName || plan.customer?.name || t('productionPlanMobile.noCustomer')",
     );
   });
 });

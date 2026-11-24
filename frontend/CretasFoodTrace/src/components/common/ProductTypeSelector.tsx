@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { View, StyleSheet, Modal, FlatList, TouchableOpacity } from 'react-native';
 import { TextInput, List, Divider, Button, Text, Searchbar, ActivityIndicator, Chip } from 'react-native-paper';
 import { productTypeApiClient } from '../../services/api/productTypeApiClient';
@@ -33,10 +34,12 @@ export const ProductTypeSelector: React.FC<ProductTypeSelectorProps> = ({
   showConversionStatus = true,
   value,
   onSelect,
-  label = '产品类型',
-  placeholder = '选择产品类型',
+  label,
+  placeholder,
   error,
 }) => {
+  const { t } = useTranslation('processing');
+  const displayLabel = label ?? t('productionPlanMobile.productType');
   const [modalVisible, setModalVisible] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [productTypes, setProductTypes] = useState<ProductType[]>([]);
@@ -113,8 +116,8 @@ export const ProductTypeSelector: React.FC<ProductTypeSelectorProps> = ({
       >
         <View pointerEvents="none">
           <TextInput
-            label={label + ' *'}
-            placeholder={placeholder}
+            label={displayLabel + ' *'}
+            placeholder={placeholder ?? t('productionPlanMobile.chooseProductType')}
             mode="outlined"
             value={value}
             editable={false}
@@ -135,12 +138,12 @@ export const ProductTypeSelector: React.FC<ProductTypeSelectorProps> = ({
         <View style={styles.modalContainer}>
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
-              <Text variant="titleLarge">选择{label}</Text>
-              <Button onPress={() => setModalVisible(false)}>取消</Button>
+              <Text variant="titleLarge">{t('productionPlanMobile.selectorTitle', { label: displayLabel })}</Text>
+              <Button onPress={() => setModalVisible(false)}>{t('productionPlanMobile.cancel')}</Button>
             </View>
 
             <Searchbar
-              placeholder="搜索产品/SKU..."
+              placeholder={t('productionPlanMobile.selectorSearch')}
               value={searchQuery}
               onChangeText={setSearchQuery}
               style={styles.searchBar}
@@ -149,7 +152,7 @@ export const ProductTypeSelector: React.FC<ProductTypeSelectorProps> = ({
             {loading ? (
               <View style={styles.loadingContainer}>
                 <ActivityIndicator size="large" />
-                <Text style={styles.loadingText}>加载中...</Text>
+                <Text style={styles.loadingText}>{t('productionPlanMobile.selectorLoading')}</Text>
               </View>
             ) : (
               <FlatList
@@ -175,7 +178,7 @@ export const ProductTypeSelector: React.FC<ProductTypeSelectorProps> = ({
                               ]}
                               textStyle={styles.chipText}
                             >
-                              {item.hasConversionRate ? '已配置' : '未配置'}
+                              {t(item.hasConversionRate ? 'productionPlanMobile.configured' : 'productionPlanMobile.unconfigured')}
                             </Chip>
                           )}
                           {/* 选中图标 — T123: 比较 displayName (baseProductName || name) */}
@@ -189,17 +192,17 @@ export const ProductTypeSelector: React.FC<ProductTypeSelectorProps> = ({
                 ListEmptyComponent={
                   <View style={styles.emptyContainer}>
                     <Text variant="bodyMedium" style={styles.emptyText}>
-                      {searchQuery ? '未找到匹配的产品类型' : '暂无产品类型'}
+                      {t(searchQuery ? 'productionPlanMobile.noMatchingProducts' : 'productionPlanMobile.noProductTypes')}
                     </Text>
                     <Text variant="bodySmall" style={styles.emptyHint}>
-                      请联系管理员添加产品SKU
+                      {t('productionPlanMobile.selectorEmptyHint')}
                     </Text>
                   </View>
                 }
                 ListFooterComponent={
                   <View style={styles.footerNote}>
                     <Text variant="bodySmall" style={styles.noteText}>
-                      💡 提示: 产品SKU由管理员统一配置
+                      {t('productionPlanMobile.selectorFooter')}
                     </Text>
                   </View>
                 }

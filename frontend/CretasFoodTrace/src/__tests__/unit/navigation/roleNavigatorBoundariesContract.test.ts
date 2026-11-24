@@ -105,7 +105,8 @@ describe('role-specific mobile navigator boundaries', () => {
     const code = readCode(file);
     expect(code).toContain('useMyTodoEntry()');
     expect(code.match(/todoTabScreen\(/g) ?? []).toHaveLength(1);
-    expect(code).toContain(`todoTabScreen(Tab, todoEntry, '${prefix}-tab-oa-todo')`);
+    const title = prefix === 'operator' || prefix === 'warehouse-worker' ? ", t('frontlineNavigation.todo')" : '';
+    expect(code).toContain(`todoTabScreen(Tab, todoEntry, '${prefix}-tab-oa-todo'${title})`);
     expect(code).not.toContain('OATodoStackNavigator');
     expect(code).not.toMatch(/isFinanceOrCashier/);
   });

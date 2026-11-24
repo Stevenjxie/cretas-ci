@@ -282,6 +282,15 @@
     "yieldOperator": "Yield Operator",
     "warehouseWorker": "Warehouse Worker"
   },
+  "frontlineNavigation": {
+    "todo": "To-dos",
+    "process": "Process",
+    "profile": "Profile",
+    "receiving": "Receiving",
+    "shipping": "Shipping",
+    "inventory": "Stock",
+    "assistant": "AI Assistant"
+  },
   "todayBatches": {
     "title": "Today's Batches",
     "batchUnit": "batches",

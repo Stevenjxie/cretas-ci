@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import chineseProcessing from '../../../i18n/locales/zh-CN/processing.json';
 
 const screenSource = fs.readFileSync(
   path.resolve(__dirname, '../../../screens/processing/ProductionPlanManagementScreen.tsx'),
@@ -26,8 +27,9 @@ describe('production plan mobile boundary', () => {
   });
 
   it('explains the PC and operator handoff', () => {
-    expect(screenSource).toContain('创建或调整生产计划、结单请使用 PC');
-    expect(screenSource).toContain('现场操作员在各自任务中录入工序报工');
+    expect(screenSource).toContain("{t('productionPlanMobile.mobileHint')}");
+    expect(chineseProcessing.productionPlanMobile.mobileHint).toContain('创建或调整生产计划、结单请使用 PC');
+    expect(chineseProcessing.productionPlanMobile.mobileHint).toContain('现场操作员在各自任务中录入工序报工');
   });
 
   it('手机上没有任何完工入口 (结单 / 完工只在 PC; 2026-11-12 删掉两处没接线的完工弹窗)', () => {

@@ -19,14 +19,14 @@ export const TODO_TAB_ROUTE = 'OATodoTab';
 
 type TabWithScreen = { Screen: React.ComponentType<any> };
 
-export function todoTabScreen(Tab: TabWithScreen, entry: MyTodoEntry, testID: string): React.ReactElement | null {
+export function todoTabScreen(Tab: TabWithScreen, entry: MyTodoEntry, testID: string, title = '待办'): React.ReactElement | null {
   if (!entry.visible) return null;
   return (
     <Tab.Screen
       name={TODO_TAB_ROUTE}
       component={OATodoStackNavigator}
       options={{
-        title: '待办',
+        title,
         tabBarButtonTestID: testID,
         tabBarIcon: ({ color, size }: { color: string; size: number }) => (
           <Icon source="clipboard-check-outline" size={size} color={color} />

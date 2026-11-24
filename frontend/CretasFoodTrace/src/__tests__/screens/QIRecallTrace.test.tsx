@@ -5,6 +5,16 @@ import { I18nextProvider } from 'react-i18next';
 import { QIRecallTrace } from '../../screens/quality-inspector/QIRecallTrace';
 import type { RecallBatchContext } from '../../services/api/qualityRecallApiClient';
 import englishQuality from '../../i18n/locales/en-US/quality.json';
+import chineseQuality from '../../i18n/locales/zh-CN/quality.json';
+
+const chinese = createInstance();
+beforeAll(async () => {
+  await chinese.init({ lng: 'zh-CN', resources: { 'zh-CN': { quality: chineseQuality } } });
+});
+
+function renderChinese(context: RecallBatchContext) {
+  return render(<I18nextProvider i18n={chinese}><QIRecallTrace context={context} /></I18nextProvider>);
+}
 
 const preview: RecallBatchContext = {
   batchId: 7,
@@ -44,26 +54,26 @@ describe('QI recall read evidence', () => {
     expect(screen.getByText('Shipped, child batch missing (1)')).toBeOnTheScreen();
     expect(screen.getByText('Transfer child batch · MOVE-007')).toBeOnTheScreen();
     expect(screen.getByText('Reversed (1). Verify where the goods are.')).toBeOnTheScreen();
-    expect(screen.getByText('剩余库存 4 kg')).toBeOnTheScreen();
+    expect(screen.getByText('Remaining stock 4 kg')).toBeOnTheScreen();
     expect(screen.getByText(/CHILD-DELIVERY · Child buyer/)).toBeOnTheScreen();
     expect(screen.queryByText('server fallback')).toBeNull();
   });
 
   it('shows unknown evidence without falling back to the old zero fields', () => {
-    render(<QIRecallTrace context={{
+    renderChinese({
       ...preview,
       trace: {
         status: 'UNMATCHED', reason: '没查到可确认归属的成品批',
         remainingInventory: null, unit: null, finishedBatches: [],
       },
-    }} />);
+    });
 
     expect(screen.getByText('剩余库存没查到 · 出货范围没查到')).toBeOnTheScreen();
     expect(screen.queryByText(/库存\s*0|已发\s*0/)).toBeNull();
   });
 
   it('shows confirmed zero, each native unit, and the unresolved candidate', () => {
-    render(<QIRecallTrace context={{
+    renderChinese({
       ...preview,
       traceWarning: '可按现有流程处理，成品追溯范围待核对',
       trace: {
@@ -82,7 +92,7 @@ describe('QI recall read evidence', () => {
           },
         ],
       },
-    }} />);
+    });
 
     expect(screen.getByText('FG-007')).toBeOnTheScreen();
     expect(screen.getByText('剩余库存 0 盒')).toBeOnTheScreen();

@@ -28,6 +28,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
+import type { TFunction } from 'i18next';
+import { DEFAULT_LANGUAGE } from '../../../i18n/locales';
 import { useTranslation } from 'react-i18next';
 import {
   DISPATCHER_THEME,
@@ -50,30 +52,31 @@ type ImpactLoadState = 'idle' | 'loading' | 'loaded' | 'failed';
 function feasibilityView(
   state: ImpactLoadState,
   status: UrgentInsertFeasibilityStatus,
-  impact: UrgentInsertImpactAnalysis | null
+  impact: UrgentInsertImpactAnalysis | null,
+  t: TFunction<'dispatcher'>,
 ): { color: string; bg: string; icon: 'check-circle' | 'close-circle' | 'help-circle' | 'progress-clock'; title: string; lines: string[] } {
   if (state === 'loading') {
-    return { color: '#1890ff', bg: '#e6f7ff', icon: 'progress-clock', title: '正在核对资源…', lines: [] };
+    return { color: '#1890ff', bg: '#e6f7ff', icon: 'progress-clock', title: t('urgentInsertUi.checking'), lines: [] };
   }
   if (state !== 'loaded' || !impact) {
     return {
-      color: '#d48806', bg: '#fffbe6', icon: 'help-circle', title: '资源未验证',
-      lines: ['影响分析未取到，原料 / 设备 / 产能 / 人员都没有核对'],
+      color: '#d48806', bg: '#fffbe6', icon: 'help-circle', title: t('urgentInsertUi.notVerified'),
+      lines: [t('urgentInsertUi.analysisUnavailable')],
     };
   }
   if (status === 'FEASIBLE') {
-    return { color: '#389e0d', bg: '#f6ffed', icon: 'check-circle', title: '资源已核对，可行', lines: [] };
+    return { color: '#389e0d', bg: '#f6ffed', icon: 'check-circle', title: t('urgentInsertUi.feasible'), lines: [] };
   }
   if (status === 'INFEASIBLE') {
     return {
-      color: '#cf1322', bg: '#fff1f0', icon: 'close-circle', title: '不可行',
+      color: '#cf1322', bg: '#fff1f0', icon: 'close-circle', title: t('urgentInsertUi.infeasible'),
       lines: impact.infeasibleReason ? [impact.infeasibleReason] : [],
     };
   }
   const reasons = impact.unverifiedReasons && impact.unverifiedReasons.length > 0
     ? impact.unverifiedReasons
-    : ['后端没有返回资源核对结果'];
-  return { color: '#d48806', bg: '#fffbe6', icon: 'help-circle', title: '资源未验证', lines: reasons };
+    : [t('urgentInsertUi.noVerification')];
+  return { color: '#d48806', bg: '#fffbe6', icon: 'help-circle', title: t('urgentInsertUi.notVerified'), lines: reasons };
 }
 
 /** 产品类型 */
@@ -163,7 +166,7 @@ export default function UrgentInsertScreen() {
       console.error('Failed to load product types:', error);
       // ⛔ 不用备用假产品 (假 ID 会被拿去建计划); 明确报错, 列表留空
       setProductTypes([]);
-      Alert.alert(t('common.error'), `产品列表加载失败：${getErrorMsg(error)}`);
+      Alert.alert(t('common.error'), t('urgentInsertUi.productLoadFailed', { error: getErrorMsg(error) }));
     } finally {
       setLoadingProducts(false);
     }
@@ -196,7 +199,7 @@ export default function UrgentInsertScreen() {
       return;
     }
     if (!requestDeadline || !Number.isFinite(Date.parse(requestDeadline))) {
-      Alert.alert(t('common.info'), '请填写有效交期后重新分析');
+      Alert.alert(t('common.info'), t('urgentInsertUi.validDeadline'));
       return;
     }
 
@@ -214,7 +217,7 @@ export default function UrgentInsertScreen() {
         const slots = response.data.map(slot => ({
           ...slot,
           recommendScore: slot.recommendScore > 1 ? slot.recommendScore / 100 : slot.recommendScore,
-          productionLineName: slot.productionLineName ?? `时段 ${slot.id.slice(0, 8)}`,
+          productionLineName: slot.productionLineName ?? t('urgentInsertUi.slotName', { id: slot.id.slice(0, 8) }),
         }));
         setInsertSlots(slots);
         setHasAnalyzed(true);
@@ -274,7 +277,7 @@ export default function UrgentInsertScreen() {
     }
 
     if (!previewIsCurrent) {
-      Alert.alert(t('common.info'), '预览已失效或数量单位未验证，请重新选择时段并分析');
+      Alert.alert(t('common.info'), t('urgentInsertUi.invalidPreviewSelect'));
       return;
     }
 
@@ -297,7 +300,7 @@ export default function UrgentInsertScreen() {
 
   const executeInsert = async () => {
     if (!selectedSlot || !previewIsCurrent || !selectedImpact?.previewId || !capacityUnit) {
-      Alert.alert(t('common.info'), '预览已失效或数量单位未验证，请重新分析后确认');
+      Alert.alert(t('common.info'), t('urgentInsertUi.invalidPreviewConfirm'));
       return;
     }
 
@@ -309,7 +312,7 @@ export default function UrgentInsertScreen() {
         quantityUnit: capacityUnit,
         productTypeId,
         plannedQuantity: parseFloat(quantity),
-        urgentReason: urgentReason || `${urgencyLevel === 'critical' ? '加急' : '紧急'}订单`,
+        urgentReason: urgentReason || t(urgencyLevel === 'critical' ? 'urgentInsertUi.criticalOrder' : 'urgentInsertUi.urgentOrder', { lng: DEFAULT_LANGUAGE }),
         priority: urgencyLevel === 'critical' ? 10 : urgencyLevel === 'urgent' ? 8 : 5,
         requestedDeadline: requestDeadline || undefined,
         customerName: customerName || undefined,
@@ -334,7 +337,7 @@ export default function UrgentInsertScreen() {
           ? t('urgentInsert.confirm.approvalMessage', {
               planNumber: plan.planNumber, level: selectedImpact.impactLevel, count: selectedImpact.affectedPlanCount,
             })
-          : `计划 ${plan.planNumber} 已提交审批，影响数量尚未验证`;
+          : t('urgentInsertUi.approvalUnverified', { number: plan.planNumber });
 
         Alert.alert(
           needsApproval ? t('urgentInsert.confirm.approvalSuccess') : t('urgentInsert.confirm.success'),
@@ -396,12 +399,12 @@ export default function UrgentInsertScreen() {
           <View style={styles.slotStatItem}>
             <MaterialCommunityIcons name="account-group" size={16} color="#666" />
             <Text style={styles.slotStatText}>
-              人员: {slot.availableWorkers}/{slot.requiredWorkers}
+              {t('urgentInsertUi.workerRatio', { available: slot.availableWorkers, required: slot.requiredWorkers })}
             </Text>
           </View>
           <View style={styles.slotStatItem}>
             <MaterialCommunityIcons name="swap-horizontal" size={16} color="#666" />
-            <Text style={styles.slotStatText}>换产: {slot.switchCostMinutes}分钟</Text>
+            <Text style={styles.slotStatText}>{t('urgentInsertUi.switchTime', { minutes: slot.switchCostMinutes })}</Text>
           </View>
         </View>
 
@@ -418,7 +421,7 @@ export default function UrgentInsertScreen() {
               ]}
             />
           </View>
-          <Text style={styles.scoreText}>AI推荐 {Math.round(slot.recommendScore * 100)}%</Text>
+          <Text style={styles.scoreText}>{t('urgentInsertUi.score', { score: Math.round(slot.recommendScore * 100) })}</Text>
         </View>
 
         {/* 评分分解 (多维度评分) */}
@@ -426,19 +429,19 @@ export default function UrgentInsertScreen() {
           <View style={styles.scoreBreakdown}>
             <View style={styles.scoreFactorRow}>
               <View style={styles.scoreFactor}>
-                <Text style={styles.scoreFactorLabel}>产能</Text>
+                <Text style={styles.scoreFactorLabel}>{t('urgentInsertUi.capacity')}</Text>
                 <View style={styles.miniScoreBar}>
                   <View style={[styles.miniScoreBarFill, { width: `${slot.scoreBreakdown.capacityFactor * 100}%` }]} />
                 </View>
               </View>
               <View style={styles.scoreFactor}>
-                <Text style={styles.scoreFactorLabel}>人员</Text>
+                <Text style={styles.scoreFactorLabel}>{t('urgentInsertUi.workers')}</Text>
                 <View style={styles.miniScoreBar}>
                   <View style={[styles.miniScoreBarFill, { width: `${slot.scoreBreakdown.workerFactor * 100}%` }]} />
                 </View>
               </View>
               <View style={styles.scoreFactor}>
-                <Text style={styles.scoreFactorLabel}>交期</Text>
+                <Text style={styles.scoreFactorLabel}>{t('urgentInsertUi.deadline')}</Text>
                 <View style={styles.miniScoreBar}>
                   <View style={[styles.miniScoreBarFill, { width: `${slot.scoreBreakdown.deadlineFactor * 100}%` }]} />
                 </View>
@@ -446,13 +449,13 @@ export default function UrgentInsertScreen() {
             </View>
             <View style={styles.scoreFactorRow}>
               <View style={styles.scoreFactor}>
-                <Text style={styles.scoreFactorLabel}>影响</Text>
+                <Text style={styles.scoreFactorLabel}>{t('urgentInsertUi.impact')}</Text>
                 <View style={styles.miniScoreBar}>
                   <View style={[styles.miniScoreBarFill, { width: `${slot.scoreBreakdown.impactFactor * 100}%`, backgroundColor: '#1890ff' }]} />
                 </View>
               </View>
               <View style={styles.scoreFactor}>
-                <Text style={styles.scoreFactorLabel}>换产</Text>
+                <Text style={styles.scoreFactorLabel}>{t('urgentInsertUi.changeover')}</Text>
                 <View style={styles.miniScoreBar}>
                   <View style={[styles.miniScoreBarFill, { width: `${slot.scoreBreakdown.switchCostFactor * 100}%`, backgroundColor: '#722ed1' }]} />
                 </View>
@@ -473,11 +476,11 @@ export default function UrgentInsertScreen() {
         {/* 影响的计划 */}
         {slot.impactedPlans && slot.impactedPlans.length > 0 && (
           <View style={styles.impactedPlans}>
-            <Text style={styles.impactedPlansTitle}>受影响的计划：</Text>
+            <Text style={styles.impactedPlansTitle}>{t('urgentInsertUi.affectedHeading')}</Text>
             {slot.impactedPlans.map(plan => (
               <View key={plan.planId} style={styles.impactedPlan}>
                 <Text style={styles.impactedPlanNumber}>{plan.planNumber}</Text>
-                <Text style={styles.impactedPlanDelay}>延迟 {plan.delayMinutes} 分钟</Text>
+                <Text style={styles.impactedPlanDelay}>{t('urgentInsertUi.delay', { minutes: plan.delayMinutes })}</Text>
               </View>
             ))}
           </View>
@@ -485,7 +488,7 @@ export default function UrgentInsertScreen() {
 
         {/* 资源核对结果: 只有后端明确 FEASIBLE 才显示可行, 其余一律「未验证 / 不可行」 */}
         {isSelected && (() => {
-          const view = feasibilityView(impactLoadState, feasibility, selectedImpact);
+          const view = feasibilityView(impactLoadState, feasibility, selectedImpact, t);
           return (
             <View
               style={[styles.feasibilityBox, { backgroundColor: view.bg, borderColor: view.color }]}
@@ -509,7 +512,7 @@ export default function UrgentInsertScreen() {
             onPress={() => setShowImpactModal(true)}
           >
             <MaterialCommunityIcons name="chart-timeline-variant" size={16} color={DISPATCHER_THEME.primary} />
-            <Text style={styles.viewImpactText}>查看详细影响分析</Text>
+            <Text style={styles.viewImpactText}>{t('urgentInsertUi.viewImpact')}</Text>
           </TouchableOpacity>
         )}
 
@@ -533,6 +536,8 @@ export default function UrgentInsertScreen() {
       >
         <TouchableOpacity
           style={styles.backButton}
+          accessibilityRole="button"
+          accessibilityLabel={t('urgentInsertUi.back')}
           onPress={() => navigation.goBack()}
         >
           <MaterialCommunityIcons name="chevron-left" size={28} color="#fff" />
@@ -542,7 +547,7 @@ export default function UrgentInsertScreen() {
           <View style={styles.headerIcon}>
             <MaterialCommunityIcons name="lightning-bolt" size={24} color="#fff" />
           </View>
-          <Text style={styles.headerTitle}>紧急插单</Text>
+          <Text style={styles.headerTitle}>{t('urgentInsertUi.title')}</Text>
         </View>
 
         <View style={{ width: 40 }} />
@@ -557,18 +562,18 @@ export default function UrgentInsertScreen() {
         <View style={styles.card}>
           <View style={styles.cardHeader}>
             <MaterialCommunityIcons name="clipboard-text" size={20} color="#333" />
-            <Text style={styles.cardTitle}>订单信息</Text>
+            <Text style={styles.cardTitle}>{t('urgentInsertUi.order')}</Text>
           </View>
 
           {/* 产品类型 */}
           <View style={styles.formRow}>
-            <Text style={styles.label}>产品类型 <Text style={styles.required}>*</Text></Text>
+            <Text style={styles.label}>{t('urgentInsertUi.product')} <Text style={styles.required}>*</Text></Text>
             <TouchableOpacity
               style={styles.selectInput}
               onPress={() => setShowProductPicker(true)}
             >
               <Text style={productTypeName ? styles.selectText : styles.selectPlaceholder}>
-                {productTypeName || '请选择产品类型'}
+                {productTypeName || t('urgentInsertUi.chooseProduct')}
               </Text>
               <MaterialCommunityIcons name="chevron-down" size={20} color="#999" />
             </TouchableOpacity>
@@ -577,14 +582,14 @@ export default function UrgentInsertScreen() {
           {/* 数量 */}
           <View style={styles.formRow}>
             <Text style={styles.label}>
-              数量{productUnit ? ` (${productUnit})` : ''} <Text style={styles.required}>*</Text>
+              {t('urgentInsertUi.quantity')}{productUnit ? ` (${productUnit})` : ''} <Text style={styles.required}>*</Text>
             </Text>
             <TextInput
               style={styles.textInput}
               value={quantity}
               onChangeText={setQuantity}
               keyboardType="numeric"
-              placeholder="请输入数量"
+              placeholder={t('urgentInsertUi.quantityPlaceholder')}
               placeholderTextColor="#999"
             />
             {productTypeId !== '' && !productUnit && (
@@ -596,19 +601,19 @@ export default function UrgentInsertScreen() {
 
           {/* 交期 */}
           <View style={styles.formRow}>
-            <Text style={styles.label}>交期 <Text style={styles.required}>*</Text></Text>
+            <Text style={styles.label}>{t('urgentInsertUi.deadline')} <Text style={styles.required}>*</Text></Text>
             <TextInput
               style={styles.textInput}
               value={deadline}
               onChangeText={setDeadline}
-              placeholder="例：2025-12-29 18:00"
+              placeholder={t('urgentInsertUi.deadlineExample')}
               placeholderTextColor="#999"
             />
           </View>
 
           {/* 紧急程度 */}
           <View style={styles.formRow}>
-            <Text style={styles.label}>紧急程度</Text>
+            <Text style={styles.label}>{t('urgentInsertUi.urgency')}</Text>
             <View style={styles.urgencySelector}>
               {(['normal', 'urgent', 'critical'] as const).map(level => (
                 <TouchableOpacity
@@ -626,7 +631,7 @@ export default function UrgentInsertScreen() {
                       urgencyLevel === level && styles.urgencyOptionTextActive,
                     ]}
                   >
-                    {level === 'normal' ? '普通' : level === 'urgent' ? '紧急' : '加急'}
+                    {level === 'normal' ? t('urgentInsertUi.normal') : level === 'urgent' ? t('urgentInsertUi.urgent') : t('urgentInsertUi.critical')}
                   </Text>
                 </TouchableOpacity>
               ))}
@@ -635,24 +640,24 @@ export default function UrgentInsertScreen() {
 
           {/* 客户名称 */}
           <View style={styles.formRow}>
-            <Text style={styles.label}>客户名称</Text>
+            <Text style={styles.label}>{t('urgentInsertUi.customer')}</Text>
             <TextInput
               style={styles.textInput}
               value={customerName}
               onChangeText={setCustomerName}
-              placeholder="请输入客户名称"
+              placeholder={t('urgentInsertUi.customerPlaceholder')}
               placeholderTextColor="#999"
             />
           </View>
 
           {/* 紧急原因 */}
           <View style={styles.formRow}>
-            <Text style={styles.label}>紧急原因 <Text style={styles.required}>*</Text></Text>
+            <Text style={styles.label}>{t('urgentInsertUi.reason')} <Text style={styles.required}>*</Text></Text>
             <TextInput
               style={[styles.textInput, styles.textArea]}
               value={urgentReason}
               onChangeText={setUrgentReason}
-              placeholder="请说明紧急插单的原因（如：客户紧急订单、生产设备故障补产等）"
+              placeholder={t('urgentInsertUi.reasonPlaceholder')}
               placeholderTextColor="#999"
               multiline
               numberOfLines={3}
@@ -661,12 +666,12 @@ export default function UrgentInsertScreen() {
 
           {/* 备注 */}
           <View style={styles.formRow}>
-            <Text style={styles.label}>备注</Text>
+            <Text style={styles.label}>{t('urgentInsertUi.notes')}</Text>
             <TextInput
               style={[styles.textInput, styles.textArea]}
               value={notes}
               onChangeText={setNotes}
-              placeholder="请输入备注信息"
+              placeholder={t('urgentInsertUi.notesPlaceholder')}
               placeholderTextColor="#999"
               multiline
               numberOfLines={3}
@@ -676,7 +681,12 @@ export default function UrgentInsertScreen() {
 
         {/* 分析按钮 */}
         {!hasAnalyzed && (
-          <TouchableOpacity onPress={analyzeSlots} disabled={analyzing}>
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel={t(analyzing ? 'urgentInsertUi.analyzing' : 'urgentInsertUi.analyze')}
+            onPress={analyzeSlots}
+            disabled={analyzing}
+          >
             <LinearGradient
               colors={[DISPATCHER_THEME.primary, DISPATCHER_THEME.secondary]}
               start={{ x: 0, y: 0 }}
@@ -686,12 +696,12 @@ export default function UrgentInsertScreen() {
               {analyzing ? (
                 <>
                   <ActivityIndicator color="#fff" size="small" />
-                  <Text style={styles.analyzeButtonText}>AI 分析中...</Text>
+                  <Text style={styles.analyzeButtonText}>{t('urgentInsertUi.analyzing')}</Text>
                 </>
               ) : (
                 <>
                   <MaterialCommunityIcons name="robot" size={20} color="#fff" />
-                  <Text style={styles.analyzeButtonText}>AI 分析可用时段</Text>
+                  <Text style={styles.analyzeButtonText}>{t('urgentInsertUi.analyze')}</Text>
                 </>
               )}
             </LinearGradient>
@@ -702,9 +712,9 @@ export default function UrgentInsertScreen() {
         {hasAnalyzed && (
           <View style={styles.slotsSection}>
             <View style={styles.slotsHeader}>
-              <Text style={styles.slotsTitle}>可用时段</Text>
+              <Text style={styles.slotsTitle}>{t('urgentInsertUi.available')}</Text>
               <TouchableOpacity onPress={analyzeSlots}>
-                <Text style={styles.reanalyzeText}>重新分析</Text>
+                <Text style={styles.reanalyzeText}>{t('urgentInsertUi.analyzeAgain')}</Text>
               </TouchableOpacity>
             </View>
 
@@ -713,7 +723,7 @@ export default function UrgentInsertScreen() {
             ) : (
               <View style={styles.noSlots}>
                 <MaterialCommunityIcons name="calendar-remove" size={48} color="#ccc" />
-                <Text style={styles.noSlotsText}>暂无可用时段</Text>
+                <Text style={styles.noSlotsText}>{t('urgentInsertUi.noSlots')}</Text>
               </View>
             )}
           </View>
@@ -721,7 +731,7 @@ export default function UrgentInsertScreen() {
 
         {/* 确认按钮 */}
         {hasAnalyzed && selectedSlot && (
-          <TouchableOpacity onPress={confirmInsert}>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel={t('urgentInsertUi.confirmInsert')} onPress={confirmInsert}>
             <LinearGradient
               colors={['#52c41a', '#73d13d']}
               start={{ x: 0, y: 0 }}
@@ -729,7 +739,7 @@ export default function UrgentInsertScreen() {
               style={styles.confirmButton}
             >
               <MaterialCommunityIcons name="check" size={20} color="#fff" />
-              <Text style={styles.confirmButtonText}>确认插单</Text>
+              <Text style={styles.confirmButtonText}>{t('urgentInsertUi.confirmInsert')}</Text>
             </LinearGradient>
           </TouchableOpacity>
         )}
@@ -751,8 +761,8 @@ export default function UrgentInsertScreen() {
         >
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>选择产品类型</Text>
-              <TouchableOpacity onPress={() => setShowProductPicker(false)}>
+              <Text style={styles.modalTitle}>{t('urgentInsertUi.pickProductTitle')}</Text>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel={t('urgentInsertUi.close')} onPress={() => setShowProductPicker(false)}>
                 <MaterialCommunityIcons name="close" size={24} color="#666" />
               </TouchableOpacity>
             </View>
@@ -782,16 +792,15 @@ export default function UrgentInsertScreen() {
         <View style={styles.confirmOverlay}>
           <View style={styles.confirmContent}>
             <MaterialCommunityIcons name="alert-circle" size={48} color="#fa8c16" />
-            <Text style={styles.confirmTitle}>确认插单？</Text>
+            <Text style={styles.confirmTitle}>{t('urgentInsertUi.confirmTitle')}</Text>
             <Text style={styles.confirmDesc}>
-              将在 {selectedSlot?.productionLineName} 创建紧急生产计划，
-              可能影响 {selectedImpact?.affectedPlanCount ?? '未验证'} 个现有计划。
+              {t('urgentInsertUi.confirmation', { line: selectedSlot?.productionLineName, affected: selectedImpact?.affectedPlanCount ?? t('urgentInsertUi.unverifiedCount') })}
             </Text>
             {feasibility !== 'FEASIBLE' && (
               <Text style={styles.confirmWarn} testID="urgent-insert-confirm-unverified">
                 {feasibility === 'INFEASIBLE'
-                  ? '资源核对结果为不可行。确认时会重新核对产能和设备；不足或未验证将拒绝创建。'
-                  : '原料或人员尚未全部核对。确认时会重新核对产能和设备；未验证将拒绝创建。'}
+                  ? t('urgentInsertUi.infeasibleWarning')
+                  : t('urgentInsertUi.unverifiedWarning')}
               </Text>
             )}
             <View style={styles.confirmButtons}>
@@ -799,7 +808,7 @@ export default function UrgentInsertScreen() {
                 style={styles.confirmCancelBtn}
                 onPress={() => setShowConfirm(false)}
               >
-                <Text style={styles.confirmCancelText}>取消</Text>
+                <Text style={styles.confirmCancelText}>{t('urgentInsertUi.cancel')}</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.confirmOkBtn}
@@ -809,7 +818,7 @@ export default function UrgentInsertScreen() {
                 {loading ? (
                   <ActivityIndicator color="#fff" size="small" />
                 ) : (
-                  <Text style={styles.confirmOkText}>确认</Text>
+                  <Text style={styles.confirmOkText}>{t('urgentInsertUi.confirm')}</Text>
                 )}
               </TouchableOpacity>
             </View>
@@ -827,8 +836,8 @@ export default function UrgentInsertScreen() {
         <View style={styles.impactModalOverlay}>
           <View style={styles.impactModalContent}>
             <View style={styles.impactModalHeader}>
-              <Text style={styles.impactModalTitle}>影响分析详情</Text>
-              <TouchableOpacity onPress={() => setShowImpactModal(false)}>
+              <Text style={styles.impactModalTitle}>{t('urgentInsertUi.impactDetails')}</Text>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel={t('urgentInsertUi.close')} onPress={() => setShowImpactModal(false)}>
                 <MaterialCommunityIcons name="close" size={24} color="#666" />
               </TouchableOpacity>
             </View>
@@ -838,7 +847,7 @@ export default function UrgentInsertScreen() {
                 <>
                   {/* 影响等级 */}
                   <View style={styles.impactSection}>
-                    <Text style={styles.impactSectionTitle}>影响等级</Text>
+                    <Text style={styles.impactSectionTitle}>{t('urgentInsertUi.impactLevel')}</Text>
                     <View style={[
                       styles.impactLevelBadge,
                       { backgroundColor: getImpactColor(selectedImpact.impactLevel).bg }
@@ -854,7 +863,7 @@ export default function UrgentInsertScreen() {
                       <View style={styles.approvalWarning}>
                         <MaterialCommunityIcons name="alert" size={16} color="#fa8c16" />
                         <Text style={styles.approvalWarningText}>
-                          需要 {selectedImpact.approverRole === 'FACTORY_MANAGER' ? '工厂经理' : '生产主管'} 审批
+                          {t('urgentInsertUi.approver', { role: t(selectedImpact.approverRole === 'FACTORY_MANAGER' ? 'urgentInsertUi.factoryManager' : 'urgentInsertUi.productionSupervisor') })}
                         </Text>
                       </View>
                     )}
@@ -863,33 +872,33 @@ export default function UrgentInsertScreen() {
                   {/* 链式影响统计 */}
                   {selectedImpact.chainImpact && (
                     <View style={styles.impactSection}>
-                      <Text style={styles.impactSectionTitle}>链式影响统计</Text>
+                      <Text style={styles.impactSectionTitle}>{t('urgentInsertUi.chainImpact')}</Text>
                       <View style={styles.chainStatsGrid}>
                         <View style={styles.chainStatItem}>
                           <Text style={styles.chainStatValue}>{selectedImpact.chainImpact.directConflicts}</Text>
-                          <Text style={styles.chainStatLabel}>直接冲突</Text>
+                          <Text style={styles.chainStatLabel}>{t('urgentInsertUi.directConflict')}</Text>
                         </View>
                         <View style={styles.chainStatItem}>
                           <Text style={styles.chainStatValue}>{selectedImpact.chainImpact.cascadeDelays}</Text>
-                          <Text style={styles.chainStatLabel}>级联延误</Text>
+                          <Text style={styles.chainStatLabel}>{t('urgentInsertUi.cascadeDelays')}</Text>
                         </View>
                         <View style={styles.chainStatItem}>
                           <Text style={styles.chainStatValue}>{selectedImpact.chainImpact.maxDelayMinutes}</Text>
-                          <Text style={styles.chainStatLabel}>最大延误(分钟)</Text>
+                          <Text style={styles.chainStatLabel}>{t('urgentInsertUi.maxDelay')}</Text>
                         </View>
                         {selectedImpact.chainImpact.criticalCrPlans !== undefined && (
                           <View style={styles.chainStatItem}>
                             <Text style={[styles.chainStatValue, { color: '#ff4d4f' }]}>
                               {selectedImpact.chainImpact.criticalCrPlans}
                             </Text>
-                            <Text style={styles.chainStatLabel}>紧急CR计划</Text>
+                            <Text style={styles.chainStatLabel}>{t('urgentInsertUi.urgentCR')}</Text>
                           </View>
                         )}
                       </View>
                       {selectedImpact.chainImpact.affectsVipCustomer && (
                         <View style={styles.vipWarning}>
                           <MaterialCommunityIcons name="star" size={16} color="#faad14" />
-                          <Text style={styles.vipWarningText}>影响VIP客户订单</Text>
+                          <Text style={styles.vipWarningText}>{t('urgentInsertUi.vipWarning')}</Text>
                         </View>
                       )}
                     </View>
@@ -898,12 +907,12 @@ export default function UrgentInsertScreen() {
                   {/* 资源影响 */}
                   {selectedImpact.resourceImpact && (
                     <View style={styles.impactSection}>
-                      <Text style={styles.impactSectionTitle}>资源影响</Text>
+                      <Text style={styles.impactSectionTitle}>{t('urgentInsertUi.resources')}</Text>
                       {selectedImpact.resourceImpact.workerOvertime !== undefined && selectedImpact.resourceImpact.workerOvertime > 0 && (
                         <View style={styles.resourceItem}>
                           <MaterialCommunityIcons name="account-clock" size={16} color="#fa8c16" />
                           <Text style={styles.resourceItemText}>
-                            需要加班 {selectedImpact.resourceImpact.workerOvertime} 分钟
+                            {t('urgentInsertUi.overtime', { minutes: selectedImpact.resourceImpact.workerOvertime })}
                           </Text>
                         </View>
                       )}
@@ -911,14 +920,14 @@ export default function UrgentInsertScreen() {
                         <View style={styles.resourceItem}>
                           <MaterialCommunityIcons name="cog-off" size={16} color="#ff4d4f" />
                           <Text style={styles.resourceItemText}>
-                            设备冲突: {selectedImpact.resourceImpact.equipmentConflicts.join(', ')}
+                            {t('urgentInsertUi.equipmentConflict', { equipment: selectedImpact.resourceImpact.equipmentConflicts.join(', ') })}
                           </Text>
                         </View>
                       )}
                       {selectedImpact.resourceImpact.materialShortage && (
                         <View style={styles.resourceItem}>
                           <MaterialCommunityIcons name="package-variant-closed" size={16} color="#ff4d4f" />
-                          <Text style={styles.resourceItemText}>原料库存不足</Text>
+                          <Text style={styles.resourceItemText}>{t('urgentInsertUi.materialsShort')}</Text>
                         </View>
                       )}
                     </View>
@@ -928,7 +937,7 @@ export default function UrgentInsertScreen() {
                   {selectedImpact.affectedPlans && selectedImpact.affectedPlans.length > 0 && (
                     <View style={styles.impactSection}>
                       <Text style={styles.impactSectionTitle}>
-                        受影响计划 ({selectedImpact.affectedPlans.length})
+                        {t('urgentInsertUi.affectedCount', { total: selectedImpact.affectedPlans.length })}
                       </Text>
                       {selectedImpact.affectedPlans.map((plan, index) => (
                         <View key={plan.planId || index} style={styles.affectedPlanCard}>
@@ -942,18 +951,18 @@ export default function UrgentInsertScreen() {
                           </View>
                           <Text style={styles.affectedPlanProduct}>{plan.productName}</Text>
                           <View style={styles.affectedPlanTime}>
-                            <Text style={styles.affectedPlanTimeLabel}>原定结束:</Text>
+                            <Text style={styles.affectedPlanTimeLabel}>{t('urgentInsertUi.originalEnd')}</Text>
                             <Text style={styles.affectedPlanTimeValue}>{plan.originalEndTime}</Text>
                           </View>
                           <View style={styles.affectedPlanTime}>
-                            <Text style={styles.affectedPlanTimeLabel}>预计延迟:</Text>
+                            <Text style={styles.affectedPlanTimeLabel}>{t('urgentInsertUi.expectedDelay')}</Text>
                             <Text style={[styles.affectedPlanTimeValue, { color: '#ff4d4f' }]}>
-                              {plan.delayMinutes} 分钟
+                              {t('urgentInsertUi.minutes', { minutes: plan.delayMinutes })}
                             </Text>
                           </View>
                           {plan.crValue !== undefined && (
                             <View style={styles.affectedPlanCr}>
-                              <Text style={styles.affectedPlanCrLabel}>CR值:</Text>
+                              <Text style={styles.affectedPlanCrLabel}>{t('urgentInsertUi.cr')}</Text>
                               <Text style={[
                                 styles.affectedPlanCrValue,
                                 { color: plan.crValue < 0.5 ? '#ff4d4f' : '#52c41a' }
@@ -970,7 +979,7 @@ export default function UrgentInsertScreen() {
                   {/* AI 建议 */}
                   {selectedImpact.recommendation && (
                     <View style={styles.impactSection}>
-                      <Text style={styles.impactSectionTitle}>AI 建议</Text>
+                      <Text style={styles.impactSectionTitle}>{t('urgentInsertUi.recommendation')}</Text>
                       <View style={styles.recommendationCard}>
                         <MaterialCommunityIcons name="robot" size={20} color={DISPATCHER_THEME.primary} />
                         <Text style={styles.recommendationCardText}>{selectedImpact.recommendation}</Text>
@@ -985,7 +994,7 @@ export default function UrgentInsertScreen() {
               style={styles.impactModalCloseBtn}
               onPress={() => setShowImpactModal(false)}
             >
-              <Text style={styles.impactModalCloseBtnText}>关闭</Text>
+              <Text style={styles.impactModalCloseBtnText}>{t('urgentInsertUi.close')}</Text>
             </TouchableOpacity>
           </View>
         </View>

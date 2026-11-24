@@ -48,14 +48,16 @@ export function LoadingBlock({ text = '正在读取…' }: { text?: string }) {
   );
 }
 
-export function ErrorBlock({ message, onRetry }: { message: string; onRetry: () => void }) {
+export function ErrorBlock({
+  message, onRetry, retryLabel = '重试', retryHint = '请检查网络后点「重试」；一直失败请联系质量负责人。',
+}: { message: string; onRetry: () => void; retryLabel?: string; retryHint?: string }) {
   return (
     <View style={shared.stateBox} testID="qc-error">
       <Ionicons name="cloud-offline-outline" size={40} color={QI_COLORS.danger} />
       <Text style={[shared.stateText, { color: QI_COLORS.danger }]}>{message}</Text>
-      <Text style={shared.stateHint}>请检查网络后点「重试」；一直失败请联系质量负责人。</Text>
+      <Text style={shared.stateHint}>{retryHint}</Text>
       <Button mode="contained" onPress={onRetry} style={shared.stateButton} buttonColor={QI_COLORS.primary}>
-        重试
+        {retryLabel}
       </Button>
     </View>
   );

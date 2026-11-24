@@ -79,14 +79,14 @@ const SCREENS: ScreenSpec[] = [
     fields: [
       {
         anchor: 'testID="plan-planned-date-picker"',
-        marker: 'label="计划日期"',
-        a11yLabel: 'accessibilityLabel="选择计划日期"',
+        marker: "label={t('productionPlanMobile.date')}",
+        a11yLabel: "accessibilityLabel={t('productionPlanMobile.chooseDate')}",
         locksWhileSubmitting: false,
       },
       {
         anchor: 'testID="plan-expected-completion-date-picker"',
-        marker: 'label="预计完成"',
-        a11yLabel: 'accessibilityLabel="选择预计完成日期"',
+        marker: "label={t('productionPlanMobile.expectedEnd')}",
+        a11yLabel: "accessibilityLabel={t('productionPlanMobile.chooseEndDate')}",
         locksWhileSubmitting: false,
       },
     ],

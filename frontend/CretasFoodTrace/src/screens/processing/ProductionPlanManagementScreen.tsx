@@ -16,6 +16,7 @@ import {
   Divider,
   List,
   SegmentedButtons,
+  TouchableRipple,
   Dialog,
 } from 'react-native-paper';
 import DateTimePicker from '@react-native-community/datetimepicker';
@@ -37,6 +38,7 @@ import { MaterialBatch } from '../../services/api/materialBatchApiClient';
 import { handleError, getErrorMsg } from '../../utils/errorHandler';
 import { logger } from '../../utils/logger';
 import { formatDate, parseYmdOrToday } from '../../utils/formatters';
+import { DEFAULT_LANGUAGE } from '../../i18n/locales';
 import { settleAllIndependently } from '../../utils/settleAllIndependently';
 import {
   canCreateProductionPlan,
@@ -78,6 +80,9 @@ type PlanDateField = 'plannedDate' | 'expectedCompletionDate';
  */
 export default function ProductionPlanManagementScreen() {
   const { t } = useTranslation('processing');
+  const showNotice = (title: string, message: string) => {
+    appAlert(title, message, [{ text: t('productionPlanMobile.dismiss') }]);
+  };
   const navigation = useNavigation<NavigationProp>();
   const route = useRoute<ProductionPlanManagementRouteProp>();
   const { user } = useAuthStore();
@@ -98,7 +103,7 @@ export default function ProductionPlanManagementScreen() {
   const canCreatePlan = canCreateProductionPlan(roleCode, isReadOnly);
 
   // 调试日志
-  productionPlanLogger.debug('权限检查', {
+  productionPlanLogger.debug('Permission check', {
     userType,
     roleCode,
     isReadOnly,
@@ -234,7 +239,7 @@ export default function ProductionPlanManagementScreen() {
         assignedSupervisorId: iv.assignedSupervisorId ? String(iv.assignedSupervisorId) : prev.assignedSupervisorId,
       }));
       setModalVisible(true);
-      productionPlanLogger.info('从外部页面预填创建表单', { initialValues: iv });
+      productionPlanLogger.info('Prefilled create form from another screen', { initialValues: iv });
     }
   }, [route.params]);
 
@@ -259,8 +264,8 @@ export default function ProductionPlanManagementScreen() {
         setMaterialAdvisories({});
       }
     } catch (error) {
-      productionPlanLogger.error('加载生产计划失败', error, { filterStatus });
-      appAlert(t('common:error', { defaultValue: '错误' }), getErrorMsg(error) || t('productionPlan.messages.loadFailed'));
+      productionPlanLogger.error('Failed to load production plans', error, { filterStatus });
+      showNotice(t('productionPlanMobile.error'), getErrorMsg(error) || t('productionPlan.messages.loadFailed'));
       setPlans([]);
       setMaterialAdvisories({});
     } finally {
@@ -281,7 +286,7 @@ export default function ProductionPlanManagementScreen() {
       unfinishedRows.map(async (plan) => {
         const response = await productionPlanApiClient.getMaterialAdvisory(plan.id);
         if (!response.success || !response.data) {
-          throw new Error(response.message || '加载原料预警失败');
+          throw new Error(response.message || t('productionPlanMobile.materialAdvisoryFailed'));
         }
         return [plan.id, response.data] as const;
       })
@@ -297,7 +302,7 @@ export default function ProductionPlanManagementScreen() {
     });
     setMaterialAdvisories(next);
     if (failed) {
-      appAlert('原料预警加载失败', '部分生产计划的原料参考值加载失败，请刷新后重试');
+      showNotice(t('productionPlanMobile.materialAdvisoryTitle'), t('productionPlanMobile.materialAdvisoryHint'));
     }
   };
 
@@ -341,7 +346,7 @@ export default function ProductionPlanManagementScreen() {
     }
 
     failedKeys.forEach((key) => {
-      productionPlanLogger.warn(`加载${String(key)}选项失败 (不影响其它选项)`);
+      productionPlanLogger.warn(`Failed to load ${String(key)} options (other options unaffected)`);
     });
   };
 
@@ -350,7 +355,7 @@ export default function ProductionPlanManagementScreen() {
     setStockLoading(true);
     setStockError(null);
     try {
-      productionPlanLogger.debug('加载产品对应的原料库存', { productTypeId });
+      productionPlanLogger.debug('Loading raw material stock for product', { productTypeId });
 
       const stockRes = await productionPlanApiClient.getAvailableStock({ productTypeId });
 
@@ -387,7 +392,7 @@ export default function ProductionPlanManagementScreen() {
             batchCount: batches.length,
           }]);
 
-          productionPlanLogger.info('原料库存加载成功', {
+          productionPlanLogger.info('Loaded raw material stock', {
             materialTypeName: materialType.name,
             batchCount: batches.length,
             totalAvailable,
@@ -399,12 +404,12 @@ export default function ProductionPlanManagementScreen() {
           setAvailableBatches([]);
           setAvailableStock([]);
           // 不再弹Alert，改为在UI中显示状态
-          productionPlanLogger.warn('该产品未配置转换率', { productTypeId });
+          productionPlanLogger.warn('Product conversion rate is missing', { productTypeId });
         }
       }
     } catch (error) {
-      productionPlanLogger.error('加载原料库存失败', error, { productTypeId });
-      setStockError(getErrorMsg(error) || '加载原料库存失败');
+      productionPlanLogger.error('Failed to load raw material stock', error, { productTypeId });
+      setStockError(getErrorMsg(error) || t('productionPlanMobile.stockFailed'));
       setMaterialTypeId('');
       setMaterialTypeName('');
       setAvailableBatches([]);
@@ -432,7 +437,7 @@ export default function ProductionPlanManagementScreen() {
         setConversionRate(estimateResult.data.conversionRate ?? null);
         setWastageRate(estimateResult.data.wastageRate ?? null);
 
-        productionPlanLogger.info('预估计算完成', {
+        productionPlanLogger.info('Estimate calculated', {
           plannedQuantity: estimateResult.data.plannedQuantity,
           conversionRate: `${estimateResult.data.conversionRate}%`,
           wastageRate: `${estimateResult.data.wastageRate}%`,
@@ -440,7 +445,7 @@ export default function ProductionPlanManagementScreen() {
         });
       }
     } catch (error) {
-      productionPlanLogger.error('预估计算失败', error, {
+      productionPlanLogger.error('Estimate calculation failed', error, {
         productTypeId: formData.productTypeId,
         plannedQuantity: formData.plannedQuantity,
       });
@@ -507,16 +512,16 @@ export default function ProductionPlanManagementScreen() {
       if (response.success) {
         const importResult = response.data;
         appAlert(
-          '导入完成',
-          `总计: ${importResult.totalCount} 条\n成功: ${importResult.successCount} 条\n失败: ${importResult.failureCount} 条`,
-          [{ text: '确定', onPress: () => loadPlans() }]
+          t('productionPlanMobile.importDone'),
+          t('productionPlanMobile.importTotals', { total: importResult.totalCount, success: importResult.successCount, failure: importResult.failureCount }),
+          [{ text: t('productionPlanMobile.confirm'), onPress: () => loadPlans() }]
         );
       } else {
-        appAlert('导入失败', response.message || '请检查文件格式');
+        showNotice(t('productionPlanMobile.importFailed'), response.message || t('productionPlanMobile.invalidFile'));
       }
     } catch (error) {
-      productionPlanLogger.error('Excel导入失败', error);
-      appAlert('导入失败', getErrorMsg(error) || '请检查文件格式');
+      productionPlanLogger.error('Excel import failed', error);
+      showNotice(t('productionPlanMobile.importFailed'), getErrorMsg(error) || t('productionPlanMobile.invalidFile'));
     } finally {
       setImportLoading(false);
     }
@@ -526,7 +531,7 @@ export default function ProductionPlanManagementScreen() {
   const handleAIChatCreate = () => {
     navigation.dispatch(CommonActions.navigate('FAAITab', {
       screen: 'AIChat',
-      params: { entityType: 'PRODUCTION_PLAN', initialMessage: '我要创建生产计划' },
+      params: { entityType: 'PRODUCTION_PLAN', initialMessage: t('productionPlanMobile.aiCreatePrompt', { lng: DEFAULT_LANGUAGE }) },
     }));
   };
 
@@ -537,11 +542,11 @@ export default function ProductionPlanManagementScreen() {
     if (!formData.productTypeId
       || (!isInventoryProduction && !formData.plannedQuantity)
       || ((!isInventoryProduction || isCustomerInventory) && !formData.customerId)) {
-      appAlert(t('common.hint', { defaultValue: '提示' }), t('productionPlan.validation.requiredFields'));
+      showNotice(t('productionPlanMobile.hint'), t('productionPlan.validation.requiredFields'));
       return;
     }
     if (formData.plannedQuantity && parseFloat(formData.plannedQuantity) <= 0) {
-      appAlert('提示', '计划产量必须大于 0；库存生产也可以留空，按实际报工。');
+      showNotice(t('productionPlanMobile.hint'), t('productionPlanMobile.positiveQuantity'));
       return;
     }
 
@@ -552,11 +557,11 @@ export default function ProductionPlanManagementScreen() {
         const shortage = estimatedUsage - totalSelected;
         const confirmed = await new Promise<boolean>(resolve => {
           appAlert(
-            '批次不足',
-            `选中批次共${totalSelected.toFixed(1)}kg，还需${shortage.toFixed(1)}kg。\n\n是否继续创建？`,
+            t('productionPlanMobile.batchShortage'),
+            t('productionPlanMobile.shortageConfirm', { selected: totalSelected.toFixed(1), shortage: shortage.toFixed(1) }),
             [
-              { text: '取消', onPress: () => resolve(false), style: 'cancel' },
-              { text: '继续创建', onPress: () => resolve(true) },
+              { text: t('productionPlanMobile.cancel'), onPress: () => resolve(false), style: 'cancel' },
+              { text: t('productionPlanMobile.continueCreate'), onPress: () => resolve(true) },
             ]
           );
         });
@@ -586,18 +591,20 @@ export default function ProductionPlanManagementScreen() {
       });
 
       if (response.success) {
-        appAlert('成功', `生产计划创建成功${selectedBatches.length > 0 ? `\n已预留${selectedBatches.length}个批次的库存` : ''}`);
+        showNotice(t('productionPlanMobile.success'), [t('productionPlanMobile.created'),
+          ...(selectedBatches.length > 0 ? [t('productionPlanMobile.reserved', { countValue: selectedBatches.length })] : []),
+        ].join('\n'));
         setModalVisible(false);
         loadPlans();
       }
     } catch (error) {
-      productionPlanLogger.error('创建生产计划失败', error, {
+      productionPlanLogger.error('Production plan creation failed', error, {
         productTypeId: formData.productTypeId,
         customerId: formData.customerId,
         plannedQuantity: formData.plannedQuantity,
         selectedBatchCount: selectedBatches.length,
       });
-      appAlert('错误', getErrorMsg(error) || '创建失败');
+      showNotice(t('productionPlanMobile.error'), getErrorMsg(error) || t('productionPlanMobile.createFailed'));
     }
   };
 
@@ -648,11 +655,12 @@ export default function ProductionPlanManagementScreen() {
     <View style={styles.container}>
       {/* Header */}
       <Appbar.Header>
-        <Appbar.BackAction onPress={() => navigation.goBack()} />
+        <Appbar.BackAction accessibilityLabel={t('productionPlanMobile.back')} onPress={() => navigation.goBack()} />
         <Appbar.Content title={t('productionPlan.title')} />
         {canCreatePlan && (
           <Appbar.Action
             icon="file-upload-outline"
+            accessibilityLabel={t('productionPlanMobile.importExcel')}
             onPress={handleImportExcel}
             disabled={importLoading}
           />
@@ -660,44 +668,58 @@ export default function ProductionPlanManagementScreen() {
         {canCreatePlan && (
           <Appbar.Action
             icon="robot-outline"
+            accessibilityLabel={t('productionPlanMobile.createWithAi')}
             onPress={handleAIChatCreate}
           />
         )}
-        <Appbar.Action icon="refresh" onPress={loadPlans} />
+        <Appbar.Action icon="refresh" accessibilityLabel={t('productionPlanMobile.refresh')} onPress={loadPlans} />
       </Appbar.Header>
 
       {/* 导入进度提示 */}
       {importLoading && (
         <View style={styles.importBanner}>
           <ActivityIndicator size="small" color="#1976D2" />
-          <Text style={styles.importBannerText}>正在导入Excel文件...</Text>
+          <Text style={styles.importBannerText}>{t('productionPlanMobile.importing')}</Text>
         </View>
       )}
 
       <ScrollView style={styles.content}>
         <Card style={styles.mobileBoundaryCard}>
           <Card.Content>
-            <Text style={styles.mobileBoundaryTitle}>移动端查看生产进度</Text>
+            <Text style={styles.mobileBoundaryTitle}>{t('productionPlanMobile.mobileTitle')}</Text>
             <Text style={styles.mobileBoundaryText}>
-              创建或调整生产计划、结单请使用 PC；现场操作员在各自任务中录入工序报工。
+              {t('productionPlanMobile.mobileHint')}
             </Text>
           </Card.Content>
         </Card>
 
         {/* Filter */}
         <Card style={styles.filterCard}>
-          <Card.Content>
-            <SegmentedButtons
-              value={filterStatus}
-              onValueChange={setFilterStatus}
-              buttons={[
-                { value: 'UNFINISHED', label: '未完成' },
+          <Card.Content style={styles.filterContent}>
+            <View style={styles.filterOptions} accessibilityRole="radiogroup">
+              {[
+                { value: 'UNFINISHED', label: t('productionPlanMobile.unfinished') },
                 { value: 'all', label: t('productionPlan.filter.all') },
                 { value: 'pending', label: t('productionPlan.filter.pending') },
                 { value: 'in_progress', label: t('productionPlan.filter.inProgress') },
                 { value: 'completed', label: t('productionPlan.filter.completed') },
-              ]}
-            />
+              ].map(({ value, label }) => {
+                const selected = filterStatus === value;
+                return (
+                  <TouchableRipple
+                    key={value}
+                    accessibilityRole="radio"
+                    accessibilityLabel={label}
+                    aria-checked={selected}
+                    onPress={() => setFilterStatus(value)}
+                    style={[styles.filterOption, selected && styles.selectedFilterOption]}
+                    borderless
+                  >
+                    <Text variant="labelLarge" style={selected && styles.selectedFilterLabel}>{label}</Text>
+                  </TouchableRipple>
+                );
+              })}
+            </View>
           </Card.Content>
         </Card>
 
@@ -792,7 +814,7 @@ export default function ProductionPlanManagementScreen() {
                       >
                         {plan.conversionRateConfigured
                           ? `${((plan.conversionRate ?? 0) * 100).toFixed(0)}%`
-                          : '未配置'}
+                          : t('productionPlanMobile.unconfigured')}
                       </Chip>
                       {/* 状态标签 */}
                       <Chip
@@ -817,7 +839,7 @@ export default function ProductionPlanManagementScreen() {
                   <View style={styles.infoRow}>
                     <List.Icon icon="package-variant" style={styles.icon} />
                     <View style={styles.infoContent}>
-                      <Text style={styles.infoLabel}>产品</Text>
+                      <Text style={styles.infoLabel}>{t('productionPlanMobile.product')}</Text>
                       <Text style={styles.infoValue}>
                         {plan.productName || plan.productType?.name || plan.productTypeId}
                       </Text>
@@ -827,9 +849,9 @@ export default function ProductionPlanManagementScreen() {
                   <View style={styles.infoRow}>
                     <List.Icon icon="store" style={styles.icon} />
                     <View style={styles.infoContent}>
-                      <Text style={styles.infoLabel}>客户</Text>
+                      <Text style={styles.infoLabel}>{t('productionPlanMobile.customer')}</Text>
                       <Text style={styles.infoValue}>
-                        {plan.sourceCustomerName || plan.customerName || plan.customer?.name || '未指定'}
+                        {plan.sourceCustomerName || plan.customerName || plan.customer?.name || t('productionPlanMobile.noCustomer')}
                       </Text>
                     </View>
                   </View>
@@ -837,7 +859,7 @@ export default function ProductionPlanManagementScreen() {
                   <View style={styles.infoRow}>
                     <List.Icon icon="calendar" style={styles.icon} />
                     <View style={styles.infoContent}>
-                      <Text style={styles.infoLabel}>创建日期</Text>
+                      <Text style={styles.infoLabel}>{t('productionPlanMobile.createdDate')}</Text>
                       <Text style={styles.infoValue}>
                         {plan.createdAt ? plan.createdAt.split('T')[0] : '-'}
                       </Text>
@@ -848,7 +870,7 @@ export default function ProductionPlanManagementScreen() {
                     <View style={styles.infoRow}>
                       <List.Icon icon="calendar-check" style={styles.icon} />
                       <View style={styles.infoContent}>
-                        <Text style={styles.infoLabel}>预计完成</Text>
+                        <Text style={styles.infoLabel}>{t('productionPlanMobile.expectedEnd')}</Text>
                         <Text style={[styles.infoValue, { color: '#4CAF50' }]}>
                           {plan.expectedCompletionDate}
                         </Text>
@@ -862,7 +884,7 @@ export default function ProductionPlanManagementScreen() {
                 {/* Quantities */}
                 <View style={styles.quantitiesRow}>
                   <View style={styles.quantityItem}>
-                    <Text style={styles.quantityLabel}>计划产量</Text>
+                    <Text style={styles.quantityLabel}>{t('productionPlanMobile.plannedQuantity')}</Text>
                     <Text style={styles.quantityValue}>
                       {plan.plannedQuantity}kg
                     </Text>
@@ -870,7 +892,7 @@ export default function ProductionPlanManagementScreen() {
 
                   {plan.estimatedMaterialUsage && (
                     <View style={styles.quantityItem}>
-                      <Text style={styles.quantityLabel}>预估原料</Text>
+                      <Text style={styles.quantityLabel}>{t('productionPlanMobile.estimatedMaterial')}</Text>
                       <Text style={styles.quantityValue}>
                         {plan.estimatedMaterialUsage}kg
                       </Text>
@@ -879,7 +901,7 @@ export default function ProductionPlanManagementScreen() {
 
                   {plan.actualQuantity && (
                     <View style={styles.quantityItem}>
-                      <Text style={styles.quantityLabel}>实际产量</Text>
+                      <Text style={styles.quantityLabel}>{t('productionPlanMobile.actualQuantity')}</Text>
                       <Text style={[styles.quantityValue, { color: '#4CAF50' }]}>
                         {plan.actualQuantity}kg
                       </Text>
@@ -900,7 +922,7 @@ export default function ProductionPlanManagementScreen() {
                           styles.matchingProgressTitle,
                           { color: plan.isFullyMatched ? '#4CAF50' : '#9C27B0' }
                         ]}>
-                          {plan.isFullyMatched ? '原料已完全匹配' : '等待原料入库'}
+                          {plan.isFullyMatched ? t('productionPlanMobile.materialMatched') : t('productionPlanMobile.awaitingMaterial')}
                         </Text>
                       </View>
                       <View style={styles.matchingProgressBar}>
@@ -913,7 +935,7 @@ export default function ProductionPlanManagementScreen() {
                       </View>
                       <View style={styles.matchingProgressDetails}>
                         <Text style={styles.matchingProgressText}>
-                          已分配: {plan.allocatedQuantity ?? 0}kg / {plan.plannedQuantity}kg
+                          {t('productionPlanMobile.allocated', { allocated: plan.allocatedQuantity ?? 0, planned: plan.plannedQuantity })}
                         </Text>
                         <Text style={[
                           styles.matchingProgressPercent,
@@ -941,7 +963,7 @@ export default function ProductionPlanManagementScreen() {
                           styles.matchingProgressTitle,
                           { color: materialAdvisory.hasWarning ? '#F44336' : '#4CAF50' },
                         ]}>
-                          {materialAdvisory.hasWarning ? '\u539f\u6599\u7f3a\u6599\u9884\u8b66' : '\u539f\u6599\u5e93\u5b58\u53c2\u8003'}
+                          {t(materialAdvisory.hasWarning ? 'productionPlanMobile.materialWarning' : 'productionPlanMobile.materialReference')}
                         </Text>
                       </View>
                       <Text style={styles.batchWarningHint}>
@@ -954,9 +976,9 @@ export default function ProductionPlanManagementScreen() {
                 {!isReadOnly && plan.status?.toLowerCase() === 'completed' && (
                   <Card style={styles.completedGuidanceCard} testID={`plan-completed-guidance-${plan.id}`}>
                     <Card.Content>
-                      <Text style={styles.completedGuidanceTitle}>生产已完成</Text>
+                      <Text style={styles.completedGuidanceTitle}>{t('productionPlanMobile.completed')}</Text>
                       <Text style={styles.completedGuidanceText}>
-                        发货请由销售订单创建发货单，再由仓库确认；这里不会直接登记出货。
+                        {t('productionPlanMobile.dispatchHint')}
                       </Text>
                     </Card.Content>
                   </Card>
@@ -967,7 +989,7 @@ export default function ProductionPlanManagementScreen() {
                   <Card style={styles.readOnlyCard}>
                     <Card.Content>
                       <Text style={styles.readOnlyText}>
-                        👁️ 平台管理员只读模式 - 无法修改数据
+                        {t('productionPlanMobile.adminReadOnly')}
                       </Text>
                     </Card.Content>
                   </Card>
@@ -989,11 +1011,11 @@ export default function ProductionPlanManagementScreen() {
           contentContainerStyle={styles.modalContent}
         >
           <ScrollView>
-            <Text style={styles.modalTitle}>创建生产计划</Text>
+            <Text style={styles.modalTitle}>{t('productionPlanMobile.create')}</Text>
 
             {/* 计划类型选择 */}
             <View style={styles.planTypeSection}>
-              <Text style={styles.sectionLabel}>计划类型</Text>
+              <Text style={styles.sectionLabel}>{t('productionPlanMobile.type')}</Text>
               <SegmentedButtons
                 value={formData.planType}
                 onValueChange={(value) =>
@@ -1002,12 +1024,12 @@ export default function ProductionPlanManagementScreen() {
                 buttons={[
                   {
                     value: 'FROM_INVENTORY',
-                    label: '基于库存',
+                    label: t('productionPlanMobile.inventoryBased'),
                     icon: 'package-variant-closed',
                   },
                   {
                     value: 'FUTURE',
-                    label: '未来计划',
+                    label: t('productionPlanMobile.future'),
                     icon: 'calendar-clock',
                   },
                 ]}
@@ -1015,14 +1037,14 @@ export default function ProductionPlanManagementScreen() {
               />
               <Text style={styles.planTypeHint}>
                 {formData.planType === 'FROM_INVENTORY'
-                  ? '根据当前可用库存创建计划，需选择原材料批次'
-                  : '预先规划的生产计划，可暂不指定具体批次'}
+                  ? t('productionPlanMobile.inventoryBasedHint')
+                  : t('productionPlanMobile.futureHint')}
               </Text>
             </View>
 
             {formData.planType === 'FROM_INVENTORY' && (
               <View style={styles.planTypeSection}>
-                <Text style={styles.sectionLabel}>库存归属 *</Text>
+                <Text style={styles.sectionLabel}>{t('productionPlanMobile.ownership')}</Text>
                 <SegmentedButtons
                   value={formData.inventoryOwnership}
                   onValueChange={(value) => setFormData({
@@ -1032,15 +1054,15 @@ export default function ProductionPlanManagementScreen() {
                     customerName: value === 'COMPANY_OWNED' ? '' : formData.customerName,
                   })}
                   buttons={[
-                    { value: 'COMPANY_OWNED', label: '公司库存', icon: 'warehouse' },
-                    { value: 'CUSTOMER_OWNED', label: '客户专属库存', icon: 'account-lock' },
+                    { value: 'COMPANY_OWNED', label: t('productionPlanMobile.companyOwned'), icon: 'warehouse' },
+                    { value: 'CUSTOMER_OWNED', label: t('productionPlanMobile.customerOwned'), icon: 'account-lock' },
                   ]}
                   style={styles.planTypeButtons}
                 />
                 <Text style={styles.planTypeHint}>
                   {formData.inventoryOwnership === 'CUSTOMER_OWNED'
-                    ? '只会领用所选客户尚未绑定销售订单的原料，产出的成品也归该客户。'
-                    : '沿用现有公司库存生产，不需要选择客户。'}
+                    ? t('productionPlanMobile.customerOwnedHint')
+                    : t('productionPlanMobile.companyOwnedHint')}
                 </Text>
               </View>
             )}
@@ -1056,19 +1078,19 @@ export default function ProductionPlanManagementScreen() {
                   productTypeCode: code,
                 });
               }}
-              label="产品类型(SKU)"
-              placeholder="选择产品SKU"
+              label={t('productionPlanMobile.sku')}
+              placeholder={t('productionPlanMobile.chooseSku')}
             />
 
             {/* Planned Quantity */}
             <TextInput
-              label={formData.planType === 'FROM_INVENTORY' ? '计划产量 (kg，可选)' : '计划产量 (kg) *'}
+              label={formData.planType === 'FROM_INVENTORY' ? t('productionPlanMobile.optionalQuantity') : t('productionPlanMobile.requiredQuantity')}
               value={formData.plannedQuantity}
               onChangeText={(text) => setFormData({ ...formData, plannedQuantity: text })}
               mode="outlined"
               style={styles.input}
               keyboardType="decimal-pad"
-              placeholder="例如: 100"
+              placeholder={t('productionPlanMobile.quantityExample')}
             />
 
             {/* Date Fields —— 2026-08-26 改成滚轮选, 不再手打
@@ -1078,12 +1100,12 @@ export default function ProductionPlanManagementScreen() {
                 <TouchableOpacity
                   onPress={() => setDatePickerField('plannedDate')}
                   accessibilityRole="button"
-                  accessibilityLabel="选择计划日期"
+                  accessibilityLabel={t('productionPlanMobile.chooseDate')}
                   testID="plan-planned-date-picker"
                 >
                   <View pointerEvents="none">
                     <TextInput
-                      label="计划日期"
+                      label={t('productionPlanMobile.date')}
                       value={formData.plannedDate}
                       mode="outlined"
                       editable={false}
@@ -1097,12 +1119,12 @@ export default function ProductionPlanManagementScreen() {
                 <TouchableOpacity
                   onPress={() => setDatePickerField('expectedCompletionDate')}
                   accessibilityRole="button"
-                  accessibilityLabel="选择预计完成日期"
+                  accessibilityLabel={t('productionPlanMobile.chooseEndDate')}
                   testID="plan-expected-completion-date-picker"
                 >
                   <View pointerEvents="none">
                     <TextInput
-                      label="预计完成"
+                      label={t('productionPlanMobile.expectedEnd')}
                       value={formData.expectedCompletionDate}
                       mode="outlined"
                       editable={false}
@@ -1114,7 +1136,7 @@ export default function ProductionPlanManagementScreen() {
               </View>
             </View>
             <Text style={styles.dateHint}>
-              💡 预计完成日期默认为计划日期+1天，点一下可改
+              {t('productionPlanMobile.endDateHint')}
             </Text>
 
             {/* Estimated Material Usage */}
@@ -1124,9 +1146,9 @@ export default function ProductionPlanManagementScreen() {
                   <View style={styles.estimateRow}>
                     <List.Icon icon="calculator" color="#FF9800" />
                     <View style={styles.estimateContent}>
-                      <Text style={styles.estimateLabel}>预估原料用量</Text>
+                      <Text style={styles.estimateLabel}>{t('productionPlanMobile.estimatedUsage')}</Text>
                       <Text style={styles.estimateValue}>
-                        约 {estimatedUsage.toFixed(1)} kg
+                        {t('productionPlanMobile.approxQuantity', { quantity: estimatedUsage.toFixed(1) })}
                       </Text>
                     </View>
                   </View>
@@ -1138,12 +1160,12 @@ export default function ProductionPlanManagementScreen() {
             {availableStock.length > 0 && (
               <Card style={styles.stockCard}>
                 <Card.Content>
-                  <Text style={styles.stockTitle}>当前可用库存</Text>
+                  <Text style={styles.stockTitle}>{t('productionPlanMobile.availableStock')}</Text>
                   {availableStock.map((stock, index) => (
                     <View key={index} style={styles.stockRow}>
                       <Text style={styles.stockCategory}>{stock.category}</Text>
                       <Text style={styles.stockValue}>
-                        {stock.available}kg ({stock.batchCount}批次)
+                        {t('productionPlanMobile.availableBatchCount', { quantity: stock.available, batches: stock.batchCount })}
                       </Text>
                     </View>
                   ))}
@@ -1163,43 +1185,43 @@ export default function ProductionPlanManagementScreen() {
                     customerName: name,
                   });
                 }}
-                label={formData.planType === 'FROM_INVENTORY' ? '归属客户 *' : '目标商家(客户)'}
-                placeholder="选择客户"
+                label={formData.planType === 'FROM_INVENTORY' ? t('productionPlanMobile.ownerCustomer') : t('productionPlanMobile.targetCustomer')}
+                placeholder={t('productionPlanMobile.chooseCustomer')}
               />
             )}
 
             {/* AI建议字段: 生产线 / 预估工人数 / 主管 */}
             <Card style={styles.aiSuggestionCard}>
               <Card.Content>
-                <Text style={styles.aiSuggestionTitle}>生产安排 (可选)</Text>
+                <Text style={styles.aiSuggestionTitle}>{t('productionPlanMobile.arrangement')}</Text>
 
                 <TextInput
-                  label="建议生产线ID"
+                  label={t('productionPlanMobile.lineId')}
                   value={formData.suggestedProductionLineId}
                   onChangeText={(text) => setFormData({ ...formData, suggestedProductionLineId: text })}
                   mode="outlined"
                   style={styles.input}
-                  placeholder="例如: LINE-01"
+                  placeholder={t('productionPlanMobile.lineExample')}
                 />
 
                 <TextInput
-                  label="预估所需工人数"
+                  label={t('productionPlanMobile.headcount')}
                   value={formData.estimatedWorkers}
                   onChangeText={(text) => setFormData({ ...formData, estimatedWorkers: text })}
                   mode="outlined"
                   style={styles.input}
                   keyboardType="number-pad"
-                  placeholder="例如: 8"
+                  placeholder={t('productionPlanMobile.headcountExample')}
                 />
 
                 <TextInput
-                  label="指定主管ID"
+                  label={t('productionPlanMobile.supervisorId')}
                   value={formData.assignedSupervisorId}
                   onChangeText={(text) => setFormData({ ...formData, assignedSupervisorId: text })}
                   mode="outlined"
                   style={styles.input}
                   keyboardType="number-pad"
-                  placeholder="例如: 15"
+                  placeholder={t('productionPlanMobile.supervisorExample')}
                 />
               </Card.Content>
             </Card>
@@ -1209,13 +1231,13 @@ export default function ProductionPlanManagementScreen() {
               && formData.inventoryOwnership === 'COMPANY_OWNED' ? (
             <Card style={styles.batchSectionCard}>
               <Card.Content>
-                <Text style={styles.batchSectionTitle}>原材料批次</Text>
+                <Text style={styles.batchSectionTitle}>{t('productionPlanMobile.materialBatches')}</Text>
 
                 {/* 状态1: 加载中 */}
                 {stockLoading && (
                   <View style={styles.batchStatusRow}>
                     <ActivityIndicator size="small" color="#1976D2" />
-                    <Text style={styles.batchStatusText}>加载库存中...</Text>
+                    <Text style={styles.batchStatusText}>{t('productionPlanMobile.loadingStock')}</Text>
                   </View>
                 )}
 
@@ -1231,7 +1253,7 @@ export default function ProductionPlanManagementScreen() {
                 {!stockLoading && !stockError && !formData.productTypeId && (
                   <View style={styles.batchStatusRow}>
                     <List.Icon icon="information-outline" color="#9E9E9E" />
-                    <Text style={styles.batchHintText}>请先选择产品类型</Text>
+                    <Text style={styles.batchHintText}>{t('productionPlanMobile.chooseProductFirst')}</Text>
                   </View>
                 )}
 
@@ -1241,9 +1263,9 @@ export default function ProductionPlanManagementScreen() {
                     <View style={styles.batchWarningRow}>
                       <List.Icon icon="alert-circle-outline" color="#FF9800" />
                       <View style={styles.batchWarningTextContainer}>
-                        <Text style={styles.batchWarningTitle}>未配置转换率</Text>
+                        <Text style={styles.batchWarningTitle}>{t('productionPlanMobile.missingConversion')}</Text>
                         <Text style={styles.batchWarningHint}>
-                          请先在转换率管理中配置该产品的转换率
+                          {t('productionPlanMobile.conversionHint')}
                         </Text>
                       </View>
                     </View>
@@ -1266,7 +1288,7 @@ export default function ProductionPlanManagementScreen() {
                       }}
                       style={styles.configButton}
                     >
-                      去配置
+                      {t('productionPlanMobile.configure')}
                     </Button>
                   </View>
                 )}
@@ -1277,10 +1299,10 @@ export default function ProductionPlanManagementScreen() {
                     <List.Icon icon="alert" color="#F44336" />
                     <View>
                       <Text style={styles.batchWarningTitle}>
-                        无可用{materialTypeName}库存
+                        {t('productionPlanMobile.outOfStock', { material: materialTypeName })}
                       </Text>
                       <Text style={styles.batchWarningHint}>
-                        请先入库{materialTypeName}原料
+                        {t('productionPlanMobile.receiveFirst', { material: materialTypeName })}
                       </Text>
                     </View>
                   </View>
@@ -1290,7 +1312,7 @@ export default function ProductionPlanManagementScreen() {
                 {!stockLoading && !stockError && materialTypeId && availableBatches.length > 0 && !estimatedUsage && (
                   <View style={styles.batchStatusRow}>
                     <List.Icon icon="calculator-variant-outline" color="#1976D2" />
-                    <Text style={styles.batchHintText}>请输入计划产量以计算所需原料</Text>
+                    <Text style={styles.batchHintText}>{t('productionPlanMobile.enterQuantity')}</Text>
                   </View>
                 )}
 
@@ -1309,9 +1331,9 @@ export default function ProductionPlanManagementScreen() {
             ) : formData.planType === 'FROM_INVENTORY' ? (
               <Card style={styles.batchSectionCard}>
                 <Card.Content>
-                  <Text style={styles.batchSectionTitle}>客户专属原料</Text>
+                  <Text style={styles.batchSectionTitle}>{t('productionPlanMobile.customerMaterial')}</Text>
                   <Text style={styles.planTypeHint}>
-                    系统提交时会按归属客户自动校验，只允许选择该客户且尚未绑定销售订单的可用批次。
+                    {t('productionPlanMobile.customerMaterialHint')}
                   </Text>
                 </Card.Content>
               </Card>
@@ -1322,10 +1344,9 @@ export default function ProductionPlanManagementScreen() {
                   <View style={styles.futurePlanInfoRow}>
                     <List.Icon icon="calendar-clock" color="#9C27B0" />
                     <View style={styles.futurePlanInfoContent}>
-                      <Text style={styles.futurePlanInfoTitle}>自动匹配原料</Text>
+                      <Text style={styles.futurePlanInfoTitle}>{t('productionPlanMobile.autoMatchTitle')}</Text>
                       <Text style={styles.futurePlanInfoText}>
-                        未来计划创建后，当新原料入库时系统将自动匹配到此计划。
-                        您可以在计划列表中查看匹配进度。
+                        {t('productionPlanMobile.autoMatchHint')}
                       </Text>
                     </View>
                   </View>
@@ -1335,14 +1356,14 @@ export default function ProductionPlanManagementScreen() {
 
             {/* Notes */}
             <TextInput
-              label="备注"
+              label={t('productionPlanMobile.notes')}
               value={formData.notes}
               onChangeText={(text) => setFormData({ ...formData, notes: text })}
               mode="outlined"
               style={styles.input}
               multiline
               numberOfLines={3}
-              placeholder="可选填写生产计划备注"
+              placeholder={t('productionPlanMobile.notesPlaceholder')}
             />
 
             <View style={styles.modalActions}>
@@ -1351,14 +1372,14 @@ export default function ProductionPlanManagementScreen() {
                 onPress={() => setModalVisible(false)}
                 style={styles.modalButton}
               >
-                取消
+                {t('productionPlanMobile.cancel')}
               </Button>
               <Button
                 mode="contained"
                 onPress={handleSave}
                 style={styles.modalButton}
               >
-                创建计划
+                {t('productionPlanMobile.createButton')}
               </Button>
             </View>
           </ScrollView>
@@ -1371,7 +1392,7 @@ export default function ProductionPlanManagementScreen() {
           icon="plus"
           style={styles.fab}
           onPress={handleAdd}
-          label="创建生产计划"
+          label={t('productionPlanMobile.create')}
         />
       )}
 
@@ -1379,7 +1400,7 @@ export default function ProductionPlanManagementScreen() {
       {isReadOnly && (
         <Card style={[styles.fab, styles.readOnlyFab]}>
           <Card.Content style={styles.readOnlyFabContent}>
-            <Text style={styles.readOnlyFabText}>👁️ 只读模式</Text>
+            <Text style={styles.readOnlyFabText}>{t('productionPlanMobile.readOnly')}</Text>
           </Card.Content>
         </Card>
       )}
@@ -1391,7 +1412,7 @@ export default function ProductionPlanManagementScreen() {
         <Portal>
           <Dialog visible onDismiss={() => setDatePickerField(null)}>
             <Dialog.Title>
-              {datePickerField === 'plannedDate' ? '选择计划日期' : '选择预计完成日期'}
+              {datePickerField === 'plannedDate' ? t('productionPlanMobile.chooseDate') : t('productionPlanMobile.chooseEndDate')}
             </Dialog.Title>
             <Dialog.Content>
               <DateTimePicker
@@ -1404,7 +1425,7 @@ export default function ProductionPlanManagementScreen() {
               />
             </Dialog.Content>
             <Dialog.Actions>
-              <Button onPress={() => setDatePickerField(null)}>完成</Button>
+              <Button onPress={() => setDatePickerField(null)}>{t('productionPlanMobile.done')}</Button>
             </Dialog.Actions>
           </Dialog>
         </Portal>
@@ -1440,6 +1461,21 @@ const styles = StyleSheet.create({
     marginTop: 16,
     color: '#666',
   },
+  filterOptions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  filterContent: { paddingHorizontal: 12 },
+  filterOption: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 44,
+    minWidth: 44,
+    maxWidth: '100%',
+    paddingHorizontal: 6,
+    borderWidth: 1,
+    borderColor: '#79747E',
+    borderRadius: 12,
+  },
+  selectedFilterOption: { backgroundColor: '#E3F2FD', borderColor: '#1976D2' },
+  selectedFilterLabel: { color: '#0D47A1' },
   filterCard: {
     margin: 16,
     marginBottom: 8,

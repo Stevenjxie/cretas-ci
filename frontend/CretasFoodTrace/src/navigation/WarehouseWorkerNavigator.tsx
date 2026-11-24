@@ -1,4 +1,5 @@
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Icon } from 'react-native-paper';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -23,12 +24,13 @@ const RootStack = createNativeStackNavigator();
  * 入口在收货/发货/库存三个首屏底部 (FrontlineAIEntry); AIChat 只在一线 AI 入口开关打开时注册。
  */
 export default function WarehouseWorkerNavigator() {
+  const { t } = useTranslation('home');
   const aiEntryEnabled = useFrontlineAIEntryEnabled();
   return (
     <RootStack.Navigator screenLayout={screenErrorBoundary} screenOptions={{ headerShown: false }}>
       <RootStack.Screen name="WarehouseWorkerMain" component={WarehouseWorkerTabNavigator} />
       {aiEntryEnabled && (
-        <RootStack.Screen name="AIChat" component={AIChatScreen} options={{ headerShown: true, title: 'AI 助手' }} />
+        <RootStack.Screen name="AIChat" component={AIChatScreen} options={{ headerShown: true, title: t('frontlineNavigation.assistant') }} />
       )}
     </RootStack.Navigator>
   );
@@ -36,6 +38,7 @@ export default function WarehouseWorkerNavigator() {
 
 /** 仓库员直接进入收货、发货和库存任务，不开放主管首页、分析、预警治理或管理型个人中心。 */
 function WarehouseWorkerTabNavigator() {
+  const { t } = useTranslation('home');
   const todoEntry = useMyTodoEntry();
   const insets = useSafeAreaInsets();
   const { isScreenEnabled } = useFactoryFeatureStore();
@@ -53,26 +56,26 @@ function WarehouseWorkerTabNavigator() {
         <Tab.Screen
           name="WarehouseWorkerInboundTab"
           component={WHInboundStackNavigator}
-          options={{ title: '收货', tabBarIcon: ({ color, size }) => <Icon source="package-down" color={color} size={size} /> }}
+          options={{ title: t('frontlineNavigation.receiving'), tabBarIcon: ({ color, size }) => <Icon source="package-down" color={color} size={size} /> }}
         />
       )}
       {isScreenEnabled('OutboundManagement') && (
         <Tab.Screen
           name="WarehouseWorkerOutboundTab"
           component={WHOutboundStackNavigator}
-          options={{ title: '发货', tabBarIcon: ({ color, size }) => <Icon source="package-up" color={color} size={size} /> }}
+          options={{ title: t('frontlineNavigation.shipping'), tabBarIcon: ({ color, size }) => <Icon source="package-up" color={color} size={size} /> }}
         />
       )}
       <Tab.Screen
         name="WarehouseWorkerInventoryTab"
         component={WHInventoryStackNavigator}
-        options={{ title: '库存', tabBarIcon: ({ color, size }) => <Icon source="warehouse" color={color} size={size} /> }}
+        options={{ title: t('frontlineNavigation.inventory'), tabBarIcon: ({ color, size }) => <Icon source="warehouse" color={color} size={size} /> }}
       />
-      {todoTabScreen(Tab, todoEntry, 'warehouse-worker-tab-oa-todo')}
+      {todoTabScreen(Tab, todoEntry, 'warehouse-worker-tab-oa-todo', t('frontlineNavigation.todo'))}
       <Tab.Screen
         name="WarehouseWorkerProfileTab"
         component={MobileAccountScreen}
-        options={{ title: '我的', tabBarIcon: ({ color, size }) => <Icon source="account-outline" color={color} size={size} /> }}
+        options={{ title: t('frontlineNavigation.profile'), tabBarIcon: ({ color, size }) => <Icon source="account-outline" color={color} size={size} /> }}
       />
     </Tab.Navigator>
   );

@@ -282,6 +282,15 @@
     "yieldOperator": "报工员",
     "warehouseWorker": "仓库员"
   },
+  "frontlineNavigation": {
+    "todo": "待办",
+    "process": "工序",
+    "profile": "我的",
+    "receiving": "收货",
+    "shipping": "发货",
+    "inventory": "库存",
+    "assistant": "AI 助手"
+  },
   "todayBatches": {
     "title": "今日批次",
     "batchUnit": "批",

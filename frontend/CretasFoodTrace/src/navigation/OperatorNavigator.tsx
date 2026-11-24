@@ -1,4 +1,5 @@
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { Icon } from 'react-native-paper';
@@ -40,6 +41,7 @@ function OperatorReportStackNavigator() {
  * 考勤、报工、工作、个人中心 四个tab
  */
 function OperatorTabNavigator() {
+  const { t } = useTranslation('home');
   const todoEntry = useMyTodoEntry();
   // C1: Use safe-area insets so the tab bar clears Android gesture navigation bar.
   // insets.bottom is 0 on devices with hardware buttons; positive on gesture-nav devices.
@@ -73,7 +75,7 @@ function OperatorTabNavigator() {
         component={OperatorReportStackNavigator}
         options={{
           tabBarButtonTestID: 'operator-tab-report',
-          title: '工序',
+          title: t('frontlineNavigation.process'),
           tabBarIcon: ({ color, size }) => (
             <Icon source="format-list-checks" size={size} color={color} />
           ),
@@ -81,13 +83,13 @@ function OperatorTabNavigator() {
       />
 
       {/* 个人中心Tab - 账号信息、退出登录 */}
-      {todoTabScreen(Tab, todoEntry, 'operator-tab-oa-todo')}
+      {todoTabScreen(Tab, todoEntry, 'operator-tab-oa-todo', t('frontlineNavigation.todo'))}
       <Tab.Screen
         name="OperatorProfileTab"
         component={ProfileStackNavigator}
         options={{
           tabBarButtonTestID: 'operator-tab-profile',
-          title: '我的',
+          title: t('frontlineNavigation.profile'),
           tabBarIcon: ({ color, size }) => (
             <Icon source="account-outline" size={size} color={color} />
           ),
@@ -102,12 +104,13 @@ function OperatorTabNavigator() {
  * AIChat 只在一线 AI 入口开关打开时注册 —— 熔断后首页按钮消失, 路由也不存在。
  */
 export function OperatorNavigator() {
+  const { t } = useTranslation('home');
   const aiEntryEnabled = useFrontlineAIEntryEnabled();
   return (
     <RootStack.Navigator screenLayout={screenErrorBoundary} screenOptions={{ headerShown: false }}>
       <RootStack.Screen name="OperatorMain" component={OperatorTabNavigator} />
       {aiEntryEnabled && (
-        <RootStack.Screen name="AIChat" component={AIChatScreen} options={{ headerShown: true, title: 'AI 助手' }} />
+        <RootStack.Screen name="AIChat" component={AIChatScreen} options={{ headerShown: true, title: t('frontlineNavigation.assistant') }} />
       )}
     </RootStack.Navigator>
   );

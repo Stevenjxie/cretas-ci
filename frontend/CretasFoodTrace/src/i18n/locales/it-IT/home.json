@@ -286,6 +286,15 @@
     "yieldOperator": "Addetto alla registrazione della produzione",
     "warehouseWorker": "Magazziniere"
   },
+  "frontlineNavigation": {
+    "todo": "Da fare",
+    "process": "Fasi",
+    "profile": "Profilo",
+    "receiving": "Ricezione",
+    "shipping": "Spedizione",
+    "inventory": "Scorte",
+    "assistant": "Assistente AI"
+  },
   "todayBatches": {
     "title": "Lotti di oggi",
     "batchUnit": "lotti",

@@ -5,6 +5,7 @@
  * 「发起召回」按 quality:read_write 显示 (后端同一门槛), ⛔ 不按岗位名。
  */
 import React, { useCallback, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { RefreshControl, ScrollView, Text, View } from 'react-native';
 import { Button, TouchableRipple } from 'react-native-paper';
 import { Ionicons } from '@expo/vector-icons';
@@ -14,7 +15,6 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import {
   isRecallClosed,
   qualityRecallAPI,
-  recallStatusText,
   type FactoryRecallSummary,
 } from '../../services/api/qualityRecallApiClient';
 import { useAuthStore } from '../../store/authStore';
@@ -27,6 +27,7 @@ import { EmptyBlock, ErrorBlock, LoadingBlock, shared } from './qualityClosureSh
 type Nav = NativeStackNavigationProp<QualityInspectorStackParamList>;
 
 export default function QIRecallScreen() {
+  const { t } = useTranslation('quality');
   const navigation = useNavigation<Nav>();
   const user = useAuthStore((s) => s.user);
   const factoryId = getFactoryId();
@@ -39,7 +40,7 @@ export default function QIRecallScreen() {
 
   const load = useCallback(async (mode: 'initial' | 'refresh' = 'initial') => {
     if (!factoryId) {
-      setError('读不到当前工厂，请退出后重新登录');
+      setError(t('recallWork.factoryMissing'));
       setLoading(false);
       return;
     }
@@ -48,12 +49,12 @@ export default function QIRecallScreen() {
       setRows(await qualityRecallAPI.list(factoryId));
       setError('');
     } catch (e) {
-      setError(getErrorMsg(e) || '召回记录读取失败');
+      setError(getErrorMsg(e) || t('recallWork.listFailed'));
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [factoryId]);
+  }, [factoryId, t]);
 
   useFocusEffect(useCallback(() => { void load(); }, [load]));
 
@@ -79,15 +80,15 @@ export default function QIRecallScreen() {
           onPress={() => navigation.navigate('QIRecallCreate')}
           testID="qi-recall-create"
         >
-          发起召回
+          {t('recallWork.create')}
         </Button>
       )}
 
-      {loading ? <LoadingBlock /> : error ? <ErrorBlock message={error} onRetry={() => { void load(); }} />
+      {loading ? <LoadingBlock text={t('recallWork.loading')} /> : error ? <ErrorBlock retryLabel={t('recallWork.retry')} retryHint={t('recallWork.retryHint')} message={error} onRetry={() => { void load(); }} />
         : sorted.length === 0 ? (
           <EmptyBlock
-            text="还没有召回记录"
-            hint={canWrite ? '发现已出货批次有问题时，点上方「发起召回」。' : '有召回时会在这里显示进度。'}
+            text={t('recallWork.empty')}
+            hint={canWrite ? t('recallWork.emptyWriteHint') : t('recallWork.emptyReadHint')}
           />
         ) : sorted.map((row) => {
           const closed = isRecallClosed(row.status);
@@ -97,21 +98,21 @@ export default function QIRecallScreen() {
               style={shared.card}
               onPress={() => navigation.navigate('QIRecallDetail', { recallId: String(row.id) })}
               accessibilityRole="button"
-              accessibilityLabel={`召回 ${row.eventCode} ${row.batchNumber}`}
+              accessibilityLabel={t('recallWork.rowLabel', { code: row.eventCode, batch: row.batchNumber })}
               testID={`qi-recall-row-${row.id}`}
             >
               <View>
                 <View style={shared.titleRow}>
                   <Text style={[shared.cardTitle, shared.titleInRow]} numberOfLines={2}>{row.batchNumber}</Text>
                   <View style={[shared.tag, shared.tagInRow, { backgroundColor: closed ? '#EDF7EE' : '#FFF1E6' }]}>
-                    <Text style={[shared.tagText, { color: closed ? '#1B8A3A' : '#C05621' }]}>{recallStatusText(row.status)}</Text>
+                    <Text style={[shared.tagText, { color: closed ? '#1B8A3A' : '#C05621' }]}>{t('recallStatus.' + (row.status || 'unknown').toUpperCase(), { defaultValue: row.status?.toUpperCase() || t('recallStatus.unknown') })}</Text>
                   </View>
                 </View>
-                <Text style={shared.cardSub}>{row.productName} · 召回单 {row.eventCode}</Text>
-                <Text style={shared.cardSub} numberOfLines={2}>原因：{row.reason}</Text>
+                <Text style={shared.cardSub}>{t('recallWork.record', { product: row.productName, code: row.eventCode })}</Text>
+                <Text style={shared.cardSub} numberOfLines={2}>{t('recallWork.reason', { reason: row.reason })}</Text>
                 {row.trace?.reason && <Text style={shared.note}>{row.trace.reason}</Text>}
                 <View style={[shared.row, { marginTop: 8 }]}>
-                  <Text style={{ color: QI_COLORS.primary, fontWeight: '700', fontSize: 15 }}>{closed ? '查看' : '查看处理进度'}</Text>
+                  <Text style={{ color: QI_COLORS.primary, fontWeight: '700', fontSize: 15 }}>{closed ? t('recallWork.view') : t('recallWork.progress')}</Text>
                   <Ionicons name="chevron-forward" size={18} color={QI_COLORS.primary} />
                 </View>
               </View>
