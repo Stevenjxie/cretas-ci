@@ -40,13 +40,13 @@ public class OperatingReportExporter {
     /** 正文第一行 (# 标题) 之后到第一个 ## 之前的行 (期间 / 取数时间) 归入标题块。 */
     static List<Block> parse(String markdown) {
         List<Block> blocks = new ArrayList<>();
-        Block current = new Block("经营分析报告", new ArrayList<>());
+        Block current = new Block("", new ArrayList<>());
         blocks.add(current);
         for (String raw : markdown.split("\\R")) {
             String line = unescape(raw.strip());
             if (line.isEmpty()) continue;
             if (line.startsWith("## ")) { current = new Block(line.substring(3).strip(), new ArrayList<>()); blocks.add(current); }
-            else if (line.startsWith("# ")) current.lines().isEmpty();
+            else if (line.startsWith("# ")) continue;
             else if (line.startsWith("- ")) current.lines().add("• " + line.substring(2).strip());
             else current.lines().add(line);
         }
@@ -57,6 +57,10 @@ public class OperatingReportExporter {
     private static String unescape(String text) { return text.replace("\\#", "#").replace("&lt;", "<").replace("&gt;", ">"); }
 
     public byte[] pdf(String markdown, String title) {
+        return pdf(markdown, title, com.cretas.aims.i18n.RequestLocaleContext.currentLanguage());
+    }
+
+    public byte[] pdf(String markdown, String title, String language) {
         try {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             Document document = new Document(PageSize.A4, 48, 48, 54, 54);
@@ -94,11 +98,15 @@ public class OperatingReportExporter {
             document.close();
             return out.toByteArray();
         } catch (Exception exception) {
-            throw new IllegalStateException("经营报告 PDF 生成失败", exception);
+            throw new IllegalStateException(OperatingReportOutputText.message(language, "exportError"), exception);
         }
     }
 
     public byte[] pptx(String markdown, String title) {
+        return pptx(markdown, title, com.cretas.aims.i18n.RequestLocaleContext.currentLanguage());
+    }
+
+    public byte[] pptx(String markdown, String title, String language) {
         try (XMLSlideShow show = new XMLSlideShow(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             show.setPageSize(new java.awt.Dimension(960, 540));
             boolean first = true;
@@ -114,7 +122,7 @@ public class OperatingReportExporter {
                 int pages = (lines.size() + MAX_BULLETS_PER_SLIDE - 1) / MAX_BULLETS_PER_SLIDE;
                 for (int page = 0; page < pages; page++) {
                     XSLFSlide slide = show.createSlide();
-                    String heading = pages > 1 ? block.heading() + "（" + (page + 1) + "/" + pages + "）" : block.heading();
+                    String heading = pages > 1 ? OperatingReportOutputText.message(language, "page", block.heading(), page + 1, pages) : block.heading();
                     textBox(slide, new Rectangle(40, 24, 880, 56), heading, 26, true, new Color(0x1F, 0x3A, 0x5F));
                     List<String> part = lines.subList(page * MAX_BULLETS_PER_SLIDE, Math.min(lines.size(), (page + 1) * MAX_BULLETS_PER_SLIDE));
                     textBox(slide, new Rectangle(40, 92, 880, 420), String.join("\n", part), 15, false, Color.BLACK);
@@ -123,7 +131,7 @@ public class OperatingReportExporter {
             show.write(out);
             return out.toByteArray();
         } catch (Exception exception) {
-            throw new IllegalStateException("经营报告 PPT 生成失败", exception);
+            throw new IllegalStateException(OperatingReportOutputText.message(language, "exportError"), exception);
         }
     }
 

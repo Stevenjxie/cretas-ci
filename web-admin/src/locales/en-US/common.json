@@ -254,6 +254,7 @@
   "common.operatingReport.exportPpt": "Export PPT",
   "common.operatingReport.download": "Download text (.md)",
   "common.operatingReport.close": "Close",
+  "common.operatingReport.exportInvalidFile": "The export response did not contain a file.",
   "common.operatingReport.filename": "Business report",
   "common.operatingReport.viewFull": "Open to read the full report",
   "common.operatingReport.loadFailed": "Could not load the report. Try again.",

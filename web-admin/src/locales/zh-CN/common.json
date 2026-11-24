@@ -254,6 +254,7 @@
   "common.operatingReport.exportPpt": "导出 PPT",
   "common.operatingReport.download": "下载文本（.md）",
   "common.operatingReport.close": "关闭",
+  "common.operatingReport.exportInvalidFile": "导出响应不是文件。",
   "common.operatingReport.filename": "经营报告",
   "common.operatingReport.viewFull": "打开查看全文",
   "common.operatingReport.loadFailed": "报告加载失败，请重试。",

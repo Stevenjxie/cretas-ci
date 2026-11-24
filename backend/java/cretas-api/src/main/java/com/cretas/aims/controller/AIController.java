@@ -1,5 +1,7 @@
 package com.cretas.aims.controller;
 
+import static com.cretas.aims.service.reports.OperatingReportOutputText.message;
+
 import com.cretas.aims.dto.AIRequestDTO;
 import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.config.RequireRole;
@@ -484,16 +486,26 @@ public class AIController {
             @RequestParam(defaultValue = "pdf") String format, HttpServletRequest httpRequest) {
         boolean prices = canViewReportPrices(factoryId, httpRequest);
         MobileDTO.AICostAnalysisResponse detail = aiEnterpriseService.getReportDetail(factoryId, reportId, prices);
-        if (!Boolean.TRUE.equals(detail.getSuccess())) throw new BusinessException(409, "生成失败的报告不能导出").withHint("请回到报告列表重新生成报告，生成成功后再导出");
+        String language = com.cretas.aims.i18n.SupportedLocale.factoryDefault(detail.getOutputLocale());
+        if (!Boolean.TRUE.equals(detail.getSuccess())) {
+            throw new BusinessException(409, message(language, "exportFailed"))
+                    .withHint(message(language, "exportFailedHint"));
+        }
         String text = prices && detail.getReportAnalysis() != null ? detail.getReportAnalysis() : detail.getAnalysis();
-        if (text == null || text.isBlank()) throw new BusinessException(409, "报告没有可导出的内容").withHint("请重新生成报告后再导出；仍为空请联系管理员检查取数");
+        if (text == null || text.isBlank()) {
+            throw new BusinessException(409, message(language, "exportEmpty"))
+                    .withHint(message(language, "exportEmptyHint"));
+        }
         String fmt = format == null ? "" : format.toLowerCase(java.util.Locale.ROOT);
+        String title = message(language, "title");
         byte[] bytes; String type;
-        if ("pdf".equals(fmt)) { bytes = operatingReportExporter.pdf(text, "经营分析报告"); type = com.cretas.aims.service.reports.OperatingReportExporter.PDF; }
-        else if ("pptx".equals(fmt)) { bytes = operatingReportExporter.pptx(text, "经营分析报告"); type = com.cretas.aims.service.reports.OperatingReportExporter.PPTX; }
-        else throw new BusinessException(400, "format 只支持 pdf 或 pptx");
+        if ("pdf".equals(fmt)) { bytes = operatingReportExporter.pdf(text, title, language); type = com.cretas.aims.service.reports.OperatingReportExporter.PDF; }
+        else if ("pptx".equals(fmt)) { bytes = operatingReportExporter.pptx(text, title, language); type = com.cretas.aims.service.reports.OperatingReportExporter.PPTX; }
+        else throw new BusinessException(400, message(language, "exportFormat"));
+        String filename = com.cretas.aims.service.reports.OperatingReportOutputText.filename(language, reportId) + "." + fmt;
         return ResponseEntity.ok()
-                .header("Content-Disposition", "attachment; filename=\"operating-report-" + reportId + "." + fmt + "\"")
+                .header("Content-Disposition", org.springframework.http.ContentDisposition.attachment()
+                        .filename(filename, java.nio.charset.StandardCharsets.UTF_8).build().toString())
                 .header("Content-Type", type)
                 .body(bytes);
     }

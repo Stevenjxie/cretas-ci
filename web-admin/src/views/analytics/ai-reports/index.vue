@@ -93,20 +93,25 @@ async function generate() {
   } catch (failure) { ElMessage.error(failureText(failure)); }
   finally { generating.value = false; }
 }
+function downloadName(detail: AIReportDetail, extension: ReportExportFormat | 'md') {
+  const base = detail.exportFilename ?? `${t('common.operatingReport.filename')}-${detail.reportId}`;
+  return `${base}.${extension}`;
+}
 function download() {
   if (!body.value || !report.value) return;
   const url = URL.createObjectURL(new Blob([body.value], { type: 'text/markdown;charset=utf-8' }));
-  const anchor = document.createElement('a'); anchor.href = url; anchor.download = `${t('common.operatingReport.filename')}-${report.value.reportId}.md`; anchor.click();
+  const anchor = document.createElement('a'); anchor.href = url; anchor.download = downloadName(report.value, 'md'); anchor.click();
   URL.revokeObjectURL(url);
 }
 const exporting = ref<ReportExportFormat | ''>('');
 async function exportFile(format: ReportExportFormat) {
   if (!factoryId.value || !report.value || report.value.generationStatus === 'FAILED' || !report.value.success || exporting.value) return;
+  const selectedReport = report.value;
   exporting.value = format;
   try {
-    const blob = await exportAIReport(factoryId.value, report.value.reportId, format);
+    const blob = await exportAIReport(factoryId.value, selectedReport.reportId, format);
     const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a'); anchor.href = url; anchor.download = `${t('common.operatingReport.filename')}-${report.value.reportId}.${format}`; anchor.click();
+    const anchor = document.createElement('a'); anchor.href = url; anchor.download = downloadName(selectedReport, format); anchor.click();
     URL.revokeObjectURL(url);
   } catch (failure) { ElMessage.error(failureText(failure)); }
   finally { exporting.value = ''; }

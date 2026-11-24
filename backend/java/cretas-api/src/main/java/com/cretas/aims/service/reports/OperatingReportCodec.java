@@ -1,7 +1,8 @@
 package com.cretas.aims.service.reports;
 
 import com.cretas.aims.i18n.RequestLocaleContext;
-import static com.cretas.aims.service.reports.OperatingReportOutputText.choose;
+import static com.cretas.aims.service.reports.OperatingReportOutputText.message;
+import static com.cretas.aims.service.reports.OperatingReportOutputText.known;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Component;
@@ -9,7 +10,6 @@ import java.util.List;
 import java.util.Optional;
 import java.util.ArrayList;
 import java.util.Map;
-import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -62,14 +62,14 @@ public class OperatingReportCodec {
                 insights.add(new OperatingReportSnapshot.Insight(kind, metricId, action));
             }
             return List.copyOf(insights);
-        } catch (Exception exception) { throw new IllegalArgumentException("Invalid operating report insight selection"); }
+        } catch (Exception exception) { throw new InvalidOutput("insight-shape-or-reference"); }
     }
 
 
     private static final java.util.regex.Pattern PLACEHOLDER = java.util.regex.Pattern.compile("\\{\\{([^{}]+)\\}\\}");
     /** 开发口径: 指标 id / 字段名 / 接口名 (形如 sales.mom、indicator_code、gross-margin) 不许出现在给老板看的正文里。 */
-    private static final java.util.regex.Pattern DEV_TOKEN = java.util.regex.Pattern.compile("[A-Za-z]+(?:[._-][A-Za-z0-9]+)+");
-    private static final java.util.regex.Pattern DIGITS = java.util.regex.Pattern.compile("[0-9０-９]+");
+    private static final java.util.regex.Pattern DEV_TOKEN = java.util.regex.Pattern.compile("[A-Za-z]+(?:[._][A-Za-z0-9]+)+");
+    private static final java.util.regex.Pattern DIGITS = java.util.regex.Pattern.compile("\\p{N}+");
     private static final java.util.regex.Pattern CN_QUANTITY = java.util.regex.Pattern.compile("[一二两三四五六七八九十百千万亿]+(?:[成倍元万%％]|个点)|百分之");
 
     /**
@@ -85,8 +85,11 @@ public class OperatingReportCodec {
             var root = mapper.readTree(json);
             if (!root.isObject() || root.size() != 1 || !root.path("conclusions").isArray() || root.path("conclusions").size() > 8) throw new IllegalArgumentException();
             Map<String, OperatingReportSnapshot.Metric> metrics = metricsById(snapshot);
-            Set<String> labelDigits = new java.util.HashSet<>();
-            for (var metric : metrics.values()) { var m = DIGITS.matcher(metric.label() == null ? "" : metric.label()); while (m.find()) labelDigits.add(m.group()); }
+            var names = businessNames(metrics.values());
+            var sourceTokens = snapshot.sources().stream().map(OperatingReportSnapshot.SourceReceipt::endpoint)
+                    .filter(java.util.Objects::nonNull)
+                    .flatMap(path -> java.util.Arrays.stream(path.split("[^A-Za-z0-9_-]+")))
+                    .filter(token -> token.contains("-")).collect(Collectors.toSet());
             List<OperatingReportSnapshot.Insight> result = new ArrayList<>();
             for (var item : root.path("conclusions")) {
                 if (!item.isObject() || item.size() != 2 || !item.path("text").isTextual() || !item.path("refs").isArray()) throw new IllegalArgumentException();
@@ -98,18 +101,25 @@ public class OperatingReportCodec {
                 while (placeholders.find()) {
                     String id = placeholders.group(1).trim();
                     var metric = metrics.get(id);
-                    if (metric == null || metric.value() == null || !refs.contains(id)) throw new IllegalArgumentException();
+                    if (metric == null || metric.value() == null || !refs.contains(id)) throw new IllegalArgumentException("metric-reference");
                 }
                 String bare = PLACEHOLDER.matcher(text).replaceAll(" ");
-                var digits = DIGITS.matcher(bare);
-                while (digits.find()) if (!labelDigits.contains(digits.group())) throw new IllegalArgumentException();
-                if (CN_QUANTITY.matcher(bare).find()) throw new IllegalArgumentException();
-                var dev = DEV_TOKEN.matcher(bare);
-                while (dev.find()) if (metrics.values().stream().noneMatch(m -> m.label() != null && m.label().contains(dev.group()))) throw new IllegalArgumentException();
+                if (bare.indexOf('{') >= 0 || bare.indexOf('}') >= 0) throw new IllegalArgumentException("placeholder");
+                bare = withoutNames(bare, names);
+                if (DIGITS.matcher(bare).find() || CN_QUANTITY.matcher(bare).find()
+                        || spelledQuantity(bare)) throw new IllegalArgumentException("literal-number");
+                if (DEV_TOKEN.matcher(bare).find() || sourceTokens.stream().anyMatch(bare::contains))
+                    throw new IllegalArgumentException("developer-token");
                 result.add(new OperatingReportSnapshot.Insight(OperatingReportSnapshot.InsightKind.NARRATIVE, null, null, text, List.copyOf(refs)));
             }
             return List.copyOf(result);
-        } catch (Exception exception) { throw new IllegalArgumentException("Invalid operating report conclusions"); }
+        } catch (IllegalArgumentException rejection) {
+            // Only fixed rejection codes may be logged, never model text or JSON parser errors.
+            throw new InvalidOutput(switch (String.valueOf(rejection.getMessage())) {
+                case "placeholder", "literal-number", "developer-token", "metric-reference" -> rejection.getMessage();
+                default -> "conclusion-shape";
+            });
+        } catch (Exception exception) { throw new InvalidOutput("conclusion-json"); }
     }
 
     /** 新合同 conclusions 与旧合同 insights 都认 (旧合同仅为兼容既有调用与测试)。 */
@@ -117,9 +127,36 @@ public class OperatingReportCodec {
         try {
             String json = raw == null ? "" : raw.trim();
             json = extractJson(json);
-            if (mapper.readTree(json).has("conclusions")) return parseConclusions(raw, snapshot);
-        } catch (com.fasterxml.jackson.core.JsonProcessingException ignored) { }
+            var root = mapper.readTree(json);
+            if (root == null || root.isMissingNode()) throw new InvalidOutput("empty-output");
+            if (root.has("conclusions")) return parseConclusions(raw, snapshot);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
+            throw new InvalidOutput("invalid-json");
+        }
         return parseInsights(raw, snapshot);
+    }
+
+    static final class InvalidOutput extends IllegalArgumentException {
+        InvalidOutput(String code) { super(code); }
+    }
+
+    static List<String> businessNames(java.util.Collection<OperatingReportSnapshot.Metric> metrics) {
+        return metrics.stream().map(OperatingReportOutputText::businessName).filter(java.util.Objects::nonNull)
+                .distinct().sorted(java.util.Comparator.comparingInt(String::length).reversed()).toList();
+    }
+
+    static String withoutNames(String prose, List<String> names) {
+        for (String name : names) {
+            prose = prose.replaceAll("(?<![A-Za-z0-9])" + java.util.regex.Pattern.quote(name) + "(?![A-Za-z0-9])", " ");
+        }
+        return prose;
+    }
+
+    private static boolean spelledQuantity(String prose) {
+        String language = RequestLocaleContext.currentLanguage();
+        String pattern = com.cretas.aims.i18n.OutputMessages.template(OperatingReportOutputText.BUNDLE, language, "quantityPattern");
+        return pattern != null && java.util.regex.Pattern.compile(pattern,
+                java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE).matcher(prose).find();
     }
 
     private static Map<String, OperatingReportSnapshot.Metric> metricsById(OperatingReportSnapshot snapshot) {
@@ -129,7 +166,7 @@ public class OperatingReportCodec {
 
     static String formatValue(OperatingReportSnapshot.Metric metric) {
         String unit = metric.unit() == null ? "" : metric.unit();
-        return display(metric.value(), unit) + unit;
+        return display(metric.value(), unit) + OperatingReportOutputText.unit(unit, RequestLocaleContext.currentLanguage());
     }
 
     /** 数字展示口径 (BP 47/08b): 百分比取整, 其余 (金额等) 两位小数去尾零。结构化段落与叙述占位同走这一处。 */
@@ -172,46 +209,41 @@ public class OperatingReportCodec {
     public String render(OperatingReportSnapshot snapshot, boolean canViewPrices) {
         String language = RequestLocaleContext.currentLanguage();
         if (snapshot.status() == OperatingReportSnapshot.Status.FAILED) {
-            return "生成失败：" + failure(snapshot).reason();
+            return message(language, "failed", failureReason(snapshot, language));
         }
-        StringBuilder text = new StringBuilder("# 经营分析报告\n\n报告期间：")
-                .append(snapshot.periodStart()).append(" 至 ").append(snapshot.periodEnd())
-                .append("\n取数时间：").append(snapshot.fetchedAt()).append("\n\n");
-        if (noOrders(snapshot)) text.append("> ").append(choose(language, NO_DATA_NOTICE,
-                "There were no sales orders in this period. Choose a period with orders to analyze sales.",
-                "In questo periodo non ci sono ordini di vendita. Per analizzare le vendite, scegli un periodo con ordini."))
+        StringBuilder text = new StringBuilder("# ").append(message(language, "title")).append("\n\n")
+                .append(message(language, "period", snapshot.periodStart(), snapshot.periodEnd()))
+                .append('\n').append(message(language, "fetched", snapshot.fetchedAt())).append("\n\n");
+        if (noOrders(snapshot)) text.append("> ").append(message(language, "zeroNotice"))
                 .append("\n\n");
         for (OperatingReportSnapshot.Section section : snapshot.sections()) {
             if (section.priceSensitive() && !canViewPrices) continue;
-            text.append("## ").append(label(section.title())).append("\n")
-                    .append(label(section.basis())).append("\n\n");
+            text.append("## ").append(label(known(language, section.title()))).append("\n")
+                    .append(label(OperatingReportOutputText.sectionBasis(section, language))).append("\n\n");
             for (OperatingReportSnapshot.Metric metric : section.metrics()) {
-                text.append("- ").append(label(metric.label())).append("：");
-                if (metric.value() == null && PROCESS_SECRET_MASK.equals(metric.missingReason())) text.append(PROCESS_SECRET_MASK);
-                else if (metric.value() == null && CO_PRODUCT_MASK.equals(metric.missingReason())) text.append(CO_PRODUCT_MASK);
-                else if (metric.value() == null) text.append("数据缺失（").append(label(metric.missingReason())).append("）");
-                else text.append(plain(metric)).append(label(metric.unit()));
-                if (metric.coverage() != null) text.append("；覆盖率 ")
-                        .append(metric.coverage().multiply(java.math.BigDecimal.valueOf(100)).setScale(1, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()).append('%');
+                text.append("- ").append(label(OperatingReportOutputText.metricLabel(metric, language))).append(message(language, "colon"));
+                if (metric.value() == null && PROCESS_SECRET_MASK.equals(metric.missingReason())) text.append(known(language, PROCESS_SECRET_MASK));
+                else if (metric.value() == null && CO_PRODUCT_MASK.equals(metric.missingReason())) text.append(known(language, CO_PRODUCT_MASK));
+                else if (metric.value() == null) text.append(message(language, "missing", label(known(language, metric.missingReason()))));
+                else text.append(label(formatValue(metric)));
+                if (metric.coverage() != null) text.append(message(language, "separator")).append(message(language, "coverage",
+                        metric.coverage().movePointRight(2).setScale(1, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()));
                 else if (metric.missingReason() != null && metric.value() != null)
-                    text.append("；").append(label(metric.missingReason()));
+                    text.append(message(language, "separator")).append(label(known(language, metric.missingReason())));
                 text.append('\n');
             }
-            if (section.metrics().isEmpty()) text.append("- 无查询记录；覆盖率不可计算\n");
+            if (section.metrics().isEmpty()) text.append("- ").append(message(language, "emptySection")).append('\n');
             text.append('\n');
         }
-        text.append("## 数据来源与统计口径\n");
+        text.append("## ").append(message(language, "sources")).append('\n');
         for (OperatingReportSnapshot.SourceReceipt source : snapshot.sources()) {
-            text.append("- ").append(label(sourceName(source.endpoint()))).append("；")
-                    .append(label(sourceBasis(source.basis()))).append("；取数时间 ").append(label(source.fetchedAt())).append('\n');
+            text.append("- ").append(message(language, "sourceLine",
+                    label(known(language, sourceName(source.endpoint()))),
+                    label(OperatingReportOutputText.sourceBasis(source.basis(), language)), label(source.fetchedAt()))).append('\n');
         }
         text.append('\n');
         if (canViewPrices) {
-            text.append(switch (language) {
-                case "en-US" -> "## Findings and next steps\n";
-                case "it-IT" -> "## Conclusioni e prossimi passi\n";
-                default -> "## 经营解读与建议\n";
-            });
+            text.append(message(language, "findings"));
             Map<String, OperatingReportSnapshot.Metric> metrics = metricsById(snapshot);
             boolean any = false;
             if (snapshot.insights() != null) for (var insight : snapshot.insights()) {
@@ -224,30 +256,20 @@ public class OperatingReportCodec {
                 if (metric == null) continue;
                 any = true;
                 text.append("- ").append(label(OperatingReportOutputText.metricLabel(metric, language)))
-                        .append(choose(language, "：", ": ", ": "));
+                        .append(message(language, "colon"));
                 text.append(OperatingReportOutputText.reason(insight.kind(), language));
-                if (!"zh-CN".equals(language)) text.append(' ');
+                if (!com.cretas.aims.i18n.SupportedLocale.DEFAULT.equals(language)) text.append(' ');
                 text.append(OperatingReportOutputText.action(insight.action(), language)).append('\n');
             }
             var orders = metrics.get("sales.orders");
             if (orders != null && orders.value() != null && orders.value().signum() == 0) {
-                String notice = switch (language) {
-                    case "en-US" -> "- There were no sales orders from %s to %s. Use the monthly finance figures and the current stock and receivables balances separately.\n";
-                    case "it-IT" -> "- Dal %s al %s non ci sono stati ordini di vendita. Consulta a parte i dati finanziari del mese e i saldi di scorte e crediti verso clienti alla data di estrazione.\n";
-                    default -> "- 本期（%s 至 %s）没有销售订单：销售额、环比同比、毛利与业务员、地区排行均无可分析的发生额；这是业务本身为零，不是数据丢失。财务段为所在自然月口径，库存与应收为取数时点余额，可单独参考。\n";
-                };
+                String notice = message(language, "zeroPeriod");
                 text.append(notice.formatted(snapshot.periodStart(), snapshot.periodEnd()));
                 any = true;
             }
-            if (!any) text.append(switch (language) {
-                case "en-US" -> "There are no verified findings for this period. See the figures above.\n";
-                case "it-IT" -> "Per questo periodo non ci sono conclusioni verificate. Consulta i valori qui sopra.\n";
-                default -> "本期未生成可展示的业务结论；数字见上方各项数据。\n";
-            });
+            if (!any) text.append(message(language, "noFindings"));
             appendFollowUp(text, snapshot, metrics);
-        } else text.append(choose(language, "财务段落与 AI 财务解读已按价格权限裁剪。\n",
-                "Financial figures and analysis are hidden because you lack price access.\n",
-                "I dati e l'analisi finanziaria sono nascosti perché non hai accesso ai prezzi.\n"));
+        } else text.append(message(language, "priceMask"));
         return text.toString();
     }
 
@@ -268,11 +290,7 @@ public class OperatingReportCodec {
     /** 列表预览用的一句话摘要: 全 0 期间给明确提示, 否则取首条可显示的业务结论; 没有返回 null 由调用方回退。 */
     public String previewLine(OperatingReportSnapshot snapshot) {
         if (snapshot.status() != OperatingReportSnapshot.Status.SUCCESS || snapshot.sections() == null) return null;
-        if (noOrders(snapshot)) return switch (RequestLocaleContext.currentLanguage()) {
-            case "en-US" -> "There were no sales orders in this period. Choose a period with orders to analyze sales.";
-            case "it-IT" -> "In questo periodo non ci sono ordini di vendita. Per analizzare le vendite, scegli un periodo con ordini.";
-            default -> "该期间没有销售订单，各项销售数据为 0，建议换一个有订单的期间。";
-        };
+        if (noOrders(snapshot)) return message(RequestLocaleContext.currentLanguage(), "zeroPreview");
         var metrics = metricsById(snapshot);
         if (snapshot.insights() != null) for (var insight : snapshot.insights())
             if (insight.kind() == OperatingReportSnapshot.InsightKind.NARRATIVE) {
@@ -290,19 +308,11 @@ public class OperatingReportCodec {
             if (insight.kind() == OperatingReportSnapshot.InsightKind.NARRATIVE || insight.action() == null) continue;
             var metric = metrics.get(insight.metricId());
             items.add((metric == null ? "" : label(OperatingReportOutputText.metricLabel(metric, language))
-                    + choose(language, "：", ": ", ": ")) + actionText(insight.action()));
+                    + message(language, "colon")) + actionText(insight.action()));
         }
         items.addAll(signalGaps(metrics));
-        text.append(switch (language) {
-            case "en-US" -> "\n## Follow-up checks\n";
-            case "it-IT" -> "\n## Controlli da seguire\n";
-            default -> "\n## 跟进分析\n";
-        });
-        if (items.isEmpty()) text.append(switch (language) {
-            case "en-US" -> "- This period's figures show no gaps that need a separate follow-up. Continue the usual checks on sales, payments and stock.\n";
-            case "it-IT" -> "- I dati del periodo non mostrano lacune da verificare a parte. Continua i controlli abituali su vendite, pagamenti e scorte.\n";
-            default -> "- 本期数据没有需要专门跟进的缺口，可按日常节奏复核销售、回款与库存。\n";
-        });
+        text.append(message(language, "followUp"));
+        if (items.isEmpty()) text.append(message(language, "noFollowUp"));
         else for (String item : items) text.append("- ").append(item).append('\n');
     }
 
@@ -327,50 +337,40 @@ public class OperatingReportCodec {
         }
         if (overdue != null && overdue.signum() > 0) {
             var over90 = positive(metrics, "aging.over90");
-            String total = choose(language, "逾期应收：共 %s 元", "Overdue accounts receivable total %s CNY",
-                    "I crediti scaduti verso clienti ammontano a %s CNY").formatted(display(overdue, "元"));
-            String older = over90 == null ? "" : choose(language, "，其中 90 天以上 %s 元",
-                    ", including %s CNY overdue by more than 90 days",
-                    ", di cui %s CNY scaduti da oltre 90 giorni").formatted(display(over90, "元"));
-            out.add(total + older + choose(language, "，", ". ", ". ") + actionText(OperatingReportSnapshot.Action.FOLLOW_UP_COLLECTION));
+            String total = message(language, "overdue").formatted(display(overdue, "元"));
+            String older = over90 == null ? "" : message(language, "olderOverdue").formatted(display(over90, "元"));
+            out.add(total + older + message(language, "clauseEnd") + actionText(OperatingReportSnapshot.Action.FOLLOW_UP_COLLECTION));
         }
         var cost = metrics.get("margin.cost");
         if (cost != null && cost.value() == null && !PROCESS_SECRET_MASK.equals(cost.missingReason()) && !CO_PRODUCT_MASK.equals(cost.missingReason())) {
-            out.add(choose(language, "产品成本整体缺失，毛利无法确认：",
-                    "Product costs are missing, so the gross margin cannot be confirmed. ",
-                    "Mancano i costi dei prodotti, quindi non è possibile confermare il margine lordo. ")
+            out.add(message(language, "costMissing")
                     + actionText(OperatingReportSnapshot.Action.VERIFY_COST));
         } else if (cost != null && cost.coverage() != null && cost.coverage().compareTo(java.math.BigDecimal.ONE) < 0) {
             String coverage = cost.coverage().movePointRight(2).setScale(1, java.math.RoundingMode.HALF_UP)
                     .stripTrailingZeros().toPlainString();
-            out.add(choose(language, "成本覆盖率仅 %s%%，未覆盖部分的毛利不可确认：",
-                    "Cost records cover only %s%%. The rest of the gross margin cannot be confirmed. ",
-                    "I dati sui costi coprono solo il %s%%. Il margine lordo per le voci rimanenti non è verificabile. ")
+            out.add(message(language, "costPartial")
                     .formatted(coverage) + actionText(OperatingReportSnapshot.Action.VERIFY_COST));
         }
         var unassigned = positive(metrics, "salesperson.unassigned");
         var unassignedOrders = positive(metrics, "sales.unassigned");
         if (unassigned != null || unassignedOrders != null) {
-            String orders = unassignedOrders == null ? "" : choose(language, "未填业务员订单 %s 单",
-                    "%s orders without a salesperson", "%s ordini senza addetto alle vendite")
+            String orders = unassignedOrders == null ? "" : message(language, "unassignedOrders")
                     .formatted(display(unassignedOrders, "单"));
-            String sales = unassigned == null ? "" : (orders.isEmpty() ? "" : choose(language, "，", ", ", ", "))
-                    + choose(language, "销售额 %s 元", "%s CNY in sales", "%s CNY di vendite")
+            String sales = unassigned == null ? "" : (orders.isEmpty() ? "" : message(language, "comma"))
+                    + message(language, "unassignedSales")
                     .formatted(display(unassigned, "元"));
-            out.add(choose(language, "业务员归属缺口：", "Missing salesperson assignments: ", "Addetti alle vendite mancanti: ")
-                    + orders + sales + choose(language, "，", ". ", ". ") + actionText(OperatingReportSnapshot.Action.VERIFY_SALESPERSON));
+            out.add(message(language, "unassignedGap")
+                    + orders + sales + message(language, "clauseEnd") + actionText(OperatingReportSnapshot.Action.VERIFY_SALESPERSON));
         }
         var noAddress = positive(metrics, "province.noAddress");
         var unrecognized = positive(metrics, "province.unrecognized");
         if (noAddress != null || unrecognized != null) {
-            String missing = noAddress == null ? "" : choose(language, "地址未填销售额 %s 元",
-                    "%s CNY in sales without an address", "%s CNY di vendite senza indirizzo")
+            String missing = noAddress == null ? "" : message(language, "noAddressSales")
                     .formatted(display(noAddress, "元"));
-            String unknown = unrecognized == null ? "" : (missing.isEmpty() ? "" : choose(language, "，", ", ", ", "))
-                    + choose(language, "无法识别地区销售额 %s 元", "%s CNY in sales for an unknown region",
-                    "%s CNY di vendite in una zona non riconosciuta").formatted(display(unrecognized, "元"));
-            out.add(choose(language, "地区归属缺口：", "Missing sales regions: ", "Zone di vendita mancanti: ")
-                    + missing + unknown + choose(language, "，", ". ", ". ") + actionText(OperatingReportSnapshot.Action.VERIFY_ADDRESS));
+            String unknown = unrecognized == null ? "" : (missing.isEmpty() ? "" : message(language, "comma"))
+                    + message(language, "unknownRegion").formatted(display(unrecognized, "元"));
+            out.add(message(language, "regionGap")
+                    + missing + unknown + message(language, "clauseEnd") + actionText(OperatingReportSnapshot.Action.VERIFY_ADDRESS));
         }
         java.util.LinkedHashSet<String> negative = new java.util.LinkedHashSet<>();
         for (var m : metrics.values()) {
@@ -378,19 +378,13 @@ public class OperatingReportCodec {
                     && m.value() != null && m.value().signum() < 0)
                 negative.add(OperatingReportOutputText.metricLabel(m, language) + " " + display(m.value(), "%") + "%");
         }
-        if (!negative.isEmpty()) out.add(choose(language, "产品毛利率为负：", "Products with a negative gross margin: ",
-                "Prodotti con margine lordo negativo: ") + String.join(choose(language, "、", ", ", ", "), negative)
-                + choose(language, "，", ". ", ". ") + actionText(OperatingReportSnapshot.Action.REVIEW_PROFIT));
+        if (!negative.isEmpty()) out.add(message(language, "negativeMargin") + String.join(message(language, "listSeparator"), negative)
+                + message(language, "clauseEnd") + actionText(OperatingReportSnapshot.Action.REVIEW_PROFIT));
         return out;
     }
 
     private static String actionText(OperatingReportSnapshot.Action action) {
         return OperatingReportOutputText.action(action, RequestLocaleContext.currentLanguage());
-    }
-
-    /** 数字展示: 百分比取整, 金额等两位小数 (与叙述占位同口径)。 */
-    private static String plain(OperatingReportSnapshot.Metric metric) {
-        return display(metric.value(), metric.unit());
     }
 
     /** 取数来源的业务名称 (原为接口路径等开发口径)。 */
@@ -405,20 +399,20 @@ public class OperatingReportCodec {
         return "经营数据";
     }
 
-    static String sourceBasis(String basis) {
-        if (basis == null) return "";
-        return basis.replace("as of ", "截至 ").replace("; outstanding balance by due date", "，按到期日统计未收余额")
-                .replace(" POSTED-only", "（仅含已过账凭证）").replace(" province", "（按省份）")
-                .replace("current company-owned available remainder after reservations; Java repeatable-read", "取数时点公司自有批次可用余量（已扣除预留）")
-                .replace("..", " 至 ");
-    }
-
     public OperatingReportSnapshot.Failure failure(OperatingReportSnapshot snapshot) {
         return snapshot.failure() == null ? OperatingReportSnapshot.Failure.GENERATION_FAILED : snapshot.failure();
     }
 
+    String failureReason(OperatingReportSnapshot snapshot, String language) {
+        return message(language, "failure." + failure(snapshot).name());
+    }
+
     private String label(String text) {
-        return text == null ? "覆盖率不可计算" : text.replaceAll("[\\r\\n\\t]", " ")
+        return text == null ? message(RequestLocaleContext.currentLanguage(), "unknownCoverage") : escape(text);
+    }
+
+    private static String escape(String text) {
+        return text.replaceAll("[\\r\\n\\t]", " ")
                 .replace("<", "&lt;").replace(">", "&gt;").replace("#", "\\#");
     }
 }

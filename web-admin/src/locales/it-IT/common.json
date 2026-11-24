@@ -254,6 +254,7 @@
   "common.operatingReport.exportPpt": "Esporta PPT",
   "common.operatingReport.download": "Scarica testo (.md)",
   "common.operatingReport.close": "Chiudi",
+  "common.operatingReport.exportInvalidFile": "La risposta di esportazione non contiene un file.",
   "common.operatingReport.filename": "Report aziendale",
   "common.operatingReport.viewFull": "Apri per leggere il report completo",
   "common.operatingReport.loadFailed": "Impossibile caricare il report. Riprova.",

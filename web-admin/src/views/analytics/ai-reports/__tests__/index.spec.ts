@@ -52,10 +52,18 @@ describe('AI 经营报告页', () => {
 
   it('详情里提供 PDF 与 PPT 导出，并以服务端返回的文件触发下载', async () => {
     api.listAIReports.mockResolvedValue({ success: true, data: { reports: [row], total: 1 } });
-    api.getAIReport.mockResolvedValue({ success: true, data: { reportId: 7, success: true, analysis: '正文', reportAnalysis: '含 AI 解读的正文\n产量 20 kg', generationStatus: 'SUCCESS' } });
+    api.getAIReport.mockResolvedValue({ success: true, data: {
+      reportId: 7, success: true, analysis: 'Report',
+      reportAnalysis: 'Report sulle attività aziendali\nProduzione 20 kg',
+      generationStatus: 'SUCCESS', exportFilename: 'Report aziendale-7',
+    } });
     api.exportAIReport.mockResolvedValue(new Blob(['%PDF'], { type: 'application/pdf' }));
     URL.createObjectURL = vi.fn(() => 'blob:x');
     URL.revokeObjectURL = vi.fn();
+    const downloadNames: string[] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      downloadNames.push(this.download);
+    });
     const wrapper = mount(ReportsView, { ...globalOptions, attachTo: document.body });
     await flushPromises();
     await wrapper.find('tbody tr').trigger('click');
@@ -69,6 +77,9 @@ describe('AI 经营报告页', () => {
     Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.includes('导出 PDF'))?.click();
     await flushPromises();
     expect(api.exportAIReport).toHaveBeenCalledWith('F006', 7, 'pdf');
+    Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.includes('下载'))?.click();
+    expect(downloadNames).toEqual(['Report aziendale-7.pdf', 'Report aziendale-7.md']);
     wrapper.unmount();
+    click.mockRestore();
   });
 });

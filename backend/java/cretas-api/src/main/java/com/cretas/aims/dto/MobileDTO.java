@@ -583,6 +583,8 @@ public class MobileDTO {
         @com.cretas.aims.security.PriceSensitive
         private String reportAnalysis;
 
+        private String outputLocale;
+        private String exportFilename;
         private String generationStatus;
         private String failureCode;
 

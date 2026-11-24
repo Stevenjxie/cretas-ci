@@ -1,9 +1,12 @@
 package com.cretas.aims.service.reports;
 
 import com.cretas.aims.controller.AIController;
+import com.cretas.aims.dto.MobileDTO;
 import com.cretas.aims.entity.AIAnalysisResult;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.exception.GlobalExceptionHandler;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.repository.AIAnalysisResultRepository;
 import com.cretas.aims.security.BusinessRowScope;
 import com.cretas.aims.service.AIEnterpriseService;
@@ -25,8 +28,55 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class OperatingReportEntryProjectionContractTest {
+    private record ExportHints(String locale, String failedMessage, String failedHint,
+                               String emptyMessage, String emptyHint) { }
+
+    @Test
+    void bothExportConflictsReturnTheExactHintInTheSavedReportLanguage() throws Exception {
+        var service = mock(AIEnterpriseService.class);
+        var controller = new AIController();
+        ReflectionTestUtils.setField(controller, "aiEnterpriseService", service);
+        ReflectionTestUtils.setField(controller, "operatingReadAccess", mock(OperatingReportReadAccess.class));
+        var mvc = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
+
+        var fixtures = List.of(
+                new ExportHints("zh-CN", "生成失败的报告不能导出",
+                        "请回到报告列表重新生成报告，生成成功后再导出",
+                        "报告没有可导出的内容",
+                        "请重新生成报告后再导出；仍为空请联系管理员检查取数"),
+                new ExportHints("en-US", "A failed report cannot be exported.",
+                        "Return to the report list and generate the report again. Export it once generation succeeds.",
+                        "The report has no exportable content.",
+                        "Generate the report again before exporting. If it is still empty, ask an administrator to check the data source."),
+                new ExportHints("it-IT", "Un report la cui generazione è fallita non può essere esportato.",
+                        "Torna all’elenco dei report e genera di nuovo il report. Esportalo dopo che la generazione è riuscita.",
+                        "Il report non contiene contenuti esportabili.",
+                        "Genera di nuovo il report prima di esportarlo. Se è ancora vuoto, chiedi a un amministratore di verificare la fonte dei dati.")
+        );
+        for (var fixture : fixtures) {
+            String uiLocale = "zh-CN".equals(fixture.locale()) ? "it-IT" : "zh-CN";
+            when(service.getReportDetail("SYNTH-A", 42L, false)).thenReturn(
+                    MobileDTO.AICostAnalysisResponse.builder().success(false).outputLocale(fixture.locale()).build());
+            when(service.getReportDetail("SYNTH-A", 43L, false)).thenReturn(
+                    MobileDTO.AICostAnalysisResponse.builder().success(true).analysis(" ").outputLocale(fixture.locale()).build());
+            try (var ignored = RequestLocaleContext.bind(uiLocale)) {
+                mvc.perform(get("/api/mobile/SYNTH-A/ai/reports/42/export").param("format", "pdf"))
+                        .andExpect(status().isConflict())
+                        .andExpect(jsonPath("$.message").value(fixture.failedMessage()))
+                        .andExpect(jsonPath("$.actionHint").value(fixture.failedHint()));
+                mvc.perform(get("/api/mobile/SYNTH-A/ai/reports/43/export").param("format", "pdf"))
+                        .andExpect(status().isConflict())
+                        .andExpect(jsonPath("$.message").value(fixture.emptyMessage()))
+                        .andExpect(jsonPath("$.actionHint").value(fixture.emptyHint()));
+            }
+        }
+    }
+
     @Test void realListDetailAndCacheEntriesFinanceWarehouseFinancePreserveOnlyAllowedBody()throws Exception{
         var mapper=new ObjectMapper().findAndRegisterModules();var codec=new OperatingReportCodec(mapper);var projection=new OperatingReportProjection(codec);
         var permissions=mock(PermissionService.class);var mobile=mock(MobileService.class);var users=mock(com.cretas.aims.repository.UserRepository.class);

@@ -1,4 +1,5 @@
 import request, { get, post } from '@/api/request';
+import { i18n } from '@/i18n';
 
 export type OperatingReportType = 'daily' | 'weekly' | 'monthly';
 export interface AIReportSummary {
@@ -18,6 +19,7 @@ export interface AIReportDetail {
   success: boolean;
   analysis: string;
   reportAnalysis?: string;
+  exportFilename?: string;
   generationStatus?: 'SUCCESS' | 'FAILED';
   failureCode?: string;
   errorMessage?: string;
@@ -39,6 +41,6 @@ export async function exportAIReport(factoryId: string, reportId: number, format
     _keepResponse: true,
   } as object);
   const data = (res as unknown as { data: unknown }).data;
-  if (!(data instanceof Blob)) throw new Error('导出返回的不是文件。');
+  if (!(data instanceof Blob)) throw new Error(i18n.global.t('common.operatingReport.exportInvalidFile'));
   return data;
 }

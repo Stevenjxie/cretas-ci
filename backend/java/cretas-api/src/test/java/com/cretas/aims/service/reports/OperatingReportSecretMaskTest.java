@@ -93,21 +93,21 @@ class OperatingReportSecretMaskTest {
 
         assertThat(text).contains(SECRET_NAME + " 毛利：" + OperatingReportCodec.PROCESS_SECRET_MASK)
                 .contains(SECRET_NAME + " 毛利率：" + OperatingReportCodec.PROCESS_SECRET_MASK)
-                .doesNotContain("2222.22", "22.222")
+                .doesNotContain("2222.22", "22.222", "22%")
                 .contains("1765.44", "679")                // 普通产品照常
                 .contains("13333.33", "99999.99");         // 全厂合计 / 利润表按原样 (Steve: 会计口径不改)
     }
 
     @Test
     void platformAndUnknownCallersAreMaskedToo() {
-        assertThat(financialTextAs(platform())).doesNotContain("2222.22").contains(OperatingReportCodec.PROCESS_SECRET_MASK);
-        assertThat(financialTextAs(null)).doesNotContain("2222.22").contains(OperatingReportCodec.PROCESS_SECRET_MASK);
+        assertThat(financialTextAs(platform())).doesNotContain("2222.22", "22%").contains(OperatingReportCodec.PROCESS_SECRET_MASK);
+        assertThat(financialTextAs(null)).doesNotContain("2222.22", "22%").contains(OperatingReportCodec.PROCESS_SECRET_MASK);
     }
 
     @Test
     void theOwnerAndAGranteeSeeTheFullReport() {
         for (AuthenticatedActor actor : List.of(owner(), grantee())) {
-            assertThat(financialTextAs(actor)).as("caller %s", actor).contains("2222.22", "22.222")
+            assertThat(financialTextAs(actor)).as("caller %s", actor).contains("2222.22", "22%")
                     .doesNotContain(OperatingReportCodec.PROCESS_SECRET_MASK);
         }
     }

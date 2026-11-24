@@ -2,6 +2,8 @@ package com.cretas.aims.service.reports;
 
 import com.cretas.aims.dto.MobileDTO;
 import com.cretas.aims.entity.AIAnalysisResult;
+import com.cretas.aims.i18n.RequestLocaleContext;
+import com.cretas.aims.i18n.SupportedLocale;
 import org.springframework.stereotype.Component;
 
 /** Explicit fail-closed projection, with @PriceSensitive response fields as a second guard. */
@@ -26,16 +28,20 @@ public class OperatingReportProjection {
     static final java.util.Set<String> PRODUCT_RANK_SECTIONS=java.util.Set.of("marginHigh","marginLow","profitHigh","profitLow");
     public OperatingReportProjection(OperatingReportCodec codec){this.codec=codec;}
     public MobileDTO.AICostAnalysisResponse detail(AIAnalysisResult report,boolean canViewPrices) {
-        var snapshot=codec.decode(report.getAnalysisText()).map(s->maskForCaller(s,report.getFactoryId()));
-        String publicText=snapshot.map(s->codec.render(s,false)).orElse("历史成本报告；财务正文按价格权限提供。");
-        String financialText=canViewPrices?snapshot.map(s->codec.render(s,true)).orElse(report.getAnalysisText()):null;
-        boolean failed=snapshot.map(s->s.status()==OperatingReportSnapshot.Status.FAILED).orElse(false);
-        String reason=failed?codec.failure(snapshot.orElseThrow()).reason():null;
-        String code=failed?codec.failure(snapshot.orElseThrow()).name():null;
-        return MobileDTO.AICostAnalysisResponse.builder().reportId(report.getId())
-                .success(!failed).analysis(publicText).reportAnalysis(financialText)
-                .generationStatus(failed?"FAILED":"SUCCESS").failureCode(code).errorMessage(reason)
-                .cacheHit(true).processingTimeMs(0L).generatedAt(report.getCreatedAt()).expiresAt(report.getExpiresAt()).build();
+        String language = SupportedLocale.factoryDefault(report.getOutputLocale());
+        try (var ignored = RequestLocaleContext.bind(language)) {
+            var snapshot=codec.decode(report.getAnalysisText()).map(s->maskForCaller(s,report.getFactoryId()));
+            String publicText=snapshot.map(s->codec.render(s,false)).orElse("历史成本报告；财务正文按价格权限提供。");
+            String financialText=canViewPrices?snapshot.map(s->codec.render(s,true)).orElse(report.getAnalysisText()):null;
+            boolean failed=snapshot.map(s->s.status()==OperatingReportSnapshot.Status.FAILED).orElse(false);
+            String reason=failed?codec.failureReason(snapshot.orElseThrow(), language):null;
+            String code=failed?codec.failure(snapshot.orElseThrow()).name():null;
+            return MobileDTO.AICostAnalysisResponse.builder().reportId(report.getId()).outputLocale(language)
+                    .exportFilename(OperatingReportOutputText.filename(language, report.getId()))
+                    .success(!failed).analysis(publicText).reportAnalysis(financialText)
+                    .generationStatus(failed?"FAILED":"SUCCESS").failureCode(code).errorMessage(reason)
+                    .cacheHit(true).processingTimeMs(0L).generatedAt(report.getCreatedAt()).expiresAt(report.getExpiresAt()).build();
+        }
     }
     public MobileDTO.AIReportSummary summary(AIAnalysisResult report,boolean canViewPrices) {
         MobileDTO.AICostAnalysisResponse detail=detail(report,canViewPrices);
@@ -119,8 +125,10 @@ public class OperatingReportProjection {
     }
     /** 列表预览: 有业务一句话 (全 0 期间提示 / 首条结论) 就用它, 否则退回正文截断。 */
     private String previewOr(AIAnalysisResult report,String body){
-        String line=codec.decode(report.getAnalysisText()).map(s->codec.previewLine(maskForCaller(s,report.getFactoryId()))).orElse(null);
-        return line!=null&&!line.isBlank()?shorten(line):shorten(body);
+        try (var ignored = RequestLocaleContext.bind(report.getOutputLocale())) {
+            String line=codec.decode(report.getAnalysisText()).map(s->codec.previewLine(maskForCaller(s,report.getFactoryId()))).orElse(null);
+            return line!=null&&!line.isBlank()?shorten(line):shorten(body);
+        }
     }
     private String shorten(String text){return text==null?null:text.length()>200?text.substring(0,200)+"…":text;}
 }
