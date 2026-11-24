@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { finishedGoodsAvailable } from '@/utils/finishedGoodsBalance';
 import { ref, computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
@@ -303,9 +304,7 @@ function openAdjustDialog(row: TableRow) {
 }
 
 function adjustAvailableQty(row: TableRow): number {
-  return (Number(row.producedQuantity) || 0)
-    - (Number(row.shippedQuantity) || 0)
-    - (Number(row.reservedQuantity) || 0);
+  return finishedGoodsAvailable(row);
 }
 
 async function submitAdjust() {
@@ -489,7 +488,7 @@ function handleSearch() { pagination.value.page = 1; loadData(); }
 function handleSearchClear() { searchKeyword.value = ''; handleSearch(); }
 
 function availableQty(row: TableRow) {
-  return (Number(row.producedQuantity) || 0) - (Number(row.shippedQuantity) || 0) - (Number(row.reservedQuantity) || 0);
+  return finishedGoodsAvailable(row);
 }
 
 // Bug 2 fix (fool-proof-design Rule 1): 此前状态列纯按数量算 (充足/紧张/缺货), 从不读

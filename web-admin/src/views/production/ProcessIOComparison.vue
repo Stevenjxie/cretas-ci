@@ -71,6 +71,8 @@ interface BalancePlan {
   productName: string | null;
   batchNumbers: string[];
   rows: BalanceRow[];
+  /** 抽样消耗净额, 不进平衡公式; 没有时后端不返回 */
+  sampleConsumption?: { stockType: string; unit: string; quantity: number }[];
 }
 interface BalanceTable {
   warnPct: number;
@@ -434,6 +436,12 @@ function handleReset() {
                 </template>
               </el-table-column>
             </el-table>
+            <p v-if="plan.sampleConsumption?.length" class="balance-plan-sub" data-testid="balance-sample-consumption">
+              {{ t('production.materialBalance.sampleConsumption') }}
+              <span v-for="item in plan.sampleConsumption" :key="item.stockType + item.unit" class="ml-2">
+                {{ t('production.materialBalance.' + item.stockType) }} {{ fmtQty(item.quantity, item.unit) }}
+              </span>
+            </p>
           </div>
         </div>
       </el-tab-pane>

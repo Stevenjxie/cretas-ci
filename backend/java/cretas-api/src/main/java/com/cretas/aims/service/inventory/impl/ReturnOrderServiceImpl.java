@@ -20,6 +20,8 @@ import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.exception.ResourceNotFoundException;
 import com.cretas.aims.repository.MaterialBatchAdjustmentRepository;
 import com.cretas.aims.repository.MaterialBatchRepository;
+import com.cretas.aims.repository.quality.QcSampleStockMovementRepository;
+import com.cretas.aims.service.quality.sample.QcSampleNet;
 import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
 import com.cretas.aims.repository.inventory.ReturnOrderItemRepository;
 import com.cretas.aims.repository.inventory.ReturnOrderRepository;
@@ -125,6 +127,9 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
      */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private MaterialBatchRepository materialBatchRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private QcSampleStockMovementRepository sampleMovementRepository;
 
     /**
      * BLOCKER 2 fix: PURCHASE_RETURN with-goods 完成时从源库存扣减 (货物理离开退回供应商),
@@ -1737,6 +1742,8 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
         for (MaterialBatch batch : batches) {
             if (remaining.compareTo(BigDecimal.ZERO) <= 0) break;
 
+            QcSampleNet.lockMaterial(entityManager, factoryId, batch);
+            if (batch.getStatus() != MaterialBatchStatus.AVAILABLE) continue;
             BigDecimal available = batch.getCurrentQuantity() != null
                     ? batch.getCurrentQuantity() : BigDecimal.ZERO;
             if (available.compareTo(BigDecimal.ZERO) <= 0) continue;
@@ -1764,7 +1771,8 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
                 materialBatchAdjustmentRepository.save(adj);
             }
 
-            batch.setUsedQuantity(usedAfter.setScale(2, RoundingMode.HALF_UP));
+            BigDecimal sampled = QcSampleNet.ofMaterial(sampleMovementRepository, factoryId, batch.getId());
+            batch.setUsedQuantity(QcSampleNet.materialUsedQuantity(usedAfter, sampled));
             batch.setLastUsedAt(LocalDateTime.now());
             // 批次扣空 → 标 USED_UP (与领料/报损一致, FEFO 查询自动排除)。
             if (batch.getCurrentQuantity() != null
@@ -1775,6 +1783,11 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
             materialBatchRepository.save(batch);
 
             remaining = remaining.subtract(deductFromBatch);
+        }
+        if (remaining.signum() > 0) {
+            throw new BusinessException(409, "批次可用库存已变化，无法完成退货")
+                    .withHint("请刷新库存后重新核对退货数量")
+                    .withHintTarget("quantity");
         }
         log.info("采购退货扣减库存: returnNumber={}, materialTypeId={}, qty={}",
                 order.getReturnNumber(), item.getMaterialTypeId(), returnQty.stripTrailingZeros().toPlainString());

@@ -203,6 +203,34 @@ class FactoryRecallPostgresRepositoryQueryValidationTest {
 
     @Test
     @Transactional
+    void previewSubtractsSampleConsumptionFromRemainingInventory() throws Exception {
+        var batch = production("PB-SAMPLE");
+        var sampled = finished("fg-sampled", "FG-SAMPLED", FACTORY, "kg");
+        var unsampled = finished("fg-unsampled", "FG-UNSAMPLED", FACTORY, "kg");
+        sampled.setSampleConsumedQuantity(new BigDecimal("2.5"));
+        sampled.setReservedQuantity(BigDecimal.ONE);
+        edge(FACTORY, batch, sampled.getId());
+        edge(FACTORY, batch, unsampled.getId());
+        delivery("SO-SAMPLED", FACTORY, sampled.getId(), "kg", "1", SalesDeliveryStatus.SHIPPED);
+        delivery("SO-UNSAMPLED", FACTORY, unsampled.getId(), "kg", "1", SalesDeliveryStatus.SHIPPED);
+        em.flush();
+        em.clear();
+
+        MockMvcBuilders.standaloneSetup(controller).build()
+                .perform(get("/api/mobile/{factoryId}/quality-recalls/preview", FACTORY)
+                        .param("batchId", batch.getId().toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.trace.status").value("MATCHED"))
+                .andExpect(jsonPath("$.data.trace.finishedBatches.length()").value(2))
+                .andExpect(jsonPath("$.data.trace.finishedBatches[0].id").value(sampled.getId()))
+                .andExpect(jsonPath("$.data.trace.finishedBatches[0].remainingInventory").value(6.5))
+                .andExpect(jsonPath("$.data.trace.finishedBatches[1].id").value(unsampled.getId()))
+                .andExpect(jsonPath("$.data.trace.finishedBatches[1].remainingInventory").value(9))
+                .andExpect(jsonPath("$.data.trace.remainingInventory").value(15.5));
+    }
+
+    @Test
+    @Transactional
     void previewFollowsSameFactoryTransferChildrenWithoutAttributingWholeMultiSourceTransfer() throws Exception {
         var batch = production("PB-TRANSFER");
         var first = production("PB-MULTI-FIRST");

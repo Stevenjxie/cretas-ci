@@ -54,6 +54,9 @@ import com.cretas.aims.service.processentry.ProductionStockAllocationService;
 import com.cretas.aims.service.unit.CanonicalUnit;
 import com.cretas.aims.service.unit.UnitContractService;
 import com.cretas.aims.service.unit.UnitDisplayNames;
+import com.cretas.aims.service.quality.sample.QcSampleNet;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import com.cretas.aims.service.unit.impl.UnitContractServiceImpl;
 import com.cretas.aims.service.wip.WipInventoryService;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -129,6 +132,13 @@ public class ProcessSheetServiceImpl implements ProcessSheetService {
 
     @Autowired(required = false)
     private WarehouseResolver warehouseResolver;
+
+    /** required=false 仅为手工构造的单测; 没注入 = 没有抽样消耗。 */
+    @Autowired(required = false)
+    private com.cretas.aims.repository.quality.QcSampleStockMovementRepository sampleMovementRepository;
+
+    @PersistenceContext
+    private EntityManager entityManager;
 
     /**
      * Canonical unit and tenant alias contract. Optional only so focused unit tests can keep
@@ -3055,6 +3065,8 @@ public class ProcessSheetServiceImpl implements ProcessSheetService {
 
         // 下游消耗守卫 (🔒): 谁消耗了本批的 WIP? 非空 → 拒绝 (任何写入之前)。
         if (wipOpt.isPresent()) {
+            QcSampleNet.lockMaterial(entityManager, factoryId, wipOpt.get());
+            QcSampleNet.assertNoOutstandingMaterial(sampleMovementRepository, factoryId, wipOpt.get());
             List<MaterialConsumption> downstream = consumptionRepo
                     .findByFactoryIdAndBatchId(factoryId, wipOpt.get().getId());
             if (!downstream.isEmpty()) {
@@ -3189,6 +3201,8 @@ public class ProcessSheetServiceImpl implements ProcessSheetService {
                     .findByFactoryIdAndSourceDocTypeAndSourceDocId(
                             factoryId, "PRODUCTION_BATCH", row.getBatchId().toString());
             if (wipOpt.isPresent()) {
+                QcSampleNet.lockMaterial(entityManager, factoryId, wipOpt.get());
+                QcSampleNet.assertNoOutstandingMaterial(sampleMovementRepository, factoryId, wipOpt.get());
                 List<MaterialConsumption> downstream = consumptionRepo
                         .findByFactoryIdAndBatchId(factoryId, wipOpt.get().getId());
                 if (!downstream.isEmpty()) {
@@ -3266,7 +3280,9 @@ public class ProcessSheetServiceImpl implements ProcessSheetService {
                     .map(c -> nz(c.getQuantity()))
                     .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-            BigDecimal remaining = produced.subtract(used);
+            BigDecimal remaining = produced.subtract(used).subtract(
+                    com.cretas.aims.service.quality.sample.QcSampleNet.ofMaterial(
+                            sampleMovementRepository, factoryId, wip.getId()));
             String status = remaining.signum() <= 0 ? "DEPLETED" : "ACTIVE";
             ProcessSheetRowRequest storedRequest = parsePayloadQuiet(row.getRowPayload());
             String storedOutputUnit = storedRequest == null
@@ -3565,7 +3581,9 @@ public class ProcessSheetServiceImpl implements ProcessSheetService {
                     .stream()
                     .map(c -> nz(c.getQuantity()))
                     .reduce(BigDecimal.ZERO, BigDecimal::add);
-            BigDecimal remaining = produced.subtract(used);
+            BigDecimal remaining = produced.subtract(used).subtract(wip == null ? BigDecimal.ZERO
+                    : com.cretas.aims.service.quality.sample.QcSampleNet.ofMaterial(
+                            sampleMovementRepository, factoryId, wip.getId()));
             String status = wip == null && req.isFinished()
                     ? "COMPLETED"
                     : (remaining.signum() <= 0 ? "DEPLETED" : "ACTIVE");
@@ -4198,7 +4216,7 @@ public class ProcessSheetServiceImpl implements ProcessSheetService {
 
     /**
      * 逆向物化共用逻辑 (CASE B1 + deleteRow 共享): 软删消耗边 + 报工 + WIP MaterialBatch + ProductionBatch。
-     * 调用前必须已完成下游消耗守卫检查 (有下游则不调用此方法)。
+     * 调用前必须锁住存在的 WIP 并完成抽样与下游消耗检查。
      *
      * @param factoryId 工厂 ID
      * @param batchId   ProductionBatch.id (非 null)

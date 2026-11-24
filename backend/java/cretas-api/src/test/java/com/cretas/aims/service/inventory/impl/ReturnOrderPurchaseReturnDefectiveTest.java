@@ -19,6 +19,7 @@ import com.cretas.aims.service.finance.ArApService;
 import com.cretas.aims.service.finance.AccountingPeriodService;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.Query;
+import org.hibernate.query.NativeQuery;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -81,6 +82,7 @@ class ReturnOrderPurchaseReturnDefectiveTest {
     @Mock private FinishedGoodsBatchRepository finishedGoodsBatchRepository;
     @Mock private EntityManager entityManager;
     @Mock private Query rowLockQuery;
+    @Mock(answer = org.mockito.Answers.RETURNS_SELF) private NativeQuery<String> materialLockQuery;
     @Mock private AccountingPeriodService accountingPeriodService;
 
     private ReturnOrderServiceImpl service;
@@ -108,6 +110,10 @@ class ReturnOrderPurchaseReturnDefectiveTest {
         when(entityManager.createNativeQuery(anyString())).thenReturn(rowLockQuery);
         when(rowLockQuery.setParameter(anyString(), org.mockito.ArgumentMatchers.any()))
                 .thenReturn(rowLockQuery);
+        when(entityManager.createNativeQuery(org.mockito.ArgumentMatchers.contains("FROM material_batches")))
+                .thenReturn(materialLockQuery);
+        when(materialLockQuery.unwrap(NativeQuery.class)).thenReturn(materialLockQuery);
+        when(materialLockQuery.getResultList()).thenReturn(List.of("locked-material"));
         // #2 fix: 采购退货从采购入库仓 (原料仓) warehouse-scoped 扣减。resolver 解析出原料仓。
         when(warehouseResolver.resolvePurchaseInboundWh(FACTORY)).thenReturn(WH_RAW);
     }

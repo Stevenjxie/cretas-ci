@@ -41,6 +41,12 @@ public interface SemiFinishedInventoryTransactionRepository
      */
     List<SemiFinishedInventoryTransaction> findByFactoryIdAndReportId(String factoryId, Long reportId);
 
+    /** 某一行某种来源的流水净额 (没有流水返回 0)。 */
+    @Query("SELECT COALESCE(SUM(t.quantity), 0) FROM SemiFinishedInventoryTransaction t "
+            + "WHERE t.factoryId = :factoryId AND t.semiFinishedId = :semiId AND t.sourceType = :sourceType")
+    java.math.BigDecimal sumBySourceType(@Param("factoryId") String factoryId, @Param("semiId") Long semiId,
+                                         @Param("sourceType") String sourceType);
+
     /**
      * 按工厂 + txnType 查找流水。
      */

@@ -350,13 +350,16 @@ public class FactorySettingsController {
     // ==================== 导入导出 ====================
 
     @PostMapping("/reset")
-    @Operation(summary = "重置为默认设置", description = "将工厂所有设置重置为系统默认值，此操作不可逆，请谨慎使用。重置后将返回新的默认设置配置")
+    @Operation(summary = "重置为默认设置",
+            description = "将工厂所有设置重置为系统默认值并清除抽样扣减配置，此操作不可逆。"
+                    + "已登记（REGISTERED）的抽样仍可按登记时的快照确认扣减。")
     @RequirePermission("system:read_write")
     public ApiResponse<FactorySettingsDTO> resetToDefaults(
             @PathVariable @Parameter(description = "工厂ID", example = "F001") String factoryId) {
         log.warn("重置工厂设置为默认值: factoryId={}", factoryId);
         FactorySettingsDTO settings = settingsService.resetToDefaults(factoryId);
-        return ApiResponse.success(settings);
+        return ApiResponse.success("已重置为默认设置并清除抽样扣减配置。"
+                + "已登记的抽样仍可按登记时的设置确认扣减。", settings);
     }
 
     @GetMapping("/export")

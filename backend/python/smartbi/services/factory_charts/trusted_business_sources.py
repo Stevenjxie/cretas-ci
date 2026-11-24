@@ -201,8 +201,9 @@ SELECT CURRENT_DATE AS "日期", fgb.id AS "成品批次ID", fgb.factory_id AS "
        COALESCE(NULLIF(BTRIM(pt.name), ''), NULLIF(BTRIM(fgb.product_name), '')) AS "产品",
        fgb.unit AS "单位", fgb.produced_quantity AS "已生产数量",
        fgb.shipped_quantity AS "已发货数量", fgb.reserved_quantity AS "已预留数量",
+       fgb.sample_consumed_quantity AS "抽样消耗数量",
        (fgb.produced_quantity - COALESCE(fgb.shipped_quantity, 0)
-        - COALESCE(fgb.reserved_quantity, 0)) AS "可用数量",
+        - fgb.sample_consumed_quantity - COALESCE(fgb.reserved_quantity, 0)) AS "可用数量",
        fgb.status AS "状态",
        fgb.ownership AS "所有权", fgb.owner_customer_id AS "所有客户ID",
        fgb.source_sales_order_id AS "来源订单快照ID",
@@ -213,7 +214,7 @@ LEFT JOIN product_types pt
 WHERE fgb.factory_id = $1 AND fgb.deleted_at IS NULL AND fgb.status = 'AVAILABLE'
   AND fgb.produced_quantity > 0
   AND fgb.produced_quantity - COALESCE(fgb.shipped_quantity, 0)
-      - COALESCE(fgb.reserved_quantity, 0) > 0
+      - fgb.sample_consumed_quantity - COALESCE(fgb.reserved_quantity, 0) > 0
 ORDER BY fgb.id
 LIMIT 10001
 """
@@ -416,13 +417,15 @@ def qualify_finished_goods_rows(
         produced = _decimal(row.get("已生产数量"))
         shipped = _decimal(row.get("已发货数量"))
         reserved = _decimal(row.get("已预留数量"))
+        sampled = _decimal(row.get("抽样消耗数量"))
         available = _decimal(row.get("可用数量"))
-        if not unit or produced is None or shipped is None or reserved is None or available is None:
+        if (not unit or produced is None or shipped is None or reserved is None
+                or sampled is None or available is None):
             reason = reason or "成品库存数量或单位缺失"
-        elif produced <= 0 or shipped < 0 or reserved < 0 or available <= 0:
+        elif produced <= 0 or shipped < 0 or reserved < 0 or sampled < 0 or available <= 0:
             reason = reason or "成品库存数量非正或负数"
-        elif produced - shipped - reserved != available:
-            reason = reason or "成品库存余额未守恒到产出减发货减预留"
+        elif produced - shipped - sampled - reserved != available:
+            reason = reason or "成品库存余额未守恒到产出减发货减抽样消耗减预留"
         if reason:
             reasons[reason] += 1
             continue

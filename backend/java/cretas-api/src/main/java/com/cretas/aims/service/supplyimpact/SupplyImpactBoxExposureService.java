@@ -254,7 +254,8 @@ public class SupplyImpactBoxExposureService {
     private static BigDecimal physicalQuantity(SupplyImpactBoxExposureRow row) {
         if (row.getProducedQuantity() == null || row.getShippedQuantity() == null
                 || row.getProducedQuantity().signum() < 0 || row.getShippedQuantity().signum() < 0) return null;
-        BigDecimal physical = row.getProducedQuantity().subtract(row.getShippedQuantity());
+        BigDecimal sampled = row.getSampleConsumedQuantity() == null ? BigDecimal.ZERO : row.getSampleConsumedQuantity();
+        BigDecimal physical = row.getProducedQuantity().subtract(row.getShippedQuantity()).subtract(sampled);
         return physical.signum() < 0 ? null : physical;
     }
 

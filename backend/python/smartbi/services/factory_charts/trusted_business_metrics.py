@@ -269,28 +269,33 @@ def _finished_goods(frame: pd.DataFrame, source: str, request: Any, can_price: b
                     dataset: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     title = "独立成品库存当前快照（不倒推历史）"
     required = ["日期", "成品批次ID", "工厂ID", "产品ID", "单位", "已生产数量",
-                "已发货数量", "已预留数量", "可用数量", "状态", "数量", "数量单位",
+                "已发货数量", "抽样消耗数量", "已预留数量", "可用数量", "状态", "数量", "数量单位",
                 "产品（单位）", "事实限定"]
     missing = [column for column in required if column not in frame]
     if missing:
         return [], [_gap(source, "finished_goods.inventory.current", title, missing)]
     if frame["状态"].ne("AVAILABLE").any():
         return [], [_gap(source, "finished_goods.inventory.current", title, ["仅AVAILABLE成品批次"])]
-    amounts = {column: _numeric(frame, column) for column in ("已生产数量", "已发货数量", "已预留数量", "可用数量")}
+    amounts = {column: _numeric(frame, column)
+               for column in ("已生产数量", "已发货数量", "抽样消耗数量", "已预留数量", "可用数量")}
     if any(value is None for value in amounts.values()):
-        return [], [_gap(source, "finished_goods.inventory.current", title, ["生产/发货/预留/可用数量必须为有限数"])]
+        return [], [_gap(source, "finished_goods.inventory.current", title, ["生产/发货/抽样消耗/预留/可用数量必须为有限数"])]
     valid = amounts["已生产数量"].gt(0) & amounts["已发货数量"].ge(0) & amounts["已预留数量"].ge(0)
-    valid &= amounts["可用数量"].gt(0)
-    valid &= amounts["已生产数量"].sub(amounts["已发货数量"]).sub(amounts["已预留数量"]).eq(amounts["可用数量"])
+    valid &= amounts["可用数量"].gt(0) & amounts["抽样消耗数量"].ge(0)
+    valid &= (amounts["已生产数量"].sub(amounts["已发货数量"]).sub(amounts["抽样消耗数量"])
+              .sub(amounts["已预留数量"]).eq(amounts["可用数量"]))
     valid &= _numeric(frame, "数量").eq(amounts["可用数量"])
     valid &= frame["数量单位"].eq(frame["单位"])
     if not valid.all() or frame["成品批次ID"].duplicated().any():
         return [], [_gap(source, "finished_goods.inventory.current", title,
-                          ["每个当前批次必须满足生产−发货−预留=正可用余额且批次唯一"])]
+                          ["每个当前批次必须满足生产−发货−抽样消耗−预留=正可用余额且批次唯一"])]
     candidates, unit_gaps = _quantity_candidates(
         frame, source, request, "finished_goods.inventory.current", title, "库存", "数量",
         "产品（单位）",
-        fact="finished_goods_batches.produced_quantity − shipped_quantity − reserved_quantity",
+        fact=(
+            "finished_goods_batches.produced_quantity − shipped_quantity"
+            " − sample_consumed_quantity − reserved_quantity"
+        ),
         detail="仅当前AVAILABLE批次余额；不使用source_sales_order_id作外键、不重建历史余额",
         role="quantity-read", limitations=["当前快照，不代表历史期间库存；不同单位不相加"],
     )

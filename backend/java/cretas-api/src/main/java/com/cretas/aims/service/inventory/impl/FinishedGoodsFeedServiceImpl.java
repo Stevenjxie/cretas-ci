@@ -279,7 +279,8 @@ public class FinishedGoodsFeedServiceImpl implements FinishedGoodsFeedService {
         BigDecimal before = nz(fg.getProducedQuantity());
         BigDecimal shipped = nz(fg.getShippedQuantity());
         BigDecimal reserved = nz(fg.getReservedQuantity());
-        BigDecimal sourceRecoverable = before.subtract(shipped).subtract(reserved);   // 主批仍可回收 (= available)
+        BigDecimal sampled = nz(fg.getSampleConsumedQuantity());
+        BigDecimal sourceRecoverable = fg.getAvailableQuantity();   // 主批仍可回收
 
         // ── 同厂调拨搬出的成品仍在公司内, 一并计入可回收并退回子批 ──
         //   MES↔ERP #1204 Fix#4: 同厂调拨 = 减源批 producedQuantity + 在目标仓建 TRF-child 子批 (货没离厂,
@@ -305,11 +306,10 @@ public class FinishedGoodsFeedServiceImpl implements FinishedGoodsFeedService {
                 if (child == null) {
                     continue;   // 子批已不存在 (被删/进一步撤销) → 视为不可回收, 后续 recoverable<qty 会拦
                 }
-                BigDecimal cRec = nz(child.getProducedQuantity())
-                        .subtract(nz(child.getShippedQuantity()))
-                        .subtract(nz(child.getReservedQuantity()));
+                BigDecimal cRec = child.getAvailableQuantity();
                 childShippedReserved = childShippedReserved
                         .add(nz(child.getShippedQuantity())).add(nz(child.getReservedQuantity()));
+                sampled = sampled.add(nz(child.getSampleConsumedQuantity()));
                 if (cRec.signum() > 0) {
                     childBatches.add(child);
                     childBatchIdToItem.put(child.getId(), it);
@@ -340,8 +340,12 @@ public class FinishedGoodsFeedServiceImpl implements FinishedGoodsFeedService {
                         .append(" (调拨单 ").append(String.join("/", inTransitTransfers))
                         .append(", 请先确认收货或取消该调拨单);");
             }
+            if (sampled.signum() > 0) {
+                cause.append(" 抽样消耗 ").append(sampled.stripTrailingZeros().toPlainString())
+                        .append(" (样品退回请先冲销抽样记录);");
+            }
             BigDecimal gone = qty.subtract(recoverable);
-            BigDecimal explained = shipped.add(childShippedReserved).add(reserved).add(inTransitQty);
+            BigDecimal explained = shipped.add(childShippedReserved).add(reserved).add(inTransitQty).add(sampled);
             // 🔴 消息准确性修复 (fool-proof Rule 4/5): 剩余缺口不再笼统归咎"下游生产领用" —
             //   producedQuantity 也可能被人工调整(报废 SCRAP / 盘点 STOCKTAKE / 其它 OTHER, 见
             //   AdjustFinishedGoodsRequest.ReferenceType)直接减掉, 那种场景下"请先撤销下游领用"是
@@ -418,9 +422,7 @@ public class FinishedGoodsFeedServiceImpl implements FinishedGoodsFeedService {
             if (remaining.signum() <= 0) {
                 break;
             }
-            BigDecimal cRec = nz(child.getProducedQuantity())
-                    .subtract(nz(child.getShippedQuantity()))
-                    .subtract(nz(child.getReservedQuantity()));
+            BigDecimal cRec = child.getAvailableQuantity();
             BigDecimal take = remaining.min(cRec);
             if (take.signum() <= 0) {
                 continue;
@@ -440,7 +442,7 @@ public class FinishedGoodsFeedServiceImpl implements FinishedGoodsFeedService {
                     .operatorId(operatorId)
                     .build());
             child.setProducedQuantity(cAfter);
-            BigDecimal cAvail = cAfter.subtract(nz(child.getShippedQuantity())).subtract(nz(child.getReservedQuantity()));
+            BigDecimal cAvail = child.getAvailableQuantity();
             if (cAvail.signum() <= 0) {
                 child.setStatus(cAfter.signum() <= 0
                         ? FinishedGoodsBatch.Status.REVERSED
@@ -487,7 +489,7 @@ public class FinishedGoodsFeedServiceImpl implements FinishedGoodsFeedService {
         finishedGoodsAdjustmentLogRepository.save(logEntry);
 
         fg.setProducedQuantity(after);
-        BigDecimal availableAfter = after.subtract(shipped).subtract(reserved);
+        BigDecimal availableAfter = fg.getAvailableQuantity();
         if (availableAfter.signum() <= 0) {
             // 冲销至可用 0: 批次作废置 REVERSED (小结创建的批次被整撤); 其它耗尽走 DEPLETED。
             fg.setStatus(after.signum() <= 0

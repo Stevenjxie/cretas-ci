@@ -36,6 +36,7 @@ import com.cretas.aims.repository.ProductWorkProcessRepository;
 import com.cretas.aims.repository.WorkProcessRepository;
 import com.cretas.aims.repository.config.FactoryCostSettingsRepository;
 import com.cretas.aims.repository.factory.FactoryWarehouseRepository;
+import com.cretas.aims.repository.quality.QcSampleStockMovementRepository;
 import com.cretas.aims.entity.bom.BomRecipe;
 import com.cretas.aims.entity.bom.BomSeasoningItem;
 import com.cretas.aims.constant.SeasoningProcessCategory;
@@ -44,10 +45,13 @@ import com.cretas.aims.repository.bom.BomRecipeRepository;
 import com.cretas.aims.repository.bom.BomSeasoningItemRepository;
 import com.cretas.aims.repository.bom.BomProcessInjectionConfigRepository;
 import com.cretas.aims.service.processentry.ClerkProcessEntryService;
+import com.cretas.aims.service.quality.sample.QcSampleNet;
 import com.cretas.aims.service.recipe.RecipeCostCalculator;
 import com.cretas.aims.service.recipe.SeasoningCost;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -146,6 +150,12 @@ public class ClerkProcessEntryServiceImpl implements ClerkProcessEntryService {
      */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.cretas.aims.service.quality.release.QcInspectionPolicy qcInspectionPolicy;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private QcSampleStockMovementRepository sampleMovementRepository;
+
+    @PersistenceContext
+    private EntityManager entityManager;
 
     /**
      * S4-08 缺料开工闸: 逐道录入把待处理计划翻成生产中, 等于开工 —— 与 startProduction 过同一道闸。
@@ -489,9 +499,18 @@ public class ClerkProcessEntryServiceImpl implements ClerkProcessEntryService {
      * (factory-scoped 加载)，而非新建。保 id 防止悬挂下游引用 (🔒 成本图完整性)。
      */
     @Override
+    @Transactional
     public MaterializedBatch rematerializeInPlace(MaterializeContext ctx, Long existingBatchId,
                                                   String existingWipMbId, List<StepEntry> steps,
                                                   List<ResolvedEdge> edges, List<String> warnings) {
+        MaterialBatch wip = null;
+        if (existingWipMbId != null) {
+            wip = materialBatchRepo.findByIdAndFactoryId(existingWipMbId, ctx.getFactoryId())
+                    .orElseThrow(() -> new BusinessException(404,
+                            "WIP 批次不存在或无权访问: " + existingWipMbId));
+            QcSampleNet.lockMaterial(entityManager, ctx.getFactoryId(), wip);
+            QcSampleNet.assertNoOutstandingMaterial(sampleMovementRepository, ctx.getFactoryId(), wip);
+        }
         BigDecimal batchMaterialCost = BigDecimal.ZERO;
         BigDecimal batchLaborCost = BigDecimal.ZERO;
         BigDecimal batchTotalCost = BigDecimal.ZERO;
@@ -572,12 +591,7 @@ public class ClerkProcessEntryServiceImpl implements ClerkProcessEntryService {
         }
 
         // 3. 更新现有 WIP MaterialBatch (保 id) —— 重置 receiptQuantity + unitPrice.
-        //    caller 保证 existingWipMbId 非空 (CASE B2: 之前 output>0 已物化 WIP)。
-        //    factory-scoped 加载防跨租户 (🔒)。
-        if (existingWipMbId != null) {
-            MaterialBatch wip = materialBatchRepo.findByIdAndFactoryId(existingWipMbId, ctx.getFactoryId())
-                    .orElseThrow(() -> new BusinessException(404,
-                            "WIP 批次不存在或无权访问: " + existingWipMbId));
+        if (wip != null) {
             wip.setReceiptQuantity(lastOutputQty);
             wip.setMaterialTypeId(null);
             wip.setProductTypeId(requireOwnedOutputProduct(

@@ -13,6 +13,7 @@
  * NOTE: 这里不是 A5 跨工厂 sales aggregation (那个 feature-flag 灰度)。
  * 这是 read-only 单工厂查询的 dropdown — 一次只看一个工厂的库存。
  */
+import { finishedGoodsAvailable, sampledQuantity } from '@/utils/finishedGoodsBalance';
 import { ref, computed, watch, onMounted } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
 import { get } from '@/api/request';
@@ -154,6 +155,7 @@ interface FinishedGoodsRow {
   productTypeId?: string;
   producedQuantity?: number;
   shippedQuantity?: number;
+  sampleConsumedQuantity?: number;
   reservedQuantity?: number;
   unit?: string;
   warehouseId?: string;
@@ -192,7 +194,7 @@ const aggregateRows = computed(() => {
       const quantity = numericQuantity(row.producedQuantity);
       const shipped = numericQuantity(row.shippedQuantity);
       const reserved = numericQuantity(row.reservedQuantity);
-      const ledger = quantity == null || shipped == null ? null : quantity - shipped;
+      const ledger = quantity == null || shipped == null ? null : quantity - shipped - sampledQuantity(row);
       const price = numericQuantity(row.unitCost);
       return { ...scope, id: row.id, itemId: row.productTypeId, name: row.productName,
         unit: row.unit, status: row.status, ownership: row.ownership, ownerCustomerId: row.ownerCustomerId, quantity: ledger,
@@ -309,12 +311,9 @@ function getStatusText(status?: string) {
   return STATUS_MAP[status]?.text ?? status;
 }
 
-// 可用数量 (成品: produced - shipped - reserved)
+// 可用数量 (成品: produced - shipped - 抽样消耗 - reserved)
 function getProductAvailable(row: FinishedGoodsRow): number {
-  const produced = Number(row.producedQuantity) || 0;
-  const shipped = Number(row.shippedQuantity) || 0;
-  const reserved = Number(row.reservedQuantity) || 0;
-  return produced - shipped - reserved;
+  return finishedGoodsAvailable(row);
 }
 
 // ==================== 原料「账面 / 可用」两个数 (缺陷 A, 2026-09-02) ====================

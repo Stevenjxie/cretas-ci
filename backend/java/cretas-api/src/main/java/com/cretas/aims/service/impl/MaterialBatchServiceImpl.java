@@ -171,6 +171,10 @@ public class MaterialBatchServiceImpl implements MaterialBatchService {
     @org.springframework.beans.factory.annotation.Autowired
     private com.cretas.aims.service.source.SourceIndividualService sourceIndividualService;
 
+    /** 抽样消耗流水; required=false 仅为手工构造的单测。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.repository.quality.QcSampleStockMovementRepository sampleMovementRepository;
+
     private final MaterialConsumptionRepository materialConsumptionRepository;
     private final ProductionPlanBatchUsageRepository productionPlanBatchUsageRepository;
     private final ExcelUtil excelUtil;
@@ -1793,6 +1797,25 @@ public class MaterialBatchServiceImpl implements MaterialBatchService {
             row.put("operatorId", a.getAdjustedBy());
             row.put("operatorName", resolveOperatorName(a.getAdjustedBy()));
             row.put("reason", firstNonBlankText(a.getReason(), a.getNotes()));
+            history.add(row);
+        }
+
+        for (com.cretas.aims.entity.quality.QcSampleStockMovement m : sampleMovementRepository == null
+                ? java.util.List.<com.cretas.aims.entity.quality.QcSampleStockMovement>of()
+                : sampleMovementRepository.findByFactoryIdAndStockTypeAndStockIdOrderByOccurredAtDescIdDesc(factoryId,
+                        com.cretas.aims.entity.quality.QcSampleConsumption.StockType.MATERIAL_BATCH, batchId)) {
+            boolean consumption = com.cretas.aims.entity.quality.QcSampleStockMovement.CONSUMPTION.equals(m.getMovementType());
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("type", consumption ? "OUT" : "ADJUST");
+            row.put("typeLabel", consumption ? "抽样消耗" : "抽样冲销");
+            row.put("sourceType", m.getMovementType());
+            row.put("occurredAt", m.getOccurredAt());
+            row.put("quantity", m.getQuantity().abs());
+            row.put("quantityBefore", m.getBalanceBefore());
+            row.put("quantityAfter", m.getBalanceAfter());
+            row.put("operatorId", m.getOperatorId());
+            row.put("operatorName", resolveOperatorName(m.getOperatorId()));
+            row.put("reason", "抽样登记 #" + m.getConsumptionId());
             history.add(row);
         }
 

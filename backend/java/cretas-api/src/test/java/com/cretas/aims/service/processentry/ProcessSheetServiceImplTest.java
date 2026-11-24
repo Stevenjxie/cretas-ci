@@ -393,7 +393,14 @@ class ProcessSheetServiceImplTest {
         req.setProductTypeId(outputProductTypeId);
         req.setInputQuantity(new BigDecimal(rawQty));
         req.setRawMaterialInputs(List.of(rawInput(rawBatchId, rawQty)));
-        return processSheetService.saveRow(FACTORY_ID, planId, req, operatorId);
+        ProcessSheetRowResult result = processSheetService.saveRow(FACTORY_ID, planId, req, operatorId);
+        if (result.getBatchId() != null && !result.isUpdated()) {
+            // H2 double-encodes JsonBinaryType's default {}, which cannot be read by a later WIP refresh.
+            jdbcTemplate.update("UPDATE material_batches SET custom_fields = NULL "
+                            + "WHERE factory_id = ? AND source_doc_type = 'PRODUCTION_BATCH' AND source_doc_id = ?",
+                    FACTORY_ID, result.getBatchId().toString());
+        }
+        return result;
     }
 
     // ─────────────────────────────────────────────────────────────

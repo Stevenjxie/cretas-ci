@@ -215,7 +215,7 @@ public class DisposalRecord extends BaseEntity {
     private Boolean isApproved = false;
 
     /**
-     * 审批状态: PENDING(待审批) / APPROVED(已批准) / REJECTED(已拒绝)。
+     * 审批状态: PENDING(待审批) / APPROVED(已批准) / REJECTED(已拒绝) / RETURNED(退回改量)。
      *
      * <p>引入原因 (审计 round1 F-BUG-2): 此前实体只有 {@code isApproved} 布尔, 无法区分
      * "待审批" 与 "已拒绝" — 前端却读 {@code row.status} (PENDING/APPROVED/REJECTED) 决定
@@ -290,6 +290,23 @@ public class DisposalRecord extends BaseEntity {
         this.approvedBy = approverId;
         this.approvedByName = approverName;
         this.approvalDate = LocalDateTime.now();
+    }
+
+    /** 退回申请人改量: 申请之后实物变少, 审批拦下; 改量重提后回到 PENDING。 */
+    public static final String RETURNED = "RETURNED";
+
+    /** 退回申请人改量 (不扣库存); 原因记在 rejectReason, 重提时清掉。 */
+    public void returnForChange(String reason) {
+        this.isApproved = false;
+        this.approvalStatus = RETURNED;
+        this.rejectReason = reason;
+    }
+
+    /** 退回后改量重提: 重新走审批。 */
+    public void resubmit() {
+        this.approvalStatus = "PENDING";
+        this.rejectReason = null;
+        this.workflowInstanceId = null;
     }
 
     /**

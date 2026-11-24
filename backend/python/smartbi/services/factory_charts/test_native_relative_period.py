@@ -53,7 +53,7 @@ def harness(monkeypatch):
                                     "inventory · 物料批次可用库存快照"))
             finished, _ = trusted_business_sources.qualify_finished_goods_rows([
                 {"日期": "2026-11-23", "工厂ID": _factory, "成品批次ID": unit, "产品ID": "A", "产品": "演示产品A",
-                 "单位": unit, "已生产数量": qty + 3, "已发货数量": 2, "已预留数量": 1,
+                 "单位": unit, "已生产数量": qty + 3, "已发货数量": 2, "抽样消耗数量": 0, "已预留数量": 1,
                  "可用数量": qty, "状态": "AVAILABLE"}
                 for unit, qty in [("袋", 123), ("盒", 456)]
             ], _factory)

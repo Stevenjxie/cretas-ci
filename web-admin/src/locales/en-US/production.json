@@ -59,5 +59,9 @@
   "production.batches_list.text_f5d7b262e90c": "Production batches",
   "production.batches_list.title_38e87cfc936e": "Create production batch",
   "production.batches_list.title_c1f50de56eac": "Switch between ascending and descending order",
-  "production.batches_list.title_cfeaa9ca6bad": "Batch editing is currently unavailable"
+  "production.batches_list.title_cfeaa9ca6bad": "Batch editing is currently unavailable",
+  "production.materialBalance.sampleConsumption": "Sample consumption",
+  "production.materialBalance.MATERIAL_BATCH": "Material/in process",
+  "production.materialBalance.SEMI_FINISHED": "Semi-finished",
+  "production.materialBalance.FINISHED_GOODS": "Finished product"
 }

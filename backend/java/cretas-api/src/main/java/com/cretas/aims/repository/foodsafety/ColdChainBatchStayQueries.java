@@ -44,7 +44,7 @@ public class ColdChainBatchStayQueries {
                                                                 LocalDateTime from, LocalDateTime to) {
         return em.createQuery("SELECT f FROM FinishedGoodsBatch f WHERE f.factoryId = :factoryId "
                         + "AND f.warehouseId IN :warehouseIds AND f.createdAt <= :to "
-                        + "AND (f.updatedAt >= :from OR (f.producedQuantity - f.shippedQuantity) > 0)", FinishedGoodsBatch.class)
+                        + "AND (f.updatedAt >= :from OR (f.producedQuantity - f.shippedQuantity - f.sampleConsumedQuantity) > 0)", FinishedGoodsBatch.class)
                 .setParameter("factoryId", factoryId)
                 .setParameter("warehouseIds", warehouseIds)
                 .setParameter("from", from)

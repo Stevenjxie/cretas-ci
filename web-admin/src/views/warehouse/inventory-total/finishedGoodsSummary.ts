@@ -1,3 +1,4 @@
+import { sampledQuantity } from '@/utils/finishedGoodsBalance';
 import { aggregateInventory, numericQuantity, type InventoryAggregate } from '../../inventory/by-warehouse/inventoryAggregation';
 
 export interface FinishedStockBatch {
@@ -12,6 +13,7 @@ export interface FinishedStockBatch {
   ownerCustomerId?: string;
   producedQuantity?: number;
   shippedQuantity?: number;
+  sampleConsumedQuantity?: number;
   reservedQuantity?: number;
 }
 
@@ -45,7 +47,7 @@ export function summarizeFinishedStock(rows: FinishedStockBatch[]): InventoryAgg
     const produced = numericQuantity(row.producedQuantity);
     const shipped = numericQuantity(row.shippedQuantity);
     const reserved = numericQuantity(row.reservedQuantity);
-    const quantity = produced == null || shipped == null ? null : produced - shipped;
+    const quantity = produced == null || shipped == null ? null : produced - shipped - sampledQuantity(row);
     return { ...row, warehouseId: row.warehouseId || '', itemId: row.productTypeId, name: row.productName,
       quantity, available: quantity == null || reserved == null ? null : quantity - reserved, value: null as number | null };
   }));

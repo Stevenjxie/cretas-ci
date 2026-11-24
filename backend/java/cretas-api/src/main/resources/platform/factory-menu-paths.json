@@ -121,6 +121,7 @@
     "/quality/recalls",
     "/quality/release",
     "/quality/returns",
+    "/quality/sample-consumptions",
     "/quality/shortage-cases",
     "/quality/standards",
     "/quality/vision-training",

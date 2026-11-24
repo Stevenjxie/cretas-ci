@@ -673,5 +673,9 @@
   "production.shortage_cases_index.text_d9271468c389": "处理记录",
   "production.shortage_cases_index.text_feaf44b0149d": "还没核对过。应用重排或生成采购草稿后会自动核对一次。",
   "production.shortage_cases_index.title_35465d2bffee": "缺料实例",
-  "production.shortage_cases_index.title_a52867afb388": "缺料实例加载失败，下面的列表不代表没有缺料"
+  "production.shortage_cases_index.title_a52867afb388": "缺料实例加载失败，下面的列表不代表没有缺料",
+  "production.materialBalance.sampleConsumption": "抽样消耗",
+  "production.materialBalance.MATERIAL_BATCH": "原料/在制",
+  "production.materialBalance.SEMI_FINISHED": "半成品",
+  "production.materialBalance.FINISHED_GOODS": "成品"
 }

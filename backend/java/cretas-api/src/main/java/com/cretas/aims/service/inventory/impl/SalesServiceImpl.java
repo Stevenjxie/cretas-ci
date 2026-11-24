@@ -4753,14 +4753,16 @@ public class SalesServiceImpl implements SalesService {
         // F2: check new available quantity (newProduced - shipped - reserved >= 0)
         BigDecimal shipped  = batch.getShippedQuantity()  != null ? batch.getShippedQuantity()  : BigDecimal.ZERO;
         BigDecimal reserved = batch.getReservedQuantity() != null ? batch.getReservedQuantity() : BigDecimal.ZERO;
-        BigDecimal newAvailable = newProduced.subtract(shipped).subtract(reserved);
+        BigDecimal newAvailable = batch.getAvailableQuantity().add(request.adjustmentQuantity());
         if (newAvailable.compareTo(BigDecimal.ZERO) < 0) {
+            BigDecimal sampled = batch.outOfStockQuantity().subtract(shipped);
             throw new BusinessException(422, "调整后可用量为负数")
                     .withHint(String.format(
-                            "当前已出库 %s 件, 已占用 %s 件, 调整量不得低于 %s",
+                            "当前已出库 %s 件, 已占用 %s 件, %s调整量不得低于 %s",
                             shipped.toPlainString(),
                             reserved.toPlainString(),
-                            shipped.add(reserved).subtract(beforeProduced).toPlainString()));
+                            sampled.signum() > 0 ? "抽样消耗 " + sampled.toPlainString() + " 件, " : "",
+                            shipped.add(reserved).add(sampled).subtract(beforeProduced).toPlainString()));
         }
 
         batch.setProducedQuantity(newProduced);
@@ -4801,6 +4803,11 @@ public class SalesServiceImpl implements SalesService {
                     .withHint(String.format(
                             "已出库 %s 件, 已预留 %s 件, 请先撤销相关出库/预留后再作废",
                             shipped.toPlainString(), reserved.toPlainString()));
+        }
+        if (batch.outOfStockQuantity().compareTo(shipped) > 0) {
+            throw new BusinessException(409, "该批次已有抽样消耗, 无法作废")
+                    .withCode("FINISHED_GOODS_SAMPLED")
+                    .withHint("样品退回后先冲销抽样记录再作废；样品没退回就不能作废整批");
         }
 
         // Soft-delete via BaseEntity.softDelete() (sets deleted_at, @Where filters it out)
@@ -5237,8 +5244,7 @@ public class SalesServiceImpl implements SalesService {
                         !prestockedCustomerStock || orderReserved.compareTo(BigDecimal.ZERO) > 0,
                         "finishedGoodsBatchId");
                 BigDecimal reserved = orderReserved;
-                BigDecimal physicalUnshipped = batch.getProducedQuantity()
-                        .subtract(batch.getShippedQuantity() != null ? batch.getShippedQuantity() : BigDecimal.ZERO);
+                BigDecimal physicalUnshipped = batch.physicalBalance();
                 // 本批可从预留中发出的物理量 = min(reserved, 物理未发量)
                 BigDecimal fromReservedNative = reserved.min(physicalUnshipped);
                 if (fromReservedNative.compareTo(BigDecimal.ZERO) <= 0) continue;
@@ -5351,9 +5357,7 @@ public class SalesServiceImpl implements SalesService {
                 continue;
             }
             // 批次可用量 (与 FIFO Pass1 同口径: produced − shipped − reserved)。
-            BigDecimal physicalUnshipped = batch.getProducedQuantity().subtract(
-                    batch.getShippedQuantity() != null
-                            ? batch.getShippedQuantity() : BigDecimal.ZERO);
+            BigDecimal physicalUnshipped = batch.physicalBalance();
             BigDecimal availableNative = prestockedCustomerStock
                     ? orderReservedNative.min(physicalUnshipped)
                     : batch.getAvailableQuantity();

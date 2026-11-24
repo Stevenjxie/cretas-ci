@@ -250,5 +250,6 @@
   "nav.search.label": "搜索菜单",
   "nav.search.placeholder": "输入菜单名、拼音或首字母",
   "nav.search.results": "菜单搜索结果",
-  "nav.search.shortcut": "搜索菜单（Ctrl+K）"
+  "nav.search.shortcut": "搜索菜单（Ctrl+K）",
+  "nav.menu.qc_sample_consumption": "抽样消耗"
 }

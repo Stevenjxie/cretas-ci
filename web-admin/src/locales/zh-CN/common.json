@@ -97,5 +97,6 @@
   "common.nav.removeFavorite": "从常用移除：{title}",
   "common.navigation.breadcrumb": "面包屑",
   "common.status.loading": "加载中",
-  "common.user.passwordBlank": "密码不能全为空白字符"
+  "common.user.passwordBlank": "密码不能全为空白字符",
+  "common.inventory.sampleConsumption": "抽样消耗"
 }

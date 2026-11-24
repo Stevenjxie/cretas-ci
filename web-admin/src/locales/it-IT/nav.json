@@ -250,5 +250,6 @@
   "nav.search.label": "Cerca nel menu",
   "nav.search.placeholder": "Inserisci il nome del menu o le iniziali",
   "nav.search.results": "Risultati ricerca nel menu",
-  "nav.search.shortcut": "Cerca nel menu (Ctrl+K)"
+  "nav.search.shortcut": "Cerca nel menu (Ctrl+K)",
+  "nav.menu.qc_sample_consumption": "Consumo campioni"
 }

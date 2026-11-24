@@ -250,5 +250,6 @@
   "nav.search.label": "Search menu",
   "nav.search.placeholder": "Enter a menu name or its initials",
   "nav.search.results": "Menu search results",
-  "nav.search.shortcut": "Search menu (Ctrl+K)"
+  "nav.search.shortcut": "Search menu (Ctrl+K)",
+  "nav.menu.qc_sample_consumption": "Sample consumption"
 }

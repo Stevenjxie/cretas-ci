@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { finishedGoodsAvailable } from '@/utils/finishedGoodsBalance';
 import { CompatAlert, CompatButton, CompatDropdown, CompatDropdownItem, CompatDropdownMenu, CompatEmpty, CompatInput, CompatOption, CompatOptionGroup, CompatRadioButton, CompatRadioGroup, CompatSelect } from '@/components/compat';
 
 import { CompatDialog, CompatForm, CompatFormItem } from '@/components/compat';
@@ -355,7 +356,7 @@ function normalizeMaterial(row: Record<string, unknown>, finished: boolean): Inv
     name: String(unnamed ? (row.batchNumber ?? '未命名') : realName),
     batchNumber: String(row.batchNumber ?? row.id ?? ''),
     quantity: finished
-      ? Number(row.producedQuantity ?? 0) - Number(row.shippedQuantity ?? 0) - Number(row.reservedQuantity ?? 0)
+      ? finishedGoodsAvailable(row)
       : Number(row.remainingQuantity ?? row.currentQuantity ?? row.quantity ?? 0),
     unit: String(row.unit ?? row.quantityUnit ?? 'kg'),
     category,

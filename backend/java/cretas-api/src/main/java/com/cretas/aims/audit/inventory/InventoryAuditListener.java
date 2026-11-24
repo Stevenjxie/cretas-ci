@@ -35,7 +35,7 @@ public final class InventoryAuditListener implements PostInsertEventListener, Po
     private static final String ROOT = "com.cretas.aims.entity.";
     private static final Map<String, Set<String>> FIELDS = Map.of(
             ROOT + "MaterialBatch", fields("factoryId batchNumber materialTypeId productTypeId warehouseId receiptQuantity usedQuantity reservedQuantity quantityUnit status ownership ownerCustomerId sourceDocType sourceDocId sourceSalesOrderId sourceSalesOrderItemId receiptDate productionDate expireDate supplierBatchNumber deletedAt"),
-            ROOT + "inventory.FinishedGoodsBatch", fields("factoryId batchNumber productTypeId warehouseId producedQuantity shippedQuantity reservedQuantity unit status ownership ownerCustomerId productionPlanId sourceSalesOrderId sourceSalesOrderItemId productionDate expireDate nominalQuantity counterpartyConfirmed reversalLogId deletedAt"),
+            ROOT + "inventory.FinishedGoodsBatch", fields("factoryId batchNumber productTypeId warehouseId producedQuantity shippedQuantity sampleConsumedQuantity reservedQuantity unit status ownership ownerCustomerId productionPlanId sourceSalesOrderId sourceSalesOrderItemId productionDate expireDate nominalQuantity counterpartyConfirmed reversalLogId deletedAt"),
             ROOT + "inventory.InternalTransfer", fields("transferNumber transferType sourceFactoryId targetFactoryId sourceWarehouseId targetWarehouseId status productionPlanId requestedBy requestedAt approvedBy approvedAt shippedAt receivedAt confirmedAt deletedAt"),
             ROOT + "inventory.InternalTransferItem", fields("transferId itemType materialTypeId productTypeId quantity receivedQuantity unit sourceBatchId targetBatchId materialPackagingSpecId packageQuantitySnapshot packageUnitSnapshot inventoryBaseUnitSnapshot packageToBaseFactorSnapshot deletedAt"),
             ROOT + "factory.FactoryMaterialRequisition", fields("factoryId requisitionNo productionPlanId sourceWarehouseId targetWarehouseId status requiredDate requestedBy pickedBy pickedAt transferredBy transferredAt receivedBy receivedAt closedBy closedAt outboundTransferId returnTransferId deletedAt"),
@@ -121,6 +121,10 @@ public final class InventoryAuditListener implements PostInsertEventListener, Po
             result.put("availableQuantity", available(result, "receiptQuantity", "usedQuantity"));
             result.put("physicalQuantity", physical(result, "receiptQuantity", "usedQuantity"));
         } else if (result.containsKey("producedQuantity")) {
+            // 没有抽样消耗的批次快照与以前一样, 不多出这个字段
+            if (result.get("sampleConsumedQuantity") instanceof BigDecimal sampled && sampled.signum() == 0) {
+                result.remove("sampleConsumedQuantity");
+            }
             result.put("availableQuantity", available(result, "producedQuantity", "shippedQuantity"));
             result.put("physicalQuantity", physical(result, "producedQuantity", "shippedQuantity"));
         }
@@ -155,7 +159,8 @@ public final class InventoryAuditListener implements PostInsertEventListener, Po
     private static BigDecimal physical(Map<String, Object> snapshot, String received, String used) {
         if (!(snapshot.get(received) instanceof BigDecimal quantity)) return null;
         BigDecimal consumed = snapshot.get(used) instanceof BigDecimal value ? value : BigDecimal.ZERO;
-        return quantity.subtract(consumed).stripTrailingZeros();
+        BigDecimal sampled = snapshot.get("sampleConsumedQuantity") instanceof BigDecimal value ? value : BigDecimal.ZERO;
+        return quantity.subtract(consumed).subtract(sampled).stripTrailingZeros();
     }
 
     private static Set<String> factories(Connection connection, String type, Map<String, Object> value) throws SQLException {

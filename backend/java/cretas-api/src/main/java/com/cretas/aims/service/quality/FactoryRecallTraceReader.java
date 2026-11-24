@@ -164,7 +164,7 @@ class FactoryRecallTraceReader {
                                    boolean transferred, boolean historical, String transferNumber) {
         BigDecimal remaining = historical || basis == MatchBasis.CANDIDATE
                 || fg.getProducedQuantity() == null || fg.getShippedQuantity() == null ? null
-                : fg.getProducedQuantity().subtract(fg.getShippedQuantity());
+                : fg.physicalBalance();
         if (transferred && shipment.coverage() == ShipmentCoverage.COMPLETE) {
             shipment = new ShipmentRead(shipment.rows(), ShipmentCoverage.INCOMPLETE, null);
         }

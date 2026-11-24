@@ -59,5 +59,9 @@
   "production.batches_list.text_f5d7b262e90c": "Lotti di produzione",
   "production.batches_list.title_38e87cfc936e": "Crea lotto di produzione",
   "production.batches_list.title_c1f50de56eac": "Alterna ordine crescente e decrescente",
-  "production.batches_list.title_cfeaa9ca6bad": "La modifica del lotto non è al momento disponibile"
+  "production.batches_list.title_cfeaa9ca6bad": "La modifica del lotto non è al momento disponibile",
+  "production.materialBalance.sampleConsumption": "Consumo campioni",
+  "production.materialBalance.MATERIAL_BATCH": "Materia prima/in lavorazione",
+  "production.materialBalance.SEMI_FINISHED": "Semilavorato",
+  "production.materialBalance.FINISHED_GOODS": "Prodotto finito"
 }

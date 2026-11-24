@@ -1041,9 +1041,11 @@ public class FactoryStocktakeServiceImpl implements FactoryStocktakeService {
             FinishedGoodsBatch batch = locked.get(item.getFinishedGoodsBatchId());
             BigDecimal before = nz(batch.getProducedQuantity());
             BigDecimal after = before.add(delta).setScale(4, RoundingMode.HALF_UP);
-            BigDecimal floor = nz(batch.getShippedQuantity());
+            BigDecimal floor = batch.outOfStockQuantity();
             if (after.compareTo(floor) < 0) {
-                throw new BusinessException(409, "成品实盘数量不能使累计入库量低于已发货量: " + batch.getBatchNumber())
+                throw new BusinessException(409, "成品实盘数量不能使累计入库量低于"
+                        + (nz(batch.getSampleConsumedQuantity()).signum() > 0 ? "已发货与抽样消耗的合计: " : "已发货量: ")
+                        + batch.getBatchNumber())
                         .withCode("FINISHED_GOODS_STOCKTAKE_SHIPPED_FLOOR");
             }
             BigDecimal realized = after.subtract(before);
@@ -1079,7 +1081,7 @@ public class FactoryStocktakeServiceImpl implements FactoryStocktakeService {
     }
 
     private static BigDecimal finishedGoodsPhysicalQty(FinishedGoodsBatch batch) {
-        return nz(batch.getProducedQuantity()).subtract(nz(batch.getShippedQuantity())).max(BigDecimal.ZERO);
+        return batch.physicalBalance().max(BigDecimal.ZERO);
     }
 
     private static BigDecimal nz(BigDecimal value) {

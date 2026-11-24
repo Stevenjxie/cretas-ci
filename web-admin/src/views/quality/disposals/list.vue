@@ -19,7 +19,10 @@ import {
 } from './disposalReadback';
 import { disposalAvailableQuantity, isEligibleFinishedGoods } from './eligibleFinishedGoods';
 import DisposalVoucherLinks from './DisposalVoucherLinks.vue';
+import DisposalResubmit from './DisposalResubmit.vue';
+import { useT } from '@/i18n-pilot/useT';
 
+const { t } = useT();
 const authStore = useAuthStore();
 const permissionStore = usePermissionStore();
 const route = useRoute();
@@ -548,6 +551,7 @@ function getStatusType(status: string) {
     PENDING: 'warning',
     APPROVED: 'success',
     REJECTED: 'danger',
+    RETURNED: 'warning',
     COMPLETED: 'info'
   };
   return map[status?.toUpperCase()] || 'info';
@@ -558,6 +562,7 @@ function getStatusText(status: string) {
     PENDING: '待审批',
     APPROVED: '已批准',
     REJECTED: '已拒绝',
+    RETURNED: t('quality.disposals.returned'),
     COMPLETED: '已完成'
   };
   return map[status?.toUpperCase()] || status;
@@ -680,6 +685,7 @@ function getDisposalReason(row: TableRow): string {
         />
         <el-select v-model="searchForm.status" placeholder="全部状态" clearable style="width: 150px">
           <el-option label="待审批" value="PENDING" />
+          <el-option :label="t('quality.disposals.returned')" value="RETURNED" />
           <el-option label="已批准" value="APPROVED" />
           <el-option label="已拒绝" value="REJECTED" />
           <el-option label="已完成" value="COMPLETED" />
@@ -731,6 +737,7 @@ function getDisposalReason(row: TableRow): string {
         <el-table-column label="操作" width="180" fixed="right" align="center">
           <template #default="{ row }">
             <el-button data-activity-action="disposal.view" type="primary" link size="small" @click="handleView(row)">查看</el-button>
+            <DisposalResubmit v-if="canWrite && factoryId && row.status === 'RETURNED'" :factory-id="factoryId" :disposal="row" @done="loadData()" />
             <el-button
               v-if="canApprove && row.status === 'PENDING'"
               data-activity-action="disposal.approve"

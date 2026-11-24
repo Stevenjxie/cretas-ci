@@ -15,6 +15,8 @@
  * 注: GET /sales/finished-goods/{id}/adjustments 端点在后端 T126-A 未包含; Phase 1
  * 只展示批次当前状态 (可用/发货/预留). 调整历史 section 保留结构待后续补接.
  */
+import { finishedGoodsAvailable, sampledQuantity } from '@/utils/finishedGoodsBalance';
+import { i18n } from '@/i18n';
 import { ref, computed, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
@@ -107,11 +109,7 @@ function goBack() {
 }
 
 function availableQty(row: TableRow) {
-  return (
-    (Number(row.producedQuantity) || 0) -
-    (Number(row.shippedQuantity) || 0) -
-    (Number(row.reservedQuantity) || 0)
-  );
+  return finishedGoodsAvailable(row);
 }
 
 function statusType(row: TableRow): 'success' | 'warning' | 'danger' {
@@ -322,6 +320,9 @@ async function handleVoidBatch() {
           </el-descriptions-item>
           <el-descriptions-item label="已预留">
             {{ batch.reservedQuantity ?? 0 }} {{ batch.unit || '' }}
+          </el-descriptions-item>
+          <el-descriptions-item v-if="sampledQuantity(batch) > 0" :label="i18n.global.t('common.inventory.sampleConsumption')">
+            {{ sampledQuantity(batch) }} {{ batch.unit || '' }}
           </el-descriptions-item>
           <el-descriptions-item label="可用库存">
             <span :style="{ fontWeight: 600, color: availableQty(batch) <= 0 ? '#f56c6c' : '#303133' }">

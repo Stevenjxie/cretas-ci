@@ -33,6 +33,8 @@ export interface FgBatch {
   productName?: string;
   producedQuantity: number;
   shippedQuantity: number;
+  /** 抽样消耗净额; 没有抽样时后端不返回 */
+  sampleConsumedQuantity?: number;
   reservedQuantity: number;
   unit: string;
   packagingSpecId?: string;

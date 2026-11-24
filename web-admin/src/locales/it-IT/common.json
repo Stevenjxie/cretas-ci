@@ -97,5 +97,6 @@
   "common.nav.removeFavorite": "Rimuovi dai preferiti: {title}",
   "common.navigation.breadcrumb": "Percorso di navigazione",
   "common.status.loading": "Caricamento",
-  "common.user.passwordBlank": "La password non può contenere solo spazi"
+  "common.user.passwordBlank": "La password non può contenere solo spazi",
+  "common.inventory.sampleConsumption": "Consumo campioni"
 }

@@ -60,6 +60,10 @@ public class SettlementSemiStockingService {
     private final UnitContractService unitContractService;
     private final ObjectMapper objectMapper;
 
+    /** required=false 仅为手工构造的单测; 没注入 = 没有抽样消耗。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.repository.quality.QcSampleStockMovementRepository sampleMovementRepository;
+
     /** 一批在制里转走的量: {@code quantity} 是半成品单位, {@code storageQuantity} 是在制批次的库存单位。 */
     public record Slice(Long productionBatchId, String batchNumber, String materialBatchId,
                         BigDecimal quantity, BigDecimal storageQuantity, BigDecimal feedUnitCost) {
@@ -286,7 +290,10 @@ public class SettlementSemiStockingService {
             }
         }
         BigDecimal used = wip.getUsedQuantity() == null ? BigDecimal.ZERO : wip.getUsedQuantity();
-        return used.max(consumed);
+        // 抽样消耗记在已用量里, 但不是下道投料: 先拿出来再取大者, 否则会被没过账的投料盖住而少算
+        BigDecimal sampled = com.cretas.aims.service.quality.sample.QcSampleNet.ofMaterial(
+                sampleMovementRepository, factoryId, wip.getId());
+        return used.subtract(sampled).max(consumed).add(sampled);
     }
 
     private String storageUnitOf(Slice slice, String factoryId) {

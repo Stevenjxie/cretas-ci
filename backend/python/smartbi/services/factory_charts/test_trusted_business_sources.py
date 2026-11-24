@@ -112,13 +112,13 @@ def test_purchase_lineage_rejects_missing_or_cross_factory_material_master():
 def test_current_finished_goods_snapshot_is_independent_and_conserving():
     rows = [
         {"成品批次ID": "fg1", "产品ID": "p1", "工厂ID": "F006", "状态": "AVAILABLE", "单位": "kg",
-         "已生产数量": Decimal("100"), "已发货数量": Decimal("20"), "已预留数量": Decimal("10"),
+         "已生产数量": Decimal("100"), "已发货数量": Decimal("20"), "已预留数量": Decimal("10"), "抽样消耗数量": Decimal("0"),
          "可用数量": Decimal("70")},
         {"成品批次ID": "fg2", "产品ID": "p1", "工厂ID": "F006", "状态": "AVAILABLE", "单位": "kg",
-         "已生产数量": Decimal("100"), "已发货数量": Decimal("20"), "已预留数量": Decimal("10"),
+         "已生产数量": Decimal("100"), "已发货数量": Decimal("20"), "已预留数量": Decimal("10"), "抽样消耗数量": Decimal("0"),
          "可用数量": Decimal("71")},
         {"成品批次ID": "fg3", "产品ID": "p1", "工厂ID": "F007", "状态": "AVAILABLE", "单位": "kg",
-         "已生产数量": Decimal("1"), "已发货数量": Decimal("0"), "已预留数量": Decimal("0"),
+         "已生产数量": Decimal("1"), "已发货数量": Decimal("0"), "已预留数量": Decimal("0"), "抽样消耗数量": Decimal("0"),
          "可用数量": Decimal("1")},
     ]
     qualified, gaps = sources.qualify_finished_goods_rows(rows, "F006")
@@ -129,7 +129,7 @@ def test_current_finished_goods_snapshot_is_independent_and_conserving():
 
 def test_finished_goods_missing_status_and_duplicate_ids_quarantine_all_rows():
     base = {"成品批次ID": "fg1", "产品ID": "p1", "工厂ID": "F006", "单位": "kg", "已生产数量": Decimal("10"),
-            "已发货数量": Decimal("1"), "已预留数量": Decimal("1"), "可用数量": Decimal("8")}
+            "已发货数量": Decimal("1"), "已预留数量": Decimal("1"), "抽样消耗数量": Decimal("0"), "可用数量": Decimal("8")}
     _, missing_status_gaps = sources.qualify_finished_goods_rows([base], "F006")
     assert any("非AVAILABLE" in item for gap in missing_status_gaps for item in gap["missing"])
     qualified, gaps = sources.qualify_finished_goods_rows([base, {**base, "状态": "AVAILABLE"}], "F006")
@@ -236,7 +236,7 @@ async def test_load_is_tenant_period_bound_and_exposes_only_qualified_facts(monk
                    "订单总额": Decimal("10"), "单位": "kg"}],
         "purchase": [], "shipment": [], "inventory": [{"成品批次ID": "fg1", "工厂ID": "F006",
                    "状态": "AVAILABLE", "单位": "kg", "已生产数量": Decimal("10"),
-                   "已发货数量": Decimal("1"), "已预留数量": Decimal("1"), "可用数量": Decimal("8")}],
+                   "已发货数量": Decimal("1"), "已预留数量": Decimal("1"), "抽样消耗数量": Decimal("0"), "可用数量": Decimal("8")}],
     }
 
     async def get_pool():

@@ -268,6 +268,8 @@ class ProductionPotContractTest {
         });
 
         // 旧契约 upsert 重放同一组锅号: 不重记
+        // WIP 刷新会重读数据库。H2 会把 JsonBinaryType 的默认 {} 编成字符串，夹具省略这个无关字段。
+        jdbcTemplate.update("UPDATE material_batches SET custom_fields = NULL WHERE factory_id = ? AND id = ?", F, wip);
         save(cookRow("pott-1", List.of(
                 pot(1, "50", List.of(mat(rawA, "60"))),
                 pot(2, "30", List.of(mat(rawB, "40"))))));

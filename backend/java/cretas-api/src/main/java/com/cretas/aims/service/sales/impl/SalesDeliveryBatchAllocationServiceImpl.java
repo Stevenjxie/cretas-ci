@@ -227,11 +227,7 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
             }
             BigDecimal availableNative = prestockedCustomerStock
                     ? orderReservedNative
-                    : batch.getProducedQuantity()
-                            .subtract(batch.getShippedQuantity() == null
-                                    ? BigDecimal.ZERO : batch.getShippedQuantity())
-                            .subtract(batch.getReservedQuantity() == null
-                                    ? BigDecimal.ZERO : batch.getReservedQuantity());
+                    : batch.getAvailableQuantity();
             BigDecimal activeAllocatedNative = activeAllocatedNativeExcludingCurrent(
                     factoryId, batch, deliveryItemId, item.getProductTypeId(), gramsPerUnit);
             BigDecimal allocatableNative = availableNative.subtract(activeAllocatedNative).max(BigDecimal.ZERO);

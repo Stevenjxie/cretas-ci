@@ -205,6 +205,9 @@ public class DisposalController {
                 "data", updated,
                 "message", "报废记录更新成功"
             ));
+        } catch (BusinessException e) {
+            // 改量重提要看到「最多可报损多少」原文
+            throw e;
         } catch (IllegalStateException e) {
             // 状态机拒绝 (如"已审批的记录不能修改") 的 message 是安全的用户面文案,
             // 直接返回; 不经 ErrorSanitizer (它会把 IllegalStateException 抹成通用"操作失败")。

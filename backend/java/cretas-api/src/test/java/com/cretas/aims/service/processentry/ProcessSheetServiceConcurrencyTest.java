@@ -305,6 +305,10 @@ class ProcessSheetServiceConcurrencyTest {
             assertThat(first.isMaterialized()).as("first: materialised").isTrue();
             assertThat(first.isUpdated()).as("first: not an update").isFalse();
             capturedBatchId[0] = first.getBatchId();
+            // Re-save now refreshes WIP under a row lock. Leave unused JSON metadata null in this H2 fixture.
+            jdbcTemplate.update("UPDATE material_batches SET custom_fields = NULL "
+                            + "WHERE factory_id = ? AND source_doc_type = 'PRODUCTION_BATCH' AND source_doc_id = ?",
+                    factoryId, first.getBatchId().toString());
 
             var second = processSheetService.saveRow(
                     factoryId, planId, xiuyouRequest(clientRowId), operatorId);

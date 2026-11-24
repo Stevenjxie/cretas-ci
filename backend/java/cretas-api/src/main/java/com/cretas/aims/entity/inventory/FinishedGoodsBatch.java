@@ -6,6 +6,8 @@ import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.enums.InventoryOwnership;
 import com.cretas.aims.security.PriceSensitive;
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.*;
 
 import jakarta.persistence.*;
@@ -16,6 +18,7 @@ import jakarta.validation.constraints.PositiveOrZero;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.UUID;
+import org.hibernate.annotations.ColumnDefault;
 import org.hibernate.annotations.Where;
 
 /**
@@ -91,6 +94,17 @@ public class FinishedGoodsBatch extends BaseEntity {
     /** 预留数量（已下单未发货） */
     @Column(name = "reserved_quantity", nullable = false, precision = 15, scale = 4)
     private BigDecimal reservedQuantity = BigDecimal.ZERO;
+
+    /**
+     * 抽样消耗净额 (已扣减 − 已冲销, 批次原生单位)。实物已离库, 但不改原始产量 {@link #producedQuantity}、
+     * 不算发货。只由 {@code QcSampleConsumptionService} 在批次行锁内改; 明细在 qc_sample_stock_movements。
+     * 没有抽样消耗 (= 0) 时不出现在接口结果里, 客户端传入的值一律忽略。
+     */
+    @Column(name = "sample_consumed_quantity", nullable = false, precision = 15, scale = 4)
+    @ColumnDefault("0")
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    @JsonInclude(value = JsonInclude.Include.CUSTOM, valueFilter = ZeroQuantityFilter.class)
+    private BigDecimal sampleConsumedQuantity = BigDecimal.ZERO;
 
     @NotBlank
     @Column(name = "unit", nullable = false, length = 20)
@@ -273,12 +287,37 @@ public class FinishedGoodsBatch extends BaseEntity {
 
     // ==================== 计算属性 ====================
 
-    /** 可用库存 = 生产入库 - 已发货 - 预留 */
+    /** 可用库存 = 实物余量 (生产入库 - 已发货 - 抽样消耗) - 预留 */
     @Transient
     public BigDecimal getAvailableQuantity() {
-        BigDecimal shipped = shippedQuantity != null ? shippedQuantity : BigDecimal.ZERO;
-        BigDecimal reserved = reservedQuantity != null ? reservedQuantity : BigDecimal.ZERO;
-        return producedQuantity.subtract(shipped).subtract(reserved);
+        return physicalBalance().subtract(nonNull(reservedQuantity));
+    }
+
+    /** 实物余量 = 生产入库 - 已发货 - 抽样消耗 (含预留)。不用 get 前缀: 本实体会被直接序列化。 */
+    public BigDecimal physicalBalance() {
+        return nonNull(producedQuantity).subtract(outOfStockQuantity());
+    }
+
+    /** 已离库量 = 已发货 + 抽样消耗 —— 原始产量无论怎么调整都不能低于它。 */
+    public BigDecimal outOfStockQuantity() {
+        return nonNull(shippedQuantity).add(nonNull(sampleConsumedQuantity));
+    }
+
+    private static BigDecimal nonNull(BigDecimal value) {
+        return value == null ? BigDecimal.ZERO : value;
+    }
+
+    /** 等于 0 或空的数量不序列化。 */
+    public static final class ZeroQuantityFilter {
+        @Override
+        public boolean equals(Object value) {
+            return value == null || (value instanceof BigDecimal quantity && quantity.signum() == 0);
+        }
+
+        @Override
+        public int hashCode() {
+            return 0;
+        }
     }
 
     /** 是否已耗尽 */

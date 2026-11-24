@@ -1,3 +1,4 @@
+import { finishedGoodsAvailable as balanceAvailable } from '@/utils/finishedGoodsBalance';
 import { canonicalUnitCode, canonicalUnitCodeKeepingCount } from '@/utils/unitPricing';
 export type TransferItemType = 'RAW_MATERIAL' | 'FINISHED_GOODS' | 'PACKAGING_MATERIAL';
 export type TransferType = 'HQ_TO_BRANCH' | 'BRANCH_TO_BRANCH' | 'BRANCH_TO_HQ' | 'WAREHOUSE_TO_WAREHOUSE';
@@ -64,6 +65,7 @@ export interface FinishedGoodsInventoryBatch {
   availableQuantity?: number | string | null;
   producedQuantity?: number | string | null;
   shippedQuantity?: number | string | null;
+  sampleConsumedQuantity?: number | string | null;
   reservedQuantity?: number | string | null;
   unitPrice?: number | string | null;
 }
@@ -128,9 +130,7 @@ function finishedGoodsAvailable(batch: FinishedGoodsInventoryBatch): number {
   if (batch.availableQuantity !== null && batch.availableQuantity !== undefined) {
     return finiteNumber(batch.availableQuantity);
   }
-  return finiteNumber(batch.producedQuantity)
-    - finiteNumber(batch.shippedQuantity)
-    - finiteNumber(batch.reservedQuantity);
+  return balanceAvailable(batch);
 }
 
 /**

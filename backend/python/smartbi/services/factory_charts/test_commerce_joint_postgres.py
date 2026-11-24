@@ -62,7 +62,8 @@ CREATE TABLE finished_goods_batches (
     produced_quantity numeric NOT NULL, shipped_quantity numeric,
     reserved_quantity numeric, status text NOT NULL, ownership text,
     owner_customer_id text, source_sales_order_id text,
-    source_sales_order_item_id text, deleted_at timestamptz
+    source_sales_order_item_id text, deleted_at timestamptz,
+    sample_consumed_quantity numeric NOT NULL DEFAULT 0
 );
 CREATE TABLE sales_delivery_items (
     id bigint PRIMARY KEY, delivery_record_id text NOT NULL,
@@ -90,7 +91,7 @@ MONEYLESS_GRANTS = {
     "sales_orders": ["id", "factory_id", "order_date", "customer_id", "status", "deleted_at", "cf_smartbi_sales_channel"],
     "sales_order_items": ["id", "sales_order_id", "product_type_id", "product_name", "unit", "quantity", "deleted_at"],
     "sales_delivery_records": ["id", "factory_id", "sales_order_id", "customer_id", "delivery_date", "status", "deleted_at", "record_role"],
-    "finished_goods_batches": ["id", "factory_id", "batch_number", "product_type_id", "product_name", "unit", "produced_quantity", "shipped_quantity", "reserved_quantity", "status", "ownership", "owner_customer_id", "source_sales_order_id", "source_sales_order_item_id", "deleted_at"],
+    "finished_goods_batches": ["id", "factory_id", "batch_number", "product_type_id", "product_name", "unit", "produced_quantity", "shipped_quantity", "sample_consumed_quantity", "reserved_quantity", "status", "ownership", "owner_customer_id", "source_sales_order_id", "source_sales_order_item_id", "deleted_at"],
     "sales_delivery_items": ["id", "delivery_record_id", "sales_order_item_id", "finished_goods_batch_id", "product_type_id", "delivered_quantity", "unit", "deleted_at"],
     "sales_delivery_item_batch_allocations": ["id", "factory_id", "delivery_item_id", "finished_goods_batch_id", "allocated_qty", "unit", "deleted_at"],
 }

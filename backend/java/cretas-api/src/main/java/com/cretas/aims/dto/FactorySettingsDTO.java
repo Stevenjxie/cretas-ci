@@ -310,6 +310,12 @@ public class FactorySettingsDTO {
 
         @Schema(description = "辅料/投料多投对账预警阈值 (0.05 = 5%), null 时默认 5%", example = "0.05")
         private java.math.BigDecimal auxVarianceThreshold;
+
+        /** 抽样是否消耗库存, 按检验类型。null / 缺键 = 不消耗; 没传则保留已存的配置。 */
+        @Schema(description = "抽样是否消耗库存, 键为检验类型 (INSPECTION / QUALITY_CHECK / METAL_DETECTION / WEIGHT_CHECK / "
+                + "QUALITY_INSPECTION / FIRST_ARTICLE / FOOD_SAMPLE), 缺省不消耗")
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        private java.util.Map<String, Boolean> qcSampleConsumptionByType;
     }
 
     /**

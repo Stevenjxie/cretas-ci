@@ -97,5 +97,6 @@
   "common.nav.removeFavorite": "Remove from favorites: {title}",
   "common.navigation.breadcrumb": "Breadcrumb",
   "common.status.loading": "Loading",
-  "common.user.passwordBlank": "The password cannot be only blank characters"
+  "common.user.passwordBlank": "The password cannot be only blank characters",
+  "common.inventory.sampleConsumption": "Sample consumption"
 }

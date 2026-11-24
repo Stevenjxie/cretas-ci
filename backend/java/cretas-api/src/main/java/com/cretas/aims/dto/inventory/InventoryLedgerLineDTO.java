@@ -52,6 +52,10 @@ public class InventoryLedgerLineDTO {
     /** 盘损数量 (period 内负调整取绝对值, ≥0). */
     private BigDecimal stocktakeLossQty;
 
+    /** 抽样消耗数量 (净额, 已从期末数量里减掉); 没有抽样消耗时不返回。不影响任何金额列。 */
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private BigDecimal sampleConsumptionQty;
+
     private BigDecimal closingQty;
 
     // === 金额 (财务角色可见 - @PriceSensitive) ===

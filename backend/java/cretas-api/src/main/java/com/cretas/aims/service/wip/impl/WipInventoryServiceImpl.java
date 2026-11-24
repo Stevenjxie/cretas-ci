@@ -171,6 +171,13 @@ public class WipInventoryServiceImpl implements WipInventoryService {
      * 第二轮审查 L1: 质检判不合格转出的量记在 consumedQuantity 里 (QC_REJECT 出库流水), 撤销 / 驳回的报错不能把它
      * 说成「被下一道领用」。返回这一行累计被质检判不合格转出的量。
      */
+    /** 还没冲销的抽样消耗 (正数); 记在 adjustment 里, 提示时要和盘亏分开说。 */
+    private BigDecimal outstandingSample(SemiFinishedInventory sfi) {
+        BigDecimal net = sfi == null || sfi.getId() == null ? null : txnRepo.sumBySourceType(sfi.getFactoryId(),
+                sfi.getId(), SemiFinishedInventoryTransaction.SourceType.QC_SAMPLE_CONSUMPTION);
+        return net == null ? BigDecimal.ZERO : net.negate().max(BigDecimal.ZERO);
+    }
+
     private BigDecimal qcRejectedQuantity(SemiFinishedInventory sfi) {
         if (sfi == null || sfi.getId() == null) {
             return BigDecimal.ZERO;
@@ -205,6 +212,7 @@ public class WipInventoryServiceImpl implements WipInventoryService {
         return b.toString();
     }
 
+    private static final String SAMPLE_REMEDY = "样品退回后请先冲销抽样记录再重试；样品已拆毁或送检时按实物更正";
     private static final String QC_REJECT_REMEDY = "质检判不合格转出的部分已离开库存 (见「质量管理 → 质检放行」的放行记录),"
             + " 撤销 / 更正都不会把它还回来, 这笔不能再整笔撤销或改数量; 如数量确有错误, 请质检员与主管核对放行记录后"
             + "用「半成品盘点」把余额校正到实际值";
@@ -579,6 +587,12 @@ public class WipInventoryServiceImpl implements WipInventoryService {
                     .withHintTarget("WIP 退回记录");
         }
         if (nz(wip.getAdjustmentQuantity()).signum() != 0) {
+            // 抽样也记在 adjustment 上: 要拒绝时才读流水, 把原因说成抽样而不是盘点
+            if (outstandingSample(wip).signum() > 0) {
+                throw new BusinessException(409, "该半成品已有抽样消耗，无法安全归属报工数量更正")
+                        .withCode("WIP_CORRECTION_SAMPLED")
+                        .withHint(SAMPLE_REMEDY);
+            }
             throw new BusinessException(409, "WIP 存在盘点调整，无法安全归属报工数量更正")
                     .withCode("WIP_CORRECTION_ADJUSTMENT_PRESENT")
                     .withHint("请先完成盘点调整归属核对，再提交报工数量更正")
@@ -1498,18 +1512,24 @@ public class WipInventoryServiceImpl implements WipInventoryService {
                 // L1: 质检判不合格转出的量单独列出, 不说成「被下游消耗」
                 cause.append(consumedCause(sfi, consumed, "", "已被下游消耗"));
             }
-            if (adj.signum() < 0) {
+            BigDecimal sampled = outstandingSample(sfi);
+            BigDecimal stocktakeAdj = adj.add(sampled);
+            if (sampled.signum() > 0) {
+                cause.append(cause.length() > 0 ? "、" : "").append("已抽样消耗 ")
+                        .append(sampled.stripTrailingZeros().toPlainString());
+            }
+            if (stocktakeAdj.signum() < 0) {
                 if (cause.length() > 0) {
                     cause.append("、");
                 }
-                cause.append("已发生半成品盘亏 ").append(adj.negate().stripTrailingZeros().toPlainString())
+                cause.append("已发生半成品盘亏 ").append(stocktakeAdj.negate().stripTrailingZeros().toPlainString())
                         .append(" (盘点损耗)");
             }
             if (cause.length() == 0) {
                 // 防御性兜底: 理论上不该到这 (newAvailable<0 必由 consumed>0 或 adj<0 导致)。
                 cause.append("可用余量不足");
             }
-            String remedyHint = (adj.signum() < 0)
+            String remedyHint = (stocktakeAdj.signum() < 0)
                     ? ("盘亏已过账 (不随撤销自动冲销), 无法通过撤销小结恢复"
                         + (consumed.subtract(qcRejected).signum() > 0 ? "; 下游消耗部分请先撤销下游相关小结" : ""))
                     : consumed.subtract(qcRejected).signum() > 0
@@ -1517,6 +1537,9 @@ public class WipInventoryServiceImpl implements WipInventoryService {
                         : "";
             if (qcRejected.signum() > 0) {
                 remedyHint = remedyHint.isEmpty() ? QC_REJECT_REMEDY : remedyHint + "; " + QC_REJECT_REMEDY;
+            }
+            if (sampled.signum() > 0) {
+                remedyHint = remedyHint.isEmpty() ? SAMPLE_REMEDY : remedyHint + "; " + SAMPLE_REMEDY;
             }
             throw new BusinessException(409, "半成品 " + intermediateBatchNo + " " + cause
                     + ", 当前可撤销入库仅 " + reversibleNow.stripTrailingZeros().toPlainString()
@@ -1705,6 +1728,16 @@ public class WipInventoryServiceImpl implements WipInventoryService {
                 //   同一道闸, 同一个公式。下游已领 (consumed>0) 在上面已拒, 这里只剩盘亏这一种成因。
                 BigDecimal availableAfter = SemiFinishedInventory.balanceOf(
                         produced, consumed, wip.getAdjustmentQuantity());
+                if (availableAfter.signum() < 0 && outstandingSample(wip).signum() > 0) {
+                    throw new BusinessException(409, "这笔产出已抽样消耗 "
+                            + outstandingSample(wip).stripTrailingZeros().toPlainString()
+                            + com.cretas.aims.service.unit.UnitDisplayNames.display(firstNonBlank(wip.getUnit(), ""))
+                            + ", 驳回会让余额变成负数")
+                            .withCode("WIP_REVERSE_SAMPLED")
+                            .withHint(SAMPLE_REMEDY)
+                            .withSeverity("BLOCKING")
+                            .withHintTarget(wip.getIntermediateBatchNo());
+                }
                 if (availableAfter.signum() < 0) {
                     BigDecimal loss = nz(wip.getAdjustmentQuantity()).negate();
                     throw new BusinessException(409, "这笔产出已发生半成品盘亏 "

@@ -178,6 +178,7 @@
 </template>
 
 <script setup lang="ts">
+import { i18n } from '@/i18n';
 import ListEmptyExplain from '@/components/common/ListEmptyExplain.vue';
 import { computed, onMounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
@@ -196,6 +197,7 @@ const fieldLabels: Record<string, string> = {
   recordId: '记录完整 ID', physicalQuantity: '账面实物数量',
   factoryId: '工厂 ID', batchNumber: '批次号', materialTypeId: '原料 ID', productTypeId: '产品 ID', warehouseId: '仓库 ID',
   receiptQuantity: '入库数量', usedQuantity: '已用数量', reservedQuantity: '预留数量', availableQuantity: '可用数量',
+  sampleConsumedQuantity: i18n.global.t('common.inventory.sampleConsumption'),
   producedQuantity: '生产入库数量', shippedQuantity: '已发货数量', quantityUnit: '数量单位', unit: '单位', status: '状态',
   ownership: '库存归属', ownerCustomerId: '货主客户 ID', sourceDocType: '来源单据类型', sourceDocId: '来源单据 ID',
   sourceSalesOrderId: '来源销售单 ID', sourceSalesOrderItemId: '来源销售明细 ID', receiptDate: '入库日期',

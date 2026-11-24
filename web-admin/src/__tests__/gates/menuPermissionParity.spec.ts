@@ -117,6 +117,15 @@ const SHARED_ADDITIONS: Record<string, Guard[]> = {
       roles: ['quality_inspector', 'quality_manager', 'factory_super_admin'],
     },
   ],
+  // PROTO-QC-SAMPLE-CONSUMPTION：抽样消耗，同一判据
+  '/quality/sample-consumptions': [
+    snapshot.get('/quality/inspections')![0],
+    {
+      path: '/quality/sample-consumptions',
+      module: 'quality',
+      roles: ['quality_inspector', 'quality_manager', 'factory_super_admin'],
+    },
+  ],
 };
 
 /**

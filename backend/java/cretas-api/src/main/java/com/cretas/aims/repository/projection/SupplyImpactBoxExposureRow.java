@@ -9,6 +9,7 @@ public interface SupplyImpactBoxExposureRow {
     String getBatchNumber();
     BigDecimal getProducedQuantity();
     BigDecimal getShippedQuantity();
+    BigDecimal getSampleConsumedQuantity();
     BigDecimal getReservedQuantity();
     String getFinishedUnit();
     String getFinishedPackagingUnit();

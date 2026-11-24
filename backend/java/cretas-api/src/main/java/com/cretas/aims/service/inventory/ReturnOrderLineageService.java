@@ -131,9 +131,7 @@ public class ReturnOrderLineageService {
 
     private ReturnOrderLineageDTO.ReturnedStock toReturnedStock(FinishedGoodsBatch batch) {
         BigDecimal remaining = batch.getProducedQuantity() == null ? BigDecimal.ZERO
-                : batch.getProducedQuantity()
-                .subtract(batch.getShippedQuantity() == null ? BigDecimal.ZERO : batch.getShippedQuantity())
-                .subtract(batch.getReservedQuantity() == null ? BigDecimal.ZERO : batch.getReservedQuantity());
+                : batch.getAvailableQuantity();
         return ReturnOrderLineageDTO.ReturnedStock.builder()
                 .id(batch.getId()).batchNumber(batch.getBatchNumber()).unit(batch.getUnit())
                 .remainingQuantity(remaining).status(batch.getStatus()).build();

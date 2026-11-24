@@ -533,9 +533,7 @@ public class ColdChainBatchExposureService {
     }
 
     static BigDecimal fgPhysical(FinishedGoodsBatch f) {
-        BigDecimal produced = f.getProducedQuantity() == null ? BigDecimal.ZERO : f.getProducedQuantity();
-        BigDecimal shipped = f.getShippedQuantity() == null ? BigDecimal.ZERO : f.getShippedQuantity();
-        return produced.subtract(shipped);
+        return f.physicalBalance();
     }
 
     // ------------------------------------------------------------------ helpers

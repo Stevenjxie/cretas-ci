@@ -13,11 +13,15 @@ import com.cretas.aims.repository.MaterialBatchAdjustmentRepository;
 import com.cretas.aims.repository.MaterialBatchRepository;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.repository.inventory.WastageReportRepository;
+import com.cretas.aims.repository.quality.QcSampleStockMovementRepository;
 import com.cretas.aims.service.PermissionService;
 import com.cretas.aims.service.alerts.InventoryLowStockEventPublisher;
 import com.cretas.aims.service.inventory.WastageReportService;
+import com.cretas.aims.service.quality.sample.QcSampleNet;
 import com.cretas.aims.service.voucher.VoucherService;
 import com.cretas.aims.service.voucher.impl.WastageReportVoucherGenerator;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -70,6 +74,12 @@ public class WastageReportServiceImpl implements WastageReportService {
 
     @Autowired
     private InventoryLowStockEventPublisher inventoryLowStockEventPublisher;
+
+    @Autowired(required = false)
+    private QcSampleStockMovementRepository sampleMovementRepository;
+
+    @PersistenceContext
+    private EntityManager entityManager;
 
     /**
      * 报损财务过账 (审批通过 → 借 6602.01 管理费用-损耗 / 贷 1403 原材料)。
@@ -324,6 +334,7 @@ public class WastageReportServiceImpl implements WastageReportService {
         MaterialBatch batch = materialBatchRepo.findById(report.getMaterialBatchId())
                 .orElseThrow(() -> new BusinessException(404,
                         "报损批次不存在: " + report.getMaterialBatchId()));
+        QcSampleNet.lockMaterial(entityManager, report.getFactoryId(), batch);
 
         BigDecimal wastageQty = report.getWastageQty().setScale(2, RoundingMode.HALF_UP);
 
@@ -355,7 +366,8 @@ public class WastageReportServiceImpl implements WastageReportService {
         // 扣减库存: 增 usedQuantity (而非减 receiptQuantity), 与领料模型一致 (null 安全)
         BigDecimal usedBefore = batch.getUsedQuantity() != null
                 ? batch.getUsedQuantity() : BigDecimal.ZERO;
-        batch.setUsedQuantity(usedBefore.add(wastageQty).setScale(2, RoundingMode.HALF_UP));
+        BigDecimal sampled = QcSampleNet.ofMaterial(sampleMovementRepository, report.getFactoryId(), batch.getId());
+        batch.setUsedQuantity(QcSampleNet.materialUsedQuantity(usedBefore.add(wastageQty), sampled));
         batch.setLastUsedAt(LocalDateTime.now());
         materialBatchRepo.save(batch);
         inventoryLowStockEventPublisher.publishIfLowStock(report.getFactoryId(), batch, "WASTAGE");

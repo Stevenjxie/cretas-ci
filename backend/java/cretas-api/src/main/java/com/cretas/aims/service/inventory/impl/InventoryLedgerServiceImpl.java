@@ -74,6 +74,10 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
     private final AccountingPeriodRepository accountingPeriodRepo;
     private final MaterialBatchRepository materialBatchRepo;
 
+    /** required=false 仅为手工构造的单测; 没注入 = 没有抽样消耗。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.repository.quality.QcSampleStockMovementRepository sampleMovementRepo;
+
     @Override
     public List<InventoryLedgerLineDTO> getLedger(String factoryId, LocalDate startDate,
                                                    LocalDate endDate, String materialTypeId) {
@@ -175,6 +179,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
         for (InventoryLedgerLineDTO line : lines) {
             rows.add(buildDataRow(line, includePrices));
         }
+        appendSampleColumn(rows, lines);
 
         writeRawRows(out, rows);
 
@@ -203,6 +208,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
         for (InventoryLedgerLineDTO line : lines) {
             rows.add(buildDataRow(line, includePrices));
         }
+        appendSampleColumn(rows, lines);
 
         writeRawRows(out, rows);
 
@@ -325,6 +331,17 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
         return v == null ? "" : v.toString();
     }
 
+    /** 期间内有抽样消耗才多出一列 (放最后), 没有就和以前的导出一样。 */
+    private void appendSampleColumn(List<List<Object>> rows, List<InventoryLedgerLineDTO> lines) {
+        if (lines.stream().noneMatch(line -> line.getSampleConsumptionQty() != null)) {
+            return;
+        }
+        rows.get(0).add("抽样消耗数量");
+        for (int i = 0; i < lines.size(); i++) {
+            rows.get(i + 1).add(qtyCell(lines.get(i).getSampleConsumptionQty()));
+        }
+    }
+
     private void writeRawRows(OutputStream out, List<List<Object>> rows) {
         if (rows.isEmpty()) {
             return;
@@ -381,12 +398,15 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
 
         // === 期末 ===
         BigDecimal totalOut = nvl(outboundProductionQty).add(nvl(outboundSalesQty)).add(nvl(transferOutQty));
-        BigDecimal closingQty = nvl(openingQty)
+        BigDecimal closingBeforeSample = nvl(openingQty)
                 .add(nvl(inboundQty))
                 .subtract(totalOut)
                 .add(nvl(transferInQty))
                 .add(nvl(adjustQty));
-        closingQty = closingQty.setScale(QTY_SCALE, RoundingMode.HALF_UP);
+        closingBeforeSample = closingBeforeSample.setScale(QTY_SCALE, RoundingMode.HALF_UP);
+        // 抽样消耗只减数量, 不进费用: 下面的金额与均价仍按扣抽样之前的数量算 (Steve 2026-11-23)
+        BigDecimal sampleQty = aggregateSampleConsumptionQty(factoryId, mt.getId(), start, end);
+        BigDecimal closingQty = closingBeforeSample.subtract(sampleQty).setScale(QTY_SCALE, RoundingMode.HALF_UP);
 
         // 期末金额 (诚实 null 当无价格时)
         BigDecimal closingAmount = null;
@@ -411,8 +431,8 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                 closingAmount = openAmt.add(inAmount).subtract(outAmt)
                         .add(transferInAmt).subtract(transferOutAmt).add(adjAmount)
                         .setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
-                if (closingQty.compareTo(ZERO) > 0) {
-                    movingAvgUnitPrice = closingAmount.divide(closingQty, PRICE_SCALE, RoundingMode.HALF_UP);
+                if (closingBeforeSample.compareTo(ZERO) > 0) {
+                    movingAvgUnitPrice = closingAmount.divide(closingBeforeSample, PRICE_SCALE, RoundingMode.HALF_UP);
                 }
             }
         }
@@ -440,6 +460,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
                 // W8: 盘盈/盘损分列
                 .stocktakeProfitQty(profitQty)
                 .stocktakeLossQty(lossQty)
+                .sampleConsumptionQty(sampleQty.signum() == 0 ? null : sampleQty)
                 .stocktakeProfitAmount(profitAmount)
                 .stocktakeLossAmount(lossAmount)
                 .closingQty(closingQty)
@@ -550,6 +571,7 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
         BigDecimal adjustQty = nvl(profitQty).subtract(nvl(lossQty));
         BigDecimal newQty = nvl(baseQty).add(nvl(inboundQty)).subtract(totalOut)
                 .add(nvl(transferInQty)).add(adjustQty)
+                .subtract(aggregateSampleConsumptionQty(factoryId, materialTypeId, gapStart, gapEnd))
                 .setScale(QTY_SCALE, RoundingMode.HALF_UP);
 
         BigDecimal newAmount = null;
@@ -687,6 +709,13 @@ public class InventoryLedgerServiceImpl implements InventoryLedgerService {
             log.debug("[InventoryLedger] MaterialConsumption query failed (entity may not exist): {}", e.getMessage());
             return ZERO;
         }
+    }
+
+    /** 抽样消耗净额 (已扣 − 已冲)。读不到直接抛: 当成 0 会让期末数量悄悄偏大。 */
+    private BigDecimal aggregateSampleConsumptionQty(String factoryId, String materialTypeId,
+                                                     LocalDate start, LocalDate end) {
+        return sampleMovementRepo == null ? ZERO : nvl(sampleMovementRepo.netConsumedByMaterial(factoryId, materialTypeId,
+                start.atStartOfDay(), end.plusDays(1).atStartOfDay()));
     }
 
     @SuppressWarnings("unchecked")

@@ -52,7 +52,7 @@ def inventory(batch, product="P1", unit="kg", available="10", factory="F006"):
     return {"日期": "2026-10-29", "成品批次ID": batch, "工厂ID": factory,
             "批次": batch, "产品ID": product, "产品": product, "单位": unit,
             "已生产数量": available + Decimal("5"), "已发货数量": Decimal("0"),
-            "已预留数量": Decimal("5"), "可用数量": available, "状态": "AVAILABLE"}
+            "已预留数量": Decimal("5"), "抽样消耗数量": Decimal("0"), "可用数量": available, "状态": "AVAILABLE"}
 
 
 def prepared(sales, shipments, inventory_rows, can_price=True, req=None):

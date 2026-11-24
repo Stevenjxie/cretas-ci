@@ -41,6 +41,10 @@ public class MaterialBalanceService {
     private final MaterialBalanceThresholdProvider thresholdProvider;
     private final ObjectMapper objectMapper;
 
+    /** 抽样消耗净额; required=false 仅为手工构造的单测。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.repository.quality.QcSampleStockMovementRepository sampleMovementRepository;
+
     public MaterialBalanceTableDTO table(String factoryId, LocalDate startDate, LocalDate endDate, String planId) {
         LocalDate start = startDate != null ? startDate : LocalDate.of(1900, 1, 1);
         LocalDate end = endDate != null ? endDate : LocalDate.of(2999, 12, 31);
@@ -49,7 +53,34 @@ public class MaterialBalanceService {
         List<Map<String, Object>> rows = reportRepo.findYieldReportsForBalance(factoryId, start, end,
                 planId == null ? "" : planId, excluded.productTypeIdsOrSentinel(), excluded.planIdsOrSentinel());
         Thresholds t = thresholdProvider.forFactory(factoryId);
-        return build(rows, t);
+        MaterialBalanceTableDTO table = build(rows, t);
+        listSampleConsumption(factoryId, table);
+        return table;
+    }
+
+    /**
+     * 抽样消耗单列: 样品是从库存批次取的, 不是工序投入 / 产出, 所以不进上面的平衡公式和转化率,
+     * 只按计划块里的生产批次列出净额 (单位不同分开列, 不换算相加)。报工自己登记的留样仍在「已确认损耗」里,
+     * 同一批产出登记过留样的, 抽样那边不允许再扣留样, 不会两边都算。
+     */
+    private void listSampleConsumption(String factoryId, MaterialBalanceTableDTO table) {
+        if (sampleMovementRepository == null) return;
+        Set<Long> ids = new LinkedHashSet<>();
+        table.getPlans().forEach(plan -> ids.addAll(plan.getBatchIds()));
+        if (ids.isEmpty()) return;
+        var net = sampleMovementRepository.netByProductionBatch(factoryId, ids);
+        for (MaterialBalanceTableDTO.PlanBlock plan : table.getPlans()) {
+            Map<List<String>, java.math.BigDecimal> sums = new LinkedHashMap<>();
+            net.stream().filter(n -> plan.getBatchIds().contains(n.getProductionBatchId()))
+                    .forEach(n -> sums.merge(List.of(n.getStockType().name(), n.getUnit()), n.getQuantity(), BigDecimal::add));
+            if (!sums.isEmpty()) {
+                plan.setSampleConsumption(sums.entrySet().stream()
+                        .map(e -> new MaterialBalanceTableDTO.SampleConsumption(e.getKey().get(0), e.getKey().get(1),
+                                e.getValue().stripTrailingZeros().scale() < 0 ? e.getValue().setScale(0)
+                                        : e.getValue().stripTrailingZeros()))
+                        .toList());
+            }
+        }
     }
 
     /** 按批次拆开的物料平衡: 每个块只含一个批次 (批次号原样), 同一套阈值与保密排除。 */
@@ -171,6 +202,7 @@ public class MaterialBalanceService {
         for (Map<String, Map<Object, List<Map<String, Object>>>> processes : tree.values()) {
             Map<String, Object> first = processes.values().iterator().next().values().iterator().next().get(0);
             Set<String> batches = new LinkedHashSet<>();
+            Set<Long> batchIds = new LinkedHashSet<>();
             List<MaterialBalanceTableDTO.Row> out = new ArrayList<>();
             for (Map<Object, List<Map<String, Object>>> tasks : processes.values()) {
                 List<Result> parts = new ArrayList<>();
@@ -179,6 +211,7 @@ public class MaterialBalanceService {
                     parts.add(taskResult(reports, t));
                     for (Map<String, Object> r : reports) {
                         if (str(r.get("batch_number")) != null) batches.add(str(r.get("batch_number")));
+                        if (r.get("batch_id") instanceof Number batchId) batchIds.add(batchId.longValue());
                     }
                 }
                 out.add(toRow(head, MaterialBalanceCalculator.aggregate(parts, t), tasks.size()));
@@ -191,6 +224,7 @@ public class MaterialBalanceService {
                     .planNumber(str(first.get("plan_number")))
                     .productName(str(first.get("product_name")))
                     .batchNumbers(new ArrayList<>(batches))
+                    .batchIds(new ArrayList<>(batchIds))
                     .rows(out)
                     .build());
         }

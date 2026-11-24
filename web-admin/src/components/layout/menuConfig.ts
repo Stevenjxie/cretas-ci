@@ -1,6 +1,7 @@
 import type { ModuleName } from '@/store/modules/permission';
 import { digitalSpecialistTitles } from '@/components/workdesk/digitalSpecialistRoles';
 import { processChecksRoles, processChecksTitle } from '@/router/processChecks';
+import { sampleConsumptionsRoles, sampleConsumptionsTitle } from '@/router/sampleConsumptions';
 // 菜单配置
 export interface MenuItem {
   path: string;
@@ -360,6 +361,7 @@ const rawMenuConfig: MenuItem[] = [
     children: [
       { path: '/quality/inspections', title: '质检记录', icon: '', module: 'quality', groupLabel: '质量检验' },
       { path: '/quality/process-checks', title: processChecksTitle, icon: '', module: 'quality', roles: processChecksRoles },
+      { path: '/quality/sample-consumptions', title: sampleConsumptionsTitle, icon: '', module: 'quality', roles: sampleConsumptionsRoles },
       // 缺口 11: 需检产品产出待检 → 质检员在这里放行/判不合格
       { path: '/quality/release', title: '质检放行', icon: '', module: 'quality' },
       // 缺口 13: 报工录 CCP, 超限偏离在这里处理; 按批次导出 CCP 记录

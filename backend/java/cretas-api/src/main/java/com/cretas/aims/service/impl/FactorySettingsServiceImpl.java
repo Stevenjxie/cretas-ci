@@ -11,6 +11,7 @@ import com.cretas.aims.repository.FactorySettingsRepository;
 import com.cretas.aims.service.FactorySettingsService;
 import com.cretas.aims.service.finance.ShippedRevenueBasisSettings;
 import com.cretas.aims.service.inventory.TradeCaliberSettings;
+import com.cretas.aims.service.quality.sample.QcSampleConsumptionPolicy;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
@@ -195,8 +196,10 @@ public class FactorySettingsServiceImpl implements FactorySettingsService {
     }
 
     private void mergeProductionSettings(FactorySettings settings, FactorySettingsDTO.ProductionSettings incoming) {
+        QcSampleConsumptionPolicy.validate(incoming == null ? null : incoming.getQcSampleConsumptionByType());
         String previous = settings.getProductionSettings();
         String updated = ShippedRevenueBasisSettings.preserveOnUpdate(settings.getFactoryId(), previous, toJsonString(incoming));
+        updated = QcSampleConsumptionPolicy.preserveOnUpdate(previous, updated);
         settings.setProductionSettings(TradeCaliberSettings.preserveOnUpdate(previous, updated));
     }
 

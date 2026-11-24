@@ -29,7 +29,16 @@ public class MaterialBalanceTableDTO {
         private String productName;
         private List<String> batchNumbers;
         private List<Row> rows;
+        /** 抽样消耗净额, 按库存形态 + 单位分列; 没有抽样消耗时不返回。不进平衡公式和转化率。 */
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        private List<SampleConsumption> sampleConsumption;
+        @com.fasterxml.jackson.annotation.JsonIgnore
+        @Builder.Default
+        private List<Long> batchIds = List.of();
     }
+
+    /** stockType: MATERIAL_BATCH / SEMI_FINISHED / FINISHED_GOODS */
+    public record SampleConsumption(String stockType, String unit, BigDecimal quantity) {}
 
     @Data
     @Builder

@@ -211,16 +211,18 @@ public class FactoryRecallFollowUpService {
             BigDecimal baseline = matchedItem.getQuantity();
             BigDecimal current = recallService.followUpPhysicalQuantity(returned);
             BigDecimal disposed = recallService.followUpScrappedQuantity(factoryId, returned);
+            BigDecimal sampled = recallService.followUpSampledQuantity(returned);
+            if (sampled == null) sampled = BigDecimal.ZERO;
             boolean statusAllows = baseline != null
                     && recallService.followUpStatusAllowsReceipt(factoryId, returned, baseline);
-            boolean direct = statusAllows && current != null && current.compareTo(baseline) == 0
+            boolean direct = statusAllows && current != null && current.add(sampled).compareTo(baseline) == 0
                     && FinishedGoodsBatch.Status.DEFECTIVE.equals(returned.getStatus());
             boolean evidenceComplete = direct || (statusAllows && current != null && disposed != null
-                    && current.add(disposed).compareTo(baseline) == 0);
+                    && current.add(disposed).add(sampled).compareTo(baseline) == 0);
             boolean resolved = statusAllows && (baseline.signum() == 0
                     ? current != null && current.signum() == 0
                     : disposed != null && current != null && current.signum() == 0
-                    && disposed.compareTo(baseline) == 0);
+                    && disposed.add(sampled).compareTo(baseline) == 0);
             if (!evidenceComplete) {
                 issues.add(issue("RETURN_STOCK_UNRESOLVED", "退回成品库存数量与已完成退货数量不守恒"));
             } else if (!resolved) {
@@ -234,7 +236,7 @@ public class FactoryRecallFollowUpService {
             stock.add(toStock(returned, "RETURNED", evidence, disposals, factoryId));
             totalBaseline = totalBaseline.add(baseline);
             totalCurrent = totalCurrent.add(current == null ? BigDecimal.ZERO : current);
-            totalDisposed = totalDisposed.add(direct || disposed == null ? BigDecimal.ZERO : disposed);
+            totalDisposed = totalDisposed.add(direct || disposed == null ? BigDecimal.ZERO : disposed).add(sampled);
             allEvidenceComplete &= evidenceComplete;
             allResolved &= resolved;
         }

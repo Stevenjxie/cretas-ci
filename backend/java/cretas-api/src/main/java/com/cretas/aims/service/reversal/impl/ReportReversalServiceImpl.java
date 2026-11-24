@@ -542,6 +542,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         for (Long wipId : preMutationWipIds) {
             SemiFinishedInventory lockedWip = wipRepo.findByIdForUpdate(wipId)
                     .orElseThrow(() -> malformedWipTransaction("半成品库存不存在", "WIP_NOT_FOUND"));
+            assertNoOutstandingSample(factoryId, lockedWip);
             BigDecimal adjustment = Optional.ofNullable(lockedWip.getAdjustmentQuantity())
                     .orElse(BigDecimal.ZERO);
             if (adjustment.signum() != 0) {
@@ -2675,6 +2676,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                 throw new BusinessException(403, "撤回失败: 结单半成品跨工厂")
                         .withCode("WIP_SCOPE_INVALID");
             }
+            assertNoOutstandingSample(factoryId, sfi);
             if (Optional.ofNullable(sfi.getAdjustmentQuantity()).orElse(BigDecimal.ZERO).signum() != 0) {
                 throw new BusinessException(409, "撤回失败: 结单半成品存在未归零盘点调整")
                         .withCode("WIP_ADJUSTMENT_PRESENT");
@@ -3199,9 +3201,30 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         return refuseIfShipped(batchId, mine);
     }
 
+    /** 半成品行还有没冲销的抽样消耗 ⇒ 不撤回。盘点把净调整凑成 0 也照样拦 (看流水, 不看净额)。 */
+    private void assertNoOutstandingSample(String factoryId, SemiFinishedInventory wip) {
+        BigDecimal net = wip == null || wip.getId() == null ? null
+                : txnRepo.sumBySourceType(factoryId, wip.getId(),
+                        SemiFinishedInventoryTransaction.SourceType.QC_SAMPLE_CONSUMPTION);
+        if (net != null && net.signum() < 0) {
+            throw sampleOutstanding("半成品 " + wip.getIntermediateBatchNo(), net.negate());
+        }
+    }
+
+    private static BusinessException sampleOutstanding(String what, BigDecimal quantity) {
+        return new BusinessException(409, "撤回失败: " + what + " 已有抽样消耗 "
+                + quantity.stripTrailingZeros().toPlainString() + "，样品没有冲销前不能撤回产出")
+                .withCode("QC_SAMPLE_OUTSTANDING")
+                .withHint("样品退回后先冲销抽样记录再撤回；样品已拆毁或送检时不能撤回这批产出")
+                .withSeverity("BLOCKING");
+    }
+
     /** 要作废的成品里已经出过货的 ⇒ 不作废 (提交时的 G2 之后才出货的那种; 出过货只能走退货)。 */
     private static List<FinishedGoodsBatch> refuseIfShipped(Long batchId, List<FinishedGoodsBatch> goods) {
         for (FinishedGoodsBatch fg : goods) {
+            if (fg.getSampleConsumedQuantity() != null && fg.getSampleConsumedQuantity().signum() > 0) {
+                throw sampleOutstanding("成品 " + fg.getBatchNumber(), fg.getSampleConsumedQuantity());
+            }
             if (fg.getShippedQuantity() != null && fg.getShippedQuantity().signum() > 0) {
                 throw new BusinessException(409, String.format(
                         "批次 %d 的成品 %s 已出货, 无法整单撤回", batchId, fg.getBatchNumber()))

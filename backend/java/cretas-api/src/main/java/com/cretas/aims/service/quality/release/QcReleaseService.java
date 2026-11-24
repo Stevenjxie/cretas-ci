@@ -427,6 +427,21 @@ public class QcReleaseService {
                 .build());
     }
 
+    /** 退样让已耗尽的成品重新有实物。沿用质检放行的计划与报废归属判据。 */
+    public String finishedGoodsStatusAfterSampleReturn(String factoryId, FinishedGoodsBatch batch) {
+        try {
+            assertPlanQcNotFailed(factoryId, batch);
+            return FinishedGoodsBatch.Status.AVAILABLE;
+        } catch (BusinessException e) {
+            if (CODE_BLOCKED_BY_QC_FAILED.equals(e.getErrorCode())
+                    || CODE_BLOCKED_BY_SCRAPPED_BATCH.equals(e.getErrorCode())
+                    || CODE_OWNERSHIP_UNCLEAR.equals(e.getErrorCode())) {
+                return FinishedGoodsBatch.Status.DEFECTIVE;
+            }
+            throw e;
+        }
+    }
+
     /** 审查中 5: 同计划有生产批次质检判 FAILED ⇒ 成品不能放行 (与质检失败隔离同一口径)。 */
     private void assertPlanQcNotFailed(String factoryId, FinishedGoodsBatch f) {
         if (f.getProductionPlanId() == null || f.getProductionPlanId().isBlank()) {

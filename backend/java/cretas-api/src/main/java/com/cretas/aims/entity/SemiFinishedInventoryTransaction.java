@@ -56,6 +56,8 @@ public class SemiFinishedInventoryTransaction {
         public static final String STOCKTAKE           = "STOCKTAKE";
         /** 质检判不合格: 把待检数量从可用余额里转出 (缺口 11, 不合格量不洗白)。 */
         public static final String QC_REJECT           = "QC_REJECT";
+        /** 抽样消耗 (ADJUST: 扣减为负, 样品退回冲销为正); 记在 adjustment 上, 不动产出 / 领用 / 成本。 */
+        public static final String QC_SAMPLE_CONSUMPTION = "QC_SAMPLE_CONSUMPTION";
     }
 
     @Id
