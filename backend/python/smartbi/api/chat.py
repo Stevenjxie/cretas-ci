@@ -3333,7 +3333,8 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
 
                         key = result_key(cache_scope, "chat-row-grounded",
                                          (_p, _s, upload_id, row_data_version),
-                                         prompt_version="row-grounded-v1", model_version="insights-routing-v1")
+                                         prompt_version="row-grounded-daily-v2" if daily_question is not None else "row-grounded-v1",
+                                         model_version="insights-routing-v1")
                         value = await cached_response(key, generate,
                                                       cacheable=lambda result: bool(_rl_parse(result["answer"] or "")))
                         row_cache_fields.update(cacheHit=value["cacheHit"])
@@ -3360,7 +3361,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                             daily_locale=locale if daily_question is not None else None,
                         )
                     if daily_question is not None:
-                        if _rl_out is None or not (_rl_out.answer or _rl_out.blocks or _rl_out.kind == "text_listing"):
+                        if _rl_out is None or not (_rl_out.answer or _rl_out.blocks or _rl_out.kind in ("text_listing", "refuse")):
                             _rl_out = daily_refusal(daily_question or request.effective_query, locale)
                         _upload_aggregate_answer = True
                     if _rl_out.kind == "refuse":

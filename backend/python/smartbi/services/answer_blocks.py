@@ -191,7 +191,7 @@ def missing_field_blocks(missing, question, fields, locale, *, metric=None, has_
 async def cached_upload_answer(scope, question, upload_id, data_version, field_meta, generate):
     """Version only the deterministic response cache, leaving text caches readable."""
     key = result_key(scope, "chat-upload-direct", (upload_id, data_version, field_meta),
-                     prompt_version=f"blocks-{SCHEMA}-full-table", model_version="deterministic-v4", question=question)
+                     prompt_version=f"blocks-{SCHEMA}-full-table", model_version="deterministic-v5", question=question)
 
     async def compute():
         outcome = generate()

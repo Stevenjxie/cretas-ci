@@ -158,9 +158,13 @@ def build_plan_prompt(question: str, df: pd.DataFrame, *, daily: bool = False) -
 stat 使用 mean、max、min 或 total，例如 ["mean"] 或 ["max","min"]。
 "最高的日合计"只写 ["max"]；只问列出日合计时写 ["total"]。
 没要求分组用 none；按月或周用 month 或 week；按产品等源字段分组用 field。
-只有 field 带 group_col。不要把指定月份当分组。
-服务端从原话自动读取明确的月份或日期。不要输出日期筛选、不要推断日期和年份。
-其他筛选用 {{"col":"原字段名","op":"==","value":"原话明确指定的值"}}；不要补猜或从样例枚举值。
+只有 field 带 group_col。按产品但未指定字段，优先用产品名称列。不要把指定月份当分组。
+服务端从原话读取明确的月份、日期或连续日期区间。不要输出日期筛选、不要推断日期和年份。
+例如「只看九月的日均产量」与 “daily average production from 2026-02-01 to 2026-02-06”
+都使用 "bucket":"none","filters":[]；filters 这里只放产品等维度条件。
+单个产品编码或名称筛选用 {{"col":"原字段名","op":"==","value":"原话明确指定的值"}}，
+即使只写了编码而没有写字段名，也要按已列出的实际字段绑定。不要补猜取值。
+如果有第二个筛选条件或否定条件，输出 {{"intent":"none"}}，不能省略任何筛选。
 对于率，metric 填源表率列，程序仅按源表可验证的分子、分母计算。字段名必须原样取自列表。
 多指标、星期几或周末筛选、无法确认的指标或筛选，输出 {{"intent":"none"}}，不要替代。"""
     hint = ""
@@ -1636,7 +1640,7 @@ async def _run_planner(question, df, field_names, llm_call, field_meta, upload_k
                        bool(f.get("is_dimension")), bool(f.get("is_measure"))) for f in (field_meta or []))
         cache_key = (upload_key, question.strip(), schema, roles)
         if daily_locale is not None:
-            cache_key += ("daily",)
+            cache_key += ("daily-v2",)
     prompt = build_plan_prompt(question, df, daily=daily_locale is not None)
     raw = _PLAN_CACHE.get(cache_key) if cache_key is not None else None
     from_cache = raw is not None

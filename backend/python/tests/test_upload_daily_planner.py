@@ -42,7 +42,9 @@ async def test_f006_production_daily_replay(monkeypatch, source_rows, locale, qu
     assert done["source"] == "upload_daily_rollup" and not prompts
     assert all(number(str(value), locale) in done["answer"] for value in values)
     assert done["charts"] and done["blocks"]
-    if not grouped or locale == "zh-CN":
+    if grouped:
+        assert not planner
+    else:
         assert planner and "先对同日明细" in planner[0]
     if not grouped and stats == ("max", "min"):
         observed = done["charts"][0]["option"]["series"][0]["data"]
@@ -119,7 +121,6 @@ async def test_daily_plan_supported_scopes(monkeypatch, question, plan, expected
     ("What is the average daily production for A?", daily_plan()),
     ("What is the average daily production for 'A'?", daily_plan()),
     ("What is the average daily production for a?", daily_plan()),
-    ("8 月到 9 月的日均产量", daily_plan()),
     ("整体日均产量是多少？", daily_plan(bucket="month")),
     ("整体日均产量是多少？", daily_plan(stats=("max",))),
     ("整体日均产量是多少？", daily_plan("良品数")),
@@ -280,7 +281,11 @@ async def test_daily_followup_respects_parent_scope(monkeypatch, parent, plan, w
     assert_complete(events, done)
     assert lookup.await_count == 1 and planner and not freeform
     if wanted is None:
-        assert not done["charts"] and done["answer"] == daily_refusal("那最低呢", "zh-CN").text
+        assert not done["charts"] and not done.get("blocks")
+        if "周末" in parent:
+            assert "无法" in done["answer"] and "周末" in done["answer"] and "999.00" not in done["answer"]
+        else:
+            assert done["answer"] == daily_refusal("那最低呢", "zh-CN").text
     else:
         assert wanted in done["answer"] and "19.00" not in done["answer"] and done["charts"]
 

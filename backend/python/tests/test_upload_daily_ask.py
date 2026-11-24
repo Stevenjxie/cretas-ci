@@ -371,7 +371,12 @@ def test_daily_mean_abstains_on_filters_and_ambiguity(question, extra):
     rows = [{"日期": "2026-11-03", "产量": n, "单位": "kg", "产品ID": code, **extra}
             for n, code in ((8, "A"), (80, "B"))]
     metadata = [{"original_name": name, "is_time": name in {"日期", "入库日期"}} for name in rows[0]]
-    assert answer_upload_aggregate(question, pd.DataFrame(rows), metadata, "en-US") is None
+    outcome = answer_upload_aggregate(question, pd.DataFrame(rows), metadata, "en-US")
+    if "November" in question:
+        assert outcome.kind == "text_listing" and "product A" in outcome.text
+        assert not outcome.answer and not outcome.charts
+    else:
+        assert outcome is None
 
 
 @pytest.mark.parametrize("month,english,italian,mean,start,end,days", [
@@ -490,7 +495,7 @@ async def test_filtered_daily_average_does_not_return_overall_average(monkeypatc
         monkeypatch, question, source_rows, locale="en-US", plans=[plan], answer=answer,
     )
     assert_complete(events, done)
-    assert not prompts and planner and done["source"] == "upload_daily_rollup"
+    assert not prompts and not planner and done["source"] == "upload_daily_rollup"
     assert "A01" in done["answer"] and expected in done["answer"] and "396.00" not in done["answer"]
 
 

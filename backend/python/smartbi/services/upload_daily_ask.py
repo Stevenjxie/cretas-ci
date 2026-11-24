@@ -6,6 +6,7 @@ from calendar import monthrange
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
+from unicodedata import normalize
 
 import pandas as pd
 
@@ -51,6 +52,7 @@ _PRODUCTION = re.compile(
     r"produzione (?:totale|(?:media )?giornaliera)|quantità prodotta)\b", re.I,
 )
 _PRODUCTION_HEADERS = {"产量", "总产量", "生产量", "production", "production quantity", "produzione", "quantità prodotta"}
+_DAILY_SALES_HEADERS = {"销售额", "sales amount", "importo delle vendite"}
 _ADDITIVE = re.compile(
     r"产量|数量|销量|出货量|入库量|出库量|件数|批数|重量|金额|营业额|收入|支出|用量|工时|良品数|废品数|"
     r"\b(?:production|output|quantity|units|weight|count|volume|revenue|sales amount|consumption|"
@@ -80,7 +82,7 @@ _MONTHS = dict(zip(
 _MONTH_NAME = "|".join(_MONTHS)
 _CALENDAR = re.compile(
     rf"(?<![\d-])(?P<iso_year>\d{{4}})-(?P<iso_month>\d{{1,2}})(?:-(?P<iso_day>\d{{1,2}}))?(?![\d-])"
-    rf"|(?:(?P<zh_year>\d{{4}})年\s*)?(?<!\d)(?P<zh_month>\d{{1,2}})\s*月(?:\s*(?P<zh_day>\d{{1,2}})\s*[日号])?"
+    rf"|(?:(?P<zh_year>\d{{4}})\s*年\s*)?(?<!\d)(?P<zh_month>\d{{1,2}})\s*月(?:\s*(?P<zh_day>\d{{1,2}})\s*[日号])?"
     rf"|\b(?:(?P<it_day>\d{{1,2}})\s+)?(?P<month_name>{_MONTH_NAME})"
     rf"(?:\s+(?P<en_day>\d{{1,2}})(?:st|nd|rd|th)?(?=\b))?(?:,?\s+(?P<year>\d{{4}}))?\b", re.I,
 )
@@ -108,7 +110,7 @@ _DAILY_MEAN_FORM = re.compile(
     re.I,
 )
 _GROUP_INTENT = re.compile(
-    r"按(?!日期|[日天])|分组|(?:各|每)(?:个?月|周|种?产品)|"
+    r"按(?!日期|[日天])|分组|(?:各|每)(?:个?月|周|[个种]?产品)|"
     r"\b(?:by|for each|per (?:ogni|ciascun[oa]?)|per (?:mese|settimana|prodotto|reparto|turno|linea)|"
     r"monthly|weekly|month by month|week by week)\b|"
     r"\bper ~,|\b(?:produzione media giornaliera|media giornaliera (?:di|per) .+) per "
@@ -301,9 +303,12 @@ def single_row_day_lookup(question, frame, field_meta) -> bool:
 
 
 def daily_refusal(question: str, locale: str) -> RowLevelOutcome:
-    return grouped_daily_refusal(locale) if grouped_daily_request(question) else RowLevelOutcome(
-        "text_listing", _DAILY_REFUSAL[locale],
-    )
+    if grouped_daily_request(question):
+        return grouped_daily_refusal(locale)
+    bare = _QUOTED.sub(" ", question)
+    if unresolved := _UNPARSED_SCOPE.search(bare):
+        return _daily_scope_refusal(locale, bare[unresolved.start():].strip())
+    return RowLevelOutcome("text_listing", _DAILY_REFUSAL[locale])
 
 
 _EXTREME_FOLLOWUP = re.compile(
@@ -556,7 +561,7 @@ def upload_missing_field_blocks(missing, question, frame, field_meta, locale):
 _PRODUCTION_MENTION = re.compile(
     r"(?<![好不良次废])产量|生产(?:了|出)?|产[得了]|\b(?:production quantity|production(?: output)?|outputs?|"
     r"(?:quantity )?produced|produce|(?:we )?make|produzione|quantità prodotta|(?:si )?producono|"
-    r"(?:si (?:è )?|abbiamo |hanno |è stato )prodotto)\b", re.I,
+    r"(?:si (?:è )?|abbiamo |hanno |è stato )prodotto|(?:si )?produceva)\b|产出", re.I,
 )
 _GROUP_SCOPES = {
     "month": r"按月(?:份)?|(?:每|各)月|\b(?:monthly|month by month|(?:by|per|for each|each) month|per (?:ogni )?mese|mese per mese)\b",
@@ -593,6 +598,178 @@ _DAILY_FILLER = re.compile(
     r"periodo|registrazioni|rispettivamente|vale|abbiamo|prodotto|prodott[ei]|qualche|separatamente)\b", re.I,
 )
 
+_SCOPED_FILLER = re.compile(
+    r"根据(?:这份|当前)?上传表|在?(?:整张|这张|这份)上传表(?:里|中)?|有生产记录的日子里|有记录的日子里|"
+    r"按天合计后|先按天合计再|限(?:定)?在|限定|"
+    r"\b(?:limitando il calcolo(?: a)?|limiting (?:the calculation|it) to|"
+    r"nell[’']intero file caricato|in the (?:entire |whole )?uploaded (?:table|file)|"
+    r"record|during|inclusive|inclus[ioe])\b|l[’'](?=\s|importo)",
+    re.I,
+)
+_DAILY_SALES_MENTION = re.compile(r"\bsales amount\b|\bimporto (?:medio giornaliero )?delle vendite\b|销售额", re.I)
+_FILTER_CODE = r"(?:产品\s*(?:编码|编号|id)|sku|product\s*(?:code|id)|codice(?:\s+(?:del )?prodotto)?)"
+_FILTER_NAME = r"(?:产品\s*名称|品名|product\s+name|nome(?:\s+(?:del )?prodotto)?)"
+_FILTER_VALUE = (
+    r'(?:「[^」]+」|«[^»]+»|“[^”]+”|"[^"]+"|'
+    r'[\w#.-]+?(?=的(?:日均|每日|每天|平均|记录|商品|产品)|[^\w#.-]|$))'
+)
+_PRODUCT_SCOPE = re.compile(
+    rf"(?:(?:只|仅)(?:把|看|算|计入|限(?:于)?)?\s*|(?:taking|considering|using|counting|for)\s+only\s+|"
+    rf"\bonly\s+(?:for\s+)?|\bsolo\s+(?:per\s+(?:il\s+)?)?|"
+    rf"\bfor\s+(?=(?:{_FILTER_CODE}|{_FILTER_NAME}|product)\b)|"
+    rf"\b(?:del|per il)\s+prodotto\s+con\s+(?=(?:{_FILTER_CODE}|{_FILTER_NAME})\b)|"
+    rf"(?=产品|品名))"
+    rf"(?:(?P<field>{_FILTER_CODE}|{_FILTER_NAME})|(?:产品\s*|(?:product|prodotto)\s+))?"
+    rf"\s*(?:=\s*|恰好是\s*|为\s*|是\s*|(?:exact|exactly|esatto)\s+)?"
+    rf"(?P<value>{_FILTER_VALUE})"
+    rf"(?:\s*的记录(?:算进去|计入)?|\s*的(?:商品|产品)(?=[，,\s])|\s+records\b)?",
+    re.I,
+)
+_CODE_LITERAL = re.compile(r"#?(?=[A-Za-z0-9_.-]*\d)[A-Za-z0-9][A-Za-z0-9_.-]*")
+_SCOPE_NEGATION = re.compile(r"除了|除去|排除|剔除|不(?:计|算|含|包括)|\b(?:except|without|exclud\w*|excluding|esclus\w*|tranne|senza)\b", re.I)
+_UNPARSED_SCOPE = re.compile(
+    rf"{_DAY_SELECTION.pattern}|{_SCOPE_NEGATION.pattern}|{_COMPLEX_SCOPE.pattern}|"
+    r"只把|只限|仅限|上个月|最近|(?:产品|品名|SKU|shift|turno|班次)\s*#?[A-Za-z0-9-]+|"
+    r"\b(?:product(?: code| name)?|codice|nome)\s+#?[A-Za-z0-9-]+",
+    re.I,
+)
+_PRODUCT_QUOTES = "「」«»“”\""
+_MISSING_DAILY_FIELDS = (
+    r"蒸汽压力|蒸汽流量|\bsteam (?:pressure|flow(?: rate)?)\b|"
+    r"\bpressione del vapore\b|\bportata (?:del|di) vapore\b"
+)
+
+
+def _normalized_value(value):
+    return normalize("NFKC", value).strip().casefold()
+
+
+def _product_columns(frame, field=None):
+    codes = [column for column in frame if _normalized_value(column) in _PRODUCT_CODES
+             or re.fullmatch(_FILTER_CODE, column, re.I)]
+    names = [column for column in _semantic_columns(frame.columns, "product") if column not in codes]
+    if field and re.fullmatch(_FILTER_CODE, field, re.I):
+        return codes
+    if field and re.fullmatch(_FILTER_NAME, field, re.I):
+        return names
+    return [*codes, *names]
+
+
+def _product_scope(question):
+    matches = []
+    for match in _PRODUCT_SCOPE.finditer(question):
+        literal = match["value"].rstrip(".")
+        value = literal.strip(_PRODUCT_QUOTES)
+        if match["field"] or literal != value or _CODE_LITERAL.fullmatch(value):
+            # A bare number after "only" is likely part of a date, not an SKU.
+            if match["field"] or literal != value or re.search(r"[A-Za-z]", value):
+                matches.append((match, value))
+    return matches
+
+
+def _product_value_mask(frame, col, value, roles):
+    column = frame[col]
+    normalized = column.astype("string").map(_normalized_value, na_action="ignore")
+    wanted = _normalized_value(value)
+    if not wanted.startswith("#") and hash_escaped_column(column, roles.get(col)):
+        normalized = normalized.map(strip_code_hash, na_action="ignore")
+    return normalized.eq(wanted).fillna(False)
+
+
+def _named_daily_missing(question, frame):
+    question = normalize("NFKC", question)
+    product_spans = [match.span() for match, _ in _product_scope(question)]
+    for match in re.finditer(_MISSING_DAILY_FIELDS, question, re.I):
+        if any(start <= match.start() and match.end() <= end for start, end in product_spans):
+            continue
+        if not any(_mentions(column, match[0]) for column in frame):
+            return match[0]
+    # Quoted field references that are not consumed as product values.
+    for match in _QUOTED.finditer(question):
+        if (not any(start <= match.start() and match.end() <= end for start, end in product_spans)
+                and not any(_normalized_value(match[0][1:-1]) == _normalized_value(column) for column in frame)):
+            return match[0][1:-1]
+    return None
+
+
+def _daily_scope_refusal(locale, scope, reason="unresolved"):
+    templates = {
+        "unresolved": {
+            "zh-CN": "无法按此条件计算日级统计，请核对字段、取值或日期范围「{scope}」。",
+            "en-US": "The daily statistics could not be calculated. Check the field, value or date range “{scope}”.",
+            "it-IT": "Impossibile calcolare le statistiche giornaliere. Verificare il campo, il valore o il periodo «{scope}».",
+        },
+        "missing_value": {
+            "zh-CN": "源表中找不到筛选值「{scope}」，无法计算日级统计。",
+            "en-US": "The filter value “{scope}” was not found in the source. The daily statistics could not be calculated.",
+            "it-IT": "Il valore del filtro «{scope}» non è presente nella fonte. Impossibile calcolare le statistiche giornaliere.",
+        },
+        "no_records": {
+            "zh-CN": "筛选范围「{scope}」内没有有效记录，无法计算日级统计。",
+            "en-US": "There are no usable records for “{scope}”. The daily statistics could not be calculated.",
+            "it-IT": "Non ci sono registrazioni utilizzabili per «{scope}». Impossibile calcolare le statistiche giornaliere.",
+        },
+    }
+    template = templates[reason][locale]
+    return RowLevelOutcome("text_listing", template.format(scope=_display_label(scope)))
+
+
+def _daily_missing_refusal(locale, field):
+    template = {
+        "zh-CN": "当前数据源没有字段「{field}」，无法计算日级统计。",
+        "en-US": "The current source does not contain the field “{field}”. The daily statistics could not be calculated.",
+        "it-IT": "La fonte selezionata non contiene il campo «{field}». Impossibile calcolare le statistiche giornaliere.",
+    }[locale]
+    return RowLevelOutcome("refuse", template.format(field=_display_label(field)), missing=field)
+
+
+class DailyScopeError(PlanError):
+    """A user-supplied filter could not be applied in full."""
+
+    def __init__(self, scope, reason="unresolved"):
+        super().__init__(scope)
+        self.reason = reason
+
+
+def _bind_product_scope(question, filters, frame, roles):
+    products = _product_scope(question)
+    if not products:
+        return _remove_daily_scope(question, [] if filters is None else filters, frame, roles)
+    if len(products) != 1:
+        raise DailyScopeError(" / ".join(match[0] for match, _ in products))
+    match, value = products[0]
+    columns = [column for column in _product_columns(frame, match["field"])
+               if not roles.get(column, {}).get("is_measure") and not _has_date_role(frame[column], roles.get(column))]
+    if not columns:
+        raise DailyScopeError(match[0])
+    matches = [(col, _product_value_mask(frame, col, value, roles)) for col in columns]
+    existing = [(col, mask) for col, mask in matches if mask.any()]
+    if not existing:
+        raise DailyScopeError(f"{match['field'] or ' / '.join(columns)} = {value}", "missing_value")
+    if len(existing) > 1:
+        raise DailyScopeError(f"{' / '.join(col for col, _ in existing)} = {value}")
+    col, mask = existing[0]
+    question_tail = _normalized_value(question[match.start("value"):])
+    normalized_value = _normalized_value(value)
+    if match["value"][0] not in _PRODUCT_QUOTES:
+        for candidate in frame[col].astype("string").dropna().unique():
+            candidate = _normalized_value(candidate)
+            if candidate.startswith(normalized_value) and len(candidate) > len(normalized_value) and question_tail.startswith(candidate):
+                raise DailyScopeError(question[match.start("value"):].strip())
+    if filters is not None:
+        if not isinstance(filters, list) or len(filters) != 1:
+            raise PlanError("Daily plan must include the stated product filter")
+        proposed = filters[0]
+        if (not isinstance(proposed, dict) or set(proposed) != {"col", "op", "value"}
+                or proposed["col"] != col or proposed["op"] != "==" or not isinstance(proposed["value"], str)):
+            raise PlanError("Daily plan contradicts the stated product filter")
+        planned_value = _normalized_value(proposed["value"])
+        if hash_escaped_column(frame[col], roles.get(col)):
+            planned_value, normalized_value = map(strip_code_hash, (planned_value, normalized_value))
+        if planned_value != normalized_value:
+            raise PlanError("Daily plan contradicts the stated product filter")
+    return f"{question[:match.start()]} {question[match.end():]}", frame.loc[mask], [f"{col} = {value}"]
+
 
 def _remove_daily_scope(question, filters, frame, roles):
     """Consume only explicit equality restrictions with a verifiable field and value."""
@@ -607,10 +784,12 @@ def _remove_daily_scope(question, filters, frame, roles):
         raise PlanError("Unverified daily filter")
     col, value = f["col"], f["value"]
     name = re.escape(col)
-    product_cols = {*_semantic_columns(frame.columns, "product"),
-                    *(name for name in frame if name.casefold() in _PRODUCT_CODES)}
+    product_cols = _product_columns(frame)
+    role = roles.get(col, {})
+    if role.get("is_measure") or _has_date_role(frame[col], role) or not (col in product_cols or role.get("is_dimension")):
+        raise PlanError("Daily equality filters must use a source dimension")
     if col in product_cols:
-        with_value = [name for name in product_cols if frame[name].astype("string").str.strip().isin([value, f"#{value}"]).any()]
+        with_value = [name for name in product_cols if _product_value_mask(frame, name, value, roles).any()]
         if with_value == [col]:
             name = rf"(?<!\w){name}(?![A-Za-z])|{_PRODUCT_GROUP}"
     if col.isascii() and "|" not in name:
@@ -632,20 +811,57 @@ def _remove_daily_scope(question, filters, frame, roles):
     if any(len(candidate) > len(value) and candidate.casefold().startswith(value.casefold())
            and tail.startswith(candidate.casefold()) for candidate in source_values):
         raise PlanError("The daily filter is only a prefix of a source value")
-    f = validate_plan({"filters": filters}, frame)["filters"][0]
-    role = roles.get(col)
-    matched = _apply_filter(frame, f, strict_values=True, role=role,
-                            hash_escaped=hash_escaped_column(frame[col], role))
+    if col in product_cols:
+        matched = _product_value_mask(frame, col, value, roles)
+        if not matched.any():
+            raise PlanError("Product filter value is not present in the source")
+    else:
+        f = validate_plan({"filters": filters}, frame)["filters"][0]
+        matched = _apply_filter(frame, f, strict_values=True, role=role)
     start, end = matches[0].span()
     return f"{question[:start]} {question[end:]}", frame.loc[matched], [f"{col} = {value}"]
 
 
-def _daily_calendar_scope(bare, question, bucket):
-    def normalize(text):
+def _daily_calendar_scope(bare, question, bucket, *, source_dates=None):
+    def normalize_month(text):
         return _CHINESE_MONTH.sub(lambda match: f"{_CHINESE_MONTHS[match[1]]}月", text)
 
-    normalized = normalize(bare)
+    normalized = normalize_month(bare)
+    if source_dates is not None:
+        # Italian day ranges may share the month, e.g. "dal 10 al 12 maggio 2026".
+        def expand_shared_month(match):
+            return f"{match[1]} {match[3]} al {match[2]} {match[3]}"
+
+        shared_month = rf"\bdal\s+(\d{{1,2}})\s+al\s+(\d{{1,2}})\s+({_MONTH_NAME})(?=\b)"
+        normalized = re.sub(shared_month, expand_shared_month, normalized, flags=re.I)
+        question = re.sub(shared_month, expand_shared_month, normalize_month(question), flags=re.I)
     calendars = list(_CALENDAR.finditer(normalized))
+    if source_dates is not None and len(calendars) == 2:
+        left, right = calendars
+        connector = normalized[left.end():right.start()]
+        between = re.search(r"(?:介于|\b(?:between|tra|fra))\s*$", normalized[:left.start()], re.I)
+        if re.fullmatch(r"\s*(?:到|至|[-–—~]|to|through|until|al|fino al)\s*", connector, re.I) or (
+            between and re.fullmatch(r"\s*(?:和|与|and|e)\s*", connector, re.I)
+        ):
+            dates = [_calendar_parts(match) for match in calendars]
+            years = {year for year, _, _ in dates if year is not None}
+            if not years and all(day is not None for _, _, day in dates):
+                years = {int(year) for year in source_dates.dt.year.dropna().unique()}
+            label = normalized[left.start():right.end()]
+            if len(years) != 1 or bucket != "none":
+                raise DailyScopeError(label)
+            year = years.pop()
+            (_, start_month, start_day), (_, end_month, end_day) = dates
+            try:
+                start = date(year, start_month, start_day or 1)
+                end = date(year, end_month, end_day or monthrange(year, end_month)[1])
+            except ValueError as error:
+                raise DailyScopeError(label) from error
+            if start > end:
+                raise DailyScopeError(label)
+            range_expression = rf"(?:{re.escape(between[0])})?{re.escape(label)}" if between else re.escape(label)
+            question = re.sub(range_expression, " ", question, count=1, flags=re.I)
+            return question, [], [], False, (start, end)
     periods = []
     for i, calendar in enumerate(calendars):
         year, month, day = _calendar_parts(calendar)
@@ -660,7 +876,7 @@ def _daily_calendar_scope(bare, question, bucket):
         try:
             date(year or 2000, month, day or 1)
         except ValueError as error:
-            raise PlanError("Invalid daily calendar range") from error
+            raise DailyScopeError(calendar[0]) from error
         periods.append((year, month, day))
     separate = _SEPARATE_MONTHS.search(question)
     if len(periods) > 1 and (
@@ -668,19 +884,19 @@ def _daily_calendar_scope(bare, question, bucket):
         or any(day is not None for _, _, day in periods)
         or len(set(periods)) != len(periods)
     ):
-        raise PlanError("Ambiguous daily calendar range")
+        raise DailyScopeError(" / ".join(match[0] for match in calendars))
     if calendars:
         # Keep the calendar preposition tied to its literal, so isolated A/I
         # tokens cannot disappear as articles when they might be product codes.
         question = re.sub(rf"\b(?:a|ad)\s+(?=(?:{_MONTH_NAME})\b)", "", question, flags=re.I)
-        question = _CALENDAR.sub(" ", normalize(question))
+        question = _CALENDAR.sub(" ", normalize_month(question))
     if separate:
         question = re.sub(r"这[两几]个月|(?<=天)各|\b(?:prendendo )?(?:i )?due mesi separatament[eo]\b",
                           " ", question, flags=re.I)
-    return question, calendars, periods, bool(separate)
+    return question, calendars, periods, bool(separate), None
 
 
-def validate_daily_plan(plan, question, frame, field_meta):
+def validate_daily_plan(plan, question, frame, field_meta, *, infer_scope=False):
     """Bind the proposed daily operation and its entire scope to the question."""
     if frame.empty or not frame.columns.is_unique:
         raise PlanError("Empty or ambiguous daily source")
@@ -690,7 +906,7 @@ def validate_daily_plan(plan, question, frame, field_meta):
         raise PlanError("A daily request needs a standalone daily plan")
     metric, stats = daily.get("metric"), daily.get("stat")
     bucket, group = daily.get("bucket", "none"), daily.get("group_col")
-    if not isinstance(metric, str) or metric not in frame or not isinstance(stats, list) or not all(
+    if (not infer_scope and (not isinstance(metric, str) or metric not in frame)) or not isinstance(stats, list) or not all(
         isinstance(stat, str) and stat in {"mean", "max", "min", "total"} for stat in stats
     ):
         raise PlanError("Unknown daily metric or statistic")
@@ -711,38 +927,57 @@ def validate_daily_plan(plan, question, frame, field_meta):
     dates = {col for col in frame if _has_date_role(frame[col], roles.get(col))}
     identifiers = identifier_columns(frame.columns, field_meta, frame)
     measures = {col for col in frame if col not in dates and col not in identifiers and (
-        is_rate_column(col) or (_ADDITIVE.search(col) and not _INTENSIVE.search(col))
+        is_rate_column(col) or (_metric_base(col).casefold() in _DAILY_SALES_HEADERS)
+        or (_ADDITIVE.search(col) and not _INTENSIVE.search(col))
     ) and (not roles.get(col, {}).get("is_dimension") or roles[col].get("is_measure"))}
-    if metric not in measures:
+    if not infer_scope and metric not in measures:
         raise PlanError("Daily metric is not additive or a source-defined ratio")
     raw_filters = daily.get("filters")
-    remainder, scoped, filters = _remove_daily_scope(question, [] if raw_filters is None else raw_filters, frame, roles)
+    if raw_filters is None:
+        raw_filters = []
+    if signals == {"mean"}:
+        question = normalize("NFKC", question)
+        remainder, scoped, filters = _bind_product_scope(question, None if infer_scope else raw_filters, frame, roles)
+    else:
+        remainder, scoped, filters = _remove_daily_scope(question, raw_filters, frame, roles)
     quoted = {next(v for v in match.groups() if v is not None) for match in _QUOTED.finditer(remainder)}
     if quoted - set(frame):
         raise PlanError("Unknown quoted daily field")
     bare = _QUOTED.sub(" ", remainder)
-    if _DAY_SELECTION.search(bare):
+    if selection := _DAY_SELECTION.search(bare):
+        if infer_scope:
+            raise DailyScopeError(selection[0])
         raise PlanError("Weekday or holiday selection is not resolved")
-    production = _metric_base(metric).casefold() in _PRODUCTION_HEADERS
+    if signals == {"mean"} and (negation := _SCOPE_NEGATION.search(bare)):
+        raise DailyScopeError(bare[negation.start():].strip())
     mentions = {col for col in measures if col in quoted or (
         _metric_base(col) and _mentions(bare, _metric_base(col))
     )}
     production_verb = _PRODUCTION_MENTION.search(bare) or (
         re.search(r"\byield\b", bare, re.I) and re.search(r"\b(?:kg|kilograms?)\b", bare, re.I)
     )
-    if production and not mentions and production_verb:
+    if (infer_scope or _metric_base(metric).casefold() in _PRODUCTION_HEADERS) and not mentions and production_verb:
         mentions = {col for col in measures if _metric_base(col).casefold() in _PRODUCTION_HEADERS}
-    if mentions != {metric}:
+    if _DAILY_SALES_MENTION.search(bare):
+        mentions |= {col for col in measures if _metric_base(col).casefold() in _DAILY_SALES_HEADERS}
+    if infer_scope and len(mentions) == 1:
+        metric = next(iter(mentions))
+    elif mentions != {metric}:
         raise PlanError("Daily metric is absent or ambiguous in the question")
+    production = _metric_base(metric).casefold() in _PRODUCTION_HEADERS
 
-    remainder, calendars, periods, separate = _daily_calendar_scope(bare, remainder, bucket)
-    calendar = calendars[0] if len(calendars) == 1 else None
-    year, month, day = periods[0] if len(periods) == 1 else (None, None, None)
     explicit_dates = {col for col in dates if col in quoted or _mentions(bare, col)}
-    date_col, _ = _date_column(frame[sorted(explicit_dates or dates)], list(roles.values()), allow_missing=True)
+    date_col, date_values = _date_column(frame[sorted(explicit_dates or dates)], list(roles.values()), allow_missing=True)
     if date_col is None:
         raise PlanError("No unique daily date field")
-
+    remainder, calendars, periods, separate, bounds = _daily_calendar_scope(
+        bare, remainder, bucket, source_dates=date_values if signals == {"mean"} else None,
+    )
+    if signals == {"mean"} and filters and (periods or bounds):
+        calendar_label = " / ".join(match[0] for match in calendars) if periods else " – ".join(map(str, bounds))
+        raise DailyScopeError(" / ".join([calendar_label, *filters]))
+    calendar = calendars[0] if len(calendars) == 1 else None
+    year, month, day = periods[0] if len(periods) == 1 else (None, None, None)
     named = {name for name, pattern in _GROUP_SCOPES.items() if re.search(pattern, remainder, re.I)}
     if separate:
         named.add("month")
@@ -778,6 +1013,17 @@ def validate_daily_plan(plan, question, frame, field_meta):
 
     form = re.sub(r"\b(?:after (?:adding|summing) all the rows for each date|"
                   r"una volta sommate le voci della stessa data)\b", " ", remainder, flags=re.I)
+    if signals == {"mean"} and (periods or bounds or filters):
+        form = _SCOPED_FILLER.sub(" ", form)
+        if _metric_base(metric).casefold() in _DAILY_SALES_HEADERS:
+            form = _DAILY_SALES_MENTION.sub(" ", form)
+        if periods:
+            form = re.sub(
+                r"只看|仅(?:限|看)|\b(?:only(?:\s+(?:in|for|during))?|solo(?:\s+(?:a|in|nel|per))?)"
+                r"(?=\s*(?:[,.:?!]|$))", " ", form, flags=re.I,
+            )
+        if bounds:
+            form = re.sub(r"从|\b(?:from|dal|da)\s*(?=[,.:?!]|\s*(?:what|quanto|qual|how)\b|$)", " ", form, flags=re.I)
     form = _question_form(form, metric, group, date_col, production, False)
     if resolved_bucket == "~":
         form = _GROUP_FIELD.sub(" ", form.replace("~", "@"))
@@ -798,27 +1044,60 @@ def validate_daily_plan(plan, question, frame, field_meta):
     form = _DAILY_FILLER.sub(" ", form)
     if filters:
         form = re.sub(r"它|\b(?:its|sua)\b", " ", form, flags=re.I)
-    if re.search(r"[^\s@~,.!?，。！？、:：’']", form):
+    if leftover := re.sub(r"[\s@~,.!?，。！？、:：’']", " ", form).strip():
+        if signals == {"mean"} and (periods or bounds or filters) and infer_scope:
+            raise DailyScopeError(leftover)
         raise PlanError("Unverified restriction or additional operation")
     if is_rate_column(metric) and (resolved_bucket or "total" in signals):
         raise PlanError("Unsupported grouped or summed daily ratio")
     return dict(frame=scoped, roles=roles, metric=metric, group=group, date_col=date_col,
                 signals=signals, bucket=resolved_bucket, calendar=calendar, year=year, month=month, day=day,
+                bounds=bounds,
                 months=periods if len(periods) > 1 else (),
                 filter_labels=[*([match[0] for match in calendars] if len(calendars) > 1 else []), *filters], form=remainder)
 
 
-def answer_daily_plan(plan, question, frame, field_meta, locale):
-    parsed = validate_daily_plan(plan, question, frame, field_meta)
+def answer_daily_plan(plan, question, frame, field_meta, locale, *, infer_scope=False):
+    parsed = validate_daily_plan(plan, question, frame, field_meta, infer_scope=infer_scope)
     if parsed["signals"] == {"total"} and parsed["bucket"] is None:
         parsed["group"] = parsed["date_col"]
     return _answer_parsed_aggregate(locale=locale, kind="daily", daily_mean="mean" in parsed["signals"],
                                     bare=question, quoted=set(), planned=True, **parsed)
 
 
+def _answer_scoped_daily(question, frame, field_meta, locale):
+    """Resolve provable scopes without depending on the model to supply a filter."""
+    if not daily_request(question) or frame.empty or not frame.columns.is_unique:
+        return None
+    if missing := _named_daily_missing(question, frame):
+        return _daily_missing_refusal(locale, missing)
+    if _daily_stats(question) != {"mean"}:
+        return None
+    normalized = normalize("NFKC", question)
+    bare = _QUOTED.sub(" ", normalized)
+    has_product = bool(_product_scope(normalized))
+    has_calendar = bool(_CALENDAR.search(bare) or _CHINESE_MONTH.search(bare))
+    if not (has_product or has_calendar):
+        if negation := _SCOPE_NEGATION.search(bare):
+            return _daily_scope_refusal(locale, normalized[negation.start():].strip())
+        return None
+    if _SEPARATE_MONTHS.search(normalized) or any(re.search(pattern, bare, re.I) for pattern in _GROUP_SCOPES.values()):
+        # Existing grouped plans validate their own named buckets.
+        return None
+    plan = {"daily": {"stat": ["mean"]}}
+    try:
+        return answer_daily_plan(plan, normalized, frame, field_meta, locale, infer_scope=True)
+    except DailyScopeError as error:
+        return _daily_scope_refusal(locale, str(error), error.reason)
+    except PlanError:
+        return None
+
+
 def answer_upload_aggregate(question, frame, field_meta, locale) -> RowLevelOutcome | None:
     if frame.empty or not frame.columns.is_unique or locale not in _TEXT:
         return None
+    if scoped := _answer_scoped_daily(question, frame, field_meta, locale):
+        return scoped
     quoted = {next(value for value in match.groups() if value is not None) for match in _QUOTED.finditer(question)}
     names = set(frame.columns)
     if quoted - names:
@@ -904,7 +1183,7 @@ def answer_upload_aggregate(question, frame, field_meta, locale) -> RowLevelOutc
 
 def _answer_parsed_aggregate(frame, locale, *, roles, metric, group, date_col, signals, kind, bucket,
                              calendar, year, month, day, daily_mean, bare, quoted, form,
-                             filter_labels=(), months=(), planned=False):
+                             filter_labels=(), months=(), bounds=None, planned=False):
     daily = kind == "daily"
     rate = is_rate_column(metric)
     total = "total" in signals
@@ -927,12 +1206,19 @@ def _answer_parsed_aggregate(frame, locale, *, roles, metric, group, date_col, s
         return None if "/" in metric else RowLevelOutcome("text_listing", message("no_ratio"))
     input_fields = [metric, *(field for fields in (formula or ()) for field in fields)]
     input_fields += [field for field in (group, date_col) if field is not None]
+    selected_calendar = ", ".join([
+        *([calendar[0]] if calendar else []),
+        *([" – ".join(map(str, bounds))] if bounds else []),
+        *filter_labels,
+    ])
 
     detail = _detail_rows(frame, metric)
     by_date = daily or anomaly or (group is not None and group == date_col)
     nonblank = (frame[metric].notna() & frame[metric].astype(str).str.strip().ne("")) if daily_mean and not rate else None
     if dates is not None and by_date:
         detail &= dates.notna()
+        if bounds:
+            detail &= dates.dt.date.between(*bounds)
         if months:
             matched = pd.Series(False, index=frame.index)
             for selected_year, selected_month, _ in months:
@@ -948,7 +1234,7 @@ def _answer_parsed_aggregate(frame, locale, *, roles, metric, group, date_col, s
         if month is not None:
             detail &= dates.dt.month.eq(month)
             if year is None and dates[detail].dt.year.nunique() > 1:
-                return None
+                return _daily_scope_refusal(locale, selected_calendar) if planned and daily_mean else None
         if year is not None:
             detail &= dates.dt.year.eq(year)
         if day is not None:
@@ -958,6 +1244,8 @@ def _answer_parsed_aggregate(frame, locale, *, roles, metric, group, date_col, s
         detail &= nonblank
     source = frame.loc[detail]
     if source.empty:
+        if planned and daily_mean and selected_calendar:
+            return _daily_scope_refusal(locale, selected_calendar, "no_records")
         return RowLevelOutcome("text_listing", message("no_values"))
     if daily and not daily_mean and not planned and not dates[detail].duplicated().any():
         return None  # The existing daily path already handles one observation per day.
@@ -965,12 +1253,15 @@ def _answer_parsed_aggregate(frame, locale, *, roles, metric, group, date_col, s
     header_units = list(_UNIT_IN_FIELD.finditer(metric))
     unit = "%" if rate else header_units[-1][0] if header_units else ""
     unit_columns = [name for name in frame.columns if _UNIT_HEADER.fullmatch(name)]
-    if not unit and unit_columns and _USES_ROW_UNIT.search(metric):
+    good_total = kind == "total" and _metric_base(metric) == "良品数"
+    if not unit and unit_columns and (_USES_ROW_UNIT.search(metric) or good_total):
         units = source[unit_columns[0]].astype("string").str.strip()
         equivalent = units.str.casefold().replace({"千克": "kg", "公斤": "kg"})
         if len(unit_columns) != 1 or units.isna().any() or units.eq("").any() or equivalent.nunique() != 1:
-            return RowLevelOutcome("text_listing", message("mixed"))
-        unit = units.iloc[0]
+            if not good_total:
+                return RowLevelOutcome("text_listing", message("mixed"))
+        else:
+            unit = units.iloc[0]
     if re.search(r"(?<!\w)kg\b", form, re.I) and unit.casefold() not in {"kg", "公斤", "千克"}:
         return None  # The direct path cannot convert an explicitly requested unit.
     if locale != "zh-CN" and unit in _UNITS:
@@ -993,7 +1284,6 @@ def _answer_parsed_aggregate(frame, locale, *, roles, metric, group, date_col, s
         if date_range:
             distinct = len(set(days))
             items.append({"type": "note", "text": message("range", start=date_range[0], end=date_range[1], count=distinct)})
-        selected_calendar = ", ".join([*([calendar[0]] if calendar else []), *filter_labels])
         if selected_calendar and planned:
             prefix = {"zh-CN": "筛选范围", "en-US": "Filters", "it-IT": "Filtri"}[locale]
             scope_note = f"{prefix}: {_display_label(selected_calendar)}"
