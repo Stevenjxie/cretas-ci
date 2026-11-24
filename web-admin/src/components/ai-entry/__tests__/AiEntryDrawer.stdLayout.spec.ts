@@ -171,6 +171,15 @@ it('prefills handoff text when the editor is already open on initial mount witho
   expect(w.emitted('fill-form')).toBeUndefined();
 });
 
+it('renders breaks in the real form assistant follow-up', async () => {
+  h.parse.mockResolvedValue(ok({}, { followUpQuestion: '需要供应商\n还需确认 20 kg' }));
+  const w = mountDrawer(PURCHASE_ORDER_CONFIG);
+  await send(w, '来一单');
+  const answer = w.get('[data-testid="aie-assistant-body"]');
+  expect(answer.find('br').exists()).toBe(true);
+  expect(answer.element.textContent).toContain('20\u00a0kg');
+});
+
 it('shows unknown business fields, zero and false while excluding explicit system fields', async () => {
   const w = await previewFor(PURCHASE_ORDER_CONFIG, {
     supplierName: '验收供应商',

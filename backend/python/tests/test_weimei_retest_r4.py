@@ -289,6 +289,24 @@ async def test_5_question_about_the_primary_measure_keeps_its_footer_chart(monke
     assert top["option"]["series"][0]["data"] == [268.0, 111.0]
 
 
+async def test_sse_top_n_skips_unit_and_constant_categories_without_recounting(monkeypatch):
+    bundle = _day_bundle()
+    bundle["top5_by_dim"] = {
+        "计量单位": [{"label": "kg", "total": 500.0}, {"label": "g", "total": 200.0}],
+        "园区": [{"label": "一厂", "total": 400.0}, {"label": " 一厂 ", "total": 100.0}],
+        **bundle["top5_by_dim"],
+    }
+    get_cache().set(5319, bundle)
+    events, _, _, _ = await ask(monkeypatch, "10月哪天的人数最多", {5319: (day_rows(), DAY_FIELDS)}, post=True)
+    top_charts = [
+        chart for event, charts in events if event == "charts" for chart in charts
+        if chart["title"].startswith("Top 5")
+    ]
+    assert [chart["title"] for chart in top_charts] == ["Top 5 周 (按 人数)"]
+    assert top_charts[0]["option"]["xAxis"]["data"] == ["2026-W42", "2026-W40"]
+    assert top_charts[0]["option"]["series"][0]["data"] == [268.0, 111.0]
+
+
 async def test_5_question_that_picks_a_measure_gets_that_measure_not_the_first_one(monkeypatch):
     get_cache().set(5319, _day_bundle())
     events, _, _, _ = await ask(monkeypatch, "10月哪天出成率最低？当天废品多少公斤？", {5319: (day_rows(), DAY_FIELDS)})

@@ -320,6 +320,6 @@ describe('看板列出了业务单元分析 (源码断言)', () => {
     const src = readFileSync(resolve(__dirname, '../FinancialDashboardPBI.vue'), 'utf8');
     const tab = src.slice(src.indexOf("<template v-if=\"activeTab === 'conclusions'\">"));
     expect(tab.indexOf('data-testid="findings"')).toBeGreaterThan(0);
-    expect(tab.indexOf('data-testid="findings"')).toBeLessThan(tab.indexOf('renderAnalysis(conclusionsText)'));
+    expect(tab.indexOf('data-testid="findings"')).toBeLessThan(tab.indexOf('renderAiMarkdown(conclusionsText)'));
   });
 });

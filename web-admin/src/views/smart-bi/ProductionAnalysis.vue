@@ -9,8 +9,7 @@ import echarts from '@/utils/echarts'
 import { get } from '@/api/request'
 import { useAuthStore } from '@/store/modules/auth'
 import { usePermissionStore } from '@/store/modules/permission'
-import { marked } from 'marked'
-import DOMPurify from 'dompurify'
+import { renderAiMarkdown } from '@/utils/aiMarkdown'
 import { formatNumber } from '@/utils/format-number'
 import { ElMessage } from 'element-plus'
 import type { TableRow } from '@/types/api';
@@ -33,7 +32,7 @@ const chartInstances = shallowRef<echarts.ECharts[]>([])
 const aiAnalysis = ref('')
 const tableData = ref<TableRow[]>([])
 const tableColumns = ref<string[]>([])
-const renderedAnalysis = computed(() => aiAnalysis.value ? DOMPurify.sanitize(marked(aiAnalysis.value) as string) : '')
+const renderedAnalysis = computed(() => renderAiMarkdown(aiAnalysis.value))
 
 let refreshTimer: ReturnType<typeof setInterval> | null = null
 
@@ -406,7 +405,7 @@ onUnmounted(() => {
     <!-- AI Analysis -->
     <div class="ai-section" v-if="aiAnalysis" aria-label="AI分析洞察" aria-live="polite">
       <h3><span class="ai-icon">AI</span> 生产分析洞察</h3>
-      <div class="ai-content" v-html="renderedAnalysis"></div>
+      <div class="ai-content ai-answer-markdown" v-html="renderedAnalysis"></div>
     </div>
 
     <!-- Data Table -->
@@ -523,7 +522,6 @@ onUnmounted(() => {
 }
 
 .ai-content {
-  line-height: 1.7;
   color: #333;
 }
 

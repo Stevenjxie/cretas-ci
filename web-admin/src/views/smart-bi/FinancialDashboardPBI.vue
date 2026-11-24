@@ -29,8 +29,7 @@ import FactoryCostAnalysis from '@/views/production-analytics/FactoryCostAnalysi
 import { DataAnalysis, Download, ArrowDown, Delete, Calendar, MoreFilled } from '@element-plus/icons-vue';
 import echarts from '@/utils/echarts';
 import { processEChartsOptions } from '@/utils/echarts-fmt';
-import { marked } from 'marked';
-import DOMPurify from 'dompurify';
+import { renderAiMarkdown } from '@/utils/aiMarkdown';
 import { sparklinePath, sparklineSVG } from '@/utils/sparkline';
 
 /** Deep clone that handles ECharts options with functions (structuredClone can't clone functions) */
@@ -1448,12 +1447,6 @@ function achievementStatus(rate: number | null | undefined): string {
   return '未达';
 }
 
-// AI 分析文本是 markdown: 渲染后再消毒 (与 ProductionAnalysis 同一做法)
-function renderAnalysis(text: string | null | undefined): string {
-  if (!text) return '';
-  return DOMPurify.sanitize(marked.parse(text, { async: false }) as string);
-}
-
 // ---- Fix 64: Spotlight / Focus mode (Power BI) ----
 const spotlightChart = ref<string | null>(null);
 
@@ -1789,7 +1782,7 @@ onBeforeUnmount(() => {
         />
         <div v-if="analysisLoadingByType['cost_flow_sankey'] || analysisByType['cost_flow_sankey']" class="analysis-panel">
           <ChartSkeleton v-if="analysisLoadingByType['cost_flow_sankey']" type="ai" />
-          <div v-else class="analysis-text" v-html="renderAnalysis(analysisByType['cost_flow_sankey'])" />
+          <div v-else class="analysis-text ai-answer-markdown" v-html="renderAiMarkdown(analysisByType['cost_flow_sankey'])" />
         </div>
       </el-card>
 
@@ -1970,7 +1963,7 @@ onBeforeUnmount(() => {
         <!-- AI Analysis panel — always visible after auto-analysis -->
         <div v-if="analysisLoadingByType[ct.key] || analysisByType[ct.key]" class="analysis-panel">
           <ChartSkeleton v-if="analysisLoadingByType[ct.key]" type="ai" />
-          <div v-else class="analysis-text" v-html="renderAnalysis(analysisByType[ct.key])" />
+          <div v-else class="analysis-text ai-answer-markdown" v-html="renderAiMarkdown(analysisByType[ct.key])" />
         </div>
 
         <!-- E4: Data table drawer (Fix 71: with inline sparklines) -->
@@ -2109,7 +2102,7 @@ onBeforeUnmount(() => {
 
             <h4 class="findings__ai-title">AI 补充</h4>
             <ChartSkeleton v-if="conclusionsLoading" type="ai" />
-            <div v-else-if="conclusionsText" class="analysis-text" v-html="renderAnalysis(conclusionsText)" />
+            <div v-else-if="conclusionsText" class="analysis-text ai-answer-markdown" v-html="renderAiMarkdown(conclusionsText)" />
             <div v-else class="findings__ai-empty">
               <el-button type="primary" @click="generateConclusions">生成 AI 补充</el-button>
             </div>
@@ -2305,7 +2298,7 @@ onBeforeUnmount(() => {
 
             <!-- Initial analysis -->
             <ChartSkeleton v-if="analysisLoadingByType[activeTab]" type="ai" />
-            <div v-else-if="analysisByType[activeTab]" class="analysis-text" v-html="renderAnalysis(analysisByType[activeTab])" />
+            <div v-else-if="analysisByType[activeTab]" class="analysis-text ai-answer-markdown" v-html="renderAiMarkdown(analysisByType[activeTab])" />
             <div v-else style="text-align: center; padding: 24px; color: #909399">
               <p style="margin-bottom: 12px">点击下方按钮获取该图表的 AI 分析</p>
               <el-button type="primary" size="small" @click="requestAnalysis(activeTab)">生成 AI 分析</el-button>
@@ -2318,7 +2311,7 @@ onBeforeUnmount(() => {
                   <span class="follow-up-role">追问</span>
                   <span>{{ item.question }}</span>
                 </div>
-                <div class="follow-up-answer analysis-text" v-html="renderAnalysis(item.answer)" />
+                <div class="follow-up-answer analysis-text ai-answer-markdown" v-html="renderAiMarkdown(item.answer)" />
               </div>
             </div>
 
@@ -2859,37 +2852,11 @@ onBeforeUnmount(() => {
 }
 
 .analysis-text {
-  font-size: 14px;
   color: var(--el-text-color-primary, #303133);
-  line-height: 1.75;
   background: var(--el-fill-color-lighter, #fafafa);
   border-radius: 6px;
   padding: 12px 16px;
   max-width: 72em;
-}
-
-.analysis-text :deep(p),
-.analysis-text :deep(ul),
-.analysis-text :deep(ol) {
-  margin: 0 0 8px;
-}
-
-.analysis-text :deep(ul),
-.analysis-text :deep(ol) {
-  padding-left: 1.4em;
-}
-
-.analysis-text :deep(h1),
-.analysis-text :deep(h2),
-.analysis-text :deep(h3),
-.analysis-text :deep(h4) {
-  margin: 12px 0 6px;
-  font-size: 14px;
-  font-weight: 700;
-}
-
-.analysis-text :deep(> :last-child) {
-  margin-bottom: 0;
 }
 
 /* ---- B3: Dark mode ---- */

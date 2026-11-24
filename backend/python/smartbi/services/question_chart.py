@@ -16,7 +16,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 # 问题里的说法 → 语义维度
 _QUERY_DIM_WORDS: List[Tuple[str, Tuple[str, ...]]] = [
@@ -59,6 +59,37 @@ _DATE_COLUMN_WORDS = ("日期", "时间", "date", "Date", "月份")
 PIE_MAX_SLICES = 12
 BAR_MAX_BARS = 10
 
+_UNIT_COLUMN = re.compile(
+    r"(?:(?:计量|数量|库存|产量|金额|货币|价格|重量|体积|长度|基本|辅助|包装|产品|物料|采购|销售|报工)?单位"
+    r"|币种|uom|udm|units?|unit[\s_-]*of[\s_-]*measure|unità(?: di misura)?|currency|valuta)"
+    r"(?:\s*(?:\([^()]*\)|（[^（）]*）))?",
+    re.I,
+)
+
+
+def is_unit_category(column: str) -> bool:
+    return bool(_UNIT_COLUMN.fullmatch(column.strip()))
+
+
+def meaningful_chart_category(column: str, values: Iterable[Any]) -> bool:
+    if is_unit_category(column):
+        return False
+    labels = {str(value).strip() for value in values if value is not None and not (
+        isinstance(value, float) and value != value
+    )}
+    labels.discard("")
+    return len(labels) > 1
+
+
+def pick_chart_category(data: list, columns: List[str]) -> Optional[str]:
+    """Use the rows actually plotted to reject constant categories."""
+    eligible = [col for col in columns if meaningful_chart_category(str(col), (row.get(col) for row in data))]
+    for col in eligible:
+        sample = [str(row[col]).strip() for row in data[:10] if row.get(col) is not None]
+        if any(len(value) > 1 and not value.replace(".", "").replace("-", "").isdigit() for value in sample):
+            return col
+    return eligible[0] if eligible else None
+
 
 def asked_dimension(query: str) -> Optional[str]:
     """问题里点名的语义维度 (第一个命中)。"""
@@ -85,7 +116,7 @@ def dimension_column(columns: List[str], semantic: str) -> Optional[str]:
     for word in _COLUMN_DIM_WORDS.get(semantic, ()):
         for col in columns:
             name = str(col)
-            if word in name and not _is_code_column(name):
+            if word in name and not _is_code_column(name) and not is_unit_category(name):
                 return name
     return None
 
@@ -410,7 +441,7 @@ def chart_from_groups(plan: Dict[str, Any], groups: List[Tuple[str, float]],
     """按口径和分组合计出图；少于 2 组 (画不出对比) 返回 None。"""
     pairs = [(str(k), round(float(v), 2)) for k, v in groups if k is not None and v]
     pairs.sort(key=lambda p: p[1], reverse=True)
-    if len(pairs) < 2:
+    if not meaningful_chart_category(plan["dimension"], (label for label, _ in pairs)):
         return None
     labels = [p[0] for p in pairs]
     values = [p[1] for p in pairs]

@@ -154,7 +154,7 @@ onMounted(() => { void load(); if (route.params.reportId) void openReport(Number
         <template v-if="report">
           <p class="detail-time">生成时间：{{ dateText(report.generatedAt) }}</p>
           <el-alert v-if="report.generationStatus === 'FAILED' || !report.success" title="生成失败" :description="report.errorMessage || '报告生成失败，请重新生成。'" type="error" :closable="false" show-icon />
-          <div class="report-body" data-testid="report-body" v-html="bodyHtml" />
+          <div class="report-body ai-answer-markdown" data-testid="report-body" v-html="bodyHtml" />
         </template>
       </div>
       <template #footer><template v-if="body && report && report.success"><el-button type="primary" :loading="exporting === 'pdf'" @click="exportFile('pdf')">导出 PDF</el-button><el-button :loading="exporting === 'pptx'" @click="exportFile('pptx')">导出 PPT</el-button></template><el-button v-if="body" @click="download">下载文本（.md）</el-button><el-button @click="detailOpen = false">关闭</el-button></template>
@@ -170,9 +170,7 @@ h1 { margin: 0 0 8px; font-size: 24px; color: #172c3e; }
 .report-toolbar { justify-content: space-between; flex-wrap: wrap; margin: 20px 0; }
 .summary { white-space: pre-wrap; max-height: 72px; overflow: hidden; color: #526170; line-height: 1.5; }
 .detail-content { min-height: 100px; }
-.report-body :deep(h1), .report-body :deep(h2), .report-body :deep(h3) { margin: 16px 0 8px; color: #172c3e; }
-.report-body :deep(ul), .report-body :deep(ol) { padding-left: 24px; }
-.report-body :deep(th), .report-body :deep(td) { border: 1px solid #dde3e8; padding: 4px 10px; }
-.report-body { overflow-wrap: anywhere; font-family: inherit; font-size: 14px; line-height: 1.9; color: #243746; background: #f7f9fa; padding: 20px; border-radius: 8px; }
+.report-body :deep(h1), .report-body :deep(h2), .report-body :deep(h3) { color: #172c3e; }
+.report-body { color: #243746; background: #f7f9fa; padding: 20px; border-radius: 8px; }
 @media (max-width: 700px) { .page-heading, .generation-controls { align-items: stretch; flex-direction: column; } .report-page { padding: 16px; } }
 </style>

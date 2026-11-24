@@ -1,0 +1,75 @@
+import { createApp, h, ref } from 'vue';
+import { createPinia } from 'pinia';
+import { createRouter, createWebHistory, RouterView } from 'vue-router';
+import ElementPlus from 'element-plus';
+import NuxtUI from '@nuxt/ui/vue-plugin';
+import * as icons from '@element-plus/icons-vue';
+import 'element-plus/dist/index.css';
+import '../../src/styles/nuxt-ui.css';
+import '../../src/styles/tokens.css';
+import '../../src/style.css';
+import AIQuery from '../../src/views/smart-bi/AIQuery.vue';
+import AiEntryDrawer from '../../src/components/ai-entry/AiEntryDrawer.vue';
+import type { AiEntryConfig } from '../../src/components/ai-entry/types';
+import DigitalEmployeeConversation from '../../src/components/workdesk/DigitalEmployeeConversation.vue';
+import { i18n } from '../../src/i18n';
+import { useAuthStore } from '../../src/store/modules/auth';
+import { usePermissionStore } from '../../src/store/modules/permission';
+import { registerEChartsTheme } from '../../src/utils/echarts-theme';
+import echarts from '../../src/utils/echarts';
+
+const fixture = window as Window & {
+  fixtureAnswer?: string;
+  chartLabelBoxes?: (labels: string[]) => Array<{ label: string; corners: number[][] }>;
+};
+fixture.chartLabelBoxes = labels => {
+  const container = document.querySelector<HTMLElement>('.message-chart .chart-container');
+  const items = container && echarts.getInstanceByDom(container)?.getZr().storage.getDisplayList();
+  return (items || []).flatMap(item => {
+    const text = item as typeof item & { style?: { text?: string } };
+    if (!text.style?.text || !labels.includes(text.style.text)) return [];
+    const { x, y, width, height } = item.getBoundingRect();
+    const [a, b, c, d, e, f] = item.transform ?? [1, 0, 0, 1, 0, 0];
+    const corners = [[x, y], [x + width, y], [x + width, y + height], [x, y + height]]
+      .map(([u, v]) => [a * u + c * v + e, b * u + d * v + f]);
+    return [{ label: text.style.text, corners }];
+  });
+};
+
+const query = new URLSearchParams(location.search);
+const surface = query.get('surface');
+const browserAnswer = fixture.fixtureAnswer ?? '';
+// Only the fields read by the drawer in this scenario are populated by the fixture.
+const config = {
+  title: '表单助手', entityType: 'PURCHASE_ORDER', welcomeMessage: '请描述需求',
+  examples: [], fields: [{ key: 'supplier', label: '供应商', required: true }], tutorialSteps: [],
+} as AiEntryConfig;
+const Employee = {
+  setup() {
+    const input = ref('');
+    const answer = ref('');
+    return () => h(DigitalEmployeeConversation, {
+      modelValue: input.value, 'onUpdate:modelValue': (value: string) => { input.value = value; },
+      response: answer.value, onSend: () => { answer.value = browserAnswer; },
+      busy: false, error: '', resultTitle: '查询结果', employeeName: '数字员工',
+    });
+  },
+};
+const router = createRouter({
+  history: createWebHistory(),
+  routes: [{ path: location.pathname, component: surface === 'drawer'
+    ? { render: () => h(AiEntryDrawer, { modelValue: true, config }) }
+    : surface === 'side' ? Employee : AIQuery }],
+});
+const app = createApp({ render: () => h(RouterView) });
+const pinia = createPinia();
+registerEChartsTheme();
+app.use(pinia).use(i18n).use(ElementPlus).use(NuxtUI).use(router);
+for (const [name, component] of Object.entries(icons)) app.component(name, component);
+useAuthStore(pinia).setUser({
+  id: 1, username: 'local-fixture', userType: 'factory',
+  factoryUser: { factoryId: 'F006', role: 'factory_super_admin', factoryType: 'FACTORY' },
+} as Parameters<ReturnType<typeof useAuthStore>['setUser']>[0]);
+usePermissionStore(pinia).setRole('factory_super_admin', 'F006', 'FACTORY', 1, { skipDbLoad: true });
+await router.isReady();
+app.mount('#app');

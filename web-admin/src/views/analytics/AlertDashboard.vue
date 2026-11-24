@@ -11,10 +11,9 @@ import request from '@/api/request'
 import { useAuthStore } from '@/store/modules/auth'
 import { usePermissionStore } from '@/store/modules/permission'
 import { ElMessage } from 'element-plus'
-import { marked } from 'marked'
+import { renderAiMarkdown } from '@/utils/aiMarkdown'
 import ListEmptyExplain from '@/components/common/ListEmptyExplain.vue'
 import { loadErrorText } from '@/utils/listEmptyState'
-import DOMPurify from 'dompurify'
 
 const authStore = useAuthStore()
 const permissionStore = usePermissionStore()
@@ -458,7 +457,7 @@ onMounted(() => {
         </div>
         <div v-if="selectedAlert.aiAnalysis" class="ai-analysis-section">
           <h4>AI 根因分析</h4>
-          <div v-html="DOMPurify.sanitize(marked(selectedAlert.aiAnalysis) as string)"></div>
+          <div class="ai-answer-markdown" v-html="renderAiMarkdown(selectedAlert.aiAnalysis)"></div>
         </div>
         <div class="status-timeline">
           <h4>状态时间线</h4>

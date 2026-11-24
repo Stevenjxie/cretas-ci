@@ -76,8 +76,7 @@ import {
   MagicStick,
   QuestionFilled
 } from '@element-plus/icons-vue';
-import { marked } from 'marked';
-import DOMPurify from 'dompurify';
+import { renderAiMarkdown } from '@/utils/aiMarkdown';
 import echarts from '@/utils/echarts';
 import { processEChartsOptions } from '@/utils/echarts-fmt';
 import { effectiveLocale } from '@/i18n/preferences';
@@ -94,17 +93,6 @@ import { chooseAiQueryRoute } from './components/chat/aiQueryRoute';
 import { sanitizeFactoryAiText } from './components/chat/factoryAiText';
 import FactoryAnalysisChat from './FactoryAnalysisChat.vue';
 import { markAnalysisUnhelpful } from '@/api/smartbi/analysis-feedback';
-
-// Render markdown content safely
-function renderMarkdown(text: string): string {
-  if (!text) return '';
-  const customerText = customerSafeAnswer(text);
-  try {
-    return DOMPurify.sanitize(marked(customerText) as string);
-  } catch {
-    return DOMPurify.sanitize(customerText);
-  }
-}
 
 const route = useRoute();
 const authStore = useAuthStore();
@@ -303,6 +291,23 @@ function messageChartWithMeta(msg: ChatMessage): ChartWithMeta | null {
 
 function shouldRenderAutoChartInsight(message: ChatMessage): boolean {
   return Boolean(message.chartConfig?.option);
+}
+
+function firstUsableAnalysisChart(charts?: ChartConfig[] | null): ChartConfig | undefined {
+  return charts?.find(({ type, option }) => {
+    if (!option) return false;
+    const hasDistinctLabels = (values: unknown[]) => new Set(values.map(value => {
+      const label = value && typeof value === 'object' && 'value' in value ? value.value : value;
+      return typeof label === 'string' || typeof label === 'number' ? String(label).trim() : '';
+    }).filter(Boolean)).size > 1;
+    if (type === 'pie') return hasDistinctLabels(extractChartLabels(option, type));
+    return [option.xAxis, option.yAxis].flat().every(axis => {
+      if (!axis || typeof axis !== 'object' || !('data' in axis) || !Array.isArray(axis.data)) return true;
+      const name = 'name' in axis ? String(axis.name ?? '') : '';
+      const unitAxis = /单位(?:\s*[（(].*[）)])?$|币种|(?:^|[\s_-])(?:uom|udm|units?|unità|currency|valuta)(?:$|[\s_-])|unitOfMeasure/i;
+      return !unitAxis.test(name.trim()) && hasDistinctLabels(axis.data);
+    });
+  });
 }
 
 /**
@@ -1880,10 +1885,11 @@ async function handleSendMessage() {
 
     async onCharts(charts: ChartConfig[]) {
       const idx = getMessageIndex();
-      if (idx !== -1 && charts.length > 0) {
-        chatHistory.value[idx].chartConfig = charts[0];
+      const chart = firstUsableAnalysisChart(charts);
+      if (idx !== -1 && chart) {
+        chatHistory.value[idx].chartConfig = chart;
         await nextTick();
-        renderChartFromConfig(assistantId, charts[0]);
+        renderChartFromConfig(assistantId, chart);
       }
     },
 
@@ -1907,23 +1913,14 @@ async function handleSendMessage() {
             ? (result.answer || '分析完成')
             : (msg.content || result.answer || '分析完成');
 
-        // Build chart data for compat
-        let chartData: ChatMessage['chart'] | undefined;
-        if (result.charts && result.charts.length > 0) {
-          const firstChart = result.charts[0];
-          chartData = {
-            type: firstChart.type as 'line' | 'bar' | 'pie',
-            data: firstChart.option as Record<string, unknown>
-          };
-        }
+        const pendingChart = msg.chartConfig ? undefined : firstUsableAnalysisChart(result.charts);
 
         // Direct mutation instead of object spread
         // A9: 后端把建议里数据没有的金额改写了 (答案已流出, 以 done 里的终稿为准)
         msg.content = customerSafeAnswer(
           result.answer_replaced && result.answer ? result.answer : finalContent,
         );
-        msg.chart = chartData;
-        msg.chartConfig = msg.chartConfig || result.charts?.[0];
+        msg.chartConfig ??= pendingChart;
         msg.insights = result.insights;
         msg.table = result.table as ChatMessage['table'];
         msg.source = result.source;
@@ -1940,9 +1937,9 @@ async function handleSendMessage() {
         msg.streaming = false;
 
         // Render chart if not already rendered via onCharts
-        if (!msg.chartConfig && result.charts && result.charts.length > 0) {
+        if (pendingChart) {
           await nextTick();
-          renderChartFromConfig(assistantId, result.charts[0]);
+          renderChartFromConfig(assistantId, pendingChart);
         }
       }
 
@@ -1982,29 +1979,21 @@ async function handleSendMessage() {
         const idx = getMessageIndex();
         if (idx !== -1) {
           if (response.success) {
-            let chartData: ChatMessage['chart'] | undefined;
-            if (response.charts && response.charts.length > 0) {
-              const firstChart = response.charts[0];
-              chartData = {
-                type: firstChart.type as 'line' | 'bar' | 'pie',
-                data: firstChart.option as Record<string, unknown>
-              };
-            }
+            const chart = firstUsableAnalysisChart(response.charts);
             chatHistory.value[idx] = {
               id: assistantId,
               role: 'assistant',
               content: response.answer || '分析完成',
               timestamp: new Date(),
-              chart: chartData,
-              chartConfig: response.charts?.[0],
+              chartConfig: chart,
               insights: response.insights,
               table: response.table as ChatMessage['table'],
               loading: false,
               sourceUploadId: requestParams.uploadId ? Number(requestParams.uploadId) : null,
             };
             await nextTick();
-            if (response.charts && response.charts.length > 0) {
-              renderChartFromConfig(assistantId, response.charts[0]);
+            if (chart) {
+              renderChartFromConfig(assistantId, chart);
             }
           } else {
             chatHistory.value[idx] = {
@@ -2176,38 +2165,39 @@ function normalizeChartLayout(opt: Record<string, unknown>): void {
       Record<string, unknown> | undefined;
     if (ya && typeof ya === 'object' && ya.name) ya.name = '';
   }
-  // Shrink crowded value labels on many-bar charts so they stop piling up.
-  const xcat = (Array.isArray(opt.xAxis) ? opt.xAxis[0] : opt.xAxis) as
-    Record<string, unknown> | undefined;
-  const nCat = xcat && Array.isArray(xcat.data) ? xcat.data.length : 0;
-  if (nCat > 6 && Array.isArray(opt.series)) {
+  if (Array.isArray(opt.series)) {
     for (const s of opt.series as Array<Record<string, unknown>>) {
-      const lbl = s && typeof s.label === 'object' ? (s.label as Record<string, unknown>) : null;
-      if (lbl && lbl.show && lbl.fontSize == null) lbl.fontSize = 9;
+      if (s && (s.type === 'bar' || s.type === 'line')) {
+        s.labelLayout = { ...(s.labelLayout as Record<string, unknown> | undefined), hideOverlap: true };
+      }
     }
   }
 
   // Long / many category labels on a horizontal (xAxis) category axis overlap
-  // when barely rotated. Rotate more + show every label + shrink font + reserve
+  // when barely rotated. Rotate and let ECharts sample labels for the width.
   // bottom room. Horizontal-bar charts (categories on yAxis) are untouched.
   const xa = (Array.isArray(opt.xAxis) ? opt.xAxis[0] : opt.xAxis) as
     Record<string, unknown> | undefined;
   if (xa && xa.type === 'category' && Array.isArray(xa.data)) {
     const cats = xa.data as unknown[];
     const longest = cats.reduce((m: number, c) => Math.max(m, String(c ?? '').length), 0);
+    const al = (typeof xa.axisLabel === 'object' && xa.axisLabel
+      ? xa.axisLabel : {}) as Record<string, unknown>;
+    al.interval = 'auto';
+    al.hideOverlap = true;
+    xa.axisLabel = al;
     if (cats.length > 4 || longest > 5) {
-      const al = (typeof xa.axisLabel === 'object' && xa.axisLabel
-        ? xa.axisLabel : {}) as Record<string, unknown>;
       if (al.rotate == null || (typeof al.rotate === 'number' && al.rotate < 35)) {
         al.rotate = (cats.length > 6 || longest > 7) ? 40 : 30;
       }
-      al.interval = 0;
       if (al.fontSize == null) al.fontSize = 10;
-      al.hideOverlap = true;
       if (al.width == null) { al.width = 84; al.overflow = 'truncate'; }
-      xa.axisLabel = al;
       if (grid.bottom == null || grid.bottom === '3%') grid.bottom = 76;
     }
+  }
+  const ya = (Array.isArray(opt.yAxis) ? opt.yAxis[0] : opt.yAxis) as Record<string, unknown> | undefined;
+  if (ya?.type === 'category') {
+    ya.axisLabel = { ...(ya.axisLabel as Record<string, unknown> | undefined), interval: 'auto', hideOverlap: true };
   }
   opt.grid = grid;
 }
@@ -2706,7 +2696,7 @@ function handleKeydown(event: KeyboardEvent) {
                 <!-- 非餐饮租户加载中: 状态文字已在骨架屏下面那一行, 不再把同一句话当正文渲染第二遍 -->
                 <template v-else-if="message.role === 'assistant' && message.loading && !false"></template>
                 <div v-else-if="message.role === 'assistant' && message.streaming" class="message-text streaming-text">{{ customerSafeAnswer(message.content) }}</div>
-                <div v-else-if="message.role === 'assistant'" class="message-text markdown-body" v-html="renderMarkdown(message.content)"></div>
+                <div v-else-if="message.role === 'assistant'" class="message-text markdown-body ai-answer-markdown" v-html="renderAiMarkdown(customerSafeAnswer(message.content))"></div>
                 <div v-else class="message-text">{{ message.content }}</div>
                 <!-- 「全部数据」问答的来源元数据 -->
                 <div
@@ -3316,32 +3306,29 @@ function handleKeydown(event: KeyboardEvent) {
 
     // Markdown body styles for assistant messages
     &.markdown-body {
+      font-size: 16px;
+      line-height: 1.55;
       white-space: normal;
 
-      :deep(p) { margin: 0.4em 0; }
       // 客户反馈 (Sheet 7/21): 大小标题需颜色区分, 快速识别重点。
       // 层级: h1/h2 主色+左侧强调条 (章节), h3 深灰加粗 (小节), 正文默认色。
-      :deep(h1), :deep(h2), :deep(h3) { margin: 0.6em 0 0.3em; font-weight: 600; }
+      :deep(h1), :deep(h2), :deep(h3) { font-weight: 600; }
       :deep(h1) {
-        font-size: 16px;
         color: var(--el-color-primary, #2D8B57);
         border-left: 3px solid var(--el-color-primary, #2D8B57);
         padding-left: 8px;
       }
       :deep(h2) {
-        font-size: 15px;
         color: var(--el-color-primary, #2D8B57);
         border-left: 3px solid var(--el-color-primary, #2D8B57);
         padding-left: 8px;
       }
-      :deep(h3) { font-size: 15px; color: var(--el-text-color-primary, #303133); }
-      :deep(ul), :deep(ol) { padding-left: 1.5em; margin: 0.3em 0; }
+      :deep(h3) { color: var(--el-text-color-primary, #303133); }
       :deep(li) { margin: 0.15em 0; }
       :deep(strong) { font-weight: 600; }
       :deep(code) { background: rgba(0,0,0,0.06); padding: 2px 4px; border-radius: 3px; font-size: 13px; }
       :deep(pre) { background: rgba(0,0,0,0.04); padding: 8px 12px; border-radius: 6px; overflow-x: auto; }
-      :deep(blockquote) { border-left: 3px solid var(--color-primary); padding-left: 12px; margin: 0.4em 0; color: var(--el-text-color-regular, #606266); }
-      :deep(table) { border-collapse: collapse; margin: 0.5em 0; }
+      :deep(blockquote) { border-left: 3px solid var(--color-primary); padding-left: 12px; color: var(--el-text-color-regular, #606266); }
       :deep(th), :deep(td) { border: 1px solid var(--el-border-color, #dcdfe6); padding: 4px 8px; font-size: 13px; }
       :deep(th) { background: var(--el-fill-color-light, #f5f7fa); }
     }
@@ -3617,7 +3604,7 @@ function handleKeydown(event: KeyboardEvent) {
       &.markdown-body {
         :deep(h1) { font-size: 20px; }
         :deep(h2) { font-size: 18px; }
-        :deep(h3) { font-size: 16px; }
+        :deep(h3) { font-size: 18px; }
         :deep(code) { font-size: 13px; }
         :deep(th), :deep(td) { font-size: 13px; }
       }

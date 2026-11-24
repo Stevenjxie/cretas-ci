@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import DOMPurify from 'dompurify';
-import { marked } from 'marked';
+import { renderAiMarkdown } from '@/utils/aiMarkdown';
 import { computed, ref, watch } from 'vue';
 
 const props = withDefaults(defineProps<{
@@ -126,11 +125,6 @@ function asText(value: unknown): string {
   return typeof value === 'string' ? value : value == null ? '' : String(value);
 }
 
-function renderMarkdown(value: unknown): string {
-  const source = asText(value);
-  return DOMPurify.sanitize(marked.parse(source, { async: false }));
-}
-
 watch(() => props.response, (response) => {
   if (!response) {
     lastResponse.value = '';
@@ -184,8 +178,8 @@ watch(() => props.busy, (busy) => {
         <template #content="{ content, role }">
           <div
             :data-testid="role === 'assistant' ? 'ai-chat-assistant-body' : 'ai-chat-user-bubble'"
-            :class="role === 'assistant' ? 'assistant-body' : 'user-bubble'"
-            v-html="renderMarkdown(content)"
+            :class="role === 'assistant' ? 'assistant-body ai-answer-markdown' : 'user-bubble'"
+            v-html="renderAiMarkdown(asText(content), role === 'assistant')"
           />
         </template>
       </UChatMessages>
@@ -237,9 +231,7 @@ h2 { margin:0; font-size:20px; line-height:28px; }
 .conversation-messages { min-width:0; width:100%; }
 .assistant-body, .user-bubble { min-width:0; overflow-wrap:anywhere; font-size:16px; line-height:24px; }
 .assistant-body { width:100%; background:transparent; border:0; box-shadow:none; }
-.assistant-body :deep(p + p) { margin-top:12px; }
-.assistant-body :deep(table) { margin-block:12px; border-collapse:collapse; }
-.assistant-body :deep(th), .assistant-body :deep(td) { padding:8px 12px; border:1px solid var(--cs-border); text-align:start; vertical-align:top; }
+.assistant-body :deep(th), .assistant-body :deep(td) { text-align:start; vertical-align:top; }
 .user-bubble { width:100%; max-width:none; padding:0; background:transparent; }
 .user-bubble :deep(p) { margin:0; white-space:pre-wrap; word-break:normal; overflow-wrap:anywhere; }
 .conversation-messages :deep([data-role='user'] [data-slot='body']) { min-width:0; max-width:min(80%,560px); }

@@ -92,7 +92,7 @@ describe('DigitalEmployeeConversation', () => {
 
   it('sanitizes assistant markdown and exposes non-answer action states', async () => {
     const wrapper = open({
-      response: '**已核对** <script>window.__bad = true</script>',
+      response: '**已核对**\n库存 20 kg <script>window.__bad = true</script>',
       responseStatus: 'NEED_MORE_INFO',
     }, { action: '<button>打开原单据</button>' });
 
@@ -100,6 +100,8 @@ describe('DigitalEmployeeConversation', () => {
 
     const assistant = wrapper.get('[data-testid="ai-chat-assistant-body"]');
     expect(assistant.text()).toContain('已核对');
+    expect(assistant.find('br').exists()).toBe(true);
+    expect(assistant.element.textContent).toContain('20\u00a0kg');
     expect(assistant.find('script').exists()).toBe(false);
     expect(wrapper.text()).toContain('需要补充资料');
     expect(wrapper.text()).toContain('打开原单据');

@@ -1,5 +1,4 @@
-import { marked } from 'marked';
-import DOMPurify from 'dompurify';
+import { renderAiMarkdown } from '@/utils/aiMarkdown';
 
 const ISO_RE = /(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?/g;
 
@@ -13,5 +12,5 @@ export function formatReportTime(value?: string | null): string {
 export function renderReportMarkdown(source: string): string {
   if (!source) return '';
   const text = source.replace(ISO_RE, '$1 $2');
-  return DOMPurify.sanitize(marked.parse(text, { async: false }) as string);
+  return renderAiMarkdown(text);
 }

@@ -52,7 +52,7 @@ describe('AI 经营报告页', () => {
 
   it('详情里提供 PDF 与 PPT 导出，并以服务端返回的文件触发下载', async () => {
     api.listAIReports.mockResolvedValue({ success: true, data: { reports: [row], total: 1 } });
-    api.getAIReport.mockResolvedValue({ success: true, data: { reportId: 7, success: true, analysis: '正文', reportAnalysis: '含 AI 解读的正文', generationStatus: 'SUCCESS' } });
+    api.getAIReport.mockResolvedValue({ success: true, data: { reportId: 7, success: true, analysis: '正文', reportAnalysis: '含 AI 解读的正文\n产量 20 kg', generationStatus: 'SUCCESS' } });
     api.exportAIReport.mockResolvedValue(new Blob(['%PDF'], { type: 'application/pdf' }));
     URL.createObjectURL = vi.fn(() => 'blob:x');
     URL.revokeObjectURL = vi.fn();
@@ -60,6 +60,9 @@ describe('AI 经营报告页', () => {
     await flushPromises();
     await wrapper.find('tbody tr').trigger('click');
     await flushPromises();
+    const body = document.querySelector('[data-testid="report-body"]');
+    expect(body?.querySelector('br')).not.toBeNull();
+    expect(body?.textContent).toContain('20\u00a0kg');
     const buttons = Array.from(document.body.querySelectorAll('button')).map((b) => b.textContent?.trim());
     expect(buttons).toContain('导出 PDF');
     expect(buttons).toContain('导出 PPT');

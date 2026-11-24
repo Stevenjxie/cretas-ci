@@ -1659,16 +1659,7 @@ async def _general_analysis(
             # Use named columns first; only include up to 2 unnamed columns as fallback
             numeric_cols = named_numeric + unnamed_numeric[:2] if named_numeric else unnamed_numeric[:5]
 
-            # Pick a label field: prefer columns with non-numeric text values
-            label_field = None
-            for col in non_numeric_cols:
-                sample = df[col].dropna().head(10).astype(str)
-                has_text = any(len(v) > 1 and not v.replace('.', '').replace('-', '').isdigit() for v in sample)
-                if has_text:
-                    label_field = col
-                    break
-            if not label_field and non_numeric_cols:
-                label_field = non_numeric_cols[0]
+            from smartbi.services.question_chart import pick_chart_category
 
             def _humanize_echart_option(echart_option: dict) -> dict:
                 """Humanize column names in ECharts option (legend, series names, axis labels)."""
@@ -1718,9 +1709,10 @@ async def _general_analysis(
 
             # Limit data to first 50 rows for chart building (avoid oversized charts)
             chart_data = data[:50] if len(data) > 50 else data
+            label_field = pick_chart_category(chart_data, non_numeric_cols)
 
             if "趋势" in query or "变化" in query:
-                if numeric_cols:
+                if numeric_cols and label_field:
                     y_cols = numeric_cols[:3]
                     h_names = '、'.join(_humanize_col(c) for c in y_cols[:2])
                     chart_result = builder.build(
@@ -3846,10 +3838,11 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     # a meaningless single-bar "Top 5 门店名称" chart — the exact
                     # case Layer A4 gate blocks in chart_recommender, now also
                     # guarded here in the chat streaming path.
+                    from smartbi.services.question_chart import meaningful_chart_category
                     primary_dim = None
                     top5 = None
                     for _dim, _t5 in top5_by_dim.items():
-                        if len(_t5) >= 2:
+                        if meaningful_chart_category(_dim.split(" @ ", 1)[0], (row["label"] for row in _t5)):
                             primary_dim = _dim
                             top5 = _t5
                             break
@@ -4908,7 +4901,10 @@ def _build_charts_for_query(query: str, df, data: list, field_meta: Optional[lis
     """Build charts based on the query keywords — extracted to share between stream and non-stream endpoints."""
     import re as _re
     from services.chart_builder import ChartBuilder
-    from smartbi.services.question_chart import build_general_axis_chart, is_rate_column, requested_metric_patterns
+    from smartbi.services.question_chart import (
+        build_general_axis_chart, is_rate_column, meaningful_chart_category, pick_chart_category,
+        requested_metric_patterns,
+    )
     builder = ChartBuilder()
 
     _COLUMN_NAME_MAP = {
@@ -5019,17 +5015,8 @@ def _build_charts_for_query(query: str, df, data: list, field_meta: Optional[lis
     unnamed_numeric = [c for c in numeric_cols if _column_xx_pat.match(c)]
     numeric_cols = named_numeric + unnamed_numeric[:2] if named_numeric else unnamed_numeric[:5]
 
-    label_field = None
-    for col in non_numeric_cols:
-        sample = df[col].dropna().head(10).astype(str)
-        has_text = any(len(v) > 1 and not v.replace('.', '').replace('-', '').isdigit() for v in sample)
-        if has_text:
-            label_field = col
-            break
-    if not label_field and non_numeric_cols:
-        label_field = non_numeric_cols[0]
-
     chart_data = data[:50] if len(data) > 50 else data
+    label_field = pick_chart_category(chart_data, non_numeric_cols)
     charts: List[Dict[str, Any]] = []
 
     # 页脚「数据驱动」按图里的数现算: 图的指标要跟问题相关 (问产量就画良品, 不是永远取前 3 个数值列)。
@@ -5053,8 +5040,11 @@ def _build_charts_for_query(query: str, df, data: list, field_meta: Optional[lis
                 ]
         if any(w in (query or "") for w in ("哪天", "哪一天", "每天", "每日", "逐日", "各天")):
             _date_like = next((c for c in df.columns if any(w in str(c) for w in ("日期", "date", "Date"))), None)
-            if _date_like:
+            if _date_like and meaningful_chart_category(str(_date_like), (row.get(_date_like) for row in chart_data)):
                 label_field = _date_like
+
+    if not label_field:
+        return charts
 
     def build_axes(kind, columns, title):
         if upload_grounding:

@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { useT } from '@/i18n-pilot/useT';
 import { ref, nextTick, watch, computed, onBeforeUnmount } from 'vue';
-import { marked } from 'marked';
-import DOMPurify from 'dompurify';
+import { renderAiMarkdown } from '@/utils/aiMarkdown';
 import { useAiChat } from '@/composables/useAiChat';
 import { ITEM_KEY_LABELS, type AiEntryConfig, type FieldDef } from './types';
 
@@ -102,16 +101,6 @@ function skipTutorial() {
 function backToChat() {
   showTutorial.value = false;
   tutorialActive.value = false;
-}
-
-function renderMarkdown(content: string): string {
-  try {
-    // 2026-07-28: 不再需要剥 ```json {"action":"FILL_FORM"} ``` —— /form-assistant/parse
-    // 把字段值放在 fieldValues 里，气泡文本本来就只有给人看的话。
-    return DOMPurify.sanitize(marked.parse(content) as string);
-  } catch {
-    return content;
-  }
 }
 
 /**
@@ -456,14 +445,14 @@ watch(() => props.modelValue, (visible) => {
                     v-if="msg.role === 'user'"
                     class="user-bubble"
                     data-testid="aie-user-bubble"
-                    v-html="renderMarkdown(msg.content)"
+                    v-html="renderAiMarkdown(msg.content, false)"
                   />
                   <!-- L1: 助手回答全宽, 无头像、无气泡; L4: 不打时间 -->
                   <div v-else class="assistant-column">
                     <div
-                      class="assistant-body"
+                      class="assistant-body ai-answer-markdown"
                       data-testid="aie-assistant-body"
-                      v-html="renderMarkdown(msg.content)"
+                      v-html="renderAiMarkdown(msg.content)"
                     />
                     <!-- W2 / H5: 解析失败或超时都明说「没有保存任何数据」, 并给重试 -->
                     <div v-if="msg.failed" class="failed-note" data-testid="aie-failed-note">
@@ -1094,13 +1083,11 @@ $ai-font-stack: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang
 .assistant-body {
   width: 100%;
   color: #1A2332;
-  word-break: break-word;
   font-size: 16px;
   line-height: 1.6;
 
   :deep(p) { margin: 0 0 8px; }
   :deep(p:last-child) { margin-bottom: 0; }
-  :deep(ul), :deep(ol) { padding-left: 20px; margin: 4px 0; }
   :deep(code) { background: rgba(45, 139, 87, 0.06); padding: 2px 4px; border-radius: 4px; font-size: 13px; }
   :deep(strong) { font-weight: 600; color: #1A2332; }
 }

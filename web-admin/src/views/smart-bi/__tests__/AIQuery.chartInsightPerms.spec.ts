@@ -54,6 +54,10 @@ const WAN_YUAN_PIE = {
   },
 };
 let replyChart = SHARE_PIE;
+let replyCharts: unknown[] | undefined;
+let sendChartEvent = true;
+const originalAnswer = '按销售金额看，以下是各产品占比。';
+let replyAnswer = originalAnswer;
 let autoSourceLabel: string | undefined;
 
 type StreamCallbacks = {
@@ -65,8 +69,9 @@ type StreamCallbacks = {
 const chatAnalysisStreamMock = vi.fn((_params: unknown, cb: StreamCallbacks) => {
   void (async () => {
     if (autoSourceLabel) cb.onDataSource?.({ uploadId: 1, label: autoSourceLabel, autoSelected: true });
-    await cb.onCharts?.([replyChart]);
-    await cb.onDone?.({ success: true, answer: '按销售金额看，以下是各产品占比。', charts: [replyChart] });
+    const charts = replyCharts ?? [replyChart];
+    if (sendChartEvent) await cb.onCharts?.(charts);
+    await cb.onDone?.({ success: true, answer: replyAnswer, charts });
   })();
   return { abort: vi.fn() };
 });
@@ -97,8 +102,6 @@ vi.mock('@/utils/echarts', () => ({
 vi.mock('@/composables/useChartResize', () => ({
   useChartResize: () => ({ observe: vi.fn(), disconnect: vi.fn() }),
 }));
-vi.mock('marked', () => ({ marked: (s: string) => s }));
-vi.mock('dompurify', () => ({ default: { sanitize: (s: string) => s } }));
 vi.mock('@/components/smartbi', () => ({ AIInsightPanel: { template: '<div />' } }));
 vi.mock('@/components/smartbi/SmartBIEmptyState.vue', () => ({ default: { template: '<div />' } }));
 vi.mock('@/components/smart-bi/MaterializedAnalysisPanel.vue', () => ({ default: { template: '<div />' } }));
@@ -159,6 +162,9 @@ beforeEach(() => {
   chatAnalysisStreamMock.mockClear();
   h.setOption.mockClear();
   replyChart = SHARE_PIE;
+  replyCharts = undefined;
+  sendChartEvent = true;
+  replyAnswer = originalAnswer;
   autoSourceLabel = undefined;
 });
 
@@ -188,14 +194,15 @@ describe('BP 环形图销售收入', () => {
     expect(w.get('.chart-insight-suggestion').text()).toContain('酱牛肉和卤鸭脖合计占33.4%，先从这两项核对本期订单的销量和成交单价');
   });
 
-  it('饼图没有可计算的切片时显示缺数据，不生成读数', async () => {
+  it('饼图没有切片时只展示正文，不生成图或读数', async () => {
     replyChart = {
       ...WAN_YUAN_PIE,
       option: { ...WAN_YUAN_PIE.option, series: [{ ...WAN_YUAN_PIE.option.series[0], data: [] }] },
     };
     const w = await askShareAs('factory_super_admin');
-    expect(h.setOption).toHaveBeenCalled();
-    expect(w.text()).toContain('暂无可计算占比的数据。');
+    expect(h.setOption).not.toHaveBeenCalled();
+    expect(w.find('.message-chart').exists()).toBe(false);
+    expect(w.text()).toContain('按销售金额看，以下是各产品占比。');
     expect(w.find('.chart-insight-finding').exists()).toBe(false);
     expect(w.find('.chart-insight-suggestion').exists()).toBe(false);
   });
@@ -207,6 +214,43 @@ describe('BP 环形图销售收入', () => {
     expect(text).toContain('无成本查看权限');
     expect(text).not.toMatch(/161\.90|万元|¥/);
   });
+});
+
+function bar(labels: string[], name: string) {
+  return {
+    type: 'bar',
+    option: { xAxis: { type: 'category', name, data: labels, axisLabel: { interval: 0 } },
+      yAxis: { type: 'value' },
+      series: [{ name: '产量 kg', type: 'bar', data: labels.map((_, i) => 300 + i) }] },
+  };
+}
+
+it.each([
+  ['常量分类', ['A01', 'A01', 'A01'], '产品'],
+  ['变化的单位列', ['kg', 'g', 't'], '计量单位'],
+] as const)('拒绝%s，同时真实回答正文保留换行', async (_, labels, column) => {
+  replyCharts = [bar([...labels], column)];
+  replyAnswer = '以下是数据结果。\n请核对产品。';
+  const w = await askShareAs('factory_super_admin');
+  expect(chatAnalysisStreamMock).toHaveBeenCalledTimes(1);
+  expect(w.findAll('.message-text.markdown-body').at(-1)?.find('br').exists()).toBe(true);
+  expect(w.find('.message-chart').exists()).toBe(false);
+  expect(w.find('.chart-insight-finding').exists()).toBe(false);
+  expect(h.setOption).not.toHaveBeenCalled();
+});
+
+it('done-only SSE 跳过无效图、画出真实分类并启用标签避让', async () => {
+  sendChartEvent = false;
+  const labels = Array.from({ length: 12 }, (_, i) => `2026-10-${10 + i}`);
+  replyCharts = [bar(['kg', 'kg'], '单位'), bar(labels, '日期')];
+  const w = await askShareAs('factory_super_admin');
+  expect(w.find('.message-chart').exists()).toBe(true);
+  expect(w.find('.chart-insight-finding').exists()).toBe(true);
+  expect(h.setOption).toHaveBeenCalledOnce();
+  expect(h.setOption).toHaveBeenCalledWith(expect.objectContaining({
+    xAxis: expect.objectContaining({ data: labels, axisLabel: expect.objectContaining({ interval: 'auto', hideOverlap: true }) }),
+    series: [expect.objectContaining({ data: labels.map((_, i) => 300 + i), labelLayout: { hideOverlap: true } })],
+  }));
 });
 afterEach(() => {
   setExplicitLocale(undefined);
