@@ -79,6 +79,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
@@ -661,8 +662,8 @@ class ClosedRequisitionReversalReturnPostgresContractTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = {0, 1, 2})
-    void replayOfOldDoneReconcilesLivePoolRowsAndTaskExactlyOnce(int archiveLevel) {
+    @CsvSource({"0,false", "0,true", "1,false", "1,true", "2,false"})
+    void replayOfOldDoneReconcilesOnlyTheOriginalMaterialization(int archiveLevel, boolean newerRow) {
         var f = clerkWorkflow();
         Long removed = clerkRow(f, "remove#0", true, "remove");
         jdbc.update("update production_batches set batch_number=? where id=?", "CLK-W-R1-" + removed, removed);
@@ -682,22 +683,34 @@ class ClosedRequisitionReversalReturnPostgresContractTest {
                 .planId(f.planId()).submittedBy(OPERATOR).fastPath(true)
                 .reversalScope(ReportReversalLog.ReversalScope.WHOLE_ORDER)
                 .status(ReportReversalLog.ReversalStatus.DONE).build());
-        if (archiveLevel < 2) {
+        if (newerRow) {
             saveClerkRow(f, "newer-row", removed, "0.2", "main", ProcessSheetRow.SUBMISSION_SUBMITTED);
+            List<Long> beforeRows = rows.findByFactoryIdAndPlanId(F, f.planId()).stream()
+                    .map(ProcessSheetRow::getId).toList();
+            assertThatThrownBy(() -> reversalService.submitReversal(F, removed, OPERATOR, "new materialization"))
+                    .isInstanceOfSatisfying(BusinessException.class, error -> {
+                        assertThat(error.getCode()).isEqualTo(409);
+                        assertThat(error.getErrorCode()).isEqualTo("REVERSAL_SUPERSEDED");
+                    });
+            assertThat(rows.findByFactoryIdAndPlanId(F, f.planId())).extracting(ProcessSheetRow::getId)
+                    .containsExactlyInAnyOrderElementsOf(beforeRows);
+            assertThat(pool(anchor).getAvailableQuantity()).isEqualByComparingTo("0.4");
+            assertThat(pool(anchor).getAccumulatedCost()).isEqualByComparingTo("4");
+            assertActual(f, "1.6", WorkProcessTask.Status.COMPLETED);
+            assertThat(reversalLogRepository.findById(oldDone.getId()).orElseThrow().getRevertedTxnIds())
+                    .isEqualTo(oldDone.getRevertedTxnIds());
+            assertThat(batches.findByIdAndFactoryId(removed, F)).isPresent();
+            return;
         }
         var repaired = reversalService.submitReversal(F, removed, OPERATOR, "replay historical DONE");
         assertThat(repaired.getId()).isEqualTo(oldDone.getId());
         assertThat(repaired.getRevertedTxnIds()).hasSize(1);
         assertThat(pool(anchor).getAvailableQuantity()).isZero();
         assertThat(pool(anchor).getAccumulatedCost()).isZero();
-        assertActual(f, archiveLevel < 2 ? "1.0" : "0.8", WorkProcessTask.Status.COMPLETED);
+        assertActual(f, "0.8", WorkProcessTask.Status.COMPLETED);
         assertThat(reversalService.submitReversal(F, removed, OPERATOR, "repeat").getRevertedTxnIds())
                 .containsExactlyElementsOf(repaired.getRevertedTxnIds());
-        if (archiveLevel < 2) {
-            assertThat(rows.findByFactoryIdAndBatchId(F, removed)).extracting(ProcessSheetRow::getClientRowId)
-                    .containsExactly("newer-row");
-            assertThat(batches.findByIdAndFactoryId(removed, F)).isPresent();
-        }
+        assertThat(rows.findByFactoryIdAndBatchId(F, removed)).isEmpty();
     }
 
     @Test

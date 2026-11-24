@@ -162,9 +162,19 @@ class WorkflowTaskProgressWriterTest {
     }
 
     @Test
-    void legacyEventWithoutPrimaryPortCountsSingleRowsOnly() {
+    void legacyEventWithoutPrimaryPortLeavesMixedQuantityUnknown() {
         rows.add(row("r-1", 2, "48", "kg", null, false));
         rows.add(row("grp#0", 2, "7", "kg", PRIMARY_PORT, true));
+
+        writer.stamp(new WorkflowTaskProgressRequestedEvent(FACTORY, PLAN, 31L, "node-2", 2, BigDecimal.ONE));
+
+        assertNull(target.getActualQuantity());
+        assertEquals(WorkProcessTask.Status.PENDING, target.getStatus());
+    }
+
+    @Test
+    void legacyEventWithoutPrimaryPortCountsUntaggedSingleRows() {
+        rows.add(row("r-1", 2, "48", "kg", null, false));
 
         writer.stamp(new WorkflowTaskProgressRequestedEvent(FACTORY, PLAN, 31L, "node-2", 2, BigDecimal.ONE));
 

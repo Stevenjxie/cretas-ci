@@ -19,6 +19,7 @@ import com.cretas.aims.entity.enums.ProductionPlanStatus;
 import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
 import com.cretas.aims.entity.inventory.SalesOrderItem;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.repository.MaterialBatchRepository;
 import com.cretas.aims.repository.ProductionBatchRepository;
@@ -42,7 +43,6 @@ import com.cretas.aims.service.reversal.ReportReversalService;
 import com.cretas.aims.service.reversal.ReversalConsumptionCleanupService;
 import com.cretas.aims.service.wip.WipLedgerEntries;
 import com.cretas.aims.service.wip.WipInventoryService;
-import com.cretas.aims.service.wip.WipLedgerEntries;
 import com.cretas.aims.service.yield.PendingInterimFeedService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -327,6 +327,11 @@ public class ReportReversalServiceImpl implements ReportReversalService {
             throw new BusinessException(404, "生产批次不存在: " + batchId);
         }
 
+        Optional<ReportReversalLog> existing = reversalLogRepo.findByBatchIdAndReversalScopeAndDeletedAtIsNull(
+                batchId, ReportReversalLog.ReversalScope.WHOLE_ORDER);
+        boolean replayingDone = existing.filter(entry -> entry.getStatus() == ReportReversalLog.ReversalStatus.DONE)
+                .isPresent();
+
         // G2: 成品出货检查
         if (batch.getProductionPlanId() != null) {
             if (fgbRepo.existsShippedByFactoryIdAndProductionPlanId(factoryId, batch.getProductionPlanId())) {
@@ -335,7 +340,9 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                         .withCode("FG_SHIPPED")
                         .withHint("请确认出货记录后处理退货再申请撤回");
             }
-            refuseWhileInterimSessionCovers(factoryId, batchId, batch.getProductionPlanId());
+            if (!replayingDone) {
+                refuseWhileInterimSessionCovers(factoryId, batchId, batch.getProductionPlanId());
+            }
             // 纪律排查 C5 (审查 F4): 成品归属分不清的, 提交时就说, 不等审批人批了才在执行时 409
             goodsProducedByThisBatch(factoryId, batchId,
                     fgbRepo.findByFactoryIdAndProductionPlanIdAndDeletedAtIsNull(factoryId, batch.getProductionPlanId()),
@@ -343,8 +350,6 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         }
 
         // G3: 幂等检查
-        Optional<ReportReversalLog> existing = reversalLogRepo.findByBatchIdAndReversalScopeAndDeletedAtIsNull(
-                batchId, ReportReversalLog.ReversalScope.WHOLE_ORDER);
         if (existing.isPresent()) {
             ReportReversalLog ex = existing.get();
             if (ReportReversalLog.ReversalStatus.DONE == ex.getStatus()) {
@@ -391,8 +396,10 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                 // —— 在制品/领用都还在, 下游没撤掉, 上游被「已被下道工序领用」永远拦住。
                 // 这种单从没审批过、没走快速撤回、没冲过一条流水; 批次上又还有已入账的录入行 ⇒ 重新打开等审批,
                 // ⛔ 不走下面的「只软删录入行」(那会把行藏起来而库存一笔没冲)。
-                List<ProcessSheetRow> residualRows = processSheetRowRepository == null ? List.of() : historicalClerkRows(ex);
-                if (!residualRows.isEmpty()) {
+                List<ProcessSheetRow> residualRows = List.of();
+                if (processSheetRowRepository != null) {
+                    // Keep the #2143 order: reversal log, parent plan, batch, then stock.
+                    // Formal reporting holds the plan lock even when no live rows are visible yet.
                     ex = findReversalLogForUpdate(ex.getId(), factoryId);
                     if (entityManager != null) {
                         entityManager.refresh(ex);
@@ -402,13 +409,43 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                     }
                     if (reversalConsumptionCleanupService != null) {
                         reversalConsumptionCleanupService.lockReversalScope(factoryId, batchId, batch.getProductionPlanId());
+                        if (entityManager != null) {
+                            entityManager.refresh(batch);
+                        }
                     }
+                    if (!Objects.equals(ex.getPlanId(), batch.getProductionPlanId())) {
+                        throw new BusinessException(409, ErrorMessages.text("reportReversal.planMismatch", "batch", batchRef))
+                                .withCode("REVERSAL_SCOPE_INVALID")
+                                .withHint(ErrorMessages.text("reportReversal.planMismatchHint"))
+                                .withSeverity("BLOCKING")
+                                .withHintTarget(batchRef);
+                    }
+                    // Read process rows after the scope lock. A draft can be materialized in place
+                    // while this transaction waits, leaving a previously loaded row stale.
+                    refuseWhileInterimSessionCovers(factoryId, batchId, batch.getProductionPlanId());
                     residualRows = historicalClerkRows(ex);
                     if (!reportRepo.findYieldReportsByBatch(factoryId, batchId).isEmpty()) {
                         throw new BusinessException(409, "批次已有新的报工，请联系管理员处理后再撤回")
                                 .withCode("REVERSAL_SUPERSEDED")
                                 .withHint("请把批次号发给系统管理员核对后再处理，不要重复提交撤回");
                     }
+                    Set<Long> historicalRowIds = residualRows.stream().map(ProcessSheetRow::getId)
+                            .collect(Collectors.toSet());
+                    boolean hasNewMaterialization = rowsOfReversedStep(factoryId, batchId, batch.getProductionPlanId())
+                            .stream()
+                            .filter(row -> !ProcessSheetRow.SUBMISSION_DRAFT.equals(row.getSubmissionStatus())
+                                    && !"DRAFT".equals(row.getRowStatus()))
+                            .anyMatch(row -> !historicalRowIds.contains(row.getId()));
+                    if (hasNewMaterialization) {
+                        throw new BusinessException(409, ErrorMessages.text("reportReversal.superseded",
+                                "batch", batchRef))
+                                .withCode("REVERSAL_SUPERSEDED")
+                                .withHint(ErrorMessages.text("reportReversal.supersededHint"))
+                                .withSeverity("BLOCKING")
+                                .withHintTarget(batchRef);
+                    }
+                } else {
+                    refuseWhileInterimSessionCovers(factoryId, batchId, batch.getProductionPlanId());
                 }
                 if (isNoOpDoneThatNeverExecuted(ex) && !residualRows.isEmpty()) {
                     validateClerkPoolOutputs(factoryId, residualRows);
@@ -1967,8 +2004,12 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                 : pendingInterimFeedService.pendingSemiFeedSnapshot(factoryId);
         // 池的扣减并不记录具体产出行，不能因余额仍够就假定被领走的是另一笔。
         if (positive(pool.getConsumedQuantity())) {
-            throw malformedWipTransaction("半成品池 " + anchor + " 已有下游领用，请先撤销相关领用",
-                    "DOWNSTREAM_CONSUMED");
+            // Pool OUT entries identify only the inventory pool.
+            throw new BusinessException(409, ErrorMessages.text("reportReversal.poolConsumed", "batch", anchor))
+                    .withCode("DOWNSTREAM_CONSUMED")
+                    .withHint(ErrorMessages.text("reportReversal.poolConsumedHint"))
+                    .withSeverity("BLOCKING")
+                    .withHintTarget(anchor);
         }
         if (positive(pendingReports) || pending.isUnresolved(anchor) || positive(pending.pendingOf(anchor))) {
             throw malformedWipTransaction("半成品池 " + anchor + " 有下游待扣用量，请先处理相关报工或小结",

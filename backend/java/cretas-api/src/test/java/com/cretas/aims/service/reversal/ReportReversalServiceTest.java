@@ -344,13 +344,14 @@ class ReportReversalServiceTest {
                     .thenReturn(false);
 
             ReportReversalLog existing = ReportReversalLog.builder()
-                    .id(LOG_ID).factoryId(FACTORY_ID).batchId(BATCH_ID)
+                    .id(LOG_ID).factoryId(FACTORY_ID).batchId(BATCH_ID).planId("plan-001")
                     .status(ReportReversalLog.ReversalStatus.DONE)
                     .reversalScope(ReportReversalLog.ReversalScope.WHOLE_ORDER)
                     .build();
             when(reversalLogRepo.findByBatchIdAndReversalScopeAndDeletedAtIsNull(
                     BATCH_ID, ReportReversalLog.ReversalScope.WHOLE_ORDER))
                     .thenReturn(Optional.of(existing));
+            when(reversalLogRepo.findByIdAndFactoryIdForUpdate(LOG_ID, FACTORY_ID)).thenReturn(Optional.of(existing));
             // ⚠️ 这个前提以前是**隐式**的 (mock 默认返回空 list), 于是这条断言看起来在守
             //    "已有 DONE 就返回旧记录", 实际只在"没有活报工"这一半上成立。显式钉住:
             //    撤回成功会软删当时的报工 ⇒ 真正的幂等重发必然看不到活报工。

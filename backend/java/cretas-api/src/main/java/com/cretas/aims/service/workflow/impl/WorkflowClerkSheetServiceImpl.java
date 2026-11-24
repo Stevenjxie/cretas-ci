@@ -290,7 +290,12 @@ public class WorkflowClerkSheetServiceImpl implements WorkflowClerkSheetService 
                                 factoryId, port, projectReportingUnits, Map.of(),
                                 byproductNodeIds, reworkNodeIds, defectiveNodeIds))
                         .toList();
-        if (outputDescriptors.isEmpty()) {
+        String declaredPrimary = com.cretas.aims.service.workflow.WorkflowPrimaryOutputSnapshot
+                .declaredPort(instanceNodesJson, task.getWorkflowNodeId());
+        WorkflowClerkSheetConfigDTO.PortDescriptor primary = declaredPrimary == null ? primaryOutput(outputDescriptors)
+                : outputDescriptors.stream().filter(port -> declaredPrimary.equals(port.getWorkflowPortId()))
+                        .findFirst().orElse(null);
+        if (primary == null) {
             throw new BusinessException(409, "Workflow 工序缺少产出端口")
                     .withCode("WORKFLOW_RUNTIME_OUTPUT_PORT_MISSING")
                     .withHint("请修复 Workflow 后为新批次重新生成运行时快照")
@@ -322,7 +327,7 @@ public class WorkflowClerkSheetServiceImpl implements WorkflowClerkSheetService 
                         productWorkProcess != null ? productWorkProcess.getDefaultCostCategory() : null)
                 .processOrder(task.getProcessOrder())
                 .plannedUnit(projectReportingUnits
-                        ? primaryOutput(outputDescriptors).getUnit()
+                        ? primary.getUnit()
                         : task.getPlannedUnit())
                 // 🔴 客户张权 2026-08-02: 这里原来是 `upstreamInputCount > 1`, 即**无视用户在
                 // Workflow 画布上配的 allowMultipleUpstreamSources, 当场按端口数重算一遍**。
@@ -348,7 +353,7 @@ public class WorkflowClerkSheetServiceImpl implements WorkflowClerkSheetService 
                         .map(port -> toPortDescriptor(
                                 factoryId, port, projectReportingUnits, allowedSkuIdsByPort))
                         .toList())
-                .output(primaryOutput(outputDescriptors)) // 向后兼容单产出 FE
+                .output(primary) // 向后兼容单产出 FE
                 .outputs(outputDescriptors)
                 .costAllocationMethod(outputDescriptors.stream().anyMatch(port -> port.getFixedCostShare() != null)
                         ? com.cretas.aims.service.workflow.ProductProcessWorkflowRuntimeCompiler.COST_ALLOCATION_FIXED_RATIO

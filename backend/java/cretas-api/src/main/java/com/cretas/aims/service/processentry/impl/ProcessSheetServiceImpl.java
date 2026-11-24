@@ -1844,7 +1844,7 @@ public class ProcessSheetServiceImpl implements ProcessSheetService {
      * {@code WorkProcessTask.actualQuantity} 里。只改产量, 不动状态 ({@code markCompleted=false})。
      *
      * <p>这些路径上 {@code validateWorkflowRowIfApplicable} 对产出≤0 直接返 null, 拿不到快照,
-     * 所以这里自己读一次。读失败只告警不阻断: 删除是主操作, 进度回写本来就是提交后 best-effort 的投影。
+     * 所以这里自己读一次。明确缺失产出端口时返回配置错误，避免删除后继续展示过时的产量。
      */
     private void requestWorkflowTaskRecompute(String factoryId, String planId, Integer processOrder) {
         if (applicationEventPublisher == null || workflowClerkSheetService == null || processOrder == null) {
@@ -1854,6 +1854,10 @@ public class ProcessSheetServiceImpl implements ProcessSheetService {
         try {
             config = workflowClerkSheetService.getWorkflowSheetConfig(factoryId, planId);
         } catch (Exception e) {
+            if (e instanceof BusinessException error
+                    && "WORKFLOW_RUNTIME_OUTPUT_PORT_MISSING".equals(error.getErrorCode())) {
+                throw error;
+            }
             log.warn("[workflow-progress] 读 Workflow 快照失败, 本次删除/撤回后未重算工序产量: plan={}, processOrder={}, err={}",
                     planId, processOrder, e.getMessage());
             return;
@@ -1877,7 +1881,10 @@ public class ProcessSheetServiceImpl implements ProcessSheetService {
         if (desc == null || desc.getWorkflowNodeId() == null) {
             return;
         }
-        String primaryOutputPortId = desc.getOutput() != null ? desc.getOutput().getWorkflowPortId() : null;
+        var output = desc.getOutput();
+        // The form can display the remaining byproduct port. It cannot supply the primary quantity.
+        String primaryOutputPortId = output != null && !Boolean.TRUE.equals(output.getByproduct())
+                ? output.getWorkflowPortId() : null;
         applicationEventPublisher.publishEvent(new WorkflowTaskProgressRequestedEvent(
                 factoryId,
                 planId,

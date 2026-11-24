@@ -9,6 +9,7 @@ import com.cretas.aims.entity.workflow.WorkflowTaskPort;
 import com.cretas.aims.entity.workprocess.WorkProcessTask;
 import com.cretas.aims.event.WorkflowTaskProgressRequestedEvent;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.repository.ProcessSheetRowRepository;
 import com.cretas.aims.repository.ProductionBatchRepository;
 import com.cretas.aims.repository.ProductionReportRepository;
@@ -16,6 +17,7 @@ import com.cretas.aims.repository.workflow.ProductionWorkflowInstanceRepository;
 import com.cretas.aims.repository.workflow.WorkflowTaskPortRepository;
 import com.cretas.aims.repository.workprocess.WorkProcessTaskRepository;
 import com.cretas.aims.service.workflow.WorkflowByproductNodes;
+import com.cretas.aims.service.workflow.WorkflowPrimaryOutputSnapshot;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
@@ -63,6 +65,8 @@ import java.util.function.Predicate;
 @RequiredArgsConstructor
 public class WorkflowTaskProgressWriter {
 
+    private static final String PRIMARY_OUTPUT_SNAPSHOT_MISSING = "WORKFLOW_PRIMARY_OUTPUT_SNAPSHOT_MISSING";
+
     private final WorkProcessTaskRepository taskRepository;
     private final ProcessSheetRowRepository rowRepository;
     private final ObjectMapper objectMapper;
@@ -75,7 +79,20 @@ public class WorkflowTaskProgressWriter {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void stamp(WorkflowTaskProgressRequestedEvent event) {
         WorkProcessTask task = lockTask(event);
-        Progress progress = aggregatePrimaryOutput(event);
+        Progress progress;
+        try {
+            progress = aggregatePrimaryOutput(event);
+        } catch (BusinessException error) {
+            if (!PRIMARY_OUTPUT_SNAPSHOT_MISSING.equals(error.getErrorCode())) {
+                throw error;
+            }
+            // This projection runs after commit. Mark its quantity unknown and keep the task state.
+            task.setActualQuantity(null);
+            taskRepository.saveAndFlush(task);
+            log.warn("[workflow-progress] {}: factory={}, plan={}, task={}",
+                    PRIMARY_OUTPUT_SNAPSHOT_MISSING, event.factoryId(), event.planId(), task.getId());
+            return;
+        }
         // 保存事件可能在整单撤回之后才被处理。此时不能拿旧完成信号重新关闭任务。
         if (event.markCompleted() && !progress.hasEffectiveRows()) {
             return;
@@ -111,6 +128,8 @@ public class WorkflowTaskProgressWriter {
                     : aggregatePrimaryOutput(event, rowScope(task, runtimes));
             if (event != null && event.primaryOutputPortId() == null
                     && progress.hasEffectiveRows() && progress.quantity() == null) {
+                task.setActualQuantity(null);
+                taskRepository.saveAndFlush(task);
                 continue;
             }
             BigDecimal quantity = progress.quantity();
@@ -141,9 +160,6 @@ public class WorkflowTaskProgressWriter {
         if (event != null) {
             Progress progress = aggregatePrimaryOutput(event, rowScope(task, planRuntimes(factoryId, planId)));
             if (progress.hasEffectiveRows()) {
-                if (event.primaryOutputPortId() == null && progress.quantity() == null) {
-                    return task.getActualQuantity();
-                }
                 return progress.quantity();
             }
         }
@@ -224,12 +240,15 @@ public class WorkflowTaskProgressWriter {
                         && Objects.equals(task.getProductionBatchId(), instance.getProductionBatchId()));
         String primaryPort = null;
         if (snapshot.isPresent()) {
-            var byproducts = WorkflowByproductNodes.byproductMaterialNodeIds(snapshot.get().getNodesJson());
+            String nodesJson = snapshot.get().getNodesJson();
+            var byproducts = WorkflowByproductNodes.byproductMaterialNodeIds(nodesJson);
+            String declaredPort = WorkflowPrimaryOutputSnapshot.declaredPort(nodesJson, task.getWorkflowNodeId());
             primaryPort = portRepository.findByFactoryIdAndWorkflowInstanceId(factoryId, task.getWorkflowInstanceId())
                     .stream().filter(port -> Objects.equals(task.getId(), port.getTaskId())
-                            && port.getDirection() == WorkflowTaskPort.Direction.OUTPUT)
-                    .sorted(Comparator.comparing((WorkflowTaskPort port) -> byproducts.contains(port.getMaterialNodeId()))
-                            .thenComparing(WorkflowTaskPort::getOrdinal)
+                            && port.getDirection() == WorkflowTaskPort.Direction.OUTPUT
+                            && !byproducts.contains(port.getMaterialNodeId())
+                            && (declaredPort == null || declaredPort.equals(port.getWorkflowPortId())))
+                    .sorted(Comparator.comparing(WorkflowTaskPort::getOrdinal)
                             .thenComparing(WorkflowTaskPort::getWorkflowPortId))
                     .map(WorkflowTaskPort::getWorkflowPortId)
                     .findFirst().orElse(null);
@@ -294,6 +313,8 @@ public class WorkflowTaskProgressWriter {
         int counted = 0;
         boolean hasRows = false;
         Set<String> units = new LinkedHashSet<>();
+        String primaryPort = event.primaryOutputPortId();
+        boolean hasPrimaryPort = primaryPort != null && !primaryPort.isBlank();
         for (ProcessSheetRow row : rows) {
             if ((row.getProcessOrder() != null && !row.getProcessOrder().equals(event.processOrder()))
                     || !isEffective(row) || !rowScope.test(row)) {
@@ -310,7 +331,16 @@ public class WorkflowTaskProgressWriter {
                 continue;
             }
             hasRows = true;
-            if (!isPrimaryOutput(payload, event.primaryOutputPortId())) {
+            String reportedPort = payload.getWorkflowPortId();
+            if (!hasPrimaryPort && (Boolean.TRUE.equals(payload.getMultiOutputMember())
+                    || (reportedPort != null && !reportedPort.isBlank()))) {
+                throw new BusinessException(409, ErrorMessages.text("workflowProgress.primaryOutputSnapshotMissing"))
+                        .withCode(PRIMARY_OUTPUT_SNAPSHOT_MISSING)
+                        .withHint(ErrorMessages.text("workflowProgress.primaryOutputSnapshotMissingHint"))
+                        .withSeverity("BLOCKING")
+                        .withHintTarget(event.planId());
+            }
+            if (hasPrimaryPort && !isPrimaryOutput(payload, primaryPort)) {
                 continue;
             }
             if (payload.getOutputQuantity() == null) {
@@ -342,9 +372,6 @@ public class WorkflowTaskProgressWriter {
     private static boolean isPrimaryOutput(ProcessSheetRowRequest payload, String primaryOutputPortId) {
         boolean member = Boolean.TRUE.equals(payload.getMultiOutputMember());
         String port = payload.getWorkflowPortId();
-        if (primaryOutputPortId == null) {
-            return !member;
-        }
         if (member) {
             return primaryOutputPortId.equals(port);
         }
