@@ -1,5 +1,8 @@
 package com.cretas.aims.service.inventory;
 
+import com.cretas.aims.service.quality.FinishedGoodsRecallGuard;
+import org.springframework.test.util.ReflectionTestUtils;
+
 import com.cretas.aims.entity.enums.TransferItemType;
 import com.cretas.aims.entity.enums.TransferStatus;
 import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
@@ -309,6 +312,7 @@ class FinishedGoodsFeedReverseTest {
         when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumberForUpdate(FACTORY, BATCH))
                 .thenReturn(Optional.of(b));
 
+        ReflectionTestUtils.setField(service, "finishedGoodsRecallGuard", org.mockito.Mockito.mock(FinishedGoodsRecallGuard.class));
         service.restoreForFeed(FACTORY, BATCH, new BigDecimal("30"), 7L);
 
         assertThat(b.getProducedQuantity()).isEqualByComparingTo("100");

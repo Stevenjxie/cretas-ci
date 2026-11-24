@@ -1,5 +1,8 @@
 package com.cretas.aims.service.inventory;
 
+import com.cretas.aims.service.quality.FinishedGoodsRecallGuard;
+import org.springframework.test.util.ReflectionTestUtils;
+
 import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
 import com.cretas.aims.repository.inventory.FinishedGoodsAdjustmentLogRepository;
 import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
@@ -68,6 +71,7 @@ class FinishedGoodsRestoreFeedStatusContractTest {
         when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumberForUpdate(FACTORY, BATCH))
                 .thenReturn(Optional.of(b));
 
+        ReflectionTestUtils.setField(service, "finishedGoodsRecallGuard", org.mockito.Mockito.mock(FinishedGoodsRecallGuard.class));
         service.restoreForFeed(FACTORY, BATCH, new BigDecimal("30"), 7L);
 
         // 必然发生的读数: 量一定还回了 (否则「状态没变」可能只是根本没跑到)
@@ -101,6 +105,7 @@ class FinishedGoodsRestoreFeedStatusContractTest {
         when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumberForUpdate(FACTORY, BATCH))
                 .thenReturn(Optional.of(b));
 
+        ReflectionTestUtils.setField(service, "finishedGoodsRecallGuard", org.mockito.Mockito.mock(FinishedGoodsRecallGuard.class));
         service.restoreForSettlementReversal(FACTORY, BATCH, new BigDecimal("30"), 7L);
 
         assertThat(b.getProducedQuantity()).isEqualByComparingTo("100");

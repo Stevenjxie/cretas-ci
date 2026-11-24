@@ -78,7 +78,7 @@ class FactoryRecallPostgresRepositoryQueryValidationTest {
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories("com.cretas.aims.repository")
     @Import({FactoryRecallController.class, FactoryRecallService.class, FactoryRecallTraceReader.class,
-            FactoryRecallTransferReader.class})
+            FactoryRecallTransferReader.class, FinishedGoodsRecallGuard.class})
     static class Runtime { }
 
     @MockBean private LinkArrayService links;

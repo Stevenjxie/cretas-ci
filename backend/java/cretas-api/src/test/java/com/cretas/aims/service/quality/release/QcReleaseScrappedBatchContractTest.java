@@ -69,6 +69,8 @@ class QcReleaseScrappedBatchContractTest {
     @BeforeEach
     void setUp() {
         service = new QcReleaseService(semiRepo, materialBatchRepo, fgRepo, productTypeRepo, recordRepo);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "finishedGoodsRecallGuard",
+                org.mockito.Mockito.mock(com.cretas.aims.service.quality.FinishedGoodsRecallGuard.class));
         service.setSemiTxnRepo(txnRepo);
         service.setProductionBatchRepo(productionBatchRepo);
         service.setBatchLineageEdgeRepository(edgeRepo);

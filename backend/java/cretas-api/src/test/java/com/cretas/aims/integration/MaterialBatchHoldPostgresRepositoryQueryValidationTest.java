@@ -1,5 +1,7 @@
 package com.cretas.aims.integration;
 
+import com.cretas.aims.service.quality.FinishedGoodsRecallGuard;
+
 import com.cretas.aims.entity.MaterialBatch;
 import com.cretas.aims.entity.RawMaterialType;
 import com.cretas.aims.entity.enums.MaterialBatchStatus;
@@ -72,7 +74,8 @@ class MaterialBatchHoldPostgresRepositoryQueryValidationTest {
     @EnableAutoConfiguration(exclude = {SecurityAutoConfiguration.class, UserDetailsServiceAutoConfiguration.class})
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories("com.cretas.aims.repository")
-    @Import({QcReleaseService.class, MaterialBatchHoldService.class,
+    @Import({FinishedGoodsRecallGuard.class,
+            QcReleaseService.class, MaterialBatchHoldService.class,
             com.cretas.aims.service.discipline.MaterialBatchReleaseGuard.class,
             com.cretas.aims.service.discipline.FactoryDisciplinePolicy.class,
             com.cretas.aims.service.canvas.impl.ThresholdResolverServiceImpl.class})

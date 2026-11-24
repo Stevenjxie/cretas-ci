@@ -1,5 +1,7 @@
 package com.cretas.aims.integration;
 
+import com.cretas.aims.service.quality.FinishedGoodsRecallGuard;
+
 import com.cretas.aims.dto.processentry.ProcessSheetRowRequest;
 import com.cretas.aims.entity.MaterialBatch;
 import com.cretas.aims.entity.MaterialConsumption;
@@ -127,7 +129,8 @@ class RequisitionCloseCancelLedgerPostgresContractTest {
     @EnableAutoConfiguration(exclude = {SecurityAutoConfiguration.class, UserDetailsServiceAutoConfiguration.class})
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories("com.cretas.aims.repository")
-    @Import({ProductionPlanServiceImpl.class, WipInventoryServiceImpl.class, SecondaryPlanFeedService.class,
+    @Import({FinishedGoodsRecallGuard.class,
+            ProductionPlanServiceImpl.class, WipInventoryServiceImpl.class, SecondaryPlanFeedService.class,
             SettlementSemiStockingService.class, FinishedGoodsFeedServiceImpl.class,
             ReportReversalServiceImpl.class, ReversalConsumptionCleanupService.class,
             FactoryMaterialRequisitionServiceImpl.class,

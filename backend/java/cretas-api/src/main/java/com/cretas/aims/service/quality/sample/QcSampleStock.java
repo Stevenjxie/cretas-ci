@@ -25,6 +25,7 @@ import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
 import com.cretas.aims.repository.quality.QcReleaseRecordRepository;
 import com.cretas.aims.repository.quality.QcSampleStockMovementRepository;
 import com.cretas.aims.repository.quality.SemiQcHoldLotRepository;
+import com.cretas.aims.service.quality.FinishedGoodsRecallGuard;
 import com.cretas.aims.service.quality.release.MaterialQcRejectionGuard;
 import com.cretas.aims.service.quality.release.QcReleaseService;
 import jakarta.persistence.EntityManager;
@@ -86,6 +87,7 @@ class QcSampleStock {
     private final ProcessTimeLimitEventRepository timeLimitRepository;
     private final ProductionBatchRepository productionBatchRepository;
     private final QcReleaseService qcReleaseService;
+    private final FinishedGoodsRecallGuard finishedGoodsRecallGuard;
 
     /** 一次扣减或冲销在账上的结果。 */
     record Posting(BigDecimal before, BigDecimal after, String materialTypeId) {}
@@ -206,7 +208,8 @@ class QcSampleStock {
             if (FinishedGoodsBatch.Status.REVERSED.equals(batch.getStatus())) {
                 throw returnBlocked(locked, "已撤回作废");
             }
-            if (FinishedGoodsBatch.Status.DEFECTIVE.equals(batch.getStatus())) {
+            boolean recalled = finishedGoodsRecallGuard.hasRecallRecord(batch);
+            if (FinishedGoodsBatch.Status.DEFECTIVE.equals(batch.getStatus()) && (!recalled || disposed(batch))) {
                 throw returnBlocked(locked, "已隔离为不良品");
             }
             if (FinishedGoodsBatch.Status.DEPLETED.equals(batch.getStatus()) && disposed(batch)) {
@@ -214,7 +217,9 @@ class QcSampleStock {
             }
             BigDecimal before = batch.physicalBalance();
             batch.setSampleConsumedQuantity(nz(batch.getSampleConsumedQuantity()).subtract(quantity));
-            if (FinishedGoodsBatch.Status.DEPLETED.equals(batch.getStatus()) && batch.physicalBalance().signum() > 0) {
+            if (recalled) {
+                batch.setStatus(FinishedGoodsBatch.Status.DEFECTIVE);
+            } else if (FinishedGoodsBatch.Status.DEPLETED.equals(batch.getStatus()) && batch.physicalBalance().signum() > 0) {
                 // 旧批次缺计划或计划已经漂移时，计划级隔离扫不到该成品，不能恢复可售。
                 batch.setStatus(sourceInPlan && planId.equals(batch.getProductionPlanId())
                         ? qcReleaseService.finishedGoodsStatusAfterSampleReturn(c.getFactoryId(), batch)

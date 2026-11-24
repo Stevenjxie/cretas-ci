@@ -1,5 +1,7 @@
 package com.cretas.aims.integration;
 
+import com.cretas.aims.service.quality.FinishedGoodsRecallGuard;
+
 import com.cretas.aims.dto.processentry.ProcessSheetRowRequest;
 import com.cretas.aims.dto.production.ProductionSettlementRequest;
 import com.cretas.aims.dto.production.ProductionWarehouseReceiptRequest;
@@ -94,7 +96,8 @@ class ReceiptEfficiencyUnitPostgresContractTest {
     @EnableAutoConfiguration(exclude = {SecurityAutoConfiguration.class, UserDetailsServiceAutoConfiguration.class})
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories("com.cretas.aims.repository")
-    @Import({ProductionPlanServiceImpl.class, WipInventoryServiceImpl.class, SecondaryPlanFeedService.class,
+    @Import({FinishedGoodsRecallGuard.class,
+            ProductionPlanServiceImpl.class, WipInventoryServiceImpl.class, SecondaryPlanFeedService.class,
             SettlementSemiStockingService.class, FinishedGoodsFeedServiceImpl.class,
             CustomerSuppliedSettlementCoverageGuard.class, UnitContractServiceImpl.class,
             com.cretas.aims.service.processentry.impl.ClerkProcessEntryServiceImpl.class})

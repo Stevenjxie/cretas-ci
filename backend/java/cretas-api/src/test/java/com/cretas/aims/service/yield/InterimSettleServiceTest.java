@@ -1,5 +1,7 @@
 package com.cretas.aims.service.yield;
 
+import com.cretas.aims.service.quality.FinishedGoodsRecallGuard;
+
 import com.cretas.aims.dto.processentry.LaborSegment;
 import com.cretas.aims.dto.processentry.ProcessSheetRowRequest;
 import com.cretas.aims.dto.processentry.ProcessSheetRowRequest.UpstreamRef;
@@ -902,6 +904,11 @@ class InterimSettleServiceTest {
         //   若这里用 setStatus(Status.REVERSED) (intern 常量) 则 == 恰好为真, 照不出 bug (= #1202 单测的盲区)。
         //   必须用 new String(...) 强制非 intern, 逼出引用相等缺陷; 修复用 .equals() 值相等即通过。
         corpse.setStatus(new String(FinishedGoodsBatch.Status.REVERSED));
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "finishedGoodsRecallGuard",
+                org.mockito.Mockito.mock(FinishedGoodsRecallGuard.class));
+        var entityManager = org.mockito.Mockito.mock(jakarta.persistence.EntityManager.class);
+        when(entityManager.getLockMode(corpse)).thenReturn(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "entityManager", entityManager);
         when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumber(FACTORY, "FG-PP-001-S1-PT1"))
                 .thenReturn(Optional.of(corpse));
 

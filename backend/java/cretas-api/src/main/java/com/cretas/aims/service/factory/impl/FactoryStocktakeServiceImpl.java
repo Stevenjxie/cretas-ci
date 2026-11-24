@@ -86,6 +86,9 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class FactoryStocktakeServiceImpl implements FactoryStocktakeService {
 
+    @Autowired
+    private com.cretas.aims.service.quality.FinishedGoodsRecallGuard finishedGoodsRecallGuard;
+
     private final FactoryStocktakeRepository stocktakeRepo;
     private final FactoryStocktakeItemRepository stocktakeItemRepo;
     private final MaterialBatchRepository materialBatchRepo;
@@ -1066,7 +1069,8 @@ public class FactoryStocktakeServiceImpl implements FactoryStocktakeService {
             if (physicalAfter.signum() == 0 && FinishedGoodsBatch.Status.AVAILABLE.equals(batch.getStatus())) {
                 batch.setStatus(FinishedGoodsBatch.Status.DEPLETED);
             } else if (physicalAfter.signum() > 0 && FinishedGoodsBatch.Status.DEPLETED.equals(batch.getStatus())) {
-                batch.setStatus(FinishedGoodsBatch.Status.AVAILABLE);
+                batch.setStatus(finishedGoodsRecallGuard.hasRecallRecord(batch)
+                        ? FinishedGoodsBatch.Status.DEFECTIVE : FinishedGoodsBatch.Status.AVAILABLE);
             }
             finishedGoodsBatchRepo.save(batch);
         }

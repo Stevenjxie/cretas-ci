@@ -23,6 +23,7 @@ import com.cretas.aims.service.inventory.impl.SalesServiceImpl;
 import com.cretas.aims.service.factory.WarehouseResolver;
 import com.cretas.aims.service.processentry.IntermediateOwnershipGuard;
 import com.cretas.aims.service.product.ProductPackagingSpecService;
+import com.cretas.aims.service.quality.FinishedGoodsRecallGuard;
 import com.cretas.aims.service.sales.OperationalQuoteOrderGuard;
 import com.cretas.aims.service.warehouse.WarehouseLocationCatalog;
 import com.cretas.aims.service.wip.ProductFamilyResolver;
@@ -77,7 +78,8 @@ class FinishedGoodsVoidPostgresContractTest {
     @EnableAutoConfiguration(exclude = {SecurityAutoConfiguration.class, UserDetailsServiceAutoConfiguration.class})
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories("com.cretas.aims.repository")
-    @Import({SalesServiceImpl.class, FinishedGoodsFeedServiceImpl.class, InterimSettleReversalServiceImpl.class})
+    @Import({SalesServiceImpl.class, FinishedGoodsFeedServiceImpl.class, InterimSettleReversalServiceImpl.class,
+            FinishedGoodsRecallGuard.class})
     static class Runtime { }
 
     @DynamicPropertySource

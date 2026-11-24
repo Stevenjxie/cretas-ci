@@ -1,5 +1,7 @@
 package com.cretas.aims.integration;
 
+import com.cretas.aims.service.quality.FinishedGoodsRecallGuard;
+
 import com.cretas.aims.dto.orchestration.MaterialAllocation;
 import com.cretas.aims.dto.orchestration.MaterialCheckResult;
 import com.cretas.aims.dto.orchestration.MaterialRequirement;
@@ -120,7 +122,8 @@ class SettlementModeNoDoubleConsumptionPostgresContractTest {
     @EnableAutoConfiguration(exclude = {SecurityAutoConfiguration.class, UserDetailsServiceAutoConfiguration.class})
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories("com.cretas.aims.repository")
-    @Import({ProductionPlanServiceImpl.class, WipInventoryServiceImpl.class, SecondaryPlanFeedService.class,
+    @Import({FinishedGoodsRecallGuard.class,
+            ProductionPlanServiceImpl.class, WipInventoryServiceImpl.class, SecondaryPlanFeedService.class,
             SettlementSemiStockingService.class, FinishedGoodsFeedServiceImpl.class,
             CustomerSuppliedSettlementCoverageGuard.class, UnitContractServiceImpl.class,
             SupplyChainOrchestrator.class, BatchConsumptionServiceImpl.class, MaterialBatchServiceImpl.class,

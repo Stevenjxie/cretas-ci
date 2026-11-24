@@ -1,9 +1,12 @@
 package com.cretas.aims.integration;
 
+import com.cretas.aims.service.quality.FinishedGoodsRecallGuard;
+
 import com.cretas.aims.dto.processentry.ProcessSheetRowRequest;
 import com.cretas.aims.dto.production.ProductionSettlementRequest;
 import com.cretas.aims.entity.ProductionBatch;
 import com.cretas.aims.entity.ProductionPlan;
+import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.ReportReversalLog;
 import com.cretas.aims.entity.SemiFinishedInventory;
 import com.cretas.aims.entity.User;
@@ -27,6 +30,7 @@ import com.cretas.aims.service.alerts.InventoryLowStockEventPublisher;
 import com.cretas.aims.service.impl.ProductionPlanServiceImpl;
 import com.cretas.aims.service.inventory.impl.FinishedGoodsFeedServiceImpl;
 import com.cretas.aims.service.processentry.IntermediateOwnershipGuard;
+import com.cretas.aims.service.quality.release.QcInspectionPolicy;
 import com.cretas.aims.service.production.SecondaryPlanFeedService;
 import com.cretas.aims.service.production.SettlementSemiStockingService;
 import com.cretas.aims.service.reversal.ReportReversalService;
@@ -37,9 +41,13 @@ import com.cretas.aims.service.wip.ProductFamilyResolver;
 import com.cretas.aims.service.wip.impl.WipInventoryServiceImpl;
 import com.cretas.aims.utils.ExcelUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.autoconfigure.domain.EntityScan;
@@ -101,7 +109,8 @@ class SettlementReversalResettleLedgerPostgresContractTest {
     @EnableAutoConfiguration(exclude = {SecurityAutoConfiguration.class, UserDetailsServiceAutoConfiguration.class})
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories("com.cretas.aims.repository")
-    @Import({ProductionPlanServiceImpl.class, WipInventoryServiceImpl.class, SecondaryPlanFeedService.class,
+    @Import({FinishedGoodsRecallGuard.class, QcInspectionPolicy.class,
+            ProductionPlanServiceImpl.class, WipInventoryServiceImpl.class, SecondaryPlanFeedService.class,
             SettlementSemiStockingService.class, FinishedGoodsFeedServiceImpl.class,
             ReportReversalServiceImpl.class, ReversalConsumptionCleanupService.class,
             com.cretas.aims.service.yield.impl.InterimSettleServiceImpl.class,
@@ -137,6 +146,7 @@ class SettlementReversalResettleLedgerPostgresContractTest {
     @MockBean com.cretas.aims.service.processentry.ClerkProcessEntryService clerkProcessEntryService;
 
     @Autowired JdbcTemplate jdbc;
+    @Autowired EntityManager entityManager;
     @Autowired PlatformTransactionManager transactionManager;
     @Autowired ProductionPlanService planService;
     @Autowired ReportReversalService reversalService;
@@ -255,7 +265,7 @@ class SettlementReversalResettleLedgerPostgresContractTest {
         req.setClientRowId(clientRowId);
         req.setProcessCode("step" + order);
         req.setProcessOrder(order);
-        req.setProductTypeId("FG-1");
+        req.setProductTypeId(batch.getProductTypeId());
         req.setFinished(finished);
         req.setOutputQuantity(new BigDecimal("90"));
         req.setUnit("kg");
@@ -563,6 +573,76 @@ class SettlementReversalResettleLedgerPostgresContractTest {
                 BigDecimal.class, f.semiId())).isEqualByComparingTo("70");
         assertThat(jdbc.queryForObject("select count(*) from production_interim_settlement where production_plan_id = ? "
                 + "and deleted_at is null", Integer.class, f.planId())).as("只剩重报后的这一次小结").isEqualTo(1);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void repeatedInterimSettlementRestoresTheSameBatchAndKeepsRecalledStockIsolated(
+            boolean recalled, boolean inspectionRequired) {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        String planId = "PLAN-RESTOCK-" + suffix;
+        tx.executeWithoutResult(state -> {
+            var product = new ProductType();
+            product.setFactoryId(F);
+            product.setName("重做小结成品");
+            product.setCode("RESTOCK-" + suffix);
+            product.setUnit("kg");
+            product.setInspectionRequired(inspectionRequired);
+            entityManager.persist(product);
+            ProductionPlan plan = byStockPlan(planId, ProductionPlanStatus.IN_PROGRESS);
+            plan.setProductTypeId(product.getId());
+            ProductionBatch output = batch(planId, "RESTOCK-" + suffix, "REGULAR");
+            output.setProductTypeId(product.getId());
+            rows.save(row(planId, output, 1, "restock-" + suffix, true, List.of()));
+        });
+        interimSettle.interimSettle(F, planId, OPERATOR);
+        String id = jdbc.queryForObject("SELECT id FROM finished_goods_batches WHERE production_plan_id = ?",
+                String.class, planId);
+        String normalStatus = inspectionRequired ? "PENDING_INSPECTION" : "AVAILABLE";
+        assertThat(finishedGoods.findById(id).orElseThrow().getStatus()).isEqualTo(normalStatus);
+        if (recalled) {
+            tx.executeWithoutResult(state -> {
+                finishedGoods.findById(id).orElseThrow().setStatus(FinishedGoodsBatch.Status.DEFECTIVE);
+                FinishedGoodsRecallFixture.linkFrozenStock(entityManager, F, id);
+            });
+        }
+
+        undoInterim.reverseInterimSettle(F, planId, null, OPERATOR);
+        FinishedGoodsBatch reversed = finishedGoods.findById(id).orElseThrow();
+        assertThat(reversed.getStatus()).isEqualTo("REVERSED");
+        assertThat(reversed.getProducedQuantity()).isZero();
+        interimSettle.interimSettle(F, planId, OPERATOR);
+
+        FinishedGoodsBatch restored = finishedGoods.findById(id).orElseThrow();
+        assertThat(restored.getStatus()).as("重做小结后同一成品 ID 的状态")
+                .isEqualTo(recalled ? "DEFECTIVE" : normalStatus);
+        assertThat(restored.getProducedQuantity()).isEqualByComparingTo("90");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM production_interim_settlement "
+                + "WHERE production_plan_id = ? AND deleted_at IS NULL", Integer.class, planId)).isEqualTo(1);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void reversingProductionSettlementRestoresDepletedFeedAndPreservesRecallIsolation(boolean recalled) {
+        Fixture f = fixture(false);
+        assertThat(jdbc.update("UPDATE finished_goods_batches SET produced_quantity = 20 "
+                + "WHERE factory_id = ? AND batch_number = ?", F, f.finishedNo())).isEqualTo(1);
+        settle(f, "recall-" + f.planId());
+        FinishedGoodsBatch consumed = finishedGoods.findByFactoryIdAndBatchNumber(F, f.finishedNo()).orElseThrow();
+        assertThat(consumed.getStatus()).isEqualTo("DEPLETED");
+        assertThat(consumed.getProducedQuantity()).isZero();
+        if (recalled) {
+            tx.executeWithoutResult(state -> FinishedGoodsRecallFixture.linkFrozenStock(entityManager, F, consumed.getId()));
+        }
+
+        reverseFinalStep(f);
+
+        FinishedGoodsBatch restored = finishedGoods.findById(consumed.getId()).orElseThrow();
+        assertThat(restored.getStatus()).as("结单撤回还量后的成品状态").isEqualTo(recalled ? "DEFECTIVE" : "AVAILABLE");
+        assertThat(restored.getProducedQuantity()).isEqualByComparingTo("20");
+        assertThat(jdbc.queryForObject("SELECT adjustment_quantity FROM finished_goods_adjustment_log "
+                        + "WHERE batch_id = ? AND reference_type = 'SETTLEMENT_REVERSAL'", BigDecimal.class, consumed.getId()))
+                .isEqualByComparingTo("20");
     }
 
     private ProductionPlan byStockPlan(String id, ProductionPlanStatus status) {

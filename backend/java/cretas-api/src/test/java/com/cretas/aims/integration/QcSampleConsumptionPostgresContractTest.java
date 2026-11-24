@@ -1,5 +1,7 @@
 package com.cretas.aims.integration;
 
+import com.cretas.aims.service.quality.FinishedGoodsRecallGuard;
+
 import com.cretas.aims.config.datasource.PrimaryDataSourceConfig;
 import com.cretas.aims.controller.QcSampleConsumptionController;
 import com.cretas.aims.dto.processentry.MaterializeContext;
@@ -147,7 +149,8 @@ class QcSampleConsumptionPostgresContractTest {
     @ImportAutoConfiguration(HibernateJpaAutoConfiguration.class)
     @org.springframework.transaction.annotation.EnableTransactionManagement(proxyTargetClass = true)
     @ComponentScan("com.cretas.aims.service.quality.sample")
-    @Import({PrimaryDataSourceConfig.class, QcSampleConsumptionController.class, GlobalExceptionHandler.class,
+    @Import({FinishedGoodsRecallGuard.class,
+            PrimaryDataSourceConfig.class, QcSampleConsumptionController.class, GlobalExceptionHandler.class,
             UnitContractServiceImpl.class, DisposalRecordService.class, DisposalCostAccountingService.class,
             QcReleaseService.class, SemiQcHoldLots.class,
             ProcessSheetServiceImpl.class, ClerkProcessEntryServiceImpl.class, QualityInspectionServiceImpl.class,
@@ -231,7 +234,8 @@ class QcSampleConsumptionPostgresContractTest {
                 + "factory_settings, disposal_records, material_batch_adjustments, finished_goods_adjustment_log, "
                 + "batch_lineage_edges, production_reports, user_module_access, raw_material_types, "
                 + "process_sheet_rows, process_sheet_row_change_log, production_plans, product_types, "
-                + "quality_inspections, production_alerts, wastage_reports, return_orders, return_order_items RESTART IDENTITY");
+                + "quality_inspections, production_alerts, wastage_reports, return_orders, return_order_items, "
+                + "recall_events, business_links RESTART IDENTITY");
         when(aggregateExclusions.forCurrentCaller(anyString(), anyString()))
                 .thenReturn(ProcessSecretAggregateExclusions.Scope.EMPTY);
         when(permissionService.roleHasConfiguredPermission(any(), any(), any())).thenReturn(true);
@@ -613,6 +617,52 @@ class QcSampleConsumptionPostgresContractTest {
         assertThat(service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR).status()).isEqualTo(Status.REVERSED);
         assertThat(goodsState("FG-SAMPLED")).isEqualTo("2.0000|0.0000|0.0000|" + expected);
         assertThat(finishedGoods.findAvailableBatches(FACTORY, "P1")).hasSize(failed ? 0 : 2);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"NONE", "DEPLETED", "DEFECTIVE"})
+    void finishedGoodsSampleReturnPostsMovementAndPreservesRecallIsolation(String recallState) {
+        String id = "FG-RECALL-SAMPLE";
+        goods(id, FACTORY, "2", "kg");
+        View sample = deductGoods("recall-sample", id, "2");
+        assertThat(goodsState(id)).endsWith("|DEPLETED");
+        boolean recalled = !"NONE".equals(recallState);
+        if (recalled) {
+            new TransactionTemplate(transactionManager).executeWithoutResult(state ->
+                    FinishedGoodsRecallFixture.linkFrozenStock(entityManager, FACTORY, id));
+            assertThat(outside.update("UPDATE finished_goods_batches SET status = ? WHERE id = ?", recallState, id))
+                    .isEqualTo(1);
+        }
+
+        assertThat(service.reverse(FACTORY, sample.id(), "样品退回", OPERATOR).status()).isEqualTo(Status.REVERSED);
+
+        assertThat(goodsState(id)).as("退样过账后的实物与状态")
+                .isEqualTo("2.0000|0.0000|0.0000|" + (recalled ? "DEFECTIVE" : "AVAILABLE"));
+        assertThat(outside.queryForList("SELECT movement_type FROM qc_sample_stock_movements ORDER BY id", String.class))
+                .containsExactly("QC_SAMPLE_CONSUMPTION", "QC_SAMPLE_CONSUMPTION_REVERSAL");
+        assertThat(finishedGoods.findAvailableBatches(FACTORY, "P1")).hasSize(recalled ? 0 : 1);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void pendingFinishedGoodsReleaseCannotReopenRecalledInventory(boolean recalled) {
+        String id = "FG-RECALL-PENDING";
+        goods(id, FACTORY, "2", "kg");
+        assertThat(outside.update("UPDATE finished_goods_batches SET status = 'PENDING_INSPECTION' WHERE id = ?", id))
+                .isEqualTo(1);
+        if (recalled) {
+            new TransactionTemplate(transactionManager).executeWithoutResult(state ->
+                    FinishedGoodsRecallFixture.linkFrozenStock(entityManager, FACTORY, id));
+        }
+        var command = new QcReleaseService.DecisionCommand(QcReleaseRecord.TargetType.FINISHED_GOODS, id,
+                "RELEASED", "出厂检验合格");
+        if (recalled) {
+            assertRejected("QC_RELEASE_NOT_PENDING", () -> releases.decide(FACTORY, command, OPERATOR, "质检"));
+        } else {
+            assertThat(releases.decide(FACTORY, command, OPERATOR, "质检").getDecision()).isEqualTo("RELEASED");
+        }
+        assertThat(goodsState(id)).endsWith(recalled ? "|PENDING_INSPECTION" : "|AVAILABLE");
+        assertThat(count("qc_release_records")).isEqualTo(recalled ? 0 : 1);
     }
 
     @ParameterizedTest

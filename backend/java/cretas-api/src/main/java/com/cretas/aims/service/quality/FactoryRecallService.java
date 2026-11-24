@@ -73,16 +73,16 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class FactoryRecallService {
 
-    private static final String EVENT_OWNER = "RECALL_EVENT";
-    private static final String BATCH_TARGET = "PRODUCTION_BATCH";
-    private static final String FINISHED_BATCH_TARGET = "FINISHED_GOODS_BATCH";
+    static final String EVENT_OWNER = "RECALL_EVENT";
+    static final String BATCH_TARGET = "PRODUCTION_BATCH";
+    static final String FINISHED_BATCH_TARGET = "FINISHED_GOODS_BATCH";
     private static final String DELIVERY_TARGET = "SALES_DELIVERY";
     private static final String RETURN_TARGET = "RETURN_ORDER";
     private static final String LINK_PRODUCE = "produce";
     private static final String LINK_SALE = "sale";
     private static final String FROZEN = "FROZEN";
     private static final String COMPLETED = "COMPLETED";
-    private static final String FREEZE_ACTION = "FREEZE_INVENTORY";
+    static final String FREEZE_ACTION = "FREEZE_INVENTORY";
     private static final String SCOPE_INCOMPLETE_WARNING =
             "召回范围不全。仅处理已确认的成品批次和出货记录，请核对其余去向并在结案时填写原因";
 
@@ -339,7 +339,7 @@ public class FactoryRecallService {
     private boolean requiresIsolation(FinishedGoodsBatch stock, boolean legacy) {
         boolean canRelease = FinishedGoodsBatch.Status.AVAILABLE.equals(stock.getStatus())
                 || FinishedGoodsBatch.Status.PENDING_INSPECTION.equals(stock.getStatus());
-        if (legacy) return canRelease && physicalQuantity(stock).signum() > 0;
+        if (legacy) return canRelease;
         // Stocktake can reopen depleted stock when it finds a positive balance.
         return canRelease || FinishedGoodsBatch.Status.DEPLETED.equals(stock.getStatus());
     }
@@ -771,7 +771,7 @@ public class FactoryRecallService {
                 .withHint("请重新打开召回预览，核对成品批次和出货记录后重试");
     }
 
-    private boolean strictSameNumber(String factoryId, ProductionBatch batch, FinishedGoodsBatch source) {
+    static boolean strictSameNumber(String factoryId, ProductionBatch batch, FinishedGoodsBatch source) {
         return source != null && Objects.equals(factoryId, source.getFactoryId())
                 && Objects.equals(batch.getProductTypeId(), source.getProductTypeId())
                 && (batch.getProductionPlanId() == null || Objects.equals(batch.getProductionPlanId(), source.getProductionPlanId()));
@@ -1193,11 +1193,8 @@ public class FactoryRecallService {
     }
 
     private List<RecallEvent> linkedEvents(String factoryId, String targetType, String targetId) {
-        return nullSafe(linkArrayService.getInboundLinks(factoryId, targetType, targetId)).stream()
-                .filter(link -> EVENT_OWNER.equals(link.getOwnerType()))
-                .map(BusinessLink::getOwnerId).map(this::parseLong)
-                .filter(Objects::nonNull).map(id -> recallEventRepository.findById(id).orElse(null))
-                .filter(Objects::nonNull).filter(event -> Objects.equals(factoryId, event.getFactoryId())).toList();
+        return FinishedGoodsRecallGuard.linkedEvents(recallEventRepository, factoryId,
+                nullSafe(linkArrayService.getInboundLinks(factoryId, targetType, targetId)));
     }
 
     private boolean hasBatchLink(String factoryId, RecallEvent event) {
@@ -1431,7 +1428,7 @@ public class FactoryRecallService {
                 .shipmentId(shipmentId).quantity(quantity).build();
     }
 
-    private Long parseLong(String value) {
+    static Long parseLong(String value) {
         try { return value == null ? null : Long.valueOf(value); } catch (NumberFormatException e) { return null; }
     }
 

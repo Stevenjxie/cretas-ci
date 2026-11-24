@@ -2,7 +2,9 @@ package com.cretas.aims.service.quality;
 
 import com.cretas.aims.dto.quality.FactoryRecallDTO;
 import com.cretas.aims.dto.traceability.TraceabilityDTO;
+import com.cretas.aims.entity.DisposalRecord;
 import com.cretas.aims.entity.ProductionBatch;
+import com.cretas.aims.entity.foodsafety.RecallEvent;
 import com.cretas.aims.entity.enums.ProductionBatchStatus;
 import com.cretas.aims.entity.enums.QualityStatus;
 import com.cretas.aims.entity.enums.SalesDeliveryStatus;
@@ -22,12 +24,21 @@ import com.cretas.aims.entity.sales.SalesDeliveryItemBatchAllocation;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.integration.DisposablePostgresTargetGuard;
 import com.cretas.aims.service.TraceabilityService;
+import com.cretas.aims.service.DisposalRecordService;
+import com.cretas.aims.service.PermissionService;
 import com.cretas.aims.service.finance.AccountingPeriodService;
 import com.cretas.aims.service.finance.ArApService;
+import com.cretas.aims.service.finance.DisposalCostAccountingService;
+import com.cretas.aims.service.voucher.VoucherService;
 import com.cretas.aims.service.impl.LinkArrayServiceImpl;
 import com.cretas.aims.service.inventory.impl.ReturnOrderServiceImpl;
+import com.cretas.aims.service.inventory.impl.FinishedGoodsFeedServiceImpl;
+import com.cretas.aims.service.processentry.IntermediateOwnershipGuard;
+import com.cretas.aims.service.sales.FinishedGoodsBatchSaleabilityGuard;
 import com.cretas.aims.service.unit.UnitContractService;
 import com.cretas.aims.service.unit.impl.UnitContractServiceImpl;
+import com.cretas.aims.service.wip.ProductFamilyResolver;
+import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import org.junit.jupiter.api.AfterAll;
@@ -36,6 +47,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -83,7 +95,9 @@ import static org.mockito.Mockito.when;
         "management.endpoint.health.validate-group-membership=false"
 })
 @Import({LinkArrayServiceImpl.class, ReturnOrderServiceImpl.class, FactoryRecallFollowUpService.class,
-        QualityDispositionInventoryService.class})
+        QualityDispositionInventoryService.class, FinishedGoodsRecallGuard.class,
+        FinishedGoodsFeedServiceImpl.class, IntermediateOwnershipGuard.class,
+        DisposalRecordService.class, DisposalCostAccountingService.class})
 @EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
 class FactoryRecallLineageWritePostgresContractTest {
     private static final String FACTORY = "QA-RECALL-WRITE";
@@ -95,9 +109,15 @@ class FactoryRecallLineageWritePostgresContractTest {
     @MockBean private UnitContractService units;
     @MockBean private AccountingPeriodService periods;
     @MockBean private ArApService arAp;
+    @MockBean private VoucherService vouchers;
+    @MockBean private ProductFamilyResolver productFamilies;
+    @MockBean private PermissionService permissions;
     @Autowired private FactoryRecallService recall;
     @Autowired private FactoryRecallFollowUpService followUp;
     @Autowired private QualityDispositionInventoryService disposition;
+    @Autowired private FinishedGoodsFeedServiceImpl feed;
+    @Autowired private DisposalRecordService disposals;
+    @Autowired private FinishedGoodsBatchRepository finishedGoods;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private EntityManager em;
     @Autowired private PlatformTransactionManager transactionManager;
@@ -228,6 +248,168 @@ class FactoryRecallLineageWritePostgresContractTest {
         assertThat(returns).filteredOn(order -> lateReturn.getId().equals(order.getReturnOrderId())).singleElement()
                 .satisfies(order -> assertThat(order.getQuantity()).isEqualByComparingTo(BigDecimal.ONE));
         assertThat(linkTargets(eventId, "SALES_DELIVERY")).containsExactly(originalSale);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false,NONE", "true,NONE", "false,FROZEN", "true,FROZEN",
+            "false,HISTORICAL", "true,COMPLETED", "true,DELETED_LINK", "true,DELETED_EVENT"})
+    void bothFeedReversalsRestoreQuantityAndRespectSameNumberRecall(boolean settlement, String recallState) {
+        String number = "RESTORE-" + settlement + "-" + recallState;
+        String id = number + "-stock";
+        String sale = number + "-sale";
+        String sku = number + "-sku";
+        var batchId = tx(() -> {
+            var batch = production(number, sku, "kg");
+            stock(id, number, FACTORY, sku, "kg", "2");
+            var order = orderLine(sale, sku, "kg");
+            shipmentLine(delivery(sale, order, "SHIPMENT"), order, id, number, "kg", "2");
+            return batch.getId();
+        });
+        var shipment = TraceabilityDTO.ShipmentInfo.builder().shipmentNumber(sale).quantity(2d).unit("kg").build();
+        when(traceability.getFullTrace(FACTORY, number)).thenReturn(
+                TraceabilityDTO.FullTraceResponse.builder().shipments(List.of(shipment)).build());
+        BigDecimal used = feed.consumeForFeedStrict(FACTORY, IntermediateOwnershipGuard.Owner.COMPANY,
+                number, new BigDecimal("8"), "kg");
+        assertThat(used).isEqualByComparingTo("8");
+        assertThat(stockStatus(id)).isEqualTo("DEPLETED");
+        if (!"NONE".equals(recallState)) {
+            long eventId = recall.create(FACTORY, batchId, "耗尽后发起同号召回", 7L).getId();
+            assertThat(stockStatus(id)).isEqualTo("DEPLETED");
+            if ("HISTORICAL".equals(recallState)) {
+                assertThat(jdbc.update("UPDATE recall_actions SET execution_notes = (execution_notes::jsonb - 'scope')::text "
+                        + "WHERE recall_event_id = ?", eventId)).isEqualTo(1);
+            } else if ("COMPLETED".equals(recallState)) {
+                recall.customerAck(FACTORY, eventId, sale, "客户确认", 7L);
+                var returned = recall.createReturn(FACTORY, eventId, sale, new BigDecimal("2"), "客户退货", 7L);
+                recordCompletedReceipt(returned.getId(), id, "kg", sku);
+                assertThat(recall.close(FACTORY, eventId, "召回结案", 7L).getStatus()).isEqualTo("COMPLETED");
+            } else if ("DELETED_LINK".equals(recallState)) {
+                assertThat(jdbc.update("UPDATE business_links SET deleted_at = now() "
+                                + "WHERE factory_id = ? AND owner_id = ? AND target_type = 'PRODUCTION_BATCH'",
+                        FACTORY, String.valueOf(eventId))).isEqualTo(1);
+            } else if ("DELETED_EVENT".equals(recallState)) {
+                assertThat(jdbc.update("UPDATE recall_events SET deleted_at = now() WHERE id = ?", eventId)).isEqualTo(1);
+            }
+        }
+        if (settlement) {
+            feed.restoreForSettlementReversal(FACTORY, number, used, 7L);
+        } else {
+            feed.restoreForFeed(FACTORY, number, used, 7L);
+        }
+        boolean isolated = List.of("FROZEN", "COMPLETED", "HISTORICAL").contains(recallState);
+        assertThat(stockStatus(id)).as("同号召回还量后的库存状态")
+                .isEqualTo(isolated ? "DEFECTIVE" : "AVAILABLE");
+        assertRestored(id, settlement ? "SETTLEMENT_REVERSAL" : "INTERIM_SETTLE_REVERSAL", "8", "10");
+        assertThat(finishedGoods.findAvailableBatches(FACTORY, sku)).hasSize(isolated ? 0 : 1);
+    }
+
+    @Test
+    void unshippedLineageStockAtZeroWhenFrozenIsStillIsolatedAfterFeedReturn() {
+        Fixture f = twoLots("ZERO-AT-FREEZE");
+        tx(() -> {
+            // The first output is still sold. The second was never sold and can be fully consumed as feed.
+            jdbc.update("DELETE FROM sales_delivery_item_batch_allocations WHERE finished_goods_batch_id = ?", f.second());
+            jdbc.update("DELETE FROM sales_delivery_items WHERE finished_goods_batch_id = ?", f.second());
+            em.find(FinishedGoodsBatch.class, f.second()).setShippedQuantity(BigDecimal.ZERO);
+            return null;
+        });
+        BigDecimal used = feed.consumeForFeedStrict(FACTORY, IntermediateOwnershipGuard.Owner.COMPANY,
+                f.secondNumber(), BigDecimal.TEN, "g");
+        assertThat(finishedGoods.findById(f.second()).orElseThrow().getProducedQuantity()).isZero();
+        long eventId = recall.create(FACTORY, f.batchId(), "另一产出已销售", 7L).getId();
+        assertThat(linkTargets(eventId, "FINISHED_GOODS_BATCH")).contains(f.second());
+        assertThat(stockStatus(f.second())).isEqualTo("DEFECTIVE");
+
+        feed.restoreForSettlementReversal(FACTORY, f.secondNumber(), used, 7L);
+
+        assertThat(stockStatus(f.second())).isEqualTo("DEFECTIVE");
+        assertRestored(f.second(), "SETTLEMENT_REVERSAL", "10", "10");
+        assertThat(finishedGoods.findAvailableBatches(FACTORY, f.sku())).isEmpty();
+    }
+
+    @Test
+    void scrappedTransferChildStaysIsolatedWhenFeedReturnsAndCannotShip() {
+        Fixture f = transferFixture("TRANSFER-SCRAP", false);
+        BigDecimal used = feed.consumeForFeedStrict(FACTORY, IntermediateOwnershipGuard.Owner.COMPANY,
+                f.secondNumber(), new BigDecimal("3"), "kg");
+        long eventId = recall.create(FACTORY, f.batchId(), "调拨子批已销售", 7L).getId();
+        assertThat(linkTargets(eventId, "FINISHED_GOODS_BATCH")).containsExactlyInAnyOrder(f.first(), f.second());
+        assertThat(stockStatus(f.second())).isEqualTo("DEFECTIVE");
+        tx(() -> {
+            em.find(FinishedGoodsBatch.class, f.second()).setUnitCost(BigDecimal.ONE);
+            return null;
+        });
+        var record = new DisposalRecord();
+        record.setFactoryId(FACTORY);
+        record.setFinishedGoodsBatchId(f.second());
+        record.setDisposalType("SCRAP");
+        record.setDisposalQuantity(new BigDecimal("5"));
+        when(permissions.roleHasConfiguredPermission(FACTORY, "finance_manager", PermissionService.DISPOSAL_APPROVE_PERMISSION))
+                .thenReturn(true);
+        long disposalId = disposals.createDisposalRecord(record).getId();
+        assertThat(disposals.approveDisposal(FACTORY, disposalId, 7, "财务", "finance_manager").getStatus())
+                .isEqualTo("APPROVED");
+        assertThat(stockStatus(f.second())).isEqualTo("DEPLETED");
+        assertRestored(f.second(), "SCRAP", "-5", "2");
+
+        feed.restoreForFeed(FACTORY, f.secondNumber(), used, 7L);
+
+        assertThat(stockStatus(f.second())).as("报损耗尽的召回子批还量后仍隔离").isEqualTo("DEFECTIVE");
+        assertRestored(f.second(), "INTERIM_SETTLE_REVERSAL", "3", "5");
+        assertThat(finishedGoods.findAvailableBatches(FACTORY, f.sku())).isEmpty();
+        assertThat(conflict(() -> FinishedGoodsBatchSaleabilityGuard.assertSaleable(
+                finishedGoods.findById(f.second()).orElseThrow(), f.second())))
+                .isEqualTo("FINISHED_GOODS_BATCH_NOT_SALEABLE");
+        assertThat(linkTargets(eventId, "SALES_DELIVERY")).containsExactly(f.delivery());
+    }
+
+    private void assertRestored(String id, String referenceType, String quantity, String produced) {
+        assertThat(finishedGoods.findById(id).orElseThrow().getProducedQuantity()).isEqualByComparingTo(produced);
+        assertThat(jdbc.queryForObject("SELECT adjustment_quantity FROM finished_goods_adjustment_log "
+                + "WHERE factory_id = ? AND batch_id = ? AND reference_type = ?", BigDecimal.class, FACTORY, id, referenceType))
+                .isEqualByComparingTo(quantity);
+    }
+
+    @Test
+    void foreignRecallCannotPreventRestorationOfLocalBatchWithTheSameNumber() {
+        String id = "tenant-local-stock";
+        String number = "TENANT-SAME";
+        String sku = "SKU-TENANT-SAME";
+        tx(() -> {
+            stock(id, number, FACTORY, sku, "kg", "0");
+            stock("tenant-foreign-stock", number, OTHER, sku, "kg", "0");
+            production(number, sku, "kg");
+            return null;
+        });
+        BigDecimal used = feed.consumeForFeedStrict(FACTORY, IntermediateOwnershipGuard.Owner.COMPANY,
+                number, BigDecimal.TEN, "kg");
+        assertThat(stockStatus(id)).isEqualTo("DEPLETED");
+        tx(() -> {
+            var foreign = RecallEvent.builder().factoryId(OTHER).eventCode("FOREIGN-SAME-NUMBER")
+                    .triggerReason("其他工厂召回").affectedProductCategory(sku)
+                    .triggerTime(SHIPPED_AT).triggeredByUserId(7L).status("FROZEN").build();
+            em.persist(foreign);
+            // A malformed tenant-local link to a foreign owner must also be ignored.
+            em.persist(recallLink(FACTORY, foreign.getId(), id));
+            em.persist(recallLink(OTHER, foreign.getId(), "tenant-foreign-stock"));
+            return null;
+        });
+
+        feed.restoreForFeed(FACTORY, number, used, 7L);
+
+        assertThat(stockStatus(id)).isEqualTo("AVAILABLE");
+        assertRestored(id, "INTERIM_SETTLE_REVERSAL", "10", "10");
+    }
+
+    private static com.cretas.aims.entity.common.BusinessLink recallLink(String factory, Long event, String batch) {
+        var link = new com.cretas.aims.entity.common.BusinessLink();
+        link.setFactoryId(factory);
+        link.setOwnerType("RECALL_EVENT");
+        link.setOwnerId(event.toString());
+        link.setLinkType("produce");
+        link.setTargetType("FINISHED_GOODS_BATCH");
+        link.setTargetId(batch);
+        return link;
     }
 
     @Test

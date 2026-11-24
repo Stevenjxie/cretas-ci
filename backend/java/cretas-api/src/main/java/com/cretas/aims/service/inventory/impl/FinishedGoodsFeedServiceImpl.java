@@ -20,6 +20,7 @@ import com.cretas.aims.service.inventory.FeedUnitConverter;
 import com.cretas.aims.service.inventory.FinishedGoodsFeedService;
 import com.cretas.aims.service.processentry.IntermediateOwnershipGuard;
 import com.cretas.aims.service.processentry.IntermediateOwnershipGuard.Owner;
+import com.cretas.aims.service.quality.FinishedGoodsRecallGuard;
 import com.cretas.aims.service.wip.ProductFamilyResolver;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -44,6 +45,9 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class FinishedGoodsFeedServiceImpl implements FinishedGoodsFeedService {
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private FinishedGoodsRecallGuard finishedGoodsRecallGuard;
 
     private final FinishedGoodsBatchRepository finishedGoodsBatchRepository;
     /** 产品族自动识别 (以原料为主) — FG 防呆过滤的"同族"信号来源, 与 SFI 过滤共用同一识别器。 */
@@ -598,7 +602,8 @@ public class FinishedGoodsFeedServiceImpl implements FinishedGoodsFeedService {
         boolean revivable = FinishedGoodsBatch.Status.DEPLETED.equals(fg.getStatus())
                 || (mayReviveReversed && FinishedGoodsBatch.Status.REVERSED.equals(fg.getStatus()));
         if (!fg.isDepleted() && revivable) {
-            fg.setStatus(FinishedGoodsBatch.Status.AVAILABLE);
+            fg.setStatus(finishedGoodsRecallGuard.hasRecallRecord(fg)
+                    ? FinishedGoodsBatch.Status.DEFECTIVE : FinishedGoodsBatch.Status.AVAILABLE);
         }
         finishedGoodsBatchRepository.save(fg);
         log.info("[fg-feed-restore] {} FG 投料还回: factory={}, batchNo={}, qty={}, before={}, after={}, status={}",

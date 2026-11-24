@@ -148,6 +148,8 @@ class QcFailedPendingQuarantineContractTest {
         void wire() {
             releaseService = new QcReleaseService(semiRepo, materialBatchRepo, finishedGoodsBatchRepository,
                     productTypeRepo, recordRepo);
+            org.springframework.test.util.ReflectionTestUtils.setField(releaseService, "finishedGoodsRecallGuard",
+                    org.mockito.Mockito.mock(com.cretas.aims.service.quality.FinishedGoodsRecallGuard.class));
             releaseService.setProductionBatchRepo(productionBatchRepository);
             pending = fg("PEND", FinishedGoodsBatch.Status.PENDING_INSPECTION);
             when(finishedGoodsBatchRepository.findByIdAndFactoryIdForUpdate("PEND", FACTORY))

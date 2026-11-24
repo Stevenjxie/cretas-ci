@@ -1,5 +1,7 @@
 package com.cretas.aims.integration;
 
+import com.cretas.aims.service.quality.FinishedGoodsRecallGuard;
+
 import com.cretas.aims.entity.MaterialBatch;
 import com.cretas.aims.entity.RawMaterialType;
 import com.cretas.aims.entity.enums.MaterialBatchStatus;
@@ -80,7 +82,8 @@ class QcReleaseRawMaterialPostgresContractTest {
     @EntityScan("com.cretas.aims.entity")
     @EnableJpaRepositories("com.cretas.aims.repository")
     // 纪律排查 A3: 原料放行必须写放行台账 (缺了 fail-closed), 上下文里要有真守卫 + 真策略 + 真阈值解析
-    @Import({QcReleaseService.class, ReleasedEvents.class,
+    @Import({FinishedGoodsRecallGuard.class,
+            QcReleaseService.class, ReleasedEvents.class,
             com.cretas.aims.service.discipline.MaterialBatchReleaseGuard.class,
             com.cretas.aims.service.discipline.FactoryDisciplinePolicy.class,
             com.cretas.aims.service.canvas.impl.ThresholdResolverServiceImpl.class})

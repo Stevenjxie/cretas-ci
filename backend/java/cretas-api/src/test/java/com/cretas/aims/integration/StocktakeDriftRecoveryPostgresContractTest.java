@@ -1,5 +1,7 @@
 package com.cretas.aims.integration;
 
+import com.cretas.aims.service.quality.FinishedGoodsRecallGuard;
+
 import com.cretas.aims.dto.factory.StocktakeDTO;
 import com.cretas.aims.dto.factory.CreateStocktakeRequest;
 import com.cretas.aims.dto.factory.StocktakeImportRowDTO;
@@ -7,9 +9,11 @@ import com.cretas.aims.dto.factory.StocktakeBulkImportPreviewDTO;
 import com.cretas.aims.dto.factory.StocktakeCancelRequest;
 import com.cretas.aims.dto.factory.StocktakeRecountRequest;
 import com.cretas.aims.entity.MaterialBatch;
+import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.enums.MaterialBatchStatus;
 import com.cretas.aims.entity.factory.FactoryStocktake;
 import com.cretas.aims.entity.factory.FactoryStocktakeItem;
+import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.factory.FactoryStocktakeRepository;
 import com.cretas.aims.repository.MaterialBatchRepository;
@@ -29,6 +33,8 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
@@ -81,7 +87,8 @@ import static org.mockito.Mockito.verifyNoInteractions;
 })
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @EnabledIfEnvironmentVariable(named = "CRETAS_WORKFLOW_PG_VERIFY", matches = "true")
-@Import({FactoryStocktakeServiceImpl.class, StocktakeBulkImportServiceImpl.class, ExcelUtil.class})
+@Import({FinishedGoodsRecallGuard.class,
+        FactoryStocktakeServiceImpl.class, StocktakeBulkImportServiceImpl.class, ExcelUtil.class})
 class StocktakeDriftRecoveryPostgresContractTest {
 
     private static final String FACTORY = "S307-PG";
@@ -488,6 +495,63 @@ class StocktakeDriftRecoveryPostgresContractTest {
         } finally {
             executor.shutdownNow();
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void finishedGoodsGainPostsQuantityAndPreservesRecallIsolation(boolean recalled) {
+        seedParentFixture();
+        var product = new ProductType();
+        product.setFactoryId(FACTORY);
+        product.setCode("STOCKTAKE-FG");
+        product.setName("盘盈成品");
+        product.setUnit("盒");
+        entityManager.persist(product);
+        var batch = new FinishedGoodsBatch();
+        batch.setFactoryId(FACTORY);
+        batch.setBatchNumber("STOCKTAKE-FG");
+        batch.setWarehouseId(WAREHOUSE);
+        batch.setProductTypeId(product.getId());
+        batch.setProducedQuantity(BigDecimal.ZERO);
+        batch.setUnit("盒");
+        batch.setStatus(FinishedGoodsBatch.Status.DEPLETED);
+        entityManager.persist(batch);
+        if (recalled) {
+            FinishedGoodsRecallFixture.linkFrozenStock(entityManager, FACTORY, batch.getId());
+        }
+        var stocktake = new FactoryStocktake();
+        stocktake.setFactoryId(FACTORY);
+        stocktake.setStocktakeNo("STOCKTAKE-FG");
+        stocktake.setWarehouseId(WAREHOUSE);
+        stocktake.setPeriodMonth("2026-11");
+        stocktake.setInventoryScope(FactoryStocktake.InventoryScope.FINISHED_GOODS);
+        stocktake.setStatus(FactoryStocktake.Status.APPROVED);
+        stocktake.setInitiatedBy(6000L);
+        stocktake.setInitiatedAt(LocalDateTime.now());
+        var item = new FactoryStocktakeItem();
+        item.setStocktake(stocktake);
+        item.setFinishedGoodsBatchId(batch.getId());
+        item.setProductTypeId(product.getId());
+        item.setQuantityUnit("盒");
+        item.setSystemQty(BigDecimal.ZERO);
+        item.setActualQty(new BigDecimal("3"));
+        stocktake.setItems(List.of(item));
+        entityManager.persist(stocktake);
+        entityManager.flush();
+        entityManager.clear();
+
+        stocktakeService.apply(stocktake.getId(), FACTORY, 7000L);
+
+        entityManager.flush();
+        entityManager.clear();
+        FinishedGoodsBatch posted = entityManager.find(FinishedGoodsBatch.class, batch.getId());
+        assertThat(posted.getStatus()).as("盘盈后成品状态").isEqualTo(recalled ? "DEFECTIVE" : "AVAILABLE");
+        assertThat(posted.getProducedQuantity()).isEqualByComparingTo("3");
+        assertThat(entityManager.find(FactoryStocktake.class, stocktake.getId()).getStatus())
+                .isEqualTo(FactoryStocktake.Status.APPLIED);
+        assertThat(entityManager.createNativeQuery("SELECT adjustment_quantity FROM finished_goods_adjustment_log "
+                        + "WHERE batch_id = :id AND reference_type = 'STOCKTAKE'", BigDecimal.class)
+                .setParameter("id", batch.getId()).getSingleResult()).isEqualTo(new BigDecimal("3.0000"));
     }
 
     private Fixture persistFixture(String stocktakeNo, BigDecimal systemQty,

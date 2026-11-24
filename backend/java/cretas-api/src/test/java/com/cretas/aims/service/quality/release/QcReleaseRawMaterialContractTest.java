@@ -73,6 +73,8 @@ class QcReleaseRawMaterialContractTest {
     @BeforeEach
     void setUp() {
         service = new QcReleaseService(semiRepo, materialBatchRepo, fgRepo, productTypeRepo, recordRepo);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "finishedGoodsRecallGuard",
+                org.mockito.Mockito.mock(com.cretas.aims.service.quality.FinishedGoodsRecallGuard.class));
         service.setRawMaterialTypeRepo(rawTypeRepo);
         service.setEventPublisher(publisher);
         // 纪律排查 A3: 原料放行同样写放行台账 (未装配时原料放行 fail-closed)

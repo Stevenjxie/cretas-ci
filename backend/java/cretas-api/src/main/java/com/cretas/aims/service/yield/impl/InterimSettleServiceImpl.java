@@ -46,6 +46,7 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -76,6 +77,12 @@ import java.util.Set;
 @Service
 @RequiredArgsConstructor
 public class InterimSettleServiceImpl implements InterimSettleService {
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.service.quality.FinishedGoodsRecallGuard finishedGoodsRecallGuard;
+
+    @jakarta.persistence.PersistenceContext
+    private jakarta.persistence.EntityManager entityManager;
 
     private final ProductionPlanRepository planRepository;
     private final ProcessSheetRowRepository rowRepository;
@@ -535,6 +542,7 @@ public class InterimSettleServiceImpl implements InterimSettleService {
                 }
             }
         }
+        lockReversedFinishedGoods(plan, sessionSeq, finishedByProduct.keySet());
         // 每个 productType 一个 FG 批次, 一次性入库聚合全量 + 加权成本。
         for (Map.Entry<String, FinishedAgg> e : finishedByProduct.entrySet()) {
             String productTypeId = e.getKey();
@@ -621,6 +629,22 @@ public class InterimSettleServiceImpl implements InterimSettleService {
     // FG creation (no settlement dependency) — mirror createFinishedGoodsFromReceipt :2777-2832
     // ─────────────────────────────────────────────────────────────
 
+    private void lockReversedFinishedGoods(ProductionPlan plan, int sessionSeq, Set<String> productTypeIds) {
+        List<String> batchNumbers = productTypeIds.stream()
+                .filter(id -> id != null && !id.isBlank())
+                .map(id -> finishedGoodsBatchNumber(plan, sessionSeq, id))
+                .distinct()
+                .toList();
+        if (batchNumbers.isEmpty()) {
+            return;
+        }
+        // 复用召回的成品 ID 锁序。取锁时刷新，等待期间其他事务可能已经重建了这行。
+        finishedGoodsBatchRepository.findByFactoryIdAndBatchNumberInForHold(plan.getFactoryId(), batchNumbers).stream()
+                .filter(batch -> FinishedGoodsBatch.Status.REVERSED.equals(batch.getStatus()))
+                .sorted(Comparator.comparing(FinishedGoodsBatch::getId))
+                .forEach(batch -> entityManager.refresh(batch, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE));
+    }
+
     private FinishedGoodsBatch createFinishedGoodsForInterim(ProductionPlan plan, String productTypeId,
                                                              BigDecimal qty, String unit, int sessionSeq,
                                                              Long userId, BigDecimal unitCost,
@@ -641,7 +665,8 @@ public class InterimSettleServiceImpl implements InterimSettleService {
             //   不硬删批次行), 并硬删小结记录释放 session_seq。重新小结复用同 seq → 生成同 batchNumber。
             //   旧代码 findByFactoryIdAndBatchNumber 无状态过滤命中 REVERSED 尸体 → orElseGet 不触发 →
             //   数量不入 (但下方 summary.finishedQuantity 仍累加) → 假报产量, FG 实为 0/REVERSED → 发货无货。
-            //   此处显式"复活": 把尸体重置为本次小结的真实产量 + AVAILABLE + 可售。REVERSED 尸体必然
+            //   此处恢复本次小结的真实产量。REVERSED 库存通常可恢复到质检判定的状态；召回批仍隔离。
+            //   REVERSED 库存必然
             //   shipped/reserved/produced 皆 0 (reverseInterimCreate 的下游守卫: 已发货/预留即 loud-fail
             //   不会置 REVERSED), 故重置安全。复活后的批次进本次 summary.reversalDetail.fgCreated →
             //   未来可再次撤销 (可逆性保持)。
@@ -653,9 +678,19 @@ public class InterimSettleServiceImpl implements InterimSettleService {
             //   H2/Hibernate 恰好返回引用相等的 String (或 intern), 故 #1202 的纯 mock 单测 (用 intern 常量
             //   setStatus) + 集成测试都照不出 = test-vs-reality gap。必须用值相等 .equals(), 禁止 String ==。
             if (FinishedGoodsBatch.Status.REVERSED.equals(batch.getStatus())) {
+                if (entityManager.getLockMode(batch) != jakarta.persistence.LockModeType.PESSIMISTIC_WRITE) {
+                    // A row committed after the initial candidate read still needs the lock.
+                    entityManager.refresh(batch, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+                    if (!FinishedGoodsBatch.Status.REVERSED.equals(batch.getStatus())) {
+                        return batch;
+                    }
+                }
                 ProductType productType = productTypeRepository
                         .findByIdAndFactoryId(productTypeId, plan.getFactoryId()).orElse(null);
                 populateInterimFinishedGoods(batch, plan, productType, productTypeId, qty, unit, userId, unitCost);
+                if (finishedGoodsRecallGuard.hasRecallRecord(batch)) {
+                    batch.setStatus(FinishedGoodsBatch.Status.DEFECTIVE);
+                }
                 batch.setRemark("库存生产小结第 " + sessionSeq + " 次入库(撤销后重做): " + plan.getPlanNumber());
                 FinishedGoodsBatch revived = finishedGoodsBatchRepository.save(batch);
                 recordInterimFinishedLineage(revived, qty, userId, "INTERIM_SETTLE_REVIVED", contributors);

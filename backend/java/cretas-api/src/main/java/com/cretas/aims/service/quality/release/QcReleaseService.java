@@ -14,6 +14,7 @@ import com.cretas.aims.repository.RawMaterialTypeRepository;
 import com.cretas.aims.repository.SemiFinishedInventoryRepository;
 import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
 import com.cretas.aims.repository.quality.QcReleaseRecordRepository;
+import com.cretas.aims.service.quality.FinishedGoodsRecallGuard;
 import com.cretas.aims.service.quality.QualityDispositionInventoryService;
 import com.cretas.aims.service.quality.QualityDispositionInventoryService.FlipDecision;
 import lombok.RequiredArgsConstructor;
@@ -58,6 +59,9 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class QcReleaseService {
+
+    @Autowired
+    private FinishedGoodsRecallGuard finishedGoodsRecallGuard;
 
     public static final String CODE_NOT_PENDING = "QC_RELEASE_NOT_PENDING";
     public static final String CODE_BLOCKED_BY_CCP = "QC_RELEASE_BLOCKED_BY_CCP_DEVIATION";
@@ -322,7 +326,8 @@ public class QcReleaseService {
             case QcReleaseRecord.TargetType.FINISHED_GOODS -> {
                 FinishedGoodsBatch f = finishedGoodsRepo.findByIdAndFactoryIdForUpdate(cmd.targetId(), factoryId)
                         .orElseThrow(() -> notFound("成品批次"));
-                if (!FinishedGoodsBatch.Status.PENDING_INSPECTION.equals(f.getStatus())) {
+                if (!FinishedGoodsBatch.Status.PENDING_INSPECTION.equals(f.getStatus())
+                        || (release && finishedGoodsRecallGuard.hasRecallRecord(f))) {
                     throw notPending("成品批次 " + f.getBatchNumber());
                 }
                 if (release) {

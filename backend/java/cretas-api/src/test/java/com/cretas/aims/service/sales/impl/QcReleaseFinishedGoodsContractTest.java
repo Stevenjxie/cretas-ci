@@ -93,6 +93,8 @@ class QcReleaseFinishedGoodsContractTest {
         when(recordRepo.save(any(QcReleaseRecord.class))).thenAnswer(inv -> inv.getArgument(0));
         releaseService = new QcReleaseService(semiRepo, materialBatchRepo, finishedGoodsBatchRepository,
                 productTypeRepository, recordRepo);
+        org.springframework.test.util.ReflectionTestUtils.setField(releaseService, "finishedGoodsRecallGuard",
+                org.mockito.Mockito.mock(com.cretas.aims.service.quality.FinishedGoodsRecallGuard.class));
         salesService = new SalesServiceImpl(null, null, null, finishedGoodsBatchRepository,
                 null, null, null, null);
         ReflectionTestUtils.setField(salesService, "warehouseResolver", warehouseResolver);
