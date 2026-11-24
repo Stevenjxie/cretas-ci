@@ -120,11 +120,11 @@ class AnswerBlocks:
         return {"value": float(value * 100 if percent else value),
                 "display": self.format(value * 100 if percent else value, "")}
 
-    def grouped(self, label, group, values, *, time_series, shares=None, counts=None):
+    def grouped(self, label, group, values, *, time_series, shares=None, counts=None, force_table=False):
         leader = max(values, key=values.get)
         value = self.format(values[leader])
         heading = conclusion(self.words["top"].format(label=leader, value=value), value)
-        if len(values) == 1:
+        if len(values) == 1 and not force_table:
             item = {"type": "metrics", "items": [self.metric(leader, values[leader])]}
             if counts:
                 item["items"][0]["context"] = f"{self.words['days']}: {counts[leader]}"
@@ -188,10 +188,11 @@ def missing_field_blocks(missing, question, fields, locale, *, metric=None, has_
     return AnswerBlocks.payload(conclusion(text), items)
 
 
-async def cached_upload_answer(scope, question, upload_id, data_version, field_meta, generate):
+async def cached_upload_answer(scope, question, upload_id, data_version, field_meta, generate, *, version=None):
     """Version only the deterministic response cache, leaving text caches readable."""
     key = result_key(scope, "chat-upload-direct", (upload_id, data_version, field_meta),
-                     prompt_version=f"blocks-{SCHEMA}-full-table", model_version="deterministic-v5", question=question)
+                     prompt_version=f"blocks-{SCHEMA}-full-table",
+                     model_version=version or "deterministic-v5", question=question)
 
     async def compute():
         outcome = generate()

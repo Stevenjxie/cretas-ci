@@ -36,12 +36,13 @@ def source_rows():
     return rows
 
 
-async def post(monkeypatch, question, rows, *, cache=None, **options):
+async def post(monkeypatch, question, rows, *, cache=None, field_overrides=None, **options):
     cache = cache if cache is not None else MemoryCache()
     monkeypatch.setattr("common.smartbi_analysis_cache.get_cache", lambda: cache)
     monkeypatch.setattr("tests.test_weimei_retest_r4.FACTORY", "F006")
     monkeypatch.setattr("smartbi.services.template_rag.cosine_topk", AsyncMock(return_value=[]))
-    return await ask(monkeypatch, question, {UPLOAD: (rows, fields(rows))}, sheet_id=str(UPLOAD), post=True, **options)
+    metadata = [(field_overrides or {}).get(field[0], field) for field in fields(rows)]
+    return await ask(monkeypatch, question, {UPLOAD: (rows, metadata)}, sheet_id=str(UPLOAD), post=True, **options)
 
 
 def assert_complete(events, done):
@@ -224,10 +225,7 @@ SHIPMENT_ROWS = [
     ("en-US", "What is the total «Shipment Quantity» for product B?"),
     ("it-IT", "Qual è il totale di «Shipment Quantity» per il prodotto B?"),
     ("en-US", "Sum Shipment Quantity for B."),
-    ("en-US", "Sum «Shipment Quantity» by «Part ID», shipped to Rome."),
     ("zh-CN", "B 的「Shipment Quantity」合计是多少？"),
-    ("zh-CN", "按「Part ID」汇总「Shipment Quantity」，限冷链订单。"),
-    ("it-IT", "Somma «Shipment Quantity» per «Part ID» con consegna a Roma."),
     ("en-US", "Sum «Shipment Quantity» for November 2026."),
 ])
 async def test_scoped_questions_use_the_existing_plan(monkeypatch, locale, question):
@@ -242,6 +240,25 @@ async def test_scoped_questions_use_the_existing_plan(monkeypatch, locale, quest
     assert "".join(text for event, text in events if event == "chunk") == done["answer"]
     assert done.get("source") != "upload_daily_rollup" and planner and prompts
     assert "30.00" not in done["answer"] and "30,00" not in done["answer"]
+
+
+@pytest.mark.parametrize("locale,question,condition", [
+    ("en-US", "Sum «Shipment Quantity» by «Part ID», shipped to Rome.", "shipped to Rome"),
+    ("zh-CN", "按「Part ID」汇总「Shipment Quantity」，限冷链订单。", "限冷链订单"),
+    ("it-IT", "Somma «Shipment Quantity» per «Part ID» con consegna a Roma.", "con consegna a Roma"),
+])
+async def test_grouped_totals_refuse_unresolved_scope(monkeypatch, locale, question, condition):
+    unrelated_plan = {
+        "intent": "compute", "filters": [{"col": "Part ID", "op": "==", "value": "B"}],
+        "metrics": [{"name": "Shipment Quantity", "func": "sum", "col": "Shipment Quantity"}],
+    }
+    events, done, prompts, planner = await post(
+        monkeypatch, question, SHIPMENT_ROWS[:6], locale=locale, plans=[unrelated_plan],
+    )
+    assert_complete(events, done)
+    assert done["source"] == "upload_daily_rollup" and not prompts and not planner
+    assert condition in done["answer"] and not done["charts"] and not done.get("blocks")
+    assert not any(value in done["answer"] for value in ("30.00", "30,00", "9.00", "9,00"))
 
 
 @pytest.mark.parametrize("locale,total_question,group_question", [

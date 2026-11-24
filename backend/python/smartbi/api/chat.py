@@ -1874,6 +1874,8 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
 
     user_question = (request.effective_query or "").strip()
     product_share = is_product_revenue_share(user_question)
+    from smartbi.services.upload_daily_ask import upload_rollup_intent, upload_rollup_refusal
+    selected_rollup = validated_upload_id is not None and not request.data and upload_rollup_intent(user_question)
     production_synthesis = (validated_upload_id is None and not request.data and request.allow_tenant_data_fallback
                             and match_factory_synthesis(user_question)
                             and await is_factory_synthesis(trusted_factory_id))
@@ -2356,7 +2358,8 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     # (matched_code stays None until first call).
                     if matched_code is None:
                         matched_code = await match_template_hybrid(user_q, pool)
-                    if matched_code and not (product_share and product_revenue_share_month(user_q) is not None):
+                    if (matched_code and not selected_rollup
+                            and not (product_share and product_revenue_share_month(user_q) is not None)):
                         # Factory-scoped load
                         from smartbi.services.materialized_analytics.persistence import (
                             load_materialization_results
@@ -3034,11 +3037,6 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             # ── Use default qwen-plus but with optimized params ──
             insight_gen = InsightGenerator()
 
-            # ── Build LEAN prompt: only data_summary + financial (skip KB, production, stat_digest) ──
-            data_summary = insight_gen._prepare_data_summary(
-                df, field_meta=field_meta if 'field_meta' in locals() else None)
-            financial_metrics = insight_gen._compute_financial_context(df)
-
             query = request.effective_query
             analysis_ctx = _build_analysis_ctx(query, request.context)
 
@@ -3348,7 +3346,8 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
 
                     _rl_out = None
                     if upload_grounding and full_source and (
-                        not chat_session_parent or explicit_grouped_total or daily_question == request.effective_query
+                        not chat_session_parent or explicit_grouped_total or selected_rollup
+                        or daily_question == request.effective_query
                     ):
                         _rl_out, direct_cache_fields = await cached_upload_aggregate(
                             grouped_query, _rl_df, _rl_fm, locale, cache_scope, row_upload_id, row_data_version,
@@ -3408,9 +3407,45 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     )
                     _rl_active = True
 
+            if selected_rollup and upload_grounding and not full_source and _rl_text_answer is None:
+                _rl_text_answer = upload_rollup_refusal(request.effective_query, locale).text
+                _upload_aggregate_answer = True
             if daily_question is not None and _rl_text_answer is None:
                 _rl_text_answer = daily_refusal(daily_question or request.effective_query, locale).text
                 _upload_aggregate_answer = True
+
+            # The generic chart builder takes at most 50 detail rows. On an
+            # upload that would produce a chart (and a browser-generated
+            # footer) about a sample, even after the full upload was loaded.
+            truncated_upload_chart = upload_grounding and (
+                len(data) > 50 or (full_source and len(_rl_df) > len(data))
+            )
+            complete_chart_data = upload_grounding and full_source and len(_rl_df) == len(data)
+
+            data_summary = financial_metrics = ""
+            if _rl_text_answer is None:
+                summary_frame = df
+                if upload_grounding and not full_source:
+                    summary_frame = None
+                elif truncated_upload_chart and not complete_chart_data:
+                    summary_frame = coerce_numeric_columns(_rl_df.drop(columns=cols_to_drop, errors="ignore"))
+                if summary_frame is None:
+                    data_summary = "未取得整表统计。按已核验的计算结果回答，勿从样本推算。"
+                else:
+                    data_summary = insight_gen._prepare_data_summary(
+                        summary_frame, field_meta=_rl_fm, include_examples=not truncated_upload_chart)
+                    financial_metrics = insight_gen._compute_financial_context(summary_frame)
+
+            sample_column = any(_UPLOAD_SAMPLE_WORD.search(str(column)) for column in _rl_df.columns)
+
+            def clean_answer(text):
+                if not upload_grounding:
+                    return text
+                cleaned = _without_upload_sample_summary(
+                    text, query, truncated=truncated_upload_chart, sample_column=sample_column)
+                if text.strip() and not cleaned.strip():
+                    return _UPLOAD_NO_VERIFIED_SAMPLE[locale]
+                return cleaned
 
             # Bug #19 fix (Apr 17 2026): inject authoritative full-data aggregates
             # so LLM doesn't guess from 200-row sample.
@@ -3441,11 +3476,12 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             _sample_caveat = (
                 "，只用于了解字段样貌，禁止据此回答「哪一行/哪一天/哪个产品」" if _rl_active else ""
             )
+            summary_scope = "全表统计" if truncated_upload_chart else f"样本{_sample_caveat}"
             prompt = f"""{session_context_block}用户问题：{analysis_ctx}
 
 {field_summary}
 {capability_hint}
-## 数据概览 (样本{_sample_caveat})
+## 数据概览 ({summary_scope})
 {data_summary}
 {real_agg_block}{_rl_block}
 {financial_metrics}"""
@@ -3531,10 +3567,10 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     }
                 else:
                     yield _sse_event("status", "正在读取近期分析结果...")
-                    _ready_text = _llm_cache_hit["answer_text"]
+                    _ready_text = clean_answer(_llm_cache_hit["answer_text"])
                     _ready_meta = {
                         "source": "llm_answer_cache",
-                        "charts": _llm_cache_hit.get("charts", []),
+                        "charts": _verified_upload_charts(_llm_cache_hit.get("charts", []), truncated_upload_chart),
                         "warning": _llm_cache_hit.get("warning"),
                         "cache_hit_count": _llm_cache_hit["hit_count"],
                     }
@@ -3597,6 +3633,9 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             cached = await leases.enter_async_context(analysis_result(key))
             if cached.entry.hit:
                 hit = cached.entry.value
+                if upload_grounding:
+                    hit = {**hit, "answer": clean_answer(hit["answer"]),
+                           "charts": _verified_upload_charts(hit.get("charts", []), truncated_upload_chart)}
                 _v2_writeback_bg(request.session_id, trusted_factory_id, trusted_session_user_id,
                                  query=request.effective_query, answer=hit["answer"], upload_id=validated_upload_id)
                 if upload_grounding and locale == DEFAULT_AI_LOCALE:
@@ -3731,6 +3770,9 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                             prefix, _rl_df, locale, query=query, result=_rl_result, full_source=True,
                             include_notes=False, field_meta=_rl_fm,
                         )
+                        if upload_grounding:
+                            checked = _without_upload_sample_summary(
+                                checked, query, truncated=truncated_upload_chart, sample_column=sample_column)
                         checked, _ = strip_unsupported_money_claims(checked, money_support)
                         if foreign_upload:
                             checked = plain_model_answer(checked)
@@ -3814,7 +3856,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
 
                 if _cache_fallback:
                     # Use cached answer instead of timeout message.
-                    _fb_text = _cache_fallback["answer_text"]
+                    _fb_text = clean_answer(_cache_fallback["answer_text"])
                     _fb_note = (
                         "\n\n*(本次 AI 思考超时, 已显示 24 小时内对相同问题的历史回答. "
                         "如需最新分析请稍后重试或换种问法.)*"
@@ -3914,11 +3956,10 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                             "grid": {"left": "3%", "right": "4%", "bottom": "3%", "containLabel": True},
                         }
                     })
-                charts_extra = _build_charts_for_query(
-                    query, df, data, field_meta if 'field_meta' in locals() else None,
-                    upload_grounding=upload_grounding, locale=locale)
-                if charts_extra:
-                    charts.extend(charts_extra)
+                if not truncated_upload_chart or complete_chart_data:
+                    charts.extend(_build_charts_for_query(
+                        query, df, data, field_meta if 'field_meta' in locals() else None,
+                        upload_grounding=upload_grounding, locale=locale, complete_detail=complete_chart_data))
                 # (debug logging removed after Bug #20/#24 verified)
             except Exception as chart_err:
                 logger.warning(f"[stream] Chart generation failed: {chart_err}")
@@ -3927,10 +3968,11 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             # over freshly built ones (the cached ones matched the cached
             # answer text).
             if '_cached_charts_override' in locals() and _cached_charts_override:
-                charts = _cached_charts_override
+                charts = _verified_upload_charts(_cached_charts_override, truncated_upload_chart)
 
             # 问题 51: 问题点名了维度/指标时, 用全量数据现算那一张图, 换掉
             # 「Top 5 省份」/前 50 行抽样饼图这类和问题对不上的图。
+            full_text = clean_answer(full_text)
             original_answer = full_text
             missing_chart = grounding_failed = False
             try:
@@ -4269,6 +4311,53 @@ def _upload_answer_sentences(text: str) -> list[str]:
     # Split after sentence punctuation while keeping decimal points and Markdown
     # line breaks intact. The last piece may still be a partial model sentence.
     return re.split(r"(?<=[。！？!?])(?![。！？!?」”）》】]|$)|(?<=\.)(?=\s)", text)
+
+
+_UPLOAD_SAMPLE_SUMMARY = re.compile(
+    r"共\s*[\d,.]+\s*条[，,、 ]+(?:最高|最大)|"
+    r"\b[\d,.]+\s+(?:records|rows|rilevazioni|righe)\s*[,;]?\s*"
+    r"(?:and (?:the )?|e (?:il )?)?(?:highest|maximum|massimo)\b", re.I,
+)
+
+
+_UPLOAD_PREFIX_ROWS = re.compile(
+    r"前\s*(?P<zh>\d+)\s*(?:条|行)|\bfirst\s+(?P<en>\d+)\s+(?:rows?|records?|entries)\b|"
+    r"\bprim[ei]\s+(?P<it>\d+)\s+(?:righe|record|rilevazioni)\b", re.I,
+)
+_UPLOAD_SAMPLE_WORD = re.compile(r"样本|抽样|\b(?:sampl(?:e[sd]?|ing)|campion\w*)\b", re.I)
+_UPLOAD_NO_VERIFIED_SAMPLE = {
+    "zh-CN": "无法从上传表核实这项统计。",
+    "en-US": "This statistic could not be verified from the uploaded table.",
+    "it-IT": "Non è stato possibile verificare questa statistica nella tabella caricata.",
+}
+
+
+def _without_upload_sample_summary(answer: str, query: str, *, truncated: bool, sample_column: bool = False) -> str:
+    """Keep explicit requested row scopes and remove unsolicited sample-based figures."""
+    filter_sample_words = truncated and not (sample_column or _UPLOAD_SAMPLE_WORD.search(query or ""))
+    if not (_UPLOAD_PREFIX_ROWS.search(answer) or (filter_sample_words and _UPLOAD_SAMPLE_WORD.search(answer))
+            or (truncated and _UPLOAD_SAMPLE_SUMMARY.search(answer))):
+        return answer
+    requested = {match[match.lastgroup].lstrip("0") for match in _UPLOAD_PREFIX_ROWS.finditer(query or "")}
+
+    def sample_claim(sentence):
+        if truncated and _UPLOAD_SAMPLE_SUMMARY.search(sentence):
+            return True
+        scopes = list(_UPLOAD_PREFIX_ROWS.finditer(sentence))
+        numeric = re.search(r"(?<![A-Za-z0-9_-])\d", _UPLOAD_PREFIX_ROWS.sub("", sentence))
+        if not numeric:
+            return False
+        if scopes:
+            return any(match[match.lastgroup].lstrip("0") not in requested for match in scopes)
+        return bool(filter_sample_words and _UPLOAD_SAMPLE_WORD.search(sentence))
+
+    return "".join(sentence for sentence in _upload_answer_sentences(answer) if not sample_claim(sentence))
+
+
+def _verified_upload_charts(charts, truncated):
+    if not truncated:
+        return charts
+    return [chart for chart in charts or [] if chart.get("question_chart") or chart.get("title", "").startswith("Top 5 ")]
 
 
 _UPLOAD_VERIFICATION_PROGRESS = {
@@ -4945,7 +5034,8 @@ async def _prefer_question_chart_for_upload(
 
 
 def _build_charts_for_query(query: str, df, data: list, field_meta: Optional[list] = None, *,
-                            upload_grounding: bool = True, locale: str = DEFAULT_AI_LOCALE) -> List[Dict[str, Any]]:
+                            upload_grounding: bool = True, locale: str = DEFAULT_AI_LOCALE,
+                            complete_detail: bool = False) -> List[Dict[str, Any]]:
     """Build charts based on the query keywords — extracted to share between stream and non-stream endpoints."""
     import re as _re
     from services.chart_builder import ChartBuilder
@@ -5064,7 +5154,7 @@ def _build_charts_for_query(query: str, df, data: list, field_meta: Optional[lis
     unnamed_numeric = [c for c in numeric_cols if _column_xx_pat.match(c)]
     numeric_cols = named_numeric + unnamed_numeric[:2] if named_numeric else unnamed_numeric[:5]
 
-    chart_data = data[:50] if len(data) > 50 else data
+    chart_data = data if complete_detail else data[:50]
     label_field = pick_chart_category(chart_data, non_numeric_cols)
     charts: List[Dict[str, Any]] = []
 

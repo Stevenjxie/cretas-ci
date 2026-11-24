@@ -475,7 +475,7 @@ async def test_r2_nonnumeric_threshold_does_not_authorize_verdict(monkeypatch, t
 
 
 @pytest.mark.parametrize("stream", [True, False])
-@pytest.mark.parametrize("query", ["每个车间的良品件数和占比是多少？", "各车间分别有多少条？"])
+@pytest.mark.parametrize("query", ["对比各车间的良品件数。", "各车间分别有多少条？"])
 async def test_r2_correct_numeric_sums_survive_row_count_audit(monkeypatch, stream, query):
     rows = [{"车间": group, "良品件数": quantity} for group, quantity in
             [("甲", 100), ("甲", 100), ("甲", 100), ("乙", 100), ("乙", 100)]]

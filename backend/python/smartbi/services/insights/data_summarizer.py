@@ -72,7 +72,7 @@ def is_placeholder_col(name: str) -> bool:
 # Data summaries for LLM prompts
 # ---------------------------------------------------------------------------
 
-def prepare_data_summary(df: pd.DataFrame, field_meta=None) -> str:
+def prepare_data_summary(df: pd.DataFrame, field_meta=None, *, include_examples=True) -> str:
     """Prepare enriched data summary for LLM.
 
     field_meta 给出时, 标识列 (编码/批号, 字段角色不是指标) 不做总计/均值/首尾变化, 样本里按文本写,
@@ -118,7 +118,7 @@ def prepare_data_summary(df: pd.DataFrame, field_meta=None) -> str:
                 parts.append(f"首尾变化={change_pct:+.1f}%")
         summary_parts.append(f"- {col}: {', '.join(parts)}")
 
-    if len(df) > 0:
+    if include_examples and len(df) > 0:
         sample_df = df.head(3).astype(object)
         for c in id_cols & set(sample_df.columns):
             _strip = c in hash_cols

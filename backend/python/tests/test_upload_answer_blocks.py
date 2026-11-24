@@ -175,7 +175,10 @@ async def test_group_share_and_single_row_presentation(monkeypatch, source_rows)
     )
     assert_complete(events, done)
     assert not prompts and not plans
-    assert [part["type"] for part in done["blocks"]["items"]] == ["metrics", "note", "details"]
+    table, _, _ = done["blocks"]["items"]
+    assert [part["type"] for part in done["blocks"]["items"]] == ["table", "note", "details"]
+    assert [col["kind"] for col in table["columns"]] == ["text", "number"]
+    assert table["rows"] == [["A01", {"value": 11880.0, "display": "11,880.00"}]]
 
 
 GROUP_LABELS = [
