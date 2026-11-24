@@ -45,7 +45,7 @@ API 基础路径：Java `/api/mobile/*`（业务 `/api/mobile/{factoryId}/*`）�
 1. **禁止降级处理** - 不返回假数据，明确显示错误
 2. **类型安全** - 避免 `as any`，使用明确类型
 3. **统一响应格式** - `{ success, data, message }`
-4. **Tool-Skill Only** - AI 意图处理只用 Tool/Skill，禁止创建 IntentHandler（已废弃）
+4. **AI 一个入口** - 句意归 LLM 决策模型（决策层），不加句子规则。业务只用 Tool/Skill，禁止创建 IntentHandler。见 [AI 架构规则](.claude/rules/ai-intent-tool-skill-architecture.md)。
 
 ## 编排/运维 skill（按需加载，`.claude/skills/`）
 
@@ -68,7 +68,7 @@ API 基础路径：Java `/api/mobile/*`（业务 `/api/mobile/{factoryId}/*`）�
 规则正文统一在 `.claude/rules/`；`.codex/rules/` 同名文件是指针，只有 `ci-runner-routing.md` 保留由脚本钉住的逐字副本。Claude-only organizer 不复制到 Codex；Codex 的执行与子代理边界见 `AGENTS.md`，共同执行/验证原则见 `execution-and-verification.md`。superpowers 插件在本仓库已关闭（`.claude/settings.json`），按本仓库规则执行。
 
 **按路径加载**（`paths:` frontmatter，涉及对应文件时自动加载）：
-- `ai-intent-tool-skill-architecture.md` - AI Tool-Skill 架构（backend/java）
+- `ai-intent-tool-skill-architecture.md` - AI 决策层与 Tool-Skill（`backend/java/**`、`backend/python/**`、`web-admin/src/**`、`frontend/CretasFoodTrace/src/**`）
 - `database-entity-sync.md` - PostgreSQL 与 Entity 同步（backend/java）
 - `python-services-architecture.md` - Python 统一进程规范（backend/python）
 - `python-java-port.md` - Java→Python parity port 12 rules（只在 backend/python/smartbi_compat 加载；案例库 `docs/rules-casebook/python-java-port-cases.md`）

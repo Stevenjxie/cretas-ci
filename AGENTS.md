@@ -4,6 +4,8 @@
 
 本文件每个会话整份加载，有字节预算（闸 `scripts/ci/check_resident_rules.py`）。挪出的原文逐字在 `docs/ops/codex-agents-reference.md`（发布命令、子代理、交接、JPA/CI 门禁、生产验收；到对应场景先读那一节）；瘦身前全文存档 `docs/rules-casebook/agents-md-pre-slim-20261113.md`。
 
+AI 一个入口，句意归 LLM 决策模型（决策层），不加句子规则。见 [.claude 共用 AI 规则](.claude/rules/ai-intent-tool-skill-architecture.md)。
+
 ## Codex 自动执行路由
 
 - 先读 `.claude/rules/execution-and-verification.md`：默认 `DIRECT`，有实际并行/隔离/独立证据收益才委派；模型/effort 用用户当前选择，不设型号资格或切换门禁。

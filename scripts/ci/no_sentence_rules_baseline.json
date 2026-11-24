@@ -1,0 +1,79 @@
+{
+  "counts": {
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/config/IntentKnowledgeBase.java": {
+      "detectQuestionType": 0,
+      "initPhraseMappingsPart1": 2319,
+      "initPhraseMappingsPart2": 2661
+    },
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/config/BusinessQueryPhrases.java": {
+      "COST_COMPOSITION": 1,
+      "EXPIRY_DISPOSAL": 1,
+      "EXPIRY_LIST": 1,
+      "EXPIRY_WEEK": 1,
+      "ORDER_PROGRESS": 1,
+      "PRODUCTION_DEMAND": 1,
+      "QUANTITY_RANKING": 1,
+      "RECEIPT_EN": 1,
+      "RECEIPT_IT": 1,
+      "RECEIPT_ZH": 1,
+      "intentCode": 0
+    },
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/config/NamedReadPhrases.java": {
+      "EXPLICIT_READ_START": 1,
+      "QUERY_VERB": 1
+    },
+    "backend/python/smartbi/services/upload_daily_ask.py": {
+      "_ASK_WHEN_EXTREME": 1,
+      "_DAILY_MEAN_FORM": 1,
+      "_DAILY_STATS": 3,
+      "_DAY_AGGREGATION": 1,
+      "_DAY_LOOKUP": 1,
+      "_DAY_SERIES_REQUEST": 1,
+      "_EXTREME_FOLLOWUP": 1,
+      "_GROUPED_MEAN_FORMS": 9,
+      "_GROUP_BY_DAY": 1,
+      "_QUESTION_FORMS": 23,
+      "_ROLLUP_PATTERNS": 32,
+      "_WORDS": 8
+    },
+    "backend/python/smartbi/services/row_level_qa.py": {
+      "_BATCH_TOTAL_QUESTION": 1,
+      "_HIGH_WORDS": 6,
+      "_LOW_WORDS": 6,
+      "_PLAN_QUESTION_RE": 1,
+      "_PRODUCTION_DETAIL_QUESTION": 1,
+      "_TEXT_LIST_QUESTION": 1,
+      "_WEEK_ASK_RE": 1
+    },
+    "backend/python/smartbi/services/upload_operational_rollup.py": {
+      "_ASK": 0
+    },
+    "backend/python/smartbi/services/factory_charts/conversation.py": {
+      "is_joint_intent": 2,
+      "joint_family_requirements": 1
+    },
+    "backend/python/smartbi/services/factory_charts/native_period.py": {
+      "_HISTORY_STOCK": 1,
+      "_INBOUND": 1,
+      "_OTHER_STOCK_METRIC": 1,
+      "_OUTBOUND": 1,
+      "_STOCK_CHANGE": 1,
+      "_STOCK_ELLIPSIS": 1,
+      "_STOCK_FLOW": 1,
+      "_STOCK_IN_TRANSIT": 1,
+      "_STOCK_TOPIC": 1
+    },
+    "backend/python/smartbi/services/factory_charts/planner_catalog.py": {
+      "_STOCK_ORDER": 1
+    },
+    "web-admin/src/views/smart-bi/AIQuery.vue": {
+      "META_CHART_PATTERNS": 1,
+      "META_FIELD_PATTERNS": 1,
+      "tryLocalMetaAnswer": 1
+    },
+    "web-admin/src/views/smart-bi/components/chat/aiQueryRoute.ts": {
+      "chooseAiQueryRoute": 0,
+      "looksLikeWriteAction": 2
+    }
+  }
+}

@@ -1,5 +1,7 @@
 # 意图业务域分类表（catalog_version 2026-11-18.2）
 
+> 第 7 节记录当时的业务域收窄接线。后续改动遵守 [AI 架构规则](../../.claude/rules/ai-intent-tool-skill-architecture.md)。域词可提供候选和偏向，句意由 LLM 决策模型（决策层）判定。存量裁决规则只减不增。
+
 意图蒸馏第③步业务域维度（方案第 2 节第 1 层）。#1772 建表与覆盖闸；PR-4 加次业务域、业务词并接进识别路径（见第 7 节）。
 
 - 资源：`backend/java/cretas-api/src/main/resources/ai/intent-domain-table.json`

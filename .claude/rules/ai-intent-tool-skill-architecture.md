@@ -1,21 +1,24 @@
 ---
 paths:
   - "backend/java/**"
+  - "backend/python/**"
+  - "web-admin/src/**"
+  - "frontend/CretasFoodTrace/src/**"
 ---
 
 # AI 意图识别 & Tool-Skill 架构规范
 
-**最后更新**: 2026-07-28
+**最后更新**: 2026-11-24
 
 ## 架构概览
 
 AI 意图系统采用 **Tool-Skill 架构**，所有业务逻辑通过 Tool 和 Skill 实现。
 
-```
-用户输入 → IntentExecutorServiceImpl.execute()
-  ├─ 意图识别 (AIIntentService): EXACT → PHRASE_MATCH → REGEX → KEYWORD → SEMANTIC → CLASSIFIER (Python BERT) → FUSION → LLM 兜底
-  └─ 路由执行: ① Tool 直接执行 (intent 绑定 tool_name) → ② Skill 编排 (多 Tool) → ③ ToolRouter 动态选择 (向量检索+LLM) → ④ 无匹配提示
-```
+- 一个入口、一条链：人工审核的精确句（归一化后整句相等）→ 候选 → LLM 决策模型（决策层，从给定选项返回原生概率）→ 按钮 / 反问 / 写确认 → 能力（查系统、问上传表、图表追问、写操作）。Java/Python 是内部分工。禁止另开聊天路由、在前端按句子分流或恢复 SQL 模式。
+- 在决策层前后都禁止用句式、主题词或短语包含来拦截、定案或改判句意。`IntentKnowledgeBase`、`BusinessQueryPhrases`、`NamedReadPhrases`、`detectQuestionType`、`conversation.py`、`row_level_qa.py`、`upload_daily_ask.py` 等存量只减不增。
+- 允许精确句、实体候选（日期、数字、编号、本厂档案名、引号）、枚举与条件落位校验、权限、写确认和否定拦截。候选可以重叠，档案名由决策层选择。句式最多增加候选和偏向。
+- 确认的错例用于训练语料和独立考题。可据此修订选项说明与候选意图。人工审核的精确表是单独维护的既有整句匹配能力。禁止在决策层前加规则。同一模块两轮未收敛就停，先查根因。离线题目、手写计划桩、规则不得出自同一人。验收须有真实模型输出和别人出的盲测换措辞题。
+- 例外须经 Steve 明确批准，由有权限的管理员按仓库规则集绕过必需检查并留下审批记录。案例见 [决策层案例](../../docs/rules-casebook/ai-decision-core-cases.md)。
 
 ## ⛔ 禁止事项
 
@@ -40,7 +43,7 @@ AI 意图系统采用 **Tool-Skill 架构**，所有业务逻辑通过 Tool 和 
    UPDATE ai_intent_config SET tool_name = 'material_batch_query' WHERE intent_code = 'MATERIAL_BATCH_QUERY';
    -- 或创建新意图
    INSERT INTO ai_intent_config (id, intent_code, intent_name, intent_category, tool_name, keywords, is_active, sensitivity_level)
-   VALUES (gen_random_uuid(), 'MY_NEW_INTENT', '新功能', 'DATA_OPERATION', 'my_new_tool', '["关键词1","关键词2"]', true, 'LOW');
+   VALUES (gen_random_uuid(), 'MY_NEW_INTENT', '新功能', 'DATA_OPERATION', 'my_new_tool', '[]', true, 'LOW');
    ```
 3. 验证：`@Component` 自动注册进 `ToolRegistry`，启动日志确认 `✅ 注册工具: name=my_new_tool`。
 

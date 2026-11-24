@@ -1,0 +1,79 @@
+{
+  "files": {
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/config/IntentKnowledgeBase.java": {
+      "initPhraseMappingsPart1": "java_map",
+      "initPhraseMappingsPart2": "java_map",
+      "detectQuestionType": "java_question"
+    },
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/config/BusinessQueryPhrases.java": {
+      "ORDER_PROGRESS": "java_regex",
+      "PRODUCTION_DEMAND": "java_regex",
+      "COST_COMPOSITION": "java_regex",
+      "EXPIRY_LIST": "java_regex",
+      "EXPIRY_WEEK": "java_regex",
+      "EXPIRY_DISPOSAL": "java_regex",
+      "RECEIPT_ZH": "java_regex",
+      "RECEIPT_EN": "java_regex",
+      "RECEIPT_IT": "java_regex",
+      "QUANTITY_RANKING": "java_regex",
+      "intentCode": "java_question"
+    },
+    "backend/java/cretas-api/src/main/java/com/cretas/aims/config/NamedReadPhrases.java": {
+      "EXPLICIT_READ_START": "java_regex",
+      "QUERY_VERB": "java_regex"
+    },
+    "backend/python/smartbi/services/upload_daily_ask.py": {
+      "_WORDS": "python_regex",
+      "_GROUP_BY_DAY": "python_regex",
+      "_DAILY_MEAN_FORM": "python_regex",
+      "_GROUPED_MEAN_FORMS": "python_regex",
+      "_QUESTION_FORMS": "python_regex",
+      "_DAILY_STATS": "python_regex",
+      "_DAY_SERIES_REQUEST": "python_regex",
+      "_ASK_WHEN_EXTREME": "python_regex",
+      "_DAY_LOOKUP": "python_regex",
+      "_DAY_AGGREGATION": "python_regex",
+      "_EXTREME_FOLLOWUP": "python_regex",
+      "_ROLLUP_PATTERNS": "python_regex"
+    },
+    "backend/python/smartbi/services/row_level_qa.py": {
+      "_WEEK_ASK_RE": "python_regex",
+      "_TEXT_LIST_QUESTION": "python_regex",
+      "_PRODUCTION_DETAIL_QUESTION": "python_regex",
+      "_PLAN_QUESTION_RE": "python_regex",
+      "_BATCH_TOTAL_QUESTION": "python_regex",
+      "_LOW_WORDS": "python_phrases",
+      "_HIGH_WORDS": "python_phrases"
+    },
+    "backend/python/smartbi/services/upload_operational_rollup.py": {
+      "_ASK": "python_regex"
+    },
+    "backend/python/smartbi/services/factory_charts/conversation.py": {
+      "is_joint_intent": "python_question",
+      "joint_family_requirements": "python_question"
+    },
+    "backend/python/smartbi/services/factory_charts/native_period.py": {
+      "_STOCK_TOPIC": "python_regex",
+      "_STOCK_ELLIPSIS": "python_regex",
+      "_OTHER_STOCK_METRIC": "python_regex",
+      "_INBOUND": "python_regex",
+      "_OUTBOUND": "python_regex",
+      "_STOCK_FLOW": "python_regex",
+      "_STOCK_CHANGE": "python_regex",
+      "_STOCK_IN_TRANSIT": "python_regex",
+      "_HISTORY_STOCK": "python_regex"
+    },
+    "backend/python/smartbi/services/factory_charts/planner_catalog.py": {
+      "_STOCK_ORDER": "python_regex"
+    },
+    "web-admin/src/views/smart-bi/AIQuery.vue": {
+      "META_FIELD_PATTERNS": "web_regex",
+      "META_CHART_PATTERNS": "web_regex",
+      "tryLocalMetaAnswer": "web_question"
+    },
+    "web-admin/src/views/smart-bi/components/chat/aiQueryRoute.ts": {
+      "looksLikeWriteAction": "web_question",
+      "chooseAiQueryRoute": "web_question"
+    }
+  }
+}

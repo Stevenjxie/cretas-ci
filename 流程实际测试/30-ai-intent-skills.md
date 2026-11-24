@@ -30,18 +30,9 @@
 - 列表显示所有意图
 - 字段: intentCode / intentName / category / tool_name 绑定 / 关键词 / 是否激活
 
-### 30.2.2 新建意图
-1. 点 "新建"
-2. 字段:
-   - 意图编码 (唯一): `MY_NEW_INTENT`
-   - 意图名: `新功能`
-   - 分类 category
-   - 绑定 tool (下拉 337+): 选
-   - 关键词 (JSON array): `["关键词1", "关键词2"]`
-   - 短语映射 (可选)
-   - 示例语句 (多行)
-   - 敏感级别: LOW/MEDIUM/HIGH
-   - 是否激活
+### 30.2.2 维护意图目录
+
+管理端该页只读。新增意图通过受审配置登记意图码、用途、敏感级别、Tool/Skill 绑定以及决策层候选说明与金标。已有关键词与短语裁决规则只减不增。见 [AI 架构规则](../.claude/rules/ai-intent-tool-skill-architecture.md)。
 
 ### 30.2.3 编辑 / 禁用
 - 禁用后 AI 不再匹配
