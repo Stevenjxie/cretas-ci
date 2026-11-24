@@ -37,7 +37,7 @@ SAME_REPO_GUARD = ("((github.event_name == 'pull_request' && github.event.pull_r
                    " || (github.event_name == 'merge_group' && needs.changes.outputs.mini_group_verified == 'true'))")
 ROUTE_OUTPUT = "needs.changes.outputs.runner == 'cretas-mini' && "
 FIRST_ATTEMPT = "github.run_attempt == '1' && "
-POLICY_VERSION = "needs.changes.outputs.route_policy == 'v2' && "
+POLICY_VERSION = "needs.changes.outputs.route_policy == 'v3' && "
 # 2026-11-18 mini 优先、满了溢出: 先读 changes 作业 (托管机上) 的路由输出, 守卫照旧串在后面 ——
 # 路由输出只能把作业从 mini 挪到托管, 不能让 fork PR 上 mini。
 # 2026-11-19 21:5x Steve「不跑5个了……这4个槽不要只给pg用」+「其他检查也上 mini」: mini 改为最多 4 槽的共用槽池,
@@ -213,8 +213,10 @@ for wf in MINI_WORKFLOWS:
     text = (WF / wf).read_text(encoding='utf-8')
     changes = dict(jobs(text)).get('changes', '')
     print('READING: %s/changes runs-on=%r' % (wf, runs_on(changes)))
-    required = ('route-mini-or-hosted.sh', 'git archive --output="$route_dir/router.tar" "$TRUSTED_BASE_SHA"',
-                'git merge-base --is-ancestor "$TRUSTED_BASE_SHA" refs/remotes/origin/main',
+    required = ('route-mini-or-hosted.sh', 'git archive --output="$route_dir/router.tar" "$TRUSTED_MAIN_SHA"',
+                'git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main',
+                'TRUSTED_MAIN_SHA=$(git rev-parse --verify refs/remotes/origin/main^{commit})',
+                'export TRUSTED_MAIN_SHA',
                 'MINI_POOL_CAPACITY: ${{ vars.MINI_POOL_CAPACITY }}',
                 "github.event.label.name != 'ci-hosted'",  # A recovery label always bypasses mini routing.
                 "vars.MINI_POOL_V2_ENABLED == '1'", "vars.MINI_POOL_V2_ENABLED == '0'", 'outputs.runner', 'outputs.route_policy', 'outputs.mini_group_verified',

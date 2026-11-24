@@ -25,28 +25,28 @@ emit() {
   case "$reason" in api-error|bad-threshold|mini-offline|group-unverified)
     echo "::warning::mini route unavailable ($reason); using GitHub-hosted runner" ;; esac
   if [ -n "${GITHUB_OUTPUT:-}" ]; then
-    printf 'runner=%s\nmini_window=%s\nroute_policy=v2\nmini_group_verified=%s\n' \
+    printf 'runner=%s\nmini_window=%s\nroute_policy=v3\nmini_group_verified=%s\n' \
       "$runner" "$WINDOW" "$GROUP_VERIFIED" >> "$GITHUB_OUTPUT"
   fi
   exit 0
 }
 
-# Use the event’s immutable first-parent chain, with one GitHub merge-queue entry
-# matched to each commit from the base (including earlier PRs). An incomplete or
-# changed queue, an unsupported history shape, or an API error has no proof.
+# Match each commit after the fetched main to a GitHub merge-queue entry.
+# Squash-mode queue commits have one parent. The queue supplies their provenance.
 verify_merge_group() {
   local base="${GROUP_BASE_SHA:-}" head="${GROUP_HEAD_SHA:-}" ref="${GROUP_BASE_REF:-}"
-  local chain commits= expected commit parent rest response
-  [[ "$base" =~ ^[a-f0-9]{40}$ && "$head" =~ ^[a-f0-9]{40}$ && "$ref" == refs/heads/* ]] || return 1
-  chain=$(git rev-list --first-parent --parents "$base..$head") || return 1
+  local main="${TRUSTED_MAIN_SHA:-}" chain commits= expected commit parent rest response base_seen=false
+  [[ "$main" =~ ^[a-f0-9]{40}$ && "$base" =~ ^[a-f0-9]{40}$ && "$head" =~ ^[a-f0-9]{40}$ && "$ref" == refs/heads/main ]] || return 1
+  chain=$(git rev-list --first-parent --parents "$main..$head") || return 1
   [ -n "$chain" ] || return 1
   expected="$head"
   while read -r commit parent rest; do
     [ "$commit" = "$expected" ] && [ -n "$parent" ] || return 1
+    [ "$parent" != "$base" ] || base_seen=true
     commits="$commit $commits"
     expected="$parent"
   done <<< "$chain"
-  [ "$expected" = "$base" ] || return 1
+  [ "$expected" = "$main" ] && [ "$base_seen" = true ] || return 1
   local query='query($owner:String!,$name:String!,$branch:String!) {
     repository(owner:$owner,name:$name) { mergeQueue(branch:$branch) { entries(first:100) {
       nodes { position headCommit { oid } pullRequest { number headRepository { nameWithOwner }
@@ -64,6 +64,8 @@ verify_merge_group() {
     | if any(.[]; (.pullRequest.number | type) != "number" or .pullRequest.headRepository.nameWithOwner != $repo
             or (.pullRequest.labels.nodes | type) != "array" or .pullRequest.labels.pageInfo.hasNextPage != false)
       then error("fork or unverified PR") else . end
+    | if (map(.pullRequest.number) | unique | length) != ($sha | length)
+      then error("duplicate merge queue PR") else . end
     | if any(.[]; any(.pullRequest.labels.nodes[]; .name == "ci-hosted")) then "ci-hosted"
       else map(.pullRequest.number | tostring) | join(",") end
   ' <<< "$response"
@@ -73,7 +75,7 @@ check_merge_group() {
   local group
   group=$(verify_merge_group 2>/dev/null) || emit hosted na group-unverified
   [ "$group" != ci-hosted ] || emit hosted na ci-hosted-label
-  echo "READING: verified_merge_group_prs=$group head=${GROUP_HEAD_SHA:-}"
+  echo "READING: verified_merge_group_prs=$group head=${GROUP_HEAD_SHA:-} trusted_main=$TRUSTED_MAIN_SHA"
   GROUP_VERIFIED=true
 }
 

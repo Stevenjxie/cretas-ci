@@ -4,7 +4,7 @@
 #   少于阈值 -> mini / 达到阈值 -> hosted / API 出错 -> hosted / 返回结构不对 -> hosted /
 #   fork、ci-hosted、来源未确认的合并组、过期心跳、零容量和完整重跑都走托管。
 #   阈值按时段 (day 2 / full 3) / 排队数把所有 mini 标签 (公共 + 旧 pg/fast)、所有上 mini 的 workflow 一起算。
-# 计数口径: 只数 $MINI_WORKFLOWS 的 run 里 status=queued 且带任一 mini 标签的作业, 排除本 run。
+# 托管统计排除本 run，按任一 mini 标签计积压；refill 要求完整标签匹配及可信 workflow 路径。
 # 2026-11-19 21:5x Steve「不跑5个了……重点是这4个槽不要只给pg用」+「其他检查也上 mini」: 槽 1-4 共用,
 # refill.sh 和路由跑同一份多页 fixture，另核对容量、空闲名次、清理计划和缓存隔离。
 # 末尾自带变异对照: 比较方向改反 / 只数公共标签 / 删掉槽数上限 / 删掉心跳年龄等, 都必须变红 (变异没生效就判红, 硬约束 C)。
@@ -122,7 +122,7 @@ run_case() {
   [ "$(grep -c '^ROUTE=' "$out")" = 1 ] || { ok=0; why="$why ROUTE 行不是恰好 1 条"; }
   grep -qxF "$want_runner" "$ghout" || { ok=0; why="$why GITHUB_OUTPUT 没有 $want_runner"; }
   grep -qE '^mini_window=(day|full)$' "$ghout" || { ok=0; why="$why missing mini_window"; }
-  grep -qxF route_policy=v2 "$ghout" || { ok=0; why="$why missing route_policy"; }
+  grep -qxF route_policy=v3 "$ghout" || { ok=0; why="$why missing route_policy"; }
   if [ -n "${WANT_GROUP:-}" ]; then
     grep -qxF "mini_group_verified=$WANT_GROUP" "$ghout" || { ok=0; why="$why wrong merge group verification output"; }
   fi
@@ -166,16 +166,27 @@ run_all() {
     "ROUTE=hosted queued=na threshold=4 reason=fork label=cretas-mini window=day" runner=ubuntu-latest none HEAD_REPO=stranger/cretas
   run_case "ci-hosted 标签 -> hosted 且不调 gh" \
     "ROUTE=hosted queued=na threshold=4 reason=ci-hosted-label label=cretas-mini window=day" runner=ubuntu-latest none PR_LABELS='["java","ci-hosted"]'
-  local group_git="$WORK/group-git" base first head
+  local group_git="$WORK/group-git" base first head unrelated
   mkdir -p "$group_git"
-  git -C "$group_git" init -q || exit 2
+  git -C "$group_git" init -q -b candidate || exit 2
+  if [ -z "${ROUTE_SCRIPT:-}" ]; then
+    mkdir -p "$group_git/scripts/ci/canada-mini-gate" || exit 2
+    cp "$SCRIPT" "$group_git/scripts/ci/route-mini-or-hosted.sh" || exit 2
+    cp "$GATE/refill.sh" "$GATE/queue-snapshot.sh" "$group_git/scripts/ci/canada-mini-gate/" || exit 2
+    git -C "$group_git" add scripts || exit 2
+  fi
   git -C "$group_git" -c user.name=Fixture -c user.email=fixture@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m base || exit 2
   base=$(git -C "$group_git" rev-parse HEAD) || exit 2
+  if [ -z "${ROUTE_SCRIPT:-}" ]; then
+    printf '%s\n' 'echo "candidate router executed"; exit 73' > "$group_git/scripts/ci/route-mini-or-hosted.sh"
+    git -C "$group_git" add scripts || exit 2
+  fi
   git -C "$group_git" -c user.name=Fixture -c user.email=fixture@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m first || exit 2
   first=$(git -C "$group_git" rev-parse HEAD) || exit 2
   git -C "$group_git" -c user.name=Fixture -c user.email=fixture@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m second || exit 2
   head=$(git -C "$group_git" rev-parse HEAD) || exit 2
-  local group_env=(EVENT_NAME=merge_group HEAD_REPO= "GIT_DIR=$group_git/.git" "GROUP_BASE_SHA=$base" "GROUP_HEAD_SHA=$head" GROUP_BASE_REF=refs/heads/main)
+  unrelated=$(git -C "$group_git" -c user.name=Fixture -c user.email=fixture@example.invalid -c commit.gpgsign=false commit-tree 'HEAD^{tree}' -m unrelated) || exit 2
+  local group_env=(EVENT_NAME=merge_group HEAD_REPO= "GIT_DIR=$group_git/.git" "TRUSTED_MAIN_SHA=$base" "GROUP_BASE_SHA=$first" "GROUP_HEAD_SHA=$head" GROUP_BASE_REF=refs/heads/main)
   jq -n --arg first "$first" --arg head "$head" '
     def row($pos; $oid; $pr): {position:$pos, headCommit:{oid:$oid}, pullRequest:{number:$pr,
       headRepository:{nameWithOwner:"cretasfuture-ai/cretas"}, labels:{nodes:[],pageInfo:{hasNextPage:false}}}};
@@ -183,22 +194,57 @@ run_all() {
   cp "$FIX/group-original.json" "$FIX/group.json"
   WANT_GROUP=true run_case "合并组 2 个 PR 均确认同仓 -> mini" \
     "ROUTE=mini queued=3 threshold=4 reason=below-threshold label=cretas-mini window=day" runner=cretas-mini any "${group_env[@]}"
+  WANT_GROUP=false run_case "合并组 first-parent 断链 -> hosted" \
+    "ROUTE=hosted queued=na threshold=4 reason=group-unverified label=cretas-mini window=day" runner=ubuntu-latest none "${group_env[@]}" "TRUSTED_MAIN_SHA=$unrelated"
+  WANT_GROUP=false run_case "合并组伪造 event base -> hosted" \
+    "ROUTE=hosted queued=na threshold=4 reason=group-unverified label=cretas-mini window=day" runner=ubuntu-latest none "${group_env[@]}" GROUP_BASE_SHA=1234567890123456789012345678901234567890
   WANT_GROUP=true run_case "开关为 0 时仅用 GraphQL 核验合并组，作业仍托管" \
     "ROUTE=hosted queued=na threshold=4 reason=rollout-disabled label=cretas-mini window=day" runner=ubuntu-latest 1 "${group_env[@]}" MINI_POOL_V2_ENABLED=0 MINI_POOL_CAPACITY=
+  if [ -z "${ROUTE_SCRIPT:-}" ]; then
+    local wf body
+    git -C "$group_git" update-ref refs/heads/main "$base" || exit 2
+    git -C "$group_git" remote add origin . || exit 2
+    for wf in java-gate-pr rn-gate web-admin-gate; do
+      git -C "$group_git" update-ref refs/remotes/origin/main "$first" || exit 2
+      body=$(awk '/^      - id: route$/ { route=1; next } /^      - / { route=0; run=0 }
+        route && /^        run: \|$/ { run=1; next } run { print substr($0, 11) }' \
+        "$ROOT_DIR/.github/workflows/$wf.yml") || exit 2
+      if [ -n "$body" ] && (
+        cd "$group_git" &&
+        env GH="$WORK/gh" FAKE_FIX="$FIX" FAKE_GH_LOG="$WORK/workflow-gh.log" \
+          GITHUB_REPOSITORY=cretasfuture-ai/cretas EVENT_NAME=merge_group MINI_POOL_V2_ENABLED=0 MINI_WINDOW=day \
+          GROUP_BASE_SHA="$first" GROUP_HEAD_SHA="$head" GROUP_BASE_REF=refs/heads/main \
+          GITHUB_OUTPUT="$WORK/workflow-output" bash -eo pipefail -c "$body"
+      ) > "$WORK/workflow.log" 2>&1 &&
+        grep -qxF "READING: verified_merge_group_prs=1,2 head=$head trusted_main=$base" "$WORK/workflow.log" &&
+        grep -q '^ROUTE=hosted .* reason=rollout-disabled ' "$WORK/workflow.log"; then
+        echo "  ok - $wf route step fetched main over a stale remote ref and ran the trusted archive"
+        PASSES=$((PASSES + 1))
+      else
+        echo "  FAIL - $wf trusted route step"
+        cat "$WORK/workflow.log"
+        FAILS=$((FAILS + 1))
+      fi
+    done
+  fi
   WANT_GROUP=false run_case "开关为 0 时 GraphQL 不可读，不能当作核验通过" \
     "ROUTE=hosted queued=na threshold=4 reason=group-unverified label=cretas-mini window=day" runner=ubuntu-latest 1 "${group_env[@]}" MINI_POOL_V2_ENABLED=0 FAKE_GH_FAIL=1
   local why expr
-  for why in fork missing-repo missing-member wrong-commit; do
+  for why in fork missing-repo missing-member wrong-commit duplicate-pr; do
     case "$why" in
       fork) expr='.[0].pullRequest.headRepository.nameWithOwner = "fork/cretas"' ;;
       missing-repo) expr='.[0].pullRequest.headRepository = null' ;;
       missing-member) expr='del(.[0])' ;;
       wrong-commit) expr='.[0].headCommit.oid = "other"' ;;
+      duplicate-pr) expr='.[0].pullRequest.number = .[1].pullRequest.number' ;;
     esac
     jq ".data.repository.mergeQueue.entries.nodes |= ($expr)" "$FIX/group-original.json" > "$FIX/group.json" || exit 2
     WANT_GROUP=false run_case "合并组前序 $why -> 整组托管" \
       "ROUTE=hosted queued=na threshold=4 reason=group-unverified label=cretas-mini window=day" runner=ubuntu-latest any "${group_env[@]}"
   done
+  jq '.data.repository.mergeQueue.entries.nodes |= .[:1]' "$FIX/group-original.json" > "$FIX/group.json" || exit 2
+  WANT_GROUP=true run_case "合并组第 1 位 -> mini" \
+    "ROUTE=mini queued=3 threshold=4 reason=below-threshold label=cretas-mini window=day" runner=cretas-mini any "${group_env[@]}" "GROUP_BASE_SHA=$base" "GROUP_HEAD_SHA=$first"
   WANT_GROUP=false run_case "合并组队列查询失败 -> 整组托管" \
     "ROUTE=hosted queued=na threshold=4 reason=group-unverified label=cretas-mini window=day" runner=ubuntu-latest any "${group_env[@]}" FAKE_GH_FAIL=1
   jq '.data.repository.mergeQueue.entries.nodes[0].pullRequest.labels.nodes = [{name:"ci-hosted"}]' "$FIX/group-original.json" > "$FIX/group.json" || exit 2
@@ -251,6 +297,9 @@ run_all() {
     "ROUTE=mini queued=0 threshold=4 reason=below-threshold label=cretas-mini window=day" runner=cretas-mini 14
   write_budget_fixtures 13 0
   run_case "13 个 active run 超限且不查询 jobs" \
+    "ROUTE=hosted queued=na threshold=4 reason=api-error label=cretas-mini window=day" runner=ubuntu-latest 2
+  write_budget_fixtures 20 0
+  run_case "20 个 active run 超限且不查询 jobs" \
     "ROUTE=hosted queued=na threshold=4 reason=api-error label=cretas-mini window=day" runner=ubuntu-latest 2
   write_budget_fixtures 12 2
   run_case "16 个 REST 页正好用完整份快照" \
@@ -309,14 +358,16 @@ if [ -z "${ROUTE_SCRIPT:-}" ]; then
   }
   write_fixtures
   got=$(refill_count bash "$REFILL" --queue-snapshot)
-  if [ "$got" = "8 1" ]; then echo "  ok - refill counts all three labels ($got)"; else
-    echo "FAIL: refill expected 8 queued, 1 busy, got [$got]"; REAL_FAILS=$((REAL_FAILS + 1)); fi
+  next=$(refill_count bash "$REFILL" --queue-snapshot 101)
+  last=$(refill_count bash "$REFILL" --queue-snapshot 102)
+  if [ "$got/$next/$last" = "2 1 101/1 0 102/5 0 999" ]; then echo "  ok - refill finds all three labels across consecutive scans ($got/$next/$last)"; else
+    echo "FAIL: refill label scans returned [$got/$next/$last]"; REAL_FAILS=$((REAL_FAILS + 1)); fi
   write_paged_fixtures
   got=$(refill_count bash "$REFILL" --queue-snapshot)
   incomplete=$(refill_count env FAKE_GH_PAGE_FAIL=jobs-102 bash "$REFILL" --queue-snapshot)
   incomplete_rc=$?
-  if [ "$got" = "2 0" ] && [ "$incomplete_rc" = 1 ] && [ -z "$incomplete" ]; then
-    echo "  ok - refill counted 2 from page 2; failed job page yielded rc=1 and no partial value"
+  if [ "$got" = "2 0 0" ] && [ "$incomplete_rc" = 1 ] && [ "$incomplete" = "unavailable 0 102" ]; then
+    echo "  ok - refill counted 2 from page 2; failed job page yielded rc=1 and no claim"
   else
     echo "FAIL: refill pagination got=[$got] incomplete=[$incomplete] rc=$incomplete_rc"; REAL_FAILS=$((REAL_FAILS + 1))
   fi
@@ -330,14 +381,164 @@ if [ -z "${ROUTE_SCRIPT:-}" ]; then
     echo "FAIL: pagination mutation returned [$missing_page] rc=$missing_page_rc"; REAL_FAILS=$((REAL_FAILS + 1))
   fi
   rm -f "$FIX/runs-queued-2.json" "$FIX/jobs-102-2.json"
-  write_budget_fixtures 13 0
-  : > "$WORK/refill-gh.log"
-  over_limit=$(refill_count bash "$REFILL" --queue-snapshot)
-  over_limit_rc=$?
-  if [ "$over_limit_rc" = 1 ] && [ -z "$over_limit" ] && [ "$(wc -l < "$WORK/refill-gh.log")" -eq 2 ]; then
-    echo "  ok - refill refuses 13 active runs with only 2 list reads and no snapshot"
+  refill_case() {
+    local name="$1" want="$2" want_rc="$3" want_calls="$4"; shift 4
+    local result rc calls
+    : > "$WORK/refill-gh.log"
+    result=$(refill_count "$@" 2>"$WORK/refill.err")
+    rc=$?
+    calls=$(wc -l < "$WORK/refill-gh.log")
+    if [ "$rc" = "$want_rc" ] && [ "$result" = "$want" ] && [ "$calls" -eq "$want_calls" ]; then
+      echo "  ok - $name rc=$rc calls=$calls output=[$result]"
+      return 0
+    fi
+    echo "FAIL: $name rc=$rc calls=$calls output=[$result]"
+    return 1
+  }
+  jq -n '{total_count:5,workflow_runs:[
+    {id:101,path:".github/workflows/java-gate-pr.yml"},
+    {id:102,path:"fixtures/java-gate-pr.yml"},
+    {id:103,path:".github/workflows/ops-script-tests.yml"},
+    {id:104}, {id:105,path:""}]}' > "$FIX/runs-queued.json" || exit 2
+  printf '%s\n' '{"total_count":0,"workflow_runs":[]}' > "$FIX/runs-in_progress.json"
+  jq -n '{jobs:[
+    {labels:["cretas-mini","cretas-mini-pg"]},
+    {labels:["CRETAS-MINI-FAST"]},
+    {labels:["cretas-mini","gpu"]},
+    {labels:["cretas-mini-fast-extra"]},
+    {labels:[]}, {}, {labels:"cretas-mini"}]}
+    | .jobs |= (to_entries | map(.value + {id:(.key+1),status:"queued"}))
+    | .total_count = (.jobs | length)' > "$FIX/jobs-101.json" || exit 2
+  check_slot_labels() {
+    refill_case "refill requires a nonempty subset of labels and an allowlisted workflow path" '2 0 0' 0 3 "$@"
+  }
+  check_slot_labels bash "$REFILL" --queue-snapshot || REAL_FAILS=$((REAL_FAILS + 1))
+  mutant_dir
+  sed 's/and all(\$labels\[\];/and any($labels[];/' "$GATE/queue-snapshot.sh" > "$WORK/mut/canada-mini-gate/queue-snapshot.sh"
+  if check_slot_labels bash "$WORK/mut/canada-mini-gate/refill.sh" --queue-snapshot > "$WORK/refill-label-mutation.log"; then
+    echo "FAIL: any-label refill mutation did not admit the unmatched GPU job"
+    REAL_FAILS=$((REAL_FAILS + 1))
+  elif grep -Fq 'rc=0 calls=3 output=[3 0 0]' "$WORK/refill-label-mutation.log"; then
+    echo "  ok - P2-2 any-label mutation rc=1: GPU job incorrectly counted (3 vs 2)"
   else
-    echo "FAIL: refill active-run cap rc=$over_limit_rc output=[$over_limit]"; REAL_FAILS=$((REAL_FAILS + 1))
+    cat "$WORK/refill-label-mutation.log"
+    REAL_FAILS=$((REAL_FAILS + 1))
+  fi
+  for invalid_cursor in 1234567890123456789 -1 01 ''; do
+    refill_case "refill scan rejects cursor [$invalid_cursor]" '' 1 0 \
+      bash "$REFILL" --queue-snapshot "$invalid_cursor" || REAL_FAILS=$((REAL_FAILS + 1))
+  done
+  for count in 12 13 20; do
+    write_budget_fixtures "$count" 0
+    # Put a matching job last. For 20 runs only the next poll can reach it.
+    job_run=$((199 + count))
+    printf '%s\n' '{"total_count":1,"jobs":[{"id":1,"status":"queued","labels":["cretas-mini-fast"]}]}' > "$FIX/jobs-$job_run.json"
+    if [ "$count" -eq 20 ]; then
+      refill_case "refill 20 runs first poll stops at page 16" '0 0 213' 0 16 bash "$REFILL" --queue-snapshot || REAL_FAILS=$((REAL_FAILS + 1))
+      refill_case "refill 20 runs next poll finds the waiting job" '1 0 219' 0 8 bash "$REFILL" --queue-snapshot 213 || REAL_FAILS=$((REAL_FAILS + 1))
+    else
+      refill_case "refill $count runs finds the waiting job" '1 0 0' 0 "$((count + 2))" bash "$REFILL" --queue-snapshot || REAL_FAILS=$((REAL_FAILS + 1))
+    fi
+  done
+  for status in queued in_progress; do
+    for page in 1 2 3 4 5 6 7 8; do
+      suffix="-$page"
+      [ "$page" != 1 ] || suffix=
+      jq -n --argjson offset "$(( (page - 1) * 100 ))" '
+        {total_count:701,workflow_runs:[range($offset; [$offset+100,701] | min)
+          | {id:(.+1),path:".github/workflows/java-gate-pr.yml"}]}' > "$FIX/runs-$status$suffix.json" || exit 2
+    done
+  done
+  refill_case "refill rejects a run-list-only 16-page scan" '' 1 16 bash "$REFILL" --queue-snapshot || REAL_FAILS=$((REAL_FAILS + 1))
+  # A positive job on page one may not be counted if that endpoint is incomplete.
+  write_paged_fixtures
+  jq '.jobs[0].labels = ["cretas-mini"]' "$FIX/jobs-102.json" > "$FIX/paged.tmp" && mv "$FIX/paged.tmp" "$FIX/jobs-102.json" || exit 2
+  refill_case "refill rejects incomplete jobs even with a page-one match" 'unavailable 0 102' 1 5 \
+    env FAKE_GH_TRUNCATED=jobs-102 bash "$REFILL" --queue-snapshot || REAL_FAILS=$((REAL_FAILS + 1))
+  write_budget_fixtures 20 0
+  jq -n '{total_count:201, jobs:[range(1;101) | {id:.,status:"queued",labels:["cretas-mini"]}]}' > "$FIX/jobs-200.json" || exit 2
+  jq -n '{total_count:201, jobs:[range(101;201) | {id:.,status:"completed",labels:["ubuntu-latest"]}]}' > "$FIX/jobs-200-2.json" || exit 2
+  printf '%s\n' '{"total_count":201,"jobs":[{"id":201,"status":"completed","labels":["ubuntu-latest"]}]}' > "$FIX/jobs-200-3.json"
+  printf '%s\n' '{"total_count":1,"jobs":[{"id":1,"status":"queued","labels":["cretas-mini"]}]}' > "$FIX/jobs-201.json"
+  refill_case "refill 20 runs uses the first complete matching endpoint" '100 0 200' 0 5 \
+    bash "$REFILL" --queue-snapshot || REAL_FAILS=$((REAL_FAILS + 1))
+
+  # Exercise the production cache reader/writer without starting launchd or JIT.
+  if (
+    source "$GATE/queue-snapshot.sh" &&
+    source <(sed -n '/^fresh_queue_cache()/,/^# Publish dispatchable capacity/{ /^# Publish dispatchable capacity/!p; }' "$REFILL") &&
+    export GH="$WORK/gh" FAKE_FIX="$FIX" FAKE_GH_LOG="$WORK/refill-gh.log" FAKE_GH_PAGE_FAIL=jobs-200 &&
+    REPO=cretasfuture-ai/cretas MINI_WORKFLOWS=java-gate-pr.yml MINI_LABELS=cretas-mini &&
+    QCACHE="$WORK/refill.cache" LOG="$WORK/refill-loop.log" &&
+    stat() { command stat -c %Y "$3"; } &&
+    log() { printf '%s\n' "$*" >> "$LOG"; } &&
+    ! mini_queued && [ "$(cat "$QCACHE")" = "unavailable 0 200" ] &&
+    touch -t 200001010000 "$QCACHE" &&
+    [ "$(mini_queued)" = 1 ] && [ "$(cat "$QCACHE")" = "1 0 201" ]
+  ); then
+    echo "  ok - refill cache refuses a failed job page and resumes at the next run on refresh"
+  else
+    echo "FAIL: refill cache did not resume after a failed job page"
+    REAL_FAILS=$((REAL_FAILS + 1))
+  fi
+  write_budget_fixtures 2 0
+  printf '%s\n' '{"total_count":1,"jobs":[{"id":1,"status":"queued","labels":["cretas-mini"]}]}' > "$FIX/jobs-200.json"
+  check_slot_cache() (
+    source "$GATE/queue-snapshot.sh" || exit 2
+    source <(sed -n '/^fresh_queue_cache()/,/^# Publish dispatchable capacity/{ /^# Publish dispatchable capacity/!p; }' "$1") || exit 2
+    export GH="$WORK/gh" FAKE_FIX="$FIX" FAKE_GH_LOG="$WORK/refill-gh.log"
+    REPO=cretasfuture-ai/cretas MINI_WORKFLOWS=java-gate-pr.yml MINI_LABELS=cretas-mini
+    QCACHE="$WORK/refill-cursor.cache" LOG="$WORK/refill-cursor.log"
+    stat() { command stat -c %Y "$3"; }
+    log() { printf '%s\n' "$*" >> "$LOG"; }
+    local age cursor result calls rc failed=0
+    for age in fresh expired; do
+      for cursor in 1234567890123456789 -1 01 ''; do
+        printf '9 0 %s\n' "$cursor" > "$QCACHE"
+        if [ "$age" = expired ]; then touch -t 200001010000 "$QCACHE"; fi
+        : > "$FAKE_GH_LOG"
+        result=$(mini_queued)
+        rc=$?
+        calls=$(wc -l < "$FAKE_GH_LOG")
+        if [ "$rc" = 0 ] && [ "$result" = 1 ] && [ "$calls" -eq 3 ] && [ "$(cat "$QCACHE")" = "1 0 200" ]; then
+          echo "  ok - $age cache rejects cursor [$cursor] and rescans from zero"
+        else
+          echo "FAIL: $age cache cursor [$cursor] rc=$rc calls=$calls output=[$result]"
+          failed=1
+        fi
+      done
+    done
+    printf '%s\n' '9 0 123456789012345678' > "$QCACHE"
+    : > "$FAKE_GH_LOG"
+    if [ "$(mini_queued)" != 9 ] || [ -s "$FAKE_GH_LOG" ]; then
+      echo "FAIL: fresh cache did not accept an 18-digit cursor"
+      failed=1
+    fi
+    return "$failed"
+  )
+  check_slot_cache "$REFILL" || REAL_FAILS=$((REAL_FAILS + 1))
+  sed '/^  mini_queue_cursor_valid .* || return 1$/d' "$REFILL" > "$WORK/refill-cursor-mutant.sh"
+  check_slot_cache "$WORK/refill-cursor-mutant.sh" > "$WORK/refill-cursor-mutation.log"
+  mutation_rc=$?
+  if [ "$mutation_rc" = 1 ] && [ "$(grep -c '^FAIL: fresh cache cursor .* rc=0 calls=0 output=\[9\]$' "$WORK/refill-cursor-mutation.log")" -eq 4 ]; then
+    echo "  ok - P2-3 cache validation mutation rc=1: consumed all four invalid fresh records"
+  else
+    cat "$WORK/refill-cursor-mutation.log"
+    REAL_FAILS=$((REAL_FAILS + 1))
+  fi
+  mutant_dir
+  sed 's/if \[ -z "\$cursor" \] \&\& \[ "\$active_count"/if [ "$active_count"/' "$GATE/queue-snapshot.sh" > "$WORK/mut/canada-mini-gate/queue-snapshot.sh"
+  write_budget_fixtures 13 0
+  printf '%s\n' '{"total_count":1,"jobs":[{"id":1,"status":"queued","labels":["cretas-mini"]}]}' > "$FIX/jobs-212.json"
+  : > "$WORK/refill-gh.log"
+  got=$(refill_count bash "$WORK/mut/canada-mini-gate/refill.sh" --queue-snapshot 2>"$WORK/refill.err")
+  mutation_rc=$?
+  if [ "$mutation_rc" = 1 ] && [ -z "$got" ] && [ "$(wc -l < "$WORK/refill-gh.log")" -eq 2 ] &&
+    grep -q 'active runs (limit 12)' "$WORK/refill.err"; then
+    echo "  ok - old refill cap mutation rc=1: rejects waiting job after 2 list reads"
+  else
+    echo "FAIL: old refill cap mutation rc=$mutation_rc output=[$got]"
+    REAL_FAILS=$((REAL_FAILS + 1))
   fi
 
   mkdir -p "$WORK/bin" "$WORK/agents"
@@ -561,7 +762,7 @@ fi
 
 # Each variant must fail the named decision, with a readable red assertion.
 if [ -z "${ROUTE_SCRIPT:-}" ]; then
-  for mutation in busy retry merge_group pagination active-cap rest-cap; do
+  for mutation in busy retry merge_group event-base pagination active-cap rest-cap; do
     mutant_dir
     target="$WORK/mut/route-$mutation.sh"
     case "$mutation" in
@@ -570,6 +771,9 @@ if [ -z "${ROUTE_SCRIPT:-}" ]; then
       merge_group)
         sed 's/group=$(verify_merge_group 2>\/dev\/null) || emit hosted na group-unverified/group=unchecked/' "$SCRIPT" > "$target"
         expected_red="合并组前序 fork" ;;
+      event-base)
+        sed 's/ \&\& \[ "\$base_seen" = true \]//' "$SCRIPT" > "$target"
+        expected_red="合并组伪造 event base" ;;
       pagination)
         cp "$SCRIPT" "$target"
         sed 's/&page=\$page"/\&page=1"/' "$GATE/queue-snapshot.sh" > "$WORK/mut/canada-mini-gate/queue-snapshot.sh"

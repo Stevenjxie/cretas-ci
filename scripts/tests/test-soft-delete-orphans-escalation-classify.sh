@@ -241,7 +241,7 @@ ok "改回 id ⇒ rc=0, [4] 的红确实来自主键断言"
 # ═════════ 5. 目录遍历顺序不影响生成物 (#1777) ═══════════════════════════
 # 一个实体有多个 *Repository 接口时 repo= 取「先见者」。os.walk 的顺序跟文件系统走
 # (NTFS 按字母, ext4 按哈希) ⇒ 不排序时 Windows 上 --write 的仓库份和 CI 重放对不上。
-# 故障注入: PYTHONPATH 上放一个 sitecustomize, 把 os.walk 的子目录与文件顺序都倒过来;
+# 故障注入: PYTHONPATH 上放一个 sitecustomize, 把 os.walk 的子目录与文件固定为字母降序;
 # 生成物必须与正常顺序逐字节相同, 且 repo= 取字母序第一个。
 echo "[5] 打乱 os.walk 顺序 ⇒ 生成物不变"
 mk_child SynTwoDirs syn_two_dirs SynParent 0 parent_id
@@ -267,8 +267,8 @@ import os, sys
 _real_walk = os.walk
 def _reversed_walk(top, *args, **kwargs):
     for dp, dns, fs in _real_walk(top, *args, **kwargs):
-        dns.reverse()  # 原地倒序: 递归顺序跟着变 (调用方 dns.sort() 能再纠正回来)
-        yield dp, dns, list(reversed(fs))
+        dns.sort(reverse=True)  # 原地降序会改变递归顺序，不依赖文件系统原顺序。
+        yield dp, dns, sorted(fs, reverse=True)
 os.walk = _reversed_walk
 sys.stderr.write("WALK_REVERSED\n")
 PY

@@ -79,16 +79,16 @@ jobs:
           GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
           GROUP_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
           GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}
-          TRUSTED_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           GH_GATE_DAY_FULL: ${{ vars.MINI_DAY_FULL }}
           MINI_POOL_CAPACITY: ${{ vars.MINI_POOL_CAPACITY }}
           MINI_POOL_V2_ENABLED: ${{ vars.MINI_POOL_V2_ENABLED }}
         run: |
-          [[ "$TRUSTED_BASE_SHA" =~ ^[a-f0-9]{40}$ ]]
-          git merge-base --is-ancestor "$TRUSTED_BASE_SHA" refs/remotes/origin/main
+          timeout 45s git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          TRUSTED_MAIN_SHA=$(git rev-parse --verify refs/remotes/origin/main^{commit})
+          export TRUSTED_MAIN_SHA
           route_dir=$(mktemp -d)
           trap 'rm -rf "$route_dir"' EXIT
-          timeout 45s git archive --output="$route_dir/router.tar" "$TRUSTED_BASE_SHA" scripts/ci/route-mini-or-hosted.sh scripts/ci/canada-mini-gate
+          timeout 45s git archive --output="$route_dir/router.tar" "$TRUSTED_MAIN_SHA" scripts/ci/route-mini-or-hosted.sh scripts/ci/canada-mini-gate
           tar -xf "$route_dir/router.tar" -C "$route_dir"
           timeout 45s bash "$route_dir/scripts/ci/route-mini-or-hosted.sh"
       - id: filter
@@ -117,7 +117,7 @@ jobs:
     # 白天只派第 3 片, 夜间 (mini_window=full) 派第 2、3 片; 其余并行在托管。近 60 次成功 run 实测 fast 一片
     # mini 7.2 分钟 vs 托管 12.6 分钟 + 排队 17-20 分钟, 夜里槽多就多派一片。
     # (不派第 0 片: 2026-11-19 它在 mini 上有 OOM, 另一条线在查。) fork PR / ci-hosted 仍托管。
-    runs-on: ${{ (matrix.shard == 3 || (matrix.shard == 2 && needs.changes.outputs.mini_window == 'full')) && github.run_attempt == '1' && needs.changes.outputs.runner == 'cretas-mini' && needs.changes.outputs.route_policy == 'v2' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'merge_group' && needs.changes.outputs.mini_group_verified == 'true')) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted') && 'cretas-mini' || 'ubuntu-latest' }}
+    runs-on: ${{ (matrix.shard == 3 || (matrix.shard == 2 && needs.changes.outputs.mini_window == 'full')) && github.run_attempt == '1' && needs.changes.outputs.runner == 'cretas-mini' && needs.changes.outputs.route_policy == 'v3' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'merge_group' && needs.changes.outputs.mini_group_verified == 'true')) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted') && 'cretas-mini' || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -292,7 +292,7 @@ jobs:
     # 2026-11-18 mini 优先、满了溢出: 先看 changes 作业的路由输出 (mini 排队 >= 阈值 / 读不到 -> ubuntu-latest),
     # 守卫照旧串在后面, 路由输出只能把作业从 mini 挪到托管, fork PR 无论如何落托管。
     # ⚠️ 这一行是闸 scripts/tests/test-public-repo-hosted-only.sh 里唯一放行的表达式, 逐字钉住。
-    runs-on: ${{ (matrix.shard >= 3 || needs.changes.outputs.mini_window == 'full') && github.run_attempt == '1' && needs.changes.outputs.runner == 'cretas-mini' && needs.changes.outputs.route_policy == 'v2' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'merge_group' && needs.changes.outputs.mini_group_verified == 'true')) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted') && 'cretas-mini' || 'ubuntu-latest' }}
+    runs-on: ${{ (matrix.shard >= 3 || needs.changes.outputs.mini_window == 'full') && github.run_attempt == '1' && needs.changes.outputs.runner == 'cretas-mini' && needs.changes.outputs.route_policy == 'v3' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'merge_group' && needs.changes.outputs.mini_group_verified == 'true')) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted') && 'cretas-mini' || 'ubuntu-latest' }}
     # 分片 (2026-11-10): 类清单 scripts/ci/java-gate-pg-tests.txt (一行一类, 新类追加到文件末尾)。
     strategy:
       fail-fast: false
@@ -453,7 +453,7 @@ jobs:
     name: ${{ (github.event.action == 'labeled' && github.event.label.name != 'ci-hosted' && github.event.label.name != 'java-full-ready') && 'fast-contracts (ignored label)' || 'fast-contracts' }}
     needs: [changes, fast-contracts-shard]
     if: ${{ always() && needs.changes.result != 'skipped' }}
-    runs-on: ${{ github.run_attempt == '1' && needs.changes.outputs.runner == 'cretas-mini' && needs.changes.outputs.route_policy == 'v2' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'merge_group' && needs.changes.outputs.mini_group_verified == 'true')) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted') && 'cretas-mini' || 'ubuntu-latest' }}
+    runs-on: ${{ github.run_attempt == '1' && needs.changes.outputs.runner == 'cretas-mini' && needs.changes.outputs.route_policy == 'v3' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'merge_group' && needs.changes.outputs.mini_group_verified == 'true')) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted') && 'cretas-mini' || 'ubuntu-latest' }}
     timeout-minutes: 5
     # actions: read 只给判定脚本查「同一头 SHA 上有没有更新的 run」(被并发组取消 ⇒ 结论交给那条)。
     permissions:
@@ -485,7 +485,7 @@ jobs:
     if: ${{ always() && needs.changes.result != 'skipped' }}
     # 和 PG 分片同一条自建路由 (见 postgres-reversal-concurrency-shard 注释): PG 这条线首尾的小作业也在 mini 上,
     # 否则托管机排队 (2026-11-18 实测全仓 94 个 run 在排) 时, 分片要等托管机上的这个作业, mini 省下的排队又被吃回去。
-    runs-on: ${{ github.run_attempt == '1' && needs.changes.outputs.runner == 'cretas-mini' && needs.changes.outputs.route_policy == 'v2' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'merge_group' && needs.changes.outputs.mini_group_verified == 'true')) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted') && 'cretas-mini' || 'ubuntu-latest' }}
+    runs-on: ${{ github.run_attempt == '1' && needs.changes.outputs.runner == 'cretas-mini' && needs.changes.outputs.route_policy == 'v3' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'merge_group' && needs.changes.outputs.mini_group_verified == 'true')) && !contains(github.event.pull_request.labels.*.name, 'ci-hosted') && 'cretas-mini' || 'ubuntu-latest' }}
     timeout-minutes: 5
     # actions: read 只给判定脚本查「同一头 SHA 上有没有更新的 run」(被并发组取消 ⇒ 结论交给那条)。
     permissions:

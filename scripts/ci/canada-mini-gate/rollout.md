@@ -14,7 +14,17 @@
 
 ## 排队快照的 API 预算
 
-每份快照最多查 12 个去重后的活跃 run、16 个 REST 页。`queued`、`in_progress` 的 run 列表各一页、每个 jobs 列表各一页时，12 个 run 需 14 次请求。按四槽共用的 20 秒缓存估算，每小时最多刷新 180 次，满 12 个单页 run 约 2,520 次 REST 请求，最坏分页约 2,880 次。相对于 rex PAT 每小时 5,000 次的额度，快照以外的心跳、JIT 注册、失效组清理及其他调用共用其余额度。托管路由每个 workflow 最多 16 次 REST 请求，三条合计最多 48 次，合并组另各查一次 GraphQL。`GITHUB_TOKEN` 的常规 REST 配额为每仓每小时 1,000 次，突发事件和仓内其他调用仍共享额度。只读探针每条只查一次 GraphQL。超限、分页不全或 API 失败都判为未量到，路由走托管，refill 此轮不接单。[GitHub Actions API 配额](https://docs.github.com/en/actions/reference/limits#commonly-hit-dependent-service-limits)
+托管路由每次最多读 12 个去重后的活跃 run 和 16 个 REST 页，超限或读数不完整时走托管。三个工作流各自使用该预算，合并组另各查一次 GraphQL。`GITHUB_TOKEN` 的常规 REST 配额为每仓每小时 1,000 次。
+
+槽端独立使用每轮 16 页预算。GitHub 的作业列表只支持按 run 查询。槽端读完活跃 run 列表后逐个查作业，找到首个经完整分页确认的 mini 待领作业列表就返回该批数量。超出当轮预算或分页校验失败时，本轮拒领，缓存游标让下轮可以继续检查其他 run。四槽共用 20 秒缓存，常态最多 180 次刷新和 2,880 个 REST 页每小时。心跳、JIT 注册和清理共用 rex PAT 每小时 5,000 次的余额。[GitHub 作业列表](https://docs.github.com/en/rest/actions/workflow-jobs#list-jobs-for-a-workflow-run) · [GitHub Actions API 配额](https://docs.github.com/en/actions/reference/limits#commonly-hit-dependent-service-limits)
+
+## CI-MINI-QUEUE-FIX 上线与回滚
+
+1. 保持 `MINI_POOL_V2_ENABLED=0`。独立审查、CI 通过并合并后，从已抓取的 `origin/main` 取已审查版本。用合并队列第 2 位或之后的同仓组验 Java、RN、Web 的 hosted `changes`。记录 `trusted_main`、从该提交经 first-parent 到组 head 的所有 `verified_merge_group_prs`，及 `ROUTE=hosted reason=rollout-disabled`。
+2. 从已审查提交导出 `scripts/ci/canada-mini-gate/queue-snapshot.sh`、`scripts/ci/canada-mini-gate/refill.sh` 到本地 staging 目录，执行 `shasum -a 256 queue-snapshot.sh refill.sh > SHA256SUMS`。对照 PR 回执中的候选哈希，合并时这两个文件的字节若有变化，重新审查后再生成清单。
+3. 在 mini 的 `~/gh-gate` 下建带提交 SHA 的独立 staging 目录，以该路径替换下面的 `<sha>-stage` 后执行 `scp queue-snapshot.sh refill.sh SHA256SUMS canada-mini:gh-gate/<sha>-stage/`。在远端 staging 目录执行 `shasum -a 256 -c SHA256SUMS`。用 `cp -p` 备份运行中的两个脚本，记录哈希、属主和模式。以运行脚本的属主准备 staging 文件，设 refill 的模式为 `0755`，helper 沿用现有模式。回读属主与模式后在同一文件系统内依次原子替换 helper、refill。保持现有槽配置，待各槽的作业完成后逐槽重启空闲的 LaunchAgent `com.cretas.gh-gate-<N>`，确认均重新运行。忙槽可等作业完成后自行 `exec` 新版。
+4. 比对远端已安装脚本的 SHA-256，核对 launchd、两次递增的容量心跳和槽日志。开关继续保持 `0`，恢复开放须按上方第 5 步另行验收。
+5. 回滚先确认开关为 `0`，排空已派发作业或按下节转托管。按备份哈希检查并原子恢复 `refill.sh`、`queue-snapshot.sh`，回读属主、模式和哈希。逐槽重启空闲槽，确认 launchd 和容量心跳。仓库侧通过 PR 回退本修复，保持开关为 `0`。
 
 ## 已派给 mini 的作业恢复
 
