@@ -41,6 +41,8 @@ import org.springframework.web.client.RestTemplate;
 @Slf4j
 @Component
 public class PythonAiMatcherClient {
+    @Autowired(required = false)
+    private com.cretas.aims.service.intent.AiLevelIntentCachePolicy levelPolicy;
 
     /** Counter name (Micrometer dot form → Prometheus {@code python_ai_matcher_calls_total}). */
     static final String METRIC_CALLS = "python.ai.matcher.calls";
@@ -136,6 +138,12 @@ public class PythonAiMatcherClient {
         headers.setContentType(MediaType.APPLICATION_JSON);
         headers.set("X-Internal-Secret", internalSecret);
         headers.set("X-Factory-Id", request.getFactoryId());
+        if (levelPolicy != null && levelPolicy.bypassLegacyCache(request.getFactoryId())) {
+            if (request.getUserId() != null) {
+                headers.set("X-User-Id", request.getUserId());
+            }
+            AiLevelRequest.forward(headers);
+        }
 
         HttpEntity<PythonIntentMatchRequest> entity = new HttpEntity<>(request, headers);
         String url = baseUrl + "/api/ai/intent/match";
@@ -146,6 +154,7 @@ public class PythonAiMatcherClient {
         ResponseEntity<PythonIntentMatchResponse> response = restTemplate.exchange(
                 url, HttpMethod.POST, entity, PythonIntentMatchResponse.class
         );
+        AiLevelRequest.publishResponseTicket(response.getHeaders().getFirst("X-AI-Turn-Id"));
 
         PythonIntentMatchResponse body = response.getBody();
         if (body == null) {

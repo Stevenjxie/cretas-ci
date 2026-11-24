@@ -214,6 +214,10 @@ async def match_intent(request: Request, body: IntentMatchRequest):
         # bypass app.state wiring.
         from ai.legacy_exit_metrics import start_decision_trace
         trace = start_decision_trace()
+        from common.ai_level_context import level_evidence
+        level = level_evidence()
+        if level is not None:
+            trace["aiLevel"] = level
         result = await _do_match(request, body)
         attach_decision_trace(result, trace)
         return ApiResponse.ok(

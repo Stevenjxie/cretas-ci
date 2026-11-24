@@ -10,6 +10,8 @@ import json
 import logging
 from typing import Any, Dict, List, Optional
 
+from common.ai_level_context import skip_unpartitioned_cache
+
 from .hooks import schedule_stale_template_refresh
 from .schema import Domain
 from .tenant_profile import is_current_factory_narrative, materialization_tenant_type
@@ -58,6 +60,8 @@ async def save_materialization_results(
 
     Returns count written.
     """
+    if skip_unpartitioned_cache(factory_id):
+        return 0
     rows_to_write = [r for r in results if r.applies]
     # Apr 26 2026: also collect codes that DIDN'T apply this time so we
     # delete any stale rows from previous materializations. Without this,
@@ -126,6 +130,8 @@ async def save_materialization_results(
 
 async def readable_template_rows(rows, factory_id: str):
     """Keep valid template narratives before any caller-specific projection."""
+    if skip_unpartitioned_cache(factory_id):
+        return []
     if not rows:
         return rows
 
@@ -161,6 +167,8 @@ async def load_materialization_results(
     factory_id: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """Load cached results. factory_id enforces cross-tenant safety when provided."""
+    if skip_unpartitioned_cache(factory_id):
+        return []
     registry = get_registry()
     async with pool.acquire() as conn:
         if factory_id is not None:

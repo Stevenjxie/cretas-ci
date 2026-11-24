@@ -87,6 +87,8 @@ public class AIIntentServiceImpl implements AIIntentService {
      */
     @Autowired(required = false)
     private IntentResultCache intentResultCache;
+    @Autowired(required = false)
+    private com.cretas.aims.service.intent.AiLevelIntentCachePolicy levelCachePolicy;
 
     /**
      * spec §8.2 识别层候选过滤器。required=false 以免裸构造的单测被迫提供。
@@ -421,6 +423,7 @@ public class AIIntentServiceImpl implements AIIntentService {
                 && intentResultCache != null && userInput != null && factoryId != null;
         // 旧出口计数: 下面走到 Java 旧管线时, 这是「为什么没用 Python 决策层的结果」
         String legacyReason = pythonCandidate ? "python_empty" : "python_disabled";
+        Map<?, ?> fallbackLevelEvidence = null;
         // 2026-10-07: Python /api/ai/intent/match 的 userId 是必填项。没有调用者身份时发出去的请求
         // 必然 422, 而且会被熔断器记成一次失败 (拖累其它租户的正常识别)。⛔ 不用 0 / 空串顶替身份 ——
         // 明确选择: 不调 Python, 走权威的旧路径, 并留一条可观测的告警 + 计数。
@@ -448,10 +451,13 @@ public class AIIntentServiceImpl implements AIIntentService {
             // Context-dependent restaurant turns must use the legacy pipeline because it owns
             // conversation-memory coreference. Python carries neither sessionId nor entity slots.
             if (!requiresSessionContext) {
+            boolean levelResolutionRequired = levelCachePolicy != null && levelCachePolicy.bypassLegacyCache(factoryId);
+            boolean bypassLegacyCache = contextual || levelResolutionRequired;
+            boolean legacyLevelAllowed = false;
                 // 1) Cache check — short-circuits both Python and legacy
                 //    带上下文的轮次跳过: 缓存键不含上下文, 读到的是别人上一次说同一句话的结果。
             try {
-                IntentMatchResult cached = contextual ? null
+                IntentMatchResult cached = bypassLegacyCache ? null
                         : intentResultCache.get(userInput, factoryId, role, businessType);
                 if (cached != null) {
                     log.debug("IntentResultCache hit for query='{}' factoryId={}", userInput, factoryId);
@@ -526,6 +532,25 @@ public class AIIntentServiceImpl implements AIIntentService {
                         .build();
 
                 IntentMatchResult pyResult = pythonClient.match(req);
+                Map<String, Object> pythonTrace = pyResult == null ? null : pyResult.getDecisionTrace();
+                fallbackLevelEvidence = pythonTrace != null && pythonTrace.get("aiLevel") instanceof Map<?, ?> level
+                        ? level : null;
+                // A worker can drop an assignment one refresh earlier than Java.
+                // A legacy response from that worker follows the legacy fallback.
+                legacyLevelAllowed = pythonTrace != null && !pythonTrace.containsKey("aiLevel");
+                if (levelResolutionRequired && !contextual && pythonTrace != null
+                        && (fallbackLevelEvidence == null
+                            || "config_unavailable".equals(fallbackLevelEvidence.get("reason")))) {
+                    IntentMatchResult cached = intentResultCache.get(userInput, factoryId, role, businessType);
+                    if (cached != null) {
+                        recordStageHit("PYTHON_CACHE_HIT");
+                        cached = enforcePythonPurposeReadOnly(cached);
+                        return applyAccessModeFilter(
+                                applyRoleRepick(withLevelEvidence(cached, fallbackLevelEvidence),
+                                        userInput, factoryId, userId, userRole),
+                                factoryId, mode, userPermissions);
+                    }
+                }
                 if (pyResult != null) {
                     // 原话用回真值; 澄清问题 / 对话回复 / 目标实体里的代号换回
                     pyResult.setUserInput(userInput);
@@ -536,7 +561,8 @@ public class AIIntentServiceImpl implements AIIntentService {
                 }
                 if (pyResult != null && pyResult.hasMatch()) {
                     try {
-                        if (!contextual) {
+                        if (!bypassLegacyCache && (pyResult.getDecisionTrace() == null
+                                || !pyResult.getDecisionTrace().containsKey("aiLevel"))) {
                             intentResultCache.put(userInput, factoryId, role, businessType, pyResult);
                         }
                     } catch (Exception cachePutEx) {
@@ -558,6 +584,17 @@ public class AIIntentServiceImpl implements AIIntentService {
                     com.cretas.aims.service.intent.flywheel.IntentFlywheelTurnContext.noteRecognition(pyResult);
                     return pyResult;
                 }
+                if (pyResult != null && pyResult.getDecisionTrace() != null
+                        && pyResult.getDecisionTrace().get("aiLevel") instanceof Map<?, ?> level
+                        && level.get("actualLevel") instanceof String actual) {
+                    if (!"legacy".equals(actual)) {
+                        // A configured decision must stay within the selected chain.
+                        return applyAccessModeFilter(pyResult, factoryId, mode, userPermissions);
+                    }
+                    Object reason = level.get("reason");
+                    legacyLevelAllowed = "shadow".equals(reason) || "invalid_level".equals(reason)
+                            || "config_unavailable".equals(reason);
+                }
                 log.info("Python matcher returned empty for query='{}' — falling back to legacy pipeline",
                         userInput);
             } catch (Exception e) {
@@ -565,6 +602,10 @@ public class AIIntentServiceImpl implements AIIntentService {
                         userInput, e.getMessage());
                 legacyReason = com.cretas.aims.service.intent.LegacyIntentExitMetrics.exceptionReason(
                         "python_exception", e);
+            }
+            if (levelResolutionRequired && !legacyLevelAllowed) {
+                recordStageHit("PYTHON_LEVEL_UNAVAILABLE");
+                return IntentMatchResult.empty(userInput);
             }
             } else {
                 log.debug("Restaurant contextual reference bypasses Python matcher/cache: query='{}', sessionId={}",
@@ -593,8 +634,19 @@ public class AIIntentServiceImpl implements AIIntentService {
         // legacy pipeline 也必须过滤: Python 分支默认关闭 (canary 白名单), 绝大多数流量走这里,
         // 只在 Python 侧过滤等于没接线。
         return applyAccessModeFilter(
-                applyRoleRepick(legacyResult, userInput, factoryId, userId, userRole),
+                applyRoleRepick(withLevelEvidence(legacyResult, fallbackLevelEvidence),
+                        userInput, factoryId, userId, userRole),
                 factoryId, mode, userPermissions);
+    }
+
+    private static IntentMatchResult withLevelEvidence(IntentMatchResult result, Map<?, ?> evidence) {
+        if (result == null || evidence == null) {
+            return result;
+        }
+        Map<String, Object> trace = result.getDecisionTrace() == null
+                ? new LinkedHashMap<>() : new LinkedHashMap<>(result.getDecisionTrace());
+        trace.put("aiLevel", evidence);
+        return result.toBuilder().decisionTrace(trace).build();
     }
 
 

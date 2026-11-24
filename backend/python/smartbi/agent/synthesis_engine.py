@@ -1386,7 +1386,9 @@ class ComprehensiveSynthesisEngine:
         """
         t0 = time.monotonic()
         foreign = self.locale != DEFAULT_AI_LOCALE
-        use_legacy_cache = self._can_view_prices and allow_legacy_cache and cache_scope is None and not foreign
+        from common.ai_level_context import cache_identity
+        use_legacy_cache = (self._can_view_prices and allow_legacy_cache and cache_scope is None
+                            and not foreign and cache_identity() is None)
         if not self._can_view_prices:
             # The page and prior turns may contain amounts captured with a
             # previous grant. Keep them out of the current prompt and cache.

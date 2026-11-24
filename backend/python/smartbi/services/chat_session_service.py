@@ -453,6 +453,14 @@ class ChatSessionService:
     def __init__(self, pool: asyncpg.Pool):
         self._pool = pool
 
+    @staticmethod
+    def _level_session_id(session_id: str) -> str:
+        from common.ai_level_context import cache_identity
+        from uuid import NAMESPACE_OID, uuid5
+
+        partition = cache_identity()
+        return str(uuid5(NAMESPACE_OID, repr((partition, session_id)))) if partition else session_id
+
     async def lookup(
         self, session_id: str, factory_id: str,
         user_id: Optional[int] = None,
@@ -473,6 +481,7 @@ class ChatSessionService:
         if not session_id or not factory_id or trusted_user_id is None:
             CHAT_SESSION_LOOKUP.labels(outcome='miss_no_session').inc()
             return None
+        session_id = self._level_session_id(session_id)
         try:
             async with self._pool.acquire() as conn:
                 row = await conn.fetchrow(
@@ -531,6 +540,7 @@ class ChatSessionService:
         trusted_user_id = parse_trusted_user_id(user_id)
         if not session_id or not factory_id or trusted_user_id is None:
             return
+        session_id = self._level_session_id(session_id)
         summary = truncate_summary(parent_answer_summary)
         # v3: build new turn entry. Truncate sub-fields conservatively to
         # keep each turn bounded so 20 retained turns remain predictable.

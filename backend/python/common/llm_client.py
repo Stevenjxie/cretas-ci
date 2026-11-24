@@ -139,7 +139,14 @@ class _RedactingLLMClient:
         check = _egress_authorized.get()
         if check is not None and not await check():
             raise EgressAuthorizationRevoked("Analysis authorization changed")
-        response = await self._inner.post(url, json=json, **kwargs)
+        from common.llm_metrics import begin_level_attempt, finish_level_attempt
+        attempt = begin_level_attempt(url, json)
+        response = None
+        try:
+            response = await self._inner.post(url, json=json, **kwargs)
+        finally:
+            finish_level_attempt(attempt, failed=response is None,
+                                 status_code=None if response is None else response.status_code)
         return _restored_response(response, tokens)
 
     def stream(self, method: Any, url: Any, *, json: Any = None, **kwargs: Any):  # noqa: A002
@@ -328,14 +335,31 @@ class _RedactingStream:
     def __init__(self, client: "_RedactingLLMClient", method: Any, url: Any, json_payload: Any, kwargs: dict):
         self._client, self._method, self._url, self._json, self._kwargs = client, method, url, json_payload, kwargs
         self._cm = None
+        self._attempt = None
+        self._status = None
 
     async def __aenter__(self):
         payload, _tokens = await self._client._redact(self._url, self._json)
+        from common.llm_metrics import begin_level_attempt, finish_level_attempt
         self._cm = self._client._inner.stream(self._method, self._url, json=payload, **self._kwargs)
-        return await self._cm.__aenter__()
+        self._attempt = begin_level_attempt(self._url, payload)
+        try:
+            response = await self._cm.__aenter__()
+            self._status = response.status_code
+            return response
+        except BaseException:
+            finish_level_attempt(self._attempt, failed=True)
+            raise
 
     async def __aexit__(self, *exc):
-        return await self._cm.__aexit__(*exc) if self._cm is not None else False
+        from common.llm_metrics import finish_level_attempt
+        failed = True
+        try:
+            result = await self._cm.__aexit__(*exc)
+            failed = exc[0] is not None
+            return result
+        finally:
+            finish_level_attempt(self._attempt, failed=failed, status_code=self._status)
 
 
 def _ensure_inner_client() -> httpx.AsyncClient:

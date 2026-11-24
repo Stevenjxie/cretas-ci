@@ -68,8 +68,15 @@ class InsightResultCache:
         )
         return hashlib.sha256(raw.encode()).hexdigest()[:24]
 
+    @staticmethod
+    def _partition(key: str) -> str:
+        from common.ai_level_context import cache_identity
+        partition = cache_identity()
+        return repr((partition, key)) if partition else key
+
     def get(self, key: str) -> Optional[CacheEntry]:
         """Return cached entry if exists and not expired, else None."""
+        key = self._partition(key)
         entry = self._cache.get(key)
         if entry is None:
             return None
@@ -78,6 +85,8 @@ class InsightResultCache:
             return None
         entry.accessed_at = time.time()
         entry.access_count += 1
+        from common.ai_level_context import note_cache_hit
+        note_cache_hit()
         return entry
 
     def set(
@@ -87,7 +96,7 @@ class InsightResultCache:
         executive_summary: Optional[str] = None,
     ) -> None:
         """Store an insight result in the cache."""
-        self._cache[key] = CacheEntry(
+        self._cache[self._partition(key)] = CacheEntry(
             key=key,
             insights=insights,
             executive_summary=executive_summary,

@@ -171,9 +171,13 @@ async def _call_llm(
         model: Model name to use. Defaults to settings.llm_model if not provided.
     """
     # --- Application-level result cache lookup ---
+    from common.ai_level_context import cache_identity, note_cache_hit
+    if (partition := cache_identity()) is not None and cache_key is not None:
+        cache_key = repr((partition, cache_key))
     if cache_key is not None:
         cached_content = _ai_proxy_cache.get(cache_key)
         if cached_content is not None:
+            note_cache_hit()
             return cached_content
 
     # 走 call_chain(SLOT.CHAT): 免费 fallback 链 + 熔断。model 由 router 按 slot 注入,

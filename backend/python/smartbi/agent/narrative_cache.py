@@ -57,6 +57,8 @@ from typing import Any, Dict, List, Optional
 
 import asyncpg
 
+from common.ai_level_context import skip_unpartitioned_cache
+
 logger = logging.getLogger(__name__)
 
 
@@ -118,6 +120,8 @@ class NarrativeCacheService:
 
         Apr 27 2026 (F12 fix): RLS GUC for tenant_isolation on narrative_cache.
         """
+        if skip_unpartitioned_cache(factory_id):
+            return None
         async with self._pool.acquire() as conn:
             async with conn.transaction():
                 await conn.execute(
@@ -169,6 +173,8 @@ class NarrativeCacheService:
         NULL-embedding row, byte-identical to pre-semantic-cache behavior
         (exact-hash-only, invisible to get_semantic's partial-index scan).
         """
+        if skip_unpartitioned_cache(factory_id):
+            return
         expires_at = datetime.now(timezone.utc) + timedelta(hours=ttl_hours)
         # asyncpg maps None → NULL, dict → jsonb via explicit cast.
         chart_json = json.dumps(chart_config) if chart_config is not None else None
@@ -222,6 +228,8 @@ class NarrativeCacheService:
         best-match similarity below `min_similarity` — callers fall through
         to full synthesis exactly like a cache miss.
         """
+        if skip_unpartitioned_cache(factory_id):
+            return None
         emb_literal = _emb_literal(question_embedding)
         try:
             async with self._pool.acquire() as conn:

@@ -37,6 +37,10 @@ _stats = {"hits": 0, "misses": 0, "puts": 0, "evictions": 0}
 
 def cache_key(prompt: str, slot: str = "") -> str:
     """Stable hash of prompt text + slot tag. 32 hex chars."""
+    from common.ai_level_context import cache_identity
+    partition = cache_identity()
+    if partition:
+        slot = f"{slot}/{partition}"
     h = hashlib.sha256(f"{slot}||{prompt}".encode("utf-8"))
     return h.hexdigest()[:32]
 
@@ -54,6 +58,8 @@ def cache_get(key: str) -> Optional[Any]:
             _stats["misses"] += 1
             return None
         _stats["hits"] += 1
+        from common.ai_level_context import note_cache_hit
+        note_cache_hit()
         return val
 
 

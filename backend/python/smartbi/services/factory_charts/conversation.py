@@ -459,23 +459,25 @@ async def _plan_once(question, catalog, history, factory_id, authorized_subjects
                 ": invalid_planner selected duplicate chart family") for error in errors)
 
         with redaction_scope() as scope, llm_caller_context("factory_chart_conversation", factory_id=factory_id):
+            from common.ai_level_context import decision_phase
             scope.register_values(_sensitive_values())
 
             async def _call(request: Mapping[str, Any]) -> Mapping[str, Any]:
                 remaining = deadline - _planner_monotonic()
                 if remaining <= 0:
                     raise asyncio.TimeoutError()
-                return await asyncio.wait_for(
-                    call_chain(
-                        SLOT.CHART,
-                        request,
-                        timeout=min(attempt_timeout, remaining),
-                        total_timeout=min(chain_timeout, remaining),
-                        content_validator=content_validator,
-                        chart_background=background,
-                    ),
-                    timeout=remaining,
-                )
+                with decision_phase():
+                    return await asyncio.wait_for(
+                        call_chain(
+                            SLOT.CHART,
+                            request,
+                            timeout=min(attempt_timeout, remaining),
+                            total_timeout=min(chain_timeout, remaining),
+                            content_validator=content_validator,
+                            chart_background=background,
+                        ),
+                        timeout=remaining,
+                    )
 
             try:
                 response = await _call(payload)

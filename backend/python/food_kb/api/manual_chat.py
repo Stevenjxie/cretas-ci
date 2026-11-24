@@ -1621,7 +1621,8 @@ async def _prepare_question_and_cache(
     # Image-bearing requests skip cache entirely: cache key cannot disambiguate
     # different images sharing the same question text + category, so caching would
     # cross-contaminate answers across distinct uploads.
-    cacheable = not has_history and not request.image_base64
+    from common.ai_level_context import cache_identity
+    cacheable = not has_history and not request.image_base64 and cache_identity() is None
     if cacheable:
         cached = _cache_get(c_key)
         if cached is not None:

@@ -184,7 +184,8 @@ async def ask(monkeypatch, question, tables, *, answer="（桩）", plans=None, 
                 await send(message)
             await app(scope, receive, observe_send)
 
-        async with AsyncClient(transport=ASGITransport(app=observe_app), base_url="http://test") as client:
+        async with AsyncClient(transport=ASGITransport(app=observe_app if observe_event else app),
+                               base_url="http://test") as client:
             response = await client.post("/api/chat/general-analysis-stream", json=payload,
                                          headers=request_headers)
         if request_id is not None:

@@ -38,7 +38,7 @@ async def summary(read: PlatformTelemetryReader, days: int = Query(7, ge=1, le=9
              avg(latency_ms)::int AS avg_ms,
              sum(CASE WHEN status_code >= 400 THEN 1 ELSE 0 END) AS errors
            FROM smart_bi_llm_usage
-           WHERE ts > NOW() - INTERVAL '1 day' * $1""",
+           WHERE provider NOT IN ('__turn__', '__request__') AND ts > NOW() - INTERVAL '1 day' * $1""",
         days,
     )
     today = await _fetch(
@@ -48,7 +48,7 @@ async def summary(read: PlatformTelemetryReader, days: int = Query(7, ge=1, le=9
              sum(total_tokens) AS total_tok,
              sum(CASE WHEN status_code >= 400 THEN 1 ELSE 0 END) AS errors
            FROM smart_bi_llm_usage
-           WHERE ts >= date_trunc('day', NOW())""",
+           WHERE provider NOT IN ('__turn__', '__request__') AND ts >= date_trunc('day', NOW())""",
     )
     return {"window_days": days, "window": rows[0] if rows else {}, "today": today[0] if today else {}}
 
@@ -65,7 +65,7 @@ async def by_model(read: PlatformTelemetryReader, days: int = Query(7, ge=1, le=
              avg(latency_ms)::int AS avg_ms,
              sum(CASE WHEN status_code >= 400 THEN 1 ELSE 0 END) AS errors
            FROM smart_bi_llm_usage
-           WHERE ts > NOW() - INTERVAL '1 day' * $1
+           WHERE provider NOT IN ('__turn__', '__request__') AND ts > NOW() - INTERVAL '1 day' * $1
            GROUP BY provider, model
            ORDER BY total_tok DESC NULLS LAST""",
         days,
@@ -82,7 +82,7 @@ async def by_caller(read: PlatformTelemetryReader, days: int = Query(7, ge=1, le
              avg(latency_ms)::int AS avg_ms,
              sum(CASE WHEN status_code >= 400 THEN 1 ELSE 0 END) AS errors
            FROM smart_bi_llm_usage
-           WHERE ts > NOW() - INTERVAL '1 day' * $1
+           WHERE provider NOT IN ('__turn__', '__request__') AND ts > NOW() - INTERVAL '1 day' * $1
            GROUP BY caller, model
            ORDER BY total_tok DESC NULLS LAST""",
         days,
@@ -98,6 +98,7 @@ async def recent(read: PlatformTelemetryReader, limit: int = Query(100, ge=1, le
              latency_ms, status_code, factory_id,
              LEFT(error_snippet, 200) AS error_snippet
            FROM smart_bi_llm_usage
+           WHERE provider NOT IN ('__turn__', '__request__')
            ORDER BY ts DESC
            LIMIT $1""",
         limit,
@@ -115,7 +116,7 @@ async def hourly(read: PlatformTelemetryReader, hours: int = Query(24, ge=1, le=
              count(*) AS calls,
              sum(total_tokens) AS total_tok
            FROM smart_bi_llm_usage
-           WHERE ts > NOW() - INTERVAL '1 hour' * $1
+           WHERE provider NOT IN ('__turn__', '__request__') AND ts > NOW() - INTERVAL '1 hour' * $1
            GROUP BY date_trunc('hour', ts), model
            ORDER BY hour ASC""",
         hours,
@@ -138,7 +139,7 @@ async def by_factory(read: PlatformTelemetryReader, days: int = Query(7, ge=1, l
              sum(CASE WHEN status_code >= 400 THEN 1 ELSE 0 END) AS errors,
              max(ts) AS last_call_at
            FROM smart_bi_llm_usage
-           WHERE ts > NOW() - INTERVAL '1 day' * $1
+           WHERE provider NOT IN ('__turn__', '__request__') AND ts > NOW() - INTERVAL '1 day' * $1
            GROUP BY factory_id
            ORDER BY total_tok DESC NULLS LAST""",
         days,
@@ -160,7 +161,7 @@ async def by_factory_model(
                  sum(total_tokens) AS total_tok,
                  avg(latency_ms)::int AS avg_ms
                FROM smart_bi_llm_usage
-               WHERE ts > NOW() - INTERVAL '1 day' * $1 AND factory_id = $2
+               WHERE provider NOT IN ('__turn__', '__request__') AND ts > NOW() - INTERVAL '1 day' * $1 AND factory_id = $2
                GROUP BY factory_id, provider, model, caller
                ORDER BY total_tok DESC NULLS LAST""",
             days, factory_id,
@@ -171,7 +172,7 @@ async def by_factory_model(
              count(*) AS calls,
              sum(total_tokens) AS total_tok
            FROM smart_bi_llm_usage
-           WHERE ts > NOW() - INTERVAL '1 day' * $1
+           WHERE provider NOT IN ('__turn__', '__request__') AND ts > NOW() - INTERVAL '1 day' * $1
            GROUP BY factory_id, provider, model
            ORDER BY factory_id, total_tok DESC NULLS LAST""",
         days,
@@ -190,7 +191,7 @@ async def by_provider_account(read: PlatformTelemetryReader, days: int = Query(7
              avg(latency_ms)::int AS avg_ms,
              sum(CASE WHEN status_code >= 400 THEN 1 ELSE 0 END) AS errors
            FROM smart_bi_llm_usage
-           WHERE ts > NOW() - INTERVAL '1 day' * $1
+           WHERE provider NOT IN ('__turn__', '__request__') AND ts > NOW() - INTERVAL '1 day' * $1
            GROUP BY provider
            ORDER BY total_tok DESC NULLS LAST""",
         days,

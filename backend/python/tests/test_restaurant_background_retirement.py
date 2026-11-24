@@ -67,8 +67,8 @@ async def test_real_lifespan_starts_and_stops_shared_factory_tasks(monkeypatch, 
     tasks = []
 
     class RecordedTask:
-        def __init__(self, coroutine):
-            self.name = coroutine.cr_code.co_name
+        def __init__(self, coroutine, *, name=None):
+            self.name = name or coroutine.cr_code.co_name
             self.cancelled = False
             coroutine.close()  # no background SQL, network or timers in this test
             tasks.append(self)
@@ -128,6 +128,7 @@ async def test_real_lifespan_starts_and_stops_shared_factory_tasks(monkeypatch, 
             names = {task.name for task in tasks}
             assert "_prune_chat_sessions_forever" in names
             assert "_prune_llm_cache_forever" in names
+            assert "ai_level_enrollments" in names
             assert not any("restaurant" in name or "reservation" in name for name in names)
             assert not any(task.cancelled for task in tasks)
         assert all(task.cancelled for task in tasks)

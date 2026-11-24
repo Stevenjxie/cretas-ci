@@ -104,7 +104,16 @@ public class PythonSmartBIClient {
     private static final int MAX_SSE_EVENT_BYTES = 1024 * 1024;
     private static final long MAX_ERROR_INSPECTION_BYTES = 8L * 1024L;
     private static final Set<String> ALLOWED_GENERAL_ANALYSIS_EVENTS = Set.of(
-            "status", "chunk", "charts", "done", "error");
+            "status", "chunk", "charts", "done", "error", "ai_turn");
+
+    @Autowired(required = false)
+    private com.cretas.aims.service.intent.AiLevelIntentCachePolicy levelPolicy;
+
+    private void forwardLevel(String factoryId, Request.Builder request) {
+        if (levelPolicy != null && levelPolicy.bypassLegacyCache(factoryId)) {
+            AiLevelRequest.forward(request);
+        }
+    }
     private static final Set<String> ALLOWED_FINANCIAL_DASHBOARD_ENDPOINTS = Set.of(
             "/generate", "/export-ppt");
     private static final Pattern INTERNAL_IDENTITY =
@@ -600,6 +609,8 @@ public class PythonSmartBIClient {
                     .post(RequestBody.create(JSON, requestJson)), !withoutCapture);
             if (withoutCapture) {
                 builder.header(NO_CAPTURE_HEADER, "1");
+            } else {
+                forwardLevel(identity.factoryId(), builder);
             }
 
             PythonGeneralAnalysisResponse response = executeWithRetry(
@@ -637,6 +648,7 @@ public class PythonSmartBIClient {
                 .url(url)
                 .header("Accept", "text/event-stream")
                 .post(RequestBody.create(JSON, requestJson)), true);
+        forwardLevel(identity.factoryId(), builder);
 
         if (!circuitBreaker.isCallPermitted()) {
             throw new IOException("Python SmartBI general analysis stream is unavailable");
@@ -1002,6 +1014,7 @@ public class PythonSmartBIClient {
      */
     private <T> T execute(Request request, Class<T> responseType) throws IOException {
         try (Response response = httpClient.newCall(request).execute()) {
+            AiLevelRequest.publishResponseTicket(response.header("X-AI-Turn-Id"));
             if (!response.isSuccessful()) {
                 inspectErrorBodyBounded(response.body());
                 throw sanitizedUpstreamFailure(response.code());
@@ -2521,6 +2534,7 @@ public class PythonSmartBIClient {
         Request.Builder builder = identity.apply(new Request.Builder()
                 .url(url)
                 .post(RequestBody.create(JSON, objectMapper.writeValueAsString(request))), true);
+        forwardLevel(identity.factoryId(), builder);
         String authorization = currentRequestAuthorization(identity.factoryId(), userId);
         if (authorization != null) builder.header("Authorization", authorization);
         if (correlationId != null && !correlationId.isBlank()) {
@@ -2566,6 +2580,7 @@ public class PythonSmartBIClient {
                     circuitBreaker.getState().name(), circuitBreaker.getRemainingOpenTimeMs());
         }
         try (Response response = httpClient.newCall(request).execute()) {
+            AiLevelRequest.publishResponseTicket(response.header("X-AI-Turn-Id"));
             int status = response.code();
             if (Set.of(403, 409, 410, 422).contains(status)) {
                 inspectErrorBodyBounded(response.body());

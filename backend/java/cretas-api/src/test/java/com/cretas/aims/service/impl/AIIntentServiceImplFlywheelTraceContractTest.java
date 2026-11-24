@@ -7,6 +7,7 @@ import com.cretas.aims.dto.intent.PythonIntentMatchRequest;
 import com.cretas.aims.dto.intent.PythonIntentMatchResponse;
 import com.cretas.aims.entity.config.AIIntentConfig;
 import com.cretas.aims.service.intent.IntentConfigManagementService;
+import com.cretas.aims.service.intent.AiLevelIntentCachePolicy;
 import com.cretas.aims.service.intent.IntentAccessModeFilter;
 import com.cretas.aims.service.intent.IntentRecognitionPipelineService;
 import com.cretas.aims.service.intent.flywheel.FlywheelDecisionAnalysis;
@@ -29,6 +30,10 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 /**
  * 意图飞轮在识别层的三个挂点 (真实 {@link AIIntentServiceImpl#recognizeIntentWithConfidence}):
@@ -136,6 +141,52 @@ class AIIntentServiceImplFlywheelTraceContractTest {
             assertThat(scope.turn().recognitionCount()).isEqualTo(1);
             assertThat(FlywheelDecisionAnalysis.analyse(scope.turn(), null).action())
                     .isEqualTo(com.cretas.aims.entity.intent.IntentFlywheelTurn.Action.NONE);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void assignedFactoryDistinguishesDecodedLegacyTraceFromBreakerFallback(boolean decodedLegacy) throws Exception {
+        var levels = mock(AiLevelIntentCachePolicy.class);
+        when(levels.bypassLegacyCache("F001")).thenReturn(true);
+        set("levelCachePolicy", levels);
+        var empty = IntentMatchResult.empty("查询订单");
+        if (decodedLegacy) {
+            empty.setDecisionTrace(Map.of("optionSetHash", "os-sha256:fixture"));
+        }
+        when(pythonClient.match(any(PythonIntentMatchRequest.class))).thenReturn(empty);
+        var cached = match("LEGACY_READ");
+        when(cache.get(anyString(), anyString(), anyString(), anyString())).thenReturn(cached);
+        var actual = service.recognizeIntentWithConfidence("查询订单", "F001", 3, 22L, "admin", null);
+        assertThat(actual.hasMatch()).isEqualTo(decodedLegacy);
+        if (!decodedLegacy) {
+            verifyNoInteractions(cache);
+            verify(pipelineService, never()).recognizeIntentWithConfidence(
+                    "查询订单", "F001", 3, 22L, "admin", null);
+        }
+    }
+
+    @Test
+    void assignedConfigFailureKeepsPurposeRestrictionAndRecordsOneTrace() throws Exception {
+        var levels = mock(AiLevelIntentCachePolicy.class);
+        when(levels.bypassLegacyCache("F001")).thenReturn(true);
+        set("levelCachePolicy", levels);
+        set("accessModeFilter", accessModeFilter);
+        var cached = match("TOOL_DECLARED_WRITE");
+        cached.setTimingMs(Map.of("purposeReadOnly", 1L));
+        when(accessModeFilter.isWriteIntent(cached.getBestMatch())).thenReturn(true);
+        when(cache.get(anyString(), anyString(), anyString(), anyString())).thenReturn(cached);
+        var fallback = IntentMatchResult.empty("查询采购");
+        var evidence = Map.of("actualLevel", "legacy", "reason", "config_unavailable", "turnId", "fixture");
+        fallback.setDecisionTrace(Map.of("aiLevel", evidence));
+        when(pythonClient.match(any(PythonIntentMatchRequest.class))).thenReturn(fallback);
+
+        try (var scope = IntentFlywheelTurnContext.open()) {
+            var actual = service.recognizeIntentWithConfidence("查询采购", "F001", 3, 22L, "admin", null);
+            assertThat(actual.hasMatch()).isFalse();
+            assertThat(actual.getRequiresConfirmation()).isTrue();
+            assertThat(scope.turn().recognitionCount()).isEqualTo(1);
+            assertThat(scope.turn().lastRecognition().getDecisionTrace()).containsEntry("aiLevel", evidence);
         }
     }
 

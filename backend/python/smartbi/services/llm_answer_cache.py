@@ -22,6 +22,7 @@ from typing import Any, Optional
 
 import asyncpg
 
+from common.ai_level_context import skip_unpartitioned_cache
 from smartbi.services.question_chart import PRODUCT_SHARE_CACHE_VERSION
 
 logger = logging.getLogger(__name__)
@@ -76,6 +77,8 @@ class LlmAnswerCache:
         months because writes silently failed.
         """
         from smartbi.services.smartbi_metrics import LLM_CACHE_LOOKUP, LLM_CACHE_HIT_AGE
+        if skip_unpartitioned_cache(factory_id):
+            return None
         if not factory_id or not normalized_q:
             LLM_CACHE_LOOKUP.labels(outcome='miss').inc()
             return None
@@ -137,6 +140,8 @@ class LlmAnswerCache:
     ) -> None:
         """Write a new cache entry. ON CONFLICT updates the answer + resets TTL."""
         from smartbi.services.smartbi_metrics import LLM_CACHE_WRITE
+        if skip_unpartitioned_cache(factory_id):
+            return
         if not factory_id or not normalized_q or not answer_text:
             LLM_CACHE_WRITE.labels(outcome='skipped_short').inc()
             return

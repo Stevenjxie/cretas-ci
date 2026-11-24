@@ -92,7 +92,9 @@ async def _rank_rows(candidates, lookup):
     if len(json.dumps(payload, ensure_ascii=False).encode()) > 16000:
         return None
     try:
-        response = await asyncio.wait_for(call_chain(SLOT.CHART, payload), timeout=12)
+        from common.ai_level_context import decision_phase
+        with decision_phase():
+            response = await asyncio.wait_for(call_chain(SLOT.CHART, payload), timeout=12)
         text = response['choices'][0]['message']['content'].strip()
         if text.startswith('```'):
             text = re.sub(r'^```(?:json)?\s*|\s*```$', '', text)

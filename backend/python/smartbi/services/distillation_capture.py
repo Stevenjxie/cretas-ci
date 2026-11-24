@@ -80,6 +80,7 @@ from smartbi.services.process_secret_names import (
     factory_lists_or_last_good,
 )
 from smartbi.services.training_consent import (
+    CORPUS_CAPTURE_SCOPES,
     DESENSITIZED_KEY,
     RECHECK_KEY,
     RULE_KEY,
@@ -191,11 +192,16 @@ _INSERT_SQL = """
 CROSS_FACTORY_CONFLICTS = {"count": 0}
 
 
-def compute_input_hash(input_text: str) -> str:
+def compute_input_hash(input_text: str, *, authorized_turn=None) -> str:
     """sha256(input_text) — faithful to the materializer's hash so the
     content-hash teacher-output cache stays consistent. Stable: same input →
     same hash."""
-    return hashlib.sha256((input_text or "").encode("utf-8")).hexdigest()
+    turn = authorized_turn
+    material = input_text or ""
+    if turn is not None:
+        version = turn.route.version if turn.route else "legacy"
+        material = json.dumps((turn.factory, str(turn.id), turn.actual, version, material), ensure_ascii=False)
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
 
 async def persist_distillation_sample(
@@ -212,7 +218,7 @@ async def persist_distillation_sample(
     template_codes: Optional[List[str]] = None,
     quality: Optional[int] = None,
     metadata: Optional[Dict[str, Any]] = None,
-) -> None:
+) -> str | None:
     """Write one distillation training sample. Fire-and-forget, NEVER raises.
 
     Persists the (input_text → teacher_output) pair into
@@ -248,6 +254,10 @@ async def persist_distillation_sample(
         return
     # Guard the NOT NULL columns: never attempt an INSERT we know will fail.
     if not input_text or not teacher_output:
+        return
+    from common.ai_level_context import current_level_turn
+    turn = current_level_turn.get()
+    if turn is not None and turn.no_capture:
         return
     ok, factory_id = _resolve_capture_factory(factory_id)
     if not ok:
@@ -319,8 +329,11 @@ async def persist_distillation_sample(
                     if not carries_raw:
                         tags[DESENSITIZED_KEY] = True
                 metadata = {**(metadata or {}), **tags}
-            input_hash = compute_input_hash(input_text)
+            authorized_turn = turn if scope in CORPUS_CAPTURE_SCOPES else None
+            input_hash = compute_input_hash(input_text, authorized_turn=authorized_turn)
             codes_str = ",".join(template_codes) if template_codes else None
+            if authorized_turn is not None:
+                metadata = {**(metadata or {}), "aiLevel": authorized_turn.evidence()}
             metadata_json = (
                 json.dumps(metadata, ensure_ascii=False) if metadata is not None else None
             )
@@ -351,6 +364,7 @@ async def persist_distillation_sample(
             "business_type=%s, factory=%s)",
             source, task_type, business_type, factory_id,
         )
+        return input_hash if authorized_turn is not None else None
     except Exception as e:
         # Training-data capture is best-effort. Never propagate.
         logger.warning("[distill] sample capture failed (non-blocking): %s", e)

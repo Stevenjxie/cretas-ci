@@ -62,6 +62,7 @@ from common.ai_output_language import DEFAULT_AI_LOCALE, output_prompt, request_
 from common.locale import CONTENT_LANGUAGE
 from common.middleware.correlation import get_correlation_id
 from common.smartbi_analysis_cache import analysis_result, cached_response, fingerprint, request_scope, result_key
+from common.ai_level_context import cache_identity, note_cache_hit
 from common.llm_router import is_complete_finish_reason, text_with_finish_reason
 
 # Cache
@@ -2226,9 +2227,10 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                 from smartbi.config import get_pg_pool
                 pool = await get_pg_pool()
                 matched_code = request.template_code
+                use_legacy_materialization = cache_identity() is None
                 if request.allow_tenant_data_fallback and not upload_id and pool is not None:
                     async with pool.acquire() as conn:
-                        if matched_code:
+                        if matched_code and use_legacy_materialization:
                             row = await conn.fetchrow(
                                 """
                                 SELECT u.id
@@ -2245,7 +2247,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                             if row:
                                 upload_id = row["id"]
                         if not upload_id:
-                            _row = await conn.fetchrow(
+                            selection_sql = (
                                 """
                                 SELECT u.id FROM smart_bi_pg_excel_uploads u
                                 WHERE u.factory_id = $1
@@ -2264,9 +2266,20 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                                   )
                                 ORDER BY u.row_count DESC, u.created_at DESC
                                 LIMIT 1
-                                """,
-                                trusted_factory_id,
+                                """ if use_legacy_materialization else """
+                                SELECT u.id FROM smart_bi_pg_excel_uploads u
+                                WHERE u.factory_id = $1
+                                  AND u.upload_status = 'COMPLETED'
+                                  AND u.row_count > 0
+                                  AND EXISTS (
+                                    SELECT 1 FROM smart_bi_pg_field_definitions fd
+                                    WHERE fd.upload_id = u.id
+                                  )
+                                ORDER BY u.row_count DESC, u.created_at DESC
+                                LIMIT 1
+                                """
                             )
+                            _row = await conn.fetchrow(selection_sql, trusted_factory_id)
                             if _row:
                                 upload_id = _row['id']
                                 logger.info(
@@ -2300,7 +2313,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                                         f"templates/field_definitions; "
                                         f"picked absolute largest non-empty)"
                                     )
-                if upload_id and matched_code:
+                if upload_id and matched_code and use_legacy_materialization:
                     from smartbi.services.materialized_analytics.persistence import load_materialization_results
                     from smartbi.services.materialized_analytics.query_router import format_selected_template
 
@@ -2340,6 +2353,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                                 )
                             except (asyncio.TimeoutError, Exception):
                                 tpl_log_id = None
+                            note_cache_hit()
                             if _session_can_persist and turn:
                                 stage_turn(user_q, matched_code, upload_id)
                             yield _sse_event("done", {

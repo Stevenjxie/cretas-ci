@@ -337,7 +337,7 @@ async def test_telemetry_read_scope_and_feedback_under_postgres_rls(client, monk
                 total_wall_ms integer, created_at timestamptz DEFAULT now()
             );
             CREATE TABLE {usage} (
-                ts timestamptz DEFAULT now(), provider text, model text, caller text,
+                ts timestamptz DEFAULT now(), provider text NOT NULL, model text, caller text,
                 input_tokens integer, output_tokens integer, total_tokens integer,
                 latency_ms integer, status_code integer, factory_id text, error_snippet text
             );
@@ -366,8 +366,14 @@ async def test_telemetry_read_scope_and_feedback_under_postgres_rls(client, monk
         await admin.executemany(f"INSERT INTO {fallback} (id, factory_id) VALUES ($1, $2)", [
             (1, OWN), (2, OTHER), (3, None),
         ])
-        for table in (usage, egress):
-            await admin.execute(f"INSERT INTO {table} (factory_id) VALUES ($1), ($2)", OWN, OTHER)
+        await admin.execute(f"""
+            INSERT INTO {usage} (factory_id, provider)
+            VALUES ($1, 'fixture-provider'), ($2, 'fixture-provider'),
+                   ($1, '__turn__'), ($2, '__request__')
+        """, OWN, OTHER)
+        with pytest.raises(asyncpg.NotNullViolationError):
+            await admin.execute(f"INSERT INTO {usage} (factory_id, provider) VALUES ($1, NULL)", OWN)
+        await admin.execute(f"INSERT INTO {egress} (factory_id) VALUES ($1), ($2)", OWN, OTHER)
 
         from smartbi.tenant_ctx import set_pg_connection_tenant
 
@@ -400,6 +406,8 @@ async def test_telemetry_read_scope_and_feedback_under_postgres_rls(client, monk
                     if prefix == FALLBACK:
                         rows = rows["rows"]
                     assert {row["factory_id"] for row in rows if row["factory_id"]} == {OWN, OTHER}
+                    if prefix == USAGE:
+                        assert len(rows) == 2 and {row["provider"] for row in rows} == {"fixture-provider"}
 
                     pools_before = get_pool.await_count
                     denied = await api.get(prefix + "/recent", headers=viewer)

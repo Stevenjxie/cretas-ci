@@ -224,6 +224,9 @@ class ChartRecommendationCache:
         ]
 
         signature = "||".join(signature_parts)
+        from common.ai_level_context import cache_identity
+        if (partition := cache_identity()) is not None:
+            signature = repr((partition, signature))
         return hashlib.md5(signature.encode()).hexdigest()[:16]
 
     def get(
@@ -248,6 +251,8 @@ class ChartRecommendationCache:
         entry.accessed_at = time.time()
         entry.access_count += 1
 
+        from common.ai_level_context import note_cache_hit
+        note_cache_hit()
         logger.debug(f"Chart recommendation cache hit: {cache_key}")
         return entry.recommendations
 

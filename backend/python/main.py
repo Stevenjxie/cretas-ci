@@ -749,7 +749,15 @@ async def lifespan(app: FastAPI):
     gc.freeze()
     logger.info(f"[startup] gc.freeze: {gc.get_freeze_count()} startup objects excluded from collection")
 
-    yield
+    import asyncio
+    from smartbi.services.ai_levels import enrollments
+
+    enrollment_refresh = asyncio.create_task(enrollments.run(), name="ai_level_enrollments")
+    try:
+        yield
+    finally:
+        enrollment_refresh.cancel()
+        await asyncio.gather(enrollment_refresh, return_exceptions=True)
 
     # Shutdown: cancel narrative_cache pruner task
     if _narrative_pruner_task is not None:
@@ -874,6 +882,10 @@ limiter = Limiter(
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
+from smartbi.services.ai_levels import AILevelMiddleware  # noqa: E402
+
+# Observe business outcomes before compression, after authenticated identity is set.
+app.add_middleware(AILevelMiddleware)
 # T4.2: Gzip compression — reduces chart JSON payloads by 60-75%
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
@@ -920,6 +932,9 @@ app.include_router(platform_callback.router)
 app.include_router(ml.router, prefix="/api/ml", tags=["ML"])
 app.include_router(linucb.router, prefix="/api/linucb", tags=["LinUCB"])
 app.include_router(chat.router, prefix="/api/chat", tags=["Chat"])
+from smartbi.api.ai_levels import router as ai_levels_router  # noqa: E402
+
+app.include_router(ai_levels_router)
 app.include_router(cross_sheet.router, prefix="/api/smartbi", tags=["Cross-Sheet Analysis"])
 app.include_router(yoy.router, prefix="/api/smartbi", tags=["YoY Comparison"])
 app.include_router(statistical.router, prefix="/api/statistical", tags=["Statistical Analysis"])

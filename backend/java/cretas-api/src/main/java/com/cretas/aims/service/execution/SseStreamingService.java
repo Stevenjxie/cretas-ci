@@ -75,6 +75,8 @@ import java.util.concurrent.ExecutorService;
 @Slf4j
 @Service
 public class SseStreamingService {
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.service.intent.AiLevelIntentCachePolicy levelPolicy;
 
     private static final long SSE_TIMEOUT_MS = 120_000L;
 
@@ -337,7 +339,8 @@ public class SseStreamingService {
         // (2026-10-06 prod: 仓库员「查库存」每次失败; #944 用 SecurityContext 传递没生效, 因为身份读的是这里)。
         // userId 来自控制器已认证的请求, 在工作线程上绑成「可信用户」作用域, 结束时还原 (线程池复用线程)。
         var actor = com.cretas.aims.security.AuthenticatedActor.fromCurrentRequest().orElse(null);
-        sseExecutor.execute(RequestLocaleContext.capture(() -> {
+        sseExecutor.execute(RequestLocaleContext.capture(com.cretas.aims.client.AiLevelRequest.capture(
+                levelPolicy != null && levelPolicy.bypassLegacyCache(factoryId), () -> {
             // 工作线程上的深层外发按路径上的工厂脱敏 (平台账号替某厂对话时同样按那家, Steve 2026-10-29)
             try (var actorScope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(actor);
                  SecurityUtils.Scope ignored = SecurityUtils.trustedUserIdScope(userId);
@@ -351,7 +354,7 @@ public class SseStreamingService {
                     recordStreamedFactoryTrace(emitter, factoryId, userId, userRole, startedNanos);
                 }
             }
-        }));
+        })));
 
         return emitter;
     }
@@ -700,6 +703,10 @@ public class SseStreamingService {
             }
 
             // A clearly delimited archive request can still answer after the normal recognizer abstains.
+            String levelTicket = com.cretas.aims.client.AiLevelRequest.takeResponseTicket();
+            if (levelTicket != null) {
+                sendSseEvent(emitter, "ai_turn", Map.of("turnId", levelTicket));
+            }
             if (trustedFactoryActor && !factoryPackConstrained && negation == QueryPreprocessorService.NegationKind.NONE
                     && !matchResult.hasMatch() && matchResult.getMatchMethod() == IntentMatchResult.MatchMethod.NONE) {
                 matchResult = namedArchiveAfterAbstention(factoryId, userInput, matchResult);

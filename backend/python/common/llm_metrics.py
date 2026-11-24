@@ -19,8 +19,11 @@ import logging
 import time
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
+from uuid import uuid4
 
 import httpx
+
+from common.ai_level_context import LevelTurn, current_level_turn
 
 logger = logging.getLogger(__name__)
 
@@ -147,6 +150,92 @@ class llm_caller_context:
 _usage_queue: asyncio.Queue = asyncio.Queue(maxsize=10000)
 _flush_task: Optional[asyncio.Task] = None
 _enabled: bool = False
+_level_attempt: contextvars.ContextVar[dict | None] = contextvars.ContextVar("level_attempt", default=None)
+_candidate_attempts: contextvars.ContextVar[list[dict] | None] = contextvars.ContextVar(
+    "candidate_attempts", default=None,
+)
+
+
+def _level_fields(turn: LevelTurn, attempt_id, *, failed: bool, cache_hit: bool) -> dict:
+    return {
+        "turn_id": turn.id, "attempt_id": attempt_id, "ai_scene": turn.scene,
+        "requested_level": turn.requested, "selected_level": turn.selected, "actual_level": turn.actual,
+        "chain_version": turn.route.version if turn.route else "legacy", "level_reason": turn.reason,
+        "usage_failed": failed, "cache_hit": cache_hit,
+    }
+
+
+def _enqueue(record: dict) -> None:
+    try:
+        _usage_queue.put_nowait(record)
+    except asyncio.QueueFull:
+        logger.warning("LLM usage queue full, dropping record")
+
+
+def record_level_turn(turn: LevelTurn, status: int) -> None:
+    if not _enabled:
+        return
+    _enqueue({
+        "provider": "__request__", "model": "__request__", "caller": turn.scene,
+        "input_tokens": 0, "output_tokens": 0, "total_tokens": 0,
+        "latency_ms": None, "status_code": status, "factory_id": turn.factory, "error_snippet": None,
+        **_level_fields(turn, uuid4(), failed=turn.failed or status >= 400, cache_hit=turn.cache_hit),
+    })
+
+
+def begin_level_attempt(url, payload):
+    turn = current_level_turn.get()
+    if not _enabled or turn is None or not isinstance(payload, dict) or not payload.get("model"):
+        return None
+    record = {
+        "provider": _guess_provider(urlparse(str(url)).netloc),
+        "model": str(payload["model"])[:128], "caller": _llm_caller.get(),
+        "input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "latency_ms": None,
+        "status_code": None, "factory_id": turn.factory, "error_snippet": None,
+        **_level_fields(turn, uuid4(), failed=False, cache_hit=False),
+    }
+    return _level_attempt.set(record), record, time.monotonic()
+
+
+def begin_level_candidate():
+    if not _enabled or current_level_turn.get() is None:
+        return None
+    records = []
+    return _candidate_attempts.set(records), records
+
+
+def finish_level_candidate(candidate, *, accepted: bool) -> None:
+    if candidate is None:
+        return
+    token, records = candidate
+    _candidate_attempts.reset(token)
+    for record in records:
+        record["usage_failed"] |= not accepted
+        _enqueue(record)
+
+
+def finish_level_attempt(attempt, *, failed: bool, status_code=None) -> None:
+    if attempt is None:
+        return
+    token, record, started = attempt
+    status = record["status_code"] if status_code is None else status_code
+    failed = failed or status is None or status >= 400 or record["usage_failed"]
+    record.update(status_code=status, usage_failed=failed, latency_ms=int((time.monotonic() - started) * 1000))
+    records = _candidate_attempts.get()
+    if records is None:
+        _enqueue(record)
+    else:
+        records.append(record)
+    try:
+        _level_attempt.reset(token)
+    except ValueError:
+        # A cancelled streaming iterator can be closed from a different task.
+        pass
+
+
+def mark_level_stream_incomplete() -> None:
+    if (attempt := _level_attempt.get()) is not None:
+        attempt["usage_failed"] = True
 
 
 def _guess_provider(host: str, authorization_header: Optional[str] = None) -> str:
@@ -213,16 +302,18 @@ async def metrics_response_hook(response: httpx.Response) -> None:
         # Parse usage from response body (OpenAI-compatible schema)
         # In event_hook, body may not yet be read; call .aread() first
         input_tok = output_tok = total_tok = 0
-        try:
-            if not hasattr(response, "_content") or response._content is None:
-                await response.aread()
-            body = response.json()
-            usage = body.get("usage") or {}
-            input_tok = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0)
-            output_tok = int(usage.get("completion_tokens") or usage.get("output_tokens") or 0)
-            total_tok = int(usage.get("total_tokens") or (input_tok + output_tok))
-        except Exception:
-            pass
+        attempt = _level_attempt.get()
+        if attempt is None or not payload.get("stream"):
+            try:
+                if not hasattr(response, "_content") or response._content is None:
+                    await response.aread()
+                body = response.json()
+                usage = body.get("usage") or {}
+                input_tok = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0)
+                output_tok = int(usage.get("completion_tokens") or usage.get("output_tokens") or 0)
+                total_tok = int(usage.get("total_tokens") or (input_tok + output_tok))
+            except Exception:
+                pass
 
         # elapsed may raise if called before response is closed; skip quietly
         latency_ms = None
@@ -234,7 +325,7 @@ async def metrics_response_hook(response: httpx.Response) -> None:
             pass
 
         error_snippet = None
-        if response.status_code >= 400:
+        if response.status_code >= 400 and attempt is None:
             try:
                 if not hasattr(response, "_content") or response._content is None:
                     await response.aread()
@@ -257,11 +348,12 @@ async def metrics_response_hook(response: httpx.Response) -> None:
         # 流式响应: 钩子在响应头触发时 usage 还没到 (body 未读完 → 全 0)。这会记一条假
         # 0-token 记录 (ai_query_chat 3972 次记成 0 的根因)。改为: 流式跳过这里, 由
         # call_chain_stream 在流末尾用真实 usage 记账 (record_stream_usage), 避免假 0 + 双记。
-        if not payload.get("stream"):
-            try:
-                _usage_queue.put_nowait(record)
-            except asyncio.QueueFull:
-                logger.warning("LLM usage queue full, dropping record")
+        if attempt is not None:
+            attempt.update(provider=provider, status_code=response.status_code)
+            if not payload.get("stream"):
+                attempt.update(input_tokens=input_tok, output_tokens=output_tok, total_tokens=total_tok)
+        elif not payload.get("stream"):
+            _enqueue(record)
 
         # P0 数据主权: egress audit (universal — every LLM call through the shared client).
         # Reads the redaction meta the redacting client wrapper stashed for this egress.
@@ -322,6 +414,11 @@ def record_stream_usage(
     """
     if not _enabled:
         return
+    if (attempt := _level_attempt.get()) is not None:
+        attempt.update(provider=provider, model=model,
+                       input_tokens=int(input_tokens or 0), output_tokens=int(output_tokens or 0),
+                       total_tokens=int(total_tokens or 0))
+        return
     record = {
         "provider": provider,
         "model": model,
@@ -334,16 +431,44 @@ def record_stream_usage(
         "factory_id": _llm_factory.get(),
         "error_snippet": None,
     }
-    try:
-        _usage_queue.put_nowait(record)
-    except asyncio.QueueFull:
-        logger.warning("LLM usage queue full (stream), dropping record")
+    _enqueue(record)
+
+
+async def write_usage_batch(connection, batch: list[dict]) -> None:
+    columns = (
+        "provider", "model", "caller", "input_tokens", "output_tokens", "total_tokens", "latency_ms",
+        "status_code", "factory_id", "error_snippet", "turn_id", "attempt_id", "ai_scene", "requested_level",
+        "selected_level", "actual_level", "chain_version", "level_reason", "usage_failed", "cache_hit",
+    )
+    # Keep the original insert shape while the levels migration is absent or
+    # the batch belongs entirely to unconfigured factories.
+    has_level_rows = any(record.get("attempt_id") is not None for record in batch)
+    if not has_level_rows:
+        columns = columns[:10]
+    placeholders = ", ".join(f"${i}" for i in range(1, len(columns) + 1))
+    # An explicit arbiter requires SELECT RLS on prospective rows. The
+    # background writer can INSERT tenant rows under __internal__, not read them.
+    conflict = " ON CONFLICT DO NOTHING" if has_level_rows else ""
+    insert = f"INSERT INTO smart_bi_llm_usage ({', '.join(columns)}) VALUES ({placeholders})"
+    await connection.executemany(
+        insert + conflict, [tuple(record.get(column) for column in columns) for record in batch],
+        timeout=3,
+    )
+
+
+async def _persist_usage_batch(batch):
+    from smartbi.config import get_pg_pool
+
+    pool = await asyncio.wait_for(get_pg_pool(), timeout=2)
+    if pool is None:
+        logger.warning("No pg_pool available, dropping %d LLM usage records", len(batch))
+        return
+    async with pool.acquire(timeout=2) as connection:
+        await asyncio.wait_for(write_usage_batch(connection, batch), timeout=4)
 
 
 async def _flush_loop() -> None:
     """Background task: batches up to 100 records every 5s, writes to DB."""
-    from smartbi.config import get_pg_pool
-
     while True:
         try:
             first = await _usage_queue.get()
@@ -356,24 +481,7 @@ async def _flush_loop() -> None:
                 except asyncio.TimeoutError:
                     break
 
-            pool = await get_pg_pool()
-            if pool is None:
-                logger.warning("No pg_pool available, dropping %d LLM usage records", len(batch))
-                continue
-
-            async with pool.acquire() as conn:
-                await conn.executemany(
-                    """INSERT INTO smart_bi_llm_usage
-                       (provider, model, caller, input_tokens, output_tokens, total_tokens,
-                        latency_ms, status_code, factory_id, error_snippet)
-                       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)""",
-                    [
-                        (r["provider"], r["model"], r["caller"],
-                         r["input_tokens"], r["output_tokens"], r["total_tokens"],
-                         r["latency_ms"], r["status_code"], r["factory_id"], r["error_snippet"])
-                        for r in batch
-                    ],
-                )
+            await _persist_usage_batch(batch)
         except asyncio.CancelledError:
             raise
         except Exception as e:

@@ -25,6 +25,8 @@ from typing import Any, Dict, List, Set
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
+from common.ai_level_context import skip_unpartitioned_cache
+
 # Module-level set of pending background tasks. asyncio only keeps weak refs
 # to tasks, so a fire-and-forget task spawned inside an HTTP handler can get
 # GC'd mid-execution when the handler returns. We anchor tasks here and let
@@ -469,13 +471,14 @@ async def reclassify_upload(
     # Optionally re-materialize (drops and regenerates cache)
     remat_result = None
     if rematerialize:
-        async with pool.acquire() as conn:
-            async with conn.transaction():
-                await conn.execute(
-                    """DELETE FROM smart_bi_pg_analysis_results
-                       WHERE upload_id = $1 AND template_code IS NOT NULL""",
-                    upload_id,
-                )
+        if not skip_unpartitioned_cache(user_factory):
+            async with pool.acquire() as conn:
+                async with conn.transaction():
+                    await conn.execute(
+                        """DELETE FROM smart_bi_pg_analysis_results
+                           WHERE upload_id = $1 AND template_code IS NOT NULL""",
+                        upload_id,
+                    )
         materialize_ctx: Dict[str, Any] = {}
         results = await materialize_upload(pool, upload_id, _out_ctx=materialize_ctx)
 

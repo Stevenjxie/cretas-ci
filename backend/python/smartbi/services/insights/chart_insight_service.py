@@ -1071,6 +1071,8 @@ class ChartInsightService:
     async def _generate_insight(self, resolved_ctx: ChartInsightContext, *, serve_corpus: bool = True,
                                 may_continue: Callable[[], Awaitable[bool]] | None = None
                                 ) -> InsightResult | InsightUnavailable | None:
+        from common.ai_level_context import cache_identity
+        serve_corpus = serve_corpus and cache_identity() is None
         facts = build_facts(resolved_ctx)
         if not facts:
             return InsightUnavailable.INSUFFICIENT_DATA
@@ -1134,7 +1136,7 @@ class ChartInsightService:
         if (source == "llm" or rules_first) and not resolved_ctx.rules_only and resolved_ctx.domain != "restaurant" and resolved_ctx.source_class != "unknown" and (
             serve_corpus or (self._pool is not None and await _may_capture_factory_chart(resolved_ctx.factory_id))
         ) and (may_continue is None or await may_continue()):
-            await persist_distillation_sample(
+            captured_hash = await persist_distillation_sample(
                 self._pool, source="chart_insight", task_type="insights", input_text=input_text,
                 teacher_output=json.dumps({
                     "finding": finding,
@@ -1147,6 +1149,7 @@ class ChartInsightService:
                 metadata={"permission_tier": resolved_ctx.permission_tier, "locale": resolved_ctx.locale,
                           "gate": source, "fact_version": CHART_PROMPT_VERSION},
             )
+            input_hash = captured_hash or input_hash
         return InsightResult(finding, source=source, input_hash=input_hash if source == "llm" else None)
 
     async def _read_corpus_cache(self, input_hash: str) -> Optional[tuple]:

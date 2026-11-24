@@ -1636,6 +1636,8 @@ async def _answer_row_plan(question, df, field_names, llm_call, field_meta, uplo
 
 
 async def _run_planner(question, df, field_names, llm_call, field_meta, upload_key, execution_timer, daily_locale=None):
+    from common.ai_level_context import cache_identity, decision_phase, note_cache_hit
+
     cache_key = None
     if upload_key is not None:
         schema = tuple((str(c), str(dtype)) for c, dtype in df.dtypes.items())
@@ -1644,18 +1646,23 @@ async def _run_planner(question, df, field_names, llm_call, field_meta, upload_k
         cache_key = (upload_key, question.strip(), schema, roles)
         if daily_locale is not None:
             cache_key += ("daily-v2",)
+        if (partition := cache_identity()) is not None:
+            cache_key += (partition,)
     prompt = build_plan_prompt(question, df, daily=daily_locale is not None)
     raw = _PLAN_CACHE.get(cache_key) if cache_key is not None else None
     from_cache = raw is not None
 
     async def _ask_planner(extra: str = "") -> Optional[str]:
         try:
-            return await llm_call(prompt + extra, PLAN_SYSTEM)
+            with decision_phase():
+                return await llm_call(prompt + extra, PLAN_SYSTEM)
         except Exception as e:  # LLM 不可用: 如实标记未计算, 不退回样本猜
             logger.warning("[row-level-qa] planner call failed: %s", e)
             return None
 
-    if raw is None:
+    if from_cache:
+        note_cache_hit()
+    else:
         raw = await _ask_planner()
         if raw is None:
             return RowLevelOutcome("uncomputed", UNCOMPUTED_NOTE.format(reason="查询规划不可用"))
