@@ -24,7 +24,6 @@ vi.mock('@/api/smartbi', () => ({
   chatAnalysisStream: (...args: unknown[]) => chatAnalysisStreamMock(...args),
   getUploadHistory: vi.fn(async () => []),
   deduplicateUploads: vi.fn(async () => ({})),
-  nl2sql: vi.fn(async () => ({})),
   logFeedback: vi.fn(async () => ({})),
 }));
 

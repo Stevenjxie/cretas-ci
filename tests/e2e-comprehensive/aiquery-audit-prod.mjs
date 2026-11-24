@@ -188,7 +188,7 @@ async function login(page) {
 
       // Capture API calls during this query
       const queryApiCalls = apiCalls.slice(apiCallsBefore);
-      const interestingCalls = queryApiCalls.filter(c => /chat|nl2sql|analysis|insight|template|materialize/.test(c)).slice(0, 5);
+      const interestingCalls = queryApiCalls.filter(c => /chat|analysis|insight|template|materialize/.test(c)).slice(0, 5);
       observations.push(`API calls during query (${queryApiCalls.length} total): ${interestingCalls.join(' || ')}`);
 
       // Capture response text

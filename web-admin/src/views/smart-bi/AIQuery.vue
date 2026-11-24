@@ -39,11 +39,11 @@ import { useChartResize } from '@/composables/useChartResize';
 import { useRoute } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
 import { pickDefaultQuickQuestions } from './quickQuestions';
-import { chatAnalysis, chatAnalysisStream, getUploadHistory, deduplicateUploads, nl2sql, logFeedback, type AnalysisResult, type AIInsightData, type ChartConfig, type UploadHistoryItem, type NL2SQLResponse } from '@/api/smartbi';
+import { chatAnalysis, chatAnalysisStream, getUploadHistory, deduplicateUploads, logFeedback, type AnalysisResult, type AIInsightData, type ChartConfig, type UploadHistoryItem } from '@/api/smartbi';
 import { executeIntent, fetchCachedXlsx, submitIntentFeedback, type IntentExecuteResponse } from '@/api/smartbi/intent-chat';
 import { usePermissionStore } from '@/store/modules/permission';
 import AiOperationCard from './components/chat/AiOperationCard.vue';
-import { buildBackendColumnLabels, resolveColumnLabel, columnMinWidth } from './components/chat/aiTableColumns';
+import { resolveColumnLabel, columnMinWidth } from './components/chat/aiTableColumns';
 import { listFactoryTemplates, type FactoryTemplate } from '@/api/smartbi/materialized';
 import { getTemplateTitle } from './composables/useTemplateMap';
 import { ALL_DATA_SOURCE_ID, onlyCompletedUploads, pickInitialDataSourceId } from './composables/useDataSourceSelect';
@@ -72,7 +72,6 @@ import {
   SetUp,
   DataAnalysis,
   Flag,
-  Search,
   MagicStick,
   QuestionFilled
 } from '@element-plus/icons-vue';
@@ -116,8 +115,7 @@ const factoryId = computed(() => authStore.factoryId);
 const chartInsightPerms = computed<UserPermissions>(() => ({ canViewFinance: permissionStore.canViewPrice === true }));
 
 /**
- * AI 对话标准 E2: 开发者遥测的显式开关。URL 带 `?aiDebug=1` 才显示意图码 / 置信度 / 耗时 / SQL / warnings /
- * 「秒回」/「已物化 N」这类给开发者看的东西; 默认业务用户一律看不到。
+ * AI 对话标准 E2: 开发者遥测的显式开关。URL 带 `?aiDebug=1` 才显示「秒回」/「已物化 N」这类给开发者看的东西; 默认业务用户一律看不到。
  * ⛔ 不用 import.meta.env.DEV 当开关: 本地 dev server 上它恒为 true, 验收时就会漏出来。
  */
 const aiDebug = computed(() => route.query?.aiDebug === '1');
@@ -160,7 +158,6 @@ interface ChatMessage {
     columns: string[];
     data: Record<string, unknown>[];
   };
-  sqlResult?: NL2SQLResponse;
   loading?: boolean;
   streaming?: boolean;
   // Fix 3 (Apr 23 2026): source tags so the UI can render a "深入分析"
@@ -734,7 +731,6 @@ const quickQuestions = computed<string[]>(() => {
   return pickDefaultQuickQuestions(domainQuestions, domain === 'default', authStore.factoryType);
 });
 const queryPlaceholder = computed(() => {
-  if (nl2sqlMode.value) return t('common.ask.sqlPlaceholder');
   return t('common.ask.placeholder');
 });
 
@@ -979,9 +975,6 @@ async function sendFeedback(msg: ChatMessage, value: 1 | -1) {
   }
   msg.feedbackPending = false;
 }
-
-// NL2SQL 模式
-const nl2sqlMode = ref(false);
 
 // 加载状态
 const isTyping = ref(false);
@@ -1745,11 +1738,6 @@ async function sendMessage(displayLabel?: string) {
   // P1: try local glossary/chartGuide answer first (0 LLM).
   if (tryLocalMetaAnswer(query)) return;
 
-  // Route to NL2SQL handler if in SQL mode
-  if (nl2sqlMode.value) {
-    return handleNL2SQLQuery(query, displayLabel);
-  }
-
   // Cancel any in-flight stream
   if (activeStreamController) {
     activeStreamController.abort();
@@ -2047,90 +2035,6 @@ async function sendMessage(displayLabel?: string) {
       scrollToBottom(true);
     },
   });
-}
-
-// NL2SQL 查询处理
-async function handleNL2SQLQuery(query: string, displayLabel?: string) {
-  if (!selectedUploadId.value) {
-    ElMessage.warning('SQL 直查要先在右上角选一张具体的数据表');
-    return;
-  }
-
-  // Add user message
-  chatHistory.value.push({
-    id: `user-${Date.now()}`,
-    role: 'user',
-    content: displayLabel ?? query,
-    query: displayLabel ? query : undefined,
-    timestamp: new Date()
-  });
-  inputQuery.value = '';
-
-  const assistantId = `assistant-${Date.now()}`;
-  chatHistory.value.push({
-    id: assistantId,
-    role: 'assistant',
-    content: '',
-    timestamp: new Date(),
-    loading: true
-  });
-  scrollToBottom(true);
-  isTyping.value = true;
-
-  try {
-    const res = await nl2sql({
-      query,
-      uploadId: selectedUploadId.value,
-      factoryId: factoryId.value || '',
-      execute: true,
-      limit: 200,
-    });
-
-    const idx = chatHistory.value.findIndex(m => m.id === assistantId);
-    if (idx === -1) return;
-
-    if (res.success && res.sql) {
-      // Build table from results
-      let table: ChatMessage['table'] | undefined;
-      if (res.result && res.result.length > 0) {
-        const columns = Object.keys(res.result[0]);
-        table = { columns, data: res.result };
-      }
-
-      chatHistory.value[idx] = {
-        id: assistantId,
-        role: 'assistant',
-        content: res.explanation || 'SQL 查询已执行',
-        timestamp: new Date(),
-        sqlResult: res,
-        table,
-        loading: false,
-      };
-    } else {
-      chatHistory.value[idx] = {
-        id: assistantId,
-        role: 'assistant',
-        content: withNoWriteNote(res.message || '查询失败'),
-        timestamp: new Date(),
-        sqlResult: res.sql ? res : undefined,
-        loading: false,
-      };
-    }
-  } catch (error) {
-    const idx = chatHistory.value.findIndex(m => m.id === assistantId);
-    if (idx !== -1) {
-      chatHistory.value[idx] = {
-        id: assistantId,
-        role: 'assistant',
-        content: withNoWriteNote('查询失败，请稍后重试'),
-        timestamp: new Date(),
-        loading: false,
-      };
-    }
-  }
-
-  isTyping.value = false;
-  scrollToBottom(true);
 }
 
 /**
@@ -2621,15 +2525,6 @@ function handleNewTopic() {
   scrollToBottom(true);
 }
 
-/**
- * V3 表头: 后端给的中文 label > 中文列名原样 > web-admin 已有列名映射 > 英文列名照原样。
- * 一列都不隐藏。餐饮租户保持原样 (列名原样), 不在本次标准范围内。
- */
-function messageColumnLabel(message: ChatMessage, col: string): string {
-  if (false) return col;
-  return resolveColumnLabel(col, buildBackendColumnLabels(message.sqlResult?.fields));
-}
-
 /** G1: 非餐饮租户 ≤ 8 列不设固定 min-width (自适应, 1440 宽不横滚); 餐饮保持 100。 */
 function tableColumnMinWidth(columnCount: number): string | undefined {
   return false ? '100' : columnMinWidth(columnCount);
@@ -2709,16 +2604,6 @@ function handleKeydown(event: KeyboardEvent) {
             </el-tooltip>
           </el-option>
         </el-select>
-        <el-tooltip v-if="!false" :content="t('common.ask.sqlTooltip')" placement="bottom">
-          <el-switch
-            v-model="nl2sqlMode"
-            :aria-label="t('common.ask.sql')"
-            :active-text="t('common.ask.sql')"
-            :inactive-text="t('common.ask.analysis')"
-            :active-action-icon="Search"
-            :inactive-action-icon="Cpu"
-          />
-        </el-tooltip>
         <el-button :icon="Delete" @click="handleClearHistory">{{ t('common.ask.clear') }}</el-button>
         <el-tooltip :content="t('common.ask.topicHint')" placement="bottom">
           <el-button :icon="ChatRound" @click="handleNewTopic">{{ t('common.ask.topic') }}</el-button>
@@ -2982,45 +2867,13 @@ function handleKeydown(event: KeyboardEvent) {
                   </div>
                 </div>
 
-                <!-- NL2SQL 结果面板 -->
-                <!-- E1/E2: 意图码、置信度、耗时、SQL、warnings 是开发者遥测, 只有 ?aiDebug=1 才显示;
-                     业务用户只看到「共 N 行」。 -->
-                <div v-if="message.sqlResult && (aiDebug || message.sqlResult.rowCount != null)" class="sql-result-panel" data-testid="aiq-sql-panel">
-                  <div class="sql-meta">
-                    <template v-if="aiDebug">
-                      <el-tag size="small" :type="message.sqlResult.success ? 'success' : 'danger'" data-testid="aiq-sql-intent">
-                        {{ message.sqlResult.intent || 'QUERY' }}
-                      </el-tag>
-                      <span v-if="message.sqlResult.confidence" class="sql-confidence" data-testid="aiq-sql-confidence">
-                        {{ t('common.ask.confidence', { value: (message.sqlResult.confidence * 100).toFixed(0) }) }}
-                      </span>
-                      <span v-if="message.sqlResult.executionTimeMs" class="sql-time" data-testid="aiq-sql-time">
-                        {{ message.sqlResult.executionTimeMs }}ms
-                      </span>
-                    </template>
-                    <span v-if="message.sqlResult.rowCount != null" class="sql-rows" data-testid="aiq-sql-rows">
-                      {{ t('common.ask.count', { count: message.sqlResult.rowCount }) }}
-                    </span>
-                  </div>
-                  <template v-if="aiDebug">
-                    <div v-if="message.sqlResult.sql" class="sql-code" data-testid="aiq-sql-code">
-                      <pre><code>{{ message.sqlResult.sql }}</code></pre>
-                    </div>
-                    <div v-if="message.sqlResult.warnings?.length" class="sql-warnings" data-testid="aiq-sql-warnings">
-                      <el-tag v-for="(w, i) in message.sqlResult.warnings" :key="i" size="small" type="warning" style="margin: 2px">
-                        {{ w }}
-                      </el-tag>
-                    </div>
-                  </template>
-                </div>
-
                 <!-- 表格展示: 一列都不隐藏 (V3 只换表头文字); ≤ 8 列自适应列宽不横滚 (G1) -->
                 <div v-if="message.table" class="message-table" data-testid="aiq-table">
                   <el-table :data="message.table.data" stripe border size="small" max-height="400" :scrollbar-tabindex="0">
                     <el-table-column
                       v-for="col in message.table.columns"
                       :key="col"
-                      :label="messageColumnLabel(message, col)"
+                      :label="resolveColumnLabel(col)"
                       :prop="col"
                       :min-width="tableColumnMinWidth(message.table.columns.length)"
                     />
@@ -4142,50 +3995,6 @@ function handleKeydown(event: KeyboardEvent) {
   line-height: 1.5;
 }
 
-// NL2SQL 结果面板
-.sql-result-panel {
-  margin-top: 8px;
-
-  .sql-meta {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-bottom: 6px;
-    flex-wrap: wrap;
-
-    .sql-confidence,
-    .sql-time,
-    .sql-rows {
-      font-size: 12px;
-      color: var(--el-text-color-secondary);
-    }
-  }
-
-  .sql-code {
-    background: #1e1e2e;
-    border-radius: 8px;
-    padding: 12px;
-    overflow-x: auto;
-    margin-bottom: 6px;
-
-    pre {
-      margin: 0;
-    }
-
-    code {
-      color: #cdd6f4;
-      font-family: 'Fira Code', 'Menlo', monospace;
-      font-size: 12px;
-      white-space: pre-wrap;
-      word-break: break-all;
-    }
-  }
-
-  .sql-warnings {
-    margin-top: 4px;
-  }
-}
-
 // 响应式
 @media (max-width: 768px) {
   .ai-query-page {
@@ -4264,7 +4073,6 @@ function handleKeydown(event: KeyboardEvent) {
     .data-source-select { width: 100%; }
     .header-right { gap: 4px 8px; }
     .header-right :deep(.el-button) { padding-inline: 8px; }
-    .header-right :deep(.el-switch__label:not(.is-active)) { display: none; }
   }
 
   .chat-history {

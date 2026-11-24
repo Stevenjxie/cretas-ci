@@ -19,7 +19,6 @@ const h = vi.hoisted(() => ({
 const executeIntentMock = vi.fn();
 const chatAnalysisStreamMock = vi.fn(() => ({ abort: vi.fn() }));
 const chatAnalysisMock = vi.fn(async () => ({ success: false }));
-const nl2sqlMock = vi.fn();
 const listFactoryTemplatesMock = vi.fn(async () => ({ success: true, templates: [] as unknown[] }));
 
 vi.mock('@/api/smartbi/intent-chat', () => ({
@@ -34,7 +33,6 @@ vi.mock('@/api/smartbi', () => ({
   chatAnalysisStream: (...a: unknown[]) => chatAnalysisStreamMock(...(a as [])),
   getUploadHistory: vi.fn(async () => []),
   deduplicateUploads: vi.fn(async () => ({})),
-  nl2sql: (...a: unknown[]) => nl2sqlMock(...a),
   logFeedback: vi.fn(async () => ({})),
 }));
 vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => h.authState }));
@@ -98,7 +96,6 @@ const globalStubs = {
 
 interface Vm {
   inputQuery: string;
-  nl2sqlMode: boolean;
   selectedUploadId: number | null;
   handleSendMessage: () => Promise<void>;
 }

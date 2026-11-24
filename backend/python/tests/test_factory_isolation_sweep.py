@@ -208,13 +208,11 @@ def test_layouts_are_scoped_to_the_callers_factory(layout_db):
 
 
 def test_tenant_choosing_handlers_refuse_a_foreign_factory():
-    from smartbi.api import cross_sheet, data_sync, db_analysis, nl_to_sql, yoy
+    from smartbi.api import cross_sheet, data_sync, db_analysis, yoy
     assert _status(yoy.yoy_comparison, yoy.YoYRequest(upload_id=1, factory_id=OTHER), _req(OWN)) == 403
     assert _status(cross_sheet.cross_sheet_analysis,
                    cross_sheet.CrossSheetRequest(upload_ids=[1], factory_id=OTHER), _req(OWN)) == 403
     assert _status(data_sync.sync_system_data, data_sync.SyncRequest(upload_id=1, factory_id=OTHER), _req(OWN)) == 403
-    assert _status(nl_to_sql.nl_to_sql, nl_to_sql.NL2SQLRequest(query="销售额", upload_id=1, factory_id=OTHER),
-                   _req(OWN)) == 403
     assert _status(db_analysis.aggregate_from_db,
                    db_analysis.AggregateRequest(factory_id=OTHER, upload_id=1, group_field="g", measure_field="m"),
                    _req(OWN)) == 403

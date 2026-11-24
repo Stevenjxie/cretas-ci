@@ -61,7 +61,6 @@ EXCLUDED_PATHS = {
     "smartbi/services/field_detector_llm.py": "字段识别, 输出 JSON 映射",
     "smartbi/services/llm_mapper.py": "字段映射, 输出 JSON 映射",
     "smartbi/services/structure/llm_analyzer.py": "表结构分析, 输出 JSON",
-    "smartbi/services/sql_generator.py": "按表结构生成 SQL, 不解读数据",
     "smartbi/agent/orchestrator.py": "餐饮连锁分析 (餐饮线已废弃, Steve 10-08)",
 }
 

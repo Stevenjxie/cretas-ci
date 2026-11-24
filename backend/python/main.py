@@ -68,7 +68,6 @@ from smartbi.api import (  # noqa: E402
     production_ai,
     financial_dashboard,
     layout,
-    nl_to_sql,
     whatif,
     rfm,
     financial_ratios,
@@ -932,7 +931,6 @@ app.include_router(price_anomaly.router, prefix="/api/smartbi", tags=["Price Ano
 app.include_router(production_ai.router, prefix="/api/smartbi", tags=["Production AI"])
 app.include_router(financial_dashboard.router, prefix="/api/smartbi/financial-dashboard", tags=["Financial Dashboard"])
 app.include_router(layout.router, prefix="/api/smartbi", tags=["Dashboard Layout"])
-app.include_router(nl_to_sql.router, prefix="/api/smartbi", tags=["NL2SQL"])
 app.include_router(whatif.router, prefix="/api/smartbi/whatif", tags=["WhatIf Simulator"])
 app.include_router(rfm.router, prefix="/api/smartbi", tags=["Customer RFM"])
 app.include_router(financial_ratios.router, prefix="/api/smartbi", tags=["Financial Ratios"])

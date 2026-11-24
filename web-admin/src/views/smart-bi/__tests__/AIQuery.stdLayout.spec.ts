@@ -22,9 +22,8 @@ const h = vi.hoisted(() => ({
 }));
 
 const executeIntentMock = vi.fn();
-const chatAnalysisStreamMock = vi.fn(() => ({ abort: vi.fn() }));
+const chatAnalysisStreamMock = vi.fn<typeof import('@/api/smartbi').chatAnalysisStream>();
 const chatAnalysisMock = vi.fn(async () => ({ success: false }));
-const nl2sqlMock = vi.fn();
 const listFactoryTemplatesMock = vi.fn(async () => ({ success: true, templates: [] as unknown[] }));
 
 vi.mock('@/api/smartbi/intent-chat', () => ({
@@ -36,10 +35,9 @@ vi.mock('@/api/smartbi/intent-chat', () => ({
 }));
 vi.mock('@/api/smartbi', () => ({
   chatAnalysis: (...a: unknown[]) => chatAnalysisMock(...a),
-  chatAnalysisStream: (...a: unknown[]) => chatAnalysisStreamMock(...(a as [])),
+  chatAnalysisStream: (...a: Parameters<typeof chatAnalysisStreamMock>) => chatAnalysisStreamMock(...a),
   getUploadHistory: vi.fn(async () => []),
   deduplicateUploads: vi.fn(async () => ({})),
-  nl2sql: (...a: unknown[]) => nl2sqlMock(...a),
   logFeedback: vi.fn(async () => ({})),
 }));
 vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => h.authState }));
@@ -103,7 +101,6 @@ const globalStubs = {
 
 interface Vm {
   inputQuery: string;
-  nl2sqlMode: boolean;
   selectedUploadId: number | null;
   handleSendMessage: () => Promise<void>;
 }
@@ -135,31 +132,6 @@ const successResponse = {
   sessionId: 's1',
 };
 
-const SQL_RESULT = {
-  success: true,
-  sql: 'SELECT revenue FROM t',
-  explanation: '各产品营收',
-  intent: 'AGGREGATE_QUERY',
-  confidence: 0.91,
-  executionTimeMs: 1234,
-  rowCount: 3,
-  warnings: ['结果被截断到 200 行'],
-  result: [
-    { revenue: 100, 产品: '甲', weird_col_x: 'a' },
-    { revenue: 200, 产品: '乙', weird_col_x: 'b' },
-    { revenue: 300, 产品: '丙', weird_col_x: 'c' },
-  ],
-};
-
-async function askSql(wrapper: VueWrapper, response: unknown) {
-  nl2sqlMock.mockResolvedValue(response);
-  const vm = wrapper.vm as unknown as Vm;
-  vm.nl2sqlMode = true;
-  vm.selectedUploadId = 1;
-  await flushPromises();
-  await send(wrapper, '各产品营收');
-}
-
 const AIQUERY_SRC = readFileSync(resolve(__dirname, '../AIQuery.vue'), 'utf8');
 
 /** 取 `<selector> {` 开始的整个花括号块的文本 (含嵌套)。 */
@@ -179,10 +151,9 @@ beforeEach(() => {
   sessionStorage.clear();
   executeIntentMock.mockReset();
   chatAnalysisStreamMock.mockReset();
-  chatAnalysisStreamMock.mockImplementation(() => ({ abort: vi.fn() }));
+  chatAnalysisStreamMock.mockImplementation(() => new AbortController());
   chatAnalysisMock.mockReset();
   chatAnalysisMock.mockImplementation(async () => ({ success: false }));
-  nl2sqlMock.mockReset();
   listFactoryTemplatesMock.mockReset();
   listFactoryTemplatesMock.mockImplementation(async () => ({ success: true, templates: [] }));
   h.messageSuccess.mockClear();
@@ -194,6 +165,26 @@ beforeEach(() => {
 afterEach(() => {
   document.body.innerHTML = '';
   vi.useRealTimers();
+});
+
+it('removes the direct SQL entry and submits an ordinary question through the existing intent API', async () => {
+  const { executeIntent } = await vi.importActual<typeof import('@/api/smartbi/intent-chat')>('@/api/smartbi/intent-chat');
+  const { default: request } = await import('@/api/request');
+  const post = vi.spyOn(request, 'post').mockResolvedValue({ data: successResponse });
+  try {
+    executeIntentMock.mockImplementationOnce(executeIntent);
+    const w = await mountPage('FACTORY');
+    expect(w.find('.header-right input[type="checkbox"]').exists()).toBe(false);
+    await send(w, '查一下今天的库存');
+    expect(post).toHaveBeenCalledExactlyOnceWith(
+      '/F001/ai-intents/execute',
+      expect.objectContaining({ userInput: '查一下今天的库存' }),
+      expect.anything(),
+    );
+    expect(w.text()).toContain('这是答案正文');
+  } finally {
+    post.mockRestore();
+  }
 });
 
 describe('L1 / L2 / L4: 版式', () => {
@@ -286,40 +277,6 @@ describe('L1 / L2 / L4: 版式', () => {
 });
 
 describe('E1 / E2: 遥测默认不显示, ?aiDebug=1 才显示', () => {
-  it('默认: 意图码 / 置信度 / 毫秒 / SQL / warnings 都不渲染, 「共 N 行」仍在', async () => {
-    const w = await mountPage('FACTORY');
-    await askSql(w, SQL_RESULT);
-
-    expect(nl2sqlMock).toHaveBeenCalledTimes(1); // 阳性对照: 查询真的发生并渲染了结果
-    expect(w.find('[data-testid="aiq-table"]').exists()).toBe(true);
-
-    expect(w.find('[data-testid="aiq-sql-rows"]').text()).toBe('共 3 行');
-    for (const id of ['aiq-sql-intent', 'aiq-sql-confidence', 'aiq-sql-time', 'aiq-sql-code', 'aiq-sql-warnings']) {
-      expect(w.find(`[data-testid="${id}"]`).exists()).toBe(false);
-    }
-    const text = w.text();
-    for (const leaked of ['AGGREGATE_QUERY', '置信度', '91%', '1234ms', 'ms', 'SELECT revenue', '结果被截断']) {
-      expect(text).not.toContain(leaked);
-    }
-  });
-
-  it('?aiDebug=1: 同一份结果, 这些都显示 (对照)', async () => {
-    const w = await mountPage('FACTORY', { aiDebug: '1' });
-    await askSql(w, SQL_RESULT);
-    expect(w.find('[data-testid="aiq-sql-intent"]').text()).toBe('AGGREGATE_QUERY');
-    expect(w.find('[data-testid="aiq-sql-confidence"]').text()).toContain('91%');
-    expect(w.find('[data-testid="aiq-sql-time"]').text()).toBe('1234ms');
-    expect(w.find('[data-testid="aiq-sql-code"]').text()).toContain('SELECT revenue');
-    expect(w.find('[data-testid="aiq-sql-warnings"]').text()).toContain('结果被截断');
-    expect(w.find('[data-testid="aiq-sql-rows"]').text()).toBe('共 3 行');
-  });
-
-  it('aiDebug 只认 "1" (aiDebug=0 / true 不算)', async () => {
-    const w = await mountPage('FACTORY', { aiDebug: 'true' });
-    await askSql(w, SQL_RESULT);
-    expect(w.find('[data-testid="aiq-sql-code"]').exists()).toBe(false);
-  });
-
   it('「秒回」和「已物化 N」: 默认不显示, ?aiDebug=1 才显示', async () => {
     listFactoryTemplatesMock.mockImplementation(async () => ({
       success: true,
@@ -330,6 +287,10 @@ describe('E1 / E2: 遥测默认不显示, ?aiDebug=1 才显示', () => {
     expect(plain.findAll('.suggestion-tag')).toHaveLength(0);
     expect(plain.text()).not.toContain('已物化');
     expect(plain.text()).not.toContain('秒回');
+
+    const nonDebug = await mountPage('FACTORY', { aiDebug: 'true' });
+    expect(nonDebug.findAll('.suggestion-tag')).toHaveLength(0);
+    expect(nonDebug.text()).not.toContain('已物化');
 
     const dbg = await mountPage('FACTORY', { aiDebug: '1' });
     expect(dbg.findAll('.suggestion-tag').length).toBeGreaterThan(0);
@@ -432,59 +393,50 @@ describe('W2: 超时和失败说「没有执行任何写操作」', () => {
     expect(bodies[bodies.length - 1].text()).toContain('这是答案正文');
     expect(bodies[bodies.length - 1].text()).not.toContain('没有执行任何写操作');
   });
-
-  it('NL2SQL 失败 (抛错 / success=false) 文案含这句话', async () => {
-    const w = await mountPage('FACTORY');
-    nl2sqlMock.mockRejectedValueOnce(new Error('boom'));
-    const vm = w.vm as unknown as Vm;
-    vm.nl2sqlMode = true;
-    vm.selectedUploadId = 1;
-    await flushPromises();
-    await send(w, 'q1');
-    let bodies = w.findAll('[data-testid="aiq-assistant-body"]');
-    expect(bodies[bodies.length - 1].text()).toContain('没有执行任何写操作');
-
-    nl2sqlMock.mockResolvedValueOnce({ success: false, message: '无法生成 SQL' });
-    await send(w, 'q2');
-    bodies = w.findAll('[data-testid="aiq-assistant-body"]');
-    expect(bodies[bodies.length - 1].text()).toContain('无法生成 SQL');
-    expect(bodies[bodies.length - 1].text()).toContain('没有执行任何写操作');
-  });
 });
 
 describe('V3 / G1: 表头与表格列', () => {
   const headers = (w: VueWrapper) => w.findAll('[data-testid="aiq-table"] th.col');
+  const rows = [
+    { revenue: 100, 产品: '甲', weird_col_x: 'a' },
+    { revenue: 200, 产品: '乙', weird_col_x: 'b' },
+    { revenue: 300, 产品: '丙', weird_col_x: 'c' },
+  ];
+
+  async function answerWithTable(w: VueWrapper, data: Array<Record<string, unknown>>) {
+    executeIntentMock.mockResolvedValue({ status: 'NOT_RECOGNIZED', intentRecognized: false, message: '' });
+    (w.vm as unknown as Vm).selectedUploadId = 1;
+    await flushPromises();
+    await send(w, '各产品营收');
+    const callbacks = chatAnalysisStreamMock.mock.lastCall?.[1];
+    expect(callbacks).toBeDefined();
+    callbacks?.onDone?.({ success: true, answer: '各产品营收', table: { columns: Object.keys(data[0]), data } });
+    await flushPromises();
+  }
 
   it('已知列显示中文, 中文列原样, 未知英文列保留并照原样显示 (列数不变)', async () => {
     const w = await mountPage('FACTORY');
-    await askSql(w, SQL_RESULT);
+    await answerWithTable(w, rows);
     const cols = headers(w);
     // 阴性: 一列都没少 (原始结果有 3 个字段)
-    expect(cols).toHaveLength(Object.keys(SQL_RESULT.result[0]).length);
+    expect(cols).toHaveLength(Object.keys(rows[0]).length);
     expect(cols.map((c) => c.attributes('data-prop'))).toEqual(['revenue', '产品', 'weird_col_x']);
     expect(cols.map((c) => c.text())).toEqual(['营业收入', '产品', 'weird_col_x']);
-  });
-
-  it('后端 fields 给了中文 label 就用它 (对照: 没给的列仍照原样)', async () => {
-    const w = await mountPage('FACTORY');
-    await askSql(w, { ...SQL_RESULT, fields: [{ name: 'weird_col_x', label: '神秘列' }] });
-    expect(headers(w).map((c) => c.text())).toEqual(['营业收入', '产品', '神秘列']);
-    expect(headers(w)).toHaveLength(3);
   });
 
   it('G1: ≤ 8 列不设固定 min-width; > 8 列维持 100 (对照)', async () => {
     const mk = (n: number) => {
       const row: Record<string, unknown> = {};
       for (let i = 0; i < n; i++) row[`c${i}`] = i;
-      return { ...SQL_RESULT, result: [row] };
+      return [row];
     };
     const w8 = await mountPage('FACTORY');
-    await askSql(w8, mk(8));
+    await answerWithTable(w8, mk(8));
     expect(headers(w8)).toHaveLength(8);
     expect(headers(w8).every((c) => c.attributes('data-min-width') === undefined)).toBe(true);
 
     const w9 = await mountPage('FACTORY');
-    await askSql(w9, mk(9));
+    await answerWithTable(w9, mk(9));
     expect(headers(w9)).toHaveLength(9);
     expect(headers(w9).every((c) => c.attributes('data-min-width') === '100')).toBe(true);
   });

@@ -100,7 +100,6 @@ vi.mock('@/api/smartbi', () => ({
   chatAnalysisStream: (p: unknown, cb: StreamCallbacks) => chatAnalysisStreamMock(p, cb),
   getUploadHistory: vi.fn(async () => []),
   deduplicateUploads: vi.fn(async () => ({})),
-  nl2sql: vi.fn(),
   logFeedback: vi.fn(async () => true),
 }));
 vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => h.authState }));
