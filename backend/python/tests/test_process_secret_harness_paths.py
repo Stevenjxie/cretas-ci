@@ -45,6 +45,7 @@ HARNESSED_PATHS = {
     "smartbi/services/llm_structure_analyzer.py": 1,
     "smartbi/services/chart_recommender.py": 1,
     "smartbi/services/scenario_detector.py": 1,
+    "smartbi/services/upload_ask/candidates.py": 1,
     # 黑湖成本分析 (本机模型): 匿名化的工厂成本事实进模型, 返回核对建议 / 分节解读
     "smartbi/services/alert_local_ai.py": 1,
     "smartbi/services/analysis_batches.py": 1,

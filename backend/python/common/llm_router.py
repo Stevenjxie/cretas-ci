@@ -64,7 +64,7 @@ from contextvars import ContextVar
 from enum import Enum
 from pathlib import Path
 from threading import Lock
-from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Optional, Tuple
+from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Optional, Tuple, Union
 from urllib.request import getproxies
 
 import httpx
@@ -3121,17 +3121,19 @@ def _choice_distribution(body: Dict[str, Any], name: str, values: List[str]) -> 
 
 async def _post_decisions(
     messages: List[Dict[str, Any]],
-    question: Dict[str, Any],
+    question: Union[Dict[str, Any], List[Dict[str, Any]]],
     parse: Callable[[Dict[str, Any]], Any],
     *,
     slot_label: str,
     timeout: float,
+    pair: Optional[Tuple[str, str]] = None,
 ) -> Any:
     """Post one redacted, budgeted Decisions request through its lane's pool."""
-    account, model = DECISION_CHOICE_PAIR
+    account, model = pair or DECISION_CHOICE_PAIR
     cb_key = f"{account}/{model}"
     proxy_url = egress_proxy_url()
-    if not decision_choice_enabled() or not proxy_url:
+    enabled = decision_choice_enabled() if pair is None else _paid_provider_enabled(account)
+    if not enabled or not proxy_url:
         record_decision_outcome(slot_label, "not_configured")
         raise LLMChainExhausted(slot_label, [f"{cb_key}: not_enabled"])
     refuse = _refuse_reason(account, model)
@@ -3164,7 +3166,8 @@ async def _post_decisions(
             redacted, _tokens = await client.redact_chat_payload({"model": model, "messages": clean})
             system = "\n".join(str(m.get("content") or "") for m in redacted["messages"] if m.get("role") == "system")
             user = "\n".join(str(m.get("content") or "") for m in redacted["messages"] if m.get("role") == "user")
-            body = {"model": model, "input": user, "questions": [dict(question, instructions=system)]}
+            questions = question if isinstance(question, list) else [question]
+            body = {"model": model, "input": user, "questions": [dict(q, instructions=system) for q in questions]}
             network_started = True
             return await client.post(url, headers=_auth_headers(account, api_key), json=body,
                                      timeout=httpx.Timeout(timeout, pool=min(timeout, DECISIONS_POOL_WAIT_SECONDS)))
@@ -3191,7 +3194,8 @@ async def _post_decisions(
         value = parse(parsed) if isinstance(parsed, dict) else None
         if value is None:
             outcome, healthy = "invalid_response", False
-            kind = "choice_distribution" if question.get("type") == "choice" else "predicate_probability"
+            kind = ("choice_distribution" if isinstance(question, list) or question["type"] == "choice"
+                    else "predicate_probability")
             raise LLMChainExhausted(slot_label, [f"{cb_key}: invalid_{kind}"])
         outcome, healthy = "success", True
         _quota_record_success(cb_key)
@@ -3233,6 +3237,7 @@ async def call_decision_choice(
     *,
     name: str = "intent",
     timeout: float = 6.0,
+    pair: Optional[Tuple[str, str]] = None,
 ) -> Dict[str, float]:
     """单选题交给 OpenAI Decisions API(gpt-6-luna), 返回每个选项的原生概率。
 
@@ -3244,7 +3249,34 @@ async def call_decision_choice(
     question = {"type": "choice", "name": name,
                 "choices": [{"value": v, "description": d} for v, d in choices]}
     return await _post_decisions(messages, question, lambda body: _choice_distribution(body, name, values),
-                                 slot_label="decision_choice", timeout=timeout)
+                                 slot_label="decision_choice", timeout=timeout, pair=pair)
+
+
+async def call_decision_choice_batch(
+    messages: List[Dict[str, Any]],
+    choices: Dict[str, List[Tuple[str, str]]],
+    *,
+    timeout: float = 6.0,
+    pair: Optional[Tuple[str, str]] = None,
+) -> Dict[str, Dict[str, float]]:
+    """Return complete native distributions from one Decisions request."""
+    if not choices:
+        raise ValueError("decision batch must contain choices")
+    questions = []
+    for name, options in choices.items():
+        ids = [value for value, _ in options]
+        if not ids or len(set(ids)) != len(ids):
+            raise ValueError("decision choices must be non-empty and unique")
+        questions.append({"type": "choice", "name": name,
+                          "choices": [{"value": value, "description": label} for value, label in options]})
+
+    def parse(body):
+        results = {name: _choice_distribution(body, name, [v for v, _ in opts]) for name, opts in choices.items()}
+        if not isinstance(body.get("answers"), list) or len(body["answers"]) != len(choices) or None in results.values():
+            return None
+        return results
+
+    return await _post_decisions(messages, questions, parse, slot_label="decision_choice", timeout=timeout, pair=pair)
 
 
 def _predicate_probability(body: Dict[str, Any], name: str) -> Optional[float]:
@@ -3269,6 +3301,7 @@ async def call_decision_predicate(
     *,
     name: str = "needs_clarification",
     timeout: float = 6.0,
+    pair: Optional[Tuple[str, str]] = None,
 ) -> float:
     """判断题交给 OpenAI Decisions API(gpt-6-luna), 返回「为真」的原生概率 (第三批: 这一轮是否必须先问)。
 
@@ -3277,7 +3310,7 @@ async def call_decision_predicate(
     messages = [{"role": "system", "content": instructions}, {"role": "user", "content": text}]
     return await _post_decisions(messages, {"type": "predicate", "name": name},
                                  lambda body: _predicate_probability(body, name),
-                                 slot_label="decision_predicate", timeout=timeout)
+                                 slot_label="decision_predicate", timeout=timeout, pair=pair)
 
 
 # ---------------------------------------------------------------------------
