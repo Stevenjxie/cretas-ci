@@ -55,6 +55,8 @@ import com.cretas.aims.service.inventory.CounterpartyLedgerSummaryService;
 import com.cretas.aims.service.intent.FrontlineAiWriteGrantService;
 import com.cretas.aims.service.intent.IntentAccessModeFilter;
 import com.cretas.aims.service.intent.IntentConfigManagementService;
+import com.cretas.aims.service.intent.flywheel.IntentFlywheelRecorder;
+import com.cretas.aims.service.intent.flywheel.IntentFlywheelTurnContext;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.cretas.aims.exception.EntityNotFoundException;
@@ -70,8 +72,11 @@ import org.springframework.data.domain.PageImpl;
 import org.springframework.http.MediaType;
 import org.springframework.http.converter.StringHttpMessageConverter;
 import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.nio.charset.StandardCharsets;
@@ -82,6 +87,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -113,7 +119,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * 桩: 识别结果 (模型)、配置与权限查询。
  */
 @DisplayName("澄清后回「1」/ 选项名: 两个入口都能选中 (首轮回 sessionId; 选中 = 点了按钮, 写操作照走 W0 确认)")
-class ClarificationChoiceReplyEntryContractTest {
+public class ClarificationChoiceReplyEntryContractTest {
 
     enum Entry { ORDINARY, SSE }
 
@@ -127,6 +133,54 @@ class ClarificationChoiceReplyEntryContractTest {
     private static final String CUSTOMER_QUESTION = "这个客户的量给我弄一下";
     private static final String CUSTOMER_ID = "test-customer-42";
     private static final String CUSTOMER_NAME = "回归客户食品店";
+
+    public record PurposeHeldSse(String factoryId, long userId, String query,
+                                 IntentMatchResult recognition, IntentExecuteResponse response) {}
+
+    public static PurposeHeldSse runPurposeHeldSse(IntentFlywheelRecorder recorder) throws Exception {
+        Harness harness = new Harness(Entry.SSE);
+        AIIntentConfig write = harness.configService.getIntentByCode(FACTORY, WRITE).orElseThrow();
+        write.setSensitivityLevel("HIGH");
+        IntentMatchResult held = IntentMatchResult.empty(QUESTION).toBuilder()
+                .matchMethod(IntentMatchResult.MatchMethod.LLM)
+                .requiresConfirmation(true)
+                .timingMs(Map.of("decisionNone", 1L, "purposeConfirmationOnly", 1L))
+                .topCandidates(List.of(IntentMatchResult.CandidateIntent.builder()
+                        .intentCode(WRITE).confidence(0.94).build()))
+                .decisionTrace(Map.of("decisionAttempts", List.of(Map.of(
+                        "choice", WRITE, "selectedIntent", WRITE, "candidateCodes", List.of(WRITE),
+                        "probabilities", Map.of(WRITE, 0.94, "__NONE__", 0.04, "__CLARIFY__", 0.02),
+                        "decisionMs", 120, "purpose", "INFORMATION_ONLY", "purposeMs", 18))))
+                .build();
+        when(harness.recognizer.recognizeIntentWithConfidence(anyString(), anyString(), anyInt(),
+                any(), any(), any(), any(), any(), any())).thenAnswer(invocation -> {
+                    IntentFlywheelTurnContext.noteStage("PYTHON_DECISION_NONE");
+                    IntentFlywheelTurnContext.noteRecognition(held);
+                    return held;
+                });
+        SseStreamingService sse = harness.sse(true);
+        ReflectionTestUtils.setField(sse, "flywheelRecorder", recorder);
+        var servlet = new MockHttpServletRequest();
+        servlet.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE,
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, USER, FACTORY, ROLE));
+        var previous = RequestContextHolder.getRequestAttributes();
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(servlet));
+        try {
+            sse.executeStream(FACTORY, IntentExecuteRequest.builder().userInput(QUESTION).forceExecute(true).build(),
+                    USER, ROLE);
+        } finally {
+            RequestContextHolder.setRequestAttributes(previous);
+            sse.getSseExecutor().shutdown();
+            assertThat(sse.getSseExecutor().awaitTermination(10, TimeUnit.SECONDS)).isTrue();
+        }
+        IntentExecuteResponse shown = harness.events.stream().filter(e -> "result".equals(e[0]))
+                .map(e -> (IntentExecuteResponse) e[1]).reduce((a, b) -> b).orElseThrow();
+        assertThat(shown.getStatus()).isEqualTo("NEED_CLARIFICATION");
+        assertThat(shown.getSuggestedActions()).filteredOn(a -> "SELECT_INTENT".equals(a.getActionCode()))
+                .singleElement().satisfies(a -> assertThat(a.getParameters()).containsEntry("intentCode", WRITE));
+        verifyNoInteractions(harness.toolDispatch);
+        return new PurposeHeldSse(FACTORY, USER, QUESTION, held, shown);
+    }
 
     @ParameterizedTest(name = "{0}: 回复「{1}」")
     @CsvSource({
@@ -477,6 +531,10 @@ class ClarificationChoiceReplyEntryContractTest {
         }
 
         private SseStreamingService sse() throws Exception {
+            return sse(false);
+        }
+
+        private SseStreamingService sse(boolean sendEvents) throws Exception {
             FactoryRepository factories = mock(FactoryRepository.class);
             Factory factory = new Factory();
             factory.setId(FACTORY);
@@ -484,7 +542,7 @@ class ClarificationChoiceReplyEntryContractTest {
             factory.setIsActive(true);
             when(factories.findById(anyString())).thenReturn(Optional.of(factory));
             SseStreamingService sse = spy(new SseStreamingService(
-                    recognizer, semanticCache, knowledgeBase, mock(AnalysisRouterService.class), new ObjectMapper(),
+                    recognizer, semanticCache, knowledgeBase, mock(AnalysisRouterService.class), HTTP_JSON,
                     toolRegistry, toolDispatch, mock(DynamicToolSelectionService.class),
                     mock(DashScopeClient.class), mock(DashScopeConfig.class)));
             ReflectionTestUtils.setField(sse, "factoryCapabilityPackRoutingPolicy", new FactoryCapabilityPackRoutingPolicy(
@@ -494,6 +552,9 @@ class ClarificationChoiceReplyEntryContractTest {
             ReflectionTestUtils.setField(sse, "clarificationCandidateService", candidates);
             ReflectionTestUtils.setField(sse, "conversationService", conversations);
             doAnswer(invocation -> {
+                if (sendEvents) {
+                    invocation.callRealMethod();
+                }
                 events.add(new Object[]{invocation.getArgument(1), invocation.getArgument(2)});
                 return null;
             }).when(sse).sendSseEvent(any(), anyString(), any());

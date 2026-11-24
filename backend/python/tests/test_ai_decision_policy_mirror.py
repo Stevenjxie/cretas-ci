@@ -9,6 +9,8 @@ import itertools
 import pathlib
 import sys
 
+import pytest
+
 # Lives under backend/python/tests so the Python Gate selects it; the modules it pins are the
 # evaluation tools in <repo>/tests/semantic-read.
 SEMANTIC_READ = pathlib.Path(__file__).resolve().parents[3] / 'tests' / 'semantic-read'
@@ -81,6 +83,22 @@ def test_policy_mirror_matches_orchestrator(monkeypatch):
         assert live == mirror_outcome(u, probs, 0.5, 0.8), (u, probs)
         seen.add(live.split(':')[0])
     assert seen >= {'EXECUTE', 'CLARIFY', 'NONE'}  # the grid really reaches every outcome
+
+
+@pytest.mark.parametrize(
+    'pa,pb,decision,exec_ok',
+    [(0.45, 0.45, 'CLARIFY', 0), (0.48, 0.42, 'EXECUTE:A_QUERY', 1)],
+    ids=['tied-business-choices', 'unique-business-winner'],
+)
+def test_merged_choice_requires_a_unique_business_winner(monkeypatch, pa, pb, decision, exec_ok):
+    u = Understanding(purpose=RequestPurpose.CURRENT, act='NEW_TASK', candidates=['A_QUERY', 'B_QUERY'],
+                      target='A_QUERY', confidence=0.60, alternatives=[], clarify_probability=0.10,
+                      clarify_reason='', parameters=[])
+    probs = {'A_QUERY': pa, 'B_QUERY': pb, NONE_KEY: 0.06, CLARIFY_KEY: 0.04}
+    assert live_outcome(u, probs, 0.5, 0.8, monkeypatch) == decision
+    assert mirror_outcome(u, probs, 0.5, 0.8) == decision
+    row = {'understand': vars(u), 'choice': probs, 'gold_intent': 'A_QUERY'}
+    assert policy.score([row], 0.5, 0.8)['exec_ok'] == exec_ok
 
 
 def _row(part, case, turn, outcome, intent=None, top=(), gold_intent='A_QUERY', gold_act=None, params=None, **kw):

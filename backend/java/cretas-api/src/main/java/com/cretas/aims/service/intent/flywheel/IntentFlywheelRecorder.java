@@ -125,7 +125,7 @@ public class IntentFlywheelRecorder {
             if (sessionId == null && response != null) sessionId = blankToNull(response.getSessionId());
             String digest = response == null || response.getConfirmableAction() == null ? null
                     : blankToNull(response.getConfirmableAction().getCommandDigest());
-            FlywheelDecisionAnalysis.Decision decision = FlywheelDecisionAnalysis.analyse(turn, requested);
+            FlywheelDecisionAnalysis.Decision decision = FlywheelDecisionAnalysis.analyse(turn, requested, response);
             if (kind == InputKind.FOLLOWUP) {
                 decision = new FlywheelDecisionAnalysis.Decision(FOLLOWUP_SOURCE, decision.path(), decision.action(),
                         decision.intentCode(), decision.confidence(), decision.candidates(), decision.optionSetHash());

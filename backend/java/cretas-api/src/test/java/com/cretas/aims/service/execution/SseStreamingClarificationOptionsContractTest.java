@@ -26,6 +26,7 @@ import com.cretas.aims.security.AuthenticatedActorType;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -52,8 +53,9 @@ class SseStreamingClarificationOptionsContractTest {
 
     private static final String FACTORY = "F006";
 
-    @Test
-    void requiresConfirmationSseReturnsCanonicalChoicesAndCompletesWithoutToolCall() throws Exception {
+    @ParameterizedTest
+    @CsvSource({"false,false", "true,false", "true,true"})
+    void confirmationSseReturnsCanonicalChoicesWithoutToolCalls(boolean purposeHeldWrite, boolean ambiguous) throws Exception {
         AIIntentService aiIntentService = mock(AIIntentService.class);
         SemanticCacheService semanticCache = mock(SemanticCacheService.class);
         IntentKnowledgeBase knowledgeBase = mock(IntentKnowledgeBase.class);
@@ -82,6 +84,7 @@ class SseStreamingClarificationOptionsContractTest {
         AIIntentConfig foreign = config("FOREIGN_QUERY", "FOREIGN_CANONICAL_SHOULD_NOT_SHOW", null);
         foreign.setFactoryId("F999");
         AIIntentConfig write = config("MATERIAL_BATCH_UPDATE", "WRITE_CANONICAL_SHOULD_NOT_SHOW", null);
+        AIIntentConfig heldWrite = config("PURCHASE_ORDER_APPROVE", "审批采购订单", "procurement:write");
         when(configService.resolveBusinessDomain(FACTORY)).thenReturn("FACTORY");
         when(configService.getIntentByCode(FACTORY, matched.getIntentCode())).thenReturn(Optional.of(matched));
         when(configService.getIntentByCode(FACTORY, second.getIntentCode())).thenReturn(Optional.of(second));
@@ -89,13 +92,17 @@ class SseStreamingClarificationOptionsContractTest {
         when(configService.getIntentByCode(FACTORY, inactive.getIntentCode())).thenReturn(Optional.of(inactive));
         when(configService.getIntentByCode(FACTORY, foreign.getIntentCode())).thenReturn(Optional.of(foreign));
         when(configService.getIntentByCode(FACTORY, write.getIntentCode())).thenReturn(Optional.of(write));
+        when(configService.getIntentByCode(FACTORY, heldWrite.getIntentCode())).thenReturn(Optional.of(heldWrite));
         when(permissionGate.check(same(matched), eq(7L), eq("manager")))
                 .thenReturn(IntentPermissionGate.PermissionCheck.allowed());
         when(permissionGate.check(same(denied), eq(7L), eq("manager")))
                 .thenReturn(IntentPermissionGate.PermissionCheck.denied("inventory:read"));
+        when(permissionGate.check(same(heldWrite), eq(7L), eq("manager")))
+                .thenReturn(IntentPermissionGate.PermissionCheck.allowed());
         when(configService.hasPermission(FACTORY, second.getIntentCode(), "manager")).thenReturn(true);
         when(accessModeFilter.isWriteIntent(any(AIIntentConfig.class))).thenReturn(false);
         when(accessModeFilter.isWriteIntent(same(write))).thenReturn(true);
+        when(accessModeFilter.isWriteIntent(same(heldWrite))).thenReturn(true);
 
         IntentMatchResult match = IntentMatchResult.builder()
                 .bestMatch(matched)
@@ -118,12 +125,27 @@ class SseStreamingClarificationOptionsContractTest {
                 .questionType(IntentKnowledgeBase.QuestionType.OPERATIONAL_COMMAND)
                 .clarificationQuestion("DENIED_RAW INACTIVE_RAW FOREIGN_RAW WRITE_RAW")
                 .build();
-        when(semanticCache.queryCache(FACTORY, "查看库存")).thenReturn(
+        String query = purposeHeldWrite ? "采购订单审批怎么操作" : "查看库存";
+        String mode = purposeHeldWrite ? "OPERATE" : "READ";
+        if (purposeHeldWrite) {
+            var writeCandidate = IntentMatchResult.CandidateIntent.builder()
+                    .intentCode(heldWrite.getIntentCode()).confidence(0.94).build();
+            var deniedCandidate = IntentMatchResult.CandidateIntent.builder()
+                    .intentCode(denied.getIntentCode()).confidence(0.03).build();
+            match = IntentMatchResult.empty(query).toBuilder()
+                    .matchMethod(IntentMatchResult.MatchMethod.LLM)
+                    .requiresConfirmation(true)
+                    .timingMs(Map.of("decisionNone", 1L, "purposeConfirmationOnly", 1L,
+                            "decisionMultiChoiceOnly", ambiguous ? 1L : 0L))
+                    .topCandidates(ambiguous ? List.of(writeCandidate, deniedCandidate) : List.of(writeCandidate))
+                    .build();
+        }
+        when(semanticCache.queryCache(FACTORY, query)).thenReturn(
                 com.cretas.aims.dto.cache.SemanticCacheHit.miss(0L));
-        when(knowledgeBase.detectQuestionType("查看库存"))
+        when(knowledgeBase.detectQuestionType(query))
                 .thenReturn(IntentKnowledgeBase.QuestionType.OPERATIONAL_COMMAND);
         when(aiIntentService.recognizeIntentWithConfidence(
-                eq("查看库存"), eq(FACTORY), eq(3), eq(7L), eq("manager"), any(), eq("READ"), any(), any()))
+                eq(query), eq(FACTORY), eq(3), eq(7L), eq("manager"), any(), eq(mode), any(), any()))
                 .thenReturn(match);
 
         DashScopeClient replyClient = mock(DashScopeClient.class);
@@ -144,7 +166,7 @@ class SseStreamingClarificationOptionsContractTest {
         }).when(service).sendSseEvent(any(), anyString(), any());
 
         IntentExecuteRequest request = IntentExecuteRequest.builder()
-                .userInput("查看库存").mode("READ").build();
+                .userInput(query).mode(mode).forceExecute(purposeHeldWrite).build();
         try (AuthenticatedActor.ActorScope ignored = AuthenticatedActor.trustedAsyncScope(
                 new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 7L, FACTORY, "manager"))) {
             ReflectionTestUtils.invokeMethod(service, "executeStreamAsync", mock(SseEmitter.class), FACTORY,
@@ -162,13 +184,25 @@ class SseStreamingClarificationOptionsContractTest {
                 .findFirst().orElseThrow();
 
         assertThat(result.getStatus()).isEqualTo("NEED_CLARIFICATION");
+        List<String> expectedChoices = ambiguous ? List.of()
+                : purposeHeldWrite ? List.of("审批采购订单") : List.of("当前库存", "当前生产批次");
         assertThat(result.getSuggestedActions()).filteredOn(a -> "SELECT_INTENT".equals(a.getActionCode()))
                 .extracting(IntentExecuteResponse.SuggestedAction::getActionName)
-                .containsExactly("当前库存", "当前生产批次");
+                .containsExactlyElementsOf(expectedChoices);
         assertThat(result.getSuggestedActions()).filteredOn(a -> "SELECT_INTENT".equals(a.getActionCode()))
                 .allSatisfy(a -> assertThat(a.getParameters()).containsKey("intentCode"));
         assertThat(result.getMessage()).doesNotContain("DENIED_RAW", "INACTIVE_RAW", "FOREIGN_RAW", "WRITE_RAW");
-        assertThat(result.getMessage()).contains("当前库存", "当前生产批次");
+        if (ambiguous) {
+            assertThat(result.getSuggestedActions()).extracting(IntentExecuteResponse.SuggestedAction::getActionCode)
+                    .containsExactly("REPHRASE");
+            assertThat(result.getMessage()).doesNotContain("审批采购订单");
+        } else {
+            assertThat(result.getMessage()).contains(expectedChoices.toArray(String[]::new));
+        }
+        if (purposeHeldWrite) {
+            assertThat(result.getIntentRecognized()).isFalse();
+            assertThat(result.getIntentCode()).isNull();
+        }
         assertThat(result.getFormattedText()).isEqualTo(result.getMessage());
         assertThat(result.getFormattedText()).doesNotContain("DENIED_CANONICAL_SHOULD_NOT_SHOW",
                 "INACTIVE_CANONICAL_SHOULD_NOT_SHOW", "FOREIGN_CANONICAL_SHOULD_NOT_SHOW",

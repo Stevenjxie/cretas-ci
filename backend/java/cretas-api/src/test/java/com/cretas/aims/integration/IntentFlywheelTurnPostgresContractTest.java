@@ -2,6 +2,10 @@ package com.cretas.aims.integration;
 
 import com.cretas.aims.entity.intent.IntentFlywheelTurn;
 import com.cretas.aims.repository.intent.IntentFlywheelTurnRepository;
+import com.cretas.aims.service.intent.flywheel.FlywheelTextProtector;
+import com.cretas.aims.service.intent.flywheel.IntentFlywheelRecorder;
+import com.cretas.aims.service.execution.ClarificationChoiceReplyEntryContractTest;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,6 +20,7 @@ import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
@@ -33,6 +38,9 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * 意图飞轮表 (Flyway V20261114_87) 在真 PostgreSQL 上:
@@ -109,6 +117,33 @@ class IntentFlywheelTurnPostgresContractTest {
         });
         assertThat(migrated[0]).isNotEmpty();
         assertThat(migrated[0]).isEqualTo(hibernate);
+    }
+
+    @Test
+    void shownPurposeHeldChoiceIsRecordedAsShowAndNotAsNone() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        FlywheelTextProtector protector = mock(FlywheelTextProtector.class);
+        when(protector.protect(anyString(), anyString(), anyString()))
+                .thenReturn(new FlywheelTextProtector.Protected(
+                        IntentFlywheelTurn.SecrecyMode.TEXT_DROPPED, null, null, null, Map.of(), null));
+        IntentFlywheelRecorder recorder = new IntentFlywheelRecorder(turns, protector, mapper);
+        ReflectionTestUtils.invokeMethod(recorder, "setSynchronous", true);
+        var sse = ClarificationChoiceReplyEntryContractTest.runPurposeHeldSse(recorder);
+        assertThat(recorder.recordedCount()).isEqualTo(1);
+        assertThat(sse.response().getSessionId()).isNotBlank();
+        var stored = turns.findTop3ByFactoryIdAndUserIdAndSessionIdAndCreatedAtAfterOrderByIdDesc(
+                sse.factoryId(), sse.userId(), sse.response().getSessionId(), LocalDateTime.now().minusMinutes(1));
+        assertThat(stored).hasSize(1);
+        var row = stored.getFirst();
+        assertThat(row.getEntry()).isEqualTo(IntentFlywheelTurn.Entry.STREAM);
+        assertThat(row.getFinalStatus()).isEqualTo(sse.response().getStatus());
+        assertThat(row.getDecisionAction()).isEqualTo(IntentFlywheelTurn.Action.SHOW);
+        assertThat(row.getDecidedIntentCode()).isNull();
+        assertThat(row.getUserInput()).isNull();
+        assertThat(row.getUserInputExport()).isNull();
+        assertThat(row.getDecisionPath()).doesNotContain(sse.query());
+        var original = mapper.valueToTree(sse.recognition().getDecisionTrace());
+        assertThat(mapper.readTree(row.getDecisionPath()).path("python")).isEqualTo(original);
     }
 
     @Test

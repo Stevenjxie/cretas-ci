@@ -6,7 +6,7 @@
 import asyncio
 import json
 
-from ai import registry
+from ai import legacy_exit_metrics, registry
 from ai.config import AIConfig
 from ai.matcher.decision import (
     CLARIFY_KEY,
@@ -166,8 +166,51 @@ def test_cancel_wins_over_information_only_purpose(monkeypatch):
     assert res.bestMatch is None and not res.requiresConfirmation
     assert res.conversationMessage == CANCEL_REPLY and res.timingMs["decisionNone"] == 1
     # 对照: 不是取消、只是咨询 ⇒ 追问, 不是取消回复
-    res2 = run(FakeDecision(u(purpose=RequestPurpose.INFORMATION_ONLY)))
+    res2 = run(FakeDecision(u(purpose=RequestPurpose.INFORMATION_ONLY, target=None, candidates=[])))
     assert res2.requiresConfirmation and res2.conversationMessage != CANCEL_REPLY
+
+
+def test_merged_read_with_conflicting_purpose_keeps_target(monkeypatch):
+    _no_registry(monkeypatch)
+
+    async def match(purpose):
+        dec = FakeDecision(u(purpose=purpose, target="ORDER_LIST", confidence=0.95))
+        orch = Orchestrator(Empty(), Empty(), Empty(), decision_matcher=dec, config=MERGED)
+        trace = legacy_exit_metrics.start_decision_trace()
+        result = await orch.match("Show me today's orders.", "F006", "FACTORY", "7", "operator", ROWS, [], 0.7)
+        assert result.bestMatch.intentCode == "ORDER_LIST" and not result.requiresConfirmation
+        assert dec.calls == ["understand"]
+        attempt, = trace["decisionAttempts"]
+        assert attempt["choice"] == attempt["selectedIntent"] == "ORDER_LIST"
+        assert attempt["probabilities"] == {"ORDER_LIST": 0.95}
+        assert attempt["purpose"] == purpose.value
+        assert attempt["understanding"]["target"] == "ORDER_LIST"
+        return result
+
+    asyncio.run(match(RequestPurpose.CURRENT))
+    assert asyncio.run(match(RequestPurpose.INFORMATION_ONLY)).timingMs["purposeReadOnly"] == 1
+
+
+def test_merged_choice_abstention_is_not_agreement_with_its_business_runner_up(monkeypatch):
+    _no_registry(monkeypatch)
+    dec = FakeDecision(u(confidence=0.6, purpose=RequestPurpose.INFORMATION_ONLY),
+                       probs={NONE_KEY: .9, "ORDER_LIST": .09, CLARIFY_KEY: .01})
+    result = run(dec)
+    assert dec.calls == ["understand", "choose"]
+    assert result.bestMatch is None and not result.topCandidates
+    assert result.timingMs["decisionNone"] == 1
+
+
+def test_merged_write_needs_an_explicit_business_winner_for_a_button(monkeypatch):
+    _no_registry(monkeypatch)
+    monkeypatch.setitem(ROWS[0], "sensitivity_level", "HIGH")
+    held = run(FakeDecision(u(purpose=RequestPurpose.INFORMATION_ONLY)))
+    assert held.bestMatch is None and held.requiresConfirmation
+    assert [c.intentCode for c in held.topCandidates] == ["ORDER_LIST"]
+    assert held.timingMs["purposeConfirmationOnly"] == 1
+    unclear = run(FakeDecision(u(purpose=RequestPurpose.INFORMATION_ONLY, act="NEED_CLARIFY"),
+                               probs={"ORDER_LIST": .08, CLARIFY_KEY: .91, NONE_KEY: .01}))
+    assert unclear.bestMatch is None and unclear.requiresConfirmation and not unclear.topCandidates
 
 
 def test_merged_path_never_exceeds_two_model_calls(monkeypatch):

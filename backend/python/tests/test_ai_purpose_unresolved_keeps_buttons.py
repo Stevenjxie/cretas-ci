@@ -102,10 +102,10 @@ def test_unresolved_purpose_keeps_decision_buttons(monkeypatch):
     assert data['timingMs']['purposeUnresolvedButtons'] == 1 and data['timingMs']['decisionClarify'] == 1
 
 
-def test_unresolved_purpose_still_text_when_decision_says_none(monkeypatch):
-    # 阴性对照: 决策层也说「以上都不是」(真·说不清) ⇒ 仍是纯文字追问, 不凭空造按钮
+def test_unresolved_purpose_preserves_explicit_none(monkeypatch):
+    # 阴性对照: 决策层明确选择「以上都不是」，不生成按钮或追问。
     data = _run(monkeypatch, {'NONE': 0.8, 'CUSTOMER_QUERY': 0.1, 'CUSTOMER_UPDATE': 0.05})
-    assert data['requiresConfirmation'] is True
-    assert '您是在讨论操作方法' in (data.get('clarificationQuestion') or '')
-    assert data['timingMs']['requestPurposeUnresolved'] == 1
+    assert data['requiresConfirmation'] is False
+    assert data['bestMatch'] is None and data['conversationMessage']
+    assert data['timingMs']['decisionNone'] == 1
     assert not data['timingMs'].get('purposeUnresolvedButtons')

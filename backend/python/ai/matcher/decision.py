@@ -26,7 +26,7 @@ import random
 import re
 from enum import Enum
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Mapping, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -66,9 +66,9 @@ NONE_KEY = "__NONE__"
 CLARIFY_KEY = "__CLARIFY__"
 SPECIAL_OPTIONS = [
     {"intent_code": "NONE", "intent_name": "以上都不是",
-     "description": "这句话和上面的功能都对不上，或者用户明确说不要做、先别做"},
+     "description": "只问教程、定义或建议，明确不要办，或没有对应功能。询问具体业务对象的实际数据应选查询功能。"},
     {"intent_code": "CLARIFY", "intent_name": "需要先问清楚",
-     "description": "上面有两个以上的功能都说得通，或者缺了关键信息必须先问用户"},
+     "description": "要办的功能或指代仍不清楚，必须先问。明确要查什么且只缺可默认的筛选条件时，应选查询功能。"},
 ]
 _SPECIAL_KEYS = {"NONE": NONE_KEY, "CLARIFY": CLARIFY_KEY}
 # 第三批 (INTENT-DISTILL-20261111, 2026-11-14): Luna 判断题「这一轮是否必须先问」的概率, 和 Choice 分布放在同一个
@@ -76,6 +76,11 @@ _SPECIAL_KEYS = {"NONE": NONE_KEY, "CLARIFY": CLARIFY_KEY}
 ASK_KEY = "__ASK__"
 ASK_UNAVAILABLE_KEY = "__ASK_UNAVAILABLE__"
 NON_INTENT_KEYS = frozenset({NONE_KEY, CLARIFY_KEY, ASK_KEY, ASK_UNAVAILABLE_KEY})
+
+
+def is_unique_choice_winner(winner: str, model_probs: Mapping[str, float]) -> bool:
+    """Compare a present option against every other option, including abstentions."""
+    return all(code == winner or p < model_probs[winner] for code, p in model_probs.items())
 
 
 class _PredicateStatus(Enum):
@@ -576,9 +581,8 @@ class DecisionMatcher:
                               history: Optional[List[Dict[str, Any]]] = None) -> Optional[RequestPurpose]:
         """Generated semantic disposition, never an invented probability or permission grant.
 
-        Separate from the function chooser: related function names cannot force a
-        tutorial/hypothetical statement into an active request. Missing model evidence
-        remains unknown; the orchestrator asks instead of guessing a legacy intent.
+        The function chooser owns reads and its explicit no-action decision.
+        This independent signal can restrict writes and protect no-signal fallback.
         """
         def valid(content):
             return None if parse_request_purpose(content) is not None else "bad_request_purpose_json"
@@ -718,8 +722,6 @@ class DecisionMatcher:
         """
         if not options:
             return None
-        if len(options[: self.k]) == 1 and not special_options:
-            return {str(options[0]["intent_code"]): 1.0}
         # 2026-11-12 (LLM-PROVIDER-SWITCH): 有出口时先问 OpenAI Decisions(gpt-6-luna) —— 原生全选项概率,
         # 一次调用; E 线同一套考题实测意图执行对 73.8%, 读 logprobs 的千问 64.7%。没出口 / 拿不到就走下面的
         # 阿里云 qwen 读 logprobs 链, 都拿不到 -> None。概率**不重新归一化**(与原契约一致)。

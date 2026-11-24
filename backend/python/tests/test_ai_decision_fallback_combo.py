@@ -232,17 +232,17 @@ def test_cancel_act_is_not_executed_and_not_asked(monkeypatch, _isolate):
     assert res.timingMs["decisionNone"] == 1
 
 
-def test_request_purpose_guard_still_wins_over_the_fallback(monkeypatch, _isolate):
-    """交际目的不是「现在办」(问教程) ⇒ 退路选出的只读意图也不采用, 与 Luna 路径同一道闸。"""
+def test_request_purpose_cannot_replace_fallback_read(monkeypatch, _isolate):
+    """退路模型明确选择的查询不受独立目的分类覆盖。"""
     _aliyun(monkeypatch, _isolate, dist=ALI_READ)
 
     class InfoOnly(ScriptedMatcher):
         async def request_purpose(self, query, role, history=None):
             return RequestPurpose.INFORMATION_ONLY
-    res = _run(InfoOnly(act=NEW, qwen_intent=QWEN_READ), query="订单列表在哪个菜单里看")
-    assert res.bestMatch is None and res.requiresConfirmation is True
-    assert res.timingMs["requestPurposeInformation"] == 1
-    # 阳性对照: 同一输入、目的是 CURRENT ⇒ 退路照常执行 (见 test_luna_not_enabled_goes_straight_to_combo...)
+    res = _run(InfoOnly(act=NEW, qwen_intent=QWEN_READ), query="看看现有订单列表")
+    assert res.bestMatch.intentCode == "ORDER_LIST" and res.requiresConfirmation is False
+    assert res.timingMs["fallbackHop"] == 1
+    assert not res.timingMs.get("requestPurposeInformation")
 
 
 # ── 跳 2: 阿里云挂了 → 整轮 qwen ───────────────────────────────────────────────────────────────────────
@@ -277,15 +277,39 @@ def test_qwen_act_failure_uses_aliyun_intent_but_always_asks(monkeypatch, _isola
 
 
 # ── 跳 4: 都拿不到 → 候选做按钮 ───────────────────────────────────────────────────────────────────────
-def test_everything_fails_gives_candidate_buttons_with_zero_confidence(monkeypatch, _isolate):
+@pytest.mark.parametrize("purpose", [RequestPurpose.CURRENT, None])
+def test_all_models_unavailable_do_not_promote_the_first_coarse_write(monkeypatch, _isolate, purpose):
+    class NoDecision(ScriptedMatcher):
+        async def request_purpose(self, *args):
+            return purpose
+
+        async def shortlist(self, *args):
+            return ["RETURN_ORDER_CREATE", "ORDER_LIST", "ORDER_STATUS"]
+
     _luna(monkeypatch, raises=asyncio.TimeoutError())
     _aliyun(monkeypatch, _isolate, raises=_boom("http 500"))
-    res = _run(ScriptedMatcher(act=_boom("quota 403"), qwen_intent=_boom("quota 403")))
+    res = _run(NoDecision(act=_boom("quota 403"), qwen_intent=_boom("quota 403")))
     assert res.requiresConfirmation is True
-    assert [c.intentCode for c in res.topCandidates] == CODES  # 粗选原顺序, 全部出按钮
-    assert all(c.confidence == 0.0 for c in res.topCandidates)  # ⛔ 不编概率
+    assert res.bestMatch is None and not res.topCandidates
+    assert res.clarificationQuestion
     assert res.timingMs["fallbackHop"] == 4 and res.timingMs["fallbackNoSignal"] == 1
     assert "decisionFallback" not in res.timingMs  # 没有回落旧四级 (LegacyMustNotRun 也会炸)
+
+
+def test_fallback_none_trace_keeps_the_original_decision(monkeypatch, _isolate):
+    supplied = {NONE_KEY: .90, CLARIFY_KEY: .03, "ORDER_LIST": .04,
+                "ORDER_STATUS": .02, "RETURN_ORDER_CREATE": .01}
+    _aliyun(monkeypatch, _isolate, dist=supplied)
+    trace = em.start_decision_trace()
+    try:
+        result = _run(ScriptedMatcher(act=NEW, qwen_intent=QWEN_READ), query="No action on the order.")
+        assert result.bestMatch is None and result.timingMs["decisionNone"] == 1
+        assert trace["fallback"]["outcome"] == "NONE"
+        attempt, = trace["decisionAttempts"]
+        assert attempt["choice"] == NONE_KEY and attempt["selectedIntent"] is None
+        assert attempt["probabilities"] == supplied
+    finally:
+        em._decision_trace.set(None)
 
 
 # ── 写意图: 任何一跳都不因退路被直接执行 ───────────────────────────────────────────────────────────────

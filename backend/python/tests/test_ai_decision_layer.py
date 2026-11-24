@@ -234,9 +234,22 @@ def test_choice_prompt_letters_and_partial_prefix():
     assert "食品加工厂操作工" in user
 
 
-def test_choose_with_single_option_skips_the_call():
-    out = asyncio.run(DecisionMatcher().choose("x", "operator", ROWS[:1]))
-    assert out == {"CLOCK_OUT": 1.0}
+def test_choose_with_single_option_has_no_signal_when_providers_fail(monkeypatch):
+    matcher = DecisionMatcher()
+    calls = []
+
+    async def unavailable_native(*args):
+        calls.append("native")
+        return None
+
+    async def unavailable_qwen(*args):
+        calls.append("qwen")
+        raise TimeoutError("test")
+
+    monkeypatch.setattr(matcher, "choose_luna", unavailable_native)
+    monkeypatch.setattr(matcher, "choose_qwen", unavailable_qwen)
+    assert asyncio.run(matcher.choose("x", "operator", ROWS[:1])) is None
+    assert calls == ["native", "qwen"]
 
 
 # ---------------- 归一化 (与离线评测 N2 一致) ----------------
@@ -370,7 +383,9 @@ def test_clarify_exit_wins_forces_buttons_even_with_a_confident_looking_top():
     res = _run(_orch(dec, cfg=CFG_SPECIAL), query="要是那单不超五千你就直接退了")
     assert res.requiresConfirmation is True
     assert res.timingMs.get("decisionClarify") == 1
-    assert res.bestMatch.intentCode == "RETURN_ORDER_CREATE"   # 按钮仍按真实候选排
+    assert res.bestMatch is None
+    assert [c.intentCode for c in res.topCandidates] == ["RETURN_ORDER_CREATE", "CLOCK_OUT"]
+    assert res.timingMs["decisionMultiChoiceOnly"] == 1
 
 
 def test_special_options_off_by_default():

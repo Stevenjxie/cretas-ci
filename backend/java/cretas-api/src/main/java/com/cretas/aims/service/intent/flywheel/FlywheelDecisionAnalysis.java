@@ -1,5 +1,6 @@
 package com.cretas.aims.service.intent.flywheel;
 
+import com.cretas.aims.dto.ai.IntentExecuteResponse;
 import com.cretas.aims.dto.intent.IntentMatchResult;
 import com.cretas.aims.entity.intent.IntentFlywheelTurn.Action;
 
@@ -43,6 +44,11 @@ public final class FlywheelDecisionAnalysis {
     }
 
     public static Decision analyse(IntentFlywheelTurnContext.Turn turn, String requestedIntentCode) {
+        return analyse(turn, requestedIntentCode, null);
+    }
+
+    static Decision analyse(IntentFlywheelTurnContext.Turn turn, String requestedIntentCode,
+                            IntentExecuteResponse response) {
         List<String> stages = turn == null ? List.of() : turn.stages();
         List<String> exits = turn == null ? List.of() : turn.exits();
         IntentMatchResult r = turn == null ? null : turn.lastRecognition();
@@ -84,7 +90,7 @@ public final class FlywheelDecisionAnalysis {
             intent = requestedIntentCode;
         }
         Object optionHash = trace == null ? null : trace.get("optionSetHash");
-        return new Decision(source, path, action(requestedIntentCode, r), intent, confidence, candidates,
+        return new Decision(source, path, action(requestedIntentCode, r, response), intent, confidence, candidates,
                 optionHash == null ? null : String.valueOf(optionHash));
     }
 
@@ -123,7 +129,11 @@ public final class FlywheelDecisionAnalysis {
         return "QWEN";
     }
 
-    static Action action(String requestedIntentCode, IntentMatchResult r) {
+    private static Action action(String requestedIntentCode, IntentMatchResult r, IntentExecuteResponse response) {
+        if (response != null && response.getSuggestedActions() != null
+                && response.getSuggestedActions().stream().anyMatch(a -> a != null && "SELECT_INTENT".equals(a.getActionCode()))) {
+            return Action.SHOW;
+        }
         if (requestedIntentCode != null && !requestedIntentCode.isBlank()) return Action.DIRECT;
         if (r == null) return Action.UNKNOWN;
         boolean match;

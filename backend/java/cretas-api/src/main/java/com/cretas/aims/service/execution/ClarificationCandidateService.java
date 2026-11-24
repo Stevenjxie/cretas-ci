@@ -237,6 +237,12 @@ public class ClarificationCandidateService {
         if (actions.isEmpty()) {
             return rephraseOnly();
         }
+        // The model asked the user to choose. Permission filtering must never
+        // turn a set of unresolved business options into a single suggestion.
+        if (actions.size() == 1 && matchResult.getTimingMs() != null
+                && Long.valueOf(1L).equals(matchResult.getTimingMs().get("decisionMultiChoiceOnly"))) {
+            return rephraseOnly();
+        }
         // 会话类选项只排在业务候选之后、补剩余名额
         for (IntentExecuteResponse.SuggestedAction option : conversationOptions) {
             if (actions.size() >= MAX_BUSINESS_CHOICES) break;

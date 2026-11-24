@@ -7,6 +7,7 @@ import com.cretas.aims.dto.intent.PythonIntentMatchRequest;
 import com.cretas.aims.dto.intent.PythonIntentMatchResponse;
 import com.cretas.aims.entity.config.AIIntentConfig;
 import com.cretas.aims.service.intent.IntentConfigManagementService;
+import com.cretas.aims.service.intent.IntentAccessModeFilter;
 import com.cretas.aims.service.intent.IntentRecognitionPipelineService;
 import com.cretas.aims.service.intent.flywheel.FlywheelDecisionAnalysis;
 import com.cretas.aims.service.intent.flywheel.IntentFlywheelTurnContext;
@@ -14,6 +15,8 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
 
@@ -39,6 +42,7 @@ class AIIntentServiceImplFlywheelTraceContractTest {
     @Mock IntentConfigManagementService configService;
     @Mock PythonAiMatcherClient pythonClient;
     @Mock IntentResultCache cache;
+    @Mock IntentAccessModeFilter accessModeFilter;
 
     AIIntentServiceImpl service;
 
@@ -82,6 +86,40 @@ class AIIntentServiceImplFlywheelTraceContractTest {
             FlywheelDecisionAnalysis.Decision d = FlywheelDecisionAnalysis.analyse(scope.turn(), null);
             assertThat(d.source()).isEqualTo("LUNA");
             assertThat(d.optionSetHash()).isEqualTo("os-sha256:abc");
+        }
+    }
+
+    @Test
+    void purposeRestrictedReadReachesTheCaller() throws Exception {
+        IntentMatchResult py = match("COST_QUERY");
+        py.setTimingMs(Map.of("purposeReadOnly", 1L));
+        set("accessModeFilter", accessModeFilter);
+        when(pythonClient.match(any(PythonIntentMatchRequest.class))).thenReturn(py);
+        when(accessModeFilter.isWriteIntent(py.getBestMatch())).thenReturn(false);
+        assertThat(service.recognizeIntentWithConfidence("柚香鸡片成本怎么构成", "F006", 3, 22L, "admin", null)
+                .getBestMatch().getIntentCode()).isEqualTo("COST_QUERY");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void purposeRestrictedWriteNeverBecomesTheBestMatch(boolean cacheHit) throws Exception {
+        IntentMatchResult py = match("TOOL_DECLARED_WRITE");
+        py.setTimingMs(Map.of("purposeReadOnly", 1L));
+        py.setDecisionTrace(Map.of("decisionAttempts", java.util.List.of(Map.of("choice", "TOOL_DECLARED_WRITE"))));
+        set("accessModeFilter", accessModeFilter);
+        when(accessModeFilter.isWriteIntent(py.getBestMatch())).thenReturn(true);
+        if (cacheHit) {
+            when(cache.get(anyString(), anyString(), anyString(), anyString())).thenReturn(py);
+        } else {
+            when(pythonClient.match(any(PythonIntentMatchRequest.class))).thenReturn(py);
+        }
+        try (var scope = IntentFlywheelTurnContext.open()) {
+            IntentMatchResult result = service.recognizeIntentWithConfidence(
+                    "采购审批怎么操作", "F006", 3, 22L, "admin", null);
+            assertThat(result.getBestMatch()).isNull();
+            assertThat(result.getRequiresConfirmation()).isTrue();
+            assertThat(result.getTimingMs()).containsEntry("decisionNone", 1L);
+            assertThat(scope.turn().lastRecognition().getDecisionTrace()).isEqualTo(py.getDecisionTrace());
         }
     }
 

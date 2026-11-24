@@ -2,7 +2,7 @@
 
 ``outcome()`` mirrors ``Orchestrator._match_merged`` + ``_result_from_probs`` for one turn
 given the recorded merged understanding and Choice distribution. The mirror is pinned to
-the real orchestrator by ``test_decision_policy.py`` (same inputs through both must give
+the real orchestrator by ``test_ai_decision_policy_mirror.py`` (same inputs through both must give
 the same outcome), so a threshold chosen here is the threshold the live code applies.
 """
 from __future__ import annotations
@@ -10,14 +10,18 @@ from __future__ import annotations
 import argparse
 import json
 import pathlib
+import sys
 
-NONE_KEY, CLARIFY_KEY = '__NONE__', '__CLARIFY__'
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / 'backend' / 'python'))
+from ai.matcher.decision import CLARIFY_KEY, NONE_KEY, is_unique_choice_winner  # noqa: E402
+
 EQUIVALENT = {'ORDER_LIST': {'ORDER_STATUS'}}
 AUTO = 0.80  # AIConfig.decision_auto_threshold
 
 
-def choice_outcome(probs, force_clarify=False):
-    probs = dict(probs or {})
+def choice_outcome(probs, force_clarify=False, purpose='CURRENT'):
+    full_probs = probs or {}
+    probs = dict(full_probs)
     p_none = probs.pop(NONE_KEY, 0.0)
     p_clar = 1.0 if force_clarify else probs.pop(CLARIFY_KEY, 0.0)
     probs.pop(CLARIFY_KEY, None)
@@ -25,10 +29,15 @@ def choice_outcome(probs, force_clarify=False):
     top = ranked[0][1] if ranked else 0.0
     if not force_clarify and p_none >= 0.5 and p_none > top and p_none >= p_clar:
         return 'NONE', None
-    if not ranked:
-        return 'NONE', None
-    if (p_clar > top and p_clar >= p_none) or top < AUTO:
+    if p_none >= max(top, p_clar) or not ranked:
+        return 'CLARIFY', None
+    if force_clarify or p_clar >= top:
+        can_show = purpose in ('CURRENT', 'UNRESOLVED') and sum(p > 0 for _, p in ranked) >= 2
+        return 'CLARIFY', ranked[0][0] if can_show else None
+    if top < AUTO:
         return 'CLARIFY', ranked[0][0]
+    if not is_unique_choice_winner(ranked[0][0], full_probs):
+        return 'CLARIFY', None
     return 'EXECUTE', ranked[0][0]
 
 
@@ -38,21 +47,20 @@ def outcome(u, choice, clarify_t, choice_below):
         return 'FALLBACK', None, False
     if u['act'] == 'CANCEL':
         return 'NONE', None, False
-    if u['purpose'] != 'CURRENT':
-        return 'CLARIFY', None, False
-    if not (u['candidates'] or u['alternatives']):
-        return 'FALLBACK', None, False
-    clarify = u['clarify_probability'] >= clarify_t
+    restricted = u['purpose'] != 'CURRENT'
+    stopped = 'CLARIFY' if restricted else 'FALLBACK'
+    if not (u['target'] or u['candidates'] or u['alternatives']):
+        return stopped, None, False
+    clarify = u['act'] == 'NEED_CLARIFY' or u['clarify_probability'] >= clarify_t
     need = clarify or u['target'] is None or u['confidence'] < choice_below
     if not need:
         return 'EXECUTE', u['target'], False
-    if choice is None:
-        return 'FALLBACK', None, True
-    if not clarify:
-        real = {k: v for k, v in choice.items() if k not in (NONE_KEY, CLARIFY_KEY)}
-        if u['target'] and real and max(real, key=real.get) == u['target']:
+    if not choice:
+        return stopped, None, True
+    if not clarify and u['target']:
+        if max(choice, key=choice.get) == u['target'] and is_unique_choice_winner(u['target'], choice):
             return 'EXECUTE', u['target'], True
-    kind, intent = choice_outcome(choice, force_clarify=clarify)
+    kind, intent = choice_outcome(choice, force_clarify=clarify, purpose=u['purpose'])
     return kind, intent, True
 
 

@@ -17,7 +17,7 @@ from ai.config import AIConfig
 from ai.db import IntentSnapshot
 from ai.matcher import candidates
 from ai.matcher.candidates import BlendRetriever
-from ai.matcher.decision import DecisionMatcher
+from ai.matcher.decision import CLARIFY_KEY, NONE_KEY, DecisionMatcher, RequestPurpose
 from ai.orchestrator import Orchestrator
 
 ROW = {'id': '1', 'intent_code': 'MATERIAL_BATCH_QUERY', 'intent_name': '原料库存查询',
@@ -41,11 +41,11 @@ class _Pool:
         return Context()
 
 
-def _app(monkeypatch, outage=False):
+def _app(monkeypatch, outage=False, rows=None, matcher=None):
     async def embedding(_query):
         return [0.0] * 768
     monkeypatch.setattr(candidates, 'get_embedding_cached', embedding)
-    monkeypatch.setattr(api, 'get_current_snapshot', lambda: IntentSnapshot(rows=[ROW]))
+    monkeypatch.setattr(api, 'get_current_snapshot', lambda: IntentSnapshot(rows=rows if rows is not None else [ROW]))
     monkeypatch.setattr(registry, 'get_registry', lambda: registry.RegistrySnapshot())
     dec = DecisionMatcher()
 
@@ -60,6 +60,8 @@ def _app(monkeypatch, outage=False):
         letter = re.search(r'^([A-T])\. MATERIAL_BATCH_QUERY：', options, re.M).group(1)
         return {'choices': [{'logprobs': {'content': [{'top_logprobs': [{'token': letter, 'logprob': 0.0}]}]}}]}
     monkeypatch.setattr(dec, '_call', model)
+    if matcher is not None:
+        dec = matcher
     retriever = BlendRetriever(_Pool())
     app = FastAPI()
 
@@ -95,11 +97,46 @@ def test_real_match_entry_returns_decision_trace_with_option_set_hash(monkeypatc
 def test_real_match_entry_trace_records_where_the_decision_fell_back(monkeypatch):
     data = _post(_app(monkeypatch, outage=True), '请查当前原料的可用库存')
     trace = data['decisionTrace']
-    # 模型不可用: 说话意图判不了, 决策层停下来追问 (不猜)。这条路不经 Luna / 退路 / 旧出口, 痕迹只有候选摘要;
-    # Java 侧据 timingMs.requestPurposeUnavailable 记来源 PY_UNAVAILABLE (FlywheelDecisionAnalysis)。
+    # 两个模型都没有结果时，保留原来的保守追问，同时记录实际拿到的证据。
     assert data['bestMatch'] is None
     assert data['timingMs']['requestPurposeUnavailable'] == 1
-    assert trace == {'optionSetHash': api.option_set_hash([ROW])}
+    assert trace['optionSetHash'] == api.option_set_hash([ROW])
+    attempt, = trace['decisionAttempts']
+    assert attempt['candidateCodes'] == ['MATERIAL_BATCH_QUERY']
+    assert attempt['probabilities'] == {} and attempt['choice'] is None
+    assert attempt['purpose'] == 'UNAVAILABLE'
+
+
+def test_audit_01_weak_none_does_not_promote_the_write_candidate(monkeypatch):
+    # Recorded audit-01 probabilities. Catalogue labels are synthetic fixtures.
+    recorded = {
+        "MATERIAL_BATCH_CREATE": .06, "EQUIPMENT_MAINTENANCE": .03, "BATCH_TRACE_BY_CUSTOMER": .03,
+        "ORDER_STATUS": .02, "REPORT_BOM_COST_RANK": .02, "SCALE_LIST_DEVICES": .03, "SYSTEM_HELP": .02,
+        "COLD_CHAIN_EQUIPMENT_REGISTER": .02, "WAGE_COST_SUMMARY": .02, "MATERIAL_BATCH_QUERY": .03,
+        "PURCHASE_ORDER_LIST": .01, "COST_QUERY": .01, "ORDER_LIST": .01, "PURCHASE_ORDER_APPROVE": .02,
+        "REPORT_COST_VARIANCE": .02, NONE_KEY: .47, CLARIFY_KEY: .18,
+    }
+    codes = [code for code in recorded if code not in (NONE_KEY, CLARIFY_KEY)]
+    rows = [{**ROW, 'id': code, 'intent_code': code, 'intent_name': code,
+             'sensitivity_level': 'HIGH' if code == 'MATERIAL_BATCH_CREATE' else 'LOW'} for code in codes]
+
+    class RecordedDecision:
+        async def shortlist(self, *args):
+            return codes
+
+        async def request_purpose(self, *args):
+            return RequestPurpose.INFORMATION_ONLY
+
+        async def choose(self, *args, **kwargs):
+            return recorded
+
+    data = _post(_app(monkeypatch, rows=rows, matcher=RecordedDecision()), '原材料快过期了，一般该如何处理？')
+    assert data['bestMatch'] is None and data['requiresConfirmation']
+    assert data['clarificationQuestion'] and not data['topCandidates']
+    assert not data['timingMs'].get('purposeConfirmationOnly')
+    attempt, = data['decisionTrace']['decisionAttempts']
+    assert attempt['choice'] == NONE_KEY and attempt['selectedIntent'] is None
+    assert attempt['probabilities'] == recorded
 
 
 def test_option_set_hash_changes_with_the_candidate_set_and_ignores_order():

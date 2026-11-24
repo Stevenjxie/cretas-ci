@@ -144,6 +144,7 @@ class FallbackDecision:
     clarify_p: Optional[float] = None
     failures: Dict[str, str] = field(default_factory=dict)         # 哪一边、为什么失败 (计数用)
     timing: Dict[str, int] = field(default_factory=dict)
+    choice_probs: Dict[str, float] = field(default_factory=dict)   # 原完整分布，包含特殊选项
 
 
 def _state_text(query: str, role: Optional[str], history, options: List[Dict[str, Any]], notes: str = '') -> str:
@@ -204,7 +205,7 @@ def _real_ranked(dist: Dict[str, float]) -> Dict[str, float]:
 async def run_fallback(matcher, query: str, role: Optional[str], options: List[Dict[str, Any]], history,
                        modes: Dict[str, str], thresholds: FallbackThresholds,
                        prev_intent: Optional[str] = None, notes: str = '') -> FallbackDecision:
-    """跑完退路链, 一定返回一个结论 (最差是 buttons)。⛔ 从不返回 None 让调用方回落旧出口。
+    """跑完退路链, 一定返回一个结论。没有决策信号时保留历史 hop 标记，候选为空。
 
     ``modes``: 意图码 -> READ / WRITE (线上用 ``ai.db._is_write_row``, 执行期写闸仍在 Java)。
     ``prev_intent``: 上一轮执行的意图; 线上 Python 拿不到 (Java 只传 role/content 的上文) ⇒ None,
@@ -262,13 +263,12 @@ async def run_fallback(matcher, query: str, role: Optional[str], options: List[D
 
     def done(fd: FallbackDecision) -> FallbackDecision:
         fd.failures, fd.timing = failures, timing
+        fd.choice_probs = intent or {}
         timing['fallbackMs'] = int((time.time() - t0) * 1000)
         return fd
 
     if intent is None:
-        codes = [str(r['intent_code']) for r in options][:5]
-        return done(FallbackDecision(hop='buttons', outcome='CLARIFY', intent=codes[0] if codes else None, top=codes,
-                                     reason='no_model_signal'))
+        return done(FallbackDecision(hop='buttons', outcome='CLARIFY', intent=None, top=[], reason='no_model_signal'))
     real = _real_ranked(intent)
     # 只用于澄清展示，直接执行和写确认仍由 decide_v3 按原始模型顺序判定。
     clarify_options = sorted(real, key=lambda c: (-real[c], c))[:5]

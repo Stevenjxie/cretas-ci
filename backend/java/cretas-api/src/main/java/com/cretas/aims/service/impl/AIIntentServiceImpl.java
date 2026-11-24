@@ -27,6 +27,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -459,7 +460,7 @@ public class AIIntentServiceImpl implements AIIntentService {
                     // 缓存键不含 mode, 存的是未过滤结果 —— 过滤只能发生在返回前, 且必须产出副本,
                     // 否则咨询 tab 的一次剔除会把缓存对象改掉, 串到操作 tab。
                     return applyAccessModeFilter(
-                            applyRoleRepick(cached, userInput, factoryId, userId, userRole),
+                            applyRoleRepick(enforcePythonPurposeReadOnly(cached), userInput, factoryId, userId, userRole),
                             factoryId, mode, userPermissions);
                 }
             } catch (Exception e) {
@@ -531,6 +532,7 @@ public class AIIntentServiceImpl implements AIIntentService {
                     pyResult.setClarificationQuestion(redacted.restore(pyResult.getClarificationQuestion()));
                     pyResult.setConversationMessage(redacted.restore(pyResult.getConversationMessage()));
                     pyResult.setTargetEntity(redacted.restore(pyResult.getTargetEntity()));
+                    pyResult = enforcePythonPurposeReadOnly(pyResult);
                 }
                 if (pyResult != null && pyResult.hasMatch()) {
                     try {
@@ -611,6 +613,30 @@ public class AIIntentServiceImpl implements AIIntentService {
             log.warn("角色重选失败, 回落原识别结果 (执行门照旧鉴权): err={}", e.getMessage());
             return result;
         }
+    }
+
+    /** A purpose-conflicted Python result is eligible only for a read, as declared by Java's tool registry. */
+    private IntentMatchResult enforcePythonPurposeReadOnly(IntentMatchResult result) {
+        if (result.getBestMatch() == null || result.getTimingMs() == null
+                || !Long.valueOf(1L).equals(result.getTimingMs().get("purposeReadOnly"))) {
+            return result;
+        }
+        if (accessModeFilter != null && !accessModeFilter.isWriteIntent(result.getBestMatch())) {
+            return result;
+        }
+        Map<String, Long> timing = new LinkedHashMap<>(result.getTimingMs());
+        timing.put("decisionNone", 1L);
+        timing.put("purposeConfirmationOnly", 1L);
+        return IntentMatchResult.empty(result.getUserInput()).toBuilder()
+                .matchMethod(IntentMatchResult.MatchMethod.LLM)
+                .requiresConfirmation(true)
+                .clarificationQuestion("请明确说明是否要办理这项操作。当前不会进行业务操作。")
+                .topCandidates(result.getTopCandidates() == null ? List.of() : result.getTopCandidates().stream()
+                        .filter(c -> c != null && Objects.equals(result.getBestMatch().getIntentCode(), c.getIntentCode()))
+                        .limit(1).toList())
+                .decisionTrace(result.getDecisionTrace())
+                .timingMs(timing)
+                .build();
     }
 
     /**

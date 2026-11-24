@@ -50,7 +50,7 @@ def _option_set_hash(rows) -> str:
 from ai.db import _is_write_row
 from ai.matcher.decision import (ASK_KEY, ASK_UNAVAILABLE_KEY, CLARIFY_KEY, DIALOGUE_ACTS,
                                  NONE_KEY, NON_INTENT_KEYS, RequestPurpose,
-                                 intent_text)
+                                 intent_text, is_unique_choice_winner)
 from ai.matcher.fallback_combo import HOPS, FallbackDecision, FallbackThresholds, run_fallback
 from ai.ask_policy import AskTier, resolve as resolve_ask_tier
 
@@ -128,7 +128,8 @@ class Orchestrator:
                 result = await self._match_decision(query, factoryId, businessType, role, visible_intents,
                                                     history, task_state=task_state, ask_policy=ask_policy,
                                                     catalog_version=catalog_version, scope_state=scope_state)
-                if scope_state.get("used") and self._wants_wide_retry(result):
+                if (scope_state.get("used") and not scope_state.get("purposeRestricted")
+                        and self._wants_wide_retry(result)):
                     # 业务域收窄后判成「以上都不是 / 先问清楚 / 没答出来」: 可能是域判错把对的意图挤掉了。
                     # 不许静默答「没有这个功能」(不降级原则) ⇒ 用全部可见意图再判一次 (宁可放宽)。
                     result = await self._match_decision(query, factoryId, businessType, role, visible_intents,
@@ -264,7 +265,7 @@ class Orchestrator:
         if getattr(self.config, "decision_merged", False):
             use_scope()
             merged = await self._match_merged(query, factoryId, businessType, role, visible_intents, history,
-                                              retriever, by_code, timing, t0, llm_visible=llm_visible)
+                                              retriever, by_code, timing, t0, state, llm_visible=llm_visible)
             if merged is not None:
                 return merged
             # 合并调用拿不到合法输出 ⇒ 回落下面原来的分开调用 (留痕, 不猜)
@@ -272,18 +273,14 @@ class Orchestrator:
         # Determine the speech act separately from choosing a related function.
         # This generates a semantic disposition, not confidence or execution permission.
         # organizer 2026-10-09: 与候选召回、决策选择并行跑 (串行时 p50 684→1124ms); 只在用到结论时才 await。
-        purpose_task = None
-        if bool(getattr(self.config, "decision_special_options", False)):
-            purpose_started = time.time()
-            purpose_task = asyncio.ensure_future(self.decision_matcher.request_purpose(query, role, history))
+        async def measure_purpose() -> Optional[RequestPurpose]:
+            started = time.perf_counter()
+            purpose = await self.decision_matcher.request_purpose(query, role, history)
+            timing["requestPurposeMs"] = int((time.perf_counter() - started) * 1000)
+            return purpose
 
-        async def purpose_block() -> Optional[IntentMatchResultDto]:
-            """purpose != CURRENT ⇒ 返回「先问清楚」的结论; CURRENT 或未启用 ⇒ None (继续原决策)。"""
-            if purpose_task is None:
-                return None
-            purpose = await purpose_task
-            timing["requestPurposeMs"] = int((time.time() - purpose_started) * 1000)
-            return self._purpose_result(purpose, query, timing, t0)
+        special = bool(getattr(self.config, "decision_special_options", False))
+        purpose_task = asyncio.create_task(measure_purpose()) if special else None
 
         # ===== ② 候选 (重排路): 向量 Top-N → 微调重排 → 前 K, 0 token =====
         # 带对话历史的轮次不走这条: 重排只看这一句, LLM 粗选能看到前文。
@@ -319,30 +316,26 @@ class Orchestrator:
                     break
         if not codes:
             exit_metrics.set_decision_none_reason("decision_no_candidates")
-            return await purpose_block()
 
         # ===== ② 决策: 读概率 =====
         t = time.time()
-        special = bool(getattr(self.config, "decision_special_options", False))
+        probs = None
         fallback = None
         ask_tier = None  # 本厂先问档位; 只有 Luna 主路径 (combo) 用得上
-        if getattr(self.config, "decision_fallback", "legacy") == "combo":
+        if codes and getattr(self.config, "decision_fallback", "legacy") == "combo":
             # Luna → 组合退路 (阿里云意图 ‖ qwen 动作/先问 → qwen 单用 → 保守先问 → 按钮), 见 fallback_combo
             options = [by_code[c] for c in codes]
-            if len(options) == 1 and not special:
-                probs = {codes[0]: 1.0}
-            else:
-                ask_tier, ask_source = resolve_ask_tier(self.config, ask_policy)
-                if ask_tier is not None:
-                    timing["askTier" + ask_tier.name.capitalize()] = 1
-                    if ask_source.startswith("default"):
-                        timing["askPolicyDefaulted"] = 1  # 请求没带 / 认不出档位 ⇒ 默认档 (已计数 + WARNING)
-                probs = await self.decision_matcher.choose_luna(
-                    query, role, options, history, special_options=special,
-                    ask=ask_tier is not None, ask_rules=ask_tier.rules if ask_tier is not None else None)
-                if probs is not None and ASK_UNAVAILABLE_KEY in probs:
-                    timing["lunaPredicateUnavailable"] = 1
-                    probs = {code: p for code, p in probs.items() if code != ASK_UNAVAILABLE_KEY} or None
+            ask_tier, ask_source = resolve_ask_tier(self.config, ask_policy)
+            if ask_tier is not None:
+                timing["askTier" + ask_tier.name.capitalize()] = 1
+                if ask_source.startswith("default"):
+                    timing["askPolicyDefaulted"] = 1  # 请求没带 / 认不出档位 ⇒ 默认档 (已计数 + WARNING)
+            probs = await self.decision_matcher.choose_luna(
+                query, role, options, history, special_options=special,
+                ask=ask_tier is not None, ask_rules=ask_tier.rules if ask_tier is not None else None)
+            if probs is not None and ASK_UNAVAILABLE_KEY in probs:
+                timing["lunaPredicateUnavailable"] = 1
+                probs = {code: p for code, p in probs.items() if code != ASK_UNAVAILABLE_KEY} or None
             if probs is None:
                 luna_reason = exit_metrics.get_luna_failure_reason()  # None = 没启用 Luna
                 modes = {c: ("WRITE" if _is_write_row(by_code[c]) else "READ") for c in codes}
@@ -351,41 +344,106 @@ class Orchestrator:
                 exit_metrics.record_fallback(fallback.hop, fallback.outcome, fallback.failures)
                 if luna_reason is not None:
                     exit_metrics.record_luna_outcome(luna_reason, "fallback_" + fallback.hop)
-        elif special:
+        elif codes and special:
             probs = await self.decision_matcher.choose(query, role, [by_code[c] for c in codes], history,
                                                        special_options=True)
-        else:
+        elif codes:
             probs = await self.decision_matcher.choose(query, role, [by_code[c] for c in codes], history)
         timing["decisionMs"] = int((time.time() - t) * 1000)
-        timing_before_purpose = dict(timing)
-        # 说话意图不是「现在办」⇒ 不采用刚选出的业务意图 (结论在这里才用到, 前面一直在并行跑)
-        purpose_result = await purpose_block()
-        if purpose_result is not None:
-            # 说话意图只回「说不清」(UNRESOLVED), 而决策层本身已判定要先问并给出 >= 2 个候选 ⇒ 出按钮, 不出纯文字追问。
-            # (2026-11-18: 目的分类换成 qwen3.8-flash 后, 「这个客户的量给我弄一下」这类含糊办事请求被判 UNRESOLVED,
-            #  把 Luna 已算好的按钮澄清盖成了文字, 用户没法点选。)
-            if purpose_result.timingMs.get("requestPurposeUnresolved"):
-                buttons = None
-                if fallback is not None:
-                    buttons = self._result_from_fallback(fallback, query, by_code, visible_intents,
-                                                         dict(timing_before_purpose), t0)
-                elif probs:
-                    buttons = self._result_from_probs(probs, special, query, by_code, visible_intents,
-                                                      dict(timing_before_purpose), t0, ask_tier=ask_tier)
-                if (buttons is not None and buttons.requiresConfirmation and len(buttons.topCandidates) >= 2
-                        and (buttons.timingMs or {}).get("decisionClarify")):
-                    buttons.timingMs["requestPurposeUnresolved"] = 1
-                    buttons.timingMs["purposeUnresolvedButtons"] = 1
-                    return buttons
-            return purpose_result
+        purpose = await purpose_task if purpose_task is not None else None
+        result = None
         if fallback is not None:
-            return self._result_from_fallback(fallback, query, by_code, visible_intents, timing, t0)
-        if not probs:
+            result = self._result_from_fallback(fallback, query, by_code, visible_intents, timing, t0)
+        elif probs:
+            result = self._result_from_probs(probs, special, query, by_code, visible_intents, timing, t0,
+                                             ask_tier=ask_tier)
+        elif codes:
             exit_metrics.set_decision_none_reason(
                 "decision_no_probs_" + (exit_metrics.get_luna_failure_reason() and "after_luna" or "qwen_only"))
-            return None
-        return self._result_from_probs(probs, special, query, by_code, visible_intents, timing, t0,
-                                       ask_tier=ask_tier)
+
+
+        return self._resolve_decision(
+            result, fallback.choice_probs if fallback is not None else (probs or {}),
+            codes, by_code, query, timing, t0, state, purpose,
+            purpose_enabled=purpose_task is not None, purpose_ms=timing.get("requestPurposeMs"),
+        )
+
+    def _resolve_decision(self, result, probabilities, codes, by_code, query, timing, t0, state,
+                          purpose, *, purpose_enabled=True, purpose_ms=None, merged=None):
+        # Presentation candidates are not decisions. A business intent is selected
+        # only when it wins the model's full distribution and actually reaches the result.
+        model_probs = {k: v for k, v in probabilities.items() if k not in (ASK_KEY, ASK_UNAVAILABLE_KEY)}
+        choice = max(model_probs, key=model_probs.get) if any(v > 0 for v in model_probs.values()) else None
+        winner = choice
+        if merged is not None and (merged.act == "NEED_CLARIFY" or timing.get("mergedClarify")):
+            winner = CLARIFY_KEY
+        unique_business_winner = winner in by_code and is_unique_choice_winner(winner, model_probs)
+        selected = (winner if unique_business_winner and result is not None and result.bestMatch is not None
+                    and result.bestMatch.intentCode == winner and result.confidence else None)
+        trace = exit_metrics.get_decision_trace()
+        if trace is not None:
+            attempt = {
+                "choice": choice, "selectedIntent": selected, "candidateCodes": codes,
+                "probabilities": probabilities, "decisionMs": timing["decisionMs"],
+                "purpose": (purpose.value if purpose is not None
+                            else "UNAVAILABLE" if purpose_enabled else "DISABLED"),
+                "purposeMs": purpose_ms,
+            }
+            if merged is not None:
+                attempt["understanding"] = {
+                    "target": merged.target, "confidence": merged.confidence, "act": merged.act,
+                    "clarifyProbability": merged.clarify_probability, "elapsedMs": timing["understandMs"],
+                }
+            trace.setdefault("decisionAttempts", []).append(attempt)
+
+        restricted = purpose_enabled and purpose != RequestPurpose.CURRENT
+        if restricted:
+            # Keep a second purpose classification from authorizing a write on a wide retry.
+            state["purposeRestricted"] = True
+        if result is not None and timing.get("decisionNone"):
+            return result
+
+        if selected is None:
+            if result is None and not restricted and (merged is not None or not purpose_enabled):
+                return None  # Keep the configured fallback path on an unavailable matcher.
+            # Preserve the parent's genuine multi-choice clarification, including
+            # its UNRESOLVED exception. Coarse candidates and singleton guesses never qualify.
+            if result is not None and winner not in (None, NONE_KEY) and result.requiresConfirmation:
+                candidates = [c for c in result.topCandidates if c.confidence and model_probs.get(c.intentCode, 0) > 0]
+                parent_buttons = purpose == RequestPurpose.UNRESOLVED and bool(timing.get("decisionClarify"))
+                if len(candidates) >= 2 and (not restricted or parent_buttons):
+                    clarification = self._none_result(query, timing, t0)
+                    clarification.conversationMessage = None
+                    clarification.requiresConfirmation = True
+                    clarification.topCandidates = candidates
+                    clarification.timingMs["purposeConfirmationOnly"] = 1
+                    clarification.timingMs["decisionMultiChoiceOnly"] = 1
+                    if restricted:
+                        clarification.timingMs["requestPurposeUnresolved"] = 1
+                        clarification.timingMs["purposeUnresolvedButtons"] = 1
+                    return clarification
+            if restricted:
+                return self._purpose_result(purpose, query, timing, t0)
+            if codes:
+                timing["decisionNoSelection"] = 1
+                clarification = self._none_result(query, timing, t0)
+                clarification.conversationMessage = None
+                clarification.requiresConfirmation = True
+                clarification.clarificationQuestion = "请再说明您想查询或办理什么。"
+                return clarification
+            return result
+
+        if not restricted:
+            return result
+        if _is_write_row(by_code[selected]):
+            held = self._purpose_result(purpose, query, timing, t0)
+            held.topCandidates = result.topCandidates[:1]
+            held.timingMs["purposeConfirmationOnly"] = 1
+            return held
+        result.topCandidates = [c for c in result.topCandidates if not _is_write_row(by_code[c.intentCode])]
+        # Java has the live tool registry, which may mark additional intents as write.
+        result.timingMs["purposeReadOnly"] = 1
+        return result
 
     @staticmethod
     def _wants_wide_retry(result: Optional[IntentMatchResultDto]) -> bool:
@@ -394,13 +452,13 @@ class Orchestrator:
         if result is None:
             return True
         timing = result.timingMs or {}
-        if any(timing.get(k) for k in ("mergedCancel", "requestPurposeInformation", "requestPurposeUnresolved",
+        if any(timing.get(k) for k in ("mergedCancel", "decisionNoSelection", "requestPurposeInformation", "requestPurposeUnresolved",
                                        "requestPurposeUnavailable")):
             return False
         return result.bestMatch is None or bool(result.requiresConfirmation)
 
     async def _match_merged(self, query, factoryId, businessType, role, visible_intents, history,
-                            retriever, by_code, timing, t0,
+                            retriever, by_code, timing, t0, state,
                             llm_visible: Optional[List[Dict[str, Any]]] = None) -> Optional[IntentMatchResultDto]:
         """合并理解 (1 次) → 只在需要时 Choice (第 2 次)。返回 None = 合并输出不可用, 调用方走分开调用。
 
@@ -431,40 +489,43 @@ class Orchestrator:
         timing["mergedAct"] = DIALOGUE_ACTS.index(u.act)
         timing["mergedConfidence"] = int(round(u.confidence * 1000))
         timing["mergedClarifyP"] = int(round(u.clarify_probability * 1000))
-        # 「先不查了」类: 模型常同时判 purpose=INFORMATION_ONLY (否定), 先认取消, 否则会被改成追问
-        if u.act == "CANCEL":
-            timing["mergedCancel"] = 1
-            return self._none_result(query, timing, t0, CANCEL_REPLY)
-        purpose_result = self._purpose_result(u.purpose, query, timing, t0)
-        if purpose_result is not None:
-            return purpose_result
+
         codes: List[str] = []
-        for c in list(u.candidates) + list(u.alternatives) + [s.intentCode for s in sem]:
+        for c in ([u.target] if u.target in by_code else []) + list(u.candidates) + list(u.alternatives) + [s.intentCode for s in sem]:
             if c in by_code and c not in codes:
                 codes.append(c)
             if len(codes) >= self.config.decision_k:
                 break
+        timing["decisionMs"] = timing["understandMs"]
+
+        def finish(result, probabilities):
+            return self._resolve_decision(result, probabilities, codes, by_code, query, timing, t0, state,
+                                          u.purpose, purpose_ms=timing["understandMs"], merged=u)
+
+        if u.act == "CANCEL":
+            timing["mergedCancel"] = 1
+            return finish(self._none_result(query, timing, t0, CANCEL_REPLY), {})
         if not codes:
-            return None
-        clarify = u.clarify_probability >= self.config.decision_clarify_threshold
-        need_choice = (clarify or u.target is None or u.target not in by_code
-                       or u.confidence < self.config.decision_choice_below)
+            return finish(None, {})
+        clarify = u.act == "NEED_CLARIFY" or u.clarify_probability >= self.config.decision_clarify_threshold
+        need_choice = (clarify or u.target not in by_code or u.confidence < self.config.decision_choice_below)
+        evidence = {u.target: u.confidence} if u.target in by_code else {}
         if need_choice:
-            t = time.time()
+            started = time.time()
             probs = await self.decision_matcher.choose(query, role, [by_code[c] for c in codes], history,
                                                        special_options=True)
-            timing["decisionMs"] = int((time.time() - t) * 1000)
+            timing["decisionMs"] += int((time.time() - started) * 1000)
             timing["choiceCalled"] = 1
             if not probs:
-                return None
+                return finish(None, {})
+            evidence = probs
             if clarify:
                 timing["mergedClarify"] = 1
-                probs = {k: v for k, v in probs.items() if k not in NON_INTENT_KEYS}
-                probs[CLARIFY_KEY] = 1.0  # 先问的结论来自合并输出; Choice 只给按钮排序
-                return self._result_from_probs(probs, True, query, by_code, visible_intents, timing, t0)
-            real = {k: v for k, v in probs.items() if k not in NON_INTENT_KEYS}
-            if not (u.target and real and max(real, key=real.get) == u.target):
-                return self._result_from_probs(probs, True, query, by_code, visible_intents, timing, t0)
+                ranked = {k: v for k, v in probs.items() if k not in NON_INTENT_KEYS}
+                ranked[CLARIFY_KEY] = 1.0  # Choice ranks buttons for the explicit merged clarification.
+                return finish(self._result_from_probs(ranked, True, query, by_code, visible_intents, timing, t0), probs)
+            if max(probs, key=probs.get) != u.target:
+                return finish(self._result_from_probs(probs, True, query, by_code, visible_intents, timing, t0), probs)
             timing["choiceAgrees"] = 1
         else:
             timing["choiceSkipped"] = 1
@@ -475,8 +536,9 @@ class Orchestrator:
             matchMethod=MatchMethod.LLM, description=row.get("description"),
         )
         timing["totalMs"] = int((time.time() - t0) * 1000)
-        return self._build_result(query=query, top_candidates=[cand], method=MatchMethod.LLM,
-                                  visible_intents=visible_intents, min_confidence=0.0, timing=timing)
+        result = self._build_result(query=query, top_candidates=[cand], method=MatchMethod.LLM,
+                                    visible_intents=visible_intents, min_confidence=0.0, timing=timing)
+        return finish(result, evidence)
 
     @staticmethod
     def _purpose_result(purpose: Optional[RequestPurpose], query: str, timing: Dict[str, int],
@@ -611,7 +673,7 @@ class Orchestrator:
         if fb.outcome == "EXECUTE":
             timing["fallbackWriteHeld"] = 1
         if fb.hop == "buttons":
-            timing["fallbackNoSignal"] = 1  # 置信度一律 0: 没有任何模型给出概率, ⛔ 不编
+            timing["fallbackNoSignal"] = 1
         codes: List[str] = []
         for c in ([fb.intent] if fb.intent else []) + list(fb.top):
             if c in by_code and c not in codes:
