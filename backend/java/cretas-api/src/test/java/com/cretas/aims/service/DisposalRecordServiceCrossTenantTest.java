@@ -15,11 +15,15 @@ import com.cretas.aims.repository.MaterialBatchRepository;
 import com.cretas.aims.repository.ProductionBatchRepository;
 import com.cretas.aims.repository.inventory.FinishedGoodsAdjustmentLogRepository;
 import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.service.sales.FinishedGoodsBatchSaleabilityGuard;
 import com.cretas.aims.service.inventory.ReturnedGoodsCostResolver;
 import com.cretas.aims.service.finance.DisposalCostAccountingService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
@@ -97,6 +101,102 @@ class DisposalRecordServiceCrossTenantTest {
 
     /** 财务角色 — 通过 F-BUG-5 角色守卫, 以验证后续的工厂归属守卫。 */
     private static final String FINANCE_ROLE = "finance_manager";
+
+    @Test
+    void createRejectsProofFromAnotherUploaderBeforeSaving() {
+        var request = record(501L, "F006");
+        request.setApplicantId(42);
+        request.setEvidenceImages("F006/attachments/proof/disposal/uploader/43/2026/11/24/proof.jpg");
+        when(repo.save(any())).thenAnswer(call -> call.getArgument(0));
+
+        assertThatThrownBy(() -> service.createDisposalRecord(request))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        denied -> assertThat(denied.getErrorCode()).isEqualTo("OSS_BINDING_DENIED"));
+        verify(repo, never()).save(any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "/F006/attachments/2026/11/24/archived.jpg",
+            "https://cretas-media.oss-cn-shanghai.aliyuncs.com/F006/attachments/2026/11/24/archived.jpg",
+            "HTTPS://CRETAS-MEDIA-A.oss-cn-shanghai.aliyuncs.com/F006/%61ttachments/2026/11/24/archived.jpg",
+            "F006/ATTACHMENTS/2026/11/24/archived.jpg?upload=temporary",
+            "F999/attachments/proof/disposal/uploader/42/2026/11/24/new.jpg"
+    })
+    void createRejectsReferencesOutsideTheActorsProofDirectory(String reference) {
+        var request = record(501L, "F006");
+        request.setApplicantId(42);
+        request.setEvidenceImages(reference);
+
+        assertThatThrownBy(() -> service.createDisposalRecord(request))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        denied -> assertThat(denied.getErrorCode()).isEqualTo("OSS_BINDING_DENIED"));
+        verify(repo, never()).save(any());
+    }
+
+    @Test
+    void createSavesTheActorsProofReferenceUnchanged() {
+        String proof = "https://cretas-media-a.oss-cn-shanghai.aliyuncs.com/F006/attachments/proof/disposal/uploader/42/2026/11/24/own%20photo.jpg";
+        var request = record(501L, "F006");
+        request.setApplicantId(42);
+        request.setEvidenceImages(proof);
+        when(repo.save(any())).thenAnswer(call -> call.getArgument(0));
+
+        assertThat(service.createDisposalRecord(request).getEvidenceImages()).isEqualTo(proof);
+        verify(repo).save(request);
+    }
+
+    @Test
+    void updateRejectsNewDatedAttachmentBeforeChangingTheRecord() {
+        var existing = record(501L, "F006");
+        String previous = "F006/attachments/2026/11/23/registered.jpg";
+        existing.setEvidenceImages(previous);
+        when(repo.findById(501L)).thenReturn(Optional.of(existing));
+        var update = new DisposalRecord();
+        update.setEvidenceImages(previous + ",F006/attachments/2026/11/24/unregistered.jpg");
+
+        assertThatThrownBy(() -> service.updateDisposalRecord("F006", 501L, update))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        denied -> assertThat(denied.getErrorCode()).isEqualTo("OSS_BINDING_DENIED"));
+        assertThat(existing.getEvidenceImages()).isEqualTo(previous);
+        verify(repo, never()).save(any());
+    }
+
+    @Test
+    void updateKeepsAnUnchangedDatedAttachmentAndAddsTheActorsProof() {
+        var existing = record(501L, "F006");
+        String previous = "F006/attachments/2026/11/23/registered.jpg";
+        String ownProof = "F006/attachments/proof/disposal/uploader/42/2026/11/24/own.jpg";
+        existing.setEvidenceImages(previous);
+        when(repo.findById(501L)).thenReturn(Optional.of(existing));
+        when(repo.save(any())).thenAnswer(call -> call.getArgument(0));
+        var update = new DisposalRecord();
+        update.setEvidenceImages(previous + "," + ownProof);
+
+        var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 42L, "F006", "quality_inspector");
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
+            var result = service.updateDisposalRecord("F006", 501L, update);
+            assertThat(result.getEvidenceImages()).isEqualTo(previous + "," + ownProof);
+        }
+        verify(repo).save(existing);
+    }
+
+    @Test
+    void updateRejectsUnboundProofBeforeSaving() {
+        var existing = record(501L, "F006");
+        String bound = "F006/attachments/proof/disposal/uploader/43/2026/11/24/registered.jpg";
+        existing.setEvidenceImages(bound);
+        when(repo.findById(501L)).thenReturn(Optional.of(existing));
+        when(repo.save(any())).thenReturn(existing);
+        var update = new DisposalRecord();
+        update.setEvidenceImages(bound + ",F006/attachments/proof/disposal/uploader/43/2026/11/24/unbound.jpg");
+
+        assertThatThrownBy(() -> service.updateDisposalRecord("F006", 501L, update))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        denied -> assertThat(denied.getErrorCode()).isEqualTo("OSS_BINDING_DENIED"));
+        assertThat(existing.getEvidenceImages()).isEqualTo(bound);
+        verify(repo, never()).save(any());
+    }
 
     @Test
     void filteredDisposalsDelegateAllPredicatesBeforePagination() {

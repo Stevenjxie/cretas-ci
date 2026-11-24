@@ -93,6 +93,17 @@ public class AttachmentController {
     @Autowired(required = false)
     private ProcessSecretRecipeGuard sopRecipeGuard;
 
+    @Autowired(required = false)
+    private com.cretas.aims.security.AttachmentRecordReadAccess attachmentRecordAccess;
+
+    private void requireDownloadRecordAccess(String factoryId, Attachment attachment) {
+        if (!com.cretas.aims.security.AttachmentRecordReadAccess.requiresRecordScope(attachment)) return;
+        if (attachmentRecordAccess == null) {
+            throw new BusinessException(503, com.cretas.aims.i18n.ErrorMessages.text("oss.readUnavailable"));
+        }
+        attachmentRecordAccess.require(factoryId, attachment);
+    }
+
     /** A factory-level SOP has no reliable product owner: check every protected scope. */
     private void requireSopSecrecy(HttpServletRequest request, String factoryId, EntityType type,
                                    ProcessSecretAction action) {
@@ -209,10 +220,12 @@ public class AttachmentController {
             requireSopAccess(request, factoryId, attachment.getEntityType(), ProcessSecretAction.EXPORT, false);
         } else {
             permissionResolver.requireRead(permissionResolver.resolveCurrentUser(request), attachment.getEntityType());
+            requireDownloadRecordAccess(factoryId, attachment);
         }
         String signedUrl = attachmentService.generateDownloadUrl(factoryId, id);
         HttpHeaders headers = new HttpHeaders();
         headers.setLocation(URI.create(signedUrl));
+        headers.setCacheControl(org.springframework.http.CacheControl.noStore());
         return new ResponseEntity<>(headers, HttpStatus.FOUND);
     }
 
@@ -240,6 +253,7 @@ public class AttachmentController {
             requireSopAccess(request, factoryId, attachment.getEntityType(), ProcessSecretAction.EXPORT, false);
         } else {
             permissionResolver.requireRead(permissionResolver.resolveCurrentUser(request), attachment.getEntityType());
+            requireDownloadRecordAccess(factoryId, attachment);
         }
         String url = attachmentService.generateDownloadUrl(factoryId, id);
         return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
@@ -284,8 +298,18 @@ public class AttachmentController {
             return ResponseEntity.ok(ApiResponse.success(attachmentService.generateSopUploadUrlResponse(
                     factoryId, req.getEntityType(), req.getEntityId(), req.getFileName(), req.getFileType())));
         }
-        String putUrl = attachmentService.generateUploadUrl(factoryId, req.getFileName(), req.getFileType());
-        return ResponseEntity.ok(ApiResponse.success(new UploadUrlResponse(putUrl, AttachmentServiceImpl.stripQuery(putUrl))));
+        User user = permissionResolver.resolveCurrentUser(request);
+        if (user == null) throw new BusinessException(401, com.cretas.aims.i18n.ErrorMessages.text("auth.signIn"));
+        if (req.getPurpose() == com.cretas.aims.service.attachment.AttachmentObjectScope.Purpose.DISPOSAL) {
+            permissionResolver.requireDisposalWrite(user);
+        }
+        if (req.getPurpose() == com.cretas.aims.service.attachment.AttachmentObjectScope.Purpose.WASTAGE) {
+            permissionResolver.requireWrite(user, EntityType.WASTAGE_RECORD);
+        }
+        var scope = new com.cretas.aims.service.attachment.AttachmentObjectScope(
+                user.getId(), req.getEntityType(), req.getEntityId(), req.getPurpose());
+        return ResponseEntity.ok(ApiResponse.success(attachmentService.generateScopedUploadUrl(
+                factoryId, req.getFileName(), req.getFileType(), scope)));
     }
 
     // ==================== 5. Register metadata (post-upload) ====================
@@ -317,6 +341,9 @@ public class AttachmentController {
         } else {
             currentUser = permissionResolver.resolveCurrentUser(request);
             permissionResolver.requireWrite(currentUser, req.getEntityType());
+            if (req.getEntityType() == EntityType.GENERIC && req.getEntityId().startsWith("REGULATORY_REPORT:")) {
+                throw new BusinessException(403, com.cretas.aims.i18n.ErrorMessages.text("oss.bindingDenied"));
+            }
         }
         if (AttachmentPermissionResolver.isSopType(req.getEntityType())) {
             permissionResolver.validateSopUpload(req.getFileType(), req.getFileSize());
@@ -551,6 +578,7 @@ public class AttachmentController {
         /** 可选: 上传的是工序 / 设备 SOP 时带上, 发签名 URL 前就校验目标归属本厂与写权限。 */
         private EntityType entityType;
         private String entityId;
+        private com.cretas.aims.service.attachment.AttachmentObjectScope.Purpose purpose;
     }
 
     @Data

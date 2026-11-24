@@ -2827,6 +2827,10 @@ async def _call_chain_attempts(
     Raises RuntimeError if all providers exhaust.
     """
     slot_chain = SLOT_MODELS.get(slot, [])
+    has_media = any(
+        isinstance(message, dict) and isinstance(message.get("content"), list)
+        for message in payload.get("messages", [])
+    )
     is_factory_chart_plan = slot is SLOT.CHART and chart_background is not None
     if is_factory_chart_plan:
         if chart_background:
@@ -2961,6 +2965,8 @@ async def _call_chain_attempts(
                 body_json = resp.json()
                 upstream_error = _extract_upstream_error(body_json)
                 if upstream_error:
+                    if has_media:
+                        upstream_error = "upstream_media_error"
                     _cb_record_failure(cb_key)
                     if _is_quota_exhausted(resp.status_code, body_text):
                         _quota_record_exhausted(cb_key)
@@ -3031,10 +3037,11 @@ async def _call_chain_attempts(
             # Other errors: don't blindly fallback — log and raise
             _cb_record_failure(cb_key)
             fails = _CB_FAILURES.get(account, 0)
+            diagnostic = "media response" if has_media else body_text[:200]
             logger.error(
                 f"[llm_router] slot={slot.value} {account}/{model} "
                 f"error status={resp.status_code} (cb_fails={fails}/{CB_THRESHOLD}): "
-                f"{body_text[:200]}"
+                f"{diagnostic}"
             )
             errors.append(f"{account}/{model}: http {resp.status_code}")
             # Non-quota errors still fall through to next provider since the
@@ -3064,9 +3071,10 @@ async def _call_chain_attempts(
         except Exception as e:
             _cb_record_failure(cb_key)
             fails = _CB_FAILURES.get(account, 0)
+            diagnostic = type(e).__name__ if has_media else str(e)
             logger.warning(
                 f"[llm_router] {account}/{model} exception "
-                f"(cb_fails={fails}/{CB_THRESHOLD}): {e}"
+                f"(cb_fails={fails}/{CB_THRESHOLD}): {diagnostic}"
             )
             reason = "timeout" if is_factory_chart_plan and isinstance(e, httpx.TimeoutException) else type(e).__name__
             errors.append(f"{account}/{model}: {reason}")

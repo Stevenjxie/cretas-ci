@@ -418,14 +418,14 @@ describe('YieldStepReportScreen — 工序 SOP 入口', () => {
 
   it('打开失败: appAlert 讲清楚原因和下一步, 列表还在、可以再点', async () => {
     mockSopList.mockResolvedValue([sopFile('A1', 'x.pdf')]);
-    mockSopSignedUrl.mockRejectedValueOnce(new Error('下载 URL 生成失败 — OSS 不可用'));
+    mockSopSignedUrl.mockRejectedValueOnce(new Error('附件暂时打不开，请重试。'));
     await renderScreen(buildTask({ workProcessId: 'WP-PACK' }));
     await waitFor(() => expect(screen.getByText('查看 SOP（1）')).toBeTruthy());
     fireEvent.press(screen.getByTestId('process-sop-toggle'));
     fireEvent.press(screen.getByTestId('process-sop-file-A1'));
 
     await waitFor(() => expect(screen.getByText('打不开这份 SOP')).toBeTruthy());
-    expect(screen.getByText(/下载 URL 生成失败 — OSS 不可用/)).toBeTruthy();
+    expect(screen.getByText(/附件暂时打不开，请重试/)).toBeTruthy();
     expect(screen.getByText(/请联系生产主管/)).toBeTruthy();
     expect(mockOpenURL).not.toHaveBeenCalled();
     expect(screen.getByTestId('process-sop-file-A1')).toBeTruthy();

@@ -1,10 +1,14 @@
 import { apiClient } from './apiClient';
+import { getBusinessFileUrl } from './privateFileApi';
 import { getCurrentFactoryId } from '../../utils/factoryIdHelper';
 import type { SupplierDeliveryNote, CreateSupplierDeliveryRequest, SupplierDeliveryStatus, SupplierDeliveryLine, RejectSupplierDeliveryRequest, SupplierDeliveryOcrRequest, ProcurementConfirmRequest } from '../../types/inventorySupplierDelivery';
 
 /** Factory supplier delivery / warehouse receiving API. */
 class InventorySupplierDeliveryApiClient {
   private basePath(factoryId?: string) { const id = getCurrentFactoryId(factoryId); if (!id) throw new Error('factoryId is required'); return `/api/mobile/${id}/warehouse/supplier-delivery-notes`; }
+  getPhotoDownloadUrl(noteId: string, factoryId?: string): Promise<string> {
+    return getBusinessFileUrl(`${this.basePath(factoryId)}/${encodeURIComponent(noteId)}/photo/download-url`);
+  }
   async getSupplierDeliveryNotes(params?: { status?: SupplierDeliveryStatus; page?: number; size?: number; factoryId?: string }) { const { factoryId, ...query } = params || {}; const res = await apiClient.get<any>(this.basePath(factoryId), { params: query }); const payload = res?.data ?? res; return { data: Array.isArray(payload?.content) ? payload.content : [], totalElements: payload?.totalElements ?? 0 }; }
   async getSupplierDeliveryNote(noteId: string, factoryId?: string): Promise<SupplierDeliveryNote> { const res = await apiClient.get<any>(`${this.basePath(factoryId)}/${noteId}`); return res?.data ?? res; }
   async createSupplierDelivery(data: CreateSupplierDeliveryRequest, factoryId?: string): Promise<SupplierDeliveryNote> { const res = await apiClient.post<any>(`${this.basePath(factoryId)}/manual`, data); return res?.data ?? res; }

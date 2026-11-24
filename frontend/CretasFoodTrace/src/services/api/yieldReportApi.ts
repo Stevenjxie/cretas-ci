@@ -153,6 +153,7 @@ export interface StepYieldDTO {
 }
 
 export interface BatchYieldDTO {
+  photoDisplay?: Record<string, import('./privateFileApi').BusinessMediaLink>;
   batchId: number;
   batchNumber: string;
   firstStepInput: number | null;    // 998

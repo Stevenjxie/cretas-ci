@@ -150,6 +150,8 @@ public class WorkReportingServiceImpl {
                     .orElse(null);
         }
 
+        com.cretas.aims.service.attachment.AttachmentObjectScope.requireYieldEvidenceOwner(
+                factoryId, workerId, request.getPhotos(), null);
         ProductionReport report = ProductionReport.builder()
                 .factoryId(factoryId)
                 .workerId(workerId)
@@ -259,7 +261,13 @@ public class WorkReportingServiceImpl {
         if (request.getProductionStartTime() != null) report.setProductionStartTime(request.getProductionStartTime());
         if (request.getProductionEndTime() != null) report.setProductionEndTime(request.getProductionEndTime());
         if (request.getCustomFields() != null) report.setCustomFields(request.getCustomFields());
-        if (request.getPhotos() != null) report.setPhotos(request.getPhotos());
+        if (request.getPhotos() != null) {
+            Long actorId = com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution()
+                    .map(com.cretas.aims.security.AuthenticatedActor::id).orElse(null);
+            com.cretas.aims.service.attachment.AttachmentObjectScope.requireYieldEvidenceOwner(
+                    factoryId, actorId, request.getPhotos(), report.getPhotos());
+            report.setPhotos(request.getPhotos());
+        }
 
         report = reportRepository.save(report);
         return toResponse(report);

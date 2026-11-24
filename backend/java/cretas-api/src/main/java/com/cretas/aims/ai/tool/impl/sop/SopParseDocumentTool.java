@@ -8,6 +8,8 @@ import com.cretas.aims.ai.dto.ChatCompletionResponse;
 import com.cretas.aims.ai.dto.ChatMessage;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.config.DashScopeConfig;
+import com.cretas.aims.event.SopUploadedEvent;
+import com.cretas.aims.service.OssService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.pdfbox.pdmodel.PDDocument;
@@ -58,6 +60,10 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
     @Autowired
     @Lazy
     private DashScopeConfig dashScopeConfig;
+
+    @Autowired
+    @Lazy
+    private OssService ossService;
 
     /** 文档正文发给模型前脱敏; 单测直接 new 本类时用默认实例。 */
     @Autowired
@@ -124,35 +130,44 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
         String fileUrl = getString(params, "fileUrl");
         String fileType = getString(params, "fileType");
         Boolean forceOcr = getBoolean(params, "forceOcr", false);
+        String readUrl = fileUrl;
+        Object source = context.get(SopUploadedEvent.class.getName());
+        if (source instanceof SopUploadedEvent upload && factoryId.equals(upload.getFactoryId())
+                && fileUrl.equals(upload.getFileUrl())) {
+            readUrl = ossService.signBusinessRead(factoryId, fileUrl, "files/sop", "images/sop");
+            if (fileType == null || fileType.isEmpty()) {
+                fileType = upload.getFileType();
+            }
+        }
 
         // 自动检测文件类型
         if (fileType == null || fileType.isEmpty()) {
             fileType = detectFileType(fileUrl);
         }
 
-        log.info("开始解析SOP文档: factoryId={}, fileUrl={}, fileType={}, forceOcr={}",
-                factoryId, fileUrl, fileType, forceOcr);
+        log.info("开始解析SOP文档: factoryId={}, fileType={}, forceOcr={}",
+                factoryId, fileType, forceOcr);
 
         // 根据文件类型选择解析策略
         SopParseResult result;
         switch (fileType.toUpperCase()) {
             case "PDF":
                 if (forceOcr) {
-                    result = parsePdfWithVision(fileUrl, "用户请求强制使用OCR");
+                    result = parsePdfWithVision(readUrl, "用户请求强制使用OCR");
                 } else {
-                    result = parsePdfDocument(fileUrl, factoryId);
+                    result = parsePdfDocument(readUrl, factoryId);
                 }
                 break;
             case "EXCEL":
             case "XLS":
             case "XLSX":
-                result = parseExcelDocument(fileUrl);
+                result = parseExcelDocument(readUrl);
                 break;
             case "IMAGE":
             case "PNG":
             case "JPG":
             case "JPEG":
-                result = parseImageDocument(fileUrl);
+                result = parseImageDocument(readUrl);
                 break;
             default:
                 throw new IllegalArgumentException("不支持的文件类型: " + fileType);
@@ -160,6 +175,10 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
 
         log.info("SOP文档解析完成: 识别到 {} 个工序步骤, 解析方式: {}",
                 result.getSteps().size(), result.getParseMethod());
+
+        if (result.getMetadata().containsKey("fileUrl")) {
+            result.getMetadata().put("fileUrl", fileUrl);
+        }
 
         // 构建返回结果
         Map<String, Object> response = new LinkedHashMap<>();
@@ -202,7 +221,7 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
         }
 
         // 尝试从Content-Type判断
-        log.warn("无法从URL后缀判断文件类型，默认使用PDF: {}", fileUrl);
+        log.warn("无法从URL后缀判断文件类型，默认使用PDF");
         return "PDF";
     }
 
@@ -220,10 +239,10 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
             pdfText = extractPdfText(fileUrl);
             log.info("PDF文本提取完成，共 {} 个字符", pdfText.length());
         } catch (Exception e) {
-            log.error("PDF文本提取失败: {}", e.getMessage(), e);
+            log.error("PDF文本提取失败: {}", e.getClass().getSimpleName());
             // 尝试使用Vision AI作为备选方案
             log.info("尝试使用Vision AI解析PDF...");
-            return parsePdfWithVision(fileUrl, "PDF文本提取失败: " + e.getMessage());
+            return parsePdfWithVision(fileUrl, "PDF文本提取失败");
         }
 
         // 如果提取到的文本为空或太短，尝试Vision AI
@@ -295,9 +314,9 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
             result.setParseMethod("PDFBox文本提取");
             return result;
         } catch (Exception e) {
-            log.error("AI解析PDF内容失败: {}", e.getMessage(), e);
+            log.error("AI解析PDF内容失败: {}", e.getClass().getSimpleName());
             // 返回原始文本，但没有结构化的步骤
-            SopParseResult result = createEmptyResult(fileUrl, "AI解析失败: " + e.getMessage());
+            SopParseResult result = createEmptyResult(fileUrl, "AI解析失败");
             result.setContent(pdfText);
             result.setParseMethod("PDFBox文本提取(AI解析失败)");
             return result;
@@ -366,7 +385,7 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
      * 将PDF URL直接传递给Vision模型进行OCR识别
      */
     private SopParseResult parsePdfWithVision(String fileUrl, String reason) {
-        log.info("使用Vision AI解析PDF: url={}, reason={}", fileUrl, reason);
+        log.info("使用Vision AI解析PDF: reason={}", reason);
 
         String prompt = """
             你是一个SOP文档OCR和解析专家。请识别并分析这个PDF文档的内容，提取以下信息：
@@ -412,34 +431,16 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
             ChatCompletionResponse response = dashScopeClient.chatCompletion(request);
 
             if (response.hasError()) {
-                log.error("Vision API 调用失败: {}", response.getErrorMessage());
-                return createEmptyResult(fileUrl, "Vision API 调用失败: " + response.getErrorMessage());
+                log.error("Vision API 调用失败");
+                return createEmptyResult(fileUrl, "Vision API 调用失败");
             }
 
             SopParseResult result = parseAiResponse(response.getContent(), fileUrl);
             result.setParseMethod("Vision AI OCR (" + reason + ")");
-
-            // 尝试从响应中提取content字段
-            try {
-                String jsonStr = extractJson(response.getContent());
-                if (jsonStr != null) {
-                    Map<String, Object> parsed = objectMapper.readValue(jsonStr,
-                            new TypeReference<Map<String, Object>>() {});
-                    if (parsed.containsKey("content")) {
-                        result.setContent((String) parsed.get("content"));
-                    }
-                }
-            } catch (Exception e) {
-                // 如果解析失败，使用原始响应作为content
-                if (result.getContent() == null || result.getContent().isEmpty()) {
-                    result.setContent(response.getContent());
-                }
-            }
-
             return result;
         } catch (Exception e) {
-            log.error("Vision AI解析PDF失败: {}", e.getMessage(), e);
-            return createEmptyResult(fileUrl, "Vision AI解析失败: " + e.getMessage());
+            log.error("Vision AI解析PDF失败: {}", e.getClass().getSimpleName());
+            return createEmptyResult(fileUrl, "Vision AI解析失败");
         }
     }
 
@@ -449,7 +450,7 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
      */
     /** 包可见: 单测用 spy 替掉下载, 走真实入口验证发给模型的内容。 */
     String extractPdfText(String fileUrl) throws Exception {
-        log.info("开始下载PDF: {}", fileUrl);
+        log.info("开始下载SOP PDF");
 
         try (InputStream is = new URL(fileUrl).openStream();
              PDDocument document = PDDocument.load(is)) {
@@ -545,8 +546,8 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
             result.getMetadata().put("totalRows", sheet.getLastRowNum());
 
         } catch (Exception e) {
-            log.error("Excel解析失败: {}", e.getMessage(), e);
-            return createEmptyResult(fileUrl, "Excel解析失败: " + e.getMessage());
+            log.error("Excel解析失败: {}", e.getClass().getSimpleName());
+            return createEmptyResult(fileUrl, "Excel解析失败");
         }
 
         return result;
@@ -599,17 +600,33 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
             ChatCompletionResponse response = dashScopeClient.chatCompletion(request);
 
             if (response.hasError()) {
-                log.error("Vision API 调用失败: {}", response.getErrorMessage());
-                return createEmptyResult(fileUrl, "Vision API 调用失败: " + response.getErrorMessage());
+                log.error("Vision API 调用失败");
+                return createEmptyResult(fileUrl, "Vision API 调用失败");
             }
 
             SopParseResult result = parseAiResponse(response.getContent(), fileUrl);
             result.setParseMethod("Vision AI OCR (图片)");
             return result;
         } catch (Exception e) {
-            log.error("图片OCR解析失败: {}", e.getMessage(), e);
-            return createEmptyResult(fileUrl, "图片OCR解析失败: " + e.getMessage());
+            log.error("图片OCR解析失败: {}", e.getClass().getSimpleName());
+            return createEmptyResult(fileUrl, "图片OCR解析失败");
         }
+    }
+
+    private Object withoutReadUrl(Object value, String readUrl, String query) {
+        if (value instanceof String text) {
+            return text.replace(readUrl, "").replace(query, "");
+        }
+        if (value instanceof Map<?, ?> fields) {
+            Map<String, Object> scrubbed = new LinkedHashMap<>();
+            fields.forEach((key, child) -> scrubbed.put((String) withoutReadUrl(key, readUrl, query),
+                    withoutReadUrl(child, readUrl, query)));
+            return scrubbed;
+        }
+        if (value instanceof List<?> entries) {
+            return entries.stream().map(entry -> withoutReadUrl(entry, readUrl, query)).toList();
+        }
+        return value;
     }
 
     /**
@@ -617,7 +634,9 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
      */
     private SopParseResult parseAiResponse(String response, String fileUrl) {
         SopParseResult result = new SopParseResult();
-        result.setContent(response);
+        int queryAt = fileUrl.indexOf('?');
+        boolean temporaryLink = queryAt >= 0 && queryAt + 1 < fileUrl.length();
+        result.setContent(temporaryLink ? "" : response);
         result.setSteps(new ArrayList<>());
         result.setMetadata(new HashMap<>());
 
@@ -627,6 +646,15 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
             if (jsonStr != null) {
                 Map<String, Object> parsed = objectMapper.readValue(jsonStr,
                         new TypeReference<Map<String, Object>>() {});
+                if (temporaryLink) {
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> checked = (Map<String, Object>) withoutReadUrl(
+                            parsed, fileUrl, fileUrl.substring(queryAt + 1));
+                    parsed = checked;
+                }
+                if (parsed.get("content") instanceof String content) {
+                    result.setContent(content);
+                }
 
                 if (parsed.containsKey("steps")) {
                     @SuppressWarnings("unchecked")
@@ -641,7 +669,7 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
                 }
             }
         } catch (Exception e) {
-            log.warn("AI响应解析失败，使用原始内容: {}", e.getMessage());
+            log.warn("AI响应解析失败: {}", e.getClass().getSimpleName());
         }
 
         return result;

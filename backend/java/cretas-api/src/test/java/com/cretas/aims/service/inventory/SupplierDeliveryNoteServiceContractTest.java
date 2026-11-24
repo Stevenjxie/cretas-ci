@@ -87,6 +87,7 @@ class SupplierDeliveryNoteServiceContractTest {
         assertEquals("DUPLICATE_PHOTO", ex.getErrorCode());
         assertEquals("SDN-EXIST", ex.getHintTarget());
         verify(visionClient, never()).analyzeImage(anyString(), anyString());
+        verify(visionClient, never()).analyzeImage(any(byte[].class), anyString(), anyString());
     }
 
     // ---- 4. vision unavailable → BusinessException ----
@@ -115,7 +116,7 @@ class SupplierDeliveryNoteServiceContractTest {
                 "\"supplier_name\":\"鑫农\",\"items\":[{\"ingredient_name\":\"猪肉\"," +
                 "\"quantity\":10,\"unit\":\"kg\",\"unit_price\":12.5,\"line_amount\":125}]," +
                 "\"total_amount\":125,\"confidence\":0.6}";
-        when(visionClient.analyzeImage(anyString(), anyString())).thenReturn(json);
+        when(visionClient.analyzeImage(eq(PHOTO), eq("image/jpeg"), anyString())).thenReturn(json);
 
         // soft-match returns a raw material type for "猪肉"
         RawMaterialType rmt = new RawMaterialType();
@@ -131,6 +132,7 @@ class SupplierDeliveryNoteServiceContractTest {
                 FACTORY, 1L, PHOTO, "image/jpeg", LocalDate.now(), null);
 
         assertEquals(DeliveryNoteStatus.DRAFT, result.getStatus());
+        assertEquals("https://oss/x.jpg", result.getPhotoOssUrl());
         assertEquals(0, result.getOcrConfidence().compareTo(new java.math.BigDecimal("0.6")));
         assertEquals(1, result.getLines().size());
         SupplierDeliveryNoteLine line = result.getLines().get(0);
@@ -148,15 +150,19 @@ class SupplierDeliveryNoteServiceContractTest {
         when(ossService.isAvailable()).thenReturn(true);
         when(ossService.uploadBytes(any(), anyString(), anyString(), anyString(), anyString()))
                 .thenReturn("https://oss/x.jpg");
-        when(visionClient.analyzeImage(anyString(), anyString()))
+        when(visionClient.analyzeImage(eq(PHOTO), eq("image/jpeg"), anyString()))
                 .thenReturn("{\"items\":[],\"confidence\":0.9}");
         when(noteRepository.save(any(SupplierDeliveryNote.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
 
-        service.parseAndDraft(FACTORY, 1L, PHOTO, "image/jpeg", LocalDate.now(), null);
+        var draft = service.parseAndDraft(FACTORY, 1L, PHOTO, "image/jpeg", LocalDate.now(), null);
+        assertTrue(draft.getLines().isEmpty());
+        assertNotNull(draft.getOcrErrorMessage(), "An empty recognition result requires manual entry");
+        assertEquals("https://oss/x.jpg", draft.getPhotoOssUrl());
 
         org.mockito.ArgumentCaptor<String> promptCaptor = org.mockito.ArgumentCaptor.forClass(String.class);
-        verify(visionClient).analyzeImage(anyString(), promptCaptor.capture());
+        verify(visionClient).analyzeImage(eq(PHOTO), eq("image/jpeg"), promptCaptor.capture());
+        verify(visionClient, never()).analyzeImage(anyString(), anyString());
         String prompt = promptCaptor.getValue();
         assertTrue(prompt.contains("物料名称"), "工厂 prompt 应含『物料名称』");
         assertFalse(prompt.contains("中餐厅供应链单据识别专家"), "工厂 prompt 不应含中餐厅措辞");

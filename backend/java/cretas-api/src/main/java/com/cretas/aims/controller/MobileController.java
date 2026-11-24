@@ -264,9 +264,16 @@ public class MobileController {
     public ApiResponse<MobileDTO.UploadResponse> uploadFiles(
             @RequestParam("files") List<MultipartFile> files,
             @RequestParam(required = false) @Parameter(description = "文件分类", example = "quality_photo") String category,
-            @RequestParam(required = false) @Parameter(description = "元数据JSON", example = "{\"batchId\":\"BATCH-001\"}") String metadata) {
+            HttpServletRequest request) {
+        var actor = com.cretas.aims.security.AuthenticatedActor.current(request)
+                .orElseThrow(() -> new com.cretas.aims.exception.BusinessException(401,
+                        com.cretas.aims.i18n.ErrorMessages.text("auth.signIn")));
+        if (actor.factoryId() == null || actor.factoryId().isBlank() || actor.isPlatformAdmin()) {
+            throw new com.cretas.aims.exception.BusinessException(403,
+                    com.cretas.aims.i18n.ErrorMessages.text("auth.factoryDenied"));
+        }
         log.info("文件上传: count={}, category={}", files.size(), category);
-        MobileDTO.UploadResponse response = mobileService.uploadFiles(files, category, metadata);
+        MobileDTO.UploadResponse response = mobileService.uploadFiles(files, category, actor.factoryId());
         return ApiResponse.success(response);
     }
 

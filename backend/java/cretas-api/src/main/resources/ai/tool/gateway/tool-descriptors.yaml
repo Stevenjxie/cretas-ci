@@ -8786,7 +8786,7 @@ descriptors:
     riskLevel: LOW
     supportsPreview: false
     requiresPermission: true
-    requiredPermissions: []
+    requiredPermissions: ["quality:read", "quality:read_write"]
     version: "1.0.0"
     domainTags: ["regulatory"]
     overrideFlags:
@@ -8795,7 +8795,7 @@ descriptors:
       supportsPreview: false
       requiresPermission: true
       hasPermission: true
-      requiredPermissions: false
+      requiredPermissions: true
       version: false
       domainTags: false
     governanceStatus: REVIEW_REQUIRED

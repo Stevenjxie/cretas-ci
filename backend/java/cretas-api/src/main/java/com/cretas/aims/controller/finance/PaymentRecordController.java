@@ -36,6 +36,8 @@ public class PaymentRecordController {
     private final PaymentRecordService paymentRecordService;
     private final com.cretas.aims.repository.PaymentRecordRepository paymentRecordRepository;
     private final com.cretas.aims.security.DataScopeResolver dataScopeResolver;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.service.OssService ossService;
 
     /**
      * AUD-5 B-A3 sister sweep (edge audit 2026-05-20): explicit length caps mirror PG
@@ -138,6 +140,15 @@ public class PaymentRecordController {
     @RequirePermission({"finance:read_write", "sales:read_write"})
     public ResponseEntity<?> detail(@PathVariable String factoryId, @PathVariable String paymentId) {
         return ResponseEntity.ok(Map.of("success", true, "data", paymentRecordService.getPayment(factoryId, paymentId)));
+    }
+
+    @GetMapping("/{paymentId}/receipt/download-url")
+    @RequirePermission({"finance:read_write", "sales:read_write"})
+    public ResponseEntity<?> receiptDownloadUrl(@PathVariable String factoryId, @PathVariable String paymentId) {
+        var record = paymentRecordService.getPayment(factoryId, paymentId);
+        String url = ossService.signBusinessRead(factoryId, record.getReceiptUrl(), "files/receipts", "images/receipts");
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(Map.of("success", true, "data", Map.of("url", url)));
     }
 
     /** List all payment records for a sales order — used by sales order detail page tab. */

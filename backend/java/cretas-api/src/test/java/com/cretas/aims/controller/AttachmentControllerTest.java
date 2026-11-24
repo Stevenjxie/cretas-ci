@@ -50,6 +50,7 @@ class AttachmentControllerTest {
     @Mock AttachmentService attachmentService;
     @Mock AttachmentPermissionResolver permissionResolver;
     @Mock AttachmentRepository attachmentRepository;
+    @Mock com.cretas.aims.security.AttachmentRecordReadAccess attachmentRecordAccess;
     @Mock HttpServletRequest request;
     @InjectMocks AttachmentController controller;
 
@@ -110,6 +111,7 @@ class AttachmentControllerTest {
     @Test
     @DisplayName("✅ GET /attachments/{id}/download 返 302 + Location 签名 URL")
     void download_returns302WithSignedUrl() {
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "attachmentRecordAccess", attachmentRecordAccess);
         Attachment a = new Attachment();
         a.setId(ATT_ID);
         a.setEntityType(EntityType.PURCHASE_ORDER);
@@ -122,14 +124,18 @@ class AttachmentControllerTest {
         assertEquals(HttpStatus.FOUND, resp.getStatusCode());
         assertEquals(signedUrl, resp.getHeaders().getLocation().toString());
         verify(permissionResolver).requireRead(any(), eq(EntityType.PURCHASE_ORDER));
+        verify(attachmentRecordAccess).require(FACTORY_ID, a);
     }
 
     @Test
     @DisplayName("✅ POST /attachments/upload-url 返 { uploadUrl, fileUrl } — fileUrl 是 stripQuery 结果")
     void generateUploadUrl_returnsBothUrls() {
+        stubCurrentUser();
         String presigned = "https://cretas-media.oss-cn-shanghai.aliyuncs.com/F006/attachments/2026/05/15/abc.jpg?Signature=s&Expires=t";
-        when(attachmentService.generateUploadUrl(eq(FACTORY_ID), eq("test.jpg"), eq("image/jpeg")))
-                .thenReturn(presigned);
+        when(attachmentService.generateScopedUploadUrl(eq(FACTORY_ID), eq("test.jpg"), eq("image/jpeg"),
+                eq(new com.cretas.aims.service.attachment.AttachmentObjectScope(42L, null, null, null))))
+                .thenReturn(new UploadUrlResponse(presigned,
+                        com.cretas.aims.service.attachment.impl.AttachmentServiceImpl.stripQuery(presigned)));
 
         AttachmentController.UploadUrlRequest req = new AttachmentController.UploadUrlRequest();
         req.setFileName("test.jpg");

@@ -29,6 +29,10 @@ public class FactoryRecallController {
 
     private final FactoryRecallService recallService;
     private final FactoryRecallFollowUpService followUpService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.service.foodsafety.RegulatoryReportAttachment reportAttachment;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.security.PriceFieldResponseAdvice priceAccess;
 
     @GetMapping
     @RequirePermission({"quality:read", "quality:read_write"})
@@ -62,6 +66,21 @@ public class FactoryRecallController {
             @PathVariable String factoryId,
             @PathVariable Long eventId) {
         return ResponseEntity.ok(ApiResponse.success(recallService.get(factoryId, eventId)));
+    }
+
+    @GetMapping("/{eventId}/regulatory-report/download-url")
+    @RequirePermission({"quality:read", "quality:read_write"})
+    @com.cretas.aims.config.RequireRole({"factory_super_admin", "permission_admin"})
+    public ResponseEntity<ApiResponse<java.util.Map<String, String>>> regulatoryReportDownloadUrl(
+            @PathVariable String factoryId, @PathVariable Long eventId, @RequestAttribute("userId") Long userId) {
+        recallService.get(factoryId, eventId);
+        if (!priceAccess.showsKey(userId, "estimatedLoss")) {
+            throw new com.cretas.aims.exception.BusinessException(403,
+                    com.cretas.aims.i18n.ErrorMessages.text("oss.reportPermissionDenied"));
+        }
+        String url = reportAttachment.downloadLatest(factoryId, eventId);
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(ApiResponse.success(java.util.Map.of("url", url)));
     }
 
     @GetMapping("/{eventId}/follow-up")

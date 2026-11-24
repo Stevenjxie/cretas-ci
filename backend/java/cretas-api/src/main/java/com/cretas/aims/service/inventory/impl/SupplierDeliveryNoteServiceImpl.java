@@ -2,6 +2,7 @@ package com.cretas.aims.service.inventory.impl;
 
 import com.cretas.aims.i18n.NotificationText;
 import com.cretas.aims.ai.client.DashScopeVisionClient;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.client.SupplierPriceGoldClient;
 import com.cretas.aims.dto.inventory.SupplierDeliveryNoteDto;
 import com.cretas.aims.entity.RawMaterialType;
@@ -166,6 +167,7 @@ public class SupplierDeliveryNoteServiceImpl implements SupplierDeliveryNoteServ
         }
 
         // 3. 上传 OSS (失败不阻断 — 仍可 OCR, 只是没留存原图)
+        String contentType = photoContentType != null ? photoContentType : "image/jpeg";
         String ossUrl = null;
         try {
             if (ossService.isAvailable()) {
@@ -174,10 +176,10 @@ public class SupplierDeliveryNoteServiceImpl implements SupplierDeliveryNoteServ
                 ossUrl = ossService.uploadBytes(photoBytes,
                         "factory/" + factoryId + "/delivery-notes",
                         factoryId, filename,
-                        photoContentType != null ? photoContentType : "image/jpeg");
+                        contentType);
             }
         } catch (Exception e) {
-            log.warn("送货单照片 OSS 上传失败 (不阻断 OCR): {}", e.getMessage());
+            log.warn("送货单照片 OSS 上传失败: {}", e.getClass().getSimpleName());
         }
 
         // 4. 调 Vision OCR
@@ -194,25 +196,20 @@ public class SupplierDeliveryNoteServiceImpl implements SupplierDeliveryNoteServ
 
         String rawResponse;
         try {
-            // analyzeImage 优先 (OSS 可读时); 无 OSS URL 则直接走 bytes 路径 (兜底)。
-            if (ossUrl != null) {
-                rawResponse = visionClient.analyzeImage(ossUrl, resolveOcrPrompt(factoryId));
-            } else {
-                // 无 OSS 时无法用 URL 路径 — 此处明确报错 (不降级假数据)。
-                throw new BusinessException(503, "照片未能留存且无法直接识别, 请重试或手动录入")
-                        .withCode("OSS_REQUIRED");
-            }
-        } catch (BusinessException be) {
-            throw be;
+            rawResponse = visionClient.analyzeImage(photoBytes, contentType, resolveOcrPrompt(factoryId));
         } catch (Exception e) {
-            log.warn("送货单 OCR vision 调用失败: {}", e.getMessage());
-            note.setOcrErrorMessage("OCR 识别失败: " + e.getMessage());
+            log.warn("送货单 OCR vision 调用失败: {}", e.getClass().getSimpleName());
+            note.setOcrErrorMessage(ErrorMessages.text("deliveryNote.ocrFailed"));
             note.setOcrConfidence(BigDecimal.ZERO);
             return noteRepository.save(note);  // 留草稿, 用户可手工补行项
         }
 
         // 5. 解析 JSON
         parseOcrJsonIntoNote(note, factoryId, rawResponse);
+        if (note.getLines().isEmpty() && note.getOcrErrorMessage() == null) {
+            note.setOcrErrorMessage(ErrorMessages.text("deliveryNote.ocrEmpty"));
+            note.setOcrConfidence(BigDecimal.ZERO);
+        }
         refreshPriceAnomalies(note);
 
         return noteRepository.save(note);
@@ -225,7 +222,7 @@ public class SupplierDeliveryNoteServiceImpl implements SupplierDeliveryNoteServ
             Pattern pattern = Pattern.compile("\\{[\\s\\S]*\\}");
             Matcher matcher = pattern.matcher(rawResponse != null ? rawResponse : "");
             if (!matcher.find()) {
-                note.setOcrErrorMessage("无法从识别结果中提取 JSON, 请手动填写行项");
+                note.setOcrErrorMessage(ErrorMessages.text("deliveryNote.ocrUnreadable"));
                 note.setOcrConfidence(BigDecimal.ZERO);
                 return;
             }
@@ -265,8 +262,8 @@ public class SupplierDeliveryNoteServiceImpl implements SupplierDeliveryNoteServ
                 }
             }
         } catch (Exception e) {
-            log.warn("送货单 OCR JSON 解析失败: {}", e.getMessage());
-            note.setOcrErrorMessage("解析失败: " + e.getMessage() + " — 请手动校对行项");
+            log.warn("送货单 OCR JSON 解析失败: {}", e.getClass().getSimpleName());
+            note.setOcrErrorMessage(ErrorMessages.text("deliveryNote.ocrUnreadable"));
             if (note.getOcrConfidence() == null) {
                 note.setOcrConfidence(BigDecimal.ZERO);
             }

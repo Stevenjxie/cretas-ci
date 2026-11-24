@@ -84,6 +84,23 @@ class YieldPartialOutputPhaseContractTest {
     }
 
     @Test
+    void appSubmissionRejectsAnEvidenceUploadFromAnotherOperator() {
+        BigDecimal previousOutput = step().getTotalOutput();
+        var request = new YieldReportRequest();
+        request.setWorkProcessTaskId(task.getId());
+        request.setReportKind("OUTPUT");
+        request.setOutputQuantity(new BigDecimal("30"));
+        request.setOutputUnit("kg");
+        request.setMarkComplete(false);
+        request.setEvidenceImages(java.util.List.of(F + "/images/yield-evidence/uploader/8/2026/11/24/evidence.jpg"));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> submit(request))
+                .isInstanceOfSatisfying(com.cretas.aims.exception.BusinessException.class,
+                        denied -> assertThat(denied.getErrorCode()).isEqualTo("OSS_BINDING_DENIED"));
+        assertThat(step().getTotalOutput()).isEqualTo(previousOutput);
+    }
+
+    @Test
     @DisplayName("留单 → 生产中; 再留单累计; 不填新增完工 → 已完成, 累计不变")
     void partialOutputsStayInProductionUntilMarkedComplete() {
         output("30", false);

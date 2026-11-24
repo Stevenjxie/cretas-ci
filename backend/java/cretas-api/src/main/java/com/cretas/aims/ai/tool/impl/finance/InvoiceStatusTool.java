@@ -116,7 +116,8 @@ public class InvoiceStatusTool extends AbstractBusinessTool {
         m.put("reviewedAt", r.getReviewedAt() != null ? r.getReviewedAt().toString() : null);
         m.put("issuedAt", r.getIssuedAt() != null ? r.getIssuedAt().toString() : null);
         m.put("reviewNotes", r.getReviewNotes());
-        m.put("invoicePdfUrl", r.getInvoicePdfUrl());
+        m.put("invoicePdfUrl", r.getInvoicePdfUrl() == null ? null
+                : "/api/mobile/" + r.getFactoryId() + "/finance/invoices/" + r.getId() + "/download-url");
         m.put("ocrInvoiceNumber", r.getOcrInvoiceNumber());
         m.put("ocrAmount", r.getOcrAmount());
         m.put("ocrConfidence", r.getOcrConfidence());

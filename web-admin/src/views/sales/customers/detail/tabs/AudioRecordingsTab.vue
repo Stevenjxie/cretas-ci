@@ -80,9 +80,9 @@
 
             <!-- 录音播放 (HTML5 audio) -->
             <div v-if="row.audioOssUrl" class="audio-block">
-              <audio :src="row.audioOssUrl" controls preload="none" class="audio-player">
-                您的浏览器不支持音频播放
-              </audio>
+              <el-button link type="primary" @click="openRecording(row)">
+                {{ t('common.attachmentlist.playRecording') }}
+              </el-button>
               <div class="audio-meta">
                 <span v-if="row.audioFilename" class="audio-filename">{{ row.audioFilename }}</span>
                 <span v-if="row.audioSizeBytes" class="audio-size">
@@ -133,6 +133,7 @@
         @current-change="onPageChange"
       />
     </template>
+    <PrivateFilePreview ref="audioPreview" />
 
     <!-- 新增 / 编辑 dialog (防呆 R2: header 含 客户名 + 已有 N 条) -->
     <el-dialog
@@ -270,6 +271,9 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue';
+import { useT } from '@/i18n-pilot/useT';
+import { getBusinessFileUrl } from '@/api/attachment';
+import PrivateFilePreview from '@/components/attachment/PrivateFilePreview.vue';
 import { useRouter } from 'vue-router';
 import { Refresh, Plus, Upload, Loading } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules, type UploadFile, type UploadUserFile } from 'element-plus';
@@ -301,6 +305,15 @@ const props = defineProps<{
 const router = useRouter();
 const authStore = useAuthStore();
 const { factoryId, user } = storeToRefs(authStore);
+const { t } = useT();
+const audioPreview = ref<InstanceType<typeof PrivateFilePreview>>();
+
+function openRecording(row: CallRecord) {
+  if (!factoryId.value) return;
+  const base = `/${encodeURIComponent(factoryId.value)}/customer/${encodeURIComponent(props.customerId)}`;
+  void audioPreview.value?.open(row.audioFilename ?? t('common.attachmentlist.playRecording'), 'audio',
+    () => getBusinessFileUrl(`${base}/call-record/${row.id}/audio/download-url`));
+}
 
 const state = ref<'loading' | 'ready' | 'empty' | 'error'>('loading');
 const errorMsg = ref('');

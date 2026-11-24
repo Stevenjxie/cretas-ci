@@ -98,8 +98,8 @@ async def transcribe_audio(
 
     factory_id = body.factory_id or x_factory_id
     logger.info(
-        "whisper-transcribe: factory=%s callRecordId=%s lang=%s url=%s backend=%s",
-        factory_id, body.call_record_id, body.language, body.audio_url, WHISPER_BACKEND,
+        "whisper-transcribe: factory=%s callRecordId=%s lang=%s backend=%s",
+        factory_id, body.call_record_id, body.language, WHISPER_BACKEND,
     )
 
     # === Backend dispatch ===
@@ -140,7 +140,6 @@ def _stub_transcribe(body: WhisperTranscribeRequest) -> Optional[str]:
     """
     placeholder = (
         "[Sprint 6 W2-C-2 转写 stub] 录音已上传至 OSS, 等待 Phase B 接入真实 ASR (Aliyun / Whisper). "
-        f"音频 URL: {body.audio_url}. "
         "当前阶段, 请业务员在「备注」字段手工补录通话要点 (例: 客户反馈 / 报价确认 / 下次跟进时间)."
     )
     return placeholder

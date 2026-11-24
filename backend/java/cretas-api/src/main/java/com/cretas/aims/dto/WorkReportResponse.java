@@ -51,6 +51,8 @@ public class WorkReportResponse {
 
     private Map<String, Object> customFields;
     private List<String> photos;
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
+    private java.util.Map<String, com.cretas.aims.service.OssEvidencePreview.Link> photoDisplay;
 
     private ProductionReport.Status status;
     private String rejectionReason;

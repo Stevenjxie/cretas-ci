@@ -38,6 +38,7 @@ import {
   View,
 } from 'react-native';
 import { useRoute, type RouteProp } from '@react-navigation/native';
+import { useTranslation } from 'react-i18next';
 import { attachmentApi, type Attachment } from '../../services/api/attachmentApi';
 import { AttachmentUploadButton } from '../../components/attachment/AttachmentUploadButton';
 
@@ -128,15 +129,12 @@ export const SamplePhotoGalleryScreen: React.FC = () => {
     ({ item }: { item: Attachment }) => (
       <TouchableOpacity
         style={styles.thumbWrap}
+        accessibilityLabel={item.fileName}
         onPress={() => setPreviewAttachment(item)}
         onLongPress={() => handleDelete(item)}
         delayLongPress={400}
       >
-        <Image
-          source={{ uri: item.thumbnailUrl ?? item.fileUrl }}
-          style={styles.thumb}
-          resizeMode="cover"
-        />
+        <Text numberOfLines={2}>{item.fileName}</Text>
       </TouchableOpacity>
     ),
     [handleDelete],
@@ -225,12 +223,34 @@ interface PreviewModalProps {
 }
 
 const PreviewModal: React.FC<PreviewModalProps> = ({ attachment, onClose, onDelete }) => {
+  const { t } = useTranslation('common');
+  const [url, setUrl] = useState<string | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const attachmentId = attachment?.id;
+  const factoryId = attachment?.factoryId;
+  useEffect(() => {
+    let active = true;
+    setUrl(null);
+    setFailure(null);
+    if (attachmentId) {
+      void attachmentApi.getSignedDownloadUrl(attachmentId, factoryId).then(link => {
+        if (active) setUrl(link);
+      }).catch((error: unknown) => {
+        if (active) setFailure(error instanceof Error ? error.message : t('attachment.openFailed'));
+      });
+    }
+    return () => { active = false; };
+  }, [attachmentId, factoryId, t]);
+
   if (!attachment) return null;
   return (
     <Modal visible animationType="fade" transparent onRequestClose={onClose}>
       <View style={styles.modalBackdrop}>
         <View style={styles.modalContent}>
-          <Image source={{ uri: attachment.fileUrl }} style={styles.modalImage} resizeMode="contain" />
+          {failure ? <Text accessibilityRole="alert">{failure}</Text> : url ? (
+            <Image source={{ uri: url }} style={styles.modalImage} resizeMode="contain"
+              onError={() => setFailure(t('attachment.openFailed'))} />
+          ) : <ActivityIndicator />}
           <View style={styles.modalMetaBox}>
             <Text style={styles.modalFileName} numberOfLines={2}>
               {attachment.fileName}

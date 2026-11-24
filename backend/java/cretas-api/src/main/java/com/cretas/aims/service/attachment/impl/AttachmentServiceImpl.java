@@ -24,6 +24,7 @@ import com.cretas.aims.security.ActorRef;
 import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.service.OssService;
 import com.cretas.aims.service.attachment.AttachmentService;
+import com.cretas.aims.service.attachment.AttachmentObjectScope;
 import com.cretas.aims.service.attachment.SopAttachmentRollout;
 import com.cretas.aims.service.attachment.dto.RegisterAttachmentRequest;
 import com.cretas.aims.service.attachment.dto.UpdateAttachmentRequest;
@@ -75,7 +76,6 @@ public class AttachmentServiceImpl implements AttachmentService {
 
     private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy/MM/dd");
     private static final int UPLOAD_URL_TTL_SECONDS = 300;     // 5 分钟
-    private static final int DOWNLOAD_URL_TTL_SECONDS = 3600;  // 1 小时
     private static final int THUMBNAIL_MAX_DIM = 200;          // 200x200 fit
 
     private final AttachmentRepository attachmentRepository;
@@ -117,6 +117,17 @@ public class AttachmentServiceImpl implements AttachmentService {
     @Override
     @Transactional
     public Attachment registerAsActor(String factoryId, RegisterAttachmentRequest req, ActorRef actor) {
+        return registerAsActor(factoryId, req, actor, false);
+    }
+
+    @Override
+    @Transactional
+    public Attachment registerServerOwnedReference(String factoryId, RegisterAttachmentRequest req, Long userId) {
+        if (userId == null) throw AttachmentObjectScope.bindingDenied();
+        return registerAsActor(factoryId, req, new ActorRef(AuthenticatedActorType.FACTORY_USER, userId), true);
+    }
+
+    private Attachment registerAsActor(String factoryId, RegisterAttachmentRequest req, ActorRef actor, boolean serverOwned) {
         if (actor == null) throw new BusinessException(401, "未登录 — 无法注册附件");
         requireSopWriteIfNeeded(req.getEntityType());
         if (req.getFileHash() != null && !req.getFileHash().isBlank()) {
@@ -126,6 +137,7 @@ public class AttachmentServiceImpl implements AttachmentService {
             if (replay.isPresent()) return replay.get();
         }
         validateEntityBinding(factoryId, req);
+        validateObjectBinding(factoryId, req, actor.factoryUserId(), serverOwned);
 
         // 去重: 同 factory 同 hash 视为同一文件
         if (req.getFileHash() != null && !req.getFileHash().isBlank()) {
@@ -223,6 +235,36 @@ public class AttachmentServiceImpl implements AttachmentService {
         if (count >= 10) {
             throw new BusinessException(400, "单张采购订单最多允许10个附件");
         }
+    }
+
+    private void validateObjectBinding(String factoryId, RegisterAttachmentRequest request, Long uploaderId, boolean serverOwned) {
+        if (AttachmentPermissionResolver.isSopType(request.getEntityType())) return;
+        String stored = request.getFileUrl();
+        String mediaPrefix = ossConfig.getMediaUrlPrefix();
+        String audioPrefix = ossConfig.getAudioUrlPrefix();
+        if (mediaPrefix == null || stored == null) return;
+        boolean currentMedia = stored.regionMatches(true, 0, mediaPrefix + "/", 0, mediaPrefix.length() + 1);
+        boolean currentAudio = audioPrefix != null
+                && stored.regionMatches(true, 0, audioPrefix + "/", 0, audioPrefix.length() + 1);
+        if (!currentMedia && !currentAudio && !stored.startsWith(factoryId + "/")) return;
+        String expectedRecord = mediaPrefix + "/" + factoryId + "/"
+                + AttachmentObjectScope.recordDirectory(request.getEntityType(), request.getEntityId()) + "/";
+        String expectedUploader = mediaPrefix + "/" + factoryId + "/"
+                + AttachmentObjectScope.ownerDirectory(uploaderId) + "/";
+        if ((stored.startsWith(expectedRecord) || uploaderId != null && stored.startsWith(expectedUploader))
+                && stored.indexOf('?') < 0 && stored.indexOf('#') < 0) {
+            return;
+        }
+        // Regulatory report PDFs are written and bound by the server-side recall tool.
+        if (serverOwned && request.getEntityType() == EntityType.GENERIC
+                && "REGULATORY_REPORT".equals(request.getBusinessTag())
+                && request.getEntityId().startsWith("REGULATORY_REPORT:")) {
+            String eventId = request.getEntityId().substring("REGULATORY_REPORT:".length());
+            if (eventId.matches("[0-9]+")
+                    && stored.startsWith(mediaPrefix + "/" + factoryId + "/regulatory-reports/" + eventId + "/")
+                    && stored.indexOf('?') < 0 && stored.indexOf('#') < 0) return;
+        }
+        throw AttachmentObjectScope.bindingDenied();
     }
 
     // ==================== 工序 / 设备 SOP ====================
@@ -425,7 +467,7 @@ public class AttachmentServiceImpl implements AttachmentService {
 
             // 1. 下载原图 bytes
             byte[] srcBytes;
-            try (InputStream in = new URL(a.getFileUrl()).openStream();
+            try (InputStream in = URI.create(generateDownloadUrl(a)).toURL().openStream();
                  ByteArrayOutputStream out = new ByteArrayOutputStream()) {
                 in.transferTo(out);
                 srcBytes = out.toByteArray();
@@ -434,7 +476,7 @@ public class AttachmentServiceImpl implements AttachmentService {
             // 2. 用 BufferedImage resize
             BufferedImage src = ImageIO.read(new ByteArrayInputStream(srcBytes));
             if (src == null) {
-                log.warn("缩略图: ImageIO 无法解析 {} (可能格式不支持)", a.getFileUrl());
+                log.warn("缩略图: ImageIO 无法解析附件 id={}", a.getId());
                 return;
             }
             int w = src.getWidth(), h = src.getHeight();
@@ -469,7 +511,7 @@ public class AttachmentServiceImpl implements AttachmentService {
             attachmentRepository.save(a);
             log.info("缩略图生成: id={} {}x{} -> {}", attachmentId, tw, th, thumbUrl);
         } catch (Exception e) {
-            log.warn("缩略图生成失败 id={}: {}", attachmentId, e.getMessage());
+            log.warn("缩略图生成失败 id={}: {}", attachmentId, e.getClass().getSimpleName());
         }
     }
 
@@ -514,6 +556,14 @@ public class AttachmentServiceImpl implements AttachmentService {
     @Override
     public String generateUploadUrl(String factoryId, String fileName, String fileType) {
         return signUploadObject(factoryId, buildObjectKey(factoryId, fileName), fileType);
+    }
+
+    @Override
+    public UploadUrlResponse generateScopedUploadUrl(
+            String factoryId, String fileName, String fileType, AttachmentObjectScope scope) {
+        String genericKey = buildObjectKey(factoryId, fileName);
+        String suffix = genericKey.substring((factoryId + "/attachments/").length());
+        return signUploadObjectResponse(factoryId, factoryId + "/" + scope.directory() + "/" + suffix, fileType, false);
     }
 
     @Override
@@ -567,12 +617,26 @@ public class AttachmentServiceImpl implements AttachmentService {
 
     @Override
     public String generateDownloadUrl(String factoryId, String id) {
-        Attachment a = getById(factoryId, id);
-        String signed = ossService.generatePresignedUrl(a.getFileUrl(), DOWNLOAD_URL_TTL_SECONDS);
-        if (signed == null) {
-            throw new BusinessException(503, "下载 URL 生成失败 — OSS 不可用");
+        return generateDownloadUrl(getById(factoryId, id));
+    }
+
+    @Override
+    public String generateDownloadUrl(Attachment attachment) {
+        String factoryId = attachment.getFactoryId();
+        if (AttachmentPermissionResolver.isSopType(attachment.getEntityType())) {
+            String prefix = sopObjectPrefix(factoryId, attachment.getEntityType(), attachment.getEntityId());
+            return ossService.signBusinessRead(factoryId, attachment.getFileUrl(),
+                    prefix.substring(factoryId.length() + 1, prefix.length() - 1));
         }
-        return signed;
+        List<String> scope = new ArrayList<>();
+        scope.add("attachments"); // Previously registered generic object.
+        if (attachment.getEntityId() != null && !attachment.getEntityId().isBlank()) {
+            scope.add(AttachmentObjectScope.recordDirectory(attachment.getEntityType(), attachment.getEntityId()));
+        }
+        if (attachment.getUploadedBy() != null) {
+            scope.add(AttachmentObjectScope.ownerDirectory(attachment.getUploadedBy()));
+        }
+        return ossService.signBusinessRead(factoryId, attachment.getFileUrl(), scope.toArray(String[]::new));
     }
 
     // ==================== delete / update ====================

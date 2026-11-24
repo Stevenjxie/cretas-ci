@@ -276,16 +276,20 @@ public class DashScopeVisionClient {
             okhttp3.Request req = new okhttp3.Request.Builder().url(imageUrl).build();
             try (okhttp3.Response resp = httpClient.newCall(req).execute()) {
                 if (!resp.isSuccessful() || resp.body() == null) {
-                    throw new RuntimeException("无法下载图片: " + imageUrl + " (HTTP " + resp.code() + ")");
+                    throw new RuntimeException("无法下载图片 (HTTP " + resp.code() + ")");
                 }
                 byte[] imageBytes = resp.body().bytes();
                 String contentType = resp.header("Content-Type", "image/jpeg");
-                return delegate.visionChat(imageBytes, contentType, prompt);
+                return analyzeImage(imageBytes, contentType, prompt);
             }
         } catch (Exception e) {
-            log.error("图片分析失败: {}", imageUrl, e);
-            throw new RuntimeException("analyzeImage 失败: " + e.getMessage(), e);
+            log.error("图片分析失败: {}", e.getClass().getSimpleName());
+            throw new RuntimeException("图片分析失败");
         }
+    }
+
+    public String analyzeImage(byte[] imageBytes, String contentType, String prompt) {
+        return delegate.visionChat(imageBytes, contentType, prompt);
     }
 
     // ==================== 摄像头告警图片分析 ====================

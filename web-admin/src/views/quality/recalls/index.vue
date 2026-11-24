@@ -8,6 +8,8 @@ import { Refresh, Search } from '@element-plus/icons-vue';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
 import { get } from '@/api/request';
+import { getBusinessFileUrl } from '@/api/attachment';
+import PrivateFilePreview from '@/components/attachment/PrivateFilePreview.vue';
 import {
   acknowledgeFactoryRecallShipment,
   closeFactoryRecall,
@@ -58,6 +60,17 @@ const selectedRecallId = ref('');
 const detail = ref<ScopedDetail | null>(null);
 const recallClosed = computed(() => detail.value?.status === 'COMPLETED' || detail.value?.status === 'CLOSED');
 const { t } = useI18n();
+const reportPreview = ref<InstanceType<typeof PrivateFilePreview>>();
+const canDownloadReport = computed(() =>
+  ['factory_super_admin', 'permission_admin'].includes(authStore.currentRole)
+  && (detail.value?.status === 'REPORTED' || recallClosed.value));
+
+function openRegulatoryReport() {
+  const id = detail.value?.id;
+  if (!factoryId.value || id == null) return;
+  const path = `/${encodeURIComponent(factoryId.value)}/quality-recalls/${encodeURIComponent(String(id))}/regulatory-report/download-url`;
+  void reportPreview.value?.open('PDF', 'document', () => getBusinessFileUrl(path));
+}
 const traceTransfer = computed(() => preview.value?.trace?.transfer);
 const hasTransferCounts = computed(() => {
   const transfer = traceTransfer.value;
@@ -758,11 +771,13 @@ onActivated(() => {
         </el-card>
 
         <el-card v-if="detail" shadow="never" class="detail-card">
+          <PrivateFilePreview ref="reportPreview" />
           <template #header>
             <div class="detail-header">
               <span class="section-title">召回处理</span>
               <el-tag v-if="detail.scopeIncomplete" type="warning" effect="plain">{{ t('quality.recall.partialScopeLabel') }}</el-tag>
               <el-tag :type="statusType(detail.status)">{{ statusText(detail.status) }}</el-tag>
+              <el-button v-if="canDownloadReport" link type="primary" @click="openRegulatoryReport">PDF</el-button>
             </div>
           </template>
           <el-steps :active="detail.status === 'COMPLETED' || detail.status === 'CLOSED' ? 3 : 1" finish-status="success" simple>

@@ -232,6 +232,19 @@ public class ProductTypeController {
         return ApiResponse.success(result);
     }
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.service.OssService ossService;
+
+    @GetMapping("/{id}/image/download-url")
+    public org.springframework.http.ResponseEntity<ApiResponse<Map<String, String>>> productImageDownloadUrl(
+            @PathVariable String factoryId, @PathVariable String id) {
+        String stored = productTypeService.getProductTypeById(factoryId, id).getImageUrl();
+        String url = ossService.signBusinessRead(factoryId, stored, "images/product-images");
+        return org.springframework.http.ResponseEntity.ok()
+                .cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(ApiResponse.success(Map.of("url", url)));
+    }
+
     @GetMapping("/{id}/packaging-specs")
     @Operation(summary = "获取 SKU 多包装规格")
     public ApiResponse<List<ProductPackagingSpecDTO>> getPackagingSpecs(

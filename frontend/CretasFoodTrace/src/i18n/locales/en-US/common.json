@@ -52,6 +52,10 @@
     "pause": "Pause",
     "resume": "Resume"
   },
+  "attachment": {
+    "video": "Video",
+    "openFailed": "Unable to open the attachment. Please try again."
+  },
   "status": {
     "loading": "Loading...",
     "saving": "Saving...",

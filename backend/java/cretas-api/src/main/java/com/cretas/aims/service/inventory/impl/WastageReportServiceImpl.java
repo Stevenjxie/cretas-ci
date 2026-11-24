@@ -107,6 +107,7 @@ public class WastageReportServiceImpl implements WastageReportService {
     public WastageReportDTO create(String factoryId, CreateWastageReportRequest req, Long userId) {
         // 照片强制校验（fool-proof Rule 3）
         validatePhotos(req.getPhotoUrls(), "创建");
+        validateProofOwners(factoryId, userId, req.getPhotoUrls());
 
         // 数量校验
         if (req.getWastageQty() == null || req.getWastageQty().compareTo(BigDecimal.ZERO) <= 0) {
@@ -443,6 +444,25 @@ public class WastageReportServiceImpl implements WastageReportService {
      * 校验 photoUrls JSON 数组至少1张（fool-proof Rule 3 + 客户硬性要求）。
      * 格式: "[\"url1\", \"url2\"]"（JSON 数组字符串）
      */
+    private void validateProofOwners(String factoryId, Long userId, String photoUrls) {
+        var purpose = com.cretas.aims.service.attachment.AttachmentObjectScope.Purpose.WASTAGE;
+        try {
+            var values = new com.fasterxml.jackson.databind.ObjectMapper().readTree(photoUrls);
+            if (values != null && values.isArray()) {
+                values.forEach(value -> {
+                    com.cretas.aims.service.attachment.AttachmentObjectScope.requireProofOwner(
+                            factoryId, purpose, userId, value.textValue());
+                    com.cretas.aims.service.attachment.AttachmentObjectScope.requireUploadedFileOwner(
+                            factoryId, "wastage-evidence", userId, value.textValue());
+                });
+            }
+        } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
+            com.cretas.aims.service.attachment.AttachmentObjectScope.requireProofOwner(factoryId, purpose, userId, photoUrls);
+            com.cretas.aims.service.attachment.AttachmentObjectScope.requireUploadedFileOwner(
+                    factoryId, "wastage-evidence", userId, photoUrls);
+        }
+    }
+
     private void validatePhotos(String photoUrls, String action) {
         if (photoUrls == null || photoUrls.isBlank()) {
             throw new BusinessException(422,

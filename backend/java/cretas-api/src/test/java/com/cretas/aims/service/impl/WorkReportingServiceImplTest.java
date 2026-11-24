@@ -90,6 +90,39 @@ class WorkReportingServiceImplTest {
     }
 
     @Test
+    void submitRejectsEvidenceUploadedByAnotherWorkerBeforeSaving() {
+        var request = validRequest();
+        request.setBatchId(null);
+        request.setPhotos(java.util.List.of(FACTORY_ID + "/images/yield-evidence/uploader/"
+                + (WORKER_ID + 1) + "/2026/11/24/evidence.jpg"));
+        lenient().when(reportRepository.save(any())).thenAnswer(call -> call.getArgument(0));
+
+        var denied = assertThrows(BusinessException.class, () -> service.submitReport(FACTORY_ID, WORKER_ID, request));
+
+        assertEquals("OSS_BINDING_DENIED", denied.getErrorCode());
+        verify(reportRepository, never()).save(any());
+    }
+
+    @Test
+    void updateRejectsUnboundEvidenceUploadedByAnotherWorker() {
+        var report = ProductionReport.builder().id(21L).factoryId(FACTORY_ID)
+                .status(ProductionReport.Status.SUBMITTED).build();
+        String existing = FACTORY_ID + "/images/yield-evidence/uploader/22/2026/11/24/existing.jpg";
+        report.setPhotos(java.util.List.of(existing));
+        when(reportRepository.findById(21L)).thenReturn(java.util.Optional.of(report));
+        lenient().when(reportRepository.save(any())).thenReturn(report);
+        var request = new WorkReportSubmitRequest();
+        request.setPhotos(java.util.List.of(existing, FACTORY_ID
+                + "/images/yield-evidence/uploader/22/2026/11/24/unbound.jpg"));
+
+        var denied = assertThrows(BusinessException.class, () -> service.updateReport(FACTORY_ID, 21L, request));
+
+        assertEquals("OSS_BINDING_DENIED", denied.getErrorCode());
+        assertEquals(java.util.List.of(existing), report.getPhotos());
+        verify(reportRepository, never()).save(any());
+    }
+
+    @Test
     @DisplayName("手动结单使用同厂悲观锁批次读取")
     void manualCompleteBatch_usesFactoryScopedPessimisticLookup() {
         ProductionBatch batch = ProductionBatch.builder()

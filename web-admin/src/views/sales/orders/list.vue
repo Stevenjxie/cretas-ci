@@ -21,6 +21,8 @@ import { usePermissionStore } from '@/store/modules/permission';
 import { PAYABLE_STATUSES } from './salesOrderBillableStatus';
 import { useBusinessMode } from '@/composables/useBusinessMode';
 import { get, post, put, del } from '@/api/request';
+import { getBusinessFileUrl } from '@/api/attachment';
+import PrivateFilePreview from '@/components/attachment/PrivateFilePreview.vue';
 
 import { showSingletonNotification } from '@/utils/singletonNotification';
 import { Plus } from '@element-plus/icons-vue';
@@ -2085,6 +2087,14 @@ async function handleBatchDelete(): Promise<void> {
 }
 
 const editingOrderId = ref<string | null>(null);
+const contractPreview = ref<InstanceType<typeof PrivateFilePreview>>();
+
+function openContract() {
+  if (!factoryId.value || !editingOrderId.value) return;
+  const path = `/${encodeURIComponent(factoryId.value)}/sales/orders/${encodeURIComponent(editingOrderId.value)}/contract/download-url`;
+  void contractPreview.value?.open(form.value.contractFileName || t('common.attachmentlist.previewOpen'),
+    'document', () => getBusinessFileUrl(path));
+}
 const createOptionsLoading = ref(false);
 
 async function handleEdit(row: TableRow) {
@@ -2566,6 +2576,7 @@ function handleMergePurchase() {
 
   <CanvasAwareWrapper module-code="sales_order">
   <div class="page-wrapper">
+    <PrivateFilePreview ref="contractPreview" />
     <!-- U-NAV-1 业务流程图导航 (Sprint 2 Track G) -->
     <WorkflowBar
       :nodes="workflowStats?.nodes ?? []"
@@ -3124,6 +3135,9 @@ function handleMergePurchase() {
           <!-- P1-7 合同附件上传 (v1 §2.4.3, 客户 2257s) -->
           <div v-if="form.contractFileUrl" style="display:flex;gap:8px;align-items:center">
             <UBadge variant="soft" color="success" size="sm">{{ t('sales.orders_list.text_20c4f069405e') }} {{ form.contractFileName }}</UBadge>
+            <el-button v-if="editingOrderId" link type="primary" @click="openContract">
+              {{ t('common.attachmentlist.previewOpen') }}
+            </el-button>
             <UButton size="sm" color="error" variant="link" @click="clearContract">{{ t('sales.orders_list.action_6135d4159e89') }}</UButton>
           </div>
           <el-upload

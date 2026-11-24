@@ -42,6 +42,9 @@ import com.cretas.aims.exception.BusinessException;
 @Tag(name = "生产报工管理")
 public class WorkReportingController {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.service.OssEvidencePreview evidencePreview;
+
     private final WorkReportingServiceImpl workReportingService;
     private final FormTemplateRepository formTemplateRepository;
     private final BatchWorkSessionRepository batchWorkSessionRepository;
@@ -77,6 +80,7 @@ public class WorkReportingController {
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int size) {
         Page<WorkReportResponse> result = workReportingService.getReports(factoryId, type, startDate, endDate, page, size);
+        if (evidencePreview != null) evidencePreview.decorateReports(factoryId, result.getContent());
         return ApiResponse.success(result);
     }
 
@@ -87,7 +91,7 @@ public class WorkReportingController {
             @PathVariable String factoryId,
             @PathVariable Long id) {
         WorkReportResponse result = workReportingService.getReport(factoryId, id);
-        return ApiResponse.success(result);
+        return ApiResponse.success(evidencePreview == null ? result : evidencePreview.decorateReport(factoryId, result));
     }
 
     @PutMapping("/reports/{id}")
@@ -158,6 +162,7 @@ public class WorkReportingController {
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int size) {
         Page<WorkReportResponse> result = workReportingService.getPendingReports(factoryId, page, size);
+        if (evidencePreview != null) evidencePreview.decorateReports(factoryId, result.getContent());
         return ApiResponse.success(result);
     }
 

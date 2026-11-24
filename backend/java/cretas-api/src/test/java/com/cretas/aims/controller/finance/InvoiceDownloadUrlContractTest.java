@@ -34,16 +34,32 @@ class InvoiceDownloadUrlContractTest {
         when(orders.findById("SO-1")).thenReturn(Optional.of(order));
     }
     @Test void signsStoredPdfAfterSourceOrderAuthorizationAndDisablesCaching() throws Exception {
-        when(oss.generatePresignedUrl(invoice.getInvoicePdfUrl(), 300)).thenReturn("https://example.invalid/fresh.pdf");
+        when(oss.signBusinessRead("TEST-A", invoice.getInvoicePdfUrl(), "files/invoices", "images/invoices"))
+                .thenReturn("https://example.invalid/fresh.pdf");
         var response = controller.downloadUrl("TEST-A", "INV-1");
         assertThat(response.getStatusCode().value()).isEqualTo(200);
         assertThat(response.getHeaders().getCacheControl()).isEqualTo("no-store");
         assertThat(response.getBody()).isEqualTo(java.util.Map.of("success", true, "data", java.util.Map.of("url", "https://example.invalid/fresh.pdf")));
         var sequence = inOrder(scope, oss);
         sequence.verify(scope).assertCanAccess("TEST-A", 7L);
-        sequence.verify(oss).generatePresignedUrl(invoice.getInvoicePdfUrl(), 300);
+        sequence.verify(oss).signBusinessRead("TEST-A", invoice.getInvoicePdfUrl(), "files/invoices", "images/invoices");
         assertThat(InvoiceController.class.getMethod("downloadUrl", String.class, String.class)
                 .getAnnotation(RequirePermission.class).value()).containsExactly("finance:read_write", "finance:read", "sales:read_write", "sales:read");
+    }
+    @Test void imagePreviouslyUploadedForInvoiceCanBeDownloaded() throws Exception {
+        String key = "TEST-A/images/invoices/2026/11/24/scan.jpg";
+        invoice.setInvoicePdfUrl("https://cretas-media-a.oss-cn-shanghai.aliyuncs.com/" + key);
+        var sdk = mock(com.aliyun.oss.OSS.class);
+        var config = new com.cretas.aims.config.OssConfig();
+        config.setMediaBucket("cretas-media-a");
+        var signer = new com.cretas.aims.service.impl.OssServiceImpl(sdk, config);
+        var realController = new InvoiceController(invoices, mock(InvoiceRecordRepository.class), scope, signer, orders);
+        var signed = java.net.URI.create(invoice.getInvoicePdfUrl() + "?test-signature=fresh").toURL();
+        when(sdk.generatePresignedUrl(eq("cretas-media-a"), eq(key), any(java.util.Date.class))).thenReturn(signed);
+
+        assertThat(realController.downloadUrl("TEST-A", "INV-1").getBody())
+                .isEqualTo(java.util.Map.of("success", true, "data", java.util.Map.of("url", signed.toString())));
+        verify(scope).assertCanAccess("TEST-A", 7L);
     }
     @Test void rejectsInvoiceOutsideFactoryBeforeSigning() {
         when(invoices.getInvoice("TEST-A", "INV-1")).thenThrow(new IllegalArgumentException("not found"));
@@ -81,6 +97,12 @@ class InvoiceDownloadUrlContractTest {
         assertThatThrownBy(() -> controller.downloadUrl("TEST-A", "INV-1")).isInstanceOf(BusinessException.class);
         verifyNoInteractions(oss);
         invoice.setInvoicePdfUrl("https://example.invalid/stored.pdf");
-        assertThatThrownBy(() -> controller.downloadUrl("TEST-A", "INV-1")).isInstanceOf(BusinessException.class).hasMessageContaining("生成失败");
+        when(oss.signBusinessRead("TEST-A", invoice.getInvoicePdfUrl(), "files/invoices", "images/invoices"))
+                .thenThrow(new BusinessException(503, "附件暂时打不开").withCode("OSS_READ_UNAVAILABLE"));
+        assertThatThrownBy(() -> controller.downloadUrl("TEST-A", "INV-1"))
+                .isInstanceOfSatisfying(BusinessException.class, error -> {
+                    assertThat(error.getCode()).isEqualTo(503);
+                    assertThat(error.getErrorCode()).isEqualTo("OSS_READ_UNAVAILABLE");
+                });
     }
 }

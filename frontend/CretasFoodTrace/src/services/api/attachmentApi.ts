@@ -8,6 +8,7 @@
 import { apiClient } from './apiClient';
 import { getCurrentFactoryId } from '../../utils/factoryIdHelper';
 import { sha256 } from 'js-sha256';
+import { getBusinessFileUrl } from './privateFileApi';
 
 const readBlobAsArrayBuffer = (blob: Blob): Promise<ArrayBuffer> =>
   new Promise((resolve, reject) => {
@@ -165,17 +166,13 @@ class AttachmentApi {
    * 对应 GET /attachments/{id}/download-url, 返回 { url }.
    */
   async getSignedDownloadUrl(id: string, factoryId?: string): Promise<string> {
-    const r = await apiClient.get<{ data?: { url?: string } }>(
-      `${this.base(factoryId)}/${encodeURIComponent(id)}/download-url`
-    );
-    const url = r.data?.url;
-    if (!url) throw new Error('没有拿到文件地址');
-    return url;
+    return getBusinessFileUrl(`${this.base(factoryId)}/${encodeURIComponent(id)}/download-url`);
   }
 
   /** 4. 取 OSS pre-signed PUT URL — 5min. 返 { uploadUrl, fileUrl }. */
   async getUploadUrl(fileName: string, fileType: string, factoryId?: string,
-                     target?: { entityType: AttachmentEntityType; entityId: string; fileSize?: number }): Promise<UploadUrlResponse> {
+                     target?: { entityType: AttachmentEntityType; entityId: string; fileSize?: number }
+                       | { purpose: 'WASTAGE' }): Promise<UploadUrlResponse> {
     const r = await apiClient.post<{ data: UploadUrlResponse }>(
       `${this.base(factoryId)}/upload-url`,
       target ? { fileName, fileType, ...target } : { fileName, fileType }
@@ -187,8 +184,9 @@ class AttachmentApi {
   async uploadToOss(
     file: { uri: string; name: string; type: string },
     factoryId?: string,
+    purpose?: 'WASTAGE',
   ): Promise<string> {
-    const response = await this.getUploadUrl(file.name, file.type, factoryId);
+    const response = await this.getUploadUrl(file.name, file.type, factoryId, purpose ? { purpose } : undefined);
     const { uploadUrl, fileUrl, requiredHeaders = {} } = response;
     const blob = await (await fetch(file.uri)).blob();
     const putRes = await fetch(uploadUrl, {
@@ -243,9 +241,7 @@ class AttachmentApi {
   ): Promise<Attachment> {
     const response = await this.getUploadUrl(
       file.name, file.type, factoryId,
-      entityType === 'WORK_PROCESS' || entityType === 'EQUIPMENT'
-        ? { entityType, entityId, fileSize: file.size }
-        : undefined,
+      { entityType, entityId, fileSize: file.size > 0 ? file.size : undefined },
     );
     const { uploadUrl, fileUrl, requiredHeaders = {} } = response;
 

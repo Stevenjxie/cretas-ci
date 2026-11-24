@@ -2,9 +2,13 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import ElementPlus, { ElImage } from 'element-plus';
 import DeliverySignatureReceipt from '../DeliverySignatureReceipt.vue';
-import { listAttachments, getAttachmentDownloadUrl, type Attachment } from '@/api/attachment';
+import { listAttachments, getAttachmentDownloadUrl, getBusinessFileUrl, type Attachment } from '@/api/attachment';
 
-vi.mock('@/api/attachment', () => ({ listAttachments: vi.fn(), getAttachmentDownloadUrl: vi.fn() }));
+vi.mock('@/api/attachment', () => ({
+  listAttachments: vi.fn(),
+  getAttachmentDownloadUrl: vi.fn(),
+  getBusinessFileUrl: vi.fn(),
+}));
 const props = { factoryId: 'TEST-A', deliveryId: 'S1', photoUrls: ['https://example.invalid/stored.png'],
   signedByName: '验收签收员', signedAt: '2026-10-18T09:45:37', remark: '测试凭证' };
 const attachment: Attachment = { id: 'A1', factoryId: 'TEST-A', entityType: 'SHIPMENT', entityId: 'S1',
@@ -61,6 +65,19 @@ describe('已保存签收凭证只读查看', () => {
     const wrapper = open({ photoUrls: [] }); await flushPromises();
     expect(wrapper.text()).toContain('尚未保存签收照片');
     expect(listAttachments).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it('gets a legacy standalone photo by shipment and stored photo number', async () => {
+    vi.mocked(listAttachments).mockResolvedValue({ success: true, data: [] });
+    vi.mocked(getBusinessFileUrl).mockResolvedValue('https://example.invalid/fresh.png?sig=standalone');
+    const warehouseUrl = 'https://cretas-media-a.oss-cn-shanghai.aliyuncs.com/TEST-A/images/signatures/proof.png';
+    const wrapper = open({ photoUrls: [warehouseUrl] });
+    await flushPromises();
+    expect(getBusinessFileUrl).toHaveBeenCalledWith('/TEST-A/sales/deliveries/S1/signature-photos/0/download-url');
+    expect(getAttachmentDownloadUrl).not.toHaveBeenCalled();
+    expect(wrapper.findComponent(ElImage).props('src')).toBe('https://example.invalid/fresh.png?sig=standalone');
+    expect(wrapper.html()).not.toContain(warehouseUrl);
     wrapper.unmount();
   });
 });

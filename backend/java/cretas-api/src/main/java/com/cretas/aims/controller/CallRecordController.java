@@ -59,6 +59,8 @@ import java.util.Map;
 public class CallRecordController {
 
     private final CallRecordService service;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.security.AttachmentRecordReadAccess attachmentRecordReadAccess;
 
     /** GET — paginated list (newest first). */
     @GetMapping
@@ -89,11 +91,26 @@ public class CallRecordController {
             @PathVariable String customerId,
             @PathVariable Long id
     ) {
-        CallRecord r = service.get(factoryId, id);
-        if (!customerId.equals(r.getCustomerId())) {
+        CallRecord r = getCustomerRecord(factoryId, customerId, id);
+        return ResponseEntity.ok(Map.of("success", true, "data", r));
+    }
+
+    @GetMapping("/{id}/audio/download-url")
+    @RequirePermission("sales:view")
+    public ResponseEntity<Map<String, Object>> audioDownloadUrl(
+            @PathVariable String factoryId, @PathVariable String customerId, @PathVariable Long id) {
+        attachmentRecordReadAccess.requireCustomer(factoryId, customerId);
+        CallRecord record = getCustomerRecord(factoryId, customerId, id);
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(Map.of("success", true, "data", Map.of("url", service.signAudio(record))));
+    }
+
+    private CallRecord getCustomerRecord(String factoryId, String customerId, Long id) {
+        CallRecord record = service.get(factoryId, id);
+        if (!customerId.equals(record.getCustomerId())) {
             throw new BusinessException(403, "记录不属于此客户");
         }
-        return ResponseEntity.ok(Map.of("success", true, "data", r));
+        return record;
     }
 
     /**

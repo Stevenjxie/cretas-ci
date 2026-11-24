@@ -9,7 +9,8 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { Plus, Search, Refresh, Check, Close } from '@element-plus/icons-vue';
 import { formatAmount, formatDateTimeCell } from '@/utils/tableFormatters';
 import type { TableRow } from '@/types/api';
-import { getUploadUrl, putFileWithProgress } from '@/api/attachment';
+import { getBusinessFileUrl, getUploadUrl, isOssStorageReference, putFileWithProgress } from '@/api/attachment';
+import PrivateFilePreview from '@/components/attachment/PrivateFilePreview.vue';
 import { getFactoryRecall, type FactoryRecallDetail } from '@/api/factoryRecall';
 import {
   getApplicantName,
@@ -571,6 +572,17 @@ function getStatusText(status: string) {
 // ==================== View ====================
 const viewDialogVisible = ref(false);
 const viewRecord = ref<TableRow | null>(null);
+const photoPreview = ref<InstanceType<typeof PrivateFilePreview>>();
+
+function evidenceEntries(value: unknown) {
+  return typeof value === 'string' ? value.split(',').map(item => item.trim()) : [];
+}
+
+function openDisposalPhoto(id: string, source: 'CONFIRMATION' | 'EVIDENCE', index: number) {
+  if (!factoryId.value) return;
+  const route = `/${encodeURIComponent(factoryId.value)}/disposal-records/${encodeURIComponent(id)}/evidence/${source}/${index}/download-url`;
+  void photoPreview.value?.open(t('common.attachmentlist.photo'), 'image', () => getBusinessFileUrl(route));
+}
 
 function handleView(row: TableRow) {
   viewRecord.value = row;
@@ -610,7 +622,7 @@ async function uploadPhotoInto(event: Event, field: 'evidenceImages' | 'customer
   evidenceUploading.value = true;
   evidenceProgress.value = 0;
   try {
-    const response = await getUploadUrl(file.name, file.type, factoryId.value);
+    const response = await getUploadUrl(file.name, file.type, factoryId.value, { purpose: 'DISPOSAL', fileSize: file.size });
     await putFileWithProgress(response.data.uploadUrl, file, (progress) => {
       evidenceProgress.value = progress;
     });
@@ -651,6 +663,7 @@ function getDisposalReason(row: TableRow): string {
 
 <template>
   <div class="page-wrapper">
+    <PrivateFilePreview ref="photoPreview" />
     <el-card class="page-card" shadow="never">
       <template #header>
         <div class="card-header">
@@ -795,11 +808,23 @@ function getDisposalReason(row: TableRow): string {
         <el-descriptions-item label="审批时间">{{ formatDateTimeCell(null, null, viewRecord.approvedAt || viewRecord.approvalDate) }}</el-descriptions-item>
         <el-descriptions-item v-if="viewRecord.customerConfirmedBy" label="客户确认">
           {{ viewRecord.customerConfirmedBy }} · {{ viewRecord.customerConfirmedAt || '-' }}
-          <div style="word-break:break-all;font-size:12px;color:#909399">{{ viewRecord.customerConfirmationEvidence }}</div>
+          <div v-for="(value, index) in evidenceEntries(viewRecord.customerConfirmationEvidence)" :key="index">
+            <el-button v-if="isOssStorageReference(value, factoryId)" link type="primary"
+              @click="openDisposalPhoto(String(viewRecord.id), 'CONFIRMATION', index)">
+              {{ t('common.attachmentlist.photo') }} {{ index + 1 }}
+            </el-button>
+            <span v-else>{{ value }}</span>
+          </div>
         </el-descriptions-item>
         <el-descriptions-item label="证据图片">
           <template v-if="viewRecord.evidenceImages">
-            <div style="word-break:break-all">{{ viewRecord.evidenceImages }}</div>
+            <div v-for="(value, index) in evidenceEntries(viewRecord.evidenceImages)" :key="index">
+              <el-button v-if="isOssStorageReference(value, factoryId)" link type="primary"
+                @click="openDisposalPhoto(String(viewRecord.id), 'EVIDENCE', index)">
+                {{ t('common.attachmentlist.photo') }} {{ index + 1 }}
+              </el-button>
+              <span v-else>{{ value }}</span>
+            </div>
           </template>
           <span v-else>-</span>
         </el-descriptions-item>

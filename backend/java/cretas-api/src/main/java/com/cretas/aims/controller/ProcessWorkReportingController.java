@@ -34,6 +34,9 @@ import java.util.Map;
 @RequireModule("production_report")
 public class ProcessWorkReportingController {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.service.OssEvidencePreview evidencePreview;
+
     private final ProcessWorkReportingService service;
 
     @GetMapping("/pending-approval")
@@ -44,7 +47,11 @@ public class ProcessWorkReportingController {
             @RequestParam(defaultValue = "1") Integer page,
             @RequestParam(defaultValue = "20") Integer size) {
         Pageable pageable = PageRequest.of(Math.max(0, page - 1), size, Sort.by(Sort.Direction.ASC, "createdAt"));
-        return ApiResponse.success(service.getPendingApprovals(factoryId, pageable));
+        var result = service.getPendingApprovals(factoryId, pageable);
+        if (evidencePreview != null && result != null && result.getContent() != null) {
+            result.setContent(evidencePreview.decorateApprovalRows(factoryId, result.getContent()));
+        }
+        return ApiResponse.success(result);
     }
 
     @RequirePermission({"production:read_write"})
@@ -98,7 +105,9 @@ public class ProcessWorkReportingController {
             java.time.LocalDate endDate,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int size) {
-        return ApiResponse.success(service.listReports(factoryId, type, startDate, endDate, page, size));
+        var results = service.listReports(factoryId, type, startDate, endDate, page, size);
+        if (evidencePreview != null) evidencePreview.decorateReports(factoryId, results.getContent());
+        return ApiResponse.success(results);
     }
 
     @GetMapping("/reports/{id}")
@@ -106,7 +115,8 @@ public class ProcessWorkReportingController {
     @RequirePermission("work_report:read")
     public ApiResponse<com.cretas.aims.dto.WorkReportResponse> getReportDetail(
             @PathVariable String factoryId, @PathVariable Long id) {
-        return ApiResponse.success(service.getReportDetail(factoryId, id));
+        var report = service.getReportDetail(factoryId, id);
+        return ApiResponse.success(evidencePreview == null ? report : evidencePreview.decorateReport(factoryId, report));
     }
 
     /**

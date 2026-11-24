@@ -155,19 +155,23 @@ public class SopController {
                 .uploadedAt(LocalDateTime.now())
                 .uploadedBy(userId)
                 .build();
+        try {
+            response.setDisplayUrl(ossService.signBusinessRead(factoryId, fileUrl, "files/sop", "images/sop"));
+        } catch (BusinessException failure) {
+            response.setDisplayError(failure.getMessage());
+        }
 
         // 8. 如果 autoAnalyze=true 且有 skuCode，直接调用分析
         if (Boolean.TRUE.equals(autoAnalyze) && StringUtils.hasText(skuCode)) {
             try {
-                log.info("触发自动分析: factoryId={}, fileUrl={}, skuCode={}", factoryId, fileUrl, skuCode);
-                Map<String, Object> analysisResultMap = sopAgentOrchestrator.analyzeSopAndUpdateComplexity(
-                        factoryId, fileUrl, skuCode);
+                log.info("触发自动分析: factoryId={}, sopId={}, skuCode={}", factoryId, sopId, skuCode);
+                Map<String, Object> analysisResultMap = sopAgentOrchestrator.analyzeUploadedSop(event);
                 response.setAnalysisResultMap(analysisResultMap);
                 // 同时转换为 SopAnalysisResult 对象
                 response.setAnalysisResult(convertToAnalysisResult(analysisResultMap, fileUrl, skuCode));
-                log.info("自动分析完成: {}", analysisResultMap);
+                log.info("自动分析结束: sopId={}, success={}", sopId, Boolean.TRUE.equals(analysisResultMap.get("success")));
             } catch (Exception e) {
-                log.error("自动分析失败: {}", e.getMessage(), e);
+                log.error("自动分析失败: sopId={}, error={}", sopId, e.getClass().getSimpleName());
                 // 分析失败不影响上传结果，只记录日志
                 response.setAnalysisResultMap(Map.of(
                         "success", false,
@@ -203,7 +207,7 @@ public class SopController {
         String fileUrl = requestBody.get("fileUrl");
         String skuCode = requestBody.get("skuCode");
 
-        log.info("手动触发SOP分析: factoryId={}, fileUrl={}, skuCode={}", factoryId, fileUrl, skuCode);
+        log.info("手动触发SOP分析: factoryId={}, skuCode={}", factoryId, skuCode);
 
         // 参数校验
         if (!StringUtils.hasText(fileUrl)) {

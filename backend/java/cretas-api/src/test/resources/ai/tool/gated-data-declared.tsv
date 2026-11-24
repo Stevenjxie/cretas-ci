@@ -131,7 +131,7 @@ rd_sample_create	CODES	rd:read_write
 recall_loss_estimate	ROLES	factory_super_admin,permission_admin
 receive_confirm_create	CODES	inventory:write,warehouse:read_write
 receive_with_limit	CODES	inventory:write,warehouse:read_write
-regulatory_report_generate	ROLES	factory_super_admin,permission_admin
+regulatory_report_generate	CODES	quality:read,quality:read_write	REQ_ROLES:factory_super_admin,permission_admin
 reminder_query_mine	CODES	finance:read,finance:read_write,sales:read,sales:read_write,system:read_write
 report_ai_quality	CODES	dashboard:read,dashboard:read_write,finance:read,finance:read_write,inventory:read,inventory:read_write,procurement:price:view,production:read,production:read_write,quality:read,quality:read_write,warehouse:read,warehouse:read_write
 report_anomaly	CODES	finance:read,finance:read_write,procurement:price:view

@@ -53,6 +53,8 @@ import {
   OutputOptionItem,
   SemiFinishedInventoryItem,
 } from '../../services/api/yieldReportApi';
+import { getBusinessMediaLink } from '../../services/api/privateFileApi';
+import { useTranslation } from 'react-i18next';
 import { processingApiClient } from '../../services/api/processingApiClient';
 import { isTaskClaimableBy } from '../../utils/operatorAssignedProcess';
 import {
@@ -580,6 +582,25 @@ function validateEvidenceVideo(asset: ImagePicker.ImagePickerAsset): boolean {
     return false;
   }
   return true;
+}
+
+function StoredEvidence({ stored, links }: { stored: string; links: BatchYieldDTO['photoDisplay'] }) {
+  const { t } = useTranslation('common');
+  const [failedUrl, setFailedUrl] = useState<string>();
+  const link = getBusinessMediaLink(stored, links);
+  if (!link.url || failedUrl === link.url) {
+    return <Text>{link.error ?? t('attachment.openFailed')}</Text>;
+  }
+  if (isEvidenceVideoUrl(stored)) {
+    return (
+      <View style={[styles.thumbReadonly, styles.videoThumb]}>
+        <Text style={styles.videoThumbIcon}>▶</Text>
+        <Text style={styles.videoThumbText}>{t('attachment.video')}</Text>
+      </View>
+    );
+  }
+  const url = link.url;
+  return <Image source={{ uri: url }} style={styles.thumbReadonly} onError={() => setFailedUrl(url)} />;
 }
 
 const YieldStepReportScreen: React.FC = () => {
@@ -2890,14 +2911,7 @@ const YieldStepReportScreen: React.FC = () => {
       {Array.isArray(inputPhotosShown) && inputPhotosShown.length > 0 ? (
         <View style={styles.thumbRow}>
           {inputPhotosShown.map((url: string, i: number) => (
-            isEvidenceVideoUrl(url) ? (
-              <View key={`in-${i}`} style={[styles.thumbReadonly, styles.videoThumb]}>
-                <Text style={styles.videoThumbIcon}>▶</Text>
-                <Text style={styles.videoThumbText}>视频</Text>
-              </View>
-            ) : (
-              <Image key={`in-${i}`} source={{ uri: url }} style={styles.thumbReadonly} />
-            )
+            <StoredEvidence key={`in-${i}`} stored={url} links={yieldData?.photoDisplay} />
           ))}
         </View>
       ) : null}
@@ -3645,14 +3659,7 @@ const YieldStepReportScreen: React.FC = () => {
                     const annot = currentStepYield?.inputPhotoAnnotations?.[i];
                     return (
                       <View key={`cin-${i}`} style={styles.photoAnnotItemReadonly}>
-                        {isEvidenceVideoUrl(url) ? (
-                          <View style={[styles.thumbReadonly, styles.videoThumb]}>
-                            <Text style={styles.videoThumbIcon}>▶</Text>
-                            <Text style={styles.videoThumbText}>视频</Text>
-                          </View>
-                        ) : (
-                          <Image source={{ uri: url }} style={styles.thumbReadonly} />
-                        )}
+                        <StoredEvidence stored={url} links={yieldData?.photoDisplay} />
                         {(annot?.label || annot?.note) ? (
                           <View style={styles.annotReadout}>
                             {annot.label ? <View style={styles.chipReadonly}><Text style={styles.chipReadonlyText}>{annot.label}</Text></View> : null}
@@ -3673,14 +3680,7 @@ const YieldStepReportScreen: React.FC = () => {
                     const annot = currentStepYield?.outputPhotoAnnotations?.[i];
                     return (
                       <View key={`cout-${i}`} style={styles.photoAnnotItemReadonly}>
-                        {isEvidenceVideoUrl(url) ? (
-                          <View style={[styles.thumbReadonly, styles.videoThumb]}>
-                            <Text style={styles.videoThumbIcon}>▶</Text>
-                            <Text style={styles.videoThumbText}>视频</Text>
-                          </View>
-                        ) : (
-                          <Image source={{ uri: url }} style={styles.thumbReadonly} />
-                        )}
+                        <StoredEvidence stored={url} links={yieldData?.photoDisplay} />
                         {(annot?.label || annot?.note) ? (
                           <View style={styles.annotReadout}>
                             {annot.label ? <View style={styles.chipReadonly}><Text style={styles.chipReadonlyText}>{annot.label}</Text></View> : null}

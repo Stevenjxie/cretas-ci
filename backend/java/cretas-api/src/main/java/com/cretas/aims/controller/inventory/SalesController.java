@@ -556,6 +556,23 @@ public class SalesController {
         return ApiResponse.success("查询成功", order);
     }
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.service.OssService ossService;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.security.AttachmentRecordReadAccess attachmentRecordReadAccess;
+
+    @GetMapping("/orders/{orderId}/contract/download-url")
+    @RequirePermission({"sales:read_write", "sales:read", "finance:read"})
+    public org.springframework.http.ResponseEntity<ApiResponse<Map<String, String>>> contractDownloadUrl(
+            @PathVariable String factoryId, @PathVariable String orderId) {
+        String stored = salesService.getSalesOrderById(factoryId, orderId).getContractFileUrl();
+        String url = ossService.signBusinessRead(factoryId, stored, "files/contracts", "images/contracts");
+        return org.springframework.http.ResponseEntity.ok()
+                .cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(ApiResponse.success(Map.of("url", url)));
+    }
+
     @GetMapping("/orders/{orderId}/creator")
     @RequirePermission({"sales:read_write", "sales:read", "finance:read"})
     public ApiResponse<String> getOrderCreator(
@@ -926,6 +943,27 @@ public class SalesController {
             @PathVariable @NotBlank String deliveryId) {
         SalesDeliveryRecord record = salesService.getDeliveryRecordById(factoryId, deliveryId);
         return ApiResponse.success("查询成功", SalesDeliveryResponseCopies.record(record));
+    }
+
+    @GetMapping("/deliveries/{deliveryId}/signature-photos/{index}/download-url")
+    @RequirePermission({"sales:read_write", "sales:read"})
+    public org.springframework.http.ResponseEntity<ApiResponse<Map<String, String>>> signaturePhotoDownloadUrl(
+            @PathVariable String factoryId, @PathVariable String deliveryId, @PathVariable int index) {
+        SalesDeliveryRecord record = salesService.getDeliveryRecordById(factoryId, deliveryId);
+        attachmentRecordReadAccess.requireShipment(factoryId, record);
+        var missing = new BusinessException(404, com.cretas.aims.i18n.ErrorMessages.text("oss.readNotFound"));
+        if (record.getSignaturePhotoUrls() == null) throw missing;
+        com.fasterxml.jackson.databind.JsonNode photos;
+        try {
+            photos = new com.fasterxml.jackson.databind.ObjectMapper().readTree(record.getSignaturePhotoUrls());
+        } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
+            throw missing;
+        }
+        if (photos == null || !photos.isArray() || index < 0 || index >= photos.size()) throw missing;
+        String url = ossService.signBusinessRead(factoryId, photos.path(index).textValue(), "images/signatures");
+        return org.springframework.http.ResponseEntity.ok()
+                .cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(ApiResponse.success(Map.of("url", url)));
     }
 
     @PostMapping("/deliveries/{deliveryId}/ship")

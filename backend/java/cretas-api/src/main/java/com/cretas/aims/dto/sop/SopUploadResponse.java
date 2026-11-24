@@ -35,6 +35,8 @@ public class SopUploadResponse {
      * 文件URL
      */
     private String fileUrl;
+    private String displayUrl;
+    private String displayError;
 
     /**
      * 文件类型 (PDF, EXCEL, IMAGE)

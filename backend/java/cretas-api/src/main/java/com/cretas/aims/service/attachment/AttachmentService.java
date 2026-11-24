@@ -75,6 +75,12 @@ public interface AttachmentService {
      */
     String generateUploadUrl(String factoryId, String fileName, String fileType);
 
+    com.cretas.aims.service.attachment.dto.UploadUrlResponse generateScopedUploadUrl(
+            String factoryId, String fileName, String fileType, AttachmentObjectScope scope);
+
+    Attachment registerServerOwnedReference(String factoryId,
+            com.cretas.aims.service.attachment.dto.RegisterAttachmentRequest request, Long userId);
+
     /** Issues an SOP upload for one factory, entity type and target only. */
     String generateSopUploadUrl(String factoryId, EntityType type, String entityId,
                                 String fileName, String fileType);
@@ -91,6 +97,9 @@ public interface AttachmentService {
      * @throws com.cretas.aims.exception.BusinessException 404 if not found / 跨 factory
      */
     String generateDownloadUrl(String factoryId, String id);
+
+    /** Internal preview after the caller has authorized and resolved this record. */
+    String generateDownloadUrl(Attachment authorizedRecord);
 
     /**
      * 软删除 — 标记 deletedAt, 不物理删 OSS 文件 (审计追溯).

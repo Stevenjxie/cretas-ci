@@ -7,6 +7,7 @@ import com.aliyun.oss.model.ObjectMetadata;
 import com.aliyun.oss.model.PutObjectResult;
 import com.cretas.aims.config.OssConfig;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.service.OssService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -79,6 +80,15 @@ public class OssServiceImpl implements OssService {
         validateVideoType(file);
         String objectKey = buildObjectKey("videos", factoryId, getExtension(file.getOriginalFilename()));
         return uploadToOss(ossConfig.getMediaBucket(), objectKey, file);
+    }
+
+    @Override
+    public String uploadEvidenceVideo(MultipartFile file, String factoryId, Long userId) {
+        validateVideoType(file);
+        String category = com.cretas.aims.service.attachment.AttachmentObjectScope
+                .uploadedFileDirectory("videos/yield-evidence", userId);
+        String key = buildObjectKey(category, factoryId, getExtension(file.getOriginalFilename()));
+        return uploadToOss(ossConfig.getMediaBucket(), key, file);
     }
 
     @Override
@@ -179,10 +189,10 @@ public class OssServiceImpl implements OssService {
                 return false;
             }
             ossClient.deleteObject(parts[0], parts[1]);
-            log.info("文件删除成功: {}", ossUrl);
+            log.info("文件删除成功: bucket={}", parts[0]);
             return true;
         } catch (Exception e) {
-            log.error("文件删除失败: {}", ossUrl, e);
+            log.warn("文件删除失败: {}", e.getClass().getSimpleName());
             return false;
         }
     }
@@ -217,6 +227,78 @@ public class OssServiceImpl implements OssService {
 
     // ==================== 文件访问 ====================
 
+    private static final int READ_TTL_SECONDS = 300;
+
+    @Override
+    public String signBusinessRead(String factoryId, String storedValue, String... directories) {
+        var actor = com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution().orElse(null);
+        if (actor != null && !actor.hasFactoryBypass() && !Objects.equals(factoryId, actor.factoryId())) {
+            throw new BusinessException(403, ErrorMessages.text("auth.factoryDenied"));
+        }
+        if (factoryId == null || factoryId.isBlank() || storedValue == null || storedValue.isBlank()
+                || storedValue.indexOf('?') >= 0 || storedValue.indexOf('#') >= 0) {
+            throw unreadableReference();
+        }
+
+        String bucket = ossConfig.getMediaBucket();
+        String key = storedValue;
+        boolean historical = false;
+        if (storedValue.regionMatches(true, 0, "https://", 0, 8)) {
+            int pathStart = storedValue.indexOf('/', 8);
+            String authority = pathStart > 8 ? storedValue.substring(8, pathStart) : "";
+            String endpoint = ossConfig.getEndpoint();
+            historical = authority.matches("(?i)cretas-(media|audio)\\.oss-[a-z0-9-]+\\.aliyuncs\\.com");
+            if (authority.equalsIgnoreCase(ossConfig.getAudioBucket() + "." + endpoint)) {
+                bucket = ossConfig.getAudioBucket();
+            } else if (!historical && !authority.equalsIgnoreCase(bucket + "." + endpoint)) {
+                throw unreadableReference();
+            }
+            String[] parsed = parseOssUrl(storedValue);
+            if (parsed == null) throw unreadableReference();
+            key = parsed[1];
+        }
+
+        String tenantPrefix = factoryId + "/";
+        if (!key.startsWith(tenantPrefix) || key.indexOf('\\') >= 0
+                || key.chars().anyMatch(Character::isISOControl)
+                || Arrays.stream(key.split("/", -1)).anyMatch(part -> part.isEmpty() || part.equals(".") || part.equals(".."))) {
+            throw unreadableReference();
+        }
+        if (historical || "cretas-media".equals(bucket) || "cretas-audio".equals(bucket)) {
+            throw historicalReference();
+        }
+        String relativeKey = key.substring(tenantPrefix.length());
+        if (Arrays.stream(directories).noneMatch(directory -> matchesDirectory(relativeKey, directory))) {
+            throw unreadableReference();
+        }
+        try {
+            Date expiration = new Date(System.currentTimeMillis() + READ_TTL_SECONDS * 1000L);
+            URL result = ossClient.generatePresignedUrl(bucket, key, expiration);
+            if (result != null) return result.toExternalForm();
+        } catch (Exception ex) {
+            log.warn("OSS read signing failed: factory={}, reason={}", factoryId, ex.getClass().getSimpleName());
+        }
+        throw new BusinessException(503, ErrorMessages.text("oss.readUnavailable")).withCode("OSS_READ_UNAVAILABLE");
+    }
+
+    private boolean matchesDirectory(String key, String directory) {
+        // Legacy uploads used dated directories. Exclude the new uploader and record namespaces.
+        if ("attachments".equals(directory) || "images/yield-evidence".equals(directory)
+                || "videos/yield-evidence".equals(directory)) {
+            return key.matches(java.util.regex.Pattern.quote(directory) + "/\\d{4}/\\d{2}/\\d{2}/[^/]+");
+        }
+        return key.startsWith(directory + "/");
+    }
+
+    private BusinessException unreadableReference() {
+        return new BusinessException(404, ErrorMessages.text("oss.readNotFound")).withCode("OSS_READ_NOT_FOUND");
+    }
+
+    private BusinessException historicalReference() {
+        return new BusinessException(410, ErrorMessages.text("oss.historicalUnavailable"))
+                .withCode("OSS_HISTORICAL_UNAVAILABLE");
+    }
+
     @Override
     public String generatePresignedUrl(String ossPath, int expireSeconds) {
         try {
@@ -230,7 +312,7 @@ public class OssServiceImpl implements OssService {
             URL url = ossClient.generatePresignedUrl(parts[0], parts[1], expiration);
             return url.toString();
         } catch (Exception e) {
-            log.error("生成签名URL失败: {}", ossPath, e);
+            log.warn("OSS read signing failed: {}", e.getClass().getSimpleName());
             return null;
         }
     }
@@ -282,7 +364,7 @@ public class OssServiceImpl implements OssService {
             info.put("etag", metadata.getETag());
             return info;
         } catch (Exception e) {
-            log.error("获取文件信息失败: {}", ossUrl, e);
+            log.warn("获取文件信息失败: {}", e.getClass().getSimpleName());
             return null;
         }
     }

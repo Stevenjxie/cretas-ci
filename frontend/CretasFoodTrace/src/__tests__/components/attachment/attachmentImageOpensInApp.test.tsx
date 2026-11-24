@@ -27,6 +27,14 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react-nativ
 import { AttachmentList } from '../../../components/attachment/AttachmentList';
 import { attachmentApi, Attachment } from '../../../services/api/attachmentApi';
 
+jest.mock('react-i18next', () => ({
+  ...jest.requireActual('react-i18next'),
+  useTranslation: () => ({
+    t: (key: string) => key === 'attachment.openFailed'
+      ? jest.requireActual('../../../i18n/locales/zh-CN/common.json').attachment.openFailed : key,
+  }),
+}));
+
 jest.mock('../../../services/api/attachmentApi', () => {
   const actual = jest.requireActual('../../../services/api/attachmentApi');
   return {
@@ -34,6 +42,7 @@ jest.mock('../../../services/api/attachmentApi', () => {
     attachmentApi: {
       list: jest.fn(),
       delete: jest.fn(),
+      getSignedDownloadUrl: jest.fn(),
     },
   };
 });
@@ -70,6 +79,7 @@ const DOCUMENT: Attachment = {
 beforeEach(() => {
   jest.clearAllMocks();
   mockedOpenURL.mockResolvedValue(undefined as never);
+  mockedApi.getSignedDownloadUrl.mockImplementation(async (id) => `https://example.invalid/${id}?sig=fresh`);
 });
 
 function renderList(data: Attachment[]) {
@@ -84,12 +94,14 @@ describe('质检记录里的图片要能看', () => {
 
     // 预览默认不在场（阳性对照: 证明下面出现的那个是这次点击带出来的）
     expect(screen.queryByTestId('attachment-preview-image')).toBeNull();
+    expect(mockedApi.getSignedDownloadUrl).not.toHaveBeenCalled();
 
     fireEvent.press(screen.getByTestId('attachment-open-att-photo-1'));
 
     const preview = await screen.findByTestId('attachment-preview-image');
     // 预览要用**原图**, 不是那张 8KB 缩略图 —— 否则点开还是看不清。
-    expect(preview.props.source).toEqual({ uri: PHOTO.fileUrl });
+    expect(mockedApi.getSignedDownloadUrl).toHaveBeenCalledWith(PHOTO.id, 'F006');
+    expect(preview.props.source).toEqual({ uri: 'https://example.invalid/att-photo-1?sig=fresh' });
 
     // 关键: 没有外跳。
     expect(mockedOpenURL).not.toHaveBeenCalled();
@@ -101,7 +113,7 @@ describe('质检记录里的图片要能看', () => {
 
     fireEvent.press(screen.getByTestId('attachment-open-att-doc-1'));
 
-    await waitFor(() => expect(mockedOpenURL).toHaveBeenCalledWith(DOCUMENT.fileUrl));
+    await waitFor(() => expect(mockedOpenURL).toHaveBeenCalledWith('https://example.invalid/att-doc-1?sig=fresh'));
     // 文档不该走应用内看图。
     expect(screen.queryByTestId('attachment-preview-image')).toBeNull();
   });
@@ -127,5 +139,15 @@ describe('质检记录里的图片要能看', () => {
 
     expect(await screen.findByText('网络不可用')).toBeTruthy();
     expect(screen.queryByTestId('attachment-open-att-photo-1')).toBeNull();
+  });
+
+  it('shows the historical attachment error and keeps the other attachments', async () => {
+    mockedApi.getSignedDownloadUrl.mockRejectedValueOnce(new Error('历史附件暂时打不开'));
+    renderList([PHOTO, DOCUMENT]);
+    fireEvent.press(await screen.findByTestId('attachment-open-att-photo-1'));
+    expect(await screen.findByText('历史附件暂时打不开')).toBeTruthy();
+    expect(screen.queryByTestId('attachment-preview-image')).toBeNull();
+    expect(mockedOpenURL).not.toHaveBeenCalled();
+    expect(screen.getByTestId('attachment-open-att-doc-1')).toBeTruthy();
   });
 });

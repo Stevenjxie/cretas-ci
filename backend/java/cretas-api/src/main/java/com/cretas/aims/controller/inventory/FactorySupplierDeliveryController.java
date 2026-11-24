@@ -26,6 +26,7 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.Map;
 import java.time.YearMonth;
 import java.util.Collections;
 import java.util.List;
@@ -86,7 +87,9 @@ public class FactorySupplierDeliveryController {
         LocalDate date = StringUtils.hasText(deliveryDate) ? LocalDate.parse(deliveryDate) : LocalDate.now();
         SupplierDeliveryNote note = service.parseAndDraft(
                 factoryId, userId, bytes, photo.getContentType(), date, supplierId);
-        return ApiResponse.success("识别完成", toDto(note));
+        return note.getOcrErrorMessage() == null
+                ? ApiResponse.success("识别完成", toDto(note))
+                : ApiResponse.success(note.getOcrErrorMessage(), toDto(note));
     }
 
     // ==================== 人工录入 ====================
@@ -159,6 +162,21 @@ public class FactorySupplierDeliveryController {
     }
 
     // ==================== 价格异常审批 ====================
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.service.OssService ossService;
+
+    @RequirePermission({"warehouse:read", "warehouse:read_write", "finance:read", "finance:read_write"})
+    @GetMapping("/{id}/photo/download-url")
+    public org.springframework.http.ResponseEntity<ApiResponse<Map<String, String>>> photoDownloadUrl(
+            @PathVariable String factoryId, @PathVariable String id) {
+        SupplierDeliveryNote note = noteRepository.findByIdAndFactoryId(id, factoryId)
+                .orElseThrow(() -> new BusinessException(404, com.cretas.aims.i18n.ErrorMessages.text("oss.readNotFound")));
+        String url = ossService.signBusinessRead(factoryId, note.getPhotoOssUrl(), "factory/" + factoryId + "/delivery-notes");
+        return org.springframework.http.ResponseEntity.ok()
+                .cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(ApiResponse.success(Map.of("url", url)));
+    }
 
     @RequirePermission({"warehouse:read_write", "procurement:write"})
     @RequireModule("warehouse")

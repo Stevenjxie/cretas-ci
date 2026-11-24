@@ -5,6 +5,9 @@ import { useAuthStore } from '@/store/modules/auth';
 import ConceptDisambiguationAlert from '@/components/common/ConceptDisambiguationAlert.vue';
 import { usePermissionStore } from '@/store/modules/permission';
 import { get, post, put, del } from '@/api/request';
+import { getBusinessFileUrl, isOssStorageReference } from '@/api/attachment';
+import PrivateFilePreview from '@/components/attachment/PrivateFilePreview.vue';
+import { useT } from '@/i18n-pilot/useT';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { handleCatchError } from '@/utils/errorToast';
 import { Plus, Search, Refresh, Download, Upload, Picture, ChatDotRound, Setting, Rank, Delete as DeleteIcon } from '@element-plus/icons-vue';
@@ -184,6 +187,15 @@ const canEditMarginRedline = computed(() => permissionStore.canWrite('finance'))
 // 状态
 const loading = ref(false);
 const tableData = ref<ProductType[]>([]);
+const { t: fileText } = useT();
+const imagePreview = ref<InstanceType<typeof PrivateFilePreview>>();
+
+function openSkuImage(id: string) {
+  if (!factoryId.value) return;
+  const base = `/${encodeURIComponent(factoryId.value)}/product-types/${encodeURIComponent(id)}`;
+  void imagePreview.value?.open(fileText('common.attachmentlist.photo'), 'image',
+    () => getBusinessFileUrl(`${base}/image/download-url`));
+}
 const pagination = ref({ page: 1, size: 10, total: 0 });
 const searchKeyword = ref('');
 const activeTab = ref<ProductCategory>('FINISHED_PRODUCT');
@@ -1734,6 +1746,7 @@ watch(aiProductDialogVisible, (visible) => {
 
 <template>
   <div class="page-wrapper">
+    <PrivateFilePreview ref="imagePreview" />
     <ConceptDisambiguationAlert
       here-name="SKU 管理"
       here="本厂自己生产的成品（如「叮咚好食光卤猪蹄 200g」）"
@@ -1859,8 +1872,10 @@ watch(aiProductDialogVisible, (visible) => {
         </el-table-column>
         <el-table-column prop="imageUrl" label="图片" width="100" align="center">
           <template #default="{ row }">
+            <el-button v-if="row.imageUrl && isOssStorageReference(row.imageUrl, factoryId)" link type="primary"
+              @click="openSkuImage(row.id)">{{ fileText('common.attachmentlist.photo') }}</el-button>
             <el-image
-              v-if="row.imageUrl"
+              v-else-if="row.imageUrl"
               :src="row.imageUrl"
               :preview-src-list="[row.imageUrl]"
               fit="cover"
@@ -2150,7 +2165,9 @@ watch(aiProductDialogVisible, (visible) => {
             </el-form-item>
             <el-form-item label="产品图片" prop="imageUrl">
               <el-input v-model="formData.imageUrl" placeholder="请输入图片URL" />
-              <div v-if="formData.imageUrl" class="image-preview">
+              <el-button v-if="formData.id && formData.imageUrl && isOssStorageReference(formData.imageUrl, factoryId)"
+                link type="primary" @click="openSkuImage(String(formData.id))">{{ fileText('common.attachmentlist.photo') }}</el-button>
+              <div v-else-if="formData.imageUrl && !isOssStorageReference(formData.imageUrl, factoryId)" class="image-preview">
                 <el-image :src="formData.imageUrl" fit="contain" style="width: 100px; height: 100px; margin-top: 8px;">
                   <template #error><div class="image-error">图片加载失败</div></template>
                 </el-image>

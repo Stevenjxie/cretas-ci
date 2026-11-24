@@ -46,7 +46,7 @@ public interface MobileService {
      * @param metadata 元数据
      * @return 上传响应
      */
-    MobileDTO.UploadResponse uploadFiles(List<MultipartFile> files, String category, String metadata);
+    MobileDTO.UploadResponse uploadFiles(List<MultipartFile> files, String category, String factoryId);
 
     /**
      * 获取移动端仪表盘数据

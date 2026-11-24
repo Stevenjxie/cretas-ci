@@ -12,24 +12,9 @@
         body-style="padding: 8px"
       >
         <div class="att-row">
-          <div class="att-thumb" @click="open(att)">
-            <el-image
-              v-if="att.fileCategory === 'PHOTO' && !isPdf(att)"
-              :src="att.thumbnailUrl ?? att.fileUrl"
-              fit="cover"
-              :preview-src-list="[att.fileUrl]"
-              :initial-index="0"
-              class="thumb-img"
-            />
-            <video
-              v-else-if="att.fileCategory === 'VIDEO'"
-              :src="att.fileUrl"
-              class="thumb-video"
-              controls
-              @click.stop
-            />
-            <div v-else class="thumb-icon">{{ isPdf(att) ? 'PDF' : categoryIcon(att.fileCategory) }}</div>
-          </div>
+          <button type="button" class="att-thumb" :aria-label="att.fileName" @click="open(att)">
+            <span class="thumb-icon">{{ isPdf(att) ? 'PDF' : categoryIcon(att.fileCategory) }}</span>
+          </button>
           <div class="att-meta">
             <div class="att-name" :title="att.fileName">{{ att.fileName }}</div>
             <div class="att-sub">
@@ -43,6 +28,7 @@
         </div>
       </el-card>
     </div>
+    <PrivateFilePreview ref="filePreview" />
   </div>
 </template>
 
@@ -51,9 +37,11 @@ import { useT } from '@/i18n-pilot/useT';
 import { ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { Delete } from '@element-plus/icons-vue';
+import PrivateFilePreview from './PrivateFilePreview.vue';
 import {
   listAttachments,
   deleteAttachment,
+  getAttachmentDownloadUrl,
   type Attachment,
   type AttachmentEntityType,
   type AttachmentFileCategory,
@@ -95,6 +83,7 @@ const emit = defineEmits<{
 const list = ref<Attachment[]>([]);
 const loading = ref(false);
 const error = ref<string | null>(null);
+const filePreview = ref<InstanceType<typeof PrivateFilePreview>>();
 
 async function load(): Promise<void> {
   if (!props.entityId) return;
@@ -135,8 +124,12 @@ function isPdf(att: Attachment): boolean {
 }
 
 function open(att: Attachment): void {
-  if (att.fileCategory === 'PHOTO' && !isPdf(att)) return; // el-image preview 已处理
-  window.open(att.fileUrl, '_blank');
+  const kind = att.fileCategory === 'PHOTO' && !isPdf(att) ? 'image'
+    : att.fileCategory === 'VIDEO' ? 'video' : 'document';
+  void filePreview.value?.open(att.fileName, kind, async () => {
+    const response = await getAttachmentDownloadUrl(att.id, props.factoryId);
+    return response.data?.url ?? '';
+  });
 }
 
 async function handleDelete(att: Attachment): Promise<void> {
@@ -160,6 +153,8 @@ async function handleDelete(att: Attachment): Promise<void> {
 
 function categoryIcon(c: AttachmentFileCategory): string {
   switch (c) {
+    case 'PHOTO':
+      return 'IMG';
     case 'VIDEO':
       return 'VIDEO';
     case 'DOCUMENT':
@@ -211,6 +206,7 @@ defineExpose({ reload: load });
   gap: 12px;
 }
 .att-thumb {
+  border: 0;
   cursor: pointer;
   width: 56px;
   height: 56px;
@@ -221,18 +217,6 @@ defineExpose({ reload: load });
   display: flex;
   align-items: center;
   justify-content: center;
-}
-.thumb-img {
-  width: 56px;
-  height: 56px;
-  border-radius: 6px;
-}
-.thumb-video {
-  width: 56px;
-  height: 56px;
-  border-radius: 6px;
-  object-fit: cover;
-  background: #000;
 }
 .thumb-icon {
   font-size: 11px;

@@ -136,6 +136,18 @@ public class AttachmentPermissionResolver {
         require(user, entityType, true);
     }
 
+    public void requireDisposalWrite(User user) {
+        if (user == null) throw new BusinessException(401, com.cretas.aims.i18n.ErrorMessages.text("auth.signIn"));
+        if (isAdmin(user)) return;
+        boolean allowed;
+        try {
+            allowed = permissionService.hasAnyPermission(user, "quality:read_write", "warehouse:read_write");
+        } catch (RuntimeException e) {
+            allowed = false;
+        }
+        if (!allowed) throw com.cretas.aims.service.attachment.AttachmentObjectScope.bindingDenied();
+    }
+
     /**
      * Resolve the authenticated user from {@code request.userId} set by
      * {@link com.cretas.aims.config.JwtAuthInterceptor}. Returns {@code null} when
@@ -234,6 +246,8 @@ public class AttachmentPermissionResolver {
                     ? new String[]{"warehouse:read_write", "inventory:write"}
                     : new String[]{"warehouse:read", "warehouse:read_write",
                             "sales:read", "sales:read_write"};
+        } else if (entityType == EntityType.WASTAGE_RECORD && write) {
+            perms = new String[]{"inventory:read_write", "warehouse:read_write"};
         } else {
             perms = write
                     ? new String[]{module + ":read_write"}

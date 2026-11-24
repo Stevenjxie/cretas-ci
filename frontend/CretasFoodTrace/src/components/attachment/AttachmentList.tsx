@@ -8,32 +8,15 @@
  * @since 2026-05-15 (C-ATT-1 Day 4)
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { View, StyleSheet, Image, FlatList, TouchableOpacity, Linking, Modal, Dimensions } from 'react-native';
-import { Text, ActivityIndicator, Card, IconButton } from 'react-native-paper';
+import { Text, ActivityIndicator, Button, Card, IconButton, TouchableRipple } from 'react-native-paper';
+import { useTranslation } from 'react-i18next';
 import { attachmentApi, Attachment, AttachmentEntityType } from '../../services/api/attachmentApi';
 
-/**
- * 图片类附件在**应用内**看, 不交给系统浏览器。
- *
- * 客户 2026-08-12:「[质检] 无法查看图片 —— 质检记录里的图片打不开」。
- *
- * 排查实测(prod, 2026-08-19):
- *   · attachments 表 QUALITY_CHECK 共 4314 张, 全部有 thumbnail_url
- *   · 匿名 GET 原图  -> HTTP 200, 2.4MB, 真 JPEG (3072x4096)
- *   · 匿名 GET 缩略图 -> HTTP 200, ~8KB
- *   ⇒ URL 和 OSS 都是好的(cretas-media 是 public-read: 取不存在的对象返回
- *     NoSuchKey 而不是 AccessDenied), **不是签名问题**。
- *
- * 坏的是「打开」这一步: 原来点缩略图走 `Linking.openURL(fileUrl)`, 把用户丢给
- * 系统浏览器 —— 应用外跳、可能被拦、可能变成下载、也可能压根没有可处理的 App,
- * 任何一种在用户那里都叫「图片打不开」。而这些是给仓管/质检员用的屏幕
- * (fool-proof-design: 别让他们离开当前流程)。
- *
- * ⇒ 图片走应用内全屏预览; 非图片(PDF 等)仍交给系统 App, 那才是对的分工。
- */
 function isViewableImage(a: Attachment): boolean {
-  return a.fileCategory === 'PHOTO' || !!a.thumbnailUrl;
+  const pdf = a.fileType?.split(';', 1)[0]?.trim().toLowerCase() === 'application/pdf' || /\.pdf$/i.test(a.fileName);
+  return !pdf && (a.fileCategory === 'PHOTO' || !!a.thumbnailUrl);
 }
 
 interface Props {
@@ -47,6 +30,7 @@ interface Props {
 }
 
 export function AttachmentList({ entityType, entityId, factoryId, refreshKey, onDelete, emptyText }: Props) {
+  const { t } = useTranslation('common');
   const [list, setList] = useState<Attachment[]>([]);
   const [loading, setLoading] = useState(false);
   /** 列表**加载**失败 —— 没有列表可显示, 才允许整块替换成错误文案。 */
@@ -60,11 +44,16 @@ export function AttachmentList({ entityType, entityId, factoryId, refreshKey, on
   const [actionError, setActionError] = useState<string | null>(null);
   /** 应用内全屏预览的那张图; null = 不展示。 */
   const [preview, setPreview] = useState<Attachment | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
-  const [previewFailed, setPreviewFailed] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const requestVersion = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
+    setPreview(null);
+    setPreviewUrl(null);
+    setActionError(null);
     setLoading(true);
     setLoadError(null);
     attachmentApi
@@ -80,29 +69,46 @@ export function AttachmentList({ entityType, entityId, factoryId, refreshKey, on
       });
     return () => {
       cancelled = true;
+      requestVersion.current += 1;
     };
   }, [entityType, entityId, factoryId, refreshKey]);
 
-  const open = (a: Attachment) => {
+  const open = async (a: Attachment) => {
+    const version = ++requestVersion.current;
+    const image = isViewableImage(a);
     setActionError(null);
-    if (isViewableImage(a)) {
-      // 应用内看图 —— 不跳出去。原图平均 4.6MB, 所以要有明确的加载态,
-      // 否则用户看到的是一块空白, 又是一次「打不开」。
+    if (image) {
       setPreviewLoading(true);
-      setPreviewFailed(false);
+      setPreviewError(null);
+      setPreviewUrl(null);
       setPreview(a);
-      return;
     }
-    // 非图片(PDF/文档)交给系统 App —— 那是它该做的事。
-    Linking.openURL(a.fileUrl).catch(() => {
-      setActionError(`无法打开: ${a.fileName}`);
-    });
+    try {
+      const url = await attachmentApi.getSignedDownloadUrl(a.id, factoryId);
+      if (version !== requestVersion.current) return;
+      if (image) {
+        setPreviewUrl(url);
+      } else {
+        await Linking.openURL(url).catch(() => { throw new Error(t('attachment.openFailed')); });
+      }
+    } catch (failure: unknown) {
+      if (version !== requestVersion.current) return;
+      const message = failure instanceof Error ? failure.message : t('attachment.openFailed');
+      if (image) {
+        setPreviewLoading(false);
+        setPreviewError(message);
+      } else {
+        setActionError(message);
+      }
+    }
   };
 
   const closePreview = () => {
+    requestVersion.current += 1;
     setPreview(null);
+    setPreviewUrl(null);
     setPreviewLoading(false);
-    setPreviewFailed(false);
+    setPreviewError(null);
   };
 
   const handleDelete = async (a: Attachment) => {
@@ -156,48 +162,39 @@ export function AttachmentList({ entityType, entityId, factoryId, refreshKey, on
               icon="close"
               iconColor="#fff"
               onPress={closePreview}
-              accessibilityLabel="关闭图片"
+              accessibilityLabel={t('buttons.close')}
             />
           </View>
 
-          {preview ? (
+          {previewUrl ? (
             <Image
               testID="attachment-preview-image"
-              source={{ uri: preview.fileUrl }}
+              source={{ uri: previewUrl }}
               style={styles.previewImage}
               resizeMode="contain"
               onLoadStart={() => setPreviewLoading(true)}
               onLoadEnd={() => setPreviewLoading(false)}
               onError={() => {
                 setPreviewLoading(false);
-                setPreviewFailed(true);
+                setPreviewUrl(null);
+                setPreviewError(t('attachment.openFailed'));
               }}
             />
           ) : null}
 
-          {previewLoading && !previewFailed ? (
+          {previewLoading && !previewError ? (
             <View style={styles.previewOverlay} pointerEvents="none">
               <ActivityIndicator size="large" />
-              <Text style={styles.previewHint}>原图较大，正在加载…</Text>
+              <Text style={styles.previewHint}>{t('status.loading')}</Text>
             </View>
           ) : null}
 
-          {previewFailed ? (
+          {previewError ? (
             <View style={styles.previewOverlay}>
-              <Text style={styles.previewHint}>图片加载失败，请检查网络后重试</Text>
-              <TouchableOpacity
-                onPress={() => {
-                  // 交给系统 App 作为退路 —— 应用内看不了时至少还有一条路。
-                  if (preview) {
-                    Linking.openURL(preview.fileUrl).catch(() => {
-                      setActionError(`无法打开: ${preview.fileName}`);
-                    });
-                  }
-                }}
-                accessibilityLabel="用浏览器打开"
-              >
-                <Text style={styles.previewFallback}>用浏览器打开</Text>
-              </TouchableOpacity>
+              <Text style={styles.previewHint}>{previewError}</Text>
+              <Button mode="contained" onPress={() => { if (preview) void open(preview); }}>
+                {t('buttons.retry')}
+              </Button>
             </View>
           ) : null}
         </View>
@@ -210,24 +207,16 @@ export function AttachmentList({ entityType, entityId, factoryId, refreshKey, on
       renderItem={({ item }) => (
         <Card style={styles.card}>
           <View style={styles.row}>
-            <TouchableOpacity
+            <TouchableRipple
               testID={`attachment-open-${item.id}`}
-              accessibilityLabel={`查看 ${item.fileName}`}
-              onPress={() => open(item)}
+              accessibilityLabel={item.fileName}
+              onPress={() => { void open(item); }}
               style={styles.thumbBox}
             >
-              {item.thumbnailUrl || item.fileCategory === 'PHOTO' ? (
-                <Image
-                  source={{ uri: item.thumbnailUrl ?? item.fileUrl }}
-                  style={styles.thumb}
-                  resizeMode="cover"
-                />
-              ) : (
-                <View style={[styles.thumb, styles.fileIcon]}>
-                  <Text style={styles.fileIconText}>{getCategoryIcon(item.fileCategory)}</Text>
-                </View>
-              )}
-            </TouchableOpacity>
+              <View style={[styles.thumb, styles.fileIcon]}>
+                <Text style={styles.fileIconText}>{getCategoryIcon(item.fileCategory)}</Text>
+              </View>
+            </TouchableRipple>
             <View style={styles.meta}>
               <Text numberOfLines={1} style={styles.fileName}>
                 {item.fileName}

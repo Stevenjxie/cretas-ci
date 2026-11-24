@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Image, RefreshControl, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { RefreshControl, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { Button, Chip, FAB, Searchbar, Surface, Text } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
@@ -119,7 +119,6 @@ export function SupplierDeliveryListScreen() {
                 <Text style={styles.meta}>金额：{formatAmount(note.totalAmount, canViewAmounts)}</Text>
                 {note.photoOssUrl ? (
                   <View style={styles.photoRow}>
-                    <Image source={{ uri: note.photoOssUrl }} style={styles.photoThumb} />
                     <Text style={styles.photoText}>已留存现场照片</Text>
                   </View>
                 ) : null}
@@ -160,7 +159,6 @@ const styles = StyleSheet.create({
   supplier: { fontSize: 14, color: '#374151', marginTop: 8 },
   meta: { fontSize: 12, color: '#6B7280', marginTop: 6 },
   photoRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 },
-  photoThumb: { width: 44, height: 44, borderRadius: 6, backgroundColor: '#E5E7EB' },
   photoText: { fontSize: 12, color: '#047857' },
   batch: { fontSize: 12, color: '#047857', marginTop: 6 },
   error: { color: '#B91C1C', fontSize: 12, marginTop: 8 },

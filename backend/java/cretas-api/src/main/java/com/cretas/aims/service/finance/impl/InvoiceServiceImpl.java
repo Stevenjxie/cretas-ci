@@ -450,8 +450,7 @@ public class InvoiceServiceImpl implements InvoiceService {
                 this, record.getFactoryId(), record.getId(),
                 record.getSalesOrderId(), record.getTotalAmount()));
 
-        log.info("发票已开具: invoiceId={}, fileName={}, pdfUrl={}",
-                invoiceId, record.getInvoiceFileName(), record.getInvoicePdfUrl());
+        log.info("发票已开具: invoiceId={}, fileName={}", invoiceId, record.getInvoiceFileName());
         return saved;
     }
 

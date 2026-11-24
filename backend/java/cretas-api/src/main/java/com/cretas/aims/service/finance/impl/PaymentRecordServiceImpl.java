@@ -52,6 +52,8 @@ public class PaymentRecordServiceImpl implements PaymentRecordService {
                                         PaymentMethod method, LocalDate paymentDate,
                                         String paymentReference, String receiptUrl,
                                         Long recordedBy, String remark) {
+        com.cretas.aims.service.attachment.AttachmentObjectScope.requireUploadedFileOwner(
+                factoryId, "receipts", recordedBy, receiptUrl);
         if (financeRowScopeQuery != null) financeRowScopeQuery.requireSalesOrderOwner(factoryId, salesOrderId);
         // R23 audit C1: cross-tenant + status validation. Pre-R23 this called findById() with
         // NO factoryId filter and NO status check — F001 user could POST F002's salesOrderId,

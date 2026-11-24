@@ -4,6 +4,9 @@ import { ref, computed, onMounted } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
 import { get, post } from '@/api/request';
+import { getBusinessFileUrl } from '@/api/attachment';
+import { useT } from '@/i18n-pilot/useT';
+import PrivateFilePreview from '@/components/attachment/PrivateFilePreview.vue';
 import { ElMessage } from 'element-plus';
 import { formatAmount } from '@/utils/tableFormatters';
 import type { TableRow } from '@/types/api';
@@ -20,6 +23,14 @@ import { financeStatusColor } from '../financeDisplay';
 const authStore = useAuthStore();
 const permissionStore = usePermissionStore();
 const factoryId = computed(() => authStore.factoryId);
+const { t } = useT();
+const receiptPreview = ref<InstanceType<typeof PrivateFilePreview>>();
+
+function openReceipt(id: string) {
+  if (!factoryId.value) return;
+  const path = `/${encodeURIComponent(factoryId.value)}/finance/payments/${encodeURIComponent(id)}/receipt/download-url`;
+  void receiptPreview.value?.open(t('common.attachmentlist.previewOpen'), 'document', () => getBusinessFileUrl(path));
+}
 const canWrite = computed(() => permissionStore.canWrite('finance'));
 const canViewPrice = computed(() => permissionStore.canViewPrice);
 
@@ -260,6 +271,7 @@ const columns = computed<CsTableColumn<TableRow>[]>(() => {
 
 <template>
   <div class="page" data-testid="finance-payments-page">
+    <PrivateFilePreview ref="receiptPreview" />
     <section class="cs-card">
       <header class="cs-card-head">
         <h2>收款管理</h2>
@@ -286,7 +298,9 @@ const columns = computed<CsTableColumn<TableRow>[]>(() => {
         <template #paymentMethod-cell="{ row }">{{ methodText(row.original.paymentMethod) }}</template>
         <template #paymentReference-cell="{ row }">{{ row.original.paymentReference || '—' }}</template>
         <template #receiptUrl-cell="{ row }">
-          <a v-if="row.original.receiptUrl" :href="String(row.original.receiptUrl)" target="_blank" class="link">查看</a>
+          <el-button v-if="row.original.receiptUrl" link type="primary" @click="openReceipt(String(row.original.id))">
+            {{ t('common.attachmentlist.previewOpen') }}
+          </el-button>
           <span v-else>—</span>
         </template>
         <template #status-cell="{ row }">

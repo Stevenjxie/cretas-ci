@@ -1,5 +1,9 @@
 package com.cretas.aims.ai.client;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.cretas.aims.ai.dto.ChatCompletionRequest;
 import com.cretas.aims.ai.dto.ChatCompletionResponse;
 import com.cretas.aims.ai.dto.ChatMessage;
@@ -11,6 +15,7 @@ import okhttp3.mockwebserver.MockWebServer;
 import okhttp3.mockwebserver.SocketPolicy;
 import okio.Okio;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.IOException;
@@ -30,6 +35,62 @@ class PythonLLMClientAnalysisTransportContractTest {
     private static final String REPLY = """
             {"choices":[{"message":{"content":"analysis result"},"finish_reason":"stop"}]}
             """;
+
+    @Test
+    void textPartsKeepTheChatSlotAndErrorDetails() throws Exception {
+        try (var server = new MockWebServer()) {
+            server.enqueue(new MockResponse().setBody("{\"error\":{\"message\":\"text request rejected\"}}"));
+            var request = new ChatCompletionRequest();
+            request.setMessages(List.of(ChatMessage.builder().role("user")
+                    .content(List.of(ChatMessage.ContentPart.text("Read this text"))).build()));
+            var response = client(server.url("/").toString().replaceFirst("/$", "")).chatCompletion(request);
+            var sent = server.takeRequest(1, TimeUnit.SECONDS);
+
+            assertThat(sent).isNotNull();
+            var body = new ObjectMapper().readTree(sent.getBody().readUtf8());
+            assertThat(body.path("slot").asText()).isEqualTo("chat");
+            assertThat(response.getErrorMessage()).contains("text request rejected");
+        }
+    }
+
+    @Test
+    void visionGetsTheLinkButRequestAndErrorLogsDoNotContainItsQuery() throws Exception {
+        String image = "https://oss.example/document.png?test-signature=temporary";
+        var logger = (Logger) LoggerFactory.getLogger(PythonLLMClient.class);
+        Level original = logger.getLevel();
+        var capture = new ListAppender<ILoggingEvent>();
+        capture.start();
+        logger.addAppender(capture);
+        logger.setLevel(Level.DEBUG);
+        try (var server = new MockWebServer()) {
+            server.enqueue(new MockResponse().setResponseCode(500).setBody("Could not fetch " + image));
+            server.enqueue(new MockResponse().setBody("{\"error\":{\"message\":\"Could not fetch " + image + "\"}}"));
+            server.enqueue(new MockResponse().setBody("{\"choices\":[{\"message\":{\"content\":\"" + image + "\"}}]}"));
+            var request = new ChatCompletionRequest();
+            request.setMessages(List.of(ChatMessage.userWithImageUrl("Read this attachment", image)));
+            var localClient = client(server.url("/").toString().replaceFirst("/$", ""));
+            var result = localClient.chatCompletion(request);
+
+            var sent = server.takeRequest(1, TimeUnit.SECONDS);
+            assertThat(sent).isNotNull();
+            var body = new ObjectMapper().readTree(sent.getBody().readUtf8());
+            assertThat(body.path("slot").asText()).isEqualTo("vl");
+            assertThat(body.path("messages").toString()).contains(image);
+            assertThat(result.hasError()).isTrue();
+            assertThat(result.getErrorMessage()).doesNotContain("test-signature");
+            assertThat(localClient.chatCompletion(request).hasError()).isTrue();
+            assertThat(localClient.chatCompletion(request).getContent()).isEqualTo(image);
+            assertThat(capture.list).extracting(ILoggingEvent::getFormattedMessage)
+                    .anyMatch(message -> message.contains("media HTTP error"))
+                    .anyMatch(message -> message.contains("[LLM_USAGE]") && message.contains("status=error"))
+                    .noneMatch(message -> message.contains("test-signature"));
+            assertThat(capture.list).allMatch(event -> event.getThrowableProxy() == null);
+        } finally {
+            logger.setLevel(original);
+            logger.detachAppender(capture);
+            capture.stop();
+        }
+    }
 
     @Test
     void firstAnalysisAfterServerIdleTimeoutUsesFreshConnection() throws Exception {

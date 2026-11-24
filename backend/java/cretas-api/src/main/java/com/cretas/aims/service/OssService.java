@@ -35,6 +35,10 @@ public interface OssService {
      */
     String uploadVideo(MultipartFile file, String factoryId);
 
+    default String uploadEvidenceVideo(MultipartFile file, String factoryId, Long userId) {
+        return uploadVideo(file, factoryId);
+    }
+
     /**
      * 上传音频到 audio bucket
      *
@@ -110,6 +114,15 @@ public interface OssService {
      * @return 签名 URL
      */
     String generatePresignedUrl(String ossPath, int expireSeconds);
+
+    /**
+     * Issues a short-lived link for an already authorized business record or a
+     * just-uploaded object. Callers select the allowed directories in code.
+     */
+    default String signBusinessRead(String factoryId, String storedValue, String... directories) {
+        throw new com.cretas.aims.exception.BusinessException(503,
+                com.cretas.aims.i18n.ErrorMessages.text("oss.readUnavailable")).withCode("OSS_READ_UNAVAILABLE");
+    }
 
     /**
      * 生成上传凭证 (前端直传)

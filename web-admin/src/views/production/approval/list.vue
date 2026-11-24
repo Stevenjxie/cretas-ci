@@ -12,6 +12,8 @@ import {
   type ApprovalItem, type CorrectableReportItem, type ProductionReportCorrectionPayload
 } from '@/api/processProduction';
 import OpinionInputDialog from '@/components/approval/OpinionInputDialog.vue';
+import { businessMediaLink } from '@/api/attachment';
+import { useT } from '@/i18n-pilot/useT';
 
 const authStore = useAuthStore();
 const permissionStore = usePermissionStore();
@@ -520,12 +522,21 @@ function isVideoEvidence(url: string): boolean {
   return /\.(mp4|mov|webm)(\?|#|$)/i.test(url) || url.includes('/videos/');
 }
 
-function evidenceImages(urls: string[]): string[] {
-  return urls.filter((url) => !isVideoEvidence(url));
+const { t: evidenceText } = useT();
+function evidenceLink(url: string, links: unknown) {
+  return businessMediaLink(url, links, factoryId.value);
 }
 
-function evidenceImageIndex(urls: string[], url: string): number {
-  const idx = evidenceImages(urls).indexOf(url);
+function evidenceImages(urls: string[], links: unknown): string[] {
+  return urls.filter(url => !isVideoEvidence(url))
+    .flatMap(url => {
+      const display = evidenceLink(url, links).url;
+      return display ? [display] : [];
+    });
+}
+
+function evidenceImageIndex(urls: string[], url: string, links: unknown): number {
+  const idx = evidenceImages(urls, links).indexOf(evidenceLink(url, links).url ?? '');
   return idx < 0 ? 0 : idx;
 }
 </script>
@@ -758,18 +769,21 @@ function evidenceImageIndex(urls: string[], url: string): number {
                 <div class="evidence-title">现场证据</div>
                 <div v-if="row.photos && row.photos.length" class="evidence-media">
                   <template v-for="(url, i) in row.photos" :key="i">
+                    <span v-if="!evidenceLink(url, row.photoDisplay).url" role="status">
+                      {{ evidenceLink(url, row.photoDisplay).error || evidenceText('common.attachmentlist.previewUnavailable') }}
+                    </span>
                     <video
-                      v-if="isVideoEvidence(url)"
-                      :src="url"
+                      v-else-if="isVideoEvidence(url)"
+                      :src="evidenceLink(url, row.photoDisplay).url"
                       class="evidence-item"
                       controls
                     />
                     <el-image
                       v-else
-                      :src="url"
+                      :src="evidenceLink(url, row.photoDisplay).url"
                       fit="cover"
-                      :preview-src-list="evidenceImages(row.photos)"
-                      :initial-index="evidenceImageIndex(row.photos, url)"
+                      :preview-src-list="evidenceImages(row.photos, row.photoDisplay)"
+                      :initial-index="evidenceImageIndex(row.photos, url, row.photoDisplay)"
                       class="evidence-item"
                       preview-teleported
                     />

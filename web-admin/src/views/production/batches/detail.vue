@@ -14,6 +14,8 @@ import { formatDateTime } from '@/utils/dateFormat';
 import { displayProcessUnit } from '@/utils/processSheetUnits';
 import AttachmentList from '@/components/attachment/AttachmentList.vue';
 import AttachmentUploadButton from '@/components/attachment/AttachmentUploadButton.vue';
+import { businessMediaLink } from '@/api/attachment';
+import { useT } from '@/i18n-pilot/useT';
 import type { TableRow } from '@/types/api';
 import SupplementalCostsDialog from './SupplementalCostsDialog.vue';
 import { useNativeDemoAdapters } from '@/demo/f006NativeBridge';
@@ -224,6 +226,7 @@ const attachmentRefreshKey = ref(0);
 // returns the consumption rows for this batch's production plan.
 const consumptions = ref<TableRow[]>([]);
 const yieldData = ref<any | null>(null);
+const { t: evidenceText } = useT();
 const batchCost = ref<BatchCostEvidence | null>(null);
 const batchCostLoading = ref(false);
 const batchCostError = ref('');
@@ -601,6 +604,7 @@ function stepPhotos(row: Record<string, unknown>): string[] {
 type EvidenceMediaKind = 'image' | 'video';
 interface EvidenceMediaItem {
   url: string;
+  error?: string;
   kind: EvidenceMediaKind;
 }
 
@@ -609,15 +613,21 @@ function isEvidenceVideoUrl(url: string): boolean {
   return /\.(mp4|mov|m4v|webm)$/.test(clean);
 }
 
+function evidenceMediaItem(stored: string): EvidenceMediaItem {
+  const link = businessMediaLink(stored, yieldData.value?.photoDisplay, factoryId.value);
+  return {
+    url: link.url ?? '',
+    error: link.url ? undefined : link.error ?? evidenceText('common.attachmentlist.previewUnavailable'),
+    kind: isEvidenceVideoUrl(stored) ? 'video' : 'image',
+  };
+}
+
 function evidenceMediaItems(urls: string[]): EvidenceMediaItem[] {
-  return urls.map((url) => ({
-    url,
-    kind: isEvidenceVideoUrl(url) ? 'video' : 'image'
-  }));
+  return urls.map(evidenceMediaItem);
 }
 
 function evidenceImageUrls(urls: string[]): string[] {
-  return urls.filter((url) => !isEvidenceVideoUrl(url));
+  return evidenceMediaItems(urls).filter(item => item.kind === 'image' && item.url).map(item => item.url);
 }
 
 function evidenceImageInitialIndex(urls: string[], url: string): number {
@@ -719,9 +729,7 @@ const hasBatchTraditionalSummary = computed(() => {
 // T161: 批次所有逐道报工证据照片/视频 — 跨步骤平铺 (用于总数徽章 + 报工证据相册卡).
 // 覆盖三种来源: inputPhotos (三阶段投入) / outputPhotos (三阶段产出) / photos (legacy 合并).
 // legacy 行 (input+output 都空) 只取 photos 避免重复计数.
-interface GalleryItem {
-  url: string;
-  kind: EvidenceMediaKind;
+interface GalleryItem extends EvidenceMediaItem {
   processOrder: number;
   processName: string;
   phase: 'input' | 'output' | 'legacy';
@@ -740,7 +748,7 @@ const evidenceGallery = computed((): GalleryItem[] => {
       for (const url of urls) {
         if (url && !seen.has(url)) {
           seen.add(url);
-          items.push({ url, kind: isEvidenceVideoUrl(url) ? 'video' : 'image', processOrder: order, processName: name, phase });
+          items.push({ ...evidenceMediaItem(url), processOrder: order, processName: name, phase });
         }
       }
     };
@@ -763,7 +771,7 @@ const totalEvidenceCount = computed(() => evidenceGallery.value.length);
 const hasEvidenceGallery = computed(() => hasYield.value && totalEvidenceCount.value > 0);
 
 // Gallery lightbox: image-only URLs in order (for el-image preview-src-list)
-const galleryImageUrls = computed(() => evidenceGallery.value.filter(i => i.kind === 'image').map(i => i.url));
+const galleryImageUrls = computed(() => evidenceGallery.value.filter(i => i.kind === 'image' && i.url).map(i => i.url));
 
 function galleryImageInitialIndex(url: string): number {
   const idx = galleryImageUrls.value.indexOf(url);
@@ -1271,8 +1279,9 @@ function goToReversalList() {
                           :key="'in-' + i"
                           class="photo-annot-wrap"
                         >
+                          <span v-if="media.error" role="status">{{ media.error }}</span>
                           <video
-                            v-if="media.kind === 'video'"
+                            v-else-if="media.kind === 'video'"
                             :src="media.url"
                             class="trad-thumb trad-video"
                             controls
@@ -1315,8 +1324,9 @@ function goToReversalList() {
                           :key="'out-' + i"
                           class="photo-annot-wrap"
                         >
+                          <span v-if="media.error" role="status">{{ media.error }}</span>
                           <video
-                            v-if="media.kind === 'video'"
+                            v-else-if="media.kind === 'video'"
                             :src="media.url"
                             class="trad-thumb trad-video"
                             controls
@@ -1357,8 +1367,9 @@ function goToReversalList() {
                         v-for="(media, i) in evidenceMediaItems(stepLegacyFallbackPhotos(row))"
                         :key="'legacy-' + i"
                       >
+                        <span v-if="media.error" role="status">{{ media.error }}</span>
                         <video
-                          v-if="media.kind === 'video'"
+                          v-else-if="media.kind === 'video'"
                           :src="media.url"
                           class="trad-thumb trad-video"
                           controls
@@ -1490,8 +1501,9 @@ function goToReversalList() {
             <el-table-column label="证据" width="92" align="center">
               <template #default="{ row }">
                 <div v-if="stepPhotos(row).length > 0" class="evidence-cell">
+                  <span v-if="firstEvidenceMedia(row)?.error" role="status">{{ firstEvidenceMedia(row)?.error }}</span>
                   <video
-                    v-if="firstEvidenceMedia(row)?.kind === 'video'"
+                    v-else-if="firstEvidenceMedia(row)?.kind === 'video'"
                     :src="firstEvidenceMedia(row)?.url"
                     class="evidence-thumb evidence-video"
                     controls
@@ -1567,8 +1579,9 @@ function goToReversalList() {
               class="gallery-item"
             >
               <!-- video -->
+              <span v-if="item.error" role="status">{{ item.error }}</span>
               <video
-                v-if="item.kind === 'video'"
+                v-else-if="item.kind === 'video'"
                 :src="item.url"
                 class="gallery-thumb gallery-thumb-video"
                 controls

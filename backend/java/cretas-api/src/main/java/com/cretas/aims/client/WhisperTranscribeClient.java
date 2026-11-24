@@ -115,8 +115,7 @@ public class WhisperTranscribeClient {
             JsonNode transcriptNode = dataNode.has("transcript") ? dataNode.get("transcript") :
                     dataNode.has("text") ? dataNode.get("text") : null;
             if (transcriptNode == null || transcriptNode.isNull()) {
-                log.warn("WhisperTranscribeClient: missing transcript field (callRecordId={}, body={})",
-                        callRecordId, truncate(responseBody, 200));
+                log.warn("WhisperTranscribeClient: missing transcript field (callRecordId={})", callRecordId);
                 return null;
             }
             String transcript = transcriptNode.asText();
@@ -125,17 +124,13 @@ public class WhisperTranscribeClient {
             return transcript;
         } catch (RestClientException ex) {
             log.warn("WhisperTranscribeClient: transport error callRecordId={}: {}",
-                    callRecordId, ex.getMessage());
+                    callRecordId, ex.getClass().getSimpleName());
             return null;
         } catch (Exception ex) {
             log.warn("WhisperTranscribeClient: unexpected error callRecordId={}: {}",
-                    callRecordId, ex.getMessage(), ex);
+                    callRecordId, ex.getClass().getSimpleName());
             return null;
         }
     }
 
-    private String truncate(String s, int max) {
-        if (s == null) return null;
-        return s.length() <= max ? s : s.substring(0, max) + "...";
-    }
 }

@@ -514,6 +514,8 @@ public class YieldReportServiceImpl implements YieldReportService {
         List<Map<String, Object>> paramChecks = processParams == null ? null
                 : ProcessParamCheck.evaluate(standardsSchema(factoryId, costWp, t), processParams);
 
+        com.cretas.aims.service.attachment.AttachmentObjectScope.requireYieldEvidenceOwner(
+                factoryId, workerId, req.getEvidenceImages(), null);
         ProductionReport r = ProductionReport.builder()
                 .factoryId(factoryId).batchId(batchId).reportType(YIELD)
                 .reportKind(reportKind)                   // 三阶段 (单元1): INPUT/SEGMENT/OUTPUT; null=旧式整合

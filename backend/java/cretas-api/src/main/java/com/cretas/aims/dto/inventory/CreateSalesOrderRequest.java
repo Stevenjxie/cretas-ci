@@ -39,6 +39,11 @@ public class CreateSalesOrderRequest {
     @Size(max = 500, message = "发货地址长度不能超过500个字符")
     private String deliveryAddress;
 
+    @jakarta.validation.constraints.Size(max = 500)
+    private String contractFileUrl;
+    @jakarta.validation.constraints.Size(max = 255)
+    private String contractFileName;
+
     private BigDecimal discountAmount;
 
     @Size(max = 5000, message = "备注长度不能超过5000个字符")

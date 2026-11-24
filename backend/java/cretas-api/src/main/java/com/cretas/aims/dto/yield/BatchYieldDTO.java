@@ -34,6 +34,8 @@ public class BatchYieldDTO {
     /** 端到端累计出成率 (折算到首道单位; 跨单位用 standardGramsPerUnit 折算) */
     private BigDecimal cumulativeYieldRate;  // 0.3828
     private List<StepYieldDTO> steps;
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
+    private java.util.Map<String, com.cretas.aims.service.OssEvidencePreview.Link> photoDisplay;
     /** 数据是否完整 (每道都有 input+output); 缺则 cumulativeYieldRate 标不可信 */
     private Boolean complete;
     /** P1-3 (G4): Σ 所有道工时(分钟); 全 null → null */

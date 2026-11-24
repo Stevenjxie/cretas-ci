@@ -299,7 +299,7 @@ public class MobileBusinessServiceImpl implements MobileBusinessService {
 
     @Override
     @Transactional
-    public MobileDTO.UploadResponse uploadFiles(List<MultipartFile> files, String category, String metadata) {
+    public MobileDTO.UploadResponse uploadFiles(List<MultipartFile> files, String category, String factoryId) {
         log.info("移动端文件上传: files={}, category={}", files.size(), category);
 
         MobileDTO.UploadResponse response = MobileDTO.UploadResponse.builder()
@@ -308,23 +308,18 @@ public class MobileBusinessServiceImpl implements MobileBusinessService {
                 .failedCount(0)
                 .build();
 
-        // 从 metadata 中提取 factoryId，如果没有则使用默认值
-        String factoryId = "default";
-        if (metadata != null && !metadata.isEmpty()) {
-            try {
-                var metadataMap = objectMapper.readValue(metadata, Map.class);
-                if (metadataMap.containsKey("factoryId")) {
-                    factoryId = String.valueOf(metadataMap.get("factoryId"));
-                }
-            } catch (Exception e) {
-                log.debug("解析 metadata 失败，使用默认 factoryId: {}", e.getMessage());
-            }
+        String directory = category == null || category.isBlank() ? "general" : category;
+        if (!directory.matches("[a-zA-Z0-9_-]{1,64}")
+                || java.util.Set.of("product-images", "yield-evidence", "wastage-evidence", "signatures", "contracts", "receipts",
+                "invoices", "sop").contains(directory.toLowerCase(java.util.Locale.ROOT))) {
+            throw new com.cretas.aims.exception.BusinessException(400,
+                    com.cretas.aims.i18n.ErrorMessages.text("oss.invalidCategory"));
         }
 
         for (MultipartFile file : files) {
             try {
                 // 使用 OSS 服务上传文件
-                String ossUrl = ossService.uploadFile(file, category, factoryId);
+                String ossUrl = ossService.uploadFile(file, directory, factoryId);
 
                 // 添加到响应
                 MobileDTO.UploadedFile uploadedFile = MobileDTO.UploadedFile.builder()
@@ -335,10 +330,16 @@ public class MobileBusinessServiceImpl implements MobileBusinessService {
                         .contentType(file.getContentType())
                         .uploadTime(LocalDateTime.now())
                         .build();
+                try {
+                    uploadedFile.setDisplayUrl(ossService.signBusinessRead(factoryId, ossUrl,
+                            "images/" + directory, "files/" + directory, "videos", "voice-recognition"));
+                } catch (com.cretas.aims.exception.BusinessException failure) {
+                    uploadedFile.setDisplayError(failure.getMessage());
+                }
 
                 response.getFiles().add(uploadedFile);
                 response.setSuccessCount(response.getSuccessCount() + 1);
-                log.info("文件上传成功: {} -> {}", file.getOriginalFilename(), ossUrl);
+                log.info("文件上传成功: factory={}, id={}", factoryId, uploadedFile.getId());
             } catch (Exception e) {
                 log.error("文件上传失败: {}", file.getOriginalFilename(), e);
                 response.setFailedCount(response.getFailedCount() + 1);

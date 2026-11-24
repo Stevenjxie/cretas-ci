@@ -34,7 +34,7 @@ public interface MobileBusinessService {
 
     // ==================== 文件上传 ====================
 
-    MobileDTO.UploadResponse uploadFiles(List<MultipartFile> files, String category, String metadata);
+    MobileDTO.UploadResponse uploadFiles(List<MultipartFile> files, String category, String factoryId);
 
     // ==================== 崩溃 & 性能上报 ====================
 

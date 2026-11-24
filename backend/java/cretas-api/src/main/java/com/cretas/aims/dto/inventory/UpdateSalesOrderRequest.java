@@ -29,6 +29,10 @@ public class UpdateSalesOrderRequest {
     private String salesperson;
 
     private String deliveryAddress;
+    @jakarta.validation.constraints.Size(max = 500)
+    private String contractFileUrl;
+    @jakarta.validation.constraints.Size(max = 255)
+    private String contractFileName;
 
     private String remark;
 

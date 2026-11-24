@@ -192,7 +192,7 @@ describe('disposal finished-goods selector wiring', () => {
     vi.mocked(putFileWithProgress).mockResolvedValue();
     const file = new File(['photo'], 'photo.jpg', { type: 'image/jpeg' });
     await vm.handleEvidencePhotoChange({ target: { files: [file], value: 'selected' } } as unknown as Event);
-    expect(getUploadUrl).toHaveBeenCalledWith('photo.jpg', 'image/jpeg', 'F006');
+    expect(getUploadUrl).toHaveBeenCalledWith('photo.jpg', 'image/jpeg', 'F006', { purpose: 'DISPOSAL', fileSize: file.size });
     expect(putFileWithProgress).toHaveBeenCalledWith('https://oss.test/put', file, expect.any(Function));
     expect(vm.disposalForm.evidenceImages).toContain('https://cdn.test/photo.jpg');
     expect(vm.evidenceUploading).toBe(false);

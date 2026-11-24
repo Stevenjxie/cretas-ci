@@ -24,7 +24,10 @@ class AttachmentDownloadUrlContractTest {
     private final AttachmentPermissionResolver permissions = mock(AttachmentPermissionResolver.class);
     private MockMvc mvc;
     @BeforeEach void setup() {
-        mvc = MockMvcBuilders.standaloneSetup(new AttachmentController(service, permissions, mock(AttachmentRepository.class))).build();
+        var controller = new AttachmentController(service, permissions, mock(AttachmentRepository.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "attachmentRecordAccess",
+                mock(com.cretas.aims.security.AttachmentRecordReadAccess.class));
+        mvc = MockMvcBuilders.standaloneSetup(controller).build();
     }
     private void attachment() {
         Attachment attachment = new Attachment();
@@ -48,6 +51,13 @@ class AttachmentDownloadUrlContractTest {
         doThrow(new ResponseStatusException(HttpStatus.FORBIDDEN)).when(permissions).requireRead(any(), eq(Attachment.EntityType.SHIPMENT));
         mvc.perform(get("/api/mobile/TEST-A/attachments/A1/download-url")).andExpect(status().isForbidden());
         verify(service, never()).generateDownloadUrl(any(), any());
+    }
+    @Test void signedRedirectIsNeverCached() throws Exception {
+        attachment();
+        when(service.generateDownloadUrl("TEST-A", "A1")).thenReturn("https://example.invalid/download?sig=test");
+        mvc.perform(get("/api/mobile/TEST-A/attachments/A1/download"))
+                .andExpect(status().isFound())
+                .andExpect(header().string("Cache-Control", "no-store"));
     }
     @Test void anotherFactoryCannotResolveAttachmentOrIssueLink() throws Exception {
         when(service.getById("TEST-B", "A1")).thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND));

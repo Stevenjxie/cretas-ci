@@ -174,14 +174,34 @@ export function getAttachmentDownloadUrl(
   return request.get(`${basePath(factoryId)}/${encodeURIComponent(id)}/download-url`);
 }
 
+/** Resolve a business download route through the authenticated client on demand. */
+export async function getBusinessFileUrl(path: string): Promise<string> {
+  const response = await request.get<{ success: boolean; data?: { url: string }; message?: string }>(path);
+  if (!response.success && response.message) throw new Error(response.message);
+  return response.data?.url ?? '';
+}
+
+export function isOssStorageReference(value: string, factoryId?: string | null): boolean {
+  return /^https:\/\/[^/]+\.oss-[a-z0-9-]+\.aliyuncs\.com\//i.test(value)
+    || Boolean(factoryId && value.startsWith(`${factoryId}/`));
+}
+
+export function businessMediaLink(
+  storedValue: string, signedLinks: unknown, factoryId?: string | null,
+): { url?: string; error?: string } {
+  const link = signedLinks && typeof signedLinks === 'object' && Object.hasOwn(signedLinks, storedValue)
+    ? (signedLinks as Record<string, { url?: string; error?: string }>)[storedValue] : undefined;
+  return link ?? (isOssStorageReference(storedValue, factoryId) ? {} : { url: storedValue });
+}
+
 /** 4. 取 OSS pre-signed PUT URL — 5min. */
 export function getUploadUrl(
   fileName: string,
   fileType: string,
   factoryId?: string,
-  target?: { entityType: AttachmentEntityType; entityId: string; fileSize?: number },
+  target?: { entityType: AttachmentEntityType; entityId: string; fileSize?: number }
+    | { purpose: 'DISPOSAL' | 'WASTAGE'; fileSize?: number },
 ): Promise<{ data: UploadUrlResponse }> {
-  // target 只在 SOP (工序/设备) 上传时带: 后端据此在发签名地址前就校验写权限、目标归属本厂、文件类型。
   return request.post(`${basePath(factoryId)}/upload-url`, target ? { fileName, fileType, ...target } : { fileName, fileType });
 }
 
@@ -247,7 +267,7 @@ export async function uploadAndRegister(
   onProgress?.(2);
   const urlResp = await getUploadUrl(
     file.name, file.type, factoryId,
-    isSopEntityType(entityType) ? { entityType, entityId, fileSize: file.size } : undefined,
+    { entityType, entityId, fileSize: file.size },
   );
   const { uploadUrl, fileUrl } = urlResp.data;
   const requiredHeaders = urlResp.data.requiredHeaders ?? {};

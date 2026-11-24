@@ -166,8 +166,8 @@ public class MobileServiceImpl implements MobileService {
     }
 
     @Override
-    public MobileDTO.UploadResponse uploadFiles(List<MultipartFile> files, String category, String metadata) {
-        return mobileBusinessService.uploadFiles(files, category, metadata);
+    public MobileDTO.UploadResponse uploadFiles(List<MultipartFile> files, String category, String factoryId) {
+        return mobileBusinessService.uploadFiles(files, category, factoryId);
     }
 
     @Override

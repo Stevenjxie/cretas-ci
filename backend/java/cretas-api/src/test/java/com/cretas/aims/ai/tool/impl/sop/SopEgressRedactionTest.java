@@ -1,7 +1,12 @@
 package com.cretas.aims.ai.tool.impl.sop;
 
 import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.dto.ChatCompletionRequest;
+import com.cretas.aims.ai.dto.ChatCompletionResponse;
 import com.cretas.aims.ai.dto.ToolCall;
+import com.cretas.aims.config.DashScopeConfig;
+import com.cretas.aims.event.SopUploadedEvent;
+import com.cretas.aims.service.OssService;
 import com.cretas.aims.service.consent.LlmEgressGuard;
 import com.cretas.aims.service.consent.ProcessSecretSampleFilter;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -20,6 +25,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -86,6 +92,38 @@ class SopEgressRedactionTest {
 
         verify(llm, never()).chat(anyString(), anyString());
         assertThat(out).contains("未发给 AI");
+    }
+
+    @Test
+    void onlyTheMatchingSopUploadEventSignsForVisionAndTheResultKeepsTheStorageValue() throws Exception {
+        SopParseDocumentTool tool = new SopParseDocumentTool();
+        wire(tool);
+        OssService oss = mock(OssService.class);
+        ReflectionTestUtils.setField(tool, "ossService", oss);
+        ReflectionTestUtils.setField(tool, "dashScopeConfig", new DashScopeConfig());
+        String stored = "https://media.example/F006/images/sop/example.webp";
+        String signed = stored + "?test-signature=temporary";
+        when(oss.signBusinessRead(FACTORY, stored, "files/sop", "images/sop")).thenReturn(signed);
+        ChatCompletionResponse vision = mock(ChatCompletionResponse.class);
+        String escaped = signed.replace("/", "\\/").replace("?", "\\u003f");
+        when(vision.getContent()).thenReturn("{\"steps\":[{\"name\":\"Valid step\",\"description\":\"" + escaped
+                + "\"}],\"metadata\":{\"fileUrl\":\"" + signed + "\",\"echo\":[\"" + escaped + "\"]}}");
+        ArgumentCaptor<ChatCompletionRequest> sent = ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        when(llm.chatCompletion(sent.capture())).thenReturn(vision);
+        SopUploadedEvent upload = new SopUploadedEvent(this, FACTORY, "S1", stored, "IMAGE",
+                "SKU1", null, 1L, "example.webp");
+
+        String out = tool.execute(call(tool.getToolName(), Map.of("fileUrl", stored)),
+                Map.of("factoryId", FACTORY, "userId", 1L, SopUploadedEvent.class.getName(), upload));
+
+        assertThat(mapper.writeValueAsString(sent.getValue())).contains(signed);
+        assertThat(out).contains(stored, "Valid step").doesNotContain("test-signature");
+        verify(oss).signBusinessRead(FACTORY, stored, "files/sop", "images/sop");
+
+        tool.execute(call(tool.getToolName(), Map.of("fileUrl", stored, "fileType", "IMAGE")),
+                Map.of("factoryId", FACTORY, "userId", 1L, SopUploadedEvent.class.getName(), Map.of("fileUrl", stored)));
+        assertThat(mapper.writeValueAsString(sent.getValue())).contains(stored).doesNotContain("test-signature");
+        verifyNoMoreInteractions(oss);
     }
 
     @Test

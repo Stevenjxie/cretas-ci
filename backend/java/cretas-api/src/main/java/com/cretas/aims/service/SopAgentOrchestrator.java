@@ -55,4 +55,6 @@ public interface SopAgentOrchestrator {
      * @return 分析结果
      */
     Map<String, Object> analyzeSopAndUpdateComplexity(String factoryId, String fileUrl, String skuCode);
+
+    Map<String, Object> analyzeUploadedSop(SopUploadedEvent event);
 }

@@ -24,6 +24,7 @@ import java.io.InputStreamReader;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -119,10 +120,17 @@ public class PythonLLMClient {
 
     private ChatCompletionResponse chatCompletion(ChatCompletionRequest request, PythonAnalysisIdentity identity) {
         LlmRequest llmReq = buildLlmRequest(request, "chat");
+        if (llmReq.hasMedia() && !Boolean.TRUE.equals(request.getEnableThinking())) {
+            llmReq.slot = "vl";
+        }
         String slot = Boolean.TRUE.equals(request.getEnableThinking()) ? "reasoning" : llmReq.slot;
         try {
             return post("/api/llm/chat", llmReq, ChatCompletionResponse.class, slot, identity);
         } catch (Exception e) {
+            if (llmReq.hasMedia()) {
+                log.error("PythonLLMClient media chat failed: {}", e.getClass().getSimpleName());
+                return createErrorResponse("Python LLM 调用失败");
+            }
             log.error("PythonLLMClient chatCompletion 失败", e);
             return createErrorResponse("Python LLM 调用失败: " + e.getMessage());
         }
@@ -711,7 +719,12 @@ public class PythonLLMClient {
     private <T> T post(String path, Object body, Class<T> responseType, String slot,
                        PythonAnalysisIdentity identity) throws Exception {
         String jsonBody = objectMapper.writeValueAsString(body);
-        log.debug("PythonLLMClient POST {}: {}", path, jsonBody);
+        boolean media = body instanceof LlmRequest request && request.hasMedia();
+        if (media) {
+            log.debug("PythonLLMClient media POST {}", path);
+        } else {
+            log.debug("PythonLLMClient POST {}: {}", path, jsonBody);
+        }
 
         // F3 fault-injection (dev-fault-injection profile only): simulate DashScope timeout
         if (dashScopeFaultInjector != null) {
@@ -734,16 +747,24 @@ public class PythonLLMClient {
         OkHttpClient transport = identity == null ? httpClient : analysisHttpClient;
         try (Response response = transport.newCall(builder.build()).execute()) {
             String responseBody = response.body() != null ? response.body().string() : "{}";
-            log.debug("PythonLLMClient response {}: {}", response.code(), responseBody);
+            if (media) {
+                log.debug("PythonLLMClient media response {}", response.code());
+            } else {
+                log.debug("PythonLLMClient response {}: {}", response.code(), responseBody);
+            }
 
             if (response.isSuccessful()) {
                 T result = objectMapper.readValue(responseBody, responseType);
                 if (result instanceof ChatCompletionResponse ccr) {
-                    logLlmUsage(slot, path, ccr);
+                    logLlmUsage(slot, path, ccr, media);
                 }
                 return result;
             }
 
+            if (media) {
+                log.error("PythonLLMClient media HTTP error: {} {}", response.code(), path);
+                throw new IOException("HTTP " + response.code());
+            }
             log.error("PythonLLMClient HTTP error: {} {} - {}", response.code(), path, responseBody);
             throw new IOException("HTTP " + response.code() + ": " + responseBody);
         }
@@ -808,6 +829,10 @@ public class PythonLLMClient {
      * @param resp  Python LLM 响应（含 model + usage）
      */
     void logLlmUsage(String slot, String path, ChatCompletionResponse resp) {
+        logLlmUsage(slot, path, resp, false);
+    }
+
+    private void logLlmUsage(String slot, String path, ChatCompletionResponse resp, boolean media) {
         if (resp == null) {
             return;
         }
@@ -823,7 +848,10 @@ public class PythonLLMClient {
         int totalTokens       = usage != null && usage.getTotalTokens()      != null ? usage.getTotalTokens()
                                                                                      : promptTokens + completionTokens;
         // Usage=0 with error response → log at WARN to surface billing gaps
-        if (resp.hasError()) {
+        if (resp.hasError() && media) {
+            log.warn("[LLM_USAGE] slot={} path={} model={} prompt_tokens={} completion_tokens={} total_tokens={} status=error",
+                    slot, path, model, promptTokens, completionTokens, totalTokens);
+        } else if (resp.hasError()) {
             log.warn("[LLM_USAGE] slot={} path={} model={} prompt_tokens={} completion_tokens={} total_tokens={} status=error error={}",
                     slot, path, model, promptTokens, completionTokens, totalTokens, resp.getErrorMessage());
         } else {
@@ -888,7 +916,7 @@ public class PythonLLMClient {
                 llmReq.messages = objectMapper.readValue(msgsJson,
                         objectMapper.getTypeFactory().constructCollectionType(List.class, Object.class));
             } catch (JsonProcessingException e) {
-                log.error("PythonLLMClient: messages 序列化失败", e);
+                log.error("PythonLLMClient: messages 序列化失败: {}", e.getClass().getSimpleName());
                 llmReq.messages = List.of();
             }
         }
@@ -939,6 +967,18 @@ public class PythonLLMClient {
     @SuppressWarnings("java:S116") // snake_case field names are intentional (matches Python API)
     private static class LlmRequest {
         public List<Object> messages;
+
+        private boolean hasMedia() {
+            return messages != null && messages.stream().anyMatch(message ->
+                    message instanceof Map<?, ?> fields && fields.get("content") instanceof List<?> parts
+                            && parts.stream().anyMatch(part -> part instanceof Map<?, ?> content
+                                    && content.get("type") instanceof String type
+                                    && switch (type) {
+                                        case "image_url", "video_url", "audio_url", "input_audio",
+                                                "input_image", "input_video", "file", "input_file" -> true;
+                                        default -> false;
+                                    }));
+        }
         public String slot = "chat";
         public Double temperature;
         public Integer max_tokens;

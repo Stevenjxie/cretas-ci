@@ -31,6 +31,8 @@ import java.util.Map;
 public class YieldReportController {
 
     private final YieldReportService yieldReportService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.service.OssEvidencePreview evidencePreview;
 
     /**
      * 缺口 13 (审查中 7): 报工与 CCP 实测值同一事务 (挂 CCP 的工序缺值整笔拒绝)。
@@ -71,7 +73,7 @@ public class YieldReportController {
     public ApiResponse<BatchYieldDTO> getYield(
             @PathVariable String factoryId,
             @PathVariable Long batchId) {
-        return ApiResponse.success(yieldReportService.getYield(factoryId, batchId));
+        return ApiResponse.success(readYield(factoryId, batchId));
     }
 
     @RequirePermission({"production:read_write"})
@@ -113,7 +115,16 @@ public class YieldReportController {
             @PathVariable String factoryId,
             @PathVariable Long batchId) {
         // 复用 getYield 的 steps 即流水汇总视图; 明细 append-only 流水 Phase D RN 接入时按需扩展
-        return ApiResponse.success(yieldReportService.getYield(factoryId, batchId));
+        return ApiResponse.success(readYield(factoryId, batchId));
+    }
+
+    private BatchYieldDTO readYield(String factoryId, Long batchId) {
+        BatchYieldDTO result = yieldReportService.getYield(factoryId, batchId);
+        if (result != null && result.getSteps() != null && evidencePreview != null) {
+            result.setPhotoDisplay(evidencePreview.forBatchPhotos(factoryId, batchId, result.getSteps().stream()
+                    .flatMap(step -> java.util.stream.Stream.of(step.getPhotos(), step.getInputPhotos(), step.getOutputPhotos()))));
+        }
+        return result;
     }
 
     @RequirePermission({"production:read_write"})

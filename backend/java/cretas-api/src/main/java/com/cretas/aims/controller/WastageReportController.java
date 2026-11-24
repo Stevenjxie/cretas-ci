@@ -46,6 +46,10 @@ import java.util.Map;
 public class WastageReportController {
 
     private final WastageReportService wastageReportService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.service.OssService ossService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.fasterxml.jackson.databind.ObjectMapper objectMapper;
 
     @PostMapping
     @Operation(summary = "创建报损单 (DRAFT)", description = "照片强制：photoUrls JSON 数组至少1张")
@@ -80,6 +84,29 @@ public class WastageReportController {
             @PathVariable @Parameter(description = "报损单ID") String reportId) {
         WastageReportDTO result = wastageReportService.getDetail(reportId, factoryId);
         return ApiResponse.success(result);
+    }
+
+    @GetMapping("/{reportId}/photos/{index}/download-url")
+    @com.cretas.aims.annotation.RequirePermission({"warehouse:read", "warehouse:read_write",
+            "inventory:read", "inventory:read_write", "finance:read", "finance:read_write", "production:read"})
+    public org.springframework.http.ResponseEntity<ApiResponse<java.util.Map<String, String>>> photoDownloadUrl(
+            @PathVariable String factoryId, @PathVariable String reportId, @PathVariable int index) {
+        String json = wastageReportService.getDetail(reportId, factoryId).getPhotoUrls();
+        var missing = new com.cretas.aims.exception.BusinessException(404,
+                com.cretas.aims.i18n.ErrorMessages.text("oss.readNotFound"));
+        if (json == null) throw missing;
+        com.fasterxml.jackson.databind.JsonNode photos;
+        try {
+            photos = objectMapper.readTree(json);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
+            throw missing;
+        }
+        if (photos == null || !photos.isArray() || index < 0 || index >= photos.size()) throw missing;
+        String url = ossService.signBusinessRead(factoryId, photos.path(index).textValue(),
+                com.cretas.aims.service.attachment.AttachmentObjectScope.Purpose.WASTAGE.directory(),
+                "images/wastage-evidence", "attachments");
+        return org.springframework.http.ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(ApiResponse.success(java.util.Map.of("url", url)));
     }
 
     @GetMapping("/pending")

@@ -195,6 +195,8 @@ public class MobileDTO {
     public static class UploadedFile {
         private String id;
         private String url;
+        private String displayUrl;
+        private String displayError;
         private String thumbnailUrl;
         private String originalName;
         private String contentType;

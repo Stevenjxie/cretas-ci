@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount, ref } from 'vue';
-import { listAttachments, getAttachmentDownloadUrl } from '@/api/attachment';
+import { listAttachments, getAttachmentDownloadUrl, getBusinessFileUrl } from '@/api/attachment';
 import { formatBusinessDateTime } from '../salesOrderGuards';
 
 const props = defineProps<{
@@ -25,16 +25,25 @@ async function load() {
       a.fileUrl === url && a.factoryId === props.factoryId && a.entityId === props.deliveryId
       && a.entityType === 'SHIPMENT' && a.fileCategory === 'SIGNATURE',
     ));
-    if (saved.some(a => !a)) throw new Error('saved receipt attachment missing');
-    const loaded = await Promise.all(saved.map(async attachment => {
-      if (!attachment) throw new Error('missing attachment');
+    const loaded = await Promise.all(saved.map(async (attachment, index) => {
+      if (!attachment) {
+        const stored = props.photoUrls[index];
+        if (!stored?.includes('/images/signatures/')) throw new Error('saved receipt attachment missing');
+        const base = `/${encodeURIComponent(props.factoryId)}/sales/deliveries/${encodeURIComponent(props.deliveryId)}`;
+        const url = await getBusinessFileUrl(`${base}/signature-photos/${index}/download-url`);
+        if (!url) throw new Error('preview link unavailable');
+        return { name: '', url };
+      }
       const response = await getAttachmentDownloadUrl(attachment.id, props.factoryId);
       if (!response.success || !response.data.url) throw new Error('preview link unavailable');
       return { name: attachment.fileName, url: response.data.url };
     }));
     if (version === requestVersion) photos.value = loaded;
-  } catch {
-    if (version === requestVersion) error.value = '签收凭证加载失败，请重试；仍无法查看时请联系管理员核对附件权限和已保存照片。';
+  } catch (failure: unknown) {
+    if (version === requestVersion) {
+      const body = failure as { response?: { data?: { message?: string } } };
+      error.value = body?.response?.data?.message || '签收凭证加载失败，请重试；仍无法查看时请联系管理员核对附件权限和已保存照片。';
+    }
   } finally {
     if (version === requestVersion) loading.value = false;
   }

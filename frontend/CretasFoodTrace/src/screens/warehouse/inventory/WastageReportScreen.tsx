@@ -47,7 +47,7 @@ import {
   WastageReason,
   CreateWastageReportRequest,
 } from '../../../services/api/stocktakeApiClient';
-import { apiClient } from '../../../services/api/apiClient';
+import { attachmentApi } from '../../../services/api/attachmentApi';
 import { getCurrentFactoryId } from '../../../utils/factoryIdHelper';
 
 type NavProp = NativeStackNavigationProp<WHInventoryStackParamList>;
@@ -128,20 +128,13 @@ export function WastageReportScreen(): React.JSX.Element {
     const fid = getCurrentFactoryId();
     setPhotos((prev) => [...prev, { uri: localUri, uploading: true }]);
     try {
-      const formData = new FormData();
-      formData.append('file', {
+      const storedUrl = await attachmentApi.uploadToOss({
         uri: localUri,
         name: `wastage_${Date.now()}.jpg`,
         type: 'image/jpeg',
-      } as unknown as Blob);
-      const res = await apiClient.post<{ success: boolean; data: { url: string }; message?: string }>(
-        `/api/mobile/${fid}/upload/yield-evidence`,
-        formData,
-        { headers: { 'Content-Type': 'multipart/form-data' } },
-      );
-      if (!res.success || !res.data?.url) throw new Error(res.message ?? '上传失败');
+      }, fid, 'WASTAGE');
       setPhotos((prev) =>
-        prev.map((p) => (p.uri === localUri ? { ...p, uploading: false, serverUrl: res.data.url } : p)),
+        prev.map((p) => (p.uri === localUri ? { ...p, uploading: false, serverUrl: storedUrl } : p)),
       );
     } catch (err) {
       setPhotos((prev) =>

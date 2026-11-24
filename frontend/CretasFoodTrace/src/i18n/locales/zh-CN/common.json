@@ -47,6 +47,10 @@
     "pause": "暂停",
     "resume": "继续"
   },
+  "attachment": {
+    "video": "视频",
+    "openFailed": "无法打开附件。请重试。"
+  },
   "status": {
     "loading": "加载中...",
     "saving": "保存中...",

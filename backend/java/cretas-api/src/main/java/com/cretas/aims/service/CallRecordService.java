@@ -132,8 +132,7 @@ public class CallRecordService {
                         audioFilename != null ? audioFilename : "call-record.audio",
                         factoryId);
                 transcriptStatus = CallRecord.TRANSCRIPT_PENDING;
-                log.info("OSS upload success: factory={} customer={} url={}",
-                        factoryId, customerId, audioOssUrl);
+                log.info("OSS audio upload succeeded: factory={} customer={}", factoryId, customerId);
             } catch (IOException ex) {
                 log.error("Failed to read audio file (factory={}, customer={}): {}",
                         factoryId, customerId, ex.getMessage());
@@ -217,16 +216,21 @@ public class CallRecordService {
      * <p>Failure mode: WhisperTranscribeClient already swallows exceptions and
      * returns null; we just write FAILED status. Frontend polls via GET /{id}.
      */
+    public String signAudio(CallRecord record) {
+        return ossService.signBusinessRead(record.getFactoryId(), record.getAudioOssUrl(), "voice-recognition");
+    }
+
     @Async
     public void triggerTranscriptionAsync(Long callRecordId, String factoryId, String audioOssUrl) {
         log.info("Triggering async Whisper transcription: callRecordId={} factory={}",
                 callRecordId, factoryId);
         try {
-            String transcript = whisperClient.transcribe(audioOssUrl, factoryId, callRecordId);
-            updateTranscriptResult(factoryId, callRecordId, transcript);
+            String downloadUrl = ossService.signBusinessRead(factoryId, audioOssUrl, "voice-recognition");
+            String transcript = whisperClient.transcribe(downloadUrl, factoryId, callRecordId);
+            updateTranscriptResult(factoryId, callRecordId, transcript == null ? null : transcript.replace(downloadUrl, ""));
         } catch (Exception ex) {
             log.warn("Async transcription unexpected error callRecordId={}: {}",
-                    callRecordId, ex.getMessage());
+                    callRecordId, ex.getClass().getSimpleName());
             try {
                 updateTranscriptResult(factoryId, callRecordId, null);
             } catch (Exception updateEx) {

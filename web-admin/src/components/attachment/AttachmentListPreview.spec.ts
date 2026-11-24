@@ -1,10 +1,19 @@
-import { describe, expect, it, vi, afterEach } from 'vitest';
+import { describe, expect, it, vi, afterEach, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import ElementPlus, { ElImage } from 'element-plus';
 import AttachmentList from './AttachmentList.vue';
-import { listAttachments, type Attachment } from '@/api/attachment';
+import { getAttachmentDownloadUrl, listAttachments, type Attachment } from '@/api/attachment';
 
-vi.mock('@/api/attachment', () => ({ listAttachments: vi.fn(), deleteAttachment: vi.fn() }));
+vi.mock('@/api/attachment', () => ({
+  listAttachments: vi.fn(),
+  deleteAttachment: vi.fn(),
+  getAttachmentDownloadUrl: vi.fn(),
+}));
+const signedUrl = 'https://example.invalid/receipt?sig=fresh';
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(getAttachmentDownloadUrl).mockResolvedValue({ success: true, data: { url: signedUrl } });
+});
 afterEach(() => vi.restoreAllMocks());
 
 function attachment(fileName: string, fileType: string): Attachment {
@@ -18,13 +27,14 @@ describe('receipt attachment preview', () => {
   it.each(['application/pdf', 'application/octet-stream', ''])('opens PHOTO-category PDF as a document (%s)', async fileType => {
     const att=attachment('receipt.PDF',fileType);
     vi.mocked(listAttachments).mockResolvedValue({ success:true, data:[att] });
-    const open=vi.spyOn(window,'open').mockReturnValue(null);
     const wrapper=mount(AttachmentList,{props:{entityType:'PURCHASE_RECEIPT',entityId:'R1',factoryId:'F1',readonly:true},global:{plugins:[ElementPlus]}});
     await flushPromises();
     expect(wrapper.findComponent(ElImage).exists()).toBe(false);
     expect(wrapper.get('.thumb-icon').text()).toBe('PDF');
     await wrapper.get('.att-thumb').trigger('click');
-    expect(open).toHaveBeenCalledWith(att.fileUrl,'_blank');
+    await flushPromises();
+    expect(wrapper.get('a[target="_blank"]').attributes('href')).toBe(signedUrl);
+    expect(wrapper.findComponent(ElImage).exists()).toBe(false);
     expect(wrapper.emitted('countChange')).toEqual([[1]]);
     wrapper.unmount();
   });
@@ -35,9 +45,48 @@ describe('receipt attachment preview', () => {
     const open=vi.spyOn(window,'open').mockReturnValue(null);
     const wrapper=mount(AttachmentList,{props:{entityType:'PURCHASE_RECEIPT',entityId:'R1',factoryId:'F1'},global:{plugins:[ElementPlus]}});
     await flushPromises();
-    expect(wrapper.findComponent(ElImage).props('previewSrcList')).toEqual([att.fileUrl]);
+    expect(wrapper.findComponent(ElImage).exists()).toBe(false);
     await wrapper.get('.att-thumb').trigger('click');
+    await flushPromises();
+    expect(wrapper.findComponent(ElImage).props('previewSrcList')).toEqual([signedUrl]);
     expect(open).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it('signs only the selected attachment, after opening it', async () => {
+    const att = attachment('receipt.png', 'image/png');
+    vi.mocked(listAttachments).mockResolvedValue({ success: true, data: [att] });
+    vi.mocked(getAttachmentDownloadUrl).mockResolvedValue({
+      success: true,
+      data: { url: 'https://example.invalid/receipt?sig=fresh' },
+    });
+    const wrapper = mount(AttachmentList, {
+      props: { entityType: 'PURCHASE_RECEIPT', entityId: 'R1', factoryId: 'F1' },
+      global: { plugins: [ElementPlus] },
+    });
+    await flushPromises();
+    expect(getAttachmentDownloadUrl).not.toHaveBeenCalled();
+    expect(wrapper.find('[src]').exists()).toBe(false);
+    await wrapper.get('.att-thumb').trigger('click');
+    await flushPromises();
+    expect(getAttachmentDownloadUrl).toHaveBeenCalledWith('A1', 'F1');
+    expect(wrapper.emitted('countChange')).toEqual([[1]]);
+    wrapper.unmount();
+  });
+
+  it('shows the historical attachment message and preserves the list', async () => {
+    vi.mocked(listAttachments).mockResolvedValue({ success: true, data: [attachment('receipt.png', 'image/png')] });
+    vi.mocked(getAttachmentDownloadUrl).mockRejectedValue(new Error('历史附件暂时打不开'));
+    const wrapper = mount(AttachmentList, {
+      props: { entityType: 'PURCHASE_RECEIPT', entityId: 'R1', factoryId: 'F1' },
+      global: { plugins: [ElementPlus] },
+    });
+    await flushPromises();
+    await wrapper.get('.att-thumb').trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('历史附件暂时打不开');
+    expect(wrapper.findComponent(ElImage).exists()).toBe(false);
+    expect(wrapper.get('.att-name').text()).toBe('receipt.png');
     wrapper.unmount();
   });
 });

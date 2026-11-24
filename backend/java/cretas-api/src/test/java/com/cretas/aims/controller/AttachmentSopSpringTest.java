@@ -181,8 +181,8 @@ class AttachmentSopSpringTest {
         when(ossConfig.getMediaBucket()).thenReturn("sop-test-bucket");
         when(factoryConfigService.isModuleEnabled(anyString(), eq("equipment"))).thenReturn(true);
         when(userModuleAccessService.canAccessModule(any(User.class), eq("equipment"))).thenReturn(true);
-        when(ossService.generatePresignedUrl(anyString(), anyInt()))
-                .thenAnswer(inv -> inv.getArgument(0) + "?Signature=test");
+        when(ossService.signBusinessRead(anyString(), anyString(), any(String[].class)))
+                .thenAnswer(inv -> inv.getArgument(1) + "?Signature=test");
         when(ossClient.generatePresignedUrl(any(GeneratePresignedUrlRequest.class)))
                 .thenAnswer(inv -> {
                     String key = ((GeneratePresignedUrlRequest) inv.getArgument(0)).getKey();
@@ -352,7 +352,8 @@ class AttachmentSopSpringTest {
         MvcResult url = send(get("/api/mobile/" + F1 + "/attachments/" + id + "/download-url"), operator);
         assertThat(url.getResponse().getStatus()).isEqualTo(200);
         assertThat(body(url).at("/data/url").asText()).isEqualTo(ownUrl(F1, "sop-slicing.pdf") + "?Signature=test");
-        verify(ossService).generatePresignedUrl(ownUrl(F1, "sop-slicing.pdf"), 3600);
+        verify(ossService).signBusinessRead(eq(F1), eq(ownUrl(F1, "sop-slicing.pdf")),
+                org.mockito.ArgumentMatchers.startsWith("attachments/sop/WORK_PROCESS/"));
     }
 
     @Test
@@ -409,7 +410,7 @@ class AttachmentSopSpringTest {
         verify(attachmentService, never()).registerAsActor(anyString(), any(), any());
         verify(ossClient, never()).getObjectAcl(anyString(), anyString());
         verify(ossClient, never()).getObjectMetadata(anyString(), anyString());
-        verify(ossService, never()).generatePresignedUrl(anyString(), anyInt());
+        verify(ossService, never()).signBusinessRead(anyString(), anyString(), any(String[].class));
         verify(ossClient, never()).generatePresignedUrl(any(GeneratePresignedUrlRequest.class));
     }
 
@@ -442,7 +443,7 @@ class AttachmentSopSpringTest {
         verify(attachmentService, never()).registerAsActor(anyString(), any(), any());
         verify(ossClient, never()).getObjectAcl(anyString(), anyString());
         verify(ossClient, never()).getObjectMetadata(anyString(), anyString());
-        verify(ossService, never()).generatePresignedUrl(anyString(), anyInt());
+        verify(ossService, never()).signBusinessRead(anyString(), anyString(), any(String[].class));
         verify(ossClient, never()).generatePresignedUrl(any(GeneratePresignedUrlRequest.class));
     }
 
@@ -483,7 +484,7 @@ class AttachmentSopSpringTest {
         assertThat(send(get("/api/mobile/" + F1 + "/attachments")
                 .param("entityType", "EQUIPMENT").param("entityId", String.valueOf(equipmentF1)), admin)
                 .getResponse().getStatus()).isEqualTo(503);
-        verify(ossService, never()).generatePresignedUrl(anyString(), anyInt());
+        verify(ossService, never()).signBusinessRead(anyString(), anyString(), any(String[].class));
         verify(ossClient, never()).generatePresignedUrl(any(GeneratePresignedUrlRequest.class));
     }
 
@@ -800,7 +801,7 @@ class AttachmentSopSpringTest {
                 .record(org.mockito.ArgumentMatchers.eq(F1), org.mockito.ArgumentMatchers.eq(policy.getProductTypeId()),
                         any(), any(), anyString(), anyString(), anyString());
         assertThat(send(get(base + "/" + id + "/download-url"), platform).getResponse().getStatus()).isEqualTo(403);
-        verify(ossService, times(1)).generatePresignedUrl(anyString(), anyInt());
+        verify(ossService, times(1)).signBusinessRead(anyString(), anyString(), any(String[].class));
     }
 
     @Test
@@ -836,7 +837,7 @@ class AttachmentSopSpringTest {
                         "fileSize", 10, "entityType", "WASTAGE_RECORD", "entityId", entityId))), worker);
         assertThat(upload.getResponse().getStatus()).isEqualTo(200);
         MvcResult registered = register(F1, worker, registerBody(EntityType.WASTAGE_RECORD, entityId,
-                MEDIA + "/" + F1 + "/attachments/wastage/" + entityId + ".pdf", "application/pdf", 10));
+                body(upload).at("/data/fileUrl").asText(), "application/pdf", 10));
         assertThat(registered.getResponse().getStatus()).isEqualTo(200);
         String attachmentId = body(registered).at("/data/id").asText();
 
@@ -853,6 +854,25 @@ class AttachmentSopSpringTest {
         assertThat(send(post(base + "/batch-3chip-counts").contentType(MediaType.APPLICATION_JSON)
                 .content(batchBody), worker).getResponse().getStatus()).isEqualTo(200);
         assertThat(send(delete(base + "/" + attachmentId), worker).getResponse().getStatus()).isEqualTo(200);
+    }
+
+    @Test
+    void disposalProofUploadAcceptsTheSameWritePermissionsAsDisposalCreation() throws Exception {
+        String path = "/api/mobile/" + F1 + "/attachments/upload-url";
+        String payload = json.writeValueAsString(Map.of("fileName", "evidence.jpg", "fileType", "image/jpeg",
+                "fileSize", 50, "purpose", "DISPOSAL"));
+        for (String permission : List.of("warehouse:read_write", "quality:read_write")) {
+            long writer = user(F1, "warehouse_worker");
+            grantOnly(writer, permission);
+            MvcResult result = send(post(path).contentType(MediaType.APPLICATION_JSON).content(payload), writer);
+            assertThat(result.getResponse().getStatus()).as(permission).isEqualTo(200);
+            assertThat(body(result).at("/data/fileUrl").asText())
+                    .contains("/attachments/proof/disposal/uploader/" + writer + "/").doesNotContain("?");
+        }
+        long other = user(F1, "production_manager");
+        grantOnly(other, "production:read_write");
+        assertThat(send(post(path).contentType(MediaType.APPLICATION_JSON).content(payload), other)
+                .getResponse().getStatus()).isEqualTo(403);
     }
 
     @Test
@@ -896,9 +916,14 @@ class AttachmentSopSpringTest {
 
         long reader = user(F1, "warehouse_worker");
         grantOnly(reader, "inventory:read", "inventory:read_write");
-        String existingId = body(register(F1, reader, registerBody(EntityType.WASTAGE_RECORD, entityId,
-                MEDIA + "/" + F1 + "/attachments/wastage/" + entityId + ".pdf", "application/pdf", 10)))
-                .at("/data/id").asText();
+        MvcResult readerUpload = send(post(base + "/upload-url").contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("fileName", "wastage.pdf", "fileType", "application/pdf",
+                        "fileSize", 10, "entityType", "WASTAGE_RECORD", "entityId", entityId))), reader);
+        assertThat(readerUpload.getResponse().getStatus()).isEqualTo(200);
+        MvcResult registered = register(F1, reader, registerBody(EntityType.WASTAGE_RECORD, entityId,
+                body(readerUpload).at("/data/fileUrl").asText(), "application/pdf", 10));
+        assertThat(registered.getResponse().getStatus()).isEqualTo(200);
+        String existingId = body(registered).at("/data/id").asText();
         assertThat(register(F1, restaurant, registerBody(EntityType.WASTAGE_RECORD, "restaurant-write-" + IDS.incrementAndGet(),
                 MEDIA + "/restaurant.pdf", "application/pdf", 10)).getResponse().getStatus()).isEqualTo(403);
         assertThat(send(put(base + "/" + existingId).contentType(MediaType.APPLICATION_JSON)

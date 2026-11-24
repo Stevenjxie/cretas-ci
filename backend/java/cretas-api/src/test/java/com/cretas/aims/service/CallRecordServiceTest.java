@@ -93,8 +93,11 @@ class CallRecordServiceTest {
                 "fake-mp3-bytes".getBytes());
 
         when(repository.findRecentByTime(any(), any(), any(), any())).thenReturn(List.of());
+        String stored = "https://cretas-audio-a.oss-cn-shanghai.aliyuncs.com/F006/voice-recognition/call-001.mp3";
+        String signed = stored + "?sig=private";
         when(ossService.uploadAudioStream(any(ByteArrayInputStream.class), anyString(), anyString()))
-                .thenReturn("https://cretas-media.oss-cn-shanghai.aliyuncs.com/F006/audio/call-001.mp3");
+                .thenReturn(stored);
+        when(ossService.signBusinessRead(FACTORY, stored, "voice-recognition")).thenReturn(signed);
         when(repository.save(any(CallRecord.class))).thenAnswer(inv -> {
             CallRecord r = inv.getArgument(0);
             r.setId(2L);
@@ -110,12 +113,13 @@ class CallRecordServiceTest {
         assertNotNull(saved);
         assertEquals(2L, saved.getId());
         assertEquals(CallType.OUTGOING, saved.getCallType());
-        assertNotNull(saved.getAudioOssUrl());
+        assertEquals(stored, saved.getAudioOssUrl());
         assertEquals(CallRecord.TRANSCRIPT_PENDING, saved.getTranscriptStatus());
         assertEquals("call-001.mp3", saved.getAudioFilename());
         assertEquals(audio.getSize(), saved.getAudioSizeBytes());
         assertEquals("audio/mpeg", saved.getAudioMimeType());
         verify(ossService).uploadAudioStream(any(), anyString(), eq(FACTORY));
+        verify(whisperClient).transcribe(signed, FACTORY, 2L);
     }
 
     @Test

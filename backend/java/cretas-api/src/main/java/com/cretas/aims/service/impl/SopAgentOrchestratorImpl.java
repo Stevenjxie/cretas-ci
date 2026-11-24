@@ -85,16 +85,16 @@ public class SopAgentOrchestratorImpl implements SopAgentOrchestrator {
 
                 // 执行工具链
                 try {
-                    Map<String, Object> result = executeToolChainFromConfig(rule.getToolChainConfig(), context);
-                    log.info("规则执行完成: ruleId={}, result={}", rule.getId(), result);
+                    Map<String, Object> result = executeToolChainFromConfig(rule.getToolChainConfig(), context, event);
+                    log.info("规则执行结束: ruleId={}, success={}", rule.getId(), Boolean.TRUE.equals(result.get("success")));
                     break; // 成功执行一个规则后退出
                 } catch (Exception e) {
-                    log.error("规则执行失败: ruleId={}, error={}", rule.getId(), e.getMessage(), e);
+                    log.error("规则执行失败: ruleId={}, error={}", rule.getId(), e.getClass().getSimpleName());
                     throw e; // 失败时直接抛出异常
                 }
             }
         } catch (Exception e) {
-            log.error("处理 SOP 上传事件失败: {}", e.getMessage(), e);
+            log.error("处理 SOP 上传事件失败: {}", e.getClass().getSimpleName());
         }
     }
 
@@ -135,7 +135,15 @@ public class SopAgentOrchestratorImpl implements SopAgentOrchestrator {
         context.put("fileUrl", fileUrl);
         context.put("skuCode", skuCode);
         context.put("userId", 0L); // 系统调用
+        return analyzeSop(context, null);
+    }
 
+    @Override
+    public Map<String, Object> analyzeUploadedSop(SopUploadedEvent event) {
+        return analyzeSop(event.toContext(), event);
+    }
+
+    private Map<String, Object> analyzeSop(Map<String, Object> context, SopUploadedEvent upload) {
         // 构建默认工具链配置
         String toolChainConfig = """
             {
@@ -171,7 +179,7 @@ public class SopAgentOrchestratorImpl implements SopAgentOrchestrator {
             }
             """;
 
-        return executeToolChainFromConfig(toolChainConfig, context);
+        return executeToolChainFromConfig(toolChainConfig, context, upload);
     }
 
     /**
@@ -183,13 +191,9 @@ public class SopAgentOrchestratorImpl implements SopAgentOrchestrator {
             return;
         }
 
-        Map<String, Object> result = analyzeSopAndUpdateComplexity(
-                event.getFactoryId(),
-                event.getFileUrl(),
-                event.getSkuCode()
-        );
+        Map<String, Object> result = analyzeUploadedSop(event);
 
-        log.info("默认 SOP 流程执行完成: {}", result);
+        log.info("默认 SOP 流程执行结束: success={}", Boolean.TRUE.equals(result.get("success")));
     }
 
     /**
@@ -236,9 +240,14 @@ public class SopAgentOrchestratorImpl implements SopAgentOrchestrator {
      * 从配置执行工具链
      */
     private Map<String, Object> executeToolChainFromConfig(String configJson, Map<String, Object> context) {
+        return executeToolChainFromConfig(configJson, context, null);
+    }
+
+    private Map<String, Object> executeToolChainFromConfig(String configJson, Map<String, Object> context,
+                                                            SopUploadedEvent upload) {
         try {
             ToolChainConfig config = objectMapper.readValue(configJson, ToolChainConfig.class);
-            return executeToolChainInternal(config, context);
+            return executeToolChainInternal(config, context, upload);
         } catch (Exception e) {
             log.error("解析工具链配置失败: {}", e.getMessage(), e);
             return Map.of("success", false, "error", "工具链配置解析失败: " + e.getMessage());
@@ -300,7 +309,8 @@ public class SopAgentOrchestratorImpl implements SopAgentOrchestrator {
         return toolPermissionChain.denyReason(executor, String.valueOf(factoryId), user.get().getRoleCode(), null, trusted);
     }
 
-    private Map<String, Object> executeToolChainInternal(ToolChainConfig config, Map<String, Object> context) {
+    private Map<String, Object> executeToolChainInternal(ToolChainConfig config, Map<String, Object> context,
+                                                         SopUploadedEvent upload) {
         Map<String, Object> outputs = new HashMap<>();
         Map<String, Object> lastResult = null;
 
@@ -331,7 +341,12 @@ public class SopAgentOrchestratorImpl implements SopAgentOrchestrator {
 
             try {
                 // 执行工具
-                String resultJson = executor.execute(toolCall, context);
+                Map<String, Object> stepContext = context;
+                if (upload != null && "sop_parse_document".equals(toolName)) {
+                    stepContext = new HashMap<>(context);
+                    stepContext.put(SopUploadedEvent.class.getName(), upload);
+                }
+                String resultJson = executor.execute(toolCall, stepContext);
 
                 // 解析结果
                 Map<String, Object> result = objectMapper.readValue(resultJson,
@@ -348,7 +363,7 @@ public class SopAgentOrchestratorImpl implements SopAgentOrchestrator {
                 if (!Boolean.TRUE.equals(result.get("success"))
                         || (result.get("data") instanceof Map<?, ?> data
                             && Boolean.FALSE.equals(data.get("success")))) {
-                    log.warn("工具执行返回失败: toolName={}, result={}", toolName, result);
+                    log.warn("工具执行返回失败: toolName={}", toolName);
                     if (AUTOMATIC_SOP_METADATA_WRITES.contains(toolName)) {
                         // AbstractBusinessTool may have swallowed an exception
                         // after its business service committed. A false wrapper
@@ -365,7 +380,7 @@ public class SopAgentOrchestratorImpl implements SopAgentOrchestrator {
                 log.info("工具执行完成: toolName={}, outputKey={}", toolName, step.getOutputKey());
 
             } catch (Exception e) {
-                log.error("工具执行异常: toolName={}, error={}", toolName, e.getMessage(), e);
+                log.error("工具执行异常: toolName={}, error={}", toolName, e.getClass().getSimpleName());
                 if (AUTOMATIC_SOP_METADATA_WRITES.contains(toolName)) {
                     return Map.of("success", false, "outcome", "UNKNOWN", "retryable", false,
                             "error", "SOP 写操作执行结果不明，请核对实际记录，勿重复执行",

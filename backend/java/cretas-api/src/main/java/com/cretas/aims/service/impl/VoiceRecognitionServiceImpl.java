@@ -81,7 +81,7 @@ public class VoiceRecognitionServiceImpl implements VoiceRecognitionService {
                             factoryId,
                             response.getSid() != null ? response.getSid() : UUID.randomUUID().toString()
                     );
-                    log.info("音频已保存到 OSS: {}", audioOssPath);
+                    log.info("音频已保存到 OSS: factoryId={}", factoryId);
                 } catch (Exception e) {
                     log.warn("保存音频到 OSS 失败，但不影响识别结果: {}", e.getMessage());
                 }

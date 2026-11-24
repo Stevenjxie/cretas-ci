@@ -116,6 +116,9 @@ public class DisposalRecordService implements IDisposalRecordService {
     @Override
     @Transactional
     public DisposalRecord createDisposalRecord(DisposalRecord record) {
+        Long applicant = record.getApplicantId() == null ? null : record.getApplicantId().longValue();
+        validateProofChanges(record.getFactoryId(), applicant, record.getEvidenceImages(), null);
+        validateProofChanges(record.getFactoryId(), applicant, record.getCustomerConfirmationEvidence(), null);
         // 批准只认 SCRAP/DESTROY (实物扣减与费用过账口径); 其它值建得出来却永远批不了,
         // web 表单曾把「过期/损坏/质量问题」当处置方式提交, prod 上整条报废链从没走通。
         assertSupportedDisposalType(record.getDisposalType());
@@ -134,6 +137,16 @@ public class DisposalRecordService implements IDisposalRecordService {
         }
         log.info("创建报废记录: 工厂={}, 类型={}", record.getFactoryId(), record.getDisposalType());
         return hydrateReadback(disposalRecordRepository.save(record));
+    }
+
+    private void validateProofChanges(String factoryId, Long actorId, String submitted, String prior) {
+        if (submitted == null) return;
+        var previous = prior == null ? java.util.Set.<String>of()
+                : java.util.Arrays.stream(prior.split(",")).map(String::trim).collect(java.util.stream.Collectors.toSet());
+        java.util.Arrays.stream(submitted.split(",")).map(String::trim).filter(reference -> !previous.contains(reference))
+                .forEach(reference -> com.cretas.aims.service.attachment.AttachmentObjectScope.requireProofOwner(
+                        factoryId, com.cretas.aims.service.attachment.AttachmentObjectScope.Purpose.DISPOSAL,
+                        actorId, reference));
     }
 
     /** The selector uses the same free-stock definition as approval: produced - shipped - reserved. */
@@ -814,6 +827,11 @@ public class DisposalRecordService implements IDisposalRecordService {
     @Transactional
     public DisposalRecord updateDisposalRecord(String factoryId, Long id, DisposalRecord updateData) {
         DisposalRecord existing = findForMutation(factoryId, id);
+        Long actorId = com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution()
+                .map(com.cretas.aims.security.AuthenticatedActor::id).orElse(null);
+        validateProofChanges(factoryId, actorId, updateData.getEvidenceImages(), existing.getEvidenceImages());
+        validateProofChanges(factoryId, actorId, updateData.getCustomerConfirmationEvidence(),
+                existing.getCustomerConfirmationEvidence());
 
         // 只能更新未审批或被退回改量的记录
         boolean returned = DisposalRecord.RETURNED.equals(existing.getStatus());

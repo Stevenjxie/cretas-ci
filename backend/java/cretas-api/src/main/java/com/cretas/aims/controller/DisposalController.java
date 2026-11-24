@@ -54,6 +54,8 @@ public class DisposalController {
     private static final String APPROVER_ROLE = "finance_manager";
 
     private final DisposalRecordService disposalRecordService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.service.OssService ossService;
 
     /**
      * 当前账号能不能审批报废 —— App 审批按钮的唯一依据 (不再各留一份角色名单)。
@@ -144,6 +146,26 @@ public class DisposalController {
             ));
         }
     }
+
+    @GetMapping("/{id}/evidence/{source}/{index}/download-url")
+    @RequireModule(value = "quality_inspection", alsoAllowRoles = APPROVER_ROLE)
+    public ResponseEntity<?> evidenceDownloadUrl(
+            @PathVariable String factoryId, @PathVariable Long id,
+            @PathVariable EvidenceSource source, @PathVariable int index) {
+        var missing = new com.cretas.aims.exception.BusinessException(404,
+                com.cretas.aims.i18n.ErrorMessages.text("oss.readNotFound"));
+        DisposalRecord record = disposalRecordService.getById(factoryId, id).orElseThrow(() -> missing);
+        String stored = source == EvidenceSource.CONFIRMATION
+                ? record.getCustomerConfirmationEvidence() : record.getEvidenceImages();
+        String[] urls = stored == null ? new String[0] : stored.split(",");
+        if (index < 0 || index >= urls.length) throw missing;
+        String url = ossService.signBusinessRead(factoryId, urls[index].trim(),
+                com.cretas.aims.service.attachment.AttachmentObjectScope.Purpose.DISPOSAL.directory(), "attachments");
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(Map.of("success", true, "data", Map.of("url", url)));
+    }
+
+    public enum EvidenceSource { EVIDENCE, CONFIRMATION }
 
     /**
      * 创建报废记录

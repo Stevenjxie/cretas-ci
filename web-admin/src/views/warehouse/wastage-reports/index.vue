@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onBeforeUnmount, onMounted, watch } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
 import { get, post } from '@/api/request';
@@ -13,7 +13,9 @@ import type { TableRow } from '@/types/api';
 // AttachmentUploadButton/uploadAndRegister (会注册 Attachment 记录挂在一个还不存在的 entityId 上)。
 // 改用底层 getUploadUrl + 直传 OSS (与 uploadAndRegister 内部一致, 跳过 register 步骤), 拿到
 // fileUrl 后推入 createForm.photoUrls — 提交时序不变 (仍是 photoUrls: string[] JSON.stringify)。
-import { getUploadUrl } from '@/api/attachment';
+import { getBusinessFileUrl, getUploadUrl } from '@/api/attachment';
+import PrivateFilePreview from '@/components/attachment/PrivateFilePreview.vue';
+import { useT } from '@/i18n-pilot/useT';
 import ListEmptyExplain from '@/components/common/ListEmptyExplain.vue';
 import { loadErrorText } from '@/utils/listEmptyState';
 
@@ -295,6 +297,16 @@ const createForm = ref({
 
 // 报损照片 — 真实拍照/文件上传 (Rule 5), 替代原 URL 粘贴文本框.
 const photoUploading = ref(false);
+const localPhotoUrls = ref<Record<string, string>>({});
+const photoPreview = ref<InstanceType<typeof PrivateFilePreview>>();
+const { t: fileText } = useT();
+
+function releaseDraftPhotos() {
+  Object.values(localPhotoUrls.value).forEach(url => URL.revokeObjectURL(url));
+  localPhotoUrls.value = {};
+}
+onBeforeUnmount(releaseDraftPhotos);
+watch(createDialogVisible, visible => { if (!visible) releaseDraftPhotos(); });
 
 function beforePhotoUpload(file: File): boolean {
   const maxSize = 20 * 1024 * 1024;
@@ -308,7 +320,9 @@ function beforePhotoUpload(file: File): boolean {
 async function handlePhotoUpload(opts: { file: File }): Promise<void> {
   photoUploading.value = true;
   try {
-    const urlResp = await getUploadUrl(opts.file.name, opts.file.type, factoryId.value);
+    const urlResp = await getUploadUrl(opts.file.name, opts.file.type, factoryId.value, {
+      purpose: 'WASTAGE', fileSize: opts.file.size,
+    });
     const { uploadUrl, fileUrl } = urlResp.data;
     const putRes = await fetch(uploadUrl, {
       method: 'PUT',
@@ -317,6 +331,9 @@ async function handlePhotoUpload(opts: { file: File }): Promise<void> {
     });
     if (!putRes.ok) throw new Error(`上传失败 HTTP ${putRes.status}`);
     createForm.value.photoUrls.push(fileUrl);
+    if (createDialogVisible.value && typeof URL.createObjectURL === 'function') {
+      localPhotoUrls.value[fileUrl] = URL.createObjectURL(opts.file);
+    }
     ElMessage.success('照片上传成功');
   } catch (e) {
     ElMessage.error(String((e as Error).message || '照片上传失败'));
@@ -334,7 +351,11 @@ async function onPhotoChosen(e: Event) {
 }
 
 function removePhoto(idx: number) {
-  createForm.value.photoUrls.splice(idx, 1);
+  const [stored] = createForm.value.photoUrls.splice(idx, 1);
+  if (stored && localPhotoUrls.value[stored]) {
+    URL.revokeObjectURL(localPhotoUrls.value[stored]);
+    delete localPhotoUrls.value[stored];
+  }
 }
 
 function openCreateDialog() {
@@ -441,6 +462,12 @@ async function submitForApproval(row: TableRow) {
 const approveDialogVisible = ref(false);
 const approveLoading = ref(false);
 const approveRow = ref<TableRow | null>(null);
+function openReportPhoto(id: unknown, index: number) {
+  if (!factoryId.value || !id) return;
+  const base = `/${encodeURIComponent(factoryId.value)}/wastage-reports/${encodeURIComponent(String(id))}`;
+  void photoPreview.value?.open(fileText('common.attachmentlist.photo'), 'image',
+    () => getBusinessFileUrl(`${base}/photos/${index}/download-url`));
+}
 const approveNote = ref('');
 
 function openApproveDialog(row: TableRow) {
@@ -523,6 +550,7 @@ async function submitReject() {
 // ────────────────────────────────────────────────────────────────────────────
 const photoViewerVisible = ref(false);
 const viewingPhotos = ref<string[]>([]);
+const viewingPhotoReportId = ref('');
 
 /**
  * WastageReportDTO.photoUrls is serialized as a JSON string by the backend
@@ -545,6 +573,7 @@ function openPhotoViewer(row: TableRow) {
     return;
   }
   viewingPhotos.value = urls;
+  viewingPhotoReportId.value = String(row.id);
   photoViewerVisible.value = true;
 }
 
@@ -694,7 +723,8 @@ onMounted(async () => {
               <UButton icon="i-lucide-paperclip" :loading="photoUploading" :disabled="photoUploading" @click="photoInput?.click()">拍照 / 上传照片</UButton>
               <div v-if="createForm.photoUrls.length" class="thumbs">
                 <div v-for="(url, i) in createForm.photoUrls" :key="url + i" class="thumb">
-                  <a :href="url" target="_blank" rel="noopener"><img :src="url" alt="报损照片"></a>
+                  <img v-if="localPhotoUrls[url]" :src="localPhotoUrls[url]" :alt="fileText('common.attachmentlist.photo')">
+                  <span v-else>{{ fileText('common.attachmentlist.photo') }}</span>
                   <button type="button" class="thumb-x" aria-label="删除照片" @click="removePhoto(i)">
                     <UIcon name="i-lucide-circle-x" />
                   </button>
@@ -714,6 +744,7 @@ onMounted(async () => {
       </template>
     </UModal>
 
+    <PrivateFilePreview ref="photoPreview" />
     <!-- ──────────────── Approve Dialog ──────────────── -->
     <UModal v-model:open="approveDialogVisible" title="审批报损申请" description="核对报损信息后审批" :ui="{ content: 'max-w-[520px]', description: 'sr-only', footer: 'justify-end' }">
       <template #body>
@@ -731,9 +762,10 @@ onMounted(async () => {
           <div v-if="parsePhotoUrlsFromRow(approveRow.photoUrls).length > 0" class="mt-3">
             <div class="hint-line">照片证据：</div>
             <div class="thumbs">
-              <a v-for="(url, i) in parsePhotoUrlsFromRow(approveRow.photoUrls)" :key="i" :href="url" target="_blank" rel="noopener" class="thumb big">
-                <img :src="url" alt="报损照片">
-              </a>
+              <el-button v-for="(_, i) in parsePhotoUrlsFromRow(approveRow.photoUrls)" :key="i"
+                link type="primary" @click="openReportPhoto(approveRow.id, i)">
+                {{ fileText('common.attachmentlist.photo') }} {{ i + 1 }}
+              </el-button>
             </div>
           </div>
 
@@ -780,9 +812,10 @@ onMounted(async () => {
     <UModal v-model:open="photoViewerVisible" title="照片证据查看" description="点击图片在新窗口查看原图" :ui="{ content: 'max-w-[640px]', description: 'sr-only', footer: 'justify-end' }">
       <template #body>
         <div class="thumbs center">
-          <a v-for="(url, i) in viewingPhotos" :key="i" :href="url" target="_blank" rel="noopener" class="thumb viewer">
-            <img :src="url" alt="报损照片">
-          </a>
+          <el-button v-for="(_, i) in viewingPhotos" :key="i"
+            link type="primary" @click="openReportPhoto(viewingPhotoReportId, i)">
+            {{ fileText('common.attachmentlist.photo') }} {{ i + 1 }}
+          </el-button>
         </div>
       </template>
       <template #footer>

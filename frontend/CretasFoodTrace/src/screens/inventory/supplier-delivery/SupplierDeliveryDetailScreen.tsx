@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Image, Linking, RefreshControl, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { Alert, Linking, RefreshControl, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { appAlert } from '../../../components/ui/AppDialog';
+import i18n from '../../../i18n';
 import {
   ActivityIndicator,
   Appbar,
@@ -647,13 +649,22 @@ export function SupplierDeliveryDetailScreen() {
                     ) : null}
                   </View>
                 ) : null}
+                {note.ocrErrorMessage ? <Text style={styles.error}>{note.ocrErrorMessage}</Text> : null}
                 {note.photoOssUrl ? (
                   <TouchableOpacity
                     activeOpacity={0.84}
-                    onPress={() => { void Linking.openURL(note.photoOssUrl as string); }}
+                    onPress={() => {
+                      void inventorySupplierDeliveryApiClient.getPhotoDownloadUrl(note.id, note.factoryId)
+                        .then(url => Linking.openURL(url).catch(() => {
+                          throw new Error(i18n.t('common:attachment.openFailed'));
+                        }))
+                        .catch((failure: unknown) => {
+                          appAlert(i18n.t('common:hint'), failure instanceof Error
+                            ? failure.message : i18n.t('common:attachment.openFailed'));
+                        });
+                    }}
                     style={styles.photoEvidence}
                   >
-                    <Image source={{ uri: note.photoOssUrl }} style={styles.photoThumb} />
                     <View style={styles.photoText}>
                       <Text style={styles.photoTitle}>现场送货单照片</Text>
                       <Text style={styles.photoHint}>点击打开原图，作为验收证据</Text>
@@ -856,7 +867,6 @@ const styles = StyleSheet.create({
     padding: 8,
     marginTop: 10,
   },
-  photoThumb: { width: 64, height: 64, borderRadius: 6, backgroundColor: '#E5E7EB' },
   photoText: { flex: 1 },
   photoTitle: { color: '#047857', fontWeight: '700', fontSize: 13 },
   photoHint: { color: '#4B5563', fontSize: 12, marginTop: 4 },

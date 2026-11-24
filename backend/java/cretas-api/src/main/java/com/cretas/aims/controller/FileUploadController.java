@@ -108,9 +108,9 @@ public class FileUploadController {
                 }
             }
             String url = ossService.uploadImage(file, "product-images", factoryId);
-            return ApiResponse.success("上传成功", Map.of(
+            return uploadResponse(factoryId, Map.of(
                     "url", url,
-                    "fileName", file.getOriginalFilename() == null ? "" : file.getOriginalFilename()));
+                    "fileName", file.getOriginalFilename() == null ? "" : file.getOriginalFilename()), "images/product-images");
         } catch (BusinessException e) {
             throw e;
         } catch (Exception e) {
@@ -137,7 +137,8 @@ public class FileUploadController {
             @Parameter(description = "工厂ID", example = "F001", required = true)
             @PathVariable @NotBlank String factoryId,
             @Parameter(description = "签收照片(JPEG/PNG,≤5MB)", required = true)
-            @RequestParam("file") MultipartFile file) {
+            @RequestParam("file") MultipartFile file,
+            @RequestAttribute("userId") Long userId) {
 
         log.info("上传签收照片: factoryId={}, filename={}, size={}, contentType={}",
                 factoryId, file.getOriginalFilename(), file.getSize(), file.getContentType());
@@ -155,9 +156,10 @@ public class FileUploadController {
 
         try {
             // category = "signatures" → OSS 路径: {factoryId}/images/signatures/yyyy/MM/dd/{uuid}_{filename}
-            String url = ossService.uploadImage(file, "signatures", factoryId);
-            log.info("签收照片上传成功: factoryId={}, url={}", factoryId, url);
-            return ApiResponse.success("上传成功", Map.of("url", url));
+            String directory = com.cretas.aims.service.attachment.AttachmentObjectScope.uploadedFileDirectory("signatures", userId);
+            String url = ossService.uploadImage(file, directory, factoryId);
+            log.info("签收照片上传成功: factoryId={}", factoryId);
+            return uploadResponse(factoryId, Map.of("url", url), "images/signatures");
         } catch (IllegalArgumentException e) {
             log.warn("签收照片上传失败(参数错误): {}", e.getMessage());
             throw new BusinessException(400, ErrorSanitizer.sanitize(e), e);
@@ -180,7 +182,8 @@ public class FileUploadController {
             @Parameter(description = "工厂ID", example = "F001", required = true)
             @PathVariable @NotBlank String factoryId,
             @Parameter(description = "报工证据文件(图片 JPEG/PNG ≤5MB,视频 MP4/MOV/WEBM ≤50MB)", required = true)
-            @RequestParam("file") MultipartFile file) {
+            @RequestParam("file") MultipartFile file,
+            @RequestAttribute("userId") Long userId) {
 
         log.info("上传逐道报工图片/视频证据: factoryId={}, filename={}, size={}, contentType={}",
                 factoryId, file.getOriginalFilename(), file.getSize(), file.getContentType());
@@ -206,11 +209,19 @@ public class FileUploadController {
         try {
             // Images use images/yield-evidence; videos use the existing videos path from OssService.uploadVideo.
             // evidenceImages legacy field now stores both image and video evidence URLs.
+            // Remove this filename check once all supported App versions send wastage uploads
+            // through the purpose-scoped attachment upload endpoint.
+            boolean warehouseProof = file.getOriginalFilename() != null
+                    && file.getOriginalFilename().matches("wastage_[0-9]+\\.jpg");
+            String category = warehouseProof ? "wastage-evidence" : "yield-evidence";
             String url = isVideo
-                    ? ossService.uploadVideo(file, factoryId)
-                    : ossService.uploadImage(file, "yield-evidence", factoryId);
-            log.info("逐道报工图片/视频证据上传成功: factoryId={}, url={}", factoryId, url);
-            return ApiResponse.success("上传成功", Map.of("url", url));
+                    ? ossService.uploadEvidenceVideo(file, factoryId, userId)
+                    : ossService.uploadImage(file,
+                            com.cretas.aims.service.attachment.AttachmentObjectScope.uploadedFileDirectory(category, userId),
+                            factoryId);
+            log.info("报工证据上传成功: factoryId={}", factoryId);
+            return uploadResponse(factoryId, Map.of("url", url),
+                    "images/" + category + "/uploader", "videos/yield-evidence/uploader");
         } catch (IllegalArgumentException e) {
             log.warn("逐道报工图片/视频证据上传失败(参数错误): {}", e.getMessage());
             throw new BusinessException(400, ErrorSanitizer.sanitize(e), e);
@@ -232,7 +243,8 @@ public class FileUploadController {
             @Parameter(description = "工厂ID", example = "F001", required = true)
             @PathVariable @NotBlank String factoryId,
             @Parameter(description = "收款凭证 (PDF/JPG/PNG, ≤10MB)", required = true)
-            @RequestParam("file") MultipartFile file) {
+            @RequestParam("file") MultipartFile file,
+            @RequestAttribute("userId") Long userId) {
 
         log.info("上传收款凭证: factoryId={}, filename={}, size={}, contentType={}",
                 factoryId, file.getOriginalFilename(), file.getSize(), file.getContentType());
@@ -250,12 +262,13 @@ public class FileUploadController {
 
         try {
             // category = "receipts" → OSS 路径: {factoryId}/files/receipts/yyyy/MM/dd/{uuid}_{filename}
-            String url = ossService.uploadFile(file, "receipts", factoryId);
-            log.info("收款凭证上传成功: factoryId={}, url={}", factoryId, url);
-            return ApiResponse.success("上传成功", Map.of(
+            String directory = com.cretas.aims.service.attachment.AttachmentObjectScope.uploadedFileDirectory("receipts", userId);
+            String url = ossService.uploadFile(file, directory, factoryId);
+            log.info("收款凭证上传成功: factoryId={}", factoryId);
+            return uploadResponse(factoryId, Map.of(
                     "url", url,
                     "fileName", file.getOriginalFilename() == null ? "" : file.getOriginalFilename()
-            ));
+            ), "files/receipts", "images/receipts");
         } catch (IllegalArgumentException e) {
             log.warn("收款凭证上传失败(参数错误): {}", e.getMessage());
             throw new BusinessException(400, ErrorSanitizer.sanitize(e), e);
@@ -277,7 +290,8 @@ public class FileUploadController {
             @Parameter(description = "工厂ID", example = "F001", required = true)
             @PathVariable @NotBlank String factoryId,
             @Parameter(description = "合同文件 (PDF/JPG/PNG/DOC/DOCX, ≤20MB)", required = true)
-            @RequestParam("file") MultipartFile file) {
+            @RequestParam("file") MultipartFile file,
+            @RequestAttribute("userId") Long userId) {
 
         log.info("上传销售合同: factoryId={}, filename={}, size={}, contentType={}",
                 factoryId, file.getOriginalFilename(), file.getSize(), file.getContentType());
@@ -295,12 +309,13 @@ public class FileUploadController {
 
         try {
             // category = "contracts" → OSS 路径: {factoryId}/files/contracts/yyyy/MM/dd/{uuid}_{filename}
-            String url = ossService.uploadFile(file, "contracts", factoryId);
-            log.info("销售合同上传成功: factoryId={}, url={}", factoryId, url);
-            return ApiResponse.success("上传成功", Map.of(
+            String directory = com.cretas.aims.service.attachment.AttachmentObjectScope.uploadedFileDirectory("contracts", userId);
+            String url = ossService.uploadFile(file, directory, factoryId);
+            log.info("销售合同上传成功: factoryId={}", factoryId);
+            return uploadResponse(factoryId, Map.of(
                     "url", url,
                     "fileName", file.getOriginalFilename() == null ? "" : file.getOriginalFilename()
-            ));
+            ), "files/contracts", "images/contracts");
         } catch (IllegalArgumentException e) {
             log.warn("销售合同上传失败(参数错误): {}", e.getMessage());
             throw new BusinessException(400, ErrorSanitizer.sanitize(e), e);
@@ -308,5 +323,16 @@ public class FileUploadController {
             log.error("销售合同上传失败: factoryId={}", factoryId, e);
             throw new BusinessException(500, "上传失败: " + ErrorSanitizer.sanitize(e), e);
         }
+    }
+    private ApiResponse<Map<String, String>> uploadResponse(
+            String factoryId, Map<String, String> stored, String... directories) {
+        Map<String, String> response = new java.util.LinkedHashMap<>(stored);
+        try {
+            String displayUrl = ossService.signBusinessRead(factoryId, stored.get("url"), directories);
+            if (displayUrl != null) response.put("displayUrl", displayUrl);
+        } catch (BusinessException failure) {
+            response.put("displayError", failure.getMessage());
+        }
+        return ApiResponse.success("上传成功", response);
     }
 }

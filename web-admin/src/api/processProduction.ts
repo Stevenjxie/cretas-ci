@@ -453,6 +453,7 @@ export interface ApprovalItem {
   isSupplemental: boolean;
   notes?: string | null;
   photos?: string[] | null;
+  photoDisplay?: Record<string, { url?: string; error?: string }>;
   laborSegments?: Array<Record<string, unknown>> | null;
   byproducts?: Array<Record<string, unknown>> | null;
   wasteQuantity?: number | null;
