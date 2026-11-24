@@ -142,7 +142,7 @@ class ToolDispatchStockSummaryGatewayBoundaryContractTest {
                             "canViewPrices", true, "permissions", List.of("*:read_write"))).build(),
                     AIIntentConfig.builder().intentCode("MATERIAL_STOCK_SUMMARY").intentName("库存汇总")
                             .intentCategory("MATERIAL").toolName("material_stock_summary").build(),
-                    actor, "warehouse_worker", null);
+                    actor, actor == 150L ? "factory_super_admin" : "warehouse_worker", null);
         }
     }
 }

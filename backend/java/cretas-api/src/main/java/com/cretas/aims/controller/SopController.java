@@ -6,6 +6,7 @@ import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.dto.sop.SopAnalysisResult;
 import com.cretas.aims.dto.sop.SopUploadResponse;
 import com.cretas.aims.event.SopUploadedEvent;
+import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.service.OssService;
 import com.cretas.aims.service.SopAgentOrchestrator;
 import io.swagger.v3.oas.annotations.Operation;
@@ -81,7 +82,7 @@ public class SopController {
      * @param request HTTP 请求
      * @return 上传响应
      */
-    @RequirePermission({"production:read_write"})
+    @RequirePermission({SopAgentOrchestrator.UPLOAD_PERMISSION})
     @PostMapping("/upload")
     @Operation(summary = "上传SOP文档", description = "上传SOP文档（支持PDF、Excel、图片），可选择自动触发复杂度分析")
     public ApiResponse<SopUploadResponse> uploadSop(
@@ -91,6 +92,9 @@ public class SopController {
             @RequestParam(value = "productTypeId", required = false) @Parameter(description = "产品类型ID") String productTypeId,
             @RequestParam(value = "autoAnalyze", defaultValue = "true") @Parameter(description = "是否自动分析") Boolean autoAnalyze,
             HttpServletRequest request) {
+
+        AuthenticatedActor uploader = AuthenticatedActor.current(request)
+                .orElseThrow(() -> new BusinessException(401, "无法确认 SOP 上传者身份"));
 
         log.info("上传SOP文档: factoryId={}, fileName={}, skuCode={}, autoAnalyze={}",
                 factoryId, file.getOriginalFilename(), skuCode, autoAnalyze);
@@ -121,9 +125,6 @@ public class SopController {
             throw new BusinessException(500, "文件上传失败: " + ErrorSanitizer.sanitize(e), e);
         }
 
-        // 4. 获取用户ID
-        Long userId = getUserIdFromRequest(request);
-
         // 5. 确定文件类型
         String fileType = determineFileType(contentType);
         String originalFileName = file.getOriginalFilename();
@@ -137,7 +138,7 @@ public class SopController {
                 fileType,
                 skuCode,
                 productTypeId,
-                userId,
+                uploader,
                 originalFileName
         );
         eventPublisher.publishEvent(event);
@@ -153,7 +154,7 @@ public class SopController {
                 .productTypeId(productTypeId)
                 .autoAnalyzeTriggered(autoAnalyze && StringUtils.hasText(skuCode))
                 .uploadedAt(LocalDateTime.now())
-                .uploadedBy(userId)
+                .uploadedBy(uploader.id())
                 .build();
         try {
             response.setDisplayUrl(ossService.signBusinessRead(factoryId, fileUrl, "files/sop", "images/sop"));
@@ -255,25 +256,6 @@ public class SopController {
     }
 
     /**
-     * 从请求中获取用户ID
-     */
-    private Long getUserIdFromRequest(HttpServletRequest request) {
-        Object userIdObj = request.getAttribute("userId");
-        if (userIdObj instanceof Long) {
-            return (Long) userIdObj;
-        } else if (userIdObj instanceof Integer) {
-            return ((Integer) userIdObj).longValue();
-        } else if (userIdObj instanceof String) {
-            try {
-                return Long.parseLong((String) userIdObj);
-            } catch (NumberFormatException e) {
-                log.warn("无法解析用户ID: {}", userIdObj);
-            }
-        }
-        return null;
-    }
-
-    /**
      * 根据 contentType 确定文件类型
      */
     private String determineFileType(String contentType) {
@@ -296,11 +278,15 @@ public class SopController {
     @SuppressWarnings("unchecked")
     private SopAnalysisResult convertToAnalysisResult(Map<String, Object> result, String fileUrl, String skuCode) {
         SopAnalysisResult.SopAnalysisResultBuilder builder = SopAnalysisResult.builder()
-                .success(true)
+                .success(Boolean.TRUE.equals(result.get("success")))
                 .fileUrl(fileUrl)
                 .skuCode(skuCode)
                 .analyzedAt(LocalDateTime.now())
                 .rawData(result);
+
+        if (result.get("error") instanceof String error) {
+            builder.errorMessage(error);
+        }
 
         // 提取复杂度评分
         if (result.containsKey("complexityScore")) {

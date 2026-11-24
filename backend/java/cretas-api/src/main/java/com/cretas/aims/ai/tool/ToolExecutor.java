@@ -152,6 +152,17 @@ public interface ToolExecutor {
     }
 
     /**
+     * 能力属性「全厂写」: 本工具一次操作影响整个工厂 (例如会计期间结账 / 反结账), 没有可按创建人裁剪的单据归属。
+     *
+     * <p>声明为 true ⇒ 准入时调用者须有全工厂数据范围, 与 Web 端
+     * {@link com.cretas.aims.security.DataScopeRouteInterceptor} 对同一操作的判定一致; 预览阶段同样拒绝
+     * (预览会返回全厂汇总数)。由中央 {@link ToolRbacEnforcer} 判, 不按工具名。默认 false。
+     */
+    default boolean isFactoryWideWrite() {
+        return false;
+    }
+
+    /**
      * 工具是否支持预览模式（TCC 确认流第一阶段）
      *
      * 支持预览的工具在 previewOnly=true 时返回操作预览而不执行，

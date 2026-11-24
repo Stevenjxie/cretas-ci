@@ -111,7 +111,9 @@ class SopEgressRedactionTest {
         ArgumentCaptor<ChatCompletionRequest> sent = ArgumentCaptor.forClass(ChatCompletionRequest.class);
         when(llm.chatCompletion(sent.capture())).thenReturn(vision);
         SopUploadedEvent upload = new SopUploadedEvent(this, FACTORY, "S1", stored, "IMAGE",
-                "SKU1", null, 1L, "example.webp");
+                "SKU1", null, new com.cretas.aims.security.AuthenticatedActor(
+                        com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, 1L, FACTORY,
+                        "production_manager"), "example.webp");
 
         String out = tool.execute(call(tool.getToolName(), Map.of("fileUrl", stored)),
                 Map.of("factoryId", FACTORY, "userId", 1L, SopUploadedEvent.class.getName(), upload));

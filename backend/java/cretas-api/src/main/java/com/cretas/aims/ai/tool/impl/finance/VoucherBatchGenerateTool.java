@@ -62,6 +62,11 @@ public class VoucherBatchGenerateTool extends AbstractBusinessTool {
     }
 
     @Override
+    public boolean isFactoryWideWrite() {
+        return true;
+    }
+
+    @Override
     protected Map<String, Object> doExecute(String factoryId, Map<String, Object> params, Map<String, Object> context) throws Exception {
         String businessType = getString(params, "businessType");
         int count = voucherService.batchCreateForFactory(factoryId, businessType);

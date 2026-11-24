@@ -5,10 +5,18 @@ import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.ai.tool.ToolRegistry;
+import com.cretas.aims.ai.tool.ToolRbacEnforcer;
+import com.cretas.aims.ai.tool.ToolRbacGuard;
 import com.cretas.aims.dto.skill.SkillContext;
 import com.cretas.aims.dto.skill.SkillDefinition;
 import com.cretas.aims.dto.skill.SkillResult;
+import com.cretas.aims.entity.User;
+import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.service.PermissionService;
 import com.cretas.aims.service.execution.ToolPermissionChain;
+import com.cretas.aims.service.intent.FrontlineAiWriteGrantService;
 import com.cretas.aims.service.intent.IntentConfigManagementService;
 import com.cretas.aims.service.skill.SkillRegistry;
 import com.cretas.aims.entity.config.AIIntentConfig;
@@ -22,11 +30,15 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.HashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
 
 /** Skill orchestration must preserve Tool failure/clarification envelopes. */
@@ -49,6 +61,62 @@ class SkillExecutorFailurePropagationContractTest {
     @AfterEach
     void shutdown() {
         executor.shutdown();
+    }
+
+    @Test
+    void parallelSkillRetainsTheAuthenticatedFactoryActorAtToolAdmission() {
+        AuthenticatedActor actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER,
+                42L, "F006", "finance_manager");
+        User user = new User();
+        user.setId(actor.id());
+        user.setFactoryId(actor.factoryId());
+        user.setRoleCode(actor.role());
+        UserRepository users = mock(UserRepository.class);
+        when(users.findById(actor.id())).thenReturn(Optional.of(user));
+        PermissionService grants = mock(PermissionService.class);
+        when(grants.hasAnyPermission(any(User.class), any(String[].class))).thenReturn(true);
+        ToolRbacGuard guard = spy(new ToolRbacGuard());
+        ReflectionTestUtils.setField(guard, "userRepository", users);
+        ReflectionTestUtils.setField(guard, "permissionService", grants);
+        Thread caller = Thread.currentThread();
+        AtomicReference<Thread> worker = new AtomicReference<>();
+        AtomicReference<AuthenticatedActor> workerActor = new AtomicReference<>();
+        doAnswer(call -> {
+            worker.set(Thread.currentThread());
+            workerActor.set(AuthenticatedActor.fromCurrentExecution().orElse(null));
+            return call.callRealMethod();
+        }).when(guard).hasAnyPermission(any(), any(String[].class));
+        ToolRbacEnforcer enforcer = new ToolRbacEnforcer();
+        ReflectionTestUtils.setField(enforcer, "rbacGuard", guard);
+        ReflectionTestUtils.setField(executor, "toolPermissionChain",
+                new ToolPermissionChain(enforcer, mock(FrontlineAiWriteGrantService.class)));
+
+        StubBusinessTool gated = spy(new StubBusinessTool("skill_gated_read", List.of(),
+                "{\"success\":true,\"data\":{}}", mapper));
+        when(gated.getRequiredPermissions()).thenReturn(Set.of("finance:read"));
+        StubBusinessTool open = new StubBusinessTool("skill_open_read", List.of(),
+                "{\"success\":true,\"data\":{}}", mapper);
+        register(gated);
+        register(open);
+        SkillDefinition skill = skill("parallel-read", List.of(gated.getToolName(), open.getToolName()));
+        when(llm.chat(anyString(), anyString())).thenReturn("""
+                {"tools_to_execute":[{"tool_name":"skill_gated_read","params":{}},
+                                     {"tool_name":"skill_open_read","params":{}}],
+                 "execution_order":"parallel"}
+                """);
+        SkillContext context = SkillContext.builder().factoryId(actor.factoryId()).userId(actor.id().toString()).userRole(actor.role())
+                .userQuery("查询").extractedParams(Map.of()).build();
+
+        SkillResult result;
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
+            result = executor.execute(skill, context);
+        }
+
+        assertThat(result.isSuccess()).isTrue();
+        assertThat(worker.get()).isNotNull().isNotSameAs(caller);
+        assertThat(workerActor.get()).isEqualTo(actor);
+        assertThat(gated.calls.get()).isEqualTo(1);
+        assertThat(open.calls.get()).isEqualTo(1);
     }
 
     @Test

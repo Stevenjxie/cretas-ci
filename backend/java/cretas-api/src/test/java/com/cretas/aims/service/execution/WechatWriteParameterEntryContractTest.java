@@ -402,9 +402,10 @@ class WechatWriteParameterEntryContractTest {
         assertThat(records.count(FACTORY, CUSTOMER)).isZero();
         @SuppressWarnings("unchecked")
         Map<String, Object> params = (Map<String, Object>) response.getMetadata().get("previewParams");
-        var preview = controller.previewIntent(FACTORY,
+        var request = actorRequest(FACTORY, USER);
+        var preview = onRequest(request, () -> controller.previewIntent(FACTORY,
                 IntentExecuteRequest.builder().intentCode(INTENT).userInput(INPUT).context(params).build(),
-                actorRequest(FACTORY, USER)).getBody().getData();
+                request).getBody().getData());
         assertThat(preview.getStatus()).isEqualTo("PREVIEW");
         assertThat(preview.getConfirmableAction()).isNotNull();
         assertThat(tokenRow.get().getStatus()).isEqualTo(TokenStatus.PENDING);
@@ -415,8 +416,19 @@ class WechatWriteParameterEntryContractTest {
     private String confirm(IntentExecuteResponse.ConfirmableAction action, String factory, long user,
                            String digest, Instant expiry) {
         var body = new IntentConfirmationRequest(digest, expiry, "synthetic-request", "synthetic-attempt");
-        return controller.confirmIntent(factory, action.getConfirmToken(), body, actorRequest(factory, user))
-                .getBody().getData().getStatus();
+        var request = actorRequest(factory, user);
+        return onRequest(request, () -> controller.confirmIntent(factory, action.getConfirmToken(), body, request)
+                .getBody().getData().getStatus());
+    }
+
+    private <T> T onRequest(MockHttpServletRequest request, java.util.function.Supplier<T> call) {
+        var previous = RequestContextHolder.getRequestAttributes();
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+        try {
+            return call.get();
+        } finally {
+            RequestContextHolder.setRequestAttributes(previous);
+        }
     }
 
     private void stubTokenStorage() {

@@ -1,5 +1,7 @@
 package com.cretas.aims.service.impl;
 
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.service.workflow.SandboxedSpelEvaluator;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -208,8 +210,12 @@ class SopAgentOrchestratorImplTest {
             });
         }
 
-        Map<String, Object> denied = orchestrator.executeRuleToolChain("r1",
-                new HashMap<>(Map.of("factoryId", "F006", "uploadedBy", 7L)));
+        AuthenticatedActor actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER,
+                7L, "F006", "production_manager");
+        Map<String, Object> denied;
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
+            denied = orchestrator.executeRuleToolChain("r1", Map.of("factoryId", "F006", "uploadedBy", 7L));
+        }
         Map<String, Object> noUser = orchestrator.executeRuleToolChain("r1", new HashMap<>(Map.of("factoryId", "F006")));
         Map<String, Object> otherFactory = orchestrator.executeRuleToolChain("r1",
                 new HashMap<>(Map.of("factoryId", "F999", "uploadedBy", 7L)));
@@ -223,7 +229,9 @@ class SopAgentOrchestratorImplTest {
         org.mockito.Mockito.when(chain.denyReason(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyMap()))
                 .thenReturn(java.util.Optional.empty());
-        orchestrator.executeRuleToolChain("r1", new HashMap<>(Map.of("factoryId", "F006", "uploadedBy", 7L)));
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
+            orchestrator.executeRuleToolChain("r1", Map.of("factoryId", "F006", "uploadedBy", 7L));
+        }
         org.mockito.Mockito.verify(tool).execute(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyMap());
     }
 }

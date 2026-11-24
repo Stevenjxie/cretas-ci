@@ -3,11 +3,19 @@ package com.cretas.aims.service.impl;
 import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.ai.tool.ToolRegistry;
+import com.cretas.aims.ai.tool.ToolRbacGuard;
 import com.cretas.aims.ai.tool.WriteGuardService;
+import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.smartbi.AiAgentRule;
 import com.cretas.aims.event.SopUploadedEvent;
 import com.cretas.aims.repository.smartbi.AiAgentRuleRepository;
+import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.service.PermissionService;
 import com.cretas.aims.service.SopAgentOrchestrator;
+import com.cretas.aims.service.execution.ToolPermissionChain;
+import com.cretas.aims.service.execution.TrustedExecutionContext;
 import com.cretas.aims.service.workflow.SandboxedSpelEvaluator;
 import com.cretas.aims.service.workflow.SandboxedSpelEvaluator.SpelEvaluationFailure;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -60,6 +68,10 @@ public class SopAgentOrchestratorImpl implements SopAgentOrchestrator {
         log.info("收到 SOP 上传事件: {}", event);
 
         String factoryId = event.getFactoryId();
+        if (!isFactoryUploader(event.getUploader(), factoryId)) {
+            log.warn("SOP 分析拒绝: 上传者不是目标工厂用户, sopId={}", event.getSopId());
+            return;
+        }
         Map<String, Object> context = event.toContext();
 
         try {
@@ -140,7 +152,15 @@ public class SopAgentOrchestratorImpl implements SopAgentOrchestrator {
 
     @Override
     public Map<String, Object> analyzeUploadedSop(SopUploadedEvent event) {
+        if (!isFactoryUploader(event.getUploader(), event.getFactoryId())) {
+            return Map.of("success", false, "error", "SOP 分析仅允许本厂用户执行");
+        }
         return analyzeSop(event.toContext(), event);
+    }
+
+    private static boolean isFactoryUploader(AuthenticatedActor actor, String factoryId) {
+        return actor != null && actor.type() == AuthenticatedActorType.FACTORY_USER
+                && factoryId != null && factoryId.equals(actor.factoryId());
     }
 
     private Map<String, Object> analyzeSop(Map<String, Object> context, SopUploadedEvent upload) {
@@ -259,14 +279,17 @@ public class SopAgentOrchestratorImpl implements SopAgentOrchestrator {
      */
     /**
      * S6 (2026-10-29): each SOP chain step goes through the same permission chain as AI chat and Skills,
-     * as the user behind the chain (context userId, else the SOP uploader), re-read from the database.
+     * as the authenticated factory user, re-read from the database.
      * No such user, another factory's user, or the chain unavailable → the step is refused.
      */
     @Autowired(required = false)
-    private com.cretas.aims.service.execution.ToolPermissionChain toolPermissionChain;
+    private ToolPermissionChain toolPermissionChain;
 
     @Autowired(required = false)
-    private com.cretas.aims.repository.UserRepository userRepository;
+    private UserRepository userRepository;
+
+    @Autowired
+    private PermissionService permissionService;
 
     @Autowired(required = false)
     private WriteGuardService writeGuardService;
@@ -276,7 +299,8 @@ public class SopAgentOrchestratorImpl implements SopAgentOrchestrator {
     // configurable chains to perform inventory, finance, or other business writes.
     private static final Set<String> AUTOMATIC_SOP_METADATA_WRITES = Set.of("sku_update_complexity");
 
-    private Optional<String> stepDenied(ToolExecutor executor, Map<String, Object> context) {
+    private Optional<String> stepDenied(ToolExecutor executor, Map<String, Object> context, AuthenticatedActor actor,
+                                        boolean fromUpload) {
         if (toolPermissionChain == null || userRepository == null || writeGuardService == null) {
             return Optional.of("权限校验暂不可用");
         }
@@ -287,32 +311,31 @@ public class SopAgentOrchestratorImpl implements SopAgentOrchestrator {
                 && !AUTOMATIC_SOP_METADATA_WRITES.contains(executor.getToolName())) {
             return Optional.of("SOP 自动流程不允许执行此写操作，请改用对应业务页面确认办理");
         }
-        Object factoryId = context.get("factoryId");
-        Object rawUser = context.get("userId") != null ? context.get("userId") : context.get("uploadedBy");
-        Long userId;
-        try {
-            userId = rawUser == null ? null : Long.valueOf(String.valueOf(rawUser));
-        } catch (NumberFormatException e) {
-            userId = null;
-        }
-        if (userId == null || factoryId == null) {
+        if (!(context.get("factoryId") instanceof String factoryId) || !isFactoryUploader(actor, factoryId)) {
             return Optional.of("没有可确认的执行人");
         }
-        Optional<com.cretas.aims.entity.User> user = userRepository.findById(userId);
-        if (user.isEmpty() || !String.valueOf(factoryId).equals(user.get().getFactoryId())
+        Optional<User> user = userRepository.findById(actor.id());
+        if (user.isEmpty() || !factoryId.equals(user.get().getFactoryId())
                 || !Boolean.TRUE.equals(user.get().getIsActive())) {
             return Optional.of("执行人不存在、已停用或不属于本厂");
         }
-        Map<String, Object> trusted = new HashMap<>();
-        com.cretas.aims.service.execution.TrustedExecutionContext.enforcePrincipal(
-                trusted, String.valueOf(factoryId), userId, user.get().getRoleCode());
-        return toolPermissionChain.denyReason(executor, String.valueOf(factoryId), user.get().getRoleCode(), null, trusted);
+        if (fromUpload && !permissionService.hasAnyPermission(user.get(), UPLOAD_PERMISSION)) {
+            return Optional.of("执行人已无 SOP 上传权限");
+        }
+        String currentRole = user.get().getRoleCode();
+        TrustedExecutionContext.enforcePrincipal(context, factoryId, actor.id(), currentRole);
+        context.put(ToolRbacGuard.SUBJECT_KEY, actor);
+        return toolPermissionChain.denyReason(executor, factoryId, currentRole, null, context);
     }
 
     private Map<String, Object> executeToolChainInternal(ToolChainConfig config, Map<String, Object> context,
                                                          SopUploadedEvent upload) {
         Map<String, Object> outputs = new HashMap<>();
         Map<String, Object> lastResult = null;
+        AuthenticatedActor actor = upload == null ? AuthenticatedActor.fromCurrentExecution()
+                .filter(current -> current.id().equals(context.get("userId"))
+                        || (context.get("userId") == null && current.id().equals(context.get("uploadedBy"))))
+                .orElse(null) : upload.getUploader();
 
         for (ToolStep step : config.getTools()) {
             String toolName = step.getToolName();
@@ -327,7 +350,8 @@ public class SopAgentOrchestratorImpl implements SopAgentOrchestrator {
 
             ToolExecutor executor = executorOpt.get();
 
-            Optional<String> denied = stepDenied(executor, context);
+            Map<String, Object> stepContext = new HashMap<>(context);
+            Optional<String> denied = stepDenied(executor, stepContext, actor, upload != null);
             if (denied.isPresent()) {
                 log.warn("SOP 工具链步骤权限拒绝: toolName={}, reason={}", toolName, denied.get());
                 return Map.of("success", false, "error", "无权执行「" + toolName + "」: " + denied.get());
@@ -341,9 +365,7 @@ public class SopAgentOrchestratorImpl implements SopAgentOrchestrator {
 
             try {
                 // 执行工具
-                Map<String, Object> stepContext = context;
                 if (upload != null && "sop_parse_document".equals(toolName)) {
-                    stepContext = new HashMap<>(context);
                     stepContext.put(SopUploadedEvent.class.getName(), upload);
                 }
                 String resultJson = executor.execute(toolCall, stepContext);

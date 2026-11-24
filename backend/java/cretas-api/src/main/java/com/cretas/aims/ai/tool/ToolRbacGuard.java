@@ -4,12 +4,17 @@ import com.cretas.aims.ai.catalog.FactoryIntentCatalog;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.permission.PermissionModuleCatalog;
 import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.service.PermissionService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
+import org.springframework.web.context.request.RequestContextHolder;
 
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 
 /**
  * W5 红线 (AI-RBAC): AI Tool 执行链的 RBAC 守卫。
@@ -21,15 +26,18 @@ import java.util.Map;
  * 非财务经 AI 财审退货, 均能绕过 HTTP 面的 403。
  *
  * <p>本守卫把 controller 用的同一套权限判定 ({@link PermissionService#hasAnyPermission}) 搬进
- * tool 执行链: 从 context 的 {@code userId} 加载 {@link User}, 用真实角色+工厂级 (L2/L1/矩阵)
- * 权限矩阵判定。与 {@link com.cretas.aims.config.PermissionInterceptor#getCurrentUser} 同源
- * (都按 userId 查 User), 因此 AI 路径与 HTTP 路径鉴权口径完全一致。
+ * tool 执行链: 先认出类型化主体 ({@link #subjectOf}: 平台 / 工厂 + 厂号)。工厂用户加载本厂的 {@link User},
+ * 用实际工厂角色和工厂级 (L2/L1/矩阵) 权限矩阵判定。平台主体不查询 users 表，
+ * 保持 AI 工具对工厂权限码及工厂角色的准入口径。
  *
- * <p><b>fail-closed</b>: 加载失败 / userId 缺失 / user 不存在 → 拒绝。敏感写操作宁可误拒不可误放。
+ * <p><b>fail-closed</b>: 缺主体 / 主体与上下文对不上 / user 不存在或不在本厂 / 加载失败 → 拒绝。
  */
 @Slf4j
 @Component
 public class ToolRbacGuard {
+
+    /** 服务端显式主体的上下文键, 值须为 {@link AuthenticatedActor} 实例。见 {@link #subjectOf}。 */
+    public static final String SUBJECT_KEY = "__toolSubject";
 
     @Autowired
     private UserRepository userRepository;
@@ -47,7 +55,14 @@ public class ToolRbacGuard {
      */
     public boolean hasAnyPermission(Map<String, Object> context, String... permissionCodes) {
         try {
-            User user = loadUser(context);
+            Subject subject = resolveSubject(context);
+            if (subject == null) {
+                return false;
+            }
+            if (subject.actor().isPlatformAdmin()) {
+                return false;
+            }
+            User user = loadUser(subject);
             if (user == null) {
                 return false;
             }
@@ -80,7 +95,14 @@ public class ToolRbacGuard {
      */
     public java.util.Set<String> grantedAmong(Map<String, Object> context, java.util.Collection<String> codes) {
         try {
-            User user = loadUser(context);
+            Subject subject = resolveSubject(context);
+            if (subject == null) {
+                return null;
+            }
+            if (subject.actor().isPlatformAdmin()) {
+                return java.util.Set.of();
+            }
+            User user = loadUser(subject);
             if (user == null) {
                 return null;
             }
@@ -98,13 +120,20 @@ public class ToolRbacGuard {
     }
 
     /**
-     * 调用者在库里的角色码 (按 context 的 userId 加载, 不信 context 里自带的 userRole)。
+     * 调用者的工厂角色码取自工厂用户记录。已认证的平台主体没有工厂角色。
      *
      * @return 角色码; null = 无法解析 (调用方按拒绝处理)
      */
     public String roleOf(Map<String, Object> context) {
         try {
-            User user = loadUser(context);
+            Subject subject = resolveSubject(context);
+            if (subject == null) {
+                return null;
+            }
+            if (subject.actor().isPlatformAdmin()) {
+                return null;
+            }
+            User user = loadUser(subject);
             return user == null ? null : user.getRoleCode();
         } catch (Exception e) {
             log.warn("AI tool 角色解析失败, fail-closed: {}", e.getMessage());
@@ -166,28 +195,98 @@ public class ToolRbacGuard {
         return write ? "对应模块的操作权限" : "对应模块的查看权限";
     }
 
-    private User loadUser(Map<String, Object> context) {
-        if (context == null) {
+    /**
+     * 本次判定的主体: 类型 (平台 / 工厂) + 厂号 + id, 三样对得上才算。空 = 缺主体或对不上, 调用方一律拒绝。
+     *
+     * <ol>
+     *   <li>服务端显式给的主体 ({@link #SUBJECT_KEY}, 只认类型化实例, 请求 / 模型的 JSON 造不出来):
+     *       「替另一个人判」的入口 (数字班组候选确认人 / MCP 配置主体 / SOP 执行人) 用;</li>
+     *   <li>当前执行线程上已认证的主体 ({@link AuthenticatedActor#fromCurrentExecution()})。上下文里的
+     *       userId 不是这个人 ⇒ 拒;</li>
+     *   <li>线程上没有主体 (无请求的服务端执行): 上下文须同时绑定厂号、userId、角色, 只当作<b>工厂用户</b>的声明,
+     *       还要与库里那一行的厂号、角色都一致 ({@link #loadUser})。平台主体永远不从这里来。</li>
+     * </ol>
+     *
+     * <p>平台账号与工厂用户的数字 id 各自编号, 会撞号 (B340): 不许只拿数字 id 去 users 表找人。
+     */
+    public Optional<AuthenticatedActor> subjectOf(Map<String, Object> context) {
+        Subject subject = resolveSubject(context);
+        if (subject == null) {
+            return Optional.empty();
+        }
+        if (subject.actor().isPlatformAdmin()) {
+            return Optional.of(subject.actor());
+        }
+        return loadUser(subject) == null ? Optional.empty() : Optional.of(subject.actor());
+    }
+
+    /** claimedRole 仅第 3 种来源非空: 还须与库里的角色一致。 */
+    private record Subject(AuthenticatedActor actor, String claimedRole) {
+    }
+
+    private Subject resolveSubject(Map<String, Object> context) {
+        Long userId = userIdOf(context);
+        if (userId == null) {
             return null;
         }
-        Object userIdObj = context.get("userId");
-        if (userIdObj == null) {
+        String factoryId = text(context.get("factoryId"));
+        if (context.get(SUBJECT_KEY) instanceof AuthenticatedActor explicit) {
+            return matches(explicit, userId, factoryId) ? new Subject(explicit, null) : null;
+        }
+        Optional<AuthenticatedActor> current = AuthenticatedActor.fromCurrentExecution();
+        if (current.isPresent()) {
+            return matches(current.get(), userId, factoryId) ? new Subject(current.get(), null) : null;
+        }
+        if (RequestContextHolder.getRequestAttributes() != null) {
             return null;
         }
-        Long userId;
-        if (userIdObj instanceof Long) {
-            userId = (Long) userIdObj;
-        } else if (userIdObj instanceof Integer) {
-            userId = ((Integer) userIdObj).longValue();
-        } else if (userIdObj instanceof String) {
+        String role = text(context.get("userRole"));
+        if (factoryId == null || role == null || userId <= 0) {
+            return null;
+        }
+        return new Subject(new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, userId, factoryId, role), role);
+    }
+
+    /** 上下文没带厂号 (意图权限门) 时以主体自己的厂号为准; 带了就必须一致。平台主体没有固定厂号。 */
+    private static boolean matches(AuthenticatedActor actor, Long userId, String factoryId) {
+        if (!Objects.equals(actor.id(), userId)) {
+            return false;
+        }
+        return actor.isPlatformAdmin()
+                || (actor.factoryId() != null && (factoryId == null || factoryId.equals(actor.factoryId())));
+    }
+
+    private User loadUser(Subject subject) {
+        AuthenticatedActor actor = subject.actor();
+        if (actor.isPlatformAdmin()) {
+            return null;
+        }
+        return userRepository.findById(actor.id())
+                .filter(user -> Objects.equals(actor.factoryId(), user.getFactoryId()))
+                .filter(user -> subject.claimedRole() == null
+                        || subject.claimedRole().equalsIgnoreCase(user.getRoleCode()))
+                .orElse(null);
+    }
+
+    private static String text(Object value) {
+        return value == null || value.toString().isBlank() ? null : value.toString();
+    }
+
+    private static Long userIdOf(Map<String, Object> context) {
+        Object userIdObj = context == null ? null : context.get("userId");
+        if (userIdObj instanceof Long id) {
+            return id;
+        }
+        if (userIdObj instanceof Integer id) {
+            return id.longValue();
+        }
+        if (userIdObj instanceof String id) {
             try {
-                userId = Long.parseLong((String) userIdObj);
+                return Long.parseLong(id);
             } catch (NumberFormatException e) {
                 return null;
             }
-        } else {
-            return null;
         }
-        return userRepository.findById(userId).orElse(null);
+        return null;
     }
 }

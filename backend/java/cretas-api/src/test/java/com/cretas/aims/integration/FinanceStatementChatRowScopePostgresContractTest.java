@@ -5,15 +5,20 @@ import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.ai.tool.ToolPriceViewTestSupport;
 import com.cretas.aims.ai.tool.ToolRbacEnforcer;
+import com.cretas.aims.ai.tool.ToolRbacGuard;
 import com.cretas.aims.ai.tool.ToolRegistry;
 import com.cretas.aims.ai.tool.WriteGuardService;
 import com.cretas.aims.ai.tool.impl.workdesk.BalanceSheetQueryTool;
 import com.cretas.aims.ai.tool.impl.workdesk.CashflowStatementQueryTool;
 import com.cretas.aims.ai.tool.impl.workdesk.IncomeStatementQueryTool;
+import com.cretas.aims.ai.tool.impl.workdesk.PeriodConfirmCloseTool;
+import com.cretas.aims.ai.tool.impl.workdesk.PeriodRequestCloseTool;
 import com.cretas.aims.controller.finance.FinanceReportController;
 import com.cretas.aims.dto.ai.IntentExecuteRequest;
 import com.cretas.aims.dto.ai.IntentExecuteResponse;
+import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.config.AIIntentConfig;
+import com.cretas.aims.entity.finance.AccountingPeriod;
 import com.cretas.aims.repository.AccountRepository;
 import com.cretas.aims.repository.RoleDefinitionRepository;
 import com.cretas.aims.repository.UserRepository;
@@ -24,6 +29,7 @@ import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.security.BusinessRowScope;
 import com.cretas.aims.security.DataScopeResolver;
 import com.cretas.aims.service.ParameterExtractionLearningService;
+import com.cretas.aims.service.PermissionService;
 import com.cretas.aims.service.calibration.CorrectionAgentService;
 import com.cretas.aims.service.calibration.ExternalVerifierService;
 import com.cretas.aims.service.calibration.SelfCorrectionService;
@@ -74,6 +80,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -86,6 +93,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -347,6 +355,139 @@ class FinanceStatementChatRowScopePostgresContractTest {
         assertIncome(ask("income_statement_query", boss, "factory_super_admin"), "8000", "2300", "5700");
     }
 
+    // ---- 全厂写 (期间关账) 与类型化主体: 真用户表 + 真数据范围 ----
+
+    @Test
+    @DisplayName("受限账号经对话预览 / 确认重放关账: 请求线程与工作线程都拒, 不碰期间, 不给全厂凭证张数")
+    void restrictedClerkCannotCloseThePeriod() throws Exception {
+        PeriodFixture f = new PeriodFixture();
+        AuthenticatedActor clerk = actor(clerkA, "finance_manager");
+        for (boolean worker : new boolean[]{false, true}) {
+            for (AbstractBusinessTool tool : List.of(f.requestClose, f.confirmClose)) {
+                f.assertRefused(as(worker, clerk, () -> f.preview(tool, clerkA, "finance_manager")));
+                f.assertRefused(as(worker, clerk, () -> f.replay(tool, clerkA, "finance_manager")));
+            }
+        }
+        verifyNoInteractions(f.periods);
+    }
+
+    @Test
+    @DisplayName("阴性对照: 全厂范围的财务与厂长照旧能预览、能确认关账")
+    void factoryWideAccountsStillCloseThePeriod() throws Exception {
+        PeriodFixture f = new PeriodFixture();
+        AuthenticatedActor full = actor(fullScopeClerk, "finance_full");
+        IntentExecuteResponse preview = as(false, full, () -> f.preview(f.requestClose, fullScopeClerk, "finance_full"));
+        assertThat(preview.getStatus()).isNotEqualTo("PERMISSION_DENIED");
+        verify(f.periods, org.mockito.Mockito.atLeastOnce()).getStatus(FACTORY, TODAY.getYear(), TODAY.getMonthValue());
+
+        as(false, full, () -> f.replay(f.confirmClose, fullScopeClerk, "finance_full"));
+        verify(f.periods).confirmClose(FACTORY, TODAY.getYear(), TODAY.getMonthValue(), fullScopeClerk);
+        as(true, actor(boss, "factory_super_admin"), () -> f.replay(f.confirmClose, boss, "factory_super_admin"));
+        verify(f.periods).confirmClose(FACTORY, TODAY.getYear(), TODAY.getMonthValue(), boss);
+    }
+
+    @Test
+    @DisplayName("平台账号与本厂用户同号时，期间执行和预览均拒绝")
+    void collidingPlatformAccountIsJudgedAsPlatform() throws Exception {
+        PeriodFixture f = new PeriodFixture();
+        AuthenticatedActor auditor = new AuthenticatedActor(AuthenticatedActorType.PLATFORM_ADMIN, boss, null, "auditor");
+        for (boolean worker : new boolean[]{false, true}) {
+            f.assertRefused(as(worker, auditor, () -> f.preview(f.requestClose, boss, "auditor")));
+            f.assertRefused(as(worker, auditor, () -> f.replay(f.confirmClose, boss, "auditor")));
+        }
+        AuthenticatedActor admin = new AuthenticatedActor(AuthenticatedActorType.PLATFORM_ADMIN, clerkA, null, "super_admin");
+        for (boolean worker : new boolean[]{false, true}) {
+            f.assertRefused(as(worker, admin, () -> f.preview(f.requestClose, clerkA, "super_admin")));
+            f.assertRefused(as(worker, admin, () -> f.replay(f.confirmClose, clerkA, "super_admin")));
+        }
+        verifyNoInteractions(f.periods);
+    }
+
+    @Test
+    @DisplayName("没有主体 / 主体是别人: 拒")
+    void withoutAProvableSubjectThePeriodStaysUntouched() throws Exception {
+        PeriodFixture f = new PeriodFixture();
+        f.assertRefused(f.preview(f.requestClose, boss, null));
+        f.assertRefused(f.replay(f.confirmClose, boss, null));
+        f.assertRefused(as(true, actor(clerkA, "finance_manager"),
+                () -> f.replay(f.confirmClose, boss, "factory_super_admin")));
+        verifyNoInteractions(f.periods);
+    }
+
+    /** 真 ToolRbacGuard + ToolRbacEnforcer + BusinessRowScope; 权限矩阵恒有财务写, 差异只来自主体与范围。 */
+    private final class PeriodFixture {
+        final AccountingPeriodService periods = mock(AccountingPeriodService.class);
+        final PeriodRequestCloseTool requestClose = new PeriodRequestCloseTool();
+        final PeriodConfirmCloseTool confirmClose = new PeriodConfirmCloseTool();
+
+        PeriodFixture() {
+            PermissionService permissions = mock(PermissionService.class);
+            when(permissions.hasAnyPermission(any(User.class), any(String[].class))).thenReturn(true);
+            ToolRbacGuard guard = new ToolRbacGuard();
+            ReflectionTestUtils.setField(guard, "userRepository", users);
+            ReflectionTestUtils.setField(guard, "permissionService", permissions);
+            ToolRbacEnforcer enforcer = new ToolRbacEnforcer();
+            ReflectionTestUtils.setField(enforcer, "rbacGuard", guard);
+            ReflectionTestUtils.setField(enforcer, "businessRowScope", businessRowScope);
+            ReflectionTestUtils.setField(dispatch, "toolRbacEnforcer", enforcer);
+            for (AbstractBusinessTool tool : List.of(requestClose, confirmClose)) {
+                ReflectionTestUtils.setField(tool, "objectMapper", mapper);
+                ReflectionTestUtils.setField(tool, "accountingPeriodService", periods);
+            }
+            ReflectionTestUtils.setField(requestClose, "voucherRepository", vouchers);
+            AccountingPeriod closed = mock(AccountingPeriod.class);
+            when(closed.getYear()).thenReturn(TODAY.getYear());
+            when(closed.getMonth()).thenReturn(TODAY.getMonthValue());
+            when(closed.getStatus()).thenReturn(AccountingPeriod.Status.CLOSED);
+            when(periods.getStatus(anyString(), any(), any())).thenReturn(AccountingPeriod.Status.OPEN);
+            when(periods.confirmClose(anyString(), any(), any(), any())).thenReturn(closed);
+            org.mockito.Mockito.clearInvocations(periods);
+        }
+
+        IntentExecuteResponse preview(AbstractBusinessTool tool, long userId, String role) {
+            return dispatch.executeToolPreview(tool, FACTORY, request(), write(tool), userId, role);
+        }
+
+        IntentExecuteResponse replay(AbstractBusinessTool tool, long userId, String role) {
+            IntentExecuteRequest confirmed = request();
+            confirmed.setContext(new WriteGuardService().withServerConfirmation(confirmed.getContext()));
+            return dispatch.executeWithTool(tool, FACTORY, confirmed, write(tool), userId, role, null);
+        }
+
+        void assertRefused(IntentExecuteResponse response) throws Exception {
+            assertThat(response.getStatus()).as(response.getMessage()).isEqualTo("PERMISSION_DENIED");
+            assertThat(mapper.writeValueAsString(response)).doesNotContain("voucherCount", "postedCount", "currentStatus");
+        }
+
+        private IntentExecuteRequest request() {
+            return IntentExecuteRequest.builder().userInput("本月关账").context(new java.util.HashMap<>(Map.of(
+                    "year", TODAY.getYear(), "month", TODAY.getMonthValue()))).build();
+        }
+
+        private AIIntentConfig write(AbstractBusinessTool tool) {
+            return AIIntentConfig.builder().intentCode(tool.getToolName().toUpperCase(java.util.Locale.ROOT))
+                    .intentCategory("OPERATION").intentName("关账").toolName(tool.getToolName()).build();
+        }
+    }
+
+    /** worker=false: 请求线程 (普通 execute / 确认重放); true: 流式与技能工作线程, 只带捕获下来的主体。 */
+    private <T> T as(boolean worker, AuthenticatedActor actor, Callable<T> body) throws Exception {
+        if (worker) {
+            return sseWorker.submit(() -> {
+                try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
+                    assertThat(RequestContextHolder.getRequestAttributes()).isNull();
+                    return body.call();
+                }
+            }).get();
+        }
+        bind(actor);
+        try {
+            return body.call();
+        } finally {
+            RequestContextHolder.resetRequestAttributes();
+        }
+    }
+
     // ---- helpers ----
 
     private JsonNode ask(String tool, long userId, String role) throws Exception {
@@ -423,8 +564,12 @@ class FinanceStatementChatRowScopePostgresContractTest {
     }
 
     private static void bind(long id, String role) {
+        bind(actor(id, role));
+    }
+
+    private static void bind(AuthenticatedActor actor) {
         MockHttpServletRequest request = new MockHttpServletRequest();
-        request.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE, actor(id, role));
+        request.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE, actor);
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
     }
 

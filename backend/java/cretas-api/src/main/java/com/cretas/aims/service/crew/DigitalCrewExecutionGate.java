@@ -57,6 +57,9 @@ public class DigitalCrewExecutionGate {
         ctx.put("userId", user.getId());
         ctx.put("factoryId", factoryId);
         ctx.put("userRole", user.getRoleCode());
+        // 判的是候选确认人, 不是当前登录的人
+        ctx.put(com.cretas.aims.ai.tool.ToolRbacGuard.SUBJECT_KEY, new com.cretas.aims.security.AuthenticatedActor(
+                com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, user.getId(), factoryId, user.getRoleCode()));
         return chain.denyReason(tool, factoryId, user.getRoleCode(), intent, ctx);
     }
 }

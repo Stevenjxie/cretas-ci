@@ -75,7 +75,8 @@ public class SavedSkillService {
         if (required != null && !required.isBlank()) {
             String[] codes = com.cretas.aims.service.execution.IntentPermissionGate.splitCodes(required)
                     .toArray(String[]::new);
-            if (codes.length == 0 || !rbacGuard.hasAnyPermission(Map.of("userId", userId), codes)) {
+            if (codes.length == 0 || !rbacGuard.hasAnyPermission(
+                    com.cretas.aims.service.execution.TrustedExecutionContext.principal(factoryId, userId, userRole), codes)) {
                 throw new BusinessException(403, "运行这个 Skill 需要权限：" + required)
                         .withHint("请联系管理员开通该权限");
             }

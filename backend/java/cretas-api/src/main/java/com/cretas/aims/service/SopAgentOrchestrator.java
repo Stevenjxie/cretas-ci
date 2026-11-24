@@ -20,6 +20,8 @@ import java.util.Map;
  */
 public interface SopAgentOrchestrator {
 
+    String UPLOAD_PERMISSION = "production:read_write";
+
     /**
      * 处理 SOP 上传事件
      *

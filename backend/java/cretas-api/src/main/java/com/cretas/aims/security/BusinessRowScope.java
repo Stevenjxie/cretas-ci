@@ -86,6 +86,16 @@ public class BusinessRowScope {
         return forContext(context, factoryId, resolver, jdbc);
     }
 
+    /**
+     * Same policy for a typed subject the caller has already verified (AI tool admission). The subject may
+     * not be the actor on this thread (e.g. which colleague could confirm a digital-crew item).
+     */
+    public List<Long> creatorIdsForSubject(String factoryId, AuthenticatedActor subject) {
+        if (factoryId == null || factoryId.isBlank() || subject == null)
+            throw new BusinessException(401,"缺少已认证数据访问身份");
+        return forActor(subject, factoryId, resolver, jdbc);
+    }
+
     private static List<Long> forActor(AuthenticatedActor actor, String factoryId,
                                        DataScopeResolver resolver, JdbcTemplate jdbc) {
         if (actor.hasFactoryBypass()) return null;

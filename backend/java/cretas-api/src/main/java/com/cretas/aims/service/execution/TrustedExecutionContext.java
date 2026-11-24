@@ -16,9 +16,15 @@ public final class TrustedExecutionContext {
             "userId", "user_id",
             "actorUserId", "actor_user_id",
             "userRole", "user_role",
-            "role");
+            "role",
+            com.cretas.aims.ai.tool.ToolRbacGuard.SUBJECT_KEY);
 
     private TrustedExecutionContext() {
+    }
+
+    /** Context holding only the server-bound principal (permission checks that take no tool arguments). */
+    public static Map<String, Object> principal(String factoryId, Long userId, String userRole) {
+        return merge(null, factoryId, userId, userRole);
     }
 
     static Map<String, Object> merge(Map<String, Object> requestContext,

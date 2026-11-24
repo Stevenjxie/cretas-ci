@@ -17,8 +17,12 @@ import com.cretas.aims.mapper.MaterialBatchMapper;
 import com.cretas.aims.repository.*;
 import com.cretas.aims.repository.calibration.*;
 import com.cretas.aims.repository.config.*;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.security.BusinessRowScope;
 import com.cretas.aims.security.DataScopeResolver;
 import com.cretas.aims.service.AIIntentService;
+import com.cretas.aims.service.finance.AccountingPeriodService;
 import com.cretas.aims.service.calibration.impl.ToolCallRedundancyServiceImpl;
 import com.cretas.aims.service.impl.*;
 import com.cretas.aims.service.intent.*;
@@ -27,7 +31,10 @@ import com.fasterxml.jackson.databind.*;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.math.BigDecimal;
 import java.util.*;
@@ -40,6 +47,41 @@ import static org.mockito.Mockito.*;
 
 /** Public SSE entry, real dispatch/tools/services/gates; mocks are DB and LLM IO only. */
 class SseFactoryFollowUpContractTest {
+    @Test
+    void periodCloseRetainsTheAuthenticatedActorOnTheSseWorker() throws Exception {
+        String role = "finance_manager";
+        AuthenticatedActor actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 7L, "F006", role);
+        Thread caller = Thread.currentThread();
+        AtomicReference<Thread> scopeThread = new AtomicReference<>();
+        AtomicReference<AuthenticatedActor> workerActor = new AtomicReference<>();
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE, actor);
+        var previous = RequestContextHolder.getRequestAttributes();
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+        try (Harness h = new Harness(role)) {
+            PeriodRequestCloseTool tool = new PeriodRequestCloseTool();
+            AccountingPeriodService periods = mock(AccountingPeriodService.class);
+            ReflectionTestUtils.setField(tool, "accountingPeriodService", periods);
+            h.register("PERIOD_REQUEST_CLOSE", tool, role);
+            when(h.businessRowScope.creatorIdsForSubject("F006", actor)).thenAnswer(call -> {
+                scopeThread.set(Thread.currentThread());
+                workerActor.set(AuthenticatedActor.fromCurrentExecution().orElse(null));
+                return List.of(7L);
+            });
+
+            JsonNode event = h.stream("PERIOD_REQUEST_CLOSE", "发起期间结账",
+                    h.guard.withServerConfirmation(Map.of("year", 2026, "month", 11)));
+
+            assertThat(event.path("status").asText()).isEqualTo("PERMISSION_DENIED");
+            assertThat(event.toString()).contains("全工厂数据范围").doesNotContain("voucherCount", "currentStatus");
+            assertThat(scopeThread.get()).isNotNull().isNotSameAs(caller);
+            assertThat(workerActor.get()).isEqualTo(actor);
+            verifyNoInteractions(periods);
+        } finally {
+            RequestContextHolder.setRequestAttributes(previous);
+        }
+    }
+
     @Test
     void warehouseInventoryResultOffersThreeActuallyAvailableReadIntents() throws Exception {
         try (Harness h = new Harness("warehouse_worker")) {
@@ -115,6 +157,7 @@ class SseFactoryFollowUpContractTest {
         final FactoryToolConfigRepository switches = mock(FactoryToolConfigRepository.class);
         final AIIntentConfigRepository intentRows = mock(AIIntentConfigRepository.class);
         final UserRepository users = mock(UserRepository.class);
+        final BusinessRowScope businessRowScope = mock(BusinessRowScope.class);
         final WriteGuardService guard = new WriteGuardService();
         final IntentConfigManagementServiceImpl configService = new IntentConfigManagementServiceImpl(intentRows);
         final AIIntentService intents = new AIIntentServiceImpl(null, configService, null);
@@ -149,6 +192,7 @@ class SseFactoryFollowUpContractTest {
             ReflectionTestUtils.setField(rbac, "permissionService", permissions);
             ToolRbacEnforcer enforcer = new ToolRbacEnforcer();
             ReflectionTestUtils.setField(enforcer, "rbacGuard", rbac);
+            ReflectionTestUtils.setField(enforcer, "businessRowScope", businessRowScope);
             ReflectionTestUtils.setField(intentPermissions, "rbacGuard", rbac);
             grants = new FrontlineAiWriteGrantService(mock(AiFrontlineIntentGrantRepository.class), guard, configService, registry);
             toolPermissions = new ToolPermissionChain(enforcer, grants);

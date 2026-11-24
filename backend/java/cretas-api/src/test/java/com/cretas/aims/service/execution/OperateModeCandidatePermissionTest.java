@@ -150,8 +150,17 @@ class OperateModeCandidatePermissionTest {
         return out;
     }
 
+    /** 与线上同样: 执行线程上带着已认证主体。 */
+    private static Set<String> resolveAs(String role, IntentPermissionGate gate) {
+        try (var ignored = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
+                new com.cretas.aims.security.AuthenticatedActor(
+                        com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, USER_ID, FACTORY, role))) {
+            return gate.resolveUserPermissions(USER_ID, FACTORY);
+        }
+    }
+
     private List<String> operateCandidatesFor(String role, Map<String, String> l1) {
-        Set<String> granted = gateFor(role, l1).resolveUserPermissions(USER_ID, FACTORY);
+        Set<String> granted = resolveAs(role, gateFor(role, l1));
         assertThat(granted).as("权限集解析不能失败 (null 会让过滤整体跳过, 读数就没有意义)").isNotNull();
         return kept(filter().filterForMode(allCandidates(), FACTORY, "OPERATE", granted));
     }
@@ -167,7 +176,7 @@ class OperateModeCandidatePermissionTest {
     @DisplayName("权限集与执行期鉴权同一个答案: 逐码等于 PermissionService.hasAnyPermission")
     void grantedSetAgreesWithAuthoritativeCheck() {
         IntentPermissionGate gate = gateFor("warehouse_worker", Map.of("warehouse", "rw", "inventory", "rw"));
-        Set<String> granted = gate.resolveUserPermissions(USER_ID, FACTORY);
+        Set<String> granted = resolveAs("warehouse_worker", gate);
         User user = new User();
         user.setId(USER_ID);
         user.setFactoryId(FACTORY);

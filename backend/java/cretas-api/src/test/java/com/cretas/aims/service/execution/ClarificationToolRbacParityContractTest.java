@@ -105,6 +105,7 @@ class ClarificationToolRbacParityContractTest {
         USER_OF.forEach((role, id) -> {
             User u = new User();
             u.setId(id);
+            u.setFactoryId(FACTORY);
             u.setRoleCode(role);
             when(users.findById(id)).thenReturn(Optional.of(u));
         });
@@ -334,14 +335,17 @@ class ClarificationToolRbacParityContractTest {
         try (var ignored = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
                 new com.cretas.aims.security.AuthenticatedActor(
                         com.cretas.aims.security.AuthenticatedActorType.PLATFORM_ADMIN, uid, null, "super_admin"))) {
+            assertThat(executionAllows(role, toolByIntent.get(CUSTOMERS))).isFalse();
             assertThat(offered(role, SupplierComparisonReadIntent.CODE, CUSTOMERS))
-                    .as("平台管理员替本厂对话").containsExactly(CUSTOMERS);
+                    .as("平台主体不能借用同号厂长的客户列表权限").isEmpty();
         }
         try (var ignored = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
                 new com.cretas.aims.security.AuthenticatedActor(
                         com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, uid, "F999", role))) {
+            // B340: 已认证主体是别厂的, 客户列表执行期同样拒 (改前只按数字 id 放行)
+            assertThat(executionAllows(role, toolByIntent.get(CUSTOMERS))).isFalse();
             assertThat(offered(role, SupplierComparisonReadIntent.CODE, CUSTOMERS))
-                    .as("别厂的工厂用户").containsExactly(CUSTOMERS);
+                    .as("别厂的工厂用户").isEmpty();
         }
         try (var ignored = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(
                 new com.cretas.aims.security.AuthenticatedActor(

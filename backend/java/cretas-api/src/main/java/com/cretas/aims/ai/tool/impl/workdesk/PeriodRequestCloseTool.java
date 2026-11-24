@@ -94,6 +94,12 @@ public class PeriodRequestCloseTool extends AbstractBusinessTool {
         return true;
     }
 
+    /** 期间状态是全厂一份, Web 端期间 / 月结接口同样要求全工厂数据范围。 */
+    @Override
+    public boolean isFactoryWideWrite() {
+        return true;
+    }
+
     @Override
     public ToolExecutor.ActionType getActionType() {
         return ToolExecutor.ActionType.WRITE;

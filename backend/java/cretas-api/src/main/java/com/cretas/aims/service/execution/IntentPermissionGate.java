@@ -92,7 +92,8 @@ public class IntentPermissionGate {
         for (AIIntentConfig intent : intents) {
             codes.addAll(splitCodes(intent == null ? null : intent.getRequiredPermission()));
         }
-        return rbacGuard.grantedAmong(Map.of("userId", userId), codes);
+        return rbacGuard.grantedAmong(factoryId == null
+                ? Map.of("userId", userId) : Map.of("userId", userId, "factoryId", factoryId), codes);
     }
 
     /** {@code requiredPermission} 的逗号「任一」语义: 拆开、去空白、去空串。与 {@link #check} 同一拆法。 */

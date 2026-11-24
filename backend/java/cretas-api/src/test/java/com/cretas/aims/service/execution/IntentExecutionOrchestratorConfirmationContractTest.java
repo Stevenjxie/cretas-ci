@@ -3,9 +3,12 @@ package com.cretas.aims.service.execution;
 import com.cretas.aims.ai.client.DashScopeClient;
 import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.ai.tool.ToolRegistry;
+import com.cretas.aims.ai.tool.ToolRbacEnforcer;
+import com.cretas.aims.ai.tool.ToolRbacGuard;
 import com.cretas.aims.ai.tool.WriteGuardService;
 import com.cretas.aims.ai.tool.gateway.ConfirmationProof;
 import com.cretas.aims.ai.tool.gateway.ToolExecutionMode;
+import com.cretas.aims.ai.tool.impl.workdesk.PeriodRequestCloseTool;
 import com.cretas.aims.config.DashScopeConfig;
 import com.cretas.aims.config.IntentKnowledgeBase;
 import com.cretas.aims.dto.ai.IntentExecuteRequest;
@@ -13,9 +16,15 @@ import com.cretas.aims.dto.ai.IntentExecuteResponse;
 import com.cretas.aims.entity.config.AIIntentConfig;
 import com.cretas.aims.entity.intent.IntentPreviewToken;
 import com.cretas.aims.entity.intent.IntentPreviewToken.TokenStatus;
+import com.cretas.aims.entity.finance.AccountingPeriod;
 import com.cretas.aims.repository.AIAnalysisResultRepository;
+import com.cretas.aims.repository.VoucherRepository;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.security.BusinessRowScope;
 import com.cretas.aims.service.*;
 import com.cretas.aims.service.PreviewTokenService.ClaimResult;
+import com.cretas.aims.service.finance.AccountingPeriodService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -25,6 +34,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -32,6 +42,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.never;
@@ -93,6 +104,61 @@ class IntentExecutionOrchestratorConfirmationContractTest {
     }
 
     // ==================== 写入确认三洞 (Fable 审阅 §8.2/§8.3) ====================
+
+    @Test
+    void confirmRechecksFactoryScopeBeforeReadingPeriodOrVouchers() {
+        String code = "PERIOD_REQUEST_CLOSE";
+        AIIntentConfig intent = AIIntentConfig.builder().intentCode(code).intentName("发起结账")
+                .toolName("period_request_close").build();
+        PeriodRequestCloseTool tool = new PeriodRequestCloseTool();
+        ObjectMapper mapper = new ObjectMapper();
+        AccountingPeriodService periods = mock(AccountingPeriodService.class);
+        VoucherRepository vouchers = mock(VoucherRepository.class);
+        ReflectionTestUtils.setField(tool, "objectMapper", mapper);
+        ReflectionTestUtils.setField(tool, "accountingPeriodService", periods);
+        ReflectionTestUtils.setField(tool, "voucherRepository", vouchers);
+        when(periods.getStatus(FACTORY, 2026, 11)).thenReturn(AccountingPeriod.Status.OPEN);
+        when(vouchers.findByFactoryIdAndDateRange(eq(FACTORY), any(), any())).thenReturn(List.of());
+
+        AuthenticatedActor actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, USER, FACTORY, ROLE);
+        ToolRbacGuard rbac = mock(ToolRbacGuard.class);
+        when(rbac.subjectOf(TrustedExecutionContext.principal(FACTORY, USER, ROLE))).thenReturn(Optional.of(actor));
+        BusinessRowScope scope = mock(BusinessRowScope.class);
+        when(scope.creatorIdsForSubject(FACTORY, actor)).thenReturn(null, List.of(USER));
+        ToolRbacEnforcer enforcer = new ToolRbacEnforcer();
+        ReflectionTestUtils.setField(enforcer, "rbacGuard", rbac);
+        ReflectionTestUtils.setField(enforcer, "businessRowScope", scope);
+        ToolDispatchService realDispatch = new ToolDispatchService(toolRegistry, mapper, null,
+                null, null, null, null, null, null);
+        ReflectionTestUtils.setField(realDispatch, "toolRbacEnforcer", enforcer);
+        Map<String, Object> params = Map.of("year", 2026, "month", 11);
+        String snapshot = "{\"currentStatus\":\"OPEN\"}";
+        assertThat(realDispatch.recheckPreviewState(tool, intent, snapshot, params, FACTORY, USER, ROLE).proceed())
+                .isTrue();
+        verify(periods).getStatus(FACTORY, 2026, 11);
+        verify(vouchers).findByFactoryIdAndDateRange(eq(FACTORY), any(), any());
+        clearInvocations(periods, vouchers);
+
+        IntentPreviewToken token = claimResult().getToken();
+        token.setIntentCode(code);
+        token.setToolName(tool.getToolName());
+        token.setDescriptorVersion(tool.getVersion());
+        token.setCurrentValues(snapshot);
+        when(tokenService.claimToken(TOKEN, FACTORY, USER, DIGEST)).thenReturn(ClaimResult.success(token, CLAIM, params));
+        when(aiIntentService.getIntentByCode(FACTORY, code)).thenReturn(Optional.of(intent));
+        when(aiIntentService.hasPermission(code, ROLE)).thenReturn(true);
+        when(toolRegistry.getExecutor(tool.getToolName())).thenReturn(Optional.of(tool));
+        when(dispatchService.recheckPreviewState(tool, intent, snapshot, params, FACTORY, USER, ROLE))
+                .thenAnswer(ignored -> realDispatch.recheckPreviewState(tool, intent, snapshot, params, FACTORY, USER, ROLE));
+
+        IntentExecuteResponse response = orchestrator.confirm(FACTORY, proof(), USER, ROLE);
+
+        assertThat(response.getStatus()).isEqualTo(IntentExecutionOrchestrator.PREVIEW_STALE);
+        assertThat(response.getMessage()).contains("确认前无法重新读取");
+        verify(dispatchService, never()).executeWithTool(any(), any(), any(), any(), any(), any(), any());
+        verifyNoInteractions(periods, vouchers);
+        verify(tokenService).resolveClaim(eq(TOKEN), eq(CLAIM), eq(false), any());
+    }
 
     @Test
     void staleStateRecheckRefusesBeforeAnyBusinessDispatch() {

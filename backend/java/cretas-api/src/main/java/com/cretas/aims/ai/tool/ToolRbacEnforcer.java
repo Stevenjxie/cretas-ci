@@ -1,5 +1,7 @@
 package com.cretas.aims.ai.tool;
 
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.BusinessRowScope;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -47,6 +49,10 @@ public class ToolRbacEnforcer {
 
     @Autowired
     private ToolRbacGuard rbacGuard;
+
+    /** 缺失时全厂写工具一律拒绝 (fail-closed), 其余工具不受影响。 */
+    @Autowired(required = false)
+    private BusinessRowScope businessRowScope;
 
     /**
      * 内置 工具名→所需权限 映射 (任一权限即可)。权限码与 controller {@code @RequirePermission} 同源。
@@ -257,6 +263,40 @@ public class ToolRbacEnforcer {
         if (tool == null) {
             return Decision.allow();
         }
+        Decision permission = checkPermissions(tool, context);
+        return permission.isAllowed() ? checkFactoryWideWrite(tool, context) : permission;
+    }
+
+    /**
+     * 「全厂写」工具 ({@link ToolExecutor#isFactoryWideWrite()}) 须全工厂数据范围, 与 Web 端
+     * 期间、月结和批量生成凭证等 Web 操作使用同一范围判定 ({@link BusinessRowScope})。
+     * 全厂写须由可解析的工厂主体发起。范围读不出来时拒绝。预览与执行都检查此范围。
+     */
+    public Decision checkFactoryWideWrite(ToolExecutor tool, Map<String, Object> context) {
+        if (tool == null || !tool.isFactoryWideWrite()) {
+            return Decision.allow();
+        }
+        Object factory = context == null ? null : context.get("factoryId");
+        boolean wholeFactory = false;
+        try {
+            AuthenticatedActor subject = rbacGuard.subjectOf(context).orElse(null);
+            wholeFactory = businessRowScope != null && subject != null && !subject.isPlatformAdmin() && factory != null
+                    && businessRowScope.creatorIdsForSubject(factory.toString(), subject) == null;
+        } catch (RuntimeException e) {
+            log.warn("AI-RBAC 全厂数据范围判定失败, fail-closed 拒绝: tool={}, error={}",
+                    tool.getToolName(), e.getMessage());
+        }
+        if (wholeFactory) {
+            return Decision.allow();
+        }
+        log.warn("AI-RBAC 全厂写拒绝: tool={}, factoryId={}, userId={}", tool.getToolName(), factory,
+                context != null ? context.get("userId") : null);
+        return Decision.deny(String.format("「%s」是全工厂操作，需要全工厂数据范围，未执行任何操作。"
+                        + "需要的话请工厂总监在网页后台「角色权限 → 数据范围」调整本岗位，或请有全工厂范围的同事操作。",
+                ToolRbacGuard.actionLabel(tool.getToolName())), Set.of());
+    }
+
+    private Decision checkPermissions(ToolExecutor tool, Map<String, Object> context) {
         Set<String> roles = tool.getRequiredRoles();
         if (roles != null && !roles.isEmpty()) {
             String role = rbacGuard.roleOf(context);
@@ -319,6 +359,12 @@ public class ToolRbacEnforcer {
     public String denyMessage(ToolExecutor tool, Map<String, Object> context) {
         if (tool == null) {
             return "无效的操作。";
+        }
+        if (tool.isFactoryWideWrite()) {
+            Decision decision = check(tool, context);
+            if (!decision.isAllowed()) {
+                return decision.getMessage();
+            }
         }
         Set<String> required = resolveRequiredPermissions(tool);
         return rbacGuard.denyMessage(context, tool.getToolName(),

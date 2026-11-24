@@ -4,8 +4,10 @@ import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.ai.tool.ToolRegistry;
 import com.cretas.aims.ai.tool.WriteGuardService;
+import com.cretas.aims.entity.User;
 import com.cretas.aims.mcp.MCPProtocol.MCPRequest;
 import com.cretas.aims.mcp.MCPProtocol.MCPResponse;
+import com.cretas.aims.repository.UserRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -50,27 +52,28 @@ class MCPServerAdapterTest {
         ToolRegistry registry = mock(ToolRegistry.class);
         ObjectMapper objectMapper = new ObjectMapper();
         WriteGuardService writeGuard = new WriteGuardService();
+        UserRepository users = mock(UserRepository.class);
 
         assertThatThrownBy(() -> new MCPServerAdapter(
-                registry, objectMapper, writeGuard, "", FACTORY_ID, "42", USER_ROLE,
+                registry, objectMapper, writeGuard, users, "", FACTORY_ID, "42", USER_ROLE,
                 "material_batch_query"))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("cretas.mcp.api-key");
 
         assertThatThrownBy(() -> new MCPServerAdapter(
-                registry, objectMapper, writeGuard, API_KEY, "", "42", USER_ROLE,
+                registry, objectMapper, writeGuard, users, API_KEY, "", "42", USER_ROLE,
                 "material_batch_query"))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("cretas.mcp.principal.factory-id");
 
         assertThatThrownBy(() -> new MCPServerAdapter(
-                registry, objectMapper, writeGuard, API_KEY, FACTORY_ID, "not-a-number", USER_ROLE,
+                registry, objectMapper, writeGuard, users, API_KEY, FACTORY_ID, "not-a-number", USER_ROLE,
                 "material_batch_query"))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("cretas.mcp.principal.user-id");
 
         assertThatThrownBy(() -> new MCPServerAdapter(
-                registry, objectMapper, writeGuard, API_KEY, FACTORY_ID, "42", USER_ROLE, ""))
+                registry, objectMapper, writeGuard, users, API_KEY, FACTORY_ID, "42", USER_ROLE, ""))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("cretas.mcp.allowed-tools");
     }
@@ -214,10 +217,18 @@ class MCPServerAdapterTest {
 
     private MCPServerAdapter configuredAdapter(ToolRegistry registry,
             com.cretas.aims.service.execution.ToolPermissionChain chain) {
+        UserRepository users = mock(UserRepository.class);
+        User configuredUser = new User();
+        configuredUser.setId(USER_ID);
+        configuredUser.setFactoryId(FACTORY_ID);
+        configuredUser.setRoleCode(USER_ROLE);
+        configuredUser.setIsActive(true);
+        when(users.findById(USER_ID)).thenReturn(Optional.of(configuredUser));
         MCPServerAdapter adapter = new MCPServerAdapter(
                 registry,
                 new ObjectMapper(),
                 new WriteGuardService(),
+                users,
                 API_KEY,
                 FACTORY_ID,
                 USER_ID.toString(),

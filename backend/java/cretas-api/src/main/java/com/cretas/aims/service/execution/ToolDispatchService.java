@@ -1446,11 +1446,38 @@ public class ToolDispatchService {
         return executeToolPreviewBody(tool, factoryId, request, intent, userId, userRole);
     }
 
-    /** 预览本体 (门已在调用方判过)。 */
+    /** 「全厂写」工具须全工厂数据范围; 其它工具返回 null。判定只有一份, 在 ToolRbacEnforcer。 */
+    private IntentExecuteResponse factoryWideWriteDeniedResponse(ToolExecutor tool, String factoryId,
+                                                                 AIIntentConfig intent, Long userId, String userRole) {
+        if (!tool.isFactoryWideWrite()) {
+            return null;
+        }
+        ToolRbacEnforcer.Decision scope = toolRbacEnforcer.checkFactoryWideWrite(
+                tool, TrustedExecutionContext.merge(null, factoryId, userId, userRole));
+        if (scope.isAllowed()) {
+            return null;
+        }
+        return IntentExecuteResponse.builder()
+                .intentRecognized(true)
+                .intentCode(intent == null ? null : intent.getIntentCode())
+                .intentName(intent == null ? null : intent.getIntentName())
+                .intentCategory(intent == null ? null : intent.getIntentCategory())
+                .status("PERMISSION_DENIED")
+                .message(scope.getMessage())
+                .formattedText(scope.getMessage())
+                .executedAt(LocalDateTime.now())
+                .build();
+    }
+
+    /** 预览本体 (角色类的门已在调用方判过; 全厂数据范围在这里判, 两条预览路径都经过)。 */
     private IntentExecuteResponse executeToolPreviewBody(ToolExecutor tool, String factoryId,
                                                      IntentExecuteRequest request,
                                                      AIIntentConfig intent,
                                                      Long userId, String userRole) {
+        IntentExecuteResponse scopeDenied = factoryWideWriteDeniedResponse(tool, factoryId, intent, userId, userRole);
+        if (scopeDenied != null) {
+            return scopeDenied;
+        }
         try {
             Map<String, Object> params = TrustedExecutionContext.merge(
                     request.getContext(), factoryId, userId, userRole);
@@ -1917,6 +1944,11 @@ public class ToolDispatchService {
                                                               String factoryId, Long userId, String userRole) {
         return PreviewStateRecheck.recheck(tool, storedCurrentValuesJson, claimedParameters, params -> {
             TrustedExecutionContext.enforcePrincipal(params, factoryId, userId, userRole);
+            // 出卡之后数据范围被收窄: 确认前的重读同样不返回全厂汇总数
+            IntentExecuteResponse scopeDenied = factoryWideWriteDeniedResponse(tool, factoryId, intent, userId, userRole);
+            if (scopeDenied != null) {
+                throw new com.cretas.aims.exception.BusinessException(403, scopeDenied.getMessage());
+            }
             try {
                 return runReadOnlyPreview(tool, intent, params, factoryId, userId, userRole);
             } catch (Exception e) {

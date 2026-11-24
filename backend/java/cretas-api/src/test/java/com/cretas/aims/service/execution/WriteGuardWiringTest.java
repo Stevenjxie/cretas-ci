@@ -440,6 +440,8 @@ class WriteGuardWiringTest {
         com.cretas.aims.repository.UserRepository userRepo = mock(com.cretas.aims.repository.UserRepository.class);
         com.cretas.aims.entity.User u = new com.cretas.aims.entity.User();
         u.setId(USER_ID);
+        u.setFactoryId(FACTORY);
+        u.setRoleCode(ROLE);
         when(userRepo.findById(any())).thenReturn(Optional.of(u));
         ToolRbacGuard guard = new ToolRbacGuard();
         ReflectionTestUtils.setField(guard, "userRepository", userRepo);

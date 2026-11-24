@@ -2,9 +2,13 @@ package com.cretas.aims.mcp;
 
 import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.ToolExecutor;
+import com.cretas.aims.ai.tool.ToolRbacGuard;
 import com.cretas.aims.ai.tool.ToolRegistry;
 import com.cretas.aims.ai.tool.WriteGuardService;
 import com.cretas.aims.mcp.MCPProtocol.*;
+import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.util.ErrorSanitizer;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
@@ -56,6 +60,7 @@ public class MCPServerAdapter {
     private final ToolRegistry toolRegistry;
     private final ObjectMapper objectMapper;
     private final WriteGuardService writeGuardService;
+    private final UserRepository userRepository;
     private final String apiKey;
     private final String principalFactoryId;
     private final Long principalUserId;
@@ -66,6 +71,7 @@ public class MCPServerAdapter {
             ToolRegistry toolRegistry,
             ObjectMapper objectMapper,
             WriteGuardService writeGuardService,
+            UserRepository userRepository,
             @Value("${cretas.mcp.api-key:}") String apiKey,
             @Value("${cretas.mcp.principal.factory-id:}") String principalFactoryId,
             @Value("${cretas.mcp.principal.user-id:}") String principalUserId,
@@ -74,6 +80,7 @@ public class MCPServerAdapter {
         this.toolRegistry = Objects.requireNonNull(toolRegistry, "toolRegistry");
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper");
         this.writeGuardService = Objects.requireNonNull(writeGuardService, "writeGuardService");
+        this.userRepository = Objects.requireNonNull(userRepository, "userRepository");
         this.apiKey = requireConfigured(apiKey, "cretas.mcp.api-key", false);
         this.principalFactoryId = requireConfigured(
                 principalFactoryId, "cretas.mcp.principal.factory-id", true);
@@ -86,7 +93,10 @@ public class MCPServerAdapter {
             this.principalUserId = Long.valueOf(configuredUserId);
         } catch (NumberFormatException e) {
             throw new IllegalStateException(
-                    "MCP is enabled but cretas.mcp.principal.user-id is not a valid Long", e);
+                    "MCP is enabled but cretas.mcp.principal.user-id must be a positive Long", e);
+        }
+        if (this.principalUserId <= 0) {
+            throw new IllegalStateException("MCP is enabled but cretas.mcp.principal.user-id must be a positive Long");
         }
     }
 
@@ -245,11 +255,17 @@ public class MCPServerAdapter {
                                 "MCP Phase 0 only permits READ and ANALYZE tools"));
             }
 
+            Optional<AuthenticatedActor> actor = resolveConfiguredActor();
+            if (actor.isEmpty()) {
+                return ResponseEntity.status(403)
+                        .body(MCPResponse.error(requestId, MCPProtocol.ERROR_INVALID_REQUEST,
+                                "Configured MCP principal is unavailable or its role has changed"));
+            }
+            Map<String, Object> context = buildServerPrincipalContext(actor.get());
             // Same permission chain as AI chat / Skills, for the configured MCP user.
             Optional<String> permissionDenied = toolPermissionChain == null
                     ? Optional.of("权限校验暂不可用，未执行任何操作。")
-                    : toolPermissionChain.denyReason(executor, principalFactoryId, principalUserRole, null,
-                            buildServerPrincipalContext());
+                    : toolPermissionChain.denyReason(executor, principalFactoryId, actor.get().role(), null, context);
             if (permissionDenied.isPresent()) {
                 log.warn("MCP tools/call: 权限拒绝 - tool={}, userId={}", toolName, principalUserId);
                 return ResponseEntity.status(403)
@@ -277,8 +293,6 @@ public class MCPServerAdapter {
             if (params.containsKey("context")) {
                 log.debug("MCP tools/call: 忽略调用者提交的 context, tool={}", toolName);
             }
-            Map<String, Object> context = buildServerPrincipalContext();
-
             // 执行工具
             log.info("MCP tools/call: 执行工具 {} (factoryId={}, userId={})",
                     toolName, principalFactoryId, principalUserId);
@@ -322,12 +336,22 @@ public class MCPServerAdapter {
                 || actionType == ToolExecutor.ActionType.ANALYZE;
     }
 
-    private Map<String, Object> buildServerPrincipalContext() {
+    private Optional<AuthenticatedActor> resolveConfiguredActor() {
+        return userRepository.findById(principalUserId)
+                .filter(user -> Boolean.TRUE.equals(user.getIsActive()))
+                .filter(user -> principalFactoryId.equals(user.getFactoryId()))
+                .filter(user -> principalUserRole.equalsIgnoreCase(user.getRoleCode()))
+                .map(user -> new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER,
+                        principalUserId, principalFactoryId, user.getRoleCode()));
+    }
+
+    private Map<String, Object> buildServerPrincipalContext(AuthenticatedActor actor) {
         Map<String, Object> context = new HashMap<>();
-        context.put("factoryId", principalFactoryId);
-        context.put("userId", principalUserId);
-        context.put("userRole", principalUserRole);
+        context.put("factoryId", actor.factoryId());
+        context.put("userId", actor.id());
+        context.put("userRole", actor.role());
         context.put("source", "mcp");
+        context.put(ToolRbacGuard.SUBJECT_KEY, actor);
         return context;
     }
 

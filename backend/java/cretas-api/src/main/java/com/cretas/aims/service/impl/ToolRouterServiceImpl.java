@@ -8,6 +8,7 @@ import com.cretas.aims.ai.tool.ToolRegistry;
 import com.cretas.aims.dto.intent.IntentMatchResult;
 import com.cretas.aims.entity.tool.ToolEmbedding;
 import com.cretas.aims.repository.ToolEmbeddingRepository;
+import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.config.ArenaRLConfig;
 import com.cretas.aims.dto.arena.TournamentResult;
 import com.cretas.aims.service.EmbeddingClient;
@@ -525,10 +526,13 @@ public class ToolRouterServiceImpl implements ToolRouterService {
     private Map<String, Object> executeParallel(List<SelectedTools.SelectedTool> tools,
                                                  Map<String, Object> context) {
         Map<String, Future<Object>> futures = new HashMap<>();
+        AuthenticatedActor actor = AuthenticatedActor.fromCurrentExecution().orElse(null);
 
         for (SelectedTools.SelectedTool tool : tools) {
             futures.put(tool.getToolName(), executorService.submit(() -> {
-                return executeSingleTool(tool.getToolName(), context);
+                try (var ignored = AuthenticatedActor.trustedAsyncScope(actor)) {
+                    return executeSingleTool(tool.getToolName(), context);
+                }
             }));
         }
 

@@ -311,7 +311,7 @@ public class AutonomousToolRunner {
         RequestAttributes request = RequestContextHolder.getRequestAttributes();
         Deque<DataScopeContext> scopes = DataScopeContext.detach();
         RequestContextHolder.resetRequestAttributes();
-        try {
+        try (var noTriggeringActor = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(null)) {
             return gateway.execute(command);
         } finally {
             RequestContextHolder.setRequestAttributes(request);

@@ -2,6 +2,7 @@ package com.cretas.aims.service.impl;
 
 import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.ToolExecutor;
+import com.cretas.aims.ai.tool.ToolRbacGuard;
 import com.cretas.aims.ai.tool.ToolRegistry;
 import com.cretas.aims.ai.tool.WriteGuardService;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
@@ -9,6 +10,8 @@ import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.smartbi.AiAgentRule;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.repository.smartbi.AiAgentRuleRepository;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.service.execution.ToolPermissionChain;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -27,6 +30,8 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class SopAgentWriteBoundaryContractTest {
+    private static final AuthenticatedActor UPLOADER =
+            new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 1L, "F006", "factory_super_admin");
     private final SopAgentOrchestratorImpl service = new SopAgentOrchestratorImpl();
     private final AiAgentRuleRepository rules = mock(AiAgentRuleRepository.class);
     private final ToolRegistry registry = mock(ToolRegistry.class);
@@ -69,7 +74,19 @@ class SopAgentWriteBoundaryContractTest {
         }
         rule.setToolChainConfig(mapper.writeValueAsString(Map.of("tools", steps)));
         when(rules.findById("rule")).thenReturn(Optional.of(rule));
-        return service.executeRuleToolChain("rule", context);
+        return executeAsUploader();
+    }
+
+    private Map<String, Object> executeAsUploader() {
+        try (var ignored = AuthenticatedActor.trustedAsyncScope(UPLOADER)) {
+            return service.executeRuleToolChain("rule", context);
+        }
+    }
+
+    private void verifyExecutionContext() throws Exception {
+        verify(executor).execute(any(ToolCall.class), argThat(actual ->
+                actual.entrySet().containsAll(context.entrySet())
+                        && UPLOADER.equals(actual.get(ToolRbacGuard.SUBJECT_KEY))));
     }
 
     @Test
@@ -103,7 +120,7 @@ class SopAgentWriteBoundaryContractTest {
     void authorizedReadStillExecutes() throws Exception {
         when(executor.execute(any(ToolCall.class), anyMap())).thenReturn("{\"success\":true}");
         assertThat(run("sop_parse_document", ToolExecutor.AccessMode.READ).get("success")).isEqualTo(true);
-        verify(executor).execute(any(ToolCall.class), same(context));
+        verifyExecutionContext();
     }
 
     @Test
@@ -118,7 +135,7 @@ class SopAgentWriteBoundaryContractTest {
     void authorizedComplexityMetadataWriteRemainsAvailable() throws Exception {
         when(executor.execute(any(ToolCall.class), anyMap())).thenReturn("{\"success\":true}");
         assertThat(run("sku_update_complexity", ToolExecutor.AccessMode.WRITE).get("success")).isEqualTo(true);
-        verify(executor).execute(any(ToolCall.class), same(context));
+        verifyExecutionContext();
     }
 
     @Test
@@ -178,7 +195,7 @@ class SopAgentWriteBoundaryContractTest {
         AiAgentRule rule = new AiAgentRule();
         rule.setToolChainConfig("{\"tools\":[{\"toolName\":\"sku_update_complexity\",\"paramsMapping\":{}}]}");
         when(rules.findById("rule")).thenReturn(Optional.of(rule));
-        Map<String, Object> result = service.executeRuleToolChain("rule", context);
+        Map<String, Object> result = executeAsUploader();
         assertThat(effects.get()).isEqualTo(1);
         assertThat(result).containsEntry("success", false).containsEntry("outcome", "UNKNOWN")
                 .containsEntry("retryable", false).containsKey("lastResult");
