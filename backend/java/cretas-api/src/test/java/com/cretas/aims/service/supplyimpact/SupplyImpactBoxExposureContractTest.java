@@ -113,6 +113,39 @@ class SupplyImpactBoxExposureContractTest {
     }
 
     @Test
+    void historicalGramDeductionCanUseItsDeliveryMassSnapshot() {
+        SupplyImpactBoxExposureRow row = row("F1", "FG1", "B-1", "10000", "5000", "0",
+                "g", null, null, null, null, null, null, null, "E1", "D1", "5000", "g",
+                "DR1", "11", "1", "case", "case", "kg", "5", "C1", "客户甲");
+        when(repository.findSupplyImpactBoxExposureRows(eq("F1"), anyCollection(), anyCollection()))
+                .thenReturn(List.of(row));
+
+        var exposure = service.evaluate("F1", List.of("FG1"), List.of("D1"), true);
+
+        assertThat(exposure.getStock().getTotalBoxQuantity()).isNull();
+        assertThat(exposure.getShipped().isComplete()).isTrue();
+        assertThat(exposure.getShipped().getTotalBoxQuantity()).isEqualTo("1");
+    }
+
+    @Test
+    void historicalCartonDeductionCannotBorrowTheDeliveryFactor() {
+        SupplyImpactBoxExposureRow row = row("F1", "FG1", "B-1", "8", "2", "0",
+                "case", null, null, null, null, null, null, null, "E1", "D1", "2", "case",
+                "DR1", "11", "1", "case", "case", "box", "10", "C1", "客户甲");
+        when(repository.findSupplyImpactBoxExposureRows(eq("F1"), anyCollection(), anyCollection()))
+                .thenReturn(List.of(row));
+
+        var exposure = service.evaluate("F1", List.of("FG1"), List.of("D1"), true);
+
+        assertThat(exposure.getStock().getTotalBoxQuantity()).isNull();
+        assertThat(exposure.getShipped().getTotalBoxQuantity()).isNull();
+        assertThat(exposure.getShipmentSources()).singleElement().satisfies(source -> {
+            assertThat(source.getBoxQuantity()).isNull();
+            assertThat(source.getGaps()).containsExactly("BOX_UNIT_CONVERSION_UNKNOWN");
+        });
+    }
+
+    @Test
     void negativePhysicalAndPackagingFactsAreNullAndPropagatedAsDeduplicatedGaps() {
         SupplyImpactBoxExposureRow row = row("F1", "FG1", "B-1", "100", "-5", "-2",
                 "盒", null, null, null, null, "箱", "盒", "-8", null, null,

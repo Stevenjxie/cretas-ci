@@ -329,8 +329,15 @@ public class TraceabilityServiceImpl implements TraceabilityService {
                     nodes -> nodes == null ? java.util.Set.of() : nodes.stream()
                             .map(TraceabilityDTO.LineageNode::getNodeId).filter(java.util.Objects::nonNull)
                             .collect(java.util.stream.Collectors.toCollection(java.util.LinkedHashSet::new));
+            Set<String> finishedIds = ids.apply(impact.getFinishedBatches());
+            if (LineageEdgeRecorder.NODE_FINISHED_BATCH.equals(normalizedType)) {
+                // The graph groups contain descendants only. Include the root in the
+                // factory-scoped quantity lookup without changing the descendant lists or counts.
+                finishedIds = new LinkedHashSet<>(finishedIds);
+                finishedIds.add(impact.getRootId());
+            }
             impact.setBoxExposure(boxExposureService.evaluate(factoryId,
-                    ids.apply(impact.getFinishedBatches()), ids.apply(impact.getShipments()), lineageComplete));
+                    finishedIds, ids.apply(impact.getShipments()), lineageComplete));
         }
         return impact;
     }

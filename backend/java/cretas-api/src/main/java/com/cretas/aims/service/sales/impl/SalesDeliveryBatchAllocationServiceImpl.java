@@ -20,6 +20,7 @@ import com.cretas.aims.service.factory.WarehouseResolver;
 import com.cretas.aims.service.inventory.FgQuantityUnitConverter;
 import com.cretas.aims.service.inventory.FgReservationLedgerService;
 import com.cretas.aims.service.unit.UnitDisplayNames;
+import com.cretas.aims.service.unit.impl.UnitContractServiceImpl;
 import com.cretas.aims.entity.enums.CustomerStockFulfillmentMode;
 import com.cretas.aims.service.sales.AutoAllocationOutcome;
 import com.cretas.aims.service.sales.SalesDeliveryBatchAllocationService;
@@ -36,6 +37,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 @Slf4j
@@ -653,6 +655,12 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
                         batch.getPackagingUnit(), batch.getPackagingBaseUnit(), batch.getPackagingFactor())
                 || !FgQuantityUnitConverter.hasPackagingSpec(
                         item.getPackagingUnit(), item.getPackagingBaseUnit(), item.getPackagingFactor())) {
+            return false;
+        }
+        // 工单成品以基础单位保有库存时，按发货行快照换算实扣量。批次快照供追溯折箱。
+        if (batch.getProductionPlanId() != null
+                && !Objects.equals(UnitContractServiceImpl.crossLanguageCode(batch.getUnit()),
+                        UnitContractServiceImpl.crossLanguageCode(batch.getPackagingUnit()))) {
             return false;
         }
         return !FgQuantityUnitConverter.samePackagingSpec(

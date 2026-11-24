@@ -227,7 +227,10 @@ public class SupplyImpactBoxExposureService {
         } else if (row.getDeliveryRecordId() == null || row.getDeliveryItemId() == null) {
             sourceGaps.add("SHIPMENT_LINE_FACT_MISSING");
         } else if (validSnapshot) {
-            boxes = toBoxes(row.getEdgeQuantity(), row.getEdgeUnit(),
+            // Base-unit deductions only need the delivery snapshot. Expanding an
+            // outer carton still needs its own batch snapshot when the units differ.
+            boxes = FgQuantityUnitConverter.convertWithPackaging(row.getEdgeQuantity(), row.getEdgeUnit(),
+                    row.getDeliveryPackagingUnit(), null,
                     row.getFinishedPackagingUnit(), row.getFinishedPackagingBaseUnit(),
                     row.getFinishedPackagingFactor(), row.getDeliveryPackagingUnit(),
                     row.getDeliveryPackagingBaseUnit(), row.getDeliveryPackagingFactor());
