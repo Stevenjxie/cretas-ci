@@ -46,12 +46,12 @@ GUARD_TAIL = " && !contains(github.event.pull_request.labels.*.name, 'ci-hosted'
 MINI_ROUTE_CORE = (FIRST_ATTEMPT + ROUTE_OUTPUT + POLICY_VERSION + SAME_REPO_GUARD + GUARD_TAIL
                    + " && 'cretas-mini' || 'ubuntu-latest' }}")
 MINI_ROUTE = "${{ " + MINI_ROUTE_CORE
-# 白天 PG 只派第 2、3 片, 夜间 (mini_window=full) 4 片都可; fast 白天只派第 3 片, 夜间第 2、3 片 (第 0 片在 mini 上 OOM)。
-PG_SHARD_GATE = "(matrix.shard >= 2 || needs.changes.outputs.mini_window == 'full') && "
+# 白天 PG 只派第 3、4 片, 夜间 (mini_window=full) 5 片都可; fast 白天只派第 3 片, 夜间第 2、3 片 (第 0 片在 mini 上 OOM)。
+PG_SHARD_GATE = "(matrix.shard >= 3 || needs.changes.outputs.mini_window == 'full') && "
 FAST_SHARD_GATE = "(matrix.shard == 3 || (matrix.shard == 2 && needs.changes.outputs.mini_window == 'full')) && "
 MINI_PG_SHARD_ROUTE = "${{ " + PG_SHARD_GATE + MINI_ROUTE_CORE
 MINI_FAST_SHARD_ROUTE = "${{ " + FAST_SHARD_GATE + MINI_ROUTE_CORE
-# Java Gate: PG 4 片分片 + 汇总, fast-contracts 4 片分片 + 汇总; RN Gate jest、Web Admin Gate vitest (2026-11-19)。
+# Java Gate: PG 5 片分片 + 汇总, fast-contracts 4 片分片 + 汇总; RN Gate jest、Web Admin Gate vitest (2026-11-19)。
 # 判定/路由作业 changes 必须是托管字面量 (放 mini 上的话 mini 一满它自己也排队, 溢出失效), 所以不在白名单里。
 SELF_HOSTED_ALLOWED = {
     ('java-gate-pr.yml', 'postgres-reversal-concurrency-shard'): MINI_PG_SHARD_ROUTE,
