@@ -44,6 +44,13 @@ public interface InternalTransferItemRepository extends JpaRepository<InternalTr
             @Param("sourceBatchIds") Collection<String> sourceBatchIds, @Param("factoryId") String factoryId,
             @Param("statuses") Collection<TransferStatus> statuses);
 
+    @Query("SELECT COUNT(i) FROM InternalTransferItem i JOIN i.transfer t "
+            + "WHERE i.targetBatchId = :targetId AND t.targetFactoryId = :factoryId "
+            + "AND i.itemType = com.cretas.aims.entity.enums.TransferItemType.FINISHED_GOODS "
+            + "AND t.status IN :statuses")
+    long countRecallTransferSources(@Param("factoryId") String factoryId, @Param("targetId") String targetId,
+                                     @Param("statuses") Collection<TransferStatus> statuses);
+
     /** A different recorded first batch does not rule out consumption from this SKU/warehouse. */
     @Query("SELECT DISTINCT i.sourceBatchId AS sourceBatchId, i.targetBatchId AS targetBatchId, "
             + "t.id AS transferId, t.status AS status, i.productTypeId AS productTypeId, "

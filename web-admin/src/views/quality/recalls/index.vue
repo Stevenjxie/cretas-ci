@@ -25,6 +25,16 @@ import {
   type RecallTraceMatch,
 } from '@/api/factoryRecall';
 
+type ScopedShipment = RecallShipmentSummary & { returnShipmentId?: string; finishedBatchNumber?: string };
+interface RecallScopeFields {
+  scopeIncomplete?: boolean;
+  scopedBatches?: { id: string; batchNumber: string; unit: string }[];
+}
+type ScopedDetail = Omit<FactoryRecallDetail, 'shipments' | 'blockers'> & RecallScopeFields & {
+  shipments: ScopedShipment[];
+  blockers: (FactoryRecallDetail['blockers'][number] & { finishedBatchNumber?: string })[];
+};
+
 interface BatchOption {
   id: number | string;
   batchNumber?: string | null;
@@ -41,11 +51,11 @@ const canWrite = computed(() => permissionStore.canWrite('quality'));
 
 const batchOptions = ref<BatchOption[]>([]);
 const selectedBatchId = ref('');
-const preview = ref<RecallBatchContext | null>(null);
+const preview = ref<(RecallBatchContext & RecallScopeFields) | null>(null);
 const startBlockedReason = ref<string | null>(null);
 const recalls = ref<FactoryRecallSummary[]>([]);
 const selectedRecallId = ref('');
-const detail = ref<FactoryRecallDetail | null>(null);
+const detail = ref<ScopedDetail | null>(null);
 const recallClosed = computed(() => detail.value?.status === 'COMPLETED' || detail.value?.status === 'CLOSED');
 const { t } = useI18n();
 const traceTransfer = computed(() => preview.value?.trace?.transfer);
@@ -78,7 +88,9 @@ const transferNotes = computed(() => {
   if (transfer.traversalLimited) notes.push(t('quality.recall.transferLimited'));
   return notes;
 });
-const followUp = ref<RecallFollowUp | null>(null);
+const followUp = ref<(Omit<RecallFollowUp, 'returns'> & {
+  returns: (RecallFollowUp['returns'][number] & { unit?: string })[];
+}) | null>(null);
 const followUpLoading = ref(false);
 const followUpError = ref('');
 const loading = ref(false);
@@ -103,7 +115,7 @@ const ackDialogVisible = ref(false);
 const ackShipment = ref<RecallShipmentSummary | null>(null);
 const ackNote = ref('');
 const returnDialogVisible = ref(false);
-const returnShipment = ref<RecallShipmentSummary | null>(null);
+const returnShipment = ref<ScopedShipment | null>(null);
 const returnQuantity = ref<number | null>(null);
 const returnReason = ref('客户召回退货');
 const closeNote = ref('');
@@ -357,7 +369,7 @@ async function startRecall(): Promise<void> {
       reason: recallReason.value,
     });
     if (!isCurrentBatchContext(expectedRequest, expectedBatchId)) return;
-    ElMessage.success('召回已发起，服务端已处理本批剩余成品隔离');
+    ElMessage.success(t('quality.recall.startedScope'));
     reasonChoice.value = '';
     customReason.value = '';
     await loadBatchContext(expectedBatchId);
@@ -413,7 +425,7 @@ async function submitAck(): Promise<void> {
   }
 }
 
-function openReturn(shipment: RecallShipmentSummary): void {
+function openReturn(shipment: ScopedShipment): void {
   returnShipment.value = shipment;
   returnQuantity.value = null;
   returnReason.value = '客户召回退货';
@@ -424,7 +436,7 @@ async function submitReturn(): Promise<void> {
   if (!factoryId.value || !detail.value || !returnShipment.value) return;
   const context = captureRecallContext();
   if (!context) return;
-  const shipmentId = returnShipment.value.shipmentId;
+  const shipmentId = returnShipment.value.returnShipmentId ?? returnShipment.value.shipmentId;
   const quantity = Number(returnQuantity.value);
   const maximum = Number(returnShipment.value.remainingReturnQuantity);
   if (!Number.isFinite(quantity) || quantity <= 0 || quantity > maximum) {
@@ -457,6 +469,7 @@ async function submitReturn(): Promise<void> {
 
 async function submitClose(): Promise<void> {
   if (!factoryId.value || !detail.value?.canClose || recallClosed.value) return;
+  if (detail.value.scopeIncomplete && !closeNote.value.trim()) return;
   const context = captureRecallContext();
   if (!context) return;
   actionLoading.value = true;
@@ -666,9 +679,14 @@ onActivated(() => {
       <div v-if="preview" class="recall-workspace">
         <el-card shadow="never" data-testid="recall-trace">
           <template #header><span class="section-title">{{ t('quality.recall.traceTitle') }}</span></template>
+          <el-alert v-if="preview.scopeIncomplete" data-testid="recall-scope-incomplete"
+            type="warning" :closable="false" :title="t('quality.recall.scopeIncomplete')" />
+          <p v-if="preview.scopedBatches?.length" data-testid="recall-scoped-batches">
+            {{ t('quality.recall.inScope', { batches: preview.scopedBatches.map(batch => batch.batchNumber).join(t('quality.recall.batchSeparator')) }) }}
+          </p>
           <el-alert v-if="transferWarning" data-testid="recall-transfer-warning" type="warning" :closable="false"
             :title="transferWarning" :description="t('quality.recall.transferProvenance')" />
-          <el-alert v-else-if="preview.traceWarning" data-testid="recall-trace-warning"
+          <el-alert v-else-if="preview.traceWarning && !preview.scopeIncomplete" data-testid="recall-trace-warning"
             type="warning" :closable="false" :title="preview.traceWarning" />
           <ul v-if="transferNotes.length" class="trace-transfer-notes">
             <li v-for="note in transferNotes" :key="note">{{ note }}</li>
@@ -743,6 +761,7 @@ onActivated(() => {
           <template #header>
             <div class="detail-header">
               <span class="section-title">召回处理</span>
+              <el-tag v-if="detail.scopeIncomplete" type="warning" effect="plain">{{ t('quality.recall.partialScopeLabel') }}</el-tag>
               <el-tag :type="statusType(detail.status)">{{ statusText(detail.status) }}</el-tag>
             </div>
           </template>
@@ -755,15 +774,20 @@ onActivated(() => {
           <el-alert v-if="detail.blockers?.length" type="warning" :closable="false" class="blocker-alert">
             <template #title>当前不能结案</template>
             <template #default>
-              <div v-for="blocker in detail.blockers" :key="`${blocker.code}-${blocker.shipmentId || ''}`">{{ blocker.message }}</div>
+              <div v-for="(blocker, index) in detail.blockers" :key="index">
+                {{ blocker.finishedBatchNumber ? `${blocker.finishedBatchNumber} · ` : '' }}{{ blocker.message }}
+              </div>
             </template>
           </el-alert>
 
           <div v-if="detail.shipments.length" class="shipment-list">
             <strong>{{ t('quality.recall.workflowShipments') }}</strong>
-            <div v-for="shipment in detail.shipments" :key="shipment.shipmentId" class="shipment-row">
+            <div v-for="shipment in detail.shipments" :key="shipment.returnShipmentId ?? shipment.shipmentId" class="shipment-row">
               <div class="shipment-main">
                 <div class="shipment-title">{{ shipment.shipmentNumber }} · {{ shipment.customerName }}</div>
+                <div v-if="shipment.finishedBatchNumber" class="shipment-boundary">
+                  {{ t('quality.recall.finishedBatch', { batch: shipment.finishedBatchNumber }) }}
+                </div>
                 <div class="shipment-boundary">
                   已发 {{ shipment.quantity }} {{ shipment.unit }} · 已完成退货 {{ shipment.returnedQuantity }} {{ shipment.unit }} · 待处理 {{ shipment.pendingReturnQuantity }} {{ shipment.unit }} · 还可登记 {{ shipment.remainingReturnQuantity }} {{ shipment.unit }}
                 </div>
@@ -834,7 +858,7 @@ onActivated(() => {
                 <div v-for="item in followUp.returns" :key="item.returnOrderId" class="follow-up-row">
                   <div>
                     <strong>{{ item.returnNumber }}</strong>
-                    <span class="follow-up-muted"> · 退货 {{ item.quantity }} {{ followUp.unit }} · {{ statusText(item.status) }}</span>
+                    <span class="follow-up-muted"> · 退货 {{ item.quantity }} {{ item.unit ?? followUp.unit }} · {{ statusText(item.status) }}</span>
                     <div class="follow-up-muted">应收：{{ followUpStatusText(item.receivableStatus) }}</div>
                     <div v-for="adjustment in item.adjustments" :key="adjustment.id" class="follow-up-muted">
                       调整 {{ adjustment.transactionNumber }} · {{ statusText(adjustment.approvalStatus) }}
@@ -850,8 +874,11 @@ onActivated(() => {
           </el-card>
 
           <div class="close-bar">
-            <el-input v-model="closeNote" :disabled="recallClosed" maxlength="200" show-word-limit placeholder="结案备注（可选）" style="width: 320px" />
-            <el-button v-if="canWrite" type="primary" :disabled="!detail.canClose || recallClosed" :loading="actionLoading" @click="submitClose">{{ recallClosed ? '已结案' : '确认结案' }}</el-button>
+            <el-input v-model="closeNote" :disabled="recallClosed" maxlength="200" show-word-limit
+              :placeholder="detail.scopeIncomplete ? t('quality.recall.closeReason') : '结案备注（可选）'" style="width: 320px" />
+            <el-button v-if="canWrite" type="primary"
+              :disabled="!detail.canClose || recallClosed || (!!detail.scopeIncomplete && !closeNote.trim())"
+              :loading="actionLoading" @click="submitClose">{{ recallClosed ? '已结案' : '确认结案' }}</el-button>
           </div>
         </el-card>
         <el-skeleton v-else-if="detailLoading" :rows="5" animated />
@@ -868,6 +895,7 @@ onActivated(() => {
     </el-dialog>
 
     <el-dialog v-model="returnDialogVisible" title="登记实际退货" width="480px" destroy-on-close>
+      <p v-if="returnShipment?.finishedBatchNumber">{{ t('quality.recall.finishedBatch', { batch: returnShipment.finishedBatchNumber }) }}</p>
       <div v-if="returnShipment" class="dialog-hint">
         {{ returnShipment.shipmentNumber }} · {{ returnShipment.customerName }}；最多可登记 {{ returnShipment.remainingReturnQuantity }} {{ returnShipment.unit }}。提交后进入既有退货审批，不代表已收货入库。
       </div>

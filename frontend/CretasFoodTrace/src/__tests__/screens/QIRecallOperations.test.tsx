@@ -59,3 +59,22 @@ it.each([true, false])('keeps customer and return actions available independentl
   expect(screen.getByTestId('qi-recall-return-open-shipment-7').props.disabled).toBe(false);
   expect(screen.getByTestId('qi-recall-close').props.disabled).toBe(!canClose);
 });
+
+it('confirms the selected finished lots and counts one document shared by two batches once', async () => {
+  const preview = {
+    ...event,
+    scopeIncomplete: true,
+    scopedBatches: [{ id: 'a', batchNumber: 'FG-A', unit: 'kg' }, { id: 'b', batchNumber: 'FG-B', unit: 'kg' }],
+    shipments: [event.shipments[0]!, { ...event.shipments[0]!, finishedBatchNumber: 'FG-B' }],
+  };
+  jest.mocked(qualityRecallAPI.listBatchOptions).mockResolvedValue([{ id: 7, batchNumber: 'PB-7', productName: '演练成品' }]);
+  jest.mocked(qualityRecallAPI.preview).mockResolvedValue(preview);
+  render(<QIRecallCreateScreen />);
+
+  fireEvent.press(await screen.findByTestId('qi-recall-batch-7'));
+  fireEvent.press(await screen.findByTestId('qi-recall-reason-产品质量异常'));
+  expect(screen.getByTestId('qi-recall-scope-incomplete')).toBeOnTheScreen();
+  fireEvent.press(screen.getByTestId('qi-recall-submit'));
+  expect(appAlert).toHaveBeenCalledWith(expect.any(String), expect.stringContaining('FG-A、FG-B'), expect.any(Array));
+  expect(appAlert).toHaveBeenCalledWith(expect.any(String), expect.stringContaining('已关联 1 张出货单'), expect.any(Array));
+});

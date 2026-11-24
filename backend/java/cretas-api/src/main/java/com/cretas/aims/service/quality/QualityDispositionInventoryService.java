@@ -575,6 +575,10 @@ public class QualityDispositionInventoryService {
         }
         Map<String, String> heldReasons = new LinkedHashMap<>();
         for (FinishedGoodsBatch fg : candidates) {
+            if (factoryRecallService.hasFinishedGoodsRecallRecord(factoryId, fg)) {
+                heldReasons.put(fg.getId(), HELD_RECALLED);
+                continue;
+            }
             String reason = null;
             for (ProductionBatch b : planBatches) {
                 String kept = b.getId() == null ? null : keepBack.get(b.getId());

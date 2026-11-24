@@ -1,4 +1,11 @@
 {
+  "quality.recall.batchSeparator": "、",
+  "quality.recall.startedScope": "召回已发起，已隔离纳入范围的成品库存",
+  "quality.recall.scopeIncomplete": "召回范围不全。仅处理已确认的成品批次和出货记录，结案前请填写其余去向的核对结果。",
+  "quality.recall.partialScopeLabel": "召回范围不全",
+  "quality.recall.inScope": "纳入召回的成品批次：{batches}",
+  "quality.recall.finishedBatch": "成品批次 {batch}",
+  "quality.recall.closeReason": "填写结案原因和范围核对结果（必填）",
   "quality.recall.transferReversed": "已冲销（{count} 单），实物去向需核实",
   "quality.recall.transferWarning": "召回追溯范围不全。已记录 {linked} 单同厂成品调拨，另有 {possible} 单可能关联。",
   "quality.recall.transferProvenance": "调拨单只记录首个来源批次。子批库存和出货按整批展示，无法分摊到各来源批次。",

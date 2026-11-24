@@ -58,29 +58,32 @@ public class FactoryRecallFollowUpService {
         RecallEvent event = recallService.followUpEvent(factoryId, eventId);
         ProductionBatch batch = recallService.followUpBatch(factoryId, event);
         String unit = batch.getUnit();
-        FinishedGoodsBatch original = finishedGoodsBatchRepository
-                .findByFactoryIdAndBatchNumber(factoryId, batch.getBatchNumber()).orElse(null);
+        var scoped = recallService.followUpScopedBatches(factoryId, event, batch);
         List<FactoryRecallDTO.FollowUpIssue> issues = new ArrayList<>();
-        if (original == null || !Objects.equals(factoryId, original.getFactoryId())
-                || !Objects.equals(batch.getProductTypeId(), original.getProductTypeId())) {
-            issues.add(issue("ORIGINAL_STOCK_MISSING", "找不到同厂同 SKU 的原成品库存批次"));
-        } else if (original.getUnit() != null) {
-            unit = original.getUnit();
-        }
-
-        BigDecimal freezeBaseline = freezeBaseline(event, batch.getId(), issues);
         List<DisposalRecord> disposals = disposalRecordRepository
                 .findByFactoryId(factoryId, Pageable.unpaged()).getContent();
         List<FactoryRecallDTO.FollowUpStock> stock = new ArrayList<>();
         boolean inventoryResolved = true;
-        if (original != null && Objects.equals(factoryId, original.getFactoryId())
-                && Objects.equals(batch.getProductTypeId(), original.getProductTypeId())) {
-            StockEvidence originalEvidence = stockEvidence(factoryId, original, freezeBaseline,
-                    true, disposals, issues);
-            stock.add(toStock(original, "ORIGINAL", originalEvidence, disposals, factoryId));
-            inventoryResolved &= originalEvidence.resolved();
+        if (scoped.isEmpty()) {
+            FinishedGoodsBatch original = finishedGoodsBatchRepository
+                    .findByFactoryIdAndBatchNumber(factoryId, batch.getBatchNumber()).orElse(null);
+            if (original != null && Objects.equals(factoryId, original.getFactoryId())
+                    && Objects.equals(batch.getProductTypeId(), original.getProductTypeId()) && original.getUnit() != null) {
+                unit = original.getUnit();
+            }
+            inventoryResolved = originalStock(factoryId, batch.getProductTypeId(), original,
+                    freezeBaseline(event, batch.getId(), null, issues), disposals, stock, issues);
         } else {
-            inventoryResolved = false;
+            var byId = finishedGoodsBatchRepository.findByFactoryIdAndIdIn(factoryId,
+                            scoped.stream().map(FactoryRecallDTO.ScopedBatch::id).toList()).stream()
+                    .collect(java.util.stream.Collectors.toMap(FinishedGoodsBatch::getId, candidate -> candidate));
+            for (var expected : scoped) {
+                FinishedGoodsBatch original = byId.get(expected.id());
+                if (original != null && (!expected.batchNumber().equals(original.getBatchNumber())
+                        || !sameUnit(factoryId, expected.unit(), original.getUnit()))) original = null;
+                inventoryResolved &= originalStock(factoryId, batch.getProductTypeId(), original,
+                        freezeBaseline(event, batch.getId(), expected.id(), issues), disposals, stock, issues);
+            }
         }
 
         List<ReturnOrder> orders = recallService.followUpReturnOrders(factoryId, event, batch);
@@ -91,21 +94,38 @@ public class FactoryRecallFollowUpService {
         for (ReturnOrder order : orders) {
             if (order == null || order.getId() == null || order.getId().isBlank()
                     || !seenReturnIds.add(order.getId())) continue;
-            BigDecimal quantity = recallService.followUpQuantityForBatch(order, batch);
+            var sources = new ArrayList<ReturnedSource>();
+            if (scoped.isEmpty()) {
+                sources.add(new ReturnedSource(batch.getBatchNumber(), unit, recallService.followUpQuantityForBatch(order, batch)));
+            } else {
+                for (var expected : scoped) {
+                    BigDecimal quantity = recallService.followUpQuantityForBatch(order, expected.batchNumber(), batch.getProductTypeId());
+                    if (quantity.signum() > 0) sources.add(new ReturnedSource(expected.batchNumber(), expected.unit(), quantity));
+                }
+            }
+            BigDecimal quantity = sources.stream().map(ReturnedSource::quantity).reduce(BigDecimal.ZERO, BigDecimal::add);
             if (quantity.signum() <= 0) continue;
+            String orderUnit = sources.getFirst().unit();
+            if (sources.size() > 1 && sources.stream().anyMatch(source -> !sameUnit(factoryId, orderUnit, source.unit()))) {
+                issues.add(issue("RETURN_SOURCE_AMBIGUOUS", "退货行使用不同单位，请分别核对成品批次"));
+                inventoryResolved = false;
+                continue;
+            }
             ReceivableEvidence receivable = receivableEvidence(factoryId, order);
             returns.add(FactoryRecallDTO.FollowUpReturn.builder()
                     .returnOrderId(order.getId()).returnNumber(order.getReturnNumber())
                     .status(order.getStatus() == null ? null : order.getStatus().name())
-                    .quantity(quantity).receivableStatus(receivable.status())
+                    .quantity(quantity).unit(orderUnit).receivableStatus(receivable.status())
                     .adjustments(receivable.adjustments()).build());
             receivableResolved &= "APPROVED".equals(receivable.status())
                     || "NOT_REQUIRED".equals(receivable.status());
             if (order.getStatus() == ReturnOrderStatus.COMPLETED) {
                 completedReturnCount++;
-                StockResolution returned = resolveReturnedStock(factoryId, batch, order, quantity,
-                        unit, disposals, stock, issues);
-                inventoryResolved &= returned.resolved();
+                for (var source : sources) {
+                    StockResolution returned = resolveReturnedStock(factoryId, batch.getProductTypeId(), source.batchNumber(),
+                            order, source.quantity(), source.unit(), disposals, stock, issues);
+                    inventoryResolved &= returned.resolved();
+                }
             }
         }
         if (completedReturnCount == 0) {
@@ -123,7 +143,20 @@ public class FactoryRecallFollowUpService {
                 .completed(completed).issues(issues).stock(stock).returns(returns).build();
     }
 
-    private StockResolution resolveReturnedStock(String factoryId, ProductionBatch batch,
+    private boolean originalStock(String factoryId, String productTypeId, FinishedGoodsBatch original,
+                                  BigDecimal baseline, List<DisposalRecord> disposals,
+                                  List<FactoryRecallDTO.FollowUpStock> stock, List<FactoryRecallDTO.FollowUpIssue> issues) {
+        if (original == null || !Objects.equals(factoryId, original.getFactoryId())
+                || !Objects.equals(productTypeId, original.getProductTypeId())) {
+            issues.add(issue("ORIGINAL_STOCK_MISSING", "找不到同厂同 SKU 的原成品库存批次"));
+            return false;
+        }
+        StockEvidence evidence = stockEvidence(factoryId, original, baseline, true, disposals, issues);
+        stock.add(toStock(original, "ORIGINAL", evidence, disposals, factoryId));
+        return evidence.resolved();
+    }
+
+    private StockResolution resolveReturnedStock(String factoryId, String productTypeId, String sourceNumber,
                                                   ReturnOrder order, BigDecimal quantity,
                                                   String unit,
                                                   List<DisposalRecord> disposals,
@@ -133,8 +166,8 @@ public class FactoryRecallFollowUpService {
         List<Integer> matching = new ArrayList<>();
         for (int i = 0; i < items.size(); i++) {
             ReturnOrderItem item = items.get(i);
-            if (item != null && Objects.equals(batch.getProductTypeId(), item.getProductTypeId())
-                    && Objects.equals(batch.getBatchNumber(), item.getBatchNumber())
+            if (item != null && Objects.equals(productTypeId, item.getProductTypeId())
+                    && Objects.equals(sourceNumber, item.getBatchNumber())
                     && item.getQuantity() != null && item.getQuantity().signum() > 0) {
                 matching.add(i);
             }
@@ -173,8 +206,8 @@ public class FactoryRecallFollowUpService {
                 FinishedGoodsBatch source = finishedGoodsBatchRepository
                         .findById(matchedItem.getSourceFinishedGoodsBatchId()).orElse(null);
                 if (source == null || !Objects.equals(factoryId, source.getFactoryId())
-                        || !Objects.equals(batch.getBatchNumber(), source.getBatchNumber())
-                        || !Objects.equals(batch.getProductTypeId(), source.getProductTypeId())
+                        || !Objects.equals(sourceNumber, source.getBatchNumber())
+                        || !Objects.equals(productTypeId, source.getProductTypeId())
                         || !sameUnit(factoryId, unit, source.getUnit())) {
                     issues.add(issue("RETURN_SOURCE_AMBIGUOUS", "退货行稳定来源与召回批次不一致，无法映射退回库存"));
                     return new StockResolution(false);
@@ -191,7 +224,7 @@ public class FactoryRecallFollowUpService {
                             && Objects.equals(factoryId, candidate.getFactoryId())
                             && (stableLineLink || Objects.equals(expectedBatchNumber, candidate.getBatchNumber()))
                             && (!stableLineLink || Objects.equals(matchedItem.getId(), candidate.getReturnOrderItemId()))
-                            && Objects.equals(batch.getProductTypeId(), candidate.getProductTypeId())
+                            && Objects.equals(productTypeId, candidate.getProductTypeId())
                             && unit != null && !unit.isBlank()
                             && sameUnit(factoryId, unit, candidate.getUnit())
                             && candidate.getShippedQuantity() != null
@@ -295,7 +328,7 @@ public class FactoryRecallFollowUpService {
                 .evidenceComplete(evidence.evidenceComplete()).disposals(summaries).build();
     }
 
-    private BigDecimal freezeBaseline(RecallEvent event, Long batchId,
+    private BigDecimal freezeBaseline(RecallEvent event, Long batchId, String finishedBatchId,
                                       List<FactoryRecallDTO.FollowUpIssue> issues) {
         BigDecimal found = null;
         for (RecallAction action : recallService.followUpActions(event.getId())) {
@@ -306,7 +339,16 @@ public class FactoryRecallFollowUpService {
                 return missingBaseline(issues);
             }
             try {
-                JsonNode node = objectMapper.readTree(action.getExecutionNotes()).get("remainingInventory");
+                JsonNode facts = objectMapper.readTree(action.getExecutionNotes());
+                JsonNode node = facts.get("remainingInventory");
+                if (finishedBatchId != null) {
+                    node = null;
+                    for (JsonNode entry : facts.path("finishedGoodsInventory")) {
+                        if (!finishedBatchId.equals(entry.path("id").asText())) continue;
+                        if (node != null) return missingBaseline(issues);
+                        node = entry.get("remainingQuantity");
+                    }
+                }
                 if (node == null || !node.isNumber()) return missingBaseline(issues);
                 BigDecimal candidate = node.decimalValue();
                 if (candidate.signum() < 0 || (found != null && found.compareTo(candidate) != 0)) {
@@ -320,6 +362,8 @@ public class FactoryRecallFollowUpService {
         if (found == null) return missingBaseline(issues);
         return found;
     }
+
+    private record ReturnedSource(String batchNumber, String unit, BigDecimal quantity) { }
 
     private BigDecimal missingBaseline(List<FactoryRecallDTO.FollowUpIssue> issues) {
         issues.add(issue("FREEZE_BASELINE_UNKNOWN", "缺少可信的冻结库存基准"));

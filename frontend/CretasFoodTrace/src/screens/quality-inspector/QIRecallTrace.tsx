@@ -4,7 +4,12 @@ import { useTranslation } from 'react-i18next';
 import type { RecallBatchContext } from '../../services/api/qualityRecallApiClient';
 import { shared } from './qualityClosureShared';
 
-export function QIRecallTrace({ context }: { context: RecallBatchContext }) {
+export interface RecallScopeFields {
+  scopeIncomplete?: boolean;
+  scopedBatches?: { id: string; batchNumber: string; unit: string }[];
+}
+
+export function QIRecallTrace({ context }: { context: RecallBatchContext & RecallScopeFields }) {
   const { t } = useTranslation('quality');
   const { trace, operationBlockedReason, traceWarning } = context;
   const transfer = trace?.transfer;
@@ -12,6 +17,14 @@ export function QIRecallTrace({ context }: { context: RecallBatchContext }) {
   const hasTransferWarning = !!transfer && (hasTransferCounts || transfer.reversedDocuments > 0);
   return (
     <View style={shared.card} testID="qi-recall-trace">
+      {context.scopeIncomplete && (
+        <Text style={shared.note} testID="qi-recall-scope-incomplete">
+          召回范围不全。先处理已确认的成品和出货单，核对其余去向并填写结案原因。
+        </Text>
+      )}
+      {!!context.scopedBatches?.length && (
+        <Text style={shared.cardSub}>纳入召回的成品批次：{context.scopedBatches.map(batch => batch.batchNumber).join('、')}</Text>
+      )}
       {trace?.reason && <Text style={shared.note}>{trace.reason}</Text>}
       {hasTransferWarning && (
         <>
@@ -34,7 +47,7 @@ export function QIRecallTrace({ context }: { context: RecallBatchContext }) {
           {transfer.traversalLimited && <Text style={shared.cardSub}>{t('recall.transferLimited')}</Text>}
         </>
       )}
-      {!hasTransferWarning && traceWarning && <Text style={shared.note}>{traceWarning}</Text>}
+      {!context.scopeIncomplete && !hasTransferWarning && traceWarning && <Text style={shared.note}>{traceWarning}</Text>}
       {!trace?.finishedBatches.length && <Text style={shared.cardSub}>剩余库存没查到 · 出货范围没查到</Text>}
       {trace?.finishedBatches.map((batch) => (
         <View key={batch.id} style={{ marginBottom: 8 }}>

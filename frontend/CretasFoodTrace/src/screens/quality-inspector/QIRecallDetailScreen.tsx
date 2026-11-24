@@ -23,9 +23,14 @@ import { getErrorMsg } from '../../utils/errorHandler';
 import { getFactoryId } from '../../utils/factoryIdHelper';
 import { canWriteQualityClosure } from '../../utils/qualityClosurePermissions';
 import { ErrorBlock, LoadingBlock, shared } from './qualityClosureShared';
-import { QIRecallTrace } from './QIRecallTrace';
+import { QIRecallTrace, type RecallScopeFields } from './QIRecallTrace';
 
 type Route = RouteProp<QualityInspectorStackParamList, 'QIRecallDetail'>;
+type ScopedShipment = RecallShipmentSummary & { returnShipmentId?: string; finishedBatchNumber?: string };
+type ScopedDetail = Omit<FactoryRecallDetail, 'shipments' | 'blockers'> & RecallScopeFields & {
+  shipments: ScopedShipment[];
+  blockers: (FactoryRecallDetail['blockers'][number] & { finishedBatchNumber?: string })[];
+};
 
 /** 退货数量是否在可退范围内 (fool-proof Rule 1: 上限先显示, 超了提交按钮禁用)。 */
 export function returnQuantityError(input: string, remaining: number): string {
@@ -43,7 +48,7 @@ export default function QIRecallDetailScreen() {
   const factoryId = getFactoryId();
   const canWrite = canWriteQualityClosure(user);
 
-  const [detail, setDetail] = useState<FactoryRecallDetail | null>(null);
+  const [detail, setDetail] = useState<ScopedDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
@@ -96,19 +101,19 @@ export default function QIRecallDetailScreen() {
     );
   };
 
-  const onReturn = (s: RecallShipmentSummary) => {
+  const onReturn = (s: ScopedShipment) => {
     if (!factoryId || !detail) return;
     const qty = Number(returnQty.trim());
     appAlert(
       `登记退货 — ${s.customerName}`,
-      `出货单 ${s.shipmentNumber}\n本次退回 ${qty} ${s.unit}（还能退 ${s.remainingReturnQuantity} ${s.unit}）`,
+      `出货单 ${s.shipmentNumber}${s.finishedBatchNumber ? ` · 成品批次 ${s.finishedBatchNumber}` : ''}\n本次退回 ${qty} ${s.unit}（还能退 ${s.remainingReturnQuantity} ${s.unit}）`,
       [
         { text: '再看看', style: 'cancel' },
         {
           text: '确认登记',
           onPress: () => {
             void run('登记退货', () => qualityRecallAPI.createReturn(factoryId, detail.id, {
-              shipmentId: s.shipmentId,
+              shipmentId: s.returnShipmentId ?? s.shipmentId,
               quantity: qty,
               reason: `召回退货：${detail.reason}`,
             }), '已登记退货');
@@ -122,7 +127,8 @@ export default function QIRecallDetailScreen() {
     if (!factoryId || !detail || !detail.canClose) return;
     appPrompt(
       `召回结案 — ${detail.batchNumber}`,
-      '结案后不能再登记这次召回的客户联系和退货。请写一句结案说明。',
+      detail.scopeIncomplete ? '召回范围不全。请填写结案原因和其余批次或出货的核对结果。'
+        : '结案后不能再登记这次召回的客户联系和退货。请写一句结案说明。',
       (note) => { void run('结案', () => qualityRecallAPI.close(factoryId, detail.id, note), '召回已结案'); },
       { placeholder: '例如：客户已全部联系、退货已入库', testID: 'qi-recall-close-note' },
     );
@@ -158,9 +164,10 @@ export default function QIRecallDetailScreen() {
       <QIRecallTrace context={detail} />
       {detail.shipments.length > 0 && <Text style={shared.sectionTitle}>已纳入召回处理的出货单</Text>}
       {detail.shipments.map((s) => {
-        const qtyError = returnFor === s.shipmentId ? returnQuantityError(returnQty, s.remainingReturnQuantity) : '';
+        const key = s.returnShipmentId ?? s.shipmentId;
+        const qtyError = returnFor === key ? returnQuantityError(returnQty, s.remainingReturnQuantity) : '';
         return (
-          <View key={s.shipmentId} style={shared.card} testID={`qi-recall-shipment-${s.shipmentId}`}>
+          <View key={key} style={shared.card} testID={`qi-recall-shipment-${key}`}>
             <View style={[shared.row, { justifyContent: 'space-between' }]}>
               <Text style={[shared.cardTitle, { fontSize: 17, flex: 1 }]} numberOfLines={1}>{s.customerName}</Text>
               <View style={shared.row}>
@@ -175,6 +182,7 @@ export default function QIRecallDetailScreen() {
               </View>
             </View>
             <Text style={shared.cardSub}>出货单 {s.shipmentNumber}</Text>
+            {s.finishedBatchNumber && <Text style={shared.cardSub}>成品批次 {s.finishedBatchNumber}</Text>}
             <Text style={shared.cardSub}>
               出货 {s.quantity} {s.unit} · 已退 {s.returnedQuantity} · 退货在途 {s.pendingReturnQuantity} · 还能退 {s.remainingReturnQuantity}
             </Text>
@@ -182,17 +190,17 @@ export default function QIRecallDetailScreen() {
             {canWrite && !closed && (
               <View style={[shared.row, { marginTop: 12, gap: 10, flexWrap: 'wrap' }]}>
                 {!s.acknowledged && (
-                  <Button mode="outlined" disabled={busy} onPress={() => onAck(s)} style={styles.smallBtn} testID={`qi-recall-ack-${s.shipmentId}`}>
+                  <Button mode="outlined" disabled={busy} onPress={() => onAck(s)} style={styles.smallBtn} testID={`qi-recall-ack-${key}`}>
                     记录客户联系
                   </Button>
                 )}
-                {s.remainingReturnQuantity > 0 && returnFor !== s.shipmentId && (
+                {s.remainingReturnQuantity > 0 && returnFor !== key && (
                   <Button
                     mode="outlined"
                     disabled={busy}
-                    onPress={() => { setReturnFor(s.shipmentId); setReturnQty(''); }}
+                    onPress={() => { setReturnFor(key); setReturnQty(''); }}
                     style={styles.smallBtn}
-                    testID={`qi-recall-return-open-${s.shipmentId}`}
+                    testID={`qi-recall-return-open-${key}`}
                   >
                     登记退货
                   </Button>
@@ -200,8 +208,8 @@ export default function QIRecallDetailScreen() {
               </View>
             )}
 
-            {returnFor === s.shipmentId && (
-              <View style={styles.returnBox} testID={`qi-recall-return-box-${s.shipmentId}`}>
+            {returnFor === key && (
+              <View style={styles.returnBox} testID={`qi-recall-return-box-${key}`}>
                 <Text style={styles.limitText}>出货 {s.quantity}，已退 {s.returnedQuantity + s.pendingReturnQuantity}，还能退 {s.remainingReturnQuantity} {s.unit}</Text>
                 <TextInput
                   style={styles.qtyInput}
@@ -209,7 +217,7 @@ export default function QIRecallDetailScreen() {
                   onChangeText={setReturnQty}
                   keyboardType="numeric"
                   placeholder={`最多 ${s.remainingReturnQuantity}`}
-                  testID={`qi-recall-return-qty-${s.shipmentId}`}
+                  testID={`qi-recall-return-qty-${key}`}
                 />
                 {qtyError ? <Text style={styles.errText}>{qtyError}</Text> : null}
                 <View style={[shared.row, { gap: 10, marginTop: 10 }]}>
@@ -220,7 +228,7 @@ export default function QIRecallDetailScreen() {
                     disabled={!!qtyError || busy}
                     loading={busy}
                     onPress={() => onReturn(s)}
-                    testID={`qi-recall-return-submit-${s.shipmentId}`}
+                    testID={`qi-recall-return-submit-${key}`}
                   >
                     确认退货数量
                   </Button>
@@ -238,7 +246,9 @@ export default function QIRecallDetailScreen() {
             <View style={[shared.card, { backgroundColor: '#FFF8E6' }]} testID="qi-recall-blockers">
               <Text style={{ fontWeight: '700', color: '#8A5A00', marginBottom: 4 }}>还不能结案，因为：</Text>
               {detail.blockers.map((b, i) => (
-                <Text key={`${b.code}-${i}`} style={{ color: '#8A5A00', lineHeight: 20 }}>· {b.message}</Text>
+                <Text key={`${b.code}-${i}`} style={{ color: '#8A5A00', lineHeight: 20 }}>
+                  · {b.finishedBatchNumber ? `${b.finishedBatchNumber} · ` : ''}{b.message}
+                </Text>
               ))}
             </View>
           )}

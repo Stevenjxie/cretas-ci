@@ -155,6 +155,8 @@ class FactoryRecallServiceContractTest {
                 .thenReturn(Optional.of(source));
         lenient().when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumberForUpdate(FACTORY, "PB-41"))
                 .thenReturn(Optional.of(source));
+        lenient().when(finishedGoodsBatchRepository.findByFactoryIdAndIdIn(FACTORY, List.of(source.getId())))
+                .thenReturn(List.of(source));
         lenient().when(salesDeliveryRecordRepository.findByFactoryIdAndDeliveryNumber(FACTORY, "SO-DEL-1"))
                 .thenReturn(Optional.of(delivery));
         lenient().when(allocationRepository.findByFactoryIdAndFinishedGoodsBatchId(FACTORY, source.getId()))
@@ -483,6 +485,10 @@ class FactoryRecallServiceContractTest {
         assertEquals(FactoryRecallDTO.MatchStatus.AMBIGUOUS, trace.status());
         assertEquals(FactoryRecallDTO.MatchBasis.CANDIDATE, trace.finishedBatches().get(0).basis());
         assertNull(trace.finishedBatches().get(0).remainingInventory());
+        var refused = assertThrows(BusinessException.class, () -> service.create(FACTORY, BATCH_ID, "归属待核对", 9L));
+        assertEquals("RECALL_SHIPMENT_EVIDENCE_REQUIRED", refused.getErrorCode());
+        assertEquals(FinishedGoodsBatch.Status.AVAILABLE, source.getStatus());
+        verify(recallEventRepository, never()).saveAndFlush(any());
     }
 
     @Test
@@ -1006,7 +1012,11 @@ class FactoryRecallServiceContractTest {
         when(lineage.findByFactoryIdAndTargetIdIn(eq(FACTORY), any())).thenReturn(List.of(edge));
         when(finishedGoodsBatchRepository.findByFactoryIdAndIdIn(FACTORY, Set.of(extra.getId())))
                 .thenReturn(List.of(extra), List.of());
-        assertEquals("成品追溯范围与现有召回操作支持的同号成品范围不同", service.preview(FACTORY, BATCH_ID).getTraceWarning());
+        var expanded = service.preview(FACTORY, BATCH_ID);
+        assertTrue(expanded.getScopeIncomplete());
+        assertTrue(expanded.getTraceWarning().contains("召回范围不全"));
+        assertEquals(List.of("FG-EXTRA", "PB-41"), expanded.getScopedBatches().stream()
+                .map(FactoryRecallDTO.ScopedBatch::batchNumber).toList());
         assertEquals("成品追溯范围仍需核对。召回操作以现有流程的库存和出货证据为准", service.preview(FACTORY, BATCH_ID).getTraceWarning());
     }
 

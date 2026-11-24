@@ -1,6 +1,7 @@
 package com.cretas.aims.service.quality;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.cretas.aims.dto.inventory.CreateReturnOrderRequest;
 import com.cretas.aims.dto.quality.FactoryRecallDTO;
@@ -10,6 +11,7 @@ import com.cretas.aims.entity.foodsafety.RecallAction;
 import com.cretas.aims.entity.foodsafety.RecallEvent;
 import com.cretas.aims.entity.enums.ReturnOrderStatus;
 import com.cretas.aims.entity.enums.ReturnType;
+import com.cretas.aims.entity.enums.SalesDeliveryStatus;
 import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
 import com.cretas.aims.entity.inventory.ReturnOrder;
 import com.cretas.aims.entity.inventory.ReturnOrderItem;
@@ -43,11 +45,14 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -70,12 +75,16 @@ public class FactoryRecallService {
 
     private static final String EVENT_OWNER = "RECALL_EVENT";
     private static final String BATCH_TARGET = "PRODUCTION_BATCH";
+    private static final String FINISHED_BATCH_TARGET = "FINISHED_GOODS_BATCH";
     private static final String DELIVERY_TARGET = "SALES_DELIVERY";
     private static final String RETURN_TARGET = "RETURN_ORDER";
     private static final String LINK_PRODUCE = "produce";
     private static final String LINK_SALE = "sale";
     private static final String FROZEN = "FROZEN";
     private static final String COMPLETED = "COMPLETED";
+    private static final String FREEZE_ACTION = "FREEZE_INVENTORY";
+    private static final String SCOPE_INCOMPLETE_WARNING =
+            "召回范围不全。仅处理已确认的成品批次和出货记录，请核对其余去向并在结案时填写原因";
 
     private final RecallEventRepository recallEventRepository;
     private final RecallActionRepository recallActionRepository;
@@ -110,32 +119,29 @@ public class FactoryRecallService {
     @Transactional(readOnly = true)
     public FactoryRecallDTO.RecallView preview(String factoryId, Long batchId) {
         ProductionBatch batch = loadBatch(factoryId, batchId, false);
-        FactoryRecallDTO.TraceMatch trace = traceReader.read(factoryId, batch, true);
+        RecallEvent existing = findActiveEventForBatch(factoryId, batchId);
+        var traces = traceReader.readPreview(factoryId, batch, existing == null);
+        FactoryRecallDTO.TraceMatch trace = traces.display();
         String blockedReason = null;
         List<ShipmentEvidence> evidence = List.of();
+        RecallScope scope = null;
         try {
-            evidence = shipmentEvidence(factoryId, batch);
-            RecallEvent existing = findActiveEventForBatch(factoryId, batchId);
-            // The legacy evidence reader applies the same same-number, factory, SKU and plan
-            // predicates as lockSourceFinishedGoods. Create reuses an open event before its empty-evidence guard.
+            scope = existing == null ? prospectiveScope(factoryId, batch, traces.freeze()) : eventScope(factoryId, existing, batch);
+            evidence = scope.shipments();
             if (existing == null && evidence.isEmpty()) {
                 blockedReason = "该批次没有可量化的已发货记录，不能发起召回";
             }
-            // The response to create uses eventView, whose legacy return ledger can also reject
-            // ambiguous returns shared by multiple shipments on one order.
-            for (ShipmentEvidence shipment : evidence) {
-                if (evidence.stream().filter(s -> Objects.equals(s.sourceOrderId(), shipment.sourceOrderId())).count() > 1) {
-                    returnLedger(factoryId, existing == null ? null : existing.getId(), batch, evidence, shipment);
-                }
-            }
+            validateHistoricalReturns(factoryId, existing == null ? null : existing.getId(), scope);
         } catch (BusinessException ex) {
             if (!isWorkflowEvidenceConflict(ex)) throw ex;
             blockedReason = ex.getMessage();
         }
-        FactoryRecallDTO.RecallView view = previewView(factoryId, batch, evidence);
+        FactoryRecallDTO.RecallView view = previewView(factoryId, batch, evidence, scope);
         view.setTrace(trace);
         view.setOperationBlockedReason(blockedReason);
-        view.setTraceWarning(traceWarning(factoryId, batch, trace, view.getShipments()));
+        view.setTraceWarning(scope == null || scope.legacy() || trace.transfer() != null && trace.transfer().affectsCoverage()
+                ? traceWarning(factoryId, batch, trace, view.getShipments())
+                : Boolean.TRUE.equals(view.getScopeIncomplete()) ? SCOPE_INCOMPLETE_WARNING : null);
         return view;
     }
 
@@ -175,15 +181,17 @@ public class FactoryRecallService {
         ProductionBatch batch = requireBatchForEvent(factoryId, event);
         FactoryRecallDTO.TraceMatch trace = traceReader.read(factoryId, batch, true);
         FactoryRecallDTO.RecallView view;
+        RecallScope scope = null;
         try {
-            view = eventView(factoryId, event, batch);
+            scope = eventScope(factoryId, event, batch);
+            view = eventView(factoryId, event, batch, scope);
             if (!COMPLETED.equals(event.getStatus()) && !view.getBlockers().isEmpty()) {
                 view.setOperationBlockedReason(view.getBlockers().stream()
                         .map(FactoryRecallDTO.Blocker::getMessage).collect(Collectors.joining("；")));
             }
         } catch (BusinessException ex) {
             if (!isWorkflowEvidenceConflict(ex)) throw ex;
-            view = previewView(factoryId, batch, List.of());
+            view = previewView(factoryId, batch, List.of(), scope);
             view.setId(event.getId());
             view.setEventCode(event.getEventCode());
             view.setStatus(event.getStatus());
@@ -193,7 +201,9 @@ public class FactoryRecallService {
             if (!COMPLETED.equals(event.getStatus())) view.setOperationBlockedReason(ex.getMessage());
         }
         view.setTrace(trace);
-        view.setTraceWarning(traceWarning(factoryId, batch, trace, view.getShipments()));
+        view.setTraceWarning(Boolean.TRUE.equals(view.getScopeIncomplete()) ? SCOPE_INCOMPLETE_WARNING
+                : view.getScopedBatches() == null || view.getScopedBatches().isEmpty()
+                    ? traceWarning(factoryId, batch, trace, view.getShipments()) : null);
         return view;
     }
 
@@ -253,20 +263,35 @@ public class FactoryRecallService {
             return eventView(factoryId, existing, batch);
         }
 
-        List<ShipmentEvidence> evidence = shipmentEvidence(factoryId, batch);
-        if (evidence.isEmpty()) {
-            throw new BusinessException(409, "该批次没有可量化的已发货记录，不能发起召回")
-                    .withCode("RECALL_SHIPMENT_EVIDENCE_REQUIRED")
-                    .withHint("请先核对已发货记录、出货数量和批次单位，再发起召回");
-        }
+        RecallScope scope = prospectiveScope(factoryId, batch);
+        requireShipmentEvidence(scope);
 
-        FinishedGoodsBatch finishedGoodsBatch = lockSourceFinishedGoods(factoryId, batch);
-        // 缺口 11: 待检批次同样冻结 —— 召回中的批次不能事后被放行成可售。
-        if ((FinishedGoodsBatch.Status.AVAILABLE.equals(finishedGoodsBatch.getStatus())
-                || FinishedGoodsBatch.Status.PENDING_INSPECTION.equals(finishedGoodsBatch.getStatus()))
-                && physicalQuantity(finishedGoodsBatch).signum() > 0) {
-            finishedGoodsBatch.setStatus(FinishedGoodsBatch.Status.DEFECTIVE);
-            finishedGoodsBatchRepository.save(finishedGoodsBatch);
+        lockForFreeze(factoryId, batch, scope);
+        // Clear Hibernate's first-level cache while the transaction still holds the database locks.
+        entityManager.flush();
+        entityManager.clear();
+        batch = loadBatch(factoryId, batchId, false);
+        Map<String, FinishedGoodsBatch> reloaded = scopedStock(factoryId, scope.batches(), false);
+        if (scope.batches().stream().anyMatch(ref -> !matches(factoryId, ref, reloaded.get(ref.id())))) {
+            throw scopeChanged();
+        }
+        List<FinishedGoodsBatch> locked = scope.batches().stream().map(ref -> reloaded.get(ref.id())).toList();
+        RecallScope verified = prospectiveScope(factoryId, batch);
+        if (!scope.batches().equals(verified.batches()) || scope.legacy() != verified.legacy()) {
+            throw scopeChanged();
+        }
+        requireShipmentEvidence(verified);
+        scope = verified;
+        for (FinishedGoodsBatch stock : locked) {
+            if (activeFinishedGoodsRecall(factoryId, stock, batch.getId())) {
+                throw new BusinessException(409, "成品批次 " + stock.getBatchNumber() + " 已有进行中的召回")
+                        .withCode("RECALL_FINISHED_BATCH_ALREADY_ACTIVE")
+                        .withHint("请先查看该成品批次的在办召回");
+            }
+            if (requiresIsolation(stock, scope.legacy())) {
+                stock.setStatus(FinishedGoodsBatch.Status.DEFECTIVE);
+                finishedGoodsBatchRepository.save(stock);
+            }
         }
 
         RecallEvent event = RecallEvent.builder()
@@ -284,19 +309,47 @@ public class FactoryRecallService {
         }
         link(factoryId, EVENT_OWNER, String.valueOf(event.getId()), LINK_PRODUCE,
                 BATCH_TARGET, String.valueOf(batch.getId()), actorId, "召回事件关联生产批次");
-        for (ShipmentEvidence item : evidence) {
+        if (!scope.legacy()) {
+            for (BatchRef stock : scope.batches()) {
+                link(factoryId, EVENT_OWNER, String.valueOf(event.getId()), LINK_PRODUCE,
+                        FINISHED_BATCH_TARGET, stock.id(), actorId, "召回事件关联已确认成品批次");
+            }
+        }
+        List<String> shipmentIds = scope.shipments().stream().map(ShipmentEvidence::shipmentId).distinct().toList();
+        for (String shipmentId : shipmentIds) {
             link(factoryId, EVENT_OWNER, String.valueOf(event.getId()), LINK_SALE,
-                    DELIVERY_TARGET, item.shipmentId(), actorId, "召回事件关联真实出货单");
+                    DELIVERY_TARGET, shipmentId, actorId, "召回事件关联真实出货单");
         }
         Map<String, Object> freezeFacts = new LinkedHashMap<>();
         freezeFacts.put("batchId", batch.getId());
         freezeFacts.put("batchNumber", batch.getBatchNumber());
-        freezeFacts.put("remainingInventory", physicalQuantity(finishedGoodsBatch));
-        freezeFacts.put("shipmentIds", evidence.stream().map(ShipmentEvidence::shipmentId).toList());
+        if (scope.legacy()) {
+            freezeFacts.put("remainingInventory", physicalQuantity(locked.get(0)));
+        } else {
+            freezeFacts.put("finishedGoodsInventory", locked.stream().map(stock ->
+                    new FrozenStock(stock.getId(), stock.getBatchNumber(), stock.getUnit(), physicalQuantity(stock))).toList());
+        }
+        freezeFacts.put("shipmentIds", shipmentIds);
+        freezeFacts.put("scope", scope);
         freezeFacts.put("actorId", actorId);
-        saveAction(event, "FREEZE_INVENTORY", batch.getId(), actorId, notes(freezeFacts),
-                true);
-        return eventView(factoryId, event, batch);
+        saveAction(event, FREEZE_ACTION, batch.getId(), actorId, notes(freezeFacts), true);
+        return eventView(factoryId, event, batch, scope);
+    }
+
+    private boolean requiresIsolation(FinishedGoodsBatch stock, boolean legacy) {
+        boolean canRelease = FinishedGoodsBatch.Status.AVAILABLE.equals(stock.getStatus())
+                || FinishedGoodsBatch.Status.PENDING_INSPECTION.equals(stock.getStatus());
+        if (legacy) return canRelease && physicalQuantity(stock).signum() > 0;
+        // Stocktake can reopen depleted stock when it finds a positive balance.
+        return canRelease || FinishedGoodsBatch.Status.DEPLETED.equals(stock.getStatus());
+    }
+
+    private void requireShipmentEvidence(RecallScope scope) {
+        if (scope.shipments().isEmpty()) {
+            throw new BusinessException(409, "该批次没有可量化的已发货记录，不能发起召回")
+                    .withCode("RECALL_SHIPMENT_EVIDENCE_REQUIRED")
+                    .withHint("请先核对已发货记录、出货数量和批次单位，再发起召回");
+        }
     }
 
     @Transactional
@@ -315,7 +368,7 @@ public class FactoryRecallService {
             }
         }
         ensureOpen(event);
-        findShipment(factoryId, shipmentEvidence(factoryId, batch), shipmentId);
+        findShipment(eventScope(factoryId, event, batch), shipmentId, false);
         Map<String, Object> ackFacts = new LinkedHashMap<>();
         ackFacts.put("shipmentId", shipmentId);
         ackFacts.put("note", note.trim());
@@ -333,9 +386,10 @@ public class FactoryRecallService {
         RecallEvent event = loadEventForUpdate(factoryId, eventId);
         ensureOpen(event);
         ProductionBatch batch = requireBatchForEvent(factoryId, event);
-        List<ShipmentEvidence> evidence = shipmentEvidence(factoryId, batch);
-        ShipmentEvidence shipment = findShipment(factoryId, evidence, shipmentId);
-        ReturnLedger ledger = returnLedger(factoryId, event.getId(), batch, evidence, shipment);
+        RecallScope scope = eventScope(factoryId, event, batch);
+        ShipmentEvidence shipment = findShipment(scope, shipmentId, true);
+        BatchRef source = shipment.batch();
+        ReturnLedger ledger = returnLedger(factoryId, event.getId(), scope, shipment);
         if (ledger.overage().signum() > 0) {
             throw new BusinessException(409, "历史退货数量超过该出货单实际数量: " + ledger.overage())
                     .withCode("RECALL_RETURN_OVERAGE")
@@ -343,9 +397,9 @@ public class FactoryRecallService {
         }
         for (ReturnOrder order : ledger.orders()) {
             if (isPending(order)) {
-                BigDecimal existing = quantityForBatch(order, batch);
+                BigDecimal existing = quantityForBatch(order, source);
                 if (existing.compareTo(quantity) == 0) {
-                    return returnSummary(order, batch);
+                    return returnSummary(order, source);
                 }
                 throw new BusinessException(409, "该出货单已有待处理退货，请先完成或驳回原退货单")
                         .withCode("RECALL_RETURN_PENDING")
@@ -365,13 +419,13 @@ public class FactoryRecallService {
         request.setReturnDate(LocalDate.now());
         request.setReason(reason.trim());
         request.setWithGoods(true);
-        request.setRemark(returnMarker(eventId, shipmentId));
+        request.setRemark(returnMarker(eventId, shipment.shipmentId()));
         CreateReturnOrderRequest.ReturnOrderItemDTO item = new CreateReturnOrderRequest.ReturnOrderItemDTO();
-        item.setProductTypeId(batch.getProductTypeId());
+        item.setProductTypeId(source.productTypeId());
         item.setItemName(batch.getProductName());
         item.setQuantity(quantity);
         item.setUnitPrice(shipment.unitPrice());
-        item.setBatchNumber(batch.getBatchNumber());
+        item.setBatchNumber(source.number());
         item.setReason(reason.trim());
         request.setItems(List.of(item));
         ReturnOrder order = returnOrderService.createReturnOrder(factoryId, request, actorId);
@@ -381,8 +435,8 @@ public class FactoryRecallService {
         link(factoryId, EVENT_OWNER, String.valueOf(eventId), LINK_SALE,
                 RETURN_TARGET, order.getId(), actorId, "召回事件关联退货单");
         link(factoryId, RETURN_TARGET, order.getId(), LINK_SALE,
-                DELIVERY_TARGET, shipmentId, actorId, "退货单关联原出货单");
-        return returnSummary(order, batch);
+                DELIVERY_TARGET, shipment.shipmentId(), actorId, "退货单关联原出货单");
+        return returnSummary(order, source);
     }
 
     @Transactional
@@ -393,46 +447,18 @@ public class FactoryRecallService {
         }
         ensureOpen(event);
         ProductionBatch batch = requireBatchForEvent(factoryId, event);
-        List<ShipmentEvidence> evidence = shipmentEvidence(factoryId, batch);
-        List<FactoryRecallDTO.Blocker> blockers = new ArrayList<>();
-        if (evidence.isEmpty()) {
-            blockers.add(blocker("SHIPMENT_EVIDENCE_REQUIRED", "没有可量化的真实出货证据", null, null));
-        }
-        FinishedGoodsBatch source = finishedGoodsBatchRepository
-                .findByFactoryIdAndBatchNumberForUpdate(factoryId, batch.getBatchNumber()).orElse(null);
-        if (source == null || !Objects.equals(factoryId, source.getFactoryId())
-                || !Objects.equals(batch.getProductTypeId(), source.getProductTypeId())
-                || (batch.getProductionPlanId() != null
-                && !Objects.equals(batch.getProductionPlanId(), source.getProductionPlanId()))
-                || !originalStockUnavailable(source)) {
-            blockers.add(blocker("ORIGINAL_STOCK_NOT_ISOLATED", "原成品批次尚未隔离为不良品", null, null));
-        }
-        for (ShipmentEvidence shipment : evidence) {
-            ReturnLedger ledger = returnLedger(factoryId, event.getId(), batch, evidence, shipment);
-            if (!ledger.acknowledged()) {
-                blockers.add(blocker("CUSTOMER_ACK_REQUIRED", "缺少客户联系/回复凭据", shipment.shipmentId(), null));
-            }
-            if (ledger.pending().compareTo(BigDecimal.ZERO) > 0) {
-                blockers.add(blocker("RETURN_PENDING", "退货单尚未完成", shipment.shipmentId(), ledger.pending()));
-            }
-            if (ledger.overage().signum() > 0) {
-                blockers.add(blocker("RETURN_OVERAGE", "历史退货数量超过出货数量", shipment.shipmentId(), ledger.overage()));
-            }
-            if (ledger.remaining().compareTo(BigDecimal.ZERO) > 0) {
-                blockers.add(blocker("RETURN_REMAINING", "该出货单仍有未收回数量", shipment.shipmentId(), ledger.remaining()));
-            }
-            for (ReturnOrder order : ledger.orders().stream()
-                    .filter(candidate -> candidate.getStatus() == ReturnOrderStatus.COMPLETED).toList()) {
-                if (!hasIsolatedReturn(factoryId, order, batch)) {
-                    blockers.add(blocker("RETURN_INVENTORY_NOT_READ_BACK", "退货已完成但不良品库存回读不匹配",
-                            shipment.shipmentId(), quantityForBatch(order, batch)));
-                }
-            }
-        }
+        RecallScope scope = eventScope(factoryId, event, batch);
+        List<FactoryRecallDTO.Blocker> blockers = closeBlockers(factoryId, event, batch, scope, true);
         if (!blockers.isEmpty()) {
-            throw new BusinessException(409, blockers.stream().map(FactoryRecallDTO.Blocker::getMessage)
+            throw new BusinessException(409, blockers.stream().map(item -> item.getFinishedBatchNumber() == null
+                            ? item.getMessage() : item.getFinishedBatchNumber() + " " + item.getMessage())
                     .collect(Collectors.joining("；"))).withCode("RECALL_CLOSE_BLOCKED")
                     .withHint("请按阻断项逐项完成库存隔离、退货和客户确认后再结案");
+        }
+        if (scope.incomplete() && isBlank(note)) {
+            throw new BusinessException(409, "召回范围不全，请填写结案原因")
+                    .withCode("RECALL_INCOMPLETE_SCOPE_REASON_REQUIRED")
+                    .withHint("请说明未确认的批次或出货记录及核对结果");
         }
 
         event.setStatus(COMPLETED);
@@ -441,10 +467,11 @@ public class FactoryRecallService {
         Map<String, Object> completionFacts = new LinkedHashMap<>();
         completionFacts.put("note", note == null ? "" : note);
         completionFacts.put("batchId", batch.getId());
-        completionFacts.put("shipmentCount", evidence.size());
+        completionFacts.put("shipmentCount", scope.shipments().stream().map(ShipmentEvidence::shipmentId).distinct().count());
+        if (scope.incomplete()) completionFacts.put("scopeIncomplete", true);
         completionFacts.put("actorId", actorId);
         saveAction(event, "COMPLETION_AUDIT", batch.getId(), actorId, notes(completionFacts), true);
-        return eventView(factoryId, event, batch);
+        return eventView(factoryId, event, batch, scope);
     }
 
     @Transactional(readOnly = true)
@@ -458,13 +485,31 @@ public class FactoryRecallService {
 
     @Transactional
     public void assertReleaseAllowed(String factoryId, Long batchId) {
-        loadBatch(factoryId, batchId, true);
-        RecallEvent event = findActiveEventForBatch(factoryId, batchId);
-        if (event != null) {
-            throw new BusinessException(409, "批次处于召回处理中，完成召回前不得放行库存")
-                    .withCode("RECALL_ACTIVE_RELEASE_BLOCKED")
-                    .withHint("请先完成或关闭该批次的召回流程，再放行库存");
-        }
+        ProductionBatch batch = loadBatch(factoryId, batchId, true);
+        if (findActiveEventForBatch(factoryId, batchId) != null) throw releaseBlocked();
+        var stock = finishedGoodsBatchRepository.findByFactoryIdAndBatchNumber(factoryId, batch.getBatchNumber()).orElse(null);
+        if (strictSameNumber(factoryId, batch, stock)) assertReleaseAllowed(factoryId, stock);
+    }
+
+    /** Callers releasing a finished-goods row directly must hold its write lock. */
+    public void assertReleaseAllowed(String factoryId, FinishedGoodsBatch stock) {
+        if (activeFinishedGoodsRecall(factoryId, stock, null)) throw releaseBlocked();
+    }
+
+    private boolean activeFinishedGoodsRecall(String factoryId, FinishedGoodsBatch stock, Long excludedProductionId) {
+        if (!Objects.equals(factoryId, stock.getFactoryId())) return false;
+        if (linkedEvents(factoryId, FINISHED_BATCH_TARGET, stock.getId()).stream()
+                .anyMatch(event -> !COMPLETED.equals(event.getStatus()))) return true;
+        var sameNumber = productionBatchRepository.findByFactoryIdAndBatchNumber(factoryId, stock.getBatchNumber()).orElse(null);
+        return sameNumber != null && !Objects.equals(excludedProductionId, sameNumber.getId())
+                && strictSameNumber(factoryId, sameNumber, stock)
+                && findActiveEventForBatch(factoryId, sameNumber.getId()) != null;
+    }
+
+    private BusinessException releaseBlocked() {
+        return new BusinessException(409, "批次处于召回处理中，完成召回前不得放行库存")
+                .withCode("RECALL_ACTIVE_RELEASE_BLOCKED")
+                .withHint("请先完成或关闭该批次的召回流程，再放行库存");
     }
 
     /**
@@ -473,87 +518,276 @@ public class FactoryRecallService {
      */
     @Transactional(readOnly = true)
     public boolean hasRecallRecord(String factoryId, Long batchId) {
-        return !eventsForBatch(factoryId, batchId).isEmpty();
+        if (!eventsForBatch(factoryId, batchId).isEmpty()) return true;
+        return productionBatchRepository.findByIdAndFactoryId(batchId, factoryId).map(batch -> {
+            var stock = finishedGoodsBatchRepository.findByFactoryIdAndBatchNumber(factoryId, batch.getBatchNumber()).orElse(null);
+            return strictSameNumber(factoryId, batch, stock)
+                    && !linkedEvents(factoryId, FINISHED_BATCH_TARGET, stock.getId()).isEmpty();
+        }).orElse(false);
+    }
+
+    /** The saved finished-goods scope remains authoritative after the event closes or lineage changes. */
+    boolean hasFinishedGoodsRecallRecord(String factoryId, FinishedGoodsBatch stock) {
+        return Objects.equals(factoryId, stock.getFactoryId())
+                && !linkedEvents(factoryId, FINISHED_BATCH_TARGET, stock.getId()).isEmpty();
     }
 
     private FactoryRecallDTO.RecallView previewView(String factoryId, ProductionBatch batch,
-                                                     List<ShipmentEvidence> evidence) {
+                                                     List<ShipmentEvidence> evidence, RecallScope scope) {
+        boolean showLegacyInventory = scope == null || scope.legacy() || scope.batches().isEmpty();
         return FactoryRecallDTO.RecallView.builder()
                 .batchId(batch.getId())
                 .batchNumber(batch.getBatchNumber())
                 .productName(batch.getProductName())
-                .unit(sourceUnit(factoryId, batch))
-                .remainingInventory(remainingInventory(factoryId, batch))
-                .shipments(evidence.stream().map(this::toShipmentView).toList())
+                .unit(showLegacyInventory ? sourceUnit(factoryId, batch) : null)
+                .remainingInventory(showLegacyInventory ? remainingInventory(factoryId, batch) : null)
+                .scopeIncomplete(scope == null ? null : scope.incomplete())
+                .scopedBatches(scopedBatches(scope))
+                .shipments(evidence.stream().map(shipment -> toShipmentView(shipment, scope)).toList())
                 .canClose(false)
                 .blockers(List.of())
                 .build();
     }
 
     private FactoryRecallDTO.RecallView eventView(String factoryId, RecallEvent event, ProductionBatch batch) {
-        List<ShipmentEvidence> evidence = shipmentEvidence(factoryId, batch);
-        List<FactoryRecallDTO.Blocker> blockers = closeBlockers(factoryId, event, batch, evidence);
+        return eventView(factoryId, event, batch, eventScope(factoryId, event, batch));
+    }
+
+    private FactoryRecallDTO.RecallView eventView(String factoryId, RecallEvent event, ProductionBatch batch,
+                                                   RecallScope scope) {
+        List<FactoryRecallDTO.Blocker> blockers = closeBlockers(factoryId, event, batch, scope, false);
         return FactoryRecallDTO.RecallView.builder()
                 .id(event.getId())
                 .eventCode(event.getEventCode())
                 .batchId(batch.getId())
                 .batchNumber(batch.getBatchNumber())
                 .productName(batch.getProductName())
-                .unit(sourceUnit(factoryId, batch))
-                .remainingInventory(remainingInventory(factoryId, batch))
+                .unit(scope.legacy() ? sourceUnit(factoryId, batch) : null)
+                .remainingInventory(scope.legacy() ? remainingInventory(factoryId, batch) : null)
                 .status(event.getStatus())
                 .reason(event.getTriggerReason())
                 .completedAt(event.getCompletedAt())
-                .canClose(blockers.isEmpty() && !evidence.isEmpty())
+                .canClose(blockers.isEmpty() && !scope.shipments().isEmpty())
                 .blockers(blockers)
-                .shipments(evidence.stream()
-                        .map(shipment -> detailedShipmentView(factoryId, event, batch, evidence, shipment))
+                .scopeIncomplete(scope.incomplete())
+                .scopedBatches(scopedBatches(scope))
+                .traceWarning(scope.incomplete() ? SCOPE_INCOMPLETE_WARNING : null)
+                .shipments(scope.shipments().stream()
+                        .map(shipment -> detailedShipmentView(factoryId, event, scope, shipment))
                         .toList())
                 .build();
     }
 
     private List<FactoryRecallDTO.Blocker> closeBlockers(String factoryId, RecallEvent event,
-                                                          ProductionBatch batch,
-                                                          List<ShipmentEvidence> evidence) {
+                                                          ProductionBatch batch, RecallScope scope, boolean lock) {
         List<FactoryRecallDTO.Blocker> blockers = new ArrayList<>();
-        if (evidence.isEmpty()) {
+        if (scope.shipments().isEmpty()) {
             blockers.add(blocker("SHIPMENT_EVIDENCE_REQUIRED", "没有可量化的真实出货证据", null, null));
         }
-        FinishedGoodsBatch source = finishedGoodsBatchRepository
-                .findByFactoryIdAndBatchNumber(factoryId, batch.getBatchNumber()).orElse(null);
-        if (source == null || !Objects.equals(factoryId, source.getFactoryId())
-                || !Objects.equals(batch.getProductTypeId(), source.getProductTypeId())
-                || (batch.getProductionPlanId() != null
-                && !Objects.equals(batch.getProductionPlanId(), source.getProductionPlanId()))
-                || !originalStockUnavailable(source)) {
-            blockers.add(blocker("ORIGINAL_STOCK_NOT_ISOLATED", "原成品批次尚未隔离为不良品", null, null));
+        if (scope.legacy()) {
+            FinishedGoodsBatch source = (lock ? finishedGoodsBatchRepository
+                    .findByFactoryIdAndBatchNumberForUpdate(factoryId, batch.getBatchNumber())
+                    : finishedGoodsBatchRepository.findByFactoryIdAndBatchNumber(factoryId, batch.getBatchNumber()))
+                    .orElse(null);
+            if (lock && source != null) refreshLocked(source);
+            if (!strictSameNumber(factoryId, batch, source) || !originalStockUnavailable(source)
+                    || (!scope.batches().isEmpty() && !matches(factoryId, scope.batches().getFirst(), source))) {
+                blockers.add(blocker("ORIGINAL_STOCK_NOT_ISOLATED", "原成品批次尚未隔离为不良品", null, null));
+            }
+        } else {
+            Map<String, FinishedGoodsBatch> stock = scopedStock(factoryId, scope.batches(), lock);
+            for (BatchRef expected : scope.batches()) {
+                FinishedGoodsBatch source = stock.get(expected.id());
+                if (!matches(factoryId, expected, source) || !originalStockUnavailable(source)) {
+                    var reason = blocker("ORIGINAL_STOCK_NOT_ISOLATED", "原成品批次尚未隔离为不良品", null, null);
+                    reason.setFinishedBatchNumber(expected.number());
+                    blockers.add(reason);
+                }
+            }
         }
-        for (ShipmentEvidence shipment : evidence) {
-            ReturnLedger ledger = returnLedger(factoryId, event.getId(), batch, evidence, shipment);
-            if (!ledger.acknowledged()) blockers.add(blocker("CUSTOMER_ACK_REQUIRED", "缺少客户联系/回复凭据", shipment.shipmentId(), null));
+        Set<String> checkedCustomers = new HashSet<>();
+        for (ShipmentEvidence shipment : scope.shipments()) {
+            int before = blockers.size();
+            ReturnLedger ledger = returnLedger(factoryId, event.getId(), scope, shipment);
+            if (!ledger.acknowledged() && checkedCustomers.add(shipment.shipmentId())) {
+                blockers.add(blocker("CUSTOMER_ACK_REQUIRED", "缺少客户联系/回复凭据", shipment.shipmentId(), null));
+            }
             if (ledger.pending().signum() > 0) blockers.add(blocker("RETURN_PENDING", "退货单尚未完成", shipment.shipmentId(), ledger.pending()));
             if (ledger.overage().signum() > 0) blockers.add(blocker("RETURN_OVERAGE", "历史退货数量超过出货数量", shipment.shipmentId(), ledger.overage()));
             if (ledger.remaining().signum() > 0) blockers.add(blocker("RETURN_REMAINING", "该出货单仍有未收回数量", shipment.shipmentId(), ledger.remaining()));
             for (ReturnOrder order : ledger.orders().stream()
                     .filter(candidate -> candidate.getStatus() == ReturnOrderStatus.COMPLETED).toList()) {
-                if (!hasIsolatedReturn(factoryId, order, batch)) {
+                if (!hasIsolatedReturn(factoryId, order, shipment.batch())) {
                     blockers.add(blocker("RETURN_INVENTORY_NOT_READ_BACK", "退货已完成但不良品库存回读不匹配",
-                            shipment.shipmentId(), quantityForBatch(order, batch)));
+                            shipment.shipmentId(), quantityForBatch(order, shipment.batch())));
                 }
+            }
+            if (!scope.legacy()) {
+                blockers.subList(before, blockers.size()).stream()
+                        .filter(item -> !"CUSTOMER_ACK_REQUIRED".equals(item.getCode()))
+                        .forEach(item -> item.setFinishedBatchNumber(shipment.batch().number()));
             }
         }
         return blockers;
     }
 
+    private RecallScope prospectiveScope(String factoryId, ProductionBatch production) {
+        return prospectiveScope(factoryId, production, traceReader.readForFreeze(factoryId, production));
+    }
+
+    private RecallScope prospectiveScope(String factoryId, ProductionBatch production, FactoryRecallDTO.TraceMatch trace) {
+        var eligible = trace.finishedBatches().stream().filter(row -> row.basis() != FactoryRecallDTO.MatchBasis.CANDIDATE)
+                .sorted(Comparator.comparing(FactoryRecallDTO.FinishedBatchTrace::id)).toList();
+        List<BatchRef> batches = eligible.stream().map(row ->
+                new BatchRef(row.id(), row.batchNumber(), production.getProductTypeId(), row.unit())).toList();
+        FinishedGoodsBatch sameNumber = batches.stream().anyMatch(row -> production.getBatchNumber().equals(row.number()))
+                ? finishedGoodsBatchRepository.findByFactoryIdAndBatchNumber(factoryId, production.getBatchNumber()).orElse(null)
+                : null;
+        boolean hasStrictSameNumber = strictSameNumber(factoryId, production, sameNumber);
+        boolean legacy = batches.size() == 1 && hasStrictSameNumber;
+        List<ShipmentEvidence> shipments = new ArrayList<>();
+        for (var row : eligible) {
+            List<ShipmentEvidence> evidence = legacy ? List.of() : shipmentEvidenceForTrace(factoryId, production.getProductTypeId(), row);
+            if (evidence.isEmpty() && hasStrictSameNumber && sameNumber.getId().equals(row.id())) {
+                evidence = shipmentEvidence(factoryId, production, legacy);
+            }
+            shipments.addAll(evidence);
+        }
+        boolean incomplete = trace.status() != FactoryRecallDTO.MatchStatus.MATCHED
+                || eligible.stream().anyMatch(row -> row.shipmentCoverage() != FactoryRecallDTO.ShipmentCoverage.COMPLETE
+                        || !shipmentQuantitiesAgree(factoryId, row, shipments));
+        return new RecallScope(batches, shipments, incomplete, legacy);
+    }
+
+    private static List<FactoryRecallDTO.ScopedBatch> scopedBatches(RecallScope scope) {
+        if (scope == null || scope.batches().isEmpty()) return null;
+        return scope.batches().stream().map(batch ->
+                new FactoryRecallDTO.ScopedBatch(batch.id(), batch.number(), batch.unit())).toList();
+    }
+
+    private boolean shipmentQuantitiesAgree(String factoryId, FactoryRecallDTO.FinishedBatchTrace row,
+                                             List<ShipmentEvidence> evidence) {
+        Map<String, BigDecimal> observed = new LinkedHashMap<>();
+        for (var shipment : row.shipments()) {
+            if (!sameUnit(factoryId, shipment.unit(), row.unit())) return false;
+            observed.merge(shipment.shipmentId(), shipment.quantity(), BigDecimal::add);
+        }
+        List<ShipmentEvidence> supported = evidence.stream().filter(shipment -> row.id().equals(shipment.batch().id())).toList();
+        return observed.size() == supported.size() && supported.stream().allMatch(shipment ->
+                observed.getOrDefault(shipment.shipmentId(), BigDecimal.ZERO).compareTo(shipment.quantity()) == 0);
+    }
+
+    private void validateHistoricalReturns(String factoryId, Long eventId, RecallScope scope) {
+        for (ShipmentEvidence shipment : scope.shipments()) {
+            if (multipleShipmentsForOrderAndBatch(scope, shipment)) {
+                returnLedger(factoryId, eventId, scope, shipment);
+            }
+        }
+    }
+
+    private RecallScope eventScope(String factoryId, RecallEvent event, ProductionBatch production) {
+        for (RecallAction action : recallActions(event.getId())) {
+            if (!FREEZE_ACTION.equals(action.getActionType()) || isBlank(action.getExecutionNotes())) continue;
+            try {
+                JsonNode recordedScope = objectMapper.readTree(action.getExecutionNotes()).get("scope");
+                if (recordedScope == null) break;
+                RecallScope saved = objectMapper.treeToValue(recordedScope, RecallScope.class);
+                validateRecordedScope(factoryId, event.getId(), saved);
+                return saved.legacy()
+                        ? new RecallScope(saved.batches(), shipmentEvidence(factoryId, production), saved.incomplete(), true)
+                        : saved;
+            } catch (JsonProcessingException ex) {
+                throw new BusinessException(409, "召回冻结范围记录无法读取，请核对事件审计记录")
+                        .withCode("RECALL_SCOPE_AUDIT_INVALID")
+                        .withHint("请联系质量管理员，按召回事件编号核对冻结操作记录");
+            }
+        }
+        if (!eventTargets(factoryId, event.getId(), FINISHED_BATCH_TARGET).isEmpty()) throw scopeChanged();
+        return new RecallScope(List.of(), shipmentEvidence(factoryId, production), false, true);
+    }
+
+    private void validateRecordedScope(String factoryId, Long eventId, RecallScope scope) {
+        if (scope == null || scope.batches() == null || scope.batches().isEmpty()
+                || scope.shipments() == null || scope.shipments().isEmpty()
+                || scope.shipments().stream().anyMatch(shipment -> !scope.batches().contains(shipment.batch()))) {
+            throw scopeChanged();
+        }
+        Set<String> finished = eventTargets(factoryId, eventId, FINISHED_BATCH_TARGET);
+        Set<String> expected = scope.legacy() ? Set.of() : scope.batches().stream().map(BatchRef::id).collect(Collectors.toSet());
+        Set<String> shipments = scope.shipments().stream().map(ShipmentEvidence::shipmentId).collect(Collectors.toSet());
+        if (!finished.equals(expected) || !shipments.equals(eventTargets(factoryId, eventId, DELIVERY_TARGET))) {
+            throw scopeChanged();
+        }
+    }
+
+    private Set<String> eventTargets(String factoryId, Long eventId, String targetType) {
+        return nullSafe(linkArrayService.getOutboundLinks(factoryId, EVENT_OWNER, String.valueOf(eventId))).stream()
+                .filter(link -> targetType.equals(link.getTargetType()))
+                .map(BusinessLink::getTargetId).collect(Collectors.toSet());
+    }
+
+    private void lockForFreeze(String factoryId, ProductionBatch production, RecallScope scope) {
+        if (scope.legacy()) {
+            FinishedGoodsBatch stock = lockSourceFinishedGoods(factoryId, production);
+            if (!matches(factoryId, scope.batches().getFirst(), stock)) throw scopeChanged();
+            return;
+        }
+        Map<String, FinishedGoodsBatch> stock = scopedStock(factoryId, scope.batches(), true);
+        if (scope.batches().stream().anyMatch(batch -> !matches(factoryId, batch, stock.get(batch.id())))) {
+            throw scopeChanged();
+        }
+    }
+
+    private Map<String, FinishedGoodsBatch> scopedStock(String factoryId, List<BatchRef> batches, boolean lock) {
+        List<String> ids = batches.stream().map(BatchRef::id).sorted().toList();
+        if (!lock) {
+            return finishedGoodsBatchRepository.findByFactoryIdAndIdIn(factoryId, ids).stream()
+                    .collect(Collectors.toMap(FinishedGoodsBatch::getId, stock -> stock));
+        }
+        Map<String, FinishedGoodsBatch> locked = new LinkedHashMap<>();
+        for (String id : ids) {
+            finishedGoodsBatchRepository.findByIdAndFactoryIdForUpdate(id, factoryId).ifPresent(stock -> {
+                refreshLocked(stock);
+                locked.put(id, stock);
+            });
+        }
+        return locked;
+    }
+
+    private void refreshLocked(FinishedGoodsBatch stock) {
+        if (entityManager == null) throw new IllegalStateException("召回写操作缺少事务锁管理器");
+        entityManager.refresh(stock);
+    }
+
+    private boolean matches(String factoryId, BatchRef expected, FinishedGoodsBatch actual) {
+        return actual != null && factoryId.equals(actual.getFactoryId()) && expected.id().equals(actual.getId())
+                && expected.number().equals(actual.getBatchNumber()) && expected.productTypeId().equals(actual.getProductTypeId())
+                && sameUnit(factoryId, expected.unit(), actual.getUnit()) && actual.getReturnOrderItemId() == null;
+    }
+
+    private BusinessException scopeChanged() {
+        return new BusinessException(409, "召回成品范围已变更，请刷新并核对批次关联")
+                .withCode("RECALL_FINISHED_SCOPE_CHANGED")
+                .withHint("请重新打开召回预览，核对成品批次和出货记录后重试");
+    }
+
+    private boolean strictSameNumber(String factoryId, ProductionBatch batch, FinishedGoodsBatch source) {
+        return source != null && Objects.equals(factoryId, source.getFactoryId())
+                && Objects.equals(batch.getProductTypeId(), source.getProductTypeId())
+                && (batch.getProductionPlanId() == null || Objects.equals(batch.getProductionPlanId(), source.getProductionPlanId()));
+    }
+
     private List<ShipmentEvidence> shipmentEvidence(String factoryId, ProductionBatch batch) {
+        return shipmentEvidence(factoryId, batch, true);
+    }
+
+    private List<ShipmentEvidence> shipmentEvidence(String factoryId, ProductionBatch batch, boolean legacyQuantity) {
         FinishedGoodsBatch source = finishedGoodsBatchRepository
                 .findByFactoryIdAndBatchNumber(factoryId, batch.getBatchNumber()).orElse(null);
-        if (source == null || !Objects.equals(factoryId, source.getFactoryId())
-                || !Objects.equals(batch.getProductTypeId(), source.getProductTypeId())
-                || (batch.getProductionPlanId() != null
-                && !Objects.equals(batch.getProductionPlanId(), source.getProductionPlanId()))) {
+        if (!strictSameNumber(factoryId, batch, source)) {
             return List.of();
         }
+        BatchRef ref = new BatchRef(source.getId(), source.getBatchNumber(), source.getProductTypeId(), source.getUnit());
         com.cretas.aims.dto.traceability.TraceabilityDTO.FullTraceResponse trace =
                 traceabilityService.getFullTrace(factoryId, batch.getBatchNumber());
         if (trace == null || trace.getShipments() == null) return List.of();
@@ -564,10 +798,7 @@ public class FactoryRecallService {
                     || row.getQuantity() <= 0d || isBlank(row.getUnit())) continue;
             SalesDeliveryRecord delivery = salesDeliveryRecordRepository
                     .findByFactoryIdAndDeliveryNumber(factoryId, row.getShipmentNumber()).orElse(null);
-            if (delivery == null || (delivery.getStatus() != com.cretas.aims.entity.enums.SalesDeliveryStatus.SHIPPED
-                    && delivery.getStatus() != com.cretas.aims.entity.enums.SalesDeliveryStatus.DELIVERED)
-                    || isBlank(delivery.getId()) || isBlank(delivery.getCustomerId())
-                    || isBlank(delivery.getSalesOrderId()) || !Objects.equals(factoryId, delivery.getFactoryId())) continue;
+            if (!isRealShipment(factoryId, delivery)) continue;
             if (!sameUnit(factoryId, source.getUnit(), row.getUnit())) continue;
             if (seenDeliveries.contains(delivery.getId())) continue;
             List<SalesDeliveryItem> matching = nullSafe(delivery.getItems()).stream()
@@ -575,7 +806,7 @@ public class FactoryRecallService {
                             && Objects.equals(batch.getProductTypeId(), item.getProductTypeId())
                             && sameUnit(factoryId, source.getUnit(), item.getUnit()))
                     .toList();
-            AllocationEvidence allocation = allocationEvidence(factoryId, source, batch, delivery);
+            AllocationEvidence allocation = allocationEvidence(factoryId, ref, delivery, false);
             if (matching.isEmpty() && allocation.quantity().signum() <= 0) continue;
             seenDeliveries.add(delivery.getId());
             Set<BigDecimal> prices = new HashSet<>(matching.stream().map(SalesDeliveryItem::getUnitPrice)
@@ -585,26 +816,79 @@ public class FactoryRecallService {
             boolean missingPrice = matching.stream().anyMatch(item -> item.getUnitPrice() == null)
                     || allocation.missingPrice();
             if (missingPrice || prices.size() != 1) {
-                throw new BusinessException(409, "出货单同 SKU 实际单价不唯一，不能安全生成召回退货")
-                        .withCode("RECALL_SHIPMENT_PRICE_AMBIGUOUS")
-                        .withHint("请先核对该出货单同 SKU 的实际单价，确保只有一个有效单价");
+                throw ambiguousPrice();
             }
+            BigDecimal actualQuantity = allocation.quantity();
+            if (actualQuantity.signum() <= 0) {
+                actualQuantity = legacyQuantity ? BigDecimal.valueOf(row.getQuantity()) : matching.stream()
+                        .map(SalesDeliveryItem::getDeliveredQuantity).filter(Objects::nonNull)
+                        .filter(quantity -> quantity.signum() > 0).reduce(BigDecimal.ZERO, BigDecimal::add);
+            }
+            if (actualQuantity.signum() <= 0) continue;
             ShipmentEvidenceBuilder builder = byDelivery.computeIfAbsent(delivery.getId(), ignored ->
-                    new ShipmentEvidenceBuilder(delivery, prices.iterator().next(), source.getUnit()));
-            BigDecimal actualQuantity = allocation.quantity().signum() > 0
-                    ? allocation.quantity() : BigDecimal.valueOf(row.getQuantity());
+                    new ShipmentEvidenceBuilder(delivery, prices.iterator().next(), ref));
             builder.quantity = builder.quantity.add(actualQuantity);
         }
         return byDelivery.values().stream().map(ShipmentEvidenceBuilder::build).toList();
     }
 
-    private AllocationEvidence allocationEvidence(String factoryId, FinishedGoodsBatch source,
-                                                   ProductionBatch batch, SalesDeliveryRecord delivery) {
+    private List<ShipmentEvidence> shipmentEvidenceForTrace(String factoryId, String productId,
+                                                           FactoryRecallDTO.FinishedBatchTrace row) {
+        if (row.shipments().isEmpty()) return List.of();
+        BatchRef ref = new BatchRef(row.id(), row.batchNumber(), productId, row.unit());
+        Map<String, List<FactoryRecallDTO.TraceShipment>> byShipment = row.shipments().stream()
+                .collect(Collectors.groupingBy(FactoryRecallDTO.TraceShipment::shipmentId, LinkedHashMap::new, Collectors.toList()));
+        var legacyLines = salesDeliveryItemRepository.findLegacyShippedLinesForRecall(factoryId, List.of(row.id()),
+                List.of(SalesDeliveryStatus.SHIPPED, SalesDeliveryStatus.DELIVERED));
+        List<ShipmentEvidence> result = new ArrayList<>();
+        for (var lines : byShipment.values()) {
+            var first = lines.getFirst();
+            if (lines.stream().anyMatch(line -> !sameUnit(factoryId, row.unit(), line.unit()))) continue;
+            SalesDeliveryRecord delivery = salesDeliveryRecordRepository
+                    .findByFactoryIdAndDeliveryNumber(factoryId, first.shipmentNumber()).orElse(null);
+            if (!isRealShipment(factoryId, delivery) || !first.shipmentId().equals(delivery.getId())) continue;
+
+            var direct = legacyLines.stream().filter(line -> delivery.getId().equals(line.getDeliveryRecordId())
+                    && productId.equals(line.getProductTypeId()) && sameUnit(factoryId, row.unit(), line.getUnit())
+                    && line.getDeliveredQuantity() != null && line.getDeliveredQuantity().signum() > 0).toList();
+            AllocationEvidence allocated = allocationEvidence(factoryId, ref, delivery, true);
+            BigDecimal quantity = direct.stream().map(SalesDeliveryItem::getDeliveredQuantity)
+                    .reduce(allocated.quantity(), BigDecimal::add);
+            BigDecimal observed = lines.stream().map(FactoryRecallDTO.TraceShipment::quantity).reduce(BigDecimal.ZERO, BigDecimal::add);
+            if (quantity.compareTo(observed) != 0) continue;
+
+            Set<BigDecimal> prices = new HashSet<>(allocated.prices());
+            direct.stream().map(SalesDeliveryItem::getUnitPrice).filter(Objects::nonNull)
+                    .map(BigDecimal::stripTrailingZeros).forEach(prices::add);
+            if (allocated.missingPrice() || direct.stream().anyMatch(line -> line.getUnitPrice() == null) || prices.size() != 1) {
+                throw ambiguousPrice();
+            }
+            result.add(new ShipmentEvidence(delivery.getId(), delivery.getDeliveryNumber(), delivery.getCustomerId(),
+                    delivery.getCustomerName(), delivery.getSalesOrderId(), quantity, row.unit(), prices.iterator().next(), ref));
+        }
+        return result;
+    }
+
+    private boolean isRealShipment(String factoryId, SalesDeliveryRecord delivery) {
+        return delivery != null && Objects.equals(factoryId, delivery.getFactoryId())
+                && !"MASTER".equals(delivery.getRecordRole())
+                && (delivery.getStatus() == SalesDeliveryStatus.SHIPPED || delivery.getStatus() == SalesDeliveryStatus.DELIVERED)
+                && !isBlank(delivery.getId()) && !isBlank(delivery.getCustomerId()) && !isBlank(delivery.getSalesOrderId());
+    }
+
+    private BusinessException ambiguousPrice() {
+        return new BusinessException(409, "出货单同 SKU 实际单价不唯一，不能安全生成召回退货")
+                .withCode("RECALL_SHIPMENT_PRICE_AMBIGUOUS")
+                .withHint("请先核对该出货单同 SKU 的实际单价，确保只有一个有效单价");
+    }
+
+    private AllocationEvidence allocationEvidence(String factoryId, BatchRef source, SalesDeliveryRecord delivery,
+                                                   boolean requireExactNumber) {
         if (allocationRepository == null || salesDeliveryItemRepository == null) {
             return AllocationEvidence.empty();
         }
         List<SalesDeliveryItemBatchAllocation> allocations = nullSafe(allocationRepository
-                .findByFactoryIdAndFinishedGoodsBatchId(factoryId, source.getId()));
+                .findByFactoryIdAndFinishedGoodsBatchId(factoryId, source.id()));
         BigDecimal quantity = BigDecimal.ZERO;
         Set<BigDecimal> prices = new HashSet<>();
         boolean missingPrice = false;
@@ -612,7 +896,8 @@ public class FactoryRecallService {
             if (allocation == null || allocation.getAllocatedQty() == null
                     || allocation.getAllocatedQty().signum() <= 0
                     || !Objects.equals(factoryId, allocation.getFactoryId())
-                    || !Objects.equals(source.getId(), allocation.getFinishedGoodsBatchId())) continue;
+                    || !Objects.equals(source.id(), allocation.getFinishedGoodsBatchId())
+                    || (requireExactNumber && !source.number().equals(allocation.getBatchNumber()))) continue;
             Long itemId;
             try {
                 itemId = Long.valueOf(allocation.getDeliveryItemId());
@@ -621,9 +906,9 @@ public class FactoryRecallService {
             }
             SalesDeliveryItem item = salesDeliveryItemRepository.findById(itemId).orElse(null);
             if (item == null || !Objects.equals(delivery.getId(), item.getDeliveryRecordId())
-                    || !Objects.equals(batch.getProductTypeId(), item.getProductTypeId())) continue;
-            String unit = allocation.getUnit() == null ? item.getUnit() : allocation.getUnit();
-            if (!sameUnit(factoryId, source.getUnit(), unit)) continue;
+                    || !Objects.equals(source.productTypeId(), item.getProductTypeId())) continue;
+            String unit = isBlank(allocation.getUnit()) ? item.getUnit() : allocation.getUnit();
+            if (!sameUnit(factoryId, source.unit(), unit)) continue;
             quantity = quantity.add(allocation.getAllocatedQty());
             if (item.getUnitPrice() == null) missingPrice = true;
             else prices.add(item.getUnitPrice().stripTrailingZeros());
@@ -631,19 +916,26 @@ public class FactoryRecallService {
         return new AllocationEvidence(quantity, prices, missingPrice);
     }
 
-    private ReturnLedger returnLedger(String factoryId, Long eventId, ProductionBatch batch,
-                                      List<ShipmentEvidence> allShipments, ShipmentEvidence shipment) {
+    private boolean multipleShipmentsForOrderAndBatch(RecallScope scope, ShipmentEvidence shipment) {
+        return scope.shipments().stream().filter(item -> Objects.equals(item.sourceOrderId(), shipment.sourceOrderId())
+                        && item.batch().id().equals(shipment.batch().id()))
+                .map(ShipmentEvidence::shipmentId).distinct().count() > 1;
+    }
+
+    private ReturnLedger returnLedger(String factoryId, Long eventId, RecallScope scope, ShipmentEvidence shipment) {
         List<ReturnOrder> orders = nullSafe(returnOrderRepository
                 .findByFactoryIdAndReturnTypeAndSourceOrderIdOrderByCreatedAtDesc(
                         factoryId, ReturnType.SALES_RETURN, shipment.sourceOrderId()));
-        boolean multiShipmentSameOrder = allShipments.stream()
-                .filter(item -> Objects.equals(item.sourceOrderId(), shipment.sourceOrderId())).count() > 1;
+        BatchRef batch = shipment.batch();
+        boolean multiShipmentSameOrder = multipleShipmentsForOrderAndBatch(scope, shipment);
         List<ReturnOrder> relevant = new ArrayList<>();
         for (ReturnOrder order : orders) {
             BigDecimal qty = quantityForBatch(order, batch);
             if (qty.signum() <= 0) continue;
             if (hasShipmentMarker(order, shipment.shipmentId())) {
                 relevant.add(order);
+            } else if (!scope.legacy() && order.getRemark() != null && order.getRemark().contains("SHIPMENT_ID=")) {
+                continue;
             } else if (multiShipmentSameOrder) {
                 throw new BusinessException(409, "历史退货缺少精确出货单关联，无法在多个 shipment 间猜分配")
                         .withCode("RECALL_RETURN_SHIPMENT_AMBIGUOUS")
@@ -670,36 +962,36 @@ public class FactoryRecallService {
                 && action.getExecutionNotes().contains("\"shipmentId\":\"" + shipment.shipmentId() + "\""));
     }
 
-    private FactoryRecallDTO.ShipmentView toShipmentView(ShipmentEvidence shipment) {
-        // Event-specific return figures are filled by eventView's detailed path.
+    private FactoryRecallDTO.ShipmentView.ShipmentViewBuilder shipmentView(ShipmentEvidence shipment, RecallScope scope) {
         return FactoryRecallDTO.ShipmentView.builder()
                 .shipmentId(shipment.shipmentId()).shipmentNumber(shipment.shipmentNumber())
                 .customerName(shipment.customerName()).quantity(shipment.quantity()).unit(shipment.unit())
+                .finishedBatchNumber(scope.legacy() ? null : shipment.batch().number())
+                .returnShipmentId(scope.legacy() ? null : returnShipmentId(shipment));
+    }
+
+    private FactoryRecallDTO.ShipmentView toShipmentView(ShipmentEvidence shipment, RecallScope scope) {
+        // Event-specific return figures are filled by eventView's detailed path.
+        return shipmentView(shipment, scope)
                 .returnedQuantity(BigDecimal.ZERO).pendingReturnQuantity(BigDecimal.ZERO)
                 .remainingReturnQuantity(shipment.quantity()).acknowledged(false)
                 .returnOrders(List.of()).build();
     }
 
     private FactoryRecallDTO.ShipmentView detailedShipmentView(String factoryId, RecallEvent event,
-                                                                 ProductionBatch batch,
-                                                                 List<ShipmentEvidence> allShipments,
+                                                                 RecallScope scope,
                                                                  ShipmentEvidence shipment) {
-        ReturnLedger ledger = returnLedger(factoryId, event.getId(), batch, allShipments, shipment);
+        ReturnLedger ledger = returnLedger(factoryId, event.getId(), scope, shipment);
         List<FactoryRecallDTO.ReturnOrderSummary> orders = ledger.orders().stream()
-                .map(order -> FactoryRecallDTO.ReturnOrderSummary.builder()
-                        .id(order.getId()).returnNumber(order.getReturnNumber())
-                        .status(order.getStatus() == null ? null : order.getStatus().name())
-                        .quantity(quantityForBatch(order, batch)).build())
+                .map(order -> returnSummary(order, shipment.batch()))
                 .toList();
-        return FactoryRecallDTO.ShipmentView.builder()
-                .shipmentId(shipment.shipmentId()).shipmentNumber(shipment.shipmentNumber())
-                .customerName(shipment.customerName()).quantity(shipment.quantity()).unit(shipment.unit())
+        return shipmentView(shipment, scope)
                 .returnedQuantity(ledger.completed()).pendingReturnQuantity(ledger.pending())
                 .remainingReturnQuantity(ledger.remaining()).acknowledged(ledger.acknowledged())
                 .returnOrders(orders).build();
     }
 
-    private FactoryRecallDTO.ReturnOrderSummary returnSummary(ReturnOrder order, ProductionBatch batch) {
+    private FactoryRecallDTO.ReturnOrderSummary returnSummary(ReturnOrder order, BatchRef batch) {
         return FactoryRecallDTO.ReturnOrderSummary.builder()
                 .id(order.getId()).returnNumber(order.getReturnNumber())
                 .status(order.getStatus() == null ? null : order.getStatus().name())
@@ -709,10 +1001,8 @@ public class FactoryRecallService {
     private FinishedGoodsBatch lockSourceFinishedGoods(String factoryId, ProductionBatch batch) {
         FinishedGoodsBatch source = finishedGoodsBatchRepository
                 .findByFactoryIdAndBatchNumberForUpdate(factoryId, batch.getBatchNumber()).orElse(null);
-        if (source == null || !Objects.equals(factoryId, source.getFactoryId())
-                || !Objects.equals(batch.getProductTypeId(), source.getProductTypeId())
-                || (batch.getProductionPlanId() != null
-                && !Objects.equals(batch.getProductionPlanId(), source.getProductionPlanId()))) {
+        if (source != null) refreshLocked(source);
+        if (!strictSameNumber(factoryId, batch, source)) {
             throw new BusinessException(409, "找不到与生产批次严格匹配的成品库存批次")
                     .withCode("RECALL_SOURCE_FINISHED_BATCH_REQUIRED")
                     .withHint("请核对同工厂、同 SKU、同批次号和原生单位的成品库存批次");
@@ -720,22 +1010,21 @@ public class FactoryRecallService {
         return source;
     }
 
-    private boolean hasIsolatedReturn(String factoryId, ReturnOrder order, ProductionBatch batch) {
+    private boolean hasIsolatedReturn(String factoryId, ReturnOrder order, BatchRef batch) {
         if (order == null || order.getStatus() != ReturnOrderStatus.COMPLETED) return false;
         if (finishedGoodsBatchRepository == null) return false;
         List<FinishedGoodsBatch> batches = finishedGoodsBatchRepository
                 .findByFactoryIdOrderByCreatedAtDesc(factoryId, Pageable.unpaged()).getContent();
         FinishedGoodsBatch source = finishedGoodsBatchRepository
-                .findByFactoryIdAndBatchNumber(factoryId, batch.getBatchNumber()).orElse(null);
-        if (source == null || !Objects.equals(factoryId, source.getFactoryId())
-                || !Objects.equals(batch.getProductTypeId(), source.getProductTypeId())) return false;
+                .findByFactoryIdAndBatchNumber(factoryId, batch.number()).orElse(null);
+        if (!matches(factoryId, batch, source)) return false;
         List<ReturnOrderItem> items = nullSafe(order.getItems());
         boolean matched = false;
         for (int index = 0; index < items.size(); index++) {
             ReturnOrderItem item = items.get(index);
             if (item == null) continue;
-            if (!Objects.equals(batch.getProductTypeId(), item.getProductTypeId())
-                    || !Objects.equals(batch.getBatchNumber(), item.getBatchNumber())) continue;
+            if (!Objects.equals(batch.productTypeId(), item.getProductTypeId())
+                    || !Objects.equals(batch.number(), item.getBatchNumber())) continue;
             matched = true;
             boolean hasSourceLink = !isBlank(item.getSourceFinishedGoodsBatchId());
             boolean stableLineLink = item.getId() != null
@@ -755,7 +1044,7 @@ public class FactoryRecallService {
                     && (!stableLineLink || Objects.equals(item.getId(), candidate.getReturnOrderItemId()))
                     && item.getQuantity() != null && candidate.getProducedQuantity() != null
                     && returnedBatchStatusAllowsReceipt(candidate, factoryId, item.getQuantity())
-                    && Objects.equals(batch.getProductTypeId(), candidate.getProductTypeId())
+                    && Objects.equals(batch.productTypeId(), candidate.getProductTypeId())
                     && sameUnit(factoryId, source.getUnit(), candidate.getUnit())
                     && zero(candidate.getShippedQuantity())
                     && zero(candidate.getReservedQuantity())
@@ -900,7 +1189,11 @@ public class FactoryRecallService {
     }
 
     private List<RecallEvent> eventsForBatch(String factoryId, Long batchId) {
-        return nullSafe(linkArrayService.getInboundLinks(factoryId, BATCH_TARGET, String.valueOf(batchId))).stream()
+        return linkedEvents(factoryId, BATCH_TARGET, String.valueOf(batchId));
+    }
+
+    private List<RecallEvent> linkedEvents(String factoryId, String targetType, String targetId) {
+        return nullSafe(linkArrayService.getInboundLinks(factoryId, targetType, targetId)).stream()
                 .filter(link -> EVENT_OWNER.equals(link.getOwnerType()))
                 .map(BusinessLink::getOwnerId).map(this::parseLong)
                 .filter(Objects::nonNull).map(id -> recallEventRepository.findById(id).orElse(null))
@@ -953,12 +1246,17 @@ public class FactoryRecallService {
         return recallActions(eventId);
     }
 
+    List<FactoryRecallDTO.ScopedBatch> followUpScopedBatches(String factoryId, RecallEvent event, ProductionBatch batch) {
+        RecallScope scope = eventScope(factoryId, event, batch);
+        return scope.legacy() ? List.of() : scopedBatches(scope);
+    }
+
     List<ReturnOrder> followUpReturnOrders(String factoryId, RecallEvent event, ProductionBatch batch) {
-        List<ShipmentEvidence> evidence = shipmentEvidence(factoryId, batch);
+        RecallScope scope = eventScope(factoryId, event, batch);
         Set<String> seen = new HashSet<>();
         List<ReturnOrder> result = new ArrayList<>();
-        for (ShipmentEvidence shipment : evidence) {
-            for (ReturnOrder order : returnLedger(factoryId, event.getId(), batch, evidence, shipment).orders()) {
+        for (ShipmentEvidence shipment : scope.shipments()) {
+            for (ReturnOrder order : returnLedger(factoryId, event.getId(), scope, shipment).orders()) {
                 if (order != null && !isBlank(order.getId()) && seen.add(order.getId())) result.add(order);
             }
         }
@@ -966,7 +1264,11 @@ public class FactoryRecallService {
     }
 
     BigDecimal followUpQuantityForBatch(ReturnOrder order, ProductionBatch batch) {
-        return quantityForBatch(order, batch);
+        return followUpQuantityForBatch(order, batch.getBatchNumber(), batch.getProductTypeId());
+    }
+
+    BigDecimal followUpQuantityForBatch(ReturnOrder order, String batchNumber, String productTypeId) {
+        return quantityForBatch(order, new BatchRef(null, batchNumber, productTypeId, null));
     }
 
     BigDecimal followUpPhysicalQuantity(FinishedGoodsBatch batch) {
@@ -1062,12 +1364,12 @@ public class FactoryRecallService {
         return order.getRemark() != null && order.getRemark().contains("SHIPMENT_ID=" + shipmentId + ";");
     }
 
-    private BigDecimal quantityForBatch(ReturnOrder order, ProductionBatch batch) {
+    private BigDecimal quantityForBatch(ReturnOrder order, BatchRef batch) {
         if (order == null || order.getReturnType() != ReturnType.SALES_RETURN
                 || Boolean.FALSE.equals(order.getWithGoods())) return BigDecimal.ZERO;
         return nullSafe(order.getItems()).stream().filter(item -> item != null
-                        && Objects.equals(batch.getProductTypeId(), item.getProductTypeId())
-                        && Objects.equals(batch.getBatchNumber(), item.getBatchNumber())
+                        && Objects.equals(batch.productTypeId(), item.getProductTypeId())
+                        && Objects.equals(batch.number(), item.getBatchNumber())
                         && item.getQuantity() != null && item.getQuantity().signum() > 0)
                 .map(ReturnOrderItem::getQuantity).reduce(BigDecimal.ZERO, BigDecimal::add);
     }
@@ -1077,10 +1379,25 @@ public class FactoryRecallService {
                 && order.getStatus() != ReturnOrderStatus.COMPLETED;
     }
 
-    private ShipmentEvidence findShipment(String factoryId, List<ShipmentEvidence> evidence, String shipmentId) {
-        return evidence.stream().filter(item -> Objects.equals(item.shipmentId(), shipmentId)).findFirst()
-                .orElseThrow(() -> new BusinessException(409, "出货单不是该召回批次的真实出货记录")
-                        .withHint("请从该召回批次的真实出货记录中选择出货单"));
+    private ShipmentEvidence findShipment(RecallScope scope, String shipmentId, boolean forReturn) {
+        List<ShipmentEvidence> matches = scope.shipments().stream().filter(item -> item.shipmentId().equals(shipmentId)
+                || (forReturn && !scope.legacy() && returnShipmentId(item).equals(shipmentId))).toList();
+        if (matches.isEmpty()) {
+            throw new BusinessException(409, "出货单不是该召回批次的真实出货记录")
+                    .withHint("请从该召回批次的真实出货记录中选择出货单");
+        }
+        if (forReturn && matches.size() != 1) {
+            throw new BusinessException(409, "该出货单涉及多个召回成品批，请选择实际退回的批次")
+                    .withCode("RECALL_RETURN_BATCH_REQUIRED")
+                    .withHint("请刷新召回详情后按出货单下的成品批次登记退货");
+        }
+        return matches.getFirst();
+    }
+
+    private String returnShipmentId(ShipmentEvidence shipment) {
+        var encoder = Base64.getUrlEncoder().withoutPadding();
+        return "recall:" + encoder.encodeToString(shipment.shipmentId().getBytes(StandardCharsets.UTF_8)) + ":"
+                + encoder.encodeToString(shipment.batch().id().getBytes(StandardCharsets.UTF_8));
     }
 
     private String sourceUnit(String factoryId, ProductionBatch batch) {
@@ -1133,24 +1450,32 @@ public class FactoryRecallService {
 
     private static <T> List<T> nullSafe(List<T> source) { return source == null ? Collections.emptyList() : source; }
 
+    private record BatchRef(String id, String number, String productTypeId, String unit) { }
+
+    private record FrozenStock(String id, String batchNumber, String unit, BigDecimal remainingQuantity) { }
+
+    private record RecallScope(List<BatchRef> batches, List<ShipmentEvidence> shipments,
+                               boolean incomplete, boolean legacy) { }
+
     private record ShipmentEvidence(String shipmentId, String shipmentNumber, String customerId,
-                                    String customerName, String sourceOrderId, LocalDate deliveryDate,
-                                    BigDecimal quantity, String unit, BigDecimal unitPrice) { }
+                                    String customerName, String sourceOrderId,
+                                    BigDecimal quantity, String unit, BigDecimal unitPrice, BatchRef batch) { }
 
     private static final class ShipmentEvidenceBuilder {
         private final SalesDeliveryRecord delivery;
         private final BigDecimal unitPrice;
-        private final String unit;
+        private final BatchRef batch;
         private BigDecimal quantity = BigDecimal.ZERO;
 
-        private ShipmentEvidenceBuilder(SalesDeliveryRecord delivery, BigDecimal unitPrice, String unit) {
-            this.delivery = delivery; this.unitPrice = unitPrice; this.unit = unit;
+        private ShipmentEvidenceBuilder(SalesDeliveryRecord delivery, BigDecimal unitPrice, BatchRef batch) {
+            this.delivery = delivery;
+            this.unitPrice = unitPrice;
+            this.batch = batch;
         }
 
         private ShipmentEvidence build() {
             return new ShipmentEvidence(delivery.getId(), delivery.getDeliveryNumber(), delivery.getCustomerId(),
-                    delivery.getCustomerName(), delivery.getSalesOrderId(), delivery.getDeliveryDate(),
-                    quantity, unit, unitPrice);
+                    delivery.getCustomerName(), delivery.getSalesOrderId(), quantity, batch.unit(), unitPrice, batch);
         }
     }
 

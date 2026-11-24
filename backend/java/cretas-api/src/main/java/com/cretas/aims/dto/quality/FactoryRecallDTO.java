@@ -13,7 +13,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 
-/** API contract for a factory-scoped, single production-batch recall. */
+/** A factory recall anchored to one production batch with one or more finished-goods batches. */
 public final class FactoryRecallDTO {
 
     private FactoryRecallDTO() {
@@ -101,7 +101,11 @@ public final class FactoryRecallDTO {
         private TraceMatch trace;
         private String operationBlockedReason;
         private String traceWarning;
+        private Boolean scopeIncomplete;
+        private List<ScopedBatch> scopedBatches;
     }
+
+    public record ScopedBatch(String id, String batchNumber, String unit) { }
 
     public enum MatchStatus { MATCHED, PARTIAL, AMBIGUOUS, UNMATCHED }
 
@@ -109,7 +113,7 @@ public final class FactoryRecallDTO {
 
     public enum ShipmentCoverage { COMPLETE, INCOMPLETE, NOT_CHECKED }
 
-    /** Read evidence. The original inventory and shipment fields retain the workflow's strict scope. */
+    /** Read-side evidence, including candidates outside the operational scope. */
     public record TraceMatch(MatchStatus status, String reason, List<FinishedBatchTrace> finishedBatches,
                              BigDecimal remainingInventory, String unit, TransferTrace transfer) {
         public TraceMatch(MatchStatus status, String reason, List<FinishedBatchTrace> finishedBatches,
@@ -148,6 +152,8 @@ public final class FactoryRecallDTO {
     @AllArgsConstructor
     public static class ShipmentView {
         private String shipmentId;
+        private String returnShipmentId;
+        private String finishedBatchNumber;
         private String shipmentNumber;
         private String customerName;
         private BigDecimal quantity;
@@ -178,6 +184,7 @@ public final class FactoryRecallDTO {
         private String code;
         private String message;
         private String shipmentId;
+        private String finishedBatchNumber;
         private BigDecimal quantity;
     }
 
@@ -243,6 +250,7 @@ public final class FactoryRecallDTO {
         private String returnNumber;
         private String status;
         private BigDecimal quantity;
+        private String unit;
         private String receivableStatus;
         private List<AdjustmentSummary> adjustments;
     }

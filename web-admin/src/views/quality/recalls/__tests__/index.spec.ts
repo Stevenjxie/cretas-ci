@@ -266,6 +266,54 @@ describe('quality recalls page', () => {
     wrapper.unmount();
   });
 
+  it('shows the frozen batch scope, selects a batch for returns and requires an incomplete-scope closure reason', async () => {
+    const first = { ...detail.shipments[0]!, finishedBatchNumber: 'FG-FIRST', returnShipmentId: 'return-first' };
+    const second = { ...first, finishedBatchNumber: 'FG-SECOND', returnShipmentId: 'return-second' };
+    const scoped = {
+      ...detail, scopeIncomplete: true, canClose: true, blockers: [], shipments: [first, second],
+      scopedBatches: [{ id: 'fg-1', batchNumber: 'FG-FIRST', unit: 'kg' }, { id: 'fg-2', batchNumber: 'FG-SECOND', unit: 'kg' }],
+    };
+    vi.mocked(previewFactoryRecall).mockResolvedValue(scoped);
+    vi.mocked(getFactoryRecall).mockResolvedValue(scoped);
+    vi.mocked(closeFactoryRecall).mockResolvedValue({ ...scoped, status: 'COMPLETED' });
+
+    const wrapper = await openPage();
+    expect(wrapper.get('[data-testid="recall-scope-incomplete"]').attributes('title')).toContain('召回范围不全');
+    expect(wrapper.get('[data-testid="recall-scoped-batches"]').text()).toContain('FG-FIRST、FG-SECOND');
+    const previousLocale = i18n.global.locale.value;
+    try {
+      for (const locale of ['en-US', 'it-IT']) {
+        i18n.global.locale.value = locale;
+        await flushPromises();
+        expect(wrapper.get('[data-testid="recall-scoped-batches"]').text()).toContain('FG-FIRST, FG-SECOND');
+      }
+    } finally {
+      i18n.global.locale.value = previousLocale;
+      await flushPromises();
+    }
+    expect(wrapper.findAll('.shipment-row')).toHaveLength(2);
+    expect(wrapper.findAll('button').find(button => button.text() === '确认结案')?.attributes()).toHaveProperty('disabled');
+    const vm = wrapper.vm as unknown as {
+      openReturn: (shipment: typeof second) => void;
+      returnQuantity: number;
+      closeNote: string;
+      submitReturn: () => Promise<void>;
+      submitClose: () => Promise<void>;
+    };
+    vm.openReturn(second);
+    vm.returnQuantity = 2;
+    await vm.submitReturn();
+    expect(createFactoryRecallReturn).toHaveBeenCalledWith('F006', 'recall-1', {
+      shipmentId: 'return-second', quantity: 2, reason: '客户召回退货',
+    });
+    await vm.submitClose();
+    expect(closeFactoryRecall).not.toHaveBeenCalled();
+    vm.closeNote = '剩余去向待核实，已联系相关客户';
+    await vm.submitClose();
+    expect(closeFactoryRecall).toHaveBeenCalledWith('F006', 'recall-1', vm.closeNote || '剩余去向待核实，已联系相关客户');
+    wrapper.unmount();
+  });
+
   it('结案成功后事件列表与详情立即一致，不继续显示库存已隔离', async () => {
     vi.mocked(getFactoryRecall).mockResolvedValue({ ...detail, canClose: true });
     vi.mocked(closeFactoryRecall).mockResolvedValue({ ...detail, status: 'COMPLETED', canClose: true });

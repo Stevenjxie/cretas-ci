@@ -1,4 +1,11 @@
 {
+  "quality.recall.batchSeparator": ", ",
+  "quality.recall.startedScope": "Richiamo avviato. Le scorte di prodotti finiti incluse nel perimetro sono state isolate.",
+  "quality.recall.scopeIncomplete": "Il perimetro del richiamo è incompleto. Gestisci i lotti di prodotti finiti e le spedizioni confermati e documenta le verifiche rimanenti prima di chiudere.",
+  "quality.recall.partialScopeLabel": "Perimetro del richiamo incompleto",
+  "quality.recall.inScope": "Lotti di prodotti finiti nel perimetro: {batches}",
+  "quality.recall.finishedBatch": "Lotto di prodotto finito {batch}",
+  "quality.recall.closeReason": "Indica il motivo della chiusura e l’esito delle verifiche (obbligatorio)",
   "quality.recall.transferReversed": "Stornati ({count}). Verificare dove si trova la merce.",
   "quality.recall.transferWarning": "Tracciabilità del richiamo incompleta. {linked} trasferimenti interni di prodotti finiti sono collegati e altri {possible} potrebbero esserlo.",
   "quality.recall.transferProvenance": "Il trasferimento registra solo il primo lotto di origine. Le scorte e le spedizioni mostrate si riferiscono all’intero lotto derivato. La quota di ciascun lotto di origine è sconosciuta.",

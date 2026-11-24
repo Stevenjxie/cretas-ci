@@ -20,7 +20,7 @@ import { getErrorMsg } from '../../utils/errorHandler';
 import { getFactoryId } from '../../utils/factoryIdHelper';
 import { canWriteQualityClosure } from '../../utils/qualityClosurePermissions';
 import { EmptyBlock, ErrorBlock, LoadingBlock, shared } from './qualityClosureShared';
-import { QIRecallTrace } from './QIRecallTrace';
+import { QIRecallTrace, type RecallScopeFields } from './QIRecallTrace';
 
 type Nav = NativeStackNavigationProp<QualityInspectorStackParamList>;
 
@@ -38,7 +38,7 @@ export default function QIRecallCreateScreen() {
   const [error, setError] = useState('');
   const [keyword, setKeyword] = useState('');
   const [picked, setPicked] = useState<RecallBatchOption | null>(null);
-  const [preview, setPreview] = useState<RecallBatchContext | null>(null);
+  const [preview, setPreview] = useState<(RecallBatchContext & RecallScopeFields) | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState('');
   const [reason, setReason] = useState('');
@@ -104,10 +104,16 @@ export default function QIRecallCreateScreen() {
 
   const onSubmit = () => {
     if (!canSubmit || !preview) return;
+    const batches = preview.scopedBatches;
+    const inventory = batches?.length
+      ? `会隔离 ${batches.map(batch => batch.batchNumber).join('、')} 的剩余库存。`
+      : `剩余库存 ${preview.remainingInventory} ${preview.unit} 会被隔离。`;
+    const shipmentCount = new Set(preview.shipments.map(shipment => shipment.shipmentId)).size;
+    const scopeWarning = preview.scopeIncomplete ? '\n召回范围不全，请继续核对其余去向。' : '';
     appAlert(
       `确认召回 — ${preview.batchNumber}`,
-      `${preview.productName}\n剩余库存 ${preview.remainingInventory} ${preview.unit} 会被隔离；`
-        + `已关联 ${preview.shipments.length} 张出货单，之后要记录客户联系。\n原因：${finalReason}`,
+      `${preview.productName}\n${inventory}\n已关联 ${shipmentCount} 张出货单，之后要记录客户联系。`
+        + `${scopeWarning}\n原因：${finalReason}`,
       [
         { text: '再看看', style: 'cancel' },
         { text: '确认召回', style: 'destructive', onPress: () => { void doCreate(); } },

@@ -34,7 +34,7 @@ class FactoryRecallTransferReader {
     private final FinishedGoodsBatchRepository batches;
 
     Result read(String factoryId, Map<String, FinishedGoodsBatch> roots,
-                Map<String, FinishedGoodsBatch> emptyCandidates) {
+                Map<String, FinishedGoodsBatch> emptyCandidates, boolean forFreeze, ReadCache reads) {
         Map<String, Child> children = new LinkedHashMap<>();
         Set<String> affected = new HashSet<>();
         Set<String> visited = new HashSet<>(roots.keySet());
@@ -44,7 +44,8 @@ class FactoryRecallTransferReader {
         boolean limited = false;
 
         for (int depth = 0; !frontier.isEmpty(); depth++) {
-            var consumers = items.findIntraFactoryFinishedGoodsConsumers(frontier.keySet(), factoryId, DISPLAYED);
+            var consumers = reads.consumers.computeIfAbsent(Set.copyOf(frontier.keySet()),
+                    ids -> items.findIntraFactoryFinishedGoodsConsumers(ids, factoryId, DISPLAYED));
             List<InternalTransferItem> linked = new ArrayList<>();
             for (var item : consumers) {
                 var transfer = item.getTransfer();
@@ -83,8 +84,9 @@ class FactoryRecallTransferReader {
                 break;
             }
             Map<String, FinishedGoodsBatch> targets = targetIds.isEmpty() ? Map.of() :
-                    batches.findByFactoryIdAndIdIn(factoryId, targetIds).stream().collect(Collectors.toMap(
-                            FinishedGoodsBatch::getId, batch -> batch));
+                    reads.targets.computeIfAbsent(Set.copyOf(targetIds), ids ->
+                            batches.findByFactoryIdAndIdIn(factoryId, ids).stream().collect(Collectors.toMap(
+                                    FinishedGoodsBatch::getId, batch -> batch)));
             Map<String, FinishedGoodsBatch> next = new LinkedHashMap<>();
             for (var item : linked) {
                 String targetId = item.getTargetBatchId();
@@ -95,6 +97,10 @@ class FactoryRecallTransferReader {
                 var target = targets.get(targetId);
                 if (target == null || !factoryId.equals(target.getFactoryId()) || target.getReturnOrderItemId() != null
                         || !Objects.equals(frontier.get(item.getSourceBatchId()).getProductTypeId(), target.getProductTypeId())) {
+                    documents.withoutChild(item);
+                    continue;
+                }
+                if (forFreeze && !confirmedChild(factoryId, frontier.get(item.getSourceBatchId()), target, item)) {
                     documents.withoutChild(item);
                     continue;
                 }
@@ -109,7 +115,7 @@ class FactoryRecallTransferReader {
             frontier = next;
         }
 
-        checkPossibleDocuments(factoryId, roots.values(), emptyCandidates.values(), children.values(), affected, documents);
+        checkPossibleDocuments(factoryId, roots.values(), emptyCandidates.values(), children.values(), affected, documents, reads);
         documents.possible.removeAll(documents.linked);
         documents.possible.removeAll(documents.reversed);
         TransferTrace summary = new TransferTrace(documents.linked.size(), documents.possible.size(), documents.shipped.size(),
@@ -119,15 +125,32 @@ class FactoryRecallTransferReader {
                 || summary.cancelledDocuments() > 0 || summary.rejectedDocuments() > 0 ? summary : null);
     }
 
+    private boolean confirmedChild(String factoryId, FinishedGoodsBatch source, FinishedGoodsBatch target,
+                                   InternalTransferItem item) {
+        var shippedAt = item.getTransfer().getShippedAt();
+        return shippedAt != null && source.getCreatedAt() != null && !source.getCreatedAt().isAfter(shippedAt)
+                && target.getCreatedAt() != null && !target.getCreatedAt().isBefore(shippedAt)
+                && TransferStatus.CONFIRMED == item.getTransfer().getStatus()
+                && !FinishedGoodsBatch.Status.REVERSED.equals(target.getStatus())
+                && !target.getBatchNumber().startsWith("RTN-")
+                && Objects.equals(source.getProductTypeId(), item.getProductTypeId())
+                && item.getQuantity() != null && item.getQuantity().signum() > 0
+                && item.getReceivedQuantity() != null && item.getQuantity().compareTo(item.getReceivedQuantity()) == 0
+                && items.countRecallTransferSources(factoryId, target.getId(), MOVED) == 1
+                && !batches.recallTransferHasPossiblePeer(factoryId, source.getProductTypeId(),
+                        source.getId(), target.getId(), shippedAt);
+    }
+
     private void checkPossibleDocuments(String factoryId, Collection<FinishedGoodsBatch> roots,
                                         Collection<FinishedGoodsBatch> emptyCandidates, Collection<Child> children,
-                                        Set<String> affected, Documents documents) {
+                                        Set<String> affected, Documents documents, ReadCache reads) {
         Map<String, List<FinishedGoodsBatch>> byProduct = new LinkedHashMap<>();
         roots.forEach(batch -> addByProduct(byProduct, batch));
         emptyCandidates.forEach(batch -> addByProduct(byProduct, batch));
         children.forEach(child -> addByProduct(byProduct, child.batch()));
         if (byProduct.isEmpty()) return;
-        for (var item : items.findPossibleIntraFactoryFinishedGoodsConsumers(factoryId, byProduct.keySet(), MOVED)) {
+        for (var item : reads.possible.computeIfAbsent(Set.copyOf(byProduct.keySet()),
+                ids -> items.findPossibleIntraFactoryFinishedGoodsConsumers(factoryId, ids, MOVED))) {
             for (var batch : byProduct.getOrDefault(item.getProductTypeId(), List.of())) {
                 // The transfer stores only the first lot. Even a different recorded source
                 // leaves this lot a candidate when the SKU and warehouse could agree.
@@ -158,6 +181,13 @@ class FactoryRecallTransferReader {
 
     record Child(FinishedGoodsBatch batch, String transferNumber) { }
     record Result(Collection<Child> children, Set<String> affected, TransferTrace summary) { }
+
+    /** Shared only while building both projections of one preview for a single factory. */
+    static final class ReadCache {
+        private final Map<Set<String>, List<InternalTransferItem>> consumers = new LinkedHashMap<>();
+        private final Map<Set<String>, Map<String, FinishedGoodsBatch>> targets = new LinkedHashMap<>();
+        private final Map<Set<String>, List<InternalTransferItemRepository.PossibleFinishedGoodsConsumer>> possible = new LinkedHashMap<>();
+    }
 
     private static class Documents {
         private final Set<String> linked = new HashSet<>();

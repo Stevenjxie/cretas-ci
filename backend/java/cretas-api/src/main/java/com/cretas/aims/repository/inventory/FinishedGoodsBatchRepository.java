@@ -62,6 +62,21 @@ public interface FinishedGoodsBatchRepository extends JpaRepository<FinishedGood
 
     List<FinishedGoodsBatch> findByFactoryIdAndIdIn(String factoryId, Collection<String> ids);
 
+    // A physically possible historical peer (including a deleted lot) prevents assigning
+    // the entire legacy transfer to the first batch recorded on its item.
+    @Query(value = """
+            SELECT EXISTS (SELECT 1 FROM finished_goods_batches
+              WHERE factory_id = :factoryId AND product_type_id = :productId
+                AND id <> :sourceId AND id <> :targetId
+                AND (created_at IS NULL OR created_at <= :shippedAt)
+                AND (deleted_at IS NULL OR deleted_at > :shippedAt))
+            """, nativeQuery = true)
+    boolean recallTransferHasPossiblePeer(@Param("factoryId") String factoryId,
+                                          @Param("productId") String productId,
+                                          @Param("sourceId") String sourceId,
+                                          @Param("targetId") String targetId,
+                                          @Param("shippedAt") java.time.LocalDateTime shippedAt);
+
     List<FinishedGoodsBatch> findByFactoryIdAndReturnOrderItemId(
             String factoryId, Long returnOrderItemId);
 
