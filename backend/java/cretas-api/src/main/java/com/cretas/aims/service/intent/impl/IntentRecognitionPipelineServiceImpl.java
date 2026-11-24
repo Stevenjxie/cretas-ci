@@ -41,6 +41,7 @@ import com.cretas.aims.service.ClassifierIntentMatcher;
 import com.cretas.aims.service.IntentDisambiguationService;
 import com.cretas.aims.service.impl.IntentConfigRollbackService;
 import com.cretas.aims.service.intent.IntentConfigManagementService;
+import com.cretas.aims.service.intent.IntentRecognitionSource;
 import com.cretas.aims.service.intent.IntentRecognitionPipelineService;
 import com.cretas.aims.ai.tool.WriteGuardService;
 import com.cretas.aims.ai.tool.NegationTwinPolicy;
@@ -4774,7 +4775,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
      */
     private void saveIntentMatchRecord(IntentMatchResult result, String factoryId,
                                          Long userId, String sessionId, boolean llmCalled) {
-        if (!matchingConfig.isRecordingEnabled()) {
+        if (IntentRecognitionSource.isDiagnostic() || !matchingConfig.isRecordingEnabled()) {
             return;
         }
 

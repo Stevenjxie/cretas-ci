@@ -35,6 +35,7 @@ SELECT user_input AS query, matched_intent_code AS intent_code, factory_id
 FROM intent_match_records
 WHERE confidence_score >= $1
   AND created_at > NOW() - INTERVAL '1 hour'
+  AND deleted_at IS NULL
   AND matched_intent_code IS NOT NULL
 """
 

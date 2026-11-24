@@ -46,7 +46,7 @@ async def conn():
             );
             CREATE TEMP TABLE intent_match_records (
                 user_input text, matched_intent_code text, factory_id text,
-                confidence_score numeric, created_at timestamptz
+                confidence_score numeric, created_at timestamptz, deleted_at timestamptz
             );
             CREATE TEMP TABLE ai_training_samples (
                 user_input text, matched_intent_code text, factory_id text,
@@ -77,7 +77,9 @@ async def factory_lists(_factory_id):
 async def test_expression_cron_stages_high_confidence_and_counts_only_new_rows(conn, monkeypatch):
     monkeypatch.setattr(expression_learner, "get_embedding", AsyncMock(return_value=[1.0, 0.0]))
     await conn.execute("""
-        INSERT INTO intent_match_records VALUES ('Check stock levels', 'INVENTORY_QUERY', 'FA', 0.99, NOW())
+        INSERT INTO intent_match_records VALUES
+            ('Check stock levels', 'INVENTORY_QUERY', 'FA', 0.99, NOW(), NULL),
+            ('Deleted stock level query', 'INVENTORY_QUERY', 'FA', 0.99, NOW(), NOW())
     """)
     learner = expression_learner.ExpressionLearner(
         ConnectionPool(conn), consent_scope=consent_scope, factory_lists=factory_lists,
@@ -123,7 +125,7 @@ async def test_pipeline_order_keeps_first_source_and_fills_vector_without_review
     monkeypatch.setattr(expression_learner, "get_embedding", AsyncMock(return_value=[1.0, 0.0]))
     monkeypatch.setattr(retrieval, "get_embedding_cached", AsyncMock(return_value=[1.0, 0.0]))
     await conn.execute("""
-        INSERT INTO intent_match_records VALUES ($1, 'INVENTORY_QUERY', 'FA', 0.99, NOW())
+        INSERT INTO intent_match_records VALUES ($1, 'INVENTORY_QUERY', 'FA', 0.99, NOW(), NULL)
     """, phrase)
     await conn.execute("""
         INSERT INTO ai_training_samples VALUES ($1, 'INVENTORY_QUERY', 'FA', 0.99, true, NOW())

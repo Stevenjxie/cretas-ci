@@ -19,6 +19,7 @@ import com.cretas.aims.service.KeywordEffectivenessService;
 import com.cretas.aims.service.ParameterExtractionLearningService;
 import com.cretas.aims.service.impl.IntentConfigRollbackService;
 import com.cretas.aims.service.intent.IntentConfigManagementService;
+import com.cretas.aims.service.intent.IntentRecognitionSource;
 import com.cretas.aims.entity.learning.ParameterExtractionRule;
 import com.cretas.aims.entity.config.AIIntentConfigHistory;
 import com.cretas.aims.utils.CookieAuthHelper;
@@ -236,8 +237,9 @@ public class AIIntentConfigController {
         requireFactoryIntentAccess(factoryId, userRole);
 
         // 使用带操作类型检测的增强版识别方法 (BUG-001/002 修复)
-        IntentMatchResult matchResult = aiIntentService.recognizeIntentWithConfidence(
-                request.getUserInput(), factoryId, 1, userId, userRole);
+        IntentMatchResult matchResult = IntentRecognitionSource.DIAGNOSTIC.during(
+                () -> aiIntentService.recognizeIntentWithConfidence(
+                        request.getUserInput(), factoryId, 1, userId, userRole));
 
         IntentRecognitionResult result = new IntentRecognitionResult();
         result.setUserInput(request.getUserInput());

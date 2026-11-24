@@ -16,6 +16,8 @@ import com.cretas.aims.ai.tool.WriteGuardService;
 import com.cretas.aims.config.DashScopeConfig;
 import com.cretas.aims.config.IntentKnowledgeBase;
 import com.cretas.aims.config.IntentKnowledgeBase.QuestionType;
+import com.cretas.aims.config.IntentMatchingConfig;
+import com.cretas.aims.controller.AIIntentConfigController;
 import com.cretas.aims.dto.ai.AnalysisResult;
 import com.cretas.aims.dto.ai.AnalysisTopic;
 import com.cretas.aims.dto.ai.IntentExecuteRequest;
@@ -31,9 +33,11 @@ import com.cretas.aims.entity.config.AIIntentConfig;
 import com.cretas.aims.entity.crew.DigitalCrewDelegationLock;
 import com.cretas.aims.entity.crew.DigitalCrewWorkItem;
 import com.cretas.aims.entity.enums.FactoryType;
+import com.cretas.aims.entity.intent.IntentMatchRecord;
 import com.cretas.aims.entity.processsecret.ProcessSecretAction;
 import com.cretas.aims.repository.AIAnalysisResultRepository;
 import com.cretas.aims.repository.FactoryRepository;
+import com.cretas.aims.repository.IntentMatchRecordRepository;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.repository.config.AIIntentConfigRepository;
 import com.cretas.aims.repository.conversation.ConversationSessionRepository;
@@ -62,17 +66,22 @@ import com.cretas.aims.service.RuleEngineService;
 import com.cretas.aims.service.SemanticCacheService;
 import com.cretas.aims.service.crew.DigitalCrewService;
 import com.cretas.aims.service.impl.ConversationServiceImpl;
+import com.cretas.aims.service.impl.AIIntentServiceImpl;
 import com.cretas.aims.service.impl.IntentExecutorServiceImpl;
 import com.cretas.aims.service.impl.PermissionServiceImpl;
 import com.cretas.aims.service.intent.IntentConfigManagementService;
+import com.cretas.aims.service.intent.impl.IntentRecognitionPipelineServiceImpl;
 import com.cretas.aims.service.processsecret.ProcessSecretAccessService;
 import com.cretas.aims.service.processsecret.ProcessSecretAiAccessAudit;
 import com.cretas.aims.service.processsecret.ProcessSecretLlmCostScope;
+import com.cretas.aims.utils.JwtUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.invocation.Invocation;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -95,7 +104,11 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
  * 意图蒸馏第③步 PR-3: 识别 / 执行只留流式一条管线。
@@ -138,6 +151,69 @@ class StreamTurnCollectorEntryParityContractTest {
     private static final String SESSION = "web-session-1";
     private static final String APP_SESSION = "app-session-1";
     private static final String CHAT_REPLY = "降低成本可以从优化采购批量、减少损耗、提高设备稼动率入手。";
+
+    @Test
+    void diagnosticDoesNotPersistButAnOwnedHttpSessionStillDoes() throws Exception {
+        String input = "查一下最近的质检记录";
+        String code = "QUALITY_CHECK_QUERY";
+        String path = "/api/mobile/{factoryId}/ai-intents/";
+        Harness h = new Harness(Entry.EXECUTE);
+        h.recordMemory();
+        h.streamMemory = h.memory;
+        AIIntentConfig intent = h.intent(code, "质检记录", "quality_check_query", ToolExecutor.AccessMode.READ);
+        when(h.configService.getAllIntents(FACTORY)).thenReturn(List.of(intent));
+        IntentKnowledgeBase recognitionKnowledge = new IntentKnowledgeBase();
+        recognitionKnowledge.initDefaults();
+        IntentMatchRecordRepository records = mock(IntentMatchRecordRepository.class);
+        var pipeline = new IntentRecognitionPipelineServiceImpl(
+                null, records, new ObjectMapper(), null, null,
+                null, null, null, null, null,
+                null, null, null, null, h.preprocessor,
+                null, null, null, null, new IntentMatchingConfig(),
+                null, recognitionKnowledge, null, null, h.configService,
+                null);
+        var recognizer = new AIIntentServiceImpl(pipeline, h.configService, null);
+        var executor = h.facade();
+        ReflectionTestUtils.setField(h.sse, "aiIntentService", recognizer);
+        JwtUtil jwt = mock(JwtUtil.class);
+        when(jwt.getUserIdFromToken("test-token")).thenReturn(USER);
+        when(jwt.getRoleFromToken("test-token")).thenReturn(ROLE);
+        var controller = new AIIntentConfigController(recognizer, executor, null, null, null, jwt, h.configService);
+        var mvc = MockMvcBuilders.standaloneSetup(controller).build();
+
+        var mapper = new ObjectMapper();
+        mvc.perform(post(path + "recognize", FACTORY)
+                        .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, h.actor())
+                        .header("Authorization", "Bearer test-token")
+                        .header("X-Recognition-Source", "INTERACTIVE")
+                        .contentType("application/json")
+                        .content(mapper.writeValueAsString(Map.of("userInput", input, "source", "INTERACTIVE"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.matched").value(true))
+                .andExpect(jsonPath("$.data.intentCode").value(code))
+                .andExpect(jsonPath("$.data.matchMethod").value("PHRASE_MATCH"));
+        verifyNoInteractions(records);
+
+        mvc.perform(post(path + "execute", FACTORY)
+                        .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, h.actor())
+                        .header("Authorization", "Bearer test-token")
+                        .header("X-Recognition-Source", "DIAGNOSTIC")
+                        .contentType("application/json")
+                        .content(mapper.writeValueAsString(Map.of(
+                                "userInput", input, "sessionId", SESSION, "source", "DIAGNOSTIC"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.intentCode").value(code));
+
+        ArgumentCaptor<IntentMatchRecord> saved = ArgumentCaptor.forClass(IntentMatchRecord.class);
+        verify(records).save(saved.capture());
+        assertThat(saved.getValue().getFactoryId()).isEqualTo(FACTORY);
+        assertThat(saved.getValue().getUserId()).isEqualTo(USER);
+        assertThat(saved.getValue().getSessionId()).isEqualTo(SESSION);
+        assertThat(saved.getValue().getMatchedIntentCode()).isEqualTo(code);
+        assertThat(saved.getValue().getMatchMethod()).isEqualTo(IntentMatchRecord.MatchMethod.PHRASE_MATCH);
+        assertThat(saved.getValue().getConfidenceScore()).isGreaterThanOrEqualTo(new java.math.BigDecimal("0.95"));
+    }
 
     // ------------------------------------------------------------------ 对齐: 同句两入口同状态
 
