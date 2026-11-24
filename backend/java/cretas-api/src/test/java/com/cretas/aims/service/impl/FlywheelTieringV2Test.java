@@ -10,7 +10,6 @@ import com.cretas.aims.service.RequestScopedEmbeddingCache;
 import com.cretas.aims.service.impl.ExpressionLearningServiceImpl;
 import com.cretas.aims.service.intent.IntentConfigManagementService;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Nested;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -21,23 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-/**
- * Flywheel Tiering v2 单元测试。
- *
- * <h2>测试目标</h2>
- * <ol>
- *   <li>分层写入: confidence >= 0.90 → active; 0.70-0.89 → staged (is_active=false)。</li>
- *   <li>Promote 真路径: dedup 命中 staged 行 → proposalCount++ → 第3次 promote 为 active。</li>
- *   <li>跨域/NULL-tool 守卫: 即便 3x 提议也不 promote（由 shouldLearnExpression 控制，
- *       但本测试关注 service 层 incrementProposalAndMaybePromote 自身守卫 confidence < 0.70）。</li>
- *   <li>Dormant (NULL is_active) 行被重提议 3x → 复活为 active。</li>
- * </ol>
- *
- * <h2>设计</h2>
- * <p>纯单元测试，无 Spring 上下文。
- * 直接实例化 {@link ExpressionLearningServiceImpl}，mock 全部 repo / client 依赖。
- * 测试 package-private 方法 {@code incrementProposalAndMaybePromote} 及公开方法 {@code learnExpression}。
- */
+/** 自动学习写入、重提议和显式审核资格的回归测试。 */
 class FlywheelTieringV2Test {
 
     private LearnedExpressionRepository repo;
@@ -76,9 +59,6 @@ class FlywheelTieringV2Test {
                 clearFilter() // 不提保密产品
         );
 
-        // #553 守卫: inject a default "allow-promote" configService mock so that existing
-        // promote-positive tests (2b, 2c, 2d, 4a, 4c) continue to pass unmodified.
-        // The guard checks tool_name != null && BusinessTypeScope.isCompatible.
         configService = mock(IntentConfigManagementService.class);
         AIIntentConfig validCfg = new AIIntentConfig();
         validCfg.setIntentCode(INTENT_CODE);
@@ -94,38 +74,34 @@ class FlywheelTieringV2Test {
     }
 
     // =====================================================================
-    // 1. 分层写入 tests
+    // 1. 自动来源的新行保持待审
     // =====================================================================
 
     @Nested
-    @DisplayName("1. 分层写入 — confidence 决定初始 tier")
     class TieringOnWrite {
 
         @Test
-        @DisplayName("1a. confidence >= 0.90 → 新行 is_active=true (直接 active)")
-        void highConf_writesActiveRow() {
+        void highConf_writesPendingRow() {
             LearnedExpression result = service.learnExpression(
                     FACTORY_ID, INTENT_CODE, EXPRESSION, 0.95,
                     LearnedExpression.SourceType.LLM_FALLBACK);
 
             assertThat(result).isNotNull();
-            assertThat(result.getIsActive()).isTrue();
+            assertThat(result.getIsActive()).isFalse();
             assertThat(result.getProposalCount()).isEqualTo(1);
         }
 
         @Test
-        @DisplayName("1b. confidence = 0.90 (边界) → active")
-        void exactBoundary_0_90_writesActiveRow() {
+        void confidencePointNine_writesPendingRow() {
             LearnedExpression result = service.learnExpression(
                     FACTORY_ID, INTENT_CODE, EXPRESSION, 0.90,
                     LearnedExpression.SourceType.SEMANTIC_HIGH);
 
             assertThat(result).isNotNull();
-            assertThat(result.getIsActive()).isTrue();
+            assertThat(result.getIsActive()).isFalse();
         }
 
         @Test
-        @DisplayName("1c. confidence 0.70-0.89 → staged (is_active=false)")
         void midConf_writesStagedRow() {
             LearnedExpression result = service.learnExpression(
                     FACTORY_ID, INTENT_CODE, EXPRESSION, 0.80,
@@ -137,7 +113,6 @@ class FlywheelTieringV2Test {
         }
 
         @Test
-        @DisplayName("1d. confidence 0.89 (边界) → staged")
         void justBelowBoundary_writesStagedRow() {
             LearnedExpression result = service.learnExpression(
                     FACTORY_ID, INTENT_CODE, EXPRESSION, 0.89,
@@ -148,7 +123,6 @@ class FlywheelTieringV2Test {
         }
 
         @Test
-        @DisplayName("1e. 已存在且 active → 返回 null (无重复写入)")
         void existingActiveRow_returnsNull() {
             LearnedExpression activeRow = buildRow(true, 1);
             String hash = LearnedExpression.computeHash(EXPRESSION.toLowerCase().trim());
@@ -165,15 +139,13 @@ class FlywheelTieringV2Test {
     }
 
     // =====================================================================
-    // 2. Promote 真路径: dedup 命中 staged 行 → proposalCount++，第3次 promote
+    // 2. 重提议只记录计数
     // =====================================================================
 
     @Nested
-    @DisplayName("2. Promote 真路径 — staged 行多次重提议后激活")
     class PromotePath {
 
         @Test
-        @DisplayName("2a. staged 行 proposalCount=1 → 重提议后变 2 (未达阈值，保持 staged)")
         void secondProposal_incrementsCount_staysStaged() {
             LearnedExpression staged = buildRow(false, 1);
             String hash = LearnedExpression.computeHash(EXPRESSION.toLowerCase().trim());
@@ -191,8 +163,7 @@ class FlywheelTieringV2Test {
         }
 
         @Test
-        @DisplayName("2b. staged 行 proposalCount=2 → 第3次提议 promote 为 active (核心路径)")
-        void thirdProposal_promotesToActive() {
+        void thirdProposal_staysPending() {
             LearnedExpression staged = buildRow(false, 2);
             String hash = LearnedExpression.computeHash(EXPRESSION.toLowerCase().trim());
             when(repo.findOneByHashAndFactory(eq(hash), eq(FACTORY_ID)))
@@ -201,16 +172,15 @@ class FlywheelTieringV2Test {
             service.learnExpression(FACTORY_ID, INTENT_CODE, EXPRESSION, 0.80,
                     LearnedExpression.SourceType.LLM_FALLBACK);
 
-            // Must be promoted: is_active=true, proposalCount=3
+            // Record the proposal and keep the row pending.
             verify(repo).save(argThat(row ->
                     row.getProposalCount() == 3
-                    && Boolean.TRUE.equals(row.getIsActive())
+                    && Boolean.FALSE.equals(row.getIsActive())
             ));
         }
 
         @Test
-        @DisplayName("2c. staged 行 proposalCount=2, confidence=0.70 (边界) → promote")
-        void thirdProposal_minConf_promotes() {
+        void thirdProposal_minConf_staysPending() {
             LearnedExpression staged = buildRow(false, 2);
             String hash = LearnedExpression.computeHash(EXPRESSION.toLowerCase().trim());
             when(repo.findOneByHashAndFactory(eq(hash), eq(FACTORY_ID)))
@@ -219,29 +189,25 @@ class FlywheelTieringV2Test {
             service.learnExpression(FACTORY_ID, INTENT_CODE, EXPRESSION, 0.70,
                     LearnedExpression.SourceType.LLM_FALLBACK);
 
-            verify(repo).save(argThat(row -> Boolean.TRUE.equals(row.getIsActive())));
+            verify(repo).save(argThat(row -> Boolean.FALSE.equals(row.getIsActive())));
         }
 
         @Test
-        @DisplayName("2d. 直接调用 incrementProposalAndMaybePromote: proposalCount=2+1=3 → promote")
-        void directCall_incrementPromote_promotesAtThreshold() {
+        void directCall_thirdProposal_staysPending() {
             LearnedExpression staged = buildRow(false, 2);
 
-            LearnedExpression result = service.incrementProposalAndMaybePromote(
-                    staged, INTENT_CODE, 0.85, FACTORY_ID);
+            LearnedExpression result = service.recordRepeatedProposal(staged);
 
             assertThat(result.getProposalCount()).isEqualTo(3);
-            assertThat(result.getIsActive()).isTrue();
+            assertThat(result.getIsActive()).isFalse();
             assertThat(result.getLastProposedAt()).isNotNull();
         }
 
         @Test
-        @DisplayName("2e. proposalCount=1+1=2 (below threshold) → stays staged")
         void directCall_belowThreshold_staysStaged() {
             LearnedExpression staged = buildRow(false, 1);
 
-            LearnedExpression result = service.incrementProposalAndMaybePromote(
-                    staged, INTENT_CODE, 0.85, FACTORY_ID);
+            LearnedExpression result = service.recordRepeatedProposal(staged);
 
             assertThat(result.getProposalCount()).isEqualTo(2);
             assertThat(result.getIsActive()).isFalse();
@@ -249,71 +215,65 @@ class FlywheelTieringV2Test {
     }
 
     // =====================================================================
-    // 3. 守卫: confidence < 0.70 → 即便达到 proposalCount 阈值也不 promote
+    // 3. 低置信度重提议
     // =====================================================================
 
     @Nested
-    @DisplayName("3. Confidence 守卫 — 低置信度即便多次重提议也不 promote")
     class ConfidenceGuard {
 
         @Test
-        @DisplayName("3a. proposalCount=2, confidence=0.69 → 不 promote (低于守卫)")
         void thirdProposalLowConf_doesNotPromote() {
             LearnedExpression staged = buildRow(false, 2);
+            when(repo.findOneByHashAndFactory(anyString(), eq(FACTORY_ID))).thenReturn(Optional.of(staged));
 
-            LearnedExpression result = service.incrementProposalAndMaybePromote(
-                    staged, INTENT_CODE, 0.69, FACTORY_ID);
+            LearnedExpression result = service.learnExpression(
+                    FACTORY_ID, INTENT_CODE, EXPRESSION, 0.69, LearnedExpression.SourceType.LLM_FALLBACK);
 
             assertThat(result.getProposalCount()).isEqualTo(3);
             assertThat(result.getIsActive()).isFalse();  // NOT promoted
         }
 
         @Test
-        @DisplayName("3b. proposalCount=10, confidence=0.50 → 永不 promote")
         void manyProposalsVeryLowConf_neverPromotes() {
             LearnedExpression staged = buildRow(false, 10);
+            when(repo.findOneByHashAndFactory(anyString(), eq(FACTORY_ID))).thenReturn(Optional.of(staged));
 
-            LearnedExpression result = service.incrementProposalAndMaybePromote(
-                    staged, INTENT_CODE, 0.50, FACTORY_ID);
+            LearnedExpression result = service.learnExpression(
+                    FACTORY_ID, INTENT_CODE, EXPRESSION, 0.50, LearnedExpression.SourceType.LLM_FALLBACK);
 
+            assertThat(result.getProposalCount()).isEqualTo(11);
             assertThat(result.getIsActive()).isFalse();
         }
     }
 
     // =====================================================================
-    // 4. Dormant (NULL is_active) 行被重提议 3x → 复活
+    // 4. 旧行的 NULL 状态随重提议保留
     // =====================================================================
 
     @Nested
-    @DisplayName("4. Dormant NULL 行重提议 → 有机复活")
     class DormantRevival {
 
         @Test
-        @DisplayName("4a. dormant (is_active=null) 行 proposalCount=2 → 第3次 promote")
-        void dormantRow_thirdProposal_getsRevived() {
+        void dormantRow_thirdProposal_staysDormant() {
             LearnedExpression dormant = buildRow(null, 2);
 
-            LearnedExpression result = service.incrementProposalAndMaybePromote(
-                    dormant, INTENT_CODE, 0.80, FACTORY_ID);
+            LearnedExpression result = service.recordRepeatedProposal(dormant);
 
             assertThat(result.getProposalCount()).isEqualTo(3);
-            assertThat(result.getIsActive()).isTrue();  // revived
+            assertThat(result.getIsActive()).isNull();
         }
 
         @Test
-        @DisplayName("4b. dormant 行 proposalCount=1 → 重提议后变 2, 保持 dormant")
         void dormantRow_secondProposal_staysDormant() {
             LearnedExpression dormant = buildRow(null, 1);
 
-            LearnedExpression result = service.incrementProposalAndMaybePromote(
-                    dormant, INTENT_CODE, 0.80, FACTORY_ID);
+            LearnedExpression result = service.recordRepeatedProposal(dormant);
 
             assertThat(result.getProposalCount()).isEqualTo(2);
             assertThat(result.getIsActive()).isNull();  // null stays null until promote
         }
 
         @Test
-        @DisplayName("4c. learnExpression 遇 dormant 行 → 走重提议流程")
         void learnExpression_dormantRow_triggersReproposal() {
             LearnedExpression dormant = buildRow(null, 2);
             String hash = LearnedExpression.computeHash(EXPRESSION.toLowerCase().trim());
@@ -323,10 +283,10 @@ class FlywheelTieringV2Test {
             service.learnExpression(FACTORY_ID, INTENT_CODE, EXPRESSION, 0.80,
                     LearnedExpression.SourceType.LLM_FALLBACK);
 
-            // Third proposal = promote
+            // Third proposal keeps the original dormant state.
             verify(repo).save(argThat(row ->
                     row.getProposalCount() == 3
-                    && Boolean.TRUE.equals(row.getIsActive())
+                    && row.getIsActive() == null
             ));
         }
     }
@@ -336,11 +296,9 @@ class FlywheelTieringV2Test {
     // =====================================================================
 
     @Nested
-    @DisplayName("5. #553 Promote 守卫 — 跨域毒/NULL-tool 行即便 3x 提议也不 promote")
     class PromoteGuard {
 
         @Test
-        @DisplayName("5a. Guard C: 餐饮专属意图 (business_type=RESTAURANT) 在工厂租户 3x 重提议 → 不 promote")
         void crossDomainIntent_thirdProposal_doesNotPromote() {
             // Arrange: intent is RESTAURANT-only, but factory domain is FACTORY (non-restaurant)
             AIIntentConfig restaurantCfg = new AIIntentConfig();
@@ -354,16 +312,15 @@ class FlywheelTieringV2Test {
             LearnedExpression dormant = buildRowForIntent("RESTAURANT_PEAK_HOURS", null, 2);
 
             // Act
-            LearnedExpression result = service.incrementProposalAndMaybePromote(
-                    dormant, "RESTAURANT_PEAK_HOURS", 0.85, FACTORY_ID);
+            LearnedExpression result = service.recordRepeatedProposal(dormant);
 
             // Assert: proposalCount incremented but NOT promoted (cross-domain guard blocks)
             assertThat(result.getProposalCount()).isEqualTo(3);
-            assertThat(result.getIsActive()).isNull();   // stays dormant (null), not promoted
+            assertThat(result.getIsActive()).isNull();
+            assertThat(service.isPromoteAllowedByGuard("RESTAURANT_PEAK_HOURS", FACTORY_ID)).isFalse();
         }
 
         @Test
-        @DisplayName("5b. Guard B: tool_name=NULL 的遗留行 3x 重提议 → 不 promote (死路由投毒防御)")
         void nullToolIntent_thirdProposal_doesNotPromote() {
             // Arrange: cfg exists but tool_name is null (legacy orphan intent)
             AIIntentConfig orphanCfg = new AIIntentConfig();
@@ -377,28 +334,27 @@ class FlywheelTieringV2Test {
             LearnedExpression staged = buildRowForIntent("ORPHAN_INTENT", false, 2);
 
             // Act
-            LearnedExpression result = service.incrementProposalAndMaybePromote(
-                    staged, "ORPHAN_INTENT", 0.80, FACTORY_ID);
+            LearnedExpression result = service.recordRepeatedProposal(staged);
 
             // Assert: NOT promoted; stays staged
             assertThat(result.getProposalCount()).isEqualTo(3);
-            assertThat(result.getIsActive()).isFalse();  // stays staged (false)
+            assertThat(result.getIsActive()).isFalse();
+            assertThat(service.isPromoteAllowedByGuard("ORPHAN_INTENT", FACTORY_ID)).isFalse();
         }
 
         @Test
-        @DisplayName("5c. 正路径: 同业态 + tool_name 非空 → 3x 提议正常 promote (守卫不误伤)")
-        void compatibleIntent_thirdProposal_promotesNormally() {
+        void compatibleIntent_isEligibleForExplicitApproval() {
             // Arrange: factory intent on factory domain — should be allowed through guards
             // (uses the default setUp configService mock which already returns FACTORY/non-null tool)
             LearnedExpression staged = buildRow(false, 2);  // uses default INTENT_CODE
 
             // Act
-            LearnedExpression result = service.incrementProposalAndMaybePromote(
-                    staged, INTENT_CODE, 0.80, FACTORY_ID);
+            LearnedExpression result = service.recordRepeatedProposal(staged);
 
-            // Assert: promoted as normal
+            // An eligible intent still requires explicit approval.
+            assertThat(service.isPromoteAllowedByGuard(INTENT_CODE, FACTORY_ID)).isTrue();
             assertThat(result.getProposalCount()).isEqualTo(3);
-            assertThat(result.getIsActive()).isTrue();
+            assertThat(result.getIsActive()).isFalse();
         }
     }
 

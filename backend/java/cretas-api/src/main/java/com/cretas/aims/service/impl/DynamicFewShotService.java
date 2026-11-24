@@ -186,12 +186,13 @@ public class DynamicFewShotService {
             }
         }
 
-        // 2. 从 IntentMatchRecord 获取高置信度记录 (用户确认的)
+        // 2. 从 IntentMatchRecord 获取本厂已确认记录
         LocalDateTime startDate = LocalDateTime.now().minusDays(30);
-        List<IntentMatchRecord> confirmedRecords = matchRecordRepository
+        List<IntentMatchRecord> confirmedRecords = com.cretas.aims.service.consent.LearningContentRules.isGlobalFactory(factoryId)
+                ? List.of() : matchRecordRepository
                 .findByFactoryIdAndCreatedAtBetween(factoryId, startDate, LocalDateTime.now())
                 .stream()
-                .filter(r -> Boolean.TRUE.equals(r.getUserConfirmed()) && r.getMatchedIntentCode() != null)
+                .filter(r -> com.cretas.aims.service.consent.LearningContentRules.confirmedMatchForFactory(r, factoryId))
                 .limit(50)
                 .collect(Collectors.toList());
 

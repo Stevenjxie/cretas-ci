@@ -192,7 +192,7 @@ class TrainingSampleSecrecyLookupFailureContractTest {
         final TrainingConsentService consent = mock(TrainingConsentService.class);
         final ActiveLearningServiceImpl service = new ActiveLearningServiceImpl(
                 sampleRepository, null, null, null, null, null, null, null, null,
-                consent, filter, null, null, null, null);
+                consent, filter, null, null, null);
 
         @BeforeEach
         void setUp() {

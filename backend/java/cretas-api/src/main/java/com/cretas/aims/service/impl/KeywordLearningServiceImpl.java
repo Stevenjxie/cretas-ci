@@ -2,7 +2,9 @@ package com.cretas.aims.service.impl;
 
 import com.cretas.aims.entity.config.AIIntentConfig;
 import com.cretas.aims.entity.intent.KeywordEffectiveness;
+import com.cretas.aims.entity.learning.LearnedExpression;
 import com.cretas.aims.repository.config.AIIntentConfigRepository;
+import com.cretas.aims.service.ExpressionLearningService;
 import com.cretas.aims.service.FactoryConfigService;
 import com.cretas.aims.service.KeywordEffectivenessService;
 import com.cretas.aims.service.KeywordLearningService;
@@ -45,6 +47,7 @@ public class KeywordLearningServiceImpl implements KeywordLearningService {
     private final ObjectMapper objectMapper;
     private final TrainingConsentService trainingConsentService;
     private final ProcessSecretSampleFilter processSecretSampleFilter;
+    private final ExpressionLearningService expressionLearningService;
 
     /**
      * 学到的关键词只写进<b>调用方本厂</b>的意图行 (Steve 2026-10-29): 平台级 (factory_id 为空) 行和别厂的行
@@ -131,8 +134,10 @@ public class KeywordLearningServiceImpl implements KeywordLearningService {
             return 0;
         }
 
-        // 添加关键词
-        return addKeywordsToIntent(factoryId, intentCode, newKeywords, source);
+        if (source == LearnSource.MANUAL_ADD) {
+            return addKeywordsToIntent(factoryId, intentCode, newKeywords, source);
+        }
+        return stageKeywordExpression(factoryId, intentCode, userInput);
     }
 
     @Override
@@ -179,7 +184,7 @@ public class KeywordLearningServiceImpl implements KeywordLearningService {
     @CacheEvict(value = {"allIntents", "intentsByCategory"}, allEntries = true)
     public int addKeywordsToIntent(String factoryId, String intentCode,
                                    List<String> keywords, LearnSource source) {
-        if (keywords == null || keywords.isEmpty()) {
+        if (source != LearnSource.MANUAL_ADD || keywords == null || keywords.isEmpty()) {
             return 0;
         }
 
@@ -189,11 +194,10 @@ public class KeywordLearningServiceImpl implements KeywordLearningService {
             log.info("本厂没有意图配置行, 不写关键词: factory={}, intent={}", factoryId, intentCode);
             return 0;
         }
-        // 每个词都过学习规则: 人工添加查隐私和保密词 (manualKeywordAllowed), 其余来源走完整的训练授权 / 内容规则
+        // 人工添加仍需过滤隐私和保密词。
         keywords = keywords.stream()
                 .filter(k -> k != null && !k.isBlank())
-                .filter(k -> source == LearnSource.MANUAL_ADD
-                        ? manualKeywordAllowed(factoryId, k) : learnable(factoryId, k))
+                .filter(k -> manualKeywordAllowed(factoryId, k))
                 .collect(Collectors.toList());
         if (keywords.isEmpty()) {
             return 0;
@@ -313,22 +317,19 @@ public class KeywordLearningServiceImpl implements KeywordLearningService {
                 return 0;
             }
 
-            // 添加到意图配置
-            int added = addKeywordsToIntent(factoryId, matchedIntent.getIntentCode(),
-                    newKeywords, LearnSource.LLM_HIGH_CONFIDENCE);
-
-            if (added > 0) {
-                log.info("从LLM匹配学习 {} 个关键词到意图 {}: {}",
-                        added, matchedIntent.getIntentCode(),
-                        newKeywords.subList(0, Math.min(added, newKeywords.size())));
-            }
-
-            return added;
+            return stageKeywordExpression(factoryId, matchedIntent.getIntentCode(), userInput);
 
         } catch (Exception e) {
             log.warn("从匹配意图学习关键词失败: {}", e.getMessage());
             return 0;
         }
+    }
+
+    private int stageKeywordExpression(String factoryId, String intentCode, String userInput) {
+        // 关键词学习只把完整原句交给审核，避免片段进入精确匹配或实时词表。
+        LearnedExpression pending = expressionLearningService.learnExpression(
+                factoryId, intentCode, userInput, 0.0, LearnedExpression.SourceType.KEYWORD_MATCH);
+        return pending != null && Integer.valueOf(1).equals(pending.getProposalCount()) ? 1 : 0;
     }
 
     // ==================== 私有方法 ====================

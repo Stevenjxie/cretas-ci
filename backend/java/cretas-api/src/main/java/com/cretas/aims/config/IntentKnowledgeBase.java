@@ -8794,19 +8794,6 @@ public class IntentKnowledgeBase {
         return Collections.unmodifiableMap(phraseToIntentMapping);
     }
 
-    /**
-     * 添加自定义短语映射
-     *
-     * @param phrase 短语
-     * @param intentCode 意图代码
-     */
-    public void addPhraseMapping(String phrase, String intentCode) {
-        if (phrase != null && intentCode != null && !phrase.trim().isEmpty()) {
-            phraseToIntentMapping.put(phrase.trim(), intentCode.trim());
-            log.debug("添加短语映射: '{}' -> '{}'", phrase, intentCode);
-        }
-    }
-
     // ==================== 阶段二扩展：动词+名词组合消歧 ====================
 
     /**

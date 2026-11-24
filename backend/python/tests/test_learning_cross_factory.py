@@ -39,6 +39,7 @@ class _Conn:
 
     async def execute(self, sql, *args):
         self.executed.append((sql, args))
+        return "INSERT 0 1"
 
 
 class _Acquire:
@@ -172,8 +173,8 @@ async def test_expression_learner_writes_only_own_factory_learnable_rows(fake_em
     assert all(a[4] is not None for _, a in pool.conn.executed)
 
 
-async def test_expression_learner_matches_java_hash_and_activation(fake_embedding):
-    """复审 L6: 与 Java 同一去重键 (小写 + 去首尾空白后算 SHA-256), 置信度 >= 0.90 才直接激活。"""
+async def test_expression_learner_matches_java_hash(fake_embedding):
+    """与 Java 同一去重键 (小写 + 去首尾空白后算 SHA-256)。"""
     import hashlib
     pool = _Pool([
         {"query": "  Check SKU 库存 ", "intent_code": "INVENTORY_QUERY", "factory_id": "FA", "confidence": 0.97},
@@ -185,12 +186,12 @@ async def test_expression_learner_matches_java_hash_and_activation(fake_embeddin
     (_, high), (_, low) = pool.conn.executed
     assert high[1] == "check sku 库存"
     assert high[2] == hashlib.sha256("check sku 库存".encode("utf-8")).hexdigest()
-    assert high[5] is True and low[5] is False
+    assert high[5] == low[5] == "SEMANTIC_HIGH"
 
 
 # ------------------------------------------------------------------ H2 KeywordLearner
 
-async def test_keyword_learner_groups_by_factory_and_updates_only_own_rows():
+async def test_keyword_learner_stages_only_full_utterances_for_each_factory():
     pool = _Pool([
         {"query": "出货情况", "intent_code": "SHIPMENT_QUERY", "factory_id": "FA", "confidence": 0.95},
         {"query": "退货情况", "intent_code": "SHIPMENT_QUERY", "factory_id": "FB", "confidence": 0.95},
@@ -204,11 +205,9 @@ async def test_keyword_learner_groups_by_factory_and_updates_only_own_rows():
     assert set(learned) == {("FA", "SHIPMENT_QUERY"), ("FB", "SHIPMENT_QUERY")}
     assert "退货" not in "".join(learned[("FA", "SHIPMENT_QUERY")])     # B 厂的词不进 A 厂
     assert "出货" not in "".join(learned[("FB", "SHIPMENT_QUERY")])
-    updates = {args[2]: args[0] for _, args in pool.conn.executed}
-    assert set(updates) == {"FA", "FB"}                                   # 没有 NULL (平台级) 行
-    assert all(SECRET[:2] not in kws for kws in updates.values())
-    assert "factory_id = $3" in kl.UPDATE_KEYWORDS_SQL
-    assert "IS NOT DISTINCT FROM" not in kl.UPDATE_KEYWORDS_SQL
+    inserts = {args[4]: args[1] for _, args in pool.conn.executed}
+    assert inserts == {"FA": "出货情况", "FB": "退货情况"}
+    assert all(args[5] == "KEYWORD_MATCH" for _, args in pool.conn.executed)
 
 
 # ------------------------------------------------------------------ H3 RAG
@@ -250,7 +249,7 @@ async def test_keyword_learner_reads_own_row_and_respects_auto_learn_switch():
     assert set(learned) == {("FA", "SHIPMENT_QUERY")}          # F_OFF 关了自动学习; F_NOROW 没有本厂行
     assert "情况" in learned[("FA", "SHIPMENT_QUERY")]           # 本厂行只有「出货」, 快照里的别厂词不算
     assert "出货" not in learned[("FA", "SHIPMENT_QUERY")]
-    assert {args[2] for _, args in pool.conn.executed} == {"FA"}
+    assert {args[4] for _, args in pool.conn.executed} == {"FA"}
 
 
 # ------------------------------------------------------------------ 待办第 2 条: 学习任务续读

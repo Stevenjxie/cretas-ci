@@ -1,7 +1,7 @@
 """Async keyword learner — extract unseen keywords from positive feedback (β C6).
 
 Reads: ai_training_samples (Java IntentFeedbackService writes; per audit R-IM4 fix)
-Writes: ai_intent_configs.keywords (UPDATE — appends new keywords, JSON merge)
+Writes: pending full expressions to ai_learned_expressions for review
 Returns: dict[intent_code, set[new_keyword]] for downstream observability
 
 Cron schedule: 5min interval, started by main.py background task (W6).
@@ -14,7 +14,6 @@ Post-W0 fix-pass F1: rewritten with REAL Java schema:
 - user_input (was: query)
 - matched_intent_code (was: intent_code)
 - confidence (precision 5,4) + is_correct filter (positive feedback only)
-- writes UPDATE to ai_intent_configs.keywords (was: stub returning dict only)
 """
 from __future__ import annotations
 
@@ -22,6 +21,8 @@ import json
 import logging
 import re
 from typing import Dict, Iterable, List, Set, Tuple
+
+from ai.learning.expression_learner import stage_expression
 
 logger = logging.getLogger(__name__)
 
@@ -35,28 +36,6 @@ FROM ai_training_samples
 WHERE created_at > NOW() - INTERVAL '1 hour'
   AND confidence >= $1
   AND is_correct = true
-"""
-
-# Persists new keywords back to ai_intent_configs by JSON-merge appending.
-# COALESCE handles rows where keywords is NULL. JSONB || preserves duplicates
-# being filtered out at write time? No — JSONB || accumulates. We pass a deduped
-# set as a JSON array; idempotency is not required here (cron is bounded by
-# 1-hour SQL window so duplicate emits over multiple ticks are negligible —
-# revisit with a server-side dedup if it grows).
-#
-# F6 fix-pass (I-NEW-3): WHERE uses `IS NOT DISTINCT FROM` so per-tenant calls
-# (factory_id=$3 non-NULL) match ONLY the matching tenant row, and global calls
-# ($3=NULL) match ONLY the global (factory_id IS NULL) row. PostgreSQL's
-# `IS NOT DISTINCT FROM` treats NULL=NULL as true and NULL=non-NULL as false,
-# preventing tenant-specific keywords from leaking into the global config.
-#
-# 2026-10-29 (Steve, 工艺保密): 只更新原话所属工厂自己的那一行 —— 平台级 (NULL) 行和别厂的行一律不写
-# (以前按 intent_code 汇总所有工厂的新词, 再写进「第一条样本」那家的行或全局行)。factory_id 必须非空。
-UPDATE_KEYWORDS_SQL = """
-UPDATE ai_intent_configs
-SET keywords = COALESCE(keywords, '[]'::jsonb) || $1::jsonb,
-    updated_at = NOW()
-WHERE intent_code = $2 AND factory_id = $3
 """
 
 # 本厂那一行的现有关键词 (复审 L5): 只认 factory_id = $2 的行, 平台级 / 别厂行不算
@@ -179,13 +158,11 @@ class KeywordLearner:
     async def run_once(self, min_confidence: float = 0.9) -> Dict[Tuple[str, str], Set[str]]:
         """One pass over recent ai_training_samples. Returns {(factory_id, intent_code): set(new_keywords)}.
 
-        工艺保密 (Steve 2026-10-29): 按 (工厂, 意图) 分组, 只写进那家工厂自己的意图行; 没有工厂的样本不学;
+        工艺保密 (Steve 2026-10-29): 按 (工厂, 意图) 分组, 只给本厂已有意图配置的样本建待审记录;
         训练授权撤回 / 查不到、客户 / 人名 / 工资考勤数值的原话不学, 该厂 d 开着时提到本厂工艺保密产品、
         配方参数带数值的也不学 (``learning_rules.judge``)。
 
-        Persistence: UPDATE ai_intent_configs.keywords with JSON-merge of new keywords.
-        DB read error → returns {} gracefully (degrade not crash).
-        DB write error → logged, returned dict still reflects what was learned in-memory.
+        Persist the full utterance for review. Extracted keyword fragments are for counts only.
         """
         from ai.learning.learning_rules import Verdict, judge
 
@@ -216,6 +193,7 @@ class KeywordLearner:
         # 复审 L5 (2026-10-29): 每组现读「本厂那一行」的关键词 (不用启动时按意图代码取的快照 ——
         # 那份快照不分工厂), 并遵守本厂的自动学习开关 (与 Java KeywordLearningService.learnKeywords 一致)。
         # 本厂没有这一行 / 关了自动学习 / 查不了 → 这一组不学。
+        inserted = 0
         try:
             async with self.pool.acquire() as conn:
                 for (factory_id, intent_code), queries in groups.items():
@@ -230,30 +208,16 @@ class KeywordLearner:
                     if own is None:
                         continue
                     existing = _keyword_list(own["keywords"])
-                    new: Set[str] = set()
                     for query in queries:
-                        new.update(extract_new_keywords(query, existing))
-                    if new:
-                        learned[(factory_id, intent_code)] = new
-        except Exception:
-            logger.exception("KeywordLearner: reading own intent rows failed")
-            return {}
-
-        # F1 fix-pass: persist learned keywords back to ai_intent_configs.
-        # Skip persistence if nothing learned (no UPDATEs to issue).
-        if learned:
-            try:
-                async with self.pool.acquire() as conn:
-                    for (factory_id, intent_code), new_kws in learned.items():
-                        if not new_kws:
+                        new = extract_new_keywords(query, existing)
+                        if not new:
                             continue
-                        new_kws_json = json.dumps(sorted(new_kws), ensure_ascii=False)
-                        # 只写这家工厂自己的行 (UPDATE_KEYWORDS_SQL: factory_id = $3, 非空);
-                        # 本厂没有这一行时 UPDATE 0 行, 不落到平台级或别厂的行上
-                        await conn.execute(
-                            UPDATE_KEYWORDS_SQL, new_kws_json, intent_code, factory_id,
-                        )
-            except Exception:
-                logger.exception("KeywordLearner: persistence UPDATE failed")
-
+                        learned.setdefault((factory_id, intent_code), set()).update(new)
+                        if await stage_expression(conn, query=query, intent_code=intent_code,
+                                                  factory_id=factory_id, source="KEYWORD_MATCH"):
+                            inserted += 1
+        except Exception:
+            logger.exception("KeywordLearner: staging expressions failed")
+        if inserted:
+            logger.info("KeywordLearner: inserted %d pending expressions", inserted)
         return learned

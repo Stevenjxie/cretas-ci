@@ -130,7 +130,7 @@ public class IntentEmbeddingCacheServiceImpl implements IntentEmbeddingCacheServ
             if (!expression.hasEmbedding()) {
                 continue;
             }
-            if (learnedGlobalExpression(expression)) {
+            if (!com.cretas.aims.service.consent.LearningContentRules.servable(expression)) {
                 continue;
             }
             // 空 / 空白 / "*" 都是全局 (复审 L3, 2026-10-29: 以前只把 null 归到 "*", 空白工厂的行落在 "" 键下)
@@ -467,7 +467,8 @@ public class IntentEmbeddingCacheServiceImpl implements IntentEmbeddingCacheServ
     }
 
     private void cacheExpressionInternal(LearnedExpression expression) {
-        if (learnedGlobalExpression(expression)) {
+        if (!Boolean.TRUE.equals(expression.getIsActive())
+                || !com.cretas.aims.service.consent.LearningContentRules.servable(expression)) {
             return;
         }
         String factoryId = expression.getFactoryId();
@@ -506,7 +507,7 @@ public class IntentEmbeddingCacheServiceImpl implements IntentEmbeddingCacheServ
         }
 
         // 2. 再加载工厂特定意图 (会覆盖同名全局意图)
-        Map<String, CachedIntentEmbedding> factoryCache = intentCache().get(factoryId);
+        Map<String, CachedIntentEmbedding> factoryCache = factoryId == null ? null : intentCache().get(factoryId);
         if (factoryCache != null) {
             combined.putAll(factoryCache);
         }
@@ -527,7 +528,8 @@ public class IntentEmbeddingCacheServiceImpl implements IntentEmbeddingCacheServ
         }
 
         // 2. 再加载工厂特定表达
-        Map<String, CachedExpressionEmbedding> factoryCache = expressionCache().get(factoryId);
+        Map<String, CachedExpressionEmbedding> factoryCache =
+                factoryId == null ? null : expressionCache().get(factoryId);
         if (factoryCache != null) {
             combined.putAll(factoryCache);
         }

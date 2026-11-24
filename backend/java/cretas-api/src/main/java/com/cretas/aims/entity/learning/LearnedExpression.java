@@ -291,7 +291,7 @@ public class LearnedExpression {
             .confidence(BigDecimal.valueOf(confidence))
             .hitCount(0)
             .isVerified(false)
-            .isActive(true)
+            .isActive(false)
             .build();
     }
 }

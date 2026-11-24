@@ -143,7 +143,11 @@ class FactorySecrecyCrossFactoryNegativeContractTest {
         LearnedExpression ownA = new LearnedExpression();
         ownA.setFactoryId(A);
         ownA.setSourceType(global.getSourceType());
-        assertThat(LearningContentRules.servable(ownA)).isTrue();
+        assertThat(LearningContentRules.servable(ownA)).as("本厂系统学来的行未审核前也不提供").isFalse();
+        ownA.setIsVerified(true);
+        assertThat(LearningContentRules.servable(ownA)).as("审核后只供本厂").isTrue();
+        global.setIsVerified(true);
+        assertThat(LearningContentRules.servable(global)).as("系统学来的全局行审核后也不给任何工厂").isFalse();
 
         TrainingConsentService consent = mock(TrainingConsentService.class);
         when(consent.status(anyString())).thenReturn(TrainingConsentService.Status.AUTHORIZED);

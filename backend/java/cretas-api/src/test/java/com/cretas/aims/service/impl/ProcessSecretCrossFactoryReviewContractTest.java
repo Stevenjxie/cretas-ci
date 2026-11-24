@@ -117,6 +117,7 @@ class ProcessSecretCrossFactoryReviewContractTest {
     class KeywordLearning {
         AIIntentConfigRepository intents;
         KeywordLearningServiceImpl service;
+        com.cretas.aims.service.ExpressionLearningService expressions;
 
         @BeforeEach
         void setUp() {
@@ -124,20 +125,24 @@ class ProcessSecretCrossFactoryReviewContractTest {
             FactoryConfigService factoryConfig = mock(FactoryConfigService.class);
             when(factoryConfig.getMaxKeywordsPerIntent(anyString())).thenReturn(50);
             when(factoryConfig.getLlmNewKeywordWeight(anyString())).thenReturn(BigDecimal.ONE);
+            expressions = mock(com.cretas.aims.service.ExpressionLearningService.class);
             service = new KeywordLearningServiceImpl(intents, mock(KeywordEffectivenessService.class), factoryConfig,
-                    new ObjectMapper(), consent, filter);
+                    new ObjectMapper(), consent, filter, expressions);
         }
 
         @Test
-        void plainUtteranceIsLearnedIntoTheCallersOwnFactoryRow() {
+        void plainUtteranceStagesTheFullExpressionForTheCallersFactory() {
             AIIntentConfig own = intentRow(FA, "[\"产量\"]");
             when(intents.findByFactoryIdAndIntentCode(FA, "PRODUCTION_QUERY")).thenReturn(Optional.of(own));
+            when(expressions.learnExpression(FA, "PRODUCTION_QUERY", "今天 出货情况", 0.0,
+                    LearnedExpression.SourceType.KEYWORD_MATCH))
+                    .thenReturn(LearnedExpression.builder().proposalCount(1).build());
 
             int added = service.learnFromMatchedIntent("今天 出货情况", intentRow(null, "[]"), FA);
 
             assertThat(added).isPositive();
-            verify(intents).save(own);
-            assertThat(own.getKeywords()).contains("出货情况");
+            verify(intents, never()).save(any());
+            assertThat(own.getKeywords()).isEqualTo("[\"产量\"]");
             verify(intents, never()).findByIntentCodeAndIsActiveTrueAndDeletedAtIsNull(anyString());
         }
 

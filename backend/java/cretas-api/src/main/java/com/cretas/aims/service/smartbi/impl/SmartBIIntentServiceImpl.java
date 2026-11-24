@@ -233,6 +233,9 @@ public class SmartBIIntentServiceImpl implements SmartBIIntentService {
 
             int loadedCount = 0;
             for (AIIntentConfig config : smartBIConfigs) {
+                if (config.getFactoryId() != null) {
+                    continue;
+                }
                 try {
                     SmartBIIntent intent = SmartBIIntent.fromCode(config.getIntentCode());
                     if (intent == SmartBIIntent.UNKNOWN) {

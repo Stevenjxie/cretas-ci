@@ -105,7 +105,7 @@ class TrainingNamesAlwaysFilteredContractTest {
     final ExpressionLearningServiceImpl expressions = new ExpressionLearningServiceImpl(
             expressionRepo, samples, null, null, null, consent, filter);
     final ActiveLearningServiceImpl active = new ActiveLearningServiceImpl(
-            alSamples, null, null, null, null, null, null, null, null, consent, filter, null, null, null, null);
+            alSamples, null, null, null, null, null, null, null, null, consent, filter, null, null, null);
     final IntentScenGenerator generator = mock(IntentScenGenerator.class);
     KeywordLearningServiceImpl keywords;
     TrainingSampleHoldRejudger rejudger;
@@ -155,7 +155,7 @@ class TrainingNamesAlwaysFilteredContractTest {
         when(factoryConfig.getMaxKeywordsPerIntent(anyString())).thenReturn(50);
         when(factoryConfig.getLlmNewKeywordWeight(anyString())).thenReturn(BigDecimal.ONE);
         keywords = new KeywordLearningServiceImpl(intentConfigs, mock(KeywordEffectivenessService.class), factoryConfig,
-                new ObjectMapper(), consent, filter);
+                new ObjectMapper(), consent, filter, expressions);
         rejudger = new TrainingSampleHoldRejudger(holds, filter, expressions, active, Duration.ofDays(7),
                 Clock.fixed(Instant.parse("2026-11-04T08:00:00Z"), ZoneId.of("UTC")));
 

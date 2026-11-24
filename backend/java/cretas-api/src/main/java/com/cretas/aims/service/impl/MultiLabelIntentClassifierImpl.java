@@ -70,17 +70,17 @@ public class MultiLabelIntentClassifierImpl implements MultiLabelIntentClassifie
 
     /**
      * 意图向量缓存
-     * Key: intentCode
+     * Key: factory scope and intent code
      * Value: embedding vector
      */
-    private final Map<String, float[]> intentEmbeddingCache = new ConcurrentHashMap<>();
+    private final Map<IntentCacheKey, float[]> intentEmbeddingCache = new ConcurrentHashMap<>();
 
     /**
      * 意图描述文本缓存
-     * Key: intentCode
+     * Key: factory scope and intent code
      * Value: 构建的意图描述文本
      */
-    private final Map<String, String> intentDescriptionCache = new ConcurrentHashMap<>();
+    private final Map<IntentCacheKey, String> intentDescriptionCache = new ConcurrentHashMap<>();
 
     @PostConstruct
     public void init() {
@@ -213,9 +213,7 @@ public class MultiLabelIntentClassifierImpl implements MultiLabelIntentClassifie
     @Override
     public List<ScoredIntent> getAllIntentScores(String userInput, String factoryId) {
         // 获取所有启用的意图
-        List<AIIntentConfig> allIntents = factoryId != null
-                ? intentConfigRepository.findByFactoryIdOrPlatformLevel(factoryId)
-                : intentConfigRepository.findByIsActiveTrueAndDeletedAtIsNullOrderByPriorityDesc();
+        List<AIIntentConfig> allIntents = intentConfigRepository.findByFactoryIdOrPlatformLevel(factoryId);
 
         if (allIntents.isEmpty()) {
             log.warn("无可用意图配置: factoryId={}", factoryId);
@@ -286,7 +284,7 @@ public class MultiLabelIntentClassifierImpl implements MultiLabelIntentClassifie
      * 获取意图向量（带缓存）
      */
     private float[] getIntentEmbedding(AIIntentConfig intent) {
-        String cacheKey = intent.getIntentCode();
+        var cacheKey = new IntentCacheKey(intent.getFactoryId(), intent.getIntentCode());
 
         return intentEmbeddingCache.computeIfAbsent(cacheKey, k -> {
             String intentText = buildIntentText(intent);
@@ -416,12 +414,14 @@ public class MultiLabelIntentClassifierImpl implements MultiLabelIntentClassifie
      * 清除单个意图的缓存
      */
     public void clearCache(String intentCode) {
-        intentEmbeddingCache.remove(intentCode);
-        intentDescriptionCache.remove(intentCode);
+        intentEmbeddingCache.keySet().removeIf(key -> key.intentCode().equals(intentCode));
+        intentDescriptionCache.keySet().removeIf(key -> key.intentCode().equals(intentCode));
         log.debug("意图 {} 缓存已清除", intentCode);
     }
 
     // ==================== 内部类 ====================
+
+    private record IntentCacheKey(String factoryId, String intentCode) {}
 
     /**
      * 评分意图实现类

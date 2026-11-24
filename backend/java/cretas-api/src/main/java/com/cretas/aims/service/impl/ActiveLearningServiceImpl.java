@@ -1,6 +1,5 @@
 package com.cretas.aims.service.impl;
 
-import com.cretas.aims.config.IntentKnowledgeBase;
 import com.cretas.aims.entity.intent.IntentMatchRecord;
 import com.cretas.aims.entity.learning.*;
 import com.cretas.aims.repository.IntentMatchRecordRepository;
@@ -57,7 +56,6 @@ public class ActiveLearningServiceImpl implements ActiveLearningService {
     private final com.cretas.aims.service.consent.ProcessSecretSampleFilter processSecretSampleFilter;
     private final IntentMatchRecordRepository matchRecordRepository;
     private final ObjectMapper objectMapper;
-    private final IntentKnowledgeBase intentKnowledgeBase;
     private final ExpressionLearningService expressionLearningService;
 
     /** 挂起待重判的样本写这里 (必需: 没有它 HELD 的样本只能丢); 手工 new 出来的测试实例为 null。 */
@@ -559,7 +557,7 @@ public class ActiveLearningServiceImpl implements ActiveLearningService {
             return "factory learning rules (consent / process-secret / blocked content)";
         }
         if (namesAnyProtectedProduct(content)) {
-            return "content names a process-secret product (shared phrase table)";
+            return "content names a process-secret product";
         }
         return null;
     }
@@ -680,11 +678,7 @@ public class ActiveLearningServiceImpl implements ActiveLearningService {
 
         boolean applied = false;
 
-        // 新关键词 / 新说法会进 intentKnowledgeBase 的短语表 —— 那张表不分工厂, 所有工厂共用 —— 再按
-        // 建议所属工厂存成 MANUAL 说法。先判断再动短语表 (Steve 2026-10-29):
-        //   没有工厂的建议不应用 (不许以 MANUAL 身份写成全局, 也查不了授权);
-        //   本厂规则 (训练授权、本厂保密产品名、配方参数 / 客户 / 人名) 不过不应用;
-        //   提到任何一家工厂的保密产品名 (或判断不了) 不应用。
+        // 获批说法只写入建议所属工厂的表达表。
         if (type == LearningSuggestion.SuggestionType.NEW_KEYWORD
                 || type == LearningSuggestion.SuggestionType.NEW_EXPRESSION) {
             String reason = suggestionNotApplicable(suggestion.getFactoryId(), content);
@@ -695,12 +689,8 @@ public class ActiveLearningServiceImpl implements ActiveLearningService {
         }
 
         switch (type) {
-            case NEW_KEYWORD:
-                applied = applyNewKeyword(suggestion, intentCode, content);
-                break;
-
-            case NEW_EXPRESSION:
-                applied = applyNewExpression(suggestion, intentCode, content);
+            case NEW_KEYWORD, NEW_EXPRESSION:
+                applied = applyOwnFactoryExpression(suggestion);
                 break;
 
             case MERGE_INTENT:
@@ -752,89 +742,15 @@ public class ActiveLearningServiceImpl implements ActiveLearningService {
         }
     }
 
-    /**
-     * Apply a NEW_KEYWORD suggestion: add phrase mapping to IntentKnowledgeBase
-     */
-    private boolean applyNewKeyword(LearningSuggestion suggestion, String intentCode, String keyword) {
-        if (intentCode == null || keyword == null || keyword.trim().isEmpty()) {
-            log.warn("Cannot apply NEW_KEYWORD: intentCode or keyword is null/empty");
+    private boolean applyOwnFactoryExpression(LearningSuggestion suggestion) {
+        String intentCode = suggestion.getIntentCode();
+        String expression = suggestion.getContent();
+        if (intentCode == null || intentCode.isBlank() || expression == null || expression.isBlank()) {
             return false;
         }
-
-        try {
-            // Log the state before modification for audit/rollback purposes
-            Map<String, String> currentMapping = intentKnowledgeBase.getPhraseToIntentMapping();
-            String existingIntent = currentMapping.get(keyword.trim());
-            if (existingIntent != null) {
-                log.info("NEW_KEYWORD pre-apply state: keyword='{}' already mapped to '{}', will override to '{}'",
-                        keyword.trim(), existingIntent, intentCode);
-            } else {
-                log.info("NEW_KEYWORD pre-apply state: keyword='{}' is new, mapping to '{}'",
-                        keyword.trim(), intentCode);
-            }
-
-            // Add the phrase mapping (runtime in-memory update)
-            intentKnowledgeBase.addPhraseMapping(keyword.trim(), intentCode);
-
-            // Also learn as expression for persistence across restarts
-            expressionLearningService.learnExpression(
-                    suggestion.getFactoryId(),
-                    intentCode,
-                    keyword.trim(),
-                    0.85,
-                    LearnedExpression.SourceType.MANUAL
-            );
-
-            log.info("NEW_KEYWORD applied: keyword='{}' -> intent='{}' (factory={})",
-                    keyword.trim(), intentCode, suggestion.getFactoryId());
-            return true;
-
-        } catch (Exception e) {
-            log.error("Failed to apply NEW_KEYWORD suggestion {}: {}", suggestion.getId(), e.getMessage(), e);
-            return false;
-        }
-    }
-
-    /**
-     * Apply a NEW_EXPRESSION suggestion: add expression via ExpressionLearningService
-     */
-    private boolean applyNewExpression(LearningSuggestion suggestion, String intentCode, String expression) {
-        if (intentCode == null || expression == null || expression.trim().isEmpty()) {
-            log.warn("Cannot apply NEW_EXPRESSION: intentCode or expression is null/empty");
-            return false;
-        }
-
-        try {
-            // Log pre-apply state
-            log.info("NEW_EXPRESSION pre-apply state: expression='{}' will be added to intent '{}'",
-                    truncate(expression.trim(), 80), intentCode);
-
-            // Add to phrase mapping for immediate runtime matching
-            intentKnowledgeBase.addPhraseMapping(expression.trim(), intentCode);
-
-            // Persist via ExpressionLearningService for cross-restart durability
-            LearnedExpression learned = expressionLearningService.learnExpression(
-                    suggestion.getFactoryId(),
-                    intentCode,
-                    expression.trim(),
-                    0.85,
-                    LearnedExpression.SourceType.MANUAL
-            );
-
-            if (learned != null) {
-                log.info("NEW_EXPRESSION applied: expression='{}' -> intent='{}' (factory={}, id={})",
-                        truncate(expression.trim(), 50), intentCode,
-                        suggestion.getFactoryId(), learned.getId());
-            } else {
-                log.info("NEW_EXPRESSION: expression already existed, phrase mapping updated");
-            }
-
-            return true;
-
-        } catch (Exception e) {
-            log.error("Failed to apply NEW_EXPRESSION suggestion {}: {}", suggestion.getId(), e.getMessage(), e);
-            return false;
-        }
+        LearnedExpression learned = expressionLearningService.learnExpression(
+                suggestion.getFactoryId(), intentCode, expression, 0.85, LearnedExpression.SourceType.MANUAL);
+        return learned != null;
     }
 
     @Override

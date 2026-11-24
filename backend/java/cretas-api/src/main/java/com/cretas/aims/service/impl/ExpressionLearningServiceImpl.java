@@ -69,18 +69,6 @@ public class ExpressionLearningServiceImpl implements ExpressionLearningService 
 
     // ========== 飞轮 v2 常量 ==========
 
-    /**
-     * 分层阈值: confidence >= HIGH_CONF_THRESHOLD → 新行直接 active=true。
-     * 低于此值 (mid-conf zone 0.70-0.89) → staged (is_active=false)，等重提议激活。
-     */
-    static final double HIGH_CONF_THRESHOLD = 0.90;
-
-    /**
-     * 重提议 promote 阈值。
-     * dedup 命中同一 staged/dormant 行 {@value} 次后（含首次写入），自动激活。
-     */
-    static final int PROMOTE_THRESHOLD = 3;
-
     // ========== 表达学习 ==========
 
     @Override
@@ -106,11 +94,31 @@ public class ExpressionLearningServiceImpl implements ExpressionLearningService 
             return null;
         }
         String hash = LearnedExpression.computeHash(normalized);
+        boolean tenantApproval = sourceType == LearnedExpression.SourceType.MANUAL && !isGlobalFactory(factoryId);
+        if (tenantApproval && !isPromoteAllowedByGuard(intentCode, factoryId)) {
+            return null;
+        }
 
-        // 飞轮 v2: dedup 命中时，不只 skip — 追踪重提议并尝试 promote
+        // 去重后继续追踪待审表达的提议次数。
         Optional<LearnedExpression> existing = expressionRepository.findOneByHashAndFactory(hash, factoryId);
         if (existing.isPresent()) {
             LearnedExpression row = existing.get();
+            if (tenantApproval && !servable(row)) {
+                String previousIntent = row.getIntentCode();
+                row.setIntentCode(intentCode);
+                row.setSourceType(LearnedExpression.SourceType.MANUAL);
+                row.setConfidence(java.math.BigDecimal.valueOf(confidence));
+                row.setIsVerified(true);
+                row.setIsActive(true);
+                LearnedExpression reviewed = expressionRepository.save(row);
+                log.info("人工审核放行已有表达: factory={}, id={}, previousIntent={}, intent={}",
+                        factoryId, row.getId(), previousIntent, intentCode);
+                return reviewed;
+            }
+            if (tenantApproval) {
+                return Boolean.TRUE.equals(row.getIsActive()) && Objects.equals(row.getIntentCode(), intentCode)
+                        ? row : null;
+            }
             // 已经 active 的行无需处理
             if (Boolean.TRUE.equals(row.getIsActive())) {
                 log.debug("表达已存在且活跃，跳过: factory={}, intent={}, expr={}",
@@ -118,11 +126,10 @@ public class ExpressionLearningServiceImpl implements ExpressionLearningService 
                 return null;
             }
             // staged (false) 或 dormant (null): 追踪重提议
-            return incrementProposalAndMaybePromote(row, intentCode, confidence, factoryId);
+            return recordRepeatedProposal(row);
         }
 
-        // 飞轮 v2 分层写入: confidence >= 0.90 → active; 0.70-0.89 → staged
-        boolean shouldBeActive = confidence >= HIGH_CONF_THRESHOLD;
+        boolean shouldBeActive = sourceType == LearnedExpression.SourceType.MANUAL;
 
         LearnedExpression entity = LearnedExpression.builder()
                 .factoryId(factoryId)
@@ -132,7 +139,7 @@ public class ExpressionLearningServiceImpl implements ExpressionLearningService 
                 .sourceType(sourceType)
                 .confidence(java.math.BigDecimal.valueOf(confidence))
                 .hitCount(0)
-                .isVerified(false)
+                .isVerified(tenantApproval)
                 .isActive(shouldBeActive)
                 .proposalCount(1)
                 .lastProposedAt(LocalDateTime.now())
@@ -217,55 +224,14 @@ public class ExpressionLearningServiceImpl implements ExpressionLearningService 
         return LearningContentRules.servable(e);
     }
 
-    /**
-     * 飞轮 v2 重提议 promote 逻辑。
-     *
-     * <p>当 dedup 命中一个 staged (is_active=false) 或 dormant (is_active=null) 行时：
-     * <ol>
-     *   <li>递增 proposal_count，更新 last_proposed_at。</li>
-     *   <li>若 proposal_count >= {@link #PROMOTE_THRESHOLD} AND confidence >= 0.70 → promote (is_active=true)。</li>
-     *   <li>返回更新后的行（activate 时返回含 is_active=true；否则返回仍 staged 的行）。</li>
-     * </ol>
-     *
-     * <p>含义：LLM 跨 session 反复提议同一映射 → 一致同意 → 激活；仅提议一次的映射保持 dormant 安全。
-     *
-     * @param existing   已存在的 staged/dormant 行
-     * @param intentCode 本次提议的意图（用于日志；行的 intentCode 不变以保持幂等）
-     * @param confidence 本次提议的置信度
-     * @param factoryId  工厂 ID（用于日志）
-     * @return 更新后的实体（已 save）
-     */
-    @Transactional
-    LearnedExpression incrementProposalAndMaybePromote(
-            LearnedExpression existing,
-            String intentCode,
-            double confidence,
-            String factoryId) {
+    /** 重提议只更新计数，表达由显式审核放行。 */
+    LearnedExpression recordRepeatedProposal(LearnedExpression existing) {
         int newCount = (existing.getProposalCount() == null ? 1 : existing.getProposalCount()) + 1;
         existing.setProposalCount(newCount);
         existing.setLastProposedAt(LocalDateTime.now());
 
-        boolean canPromote = newCount >= PROMOTE_THRESHOLD && confidence >= 0.70
-                && isPromoteAllowedByGuard(existing.getIntentCode(), factoryId);
-        if (canPromote) {
-            existing.setIsActive(true);
-            log.info("飞轮 v2 promote: factory={}, intent={}, expr={}, proposalCount={}, confidence={}",
-                    factoryId, existing.getIntentCode(),
-                    truncate(existing.getExpression(), 50), newCount, confidence);
-            // 更新内存 embedding 缓存
-            if (existing.hasEmbedding() && embeddingCacheService != null) {
-                try {
-                    embeddingCacheService.cacheExpression(existing);
-                } catch (Exception e) {
-                    log.warn("promote 后缓存 embedding 失败: {}", e.getMessage());
-                }
-            }
-        } else {
-            log.debug("飞轮 v2 重提议 (未达阈值): factory={}, intent={}, proposalCount={}/{}, expr={}",
-                    factoryId, intentCode, newCount, PROMOTE_THRESHOLD,
-                    truncate(existing.getExpression(), 50));
-        }
-
+        log.debug("表达重提议待审: factory={}, intent={}, proposalCount={}",
+                existing.getFactoryId(), existing.getIntentCode(), newCount);
         return expressionRepository.save(existing);
     }
 
@@ -360,11 +326,6 @@ public class ExpressionLearningServiceImpl implements ExpressionLearningService 
 
     // ========== 表达匹配 ==========
 
-    /**
-     * 95% 相似度阈值 - 用于模糊精确匹配
-     */
-    private static final double FUZZY_EXACT_THRESHOLD = 0.95;
-
     @Override
     @Transactional(readOnly = true)
     public Optional<ExpressionMatchResult> matchExactExpression(String factoryId, String input) {
@@ -378,6 +339,8 @@ public class ExpressionLearningServiceImpl implements ExpressionLearningService 
         // Step 1: 尝试 SHA256 哈希精确匹配 (O(1))
         List<LearnedExpression> matches = expressionRepository.findByExpressionHash(hash, factoryId).stream()
                 .filter(ExpressionLearningServiceImpl::servable)
+                .filter(row -> row.getExpression() != null
+                        && normalized.equals(row.getExpression().toLowerCase().trim()))
                 .collect(Collectors.toList());
         if (!matches.isEmpty()) {
             // 优先返回工厂特定的匹配，其次是全局匹配
@@ -395,69 +358,6 @@ public class ExpressionLearningServiceImpl implements ExpressionLearningService 
             );
 
             log.debug("精确表达匹配成功: input={}, intent={}", truncate(normalized, 50), best.getIntentCode());
-            return Optional.of(result);
-        }
-
-        // Step 2: 哈希不匹配时，尝试 95% 相似度模糊匹配
-        return matchFuzzyExact(factoryId, normalized);
-    }
-
-    /**
-     * 95% 相似度模糊匹配
-     * 当哈希精确匹配失败时，使用 Levenshtein 编辑距离计算相似度
-     * 相似度公式: 1 - (编辑距离 / max(len1, len2))
-     * 阈值: 95%
-     *
-     * @param factoryId 工厂ID
-     * @param normalizedInput 已标准化的输入
-     * @return 匹配结果
-     */
-    private Optional<ExpressionMatchResult> matchFuzzyExact(String factoryId, String normalizedInput) {
-        // 获取工厂的所有活跃表达
-        List<LearnedExpression> allExpressions = expressionRepository.findActiveByFactory(factoryId);
-
-        if (allExpressions.isEmpty()) {
-            return Optional.empty();
-        }
-
-        LearnedExpression bestMatch = null;
-        double bestSimilarity = 0.0;
-
-        for (LearnedExpression expr : allExpressions) {
-            if (!servable(expr)) {
-                continue;
-            }
-            String candidateExpr = expr.getExpression();
-            if (candidateExpr == null || candidateExpr.isEmpty()) {
-                continue;
-            }
-
-            double similarity = calculateSimilarity(normalizedInput, candidateExpr.toLowerCase().trim());
-
-            if (similarity >= FUZZY_EXACT_THRESHOLD && similarity > bestSimilarity) {
-                bestSimilarity = similarity;
-                bestMatch = expr;
-            }
-        }
-
-        if (bestMatch != null) {
-            // 记录命中（异步更新）
-            recordHitAsync(bestMatch.getId());
-
-            ExpressionMatchResult result = new ExpressionMatchResult(
-                    bestMatch.getId(),
-                    bestMatch.getIntentCode(),
-                    bestMatch.getExpression(),
-                    bestSimilarity, // 相似度作为置信度
-                    "FUZZY_EXACT"   // 标记为模糊精确匹配
-            );
-
-            log.info("模糊精确匹配成功: input={}, matched={}, similarity={}%, intent={}",
-                    truncate(normalizedInput, 50),
-                    truncate(bestMatch.getExpression(), 50),
-                    String.format("%.2f", bestSimilarity * 100),
-                    bestMatch.getIntentCode());
-
             return Optional.of(result);
         }
 
@@ -554,6 +454,14 @@ public class ExpressionLearningServiceImpl implements ExpressionLearningService 
     @Transactional
     public boolean verifyExpression(String expressionId, boolean isCorrect) {
         if (isCorrect) {
+            LearnedExpression expression = expressionRepository.findById(expressionId).orElse(null);
+            if (expression == null || LearningContentRules.systemLearnedGlobal(expression)) {
+                return false;
+            }
+            if ((!Boolean.TRUE.equals(expression.getIsActive()) || !Boolean.TRUE.equals(expression.getIsVerified()))
+                    && !isPromoteAllowedByGuard(expression.getIntentCode(), expression.getFactoryId())) {
+                return false;
+            }
             int updated = expressionRepository.markAsVerified(expressionId, LocalDateTime.now());
             log.info("表达已验证: id={}", expressionId);
             return updated > 0;
@@ -803,7 +711,7 @@ public class ExpressionLearningServiceImpl implements ExpressionLearningService 
         List<LearnedExpression> expressions = expressionRepository.findActiveByFactory(factoryId);
         stats.setTotalExpressions(expressions.size());
         stats.setActiveExpressions(expressions.stream().filter(LearnedExpression::getIsActive).count());
-        stats.setVerifiedExpressions(expressions.stream().filter(LearnedExpression::getIsVerified).count());
+        stats.setVerifiedExpressions(expressions.stream().filter(e -> Boolean.TRUE.equals(e.getIsVerified())).count());
 
         // 按来源统计
         Map<String, Long> bySource = expressionRepository.countBySourceType(factoryId).stream()

@@ -113,7 +113,7 @@ class TrainingSampleHoldContractTest {
                 null, samples, null, null, null, consent, lists.filter);
         final ActiveLearningServiceImpl active = new ActiveLearningServiceImpl(
                 alSamples, null, null, null, null, null, null, null, null,
-                consent, lists.filter, null, null, null, null);
+                consent, lists.filter, null, null, null);
 
         @BeforeEach
         void wire() {

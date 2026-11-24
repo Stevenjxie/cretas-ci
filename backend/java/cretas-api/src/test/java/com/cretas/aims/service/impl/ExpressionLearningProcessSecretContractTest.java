@@ -164,6 +164,7 @@ class ExpressionLearningProcessSecretContractTest {
                 SECRET.toLowerCase() + "今天做了多少");
         LearnedExpression manualGlobal = row("g2", null, LearnedExpression.SourceType.MANUAL, "今天做了多少");
         LearnedExpression own = row("b1", FB, LearnedExpression.SourceType.LLM_FALLBACK, "b厂自己的说法");
+        own.setIsVerified(true);
         when(repo.findByIntentCode("PRODUCTION_QUERY", FB)).thenReturn(List.of(legacyLearned, manualGlobal, own));
         when(repo.findByExpressionHash(anyString(), eq(FB))).thenReturn(List.of(legacyLearned));
         when(repo.findActiveByFactory(FB)).thenReturn(List.of(legacyLearned));

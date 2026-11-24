@@ -31,8 +31,7 @@ logger = logging.getLogger(__name__)
 
 # Reads recent high-confidence matches. SQL aliases preserve original loop body.
 READ_SQL = """
-SELECT user_input AS query, matched_intent_code AS intent_code, factory_id,
-       confidence_score AS confidence
+SELECT user_input AS query, matched_intent_code AS intent_code, factory_id
 FROM intent_match_records
 WHERE confidence_score >= $1
   AND created_at > NOW() - INTERVAL '1 hour'
@@ -46,16 +45,18 @@ WHERE confidence_score >= $1
 INSERT_SQL = """
 INSERT INTO ai_learned_expressions(
     id, intent_code, expression, expression_hash, source_type,
-    embedding_vec, factory_id, is_active, created_at, updated_at
+    embedding_vec, factory_id, is_active, is_verified, created_at, updated_at
 )
-VALUES(gen_random_uuid()::text, $1, $2, $3, 'SEMANTIC_HIGH',
-       $4::vector, $5, $6, NOW(), NOW())
+VALUES(gen_random_uuid()::text, $1, $2, $3, $6,
+       $4::vector, $5, false, false, NOW(), NOW())
 ON CONFLICT (expression_hash, factory_id) DO NOTHING
 """
 
-
-# Java ExpressionLearningServiceImpl.HIGH_CONF_THRESHOLD: 置信度 >= 0.90 直接激活, 低于的先挂起 (staged)。
-HIGH_CONF_THRESHOLD = 0.90
+FILL_VECTOR_SQL = """
+UPDATE ai_learned_expressions
+SET embedding_vec = $1::vector, updated_at = NOW()
+WHERE expression_hash = $2 AND factory_id = $3 AND embedding_vec IS NULL
+"""
 
 
 def normalize_expression(expression: str) -> str:
@@ -67,6 +68,18 @@ def _compute_expression_hash(expression: str) -> str:
     """SHA256 hex digest of the normalized expression —— 与 Java ``LearnedExpression.computeHash`` 相同
     (先 toLowerCase().trim() 再算), 两边写同一句说法时去重键一致 (复审 L6, 2026-10-29)。"""
     return hashlib.sha256(normalize_expression(expression).encode("utf-8")).hexdigest()
+
+
+async def stage_expression(conn, *, query: str, intent_code: str, factory_id: str,
+                           source: str, vector: str | None = None) -> bool:
+    expression_hash = _compute_expression_hash(query)
+    inserted = await conn.execute(
+        INSERT_SQL, intent_code, normalize_expression(query),
+        expression_hash, vector, factory_id, source,
+    ) == "INSERT 0 1"
+    if not inserted and vector is not None:
+        await conn.execute(FILL_VECTOR_SQL, vector, expression_hash, factory_id)
+    return inserted
 
 
 class ExpressionLearner:
@@ -110,18 +123,14 @@ class ExpressionLearner:
                         logger.warning("ExpressionLearner: embedding failed for %r, skipping",
                                        row["query"][:50])
                         continue
-                    expression = normalize_expression(row["query"])
-                    expr_hash = _compute_expression_hash(row["query"])
-                    vec_text = vec_to_pgvector_text(vec)
-                    # 激活规则与 Java 分层写入一致: >= 0.90 激活, 否则挂起等重提议 (复审 L6)
-                    confidence = row.get("confidence")
-                    active = confidence is not None and float(confidence) >= HIGH_CONF_THRESHOLD
-                    await conn.execute(
-                        INSERT_SQL,
-                        row["intent_code"], expression, expr_hash,
-                        vec_text, row["factory_id"], active,
-                    )
-                    count += 1
+                    if await stage_expression(
+                        conn, query=row["query"], intent_code=row["intent_code"],
+                        factory_id=row["factory_id"], source="SEMANTIC_HIGH",
+                        vector=vec_to_pgvector_text(vec),
+                    ):
+                        count += 1
         except Exception:
             logger.exception("ExpressionLearner failed")
+        if count:
+            logger.info("ExpressionLearner: inserted %d pending expressions", count)
         return count

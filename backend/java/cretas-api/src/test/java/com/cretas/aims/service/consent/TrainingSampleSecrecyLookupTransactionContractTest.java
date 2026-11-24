@@ -122,7 +122,7 @@ class TrainingSampleSecrecyLookupTransactionContractTest {
                                                         ProcessSecretSampleFilter filter) {
             ActiveLearningServiceImpl s = new ActiveLearningServiceImpl(
                     samples, null, null, null, null, null, null, null, null,
-                    consent, filter, null, null, null, null);
+                    consent, filter, null, null, null);
             ReflectionTestUtils.setField(s, "confidenceThreshold", new BigDecimal("0.7"));
             return s;
         }

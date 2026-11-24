@@ -757,7 +757,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/DecisionAudit
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/DeviceManagementServiceImplTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/EquipmentServiceImplCreateTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/FactorySettingsCameraSwitchPersistenceTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/FlywheelTieringV2Test.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/GrpcEmbeddingClientTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/IntentEmbeddingCacheServiceImplWarmupTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/IntentExecutorStreamIT.java

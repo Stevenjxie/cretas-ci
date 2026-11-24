@@ -349,14 +349,14 @@ class FactorySecrecySwitchJpaContractTest {
         assertThat(expressions.learnExpressions("*", "PRODUCTION_QUERY", java.util.List.of("SW乙厂秘制酱产量", "今天产量"),
                 1.0, com.cretas.aims.entity.learning.LearnedExpression.SourceType.MANUAL))
                 .as("全局人工说法: 提到 G 的保密名的不写").isEqualTo(1);
-        // 共享短语表 (学习建议) 同样不看开关: F 的建议提到 G 的保密名 → 不能应用
+        // 学习建议同样不看开关: F 的建议提到 G 的保密名 → 不能应用
         com.cretas.aims.service.impl.ActiveLearningServiceImpl active = org.mockito.Mockito.mock(
                 com.cretas.aims.service.impl.ActiveLearningServiceImpl.class, org.mockito.Mockito.CALLS_REAL_METHODS);
         org.springframework.test.util.ReflectionTestUtils.setField(active, "processSecretSampleFilter", inTx());
         org.springframework.test.util.ReflectionTestUtils.setField(active, "trainingConsentService", storableConsent());
         String refused = org.springframework.test.util.ReflectionTestUtils.invokeMethod(active, "suggestionNotApplicable",
                 F, "SW乙厂秘制酱怎么卖");
-        assertThat(refused).as("共享短语建议").contains("shared phrase table");
+        assertThat(refused).as("共享短语建议").contains("process-secret product");
         assertThat((String) org.springframework.test.util.ReflectionTestUtils.invokeMethod(active, "suggestionNotApplicable",
                 F, "今天卖了多少")).as("对照: 无关的建议照常").isNull();
     }

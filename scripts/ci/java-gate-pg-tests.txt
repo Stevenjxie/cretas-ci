@@ -181,3 +181,4 @@ CustomerDeletionPostgresRepositoryQueryValidationTest
 # RECALL-R2-KEEP-FROZEN: recall and feed restoration. Stocktake, settlement and sample restoration use their entries above.
 FactoryRecallLineageWritePostgresContractTest
 FinishedGoodsRecallScopePostgresContractTest
+LearnedExpressionReviewRepositoryQueryValidationTest

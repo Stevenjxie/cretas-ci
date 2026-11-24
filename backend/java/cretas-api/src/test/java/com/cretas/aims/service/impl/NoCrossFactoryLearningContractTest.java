@@ -56,7 +56,7 @@ class NoCrossFactoryLearningContractTest {
         when(filter.checkTrainingSample(anyString(), anyString(), org.mockito.ArgumentMatchers.any(String[].class)))
                 .thenReturn(com.cretas.aims.service.consent.ProcessSecretSampleFilter.SampleVerdict.CLEAR);
         return new KeywordLearningServiceImpl(intents, mock(KeywordEffectivenessService.class), factoryConfig,
-                new com.fasterxml.jackson.databind.ObjectMapper(), consent, filter);
+                new com.fasterxml.jackson.databind.ObjectMapper(), consent, filter, null);
     }
 
     @Test
@@ -67,7 +67,8 @@ class NoCrossFactoryLearningContractTest {
         when(intents.findByIntentCodeAndIsActiveTrueAndDeletedAtIsNull("PRODUCTION_QUERY")).thenReturn(java.util.Optional.of(platform));
         when(intents.findByFactoryIdAndIntentCode("F001", "PRODUCTION_QUERY")).thenReturn(java.util.Optional.of(own));
 
-        int added = keywordLearning(intents).addKeywordsToIntent("F001", "PRODUCTION_QUERY", List.of("今天出货情况"));
+        int added = keywordLearning(intents).addKeywordsToIntent("F001", "PRODUCTION_QUERY", List.of("今天出货情况"),
+                com.cretas.aims.service.KeywordLearningService.LearnSource.MANUAL_ADD);
 
         assertThat(added).isEqualTo(1);                                    // 一定发生: 真的写了
         assertThat(own.getKeywords()).contains("今天出货情况");
@@ -143,6 +144,8 @@ class NoCrossFactoryLearningContractTest {
         AIIntentConfigRepository intents = mock(AIIntentConfigRepository.class);
         when(embedding.isAvailable()).thenReturn(true);
         when(intents.findAllEnabled()).thenReturn(List.of());
+        LearnedExpression own = expression("own", "F006", LearnedExpression.SourceType.LLM_FALLBACK);
+        own.setIsVerified(true);
         when(repo.findByIsActiveTrue()).thenReturn(List.of(
                 expression("manual", "*", LearnedExpression.SourceType.MANUAL),
                 // 复审 L3: 空白工厂字段同样是全局 (以前落在 " " 键下, 既不全局也不属于任何工厂)
@@ -150,7 +153,8 @@ class NoCrossFactoryLearningContractTest {
                 expression("learned-blank", "", LearnedExpression.SourceType.SEMANTIC_HIGH),
                 expression("learned-star", "*", LearnedExpression.SourceType.LLM_FALLBACK),
                 expression("learned-null", null, LearnedExpression.SourceType.USER_FEEDBACK),
-                expression("own", "F006", LearnedExpression.SourceType.LLM_FALLBACK)));
+                expression("own-pending", "F006", LearnedExpression.SourceType.LLM_FALLBACK),
+                own));
         when(embedding.encodeBatch(any())).thenReturn(List.of());
         IntentEmbeddingCacheServiceImpl service = new IntentEmbeddingCacheServiceImpl(intents,
                 mock(com.cretas.aims.repository.SemanticCacheConfigRepository.class), embedding, repo,
@@ -217,54 +221,50 @@ class NoCrossFactoryLearningContractTest {
     }
 
     @Test
-    void suggestionNamingAProtectedProductIsNotAddedToTheSharedPhraseTable() {
+    void suggestionNamingAProtectedProductIsNotPublished() {
         com.cretas.aims.service.consent.ProcessSecretSampleFilter filter =
                 mock(com.cretas.aims.service.consent.ProcessSecretSampleFilter.class);
         when(filter.checkSharedContent(anyString(), org.mockito.ArgumentMatchers.any(String[].class)))
                 .thenAnswer(inv -> ((String) inv.getArgument(1)).contains("秘制酱牛肉")
                         ? com.cretas.aims.service.consent.ProcessSecretSampleFilter.SampleVerdict.PROTECTED : com.cretas.aims.service.consent.ProcessSecretSampleFilter.SampleVerdict.CLEAR);
         when(filter.checkTrainingSample(anyString(), anyString(), org.mockito.ArgumentMatchers.any(String[].class)))
-                .thenReturn(com.cretas.aims.service.consent.ProcessSecretSampleFilter.SampleVerdict.CLEAR);   // 本厂名单放行, 证明是全局 (共用短语表) 那道拦下的
+                .thenReturn(com.cretas.aims.service.consent.ProcessSecretSampleFilter.SampleVerdict.CLEAR);
         ActiveLearningServiceImpl service = activeLearning(filter);
         com.cretas.aims.repository.learning.LearningSuggestionRepository suggestions =
                 mock(com.cretas.aims.repository.learning.LearningSuggestionRepository.class);
-        com.cretas.aims.config.IntentKnowledgeBase phrases = mock(com.cretas.aims.config.IntentKnowledgeBase.class);
         com.cretas.aims.service.ExpressionLearningService expressions =
                 mock(com.cretas.aims.service.ExpressionLearningService.class);
         ReflectionTestUtils.setField(service, "suggestionRepository", suggestions);
         ReflectionTestUtils.setField(service, "adoptionRepository", mock(CrossFactoryKnowledgeAdoptionRepository.class));
-        ReflectionTestUtils.setField(service, "intentKnowledgeBase", phrases);
         ReflectionTestUtils.setField(service, "expressionLearningService", expressions);
-        when(phrases.getPhraseToIntentMapping()).thenReturn(Map.of());
+        when(expressions.learnExpression("F006", "PRODUCTION_QUERY", "今天做了多少", 0.85,
+                LearnedExpression.SourceType.MANUAL)).thenReturn(new LearnedExpression());
         when(suggestions.findById(1L)).thenReturn(java.util.Optional.of(suggestion("秘制酱牛肉今天做了多少")));
         when(suggestions.findById(2L)).thenReturn(java.util.Optional.of(suggestion("今天做了多少")));
 
         service.applySuggestion(1L, "reviewer");
-        verify(phrases, never()).addPhraseMapping(anyString(), anyString());
         verifyNoInteractions(expressions);
 
         // 阴性对照: 不提保密产品的建议照常应用
         service.applySuggestion(2L, "reviewer");
-        verify(phrases).addPhraseMapping("今天做了多少", "PRODUCTION_QUERY");
+        verify(expressions).learnExpression("F006", "PRODUCTION_QUERY", "今天做了多少", 0.85,
+                LearnedExpression.SourceType.MANUAL);
     }
 
     /**
-     * 复审 M3 (2026-10-29): 先过完整的本厂学习规则再动共用短语表 —— 撤回训练的工厂、没有工厂的建议、
-     * 带客户名 / 配方参数的建议都不应用 (以前先 addPhraseMapping, 再无视 learnExpression 的结果)。
+     * 撤回训练、没有工厂或触发本厂隐私规则的建议不得应用。
      */
     @Test
-    void suggestionsFailingTheFactoryLearningRulesNeverReachThePhraseTable() {
+    void suggestionsFailingTheFactoryLearningRulesNeverReachTheExpressionStore() {
         com.cretas.aims.service.consent.ProcessSecretSampleFilter filter =
                 mock(com.cretas.aims.service.consent.ProcessSecretSampleFilter.class);
         ActiveLearningServiceImpl service = activeLearning(filter);
         com.cretas.aims.repository.learning.LearningSuggestionRepository suggestions =
                 mock(com.cretas.aims.repository.learning.LearningSuggestionRepository.class);
-        com.cretas.aims.config.IntentKnowledgeBase phrases = mock(com.cretas.aims.config.IntentKnowledgeBase.class);
         com.cretas.aims.service.ExpressionLearningService expressions =
                 mock(com.cretas.aims.service.ExpressionLearningService.class);
         ReflectionTestUtils.setField(service, "suggestionRepository", suggestions);
         ReflectionTestUtils.setField(service, "adoptionRepository", mock(CrossFactoryKnowledgeAdoptionRepository.class));
-        ReflectionTestUtils.setField(service, "intentKnowledgeBase", phrases);
         ReflectionTestUtils.setField(service, "expressionLearningService", expressions);
         when(suggestions.findById(1L)).thenReturn(java.util.Optional.of(suggestion("F_GONE", "今天做了多少")));
         when(suggestions.findById(2L)).thenReturn(java.util.Optional.of(suggestion(null, "今天做了多少")));
@@ -274,7 +274,6 @@ class NoCrossFactoryLearningContractTest {
         service.applySuggestion(2L, "reviewer");
         service.applySuggestion(3L, "reviewer");
 
-        verify(phrases, never()).addPhraseMapping(anyString(), anyString());
         verifyNoInteractions(expressions);
         verify(suggestions, never()).applySuggestion(any(), any(), any(), any());
     }

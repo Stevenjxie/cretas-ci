@@ -56,7 +56,6 @@ public class RAGRetrievalServiceImpl implements RAGRetrievalService {
     /**
      * 高置信度阈值 (用于直接匹配)
      */
-    private static final double HIGH_CONFIDENCE_THRESHOLD = 0.90;
 
     public RAGRetrievalServiceImpl(
             IntentMatchRecordRepository matchRecordRepository,
@@ -107,7 +106,7 @@ public class RAGRetrievalServiceImpl implements RAGRetrievalService {
             List<RAGCandidate> expressionCandidates = retrieveFromExpressions(factoryId, inputEmbedding, minSimilarity);
             candidates.addAll(expressionCandidates);
 
-            // 3. 从 IntentMatchRecord 检索 (高置信度 + 用户确认的记录)
+            // 3. 从 IntentMatchRecord 检索已确认记录
             List<RAGCandidate> recordCandidates = retrieveFromMatchRecords(factoryId, inputEmbedding, minSimilarity);
             candidates.addAll(recordCandidates);
 
@@ -350,16 +349,19 @@ public class RAGRetrievalServiceImpl implements RAGRetrievalService {
      * 从 IntentMatchRecord 检索相似案例
      */
     private List<RAGCandidate> retrieveFromMatchRecords(String factoryId, float[] inputEmbedding, double minSimilarity) {
+        if (com.cretas.aims.service.consent.LearningContentRules.isGlobalFactory(factoryId)) {
+            return Collections.emptyList();
+        }
         List<RAGCandidate> candidates = new ArrayList<>();
 
-        // 查询最近 30 天的高置信度或用户确认记录
+        // 查询最近 30 天的用户确认记录
         LocalDateTime startDate = LocalDateTime.now().minusDays(DEFAULT_HISTORY_DAYS);
 
         // 获取用户确认的记录 (这些是最可靠的)
         List<IntentMatchRecord> confirmedRecords = matchRecordRepository
                 .findByFactoryIdAndCreatedAtBetween(factoryId, startDate, LocalDateTime.now())
                 .stream()
-                .filter(r -> Boolean.TRUE.equals(r.getUserConfirmed()) && r.getMatchedIntentCode() != null)
+                .filter(r -> com.cretas.aims.service.consent.LearningContentRules.confirmedMatchForFactory(r, factoryId))
                 .limit(100) // 限制数量
                 .collect(Collectors.toList());
 
@@ -381,38 +383,6 @@ public class RAGRetrievalServiceImpl implements RAGRetrievalService {
                         confValue,
                         similarity,
                         true
-                ));
-            }
-        }
-
-        // 获取高置信度记录 (未经用户确认但置信度高)
-        List<IntentMatchRecord> highConfRecords = matchRecordRepository
-                .findByFactoryIdAndCreatedAtBetween(factoryId, startDate, LocalDateTime.now())
-                .stream()
-                .filter(r -> r.getMatchedIntentCode() != null
-                        && r.getConfidenceScore() != null
-                        && r.getConfidenceScore().doubleValue() >= HIGH_CONFIDENCE_THRESHOLD
-                        && r.getUserConfirmed() == null) // 未确认但高置信度
-                .limit(50)
-                .collect(Collectors.toList());
-
-        for (IntentMatchRecord record : highConfRecords) {
-            String recordInput = record.getUserInput();
-            if (recordInput == null || recordInput.isEmpty()) continue;
-
-            float[] recordEmbedding = requestScopedCache.getOrCompute(recordInput);
-            double similarity = VectorUtils.cosineSimilarity(inputEmbedding, recordEmbedding);
-
-            if (similarity >= minSimilarity) {
-                BigDecimal confidence = record.getConfidenceScore();
-                double confValue = confidence != null ? confidence.doubleValue() : similarity;
-
-                candidates.add(RAGCandidateDTO.fromMatchRecord(
-                        recordInput,
-                        record.getMatchedIntentCode(),
-                        confValue,
-                        similarity,
-                        false
                 ));
             }
         }

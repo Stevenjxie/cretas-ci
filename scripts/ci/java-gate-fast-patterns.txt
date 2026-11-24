@@ -1,6 +1,7 @@
 # java-gate-pr.yml fast-contracts 的类名模式 (surefire 通配), 一行一个。分片脚本 scripts/ci/shard-tests.py 读它。
 # 新增闸类: 命名命中某个模式, 或在这里加一行 —— ⛔ 不要把模式写回 workflow。
 *ContractTest
+FlywheelTieringV2Test
 *ContractsTest
 *RepositoryQueryValidationTest
 FlywayVersionUniquenessTest
