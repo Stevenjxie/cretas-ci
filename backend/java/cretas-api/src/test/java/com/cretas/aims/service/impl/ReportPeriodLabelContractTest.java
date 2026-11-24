@@ -1,9 +1,11 @@
 package com.cretas.aims.service.impl;
 
+import com.cretas.aims.dto.ai.IntentExecuteResponse;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDate;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -13,6 +15,18 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @DisplayName("报表标题: 过去的一段不叫「本月」")
 class ReportPeriodLabelContractTest {
+
+    @Test
+    void productionReportLabelsTheAppliedDatesEvenWhenAnOldPeriodIsSupplied() {
+        LocalDate today = LocalDate.now();
+        LocalDate start = today.minusMonths(1);
+        var reply = IntentExecuteResponse.builder().intentCode("REPORT_PRODUCTION")
+                .intentCategory("REPORT").resultData(Map.of("period", "week", "startDate", start.toString(),
+                        "endDate", today.toString(), "data", Map.of("totalOutput", 527))).build();
+
+        assertThat(new ResultFormatterServiceImpl().format(reply))
+                .contains(start + " ~ " + today, "527").doesNotContain("本周");
+    }
 
     @Test
     @DisplayName("上个月 (窗口在今天之前结束) → 只写日期, 不写「本月」")

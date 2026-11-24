@@ -1,11 +1,14 @@
 package com.cretas.aims.ai.tool.impl.report;
 
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
+import com.cretas.aims.ai.tool.impl.production.ProductionReadWindow;
 import com.cretas.aims.service.ReportService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -26,6 +29,10 @@ public class ReportProductionTool extends AbstractBusinessTool {
 
     @Autowired
     private ReportService reportService;
+
+    @Autowired
+    @Qualifier("productionReadClock")
+    private Clock clock;
 
     @Override
     public String getToolName() {
@@ -95,7 +102,8 @@ public class ReportProductionTool extends AbstractBusinessTool {
         String productionLineId = getString(params, "productionLineId");
 
         // 计算日期范围
-        LocalDate[] dateRange = calculateDateRange(period, startDateStr, endDateStr);
+        LocalDate today = ProductionReadWindow.today(clock);
+        LocalDate[] dateRange = calculateDateRange(period, startDateStr, endDateStr, today);
         LocalDate startDate = dateRange[0];
         LocalDate endDate = dateRange[1];
 
@@ -108,7 +116,7 @@ public class ReportProductionTool extends AbstractBusinessTool {
         result.put("period", period);
         result.put("startDate", startDate.format(DateTimeFormatter.ISO_DATE));
         result.put("endDate", endDate.format(DateTimeFormatter.ISO_DATE));
-        result.put("generatedAt", LocalDate.now().format(DateTimeFormatter.ISO_DATE));
+        result.put("generatedAt", today.format(DateTimeFormatter.ISO_DATE));
         result.put("data", productionData);
 
         // 添加查询条件摘要
@@ -127,9 +135,9 @@ public class ReportProductionTool extends AbstractBusinessTool {
     /**
      * 根据period参数计算日期范围
      */
-    private LocalDate[] calculateDateRange(String period, String startDateStr, String endDateStr) {
+    private LocalDate[] calculateDateRange(String period, String startDateStr, String endDateStr, LocalDate today) {
         LocalDate startDate;
-        LocalDate endDate = LocalDate.now();
+        LocalDate endDate = today;
 
         // 如果指定了日期范围，优先使用
         if (startDateStr != null && endDateStr != null) {
@@ -138,22 +146,22 @@ public class ReportProductionTool extends AbstractBusinessTool {
         } else {
             switch (period) {
                 case "today":
-                    startDate = LocalDate.now();
+                    startDate = today;
                     break;
                 case "week":
-                    startDate = LocalDate.now().minusWeeks(1);
+                    startDate = today.minusWeeks(1);
                     break;
                 case "month":
-                    startDate = LocalDate.now().minusMonths(1);
+                    startDate = today.minusMonths(1);
                     break;
                 case "quarter":
-                    startDate = LocalDate.now().minusMonths(3);
+                    startDate = today.minusMonths(3);
                     break;
                 case "year":
-                    startDate = LocalDate.now().minusYears(1);
+                    startDate = today.minusYears(1);
                     break;
                 default:
-                    startDate = LocalDate.now().minusWeeks(1);
+                    startDate = today.minusWeeks(1);
             }
         }
 

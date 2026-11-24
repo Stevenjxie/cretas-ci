@@ -1837,6 +1837,18 @@
       "route_type": "TOOL"
     },
     {
+      "intent_code": "PRODUCTION_BATCH_COUNT_QUERY",
+      "intent_name": "生产批次数",
+      "intent_category": "QUERY",
+      "description": "按创建日期统计批次数，不含已取消、内部在制和软删；批次页全部列表包含已取消和内部在制。",
+      "tool_name": "production_batch_count",
+      "required_entities": null,
+      "is_active": true,
+      "business_type": "FACTORY",
+      "factory_id": null,
+      "route_type": "TOOL"
+    },
+    {
       "intent_code": "PRODUCTION_BATCH_CREATE",
       "intent_name": "创建生产批次",
       "intent_category": "DATA_OP",
@@ -1891,11 +1903,35 @@
       "route_type": "TOOL"
     },
     {
+      "intent_code": "PRODUCTION_LINE_OUTPUT_RANK",
+      "intent_name": "实际产线产出排行",
+      "intent_category": "QUERY",
+      "description": "按实际开工排程所属产线排行，统计指定完工日期内的合格产出，同单位内比较。",
+      "tool_name": "production_line_output_rank",
+      "required_entities": null,
+      "is_active": true,
+      "business_type": "FACTORY",
+      "factory_id": null,
+      "route_type": "TOOL"
+    },
+    {
       "intent_code": "PRODUCTION_PLAN_CREATE",
       "intent_name": "创建生产计划",
       "intent_category": "DATA_OPERATION",
       "description": null,
       "tool_name": "production_plan_create",
+      "required_entities": null,
+      "is_active": true,
+      "business_type": "FACTORY",
+      "factory_id": null,
+      "route_type": "TOOL"
+    },
+    {
+      "intent_code": "PRODUCTION_PLAN_OPEN_LIST",
+      "intent_name": "未完成生产计划",
+      "intent_category": "QUERY",
+      "description": "查询当前可见未完成生产计划，含已计划、待处理、进行中、暂停；不含草稿、已完成、取消和已完工待撤回审批。",
+      "tool_name": "production_plan_open_list",
       "required_entities": null,
       "is_active": true,
       "business_type": "FACTORY",

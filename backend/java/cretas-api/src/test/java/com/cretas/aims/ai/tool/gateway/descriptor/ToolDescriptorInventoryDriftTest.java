@@ -54,8 +54,8 @@ class ToolDescriptorInventoryDriftTest {
         // 2026-11-04: restaurant-only source classes were retired; 8 explicit
         // factory/common tools were added, and the existing supply-impact tool
         // was restored to the source-derived inventory. 483 + 8 + 1 = 493; 2026-11-15 +1 report_batch_yield_rank = 494; +3 (AI 问答 BI 第 2 段: report_bom_cost_rank / report_labor_cost_share / report_sales_margin_summary) = 497.
-        assertThat(sourceTools).hasSize(504); // 含贸易口径与工厂默认语言配置工具 (UPDATE/MEDIUM/preview)
-        assertThat(inventory.expectedToolCount()).isEqualTo(504);
+        assertThat(sourceTools).hasSize(507);
+        assertThat(inventory.expectedToolCount()).isEqualTo(507);
         assertThat(inventoryByClass.keySet()).isEqualTo(sourceTools.keySet());
         assertThat(sourceTools.values())
                 .extracting(SourceTool::toolName)
@@ -164,7 +164,7 @@ class ToolDescriptorInventoryDriftTest {
                 .filter(tool -> !tool.literalToolName())
                 .toList();
 
-        assertThat(tools.stream().filter(SourceTool::literalToolName)).hasSize(502);
+        assertThat(tools.stream().filter(SourceTool::literalToolName)).hasSize(505);
         assertThat(constantNames).hasSize(2);
         assertThat(constantNames).anySatisfy(tool -> {
             assertThat(tool.implementationClass()).isEqualTo(
@@ -195,7 +195,7 @@ class ToolDescriptorInventoryDriftTest {
         // getActionType()=UPDATE (原先按工具名后缀推断成 READ, 确认卡影响说明措辞不对); 下面 actions 桶
         // READ 445 → 443 / UPDATE 26 → 28 是同一处改动。
         // 2026-10-29 S6-04: alert_rule_toggle declares UPDATE/MEDIUM/v2/roles and gets the first SCHEDULER write policy.
-        assertThat(countOverride(tools, flags -> flags.actionType())).isEqualTo(90);
+        assertThat(countOverride(tools, flags -> flags.actionType())).isEqualTo(93);
         assertThat(countOverride(tools, flags -> flags.riskLevel())).isEqualTo(61);
         // 2026-10-04: +2 work_process_task_start / work_process_task_complete 只读预览 (报工对话确认) → 44
         // 2026-10-06: 44 → 52 (+8): 一线默认开放的 8 个日常写工具补只读预览 (clock_in / clock_out / material_batch_create /
@@ -210,14 +210,14 @@ class ToolDescriptorInventoryDriftTest {
         // 2026-11-03 strict sweep + organizer rulings: role gates and declared codes per GatedDataToolAiPathPermissionTest.
         assertThat(countOverride(tools, flags -> flags.requiresPermission())).isEqualTo(95);
         assertThat(countOverride(tools, flags -> flags.hasPermission())).isEqualTo(74);
-        assertThat(countOverride(tools, flags -> flags.requiredPermissions())).isEqualTo(195);
+        assertThat(countOverride(tools, flags -> flags.requiredPermissions())).isEqualTo(196);
         // 2026-11-05: canvas_product_process_workflow_config explicitly versions fixed-share preview (v1.1.0).
         assertThat(countOverride(tools, flags -> flags.version())).isEqualTo(27);
-        assertThat(countOverride(tools, flags -> flags.domainTags())).isEqualTo(38);
+        assertThat(countOverride(tools, flags -> flags.domainTags())).isEqualTo(41);
 
         assertThat(countActions(tools)).containsExactlyInAnyOrderEntriesOf(Map.of(
                 // 2026-11-18 v3 复核缺口: +2 READ (my_wage_query / employee_work_location_query), +1 WRITE·MEDIUM (ssop_schedule_plan)
-                ToolExecutor.ActionType.READ, 365L,
+                ToolExecutor.ActionType.READ, 368L,
                 ToolExecutor.ActionType.WRITE, 63L,
                 ToolExecutor.ActionType.UPDATE, 34L,
                 ToolExecutor.ActionType.DELETE, 11L,
@@ -225,7 +225,7 @@ class ToolDescriptorInventoryDriftTest {
                 ToolExecutor.ActionType.GENERATE, 15L,
                 ToolExecutor.ActionType.NOTIFY, 5L));
         assertThat(countRisks(tools)).containsExactlyInAnyOrderEntriesOf(Map.of(
-                ToolExecutor.RiskLevel.LOW, 424L,
+                ToolExecutor.RiskLevel.LOW, 427L,
                 ToolExecutor.RiskLevel.MEDIUM, 72L,
                 ToolExecutor.RiskLevel.HIGH, 8L,
                 ToolExecutor.RiskLevel.CRITICAL, 0L));

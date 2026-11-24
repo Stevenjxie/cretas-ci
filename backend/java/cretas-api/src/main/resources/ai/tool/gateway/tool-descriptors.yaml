@@ -2,9 +2,72 @@
 # LEGACY_INFERRED, or APPROVED metadata lacking both permissions and allowed roles, remains review debt.
 # This inventory is an independent source-audit truth and is never sufficient by itself to execute.
 schemaVersion: 1
-expectedToolCount: 504
+expectedToolCount: 507
 expectedLegacyCount: 461
 descriptors:
+  - toolName: "production_batch_count"
+    implementationClass: "com.cretas.aims.ai.tool.impl.production.ProductionBatchCountTool"
+    provenance: EXPLICIT
+    actionType: READ
+    riskLevel: LOW
+    supportsPreview: false
+    requiresPermission: false
+    requiredPermissions: []
+    allowedRoles: []
+    version: "1.0.0"
+    domainTags: ["production"]
+    overrideFlags:
+      actionType: true
+      riskLevel: false
+      supportsPreview: false
+      requiresPermission: false
+      hasPermission: false
+      requiredPermissions: false
+      version: false
+      domainTags: true
+    governanceStatus: REVIEW_REQUIRED
+  - toolName: "production_line_output_rank"
+    implementationClass: "com.cretas.aims.ai.tool.impl.production.ProductionLineOutputRankTool"
+    provenance: EXPLICIT
+    actionType: READ
+    riskLevel: LOW
+    supportsPreview: false
+    requiresPermission: false
+    requiredPermissions: ["production:read", "production:read_write"]
+    allowedRoles: []
+    version: "1.0.0"
+    domainTags: ["production"]
+    overrideFlags:
+      actionType: true
+      riskLevel: false
+      supportsPreview: false
+      requiresPermission: false
+      hasPermission: false
+      requiredPermissions: true
+      version: false
+      domainTags: true
+    governanceStatus: REVIEW_REQUIRED
+  - toolName: "production_plan_open_list"
+    implementationClass: "com.cretas.aims.ai.tool.impl.production.ProductionPlanOpenListTool"
+    provenance: EXPLICIT
+    actionType: READ
+    riskLevel: LOW
+    supportsPreview: false
+    requiresPermission: false
+    requiredPermissions: []
+    allowedRoles: []
+    version: "1.0.0"
+    domainTags: ["production"]
+    overrideFlags:
+      actionType: true
+      riskLevel: false
+      supportsPreview: false
+      requiresPermission: false
+      hasPermission: false
+      requiredPermissions: false
+      version: false
+      domainTags: true
+    governanceStatus: REVIEW_REQUIRED
   - toolName: "gate_diagnose_batch"
     implementationClass: "com.cretas.aims.ai.tool.impl.material.GateDiagnoseBatchTool"
     provenance: EXPLICIT

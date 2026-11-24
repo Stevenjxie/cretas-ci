@@ -30,6 +30,7 @@ quality-disposition	OPEN	QualityDispositionRuleService|QualityInspectionService|
 sku-complexity	OPEN	SkuComplexityRepository|SkuComplexityService	SchedulingOptimizationController#getSkuComplexity	SKU 复杂度在排产优化页开放
 worker-scheduling	OPEN	WorkerAssignmentRepository|ShiftScheduleService	SchedulingController#getWorkerAssignments	人员排班与分配在排产页开放
 line-schedules	OPEN	LineScheduleRepository|ProductionLineRepository|ProductionLineCapacityConfigRepository	SchedulingController#getSchedule,SchedulingController#getProductionLines	产线排程与产线在排产页开放 (2026-11-18 employee_work_location_query 读当天排程的产线名; 两个读接口只有 scheduling 模块门)
+production-line-output	NO_APP_PAGE	ProductionLineOutputReadService	CODES:production:read,production:read_write	实际产线完工产出排行属于生产汇总，本厂可见数据，按生产读权限和工艺保密范围过滤。
 work-sessions	OPEN	EmployeeWorkSessionRepository	WorkSessionController#getStats	工作时段统计在 App 里开放
 food-safety	NO_APP_PAGE	FoodSampleRepository|IngredientNutritionFactRepository|NutritionLabelRepository|SsopProcedureRepository|SsopExecutionRecordRepository|SsopBlockingGateRepository|RegulatoryReportPdfService	CODES:quality:read,quality:read_write	组织者裁定 2026-11-03: 留样、营养成分/标签、SSOP 与监管报告没有 App 读页面 (canvas 食安页不读这些表), 归质检模块: 质检读 (管理员另有全权)
 cold-chain	NO_APP_PAGE	ColdChainAlertRepository|ColdChainEquipmentRepository|ColdChainTempReadingRepository|IotDeviceDataRepository	CODES:warehouse:read,warehouse:read_write,inventory:read,inventory:read_write,quality:read,quality:read_write,equipment:read	组织者裁定 2026-11-03: 冷链设备/温度/IoT 读数没有 App 读页面, 仓储/库存读、质检读或设备读任一可看; 登记与确认告警另需对应写权限 (工具上声明)

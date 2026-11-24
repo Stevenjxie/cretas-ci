@@ -117,6 +117,7 @@ pricing_strategy_list	ROLES	factory_super_admin,finance_manager,permission_admin
 pricing_strategy_toggle	BASE	-	REQ_ROLES:factory_super_admin,permission_admin
 pricing_strategy_update	BASE	-	REQ_ROLES:factory_super_admin,permission_admin
 pricing_test_calculate	ROLES	factory_super_admin,finance_manager,permission_admin,sales_manager
+production_line_output_rank	CODES	production:read,production:read_write
 production_plan_create	BASE	-	REQ_ROLES:factory_super_admin,permission_admin
 purchase_order_detail	CODES	finance:read,procurement:read,procurement:read_write,warehouse:read,warehouse:read_write
 purchase_order_list	CODES	procurement:read,procurement:read_write

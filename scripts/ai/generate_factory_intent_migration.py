@@ -20,6 +20,8 @@ POST_V51_INTENTS = frozenset({
     # 2026-11-17 v3 review gaps, shipped by V20261118_61__intent_gap_v3_new_intents.sql
     "CUSTOMER_CREATE", "HR_EMPLOYEE_WORK_LOCATION_QUERY", "HR_MY_WAGE_QUERY",
     "SSOP_SCHEDULE_PLAN_CREATE",
+    # V20261125_414__production_read_view_intents.sql
+    "PRODUCTION_BATCH_COUNT_QUERY", "PRODUCTION_LINE_OUTPUT_RANK", "PRODUCTION_PLAN_OPEN_LIST",
 })
 
 

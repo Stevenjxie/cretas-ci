@@ -2,6 +2,7 @@ package com.cretas.aims.config;
 
 import com.cretas.aims.annotation.RequireModule;
 import com.cretas.aims.entity.User;
+import com.cretas.aims.security.FactoryModuleAccess;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.service.UserModuleAccessService;
 import com.cretas.aims.service.config.FactoryConfigService;
@@ -25,8 +26,7 @@ import java.util.Optional;
 @Component
 public class ModuleEnabledInterceptor implements HandlerInterceptor {
 
-    private final FactoryConfigService configService;
-    private final UserModuleAccessService userModuleAccessService;
+    private final FactoryModuleAccess moduleAccess;
     private final UserRepository userRepository;
     private final ObjectMapper objectMapper;
 
@@ -35,8 +35,7 @@ public class ModuleEnabledInterceptor implements HandlerInterceptor {
             UserModuleAccessService userModuleAccessService,
             UserRepository userRepository,
             ObjectMapper objectMapper) {
-        this.configService = configService;
-        this.userModuleAccessService = userModuleAccessService;
+        this.moduleAccess = new FactoryModuleAccess(configService, userModuleAccessService, userRepository);
         this.userRepository = userRepository;
         this.objectMapper = objectMapper;
     }
@@ -65,62 +64,20 @@ public class ModuleEnabledInterceptor implements HandlerInterceptor {
             return false;
         }
 
-        if (!configService.isModuleEnabled(factoryId, moduleCode)) {
-            log.info("Module {} is disabled for factory {}; blocking {}", moduleCode, factoryId, path);
-            sendModuleDisabled(response, moduleCode);
-            return false;
-        }
-
-        // Numeric platform and factory ids are separate namespaces.
         var actor = com.cretas.aims.security.AuthenticatedActor.current(request).orElse(null);
-        if (actor != null && actor.isPlatformAdmin()) {
-            if (actor.hasFactoryBypass()) return true;
-            sendPlatformDenied(response);
-            return false;
-        }
-        User user = getCurrentUser(request);
-        if (user == null) {
-            sendUnauthorized(response);
-            return false;
-        }
-        if (!factoryId.equals(user.getFactoryId())) {
-            sendUserModuleDenied(response, user, moduleCode,
+        var decision = moduleAccess.check(factoryId, moduleCode, actor, () -> getCurrentUser(request),
+                annotation.alsoAllowModules(), annotation.alsoAllowRoles());
+        User user = decision.user();
+        switch (decision.outcome()) {
+            case ALLOWED -> { return true; }
+            case DISABLED -> sendModuleDisabled(response, moduleCode);
+            case PLATFORM_DENIED -> sendPlatformDenied(response);
+            case UNAUTHENTICATED -> sendUnauthorized(response);
+            case WRONG_FACTORY -> sendUserModuleDenied(response, user, moduleCode,
                     ErrorMessages.text("guard.moduleWrongFactory", "user", userLabel(user),
                             "factory", factoryId, "module", moduleCode));
-            return false;
-        }
-        if (!canAccessAnyModule(user, factoryId, moduleCode, annotation.alsoAllowModules())
-                && !allowedByNamedRole(annotation, user, moduleCode)) {
-            sendUserModuleDenied(response, user, moduleCode,
+            case MISSING_ACCESS -> sendUserModuleDenied(response, user, moduleCode,
                     ErrorMessages.text("guard.moduleMissingAccess", "user", userLabel(user), "module", moduleCode));
-            return false;
-        }
-        return true;
-    }
-
-    /** {@link RequireModule#alsoAllowRoles()}: 点名的角色放行这条端点, 账号上显式 DENY 的除外。 */
-    private boolean allowedByNamedRole(RequireModule annotation, User user, String moduleCode) {
-        if (annotation.alsoAllowRoles().length == 0 || user.getRoleEnum() == null) {
-            return false;
-        }
-        return java.util.Arrays.asList(annotation.alsoAllowRoles()).contains(user.getRoleEnum().name())
-                && !userModuleAccessService.isExplicitlyDenied(user, moduleCode);
-    }
-
-    /** 主模块有权限就放行; 否则看 {@code alsoAllowModules} 里本厂已启用且账号有权限的模块。 */
-    private boolean canAccessAnyModule(User user, String factoryId, String moduleCode, String[] alsoAllowModules) {
-        if (userModuleAccessService.canAccessModule(user, moduleCode)) {
-            return true;
-        }
-        // 管理员对主模块显式 DENY 是明确的决定, 不能被别的模块绕过去
-        if (userModuleAccessService.isExplicitlyDenied(user, moduleCode)) {
-            return false;
-        }
-        for (String alternative : alsoAllowModules) {
-            if (configService.isModuleEnabled(factoryId, alternative)
-                    && userModuleAccessService.canAccessModule(user, alternative)) {
-                return true;
-            }
         }
         return false;
     }

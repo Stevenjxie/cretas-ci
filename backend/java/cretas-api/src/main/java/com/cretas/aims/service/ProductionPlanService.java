@@ -182,6 +182,11 @@ public interface ProductionPlanService {
      * 按状态获取生产计划
       */
     List<ProductionPlanDTO> getProductionPlansByStatus(String factoryId, ProductionPlanStatus status);
+
+    List<PlanStatusSummary> getProductionPlansByStatusForExecution(String factoryId,
+            Collection<ProductionPlanStatus> statuses, Long userId, String userRole);
+
+    record PlanStatusSummary(String planNumber, LocalDate plannedDate, ProductionPlanStatus status) {}
      /**
      * 按日期范围获取生产计划
       */

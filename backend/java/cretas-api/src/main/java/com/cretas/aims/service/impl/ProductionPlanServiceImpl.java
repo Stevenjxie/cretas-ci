@@ -3364,6 +3364,22 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
 
     @Override
     @Transactional(readOnly = true)
+    public List<PlanStatusSummary> getProductionPlansByStatusForExecution(String factoryId,
+            Collection<ProductionPlanStatus> statuses, Long userId, String userRole) {
+        List<Long> creatorIds = businessRowScope.creatorIdsForExecution(factoryId, userId, userRole);
+        Specification<ProductionPlan> status = (root, query, cb) -> root.get("status").in(statuses);
+        var builder = entityManager.getCriteriaBuilder();
+        var query = builder.createQuery(PlanStatusSummary.class);
+        var plan = query.from(ProductionPlan.class);
+        query.select(builder.construct(PlanStatusSummary.class, plan.get("planNumber"),
+                        plan.get("plannedDate"), plan.get("status")))
+                .where(planScope(factoryId, creatorIds).and(status).toPredicate(plan, query, builder))
+                .orderBy(builder.asc(plan.get("plannedDate")), builder.asc(plan.get("planNumber")));
+        return entityManager.createQuery(query).getResultList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public List<ProductionPlanDTO> getProductionPlansByDateRange(String factoryId, LocalDate startDate, LocalDate endDate) {
         List<Long> creatorIds = visiblePlanCreators(factoryId);
         Specification<ProductionPlan> date = (root, query, cb) ->

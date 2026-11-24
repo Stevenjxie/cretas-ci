@@ -672,7 +672,8 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
 
         return switch (intentCode) {
             case "REPORT_INVENTORY" -> formatInventoryReport(data, periodLabel);
-            case "REPORT_PRODUCTION" -> formatProductionReport(data, periodLabel);
+            case "REPORT_PRODUCTION" -> formatProductionReport(data,
+                    startDate != null && endDate != null ? startDate + " ~ " + endDate : periodLabel);
             case "REPORT_FINANCE" -> formatFinanceReport(data, periodLabel);
             case "REPORT_QUALITY" -> formatQualityReport(data, periodLabel);
             case "REPORT_EFFICIENCY" -> formatEfficiencyReport(data, periodLabel);
