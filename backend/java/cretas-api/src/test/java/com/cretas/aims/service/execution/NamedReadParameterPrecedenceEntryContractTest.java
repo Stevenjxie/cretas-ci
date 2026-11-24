@@ -3,10 +3,12 @@ package com.cretas.aims.service.execution;
 import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.ai.tool.impl.crm.CustomerSearchTool;
 import com.cretas.aims.ai.tool.impl.material.MaterialBatchQueryTool;
+import com.cretas.aims.config.BusinessQueryPhrases;
 import com.cretas.aims.config.IntentKnowledgeBase.QuestionType;
 import com.cretas.aims.controller.AIIntentConfigController;
 import com.cretas.aims.dto.common.PageRequest;
 import com.cretas.aims.dto.common.PageResponse;
+import com.cretas.aims.dto.customer.CustomerDTO;
 import com.cretas.aims.dto.intent.IntentMatchResult;
 import com.cretas.aims.dto.material.MaterialBatchDTO;
 import com.cretas.aims.dto.material.MaterialBatchListFilter;
@@ -27,6 +29,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.MediaType;
@@ -67,6 +71,103 @@ class NamedReadParameterPrecedenceEntryContractTest {
     @AfterEach
     void stopStreamExecutor() {
         harness.sse.destroy();
+    }
+
+    private record LegacyBatchQuestion(String text, String materialId, String status, boolean today, List<String> rows) {}
+
+    private static List<LegacyBatchQuestion> legacyBatchQuestions() {
+        return List.of(
+                new LegacyBatchQuestion("查询今天入库的青豆的批次", "M1", null, true, List.of("SYN-BEAN-1")),
+                new LegacyBatchQuestion("查一下板栗已过期的批次", "M2", "EXPIRED", false, List.of("SYN-NUT-1")),
+                new LegacyBatchQuestion("查询可用库存的原料批次", null, "AVAILABLE", false,
+                        List.of("SYN-BEAN-1", "SYN-HAZEL-1", "SYN-PEANUT-1")),
+                new LegacyBatchQuestion("麻烦看下青豆的批次", "M1", null, false, List.of("SYN-BEAN-1")),
+                new LegacyBatchQuestion("请帮忙查询青豆的原料批次", "M1", null, false, List.of("SYN-BEAN-1")),
+                new LegacyBatchQuestion("查看 SKU-NUT2 的批次", "M5", null, false, List.of("SYN-HAZEL-1")),
+                new LegacyBatchQuestion("查看 RM-NUT2 的批次", "M6", null, false, List.of("SYN-PEANUT-1")),
+                new LegacyBatchQuestion("查看 SYN-BEAN-1", null, null, false,
+                        List.of("SYN-BEAN-1", "SYN-NUT-1", "SYN-HAZEL-1", "SYN-PEANUT-1")));
+    }
+
+    @ParameterizedTest
+    @MethodSource("legacyBatchQuestions")
+    void modifiedBatchQuestionsKeepMainRoutingAndRows(LegacyBatchQuestion question) throws Exception {
+        LocalDate date = question.today() ? LocalDate.now() : null;
+        var batches = materialTool(true);
+        bothEntries(question.text(), Map.of(), () -> clearInvocations(batches, harness.recognizer), wire -> {
+            var numbers = java.util.regex.Pattern.compile("\"batchNumber\"\\s*:\\s*\"([A-Z0-9-]+)\"")
+                    .matcher(wire).results().map(match -> match.group(1)).distinct().toList();
+            assertThat(numbers).as(question.text()).containsExactlyInAnyOrderElementsOf(question.rows());
+            assertThat(harness.recognitionCalls()).isEqualTo(1);
+            verify(batches).getMaterialBatchList(eq(actor.factoryId()), argThat(req ->
+                            req.getKeyword() == null && java.util.Objects.equals(req.getStatus(), question.status())),
+                    eq(new MaterialBatchListFilter(question.materialId(), date, date)));
+            verifyNoMoreInteractions(batches);
+        });
+    }
+
+    @Test
+    void unnamedMaterialArchivesKeepMainListBehavior() throws Exception {
+        var batches = materialTool();
+        bothEntries("查询物料档案", Map.of(), () -> clearInvocations(batches), wire -> {
+            assertThat(wire).contains("SYN-BEAN-1", "SYN-NUT-1").doesNotContain("NEED_CLARIFICATION");
+            verify(batches).getMaterialBatchList(eq(actor.factoryId()), argThat(request ->
+                            request.getKeyword() == null && request.getStatus() == null),
+                    eq(new MaterialBatchListFilter(null, null, null)));
+        });
+    }
+
+    @Test
+    void unnamedCustomerProfilesKeepMainListBehavior() throws Exception {
+        var service = mock(com.cretas.aims.service.CustomerService.class);
+        when(service.searchCustomersInActorScope(actor.factoryId(), null)).thenReturn(List.of(
+                CustomerDTO.builder().id("C1").name("海桐食品").customerCode("SYN-ARCHIVE-C1").build(),
+                CustomerDTO.builder().id("C2").name("远航贸易").customerCode("SYN-ARCHIVE-C2").build()));
+        var tool = new CustomerSearchTool();
+        ReflectionTestUtils.setField(tool, "customerService", service);
+        ReflectionTestUtils.setField(tool, "entityResolver", new FactoryEntityResolver(
+                mock(FactoryEntityDirectoryRepository.class), mock(FlywheelMasterDataRepository.class)));
+        register("CUSTOMER_SEARCH", tool);
+        bothEntries("查询客户资料", Map.of(), () -> clearInvocations(service), wire -> {
+            assertThat(wire).contains("海桐食品", "远航贸易").doesNotContain("NEED_CLARIFICATION");
+            verify(service, atLeastOnce()).searchCustomersInActorScope(actor.factoryId(), null);
+        });
+    }
+
+    @Test
+    void todaysInboundBatchesAreFilteredByReceiptDate() throws Exception {
+        var batches = materialTool();
+        harness.recognizerAnswers(IntentMatchResult.builder().matchMethod(IntentMatchResult.MatchMethod.NONE)
+                .questionType(QuestionType.OPERATIONAL_COMMAND).build());
+        LocalDate today = LocalDate.now();
+        for (String exact : List.of("今天入库的物料批次", "material batches received today", "lotti di materie prime ricevuti oggi")) {
+            bothEntries(exact, Map.of(), () -> clearInvocations(batches, harness.recognizer), wire -> {
+                assertThat(wire).contains("material_batch_query", "SYN-BEAN-1")
+                        .doesNotContain("NEED_CLARIFICATION", "SYN-NUT-1");
+                assertThat(harness.recognitionCalls()).isZero();
+                verify(batches).getMaterialBatchList(eq(actor.factoryId()), any(PageRequest.class),
+                        eq(new MaterialBatchListFilter(null, today, today)));
+            });
+        }
+        for (String modified : List.of("给我查今天入库的原料批次", "今天入库的可用原料批次",
+                "show material batches received today", "mostra lotti di materie prime ricevuti oggi")) {
+            assertThat(BusinessQueryPhrases.materialReceiptDate(modified)).as(modified).isEmpty();
+        }
+        for (String write : List.of("今天入库一批牛肉", "登记今天入库的物料批次", "把今天入库的批次删掉")) {
+            boolean deletion = write.contains("删");
+            String code = deletion ? "MATERIAL_BATCH_DELETE" : "MATERIAL_BATCH_CREATE";
+            String tool = deletion ? "material_batch_delete" : "material_batch_create";
+            var writeIntent = harness.intent(code, code, tool, ToolExecutor.AccessMode.WRITE);
+            harness.toolPreviewsSuccessfully(tool);
+            harness.recognizerAnswers(IntentMatchResult.builder().bestMatch(writeIntent).confidence(0.99)
+                    .matchMethod(IntentMatchResult.MatchMethod.LLM).questionType(QuestionType.OPERATIONAL_COMMAND).build());
+            bothEntries(write, Map.of(), () -> clearInvocations(batches, harness.recognizer, harness.toolRegistry),
+                    null, wire -> {
+                assertThat(wire).contains(code).doesNotContain("material_batch_query", "SYN-BEAN-1");
+                verify(harness.toolRegistry, atLeastOnce()).getExecutor(tool);
+                verifyNoInteractions(batches);
+            });
+        }
     }
 
     @Test
@@ -160,16 +261,28 @@ class NamedReadParameterPrecedenceEntryContractTest {
     }
 
     private MaterialBatchService materialTool() {
+        return materialTool(false);
+    }
+
+    private MaterialBatchService materialTool(boolean legacyComparison) {
         var directory = mock(FactoryEntityDirectoryRepository.class);
-        when(directory.findMaterialRows(actor.factoryId())).thenReturn(List.of(
+        var materials = new java.util.ArrayList<>(List.of(
                 new Object[]{"M1", "青豆", "RM-BEAN", "配料", "kg", true},
-                new Object[]{"M2", "板栗", "RM-NUT", "配料", "kg", true},
-                new Object[]{"M3", "过期", "RM-COLLISION", "配料", "kg", true},
-                new Object[]{"M4", "SYN-BEAN-1", "RM-BATCH-COLLISION", "配料", "kg", true}));
+                new Object[]{"M2", "板栗", "RM-NUT", "配料", "kg", true}));
         var batches = mock(MaterialBatchService.class);
         var today = LocalDate.now();
-        var rows = List.of(new Batch("M1", "青豆", "SYN-BEAN-1", "AVAILABLE", today),
-                new Batch("M2", "板栗", "SYN-NUT-1", "EXPIRED", today.minusDays(30)));
+        var rows = new java.util.ArrayList<>(List.of(new Batch("M1", "青豆", "SYN-BEAN-1", "AVAILABLE", today),
+                new Batch("M2", "板栗", "SYN-NUT-1", "EXPIRED", today.minusDays(30))));
+        if (legacyComparison) {
+            materials.add(new Object[]{"M5", "榛子", "SKU-NUT2", "配料", "kg", true});
+            materials.add(new Object[]{"M6", "花生", "RM-NUT2", "配料", "kg", true});
+            rows.add(new Batch("M5", "榛子", "SYN-HAZEL-1", "AVAILABLE", today));
+            rows.add(new Batch("M6", "花生", "SYN-PEANUT-1", "AVAILABLE", today));
+        } else {
+            materials.add(new Object[]{"M3", "过期", "RM-COLLISION", "配料", "kg", true});
+            materials.add(new Object[]{"M4", "SYN-BEAN-1", "RM-BATCH-COLLISION", "配料", "kg", true});
+        }
+        when(directory.findMaterialRows(actor.factoryId())).thenReturn(materials);
         when(batches.getMaterialBatchList(eq(actor.factoryId()), any(PageRequest.class), any(MaterialBatchListFilter.class)))
                 .thenAnswer(call -> {
                     var matching = rows.stream().filter(row -> row.matches(call.getArgument(1), call.getArgument(2)))
@@ -204,6 +317,11 @@ class NamedReadParameterPrecedenceEntryContractTest {
     }
 
     private void bothEntries(String text, Map<String, String> params, Runnable before, Consumer<String> verifyResult) throws Exception {
+        bothEntries(text, params, before, "SUCCESS", verifyResult);
+    }
+
+    private void bothEntries(String text, Map<String, String> params, Runnable before, String expectedStatus,
+                             Consumer<String> verifyResult) throws Exception {
         for (String endpoint : List.of("/execute", "/execute/stream")) {
             before.run();
             var exchange = mvc.perform(post("/api/mobile/{factory}/ai-intents" + endpoint, actor.factoryId())
@@ -215,7 +333,7 @@ class NamedReadParameterPrecedenceEntryContractTest {
                 exchange = mvc.perform(asyncDispatch(exchange)).andExpect(status().isOk()).andReturn();
             }
             String wire = exchange.getResponse().getContentAsString(StandardCharsets.UTF_8);
-            assertThat(wire).as(text + endpoint).contains("SUCCESS");
+            if (expectedStatus != null) assertThat(wire).as(text + endpoint).contains(expectedStatus);
             if (endpoint.endsWith("stream")) {
                 assertThat(wire).containsOnlyOnce("event:result").containsOnlyOnce("event:complete").doesNotContain("event:error");
             }

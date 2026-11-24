@@ -32,6 +32,14 @@ public final class BusinessQueryPhrases {
     private static final Pattern EXPIRY_WEEK = Pattern.compile(WEEK_EXPIRY + END);
     private static final Pattern EXPIRY_DISPOSAL = Pattern.compile(
             WEEK_EXPIRY + "[？?，,。\\h]+(?:该|应该|要)?怎么处理" + END);
+    private static final Pattern RECEIPT_ZH = Pattern.compile(
+            "(今天|昨天|前天|本周|上周|本月|上月|上个月|\\d{4}-\\d{2}-\\d{2})入库的(?:原料|物料)批次" + END);
+    private static final Pattern RECEIPT_EN = Pattern.compile(
+            "(?:raw material|material) batches received (today|yesterday|this week|last week|this month|last month)" + END,
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern RECEIPT_IT = Pattern.compile(
+            "lotti di materie prime ricevuti (oggi|ieri|questa settimana|la settimana scorsa|questo mese|il mese scorso)" + END,
+            Pattern.CASE_INSENSITIVE);
     private static final String LOOKUP = "(?:(?:请(?:帮我)?|帮我|给我)\\h*)?(?:(?:查询|查看|查一下|看一下|查|看)\\h*)?";
     private static final Pattern QUANTITY_RANKING = Pattern.compile(
             LOOKUP + "(?:(?:本月|上个月|上月|这个月|当月|本周|这周|上周|今年|去年|近\\h*\\d+\\h*天)的?\\h*)?"
@@ -50,7 +58,24 @@ public final class BusinessQueryPhrases {
             return Optional.of("MATERIAL_EXPIRING_ALERT");
         }
         if (QUANTITY_RANKING.matcher(text).matches()) return Optional.of("PRODUCT_PRODUCT_SALES_RANKING");
+        if (materialReceiptDate(text).isPresent()) {
+            return Optional.of("MATERIAL_BATCH_QUERY");
+        }
         return Optional.empty();
+    }
+
+    public static Optional<String> materialReceiptDate(String input) {
+        return argument(RECEIPT_ZH, input).or(() ->
+                argument(RECEIPT_EN, input).or(() -> argument(RECEIPT_IT, input))
+                        .map(value -> switch (value.toLowerCase(java.util.Locale.ROOT)) {
+                            case "today", "oggi" -> "今天";
+                            case "yesterday", "ieri" -> "昨天";
+                            case "this week", "questa settimana" -> "本周";
+                            case "last week", "la settimana scorsa" -> "上周";
+                            case "this month", "questo mese" -> "本月";
+                            case "last month", "il mese scorso" -> "上月";
+                            default -> throw new IllegalArgumentException(value);
+                        }));
     }
 
 

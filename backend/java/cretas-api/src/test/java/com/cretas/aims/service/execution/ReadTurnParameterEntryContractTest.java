@@ -11,6 +11,8 @@ import com.cretas.aims.ai.tool.WriteGuardService;
 import com.cretas.aims.ai.tool.impl.crm.OrderListTool;
 import com.cretas.aims.ai.tool.impl.factorycatalog.ProductSalesRankingTool;
 import com.cretas.aims.ai.tool.impl.material.MaterialBatchQueryTool;
+import com.cretas.aims.ai.tool.impl.material.AbacaWeightSummaryTool;
+import com.cretas.aims.ai.tool.impl.report.ReportInventoryTool;
 import com.cretas.aims.config.ColloquialMappings;
 import com.cretas.aims.config.DashScopeConfig;
 import com.cretas.aims.config.IntentKnowledgeBase;
@@ -21,6 +23,7 @@ import com.cretas.aims.dto.common.PageRequest;
 import com.cretas.aims.dto.common.PageResponse;
 import com.cretas.aims.dto.intent.IntentMatchResult;
 import com.cretas.aims.dto.material.MaterialBatchListFilter;
+import com.cretas.aims.dto.material.MaterialBatchDTO;
 import com.cretas.aims.entity.Factory;
 import com.cretas.aims.entity.config.AIIntentConfig;
 import com.cretas.aims.entity.conversation.ConversationMemory;
@@ -41,6 +44,7 @@ import com.cretas.aims.service.ComplexityRouter;
 import com.cretas.aims.service.ConversationService;
 import com.cretas.aims.service.IntentSemanticsParser;
 import com.cretas.aims.service.MaterialBatchService;
+import com.cretas.aims.service.ReportService;
 import com.cretas.aims.service.ParameterExtractionLearningService;
 import com.cretas.aims.service.QueryPreprocessorService;
 import com.cretas.aims.service.ResultValidatorService;
@@ -111,6 +115,111 @@ class ReadTurnParameterEntryContractTest {
     private final LocalDate thisMonthStart = today.withDayOfMonth(1);
     private final LocalDate thisMonthEnd = today.withDayOfMonth(today.lengthOfMonth());
     private final LocalDate lastWeekStart = today.minusDays(6);
+
+    @ParameterizedTest
+    @EnumSource(Entry.class)
+    void periodSuffixKeepsOrderDatesAndInvalidCalendarDaysStillFail(Entry entry) throws Exception {
+        Harness h = new Harness(entry);
+        for (String text : List.of("查询本月期间的订单", "查询上周期间的订单", "查询2026-02-30的订单")) {
+            h.recognize(text, h.orderList);
+        }
+        var month = h.say("查询本月期间的订单");
+        assertThat(month.getStatus()).as(month.getMessage()).isEqualTo("SUCCESS");
+        assertThat(h.mapper.writeValueAsString(month.getResultData())).contains("SO-1");
+        var week = h.say("查询上周期间的订单");
+        assertThat(week.getStatus()).as(week.getMessage()).isEqualTo("SUCCESS");
+        LocalDate monday = today.with(java.time.DayOfWeek.MONDAY);
+        verify(h.sales).getSalesOrdersFiltered(FACTORY, null, thisMonthStart, thisMonthEnd, 1, 20);
+        verify(h.sales).getSalesOrdersFiltered(FACTORY, null, monday.minusWeeks(1), monday.minusDays(1), 1, 20);
+        var invalid = h.say("查询2026-02-30的订单");
+        assertThat(invalid.getStatus()).isEqualTo("FAILED");
+        assertThat(invalid.getMessage()).contains("日期无效");
+        verify(h.sales, times(2)).getSalesOrdersFiltered(anyString(), any(), any(), any(), anyInt(), anyInt());
+    }
+
+    @ParameterizedTest
+    @EnumSource(Entry.class)
+    void removedWeightRoutesKeepMainReply(Entry entry) throws Exception {
+        Harness h = new Harness(entry);
+        for (var question : Map.of("本月入库重量", h.inventoryReport, "本月成品入库总重量是多少公斤", h.abacaWeight,
+                "本月原料入库重量是多少", h.materialBatches).entrySet()) {
+            h.recognize(question.getKey(), question.getValue());
+            var reply = h.say(question.getKey());
+            var evidence = Map.of("entry", entry.name(), "question", question.getKey(), "intent", reply.getIntentCode(),
+                    "status", reply.getStatus(), "text", reply.getMessage(), "formatted",
+                    java.util.Objects.toString(reply.getFormattedText(), ""));
+            System.out.println("B291_PARITY " + h.mapper.writer().with(com.fasterxml.jackson.core.JsonGenerator.Feature.ESCAPE_NON_ASCII)
+                    .writeValueAsString(evidence));
+            assertThat(reply.getIntentCode()).isEqualTo(question.getValue().getIntentCode());
+            assertThat(h.mapper.writeValueAsString(reply.getResultData())).doesNotContain("inboundWeightByUnit");
+        }
+        verify(h.reportService).getInventoryReport(eq(FACTORY), any());
+    }
+
+    @ParameterizedTest
+    @EnumSource(Entry.class)
+    void exactReceiptReadStillRetriesAndRunsD7WithoutCaching(Entry entry) throws Exception {
+        Harness h = new Harness(entry);
+        String text = "今天入库的原料批次";
+        h.recognize(text, h.materialBatches);
+        var today = LocalDate.now();
+        when(h.materials.getMaterialBatchList(eq(FACTORY), any(PageRequest.class),
+                eq(new MaterialBatchListFilter(null, today, today)))).thenReturn(PageResponse.of(
+                        List.of(MaterialBatchDTO.builder().batchNumber("RECEIPT-TODAY").build()), 1, 20, 1L));
+        org.mockito.Mockito.doThrow(new IllegalStateException("temporary fixture failure")).doCallRealMethod()
+                .when(h.materialTool).execute(any(), anyMap());
+        when(h.correction.analyzeAndCorrect(eq(text), eq("material_batch_query"), anyMap(),
+                eq("temporary fixture failure"), any(), eq(1)))
+                .thenAnswer(call -> CorrectionAgentService.CorrectionResult.withCorrection("retry",
+                        Map.copyOf(call.<Map<String, Object>>getArgument(2)), "RETRY", null, 1));
+        org.mockito.Mockito.doReturn(false).when(h.dispatch).isResultClearlyValid(anyString());
+        when(h.validator.validate(eq(text), eq("material_batch_query"), anyMap(), anyString()))
+                .thenReturn(ToolResultValidatorService.ValidationResult.valid());
+        var savedCall = new com.cretas.aims.entity.calibration.ToolCallRecord();
+        savedCall.setId(1L);
+        when(h.redundancy.recordToolCall(any())).thenReturn(savedCall);
+        when(h.redundancy.isRedundant(eq(SESSION), eq("material_batch_query"), anyMap()))
+                .thenReturn(true);
+        when(h.redundancy.getCachedResult(eq(SESSION), eq("material_batch_query"), anyMap()))
+                .thenReturn(java.util.Optional.of("{\"success\":true,\"message\":\"旧的全量批次\"}"));
+        var reply = h.say(text);
+        assertThat(h.mapper.writeValueAsString(reply.getResultData())).contains("RECEIPT-TODAY");
+        assertThat(reply.getMessage()).doesNotContain("旧的全量批次");
+        verify(h.materialTool, times(2)).execute(any(), anyMap());
+        verify(h.validator).validate(eq(text), eq("material_batch_query"), anyMap(), anyString());
+        verify(h.redundancy, never()).isRedundant(eq(SESSION), eq("material_batch_query"), anyMap());
+        verify(h.redundancy, never()).getCachedResult(eq(SESSION), eq("material_batch_query"), anyMap());
+        verify(h.redundancy, never()).cacheResult(eq(SESSION), eq("material_batch_query"), anyMap(), anyString(), eq(1L));
+    }
+
+    @ParameterizedTest
+    @EnumSource(Entry.class)
+    void receiptPaginationKeepsAbsoluteDatesAfterMidnight(Entry entry) throws Exception {
+        Harness h = new Harness(entry);
+        String text = "今天入库的原料批次";
+        var utc = java.time.ZoneOffset.UTC;
+        var beforeMidnight = LocalDate.of(2026, 11, 24);
+        ReflectionTestUtils.setField(h.dispatch, "receiptClock",
+                java.time.Clock.fixed(beforeMidnight.atTime(23, 59).toInstant(utc), utc));
+        h.recognize(text, h.materialBatches);
+        h.recognize("下一页", h.paginationNext);
+        var filter = new MaterialBatchListFilter(null, beforeMidnight, beforeMidnight);
+        when(h.materials.getMaterialBatchList(eq(FACTORY), any(PageRequest.class), eq(filter))).thenAnswer(call -> {
+            PageRequest page = call.getArgument(1);
+            return PageResponse.of(List.of(MaterialBatchDTO.builder().batchNumber("RECEIPT-" + page.getPage()).build()),
+                    page.getPage(), page.getSize(), page.getSize() + 1L);
+        });
+        var first = h.say(text);
+        var snapshot = h.mapper.valueToTree(first.getMetadata().get("readQuery")).path("params");
+        assertThat(snapshot.path("startDate").asText()).isEqualTo(beforeMidnight.toString());
+        assertThat(snapshot.path("endDate").asText()).isEqualTo(beforeMidnight.toString());
+        ReflectionTestUtils.setField(h.dispatch, "receiptClock",
+                java.time.Clock.fixed(beforeMidnight.plusDays(1).atStartOfDay().toInstant(utc), utc));
+        var second = h.say("下一页");
+        assertThat(h.mapper.writeValueAsString(second.getResultData())).contains("RECEIPT-2").doesNotContain("RECEIPT-1");
+        verify(h.materials).getMaterialBatchList(eq(FACTORY),
+                org.mockito.ArgumentMatchers.argThat(page -> page.getPage() == 2), eq(filter));
+    }
 
     // ------------------------------------------------------------------ 只改时间, 状态沿用
 
@@ -408,6 +517,12 @@ class ReadTurnParameterEntryContractTest {
         private final ToolRegistry registry = mock(ToolRegistry.class);
         private final SalesService sales = mock(SalesService.class);
         private final MaterialBatchService materials = mock(MaterialBatchService.class);
+        private final ToolRbacEnforcer toolRbac = mock(ToolRbacEnforcer.class);
+        private final MaterialBatchQueryTool materialTool = org.mockito.Mockito.spy(new MaterialBatchQueryTool());
+        private final CorrectionAgentService correction = mock(CorrectionAgentService.class);
+        private final ToolResultValidatorService validator = mock(ToolResultValidatorService.class);
+        private final ReportService reportService = mock(ReportService.class);
+        private final ToolCallRedundancyService redundancy = mock(ToolCallRedundancyService.class);
         private final ProductSalesRankingService ranking = mock(ProductSalesRankingService.class);
         private final Map<String, AIIntentConfig> byUtterance = new HashMap<>();
         private final Map<String, ConversationMemory> rows = new HashMap<>();
@@ -415,6 +530,8 @@ class ReadTurnParameterEntryContractTest {
         private final ToolDispatchService dispatch;
         private final AIIntentConfig orderList;
         private final AIIntentConfig materialBatches;
+        private final AIIntentConfig inventoryReport;
+        private final AIIntentConfig abacaWeight;
         private final AIIntentConfig salesRanking;
         private final AIIntentConfig paginationNext;
         private final AIIntentConfig costQuery;
@@ -443,7 +560,12 @@ class ReadTurnParameterEntryContractTest {
 
             OrderListTool orderTool = new OrderListTool(sales);
             ReflectionTestUtils.setField(orderTool, "objectMapper", mapper);
-            MaterialBatchQueryTool materialTool = new MaterialBatchQueryTool();
+            ReportInventoryTool inventory = new ReportInventoryTool();
+            ReflectionTestUtils.setField(inventory, "objectMapper", mapper);
+            ReflectionTestUtils.setField(inventory, "reportService", reportService);
+            AbacaWeightSummaryTool abaca = new AbacaWeightSummaryTool();
+            ReflectionTestUtils.setField(abaca, "objectMapper", mapper);
+            when(reportService.getInventoryReport(eq(FACTORY), any())).thenReturn(Map.of("totalValue", 144628.28));
             ReflectionTestUtils.setField(materialTool, "objectMapper", mapper);
             ReflectionTestUtils.setField(materialTool, "materialBatchService", materials);
             ReflectionTestUtils.setField(materialTool, "entityResolver", new com.cretas.aims.service.entity.FactoryEntityResolver(
@@ -452,7 +574,7 @@ class ReadTurnParameterEntryContractTest {
             ProductSalesRankingTool rankingTool = new ProductSalesRankingTool(ranking);
             ReflectionTestUtils.setField(rankingTool, "objectMapper", mapper);
             org.mockito.Mockito.doReturn("{\"success\":true,\"message\":\"ok\"}").when(costTool).execute(any(), anyMap());
-            for (ToolExecutor tool : List.<ToolExecutor>of(orderTool, materialTool, rankingTool, costTool)) {
+            for (ToolExecutor tool : List.<ToolExecutor>of(orderTool, materialTool, rankingTool, costTool, inventory, abaca)) {
                 when(registry.getExecutor(tool.getToolName())).thenReturn(Optional.of(tool));
             }
             when(registry.isToolEnabledForFactory(anyString(), anyString())).thenReturn(true);
@@ -470,10 +592,15 @@ class ReadTurnParameterEntryContractTest {
 
             orderList = intent("ORDER_LIST", "销售订单查询", "order_list");
             materialBatches = intent("MATERIAL_BATCH_QUERY", "原料批次查询", "material_batch_query");
+            inventoryReport = intent("REPORT_INVENTORY", "库存报表", "report_inventory");
+            inventoryReport.setIntentCategory("REPORT");
+            abacaWeight = intent("ABACA_WEIGHT_SUMMARY", "单批次称重", "abaca_weight_summary");
+            abacaWeight.setIntentCategory("MATERIAL");
             salesRanking = intent("PRODUCT_SALES_RANKING", "产品销售排行", "product_sales_ranking");
             paginationNext = intent("PAGINATION_NEXT", "下一页", "pagination_next");
             costQuery = intent("COST_QUERY", "成本查询", "report_cost_query");
-            for (AIIntentConfig intent : List.of(orderList, materialBatches, salesRanking, paginationNext, costQuery)) {
+            for (AIIntentConfig intent : List.of(orderList, materialBatches, salesRanking, paginationNext, costQuery,
+                    inventoryReport, abacaWeight)) {
                 when(recognizer.getIntentByCode(FACTORY, intent.getIntentCode())).thenReturn(Optional.of(intent));
                 when(recognizer.getIntentByCode(intent.getIntentCode())).thenReturn(Optional.of(intent));
                 when(recognizer.hasPermission(intent.getIntentCode(), ROLE)).thenReturn(true);
@@ -484,16 +611,13 @@ class ReadTurnParameterEntryContractTest {
             when(recognizer.recognizeIntentWithConfidence(anyString(), anyString(), anyInt(), any(), any(), any(),
                     any(), any(), any())).thenAnswer(call -> matched(call.getArgument(0, String.class)));
 
-            ToolCallRedundancyService redundancy = mock(ToolCallRedundancyService.class);
             when(redundancy.isRedundant(anyString(), anyString(), anyMap())).thenReturn(false);
-            dispatch = new ToolDispatchService(registry, mapper, mock(DashScopeClient.class), redundancy,
-                    mock(SelfCorrectionService.class), mock(CorrectionAgentService.class),
-                    mock(ExternalVerifierService.class), mock(ToolResultValidatorService.class),
-                    mock(ParameterExtractionLearningService.class));
+            dispatch = org.mockito.Mockito.spy(new ToolDispatchService(registry, mapper, mock(DashScopeClient.class), redundancy,
+                    mock(SelfCorrectionService.class), correction, mock(ExternalVerifierService.class), validator,
+                    mock(ParameterExtractionLearningService.class)));
             ReflectionTestUtils.setField(dispatch, "writeGuardService", new WriteGuardService());
-            ToolRbacEnforcer rbac = mock(ToolRbacEnforcer.class);
-            when(rbac.check(any(), anyMap())).thenReturn(ToolRbacEnforcer.Decision.allow());
-            ReflectionTestUtils.setField(dispatch, "toolRbacEnforcer", rbac);
+            when(toolRbac.check(any(), anyMap())).thenReturn(ToolRbacEnforcer.Decision.allow());
+            ReflectionTestUtils.setField(dispatch, "toolRbacEnforcer", toolRbac);
             ReflectionTestUtils.setField(dispatch, "queryPreprocessorService", new QueryPreprocessorServiceImpl(
                     new TimeNormalizationRules(), new ColloquialMappings(), null, null, mapper, null, null));
             ReflectionTestUtils.setField(dispatch, "conversationMemoryService", memory);

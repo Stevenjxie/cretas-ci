@@ -24,7 +24,18 @@ import com.cretas.aims.repository.smartbi.SmartBiSkillRepository;
 import com.cretas.aims.service.skill.impl.SkillExecutorImpl;
 import com.cretas.aims.service.skill.impl.SkillRegistryImpl;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.source.tree.BinaryTree;
+import com.sun.source.tree.ExpressionTree;
+import com.sun.source.tree.IfTree;
+import com.sun.source.tree.MethodTree;
+import com.sun.source.tree.ParenthesizedTree;
+import com.sun.source.tree.Tree;
+import com.sun.source.tree.VariableTree;
+import com.sun.source.util.JavacTask;
+import com.sun.source.util.TreeScanner;
 
+import javax.tools.ToolProvider;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -424,8 +435,8 @@ class ClarificationToolRbacParityContractTest {
     @Test
     @DisplayName("执行期拒绝门清单钉住: 新增门必须先决定候选是否跟进")
     void executionSideGateInventoryIsPinned() throws Exception {
-        String src = java.nio.file.Files.readString(java.nio.file.Path.of(
-                "src/main/java/com/cretas/aims/service/execution/ToolDispatchService.java"));
+        Path dispatch = Path.of("src/main/java/com/cretas/aims/service/execution/ToolDispatchService.java");
+        String src = java.nio.file.Files.readString(dispatch);
         // 执行期的门 = executeWithToolInScope 本体 + 它委托的两个门方法 (PR-3b 把准入 / 旧角色检查的回复抽成一份,
         // 预览出口也调它们); 三段拼起来数, 清单口径不变
         String executeBody = methodBody(src, "    private IntentExecuteResponse executeWithToolInScope(");
@@ -445,11 +456,7 @@ class ClarificationToolRbacParityContractTest {
         // 缓存读写共用一次比价工具排除判断。
         String supplierCacheCheck = "!SupplierComparisonReadIntent.TOOL.equals(tool.getToolName())";
         assertThat(count(executeBody, supplierCacheCheck)).as("执行期共用的供应商比价缓存排除条件").isEqualTo(1);
-        assertThat(executeBody).as("会话缓存的读取和写入都使用同一个条件")
-                .containsPattern("boolean cacheableRead\\s*=\\s*!writeOperation\\s*&&\\s*"
-                        + java.util.regex.Pattern.quote(supplierCacheCheck))
-                .containsPattern("if\\s*\\(cacheableRead\\s*&&\\s*redundancyService\\.isRedundant\\(")
-                .containsPattern("if\\s*\\(cacheableRead\\s*&&\\s*toolSucceeded\\b");
+        assertSharedCacheGate(dispatch, supplierCacheCheck);
         assertThat(count(body.replace(supplierCacheCheck, ""), "SupplierComparisonReadIntent."))
                 .as("供应商比价身份门由 ToolExecutionAdmission 统一判定").isZero();
 
@@ -484,6 +491,58 @@ class ClarificationToolRbacParityContractTest {
                 "src/main/java/com/cretas/aims/service/skill/impl/SkillExecutorImpl.java"));
         assertThat(count(skillExec, "ToolExecutionAdmission.toolDisabled(")).isEqualTo(2);
         assertThat(count(skillExec, "isToolEnabledForFactory(")).as("Skill 路径不许自抄开关判定").isZero();
+    }
+
+    private static void assertSharedCacheGate(Path source, String supplierCacheCheck) throws Exception {
+        var compiler = ToolProvider.getSystemJavaCompiler();
+        try (var files = compiler.getStandardFileManager(null, null, java.nio.charset.StandardCharsets.UTF_8)) {
+            var task = (JavacTask) compiler.getTask(null, files, null, List.of("-proc:none"), null,
+                    files.getJavaFileObjects(source));
+            var declarations = new ArrayList<VariableTree>();
+            var branches = new ArrayList<IfTree>();
+            var scanner = new TreeScanner<Void, Void>() {
+                @Override
+                public Void visitMethod(MethodTree method, Void unused) {
+                    return method.getName().contentEquals("executeWithToolInScope") ? super.visitMethod(method, unused) : null;
+                }
+
+                @Override
+                public Void visitVariable(VariableTree variable, Void unused) {
+                    if (variable.getName().contentEquals("cacheableRead")) declarations.add(variable);
+                    return super.visitVariable(variable, unused);
+                }
+
+                @Override
+                public Void visitIf(IfTree branch, Void unused) {
+                    branches.add(branch);
+                    return super.visitIf(branch, unused);
+                }
+            };
+            for (var unit : task.parse()) scanner.scan(unit, null);
+            assertThat(declarations).as("会话缓存共用一个局部开关").singleElement().satisfies(gate ->
+                    assertThat(conjuncts(gate.getInitializer())).contains("!writeOperation", "!boundRead",
+                            supplierCacheCheck, "!VOUCHER_REPORT_TOOLS.contains(tool.getToolName())"));
+            assertThat(branches.stream().map(IfTree::getCondition).map(ClarificationToolRbacParityContractTest::conjuncts)
+                    .filter(terms -> terms.stream().anyMatch(term -> term.startsWith("redundancyService.isRedundant("))))
+                    .as("会话缓存读取受同一个开关约束").singleElement().satisfies(terms ->
+                            assertThat(terms).as("会话缓存读取先检查资格").startsWith("cacheableRead"));
+            assertThat(branches.stream().filter(branch -> branch.getThenStatement().toString().contains("redundancyService.cacheResult("))
+                    .map(IfTree::getCondition).map(ClarificationToolRbacParityContractTest::conjuncts)
+                    .filter(terms -> terms.contains("toolSucceeded")))
+                    .as("会话缓存写入受同一个开关约束").singleElement().satisfies(terms ->
+                            assertThat(terms).as("会话缓存写入先检查资格").startsWith("cacheableRead")
+                                    .contains("savedRecord != null", "resultJson != null"));
+        }
+    }
+
+    private static List<String> conjuncts(ExpressionTree expression) {
+        if (expression instanceof ParenthesizedTree group) return conjuncts(group.getExpression());
+        if (expression instanceof BinaryTree binary && binary.getKind() == Tree.Kind.CONDITIONAL_AND) {
+            var terms = new ArrayList<>(conjuncts(binary.getLeftOperand()));
+            terms.addAll(conjuncts(binary.getRightOperand()));
+            return terms;
+        }
+        return List.of(expression.toString());
     }
 
     @Test
