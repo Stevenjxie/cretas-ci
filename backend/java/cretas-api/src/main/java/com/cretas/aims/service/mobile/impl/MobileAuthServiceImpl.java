@@ -9,6 +9,8 @@ import com.cretas.aims.entity.Whitelist;
 import com.cretas.aims.entity.enums.FactoryUserRole;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.exception.ResourceNotFoundException;
+import com.cretas.aims.i18n.ErrorMessages;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.mapper.UserMapper;
 import com.cretas.aims.repository.PlatformAdminRepository;
 import com.cretas.aims.repository.SessionRepository;
@@ -184,14 +186,15 @@ public class MobileAuthServiceImpl implements MobileAuthService {
      * 文案是用户在 RN / web-admin 登录页看到的全部, 与 JwtAuthInterceptor 的在线会话闸同一句.
      * 平台管理员不经过这里 (loginAsPlatformAdmin 单独分支, 无工厂).
      */
-    static final String FACTORY_CLOSED_MESSAGE = "当前服务已关闭";
-
     private void rejectIfFactoryClosed(User user) {
         Factory factory = user.getFactory();
         if (factory != null && Boolean.FALSE.equals(factory.getIsActive())) {
             log.warn("工厂已关停, 拒绝签发令牌: factoryId={}, username={}", user.getFactoryId(), user.getUsername());
-            throw new BusinessException(403, FACTORY_CLOSED_MESSAGE)
-                    .withHint("该工厂服务已停用, 如有疑问请联系平台管理员");
+            String messageKey = "auth.factoryClosed";
+            String hintKey = "auth.factoryClosedHint";
+            String language = ErrorMessages.rejectionLanguage(RequestLocaleContext.currentLanguage(), messageKey, hintKey);
+            throw new BusinessException(403, ErrorMessages.textIn(language, messageKey))
+                    .withHint(ErrorMessages.textIn(language, hintKey));
         }
     }
 

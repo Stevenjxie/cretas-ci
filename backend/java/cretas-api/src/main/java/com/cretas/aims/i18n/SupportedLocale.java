@@ -2,18 +2,21 @@ package com.cretas.aims.i18n;
 
 import com.cretas.aims.exception.BusinessException;
 
+import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
 public final class SupportedLocale {
     public static final String DEFAULT = "zh-CN";
+    static final List<String> LANGUAGES = List.of(DEFAULT, "en-US", "it-IT");
     private static final Pattern LANGUAGE_RANGE = Pattern.compile(
-            "([a-z]{2}-[a-z]{2})(?:[ \\t]*;[ \\t]*q=(0(?:\\.[0-9]{0,3})?|1(?:\\.0{0,3})?))?");
+            "([a-z]{2,8}(?:-[a-z0-9]{1,8})*)(?:[ \\t]*;[ \\t]*q=(0(?:\\.[0-9]{0,3})?|1(?:\\.0{0,3})?))?");
 
     private SupportedLocale() {
     }
 
-    static String fromHeader(String header) {
+    /** Returns the highest-weight supported language range, or null when the header has none. */
+    public static String fromHeader(String header) {
         if (header == null) return null;
         String selected = null;
         double bestWeight = 0;
@@ -38,18 +41,17 @@ public final class SupportedLocale {
     public static String requireSupported(String value) {
         String language = canonical(value);
         if (language == null) {
-            throw new BusinessException(400, "语言仅支持 zh-CN、en-US、it-IT");
+            throw new BusinessException(400, "语言仅支持 " + String.join("、", LANGUAGES));
         }
         return language;
     }
 
     static String canonical(String value) {
         if (value == null) return null;
-        return switch (value.toLowerCase(Locale.ROOT)) {
-            case "zh-cn" -> DEFAULT;
-            case "en-us" -> "en-US";
-            case "it-it" -> "it-IT";
-            default -> null;
-        };
+        String normalized = value.toLowerCase(Locale.ROOT);
+        for (String language : LANGUAGES) {
+            if (language.toLowerCase(Locale.ROOT).equals(normalized)) return language;
+        }
+        return null;
     }
 }

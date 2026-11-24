@@ -375,7 +375,13 @@ class LocalePostgresRepositoryQueryValidationTest {
             assertThat(request("PUT", display(OTHER) + "?language=en-US", actorB, null, null).statusCode()).isEqualTo(200);
             var denied = request("GET", display(OTHER), actorA, "it-IT", null);
             assertThat(denied.statusCode()).isEqualTo(403);
-            assertThat(denied.headers().firstValue("Content-Language")).contains("zh-CN");
+            // The rejection body follows the caller's language, so its header must name that same language.
+            assertThat(denied.headers().firstValue("Content-Language")).contains("it-IT");
+            var deniedZh = request("GET", display(OTHER), actorA, "zh-CN", null);
+            assertThat(deniedZh.statusCode()).isEqualTo(403);
+            assertThat(deniedZh.headers().firstValue("Content-Language")).contains("zh-CN");
+            assertThat(json.readTree(denied.body()).path("message").asText())
+                    .isNotBlank().isNotEqualTo(json.readTree(deniedZh.body()).path("message").asText());
             assertThat(request("PUT", display(OTHER) + "?language=it-IT", actorA, null, null).statusCode()).isEqualTo(403);
             assertThat(request("PUT", profile(OTHER), actorA, null, "{\"preferredLanguage\":\"it-IT\"}").statusCode()).isEqualTo(403);
             assertThat(request("PUT", display(OTHER) + "?language=fr-FR", actorB, null, null).statusCode()).isEqualTo(400);

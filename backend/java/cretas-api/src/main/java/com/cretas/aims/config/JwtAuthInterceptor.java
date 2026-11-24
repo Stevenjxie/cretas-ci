@@ -114,8 +114,7 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
     /**
      * 工厂关停闸 (2026-09-15). factories.is_active=false 的工厂, 其已签发的 access token
      * (24h 有效) 也必须被挡, 否则关厂后 App 里已登录的人还能用一整天.
-     * 文案与 MobileAuthServiceImpl.FACTORY_CLOSED_MESSAGE 同一句 —— 用户在登录页看到的
-     * 和被踢出时看到的是同一句话.
+     * 与登录拒绝共用 auth.factoryClosed 和 auth.factoryClosedHint 词条.
      *
      * <p>每请求查一次库太贵, 状态按 factoryId 缓存 60s: 关厂最多 1 分钟后全员下线.
      */
@@ -163,11 +162,13 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
                             return false;
                         } catch (RuntimeException unavailable) {
                             response.setStatus(503);
-                            response.setHeader(HttpHeaders.CONTENT_LANGUAGE, SupportedLocale.DEFAULT);
+                            String language = ErrorMessages.rejectionLanguage(
+                                    earlyErrorLanguage(request), "auth.sessionUnavailable");
+                            response.setHeader(HttpHeaders.CONTENT_LANGUAGE, language);
                             response.setContentType("application/json;charset=UTF-8");
                             response.getWriter().write("{\"success\":false,\"code\":503,\"message\":"
                                     + new ObjectMapper().writeValueAsString(ErrorMessages.textIn(
-                                            earlyErrorLanguage(request), "auth.sessionUnavailable")) + "}");
+                                            language, "auth.sessionUnavailable")) + "}");
                             return false;
                         }
                     }
@@ -538,9 +539,9 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
 
     private void sendUnauthorizedResponse(HttpServletRequest request, HttpServletResponse response,
                                           String messageKey, String hintKey) throws IOException {
-        String language = earlyErrorLanguage(request);
+        String language = ErrorMessages.rejectionLanguage(earlyErrorLanguage(request), messageKey, hintKey);
         response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-        response.setHeader(HttpHeaders.CONTENT_LANGUAGE, SupportedLocale.DEFAULT);
+        response.setHeader(HttpHeaders.CONTENT_LANGUAGE, language);
         response.setContentType("application/json;charset=UTF-8");
 
         Map<String, Object> errorResponse = new java.util.LinkedHashMap<>();
@@ -561,9 +562,10 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
      */
     private void sendForbiddenResponse(HttpServletRequest request, HttpServletResponse response, String messageKey)
             throws IOException {
-        String language = earlyErrorLanguage(request);
+        String hintKey = "auth.factoryDeniedHint";
+        String language = ErrorMessages.rejectionLanguage(earlyErrorLanguage(request), messageKey, hintKey);
         response.setStatus(HttpServletResponse.SC_FORBIDDEN);
-        response.setHeader(HttpHeaders.CONTENT_LANGUAGE, SupportedLocale.DEFAULT);
+        response.setHeader(HttpHeaders.CONTENT_LANGUAGE, language);
         response.setContentType("application/json;charset=UTF-8");
 
         Map<String, Object> errorResponse = new java.util.LinkedHashMap<>();
@@ -571,7 +573,7 @@ public class JwtAuthInterceptor implements HandlerInterceptor {
         errorResponse.put("code", 403);
         errorResponse.put("message", ErrorMessages.textIn(language, messageKey));
         errorResponse.put("severity", "error");
-        errorResponse.put("actionHint", ErrorMessages.textIn(language, "auth.factoryDeniedHint"));
+        errorResponse.put("actionHint", ErrorMessages.textIn(language, hintKey));
         errorResponse.put("timestamp", java.time.LocalDateTime.now().toString());
 
         ObjectMapper mapper = new ObjectMapper();

@@ -1,6 +1,9 @@
 package com.cretas.aims.config;
 
 import com.cretas.aims.audit.RequestAuditSupport;
+import com.cretas.aims.i18n.ErrorMessages;
+import com.cretas.aims.i18n.SupportedLocale;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -9,10 +12,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
+import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.util.Collections;
 
 /**
  * Refuses request paths whose raw form and routed form can disagree.
@@ -43,8 +48,7 @@ public class AmbiguousRequestPathFilter extends OncePerRequestFilter {
 
     private static final Logger log = LoggerFactory.getLogger(AmbiguousRequestPathFilter.class);
 
-    static final String REJECTED_BODY =
-            "{\"success\":false,\"code\":400,\"data\":null,\"message\":\"请求路径不规范\"}";
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
@@ -54,7 +58,11 @@ public class AmbiguousRequestPathFilter extends OncePerRequestFilter {
                     RequestAuditSupport.safeToken(request.getMethod(), 10), RequestAuditSupport.route(request));
             response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
             response.setContentType("application/json;charset=UTF-8");
-            response.getWriter().write(REJECTED_BODY);
+            String header = String.join(",", Collections.list(request.getHeaders(HttpHeaders.ACCEPT_LANGUAGE)));
+            String key = "route.ambiguousPath";
+            String language = ErrorMessages.rejectionLanguage(SupportedLocale.fromHeader(header), key);
+            response.getWriter().write("{\"success\":false,\"code\":400,\"data\":null,\"message\":"
+                    + JSON.writeValueAsString(ErrorMessages.textIn(language, key)) + "}");
             return;
         }
         chain.doFilter(request, response);

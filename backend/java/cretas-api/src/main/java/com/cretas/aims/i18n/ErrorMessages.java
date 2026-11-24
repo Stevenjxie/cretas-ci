@@ -1,11 +1,13 @@
 package com.cretas.aims.i18n;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
-import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
@@ -20,7 +22,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * early filters) the result is zh-CN, i.e. the text the system always produced.
  */
 public final class ErrorMessages {
-    static final List<String> LANGUAGES = List.of("zh-CN", "en-US", "it-IT");
+    private static final Logger log = LoggerFactory.getLogger(ErrorMessages.class);
     private static final Map<String, Properties> CATALOGS = new ConcurrentHashMap<>();
 
     private ErrorMessages() {
@@ -29,6 +31,26 @@ public final class ErrorMessages {
     /** Text in the language of the current request, falling back to zh-CN when none is bound. */
     public static String text(String key, String... params) {
         return textIn(RequestLocaleContext.currentLanguage(), key, params);
+    }
+
+    /** Choose one language for a rejection before writing its header, message and optional hints. */
+    public static String rejectionLanguage(String requested, String... keys) {
+        String language = SupportedLocale.factoryDefault(requested);
+        if (SupportedLocale.DEFAULT.equals(language)) return language;
+        try {
+            for (String key : keys) {
+                String translation = template(language, key);
+                if (translation == null || translation.isBlank()) {
+                    log.warn("Missing rejection text {} for {}; using {}", key, language, SupportedLocale.DEFAULT);
+                    return SupportedLocale.DEFAULT;
+                }
+            }
+            return language;
+        } catch (RuntimeException unavailable) {
+            log.warn("Rejection catalog {} unavailable ({}); using {}",
+                    language, unavailable.getClass().getSimpleName(), SupportedLocale.DEFAULT);
+            return SupportedLocale.DEFAULT;
+        }
     }
 
     /** {@code params} are name/value pairs: {@code text("k", "name", "x", "count", "3")}. */

@@ -6,8 +6,10 @@ import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.service.UserModuleAccessService;
 import com.cretas.aims.service.config.FactoryConfigService;
 import com.cretas.aims.i18n.ErrorMessages;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Component;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerInterceptor;
@@ -59,7 +61,7 @@ public class ModuleEnabledInterceptor implements HandlerInterceptor {
         String factoryId = extractFactoryId(path);
         if (factoryId == null) {
             log.warn("@RequireModule({}) on {} but no factoryId extractable; blocking", moduleCode, path);
-            sendCanvasError(response, "请求路径缺少 factoryId，无法校验模块状态");
+            sendMissingFactory(response);
             return false;
         }
 
@@ -78,7 +80,7 @@ public class ModuleEnabledInterceptor implements HandlerInterceptor {
         }
         User user = getCurrentUser(request);
         if (user == null) {
-            sendUnauthorized(response, ErrorMessages.text("guard.moduleUnauthorized"));
+            sendUnauthorized(response);
             return false;
         }
         if (!factoryId.equals(user.getFactoryId())) {
@@ -154,25 +156,30 @@ public class ModuleEnabledInterceptor implements HandlerInterceptor {
     private void sendModuleDisabled(HttpServletResponse response, String moduleCode) throws Exception {
         response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
         response.setContentType("application/json;charset=UTF-8");
+        String messageKey = "guard.moduleDisabled";
+        String hintKey = "guard.moduleDisabledHint";
+        String language = rejectionLanguage(response, messageKey, hintKey);
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("code", 400);
         body.put("success", false);
-        body.put("message", "模块 " + moduleCode + " 未启用");
+        body.put("message", ErrorMessages.textIn(language, messageKey, "module", moduleCode));
         body.put("data", null);
         body.put("timestamp", LocalDateTime.now().toString());
-        body.put("actionHint", "请先在 Canvas 配置中启用 " + moduleCode + " 模块");
+        body.put("actionHint", ErrorMessages.textIn(language, hintKey, "module", moduleCode));
         body.put("severity", "warning");
         response.getWriter().write(objectMapper.writeValueAsString(body));
         response.getWriter().flush();
     }
 
-    private void sendCanvasError(HttpServletResponse response, String message) throws Exception {
+    private void sendMissingFactory(HttpServletResponse response) throws Exception {
         response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
         response.setContentType("application/json;charset=UTF-8");
+        String messageKey = "guard.moduleMissingFactory";
+        String language = rejectionLanguage(response, messageKey);
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("code", 400);
         body.put("success", false);
-        body.put("message", message);
+        body.put("message", ErrorMessages.textIn(language, messageKey));
         body.put("data", null);
         body.put("timestamp", LocalDateTime.now().toString());
         body.put("severity", "error");
@@ -187,17 +194,29 @@ public class ModuleEnabledInterceptor implements HandlerInterceptor {
                 "message", ErrorMessages.text("guard.modulePlatformDenied")));
     }
 
-    private void sendUnauthorized(HttpServletResponse response, String message) throws Exception {
+    private void sendUnauthorized(HttpServletResponse response) throws Exception {
         response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
         response.setContentType("application/json;charset=UTF-8");
+        String messageKey = "guard.moduleUnauthorized";
+        String hintKey = "guard.moduleUnauthorizedHint";
+        String language = rejectionLanguage(response, messageKey, hintKey);
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("code", 401);
         body.put("success", false);
-        body.put("message", message);
+        body.put("message", ErrorMessages.textIn(language, messageKey));
         body.put("severity", "error");
-        body.put("actionHint", "请重新登录后再访问该模块");
+        body.put("actionHint", ErrorMessages.textIn(language, hintKey));
         response.getWriter().write(objectMapper.writeValueAsString(body));
         response.getWriter().flush();
+    }
+
+    private static String rejectionLanguage(HttpServletResponse response, String... keys) {
+        String requested = RequestLocaleContext.currentLanguage();
+        String language = ErrorMessages.rejectionLanguage(requested, keys);
+        if (!requested.equals(language)) {
+            response.setHeader(HttpHeaders.CONTENT_LANGUAGE, language);
+        }
+        return language;
     }
 
     private void sendUserModuleDenied(

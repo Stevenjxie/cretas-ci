@@ -10,8 +10,10 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.mockStatic;
 
-/** The three catalogs are one contract: same keys, same placeholders, zh-CN unchanged, no Chinese elsewhere. */
+/** Every supported catalog has the same keys and placeholders, with the original zh-CN texts preserved. */
 class ErrorMessagesCatalogContractTest {
     private static final Pattern PLACEHOLDER = Pattern.compile("\\{(\\w+)}");
     private static final Pattern CJK = Pattern.compile("[\\u3400-\\u9fff\\uff00-\\uffef\\u3000-\\u303f]");
@@ -47,19 +49,24 @@ class ErrorMessagesCatalogContractTest {
             Map.entry("AI_TOOL_ERROR", "操作执行失败，请稍后重试"));
 
     @Test
-    void threeLanguagesHaveExactlyTheSameKeys() {
-        Set<String> zh = ErrorMessages.keys("zh-CN");
+    void supportedLanguagesHaveExactlyTheSameKeys() {
+        assertThat(SupportedLocale.LANGUAGES).contains("zh-CN", "en-US", "it-IT").doesNotHaveDuplicates();
+        Set<String> zh = ErrorMessages.keys(SupportedLocale.DEFAULT);
         assertThat(zh).hasSizeGreaterThan(100);
-        assertThat(ErrorMessages.keys("en-US")).as("en-US keys").isEqualTo(zh);
-        assertThat(ErrorMessages.keys("it-IT")).as("it-IT keys").isEqualTo(zh);
+        for (String language : SupportedLocale.LANGUAGES) {
+            assertThat(ErrorMessages.keys(language)).as("%s keys", language).isEqualTo(zh);
+        }
     }
 
     @Test
     void placeholdersMatchAcrossLanguagesForEveryKey() {
-        for (String key : ErrorMessages.keys("zh-CN")) {
-            Set<String> expected = placeholders(ErrorMessages.template("zh-CN", key));
-            assertThat(placeholders(ErrorMessages.template("en-US", key))).as("en-US " + key).isEqualTo(expected);
-            assertThat(placeholders(ErrorMessages.template("it-IT", key))).as("it-IT " + key).isEqualTo(expected);
+        for (String key : ErrorMessages.keys(SupportedLocale.DEFAULT)) {
+            Set<String> expected = placeholders(ErrorMessages.template(SupportedLocale.DEFAULT, key));
+            for (String language : SupportedLocale.LANGUAGES) {
+                String template = ErrorMessages.template(language, key);
+                assertThat(template).as("%s %s", language, key).isNotBlank();
+                assertThat(placeholders(template)).as("%s %s placeholders", language, key).isEqualTo(expected);
+            }
         }
     }
 
@@ -114,6 +121,26 @@ class ErrorMessagesCatalogContractTest {
         assertThat(ErrorMessages.textIn("it-IT", "validation.row", "row", "3", "message", "{row} l'importo"))
                 .isEqualTo("Riga 3: {row} l'importo");
         assertThat(ErrorMessages.textIn("zh-CN", "validation.row", "row", "3", "message", "x")).isEqualTo("第3行：x");
+    }
+
+    @Test
+    void rejectionUsesOneLanguageWhenOnlyTheHintIsMissing() {
+        assertThat(ErrorMessages.rejectionLanguage("it-IT", "auth.factoryClosed", "auth.factoryClosedHint"))
+                .isEqualTo("it-IT");
+        assertThat(ErrorMessages.rejectionLanguage("it-IT", "auth.factoryClosed", "fixture.missingHint"))
+                .isEqualTo(SupportedLocale.DEFAULT);
+    }
+
+    @Test
+    void unavailableTranslationCatalogFallsBackToTheChineseRejection() {
+        try (var catalogs = mockStatic(ErrorMessages.class, CALLS_REAL_METHODS)) {
+            catalogs.when(() -> ErrorMessages.template("it-IT", "auth.sessionUnavailable"))
+                    .thenThrow(new IllegalStateException("fixture catalog outage"));
+            String language = ErrorMessages.rejectionLanguage("it-IT", "auth.sessionUnavailable");
+            assertThat(language).isEqualTo(SupportedLocale.DEFAULT);
+            assertThat(ErrorMessages.textIn(language, "auth.sessionUnavailable"))
+                    .isEqualTo("登录状态暂时无法核验，请稍后重试");
+        }
     }
 
     private static Set<String> placeholders(String template) {

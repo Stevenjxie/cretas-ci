@@ -3,22 +3,34 @@ package com.cretas.aims.config;
 import com.cretas.aims.annotation.RequireModule;
 import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.audit.PlatformDataAccessLogInterceptor;
+import com.cretas.aims.controller.MobileController;
+import com.cretas.aims.entity.Factory;
 import com.cretas.aims.entity.FactorySettings;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.exception.GlobalExceptionHandler;
 import com.cretas.aims.i18n.FactoryLocaleResolver;
 import com.cretas.aims.i18n.RequestLocaleInterceptor;
+import com.cretas.aims.mapper.UserMapper;
+import com.cretas.aims.repository.EquipmentAlertRepository;
 import com.cretas.aims.repository.FactoryRepository;
 import com.cretas.aims.repository.FactorySettingsRepository;
+import com.cretas.aims.repository.PlatformAdminRepository;
+import com.cretas.aims.repository.SessionRepository;
 import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.repository.WhitelistRepository;
 import com.cretas.aims.security.DataScopeRouteInterceptor;
 import com.cretas.aims.security.ProcessSecretGuardInterceptor;
 import com.cretas.aims.service.PermissionService;
+import com.cretas.aims.service.TempTokenService;
 import com.cretas.aims.service.TokenBlacklistService;
 import com.cretas.aims.service.UserModuleAccessService;
 import com.cretas.aims.service.config.FactoryConfigService;
+import com.cretas.aims.service.impl.MobileServiceImpl;
+import com.cretas.aims.service.mobile.MobileDeviceService;
 import com.cretas.aims.service.mobile.WebLoginSessionService;
+import com.cretas.aims.service.mobile.impl.MobileAuthServiceImpl;
+import com.cretas.aims.service.processsecret.ProcessSecretAccessService;
 import com.cretas.aims.utils.CookieAuthHelper;
 import com.cretas.aims.utils.JwtUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -37,6 +49,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.junit.jupiter.web.SpringJUnitWebConfig;
 import org.springframework.test.web.servlet.MockMvc;
@@ -56,6 +69,7 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -79,10 +93,12 @@ class InterceptorErrorLocaleMvcContractTest {
     private static final String COOKIE_TOKEN = "fixture-session";
 
     @Autowired WebApplicationContext context;
+    @Autowired AmbiguousRequestPathFilter pathFilter;
     @Autowired WebLoginSessionFilter sessionFilter;
     @Autowired WebLoginSessionService sessions;
     @Autowired JwtUtil jwt;
     @Autowired UserRepository users;
+    @Autowired FactoryRepository factories;
     @Autowired FactorySettingsRepository settings;
     @Autowired FactoryConfigService config;
     @Autowired FactoryLocaleResolver localeResolver;
@@ -91,7 +107,7 @@ class InterceptorErrorLocaleMvcContractTest {
     @BeforeEach
     void setUp() {
         reset(sessions, jwt, users, settings, config, localeResolver);
-        mvc = MockMvcBuilders.webAppContextSetup(context).addFilters(sessionFilter).build();
+        mvc = MockMvcBuilders.webAppContextSetup(context).addFilters(pathFilter, sessionFilter).build();
         var user = new User();
         user.setId(7L);
         user.setIsActive(true);
@@ -111,7 +127,7 @@ class InterceptorErrorLocaleMvcContractTest {
 
     @ParameterizedTest
     @EnumSource(Language.class)
-    void jwt401And403KeepRichResponseAndLegacyHeaders(Language language) throws Exception {
+    void jwt401And403KeepRichResponseAndUseTheBodyLanguage(Language language) throws Exception {
         ResultActions unauthorized = reply(get(PLATFORM), language, 401,
                 "未授权，请先登录", "Unauthorized. Please sign in.", "Accesso non autorizzato. Accedi per continuare.");
         unauthorized.andExpect(jsonPath("$.code").value(401))
@@ -120,7 +136,8 @@ class InterceptorErrorLocaleMvcContractTest {
                 .andExpect(jsonPath("$.actionHint").value(language.choose("会话已过期或未登录, 请重新登录",
                         "The session has expired or you are not signed in. Please sign in again.",
                         "La sessione è scaduta oppure non è stato effettuato l'accesso. Effettuare di nuovo l'accesso.")))
-                .andExpect(header().string(HttpHeaders.CONTENT_LANGUAGE, "zh-CN"))
+                // B276 supersedes the former fixed zh-CN JWT header. Vary stays as before.
+                .andExpect(header().string(HttpHeaders.CONTENT_LANGUAGE, language.responseLanguage()))
                 .andExpect(header().doesNotExist(HttpHeaders.VARY));
         verifyNoInteractions(users, settings);
 
@@ -128,7 +145,13 @@ class InterceptorErrorLocaleMvcContractTest {
                 "You need platform administrator permissions to access this API.",
                 "Per accedere a questa API servono le autorizzazioni di amministratore della piattaforma.")
                 .andExpect(jsonPath("$.code").value(403))
-                .andExpect(header().string(HttpHeaders.CONTENT_LANGUAGE, "zh-CN"));
+                .andExpect(header().string(HttpHeaders.CONTENT_LANGUAGE, language.responseLanguage()));
+
+        reply(bearer(get("/api/mobile/F007/locale-probe")), language, 403,
+                "无权访问该工厂数据", "You do not have permission to access this factory's data.",
+                "Non hai l'autorizzazione per accedere ai dati di questa fabbrica.")
+                .andExpect(jsonPath("$.code").value(403))
+                .andExpect(header().string(HttpHeaders.CONTENT_LANGUAGE, language.responseLanguage()));
     }
 
     @ParameterizedTest
@@ -159,8 +182,105 @@ class InterceptorErrorLocaleMvcContractTest {
                 .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
         reply(get(PLATFORM).header(HttpHeaders.AUTHORIZATION, "Bearer fixture-bound"), language, 503, zh, en, it)
                 .andExpect(content().string(body))
-                .andExpect(header().string(HttpHeaders.CONTENT_LANGUAGE, "zh-CN"))
+                .andExpect(header().string(HttpHeaders.CONTENT_LANGUAGE, language.responseLanguage()))
                 .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+    }
+
+    @ParameterizedTest
+    @EnumSource(Language.class)
+    void moduleSignInHintFollowsTheResponseLanguage(Language language) throws Exception {
+        // JWT admits the token, then the module guard can no longer reload the account.
+        var admittedUser = users.findById(7L);
+        when(users.findById(7L)).thenReturn(admittedUser).thenReturn(Optional.empty());
+        mvc.perform(withLanguage(bearer(get(FACTORY + "/module")), language))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.code").value(401))
+                .andExpect(jsonPath("$.severity").value("error"))
+                .andExpect(jsonPath("$.actionHint").value(language.choose("请重新登录后再访问该模块",
+                        "Sign in again to access this module.", "Accedi di nuovo per usare questo modulo.")))
+                .andExpect(header().string(HttpHeaders.CONTENT_LANGUAGE, language.responseLanguage()));
+    }
+
+    @ParameterizedTest
+    @EnumSource(Language.class)
+    void moduleWithoutFactoryReturnsLocalized400(Language language) throws Exception {
+        reply(get("/api/mobile"), language, 400, "请求路径缺少 factoryId，无法校验模块状态",
+                "The request path is missing factoryId, so the module status cannot be checked.",
+                "Nel percorso manca factoryId, quindi non è possibile verificare lo stato del modulo.")
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.data").value(nullValue()))
+                .andExpect(jsonPath("$.severity").value("error"))
+                .andExpect(jsonPath("$.timestamp").isString())
+                .andExpect(jsonPath("$.actionHint").doesNotHaveJsonPath())
+                .andExpect(header().string(HttpHeaders.CONTENT_LANGUAGE, language.responseLanguage()));
+    }
+
+    @ParameterizedTest
+    @EnumSource(Language.class)
+    void disabledModuleReturnsLocalized400AndHint(Language language) throws Exception {
+        when(config.isModuleEnabled("F006", "production_plan")).thenReturn(false);
+        reply(bearer(get(FACTORY + "/module")), language, 400, "模块 production_plan 未启用",
+                "Module production_plan is disabled.", "Il modulo production_plan non è abilitato.")
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.data").value(nullValue()))
+                .andExpect(jsonPath("$.severity").value("warning"))
+                .andExpect(jsonPath("$.timestamp").isString())
+                .andExpect(jsonPath("$.actionHint").value(language.choose("请先在 Canvas 配置中启用 production_plan 模块",
+                        "Enable the production_plan module in Canvas first.",
+                        "Abilita prima il modulo production_plan in Canvas.")))
+                .andExpect(header().string(HttpHeaders.CONTENT_LANGUAGE, language.responseLanguage()));
+    }
+
+    @ParameterizedTest
+    @EnumSource(Language.class)
+    void pathFilterReturnsLocalized400BeforeMvc(Language language) throws Exception {
+        reply(get(FACTORY + ";fixture=1"), language, 400, "请求路径不规范",
+                "The request path is invalid.", "Il percorso della richiesta non è valido.")
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.data").value(nullValue()))
+                .andExpect(result -> assertThat(result.getHandler()).isNull());
+        verifyNoInteractions(users, settings);
+    }
+
+    @ParameterizedTest
+    @EnumSource(Language.class)
+    void closedFactoryLoginAndSessionUseTheSameMessageAndHint(Language language) throws Exception {
+        Factory closed = new Factory();
+        closed.setId("F008");
+        closed.setIsActive(false);
+        User user = new User();
+        user.setId(8L);
+        user.setUsername("closed-user");
+        user.setPasswordHash("fixture-hash");
+        user.setIsActive(true);
+        user.setFactoryId("F008");
+        user.setFactory(closed);
+        when(users.findByFactoryIdAndUsername("F008", "closed-user")).thenReturn(Optional.of(user));
+        when(users.findById(8L)).thenReturn(Optional.of(user));
+        when(factories.findById("F008")).thenReturn(Optional.of(closed));
+        when(jwt.validateToken("closed-access")).thenReturn(true);
+        when(jwt.getUserIdFromToken("closed-access")).thenReturn(8L);
+        when(jwt.getFactoryIdFromToken("closed-access")).thenReturn("F008");
+        when(jwt.getRoleFromToken("closed-access")).thenReturn("operator");
+
+        String zh = "当前服务已关闭";
+        String en = "This service has been shut down.";
+        String it = "Il servizio è stato disattivato.";
+        String hint = language.choose("该工厂服务已停用, 如有疑问请联系平台管理员",
+                "Service for this factory has been disabled. Contact a platform administrator if you have questions.",
+                "Il servizio per questa fabbrica è stato disattivato. Per chiarimenti, contatta un amministratore della piattaforma.");
+        reply(post("/api/mobile/auth/unified-login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"closed-user\",\"password\":\"fixture-password\",\"factoryId\":\"F008\"}"),
+                language, 403, zh, en, it)
+                .andExpect(jsonPath("$.code").value(403))
+                .andExpect(jsonPath("$.actionHint").value(hint))
+                .andExpect(header().string(HttpHeaders.CONTENT_LANGUAGE, language.responseLanguage()));
+        reply(get("/api/mobile/F008/locale-probe").header(HttpHeaders.AUTHORIZATION, "Bearer closed-access"),
+                language, 401, zh, en, it)
+                .andExpect(jsonPath("$.code").value(401))
+                .andExpect(jsonPath("$.actionHint").value(hint))
+                .andExpect(header().string(HttpHeaders.CONTENT_LANGUAGE, language.responseLanguage()));
     }
 
     @ParameterizedTest
@@ -241,11 +361,19 @@ class InterceptorErrorLocaleMvcContractTest {
         doThrow(new IllegalStateException("locale fixture failure")).when(localeResolver)
                 .resolve("it-IT", null, null);
         when(sessions.resolve(COOKIE_TOKEN)).thenThrow(new DataAccessResourceFailureException("fixture outage"));
+        doThrow(new DataAccessResourceFailureException("fixture outage"))
+                .when(sessions).assertBoundAccessToken("fixture-bound");
         mvc.perform(get(PLATFORM).header(HttpHeaders.ACCEPT_LANGUAGE, "it-IT"))
                 .andExpect(status().isUnauthorized())
+                .andExpect(header().string(HttpHeaders.CONTENT_LANGUAGE, "zh-CN"))
                 .andExpect(jsonPath("$.message").value("未授权，请先登录"));
         mvc.perform(webSession().header(HttpHeaders.ACCEPT_LANGUAGE, "it-IT"))
                 .andExpect(status().isServiceUnavailable())
+                .andExpect(content().string(smallBody(503, "登录状态暂时无法核验，请稍后重试")));
+        mvc.perform(get(PLATFORM).header(HttpHeaders.ACCEPT_LANGUAGE, "it-IT")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer fixture-bound"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(header().string(HttpHeaders.CONTENT_LANGUAGE, "zh-CN"))
                 .andExpect(content().string(smallBody(503, "登录状态暂时无法核验，请稍后重试")));
     }
 
@@ -288,12 +416,16 @@ class InterceptorErrorLocaleMvcContractTest {
 
     private ResultActions reply(MockHttpServletRequestBuilder request, Language language, int code,
                                 String zh, String en, String it) throws Exception {
-        if (language.tag != null) request.header(HttpHeaders.ACCEPT_LANGUAGE, language.tag);
-        return mvc.perform(request)
+        return mvc.perform(withLanguage(request, language))
                 .andExpect(status().is(code))
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$.success").value(false))
                 .andExpect(jsonPath("$.message").value(language.choose(zh, en, it)));
+    }
+
+    private static MockHttpServletRequestBuilder withLanguage(MockHttpServletRequestBuilder request, Language language) {
+        if (language.tag != null) request.header(HttpHeaders.ACCEPT_LANGUAGE, language.tag);
+        return request;
     }
 
     private static MockHttpServletRequestBuilder webSession() {
@@ -332,8 +464,12 @@ class InterceptorErrorLocaleMvcContractTest {
 
     @RestController
     static class Probe {
-        @GetMapping({PLATFORM, FACTORY})
+        @GetMapping({PLATFORM, FACTORY, "/api/mobile/F007/locale-probe", "/api/mobile/F008/locale-probe"})
         String read() { return "ok"; }
+
+        @RequireModule("production_plan")
+        @GetMapping("/api/mobile")
+        String missingFactory() { return "ok"; }
 
         @PostMapping(FACTORY)
         String write() { return "ok"; }
@@ -360,7 +496,7 @@ class InterceptorErrorLocaleMvcContractTest {
     @Import({WebMvcConfig.class, JwtAuthInterceptor.class, WebLoginSessionFilter.class,
             RequestLocaleInterceptor.class, PermissionInterceptor.class,
             RequireRoleInterceptor.class, ModuleEnabledInterceptor.class, DemoReadOnlyInterceptor.class,
-            GlobalExceptionHandler.class, Probe.class})
+            GlobalExceptionHandler.class, AmbiguousRequestPathFilter.class, MobileController.class, Probe.class})
     static class Mvc implements WebMvcConfigurer {
         @Override
         public void addResourceHandlers(ResourceHandlerRegistry registry) {
@@ -378,6 +514,18 @@ class InterceptorErrorLocaleMvcContractTest {
             return spy(new FactoryLocaleResolver(users, settings));
         }
         @Bean WebLoginSessionService sessions() { return mock(WebLoginSessionService.class); }
+        @Bean EquipmentAlertRepository alerts() { return mock(EquipmentAlertRepository.class); }
+        @Bean ProcessSecretAccessService secretAccess() { return mock(ProcessSecretAccessService.class); }
+        @Bean MobileServiceImpl mobileService(UserRepository users, JwtUtil jwt, TokenBlacklistService blacklist,
+                                               PermissionService permissions) {
+            var encoder = mock(PasswordEncoder.class);
+            when(encoder.matches("fixture-password", "fixture-hash")).thenReturn(true);
+            var devices = mock(MobileDeviceService.class);
+            var auth = new MobileAuthServiceImpl(users, mock(SessionRepository.class),
+                    mock(PlatformAdminRepository.class), mock(WhitelistRepository.class), encoder, jwt,
+                    mock(UserMapper.class), mock(TempTokenService.class), blacklist, devices, permissions);
+            return new MobileServiceImpl(auth, devices, null, null);
+        }
         @Bean FactoryConfigService config() { return mock(FactoryConfigService.class); }
         @Bean UserModuleAccessService modules() { return mock(UserModuleAccessService.class); }
         @Bean PermissionService permissions() { return mock(PermissionService.class); }
@@ -386,7 +534,15 @@ class InterceptorErrorLocaleMvcContractTest {
             when(audit.preHandle(any(), any(), any())).thenReturn(true);
             return audit;
         }
-        @Bean DataScopeRouteInterceptor dataScope() { return mock(DataScopeRouteInterceptor.class); }
-        @Bean ProcessSecretGuardInterceptor processSecret() { return mock(ProcessSecretGuardInterceptor.class); }
+        @Bean DataScopeRouteInterceptor dataScope() {
+            var interceptor = mock(DataScopeRouteInterceptor.class);
+            when(interceptor.preHandle(any(), any(), any())).thenReturn(true);
+            return interceptor;
+        }
+        @Bean ProcessSecretGuardInterceptor processSecret() {
+            var interceptor = mock(ProcessSecretGuardInterceptor.class);
+            when(interceptor.preHandle(any(), any(), any())).thenReturn(true);
+            return interceptor;
+        }
     }
 }
