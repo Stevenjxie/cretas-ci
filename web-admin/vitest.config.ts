@@ -16,5 +16,7 @@ export default defineConfig({
     environment: 'jsdom',
     include: ['src/**/*.test.ts', 'src/**/*.spec.ts'],
     setupFiles: ['src/__tests__/setup.ts'],
+    // 自建 runner 满槽时，扫全源码的用例会超过默认 5 秒。
+    testTimeout: 20_000,
   },
 });
