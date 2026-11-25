@@ -324,17 +324,18 @@ async def test_review_2055_r2_blacklake_localizes_rule_answers(analysis_cache):
     method, path, build, _ = CASES["factory-analysis"]
     with worker(os.environ["SMARTBI_TEST_ANALYSIS_REDIS_URL"], namespace) as handle:
         for locale, daily, reading, limit, unavailable in (
-            ("zh-CN", "成品入库每日良品量", "100.00 kg", "黑湖数据不含投入量，无法计算出成率",
+            ("zh-CN", "成品入库每日良品量", "100.00 kg", "黑湖快照读取失败，请重试",
              "黑湖没有可用于回答本问题的报工数据"),
             ("en-US", "daily good quantity at finished goods receipt", "100.00 kg",
-             "does not include input quantities", "has no production records that can answer this question"),
+             "Could not read the Blacklake snapshot", "has no production records that can answer this question"),
             ("it-IT", "prospetto giornaliero (quantità conforme)", "100,00 kg",
-             "non includono le quantità in ingresso", "non dispone di registrazioni di produzione"),
+             "Impossibile leggere lo snapshot di Blacklake", "non dispone di registrazioni di produzione"),
         ):
             auth = headers() if locale == "zh-CN" else {**headers(), "Accept-Language": locale}
             for question, expected_answer, expected_status in (
                 ("成品入库每日良品量趋势", daily, "answered"),
-                ("出成率是多少？", limit, "answered"),
+                # Yield now reads the cost source; this worker's stub pool has no cost reader, so the read fails honestly.
+                ("出成率是多少？", limit, "unavailable"),
                 ("成品入库每日不良数量趋势", unavailable, "unavailable"),
             ):
                 body = {**build(100), "question": question}

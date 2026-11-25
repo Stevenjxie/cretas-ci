@@ -327,6 +327,16 @@ def render(question, intent, selected, catalog, period, locale=DEFAULT_AI_LOCALE
                        for row in points] for unit, points in counts.items()}
     if not rows:
         return None
+
+    def point_label(label):
+        if intent.kind != "process":
+            return label
+        if label in STAGE_LABELS:
+            return tr(*STAGE_LABELS[label])
+        return tr(label, _GLOSSARY[label]["en-US"], _GLOSSARY[label]["it-IT"]) if label in _GENERIC_STAGES else label
+
+    if intent.metric in {"defects", "defect_rate"} and intent.kind in {"process", "finished"}:
+        return _defect_summary(intent, rows, period, locale, point_label)
     unit_count = f"{len(rows)} {'unit' if len(rows) == 1 else 'units'}"
     if intent.metric == "ranking":
         leaders = []
@@ -350,20 +360,6 @@ def render(question, intent, selected, catalog, period, locale=DEFAULT_AI_LOCALE
         first = tr(f"{period}成品入库每日{metric}按 {len(rows)} 种单位列出。",
                    f"{period}daily {metric} at finished goods receipt is shown in {unit_count}.",
                    f"{period}il prospetto giornaliero ({metric}) al carico dei prodotti finiti comprende {len(rows)} unità.")
-        if intent.metric == "defect_rate" and all(
-            row["value"] == 0 for points in rows.values() for row in points
-        ):
-            first = tr(f"{period}有报工的日期，成品入库每日不良率均为 0%。",
-                       f"{period}the defect rate at finished goods receipt was 0% on every day with records.",
-                       f"{period}il tasso di non conformità al carico dei prodotti finiti è stato dello 0% "
-                       "in ogni giorno con registrazioni.")
-
-    def point_label(label):
-        if intent.kind != "process":
-            return label
-        if label in STAGE_LABELS:
-            return tr(*STAGE_LABELS[label])
-        return tr(label, _GLOSSARY[label]["en-US"], _GLOSSARY[label]["it-IT"]) if label in _GENERIC_STAGES else label
 
     detail = [
         shown(unit) + colon + separator.join(
@@ -371,16 +367,80 @@ def render(question, intent, selected, catalog, period, locale=DEFAULT_AI_LOCALE
         ) + stop
         for unit, points in rows.items()
     ]
-    if intent.kind == "process" and intent.metric in {"defects", "defect_rate"}:
-        for unit, points in rows.items():
-            high = max((row for row in points if row["value"] is not None),
-                       key=lambda row: row["value"], default=None)
-            if high and high["value"] > 0:
-                stage = point_label(high["label"])
-                detail.append(tr(
-                    f"按 {unit} 计，{stage}的{metric}最高，可先核对{period}这道工序的黑湖不良报工单。",
-                    f"{period}the highest {metric} in {shown(unit)} was at {stage}. Review that stage's Blacklake defect records first.",
-                    f"{period}il valore più alto per {metric} in {shown(unit)} è stato registrato nella fase {stage}. "
-                    "Verificare prima le registrazioni di non conformità di Blacklake per questa fase.",
-                ))
     return "\n".join([first, *detail])
+
+
+def _defect_summary(intent, rows, period, locale, label_of):
+    """Conclusion first, then only non-zero entries per unit (descending), then the zero and no-data counts."""
+    tr = partial(localized_text, locale)
+    shown = partial(unit_label, locale=locale)
+    metric = tr(*METRIC_LABELS[intent.metric])
+    colon, stop, separator = tr("：", ": ", ": "), tr("。", ".", "."), tr("；", "; ", "; ")
+    groups, zero, missing = {}, 0, 0
+    for unit, points in rows.items():
+        hits = []
+        for row in points:
+            if row["value"] is None:
+                missing += 1
+            elif row["value"] == 0:
+                zero += 1
+            else:
+                hits.append(row)
+        if hits:
+            groups[unit] = sorted(hits, key=lambda row: -row["value"])  # Stable: ties keep source order.
+    hit = sum(map(len, groups.values()))
+    total = hit + zero + missing
+    subject = (tr(f"{period}各工序{metric}", f"{period}{metric} by stage", f"{period}{metric} per fase")
+               if intent.kind == "process" else
+               tr(f"{period}成品入库每日{metric}", f"{period}daily {metric} at finished goods receipt",
+                  f"{period}{metric} giornaliero al carico dei prodotti finiti"))
+    leaders = []
+    for unit, points in groups.items():
+        top = points[0]["value"]
+        names = tr("、", ", ", ", ").join(label_of(row["label"]) for row in points if row["value"] == top)
+        amount = _value(top, unit, intent.metric, locale)
+        leaders.append(tr(f"按 {unit} 计，最高的是{names}（{amount}）",
+                          f"in {shown(unit)} the highest is {names} ({amount})",
+                          f"in {shown(unit)} il valore più alto è {names} ({amount})"))
+    if hit:
+        first = tr(f"{subject}：共 {total} 个分项，{hit} 项有不良；" + separator.join(leaders) + stop,
+                   f"{subject}: {hit} of {total} {'entry has' if total == 1 else 'entries have'} defects; "
+                   + separator.join(leaders) + stop,
+                   f"{subject}: {hit} {'voce' if hit == 1 else 'voci'} su {total} "
+                   f"{'presenta' if hit == 1 else 'presentano'} non conformità; "
+                   + separator.join(leaders) + stop)
+    elif zero and missing:
+        first = tr(f"{subject}：有数据的 {zero} 项全部为 0。",
+                   f"{subject}: all {zero} entries with data are 0.",
+                   f"{subject}: tutte le {zero} voci con dati sono 0.")
+    elif zero:
+        first = tr(f"{subject}全部为 0（共 {zero} 项）。", f"{subject} is 0 for all {zero} entries.",
+                   f"{subject} è 0 per tutte le {zero} voci.")
+    else:
+        first = tr(f"{subject}：{missing} 项均没有可用的报工数据，无法计算。",
+                   f"{subject}: none of the {missing} entries has usable records, so it cannot be calculated.",
+                   f"{subject}: nessuna delle {missing} voci ha registrazioni utilizzabili, quindi non è calcolabile.")
+    lines = [first]
+    for unit, points in groups.items():
+        lines.append(shown(unit) + colon + separator.join(
+            f"{label_of(row['label'])} {_value(row['value'], unit, intent.metric, locale)}" for row in points
+        ) + stop)
+    if intent.kind == "process":
+        for unit, points in groups.items():
+            stage = label_of(points[0]["label"])
+            lines.append(tr(
+                f"按 {unit} 计，{stage}的{metric}最高，可先核对{period}这道工序的黑湖不良报工单。",
+                f"{period}the highest {metric} in {shown(unit)} was at {stage}. Review that stage's Blacklake defect records first.",
+                f"{period}il valore più alto per {metric} in {shown(unit)} è stato registrato nella fase {stage}. "
+                "Verificare prima le registrazioni di non conformità di Blacklake per questa fase.",
+            ))
+    if missing and (hit or zero):
+        lines.append(tr(f"另有 {missing} 项没有可用的报工数据，未计入「为 0」。",
+                        f"{missing} {'entry has' if missing == 1 else 'entries have'} no usable records "
+                        f"and {'is' if missing == 1 else 'are'} not counted as 0.",
+                        f"{missing} {'voce non ha' if missing == 1 else 'voci non hanno'} registrazioni utilizzabili "
+                        f"e {'non è conteggiata' if missing == 1 else 'non sono conteggiate'} come 0."))
+    if hit and zero:
+        lines.append(tr(f"其余 {zero} 项为 0。", f"The other {zero} {'entry is' if zero == 1 else 'entries are'} 0.",
+                        ("L'altra voce è 0." if zero == 1 else f"Le altre {zero} voci sono 0.")))
+    return "\n".join(lines)

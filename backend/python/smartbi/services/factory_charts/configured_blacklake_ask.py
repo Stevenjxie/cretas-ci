@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 from common.ai_output_language import request_ai_locale
 from smartbi.services import external_production as snapshots
-from . import blacklake_ask, blacklake_cost, blacklake_production, conversation, engine, native_period, relative_period
+from . import blacklake_ask, blacklake_cost, blacklake_production, blacklake_yield, conversation, engine, native_period, relative_period
 from .sources import dates
 
 
@@ -603,17 +603,41 @@ async def answer(
 
         charts, catalog = [], []
         localized_period = None
+        result = unanswered = None
         if metric == "production":
             if locale != "zh-CN" and _foreign_production_period(metric_question) is not None:
                 localized_period = period
             result = _production_answer(rows, metric_question, tr, localized_period=localized_period, locale=locale)
         elif metric == "report":
             product_code = selected["sku"] if selected else explicit_code
-            result, charts, catalog = _report_answer(metric_question, scope, period, data, rows, product_code, locale)
+            intent = blacklake_ask.recognize(metric_question)
+            # Same reading and permission as the cost page; None = no Blacklake cost source.
+            reading = (await blacklake_yield.read(http_request, factory_id, start, end, configured_source=True)
+                       if intent and intent.kind == "yield" else None)
+            if isinstance(reading, blacklake_yield.Denied):
+                unanswered = blacklake_yield.denied_text(reading, locale)
+            elif reading is not None:
+                collected, stale = blacklake_yield.collected_at(reading), reading["stale"]
+                if (selected or not error and not explicit_code) and blacklake_yield.names_another_product(
+                        reading, request.question, selected):
+                    scope["blacklakePendingQuestion"] = metric_question
+                    return respond(scope, period, blacklake_yield.name_product_text(locale)
+                                   + _provenance(collected, stale, tr), "clarification", products, subject_pending=True)
+                if not selected and (error or explicit_code):
+                    unanswered = blacklake_yield.no_product_text(
+                        blacklake_ask.period_name(period, locale, exact_dates=True), locale)
+                else:
+                    text, answered = blacklake_yield.answer(
+                        reading, blacklake_ask.period_name(period, locale, exact_dates=True), selected, locale)
+                    result, unanswered = (text, None) if answered else (None, text)
+            else:
+                result, charts, catalog = _report_answer(metric_question, scope, period, data, rows,
+                                                         product_code, locale)
         elif metric == "cost":
             result = _cost_answer(rows, metric_question, tr)
         elif metric == "yield":
-            result = blacklake_ask.limited_answer(blacklake_ask.ReportQuestion("yield"), "", set(), None, locale)
+            # Per-stage yield or "input quantity" wording: only whole work orders have a yield.
+            result = blacklake_yield.by_stage_text(locale)
         else:
             count = len({row["work_order_code"] for row in rows})
             result = tr(f"按工单成本日期统计，共 {count} 单。",
@@ -628,7 +652,8 @@ async def answer(
                      "Blacklake non dispone di registrazioni per rispondere a questa domanda nel periodo selezionato.")
         if metric == "report":
             prefix = ""
-            missing = blacklake_ask.no_data_answer(blacklake_ask.period_name(period, locale, exact_dates=True), locale)
+            missing = unanswered or blacklake_ask.no_data_answer(
+                blacklake_ask.period_name(period, locale, exact_dates=True), locale)
         if metric == "cost" and rows and re.search(r"工单总成本.*趋势|每日.*工单总成本", metric_question):
             dataset = blacklake_cost.dataset_for(rows, collected)
             candidates, _ = engine.build([dataset], SimpleNamespace(**scope), True)
