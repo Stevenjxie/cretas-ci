@@ -17,6 +17,10 @@ import com.cretas.aims.service.factory.WarehouseResolver;
 import com.cretas.aims.service.inventory.FgQuantityUnitConverter;
 import com.cretas.aims.service.inventory.FgReservationLedgerService;
 import com.cretas.aims.service.quality.FinishedGoodsRecallGuard;
+import com.cretas.aims.service.sales.SalesDeliveryBatchAllocationService;
+import com.cretas.aims.service.sales.FinishedGoodsBatchSaleabilityGuard;
+import com.cretas.aims.service.sales.SalesFinishedGoodsOwnershipGuard;
+import com.cretas.aims.util.InventoryExpiry;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -32,6 +36,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.stream.Collectors;
 
 /**
@@ -52,10 +58,13 @@ public class InventoryMatchingService {
 
     private static final Logger log = LoggerFactory.getLogger(InventoryMatchingService.class);
 
+    private static final String POOL_COMPANY = "COMPANY";
+
     private final SalesOrderRepository salesOrderRepository;
     private final FinishedGoodsBatchRepository finishedGoodsBatchRepository;
     private final WarehouseResolver warehouseResolver;
     private final FgReservationLedgerService reservationLedgerService;
+    private final SalesDeliveryBatchAllocationService deliveryAllocations;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private SalesOrderItemRepository salesOrderItemRepository;
@@ -87,30 +96,82 @@ public class InventoryMatchingService {
      * The caller already holds the sales-order lock. PostgreSQL locks a single
      * batch set in ID order across every product before Hibernate reads it.
      * Matching and reservation keep using this set even if new stock appears.
+     * Output made for another open order is dropped after the locks are held, so it
+     * is judged on committed order states; this only ever narrows the locked set.
+     *
+     * @return 每条订单行（按行 id）可预留的批次，先到期先出；同一批次可出现在多行
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public Map<String, List<FinishedGoodsBatch>> lockReservationCandidates(SalesOrder order) {
-        List<String> productIds = order.getItems().stream()
-                .filter(item -> item.getPendingQuantity().signum() > 0)
-                .map(SalesOrderItem::getProductTypeId)
-                .filter(Objects::nonNull)
-                .distinct().toList();
-        if (productIds.isEmpty()) {
+        return candidatesByLine(order, true);
+    }
+
+    private Map<String, List<FinishedGoodsBatch>> candidatesByLine(SalesOrder order, boolean lock) {
+        List<SalesOrderItem> pendingLines = order.getItems().stream()
+                .filter(item -> item.getPendingQuantity().signum() > 0 && item.getProductTypeId() != null)
+                .toList();
+        if (pendingLines.isEmpty()) {
             return Map.of();
         }
-        boolean prestocked = isPrestockedCustomerOrder(order);
-        String warehouseId = prestocked || crossFactoryEnabled
-                ? null : warehouseResolver.resolveLogisticsId(order.getFactoryId());
-        return finishedGoodsBatchRepository.lockReservationCandidates(
-                        order.getFactoryId(), productIds, warehouseId, crossFactoryEnabled,
-                        prestocked, order.getCustomerId(), WarehouseCodes.WH_LOG, WarehouseCodes.WH_RD)
-                .stream()
+        String pool = reservationPool(order);
+        boolean groupPool = crossFactoryEnabled && POOL_COMPANY.equals(pool);
+        // 来源仓 → 该行可发货的仓（与发货扣减同一套）。锁的是各行并集，逐行再收窄。
+        Map<String, Set<String>> warehousesBySource = new HashMap<>();
+        if (!groupPool) {
+            pendingLines.forEach(line -> warehousesBySource.computeIfAbsent(sourceKey(line),
+                    source -> warehouseResolver.salesShipmentWarehouseIds(order.getFactoryId(), source)));
+        }
+        Set<String> warehouseIds = warehousesBySource.values().stream()
+                .flatMap(Set::stream).collect(Collectors.toCollection(TreeSet::new));
+        if (!groupPool && warehouseIds.isEmpty()) {
+            log.warn("没有可发货的成品仓，跳过预留: factoryId={}, SO={}, sources={}",
+                    order.getFactoryId(), order.getId(), warehousesBySource.keySet());
+            return Map.of();
+        }
+        List<String> productIds = pendingLines.stream().map(SalesOrderItem::getProductTypeId).distinct().toList();
+        List<FinishedGoodsBatch> found = lock
+                ? finishedGoodsBatchRepository.lockReservationCandidates(order.getFactoryId(), productIds,
+                        warehouseIds, groupPool, WarehouseCodes.WH_LOG, pool, order.getCustomerId(), order.getId())
+                : finishedGoodsBatchRepository.findReservationCandidates(order.getFactoryId(), productIds,
+                        warehouseIds, groupPool, WarehouseCodes.WH_LOG, pool, order.getCustomerId(), order.getId());
+        // 为别的未完结订单生产的批次，是那张订单的差额来源：谁都能先发，但不能被别单预留走。
+        Set<String> producedForOthers = !POOL_COMPANY.equals(pool) || found.isEmpty() ? Set.of()
+                : Set.copyOf(finishedGoodsBatchRepository.findBatchIdsProducedForOtherOpenOrders(
+                        found.stream().map(FinishedGoodsBatch::getId).toList(), order.getId()));
+        List<FinishedGoodsBatch> sellable = FinishedGoodsBatchSaleabilityGuard
+                .excludeExpired(found, InventoryExpiry.today()).stream()
+                .filter(batch -> !producedForOthers.contains(batch.getId()))
                 .sorted(Comparator.comparing(FinishedGoodsBatch::getExpireDate,
                                 Comparator.nullsLast(Comparator.naturalOrder()))
                         .thenComparing(FinishedGoodsBatch::getProductionDate,
                                 Comparator.nullsLast(Comparator.naturalOrder()))
                         .thenComparing(FinishedGoodsBatch::getId))
-                .collect(Collectors.groupingBy(FinishedGoodsBatch::getProductTypeId));
+                .toList();
+        Map<String, List<FinishedGoodsBatch>> byLine = new HashMap<>();
+        for (SalesOrderItem line : pendingLines) {
+            byLine.put(lineKey(line), sellable.stream()
+                    .filter(batch -> line.getProductTypeId().equals(batch.getProductTypeId()))
+                    .filter(batch -> groupPool
+                            || warehousesBySource.get(sourceKey(line)).contains(batch.getWarehouseId()))
+                    .toList());
+        }
+        return byLine;
+    }
+
+    private static String lineKey(SalesOrderItem line) {
+        return String.valueOf(line.getId());
+    }
+
+    private static String sourceKey(SalesOrderItem line) {
+        return line.getSourceWarehouseCode() == null ? "" : line.getSourceWarehouseCode();
+    }
+
+    /** 归属口径与发货扣减 (SalesServiceImpl.deductFinishedGoodsAmounts) 一致。 */
+    private String reservationPool(SalesOrder order) {
+        if (isPrestockedCustomerOrder(order)) {
+            return "PRESTOCKED";
+        }
+        return SalesFinishedGoodsOwnershipGuard.requiresCustomerOwnedStock(order) ? "CUSTOMER_ORDER" : POOL_COMPANY;
     }
 
     /**
@@ -157,6 +218,11 @@ public class InventoryMatchingService {
         Map<String, BigDecimal> remainingFreeByBatch = new HashMap<>();
         Map<String, BigDecimal> remainingReservedByBatch = new HashMap<>();
 
+        Map<String, List<FinishedGoodsBatch>> candidates =
+                lockedBatches != null ? lockedBatches : candidatesByLine(so, false);
+        Map<String, BigDecimal> heldByOthers = heldByOtherOrders(
+                candidates.values().stream().flatMap(List::stream).distinct().toList(), so.getId());
+
         List<LineItemMatch> matches = new ArrayList<>();
         boolean allSatisfied = true;
 
@@ -174,54 +240,32 @@ public class InventoryMatchingService {
                 required = pending.multiply(item.getPackagingFactor());
             }
 
-            // D1: warehouse strategy per PR #310 §5 — sales from WH-LOG fixed (D5 销售从总仓出货).
-            // D5 (2026-05-11 PR #316): cross-factory branch also enforces WH-LOG filter.
-            //   - flag=false (default): SO.factoryId + WH-LOG (single-factory + total warehouse).
-            //   - flag=true (A5):       all factories + WH-LOG (group pool, still total warehouse only).
-            //   WH-WKS (鲜棉仓, 当天清仓) 从不参与销售匹配.
             BigDecimal gramsPerUnit = gramsPerUnit(item.getProductTypeId());
             BigDecimal ownReserved = ownReservations.isEmpty() ? BigDecimal.ZERO
                     : ownReservedForLine(so, item, matchingUnit, gramsPerUnit, ownReservations, reservedBatches,
                             remainingReservedByBatch);
             boolean sharedProduct = item.getProductTypeId() != null
                     && pendingLinesPerProduct.getOrDefault(item.getProductTypeId(), 0L) > 1;
-            BigDecimal available;
-            if (lockedBatches == null && productTypeRepository == null && !isPrestockedCustomerOrder(so)) {
-                // Legacy isolated tests use the original aggregate query path.
-                if (crossFactoryEnabled) {
-                    available = finishedGoodsBatchRepository
-                            .sumAvailableQuantityByProductTypeAllFactoriesAndWarehouseCode(
-                                    item.getProductTypeId(), WarehouseCodes.WH_LOG);
-                } else {
-                    String warehouseId = warehouseResolver.resolveLogisticsId(factoryId);
-                    available = finishedGoodsBatchRepository
-                            .sumAvailableQuantityByProductTypeAndWarehouse(
-                                    factoryId, item.getProductTypeId(), warehouseId);
+            BigDecimal available = BigDecimal.ZERO;
+            for (FinishedGoodsBatch batch : candidates.getOrDefault(lineKey(item), List.of())) {
+                BigDecimal nativeFree = reservable(batch, heldByOthers);
+                if (sharedProduct) {
+                    nativeFree = remainingFreeByBatch.getOrDefault(batch.getId(), nativeFree);
                 }
-            } else {
-                List<FinishedGoodsBatch> candidateBatches = lockedBatches == null
-                        ? findCandidates(factoryId, so, item.getProductTypeId())
-                        : lockedBatches.getOrDefault(item.getProductTypeId(), List.of());
-                available = BigDecimal.ZERO;
-                for (FinishedGoodsBatch batch : candidateBatches) {
-                    BigDecimal nativeFree = sharedProduct
-                            ? remainingFreeByBatch.getOrDefault(batch.getId(), batch.getAvailableQuantity())
-                            : batch.getAvailableQuantity();
-                    BigDecimal converted = convertBatchToUnit(nativeFree, batch, matchingUnit, gramsPerUnit);
-                    if (converted == null) {
+                BigDecimal converted = convertBatchToUnit(nativeFree, batch, matchingUnit, gramsPerUnit);
+                if (converted == null) {
+                    continue;
+                }
+                if (sharedProduct) {
+                    BigDecimal needed = required.subtract(ownReserved).subtract(available).max(BigDecimal.ZERO);
+                    converted = converted.min(needed);
+                    BigDecimal consumed = convertUnitToBatch(converted, matchingUnit, batch, gramsPerUnit);
+                    if (consumed == null) {
                         continue;
                     }
-                    if (sharedProduct) {
-                        BigDecimal needed = required.subtract(ownReserved).subtract(available).max(BigDecimal.ZERO);
-                        converted = converted.min(needed);
-                        BigDecimal consumed = convertUnitToBatch(converted, matchingUnit, batch, gramsPerUnit);
-                        if (consumed == null) {
-                            continue;
-                        }
-                        remainingFreeByBatch.put(batch.getId(), nativeFree.subtract(consumed).max(BigDecimal.ZERO));
-                    }
-                    available = available.add(converted);
+                    remainingFreeByBatch.put(batch.getId(), nativeFree.subtract(consumed).max(BigDecimal.ZERO));
                 }
+                available = available.add(converted);
             }
             available = available.add(ownReserved);
 
@@ -254,12 +298,15 @@ public class InventoryMatchingService {
     /**
      * 在 {@link #lockReservationCandidates} 已锁定的候选批次上按传入顺序（先到期先出）预留。
      *
-     * <p>可用总量不足时记 WARN 但不抛（调用方按 {@link #checkAvailability} 结果决策）。
+     * <p>有多少预留多少；可用总量不足时记 WARN 但不抛，调用方按返回值处理差额。本行此前已有的
+     * ACTIVE 预留算在 {@code quantity} 里，重放只补差，不重复预留。
      * {@code salesOrderId != null} 时每笔预留写一条 ACTIVE 台账行 (via
      * {@link FgReservationLedgerService#reserve})，让取消 / 发货 / 完成能精确释放。
+     *
+     * @return 本行现在实际预留的总量（{@code quantity} 的单位，含此前已有的预留，不超过 {@code quantity}）
      */
     @Transactional(propagation = Propagation.MANDATORY)
-    public void reserveStock(String factoryId, String salesOrderId, String salesOrderItemId,
+    public BigDecimal reserveStock(String factoryId, String salesOrderId, String salesOrderItemId,
                              String productTypeId, BigDecimal quantity, List<FinishedGoodsBatch> batches) {
         SalesOrderItem sourceOrderItem = null;
         if (salesOrderItemRepository != null && salesOrderItemId != null) {
@@ -276,13 +323,16 @@ public class InventoryMatchingService {
                         : sourceOrderItem.getUnit());
         BigDecimal gramsPerUnit = gramsPerUnit(productTypeId);
 
-        BigDecimal remaining = quantity;
+        BigDecimal remaining = quantity.subtract(alreadyReservedForLine(
+                factoryId, salesOrderId, salesOrderItemId, reservationUnit, gramsPerUnit)).max(BigDecimal.ZERO);
+        Map<String, BigDecimal> heldByOthers = remaining.signum() > 0
+                ? heldByOtherOrders(batches, salesOrderId) : Map.of();
         for (FinishedGoodsBatch batch : batches) {
             if (remaining.compareTo(BigDecimal.ZERO) <= 0) {
                 break;
             }
 
-            BigDecimal availableNative = batch.getAvailableQuantity();
+            BigDecimal availableNative = reservable(batch, heldByOthers);
             BigDecimal available = reservationUnit == null
                     ? availableNative
                     : convertBatchToUnit(availableNative, batch, reservationUnit, gramsPerUnit);
@@ -318,19 +368,38 @@ public class InventoryMatchingService {
         if (remaining.compareTo(BigDecimal.ZERO) > 0) {
             log.warn("库存预留不完全: SO={}, productType={}, 仍需={}", salesOrderId, productTypeId, remaining);
         }
+        return quantity.subtract(remaining);
     }
 
-    private List<FinishedGoodsBatch> findCandidates(String factoryId, SalesOrder order, String productTypeId) {
-        if (isPrestockedCustomerOrder(order)) {
-            return finishedGoodsBatchRepository.findAvailableUnassignedCustomerOwnedBatchesAllWarehousesExcluding(
-                    factoryId, productTypeId, WarehouseCodes.WH_RD, order.getCustomerId());
+    private Map<String, BigDecimal> heldByOtherOrders(List<FinishedGoodsBatch> batches, String salesOrderId) {
+        return batches.isEmpty() ? Map.of() : deliveryAllocations.heldByOtherOrders(batches, salesOrderId);
+    }
+
+    /** 未预留、且没有被别单已分配或已拣货占住的量（批次单位）。 */
+    private static BigDecimal reservable(FinishedGoodsBatch batch, Map<String, BigDecimal> heldByOthers) {
+        return batch.getAvailableQuantity()
+                .subtract(heldByOthers.getOrDefault(batch.getId(), BigDecimal.ZERO)).max(BigDecimal.ZERO);
+    }
+
+    private BigDecimal alreadyReservedForLine(String factoryId, String salesOrderId, String salesOrderItemId,
+                                              String reservationUnit, BigDecimal gramsPerUnit) {
+        if (salesOrderId == null || salesOrderItemId == null) {
+            return BigDecimal.ZERO;
         }
-        if (crossFactoryEnabled) {
-            return finishedGoodsBatchRepository.findAvailableBatchesAllFactoriesByWarehouseCode(
-                    productTypeId, WarehouseCodes.WH_LOG);
+        BigDecimal total = BigDecimal.ZERO;
+        for (FgReservationLedger row : reservationLedgerService.findActiveRows(factoryId, salesOrderId)) {
+            if (!salesOrderItemId.equals(row.getSalesOrderItemId())) {
+                continue;
+            }
+            BigDecimal held = reservationUnit == null ? row.getReservedQty()
+                    : finishedGoodsBatchRepository.findById(row.getFinishedGoodsBatchId())
+                            .map(batch -> convertBatchToUnit(row.getReservedQty(), batch, reservationUnit, gramsPerUnit))
+                            .orElse(null);
+            if (held != null) {
+                total = total.add(held);
+            }
         }
-        return finishedGoodsBatchRepository.findAvailableBatchesByWarehouse(
-                factoryId, productTypeId, warehouseResolver.resolveLogisticsId(factoryId));
+        return total;
     }
 
     private BigDecimal ownReservedForLine(SalesOrder order, SalesOrderItem item, String matchingUnit,

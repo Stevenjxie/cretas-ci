@@ -145,7 +145,7 @@ class BatchAllocationRulesContractTest {
 
         allocations = mock(SalesDeliveryItemBatchAllocationRepository.class);
         when(allocations.findByFactoryIdAndDeliveryItemId(FACTORY, "271")).thenReturn(List.of());
-        when(allocations.findByFactoryIdAndFinishedGoodsBatchId(eq(FACTORY), any())).thenReturn(List.of());
+        when(allocations.findByFactoryIdAndFinishedGoodsBatchIdIn(eq(FACTORY), any())).thenReturn(List.of());
 
         ProductTypeRepository productTypes = mock(ProductTypeRepository.class);
         when(productTypes.findById(any())).thenReturn(Optional.empty());

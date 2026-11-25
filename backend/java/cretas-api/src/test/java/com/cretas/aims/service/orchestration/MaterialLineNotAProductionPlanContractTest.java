@@ -125,6 +125,11 @@ class MaterialLineNotAProductionPlanContractTest {
         result.setSalesOrderId(SO_ID);
         result.setLineItems(List.of(lines));
         when(inventoryMatchingService.checkAvailability(eq(FACTORY), eq(SO_ID), anyMap())).thenReturn(result);
+        for (LineItemMatch line : lines) {
+            when(inventoryMatchingService.reserveStock(eq(FACTORY), eq(SO_ID), eq(line.getSalesOrderItemId()),
+                    eq(line.getProductTypeId()), any(BigDecimal.class), anyList()))
+                    .thenReturn(line.getRequiredQuantity().min(line.getAvailableQuantity()));
+        }
     }
 
     /** 缺口为正 ⇒ isFullySatisfied() 为 false ⇒ 走「建生产计划」那条分支。 */

@@ -57,6 +57,7 @@ public class RestockBoardService {
 
     private final SalesOrderItemRepository salesOrderItemRepository;
     private final FinishedGoodsBatchRepository finishedGoodsBatchRepository;
+    private final com.cretas.aims.service.factory.WarehouseResolver warehouseResolver;
     private final SemiFinishedInventoryRepository semiFinishedInventoryRepository;
     private final ProductionPlanRepository productionPlanRepository;
     private final ProductTypeRepository productTypeRepository;
@@ -401,12 +402,13 @@ public class RestockBoardService {
     }
 
     /**
-     * WH-LOG 物流仓可发量（盒）。仅统计物流仓，车间仓（WH-WKS）成品不计入。
+     * 可发量（盒）：与销售发货、预留同一套可售仓（全部可售仓，排除研发库），不含已过期。
      * 不替代 {@link #finishedGoods} 用于覆盖率计算——两者独立并存（T134 spec）。
      */
     private BigDecimal finishedGoodsShippable(String factoryId, String productTypeId) {
-        return nz(finishedGoodsBatchRepository.sumShippableQuantityByProductTypeAndWarehouseCodeAndUnit(
-                factoryId, productTypeId, WarehouseCodes.WH_LOG, BOX_UNIT));
+        return nz(finishedGoodsBatchRepository.sumShippableQuantityByProductTypeAndWarehousesAndUnit(
+                factoryId, productTypeId, warehouseResolver.salesShipmentWarehouseIds(factoryId, null),
+                BOX_UNIT, com.cretas.aims.util.InventoryExpiry.today()));
     }
 
     private BigDecimal scheduled(String factoryId, String productTypeId) {

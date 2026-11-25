@@ -33,12 +33,15 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -235,9 +238,9 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
             }
             BigDecimal availableNative = prestockedCustomerStock
                     ? orderReservedNative
-                    : batch.getAvailableQuantity();
+                    : shippable(salesOrder, batch);
             BigDecimal activeAllocatedNative = activeAllocatedNativeExcludingCurrent(
-                    factoryId, batch, deliveryItemId, item.getProductTypeId(), gramsPerUnit);
+                    factoryId, batch, deliveryItemId, salesOrder != null ? salesOrder.getId() : null);
             BigDecimal allocatableNative = availableNative.subtract(activeAllocatedNative).max(BigDecimal.ZERO);
             // O-309-1: 规格不一致要人确认换算。排在可售闸之后 (隔离批仍然先报 NOT_SALEABLE)。
             if (packagingMismatch(batch, item) && !Boolean.TRUE.equals(dto.getPackagingConversionConfirmed())) {
@@ -439,8 +442,13 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
         //     into WH-WKS / FINISHED / transferred to WH-LOG is discoverable. Fixes Steve #1 bug
         //     where a blank source hard-defaulted to a single WH-LOG and returned empty.
         boolean hasExplicitSource = sourceWarehouseCode != null && !sourceWarehouseCode.isBlank();
+        // 本单有预留时，整批被自己预留 (可用=0) 的批次也要能推荐 —— 换成与发货扣减相同的候选 (不减预留)。
+        boolean hasOwnReservation = !prestockedCustomerStock && salesOrder != null
+                && !reservationLedgerService.findActiveRows(factoryId, salesOrder.getId()).isEmpty();
         List<FinishedGoodsBatch> batches;
-        if (hasExplicitSource) {
+        if (hasOwnReservation) {
+            batches = shippableForReservedOrder(factoryId, salesOrder, productTypeId, sourceWarehouseCode);
+        } else if (hasExplicitSource) {
             String warehouseId = warehouseResolver.resolveId(factoryId, sourceWarehouseCode);
             batches = prestockedCustomerStock
                     ? finishedGoodsBatchRepository.findShippablePrestockedBatchesByWarehouse(
@@ -482,7 +490,7 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
             BigDecimal availableNative = prestockedCustomerStock
                     ? reservationLedgerService.getActiveReservedForOrderAndBatch(
                             salesOrder.getId(), batch.getId())
-                    : batch.getAvailableQuantity();
+                    : shippable(salesOrder, batch);
             if (availableNative.compareTo(BigDecimal.ZERO) <= 0) continue;
 
             // 🔴 C1: convert this batch's native available quantity into targetUnit BEFORE it's
@@ -580,40 +588,124 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
         return order;
     }
 
+    /** 该批本单能发的量：未预留 + 本单 ACTIVE 预留；没有关联订单的发货只有未预留。 */
+    private BigDecimal shippable(SalesOrder order, FinishedGoodsBatch batch) {
+        return order == null ? batch.getAvailableQuantity() : reservationLedgerService.shippableIn(order.getId(), batch);
+    }
+
+    /** 与 {@code SalesServiceImpl.deductFinishedGoodsAmounts} 的候选相同；指定来源仓时保持原推荐的生产日期序。 */
+    private List<FinishedGoodsBatch> shippableForReservedOrder(String factoryId, SalesOrder order,
+            String productTypeId, String sourceWarehouseCode) {
+        boolean customerOwned = SalesFinishedGoodsOwnershipGuard.requiresCustomerOwnedStock(order);
+        if (sourceWarehouseCode == null || sourceWarehouseCode.isBlank()) {
+            return customerOwned
+                    ? finishedGoodsBatchRepository.findShippableCustomerOwnedBatchesAllWarehousesExcluding(
+                            factoryId, productTypeId, WarehouseCodes.WH_RD, order.getCustomerId(), order.getId())
+                    : finishedGoodsBatchRepository.findShippableBatchesAllWarehousesExcluding(
+                            factoryId, productTypeId, WarehouseCodes.WH_RD);
+        }
+        String warehouseId = warehouseResolver.resolveId(factoryId, sourceWarehouseCode);
+        return customerOwned
+                ? finishedGoodsBatchRepository.findShippableCustomerOwnedBatchesByWarehouse(
+                        factoryId, productTypeId, warehouseId, order.getCustomerId(), order.getId())
+                : finishedGoodsBatchRepository.findShippableBatchesByWarehouse(
+                        factoryId, productTypeId, warehouseId).stream()
+                        .sorted(java.util.Comparator.comparing(FinishedGoodsBatch::getProductionDate,
+                                java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())))
+                        .toList();
+    }
+
     private boolean isPrestockedCustomerStock(SalesOrder order) {
         return order != null
                 && order.getCustomerStockFulfillmentMode()
                 == CustomerStockFulfillmentMode.PRESTOCKED;
     }
 
-    /**
-     * Counts soft allocations held by other active delivery lines while the batch row is locked.
-     * This serializes concurrent allocators without mutating the order-reservation ledger.
-     */
+    @Override
+    @Transactional(readOnly = true)
+    public Map<String, BigDecimal> heldByOtherOrders(Collection<FinishedGoodsBatch> batches, String salesOrderId) {
+        Map<String, BigDecimal> held = new HashMap<>();
+        batches.stream().collect(Collectors.groupingBy(FinishedGoodsBatch::getFactoryId))
+                .forEach((factoryId, ofFactory) -> {
+                    ActiveAllocations active = activeAllocations(factoryId, ofFactory, null, salesOrderId, false);
+                    held.putAll(active.quantities());
+                    ofFactory.stream().filter(batch -> active.problems().containsKey(batch.getId())).forEach(batch -> {
+                        log.warn("批次上有无法核算的发货占用，按全部占用处理: factoryId={}, batchId={}, reason={}",
+                                factoryId, batch.getId(), active.problems().get(batch.getId()).getMessage());
+                        held.put(batch.getId(), batch.physicalBalance().max(BigDecimal.ZERO));
+                    });
+                });
+        return held;
+    }
+
+    /** 本行之外的有效占用（批次行已被调用方锁住）；无法核算时拒绝分配。 */
     private BigDecimal activeAllocatedNativeExcludingCurrent(
-            String factoryId,
-            FinishedGoodsBatch batch,
-            String currentDeliveryItemId,
-            String expectedProductTypeId,
-            BigDecimal gramsPerUnit) {
-        BigDecimal total = BigDecimal.ZERO;
-        List<SalesDeliveryItemBatchAllocation> existing = allocationRepository
-                .findByFactoryIdAndFinishedGoodsBatchId(factoryId, batch.getId());
+            String factoryId, FinishedGoodsBatch batch, String currentDeliveryItemId, String currentSalesOrderId) {
+        ActiveAllocations active = activeAllocations(
+                factoryId, List.of(batch), currentDeliveryItemId, currentSalesOrderId, true);
+        BusinessException problem = active.problems().get(batch.getId());
+        if (problem != null) {
+            throw problem;
+        }
+        return active.quantities().getOrDefault(batch.getId(), BigDecimal.ZERO);
+    }
+
+    /** 各批次（批次单位）被有效发货分配占用的量；占用记录无法核算的批次给出原因。 */
+    private record ActiveAllocations(Map<String, BigDecimal> quantities, Map<String, BusinessException> problems) {
+    }
+
+    /**
+     * 草稿 / 待仓库确认 / 已拣货的发货行占用的量。别的订单的占用，被它自己在该批的 ACTIVE 预留盖住的部分
+     * 已经不在批次可用量里，只有超出的部分才算；没有关联订单的发货全算。所有批次一次取数。
+     *
+     * @param countOwnOrder 当前订单其它发货行的占用算不算（分配时算：它们分的是同一份本单预留；预留时不算）
+     */
+    private ActiveAllocations activeAllocations(String factoryId, Collection<FinishedGoodsBatch> batches,
+                                                String excludedDeliveryItemId, String currentSalesOrderId,
+                                                boolean countOwnOrder) {
+        Map<String, BigDecimal> quantities = new HashMap<>();
+        Map<String, BusinessException> problems = new HashMap<>();
+        Map<String, FinishedGoodsBatch> batchById = batches.stream()
+                .collect(Collectors.toMap(FinishedGoodsBatch::getId, batch -> batch));
+        List<SalesDeliveryItemBatchAllocation> existing = batchById.isEmpty() ? List.of()
+                : allocationRepository.findByFactoryIdAndFinishedGoodsBatchIdIn(factoryId, batchById.keySet()).stream()
+                        .filter(allocation -> excludedDeliveryItemId == null
+                                || !excludedDeliveryItemId.equals(allocation.getDeliveryItemId()))
+                        .toList();
+        if (existing.isEmpty()) {
+            return new ActiveAllocations(quantities, problems);
+        }
+        Map<Long, SalesDeliveryItem> itemById = deliveryItemRepository.findAllById(existing.stream()
+                        .map(SalesDeliveryBatchAllocationServiceImpl::allocatedItemId).filter(Objects::nonNull).distinct().toList())
+                .stream().collect(Collectors.toMap(SalesDeliveryItem::getId, item -> item));
+        Map<String, SalesDeliveryRecord> deliveryById = deliveryRecordRepository == null ? Map.of()
+                : deliveryRecordRepository.findAllById(itemById.values().stream()
+                                .map(SalesDeliveryItem::getDeliveryRecordId).filter(Objects::nonNull).distinct().toList())
+                        .stream().collect(Collectors.toMap(SalesDeliveryRecord::getId, record -> record));
+        Map<String, BigDecimal> gramsByProduct = new HashMap<>();
+        productTypeRepository.findAllById(batches.stream().map(FinishedGoodsBatch::getProductTypeId)
+                        .filter(Objects::nonNull).distinct().toList())
+                .forEach(product -> gramsByProduct.put(product.getId(), product.getGramsPerUnit()));
+
+        Map<String, Map<String, BigDecimal>> byOtherOrder = new HashMap<>();
         for (SalesDeliveryItemBatchAllocation allocation : existing) {
-            if (currentDeliveryItemId.equals(allocation.getDeliveryItemId())) continue;
-            Long otherItemId;
-            try {
-                otherItemId = Long.valueOf(allocation.getDeliveryItemId());
-            } catch (NumberFormatException error) {
-                throw new BusinessException(409, "批次存在无法识别的历史发货占用，不能继续分配")
+            FinishedGoodsBatch batch = batchById.get(allocation.getFinishedGoodsBatchId());
+            Long otherItemId = allocatedItemId(allocation);
+            if (otherItemId == null) {
+                problems.putIfAbsent(batch.getId(), new BusinessException(409, "批次存在无法识别的历史发货占用，不能继续分配")
                         .withCode("BATCH_ALLOCATION_IDENTITY_INVALID")
-                        .withHint("请更换其他成品批次进行分配；该批次存在无法识别的历史占用记录");
+                        .withHint("请更换其他成品批次进行分配；该批次存在无法识别的历史占用记录"));
+                continue;
             }
-            SalesDeliveryItem otherItem = deliveryItemRepository.findById(otherItemId)
-                    .orElseThrow(() -> new BusinessException(409, "批次存在失去发货行关联的占用记录")
-                            .withCode("BATCH_ALLOCATION_IDENTITY_INVALID")
-                            .withHint("请更换其他成品批次进行分配；该批次存在已失效的发货行占用记录"));
-            var delivery = deliveryRecordOf(otherItem);
+            SalesDeliveryItem otherItem = itemById.get(otherItemId);
+            if (otherItem == null) {
+                problems.putIfAbsent(batch.getId(), new BusinessException(409, "批次存在失去发货行关联的占用记录")
+                        .withCode("BATCH_ALLOCATION_IDENTITY_INVALID")
+                        .withHint("请更换其他成品批次进行分配；该批次存在已失效的发货行占用记录"));
+                continue;
+            }
+            SalesDeliveryRecord delivery = otherItem.getDeliveryRecord() != null
+                    ? otherItem.getDeliveryRecord() : deliveryById.get(otherItem.getDeliveryRecordId());
             if (delivery != null) {
                 var status = delivery.getStatus();
                 if (status != com.cretas.aims.entity.enums.SalesDeliveryStatus.DRAFT
@@ -622,10 +714,16 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
                     continue;
                 }
             }
-            if (!expectedProductTypeId.equals(otherItem.getProductTypeId())) {
-                throw new BusinessException(409, "同一成品批次存在产品身份不一致的发货占用")
+            String otherOrderId = delivery != null ? delivery.getSalesOrderId() : null;
+            boolean ownOrder = otherOrderId != null && otherOrderId.equals(currentSalesOrderId);
+            if (ownOrder && !countOwnOrder) {
+                continue;
+            }
+            if (!Objects.equals(batch.getProductTypeId(), otherItem.getProductTypeId())) {
+                problems.putIfAbsent(batch.getId(), new BusinessException(409, "同一成品批次存在产品身份不一致的发货占用")
                         .withCode("BATCH_ALLOCATION_PRODUCT_MISMATCH")
-                        .withHint("请更换其他成品批次进行分配；该批次的占用记录存在产品不一致的问题");
+                        .withHint("请更换其他成品批次进行分配；该批次的占用记录存在产品不一致的问题"));
+                continue;
             }
             String allocationUnit = allocation.getUnit() != null
                     ? allocation.getUnit() : otherItem.getUnit();
@@ -633,7 +731,7 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
                     allocation.getAllocatedQty(),
                     allocationUnit,
                     batch.getUnit(),
-                    gramsPerUnit,
+                    gramsByProduct.get(batch.getProductTypeId()),
                     otherItem.getPackagingUnit(),
                     otherItem.getPackagingBaseUnit(),
                     otherItem.getPackagingFactor(),
@@ -641,13 +739,34 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
                     batch.getPackagingBaseUnit(),
                     batch.getPackagingFactor());
             if (nativeQuantity == null) {
-                throw new BusinessException(409, "批次存在单位无法换算的有效发货占用")
+                problems.putIfAbsent(batch.getId(), new BusinessException(409, "批次存在单位无法换算的有效发货占用")
                         .withCode("ACTIVE_BATCH_ALLOCATION_UNIT_UNRESOLVED")
-                        .withHint("请更换其他成品批次进行分配；该批次现有占用记录的计量单位无法与本次发货单位换算");
+                        .withHint("请更换其他成品批次进行分配；该批次现有占用记录的计量单位无法与本次发货单位换算"));
+                continue;
             }
-            total = total.add(nativeQuantity);
+            if (otherOrderId == null || ownOrder) {
+                quantities.merge(batch.getId(), nativeQuantity, BigDecimal::add);
+            } else {
+                byOtherOrder.computeIfAbsent(batch.getId(), id -> new HashMap<>())
+                        .merge(otherOrderId, nativeQuantity, BigDecimal::add);
+            }
         }
-        return total;
+        if (!byOtherOrder.isEmpty()) {
+            Map<String, Map<String, BigDecimal>> reserved =
+                    reservationLedgerService.activeReservedByBatchAndOrder(byOtherOrder.keySet());
+            byOtherOrder.forEach((batchId, orders) -> orders.forEach((orderId, quantity) -> quantities.merge(batchId,
+                    quantity.subtract(reserved.getOrDefault(batchId, Map.of()).getOrDefault(orderId, BigDecimal.ZERO))
+                            .max(BigDecimal.ZERO), BigDecimal::add)));
+        }
+        return new ActiveAllocations(quantities, problems);
+    }
+
+    private static Long allocatedItemId(SalesDeliveryItemBatchAllocation allocation) {
+        try {
+            return Long.valueOf(allocation.getDeliveryItemId());
+        } catch (NumberFormatException error) {
+            return null;
+        }
     }
 
     /**

@@ -2495,6 +2495,37 @@ class ProductionPlanSettlementTest {
     }
 
     @Test
+    @DisplayName("结单入库的成品带来源订单和计划 (别单预留靠它认出这批货是谁的)")
+    void confirmWarehouseReceipt_carriesTheSourceOrder() {
+        ProductionPlan plan = plan();
+        plan.setSourceOrderId("SO-SOURCE");
+        ProductionSettlement settlement = settled();
+        when(productionPlanRepository.findByIdAndFactoryId(PLAN_ID, FACTORY_ID)).thenReturn(Optional.of(plan));
+        when(productionSettlementRepository.findByFactoryIdAndProductionPlanIdForUpdate(
+                FACTORY_ID, PLAN_ID)).thenReturn(Optional.of(settlement));
+        when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumber(FACTORY_ID, "FG-P-001"))
+                .thenReturn(Optional.empty());
+        when(productTypeRepository.findByIdAndFactoryId("PT-1", FACTORY_ID)).thenReturn(Optional.empty());
+        when(warehouseResolver.resolveFinishedGoodsId(FACTORY_ID)).thenReturn("WH-FG-ID");
+        when(orderCostBreakdownService.computeByPlan(FACTORY_ID, PLAN_ID, false))
+                .thenReturn(OrderCostBreakdownDTO.builder()
+                        .hasData(true).totalCost(BigDecimal.ZERO).build());
+        ArgumentCaptor<FinishedGoodsBatch> captor = ArgumentCaptor.forClass(FinishedGoodsBatch.class);
+        when(finishedGoodsBatchRepository.save(captor.capture())).thenAnswer(inv -> {
+            FinishedGoodsBatch batch = inv.getArgument(0);
+            batch.setId("fg-1");
+            return batch;
+        });
+        when(productionSettlementRepository.save(any(ProductionSettlement.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        service.confirmWarehouseReceipt(
+                FACTORY_ID, PLAN_ID, receiptRequest("receipt-1", "90", "kg", null, null), 11L);
+
+        assertEquals("SO-SOURCE", captor.getValue().getSourceSalesOrderId());
+        assertEquals(PLAN_ID, captor.getValue().getProductionPlanId());
+    }
+
+    @Test
     @DisplayName("🔴 结单族成本传导诚实 null: 计划无成本基准 (总成本≤0 / 全未定价) → unitCost null 不伪造 ¥0")
     void confirmWarehouseReceipt_honestNullWhenNoCostBasis() {
         ProductionPlan plan = plan();

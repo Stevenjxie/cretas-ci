@@ -21,6 +21,7 @@ import java.lang.reflect.Field;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -56,6 +57,9 @@ class InventoryMatchingServiceCrossFactoryFlagTest {
 
     @Mock
     private com.cretas.aims.service.inventory.FgReservationLedgerService reservationLedgerService;
+
+    @Mock
+    private com.cretas.aims.service.sales.SalesDeliveryBatchAllocationService deliveryAllocations;
 
     @InjectMocks
     private InventoryMatchingService service;
@@ -94,7 +98,7 @@ class InventoryMatchingServiceCrossFactoryFlagTest {
         // 默认每个测试开始 flag=false; 个别测试自己覆盖.
         setFlag(false);
         // D1 (2026-05-10): WarehouseResolver lookup returns WH-LOG id (lenient — some tests skip this branch).
-        Mockito.lenient().when(warehouseResolver.resolveLogisticsId(FACTORY_A)).thenReturn(WH_LOG_ID);
+        Mockito.lenient().when(warehouseResolver.salesShipmentWarehouseIds(FACTORY_A, "")).thenReturn(Set.of(WH_LOG_ID));
     }
 
     // ============================================================
@@ -102,84 +106,34 @@ class InventoryMatchingServiceCrossFactoryFlagTest {
     // ============================================================
 
     @Test
-    @DisplayName("flag=false (默认): checkAvailability 只查询 SO.factoryId 的 WH-LOG 库存 (D1 双仓)")
-    void checkAvailability_flagFalse_filtersByFactory() throws Exception {
-        setFlag(false);
-
+    @DisplayName("flag=false (默认): 只看本厂发货认的仓")
+    void flagFalse_staysInsideTheFactory() throws Exception {
         SalesOrder so = buildSalesOrderWithOneItem(new BigDecimal("100"));
         when(salesOrderRepository.findById(SALES_ORDER_ID)).thenReturn(Optional.of(so));
-        // D1 2026-05-10: 默认走 WH-LOG 过滤 — D5 销售只从总仓出货
-        when(finishedGoodsBatchRepository.sumAvailableQuantityByProductTypeAndWarehouse(
-                FACTORY_A, PRODUCT_TYPE, WH_LOG_ID))
-                .thenReturn(new BigDecimal("200"));
 
-        StockCheckResult result = service.checkAvailability(FACTORY_A, SALES_ORDER_ID);
+        service.checkAvailability(FACTORY_A, SALES_ORDER_ID);
+        service.lockReservationCandidates(so);
 
-        // D1: warehouse-filtered 查询调用 1 次, all-factories 永远不调用
-        verify(finishedGoodsBatchRepository, times(1))
-                .sumAvailableQuantityByProductTypeAndWarehouse(FACTORY_A, PRODUCT_TYPE, WH_LOG_ID);
-        verify(finishedGoodsBatchRepository, never())
-                .sumAvailableQuantityByProductTypeAllFactories(anyString());
-
-        assertEquals(1, result.getLineItems().size());
-        // 富余 100, 全部满足
-        assertEquals(0, result.getLineItems().get(0).getAvailableQuantity()
-                .compareTo(new BigDecimal("200")));
+        verify(finishedGoodsBatchRepository).findReservationCandidates(FACTORY_A, List.of(PRODUCT_TYPE),
+                Set.of(WH_LOG_ID), false, WarehouseCodes.WH_LOG, "COMPANY", null, SALES_ORDER_ID);
+        verify(finishedGoodsBatchRepository).lockReservationCandidates(FACTORY_A, List.of(PRODUCT_TYPE),
+                Set.of(WH_LOG_ID), false, WarehouseCodes.WH_LOG, "COMPANY", null, SALES_ORDER_ID);
     }
 
     @Test
-    @DisplayName("flag=true: checkAvailability 跨工厂查询仍仅 WH-LOG (D5 集团池 + 总仓过滤)")
-    void checkAvailability_flagTrue_skipsFactoryFilter() throws Exception {
+    @DisplayName("flag=true: 集团池仍只看各厂 WH-LOG")
+    void flagTrue_usesTheGroupPool() throws Exception {
         setFlag(true);
-
         SalesOrder so = buildSalesOrderWithOneItem(new BigDecimal("100"));
         when(salesOrderRepository.findById(SALES_ORDER_ID)).thenReturn(Optional.of(so));
-        // D5 2026-05-11: 跨工厂分支也强制 WH-LOG 过滤
-        when(finishedGoodsBatchRepository.sumAvailableQuantityByProductTypeAllFactoriesAndWarehouseCode(
-                PRODUCT_TYPE, WarehouseCodes.WH_LOG))
-                .thenReturn(new BigDecimal("500"));  // 跨工厂 WH-LOG 总量
 
-        StockCheckResult result = service.checkAvailability(FACTORY_A, SALES_ORDER_ID);
+        service.checkAvailability(FACTORY_A, SALES_ORDER_ID);
+        service.lockReservationCandidates(so);
 
-        // D5: cross-factory + WH-LOG 查询被调用 1 次, 不再调用 unfiltered all-factories
-        verify(finishedGoodsBatchRepository, times(1))
-                .sumAvailableQuantityByProductTypeAllFactoriesAndWarehouseCode(
-                        PRODUCT_TYPE, WarehouseCodes.WH_LOG);
-        verify(finishedGoodsBatchRepository, never())
-                .sumAvailableQuantityByProductTypeAllFactories(anyString());
-        verify(finishedGoodsBatchRepository, never())
-                .sumAvailableQuantityByProductType(anyString(), anyString());
-
-        assertEquals(0, result.getLineItems().get(0).getAvailableQuantity()
-                .compareTo(new BigDecimal("500")));
-    }
-
-    // ============================================================
-    // reserveStock — write path (FEFO)
-    // ============================================================
-
-    @Test
-    @DisplayName("flag=false (默认): reserveStock 只在 SO.factoryId 内 WH-LOG FEFO 预留 (D1 双仓)")
-    void reserveStock_flagFalse_filtersByFactory() throws Exception {
-        setFlag(false);
-        service.lockReservationCandidates(buildSalesOrderWithOneItem(new BigDecimal("10")));
-
-        // D1 2026-05-10: 默认走 WH-LOG 过滤, 不跨工厂
-        verify(finishedGoodsBatchRepository, times(1)).lockReservationCandidates(
-                FACTORY_A, List.of(PRODUCT_TYPE), WH_LOG_ID, false, false, null,
-                WarehouseCodes.WH_LOG, WarehouseCodes.WH_RD);
-    }
-
-    @Test
-    @DisplayName("flag=true: reserveStock 跨工厂 FEFO 预留 + WH-LOG 过滤 (D5 集团池仍仅总仓)")
-    void reserveStock_flagTrue_skipsFactoryFilter() throws Exception {
-        setFlag(true);
-        service.lockReservationCandidates(buildSalesOrderWithOneItem(new BigDecimal("10")));
-
-        // D5 2026-05-11: cross-factory branch 不限本厂仓库 id, 仍按 WH-LOG 仓码过滤
-        verify(finishedGoodsBatchRepository, times(1)).lockReservationCandidates(
-                FACTORY_A, List.of(PRODUCT_TYPE), null, true, false, null,
-                WarehouseCodes.WH_LOG, WarehouseCodes.WH_RD);
+        verify(finishedGoodsBatchRepository).findReservationCandidates(FACTORY_A, List.of(PRODUCT_TYPE),
+                Set.of(), true, WarehouseCodes.WH_LOG, "COMPANY", null, SALES_ORDER_ID);
+        verify(finishedGoodsBatchRepository).lockReservationCandidates(FACTORY_A, List.of(PRODUCT_TYPE),
+                Set.of(), true, WarehouseCodes.WH_LOG, "COMPANY", null, SALES_ORDER_ID);
     }
 
     // ============================================================

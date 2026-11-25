@@ -19,6 +19,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.TreeSet;
+import java.util.stream.Collectors;
 import java.util.Set;
 
 /**
@@ -91,6 +93,23 @@ public class WarehouseResolver {
     public String resolveWorkshopId(String factoryId) {
         return resolveConfiguredWarehouseId(factoryId, WarehouseDefaultPurpose.WORKSHOP_DEFAULT)
                 .orElseGet(() -> resolveId(factoryId, WarehouseCodes.WH_WKS));
+    }
+
+    /**
+     * 一条销售行能从哪些仓发货 —— 预留、缺料、备货看板认的仓必须等于发货扣减认的仓
+     * ({@code SalesServiceImpl.deductFinishedGoodsAmounts} / 发货批次推荐)：
+     * 指定来源仓 → 只认该仓；未指定 → 本厂全部可售仓，排除研发库 {@link WarehouseCodes#WH_RD}。
+     *
+     * <p>指定的来源仓不存在时返回空集合（没有可发的货），⛔ 不退回全部仓。
+     */
+    public Set<String> salesShipmentWarehouseIds(String factoryId, String sourceWarehouseCode) {
+        boolean explicitSource = sourceWarehouseCode != null && !sourceWarehouseCode.isBlank();
+        return factoryWarehouseRepository.findByFactoryIdAndDeletedAtIsNullOrderByCodeAsc(factoryId).stream()
+                .filter(warehouse -> explicitSource
+                        ? sourceWarehouseCode.equals(warehouse.getCode())
+                        : warehouse.getCode() != null && !WarehouseCodes.WH_RD.equals(warehouse.getCode()))
+                .map(FactoryWarehouse::getId)
+                .collect(Collectors.toCollection(TreeSet::new));
     }
 
     /** Finished-goods warehouse (WH-FG) id for saleable finished-goods receipts. */

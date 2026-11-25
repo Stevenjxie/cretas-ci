@@ -1893,5 +1893,10 @@
   "production.productiondocumentpack.text_0a611d14275c": "Download stopped because the print service returned no valid PDF",
   "production.productiondocumentpack.text_b054860a9936": "The production document pack has been downloaded and is ready to print",
   "production.productiondocumentpack.text_d536d47bd3da": "Network error",
-  "production.productiondocumentpack.text_f61862a043e7": "Production document pack download failed ({status})"
+  "production.productiondocumentpack.text_f61862a043e7": "Production document pack download failed ({status})",
+  "production.restock_board.not_shippable_title": "Some products are fully covered by plans, but shippable stock is insufficient, so they cannot be shipped yet. Wait for production to finish.",
+  "production.restock_board.not_shippable_hint": "Check the \"Shippable stock\" column in each row. Finished products that are expired, in the R&D warehouse or reserved by orders are not counted.",
+  "production.restock_board.shippable_stock": "Shippable stock",
+  "production.restock_board.shippable_stock_scope": "Stock in all saleable warehouses (boxes), counted the same way as sales shipments: finished products that are in the R&D warehouse, expired or reserved by orders are excluded.",
+  "production.restock_board.shippable_stock_compare": "When this is lower than total demand, the goods cannot be shipped immediately even if the period is fully covered."
 }

@@ -37,7 +37,7 @@ export interface RestockHorizonProductRow {
   unit: string
   totalDemandQty: number
   fgAvailableQty: number
-  /** WH-LOG 物流仓现货（盒）。只有此仓成品可直接发货；车间仓需先调拨过来。T134 */
+  /** 可发现货（盒）：全部可售仓，与销售发货同一口径，不含研发库、已过期、已预留。T134 */
   fgShippableQty: number
   wipAvailableQty: number
   wipEstimatedQty: number | null

@@ -72,9 +72,8 @@ class TenantScopedLookupAstContractTest {
                     "SalesDeliveryBatchAllocationServiceImpl#allocate", 1,
                     "SalesDeliveryBatchAllocationServiceImpl#clearAllocations", 1,
                     "SalesDeliveryBatchAllocationServiceImpl#recommend", 1,
-                    // 这三处先按工厂查到本厂的分配行才往下走
+                    // 这两处先按工厂查到本厂的分配行才往下走
                     "SalesDeliveryBatchAllocationServiceImpl#listForReview", 1,
-                    "SalesDeliveryBatchAllocationServiceImpl#activeAllocatedNativeExcludingCurrent", 1,
                     "SalesDeliveryBatchAllocationServiceImpl#isFullyAllocated", 1));
 
     /** 按编号取到发货行之后, 同一个方法里必须判发货单的工厂。 */

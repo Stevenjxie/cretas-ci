@@ -1893,5 +1893,10 @@
   "production.productiondocumentpack.text_0a611d14275c": "Download interrotto perché il servizio di stampa non ha restituito un PDF valido",
   "production.productiondocumentpack.text_b054860a9936": "Il fascicolo di produzione è stato scaricato in un unico file ed è pronto per la stampa",
   "production.productiondocumentpack.text_d536d47bd3da": "Errore di rete",
-  "production.productiondocumentpack.text_f61862a043e7": "Download del fascicolo di produzione non riuscito ({status})"
+  "production.productiondocumentpack.text_f61862a043e7": "Download del fascicolo di produzione non riuscito ({status})",
+  "production.restock_board.not_shippable_title": "Alcuni prodotti sono interamente coperti dai piani, ma le scorte spedibili sono insufficienti e non possono ancora essere spediti. Attendere il completamento della produzione.",
+  "production.restock_board.not_shippable_hint": "Controllare la colonna «Scorte spedibili» di ogni riga. I prodotti finiti scaduti, nel magazzino R&S o riservati da ordini non sono conteggiati.",
+  "production.restock_board.shippable_stock": "Scorte spedibili",
+  "production.restock_board.shippable_stock_scope": "Scorte in tutti i magazzini vendibili (scatole), con lo stesso criterio delle spedizioni di vendita: sono esclusi i prodotti finiti nel magazzino R&S, scaduti o riservati da ordini.",
+  "production.restock_board.shippable_stock_compare": "Se questo valore è inferiore alla domanda totale, non è possibile spedire subito anche se il periodo è interamente coperto."
 }

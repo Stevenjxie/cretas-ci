@@ -129,4 +129,11 @@ public interface SalesDeliveryBatchAllocationService {
      * @return 有可用库存的仓库 code 列表 (可能为空 = 该产品全厂无可发货成品)。
      */
     List<String> warehousesWithAvailableStock(String factoryId, String productTypeId);
+
+    /**
+     * 各批次（批次 id → 批次单位数量）被<b>别的订单</b>有效发货分配占住、又不在那些订单自己 ACTIVE 预留里的量。
+     * 与 {@link #allocateBatches} 判可分配量是同一套算法；占用无法核算的批次按全部占用返回。
+     */
+    Map<String, BigDecimal> heldByOtherOrders(
+            java.util.Collection<com.cretas.aims.entity.inventory.FinishedGoodsBatch> batches, String salesOrderId);
 }

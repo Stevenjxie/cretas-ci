@@ -140,6 +140,51 @@ public class FgReservationLedgerService {
         return quantity != null ? quantity : BigDecimal.ZERO;
     }
 
+    /**
+     * 本单在该批可动用的预留：只认本单 ACTIVE 台账，封顶到批次预留量和实物余量。
+     * 别的订单的预留不在内。
+     */
+    @Transactional(readOnly = true)
+    public BigDecimal ownReservedIn(String salesOrderId, FinishedGoodsBatch batch) {
+        BigDecimal reserved = batch.getReservedQuantity() != null ? batch.getReservedQuantity() : BigDecimal.ZERO;
+        return getActiveReservedForOrderAndBatch(salesOrderId, batch.getId())
+                .min(reserved).min(batch.physicalBalance()).max(BigDecimal.ZERO);
+    }
+
+    /**
+     * 本单在该批能发的量：未预留 + 本单预留，先加再夹到 [0, 实存]。盘亏后未预留可能是负数（预留大于实存），
+     * 先按实存封顶本单预留再相加会把盘亏的量扣两次。
+     */
+    @Transactional(readOnly = true)
+    public BigDecimal shippableIn(String salesOrderId, FinishedGoodsBatch batch) {
+        return batch.getAvailableQuantity()
+                .add(getActiveReservedForOrderAndBatch(salesOrderId, batch.getId()))
+                .min(batch.physicalBalance()).max(BigDecimal.ZERO);
+    }
+
+    /** 每个批次上各订单的 ACTIVE 预留：批次 id → 订单 id → 数量。 */
+    @Transactional(readOnly = true)
+    public java.util.Map<String, java.util.Map<String, BigDecimal>> activeReservedByBatchAndOrder(
+            java.util.Collection<String> batchIds) {
+        java.util.Map<String, java.util.Map<String, BigDecimal>> result = new java.util.HashMap<>();
+        if (batchIds.isEmpty()) {
+            return result;
+        }
+        for (Object[] row : ledgerRepository.sumActiveByBatchAndOrder(batchIds)) {
+            result.computeIfAbsent((String) row[0], id -> new java.util.HashMap<>())
+                    .put((String) row[1], (BigDecimal) row[2]);
+        }
+        return result;
+    }
+
+    /** 批次预留里没有任何台账行对应的部分（台账上线前的历史预留）。 */
+    @Transactional(readOnly = true)
+    public BigDecimal unledgeredReservedIn(FinishedGoodsBatch batch) {
+        BigDecimal reserved = batch.getReservedQuantity() != null ? batch.getReservedQuantity() : BigDecimal.ZERO;
+        BigDecimal ledgered = ledgerRepository.sumActiveReservedByBatch(batch.getId());
+        return reserved.subtract(ledgered != null ? ledgered : BigDecimal.ZERO).max(BigDecimal.ZERO);
+    }
+
     @Transactional(readOnly = true)
     public boolean hasActiveReservation(String salesOrderId, String batchId) {
         return getActiveReservedForOrderAndBatch(salesOrderId, batchId)

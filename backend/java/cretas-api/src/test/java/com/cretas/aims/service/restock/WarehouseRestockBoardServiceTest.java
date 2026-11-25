@@ -47,6 +47,7 @@ class WarehouseRestockBoardServiceTest {
 
     @Mock SalesOrderItemRepository salesOrderItemRepository;
     @Mock FinishedGoodsBatchRepository finishedGoodsBatchRepository;
+    @Mock com.cretas.aims.service.factory.WarehouseResolver warehouseResolver;
     @Mock SemiFinishedInventoryRepository semiFinishedInventoryRepository;
     @Mock ProductionPlanRepository productionPlanRepository;
     @Mock ProductTypeRepository productTypeRepository;

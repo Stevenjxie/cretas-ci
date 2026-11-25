@@ -90,7 +90,7 @@ public final class AsyncFailureEnrollment {
         register(map, SupplyChainOrchestrator.class, "onSalesOrderFinanceApproved",
                 "供应链联动没跑完: 成品库存没预留 / 生产计划(PP-AUTO-*)没建出来。"
                         + "需人工核对该销售单的库存占用与生产计划, 缺什么补什么 —— "
-                        + "⚠️ 没有幂等的自动补偿入口, 重放会重复预留库存, 必须人工判断。",
+                        + "⚠️ 没有幂等的自动补偿入口, 重放会重复建生产计划, 必须人工判断。",
                 AsyncFailureEnrollment::fromSalesOrderFinanceApprovedEvent);
 
         register(map, SalesOrderShortageReportListener.class, "onSalesOrderFinanceApproved",

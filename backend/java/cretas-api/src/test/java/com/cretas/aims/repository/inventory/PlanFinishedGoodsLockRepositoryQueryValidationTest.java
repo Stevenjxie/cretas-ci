@@ -107,15 +107,36 @@ class PlanFinishedGoodsLockRepositoryQueryValidationTest {
                 customer, assigned, otherCustomer, customerResearch));
         entityManager.clear();
 
-        assertThat(goods.lockReservationCandidates("F-LOCK", List.of("PT-LOCK"), logistics,
-                false, false, null, "WH-LOG", "WH-RD"))
+        var shipping = java.util.Set.of(logistics, workshop);
+        assertThat(goods.lockReservationCandidates("F-LOCK", List.of("PT-LOCK"), shipping,
+                false, "WH-LOG", "COMPANY", null, "SO"))
+                .extracting(FinishedGoodsBatch::getId).containsExactly("COMPANY-WKS", "LOCAL");
+        assertThat(goods.findReservationCandidates("F-LOCK", List.of("PT-LOCK"), java.util.Set.of(logistics),
+                false, "WH-LOG", "COMPANY", null, "SO"))
                 .extracting(FinishedGoodsBatch::getId).containsExactly("LOCAL");
-        assertThat(goods.lockReservationCandidates("F-LOCK", List.of("PT-LOCK"), null,
-                true, false, null, "WH-LOG", "WH-RD"))
+        assertThat(goods.lockReservationCandidates("F-LOCK", List.of("PT-LOCK"), java.util.Set.of(),
+                true, "WH-LOG", "COMPANY", null, "SO"))
                 .extracting(FinishedGoodsBatch::getId).containsExactly("FOREIGN", "LOCAL");
-        assertThat(goods.lockReservationCandidates("F-LOCK", List.of("PT-LOCK"), null,
-                true, true, "OWNER", "WH-LOG", "WH-RD"))
+        assertThat(goods.lockReservationCandidates("F-LOCK", List.of("PT-LOCK"), shipping,
+                false, "WH-LOG", "PRESTOCKED", "OWNER", "SO"))
                 .extracting(FinishedGoodsBatch::getId).containsExactly("CUSTOMER");
+        assertThat(goods.lockReservationCandidates("F-LOCK", List.of("PT-LOCK"), shipping,
+                false, "WH-LOG", "CUSTOMER_ORDER", "OWNER", "SO-ASSIGNED"))
+                .extracting(FinishedGoodsBatch::getId).containsExactly("ASSIGNED");
+
+        var today = java.time.LocalDate.of(2026, 11, 25);
+        var expired = available("EXPIRED", "F-LOCK", workshop);
+        expired.setExpireDate(today.minusDays(1));
+        var lastDay = available("LAST-DAY", "F-LOCK", workshop);
+        lastDay.setExpireDate(today);
+        goods.saveAllAndFlush(List.of(expired, lastDay, available("TRIAL", "F-LOCK", research)));
+        // before: WH-LOG only = 1 (LOCAL); now: every shipping warehouse = 3 (LOCAL, COMPANY-WKS, LAST-DAY)
+        assertThat(goods.sumShippableQuantityByProductTypeAndWarehousesAndUnit(
+                "F-LOCK", "PT-LOCK", java.util.Set.of(logistics), local.getUnit(), today)).isEqualByComparingTo("1");
+        assertThat(goods.sumShippableQuantityByProductTypeAndWarehousesAndUnit(
+                "F-LOCK", "PT-LOCK", shipping, local.getUnit(), today)).isEqualByComparingTo("3");
+        assertThat(goods.sumShippableQuantityByProductTypeAndWarehousesAndUnit(
+                "F-LOCK", "PT-LOCK", java.util.Set.of(), local.getUnit(), today)).isZero();
     }
 
     @Test
@@ -133,6 +154,15 @@ class PlanFinishedGoodsLockRepositoryQueryValidationTest {
                 .extracting(FinishedGoodsBatch::getId).containsExactly("RESERVED");
         assertThat(ledger.lockActiveBySalesOrderId("F-LOCK", "SO-LOCK"))
                 .extracting(FgReservationLedger::getFinishedGoodsBatchId).containsExactly("RESERVED");
+        FgReservationLedger released = reservation("F-LOCK", ownBatch.getId());
+        released.setStatus(FgReservationLedger.Status.RELEASED);
+        entityManager.persist(released);
+        assertThat(ledger.sumActiveByBatchAndOrder(List.of(ownBatch.getId()))).singleElement().satisfies(row -> {
+            assertThat(row[0]).isEqualTo("RESERVED");
+            assertThat(row[1]).isEqualTo("SO-LOCK");
+            assertThat((java.math.BigDecimal) row[2]).isEqualByComparingTo(
+                    reservation("F-LOCK", ownBatch.getId()).getReservedQty());
+        });
     }
 
     private String warehouse(String factoryId, String code) {

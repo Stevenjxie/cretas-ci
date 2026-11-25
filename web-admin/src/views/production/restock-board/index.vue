@@ -8,8 +8,10 @@ import { post } from '@/api/request'
 import { useAuthStore } from '@/store/modules/auth'
 import { usePermissionStore } from '@/store/modules/permission'
 import { toDateString } from '@/utils/dateFormat'
+import { useT } from '@/i18n-pilot/useT'
 import { PROCESS_SECRET_LABEL, isProcessSecretHidden } from '@/utils/processSecretField'
 
+const { t } = useT()
 const authStore = useAuthStore()
 const permissionStore = usePermissionStore()
 const router = useRouter()
@@ -49,10 +51,10 @@ const rows = ref<RestockHorizonProductRow[]>([])
 const summary = ref({ totalProducts: 0, shortfallProducts: 0, fullyCoveredProducts: 0, days: 0 })
 
 /**
- * T134: "计划覆盖充足但 WH-LOG 不足" banner 条件。
+ * T134: "计划覆盖充足但可发现货不足" banner 条件。
  * 当任意产品满足以下条件时显示 warning banner：
  *   - endingShortfallQty == 0（区间缺口为零，计划已覆盖）
- *   - fgShippableQty < totalDemandQty（WH-LOG 现货不足以满足需求，无法立即发货）
+ *   - fgShippableQty < totalDemandQty（可发现货不足以满足需求，无法立即发货）
  */
 const hasCoveredButNotShippable = computed(() =>
   rows.value.some(
@@ -156,7 +158,7 @@ onMounted(load)
       </el-space>
     </div>
 
-    <!-- T134 banner: 计划覆盖充足但 WH-LOG 物流仓现货不足 -->
+    <!-- T134 banner: 计划覆盖充足但可发现货不足 -->
     <el-alert
       v-if="hasCoveredButNotShippable"
       type="warning"
@@ -165,10 +167,10 @@ onMounted(load)
       class="wh-log-banner"
     >
       <template #title>
-        部分产品计划覆盖充足，但 WH-LOG（物流仓）成品不足，尚不可立即发货 —— 需等生产完工 / 反向调拨到物流仓
+        {{ t('production.restock_board.not_shippable_title') }}
       </template>
       <template #default>
-        查看各行「可发(WH-LOG)」列了解物流仓现货，或检查生产仓是否有待调拨批次。
+        {{ t('production.restock_board.not_shippable_hint') }}
       </template>
     </el-alert>
 
@@ -293,9 +295,9 @@ onMounted(load)
       </el-table-column>
       <el-table-column width="120">
         <template #header>
-          <span>可发(WH-LOG)</span>
+          <span>{{ t('production.restock_board.shippable_stock') }}</span>
           <el-tooltip placement="top">
-            <template #content>WH-LOG 物流仓现货（盒），只有此仓成品能直接发货。<br />生产仓（WH-WKS）成品需先调拨到物流仓才可发货。<br />此值 &lt; 总需求时即使区间覆盖充足也无法立即发货。</template>
+            <template #content>{{ t('production.restock_board.shippable_stock_scope') }}<br />{{ t('production.restock_board.shippable_stock_compare') }}</template>
             <el-icon class="head-help"><QuestionFilled /></el-icon>
           </el-tooltip>
         </template>

@@ -57,6 +57,12 @@ public interface FgReservationLedgerRepository extends JpaRepository<FgReservati
             @Param("salesOrderId") String salesOrderId,
             @Param("batchId") String batchId);
 
+    /** 多个批次上各订单的 ACTIVE 预留 [批次 id, 订单 id, 数量]；只取合计，不把台账行不加锁地读进上下文。 */
+    @Query("SELECT l.finishedGoodsBatchId, l.salesOrderId, SUM(l.reservedQty) FROM FgReservationLedger l "
+            + "WHERE l.finishedGoodsBatchId IN :batchIds AND l.status = 'ACTIVE' "
+            + "GROUP BY l.finishedGoodsBatchId, l.salesOrderId")
+    List<Object[]> sumActiveByBatchAndOrder(@Param("batchIds") java.util.Collection<String> batchIds);
+
     /** 非锁读 —— 只用于测试/查询, 不参与写路径。 */
     @Query("SELECT l FROM FgReservationLedger l "
             + "WHERE l.salesOrderId = :salesOrderId AND l.status = :status")

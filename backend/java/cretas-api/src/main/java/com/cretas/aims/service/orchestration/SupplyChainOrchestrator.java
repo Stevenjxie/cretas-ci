@@ -64,6 +64,10 @@ public class SupplyChainOrchestrator {
 
     private static final Logger log = LoggerFactory.getLogger(SupplyChainOrchestrator.class);
 
+    /** 已结束的订单不再预留、不再建计划。 */
+    private static final java.util.Set<SalesOrderStatus> TERMINAL_ORDER_STATUSES = java.util.Set.of(
+            SalesOrderStatus.COMPLETED, SalesOrderStatus.CANCELLED, SalesOrderStatus.SHORT_CLOSED);
+
     private final InventoryMatchingService inventoryMatchingService;
     private final BomExpansionService bomExpansionService;
     private final ProcurementSuggestionService procurementSuggestionService;
@@ -172,8 +176,8 @@ public class SupplyChainOrchestrator {
      * <p>收到 {@link SalesOrderFinanceApprovedEvent} 后：
      * <ol>
      *   <li>逐行检查订单商品在成品库中的可用量</li>
-     *   <li>库存充足 → {@code reserveStock} 预留</li>
-     *   <li>库存不足 → {@code createProductionPlanFromSO} 创建PENDING状态的PP草稿，并触发BOM展开</li>
+     *   <li>在库的部分 → {@code reserveStock} 预留（不超过需求）</li>
+     *   <li>需求 − 实际预留 &gt; 0 → {@code createProductionPlanFromSO} 按差额创建PENDING状态的PP草稿，并触发BOM展开</li>
      * </ol>
      *
      * <p>业务规则变更（2026-03-26）：生产计划只有在财务审核通过后才可创建，
@@ -207,9 +211,9 @@ public class SupplyChainOrchestrator {
                         event.getFactoryId(), event.getSalesOrderId());
                 return;
             }
-            if (sourceOrder.getStatus() == SalesOrderStatus.CANCELLED) {
-                log.info("销售订单已取消，跳过供应链联动: factoryId={}, SO={}",
-                        event.getFactoryId(), event.getSalesOrderId());
+            if (TERMINAL_ORDER_STATUSES.contains(sourceOrder.getStatus())) {
+                log.info("销售订单已结束，跳过供应链联动: factoryId={}, SO={}, status={}",
+                        event.getFactoryId(), event.getSalesOrderId(), sourceOrder.getStatus());
                 return;
             }
             if (sourceOrder.getMaterialSupplyMode() == MaterialSupplyMode.CUSTOMER_SUPPLIED) {
@@ -234,7 +238,7 @@ public class SupplyChainOrchestrator {
                                 match.getSalesOrderItemId(),
                                 match.getProductTypeId(),
                                 match.getRequiredQuantity(),
-                                lockedBatches.getOrDefault(match.getProductTypeId(), List.of()));
+                                lockedBatches.getOrDefault(String.valueOf(match.getSalesOrderItemId()), List.of()));
                     }
                     return;
                 }
@@ -254,20 +258,33 @@ public class SupplyChainOrchestrator {
             }
 
             for (LineItemMatch match : result.getLineItems()) {
-                if (match.isFullySatisfied()) {
-                    // ③a 库存满足 → 预留 (per-SO 台账, 2026-07-06)
-                    inventoryMatchingService.reserveStock(
-                            event.getFactoryId(), event.getSalesOrderId(), match.getSalesOrderItemId(),
-                            match.getProductTypeId(), match.getRequiredQuantity(),
-                            lockedBatches.getOrDefault(match.getProductTypeId(), List.of()));
-                    log.info("库存满足并预留: product={}, qty={}", match.getProductTypeId(), match.getRequiredQuantity());
-                } else if (canBecomeAProductionPlan(event.getFactoryId(), event.getSalesOrderId(), match)) {
-                    // ③b 库存不足 → 创建生产计划草稿
+                // 物料行 / 主数据缺失行既不预留也不建计划。
+                if (!match.isFullySatisfied()
+                        && !canBecomeAProductionPlan(event.getFactoryId(), event.getSalesOrderId(), match)) {
+                    continue;
+                }
+                // ③a 在库有多少预留多少 (per-SO 台账)，否则下一张单会拿走本单没占住的那部分。
+                BigDecimal reserved = inventoryMatchingService.reserveStock(
+                        event.getFactoryId(), event.getSalesOrderId(), match.getSalesOrderItemId(),
+                        match.getProductTypeId(), match.getRequiredQuantity(),
+                        lockedBatches.getOrDefault(String.valueOf(match.getSalesOrderItemId()), List.of()));
+                log.info("成品预留: product={}, 需求={}, 预留={}",
+                        match.getProductTypeId(), match.getRequiredQuantity(), reserved);
+                // ③b 差额按实际预留算：进循环前的 shortfall 看不到同单前面的行已占走的量。
+                BigDecimal shortfall = match.getRequiredQuantity().subtract(reserved);
+                // planned_quantity 落库两位小数：差额四舍五入后是 0.00 就不建。
+                if (shortfall.setScale(2, java.math.RoundingMode.HALF_UP).signum() <= 0) {
+                    continue;
+                }
+                boolean plannable = !match.isFullySatisfied()
+                        || canBecomeAProductionPlan(event.getFactoryId(), event.getSalesOrderId(), match);
+                if (plannable) {
+                    // 创建生产计划草稿
                     // approvedBy 一路传到 setCreatedBy —— 事件自带审批人, 不要再写死用户 id。
                     // 系统自动审批时没有审批人, 用事件自带的触发人 (见 planCreatorOf)。
                     createProductionPlanFromSO(
                             event.getFactoryId(), sourceOrder,
-                            match.getProductTypeId(), match.getProductTypeName(), match.getShortfallQuantity(),
+                            match.getProductTypeId(), match.getProductTypeName(), shortfall,
                             planCreatorOf(event), autoApprovalNoteOf(event));
                 }
             }
@@ -768,9 +785,7 @@ public class SupplyChainOrchestrator {
                 finishedGoodsReservationLock.beforeBackgroundMultiBatchWrite(factoryId);
             }
             var order = salesOrderRepository.findByIdAndFactoryIdForUpdate(orderId, factoryId).orElse(null);
-            if (order == null || order.getStatus() == SalesOrderStatus.CANCELLED
-                    || order.getStatus() == SalesOrderStatus.COMPLETED
-                    || order.getStatus() == SalesOrderStatus.SHORT_CLOSED) {
+            if (order == null || TERMINAL_ORDER_STATUSES.contains(order.getStatus())) {
                 return;
             }
             var plan = productionPlanRepository.findByIdForUpdate(productionPlanId)

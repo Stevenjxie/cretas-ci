@@ -49,6 +49,7 @@ class RestockBoardServiceTest {
 
     @Mock SalesOrderItemRepository salesOrderItemRepository;
     @Mock FinishedGoodsBatchRepository finishedGoodsBatchRepository;
+    @Mock com.cretas.aims.service.factory.WarehouseResolver warehouseResolver;
     @Mock SemiFinishedInventoryRepository semiFinishedInventoryRepository;
     @Mock ProductionPlanRepository productionPlanRepository;
     @Mock ProductTypeRepository productTypeRepository;
@@ -173,10 +174,10 @@ class RestockBoardServiceTest {
     }
 
     @Test
-    @DisplayName("T134: fgShippableQty reflects WH-LOG-only stock (WH-WKS batch not counted)")
-    void fgShippableQtyWhLogOnly() {
-        // Scenario: 200 boxes in WH-LOG (shippable) + 300 boxes in WH-WKS (non-shippable)
-        // fgAvailableQty (all-warehouse) = 500; fgShippableQty (WH-LOG only) = 200
+    @DisplayName("fgShippableQty 取发货认的全部仓、不含过期")
+    void fgShippableQtyUsesShipmentWarehouses() {
+        when(warehouseResolver.salesShipmentWarehouseIds(FACTORY_ID, null))
+                .thenReturn(java.util.Set.of("wh-fg", "wh-log"));
         when(salesOrderItemRepository.sumDemandByProductForDeliveryDate(eq(FACTORY_ID), eq(JUNE_1), anyCollection()))
                 .thenReturn(List.of(demand("PT-BEEF", "beef shank", BOX_UNIT, BOX_UNIT, "1912")));
         when(salesOrderItemRepository.sumDemandByProductForDeliveryDate(eq(FACTORY_ID), eq(JUNE_2), anyCollection()))
@@ -184,12 +185,12 @@ class RestockBoardServiceTest {
         when(salesOrderItemRepository.sumDemandByProductForDeliveryDate(eq(FACTORY_ID), eq(JUNE_3), anyCollection()))
                 .thenReturn(List.of(demand("PT-BEEF", "beef shank", BOX_UNIT, BOX_UNIT, "0")));
         when(productTypeRepository.findById("PT-BEEF")).thenReturn(Optional.of(productType("200", "1.0")));
-        // All-warehouse FG: 500 boxes (WH-LOG 200 + WH-WKS 300)
         when(finishedGoodsBatchRepository.sumSaleableQuantityByProductTypeAndUnitExcludeRd(FACTORY_ID, "PT-BEEF", BOX_UNIT, WarehouseCodes.WH_RD))
                 .thenReturn(new BigDecimal("500"));
-        // WH-LOG only: 200 boxes (WH-WKS 300 are NOT shippable)
-        when(finishedGoodsBatchRepository.sumShippableQuantityByProductTypeAndWarehouseCodeAndUnit(
-                FACTORY_ID, "PT-BEEF", WarehouseCodes.WH_LOG, BOX_UNIT))
+        // 500 中 300 已过期
+        when(finishedGoodsBatchRepository.sumShippableQuantityByProductTypeAndWarehousesAndUnit(
+                FACTORY_ID, "PT-BEEF", java.util.Set.of("wh-fg", "wh-log"), BOX_UNIT,
+                com.cretas.aims.util.InventoryExpiry.today()))
                 .thenReturn(new BigDecimal("200"));
         when(semiFinishedInventoryRepository.sumAvailableByProduct(FACTORY_ID, "PT-BEEF")).thenReturn(BigDecimal.ZERO);
         when(productionPlanRepository.sumPlannedQuantityByProductAndStatuses(eq(FACTORY_ID), eq("PT-BEEF"), anyCollection()))
@@ -202,9 +203,8 @@ class RestockBoardServiceTest {
         // fgAvailableQty counts all warehouses (WH-LOG + WH-WKS = 500)
         assertEquals(0, new BigDecimal("500").compareTo(row.getFgAvailableQty()),
                 "fgAvailableQty should count all warehouses (WH-LOG + WH-WKS)");
-        // fgShippableQty counts WH-LOG only (200)
         assertEquals(0, new BigDecimal("200").compareTo(row.getFgShippableQty()),
-                "fgShippableQty must reflect WH-LOG-only stock; WH-WKS batch must NOT be counted");
+                "fgShippableQty must use the shipment warehouses and skip expired stock");
         // startingCoverQty uses fgAvailableQty (not shippable), so coverage formula is unchanged
         assertEquals(0, new BigDecimal("500").compareTo(row.getStartingCoverQty()),
                 "startingCoverQty (coverage formula) must be unchanged — uses fgAvailableQty not fgShippableQty");

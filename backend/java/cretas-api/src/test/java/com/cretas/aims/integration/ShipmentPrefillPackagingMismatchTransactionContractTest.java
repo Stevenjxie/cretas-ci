@@ -145,6 +145,10 @@ class ShipmentPrefillPackagingMismatchTransactionContractTest {
 
     @BeforeEach
     void seed() {
+        // 没有预留：本单能发的就是未预留量。
+        org.mockito.Mockito.when(reservationLedgerService.shippableIn(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenAnswer(call ->
+                call.getArgument(1, com.cretas.aims.entity.inventory.FinishedGoodsBatch.class).getAvailableQuantity());
         Factory factory = new Factory();
         factory.setId(factoryId);
         factory.setName("Q3 shipment " + factoryId);

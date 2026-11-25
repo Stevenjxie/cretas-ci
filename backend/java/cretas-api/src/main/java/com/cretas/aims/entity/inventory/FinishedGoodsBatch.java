@@ -320,10 +320,10 @@ public class FinishedGoodsBatch extends BaseEntity {
         }
     }
 
-    /** 是否已耗尽 */
+    /** 是否已耗尽：实物为零。只剩被预留的实物不算 —— 标成 DEPLETED 后预留它的订单就发不出货了。 */
     @Transient
     public boolean isDepleted() {
-        return getAvailableQuantity().compareTo(BigDecimal.ZERO) <= 0;
+        return physicalBalance().compareTo(BigDecimal.ZERO) <= 0;
     }
 
     /** 是否过期 —— 口径见 {@link com.cretas.aims.util.InventoryExpiry} (到期日当天仍可用, 东八区日历日)。 */

@@ -101,6 +101,9 @@ class AutoPlanFromSystemAutoApprovalContractTest {
         result.setSalesOrderId(SO_ID);
         result.setLineItems(List.of(line));
         when(inventoryMatchingService.checkAvailability(eq(FACTORY), eq(SO_ID), anyMap())).thenReturn(result);
+        // 没有现货：真实的 reserveStock 预留 0 并返回 0。
+        when(inventoryMatchingService.reserveStock(eq(FACTORY), eq(SO_ID), any(), eq(PRODUCT_ID),
+                any(BigDecimal.class), any())).thenReturn(BigDecimal.ZERO);
 
         when(sellableLineDomainResolver.resolve(FACTORY, PRODUCT_ID)).thenReturn(SellableDomain.FINISHED_GOOD);
         ProductType pt = new ProductType();
