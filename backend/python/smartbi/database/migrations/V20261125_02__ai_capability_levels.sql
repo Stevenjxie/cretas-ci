@@ -62,7 +62,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_llm_usage_attempt_id
     ON smart_bi_llm_usage (attempt_id) WHERE attempt_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_llm_usage_turn_id
     ON smart_bi_llm_usage (turn_id) WHERE turn_id IS NOT NULL;
-CREATE OR REPLACE VIEW smart_bi_ai_level_turns WITH (security_invoker = true) AS
+-- Production is PostgreSQL 13 (no security_invoker). A view owned by the
+-- unprivileged role is checked against that role's grants and RLS instead.
+CREATE OR REPLACE VIEW smart_bi_ai_level_turns AS
 SELECT factory_id, ai_scene, turn_id, actual_level, chain_version,
        min(ts) AS started_at,
        count(*) FILTER (WHERE provider = '__request__') AS request_attempts,
@@ -72,4 +74,4 @@ SELECT factory_id, ai_scene, turn_id, actual_level, chain_version,
 FROM smart_bi_llm_usage
 WHERE turn_id IS NOT NULL AND provider <> '__turn__'
 GROUP BY factory_id, ai_scene, turn_id, actual_level, chain_version;
-GRANT SELECT ON smart_bi_ai_level_turns TO smartbi_user;
+ALTER VIEW smart_bi_ai_level_turns OWNER TO smartbi_user;

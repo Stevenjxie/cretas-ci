@@ -216,11 +216,19 @@ async def test_authenticated_post_failure_and_stream_retry_merge_one_real_turn(p
     async with pool.acquire() as connection:
         await llm_metrics.write_usage_batch(connection, [first])
         await llm_metrics.write_usage_batch(connection, [retry, first, retry, switched, new])
-    rows = await root.fetch(
-        """SELECT actual_level, failed, cache_hit, request_attempts
-           FROM smart_bi_ai_level_turns WHERE turn_id=$1 ORDER BY actual_level""", first["turn_id"],
-    )
-    assert [tuple(row) for row in rows] == [("basic", False, True, 2), ("standard", False, True, 1)]
+
+    async def turns(factory):
+        async with pool.acquire() as connection, connection.transaction():
+            await connection.execute("SELECT set_config('app.factory_id', $1, true)", factory)
+            return [tuple(row) for row in await connection.fetch(
+                """SELECT actual_level, failed, cache_hit, request_attempts
+                   FROM smart_bi_ai_level_turns WHERE turn_id=$1 ORDER BY actual_level""", first["turn_id"],
+            )]
+
+    assert await turns(FACTORY) == [("basic", False, True, 2), ("standard", False, True, 1)]
+    # The view must stay behind the usage table's RLS without PG15 security_invoker.
+    assert await turns(OTHER) == []
+    assert "security_invoker" not in LEVELS.read_text(encoding="utf-8").split("CREATE OR REPLACE VIEW", 1)[1]
 
 
 @pytest.mark.asyncio
