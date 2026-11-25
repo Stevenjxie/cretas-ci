@@ -117,6 +117,13 @@ def test_registry_hit_answers_without_any_llm_call():
     assert dec.short_calls == 0 and dec.choose_calls == 0
 
 
+def test_selected_intent_reply_carries_its_permission_code(monkeypatch):
+    # Java 的意图权限门只读这个码; 回包里没有它, 门就退回较宽的角色判定。
+    monkeypatch.setitem(ROWS[1], "required_permission", "sales:read_write")
+    res = _run(_orch(FakeDecision(["RETURN_ORDER_CREATE"], {"RETURN_ORDER_CREATE": 0.99})), "我要退货")
+    assert res.model_dump(by_alias=True)["bestMatch"]["requiredPermission"] == "sales:read_write"
+
+
 def test_registry_normalized_alias_is_only_a_hint():
     registry.set_registry(registry.build_snapshot(
         [{"factory_id": "F006", "business_type": "FACTORY", "normalized_text": "查原料库存",

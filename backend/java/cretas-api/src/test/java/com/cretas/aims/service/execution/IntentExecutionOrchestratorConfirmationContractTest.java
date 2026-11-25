@@ -362,6 +362,23 @@ class IntentExecutionOrchestratorConfirmationContractTest {
     }
 
     @Test
+    void confirmationDeniesARoleAllowedByRoleListButLackingThePermissionCode() {
+        ToolExecutor tool = configuredTool();
+        AIIntentConfig config = aiIntentService.getIntentByCode(FACTORY, "ORDER_CREATE").orElseThrow();
+        config.setRequiredPermission("production:read_write");
+        com.cretas.aims.service.execution.IntentPermissionGate gate = new com.cretas.aims.service.execution.IntentPermissionGate();
+        ReflectionTestUtils.setField(gate, "rbacGuard", mock(ToolRbacGuard.class));
+        ReflectionTestUtils.setField(orchestrator, "intentPermissionGate", gate);
+
+        IntentExecuteResponse response = orchestrator.confirm(FACTORY, proof(), USER, ROLE);
+
+        assertThat(response.getStatus()).isEqualTo("NO_PERMISSION");
+        assertThat(response.getRequiredPermission()).isEqualTo("production:read_write");
+        verifyNoInteractions(dispatchService, tool);
+        verify(tokenService).resolveClaim(eq(TOKEN), eq(CLAIM), eq(false), any());
+    }
+
+    @Test
     void confirmationRechecksRevokedIntentPermissionBeforeToolLookup() {
         configuredTool();
         when(aiIntentService.hasPermission("ORDER_CREATE", ROLE)).thenReturn(false);

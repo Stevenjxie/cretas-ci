@@ -449,6 +449,7 @@ public class AIIntentServiceImpl implements AIIntentService {
                         : intentResultCache.get(userInput, factoryId, role, businessType);
                 if (cached != null && cached.getMatchMethod() != IntentMatchResult.MatchMethod.EXACT) {
                     log.debug("IntentResultCache hit for query='{}' factoryId={}", userInput, factoryId);
+                    cached = withCatalogAccess(cached, factoryId);
                     recordStageHit("PYTHON_CACHE_HIT");
                     exitPass(com.cretas.aims.service.intent.LegacyIntentExitMetrics.SITE_RECOGNIZE_PIPELINE);
                     // 缓存键不含 mode, 存的是未过滤结果 —— 过滤只能发生在返回前, 且必须产出副本,
@@ -521,12 +522,12 @@ public class AIIntentServiceImpl implements AIIntentService {
                                 .build())
                         .build();
 
-                IntentMatchResult pyResult = pythonClient.match(req);
+                IntentMatchResult pyResult = withCatalogAccess(pythonClient.match(req), factoryId);
                 if (isExactShortcut(pyResult) && !isVerifiedReadExact(pyResult, req)) {
                     rejectedExactCode = pyResult.getBestMatch().getIntentCode();
                     if (req.getRequireDecision() == null) {
                         req.setRequireDecision(Boolean.TRUE);
-                        pyResult = pythonClient.match(req);
+                        pyResult = withCatalogAccess(pythonClient.match(req), factoryId);
                     }
                 }
                 Map<String, Object> pythonTrace = pyResult == null ? null : pyResult.getDecisionTrace();
@@ -541,7 +542,7 @@ public class AIIntentServiceImpl implements AIIntentService {
                     IntentMatchResult cached = intentResultCache.get(userInput, factoryId, role, businessType);
                     if (cached != null && cached.getMatchMethod() != IntentMatchResult.MatchMethod.EXACT) {
                         recordStageHit("PYTHON_CACHE_HIT");
-                        cached = enforcePythonPurposeReadOnly(cached);
+                        cached = enforcePythonPurposeReadOnly(withCatalogAccess(cached, factoryId));
                         return applyAccessModeFilter(
                                 applyRoleRepick(withLevelEvidence(cached, fallbackLevelEvidence),
                                         userInput, factoryId, userId, userRole),
@@ -706,6 +707,22 @@ public class AIIntentServiceImpl implements AIIntentService {
             log.warn("角色重选失败, 回落原识别结果 (执行门照旧鉴权): err={}", e.getMessage());
             return result;
         }
+    }
+
+    /**
+     * The access rule of a Python-selected intent comes from this factory's own intent configuration.
+     * A response (or a cached one) that omits the permission code must not fall back to the looser role rule.
+     */
+    private IntentMatchResult withCatalogAccess(IntentMatchResult result, String factoryId) {
+        if (result == null || result.getBestMatch() == null || result.getBestMatch().getIntentCode() == null) {
+            return result;
+        }
+        AIIntentConfig selected = result.getBestMatch();
+        configService.getIntentByCode(factoryId, selected.getIntentCode()).ifPresent(config -> {
+            selected.setRequiredPermission(config.getRequiredPermission());
+            selected.setRequiredRoles(config.getRequiredRoles());
+        });
+        return result;
     }
 
     /** A purpose-conflicted Python result is eligible only for a read, as declared by Java's tool registry. */

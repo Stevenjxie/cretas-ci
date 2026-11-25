@@ -143,6 +143,8 @@ class AIIntentConfigDto(_CamelBase):
     # Sensitivity & access control
     sensitivityLevel: str = "LOW"
     requiredRoles: Optional[str] = None  # JSON array string
+    # Java 意图权限门读这个码; 缺了会退回较宽的 requiredRoles 判定。
+    requiredPermission: Optional[str] = None
 
     # Quota & cache
     quotaCost: int = 1

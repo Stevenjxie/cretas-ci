@@ -147,6 +147,32 @@ class PhraseDecisionRoutingContractTest {
                 any(), any(), org.mockito.ArgumentMatchers.anyInt(), any(), any(), any());
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void pythonSelectionKeepsThisFactorysPermissionCode(boolean cachedAnswer) throws Exception {
+        String input = "我要报工，产量100";
+        IntentMatchResult reply = recorded("work");
+        String code = reply.getBestMatch().getIntentCode();
+        assertThat(reply.getBestMatch().getRequiredPermission()).as("recorded reply omits the permission code").isNull();
+        AIIntentConfig configured = config("F006", code, "LOW");
+        configured.setRequiredPermission("production:read_write");
+        when(configs.getIntentByCode("F006", code)).thenReturn(Optional.of(configured));
+        when(python.match(any())).thenReturn(reply);
+        if (cachedAnswer) {
+            when(cache.get(any(), any(), any(), any())).thenReturn(reply);
+        } else {
+            when(pipeline.phraseCandidateCodes(input, "F006")).thenReturn(List.of(code));
+        }
+
+        IntentMatchResult result = service.recognizeIntentWithConfidence(input, "F006", 3, 1707L, "viewer", null);
+
+        assertThat(result.getBestMatch().getRequiredPermission()).isEqualTo("production:read_write");
+        com.cretas.aims.service.execution.IntentPermissionGate gate = new com.cretas.aims.service.execution.IntentPermissionGate();
+        org.springframework.test.util.ReflectionTestUtils.setField(gate, "rbacGuard",
+                org.mockito.Mockito.mock(com.cretas.aims.ai.tool.ToolRbacGuard.class));
+        assertThat(gate.check(result.getBestMatch(), 1707L, "viewer").isDenied()).isTrue();
+    }
+
     private static IntentMatchResult recorded(String fixture) throws java.io.IOException {
         try (var source = PhraseDecisionRoutingContractTest.class
                 .getResourceAsStream("/decision-replies/" + fixture + ".json")) {

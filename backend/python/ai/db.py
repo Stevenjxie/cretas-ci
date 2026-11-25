@@ -297,6 +297,7 @@ def row_to_dto(row: Dict[str, Any]) -> AIIntentConfigDto:
         intentCategory=row.get("intent_category"),
         sensitivityLevel=row.get("sensitivity_level") or "LOW",
         requiredRoles=row.get("required_roles"),
+        requiredPermission=row.get("required_permission"),
         quotaCost=row.get("quota_cost") or 1,
         cacheTtlMinutes=row.get("cache_ttl_minutes") or 0,
         requiresApproval=row.get("requires_approval") or False,
