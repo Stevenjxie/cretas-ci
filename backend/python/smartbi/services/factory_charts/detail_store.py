@@ -455,7 +455,7 @@ async def _load(context_id: Any, owner: Any, auth_request: Any = None):
         raise details.DetailError(503, "详情共享存储暂不可用") from exc
 
 
-async def requires_finance_shared(context_id: str, owner: Any, auth_request: Any = None) -> bool:
+async def finance_requirement_shared(context_id: str, owner: Any) -> details.FinanceRequirement | None:
     if not isinstance(context_id, str) or not context_id:
         raise details.DetailError(400, "详情上下文无效")
     trusted = _owner(owner)
@@ -464,7 +464,7 @@ async def requires_finance_shared(context_id: str, owner: Any, auth_request: Any
         async with conn.transaction():
             await _bind(conn, trusted)
             row = await conn.fetchrow(
-                """SELECT c.user_id,c.role,c.expires_at,s.financial,s.columns,s.dimensions,s.price_columns
+                """SELECT c.user_id,c.role,c.expires_at,s.source,s.financial,s.columns,s.dimensions,s.price_columns
                    FROM smart_bi_factory_chart_detail_contexts c
                    JOIN smart_bi_factory_chart_detail_snapshots s ON s.snapshot_id=c.snapshot_id
                    WHERE c.context_id=$1 AND c.factory_id=$2""", context_id, trusted[0])
@@ -482,7 +482,7 @@ async def requires_finance_shared(context_id: str, owner: Any, auth_request: Any
         column_values = list(prices)
     if any(cost_authorization.is_manufacturing_cost_column(c) for c in column_values) and guard is None:
         raise details.DetailError(403, "旧详情快照缺少成本授权证明，请重新分析")
-    return bool(row["financial"])
+    return details.source_finance_requirement(row["source"], bool(row["financial"]))
 
 
 async def page_shared(payload: Mapping[str, Any], owner: Any, can_price: bool, finance_allowed: bool, auth_request: Any = None) -> dict[str, Any]:
@@ -492,4 +492,4 @@ async def page_shared(payload: Mapping[str, Any], owner: Any, can_price: bool, f
     return details._page_frame(payload, frame, can_price, finance_allowed)
 
 
-__all__ = ["register_shared", "prepare_shared_metadata", "requires_finance_shared", "page_shared"]
+__all__ = ["register_shared", "prepare_shared_metadata", "finance_requirement_shared", "page_shared"]

@@ -5,6 +5,7 @@ from decimal import Decimal, InvalidOperation
 import pandas as pd
 from smartbi import config
 from .engine import Dataset
+from .finance_auth import FinanceAccess
 from .sources import dates
 
 
@@ -89,18 +90,29 @@ def cash_rows(rows):
     return result
 
 
-async def load(factory_id,request,can_price):
+_CASH_FLOW_PERMISSION_GAP = {
+    'zh-CN': ('现金流', '财务报表金额查看权限'),
+    'en-US': ('Cash flow', 'Permission to view financial statement amounts'),
+    'it-IT': ('Flusso di cassa', 'Permesso di visualizzare gli importi dei bilanci'),
+}
+
+
+async def load(factory_id, request, access: FinanceAccess, *, locale='zh-CN'):
     start,end=dates(request)
     datasets,errors,gaps=[],[],[]
     specs=[('historical-inventory','已关账期间库存快照',HISTORY_SQL,[factory_id,start,end])]
-    if can_price:
+    if access.statement_amounts:
         specs.append(('cashflow','已过账现金凭证 · 单一可核对活动分类',CASH_SQL,[factory_id,start,end]))
+    else:
+        title, permission = _CASH_FLOW_PERMISSION_GAP.get(locale, _CASH_FLOW_PERMISSION_GAP['zh-CN'])
+        gaps.append({'id': 'cashflow.permissions', 'title': title, 'missing': [permission]})
+    if access.full_scope:
         if (end is None or end>=date.today()) and (start is None or start<=date.today()):
             specs.append(('receivables',f'应收未核销余额 · 截至{date.today()}',AR_SQL,[factory_id]))
         else:
             gaps.append({'id':'receivables.history','title':'所选期间应收账龄','missing':['所选期间覆盖今天才可使用当前核销余额；历史或未来截至日需独立余额快照']})
     else:
-        gaps.append({'id':'finance.permissions','title':'现金流与应收','missing':['金额指标查看权限']})
+        gaps.append({'id':'finance.permissions','title':'应收','missing':['金额指标查看权限']})
     try:
         pool=await config.get_cretas_pool()
         if pool is None:
@@ -118,7 +130,7 @@ async def load(factory_id,request,can_price):
             if name=='cashflow':
                 rows=cash_rows(rows)
             frame=pd.DataFrame([dict(row) for row in rows])
-            if not can_price:
+            if not access.full_scope:
                 frame=frame.drop(columns=['期末库存金额'],errors='ignore')
             datasets.append(Dataset(frame,name+' · '+title,currency='CNY'))
         except ValueError:

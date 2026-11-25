@@ -6,7 +6,7 @@ from fastapi import FastAPI, Request
 from httpx import ASGITransport, AsyncClient
 
 from smartbi.api import financial_dashboard as api
-from smartbi.services.factory_charts import details, detail_store
+from smartbi.services.factory_charts import details, detail_store, finance_auth
 
 
 def app_for(factory='F006', user=1309, role='factory_super_admin'):
@@ -28,12 +28,12 @@ def clean_details(monkeypatch):
     # Router/auth/engine contracts use a deterministic unit store here. The
     # actual PostgreSQL store and independent workers have a separate PG test.
     async def register(*args): return details.register(*args)
-    async def requires(context_id, owner, auth_request=None):
-        return details.requires_finance(context_id, owner)
+    async def requirement(context_id, owner):
+        return details.finance_requirement(context_id, owner)
     async def page(payload, owner, can_price, finance_allowed, auth_request=None):
         return details.page(payload, owner, can_price, finance_allowed)
     monkeypatch.setattr(detail_store, 'register_shared', register)
-    monkeypatch.setattr(detail_store, 'requires_finance_shared', requires)
+    monkeypatch.setattr(detail_store, 'finance_requirement_shared', requirement)
     monkeypatch.setattr(detail_store, 'page_shared', page)
     details.clear_cache()
     yield
@@ -126,8 +126,8 @@ async def test_business_financial_snapshot_rechecks_current_finance_scope(monkey
     candidate={'id':'cashflow.example','source':raw['source'],'title':'现金流','domain':'财务','unit':'元','chart':{'chartType':'bar','echartsOption':{}}}
     token=details.register([candidate],[raw],SimpleNamespace(period_type='all'),('F006',1309,'factory_super_admin'),True)[0]['detailContext']['id']
     calls=[]
-    async def denied(request,factory): calls.append(factory); return False
-    monkeypatch.setattr('smartbi.services.factory_charts.finance_auth.full_factory_finance_access',denied)
+    async def denied(request,factory): calls.append(factory); return finance_auth.NO_FINANCE_ACCESS
+    monkeypatch.setattr(finance_auth, 'factory_finance_access', denied)
     async with AsyncClient(transport=ASGITransport(app=app_for()),base_url='http://test') as client:
         response=await client.post('/factory-details',json={'context_id':token})
         assert response.status_code==403 and calls==['F006']

@@ -240,9 +240,10 @@ async def factory_recommendations(request: FactoryRecommendationRequest, http_re
             datasets, errors, extra_gaps = [list(items) for items in loaded[1]]
         else:
             datasets, errors, extra_gaps = await sources.load(factory_id, request, can_price, auth_request=http_request)
-            from smartbi.services.factory_charts.finance_auth import full_factory_finance_access
-            finance_allowed = can_price and await full_factory_finance_access(http_request, factory_id)
-            extra_data, extra_errors, more_gaps = await finance_sources.load(factory_id, request, finance_allowed)
+            from smartbi.services.factory_charts.finance_auth import NO_FINANCE_ACCESS, factory_finance_access
+            finance_access = await factory_finance_access(http_request, factory_id) if can_price else NO_FINANCE_ACCESS
+            extra_data, extra_errors, more_gaps = await finance_sources.load(
+                factory_id, request, finance_access, locale=request_ai_locale(http_request))
             datasets.extend(extra_data)
             errors.extend(extra_errors)
             extra_gaps.extend(more_gaps)

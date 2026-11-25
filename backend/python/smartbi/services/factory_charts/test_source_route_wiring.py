@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 from httpx import AsyncClient, ASGITransport
 from .test_detail_api import app_for, clean_details
-from . import sources, finance_sources, operational_sources, captured_sources, trusted_business_sources
+from . import sources, finance_auth, finance_sources, operational_sources, captured_sources, trusted_business_sources
 from .engine import Dataset
 from .test_operational_sources import FakePool
 from decimal import Decimal
@@ -28,13 +28,13 @@ async def test_business_route_reconciles_trusted_positive_capture_only(monkeypat
                                   '理想周期秒':48,'总数':90,'良品数':85.5,'单位':'kg'}]),
                     'oee · actual report'),
         ], [], []
-    async def allowed(*args): return True
+    async def allowed(*args): return finance_auth.FinanceAccess(True, True)
     monkeypatch.setattr(sources, 'load', empty)
     monkeypatch.setattr(operational_sources, 'load', empty)
     monkeypatch.setattr(finance_sources, 'load', finance)
     monkeypatch.setattr(captured_sources, 'load', captured)
     monkeypatch.setattr(trusted_business_sources, 'load', empty)
-    monkeypatch.setattr('smartbi.services.factory_charts.finance_auth.full_factory_finance_access', allowed)
+    monkeypatch.setattr(finance_auth, 'factory_finance_access', allowed)
     async with AsyncClient(transport=ASGITransport(app=app_for()), base_url='http://test') as c:
         response=await c.post('/factory-recommendations',json={'use_ai':False})
         if qualified:
@@ -77,8 +77,8 @@ async def test_route_loads_canonical_sales_sku_and_detail_preserves_line_provena
     monkeypatch.setattr(finance_sources, 'load', empty)
     monkeypatch.setattr(captured_sources, 'load', empty)
     monkeypatch.setattr(trusted_business_sources, 'load', empty)
-    async def allowed(*args): return True
-    monkeypatch.setattr('smartbi.services.factory_charts.finance_auth.full_factory_finance_access', allowed)
+    async def allowed(*args): return finance_auth.FinanceAccess(True, True)
+    monkeypatch.setattr(finance_auth, 'factory_finance_access', allowed)
     async with AsyncClient(transport=ASGITransport(app=app_for()), base_url='http://test') as c:
         response = await c.post('/factory-recommendations', json={'use_ai': False})
         assert response.status_code == 200
@@ -104,13 +104,13 @@ async def test_route_loads_named_trusted_customer_source_candidate_without_chann
              '客户来源': 'WEBSITE', '订单行小计': Decimal('5'), '单位': 'kg',
              '事实限定': '已逐单对账'},
         ]), 'customer-source-sales · 客户来源获客归因（非订单销售渠道）', financial=True, currency='CNY')], [], []
-    async def allowed(*args): return True
+    async def allowed(*args): return finance_auth.FinanceAccess(True, True)
     monkeypatch.setattr(sources, 'load', empty)
     monkeypatch.setattr(operational_sources, 'load', empty)
     monkeypatch.setattr(finance_sources, 'load', empty)
     monkeypatch.setattr(captured_sources, 'load', empty)
     monkeypatch.setattr(trusted_business_sources, 'load', trusted)
-    monkeypatch.setattr('smartbi.services.factory_charts.finance_auth.full_factory_finance_access', allowed)
+    monkeypatch.setattr(finance_auth, 'factory_finance_access', allowed)
     async with AsyncClient(transport=ASGITransport(app=app_for()), base_url='http://test') as c:
         response = await c.post('/factory-recommendations', json={'use_ai': False})
         assert response.status_code == 200
@@ -131,13 +131,13 @@ async def test_route_loads_sheet_oee_and_details_keep_electronic_row_provenance(
             '总数': 10, '良品数': 0, '单位': 'kg', '日期': '2026-10-01',
             '产品': 'QA产品', '报工ID': 'sheet-row:qa-1', '设备ID': 'eq-sheet',
         }]), 'oee-sheet · 电子工序表提交事实 · eq-sheet|QA产品|kg|60')], [], []
-    async def allowed(*args): return True
+    async def allowed(*args): return finance_auth.FinanceAccess(True, True)
     monkeypatch.setattr(sources, 'load', empty)
     monkeypatch.setattr(operational_sources, 'load', empty)
     monkeypatch.setattr(finance_sources, 'load', empty)
     monkeypatch.setattr(captured_sources, 'load', captured)
     monkeypatch.setattr(trusted_business_sources, 'load', empty)
-    monkeypatch.setattr('smartbi.services.factory_charts.finance_auth.full_factory_finance_access', allowed)
+    monkeypatch.setattr(finance_auth, 'factory_finance_access', allowed)
     async with AsyncClient(transport=ASGITransport(app=app_for()), base_url='http://test') as c:
         response = await c.post('/factory-recommendations', json={'use_ai': False})
         assert response.status_code == 200

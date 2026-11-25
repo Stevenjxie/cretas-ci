@@ -8,7 +8,7 @@ from . import finance_auth
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('case,expected',[
-    ('full',True),('denied',False),('restricted',False),('missing-scope-proof',False),
+    ('full-scope-only',True),('denied',False),('restricted',False),('missing-scope-proof',False),
     ('wrong-factory',False),('failure',False),('anonymous',False)])
 async def test_finance_permission_and_full_row_scope_are_proven(monkeypatch,case,expected):
     monkeypatch.setenv('JAVA_API_BASE_URL','http://127.0.0.1:10010')
@@ -31,6 +31,8 @@ async def test_finance_permission_and_full_row_scope_are_proven(monkeypatch,case
     request=SimpleNamespace(headers={} if case=='anonymous' else {'authorization':'Bearer fixture-token'})
     assert await finance_auth.full_factory_finance_access(request,'F006') is expected
     assert len(calls)==(0 if case=='anonymous' else 1)
+    assert await finance_auth.factory_finance_access(request, 'F006') == finance_auth.FinanceAccess(expected, False)
+    assert len(calls) == (0 if case == 'anonymous' else 2)
 
 
 @pytest.mark.asyncio

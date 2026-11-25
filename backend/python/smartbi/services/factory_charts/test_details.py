@@ -90,7 +90,7 @@ def test_owner_finance_and_expiry_guards():
     frame = details._FRAMES[context]
     frame.expires_at = time.monotonic() - 1
     with pytest.raises(details.DetailError) as exc:
-        details.requires_finance(context, owner)
+        details.finance_requirement(context, owner)
     assert exc.value.status_code == 410
 
 
@@ -185,13 +185,13 @@ def test_finance_gate_is_source_based_and_unknown_nonmoney_headers_are_stripped(
                            "工资名称": "secret", "秘密金额": 88}])
     business = {**candidate(), "source": "upload · business", "domain": "财务"}
     context = details.register([business], [details_dataset(frame, "upload · business")], Request(), owner, True)[0]["detailContext"]["id"]
-    assert details.requires_finance(context, owner) is False
+    assert details.finance_requirement(context, owner) is None
     result = details.page({"context_id": context, "page": 1, "page_size": 10}, owner, False, False)
     assert "工资名称" not in result["data"]["columns"]
     assert "秘密金额" not in result["data"]["columns"]
     finance = {**business, "source": "cashflow · upload"}
     finance_context = details.register([finance], [details_dataset(frame, "cashflow · upload")], Request(), owner, True)[0]["detailContext"]["id"]
-    assert details.requires_finance(finance_context, owner) is True
+    assert details.finance_requirement(finance_context, owner) == 'statement_amounts'
 
 
 def test_same_source_contexts_share_snapshot_and_candidate_facts_are_unchanged(monkeypatch):
@@ -230,5 +230,5 @@ def test_cache_eviction_expiry_and_2000_row_first_last_pages(monkeypatch):
     assert last["rows"][-1]["产品"] == "P1999"
     details._FRAMES[contexts[1]].expires_at = time.monotonic() - 1
     with pytest.raises(details.DetailError) as exc:
-        details.requires_finance(contexts[1], owner)
+        details.finance_requirement(contexts[1], owner)
     assert exc.value.status_code == 410

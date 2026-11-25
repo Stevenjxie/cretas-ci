@@ -1033,14 +1033,14 @@ async def test_commerce_joint_asgi_uses_every_real_relationship_without_producti
             return [], [], []
 
         async def no_finance(*args, **kwargs):
-            return False
+            return finance_auth.NO_FINANCE_ACCESS
 
         async def no_rank(rows, *args, **kwargs):
             return rows, {'mode': 'rules'}
 
         for source in (sources, finance_sources, operational_sources, captured_sources, trusted_business_sources):
             monkeypatch.setattr(source, 'load', empty_source)
-        monkeypatch.setattr(finance_auth, 'full_factory_finance_access', no_finance)
+        monkeypatch.setattr(finance_auth, 'factory_finance_access', no_finance)
         monkeypatch.setattr(ranking, 'rank', no_rank)
         monkeypatch.setattr(engine, 'build', lambda *_args, **_kwargs: (candidates[:1], []))
 

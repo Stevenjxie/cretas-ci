@@ -150,12 +150,20 @@ async def test_owner_and_expiry_metadata_are_checked_before_snapshot_rows(monkey
 
 
 @pytest.mark.asyncio
-async def test_requires_finance_shared_is_metadata_only_and_never_calls_cost_rpc(monkeypatch):
+@pytest.mark.parametrize('source,expected', [
+    ('production · auth-fixture', 'full_scope'),
+    ('cashflow · existing snapshot', 'statement_amounts'),
+    ('receivables · existing snapshot', 'full_scope'),
+    ('historical-inventory · existing snapshot', 'full_scope'),
+])
+async def test_finance_requirement_shared_is_metadata_only_and_never_calls_cost_rpc(monkeypatch, source, expected):
     calls, rpc_calls = [], []
-    monkeypatch.setattr(detail_store.config, "get_pg_pool", _pool_getter(_Pool(_metadata(), _values(), calls)))
+    metadata = {**_metadata(), 'source': source}
+    monkeypatch.setattr(detail_store.config, "get_pg_pool", _pool_getter(_Pool(metadata, _values(), calls)))
     _rpc(monkeypatch, rpc_calls, [])
-    assert await detail_store.requires_finance_shared("ctx-1", ("F006", 42, "factory_super_admin")) is True
+    assert await detail_store.finance_requirement_shared("ctx-1", ("F006", 42, "factory_super_admin")) == expected
     assert len([item for item in calls if item[0] == "fetchrow"]) == 1
+    assert any('s.source' in sql for method, sql, _ in calls if method == 'fetchrow')
     assert rpc_calls == []
 
 

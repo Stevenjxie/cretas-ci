@@ -249,7 +249,7 @@ async def _serve(channel, redis_keys, signing_key):
         return [], [], []
 
     async def no_finance(*args, **kwargs):
-        return False
+        return finance_auth.NO_FINANCE_ACCESS
 
     async def dashboard_stream(self, *args, **kwargs):
         if state.generation in upstream_modes:
@@ -441,7 +441,7 @@ async def _serve(channel, redis_keys, signing_key):
     conversation_store.set_store_for_tests(conversation_store.MemoryConversationStore())
     for source in (sources, finance_sources, operational_sources, captured_sources, trusted_business_sources):
         source.load = empty_source
-    finance_auth.full_factory_finance_access = no_finance
+    finance_auth.factory_finance_access = no_finance
     engine.build = build_charts
     from services import llm_structure_analyzer
     llm_structure_analyzer.get_settings = lambda: settings

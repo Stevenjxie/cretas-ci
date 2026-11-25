@@ -1,0 +1,316 @@
+"""Cash-flow permissions through the recommendation and detail HTTP routes."""
+import json
+from datetime import date
+from types import SimpleNamespace
+
+import httpx
+import pytest
+
+from tests.analysis_cache_fixtures import analysis_cache  # noqa: F401
+from smartbi.services import alert_datasets
+from . import captured_sources, finance_auth, finance_sources, operational_sources, ranking
+from . import conversation_store, detail_store, sources, trusted_business_sources
+from .test_detail_api import app_for, clean_details  # noqa: F401
+from .test_detail_cost_guard import _metadata, _pool_getter, _Pool
+from .test_operational_sources import FakePool
+
+
+NET_AMOUNTS = {
+    'operatingNetCashFlow': 237.50,
+    'investingNetCashFlow': 0,
+    'financingNetCashFlow': 0,
+    'netIncreaseInCash': 237.50,
+}
+CASH_FLOW_DTO = {
+    'factoryId': 'F006', 'scopeApplied': False, 'scopeLabel': None, 'scopeNote': None,
+    'operatingActivities': [], 'investingActivities': [], 'financingActivities': [],
+    **NET_AMOUNTS, 'beginningCash': 0, 'endingCash': 237.50,
+}
+REAL_CLIENT = httpx.AsyncClient
+SHARED_REQUIREMENT = detail_store.finance_requirement_shared
+SHARED_PAGE = detail_store.page_shared
+
+
+@pytest.fixture
+def finance_http(monkeypatch):
+    responses = {}
+    java_calls = []
+    database_calls = []
+    today = date.today()
+
+    def java(request):
+        assert request.url.path == '/api/mobile/F006/finance/report/cash-flow'
+        assert dict(request.url.params) == {
+            'startYear': str(today.year), 'startMonth': str(today.month),
+            'endYear': str(today.year), 'endMonth': str(today.month),
+        }
+        token = request.headers['authorization']
+        java_calls.append(token)
+        status, data, headers = responses[token]
+        if status is None:
+            raise httpx.ConnectError('Java unavailable', request=request)
+        data = dict(data)
+        success = data.pop('_success', True)
+        return httpx.Response(status, json={'success': success, 'data': data}, headers=headers)
+
+    def java_client(**kwargs):
+        return REAL_CLIENT(transport=httpx.MockTransport(java), **kwargs)
+
+    async def empty(*args, **kwargs):
+        return [], [], []
+
+    async def pool():
+        return FakePool({
+            finance_sources.CASH_SQL: [
+                {'voucher_id': 'v1', 'voucher_date': today, 'subject_code': '1002', 'debit': 237.50, 'credit': 0},
+                {'voucher_id': 'v1', 'voucher_date': today, 'subject_code': '6001', 'debit': 0, 'credit': 237.50},
+            ],
+            finance_sources.AR_SQL: [
+                {'单据ID': 'ar1', '客户': 'QA', '未收金额': 48, '到期日': today, '截至日': today,
+                 '核销状态': 'UNPAID', '币种': 'CNY', '原始应收金额': 48, '已核销金额': 0},
+            ],
+            finance_sources.HISTORY_SQL: [],
+        }, database_calls)
+
+    monkeypatch.setenv('JAVA_API_BASE_URL', 'http://127.0.0.1:11010')
+    monkeypatch.setattr(finance_auth.httpx, 'AsyncClient', java_client)
+    monkeypatch.setattr(finance_sources.config, 'get_cretas_pool', pool)
+    for loader in (sources, operational_sources, captured_sources, trusted_business_sources):
+        monkeypatch.setattr(loader, 'load', empty)
+    return responses, java_calls, database_calls
+
+
+def caller(token='owner', user=1309, locale='zh-CN', role='factory_super_admin'):
+    app = app_for(user=user, role=role)
+
+    @app.middleware('http')
+    async def authenticated(request, call_next):
+        request.state.auth_method = 'jwt'
+        return await call_next(request)
+
+    return REAL_CLIENT(transport=httpx.ASGITransport(app=app), base_url='http://test',
+                       headers={'Authorization': f'Bearer {token}', 'Accept-Language': locale})
+
+
+async def recommendations(client, **params):
+    response = await client.post('/factory-recommendations', json={'use_ai': False, **params})
+    assert response.status_code == 200, response.text
+    return response.json()['data']
+
+
+def cards_for(data, prefix):
+    return [card for card in data['recommendations'] if card['source'].startswith(prefix)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('case', [
+    'allowed', 'masked', *[f'null:{name}' for name in NET_AMOUNTS],
+    *[f'missing:{name}' for name in NET_AMOUNTS],
+    'denied', 'unsuccessful', 'restricted', 'row-scope-header', 'missing-scope', 'wrong-factory', 'network',
+])
+async def test_cashflow_source_requires_full_scope_and_every_net_amount(finance_http, case):
+    responses, java_calls, database_calls = finance_http
+    data = dict(CASH_FLOW_DTO)
+    headers = {}
+    status = 200
+    if case == 'masked':
+        data.update(dict.fromkeys((*NET_AMOUNTS, 'beginningCash', 'endingCash')))
+    elif case.startswith('null:'):
+        data[case.split(':')[1]] = None
+    elif case.startswith('missing:'):
+        data.pop(case.split(':')[1])
+    elif case == 'denied':
+        status = 403
+    elif case == 'unsuccessful':
+        data['_success'] = False
+    elif case == 'restricted':
+        data['scopeApplied'] = True
+    elif case == 'row-scope-header':
+        headers['X-Finance-Row-Scope'] = 'restricted'
+    elif case == 'missing-scope':
+        data.pop('scopeApplied')
+    elif case == 'wrong-factory':
+        data['factoryId'] = 'OTHER'
+    elif case == 'network':
+        status = None
+    responses['Bearer owner'] = status, data, headers
+
+    async with caller() as client:
+        result = await recommendations(client)
+        cash = cards_for(result, 'cashflow')
+        sql = [statement for method, statement, _ in database_calls if method == 'fetch']
+        assert java_calls == ['Bearer owner']
+        assert finance_sources.HISTORY_SQL in sql
+        full_scope = case in {'allowed', 'masked'} or case.startswith(('missing:', 'null:'))
+        assert (finance_sources.AR_SQL in sql) is full_scope
+        assert bool(cards_for(result, 'receivables')) is full_scope
+        if case == 'allowed':
+            assert finance_sources.CASH_SQL in sql and cash
+            detail = await client.post('/factory-details', json={'context_id': cash[0]['detailContext']['id']})
+            assert detail.status_code == 200, detail.text
+            assert detail.json()['data']['rows'][0]['现金流金额'] == 237.50
+        else:
+            assert finance_sources.CASH_SQL not in sql
+            assert not cash
+            assert {'id': 'cashflow.permissions', 'title': '现金流', 'missing': ['财务报表金额查看权限']} in result['unavailable']
+
+
+@pytest.mark.asyncio
+async def test_cashflow_context_rechecks_revocation_and_ar_keeps_full_scope(finance_http):
+    responses, java_calls, _ = finance_http
+    responses['Bearer owner'] = 200, CASH_FLOW_DTO, {}
+    async with caller() as owner, caller('peer', user=1310) as peer:
+        initial = await recommendations(owner)
+        cash_id = cards_for(initial, 'cashflow')[0]['detailContext']['id']
+        ar_id = cards_for(initial, 'receivables')[0]['detailContext']['id']
+        responses['Bearer owner'] = 200, {**CASH_FLOW_DTO, **dict.fromkeys(NET_AMOUNTS)}, {}
+        cross_user = await peer.post('/factory-details', json={'context_id': cash_id})
+        assert cross_user.status_code == 403
+        assert java_calls == ['Bearer owner']
+        revoked = await owner.post('/factory-details', json={'context_id': cash_id})
+        assert revoked.status_code == 403
+        assert 'data' not in revoked.json()
+        ar = await owner.post('/factory-details', json={'context_id': ar_id})
+        assert ar.status_code == 200
+        assert ar.json()['data']['rows'][0]['未收金额'] == 48
+        assert java_calls == ['Bearer owner'] * 3
+
+
+@pytest.mark.asyncio
+async def test_viewer_cannot_read_cashflow_even_with_amounts_in_java_dto(finance_http):
+    responses, java_calls, database_calls = finance_http
+    responses['Bearer owner'] = 200, CASH_FLOW_DTO, {}
+    async with caller(role='viewer') as viewer:
+        result = await recommendations(viewer)
+    assert not cards_for(result, 'cashflow')
+    assert not java_calls
+    assert [sql for method, sql, _ in database_calls if method == 'fetch'] == [finance_sources.HISTORY_SQL]
+
+
+@pytest.mark.asyncio
+async def test_shared_cashflow_snapshot_revocation_denies_before_reading_rows(monkeypatch, finance_http):
+    responses, java_calls, _ = finance_http
+    responses['Bearer owner'] = 200, CASH_FLOW_DTO, {}
+    store_calls = []
+    source = 'cashflow · existing snapshot'
+    values = {'rows': [{'日期': str(date.today()), '现金流金额': 237.50}], 'columns': ['日期', '现金流金额']}
+    metadata = {
+        **_metadata(owner_user=1309, guard=False, columns=values['columns'], price_columns=['现金流金额']),
+        'context_id': 'shared-context', 'source': source, 'dimensions': {'fields': ['日期']},
+    }
+    monkeypatch.setattr(detail_store.config, 'get_pg_pool', _pool_getter(_Pool(metadata, values, store_calls)))
+    monkeypatch.setattr(detail_store, 'finance_requirement_shared', SHARED_REQUIREMENT)
+    monkeypatch.setattr(detail_store, 'page_shared', SHARED_PAGE)
+    payload = {'context_id': 'shared-context'}
+
+    async with caller() as owner, caller('peer', user=1310) as peer:
+        granted = await owner.post('/factory-details', json=payload)
+        assert granted.status_code == 200, granted.text
+        assert granted.json()['data']['rows'] == values['rows']
+        assert any(method == 'fetchrow' and 's.rows,s.columns' in sql for method, sql, _ in store_calls)
+        store_calls.clear()
+        assert (await peer.post('/factory-details', json=payload)).status_code == 403
+        assert java_calls == ['Bearer owner']
+        responses['Bearer owner'] = 200, {**CASH_FLOW_DTO, **dict.fromkeys(NET_AMOUNTS)}, {}
+        assert (await owner.post('/factory-details', json=payload)).status_code == 403
+    assert java_calls == ['Bearer owner'] * 2
+    assert len([sql for method, sql, _ in store_calls if method == 'fetchrow']) == 2
+    assert all('s.rows,s.columns' not in sql for method, sql, _ in store_calls if method == 'fetchrow')
+
+
+@pytest.mark.asyncio
+async def test_cashflow_ranking_cache_separates_same_role_with_different_statement_access(
+    monkeypatch, finance_http, analysis_cache,
+):
+    responses, java_calls, database_calls = finance_http
+    responses['Bearer owner'] = 200, CASH_FLOW_DTO, {}
+    responses['Bearer peer'] = 200, {**CASH_FLOW_DTO, **dict.fromkeys(NET_AMOUNTS)}, {}
+    ranked_ids = []
+
+    async def rank(candidates, _lookup):
+        ranked_ids.append([card['id'] for card in candidates])
+        return [{'id': card['id'], 'reason_code': 'observe'} for card in candidates]
+
+    monkeypatch.setattr(ranking, '_rank_rows', rank)
+    async with caller() as owner, caller('peer', user=1310) as peer:
+        first = await recommendations(owner, use_ai=True)
+        warm = await recommendations(owner, use_ai=True)
+        denied = await recommendations(peer, use_ai=True)
+        repeated = await recommendations(peer, use_ai=True)
+    assert first['cacheHit'] is False and warm['cacheHit'] is True
+    assert cards_for(warm, 'cashflow') and not cards_for(denied, 'cashflow')
+    assert denied['cacheHit'] is False and repeated['cacheHit'] is True
+    assert cards_for(repeated, 'receivables') and not cards_for(repeated, 'cashflow')
+    assert len(ranked_ids) == 2 and set(ranked_ids[1]) < set(ranked_ids[0])
+    assert java_calls == ['Bearer owner'] * 2 + ['Bearer peer'] * 2
+    assert sum(method == 'fetch' and sql == finance_sources.CASH_SQL for method, sql, _ in database_calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_factory_analysis_cache_reuses_only_currently_authorized_cashflow(
+    monkeypatch, finance_http, analysis_cache,
+):
+    responses, _, _ = finance_http
+    responses['Bearer owner'] = 200, CASH_FLOW_DTO, {}
+    responses['Bearer peer'] = 200, {**CASH_FLOW_DTO, **dict.fromkeys(NET_AMOUNTS)}, {}
+    monkeypatch.setattr(conversation_store, '_STORE', conversation_store.MemoryConversationStore())
+    planner_picks = []
+
+    async def provider(_slot, payload, *, content_validator, **kwargs):
+        catalog = json.loads(payload['messages'][1]['content'])['catalog']
+        selected = next((item for item in catalog if item['sourceKey'] == 'cashflow'), catalog[0])
+        planner_picks.append(selected['sourceKey'])
+        content = json.dumps({'selected_ids': [selected['id']]})
+        assert content_validator(content) is None
+        return {'choices': [{'message': {'content': content}}]}
+
+    monkeypatch.setattr('common.llm_router.call_chain', provider)
+
+    async def ask(client):
+        response = await client.post('/factory-analysis', json={'question': '看现金流', 'source': 'business'})
+        assert response.status_code == 200, response.text
+        return response.json()['data']
+
+    async with caller() as owner, caller('peer', user=1310) as peer:
+        first, repeated = await ask(owner), await ask(owner)
+        denied = await ask(peer)
+    assert first['status'] == repeated['status'] == 'answered'
+    assert first['cacheHit'] is False and repeated['cacheHit'] is True
+    assert cards_for(repeated, 'cashflow') and repeated['facts']
+    assert denied['cacheHit'] is False and not cards_for(denied, 'cashflow')
+    assert all(item['sourceKey'] != 'cashflow' for item in denied['catalog'])
+    assert all(not str(fact['source']).startswith('cashflow') for fact in denied['facts'])
+    assert planner_picks == ['cashflow', 'receivables']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('locale,title,permission', [
+    ('en-US', 'Cash flow', 'Permission to view financial statement amounts'),
+    ('it-IT', 'Flusso di cassa', 'Permesso di visualizzare gli importi dei bilanci'),
+])
+async def test_cashflow_gap_uses_requested_locale(finance_http, locale, title, permission):
+    responses, _, _ = finance_http
+    responses['Bearer owner'] = 200, {**CASH_FLOW_DTO, **dict.fromkeys(NET_AMOUNTS)}, {}
+    async with caller(locale=locale) as client:
+        result = await recommendations(client)
+    assert {'id': 'cashflow.permissions', 'title': title, 'missing': [permission]} in result['unavailable']
+
+
+@pytest.mark.asyncio
+async def test_cashflow_gap_falls_back_for_locale_without_copy(finance_http):
+    _, _, gaps = await finance_sources.load(
+        'F001', SimpleNamespace(period_type='all'),
+        finance_auth.NO_FINANCE_ACCESS, locale='xx-XX')
+    gap = next(item for item in gaps if item['id'] == 'cashflow.permissions')
+    assert gap['title'] == '现金流'
+
+
+@pytest.mark.asyncio
+async def test_stored_finance_upload_uses_full_scope_without_statement_amounts(finance_http):
+    responses, java_calls, _ = finance_http
+    responses['Bearer owner'] = 200, {**CASH_FLOW_DTO, **dict.fromkeys(NET_AMOUNTS)}, {}
+    request = SimpleNamespace(headers={'authorization': 'Bearer owner'},
+                              state=SimpleNamespace(role='factory_super_admin', factory_id='F006'))
+    report = {'source': {'type': 'finance', 'uploadId': 42}, 'items': [{'sourceRefs': [{'rowNumber': 1}]}]}
+    assert await alert_datasets.for_request(report, request, stored=True) == report
+    assert java_calls == ['Bearer owner']

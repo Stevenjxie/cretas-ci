@@ -198,12 +198,12 @@ async def test_route_echoes_subject_and_detail_uses_filtered_rows(monkeypatch):
         return details.register(*args)
     async def page(payload, owner, can_price, finance_allowed, auth_request=None):
         return details.page(payload, owner, can_price, finance_allowed)
-    async def requires(context_id, owner, auth_request=None):
-        return details.requires_finance(context_id, owner)
+    async def requirement(context_id, owner):
+        return details.finance_requirement(context_id, owner)
     monkeypatch.setattr(api, '_load_data', load)
     monkeypatch.setattr(detail_store, 'register_shared', register)
     monkeypatch.setattr(detail_store, 'page_shared', page)
-    monkeypatch.setattr(detail_store, 'requires_finance_shared', requires)
+    monkeypatch.setattr(detail_store, 'finance_requirement_shared', requirement)
     details.clear_cache()
     subject = analysis_subjects([Dataset(original, 'upload-42 · 本厂上传报表')], True)[0]
     async with AsyncClient(transport=ASGITransport(app=app_for()), base_url='http://test') as client:

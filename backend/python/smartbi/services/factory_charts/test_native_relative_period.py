@@ -16,7 +16,7 @@ from smartbi import config
 from smartbi.api import financial_dashboard as api
 from smartbi.services import external_production as snapshots
 from smartbi.services.factory_charts import conversation, conversation_store, detail_store, native_period, ranking, sources
-from smartbi.services.factory_charts import finance_sources, operational_sources, captured_sources, trusted_business_sources
+from smartbi.services.factory_charts import finance_auth, finance_sources, operational_sources, captured_sources, trusted_business_sources
 from smartbi.services.factory_charts.engine import Dataset
 from .test_detail_api import app_for, clean_details  # noqa: F401  (autouse deterministic detail store)
 from tests.analysis_cache_fixtures import analysis_cache  # noqa: F401
@@ -76,7 +76,7 @@ def harness(monkeypatch):
         return [], [], []
 
     async def allowed(*_a):
-        return True
+        return finance_auth.FinanceAccess(True, True)
 
     async def empty_stock_minimums(_factory):
         return []
@@ -85,7 +85,7 @@ def harness(monkeypatch):
     monkeypatch.setattr(sources, "load_stock_minimums", empty_stock_minimums)
     for adapter in (finance_sources, operational_sources, captured_sources, trusted_business_sources):
         monkeypatch.setattr(adapter, "load", empty)
-    monkeypatch.setattr("smartbi.services.factory_charts.finance_auth.full_factory_finance_access", allowed)
+    monkeypatch.setattr(finance_auth, "factory_finance_access", allowed)
 
     async def provider(_slot, payload, **kwargs):
         state["model_calls"] += 1

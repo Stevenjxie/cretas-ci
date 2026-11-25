@@ -16,7 +16,7 @@ import time
 from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
-from typing import Any, Mapping, Sequence
+from typing import Any, Literal, Mapping, Sequence
 
 import pandas as pd
 from .newstock_buckets import CONTRACT_KEY, prepare_rows as prepare_stock_rows
@@ -111,6 +111,7 @@ _MONEY_NAMES = {
     "费用", "毛利", "净利", "预算", "应收金额", "实收金额", "欠款金额", "现金流",
 }
 _FINANCIAL_SOURCE_PREFIXES = ("cashflow", "receivables", "historical-inventory")
+FinanceRequirement = Literal['statement_amounts', 'full_scope']
 
 
 def _name(value: Any) -> str:
@@ -453,8 +454,15 @@ def register(candidates: Sequence[Mapping[str, Any]], datasets: Sequence[Any], r
     return output
 
 
-def requires_finance(context_id: str, owner: Any) -> bool:
-    return _get(context_id, owner).financial
+def source_finance_requirement(source: str, financial: bool) -> FinanceRequirement | None:
+    if source.lower().startswith('cashflow'):
+        return 'statement_amounts'
+    return 'full_scope' if financial else None
+
+
+def finance_requirement(context_id: str, owner: Any) -> FinanceRequirement | None:
+    frame = _get(context_id, owner)
+    return source_finance_requirement(frame.source, frame.financial)
 
 
 def _point_rows(frame: _Frame, point: Mapping[str, Any]) -> set[int]:
@@ -600,4 +608,4 @@ def clear_cache() -> None:
     _TOTAL_BYTES = 0
 
 
-__all__ = ["DetailError", "MAX_FRAMES", "MAX_TOTAL_BYTES", "MAX_FRAME_BYTES", "register", "requires_finance", "page", "clear_cache"]
+__all__ = ["DetailError", "MAX_FRAMES", "MAX_TOTAL_BYTES", "MAX_FRAME_BYTES", "register", "finance_requirement", "page", "clear_cache"]
