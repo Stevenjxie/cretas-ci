@@ -92,7 +92,9 @@ jobs:
       # 2026-11-10: 迁到托管 runner(#1149)后这里没给堆, surefire fork 用 JVM 默认堆, 自
       # 2026-10-24 起 main 上每次都 `Java heap space`。与 java-gate-pr.yml 同一个接法:
       # job env 给值, 下面 -DargLine 传给 fork(pom 里 <argLine>${argLine}</argLine>)。
-      CRETAS_JAVA_FORK_XMX: 12g
+      # 2026-11-25 (B462): 12g 吃光 16GB 托管机 (近 40 次 11 红里 10 次是 runner 被关 / 卡死到超时)。
+      # 与 java-gate-pr.yml fast 分片同一修法: 上下文缓存限 8 个 + 非堆封顶, 堆 12g -> 6g。
+      CRETAS_JAVA_FORK_XMX: 6g
 
     # 不起 Postgres 服务容器: 这些 *RepositoryQueryValidationTest 全部标注
     # @ActiveProfiles("test") (33/33 实测), 走的是 H2 内存库。类注解优先级高于
@@ -148,7 +150,7 @@ jobs:
           echo "MVN_USED=$MVN"
           "$MVN" -B test \
             -Dspring.profiles.active=test \
-            -DargLine="-XX:+EnableDynamicAgentLoading -Xshare:off -Xmx${CRETAS_JAVA_FORK_XMX:-3g}" \
+            -DargLine="-XX:+EnableDynamicAgentLoading -Xshare:off -Xmx${CRETAS_JAVA_FORK_XMX:-3g} -XX:+ExitOnOutOfMemoryError -XX:MaxMetaspaceSize=1g -XX:MaxDirectMemorySize=512m -Dspring.test.context.cache.maxSize=8" \
             -Dtest='*RepositoryQueryValidationTest' \
             -Dsurefire.failIfNoSpecifiedTests=false
 
