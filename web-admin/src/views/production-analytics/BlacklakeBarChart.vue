@@ -13,6 +13,8 @@ const props = defineProps<{
   dataVersion?: string;
   cost?: boolean;
   unit?: string;
+  // 给了就按「平均单位成本（元/该单位）」分析，每点单位相同
+  unitCostUnit?: string;
 }>();
 const order = ref<'desc' | 'asc' | 'name'>('desc');
 const element = ref<HTMLDivElement>();
@@ -28,7 +30,7 @@ const sorted = computed(() => [...props.points].sort((a, b) => {
 }));
 // Changing the presentation order does not change the underlying insight.
 const insight = computed(() => blacklakeInsightChart(
-  props.title, 'bar', props.cost ? 'cost' : 'quantity', props.analysisPoints ?? props.points, props.unit,
+  props.title, 'bar', props.cost ? 'cost' : 'quantity', props.analysisPoints ?? props.points, props.unit, props.unitCostUnit,
 ));
 
 watchEffect(() => {

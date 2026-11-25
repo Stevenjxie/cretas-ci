@@ -4,13 +4,17 @@ export function blacklakeInsightChart(
   title: string, chartType: 'line' | 'bar', metric: ChartMeta['yMetric'],
   points: Array<{ label: string; value: number }>,
   unit?: string,
+  // 平均单位成本图：每点同一计量单位，按平均口径分析，不能当总额相加
+  unitCostUnit?: string,
 ): ChartWithMeta | null {
   if (!points.length) return null;
   return {
     chartType, title,
     ...(metric === 'quantity' && { businessQueryId: chartType === 'line' ? 'blacklake_good_daily' : 'blacklake_good_rank' }),
     meta: { domain: 'factory', xDim: chartType === 'line' ? 'time' : 'product',
-      yMetric: metric, aggregation: 'sum', unit: metric === 'cost' ? '元' : unit },
+      yMetric: metric, aggregation: unitCostUnit ? 'avg' : 'sum',
+      unit: unitCostUnit ? `元/${unitCostUnit}` : metric === 'cost' ? '元' : unit,
+      ...(unitCostUnit && { betterWhen: 'lower' as const }) },
     config: {
       xAxis: { data: points.map(point => point.label) },
       series: [{ name: title, type: chartType, data: points.map(point => point.value) }],

@@ -58,6 +58,9 @@ const costMetrics: ExternalCostMetrics = {
   yieldRate: null, yieldComparableOrders: 0, workOrderCount: 1, priceMissingCount: 1, valuationIssueCount: 1,
   overheadMissingCount: 1,
 };
+const unitCost = (cost: number, unit = '盒', workOrderCount = 1, zeroMaterialCostOrders = 0) =>
+  [{ unit, cost, workOrderCount, zeroMaterialCostOrders }];
+const BOX_TITLE = '产品平均单位成本（元/盒）';
 const costSnapshot: ExternalCostData = {
   sourceSystem: 'blacklake', sourceLabel: '黑湖', costCollectedAt: snapshot.snapshotCollectedAt,
   issueCollectedAt: snapshot.snapshotCollectedAt, stale: false, permissionMessage: null, summary: costMetrics,
@@ -182,7 +185,7 @@ describe('黑湖生产分析页面', () => {
     expect(bodies.find(body => !body.business_query_id && body.x_dim === 'time')?.series_labels)
       .toEqual(['2026-11-18']);
     expect(bodies.find(body => !body.business_query_id && body.x_dim === 'product')?.series_values)
-      .toEqual([1234.56]);
+      .toEqual([12.3456]);
     expect(bodies.filter(body => body.business_query_id).map(body => body.business_query_id).sort())
       .toEqual(['blacklake_good_daily', 'blacklake_good_rank']);
     expect(cost.text()).toContain('不含制费');
@@ -272,10 +275,10 @@ describe('黑湖生产分析页面', () => {
     }));
     vi.stubGlobal('fetch', fetchInsight);
     const products = [
-      { ...costMetrics, productCode: 'C P2026100020', productName: '进口原切牛腩块500g', totalCost: 30 },
-      { ...costMetrics, productCode: 'C P2026100021', productName: '样品', totalCost: 20 },
-      { ...costMetrics, productCode: 'P22', productName: '样品', totalCost: 10 },
-      { ...costMetrics, productCode: 'P23', productName: '', totalCost: 0 },
+      { ...costMetrics, productCode: 'C P2026100020', productName: '进口原切牛腩块500g', unitCosts: unitCost(30) },
+      { ...costMetrics, productCode: 'C P2026100021', productName: '样品', unitCosts: unitCost(20) },
+      { ...costMetrics, productCode: 'P22', productName: '样品', unitCosts: unitCost(10) },
+      { ...costMetrics, productCode: 'P23', productName: '', unitCosts: unitCost(0) },
     ];
     const page = mount(BlacklakeCostAnalysis, {
       ...mountOptions(true),
@@ -284,7 +287,7 @@ describe('黑湖生产分析页面', () => {
     await flushPromises();
     await vi.advanceTimersByTimeAsync(300);
     await flushPromises();
-    const chart = latestChart('产品工单总成本');
+    const chart = latestChart(BOX_TITLE);
     const labels: string[] = chart.yAxis.data;
     expect(chart.tooltip.trigger).toBe('axis');
     expect(labels).toEqual(['进口原切牛腩块500g · C P2026100020', '样品 · C P2026100021', '样品 · P22', 'P23']);
@@ -300,15 +303,15 @@ describe('黑湖生产分析页面', () => {
     const amount = 1330000.25;
     const products = Array.from({ length: 11 }, (_, index) => ({
       ...costMetrics, productCode: `P${index}`, productName: `样例产品 ${index + 1}`,
-      totalCost: amount - index * 100000,
+      unitCosts: unitCost(amount - index * 100000),
     }));
     const page = mount(BlacklakeCostAnalysis, {
       ...mountOptions(),
       props: { data: { ...costSnapshot, products }, factoryId: 'LIUSHANMEN', canViewPrice: true },
     });
     await flushPromises();
-    const zoomed = latestChart('产品工单总成本');
-    expect(page.findAll('h3').map(heading => heading.text())).toContain('产品成本对比（元）');
+    const zoomed = latestChart(BOX_TITLE);
+    expect(page.findAll('h3').map(heading => heading.text())).toContain(BOX_TITLE);
     expect(zoomed.xAxis.name).toBeUndefined();
     expect(zoomed.grid).toMatchObject({ outerBoundsMode: 'same', outerBoundsContain: 'axisLabel' });
     expect(zoomed.dataZoom).toEqual([expect.objectContaining({ type: 'slider', startValue: 0, endValue: 9 })]);
@@ -316,7 +319,7 @@ describe('黑湖生产分析页面', () => {
     expect(zoomed.series[0].data[0]).toBe(amount);
 
     await page.setProps({ data: { ...costSnapshot, products: products.slice(0, 10) } });
-    const unzoomed = latestChart('产品工单总成本');
+    const unzoomed = latestChart(BOX_TITLE);
     expect(unzoomed.dataZoom).toEqual([]);
     const [{ width, right }] = zoomed.dataZoom;
     expect(unzoomed.grid.right).toBeGreaterThan(0);
@@ -329,8 +332,8 @@ describe('黑湖生产分析页面', () => {
       ...mountOptions(),
       props: {
         data: { ...costSnapshot, products: [
-          { ...costSnapshot.products[0], productCode: 'Z', productName: 'Z', totalCost: 30 },
-          { ...costSnapshot.products[0], productCode: 'A', productName: 'A', totalCost: 20 },
+          { ...costSnapshot.products[0], productCode: 'Z', productName: 'Z', unitCosts: unitCost(30) },
+          { ...costSnapshot.products[0], productCode: 'A', productName: 'A', unitCosts: unitCost(20) },
         ] },
         factoryId: 'LIUSHANMEN', canViewPrice: true,
       },
@@ -339,7 +342,7 @@ describe('黑湖生产分析页面', () => {
     await flushPromises();
     expect(production.findAll('h3').map(heading => heading.text())).toContain('成品入库良品排行（KG）');
     for (const [page, title, desc, asc] of [
-      [cost, '产品工单总成本', [30, 20], [20, 30]],
+      [cost, BOX_TITLE, [30, 20], [20, 30]],
       [production, '成品入库良品排行（KG）', [100.125, 30], [30, 100.125]],
     ] as const) {
       const control = page.getComponent(BlacklakeBarChart).getComponent(ElSelect);
@@ -459,7 +462,7 @@ describe('黑湖生产分析页面', () => {
     expect(external.text()).not.toContain('成本缺失');
     expect(external.text()).not.toContain('含冲销/退料');
     for (const text of ['黑湖', '1,234.56', '1,011.23', '223.33', '12.3456',
-      '每日成本趋势', '产品成本对比', '工单成本明细', 'WO-BLACKLAKE-1', '领料原料 A',
+      '每日成本趋势', '产品平均单位成本', '工单成本明细', 'WO-BLACKLAKE-1', '领料原料 A',
       '单位不可比', '移动均价', '不含制费（黑湖未提供）', '缺价 1 行', '计价待核 1 行']) {
       expect(external.text()).toContain(text);
     }

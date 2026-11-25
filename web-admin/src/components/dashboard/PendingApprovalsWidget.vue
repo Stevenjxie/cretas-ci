@@ -128,9 +128,11 @@ onMounted(() => {
           <span class="biz-summary">{{ row.businessSummary }}</span>
         </template>
       </el-table-column>
-      <el-table-column prop="currentNodeLabel" label="审批节点" width="140">
+      <el-table-column prop="currentNodeLabel" label="审批节点" width="200">
         <template #default="{ row }">
-          <el-tag size="small" type="warning">{{ row.currentNodeLabel || row.currentNodeId || '-' }}</el-tag>
+          <!-- 节点文字来自后端流程配置；超出列宽省略，悬停看全文 -->
+          <el-tag class="node-tag" size="small" type="warning"
+            :title="row.currentNodeLabel || row.currentNodeId || '-'">{{ row.currentNodeLabel || row.currentNodeId || '-' }}</el-tag>
         </template>
       </el-table-column>
       <el-table-column prop="initiatedByUsername" label="发起人" width="140">
@@ -176,6 +178,16 @@ onMounted(() => {
 
   :deep(.el-table) {
     cursor: pointer;
+  }
+
+  .node-tag {
+    max-width: 100%;
+
+    :deep(.el-tag__content) {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
   }
 
   .biz-summary {

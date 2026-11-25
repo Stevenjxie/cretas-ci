@@ -9,6 +9,7 @@ import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
 import { get } from '@/api/request';
 import { ElMessage } from 'element-plus';
+import { i18n } from '@/i18n';
 import type { DashboardOverview, ProductionStats, QualityStats, EquipmentStats } from '@/types/api';
 import type { KPICard } from '@/types/smartbi';
 import {
@@ -26,6 +27,8 @@ const qualityStats = ref<QualityStats | null>(null);
 const equipmentStats = ref<EquipmentStats | null>(null);
 
 const factoryId = computed(() => authStore.factoryId);
+// 读到了质量数据且本月检验数确为 0；读不到（null/字段缺失）仍走原来的「-」
+const monthHasNoInspections = computed(() => qualityStats.value?.totalInspections === 0);
 
 /**
  * 🔴 「还没问到」「问了读不到」「真的是 0」三种状态, 在这一屏上曾经是同一个长相。
@@ -508,7 +511,9 @@ function navigateTo(route: string) {
             </div>
             <div class="overview-item">
               <span class="label">本月合格率</span>
-              <span class="value text-success">{{ qualityStats?.passRate ?? '-' }}%</span>
+              <!-- 后端本月 0 批检验时 passRate 回填 0；totalInspections 是本月检验数，为 0 就是没数据，不是全不合格 -->
+              <span v-if="monthHasNoInspections" class="value no-inspection">{{ i18n.global.t('common.dashboard.qualityNoInspection') }}</span>
+              <span v-else class="value text-success">{{ qualityStats?.passRate ?? '-' }}%</span>
             </div>
             <div class="overview-item">
               <span class="label">本月不合格批次</span>
