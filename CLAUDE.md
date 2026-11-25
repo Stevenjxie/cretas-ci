@@ -46,6 +46,7 @@ API 基础路径：Java `/api/mobile/*`（业务 `/api/mobile/{factoryId}/*`）�
 2. **类型安全** - 避免 `as any`，使用明确类型
 3. **统一响应格式** - `{ success, data, message }`
 4. **AI 一个入口** - 句意归 LLM 决策模型（决策层），不加句子规则。业务只用 Tool/Skill，禁止创建 IntentHandler。见 [AI 架构规则](.claude/rules/ai-intent-tool-skill-architecture.md)。
+5. **阿里云模型** - 不用 qwen3.8-flash 做任何事（线上、评测、批量、看图都算）；只用 A、C 账号控制台里当天还有免费额度的模型（Steve 2026-11-25）。见 [Python 规范](.claude/rules/python-services-architecture.md)。
 
 ## 编排/运维 skill（按需加载，`.claude/skills/`）
 

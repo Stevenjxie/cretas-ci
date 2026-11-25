@@ -5,7 +5,7 @@ paths:
 
 # Python 服务架构规范
 
-**最后更新**: 2026-11-24
+**最后更新**: 2026-11-25
 
 ## 核心原则
 
@@ -30,6 +30,14 @@ AI 对话共用一个入口，由 LLM 决策模型（决策层）理解句意。
 1. 建 `new_module/{api,services}/` 目录
 2. `main.py` 注册路由：`app.include_router(new_module_api.router, prefix="/api/new-module", tags=["NewModule"])`
 3. 如 Java 需调用：`PythonSmartBIConfig.java` 加端点 + `PythonSmartBIClient.java` 加方法
+
+## 阿里云模型（Steve 2026-11-25）
+
+- 不用 `qwen3.8-flash` 做任何事：线上各槽、看图、评测、批量、回放、蒸馏老师都算，任何账号都不行。
+- 阿里云只用 A、C 账号还有免费额度的模型。额度以百炼控制台当天的免费额度页为准，「免费额度用完即停」要开着；探针返回 200 不等于免费（额度用完可能在计费）。
+- 新增或恢复 (账号, 模型) 要有当天控制台截图或 Steve 确认，写进 `llm_router` 的复审记录。
+- 会打到线上意图链的批量评测也算使用，跑之前先看链上是哪个型号。
+- 线上替换由一个 PR 统一做（登记 B467）；替换上线前，线上粗选和看图还在用它，不许再新增调用。
 
 ## 禁止事项
 
