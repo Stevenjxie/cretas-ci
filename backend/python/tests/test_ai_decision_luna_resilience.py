@@ -101,8 +101,12 @@ class FakeSupplier:
                 if mode == "429":
                     raw, status = b'{"error":{"code":"rate_limit_exceeded"}}', "429 Too Many Requests"
                 else:
-                    answer = {"type": lane, "name": question["name"]}
-                    if lane == "choice":
+                    answer = {"type": "refusal" if mode == "refusal" else lane, "name": question["name"]}
+                    if mode == "refusal":
+                        answer["refusal"] = "cannot answer"
+                    elif mode == "wrong_name":
+                        answer.update(type="refusal", name="someone_else")
+                    elif lane == "choice":
                         answer["probabilities"] = [
                             {"value": row["value"], "probability": 0.95 if row["description"].startswith(
                                 "ORDER_LIST") else 0.0} for row in question["choices"]
@@ -539,6 +543,51 @@ def test_open_circuit_preserves_read_only_fallback(monkeypatch, policy):
             healthy = await match_data(client, askPolicy=policy)
             assert healthy["requiresConfirmation"] is False
             assert healthy["timingMs"]["lunaReadWithDefaults"] == 1
+
+    asyncio.run(run())
+
+
+@pytest.mark.usefixtures("local_only")
+def test_model_refusal_falls_back_without_opening_the_circuit(monkeypatch):
+    async def run():
+        async with routes(monkeypatch) as (supplier, client):
+            refused_before = outcome("choice", "model_refusal")
+            blocked_before = outcome("choice", "cb_open"), outcome("predicate", "cb_open")
+            for attempt in range(4):
+                supplier.mode = {"choice": "refusal", "predicate": "ok"}
+                assert_read_fallback(await match_data(client))
+                assert supplier.calls["choice"] == attempt * 2 + 1
+                # 紧跟着的下一句必须仍然问到决策模型 (不是备用路)
+                supplier.mode = {"choice": "ok", "predicate": "ok"}
+                assert (await match_data(client))["bestMatch"]["intentCode"] == "ORDER_LIST"
+                assert supplier.calls["choice"] == attempt * 2 + 2
+
+            supplier.mode = {"choice": "refusal", "predicate": "ok"}
+            for _ in range(3):
+                await match_data(client)
+            assert supplier.calls["choice"] == 11, "consecutive refusals must still reach the supplier"
+            assert outcome("choice", "model_refusal") == refused_before + 7
+            assert (outcome("choice", "cb_open"), outcome("predicate", "cb_open")) == blocked_before
+
+    asyncio.run(run())
+
+
+@pytest.mark.usefixtures("local_only")
+def test_refusal_does_not_reset_or_close_real_failures(monkeypatch):
+    """拒答是中性: 真故障-拒答-真故障仍要开熔断; 名字对不上的「拒答」是坏响应, 照样计故障。"""
+    async def run():
+        for first, last in (("429", "429"), ("wrong_name", "wrong_name")):
+            async with routes(monkeypatch) as (supplier, client):
+                modes = (first, "refusal", last)
+                for mode in modes:
+                    # 判断题一直挂起直到被取消 (中性), 只让 Choice 的结果驱动熔断状态
+                    supplier.mode = {"choice": mode, "predicate": "hold"}
+                    await match_data(client)
+                assert supplier.calls["choice"] == 3
+                blocked = outcome("choice", "cb_open")
+                assert_read_fallback(await match_data(client))
+                assert supplier.calls["choice"] == 3, f"{first}: circuit must be open"
+                assert outcome("choice", "cb_open") == blocked + 1
 
     asyncio.run(run())
 

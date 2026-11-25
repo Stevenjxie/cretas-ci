@@ -138,7 +138,7 @@ def get_luna_failure_reason() -> Optional[str]:
 
 
 _KNOWN_CHAIN_REASONS = ("timeout", "pool_timeout", "busy", "cb_open", "quota_skip", "not_enabled",
-                        "invalid_choice_distribution",
+                        "invalid_choice_distribution", "model_refusal",
                         # 批次 2 阿里云决策一跳 (call_aliyun_decision_choice) 与计费护栏的拒绝原因
                         "rate_limited", "not_configured", "empty_api_key", "not_allowlisted", "registry_stale",
                         "provider_disabled", "expired")

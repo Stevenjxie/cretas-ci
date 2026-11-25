@@ -3168,6 +3168,19 @@ def _choice_distribution(body: Dict[str, Any], name: str, values: List[str]) -> 
     return out if set(out) == set(values) else None
 
 
+def _decision_refused(body: Dict[str, Any], question: Union[Dict[str, Any], List[Dict[str, Any]]]) -> bool:
+    """模型对这道题明确拒答 (HTTP 200, ``type="refusal"``)。只认名字与数量都对得上的答复; 其余坏形状仍算响应损坏。
+
+    拒答随这句话的候选内容而变, 说明端点是通的 ⇒ 这一轮照样没有分布 (走备用路), 但不进端点熔断:
+    否则两句被拒答的话会让后面几秒里所有句子都问不到决策模型 (2026-11-25 上线实测)。"""
+    questions = question if isinstance(question, list) else [question]
+    rows = body.get("answers")
+    if not isinstance(rows, list) or not all(isinstance(a, dict) for a in rows):
+        return False
+    return ([a.get("name") for a in rows] == [q["name"] for q in questions]
+            and any(a.get("type") == "refusal" for a in rows))
+
+
 async def _post_decisions(
     messages: List[Dict[str, Any]],
     question: Union[Dict[str, Any], List[Dict[str, Any]]],
@@ -3246,6 +3259,10 @@ async def _post_decisions(
         except ValueError:
             parsed = {}
         value = parse(parsed) if isinstance(parsed, dict) else None
+        if value is None and isinstance(parsed, dict) and _decision_refused(parsed, question):
+            outcome = "model_refusal"
+            logger.warning("[llm_router] decision %s refused by model", cb_key)
+            raise LLMChainExhausted(slot_label, [f"{cb_key}: model_refusal"])
         if value is None:
             outcome, healthy = "invalid_response", False
             kind = ("choice_distribution" if isinstance(question, list) or question["type"] == "choice"
