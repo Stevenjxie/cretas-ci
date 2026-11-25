@@ -537,5 +537,6 @@
   "quality.photoarchive.text_3430f6d51d36": "Download della foto non riuscito (HTTP {status})",
   "quality.photoarchive.text_0793a3194db4": "La foto {number} è senza indirizzo di download. L’archivio incompleto non è stato creato.",
   "quality.photoarchive.text_539b0ee2e6b1": "{sku} è ancora in verifica e non può essere incluso nel backup delle foto.",
-  "quality.photoarchive.text_f9d3e7f1545c": "Questo lotto di {sku} non contiene foto da scaricare."
+  "quality.photoarchive.text_f9d3e7f1545c": "Questo lotto di {sku} non contiene foto da scaricare.",
+  "quality.rateWidget.noPassRate": "Nessun tasso di conformità questo mese (controlli in attesa)"
 }

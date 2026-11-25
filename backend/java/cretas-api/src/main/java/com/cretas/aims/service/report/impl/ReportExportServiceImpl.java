@@ -270,7 +270,7 @@ public class ReportExportServiceImpl implements ReportExportService {
             addTableRow(pTable, "员工总数", String.valueOf(stats.getPersonnelStats().getTotalEmployees()), normalFont);
             addTableRow(pTable, "活跃员工", String.valueOf(stats.getPersonnelStats().getActiveEmployees()), normalFont);
             addTableRow(pTable, "今日出勤", String.valueOf(stats.getPersonnelStats().getTodayPresent()), normalFont);
-            addTableRow(pTable, "出勤率", formatDecimal(BigDecimal.valueOf(stats.getPersonnelStats().getAttendanceRate() != null ? stats.getPersonnelStats().getAttendanceRate() : 0)) + "%", normalFont);
+            addTableRow(pTable, "出勤率", stats.getPersonnelStats().getAttendanceRate() != null ? formatDecimal(BigDecimal.valueOf(stats.getPersonnelStats().getAttendanceRate())) + "%" : "暂无", normalFont);
             document.add(pTable);
         }
 
@@ -286,7 +286,7 @@ public class ReportExportServiceImpl implements ReportExportService {
             addTableRow(eqTable, "设备总数", String.valueOf(stats.getEquipmentStats().getTotalEquipment()), normalFont);
             addTableRow(eqTable, "运行中", String.valueOf(stats.getEquipmentStats().getRunningEquipment()), normalFont);
             addTableRow(eqTable, "维护中", String.valueOf(stats.getEquipmentStats().getMaintenanceEquipment()), normalFont);
-            addTableRow(eqTable, "设备利用率", formatDecimal(BigDecimal.valueOf(stats.getEquipmentStats().getUtilizationRate() != null ? stats.getEquipmentStats().getUtilizationRate() : 0)) + "%", normalFont);
+            addTableRow(eqTable, "设备利用率", stats.getEquipmentStats().getUtilizationRate() != null ? formatDecimal(BigDecimal.valueOf(stats.getEquipmentStats().getUtilizationRate())) + "%" : "暂无", normalFont);
             document.add(eqTable);
         }
     }

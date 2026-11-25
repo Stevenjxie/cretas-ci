@@ -8,6 +8,7 @@
  */
 import { onMounted, computed } from 'vue';
 import { useRouter } from 'vue-router';
+import { useI18n } from 'vue-i18n';
 import { useAuthStore } from '@/store/modules/auth';
 import { get } from '@/api/request';
 import type { QualityStats } from '@/types/api';
@@ -29,6 +30,7 @@ const props = withDefaults(
   }
 );
 
+const { t } = useI18n();
 const router = useRouter();
 const authStore = useAuthStore();
 
@@ -42,13 +44,18 @@ const { data, loading, error, lastUpdated, empty, refresh } = useWidgetData<Qual
   autoRefreshMs: props.autoRefreshMs,
 });
 
-const passRate = computed(() => data.value?.passRate ?? 0);
+// B469: 本月全待检/无可算合格率时后端 passRate 为 null, 不能当 0 显示成「0.0%」红字。
+const passRate = computed<number | null>(() => {
+  const raw: number | null | undefined = data.value?.passRate;
+  return raw === null || raw === undefined || Number.isNaN(Number(raw)) ? null : Number(raw);
+});
 const failRate = computed(() => data.value?.failRate ?? 0);
 const totalInspections = computed(() => data.value?.totalInspections ?? 0);
 const todayInspections = computed(() => data.value?.todayInspections ?? 0);
 const failedBatches = computed(() => data.value?.failedBatches ?? 0);
 
 const rateColor = computed(() => {
+  if (passRate.value === null) return 'var(--el-text-color-secondary)';
   if (passRate.value >= 95) return 'var(--el-color-success)';
   if (passRate.value >= 80) return 'var(--el-color-warning)';
   return 'var(--el-color-danger)';
@@ -74,11 +81,13 @@ function goToInspections(): void {
   >
     <div class="qr-body">
       <div class="qr-value" :style="{ color: rateColor }">
-        {{ passRate.toFixed(1) }}<span class="qr-unit">%</span>
+        <template v-if="passRate === null">-</template>
+        <template v-else>{{ passRate.toFixed(1) }}<span class="qr-unit">%</span></template>
       </div>
-      <div class="qr-context">
+      <div v-if="passRate !== null" class="qr-context">
         合格 vs 不合格 {{ failRate.toFixed(1) }}%
       </div>
+      <div v-else class="qr-context">{{ t('quality.rateWidget.noPassRate') }}</div>
       <div v-if="todayInspections > 0" class="qr-today">
         今日新增 {{ todayInspections }} 次检测
       </div>

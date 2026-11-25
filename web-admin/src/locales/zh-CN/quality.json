@@ -537,5 +537,6 @@
   "quality.photoarchive.text_3430f6d51d36": "照片下载失败（HTTP {status}）",
   "quality.photoarchive.text_0793a3194db4": "第 {number} 张照片缺少下载地址，未生成残缺归档包",
   "quality.photoarchive.text_539b0ee2e6b1": "{sku} 尚未完成审核，不能加入批量照片备份",
-  "quality.photoarchive.text_f9d3e7f1545c": "{sku} 这一批没有可下载的照片"
+  "quality.photoarchive.text_f9d3e7f1545c": "{sku} 这一批没有可下载的照片",
+  "quality.rateWidget.noPassRate": "本月检验尚无合格率（待检）"
 }

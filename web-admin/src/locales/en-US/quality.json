@@ -537,5 +537,6 @@
   "quality.photoarchive.text_3430f6d51d36": "Photo download failed (HTTP {status})",
   "quality.photoarchive.text_0793a3194db4": "Photo {number} has no download URL. The incomplete archive was not created.",
   "quality.photoarchive.text_539b0ee2e6b1": "{sku} is still under review and cannot be included in the photo backup.",
-  "quality.photoarchive.text_f9d3e7f1545c": "This batch of {sku} has no photos to download."
+  "quality.photoarchive.text_f9d3e7f1545c": "This batch of {sku} has no photos to download.",
+  "quality.rateWidget.noPassRate": "No pass rate yet this month (inspections pending)"
 }

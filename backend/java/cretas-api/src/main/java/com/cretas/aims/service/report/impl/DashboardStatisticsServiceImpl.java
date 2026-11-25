@@ -197,7 +197,7 @@ public class DashboardStatisticsServiceImpl implements DashboardStatisticsServic
         double completionRate = totalPlans > 0 ? (completedPlans * 100.0 / totalPlans) : 0.0;
         // 从生产批次计算实际效率
         BigDecimal avgEfficiency = productionBatchRepository.calculateAverageEfficiency(factoryId, monthStart.atStartOfDay());
-        double efficiency = avgEfficiency != null ? avgEfficiency.doubleValue() : 85.0;
+        Double efficiency = avgEfficiency != null ? avgEfficiency.doubleValue() : null; // B469: 不编造 85.0
         return DashboardStatisticsDTO.ProductionStatistics.builder()
                 .totalPlans((int) totalPlans)
                 .activePlans((int) activePlans)
@@ -313,7 +313,7 @@ public class DashboardStatisticsServiceImpl implements DashboardStatisticsServic
                 .departmentCount(5)
                 .totalSalary(BigDecimal.valueOf(500000))
                 .averageSalary(BigDecimal.valueOf(10000))
-                .attendanceRate(95.0)
+                .attendanceRate(null) // B469: 无考勤数据源, 不编造 95.0
                 .todayPresent((int) activeEmployees)
                 .todayAbsent(0)
                 .build();
@@ -333,8 +333,8 @@ public class DashboardStatisticsServiceImpl implements DashboardStatisticsServic
                 .runningEquipment(statusMap.getOrDefault("running", 0L).intValue())
                 .idleEquipment(statusMap.getOrDefault("idle", 0L).intValue())
                 .maintenanceEquipment(statusMap.getOrDefault("maintenance", 0L).intValue())
-                .utilizationRate(75.0)
-                .availability(90.0)
+                .utilizationRate(null) // B469: 无利用率数据源, 不编造 75.0/90.0
+                .availability(null)
                 .needsMaintenance(needsMaintenance.size())
                 .build();
     }
@@ -352,7 +352,8 @@ public class DashboardStatisticsServiceImpl implements DashboardStatisticsServic
         if (failCount == null) failCount = BigDecimal.ZERO;
         // 计算合格率
         BigDecimal avgPassRate = qualityInspectionRepository.calculateAveragePassRate(factoryId, monthStart, today);
-        double qualityRate = avgPassRate != null ? avgPassRate.doubleValue() : 98.0;
+        // B469: 没有可算合格率时是 null(暂无), 不编造 98.0。
+        Double qualityRate = avgPassRate != null ? avgPassRate.doubleValue() : null;
         // 质量问题统计
         long qualityIssues = qualityInspectionRepository.countQualityIssues(factoryId, monthStart, today);
         long resolvedIssues = qualityInspectionRepository.countResolvedIssues(factoryId, monthStart, today);
@@ -365,7 +366,7 @@ public class DashboardStatisticsServiceImpl implements DashboardStatisticsServic
                 .qualityRate(qualityRate)
                 .qualityIssues((int) qualityIssues)
                 .resolvedIssues((int) resolvedIssues)
-                .firstPassRate(firstPassRate != null ? firstPassRate : 96.0)
+                .firstPassRate(firstPassRate)
                 .build();
     }
 

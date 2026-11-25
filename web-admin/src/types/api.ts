@@ -313,7 +313,8 @@ export interface ProductionStats {
 }
 
 export interface QualityStats {
-  passRate: number;
+  /** null = 本月没有可算合格率（无检验/全待检）；0 才是真合格率 0。 */
+  passRate: number | null;
   failRate: number;
   conditionalRate: number;
   totalInspections: number;
