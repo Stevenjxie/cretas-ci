@@ -5,6 +5,7 @@
  */
 import { ref, computed, watch, onActivated, onDeactivated, nextTick } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { useT } from '@/i18n-pilot/useT';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
 import { get, post } from '@/api/request';
@@ -40,6 +41,7 @@ import {
 
 const route = useRoute();
 const router = useRouter();
+const { t } = useT();
 const authStore = useAuthStore();
 const permissionStore = usePermissionStore();
 const factoryId = computed(() => authStore.factoryId);
@@ -47,8 +49,15 @@ const canViewPrice = computed(() => permissionStore.canViewPrice);
 const canApprove = computed(() => permissionStore.canWrite('sales'));
 // 六扇门 Tier0 #16: 退货财审门. 只有财务角色 (finance:read_write) 可财务审批.
 const canFinanceApprove = computed(() => permissionStore.canWrite('finance'));
-const canReadFinance = computed(() => permissionStore.canAccess?.('finance') ?? canFinanceApprove.value);
-const canRefundCreate = computed(() => canApprove.value || canFinanceApprove.value);
+const canReadFinance = computed(() => permissionStore.canAccess('finance'));
+// Both refund controllers require finance_ar; the voucher lookup also requires finance:read.
+const canReadRefund = computed(() => canReadFinance.value && permissionStore.canAccess('finance_ar')
+  && ['r', 'rw'].includes(permissionStore.getPermissionLevel('finance')));
+const canRegisterRefundPayment = computed(() => canReadRefund.value && canFinanceApprove.value);
+const canRefundCreate = computed(() => canReadRefund.value
+  && (canRegisterRefundPayment.value || (canApprove.value && permissionStore.hasFullAccess('sales'))));
+const canApproveRefund = computed(() => canReadRefund.value
+  && permissionStore.canWrite('approval_refund') && permissionStore.hasFullAccess('approval_refund'));
 const canSeeRefundAmount = computed(() => canViewPrice.value && canRefundCreate.value);
 const hasRefundableAmount = computed(() => canSeeRefundAmount.value
   && refund.value?.refundableAmount != null && Number(refund.value.refundableAmount) > 0);
@@ -291,7 +300,7 @@ async function loadData() {
           if (isCurrent()) stockLineageError.value = error instanceof Error ? error.message : '退货来源读取失败，请重新读取';
         }
         if (!isCurrent()) return;
-        if (canReadFinance.value || canRefundCreate.value) {
+        if (canReadRefund.value) {
           try {
             const refundView = expectedRefundRequestId
               ? await getReturnRefundByRequest(sourceFactory, expectedRefundRequestId)
@@ -359,7 +368,7 @@ function captureRefundContext(): RefundActionContext {
 }
 
 function isCurrentRefundContext(context: RefundActionContext): boolean {
-  return context.sequence === loadSequence
+  return canReadRefund.value && context.sequence === loadSequence
     && context.factoryId === factoryId.value
     && context.returnOrderId === returnOrderId.value
     && context.actorId === authStore.user?.id
@@ -385,7 +394,7 @@ const canRequestRefundReversal = computed(() => {
 const canReviewRefundReversal = computed(() => {
   const request = refund.value?.request;
   const reversal = request?.reversal;
-  if (!canFinanceApprove.value || reversal?.status !== 'PENDING') return false;
+  if (!canApproveRefund.value || reversal?.status !== 'PENDING') return false;
   const operatorId = reversal.ledger?.operatedBy;
   if (operatorId == null) return false;
   return !isSelfApproval(operatorId, authStore.user?.id) || allowSelfApproval.value;
@@ -591,7 +600,7 @@ async function submitRefundRequest() {
 
 async function approveRefundRequest() {
   const request = refund.value?.request;
-  if (!request || request.status !== 'FINANCE_REVIEW' || !canFinanceApprove.value
+  if (!request || request.status !== 'FINANCE_REVIEW' || !canApproveRefund.value
     || refundSelfBlocked.value || refundSubmitting.value) return;
   const self = isRefundCreator.value;
   const context = captureRefundContext();
@@ -633,7 +642,7 @@ async function approveRefundRequest() {
 
 function openRefundPay() {
   const request = refund.value?.request;
-  if (!request || request.status !== 'APPROVED' || !canFinanceApprove.value || refundSelfBlocked.value) return;
+  if (!request || request.status !== 'APPROVED' || !canRegisterRefundPayment.value || refundSelfBlocked.value) return;
   refundPaymentMethod.value = 'CASH';
   refundPaymentReference.value = '';
   refundPaymentRemark.value = '';
@@ -644,7 +653,7 @@ function openRefundPay() {
 
 async function submitRefundPaid() {
   const request = refund.value?.request;
-  if (!request || request.status !== 'APPROVED' || !canFinanceApprove.value || refundPayVisible.value === false || refundSubmitting.value) return;
+  if (!request || request.status !== 'APPROVED' || !canRegisterRefundPayment.value || refundPayVisible.value === false || refundSubmitting.value) return;
   const paymentReference = refundPaymentReference.value.trim();
   const remark = refundPaymentRemark.value.trim();
   if (!paymentReference) {
@@ -687,7 +696,7 @@ async function submitRefundPaid() {
 
 async function rejectRefundRequest() {
   const request = refund.value?.request;
-  if (!request || (request.status !== 'PENDING' && request.status !== 'FINANCE_REVIEW') || !canFinanceApprove.value || refundSubmitting.value) return;
+  if (!request || (request.status !== 'PENDING' && request.status !== 'FINANCE_REVIEW') || !canApproveRefund.value || refundSubmitting.value) return;
   const context = captureRefundContext();
   refundPromptOpen.value = true;
   try {
@@ -880,14 +889,15 @@ function goBack() {
         </template>
       </el-card>
 
-      <el-card v-if="order.returnType === 'SALES_RETURN' && (canReadFinance || canRefundCreate)" shadow="never" class="detail-card">
-        <template #header><span class="section-title">客户现金退款（人工登记）</span></template>
-        <el-alert v-if="refundError" :title="refundError" type="error" :closable="false" />
-        <div v-if="refundError && refundPeriodRecovery" class="refund-note">
+      <el-card v-if="order.returnType === 'SALES_RETURN'" shadow="never" class="detail-card">
+        <template #header><span class="section-title">{{ t('sales.returnDetail.refundTitle') }}</span></template>
+        <el-alert v-if="!canReadRefund" :title="t('sales.returnDetail.refundFinanceOnly')" type="info" :closable="false" />
+        <el-alert v-if="canReadRefund && refundError" :title="refundError" type="error" :closable="false" />
+        <div v-if="canReadRefund && refundError && refundPeriodRecovery" class="refund-note">
           <p>本次撤销未生效，余额、流水和凭证保持原状。请由财务核对原退款所属期间，反结账后返回本单重新审批。</p>
           <el-button type="primary" @click="openRefundPeriodRecovery">处理锁账并返回本单</el-button>
         </div>
-        <template v-if="refund">
+        <template v-if="canReadRefund && refund">
           <p class="refund-note">退货冲减货款与登记已退款分别办理。退款会结清已退货的多付款项，不再冲减销售额；人工登记已退款，不会发起转账。</p>
           <div ref="refundLedgerElement" class="refund-ledger-anchor">
           <el-descriptions :column="3" border>
@@ -953,36 +963,36 @@ function goBack() {
           />
           <div class="refund-actions">
             <el-button
-              v-if="(!refund.request || refund.request.status === 'REJECTED' || refund.request.status === 'CANCELLED') && ['ELIGIBLE', 'REVERSED'].includes(refund.eligibilityStatus)"
+              v-if="canRefundCreate && (!refund.request || refund.request.status === 'REJECTED' || refund.request.status === 'CANCELLED') && ['ELIGIBLE', 'REVERSED'].includes(refund.eligibilityStatus)"
               type="primary"
               :disabled="!hasRefundableAmount || refundSubmitting"
               @click="openRefundCreate"
             >新建退款申请</el-button>
             <el-button
-              v-if="refund.request?.status === 'PENDING'"
+              v-if="canRefundCreate && refund.request?.status === 'PENDING'"
               type="primary"
-              :disabled="!canRefundCreate || refundSubmitting"
+              :disabled="refundSubmitting"
               :loading="refundSubmitting"
               @click="submitRefundRequest"
             >提交退款申请</el-button>
             <el-button
-              v-if="refund.request?.status === 'FINANCE_REVIEW'"
+              v-if="canApproveRefund && refund.request?.status === 'FINANCE_REVIEW'"
               type="success"
-              :disabled="!canFinanceApprove || refundSelfBlocked || refundSubmitting || refundPromptOpen"
+              :disabled="refundSelfBlocked || refundSubmitting || refundPromptOpen"
               :loading="refundSubmitting"
               @click="approveRefundRequest"
             >批准退款</el-button>
             <el-button
-              v-if="refund.request && (refund.request.status === 'PENDING' || refund.request.status === 'FINANCE_REVIEW')"
+              v-if="canApproveRefund && (refund.request?.status === 'PENDING' || refund.request?.status === 'FINANCE_REVIEW')"
               type="danger"
               plain
-              :disabled="!canFinanceApprove || refundSelfBlocked || refundSubmitting || refundPromptOpen"
+              :disabled="refundSelfBlocked || refundSubmitting || refundPromptOpen"
               @click="rejectRefundRequest"
             >驳回退款</el-button>
             <el-button
-              v-if="refund.request?.status === 'APPROVED'"
+              v-if="canRegisterRefundPayment && refund.request?.status === 'APPROVED'"
               type="primary"
-              :disabled="!canFinanceApprove || refundSelfBlocked || refundSubmitting"
+              :disabled="refundSelfBlocked || refundSubmitting"
               @click="openRefundPay"
             >登记已退款</el-button>
             <el-button
@@ -993,14 +1003,14 @@ function goBack() {
               @click="openRefundReversal"
             >申请撤销退款</el-button>
             <el-button
-              v-if="refund.request?.reversal?.status === 'PENDING'"
+              v-if="canApproveRefund && refund.request?.reversal?.status === 'PENDING'"
               type="success"
               :disabled="!canReviewRefundReversal || refundSubmitting || refundPromptOpen"
               :loading="refundSubmitting"
               @click="approveRefundReversal"
             >确认款项已收回并撤销</el-button>
             <el-button
-              v-if="refund.request?.reversal?.status === 'PENDING'"
+              v-if="canApproveRefund && refund.request?.reversal?.status === 'PENDING'"
               type="danger"
               plain
               :disabled="!canReviewRefundReversal || refundSubmitting || refundPromptOpen"
@@ -1010,7 +1020,7 @@ function goBack() {
             <el-text v-else-if="!hasRefundableAmount && !refund.request && refund.refundableAmount === 0" type="warning">当前没有可退金额，请先核对原销售单收款和应收调整</el-text>
           </div>
         </template>
-        <el-empty v-else description="退款信息暂不可用，请刷新后重试" :image-size="60" />
+        <el-empty v-else-if="canReadRefund" description="退款信息暂不可用，请刷新后重试" :image-size="60" />
       </el-card>
 
       <el-card v-if="order.returnType === 'SALES_RETURN'" shadow="never" class="detail-card">
@@ -1093,7 +1103,7 @@ function goBack() {
         </el-table>
       </el-card>
 
-      <el-dialog v-model="refundCreateVisible" title="新建客户退款申请" width="520px" :close-on-click-modal="false">
+      <el-dialog v-if="canRefundCreate" v-model="refundCreateVisible" title="新建客户退款申请" width="520px" :close-on-click-modal="false">
         <el-alert v-if="refundError" :title="refundError" type="error" :closable="false" />
         <el-alert title="先核对退货应收冲减和已收款证据。退款会结清已退货多付款项，不再冲减销售额。" type="info" :closable="false" />
         <el-form label-position="top" class="refund-form">
@@ -1111,7 +1121,7 @@ function goBack() {
         </template>
       </el-dialog>
 
-      <el-dialog v-model="refundPayVisible" title="登记客户已退款" width="520px" :close-on-click-modal="false">
+      <el-dialog v-if="canRegisterRefundPayment" v-model="refundPayVisible" title="登记客户已退款" width="520px" :close-on-click-modal="false">
         <el-alert v-if="refundError" :title="refundError" type="error" :closable="false" />
         <el-alert title="这里登记人工已完成的退款，不会发起转账。付款凭证号必填；本地演练请注明模拟。" type="info" :closable="false" />
         <el-form label-position="top" class="refund-form">
@@ -1135,7 +1145,7 @@ function goBack() {
         </template>
       </el-dialog>
 
-      <el-dialog v-model="reversalDialogVisible" title="申请撤销退款" width="520px" :close-on-click-modal="false">
+      <el-dialog v-if="canRefundCreate" v-model="reversalDialogVisible" title="申请撤销退款" width="520px" :close-on-click-modal="false">
         <el-alert v-if="refundError" :title="refundError" type="error" :closable="false" />
         <el-alert title="请先确认款项已经收回。提交后由另一位财务人员审批，审批前不会改变客户余额。" type="info" :closable="false" />
         <el-form label-position="top" class="refund-form">

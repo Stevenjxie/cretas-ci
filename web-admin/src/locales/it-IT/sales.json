@@ -709,5 +709,7 @@
   "sales.salesorderlistux.label_f28461bb49c8": "Completato",
   "sales.salesorderlistux.label_6744b4c6a9aa": "Chiuso",
   "sales.orderEntry.gramNetContentHint": "L'unità di vendita è il grammo. Controlla il contenuto netto del prodotto e la quantità della riga.",
-  "sales.orderEntry.creatorUnavailable": "Nome dell'autore non disponibile"
+  "sales.orderEntry.creatorUnavailable": "Nome dell'autore non disponibile",
+  "sales.returnDetail.refundTitle": "Rimborso al cliente in contanti (registrazione manuale)",
+  "sales.returnDetail.refundFinanceOnly": "L'ufficio amministrativo registra i rimborsi. Questo account non dispone delle autorizzazioni finanziarie."
 }

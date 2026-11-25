@@ -20,7 +20,10 @@ vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push: 
 vi.mock('@/api/request', () => ({ get: api.get, post: api.post }));
 vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => identity }));
 vi.mock('@/store/modules/permission', () => ({
-  usePermissionStore: () => ({ canViewPrice: true, canWrite: () => true, canAccess: () => true }),
+  usePermissionStore: () => ({
+    canViewPrice: true, canWrite: () => true, canAccess: () => true,
+    getPermissionLevel: () => 'rw', hasFullAccess: () => true,
+  }),
 }));
 vi.mock('@/api/factoryRecall', () => ({ getFactoryRecall: vi.fn() }));
 vi.mock('@/api/returnFinancialFollowUp', () => ({

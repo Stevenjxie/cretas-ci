@@ -24,7 +24,7 @@ const mocks = vi.hoisted(() => ({
   financial: vi.fn(),
   push: vi.fn(),
   replace: vi.fn(),
-  permissions: { sales: true, finance: true },
+  permissions: { sales: true, finance: true, financeRead: true, financeAr: true, refundApproval: true },
 }));
 
 const route = reactive<{ params: { id: string }; query: Record<string, unknown>; name: string }>({
@@ -44,9 +44,14 @@ vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push: 
 vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => identity }));
 vi.mock('@/store/modules/permission', () => ({
   usePermissionStore: () => ({
-    canWrite: (module: string) => module === 'finance' ? mocks.permissions.finance : mocks.permissions.sales,
+    canWrite: (module: 'finance' | 'sales' | 'refundApproval' | 'approval_refund') =>
+      mocks.permissions[module === 'approval_refund' ? 'refundApproval' : module],
+    hasFullAccess: (module: 'sales' | 'approval_refund') =>
+      mocks.permissions[module === 'sales' ? 'sales' : 'refundApproval'],
+    getPermissionLevel: () => mocks.permissions.finance ? 'rw' : mocks.permissions.financeRead ? 'r' : '-',
     canViewPrice: true,
-    canAccess: () => true,
+    canAccess: (module: string) => mocks.permissions.financeRead
+      && (module !== 'finance_ar' || mocks.permissions.financeAr),
   }),
 }));
 vi.mock('@/api/request', () => ({ get: mocks.get, post: mocks.post }));
@@ -130,8 +135,7 @@ function render() {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.permissions.sales = true;
-  mocks.permissions.finance = true;
+  Object.assign(mocks.permissions, { sales: true, finance: true, financeRead: true, financeAr: true, refundApproval: true });
   route.params.id = 'return-a'; route.query = {}; route.name = 'SalesReturnDetail';
   identity.factoryId = 'F001'; identity.user.id = 7;
   mocks.get.mockImplementation((path: string) => Promise.resolve({ success: true, data: path.endsWith('return-a') ? order('return-a') : order('return-b') }));
@@ -155,6 +159,47 @@ beforeEach(() => {
 });
 
 describe('销售退货详情的来源与现金退款', () => {
+  it.each([
+    { status: 'DRAFT', action: 'submit', label: '提交审批', query: {} },
+    { status: 'SUBMITTED', action: 'approve', label: '审批通过', query: { refundRequestId: 'RF-1', ledgerId: 'LEDGER-1' } },
+    { status: 'SUBMITTED', action: 'approve', label: '审批通过', query: { ledgerId: 'LEDGER-1' } },
+  ])('销售主管无财务权限时跳过退款读取，仍可 $label ($query)', async ({ status, action, label, query }) => {
+    Object.assign(mocks.permissions, { finance: false, financeRead: false, refundApproval: false });
+    route.query = query;
+    mocks.get.mockResolvedValue({ success: true, data: order('return-a', status) });
+    mocks.post.mockResolvedValue({ success: true, data: order('return-a', status) });
+    const wrapper = render();
+    await flushPromises();
+
+    expect(mocks.refund).not.toHaveBeenCalled();
+    expect(mocks.refundByRequest).not.toHaveBeenCalled();
+    expect(mocks.financial).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain('退款由财务登记，当前账号无财务权限。');
+    expect(wrapper.text()).not.toContain('退款信息暂不可用，请刷新后重试');
+    expect(wrapper.find('.refund-actions').exists()).toBe(false);
+    const button = wrapper.findAll('button').find(button => button.text() === label)!;
+    expect(button.attributes('disabled')).toBeUndefined();
+    await button.trigger('click');
+    await flushPromises();
+
+    expect(mocks.post).toHaveBeenCalledExactlyOnceWith(`/F001/return-orders/return-a/${action}`, {});
+    expect(mocks.refund).not.toHaveBeenCalled();
+    expect(mocks.refundByRequest).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it('财务只读保留退款信息，退款审批权限单独控制审批按钮', async () => {
+    Object.assign(mocks.permissions, { sales: false, finance: false, refundApproval: false });
+    mocks.refund.mockResolvedValue({ ...refundEligible, request: { ...paidRefund().request, status: 'FINANCE_REVIEW' } });
+    const wrapper = render();
+    await flushPromises();
+
+    expect(mocks.refund).toHaveBeenCalledExactlyOnceWith('F001', 'return-a');
+    expect(wrapper.find('.refund-actions').exists()).toBe(true);
+    expect(wrapper.find('.refund-actions').findAll('button')).toHaveLength(0);
+    wrapper.unmount();
+  });
+
   it.each(['FINANCE_APPROVED', 'PROCESSING'])('财务别名在%s时不显示无销售权限的收货操作，返回财务列表', async (status) => {
     route.name = 'FinanceReturnRefundDetail';
     mocks.permissions.sales = false;
@@ -185,13 +230,16 @@ describe('销售退货详情的来源与现金退款', () => {
   });
 
   it('renders stable source and returned-stock mapping, then creates a refund through the mounted button', async () => {
+    mocks.permissions.sales = false;
     const wrapper = render();
     await flushPromises();
 
     expect(wrapper.text()).toContain('FG-SOURCE-A');
     expect(wrapper.text()).toContain('FG-RETURN-A · 剩余 2 kg');
     const createButton = wrapper.findAll('button').find(button => button.text().includes('新建退款申请'));
+    expect(mocks.refund).toHaveBeenCalledExactlyOnceWith('F001', 'return-a');
     expect(createButton).toBeTruthy();
+    expect(createButton!.attributes('disabled')).toBeUndefined();
     await createButton!.trigger('click');
     const vm = wrapper.vm as unknown as { refundAmount: number | null; refundRemark: string; submitRefundCreate: () => Promise<void> };
     vm.refundAmount = 12;

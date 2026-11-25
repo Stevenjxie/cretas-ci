@@ -7,7 +7,9 @@ const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), recall: vi.fn(), 
 const route = reactive({ params: { id: 'return-a' }, query: { recallId: '77', batchId: '999' } });
 vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push: mocks.push }) }));
 vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => ({ factoryId: 'VISION-ENTRY-A' }) }));
-vi.mock('@/store/modules/permission', () => ({ usePermissionStore: () => ({ canWrite: () => true, canViewPrice: true }) }));
+vi.mock('@/store/modules/permission', () => ({
+  usePermissionStore: () => ({ canWrite: () => true, canViewPrice: true, canAccess: () => false }),
+}));
 vi.mock('@/api/request', () => ({ get: (...args: unknown[]) => mocks.get(...args), post: (...args: unknown[]) => mocks.post(...args) }));
 vi.mock('@/api/factoryRecall', () => ({ getFactoryRecall: (...args: unknown[]) => mocks.recall(...args) }));
 import ReturnPage from '../detail.vue';

@@ -709,5 +709,7 @@
   "sales.salesorderlistux.label_f28461bb49c8": "已完成",
   "sales.salesorderlistux.label_6744b4c6a9aa": "已关闭",
   "sales.orderEntry.gramNetContentHint": "销售单位为克，请核对产品净含量和本行数量。",
-  "sales.orderEntry.creatorUnavailable": "创建人姓名不可用"
+  "sales.orderEntry.creatorUnavailable": "创建人姓名不可用",
+  "sales.returnDetail.refundTitle": "客户现金退款（人工登记）",
+  "sales.returnDetail.refundFinanceOnly": "退款由财务登记，当前账号无财务权限。"
 }
