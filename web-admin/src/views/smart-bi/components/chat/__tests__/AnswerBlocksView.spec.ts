@@ -1,9 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
-import { i18n } from '@/i18n';
-import { setExplicitLocale } from '@/i18n/preferences';
-import AnswerBlocksView from '../AnswerBlocksView.vue';
-import { chartForAnswerTable, excelTableRows, parseAnswerBlocks, type AnswerBlocks, type AnswerTable } from '../answerBlocks';
+import type { AnswerBlocks, AnswerTable } from '../answerBlocks';
 
 vi.mock(import('@/locales/locales.json'), async importOriginal => {
   const manifest = (await importOriginal()).default;
@@ -12,6 +9,14 @@ vi.mock(import('@/locales/locales.json'), async importOriginal => {
     element: 'en', nuxt: 'en', status: 'enabled', modelName: 'QA',
   }] } };
 });
+
+// vitest setup 已预加载过 i18n（带真实 locales.json）；本用例 mock 了语言清单，必须拿全新的模块实例
+vi.resetModules();
+const { i18n, preloadAllLocales } = await import('@/i18n');
+const { setExplicitLocale } = await import('@/i18n/preferences');
+const { default: AnswerBlocksView } = await import('../AnswerBlocksView.vue');
+const { chartForAnswerTable, excelTableRows, parseAnswerBlocks } = await import('../answerBlocks');
+await preloadAllLocales();
 
 const button = { inheritAttrs: true, template: '<button type="button"><slot /></button>' };
 const cases = [

@@ -4,7 +4,7 @@ import { defineComponent, h } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { expandCatalogs } from '../catalog.mjs';
 import { localeDate, localeNumber } from '../format';
-import { i18n, loadLocaleModule } from '../index';
+import { i18n, loadLocaleModule, whenLocaleReady } from '../index';
 import { navigationLabel } from '../navigation';
 import pilotChinese from './fixtures/production-pilot-zh-CN.json?raw';
 import { effectiveLocale, setExplicitLocale, setFactoryLocale, setLocaleContext } from '../preferences';
@@ -61,9 +61,11 @@ describe('Web locale foundation', () => {
     const wrapper = mount(Probe, { global: { plugins: [i18n] } });
     expect(wrapper.text()).toBe('创建批次 当前语言：1,234.5');
     setExplicitLocale('en-US');
+    await whenLocaleReady();
     await wrapper.vm.$nextTick();
     expect(wrapper.text()).toBe('Create batch Current language: 1,234.5');
     setExplicitLocale('it-IT');
+    await whenLocaleReady();
     await wrapper.vm.$nextTick();
     expect(wrapper.text()).toBe('Crea lotto Lingua attuale: 1.234,5');
     expect(document.documentElement.lang).toBe('it-IT');
@@ -71,14 +73,16 @@ describe('Web locale foundation', () => {
     wrapper.unmount();
   });
 
-  it('isolates anonymous and account/factory choices and restores inheritance', () => {
+  it('isolates anonymous and account/factory choices and restores inheritance', async () => {
     const user = { id: 5, userType: 'factory' };
     setExplicitLocale('en-US');
+    await whenLocaleReady();
     setLocaleContext(user, 'A');
     expect(effectiveLocale.value).toBe('zh-CN');
     setFactoryLocale('it-IT');
     expect(effectiveLocale.value).toBe('it-IT');
     setExplicitLocale('zh-CN');
+    await whenLocaleReady();
     setLocaleContext(user, 'B');
     setFactoryLocale('not-a-supported-locale');
     expect(effectiveLocale.value).toBe('zh-CN');
@@ -86,21 +90,24 @@ describe('Web locale foundation', () => {
     setFactoryLocale('it-IT');
     expect(effectiveLocale.value).toBe('zh-CN');
     setExplicitLocale();
+    await whenLocaleReady();
     expect(effectiveLocale.value).toBe('it-IT');
     setLocaleContext();
     expect(effectiveLocale.value).toBe('en-US');
   });
 
-  it('formats shared table cells in the selected locale and retains invalid source dates', () => {
+  it('formats shared table cells in the selected locale and retains invalid source dates', async () => {
     setExplicitLocale('it-IT');
+    await whenLocaleReady();
     expect(formatQty(null, null, 1234.5)).toBe('1.234,5');
     expect(formatDateCell(null, null, '2026-11-22')).toBe('22/11/26');
     expect(formatDateCell(null, null, '2026-99-22')).toBe('2026-99-22');
     setExplicitLocale('zh-CN');
+    await whenLocaleReady();
     expect(formatDateCell(null, null, new Date(2026, 10, 22))).toBe('2026-11-22');
   });
 
-  it('covers static menu titles and group headings in both foreign languages', () => {
+  it('covers static menu titles and group headings in both foreign languages', async () => {
     function assertTranslated(items: MenuItem[]) {
       for (const { title, groupLabel, children } of items) {
         for (const label of [title, groupLabel]) {
@@ -113,6 +120,7 @@ describe('Web locale foundation', () => {
     }
     for (const locale of ['en-US', 'it-IT'] as const) {
       setExplicitLocale(locale);
+      await whenLocaleReady();
       assertTranslated([...menuConfig, ...groupedMenuConfig, ...platformMenuConfig, ...financeManagerMenu, ...wholesalerMenuConfig]);
       expect(navigationLabel('六膳门')).toBe('六膳门');
     }

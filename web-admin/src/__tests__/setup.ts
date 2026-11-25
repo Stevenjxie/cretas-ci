@@ -18,6 +18,12 @@ import { installNonDecreasingClock } from './helpers/nonDecreasingClock';
 // time, event handlers or assertions. Explicit vi fake clocks still replace Date.
 installNonDecreasingClock(Date);
 
+// B054: 生产里非默认语言的公共词条按需加载；既有用例大量同步切语言后立刻断言，
+// 这里预加载全部语言保持同步语义。冷加载/先加载再切的行为由 i18n/__tests__/lazyLocale.spec.ts
+// 用全新模块实例覆盖（vi.resetModules 不受这里预加载影响）。
+const { preloadAllLocales } = await import('@/i18n');
+await preloadAllLocales();
+
 // 每个 spec 挂载出来的组件在用例结束时自动卸载。
 //
 // 为什么放全局而不是各 spec 自己写 afterEach: 全仓 78 个挂载组件的 spec 里,

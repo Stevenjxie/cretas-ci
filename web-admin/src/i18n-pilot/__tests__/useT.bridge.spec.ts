@@ -11,7 +11,7 @@ import ElementPlus from 'element-plus';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { computed } from 'vue';
 import { nuxtPilotStubs } from '@/components/compat/testStubs';
-import { i18n, loadLocaleModule } from '@/i18n';
+import { i18n, loadLocaleModule, whenLocaleReady } from '@/i18n';
 import { setExplicitLocale, setLocaleContext } from '@/i18n/preferences';
 import { useT } from '../useT';
 
@@ -65,10 +65,13 @@ describe('useT 读取正式 vue-i18n 实例', () => {
     await loadLocaleModule('production');
     expect(t(BATCH_TITLE_KEY)).toBe('生产批次列表');
     setExplicitLocale('it-IT');
+    await whenLocaleReady();
     expect(t(BATCH_TITLE_KEY)).toBe('Lotti di produzione');
     setExplicitLocale('en-US');
+    await whenLocaleReady();
     expect(t(BATCH_TITLE_KEY)).toBe('Production batches');
     setExplicitLocale('it-IT');
+    await whenLocaleReady();
     await loadLocaleModule('warehouse');
     const storageZoneKey = 'warehouse.storage_locations_index.text_7541a72299e6';
     const translations = i18n.global.getLocaleMessage('it-IT');
@@ -94,11 +97,13 @@ describe('useT 读取正式 vue-i18n 实例', () => {
     const { t } = useT();
     const title = computed(() => t('production.batches_list.text_f5d7b262e90c'));
     setExplicitLocale('it-IT');
+    await whenLocaleReady();
     // 目录可能还没加载：此时必须是中文底而不是裸 key
     expect(title.value).not.toBe(BATCH_TITLE_KEY);
     await loadLocaleModule('production');
     expect(title.value).toBe('Lotti di produzione');
     setExplicitLocale();
+    await whenLocaleReady();
     expect(title.value).toBe('生产批次列表');
   });
 });
@@ -115,12 +120,15 @@ describe('试点页真实挂载：标签和筛选项随语言切换', () => {
     await flushPromises();
     expect(wrapper.get('.page-title').text()).toBe('生产批次列表');
     setExplicitLocale('it-IT');
+    await whenLocaleReady();
     await flushPromises();
     expect(wrapper.get('.page-title').text()).toBe('Lotti di produzione');
     setExplicitLocale('en-US');
+    await whenLocaleReady();
     await flushPromises();
     expect(wrapper.get('.page-title').text()).toBe('Production batches');
     setExplicitLocale();
+    await whenLocaleReady();
     await flushPromises();
     expect(wrapper.get('.page-title').text()).toBe('生产批次列表');
     wrapper.unmount();
@@ -139,6 +147,7 @@ describe('试点页真实挂载：标签和筛选项随语言切换', () => {
     expect(vm.PAYMENT_FILTER_ITEMS[3].label).toBe('已收款');
     const before = values();
     setExplicitLocale('it-IT');
+    await whenLocaleReady();
     await loadLocaleModule('sales');
     await flushPromises();
     expect(vm.SHIPMENT_FILTER_ITEMS[1].label).toBe('Non ancora uscito');
@@ -147,6 +156,7 @@ describe('试点页真实挂载：标签和筛选项随语言切换', () => {
     expect(values()).toEqual(before);
     expect(vm.SHIPMENT_FILTER_ITEMS[0].value).toBe('all');
     setExplicitLocale('en-US');
+    await whenLocaleReady();
     await flushPromises();
     expect(vm.PAYMENT_FILTER_ITEMS[1].label).toBe('Unpaid');
     wrapper.unmount();
@@ -158,6 +168,7 @@ describe('试点页真实挂载：标签和筛选项随语言切换', () => {
     const vm = wrapper.vm as unknown as { navigationTabs: { id: string; label: string }[] };
     expect(vm.navigationTabs.map(tab => tab.label)).toEqual(['储存位置', '现场盘点', '仓库平面图']);
     setExplicitLocale('it-IT');
+    await whenLocaleReady();
     await loadLocaleModule('warehouse');
     await flushPromises();
     expect(vm.navigationTabs.map(tab => tab.label)).toEqual(['Ubicazioni di stoccaggio', 'Inventario in loco', 'Planimetria del magazzino']);
@@ -200,6 +211,7 @@ describe('缺料异常页被三个路由复用：冷启动不出裸 key', () => 
 
   it('真实缺料异常页（it-IT）首屏不含任何 production.* 裸 key', async () => {
     setExplicitLocale('it-IT');
+    await whenLocaleReady();
     const wrapper = mount(ShortageCases, { global: { stubs: { ...nuxtPilotStubs, 'el-table-column': true } } });
     expect(wrapper.html()).not.toMatch(BARE_KEY);
     await flushPromises();

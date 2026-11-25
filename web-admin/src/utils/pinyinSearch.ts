@@ -24,8 +24,40 @@
  * 产品下拉，或者做后端存拼音码，应该把两份合并成一份（优先看 pinyin-pro
  * 能不能完全取代那张手写表），而不是继续在第三个地方再抄一遍。
  */
-import { computed, ref, type ComputedRef, type Ref } from 'vue';
-import { pinyin } from 'pinyin-pro';
+import { computed, ref, shallowRef, type ComputedRef, type Ref } from 'vue';
+
+// B054: pinyin-pro 约 140KB，首屏用不到——首次用到拉丁字母搜索才动态加载。
+// 加载完成前拉丁字母查询只做原文匹配；加载完成后（响应式）自动重算结果。
+// 失败不吞错：写 pinyinLoadError 并 console.error，下一次 ensurePinyin / 搜索会重试。
+type PinyinFn = typeof import('pinyin-pro').pinyin;
+const pinyinFn = shallowRef<PinyinFn>();
+/** 最近一次加载失败的错误；加载成功后清空。界面据此提示，不要当成「没有结果」 */
+export const pinyinLoadError = shallowRef<unknown>();
+let loading: Promise<void> | undefined;
+// 仅测试用：替换加载器以模拟 chunk 加载失败（vi.mock 工厂抛错会被 vitest 缓存/改写，测不到重试）
+let loadModule: () => Promise<{ pinyin: PinyinFn }> = () => import('pinyin-pro');
+export function setPinyinLoaderForTest(loader?: () => Promise<{ pinyin: PinyinFn }>): void {
+  loadModule = loader ?? (() => import('pinyin-pro'));
+}
+
+export function pinyinLoaded(): boolean {
+  return pinyinFn.value !== undefined;
+}
+
+/** 首次聚焦/输入搜索时调用并等待；失败会抛出，且不缓存失败，可直接再次调用重试 */
+export function ensurePinyin(): Promise<void> {
+  if (pinyinFn.value) return Promise.resolve();
+  loading ??= loadModule().then((mod) => {
+    pinyinFn.value = mod.pinyin;
+    pinyinLoadError.value = undefined;
+  }).catch((error: unknown) => {
+    loading = undefined;
+    pinyinLoadError.value = error;
+    console.error('[pinyinSearch] failed to load pinyin-pro', error);
+    throw error;
+  });
+  return loading;
+}
 
 /**
  * 判断单个候选文本是否匹配用户输入的查询词。
@@ -47,6 +79,13 @@ export function matchesTextOrPinyin(text: string | null | undefined, query: stri
   // 只有查询词里出现拉丁字母时才值得去算拼音 —— 纯中文/数字查询不可能匹配拼音结果，
   // 提前跳过能省掉大部分候选项的转换开销。
   if (!/[a-z]/i.test(q)) return false;
+
+  // 读取 pinyinFn.value 使调用方的 computed 在加载完成后重算；未加载就触发加载（错误已记录在 pinyinLoadError）
+  const pinyin = pinyinFn.value;
+  if (!pinyin) {
+    void ensurePinyin().catch(() => {});
+    return false;
+  }
 
   const fullPinyin = pinyin(text, { toneType: 'none', type: 'string' }).replace(/\s+/g, '').toLowerCase();
   if (fullPinyin.includes(q)) return true;
@@ -103,10 +142,12 @@ export function usePinyinFilter<T>(
 
   function handleFilter(value: string): void {
     query.value = value || '';
+    if (query.value) void ensurePinyin().catch(() => {});
   }
 
   function handleVisibleChange(visible: boolean): void {
     if (!visible) query.value = '';
+    else void ensurePinyin().catch(() => {});
   }
 
   const filtered = computed(() => {

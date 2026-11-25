@@ -278,3 +278,8 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=4096
         run: npm run build
+
+      # B054: 首屏入口静态闭包不得含 pdf-lib/非默认语言词条（退出码 0 通过 / 1 违反 / 2 没量到）
+      - name: Check Web Admin entry closure
+        if: ${{ needs.changes.outputs.run != 'false' }}
+        run: node scripts/check-entry-closure.mjs --assert

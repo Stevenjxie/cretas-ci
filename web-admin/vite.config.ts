@@ -65,6 +65,8 @@ export default defineConfig(({ mode }) => {
             (dep) =>
               !dep.includes('echarts-') &&
               !dep.includes('pdf-lib-') &&
+              !dep.includes('jspdf') &&
+              !dep.includes('html2canvas') &&
               !dep.includes('xlsx-lib-') &&
               !dep.includes('vue-flow-') &&
               // Round 6: el-icons 也 skip preload — 登录页仅需极少 icon, runtime lazy
@@ -79,7 +81,9 @@ export default defineConfig(({ mode }) => {
           manualChunks: {
             'echarts': ['echarts', 'vue-echarts'],
             'xlsx-lib': ['xlsx'],
-            'pdf-lib': ['jspdf', 'html2canvas'],
+            // B054: 不再把 jspdf/html2canvas 并成 'pdf-lib' 组——Rollup 会把 __vitePreload 辅助函数
+            // 一并放进去，导致入口和 20 余个动态 chunk 静态依赖 pdf-lib(175KB gz)。
+            // jspdf 只在导出处动态 import，交给 Rollup 按动态入口自然拆。
             'vue-flow': [
               '@vue-flow/core',
               '@vue-flow/controls',

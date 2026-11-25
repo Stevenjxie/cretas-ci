@@ -7,7 +7,10 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { translateNavigation as t } from '@/i18n/navigation';
 import type { MenuItem } from './menuConfig';
-import { matchesAnyTextOrPinyin } from '@/utils/pinyinSearch';
+import { matchesAnyTextOrPinyin, ensurePinyin, pinyinLoadError } from '@/utils/pinyinSearch';
+import { useT } from '@/i18n-pilot/useT';
+
+const { t: tc } = useT();
 
 const props = defineProps<{
   menu: readonly MenuItem[];
@@ -51,6 +54,8 @@ async function open(): Promise<void> {
   query.value = '';
   activeIndex.value = 0;
   visible.value = true;
+  // 首次打开才加载拼音库；失败由 pinyinLoadError 在列表区显示，继续输入会重试
+  void ensurePinyin().catch(() => {});
   await nextTick();
   inputRef.value?.focus();
 }
@@ -132,6 +137,9 @@ defineExpose({ open });
         <span v-if="entry.trail" class="menu-search-trail">{{ entry.trail }}</span>
       </li>
     </ul>
+    <p v-else-if="pinyinLoadError" class="menu-search-empty" role="alert">
+      {{ tc('common.listemptystate.text_d39b4373a235', { detail: pinyinLoadError instanceof Error ? pinyinLoadError.message : String(pinyinLoadError) }) }}
+    </p>
     <p v-else class="menu-search-empty">{{ t('nav.search.empty', { query }) }}</p>
   </el-dialog>
 </template>

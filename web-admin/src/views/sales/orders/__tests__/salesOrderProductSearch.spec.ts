@@ -1,10 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { ensurePinyin } from '@/utils/pinyinSearch';
 import { filterSalesProducts, isSalesOrderProduct, matchesSalesProduct } from '../salesOrderProductSearch';
 
 const chicken = { id: '1', name: '北京飞熊鸡', code: 'CPF001', productCategory: 'FINISHED_PRODUCT' };
 const semi = { id: '2', name: '香辣半成品', code: 'WIP-02', productCategory: 'SEMI_FINISHED' };
 
 describe('sales order product search', () => {
+  // 拼音库首次用到才加载：搜索前先等它就绪
+  beforeAll(ensurePinyin);
+
   it('matches Chinese name, code, full pinyin and initials', () => {
     expect(matchesSalesProduct(chicken, '北京')).toBe(true);
     expect(matchesSalesProduct(chicken, 'CPF001')).toBe(true);
