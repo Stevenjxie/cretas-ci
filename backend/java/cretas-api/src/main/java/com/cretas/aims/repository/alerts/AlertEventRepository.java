@@ -9,6 +9,7 @@ import org.springframework.stereotype.Repository;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -25,6 +26,9 @@ public interface AlertEventRepository extends JpaRepository<AlertEvent, UUID> {
 
     /** 列工厂全部事件 (无 status 过滤), 用于历史归档查询. */
     Page<AlertEvent> findByFactoryIdOrderByCreatedAtDesc(String factoryId, Pageable pageable);
+
+    /** 按 (id, 厂) 取单条 — 确认/解决先按厂取，别厂的 id 等同不存在. */
+    Optional<AlertEvent> findByIdAndFactoryId(UUID id, String factoryId);
 
     /** 单规则在指定 status 下的 count — 仪表板 KPI. */
     long countByRuleIdAndStatus(UUID ruleId, AlertEventStatus status);

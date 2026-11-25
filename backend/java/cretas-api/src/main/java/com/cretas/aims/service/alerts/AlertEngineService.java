@@ -71,17 +71,19 @@ public interface AlertEngineService {
      * 确认事件 — 用户在 UI 点 "ack" 时调用.
      *
      * @param eventId 事件 ID
+     * @param factoryId 调用方所属工厂; 事件不属于该厂一律按「不存在」处理 (NoSuchElementException)
      * @param userId 确认人
      * @return 更新后的事件
      */
-    AlertEvent acknowledge(UUID eventId, Long userId);
+    AlertEvent acknowledge(UUID eventId, String factoryId, Long userId);
 
     /**
      * 解决事件 — 用户在 UI 点 "resolve" / 系统自动 clear 时调用.
      *
      * @param eventId 事件 ID
+     * @param factoryId 事件所属工厂; 不属于该厂一律按「不存在」处理 (NoSuchElementException)
      * @param userId 解决人 (系统自动 clear 时传 null)
      * @return 更新后的事件
      */
-    AlertEvent resolve(UUID eventId, Long userId);
+    AlertEvent resolve(UUID eventId, String factoryId, Long userId);
 }

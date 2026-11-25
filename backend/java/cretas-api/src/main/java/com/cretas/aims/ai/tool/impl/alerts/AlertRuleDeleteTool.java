@@ -133,7 +133,7 @@ public class AlertRuleDeleteTool extends AbstractBusinessTool {
                 .orElseThrow(() -> new IllegalArgumentException("告警规则不存在: id=" + ruleIdStr));
         if (!rule.getFactoryId().equals(factoryId)) {
             throw new IllegalArgumentException(
-                    "告警规则不属于工厂 " + factoryId + " (实际工厂=" + rule.getFactoryId() + ")");
+                    "告警规则不存在: id=" + ruleIdStr);
         }
         return rule;
     }

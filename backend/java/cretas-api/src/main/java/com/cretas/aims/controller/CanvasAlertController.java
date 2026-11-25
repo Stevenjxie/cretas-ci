@@ -360,16 +360,12 @@ public class CanvasAlertController {
         try {
             UUID uuid = parseEventId(eventId);
             Long userId = getUserId(request);
-            AlertEvent updated = alertEngineService.acknowledge(uuid, userId);
-
-            // factory ownership guard: prevent cross-factory ack via path-param mismatch
-            if (updated != null && !factoryId.equals(updated.getFactoryId())) {
-                return ApiResponse.errorWithHint(403,
-                        "事件不属于工厂 " + factoryId + " (实际工厂=" + updated.getFactoryId() + ")",
-                        "请用正确的 factoryId 路径访问", null, null);
-            }
+            AlertEvent updated = alertEngineService.acknowledge(uuid, factoryId, userId);
 
             return ApiResponse.success("已确认", serializeEvent(updated));
+        } catch (java.util.NoSuchElementException ex) {
+            // 别厂/不存在同一答复, 不回显对方 factoryId
+            return ApiResponse.errorWithHint(404, "告警事件不存在", "请检查事件 ID", null, null);
         } catch (IllegalArgumentException ex) {
             return ApiResponse.errorWithHint(400, ex.getMessage(), "请检查参数", null, null);
         }
@@ -386,15 +382,12 @@ public class CanvasAlertController {
         try {
             UUID uuid = parseEventId(eventId);
             Long userId = getUserId(request);
-            AlertEvent updated = alertEngineService.resolve(uuid, userId);
-
-            if (updated != null && !factoryId.equals(updated.getFactoryId())) {
-                return ApiResponse.errorWithHint(403,
-                        "事件不属于工厂 " + factoryId + " (实际工厂=" + updated.getFactoryId() + ")",
-                        "请用正确的 factoryId 路径访问", null, null);
-            }
+            AlertEvent updated = alertEngineService.resolve(uuid, factoryId, userId);
 
             return ApiResponse.success("已解决", serializeEvent(updated));
+        } catch (java.util.NoSuchElementException ex) {
+            // 别厂/不存在同一答复, 不回显对方 factoryId
+            return ApiResponse.errorWithHint(404, "告警事件不存在", "请检查事件 ID", null, null);
         } catch (IllegalArgumentException ex) {
             return ApiResponse.errorWithHint(400, ex.getMessage(), "请检查参数", null, null);
         }
@@ -528,8 +521,7 @@ public class CanvasAlertController {
         AlertRule rule = ruleRepository.findById(uuid)
                 .orElseThrow(() -> new IllegalArgumentException("告警规则不存在: id=" + id));
         if (!rule.getFactoryId().equals(factoryId)) {
-            throw new IllegalArgumentException(
-                    "告警规则不属于工厂 " + factoryId + " (实际工厂=" + rule.getFactoryId() + ")");
+            throw new IllegalArgumentException("告警规则不存在: id=" + id);
         }
         return rule;
     }

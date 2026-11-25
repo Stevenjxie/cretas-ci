@@ -166,13 +166,16 @@ public class AlertEngineServiceImpl implements AlertEngineService {
 
     @Override
     @Transactional
-    public AlertEvent acknowledge(UUID eventId, Long userId) {
+    public AlertEvent acknowledge(UUID eventId, String factoryId, Long userId) {
         if (eventId == null) {
             throw new IllegalArgumentException("eventId required");
         }
-        AlertEvent event = eventRepository.findById(eventId)
-                .orElseThrow(() -> new IllegalArgumentException(
-                        "AlertEvent not found: id=" + eventId));
+        if (factoryId == null || factoryId.isBlank()) {
+            throw new IllegalArgumentException("factoryId required");
+        }
+        AlertEvent event = eventRepository.findByIdAndFactoryId(eventId, factoryId)
+                .orElseThrow(() -> new java.util.NoSuchElementException(
+                        "AlertEvent not found"));
 
         if (event.getStatus() != AlertEventStatus.OPEN) {
             throw new IllegalStateException(
@@ -191,13 +194,16 @@ public class AlertEngineServiceImpl implements AlertEngineService {
 
     @Override
     @Transactional
-    public AlertEvent resolve(UUID eventId, Long userId) {
+    public AlertEvent resolve(UUID eventId, String factoryId, Long userId) {
         if (eventId == null) {
             throw new IllegalArgumentException("eventId required");
         }
-        AlertEvent event = eventRepository.findById(eventId)
-                .orElseThrow(() -> new IllegalArgumentException(
-                        "AlertEvent not found: id=" + eventId));
+        if (factoryId == null || factoryId.isBlank()) {
+            throw new IllegalArgumentException("factoryId required");
+        }
+        AlertEvent event = eventRepository.findByIdAndFactoryId(eventId, factoryId)
+                .orElseThrow(() -> new java.util.NoSuchElementException(
+                        "AlertEvent not found"));
 
         if (event.getStatus() == AlertEventStatus.RESOLVED) {
             log.debug("AlertEvent already resolved: id={}, noop", eventId);
