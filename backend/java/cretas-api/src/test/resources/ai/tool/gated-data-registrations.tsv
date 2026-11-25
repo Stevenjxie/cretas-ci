@@ -25,6 +25,8 @@ additive_compliance_check_quality	RULED	CODES:quality:read,quality:read_write �
 additive_bom_compliance_check	RULED	CODES:quality:read,quality:read_write 组织者裁定 2026-11-03: 添加剂限量属质检工作, 质检读
 ssop_production_gate_check	RULED	CODES:quality:read,quality:read_write,production:read,production:read_write 组织者裁定 2026-11-03: SSOP 属质检, 开工前检查另让生产读 (车间主任、班组长) 看得到
 purchase_statistics	RULED	CODES:procurement:read #1305 (S5-12) 裁定: 采购统计含采购金额, 门 = 配置的采购读; 金额另按 canViewPurchasePrices 脱敏
+purchase_order_list	RULED	CODES:procurement:read,procurement:read_write B413: 普通采购订单列表与 PurchaseController#listOrders 同门；销售关联单和仓储收货分别走专用入口
+purchase_order_period_summary	RULED	CODES:procurement:read,procurement:read_write B413: 单数沿用采购订单列表门，未税金额沿用采购台账的采购价判定
 report_sales_margin_summary	RULED	CODES:finance:read,finance:read_write 与 report_sku_gross_margin 同口径 (同一条毛利 SQL, web 财务模块门, 2026-11-15)
 report_sku_gross_margin	RULED	CODES:finance:read,finance:read_write 组织者裁定 2026-11-03 (acc-s6 s610k): 与 web SKU 毛利视图 GET /finance/report/shipment-sku-margin (FinanceReportController 类门) 同口径, web 拒整份则对话拒整个工具
 online_staff_count	RULED	CODES:production:read,dashboard:read 组织者裁定 2026-11-03: 只是在岗人数, 按生产/看板读, 不按 hr

@@ -134,25 +134,9 @@ public class ListSummaryServiceImpl implements ListSummaryService {
 
     private ListSummaryResponse computePurchaseOrderSummary(String factoryId, Map<String, Object> filter,
                                                              LocalDate from, LocalDate to) {
-        String keyword = literalKeywordPattern(filter);
-        StringBuilder sql = new StringBuilder(
-                "SELECT COUNT(*), COALESCE(SUM(total_amount), 0) FROM purchase_orders o");
-        sql.append(" WHERE o.factory_id = :fid AND o.deleted_at IS NULL");
-        List<Long> createdByIds = createdByFilter();
-        appendCreatedByScope(sql, createdByIds);
-        appendStatusFilter(sql, filter);
-        appendDateRange(sql, "o.order_date", from, to);
-        if (keyword != null) {
-            sql.append(" AND (LOWER(COALESCE(o.order_number, '')) LIKE LOWER(:keyword) ESCAPE '\\'")
-                            .append(" OR EXISTS (SELECT 1 FROM suppliers party WHERE party.id = o.supplier_id "
-                            + "AND party.factory_id = :fid AND party.deleted_at IS NULL AND LOWER(COALESCE(party.name, '')) LIKE LOWER(:keyword) ESCAPE '\\'))");
-        }
-        Query q = em.createNativeQuery(sql.toString());
-        bindParams(q, factoryId, filter, from, to, createdByIds);
-        if (keyword != null) q.setParameter("keyword", keyword);
-        Object[] row = (Object[]) q.getSingleResult();
-        long count = ((Number) row[0]).longValue();
-        BigDecimal total = (BigDecimal) row[1];
+        PurchaseOrderTotals totals = purchaseOrderTotals(factoryId, filter, from, to, createdByFilter(), false, true);
+        long count = totals.count();
+        BigDecimal total = totals.totalAmount();
         BigDecimal avg = count > 0
                 ? total.divide(BigDecimal.valueOf(count), 2, RoundingMode.HALF_UP) : BigDecimal.ZERO;
         List<SummaryStat> stats = new ArrayList<>();
@@ -210,6 +194,47 @@ public class ListSummaryServiceImpl implements ListSummaryService {
         stats.add(stat("totalValue", totalValue, "currency", "¥", true));
         stats.add(stat("lowStock", lowStock, "number", "项", false));
         return ListSummaryResponse.builder().entityType("inventory").stats(stats).build();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PurchaseOrderTotals summarizePurchaseOrders(String factoryId, LocalDate from, LocalDate to,
+                                                       List<Long> owners, boolean excludePendingFinanceReview,
+                                                       boolean includeAmount) {
+        return purchaseOrderTotals(factoryId, Map.of(), from, to, owners, excludePendingFinanceReview, includeAmount);
+    }
+
+    private PurchaseOrderTotals purchaseOrderTotals(String factoryId, Map<String, Object> filter, LocalDate from,
+                                                    LocalDate to, List<Long> createdByIds,
+                                                    boolean excludePendingFinanceReview, boolean includeAmount) {
+        String keyword = literalKeywordPattern(filter);
+        StringBuilder sql = new StringBuilder(
+                includeAmount ? "SELECT COUNT(*), COALESCE(SUM(total_amount), 0) FROM purchase_orders o"
+                        : "SELECT COUNT(*) FROM purchase_orders o");
+        sql.append(" WHERE o.factory_id = :fid AND o.deleted_at IS NULL");
+        appendCreatedByScope(sql, createdByIds);
+        appendStatusFilter(sql, filter);
+        if (excludePendingFinanceReview) {
+            sql.append(" AND o.status <> :pendingFinanceReview");
+        }
+        appendDateRange(sql, "o.order_date", from, to);
+        if (keyword != null) {
+            sql.append(" AND (LOWER(COALESCE(o.order_number, '')) LIKE LOWER(:keyword) ESCAPE '\\'")
+                            .append(" OR EXISTS (SELECT 1 FROM suppliers party WHERE party.id = o.supplier_id "
+                            + "AND party.factory_id = :fid AND party.deleted_at IS NULL AND LOWER(COALESCE(party.name, '')) LIKE LOWER(:keyword) ESCAPE '\\'))");
+        }
+        Query q = em.createNativeQuery(sql.toString());
+        bindParams(q, factoryId, filter, from, to, createdByIds);
+        if (keyword != null) q.setParameter("keyword", keyword);
+        if (excludePendingFinanceReview) {
+            q.setParameter("pendingFinanceReview", com.cretas.aims.entity.enums.PurchaseOrderStatus.PENDING_FINANCE_REVIEW.name());
+        }
+        Object result = q.getSingleResult();
+        if (!includeAmount) {
+            return new PurchaseOrderTotals(((Number) result).longValue(), null);
+        }
+        Object[] row = (Object[]) result;
+        return new PurchaseOrderTotals(((Number) row[0]).longValue(), (BigDecimal) row[1]);
     }
 
     private void requireAuthenticatedDataScopeContext() {

@@ -138,6 +138,10 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
             if (shortageOverview != null) {
                 return shortageOverview;
             }
+            if ("PURCHASE_ORDER_LIST".equals(intentCode) || "PURCHASE_ORDER_PERIOD_SUMMARY".equals(intentCode)) {
+                String purchase = formatPurchaseOrders(intentCode, resultData);
+                if (purchase != null) return purchase;
+            }
             // 根据意图分类选择格式化器
             String formatted = switch (intentCategory) {
                 case "SHIPMENT" -> formatShipmentResult(intentCode, resultData);
@@ -175,6 +179,45 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
             log.warn("格式化结果失败: intentCode={}, error={}", intentCode, e.getMessage());
             return response.getMessage();
         }
+    }
+
+    private String formatPurchaseOrders(String intentCode, Object resultData) {
+        Map<String, Object> data = asMap(com.cretas.aims.ai.tool.TimeRangeFilter.toolResultOf(resultData));
+        if (data == null || !(data.get("totalElements") instanceof Number total)) return null;
+
+        StringBuilder reply = new StringBuilder();
+        String period = com.cretas.aims.ai.tool.TimeRangeFilter.appliedLabel(data);
+        if (period != null) reply.append("下单日期 ").append(period).append("，");
+        reply.append("采购订单共 ").append(total.longValue()).append(" 单");
+        if ("PURCHASE_ORDER_PERIOD_SUMMARY".equals(intentCode)) {
+            Map<String, Object> amount = asMap(data.get("orderAmount"));
+            if (amount != null && amount.get("totalAmount") instanceof Number value) {
+                reply.append("，下单金额（未税）¥").append(AMOUNT_FORMATTER.format(value));
+            } else {
+                reply.append("，当前权限无法查看下单金额");
+            }
+            return reply.append("。台账口径包含草稿和已取消的订单。").toString();
+        }
+
+        List<Map<String, Object>> orders = getList(data, "content");
+        if (orders == null) return reply.append("。").toString();
+        for (Map<String, Object> order : orders) {
+            String status = getString(order, "status");
+            String statusLabel = status == null ? "未记录状态"
+                    : java.util.Arrays.stream(com.cretas.aims.entity.enums.PurchaseOrderStatus.values())
+                    .filter(value -> value.name().equals(status)).findFirst()
+                    .map(com.cretas.aims.entity.enums.PurchaseOrderStatus::getDisplayName).orElse(status);
+            String supplier = getString(order, "supplierName");
+            if (supplier == null || supplier.isBlank()) supplier = getString(order, "supplierId");
+            reply.append("\n- ").append(getString(order, "orderNumber"))
+                    .append("｜").append(supplier == null || supplier.isBlank() ? "未记录供应商" : supplier)
+                    .append("｜").append(getString(order, "orderDate"))
+                    .append("｜").append(statusLabel);
+            if (order.get("totalAmount") instanceof Number amount) {
+                reply.append("｜下单金额（未税）¥").append(AMOUNT_FORMATTER.format(amount));
+            }
+        }
+        return reply.toString();
     }
 
     // ==================== 食品知识库 格式化 ====================

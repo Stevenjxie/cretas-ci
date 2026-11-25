@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 
 SEMANTIC_SQL = """
 SELECT
-    id, intent_code, intent_name, intent_category, tool_name, description,
+    id, intent_code, intent_name, intent_category, tool_name, description, factory_id, business_type,
     1 - (embedding <=> $1::vector) AS similarity
 FROM ai_intent_configs
 WHERE deleted_at IS NULL

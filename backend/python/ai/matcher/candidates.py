@@ -30,7 +30,7 @@ from ai.factory_catalog import canonical_code, filter_runtime_rows
 logger = logging.getLogger(__name__)
 
 DESC_SQL = """
-SELECT intent_code, intent_name, intent_category, tool_name, description,
+SELECT intent_code, intent_name, intent_category, tool_name, description, factory_id, business_type,
        CASE WHEN embedding IS NULL THEN NULL ELSE 1 - (embedding <=> $1::vector) END AS similarity
 FROM ai_intent_configs
 WHERE deleted_at IS NULL

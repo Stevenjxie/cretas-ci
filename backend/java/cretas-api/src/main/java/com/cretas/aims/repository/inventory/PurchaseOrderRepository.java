@@ -5,7 +5,9 @@ import com.cretas.aims.entity.enums.PaymentRequestStatus;
 import com.cretas.aims.entity.enums.PurchaseOrderStatus;
 import com.cretas.aims.entity.inventory.PurchaseOrder;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -32,10 +34,22 @@ public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, St
     default Page<PurchaseOrder> searchListPage(String factoryId, java.util.Collection<Long> createdByList,
                                                PurchaseOrderStatus status, String escapedKeyword,
                                                LocalDate orderDateFrom, LocalDate orderDateTo, Pageable pageable) {
+        Sort sort = Sort.by(Sort.Direction.DESC, "createdAt").and(pageable.getSort());
+        Pageable ordered = pageable.isPaged() ? PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(), sort)
+                : Pageable.unpaged(sort);
+        return searchListPage(factoryId, createdByList, status, escapedKeyword, orderDateFrom, orderDateTo,
+                false, ordered);
+    }
+
+    default Page<PurchaseOrder> searchListPage(String factoryId, java.util.Collection<Long> createdByList,
+                                              PurchaseOrderStatus status, String escapedKeyword,
+                                              LocalDate orderDateFrom, LocalDate orderDateTo,
+                                              boolean excludePendingFinanceReview, Pageable pageable) {
         boolean byKeyword = escapedKeyword != null && !escapedKeyword.isBlank();
         return searchListPageBound(factoryId,
                 createdByList != null, createdByList != null && !createdByList.isEmpty() ? createdByList : List.of(-1L),
                 status != null, status != null ? status : PurchaseOrderStatus.DRAFT,
+                excludePendingFinanceReview, PurchaseOrderStatus.PENDING_FINANCE_REVIEW,
                 byKeyword, byKeyword ? escapedKeyword : "",
                 orderDateFrom != null, orderDateFrom != null ? orderDateFrom : LocalDate.of(1970, 1, 1),
                 orderDateTo != null, orderDateTo != null ? orderDateTo : LocalDate.of(9999, 12, 31),
@@ -46,17 +60,19 @@ public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, St
             "WHERE po.factoryId = :factoryId " +
             "AND (:scoped = false OR po.createdBy IN :createdByList) " +
             "AND (:byStatus = false OR po.status = :status) " +
+            "AND (:excludeStatus = false OR po.status <> :excludedStatus) " +
             "AND (:byKeyword = false OR (" +
             "LOWER(po.orderNumber) LIKE LOWER(CONCAT('%', :keyword, '%')) ESCAPE '\\' OR " +
             "LOWER(COALESCE(s.name, '')) LIKE LOWER(CONCAT('%', :keyword, '%')) ESCAPE '\\')) " +
             "AND (:byFrom = false OR po.orderDate >= :orderDateFrom) " +
-            "AND (:byTo = false OR po.orderDate <= :orderDateTo) " +
-            "ORDER BY po.createdAt DESC")
+            "AND (:byTo = false OR po.orderDate <= :orderDateTo)")
     Page<PurchaseOrder> searchListPageBound(@Param("factoryId") String factoryId,
                                             @Param("scoped") boolean scoped,
                                             @Param("createdByList") java.util.Collection<Long> createdByList,
                                             @Param("byStatus") boolean byStatus,
                                             @Param("status") PurchaseOrderStatus status,
+                                            @Param("excludeStatus") boolean excludeStatus,
+                                            @Param("excludedStatus") PurchaseOrderStatus excludedStatus,
                                             @Param("byKeyword") boolean byKeyword,
                                             @Param("keyword") String keyword,
                                             @Param("byFrom") boolean byFrom,

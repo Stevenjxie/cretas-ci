@@ -154,6 +154,9 @@ def project_reclassified_row(
     raw_code = str(row.get("intent_code") or "").strip()
     code = canonical_code(raw_code, cat)
     canonical = cat["canonical"].get(code)
+    if (canonical is not None and "factory_id" in result and result["factory_id"] is None
+            and canonical.get("description_override") is True):
+        result["description"] = canonical["description"]
     if canonical is not None and (
         code in cat["reclassified"] or canonical.get("binding_override") is True
     ):

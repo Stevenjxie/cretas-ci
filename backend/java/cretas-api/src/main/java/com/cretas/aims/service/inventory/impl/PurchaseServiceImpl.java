@@ -671,10 +671,6 @@ public class PurchaseServiceImpl implements PurchaseService {
     public PageResponse<PurchaseOrder> searchPurchaseOrders(String factoryId, PurchaseOrderStatus status, String keyword,
                                                             LocalDate orderDateFrom, LocalDate orderDateTo,
                                                             List<Long> owners, int page, int size) {
-        if (orderDateFrom != null && orderDateTo != null && orderDateFrom.isAfter(orderDateTo)) {
-            throw new BusinessException(400, "订单日期范围不成立: 开始 " + orderDateFrom + " 晚于结束 " + orderDateTo)
-                    .withHint("请把开始日期改成不晚于结束日期");
-        }
         List<Long> createdBy = owners;
         if (createdBy == null) {
             // 与 getPurchaseOrders / getPurchaseOrdersByStatus 同一套 DataScope 口径
@@ -691,13 +687,55 @@ public class PurchaseServiceImpl implements PurchaseService {
                 }
             }
         }
+        return searchPurchaseOrders(factoryId, status, keyword, orderDateFrom, orderDateTo, createdBy,
+                false, page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PageResponse<PurchaseOrder> searchPurchaseOrdersForChat(String factoryId, PurchaseOrderStatus status,
+                                                                  LocalDate from, LocalDate to, List<Long> owners,
+                                                                  boolean excludePendingFinanceReview, int page, int size) {
+        var result = from == null && to == null
+                ? searchUnboundedPurchaseOrders(factoryId, status, owners, page, size)
+                : searchPurchaseOrders(factoryId, status, null, from, to, owners, excludePendingFinanceReview, page, size,
+                        Sort.by(Sort.Direction.DESC, "orderDate", "createdAt", "id"));
+        result.getContent().forEach(order -> org.hibernate.Hibernate.initialize(order.getItems()));
+        return result;
+    }
+
+    private PageResponse<PurchaseOrder> searchUnboundedPurchaseOrders(String factoryId, PurchaseOrderStatus status,
+                                                                      List<Long> owners, int page, int size) {
+        if (owners != null && owners.isEmpty()) {
+            return PageResponse.of(List.of(), page, size, 0L);
+        }
+        if (status != null) {
+            return owners == null ? getPurchaseOrdersByStatus(factoryId, status, page, size)
+                    : getPurchaseOrdersByStatusOwnedBy(factoryId, status, owners, page, size);
+        }
+        if (owners == null) {
+            return getPurchaseOrders(factoryId, page, size);
+        }
+        PageRequest pageable = PageRequest.of(page - 1, size, Sort.by(Sort.Direction.DESC, "createdAt"));
+        var result = purchaseOrderRepository.findByFactoryIdAndCreatedByInOrderByCreatedAtDesc(factoryId, owners, pageable);
+        hydrateSalesOrderNumbers(result.getContent());
+        return PageResponse.of(result.getContent(), page, size, result.getTotalElements());
+    }
+
+    private PageResponse<PurchaseOrder> searchPurchaseOrders(String factoryId, PurchaseOrderStatus status, String keyword,
+                                                             LocalDate orderDateFrom, LocalDate orderDateTo, List<Long> createdBy,
+                                                             boolean excludePendingFinanceReview, int page, int size, Sort sort) {
+        if (orderDateFrom != null && orderDateTo != null && orderDateFrom.isAfter(orderDateTo)) {
+            throw new BusinessException(400, "订单日期范围不成立: 开始 " + orderDateFrom + " 晚于结束 " + orderDateTo)
+                    .withHint("请把开始日期改成不晚于结束日期");
+        }
         if (createdBy != null && createdBy.isEmpty()) {
             return PageResponse.of(List.of(), page, size, 0L);
         }
         String escaped = keyword == null ? null : keyword.trim()
                 .replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
         Page<PurchaseOrder> result = purchaseOrderRepository.searchListPage(factoryId, createdBy, status, escaped,
-                orderDateFrom, orderDateTo, PageRequest.of(page - 1, size));
+                orderDateFrom, orderDateTo, excludePendingFinanceReview, PageRequest.of(page - 1, size, sort));
         hydrateSalesOrderNumbers(result.getContent());
         return PageResponse.of(result.getContent(), page, size, result.getTotalElements());
     }

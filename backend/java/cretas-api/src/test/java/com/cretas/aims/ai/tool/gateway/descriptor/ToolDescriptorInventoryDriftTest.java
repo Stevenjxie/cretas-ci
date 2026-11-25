@@ -54,8 +54,8 @@ class ToolDescriptorInventoryDriftTest {
         // 2026-11-04: restaurant-only source classes were retired; 8 explicit
         // factory/common tools were added, and the existing supply-impact tool
         // was restored to the source-derived inventory. 483 + 8 + 1 = 493; 2026-11-15 +1 report_batch_yield_rank = 494; +3 (AI 问答 BI 第 2 段: report_bom_cost_rank / report_labor_cost_share / report_sales_margin_summary) = 497.
-        assertThat(sourceTools).hasSize(507);
-        assertThat(inventory.expectedToolCount()).isEqualTo(507);
+        assertThat(sourceTools).hasSize(508);
+        assertThat(inventory.expectedToolCount()).isEqualTo(508);
         assertThat(inventoryByClass.keySet()).isEqualTo(sourceTools.keySet());
         assertThat(sourceTools.values())
                 .extracting(SourceTool::toolName)
@@ -164,7 +164,7 @@ class ToolDescriptorInventoryDriftTest {
                 .filter(tool -> !tool.literalToolName())
                 .toList();
 
-        assertThat(tools.stream().filter(SourceTool::literalToolName)).hasSize(505);
+        assertThat(tools.stream().filter(SourceTool::literalToolName)).hasSize(506);
         assertThat(constantNames).hasSize(2);
         assertThat(constantNames).anySatisfy(tool -> {
             assertThat(tool.implementationClass()).isEqualTo(
@@ -210,14 +210,14 @@ class ToolDescriptorInventoryDriftTest {
         // 2026-11-03 strict sweep + organizer rulings: role gates and declared codes per GatedDataToolAiPathPermissionTest.
         assertThat(countOverride(tools, flags -> flags.requiresPermission())).isEqualTo(95);
         assertThat(countOverride(tools, flags -> flags.hasPermission())).isEqualTo(74);
-        assertThat(countOverride(tools, flags -> flags.requiredPermissions())).isEqualTo(196);
+        assertThat(countOverride(tools, flags -> flags.requiredPermissions())).isEqualTo(197);
         // 2026-11-05: canvas_product_process_workflow_config explicitly versions fixed-share preview (v1.1.0).
         assertThat(countOverride(tools, flags -> flags.version())).isEqualTo(27);
         assertThat(countOverride(tools, flags -> flags.domainTags())).isEqualTo(41);
 
         assertThat(countActions(tools)).containsExactlyInAnyOrderEntriesOf(Map.of(
                 // 2026-11-18 v3 复核缺口: +2 READ (my_wage_query / employee_work_location_query), +1 WRITE·MEDIUM (ssop_schedule_plan)
-                ToolExecutor.ActionType.READ, 368L,
+                ToolExecutor.ActionType.READ, 369L,
                 ToolExecutor.ActionType.WRITE, 63L,
                 ToolExecutor.ActionType.UPDATE, 34L,
                 ToolExecutor.ActionType.DELETE, 11L,
@@ -225,7 +225,7 @@ class ToolDescriptorInventoryDriftTest {
                 ToolExecutor.ActionType.GENERATE, 15L,
                 ToolExecutor.ActionType.NOTIFY, 5L));
         assertThat(countRisks(tools)).containsExactlyInAnyOrderEntriesOf(Map.of(
-                ToolExecutor.RiskLevel.LOW, 427L,
+                ToolExecutor.RiskLevel.LOW, 428L,
                 ToolExecutor.RiskLevel.MEDIUM, 72L,
                 ToolExecutor.RiskLevel.HIGH, 8L,
                 ToolExecutor.RiskLevel.CRITICAL, 0L));

@@ -175,12 +175,20 @@ public final class FactoryIntentCatalog {
             return null;
         }
         JsonNode row = INTENTS.get(source.getIntentCode());
-        if (row == null || !RECLASSIFIED.contains(source.getIntentCode()) && !row.path("binding_override").asBoolean()) return source;
+        if (row == null) return source;
+        boolean overrideBinding = RECLASSIFIED.contains(source.getIntentCode()) || row.path("binding_override").asBoolean();
+        boolean overrideDescription = source.getFactoryId() == null && row.path("description_override").asBoolean();
+        if (!overrideBinding && !overrideDescription) return source;
         AIIntentConfig copy = new AIIntentConfig();
         BeanUtils.copyProperties(source, copy);
         if (RECLASSIFIED.contains(source.getIntentCode())) copy.setBusinessType(row.path("business_type").asText("FACTORY"));
         // Null is an explicit Skill binding, not permission to keep a stale legacy Tool.
-        copy.setToolName(row.hasNonNull("tool_name") ? row.path("tool_name").asText() : null);
+        if (overrideBinding) {
+            copy.setToolName(row.hasNonNull("tool_name") ? row.path("tool_name").asText() : null);
+        }
+        if (overrideDescription) {
+            copy.setDescription(row.path("description").asText());
+        }
         // This route can only explain a policy refusal (410), never issue an invoice.
         // A legacy write classification must not ask users to confirm a nonexistent write.
         if ("AUTOMATIC_INVOICING_ONLY".equals(row.path("execution_policy").asText())

@@ -102,7 +102,15 @@ class ReadPageToolResultContractTest {
         ReflectionTestUtils.setField(tool, "objectMapper", MAPPER);
         for (var field : type.getDeclaredFields()) {
             if (field.isAnnotationPresent(Autowired.class)) {
-                ReflectionTestUtils.setField(tool, field.getName(), serviceFixture(field.getType(), fixture));
+                Object dependency = serviceFixture(field.getType(), fixture);
+                if (dependency instanceof com.cretas.aims.security.BusinessRowScope rowScope) {
+                    org.mockito.Mockito.when(rowScope.recordAccessForExecution(
+                                    org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(),
+                                    org.mockito.ArgumentMatchers.any()))
+                            .thenAnswer(call -> new com.cretas.aims.security.BusinessRowScope.RecordAccess(
+                                    List.of(7L), call.getArgument(2), true));
+                }
+                ReflectionTestUtils.setField(tool, field.getName(), dependency);
             }
         }
         return tool;

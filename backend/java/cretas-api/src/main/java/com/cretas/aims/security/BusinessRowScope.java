@@ -45,8 +45,7 @@ public class BusinessRowScope {
         DataScopeContext context = resolver.resolve(actor.id());
         if (context == null || !factoryId.equals(context.getFactoryId()))
             throw new BusinessException(403,"无有效工厂数据身份");
-        List<Long> ids = context.getScope() == DataScope.ALL ? null
-                : List.copyOf(resolver.resolveCreatedByChain(context));
+        List<Long> ids = recordCreatorsForContext(context);
         request.setAttribute(key,new Snapshot(factoryId,ids));
         return ids;
     }
@@ -71,19 +70,40 @@ public class BusinessRowScope {
      * @param userRole role bound next to it; only consulted when no typed actor is on this thread
      */
     public List<Long> creatorIdsForExecution(String factoryId, Long userId, String userRole) {
+        DataScopeContext context = executionContext(factoryId, userId, userRole);
+        return context == null ? null : forContext(context, factoryId, resolver, jdbc);
+    }
+
+    /** Same creator scope as recordCreatorIds, including on a trusted worker without a Servlet request. */
+    public RecordAccess recordAccessForExecution(String factoryId, Long userId, String userRole) {
+        DataScopeContext context = executionContext(factoryId, userId, userRole);
+        return context == null ? new RecordAccess(null, userRole, false)
+                : new RecordAccess(recordCreatorsForContext(context), context.getRoleCode(), true);
+    }
+
+    public record RecordAccess(List<Long> creatorIds, String role, boolean factoryUser) {}
+
+    private List<Long> recordCreatorsForContext(DataScopeContext context) {
+        return context.getScope() == DataScope.ALL ? null : List.copyOf(resolver.resolveCreatedByChain(context));
+    }
+
+    private DataScopeContext executionContext(String factoryId, Long userId, String userRole) {
         if (factoryId == null || factoryId.isBlank() || userId == null || userId <= 0)
             throw new BusinessException(401,"缺少已认证数据访问身份");
         AuthenticatedActor actor = AuthenticatedActor.fromCurrentExecution().orElse(null);
         if (actor != null) {
             if (!actor.id().equals(userId)) throw new BusinessException(403,"执行身份与登录账号不一致，访问已停止");
-            return forActor(actor, factoryId, resolver, jdbc);
+            if (actor.hasFactoryBypass()) return null;
+            if (actor.isPlatformAdmin() || !factoryId.equals(actor.factoryId()))
+                throw new BusinessException(403,"无权访问其他工厂数据");
+            return factoryContext(actor.id(), factoryId, resolver);
         }
         // No typed actor on this thread: a platform admin id may collide with a factory user id, so the
         // bound role must be the stored role of that factory user.
         DataScopeContext context = factoryContext(userId, factoryId, resolver);
         if (userRole == null || userRole.isBlank() || !userRole.equalsIgnoreCase(context.getRoleCode()))
             throw new BusinessException(403,"无有效工厂数据身份");
-        return forContext(context, factoryId, resolver, jdbc);
+        return context;
     }
 
     /**

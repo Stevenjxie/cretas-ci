@@ -16,6 +16,7 @@ import com.cretas.aims.entity.workflow.ApprovalHistory.HistoryAction;
 import com.cretas.aims.dto.inventory.MaterialPriceComparisonDTO;
 import com.cretas.aims.dto.inventory.PurchaseSuggestionResponse;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 
@@ -36,6 +37,10 @@ public interface PurchaseService {
      * @throws com.cretas.aims.exception.ResourceNotFoundException 找不到该订单号
      */
     PurchaseOrder getPurchaseOrderByNumber(String factoryId, String orderNumber);
+
+    PageResponse<PurchaseOrder> searchPurchaseOrdersForChat(String factoryId, PurchaseOrderStatus status,
+                                                         LocalDate from, LocalDate to, List<Long> owners,
+                                                         boolean excludePendingFinanceReview, int page, int size);
 
     PageResponse<PurchaseOrder> getPurchaseOrders(String factoryId, int page, int size);
 

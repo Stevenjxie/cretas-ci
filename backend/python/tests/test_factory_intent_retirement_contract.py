@@ -17,7 +17,7 @@ if str(FINETUNE) not in sys.path:
 def test_reviewed_catalog_counts_and_alias_are_stable():
     cat = catalog.load_catalog()
     # 2026-11-18 v3 复核缺口 +4: CUSTOMER_CREATE / HR_MY_WAGE_QUERY / HR_EMPLOYEE_WORK_LOCATION_QUERY / SSOP_SCHEDULE_PLAN_CREATE
-    assert len(cat["canonical"]) == 278
+    assert len(cat["canonical"]) == 279
     assert {code: cat["canonical"][code]["tool_name"] for code in (
         "PRODUCTION_BATCH_COUNT_QUERY", "PRODUCTION_LINE_OUTPUT_RANK", "PRODUCTION_PLAN_OPEN_LIST",
     )} == {
@@ -36,6 +36,13 @@ def test_packaged_catalog_matches_java_source_snapshot():
     assert catalog.PACKAGED_CATALOG_PATH.read_bytes() == catalog.JAVA_CATALOG_PATH.read_bytes()
 
 
+def test_purchase_order_description_overrides_only_platform_rows():
+    row = {"intent_code": "PURCHASE_ORDER_LIST", "description": "旧描述"}
+    assert catalog.project_reclassified_row(row)["description"] == "旧描述"
+    assert catalog.project_reclassified_row(dict(row, factory_id="F006"))["description"] == "旧描述"
+    assert "orderDate" in catalog.project_reclassified_row(dict(row, factory_id=None))["description"]
+
+
 def test_generated_migration_does_not_accidentally_open_a_flyway_placeholder():
     root = Path(__file__).resolve().parents[3]
     spec = importlib.util.spec_from_file_location(
@@ -46,6 +53,13 @@ def test_generated_migration_does_not_accidentally_open_a_flyway_placeholder():
     assert "${" not in rendered
     assert "$factory_catalog$\n{" in rendered
     assert module.TARGET.read_text(encoding="utf-8") == rendered
+
+
+def test_purchase_period_summary_migration_follows_production_read_views():
+    migrations = catalog.JAVA_CATALOG_PATH.parent.parent / "db" / "flyway"
+    assert [path.name for path in migrations.glob("V*__purchase_order_period_summary_intent.sql")] == [
+        "V20261125_415__purchase_order_period_summary_intent.sql"
+    ]
 
 
 @pytest.mark.parametrize("retained", sorted(catalog.load_catalog()["reclassified"]))

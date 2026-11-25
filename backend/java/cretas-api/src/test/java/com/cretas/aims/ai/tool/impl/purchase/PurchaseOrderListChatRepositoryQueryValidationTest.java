@@ -13,6 +13,9 @@ import com.cretas.aims.entity.inventory.PurchaseOrder;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.repository.inventory.PurchaseOrderRepository;
 import com.cretas.aims.security.PriceSensitiveSerializerModifier;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.security.PriceSensitiveContext;
 import com.cretas.aims.service.ParameterExtractionLearningService;
 import com.cretas.aims.service.PermissionService;
 import com.cretas.aims.service.calibration.CorrectionAgentService;
@@ -25,6 +28,7 @@ import com.cretas.aims.service.inventory.impl.PurchaseServiceImpl;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -85,6 +89,7 @@ class PurchaseOrderListChatRepositoryQueryValidationTest {
 
     @BeforeEach
     void setUp() {
+        PriceSensitiveContext.clear();
         jdbc.execute("SET REFERENTIAL_INTEGRITY FALSE");
         jdbc.update("DELETE FROM purchase_orders");
         int seq = 0;
@@ -101,6 +106,10 @@ class PurchaseOrderListChatRepositoryQueryValidationTest {
                 null, null);
         tool = new PurchaseOrderListTool();
         ReflectionTestUtils.setField(tool, "purchaseService", service);
+        var rowScope = mock(com.cretas.aims.security.BusinessRowScope.class);
+        org.mockito.Mockito.lenient().when(rowScope.recordAccessForExecution(anyString(), any(), any()))
+                .thenAnswer(call -> new com.cretas.aims.security.BusinessRowScope.RecordAccess(null, call.getArgument(2), true));
+        ReflectionTestUtils.setField(tool, "rowScope", rowScope);
         ReflectionTestUtils.setField(tool, "objectMapper", mapper);
 
         ToolRegistry registry = mock(ToolRegistry.class);
@@ -123,8 +132,18 @@ class PurchaseOrderListChatRepositoryQueryValidationTest {
         PermissionService permissions = mock(PermissionService.class);
         when(permissions.hasConfiguredPermission(eq(buyer), anyString(), any())).thenReturn(true);
         when(permissions.hasPermission(eq(buyer), anyString())).thenReturn(true);
+        var advice = new com.cretas.aims.security.PriceFieldResponseAdvice();
+        ReflectionTestUtils.setField(advice, "userRepository", users);
+        ReflectionTestUtils.setField(advice, "permissionService", permissions);
+        ReflectionTestUtils.setField(tool, "priceView", advice);
         ReflectionTestUtils.setField(dispatch, "priceUserRepository", users);
         ReflectionTestUtils.setField(dispatch, "pricePermissionService", permissions);
+        ReflectionTestUtils.setField(dispatch, "toolPriceAdvice", advice);
+    }
+
+    @AfterEach
+    void clearPriceContext() {
+        PriceSensitiveContext.clear();
     }
 
     @Test
@@ -147,7 +166,8 @@ class PurchaseOrderListChatRepositoryQueryValidationTest {
 
     @Test
     void purchasePricesFollowThePermissionConfiguration() throws Exception {
-        assertThat(rows(ask("查询采购单", BUYER))).allSatisfy(r -> assertThat(r.get("totalAmount")).isNotNull());
+        assertThat(rows(ask("查询采购单", BUYER))).isNotEmpty()
+                .allSatisfy(r -> assertThat(r.get("totalAmount")).isNotNull());
         // 阴性对照: 没有采购价权限的角色拿不到金额字段
         assertThat(rows(ask("查询采购单", VIEWER))).isNotEmpty()
                 .allSatisfy(r -> assertThat(r.get("totalAmount")).isNull());
@@ -156,12 +176,16 @@ class PurchaseOrderListChatRepositoryQueryValidationTest {
     private Map<String, Object> ask(String sentence, long userId) throws Exception {
         AIIntentConfig intent = AIIntentConfig.builder().intentCode("PURCHASE_ORDER_LIST").intentCategory("PROCUREMENT")
                 .intentName("采购订单查询").toolName("purchase_order_list").build();
-        IntentExecuteResponse response = dispatch.executeWithTool(tool, F,
-                IntentExecuteRequest.builder().userInput(sentence).build(), intent, userId, "factory_super_admin", null);
-        assertThat(response.getStatus()).as(response.getMessage()).isEqualTo("SUCCESS");
-        @SuppressWarnings("unchecked")
-        Map<String, Object> data = mapper.convertValue(response.getResultData(), Map.class);
-        return data;
+        String role = userId == BUYER ? "procurement_manager" : "viewer";
+        var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, userId, F, role);
+        try (var identity = AuthenticatedActor.trustedAsyncScope(actor)) {
+            IntentExecuteResponse response = dispatch.executeWithTool(tool, F,
+                    IntentExecuteRequest.builder().userInput(sentence).build(), intent, actor.id(), actor.role(), null);
+            assertThat(response.getStatus()).as(response.getMessage()).isEqualTo("SUCCESS");
+            @SuppressWarnings("unchecked")
+            Map<String, Object> data = mapper.convertValue(response.getResultData(), Map.class);
+            return data;
+        }
     }
 
     @SuppressWarnings("unchecked")

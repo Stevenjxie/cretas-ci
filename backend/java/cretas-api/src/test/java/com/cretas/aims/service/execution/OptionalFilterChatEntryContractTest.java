@@ -171,14 +171,20 @@ class OptionalFilterChatEntryContractTest {
     @Test
     void purchaseOrdersByTheStatusSaid() throws Exception {
         PurchaseService purchases = mock(PurchaseService.class);
-        when(purchases.getPurchaseOrdersByStatus(anyString(), any(), anyInt(), anyInt()))
+        when(purchases.searchPurchaseOrdersForChat(anyString(), any(), isNull(), isNull(), isNull(),
+                org.mockito.ArgumentMatchers.anyBoolean(), anyInt(), anyInt()))
                 .thenReturn(PageResponse.of(List.of(), 1, 10, 0L));
         PurchaseOrderListTool tool = withMapper(new PurchaseOrderListTool());
         ReflectionTestUtils.setField(tool, "purchaseService", purchases);
+        var rowScope = mock(com.cretas.aims.security.BusinessRowScope.class);
+        org.mockito.Mockito.lenient().when(rowScope.recordAccessForExecution(anyString(), any(), any()))
+                .thenAnswer(call -> new com.cretas.aims.security.BusinessRowScope.RecordAccess(null, call.getArgument(2), true));
+        ReflectionTestUtils.setField(tool, "rowScope", rowScope);
 
         assertThat(run(tool, "PURCHASE_ORDER_LIST", "收货中的采购订单有哪些", null).getStatus()).isEqualTo("SUCCESS");
 
-        verify(purchases).getPurchaseOrdersByStatus(eq(F), eq(PurchaseOrderStatus.PARTIAL_RECEIVED), anyInt(), anyInt());
+        verify(purchases).searchPurchaseOrdersForChat(eq(F), eq(PurchaseOrderStatus.PARTIAL_RECEIVED),
+                isNull(), isNull(), isNull(), org.mockito.ArgumentMatchers.anyBoolean(), anyInt(), anyInt());
     }
 
     @Test

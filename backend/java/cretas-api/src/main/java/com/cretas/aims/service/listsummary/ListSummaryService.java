@@ -3,6 +3,10 @@ package com.cretas.aims.service.listsummary;
 import com.cretas.aims.dto.listsummary.ListSummaryRequest;
 import com.cretas.aims.dto.listsummary.ListSummaryResponse;
 
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.List;
+
 /**
  * Sprint 2 Track I — U-FOOTER-1.
  * Computes aggregate stats (sum/count/avg) for a single entity list,
@@ -22,4 +26,9 @@ public interface ListSummaryService {
      * @throws IllegalArgumentException if entityType is not supported
      */
     ListSummaryResponse computeSummary(String factoryId, String entityType, ListSummaryRequest request);
+
+    PurchaseOrderTotals summarizePurchaseOrders(String factoryId, LocalDate from, LocalDate to, List<Long> owners,
+                                                 boolean excludePendingFinanceReview, boolean includeAmount);
+
+    record PurchaseOrderTotals(long count, BigDecimal totalAmount) {}
 }

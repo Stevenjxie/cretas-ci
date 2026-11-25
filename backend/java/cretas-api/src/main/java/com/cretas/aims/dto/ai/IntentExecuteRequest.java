@@ -148,4 +148,8 @@ public class IntentExecuteRequest {
      */
     @com.fasterxml.jackson.annotation.JsonIgnore
     private java.util.List<Map<String, Object>> readTurnNotices;
+
+    /** Set only on a replay built from checked server-side pagination metadata. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private boolean serverPaginationReplay;
 }

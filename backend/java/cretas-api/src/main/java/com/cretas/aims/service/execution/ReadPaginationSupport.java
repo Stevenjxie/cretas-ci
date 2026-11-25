@@ -178,6 +178,7 @@ final class ReadPaginationSupport {
                 .context(replayContext)
                 .sessionId(request.getSessionId())
                 .mode(request.getMode())
+                .serverPaginationReplay(true)
                 .build();
         IntentMatchResult match = IntentMatchResult.builder()
                 .bestMatch(intent)

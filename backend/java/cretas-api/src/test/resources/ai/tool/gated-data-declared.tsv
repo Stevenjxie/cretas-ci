@@ -121,6 +121,7 @@ production_line_output_rank	CODES	production:read,production:read_write
 production_plan_create	BASE	-	REQ_ROLES:factory_super_admin,permission_admin
 purchase_order_detail	CODES	finance:read,procurement:read,procurement:read_write,warehouse:read,warehouse:read_write
 purchase_order_list	CODES	procurement:read,procurement:read_write
+purchase_order_period_summary	CODES	procurement:read,procurement:read_write
 purchase_statistics	CODES	procurement:read
 quality_defect_query	CODES	quality:read,quality:read_write
 quality_return_query	CODES	quality:read,quality:read_write

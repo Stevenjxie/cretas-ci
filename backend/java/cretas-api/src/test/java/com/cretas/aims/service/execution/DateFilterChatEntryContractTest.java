@@ -879,24 +879,31 @@ class DateFilterChatEntryContractTest {
                 "发货：已发货", "收款：已部分收款").doesNotContain("已签收", "foreign-order");
     }
 
-    // ------------------------------------------------------------------ 不能按时间筛的工具: 说出来
-
     @Test
-    void aToolThatCannotFilterByTimeSaysSoInsteadOfPretending() throws Exception {
+    void purchaseOrderPeriodReachesTheScopedSearch() throws Exception {
         PurchaseService purchases = mock(PurchaseService.class);
-        when(purchases.getPurchaseOrders(anyString(), anyInt(), anyInt())).thenReturn(PageResponse.of(List.of(), 1, 10, 0L));
+        when(purchases.searchPurchaseOrdersForChat(eq(F), isNull(), eq(lastMonthStart), eq(lastMonthEnd),
+                isNull(), eq(false), anyInt(), anyInt())).thenReturn(PageResponse.of(List.of(), 1, 20, 15L));
+        when(purchases.searchPurchaseOrdersForChat(eq(F), isNull(), isNull(), isNull(),
+                isNull(), eq(false), anyInt(), anyInt())).thenReturn(PageResponse.of(List.of(), 1, 20, 103L));
         PurchaseOrderListTool tool = withMapper(new PurchaseOrderListTool());
         ReflectionTestUtils.setField(tool, "purchaseService", purchases);
+        var rowScope = mock(com.cretas.aims.security.BusinessRowScope.class);
+        org.mockito.Mockito.lenient().when(rowScope.recordAccessForExecution(anyString(), any(), any()))
+                .thenAnswer(call -> new com.cretas.aims.security.BusinessRowScope.RecordAccess(null, call.getArgument(2), true));
+        ReflectionTestUtils.setField(tool, "rowScope", rowScope);
 
         IntentExecuteResponse response = run(tool, "PURCHASE_ORDER_LIST", "PROCUREMENT", "查询上个月的采购订单", true,
                 "factory_super_admin");
         String reply = new ResultFormatterServiceImpl().format(response);
 
-        assertThat(reply).startsWith("注意：这个查询不能按时间筛选").contains(lastMonthStart.toString());
-        // 对照: 不说时间就没有这句提示
+        assertThat(reply).contains("15 单", lastMonthStart.toString(), lastMonthEnd.toString())
+                .doesNotContain("不限时间", "不能按时间筛选");
+        verify(purchases).searchPurchaseOrdersForChat(F, null, lastMonthStart, lastMonthEnd, null, false, 1, 20);
+        // 没指定时间时，同一行权查询仍返回全期单数。
         String plain = new ResultFormatterServiceImpl().format(
                 run(tool, "PURCHASE_ORDER_LIST", "PROCUREMENT", "查询采购订单", true, "factory_super_admin"));
-        assertThat(String.valueOf(plain)).doesNotContain("不能按时间筛选");
+        assertThat(plain).contains("103 单").doesNotContain("不能按时间筛选");
     }
 
     @ParameterizedTest(name = "{0}")

@@ -192,7 +192,7 @@ class ReviewedToolListShapeContractTest {
             case "EquipmentDTO" -> values(o,"id","1","equipmentCode","EQ2180","equipmentName","合成设备",
                 "purchasePrice",AMOUNT,"purchaseDate",DATE,"status","running");
             case "PurchaseOrder" -> values(o,"id","PO-2180","orderNumber","PO-2180","factoryId",FACTORY,"orderDate",DATE,
-                "totalAmount",AMOUNT,"purchasePriceSourceMode","MANUAL",
+                "totalAmount",AMOUNT,"purchasePriceSourceMode","MANUAL","status","COMPLETED",
                 "items",List.of(bean(Class.forName(PREFIX+"entity.inventory.PurchaseOrderItem"))));
             case "PurchaseOrderItem" -> values(o,"id",1,"quantity",17,"unitPrice",AMOUNT,"referencePrice",AMOUNT);
             case "ReturnOrder" -> values(o,"id","RO-2180","returnOrderNumber","RO-2180","factoryId",FACTORY,
@@ -244,6 +244,9 @@ class ReviewedToolListShapeContractTest {
                     new com.cretas.aims.service.entity.FactoryEntityResolver.Candidate("T-2",query,"编码 2",Map.of(),true));
             return new com.cretas.aims.service.entity.FactoryEntityResolver.Resolution(kind,query,rows,List.of(),
                     com.cretas.aims.service.entity.FactoryEntityResolver.SuggestionBasis.NONE);
+        }
+        if (name.equals("recordAccessForExecution")) {
+            return new BusinessRowScope.RecordAccess(List.of(7L), inv.getArgument(2), true);
         }
         if (name.equals("materialReadCatalog")) {
             var kind = com.cretas.aims.service.entity.EntityKind.MATERIAL;
@@ -449,7 +452,15 @@ class ReviewedToolListShapeContractTest {
             int separator = path.lastIndexOf('/');
             ((ObjectNode) allowed.at(path.substring(0, separator))).putNull(path.substring(separator + 1));
         }
-        assertThat(restricted).as("only annotated fields may differ for %s", label).isEqualTo(allowed);
+        if ("purchase_order_list".equals(tool.getToolName())) {
+            for (JsonNode row : allowed.at("/data/content")) {
+                ((ObjectNode) row).retain("id", "orderNumber", "supplierId", "supplierName", "orderDate", "status", "items");
+                for (JsonNode item : row.path("items")) {
+                    ((ObjectNode) item).retain("id", "materialTypeId", "quantity", "unit", "receivedQuantity", "quantityToPriceFactor");
+                }
+            }
+        }
+        assertThat(restricted).as("expected restricted shape for %s", label).isEqualTo(allowed);
     }
 
     private static void normalizeGeneratedTime(JsonNode node) {

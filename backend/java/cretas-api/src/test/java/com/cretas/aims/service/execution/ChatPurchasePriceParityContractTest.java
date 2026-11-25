@@ -59,6 +59,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -132,11 +133,17 @@ class ChatPurchasePriceParityContractTest {
         ReflectionTestUtils.setField(advice, "userRepository", users);
 
         PurchaseService purchases = mock(PurchaseService.class);
-        when(purchases.getPurchaseOrders(anyString(), anyInt(), anyInt()))
+        when(purchases.searchPurchaseOrdersForChat(anyString(), isNull(), isNull(), isNull(), isNull(),
+                org.mockito.ArgumentMatchers.anyBoolean(), anyInt(), anyInt()))
                 .thenAnswer(inv -> PageResponse.of(List.of(order()), 1, 10, 1L));
         tool = new PurchaseOrderListTool();
         ReflectionTestUtils.setField(tool, "purchaseService", purchases);
+        var rowScope = mock(com.cretas.aims.security.BusinessRowScope.class);
+        org.mockito.Mockito.lenient().when(rowScope.recordAccessForExecution(anyString(), any(), any()))
+                .thenAnswer(call -> new com.cretas.aims.security.BusinessRowScope.RecordAccess(null, call.getArgument(2), true));
+        ReflectionTestUtils.setField(tool, "rowScope", rowScope);
         ReflectionTestUtils.setField(tool, "objectMapper", mapper);
+        ReflectionTestUtils.setField(tool, "priceView", advice);
 
         ToolRegistry registry = mock(ToolRegistry.class);
         when(registry.isToolEnabledForFactory(anyString(), anyString())).thenReturn(true);
@@ -149,6 +156,7 @@ class ChatPurchasePriceParityContractTest {
         ReflectionTestUtils.setField(dispatch, "toolRbacEnforcer", rbac);
         ReflectionTestUtils.setField(dispatch, "writeGuardService", new WriteGuardService());
         ReflectionTestUtils.setField(dispatch, "priceUserRepository", users);
+        ReflectionTestUtils.setField(dispatch, "toolPriceAdvice", advice);
         ReflectionTestUtils.setField(dispatch, "pricePermissionService", permissions);
     }
 
@@ -203,8 +211,7 @@ class ChatPurchasePriceParityContractTest {
 
     private Boolean chatSeesTotalAmount(String role) throws Exception {
         JsonNode amount = chatPo(role).at("/totalAmount");
-        assertThat(amount.isMissingNode()).as("chat payload has the field").isFalse();
-        return !amount.isNull();
+        return !amount.isMissingNode() && !amount.isNull();
     }
 
     private JsonNode restPo(String role) throws Exception {
@@ -217,12 +224,16 @@ class ChatPurchasePriceParityContractTest {
     }
 
     private JsonNode chatPo(String role) throws Exception {
-        try {
+        var actor = new com.cretas.aims.security.AuthenticatedActor(
+                com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER, idOf.get(role), F, role);
+        try (var identity = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(actor);
+             var userId = com.cretas.aims.utils.SecurityUtils.trustedUserIdScope(actor.id())) {
             AIIntentConfig intent = AIIntentConfig.builder().intentCode("PURCHASE_ORDER_LIST")
                     .intentCategory("PROCUREMENT").intentName("采购订单查询").toolName("purchase_order_list").build();
             IntentExecuteResponse response = dispatch.executeWithTool(tool, F,
                     IntentExecuteRequest.builder().userInput("查询采购单").build(), intent, idOf.get(role), role, null);
             assertThat(response.getStatus()).as(response.getMessage()).isEqualTo("SUCCESS");
+            response = ToolReadPriceGuard.beforeSend(response, value -> {});
             return writeThroughAdvice(ApiResponse.success(response), role).at("/data/resultData/content/0");
         } finally {
             PriceSensitiveContext.clear();

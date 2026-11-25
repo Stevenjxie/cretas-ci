@@ -57,6 +57,17 @@ class ToolCallRedundancyServiceTest {
     }
 
     @Test
+    void purchaseReadsNeverReplayRowsOrAmountsFromAnEarlierScope() {
+        var parameters = Map.<String, Object>of("factoryId", TEST_FACTORY_ID, "userId", 15L);
+        for (String tool : java.util.List.of("purchase_order_list", "purchase_order_period_summary")) {
+            assertFalse(redundancyService.isRedundant(TEST_SESSION_ID, tool, parameters));
+            assertTrue(redundancyService.getCachedResult(TEST_SESSION_ID, tool, parameters).isEmpty());
+            redundancyService.cacheResult(TEST_SESSION_ID, tool, parameters, "{\"success\":true}", 42L);
+        }
+        verifyNoInteractions(toolCallCacheRepository, toolCallRecordRepository);
+    }
+
+    @Test
     @DisplayName("参数哈希计算 - 相同参数应生成相同哈希")
     void computeParametersHash_SameParameters_ShouldReturnSameHash() {
         Map<String, Object> params1 = new HashMap<>();
