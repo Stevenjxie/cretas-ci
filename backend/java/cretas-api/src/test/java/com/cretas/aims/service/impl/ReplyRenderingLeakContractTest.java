@@ -1,5 +1,6 @@
 package com.cretas.aims.service.impl;
 
+import com.cretas.aims.security.ArApAccessFixture;
 import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.impl.foodsafety.BatchFullTraceTool;
 import com.cretas.aims.ai.tool.impl.workdesk.AccountsReceivableAgingTool;
@@ -59,7 +60,7 @@ class ReplyRenderingLeakContractTest {
         when(scope.creators("F1")).thenReturn(null);
         ReflectionTestUtils.setField(arTool, "customerRepository", customers);
         ReflectionTestUtils.setField(arTool, "arApService", arAp);
-        ReflectionTestUtils.setField(arTool, "financeRowScopeQuery", scope);
+        ArApAccessFixture.use(arTool, scope::creators);
         ReflectionTestUtils.setField(arTool, "priceView", view);
         ReflectionTestUtils.setField(arTool, "objectMapper", mapper);
     }

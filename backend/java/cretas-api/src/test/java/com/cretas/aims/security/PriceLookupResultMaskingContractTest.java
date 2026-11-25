@@ -42,6 +42,8 @@ class PriceLookupResultMaskingContractTest {
     void setup() {
         MockHttpServletRequest http = new MockHttpServletRequest();
         http.setAttribute("userId", 10L);
+        http.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE,
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 10L, "F006", null));
         serverRequest = new ServletServerHttpRequest(http);
         PriceSensitiveContext.clear();
     }
@@ -53,7 +55,9 @@ class PriceLookupResultMaskingContractTest {
 
     private void asUser(boolean canViewPrice) {
         User user = new User();
+        user.setFactoryId("F006");
         user.setId(10L);
+        lenient().when(userRepository.findByIdAndFactoryId(10L, "F006")).thenReturn(Optional.of(user));
         lenient().when(userRepository.findById(10L)).thenReturn(Optional.of(user));
         lenient().when(permissionService.hasPermission(eq(user), eq(PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION)))
                 .thenReturn(canViewPrice);

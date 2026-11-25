@@ -1,5 +1,7 @@
 package com.cretas.aims.service.execution;
 
+import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.dto.ai.IntentExecuteResponse;
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.entity.User;
@@ -88,6 +90,7 @@ class ChatReplyPriceTextContractTest {
             u.setRoleCode(role);
             u.setIsActive(true);
             when(users.findById(id)).thenReturn(Optional.of(u));
+            org.mockito.Mockito.lenient().when(users.findByIdAndFactoryId(id, F)).thenReturn(Optional.of(u));
         });
 
         advice = new PriceFieldResponseAdvice();
@@ -237,6 +240,7 @@ class ChatReplyPriceTextContractTest {
     private JsonNode restFields(long userId) throws Exception {
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setAttribute("userId", userId);
+        request.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, userId, F, null));
         Object body = advice.beforeBodyWrite(ApiResponse.success(financeReport()), null,
                 MediaType.APPLICATION_JSON, null, new ServletServerHttpRequest(request), null);
         return json.valueToTree(body).at("/data/resultData/data");

@@ -1,5 +1,6 @@
 package com.cretas.aims.service.execution;
 
+import com.cretas.aims.security.ArApAccessFixture;
 import com.cretas.aims.ai.capability.FactoryBusinessTypeResolver;
 import com.cretas.aims.ai.capability.FactoryCapabilityPackSelector;
 import com.cretas.aims.ai.client.F006BossQuestionClient;
@@ -199,10 +200,10 @@ class FinanceOverdueReceivableEntryContractTest {
         CustomerRepository customers = mock(CustomerRepository.class);
         ArApServiceImpl arAp = new ArApServiceImpl(transactions, customers, mock(SupplierRepository.class));
         FinanceRowScopeQuery scope = mock(FinanceRowScopeQuery.class);
-        ReflectionTestUtils.setField(arAp, "financeRowScopeQuery", scope);
+        ArApAccessFixture.use(arAp, scope::creators);
         ReflectionTestUtils.setField(tool, "arApService", arAp);
         ReflectionTestUtils.setField(tool, "customerRepository", customers);
-        ReflectionTestUtils.setField(tool, "financeRowScopeQuery", scope);
+        ArApAccessFixture.use(tool, scope::creators);
         ReflectionTestUtils.setField(tool, "priceView", h.priceView);
         ReflectionTestUtils.setField(tool, "objectMapper", new ObjectMapper());
         when(h.priceView.showsKey(any(), any())).thenReturn(true);

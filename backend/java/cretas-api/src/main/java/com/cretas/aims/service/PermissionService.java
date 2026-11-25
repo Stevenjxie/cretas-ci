@@ -18,6 +18,10 @@ import java.util.Set;
  * @since 2025-12-27
  */
 public interface PermissionService {
+    /** Current financial read authority for protected ledger projections. */
+    default boolean hasFreshFinanceRead(User user) {
+        return false;
+    }
 
     /**
      * 「只读本人工资」权限码 (2026-08-25, RN「我的工资」屏)。

@@ -1,5 +1,6 @@
 package com.cretas.aims.ai.tool;
 
+import com.cretas.aims.security.ArApAccessFixture;
 import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.impl.workdesk.AccountsReceivableAgingTool;
 import com.cretas.aims.entity.Customer;
@@ -53,7 +54,7 @@ class AccountsReceivableCollectFirstContractTest {
         when(scope.creators("F1")).thenReturn(null);
         ReflectionTestUtils.setField(tool, "customerRepository", customers);
         ReflectionTestUtils.setField(tool, "arApService", arAp);
-        ReflectionTestUtils.setField(tool, "financeRowScopeQuery", scope);
+        ArApAccessFixture.use(tool, scope::creators);
         ReflectionTestUtils.setField(tool, "priceView", view);
         ReflectionTestUtils.setField(tool, "objectMapper", mapper);
         when(customers.findCustomersWithOutstandingBalance("F1")).thenReturn(List.of(

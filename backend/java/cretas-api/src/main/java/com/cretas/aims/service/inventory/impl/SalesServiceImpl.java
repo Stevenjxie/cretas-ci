@@ -244,9 +244,8 @@ public class SalesServiceImpl implements SalesService {
             problem = unverified;
             hint = "请稍后重试, 或联系有信用特批权限的人确认";
         } else if (st.isExceeds()) {
-            problem = "本单金额 " + requested + " 超过客户 " + customer.getName()
-                    + " 可用信用额度 " + st.getAvailable();
-            hint = st.getSuggestedAction();
+            problem = "本单超过客户 " + customer.getName() + " 的可用信用额度";
+            hint = "请联系有信用特批权限的人确认";
         } else {
             return null;
         }

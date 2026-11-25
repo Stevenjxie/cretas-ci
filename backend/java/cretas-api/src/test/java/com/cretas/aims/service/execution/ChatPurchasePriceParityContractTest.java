@@ -1,5 +1,7 @@
 package com.cretas.aims.service.execution;
 
+import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.ai.client.DashScopeClient;
 import com.cretas.aims.ai.tool.ToolRbacEnforcer;
 import com.cretas.aims.ai.tool.ToolRegistry;
@@ -121,6 +123,7 @@ class ChatPurchasePriceParityContractTest {
             u.setRoleCode(role);
             u.setIsActive(true);
             when(users.findById(id)).thenReturn(Optional.of(u));
+            org.mockito.Mockito.lenient().when(users.findByIdAndFactoryId(id, F)).thenReturn(Optional.of(u));
             idOf.put(role, id);
         }
 
@@ -229,6 +232,7 @@ class ChatPurchasePriceParityContractTest {
     private JsonNode writeThroughAdvice(Object body, String role) throws Exception {
         MockHttpServletRequest req = new MockHttpServletRequest();
         req.setAttribute("userId", idOf.get(role));
+        req.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, idOf.get(role), F, null));
         Object stripped = advice.beforeBodyWrite(body, null, MediaType.APPLICATION_JSON, null,
                 new ServletServerHttpRequest(req), new ServletServerHttpResponse(new MockHttpServletResponse()));
         return mapper.readTree(mapper.writeValueAsString(stripped));

@@ -1,5 +1,7 @@
 package com.cretas.aims.service.finance;
 
+import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.config.PriceSensitiveJacksonConfig;
 import com.cretas.aims.controller.CanvasFactoryConfigController;
 import com.cretas.aims.controller.FactorySettingsController;
@@ -535,6 +537,7 @@ class ShippedGrossProfitPostgresContractTest {
         PriceSensitiveContext.clear();
         var users = mock(UserRepository.class);
         when(users.findById(actor.getId())).thenReturn(Optional.of(actor));
+        org.mockito.Mockito.lenient().when(users.findByIdAndFactoryId(actor.getId(), actor.getFactoryId())).thenReturn(Optional.of(actor));
         var permissions = mock(PermissionService.class);
         when(permissions.hasConfiguredPermission(eq(actor), eq("finance:read"), anySet())).thenReturn(allowed);
         when(permissions.hasPermission(actor, PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION)).thenReturn(true);
@@ -548,6 +551,7 @@ class ShippedGrossProfitPostgresContractTest {
                 .setMessageConverters(new MappingJackson2HttpMessageConverter(mapper)).build()
                 .perform(get("/api/mobile/{factoryId}/finance/report/shipped-gross-profit", F)
                         .requestAttr("userId", actor.getId())
+                                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, actor.getId(), actor.getFactoryId(), null))
                         .param("periodStart", START.toString()).param("periodEnd", END.toString()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.success").value(true));
     }

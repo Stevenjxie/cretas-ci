@@ -1,5 +1,7 @@
 package com.cretas.aims.controller;
 
+import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.entity.Factory;
 import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.User;
@@ -70,7 +72,8 @@ class WarehouseFinishedGoodsPriceContractTest {
             boolean canViewPrice, String price, String cost) throws Exception {
         User actor = new User();
         actor.setId(10L);
-        when(userRepository.findById(10L)).thenReturn(Optional.of(actor));
+        org.mockito.Mockito.lenient().when(userRepository.findById(10L)).thenReturn(Optional.of(actor));
+        org.mockito.Mockito.lenient().when(userRepository.findByIdAndFactoryId(10L, "F006")).thenReturn(Optional.of(actor));
         when(permissionService.hasPermission(actor, PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION))
                 .thenReturn(canViewPrice);
         when(permissionService.hasPermission(actor, PriceFieldResponseAdvice.FINANCE_READ_PERMISSION))
@@ -102,7 +105,8 @@ class WarehouseFinishedGoodsPriceContractTest {
         when(finishedGoodsBatchRepository.findByFactoryIdAndWarehouseId("F006", "W-1"))
                 .thenReturn(List.of(source));
         var result = mvc.perform(get("/api/mobile/F006/inventory/by-warehouse")
-                        .param("warehouseId", "W-1").requestAttr("userId", 10L))
+                        .param("warehouseId", "W-1").requestAttr("userId", 10L)
+                                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 10L, "F006", null)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.factoryId").value("F006"))
                 .andExpect(jsonPath("$.data.productCount").value(1))

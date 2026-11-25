@@ -10,6 +10,7 @@ import { getCurrentFactoryId } from '../../utils/factoryIdHelper';
 // ========== 类型定义 ==========
 
 export interface FinanceOverview {
+  arApAmountNotice?: string;
   totalReceivable: number | null;
   totalPayable: number | null;
   receivableCount: number | null;
@@ -72,8 +73,6 @@ export interface StatementData {
 }
 
 export interface CreditCheckResult {
-  customerId: string;
-  requestedAmount: number;
   withinCreditLimit: boolean;
 }
 
@@ -228,7 +227,7 @@ class FinanceApiClient {
   async getAging(
     counterpartyType: CounterpartyType,
     factoryId?: string
-  ): Promise<{ success: boolean; data: AgingData[] }> {
+  ): Promise<{ success: boolean; code?: number; data: AgingData[] }> {
     return apiClient.get(this.getPath(factoryId) + '/aging', {
       params: { counterpartyType },
     });

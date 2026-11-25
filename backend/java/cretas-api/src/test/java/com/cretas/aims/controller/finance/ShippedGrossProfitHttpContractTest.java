@@ -1,5 +1,7 @@
 package com.cretas.aims.controller.finance;
 
+import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.config.PriceSensitiveJacksonConfig;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.exception.BusinessException;
@@ -103,7 +105,8 @@ class ShippedGrossProfitHttpContractTest {
         UserRepository users = mock(UserRepository.class);
         User actor = new User();
         actor.setId(9L);
-        when(users.findById(9L)).thenReturn(Optional.of(actor));
+        org.mockito.Mockito.lenient().when(users.findById(9L)).thenReturn(Optional.of(actor));
+        org.mockito.Mockito.lenient().when(users.findByIdAndFactoryId(9L, F)).thenReturn(Optional.of(actor));
         when(permissions.hasConfiguredPermission(eq(actor), eq("finance:read"), anySet())).thenReturn(financeReadConfigured);
         // 固定名单的 procurement:price:view 给 true: 证明金额是否可见只取决于财务读配置, 不是固定角色名单。
         when(permissions.hasPermission(actor, PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION)).thenReturn(true);
@@ -120,6 +123,7 @@ class ShippedGrossProfitHttpContractTest {
 
     ResultActions call(boolean financeReadConfigured) throws Exception {
         return mvc(financeReadConfigured).perform(get(URL).requestAttr("userId", 9L)
+                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 9L, F, null))
                         .param("periodStart", START.toString()).param("periodEnd", END.toString()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.success").value(true));
     }

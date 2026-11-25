@@ -104,6 +104,8 @@ export interface FactoryFinanceLike {
   accountsReceivable?: Num;
   accountsPayable?: Num;
   customerPrepayments?: Num;
+  /** Localized denial from the report API. */
+  arApAmountNotice?: string;
   /** 挂账单据条数 / 有无挂账单据 (后端与「财务管理 → 应收应付」同一份实现) */
   arApLedgerEntryCount?: Num;
   hasArApLedgerEntries?: boolean | null;
@@ -119,6 +121,9 @@ export const NO_ARAP_LEDGER_TEXT = '本厂尚未生成挂账单据（应收按�
 
 export function factoryFinanceOverview(f: FactoryFinanceLike | null | undefined): OverviewBlock {
   const bullets: string[] = [];
+  const scope = '按挂账单据统计，与「财务管理 → 应收应付」同一口径，截至今天；收入、成本、利润以下方「财务」看板为准';
+  const unavailable = ['营业收入', '营业成本', '毛利', '毛利率', '净利润'];
+  if (f?.arApAmountNotice) return block(bullets, f.arApAmountNotice, '', unavailable);
   const noLedger = f?.hasArApLedgerEntries === false;
   if (f && !noLedger) {
     if (has(f.accountsReceivable)) bullets.push(`应收账款余额 ${fmtWan(f.accountsReceivable)}`);
@@ -130,8 +135,8 @@ export function factoryFinanceOverview(f: FactoryFinanceLike | null | undefined)
   return block(
     bullets,
     noLedger ? NO_ARAP_LEDGER_TEXT : '业务系统里还没有应收、应付或预收记录',
-    '按挂账单据统计，与「财务管理 → 应收应付」同一口径，截至今天；收入、成本、利润以下方「财务」看板为准',
-    ['营业收入', '营业成本', '毛利', '毛利率', '净利润'],
+    scope,
+    unavailable,
   );
 }
 

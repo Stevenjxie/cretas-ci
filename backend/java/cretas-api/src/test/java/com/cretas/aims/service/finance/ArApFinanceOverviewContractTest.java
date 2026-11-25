@@ -89,7 +89,6 @@ class ArApFinanceOverviewContractTest {
         var service = new ArApServiceImpl(transactions, customers, suppliers);
         ReflectionTestUtils.setField(service, "financeRowScopeQuery", rowScope);
         when(rowScope.creators(FACTORY)).thenReturn(null);
-        when(rowScope.recordCreators(FACTORY)).thenReturn(List.of());
         when(transactions.sumReceivables(FACTORY)).thenReturn(new BigDecimal("525.00"));
         when(transactions.sumPayables(FACTORY)).thenReturn(new BigDecimal("1370.00"));
 
@@ -98,9 +97,10 @@ class ArApFinanceOverviewContractTest {
         assertEquals(new BigDecimal("525.00"), shared.get("totalReceivable"));
         verify(rowScope).creators(FACTORY);
 
-        Map<String, Object> records = service.getFinanceRecordOverview(FACTORY);
+        var restricted = new com.cretas.aims.security.ArApAmountAccess.Decision(
+                FACTORY, null, com.cretas.aims.security.ArApAmountAccess.Scope.OWNERS, List.of());
+        Map<String, Object> records = service.getFinanceRecordOverview(FACTORY, restricted);
         assertEquals(true, records.get("scopeApplied"));
         assertEquals(BigDecimal.ZERO, records.get("totalReceivable"));
-        verify(rowScope).recordCreators(FACTORY);
     }
 }

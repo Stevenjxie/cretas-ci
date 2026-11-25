@@ -1,5 +1,7 @@
 package com.cretas.aims.controller.finance;
 
+import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.ai.tool.impl.workdesk.BalanceSheetQueryTool;
@@ -639,6 +641,7 @@ class StatementAmountAccessContractTest {
         user.setRoleCode(role);
         user.setIsActive(true);
         when(users.findById(id)).thenReturn(Optional.of(user));
+        org.mockito.Mockito.lenient().when(users.findByIdAndFactoryId(id, FACTORY)).thenReturn(Optional.of(user));
         actors.put(role, user);
         tokens.put(role, jwt.generateToken(id, FACTORY, role, role, user.getPasswordHash()));
     }

@@ -6,9 +6,14 @@ import com.cretas.aims.entity.enums.CounterpartyType;
 import com.cretas.aims.entity.finance.ArApTransaction;
 import com.cretas.aims.repository.CustomerRepository;
 import com.cretas.aims.repository.SupplierRepository;
+import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.repository.finance.ArApTransactionRepository;
 import com.cretas.aims.service.finance.ArApService;
 import com.cretas.aims.service.finance.impl.ArApServiceImpl;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.security.PriceVisibility;
+import com.cretas.aims.service.report.ArApReportProjection;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -79,7 +84,10 @@ class FinanceReportArApSameSourceJpaContractTest {
             else args[i] = mock(types[i]);
         }
         reports = (ProductionReportServiceImpl) ctor.newInstance(args);
-        ReflectionTestUtils.setField(reports, "arApService", arApService);
+        var amountAccess = mock(com.cretas.aims.security.ArApAmountAccess.class);
+        when(amountAccess.current(FACTORY)).thenReturn(new com.cretas.aims.security.ArApAmountAccess.Decision(
+                FACTORY, null, com.cretas.aims.security.ArApAmountAccess.Scope.FACTORY, java.util.List.of()));
+        ReflectionTestUtils.setField(reports, "arApReportProjection", new ArApReportProjection(amountAccess, arApService));
     }
 
     @Test
@@ -92,7 +100,7 @@ class FinanceReportArApSameSourceJpaContractTest {
         save(OTHER_FACTORY, ArApTransactionType.AP_INVOICE, CounterpartyType.SUPPLIER, "S9", "77777.00", false);
 
         Map<String, Object> arApPage = arApService.getFinanceOverview(FACTORY);
-        Map<String, Object> analysisPage = reports.getFinanceReport(FACTORY, LocalDate.of(2020, 1, 1), LocalDate.now());
+        Map<String, Object> analysisPage = analysisReport();
 
         assertThat((BigDecimal) arApPage.get("totalReceivable")).isEqualByComparingTo("0");
         assertThat((BigDecimal) arApPage.get("totalPayable")).isEqualByComparingTo("0");
@@ -125,7 +133,7 @@ class FinanceReportArApSameSourceJpaContractTest {
         save(OTHER_FACTORY, ArApTransactionType.AP_INVOICE, CounterpartyType.SUPPLIER, "S9", "77777.00", false);
 
         Map<String, Object> arApPage = arApService.getFinanceOverview(FACTORY);
-        Map<String, Object> analysisPage = reports.getFinanceReport(FACTORY, LocalDate.of(2020, 1, 1), LocalDate.now());
+        Map<String, Object> analysisPage = analysisReport();
 
         assertThat((BigDecimal) arApPage.get("totalReceivable")).isEqualByComparingTo("550.00");
         assertThat((BigDecimal) arApPage.get("totalPayable")).isEqualByComparingTo("800.00");
@@ -141,6 +149,13 @@ class FinanceReportArApSameSourceJpaContractTest {
                 .isEqualByComparingTo((BigDecimal) arApPage.get("customerPrepayments"));
         assertThat(analysisPage.get("arApLedgerEntryCount")).isEqualTo(4L);
         assertThat(analysisPage).doesNotContainKey("arApNote");
+    }
+
+    private Map<String, Object> analysisReport() {
+        var actor = new AuthenticatedActor(AuthenticatedActorType.PLATFORM_ADMIN, 1L, null, "platform_admin");
+        try (var scope = AuthenticatedActor.trustedAsyncScope(actor)) {
+            return reports.getFinanceReport(FACTORY, LocalDate.of(2020, 1, 1), LocalDate.now());
+        }
     }
 
     private void save(String factoryId, ArApTransactionType type, CounterpartyType cpType, String cpId,

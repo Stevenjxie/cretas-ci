@@ -549,7 +549,6 @@ public class IntentExecutionOrchestrator {
             applyFormattedTextFallback(factoryId, result, priceMasked);
             applyAiModeStamp(result, intent, toolName);
         };
-        prepare.accept(response);
         response = ToolReadPriceGuard.beforeSend(response, prepare);
 
         // X1 Part B 修复:短路 / 显式意图路径也持久化对话记忆,供下一轮续接继承。

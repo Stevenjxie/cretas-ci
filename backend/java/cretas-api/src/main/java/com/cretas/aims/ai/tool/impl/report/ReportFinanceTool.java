@@ -118,6 +118,9 @@ public class ReportFinanceTool extends AbstractBusinessTool {
         result.put("endDate", endDate.format(DateTimeFormatter.ISO_DATE));
         result.put("generatedAt", LocalDate.now().format(DateTimeFormatter.ISO_DATE));
         result.put("data", financeData);
+        if (financeData.containsKey(com.cretas.aims.service.report.ArApReportProjection.NOTICE)) {
+            result.put("message", financeData.get(com.cretas.aims.service.report.ArApReportProjection.NOTICE));
+        }
 
         // 添加查询条件摘要
         Map<String, Object> queryConditions = new HashMap<>();

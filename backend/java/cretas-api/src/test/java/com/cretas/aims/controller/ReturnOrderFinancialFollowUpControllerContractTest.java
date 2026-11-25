@@ -1,5 +1,7 @@
 package com.cretas.aims.controller;
 
+import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.controller.inventory.ReturnOrderFinancialFollowUpController;
 import com.cretas.aims.dto.inventory.ReturnFinancialFollowUpDTO;
 import com.cretas.aims.entity.finance.ArApTransaction;
@@ -76,7 +78,8 @@ class ReturnOrderFinancialFollowUpControllerContractTest {
     @ParameterizedTest @ValueSource(booleans = {false, true})
     void nestedLedgerUsesExistingPriceMaskingWithoutMutatingTheManagedEntity(boolean allowed) throws Exception {
         var permissions = mock(PermissionService.class); var users = mock(UserRepository.class);
-        var actor = new User(); actor.setId(9L); when(users.findById(9L)).thenReturn(Optional.of(actor));
+        var actor = new User(); actor.setId(9L); org.mockito.Mockito.lenient().when(users.findById(9L)).thenReturn(Optional.of(actor));
+        when(users.findByIdAndFactoryId(9L, "A")).thenReturn(Optional.of(actor));
         when(permissions.hasPermission(actor, PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION)).thenReturn(allowed);
         var advice = new PriceFieldResponseAdvice();
         org.springframework.test.util.ReflectionTestUtils.setField(advice, "permissionService", permissions);
@@ -89,7 +92,8 @@ class ReturnOrderFinancialFollowUpControllerContractTest {
         row.setBalanceAfter(new BigDecimal("540")); row.setSettledAmount(BigDecimal.TEN); row.setOutstandingAmount(BigDecimal.ONE);
         when(service.get("A", "return-a")).thenReturn(ReturnFinancialFollowUpDTO.builder().returnOrderId("return-a")
                 .returnNumber("RT-A").status("PENDING").adjustments(List.of(row)).build());
-        var result = mvc.perform(get("/api/mobile/A/return-orders/return-a/financial-follow-up").requestAttr("userId", 9L))
+        var result = mvc.perform(get("/api/mobile/A/return-orders/return-a/financial-follow-up").requestAttr("userId", 9L)
+                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 9L, "A", null)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.adjustments[0].id").value("AR-A"))
                 .andExpect(jsonPath("$.data.status").value("PENDING"));
         for (var entry : java.util.Map.of("amount", -150, "balanceAfter", 540, "settledAmount", 10, "outstandingAmount", 1).entrySet()) {

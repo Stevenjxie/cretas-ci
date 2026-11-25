@@ -153,7 +153,12 @@ public class DataScopeResolver {
      * "查询本身失败"(表/列缺失、连接异常等) fail-closed 到 {@link DataScope#SELF}, 见类注释.
      */
     private DataScope resolveScopeForRole(String roleCode) {
+        return resolveLegacyScope(roleCode, false);
+    }
+
+    private DataScope resolveLegacyScope(String roleCode, boolean strict) {
         if (roleCode == null || roleCode.isEmpty()) {
+            if (strict) throw new IllegalStateException("Ledger role scope is missing");
             return DataScope.ALL;
         }
 
@@ -162,10 +167,14 @@ public class DataScopeResolver {
             Optional<RoleDefinition> roleDefOpt = roleDefinitionRepository.findByRoleCode(roleCode);
             if (roleDefOpt.isPresent()) {
                 String dbValue = roleDefOpt.get().getDataScope();
+                if (strict && (dbValue == null || dbValue.isBlank())) {
+                    throw new IllegalStateException("Configured ledger role scope is missing");
+                }
                 if (dbValue != null && !dbValue.isEmpty()) {
                     try {
                         return DataScope.valueOf(dbValue);
                     } catch (IllegalArgumentException ex) {
+                        if (strict) throw ex;
                         log.warn("DataScopeResolver: role_definitions has invalid data_scope='{}' for role={}, fallback to default",
                                 dbValue, roleCode);
                     }
@@ -175,6 +184,7 @@ public class DataScopeResolver {
                 log.debug("DataScopeResolver: role {} not in role_definitions, use hard default", roleCode);
             }
         } catch (Exception ex) {
+            if (strict) throw new IllegalStateException("Cannot read ledger role scope", ex);
             // 查询本身失败 (表/列不存在、连接异常等) → fail-closed: 恒为最窄的 SELF,
             // 不再走按角色区分的硬默认 (2026-09-04 订正, 见类注释).
             warnThrottled(roleCode, "SQL error resolving role " + roleCode + ", fail-closed to SELF: " + ex.getMessage());
@@ -219,12 +229,20 @@ public class DataScopeResolver {
 
     /** Factory-specific override takes precedence over the legacy role definition. */
     public DataScope resolveScopeForRole(String factoryId, String roleCode) {
-        if (jdbcTemplate == null) return resolveScopeForRole(roleCode);
+        return resolveFactoryScope(factoryId, roleCode, false);
+    }
+
+    private DataScope resolveFactoryScope(String factoryId, String roleCode, boolean strict) {
+        if (jdbcTemplate == null) {
+            if (strict) throw new IllegalStateException("Ledger scope repository unavailable");
+            return resolveScopeForRole(roleCode);
+        }
         if ("factory_super_admin".equals(roleCode) || "platform_admin".equals(roleCode)) return DataScope.ALL;
         try {
             String configured = jdbcTemplate.queryForObject(
                     "SELECT data_scope FROM factory_role_data_scopes WHERE factory_id=? AND role_code=?",
                     String.class, factoryId, roleCode);
+            if (strict && configured == null) throw new IllegalStateException("Configured factory ledger scope is missing");
             if (configured != null) {
                 DataScope result = DataScope.valueOf(configured);
                 if (result == DataScope.CUSTOM) throw new IllegalArgumentException("unsupported scope");
@@ -235,9 +253,32 @@ public class DataScopeResolver {
         } catch (RuntimeException ex) {
             throw new com.cretas.aims.exception.BusinessException(503, "无法读取工厂数据范围，访问已停止");
         }
-        DataScope legacy = resolveScopeForRole(roleCode);
+        DataScope legacy = resolveLegacyScope(roleCode, strict);
         if (legacy == DataScope.CUSTOM) throw new com.cretas.aims.exception.BusinessException(503, "尚未支持自定义数据范围，访问已停止");
         return legacy;
+    }
+
+    DataScopeContext resolveForLedger(User user) {
+        return DataScopeContext.builder().userId(user.getId()).factoryId(user.getFactoryId())
+                .roleCode(user.getRoleCode()).department(user.getDepartment()).column("created_by")
+                .scope(resolveFactoryScope(user.getFactoryId(), user.getRoleCode(), true)).build();
+    }
+
+    List<Long> resolveLedgerOwners(DataScopeContext context) {
+        return switch (context.getScope()) {
+            case SELF -> List.of(context.getUserId());
+            case SELF_AND_BELOW -> resolveSelfAndBelowChain(context.getFactoryId(), context.getUserId(), true);
+            case DEPT_AND_BELOW -> {
+                if (context.getDepartment() == null || context.getDepartment().isBlank()) {
+                    throw new IllegalStateException("Ledger department scope unavailable");
+                }
+                var owners = new ArrayList<>(userRepository.findUserIdsByDepartment(
+                        context.getFactoryId(), context.getDepartment()));
+                if (!owners.contains(context.getUserId())) owners.add(context.getUserId());
+                yield owners;
+            }
+            default -> throw new IllegalStateException("Unsupported ledger scope");
+        };
     }
 
     /**
@@ -344,6 +385,10 @@ public class DataScopeResolver {
      * MAX_CHAIN_DEPTH 防御 — 不应有环, 但容错.
      */
     private List<Long> resolveSelfAndBelowChain(String factoryId, Long selfId) {
+        return resolveSelfAndBelowChain(factoryId, selfId, false);
+    }
+
+    private List<Long> resolveSelfAndBelowChain(String factoryId, Long selfId, boolean strict) {
         Set<Long> visited = new HashSet<>();
         visited.add(selfId);
         Deque<Long> frontier = new ArrayDeque<>();
@@ -358,7 +403,10 @@ public class DataScopeResolver {
                     List<Long> subs = userRepository.findSubordinateIdsByReportsTo(factoryId, mgrId);
                     for (Long subId : subs) {
                         if (subId != null) {
-                            if (!visited.add(subId)) return List.of(selfId);
+                            if (!visited.add(subId)) {
+                                if (strict) throw new IllegalStateException("Ledger ownership chain contains a cycle");
+                                return List.of(selfId);
+                            }
                             frontier.add(subId);
                         }
                     }
@@ -366,9 +414,13 @@ public class DataScopeResolver {
                 depth++;
             }
             for (Long deepest : frontier) {
-                if (!userRepository.findSubordinateIdsByReportsTo(factoryId, deepest).isEmpty()) return List.of(selfId);
+                if (!userRepository.findSubordinateIdsByReportsTo(factoryId, deepest).isEmpty()) {
+                    if (strict) throw new IllegalStateException("Ledger ownership chain exceeds depth limit");
+                    return List.of(selfId);
+                }
             }
         } catch (Exception ex) {
+            if (strict) throw new IllegalStateException("Cannot read ledger ownership chain", ex);
             log.warn("DataScopeResolver: SELF_AND_BELOW chain resolution failed for user {}: {}, fallback [self]",
                     selfId, ex.getMessage());
             return List.of(selfId);

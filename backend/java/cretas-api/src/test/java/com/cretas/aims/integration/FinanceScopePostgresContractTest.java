@@ -147,6 +147,17 @@ class FinanceScopePostgresContractTest {
     }
 
     private static void createFixture(Statement statement) throws Exception {
+        createOwnershipSourceTables(statement);
+        statement.execute("CREATE TABLE ar_ap_transactions ("
+                + "id varchar(64) PRIMARY KEY, factory_id varchar(64) NOT NULL,"
+                + "deleted_at timestamp NULL, sales_order_id varchar(64),"
+                + "purchase_order_id varchar(64), source_type varchar(64), source_id varchar(64),"
+                        + "operated_by bigint, transaction_type varchar(64), transaction_date date, amount numeric(18,2),"
+                + "balance_after numeric(18,2) DEFAULT 9999, counterparty_type varchar DEFAULT 'CUSTOMER', "
+                + "counterparty_id varchar DEFAULT 'C1', approval_status varchar DEFAULT 'APPROVED')");
+    }
+
+    static void createOwnershipSourceTables(Statement statement) throws Exception {
         statement.execute("CREATE TABLE sales_orders ("
                 + "id varchar(64) PRIMARY KEY, factory_id varchar(64) NOT NULL,"
                 + "created_by bigint, deleted_at timestamp NULL)");
@@ -167,13 +178,6 @@ class FinanceScopePostgresContractTest {
                 + "id varchar(64) PRIMARY KEY, factory_id varchar(64) NOT NULL, source_type varchar(32),"
                 + "sales_order_id varchar(64), purchase_order_id varchar(64), return_order_id varchar(64),"
                 + "customer_id varchar(64), deleted_at timestamp NULL)");
-        statement.execute("CREATE TABLE ar_ap_transactions ("
-                + "id varchar(64) PRIMARY KEY, factory_id varchar(64) NOT NULL,"
-                + "deleted_at timestamp NULL, sales_order_id varchar(64),"
-                + "purchase_order_id varchar(64), source_type varchar(64), source_id varchar(64),"
-                        + "operated_by bigint, transaction_type varchar(64), transaction_date date, amount numeric(18,2),"
-                + "balance_after numeric(18,2) DEFAULT 9999, counterparty_type varchar DEFAULT 'CUSTOMER', "
-                + "counterparty_id varchar DEFAULT 'C1', approval_status varchar DEFAULT 'APPROVED')");
         statement.execute("CREATE TABLE ar_ap_payment_allocations ("
                 + "id varchar(64) PRIMARY KEY, factory_id varchar(64) NOT NULL,"
                 + "payment_transaction_id varchar(64) NOT NULL, payable_transaction_id varchar(64) NOT NULL,"

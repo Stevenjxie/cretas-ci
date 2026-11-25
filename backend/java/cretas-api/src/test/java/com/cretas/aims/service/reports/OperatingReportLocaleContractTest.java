@@ -44,6 +44,14 @@ class OperatingReportLocaleContractTest {
     private final OperatingReportCodec codec = new OperatingReportCodec(mapper);
     private final OperatingReportProjection projection = new OperatingReportProjection(codec);
 
+    @org.junit.jupiter.api.BeforeEach
+    void authorizeFixtureLedgerReader() {
+        var access = mock(com.cretas.aims.security.ArApAmountAccess.class);
+        when(access.current(FACTORY)).thenReturn(new com.cretas.aims.security.ArApAmountAccess.Decision(
+                FACTORY, null, com.cretas.aims.security.ArApAmountAccess.Scope.FACTORY, List.of()));
+        org.springframework.test.util.ReflectionTestUtils.setField(projection, "arApAmounts", access);
+    }
+
     private record Fixture(String language, String title, String prefix, String amount, String badNumber) {}
 
     private static final List<Fixture> FIXTURES = List.of(

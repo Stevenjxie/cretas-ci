@@ -87,9 +87,11 @@ class Sp9Sp10CostMaskingIT {
      */
     private void asUser(Long userId, boolean canViewPrice) {
         httpRequest.setAttribute("userId", userId);
+        httpRequest.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, userId, "F006", null));
         User user = new User();
         user.setId(userId);
         lenient().when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        org.mockito.Mockito.lenient().when(userRepository.findByIdAndFactoryId(userId, "F006")).thenReturn(Optional.of(user));
         lenient().when(permissionService.hasPermission(eq(user),
                 eq(PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION))).thenReturn(canViewPrice);
         lenient().when(permissionService.hasPermission(eq(user),

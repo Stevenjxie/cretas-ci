@@ -98,9 +98,7 @@ public class PaymentRecordServiceImpl implements PaymentRecordService {
         BigDecimal paidAmount = so.getPaidAmount() != null ? so.getPaidAmount() : BigDecimal.ZERO;
         BigDecimal remaining = totalAmount.subtract(paidAmount).max(BigDecimal.ZERO);
         if (amount != null && amount.compareTo(remaining) > 0) {
-            throw new com.cretas.aims.exception.BusinessException(409, String.format(
-                    "收款金额 ¥%s 超过该订单待收余额 ¥%s, 请调低",
-                    amount.stripTrailingZeros().toPlainString(), remaining.stripTrailingZeros().toPlainString()))
+            throw new com.cretas.aims.exception.BusinessException(409, "收款金额超过该订单待收余额，请调低")
                     .withHint("待收余额 = 含税应收总额（扣除折扣）- 已收金额, 请核实收款金额后重试")
                     .withHintTarget(salesOrderId);
         }

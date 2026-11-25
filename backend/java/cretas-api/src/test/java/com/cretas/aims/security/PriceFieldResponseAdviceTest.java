@@ -113,8 +113,12 @@ class PriceFieldResponseAdviceTest {
     /** S5-12: 第四维 = 工厂配置的 procurement 读权限 (采购价唯一依据)。 */
     private void asUser(Long userId, boolean canViewPrice, boolean canViewFinance, boolean canReadProcurement) {
         httpRequest.setAttribute("userId", userId);
+        httpRequest.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE,
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, userId, "F006", null));
         User user = new User();
+        user.setFactoryId("F006");
         user.setId(userId);
+        lenient().when(userRepository.findByIdAndFactoryId(userId, "F006")).thenReturn(Optional.of(user));
         lenient().when(userRepository.findById(userId)).thenReturn(Optional.of(user));
         lenient().when(permissionService.hasPermission(eq(user),
                 eq(PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION))).thenReturn(canViewPrice);
@@ -916,8 +920,12 @@ class PriceFieldResponseAdviceTest {
         // Stub: user resolves OK, but permission check throws (DB outage / cache misconfig).
         Long userId = 42L;
         httpRequest.setAttribute("userId", userId);
+        httpRequest.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE,
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, userId, "F006", null));
         User user = new User();
+        user.setFactoryId("F006");
         user.setId(userId);
+        lenient().when(userRepository.findByIdAndFactoryId(userId, "F006")).thenReturn(Optional.of(user));
         lenient().when(userRepository.findById(userId)).thenReturn(Optional.of(user));
         lenient().when(permissionService.hasPermission(any(User.class), any(String.class)))
                 .thenThrow(new RuntimeException("simulated PermissionService failure (DB outage)"));
@@ -940,8 +948,12 @@ class PriceFieldResponseAdviceTest {
     void f5_permissionService_throws_hideFlagAlsoSet() {
         Long userId = 43L;
         httpRequest.setAttribute("userId", userId);
+        httpRequest.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE,
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, userId, "F006", null));
         User user = new User();
+        user.setFactoryId("F006");
         user.setId(userId);
+        lenient().when(userRepository.findByIdAndFactoryId(userId, "F006")).thenReturn(Optional.of(user));
         lenient().when(userRepository.findById(userId)).thenReturn(Optional.of(user));
         lenient().when(permissionService.hasPermission(any(User.class), any(String.class)))
                 .thenThrow(new RuntimeException("boom"));

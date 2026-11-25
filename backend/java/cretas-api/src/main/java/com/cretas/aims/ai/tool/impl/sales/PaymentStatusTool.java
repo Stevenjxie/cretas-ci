@@ -61,7 +61,8 @@ public class PaymentStatusTool extends AbstractBusinessTool {
         Map<String, Object> result = new HashMap<>();
         result.put("financeData", finance);
         result.put("queryType", "payment_status");
-        result.put("message", "收付款状态查询完成，包含应收账款、应付账款及账龄分析数据。");
+        result.put("message", finance.getOrDefault(com.cretas.aims.service.report.ArApReportProjection.NOTICE,
+                "收付款状态查询完成，包含应收账款、应付账款及账龄分析数据。"));
 
         return result;
     }

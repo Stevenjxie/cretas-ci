@@ -493,6 +493,8 @@ const agingColumns = computed<CsTableColumn<TxRow>[]>(() => [
           <template #overview>
             <UAlert v-if="overviewLoading" color="info" variant="soft" icon="i-lucide-info" title="正在读取财务概览…" />
             <UAlert v-else-if="overviewError" color="error" variant="soft" icon="i-lucide-circle-alert" :title="overviewError" />
+            <UAlert v-else-if="typeof overview?.arApAmountNotice === 'string'" color="warning" variant="soft"
+              icon="i-lucide-lock" :title="overview.arApAmountNotice" data-testid="arap-amount-denied" />
             <template v-else-if="overview">
             <!-- PROTO-DEMO-ARAP: 区分「没有挂账单据」与「挂账后余额为 0」(经营分析页往来余额与本页同一份后端实现) -->
             <UAlert v-if="overview.hasLedgerEntries === false"

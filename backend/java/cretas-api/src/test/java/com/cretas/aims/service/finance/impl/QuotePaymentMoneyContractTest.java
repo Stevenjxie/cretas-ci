@@ -45,7 +45,9 @@ class QuotePaymentMoneyContractTest {
     }
     @Test void rejectsAmountAboveGrossBeforeAnyWrite() {
         stubRecord();
-        assertThatThrownBy(() -> record("124.01")).hasMessageContaining("124");
+        assertThatThrownBy(() -> record("124.01"))
+                .hasMessageContaining("收款金额超过该订单待收余额")
+                .hasMessageNotContaining("124");
         verify(payments, never()).save(any()); verifyNoInteractions(ar, events);
     }
     @Test void acceptsRemaining14AfterVerified110() {

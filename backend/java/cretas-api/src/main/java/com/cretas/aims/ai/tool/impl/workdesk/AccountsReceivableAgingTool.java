@@ -46,8 +46,8 @@ public class AccountsReceivableAgingTool extends AbstractBusinessTool {
     private static final int OVERDUE_CUSTOMER_LIMIT = 20;
 
     /** 财务行级范围 (仅本人 / 部门): 客户余额排名是全厂视图, 范围受限时不出 (账龄路径按 scopeOwners 收窄)。 */
-    @Autowired
-    private com.cretas.aims.service.finance.FinanceRowScopeQuery financeRowScopeQuery;
+    @Autowired(required = false)
+    private com.cretas.aims.security.ArApAmountAccess amountAccess;
 
     @Override
     public String getToolName() {
@@ -86,11 +86,16 @@ public class AccountsReceivableAgingTool extends AbstractBusinessTool {
     protected Map<String, Object> doExecute(String factoryId,
             Map<String, Object> params, Map<String, Object> context) throws Exception {
         log.info("accounts_receivable_aging — factory={}", factoryId);
+        var access = com.cretas.aims.security.ArApAmountAccess.currentOrDenied(amountAccess, factoryId);
+        if (!access.visible()) {
+            throw new com.cretas.aims.exception.BusinessException(403,
+                    com.cretas.aims.security.ArApAmountAccess.deniedMessage());
+        }
         if ("overdue".equalsIgnoreCase(getString(params, "view"))) {
             return doOverdueCollection(factoryId, context);
         }
         if (!"aging".equalsIgnoreCase(getString(params, "view"))) {
-            return doOwedRanking(factoryId, context);
+            return doOwedRanking(factoryId, context, access.wholeFactory());
         }
 
         List<Map<String, Object>> aging = arApService.getAgingAnalysis(factoryId, CounterpartyType.CUSTOMER);
@@ -151,8 +156,8 @@ public class AccountsReceivableAgingTool extends AbstractBusinessTool {
     }
 
     /** 客户欠款排名: 客户应收余额 > 0 从多到少, 预收(余额 < 0)单独一句不混进应收。 */
-    private Map<String, Object> doOwedRanking(String factoryId, Map<String, Object> context) {
-        if (financeRowScopeQuery == null || financeRowScopeQuery.creators(factoryId) != null) {
+    private Map<String, Object> doOwedRanking(String factoryId, Map<String, Object> context, boolean wholeFactory) {
+        if (!wholeFactory) {
             // creators != null = 财务范围不是全厂 (空列表 = 一行都看不到); 查不到范围按受限处理 (fail closed)
             Map<String, Object> restricted = new LinkedHashMap<>();
             restricted.put("mode", "OWED_RANKING");

@@ -1,5 +1,7 @@
 package com.cretas.aims.controller.inventory;
 
+import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.dto.common.PageResponse;
 import com.cretas.aims.dto.user.UserDTO;
@@ -119,7 +121,8 @@ class SalesFinishedGoodsPriceContractTest {
     void viewerPricesAreNullAndSourceIsUnchanged() throws Exception {
         User viewer = new User();
         viewer.setId(10L);
-        when(userRepository.findById(10L)).thenReturn(Optional.of(viewer));
+        org.mockito.Mockito.lenient().when(userRepository.findById(10L)).thenReturn(Optional.of(viewer));
+        org.mockito.Mockito.lenient().when(userRepository.findByIdAndFactoryId(10L, "F006")).thenReturn(Optional.of(viewer));
         when(permissionService.hasPermission(eq(viewer), eq(PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION)))
                 .thenReturn(false);
         when(permissionService.hasPermission(eq(viewer), eq(PriceFieldResponseAdvice.FINANCE_READ_PERMISSION)))
@@ -132,7 +135,8 @@ class SalesFinishedGoodsPriceContractTest {
         when(salesService.getFinishedGoodsBatchById("F006", "FGB-1"))
                 .thenReturn(source);
 
-        mockMvc.perform(get("/api/mobile/F006/sales/finished-goods").requestAttr("userId", 10L))
+        mockMvc.perform(get("/api/mobile/F006/sales/finished-goods").requestAttr("userId", 10L)
+                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 10L, "F006", null)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.page").value(1))
                 .andExpect(jsonPath("$.data.size").value(20))
@@ -144,14 +148,16 @@ class SalesFinishedGoodsPriceContractTest {
 
         mockMvc.perform(get("/api/mobile/F006/sales/finished-goods/available")
                         .param("productTypeId", "PT-1")
-                        .requestAttr("userId", 10L))
+                        .requestAttr("userId", 10L)
+                                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 10L, "F006", null)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].unitPrice").value(nullValue()))
                 .andExpect(jsonPath("$.data[0].unitCost").value(nullValue()))
                 .andExpect(jsonPath("$.data[0].availableQuantity").value(31.0));
 
         mockMvc.perform(get("/api/mobile/F006/sales/finished-goods/FGB-1")
-                        .requestAttr("userId", 10L))
+                        .requestAttr("userId", 10L)
+                                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 10L, "F006", null)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.unitPrice").value(nullValue()))
                 .andExpect(jsonPath("$.data.unitCost").value(nullValue()))
@@ -170,7 +176,8 @@ class SalesFinishedGoodsPriceContractTest {
     void priceViewRoleKeepsNonZeroPrices() throws Exception {
         User allowed = new User();
         allowed.setId(11L);
-        when(userRepository.findById(11L)).thenReturn(Optional.of(allowed));
+        org.mockito.Mockito.lenient().when(userRepository.findById(11L)).thenReturn(Optional.of(allowed));
+        org.mockito.Mockito.lenient().when(userRepository.findByIdAndFactoryId(11L, "F006")).thenReturn(Optional.of(allowed));
         when(permissionService.hasPermission(eq(allowed), eq(PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION)))
                 .thenReturn(true);
         when(permissionService.hasPermission(eq(allowed), eq(PriceFieldResponseAdvice.FINANCE_READ_PERMISSION)))
@@ -185,7 +192,8 @@ class SalesFinishedGoodsPriceContractTest {
                 .thenReturn(priced);
 
         mockMvc.perform(get("/api/mobile/F006/sales/finished-goods")
-                        .requestAttr("userId", 11L))
+                        .requestAttr("userId", 11L)
+                                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 11L, "F006", null)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.content[0].unitPrice").value(12.34))
                 .andExpect(jsonPath("$.data.content[0].unitCost").value(8.76));
@@ -193,13 +201,15 @@ class SalesFinishedGoodsPriceContractTest {
         mockMvc.perform(get("/api/mobile/F006/sales/finished-goods/available")
                         .param("productTypeId", "PT-1")
                         .param("sourceWarehouseCode", "WH-LOG")
-                        .requestAttr("userId", 11L))
+                        .requestAttr("userId", 11L)
+                                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 11L, "F006", null)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].unitPrice").value(12.34))
                 .andExpect(jsonPath("$.data[0].unitCost").value(8.76));
 
         mockMvc.perform(get("/api/mobile/F006/sales/finished-goods/FGB-1")
-                        .requestAttr("userId", 11L))
+                        .requestAttr("userId", 11L)
+                                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 11L, "F006", null)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.unitPrice").value(12.34))
                 .andExpect(jsonPath("$.data.unitCost").value(8.76));
@@ -210,7 +220,8 @@ class SalesFinishedGoodsPriceContractTest {
     void priceViewRoleKeepsZeroPrices() throws Exception {
         User allowed = new User();
         allowed.setId(12L);
-        when(userRepository.findById(12L)).thenReturn(Optional.of(allowed));
+        org.mockito.Mockito.lenient().when(userRepository.findById(12L)).thenReturn(Optional.of(allowed));
+        org.mockito.Mockito.lenient().when(userRepository.findByIdAndFactoryId(12L, "F006")).thenReturn(Optional.of(allowed));
         when(permissionService.hasPermission(eq(allowed), eq(PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION)))
                 .thenReturn(true);
         when(permissionService.hasPermission(eq(allowed), eq(PriceFieldResponseAdvice.FINANCE_READ_PERMISSION)))
@@ -227,20 +238,23 @@ class SalesFinishedGoodsPriceContractTest {
                 .thenReturn(zero);
 
         mockMvc.perform(get("/api/mobile/F006/sales/finished-goods")
-                        .requestAttr("userId", 12L))
+                        .requestAttr("userId", 12L)
+                                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 12L, "F006", null)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.content[0].unitPrice").value(0))
                 .andExpect(jsonPath("$.data.content[0].unitCost").value(0));
 
         mockMvc.perform(get("/api/mobile/F006/sales/finished-goods/available")
                         .param("productTypeId", "PT-1")
-                        .requestAttr("userId", 12L))
+                        .requestAttr("userId", 12L)
+                                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 12L, "F006", null)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].unitPrice").value(0))
                 .andExpect(jsonPath("$.data[0].unitCost").value(0));
 
         mockMvc.perform(get("/api/mobile/F006/sales/finished-goods/FGB-1")
-                        .requestAttr("userId", 12L))
+                        .requestAttr("userId", 12L)
+                                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 12L, "F006", null)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.unitPrice").value(0))
                 .andExpect(jsonPath("$.data.unitCost").value(0));
@@ -271,7 +285,8 @@ class SalesFinishedGoodsPriceContractTest {
                 .thenReturn(List.of(resolved, conflicting));
 
         mockMvc.perform(get("/api/mobile/F006/sales/finished-goods")
-                        .requestAttr("userId", 10L))
+                        .requestAttr("userId", 10L)
+                                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 10L, "F006", null)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.content[0].productTypeId").value("PT-1"))
                 .andExpect(jsonPath("$.data.content[0].productName").value("同厂成品名称"))
@@ -316,6 +331,7 @@ class SalesFinishedGoodsPriceContractTest {
         verify(productPackagingSpecService).resolveOpeningSelection("F006", "PT-1", "kg", null);
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setAttribute("userId", 99L);
+        request.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 99L, "F006", null));
         ApiResponse<FinishedGoodsBatch> edit = controller.editFinishedGoods(
                 "F006", "FGB-1", "Bearer token",
                 new com.cretas.aims.dto.inventory.EditFinishedGoodsRequest(

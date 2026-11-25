@@ -1,5 +1,8 @@
 package com.cretas.aims.service.execution;
 
+import com.cretas.aims.security.ArApAmountAccess;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.ToolReadAccess;
 import com.cretas.aims.ai.client.DashScopeClient;
 import com.cretas.aims.ai.dto.ChatCompletionResponse;
 import com.cretas.aims.ai.dto.Tool;
@@ -187,7 +190,7 @@ public class ToolDispatchService {
                                                    AIIntentConfig intent,
                                                    Long userId, String userRole,
                                                    IntentMatchResult matchResult,
-                                                   com.cretas.aims.security.PriceFieldResponseAdvice.ToolPriceDecision replayPrice) {
+                                                   ToolReadAccess replayAccess) {
         // 深层外发 (抽参、纠错、选工具、消歧…) 不带工厂参数: 按本次路径上认定的工厂脱敏 —— 平台账号替某厂
         // 操作时也按那家工厂的保密产品名换代号 (Steve 2026-10-29, LlmEgressGuard.analysing)
         try (var egressFactory = com.cretas.aims.service.consent.LlmEgressGuard.analysing(factoryId)) {
@@ -196,7 +199,7 @@ public class ToolDispatchService {
                 request.setReadTurnNotices(null);
             }
             IntentExecuteResponse response = executeWithToolInScope(
-                    tool, factoryId, request, intent, userId, userRole, matchResult, replayPrice);
+                    tool, factoryId, request, intent, userId, userRole, matchResult, replayAccess);
             attachReadQuery(request, response);
             attachReadNotices(request, response, tool);
             return response;
@@ -510,7 +513,7 @@ public class ToolDispatchService {
                                                   AIIntentConfig intent,
                                                   Long userId, String userRole,
                                                   IntentMatchResult matchResult,
-                                                  com.cretas.aims.security.PriceFieldResponseAdvice.ToolPriceDecision replayPrice) {
+                                                  ToolReadAccess replayAccess) {
         try {
             // Request identity must be checked before parameter extraction or cache lookup.
             // A cached supplier result is subject to the same boundary as a fresh Tool call.
@@ -641,7 +644,7 @@ public class ToolDispatchService {
             boolean writeOperation = writeGuardService.isWriteTool(tool)
                     || writeGuardService.isWriteIntent(intent);
             // 2. 构建 ToolCall
-            boolean writeOnPriceReplay = replayPrice != null && writeOperation;
+            boolean writeOnPriceReplay = replayAccess != null && writeOperation;
             if (writeOnPriceReplay
                     || com.cretas.aims.service.intent.PurchaseTaskGrantService.CANONICAL_TOOL.equals(tool.getToolName())) {
                 return IntentExecuteResponse.builder().status("WRITE_CONFIRM_REQUIRED")
@@ -936,18 +939,18 @@ public class ToolDispatchService {
             // 4. 冗余检查 (ET-Agent 行为校准)
             String sessionId = request.getSessionId() != null ? request.getSessionId() : "default";
             boolean boundRead = datedBatch || orderWindow != null;
-            var priceDecision = replayPrice != null ? replayPrice : currentToolPriceDecision(factoryId, userId, userRole);
-            var publicationGuard = writeOperation || priceDecision == null || replayPrice != null ? null
-                    : new ToolReadPriceGuard(priceDecision, () -> currentToolPriceDecision(factoryId, userId, userRole),
+            var access = replayAccess != null ? replayAccess : toolReadAccess(factoryId, userId, userRole, false);
+            var publicationGuard = writeOperation || access == null || replayAccess != null ? null
+                    : new ToolReadPriceGuard(access, () -> toolReadAccess(factoryId, userId, userRole, true),
                             decision -> executeWithTool(tool, factoryId, request, intent, userId, userRole, matchResult, decision));
-            var priceFingerprint = priceDecision == null ? List.of() : priceDecision.cacheFingerprint();
-            var cacheParams = priceScopedCacheParams(params, priceFingerprint);
+            var accessFingerprint = access == null ? List.of() : access.fingerprint();
+            var cacheParams = priceScopedCacheParams(params, accessFingerprint);
             // The session/parameter key has no current voucher scope. Even for the same user,
             // scope can change between turns, and old entries predate voucher filtering.
-            boolean cacheableRead = !writeOperation && !boundRead && !priceFingerprint.isEmpty()
+            boolean cacheableRead = !writeOperation && !boundRead && access != null && access.cacheable()
                     && !SupplierComparisonReadIntent.TOOL.equals(tool.getToolName())
                     && !VOUCHER_REPORT_TOOLS.contains(tool.getToolName());
-            if (cacheableRead && replayPrice == null
+            if (cacheableRead && replayAccess == null
                     && redundancyService.isRedundant(sessionId, tool.getToolName(), cacheParams)) {
                 var cachedResult = redundancyService.getCachedResult(sessionId, tool.getToolName(), cacheParams)
                         .map(json -> PriceScopedToolResult.read(objectMapper, json));
@@ -982,7 +985,7 @@ public class ToolDispatchService {
 
             // 5. 执行 Tool（带自动重试）
             // A write may have committed before a transport/verification error. Never retry it.
-            final int MAX_RETRIES = writeOperation || replayPrice != null ? 1 : 3;
+            final int MAX_RETRIES = writeOperation || replayAccess != null ? 1 : 3;
             String resultJson = null;
             // 工具里按口径判定为可见、已写出的价格属性 (响应层对这一份结果不再按键名剥, 见 PriceSensitiveContext)
             java.util.Set<String> visiblePriceKeys = java.util.Set.of();
@@ -1007,8 +1010,8 @@ public class ToolDispatchService {
                     // 价格字段按调用者的权限配置隐藏, 与 Gateway 路径 / REST 列表同一口径 (S5-12):
                     // 直调分支以前不设价格上下文, 工具序列化出来的采购价对无采购价权限的角色也照样带着
                     // (响应层的 Map 剥离只认价格容器路径, 不认 content 里的实体字段)。
-                    try (com.cretas.aims.security.PriceSensitiveContext.Scope ignored =
-                                 priceDecision == null ? priceScopeFor(userId) : priceDecision.bind()) {
+                    try (var legacyPrices = access == null || access.price() == null ? priceScopeFor(userId) : null;
+                         var readAccess = access == null ? null : access.bind()) {
                         com.cretas.aims.security.PriceSensitiveContext.startRecordingVisible();
                         try {
                             resultJson = tool.execute(toolCall, context);
@@ -1031,8 +1034,8 @@ public class ToolDispatchService {
                     // 只有显式 Boolean true 才能审计为成功；无法确认的结果不得进入成功缓存。
                     try {
                         // A retry may have replaced the actual tool parameters. Keep its cache key
-                        // and audit hash aligned with what executed while retaining the same price scope.
-                        var executionCacheParams = cacheableRead ? priceScopedCacheParams(params, priceFingerprint) : params;
+                        // and audit hash aligned with what executed under the same price and ledger scope.
+                        var executionCacheParams = cacheableRead ? priceScopedCacheParams(params, accessFingerprint) : params;
                         ToolCallRecord record = ToolCallRecord.builder()
                                 .sessionId(sessionId)
                                 .factoryId(factoryId)
@@ -1264,7 +1267,8 @@ public class ToolDispatchService {
             // 6. 解析 Tool 结果
             IntentExecuteResponse response = parseToolResultToResponse(resultJson, intent);
             // The legacy reply keeps its original field mask; pagination uses the parsed ReadPage.
-            if (priceDecision == null && response.getReadPage() != null && visiblePriceKeys.contains("currentPage")) {
+            if ((access == null || access.price() == null)
+                    && response.getReadPage() != null && visiblePriceKeys.contains("currentPage")) {
                 visiblePriceKeys = new java.util.HashSet<>(visiblePriceKeys);
                 visiblePriceKeys.remove("currentPage");
             }
@@ -2585,21 +2589,23 @@ public class ToolDispatchService {
     @org.springframework.beans.factory.annotation.Autowired
     private com.cretas.aims.security.PriceFieldResponseAdvice toolPriceAdvice;
 
+    @Autowired(required = false)
+    private ArApAmountAccess arApAmountAccess;
+
     private static Map<String, Object> priceScopedCacheParams(Map<String, Object> params, List<?> fingerprint) {
         Map<String, Object> scopedParams = new HashMap<>(params);
         scopedParams.put("__serverToolPriceScope", fingerprint);
         return scopedParams;
     }
 
-    private com.cretas.aims.security.PriceFieldResponseAdvice.ToolPriceDecision currentToolPriceDecision(
-            String factoryId, Long userId, String userRole) {
-        if (toolPriceAdvice == null) return null;
-        var actor = com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution()
+    private ToolReadAccess toolReadAccess(String factoryId, Long userId, String userRole, boolean refreshLedger) {
+        if (toolPriceAdvice == null && arApAmountAccess == null) return null;
+        var actor = AuthenticatedActor.fromCurrentExecution()
                 .filter(identity -> java.util.Objects.equals(identity.id(), userId)
-                        && java.util.Objects.equals(identity.factoryId(), factoryId)
+                        && (identity.isPlatformAdmin() || java.util.Objects.equals(identity.factoryId(), factoryId))
                         && java.util.Objects.equals(identity.role(), userRole))
                 .orElse(null);
-        return toolPriceAdvice.toolPriceDecision(actor);
+        return ToolReadAccess.resolve(toolPriceAdvice, arApAmountAccess, factoryId, actor, refreshLedger);
     }
 
     /**

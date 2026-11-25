@@ -143,6 +143,9 @@ public class FinanceAnalysisServiceImpl implements FinanceAnalysisService {
 
     // ==================== 财务概览 ====================
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.security.ArApAmountAccess arApAmounts;
+
     @Override
     public DashboardResponse getFinanceOverview(String factoryId, LocalDate startDate, LocalDate endDate) {
         log.info("获取财务概览: factoryId={}, startDate={}, endDate={}", factoryId, startDate, endDate);
@@ -184,23 +187,24 @@ public class FinanceAnalysisServiceImpl implements FinanceAnalysisService {
         // 获取核心KPI指标
         List<MetricResult> metricResults = new ArrayList<>();
         metricResults.addAll(getProfitMetrics(factoryId, startDate, endDate));
-        metricResults.addAll(getReceivableMetrics(factoryId, endDate));
+        boolean showLedger = arApAmounts != null && arApAmounts.current(factoryId).wholeFactory();
+        if (showLedger) metricResults.addAll(getReceivableMetrics(factoryId, endDate));
         List<KPICard> kpiCards = convertToKPICards(metricResults);
 
         // 获取关键图表
         List<ChartConfig> chartList = new ArrayList<>();
         chartList.add(getProfitTrendChart(factoryId, startDate, endDate, PERIOD_MONTH));
         chartList.add(getCostStructureChart(factoryId, startDate, endDate));
-        chartList.add(getReceivableAgingChart(factoryId, endDate));
+        if (showLedger) chartList.add(getReceivableAgingChart(factoryId, endDate));
         Map<String, ChartConfig> charts = new LinkedHashMap<>();
         for (ChartConfig chart : chartList) {
             charts.put(chart.getTitle() != null ? chart.getTitle().replace(" ", "_") : "chart_" + charts.size(), chart);
         }
 
         // 获取逾期客户排名
-        List<RankingItem> overdueRankings = getOverdueCustomerRanking(factoryId, endDate);
+        List<RankingItem> overdueRankings = showLedger ? getOverdueCustomerRanking(factoryId, endDate) : List.of();
         Map<String, List<RankingItem>> rankings = new LinkedHashMap<>();
-        rankings.put("overdue_customers", overdueRankings);
+        if (showLedger) rankings.put("overdue_customers", overdueRankings);
 
         // 生成AI洞察
         List<AIInsight> aiInsights = generateFinanceInsights(metricResults, overdueRankings);
@@ -220,6 +224,7 @@ public class FinanceAnalysisServiceImpl implements FinanceAnalysisService {
                 .rankings(rankings)
                 .aiInsights(aiInsights)
                 .suggestions(suggestions)
+                .arApAmountNotice(showLedger ? null : com.cretas.aims.security.ArApAmountAccess.deniedMessage())
                 .lastUpdated(LocalDateTime.now())
                 .build();
     }

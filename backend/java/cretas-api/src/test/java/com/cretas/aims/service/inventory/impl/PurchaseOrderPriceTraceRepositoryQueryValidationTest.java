@@ -1,5 +1,7 @@
 package com.cretas.aims.service.inventory.impl;
 
+import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.service.inventory.TradeJpaQueryTestSupport;
 
 import com.cretas.aims.controller.inventory.PurchaseController;
@@ -180,19 +182,22 @@ class PurchaseOrderPriceTraceRepositoryQueryValidationTest extends TradeJpaQuery
         String line = lineJson("M1", "11");
         String path = "/api/mobile/" + FACTORY + "/purchase/orders";
         String body = mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content(createJson(line))
-                        .header("Authorization", "Bearer trade-test").requestAttr("userId", userId))
+                        .header("Authorization", "Bearer trade-test").requestAttr("userId", userId)
+                                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, userId, FACTORY, null)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.purchasePriceSourceMode").value("SERVER_DETERMINED"))
                 .andReturn().getResponse().getContentAsString();
         String orderId = mapper.readTree(body).required("data").required("id").asText();
         String update = "{\"remark\":\"更新草稿备注\",\"items\":[" + line + "]}";
         mvc.perform(put(path + "/" + orderId).contentType(MediaType.APPLICATION_JSON).content(update)
-                        .requestAttr("userId", userId))
+                        .requestAttr("userId", userId)
+                                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, userId, FACTORY, null)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.purchasePriceSourceMode").value("SERVER_DETERMINED"));
         assertTrace(reloadDraftLine(orderId, "更新草稿备注"), "手改", "10");
 
         TradeJpaFixtures.createProductionSettings(em, FACTORY, "{\"purchasePriceSourceMode\":\"CLIENT_PRESERVED\"}");
         mvc.perform(put(path + "/" + orderId).contentType(MediaType.APPLICATION_JSON).content(update)
-                        .requestAttr("userId", userId))
+                        .requestAttr("userId", userId)
+                                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, userId, FACTORY, null)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.data.purchasePriceSourceMode").value("CLIENT_PRESERVED"));
         assertTrace(reloadDraftLine(orderId, "更新草稿备注"), "伪造来源", "10");
 

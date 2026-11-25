@@ -54,8 +54,10 @@ class PriceFieldNonMoneyKeyContractTest {
         u.setId(USER_ID);
         u.setFactoryId("F006");
         u.setRoleCode("procurement_manager");
-        when(users.findById(USER_ID)).thenReturn(Optional.of(u));
+        when(users.findByIdAndFactoryId(USER_ID, "F006")).thenReturn(Optional.of(u));
         httpRequest.setAttribute("userId", USER_ID);
+        httpRequest.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE,
+                new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, USER_ID, "F006", null));
         PriceSensitiveContext.clear();
     }
 

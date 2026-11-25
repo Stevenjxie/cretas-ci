@@ -89,7 +89,8 @@ public class ReportPaymentStatusTool extends AbstractBusinessTool {
         result.put("financeData", finance);
         result.put("queryType", "payment_status");
         result.put("period", startDate + " 至 " + endDate);
-        result.put("message", "收付款状态查询完成，包含应收账款、应付账款及账龄分析数据。");
+        result.put("message", finance.getOrDefault(com.cretas.aims.service.report.ArApReportProjection.NOTICE,
+                "收付款状态查询完成，包含应收账款、应付账款及账龄分析数据。"));
 
         return result;
     }

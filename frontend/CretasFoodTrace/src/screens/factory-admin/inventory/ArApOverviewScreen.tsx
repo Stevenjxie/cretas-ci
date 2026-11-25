@@ -235,6 +235,7 @@ function AuthorizedArApScreen({ scope }: { scope: MobileFinancialScope }) {
   const [arTransactions, setArTransactions] = useState<ArApTransaction[]>([]);
   const [apTransactions, setApTransactions] = useState<ArApTransaction[]>([]);
   const [agingData, setAgingData] = useState<AgingData[]>([]);
+  const [agingDenied, setAgingDenied] = useState(false);
   const [agingType, setAgingType] = useState<CounterpartyType>('CUSTOMER');
   const [arPage, setArPage] = useState(1);
   const [apPage, setApPage] = useState(1);
@@ -311,9 +312,21 @@ function AuthorizedArApScreen({ scope }: { scope: MobileFinancialScope }) {
       try {
         const res = await financeApiClient.getAging(type, scope.factoryId);
         if (!isCurrent()) return;
-        if (res.success) setAgingData(Array.isArray(res.data) ? res.data : []);
-      } catch {
-        if (isCurrent()) Alert.alert('错误', '加载账龄失败');
+        if (res.success) {
+          setAgingDenied(false);
+          setAgingData(Array.isArray(res.data) ? res.data : []);
+        } else if (res.code === 403) {
+          setAgingDenied(true);
+          setAgingData([]);
+        }
+      } catch (error) {
+        if (!isCurrent()) return;
+        if ((error as { response?: { status?: number } })?.response?.status === 403) {
+          setAgingDenied(true);
+          setAgingData([]);
+        } else {
+          Alert.alert('错误', '加载账龄失败');
+        }
       }
     },
     [isCurrent, scope.factoryId]
@@ -556,7 +569,9 @@ function AuthorizedArApScreen({ scope }: { scope: MobileFinancialScope }) {
       style={styles.scroll}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
     >
-      {renderKpiSection()}
+      {overview?.arApAmountNotice
+        ? <Text style={styles.emptyText} testID="arap-amount-denied">{overview.arApAmountNotice}</Text>
+        : renderKpiSection()}
 
       {/* 最近交易 */}
       <View style={styles.sectionHeader}>
@@ -634,7 +649,9 @@ function AuthorizedArApScreen({ scope }: { scope: MobileFinancialScope }) {
       style={styles.scroll}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
     >
-      {renderAgingSection()}
+      {overview?.arApAmountNotice || agingDenied
+        ? <Text style={styles.emptyText}>{overview?.arApAmountNotice ?? '没有查看往来金额的权限'}</Text>
+        : renderAgingSection()}
       <View style={styles.bottomPad} />
     </ScrollView>
   );

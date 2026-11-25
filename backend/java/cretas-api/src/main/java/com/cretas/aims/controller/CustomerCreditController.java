@@ -50,6 +50,9 @@ public class CustomerCreditController {
         log.debug("查询客户信用: factoryId={}, customerId={}, requestedAmount={}",
                 factoryId, customerId, req);
         CreditStatusDTO dto = creditCheckService.checkCreditAvailable(factoryId, customerId, req);
+        if (requestedAmount != null) {
+            return ApiResponse.success("查询成功", CreditStatusDTO.builder().exceeds(dto.isExceeds()).build());
+        }
         return ApiResponse.success("查询成功", dto);
     }
 }

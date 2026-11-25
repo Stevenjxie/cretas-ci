@@ -61,6 +61,17 @@ it('viewer retains real finance reads but has no payment form even with erroneou
   expect(view.queryByPlaceholderText('客户ID')).toBeNull();
 });
 
+it('shows the ledger denial in both overview and aging when finance navigation is allowed', async () => {
+  const notice = '没有查看往来金额的权限';
+  finance.getOverview.mockResolvedValue({ success: true, data: { ...overview(0), arApAmountNotice: notice } });
+  finance.getAging.mockRejectedValue({ response: { status: 403 } });
+  const view = render(<ArApOverviewScreen />);
+  await waitFor(() => expect(view.getByTestId('arap-amount-denied')).toHaveTextContent(notice));
+  fireEvent.press(view.getByText('账龄'));
+  expect(view.getByText(notice)).toBeTruthy();
+  expect(view.queryByText('暂无账龄数据')).toBeNull();
+});
+
 it('shows masked transaction amounts as unavailable and keeps real zero amounts', async () => {
   const transaction: ArApTransaction = {
     id: 'tx-masked', factoryId: 'F006', transactionNumber: 'AR-MASKED',

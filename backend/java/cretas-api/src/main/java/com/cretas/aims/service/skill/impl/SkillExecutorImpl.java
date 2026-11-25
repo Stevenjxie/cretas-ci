@@ -53,6 +53,9 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class SkillExecutorImpl implements SkillExecutor {
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.security.ArApAmountAccess arApAmounts;
+
     private final ToolRegistry toolRegistry;
     private final DashScopeClient dashScopeClient;
     private final ObjectMapper objectMapper;
@@ -1306,13 +1309,15 @@ public class SkillExecutorImpl implements SkillExecutor {
         // 工作线程上没有 HTTP 请求: 带上同一个已认证主体, 与串行执行一致 (行级范围按它算)
         com.cretas.aims.security.AuthenticatedActor caller =
                 com.cretas.aims.security.AuthenticatedActor.fromCurrentExecution().orElse(null);
+        var ledgerDecision = arApAmounts == null ? null : arApAmounts.forActor(context.getFactoryId(), caller);
 
         for (ToolExecutionPlan plan : plans) {
             Map<String, Object> mergedParams = new HashMap<>(globalParams);
             mergedParams.putAll(plan.params);
 
             futures.put(plan.toolName, executorService.submit(() -> {
-                try (var ignored = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(caller)) {
+                try (var ignored = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(caller);
+                     var access = com.cretas.aims.security.ArApAmountAccess.bind(ledgerDecision)) {
                     return executeSingleTool(plan.toolName, mergedParams, context);
                 }
             }));

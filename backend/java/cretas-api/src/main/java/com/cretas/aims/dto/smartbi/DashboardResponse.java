@@ -141,6 +141,9 @@ public class DashboardResponse {
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     private Boolean amountsHidden;
 
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String arApAmountNotice;
+
     /**
      * 快速创建仪表盘响应
      */

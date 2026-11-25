@@ -65,6 +65,9 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 /**
  * SSE 流式执行服务
@@ -80,8 +83,25 @@ public class SseStreamingService {
 
     private static final long SSE_TIMEOUT_MS = 120_000L;
 
-    private final ExecutorService sseExecutor = java.util.concurrent.Executors.newFixedThreadPool(
-            8, r -> { Thread t = new Thread(r, "intent-sse"); t.setDaemon(true); return t; });
+    private final ExecutorService sseExecutor = new StreamExecutor();
+
+    private final class StreamExecutor extends ThreadPoolExecutor {
+        private StreamExecutor() {
+            super(8, 8, 0L, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>(), work -> {
+                Thread thread = new Thread(work, "intent-sse");
+                thread.setDaemon(true);
+                return thread;
+            });
+        }
+
+        @Override
+        public void execute(Runnable work) {
+            super.execute(arApAmountAccess == null ? work : arApAmountAccess.capture(work));
+        }
+    }
+
+    @Autowired(required = false)
+    private com.cretas.aims.security.ArApAmountAccess arApAmountAccess;
 
     private final Map<SseEmitter, StreamLifecycle> streamLifecycles =
             java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
@@ -339,8 +359,10 @@ public class SseStreamingService {
         // (2026-10-06 prod: 仓库员「查库存」每次失败; #944 用 SecurityContext 传递没生效, 因为身份读的是这里)。
         // userId 来自控制器已认证的请求, 在工作线程上绑成「可信用户」作用域, 结束时还原 (线程池复用线程)。
         var actor = com.cretas.aims.security.AuthenticatedActor.fromCurrentRequest().orElse(null);
-        sseExecutor.execute(RequestLocaleContext.capture(com.cretas.aims.client.AiLevelRequest.capture(
-                levelPolicy != null && levelPolicy.bypassLegacyCache(factoryId), () -> {
+        var ledgerDecision = arApAmountAccess == null ? null : arApAmountAccess.forActor(factoryId, actor);
+        Runnable streamWork = RequestLocaleContext.capture(com.cretas.aims.client.AiLevelRequest.capture(
+                levelPolicy != null && levelPolicy.bypassLegacyCache(factoryId),
+                com.cretas.aims.security.ArApAmountAccess.carry(ledgerDecision, () -> {
             // 工作线程上的深层外发按路径上的工厂脱敏 (平台账号替某厂对话时同样按那家, Steve 2026-10-29)
             try (var actorScope = com.cretas.aims.security.AuthenticatedActor.trustedAsyncScope(actor);
                  SecurityUtils.Scope ignored = SecurityUtils.trustedUserIdScope(userId);
@@ -355,6 +377,9 @@ public class SseStreamingService {
                 }
             }
         })));
+        try (var ledgerScope = com.cretas.aims.security.ArApAmountAccess.bind(ledgerDecision)) {
+            sseExecutor.execute(streamWork);
+        }
 
         return emitter;
     }
@@ -1406,21 +1431,17 @@ public class SseStreamingService {
                 turnSteps.captureReadMemory(request, result, intent);
             }
             applySharedResultSteps(result, intent, toolName, factoryId, userId);
-        };
-        prepare.accept(response);
-
-        if (factoryFollowUpService != null
-                && com.cretas.aims.util.RetiredAnalysisContext.isKnownFactoryDomain(resolveFactoryDomainForTenantCheck(factoryId))) {
-            try {
-                response.setFollowUps(factoryFollowUpService.suggest(
-                        factoryId, userId, userRole, intent, response.getStatus()));
-            } catch (Exception e) {
-                // An unavailable suggestion dependency must not discard the completed business answer.
-                log.warn("[SSE] Factory follow-up lookup unavailable: {}", e.getMessage());
-                response.setFollowUps(List.of());
+            if (factoryFollowUpService != null
+                    && com.cretas.aims.util.RetiredAnalysisContext.isKnownFactoryDomain(resolveFactoryDomainForTenantCheck(factoryId))) {
+                try {
+                    result.setFollowUps(factoryFollowUpService.suggest(factoryId, userId, userRole, intent, result.getStatus()));
+                } catch (Exception e) {
+                    // An unavailable suggestion dependency must not discard the completed business answer.
+                    log.warn("[SSE] Factory follow-up lookup unavailable: {}", e.getMessage());
+                    result.setFollowUps(List.of());
+                }
             }
-        }
-
+        };
         response = ToolReadPriceGuard.beforeSend(response, prepare);
         if (request.getSessionId() != null && !request.getSessionId().isBlank()) {
             response.setSessionId(request.getSessionId());

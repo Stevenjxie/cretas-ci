@@ -42,6 +42,9 @@ import com.cretas.aims.util.ErrorSanitizer;
 @Tag(name = "SmartBI Dashboard", description = "SmartBI Dashboard and chart generation API")
 public class SmartBIDashboardController {
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.security.ArApAmountAccess arApAmounts;
+
     private final SalesAnalysisService salesAnalysisService;
     private final DepartmentAnalysisService departmentAnalysisService;
     private final RegionAnalysisService regionAnalysisService;
@@ -613,12 +616,16 @@ public class SmartBIDashboardController {
     private void enrichUnifiedDashboard(UnifiedDashboardResponse response, String factoryId,
                                          LocalDate startDate, LocalDate endDate, String period) {
         final RequestAttributes capturedAttrs = RequestContextHolder.getRequestAttributes();
+        var ledgerAccess = arApAmounts == null ? null : arApAmounts.current(factoryId);
 
         // Parallel enrichment — all queries are independent, each with its own try-catch
         java.util.concurrent.CompletableFuture<?>[] futures = {
             java.util.concurrent.CompletableFuture.runAsync(RequestLocaleContext.capture(() -> {
                 if (capturedAttrs != null) RequestContextHolder.setRequestAttributes(capturedAttrs, true);
-                try { response.setFinance(financeAnalysisService.getFinanceOverview(factoryId, startDate, endDate)); }
+                try {
+                    response.setFinance(com.cretas.aims.security.ArApAmountAccess.withDecision(ledgerAccess,
+                            () -> financeAnalysisService.getFinanceOverview(factoryId, startDate, endDate)));
+                }
                 catch (Exception e) { log.warn("Get finance data failed: {}", ErrorSanitizer.sanitize(e)); }
                 finally { if (capturedAttrs != null) RequestContextHolder.resetRequestAttributes(); }
             })),

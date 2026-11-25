@@ -90,7 +90,8 @@ public class FinanceStatsTool extends AbstractBusinessTool {
         result.put("startDate", startDate.toString());
         result.put("endDate", endDate.toString());
         result.put("data", finance);
-        result.put("message", "财务报表获取成功，周期: " + startDate + " 至 " + endDate);
+        result.put("message", finance.getOrDefault(com.cretas.aims.service.report.ArApReportProjection.NOTICE,
+                "财务报表获取成功，周期: " + startDate + " 至 " + endDate));
 
         return result;
     }

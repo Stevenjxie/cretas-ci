@@ -28,7 +28,6 @@ import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
@@ -448,11 +447,20 @@ public class PriceFieldResponseAdvice implements ResponseBodyAdvice<Object> {
         // A missing attribute is a genuine public/login/health request. Once an
         // attribute is present, however, a lookup failure must fail closed instead
         // of treating the authenticated request as public and serializing secrets.
-        if (!(request instanceof ServletServerHttpRequest)
-                || ((ServletServerHttpRequest) request).getServletRequest().getAttribute("userId") == null) {
+        if (!(request instanceof ServletServerHttpRequest servletRequest)) {
             return body;
         }
-        User currentUser = resolveCurrentUser(request);
+        var identity = AuthenticatedActor.current(servletRequest.getServletRequest()).orElse(null);
+        if (identity == null && servletRequest.getServletRequest().getAttribute("userId") == null) return body;
+        if (identity != null && identity.hasFactoryBypass()
+                && body instanceof com.cretas.aims.dto.common.ApiResponse<?> envelope
+                && (envelope.getData() instanceof com.cretas.aims.dto.finance.ArApQueryResponses.Overview
+                    || (envelope.getData() instanceof List<?> rows && !rows.isEmpty()
+                        && rows.getFirst() instanceof com.cretas.aims.dto.finance.ArApQueryResponses.Aging))) {
+            // The AR/AP service already projected this endpoint using the typed platform actor.
+            return body;
+        }
+        User currentUser = resolveCurrentUser(servletRequest.getServletRequest(), identity);
         if (currentUser == null) {
             log.warn("PriceFieldResponseAdvice: authenticated userId could not be resolved; masking sensitive fields");
             Object bodyToStrip = copyListSummaryPayload(body);
@@ -1261,36 +1269,12 @@ public class PriceFieldResponseAdvice implements ResponseBodyAdvice<Object> {
     }
 
     /** Resolve the current user from request attributes set by {@link com.cretas.aims.config.JwtAuthInterceptor}. */
-    private User resolveCurrentUser(ServerHttpRequest request) {
-        if (!(request instanceof ServletServerHttpRequest)) {
-            return null;
-        }
-        HttpServletRequest servletReq = ((ServletServerHttpRequest) request).getServletRequest();
+    private User resolveCurrentUser(HttpServletRequest servletReq, AuthenticatedActor actor) {
         if (PlatformFactoryViewReadPolicy.isView(servletReq)) return null;
-        Object userIdObj = servletReq.getAttribute("userId");
-        if (userIdObj == null) {
-            return null;
-        }
-        Long userId = null;
-        if (userIdObj instanceof Long) {
-            userId = (Long) userIdObj;
-        } else if (userIdObj instanceof Integer) {
-            userId = ((Integer) userIdObj).longValue();
-        } else if (userIdObj instanceof String) {
-            try {
-                userId = Long.parseLong((String) userIdObj);
-            } catch (NumberFormatException e) {
-                return null;
-            }
-        }
-        if (userId == null) {
-            return null;
-        }
+        if (actor == null || actor.isPlatformAdmin() || actor.factoryId() == null || actor.factoryId().isBlank()) return null;
         try {
-            Optional<User> userOpt = userRepository.findById(userId);
-            return userOpt.orElse(null);
-        } catch (Exception e) {
-            log.debug("Failed to resolve user for userId={}: {}", userId, e.getMessage());
+            return userRepository.findByIdAndFactoryId(actor.id(), actor.factoryId()).orElse(null);
+        } catch (RuntimeException unavailable) {
             return null;
         }
     }

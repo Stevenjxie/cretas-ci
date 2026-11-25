@@ -152,6 +152,18 @@ describe('经营分析顶部概览卡: 工厂数据 (2026-10-23, 原来是餐饮
     expect(card(hub, 'sales').find('.stub-insights').exists()).toBe(true);
   });
 
+  it.each([
+    '没有查看往来金额的权限',
+    'You do not have permission to view receivable, payable, or advance balances.',
+    'Non hai il permesso di visualizzare gli importi di crediti, debiti o anticipi.',
+  ])('往来卡显示权限说明，不显示余额或空台账状态 (%s)', async (notice) => {
+    h.api.getFactoryFinance.mockResolvedValue({ arApAmountNotice: notice, hasArApLedgerEntries: false });
+    const hub = await mountHub();
+    expect(card(hub, 'finance').text()).toContain(notice);
+    expect(card(hub, 'finance').text()).not.toMatch(/暂无|余额 .+元/);
+    expect(card(hub, 'sales').text()).toContain('有效订单 42 张');
+  });
+
   it('一张卡接口失败只影响它自己, 显示后端原文', async () => {
     h.api.getFactorySalesSummary.mockRejectedValue(Object.assign(new Error('Python service error: 503'), { serverMessage: '业务数据库未配置，暂时无法汇总销售订单' }));
     const hub = await mountHub();

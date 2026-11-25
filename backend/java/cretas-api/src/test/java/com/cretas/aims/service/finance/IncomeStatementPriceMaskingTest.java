@@ -1,5 +1,7 @@
 package com.cretas.aims.service.finance;
 
+import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.dto.finance.report.*;
 import com.cretas.aims.security.PriceFieldResponseAdvice;
 import org.junit.jupiter.api.Test;
@@ -36,10 +38,11 @@ class IncomeStatementPriceMaskingTest {
         org.springframework.test.util.ReflectionTestUtils.setField(advice,"userRepository",users);
         var user=new com.cretas.aims.entity.User();user.setId(42L);user.setFactoryId("TEST");
         user.setRoleCode(prices?"finance_manager":"viewer");
-        org.mockito.Mockito.when(users.findById(42L)).thenReturn(Optional.of(user));
+        org.mockito.Mockito.when(users.findByIdAndFactoryId(42L, "TEST")).thenReturn(Optional.of(user));
         org.mockito.Mockito.when(permissions.hasPermission(user,PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION)).thenReturn(prices);
         org.mockito.Mockito.when(permissions.hasPermission(user,PriceFieldResponseAdvice.FINANCE_READ_PERMISSION)).thenReturn(prices);
         var request=new org.springframework.mock.web.MockHttpServletRequest();request.setAttribute("userId",42L);
+        request.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 42L, "TEST", null));
         var body=com.cretas.aims.dto.common.ApiResponse.success(dto);
         try {
             assertSame(body,advice.beforeBodyWrite(body,null,org.springframework.http.MediaType.APPLICATION_JSON,null,

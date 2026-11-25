@@ -1,5 +1,7 @@
 package com.cretas.aims.controller;
 
+import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.dto.listsummary.ListSummaryRequest;
 import com.cretas.aims.dto.listsummary.ListSummaryResponse;
 import com.cretas.aims.dto.common.ApiResponse;
@@ -157,7 +159,9 @@ class ListSummaryPriceIsolationContractTest {
         when(listSummaryService.computeSummary(eq(FACTORY), eq("inventory"), any(ListSummaryRequest.class)))
                 .thenReturn(source);
         User controllerUser = stubUser(1005L, false, true);
-        when(userRepository.findById(1005L)).thenReturn(Optional.of(controllerUser), Optional.empty());
+        when(userRepository.findById(1005L)).thenReturn(Optional.of(controllerUser));
+        org.mockito.Mockito.lenient().when(userRepository.findByIdAndFactoryId(1005L, FACTORY)).thenReturn(Optional.of(controllerUser));
+        when(userRepository.findByIdAndFactoryId(1005L, FACTORY)).thenReturn(Optional.empty());
 
         JsonNode response = postSummaryWithUnresolvedUser(1005L);
 
@@ -174,8 +178,9 @@ class ListSummaryPriceIsolationContractTest {
         when(listSummaryService.computeSummary(eq(FACTORY), eq("inventory"), any(ListSummaryRequest.class)))
                 .thenReturn(source);
         User controllerUser = stubUser(1006L, false, true);
-        when(userRepository.findById(1006L))
-                .thenReturn(Optional.of(controllerUser))
+        when(userRepository.findById(1006L)).thenReturn(Optional.of(controllerUser));
+        org.mockito.Mockito.lenient().when(userRepository.findByIdAndFactoryId(1006L, FACTORY)).thenReturn(Optional.of(controllerUser));
+        when(userRepository.findByIdAndFactoryId(1006L, FACTORY))
                 .thenThrow(new IllegalStateException("user database unavailable"));
 
         JsonNode response = postSummaryWithUnresolvedUser(1006L);
@@ -199,6 +204,7 @@ class ListSummaryPriceIsolationContractTest {
     private JsonNode postSummary(Long userId) throws Exception {
         MvcResult result = mockMvc.perform(post("/api/mobile/{factoryId}/list-summary/{entityType}", FACTORY, "inventory")
                         .requestAttr("userId", userId)
+                                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, userId, FACTORY, null))
                         .contentType("application/json")
                         .content("{}"))
                 .andExpect(status().isOk())
@@ -218,6 +224,7 @@ class ListSummaryPriceIsolationContractTest {
     private JsonNode postSummaryWithUnresolvedUser(Long userId) throws Exception {
         MvcResult result = mockMvc.perform(post("/api/mobile/{factoryId}/list-summary/{entityType}", FACTORY, "inventory")
                         .requestAttr("userId", userId)
+                                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, userId, FACTORY, null))
                         .contentType("application/json")
                         .content("{}"))
                 .andExpect(status().isOk())
@@ -244,6 +251,7 @@ class ListSummaryPriceIsolationContractTest {
         user.setId(userId);
         user.setFactoryId(FACTORY);
         lenient().when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        org.mockito.Mockito.lenient().when(userRepository.findByIdAndFactoryId(userId, FACTORY)).thenReturn(Optional.of(user));
         lenient().when(permissionService.hasAnyPermission(eq(user), any(String[].class))).thenReturn(true);
         lenient().when(permissionService.hasPermission(eq(user), eq(PRICE_PERMISSION))).thenReturn(canViewPrice);
         lenient().when(permissionService.hasPermission(eq(user), eq(FINANCE_PERMISSION))).thenReturn(canViewFinance);

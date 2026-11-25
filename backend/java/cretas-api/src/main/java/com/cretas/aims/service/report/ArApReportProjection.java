@@ -1,0 +1,53 @@
+package com.cretas.aims.service.report;
+
+import com.cretas.aims.ai.tool.TimeRangeFilter;
+import com.cretas.aims.security.ArApAmountAccess;
+import com.cretas.aims.service.finance.ArApService;
+import org.springframework.context.annotation.Lazy;
+import org.springframework.stereotype.Component;
+
+import java.util.List;
+import java.util.Map;
+
+/** Projects the AR/AP ledger into an operating report before formatting, caching or export. */
+@Component
+public class ArApReportProjection {
+    public static final String NOTICE = "arApAmountNotice";
+    private static final String NO_LEDGER_NOTE = "本厂尚未生成挂账单据（应收按已发货/已确认未收款挂账，应付按已入库/已确认未付款挂账）";
+
+    private final ArApAmountAccess access;
+    private final ArApService ledger;
+
+    public ArApReportProjection(ArApAmountAccess access, @Lazy ArApService ledger) {
+        this.access = access;
+        this.ledger = ledger;
+    }
+
+    public void appendTo(Map<String, Object> report, String factoryId) {
+        var decision = access.current(factoryId);
+        if (!decision.visible()) {
+            report.put(NOTICE, ArApAmountAccess.deniedMessage());
+            return;
+        }
+        Map<String, Object> overview = ledger.getFinanceRecordOverview(factoryId, decision);
+        report.put("accountsReceivable", overview.get("totalReceivable"));
+        report.put("accountsPayable", overview.get("totalPayable"));
+        report.put("customerPrepayments", overview.get("customerPrepayments"));
+        report.put("arApLedgerEntryCount", overview.get("ledgerEntryCount"));
+        report.put("hasArApLedgerEntries", overview.get("hasLedgerEntries"));
+        if (Boolean.TRUE.equals(overview.get("scopeApplied"))) report.put("arApScopeApplied", true);
+        if (Boolean.FALSE.equals(overview.get("hasLedgerEntries"))) report.put("arApNote", NO_LEDGER_NOTE);
+    }
+
+    /** The four finance tools wrap the same report under either data or financeData. */
+    public static String noticeInToolResult(Object result) {
+        if (!(TimeRangeFilter.toolResultOf(result) instanceof Map<?, ?> data)) return null;
+        for (String key : List.of("data", "financeData")) {
+            if (data.get(key) instanceof Map<?, ?> report && report.get(NOTICE) instanceof String notice) {
+                return notice;
+            }
+        }
+        return null;
+    }
+
+}

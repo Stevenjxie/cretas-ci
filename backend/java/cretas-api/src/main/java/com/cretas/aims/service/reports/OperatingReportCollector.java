@@ -30,6 +30,8 @@ public class OperatingReportCollector {
     private final MaterialBatchService materials;
     private final MaterialBatchRepository batches;
     private final ObjectMapper mapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.security.ArApAmountAccess arApAmounts;
     public OperatingReportCollector(PythonSmartBIClient python,OperatingReportGrossMarginQuery margin,ArApService aging,
                                     IncomeStatementService income,MaterialBatchService materials,MaterialBatchRepository batches,ObjectMapper mapper){
         this.python=python;this.margin=margin;this.aging=aging;this.income=income;this.materials=materials;this.batches=batches;this.mapper=mapper;
@@ -49,8 +51,13 @@ public class OperatingReportCollector {
         @SuppressWarnings("unchecked") List<Map<String,Object>> rank=new ArrayList<>((List<Map<String,Object>>)high.get("rank"));
         rank.sort(Comparator.comparing((Map<String,Object> row)->OperatingReportAssembler.number(row.get("marginRate")),Comparator.nullsLast(Comparator.<BigDecimal>naturalOrder())));
         Map<String,Object> low=Map.of("rank",rank,"summary",high.get("summary"));
-        var agingRows=aging.getAgingAnalysis(context.factoryId(),CounterpartyType.CUSTOMER);
-        receipt(receipts,"ar-ap/aging?counterpartyType=CUSTOMER","as of "+LocalDate.now()+"; outstanding balance by due date");
+        var access = arApAmounts == null ? null : arApAmounts.current(context.factoryId());
+        List<Map<String, Object>> agingRows = List.of();
+        if (access != null && access.wholeFactory()) {
+            agingRows = com.cretas.aims.security.ArApAmountAccess.withDecision(access,
+                    () -> aging.getAgingAnalysis(context.factoryId(), CounterpartyType.CUSTOMER));
+            receipt(receipts,"ar-ap/aging?counterpartyType=CUSTOMER","as of "+LocalDate.now()+"; outstanding balance by due date");
+        }
         Map<String,Object> incomeData=mapper.convertValue(income.generate(context.factoryId(),start.getYear(),start.getMonthValue(),end.getYear(),end.getMonthValue()),new TypeReference<>(){});
         receipt(receipts,"finance/report/income-statement",start.withDayOfMonth(1)+".."+end.withDayOfMonth(end.lengthOfMonth())+" POSTED-only");
         List<Map<String,Object>> stock=mapper.convertValue(materials.listStockSummary(context.factoryId()),new TypeReference<>(){});

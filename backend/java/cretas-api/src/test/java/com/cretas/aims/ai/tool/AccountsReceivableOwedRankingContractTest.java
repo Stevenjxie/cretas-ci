@@ -1,5 +1,6 @@
 package com.cretas.aims.ai.tool;
 
+import com.cretas.aims.security.ArApAccessFixture;
 import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.impl.workdesk.AccountsReceivableAgingTool;
 import com.cretas.aims.entity.Customer;
@@ -49,7 +50,7 @@ class AccountsReceivableOwedRankingContractTest {
         when(scope.creators("F1")).thenReturn(null);   // null = 全厂范围
         ReflectionTestUtils.setField(tool, "customerRepository", customers);
         ReflectionTestUtils.setField(tool, "arApService", arAp);
-        ReflectionTestUtils.setField(tool, "financeRowScopeQuery", scope);
+        ArApAccessFixture.use(tool, scope::creators);
         ReflectionTestUtils.setField(tool, "priceView", view);
         ReflectionTestUtils.setField(tool, "objectMapper", mapper);
     }

@@ -52,6 +52,9 @@ public class ArApController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.cretas.aims.service.finance.FinanceRowScopeQuery financeRowScopeQuery;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.security.ArApAmountAccess amountAccess;
+
     /**
      * AUD-5 B-A3 sister sweep batch 3 (edge audit 2026-05-20): explicit length caps mirror PG
      * column widths in {@code ar_ap_transactions} table (see {@link ArApTransaction}
@@ -386,7 +389,13 @@ public class ArApController {
     @RequirePermission({"finance:read_write", "finance:read"})
     public ApiResponse<ArApQueryResponses.Overview> getFinanceOverview(
             @PathVariable @NotBlank String factoryId) {
-        Map<String, Object> overview = arApService.getFinanceRecordOverview(factoryId);
+        var decision = com.cretas.aims.security.ArApAmountAccess.currentOrDenied(amountAccess, factoryId);
+        if (!decision.visible()) {
+            var hidden = new ArApQueryResponses.Overview();
+            hidden.setArApAmountNotice(com.cretas.aims.security.ArApAmountAccess.deniedMessage());
+            return ApiResponse.success(hidden);
+        }
+        Map<String, Object> overview = arApService.getFinanceRecordOverview(factoryId, decision);
         return ApiResponse.success("查询成功", objectMapper.convertValue(overview, ArApQueryResponses.Overview.class));
     }
 
@@ -399,11 +408,7 @@ public class ArApController {
             @RequestParam BigDecimal amount) {
         requireAllFactoryScope(factoryId);
         boolean withinLimit = arApService.checkCreditLimit(factoryId, customerId, amount);
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("customerId", customerId);
-        result.put("requestedAmount", amount);
-        result.put("withinCreditLimit", withinLimit);
-        return ApiResponse.success("查询成功", result);
+        return ApiResponse.success("查询成功", Map.of("withinCreditLimit", withinLimit));
     }
 
     // ==================== 内部方法 ====================

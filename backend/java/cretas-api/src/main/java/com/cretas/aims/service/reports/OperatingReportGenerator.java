@@ -79,6 +79,9 @@ public class OperatingReportGenerator {
         try {
             OperatingReportAssembler.Input input=collector.collect(context,type,start,end);
             OperatingReportSnapshot snapshot=assembler.assemble(input);
+            boolean collectedLedger = input.receipts().stream()
+                    .anyMatch(source -> source.endpoint().startsWith("ar-ap/"));
+            if (!collectedLedger) snapshot = OperatingReportProjection.withoutLedger(snapshot);
             // 工艺保密: 给模型的是另一份快照 —— 产品毛利榜去掉保密产品, 毛利汇总只在剩下的产品上重算;
             // 保存/展示的快照不变。取不到保密范围就按取数失败记 (不发)。
             var secret=llmCostScope.forCurrentCaller(context.factoryId());
@@ -93,6 +96,8 @@ public class OperatingReportGenerator {
             OperatingReportSnapshot promptSnapshot=assembler.assemble(new OperatingReportAssembler.Input(input.type(),input.start(),input.end(),
                     null,promptReceipts,input.sales(),input.previous(),input.lastYear(),input.region(),promptHigh,promptLow,
                     input.aging(),input.income(),input.inventory(),input.inventoryCostCoverage())).withoutDetails();
+            if (!collectedLedger) promptSnapshot = OperatingReportProjection.withoutLedger(promptSnapshot);
+            final OperatingReportSnapshot modelSnapshot = promptSnapshot;
             stage=OperatingReportSnapshot.Failure.MODEL_UNAVAILABLE;
             String system = message(language, "prompt.system", language);
             String prompt = message(language, "prompt.user");
@@ -115,7 +120,7 @@ public class OperatingReportGenerator {
                         : resultCache.reuse("operating-report", identity,
                                 List.of(system, prompt, redacted.text(0), redacted.text(1), message(language, "prompt.retry", language)),
                                 new TypeReference<List<OperatingReportSnapshot.Insight>>() {},
-                                () -> requestInsights(identity, redacted, promptSnapshot, language));
+                                () -> requestInsights(identity, redacted, modelSnapshot, language));
             } else {
                 insights = requestInsights(null, redacted, snapshot, language);
             }

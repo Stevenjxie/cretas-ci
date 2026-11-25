@@ -103,6 +103,17 @@ describe('ar-ap 应收应付', () => {
     expect(w.text()).not.toMatch(/AP_CREDIT_NOTE|未知状态/);
   });
 
+  it('shows a ledger permission denial instead of the no-ledger message', async () => {
+    const notice = '没有查看往来金额的权限';
+    mocks.get.mockImplementation(async (url: string) => ({
+      success: true, data: url.endsWith('/finance/overview') ? { arApAmountNotice: notice } : [],
+    }));
+    const w = mount(ArApPage, { global: { stubs } });
+    await flushPromises();
+    expect(w.get('[data-testid="arap-amount-denied"]').text()).toBe(notice);
+    expect(w.text()).not.toContain('尚未生成挂账单据');
+  });
+
   it('price-masked: no tabs, no money anywhere, not even a 0', async () => {
     mocks.perm.canViewPrice = false;
     setup();

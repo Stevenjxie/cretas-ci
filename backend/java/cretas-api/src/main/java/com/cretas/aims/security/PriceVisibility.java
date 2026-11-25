@@ -71,4 +71,20 @@ public class PriceVisibility {
     public boolean canViewPurchasePrices(User user) {
         return canView(user, PriceSensitive.PURCHASE);
     }
+
+    /**
+     * The AR/AP page requires configurable finance access and applies the existing price mask
+     * to amounts. Keep both checks for reports whose entry permissions differ from the page.
+     */
+    public boolean canViewArApAmounts(User user) {
+        if (!canView(user, PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION)) {
+            return false;
+        }
+        try {
+            return permissionService.hasFreshFinanceRead(user);
+        } catch (RuntimeException error) {
+            log.warn("PriceVisibility: AR/AP finance access check failed for userId={}, masking", user.getId(), error);
+            return false;
+        }
+    }
 }

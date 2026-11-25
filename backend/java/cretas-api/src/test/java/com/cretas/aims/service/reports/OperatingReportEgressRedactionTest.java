@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.LocalDate;
@@ -93,7 +94,26 @@ class OperatingReportEgressRedactionTest {
     }
 
     @Test
-    void chineseOutboundAndRetryMatchTheMainByteSnapshots() throws Exception {
+    void scheduledModelAndSavedSnapshotExcludeLedgerWhenNoReadAuthorityWasCollected() throws Exception {
+        when(processSecret.protectedProductNames("F006")).thenReturn(Set.of());
+        OperatingReportGenerator g = generator();
+        var amount = new BigDecimal("91823.57");
+        when(collector.collect(any(), eq("daily"), eq(day), eq(day))).thenReturn(new OperatingReportAssembler.Input(
+                "daily", day, day, "2026-01-01T20:00:00Z", List.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of(),
+                Map.of(), List.of(Map.of("total", amount, "days91_120", amount)), Map.of(), List.of(), Map.of()));
+        ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
+        when(model.chatForAnalysis(any(), anyString(), prompt.capture(), isNull()))
+                .thenReturn(OperatingReportTestResponse.completed());
+        g.scheduled("F006", "daily", day, day);
+
+        var persisted = ArgumentCaptor.forClass(OperatingReportSnapshot.class);
+        verify(store).save(eq("F006"), persisted.capture(), eq(true));
+        assertThat(prompt.getValue()).doesNotContain("91823.57", "aging.days91_120").contains("经营指标快照");
+        assertThat(codec.encode(persisted.getValue())).doesNotContain("91823.57", "\"id\":\"aging\"");
+    }
+
+    @Test
+    void chineseOutboundAndRetryPreserveTheLocalizedTextWithLedgerProjection() throws Exception {
         when(processSecret.protectedProductNames("F006")).thenReturn(Set.of("秘制酱牛肉"));
         OperatingReportGenerator g = generator();
         var system = ArgumentCaptor.forClass(String.class);
@@ -111,13 +131,14 @@ class OperatingReportEgressRedactionTest {
         assertThat(prompt.getAllValues()).hasSize(2);
         String first = prompt.getAllValues().getFirst();
         String retry = prompt.getAllValues().getLast();
+        assertThat(first).doesNotContain("\"id\":\"aging\"");
         assertThat(retry).startsWith(first);
-        // SHA-256 of the complete UTF-8 captures from main 11c8660919, including each LF.
+        // The system and retry digests are unchanged from main. The user-prompt digest includes the projected snapshot.
         assertAll(
                 () -> assertEquals("54aefa0f6af71c62bc16690bd49e153b6c54c1c633050fbdf38dcc6911307161",
                         sha256(system.getAllValues().getFirst()), "first system prompt"),
                 () -> assertEquals(system.getAllValues().getFirst(), system.getAllValues().getLast(), "retry system prompt"),
-                () -> assertEquals("2929e5362dc22420e428e4727b63470e7e2005feff4877405a65ab0072d24cb2",
+                () -> assertEquals("54a8fb79ca294e306cffa272569f71718ce90e68d5b0520a217965df21abd69d",
                         sha256(first), "first user prompt"),
                 () -> assertEquals("6821b3a40d55b7a037fff65000c796fbb44350c9f4ee70f814fef96f5f72257b",
                         sha256(retry.substring(first.length())), "retry suffix")

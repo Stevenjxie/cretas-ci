@@ -44,8 +44,9 @@ export interface FinanceReport {
   totalCost: number;
   totalProfit: number;
   profitMargin: number;
-  accountsReceivable: number;
-  accountsPayable: number;
+  accountsReceivable?: number;
+  accountsPayable?: number;
+  arApAmountNotice?: string;
 }
 
 export interface PersonnelReport {

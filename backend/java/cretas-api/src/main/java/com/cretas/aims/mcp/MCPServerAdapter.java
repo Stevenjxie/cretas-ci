@@ -7,9 +7,12 @@ import com.cretas.aims.ai.tool.ToolRegistry;
 import com.cretas.aims.ai.tool.WriteGuardService;
 import com.cretas.aims.mcp.MCPProtocol.*;
 import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.security.ArApAmountAccess;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.security.PriceFieldResponseAdvice;
+import com.cretas.aims.security.ToolReadAccess;
+import com.cretas.aims.service.execution.ToolReadPriceGuard;
 import com.cretas.aims.util.ErrorSanitizer;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
@@ -57,6 +60,9 @@ public class MCPServerAdapter {
 
     @org.springframework.beans.factory.annotation.Autowired
     private PriceFieldResponseAdvice toolPriceAdvice;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private ArApAmountAccess arApAmountAccess;
 
     private static final Set<String> MCP_IDENTITY_FIELDS = Set.of(
             "factoryid", "tenantid", "userid", "userrole");
@@ -300,14 +306,19 @@ public class MCPServerAdapter {
             // 执行工具
             log.info("MCP tools/call: 执行工具 {} (factoryId={}, userId={})",
                     toolName, principalFactoryId, principalUserId);
-            var priceDecision = toolPriceAdvice == null ? null : toolPriceAdvice.toolPriceDecision(actor.get());
-            String resultJson;
-            try (var prices = priceDecision == null ? null : priceDecision.bind()) {
-                resultJson = executor.execute(toolCall, context);
+            var access = ToolReadAccess.resolve(toolPriceAdvice, arApAmountAccess, principalFactoryId, actor.get(), true);
+            String resultJson = executeRead(executor, toolCall, context, access);
+            var verified = ToolReadPriceGuard.verify(resultJson, access,
+                    () -> currentAccess(executor),
+                    updated -> executeRead(executor, toolCall, buildServerPrincipalContext(updated.actor()), updated),
+                    null);
+            if (verified.isEmpty()) {
+                return ResponseEntity.status(403).body(MCPResponse.error(requestId,
+                        MCPProtocol.ERROR_INVALID_REQUEST, ToolReadPriceGuard.CHANGED_MESSAGE));
             }
 
             Map<String, Object> resultWrapper = new LinkedHashMap<>();
-            resultWrapper.put("content", List.of(Map.of("type", "text", "text", resultJson)));
+            resultWrapper.put("content", List.of(Map.of("type", "text", "text", verified.get())));
             resultWrapper.put("isError", false);
 
             return ResponseEntity.ok(MCPResponse.success(requestId, resultWrapper));
@@ -351,6 +362,23 @@ public class MCPServerAdapter {
                 .filter(user -> principalUserRole.equalsIgnoreCase(user.getRoleCode()))
                 .map(user -> new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER,
                         principalUserId, principalFactoryId, user.getRoleCode()));
+    }
+
+    private ToolReadAccess currentAccess(ToolExecutor executor) {
+        return resolveConfiguredActor()
+                .filter(actor -> toolPermissionChain.denyReason(executor, principalFactoryId, actor.role(),
+                        null, buildServerPrincipalContext(actor)).isEmpty())
+                .map(actor -> ToolReadAccess.resolve(toolPriceAdvice, arApAmountAccess, principalFactoryId, actor, true))
+                .orElse(null);
+    }
+
+    private static String executeRead(ToolExecutor executor, ToolCall call, Map<String, Object> context,
+                                      ToolReadAccess access) {
+        try (var ignored = access.bind()) {
+            return executor.execute(call, context);
+        } catch (Exception failure) {
+            throw new IllegalStateException("MCP tool read failed", failure);
+        }
     }
 
     private Map<String, Object> buildServerPrincipalContext(AuthenticatedActor actor) {

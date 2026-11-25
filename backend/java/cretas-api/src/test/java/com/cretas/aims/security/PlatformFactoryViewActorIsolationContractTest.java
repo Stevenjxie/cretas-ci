@@ -83,7 +83,7 @@ class PlatformFactoryViewActorIsolationContractTest {
         User factoryUser = new User();
         factoryUser.setId(7L);
         factoryUser.setFactoryId("F001");
-        when(users.findById(7L)).thenReturn(Optional.of(factoryUser));
+        when(users.findByIdAndFactoryId(7L, "F001")).thenReturn(Optional.of(factoryUser));
         when(permissions.hasPermission(eq(factoryUser), anyString())).thenReturn(true);
         when(permissions.hasConfiguredPermission(eq(factoryUser), anyString(), any())).thenReturn(true);
         var request = viewRequest();
@@ -98,7 +98,7 @@ class PlatformFactoryViewActorIsolationContractTest {
         advice.beforeBodyWrite(item, null, MediaType.APPLICATION_JSON, null,
                 new ServletServerHttpRequest(request), null);
         assertThat(item.getUnitPrice()).isEqualByComparingTo("800.00");
-        verify(users).findById(7L);
+        verify(users).findByIdAndFactoryId(7L, "F001");
     }
 
     @Test

@@ -1,5 +1,7 @@
 package com.cretas.aims.controller.inventory;
 
+import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.dto.common.PageResponse;
 import com.cretas.aims.dto.user.UserDTO;
 import com.cretas.aims.entity.Customer;
@@ -175,15 +177,18 @@ class SalesDeliveryPriceIsolationContractTest {
         lenient().when(salesService.getDeliveryRecords("F006", 1, 20))
                 .thenReturn(PageResponse.of(List.of(), 1, 20, 0L));
 
-        salesMvc.perform(get("/api/mobile/F006/sales/deliveries/DLV-NULL").requestAttr("userId", 13L))
+        salesMvc.perform(get("/api/mobile/F006/sales/deliveries/DLV-NULL").requestAttr("userId", 13L)
+                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 13L, "F006", null)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data", nullValue()));
         salesMvc.perform(get("/api/mobile/F006/sales/deliveries/by-order/SO-EMPTY")
-                        .requestAttr("userId", 13L))
+                        .requestAttr("userId", 13L)
+                                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 13L, "F006", null)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data", empty()));
         salesMvc.perform(get("/api/mobile/F006/sales/deliveries")
-                        .requestAttr("userId", 13L))
+                        .requestAttr("userId", 13L)
+                                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 13L, "F006", null)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.content", empty()))
                 .andExpect(jsonPath("$.data.totalElements", equalTo(0)))
@@ -193,7 +198,8 @@ class SalesDeliveryPriceIsolationContractTest {
     private User asUser(Long id, boolean canViewPrices) {
         User user = new User();
         user.setId(id);
-        when(userRepository.findById(id)).thenReturn(Optional.of(user));
+        org.mockito.Mockito.lenient().when(userRepository.findById(id)).thenReturn(Optional.of(user));
+        org.mockito.Mockito.lenient().when(userRepository.findByIdAndFactoryId(id, "F006")).thenReturn(Optional.of(user));
         when(permissionService.hasPermission(eq(user), eq(PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION)))
                 .thenReturn(canViewPrices);
         when(permissionService.hasPermission(eq(user), eq(PriceFieldResponseAdvice.FINANCE_READ_PERMISSION)))
@@ -271,26 +277,38 @@ class SalesDeliveryPriceIsolationContractTest {
         String attr = "userId";
         return List.of(
                 salesMvc.perform(post("/api/mobile/F006/sales/deliveries")
-                        .requestAttr(attr, userId).header("Authorization", "Bearer token")
+                        .requestAttr(attr, userId)
+                                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, userId, "F006", null)).header("Authorization", "Bearer token")
                         .contentType("application/json").content("{\"customerId\":\"C-1\",\"deliveryDate\":\"2026-10-04\",\"items\":[{\"productTypeId\":\"PT-1\",\"deliveredQuantity\":20,\"unit\":\"kg\"}]}")),
-                salesMvc.perform(get("/api/mobile/F006/sales/deliveries").requestAttr(attr, userId)),
-                salesMvc.perform(get("/api/mobile/F006/sales/deliveries/DLV-1").requestAttr(attr, userId)),
-                salesMvc.perform(post("/api/mobile/F006/sales/deliveries/DLV-1/delivered").requestAttr(attr, userId)),
+                salesMvc.perform(get("/api/mobile/F006/sales/deliveries").requestAttr(attr, userId)
+                        .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, userId, "F006", null))),
+                salesMvc.perform(get("/api/mobile/F006/sales/deliveries/DLV-1").requestAttr(attr, userId)
+                        .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, userId, "F006", null))),
+                salesMvc.perform(post("/api/mobile/F006/sales/deliveries/DLV-1/delivered").requestAttr(attr, userId)
+                        .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, userId, "F006", null))),
                 salesMvc.perform(post("/api/mobile/F006/sales/deliveries/DLV-1/signature")
-                        .requestAttr(attr, userId).contentType("application/json")
+                        .requestAttr(attr, userId)
+                                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, userId, "F006", null)).contentType("application/json")
                         .content("{\"photoUrls\":[],\"signedByName\":\"签收人\",\"remark\":\"ok\"}")),
-                salesMvc.perform(get("/api/mobile/F006/sales/deliveries/by-order/SO-1").requestAttr(attr, userId)),
-                warehouseMvc.perform(get("/api/mobile/F006/warehouse/deliveries/pending").requestAttr(attr, userId)),
-                warehouseMvc.perform(get("/api/mobile/F006/warehouse/deliveries/history").requestAttr(attr, userId)),
+                salesMvc.perform(get("/api/mobile/F006/sales/deliveries/by-order/SO-1").requestAttr(attr, userId)
+                        .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, userId, "F006", null))),
+                warehouseMvc.perform(get("/api/mobile/F006/warehouse/deliveries/pending").requestAttr(attr, userId)
+                        .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, userId, "F006", null))),
+                warehouseMvc.perform(get("/api/mobile/F006/warehouse/deliveries/history").requestAttr(attr, userId)
+                        .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, userId, "F006", null))),
                 warehouseMvc.perform(post("/api/mobile/F006/warehouse/deliveries/DLV-1/confirm")
-                        .requestAttr(attr, userId).header("Authorization", "Bearer token")
+                        .requestAttr(attr, userId)
+                                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, userId, "F006", null)).header("Authorization", "Bearer token")
                         .contentType("application/json").content("{}")),
-                shipmentMvc.perform(get("/api/mobile/F006/sales/deliveries/DLV-1/shipments").requestAttr(attr, userId)),
+                shipmentMvc.perform(get("/api/mobile/F006/sales/deliveries/DLV-1/shipments").requestAttr(attr, userId)
+                        .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, userId, "F006", null))),
                 shipmentMvc.perform(post("/api/mobile/F006/sales/deliveries/DLV-1/shipments")
-                        .requestAttr(attr, userId).header("Authorization", "Bearer token")
+                        .requestAttr(attr, userId)
+                                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, userId, "F006", null)).header("Authorization", "Bearer token")
                         .contentType("application/json").content("{\"plannedShipmentDate\":\"2026-10-04\",\"deliveryMode\":\"FULL\",\"items\":[{\"parentDeliveryItemId\":1,\"quantity\":20}]}")),
                 shipmentMvc.perform(post("/api/mobile/F006/sales/deliveries/DLV-1/shipments/SHP-1/cancel")
-                        .requestAttr(attr, userId).header("Authorization", "Bearer token"))
+                        .requestAttr(attr, userId)
+                                .requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, userId, "F006", null)).header("Authorization", "Bearer token"))
         );
     }
 

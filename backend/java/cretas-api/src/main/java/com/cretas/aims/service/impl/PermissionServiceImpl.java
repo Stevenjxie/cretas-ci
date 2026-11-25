@@ -517,6 +517,10 @@ public class PermissionServiceImpl implements PermissionService {
 
     @Override
     public boolean hasPermission(User user, String permissionCode) {
+        return hasPermission(user, permissionCode, true);
+    }
+
+    private boolean hasPermission(User user, String permissionCode, boolean useCache) {
         if (user == null || permissionCode == null || permissionCode.isEmpty()) {
             return false;
         }
@@ -588,6 +592,8 @@ public class PermissionServiceImpl implements PermissionService {
         String module = parts[0];
         String action = parts[1];
 
+        if (!useCache) return resolveUserModulePermission(user, role, module, action);
+
         // 缓存查询 (5min TTL)
         // 岗位也进缓存键: 无 id 的探针账号 (roleHasPermission) 只靠岗位区分, 不带岗位会把 A 岗位的答案发给 B 岗位
         String cacheKey = (user.getId() == null ? "0" : user.getId())
@@ -601,6 +607,13 @@ public class PermissionServiceImpl implements PermissionService {
             if (cached != null) return cached;
         }
 
+        boolean result = resolveUserModulePermission(user, role, module, action);
+        resolveCache.put(cacheKey, new long[]{now + CACHE_TTL_MS});
+        resolveResult.put(cacheKey, result);
+        return result;
+    }
+
+    private boolean resolveUserModulePermission(User user, FactoryUserRole role, String module, String action) {
         // 按 L2 → L1 → hardcoded fallback 顺序解析 permission level —— 唯一的一份链, 登录响应
         // modulePermissions (resolveModuleLevels) 也走它, ⛔ 不要在别处再抄一遍这三步。
         // A fresh authorization read must distinguish a successful empty result from an
@@ -614,10 +627,12 @@ public class PermissionServiceImpl implements PermissionService {
         }
         if (employeeModulePermissions != null) permType = employeeModulePermissions.apply(user, module, permType);
 
-        boolean result = checkAction(permType, action);
-        resolveCache.put(cacheKey, new long[]{now + CACHE_TTL_MS});
-        resolveResult.put(cacheKey, result);
-        return result;
+        return checkAction(permType, action);
+    }
+
+    @Override
+    public boolean hasFreshFinanceRead(User user) {
+        return hasPermission(user, "finance:read", false);
     }
 
     /** 可配置岗位的权限码 → (阈值 key, 默认岗位名单, 逗号分隔)。厂长另有恒放行分支, 不必写进默认名单。 */

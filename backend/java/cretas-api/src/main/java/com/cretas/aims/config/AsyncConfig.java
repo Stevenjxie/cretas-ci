@@ -1,6 +1,7 @@
 package com.cretas.aims.config;
 
 import com.cretas.aims.i18n.RequestLocaleContext;
+import com.cretas.aims.security.ArApAmountAccess;
 import com.cretas.aims.service.asyncops.LedgerRecordingAsyncExceptionHandler;
 import lombok.RequiredArgsConstructor;
 import org.springframework.aop.interceptor.AsyncUncaughtExceptionHandler;
@@ -46,6 +47,12 @@ public class AsyncConfig implements AsyncConfigurer {
      * 那时容器早已启动完毕, 代理一定在。
      */
     private final ObjectProvider<LedgerRecordingAsyncExceptionHandler> asyncExceptionHandler;
+    private final ObjectProvider<ArApAmountAccess> arApAmountAccess;
+
+    private Runnable captureReadContext(Runnable task) {
+        var access = arApAmountAccess.getIfAvailable();
+        return RequestLocaleContext.capture(access == null ? task : access.capture(task));
+    }
 
     /**
      * 逃逸异常交给台账处理器, 而不是 Spring 默认的
@@ -69,7 +76,7 @@ public class AsyncConfig implements AsyncConfigurer {
     @Bean(name = "taskExecutor")
     public SimpleAsyncTaskExecutor taskExecutor() {
         SimpleAsyncTaskExecutor executor = new SimpleAsyncTaskExecutor();
-        executor.setTaskDecorator(RequestLocaleContext::capture);
+        executor.setTaskDecorator(this::captureReadContext);
         return executor;
     }
 
@@ -83,7 +90,7 @@ public class AsyncConfig implements AsyncConfigurer {
     @Bean(name = "reportExecutor")
     public Executor reportExecutor() {
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
-        executor.setTaskDecorator(RequestLocaleContext::capture);
+        executor.setTaskDecorator(this::captureReadContext);
         executor.setCorePoolSize(5);
         executor.setMaxPoolSize(10);
         executor.setQueueCapacity(100);
@@ -102,7 +109,7 @@ public class AsyncConfig implements AsyncConfigurer {
     @Bean(name = "aiAnalysisExecutor")
     public Executor aiAnalysisExecutor() {
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
-        executor.setTaskDecorator(RequestLocaleContext::capture);
+        executor.setTaskDecorator(this::captureReadContext);
         executor.setCorePoolSize(3);
         executor.setMaxPoolSize(5);
         executor.setQueueCapacity(50);
