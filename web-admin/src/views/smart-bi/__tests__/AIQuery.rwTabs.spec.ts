@@ -5,9 +5,10 @@
  * - WRITE_CONFIRM_REQUIRED (操作 tab) → 自动 previewOnly 重发, 渲染操作预览卡
  * - 无写权限账号 → 不渲染 tabs UI
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
+import { setExplicitLocale } from '@/i18n/preferences';
 
 const executeIntentMock = vi.fn();
 const confirmIntentActionMock = vi.fn();
@@ -115,6 +116,7 @@ const successResponse = {
 };
 
 describe('AIQuery AI read/write tabs (P2)', () => {
+  afterEach(() => setExplicitLocale());
   beforeEach(() => {
     setActivePinia(createPinia());
     sessionStorage.clear();
@@ -275,6 +277,27 @@ describe('AIQuery AI read/write tabs (P2)', () => {
     expect(wrapper.text()).toContain('五花肉');
     // 内部键被隐藏
     expect(wrapper.text()).not.toContain('factoryId');
+  });
+
+  it.each([
+    ['zh-CN', false, '操作预览生成失败，请重试。'],
+    ['zh-CN', true, '操作预览生成失败，请稍后重试。'],
+    ['it-IT', false, 'Impossibile generare l’anteprima dell’operazione. Riprova.'],
+    ['it-IT', true, 'Impossibile generare l’anteprima dell’operazione. Riprova più tardi.'],
+  ] as const)('localizes preview failure in %s (rejected=%s)', async (locale, reject, expected) => {
+    setExplicitLocale(locale);
+    executeIntentMock.mockResolvedValueOnce({ status: 'WRITE_CONFIRM_REQUIRED' });
+    if (reject) executeIntentMock.mockRejectedValueOnce(new Error('offline'));
+    else executeIntentMock.mockResolvedValueOnce({ status: 'UNKNOWN' });
+    const wrapper = await mountWithRole('factory_super_admin');
+    (wrapper.vm as unknown as AIQueryVm).activeAiTab = 'operate';
+    await send(wrapper, 'Record a stock receipt');
+    expect(executeIntentMock).toHaveBeenLastCalledWith('F001', 'Record a stock receipt',
+      expect.objectContaining({ mode: 'OPERATE', previewOnly: true }));
+    const text = wrapper.findAll('[data-testid="aiq-assistant-body"]').at(-1)!.text();
+    expect(text).toContain(expected);
+    if (locale === 'it-IT') expect(text).not.toMatch(/\p{Script=Han}/u);
+    expect(confirmIntentActionMock).not.toHaveBeenCalled();
   });
 
   it('hides the tabs UI entirely for accounts without any write access', async () => {

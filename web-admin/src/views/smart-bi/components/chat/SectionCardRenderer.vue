@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { i18n } from '@/i18n';
 import type { SectionPayload } from '@/types/smartbi-chat';
 import BenchmarkBarsCard from './cards/BenchmarkBarsCard.vue';
 import RxPrescriptionCard from './cards/RxPrescriptionCard.vue';
@@ -19,6 +20,8 @@ import PerformanceEvalCard from './cards/PerformanceEvalCard.vue';
 const props = defineProps<{
   section: SectionPayload;
 }>();
+
+const { t } = i18n.global;
 
 // Map from Python sectionName → Vue component
 // Falls back to RawJsonCard for unknown section types.
@@ -51,12 +54,12 @@ const resolvedCard = computed(() => {
     <span class="skipped-icon">○</span>
     <span class="skipped-label">{{ section.sectionName }}:</span>
     <span class="skipped-text">
-      {{ section.warnings[0] ?? '数据不足, 已跳过' }}
+      {{ section.warnings[0] ?? t('common.ask.sectionSkipped') }}
     </span>
   </div>
   <div v-else class="section-failed">
  <span class="failed-icon"></span>
-    <span>{{ section.sectionName }} 分析失败</span>
+    <span>{{ t('common.ask.sectionFailed', { section: section.sectionName }) }}</span>
   </div>
 </template>
 

@@ -7,8 +7,10 @@
  * - 过期 (expiresInSeconds=0) → 按钮禁用 + 重新发起提示
  * - 取消 → 「已取消」一行
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
+import { setExplicitLocale } from '@/i18n/preferences';
+import SectionCardRenderer from '../SectionCardRenderer.vue';
 
 const confirmIntentActionMock = vi.fn();
 const grantStatusMock = vi.fn();
@@ -89,11 +91,27 @@ const previewResponse = {
 };
 
 describe('AiOperationCard', () => {
+  afterEach(() => setExplicitLocale());
   beforeEach(() => {
     confirmIntentActionMock.mockReset();
     grantStatusMock.mockReset();
     actualClientPostMock.mockReset();
     messageBoxConfirmMock.mockReset().mockResolvedValue('confirm');
+  });
+
+  it.each([
+    ['zh-CN', '取消'],
+    ['en-US', 'Cancel'],
+    ['it-IT', 'Annulla'],
+  ] as const)('localizes the confirmation dialog cancellation in %s', async (locale, expected) => {
+    setExplicitLocale(locale);
+    messageBoxConfirmMock.mockRejectedValueOnce('cancel');
+    const wrapper = mountCard(previewResponse);
+    await wrapper.get('.op-card button').trigger('click');
+    await flushPromises();
+    expect(messageBoxConfirmMock).toHaveBeenCalledWith(expect.any(String), expect.any(String),
+      expect.objectContaining({ cancelButtonText: expected }));
+    expect(confirmIntentActionMock).not.toHaveBeenCalled();
   });
 
   it('renders the preview grid (skipping internal keys) with confirm/cancel footer', () => {
@@ -414,6 +432,25 @@ describe('AiOperationCard', () => {
     const approval = mountCard({ status: 'PENDING_APPROVAL', intentName: '原料入库', message: '已提交主管审批。' });
     expect(approval.text()).toContain('已提交审批');
     expect(approval.text()).toContain('已提交主管审批。');
+  });
+});
+
+describe('SectionCardRenderer copy', () => {
+  afterEach(() => setExplicitLocale());
+
+  it.each([
+    ['zh-CN', '数据不足, 已跳过', 'Stock 分析失败'],
+    ['en-US', 'Skipped due to insufficient data', 'Stock analysis failed'],
+    ['it-IT', 'Ignorata per dati insufficienti', 'Analisi non riuscita: Stock'],
+  ] as const)('renders skipped and failed sections in %s', async (locale, skipped, failed) => {
+    setExplicitLocale(locale);
+    const section = { sectionName: 'Stock', status: 'skipped' as const, warnings: [], data: {}, fromCache: false, computedAtMs: 1 };
+    const wrapper = mount(SectionCardRenderer, { props: { section } });
+    expect.soft(wrapper.get('.skipped-text').text()).toBe(skipped);
+    await wrapper.setProps({ section: { ...section, warnings: ['服务端警告'], data: {} } });
+    expect(wrapper.get('.skipped-text').text()).toBe('服务端警告');
+    await wrapper.setProps({ section: { ...section, status: 'failed', warnings: [], data: {} } });
+    expect(wrapper.get('.section-failed').text()).toBe(failed);
   });
 });
 

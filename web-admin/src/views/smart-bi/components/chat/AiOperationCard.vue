@@ -216,7 +216,7 @@ async function handleConfirm() {
       isDestructive.value ? localize('common.aioperationcard.text_479f9ae2bae2', { intent: intentName.value }) : localize('common.aioperationcard.text_79bbec84366d', { intent: intentName.value }),
       {
         confirmButtonText: isDestructive.value ? localize('common.aioperationcard.text_1b7a1032914a') : localize('common.aioperationcard.text_68a35e224268'),
-        cancelButtonText: '取消',
+        cancelButtonText: localize('common.action.cancel'),
         type: isDestructive.value ? 'error' : 'warning',
       },
     );

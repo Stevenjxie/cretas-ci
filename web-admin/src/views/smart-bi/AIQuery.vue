@@ -262,9 +262,9 @@ function extractChartLabels(opt: Record<string, unknown>, chartType: string): st
     const data = Array.isArray(series[0]?.data) ? series[0].data as unknown[] : [];
     return data.map((item, index) => {
       if (item && typeof item === 'object' && 'name' in item) {
-        return String((item as { name?: unknown }).name ?? `项目${index + 1}`);
+        return String((item as { name?: unknown }).name ?? t('common.ask.chartItem', { number: index + 1 }));
       }
-      return `项目${index + 1}`;
+      return t('common.ask.chartItem', { number: index + 1 });
     });
   }
   return [];
@@ -1244,14 +1244,14 @@ async function requestOperationPreview(
       msg.operationResponse = res;
     } else {
       msg.operationResponse = undefined;
-      msg.content = customerSafeAnswer(res.message || res.formattedText || withNoWriteNote('操作预览生成失败，请重试。'));
+      msg.content = customerSafeAnswer(res.message || res.formattedText || withNoWriteNote(t('common.ask.previewFailed')));
     }
   } catch {
     const i = idx();
     if (i === -1) return;
     const msg = chatHistory.value[i];
     msg.operationResponse = undefined;
-    msg.content = withNoWriteNote('操作预览生成失败，请稍后重试。');
+    msg.content = withNoWriteNote(t('common.ask.previewUnavailable'));
   } finally {
     scrollToBottom();
   }
@@ -1276,11 +1276,11 @@ async function handleAttachmentDownload(message: ChatMessage) {
     a.click();
     document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    ElMessage.success('下载完成');
+    ElMessage.success(t('common.ask.downloadComplete'));
   } catch (e) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const err = e as any;
-    ElMessage.error(`下载失败: ${err?.message || err}`);
+    ElMessage.error(t('common.ask.downloadFailed', { detail: String(err?.message || err) }));
   } finally {
     att.downloading = false;
   }
@@ -1394,7 +1394,7 @@ async function tryJavaIntentChat(
       //     = {download_url, summary, ...} ← Tool's structured result
       //   CACHED:              res.message = "(缓存结果) " + JSON.stringify(...)
       //     resultData is null on cache hit; parse JSON out of message.
-      let displayMessage = res.message || res.formattedText || '已为您处理。';
+      let displayMessage = res.message || res.formattedText || t('common.ask.handled');
       let downloadUrl: string | undefined;
       let summary: Record<string, unknown> | undefined;
 
@@ -1663,7 +1663,7 @@ async function tryJavaIntentChat(
           .slice(0, 8);
         if (picks.length > 0) msg.clarifyActions = picks;
       }
-      msg.content = customerSafeAnswer(res.message || res.formattedText || '请补充信息后继续。');
+      msg.content = customerSafeAnswer(res.message || res.formattedText || t('common.ask.moreDetails'));
       msg.loading = false;
       return 'handled';
     }
@@ -1675,7 +1675,7 @@ async function tryJavaIntentChat(
       responseStatus === 'FAILED' ||
       responseStatus === 'ERROR'
     ) {
-      const failedText = customerSafeAnswer(res.message || res.formattedText || '已理解您的问题，但暂时无法完成分析。');
+      const failedText = customerSafeAnswer(res.message || res.formattedText || t('common.ask.analysisFailed'));
       // W2 / H5: 失败 / 拒绝类状态的文案说明没有执行任何写操作 (WRITE_CONFIRM_REQUIRED 只是「需要确认」, 不是失败)
       msg.content = responseStatus === 'WRITE_CONFIRM_REQUIRED' ? failedText : withNoWriteNote(failedText);
       msg.loading = false;
@@ -1686,7 +1686,7 @@ async function tryJavaIntentChat(
     // upload-analysis fallback. Unknown future statuses are still rendered
     // safely, while only a genuine no-match may fall through.
     if (res.intentRecognized !== false) {
-      msg.content = customerSafeAnswer(res.message || res.formattedText || '已理解您的问题，但暂时无法完成分析。');
+      msg.content = customerSafeAnswer(res.message || res.formattedText || t('common.ask.analysisFailed'));
       msg.loading = false;
       return 'handled';
     }
@@ -1697,7 +1697,7 @@ async function tryJavaIntentChat(
       hasUploadScope.value;
     if (!hasDataSource) {
       msg.content = customerSafeAnswer(
-        res.message || res.formattedText || '没有理解您的问题，请补充具体的门店、菜品、指标和时间范围。',
+        res.message || res.formattedText || t('common.ask.unrecognized'),
       );
       msg.loading = false;
       return 'handled';
@@ -1739,7 +1739,7 @@ function tryLocalMetaAnswer(query: string): boolean {
 
   // (a) "这张图说明什么 / 怎么看这张图" → chartGuide
   if (META_CHART_PATTERNS.some((re) => re.test(q)) && prev.chartGuide) {
-    pushLocalAssistant(`关于上一张图：${prev.chartGuide}`);
+    pushLocalAssistant(t('common.ask.previousChart', { detail: prev.chartGuide }));
     return true;
   }
 
@@ -1921,7 +1921,7 @@ function startAnalysisStream(assistantId: string, requestParams: NonNullable<Cha
         const idx = getMessageIndex();
         if (idx !== -1) {
           const msg = chatHistory.value[idx];
-          msg.content = '网络连接不稳定，正在尝试重新连接...';
+          msg.content = t('common.ask.reconnecting');
           msg.loading = true;
         }
         scrollToBottom();
@@ -2005,7 +2005,7 @@ function startAnalysisStream(assistantId: string, requestParams: NonNullable<Cha
         const msg = chatHistory.value[idx];
         // done carries the full answer, including any corrections made after streaming.
         const answerCorrected = (result as { answer_corrected?: boolean }).answer_corrected === true;
-        const finalContent = result.answer || (!msg.loading && msg.content) || '分析完成';
+        const finalContent = result.answer || (!msg.loading && msg.content) || t('common.ask.analysisComplete');
 
         const pendingChart = msg.chartConfig ? undefined : firstUsableAnalysisChart(result.charts);
         msg.blocks = result.success && !result.answer_replaced && !answerCorrected
@@ -2081,15 +2081,15 @@ function startAnalysisStream(assistantId: string, requestParams: NonNullable<Cha
       console.error('AI 流式查询失败:', error);
 
       // Convert to user-friendly message
-      let friendlyMessage = '抱歉，查询过程中发生错误，请稍后重试。';
+      let friendlyMessage = t('common.ask.queryError');
       if (error.includes('422') || error.includes('Unprocessable')) {
-        friendlyMessage = '请先选择一个数据源（上传 Excel 或选择已有数据），再进行 AI 问答';
+        friendlyMessage = t('common.ask.sourceRequired');
       } else if (error.includes('500') || error.includes('Internal Server')) {
-        friendlyMessage = '分析服务暂时不可用，请稍后重试';
+        friendlyMessage = t('common.ask.serviceUnavailable');
       } else if (error.includes('timeout') || error.includes('503') || error.includes('504')) {
-        friendlyMessage = 'AI 分析服务暂时不可用，请稍后重试。';
+        friendlyMessage = t('common.ask.aiServiceUnavailable');
       } else if (error.includes('fetch') || error.includes('network') || error.includes('ERR_CONNECTION')) {
-        friendlyMessage = '请求失败，请检查网络连接';
+        friendlyMessage = t('common.ask.networkError');
       } else if (error && error.length < 100) {
         friendlyMessage = error;
       }
@@ -2106,7 +2106,7 @@ function startAnalysisStream(assistantId: string, requestParams: NonNullable<Cha
             chatHistory.value[idx] = {
               id: assistantId,
               role: 'assistant',
-              content: response.answer || '分析完成',
+              content: response.answer || t('common.ask.analysisComplete'),
               timestamp: new Date(),
               chartConfig: chart,
               insights: response.insights,
@@ -2444,7 +2444,7 @@ function renderChart(messageId: string, chartConfig: ChatMessage['chart']) {
     };
   } else if (chartConfig.type === 'pie') {
     option = {
-      tooltip: { trigger: 'item', confine: true, formatter: '{b}: {c}万 ({d}%)' },
+      tooltip: { trigger: 'item', confine: true, formatter: `{b}: {c}${t('common.ask.tenThousandUnit')} ({d}%)` },
       legend: { orient: 'vertical', right: '10%', top: 'center' },
       series: [{
         type: 'pie',
@@ -2632,7 +2632,7 @@ function handleNewTopic() {
   chatHistory.value.push({
     id: `topic-reset-${Date.now()}`,
     role: 'assistant',
- content: ' 已开新话题，下一句提问不再引用前文上下文（前文记录保留可见）',
+    content: t('common.ask.topicStarted'),
     timestamp: new Date()
   });
   scrollToBottom(true);

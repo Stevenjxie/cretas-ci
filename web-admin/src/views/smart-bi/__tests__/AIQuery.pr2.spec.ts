@@ -7,6 +7,8 @@ import { mount, flushPromises, type VueWrapper } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { setExplicitLocale } from '@/i18n/preferences';
+import type { chatAnalysisStream } from '@/api/smartbi';
 
 const h = vi.hoisted(() => ({
   routeMock: { query: {} as Record<string, string> },
@@ -17,20 +19,22 @@ const h = vi.hoisted(() => ({
 }));
 
 const executeIntentMock = vi.fn();
-const chatAnalysisStreamMock = vi.fn(() => ({ abort: vi.fn() }));
-const chatAnalysisMock = vi.fn(async () => ({ success: false }));
+const chatAnalysisStreamMock = vi.fn((..._args: Parameters<typeof chatAnalysisStream>) => ({ abort: vi.fn() }));
+const chatAnalysisMock = vi.fn<() => Promise<{ success: boolean; answer?: string }>>();
+const fetchCachedXlsxMock = vi.fn<() => Promise<Blob>>();
+const setChartOption = vi.fn();
 const listFactoryTemplatesMock = vi.fn(async () => ({ success: true, templates: [] as unknown[] }));
 
 vi.mock('@/api/smartbi/intent-chat', () => ({
   executeIntent: (...a: unknown[]) => executeIntentMock(...a),
   confirmIntentAction: vi.fn(),
   getPurchaseTaskGrantStatus: vi.fn(),
-  fetchCachedXlsx: vi.fn(),
+  fetchCachedXlsx: () => fetchCachedXlsxMock(),
   submitIntentFeedback: vi.fn(async () => true),
 }));
 vi.mock('@/api/smartbi', () => ({
   chatAnalysis: (...a: unknown[]) => chatAnalysisMock(...a),
-  chatAnalysisStream: (...a: unknown[]) => chatAnalysisStreamMock(...(a as [])),
+  chatAnalysisStream: (...args: Parameters<typeof chatAnalysisStream>) => chatAnalysisStreamMock(...args),
   getUploadHistory: vi.fn(async () => []),
   deduplicateUploads: vi.fn(async () => ({})),
   logFeedback: vi.fn(async () => ({})),
@@ -49,7 +53,7 @@ vi.mock('element-plus', async (importOriginal) => {
   return { ...actual, ElMessage: Object.assign(vi.fn(), actual.ElMessage, { success, error }) };
 });
 vi.mock('@/utils/echarts', () => ({
-  default: { init: () => ({ setOption: vi.fn(), resize: vi.fn(), dispose: vi.fn() }) },
+  default: { init: () => ({ setOption: setChartOption, resize: vi.fn(), dispose: vi.fn() }) },
 }));
 vi.mock('@/utils/echarts-fmt', () => ({ processEChartsOptions: (o: unknown) => o }));
 vi.mock('@/composables/useChartResize', () => ({
@@ -126,11 +130,191 @@ beforeEach(() => {
   chatAnalysisStreamMock.mockReset();
   chatAnalysisStreamMock.mockImplementation(() => ({ abort: vi.fn() }));
   chatAnalysisMock.mockReset();
+  fetchCachedXlsxMock.mockReset();
   chatAnalysisMock.mockImplementation(async () => ({ success: false }));
   listFactoryTemplatesMock.mockReset();
   listFactoryTemplatesMock.mockImplementation(async () => ({ success: true, templates: [] }));
 });
-afterEach(() => { document.body.innerHTML = ''; });
+afterEach(() => {
+  setExplicitLocale();
+  document.body.innerHTML = '';
+});
+
+const answerBody = '[data-testid="aiq-assistant-body"]';
+
+function expectCopy(actual: string, expected: string, locale: string) {
+  expect(actual).toContain(expected);
+  if (locale !== 'zh-CN') expect(actual).not.toMatch(/\p{Script=Han}/u);
+}
+
+describe.each([
+  {
+    locale: 'zh-CN', handled: '已为您处理。', details: '请补充信息后继续。',
+    failed: '已理解您的问题，但暂时无法完成分析。',
+    unmatched: '没有理解您的问题，请补充具体的门店、菜品、指标和时间范围。',
+    chart: '关于上一张图：Chart detail', done: '分析完成', reconnect: '网络连接不稳定，正在尝试重新连接...',
+    errors: ['抱歉，查询过程中发生错误，请稍后重试。', '请先选择一个数据源（上传 Excel 或选择已有数据），再进行 AI 问答',
+      '分析服务暂时不可用，请稍后重试', 'AI 分析服务暂时不可用，请稍后重试。', '请求失败，请检查网络连接'],
+    download: ['下载 Excel', '下载完成', '下载失败: Offline'],
+  },
+  {
+    locale: 'it-IT', handled: 'Richiesta elaborata.', details: 'Aggiungi altre informazioni per continuare.',
+    failed: 'Ho capito la domanda, ma al momento non riesco a completare l’analisi.',
+    unmatched: 'Non ho capito la domanda. Specifica il negozio, il piatto, l’indicatore e il periodo.',
+    chart: 'Sul grafico precedente: Chart detail', done: 'Analisi completata', reconnect: 'Connessione instabile. Tentativo di riconnessione...',
+    errors: ['Si è verificato un errore durante la ricerca. Riprova più tardi.',
+      'Prima di interrogare l’AI, carica un file Excel o seleziona una fonte dati esistente.',
+      'Il servizio di analisi è temporaneamente indisponibile. Riprova più tardi.',
+      'Il servizio di analisi AI è temporaneamente indisponibile. Riprova più tardi.',
+      'Richiesta non riuscita. Controlla la connessione di rete.'],
+    download: ['Scarica Excel', 'Download completato', 'Download non riuscito: Offline'],
+  },
+] as const)('factory chat in $locale', copy => {
+  beforeEach(() => setExplicitLocale(copy.locale));
+
+  it.each([
+    ['SUCCESS', true, copy.handled],
+    ['NEED_MORE_INFO', true, copy.details],
+    ['FAILED', true, copy.failed],
+    ['FUTURE_STATUS', true, copy.failed],
+    ['NO_MATCH', false, copy.unmatched],
+  ])('renders the fallback for %s', async (status, intentRecognized, expected) => {
+    executeIntentMock.mockResolvedValueOnce({ status, intentRecognized });
+    const wrapper = await mountPage();
+    await send(wrapper, 'Show stock');
+    expectCopy(wrapper.findAll(answerBody).at(-1)!.text(), expected, copy.locale);
+  });
+
+  it('renders the chart explanation without changing the supplied detail', async () => {
+    executeIntentMock.mockResolvedValueOnce({
+      status: 'SUCCESS', intentRecognized: true, message: 'Chart result',
+      resultData: { chartGuide: 'Chart detail' },
+    });
+    const wrapper = await mountPage();
+    await send(wrapper, 'Show stock');
+    await send(wrapper, '这张图说明什么');
+    expectCopy(wrapper.findAll(answerBody).at(-1)!.text(), copy.chart, copy.locale);
+    expect(executeIntentMock).toHaveBeenCalledOnce();
+  });
+
+  it.each(['unknown error '.repeat(9), '422', '500', 'timeout', 'network'])(
+    'renders the streaming error fallback for %.20s', async error => {
+      const wrapper = await mountPage();
+      (wrapper.vm as unknown as Vm).selectedUploadId = 1;
+      await send(wrapper, 'Show stock');
+      const expected = error.length > 100 ? copy.errors[0]
+        : copy.errors[['422', '500', 'timeout', 'network'].indexOf(error) + 1];
+      await chatAnalysisStreamMock.mock.lastCall?.[1].onError?.(error);
+      await flushPromises();
+      expectCopy(wrapper.findAll(answerBody).at(-1)!.text(), expected, copy.locale);
+      expect(chatAnalysisMock).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each([true, false])('renders completion with no answer (stream=%s)', async stream => {
+    const wrapper = await mountPage();
+    (wrapper.vm as unknown as Vm).selectedUploadId = 1;
+    await send(wrapper, 'Show stock');
+    const callbacks = chatAnalysisStreamMock.mock.lastCall![1];
+    if (stream) {
+      await callbacks.onDone?.({ success: true, answer: '' });
+    } else {
+      chatAnalysisMock.mockResolvedValueOnce({ success: true });
+      await callbacks.onError?.('500');
+    }
+    await flushPromises();
+    expectCopy(wrapper.findAll(answerBody).at(-1)!.text(), copy.done, copy.locale);
+  });
+
+  it('renders the watchdog reconnect message', async () => {
+    const wrapper = await mountPage();
+    (wrapper.vm as unknown as Vm).selectedUploadId = 1;
+    vi.useFakeTimers();
+    try {
+      (wrapper.vm as unknown as Vm).inputQuery = 'Show stock';
+      await (wrapper.vm as unknown as Vm).handleSendMessage();
+      expect(chatAnalysisStreamMock).toHaveBeenCalledOnce();
+      chatAnalysisStreamMock.mock.lastCall![1].onStatus?.('Working');
+      await vi.advanceTimersByTimeAsync(30_000);
+      expectCopy(wrapper.findAll(answerBody).at(-1)!.text(), copy.reconnect, copy.locale);
+    } finally {
+      wrapper.unmount();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([true, false])('localizes the download result (success=%s)', async success => {
+    executeIntentMock.mockResolvedValueOnce({
+      status: 'SUCCESS', intentRecognized: true, message: 'Report ready',
+      resultData: { data: { download_url: '/download/report-cache' } },
+    });
+    const wrapper = await mountPage();
+    await send(wrapper, 'Show stock');
+    const button = wrapper.findAll('button').find(candidate => candidate.text() === copy.download[0]);
+    expect(button).toBeDefined();
+    const toast = success ? h.messageSuccess : h.messageError;
+    toast.mockClear();
+    const url = class extends URL {
+      static createObjectURL = vi.fn(() => 'blob:http://localhost/report');
+      static revokeObjectURL = vi.fn();
+    };
+    vi.stubGlobal('URL', url);
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    vi.useFakeTimers();
+    try {
+      if (success) fetchCachedXlsxMock.mockResolvedValueOnce(new Blob());
+      else fetchCachedXlsxMock.mockRejectedValueOnce(new Error('Offline'));
+      await button!.trigger('click');
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(fetchCachedXlsxMock).toHaveBeenCalledOnce();
+      expectCopy(toast.mock.lastCall?.[0] ?? '', copy.download[success ? 1 : 2], copy.locale);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      click.mockRestore();
+    }
+  });
+});
+
+it('uses the new language for new messages and preserves existing and server-supplied text', async () => {
+  const wrapper = await mountPage();
+  const newTopic = wrapper.findAll('.header-right button').find(button => button.text() === '新话题');
+  expect(newTopic).toBeDefined();
+  await newTopic!.trigger('click');
+  const old = wrapper.findAll(answerBody).at(-1)!.text();
+  expect(old).toContain('已开新话题，下一句提问不再引用前文上下文（前文记录保留可见）');
+  setExplicitLocale('it-IT');
+  await wrapper.vm.$nextTick();
+  const italianTopic = wrapper.findAll('.header-right button').find(button => button.text() === 'Nuovo tema');
+  expect(italianTopic).toBeDefined();
+  await italianTopic!.trigger('click');
+  const messages = wrapper.findAll(answerBody);
+  expect(messages.at(-2)!.text()).toBe(old);
+  expectCopy(messages.at(-1)!.text(),
+    'Nuovo argomento avviato. La prossima domanda non userà il contesto precedente. La cronologia resta visibile.', 'it-IT');
+  executeIntentMock.mockResolvedValueOnce({ status: 'NEED_MORE_INFO', intentRecognized: true, message: '服务端正文。' });
+  await send(wrapper, 'Show stock');
+  expect(wrapper.findAll(answerBody).at(-1)!.text()).toContain('服务端正文。');
+});
+
+it.each([
+  ['zh-CN', '{b}: {c}万 ({d}%)'],
+  ['en-US', '{b}: {c} × 10,000 ({d}%)'],
+  ['it-IT', '{b}: {c} × 10.000 ({d}%)'],
+] as const)('formats the legacy pie tooltip in %s', async (locale, expected) => {
+  setExplicitLocale(locale);
+  const wrapper = await mountPage();
+  const chart = document.createElement('div');
+  chart.id = 'chart-pie-fixture';
+  wrapper.element.appendChild(chart);
+  const vm = wrapper.vm as unknown as {
+    renderChart: (id: string, config: { type: string; data: { series: { name: string; value: number }[] } }) => void;
+  };
+  setChartOption.mockClear();
+  vm.renderChart('pie-fixture', { type: 'pie', data: { series: [{ name: 'Stock', value: 2 }] } });
+  expect(setChartOption).toHaveBeenCalledOnce();
+  expect(setChartOption.mock.lastCall?.[0].tooltip.formatter).toBe(expected);
+});
 
 const clarifyResponse = {
   status: 'NEED_CLARIFICATION',

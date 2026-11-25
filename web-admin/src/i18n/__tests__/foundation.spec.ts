@@ -18,6 +18,14 @@ afterEach(() => {
 });
 
 describe('Web locale foundation', () => {
+  it('uses AI as the abbreviation in Italian catalogs', () => {
+    const catalogs = import.meta.glob<Record<string, string>>('../../locales/it-IT/*.json', {
+      eager: true, import: 'default',
+    });
+    const entries = Object.values(catalogs).flatMap(catalog => Object.entries(catalog));
+    expect(entries.length).toBeGreaterThan(0);
+    expect(entries.filter(([, value]) => /(?<![\p{L}\p{N}_])IA(?![\p{L}\p{N}_])/u.test(value))).toEqual([]);
+  });
   it('rejects duplicate JSON members, cross-module duplicates and both directions of prefix collision', () => {
     expect(expandCatalogs({ production: '{"production.batch.label":"A: \\"b\\""}' })).toEqual({
       production: { batch: { label: 'A: "b"' } },
