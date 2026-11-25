@@ -372,7 +372,15 @@ CHOICES = [("ORDER_LIST", "订单列表"), (NONE_KEY, "以上都不是")]
 @pytest.fixture
 def aliyun_env(monkeypatch):
     monkeypatch.setenv("LLM_ALIYUN_DECISION_URL", URL)
-    monkeypatch.setenv("LLM_ALIYUN_B_API_KEY", "test-key-not-real")
+    # 2026-11-25 (B467): B 账号已停用(见 test_aliyun_decision_hop_is_off_and_sends_nothing)。下面几条守的是调用机制本身,
+    # 所以在测试里临时放开这一对。
+    pair = llm_router.ALIYUN_DECISION_PAIR
+    real_config = llm_router._provider_config
+    monkeypatch.setattr(llm_router, "_DISABLED_ACCOUNTS", frozenset())
+    monkeypatch.setitem(llm_router._SAFE_MODELS, pair, None)
+    monkeypatch.setattr(llm_router, "_registry_stale", lambda *a, **k: False)
+    monkeypatch.setattr(llm_router, "_provider_config",
+                        lambda a: ("https://x", "test-key-not-real") if a == pair[0] else real_config(a))
     with llm_router._CB_LOCK:
         llm_router._CB_FAILURES.pop("aliyun_b_vl/decision-model-preview", None)
     monkeypatch.setattr(llm_router, "_quota_should_skip", lambda k: False)
@@ -439,16 +447,28 @@ def test_aliyun_concurrency_is_capped_at_two_per_worker(monkeypatch, aliyun_env)
     assert client.max_inflight == 2
 
 
-def test_aliyun_pair_is_registered_but_on_no_chain():
+def test_aliyun_decision_hop_is_off_and_sends_nothing(monkeypatch):
+    """2026-11-25 Steve 定: B 账号不用了。端点和 key 都还配着, 也一次请求都不许发。"""
+    monkeypatch.setenv("LLM_ALIYUN_DECISION_URL", URL)
+    monkeypatch.setenv("LLM_ALIYUN_B_API_KEY", "test-key-not-real")
+    client = _Client([_Resp(200, {})])
+    _use(monkeypatch, client)
+    assert llm_router.aliyun_decision_enabled() is False
+    with pytest.raises(llm_router.LLMChainExhausted):
+        asyncio.run(llm_router.call_aliyun_decision_choice("x", CHOICES))
+    assert client.sent == []
+
+
+def test_aliyun_pair_is_out_of_registry_and_on_no_chain():
     pair = llm_router.ALIYUN_DECISION_PAIR
-    assert pair in llm_router._SAFE_MODELS and llm_router._refuse_reason(*pair) is None
+    assert pair not in llm_router._SAFE_MODELS and llm_router._refuse_reason(*pair) is not None
     assert all(pair not in chain for chain in llm_router.SLOT_MODELS.values())
 
 
-def test_fallback_thresholds_default_to_the_report_calibration():
-    """报告第 4 节 E 线半集校准, 「阿里云意图 + qwen 动作/先问（v3）」: clarify 0.3 / exec 0.05。"""
+def test_fallback_thresholds_default_to_the_b467_calibration():
+    """2026-11-25 (B467) 在 A、C 免费额度模型上重量: clarify 0.3 -> 0.2, 其余三个不动。"""
     t = fc.FallbackThresholds()
-    assert (t.clarify, t.read, t.margin, t.write) == (0.3, 0.05, 0.3, 0.4)
+    assert (t.clarify, t.read, t.margin, t.write) == (0.2, 0.05, 0.3, 0.4)
     assert fc.FallbackThresholds.from_env() == t
 
 

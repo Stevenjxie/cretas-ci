@@ -23,7 +23,7 @@ Cross-family judging (--cross-family):
     break the self-eval loop where teacher and judge share the same hallucination
     blind spots.  Family resolution:
         qwen    → uses SLOT.REVIEW chain filtered to accounts where the HEAD model
-                  family is qwen (aliyun_b/a)   ← default, original behaviour
+                  family is qwen (aliyun a/c)   ← default, original behaviour
         glm     → filters chain to 'zhipu' account (GLM-family)
         deepseek→ filters chain to 'tencent' or 'aliyun_a_deepseek' account
     Demote rule: if cross-family overall < 4 OR cross-family factuality < 4
@@ -346,7 +346,7 @@ _CLAIMS_PINNED_SOURCES: frozenset = frozenset({"chart_insight"})
 #   deepseek → tencent (deepseek-v4-pro, free on TokenHub) +
 #              aliyun_a_deepseek (DashScope-hosted deepseek, own free pool)
 _FAMILY_ACCOUNTS: Dict[str, List[str]] = {
-    "qwen": ["aliyun_b", "aliyun_a"],
+    "qwen": ["aliyun_a_vl", "aliyun_c_vl"],  # 2026-11-25: 只用 A、C
     "glm": ["zhipu"],
     "deepseek": ["tencent"],  # aliyun_a_deepseek 移除: A 的 deepseek-v4-pro 是 "- -" 付费
     # nonqwen = MULTI-account non-qwen chain so the router's deep fallback actually

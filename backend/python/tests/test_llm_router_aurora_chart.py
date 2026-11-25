@@ -16,7 +16,9 @@ pytestmark = pytest.mark.usefixtures("egress_as_factory_request")
 
 AURORA = ("aurora_chart", "qwen3:14b")
 REX = ("local_canada", "qwen3:8b")
-ALIYUN_A = ("aliyun_a_vl", "qwen3.8-flash")
+ALIYUN_A = ("aliyun_a_vl", "deepseek-v4.1-flash-1017")
+FAST = [(a, m) for m in ("deepseek-v4.1-flash-1017", "deepseek-v4.1-flash", "qwen4-max")
+        for a in ("aliyun_a_vl", "aliyun_c_vl")]
 BASE_URL = "http://127.0.0.1:11440/v1"
 REX_URL = "http://127.0.0.1:11437/v1"
 PAYLOAD = {"messages": [{"role": "user", "content": "return a JSON object"}]}
@@ -33,7 +35,7 @@ def configured_router(monkeypatch):
     monkeypatch.setattr(llm_router, "_EMPTY_KEY_WARNED", set())
     monkeypatch.setattr(llm_router, "_today", lambda: datetime.date(2026, 11, 20))
     monkeypatch.setenv("LLM_ALIYUN_A_API_KEY", "a-test")
-    monkeypatch.setenv("LLM_ALIYUN_B_API_KEY", "b-test")
+    monkeypatch.setenv("LLM_ALIYUN_C_API_KEY", "c-test")
     monkeypatch.setenv("LLM_CHART_ALIYUN_A_FREE_ONLY_CONFIRMED", "1")
     monkeypatch.delenv("SMARTBI_CHART_PLANNER_BACKGROUND", raising=False)
     monkeypatch.setenv("LLM_LOCAL_CANADA_BASE_URL", REX_URL)
@@ -45,13 +47,9 @@ def configured_router(monkeypatch):
 
 
 def test_shared_chart_chain_and_f006_stay_on_their_original_routes():
-    assert llm_router.SLOT_MODELS[llm_router.SLOT.CHART] == [
-        REX, ALIYUN_A, ("aliyun_b_vl", "qwen3.8-flash"),
-    ]
+    assert llm_router.SLOT_MODELS[llm_router.SLOT.CHART] == [REX, *FAST]
     assert all(AURORA not in chain for chain in llm_router.SLOT_MODELS.values())
-    assert llm_router.SLOT_MODELS[llm_router.SLOT.CHAT][:3] == [
-        ("local_canada", "qwen3:8b"), ALIYUN_A, ("aliyun_b_vl", "qwen3.8-flash"),
-    ]
+    assert llm_router.SLOT_MODELS[llm_router.SLOT.CHAT] == [("local_canada", "qwen3:8b"), *FAST]
     assert f006_mini_provider.PROVIDER == "mac-mini"
     assert f006_mini_provider.MODEL == "qwen3.8:27b"
     assert f006_mini_provider.OLLAMA_URL == "http://127.0.0.1:11435/api/chat"
@@ -349,7 +347,7 @@ async def test_shared_chart_callers_keep_cloud_fallback_and_timeouts(configured_
         async def post(self, url, *, headers, json, timeout):
             auth = headers["Authorization"]
             calls.append((auth, json["model"], timeout.read))
-            if auth != "Bearer b-test":
+            if auth != "Bearer c-test":
                 return httpx.Response(503, json={"error": "test provider unavailable"})
             return httpx.Response(200, json={"choices": [{"message": {
                 "content": jsonlib.dumps(replies[consumer]),
@@ -374,8 +372,8 @@ async def test_shared_chart_callers_keep_cloud_fallback_and_timeouts(configured_
 
     assert calls == [
         ("Bearer canada-test", "qwen3:8b", 8.0),
-        ("Bearer a-test", "qwen3.8-flash", 30.0),
-        ("Bearer b-test", "qwen3.8-flash", 30.0),
+        ("Bearer a-test", ALIYUN_A[1], 30.0),
+        ("Bearer c-test", ALIYUN_A[1], 30.0),
     ]
     assert outer_timeouts == ([12] if consumer == "ranking" else [])
     assert result == {

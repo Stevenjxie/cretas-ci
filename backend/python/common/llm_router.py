@@ -4,13 +4,12 @@ Multi-provider LLM router with per-account allowlisting and fallback.
 Per-slot DEEP fallback chains (rebuilt 2026-05-31, Steve directive): each SLOT
 has a list of (account, model) entries. The router tries them in order; an
 exhausted free model returns 403 FreeTierOnly and falls to the NEXT entry.
-Some entries have owner-approved pay-as-you-go billing. Warehouse-only visual
-candidates require LLM_WAREHOUSE_CANDIDATES_ENABLED=1; the DeepSeek candidate
-retains its separate LLM_WAREHOUSE_V41_ENABLED=1 gate.
+Some entries have owner-approved pay-as-you-go billing.
 
-🔴 2026-11-12 (LLM-PROVIDER-SWITCH, Steve 定稿「长期是阿里云模型配合本地模型」): 链 = 阿里云 + 本地
-local_canada/qwen3:8b; 实测本地胜任的槽(`_LOCAL_FIRST_SLOTS`: chat / simple_text / chart / mapper)本地第一,
-其余阿里云第一、本地兜底。本地一跳有并发上限(`_LOCAL_MAX_INFLIGHT`), 忙时直接换阿里云不排队。
+🔴 2026-11-25 Steve 定(B467): qwen3.8-flash 什么都不用它做; 阿里云只用 A、C 两个账号还有免费额度的模型。
+模型与到期日见 `_SAFE_MODELS`。额度用完就 403, 链自动换下一跳; 到期日当天起硬拒。
+链 = 阿里云 A、C + 本地 local_canada/qwen3:8b; 实测本地胜任的槽(`_LOCAL_FIRST_SLOTS`: chat / simple_text /
+chart / mapper)本地第一, 其余阿里云第一、本地兜底。本地一跳有并发上限(`_LOCAL_MAX_INFLIGHT`), 忙时直接换阿里云不排队。
 工厂问数显式选用本地规划通道，前台使用 Rex，后台使用独立 Aurora 网关。
 OpenAI / Anthropic 的提供方代码在(Anthropic 走原生 Messages API, `common.llm_anthropic`), 但**默认不进任何链**:
 只在配了出口 `LLM_EGRESS_PROXY` + key 时可选启用(意图细选 Luna = `call_decision_choice`;
@@ -18,8 +17,8 @@ OpenAI / Anthropic 的提供方代码在(Anthropic 走原生 Messages API, `comm
 
 ⚠️ 2026-10-07: `aistore` / `deepseek` / `zhipu` 三类账号已整体清出(Steve 复审裁定
 「清掉死通道, 大模型后备只留我们自己的阿里云账号」, 见 `_REGISTRY_AUDIT_DATE` 上方)。
-今天在册的只有 aliyun_a_vl / aliyun_b_vl 两个云账号(2026-11-03 aliyun_c 下线, Steve 裁定)加
-自有机器上的 local_canada 和 aurora_chart。下面 09-15 那段是当时的订正, 存档。
+2026-11-25 起在册的云账号是 aliyun_a_vl / aliyun_c_vl(B 账号停用), 加自有机器上的 local_canada 和
+aurora_chart。下面 09-15 那段是当时的订正, 存档。
 
 ⚠️ 2026-09-15 订正: 上面原文写的是「≥10 个模型横跨 aliyun_c → aliyun_b →
 aliyun_a → zhipu」。那条链**早就不存在了** —— `_provider_config` 里的通用文本
@@ -31,7 +30,8 @@ aliyun_a → zhipu」。那条链**早就不存在了** —— `_provider_config
 上方那处随本次改动一并订正; 另一处已登记, 本次不动(brief 限定 scope)。
 
 No client-side quota estimation. Free-tier candidates rely on their account's
-免费额度用完即停 setting; owner-approved paid candidates can incur usage charges.
+免费额度用完即停 setting (Steve 2026-11-25 口头确认 A、C 两个账号都开着);
+owner-approved paid candidates can incur usage charges.
 Circuit breakers are keyed per (account, model).
 
 The metrics hook in common/llm_metrics.py records each attempt (including
@@ -108,16 +108,20 @@ _PAID_MODEL_DENYLIST: frozenset = frozenset({
     "qwen-max",               # bare — not free
     "qwen-plus",              # bare — use qwen-plus-latest (free) instead
     "qwen3.5-122b-a10b",      # not on allowlist
+    "qwen3.8-flash",          # 2026-11-25 Steve 定: 不用它做任何事
+    "qwen3.7-flash",          # 2026-11-25 同上
 })
 
 # 2026-11-18 Steve 裁定: qwen-max 系列整体禁用(不止裸名, 带日期/-latest/-preview 的也禁)。
 # 只按前缀禁 qwen3-max / qwen-max, 不禁 qwen3.7-max-2026-06-08 —— 那是当前免费的质量主力型号。
-_PAID_MODEL_PREFIX_DENYLIST: tuple = ("qwen3-max", "qwen-max")
+# 2026-11-25 Steve 定(B467): qwen3.8-flash 不做任何事, qwen3.7-flash 一起停。按前缀禁, 带日期或后缀的同样拒,
+# 任何账号、任何环境变量覆盖都一样。
+_PAID_MODEL_PREFIX_DENYLIST: tuple = ("qwen3-max", "qwen-max", "qwen3.8-flash", "qwen3.7-flash")
 
 
 def is_paid_denied(model: str) -> bool:
-    """单一判定入口: 精确名单 ∪ 禁用前缀。call_chain / call_chain_stream / vl_client 都用它。"""
-    m = (model or "").strip().lower()
+    """单一判定入口: 精确名单 ∪ 禁用前缀。call_chain / call_chain_stream 与直连判定都用它。"""
+    m = (model or "").strip().lower().rsplit("/", 1)[-1]  # 「供应商/型号」写法也认得
     return m in _PAID_MODEL_DENYLIST or m.startswith(_PAID_MODEL_PREFIX_DENYLIST)
 
 
@@ -218,13 +222,24 @@ def is_banned_embedding_model(model: str) -> bool:
 # ⇒ 同日 Steve 改口:「长期是阿里云模型配合本地模型」—— 阿里云**不停**; 本地够用的槽本地优先(实测见
 #   `_LOCAL_FIRST_SLOTS`), 付费两家默认不进链(见 `_PAID_ACCOUNTS`)。aliyun_b 当天 403(额度用尽),
 #   要 Steve 在控制台开按量付费, 代码不处理。
-_REGISTRY_AUDIT_DATE = datetime.date(2026, 11, 12)  # 11-12 复审: +6 (openai/anthropic, 默认不进链)
+#
+# ── 2026-11-25 复审 (B467, Steve 定「不用 aliyun 的 qwen3.8 flash 做任何事情, 只用当前还有的 A 和 C 的免费额度的模型」) ──
+# 证据: ① Steve 11-20 贴的百炼控制台免费额度(A、C 各型号余量与到期日);
+#       ② 11-25 22:15 与 22:2x 在 47 上用生产参数直调, A、C 都 200 且内容正确(见 `_REGISTRY_AUDIT_PROBE`);
+#       ③ Steve 11-25 口头确认 A、C 两个账号「用完即停」都开着(没有截图)。额度用完预期 403 → 换下一跳。
+# 加 8 条(4 个型号 × A、C 两个账号)。
+# 删: qwen3.8-flash / qwen3.7-flash 全部; B 账号全部(含 decision-model-preview); A 账号没有免费额度的 kimi-k3 /
+#     qwen3.8-27b / qwen3.8-max-0902(后者 11-25 早上在 A 上 403)。
+# 仓库识图的两个开关(LLM_WAREHOUSE_V41_ENABLED / LLM_WAREHOUSE_CANDIDATES_ENABLED)原来守的是付费调用, 现在只有
+# 免费额度 + 到期硬拒, 不再需要, 已删, 变量不再读取。
+# 下次到期: 2026-12-13 deepseek-v4.1-flash 到期; 2026-12-16 是复审最后一个不超龄日。
+_REGISTRY_AUDIT_DATE = datetime.date(2026, 11, 25)  # 11-25 复审(B467): A、C 免费额度模型
 #: 复审当天对**注册表每一条**的探针读数(值是读数本身, ⛔ 不是布尔)。
 #: 由 test_registry_audit_has_a_probe_reading_for_every_entry 钉住两件事:
 #:   ① 键集合 == `_SAFE_MODELS` 的键集合 —— 新增/保留一条却没有当天读数 ⇒ 红;
 #:   ② `_REGISTRY_AUDIT_PROBE_DATE == _REGISTRY_AUDIT_DATE` —— **只推审计日期** ⇒ 红。
 #: ⇒ 推日期必须同时换上新一轮的逐条读数, 「只推日期过闸」在结构上做不到不留痕。
-_REGISTRY_AUDIT_PROBE_DATE = datetime.date(2026, 11, 12)
+_REGISTRY_AUDIT_PROBE_DATE = datetime.date(2026, 11, 25)
 _REGISTRY_AUDIT_PROBE: Dict[Tuple[str, str], str] = {
     # ── 2026-11-12 新增(付费, owner 授权), 本机评测密钥 + 合成内容, 走生产管线
     #    (call_chain → _apply_slot_params → 适配层), 详见 PR 描述「探针」表 ──
@@ -234,16 +249,15 @@ _REGISTRY_AUDIT_PROBE: Dict[Tuple[str, str], str] = {
     ("openai", "gpt-5.4-mini"): "ok 200 ×3: insights 1.05s / reasoning 0.99s / vl 1.04s / warehouse_vl 1.27s, 合法 JSON 三标签全对",
     ("openai", "gpt-4.1-mini"): "ok 200 ×3: chart·mapper 0.96s 合法 JSON / decision 读 logprobs 0.81s 首 token 正确",
     ("openai", "gpt-6-luna"): "ok 200 ×3: Decisions 单选 0.39s(最慢 0.91s), 原生概率正确选项 0.90",
-    ("aliyun_b_vl", "decision-model-preview"): "ok 200: 11-12 同口径对比 993+238 轮(2 并发+1s 间隔 197/197 成功; 8 并发 429 Allocated quota exceeded), 往返 p50 266–319ms, 意图 top-1 83.0%; 本 PR 经本函数冒烟见 PR 描述",
-    # ── 停用(未探测: 本机无阿里云密钥, 且 Steve 已裁定停用) ──
-    # ── 阿里云 + 本地: 2026-11-12 在 47 上经本分支路由实测(合成内容, 每项 5 次), 见 PR 描述实测表 ──
-    ("aliyun_a_vl", "qwen3.8-flash"): "ok 200 ×5/项: chat 1.17s / mapper 0.92s / chart 0.81s / insights 10/10 无错 / 粗选 8/8 目的 8/8 / 工具 9/9",
-    ("aliyun_a_vl", "qwen3.7-flash"): "ok 200 (chat 0.73s); 读 logprobs 链头, 11-12 未单测 logprobs",
-    ("aliyun_a_vl", "deepseek-v4.1-flash"): "未重测(仓库专用); 11-03 读数 ok 200",
-    ("aliyun_b_vl", "qwen3.8-flash"): "quota 403 —— 免费额度用尽, 需 Steve 在控制台开按量付费",
-    ("aliyun_a_vl", "kimi-k3"): "未重测; 11-03 读数 quota 403 FreeTierOnly(需开按量付费)",
-    ("aliyun_a_vl", "qwen3.8-27b"): "未重测; 11-03 读数 quota 403 FreeTierOnly(本就不在自动池)",
-    ("aliyun_a_vl", "qwen3.8-max-0902"): "未重测; 11-03 读数 quota 403 FreeTierOnly(需开按量付费)",
+    # ── 2026-11-25 (B467): 在 47 上用生产参数直调(合成内容) ──
+    ("aliyun_a_vl", "deepseek-v4.1-flash-1017"): "ok 200: 短 JSON 0.4–0.6s; 读概率 220/220 有字母, p50 0.47s / p95 0.82s; 带图 200",
+    ("aliyun_c_vl", "deepseek-v4.1-flash-1017"): "ok 200: 短 JSON 0.4–0.6s, 内容正确",
+    ("aliyun_a_vl", "deepseek-v4.1-flash"): "ok 200: 短 JSON 正确(11-20 控制台只剩 76K, 会先用完)",
+    ("aliyun_c_vl", "deepseek-v4.1-flash"): "ok 200: 读概率 168/168 有字母, p50 0.44s / p95 0.55s",
+    ("aliyun_a_vl", "qwen4-max"): "ok 200: 短 JSON 1.0–1.2s; 带图 200 逐字读对",
+    ("aliyun_c_vl", "qwen4-max"): "ok 200: 读概率 180/180 有字母, p50 1.17s / p95 1.58s",
+    ("aliyun_a_vl", "kimi-k3.1-pro"): "ok 200: 短 JSON 1.6–5.9s; 带图 200 逐字读对",
+    ("aliyun_c_vl", "kimi-k3.1-pro"): "ok 200: 短 JSON 正确",
     ("local_canada", "qwen3:8b"): "ok 200 ×5/项: chat 0.52s / mapper 0.81s / chart 0.92s 全对 / 工具 9/9 / 流式首字 0.16s; insights 8/10(1 次说错事实) / 粗选 4/8 目的 6/8 / 无 logprobs",
 }
 # 2026-08-09 三账号控制台截图 ∩ 生产探针(经 _apply_slot_params, 判据为非空
@@ -268,7 +282,6 @@ _FAR_FUTURE = datetime.date(2099, 1, 1)  # tencent/zhipu + missing dates sort la
 # datetime.date.today() aligns with DashScope's reset boundary.
 _BULK_EXPIRY: Dict[str, datetime.date] = {
     "aliyun_a": datetime.date(2026, 7, 16),
-    "aliyun_b": datetime.date(2026, 7, 16),
 }
 
 _d = datetime.date
@@ -295,36 +308,23 @@ _VISION_VERIFIED: Dict[Tuple[str, str], str] = {
         "2026-11-12 评测密钥合成图探针 3/3 HTTP 200, 中位 1.28s (reasoning_effort=none); 合法 JSON, 三标签全对。",
     ("openai", "gpt-4.1-mini"):
         "2026-11-12 评测密钥合成图探针 3/3 HTTP 200, 中位 0.94s; 合法 JSON, 三标签全对。",
-    ("aliyun_a_vl", "qwen3.8-27b"):
-        "2026-09-29 A 账号生产同源仓库图探针 HTTP 200，3.53s；合法 JSON，"
-        "识别冷藏区、1号货架、入口，usage.image_tokens=402。"
-        "但上线后经真实 Java→Python 链路两次识图均漏掉货架，已退出自动候选池。",
-    ("aliyun_a_vl", "kimi-k3"):
-        "2026-09-29 A 账号生产同源仓库图探针 HTTP 200，3.12s；合法 JSON，"
-        "识别冷藏区、1号货架、入口，usage.image_tokens=525。仅供 warehouse_vl。",
-    ("aliyun_a_vl", "qwen3.8-max-0902"):
-        "2026-09-29 A 账号生产同源仓库图探针 HTTP 200，4.90s；合法 JSON，"
-        "识别冷藏区、1号货架、入口，usage.image_tokens=402。仅供 warehouse_vl。",
+    # ── 2026-11-25 (B467) A、C 免费额度模型: 四张合成图, 判据 = 每个标注 / 字段逐字读对 ──
+    ("aliyun_a_vl", "qwen4-max"):
+        "2026-11-25 47 直调合成图(仓库平面图 / 耳标 / 标签 / 电子秤) 8/8 次 HTTP 200, 40/40 字段全对, 1.4–3.0s, 直接给裸 JSON。链头。",
+    ("aliyun_c_vl", "qwen4-max"):
+        "2026-11-25 47 直调合成图(仓库平面图 / 耳标 / 标签 / 电子秤) 前两张图 4/4 次 HTTP 200, 字段全对。",
+    ("aliyun_a_vl", "deepseek-v4.1-flash-1017"):
+        "2026-11-25 47 直调合成图(仓库平面图 / 耳标 / 标签 / 电子秤) 8/8 次 HTTP 200, 40/40 字段全对, 0.8–1.5s; 有时用 ```json 包起来。",
+    ("aliyun_c_vl", "deepseek-v4.1-flash-1017"):
+        "2026-11-25 47 直调合成图(仓库平面图 / 耳标 / 标签 / 电子秤) 前两张图 4/4 次 HTTP 200, 字段全对。",
+    ("aliyun_a_vl", "kimi-k3.1-pro"):
+        "2026-11-25 47 直调合成图(仓库平面图 / 耳标 / 标签 / 电子秤) 8/8 次 HTTP 200, 40/40 字段全对, 1.8–2.9s。",
+    ("aliyun_c_vl", "kimi-k3.1-pro"):
+        "2026-11-25 47 直调合成图(仓库平面图 / 耳标 / 标签 / 电子秤) 前两张图 4/4 次 HTTP 200, 字段全对。",
     ("aliyun_a_vl", "deepseek-v4.1-flash"):
-        "2026-09-29 A 账号生产同源带图探针两次 HTTP 200，分别 2.8s 和 2.0s；"
-        "仓库图原提示词返回合法 JSON，识别冷藏区、1号货架、入口，usage.image_tokens=254。"
-        "仅供 warehouse_vl 专用槽使用，不改变其它拍照识别链。",
-    # ── qwen3.8-flash: 三个账号**都**实测通过(2026-09-15) ────────────────────
-    # 免费额度按**账号**分开算 ⇒ 三份叠加, 一个账号 403 FreeTierOnly 之后
-    # 按现有 NEXT 语义切下一个账号, 拿到的是**另一份**额度而不是同一份。
-    # ⚠️ 延迟逐账号量(同一个模型在不同账号上可以差一个数量级 —— 本文件
-    #    REASONING 槽那条 66.9s 的注释就是这么来的), 所以三条各记各的:
-    ("aliyun_a_vl", "qwen3.8-flash"):
-        "2026-09-15 prod 探针: 带图 HTTP 200, **6.2s**。第二顺位。",
-    ("aliyun_b_vl", "qwen3.8-flash"):
-        "2026-09-15 prod 探针: 带图 HTTP 200, **10.6s**。最慢 ⇒ 排末位(链是串行且共享总预算)。",
-    # ── 可选(非默认) ────────────────────────────────────────────────────────
-    ("aliyun_a_vl", "qwen3.7-flash"):
-        "2026-09-15 prod 探针: aliyun_a 带图 HTTP 200, 但 **33-48s/次**(token 3.8k-4.9k); "
-        "同模型纯文本仅 2.4s ⇒ 慢的是图片那一路, 不是账号。"
-        "aliyun_b/c 上同模型 403 FreeTierOnly(要去控制台开)。"
-        "⚠️ 登记为**可选**候选(便宜), ⛔ **不作默认**: 33-48s 撑不起手机端交互 —— "
-        "RN 那一屏用户举着手机等的就是这段时间。要换成它请先想清楚这一条。",
+        "2026-11-25 47 直调合成图(仓库平面图 / 耳标 / 标签 / 电子秤) 前两张图 4/4 次 HTTP 200, 字段全对; 只登记, 不进缺省链(12-13 到期)。",
+    ("aliyun_c_vl", "deepseek-v4.1-flash"):
+        "2026-11-25 47 直调合成图(仓库平面图 / 耳标 / 标签 / 电子秤) 8/8 次 HTTP 200, 40/40 字段全对, 0.7–1.6s; 只登记, 不进缺省链(12-13 到期)。",
 }
 
 # ── 读概率能力登记表 (2026-10-02, SLOT.DECISION) ──────────────────────────
@@ -344,21 +344,29 @@ _LOGPROB_VERIFIED: Dict[Tuple[str, str], str] = {
     ("openai", "gpt-4.1-mini"):
         "2026-11-12 评测密钥探针 3/3 HTTP 200, max_tokens=1 + top_logprobs=5, 首 token 是正确选项字母; "
         "中位 0.67s。⚠️ 不接受 DashScope 的 assistant partial 前缀 —— 由 `_normalize_payload_for_provider` 去掉。",
-    ("aliyun_a_vl", "qwen3.7-flash"):
-        "2026-10-02 prod 探针 5/5 HTTP 200, logprobs 5/5, 首 token 是正确选项字母; "
-        "中位 0.38s / 最慢 0.67s。离线评测 2,000+ 次同形调用: 偶发缺 logprobs 约 1/700, "
-        "同请求重试即恢复 ⇒ 调用方必须校验 logprobs 并重试/换下一跳。链头。",
-    ("aliyun_a_vl", "qwen3.8-flash"):
-        "2026-10-02 prod 探针 5/5 HTTP 200, logprobs 5/5, 首 token 正确; 中位 1.28s / 最慢 2.47s。",
-    # ⛔ 同日探针**不收**的组合(都是 403 Free quota exhausted, 不是能力问题):
-    #    aliyun_b qwen3.7-flash / qwen3.8-flash / qwen3.5-flash; aliyun_c qwen3.7-flash / qwen3.5-flash。
-    #    ⚠️ aliyun_b qwen3.8-flash 403 也意味着 VL 链的第三跳当天是死的。
+    # ── 2026-11-25 (B467): 生产同一套提示词, E 线开发题(合成), 每题两次(选意图 + 判动作)。逐项读数见 PR 描述。
+    ("aliyun_a_vl", "deepseek-v4.1-flash-1017"):
+        "2026-11-25 47 直调 220/220 有选项字母, p50 0.47s / p95 0.82s; 必须 temperature=1(见 `_LOGPROB_UNIT_TEMPERATURE_MODELS`)。链头。",
+    ("aliyun_c_vl", "deepseek-v4.1-flash-1017"):
+        "2026-11-25 47 直调 top_logprobs 可返回; 与 A 同一型号, 题量读数在 A 上做。",
+    ("aliyun_a_vl", "deepseek-v4.1-flash"):
+        "2026-11-25 47 直调 top_logprobs 可返回; 与 C 同一型号, 题量读数在 C 上做。",
+    ("aliyun_c_vl", "deepseek-v4.1-flash"):
+        "2026-11-25 47 直调 168/168 有选项字母, p50 0.44s / p95 0.55s; 必须 temperature=1。",
+    ("aliyun_a_vl", "qwen4-max"):
+        "2026-11-25 47 直调 top_logprobs 可返回; 与 C 同一型号, 题量读数在 C 上做。",
+    ("aliyun_c_vl", "qwen4-max"):
+        "2026-11-25 47 直调 180/180 有选项字母, p50 1.17s / p95 1.58s; temperature 0 下概率正常。",
 }
 # 链序(人写): 快且稳的在前。只有同时在 `_LOGPROB_VERIFIED` 里的才进池。
 _LOGPROB_ORDER: List[Tuple[str, str]] = [
     ("openai", "gpt-4.1-mini"),
-    # 2026-11-18 Steve 裁定: 意图决策不再使用 qwen3.7-flash(登记表里的证据条目保留, 但不进决策池)。
-    ("aliyun_a_vl", "qwen3.8-flash"),
+    ("aliyun_a_vl", "deepseek-v4.1-flash-1017"),
+    ("aliyun_c_vl", "deepseek-v4.1-flash-1017"),
+    ("aliyun_a_vl", "deepseek-v4.1-flash"),
+    ("aliyun_c_vl", "deepseek-v4.1-flash"),
+    ("aliyun_a_vl", "qwen4-max"),
+    ("aliyun_c_vl", "qwen4-max"),
 ]
 
 # DECISION 槽的**生成型**候选(粗选短 JSON / 交际目的 JSON)。2026-11-12: 细选读概率之外, 同一个槽还
@@ -375,7 +383,8 @@ _DECISION_GENERATIVE_TAIL: List[Tuple[str, str]] = [
 # 恢复 = 从这里删掉账号 + 当天重新探针 + 更新 `_REGISTRY_AUDIT_PROBE`。
 # 🔴 2026-11-12 同日改口(Steve:「长期是阿里云模型配合本地模型」): 阿里云**恢复**, 本集合清空。
 #    机制保留 —— 以后要停某个账号, 往这里加名字即可(由 test_disabled_account_mechanism_still_works 钉住)。
-_DISABLED_ACCOUNTS: frozenset = frozenset()
+# 2026-11-25 Steve 定(B467): 阿里云只用 A、C ⇒ B 账号停用(两个逻辑名都停)。
+_DISABLED_ACCOUNTS: frozenset = frozenset({"aliyun_b", "aliyun_b_vl"})
 
 # ── 付费两家 (OpenAI / Anthropic) 是**可选启用**的, 默认不进任何链 (Steve 2026-11-12) ─────────────
 # 它们在产品里不是常规生成模型(是训练用的老师); 唯一计划内的用途是意图细选的 GPT-6 Luna。
@@ -439,11 +448,10 @@ _PRICE_PER_MTOK: Dict[Tuple[str, str], Tuple[float, float]] = {
 # VL 槽位的候选链**可配**(Steve 2026-09-15 定的机制, 2026-11-12 改成「账号/模型」对的列表):
 # 换模型/调顺序 = 改 `.env.prod` 一行 + 重启, ⛔ 不用改代码、不用重新发版。
 #
-#   LLM_VL_CHAIN  缺省 aliyun_a_vl/qwen3.8-flash,aliyun_b_vl/qwen3.8-flash   (逗号分隔, 按书写顺序;
-#                 与 11-12 之前 LLM_VL_ACCOUNTS/LLM_VL_MODEL 的缺省值同一条链; 付费两家只在启用时可选)
+#   LLM_VL_CHAIN  缺省见 `_VL_DEFAULT_CHAIN`   (逗号分隔, 按书写顺序; 付费两家只在启用时可选)
 #
 # 2026-11-12: 原来的 LLM_VL_ACCOUNTS + LLM_VL_MODEL 只能表达「多个账号轮转同一个模型」(阿里云三账号
-#    轮转 qwen3.8-flash 的形状); 两家供应商各用各的型号时它表达不了 ⇒ 换成一个变量。旧的两个变量
+#    轮转同一型号的形状); 两家供应商各用各的型号时它表达不了 ⇒ 换成一个变量。旧的两个变量
 #    **不再读取**(发布前从 .env.prod 删掉, 见 PR 的配置清单)。
 #
 # 🔴 但 env **只能在 `_VISION_VERIFIED` 登记表里挑**, ⛔ 不能凭空注入一个 (账号, 模型):
@@ -451,7 +459,12 @@ _PRICE_PER_MTOK: Dict[Tuple[str, str], Tuple[float, float]] = {
 #    一个写错的型号就可能指向贵的 SKU。停用账号(`_DISABLED_ACCOUNTS`)同样选不进来。
 # ⇒ 没有任何组合选得中时, VL 池**留空**并 ERROR 日志点名,
 #   表现是「VL 无候选」这条**明确失败**路径, ⛔ 不是静默降级。
-_VL_DEFAULT_CHAIN = "aliyun_a_vl/qwen3.8-flash,aliyun_b_vl/qwen3.8-flash"
+# 2026-11-25 (B467): 三个型号在合成图上都全对。qwen4-max 直接给裸 JSON, 排头; 1017 更快但有时包 ```json, 排第二; kimi 最慢。
+_VL_DEFAULT_CHAIN = (
+    "aliyun_a_vl/qwen4-max,aliyun_c_vl/qwen4-max,"
+    "aliyun_a_vl/deepseek-v4.1-flash-1017,aliyun_c_vl/deepseek-v4.1-flash-1017,"
+    "aliyun_a_vl/kimi-k3.1-pro,aliyun_c_vl/kimi-k3.1-pro"
+)
 
 
 def _parse_pairs(raw: str) -> List[Tuple[str, str]]:
@@ -477,6 +490,7 @@ def _vl_pool() -> List[Tuple[str, str]]:
     选不出来就返回空池(明确失败), ⛔ 不猜、⛔ 不降级。
     """
     usable = [p for p in _VL_CHAIN if p in _VISION_VERIFIED and p[0] not in _DISABLED_ACCOUNTS
+              and not is_paid_denied(p[1])
               and (p[0] not in _PAID_ACCOUNTS or _paid_generative_enabled(p[0]))]
     if usable:
         skipped = [f"{a}/{m}" for a, m in _VL_CHAIN if (a, m) not in usable]
@@ -509,42 +523,20 @@ _SAFE_MODELS: Dict[Tuple[str, str], Optional[datetime.date]] = {
     ("openai", "gpt-5.4-mini"): None,
     ("openai", "gpt-4.1-mini"): None,           # 非推理: 严格 JSON / temperature 0 / logprobs 都原生支持
     ("openai", "gpt-6-luna"): None,             # 只走 Decisions API(`call_openai_decision`), 不进任何 chat 链
-    # 2026-11-12 阿里云专用决策模型(SystemOne 接口, B 账号工作区; INTENT-DISTILL 批次 2, Steve「按这个组合当退路
-    # 接上去」)。只走 `call_aliyun_decision_choice`, 不进任何 chat 链。控制台标「预览版、输入限时免费」, 到期日未知
-    # (None ≠ 永不过期)。⛔ 故意不进 `_MINIMAL_SAFE_SET`: registry 超龄时它被拒 ⇒ 这一跳计数跳过、整轮落到 qwen,
-    # 是 fail-safe 方向。
-    ("aliyun_b_vl", "decision-model-preview"): None,
+    # ══ 2026-11-25 (B467) 阿里云 A、C 免费额度 ══ 值 = 百炼控制台的到期日, 当天起硬拒, 不再发请求。
+    ("aliyun_a_vl", "deepseek-v4.1-flash-1017"): _d(2027, 1, 17),
+    ("aliyun_c_vl", "deepseek-v4.1-flash-1017"): _d(2027, 1, 17),
+    ("aliyun_a_vl", "deepseek-v4.1-flash"): _d(2026, 12, 13),
+    ("aliyun_c_vl", "deepseek-v4.1-flash"): _d(2026, 12, 13),
+    ("aliyun_a_vl", "qwen4-max"): _d(2027, 2, 14),
+    ("aliyun_c_vl", "qwen4-max"): _d(2027, 2, 14),
+    ("aliyun_a_vl", "kimi-k3.1-pro"): _d(2027, 2, 2),
+    ("aliyun_c_vl", "kimi-k3.1-pro"): _d(2027, 2, 2),
     # 2026-11-03 本地模型兜底(Steve:「换模型 用aurora或者加拿大macmini的模型」→ 加拿大 Mac mini):
     # 自有机器上的 ollama qwen3:8b, 经 47 loopback:11437 反向隧道 + bearer 代理。
     # 没有计费面(None = 无到期概念, 不是「额度未知」): 机器离线时请求在连接层失败 → 下一跳 /
     # LLMChainExhausted, ⛔ 不会落到任何付费端点。数据不出我们自己的机器。
     ("local_canada", "qwen3:8b"): None,
-    # 2026-09-29 owner 要求先用截图中的有限额模型；额度/自动停状态未在截图展示。
-    # 显式开关控制仓库专用调用；None 表示额度到期日未知，不表示免费或无限额。
-    ("aliyun_a_vl", "qwen3.8-27b"): None,
-    ("aliyun_a_vl", "kimi-k3"): None,
-    ("aliyun_a_vl", "qwen3.8-max-0902"): None,
-    # 2026-09-29 owner 确认长期使用这个模型；可能产生按量费用。
-    # _refuse_reason 默认拒绝，只有显式设置 LLM_WAREHOUSE_V41_ENABLED=1 才发送请求。
-    ("aliyun_a_vl", "deepseek-v4.1-flash"): None,
-    # ── VL (2026-09-15, OPS-VL-SLOT-QWEN38-FLASH-20260915) ──────────────────
-    # 值 = None ⇒ **到期日未知**(不是「永不过期」)。控制台没给这个 SKU 的到期日,
-    # 而 `_refuse_reason` 只在 `exp is not None` 时按日期硬丢 ⇒ 这一条不会被
-    # 日期挡下。
-    #
-    # ⚠️ 这样做的前提是**计费安全不靠日期**(见本文件顶部: "ON-toggle = SAFETY;
-    #    expiry date = ORDERING/availability ONLY")。aliyun_c 的「免费额度用完
-    #    即停」是开着的 —— 证据与 08-09 给 aliyun_b 定性时用的是同一条:
-    #    2026-09-15 同一把 key 对 qwen-vl-max/plus、qwen3-vl-* 等**一律返回
-    #    403 AllocationQuota.FreeTierOnly**, 而 403-而-非-计费-200 只有在
-    #    用完即停已开启时才可能出现。
-    # ⇒ 免费额度用尽时它会 403 掉进「VL 无候选」那条明确失败路径, ⛔ 不会静默计费。
-    #
-    # ⚠️ 这两条都在这里, 是因为 env 只能**在已登记的候选里挑**(见 `_vl_pool`):
-    #    白名单必须先有它, env 才选得到它。⛔ 反过来不行。
-    ("aliyun_a_vl", "qwen3.8-flash"): None,
-    ("aliyun_b_vl", "qwen3.8-flash"): None,
-    ("aliyun_a_vl", "qwen3.7-flash"): None,
     # ══ 2026-10-07 三类账号出局 ════════════════════════════════════
     # 原在此处的 aistore ×3(09-13 真额度到期)、deepseek 官方 ×2(2026-11-15 是自设
     # 复审点, 按量付费)、zhipu glm-4.5-air(无到期日的文本地板)全部删除 ——
@@ -713,26 +705,21 @@ _MINIMAL_SAFE_SET: frozenset = frozenset({
     ("openai", "gpt-6-luna"),
     # 2026-11-03: 本地兜底在 registry 超龄时也必须保留 —— 它是 aliyun 全部欠费/耗尽时唯一还能答的一跳。
     ("local_canada", "qwen3:8b"),
-    # registry 超龄时专用视觉槽也必须保留已核验的候选。
-    ("aliyun_a_vl", "qwen3.8-27b"),
-    ("aliyun_a_vl", "kimi-k3"),
-    ("aliyun_a_vl", "qwen3.8-max-0902"),
+    # 2026-11-25 (B467): A、C 免费额度模型都进最小集 —— 到期日仍在 `_refuse_reason` 里硬拒, 超龄不会让它们多活一天。
+    ("aliyun_a_vl", "deepseek-v4.1-flash-1017"),
+    ("aliyun_c_vl", "deepseek-v4.1-flash-1017"),
     ("aliyun_a_vl", "deepseek-v4.1-flash"),
+    ("aliyun_c_vl", "deepseek-v4.1-flash"),
+    ("aliyun_a_vl", "qwen4-max"),
+    ("aliyun_c_vl", "qwen4-max"),
+    ("aliyun_a_vl", "kimi-k3.1-pro"),
+    ("aliyun_c_vl", "kimi-k3.1-pro"),
     # 2026-10-07: aistore ×3 / deepseek 官方 ×2 / zhipu ×1 随注册表一并删除
     # (复审段见 `_REGISTRY_AUDIT_DATE`)。保留下来的教训(原 deepseek 段, 2026-08-15 实测):
     # 🔴 新候选只加进 `_SAFE_MODELS` 是**不够的** —— registry 一超龄, 不在本集合里的
     #    一律被 `_refuse_reason` 判 "registry_stale"。⛔ 否决过的替代方案:「复审时
     #    bump _REGISTRY_AUDIT_DATE」—— **依赖「有人记得」的兜底不是兜底。**
     #    本集合的存活性由 smartbi/scripts/minimal_safe_set_liveness.py 单独量。
-    # ── VL (2026-09-15) ───────────────────────────────────────────────
-    # 两条都进, 理由见本集合上方那段: registry 自 2026-09-04 起已超龄,
-    # 不在本集合里的 pair 会被 `_refuse_reason` 判 'registry_stale' 直接拒掉 ——
-    # 于是「接上了 VL」和「没接上」在行为上一模一样(都是 VL 无候选 → 500)。
-    # ⚠️ 两条都登记是因为 env 可以在它们之间切(见 `_vl_pool`), 而**被切到的那条
-    #    必须当场可用** —— 让「切过去之后要等 21 天重审才生效」这种事不可能发生。
-    ("aliyun_a_vl", "qwen3.8-flash"),
-    ("aliyun_b_vl", "qwen3.8-flash"),
-    ("aliyun_a_vl", "qwen3.7-flash"),
     # 2026-08-13 重建。上一版(08-09 建)的9 个条目今天实测 **6 个已死** ——
     # 包括它自己的三根支柱 qwen3.8-max(三账号各 100 万、到期 11/01)。
     #
@@ -741,8 +728,7 @@ _MINIMAL_SAFE_SET: frozenset = frozenset({
     #    最长 + 当天探针通过的」—— 而「跑道最长」恰恰是今天全部死掉的那批。
     #    判据: **fail-safe 集合的存活性要和主池一起量, 每轮都要**。它只在
     #    registry 超龄时才被用到, 所以它坏了不会有任何日常信号报出来。
-    # (原此处的 zhipu/glm-4.5-air 文本地板 2026-10-07 删除; 文本地板现在就是上面
-    #  三条 aliyun_*_vl qwen3.8-flash, 它们本来就在本集合里。)
+    # (原此处的 zhipu/glm-4.5-air 文本地板 2026-10-07 删除。)
 })
 
 
@@ -821,7 +807,6 @@ _CAPABILITY: Dict[Tuple[str, str], Tuple[float, float]] = {
     ("aliyun_a", "qwen3.7-max-2026-05-17"): (1.0, 7.3),
     ("aliyun_a", "qwen3.7-max-preview"): (1.0, 8.7),
     ("aliyun_a", "kimi-k2.7-code"): (1.0, 10.3),
-    ("aliyun_b", "kimi-k2.7-code"): (1.0, 13.6),
     ("tencent", "mimo-v2.5-pro"): (1.0, 24.7),
     ("ark", "doubao-seed-2-0-pro-260215"): (1.0, 45.5),
     # ── 0/6 全 http400 —— 不是慢, 是生产管线直接被拒。达标线 0.5 之下 → 沉底 ──
@@ -859,16 +844,10 @@ _CAPABILITY: Dict[Tuple[str, str], Tuple[float, float]] = {
 _PLAN_SCHEMA_MEASURED_AT = datetime.date(2026, 8, 10)
 _PLAN_SCHEMA_VIOLATIONS: Dict[Tuple[str, str], int] = {
     # 2026-10-07: aistore ×2 的读数随账号出局一并删除(见 _REGISTRY_AUDIT_DATE)。
-    ("aliyun_a", "qwen3.7-flash"): 0,
     ("aliyun_a", "qwen3.8-max"): 0,
-    ("aliyun_b", "qwen3.8-max"): 0,
-    ("aliyun_b", "qwen3.7-max-2026-05-17"): 0,
     ("aliyun_a", "kimi-k2.7-code"): 0,
     ("aliyun_a", "deepseek-v4-flash-0731"): 1,   # 编 "tomorrow"
-    ("aliyun_b", "deepseek-v4-flash-0731"): 1,   # 编 "tomorrow"
-    ("aliyun_a", "qwen3.7-flash-2026-07-15"): 1, # 编 "tomorrow"
     ("aliyun_a", "qwen3.7-max-2026-05-17"): 1,   # 编 "next_week"
-    ("aliyun_b", "kimi-k2.7-code"): 1,           # 编 "next_week"
 }
 
 
@@ -991,22 +970,43 @@ def _refuse_reason(account: str, model: str,
     if (account, model) not in _SAFE_MODELS:
         return "not_allowlisted"         # not a confirmed-ON model on this account
     if account in _DISABLED_ACCOUNTS:
-        return "provider_disabled"       # 2026-11-12 Steve: 阿里云整体停用(条目保留, 不发请求)
-    if (account, model) in {
-        ("aliyun_a_vl", "qwen3.8-27b"),
-        ("aliyun_a_vl", "kimi-k3"),
-        ("aliyun_a_vl", "qwen3.8-max-0902"),
-    } and os.getenv("LLM_WAREHOUSE_CANDIDATES_ENABLED") != "1":
-        return "warehouse_candidates_not_enabled"
-    if (account, model) == ("aliyun_a_vl", "deepseek-v4.1-flash"):
-        if os.getenv("LLM_WAREHOUSE_V41_ENABLED") != "1":
-            return "warehouse_v41_not_enabled"  # explicit production enable required
+        return "provider_disabled"       # 停用账号(见 `_DISABLED_ACCOUNTS`), 不发请求
     if is_paid_denied(model):
-        return "paid_denylist"           # final veto: qwen-max 系列 + 已知灾难裸名(2026-11-18 起含前缀)
+        return "paid_denylist"           # final veto: 禁用型号(含前缀): qwen-max 系列 / qwen3.8-flash / qwen3.7-flash
     exp = _SAFE_MODELS.get((account, model))
     if exp is not None and today >= exp:
         return "expired"                 # free grant lapsed → may bill → hard-drop
     return None
+
+
+class DirectCallRefused(RuntimeError):
+    """不经路由器、自己直连阿里云的调用, 型号或账号不在允许范围 ⇒ 不发请求。"""
+
+
+def direct_call_refusal(api_key: str, model: str) -> Optional[str]:
+    """不经 call_chain 直连阿里云的地方(看图)发送前的判定; None = 可以发, 否则是拒绝原因。
+
+    2026-11-25 Steve 定 (B467): 阿里云只用 A、C 账号还有免费额度的模型。
+    账号按 key 反查(与用量归账同一个函数); 认不出的 key 按 A 判 —— 线上 LLM_API_KEY 就是 A 的。B 一律拒。
+    """
+    key = (api_key or "").strip()
+    if not key:
+        return "empty_api_key"
+    from common.llm_metrics import _guess_provider
+    owner = _guess_provider("dashscope.aliyuncs.com", f"Bearer {key}")
+    account = "aliyun_a_vl" if owner == "dashscope" else f"{owner}_vl"
+    if account in _DISABLED_ACCOUNTS:
+        return "provider_disabled"
+    if (account, model) not in _SAFE_MODELS:
+        return "not_allowlisted"
+    return _refuse_reason(account, model)
+
+
+def require_direct_call_allowed(api_key: str, model: str) -> None:
+    """不允许就抛 DirectCallRefused。调用方必须放在发送前, 且不要放进会吞异常的 try 里。"""
+    reason = direct_call_refusal(api_key, model)
+    if reason is not None:
+        raise DirectCallRefused(f"模型 {model} 没有发送请求: {reason} (只允许阿里云 A、C 账号还有免费额度的模型)")
 
 
 def _configured_candidate_refusal(account: str, model: str) -> Optional[str]:
@@ -1535,23 +1535,27 @@ def _dedup_chain(pairs: List[Tuple[str, str]]) -> List[Tuple[str, str]]:
     return out
 
 
+# ══ 2026-11-25 (B467) 阿里云 A、C 免费额度的两条链 ══ 同一型号先 A 后 C; 顺序就是最终顺序(`_build_chain` 不重排)。
+# 快: 1017 最快且读概率准确率高于旧模型; v4.1-flash 12-13 到期, 排在它后面; qwen4-max 慢一倍, 最后。
+# 质量: qwen4-max 最稳; kimi 慢(1.6–5.9s)排第二; 1017 收尾。
+_FREE_FAST: List[Tuple[str, str]] = [
+    ("aliyun_a_vl", "deepseek-v4.1-flash-1017"),
+    ("aliyun_c_vl", "deepseek-v4.1-flash-1017"),
+    ("aliyun_a_vl", "deepseek-v4.1-flash"),
+    ("aliyun_c_vl", "deepseek-v4.1-flash"),
+    ("aliyun_a_vl", "qwen4-max"),
+    ("aliyun_c_vl", "qwen4-max"),
+]
+_FREE_QUALITY: List[Tuple[str, str]] = [
+    ("aliyun_a_vl", "qwen4-max"),
+    ("aliyun_c_vl", "qwen4-max"),
+    ("aliyun_a_vl", "kimi-k3.1-pro"),
+    ("aliyun_c_vl", "kimi-k3.1-pro"),
+    ("aliyun_a_vl", "deepseek-v4.1-flash-1017"),
+    ("aliyun_c_vl", "deepseek-v4.1-flash-1017"),
+]
+
 _TEXT_TAIL: List[Tuple[str, str]] = [
-    # 🔴 2026-09-15 21:19 prod 实测: 文本槽整条链死透 —— aistore 09-13 到期(expired)、
-    #    deepseek 401「api key ****8048 is invalid」、zhipu quota_skip ⇒ 每一句 AI 问答
-    #    的 LLM 兜底/槽位抽取都 500, 意图识别只剩关键词硬匹配。同一时刻 VL 槽的
-    #    aliyun qwen3.8-flash 三账号有免费额度、关思考 1.5–4s、已被 `_MINIMAL_SAFE_SET`
-    #    豁免 registry_stale。它是通用模型(带图不带图都吃), 所以把三账号放进文本地板:
-    #    排在 zhipu 之前、所有到期日非 None 的 aliyun 条目之后(expiry None → _FAR_FUTURE)。
-    #    ⛔ 这是地板不是头: 等 owner 换了 deepseek 的 key、aistore 续了期, 它们自然排回前面。
-    ("aliyun_a_vl", "qwen3.8-flash"),
-    ("aliyun_b_vl", "qwen3.8-flash"),
-    # 🔴 2026-10-07: 上面三条从「地板」变成了文本槽的**全部**候选 ——
-    #    aistore / deepseek / zhipu 已整体出局(Steve:「大模型后备只留我们自己的阿里云
-    #    账号」), 文本 `_SLOT_POOLS` 全空。三条到期日都是 None, 稳定排序保留书写顺序
-    #    c → a → b(与 VL 同序: 实测 c 最快、b 最慢)。
-    #    三个账号都不可用时 call_chain 抛 LLMChainExhausted 并逐条列出原因 ——
-    #    ⛔ 不再有任何「非 DashScope 地板」, 也不许为了「多一条后备」把死通道加回来。
-    #    ⚠️ 2026-10-07 探针: aliyun_b_vl 当天 403 quota(保留, 已报 owner)。
     # 🔴 2026-11-03: 追加自有机器上的本地模型作**最后一跳**(同时在 `_ABSOLUTE_LAST` 里, 结构键保证
     #    排最后)。动机: 11-03 探针 aliyun_c 400 Arrearage、b 与 a 的 4 个专用条目 403, 文本槽实际
     #    只剩 aliyun_a 一个账号。读数(合成提示词 10 意图 + 10 分析, 同台对照 aliyun_a flash):
@@ -1647,20 +1651,15 @@ _STRICT_JSON_POOL: List[Tuple[str, str]] = [
 ]
 
 _SLOT_POOLS: Dict[SLOT, List[Tuple[str, str]]] = {
-    # 🔴 2026-10-07: 七个文本槽(CHAT / SIMPLE_TEXT / CHART / MAPPER / INSIGHTS /
-    #    REVIEW / REASONING)的池**全部为空** —— 原有条目清一色是 aistore / deepseek,
-    #    随三类账号出局删除(复审段见 `_REGISTRY_AUDIT_DATE`)。这些槽的链 = `_TEXT_TAIL`
-    #    (aliyun 三账号 qwen3.8-flash), 由 `_build_chain` 统一追加。
-    #    ⛔ 空池不是遗漏: 要往某个文本槽加专属候选, 先过 `_SAFE_MODELS`(控制台余量 ∩
-    #       探针双证), 再按该槽的契约(延迟 / JSON / 思考开关)放进来。
+    # 2026-11-25 (B467): 文本槽 = `_FREE_FAST` 或 `_FREE_QUALITY`(A、C 免费额度) + 本地地板(`_TEXT_TAIL`)。
     #
     # CHAT — 高频低延迟, 关思考。只收关思考档 ≤2s 的通用文本模型。
-    SLOT.CHAT: list(_FAST_TEXT_POOL),
+    SLOT.CHAT: _FREE_FAST + _FAST_TEXT_POOL,
     # SIMPLE_TEXT — low-risk rewrite / summary / classification only.
     # ⚠️ 它「低风险」不代表可以没有兜底: 低风险指的是**任务**, 不是**可用性**。
-    SLOT.SIMPLE_TEXT: list(_FAST_TEXT_POOL),
+    SLOT.SIMPLE_TEXT: _FREE_FAST + _FAST_TEXT_POOL,
     # CHART — 紧凑 JSON (关思考 + json_object)。与 CHAT 同一批快模型。
-    SLOT.CHART: list(_STRICT_JSON_POOL),
+    SLOT.CHART: _FREE_FAST + _STRICT_JSON_POOL,
     # MAPPER — 短 JSON 字段映射。契约是「短 JSON, 快而有界」, 由
     # test_mapper_uses_bounded_fast_models_without_max_or_reasoners 强制:
     # 池内不得含 _THINKING_ONLY / _SLOW_MODELS / Max 档。
@@ -1676,13 +1675,14 @@ _SLOT_POOLS: Dict[SLOT, List[Tuple[str, str]]] = {
     #    都没跑过, "快"不是"会输出合契约的 JSON"的证据。要用先测。
     # 池内约束(非 _THINKING_ONLY / 非 _SLOW_MODELS / 非 Max 档)由
     # test_mapper_uses_bounded_fast_models_without_max_or_reasoners 守。
-    SLOT.MAPPER: list(_STRICT_JSON_POOL),
+    SLOT.MAPPER: _FREE_FAST + _STRICT_JSON_POOL,
     # INSIGHTS / REVIEW — 共用质量档池, 见上方 _QUALITY_TIER_POOL 定义。
-    SLOT.INSIGHTS: list(_QUALITY_TIER_POOL) + _QUALITY_TEXT_POOL,
-    SLOT.REVIEW: list(_QUALITY_TIER_POOL) + _QUALITY_TEXT_POOL,
+    SLOT.INSIGHTS: _FREE_QUALITY + _QUALITY_TIER_POOL + _QUALITY_TEXT_POOL,
+    SLOT.REVIEW: _FREE_QUALITY + _QUALITY_TIER_POOL + _QUALITY_TEXT_POOL,
     # REASONING — 允许慢, profile 为 {} (不设 enable_thinking)。
     # aliyun 今天仅存的 4 类模型里有 3 类是 _THINKING_ONLY, 它们只能落在这里。
     SLOT.REASONING: [
+        *_FREE_QUALITY,
         *_QUALITY_TEXT_POOL,
         # ⛔ ("aliyun_c", "qwen3.7-max-preview") **不进任何池**: 同一型号在 aliyun_a
         #    上 4.6s, 在 aliyun_c 上实测 **66.9 秒** —— 超过 call_chain 的 30s 总预算,
@@ -1713,35 +1713,22 @@ _SLOT_POOLS: Dict[SLOT, List[Tuple[str, str]]] = {
     # 真实调用)」。那个前提没了: 拍照核验(耳标识别 / 肉品外观初评, PR #791)
     # 把 VL 变成一条产品路径, prod 上 `/api/llm/vision` 因此对每个请求都 500。
     #
-    # 🔴 **三个账号轮转同一个模型**(qwen3.8-flash), 顺序 c → a → b。
-    #    · 为什么是同一个模型: 2026-09-15 同一批探针实测, **其它** VL SKU
-    #      (qwen-vl-max / qwen-vl-plus / qwen3-vl-flash / qwen3-vl-plus 及日期版 /
-    #       qwen3.5-flash / qwen3.8-max)一律 403 AllocationQuota.FreeTierOnly。
-    #      ⛔ 把它们排进链当回退是**负收益**: 先白等一跳 403, 结果不变。
-    #      ⚠️「多一个回退总比没有好」是错的 —— 回退的前提是它**可能**成功。
-    #    · 为什么换账号**是**有效回退: 免费额度按**账号**算, 三个账号三份额度。
-    #      c 403 之后切 a 拿到的是另一份, 不是同一份重试。
-    #    · 为什么是 c → a → b: 实测延迟 4.8s / 6.2s / 10.6s。链是**串行且共享
-    #      同一个总预算**, 慢的排前面会把后面的预算一起吃掉(2026-08-09 生产事故)。
-    #
-    # 顺序与模型都由 env 决定(`LLM_VL_ACCOUNTS` / `LLM_VL_MODEL`), 但只能在
+    # 2026-11-25 (B467): 换成 A、C 免费额度模型, 型号和顺序见 `_VL_DEFAULT_CHAIN`。免费额度按账号算, 换账号就是换一份额度。
+    # 顺序与模型都由 env 决定(`LLM_VL_CHAIN`), 但只能在
     # `_VISION_VERIFIED` 登记过的组合里挑 —— 见 `_vl_pool()` 上方的说明。
     SLOT.VL: _vl_pool(),
-    # qwen3.8-27b 直连探针通过，但真实业务链路 0/2 识别货架，故不入自动池。
-    # 仓库优先使用通过补充同图探针的候选；DeepSeek 与原 VL 链继续故障转移。
+    # 仓库识图: 用质量链(qwen4-max → kimi → 1017), 11-25 合成仓库图三个型号都认全 8 个标注。
     SLOT.WAREHOUSE_VL: [
         # 2026-11-12: Sonnet 5.5 排头(仓库图要认货架 / 区域, 历史上弱模型在真实链路漏过货架),
-        #    另一家 GPT-5.4 mini, 再退 Haiku。下面的阿里云条目停用中, 被 `_build_chain` 滤掉。
+        #    另一家 GPT-5.4 mini, 再退 Haiku。这两家缺省不启用, 实际从阿里云 A、C 开始。
         ("anthropic", "claude-sonnet-5-5"),
         ("openai", "gpt-5.4-mini"),
         ("anthropic", "claude-haiku-5-5"),
-        ("aliyun_a_vl", "kimi-k3"),
-        ("aliyun_a_vl", "qwen3.8-max-0902"),
-        ("aliyun_a_vl", "deepseek-v4.1-flash"),
+        *_FREE_QUALITY,
         *_vl_pool(),
     ],
     # DECISION — 读概率决策 + 意图粗选。只收 `_LOGPROB_VERIFIED` 里登记过的组合,
-    # 顺序即书写顺序(三条到期日都是 None、都没有能力表读数 ⇒ 稳定排序原样保留)。
+    # 顺序即书写顺序(免费额度条目不重排, 见 `_FREE_QUOTA_ACCOUNTS`)。
     # 2026-11-12: 读概率候选之后追加另一家的生成型候选(只服务粗选 / 交际目的两次短 JSON)。
     SLOT.DECISION: [p for p in _LOGPROB_ORDER if p in _LOGPROB_VERIFIED] + _DECISION_GENERATIVE_TAIL,
 }
@@ -1771,6 +1758,10 @@ _ABSOLUTE_LAST: frozenset = frozenset({
 _NO_TEXT_TAIL_SLOTS: frozenset = frozenset({SLOT.VL, SLOT.WAREHOUSE_VL, SLOT.DECISION})
 
 
+#: 用免费额度的两个账号: 它们的条目按书写顺序排, 不按到期日重排(见 `_build_chain`)。
+_FREE_QUOTA_ACCOUNTS: frozenset = frozenset({"aliyun_a_vl", "aliyun_c_vl"})
+
+
 def _build_chain(slot: SLOT) -> List[Tuple[str, str]]:
     """一个槽的最终链 = 阿里云 + 本地的基础链(排序见 `_sort_base_entries`) → 本地优先的槽把本地挪到链头
     → 付费两家(仅可选启用时)追加在最后。2026-11-12 Steve 定的格局, 见 `_PAID_ACCOUNTS` / `_LOCAL_FIRST_SLOTS`。"""
@@ -1779,7 +1770,11 @@ def _build_chain(slot: SLOT) -> List[Tuple[str, str]]:
         entries += _TEXT_TAIL
     entries = [p for p in entries if p[0] not in _DISABLED_ACCOUNTS]
     paid = [p for p in entries if p[0] in _PAID_ACCOUNTS]
-    chain = _sort_base_entries([p for p in entries if p[0] not in _PAID_ACCOUNTS])
+    base = [p for p in entries if p[0] not in _PAID_ACCOUNTS]
+    # 2026-11-25 (B467): 免费额度模型按池里写的顺序排在前面, 不按到期日重排 —— 同一型号先 A 后 C,
+    # 而决策槽的阈值是对链头量的, 链头不能因为到期日变动而换人。
+    chain = ([p for p in base if p[0] in _FREE_QUOTA_ACCOUNTS]
+             + _sort_base_entries([p for p in base if p[0] not in _FREE_QUOTA_ACCOUNTS]))
     if slot in _LOCAL_FIRST_SLOTS and _LOCAL_PAIR in chain:
         chain = [_LOCAL_PAIR] + [p for p in chain if p != _LOCAL_PAIR]
     extra = [p for p in paid if _paid_generative_enabled(p[0])]
@@ -1863,13 +1858,21 @@ SLOT_MODELS: Dict[SLOT, List[Tuple[str, str]]] = {s: _build_chain(s) for s in SL
 # in the prompt + no max_tokens (truncation = parse fail).
 # ═══════════════════════════════════════════════════════════════════════════
 _ALIYUN_ACCOUNTS: frozenset = frozenset({
-    "aliyun_a", "aliyun_b", "aliyun_a_deepseek",
+    "aliyun_a", "aliyun_a_deepseek",
     # 🔴 2026-09-15: VL 三账号(#793 新增)漏登 ⇒ `_apply_slot_params` 对 SLOT.VL
     #    从不下发 enable_thinking=false —— qwen3.8-flash 默认开思考, 真机拍耳标
     #    实测 389–1048 个 reasoning token, 6–14s, 尾部 >30s 撞三次超时 → 502。
     #    同图关思考 2.6–4.2s。形态 B: 槽 profile 写了「关」, 账号表没接上。
-    "aliyun_a_vl", "aliyun_b_vl",
+    "aliyun_a_vl", "aliyun_c_vl",
 })
+
+# 2026-11-25 (B467) 47 实测: DeepSeek V4.1 在 temperature=0 时返回的 top_logprobs 是「首选 0.0, 其余 -9999」,
+# 概率恒为 1, 阈值失去意义。temperature=1 才是真概率。只影响读概率的调用(只看概率, 不用采样出来的那个字)。
+_LOGPROB_UNIT_TEMPERATURE_MODELS: frozenset = frozenset({"deepseek-v4.1-flash-1017", "deepseek-v4.1-flash"})
+
+# 2026-11-25 (B467) 47 实测: qwen4-max 带 response_format=json_object 时把要求的对象写成数组(6/6 错),
+# 去掉这个参数就按提示词给对象(6/6 对, 裸 JSON)。合法性仍由 `_validate_output` 把关。
+_NO_JSON_MODE_MODELS: frozenset = frozenset({"qwen4-max"})
 
 _SLOT_PARAMS: Dict[SLOT, Dict[str, Any]] = {
     SLOT.CHAT:      {"enable_thinking": False},
@@ -2053,6 +2056,10 @@ def _apply_slot_params(slot: SLOT, account: str, model: str,
         p.pop("max_completion_tokens", None)
     if "temperature" in prof:
         p["temperature"] = prof["temperature"]
+    if is_aliyun and model in _NO_JSON_MODE_MODELS:
+        p.pop("response_format", None)
+    if is_aliyun and p.get("logprobs") and model in _LOGPROB_UNIT_TEMPERATURE_MODELS:
+        p["temperature"] = 1
     if "seed" in prof and is_aliyun:
         p.setdefault("seed", prof["seed"])
     # Ark: translate the slot's thinking intent into Ark's own field. Only when the
@@ -2284,12 +2291,12 @@ def _provider_config(account: str) -> Tuple[str, str]:
                       "https://dashscope.aliyuncs.com/compatible-mode/v1"),
             os.getenv("LLM_ALIYUN_A_API_KEY", ""),
         ),
-        # aliyun_b 的 VL 分身 —— 同上。三个账号各有**独立**的免费额度池,
-        # 所以轮转拿到的是三份额度, ⛔ 不是同一份重试三次。
-        "aliyun_b_vl": (
-            os.getenv("LLM_ALIYUN_B_BASE_URL",
+        # 2026-11-25 (B467): C 账号恢复(11-03 欠费已解除), 写法与 A 相同, 各算各的免费额度。
+        # LLM_ALIYUN_C_API_KEY 没配 ⇒ empty_api_key, 跳过不报错。B 账号映射已删, 环境里残留的 B 变量不再读取。
+        "aliyun_c_vl": (
+            os.getenv("LLM_ALIYUN_C_BASE_URL",
                       "https://dashscope.aliyuncs.com/compatible-mode/v1"),
-            os.getenv("LLM_ALIYUN_B_API_KEY", ""),
+            os.getenv("LLM_ALIYUN_C_API_KEY", ""),
         ),
         # ark (Volcengine 火山方舟, 2026-07-30): OpenAI-compatible, ~36 ACTIVE text
         # models each holding an untouched 500k free inference grant — a provider
@@ -2364,7 +2371,8 @@ DEFAULT_CHAIN: List[str] = [
     #    时注释写「entire removal was 1 file」, 这次加回来才发现少了
     #    thinking 注入那一半, 差点 DOA。
     # 2026-11-12: OpenAI / Anthropic 只在可选启用时出现在链上(见 `_PAID_ACCOUNTS`)。
-    "aliyun_a_vl", "aliyun_b_vl", "anthropic", "openai",
+    # 2026-11-25 (B467): B 停用, C 恢复。
+    "aliyun_a_vl", "aliyun_c_vl", "anthropic", "openai",
     # 2026-11-03: 自有机器上的本地模型兜底(Steve 裁定), 见 `_TEXT_TAIL`。
     "local_canada", _AURORA_CHART_PAIR[0],
 ]
@@ -3389,6 +3397,8 @@ async def call_decision_predicate(
 # 阿里云专用决策模型 decision-model-preview (SystemOne 接口) —— Luna 之后的组合退路里「选意图」那一半
 # (INTENT-DISTILL 批次 2, 2026-11-12; 读数见 Documents/Cretas意图蒸馏-20261111/decision-model-compare-20261112.md)
 # ---------------------------------------------------------------------------
+#: 🔴 2026-11-25 Steve 定(B467): 只用 A、C ⇒ 这个 B 账号模型停用(账号在 `_DISABLED_ACCOUNTS`, 型号已出注册表, 映射已删)。
+#: 退路因此直接走 qwen_only 那一跳(DECISION 链读概率)。代码保留, 以后在 A、C 有同类模型时改这一对。
 #: 计费护栏按这一对查(`_SAFE_MODELS`); key 是 B 账号的 LLM_ALIYUN_B_API_KEY(A 账号 key 对这个工作区 403)。
 ALIYUN_DECISION_PAIR: Tuple[str, str] = ("aliyun_b_vl", "decision-model-preview")
 #: 端点只认工作区专属地址(…/compatible-mode/v1/systemone), 没有通用默认 ⇒ 空 = 这一跳不发请求、计数跳过。
@@ -3399,7 +3409,9 @@ _ALIYUN_DECISION_SEMAPHORES: Dict[int, asyncio.Semaphore] = {}
 
 
 def aliyun_decision_enabled() -> bool:
-    """配了端点且 B 账号 key 非空。读 env(不缓存)。"""
+    """账号没停用、配了端点且 key 非空。读 env(不缓存)。"""
+    if ALIYUN_DECISION_PAIR[0] in _DISABLED_ACCOUNTS:
+        return False
     if not (os.getenv(ALIYUN_DECISION_URL_ENV) or "").strip():
         return False
     return bool(_provider_config(ALIYUN_DECISION_PAIR[0])[1])

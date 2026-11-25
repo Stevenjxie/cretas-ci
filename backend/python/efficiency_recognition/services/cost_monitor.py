@@ -32,6 +32,7 @@ MODEL_PRICING = {
     "qwen3-vl-flash": {"input": 0.005, "output": 0.010, "avg_mixed": 0.0075},
     "qwen3-vl-plus": {"input": 0.010, "output": 0.030, "avg_mixed": 0.020},
     "qwen3-vl-plus-2025-12-19": {"input": 0.000, "output": 0.000, "avg_mixed": 0.000},  # free quota
+    "qwen4-max": {"input": 0.000, "output": 0.000, "avg_mixed": 0.000},  # 2026-11-25 起的缺省, A 账号免费额度
 }
 
 # 估算的每次分析 token 消耗
@@ -141,7 +142,7 @@ class CostMonitor:
         """
         with self._lock:
             # 计算成本
-            pricing = MODEL_PRICING.get(model, MODEL_PRICING["qwen3-vl-plus-2025-12-19"])
+            pricing = MODEL_PRICING.get(model, MODEL_PRICING["qwen4-max"])
             cost = (input_tokens * pricing["input"] + output_tokens * pricing["output"]) / 1000
 
             # 创建记录
@@ -187,7 +188,7 @@ class CostMonitor:
 
             return cost
 
-    def record_skipped_frame(self, model: str = "qwen3-vl-plus-2025-12-19"):
+    def record_skipped_frame(self, model: str = "qwen4-max"):
         """记录跳过的帧（通过本地预处理节省的调用）"""
         with self._lock:
             today = date.today().isoformat()
@@ -198,7 +199,7 @@ class CostMonitor:
             daily.skipped_frames += 1
 
             # 估算节省的成本
-            pricing = MODEL_PRICING.get(model, MODEL_PRICING["qwen3-vl-plus-2025-12-19"])
+            pricing = MODEL_PRICING.get(model, MODEL_PRICING["qwen4-max"])
             estimated_tokens = ANALYSIS_TOKEN_ESTIMATES["standard"]
             saved_cost = estimated_tokens * pricing["avg_mixed"] / 1000
             daily.saved_cost_rmb += saved_cost
@@ -387,7 +388,7 @@ class CostMonitor:
             "economy": {
                 "mode": "economy",
                 "description": "省钱模式 - 最小化 API 调用成本",
-                "default_model": "qwen3-vl-flash",
+                "default_model": "qwen4-max",
                 "sampling_interval": 60,
                 "skip_threshold": 0.10,  # 更宽松的跳帧阈值
                 "deep_analysis_ratio": 0.05
@@ -395,7 +396,7 @@ class CostMonitor:
             "balanced": {
                 "mode": "balanced",
                 "description": "平衡模式 - 成本与性能平衡",
-                "default_model": "qwen3-vl-plus-2025-12-19",
+                "default_model": "qwen4-max",
                 "sampling_interval": 30,
                 "skip_threshold": 0.05,
                 "deep_analysis_ratio": 0.15
@@ -403,7 +404,7 @@ class CostMonitor:
             "performance": {
                 "mode": "performance",
                 "description": "高性能模式 - 最大化分析精度",
-                "default_model": "qwen3-vl-plus-2025-12-19",
+                "default_model": "qwen4-max",
                 "sampling_interval": 10,
                 "skip_threshold": 0.02,  # 更严格的跳帧阈值
                 "deep_analysis_ratio": 0.30

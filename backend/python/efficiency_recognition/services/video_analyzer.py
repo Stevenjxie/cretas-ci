@@ -21,6 +21,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 import httpx
 
+from common.llm_router import require_direct_call_allowed
+
 
 def load_api_key():
     """从 .env 文件或环境变量加载 API Key"""
@@ -46,7 +48,7 @@ def load_api_key():
 # 配置
 API_KEY = load_api_key()
 BASE_URL = os.getenv("LLM_VL_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1")
-VL_MODEL = os.getenv("LLM_VL_MODEL", "qwen3-vl-plus-2025-12-19")
+VL_MODEL = os.getenv("LLM_VL_MODEL", "qwen4-max")  # 2026-11-25 Steve 定: A 账号免费额度, 实测能看图
 
 
 @dataclass
@@ -221,6 +223,8 @@ class VideoEfficiencyAnalyzer:
         # Routing through call_chain(SLOT.VL) requires making this async and
         # awaiting it up the whole chain. Left direct for now; efficiency VL
         # (offline video analysis) can be migrated to call_chain separately.
+        # 2026-11-25 Steve 定: 阿里云只用 A、C 账号免费额度模型。不允许就不发, 直接抛错。
+        require_direct_call_allowed(self.api_key, self.model)
         # 提示词里的工厂类型 / 工序提示来自请求: 自建客户端不经出境口, 在这里按同一套规则脱敏, 脱敏不了就不发
         # 工厂级保密配置: 外发工厂已知且该厂「出外脱敏」(c) 关着才原样发。同步客户端不查库, 只看配置缓存
         # (5 秒内读到过「关」才放行; 没读过 / 过期 / 工厂不明一律照常脱敏)
@@ -431,6 +435,8 @@ class VideoEfficiencyAnalyzer:
         # TODO BYPASS-UNFIXED: sync context, needs async refactor. analyze_ocr
         # uses a sync httpx.Client called by sync chains outside this lane.
         # Migrate to call_chain(SLOT.VL) when efficiency VL goes async.
+        # 2026-11-25 Steve 定: 阿里云只用 A、C 账号免费额度模型。不允许就不发, 直接抛错。
+        require_direct_call_allowed(self.api_key, self.model)
         try:
             response = self.client.post(
                 f"{self.base_url}/chat/completions",
@@ -543,6 +549,8 @@ class VideoEfficiencyAnalyzer:
         # TODO BYPASS-UNFIXED: sync context, needs async refactor. analyze_counting
         # uses a sync httpx.Client called by sync chains outside this lane.
         # Migrate to call_chain(SLOT.VL) when efficiency VL goes async.
+        # 2026-11-25 Steve 定: 阿里云只用 A、C 账号免费额度模型。不允许就不发, 直接抛错。
+        require_direct_call_allowed(self.api_key, self.model)
         try:
             response = self.client.post(
                 f"{self.base_url}/chat/completions",

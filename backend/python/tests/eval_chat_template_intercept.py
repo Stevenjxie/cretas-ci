@@ -30,7 +30,7 @@ from tests.test_general_analysis_answer_grounding import fields
 from tests.test_weimei_retest_r4 import FakeConn, _Pool, _parse_sse
 
 
-MODEL = "qwen3.8-flash"
+MODEL = "deepseek-v4.1-flash-1017"
 PRODUCTS = ("酱牛肉", "五香豆干", "盐焗鸡")
 METRICS = ("销售额万元", "销量件", "毛利万元")
 ROWS = [

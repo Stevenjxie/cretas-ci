@@ -184,7 +184,7 @@ def test_already_expired_entry_does_not_appear_under_expiring_soon(monkeypatch, 
     from scripts import probe_llm_registry
 
     async def mock_run():
-        return {}
+        return {("live_acct", "live_model"): ("ok", "")}  # 至少探到一条, 否则按「没量到」退 2
 
     mock_today = date(2026, 8, 20)
     mock_registry = {("stale_acct", "stale_model"): date(2026, 8, 13)}  # 7 天前已过期
@@ -315,6 +315,8 @@ def test_probe_normalizes_before_applying_slot_params(monkeypatch):
     monkeypatch.setattr(probe_llm_registry.r, "_normalize_payload_for_provider", spy_normalize)
     monkeypatch.setattr(probe_llm_registry.r, "_apply_slot_params", spy_apply)
 
+    monkeypatch.setattr(probe_llm_registry, "skip_reason", lambda *_: None)  # 本用例只看顺序
+
     class _FakeResponse:
         status_code = 200
         text = '{"choices":[{"message":{"content":"ok"}}]}'
@@ -351,3 +353,63 @@ def _assert_safe_models_untouched():
         f"Extra: {set(after.keys()) - set(before.keys())}; "
         f"Missing: {set(before.keys()) - set(after.keys())}"
     )
+
+
+def _run_probe_over(monkeypatch, pairs, today, key="k"):
+    """真跑 main() → _run() → _probe(), 只换传输层; 返回 (退出码, 发出的型号)。"""
+    import json
+
+    import httpx
+
+    from common import llm_router
+    from scripts import probe_llm_registry
+
+    sent = []
+
+    def handle(request):
+        sent.append(json.loads(request.content)["model"])
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    real = httpx.AsyncClient
+    with monkeypatch.context() as m:
+        m.setattr(probe_llm_registry.httpx, "AsyncClient",
+                  lambda **kw: real(**{**kw, "transport": httpx.MockTransport(handle)}))
+        m.setattr(llm_router, "_today", lambda: today)
+        m.setattr(llm_router, "_registry_stale", lambda *a, **k: False)
+        m.setattr(llm_router, "_SAFE_MODELS", pairs)
+        m.setattr(llm_router, "_provider_config", lambda account: ("https://llm.test/v1", key))
+        return probe_llm_registry.main(), sent
+
+
+def test_probe_sends_nothing_on_the_expiry_day_and_reports_not_measured(monkeypatch, capsys):
+    """2026-11-25 Steve 定 (B467): 到期当天起一个请求都不发; 全部跳过是「没量到」(rc=2), 不是绿。"""
+    from datetime import date
+
+    pairs = {("aliyun_a_vl", "qwen4-max"): date(2027, 2, 14)}
+    rc, sent = _run_probe_over(monkeypatch, pairs, date(2027, 2, 14))
+    assert sent == [] and rc == 2
+    out = capsys.readouterr().out
+    assert "共探 0 个" in out
+    dead, _, rest = out.partition("已过期, 待清理")
+    assert "aliyun_a_vl/qwen4-max" not in dead and "aliyun_a_vl/qwen4-max  (skipped expired)" in rest
+    # 对照: 前一天照常探
+    rc, sent = _run_probe_over(monkeypatch, pairs, date(2027, 2, 13))
+    assert rc == 0 and sent and set(sent) == {"qwen4-max"}
+
+
+def test_probe_skips_refused_and_keyless_entries_without_calling_them_dead(monkeypatch, capsys):
+    from datetime import date
+
+    far = date(2099, 1, 1)
+    pairs = {("aliyun_a_vl", "qwen4-max"): far, ("aliyun_a_vl", "qwen3.8-flash"): far,
+             ("aliyun_b_vl", "qwen4-max"): far}
+    rc, sent = _run_probe_over(monkeypatch, pairs, date(2026, 11, 25))
+    out = capsys.readouterr().out
+    assert rc == 0 and set(sent) == {"qwen4-max"}
+    assert "共探 1 个" in out
+    assert "aliyun_a_vl/qwen3.8-flash  (skipped paid_denylist)" in out
+    assert "aliyun_b_vl/qwen4-max  (skipped provider_disabled)" in out
+    assert "实测不可用 (0)" in out
+    rc, sent = _run_probe_over(monkeypatch, pairs, date(2026, 11, 25), key="")
+    assert rc == 2 and sent == []
+    assert "aliyun_a_vl/qwen4-max  (skipped empty_key)" in capsys.readouterr().out

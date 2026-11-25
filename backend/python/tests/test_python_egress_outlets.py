@@ -437,8 +437,11 @@ async def test_stream_that_dies_mid_token_still_delivers_the_restored_tail(upstr
 
 
 def test_video_analyzer_redacts_request_text_in_the_vision_prompt(monkeypatch):
+    from efficiency_recognition.services import video_analyzer
     from efficiency_recognition.services.video_analyzer import VideoEfficiencyAnalyzer
 
+    # 本用例只测脱敏; 型号判定由 test_direct_aliyun_call_guard.py 守
+    monkeypatch.setattr(video_analyzer, "require_direct_call_allowed", lambda *_: None)
     sent = []
 
     class _Client:

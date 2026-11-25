@@ -6,8 +6,8 @@ deepseek-r1-distill-qwen-32b. Used to confirm whether this is account-specific
 (aliyun_c only) or universal (any account).
 
 Usage:
-    LLM_ALIYUN_B_API_KEY=sk-xxx python scripts/probe-review-sku.py aliyun_b deepseek-r1-distill-qwen-32b
-    LLM_ALIYUN_B_API_KEY=sk-xxx python scripts/probe-review-sku.py aliyun_b qwen-max qwen3.5-397b-a17b deepseek-r1
+    LLM_ALIYUN_A_API_KEY=sk-xxx python scripts/probe-review-sku.py aliyun_a qwen4-max
+    LLM_ALIYUN_C_API_KEY=sk-xxx python scripts/probe-review-sku.py aliyun_c qwen4-max kimi-k3.1-pro
 """
 import os
 import sys

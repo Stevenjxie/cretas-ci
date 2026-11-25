@@ -2,7 +2,7 @@
 
 目录: 清理后的 prod 目录 intents_v3.json (235 个)。金标按 cleanup 动作重映射 (合并的指向目标, 移出/停用的去掉)。
 向量: bge-base-zh-v1.5, 查询加 BGE 检索前缀、语料不加 —— 与线上 ai/embedding.py 一致。
-例句: intent_examples.json (qwen3.8-flash 生成, 不接触模拟题); 被合并意图的例句并入目标。
+例句: intent_examples.json (旧模型生成, 不接触模拟题); 被合并意图的例句并入目标。
 
 变体:
   DESC      查询 vs 意图描述 (≈ 线上 Stage 5 向量召回)

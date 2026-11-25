@@ -52,7 +52,6 @@
       <template #header>
         <div class="section-header">
           <span>Provider 账号分布</span>
-          <el-tag size="small" type="info">按免费额度优先级: aliyun_b → aliyun_a → zhipu → deepseek</el-tag>
         </div>
       </template>
       <el-table :data="byProvider" stripe>
@@ -238,7 +237,7 @@ function pct(tok: number): number {
   return Math.round((tok / total) * 100);
 }
 function providerTagType(p: string): 'primary' | 'success' | 'warning' | 'info' | 'danger' {
-  if (p === 'aliyun_b') return 'success';
+  if (p === 'aliyun_c') return 'success';
   if (p === 'aliyun_a') return 'primary';
   if (p === 'zhipu') return 'warning';
   if (p === 'deepseek') return 'danger';
@@ -246,8 +245,9 @@ function providerTagType(p: string): 'primary' | 'success' | 'warning' | 'info' 
 }
 function providerLabel(p: string): string {
   const labels: Record<string, string> = {
-    aliyun_a: '阿里云 A (主)',
-    aliyun_b: '阿里云 B (新)',
+    aliyun_a: '阿里云 A',
+    aliyun_c: '阿里云 C',
+    aliyun_b: '阿里云 B (已停用)',
     zhipu: '智谱',
     deepseek: 'DeepSeek 付费',
     dashscope: 'DashScope (未分账号)',

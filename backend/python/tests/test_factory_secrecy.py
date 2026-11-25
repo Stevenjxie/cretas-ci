@@ -249,6 +249,8 @@ def test_video_analyzer_prompt_passes_through_only_with_a_cached_off_for_the_kno
     analyzer.base_url = "https://llm.test/v1"
     analyzer.api_key = "k"
     analyzer.model = "m"
+    # 本用例只测脱敏; 型号判定由 test_direct_aliyun_call_guard.py 守
+    monkeypatch.setattr(va, "require_direct_call_allowed", lambda *_: None)
 
     class _Client:
         def post(self, url, headers=None, json=None, **kw):

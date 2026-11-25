@@ -612,7 +612,7 @@ class MultiStreamSampler:
                         input_tokens = 2000  # 图片 + prompt
                         output_tokens = 1000 if task.config.analysis_type != "mixed" else 2000
                         cost_monitor.record_api_call(
-                            model="qwen3-vl-plus-2025-12-19",  # free quota (was: qwen-vl-plus)
+                            model="qwen4-max",
                             analysis_type=task.config.analysis_type,
                             input_tokens=input_tokens,
                             output_tokens=output_tokens,

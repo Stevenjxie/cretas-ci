@@ -23,14 +23,27 @@ PAID_NAMES = [
     "qwen-max",
     "qwen-max-latest",
     "qwen-plus",
+    # 2026-11-25 Steve 定: qwen3.8-flash 不做任何事, qwen3.7-flash 一起停(带后缀、带前缀路径同样拒)
+    "qwen3.8-flash",
+    "qwen3.8-flash-2026-10-01",
+    "qwen3.8-flash-latest",
+    "qwen/qwen3.8-flash",
+    "qwen3.7-flash",
+    "qwen3.7-flash-2026-07-15",
+    # 大小写不能绕过
+    "QWEN3.8-FLASH",
+    "Qwen3.8-Flash-Latest",
+    "Qwen/QWEN3.7-flash",
+    "QWEN-MAX",
 ]
 
 ALLOWED_NAMES = [
     "qwen3.7-max-2026-06-08",
     "qwen3.7-max-preview",
     "qwen-plus-latest",
-    "qwen3.8-flash",
-    "qwen3.7-flash",
+    "deepseek-v4.1-flash-1017",
+    "qwen4-max",
+    "kimi-k3.1-pro",
 ]
 
 

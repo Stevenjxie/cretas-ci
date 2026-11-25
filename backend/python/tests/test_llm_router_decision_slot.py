@@ -44,11 +44,11 @@ def test_decision_has_no_text_floor():
     assert SLOT.DECISION in llm_router._NO_TEXT_TAIL_SLOTS
     # 2026-10-07: 原断言「zhipu 不在 DECISION 链上」—— zhipu 出局后它恒真。
     #    改成直接比: 链 == 登记表筛出的池, 一条都没被追加(文本地板的成员
-    #    aliyun_*_vl qwen3.8-flash 有两条同时在池里, 所以不能只看「地板成员在不在」)。
+    #    2026-11-25 起只剩 local)。
     expected = [p for p in llm_router._LOGPROB_ORDER
                 if p in llm_router._LOGPROB_VERIFIED and p[0] not in llm_router._PAID_ACCOUNTS]
     assert llm_router.SLOT_MODELS[SLOT.DECISION] == expected
-    assert ("aliyun_b_vl", "qwen3.8-flash") not in llm_router.SLOT_MODELS[SLOT.DECISION], (
+    assert not set(llm_router._TEXT_TAIL) & set(llm_router.SLOT_MODELS[SLOT.DECISION]), (
         "文本地板里不在 logprob 登记表的那条被追加进来了")
 
 
@@ -60,9 +60,36 @@ def test_empty_content_is_not_invalid_for_decision_but_is_for_mapper():
 
 
 def test_decision_profile_turns_thinking_off_on_aliyun_accounts():
-    p = llm_router._apply_slot_params(SLOT.DECISION, "aliyun_a_vl", "qwen3.7-flash", {"messages": []})
+    p = llm_router._apply_slot_params(SLOT.DECISION, "aliyun_a_vl", "qwen4-max", {"messages": []})
     assert p["enable_thinking"] is False
     assert p["temperature"] == 0
+
+
+@pytest.mark.parametrize("model", ["deepseek-v4.1-flash-1017", "deepseek-v4.1-flash"])
+def test_deepseek_logprobs_are_read_at_unit_temperature(model):
+    """2026-11-25 (B467) 47 实测: 这两个型号在 temperature=0 下 top_logprobs 退化成「首选 0.0、其余 -9999」,
+    首选概率恒 1, clarify / read / margin 阈值全部失效; temperature=1 才给真概率。只在要概率时改, 别的调用不动。"""
+    want = {"messages": [], "logprobs": True, "top_logprobs": 20}
+    for account in ("aliyun_a_vl", "aliyun_c_vl"):
+        assert llm_router._apply_slot_params(SLOT.DECISION, account, model, want)["temperature"] == 1
+        assert llm_router._apply_slot_params(SLOT.DECISION, account, model, {"messages": []})["temperature"] == 0
+        assert llm_router._apply_slot_params(SLOT.DECISION, account, "qwen4-max", want)["temperature"] == 0
+
+
+def test_qwen4_max_never_gets_json_mode():
+    """2026-11-25 (B467) 47 实测: 带 json_object 时 qwen4-max 6/6 把对象写成数组, 去掉后 6/6 对。别的型号照常下发。"""
+    asks = {"messages": [{"role": "user", "content": "只输出 json"}], "response_format": {"type": "json_object"}}
+    for slot in (SLOT.CHART, SLOT.MAPPER, SLOT.DECISION, SLOT.CHAT, SLOT.REVIEW):
+        for account in ("aliyun_a_vl", "aliyun_c_vl"):
+            assert "response_format" not in llm_router._apply_slot_params(slot, account, "qwen4-max", asks)
+            assert llm_router._apply_slot_params(slot, account, "deepseek-v4.1-flash-1017", asks)["response_format"]
+
+
+def test_every_decision_pair_gets_a_real_probability_temperature():
+    """链上每个 deepseek 型号都必须在改温度的名单里, 否则换型号时会静默退化。"""
+    chain = llm_router.SLOT_MODELS[SLOT.DECISION]
+    deepseek = {m for _a, m in chain if m.startswith("deepseek")}
+    assert deepseek and deepseek <= llm_router._LOGPROB_UNIT_TEMPERATURE_MODELS
 
 
 class _Resp:
@@ -103,10 +130,10 @@ def test_body_validator_moves_past_a_200_without_logprobs(monkeypatch):
         ch = body["choices"][0]
         return None if (ch.get("logprobs") or {}).get("content") else "no_logprobs"
 
-    # 决策池现在只有 aliyun_a_vl/qwen3.8-flash 一跳(qwen3.7-flash 已移出), 所以这里把链换成两跳
+    # 这里把链换成两跳
     # 来测「校验器拒绝后换下一跳」; 白名单检查单独绕过, 只测校验器行为。
     monkeypatch.setitem(llm_router.SLOT_MODELS, SLOT.DECISION,
-                        [("aliyun_a_vl", "qwen3.8-flash"), ("aliyun_b_vl", "qwen3.8-flash")])
+                        [("aliyun_a_vl", "deepseek-v4.1-flash-1017"), ("aliyun_c_vl", "deepseek-v4.1-flash-1017")])
     monkeypatch.setattr(llm_router, "_refuse_reason", lambda a, m, today=None: None)
     out = asyncio.run(llm_router.call_chain(SLOT.DECISION, {"messages": []}, body_validator=needs_logprobs))
     assert len(calls) == 2, calls

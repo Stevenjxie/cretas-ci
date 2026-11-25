@@ -629,3 +629,31 @@ async def test_decision_entry_flywheel_trace_and_usage_share_turn(monkeypatch):
     recorded = queue.get_nowait()
     assert recorded["turn_id"] == UUID(trace["aiLevel"]["turnId"])
     assert recorded["chain_version"] == trace["aiLevel"]["chainVersion"]
+
+
+_REAL_REFUSE = llm_router._refuse_reason
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("banned", [("aliyun_a_vl", "qwen3.8-flash"), ("aliyun_c_vl", "Qwen3.8-Flash"),
+                                    ("aliyun_b_vl", "qwen4-max"), ("aliyun_b", "qwen4-max")])
+async def test_level_chain_cannot_bring_back_banned_models_or_the_b_account(monkeypatch, upstream, banned):
+    """2026-11-25 Steve 定 (B467): 数据库里的等级链配了停用型号 / B 账号, 两条传输都 0 次请求。"""
+    import datetime as dt
+    from common.ai_level_context import LevelRoute
+
+    monkeypatch.setattr(llm_router, "_refuse_reason", _REAL_REFUSE)
+    monkeypatch.setattr(llm_router, "_today", lambda: dt.date(2026, 11, 25))
+    monkeypatch.setitem(llm_router._SAFE_MODELS, banned, None)  # 就算有人同时登记了
+    with enrolled() as turn:
+        turn.route = LevelRoute("fixture", "fixture", (("test", "decision"),), (banned,))
+        with pytest.raises(llm_router.LLMChainExhausted):
+            await llm_router.call_chain(llm_router.SLOT.CHAT, REQUEST)
+        with pytest.raises(RuntimeError, match="All providers exhausted"):
+            await stream_text()
+        assert upstream == []
+        # 对照: 同一条链里的合格型号照常发, 而且只发它
+        turn.route = LevelRoute("fixture", "fixture", (("test", "decision"),), (banned, ("aliyun_a_vl", "qwen4-max")))
+        await llm_router.call_chain(llm_router.SLOT.CHAT, REQUEST)
+        assert await stream_text() == "ready"
+    assert [json.loads(p)["model"] for p in upstream] == ["qwen4-max"] * 2

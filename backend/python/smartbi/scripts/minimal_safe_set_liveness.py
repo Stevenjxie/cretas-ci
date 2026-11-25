@@ -18,7 +18,7 @@ from collections import defaultdict
 from common import llm_router as R
 from common.process_secret_harness import with_process_secret_harness
 
-POSITIVE_CONTROL = ("aliyun_a_vl", "qwen3.8-flash")
+POSITIVE_CONTROL = ("aliyun_a_vl", "deepseek-v4.1-flash-1017")
 N_QUERIES = 2
 PROFILE_REPS = [
     (R.SLOT.REVIEW, "A text"),
@@ -51,6 +51,14 @@ def _content(response):
     first = choices[0] if choices else {}
     message = first.get("message") if isinstance(first, dict) else {}
     return message.get("content") if isinstance(message, dict) else None
+
+
+def skip_reason(pair):
+    """这一条不该发请求的原因; None = 可以探。2026-11-25 Steve 定: 到期额度、不允许的型号、没配 key 的账号都不发。"""
+    reason = R._refuse_reason(*pair)
+    if reason is not None:
+        return reason
+    return None if R._provider_config(pair[0])[1] else "empty_key"
 
 
 async def _probe(pair, slot, profile, queries):
@@ -111,11 +119,19 @@ async def main() -> int:
     ][:N_QUERIES]
     rows = []
     orphans = []
+    skipped = {}
     for pair in entries:
         if pair not in units:
             orphans.append(pair)
             rows.append({"account": pair[0], "model": pair[1], "measured": False,
                          "passed": 0, "total": len(queries), "reasons": ["NOT_ON_CHAIN"]})
+            continue
+        skip = skip_reason(pair)
+        if skip is not None:
+            skipped[pair] = skip
+            rows.append({"account": pair[0], "model": pair[1], "measured": False,
+                         "passed": 0, "total": len(queries), "reasons": [skip]})
+            print(f"{pair[0]}/{pair[1]} SKIPPED {skip}")
             continue
         for _fp, (slot, profile) in units[pair].items():
             passed, reasons = await _probe(pair, slot, profile, queries)
@@ -136,7 +152,8 @@ async def main() -> int:
     rc = 2 if not instrument_ok or not grouped or orphans else (1 if dead or partial else 0)
     output = {"rc": rc, "alive": sum(any(v["passed"] > 0 for v in rows_) for rows_ in grouped.values()),
               "checked": len(grouped), "dead": len(dead), "partial": len(partial),
-              "positive_control": POSITIVE_CONTROL, "orphans": len(orphans)}
+              "positive_control": POSITIVE_CONTROL, "orphans": len(orphans),
+              "skipped": {f"{a}/{m}": why for (a, m), why in skipped.items()}}
     out = os.environ.get("PROBE_OUT")
     if out:
         try:

@@ -1,12 +1,12 @@
 """方案 A 的模拟评测: 从 history 挖高频说法 -> 老师标注 -> 精确匹配表; 在 future 上评测, 并与现有路线对比。
 
-⛔ 挖掘时不看金标: 入表标签只来自老师 (qwen3.8-flash), 金标只在评测时用 —— 现实里我们只有原话。
+⛔ 挖掘时不看金标: 入表标签只来自老师 (见 TEACHER), 金标只在评测时用 —— 现实里我们只有原话。
 
 对比 (同一份 future 流量):
   REG    精确匹配表 (N1/N2/N3 × min_count), 两种审核策略: 全部自动入表 / 老师置信<阈值的留给人工
   PHRASE 现有子串短语表 (IntentKnowledgeBase.doMatchPhrase 移植)
   BGE    bge-base-zh 在意图描述上直接取第一名 (≈ 现在的向量直通)
-  LLM    qwen3.7-flash 在 bge top-20 候选意图上选 (≈ 餐饮式「LLM 拍板」)
+  LLM    快模型 (见 LLM) 在 bge top-20 候选意图上选 (≈ 餐饮式「LLM 拍板」)
   REG+LLM 命中表就用表, 没命中交给 LLM
 用法: python mine_eval.py [--tag default] [--levels N1,N2,N3] [--min-counts 2,3,5] [--skip-llm-all]
 """
@@ -34,7 +34,7 @@ sys.path.insert(0, str(HERE.parent))
 from phrase_baseline import do_match_phrase, load_maps  # noqa: E402
 from run_backend import BailianAdapter  # noqa: E402
 
-TEACHER, LLM = "qwen3.8-flash", "qwen3.7-flash"
+TEACHER, LLM = "deepseek-v4.1-flash-1017", "deepseek-v4.1-flash-1017"  # 2026-11-25 Steve 定: 不用 qwen3.8/3.7-flash
 K = 20
 CONF_AUTO = 0.9
 VIRTUAL = {"FOOD_KNOWLEDGE_QUERY": ("食品安全知识问答", "回答食品安全标准、加工工艺要求、法规、卫生规范等知识类问题")}
@@ -189,7 +189,7 @@ def main() -> int:
     ap.add_argument("--skip-llm-all", action="store_true")
     ap.add_argument("--teacher", default=TEACHER, help="给精确匹配表打标签的老师模型")
     ap.add_argument("--report-suffix", default="")
-    ap.add_argument("--teacher-remote", action="store_true", help="老师走服务器 aliyun B 账号的 qwen3.8-max-0902")
+    ap.add_argument("--teacher-remote", action="store_true", help="老师走服务器 aliyun A、C 账号的 qwen4-max")
     a = ap.parse_args()
 
     intents = load_intents()
@@ -250,7 +250,7 @@ def main() -> int:
         ok = sum(1 for r in fut if llm_res[id(r)]["choice"] in r["acc"])
         report["LLM_all"] = pct(ok, len(fut))
         report["LLM_errors"] = errs
-        print("LLM(3.7-flash) all", report["LLM_all"], "| errors", errs)
+        print("LLM all", report["LLM_all"], "| errors", errs)
 
     # ---- 精确匹配表 ----
     report["REG"] = {}

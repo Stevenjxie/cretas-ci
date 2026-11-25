@@ -115,7 +115,7 @@ async def embed_b(texts: List[str]) -> List[Optional[List[float]]]:
     if not DASHSCOPE_KEY:
         env = open("/www/wwwroot/cretas/code/backend/python/.env.keys").read()
         for line in env.split("\n"):
-            if line.startswith("LLM_ALIYUN_B_API_KEY="):
+            if line.startswith("LLM_ALIYUN_A_API_KEY="):
                 DASHSCOPE_KEY = line.split("=", 1)[1].strip()
                 break
     results = []

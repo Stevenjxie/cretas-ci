@@ -12,7 +12,8 @@
 写意图在退路上一律不自动执行 (见 orchestrator ``_result_from_fallback``)。
 
 阈值 (与 Luna 的 ``decision_auto_threshold`` 分开存, 环境变量可覆盖, 见 ``FallbackThresholds.from_env``):
-  clarify 0.3 / read 0.05 —— 报告 ``Documents/Cretas意图蒸馏-20261111/decision-model-compare-20261112.md`` 第 4 节
+  2026-11-25 起 (B467): 阿里云 B 账号停用 ⇒ 第一跳跳过, 固定走 qwen_only 那一跳, 用的是 A、C 免费额度模型, clarify 改 0.2。
+  旧标定 clarify 0.3 / read 0.05 —— 报告 ``Documents/Cretas意图蒸馏-20261111/decision-model-compare-20261112.md`` 第 4 节
   「E 线内部半集校准」表「阿里云意图 + qwen 动作/先问（v3）」一行 (按 case id 分半, 校准 118 轮, 报数 120 轮:
   M 只读判定 28/43、C 50/63、C 该问抓到 21/21、C 误问 9/42)。同表 qwen 单用一行也是 0.3 / 0.05, 两跳共用。
   margin 0.3 / write 0.4 —— ``decide_v3`` 的缺省值, 校准时没有扫 (报告与评测脚本同值)。
@@ -110,7 +111,9 @@ def decide_v3(sig: Dict[str, Any], clarify_t: float, read_t: float, prev_intent:
 
 @dataclass(frozen=True)
 class FallbackThresholds:
-    clarify: float = 0.3   # qwen P(NEED_CLARIFY) >= 此值 ⇒ 先问 (报告第 4 节, v3 组合行)
+    # 2026-11-25 (B467) 换成 A、C 免费额度模型后重新量过: 0.3 时链头漏问 1/33, 0.2 时 33/33 全抓到, 误问 12/71
+    # (旧模型 0.3 误问 17/71)。链里另外两个型号同样不比旧模型差。宁可多问 ⇒ 0.2。read/margin/write 扫过, 不用动。
+    clarify: float = 0.2   # P(NEED_CLARIFY) >= 此值 ⇒ 先问
     read: float = 0.05     # 只读目标首选 >= 此值 ⇒ 按默认值直接办 (同上)
     margin: float = 0.3    # 或首选领先第二名 >= 此值 (decide_v3 缺省, 未单独校准)
     write: float = 0.4     # 写目标首选 >= 此值 ⇒ 交写确认, 否则先问 (decide_v3 缺省, 未单独校准)
@@ -124,7 +127,7 @@ class FallbackThresholds:
                 return float(os.environ.get(name, str(default)))
             except ValueError:
                 return default
-        return cls(clarify=f("AI_DECISION_FALLBACK_CLARIFY_THRESHOLD", 0.3),
+        return cls(clarify=f("AI_DECISION_FALLBACK_CLARIFY_THRESHOLD", 0.2),
                    read=f("AI_DECISION_FALLBACK_READ_THRESHOLD", 0.05),
                    margin=f("AI_DECISION_FALLBACK_MARGIN", 0.3),
                    write=f("AI_DECISION_FALLBACK_WRITE_THRESHOLD", 0.4),

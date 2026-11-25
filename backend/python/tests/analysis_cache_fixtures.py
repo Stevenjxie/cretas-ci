@@ -90,6 +90,15 @@ async def analysis_cache(monkeypatch):
     for name, value in keys.items():
         monkeypatch.setattr(storage, name, value)
     monkeypatch.setenv("SMARTBI_ANALYSIS_REDIS_URL", url)
+
+    class PatientRedis(Redis):
+        # 整套测试跑到后面, 一次二代内存回收会卡住事件循环 0.7~1.1 秒, 超过生产的 0.3 秒建连时限,
+        # 停在哪条测试由分配次数决定。只放宽时限: 生产客户端、Lua、连不上立刻报错都不变。
+        @classmethod
+        def from_url(cls, url, **kwargs):
+            return super().from_url(url, **{**kwargs, "socket_connect_timeout": 10, "socket_timeout": 10})
+
+    monkeypatch.setattr(storage, "Redis", PatientRedis)
     redis = Redis.from_url(url)
     await redis.ping()
     try:

@@ -29,6 +29,10 @@ except ImportError:
     print("需要安装 openai: pip install openai")
     sys.exit(1)
 
+from common.llm_router import require_direct_call_allowed  # noqa: E402
+
+MODEL = "deepseek-v4.1-flash-1017"  # 2026-11-25 Steve 定: 阿里云只用 A、C 账号免费额度模型
+
 
 # ============ 种子短语定义 ============
 # 每个意图选 3-5 条最具代表性的短语作为种子
@@ -113,9 +117,10 @@ def generate_synonyms(client, intent_code: str, seeds: list[str], count: int = 2
 
 请生成 {count} 个同义表达变体。返回 JSON 数组。"""
 
+    require_direct_call_allowed(client.api_key, MODEL)  # 不允许就不发, 直接抛错
     try:
         response = client.chat.completions.create(
-            model="qwen3.7-max-2026-06-08",  # free (qwen-plus was PAID — caused 2026-06-11 bill)
+            model=MODEL,
             messages=[
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": user_prompt},

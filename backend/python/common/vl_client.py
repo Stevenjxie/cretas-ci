@@ -2,11 +2,7 @@
 公共 VL 模型客户端封装
 支持多种阿里云视觉语言模型，根据任务类型自动选择最优模型
 
-模型说明:
-- qwen3-vl-flash: 快速响应，适合实时分析
-- qwen-vl-plus: 成本优先，适合批量处理
-- qwen-vl-max: 高精度，适合 OCR 和特征提取
-- qwen3-vl-plus: 深度推理，适合场景理解
+2026-11-25 Steve 定: 阿里云只用 A、C 账号还有免费额度的模型, 各场景缺省都是 qwen4-max(实测能看图)。
 """
 
 import os
@@ -18,24 +14,15 @@ from typing import Dict, Optional
 from dataclasses import dataclass
 from enum import Enum
 
-# Cost guard: this sync httpx lane bypasses call_chain (and thus its denylist
-# guard). Import the single source of truth so a PAID model can never be billed
-# from this direct path. Fall back to a local replica if the import path is
-# unavailable (defensive — both must stay in sync).
+# 这条同步直连不经过 call_chain, 发送前用路由器的同一个判定(2026-11-25 Steve 定: 阿里云只用 A、C 免费额度模型)。
+# 判定导不进来就一律不发, 不留本地副本 —— 副本会漂。
 try:
-    from common.llm_router import is_paid_denied
-except Exception:  # pragma: no cover - defensive only
-    _FALLBACK_PAID = frozenset({
-        "qwen3-max",
-        "qwen3-max-2026-01-23",
-        "qwen-max",
-        "qwen-plus",
-        "qwen3.5-122b-a10b",
-    })
+    from common.llm_router import require_direct_call_allowed
+except Exception as _guard_error:  # pragma: no cover - defensive only
+    _GUARD_ERROR = repr(_guard_error)
 
-    def is_paid_denied(model: str) -> bool:
-        m = (model or "").strip().lower()
-        return m in _FALLBACK_PAID or m.startswith(("qwen3-max", "qwen-max"))
+    def require_direct_call_allowed(api_key: str, model: str) -> None:
+        raise RuntimeError(f"模型 {model} 没有发送请求: 判定加载失败 {_GUARD_ERROR}")
 
 
 def load_env():
@@ -73,20 +60,20 @@ class TaskType(Enum):
 class ModelConfig:
     """业务场景对应的模型配置"""
 
-    # 实时分析（高频、低延迟）— free quota (was: qwen-vl-plus)
-    REALTIME_ANALYSIS = os.getenv("VL_MODEL_REALTIME", "qwen3-vl-plus-2025-12-19")
+    # 实时分析（高频、低延迟）
+    REALTIME_ANALYSIS = os.getenv("VL_MODEL_REALTIME", "qwen4-max")
 
-    # 批量分析（成本优先）— free quota (was: qwen-vl-plus)
-    BATCH_ANALYSIS = os.getenv("VL_MODEL_BATCH", "qwen3-vl-plus-2025-12-19")
+    # 批量分析（成本优先）
+    BATCH_ANALYSIS = os.getenv("VL_MODEL_BATCH", "qwen4-max")
 
-    # 高精度任务（OCR、特征提取）— free quota (was: qwen-vl-max)
-    HIGH_PRECISION = os.getenv("VL_MODEL_HIGH_PRECISION", "qwen3-vl-plus-2025-12-19")
+    # 高精度任务（OCR、特征提取）
+    HIGH_PRECISION = os.getenv("VL_MODEL_HIGH_PRECISION", "qwen4-max")
 
-    # 深度推理（场景理解、变化检测）— free quota (was: qwen-vl-max)
-    DEEP_REASONING = os.getenv("VL_MODEL_DEEP_REASONING", "qwen3-vl-plus-2025-12-19")
+    # 深度推理（场景理解、变化检测）
+    DEEP_REASONING = os.getenv("VL_MODEL_DEEP_REASONING", "qwen4-max")
 
-    # 文本生成（报告、摘要）— free (qwen3-max-2026-01-23 was PAID — caused 2026-06-11 bill)
-    TEXT_GENERATION = os.getenv("TEXT_MODEL", "qwen3.7-max-2026-06-08")
+    # 文本生成（报告、摘要）
+    TEXT_GENERATION = os.getenv("TEXT_MODEL", "deepseek-v4.1-flash-1017")
 
     @classmethod
     def get_model_for_task(cls, task_type: str) -> str:
@@ -130,7 +117,7 @@ class QwenVLClient:
             "LLM_VL_BASE_URL",
             "https://dashscope.aliyuncs.com/compatible-mode/v1"
         )
-        self.default_model = default_model or os.getenv("LLM_VL_MODEL", "qwen3-vl-plus-2025-12-19")
+        self.default_model = default_model or os.getenv("LLM_VL_MODEL", "qwen4-max")
         self.client = httpx.Client(timeout=timeout)
 
     def analyze(
@@ -172,12 +159,8 @@ class QwenVLClient:
         # whole chain — too risky to change here. Left direct for now; efficiency
         # VL (offline video analysis) can be migrated to call_chain separately.
         #
-        # Cost guard (fail loud, never silently bill): this direct lane bypasses
-        # call_chain's denylist guard, so enforce it here too.
-        if is_paid_denied(use_model):
-            raise RuntimeError(
-                f"vl_client refusing PAID model {use_model} — set TEXT_MODEL/LLM_VL_MODEL to a free model"
-            )
+        # 不允许就不发, 直接抛错(放在 try 外面, 不会被吞成失败结果)。
+        require_direct_call_allowed(self.api_key, use_model)
         try:
             response = self.client.post(
                 f"{self.base_url}/chat/completions",
@@ -270,12 +253,8 @@ class QwenVLClient:
         # chains outside this lane. Migrate to call_chain(SLOT.VL) when the
         # efficiency VL path is converted to async end-to-end.
         #
-        # Cost guard (fail loud, never silently bill): this direct lane bypasses
-        # call_chain's denylist guard, so enforce it here too.
-        if is_paid_denied(use_model):
-            raise RuntimeError(
-                f"vl_client refusing PAID model {use_model} — set TEXT_MODEL/LLM_VL_MODEL to a free model"
-            )
+        # 不允许就不发, 直接抛错(放在 try 外面, 不会被吞成失败结果)。
+        require_direct_call_allowed(self.api_key, use_model)
         try:
             response = self.client.post(
                 f"{self.base_url}/chat/completions",

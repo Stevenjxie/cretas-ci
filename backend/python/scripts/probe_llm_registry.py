@@ -17,7 +17,7 @@
 import asyncio
 import json
 import sys
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import httpx
 
@@ -71,9 +71,22 @@ def _slots_for(pair: Tuple[str, str]) -> List[r.SLOT]:
     return slots or [r.SLOT.REVIEW]
 
 
+def skip_reason(account: str, model: str) -> Optional[str]:
+    """这一条不该发请求的原因(expired / paid_denylist / empty_key …); None = 可以探。"""
+    reason = r._refuse_reason(account, model)
+    if reason is not None:
+        return reason
+    _base, key = r._provider_config(account)
+    return None if key else "empty_key"
+
+
 async def _probe(client: httpx.AsyncClient, account: str, model: str,
                  slot: r.SLOT) -> Tuple[str, str]:
     base, key = r._provider_config(account)
+    # 2026-11-25 Steve 定 (B467): 到期的额度、不允许的型号、没配 key 的账号都不发, 单独记「跳过」, 不算坏。
+    skip = skip_reason(account, model)
+    if skip is not None:
+        return "skipped", skip
     # 走跟生产完全相同的两步管线(normalize → apply_slot_params), 顺序也一致
     # (见 llm_router.call_chain 的 req_payload 构造) —— 今天 normalize 是纯
     # passthrough, 这里只是前瞻性对齐; 一旦它长出真正的逻辑, 探针不会因为
@@ -160,11 +173,15 @@ def main() -> int:
     # 的死法)。dead 只保留"注册表还没过期但探针说它已经不行了"这类真实信号。
     dead: List[str] = []
     expired: List[str] = []
+    skipped: List[str] = []
+    probed = [p for p, v in results.items() if v[0] != "skipped"]
     for (a, m), v in sorted(results.items()):
         if v[0] == "ok":
             continue
         line = f"{a}/{m}  ({v[0]} {v[1]})"
-        if r._refuse_reason(a, m, today) == "expired":
+        if v[0] == "skipped" and v[1] != "expired":
+            skipped.append(line)
+        elif r._refuse_reason(a, m, today) == "expired":
             expired.append(line)
         else:
             dead.append(line)
@@ -178,7 +195,7 @@ def main() -> int:
         if 0 < (r._expiry_of(a, m) - today).days <= 7
     )
 
-    print(f"[probe] {today} 共探 {len(results)} 个 (账号,模型)")
+    print(f"[probe] {today} 共探 {len(probed)} 个 (账号,模型)")
     print(f"\n⚠ 注册表说活、实测不可用 ({len(dead)}):")
     for line in dead:
         print(f"   {line}")
@@ -186,6 +203,9 @@ def main() -> int:
     print("  (到期日已过, _refuse_reason 当天起已硬拒 —— 探针失败是预期内的,")
     print("   不计入退出码; 出现在这里只是提醒该把它们从 _SAFE_MODELS 删掉)")
     for line in expired:
+        print(f"   {line}")
+    print(f"\nℹ 没发请求, 跳过 ({len(skipped)}):")
+    for line in skipped:
         print(f"   {line}")
     print(f"\n⚠ 7 天内到期 ({len(soon)}):")
     for line in soon:
@@ -201,6 +221,9 @@ def main() -> int:
     # 种死法)。「已过期, 待清理」同理不计入 —— 它是"已知且预期"的到期,
     # 不是需要立刻处理的现实漂移。soon/expired 仍然打印, 只是不占用
     # "需要立刻处理"的信号位。
+    # 全部跳过 = 一条没探, 是「没量到」, 不能报成没问题。
+    if not probed:
+        return 2
     return 1 if dead else 0
 
 

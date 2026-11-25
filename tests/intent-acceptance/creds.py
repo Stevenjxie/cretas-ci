@@ -1,6 +1,6 @@
 """出题/打分用的凭证加载: 只进进程内存, 不打印、不落盘、不进 git。
 
-- 千问 (阿里云 DashScope 兼容接口): 经 ssh 读服务器 .env.prod 的 LLM_ALIYUN_{A,B}_API_KEY / _BASE_URL (与 ai_live_probe 读服务器凭证同一做法)
+- 千问 (阿里云 DashScope 兼容接口): 经 ssh 读服务器 .env.prod 的 LLM_ALIYUN_{A,C}_API_KEY / _BASE_URL (与 ai_live_probe 读服务器凭证同一做法)
 - OpenAI: 本机 ~/.codex/secrets/cretas-openai-eval.env (评测专用 key; ⛔ 不用线上 Luna 的 cretas-openai-prod.env)
 """
 import os

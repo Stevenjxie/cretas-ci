@@ -398,6 +398,8 @@ async def init_llm_client(base_url: str, api_key: str) -> None:
 
     Call once during application startup (lifespan).
 
+    2026-11-25 Steve 定 (B467): 启动只建连接池, 不发预热请求 —— 以前会直连发一次清单外的型号。
+
     Args:
         base_url: DashScope API base URL (e.g. https://dashscope.aliyuncs.com/compatible-mode/v1)
         api_key: DashScope API key
@@ -421,27 +423,6 @@ async def init_llm_client(base_url: str, api_key: str) -> None:
         event_hooks={"response": [metrics_response_hook]},
     )
     logger.info("Shared LLM HTTP client created (pool: 20 max, 10 keepalive, metrics hook)")
-
-    # Warmup: send a minimal request to establish connection + TLS
-    if api_key:
-        try:
-            resp = await _client.post(
-                f"{base_url}/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {api_key}",
-                    "Content-Type": "application/json",
-                },
-                json={
-                    "model": "qwen3.5-flash",
-                    "messages": [{"role": "user", "content": "hi"}],
-                    "max_tokens": 1,
-                    "enable_thinking": False,
-                },
-                timeout=httpx.Timeout(10.0),
-            )
-            logger.info(f"LLM client warmup request: status={resp.status_code}")
-        except Exception as e:
-            logger.warning(f"LLM client warmup failed (non-fatal): {e}")
 
 
 # ── 出境代理 (2026-11-12, LLM-PROVIDER-SWITCH) ──────────────────────────────────────────

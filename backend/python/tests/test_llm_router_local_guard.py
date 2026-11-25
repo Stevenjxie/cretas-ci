@@ -5,6 +5,7 @@ So each worker allows at most LLM_LOCAL_MAX_INFLIGHT local requests at a time; w
 skips local (``local_busy``, no circuit-breaker strike) and moves on to aliyun instead of queueing.
 """
 import asyncio
+import datetime
 
 import httpx
 import pytest
@@ -15,7 +16,7 @@ from common.llm_router import SLOT
 pytestmark = pytest.mark.usefixtures("egress_as_factory_request")
 
 LOCAL = ("local_canada", "qwen3:8b")
-CLOUD = ("aliyun_a_vl", "qwen3.8-flash")
+CLOUD = ("aliyun_a_vl", "deepseek-v4.1-flash-1017")
 
 
 @pytest.fixture(autouse=True)
@@ -26,6 +27,7 @@ def _env(monkeypatch):
     monkeypatch.setenv("LLM_ALIYUN_A_API_KEY", "ak")
     monkeypatch.setattr(llm_router, "_log_cache_and_record_budget", lambda *a, **k: None)
     monkeypatch.setattr(llm_router, "_local_inflight", 0)
+    monkeypatch.setattr(llm_router, "_today", lambda: datetime.date(2026, 11, 25))
     monkeypatch.setitem(llm_router.SLOT_MODELS, SLOT.CHAT, [LOCAL, CLOUD])
     yield
     for d in (llm_router._CB_FAILURES, llm_router._CB_LAST_FAIL, llm_router._QUOTA_EXHAUSTED_UNTIL):

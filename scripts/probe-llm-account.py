@@ -2,7 +2,7 @@
 """Probe a DashScope (Aliyun bailian) account for free-quota availability per SLOT_MODELS SKU list.
 
 Usage:
-    LLM_ALIYUN_A_API_KEY=sk-xxx python scripts/probe-llm-account.py [aliyun_a|aliyun_b]
+    LLM_ALIYUN_A_API_KEY=sk-xxx python scripts/probe-llm-account.py [aliyun_a|aliyun_c]
 
 Prints one line per (SLOT, SKU): HTTP status + first 100 chars of body on non-200.
 Exits 0 if all 200, 1 if any non-200.

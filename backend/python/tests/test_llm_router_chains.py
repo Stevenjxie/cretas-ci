@@ -69,7 +69,9 @@ def test_every_text_slot_has_a_floor():
         assert chain, f"{slot.value} 链为空"
         floors = [p for p in chain if llm_router._expiry_of(*p) == llm_router._FAR_FUTURE]
         assert floors, f"{slot.value} 没有永不过期的地板条目, 全部 aliyun 过期那天会整槽变空"
-        assert chain[-1] in floors, f"{slot.value} 末位不是地板: {chain[-1]}"
+        # 2026-11-25: 云端条目都有到期日, 地板只剩本地。本地优先的槽它在链头, 其余在链尾。
+        where = 0 if slot in llm_router._LOCAL_FIRST_SLOTS else -1
+        assert chain[where] in floors, f"{slot.value} 位置 {where} 不是地板: {chain}"
 
 
 @pytest.mark.parametrize(
@@ -145,6 +147,7 @@ def test_measured_failures_never_precede_measured_passes(monkeypatch):
     #    ⇒ 换到仍有「非地板主体」的槽(WAREHOUSE_VL), 造**一对**合成读数:
     #      主体书写顺序的第一条判不达标、最后一条判达标 —— 不排序的话它们恰好违规,
     #      所以这条闸只有在 _build_chain 真的按能力档排时才绿。
+    monkeypatch.setattr(llm_router, "_FREE_QUOTA_ACCOUNTS", frozenset())  # 2026-11-25: 免费额度条目按书写顺序固定, 这里放开才测得到排序
     tail = set(llm_router._TEXT_TAIL)
     with mock.patch.object(llm_router, "_today",
                            lambda: llm_router._CAPABILITY_MEASURED_AT):
@@ -188,12 +191,13 @@ def test_measured_failures_never_precede_measured_passes(monkeypatch):
     assert judged, "没有任何槽同时含达标与不达标的主体条目 —— 闸空转了"
 
 
-def test_stale_capability_table_falls_back_to_expiry_order():
+def test_stale_capability_table_falls_back_to_expiry_order(monkeypatch):
     """能力表超龄 → 退回纯到期日排序, 而不是默默拿陈旧读数硬排。
 
     阴性对照: 冻结一个远未来的"今天", 让 _capability_stale() 为真, 链必须
     与纯到期日排序逐条相等。若 _build_chain 忘了接这条分支, 两者会不等。
     """
+    monkeypatch.setattr(llm_router, "_FREE_QUOTA_ACCOUNTS", frozenset())  # 2026-11-25: 免费额度条目按书写顺序固定, 这里放开才测得到排序
     far = llm_router._CAPABILITY_MEASURED_AT + datetime.timedelta(
         days=llm_router._CAPABILITY_MAX_AGE_DAYS + 1)
 
@@ -233,6 +237,7 @@ def test_schema_violators_never_precede_schema_clean_models(monkeypatch):
     三轮**一次没挂**。下游确定性代码只认枚举内的值, 编出来的那个到了下游要么
     被丢弃要么走错分支。
     """
+    monkeypatch.setattr(llm_router, "_FREE_QUOTA_ACCOUNTS", frozenset())  # 2026-11-25: 免费额度条目按书写顺序固定, 这里放开才测得到排序
     tail = set(llm_router._TEXT_TAIL)
     # 🔴 2026-10-07: 越界表里**在链上**的条目只有 aistore 两条(DeepSeek 0 / Qwen235B 2,
     #    同在 CHART 池), 随账号出局删除后, 表里剩下的条目没有一条在任何链上 ——
@@ -278,3 +283,18 @@ def test_schema_violators_never_precede_schema_clean_models(monkeypatch):
                         f"排序对「这个模型会不会编枚举值」失聪了")
     # 阳性对照: 至少比较过一对「越界 vs 零越界」, 否则上面恒真。
     assert compared, "没有任何槽同时含越界与零越界的同档主体条目 —— 闸空转了"
+
+
+def test_free_quota_entries_keep_the_written_order_at_the_front():
+    """2026-11-25 (B467): 免费额度条目按池里写的顺序排, 同一型号先 A 后 C; 能力表超龄 / 到期日变动都不换链头。"""
+    checked = 0
+    for slot in SLOT:
+        free = [p for p in llm_router._SLOT_POOLS[slot] if p[0] in llm_router._FREE_QUOTA_ACCOUNTS]
+        chain = [p for p in llm_router.SLOT_MODELS[slot] if p[0] in llm_router._FREE_QUOTA_ACCOUNTS]
+        assert chain == llm_router._dedup_chain(free), slot.value
+        for account, model in chain:
+            if account == "aliyun_a_vl":
+                i = chain.index((account, model))
+                assert chain[i + 1] == ("aliyun_c_vl", model), f"{slot.value}: {chain}"
+                checked += 1
+    assert checked >= 10

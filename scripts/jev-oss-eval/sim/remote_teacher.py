@@ -1,6 +1,6 @@
-"""老师 (qwen3.8-max-0902) 走服务器上的 aliyun B 账号: 本地拼 payload -> scp -> 服务器执行 -> 拉回 -> 写本地缓存。
+"""老师 (qwen4-max, 2026-11-25 起只用 A、C 账号) 走服务器: 本地拼 payload -> scp -> 服务器执行 -> 拉回 -> 写本地缓存。
 
-密钥不出服务器 (见 remote_exec_server.py)。缓存命名空间带 "@B-strict", 与本地账号/旧提示词的缓存分开。
+密钥不出服务器 (见 remote_exec_server.py)。缓存命名空间带 "@AC-strict", 与本地账号/旧提示词的缓存分开。
 系统提示用实测更好的严格写法 (首 token 是字母的概率 0.55 -> 0.74)。
 """
 from __future__ import annotations
@@ -15,8 +15,8 @@ from pathlib import Path
 from bailian import OUT
 from mine_eval import INSTR, ROLES, Chooser, Shortlist, intent_text
 
-MODEL = "qwen3.8-max-0902"
-NS = f"{MODEL}@B-strict"  # 缓存命名空间保持不变: B/C 同模型同提示词
+MODEL = "qwen4-max"
+NS = f"{MODEL}@AC-strict"  # A/C 同模型同提示词
 HOST = "root@47.100.235.168"
 RDIR = "/tmp/jev_remote"
 PY = "/www/wwwroot/cretas/code/backend/python/venv-current/bin/python"
@@ -36,7 +36,7 @@ def _run_remote(jobs: list[dict], tag: str) -> list[dict]:
     ssh = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", HOST]
     subprocess.run(ssh + [f"mkdir -p {RDIR}"], check=True, stdin=subprocess.DEVNULL)
     subprocess.run(["scp", "-q", "-o", "BatchMode=yes", str(HERE / "remote_exec_server.py"), str(fin), f"{HOST}:{RDIR}/"], check=True)
-    cmd = (f"cd {RDIR} && sed -i 's/^ACCOUNTS = .*/ACCOUNTS = [\"B\", \"C\"]/' remote_exec_server.py && "
+    cmd = (f"cd {RDIR} && sed -i 's/^ACCOUNTS = .*/ACCOUNTS = [\"A\", \"C\"]/' remote_exec_server.py && "
            f"{PY} remote_exec_server.py {MODEL} {fin.name} {fout.name} > {tag}.log 2>&1; tail -1 {tag}.log")
     r = subprocess.run(ssh + [cmd], capture_output=True, text=True, stdin=subprocess.DEVNULL)
     if "done" not in r.stdout:

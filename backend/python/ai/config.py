@@ -32,6 +32,8 @@ class AIConfig:
     # 第②层: 首选概率 >= 此值才自动执行, 否则 requiresConfirmation=true 交给按钮澄清。
     # 0.80 是 2026-10-02 在模拟流量 history 段 (1,647 句, 未用验收段) 上选的:
     #   τ=0.70 自动 55% / 准 80.2% / 读写方向错 100;  τ=0.80 自动 43% / 准 84.1% / 方向错 30
+    #   ⚠️ 2026-11-25 (B467): 换成 A、C 免费额度模型后概率更尖, 0.80 拦不住 —— 33 句该问的里有 15 句首选 >= 0.80。
+    #   缺省走 combo 不用它; 要切 AI_DECISION_FALLBACK=legacy, 先把它提到 >= 0.99 并重新量。
     decision_auto_threshold: float = 0.80
     decision_timeout_s: float = 6.0
     decision_k: int = 20
@@ -60,6 +62,8 @@ class AIConfig:
     # Luna 没启用 / 失败 / 超时之后的退路 (INTENT-DISTILL 批次 2, Steve 2026-11-12 拍板接上):
     #   "combo"  = 阿里云选意图 ‖ qwen 判动作与是否先问 → qwen 单用 → 保守先问 → 候选按钮 (ai/matcher/fallback_combo.py);
     #   "legacy" = 旧链 Luna → qwen 读 logprobs → _result_from_probs (回滚用)。
+    # 合并路径 (AI_DECISION_MERGED=1) 把握不够时走 choose() 这条旧链 (Luna → 阿里云读 logprobs), 不受本开关控制,
+    # 定不定用的是 decision_auto_threshold; 打开 MERGED 前和切 legacy 一样要先重量阈值。
     # 退路自己的阈值与 Luna 的 decision_auto_threshold 分开, 见 fallback_combo.FallbackThresholds (AI_DECISION_FALLBACK_*)。
     decision_fallback: str = "combo"
     # Luna 主路径的结论口径 (INTENT-DISTILL-20261111 第三批, 2026-11-14, 按史浩禾 39 题校准; 保守档 2026-11-19 起改按他的 300 题重校):
