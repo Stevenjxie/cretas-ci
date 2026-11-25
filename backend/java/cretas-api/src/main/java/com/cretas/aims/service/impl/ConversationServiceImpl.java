@@ -274,6 +274,26 @@ public class ConversationServiceImpl implements ConversationService {
                 .build());
     }
 
+    @Override
+    public Optional<String> peekClarificationChoice(
+            String factoryId, Long userId, String sessionId, String userReply) {
+        if (sessionId == null || sessionId.isBlank() || userReply == null || userReply.isBlank()) {
+            return Optional.empty();
+        }
+        Optional<ConversationSession> found =
+                sessionRepository.findBySessionIdAndFactoryIdAndUserId(sessionId, factoryId, userId);
+        if (found.isEmpty()) {
+            return Optional.empty();
+        }
+        ConversationSession session = found.get();
+        if (!session.isClarificationChoice() || session.getStatus() != SessionStatus.ACTIVE || session.isExpired()) {
+            return Optional.empty();
+        }
+        List<CandidateIntent> candidates = session.getCandidates();
+        int index = ClarificationChoiceMatcher.match(userReply, candidates);
+        return index < 0 ? Optional.empty() : Optional.ofNullable(candidates.get(index).getIntentCode());
+    }
+
     private static final String CHOICE_PARAM_TYPE = ConversationSession.CHOICE_PARAM_TYPE;
 
     @Override

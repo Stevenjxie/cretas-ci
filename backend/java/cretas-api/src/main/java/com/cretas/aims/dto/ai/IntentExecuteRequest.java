@@ -78,6 +78,18 @@ public class IntentExecuteRequest {
      */
     private String sessionId;
 
+    /**
+     * 单一入口契约版本 (B355-S1A)。null = 旧客户端: 行为与改动前逐字相同。
+     * >= 1 且带 uploadId 且本厂开关 {@code ai.upload_entry.enabled} 为 true 时, 流入口才多一个上传表分析候选。
+     */
+    private Integer contractVersion;
+
+    /** 用户当前选中的上传表 id。只是「候选来源」, 归属 / 逾期 / 工厂一律由服务端验, 不是授权。 */
+    private Long uploadId;
+
+    /** 来源范围: current_upload / system / auto。system = 只走系统能力, 不带上传候选。 */
+    private String sourceScope;
+
     public enum PageAction { NEXT, PREVIOUS }
 
     private PageAction pageAction;

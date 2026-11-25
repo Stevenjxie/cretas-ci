@@ -95,6 +95,15 @@ public interface ConversationService {
     }
 
     /**
+     * 只看不改: 这句回复会选中澄清选项会话里的哪个意图码 (B355-S1A: 上传表选项先验归属再落选)。
+     * 不对上 / 找不到 / 过期 / 不是澄清选项会话 → 空; 任何情况都不改会话状态。
+     */
+    default Optional<String> peekClarificationChoice(
+            String factoryId, Long userId, String sessionId, String userReply) {
+        return Optional.empty();
+    }
+
+    /**
      * 给一个正在等回答的参数收集会话挂上「要从这几项里选」的选项 (按用户看到的序号顺序)。
      * 之后用户回「1」/ 说产品名, {@link #continueConversation} 把选中那项的值填进 {@code paramName},
      * 不再让模型去「理解」一个数字 (prod 2026-11-14: 「请提供工序任务编号」让一线报内部编号)。

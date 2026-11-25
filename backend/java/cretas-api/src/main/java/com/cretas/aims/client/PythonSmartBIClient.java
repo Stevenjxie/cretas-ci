@@ -786,7 +786,24 @@ public class PythonSmartBIClient {
             @JsonProperty("enable_thinking") Boolean enableThinking,
             @JsonProperty("thinking_budget") Integer thinkingBudget,
             @JsonProperty("allow_tenant_data_fallback") Boolean allowTenantDataFallback,
-            @JsonProperty("context") Map<String, Object> context) {
+            @JsonProperty("context") Map<String, Object> context,
+            @JsonProperty("sheet_id") String sheetId,
+            @JsonProperty("upload_explicitly_selected") Boolean uploadExplicitlySelected) {
+
+        /** 旧 9 参形态: 不带上传表 (JSON 与改动前逐字相同, NON_NULL 省掉两个新字段)。 */
+        public GeneralAnalysisCall(
+                String query,
+                List<Map<String, Object>> data,
+                String tableType,
+                String expectedIntent,
+                String sessionId,
+                Boolean enableThinking,
+                Integer thinkingBudget,
+                Boolean allowTenantDataFallback,
+                Map<String, Object> context) {
+            this(query, data, tableType, expectedIntent, sessionId, enableThinking,
+                    thinkingBudget, allowTenantDataFallback, context, null, null);
+        }
 
         public GeneralAnalysisCall(
                 String query,

@@ -137,7 +137,8 @@ public class IntentAccessModeFilter {
         if (candidates != null && !candidates.isEmpty()) {
             keptCandidates = new ArrayList<>(candidates.size());
             for (IntentMatchResult.CandidateIntent c : candidates) {
-                if (allowed(factoryId, c == null ? null : c.getIntentCode(), normalized, userPermissions)) {
+                if (allowedCandidate(result, c == null ? null : c.getIntentCode())
+                        || allowed(factoryId, c == null ? null : c.getIntentCode(), normalized, userPermissions)) {
                     keptCandidates.add(c);
                 }
             }
@@ -180,6 +181,15 @@ public class IntentAccessModeFilter {
             }
         }
         return copy;
+    }
+
+    /**
+     * B355-S1A: 只有服务端盖了「已验证上传源」章的识别结果, UPLOAD_ANALYSIS 才是只读候选 (它没有意图配置行,
+     * 否则按「未知 = 写」剔除)。没盖章 / 附带意图 (additionalIntents 会被真执行) 一律不适用。
+     */
+    private static boolean allowedCandidate(IntentMatchResult result, String intentCode) {
+        return result.getVerifiedUploadSourceId() != null
+                && com.cretas.aims.service.execution.UploadAnalysisEntryService.CODE.equals(intentCode);
     }
 
     private boolean allowed(String factoryId, String intentCode, String mode, Set<String> userPermissions) {

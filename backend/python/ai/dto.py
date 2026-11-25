@@ -404,6 +404,12 @@ class IntentMatchOptions(_CamelBase):
     intentConfigVersion: Optional[int] = None
 
 
+class UploadSourceDto(_CamelBase):
+    """Java 已验证归属 / 未逾期的上传源 (B355-S1A)。只有 id: 表头与取值不进决策层。"""
+
+    uploadId: int
+
+
 class IntentMatchRequest(_CamelBase):
     """POST /api/ai/intent/match request DTO.
 
@@ -446,6 +452,8 @@ class IntentMatchRequest(_CamelBase):
     phraseCandidateCodes: List[str] = Field(default_factory=list, max_length=8)
     requireDecision: bool = False
     catalogVersion: Optional[str] = None
+    # B355-S1A: 单一入口。Java 验过归属后才带; 有它决策层多一个 UPLOAD_ANALYSIS 候选, 没有就不出现 (老 Java 逐字不变)。
+    uploadSource: Optional[UploadSourceDto] = None
 
 
 T = TypeVar("T")

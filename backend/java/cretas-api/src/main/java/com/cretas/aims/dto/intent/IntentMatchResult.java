@@ -156,6 +156,13 @@ public class IntentMatchResult {
     private PreprocessedQuery preprocessedQuery;
 
     /**
+     * B355-S1A: 服务端盖的「已验证上传源 id」。只有 UploadRecognitionScope 打开的那一轮识别才会盖;
+     * 不进对外 JSON、不由 Python 响应带入、不写按原话缓存。盖了章的结果里 UPLOAD_ANALYSIS 才是正式的只读候选。
+     */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private Long verifiedUploadSourceId;
+
+    /**
      * 匹配方法枚举
      */
     public enum MatchMethod {

@@ -181,6 +181,7 @@ public class ClarificationCandidateService {
         List<IntentExecuteResponse.SuggestedAction> conversationOptions = new ArrayList<>();
         Set<String> seenCodes = new HashSet<>();
         boolean topRankedSeen = false;
+        boolean uploadOffered = false;
 
         if (matchResult != null && hasIdentity(factoryId, userId, userRole)) {
             DomainResolution domainResolution = resolveFactoryDomain(factoryId);
@@ -200,6 +201,17 @@ public class ClarificationCandidateService {
                     }
                     String code = candidate.getIntentCode();
                     if (code == null || code.isBlank() || !seenCodes.add(code)) {
+                        continue;
+                    }
+                    if (UploadAnalysisEntryService.CODE.equals(code)) {
+                        // 已验证上传源那一轮的正式只读选项 (按名次参与收集 / 计数); 没盖章 = 不是候选, 跳过。
+                        // 不占「排名最高的系统业务候选」位: 系统第一名无权限时仍按名次报它自己的权限拒绝。
+                        Long uploadId = matchResult.getVerifiedUploadSourceId();
+                        if (uploadId != null) {
+                            actions.add(UploadAnalysisEntryService.choiceAction(
+                                    factoryId, uploadId, candidate.getConfidence()));
+                            uploadOffered = true;
+                        }
                         continue;
                     }
                     AIIntentConfig config = currentActiveConfig(factoryId, code);
@@ -239,7 +251,8 @@ public class ClarificationCandidateService {
         }
         // The model asked the user to choose. Permission filtering must never
         // turn a set of unresolved business options into a single suggestion.
-        if (actions.size() == 1 && matchResult.getTimingMs() != null
+        // 唯一剩下的是用户已选定的上传表 (系统项因权限 / 配置没留下): 它不是权限过滤出来的「单个建议」, 保留按钮。
+        if (actions.size() == 1 && !uploadOffered && matchResult.getTimingMs() != null
                 && Long.valueOf(1L).equals(matchResult.getTimingMs().get("decisionMultiChoiceOnly"))) {
             return rephraseOnly();
         }

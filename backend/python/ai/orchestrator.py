@@ -41,6 +41,7 @@ from ai.dto import (
 from ai.matcher import fusion as fusion_module
 from ai.matcher import semantic as semantic_module
 from ai.matcher.candidates import BlendRetriever
+from ai.upload_candidate import UPLOAD_ANALYSIS_CODE, has_upload_candidate, upload_first, without_upload_candidate
 from ai.matcher.decision import domain_scope, intent_domain_of, with_task_state
 
 
@@ -106,6 +107,7 @@ class Orchestrator:
         catalog_version: Optional[str] = None,
         phrase_candidate_codes: Optional[List[str]] = None,
         require_decision: bool = False,
+        upload_candidate: bool = False,
     ) -> IntentMatchResultDto:
         """三层识别对开启的业态生效; 其余业态 (以及三层拿不到结果时) 走旧的 5-8 级。
 
@@ -126,7 +128,10 @@ class Orchestrator:
         hints = list(dict.fromkeys(canonical_code(code) for code in
                                    [*(phrase_candidate_codes or []), literal_code, registry_code] if code))
         hints = [code for code in hints if code in by_code]
-        if (not require_decision and snap.available and literal_code in by_code
+        # B355-S1A: 有上传候选时 visible_intents 里多了合成的 UPLOAD_ANALYSIS 行。旧 5-8 级看不到它 (决策层给不出时
+        # 不默认抢进上传表), 审核精确句也不抢答 (显式选表上下文不得被系统精确句抢答): 交给决策层定。
+        legacy_rows = without_upload_candidate(visible_intents) if upload_candidate else visible_intents
+        if (not require_decision and not upload_candidate and snap.available and literal_code in by_code
                 and not _is_write_row(by_code[literal_code])
                 and enable_llm and self.decision_matcher is not None
                 and self.config.decision_enabled_for(businessType)):
@@ -151,7 +156,8 @@ class Orchestrator:
             try:
                 result = await self._match_decision(query, factoryId, businessType, role, visible_intents,
                                                     history, task_state=task_state, ask_policy=ask_policy,
-                                                    catalog_version=catalog_version, scope_state=scope_state, phrase_hints=hints)
+                                                    catalog_version=catalog_version, scope_state=scope_state, phrase_hints=hints,
+                                                    upload_candidate=upload_candidate)
                 if (scope_state.get("used") and not scope_state.get("purposeRestricted")
                         and self._wants_wide_retry(result)):
                     # 业务域收窄后判成「以上都不是 / 先问清楚 / 没答出来」: 可能是域判错把对的意图挤掉了。
@@ -159,7 +165,8 @@ class Orchestrator:
                     result = await self._match_decision(query, factoryId, businessType, role, visible_intents,
                                                         history, task_state=task_state, ask_policy=ask_policy,
                                                         catalog_version=catalog_version, scope_state=scope_state,
-                                                        widen=True, phrase_hints=hints)
+                                                        widen=True, phrase_hints=hints,
+                                                        upload_candidate=upload_candidate)
                     if result is not None:
                         result.timingMs = {**(result.timingMs or {}), "domainRetryWide": 1}
             except Exception as ex:
@@ -181,7 +188,7 @@ class Orchestrator:
                 # 决策层没答出来、旧路径答 ⇒ 这次的候选集合不是缩小后的那份 (L1)
                 exit_metrics.note_trace("domainScope", "narrowed_legacy_fallback")
                 exit_metrics.note_trace("optionSetHash", _option_set_hash(visible_intents))
-            legacy = await self._match_legacy(query, factoryId, businessType, userId, role, visible_intents,
+            legacy = await self._match_legacy(query, factoryId, businessType, userId, role, legacy_rows,
                                               history, min_confidence, enable_llm)
             # 回落要留痕: 「三层答的」与「三层没答出来、旧路径答的」在结果上必须分得开
             legacy.timingMs = {**(legacy.timingMs or {}), "decisionFallback": 1}
@@ -192,7 +199,7 @@ class Orchestrator:
             return legacy
         if phrase_candidate_codes or hints:
             return self._phrase_clarification(query, hints, by_code)
-        legacy = await self._match_legacy(query, factoryId, businessType, userId, role, visible_intents,
+        legacy = await self._match_legacy(query, factoryId, businessType, userId, role, legacy_rows,
                                           history, min_confidence, enable_llm)
         # 决策层没对这个业态 / 这次请求开 ⇒ 旧四级就是主路径 (配置使然, 不进告警分子)
         exit_metrics.record_legacy_exit(
@@ -227,6 +234,7 @@ class Orchestrator:
         scope_state: Optional[Dict[str, Any]] = None,
         widen: bool = False,
         phrase_hints: Optional[List[str]] = None,
+        upload_candidate: bool = False,
     ) -> Optional[IntentMatchResultDto]:
         """① 已审核精确表 → ② 读概率决策 → ③ 置信不够则 requiresConfirmation (Java 出按钮)。
 
@@ -261,6 +269,12 @@ class Orchestrator:
                                  contextual=bool(turns) or bool(task_state))
         narrowed = scope is not None and scope.narrowed
         llm_visible = scope.rows if narrowed else visible_intents
+        upload_row = by_code.get(UPLOAD_ANALYSIS_CODE) if upload_candidate else None
+        if upload_row is not None:
+            exit_metrics.note_trace("uploadCandidate", 1)
+            if narrowed and not has_upload_candidate(llm_visible):
+                # 业务域表不认识它: 收窄后的列表也必须带上, 决策层才看得到
+                llm_visible = [*llm_visible, upload_row]
         if catalog_version is not None:
             # 只有带了业务域表版本的请求 (PR-4 起的 Java) 才记业务域痕迹; 老请求的痕迹与改动前逐字相同
             exit_metrics.note_trace("catalogVersion", catalog_version)
@@ -289,7 +303,8 @@ class Orchestrator:
         if getattr(self.config, "decision_merged", False) and not phrase_hints:
             use_scope()
             merged = await self._match_merged(query, factoryId, businessType, role, visible_intents, history,
-                                              retriever, by_code, timing, t0, state, llm_visible=llm_visible)
+                                              retriever, by_code, timing, t0, state, llm_visible=llm_visible,
+                                              upload_row=upload_row)
             if merged is not None:
                 return merged
             # 合并调用拿不到合法输出 ⇒ 回落下面原来的分开调用 (留痕, 不猜)
@@ -342,6 +357,9 @@ class Orchestrator:
             limit = self.config.decision_k
             hint_limit = min(3, max(1, limit - 1))
             codes = list(dict.fromkeys([*phrase_hints[:hint_limit], *(codes or [])]))[:limit]
+        if upload_row is not None and codes is not None:
+            # 粗选 / 召回只认库里的意图: 上传候选由请求带来, 放最前、在截断之内, 决策层才一定看得到 (选不选仍由模型定)
+            codes = upload_first(codes, self.config.decision_k)
         if not codes:
             exit_metrics.set_decision_none_reason("decision_no_candidates")
 
@@ -509,7 +527,8 @@ class Orchestrator:
 
     async def _match_merged(self, query, factoryId, businessType, role, visible_intents, history,
                             retriever, by_code, timing, t0, state,
-                            llm_visible: Optional[List[Dict[str, Any]]] = None) -> Optional[IntentMatchResultDto]:
+                            llm_visible: Optional[List[Dict[str, Any]]] = None,
+                            upload_row: Optional[Dict[str, Any]] = None) -> Optional[IntentMatchResultDto]:
         """合并理解 (1 次) → 只在需要时 Choice (第 2 次)。返回 None = 合并输出不可用, 调用方走分开调用。
 
         Choice 触发条件 (INTENT-DISTILL E, 门槛来由见 config / PR 回执):
@@ -546,6 +565,8 @@ class Orchestrator:
                 codes.append(c)
             if len(codes) >= self.config.decision_k:
                 break
+        if upload_row is not None and codes:
+            codes = upload_first(codes, self.config.decision_k)  # 与分开调用同一保证: 上传候选放最前、在截断之内
         timing["decisionMs"] = timing["understandMs"]
 
         def finish(result, probabilities):

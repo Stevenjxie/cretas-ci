@@ -70,6 +70,21 @@ public class PythonIntentMatchRequest {
      */
     private String catalogVersion;
 
+    /**
+     * B355-S1A 单一入口: Java 验过归属 / 未逾期的上传源。带了 Python 决策层才多一个 UPLOAD_ANALYSIS 候选;
+     * null = 不带, 请求体与改动前相同。只有 id: 表头 / 取值 / 文件名不进决策层。
+     */
+    private UploadSource uploadSource;
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public static class UploadSource {
+        private Long uploadId;
+    }
+
     @Data
     @Builder
     @NoArgsConstructor

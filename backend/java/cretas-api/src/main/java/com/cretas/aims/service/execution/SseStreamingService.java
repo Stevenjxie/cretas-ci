@@ -158,6 +158,10 @@ public class SseStreamingService {
     @Autowired(required = false)
     private ResultFormatterService resultFormatterService;
 
+    /** B355-S1A 单一入口第一片: 上传表作为决策候选 (开关默认关)。 */
+    @Autowired(required = false)
+    private UploadAnalysisEntryService uploadAnalysisEntry;
+
     @Autowired(required = false)
     private SlotFillingService slotFillingService;
 
@@ -524,6 +528,47 @@ public class SseStreamingService {
                 return;
             }
             boolean negationVetoWrite = negation == QueryPreprocessorService.NegationKind.VETO_WRITE;
+            // B355-S1A: 点的是选项会话里的「分析已选的表」(按钮 / 回「1」/ 回名称): 按会话里存的 uploadId 先验后落选,
+            // 验不过 = 同一句拒绝且选项会话原样保留; 不信客户端 intentCode / uploadId。
+            // 按钮 (intentCode 以 UPLOAD_ANALYSIS 开头) 而选项会话已用 / 过期 / 作废 / 验不出 = 一个失效终态,
+            // 不落识别、不续办、不开流 (否则会静默改由系统能力回答, 用户以为是表里的数)。
+            boolean uploadButton = uploadAnalysisEntry != null
+                    && UploadAnalysisEntryService.isChoiceCode(request.getIntentCode());
+            if (uploadAnalysisEntry != null
+                    && (uploadButton || (!factoryPackConstrained && trustedFactoryActor && !negationVetoWrite))) {
+                UploadAnalysisEntryService.Pick uploadPick = !factoryPackConstrained && trustedFactoryActor && !negationVetoWrite
+                        ? uploadAnalysisEntry.peekPick(conversationService, request, factoryId, userId) : null;
+                if (uploadPick == null && uploadButton) {
+                    streamTerminalResponse(emitter, UploadAnalysisEntryService.expiredChoice(), startTime);
+                    return;
+                }
+                if (uploadPick != null) {
+                    UploadAnalysisEntryService.Verification pickVerification =
+                            uploadAnalysisEntry.verifyPick(factoryId, uploadPick.uploadId());
+                    if (!pickVerification.ok()) {
+                        streamTerminalResponse(emitter, pickVerification.denial(), startTime);
+                        return;
+                    }
+                    java.util.Optional<com.cretas.aims.service.ConversationService.ClarificationPick> settled =
+                            conversationService.resolveClarificationChoice(
+                                    factoryId, userId, request.getSessionId(), uploadPick.reply());
+                    if (settled.isPresent() && settled.get().getIntentCode() != null
+                            && settled.get().getIntentCode().equals(
+                                    UploadAnalysisEntryService.CHOICE_PREFIX + pickVerification.uploadId())) {
+                        request.setIntentCode(null);
+                        request.setUserInput(settled.get().getOriginalInput());
+                        IntentExecuteResponse picked = uploadAnalysisEntry.stream(
+                                factoryId, request, userId, userRole, pickVerification.uploadId(),
+                                (eventName, eventData) -> sendSseEvent(emitter, eventName, eventData));
+                        streamTerminalResponse(emitter, picked, startTime);
+                        return;
+                    }
+                    if (uploadButton) {
+                        streamTerminalResponse(emitter, UploadAnalysisEntryService.expiredChoice(), startTime);
+                        return;
+                    }
+                }
+            }
             if (!factoryPackConstrained && trustedFactoryActor && !negationVetoWrite
                     && ClarificationCandidateService.applyChoicePick(conversationService, request, factoryId, userId)) {
                 log.info("[SSE] 澄清选项文字回复已按选中处理: session={}, intent={}",
@@ -651,8 +696,23 @@ public class SseStreamingService {
                     "message", "正在识别意图..."
             ));
 
+            // B355-S1A 单一入口: 新契约 + 已选上传表 + 本厂开关打开时, 已验证的上传源并进下面这一次正常识别
+            // (不单独再识别); 归属 / 状态不过 = 同一句拒绝、零模型请求。位置在会话续问 / 点选 / 确认 / 分页之后。
+            Long verifiedUpload = null;
+            if (uploadAnalysisEntry != null && trustedFactoryActor && !factoryPackConstrained
+                    && uploadAnalysisEntry.applies(factoryId, request)) {
+                UploadAnalysisEntryService.Verification verification =
+                        uploadAnalysisEntry.verify(factoryId, request.getUploadId());
+                if (!verification.ok()) {
+                    streamTerminalResponse(emitter, verification.denial(), startTime);
+                    return;
+                }
+                verifiedUpload = verification.uploadId();
+            }
+
             IntentMatchResult matchResult;
-            try {
+            try (UploadRecognitionScope uploadScope = verifiedUpload == null ? null
+                    : UploadRecognitionScope.open(verifiedUpload)) {
                 // spec §8.2 洞②: 流式路径同样把 tab 模式带进识别层, 否则咨询 tab 走 SSE 时
                 // 候选集里仍然留着写意图 (多意图执行/兜底重排会用到它们)。
                 Long recognizerUserId = trustedFactoryActor ? userId : null;
@@ -687,6 +747,25 @@ public class SseStreamingService {
                 sendSseEvent(emitter, "ai_turn", Map.of("turnId", levelTicket));
             }
             com.cretas.aims.service.intent.flywheel.IntentFlywheelTurnContext.noteRecognition(matchResult);
+
+            // 这一次识别选了上传表: 逐块转发上传流, 恰好一个终态; 选了系统能力 / 先问则照原流程用这一次结果继续
+            if (verifiedUpload != null && UploadAnalysisEntryService.choseUpload(matchResult)) {
+                IntentExecuteResponse uploadResult = uploadAnalysisEntry.stream(
+                        factoryId, request, userId, userRole, verifiedUpload,
+                        (eventName, eventData) -> sendSseEvent(emitter, eventName, eventData));
+                streamTerminalResponse(emitter, uploadResult, startTime);
+                return;
+            }
+
+            if (verifiedUpload != null && matchResult.getBestMatch() != null
+                    && UploadAnalysisEntryService.CODE.equals(matchResult.getBestMatch().getIntentCode())) {
+                IntentExecuteResponse upClarify = buildClarificationResponseForStream(
+                        matchResult, factoryId, userId, userRole, request.getMode());
+                upClarify = ClarificationCandidateService.attachChoiceSession(
+                        conversationService, upClarify, factoryId, userId, userInput);
+                streamTerminalResponse(emitter, upClarify, startTime);
+                return;
+            }
 
             if (negationVetoWrite && matchResult.hasMatch()
                     && IntentExecutionOrchestrator.isWriteIntentDeclarationAware(

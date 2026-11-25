@@ -346,6 +346,13 @@ public final class ThresholdKeys {
     public static final String AI_INTENT_ASK_POLICY = "ai.intent.ask_policy";
 
     /**
+     * 「问数据」单一入口 (B355-S1A): 本厂是否让流入口把已选上传表作为一个能力候选交给决策模型。
+     * 字符串 true / false, 没有行 / 取不到 / 认不出 = false (默认关, 老行为)。只决定「上传表分析」多不多一个候选,
+     * 归属 / 行权 / 金额权照旧由服务端验 ⇒ 不挡也不放行任何写动作, 不是闸门类。
+     */
+    public static final String AI_UPLOAD_ENTRY_ENABLED = "ai.upload_entry.enabled";
+
+    /**
      * 迁移 P5 数据疑点「单位明显不符」上限 (kg, 小数): 整合 / 称重报工的投入或良品换成 kg 后 ≥ 它 ⇒ 标「像是把克当成了千克」。
      * 默认 5000; 大厂单笔真有 5 吨以上的按厂调大。只标疑点不挡动作 ⇒ 不是闸门类。
      */

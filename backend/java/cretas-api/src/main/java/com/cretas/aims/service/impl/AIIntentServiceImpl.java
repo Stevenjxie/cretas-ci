@@ -440,7 +440,10 @@ public class AIIntentServiceImpl implements AIIntentService {
             // conversation-memory coreference. Python carries neither sessionId nor entity slots.
             if (!requiresSessionContext) {
             boolean levelResolutionRequired = levelCachePolicy != null && levelCachePolicy.bypassLegacyCache(factoryId);
-            boolean bypassLegacyCache = contextual || levelResolutionRequired || hasPhraseCandidates;
+            // B355-S1A: 服务端已验证的上传源随这一次识别请求走; 带上传源的请求不读不写按原话缓存 (缓存键不含上传源)
+            Long verifiedUploadId = com.cretas.aims.service.execution.UploadRecognitionScope.current();
+            boolean bypassLegacyCache = contextual || levelResolutionRequired || hasPhraseCandidates
+                    || verifiedUploadId != null;
             boolean legacyLevelAllowed = false;
                 // 1) Cache check — short-circuits both Python and legacy
                 //    带上下文的轮次跳过: 缓存键不含上下文, 读到的是别人上一次说同一句话的结果。
@@ -515,6 +518,8 @@ public class AIIntentServiceImpl implements AIIntentService {
                         .askPolicy(askPolicyResolver == null ? null : askPolicyResolver.resolve(factoryId))
                         // PR-4 业务域: 版本对上 Python 才按业务域缩小决策层候选 (只缩小给模型看的列表, 不授权任何东西)
                         .catalogVersion(com.cretas.aims.ai.catalog.IntentDomainTable.catalogVersion().orElse(null))
+                        .uploadSource(verifiedUploadId == null ? null
+                                : PythonIntentMatchRequest.UploadSource.builder().uploadId(verifiedUploadId).build())
                         .options(PythonIntentMatchRequest.Options.builder()
                                 .enableLlmFallback(Boolean.TRUE)
                                 .timeoutMs(30000)
@@ -536,7 +541,7 @@ public class AIIntentServiceImpl implements AIIntentService {
                 // A worker can drop an assignment one refresh earlier than Java.
                 // A legacy response from that worker follows the legacy fallback.
                 legacyLevelAllowed = pythonTrace != null && !pythonTrace.containsKey("aiLevel");
-                if (levelResolutionRequired && !contextual && !hasPhraseCandidates && pythonTrace != null
+                if (levelResolutionRequired && !contextual && !hasPhraseCandidates && verifiedUploadId == null && pythonTrace != null
                         && (fallbackLevelEvidence == null
                             || "config_unavailable".equals(fallbackLevelEvidence.get("reason")))) {
                     IntentMatchResult cached = intentResultCache.get(userInput, factoryId, role, businessType);
@@ -549,6 +554,10 @@ public class AIIntentServiceImpl implements AIIntentService {
                                 factoryId, mode, userPermissions);
                     }
                 }
+                if (pyResult != null && verifiedUploadId != null) {
+                    // 只有这一轮 (UploadRecognitionScope 已开) 才盖章; 缓存里没有 (带上传源不读不写缓存)
+                    pyResult.setVerifiedUploadSourceId(verifiedUploadId);
+                }
                 if (pyResult != null) {
                     // 原话用回真值; 澄清问题 / 对话回复 / 目标实体里的代号换回
                     pyResult.setUserInput(userInput);
@@ -560,6 +569,13 @@ public class AIIntentServiceImpl implements AIIntentService {
                 if (pyResult != null && Long.valueOf(1L).equals(
                         pyResult.getTimingMs() == null ? null : pyResult.getTimingMs().get("purposeConfirmationOnly"))) {
                     return applyAccessModeFilter(pyResult, factoryId, mode, userPermissions);
+                }
+                if (verifiedUploadId != null && com.cretas.aims.service.execution.UploadAnalysisEntryService
+                        .choseUpload(pyResult)) {
+                    // 上传表是读能力、没有意图配置行: 不走角色重选 / 意图权限过滤 (归属与金额权由上传入口与 Python 上传流验)
+                    recordStageHit("PYTHON_MATCH");
+                    com.cretas.aims.service.intent.flywheel.IntentFlywheelTurnContext.noteRecognition(pyResult);
+                    return pyResult;
                 }
                 if (pyResult != null && pyResult.hasMatch()
                         && (!hasPhraseCandidates || Long.valueOf(1L).equals(
