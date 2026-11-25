@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import type { ProductProcessWorkflowDefinition } from '../types';
 import { fillOmittedSpecFields, preserveExistingWorkflowValues } from '../workflowAiPreserve';
 import { previewWorkflowAiDefinitions } from '../workflowAiPreview';
-import { isWorkflowCheckOnlyRequest } from '../workflowAiIntent';
 import { EMPTY_CANVAS } from './workflowAiPreview.fixture';
 
 /**
@@ -199,25 +198,5 @@ describe('BP-38 AI 补丁不清空已有配置', () => {
     const explicit = (unitless.steps as Array<Record<string, unknown>>)[0];
     expect(explicit.inputs).toEqual([]);
     expect((explicit.outputs as Array<Record<string, unknown>>)[0]).toMatchObject({ name: '卤肉', unit: 'kg' });
-  });
-});
-
-describe('BP-38 检查类问题判定', () => {
-  it.each([
-    '检查当前 Workflow 的 SKU 上下游承接',
-    '检查投入与产出单位、数量换算是否完整',
-    '检查分流、合流和同 SKU 多投入是否合理',
-    '帮我核对一下卤制的辅料用量',
-  ])('「%s」是只读检查', text => {
-    expect(isWorkflowCheckOnlyRequest(text)).toBe(true);
-  });
-
-  it.each([
-    '根据我的描述生成工序调整草稿',
-    '检查并补齐投入单位',
-    '把卤制的投入单位改成 g',
-    '新增一道切片工序',
-  ])('「%s」是修改请求', text => {
-    expect(isWorkflowCheckOnlyRequest(text)).toBe(false);
   });
 });

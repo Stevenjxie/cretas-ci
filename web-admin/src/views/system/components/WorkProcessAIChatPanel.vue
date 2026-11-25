@@ -11,10 +11,10 @@
       type="textarea"
       :autosize="{ minRows: 1, maxRows: 4 }"
       resize="none"
-      :disabled="disabled || loading || hasApplyingProposal"
+      :disabled="checkDisabled || loading || hasApplyingProposal"
       :placeholder="placeholder"
-      @keydown.enter.exact.prevent="send"
-      @keydown.ctrl.enter.prevent="send"
+      @keydown.enter.exact.prevent="send()"
+      @keydown.ctrl.enter.prevent="send()"
     />
 
     <div class="ai-composer-footer">
@@ -36,14 +36,12 @@
           <div class="panel-header">
             <div>
               <div class="panel-title">{{ title }}</div>
-              <div class="panel-subtitle">AI 只修改当前指定范围，生成草稿后仍需人工确认</div>
             </div>
-            <el-tag size="small" type="info" data-testid="ai-mode-label">{{ modeLabel }}</el-tag>
           </div>
           <div ref="messagesRef" class="chat-messages" data-testid="ai-chat-thread">
             <div v-for="(msg, index) in messages" :key="index" :class="['message', msg.role]">
               <div class="message-content" :data-testid="msg.role === 'user' ? 'ai-chat-user-bubble' : 'ai-chat-assistant-body'">{{ msg.content }}</div>
-              <div v-if="msg.diffPreview?.length" class="diff-preview" data-testid="ai-diff-preview">
+              <div v-if="!disabled && msg.diffPreview?.length" class="diff-preview" data-testid="ai-diff-preview">
                 <template v-for="(diff, diffIndex) in msg.diffPreview" :key="diffIndex">
                   <div v-if="diff.type === 'PRODUCT_PROCESS_WORKFLOW_SPEC'" class="workflow-change-preview" data-testid="workflow-spec-preview">
                     <template v-if="diff.proposal">
@@ -151,49 +149,27 @@
           </div>
         </el-popover>
 
-        <el-dropdown
-          v-if="quickPrompts.length"
-          trigger="click"
-          :disabled="disabled || loading"
-          @command="runQuickPrompt"
-        >
-          <el-button class="quick-prompt-button" text>
-            <el-icon><Menu /></el-icon>
-            <span>快捷问题</span>
-          </el-button>
-          <template #dropdown>
-            <el-dropdown-menu>
-              <el-dropdown-item v-for="prompt in quickPrompts" :key="prompt" :command="prompt">
-                {{ prompt }}
-              </el-dropdown-item>
-            </el-dropdown-menu>
-          </template>
-        </el-dropdown>
       </div>
-
-      <el-button
-        class="ai-send-button"
-        type="primary"
-        circle
-        aria-label="发送给 Workflow AI"
-        :loading="loading"
-        :disabled="disabled || !input.trim()"
-        @click="send"
-      >
-        <el-icon><Top /></el-icon>
-      </el-button>
+      <div class="ai-composer-tools">
+        <el-button type="primary" data-testid="workflow-ai-check" :disabled="!canSend" @click="send()">
+          {{ t('production.workflow_ai.check') }}
+        </el-button>
+        <el-button v-if="!disabled" data-testid="workflow-ai-propose" :disabled="!canSend" @click="send('propose')">
+          {{ t('production.workflow_ai.propose') }}
+        </el-button>
+      </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { Aim, MagicStick, Menu, Top } from '@element-plus/icons-vue';
+import { Aim, MagicStick } from '@element-plus/icons-vue';
 import { gsap } from 'gsap';
 import request from '@/api/request';
+import { useT } from '@/i18n-pilot/useT';
 import { workflowAiStableJson, type WorkflowAiPreview, type WorkflowAiChangeRow } from '@/views/system/product-processes/workflow/workflowAiPreview';
 import {
-  AI_MODE_LABELS,
   AI_TIMEOUT_MESSAGE,
   AI_FAILURE_MESSAGE,
   SKELETON_BAR_WIDTHS,
@@ -252,28 +228,25 @@ const props = withDefaults(defineProps<{
   moduleCode: string;
   title?: string;
   disabled?: boolean;
+  checkDisabled?: boolean;
   context?: Record<string, unknown>;
   contextLabel?: string;
-  quickPrompts?: string[];
-  /** BP-38: 判定为只读检查的问题只要结论 —— 请求带 intent=check, 返回的任何改动方案一律丢弃。 */
-  isCheckOnly?: (text: string) => boolean;
   previewSpec?: (spec: unknown) => WorkflowAiPreview | Promise<WorkflowAiPreview>;
   applySpec?: (draft: Record<string, unknown>, sourceIdentity: SourceIdentity) => void | SpecApplyResult | Promise<void | SpecApplyResult>;
 }>(), {
   title: 'AI 配工序',
   productTypeId: '',
   disabled: false,
+  checkDisabled: false,
   context: () => ({}),
   contextLabel: '当前范围：整个 Workflow',
-  quickPrompts: () => [],
 });
 
 const emit = defineEmits<{
   applyDraft: [draft: Record<string, unknown>, sourceIdentity: SourceIdentity];
 }>();
 
-// V3: 模式名给用户看中文 (这个面板固定走 plan: 只出草稿, 点「应用」才写进编辑器草稿)
-const modeLabel = computed(() => AI_MODE_LABELS.plan);
+const { t } = useT();
 const hasSelectionContext = computed(() => (
   Boolean(props.contextLabel)
   && props.contextLabel !== '当前范围：整个 Workflow'
@@ -281,21 +254,23 @@ const hasSelectionContext = computed(() => (
 const contextDisplayLabel = computed(() => props.contextLabel.replace(/^当前范围：/, ''));
 const placeholder = computed(() => (
   props.productTypeId
-    ? '输入想要的修改'
+    ? t(props.disabled ? 'production.workflow_ai.check_placeholder' : 'production.workflow_ai.placeholder')
     : '请先选择产品'
 ));
 
 const input = ref('');
 const loading = ref(false);
-const loadingCaption = ref('正在生成工序草稿…');
+const loadingCaption = ref('');
 const historyVisible = ref(false);
 const panelRef = ref<HTMLElement | null>(null);
 const contextChipRef = ref<HTMLElement | null>(null);
 const messagesRef = ref<HTMLElement>();
-const messages = ref<ChatMessage[]>(initialMessages());
+const messages = ref<ChatMessage[]>([]);
 const hasApplyingProposal = computed(() => messages.value.some(message => (
   message.diffPreview?.some(diff => diff.proposal?.applying) ?? false
 )));
+const canSend = computed(() => Boolean(input.value.trim() && props.productTypeId)
+  && !props.checkDisabled && !loading.value && !hasApplyingProposal.value);
 let requestGeneration = 0;
 let activeTimer: AiRequestTimer | null = null;
 
@@ -311,6 +286,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  requestGeneration += 1;
   activeTimer?.cancel();
   gsap.killTweensOf(panelRef.value);
   gsap.killTweensOf(contextChipRef.value);
@@ -340,14 +316,13 @@ watch(() => `${props.factoryId}:${props.productTypeId}`, () => {
   activeTimer = null;
   input.value = '';
   loading.value = false;
-  messages.value = initialMessages();
+  messages.value = [{ role: 'system', content: t('production.workflow_ai.welcome') }];
 }, { immediate: true });
 
-async function send(): Promise<void> {
+async function send(action: 'check' | 'propose' = 'check'): Promise<void> {
+  const checkOnly = action === 'check';
+  if (!canSend.value || (!checkOnly && props.disabled)) return;
   const text = input.value.trim();
-  if (!text || props.disabled || !props.productTypeId || hasApplyingProposal.value) {
-    return;
-  }
 
   const sourceIdentity = {
     factoryId: props.factoryId,
@@ -356,14 +331,13 @@ async function send(): Promise<void> {
   const endpoint = props.endpoint;
   const moduleCode = props.moduleCode;
   const context = props.context;
-  const checkOnly = props.isCheckOnly?.(text) === true;
   const generation = ++requestGeneration;
   messages.value.forEach(message => message.diffPreview?.forEach(cancelSpecProposal));
   historyVisible.value = true;
   input.value = '';
   pushMessage({ role: 'user', content: text, sourceIdentity }, true);
   loading.value = true;
-  loadingCaption.value = checkOnly ? '正在检查当前 Workflow…' : '正在生成工序草稿…';
+  loadingCaption.value = t(checkOnly ? 'production.workflow_ai.checking' : 'production.workflow_ai.proposing');
   const timer = startAiRequestTimer();
   activeTimer = timer;
   try {
@@ -381,18 +355,18 @@ async function send(): Promise<void> {
     const data = res.data ?? {};
     if (checkOnly) {
       // BP-38: 检查只给结论。即便后端/模型仍带回方案, 也不预览、不编译、不给「应用」按钮。
-      const ignored = Array.isArray(data.diffs) && data.diffs.length > 0;
       pushMessage({
         role: 'assistant',
-        content: `${data.reply || '没有拿到检查结论，请重试。'}${ignored ? '\n\n（检查类问题不生成改动，AI 附带的改动方案已忽略，画布没有改动。）' : ''}`,
+        content: data.reply || t('production.workflow_ai.no_conclusion'),
         sourceIdentity,
       });
       return;
     }
+    if (props.disabled) return;
     // D1 B-1: when diffs are empty (tool failure surfaced as error reply), show guidance text
     const hasDiffs = Array.isArray(data.diffs) && data.diffs.length > 0;
     const preparedDiffs = await Promise.all((data.diffs || []).map(prepareDiff));
-    if (!isCurrentRequest(generation, sourceIdentity)) return;
+    if (!isCurrentRequest(generation, sourceIdentity) || props.disabled) return;
     pushMessage({
       role: 'assistant',
       content: data.reply || (hasDiffs ? '已生成草稿，请审核后应用。' : '无法生成草稿，请检查工序描述'),
@@ -422,19 +396,10 @@ function pushMessage(msg: ChatMessage, force = false): void {
   if (follow) void nextTick().then(scrollMessagesToBottom);
 }
 
-function initialMessages(): ChatMessage[] {
-  return [{ role: 'system', content: '选择产品后，描述工序顺序和责任小组长，AI 会生成草稿供你保存。' }];
-}
-
 function isCurrentRequest(generation: number, identity: SourceIdentity): boolean {
   return generation === requestGeneration
     && identity.factoryId === props.factoryId
     && identity.productTypeId === props.productTypeId;
-}
-
-async function runQuickPrompt(prompt: string): Promise<void> {
-  input.value = prompt;
-  await send();
 }
 
 function scrollMessagesToBottom(): void {
@@ -443,7 +408,7 @@ function scrollMessagesToBottom(): void {
 }
 
 function emitDraft(draft: Record<string, unknown>, sourceIdentity?: SourceIdentity): void {
-  if (!sourceIdentity || !isCurrentSource(sourceIdentity)) return;
+  if (props.disabled || loading.value || !sourceIdentity || !isCurrentSource(sourceIdentity)) return;
   emit('applyDraft', draft, sourceIdentity);
 }
 
@@ -637,12 +602,6 @@ function getMissingProcesses(params: Record<string, unknown>): MissingProcess[] 
   color: var(--el-text-color-primary);
 }
 
-.panel-subtitle {
-  margin-top: 2px;
-  font-size: 13px;
-  color: var(--el-text-color-secondary);
-}
-
 .chat-messages {
   display: flex;
   flex: 1;
@@ -662,7 +621,6 @@ function getMissingProcesses(params: Record<string, unknown>): MissingProcess[] 
 }
 .ai-composer-footer { justify-content: space-between; gap: 10px; min-height: 32px; }
 .ai-composer-tools { gap: 2px; min-width: 0; }
-.ai-history-button, .quick-prompt-button { flex: 0 0 auto; }
 .ai-history-button {
   min-height: 32px; margin: 0; padding-inline: 9px; border-radius: 8px;
   color: var(--el-text-color-regular); font-weight: 550;
@@ -676,11 +634,6 @@ function getMissingProcesses(params: Record<string, unknown>): MissingProcess[] 
 }
 .ai-context-attachment > span { overflow: hidden; text-overflow: ellipsis; }
 .ai-context-attachment :deep(.el-icon) { flex: 0 0 auto; color: var(--el-color-primary); }
-.quick-prompt-button {
-  min-height: 32px; margin: 0; padding-inline: 9px; border-radius: 8px;
-  color: var(--el-text-color-regular);
-}
-.quick-prompt-button:hover { color: var(--el-color-primary); background: var(--el-color-primary-light-9); }
 .ai-single-input { width: 100%; }
 .ai-single-input :deep(.el-textarea__inner) {
   min-height: 40px !important; max-height: 104px; padding: 8px 2px;
@@ -690,11 +643,6 @@ function getMissingProcesses(params: Record<string, unknown>): MissingProcess[] 
 .ai-single-input :deep(.el-textarea__inner:hover),
 .ai-single-input :deep(.el-textarea__inner:focus) { box-shadow: none; }
 .ai-single-input :deep(.el-textarea__inner::placeholder) { color: var(--el-text-color-placeholder); }
-.ai-send-button {
-  width: 32px; height: 32px; min-width: 32px; margin: 0;
-  transition: transform 160ms ease, background-color 160ms ease;
-}
-.ai-send-button:not(.is-disabled):active { transform: scale(0.96); }
 :global(.workflow-ai-history-popper) {
   max-width: calc(100vw - 32px); padding: 14px !important; border-radius: 12px !important;
 }
@@ -839,11 +787,11 @@ function getMissingProcesses(params: Record<string, unknown>): MissingProcess[] 
 @media (max-width: 760px) {
   .work-process-ai-chat-panel { min-height: 78px; padding-inline: 8px; }
   .ai-context-attachment { max-width: 100%; }
-  .ai-history-button span, .quick-prompt-button span { display: none; }
-  .ai-history-button, .quick-prompt-button { width: 32px; padding-inline: 0; }
+  .ai-history-button span { display: none; }
+  .ai-history-button { width: 32px; padding-inline: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .work-process-ai-chat-panel, .ai-send-button { transition: none; }
+  .work-process-ai-chat-panel { transition: none; }
   .skeleton-bar { animation: none; }
 }
 </style>

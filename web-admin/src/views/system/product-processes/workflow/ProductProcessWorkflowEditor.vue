@@ -592,11 +592,10 @@
               :endpoint="`/${factoryId}/config/v2/ai/chat`"
               module-code="product_process_workflow_config"
               title="Workflow AI 助手"
-              :disabled="!canEdit"
+              :disabled="!canApplyAiDraft"
+              :check-disabled="loading || workflowSecretRestricted || !currentLoadedIdentity()"
               :context="selectedNodeContext"
               :context-label="aiContextLabel"
-              :quick-prompts="aiQuickPrompts"
-              :is-check-only="isWorkflowCheckOnlyRequest"
               :preview-spec="previewWorkflowSpec"
               :apply-spec="applyWorkflowAIDraft"
               @apply-draft="applyWorkflowAIDraft"
@@ -1188,7 +1187,6 @@ import {
   type WorkflowAiPreview,
 } from './workflowAiPreview';
 import { fillOmittedSpecFields, preserveExistingWorkflowValues } from './workflowAiPreserve';
-import { isWorkflowCheckOnlyRequest } from './workflowAiIntent';
 import WorkflowMaterialNode from './WorkflowMaterialNode.vue';
 import WorkflowProcessNode from './WorkflowProcessNode.vue';
 import WorkflowCompletenessBadge from './WorkflowCompletenessBadge.vue';
@@ -2694,6 +2692,7 @@ const canEdit = computed(() => (
   && loadedDefinitionIdentity.value?.productTypeId === props.productTypeId
   && !workflowSecretRestricted.value
 ));
+const canApplyAiDraft = computed(() => props.canUseCanvasAi === true && canEdit.value);
 const emptyCanvasDescription = computed(() => (workflowSecretRestricted.value
   ? `${PROCESS_SECRET_LABEL}：${workflowSecretMessage.value || '该产品工艺已设为保密，需要保密负责人授权才能查看和修改'}`
   : '该产品还没有工序图'));
@@ -2779,6 +2778,7 @@ function aiDraftBlockReason(sourceIdentity?: WorkflowIdentity): string {
   if (!props.canWrite) {
     return '你没有「产品-工序配置」的编辑权限，无法把 AI 结果应用到草稿。请联系工厂管理员开通该模块的写权限。';
   }
+  if (!props.canUseCanvasAi) return workflowText('production.workflow_ai.permission_required');
   if (previewingVersion.value !== null) {
     return `当前正在预览历史版本 v${previewingVersion.value}，历史版本是只读的。请先退出预览回到草稿，再点一次「应用到草稿」。`;
   }
@@ -2807,12 +2807,6 @@ function aiDraftBlockReason(sourceIdentity?: WorkflowIdentity): string {
   }
   return '';
 }
-const aiQuickPrompts = [
-  '检查当前 Workflow 的 SKU 上下游承接',
-  '检查分流、合流和同 SKU 多投入是否合理',
-  '根据我的描述生成工序调整草稿',
-];
-
 const selectedNode = computed(() => flowNodes.value.find((node) => node.id === selectedNodeId.value));
 const selectedNodeLabel = computed(() => {
   const selectedCell = selectedCellIds.value.length === 1
@@ -7333,7 +7327,7 @@ async function reloadLatestDefinition(identity: WorkflowIdentity): Promise<void>
 }
 
 async function previewWorkflowSpec(spec: unknown): Promise<WorkflowAiPreview> {
-  if (!currentLoadedIdentity() || !canEdit.value) return { ok: false, message: '当前画布尚未加载或不可编辑，未应用配置。' };
+  if (!currentLoadedIdentity() || !canApplyAiDraft.value) return { ok: false, message: '当前画布尚未加载或不可编辑，未应用配置。' };
   const identity = currentLoadedIdentity()!;
   const before = currentDefinition();
   const key = `${identity.factoryId}:${identity.productTypeId}:${workflowAiStableJson(spec)}:${workflowAiStableJson(before)}`;
@@ -7387,7 +7381,7 @@ async function applyWorkflowAIDraft(
         // the graph. Preview only supplied a read-only placeholder plan.
         const reviewed = previewWorkflowAiDefinitions(before, prepared);
         const materialized = await compileWorkflowSpec(payload.spec as WorkflowSpec, identity, false, false);
-        if (!materialized || !isLoadedIdentityCurrent(identity) || !canEdit.value) return { status: 'aborted' };
+        if (!materialized || !isLoadedIdentityCurrent(identity) || !canApplyAiDraft.value) return { status: 'aborted' };
         const actual = previewWorkflowAiDefinitions(before, materialized);
         if (reviewed.ok && actual.ok && reviewed.revision !== actual.revision) {
           ElMessage.warning({
@@ -7408,7 +7402,7 @@ async function applyWorkflowAIDraft(
       }
       const applied = prepared;
       if (!applied) return { status: 'aborted' };
-      if (!isLoadedIdentityCurrent(identity) || !canEdit.value) {
+      if (!isLoadedIdentityCurrent(identity) || !canApplyAiDraft.value) {
         ElMessage.warning({
           message: '确认之后画布已经切换或变为不可编辑，本次 Workflow 没有应用，草稿保持原样。',
           duration: 0,
@@ -7450,7 +7444,7 @@ async function applyWorkflowAIDraft(
   }
   // ⛔ 也曾是裸 return —— 而这一条最伤: 用户**已经**在确认框里点了「应用到草稿」,
   // 然后什么都没发生。画布在确认框打开期间被切走 / 权限被回收都会走到这里。
-  if (!isLoadedIdentityCurrent(identity) || !canEdit.value) {
+  if (!isLoadedIdentityCurrent(identity) || !canApplyAiDraft.value) {
     ElMessage.warning({
       message: '确认之后画布已经切换或变为不可编辑，本次补丁没有应用，草稿保持原样。请切回原产品重试。',
       duration: 0,
@@ -7470,7 +7464,7 @@ async function applyPreparedWorkflowDefinition(
   applied: ProductProcessWorkflowDefinition,
   identity: WorkflowIdentity,
 ): Promise<boolean> {
-  if (!isLoadedIdentityCurrent(identity) || !canEdit.value) {
+  if (!isLoadedIdentityCurrent(identity) || !canApplyAiDraft.value) {
     ElMessage.warning({
       message: '确认之后画布已经切换或变为不可编辑，本次 Workflow 没有应用，草稿保持原样。',
       duration: 0,
@@ -7590,7 +7584,7 @@ async function compileWorkflowSpec(
   const spec = fillOmittedSpecFields(canvasBeforeCompile, aiSpec);
   const operationGeneration = loadGeneration;
   const canContinue = () => loadGeneration === operationGeneration
-    && isLoadedIdentityCurrent(identity) && canEdit.value;
+    && isLoadedIdentityCurrent(identity) && canApplyAiDraft.value;
   const steps = Array.isArray(spec.steps)
     ? spec.steps.filter((s) => s && (s.process || '').trim())
     : [];
@@ -7677,7 +7671,7 @@ async function compileWorkflowSpec(
   // The chat panel has already shown every change and received explicit confirmation.
   // Catalog creation above must only run after that confirmation; cancellation never enters here.
   // ⛔ 同上: 用户已经点过「生成并替换」, 再静默退出就是「AI 没起作用」的观感。
-  if (!isLoadedIdentityCurrent(identity) || !canEdit.value) {
+  if (!isLoadedIdentityCurrent(identity) || !canApplyAiDraft.value) {
     if (!dryRun) ElMessage.warning({
       message: '确认之后画布已经切换或变为不可编辑，本次没有生成任何工序，画布保持原样。请切回原产品重试。',
       duration: 0,

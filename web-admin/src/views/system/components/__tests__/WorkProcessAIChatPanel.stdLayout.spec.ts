@@ -64,7 +64,7 @@ function mountPanel() {
 }
 async function send(w: VueWrapper, text: string) {
   await w.find('textarea.stub-input').setValue(text);
-  await w.find('button[aria-label="发送给 Workflow AI"]').trigger('click');
+  await w.get('[data-testid="workflow-ai-propose"]').trigger('click');
   await flushPromises();
 }
 function applyButtons(w: VueWrapper) {
@@ -110,7 +110,7 @@ describe('版式 (L1 / L2 / L4 / T1-T3 / S2-S4)', () => {
     expect(message['line-height']).toBe('1.6');
     expect(declsFor(sfc.css, '.ai-history')!['font-family']).toBe(AI_FONT_STACK_SNIPPET);
     expect(tinyFontSizes(sfc.css)).toEqual([]);
-    for (const sel of ['.ai-history-button', '.quick-prompt-button', '.diff-apply']) {
+    for (const sel of ['.ai-history-button', '.diff-apply']) {
       expect(declsFor(sfc.css, sel)!['min-height'], sel).toBe('32px');
     }
     expect(declsFor(sfc.css, '.work-process-ai-chat-panel')!['border-radius']).toBe('8px');
@@ -190,11 +190,12 @@ describe('W1 骨架屏 / W2 超时与失败', () => {
 });
 
 describe('V3 中文名', () => {
-  it('模式标签是「先出方案」, 面板全文没有 Plan / 英文类型码; 非草稿 diff 的类型显示中文', async () => {
+  it('动作与非草稿 diff 类型显示中文，面板没有英文类型码', async () => {
     h.post.mockResolvedValue(REPLY);
     const w = mountPanel();
     await send(w, '加一道杀菌');
-    expect(w.find('[data-testid="ai-mode-label"]').text()).toBe('先出方案');
+    expect(w.get('[data-testid="workflow-ai-check"]').text()).toBe('核查');
+    expect(w.get('[data-testid="workflow-ai-propose"]').text()).toBe('让 AI 改');
     expect(w.findAll('[data-testid="ai-diff-type"]').map((n) => n.text())).toEqual(['工序流程调整']);
     // 预览里 REMOVE_NODE 是 patch 内容, 不渲染; 渲染出来的文字里不许有英文码
     expect(englishLeaks(w.text())).toEqual([]);

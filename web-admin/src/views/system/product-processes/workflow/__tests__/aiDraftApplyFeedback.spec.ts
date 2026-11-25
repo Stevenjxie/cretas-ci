@@ -134,6 +134,7 @@ async function mountEditor(canWrite = true): Promise<EditorVm> {
       productTypeId: 'PT-PIG-400',
       productName: '五香去骨猪蹄 400g',
       canWrite,
+      canUseCanvasAi: true,
     },
   });
   mountedWrappers.push(wrapper);

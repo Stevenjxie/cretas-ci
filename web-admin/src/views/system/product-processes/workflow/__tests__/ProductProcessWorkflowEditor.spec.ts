@@ -402,12 +402,11 @@ describe('ProductProcessWorkflowEditor process branch integration', () => {
     const wrapper = await mountEditorWrapper(false, true);
     const vm = wrapper.vm as unknown as EditorVm;
     const panel = wrapper.getComponent(WorkProcessAIChatPanel);
-    const chat = panel.vm as unknown as { input: string; send: () => Promise<void> };
     const before = JSON.stringify(vm.flowNodes);
     const beforeDefinition = vm.currentDefinition();
     const historyBefore = vm.history.length;
-    chat.input = '新建切分流程';
-    await chat.send();
+    await panel.get('textarea').setValue('新建切分流程');
+    await panel.get('[data-testid="workflow-ai-propose"]').trigger('click');
     await flushPromises();
     const previewRows = panel.findAll('[data-testid="workflow-change-row"]');
     expect(previewRows.length).toBeGreaterThan(0);
@@ -420,9 +419,9 @@ describe('ProductProcessWorkflowEditor process branch integration', () => {
     expect(apiMocks.createWorkProcess).not.toHaveBeenCalled();
     expect(JSON.stringify(vm.flowNodes)).toBe(before);
     expect(vm.history).toHaveLength(historyBefore);
-    chat.input = '再生成切分流程';
+    await panel.get('textarea').setValue('再生成切分流程');
     const reviewedBefore = vm.currentDefinition();
-    await chat.send();
+    await panel.get('[data-testid="workflow-ai-propose"]').trigger('click');
     await flushPromises();
     const allReviewedRows = panel.findAll('[data-testid="workflow-change-row"]');
     const secondReviewedRows = allReviewedRows.slice(-previewRows.length).map(row => row.text());
@@ -501,10 +500,9 @@ describe('ProductProcessWorkflowEditor process branch integration', () => {
       const wrapper = await mountEditorWrapper(false, true);
       const vm = wrapper.vm as unknown as EditorVm;
       const panel = wrapper.getComponent(WorkProcessAIChatPanel);
-      const chat = panel.vm as unknown as { input: string; send: () => Promise<void> };
       apiMocks.post.mockResolvedValue(partialSpecReply());
-      chat.input = '卤制改成必须报工';
-      await chat.send();
+      await panel.get('textarea').setValue('检查卤制是否需要报工');
+      await panel.get('[data-testid="workflow-ai-propose"]').trigger('click');
       await flushPromises();
       expect(aiChatCalls()).toHaveLength(1);
       expect(aiChatCalls()[0][1].params.intent).toBeUndefined();
@@ -528,25 +526,56 @@ describe('ProductProcessWorkflowEditor process branch integration', () => {
       expect(brine?.data).toMatchObject({ skuId: 'RM-BRINE', bound: true, baseUnit: 'kg' });
     });
 
-    it('检查快捷问题已移除，手动询问仍只回结论文字且不会生成修改预览', async () => {
+    it.each(['click', 'enter'])('核查（%s）接收改动措辞，仍只回结论且零写', async action => {
       const wrapper = await mountEditorWrapper(false, true);
       const vm = wrapper.vm as unknown as EditorVm;
       const panel = wrapper.getComponent(WorkProcessAIChatPanel);
-      const chat = panel.vm as unknown as { runQuickPrompt: (prompt: string) => Promise<void> };
-      const prompt = '检查投入与产出单位、数量换算是否完整';
-      expect(panel.props('quickPrompts')).not.toContain(prompt);
+      const prompt = '卤制改成必须报工';
       const before = JSON.stringify(vm.currentDefinition());
       const reply = partialSpecReply();
       reply.data.reply = '结论：发现 1 个问题\n1. 工序「卤制」产出「卤肉」没有配置换算规则';
       apiMocks.post.mockResolvedValue(reply);
-      await chat.runQuickPrompt(prompt);
+      const input = panel.get('textarea');
+      await input.setValue(prompt);
+      if (action === 'enter') await input.trigger('keydown', { key: 'Enter', code: 'Enter' });
+      else await panel.get('[data-testid="workflow-ai-check"]').trigger('click');
       await flushPromises();
       expect(aiChatCalls()).toHaveLength(1);
       expect(aiChatCalls()[0][1].params.intent).toBe('check');
+      expect(aiChatCalls()[0][1].message).toBe(prompt);
+      expect(apiMocks.post).toHaveBeenCalledTimes(1);
+      expect(apiMocks.put).not.toHaveBeenCalled();
+      expect(apiMocks.createWorkProcess).not.toHaveBeenCalled();
+      expect(apiMocks.saveProductProcessWorkflowDraft).not.toHaveBeenCalled();
       expect(panel.findAll('[data-testid="workflow-change-row"]')).toHaveLength(0);
       expect(panel.find('[data-testid="workflow-spec-apply"]').exists()).toBe(false);
       expect(panel.find('[data-testid="workflow-spec-preview"]').exists()).toBe(false);
       expect(panel.text()).toContain('结论：发现 1 个问题');
+      expect(JSON.stringify(vm.currentDefinition())).toBe(before);
+    });
+
+    it('只读画布保留核查，撤回编辑权限后旧提案无法应用', async () => {
+      const wrapper = await mountEditorWrapper(false, true);
+      const vm = wrapper.vm as unknown as EditorVm;
+      const panel = wrapper.getComponent(WorkProcessAIChatPanel);
+      const before = JSON.stringify(vm.currentDefinition());
+      apiMocks.post.mockResolvedValue(partialSpecReply());
+      await panel.get('textarea').setValue('调整卤制');
+      await panel.get('[data-testid="workflow-ai-propose"]').trigger('click');
+      await flushPromises();
+      const apply = panel.get('[data-testid="workflow-spec-apply"]');
+      await wrapper.setProps({ canWrite: false });
+      await flushPromises();
+      expect(panel.find('[data-testid="workflow-ai-propose"]').exists()).toBe(false);
+      expect(panel.find('[data-testid="workflow-spec-apply"]').exists()).toBe(false);
+      await apply.trigger('click');
+      await panel.get('textarea').setValue('调整卤制');
+      await panel.get('[data-testid="workflow-ai-check"]').trigger('click');
+      await flushPromises();
+      expect(aiChatCalls().map(call => call[1].params.intent)).toEqual([undefined, 'check']);
+      expect(panel.find('[data-testid="workflow-spec-preview"]').exists()).toBe(false);
+      expect(apiMocks.createWorkProcess).not.toHaveBeenCalled();
+      expect(apiMocks.saveProductProcessWorkflowDraft).not.toHaveBeenCalled();
       expect(JSON.stringify(vm.currentDefinition())).toBe(before);
     });
   });
@@ -1898,6 +1927,7 @@ async function mountEditorWrapper(rawOwnerMode = false, realAiPanel = false, can
       WorkProcessAIChatPanel: false,
       ElPopover: { template: '<div><slot name="reference"/><slot/></div>' },
       ElButton: { template: '<button><slot/></button>' },
+      ElInput: { props: ['modelValue'], emits: ['update:modelValue'], template: '<textarea :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />' },
     } } : {},
   });
   mountedWrappers.push(wrapper);

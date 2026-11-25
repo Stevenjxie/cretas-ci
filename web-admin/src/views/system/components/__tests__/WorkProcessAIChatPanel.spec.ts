@@ -26,7 +26,7 @@ interface PanelVm {
   input: string;
   loading: boolean;
   messages: PanelMessage[];
-  send: () => Promise<void>;
+  send: (action?: 'check' | 'propose') => Promise<void>;
   emitDraft: (draft: Record<string, unknown>, sourceIdentity?: SourceIdentity) => void;
 }
 
@@ -85,7 +85,7 @@ describe('WorkProcessAIChatPanel identity isolation', () => {
     const wrapper = mountPanel({ factoryId: 'F007', productTypeId: 'PT-B', context: selectionContext });
     const vm = wrapper.vm as unknown as PanelVm;
     vm.input = 'Generate B';
-    await vm.send();
+    await vm.send('propose');
     // 请求体 (含选区 context) 与改前一致; 第三个参数是 W2 新增的 30 秒超时 signal, 不是请求体的一部分
     expect(requestMocks.post).toHaveBeenCalledWith('/workflow-ai', expect.objectContaining({
       params: expect.objectContaining({ context: selectionContext }),
@@ -106,7 +106,7 @@ describe('WorkProcessAIChatPanel identity isolation', () => {
     const composer = wrapper.get('[data-testid="workflow-ai-compose-bar"]');
 
     expect(composer.get('.ai-context-attachment').text()).toContain('2 个 Cell、6 条线');
-    expect(composer.get('.ai-single-input').attributes('placeholder')).toBe('输入想要的修改');
+    expect(composer.get('.ai-single-input').attributes('placeholder')).toBe('输入要核查的问题或想调整的内容');
     expect(wrapper.find('.ai-context-chip').exists()).toBe(false);
   });
 });

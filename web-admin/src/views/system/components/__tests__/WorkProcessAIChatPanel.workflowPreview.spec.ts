@@ -24,7 +24,7 @@ function panel(options: { applySpec?: (draft: Record<string, unknown>) => void |
 }
 async function send(wrapper: ReturnType<typeof panel>['wrapper']) {
   await wrapper.get('textarea').setValue('生成新的切分和装盒流程，列出所有改动');
-  await wrapper.get('[aria-label="发送给 Workflow AI"]').trigger('click');
+  await wrapper.get('[data-testid="workflow-ai-propose"]').trigger('click');
   await flushPromises();
 }
 
@@ -86,6 +86,25 @@ describe('workflow spec preview at the actual chat entry', () => {
     wrapper.unmount();
   });
 
+  it('does not call apply if permission is withdrawn during the preview recheck', async () => {
+    const applySpec = vi.fn();
+    const { wrapper, graph } = panel({ applySpec });
+    await send(wrapper);
+    const preview = previewWorkflowAiSpec(graph, LARGE_SPEC);
+    let finishRecheck!: (value: typeof preview) => void;
+    const recheck = vi.fn(() => new Promise<typeof preview>(resolve => { finishRecheck = resolve; }));
+    await wrapper.setProps({ previewSpec: recheck });
+    await wrapper.get('[data-testid="workflow-spec-apply"]').trigger('click');
+    expect(recheck).toHaveBeenCalledOnce();
+    await wrapper.setProps({ disabled: true });
+    finishRecheck(preview);
+    await flushPromises();
+    expect(applySpec).not.toHaveBeenCalled();
+    expect(wrapper.emitted('applyDraft')).toBeUndefined();
+    expect(wrapper.find('[data-testid="workflow-spec-apply"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
   it('BP-38: rows that clear existing config are red and block apply until each one is confirmed', async () => {
     const rows = [
       { path: 'canvas.nodes.PROCESS:卤制#0.inputUnit', text: '工序「卤制」 · 投入单位：kg → 未设置', clears: true as const },
@@ -142,13 +161,13 @@ describe('workflow spec preview at the actual chat entry', () => {
     await wrapper.get('[data-testid="workflow-spec-cancel"]').trigger('click');
     expect(wrapper.find('[data-testid="workflow-spec-apply"]').exists()).toBe(true);
     await wrapper.get('textarea').setValue('新的请求');
-    await wrapper.get('[aria-label="发送给 Workflow AI"]').trigger('click');
+    await wrapper.get('[data-testid="workflow-ai-propose"]').trigger('click');
     expect(io.post).toHaveBeenCalledTimes(1);
     await wrapper.setProps({ disabled: true });
     resolveApply({ status: 'aborted' });
     await flushPromises();
     expect(wrapper.emitted('applyDraft')).toBeUndefined();
-    expect(wrapper.find('[data-testid="workflow-spec-apply"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="workflow-spec-apply"]').exists()).toBe(false);
     wrapper.unmount();
   });
 });

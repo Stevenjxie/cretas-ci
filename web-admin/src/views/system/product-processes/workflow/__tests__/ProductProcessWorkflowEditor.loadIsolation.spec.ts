@@ -947,6 +947,7 @@ function mountEditor(): VueWrapper {
       productTypeId: 'PT-A',
       productName: 'Product A',
       canWrite: true,
+      canUseCanvasAi: true,
     },
   });
 }
