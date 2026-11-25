@@ -9,6 +9,7 @@ import com.cretas.aims.mcp.MCPProtocol.*;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.security.PriceFieldResponseAdvice;
 import com.cretas.aims.util.ErrorSanitizer;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
@@ -53,6 +54,9 @@ public class MCPServerAdapter {
      */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.cretas.aims.service.execution.ToolPermissionChain toolPermissionChain;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private PriceFieldResponseAdvice toolPriceAdvice;
 
     private static final Set<String> MCP_IDENTITY_FIELDS = Set.of(
             "factoryid", "tenantid", "userid", "userrole");
@@ -296,7 +300,11 @@ public class MCPServerAdapter {
             // 执行工具
             log.info("MCP tools/call: 执行工具 {} (factoryId={}, userId={})",
                     toolName, principalFactoryId, principalUserId);
-            String resultJson = executor.execute(toolCall, context);
+            var priceDecision = toolPriceAdvice == null ? null : toolPriceAdvice.toolPriceDecision(actor.get());
+            String resultJson;
+            try (var prices = priceDecision == null ? null : priceDecision.bind()) {
+                resultJson = executor.execute(toolCall, context);
+            }
 
             Map<String, Object> resultWrapper = new LinkedHashMap<>();
             resultWrapper.put("content", List.of(Map.of("type", "text", "text", resultJson)));

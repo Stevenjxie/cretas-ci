@@ -137,6 +137,14 @@ public class IntentExecuteResponse {
      */
     private Object resultData;
 
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @lombok.ToString.Exclude
+    @lombok.EqualsAndHashCode.Exclude
+    private transient com.cretas.aims.service.execution.ToolReadPriceGuard toolReadPriceGuard;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private transient boolean toolReadPriceVerified;
+
     /** Numeric pagination from the executed read, independent of result-data masking. */
     public record ReadPage(int page, int size, Long totalPages, Boolean hasMore) {}
 

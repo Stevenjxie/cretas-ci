@@ -7,11 +7,17 @@ import com.cretas.aims.ai.tool.ToolRegistry;
 import com.cretas.aims.ai.tool.WriteGuardService;
 import com.cretas.aims.dto.ai.IntentExecuteRequest;
 import com.cretas.aims.dto.ai.IntentExecuteResponse;
+import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.calibration.ToolCallRecord;
 import com.cretas.aims.entity.config.AIIntentConfig;
 import com.cretas.aims.repository.calibration.ToolCallCacheRepository;
 import com.cretas.aims.repository.calibration.ToolCallRecordRepository;
+import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.security.PriceFieldResponseAdvice;
 import com.cretas.aims.service.ParameterExtractionLearningService;
+import com.cretas.aims.service.PermissionService;
 import com.cretas.aims.service.calibration.CorrectionAgentService;
 import com.cretas.aims.service.calibration.ExternalVerifierService;
 import com.cretas.aims.service.calibration.SelfCorrectionService;
@@ -32,12 +38,21 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class ToolDispatchServiceExecutionContextSecurityTest {
+    /** 同一 JVM 里别的测试可能留下「隐藏价格」的线程状态（线上由 PriceSensitiveContextFilter 清）。 */
+    @org.junit.jupiter.api.BeforeEach
+    @org.junit.jupiter.api.AfterEach
+    void isolatePriceContext() {
+        com.cretas.aims.security.PriceSensitiveContext.clear();
+    }
+
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private Map<String, Object> rbacContext;
@@ -155,27 +170,52 @@ class ToolDispatchServiceExecutionContextSecurityTest {
 
         CapturingTool tool = new CapturingTool(objectMapper);
         ToolDispatchService dispatch = newDispatch(redundancy);
+        Map<Long, User> accounts = new HashMap<>();
+        var users = mock(UserRepository.class);
+        when(users.findById(anyLong())).thenAnswer(call -> Optional.ofNullable(accounts.get(call.getArgument(0))));
+        var permissions = mock(PermissionService.class);
+        when(permissions.hasPermission(any(User.class), eq(PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION)))
+                .thenAnswer(call -> "procurement_manager".equals(call.getArgument(0, User.class).getRoleCode()));
+        var advice = new PriceFieldResponseAdvice();
+        ReflectionTestUtils.setField(advice, "userRepository", users);
+        ReflectionTestUtils.setField(advice, "permissionService", permissions);
+        ReflectionTestUtils.setField(dispatch, "toolPriceAdvice", advice);
         IntentExecuteRequest request = IntentExecuteRequest.builder()
                 .userInput("same query")
                 .context(Map.of("storeId", "STORE-9"))
                 .build(); // Deliberately use the legacy default session.
 
-        assertThat(dispatch.executeWithTool(tool, "F006", request, intent(tool), 1L, "manager", null).getStatus())
+        assertThat(executeAs(dispatch, tool, request, accounts, "F006", 1L, "procurement_manager").getStatus())
                 .isEqualTo("SUCCESS");
-        assertThat(dispatch.executeWithTool(tool, "F007", request, intent(tool), 1L, "manager", null).getStatus())
+        assertThat(executeAs(dispatch, tool, request, accounts, "F007", 1L, "procurement_manager").getStatus())
                 .isEqualTo("SUCCESS");
-        assertThat(dispatch.executeWithTool(tool, "F006", request, intent(tool), 2L, "manager", null).getStatus())
+        assertThat(executeAs(dispatch, tool, request, accounts, "F006", 2L, "procurement_manager").getStatus())
                 .isEqualTo("SUCCESS");
-        assertThat(dispatch.executeWithTool(tool, "F006", request, intent(tool), 1L, "auditor", null).getStatus())
+        assertThat(executeAs(dispatch, tool, request, accounts, "F006", 1L, "viewer").getStatus())
                 .isEqualTo("SUCCESS");
 
-        IntentExecuteResponse samePrincipal = dispatch.executeWithTool(
-                tool, "F006", request, intent(tool), 1L, "manager", null);
+        IntentExecuteResponse samePrincipal = executeAs(
+                dispatch, tool, request, accounts, "F006", 1L, "procurement_manager");
 
         assertThat(tool.executeCount).isEqualTo(4);
         assertThat(recordedHashes).hasSize(4);
         assertThat(recordedHashes.stream().distinct()).hasSize(4);
         assertThat(samePrincipal.getMetadata()).containsEntry("cached", true);
+    }
+
+    private IntentExecuteResponse executeAs(ToolDispatchService dispatch, ToolExecutor tool,
+                                            IntentExecuteRequest request, Map<Long, User> accounts,
+                                            String factoryId, long userId, String role) {
+        var user = new User();
+        user.setId(userId);
+        user.setFactoryId(factoryId);
+        user.setRoleCode(role);
+        user.setIsActive(true);
+        accounts.put(userId, user);
+        var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, userId, factoryId, role);
+        try (var scope = AuthenticatedActor.trustedAsyncScope(actor)) {
+            return dispatch.executeWithTool(tool, factoryId, request, intent(tool), userId, role, null);
+        }
     }
 
     private ToolDispatchService newDispatch(ToolCallRedundancyService redundancy) {

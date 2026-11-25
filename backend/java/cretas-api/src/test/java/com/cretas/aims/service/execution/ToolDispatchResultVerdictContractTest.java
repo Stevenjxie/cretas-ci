@@ -46,6 +46,13 @@ import static org.mockito.Mockito.verify;
  * dispatch in the public response, audit record, and cache path.
  */
 class ToolDispatchResultVerdictContractTest {
+    /** 同一 JVM 里别的测试可能留下「隐藏价格」的线程状态（线上由 PriceSensitiveContextFilter 清）。 */
+    @org.junit.jupiter.api.BeforeEach
+    @org.junit.jupiter.api.AfterEach
+    void isolatePriceContext() {
+        com.cretas.aims.security.PriceSensitiveContext.clear();
+    }
+
 
     private static final String SUCCESS_RESULT = "{\"success\":true,\"data\":{\"source\":\"REAL_READ\"}}";
     private static final String FACTORY_ID = "F006";
@@ -71,13 +78,12 @@ class ToolDispatchResultVerdictContractTest {
                 anyString(), anyString(), anyMap(), anyString(), any(), anyInt());
     }
 
-    @ParameterizedTest(name = "cached malformed or negative result remains failed: {0}")
-    @MethodSource("cachedNegativeResults")
-    void cachedMalformedOrNegativeResultCannotBecomeSuccessOrExecuteLive(String label, String cachedResult) {
-        DispatchFixture fixture = newDispatch(true, Optional.ofNullable(cachedResult));
+    @Test
+    void cachedNegativeResultCannotBecomeSuccessOrExecuteLive() {
+        DispatchFixture fixture = newDispatch(true, Optional.of("{\"success\":false,\"error\":\"REAL_FAILURE\"}"));
         ScriptedReadTool tool = spy(new ScriptedReadTool(SUCCESS_RESULT));
 
-        IntentExecuteResponse response = execute(fixture.dispatch, tool, "cached " + label);
+        IntentExecuteResponse response = execute(fixture.dispatch, tool, "cached negative");
 
         assertThat(response.getStatus()).isEqualTo("FAILED");
         assertThat(response.getMetadata()).containsEntry("cached", true)
@@ -86,6 +92,22 @@ class ToolDispatchResultVerdictContractTest {
         verify(tool, never()).execute(any(), anyMap());
         verify(fixture.redundancy, never()).recordToolCall(any(ToolCallRecord.class));
         verify(fixture.redundancy, never()).cacheResult(anyString(), anyString(), anyMap(), anyString(), any());
+    }
+
+    @Test
+    void malformedCachedPayloadIsRecomputedAndOverwritten() {
+        DispatchFixture fixture = newDispatch(true, Optional.of("{"));
+        ScriptedReadTool tool = spy(new ScriptedReadTool(SUCCESS_RESULT));
+
+        IntentExecuteResponse response = execute(fixture.dispatch, tool, "cached malformed");
+
+        assertThat(response.getStatus()).isEqualTo("SUCCESS");
+        assertThat(response.getMetadata()).doesNotContainKey("cached");
+        assertThat(fixture.records).singleElement()
+                .extracting(ToolCallRecord::getExecutionStatus)
+                .isEqualTo(ToolCallRecord.ExecutionStatus.SUCCESS);
+        verify(tool).execute(any(), anyMap());
+        verify(fixture.redundancy).cacheResult(anyString(), anyString(), anyMap(), anyString(), any());
     }
 
     @Test
@@ -134,12 +156,6 @@ class ToolDispatchResultVerdictContractTest {
                 Arguments.of("explicit false", "{\"success\":false,\"error\":\"REAL_FAILURE\"}"));
     }
 
-    private static Stream<Arguments> cachedNegativeResults() {
-        return Stream.of(
-                Arguments.of("malformed", "{"),
-                Arguments.of("explicit false", "{\"success\":false,\"error\":\"REAL_FAILURE\"}"));
-    }
-
     private IntentExecuteResponse execute(ToolDispatchService dispatch, ToolExecutor tool, String input) {
         return dispatch.executeWithTool(tool, FACTORY_ID,
                 IntentExecuteRequest.builder().userInput(input).context(new HashMap<>()).build(),
@@ -154,7 +170,9 @@ class ToolDispatchResultVerdictContractTest {
     private DispatchFixture newDispatch(boolean redundant, Optional<String> cached) {
         ToolCallRedundancyService redundancy = mock(ToolCallRedundancyService.class);
         org.mockito.Mockito.when(redundancy.isRedundant(anyString(), anyString(), anyMap())).thenReturn(redundant);
-        org.mockito.Mockito.when(redundancy.getCachedResult(anyString(), anyString(), anyMap())).thenReturn(cached);
+        org.mockito.Mockito.when(redundancy.getCachedResult(anyString(), anyString(), anyMap()))
+                .thenReturn(cached.map(payload -> new ObjectMapper()
+                        .valueToTree(new PriceScopedToolResult(payload, java.util.Set.of())).toString()));
         org.mockito.Mockito.when(redundancy.computeParametersHash(anyMap())).thenReturn("hash");
         List<ToolCallRecord> records = new ArrayList<>();
         org.mockito.Mockito.when(redundancy.recordToolCall(any(ToolCallRecord.class))).thenAnswer(invocation -> {
@@ -174,6 +192,13 @@ class ToolDispatchResultVerdictContractTest {
                 mock(SelfCorrectionService.class), correctionAgent, externalVerifier, validator,
                 mock(ParameterExtractionLearningService.class));
         ReflectionTestUtils.setField(dispatch, "writeGuardService", new WriteGuardService());
+        var advice = mock(com.cretas.aims.security.PriceFieldResponseAdvice.class);
+        org.mockito.Mockito.when(advice.toolPriceDecision(org.mockito.ArgumentMatchers.isNull()))
+                .thenReturn(new com.cretas.aims.security.PriceFieldResponseAdvice.ToolPriceDecision(
+                        new com.cretas.aims.security.AuthenticatedActor(
+                                com.cretas.aims.security.AuthenticatedActorType.FACTORY_USER,
+                                42L, FACTORY_ID, "procurement_manager"), java.util.Set.of()));
+        ReflectionTestUtils.setField(dispatch, "toolPriceAdvice", advice);
         ToolRbacEnforcer rbac = mock(ToolRbacEnforcer.class);
         org.mockito.Mockito.when(rbac.check(any(), anyMap())).thenReturn(ToolRbacEnforcer.Decision.allow());
         org.mockito.Mockito.when(rbac.isAllowed(any(), anyMap())).thenReturn(true);

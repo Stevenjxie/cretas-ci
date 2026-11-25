@@ -1,8 +1,22 @@
 package com.cretas.aims.repository;
 
+import com.cretas.aims.ai.dto.ToolCall;
+import com.cretas.aims.ai.tool.impl.material.MaterialBatchQueryTool;
+import com.cretas.aims.dto.common.PageResponse;
+import com.cretas.aims.dto.material.MaterialBatchListFilter;
 import com.cretas.aims.entity.MaterialBatch;
+import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.enums.MaterialBatchStatus;
 import com.cretas.aims.integration.DisposablePostgresTargetGuard;
+import com.cretas.aims.mapper.MaterialBatchMapper;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.security.PriceFieldResponseAdvice;
+import com.cretas.aims.service.MaterialBatchService;
+import com.cretas.aims.service.impl.PermissionServiceImpl;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -20,14 +34,21 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
 import java.sql.DriverManager;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * PostgreSQL proof for {@link MaterialBatchRepository#searchFiltered} (ERP-S6-02).
@@ -54,6 +75,7 @@ class MaterialBatchFilteredSearchPostgresRepositoryQueryValidationTest {
 
     @Autowired private MaterialBatchRepository repository;
     @Autowired private JdbcTemplate jdbcTemplate;
+    @Autowired private EntityManager entityManager;
 
     @BeforeAll
     static void createIsolatedSchema() throws Exception {
@@ -147,6 +169,75 @@ class MaterialBatchFilteredSearchPostgresRepositoryQueryValidationTest {
         assertThat(page.getContent()).extracting(MaterialBatch::getId)
                 .containsExactlyInAnyOrder("MB-PG-3", "MB-PG-4");
         assertThat(page.getTotalElements()).isEqualTo(2);
+    }
+
+    @Test
+    void aiListProjectsRealPostgresAmountsWithTheWebPermissionOnBothPages() throws Exception {
+        jdbcTemplate.update("UPDATE material_batches SET unit_price = ? WHERE factory_id = ?",
+                new BigDecimal("43210.29"), FACTORY);
+        entityManager.clear();
+        var mapper = new ObjectMapper().findAndRegisterModules().disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+        var tool = new MaterialBatchQueryTool();
+        var service = mock(MaterialBatchService.class);
+        var batchMapper = new MaterialBatchMapper();
+        when(service.getMaterialBatchList(eq(FACTORY), any(com.cretas.aims.dto.common.PageRequest.class),
+                any(MaterialBatchListFilter.class))).thenAnswer(call -> {
+            com.cretas.aims.dto.common.PageRequest request = call.getArgument(1);
+            var page = repository.searchFiltered(FACTORY, false, UNSCOPED, null, null,
+                    null, null, null, PageRequest.of(request.getPage() - 1, request.getSize(), Sort.by("id")));
+            var mapped = page.map(batch -> {
+                // This repository fixture seeds batch scalars only, with no creator/material lookup rows.
+                entityManager.detach(batch);
+                batch.setCreatedByUser(null);
+                batch.setMaterialType(null);
+                return batchMapper.toDTO(batch);
+            });
+            return PageResponse.of(mapped.getContent(), request.getPage(),
+                    request.getSize(), page.getTotalElements());
+        });
+        var users = mock(UserRepository.class);
+        var advice = new PriceFieldResponseAdvice();
+        var permissions = new PermissionServiceImpl();
+        ReflectionTestUtils.setField(permissions, "platformRepo",
+                mock(com.cretas.aims.repository.permission.PlatformRolePermissionRepository.class));
+        ReflectionTestUtils.setField(permissions, "factoryConfigRepo",
+                mock(com.cretas.aims.repository.config.FactoryModuleConfigRepository.class));
+        ReflectionTestUtils.setField(advice, "userRepository", users);
+        ReflectionTestUtils.setField(advice, "permissionService", permissions);
+        ReflectionTestUtils.setField(tool, "priceView", advice);
+        ReflectionTestUtils.setField(tool, "objectMapper", mapper);
+        ReflectionTestUtils.setField(tool, "materialBatchService", service);
+
+        for (String role : List.of("viewer", "finance_manager")) {
+            User user = new User();
+            user.setId(7L);
+            user.setFactoryId(FACTORY);
+            user.setRoleCode(role);
+            user.setIsActive(true);
+            when(users.findById(7L)).thenReturn(Optional.of(user));
+            for (int page : List.of(1, 2)) {
+                String args = mapper.writeValueAsString(Map.of("page", page, "size", 2));
+                com.fasterxml.jackson.databind.JsonNode result;
+                try (var scope = AuthenticatedActor.trustedAsyncScope(
+                        new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 7L, FACTORY, role))) {
+                    result = mapper.readTree(tool.execute(ToolCall.of("batch-price-pg", tool.getToolName(), args),
+                            Map.of("factoryId", FACTORY, "userId", 7L, "userRole", role)));
+                }
+                assertThat(result.path("success").asBoolean()).isTrue();
+                assertThat(result.at("/data/totalElements").asInt()).isEqualTo(5);
+                var row = result.at("/data/content/0");
+                assertThat(row.path("batchNumber").asText()).isEqualTo(page == 1 ? "BN-MB-PG-1" : "BN-MB-PG-3");
+                assertThat(row.path("receiptQuantity").decimalValue()).isEqualByComparingTo("10");
+                assertThat(row.path("receiptDate").asText()).isEqualTo(page == 1 ? "2026-01-10" : "2026-03-05");
+                if ("finance_manager".equals(role)) {
+                    assertThat(row.path("totalValue").decimalValue()).isEqualByComparingTo("432102.90");
+                    assertThat(row.path("unitPrice").decimalValue()).isEqualByComparingTo("43210.29");
+                } else {
+                    assertThat(row.path("totalValue").isNull()).isTrue();
+                    assertThat(row.path("unitPrice").isNull()).isTrue();
+                }
+            }
+        }
     }
 
     private void save(String id, String factoryId, MaterialBatchStatus status, String materialTypeId,

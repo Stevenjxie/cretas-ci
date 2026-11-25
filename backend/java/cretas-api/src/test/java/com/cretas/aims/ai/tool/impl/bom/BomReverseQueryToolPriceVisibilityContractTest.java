@@ -1,14 +1,29 @@
 package com.cretas.aims.ai.tool.impl.bom;
 
 import com.cretas.aims.ai.dto.ToolCall;
+import com.cretas.aims.ai.tool.ToolRbacEnforcer;
+import com.cretas.aims.ai.tool.ToolRbacGuard;
+import com.cretas.aims.ai.tool.ToolRegistry;
+import com.cretas.aims.ai.tool.WriteGuardService;
 import com.cretas.aims.config.PriceSensitiveJacksonConfig;
+import com.cretas.aims.dto.ai.IntentExecuteRequest;
 import com.cretas.aims.dto.bom.MaterialReplacementImpact;
 import com.cretas.aims.entity.User;
+import com.cretas.aims.entity.config.AIIntentConfig;
 import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.security.PriceFieldResponseAdvice;
 import com.cretas.aims.security.PriceSensitive;
+import com.cretas.aims.service.ParameterExtractionLearningService;
 import com.cretas.aims.service.PermissionService;
 import com.cretas.aims.service.bom.BomReverseQueryService;
+import com.cretas.aims.service.calibration.CorrectionAgentService;
+import com.cretas.aims.service.calibration.ExternalVerifierService;
+import com.cretas.aims.service.calibration.SelfCorrectionService;
+import com.cretas.aims.service.calibration.ToolCallRedundancyService;
+import com.cretas.aims.service.calibration.ToolResultValidatorService;
+import com.cretas.aims.service.execution.ToolDispatchService;
 import com.cretas.aims.service.processsecret.ProcessSecretRecipeGuard;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -42,8 +57,10 @@ import static org.mockito.Mockito.when;
 class BomReverseQueryToolPriceVisibilityContractTest {
 
     private static final long USER_ID = 1L;
+    private static final String ROLE = "procurement_manager";
     private final ObjectMapper mapper = new ObjectMapper();
 
+    @org.junit.jupiter.api.BeforeEach
     @AfterEach
     void priceContextMustNotLeak() {
         com.cretas.aims.security.PriceSensitiveContext.clear();
@@ -59,7 +76,8 @@ class BomReverseQueryToolPriceVisibilityContractTest {
         User u = new User();
         u.setId(USER_ID);
         u.setFactoryId("F1");
-        u.setRoleCode("whatever_role_name_is_not_the_criterion");
+        u.setRoleCode(ROLE);
+        u.setIsActive(true);
         when(users.findById(USER_ID)).thenReturn(Optional.of(u));
         PriceFieldResponseAdvice advice = new PriceFieldResponseAdvice();
         ReflectionTestUtils.setField(advice, "permissionService", permissions);
@@ -90,7 +108,11 @@ class BomReverseQueryToolPriceVisibilityContractTest {
 
     private record Exit(String message, JsonNode data) { }
 
-    private Exit run(Set<String> held) throws Exception {
+    private static AuthenticatedActor factoryActor() {
+        return new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, USER_ID, "F1", ROLE);
+    }
+
+    private BomReverseQueryTool replacementTool(PriceFieldResponseAdvice priceView) {
         BomReverseQueryService reverse = mock(BomReverseQueryService.class);
         when(reverse.analyzeReplacement("F1", "OLD", "NEW")).thenReturn(impact());
         ProcessSecretRecipeGuard guard = mock(ProcessSecretRecipeGuard.class);
@@ -99,10 +121,18 @@ class BomReverseQueryToolPriceVisibilityContractTest {
         ReflectionTestUtils.setField(tool, "reverseQueryService", reverse);
         ReflectionTestUtils.setField(tool, "processSecretGuard", guard);
         ReflectionTestUtils.setField(tool, "objectMapper", mapper);
-        ReflectionTestUtils.setField(tool, "priceView", priceViewFor(held));
-        JsonNode r = mapper.readTree(tool.execute(ToolCall.of("t1", tool.getToolName(),
-                        "{\"mode\":\"REPLACE_ANALYSIS\",\"materialId\":\"OLD\",\"newMaterialId\":\"NEW\"}"),
-                Map.of("factoryId", "F1", "userId", USER_ID)));
+        ReflectionTestUtils.setField(tool, "priceView", priceView);
+        return tool;
+    }
+
+    private Exit run(Set<String> held) throws Exception {
+        var tool = replacementTool(priceViewFor(held));
+        JsonNode r;
+        try (var scope = AuthenticatedActor.trustedAsyncScope(factoryActor())) {
+            r = mapper.readTree(tool.execute(ToolCall.of("t1", tool.getToolName(),
+                            "{\"mode\":\"REPLACE_ANALYSIS\",\"materialId\":\"OLD\",\"newMaterialId\":\"NEW\"}"),
+                    Map.of("factoryId", "F1", "userId", USER_ID, "userRole", ROLE)));
+        }
         assertTrue(r.get("success").asBoolean(), r.toString());
         return new Exit(r.get("data").get("message").asText(), r.get("data").get("data"));
     }
@@ -140,6 +170,39 @@ class BomReverseQueryToolPriceVisibilityContractTest {
         assertEquals(0, exit.data().get("oldUnitPrice").decimalValue().compareTo(new BigDecimal("12.50")));
         assertEquals(0, exit.data().get("recipeBreakdown").get(0).get("costDelta").decimalValue()
                 .compareTo(new BigDecimal("-18.70")));
+    }
+
+    @Test
+    void authorizedReplacementThroughRealDispatch() throws Exception {
+        var advice = priceViewFor(Set.of("production:read", PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION));
+        var tool = replacementTool(advice);
+        var registry = mock(ToolRegistry.class);
+        when(registry.isToolEnabledForFactory("F1", tool.getToolName())).thenReturn(true);
+        var dispatch = new ToolDispatchService(registry, mapper, null,
+                mock(ToolCallRedundancyService.class), mock(SelfCorrectionService.class),
+                mock(CorrectionAgentService.class), mock(ExternalVerifierService.class),
+                mock(ToolResultValidatorService.class), mock(ParameterExtractionLearningService.class));
+        ReflectionTestUtils.setField(dispatch, "writeGuardService", new WriteGuardService());
+        ReflectionTestUtils.setField(dispatch, "toolPriceAdvice", advice);
+        var guard = new ToolRbacGuard();
+        ReflectionTestUtils.setField(guard, "userRepository", ReflectionTestUtils.getField(advice, "userRepository"));
+        ReflectionTestUtils.setField(guard, "permissionService", ReflectionTestUtils.getField(advice, "permissionService"));
+        var rbac = new ToolRbacEnforcer();
+        ReflectionTestUtils.setField(rbac, "rbacGuard", guard);
+        ReflectionTestUtils.setField(dispatch, "toolRbacEnforcer", rbac);
+        var request = IntentExecuteRequest.builder().userInput("查询物料替换的成本影响")
+                .context(Map.of("mode", "REPLACE_ANALYSIS", "materialId", "OLD", "newMaterialId", "NEW")).build();
+        var intent = AIIntentConfig.builder().intentCode("BOM_REVERSE_QUERY")
+                .intentName("BOM 反查").intentCategory("PRODUCTION").toolName(tool.getToolName()).build();
+
+        try (var scope = AuthenticatedActor.trustedAsyncScope(factoryActor())) {
+            var response = dispatch.executeWithTool(tool, "F1", request, intent, USER_ID, ROLE, null);
+            assertEquals("SUCCESS", response.getStatus(), response.getMessage());
+            var data = mapper.valueToTree(response.getResultData()).path("data");
+            assertEquals(0, data.path("totalCostDelta").decimalValue().compareTo(new BigDecimal("-18.70")), data.toString());
+            assertEquals(0, data.path("oldUnitPrice").decimalValue().compareTo(new BigDecimal("12.50")), data.toString());
+            assertEquals(0, data.at("/recipeBreakdown/0/costDelta").decimalValue().compareTo(new BigDecimal("-18.70")), data.toString());
+        }
     }
 
     @Test

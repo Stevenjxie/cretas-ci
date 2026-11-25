@@ -103,7 +103,7 @@ public abstract class AbstractBusinessTool extends AbstractTool {
             result = TimeRangeFilter.annotate(getParametersSchema(), params, result);
 
             // 4. 构建成功响应
-            String response = buildSuccessResult(result);
+            String response = buildSuccessResultForActor(result, getUserId(context));
             logExecutionSuccess(toolCall, response);
             return response;
 
@@ -365,7 +365,7 @@ public abstract class AbstractBusinessTool extends AbstractTool {
             }
 
             Map<String, Object> result = doPreview(factoryId, params, context);
-            return buildSuccessResult(result);
+            return buildSuccessResultForActor(result, getUserId(context));
         } catch (IllegalArgumentException e) {
             log.warn("⚠️  预览参数验证失败: {}", e.getMessage());
             String safeMessage = sanitizeErrorMessage(e.getMessage());

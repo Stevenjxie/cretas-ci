@@ -27,13 +27,19 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class PriceSensitiveJacksonConfig {
 
+    public static final String MODULE_ID = "PriceSensitiveModule";
+
     /**
      * Jackson module that installs the {@link PriceSensitiveSerializerModifier}.
      * Bean name explicitly distinct from other Module beans to avoid conflict.
      */
     @Bean
     public Module priceSensitiveJacksonModule() {
-        SimpleModule module = new SimpleModule("PriceSensitiveModule");
+        return newPriceSensitiveModule();
+    }
+
+    public static Module newPriceSensitiveModule() {
+        SimpleModule module = new SimpleModule(MODULE_ID);
         module.setSerializerModifier(new PriceSensitiveSerializerModifier());
         return module;
     }

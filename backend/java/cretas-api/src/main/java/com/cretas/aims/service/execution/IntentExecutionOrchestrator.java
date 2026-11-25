@@ -542,13 +542,15 @@ public class IntentExecutionOrchestrator {
             response = enrichWithClarificationQuestions(response, request, intent, factoryId, userId);
         }
 
-        captureReadMemory(request, response, intent);
-        boolean priceMasked = applyCallerPriceView(response, userId);
-        applyResultFormatting(response, userId);
-        applyFormattedTextFallback(factoryId, response, priceMasked);
-
-        // P1 读写分块: 显式意图路径同样终点补 aiMode
-        applyAiModeStamp(response, intent, toolName);
+        java.util.function.Consumer<IntentExecuteResponse> prepare = result -> {
+            captureReadMemory(request, result, intent);
+            boolean priceMasked = applyCallerPriceView(result, userId);
+            applyResultFormatting(result, userId);
+            applyFormattedTextFallback(factoryId, result, priceMasked);
+            applyAiModeStamp(result, intent, toolName);
+        };
+        prepare.accept(response);
+        response = ToolReadPriceGuard.beforeSend(response, prepare);
 
         // X1 Part B 修复:短路 / 显式意图路径也持久化对话记忆,供下一轮续接继承。
         persistConversationMemoryForExplicitIntent(factoryId, request, response, intent, userId);

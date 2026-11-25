@@ -33,6 +33,7 @@ import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.service.execution.IntentExecutionOrchestrator;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.security.AuthenticatedActorType;
+import com.cretas.aims.security.PriceFieldResponseAdvice;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.junit.jupiter.api.Test;
@@ -75,6 +76,13 @@ import static org.mockito.Mockito.when;
  * result status, audit record and cache decision all need explicit coverage.
  */
 class SupplierComparisonDispatchContractTest {
+    /** 同一 JVM 里别的测试可能留下「隐藏价格」的线程状态（线上由 PriceSensitiveContextFilter 清）。 */
+    @org.junit.jupiter.api.BeforeEach
+    @org.junit.jupiter.api.AfterEach
+    void isolatePriceContext() {
+        com.cretas.aims.security.PriceSensitiveContext.clear();
+    }
+
 
     private static final String UNAVAILABLE = "{\"success\":false,\"error\":\"供应商价格比较暂不可用：未接入真实报价\","
             + "\"data\":{\"status\":\"UNAVAILABLE\",\"code\":\"SUPPLIER_PRICE_COMPARISON_UNAVAILABLE\","
@@ -86,7 +94,7 @@ class SupplierComparisonDispatchContractTest {
     @Test
     void realUnavailableSupplierToolIsFailedAndNeverCachedOnRepeatedCalls() throws Exception {
         SupplierPriceComparisonTool tool = spy(realSupplierTool());
-        DispatchFixture fixture = newDispatch(false, Optional.empty());
+        DispatchFixture fixture = newPricedDispatch(false, Optional.empty());
         AIIntentConfig intent = intent(tool);
 
         IntentExecuteResponse first;
@@ -114,8 +122,9 @@ class SupplierComparisonDispatchContractTest {
     @Test
     void cachedUnavailableResultRemainsFailedAndRetainsToolAndSourceMetadata() throws Exception {
         // Generic cache parsing remains supported; supplier results themselves opt out.
-        ScriptedReadTool tool = new ScriptedReadTool();
-        DispatchFixture fixture = newDispatch(true, Optional.of(UNAVAILABLE));
+        ScriptedReadTool tool = spy(new ScriptedReadTool());
+        var envelope = new PriceScopedToolResult(UNAVAILABLE, Set.of());
+        DispatchFixture fixture = newPricedDispatch(true, Optional.of(objectMapper.writeValueAsString(envelope)));
 
         IntentExecuteResponse response;
         try (ActorRequest ignored = actor(factoryActor())) {
@@ -130,20 +139,59 @@ class SupplierComparisonDispatchContractTest {
         assertThat(data.get("source")).isEqualTo("NO_QUOTE_SERVICE");
         assertThat(data.get("toolName")).isEqualTo("supplier_price_comparison");
         assertThat(fixture.records).isEmpty();
+        verify(tool, never()).execute(any(), anyMap());
         verify(fixture.redundancy, never()).cacheResult(anyString(), anyString(), anyMap(), anyString(), any());
     }
 
     @Test
     void successfulReadRemainsSuccessAndIsCached() throws Exception {
         ScriptedReadTool tool = new ScriptedReadTool();
-        DispatchFixture fixture = newDispatch(false, Optional.empty());
+        DispatchFixture fixture = newPricedDispatch(false, Optional.empty());
 
-        IntentExecuteResponse response = execute(fixture.dispatch, tool, intent(tool), "supplier success");
+        IntentExecuteResponse response;
+        try (ActorRequest ignored = actor(factoryActor())) {
+            response = execute(fixture.dispatch, tool, intent(tool), "supplier success");
+        }
 
         assertThat(response.getStatus()).isEqualTo("SUCCESS");
         assertThat(fixture.records).singleElement().extracting(ToolCallRecord::getExecutionStatus)
                 .isEqualTo(ToolCallRecord.ExecutionStatus.SUCCESS);
-        verify(fixture.redundancy).cacheResult(anyString(), anyString(), anyMap(), anyString(), any());
+        var cached = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(fixture.redundancy).cacheResult(anyString(), eq(tool.getToolName()), anyMap(), cached.capture(), any());
+        var stored = PriceScopedToolResult.read(objectMapper, cached.getValue());
+        assertThat(stored).isNotNull();
+        assertThat(objectMapper.readTree(stored.payload()).at("/data/source").asText()).isEqualTo("REAL_READ");
+    }
+
+    @Test
+    void readWithoutPriceDecisionExecutesWithoutReadingOrWritingCache() {
+        var tool = spy(new ScriptedReadTool());
+        DispatchFixture fixture = newDispatch(true, Optional.empty());
+        try (ActorRequest ignored = actor(factoryActor())) {
+            var response = execute(fixture.dispatch, tool, intent(tool), "supplier no price advice");
+            assertThat(response.getStatus()).isEqualTo("SUCCESS");
+            assertThat(response.getMetadata()).doesNotContainKey("cached");
+        }
+        verify(tool).execute(any(), anyMap());
+        verify(fixture.redundancy, never()).isRedundant(anyString(), anyString(), anyMap());
+        verify(fixture.redundancy, never()).getCachedResult(anyString(), anyString(), anyMap());
+        verify(fixture.redundancy, never()).cacheResult(anyString(), anyString(), anyMap(), anyString(), any());
+    }
+
+    @Test
+    void legacyBareCacheValueIsAMissEvenWithPriceDecision() {
+        var tool = spy(new ScriptedReadTool());
+        String toolName = tool.getToolName();
+        DispatchFixture fixture = newPricedDispatch(true, Optional.of(UNAVAILABLE));
+        try (ActorRequest ignored = actor(factoryActor())) {
+            var response = execute(fixture.dispatch, tool, intent(tool), "supplier legacy cache");
+            assertThat(response.getStatus()).isEqualTo("SUCCESS");
+            assertThat(response.getMetadata()).doesNotContainKey("cached");
+            assertThat(response.getResultData()).isEqualTo(Map.of("source", "REAL_READ"));
+        }
+        verify(fixture.redundancy).getCachedResult(anyString(), eq(toolName), anyMap());
+        verify(tool).execute(any(), anyMap());
+        verify(fixture.redundancy).cacheResult(anyString(), eq(toolName), anyMap(), anyString(), any());
     }
 
     @Test
@@ -1260,6 +1308,24 @@ class SupplierComparisonDispatchContractTest {
         when(rbac.isAllowed(any(), anyMap())).thenReturn(true);
         ReflectionTestUtils.setField(dispatch, "toolRbacEnforcer", rbac);
         return new DispatchFixture(dispatch, redundancy, validator, externalVerifier, correctionAgent, records);
+    }
+
+    private DispatchFixture newPricedDispatch(boolean redundant, Optional<String> cached) {
+        var fixture = newDispatch(redundant, cached);
+        var users = mock(UserRepository.class);
+        var account = new User();
+        account.setId(42L);
+        account.setFactoryId("F006");
+        account.setRoleCode("procurement_manager");
+        account.setIsActive(true);
+        when(users.findById(42L)).thenReturn(Optional.of(account));
+        var permissions = mock(PermissionService.class);
+        when(permissions.hasPermission(account, PriceFieldResponseAdvice.PRICE_VIEW_PERMISSION)).thenReturn(true);
+        var advice = new PriceFieldResponseAdvice();
+        ReflectionTestUtils.setField(advice, "userRepository", users);
+        ReflectionTestUtils.setField(advice, "permissionService", permissions);
+        ReflectionTestUtils.setField(fixture.dispatch, "toolPriceAdvice", advice);
+        return fixture;
     }
 
     private ConversationSessionRepository attachRealSlotFilling(IntentExecutionOrchestrator orchestrator,

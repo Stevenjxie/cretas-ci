@@ -1401,20 +1401,13 @@ public class SseStreamingService {
         // NEED_MORE_INFO 补问 (追问问题 + 参数收集会话) —— PR-3 起 App 流式也补 (C 类 #11)
         response = enrichNeedMoreInfo(response, request, intent, factoryId, userId);
 
-        // 遮价 → 格式化 → 文字兜底 (含内部推理消毒、workdesk 摘要) → aiMode
-        if (turnSteps != null) {
-            turnSteps.captureReadMemory(request, response, intent);
-        }
-        applySharedResultSteps(response, intent, toolName, factoryId, userId);
-
-        if (request.getSessionId() != null && !request.getSessionId().isBlank()) {
-            response.setSessionId(request.getSessionId());
-        }
-        // 对话记忆 (两入口一份, PR-3): 执行过的一轮 (任何状态 + 实体槽 + readQuery/翻页元数据) 写进本人会话;
-        // 文字兜底已在上面做完, 记的是用户看到的那句 (#1782 终审 低-2)。原流式只记成功的只读翻页那一份已删。
-        if (turnSteps != null) {
-            turnSteps.recordExecutedTurnMemory(factoryId, request, response, matchResult, userId);
-        }
+        java.util.function.Consumer<IntentExecuteResponse> prepare = result -> {
+            if (turnSteps != null) {
+                turnSteps.captureReadMemory(request, result, intent);
+            }
+            applySharedResultSteps(result, intent, toolName, factoryId, userId);
+        };
+        prepare.accept(response);
 
         if (factoryFollowUpService != null
                 && com.cretas.aims.util.RetiredAnalysisContext.isKnownFactoryDomain(resolveFactoryDomainForTenantCheck(factoryId))) {
@@ -1428,6 +1421,14 @@ public class SseStreamingService {
             }
         }
 
+        response = ToolReadPriceGuard.beforeSend(response, prepare);
+        if (request.getSessionId() != null && !request.getSessionId().isBlank()) {
+            response.setSessionId(request.getSessionId());
+        }
+        // Record only the answer selected by the publication check.
+        if (turnSteps != null) {
+            turnSteps.recordExecutedTurnMemory(factoryId, request, response, matchResult, userId);
+        }
         sendSseEvent(emitter, "result", response);
 
         // Cache recognition only; business responses belong to the current actor.
@@ -2517,7 +2518,8 @@ public class SseStreamingService {
      */
     private Object priceMaskedWire(String eventName, Object data) {
         if (priceView == null || !"result".equals(eventName)
-                || !(data instanceof IntentExecuteResponse response) || response.getResultData() == null) {
+                || !(data instanceof IntentExecuteResponse response) || response.getResultData() == null
+                || response.isToolReadPriceVerified()) {
             return data;
         }
         com.fasterxml.jackson.databind.node.ObjectNode tree = objectMapper.valueToTree(response);

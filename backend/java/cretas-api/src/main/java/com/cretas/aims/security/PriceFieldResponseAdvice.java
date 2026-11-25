@@ -78,6 +78,11 @@ public class PriceFieldResponseAdvice implements ResponseBodyAdvice<Object> {
 
     /** Default permission gate for price field visibility (@PriceSensitive fields, delivery-note unit prices). */
     public static final String PRICE_VIEW_PERMISSION = "procurement:price:view";
+    // These legacy raw read tools expose the default price fields to an admitted platform actor.
+    private static final Set<String> PLATFORM_RAW_PRICE_TOOLS = Set.of(
+            "processing_batch_detail",
+            "supplier_list", "supplier_active", "supplier_by_category", "supplier_search", "supplier_ranking",
+            "shipment_query", "shipment_by_customer");
 
     /**
      * Permission gate for SmartBI finance-upload column masking (Rule 2b).
@@ -320,6 +325,71 @@ public class PriceFieldResponseAdvice implements ResponseBodyAdvice<Object> {
 
     private static final List<String> KNOWN_SPECS = List.of(
             PRICE_VIEW_PERMISSION, PriceSensitive.PURCHASE, PriceSensitive.PURCHASE_OR_FINANCE);
+    private static final List<String> TOOL_PRICE_GRANTS = List.of(
+            PRICE_VIEW_PERMISSION, PriceSensitive.PURCHASE, PriceSensitive.SALES,
+            PriceSensitive.FINANCE, FINANCE_READ_PERMISSION);
+    private static final ThreadLocal<ToolPriceDecision> TOOL_PRICE = new ThreadLocal<>();
+
+    /** A single permission snapshot for tool prose, DTO serialization and result cache identity. */
+    public record ToolPriceDecision(AuthenticatedActor actor, Set<String> grants) {
+        public ToolPriceDecision {
+            grants = Set.copyOf(grants);
+        }
+
+        public boolean canView(String spec) {
+            return spec != null && java.util.Arrays.stream(spec.split("\\|"))
+                    .map(String::trim).anyMatch(grants::contains);
+        }
+
+        public List<Object> cacheFingerprint() {
+            return actor == null ? List.of() : List.of("tool-price-v2", actor.factoryId(), actor.id(),
+                    actor.role(), TOOL_PRICE_GRANTS.stream().filter(grants::contains).toList());
+        }
+
+        private MaskDecision maskDecision() {
+            return new MaskDecision(this::canView, canView(PRICE_VIEW_PERMISSION),
+                    KNOWN_SPECS.stream().filter(spec -> !canView(spec)).toList(),
+                    canView(FINANCE_READ_PERMISSION));
+        }
+
+        public PriceSensitiveContext.Scope bind() {
+            ToolPriceDecision previous = TOOL_PRICE.get();
+            PriceSensitiveContext.Scope prices = PriceSensitiveContext.scopedToolVisibility(this::canView);
+            TOOL_PRICE.set(this);
+            return () -> {
+                prices.close();
+                if (previous == null) TOOL_PRICE.remove(); else TOOL_PRICE.set(previous);
+            };
+        }
+    }
+
+    /** For a factory principal already admitted by the caller. Platform ids never identify a factory User. */
+    public ToolPriceDecision toolPriceDecision(AuthenticatedActor actor) {
+        if (actor != null && !actor.isPlatformAdmin() && actor.factoryId() != null && actor.role() != null) {
+            try {
+                var user = userRepository.findById(actor.id()).orElse(null);
+                if (user != null && Boolean.TRUE.equals(user.getIsActive()) && actor.factoryId().equals(user.getFactoryId())
+                        && actor.role().equalsIgnoreCase(user.getRoleCode())) {
+                    Set<String> grants = new java.util.HashSet<>();
+                    for (String spec : TOOL_PRICE_GRANTS) {
+                        if (visibility().canView(user, spec)) grants.add(spec);
+                    }
+                    return new ToolPriceDecision(actor, grants);
+                }
+            } catch (RuntimeException e) {
+                log.warn("Tool price visibility unavailable for userId={}, hiding amounts", actor.id());
+            }
+        }
+        return new ToolPriceDecision(null, Set.of());
+    }
+
+    private static ToolPriceDecision boundToolPrice(Long userId) {
+        ToolPriceDecision decision = TOOL_PRICE.get();
+        if (decision != null && (decision.actor() == null || java.util.Objects.equals(decision.actor().id(), userId))) {
+            return decision;
+        }
+        return null;
+    }
 
     private PriceVisibility visibility() {
         // 单测按字段注入 permissionService 构造本类时没有 PriceVisibility bean, 用同一个 permissionService 现建
@@ -514,6 +584,8 @@ public class PriceFieldResponseAdvice implements ResponseBodyAdvice<Object> {
         if (data == null) {
             return null;
         }
+        ToolPriceDecision bound = boundToolPrice(userId);
+        if (bound != null) return maskedView(data, bound.maskDecision());
         User user = null;
         if (userId != null) {
             try {
@@ -525,6 +597,10 @@ public class PriceFieldResponseAdvice implements ResponseBodyAdvice<Object> {
         }
         MaskDecision decision = user == null ? null
                 : decide(user, PRICE_VIEW_PERMISSION, PriceSensitive.PURCHASE);
+        return maskedView(data, decision);
+    }
+
+    private Object maskedView(Object data, MaskDecision decision) {
         if (decision != null && decision.seesEverything()) {
             return data;
         }
@@ -581,6 +657,8 @@ public class PriceFieldResponseAdvice implements ResponseBodyAdvice<Object> {
      * 与 REST 类型化响应同一个判定点 ({@link PriceVisibility})。用户为空 / 查不到 / 判定异常 ⇒ false。
      */
     public boolean showsSpec(Long userId, String spec) {
+        ToolPriceDecision bound = boundToolPrice(userId);
+        if (bound != null) return bound.canView(spec);
         if (userId == null) {
             return false;
         }
@@ -590,6 +668,47 @@ public class PriceFieldResponseAdvice implements ResponseBodyAdvice<Object> {
         } catch (Exception e) {
             log.warn("PriceFieldResponseAdvice.showsSpec failed for userId={} spec={}, hiding: {}", userId, spec, e.getMessage());
             return false;
+        }
+    }
+
+    /** Resolve the trusted actor once and memoize the Web permission check per annotation spec. */
+    public java.util.function.Predicate<String> toolPriceVisibility(Long userId) {
+        return toolPriceVisibility(userId, null);
+    }
+
+    public java.util.function.Predicate<String> toolPriceVisibility(Long userId, String toolName) {
+        ToolPriceDecision bound = boundToolPrice(userId);
+        if (bound != null) return bound::canView;
+        // Preserve the verified raw Skill/Router price fields after admission, using platform identity.
+        if (toolName != null && PLATFORM_RAW_PRICE_TOOLS.contains(toolName)
+                && !PriceSensitiveContext.hasOuterPriceScope()
+                && AuthenticatedActor.fromCurrentExecution()
+                        .filter(actor -> actor.hasFactoryBypass() && actor.id().equals(userId)).isPresent()) {
+            return PRICE_VIEW_PERMISSION::equals;
+        }
+        var visibility = org.springframework.util.function.SingletonSupplier.of(() -> loadToolPriceVisibility(userId));
+        return permission -> visibility.obtain().test(permission);
+    }
+
+    private java.util.function.Predicate<String> loadToolPriceVisibility(Long userId) {
+        AuthenticatedActor actor = AuthenticatedActor.fromCurrentExecution().orElse(null);
+        // Platform factory-view is masked on Web. Platform and factory user ids can collide.
+        if (userId == null || (actor != null && (actor.isPlatformAdmin() || !userId.equals(actor.id())))
+                || (actor == null && !userId.equals(com.cretas.aims.utils.SecurityUtils.currentUserId()))) {
+            return spec -> false;
+        }
+        try {
+            User user = userRepository.findById(userId).orElse(null);
+            if (user == null || user.getFactoryId() == null
+                    || (actor != null && !user.getFactoryId().equals(actor.factoryId()))) {
+                return spec -> false;
+            }
+            PriceVisibility checker = visibility();
+            Map<String, Boolean> decisions = new java.util.HashMap<>();
+            return spec -> decisions.computeIfAbsent(spec, permission -> checker.canView(user, permission));
+        } catch (Exception e) {
+            log.warn("Tool price visibility unavailable for userId={}, hiding amounts", userId);
+            return spec -> false;
         }
     }
 
@@ -748,6 +867,10 @@ public class PriceFieldResponseAdvice implements ResponseBodyAdvice<Object> {
                                    boolean canViewPrices,
                                    boolean canViewFinance) {
         if (obj == null) {
+            return;
+        }
+        if (obj instanceof com.cretas.aims.dto.ai.IntentExecuteResponse reply && reply.isToolReadPriceVerified()) {
+            // The shared tool reply check sealed the text and data together.
             return;
         }
         if (visited.containsKey(obj)) {

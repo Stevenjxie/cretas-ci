@@ -139,15 +139,23 @@ public abstract class AbstractTool implements ToolExecutor {
      */
     protected String buildSuccessResult(Object data) {
         try {
-            Map<String, Object> result = new HashMap<>();
-            result.put("success", true);
-            result.put("data", data);
-            return objectMapper.writeValueAsString(result);
+            return com.cretas.aims.security.ToolResultPriceMask.writeSuccess(objectMapper, getToolName(), data,
+                    toolPriceVisibility(com.cretas.aims.utils.SecurityUtils.currentUserId()));
         } catch (Exception e) {
             log.error("❌ 构建结果失败", e);
             // 脱敏处理：不暴露具体序列化错误
             return buildErrorResult("结果处理失败");
         }
+    }
+
+    protected final String buildSuccessResultForActor(Object data, Long actorId) {
+        try (var scope = com.cretas.aims.security.PriceSensitiveContext.scopedToolVisibility(toolPriceVisibility(actorId))) {
+            return buildSuccessResult(data);
+        }
+    }
+
+    private java.util.function.Predicate<String> toolPriceVisibility(Long actorId) {
+        return priceView == null ? null : priceView.toolPriceVisibility(actorId, getToolName());
     }
 
     /**
