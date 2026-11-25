@@ -187,7 +187,7 @@ async def test_prune_is_idempotent_and_noop_when_nothing_soft_deleted(pool):
     await prune_soft_deleted_fact_batches(pool, pool, "F006")
     snap = await _counts(pool, "F006")
     again = await prune_soft_deleted_fact_batches(pool, pool, "F006")
-    assert again == {"fact": 0, "agg": 0, "fact_hard_deleted": 0, "errors": []}
+    assert again == {"fact": 0, "agg": 0, "fact_hard_deleted": 0, "fact_trial": 0, "errors": []}
     assert await _counts(pool, "F006") == snap
 
 
@@ -346,7 +346,7 @@ async def test_hard_delete_prune_is_idempotent(pool):
     await materialize_factory_gold(pool, "F006")
     snap6, snap7 = await _counts(pool, "F006"), await _counts(pool, "F007")
     again = await prune_soft_deleted_fact_batches(pool, pool, "F006")
-    assert again == {"fact": 0, "agg": 0, "fact_hard_deleted": 0, "errors": []}
+    assert again == {"fact": 0, "agg": 0, "fact_hard_deleted": 0, "fact_trial": 0, "errors": []}
     assert await _counts(pool, "F006") == snap6 and await _counts(pool, "F007") == snap7
 
 
@@ -407,3 +407,131 @@ async def test_run_factory_etl_prunes_hard_deleted_and_reports(pool):
     assert stats.silver_pruned == 1 and stats.silver_pruned_hard_deleted == 1
     assert await _fact_pks(pool, "F006") == ["1"]
     await _assert_rollup_equals_fact_count(pool, "F006")
+
+
+# ── 源头改标试产（ETL-TRIAL-PRUNE-1125）──────────────────────────────────────
+
+async def _set_trial(pool, factory, pk, trial):
+    async with pool.acquire() as c:
+        await c.execute("UPDATE production_batches SET is_trial=$3 WHERE factory_id=$1 AND id=$2", factory, pk, trial)
+
+
+async def _seed_completed_src(pool, factory, pk, ptype, d, cost, trial=None):
+    """ETL 能读的完整源行（status COMPLETED、带 end_time / 成本）。"""
+    async with pool.acquire() as c:
+        await c.execute(
+            """INSERT INTO production_batches (id, factory_id, status, product_type_id, end_time, total_cost, is_trial)
+               VALUES ($1,$2,'COMPLETED',$3,$4,$5,$6)""",
+            pk, factory, ptype, datetime(d.year, d.month, d.day, 10, 0), cost, trial)
+
+
+async def _rollup_cost_and_count(pool, factory, d):
+    async with pool.acquire() as c:
+        async with c.transaction():
+            await c.execute("SELECT set_config('app.factory_id', $1, false)", factory)
+            r = await c.fetchrow(
+                "SELECT batch_count, total_cost FROM agg_factory_batch_daily "
+                "WHERE factory_id=$1 AND stat_date=$2 AND product_type_id IS NULL", factory, d)
+    return None if r is None else (r["batch_count"], float(r["total_cost"]))
+
+
+async def test_batch_relabelled_trial_is_pruned_and_summary_drops_only_that_batch(pool):
+    """同日两个正式批次，其中 1 个事后标试产：fact 删、汇总只减该批、同产品行重算；别厂同 id 不动；NULL 不动。"""
+    await _seed_completed_src(pool, "F006", 1, "P_A", D1, 100, trial=None)    # NULL 不动
+    await _seed_completed_src(pool, "F006", 2, "P_A", D1, 40, trial=False)    # 将被标试产
+    await _seed_completed_src(pool, "F006", 3, "P_B", D1, 10, trial=False)    # 将被标试产，P_B 当日只此一批
+    await _seed_completed_src(pool, "F007", 2, "P_A", D1, 7, trial=True)      # 他厂同 id，本来就是试产 -> F007 不会有 fact
+    first = await run_factory_etl(pool, pool, "F006")
+    await run_factory_etl(pool, pool, "F007")
+    assert first.errors == [] and first.silver_upserted == 3
+    assert await _rollup_cost_and_count(pool, "F006", D1) == (3, 150.0)
+    # 他厂同 id 阴性对照: F007 里 2 是试产没进 fact，这里手工放一行 F007 的 fact(2) 看 F006 的试产标记会不会连坐 F007
+    await _seed_fact(pool, "F007", 2, "P_A", D1, 7)
+    before7 = await _counts(pool, "F007")
+
+    await _set_trial(pool, "F006", 2, True)
+    await _set_trial(pool, "F006", 3, True)
+    again = await run_factory_etl(pool, pool, "F006")
+    assert again.errors == []
+    assert again.silver_pruned == 2 and again.silver_pruned_trial == 2
+    assert await _fact_pks(pool, "F006") == ["1"]
+    _, _, keys = await _counts(pool, "F006")
+    assert [k for k in keys if k[1] == "P_B"] == [], "P_B 当日只有试产批次，产品 agg 行要删"
+    assert (D1, "P_A", 1) in keys, "P_A 仍有正式批次 1，agg 行重算为 1"
+    assert await _rollup_cost_and_count(pool, "F006", D1) == (1, 100.0), "全产品日汇总只减试产的两批"
+    assert await _counts(pool, "F007") == before7, "F007 的 fact(2) 不能被 F006 的试产标记连坐"
+    await _assert_rollup_equals_fact_count(pool, "F006")
+
+
+async def test_trial_batch_alone_on_its_day_removes_the_rollup_row(pool):
+    await _seed_completed_src(pool, "F006", 1, "P_A", D2, 55, trial=False)
+    await run_factory_etl(pool, pool, "F006")
+    assert await _rollup_cost_and_count(pool, "F006", D2) == (1, 55.0)
+    await _set_trial(pool, "F006", 1, True)
+    stats = await run_factory_etl(pool, pool, "F006")
+    assert stats.silver_pruned_trial == 1
+    assert await _rollup_cost_and_count(pool, "F006", D2) is None
+    assert await _fact_pks(pool, "F006") == []
+
+
+async def test_relabelled_back_to_formal_comes_back_on_next_upsert(pool):
+    await _seed_completed_src(pool, "F006", 1, "P_A", D1, 100, trial=False)
+    await _seed_completed_src(pool, "F006", 2, "P_A", D1, 40, trial=False)
+    await run_factory_etl(pool, pool, "F006")
+    await _set_trial(pool, "F006", 2, True)
+    await run_factory_etl(pool, pool, "F006")
+    assert await _fact_pks(pool, "F006") == ["1"]
+    assert await _rollup_cost_and_count(pool, "F006", D1) == (1, 100.0)
+    await _set_trial(pool, "F006", 2, False)
+    back = await run_factory_etl(pool, pool, "F006")
+    assert back.silver_pruned == 0 and back.errors == []
+    assert await _fact_pks(pool, "F006") == ["1", "2"]
+    assert await _rollup_cost_and_count(pool, "F006", D1) == (2, 140.0), "改回正式后汇总恢复"
+    await _assert_rollup_equals_fact_count(pool, "F006")
+
+
+async def test_null_is_trial_is_never_pruned(pool):
+    await _seed_completed_src(pool, "F006", 1, "P_A", D1, 100, trial=None)
+    await run_factory_etl(pool, pool, "F006")
+    stats = await prune_soft_deleted_fact_batches(pool, pool, "F006")
+    assert stats["fact"] == 0 and stats["fact_trial"] == 0
+    assert await _fact_pks(pool, "F006") == ["1"]
+
+
+async def test_trial_prune_with_unreadable_source_deletes_nothing(pool):
+    await _seed_completed_src(pool, "F006", 1, "P_A", D1, 100, trial=False)
+    await run_factory_etl(pool, pool, "F006")
+    await _set_trial(pool, "F006", 1, True)
+    before = await _counts(pool, "F006")
+    sup = await asyncpg.connect(_with_db(DSN, await _dbname(pool)))
+    try:
+        await sup.execute("REVOKE SELECT ON production_batches FROM " + ROLE)
+        with pytest.raises(asyncpg.PostgresError):
+            await prune_soft_deleted_fact_batches(pool, pool, "F006")
+    finally:
+        await sup.execute("GRANT SELECT ON production_batches TO " + ROLE)
+        await sup.close()
+    assert await _counts(pool, "F006") == before
+
+
+async def test_lsmdemo_trial_batch_pruned_but_hard_residue_kept(pool):
+    await _seed_completed_src(pool, "LSMDEMO", 1, "P_A", D1, 100, trial=False)
+    await _seed_completed_src(pool, "LSMDEMO", 2, "P_A", D1, 40, trial=False)
+    await run_factory_etl(pool, pool, "LSMDEMO")
+    await _seed_fact(pool, "LSMDEMO", 9, "P_HARD", D1)  # 源头无
+    await _set_trial(pool, "LSMDEMO", 2, True)
+    stats = await prune_soft_deleted_fact_batches(pool, pool, "LSMDEMO")
+    assert stats["fact_trial"] == 1 and stats["fact_hard_deleted"] == 0
+    assert await _fact_pks(pool, "LSMDEMO") == ["1", "9"]
+
+
+async def test_upsert_itself_skips_trial_batches_so_prune_is_not_the_only_guard(pool):
+    """抽取口径 is_trial IS NOT TRUE 单独守住：只跑 upsert（不跑 prune），试产批次不进 fact；改回正式后下一轮 upsert 带回来。"""
+    from smartbi.gold.factory_production_etl import sync_fact_production_batch
+    await _seed_completed_src(pool, "F006", 1, "P_A", D1, 100, trial=False)
+    await _seed_completed_src(pool, "F006", 2, "P_A", D1, 40, trial=True)
+    assert await sync_fact_production_batch(pool, pool, "F006") == 1
+    assert await _fact_pks(pool, "F006") == ["1"]
+    await _set_trial(pool, "F006", 2, False)
+    assert await sync_fact_production_batch(pool, pool, "F006") == 2
+    assert await _fact_pks(pool, "F006") == ["1", "2"]

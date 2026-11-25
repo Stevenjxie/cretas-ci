@@ -68,6 +68,7 @@ class FactoryEtlStats:
     silver_pruned: int = 0
     silver_pruned_hard_deleted: int = 0  # silver_pruned 中源头已硬删（本厂源表无此 id）的部分
     gold_pruned: int = 0
+    silver_pruned_trial: int = 0  # silver_pruned 中源头已改标试产（is_trial IS TRUE）的部分
     gold_product_rows: int = 0
     gold_daily_rollup_rows: int = 0
     errors: List[str] = field(default_factory=list)
@@ -303,6 +304,9 @@ async def _prune_facts_and_product_agg(
 
     每个 fact 行的源头批次判为三态之一（宁可少删，不误删）：
     - 存在：本厂源表里有这个 id 且 deleted_at 为空 → 不动（状态变了但没删的批次也不动）；
+      例外：源头明确陈述 is_trial IS TRUE（批次后来被标成试产，抽取口径 is_trial IS NOT TRUE
+      已排除它，实时口径 synthesis_production 同样排除）→ 与软删同样处理，stats["fact_trial"] 计数，
+      LSMDEMO 同样适用；is_trial 为 NULL / false 不动；改回正式后下一轮 upsert 会把它带回来；
     - 确认已删：本厂源表里有这个 id 且 deleted_at 非空（软删），或本厂源表里没有这个 id（硬删）；
     - 不知道：源头查询失败（异常上抛，由编排器记入 errors，0 删除），或源头对本厂 fact 的
       全部 id 一条都没报回来（库连错 / 源表被清空 / 权限看不到 都长这样）→ 硬删一律跳过并记
@@ -315,7 +319,7 @@ async def _prune_facts_and_product_agg(
       不碰。仍有活 fact 行的 (日期, 产品) / 日期交给随后的 materialize_factory_gold 重算。
       软删与硬删走同一条删除 + 同一套重算，不另写一份。
     """
-    stats: Dict[str, Any] = {"fact": 0, "agg": 0, "fact_hard_deleted": 0, "errors": []}
+    stats: Dict[str, Any] = {"fact": 0, "agg": 0, "fact_hard_deleted": 0, "fact_trial": 0, "errors": []}
 
     async with smartbi_pool.acquire() as dst:
         async with dst.transaction():
@@ -332,7 +336,8 @@ async def _prune_facts_and_product_agg(
     async with cretas_pool.acquire() as src:
         present_rows = await src.fetch(
             """
-            SELECT id::text AS id, (deleted_at IS NOT NULL) AS soft_deleted
+            SELECT id::text AS id, (deleted_at IS NOT NULL) AS soft_deleted,
+                   (is_trial IS TRUE) AS is_trial
             FROM production_batches
             WHERE factory_id = $1::varchar
               AND id::text = ANY($2::text[])
@@ -341,6 +346,9 @@ async def _prune_facts_and_product_agg(
         )
     present = {r["id"]: bool(r["soft_deleted"]) for r in present_rows}
     soft_pks = [pk for pk, soft in present.items() if soft]
+    # 试产：源头明确陈述 is_trial IS TRUE 且未删。NULL / false 不算（is_trial IS TRUE 已把 NULL 折成 false）。
+    # LSMDEMO 也照软删处理（不走硬删排除）。已软删的批次不重复计入试产。
+    trial_pks = [str(r["id"]) for r in present_rows if r["is_trial"] and not r["soft_deleted"]]
 
     hard_pks: List[str] = []
     missing = [pk for pk in source_pks if pk not in present]
@@ -359,7 +367,7 @@ async def _prune_facts_and_product_agg(
         else:
             hard_pks = missing
 
-    gone_pks = soft_pks + hard_pks
+    gone_pks = soft_pks + trial_pks + hard_pks
     if not gone_pks:
         return stats
 
@@ -378,6 +386,8 @@ async def _prune_facts_and_product_agg(
             stats["fact"] = len(deleted)
             hard_set = set(hard_pks)
             stats["fact_hard_deleted"] = sum(1 for r in deleted if r["source_pk"] in hard_set)
+            trial_set = set(trial_pks)
+            stats["fact_trial"] = sum(1 for r in deleted if r["source_pk"] in trial_set)
 
             dated = [(r["stat_date"], r["product_type_id"]) for r in deleted if r["stat_date"] is not None]
             pair_dates = [d for d, p in dated if p is not None]
@@ -776,6 +786,7 @@ async def run_factory_etl(
         stats.silver_pruned = pruned["fact"]
         stats.silver_pruned_hard_deleted = pruned.get("fact_hard_deleted", 0)
         stats.gold_pruned = pruned["agg"]
+        stats.silver_pruned_trial = pruned.get("fact_trial", 0)
         # 三态里的「不知道」：硬删判定被跳过，要报出来（不挡 Gold）
         stats.errors.extend(f"prune: {e}" for e in pruned.get("errors", []))
     except Exception as exc:

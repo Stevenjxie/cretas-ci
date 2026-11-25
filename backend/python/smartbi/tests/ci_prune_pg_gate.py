@@ -12,7 +12,7 @@ import sys
 
 import pytest
 
-EXPECTED = 14
+EXPECTED = 21
 
 
 class _Count:
