@@ -244,6 +244,22 @@ async def test_live_general_chat_grant_revoke_and_project_input(entry, monkeypat
         seen.append(data)
         return {"summary": "本期销售额 78123 元。", "method": "rules", "insights": []}
 
+    planner_prompts, decisions, plan = [], [], {}
+
+    async def planner(_self, prompt, *_args, **_kwargs):
+        if '"candidates"' in prompt:
+            # Restricted callers never publish a plan directly: the decision model confirms
+            # the single server-computed candidate.
+            decisions.append(prompt)
+            return json.dumps({"decision": "match", "selections": []})
+        planner_prompts.append(prompt)
+        return json.dumps({**plan["now"], "publish": "exact"})
+
+    plan["now"] = {"intent": "compute", "metrics": [{"name": "产量", "func": "sum", "col": "产量"}]}
+    amount_plan = {"intent": "compute", "metrics": [{"name": "销售额", "func": "sum", "col": "销售额"}]}
+    if source == "upload":
+        # An upload answer is rendered by the server from a plan; only the planner is a model call.
+        monkeypatch.setattr(chat.InsightGenerator, "_call_llm", planner)
     monkeypatch.setattr(chat.InsightGenerator, "generate_text_analysis", restricted_model)
     monkeypatch.setattr(chat.InsightGenerator, "generate_insights", permitted_model)
     monkeypatch.setattr(chat, "text_with_finish_reason", completed)
@@ -263,27 +279,90 @@ async def test_live_general_chat_grant_revoke_and_project_input(entry, monkeypat
                 assert "u.factory_id = $2" in sql and (upload, factory) == (77, FACTORY)
                 return [{"row_data": json.dumps(row, ensure_ascii=False)} for row in rows]
 
-            yield SimpleNamespace(fetchrow=fetchrow, fetch=fetch)
+            async def fetchval(sql, upload, *_args):
+                assert "COUNT(*)" in sql and upload == 77
+                return len(rows)
+
+            yield SimpleNamespace(fetchrow=fetchrow, fetch=fetch, fetchval=fetchval)
 
         monkeypatch.setattr("smartbi.config.get_pg_pool", AsyncMock(return_value=SimpleNamespace(acquire=acquire)))
     path = "/api/chat/general-analysis"
     auth = headers(role="viewer")
     hidden = (await client.post(path, json=body, headers=auth)).json()
-    assert hidden["answer"].startswith("甲的产量为73件") and not hidden["cacheHit"]
-    assert "73" in seen[0] and all(str(value) not in seen[0] for value in (78123, 54321, 72489, 71234, "99.9", "98.8"))
+    leaked = (78123, 54321, 72489, 71234, "99.9", "98.8")
+    if source == "body":
+        assert hidden["answer"].startswith("甲的产量为73件") and not hidden["cacheHit"]
+        assert "73" in seen[0] and all(str(value) not in seen[0] for value in leaked)
+    else:
+        assert "73" in hidden["answer"] and not hidden["cacheHit"]
+        assert all(str(value) not in hidden["answer"] for value in leaked)
+        assert all(str(value) not in prompt for value in leaked for prompt in (*planner_prompts, *decisions))
+
+    if source == "upload":
+        # New contract (round 9): a restricted caller's upload answer is rebuilt from the projected rows on
+        # every request and is never written to or read from the cache (no hot entry exists to replay after a
+        # grant change). The old assertion (second restricted call is a cache hit) is replaced by its
+        # stronger opposite, checked on both routes and with a token-less response.
+        for route in (path, path + "-stream"):
+            for _ in range(2):
+                response = await client.post(route, json=body, headers=auth)
+                reply = response.json() if route == path else dict(_events(response))["done"]
+                assert reply["answer"] == hidden["answer"] and not reply["cacheHit"] and not reply.get("cacheToken")
+    if source == "upload":
+        # The overview of a restricted caller is built from the projected rows only: its
+        # totals/ranges cover the output column and none of the amount columns.
+        plan["now"] = {"intent": "overview"}
+        overview = (await client.post(path, json=body, headers=auth)).json()
+        assert "产量：合计 73" in overview["answer"] and "共 1 行" in overview["answer"]
+        assert all(str(value) not in json.dumps(overview, ensure_ascii=False) for value in leaked)
+        assert not any(name in overview["answer"] for name in ("销售额", "材料成本", "未识别数值"))
+        # Negative control: while the grant is absent an amount question is refused and shows no amount.
+        plan["now"] = amount_plan
+        refused = (await client.post(path, json=body, headers=auth)).json()
+        assert all(str(value) not in json.dumps(refused, ensure_ascii=False) for value in leaked)
+        assert "78" not in refused["answer"] and "73" not in refused["answer"]
+        plan["now"] = {"intent": "compute", "metrics": [{"name": "产量", "func": "sum", "col": "产量"}]}
 
     policy.allowed = True
+    if source == "upload":
+        plan["now"] = amount_plan
     visible = (await client.post(path, json=body, headers=auth)).json()
-    assert "78123 元" in visible["answer"]
-    assert seen[1][0]["销售额"] == 78123
+    if source == "body":
+        assert "78123 元" in visible["answer"]
+        assert seen[1][0]["销售额"] == 78123
+    else:
+        assert "78,123.00" in visible["answer"] or "78123" in visible["answer"]
+        assert all(str(value) not in visible["answer"] for value in (54321, 72489, 71234))
+        # Permitted caller: the bound answer is cached (hot), the vote invalidates it, the next ask recomputes.
+        cold = dict(_events(await client.post(path + "-stream", json=body, headers=auth)))["done"]
+        warm = dict(_events(await client.post(path + "-stream", json=body, headers=auth)))["done"]
+        assert cold["answer"] == warm["answer"] and warm["cacheHit"] and warm.get("cacheToken")
+        vote = await client.post("/api/smartbi/analysis-feedback", headers=auth, json={"cache_token": warm["cacheToken"]})
+        assert vote.json() == {"success": True, "data": {"invalidated": True}}
+        after = dict(_events(await client.post(path + "-stream", json=body, headers=auth)))["done"]
+        assert not after["cacheHit"] and after["answer"] == warm["answer"]
     policy.allowed = False
+    if source == "upload":
+        plan["now"] = {"intent": "compute", "metrics": [{"name": "产量", "func": "sum", "col": "产量"}]}
     response = await client.post(path + "-stream", json=body, headers=auth)
     done = dict(_events(response))["done"]
-    assert done["answer"] == hidden["answer"] and done["cacheHit"]
+    assert done["answer"] == hidden["answer"]
     assert all(str(value) not in response.text for value in (78123, 54321, 72489, 71234))
-    assert len(seen) == 2 and rows[0]["销售额"] == 78123
-    vote = await client.post("/api/smartbi/analysis-feedback", headers=auth, json={"cache_token": done["cacheToken"]})
-    assert vote.json() == {"success": True, "data": {"invalidated": True}}
+    assert rows[0]["销售额"] == 78123
+    if source == "body":
+        assert done["cacheHit"] and len(seen) == 2
+        vote = await client.post("/api/smartbi/analysis-feedback", headers=auth,
+                                 json={"cache_token": done["cacheToken"]})
+        assert vote.json() == {"success": True, "data": {"invalidated": True}}
+    else:
+        # A restricted upload answer is recomputed from the projected rows on every request
+        # (nothing cached, so nothing financial can be replayed after revocation); the cache
+        # replay variant is test_upload_answer_blocks_cannot_replay_financial_results_after_revocation.
+        assert not done["cacheHit"] and not done.get("cacheToken")
+        # Negative control after revocation: asking for the amount again is still refused.
+        plan["now"] = amount_plan
+        again = await client.post(path + "-stream", json=body, headers=auth)
+        assert all(str(value) not in again.text for value in (78123, 54321, 72489, 71234))
 
 
 async def test_live_general_chat_rejects_generated_number_in_all_sse_frames(entry, monkeypatch):

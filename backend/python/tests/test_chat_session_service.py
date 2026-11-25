@@ -625,17 +625,51 @@ async def _reset(pool, *tenants):
             )
 
 
+async def _post_session_facts(monkeypatch, query, request, *, quantity=120, provider_incomplete=False):
+    from decimal import Decimal
+
+    from smartbi.api import chat
+    from tests.test_upload_ask_stream_delivery import ROWS, post
+
+    rows = [{**row, "产量kg": quantity if row["产品ID"] == "A01" else row["产量kg"]} for row in ROWS]
+    # Human-authored plan. All attempts perform the same operation, even when
+    # the upload was refreshed between attempts.
+    plan = {"intent": "compute", "metrics": [{"func": "sum", "col": "产量kg"}],
+            "filters": [{"col": "日期", "op": "==", "value": "2026-08-08"}]}
+    selected = []
+
+    async def choose(_generator, prompt, _system):
+        selected.append(json.loads(prompt))
+        [candidate] = selected[-1]["candidates"]
+        assert candidate["numerator"][0]["filters"] == [["日期", "==", "2026-08-08"]]
+        if provider_incomplete:
+            return ""
+        return json.dumps({"decision": "match", "selections": [{"id": candidate["id"]}]})
+
+    monkeypatch.setattr(chat, "_select_upload_facts", choose)
+    events, done, narrative, calls = await post(
+        monkeypatch, query, "88442211 kg", "zh-CN", rows=rows, plans=[plan], request_options=request,
+    )
+    assert not narrative and len(calls) == len(selected) == 1
+    assert "".join(text for event, text in events if event == "chunk") == done["answer"]
+    assert "88442211" not in str(events)
+    if provider_incomplete:
+        assert done.get("incompleteReason") == "provider_incomplete"
+        assert not any(char.isdecimal() for char in done["answer"])
+    else:
+        expected = sum(Decimal(str(row["产量kg"])) for row in rows)
+        assert not done.get("incompleteReason") and done["source"] == "upload_bound_facts"
+        assert f"{expected:,.2f} kg" in done["answer"] and "日期 == 2026-08-08" in done["answer"]
+    return done, selected[0]
+
+
 async def test_retry_at_real_ask_entry_uses_model_again_and_records_turn_once(pool, monkeypatch):
     import asyncio
-    from smartbi.services.chat_session_service import coerce_turns_history
-    from tests.test_upload_ask_stream_delivery import post
     from tests.test_weimei_retest_r4 import FACTORY
 
     session_id, turn_id = str(uuid.uuid4()), str(uuid.uuid4())
     request = {"session_id": session_id, "turn_id": turn_id}
     question = "请概述源表记录。"
-    first = "第一轮没有结束。"
-    second = "源表记录可以核对。"
     original_init = ChatSessionService.__init__
     original_upsert = ChatSessionService.upsert
     history_writes = asyncio.Queue()
@@ -646,44 +680,43 @@ async def test_retry_at_real_ask_entry_uses_model_again_and_records_turn_once(po
 
     monkeypatch.setattr(ChatSessionService, "__init__", lambda self, _: original_init(self, pool))
     monkeypatch.setattr(ChatSessionService, "upsert", observed_upsert)
-    _, incomplete, prompts, _ = await post(monkeypatch, question, first, "zh-CN", complete=False,
-                                            request_options=request)
-    assert incomplete["incompleteReason"] == "provider_incomplete" and len(prompts) == 1
+    incomplete, _ = await _post_session_facts(monkeypatch, question, request, provider_incomplete=True)
+    assert incomplete["incompleteReason"] == "provider_incomplete" and await ChatSessionService(pool).lookup(
+        session_id, FACTORY, user_id=42,
+    ) is None
     assert history_writes.empty()
 
-    _, retry, prompts, _ = await post(monkeypatch, question, second, "zh-CN", request_options=request)
-    assert retry["answer"] == second and len(prompts) == 1 and first not in prompts[0]
+    retry, selection = await _post_session_facts(monkeypatch, question, request)
+    assert "284.16 kg" in retry["answer"] and selection["previous_question"] is None
+    assert incomplete["answer"] not in json.dumps(selection, ensure_ascii=False)
     written = await asyncio.wait_for(history_writes.get(), 5)
     assert written["turn_id"] == turn_id
     svc = ChatSessionService(pool)
     stored = await svc.lookup(session_id, FACTORY, user_id=written["user_id"])
-    assert stored["turn_count"] == 1 and stored["parent_answer_summary"] == second
+    assert stored["turn_count"] == 1 and stored["parent_answer_summary"] == retry["answer"]
     assert [entry["turn_id"] for entry in coerce_turns_history(stored["turns_history"])] == [turn_id]
 
     # A client can lose the final frame even after the original turn was persisted.
     # A further provider call is valid, but that same turn cannot be appended again.
-    _, replay, prompts, _ = await post(monkeypatch, question, "源表保留生产记录。", "zh-CN", request_options=request)
-    assert replay["answer"] == "源表保留生产记录。" and len(prompts) == 1 and second not in prompts[0]
+    replay, selection = await _post_session_facts(monkeypatch, question, request, quantity=125)
+    assert "289.16 kg" in replay["answer"] and selection["previous_question"] is None
+    assert retry["answer"] not in json.dumps(selection, ensure_ascii=False)
     await asyncio.wait_for(history_writes.get(), 5)
     updated = await svc.lookup(session_id, FACTORY, user_id=written["user_id"])
     assert updated["turn_count"] == 1 and updated["parent_answer_summary"] == replay["answer"]
     assert [entry["a_summary"] for entry in coerce_turns_history(updated["turns_history"])] == [replay["answer"]]
 
-    _, failed, _, _ = await post(monkeypatch, question, first, "zh-CN", complete=False, request_options=request)
+    failed, _ = await _post_session_facts(monkeypatch, question, request, provider_incomplete=True)
     assert failed["incompleteReason"] == "provider_incomplete" and history_writes.empty()
     assert await svc.lookup(session_id, FACTORY, user_id=written["user_id"]) == updated
 
 
 async def test_followup_after_missing_done_and_successful_retry(pool, monkeypatch):
     import asyncio
-    from smartbi.services.chat_session_service import coerce_turns_history
-    from tests.test_upload_ask_stream_delivery import post
     from tests.test_weimei_retest_r4 import FACTORY
 
     session_id, turn_id = str(uuid.uuid4()), str(uuid.uuid4())
     question = "请概述源表记录。"
-    old = "原发送的答复只在服务器生成，浏览器未收到。"
-    visible = "这是浏览器在重试后实际看到的答复。"
     opts = {"session_id": session_id, "turn_id": turn_id}
     commits = asyncio.Queue()
     init, upsert = ChatSessionService.__init__, ChatSessionService.upsert
@@ -694,27 +727,30 @@ async def test_followup_after_missing_done_and_successful_retry(pool, monkeypatc
 
     monkeypatch.setattr(ChatSessionService, "__init__", lambda self, _: init(self, pool))
     monkeypatch.setattr(ChatSessionService, "upsert", observe)
-    _, original, prompts, _ = await post(monkeypatch, question, old, "zh-CN", request_options=opts)
+    original, selection = await _post_session_facts(monkeypatch, question, opts)
     user_id = await asyncio.wait_for(commits.get(), 5)
-    assert original["answer"] == old and len(prompts) == 1
+    assert "284.16 kg" in original["answer"] and selection["previous_question"] is None
 
-    _, retry, prompts, _ = await post(monkeypatch, question, visible, "zh-CN", request_options=opts)
+    retry, selection = await _post_session_facts(monkeypatch, question, opts, quantity=125)
+    visible = retry["answer"]
     assert commits.get_nowait() == user_id  # done is sent after this write has completed
-    assert retry["answer"] == visible and len(prompts) == 1 and old not in prompts[0]
+    assert "289.16 kg" in visible and selection["previous_question"] is None
+    assert original["answer"] not in json.dumps(selection, ensure_ascii=False)
     stored = await ChatSessionService(pool).lookup(session_id, FACTORY, user_id=user_id)
     assert stored["turn_count"] == 1 and stored["parent_answer_summary"] == visible
     assert [(turn["turn_id"], turn["a_summary"]) for turn in coerce_turns_history(stored["turns_history"])] == [
         (turn_id, visible)
     ]
 
-    _, followup, prompts, _ = await post(
-        monkeypatch, "请继续核对生产记录。", "记录已经复核。", "zh-CN", request_options={
+    followup, selection = await _post_session_facts(
+        monkeypatch, "请继续核对生产记录。", {
             "session_id": session_id, "turn_id": str(uuid.uuid4()),
             "context": {"history": [{"role": "user", "content": question}, {"role": "assistant", "content": visible}]},
-        },
+        }, quantity=125,
     )
-    await asyncio.wait_for(commits.get(), 5)
-    assert followup["success"] and len(prompts) == 1 and visible in prompts[0] and old not in prompts[0]
+    assert await asyncio.wait_for(commits.get(), 5) == user_id
+    assert followup["success"] and selection["previous_question"] == question
+    assert all(value not in json.dumps(selection, ensure_ascii=False) for value in (visible, original["answer"]))
 
 
 async def test_late_writeback_cannot_replace_a_newer_success(pool):

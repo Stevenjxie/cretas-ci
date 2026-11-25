@@ -285,19 +285,26 @@ async def test_direct_cache_hit_reuses_verified_blocks(monkeypatch, source_rows)
     assert all(first[key] == second[key] for key in ("answer", "charts", "blocks"))
 
 
-@pytest.mark.parametrize("locale,summary,observation", [
-    ("zh-CN", "产量共50条，最高164.16kg。", "表中有生产记录。"),
-    ("en-US", "Production: 50 records, highest 164.16 kg.", "The source contains production records."),
-    ("it-IT", "Produzione: 50 rilevazioni, massimo 164,16 kg.", "La fonte contiene i dati di produzione."),
+@pytest.mark.parametrize("locale,summary", [
+    ("zh-CN", "产量共50条，最高164.16kg。"),
+    ("en-US", "Production: 50 records, highest 164.16 kg."),
+    ("it-IT", "Produzione: 50 rilevazioni, massimo 164,16 kg."),
 ])
-async def test_truncated_detail_chart_and_its_summary_are_not_served(monkeypatch, source_rows, locale, summary, observation):
+async def test_truncated_detail_chart_and_its_summary_are_not_served(monkeypatch, source_rows, locale, summary):
+    # A summary of the first 50 rows (50 records, highest 164.16) is never shown: the
+    # server-rendered overview covers every source row and draws no detail chart.
     question = {"zh-CN": "请概述源表记录。", "en-US": "Describe the source records.",
                 "it-IT": "Descrivi i dati della fonte."}[locale]
+    full_max = max(Decimal(str(row["产量"])) for row in source_rows)
+    assert len(source_rows) > 50 and full_max != Decimal("164.16")
     cache = MemoryCache()
-    for expected_cache in (False, True):
+    for expected_hit in (False, True):
         events, done, prompts, _ = await post(
-            monkeypatch, question, source_rows, locale=locale, cache=cache, answer=observation + " " + summary,
+            monkeypatch, question, source_rows, locale=locale, cache=cache, answer="MODEL " + summary,
+            plans=[{"intent": "overview"}],
         )
         assert_complete(events, done)
-        assert bool(prompts) != expected_cache
-        assert done["answer"].strip() == observation and not done["charts"]
+        assert bool(done.get("cacheHit")) is expected_hit and done.get("operation") == "overview"
+        assert not prompts and "MODEL" not in done["answer"] and summary not in done["answer"]
+        assert str(len(source_rows)) in done["answer"] and number(full_max, locale) in done["answer"]
+        assert "164" not in done["answer"] and not done["charts"]

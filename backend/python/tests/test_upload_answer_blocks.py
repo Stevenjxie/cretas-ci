@@ -32,7 +32,9 @@ async def test_blocks_for_fixture_answers(monkeypatch, source_rows, case):
     first, *rest = wire["items"]
     if qid == "Q5":
         assert plans and not rest and first["kind"] == "fields"
-        assert done["answer"] == case["recordedBody"]
+        # The refusal text is rendered by the server (not the recorded model prose); it names
+        # the missing field, substitutes no other field's number, and draws no chart.
+        assert not prompts and not done["charts"] and missing in done["answer"]
         assert missing in wire["conclusion"]["text"]
         assert first["fields"] == list(source_rows[0])
         assert len(first["followUps"]) == 2
@@ -231,7 +233,8 @@ GROUP_LABELS = [
     ("uuid", "fedcba98-7654-4321-8000-123456789012"),
 ]
 TOTAL_FIELDS = [
-    ("amount-header", "金额（万元）", {}, "金额（万元）合计：53.00 元"),
+    # The header declares 万元, so 21 + 32 is 53.00 万元 (main printed the wrong unit "元").
+    ("amount-header", "金额（万元）", {}, "金额（万元）合计：53.00 万元"),
     ("amount-unit", "产量", {"单位": "万元"}, "产量合计：53.00 万元"),
     ("multiline-header", "产量\n(kg)", {}, "产量合计：53.00 kg"),
 ]
@@ -318,11 +321,103 @@ async def test_blocks_cache_version_and_legacy_text_fallback(monkeypatch, source
     assert changed["blocks"]["schema"] == 2 and not changed["cacheHit"]
     assert changed["cacheToken"] != first["cacheToken"]
 
+    # An overview is rendered from the rows by the server: no model text, no blocks, and a
+    # repeated request returns the same text (a prose-era cache entry cannot be read, the
+    # key carries the result schema).
     explain = "请概述源表记录。"
-    events, plain, prompts, _ = await post(monkeypatch, explain, source_rows, cache=cache, answer="表中有生产记录。")
+    events, plain, prompts, _ = await post(monkeypatch, explain, source_rows, cache=cache,
+                                           answer="不会使用这段正文。", plans=[{"intent": "overview"}])
     assert_complete(events, plain)
-    assert prompts and "blocks" not in plain
-    events, legacy_hit, prompts, _ = await post(monkeypatch, explain, source_rows, cache=cache, answer="不会使用这段正文。")
-    assert_complete(events, legacy_hit)
-    assert not prompts and legacy_hit["cacheHit"]
-    assert legacy_hit["answer"] == plain["answer"] and "blocks" not in legacy_hit
+    assert not prompts and "blocks" not in plain and "不会使用这段正文" not in plain["answer"]
+    events, again, prompts, _ = await post(monkeypatch, explain, source_rows, cache=cache,
+                                           answer="不会使用这段正文。", plans=[{"intent": "overview"}])
+    assert_complete(events, again)
+    assert not prompts and again["answer"] == plain["answer"] and "blocks" not in again
+    # The repeat is a real cache hit that still says it is an overview (cold and hot responses agree).
+    assert not plain["cacheHit"] and again["cacheHit"]
+    assert plain["operation"] == again["operation"] == "overview"
+    assert again["cacheToken"] == plain["cacheToken"]
+
+
+async def test_planned_computed_answer_publishes_the_outcome_blocks(monkeypatch, source_rows):
+    # main attaches the outcome's blocks to every computed answer; a planned (non-direct)
+    # answer must too, and a refusal must never carry the outcome's blocks.
+    from smartbi.services import row_level_qa
+
+    marker = {"schema": 1, "conclusion": {"text": "MARKER", "emphasis": []}, "items": []}
+    original = row_level_qa.answer_row_level
+
+    async def with_blocks(*args, **kwargs):
+        outcome = await original(*args, **kwargs)
+        outcome.blocks = marker
+        return outcome
+
+    monkeypatch.setattr(row_level_qa, "answer_row_level", with_blocks)
+    question = "产量最高的一条记录是什么？"
+    plan = {"intent": "compute", "publish": "exact", "columns": ["日期", "产品ID", "产量"], "sort_by": "产量",
+            "descending": True, "limit": 1}
+    events, done, prompts, _ = await post(monkeypatch, question, source_rows, plans=[plan], answer="MODEL-PROSE")
+    assert_complete(events, done)
+    assert not prompts and done["blocks"] == marker and done["source"] == "upload_bound_facts"
+    top = max(source_rows, key=lambda row: row["产量"])
+    assert f"产量: {top['产量']}" in done["answer"] and top["日期"] in done["answer"]
+
+    events, refused, _, _ = await post(monkeypatch, question, source_rows,
+                                       plans=[{"intent": "none"}], answer="MODEL-PROSE")
+    assert "blocks" not in refused and marker["conclusion"]["text"] not in json.dumps(refused, ensure_ascii=False)
+
+
+@pytest.mark.parametrize("old_version", ["deterministic-v5"])
+async def test_main_format_deterministic_record_is_never_replayed(monkeypatch, source_rows, old_version):
+    """main wrote answers like '53.00 元' (10000x off) under deterministic-v5; they must not hit."""
+    cache = MemoryCache()
+    question = "「产量」合计多少？"
+    current_result_key = answer_blocks.result_key
+
+    def old_key(*args, **kwargs):
+        kwargs["model_version"] = old_version
+        return current_result_key(*args, **kwargs)
+
+    with monkeypatch.context() as legacy:
+        legacy.setattr(answer_blocks, "result_key", old_key)
+        _, seeded, _, _ = await post(monkeypatch, question, source_rows, cache=cache)
+    assert not seeded["cacheHit"] and cache.values
+    for _revision, value in cache.values.values():
+        value["outcome"]["text"] = value["outcome"]["answer"] = "STALE 合计：53.00 元"
+    events, fresh, _, _ = await post(monkeypatch, question, source_rows, cache=cache)
+    assert_complete(events, fresh)
+    assert not fresh["cacheHit"] and "STALE" not in fresh["answer"]
+    from smartbi.services import upload_daily_ask
+    assert answer_blocks.DETERMINISTIC_CACHE_VERSION != old_version
+    assert upload_daily_ask._ROLLUP_CACHE_VERSION != "upload-rollup-r11-review-v1"
+
+
+async def test_old_version_record_is_not_echoed_when_the_selection_times_out(monkeypatch, source_rows):
+    """M3: an old-version record seeded under the same question is never shown on a timeout (SSE route)."""
+    import asyncio
+    from smartbi.api import chat
+
+    cache = MemoryCache()
+    question = "「产量」合计多少？"
+    current_result_key = answer_blocks.result_key
+
+    def old_key(*args, **kwargs):
+        kwargs["model_version"] = "deterministic-v5"
+        return current_result_key(*args, **kwargs)
+
+    with monkeypatch.context() as legacy:
+        legacy.setattr(answer_blocks, "result_key", old_key)
+        await post(monkeypatch, question, source_rows, cache=cache)
+    assert cache.values
+    for _revision, value in cache.values.values():
+        value["outcome"]["text"] = value["outcome"]["answer"] = "STALE 合计：53.00 元"
+
+    async def never_returns(_generator, _prompt, _system):
+        await asyncio.sleep(1)
+        return ""
+
+    monkeypatch.setattr(chat, "_UPLOAD_LLM_SOFT_TIMEOUT_S", 0.04)
+    monkeypatch.setattr(chat, "_select_upload_facts", never_returns)
+    events, done, _, _ = await post(monkeypatch, question, source_rows, cache=cache)
+    assert "STALE" not in json.dumps(events, ensure_ascii=False, default=str) and "53.00 元" not in done["answer"]
+    assert not done["cacheHit"]

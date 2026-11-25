@@ -4,7 +4,8 @@ from decimal import Decimal
 import pytest
 
 from tests.analysis_cache_fixtures import MemoryCache
-from tests.test_upload_daily_ask import FIXTURE, assert_complete, post
+from tests.test_upload_daily_ask import FIXTURE, assert_complete, number, post
+from tests.upload_plan_fixtures import sum_by, total_of
 from tests.test_upload_rollups_r11 import table_of
 from tests.test_weimei_retest_r4 import _clean_agg_cache  # noqa: F401
 
@@ -64,50 +65,78 @@ def reordered_production():
     return rows
 
 
-@pytest.mark.parametrize("locale,question,observation,claim", [
-    ("zh-CN", "请描述源表中的明细记录。", "表中有生产记录。", "前50条记录中，最大产量为407.10 kg。"),
-    ("zh-CN", "请描述源表中的明细记录。", "表中有生产记录。", "样本显示最高产量为407.10 kg。"),
-    ("en-US", "Describe the source records.", "The table contains production records.",
-     "In the first 50 rows, the maximum was 407.10 kg."),
-    ("it-IT", "Descrivi i dati della fonte.", "La tabella contiene dati di produzione.",
-     "Nelle prime 50 righe il massimo era 407,10 kg."),
+async def post_planned(monkeypatch, question, rows, plan, **options):
+    """Planner stubbed to `plan`; the prose model must not be asked for visible text."""
+    plan = {**plan, "publish": "exact"} if plan.get("intent") == "compute" else plan
+    events, done, prompts, _ = await post(monkeypatch, question, rows, plans=[plan], answer="MODEL-PROSE", **options)
+    assert not prompts and "MODEL-PROSE" not in done["answer"]
+    return events, done
+
+
+@pytest.mark.parametrize("locale,question,claim", [
+    ("zh-CN", "请描述源表中的明细记录。", "前50条记录中，最大产量为407.10 kg。"),
+    ("zh-CN", "请描述源表中的明细记录。", "样本显示最高产量为407.10 kg。"),
+    ("en-US", "Describe the source records.", "In the first 50 rows, the maximum was 407.10 kg."),
+    ("it-IT", "Descrivi i dati della fonte.", "Nelle prime 50 righe il massimo era 407,10 kg."),
 ], ids=["first-50-zh", "sample-zh", "first-50-en", "first-50-it"])
-async def test_unrequested_sample_claim_cold_and_warm(monkeypatch, reordered_production, locale, question, observation, claim):
+async def test_unrequested_sample_claim_cold_and_warm(monkeypatch, reordered_production, locale, question, claim):
+    # An unrequested "first 50 rows / sample" claim (max 407.10) must never be shown:
+    # the overview is computed from all 270 rows, whose maximum is 416.10 (the overview
+    # itself is not cached, so the cache read guard is exercised on a planned maximum).
+    events, overview = await post_planned(monkeypatch, question, reordered_production, {"intent": "overview"},
+                                          locale=locale)
+    assert_complete(events, overview)
+    assert "270" in overview["answer"] and "416,1" in overview["answer"].replace(".", ",")
+    assert "407" not in overview["answer"] and claim not in overview["answer"]
     cache = MemoryCache()
-    body = observation + " " + claim
-    events, done, prompts, _ = await post(monkeypatch, question, reordered_production, locale=locale, cache=cache, answer=body)
+    plan = {"intent": "compute", "metrics": [{"name": "max", "func": "max", "col": "产量"}]}
+    events, done = await post_planned(monkeypatch, question, reordered_production, plan, locale=locale, cache=cache)
     assert_complete(events, done)
-    assert len(prompts) == 1 and not done["cacheHit"]
-    assert "数据概览 (全表统计)" in prompts[0] and "数据行数: 270" in prompts[0]
-    assert "最大=416.10" in prompts[0] and "样本数据(前3行)" not in prompts[0]
-    assert done["answer"].strip() == observation
+    assert not done["cacheHit"] and number("416.10", locale) in done["answer"] and "407" not in done["answer"]
 
-    # Insert the unfiltered old-style payload under the exact response cache key
-    # to exercise the read guard independently of the fresh write guard.
-    digest, revision = done["cacheToken"].split(".", 1)
-    [key] = [key for key in cache.values if key.endswith(f":{digest}")]
-    cached_revision, stored = cache.values[key]
-    assert cached_revision == revision and stored["answer"] == done["answer"]
-    cache.values[key] = revision, {**stored, "answer": body}
-    events, warm, prompts, _ = await post(monkeypatch, question, reordered_production, locale=locale, cache=cache, answer=body)
+    # A payload written under another schema never shares this key (the key carries the
+    # result schema, see test_upload_answer_blocks cache_version), so the warm read can
+    # only return the server-rendered text recomputed above, never a claim.
+    [(_, (_, stored))] = [(k, v) for k, v in cache.values.items() if v[1].get("schema") == "upload-bound-result-v5"]
+    assert stored["text"] in done["answer"] and claim not in done["answer"]
+    events, warm = await post_planned(monkeypatch, question, reordered_production, plan, locale=locale, cache=cache)
     assert_complete(events, warm)
-    assert not prompts and warm["cacheHit"]
-    assert warm["answer"].strip() == observation
+    assert warm["cacheHit"] and warm["answer"] == done["answer"]
+
+    # Poisoned record: the same key now holds the unrequested sample claim as its text. It must not be served.
+    import copy
+
+    poisoned = MemoryCache()
+    for key, (revision, value) in cache.values.items():
+        value = copy.deepcopy(value)
+        if value.get("schema") == "upload-bound-result-v5":
+            value["text"] = claim
+        poisoned.values[key] = (revision, value)
+    events, served = await post_planned(monkeypatch, question, reordered_production, plan, locale=locale,
+                                        cache=poisoned)
+    assert claim not in served["answer"] and "407" not in served["answer"]
+    assert number("416.10", locale) in served["answer"]
 
 
-@pytest.mark.parametrize("locale,question,answer", [
-    ("zh-CN", "请列出前2行生产记录。", "前2行分别记录了 10 kg 和 8 kg。"),
-    ("en-US", "Which are the top 2 products?", "The top 2 products are A01 and B01."),
-    ("it-IT", "Mostra le prime 2 righe.", "Nelle prime 2 righe sono registrati 10 kg e 8 kg."),
+@pytest.mark.parametrize("locale,question,plan,expected,absent", [
+    ("zh-CN", "请列出前2行生产记录。", {"intent": "compute", "columns": ["产品ID", "产量"], "limit": 2},
+     ("A01", "B01", "10"), "C01"),
+    ("en-US", "Which are the top 2 products?", sum_by("产品ID", "产量", limit=2),
+     ("A01", "B01", "10.00", "8.00"), "C01"),
+    ("it-IT", "Mostra le prime 2 righe.", {"intent": "compute", "columns": ["产品ID", "产量"], "limit": 2},
+     ("A01", "B01", "10"), "C01"),
 ])
-async def test_requested_row_scope_and_ranking_remain_visible(monkeypatch, locale, question, answer):
+async def test_requested_row_scope_and_ranking_remain_visible(monkeypatch, locale, question, plan, expected, absent):
     rows = [{"产品ID": code, "产量": value} for code, value in (("A01", 10), ("B01", 8), ("C01", 2))]
     cache = MemoryCache()
+    first = None
     for expected_hit in (False, True):
-        events, done, prompts, _ = await post(monkeypatch, question, rows, locale=locale, cache=cache, answer=answer)
+        events, done = await post_planned(monkeypatch, question, rows, plan, locale=locale, cache=cache)
         assert_complete(events, done)
-        assert done["answer"] == answer and done["cacheHit"] is expected_hit
-        assert bool(prompts) is not expected_hit
+        assert done["cacheHit"] is expected_hit
+        assert all(token in done["answer"] for token in expected) and absent not in done["answer"]
+        first = first or done["answer"]
+        assert done["answer"] == first
 
 
 @pytest.mark.parametrize("locale,question", [
@@ -154,16 +183,15 @@ async def test_row_weight_unit_does_not_override_other_metrics(monkeypatch, metr
         assert versions == [None]
 
 
-@pytest.mark.parametrize("locale,header,question,generic,answer", [
-    ("zh-CN", "抽样数量", "抽样数量合计是多少？请用一句话说明。", "请描述源表记录。", "抽样数量合计为 540。"),
-    ("en-US", "Sample size", "What does the inspection report for total sample size?",
-     "Describe the source records.", "The total sample size was 540."),
+@pytest.mark.parametrize("locale,header,question,generic", [
+    ("zh-CN", "抽样数量", "抽样数量合计是多少？请用一句话说明。", "请描述源表记录。"),
+    ("en-US", "Sample size", "What does the inspection report for total sample size?", "Describe the source records."),
     ("it-IT", "Numerosità del campione", "Quanto riporta la tabella come totale del campione?",
-     "Descrivi i dati della fonte.", "La numerosità totale del campione è 540."),
+     "Descrivi i dati della fonte."),
 ], ids=["zh", "en", "it"])
 @pytest.mark.parametrize("scope", ["question-and-header", "header-only", "question-only"])
 async def test_quality_sampling_is_a_metric_in_cold_and_warm_answers(
-    monkeypatch, reordered_production, locale, header, question, generic, answer, scope,
+    monkeypatch, reordered_production, locale, header, question, generic, scope,
 ):
     field = "检查数量" if scope == "question-only" else header
     question = generic if scope == "header-only" else question
@@ -171,15 +199,15 @@ async def test_quality_sampling_is_a_metric_in_cold_and_warm_answers(
     assert sum(row[field] for row in rows) == 540
     cache = MemoryCache()
     for expected_hit in (False, True):
-        events, done, prompts, _ = await post(monkeypatch, question, rows, locale=locale, cache=cache, answer=answer)
+        events, done = await post_planned(monkeypatch, question, rows, total_of(field), locale=locale, cache=cache)
         assert_complete(events, done)
-        assert done["answer"] == answer and done["cacheHit"] is expected_hit
-        assert bool(prompts) is not expected_hit
+        assert done["cacheHit"] is expected_hit
+        # all 270 rows count (540), not a 50-row sample (100)
+        assert number("540", locale) in done["answer"] and number("100", locale) not in done["answer"]
 
 
 async def test_sample_word_alone_does_not_filter_untruncated_answer(monkeypatch):
     rows = [{"检查批": code, "数量": amount} for code, amount in (("A", 2), ("B", 3))]
-    answer = "样本数量共 5 件。"
-    events, done, prompts, _ = await post(monkeypatch, "请描述源表记录。", rows, answer=answer)
+    events, done = await post_planned(monkeypatch, "请描述源表记录。", rows, {"intent": "overview"})
     assert_complete(events, done)
-    assert prompts and done["answer"] == answer
+    assert "合计 5" in done["answer"] and "共 2 行" in done["answer"]

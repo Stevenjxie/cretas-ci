@@ -58,7 +58,6 @@ async def test_database_writeback_does_not_break_done(monkeypatch, caplog, outco
     init = ChatSessionService.__init__
     monkeypatch.setattr(ChatSessionService, "__init__", lambda self, _: init(self, _Pool(database)))
     turn_id = str(uuid4())
-    answer = "源表记录可以核对。"
     completions = []
 
     def observe(event):
@@ -66,10 +65,12 @@ async def test_database_writeback_does_not_break_done(monkeypatch, caplog, outco
             completions.append((perf_counter(), list(database.committed), database.pending))
 
     _, done, prompts, _ = await asyncio.wait_for(post(
-        monkeypatch, "请概述源表记录。", answer, "zh-CN", observe_event=observe,
-        request_options={"session_id": str(uuid4()), "turn_id": turn_id},
+        monkeypatch, "请概述源表记录。", "MODEL-PROSE", "zh-CN", observe_event=observe,
+        plans=[{"intent": "overview"}], request_options={"session_id": str(uuid4()), "turn_id": turn_id},
     ), timeout=5)
-    assert len(prompts) == 1 and done["success"] and done["answer"] == answer
+    # the displayed answer is the server-rendered overview; that is what gets written back
+    answer = done["answer"]
+    assert not prompts and done["success"] and "MODEL-PROSE" not in answer and "数据表共" in answer
     [(finished, committed, pending)] = completions
     assert database.started is not None and pending is None
     if outcome == "normal":

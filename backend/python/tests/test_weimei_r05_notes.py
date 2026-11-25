@@ -31,14 +31,16 @@ async def test_r05_still_refuses_an_absent_field_with_a_shared_suffix(monkeypatc
     rows = day_rows()
     rows[0]["当日说明"] = "实际存在的说明"
     missing = "设备当日说明"
-    _, done, prompts, calls = await ask(
+    events, done, prompts, calls = await ask(
         monkeypatch, f"10月{missing}有什么特殊情况？", {5319: (rows, DAY_FIELDS)},
         plans=[{"intent": "no_metric", "missing": missing}],
     )
 
-    assert done["source"] == "field_metric_mismatch_refusal"
-    assert f"没有「{missing}」" in done["answer"]
+    assert done["incompleteReason"] == "missing_metric"
+    assert f"没有字段「{missing}」" in done["answer"]
     assert "实际存在的说明" not in done["answer"]
+    assert done["answer"] == "".join(text for kind, text in events if kind == "chunk")
+    assert all("实际存在的说明" not in text for kind, text in events if kind == "chunk")
     assert len(calls) == 1 and not prompts
 
 

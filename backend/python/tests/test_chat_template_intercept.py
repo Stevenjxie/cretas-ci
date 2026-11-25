@@ -4,6 +4,7 @@ import pytest
 from tests.analysis_cache_fixtures import MemoryCache
 
 from tests.test_general_analysis_answer_grounding import fields
+from tests.upload_plan_fixtures import sum_by
 from tests.test_weimei_retest_r4 import FACTORY, _clean_agg_cache, ask  # noqa: F401
 
 
@@ -49,10 +50,7 @@ async def test_only_explicit_shortcut_reads_old_materialization(monkeypatch, cod
     monkeypatch.setattr(chat, "_log_template_hit_safe", log)
     cache = MemoryCache()
     monkeypatch.setattr("common.smartbi_analysis_cache.get_cache", lambda: cache)
-    plan = {
-        "group_by": ["产品"], "metrics": [{"func": "sum", "col": "销售额", "name": "销售额"}],
-        "order_by": {"col": "销售额", "direction": "desc"}, "limit": 1,
-    }
+    plan = {**sum_by("产品", "销售额", limit=1), "publish": "exact"}
     events, done, prompts, calls = await ask(
         monkeypatch, QUESTION, {71: (ROWS, fields(ROWS))}, sheet_id="71", post=True,
         request_options={"template_code": code} if code else {},
@@ -71,6 +69,7 @@ async def test_only_explicit_shortcut_reads_old_materialization(monkeypatch, cod
         assert ("charts", [chart]) in events
     else:
         assert reads == ([(71, FACTORY)] if code else [])
-        assert len(calls) == len(prompts) == 1
-        assert "酱牛肉" in done["answer"] and "161.90" in done["answer"]
+        # planner is the only model call; the answer is rendered from the rows by the server
+        assert len(calls) == 1 and not prompts
+        assert "酱牛肉" in done["answer"] and "161.90" in done["answer"] and "五香豆干" not in done["answer"]
         assert done.get("source") != "materialized_cache"

@@ -203,11 +203,20 @@ async def test_mixed_units_do_not_produce_totals_or_charts(monkeypatch):
 ])
 async def test_outside_rollup_scope_preserves_existing_path(monkeypatch, question, metric, extra):
     rows = [{"日期": "2026-11-03", metric: n, **extra} for n in (80, 120)]
-    _, done, prompts, planner = await post(
-        monkeypatch, question, rows, locale="en-US", answer="The source observations are available.",
+    plan = {"intent": "compute", "publish": "exact", "metrics": [{"func": "sum", "col": metric}],
+            "filters": [{"col": "日期", "op": "==", "value": "2026-11-03"}]}
+    executed = []
+    events, done, prompts, planner = await post(
+        monkeypatch, question, rows, locale="en-US", answer="The total is anomalous.", plans=[plan],
+        executed_outcomes=executed,
     )
-    assert done.get("source") != "upload_daily_rollup" and prompts and planner
-    assert done["answer"] == "The source observations are available."
+    assert_complete(events, done)
+    assert done.get("source") != "upload_daily_rollup" and not prompts and planner
+    [fact] = executed[0].facts
+    assert fact.value == 200 and fact.numerator.scope.filters == (("日期", "==", "2026-11-03"),)
+    assert f"{metric} (日期 == 2026-11-03) = 200.00" in done["answer"]
+    assert "anomalous" not in done["answer"]
+    assert all("anomalous" not in text for kind, text in events if kind == "chunk")
 
 
 SHIPMENT_ROWS = [
@@ -230,16 +239,27 @@ SHIPMENT_ROWS = [
 ])
 async def test_scoped_questions_use_the_existing_plan(monkeypatch, locale, question):
     rows = SHIPMENT_ROWS[:6]
-    plan = {"intent": "compute", "filters": [{"col": "Part ID", "op": "==", "value": "B"}],
+    monthly = "November" in question
+    scope = ("日期", "2026-11") if monthly else ("Part ID", "B")
+    value, excluded = (30, 9) if monthly else (9, 30)
+    plan = {"intent": "compute", "publish": "exact",
+            "filters": [{"col": scope[0], "op": "==", "value": scope[1]}],
             "metrics": [{"name": "Shipment Quantity", "func": "sum", "col": "Shipment Quantity"}]}
     answer = {"zh-CN": "筛选计划已计算对应记录。", "en-US": "The calculation uses the selected records.",
               "it-IT": "Il calcolo usa le righe selezionate."}[locale]
-    events, done, prompts, planner = await post(monkeypatch, question, rows, locale=locale, answer=answer, plans=[plan])
+    executed = []
+    events, done, prompts, planner = await post(
+        monkeypatch, question, rows, locale=locale, answer=answer, plans=[plan], executed_outcomes=executed,
+    )
     assert done["success"] and not done.get("incomplete")
     assert [kind for kind, _ in events].count("done") == 1 and not any(kind == "error" for kind, _ in events)
     assert "".join(text for event, text in events if event == "chunk") == done["answer"]
-    assert done.get("source") != "upload_daily_rollup" and planner and prompts
-    assert "30.00" not in done["answer"] and "30,00" not in done["answer"]
+    assert done.get("source") != "upload_daily_rollup" and planner and not prompts
+    [fact] = executed[0].facts
+    assert fact.value == value and fact.numerator.scope.filters == ((scope[0], "==", scope[1]),)
+    assert "Shipment Quantity" in done["answer"] and f"{scope[0]} == {scope[1]}" in done["answer"]
+    assert number(value, locale) in done["answer"] and number(excluded, locale) not in done["answer"]
+    assert all(number(excluded, locale) not in chunk for kind, chunk in events if kind == "chunk")
 
 
 @pytest.mark.parametrize("locale,question,condition", [
@@ -529,14 +549,20 @@ async def test_model_daily_average_guard_on_post_sse(monkeypatch, source_rows, l
         yield wrong if bad_claim else correct
         yield "\n"
 
-    events, done, prompts, planner = await post(monkeypatch, question, source_rows, locale=locale, answer=body())
+    executed = []
+    plan = {"intent": "compute", "publish": "exact", "operation": {
+        "kind": "calendar", "col": "产量", "window": {"col": "日期"}, "aggregate": "mean_day_total",
+    }}
+    events, done, prompts, planner = await post(
+        monkeypatch, question, source_rows, locale=locale, answer=body(), plans=[plan], executed_outcomes=executed,
+    )
     assert_complete(events, done)
-    assert prompts and planner and done.get("source") != "upload_daily_rollup"
-    if bad_claim:
-        assert notice in done["answer"] and "132" not in done["answer"]
-        assert all("132" not in chunk for event, chunk in events if event == "chunk")
-    else:
-        assert correct in done["answer"] and notice not in done["answer"]
+    assert not prompts and planner and done.get("source") != "upload_daily_rollup"
+    [fact] = executed[0].facts
+    assert fact.operation == "mean_day_total" and fact.value == 396 and fact.unit == "kg"
+    assert f"{number(396, locale)} kg" in done["answer"] and "日期" in done["answer"]
+    assert notice not in done["answer"] and "132" not in done["answer"]
+    assert all("132" not in chunk for event, chunk in events if event == "chunk")
 
 
 @pytest.mark.parametrize("locale,question,expected", [

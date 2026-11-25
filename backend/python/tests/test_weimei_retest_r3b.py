@@ -157,21 +157,32 @@ FILM_PLAN = {"intent": "compute", "group_by": ["卷膜编码"],
 
 # ------------------------------ 3. 「全月一共」必须是合计 ------------------------------
 
+async def assert_monthly_film(monkeypatch, old_answer):
+    from tests.test_weimei_retest_r4 import ask_facts
+
+    plan = dict(FILM_PLAN, include_total=True,
+                filters=[{"col": "日期", "op": "==", "value": "2026-10"}])
+    events, done, outcomes, _ = await ask_facts(
+        monkeypatch, FILM_Q, {5321: (film_rows(), FILM_FIELDS)}, plans=[plan], answer=old_answer,
+    )
+    assert any(event == "data_source" and payload["uploadId"] == 5321 for event, payload in events)
+    assert [(fact.group, fact.value, fact.unit) for fact in outcomes[0].facts] == [
+        ((("卷膜编码", "FIL20-C"),), 52, "卷"), ((), 133, "卷"),
+    ]
+    assert "卷膜编码=FIL20-C = 52.00 卷" in done["answer"]
+    assert "日期 == 2026-10" in done["answer"] and "整个筛选范围 = 133.00 卷" in done["answer"]
+    forbidden = ("一共用了 52 卷", "39%")
+    assert all(value not in done["answer"] for value in forbidden)
+    assert all(value not in chunk for event, chunk in events if event == "chunk" for value in forbidden)
+
+
 async def test_3_final_answer_that_calls_the_biggest_group_the_monthly_total_is_corrected(monkeypatch):
-    wrong = "**结论**：FIL20-C 用量最大，共 52 卷，占比约 39%。全月一共用了 52 卷。"
-    events, done, prompts = await ask_stream(monkeypatch, FILM_Q, {5321: (film_rows(), FILM_FIELDS)}, wrong, FILM_PLAN)
-    assert any(e == "data_source" and d["uploadId"] == 5321 for e, d in events)
-    assert "总用量 = 133" in prompts[0]                        # 结果块里本来就有 133, 小模型没用 (改前也是这样)
-    assert "133" in done["answer"], done["answer"]             # 改前: done.answer 里没有 133
-    assert "一共用了 52 卷" not in done["answer"]
-    assert done["answer_corrected"] is True                    # 前端据此用 done.answer 替换已流出的文字
-    assert "FIL20-C 用量最大，共 52 卷" in done["answer"]       # 阴性对照: 对的那半句 (最大品类 52) 原样保留
+    await assert_monthly_film(monkeypatch, "**结论**：FIL20-C 用量最大，共 52 卷，占比约 39%。全月一共用了 52 卷。")
 
 
 async def test_3_answer_that_already_has_the_right_total_is_left_alone(monkeypatch):
     right = "FIL20-C 用量最大，共 52 卷。全月一共用了 133 卷。"
-    _, done, _ = await ask_stream(monkeypatch, FILM_Q, {5321: (film_rows(), FILM_FIELDS)}, right, FILM_PLAN)
-    assert done["answer"] == right and done["answer_corrected"] is False
+    await assert_monthly_film(monkeypatch, right)
 
 
 def test_3_totals_check_only_fires_when_the_question_asks_for_a_total_and_is_idempotent():
@@ -214,14 +225,27 @@ def test_4_plan_outside_listing_picks_the_detail_table(question, expected):
 
 
 async def test_4_stream_entry_lists_every_actual_row_and_marks_missing_code(monkeypatch):
-    plan = {"intent": "compute", "filters": [{"col": "结论", "op": "==", "value": "计划外生产"}]}
+    rows = plan_rows()
+    plan = {"intent": "compute", "publish": "exact", "columns": ["日期", "产品编码", "结论", "实产良品kg"],
+            "filters": [{"col": "结论", "op": "==", "value": "计划外生产"},
+                        {"col": "日期", "op": "==", "value": "2026-10"}]}
     events, done, prompts = await ask_stream(
-        monkeypatch, "10月哪些产品是计划外生产的", {5323: (plan_rows(), PLAN_FIELDS)}, "（桩）", plan)
+        monkeypatch, "10月哪些产品是计划外生产的", {5323: (rows, PLAN_FIELDS)}, "（桩）", plan)
     sel = [d for e, d in events if e == "data_source"]
     assert sel and sel[0]["uploadId"] == 5323, sel
-    block = prompts[0]
-    assert "命中 9 / 12 行" in block
-    for code in ("21003", "210021", "210016", "260066", "23006", "23004", "23002"):
-        assert f"| {code} |" in block, code
-    assert block.count("计划外生产 |") == 9                      # 表里实际 9 行, 不凑 10
-    assert "编码缺失" in block                                  # 产品编码为空的 1 行也列出并标注
+    expected = [row for row in rows if row["结论"] == "计划外生产" and row["日期"].startswith("2026-10")]
+    assert len(expected) == 9 and len(rows) == 12
+    body = done["answer"]
+    assert not prompts and not done.get("incompleteReason")
+    assert "命中 9 / 12 行" in body and "日期 == 2026-10" in body
+    lines = body.splitlines()[1:]
+    for row in expected:
+        code = f"{int(row['产品编码'])}" if row["产品编码"] is not None else "(空)"
+        weight = row["实产良品kg"]
+        amount = f"{weight:,.0f}" if weight == int(weight) else f"{weight:,.2f}"
+        assert any(row["日期"] in line and f"产品编码: {code} ·" in line
+                   and f"实产良品kg: {amount}" in line for line in lines), row
+    assert len(lines) == 9 and sum("结论: 计划外生产" in line for line in lines) == 9
+    assert sum("产品编码: (空)" in line for line in lines) == 1
+    assert all("按计划产出" not in text for kind, text in events if kind == "chunk")
+    assert "".join(text for kind, text in events if kind == "chunk") == body

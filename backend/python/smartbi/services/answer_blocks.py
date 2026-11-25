@@ -189,17 +189,22 @@ def missing_field_blocks(missing, question, fields, locale, *, metric=None, has_
     return AnswerBlocks.payload(conclusion(text), items)
 
 
+# v6: main wrote answers such as "53.00 元" for 万元 columns under v5; never replay those.
+DETERMINISTIC_CACHE_VERSION = "deterministic-v6"
+
+
 async def cached_upload_answer(scope, question, upload_id, data_version, field_meta, generate, *, version=None):
     """Version only the deterministic response cache, leaving text caches readable."""
     key = result_key(scope, "chat-upload-direct", (upload_id, data_version, field_meta),
                      prompt_version=f"blocks-{SCHEMA}-full-table",
-                     model_version=version or "deterministic-v5", question=question)
+                     model_version=version or DETERMINISTIC_CACHE_VERSION, question=question)
 
     async def compute():
         outcome = generate()
         return {"outcome": (
             dict(kind=outcome.kind, text=outcome.text, answer=outcome.answer,
-                 charts=outcome.charts, blocks=outcome.blocks) if outcome is not None else None
+                 charts=outcome.charts, blocks=outcome.blocks, direct_computed=outcome.direct_computed,
+                 native_refusal=outcome.native_refusal, missing=outcome.missing) if outcome is not None else None
         )}
 
     result = await cached_response(key, compute, cacheable=lambda value: bool(

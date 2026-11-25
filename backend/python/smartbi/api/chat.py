@@ -18,9 +18,11 @@ from contextlib import AsyncExitStack, aclosing, contextmanager
 import json as _json
 import logging
 import math
+from functools import partial
 import re
 from datetime import date
 import time
+import unicodedata
 from typing import Any, AsyncGenerator, Dict, Iterator, List, Optional, Sequence, Tuple
 from uuid import UUID
 
@@ -1264,11 +1266,12 @@ _OPERATING_DIMENSIONS = {
 }
 
 
-def _restricted_operating_rows(rows) -> list[dict]:
+def _restricted_operating_rows(rows, *, sample_only=True) -> list[dict]:
     from smartbi.api.gold_reads import _apply_rbac_strip
 
     restricted = []
-    for row in (rows or [])[:200]:
+    rows = rows or []
+    for row in rows[:200] if sample_only else rows:
         if not isinstance(row, dict):
             continue
         projected = {}
@@ -1277,7 +1280,9 @@ def _restricted_operating_rows(rows) -> list[dict]:
             if OPERATING_MEASURE.fullmatch(field) and isinstance(value, (int, float)):
                 if not isinstance(value, bool) and math.isfinite(value):
                     projected[field] = value
-            elif field.lower() in _OPERATING_DIMENSIONS and isinstance(value, str) and not contains_amount_label(value):
+            elif (field.lower() in _OPERATING_DIMENSIONS and isinstance(value, str)
+                  and not contains_amount_label(value)
+                  and (sample_only or not contains_amount(value, include_unqualified=True))):
                 projected[field] = value
         # Reuse Gold financial projection without mutating the shared upload cache.
         safe = {key: value for key, value in _apply_rbac_strip(projected, None).items() if value is not None}
@@ -1286,11 +1291,256 @@ def _restricted_operating_rows(rows) -> list[dict]:
     return restricted
 
 
+_PLAIN_NUMBER = re.compile(r"[-+]?\d[\d,]*(?:\.\d+)?")
+
+
+def _bound_text_digest(text) -> str:
+    """A stored bound answer is replayed only if its text still matches what was stored with it."""
+    return hashlib.sha256(f"upload-bound-result-v5|{text}".encode("utf-8")).hexdigest() if isinstance(text, str) else ""
+
+
+# Whole-cell shapes a caller without price access may still see in a text cell.
+_PHYSICAL_UNITS = frozenset(
+    {unit.casefold() for unit in (
+        "g", "kg", "t", "ml", "l", "m", "cm", "mm", "小时", "分钟", "个", "箱", "袋", "件", "批", "卷", "托盘",
+        "升", "毫升", "米", "厘米", "毫米", "公斤", "千克", "克", "吨", "秒", "度", "千瓦时", "kwh", "wh", "pcs",
+    )}
+)
+_CELL_NUMBER = re.compile(r"[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?")
+_CELL_NUMBER_UNIT = re.compile(r"([-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*([^\d\s,.+-]+)")
+_CELL_DATE = re.compile(
+    r"\d{4}[-/]\d{1,2}(?:[-/]\d{1,2})?|\d{4}年(?:\d{1,2}月(?:\d{1,2}[日号])?)?|\d{1,2}月(?:\d{1,2}[日号])?"
+)
+_CELL_CODE = re.compile(r"([A-Za-z]{1,4})[-_]?\d+")
+# Letter prefixes that name a currency or a price list are not business codes.
+_PRICE_CODE_PREFIXES = frozenset({"P", "RMB", "CNY", "USD", "EUR", "HKD", "JPY", "GBP", "PHP", "RS", "INR", "KRW"})
+
+
+_CN_NUMERALS = "零〇一二两三四五六七八九十百千万亿壹贰叁肆伍陆柒捌玖拾佰仟"
+_CN_NUMBER_CELL = re.compile(rf"[{_CN_NUMERALS}]+")
+_CN_MONEY_UNIT = re.compile(rf"[{_CN_NUMERALS}\d]\s*圆")
+
+
+def _restricted_text_has_amount(text) -> bool:
+    """One amount judgement for projected cells and the exit check."""
+    return bool(contains_amount_label(text) or contains_amount(text)
+                or _CN_MONEY_UNIT.search(text) or _CN_NUMBER_CELL.fullmatch(text.strip()))
+
+
+def _is_number_with_physical_unit(text) -> bool:
+    match = _CELL_NUMBER_UNIT.fullmatch(text)
+    return bool(match) and match.group(2).strip().casefold() in _PHYSICAL_UNITS
+
+
+def _restricted_cell(field, value):
+    """Classify one cell for a caller without price access: keep / missing / drop (restricted).
+
+    Text with an unqualified number is dropped unless the whole cell is a date, a code
+    (1-4 letters + digits, never a currency/price prefix) or a number with a registered
+    physical unit. Operating-measure text is kept only as a whole number or number+unit.
+    """
+    if value is None or (isinstance(value, float) and not math.isfinite(value)):
+        return "missing"
+    if isinstance(value, str) and not value.strip():
+        return "missing"
+    if isinstance(value, bool):
+        return "drop"
+    measure = bool(OPERATING_MEASURE.fullmatch(field))
+    if isinstance(value, (int, float)):
+        return "keep" if measure else "drop"
+    if not isinstance(value, str):
+        return "drop"
+    text = unicodedata.normalize("NFKC", value).strip()
+    if _restricted_text_has_amount(text):
+        return "drop"
+    if measure:
+        if not re.search(r"\d", text):
+            return "keep"
+        return "keep" if _CELL_NUMBER.fullmatch(text) or _is_number_with_physical_unit(text) else "drop"
+    if not contains_amount(text, include_unqualified=True):
+        return "keep"
+    if _CELL_DATE.fullmatch(text) or _is_number_with_physical_unit(text):
+        return "keep"
+    code = _CELL_CODE.fullmatch(text)
+    if code and code.group(1).upper() not in _PRICE_CODE_PREFIXES:
+        return "keep"
+    return "drop"
+
+
+def _restricted_upload_frame(frame, field_meta=None):
+    """Project the full upload for a caller without price access.
+
+    Row count and missing cells stay those of the original table. Only columns that are
+    not approved operating fields, and cells whose text carries an amount, are removed;
+    readable business numbers and dimensions ("1,200", "B01", "500g", dates) stay. Cells
+    removed for permission are counted per column in ``frame.attrs["restricted_cells"]``
+    so no total can pretend to cover them.
+    """
+    import pandas as pd
+
+    allowed = [col for col in frame.columns
+               if OPERATING_MEASURE.fullmatch(str(col).strip()) or str(col).strip().lower() in _OPERATING_DIMENSIONS]
+    records, dropped = [], {}
+    for source in frame[allowed].to_dict("records") if allowed else [{}] * len(frame):
+        row = {}
+        for col, value in source.items():
+            field = str(col).strip()
+            state = _restricted_cell(field, value)
+            if state == "keep":
+                row[col] = value
+            elif state == "drop":
+                dropped[col] = dropped.get(col, 0) + 1
+        records.append(row)
+    from smartbi.api.gold_reads import _apply_rbac_strip
+
+    records = [{k: v for k, v in _apply_rbac_strip(row, None).items() if v is not None} for row in records]
+    projected = pd.DataFrame(records, columns=allowed, index=frame.index)
+    projected.attrs["source_sheet"] = frame.attrs.get("source_sheet")
+    projected.attrs["source_columns"] = tuple(allowed)
+    projected.attrs["restricted_cells"] = dropped
+    # Total/subtotal rows are recognised on the original table: the label column may be one of the
+    # columns removed above.
+    from smartbi.services.upload_overview import summary_rows
+    from smartbi.services.upload_ask.schema_card import build_card
+
+    try:
+        card = build_card(frame, field_meta or (), version="overview")
+    except ValueError:
+        card = None
+    summary = summary_rows(frame, card)
+    projected.attrs["summary_positions"] = tuple(int(i) for i, flag in enumerate(summary.tolist()) if flag)
+    return projected
+
+
+async def _select_upload_facts(generator, prompt, system):
+    answer, reason = await text_with_finish_reason(generator._call_llm(prompt, system, max_tokens=450))
+    return answer if is_complete_finish_reason(reason) else ""
+
+
+def _has_restricted_price_text(value):
+    if isinstance(value, dict):
+        return any(_has_restricted_price_text(item) for item in value.values())
+    if isinstance(value, list):
+        return any(_has_restricted_price_text(item) for item in value)
+    return isinstance(value, str) and (
+        contains_amount_label(value) or contains_amount(value, include_unqualified=True)
+    )
+
+
+def _has_unrequested_threshold(plan, allowed_numbers):
+    if isinstance(plan, dict):
+        value = plan.get("value")
+        if type(value) in (int, float) and str(value) not in allowed_numbers:
+            return True
+        if plan.get("op") == "outside" and isinstance(value, dict):
+            if any(str(bound) not in allowed_numbers for bound in value.values()):
+                return True
+        return any(_has_unrequested_threshold(item, allowed_numbers) for item in plan.values())
+    if isinstance(plan, list):
+        return any(_has_unrequested_threshold(item, allowed_numbers) for item in plan)
+    return False
+
+
+async def _load_upload_field_meta(conn, upload_id, factory_id):
+    """Field roles of this upload, the same rows the stream route reads."""
+    try:
+        rows = await conn.fetch(
+            """SELECT fd.original_name, fd.standard_name, fd.is_measure, fd.is_dimension, fd.is_time
+               FROM smart_bi_pg_field_definitions fd
+               JOIN smart_bi_pg_excel_uploads u ON u.id = fd.upload_id
+               WHERE fd.upload_id = $1 AND u.factory_id = $2
+               ORDER BY fd.display_order""",
+            upload_id, factory_id,
+        )
+        metas = [dict(row) for row in rows]
+        return [meta for meta in metas if meta.get("original_name")]
+    except Exception:
+        logger.warning("field definitions lookup failed for JSON upload answer", exc_info=True)
+        return []
+
+
+async def _bound_upload_json(request, factory_id, upload_id, locale, *, restricted=False, query=None,
+                             previous_question=None):
+    from smartbi.config import get_pg_pool
+    from smartbi.services.row_level_qa import all_field_names, answer_row_level, load_upload_frame, parse_plan
+    from smartbi.services.upload_answer_binding import (
+        bind_upload_answer, bind_upload_product_share, publish_upload_charts, unavailable_upload_answer,
+    )
+    from smartbi.services.upload_daily_ask import answer_upload_aggregate, daily_request
+
+    started = time.monotonic()
+    query = request.effective_query if query is None else query
+    reason = "restricted" if restricted else "no_source"
+    bound = unavailable_upload_answer(locale, reason)
+    outcome = None
+    if query and upload_id is not None:
+        try:
+            pool = await get_pg_pool()
+            if pool is not None:
+                async with pool.acquire() as conn:
+                    frame = await load_upload_frame(conn, upload_id, factory_id)
+                    field_meta = await _load_upload_field_meta(conn, upload_id, factory_id)
+                if restricted:
+                    frame = _restricted_upload_frame(frame, field_meta)
+                if not frame.empty:
+                    share = None if restricted else bind_upload_product_share(query, frame, locale, upload_id)
+                    if share is not None:
+                        bound = share
+                if not frame.empty and share is None:
+                    select = partial(_select_upload_facts, InsightGenerator())
+                    requested_numbers = set(re.findall(r"[-+]?\d+(?:\.\d+)?", query)) if restricted else set()
+
+                    async def plan(prompt, system):
+                        raw = await select(prompt, system)
+                        if restricted:
+                            parsed = parse_plan(raw)
+                            if _has_restricted_price_text(parsed) or _has_unrequested_threshold(parsed, requested_numbers):
+                                return ""
+                        return raw
+
+                    # A column that lost cells to the permission projection must not feed a
+                    # total, a ranking or a grouping: those would silently cover fewer cells.
+                    calc_frame = frame
+                    if restricted:
+                        calc_frame = frame.drop(columns=list(frame.attrs.get("restricted_cells") or {}))
+                        calc_frame.attrs["source_columns"] = tuple(calc_frame.columns)
+                    outcome = None if restricted else answer_upload_aggregate(query, frame, field_meta, locale)
+                    if outcome is None:
+                        outcome = await asyncio.wait_for(answer_row_level(
+                            query, calc_frame, all_field_names(field_meta, calc_frame), plan,
+                            daily_locale=locale if daily_request(query) else None,
+                            bind_answer=not restricted,
+                            previous_question=previous_question,
+                        ), _UPLOAD_LLM_SOFT_TIMEOUT_S)
+                    bound = await bind_upload_answer(outcome, query, locale, select,
+                                                     timeout=_UPLOAD_LLM_SOFT_TIMEOUT_S,
+                                                     previous_question=previous_question,
+                                                     source_id=upload_id, restricted=restricted,
+                                                     frame=frame, field_meta=field_meta)
+                    # Typed results use only approved columns and checked
+                    # scopes. Legacy direct renderers still need the full text mask.
+                    # The projection above removed every restricted column, so
+                    # "missing field" for this caller means "not permitted".
+                    if restricted and (_restricted_text_has_amount(bound.text)
+                                       or (bound.direct and _has_restricted_price_text(bound.text))
+                                       or bound.reason in ("missing_metric", "no_usable_plan")):
+                        bound = unavailable_upload_answer(locale, "restricted")
+        except asyncio.TimeoutError:
+            bound = unavailable_upload_answer(locale, "deadline_exceeded")
+        except Exception:
+            logger.warning("Unable to bind JSON upload answer", exc_info=True)
+    return GeneralAnalysisResponse(success=True, answer=bound.text, aiAnalysis=bound.text,
+                                   charts=publish_upload_charts(bound, upload_id, restricted=restricted),
+                                   sessionId=request.session_id,
+                                   processing_time_ms=int((time.monotonic() - started) * 1000))
+
+
 async def _restricted_general_analysis(
     request: GeneralAnalysisRequest, http_request: Request, factory_id: str, upload_id: Optional[int], locale: str,
 ) -> GeneralAnalysisResponse:
     start = time.monotonic()
-    rows = _restricted_operating_rows(await _general_analysis_rows(request, factory_id, upload_id))
+    source_rows, source_upload_id = await _general_analysis_source(request, factory_id, upload_id)
+    rows = _restricted_operating_rows(source_rows)
     internal = getattr(http_request.state, "auth_method", None) == "internal"
     query = request.effective_query
     if contains_amount_label(query):
@@ -1301,6 +1551,8 @@ async def _restricted_general_analysis(
     # callers only explicit query text and projected rows reach the model.
     if internal and request.message and not request.query:
         query = ""
+    if source_upload_id is not None or request.has_selected_upload(upload_id):
+        return await _bound_upload_json(request, factory_id, source_upload_id, locale, restricted=True, query=query)
     scope = None if _no_capture_requested(http_request) else restricted_chat_scope(http_request)
     key = result_key(scope, "chat-general-restricted", (upload_id, rows),
                      prompt_version="v2", model_version="insights-routing-v1", question=query)
@@ -1367,7 +1619,18 @@ async def general_analysis(request: GeneralAnalysisRequest, http_request: Reques
     locale = request_ai_locale(http_request)
     if not await can_view_insight_prices(http_request):
         return await _restricted_general_analysis(request, http_request, factory_id, upload_id, locale)
-    result = await _general_analysis(request, http_request, locale, factory_id, upload_id, analysis_context)
+    selected_upload = request.has_selected_upload(upload_id)
+    source = None
+    if selected_upload or (request.allow_tenant_data_fallback and not request.data):
+        source = await _general_analysis_source(request, factory_id, upload_id)
+        _, source_upload_id = source
+        if source_upload_id is not None or selected_upload or upload_id is not None:
+            return await _bound_upload_json(
+                request, factory_id, source_upload_id, locale,
+                previous_question=_upload_history_questions(analysis_context),
+            )
+    result = await _general_analysis(request, http_request, locale, factory_id, upload_id, analysis_context,
+                                     source=source)
     if locale == DEFAULT_AI_LOCALE:
         return result
     if not result.success:
@@ -1391,6 +1654,7 @@ async def general_analysis(request: GeneralAnalysisRequest, http_request: Reques
 async def _general_analysis(
     request: GeneralAnalysisRequest, http_request: Request, locale: str,
     trusted_factory_id: str, validated_upload_id: Optional[int], analysis_context: Dict[str, Any],
+    *, source=None,
 ) -> GeneralAnalysisResponse:
     """
     Perform general analysis based on query.
@@ -1446,7 +1710,9 @@ async def _general_analysis(
         return GeneralAnalysisResponse(**cached)
 
     try:
-        data, source_upload_id = await _general_analysis_source(request, trusted_factory_id, validated_upload_id)
+        data, source_upload_id = source if source is not None else await _general_analysis_source(
+            request, trusted_factory_id, validated_upload_id,
+        )
 
         if not data:
             # No SmartBI data — but if there's a message/query, use LLM to analyze it directly
@@ -1998,6 +2264,11 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                 yield event
 
     async def analysis_events(leases: AsyncExitStack) -> AsyncGenerator[str, None]:
+        from smartbi.services.upload_answer_binding import (
+            BoundUploadAnswer, bind_upload_answer, bind_upload_product_share, publish_upload_charts,
+            unavailable_upload_answer,
+        )
+
         start_time = time.time()
         stages = dict.fromkeys(("selection", "planning", "execution", "generation", "verification"), 0.0)
 
@@ -2017,6 +2288,38 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                 request_id, reason, *(stages[stage] * 1000 for stage in stages),
             )
             return {"incompleteReason": reason}
+
+        def publish_upload(bound, source_id=None, outcome=None, cache_fields=None, *, daily=False, blocks=None):
+            # Only this terminal payload reaches the locale wrapper and the
+            # displayed-turn writer. No draft, cached narrative or translation
+            # can add body text after the binding step.
+            charts = publish_upload_charts(bound, source_id)
+            source = "upload_daily_rollup" if daily else "row_level_text" if bound.direct else "upload_bound_facts"
+            payload = {
+                "success": True, "answer": bound.text, "charts": charts,
+                "source": source,
+                "processingTimeMs": int((time.time() - start_time) * 1000),
+                **(cache_fields or {}), **reason_fields(bound.reason),
+            }
+            if bound.operation:
+                payload["operation"] = bound.operation
+            if blocks is not None:
+                payload["blocks"] = blocks
+            elif bound.computed and not bound.reason and outcome and outcome.blocks:
+                payload["blocks"] = outcome.blocks
+            if bound.computed and _session_can_persist:
+                if turn:
+                    stage_turn(request.effective_query or "", None, source_id)
+                else:
+                    _v2_writeback_bg(request.session_id, trusted_factory_id, trusted_session_user_id,
+                                     query=request.effective_query or "", answer=bound.text, upload_id=source_id)
+            if locale == DEFAULT_AI_LOCALE:
+                yield _sse_event("chunk", bound.text)
+                if charts:
+                    yield _sse_event("charts", charts)
+                yield _sse_event("done", payload)
+            else:
+                yield _sse_event("verified-upload-answer", payload)
 
         # Apr 26 2026 v2 conversation memory: Phase 0 session lookup. If FE sent
         # session_id, fetch parent_query + parent_answer_summary so this turn can
@@ -2071,7 +2374,6 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             except Exception as e:
                 logger.warning(f"[chat-session] phase 0 lookup failed (non-fatal): {e}")
 
-        synthesis_requested = False
         try:
             # P2 综合分析 (multi-dim synthesis) router — runs FIRST, BEFORE the
             # single-dataset gold-ops + xlsx template routers, so a free-form
@@ -2090,7 +2392,6 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     if (
                         production_synthesis or match_comprehensive_synthesis(user_q)
                     ):
-                        synthesis_requested = True
                         from smartbi.agent.synthesis_engine import (
                             ComprehensiveSynthesisEngine,
                         )
@@ -2855,6 +3156,10 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
 
             stages["selection"] = time.perf_counter() - selection_started
             if not data:
+                if allow_upload_read and (upload_id or validated_upload_id):
+                    for event in publish_upload(unavailable_upload_answer(locale, "no_source")):
+                        yield event
+                    return
                 # No data — try direct LLM text analysis.
                 # 死胡同修复 (May 31 2026): relax old `len > 20` gate (which
                 # dead-ended every SHORT user question into "暂无数据") to a
@@ -2934,7 +3239,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             import pandas as pd
             df = coerce_numeric_columns(pd.DataFrame(data))
             source_upload_id = _question_chart_upload_id or (validated_upload_id if sheet_cache_source else None)
-            upload_grounding = bool(source_upload_id) and not synthesis_requested
+            upload_grounding = bool(source_upload_id)
 
             # ── Filter index columns ──
             _idx_patterns = {'行次', '序号', '编号', '行号', '项目编号', 'index', 'no', 'no.', 'id', 'row_num', 'row_number', 'sn'}
@@ -3194,6 +3499,10 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                             f"[stream] capability short-circuit: domain={_query_domain} "
                             f"missing required capability — skipping LLM"
                         )
+                        if upload_grounding:
+                            for event in publish_upload(unavailable_upload_answer(locale, "missing_metric")):
+                                yield event
+                            return
                         # Stream the message as if generated.
                         for i in range(0, len(_short_circuit_msg), 60):
                             yield _sse_event("chunk", _short_circuit_msg[i:i + 60])
@@ -3219,6 +3528,9 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             _upload_aggregate_answer = False
             _rl_result = None  # 已执行的精确计算，供最终正文核对。
             no_usable_plan = False
+            _rl_out = None
+            bound_cache = None
+            bound_share = None
             _rl_df = df
             _rl_fm = field_meta if 'field_meta' in locals() else None
             full_source = False
@@ -3232,6 +3544,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
             explicit_grouped_total = upload_grounding and grouped_query != (request.effective_query or "")
 
             daily_question = None
+            bound_parent_question = None
             row_cache_fields = {}
             if request.effective_query:
                 try:
@@ -3252,6 +3565,14 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                                 _rl_df = await _rl_load(_rl_conn, row_upload_id, trusted_factory_id)
                             full_source = True
                     if upload_grounding and full_source:
+                        if chat_session_parent and (selected_upload or
+                                str(chat_session_parent.get("parent_upload_id")) == str(row_upload_id)):
+                            history = coerce_turns_history(chat_session_parent.get("turns_history"))
+                            questions = [turn["q"] for turn in history
+                                         if isinstance(turn.get("q"), str) and turn["q"].strip()]
+                            bound_parent_question = "\n".join(questions[-6:]) or chat_session_parent.get("parent_query")
+                        elif selected_upload:
+                            bound_parent_question = _upload_history_questions(question_context)
                         if daily_request(request.effective_query) and not single_row_day_lookup(
                             request.effective_query, _rl_df, _rl_fm,
                         ):
@@ -3261,6 +3582,32 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                                 request.effective_query, chat_session_parent.get("parent_query") or "",
                             )
                     row_data_version = fingerprint(_rl_df.to_dict("records")) if cache_scope is not None else None
+                    if upload_grounding and full_source and not chat_session_parent and row_data_version is not None:
+                        key = result_key(
+                            cache_scope, "chat-upload-bound-result",
+                            (row_upload_id, row_data_version, _rl_fm, question_context, locale),
+                            question=request.effective_query, prompt_version="upload-bound-result-v5",
+                            model_version="insights-routing-v1",
+                        )
+                        bound_cache = await leases.enter_async_context(analysis_result(key))
+                        if bound_cache.entry.hit:
+                            cached_bound = bound_cache.entry.value
+                            if (cached_bound.get("schema") == "upload-bound-result-v5"
+                                    and cached_bound.get("digest") == _bound_text_digest(cached_bound.get("text"))):
+                                bound = BoundUploadAnswer(cached_bound["text"], computed=True,
+                                                          direct=cached_bound["direct"], charts=cached_bound["charts"],
+                                                          chart_source_id=cached_bound["chart_source_id"],
+                                                          operation=cached_bound.get("operation"))
+                                for event in publish_upload(
+                                    bound, source_upload_id, cache_fields=bound_cache.response_fields,
+                                    daily=cached_bound["daily"],
+                                    blocks=cached_bound.get("blocks"),
+                                ):
+                                    yield event
+                                return
+
+                    if upload_grounding and full_source and product_share:
+                        bound_share = bind_upload_product_share(user_question, _rl_df, locale, row_upload_id)
 
                     async def _rl_llm(_p: str, _s: str) -> str:
                         async def generate():
@@ -3279,7 +3626,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                         return value["answer"]
 
                     _rl_out = None
-                    if upload_grounding and full_source and (
+                    if bound_share is None and upload_grounding and full_source and (
                         not chat_session_parent or explicit_grouped_total or selected_rollup
                         or daily_question == request.effective_query
                     ):
@@ -3290,7 +3637,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                         _upload_aggregate_answer = _rl_out is not None
                         if _upload_aggregate_answer:
                             row_cache_fields.update(direct_cache_fields)
-                    if _rl_out is None and daily_question != "":
+                    if bound_share is None and _rl_out is None and daily_question != "":
                         execution_before = stages["execution"]
                         with measure("planning"):
                             _rl_out = await _rl_answer(
@@ -3300,13 +3647,28 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                                 if use_legacy_cache and _question_chart_upload_id is not None else None,
                                 daily_locale=locale if daily_question is not None else None,
                                 execution_timer=lambda: measure("execution"),
+                                bind_answer=upload_grounding,
+                                previous_question=bound_parent_question,
                             )
                         stages["planning"] -= stages["execution"] - execution_before
                     if daily_question is not None:
                         if _rl_out is None or not (_rl_out.answer or _rl_out.blocks or _rl_out.kind in ("text_listing", "refuse")):
                             _rl_out = daily_refusal(daily_question or request.effective_query, locale)
                         _upload_aggregate_answer = True
-                    if _rl_out.kind == "refuse":
+                    if _rl_out is not None and _rl_out.kind == "refuse":
+                        if upload_grounding:
+                            bound = await bind_upload_answer(
+                                _rl_out, request.effective_query, locale, partial(_select_upload_facts, insight_gen),
+                                timeout=_UPLOAD_LLM_SOFT_TIMEOUT_S,
+                            )
+                            for event in publish_upload(
+                                bound, daily=_upload_aggregate_answer,
+                                blocks=upload_missing_field_blocks(
+                                    _rl_out.missing, request.effective_query, _rl_df, _rl_fm, locale,
+                                ) if bound.reason == "missing_metric" and full_source else None,
+                            ):
+                                yield event
+                            return
                         refusal_blocks = upload_missing_field_blocks(
                             _rl_out.missing, request.effective_query, _rl_df, _rl_fm, locale,
                         ) if upload_grounding and full_source else None
@@ -3321,17 +3683,18 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                             "processingTimeMs": int((time.time() - start_time) * 1000),
                         })
                         return
-                    _rl_answer_blocks = _rl_out.blocks
-                    if _rl_out.kind == "text_listing":
-                        _rl_text_answer = _rl_out.text
-                    elif _rl_out.answer is not None:
-                        _rl_text_answer = _rl_out.answer
-                        _rl_answer_charts = _rl_out.charts
-                    elif _rl_out.kind in ("computed", "uncomputed"):
-                        _rl_block = "\n" + _rl_out.text
-                        _rl_active = True
-                        _rl_result = _rl_out.result
-                        no_usable_plan = _rl_out.kind == "uncomputed"
+                    if _rl_out is not None:
+                        _rl_answer_blocks = _rl_out.blocks
+                        if _rl_out.kind == "text_listing":
+                            _rl_text_answer = _rl_out.text
+                        elif _rl_out.answer is not None:
+                            _rl_text_answer = _rl_out.answer
+                            _rl_answer_charts = _rl_out.charts
+                        elif _rl_out.kind in ("computed", "uncomputed"):
+                            _rl_block = "\n" + _rl_out.text
+                            _rl_active = True
+                            _rl_result = _rl_out.result
+                            no_usable_plan = _rl_out.kind == "uncomputed"
                 except _RlTooMany as _rl_big:
                     no_usable_plan = True
                     _rl_block = (
@@ -3363,6 +3726,34 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                 len(data) > 50 or (full_source and len(_rl_df) > len(data))
             )
             complete_chart_data = upload_grounding and full_source and len(_rl_df) == len(data)
+
+            if upload_grounding:
+                with measure("verification"):
+                    if bound_share is not None:
+                        bound = bound_share
+                    elif full_source:
+                        bound = await bind_upload_answer(
+                            _rl_out, request.effective_query, locale, partial(_select_upload_facts, insight_gen),
+                            timeout=_UPLOAD_LLM_SOFT_TIMEOUT_S,
+                            previous_question=bound_parent_question, source_id=source_upload_id,
+                            frame=_rl_df, field_meta=_rl_fm,
+                        )
+                    else:
+                        bound = unavailable_upload_answer(locale, "no_source")
+                if bound_cache is not None and bound.computed and not _upload_aggregate_answer and bound.charts_ready:
+                    await bound_cache.store({
+                        "schema": "upload-bound-result-v5", "text": bound.text, "direct": bound.direct,
+                        "digest": _bound_text_digest(bound.text),
+                        "daily": _upload_aggregate_answer,
+                        "charts": bound.charts,
+                        "chart_source_id": bound.chart_source_id, "operation": bound.operation,
+                        "blocks": _rl_out.blocks if bound.computed and _rl_out else None,
+                    })
+                    row_cache_fields = bound_cache.response_fields
+                for event in publish_upload(bound, source_upload_id, _rl_out, row_cache_fields,
+                                            daily=_upload_aggregate_answer):
+                    yield event
+                return
 
             data_summary = financial_metrics = ""
             if _rl_text_answer is None:
@@ -3904,75 +4295,12 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                     if chinese_stream is None:
                         yield _sse_event("chunk", _trunc_note)
 
-            # ── Build charts in parallel (non-blocking) ──
-            charts = []
-            try:
-                # Bug #24 (Apr 17 2026): prepend DB-aggregated Top-5 chart so user
-                # sees accurate Top-N even if sample-based chart builder misfires
-                # (e.g., label_field picks a column with nulls in first 50 rows).
-                if 'top5_by_dim' in locals() and top5_by_dim and 'primary_measure' in locals() and primary_measure:
-                    # 味美 11-19: primary_measure 只是第一个指标列时, Top5 页脚与问题无关 (固定「各周人数」)。
-                    try:
-                        from smartbi.services.question_chart import top5_chart_relevant
-                        if not top5_chart_relevant(query or "", list(measures) if 'measures' in locals() else [],
-                                                  primary_measure, upload_grounding=upload_grounding):
-                            logger.info(f"[chart-gate] Skipping Top-5 chart — measure {primary_measure!r} unrelated to question")
-                            top5_by_dim = {}
-                    except Exception as _t5_err:
-                        logger.warning(f"[chart] top5 relevance check failed (keep chart): {_t5_err}")
-                if 'top5_by_dim' in locals() and top5_by_dim and 'primary_measure' in locals() and primary_measure:
-                    # Bug #346 fix (Apr 20 2026, Layer A4 extension): pick the
-                    # first dim with at least 2 distinct labels. Single-store
-                    # uploads (cardinality=1 on 门店名称) would otherwise render
-                    # a meaningless single-bar "Top 5 门店名称" chart — the exact
-                    # case Layer A4 gate blocks in chart_recommender, now also
-                    # guarded here in the chat streaming path.
-                    from smartbi.services.question_chart import meaningful_chart_category
-                    primary_dim = None
-                    top5 = None
-                    for _dim, _t5 in top5_by_dim.items():
-                        if meaningful_chart_category(_dim.split(" @ ", 1)[0], (row["label"] for row in _t5)):
-                            primary_dim = _dim
-                            top5 = _t5
-                            break
-                    if primary_dim is None or not top5:
-                        # All dims have ≤1 distinct value — skip the Top-N chart
-                        # entirely. The answer text still carries the analysis;
-                        # caller can rely on `charts_extra` below for alt views.
-                        logger.info(
-                            f"[chart-gate] Skipping Top-5 chart — no dim has "
-                            f">=2 distinct values (dims tried: {list(top5_by_dim.keys())})"
-                        )
-                        primary_dim = None  # skip the append below
-                if 'top5_by_dim' in locals() and top5_by_dim and 'primary_measure' in locals() and primary_measure and primary_dim:  # noqa: E501
-                    charts.append({
-                        "type": "bar",
-                        "title": f"Top 5 {primary_dim} (按 {primary_measure})",
-                        "option": {
-                            "title": {"text": f"Top 5 {primary_dim}", "left": "center"},
-                            "xAxis": {
-                                "type": "category",
-                                "data": [t["label"] for t in top5],
-                                "axisLabel": {"rotate": 30, "overflow": "truncate", "width": 120},
-                            },
-                            "yAxis": {"type": "value", "name": primary_measure},
-                            "series": [{
-                                "name": primary_measure,
-                                "type": "bar",
-                                "data": [t["total"] for t in top5],
-                                "label": {"show": True, "position": "top"},
-                            }],
-                            "tooltip": {"trigger": "axis"},
-                            "grid": {"left": "3%", "right": "4%", "bottom": "3%", "containLabel": True},
-                        }
-                    })
-                if not truncated_upload_chart or complete_chart_data:
-                    charts.extend(_build_charts_for_query(
-                        query, df, data, field_meta if 'field_meta' in locals() else None,
-                        upload_grounding=upload_grounding, locale=locale, complete_detail=complete_chart_data))
-                # (debug logging removed after Bug #20/#24 verified)
-            except Exception as chart_err:
-                logger.warning(f"[stream] Chart generation failed: {chart_err}")
+            charts = _build_stream_charts(
+                query, df, data, _rl_fm, upload_grounding=upload_grounding, locale=locale,
+                truncated_upload_chart=truncated_upload_chart, complete_chart_data=complete_chart_data,
+                top5_by_dim=locals().get("top5_by_dim"), primary_measure=locals().get("primary_measure"),
+                measures=locals().get("measures"),
+            )
 
             # G2: if cache fallback was served above, prefer cached charts
             # over freshly built ones (the cached ones matched the cached
@@ -4621,6 +4949,12 @@ def _selected_upload_context(context: Optional[Dict[str, Any]], upload_id: Optio
     return {"history": selected_history} if selected_history else None
 
 
+def _upload_history_questions(context):
+    history = (context or {}).get("history", [])
+    questions = [item["content"][:400] for item in history if item["role"] == "user"]
+    return "\n".join(questions[-6:]) or None
+
+
 def _build_analysis_ctx(query: str, context: Optional[Dict[str, Any]]) -> str:
     """Build the analysis_ctx string that gets injected into the LLM prompt.
 
@@ -5118,6 +5452,80 @@ async def multi_dimension_analysis_stream(request: MultiDimensionRequest, http_r
             yield _sse_event("error", _stream_failure_message(e))
 
     return _analysis_stream_response(http_request, event_stream(), business_names(request.data))
+
+
+def _build_stream_charts(query, df, data, field_meta, *, upload_grounding, locale,
+                         truncated_upload_chart, complete_chart_data, top5_by_dim,
+                         primary_measure, measures):
+    charts = []
+    try:
+        # Bug #24 (Apr 17 2026): prepend DB-aggregated Top-5 chart so user
+        # sees accurate Top-N even if sample-based chart builder misfires
+        # (e.g., label_field picks a column with nulls in first 50 rows).
+        if top5_by_dim and primary_measure:
+            # 味美 11-19: primary_measure 只是第一个指标列时, Top5 页脚与问题无关 (固定「各周人数」)。
+            try:
+                from smartbi.services.question_chart import top5_chart_relevant
+                if not top5_chart_relevant(query or "", measures or [],
+                                          primary_measure, upload_grounding=upload_grounding):
+                    logger.info(f"[chart-gate] Skipping Top-5 chart — measure {primary_measure!r} unrelated to question")
+                    top5_by_dim = {}
+            except Exception as _t5_err:
+                logger.warning(f"[chart] top5 relevance check failed (keep chart): {_t5_err}")
+        if top5_by_dim and primary_measure:
+            # Bug #346 fix (Apr 20 2026, Layer A4 extension): pick the
+            # first dim with at least 2 distinct labels. Single-store
+            # uploads (cardinality=1 on 门店名称) would otherwise render
+            # a meaningless single-bar "Top 5 门店名称" chart — the exact
+            # case Layer A4 gate blocks in chart_recommender, now also
+            # guarded here in the chat streaming path.
+            from smartbi.services.question_chart import meaningful_chart_category
+            primary_dim = None
+            top5 = None
+            for _dim, _t5 in top5_by_dim.items():
+                if meaningful_chart_category(_dim.split(" @ ", 1)[0], (row["label"] for row in _t5)):
+                    primary_dim = _dim
+                    top5 = _t5
+                    break
+            if primary_dim is None or not top5:
+                # All dims have ≤1 distinct value — skip the Top-N chart
+                # entirely. The answer text still carries the analysis;
+                # caller can rely on `charts_extra` below for alt views.
+                logger.info(
+                    f"[chart-gate] Skipping Top-5 chart — no dim has "
+                    f">=2 distinct values (dims tried: {list(top5_by_dim.keys())})"
+                )
+                primary_dim = None  # skip the append below
+        if top5_by_dim and primary_measure and primary_dim:  # noqa: E501
+            charts.append({
+                "type": "bar",
+                "title": f"Top 5 {primary_dim} (按 {primary_measure})",
+                "option": {
+                    "title": {"text": f"Top 5 {primary_dim}", "left": "center"},
+                    "xAxis": {
+                        "type": "category",
+                        "data": [t["label"] for t in top5],
+                        "axisLabel": {"rotate": 30, "overflow": "truncate", "width": 120},
+                    },
+                    "yAxis": {"type": "value", "name": primary_measure},
+                    "series": [{
+                        "name": primary_measure,
+                        "type": "bar",
+                        "data": [t["total"] for t in top5],
+                        "label": {"show": True, "position": "top"},
+                    }],
+                    "tooltip": {"trigger": "axis"},
+                    "grid": {"left": "3%", "right": "4%", "bottom": "3%", "containLabel": True},
+                }
+            })
+        if not truncated_upload_chart or complete_chart_data:
+            charts.extend(_build_charts_for_query(
+                query, df, data, field_meta,
+                upload_grounding=upload_grounding, locale=locale, complete_detail=complete_chart_data))
+        # (debug logging removed after Bug #20/#24 verified)
+    except Exception as chart_err:
+        logger.warning(f"[stream] Chart generation failed: {chart_err}")
+    return charts
 
 
 def _prefer_question_chart(query: Optional[str], df, charts: List[Dict[str, Any]], *,

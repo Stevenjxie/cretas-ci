@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import json
+from collections import Counter
 from types import SimpleNamespace
 
 import pytest
@@ -32,6 +33,15 @@ def _clean_agg_cache():
     yield
     get_cache().clear()
     rl._PLAN_CACHE.clear()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_test_answer_cache(monkeypatch):
+    from common import smartbi_analysis_cache
+    from tests.analysis_cache_fixtures import MemoryCache
+
+    cache = MemoryCache()
+    monkeypatch.setattr(smartbi_analysis_cache, "get_cache", lambda: cache)
 
 
 class _Acquire:
@@ -107,7 +117,8 @@ def _parse_sse(body: str):
 
 async def ask(monkeypatch, question, tables, *, answer="（桩）", plans=None, candidates=None,
               sheet_id=None, computed_blocks=None, request_options=None, complete=True, post=False,
-              locale="zh-CN", observe_event=None, request_id=None, observe_feedback_capture=None):
+              locale="zh-CN", observe_event=None, request_id=None, observe_feedback_capture=None,
+              executed_outcomes=None):
     """plans: 规划器依次返回的计划 (最后一个重复); 返回 (events, done, 注入 LLM 的提示词列表, 规划器调用次数)。"""
     from tests.analysis_cache_fixtures import configured_price_grant
 
@@ -143,14 +154,17 @@ async def ask(monkeypatch, question, tables, *, answer="（桩）", plans=None, 
     monkeypatch.setattr("smartbi.services.llm_fallback_logger.log_fallback", _log_fallback)
     monkeypatch.setattr(chat_mod, "_chat_cache_get", lambda _k: None)
     monkeypatch.setattr(chat_mod, "_chat_cache_set", lambda *a: None)
-    if computed_blocks is not None:
+    if computed_blocks is not None or executed_outcomes is not None:
         from smartbi.services import row_level_qa
 
         original = row_level_qa.answer_row_level
 
         async def record_computation(*args, **kwargs):
             outcome = await original(*args, **kwargs)
-            computed_blocks.append(outcome.text)
+            if computed_blocks is not None:
+                computed_blocks.append(outcome.text)
+            if executed_outcomes is not None:
+                executed_outcomes.append(outcome)
             return outcome
 
         monkeypatch.setattr(row_level_qa, "answer_row_level", record_computation)
@@ -202,6 +216,20 @@ async def ask(monkeypatch, question, tables, *, answer="（桩）", plans=None, 
     return events, done, prompts, calls
 
 
+async def ask_facts(monkeypatch, question, tables, *, plans=(), **options):
+    """Stub the planner's structured answer, then observe the real execution and publication."""
+    executed = []
+    confirmed = [{**plan, "publish": "exact"} if plan.get("intent") == "compute" else plan for plan in plans]
+    events, done, narrative, calls = await ask(
+        monkeypatch, question, tables, plans=confirmed or None, executed_outcomes=executed, **options,
+    )
+    chunks = [text for kind, text in events if kind == "chunk"]
+    assert not narrative
+    assert chunks and "".join(chunks) == done["answer"]
+    assert [kind for kind, _ in events].count("done") == 1
+    return events, done, executed, calls
+
+
 def _chart_titles(events):
     return [c.get("title", "") for e, d in events if e == "charts" for c in d]
 
@@ -223,6 +251,29 @@ def _bundle(fields, measures, primary, top5):
 STALE_XINGFA_FIELDS = [(n, True if n == "批号" else m, False if n == "批号" else d, t) for n, m, d, t in XINGFA_FIELDS]
 
 
+PROOFING_METRICS = ("醒发分钟", "温度℃", "湿度%")
+PROOFING_PLAN = {"intent": "compute", "filters": [{"col": "日期", "op": "==", "value": "2026-10"}],
+                 "group_by": ["品类"], "metrics": [{"func": "mean", "col": name} for name in PROOFING_METRICS]}
+PROOFING_QUERY = "10月按品类统计醒发分钟、温度和湿度的实测平均值。"
+
+
+def assert_proofing_chart_scope(events, done, rows):
+    assert any(e == "data_source" and d["uploadId"] == 5336 for e, d in events)
+    assert _series_names(events) == list(PROOFING_METRICS)
+    assert [payload for event, payload in events if event == "charts"] == [done["charts"]]
+    assert not done.get("incompleteReason")
+    for chart in done["charts"]:
+        [series] = chart["option"]["series"]
+        measure = series["name"]
+        labels = chart["option"]["xAxis"]["data"]
+        assert set(labels) == {row["品类"] for row in rows}
+        for label, plotted in zip(labels, series["data"]):
+            subset = [row[measure] for row in rows if row["品类"] == label and row["日期"].startswith("2026-10")]
+            truth = sum(subset) / len(subset)
+            assert plotted == pytest.approx(truth)
+            assert f"{measure} (日期 == 2026-10) · 品类={label} = {truth:.2f}" in done["answer"]
+
+
 async def test_1_stale_cached_aggregate_bundle_with_batch_number_as_measure_no_longer_draws_the_footer_chart(monkeypatch):
     # prod 5336 的 L2 聚合包 (2026-11-19 16:45 生成): measures 里有 批号, primary_measure=批号
     stale = _bundle(STALE_XINGFA_FIELDS, ["批号", "架次", "醒发分钟", "温度℃", "湿度%"], "批号",
@@ -230,25 +281,41 @@ async def test_1_stale_cached_aggregate_bundle_with_batch_number_as_measure_no_l
                               {"label": "刮包60", "total": 47505600.0}]})
     stale["agg_lines"].append("- 批号 总计: 188,709,501")        # 旧包里的数: 下面的阳性对照证明它进得了提示词
     get_cache().set(5336, stale)
-    events, done, prompts, _ = await ask(monkeypatch, "10月醒发平均多少分钟？温湿度有无异常？",
-                                         {5336: (xingfa_rows(), XINGFA_FIELDS)})
-    assert any(e == "data_source" and d["uploadId"] == 5336 for e, d in events)
+    rows = xingfa_rows()
+    events, done, _, _ = await ask_facts(monkeypatch, PROOFING_QUERY,
+                                         {5336: (rows, XINGFA_FIELDS)}, plans=[PROOFING_PLAN])
+    assert_proofing_chart_scope(events, done, rows)
     titles = _chart_titles(events)
     assert not any("批号" in t for t in titles), titles          # 改前: ['Top 5 品类 (按 批号)', ...]
     assert "批号" not in _series_names(events)
-    assert {"醒发分钟", "温度℃", "湿度%"} <= set(_series_names(events))   # 阴性对照: 指标列照常出图
-    assert "188709501" not in "".join(prompts) and "188,709,501" not in "".join(prompts)
+    assert all("188709501" not in str(item) and "188,709,501" not in str(item) for item in events)
 
 
 async def test_1_fresh_bundle_with_unchanged_roles_is_still_used_not_recomputed(monkeypatch):
+    from common import smartbi_analysis_cache
+    from tests.analysis_cache_fixtures import MemoryCache
+
+    rows = xingfa_rows()
+    totals = {kind: sum(row["架次"] for row in rows if row["品类"] == kind) for kind in ("花卷", "刀切")}
     fresh = _bundle(XINGFA_FIELDS, ["架次", "醒发分钟", "温度℃", "湿度%"], "架次",
-                    {"品类": [{"label": "刀切", "total": 99.0}, {"label": "花卷", "total": 80.0}]})
-    fresh["agg_lines"].append("- 架次 总计: 188,709,501")          # 仪器: 缓存包里的数确实会进提示词
+                    {"品类": [{"label": kind, "total": total} for kind, total in totals.items()]})
+    fresh["agg_lines"].append("- 架次 总计: 150")
     get_cache().set(5336, fresh)
-    _, _, prompts, _ = await ask(monkeypatch, "10月醒发平均多少分钟？温湿度有无异常？",
-                                 {5336: (xingfa_rows(), XINGFA_FIELDS)})
-    assert get_cache().get(5336) is fresh                         # 角色没变: 缓存包原样保留 (不白白重算)
-    assert "188,709,501" in "".join(prompts)                      # 阳性对照: 同样的装置下, 缓存包里的数读得到
+    memory = MemoryCache()
+    monkeypatch.setattr(smartbi_analysis_cache, "get_cache", lambda: memory)
+    events, done, _, calls = await ask_facts(
+        monkeypatch, PROOFING_QUERY, {5336: (rows, XINGFA_FIELDS)}, plans=[PROOFING_PLAN], post=True,
+    )
+    assert get_cache().get(5336) is fresh
+    assert totals == {"花卷": 90, "刀切": 60}
+    assert_proofing_chart_scope(events, done, rows)
+    assert len(calls) == 1 and not done.get("cacheHit")
+    _, hot, prompts, calls = await ask(
+        monkeypatch, PROOFING_QUERY, {5336: (rows, XINGFA_FIELDS)}, plans=[{"intent": "none"}], post=True,
+    )
+    assert get_cache().get(5336) is fresh and hot.get("cacheHit") and prompts == calls == []
+    assert all(hot.get(key) == done.get(key) for key in ("answer", "charts", "blocks"))
+    assert "188,709,501" not in str(events)
 
 
 def test_1_bundle_staleness_compares_roles_of_shared_fields_only():
@@ -293,11 +360,26 @@ async def test_5_footer_chart_does_not_fall_back_to_the_first_measure_when_quest
 
 async def test_5_question_about_the_primary_measure_keeps_its_footer_chart(monkeypatch):
     get_cache().set(5319, _day_bundle())
-    events, _, _, _ = await ask(monkeypatch, "10月哪天的人数最多", {5319: (day_rows(), DAY_FIELDS)})
-    top = next(c for e, charts in events if e == "charts" for c in charts
-               if c["title"] == "Top 5 周 (按 人数)")
-    assert top["option"]["xAxis"]["data"] == ["2026-W42", "2026-W40"]
-    assert top["option"]["series"][0]["data"] == [268.0, 111.0]
+    await assert_daily_headcounts(monkeypatch)
+
+
+async def assert_daily_headcounts(monkeypatch, *, post=False):
+    rows = day_rows()
+    plan = {"intent": "compute", "filters": [{"col": "日期", "op": "==", "value": "2026-10"}],
+            "group_by": ["日期"], "metrics": [{"func": "sum", "col": "人数", "name": "当日人数"}],
+            "sort_by": "当日人数", "descending": True, "limit": 1, "include_ties": True}
+    events, done, _, _ = await ask_facts(
+        monkeypatch, "10月哪天的人数最多", {5319: (rows, DAY_FIELDS)}, plans=[plan], post=post,
+    )
+    peak = max(row["人数"] for row in rows)
+    days = {row["日期"] for row in rows if row["人数"] == peak}
+    [chart] = done["charts"]
+    [series] = chart["option"]["series"]
+    assert [payload for kind, payload in events if kind == "charts"] == [[chart]]
+    assert set(chart["option"]["xAxis"]["data"]) == days
+    assert peak == 32 and series["name"] == "人数" and series["data"] == [peak] * len(days)
+    assert all(f"日期={day} = {peak:.2f} 人" in done["answer"] for day in days)
+    return events
 
 
 async def test_sse_top_n_skips_unit_and_constant_categories_without_recounting(monkeypatch):
@@ -308,14 +390,10 @@ async def test_sse_top_n_skips_unit_and_constant_categories_without_recounting(m
         **bundle["top5_by_dim"],
     }
     get_cache().set(5319, bundle)
-    events, _, _, _ = await ask(monkeypatch, "10月哪天的人数最多", {5319: (day_rows(), DAY_FIELDS)}, post=True)
-    top_charts = [
-        chart for event, charts in events if event == "charts" for chart in charts
-        if chart["title"].startswith("Top 5")
-    ]
-    assert [chart["title"] for chart in top_charts] == ["Top 5 周 (按 人数)"]
-    assert top_charts[0]["option"]["xAxis"]["data"] == ["2026-W42", "2026-W40"]
-    assert top_charts[0]["option"]["series"][0]["data"] == [268.0, 111.0]
+    events = await assert_daily_headcounts(monkeypatch, post=True)
+    assert get_cache().get(5319) is bundle
+    assert all(word not in str(value) for kind, value in events if kind in ("chunk", "charts", "done")
+               for word in ("计量单位", "园区", "一厂", "2026-W42", "268.0", "111.0"))
 
 
 async def test_5_question_that_picks_a_measure_gets_that_measure_not_the_first_one(monkeypatch):
@@ -328,21 +406,21 @@ async def test_5_question_that_picks_a_measure_gets_that_measure_not_the_first_o
 # ============ 3b. 卷膜: 同一回答里另一处写了 133, 结论的 52 也要改 ============
 
 async def test_3_conclusion_that_says_total_is_52_is_fixed_even_though_133_appears_elsewhere(monkeypatch):
-    wrong = ("**结论**：10月卷膜用量最大的是 FIL20-C，全月一共 52 卷。\n"
-             "**关键发现**：FIL20-C 卷膜用量为 52 卷，占全月总用量 133 卷的 39.1%。")
-    events, done, _, _ = await ask(monkeypatch, FILM_Q, {5321: (film_rows(), FILM_FIELDS)},
-                                   answer=wrong, plans=[FILM_PLAN])
-    ans = done["answer"]
-    assert "全月一共 52 卷" not in ans                              # 改前: 原样保留 (133 在正文里, 校验直接放行)
-    assert "133" in ans.split("关键发现")[0]                         # 结论句里是代码算的 133
-    assert done["answer_corrected"] is True
-    assert "占全月总用量 133 卷的 39.1%" in ans                      # 阴性对照: 对的那句不动
+    from tests.test_weimei_verified_upload import assert_film_facts
+
+    events, done = await assert_film_facts(monkeypatch, "zh-CN", "全月一共 52 卷",
+                                           bad={"metrics": [{"func": "sum", "col": "伪造月用量"}]})
+    assert "整个筛选范围 = 133.00 卷" in done["answer"]
+    assert "卷膜编码=FIL20-C = 52.00 卷" in done["answer"]
+    assert "卷膜编码=FIL20-C = 39.10%" in done["answer"]
+    assert all("整个筛选范围 = 52" not in str(event) for event in events if event[0] in ("chunk", "done"))
 
 
 async def test_3_a_clause_with_the_total_word_and_an_unrelated_number_is_left_alone(monkeypatch):
-    ok = "FIL20-C 用量最大，共 52 卷；全月一共用了 133 卷，平均每个品类 8.3 卷。"
-    _, done, _, _ = await ask(monkeypatch, FILM_Q, {5321: (film_rows(), FILM_FIELDS)}, answer=ok, plans=[FILM_PLAN])
-    assert done["answer"] == ok and done["answer_corrected"] is False
+    from tests.test_weimei_verified_upload import assert_film_facts
+
+    _, done = await assert_film_facts(monkeypatch, "zh-CN", "平均每个品类 8.3 卷")
+    assert "整个筛选范围 = 133.00 卷" in done["answer"] and "8.3" not in done["answer"]
 
 
 # ============ 4. 计划外生产: 「10月」被规划成 日期=='2026-10' 命中 0 行 ============
@@ -354,26 +432,37 @@ OUTSIDE_Q = "10月哪些产品是计划外生产的"
 async def test_4_month_written_as_date_equality_still_lists_the_nine_rows(monkeypatch):
     plan = {"intent": "compute", "filters": [{"col": "结论", "op": "==", "value": "计划外生产"},
                                               {"col": "日期", "op": "==", "value": "2026-10"}]}
-    _, done, prompts, _ = await ask(monkeypatch, OUTSIDE_Q, {5323: (plan_rows(), PLAN_FIELDS)}, plans=[plan])
-    block = prompts[0]
-    assert "命中 9 / 12 行" in block                                # 改前: 命中 0 / 12 行 -> 「10月没有计划外生产」
-    assert block.count("计划外生产 |") == 9 and "编码缺失" in block
-    assert "无满足条件的行" not in block
+    events, done, outcomes, _ = await ask_facts(monkeypatch, OUTSIDE_Q, {5323: (plan_rows(), PLAN_FIELDS)}, plans=[plan])
+    result = outcomes[0].result
+    assert (result.matched_rows, result.total_rows) == (9, 12)
+    assert len(result.rows) == 9 and done["answer"].count("结论: 计划外生产") == 9
+    assert "命中 9 / 12 行" in done["answer"] and "日期 == 2026-10" in done["answer"]
+    assert "产品编码: (空)" in done["answer"]
+    assert all("没有符合条件" not in text for text in [done["answer"], *(chunk for kind, chunk in events if kind == "chunk")])
 
 
 async def test_4_planner_value_that_does_not_exist_is_sent_back_once_with_the_real_values(monkeypatch):
     bad = {"intent": "compute", "filters": [{"col": "结论", "op": "==", "value": "计划外"}]}
     good = {"intent": "compute", "filters": [{"col": "结论", "op": "==", "value": "计划外生产"}]}
-    _, _, prompts, calls = await ask(monkeypatch, OUTSIDE_Q, {5323: (plan_rows(), PLAN_FIELDS)}, plans=[bad, good])
+    events, done, outcomes, calls = await ask_facts(
+        monkeypatch, OUTSIDE_Q, {5323: (plan_rows(), PLAN_FIELDS)}, plans=[bad, good],
+    )
     assert len(calls) == 2 and "没有取值「计划外」" in calls[1] and "计划外生产" in calls[1]
-    assert "命中 9 / 12 行" in prompts[0]
+    assert outcomes[0].result.matched_rows == 9 and outcomes[0].result.total_rows == 12
+    assert "命中 9 / 12 行" in done["answer"] and "结论 == 计划外生产" in done["answer"]
+    assert all("没有取值" not in text for text in [done["answer"], *(chunk for kind, chunk in events if kind == "chunk")])
 
 
 async def test_4_value_that_really_is_absent_is_answered_as_zero_rows_not_as_uncomputed(monkeypatch):
     plan = {"intent": "compute", "filters": [{"col": "结论", "op": "==", "value": "停线"}]}
-    _, _, prompts, _ = await ask(monkeypatch, "10月计划vs实产里有没有停线的品项？", {5323: (plan_rows(), PLAN_FIELDS)}, plans=[plan],
-                             candidates=PLAN_DETAIL)
-    assert "命中 0 / 12 行" in prompts[0] and "行级计算未完成" not in prompts[0]
+    events, done, outcomes, _ = await ask_facts(
+        monkeypatch, "10月计划vs实产里有没有停线的品项？", {5323: (plan_rows(), PLAN_FIELDS)}, plans=[plan],
+        candidates=PLAN_DETAIL,
+    )
+    assert outcomes[0].result.matched_rows == 0 and outcomes[0].result.total_rows == 12
+    assert "命中 0 / 12 行" in done["answer"] and "结论 == 停线" in done["answer"]
+    assert not done.get("incompleteReason") and "没有符合条件" in done["answer"]
+    assert all("行级计算未完成" not in text for text in [done["answer"], *(chunk for kind, chunk in events if kind == "chunk")])
 
 
 # ============ 12. 计划与实际: 浏览器那次答成按日平均 0.80 ============
@@ -410,9 +499,21 @@ async def test_12_plan_vs_actual_is_the_weighted_item_rate_whatever_the_planner_
 
 
 async def test_12_other_plan_questions_still_go_to_the_planner(monkeypatch):
-    _, _, _, calls = await ask(monkeypatch, "10月哪天计划品项数最多", {5334: (plan_day_rows(), PLAN_DAY_FIELDS)},
-                               plans=[{"intent": "compute", "sort_by": "原表计划品项数", "limit": 1}], candidates=PLAN_DAY)
+    rows = plan_day_rows()
+    plan = {"intent": "compute", "filters": [{"col": "日期", "op": "==", "value": "2026-10"}],
+            "columns": ["日期", "原表计划品项数"], "sort_by": "原表计划品项数", "limit": 1, "include_ties": True}
+    events, done, _, calls = await ask_facts(
+        monkeypatch, "10月哪天计划品项数最多", {5334: (rows, PLAN_DAY_FIELDS)}, plans=[plan], candidates=PLAN_DAY,
+    )
     assert len(calls) == 1
+    peak = max(row["原表计划品项数"] for row in rows)
+    leaders = [row for row in rows if row["原表计划品项数"] == peak]
+    assert "日期 == 2026-10" in done["answer"]
+    # A raw-row plan returns one row at its requested limit. Any returned day
+    # must be one of the fixture's joint leaders.
+    assert any(f"日期: {row['日期']}" in done["answer"] for row in leaders)
+    assert f"原表计划品项数: {peak}" in done["answer"]
+    assert any(event == "data_source" and data["uploadId"] == 5334 for event, data in events)
 
 
 # ============ 4b. 按日表问「哪一周」: 程序按周汇总 ============
@@ -449,38 +550,58 @@ CODE_Q = "10月计划vs实产里哪些产品计划了但没有生产？哪个最
 
 
 async def test_3_code_column_is_not_summarised_as_a_number_in_the_prompt(monkeypatch):
-    _, _, prompts, _ = await ask(monkeypatch, CODE_Q, {5323: (code_rows(), PLAN_FIELDS)},
-                                 plans=[CODE_PLAN], candidates=PLAN_DETAIL)
-    p = prompts[0]
-    assert "260,403" not in p and "22,002" not in p                 # 改前: 产品编码: 最大=260,403.00, 最小=22,002.00
-    assert "产品编码: 总计" not in p and "- 产品编码:" not in p
-    assert '"产品编码": "22002"' in p                                # 样本里按文本写, 不是 22002.0
-    assert "实产良品kg: 总计" in p                                   # 阴性对照: 指标列统计照旧
+    rows = code_rows()
+    events, done, _, _ = await ask_facts(monkeypatch, CODE_Q, {5323: (rows, PLAN_FIELDS)},
+                                         plans=[CODE_PLAN], candidates=PLAN_DETAIL)
+    expected = Counter(int(row["产品编码"]) for row in rows if row["结论"] == "计划了未生产")
+    assert expected == {22002: 3, 260403: 3, 210016: 3}
+    assert all(f"产品编码={code} = {n} 行" in done["answer"] for code, n in expected.items())
+    assert all(fragment not in str(event) for event in events if event[0] in ("chunk", "done", "charts")
+               for fragment in ("260,403", "22,002", "22002.0", "产品编码: 总计", "实产良品kg"))
+    assert any(kind == "data_source" and payload["uploadId"] == 5323 for kind, payload in events)
 
 
 async def test_3_answer_that_writes_the_code_with_a_thousands_separator_is_corrected(monkeypatch):
     wrong = "产品编码 22,002 最多，其次是 260,403，共 3 次。"
-    _, done, _, _ = await ask(monkeypatch, CODE_Q, {5323: (code_rows(), PLAN_FIELDS)},
-                              answer=wrong, plans=[CODE_PLAN], candidates=PLAN_DETAIL)
-    assert "22002" in done["answer"] and "260403" in done["answer"]
-    assert "22,002" not in done["answer"] and "260,403" not in done["answer"]
-    assert done["answer_corrected"] is True
+    events, done, outcomes, _ = await ask_facts(
+        monkeypatch, CODE_Q, {5323: (code_rows(), PLAN_FIELDS)}, answer=wrong, plans=[CODE_PLAN],
+        candidates=PLAN_DETAIL,
+    )
+    assert {int(fact.group[0][1]): (fact.value, fact.unit) for fact in outcomes[0].facts} == {
+        22002: (3, "rows"), 260403: (3, "rows"), 210016: (3, "rows"),
+    }
+    assert all(f"产品编码={code} = 3 行" in done["answer"] for code in (22002, 260403, 210016))
+    assert "结论 == 计划了未生产" in done["answer"]
+    assert all("22,002" not in text and "260,403" not in text
+               for text in [done["answer"], *(chunk for kind, chunk in events if kind == "chunk")])
 
 
 async def test_3_a_quantity_that_merely_looks_like_a_code_keeps_its_separator(monkeypatch):
-    text = "产品编码 22,002 最多；良品合计 22,002 kg。"
-    _, done, _, _ = await ask(monkeypatch, CODE_Q, {5323: (code_rows(), PLAN_FIELDS)},
-                              answer=text, plans=[CODE_PLAN], candidates=PLAN_DETAIL)
-    assert done["answer"] == "产品编码 22002 最多；良品合计 22,002 kg。"      # 带单位的数量不动
+    rows = code_rows()
+    rows[-1]["实产良品kg"] += 3002
+    table = {5323: (rows, PLAN_FIELDS)}
+    _, counts, _, _ = await ask_facts(monkeypatch, CODE_Q, table, plans=[CODE_PLAN], candidates=PLAN_DETAIL)
+    metric = {"intent": "compute", "metrics": [{"func": "sum", "col": "实产良品kg"}]}
+    _, quantity, _, _ = await ask_facts(
+        monkeypatch, "实产良品合计多少公斤？", table, plans=[metric], candidates=PLAN_DETAIL, sheet_id="5323",
+    )
+    total = sum(row["实产良品kg"] for row in rows)
+    assert total == 22002 and f"实产良品kg = {total:,.2f} kg" in quantity["answer"]
+    assert "产品编码=22002 = 3 行" in counts["answer"] and "22,002" not in counts["answer"]
+    assert "产品编码" not in quantity["answer"]
 
 
 async def test_3_hash_prefix_added_by_the_importer_is_not_shown_and_filters_still_match(monkeypatch):
     plan = {"intent": "compute", "filters": [{"col": "产品编码", "op": "==", "value": "22002"}]}
-    _, _, prompts, _ = await ask(monkeypatch, "10月计划vs实产里产品编码22002有几天", {5323: (code_rows("#"), PLAN_FIELDS)},
-                             plans=[plan], candidates=PLAN_DETAIL)
-    block = prompts[0].split("## 全表精确计算结果")[1]
-    assert "命中 7 / 20 行" in block                                 # 库里是 #22002, 规划里写 22002: 去前缀后仍命中
-    assert "| 22002 |" in block and "#22002" not in block
+    events, done, outcomes, _ = await ask_facts(
+        monkeypatch, "10月计划vs实产里产品编码22002有几天", {5323: (code_rows("#"), PLAN_FIELDS)},
+        plans=[plan], candidates=PLAN_DETAIL,
+    )
+    result = outcomes[0].result
+    assert (result.matched_rows, result.total_rows) == (7, 20)
+    assert "命中 7 / 20 行" in done["answer"] and "产品编码 == 22002" in done["answer"]
+    assert done["answer"].count("产品编码: 22002") == 7
+    assert all("#22002" not in text for text in [done["answer"], *(chunk for kind, chunk in events if kind == "chunk")])
 
 
 # ============ 上传真实入口: Java 调的 /api/excel/auto-parse ============

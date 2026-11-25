@@ -3,7 +3,7 @@
 import pytest
 
 from tests.test_weimei_retest_r3b import PLAN_FIELDS
-from tests.test_weimei_retest_r4 import DAY_FIELDS, PLAN_DAY_FIELDS, ask, day_rows
+from tests.test_weimei_retest_r4 import DAY_FIELDS, PLAN_DAY_FIELDS, ask, ask_facts, day_rows
 
 pytestmark = pytest.mark.asyncio
 
@@ -177,12 +177,16 @@ async def test_outside_count_question_keeps_its_aggregate_path(monkeypatch):
             "filters": [{"col": "结论", "op": "==", "value": "计划外生产"},
                         {"col": "日期", "op": "==", "value": "2024-10"}]}
     rows, _, _ = detail_rows()
-    events, done, prompts, calls = await ask(
+    events, done, outcomes, calls = await ask_facts(
         monkeypatch, "10月计划外生产有几笔？", {5337: (rows, PLAN_FIELDS)}, sheet_id="5337",
         plans=[plan], answer="10月计划外生产共 9 笔。",
     )
     assert_stream(events, done)
-    assert "9 笔" in done["answer"] and "| 9 |" in prompts[0] and len(calls) == 1
+    [fact] = outcomes[0].facts
+    assert fact.value == 9 and fact.unit == "rows" and len(calls) == 1
+    assert "9 行" in done["answer"] and "结论 == 计划外生产" in done["answer"]
+    assert "日期 == 2024-10" in done["answer"]
+    assert all("7 笔" not in text and "0.80" not in text for kind, text in events if kind == "chunk")
 
 
 @pytest.mark.parametrize("field", ["当日说明", "设备当日说明"])
@@ -198,5 +202,6 @@ async def test_5319_r05_lists_existing_notes_and_refuses_an_unknown_field(monkey
         assert done["source"] == "row_level_text"
         assert "2026-10-01：合成备注：切换规格后恢复" in done["answer"]
     else:
-        assert done["source"] == "field_metric_mismatch_refusal"
-        assert "没有「设备当日说明」" in done["answer"] and "切换规格后恢复" not in done["answer"]
+        assert done["incompleteReason"] == "missing_metric"
+        assert "没有字段「设备当日说明」" in done["answer"] and "切换规格后恢复" not in done["answer"]
+        assert all("切换规格后恢复" not in text for kind, text in events if kind == "chunk")

@@ -10,6 +10,16 @@ from tests.test_upload_ask_stream_delivery import _clean_agg_cache, post  # noqa
 from tests.test_weimei_retest_r4 import ask
 
 
+async def prose_ask(monkeypatch, answer):
+    """Model prose is only shown on the non-upload Ask path (uploads are answered by the server
+    from a bound plan, so a prose reply never reaches the user there). The language gate on that
+    prose is what these tests guard, so they run on the path that still delivers it."""
+    return await ask(
+        monkeypatch, "请概述源表记录。", {}, answer=answer, post=True,
+        request_options={"allow_tenant_data_fallback": False, "data": [{"产品": "Classic Beef", "库存": 20}]},
+    )
+
+
 @pytest.fixture(autouse=True)
 def _isolate_analysis_results(monkeypatch):
     cache = MemoryCache()
@@ -22,7 +32,7 @@ def _isolate_analysis_results(monkeypatch):
     "源表记录可供核对。 The production records are in the table.",
 ])
 async def test_chinese_ask_does_not_display_foreign_model_prose(monkeypatch, answer):
-    events, done, prompts, _ = await post(monkeypatch, "请概述源表记录。", answer, "zh-CN")
+    events, done, prompts, _ = await prose_ask(monkeypatch, answer)
     assert len(prompts) == 1
     assert done["incomplete"] and done["incompleteReason"] == "language_mismatch"
     assert done["charts"] == []
@@ -44,7 +54,7 @@ async def test_chinese_ask_does_not_display_foreign_model_prose(monkeypatch, ans
     "编号 C01 可用来核对源表的记录。",
 ])
 async def test_chinese_ask_keeps_normal_prose_with_business_terms(monkeypatch, answer):
-    _, done, prompts, _ = await post(monkeypatch, "请概述源表记录。", answer, "zh-CN")
+    _, done, prompts, _ = await prose_ask(monkeypatch, answer)
     assert len(prompts) == 1
     assert done["success"] and not done.get("incomplete") and done["answer"] == answer
 
@@ -65,7 +75,7 @@ async def test_chinese_ask_keeps_normal_prose_with_business_terms(monkeypatch, a
     "销量如下：\nThe World Famous Atlantic Cod Fish and Chips：12 kg.",
 ])
 async def test_chinese_ask_keeps_menu_labels(monkeypatch, answer):
-    events, done, prompts, _ = await post(monkeypatch, "请概述源表记录。", answer, "zh-CN")
+    events, done, prompts, _ = await prose_ask(monkeypatch, answer)
     assert len(prompts) == 1
     assert done["success"] and not done.get("incompleteReason")
     assert "".join(value for kind, value in events if kind == "chunk") == done["answer"] == answer
@@ -78,7 +88,7 @@ async def test_chinese_ask_keeps_menu_labels(monkeypatch, answer):
     "Le vendite di settembre sono riportate nella tabella",
 ])
 async def test_chinese_ask_rejects_whole_foreign_paragraph(monkeypatch, answer):
-    events, done, prompts, _ = await post(monkeypatch, "请概述源表记录。", answer, "zh-CN")
+    events, done, prompts, _ = await prose_ask(monkeypatch, answer)
     assert len(prompts) == 1
     assert done["incomplete"] and done["incompleteReason"] == "language_mismatch"
     assert "".join(value for kind, value in events if kind == "chunk") == done["answer"]

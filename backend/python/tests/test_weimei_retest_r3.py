@@ -147,15 +147,35 @@ def _xingfa_candidate():
 # ------------------------------ 1. 页脚只对指标列聚合 ------------------------------
 
 async def test_1_footer_chart_never_plots_a_dimension_column_such_as_batch_number(monkeypatch):
-    ev = await ask_stream(monkeypatch, "10月醒发平均多少分钟？温湿度有无异常？",
-                          {5336: (xingfa_rows(), XINGFA_FIELDS)})
+    from tests.test_weimei_retest_r4 import ask_facts
+
+    rows = xingfa_rows()
+    metrics = ("醒发分钟", "温度℃", "湿度%")
+    # Human-authored plan for the positive chart, scoped to the rows shown
+    # in the answer. The numeric-looking batch number is not a measure.
+    plan = {"intent": "compute", "publish": "exact", "group_by": ["品类"],
+            "filters": [{"col": "日期", "op": "==", "value": "2026-10"}],
+            "metrics": [{"func": "mean", "col": metric} for metric in metrics]}
+    ev, outcome, _, _ = await ask_facts(
+        monkeypatch, "按品类列出10月醒发分钟、湿度及温度的平均读数",
+        {5336: (rows, XINGFA_FIELDS)}, candidates=[_xingfa_candidate()], plans=[plan],
+    )
     assert any(e == "data_source" and d["uploadId"] == 5336 for e, d in ev), [e for e, _ in ev]
     charts = next(d for e, d in ev if e == "charts")
     names = [s["name"] for c in charts for s in c["option"]["series"]]
-    assert names, "没出图"
+    assert names == list(metrics) and outcome["charts"] == charts and not outcome.get("incompleteReason")
     assert "批号" not in names, names                       # 改前: ['批号', '湿度%', '温度℃']
-    # 阴性对照: 真正的指标列照常画 (页脚照常聚合)
-    assert {"湿度%", "温度℃"} <= set(names), names
+    assert "批号" not in outcome["answer"] and "261001" not in outcome["answer"]
+    for chart in charts:
+        [series] = chart["option"]["series"]
+        metric = series["name"]
+        labels = chart["option"]["xAxis"]["data"]
+        assert set(labels) == {"刀切", "花卷"} and len(series["data"]) == len(labels)
+        for label, plotted in zip(labels, series["data"]):
+            scope = [row[metric] for row in rows if row["品类"] == label and row["日期"].startswith("2026-10")]
+            expected = sum(scope) / len(scope)
+            assert plotted == pytest.approx(expected)
+            assert f"{metric} (日期 == 2026-10) · 品类={label} = {expected:.2f}" in outcome["answer"]
 
 
 def test_1_measure_filter_keeps_real_measures_and_drops_roles_that_say_dimension():

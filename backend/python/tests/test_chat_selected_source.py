@@ -13,7 +13,7 @@ from auth_middleware import JWTAuthMiddleware
 from smartbi.agent import synthesis_engine, synthesis_production
 from smartbi.api import chat, synthesis
 from smartbi.services import chat_session_service, llm_answer_cache, upload_auto_select
-from tests.analysis_cache_fixtures import analysis_cache, configured_price_grant  # noqa: F401
+from tests.analysis_cache_fixtures import analysis_cache, configured_price_grant, text_with_stop  # noqa: F401
 from tests.test_chart_insight_answer_cache import SECRET, headers
 from tests.test_chat_session_service import _IdentityContractPool
 from tests.test_general_analysis_answer_grounding import fields
@@ -34,7 +34,7 @@ ALTERNATE = {"产品": "其他表的菜品", "销售收入": 79123, "销量": 83
 
 @pytest.fixture
 async def route(monkeypatch, analysis_cache):
-    state = SimpleNamespace(rows=ROWS, reads=[], prompts=[], insight_rows=[], insight_contexts=[])
+    state = SimpleNamespace(rows=ROWS, reads=[], prompts=[], plans=[], insight_rows=[], insight_contexts=[])
 
     class Connection(FakeConn):
         async def fetchrow(self, sql, *args):
@@ -49,10 +49,8 @@ async def route(monkeypatch, analysis_cache):
             return None
 
         async def fetch(self, sql, *args):
-            if "SELECT d.row_data" in sql and "LIMIT 200" in sql:
+            if "SELECT d.row_data" in sql:
                 state.reads.append(args)
-            elif "SELECT d.row_data" in sql:
-                return []
             return await super().fetch(sql, *args)
 
     async def pool():
@@ -68,6 +66,12 @@ async def route(monkeypatch, analysis_cache):
         state.insight_contexts.append(kwargs["analysis_context"])
         return {"summary": UPLOAD_ANSWER, "insights": []}
 
+    async def plan(_self, prompt, *_args, **_kwargs):
+        state.plans.append(prompt)
+        return json.dumps({
+            "intent": "compute", "publish": "exact", "columns": list(ROWS[0]), "limit": len(ROWS),
+        })
+
     synthesize = AsyncMock(return_value=SimpleNamespace(
         answer=OLD_ANSWER, charts=[], source="llm", cache_hit=False, cache_token=None, plan={}, fact_check={},
     ))
@@ -80,7 +84,9 @@ async def route(monkeypatch, analysis_cache):
     monkeypatch.setattr(chat, "can_view_insight_prices", configured_price_grant)
     monkeypatch.setattr("smartbi.config.get_pg_pool", pool)
     monkeypatch.setattr(chat.InsightGenerator, "_call_llm_stream_text", stream)
-    monkeypatch.setattr(chat.InsightGenerator, "_call_llm", AsyncMock(return_value='{"intent":"none"}'))
+    monkeypatch.setattr(chat.InsightGenerator, "_call_llm", plan)
+    monkeypatch.setattr(chat, "_select_upload_facts", plan)
+    monkeypatch.setattr(chat, "text_with_finish_reason", text_with_stop)
     monkeypatch.setattr(chat.InsightGenerator, "generate_insights", insights)
     monkeypatch.setattr(chat, "_capture_qa_distillation", AsyncMock())
     monkeypatch.setattr("smartbi.services.llm_fallback_logger.log_fallback", AsyncMock())
@@ -123,9 +129,10 @@ async def test_original_question_preserves_system_and_default_routes(route, sour
     assert result["success"]
     if selected:
         assert result.get("source") != "comprehensive_synthesis"
-        assert "酱牛肉" in result["answer"] and "1619" in result["answer"]
-        assert [(UPLOAD, factory)] == list(dict.fromkeys(state.reads))
-        assert "酱牛肉" in state.prompts[0] and ALTERNATE["产品"] not in state.prompts[0]
+        assert "产品: 酱牛肉 · 销售收入: 1,619" in result["answer"]
+        assert state.reads and {(uid, owner) for uid, owner, *_ in state.reads} == {(UPLOAD, factory)}
+        assert "酱牛肉" in state.plans[0] and ALTERNATE["产品"] not in state.plans[0]
+        assert not state.prompts
         synthesize.assert_not_awaited()
     else:
         assert result["source"] == "comprehensive_synthesis" and result["answer"] == OLD_ANSWER
@@ -145,11 +152,12 @@ async def test_answer_cache_isolated_between_owned_uploads(route):
     other = await post(client, {**SELECTED, "sheet_id": "5555"})
     chosen = await post(client, SELECTED)
     reused = await post(client, SELECTED)
-    assert "79123" in other["answer"] and not other["cacheHit"]
-    assert chosen["answer"] == reused["answer"] == UPLOAD_ANSWER
+    assert "产品: 其他表的菜品 · 销售收入: 79,123" in other["answer"] and not other["cacheHit"]
+    assert chosen["answer"] == reused["answer"] and "酱牛肉 · 销售收入: 1,619" in chosen["answer"]
+    assert "其他表的菜品" not in chosen["answer"] and "79,123" not in chosen["answer"]
     assert not chosen["cacheHit"] and reused["cacheHit"]
     assert reused["cacheToken"] == chosen["cacheToken"] != other["cacheToken"]
-    assert len(state.prompts) == 2
+    assert len(state.plans) == 2 and not state.prompts
 
 
 @pytest.mark.parametrize("interruption", ["none", "other-upload", "system"])
@@ -176,6 +184,7 @@ async def test_selected_session_keeps_first_turn_excluding_interleaved_sources(r
     async def ask(question, source):
         result = await post(client, {**source, "query": question, "session_id": row_key[-1], "turn_id": str(uuid4())})
         assert result["success"] and not result.get("incompleteReason"), result
+        return result
 
     await ask("概述首轮产品记录", SELECTED)
     await ask("看看第二轮产品记录", SELECTED)
@@ -183,12 +192,12 @@ async def test_selected_session_keeps_first_turn_excluding_interleaved_sources(r
         await ask("概述其他表记录", {**SELECTED, "sheet_id": "5555"})
     elif interruption == "system":
         await ask("综合分析生产", {})
-    await ask("回到第一轮那个产品", SELECTED)
+    final = await ask("回到第一轮那个产品", SELECTED)
 
-    latest = state.prompts[-1]
-    assert "第 1 轮提问**: 概述首轮产品记录" in latest and "1619" in latest
-    assert "第 2 轮提问**: 看看第二轮产品记录" in latest
-    assert all(marker not in latest for marker in ("79123", "980001", "702389"))
+    latest = state.plans[-1]
+    assert "概述首轮产品记录" in latest and "看看第二轮产品记录" in latest
+    assert "酱牛肉 · 销售收入: 1,619" in final["answer"]
+    assert all(marker not in latest + final["answer"] for marker in ("79,123", "79123", "980001", "702389"))
     turns = json.loads(db.conn.rows[row_key]["turns_history"])
     assert "upload_id" not in turns[0]  # Legacy row is retained but excluded from the prompt.
     assert [turn["upload_id"] for turn in turns[1:]] == {
@@ -202,6 +211,7 @@ async def test_selected_session_keeps_first_turn_excluding_interleaved_sources(r
 async def test_selected_browser_history_is_checked_per_message(route, stream):
     client, state, *_ = route
     history = [
+        {"role": "user", "content": "同表上一轮问了销量", "upload_id": UPLOAD},
         {"role": "assistant", "content": "同表上一轮销量217。", "upload_id": UPLOAD},
         {"role": "assistant", "content": "另一张表的数字702985。", "upload_id": 5555},
         {"role": "assistant", "content": "未标注的旧数字702389。"},
@@ -209,9 +219,11 @@ async def test_selected_browser_history_is_checked_per_message(route, stream):
     ]
     result = await post(client, {**SELECTED, "context": {"history": history}}, stream=stream)
     assert result["success"]
-    [prompt] = state.prompts if stream else state.insight_contexts
+    [prompt] = state.plans
     assert "790015" not in prompt and "702389" not in prompt and "702985" not in prompt
-    assert "同表上一轮销量217。" in prompt
+    assert "同表上一轮问了销量" in prompt
+    assert "同表上一轮销量217。" not in prompt
+    assert all(marker not in result["answer"] for marker in ("790015", "702389", "702985"))
 
 
 @pytest.mark.parametrize("stream", [True, False], ids=["sse", "json"])
@@ -230,8 +242,10 @@ async def test_empty_selected_table_cannot_use_other_rows_or_query_only_model(ro
 async def test_non_stream_fallback_reads_selected_upload_even_if_inline_rows_are_present(route):
     client, state, *_ = route
     result = await post(client, {**SELECTED, "data": [ALTERNATE]}, stream=False)
-    assert result["success"] and result["answer"] == UPLOAD_ANSWER
-    assert state.insight_rows == ROWS and state.reads == [(UPLOAD, "F006")]
+    assert result["success"] and "产品: 酱牛肉 · 销售收入: 1,619" in result["answer"]
+    assert all(f"产品: {row['产品']}" in result["answer"] for row in ROWS)
+    assert "其他表的菜品" not in result["answer"] and "79,123" not in result["answer"]
+    assert not state.insight_rows and set(state.reads) == {(UPLOAD, "F006")}
 
 
 @pytest.mark.parametrize("stream", [True, False], ids=["sse", "json"])

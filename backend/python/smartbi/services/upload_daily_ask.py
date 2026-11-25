@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from calendar import monthrange
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from fractions import Fraction
 from functools import partial
 from typing import Callable
@@ -21,7 +21,8 @@ from smartbi.services.materialized_analytics.compute.polars_backend import _META
 from smartbi.services.question_chart import _QUERY_DIM_WORDS, dimension_column, is_rate_column, is_product_revenue_share
 from smartbi.services.row_level_qa import (
     MAX_TIE_ROWS, PlanError, RowLevelOutcome, _apply_filter, _date_column, _has_date_role, _metric_base,
-    all_field_names, hash_escaped_column, identifier_columns, strip_code_hash, validate_plan,
+    all_field_names, execute_plan, hash_escaped_column, identifier_columns, render_upload_facts, strip_code_hash,
+    validate_plan, _FACT_UNAVAILABLE, _measure_values, _numeric_literal,
 )
 
 
@@ -67,12 +68,11 @@ _INTENSIVE = re.compile(
     r"pressione|giacenza|cumulativ\w*|saldo|costo unitario)\b", re.I,
 )
 _UNIT_HEADER = re.compile(r"^(?:单位|计量单位|unit|uom|unità|unità di misura)$", re.I)
-_UNIT_IN_FIELD = re.compile(r"(?<![A-Za-z])(?:kg|g|mg|lb|t|l|ml|kwh|usd|eur|cny)\b|公斤|千克|吨|元|卷|箱|件|批|升|托盘", re.I)
+_UNIT_IN_FIELD = re.compile(r"(?<![A-Za-z])(?:kg|g|mg|lb|t|l|ml|kwh|usd|eur|cny)\b|公斤|千克|吨|分钟|万元|元|卷|箱|件|批|升|托盘", re.I)
 _USES_ROW_UNIT = re.compile(
     r"产量|数量|销量|出货量|入库量|出库量|用量|重量|\b(?:production|output|quantity|weight|volume|consumption|"
     r"produzione|quantità|peso|consumo)\b", re.I,
 )
-_GROUPED_NUMBER = re.compile(r"[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?")
 _REASON = re.compile(r"原因|归因|\b(?:cause|reason|causa|motivo)\b", re.I)
 _SUMMARY_LABELS = {label.casefold() for label in _META_LABELS} | {"subtotal", "grand total", "totale", "subtotale"}
 
@@ -264,7 +264,10 @@ def _unit_key(unit: str) -> str:
 def _declared_unit(metric: str) -> str:
     metric = normalize("NFKC", metric)
     match = list(_UNIT_IN_FIELD.finditer(metric))
-    return match[-1][0] if match and re.fullmatch(r"\s*\)?\s*", metric[match[-1].end():]) else ""
+    if match and re.fullmatch(r"\s*\)?\s*", metric[match[-1].end():]):
+        return match[-1][0]
+    counts = re.search(r"(批)次数$|([件条趟人])数$", metric)
+    return (counts[1] or counts[2]) if counts else ""
 
 
 def _declared_row_unit(metric: str) -> str:
@@ -283,7 +286,8 @@ def _non_additive_refusal(metric: str, locale: str) -> RowLevelOutcome:
         "en-US": "Values in “{metric}” cannot be added directly, so a sum or share of the sum is unavailable.",
         "it-IT": "I valori di «{metric}» non si possono sommare direttamente. Totale e quota sul totale non sono disponibili.",
     }[locale]
-    return RowLevelOutcome("text_listing", template.format(metric=_display_label(_column_label(metric, locale))))
+    return RowLevelOutcome("text_listing", template.format(metric=_display_label(_column_label(metric, locale))),
+                           native_refusal=True)
 
 
 _CONFLICTING_UNITS = {
@@ -349,7 +353,7 @@ def daily_refusal(question: str, locale: str) -> RowLevelOutcome:
     bare = _QUOTED.sub(" ", question)
     if unresolved := _UNPARSED_SCOPE.search(bare):
         return _daily_scope_refusal(locale, bare[unresolved.start():].strip())
-    return RowLevelOutcome("text_listing", _DAILY_REFUSAL[locale])
+    return RowLevelOutcome("text_listing", _DAILY_REFUSAL[locale], native_refusal=True)
 
 
 _EXTREME_FOLLOWUP = re.compile(
@@ -396,7 +400,7 @@ def grouped_daily_request(question: str) -> bool:
 
 
 def grouped_daily_refusal(locale: str) -> RowLevelOutcome:
-    return RowLevelOutcome("text_listing", _GROUP_MEAN_TEXT[locale][-1])
+    return RowLevelOutcome("text_listing", _GROUP_MEAN_TEXT[locale][-1], native_refusal=True)
 
 
 def _mentions(question: str, column: str) -> bool:
@@ -451,19 +455,7 @@ def _calendar_parts(match):
 
 
 def _numeric_values(source: pd.Series) -> pd.Series:
-    # Keep decimal precision through aggregation, including ties assembled from
-    # different row values. The import stores numbers in canonical decimal form.
-    def decimal_value(value):
-        raw = str(value).strip()
-        if _GROUPED_NUMBER.fullmatch(raw):
-            raw = raw.replace(",", "")
-        try:
-            number = Decimal(raw)
-        except InvalidOperation:
-            return None
-        return number if number.is_finite() else None
-
-    return source.map(decimal_value)
+    return source.map(_numeric_literal)
 
 
 def _detail_rows(frame: pd.DataFrame, metric: str) -> pd.Series:
@@ -583,11 +575,14 @@ def _chart(kind, title, metric, unit, values):
 
 async def cached_upload_aggregate(question, frame, field_meta, locale, scope, upload_id, data_version):
     rollup = _prepare_upload_rollup(question, frame, field_meta, locale)
+    if scope is None:
+        outcome = rollup() if rollup else answer_upload_aggregate(question, frame, field_meta, locale)
+        return outcome, {"cacheHit": False}
     unit_check = any(_UNIT_HEADER.fullmatch(name) for name in frame) and any(_declared_row_unit(name) for name in frame)
     record, cache_fields = await cached_upload_answer(
         scope, question, upload_id, data_version, field_meta,
         rollup if rollup else lambda: answer_upload_aggregate(question, frame, field_meta, locale),
-        version=_ROLLUP_CACHE_VERSION if rollup else "deterministic-v5-unit-check" if unit_check else None,
+        version=_ROLLUP_CACHE_VERSION if rollup else "deterministic-v6-unit-check" if unit_check else None,
     )
     return RowLevelOutcome(**record) if record is not None else None, cache_fields
 
@@ -757,7 +752,7 @@ def _daily_scope_refusal(locale, scope, reason="unresolved"):
         },
     }
     template = templates[reason][locale]
-    return RowLevelOutcome("text_listing", template.format(scope=_display_label(scope)))
+    return RowLevelOutcome("text_listing", template.format(scope=_display_label(scope)), native_refusal=True)
 
 
 def _daily_missing_refusal(locale, field):
@@ -766,7 +761,7 @@ def _daily_missing_refusal(locale, field):
         "en-US": "The current source does not contain the field “{field}”. The daily statistics could not be calculated.",
         "it-IT": "La fonte selezionata non contiene il campo «{field}». Impossibile calcolare le statistiche giornaliere.",
     }[locale]
-    return RowLevelOutcome("refuse", template.format(field=_display_label(field)), missing=field)
+    return RowLevelOutcome("refuse", template.format(field=_display_label(field)), missing=field, native_refusal=True)
 
 
 class DailyScopeError(PlanError):
@@ -948,7 +943,7 @@ def validate_daily_plan(plan, question, frame, field_meta, *, infer_scope=False)
         raise PlanError("Empty or ambiguous daily source")
     daily = plan.get("daily")
     if (not isinstance(daily, dict) or set(daily) - {"metric", "stat", "bucket", "group_col", "filters"}
-            or set(plan) - {"intent", "daily", "note"}):
+            or set(plan) - {"intent", "daily", "note", "publish"}):
         raise PlanError("A daily request needs a standalone daily plan")
     metric, stats = daily.get("metric"), daily.get("stat")
     bucket, group = daily.get("bucket", "none"), daily.get("group_col")
@@ -1104,6 +1099,22 @@ def validate_daily_plan(plan, question, frame, field_meta, *, infer_scope=False)
 
 
 def answer_daily_plan(plan, question, frame, field_meta, locale, *, infer_scope=False):
+    if "operation" in plan:
+        validated = validate_plan(plan, frame)
+        operation = validated["operation"]
+        if operation.kind not in {"calendar", "unsupported_calendar"}:
+            raise PlanError("日级统计需要日历或日级计划")
+        if operation.kind == "calendar":
+            stats = {"sum": "total", "mean_day_total": "mean", "max_day_total": "high", "min_day_total": "low"}
+            if _daily_stats(question) != {stats.get(operation.aggregate)}:
+                raise PlanError("日历运算不能替代所问的日合计、逐日平均或极值")
+        result = execute_plan(frame, validated, field_meta=field_meta)
+        if result.mode == "unsupported_calendar":
+            lang = {"en-US": 1, "it-IT": 2}.get(locale, 0)
+            return RowLevelOutcome("uncomputed", answer=_FACT_UNAVAILABLE["adjusted_workdays"][lang],
+                                   result=result)
+        return RowLevelOutcome("computed", plan=validated, result=result, facts=result.facts,
+                               exact_plan=plan.get("publish") == "exact", answer=render_upload_facts(result.facts, locale))
     parsed = validate_daily_plan(plan, question, frame, field_meta, infer_scope=infer_scope)
     if parsed["signals"] == {"total"} and parsed["bucket"] is None:
         parsed["group"] = parsed["date_col"]
@@ -1201,7 +1212,7 @@ _ROLLUP_FILTER_PREFIX = re.compile(r"^(?:per la|per il|for|only for)\s+(?P<condi
 _PRODUCT_WORDS = ("产品", "product", "products", "prodotto", "prodotti")
 _PRODUCT_ID_WORDS = ("产品id", "产品编码", "产品代码", "product id", "product ids", "codice prodotto", "id prodotto", "sku")
 _PRODUCTION_WORDS = ("产量", "生产量", "production", "production quantity", "output", "produzione", "quantità prodotta")
-_ROLLUP_CACHE_VERSION = "upload-rollup-r11-review-v1"
+_ROLLUP_CACHE_VERSION = "upload-rollup-r11-review-v2"
 
 
 def upload_rollup_refusal(question, locale):
@@ -1210,7 +1221,8 @@ def upload_rollup_refusal(question, locale):
         "en-US": "Could not calculate “{question}”. Check the metric, grouping, dates or filter.",
         "it-IT": "Impossibile calcolare «{question}». Verificare l’indicatore, il gruppo, le date o il filtro.",
     }
-    return RowLevelOutcome("text_listing", patterns[locale].format(question=_display_label(question.strip())))
+    return RowLevelOutcome("text_listing", patterns[locale].format(question=_display_label(question.strip())),
+                           native_refusal=True)
 
 
 def upload_rollup_intent(question):
@@ -1498,7 +1510,7 @@ def _answer_parsed_aggregate(frame, locale, *, roles, metric, group, date_col, s
     formula = _ratio_formula(metric, frame.columns) if rate else None
     if rate and not formula:
         # A declared formula that cannot be resolved belongs to the existing planner.
-        return None if "/" in metric else RowLevelOutcome("text_listing", message("no_ratio"))
+        return None if "/" in metric else RowLevelOutcome("text_listing", message("no_ratio"), native_refusal=True)
     input_fields = [metric, *(field for fields in (formula or ()) for field in fields)]
     input_fields += [field for field in (group, date_col) if field is not None]
     selected_calendar = ", ".join([
@@ -1555,13 +1567,13 @@ def _answer_parsed_aggregate(frame, locale, *, roles, metric, group, date_col, s
         present = {_unit_key(str(value)) for value in source[unit_columns].to_numpy().flat
                    if pd.notna(value) and str(value).strip()}
         if present - {_unit_key(unit)}:
-            return RowLevelOutcome("text_listing", _CONFLICTING_UNITS[locale].format(unit=unit))
+            return RowLevelOutcome("text_listing", _CONFLICTING_UNITS[locale].format(unit=unit), native_refusal=True)
     elif not unit and unit_columns and (_USES_ROW_UNIT.search(metric) or good_total):
         units = source[unit_columns[0]].astype("string").str.strip()
         equivalent = units.dropna().map(_unit_key)
         if len(unit_columns) != 1 or units.isna().any() or units.eq("").any() or equivalent.nunique() != 1:
             if not good_total:
-                return RowLevelOutcome("text_listing", message("mixed"))
+                return RowLevelOutcome("text_listing", message("mixed"), native_refusal=True)
         else:
             unit = units.iloc[0]
     if re.search(r"(?<!\w)kg\b", form, re.I) and unit.casefold() not in {"kg", "公斤", "千克"}:
@@ -1598,11 +1610,17 @@ def _answer_parsed_aggregate(frame, locale, *, roles, metric, group, date_col, s
         payload = blocks.payload(heading, items)
         if kind == "text_listing":
             return RowLevelOutcome(kind, text=body, charts=charts, blocks=payload)
-        return RowLevelOutcome(kind, answer=body, charts=charts, blocks=payload)
+        # body is rendered by this calculator from the frame; mark it so the binding
+        # step publishes it without inferring "deterministic" from the mere presence of text.
+        return RowLevelOutcome(kind, answer=body, charts=charts, blocks=payload, direct_computed=True)
 
     # A daily chart on a whole-table total must account for every included row.
     groups = dates[detail].dt.strftime("%Y-%m-%d") if dates is not None and dates[detail].notna().all() else None
-    amounts = _numeric_values(source[metric]) if not rate else None
+    measure = _measure_values(source, metric, roles) if not rate else None
+    if measure is not None and measure.issue:
+        lang = {"en-US": 1, "it-IT": 2}.get(locale, 0)
+        return RowLevelOutcome("text_listing", _FACT_UNAVAILABLE[measure.issue][lang], native_refusal=True)
+    amounts = measure.values if measure is not None else None
     if amounts is not None and not amounts.notna().all():
         return RowLevelOutcome("text_listing", message("no_values"))
     if rollup == "line":
@@ -1730,7 +1748,7 @@ def _answer_parsed_aggregate(frame, locale, *, roles, metric, group, date_col, s
     elif groups is not None:
         by_day = amounts.groupby(groups).sum().to_dict()
     if rate and not by_day:
-        return RowLevelOutcome("text_listing", message("no_ratio"))
+        return RowLevelOutcome("text_listing", message("no_ratio"), native_refusal=True)
 
     lines = []
     metrics = []
@@ -1779,7 +1797,7 @@ def _answer_parsed_aggregate(frame, locale, *, roles, metric, group, date_col, s
         chart_values = {day: value * 100 for day, value in by_day.items()} if rate else by_day
         charts.append(_chart("line", message("day_chart"), label, unit, chart_values))
     if not metrics:
-        return RowLevelOutcome("computed", answer="\n".join(lines), charts=charts)
+        return RowLevelOutcome("computed", answer="\n".join(lines), charts=charts, direct_computed=True)
     items = [{"type": "metrics", "items": metrics}]
     if ties:
         items.append({"type": "details", "kind": "dates", "title": blocks.words["dates"], "items": ties})
