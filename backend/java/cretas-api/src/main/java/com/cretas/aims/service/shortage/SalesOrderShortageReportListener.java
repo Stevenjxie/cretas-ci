@@ -17,11 +17,12 @@ import com.cretas.aims.service.shortage.dto.ShortageReport;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.event.TransactionPhase;
+import org.springframework.transaction.event.TransactionalEventListener;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -42,8 +43,7 @@ import java.util.Map;
  * Track B1 钉钉 PoC merge 后会通过 @Primary 切换到 DingTalkNotificationServiceImpl,
  * 本 listener 0 改动)。
  *
- * <p>{@code @Async} 让快照生成不阻塞财务审核响应。Spring @EventListener 默认同步 —
- * 必须显式 {@link Async} 才异步。Async 配置见 {@code com.cretas.aims.config.AsyncConfig}。
+ * <p>审批提交后才异步生成快照，确保与审批同事务创建的销售订单已经可见。
  */
 @Component
 @RequiredArgsConstructor
@@ -61,7 +61,7 @@ public class SalesOrderShortageReportListener {
     private final SalesOrderRepository salesOrderRepository;
 
     @Async
-    @EventListener
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void onSalesOrderFinanceApproved(SalesOrderFinanceApprovedEvent event) {
         String factoryId = event.getFactoryId();

@@ -177,33 +177,28 @@ public class SupplyChainOrchestrator {
      * 让供应链联动在 Spring 公共线程池执行，不阻塞财务审核 HTTP 响应。
      * 原来 publishEvent 后 Spring 同步调用本方法（同 HTTP 线程），库存检查 + PP 创建
      * 全部串行完成才返回给前端，造成"通过点击后卡很久"。
-     * REQUIRES_NEW 保证本方法独立事务，不影响 finance-approve 的事务语义。
+     * 审批提交后再分派异步任务，回滚的审批不会触发联动。REQUIRES_NEW 保持联动使用独立事务。
      */
     @org.springframework.scheduling.annotation.Async
-    @EventListener
-    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void onSalesOrderFinanceApproved(SalesOrderFinanceApprovedEvent event) {
         // Bug #296 design fix: chains are additive, not replacements. See onSalesOrderConfirmed.
         log.info("═══ 供应链联动: 财务审核通过 ═══ factoryId={}, SO={}, approvedBy={}",
                 event.getFactoryId(), event.getSalesOrderId(), event.getApprovedBy());
 
         try {
-            SalesOrder sourceOrder = salesOrderRepository.findById(event.getSalesOrderId())
-                    .filter(order -> event.getFactoryId().equals(order.getFactoryId()))
+            // 与取消、收款、建发货单拿同一把行锁。首次读取就加锁，避免 Hibernate 缓存等待锁前的版本。
+            // 取消先提交时读到 CANCELLED；联动先持锁时取消会等到计划提交后再检查下游。
+            SalesOrder sourceOrder = salesOrderRepository
+                    .findByIdAndFactoryIdForUpdate(event.getSalesOrderId(), event.getFactoryId())
                     .orElse(null);
             if (sourceOrder == null) {
                 log.warn("销售订单不存在或不属于当前工厂，跳过供应链联动: factoryId={}, SO={}",
                         event.getFactoryId(), event.getSalesOrderId());
                 return;
             }
-            // 财务批准后取消 (工厂开关, 2026-11-11): 本联动是异步的, 订单可能在它跑起来之前已被取消 ——
-            // 已取消就不再预留库存、不再建生产计划。拿销售单行锁再判 (取消也先拿这把锁): 要么取消先提交、这里看到已取消;
-            // 要么这里先拿到锁、建完计划提交后取消才看得到这些计划。批准事务自己也持这把锁, 这里会等它提交后再读。
-            com.cretas.aims.entity.enums.SalesOrderStatus lockedStatus = salesOrderRepository
-                    .findByIdAndFactoryIdForUpdate(event.getSalesOrderId(), event.getFactoryId())
-                    .map(SalesOrder::getStatus)
-                    .orElse(sourceOrder.getStatus());
-            if (lockedStatus == com.cretas.aims.entity.enums.SalesOrderStatus.CANCELLED) {
+            if (sourceOrder.getStatus() == SalesOrderStatus.CANCELLED) {
                 log.info("销售订单已取消，跳过供应链联动: factoryId={}, SO={}",
                         event.getFactoryId(), event.getSalesOrderId());
                 return;

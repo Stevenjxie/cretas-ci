@@ -117,7 +117,7 @@ class MaterialLineNotAProductionPlanContractTest {
         order.setFactoryId(FACTORY);
         order.setProcessingMode(SalesProcessingMode.STANDARD_SALE);
         order.setMaterialSupplyMode(MaterialSupplyMode.FACTORY_SUPPLIED);
-        when(salesOrderRepository.findById(SO_ID)).thenReturn(Optional.of(order));
+        when(salesOrderRepository.findByIdAndFactoryIdForUpdate(SO_ID, FACTORY)).thenReturn(Optional.of(order));
 
         StockCheckResult result = new StockCheckResult();
         result.setSalesOrderId(SO_ID);

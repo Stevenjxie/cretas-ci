@@ -7,7 +7,6 @@ import com.cretas.aims.event.PurchaseOrderSupplyChangedEvent;
 import com.cretas.aims.event.SalesOrderFinanceApprovedEvent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
@@ -34,7 +33,7 @@ public class ShortageCaseListener {
     private final ShortageCaseService caseService;
 
     @Async
-    @EventListener
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onSalesOrderFinanceApproved(SalesOrderFinanceApprovedEvent event) {
         try {
             caseService.refreshForSalesOrder(event.getFactoryId(), event.getSalesOrderId(), REASON_FINANCE_APPROVED);

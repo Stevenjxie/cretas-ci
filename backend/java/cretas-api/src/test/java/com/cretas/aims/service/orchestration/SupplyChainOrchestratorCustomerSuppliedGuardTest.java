@@ -48,27 +48,25 @@ class SupplyChainOrchestratorCustomerSuppliedGuardTest {
         order.setId("SO-CUSTOMER-SUPPLIED");
         order.setFactoryId("F006");
         order.setMaterialSupplyMode(MaterialSupplyMode.CUSTOMER_SUPPLIED);
-        when(salesOrderRepository.findById(order.getId())).thenReturn(Optional.of(order));
+        when(salesOrderRepository.findByIdAndFactoryIdForUpdate(order.getId(), "F006")).thenReturn(Optional.of(order));
 
         orchestrator.onSalesOrderFinanceApproved(
                 new SalesOrderFinanceApprovedEvent(this, "F006", order.getId(), 1309L));
 
-        verify(salesOrderRepository).findById(order.getId());
+        verify(salesOrderRepository).findByIdAndFactoryIdForUpdate(order.getId(), "F006");
         verifyNoInteractions(inventoryMatchingService, bomExpansionService, procurementSuggestionService);
         verify(productionPlanRepository, never()).save(org.mockito.ArgumentMatchers.any());
     }
 
     @Test
     void crossFactoryOrderDoesNotEnterSupplyChain() {
-        SalesOrder order = new SalesOrder();
-        order.setId("SO-OTHER-FACTORY");
-        order.setFactoryId("LIUSHANMEN");
-        order.setMaterialSupplyMode(MaterialSupplyMode.FACTORY_SUPPLIED);
-        when(salesOrderRepository.findById(order.getId())).thenReturn(Optional.of(order));
+        String orderId = "SO-OTHER-FACTORY";
+        when(salesOrderRepository.findByIdAndFactoryIdForUpdate(orderId, "F006")).thenReturn(Optional.empty());
 
         orchestrator.onSalesOrderFinanceApproved(
-                new SalesOrderFinanceApprovedEvent(this, "F006", order.getId(), 1309L));
+                new SalesOrderFinanceApprovedEvent(this, "F006", orderId, 1309L));
 
+        verify(salesOrderRepository).findByIdAndFactoryIdForUpdate(orderId, "F006");
         verifyNoInteractions(inventoryMatchingService, procurementSuggestionService);
     }
 }

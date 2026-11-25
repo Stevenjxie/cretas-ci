@@ -28,6 +28,8 @@ import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -91,7 +93,7 @@ import static org.mockito.Mockito.verify;
  * {@code sales_order_shortage_report} 的整体 0 行症状不会消失</b> —— 只有本来就会撞见 bug 1
  * 的那一小撮订单(产品无 BOM)才会看到报告行开始落库。详见 PR 描述 "根因结论" 部分。
  *
- * <p>本测试直接发布真实 {@link SalesOrderFinanceApprovedEvent}（不 mock 任何协作者），
+ * <p>本测试在事务中直接发布真实 {@link SalesOrderFinanceApprovedEvent}（不 mock 任何协作者），
  * 让 {@code SupplyChainOrchestrator.onSalesOrderFinanceApproved} 与
  * {@code SalesOrderShortageReportListener.onSalesOrderFinanceApproved} 两个真实
  * {@code @Async} 监听器跑起来，复现 bug 1(库存不足 + 产品无 BOM)并断言两条链路的持久化结果
@@ -120,6 +122,7 @@ class SalesOrderFinanceApprovedFanOutIntegrationTest {
     @Autowired private SalesOrderItemRepository salesOrderItemRepository;
     @Autowired private ApplicationEventPublisher eventPublisher;
     @Autowired private JdbcTemplate jdbcTemplate;
+    @Autowired private PlatformTransactionManager transactionManager;
     @SpyBean private ProductionPlanService productionPlanService;
 
     private String customerId;
@@ -218,8 +221,8 @@ class SalesOrderFinanceApprovedFanOutIntegrationTest {
 
     @Test
     void bomExpansionFailureDoesNotSilentlyDiscardShortageReportOrProductionPlan() throws InterruptedException {
-        eventPublisher.publishEvent(
-                new SalesOrderFinanceApprovedEvent(this, FACTORY_ID, salesOrderId, approverId));
+        new TransactionTemplate(transactionManager).executeWithoutResult(transaction -> eventPublisher.publishEvent(
+                new SalesOrderFinanceApprovedEvent(this, FACTORY_ID, salesOrderId, approverId)));
 
         // 两个监听器都是 @Async(默认 SimpleAsyncTaskExecutor) — 轮询等落库, 不用固定 sleep.
         // 断言走原生 JDBC 而非 JPA repository: sales_order_shortage_report/production_plans
