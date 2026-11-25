@@ -63,6 +63,9 @@ import java.util.stream.Collectors;
 @Service
 public class ReturnOrderServiceImpl implements ReturnOrderService {
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.service.inventory.FinishedGoodsReservationLock finishedGoodsReservationLock;
+
     private static final Logger log = LoggerFactory.getLogger(ReturnOrderServiceImpl.class);
 
     /** #3(a): 挂在 AR/AP 调整上的来源单据类型, 使退货单驳回时可级联撤销挂起调整. 与 ReturnVoucherGenerator.BUSINESS_TYPE 一致. */
@@ -214,6 +217,9 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
         }
         Map<Integer, ShippedLinePrice> shippedPriceByLine = new HashMap<>();
         if (physicalSalesReturn) {
+            if (finishedGoodsReservationLock != null) {
+                finishedGoodsReservationLock.beforeMultiBatchWrite(factoryId);
+            }
             sourceBatchIdsByLine = deriveOrValidateSalesReturnBatchEvidence(
                     factoryId, request, null, shippedPriceByLine);
         }
@@ -1501,6 +1507,9 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
     @Override
     @Transactional
     public ReturnOrder completeReturnOrder(String factoryId, String returnOrderId) {
+        if (finishedGoodsReservationLock != null) {
+            finishedGoodsReservationLock.beforeMultiBatchWrite(factoryId);
+        }
         com.cretas.aims.service.finance.ProductionCostConsistency.lockFactory(entityManager, factoryId);
         ReturnOrder order = loadReturnOrderForWrite(factoryId, returnOrderId);
         // 六扇门 Tier0 #16: 财务审批门 — 退货跟钱有关，完成/出货前必须先经财务审批。

@@ -23,8 +23,9 @@ public interface FgReservationLedgerRepository extends JpaRepository<FgReservati
     /** 某 SO 的全部 ACTIVE 台账行 (悲观写锁, 用于取消/完成整单释放)。 */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT l FROM FgReservationLedger l "
-            + "WHERE l.salesOrderId = :salesOrderId AND l.status = 'ACTIVE'")
-    List<FgReservationLedger> lockActiveBySalesOrderId(@Param("salesOrderId") String salesOrderId);
+            + "WHERE l.factoryId = :factoryId AND l.salesOrderId = :salesOrderId AND l.status = 'ACTIVE'")
+    List<FgReservationLedger> lockActiveBySalesOrderId(
+            @Param("factoryId") String factoryId, @Param("salesOrderId") String salesOrderId);
 
     /** 某 SO + 某批次的 ACTIVE 台账行 (悲观写锁, 用于发货 Pass2 精确释放)。 */
     @Lock(LockModeType.PESSIMISTIC_WRITE)

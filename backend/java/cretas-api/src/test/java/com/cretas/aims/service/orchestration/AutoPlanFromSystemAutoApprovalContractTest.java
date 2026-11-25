@@ -36,6 +36,8 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -98,7 +100,7 @@ class AutoPlanFromSystemAutoApprovalContractTest {
         StockCheckResult result = new StockCheckResult();
         result.setSalesOrderId(SO_ID);
         result.setLineItems(List.of(line));
-        when(inventoryMatchingService.checkAvailability(FACTORY, SO_ID)).thenReturn(result);
+        when(inventoryMatchingService.checkAvailability(eq(FACTORY), eq(SO_ID), anyMap())).thenReturn(result);
 
         when(sellableLineDomainResolver.resolve(FACTORY, PRODUCT_ID)).thenReturn(SellableDomain.FINISHED_GOOD);
         ProductType pt = new ProductType();

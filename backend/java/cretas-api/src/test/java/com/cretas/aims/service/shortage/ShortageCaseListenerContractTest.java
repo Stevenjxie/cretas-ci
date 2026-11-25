@@ -85,12 +85,33 @@ class ShortageCaseListenerContractTest {
                 ShortageCaseListener.class.getMethod("onSalesOrderFinanceApproved", SalesOrderFinanceApprovedEvent.class))) {
             assertThat(m.getAnnotation(Transactional.class)).as(m.getName()).isNull();
         }
-        for (Method m : List.of(
-                ShortageCaseService.class.getMethod("refreshForMaterial", String.class, String.class, String.class),
-                ShortageCaseService.class.getMethod("refreshForSalesOrder", String.class, String.class, String.class))) {
-            Transactional tx = m.getAnnotation(Transactional.class);
-            assertThat(tx).as(m.getName()).isNotNull();
-            assertThat(tx.propagation()).as(m.getName()).isEqualTo(Propagation.REQUIRES_NEW);
+        Transactional tx = ShortageCaseService.class
+                .getMethod("refreshForSalesOrder", String.class, String.class, String.class)
+                .getAnnotation(Transactional.class);
+        assertThat(tx).isNotNull();
+        assertThat(tx.propagation()).isEqualTo(Propagation.REQUIRES_NEW);
+        // 按物料刷新不许有罩住全部订单的事务: 一单一个独立事务 (真 PG 行为见 SalesOrderFinanceLinkagePostgresContractTest)
+        assertThat(ShortageCaseService.class
+                .getMethod("refreshForMaterial", String.class, String.class, String.class)
+                .getAnnotation(Transactional.class)).isNull();
+    }
+
+    @Test
+    void failedOrdersAreCountedInTheErrorLog() {
+        when(service.refreshForMaterial("F1", "M1", ShortageCaseListener.REASON_MATERIAL_RECEIVED))
+                .thenReturn(new ShortageCaseService.MaterialRefreshResult(1, List.of("SO-BROKEN")));
+        var logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(ShortageCaseListener.class);
+        var logs = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
+        logs.start();
+        logger.addAppender(logs);
+        try {
+            listener.onMaterialReceived(new MaterialReceivedEvent(this, "F1", "PO-1", "M1", BigDecimal.ONE));
+        } finally {
+            logger.detachAppender(logs);
         }
+        assertThat(logs.list).singleElement().satisfies(event -> {
+            assertThat(event.getLevel()).isEqualTo(ch.qos.logback.classic.Level.ERROR);
+            assertThat(event.getFormattedMessage()).contains("成功 1 个", "失败 1 个", "SO-BROKEN");
+        });
     }
 }

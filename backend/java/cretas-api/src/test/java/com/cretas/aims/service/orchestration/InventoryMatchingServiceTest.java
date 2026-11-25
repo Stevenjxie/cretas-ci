@@ -158,7 +158,7 @@ class InventoryMatchingServiceTest {
     }
 
     @Test
-    @DisplayName("reserveStock: 默认调用 WH-LOG 过滤的 findAvailableBatchesByWarehouse")
+    @DisplayName("reserveStock: 默认只在 WH-LOG 范围内锁定的候选批次上预留")
     void reserveStock_singleFactory_usesWarehouseFilter() {
         FinishedGoodsBatch batch = new FinishedGoodsBatch();
         batch.setId("FGB-001");
@@ -169,15 +169,26 @@ class InventoryMatchingServiceTest {
         batch.setReservedQuantity(BigDecimal.ZERO);
         batch.setWarehouseId(WH_LOG_ID);
 
-        when(finishedGoodsBatchRepository
-                .findAvailableBatchesByWarehouse(FACTORY_ID, PRODUCT_TYPE_ID, WH_LOG_ID))
-                .thenReturn(List.of(batch));
+        SalesOrderItem item = new SalesOrderItem();
+        item.setProductTypeId(PRODUCT_TYPE_ID);
+        item.setQuantity(new BigDecimal("50"));
+        item.setDeliveredQuantity(BigDecimal.ZERO);
+        SalesOrder order = new SalesOrder();
+        order.setId("SO-LOCK");
+        order.setFactoryId(FACTORY_ID);
+        order.setItems(List.of(item));
+        when(finishedGoodsBatchRepository.lockReservationCandidates(
+                FACTORY_ID, List.of(PRODUCT_TYPE_ID), WH_LOG_ID, false, false, null,
+                WarehouseCodes.WH_LOG, WarehouseCodes.WH_RD)).thenReturn(List.of(batch));
 
-        service.reserveStock(FACTORY_ID, PRODUCT_TYPE_ID, new BigDecimal("50"));
+        var locked = service.lockReservationCandidates(order);
+        service.reserveStock(FACTORY_ID, "SO-LOCK", null, PRODUCT_TYPE_ID, new BigDecimal("50"),
+                locked.get(PRODUCT_TYPE_ID));
 
-        verify(finishedGoodsBatchRepository)
-                .findAvailableBatchesByWarehouse(FACTORY_ID, PRODUCT_TYPE_ID, WH_LOG_ID);
-        // 验证 NO 全 warehouse legacy method 调用
+        verify(reservationLedgerService).reserve(FACTORY_ID, "SO-LOCK", null, batch, new BigDecimal("50"));
+        // 预留只用锁定的候选, 不再另查一遍没锁的批次
+        verify(finishedGoodsBatchRepository, never())
+                .findAvailableBatchesByWarehouse(anyString(), anyString(), anyString());
         verify(finishedGoodsBatchRepository, never())
                 .findAvailableBatches(anyString(), anyString());
     }
@@ -220,7 +231,7 @@ class InventoryMatchingServiceTest {
         assertTrue(result.isAllSatisfied());
 
         service.reserveStock(
-                FACTORY_ID, "SO-PRESTOCKED", "99", PRODUCT_TYPE_ID, new BigDecimal("20"));
+                FACTORY_ID, "SO-PRESTOCKED", "99", PRODUCT_TYPE_ID, new BigDecimal("20"), List.of(batch));
 
         verify(reservationLedgerService).reserve(
                 FACTORY_ID, "SO-PRESTOCKED", "99", batch, new BigDecimal("20"));

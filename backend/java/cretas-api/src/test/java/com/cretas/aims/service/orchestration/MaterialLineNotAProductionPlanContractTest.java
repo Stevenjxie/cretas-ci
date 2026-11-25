@@ -36,6 +36,8 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -122,7 +124,7 @@ class MaterialLineNotAProductionPlanContractTest {
         StockCheckResult result = new StockCheckResult();
         result.setSalesOrderId(SO_ID);
         result.setLineItems(List.of(lines));
-        when(inventoryMatchingService.checkAvailability(FACTORY, SO_ID)).thenReturn(result);
+        when(inventoryMatchingService.checkAvailability(eq(FACTORY), eq(SO_ID), anyMap())).thenReturn(result);
     }
 
     /** 缺口为正 ⇒ isFullySatisfied() 为 false ⇒ 走「建生产计划」那条分支。 */
@@ -233,7 +235,7 @@ class MaterialLineNotAProductionPlanContractTest {
 
         verify(inventoryMatchingService, times(1)).reserveStock(
                 eq(FACTORY), eq(SO_ID), eq("ITEM-" + PRODUCT_ID),
-                eq(PRODUCT_ID), any(BigDecimal.class));
+                eq(PRODUCT_ID), any(BigDecimal.class), anyList());
         verify(productionPlanRepository, never()).saveAndFlush(any());
     }
 

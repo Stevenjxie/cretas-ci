@@ -3,6 +3,7 @@ package com.cretas.aims.service.shortage;
 import com.cretas.aims.dto.orchestration.MaterialRequirement;
 import com.cretas.aims.dto.orchestration.MaterialShortfall;
 import com.cretas.aims.entity.enums.MaterialSupplyMode;
+import com.cretas.aims.entity.enums.SalesOrderStatus;
 import com.cretas.aims.entity.shortage.ShortageCase;
 import com.cretas.aims.entity.shortage.ShortageCase.Stage;
 import com.cretas.aims.entity.shortage.ShortageCaseEvent;
@@ -19,14 +20,18 @@ import com.cretas.aims.service.unit.UnitDisplayNames;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.LocalDateTime;
 import java.util.*;
+import java.util.function.Supplier;
 
 /**
  * 缺料异常处理实例 (S4 L1 切片 1): 建立与按事实刷新。
@@ -40,8 +45,8 @@ import java.util.*;
  * 质检中按批次 (同为库存单位), 在途只计与之等价的采购单位 (问单位契约, ⛔ 不比字符串, ⛔ 不换算)。
  * 配方单位 (如 g) 和库存单位 (如 kg) 不同时, ⛔ 不能拿配方量去减库存量。
  *
- * <p>事务: 两个入口都是 REQUIRES_NEW —— 由监听器在原业务提交之后调用时, 这里失败只回滚这次刷新,
- * 不会把放行 / 收货本身标成失败。
+ * <p>事务: 每张订单的刷新都跑在自己的 REQUIRES_NEW 事务里 —— 由监听器在原业务提交之后调用时,
+ * 这里失败只回滚那一张单的刷新, 不会把放行 / 收货本身标成失败。
  */
 @Slf4j
 @Service
@@ -52,6 +57,9 @@ public class ShortageCaseService {
     public static final String ROLE_QUALITY = "quality_inspector";
     public static final String ROLE_WAREHOUSE = "warehouse_manager";
     public static final String ROLE_PRODUCTION = "production_manager";
+    private static final Set<SalesOrderStatus> TERMINAL_ORDERS = EnumSet.of(
+            SalesOrderStatus.CANCELLED, SalesOrderStatus.COMPLETED, SalesOrderStatus.SHORT_CLOSED,
+            SalesOrderStatus.FINANCE_REJECTED);
 
     private final ShortageAnalysisService shortageAnalysisService;
     private final ShortageCaseRepository caseRepository;
@@ -62,6 +70,11 @@ public class ShortageCaseService {
     private final UnitContractService unitContractService;
     /** 缺口补到 0 后人工关闭还是自动关闭 (工厂开关, 2026-11-11)。 */
     private final FactoryDisciplinePolicy disciplinePolicy;
+    private final PlatformTransactionManager transactionManager;
+
+    /** 一次按物料刷新的结果: 失败的订单逐个列出, 调用方据此报 ERROR。 */
+    public record MaterialRefreshResult(int refreshed, List<String> failedOrderIds) {
+    }
 
     /**
      * 按销售订单的当前事实刷新 (没有实例且有原料缺口才新建)。先锁住已有实例再读事实, 旧快照赢不了新快照。
@@ -73,24 +86,46 @@ public class ShortageCaseService {
         return refreshInCurrentTransaction(factoryId, salesOrderId, reason);
     }
 
-    /** 入库 / 质检放行: 本厂含这种物料的未关闭实例逐个刷新。 */
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public int refreshForMaterial(String factoryId, String materialTypeId, String reason) {
-        int n = 0;
-        for (ShortageCase c : caseRepository.findOpenByFactoryIdAndMaterial(factoryId, materialTypeId)) {
-            if (c.getSourceType() == ShortageCase.SourceType.SALES_ORDER) {
-                refreshInCurrentTransaction(factoryId, c.getSourceId(), reason);
-                n++;
+    /**
+     * 入库 / 质检放行: 本厂含这种物料的未关闭实例逐个刷新。
+     *
+     * <p>先只取订单号, 再<b>一单一个独立事务</b>: 发货拿着工厂独占锁等销售单行锁, 这里若一个事务攥着 N 张单
+     * 直到全部 BOM 分析结束, 就会停住全厂发货。每个事务有自己的持久化上下文, 拿到行锁之后才读实例, 不会复用等锁前的旧版本。
+     * 一单失败只回滚那一单, 其余照常刷新。
+     */
+    public MaterialRefreshResult refreshForMaterial(String factoryId, String materialTypeId, String reason) {
+        List<String> orderIds = inNewTransaction(() ->
+                caseRepository.findOpenByFactoryIdAndMaterial(factoryId, materialTypeId)
+                        .stream()
+                        .filter(c -> c.getSourceType() == ShortageCase.SourceType.SALES_ORDER)
+                        .map(ShortageCase::getSourceId).distinct().sorted().toList());
+        int refreshed = 0;
+        List<String> failed = new ArrayList<>();
+        for (String orderId : orderIds) {
+            try {
+                inNewTransaction(() -> refreshInCurrentTransaction(factoryId, orderId, reason));
+                refreshed++;
+            } catch (RuntimeException e) {
+                failed.add(orderId);
+                log.error("[ShortageCase] {} 刷新单张订单的缺料实例失败: factory={}, material={}, SO={}",
+                        reason, factoryId, materialTypeId, orderId, e);
             }
         }
-        return n;
+        return new MaterialRefreshResult(refreshed, List.copyOf(failed));
+    }
+
+    private <T> T inNewTransaction(Supplier<T> work) {
+        TransactionTemplate template = new TransactionTemplate(transactionManager);
+        template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        return template.execute(status -> work.get());
     }
 
     // ---------------------------------------------------------------- internals
 
     private Optional<ShortageCase> refreshInCurrentTransaction(String factoryId, String salesOrderId, String reason) {
-        var order = salesOrderRepository.findById(salesOrderId)
-                .filter(o -> factoryId.equals(o.getFactoryId()))
+        // Same order -> case lock order as cancellation. A refresh that sees
+        // an active order either commits first or reads the terminal state.
+        var order = salesOrderRepository.findByIdAndFactoryIdForUpdate(salesOrderId, factoryId)
                 .orElse(null);
         if (order == null) {
             log.warn("[ShortageCase] 销售订单不存在或不属于本厂, 不建实例: factory={}, SO={}", factoryId, salesOrderId);
@@ -105,6 +140,9 @@ public class ShortageCaseService {
                 .orElse(null);
         if (existing != null && existing.getStage().isTerminal()) {
             return Optional.of(existing);
+        }
+        if (existing == null && TERMINAL_ORDERS.contains(order.getStatus())) {
+            return Optional.empty();
         }
         Map<String, ShortageCaseLine> lines = new LinkedHashMap<>();
         if (existing != null) {

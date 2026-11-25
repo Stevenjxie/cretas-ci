@@ -61,6 +61,9 @@ import java.util.stream.Stream;
 @Service
 public class TransferServiceImpl implements TransferService {
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.service.inventory.FinishedGoodsReservationLock finishedGoodsReservationLock;
+
     private static final Logger log = LoggerFactory.getLogger(TransferServiceImpl.class);
 
 
@@ -1258,6 +1261,9 @@ public class TransferServiceImpl implements TransferService {
     @Override
     @Transactional
     public InternalTransfer shipTransfer(String factoryId, String transferId, Long userId) {
+        if (finishedGoodsReservationLock != null) {
+            finishedGoodsReservationLock.beforeMultiBatchWrite(factoryId);
+        }
         InternalTransfer transfer = loadForStateChange(factoryId, transferId);
         // 只有调出方可以发货 (因为要扣减调出方库存)
         assertSourceFactory(factoryId, transfer, "发货");
@@ -1346,6 +1352,9 @@ public class TransferServiceImpl implements TransferService {
     @Override
     @Transactional
     public InternalTransfer confirmTransfer(String factoryId, String transferId, Long userId) {
+        if (finishedGoodsReservationLock != null) {
+            finishedGoodsReservationLock.beforeMultiBatchWrite(factoryId);
+        }
         // Serialize the legacy atomic path with explicit staged dispatch. Otherwise
         // both callers can observe APPROVED and deduct the same order twice.
         InternalTransfer transfer = loadForStateChange(factoryId, transferId);

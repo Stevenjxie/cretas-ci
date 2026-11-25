@@ -46,6 +46,9 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class InterimSettleReversalServiceImpl implements InterimSettleReversalService {
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.service.inventory.FinishedGoodsReservationLock finishedGoodsReservationLock;
+
     private final ProductionPlanRepository planRepository;
     private final ProductionInterimSettlementRepository settlementRepository;
     private final MaterialConsumptionRepository consumptionRepository;
@@ -81,6 +84,9 @@ public class InterimSettleReversalServiceImpl implements InterimSettleReversalSe
     @Transactional
     public Map<String, Object> reverseInterimSettle(String factoryId, String planId,
                                                     Integer sessionSeq, Long userId) {
+        if (finishedGoodsReservationLock != null) {
+            finishedGoodsReservationLock.beforeMultiBatchWrite(factoryId);
+        }
         ProductionPlan plan = planRepository.findByIdAndFactoryId(planId, factoryId)
                 .orElseThrow(() -> new BusinessException(404, "生产计划不存在: " + planId));
 

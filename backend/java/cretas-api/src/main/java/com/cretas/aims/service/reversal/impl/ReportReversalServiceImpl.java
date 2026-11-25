@@ -102,6 +102,9 @@ import java.util.stream.Stream;
 @RequiredArgsConstructor
 public class ReportReversalServiceImpl implements ReportReversalService {
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.service.inventory.FinishedGoodsReservationLock finishedGoodsReservationLock;
+
     /** Serializes repair requests so reverted_txn_ids cannot be lost by last-write-wins. */
     @jakarta.persistence.PersistenceContext
     private EntityManager entityManager;
@@ -263,6 +266,9 @@ public class ReportReversalServiceImpl implements ReportReversalService {
     @Override
     @Transactional
     public ReportReversalLog submitReversal(String factoryId, Long batchId, Long submittedBy, String reason) {
+        if (finishedGoodsReservationLock != null) {
+            finishedGoodsReservationLock.beforeMultiBatchWrite(factoryId);
+        }
         // ---- 守卫与快速撤回同处外层事务，保证内部 self-invocation 仍有事务 ----
 
         // G1: 下游领用检查
@@ -531,6 +537,9 @@ public class ReportReversalServiceImpl implements ReportReversalService {
     @Override
     @Transactional
     public void executeReversal(Long logId, String factoryId) {
+        if (finishedGoodsReservationLock != null) {
+            finishedGoodsReservationLock.beforeMultiBatchWrite(factoryId);
+        }
         ReportReversalLog log_ = findReversalLogForUpdate(logId, factoryId);
         if (!factoryId.equals(log_.getFactoryId())) {
             throw new BusinessException(403, ErrorMessages.text("reportReversal.factoryMismatch"));
@@ -2246,6 +2255,9 @@ public class ReportReversalServiceImpl implements ReportReversalService {
     @Override
     @Transactional
     public void approveReversal(String factoryId, Long logId, Long approvedBy, String selfApprovalReason) {
+        if (finishedGoodsReservationLock != null) {
+            finishedGoodsReservationLock.beforeMultiBatchWrite(factoryId);
+        }
         ReportReversalLog log_ = findReversalLogForUpdate(logId, factoryId);
         // 跨租户校验: 撤回日志须属于当前工厂 (防止越权批准其它工厂的撤回执行)
         if (log_.getFactoryId() == null || !log_.getFactoryId().equals(factoryId)) {

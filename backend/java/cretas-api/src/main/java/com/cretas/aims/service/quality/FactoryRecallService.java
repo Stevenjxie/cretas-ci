@@ -73,6 +73,9 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class FactoryRecallService {
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.service.inventory.FinishedGoodsReservationLock finishedGoodsReservationLock;
+
     static final String EVENT_OWNER = "RECALL_EVENT";
     static final String BATCH_TARGET = "PRODUCTION_BATCH";
     static final String FINISHED_BATCH_TARGET = "FINISHED_GOODS_BATCH";
@@ -254,6 +257,9 @@ public class FactoryRecallService {
 
     @Transactional
     public FactoryRecallDTO.RecallView create(String factoryId, Long batchId, String reason, Long actorId) {
+        if (finishedGoodsReservationLock != null) {
+            finishedGoodsReservationLock.beforeMultiBatchWrite(factoryId);
+        }
         if (isBlank(reason)) {
             throw new BusinessException(400, "召回原因不能为空");
         }
@@ -380,6 +386,9 @@ public class FactoryRecallService {
     @Transactional
     public FactoryRecallDTO.ReturnOrderSummary createReturn(String factoryId, Long eventId, String shipmentId,
                                                              BigDecimal quantity, String reason, Long actorId) {
+        if (finishedGoodsReservationLock != null) {
+            finishedGoodsReservationLock.beforeMultiBatchWrite(factoryId);
+        }
         if (quantity == null || quantity.signum() <= 0 || isBlank(shipmentId) || isBlank(reason)) {
             throw new BusinessException(400, "出货单、退货数量和退货原因不能为空");
         }
@@ -441,6 +450,9 @@ public class FactoryRecallService {
 
     @Transactional
     public FactoryRecallDTO.RecallView close(String factoryId, Long eventId, String note, Long actorId) {
+        if (finishedGoodsReservationLock != null) {
+            finishedGoodsReservationLock.beforeMultiBatchWrite(factoryId);
+        }
         RecallEvent event = loadEventForUpdate(factoryId, eventId);
         if (COMPLETED.equals(event.getStatus())) {
             return get(factoryId, eventId);

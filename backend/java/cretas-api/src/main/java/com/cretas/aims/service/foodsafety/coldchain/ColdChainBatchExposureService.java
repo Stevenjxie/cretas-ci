@@ -73,6 +73,9 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class ColdChainBatchExposureService {
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.service.inventory.FinishedGoodsReservationLock finishedGoodsReservationLock;
+
     public static final String CODE_NO_EXCURSION = "COLD_CHAIN_EXCURSION_NOT_IN_READINGS";
     public static final String CODE_INVALID = "COLD_CHAIN_LOCATION_INVALID";
     public static final String CODE_NOT_AFFECTED = "COLD_CHAIN_HOLD_NOT_AFFECTED";
@@ -374,6 +377,10 @@ public class ColdChainBatchExposureService {
         }
         if (userId == null) {
             throw new BusinessException(401, "缺少操作人").withCode(CODE_INVALID);
+        }
+        if (finishedGoodsReservationLock != null && cmd.targets().stream().anyMatch(target ->
+                ColdChainExcursionHold.TargetType.FINISHED_GOODS.equals(target.targetType()))) {
+            finishedGoodsReservationLock.beforeMultiBatchWrite(factoryId);
         }
         Map<String, AffectedBatch> affected = compute(factoryId, alertId).byKey();
         Set<String> heldAlready = holdRepo.findByFactoryIdAndAlertId(factoryId, alertId).stream()

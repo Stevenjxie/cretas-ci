@@ -30,8 +30,9 @@ public class FinishedGoodsRecallGuard {
     private final ProductionBatchRepository productionBatches;
 
     /**
-     * Call under the finished-goods row's write lock. Recall creation uses that
-     * same lock before recording the association. All reads here are non-locking.
+     * Before changing stock, call under the finished-goods row's write lock.
+     * Recall creation uses that same lock before recording the association.
+     * Read-only reporting can use a repeatable-read snapshot instead.
      */
     public boolean hasRecallRecord(FinishedGoodsBatch stock) {
         String factoryId = stock.getFactoryId();

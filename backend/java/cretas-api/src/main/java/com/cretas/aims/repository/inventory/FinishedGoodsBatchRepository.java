@@ -147,6 +147,50 @@ public interface FinishedGoodsBatchRepository extends JpaRepository<FinishedGood
             @Param("warehouseId") String warehouseId);
 
     /**
+     * First read of all reservation candidates for one order. This is the union
+     * of the per-product matching queries for the selected sales pool. Only
+     * batch rows are locked. Availability and FEFO use the returned rows.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            SELECT b FROM FinishedGoodsBatch b
+            WHERE b.productTypeId IN :productIds AND b.deletedAt IS NULL AND b.status = 'AVAILABLE'
+              AND b.producedQuantity - b.shippedQuantity - b.sampleConsumedQuantity - b.reservedQuantity > 0
+              AND (
+                (:prestocked = true AND b.factoryId = :factoryId
+                  AND b.ownership = com.cretas.aims.entity.enums.InventoryOwnership.CUSTOMER_OWNED
+                  AND b.ownerCustomerId = :customerId AND b.sourceSalesOrderId IS NULL
+                  AND EXISTS (SELECT 1 FROM FactoryWarehouse w WHERE w.id = b.warehouseId
+                    AND (w.code IS NULL OR w.code <> :excludedWarehouseCode)))
+                OR
+                (:prestocked = false
+                  AND (b.ownership IS NULL OR b.ownership = com.cretas.aims.entity.enums.InventoryOwnership.COMPANY_OWNED)
+                  AND ((:crossFactory = false AND b.factoryId = :factoryId AND b.warehouseId = :warehouseId)
+                    OR (:crossFactory = true AND EXISTS (SELECT 1 FROM FactoryWarehouse w
+                      WHERE w.id = b.warehouseId AND w.code = :logisticsWarehouseCode))))
+              )
+            ORDER BY b.id
+            """)
+    List<FinishedGoodsBatch> lockReservationCandidates(
+            @Param("factoryId") String factoryId, @Param("productIds") Collection<String> productIds,
+            @Param("warehouseId") String warehouseId, @Param("crossFactory") boolean crossFactory,
+            @Param("prestocked") boolean prestocked, @Param("customerId") String customerId,
+            @Param("logisticsWarehouseCode") String logisticsWarehouseCode,
+            @Param("excludedWarehouseCode") String excludedWarehouseCode);
+
+    /** An order can reserve across factories only via its own ledger rows. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            SELECT b FROM FinishedGoodsBatch b
+            WHERE b.deletedAt IS NULL AND EXISTS (
+                SELECT 1 FROM FgReservationLedger l WHERE l.finishedGoodsBatchId = b.id
+                    AND l.salesOrderId = :orderId AND l.factoryId = :factoryId AND l.status = 'ACTIVE')
+            ORDER BY b.id
+            """)
+    List<FinishedGoodsBatch> lockStockReservedForOrder(
+            @Param("factoryId") String factoryId, @Param("orderId") String orderId);
+
+    /**
      * Customer-owned output is never part of the ordinary saleable pool. It is
      * queryable only through the exact customer + sales-order scope frozen on
      * the production plan.

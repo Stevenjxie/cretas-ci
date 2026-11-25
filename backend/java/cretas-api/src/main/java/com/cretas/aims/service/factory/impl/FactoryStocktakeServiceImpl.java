@@ -86,6 +86,9 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class FactoryStocktakeServiceImpl implements FactoryStocktakeService {
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.service.inventory.FinishedGoodsReservationLock finishedGoodsReservationLock;
+
     @Autowired
     private com.cretas.aims.service.quality.FinishedGoodsRecallGuard finishedGoodsRecallGuard;
 
@@ -792,6 +795,9 @@ public class FactoryStocktakeServiceImpl implements FactoryStocktakeService {
     @Override
     @Transactional
     public void apply(String stocktakeId, String factoryId, Long userId, Long expectedVersion) {
+        if (finishedGoodsReservationLock != null) {
+            finishedGoodsReservationLock.beforeMultiBatchWrite(factoryId);
+        }
         FactoryStocktake stocktake = findAndValidateForUpdate(stocktakeId, factoryId);
         assertExpectedVersion(stocktake, expectedVersion);
 
@@ -1311,6 +1317,9 @@ public class FactoryStocktakeServiceImpl implements FactoryStocktakeService {
     @Transactional
     public StocktakeDTO recountAfterDrift(String stocktakeId, String factoryId,
             StocktakeRecountRequest request, Long userId, String requestRole) {
+        if (finishedGoodsReservationLock != null) {
+            finishedGoodsReservationLock.beforeMultiBatchWrite(factoryId);
+        }
         assertRecountRole(requestRole);
         if (request == null || request.getExpectedVersion() == null) {
             throw new BusinessException(400, "expectedVersion 为必填字段")

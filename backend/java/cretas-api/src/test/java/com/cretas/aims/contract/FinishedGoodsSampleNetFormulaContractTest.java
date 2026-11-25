@@ -46,8 +46,8 @@ class FinishedGoodsSampleNetFormulaContractTest {
             }
         }
         assertThat(missing).isEmpty();
-        // 仪器活着: 仓储 34 处 + 冷链候选 1 处 (2026-11-23)。新增查询时跟着改, ⛔ 不要调低到 0
-        assertThat(total).isEqualTo(35);
+        // 仪器活着: 仓储 34 处 + 冷链候选 1 处 + 财审成品预留候选锁查询 1 处。
+        assertThat(total).isEqualTo(36);
     }
 
     @Test

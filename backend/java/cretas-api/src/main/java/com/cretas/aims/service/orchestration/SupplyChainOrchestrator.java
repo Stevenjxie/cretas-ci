@@ -56,6 +56,12 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class SupplyChainOrchestrator {
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.service.inventory.FinishedGoodsReservationLock finishedGoodsReservationLock;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.service.asyncops.AsyncTaskFailureLedger asyncTaskFailureLedger;
+
     private static final Logger log = LoggerFactory.getLogger(SupplyChainOrchestrator.class);
 
     private final InventoryMatchingService inventoryMatchingService;
@@ -188,6 +194,9 @@ public class SupplyChainOrchestrator {
                 event.getFactoryId(), event.getSalesOrderId(), event.getApprovedBy());
 
         try {
+            if (finishedGoodsReservationLock != null) {
+                finishedGoodsReservationLock.beforeReservation(event.getFactoryId());
+            }
             // 与取消、收款、建发货单拿同一把行锁。首次读取就加锁，避免 Hibernate 缓存等待锁前的版本。
             // 取消先提交时读到 CANCELLED；联动先持锁时取消会等到计划提交后再检查下游。
             SalesOrder sourceOrder = salesOrderRepository
@@ -206,8 +215,9 @@ public class SupplyChainOrchestrator {
             if (sourceOrder.getMaterialSupplyMode() == MaterialSupplyMode.CUSTOMER_SUPPLIED) {
                 if (sourceOrder.getCustomerStockFulfillmentMode()
                         == CustomerStockFulfillmentMode.PRESTOCKED) {
+                    var lockedBatches = inventoryMatchingService.lockReservationCandidates(sourceOrder);
                     StockCheckResult result = inventoryMatchingService.checkAvailability(
-                            event.getFactoryId(), event.getSalesOrderId());
+                            event.getFactoryId(), event.getSalesOrderId(), lockedBatches);
                     if (result == null || result.getLineItems() == null) {
                         log.warn("客户已有库存检查返回空结果: SO={}", event.getSalesOrderId());
                         return;
@@ -223,7 +233,8 @@ public class SupplyChainOrchestrator {
                                 event.getSalesOrderId(),
                                 match.getSalesOrderItemId(),
                                 match.getProductTypeId(),
-                                match.getRequiredQuantity());
+                                match.getRequiredQuantity(),
+                                lockedBatches.getOrDefault(match.getProductTypeId(), List.of()));
                     }
                     return;
                 }
@@ -233,8 +244,9 @@ public class SupplyChainOrchestrator {
                         event.getSalesOrderId());
                 return;
             }
+            var lockedBatches = inventoryMatchingService.lockReservationCandidates(sourceOrder);
             StockCheckResult result = inventoryMatchingService.checkAvailability(
-                    event.getFactoryId(), event.getSalesOrderId());
+                    event.getFactoryId(), event.getSalesOrderId(), lockedBatches);
 
             if (result == null || result.getLineItems() == null) {
                 log.warn("库存检查返回空结果, 跳过联动: SO={}", event.getSalesOrderId());
@@ -246,7 +258,8 @@ public class SupplyChainOrchestrator {
                     // ③a 库存满足 → 预留 (per-SO 台账, 2026-07-06)
                     inventoryMatchingService.reserveStock(
                             event.getFactoryId(), event.getSalesOrderId(), match.getSalesOrderItemId(),
-                            match.getProductTypeId(), match.getRequiredQuantity());
+                            match.getProductTypeId(), match.getRequiredQuantity(),
+                            lockedBatches.getOrDefault(match.getProductTypeId(), List.of()));
                     log.info("库存满足并预留: product={}, qty={}", match.getProductTypeId(), match.getRequiredQuantity());
                 } else if (canBecomeAProductionPlan(event.getFactoryId(), event.getSalesOrderId(), match)) {
                     // ③b 库存不足 → 创建生产计划草稿
@@ -677,14 +690,34 @@ public class SupplyChainOrchestrator {
                 // createdBy 与上面建计划用的是同一个人(事件自带的 approvedBy) ——
                 // purchase_orders.created_by 也是 NOT NULL + 外键指向 users,
                 // 它原来写死 0L(SYSTEM_USER_ID), 而 users 表里没有 id=0, 撞了 13 次。
-                generateSuggestionsIsolated(
-                        factoryId, saved.getId(), materialResult.getShortfalls(), createdBy);
-                log.info("原辅料不足，已生成采购建议: PP={}, 缺口种类={}",
-                        saved.getPlanNumber(), materialResult.getShortfalls().size());
+                generateSuggestionsAfterCommit(factoryId, salesOrderId, saved.getId(), saved.getPlanNumber(),
+                        materialResult.getShortfalls(), createdBy);
             }
         } catch (Exception e) {
             log.error("BOM展开/采购建议生成失败(不影响PP创建): PP={}", saved.getPlanNumber(), e);
         }
+    }
+
+    private void generateSuggestionsAfterCommit(String factoryId, String orderId, String planId, String planNumber,
+                                                 List<MaterialShortfall> shortfalls, Long createdBy) {
+        org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                new org.springframework.transaction.support.TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        try {
+                            generateSuggestionsIsolated(factoryId, orderId, planId, planNumber, shortfalls, createdBy);
+                        } catch (Exception e) {
+                            log.error("采购建议生成失败（已提交生产计划）: PP={}", planNumber, e);
+                            // The plan is committed, so the async boundary cannot see this failure.
+                            if (asyncTaskFailureLedger != null) {
+                                asyncTaskFailureLedger.record(
+                                        SupplyChainOrchestrator.class.getName() + ".generateSuggestionsAfterCommit",
+                                        factoryId, planId, e,
+                                        "生产计划 " + planNumber + " 已建但采购建议没有生成，请按该计划的缺料清单补建采购单");
+                            }
+                        }
+                    }
+                });
     }
 
     /**
@@ -720,16 +753,35 @@ public class SupplyChainOrchestrator {
      * <p>⇒ 把 generateSuggestions 也放进独立物理事务: 它失败时只回滚自己,
      * 上面已 save 的 PP + BusinessLink 能正常提交, 那句「不影响PP创建」才成立。
      */
-    private void generateSuggestionsIsolated(String factoryId, String productionPlanId,
+    private void generateSuggestionsIsolated(String factoryId, String orderId,
+                                             String productionPlanId, String planNumber,
                                              List<MaterialShortfall> shortfalls, Long createdBy) {
         org.springframework.transaction.support.TransactionTemplate isolated =
                 new org.springframework.transaction.support.TransactionTemplate(transactionManager);
         isolated.setPropagationBehavior(
                 org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         isolated.setName("SupplyChainOrchestrator.generateSuggestionsIsolated");
-        isolated.executeWithoutResult(status ->
-                procurementSuggestionService.generateSuggestions(
-                        factoryId, productionPlanId, shortfalls, createdBy));
+        isolated.executeWithoutResult(status -> {
+            // Serialize the PO-AUTO number allocator for this factory, then
+            // recheck the committed sales order and plan in cancellation order.
+            if (finishedGoodsReservationLock != null) {
+                finishedGoodsReservationLock.beforeBackgroundMultiBatchWrite(factoryId);
+            }
+            var order = salesOrderRepository.findByIdAndFactoryIdForUpdate(orderId, factoryId).orElse(null);
+            if (order == null || order.getStatus() == SalesOrderStatus.CANCELLED
+                    || order.getStatus() == SalesOrderStatus.COMPLETED
+                    || order.getStatus() == SalesOrderStatus.SHORT_CLOSED) {
+                return;
+            }
+            var plan = productionPlanRepository.findByIdForUpdate(productionPlanId)
+                    .filter(p -> factoryId.equals(p.getFactoryId()) && orderId.equals(p.getSourceOrderId()))
+                    .orElse(null);
+            if (plan == null || plan.getStatus() == ProductionPlanStatus.CANCELLED) {
+                return;
+            }
+            procurementSuggestionService.generateSuggestions(factoryId, productionPlanId, shortfalls, createdBy);
+            log.info("原辅料不足，已生成采购建议: PP={}, 缺口种类={}", planNumber, shortfalls.size());
+        });
     }
 
     /**

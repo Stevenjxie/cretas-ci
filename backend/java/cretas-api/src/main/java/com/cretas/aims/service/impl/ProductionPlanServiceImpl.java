@@ -99,6 +99,9 @@ import java.util.stream.Collectors;
 @Service
 public class ProductionPlanServiceImpl implements ProductionPlanService {
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.service.inventory.FinishedGoodsReservationLock finishedGoodsReservationLock;
+
     /** 工艺保密: 计划统计的成本按调用者只算他能看的计划 (Steve 10-29); 单测直接构造时用「没有保密产品」的默认实例。 */
     @Autowired
     private com.cretas.aims.service.processsecret.ProcessSecretLlmCostScope llmCostScope = com.cretas.aims.service.processsecret.ProcessSecretLlmCostScope.standalone();
@@ -3802,6 +3805,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         if (!request.isConfirm()) {
             return previewSettlement(factoryId, planId, request);
         }
+        lockForFinishedGoodsWrite(factoryId);
 
         ProductionPlan plan = productionPlanRepository.findByIdForUpdate(planId)
                 .filter(candidate -> factoryId.equals(candidate.getFactoryId()))
@@ -6041,6 +6045,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         // Serialize this factory's receipt/cost writers before taking the settlement
         // row lock.  The period guard below must remain after replay detection so a
         // same-key retry can return the already committed result without a new write.
+        lockForFinishedGoodsWrite(factoryId);
         if (productionCostConsistency != null && entityManager != null) {
             com.cretas.aims.service.finance.ProductionCostConsistency.lockFactory(entityManager, factoryId);
         }
@@ -9335,6 +9340,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         ProductionPlan plan = productionPlanRepository.findByIdAndFactoryId(planId, factoryId)
                 .orElseThrow(() -> new ResourceNotFoundException("生产计划", "id", planId));
         requireVisiblePlan(factoryId, plan);
+        lockForFinishedGoodsWrite(factoryId);
         if (productionCostConsistency != null) productionCostConsistency.assertChangeAllowed(factoryId, planId);
         if (productionSettlementRepository == null || productionSettlementOutputLineRepository == null
                 || orderCostBreakdownService == null) {
@@ -10150,13 +10156,14 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         ProductionPlan plan = productionPlanRepository.findById(planId)
                 .orElseThrow(() -> new ResourceNotFoundException("生产计划", "id", planId));
         requireVisiblePlan(factoryId, plan);
-        if (productionCostConsistency != null) productionCostConsistency.assertChangeAllowed(factoryId, planId);
 
         // 验证工厂ID
         if (!plan.getFactoryId().equals(factoryId)) {
             throw new BusinessException(403, "无权操作该生产计划")
                     .withHint("当前生产计划不属于该工厂, 无法操作");
         }
+        lockForFinishedGoodsWrite(factoryId);
+        if (productionCostConsistency != null) productionCostConsistency.assertChangeAllowed(factoryId, planId);
 
         validateNonNegativeCost("materialCost", materialCost);
         validateNonNegativeCost("laborCost", laborCost);
@@ -10244,6 +10251,12 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         ProductionPlanDTO result = toDTOWithConversionInfo(plan);
         result.setSettledCostsRecalculated(recalculated);
         return result;
+    }
+
+    private void lockForFinishedGoodsWrite(String factoryId) {
+        if (finishedGoodsReservationLock != null) {
+            finishedGoodsReservationLock.beforeMultiBatchWrite(factoryId);
+        }
     }
 
     private void validateNonNegativeCost(String fieldName, BigDecimal value) {

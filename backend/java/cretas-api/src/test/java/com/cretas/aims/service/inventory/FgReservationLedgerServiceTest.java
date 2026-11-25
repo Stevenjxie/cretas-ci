@@ -103,7 +103,7 @@ class FgReservationLedgerServiceTest {
         // 旧 bug 现场: 取消前 reserved=76 是孤儿 (老 cancelOrder 从不释放)。
         assertEquals(0, reservedOf(b.getId()).compareTo(new BigDecimal("76")), "取消前存在预留(孤儿隐患)");
 
-        BigDecimal released = service.releaseAllForOrder("SO-C");
+        BigDecimal released = service.releaseAllForOrder(F, "SO-C");
 
         assertEquals(0, released.compareTo(new BigDecimal("76")), "释放 76");
         assertEquals(0, reservedOf(b.getId()).compareTo(BigDecimal.ZERO), "reserved 归零 (孤儿已消)");
@@ -123,7 +123,7 @@ class FgReservationLedgerServiceTest {
         service.reserve(F, "SO-B", "IB", b, new BigDecimal("20"));
         assertEquals(0, reservedOf(b.getId()).compareTo(new BigDecimal("50")), "reserved == 30+20");
 
-        service.releaseAllForOrder("SO-A");
+        service.releaseAllForOrder(F, "SO-A");
 
         assertEquals(0, reservedOf(b.getId()).compareTo(new BigDecimal("20")), "只释放 A → reserved==B 的 20");
         assertEquals(0, activeRows("SO-A"));
@@ -174,7 +174,7 @@ class FgReservationLedgerServiceTest {
         service.syncReleaseOnShipment("SO-D", b.getId(), new BigDecimal("40")); // 台账 100→60
 
         // 完成清扫: 释放剩余 60 台账 + 削 reserved 60→0
-        BigDecimal released = service.releaseAllForOrder("SO-D");
+        BigDecimal released = service.releaseAllForOrder(F, "SO-D");
 
         assertEquals(0, released.compareTo(new BigDecimal("60")), "清扫释放残留 60");
         assertEquals(0, reservedOf(b.getId()).compareTo(BigDecimal.ZERO), "reserved 清零, 无 Pass1 孤儿");
@@ -186,9 +186,9 @@ class FgReservationLedgerServiceTest {
     void sweep_idempotent() {
         FinishedGoodsBatch b = newBatch("B7", new BigDecimal("50"));
         service.reserve(F, "SO-I", "II", b, new BigDecimal("10"));
-        assertEquals(0, service.releaseAllForOrder("SO-I").compareTo(new BigDecimal("10")));
+        assertEquals(0, service.releaseAllForOrder(F, "SO-I").compareTo(new BigDecimal("10")));
         // 第二次清扫 (重复取消) → 0, reserved 不会变负
-        assertEquals(0, service.releaseAllForOrder("SO-I").compareTo(BigDecimal.ZERO));
+        assertEquals(0, service.releaseAllForOrder(F, "SO-I").compareTo(BigDecimal.ZERO));
         assertEquals(0, reservedOf(b.getId()).compareTo(BigDecimal.ZERO), "reserved 不变负");
     }
 
@@ -202,7 +202,7 @@ class FgReservationLedgerServiceTest {
         service.reserve(F, "SO-M", "IM", b2, new BigDecimal("20"));
         assertEquals(2, activeRows("SO-M"));
 
-        BigDecimal released = service.releaseAllForOrder("SO-M");
+        BigDecimal released = service.releaseAllForOrder(F, "SO-M");
 
         assertEquals(0, released.compareTo(new BigDecimal("60")));
         assertEquals(0, reservedOf(b1.getId()).compareTo(BigDecimal.ZERO));

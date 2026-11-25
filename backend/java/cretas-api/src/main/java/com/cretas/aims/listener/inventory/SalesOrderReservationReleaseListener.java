@@ -29,12 +29,15 @@ public class SalesOrderReservationReleaseListener {
 
     private final FgReservationLedgerService reservationLedgerService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.service.asyncops.AsyncTaskFailureLedger asyncTaskFailureLedger;
+
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void onSalesOrderCancelled(SalesOrderCancelledEvent event) {
         try {
             java.math.BigDecimal released =
-                    reservationLedgerService.releaseAllForOrder(event.getSalesOrderId());
+                    reservationLedgerService.releaseAllForOrder(event.getFactoryId(), event.getSalesOrderId());
             if (released != null && released.signum() > 0) {
                 log.info("✅ SO {} 取消 → 释放成品预留 {}", event.getSalesOrderId(), released);
             } else {
@@ -43,6 +46,12 @@ public class SalesOrderReservationReleaseListener {
         } catch (Exception e) {
             // AFTER_COMMIT 异步线程, 主取消事务已提交; 释放失败不重抛 (仅告警, 可由对账兜底)。
             log.error("SO {} 取消 → 释放预留失败: {}", event.getSalesOrderId(), e.getMessage(), e);
+            if (asyncTaskFailureLedger != null) {
+                asyncTaskFailureLedger.record(
+                        SalesOrderReservationReleaseListener.class.getName() + ".onSalesOrderCancelled",
+                        event.getFactoryId(), event.getSalesOrderId(), e,
+                        "订单已取消但成品预留没有释放，请核对该订单仍占用的成品批次后释放预留");
+            }
         }
     }
 }

@@ -37,6 +37,9 @@ import java.util.List;
 @RequiredArgsConstructor
 public class FgReservationLedgerService {
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.service.inventory.FinishedGoodsReservationLock finishedGoodsReservationLock;
+
     private static final Logger log = LoggerFactory.getLogger(FgReservationLedgerService.class);
 
     private final FgReservationLedgerRepository ledgerRepository;
@@ -100,13 +103,21 @@ public class FgReservationLedgerService {
      * @return 释放的总量 (跨批次求和)
      */
     @Transactional
-    public BigDecimal releaseAllForOrder(String salesOrderId) {
-        List<FgReservationLedger> rows = ledgerRepository.lockActiveBySalesOrderId(salesOrderId);
+    public BigDecimal releaseAllForOrder(String factoryId, String salesOrderId) {
+        if (finishedGoodsReservationLock != null) {
+            // Cancellation releases after its commit; a shipment already holds this lock.
+            finishedGoodsReservationLock.beforeBackgroundMultiBatchWrite(factoryId);
+        }
+        // Shipment and approval use batch -> ledger as well. Lock all batch
+        // rows first, including group-pool rows reserved by this order.
+        var batches = finishedGoodsBatchRepository.lockStockReservedForOrder(factoryId, salesOrderId).stream()
+                .collect(java.util.stream.Collectors.toMap(FinishedGoodsBatch::getId, batch -> batch));
+        List<FgReservationLedger> rows = ledgerRepository.lockActiveBySalesOrderId(factoryId, salesOrderId);
         BigDecimal released = BigDecimal.ZERO;
         for (FgReservationLedger row : rows) {
             BigDecimal q = row.getReservedQty() != null ? row.getReservedQty() : BigDecimal.ZERO;
             if (q.compareTo(BigDecimal.ZERO) > 0) {
-                decrementBatchReserved(row.getFinishedGoodsBatchId(), q);
+                decrementBatchReserved(batches.get(row.getFinishedGoodsBatchId()), row.getFinishedGoodsBatchId(), q);
                 released = released.add(q);
             }
             row.setStatus(FgReservationLedger.Status.RELEASED);
@@ -135,6 +146,15 @@ public class FgReservationLedgerService {
                 .compareTo(BigDecimal.ZERO) > 0;
     }
 
+    @Transactional(readOnly = true)
+    public List<FgReservationLedger> findActiveRows(String factoryId, String salesOrderId) {
+        return ledgerRepository.findBySalesOrderIdAndStatus(salesOrderId, FgReservationLedger.Status.ACTIVE)
+                .stream()
+                .filter(row -> factoryId.equals(row.getFactoryId()))
+                .filter(row -> row.getReservedQty() != null && row.getReservedQty().signum() > 0)
+                .toList();
+    }
+
     /**
      * 返回一个工厂销售订单当前生效的精确预留批次；跨工厂或失去批次关联的行不会泄漏。
      */
@@ -143,11 +163,7 @@ public class FgReservationLedgerService {
         if (factoryId == null || salesOrderId == null) {
             return List.of();
         }
-        return ledgerRepository.findBySalesOrderIdAndStatus(
-                        salesOrderId, FgReservationLedger.Status.ACTIVE).stream()
-                .filter(row -> factoryId.equals(row.getFactoryId()))
-                .filter(row -> row.getReservedQty() != null
-                        && row.getReservedQty().compareTo(BigDecimal.ZERO) > 0)
+        return findActiveRows(factoryId, salesOrderId).stream()
                 .map(row -> finishedGoodsBatchRepository.findById(row.getFinishedGoodsBatchId())
                         .filter(batch -> factoryId.equals(batch.getFactoryId()))
                         .map(batch -> SalesOrderReservationDTO.builder()
@@ -196,8 +212,7 @@ public class FgReservationLedgerService {
     }
 
     /** batch.reserved -= q (守 >= 0)。 */
-    private void decrementBatchReserved(String batchId, BigDecimal q) {
-        FinishedGoodsBatch batch = finishedGoodsBatchRepository.findById(batchId).orElse(null);
+    private void decrementBatchReserved(FinishedGoodsBatch batch, String batchId, BigDecimal q) {
         if (batch == null) {
             log.warn("预留清扫: 批次不存在, 跳过 reserved 削减: batchId={}", batchId);
             return;

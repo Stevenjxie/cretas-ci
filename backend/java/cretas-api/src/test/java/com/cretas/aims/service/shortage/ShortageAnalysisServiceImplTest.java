@@ -63,7 +63,7 @@ class ShortageAnalysisServiceImplTest {
     void analyze_whenAllFgSatisfied_returnsClean() {
         LineItemMatch ok = lineItem("PROD-A", "Product A", new BigDecimal("10"), new BigDecimal("100"));
         StockCheckResult fg = stockCheck(true, List.of(ok));
-        when(inventoryMatchingService.checkAvailability(FACTORY, SALES_ORDER)).thenReturn(fg);
+        when(inventoryMatchingService.checkAvailabilityForShortage(FACTORY, SALES_ORDER)).thenReturn(fg);
 
         ShortageReport report = service.analyzeForSalesOrder(FACTORY, SALES_ORDER);
 
@@ -84,7 +84,7 @@ class ShortageAnalysisServiceImplTest {
     @DisplayName("FG 缺 + 原料充足 → 仅生产建议, 不出采购")
     void analyze_whenFgShortButMaterialOk_onlyProductionSuggested() {
         LineItemMatch shortFg = lineItem("PROD-A", "Product A", new BigDecimal("100"), new BigDecimal("30"));
-        when(inventoryMatchingService.checkAvailability(FACTORY, SALES_ORDER))
+        when(inventoryMatchingService.checkAvailabilityForShortage(FACTORY, SALES_ORDER))
                 .thenReturn(stockCheck(false, List.of(shortFg)));
 
         MaterialRequirement need = requirement("M1", "面粉", new BigDecimal("50"));
@@ -114,7 +114,7 @@ class ShortageAnalysisServiceImplTest {
     @DisplayName("缺料分析按可领料口径 (含原料仓) 判断, 不用扣料口径")
     void analyze_readsThePickableScopeNotTheConsumptionScope() {
         LineItemMatch shortFg = lineItem("PROD-A", "Product A", new BigDecimal("100"), new BigDecimal("30"));
-        when(inventoryMatchingService.checkAvailability(FACTORY, SALES_ORDER))
+        when(inventoryMatchingService.checkAvailabilityForShortage(FACTORY, SALES_ORDER))
                 .thenReturn(stockCheck(false, List.of(shortFg)));
         when(bomExpansionService.expandBOM(eq(FACTORY), eq("PROD-A"), eq(new BigDecimal("70"))))
                 .thenReturn(List.of(requirement("M1", "面粉", new BigDecimal("50"))));
@@ -135,7 +135,7 @@ class ShortageAnalysisServiceImplTest {
     void analyze_whenMultiSkuShareMaterial_aggregatesBeforeBomCheck() {
         LineItemMatch shortA = lineItem("PROD-A", "Product A", new BigDecimal("60"), new BigDecimal("10"));
         LineItemMatch shortB = lineItem("PROD-B", "Product B", new BigDecimal("40"), new BigDecimal("0"));
-        when(inventoryMatchingService.checkAvailability(FACTORY, SALES_ORDER))
+        when(inventoryMatchingService.checkAvailabilityForShortage(FACTORY, SALES_ORDER))
                 .thenReturn(stockCheck(false, List.of(shortA, shortB)));
 
         // 两个 SKU 都用到 M1

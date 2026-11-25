@@ -58,14 +58,15 @@ class ShortageCaseServiceContractTest {
     @BeforeEach
     void setUp() {
         service = new ShortageCaseService(analysis, cases, lines, events, supply, orders, units,
-                com.cretas.aims.service.discipline.DisciplineFixtures.policy(discipline));
+                com.cretas.aims.service.discipline.DisciplineFixtures.policy(discipline),
+                mock(org.springframework.transaction.PlatformTransactionManager.class));
         // 单位契约桩: kg ≡ 千克 ≡ 公斤, 其余按字面 (够区分 kg / g / 箱)
         when(units.areEquivalent(eq("F1"), anyString(), anyString())).thenAnswer(i -> canon(i.getArgument(1)).equals(canon(i.getArgument(2))));
         SalesOrder so = new SalesOrder();
         so.setId("SO-1");
         so.setFactoryId("F1");
         so.setMaterialSupplyMode(MaterialSupplyMode.FACTORY_SUPPLIED);
-        when(orders.findById("SO-1")).thenReturn(Optional.of(so));
+        when(orders.findByIdAndFactoryIdForUpdate("SO-1", "F1")).thenReturn(Optional.of(so));
 
         when(analysis.analyzeForSalesOrder("F1", "SO-1")).thenAnswer(i -> report());
         when(supply.sumInspectingQuantity(eq("F1"), anyString())).thenAnswer(i -> inspecting);
@@ -148,10 +149,8 @@ class ShortageCaseServiceContractTest {
         SalesOrder customer = new SalesOrder();
         customer.setId("SO-C"); customer.setFactoryId("F1");
         customer.setMaterialSupplyMode(MaterialSupplyMode.CUSTOMER_SUPPLIED);
-        when(orders.findById("SO-C")).thenReturn(Optional.of(customer));
-        SalesOrder foreign = new SalesOrder();
-        foreign.setId("SO-X"); foreign.setFactoryId("F2");
-        when(orders.findById("SO-X")).thenReturn(Optional.of(foreign));
+        when(orders.findByIdAndFactoryIdForUpdate("SO-C", "F1")).thenReturn(Optional.of(customer));
+        when(orders.findByIdAndFactoryIdForUpdate("SO-X", "F1")).thenReturn(Optional.empty());
 
         assertThat(service.refreshForSalesOrder("F1", "SO-C", "SO_FINANCE_APPROVED")).isEmpty();
         assertThat(service.refreshForSalesOrder("F1", "SO-X", "SO_FINANCE_APPROVED")).isEmpty();
@@ -344,7 +343,7 @@ class ShortageCaseServiceContractTest {
         ShortageCase c = service.refreshForSalesOrder("F1", "SO-1", "SO_FINANCE_APPROVED").orElseThrow();
         assertThat(c.getStage()).isEqualTo(Stage.DETECTED);
         available = new BigDecimal("10");
-        return service.refreshForMaterial("F1", "M1", "MATERIAL_BATCH_RELEASED") == 1
+        return service.refreshForMaterial("F1", "M1", "MATERIAL_BATCH_RELEASED").refreshed() == 1
                 ? caseStore.get(c.getId()) : null;
     }
 

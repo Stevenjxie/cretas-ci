@@ -1,6 +1,9 @@
 package com.cretas.aims.repository.inventory;
 
 import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
+import com.cretas.aims.entity.inventory.FgReservationLedger;
+import com.cretas.aims.entity.enums.InventoryOwnership;
+import com.cretas.aims.entity.factory.FactoryWarehouse;
 import com.cretas.aims.entity.lineage.BatchLineageEdge;
 import com.cretas.aims.repository.lineage.BatchLineageEdgeRepository;
 import jakarta.persistence.EntityManager;
@@ -50,6 +53,7 @@ class PlanFinishedGoodsLockRepositoryQueryValidationTest {
     }
 
     @Autowired private FinishedGoodsBatchRepository goods;
+    @Autowired private FgReservationLedgerRepository ledger;
     @Autowired private BatchLineageEdgeRepository edges;
     @Autowired private EntityManager entityManager;
 
@@ -69,6 +73,94 @@ class PlanFinishedGoodsLockRepositoryQueryValidationTest {
         List<FinishedGoodsBatch> locked = goods.findByFactoryIdAndProductionPlanIdForUpdate("F-LOCK", "PLAN-LOCK");
 
         assertThat(locked).extracting(FinishedGoodsBatch::getId).containsExactly("Q-LOCK-A", "Q-LOCK-B");
+    }
+
+    @Test
+    void reservationCandidateLockUsesTheSelectedPoolAndAvailableRowsOnly() {
+        seedFactory("F-LOCK", "PT-LOCK");
+        seedFactory("F-OTHER", null);
+        String logistics = warehouse("F-LOCK", "WH-LOG");
+        String foreignLogistics = warehouse("F-OTHER", "WH-LOG");
+        String workshop = warehouse("F-LOCK", "WH-WKS");
+        String research = warehouse("F-LOCK", "WH-RD");
+        var local = available("LOCAL", "F-LOCK", logistics);
+        var foreign = available("FOREIGN", "F-OTHER", foreignLogistics);
+        var deleted = available("DELETED", "F-LOCK", logistics);
+        deleted.setDeletedAt(LocalDateTime.now());
+        var depleted = available("ZERO", "F-LOCK", logistics);
+        depleted.setReservedQuantity(BigDecimal.ONE);
+        var ordinaryWorkshop = available("COMPANY-WKS", "F-LOCK", workshop);
+        var customer = available("CUSTOMER", "F-LOCK", workshop);
+        customer.setOwnership(InventoryOwnership.CUSTOMER_OWNED);
+        customer.setOwnerCustomerId("OWNER");
+        var assigned = available("ASSIGNED", "F-LOCK", logistics);
+        assigned.setOwnership(InventoryOwnership.CUSTOMER_OWNED);
+        assigned.setOwnerCustomerId("OWNER");
+        assigned.setSourceSalesOrderId("SO-ASSIGNED");
+        var otherCustomer = available("OTHER-CUSTOMER", "F-LOCK", logistics);
+        otherCustomer.setOwnership(InventoryOwnership.CUSTOMER_OWNED);
+        otherCustomer.setOwnerCustomerId("OTHER");
+        var customerResearch = available("CUSTOMER-RD", "F-LOCK", research);
+        customerResearch.setOwnership(InventoryOwnership.CUSTOMER_OWNED);
+        customerResearch.setOwnerCustomerId("OWNER");
+        goods.saveAllAndFlush(List.of(local, foreign, deleted, depleted, ordinaryWorkshop,
+                customer, assigned, otherCustomer, customerResearch));
+        entityManager.clear();
+
+        assertThat(goods.lockReservationCandidates("F-LOCK", List.of("PT-LOCK"), logistics,
+                false, false, null, "WH-LOG", "WH-RD"))
+                .extracting(FinishedGoodsBatch::getId).containsExactly("LOCAL");
+        assertThat(goods.lockReservationCandidates("F-LOCK", List.of("PT-LOCK"), null,
+                true, false, null, "WH-LOG", "WH-RD"))
+                .extracting(FinishedGoodsBatch::getId).containsExactly("FOREIGN", "LOCAL");
+        assertThat(goods.lockReservationCandidates("F-LOCK", List.of("PT-LOCK"), null,
+                true, true, "OWNER", "WH-LOG", "WH-RD"))
+                .extracting(FinishedGoodsBatch::getId).containsExactly("CUSTOMER");
+    }
+
+    @Test
+    void releaseLocksOnlyBatchesBackedByThisFactoryOrdersActiveLedger() {
+        seedFactory("F-LOCK", "PT-LOCK");
+        var ownBatch = available("RESERVED", "F-LOCK", "WH-LOCK");
+        var foreignBatch = available("UNRELATED", "F-LOCK", "WH-LOCK");
+        goods.saveAllAndFlush(List.of(ownBatch, foreignBatch));
+        entityManager.persist(reservation("F-LOCK", ownBatch.getId()));
+        entityManager.persist(reservation("F-OTHER", foreignBatch.getId()));
+        entityManager.flush();
+        entityManager.clear();
+
+        assertThat(goods.lockStockReservedForOrder("F-LOCK", "SO-LOCK"))
+                .extracting(FinishedGoodsBatch::getId).containsExactly("RESERVED");
+        assertThat(ledger.lockActiveBySalesOrderId("F-LOCK", "SO-LOCK"))
+                .extracting(FgReservationLedger::getFinishedGoodsBatchId).containsExactly("RESERVED");
+    }
+
+    private String warehouse(String factoryId, String code) {
+        FactoryWarehouse warehouse = new FactoryWarehouse();
+        warehouse.setFactoryId(factoryId);
+        warehouse.setName(code);
+        warehouse.setCode(code);
+        warehouse.setType(FactoryWarehouse.WarehouseType.FINISHED);
+        entityManager.persist(warehouse);
+        return warehouse.getId();
+    }
+
+    private static FinishedGoodsBatch available(String id, String factoryId, String warehouseId) {
+        var batch = fg(id, factoryId, null);
+        batch.setStatus(FinishedGoodsBatch.Status.AVAILABLE);
+        batch.setWarehouseId(warehouseId);
+        return batch;
+    }
+
+    private static FgReservationLedger reservation(String factoryId, String batchId) {
+        FgReservationLedger row = new FgReservationLedger();
+        row.setFactoryId(factoryId);
+        row.setSalesOrderId("SO-LOCK");
+        row.setFinishedGoodsBatchId(batchId);
+        row.setProductTypeId("PT-LOCK");
+        row.setReservedQty(BigDecimal.ONE);
+        row.setStatus(FgReservationLedger.Status.ACTIVE);
+        return row;
     }
 
     /** Owner 2026-11-09: 「成品仍在隔离的已放行批次」列表的数据源 —— 只要本厂、挂在计划上、DEFECTIVE、未删除的。 */

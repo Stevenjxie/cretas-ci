@@ -78,6 +78,9 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class InterimSettleServiceImpl implements InterimSettleService {
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.service.inventory.FinishedGoodsReservationLock finishedGoodsReservationLock;
+
     @org.springframework.beans.factory.annotation.Autowired
     private com.cretas.aims.service.quality.FinishedGoodsRecallGuard finishedGoodsRecallGuard;
 
@@ -160,6 +163,9 @@ public class InterimSettleServiceImpl implements InterimSettleService {
     @Transactional
     public Map<String, Object> interimSettle(
             String factoryId, String planId, Long userId, String note) {
+        if (finishedGoodsReservationLock != null) {
+            finishedGoodsReservationLock.beforeMultiBatchWrite(factoryId);
+        }
         String normalizedNote = note == null ? null : note.trim();
         if (normalizedNote != null && normalizedNote.isEmpty()) {
             normalizedNote = null;

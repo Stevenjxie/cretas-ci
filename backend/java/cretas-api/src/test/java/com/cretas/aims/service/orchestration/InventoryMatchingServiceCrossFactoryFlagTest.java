@@ -19,7 +19,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.lang.reflect.Field;
 import java.math.BigDecimal;
-import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 
@@ -163,36 +162,24 @@ class InventoryMatchingServiceCrossFactoryFlagTest {
     @DisplayName("flag=false (默认): reserveStock 只在 SO.factoryId 内 WH-LOG FEFO 预留 (D1 双仓)")
     void reserveStock_flagFalse_filtersByFactory() throws Exception {
         setFlag(false);
-        // D1 2026-05-10: 默认走 WH-LOG 过滤
-        when(finishedGoodsBatchRepository.findAvailableBatchesByWarehouse(FACTORY_A, PRODUCT_TYPE, WH_LOG_ID))
-                .thenReturn(Collections.emptyList());
+        service.lockReservationCandidates(buildSalesOrderWithOneItem(new BigDecimal("10")));
 
-        service.reserveStock(FACTORY_A, PRODUCT_TYPE, new BigDecimal("10"));
-
-        verify(finishedGoodsBatchRepository, times(1))
-                .findAvailableBatchesByWarehouse(FACTORY_A, PRODUCT_TYPE, WH_LOG_ID);
-        verify(finishedGoodsBatchRepository, never())
-                .findAvailableBatchesAllFactories(anyString());
+        // D1 2026-05-10: 默认走 WH-LOG 过滤, 不跨工厂
+        verify(finishedGoodsBatchRepository, times(1)).lockReservationCandidates(
+                FACTORY_A, List.of(PRODUCT_TYPE), WH_LOG_ID, false, false, null,
+                WarehouseCodes.WH_LOG, WarehouseCodes.WH_RD);
     }
 
     @Test
     @DisplayName("flag=true: reserveStock 跨工厂 FEFO 预留 + WH-LOG 过滤 (D5 集团池仍仅总仓)")
     void reserveStock_flagTrue_skipsFactoryFilter() throws Exception {
         setFlag(true);
-        // D5 2026-05-11: cross-factory branch 也 WH-LOG 过滤
-        when(finishedGoodsBatchRepository.findAvailableBatchesAllFactoriesByWarehouseCode(
-                PRODUCT_TYPE, WarehouseCodes.WH_LOG))
-                .thenReturn(Collections.emptyList());
+        service.lockReservationCandidates(buildSalesOrderWithOneItem(new BigDecimal("10")));
 
-        service.reserveStock(FACTORY_A, PRODUCT_TYPE, new BigDecimal("10"));
-
-        verify(finishedGoodsBatchRepository, times(1))
-                .findAvailableBatchesAllFactoriesByWarehouseCode(
-                        PRODUCT_TYPE, WarehouseCodes.WH_LOG);
-        verify(finishedGoodsBatchRepository, never())
-                .findAvailableBatchesAllFactories(anyString());
-        verify(finishedGoodsBatchRepository, never())
-                .findAvailableBatches(anyString(), anyString());
+        // D5 2026-05-11: cross-factory branch 不限本厂仓库 id, 仍按 WH-LOG 仓码过滤
+        verify(finishedGoodsBatchRepository, times(1)).lockReservationCandidates(
+                FACTORY_A, List.of(PRODUCT_TYPE), null, true, false, null,
+                WarehouseCodes.WH_LOG, WarehouseCodes.WH_RD);
     }
 
     // ============================================================
@@ -223,13 +210,9 @@ class InventoryMatchingServiceCrossFactoryFlagTest {
         batchFromFactoryC.setShippedQuantity(BigDecimal.ZERO);
         batchFromFactoryC.setReservedQuantity(BigDecimal.ZERO);
 
-        // D5 2026-05-11: query 用 cross-factory + WH-LOG 过滤
-        when(finishedGoodsBatchRepository.findAvailableBatchesAllFactoriesByWarehouseCode(
-                PRODUCT_TYPE, WarehouseCodes.WH_LOG))
-                .thenReturn(List.of(batchFromFactoryB, batchFromFactoryC));
-
         // 调用 SO.factoryId=F001 但跨工厂取了 F002 + F003 的 WH-LOG 批次
-        service.reserveStock(FACTORY_A, PRODUCT_TYPE, new BigDecimal("60"));
+        service.reserveStock(FACTORY_A, null, null, PRODUCT_TYPE, new BigDecimal("60"),
+                List.of(batchFromFactoryB, batchFromFactoryC));
 
         // 首批 30 全用 (F002), 第二批用 30/50 (F003)
         assertEquals(0, batchFromFactoryB.getReservedQuantity().compareTo(new BigDecimal("30")),
@@ -237,9 +220,6 @@ class InventoryMatchingServiceCrossFactoryFlagTest {
         assertEquals(0, batchFromFactoryC.getReservedQuantity().compareTo(new BigDecimal("30")),
                 "second batch partial-reserved 30/50 from F003");
 
-        verify(finishedGoodsBatchRepository, times(1))
-                .findAvailableBatchesAllFactoriesByWarehouseCode(
-                        PRODUCT_TYPE, WarehouseCodes.WH_LOG);
         // 两批各 save 一次 (依次 iteration)
         verify(finishedGoodsBatchRepository, times(1)).save(eq(batchFromFactoryB));
         verify(finishedGoodsBatchRepository, times(1)).save(eq(batchFromFactoryC));

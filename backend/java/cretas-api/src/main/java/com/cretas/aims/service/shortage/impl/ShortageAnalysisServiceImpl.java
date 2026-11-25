@@ -17,6 +17,7 @@ import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -122,12 +123,12 @@ public class ShortageAnalysisServiceImpl implements ShortageAnalysisService {
      * 脱管(detached)风险。
      */
     @Override
-    @Transactional(propagation = Propagation.REQUIRES_NEW, readOnly = true)
+    @Transactional(propagation = Propagation.REQUIRES_NEW, isolation = Isolation.REPEATABLE_READ, readOnly = true)
     public ShortageReport analyzeForSalesOrder(String factoryId, String salesOrderId) {
         log.info("[ShortageAnalysis] analyze: factoryId={}, salesOrderId={}", factoryId, salesOrderId);
 
-        // ① FG 库存匹配 (InventoryMatchingService 内部已校验 SO 存在 + 抛 BusinessException)
-        StockCheckResult fgResult = inventoryMatchingService.checkAvailability(factoryId, salesOrderId);
+        // Read free stock and this order's reservations from one committed snapshot.
+        StockCheckResult fgResult = inventoryMatchingService.checkAvailabilityForShortage(factoryId, salesOrderId);
         // 2026-08-01 incident 关联修复 (防御性, 非本次 prod 76/77 失败的主因 — 主因另有其人,
         // 是 LineItemMatch.isFullySatisfied() 计算 getter 被 Jackson 当属性序列化却无 setter
         // 可反序列化回去, 见 com.cretas.aims.dto.orchestration.LineItemMatch 类注释及本 PR

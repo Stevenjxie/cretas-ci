@@ -70,8 +70,15 @@ public class ShortageCaseListener {
             return;
         }
         try {
-            int n = caseService.refreshForMaterial(factoryId, materialTypeId, reason);
-            log.info("[ShortageCase] {} 刷新 {} 个缺料实例: factory={}, material={}", reason, n, factoryId, materialTypeId);
+            var result = caseService.refreshForMaterial(factoryId, materialTypeId, reason);
+            if (result.failedOrderIds().isEmpty()) {
+                log.info("[ShortageCase] {} 刷新 {} 个缺料实例: factory={}, material={}",
+                        reason, result.refreshed(), factoryId, materialTypeId);
+            } else {
+                log.error("[ShortageCase] {} 刷新缺料实例: 成功 {} 个, 失败 {} 个 (不影响原操作): factory={}, material={}, 失败订单={}",
+                        reason, result.refreshed(), result.failedOrderIds().size(), factoryId, materialTypeId,
+                        result.failedOrderIds());
+            }
         } catch (Exception e) {
             log.error("[ShortageCase] {} 刷新缺料实例失败 (不影响原操作): factory={}, material={}",
                     reason, factoryId, materialTypeId, e);

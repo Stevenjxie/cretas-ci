@@ -139,29 +139,28 @@ public class SalesOrderShortageReportListener {
      * <p>lockedQty 暂置 0 — production_plan reservation 数据源接入留 Sprint3-G follow-up
      * (brief §risks point 1: lockedQty 由生产/调拨锁定, 当前模型无直接源).
      *
-     * <p>跨多个 SalesOrderItem 共享同 productTypeId 的情况罕见 (UI 校验同订单不能重复
-     * SKU, 见 list.vue:421); 若发生, 第一条命中即覆盖, 其余项保持初值 0.
+     * <p>按订单行 ID 写回，历史重复 SKU 的各行也能保留各自的预留及缺口。
      */
     private void writebackItemInventoryStatus(String salesOrderId, ShortageReport report) {
         if (report == null || report.getFinishedGoodsLineItems() == null
                 || report.getFinishedGoodsLineItems().isEmpty()) {
             return;
         }
-        Map<String, BigDecimal> reservedByProductType = new HashMap<>();
+        Map<String, BigDecimal> reservedByLine = new HashMap<>();
         for (LineItemMatch lim : report.getFinishedGoodsLineItems()) {
-            if (lim.getProductTypeId() == null) continue;
+            if (lim.getSalesOrderItemId() == null) continue;
             BigDecimal required = lim.getRequiredQuantity() != null ? lim.getRequiredQuantity() : BigDecimal.ZERO;
             BigDecimal shortfall = lim.getShortfallQuantity() != null ? lim.getShortfallQuantity() : BigDecimal.ZERO;
             BigDecimal shortPositive = shortfall.signum() < 0 ? BigDecimal.ZERO : shortfall;
             BigDecimal reserved = required.subtract(shortPositive);
             if (reserved.signum() < 0) reserved = BigDecimal.ZERO;
-            reservedByProductType.put(lim.getProductTypeId(), reserved);
+            reservedByLine.put(lim.getSalesOrderItemId(), reserved);
         }
-        if (reservedByProductType.isEmpty()) return;
+        if (reservedByLine.isEmpty()) return;
 
         List<SalesOrderItem> items = salesOrderItemRepository.findBySalesOrderId(salesOrderId);
         for (SalesOrderItem item : items) {
-            BigDecimal reserved = reservedByProductType.get(item.getProductTypeId());
+            BigDecimal reserved = reservedByLine.get(String.valueOf(item.getId()));
             if (reserved != null) {
                 item.setReservedQty(reserved);
             }

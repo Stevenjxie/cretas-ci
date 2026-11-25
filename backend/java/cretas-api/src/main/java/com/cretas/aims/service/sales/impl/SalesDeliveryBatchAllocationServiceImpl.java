@@ -45,6 +45,9 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBatchAllocationService {
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.cretas.aims.service.inventory.FinishedGoodsReservationLock finishedGoodsReservationLock;
+
     private final SalesDeliveryItemBatchAllocationRepository allocationRepository;
     private final SalesDeliveryItemRepository deliveryItemRepository;
     private final FinishedGoodsBatchRepository finishedGoodsBatchRepository;
@@ -102,6 +105,9 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
         }
 
         // 1. 查发货行
+        if (finishedGoodsReservationLock != null) {
+            finishedGoodsReservationLock.beforeMultiBatchWrite(factoryId);
+        }
         Long itemIdLong;
         try {
             itemIdLong = Long.valueOf(deliveryItemId);
@@ -758,6 +764,9 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
     @Transactional
     public boolean autoAllocateFifo(String factoryId, String deliveryItemId, String productTypeId,
                                     BigDecimal requiredQty, String unit, String sourceWarehouseCode) {
+        if (finishedGoodsReservationLock != null) {
+            finishedGoodsReservationLock.beforeMultiBatchWrite(factoryId);
+        }
         if (requiredQty == null || requiredQty.signum() <= 0) {
             return true;   // 这一行没有要发的量, 不需要分配
         }
@@ -781,6 +790,9 @@ public class SalesDeliveryBatchAllocationServiceImpl implements SalesDeliveryBat
     @Transactional
     public AutoAllocationOutcome prefillFifo(String factoryId, String deliveryItemId, String productTypeId,
                                              BigDecimal requiredQty, String unit, String sourceWarehouseCode) {
+        if (finishedGoodsReservationLock != null) {
+            finishedGoodsReservationLock.beforeMultiBatchWrite(factoryId);
+        }
         if (requiredQty == null || requiredQty.signum() <= 0) {
             return AutoAllocationOutcome.done();
         }
