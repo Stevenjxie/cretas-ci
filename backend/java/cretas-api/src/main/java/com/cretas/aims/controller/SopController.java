@@ -6,6 +6,7 @@ import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.dto.sop.SopAnalysisResult;
 import com.cretas.aims.dto.sop.SopUploadResponse;
 import com.cretas.aims.event.SopUploadedEvent;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.service.OssService;
 import com.cretas.aims.service.SopAgentOrchestrator;
@@ -27,6 +28,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import com.cretas.aims.util.ErrorSanitizer;
+import com.cretas.aims.util.SopDocumentLink;
 import com.cretas.aims.exception.BusinessException;
 
 /**
@@ -128,6 +130,7 @@ public class SopController {
         // 5. 确定文件类型
         String fileType = determineFileType(contentType);
         String originalFileName = file.getOriginalFilename();
+        boolean synchronousDefaultAnalysis = Boolean.TRUE.equals(autoAnalyze) && StringUtils.hasText(skuCode);
 
         // 6. 发布 SopUploadedEvent 事件
         SopUploadedEvent event = new SopUploadedEvent(
@@ -139,7 +142,8 @@ public class SopController {
                 skuCode,
                 productTypeId,
                 uploader,
-                originalFileName
+                originalFileName,
+                synchronousDefaultAnalysis
         );
         eventPublisher.publishEvent(event);
         log.info("已发布 SopUploadedEvent: {}", event);
@@ -152,7 +156,7 @@ public class SopController {
                 .originalFileName(originalFileName)
                 .skuCode(skuCode)
                 .productTypeId(productTypeId)
-                .autoAnalyzeTriggered(autoAnalyze && StringUtils.hasText(skuCode))
+                .autoAnalyzeTriggered(synchronousDefaultAnalysis)
                 .uploadedAt(LocalDateTime.now())
                 .uploadedBy(uploader.id())
                 .build();
@@ -163,7 +167,7 @@ public class SopController {
         }
 
         // 8. 如果 autoAnalyze=true 且有 skuCode，直接调用分析
-        if (Boolean.TRUE.equals(autoAnalyze) && StringUtils.hasText(skuCode)) {
+        if (synchronousDefaultAnalysis) {
             try {
                 log.info("触发自动分析: factoryId={}, sopId={}, skuCode={}", factoryId, sopId, skuCode);
                 Map<String, Object> analysisResultMap = sopAgentOrchestrator.analyzeUploadedSop(event);
@@ -173,16 +177,16 @@ public class SopController {
                 log.info("自动分析结束: sopId={}, success={}", sopId, Boolean.TRUE.equals(analysisResultMap.get("success")));
             } catch (Exception e) {
                 log.error("自动分析失败: sopId={}, error={}", sopId, e.getClass().getSimpleName());
-                // 分析失败不影响上传结果，只记录日志
+                String message = ErrorMessages.text("code.AI_005");
                 response.setAnalysisResultMap(Map.of(
                         "success", false,
-                        "errorMessage", ErrorSanitizer.sanitize(e)
+                        "errorMessage", message
                 ));
                 response.setAnalysisResult(SopAnalysisResult.builder()
                         .success(false)
                         .fileUrl(fileUrl)
                         .skuCode(skuCode)
-                        .errorMessage(ErrorSanitizer.sanitize(e))
+                        .errorMessage(message)
                         .analyzedAt(LocalDateTime.now())
                         .build());
             }
@@ -214,6 +218,10 @@ public class SopController {
         if (!StringUtils.hasText(fileUrl)) {
             throw new BusinessException(400, "fileUrl 不能为空");
         }
+        String storageUrl = SopDocumentLink.storageReference(fileUrl);
+        if (storageUrl == null) {
+            throw new BusinessException(400, ErrorMessages.text("sop.parse.invalidLink"));
+        }
         if (!StringUtils.hasText(skuCode)) {
             throw new BusinessException(400, "skuCode 不能为空");
         }
@@ -223,20 +231,13 @@ public class SopController {
                     factoryId, fileUrl, skuCode);
 
             // 转换为 SopAnalysisResult
-            SopAnalysisResult analysisResult = convertToAnalysisResult(result, fileUrl, skuCode);
+            SopAnalysisResult analysisResult = convertToAnalysisResult(result, storageUrl, skuCode);
             log.info("SOP分析完成: skuCode={}, complexityScore={}", skuCode, analysisResult.getComplexityScore());
 
             return ApiResponse.success("SOP分析完成", analysisResult);
         } catch (Exception e) {
-            log.error("SOP分析失败: {}", e.getMessage(), e);
-            SopAnalysisResult errorResult = SopAnalysisResult.builder()
-                    .success(false)
-                    .fileUrl(fileUrl)
-                    .skuCode(skuCode)
-                    .errorMessage(ErrorSanitizer.sanitize(e))
-                    .analyzedAt(LocalDateTime.now())
-                    .build();
-            throw new BusinessException(500, "SOP分析失败: " + ErrorSanitizer.sanitize(e), e);
+            log.error("SOP分析失败: {}", e.getClass().getSimpleName());
+            throw new BusinessException(500, ErrorMessages.text("code.AI_005"));
         }
     }
 

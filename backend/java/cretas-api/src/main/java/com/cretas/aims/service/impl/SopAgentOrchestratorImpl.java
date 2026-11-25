@@ -8,6 +8,8 @@ import com.cretas.aims.ai.tool.WriteGuardService;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.smartbi.AiAgentRule;
 import com.cretas.aims.event.SopUploadedEvent;
+import com.cretas.aims.i18n.ErrorMessages;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.repository.smartbi.AiAgentRuleRepository;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.security.AuthenticatedActor;
@@ -74,15 +76,16 @@ public class SopAgentOrchestratorImpl implements SopAgentOrchestrator {
         }
         Map<String, Object> context = event.toContext();
 
-        try {
+        try (var locale = RequestLocaleContext.bind(event.getRequestLanguage())) {
             // 查找匹配的规则
             List<AiAgentRule> rules = ruleRepository.findByFactoryIdAndTriggerTypeAndIsActiveTrue(
                     factoryId, AiAgentRule.TRIGGER_SOP_UPLOAD);
 
             if (rules.isEmpty()) {
-                log.info("未找到匹配的 SOP_UPLOAD 规则，尝试使用默认流程");
-                // 使用默认流程
-                executeDefaultSopFlow(event);
+                if (!event.isSynchronousDefaultAnalysis()) {
+                    log.info("未找到匹配的 SOP_UPLOAD 规则，尝试使用默认流程");
+                    executeDefaultSopFlow(event);
+                }
                 return;
             }
 
@@ -386,12 +389,21 @@ public class SopAgentOrchestratorImpl implements SopAgentOrchestrator {
                         || (result.get("data") instanceof Map<?, ?> data
                             && Boolean.FALSE.equals(data.get("success")))) {
                     log.warn("工具执行返回失败: toolName={}", toolName);
+                    if ("NEED_MORE_INFO".equals(result.get("status"))
+                            && result.get("missingParameters") instanceof List<?> missing && !missing.isEmpty()) {
+                        return Map.of("success", false, "error", missingStepParameters(toolName, missing),
+                                "failedStep", toolName, "lastResult", result);
+                    }
                     if (AUTOMATIC_SOP_METADATA_WRITES.contains(toolName)) {
                         // AbstractBusinessTool may have swallowed an exception
                         // after its business service committed. A false wrapper
                         // is not proof of rollback and must never invite replay.
                         return Map.of("success", false, "outcome", "UNKNOWN", "retryable", false,
                                 "error", "SOP 写操作结果未确认，请核对实际记录，勿重复执行",
+                                "failedStep", toolName, "lastResult", result);
+                    }
+                    if ("sop_parse_document".equals(toolName) && Integer.valueOf(422).equals(result.get("errorCode"))) {
+                        return Map.of("success", false, "error", ErrorMessages.text("sop.parse.unrecognized"),
                                 "failedStep", toolName, "lastResult", result);
                     }
                     return Map.of("success", false,
@@ -410,7 +422,7 @@ public class SopAgentOrchestratorImpl implements SopAgentOrchestrator {
                 }
                 return Map.of(
                         "success", false,
-                        "error", "工具执行失败: " + toolName + " - " + e.getMessage(),
+                        "error", "工具执行失败: " + toolName,
                         "failedStep", toolName
                 );
             }
@@ -425,6 +437,24 @@ public class SopAgentOrchestratorImpl implements SopAgentOrchestrator {
         }
 
         return finalResult;
+    }
+
+    private String missingStepParameters(String toolName, List<?> missing) {
+        String step = switch (toolName) {
+            case "sop_parse_document" -> ErrorMessages.text("sop.step.parse");
+            case "sop_analyze_complexity" -> ErrorMessages.text("sop.step.analyze");
+            case "sku_update_complexity" -> ErrorMessages.text("sop.step.update");
+            default -> toolName;
+        };
+        String inputs = String.join(ErrorMessages.text("sop.step.separator"), missing.stream()
+                .map(String::valueOf)
+                .map(name -> switch (name) {
+                    case "fileUrl", "sopContent", "skuCode", "complexity" ->
+                            ErrorMessages.text("sop.step.input." + name);
+                    default -> name;
+                })
+                .toList());
+        return ErrorMessages.text("sop.step.missingInputs", "step", step, "inputs", inputs);
     }
 
     /**

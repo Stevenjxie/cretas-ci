@@ -9,8 +9,11 @@ import com.cretas.aims.ai.dto.ChatMessage;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.config.DashScopeConfig;
 import com.cretas.aims.event.SopUploadedEvent;
+import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.service.OssService;
+import com.cretas.aims.util.SopDocumentLink;
 import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.pdfbox.pdmodel.PDDocument;
@@ -20,9 +23,12 @@ import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
 
 import java.io.InputStream;
 import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -129,6 +135,10 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
     @Override
     protected Map<String, Object> doExecute(String factoryId, Map<String, Object> params, Map<String, Object> context) throws Exception {
         String fileUrl = getString(params, "fileUrl");
+        String storageUrl = SopDocumentLink.storageReference(fileUrl);
+        if (storageUrl == null) {
+            throw new BusinessException(400, ErrorMessages.text("sop.parse.invalidLink"));
+        }
         String fileType = getString(params, "fileType");
         Boolean forceOcr = getBoolean(params, "forceOcr", false);
         String readUrl = fileUrl;
@@ -146,7 +156,7 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
 
         // 自动检测文件类型
         if (fileType == null || fileType.isEmpty()) {
-            fileType = detectFileType(fileUrl);
+            fileType = detectFileType(storageUrl);
         }
 
         log.info("开始解析SOP文档: factoryId={}, fileType={}, forceOcr={}",
@@ -157,17 +167,20 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
         try (var scope = uploader == null ? null : AuthenticatedActor.trustedAsyncScope(uploader)) {
             result = parseDocument(factoryId, readUrl, fileType, forceOcr);
         }
+        if (hasReadQuery(readUrl) && result.failed) {
+            throw new BusinessException(422, ErrorMessages.text("sop.parse.unrecognized"));
+        }
 
         log.info("SOP文档解析完成: 识别到 {} 个工序步骤, 解析方式: {}",
                 result.getSteps().size(), result.getParseMethod());
 
         if (result.getMetadata().containsKey("fileUrl")) {
-            result.getMetadata().put("fileUrl", fileUrl);
+            result.getMetadata().put("fileUrl", storageUrl);
         }
 
         // 构建返回结果
         Map<String, Object> response = new LinkedHashMap<>();
-        response.put("fileUrl", fileUrl);
+        response.put("fileUrl", storageUrl);
         response.put("fileType", fileType);
         response.put("content", result.getContent());
         response.put("steps", result.getSteps());
@@ -290,32 +303,32 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
             """;
 
         // 限制文本长度，避免超出token限制
-        String truncatedText = pdfText.length() > 8000 ? pdfText.substring(0, 8000) + "\n...(内容已截断)" : pdfText;
+        boolean signed = hasReadQuery(fileUrl);
+        String safeText = signed ? redactReadLink(pdfText, readLinkPatterns(fileUrl)) : pdfText;
+        String truncatedText = safeText.length() > 8000 ? safeText.substring(0, 8000) + "\n...(内容已截断)" : safeText;
         String userPrompt = "请解析以下SOP文档内容:\n\n" + truncatedText;
 
         // 文档里的公司名、负责人、电话、本厂工艺保密产品名换代号再发; 脱敏不了就只返回原文、不做结构化
         LlmEgressRedactor.Result redacted = llmEgressGuard.texts(EGRESS_SITE, factoryId, userPrompt);
+        SopParseResult result;
         if (redacted.refused()) {
-            SopParseResult result = createEmptyResult(fileUrl, "文档里有无法脱敏的内容, 未发给 AI 解析");
-            result.setContent(pdfText);
+            result = createEmptyResult(fileUrl, "文档里有无法脱敏的内容, 未发给 AI 解析");
             result.setParseMethod("PDFBox文本提取(未发给AI)");
-            return result;
+        } else {
+            try {
+                String response = dashScopeClient.chat(systemPrompt, redacted.text(0));
+                result = parseAiResponse(redacted.restoreJsonText(response), fileUrl);
+                result.setParseMethod("PDFBox文本提取");
+            } catch (Exception e) {
+                log.error("AI解析PDF内容失败: {}", e.getClass().getSimpleName());
+                result = createEmptyResult(fileUrl, "AI解析失败");
+                result.setParseMethod("PDFBox文本提取(AI解析失败)");
+            }
         }
-        try {
-            String response = dashScopeClient.chat(systemPrompt, redacted.text(0));
-            SopParseResult result = parseAiResponse(redacted.restoreJsonText(response), fileUrl);
-            // 保存原始PDF文本
-            result.setContent(pdfText);
-            result.setParseMethod("PDFBox文本提取");
-            return result;
-        } catch (Exception e) {
-            log.error("AI解析PDF内容失败: {}", e.getClass().getSimpleName());
-            // 返回原始文本，但没有结构化的步骤
-            SopParseResult result = createEmptyResult(fileUrl, "AI解析失败");
-            result.setContent(pdfText);
-            result.setParseMethod("PDFBox文本提取(AI解析失败)");
-            return result;
-        }
+        // 已提取的正文可供后续复杂度分析，即使没有结构化步骤。
+        result.setContent(safeText);
+        result.failed = false;
+        return result;
     }
 
     /**
@@ -479,6 +492,7 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
              Workbook workbook = new XSSFWorkbook(is)) {
 
             Sheet sheet = workbook.getSheetAt(0);
+            List<Pattern> readLink = hasReadQuery(fileUrl) ? readLinkPatterns(fileUrl) : List.of();
             StringBuilder content = new StringBuilder();
             List<Map<String, Object>> steps = new ArrayList<>();
 
@@ -503,7 +517,7 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
                 StringBuilder rowContent = new StringBuilder();
                 for (int j = 0; j < headers.size() && j < row.getLastCellNum(); j++) {
                     Cell cell = row.getCell(j);
-                    String value = getCellValueAsString(cell);
+                    String value = redactReadLink(getCellValueAsString(cell), readLink);
                     String header = headers.get(j).toLowerCase();
 
                     // 映射常见列名
@@ -525,7 +539,7 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
                 // 确保步骤有名称
                 if (!step.containsKey("name") || step.get("name") == null) {
                     Cell firstCell = row.getCell(0);
-                    step.put("name", getCellValueAsString(firstCell));
+                    step.put("name", redactReadLink(getCellValueAsString(firstCell), readLink));
                 }
 
                 if (step.get("name") != null && !step.get("name").toString().trim().isEmpty()) {
@@ -537,7 +551,7 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
 
             result.setContent(content.toString());
             result.setSteps(steps);
-            result.getMetadata().put("sheetName", sheet.getSheetName());
+            result.getMetadata().put("sheetName", redactReadLink(sheet.getSheetName(), readLink));
             result.getMetadata().put("totalRows", sheet.getLastRowNum());
 
         } catch (Exception e) {
@@ -608,18 +622,71 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
         }
     }
 
-    private Object withoutReadUrl(Object value, String readUrl, String query) {
+    private static boolean hasReadQuery(String url) {
+        int queryAt = url.indexOf('?');
+        return queryAt >= 0 && queryAt + 1 < url.length();
+    }
+
+    private static List<Pattern> readLinkPatterns(String readUrl) {
+        String query = readUrl.substring(readUrl.indexOf('?') + 1).split("#", 2)[0];
+        List<String> secrets = new ArrayList<>(List.of(readUrl, query));
+        for (String pair : query.split("&")) {
+            secrets.add(pair);
+            int equalsAt = pair.indexOf('=');
+            if (equalsAt > 0 && SopDocumentLink.isSigningParameter(pair.substring(0, equalsAt))) {
+                secrets.add(pair.substring(equalsAt + 1));
+            }
+        }
+        Set<String> variants = new LinkedHashSet<>();
+        for (String secret : secrets) {
+            if (secret.isEmpty()) continue;
+            variants.add(secret);
+            variants.add(SopDocumentLink.decodePercentEscapes(secret));
+        }
+        for (String variant : List.copyOf(variants)) {
+            variants.add(variant.replace("&", "&amp;"));
+            variants.add(URLEncoder.encode(variant, StandardCharsets.UTF_8));
+        }
+        return variants.stream()
+                .sorted(Comparator.comparingInt(String::length).reversed())
+                .map(variant -> Pattern.compile(variant, Pattern.LITERAL | Pattern.CASE_INSENSITIVE))
+                .toList();
+    }
+
+    private static String redactReadLink(String text, List<Pattern> patterns) {
+        for (Pattern pattern : patterns) {
+            text = pattern.matcher(text).replaceAll("");
+        }
+        // Match partially encoded echoes without decoding or altering unrelated document text.
+        if (!patterns.isEmpty() && containsEncodedReadLink(text, patterns)) {
+            return "";
+        }
+        return text;
+    }
+
+    private static boolean containsEncodedReadLink(String text, List<Pattern> patterns) {
+        for (int depth = 0; depth < 3 && text.indexOf('%') >= 0; depth++) {
+            String decoded = SopDocumentLink.decodePercentEscapes(text);
+            if (decoded.equals(text)) return false;
+            if (patterns.stream().anyMatch(pattern -> pattern.matcher(decoded).find())) return true;
+            text = decoded;
+        }
+        // Discard text whose percent encoding still has another layer at this point.
+        return text.indexOf('%') >= 0 && !SopDocumentLink.decodePercentEscapes(text).equals(text);
+    }
+
+    private Object withoutReadUrl(Object value, List<Pattern> patterns) {
         if (value instanceof String text) {
-            return text.replace(readUrl, "").replace(query, "");
+            return redactReadLink(text, patterns);
         }
         if (value instanceof Map<?, ?> fields) {
             Map<String, Object> scrubbed = new LinkedHashMap<>();
-            fields.forEach((key, child) -> scrubbed.put((String) withoutReadUrl(key, readUrl, query),
-                    withoutReadUrl(child, readUrl, query)));
+            fields.forEach((key, child) -> scrubbed.put(redactReadLink((String) key, patterns),
+                    withoutReadUrl(child, patterns)));
             return scrubbed;
         }
         if (value instanceof List<?> entries) {
-            return entries.stream().map(entry -> withoutReadUrl(entry, readUrl, query)).toList();
+            return entries.stream().map(entry -> withoutReadUrl(entry, patterns)).toList();
         }
         return value;
     }
@@ -629,42 +696,63 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
      */
     private SopParseResult parseAiResponse(String response, String fileUrl) {
         SopParseResult result = new SopParseResult();
-        int queryAt = fileUrl.indexOf('?');
-        boolean temporaryLink = queryAt >= 0 && queryAt + 1 < fileUrl.length();
+        boolean temporaryLink = hasReadQuery(fileUrl);
         result.setContent(temporaryLink ? "" : response);
         result.setSteps(new ArrayList<>());
         result.setMetadata(new HashMap<>());
 
         try {
             // 提取JSON部分
-            String jsonStr = extractJson(response);
+            String jsonStr = response == null ? null : extractJson(response);
+            if (jsonStr == null && temporaryLink) {
+                return createEmptyResult(fileUrl, "无法识别 SOP 文档正文");
+            }
             if (jsonStr != null) {
                 Map<String, Object> parsed = objectMapper.readValue(jsonStr,
                         new TypeReference<Map<String, Object>>() {});
                 if (temporaryLink) {
                     @SuppressWarnings("unchecked")
-                    Map<String, Object> checked = (Map<String, Object>) withoutReadUrl(
-                            parsed, fileUrl, fileUrl.substring(queryAt + 1));
+                    Map<String, Object> checked = (Map<String, Object>) withoutReadUrl(parsed, readLinkPatterns(fileUrl));
                     parsed = checked;
                 }
                 if (parsed.get("content") instanceof String content) {
                     result.setContent(content);
                 }
 
-                if (parsed.containsKey("steps")) {
+                if (parsed.get("steps") != null) {
+                    List<?> parsedSteps = (List<?>) parsed.get("steps");
+                    if (temporaryLink && parsedSteps.stream().anyMatch(step -> !(step instanceof Map))) {
+                        return createEmptyResult(fileUrl, "无法识别 SOP 文档步骤");
+                    }
                     @SuppressWarnings("unchecked")
-                    List<Map<String, Object>> steps = (List<Map<String, Object>>) parsed.get("steps");
+                    List<Map<String, Object>> steps = (List<Map<String, Object>>) parsedSteps;
                     result.setSteps(steps);
                 }
 
-                if (parsed.containsKey("metadata")) {
+                if (parsed.get("metadata") != null) {
                     @SuppressWarnings("unchecked")
                     Map<String, Object> metadata = (Map<String, Object>) parsed.get("metadata");
                     result.setMetadata(metadata);
                 }
+
+                if (temporaryLink) {
+                    if (result.getSteps().isEmpty() && !StringUtils.hasText(result.getContent())) {
+                        return createEmptyResult(fileUrl, "无法识别 SOP 文档正文");
+                    }
+                    Map<String, Object> structured = new LinkedHashMap<>();
+                    structured.put("steps", result.getSteps());
+                    structured.put("metadata", result.getMetadata());
+                    if (StringUtils.hasText(result.getContent())) {
+                        structured.put("content", result.getContent());
+                    }
+                    result.setContent(objectMapper.writeValueAsString(structured));
+                }
             }
         } catch (Exception e) {
             log.warn("AI响应解析失败: {}", e.getClass().getSimpleName());
+            if (temporaryLink) {
+                return createEmptyResult(fileUrl, "无法识别 SOP 文档正文");
+            }
         }
 
         return result;
@@ -761,8 +849,9 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
         result.setSteps(new ArrayList<>());
         result.setMetadata(new HashMap<>());
         result.getMetadata().put("error", error);
-        result.getMetadata().put("fileUrl", fileUrl);
+        result.getMetadata().put("fileUrl", SopDocumentLink.storageReference(fileUrl));
         result.setParseMethod("解析失败");
+        result.failed = true;
         return result;
     }
 
@@ -791,6 +880,7 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
         private List<Map<String, Object>> steps;
         private Map<String, Object> metadata;
         private String parseMethod;  // 解析方法：PDFBox/Vision AI OCR
+        private boolean failed;
 
         public String getContent() { return content; }
         public void setContent(String content) { this.content = content; }

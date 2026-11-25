@@ -1,6 +1,7 @@
 package com.cretas.aims.event;
 
 import com.cretas.aims.security.AuthenticatedActor;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import lombok.Getter;
 import org.springframework.context.ApplicationEvent;
 
@@ -63,6 +64,8 @@ public class SopUploadedEvent extends ApplicationEvent {
      * 原始文件名
      */
     private final String originalFileName;
+    private final boolean synchronousDefaultAnalysis;
+    private final String requestLanguage = RequestLocaleContext.currentLanguage();
 
     /**
      * 构造函数
@@ -86,6 +89,12 @@ public class SopUploadedEvent extends ApplicationEvent {
                             String productTypeId,
                             AuthenticatedActor uploader,
                             String originalFileName) {
+        this(source, factoryId, sopId, fileUrl, fileType, skuCode, productTypeId, uploader, originalFileName, false);
+    }
+
+    public SopUploadedEvent(Object source, String factoryId, String sopId, String fileUrl, String fileType,
+                            String skuCode, String productTypeId, AuthenticatedActor uploader, String originalFileName,
+                            boolean synchronousDefaultAnalysis) {
         super(source);
         this.factoryId = factoryId;
         this.sopId = sopId;
@@ -95,6 +104,7 @@ public class SopUploadedEvent extends ApplicationEvent {
         this.productTypeId = productTypeId;
         this.uploader = uploader;
         this.originalFileName = originalFileName;
+        this.synchronousDefaultAnalysis = synchronousDefaultAnalysis;
     }
 
     /**

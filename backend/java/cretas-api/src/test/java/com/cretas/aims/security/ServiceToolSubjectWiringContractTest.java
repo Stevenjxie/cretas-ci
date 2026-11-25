@@ -127,23 +127,28 @@ class ServiceToolSubjectWiringContractTest {
             assertThat(accepted.getAnalysisResultMap()).containsEntry("success", true);
             assertThat(accepted.getAnalysisResult().getSuccess()).isTrue();
             Thread asyncThread = worker.submit(Thread::currentThread).get(5, TimeUnit.SECONDS);
-            assertThat(executionThreads).containsExactlyInAnyOrder(Thread.currentThread(), asyncThread);
-            assertThat(metadataThreads).containsExactlyInAnyOrder(Thread.currentThread(), asyncThread);
+            assertThat(executionThreads).containsExactly(Thread.currentThread());
+            assertThat(metadataThreads).containsExactly(Thread.currentThread());
             assertThat(asyncThread).isNotSameAs(Thread.currentThread());
+
+            assertThat(upload(controller, FACTORY_ACTOR, false).getAnalysisResult()).isNull();
+            worker.submit(() -> {}).get(5, TimeUnit.SECONDS);
+            assertThat(executionThreads).containsExactly(Thread.currentThread(), asyncThread);
+            assertThat(metadataThreads).containsExactly(Thread.currentThread(), asyncThread);
 
             executionThreads.clear();
             metadataThreads.clear();
             CountDownLatch queued = new CountDownLatch(1);
             worker.submit(() -> queued.await(5, TimeUnit.SECONDS));
             try {
-                assertThat(upload(controller, FACTORY_ACTOR).getAnalysisResult().getSuccess()).isTrue();
+                assertThat(upload(controller, FACTORY_ACTOR, false).getAnalysisResult()).isNull();
                 when(permissions.hasAnyPermission(user, SopAgentOrchestrator.UPLOAD_PERMISSION)).thenReturn(false);
             } finally {
                 queued.countDown();
             }
             worker.submit(() -> {}).get(5, TimeUnit.SECONDS);
-            assertThat(executionThreads).containsExactly(Thread.currentThread());
-            assertThat(metadataThreads).containsExactly(Thread.currentThread());
+            assertThat(executionThreads).isEmpty();
+            assertThat(metadataThreads).isEmpty();
         } finally {
             worker.shutdownNow();
         }
@@ -213,8 +218,12 @@ class ServiceToolSubjectWiringContractTest {
     }
 
     private SopUploadResponse upload(SopController controller, AuthenticatedActor uploader) {
+        return upload(controller, uploader, true);
+    }
+
+    private SopUploadResponse upload(SopController controller, AuthenticatedActor uploader, boolean autoAnalyze) {
         MockMultipartFile file = new MockMultipartFile("file", "test.pdf", "application/pdf", new byte[] {1});
-        return controller.uploadSop(FACTORY, file, "SKU1", null, true, requestFor(uploader))
+        return controller.uploadSop(FACTORY, file, "SKU1", null, autoAnalyze, requestFor(uploader))
                 .getData();
     }
 
