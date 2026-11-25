@@ -23,8 +23,9 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class ListSummaryLocaleContractTest {
+    private final MaterialBatchService materials = mock(MaterialBatchService.class);
     private final ListSummaryServiceImpl service =
-            new ListSummaryServiceImpl(mock(MaterialBatchService.class), mock(DataScopeResolver.class));
+            new ListSummaryServiceImpl(materials, mock(DataScopeResolver.class));
     private final Query query = mock(Query.class);
 
     @BeforeEach
@@ -79,6 +80,25 @@ class ListSummaryLocaleContractTest {
             assertThat(stats.getLast().getLabel()).isEqualTo("完成率（箱）");
             assertThat(stats.getLast().getLocalizedLabel()).isEqualTo(rate);
             assertThat(stats.getLast().getLocalizedUnit()).isEqualTo("%");
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "zh-CN, 全厂低库存",
+            "en-US, Factory-wide low stock",
+            "it-IT, Scorte basse in tutto lo stabilimento"
+    })
+    void inventoryFooterExplicitlyLabelsTheFactoryWideCount(String locale, String label) {
+        when(query.getSingleResult()).thenReturn(new Object[]{0L, BigDecimal.ZERO, BigDecimal.ZERO});
+        when(materials.getLowStockWarnings("TEST")).thenReturn(List.of(java.util.Map.of()));
+        try (var ignored = RequestLocaleContext.bind(locale)) {
+            List<SummaryStat> stats = service.computeSummary("TEST", "inventory", new ListSummaryRequest()).getStats();
+            assertThat(stats).anySatisfy(stat -> {
+                assertThat(stat.getLabel()).isEqualTo("全厂低库存");
+                assertThat(stat.getLocalizedLabel()).isEqualTo(label);
+                assertThat(stat.getValue()).isEqualTo(1L);
+            });
         }
     }
 

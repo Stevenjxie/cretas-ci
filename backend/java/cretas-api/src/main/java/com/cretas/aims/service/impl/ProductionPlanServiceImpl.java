@@ -66,6 +66,7 @@ import com.cretas.aims.service.alerts.InventoryLowStockEventPublisher;
 import com.cretas.aims.service.factory.WarehouseResolver;
 import com.cretas.aims.service.inventory.FgQuantityUnitConverter;
 import com.cretas.aims.service.processentry.ProductionInventoryOwnershipGuard;
+import com.cretas.aims.service.wip.WipInventoryService;
 import com.cretas.aims.service.wip.WipLedgerEntries;
 import com.cretas.aims.utils.ExcelUtil;
 import lombok.RequiredArgsConstructor;
@@ -3144,10 +3145,14 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                     .withHint("当前生产计划不属于该工厂, 无法操作");
         }
 
-        if (plan.isPendingForceInsert()) {
+        if (plan.getStatus() != ProductionPlanStatus.CANCELLED && plan.isPendingForceInsert()) {
             throw new BusinessException(409, "待审批的强制插单无法删除，请用取消")
                     .withCode("FORCE_INSERT_CANCEL_REQUIRED")
                     .withHint("请在「生产计划」列表对这条计划点「取消」，审批和占用的时段会一起释放");
+        }
+        if (plan.getStatus() == ProductionPlanStatus.CANCELLED) {
+            String reason = ErrorMessages.text("productionPlan.deleteCancelled");
+            throw new BusinessException(409, reason).withHint(reason);
         }
 
         // M-PREP-1: 草稿态 (PREPARED) 也允许删除 (丢弃草稿)
@@ -8346,6 +8351,23 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                     .withHintTarget("仓库实收");
         }
 
+        return saveByStockReceiptBridge(plan, raced, inspectByStockReceipt(plan, findActiveInterimSessions(plan)));
+    }
+
+    private record ByStockReceiptFacts(ProductionInterimSettlement latestSession,
+                                       List<FinishedGoodsBatch> finishedGoodsBatches,
+                                       BigDecimal producedQuantity, String quantityUnit, boolean mixedUnits) {}
+
+    private List<ProductionInterimSettlement> findActiveInterimSessions(ProductionPlan plan) {
+        return productionInterimSettlementRepository
+                .findByFactoryIdAndProductionPlanIdAndDeletedAtIsNullOrderBySessionSeqAsc(
+                        plan.getFactoryId(), plan.getId());
+    }
+
+    /** Shared read-only validation for the list, stop and warehouse bridge. */
+    private ByStockReceiptFacts inspectByStockReceipt(ProductionPlan plan, List<ProductionInterimSettlement> sessions) {
+        String factoryId = plan.getFactoryId();
+        String planId = plan.getId();
         List<ProcessSheetRow> rows = processSheetRowRepository.findByFactoryIdAndPlanId(factoryId, planId);
         if (isEmpty(rows) || rows.stream().anyMatch(row -> row == null
                 || row.getInterimSettledAt() == null
@@ -8354,24 +8376,24 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
             throw incompleteByStockSettlementRows();
         }
 
-        List<ProductionInterimSettlement> sessions = productionInterimSettlementRepository
-                .findByFactoryIdAndProductionPlanIdAndDeletedAtIsNullOrderBySessionSeqAsc(factoryId, planId);
         if (isEmpty(sessions)) {
             if (rows.stream().anyMatch(row ->
                     ProcessSheetRow.SUBMISSION_DRAFT.equals(row.getSubmissionStatus()))) {
                 throw incompleteByStockSettlementRows();
             }
-            throw new BusinessException(409, "该存货生产计划没有可核验的小结会话")
+            String reason = ErrorMessages.text("productionPlan.stopNoSession");
+            throw new BusinessException(409, reason)
                     .withCode("BY_STOCK_INTERIM_SETTLEMENT_REQUIRED")
-                    .withHint("系统不会用报工行猜测库存结果；请先完成小结")
+                    .withHint(reason)
                     .withHintTarget("仓库实收");
         }
         for (int i = 0; i < sessions.size(); i++) {
             Integer sessionSeq = sessions.get(i).getSessionSeq();
             if (sessionSeq == null || sessionSeq != i + 1) {
-                throw new BusinessException(409, "存货生产小结会话序号不连续, 不能安全补建仓库确认")
+                String reason = ErrorMessages.text("productionPlan.stopSessionSequence");
+                throw new BusinessException(409, reason)
                         .withCode("BY_STOCK_INTERIM_SETTLEMENT_SEQUENCE_INVALID")
-                        .withHint("请联系管理员核对小结审计记录；系统未改动任何库存")
+                        .withHint(reason)
                         .withHintTarget("仓库实收");
             }
         }
@@ -8390,7 +8412,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         for (ProductionInterimSettlement session : sessions) {
             Map<String, Object> summary = session.getSummary();
             if (summary == null) {
-                throw invalidInterimFinishedGoods("小结摘要缺失");
+                throw invalidInterimFinishedGoods(ErrorMessages.text("productionPlan.stopSummaryMissing"));
             }
             Object numbers = summary.get("finishedGoodsBatchNumbers");
             if (numbers instanceof Collection<?> collection) {
@@ -8399,17 +8421,25 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                         .map(this::trimToNull)
                         .filter(Objects::nonNull)
                         .forEach(batchNumbers::add);
+            } else if (numbers != null) {
+                throw invalidInterimFinishedGoods(ErrorMessages.text("productionPlan.stopBatchListInvalid"));
             }
             BigDecimal sessionFinished = asBigDecimal(summary.get("finishedQuantity"));
             if (sessionFinished == null || sessionFinished.signum() < 0) {
-                throw invalidInterimFinishedGoods("小结成品数量无效");
+                throw invalidInterimFinishedGoods(ErrorMessages.text("productionPlan.stopQuantityInvalid"));
             }
             summarizedFinishedQuantity = summarizedFinishedQuantity.add(sessionFinished);
         }
+        if (batchNumbers.isEmpty() && summarizedFinishedQuantity.signum() == 0) {
+            throw zeroFinishedGoodsStopBlock(factoryId, planId, rows, sessions);
+        }
         if (batchNumbers.isEmpty() || summarizedFinishedQuantity.signum() <= 0) {
-            throw invalidInterimFinishedGoods("小结没有可核验的成品批次或成品数量");
+            throw invalidInterimFinishedGoods(ErrorMessages.text("productionPlan.stopMissingBatches"));
         }
 
+        Map<String, FinishedGoodsBatch> batchesByNumber = finishedGoodsBatchRepository
+                .findByFactoryIdAndBatchNumberIn(factoryId, batchNumbers).stream()
+                .collect(Collectors.toMap(FinishedGoodsBatch::getBatchNumber, batch -> batch));
         List<FinishedGoodsBatch> finishedGoodsBatches = new ArrayList<>();
         BigDecimal producedQuantity = BigDecimal.ZERO;
         String quantityUnit = null;
@@ -8417,9 +8447,11 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         boolean multiTarget = byStockTargetIds(plan).size() > 1;
         boolean mixedUnits = false;
         for (String batchNumber : batchNumbers) {
-            FinishedGoodsBatch finishedGoods = finishedGoodsBatchRepository
-                    .findByFactoryIdAndBatchNumber(factoryId, batchNumber)
-                    .orElseThrow(() -> invalidInterimFinishedGoods("小结记录的成品批次不存在: " + batchNumber));
+            FinishedGoodsBatch finishedGoods = batchesByNumber.get(batchNumber);
+            if (finishedGoods == null) {
+                throw invalidInterimFinishedGoods(ErrorMessages.text(
+                        "productionPlan.stopBatchNotFound", "batch", batchNumber));
+            }
             validateInterimFinishedGoodsIdentity(plan, finishedGoods);
 
             String batchUnit = trimToNull(finishedGoods.getUnit());
@@ -8431,25 +8463,35 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                 // 多成品计划各 SKU 单位本来就可以不同(袋/盒) —— 真值在逐 SKU 产出行上, 抬头不加总。
                 // 单成品计划出现两种单位仍是数据错误。
                 if (!multiTarget) {
-                    throw invalidInterimFinishedGoods("多次小结的成品批次计量单位不一致: "
-                            + quantityUnit + " / " + batchUnit);
+                    throw invalidInterimFinishedGoods(ErrorMessages.text(
+                            "productionPlan.stopMixedUnits", "first", quantityUnit, "second", batchUnit));
                 }
                 mixedUnits = true;
             }
 
             BigDecimal batchProduced = zeroIfNull(finishedGoods.getProducedQuantity());
             if (batchProduced.signum() <= 0) {
-                throw invalidInterimFinishedGoods("小结成品批次数量无效: " + batchNumber);
+                throw invalidInterimFinishedGoods(ErrorMessages.text("productionPlan.stopBatchQuantity", "batch", batchNumber));
             }
             producedQuantity = producedQuantity.add(batchProduced);
             finishedGoodsBatches.add(finishedGoods);
         }
         if (producedQuantity.compareTo(summarizedFinishedQuantity) != 0) {
-            throw invalidInterimFinishedGoods("小结摘要数量与成品批次合计不一致: 摘要="
-                    + summarizedFinishedQuantity + ", 批次合计=" + producedQuantity);
+            throw invalidInterimFinishedGoods(ErrorMessages.text("productionPlan.stopBatchTotal",
+                    "summary", summarizedFinishedQuantity.toPlainString(), "batches", producedQuantity.toPlainString()));
         }
+        return new ByStockReceiptFacts(sessions.getLast(), finishedGoodsBatches, producedQuantity, quantityUnit, mixedUnits);
+    }
 
-        ProductionInterimSettlement latestSession = sessions.get(sessions.size() - 1);
+    private ProductionSettlement saveByStockReceiptBridge(ProductionPlan plan, Optional<ProductionSettlement> raced,
+                                                           ByStockReceiptFacts facts) {
+        String factoryId = plan.getFactoryId();
+        String planId = plan.getId();
+        ProductionInterimSettlement latestSession = facts.latestSession();
+        List<FinishedGoodsBatch> finishedGoodsBatches = facts.finishedGoodsBatches();
+        BigDecimal producedQuantity = facts.producedQuantity();
+        boolean mixedUnits = facts.mixedUnits();
+        String quantityUnit = facts.quantityUnit();
         ProductionSettlement settlement = raced.orElseGet(ProductionSettlement::new);
         if (settlement.getId() == null) {
             settlement.setId(UUID.randomUUID().toString());
@@ -8490,7 +8532,8 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         ProductionSettlement saved = productionSettlementRepository.save(settlement);
         persistByStockSettlementOutputs(factoryId, plan, saved, finishedGoodsBatches);
         log.info("BY_STOCK 结单桥接已对齐小结入库真值: factoryId={}, planId={}, settlementId={}, sessions={}, fgBatches={}, quantity={} {}",
-                factoryId, planId, saved.getId(), sessions.size(), batchNumbers,
+                factoryId, planId, saved.getId(), latestSession.getSessionSeq(),
+                finishedGoodsBatches.stream().map(FinishedGoodsBatch::getBatchNumber).toList(),
                 mixedUnits ? "(混合单位, 见产出行)" : producedQuantity, mixedUnits ? "" : quantityUnit);
         return saved;
     }
@@ -8750,9 +8793,10 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
     }
 
     private BusinessException incompleteByStockSettlementRows() {
-        return new BusinessException(409, "存货生产报工尚未全部正式提交并小结, 不能补建仓库确认")
+        String reason = ErrorMessages.text("productionPlan.stopRowsIncomplete");
+        return new BusinessException(409, reason)
                 .withCode("BY_STOCK_SETTLEMENT_ROWS_INCOMPLETE")
-                .withHint("请核对逐道报工和小结状态；系统不会重放库存动作")
+                .withHint(reason)
                 .withHintTarget("仓库实收");
     }
 
@@ -8761,7 +8805,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         validateInterimFinishedGoodsIdentity(plan, finishedGoods);
         BigDecimal produced = zeroIfNull(finishedGoods.getProducedQuantity());
         if (produced.signum() <= 0 || produced.compareTo(summarizedFinishedQuantity) != 0) {
-            throw invalidInterimFinishedGoods("小结摘要数量与成品批次数量不一致");
+            throw invalidInterimFinishedGoods(ErrorMessages.text("productionPlan.stopBatchMismatch"));
         }
     }
 
@@ -8772,7 +8816,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
 
     private void validateInterimFinishedGoodsIdentity(ProductionPlan plan, FinishedGoodsBatch finishedGoods) {
         if (!plan.getId().equals(finishedGoods.getProductionPlanId())) {
-            throw invalidInterimFinishedGoods("小结成品批次不属于当前生产计划");
+            throw invalidInterimFinishedGoods(ErrorMessages.text("productionPlan.stopBatchWrongPlan"));
         }
         List<String> targetIds = byStockTargetIds(plan);
         // 多成品(联产/原料分流)计划: 每个小结成品批次必须属于计划钉住的终端集合之一。
@@ -8784,10 +8828,10 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                 : Objects.equals(targetIds.isEmpty() ? trimToNull(plan.getProductTypeId()) : targetIds.get(0),
                         actualProductTypeId);
         if (!skuMatches) {
-            throw invalidInterimFinishedGoods("小结成品 SKU 与计划终端 SKU 不一致");
+            throw invalidInterimFinishedGoods(ErrorMessages.text("productionPlan.stopBatchWrongProduct"));
         }
         if (isBlank(finishedGoods.getUnit())) {
-            throw invalidInterimFinishedGoods("小结成品批次缺少计量单位");
+            throw invalidInterimFinishedGoods(ErrorMessages.text("productionPlan.stopBatchUnitMissing"));
         }
         String status = trimToNull(finishedGoods.getStatus());
         if (status == null || !Set.of(
@@ -8798,18 +8842,19 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                 FinishedGoodsBatch.Status.DEFECTIVE,
                 // 缺口 11/13: 待检只管出货, 不管结单记账 —— 它是真实入库的成品, 只是还没放行。
                 FinishedGoodsBatch.Status.PENDING_INSPECTION).contains(status)) {
-            throw invalidInterimFinishedGoods("小结成品批次不是有效的已入库真值: " + status);
+            throw invalidInterimFinishedGoods(ErrorMessages.text("productionPlan.stopBatchStatus",
+                    "status", status == null ? "—" : status));
         }
         InventoryOwnership expectedOwnership = Optional.ofNullable(plan.getOutputOwnership())
                 .orElse(InventoryOwnership.COMPANY_OWNED);
         InventoryOwnership batchOwnership = Optional.ofNullable(finishedGoods.getOwnership())
                 .orElse(InventoryOwnership.COMPANY_OWNED);
         if (!Objects.equals(expectedOwnership, batchOwnership)) {
-            throw invalidInterimFinishedGoods("小结成品批次库存归属与生产计划不一致");
+            throw invalidInterimFinishedGoods(ErrorMessages.text("productionPlan.stopBatchOwnership"));
         }
         if (expectedOwnership == InventoryOwnership.CUSTOMER_OWNED
                 && !Objects.equals(trimToNull(plan.getCustomerId()), trimToNull(finishedGoods.getOwnerCustomerId()))) {
-            throw invalidInterimFinishedGoods("小结成品批次归属客户与生产计划不一致");
+            throw invalidInterimFinishedGoods(ErrorMessages.text("productionPlan.stopBatchOwner"));
         }
     }
 
@@ -8865,10 +8910,82 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
     }
 
     private BusinessException invalidInterimFinishedGoods(String detail) {
-        return new BusinessException(409, "存货生产小结成品真值无法唯一核验: " + detail)
+        String reason = ErrorMessages.text("productionPlan.stopInventoryInvalid", "detail", detail);
+        return new BusinessException(409, reason)
                 .withCode("BY_STOCK_INTERIM_FINISHED_GOODS_INVALID")
-                .withHint("请联系管理员核对小结会话与成品批次；系统未改动任何库存")
+                .withHint(reason)
                 .withHintTarget("仓库实收");
+    }
+
+    private BusinessException zeroFinishedGoodsStopBlock(String factoryId, String planId, List<ProcessSheetRow> rows,
+                                                          List<ProductionInterimSettlement> sessions) {
+        List<ParsedProcessSheetRow> outputs = rows.stream()
+                .map(row -> new ParsedProcessSheetRow(row, parseProcessSheetRowPayload(row, new ArrayList<>())))
+                .toList();
+        if (outputs.stream().anyMatch(output -> output.request() == null)) {
+            return invalidInterimFinishedGoods(ErrorMessages.text("productionPlan.stopOutputUnknown"));
+        }
+        if (outputs.stream().map(ParsedProcessSheetRow::request).anyMatch(request -> request.isFinished()
+                || (!isEmpty(request.getOutputs()) && request.getOutputs().stream()
+                        .filter(Objects::nonNull).anyMatch(ProcessSheetRowRequest.OutputLine::isFinished)))) {
+            return invalidInterimFinishedGoods(ErrorMessages.text("productionPlan.stopFinishedOutputWithoutBatch"));
+        }
+
+        // The reversal summary aggregates known segments and does not pin each input's cost.
+        // An IN ledger entry can explain a missing price but cannot prove that all costs reached the output.
+        Map<String, List<ParsedProcessSheetRow>> outputsByProduct = outputs.stream()
+                .filter(output -> !isBlank(output.request().getProductTypeId()))
+                .collect(Collectors.groupingBy(output -> output.request().getProductTypeId(), LinkedHashMap::new,
+                        Collectors.toList()));
+        for (var entry : outputsByProduct.entrySet()) {
+            if (entry.getValue().size() != 1) {
+                continue; // Multiple report rows can write to the same pool without row IDs on the ledger.
+            }
+            ParsedProcessSheetRow output = entry.getValue().getFirst();
+            String productId = entry.getKey();
+            String anchor = WipInventoryService.clerkSemiAnchor(planId, productId);
+            if (semiFinishedInventoryRepository == null || semiFinishedInventoryTransactionRepository == null
+                    || !hasStopOutputAnchor(output.row(), sessions, anchor)) {
+                continue;
+            }
+            var stock = semiFinishedInventoryRepository
+                    .findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(factoryId, anchor)
+                    .filter(item -> productId.equals(item.getProductTypeId()));
+            if (stock.isEmpty()) {
+                continue;
+            }
+            List<SemiFinishedInventoryTransaction> outputMovements = semiFinishedInventoryTransactionRepository
+                    .findBySemiFinishedIdOrderByCreatedAtAsc(stock.get().getId()).stream()
+                    .filter(txn -> factoryId.equals(txn.getFactoryId()))
+                    .filter(txn -> SemiFinishedInventoryTransaction.TxnType.IN.equals(txn.getTxnType())
+                            || SemiFinishedInventoryTransaction.TxnType.REVERSE.equals(txn.getTxnType()))
+                    .toList();
+            if (outputMovements.size() == 1
+                    && (WipLedgerEntries.CLERK_IN_REF_PREFIX + anchor).equals(outputMovements.getFirst().getSourceRef())
+                    && outputMovements.getFirst().getUnitCostAtTxn() == null) {
+                String process = isBlank(output.request().getProcessName())
+                        ? output.row().getProcessCode() : output.request().getProcessName();
+                String product = productTypeRepository == null ? productId
+                        : productTypeRepository.findById(productId)
+                                .filter(type -> factoryId.equals(type.getFactoryId()))
+                                .map(ProductType::getName).orElse(productId);
+                return invalidInterimFinishedGoods(ErrorMessages.text("productionPlan.stopOutputCostMissing",
+                        "process", process, "product", product, "batch", anchor));
+            }
+        }
+        return invalidInterimFinishedGoods(ErrorMessages.text("productionPlan.stopZeroCostUnverified"));
+    }
+
+    private boolean hasStopOutputAnchor(ProcessSheetRow row, List<ProductionInterimSettlement> sessions, String anchor) {
+        if (ProcessSheetRow.STATUS_SAVED_SFI.equals(row.getRowStatus())) {
+            return anchor.equals(row.getBatchNumber());
+        }
+        return sessions.stream()
+                .filter(session -> Objects.equals(session.getPostedAt(), row.getInterimSettledAt()))
+                .anyMatch(session -> session.getSummary().get("reversalDetail") instanceof Map<?, ?> reversal
+                        && reversal.get("sfiIn") instanceof List<?> receipts
+                        && receipts.stream().anyMatch(receipt -> receipt instanceof Map<?, ?> line
+                                && anchor.equals(line.get("anchor"))));
     }
 
     /**
@@ -10481,24 +10598,37 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
             dto.setCanStop(false);
             dto.setCanRepinAuthority(false);
             dto.setRepinBlockedReason("计划已结束");
-            dto.setStopBlockedReason("计划已结束");
+            dto.setStopBlockedReason(ErrorMessages.text("productionPlan.stopTerminal"));
             dto.setNextAction(status == ProductionPlanStatus.COMPLETED ? "查看生产档案" : "无需操作");
+            dto.setNextActionCode("NO_ACTION");
             return;
         }
 
         boolean hasActivity = hasRealProductionActivity(plan.getFactoryId(), plan.getId());
-        boolean hasUnsettled = hasActivity && (
-                !findUnsettledPlanConsumptions(plan.getFactoryId(), plan.getId()).isEmpty()
-                        || hasUnsettledStockFeedOrOutputRows(plan.getFactoryId(), plan.getId()));
+        int unsettledCount = hasActivity ? findUnsettledPlanConsumptions(plan.getFactoryId(), plan.getId()).size() : 0;
+        boolean unsettledOutput = hasActivity && unsettledCount == 0
+                && hasUnsettledStockFeedOrOutputRows(plan.getFactoryId(), plan.getId());
+        boolean hasUnsettled = unsettledCount > 0 || unsettledOutput;
         boolean safetyStock = plan.getSourceType() == PlanSourceType.SAFETY_STOCK;
-        boolean stoppableStatus =
-                status == ProductionPlanStatus.PENDING || status == ProductionPlanStatus.IN_PROGRESS;
         boolean locked = Boolean.TRUE.equals(plan.getIsLocked());
 
         dto.setHasProductionActivity(hasActivity);
         dto.setHasUnsettledProduction(hasUnsettled);
         dto.setCanCancel(!hasActivity && !locked);
-        dto.setCanStop(stoppableStatus && safetyStock && hasActivity && !hasUnsettled);
+        if (!safetyStock || !isStoppableStatus(status)) {
+            dto.setCanStop(false);
+            dto.setStopBlockedReason(ErrorMessages.text(
+                    safetyStock ? "productionPlan.stopStatus" : "productionPlan.stopStockOnly"));
+        } else {
+            try {
+                requireStockStopFacts(plan, hasActivity, unsettledCount, unsettledOutput);
+                dto.setCanStop(true);
+                dto.setStopBlockedReason(null);
+            } catch (BusinessException blocked) {
+                dto.setCanStop(false);
+                dto.setStopBlockedReason(blocked.getActionHint());
+            }
+        }
 
         // 未开工才允许「更新到当前配方」。判据与 repinPlanToCurrentAuthority 里的三信号同源:
         // hasRealProductionActivity 已经在判「有没有真的动过生产」, 这里复用它而不是另写一套,
@@ -10509,31 +10639,25 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         dto.setCanRepinAuthority(repinBlocked == null);
         dto.setRepinBlockedReason(repinBlocked);
 
-        if (!stoppableStatus) {
-            dto.setStopBlockedReason("仅待执行或进行中的计划支持停产");
-        } else if (!safetyStock) {
-            dto.setStopBlockedReason("仅存货生产计划支持停产");
-        } else if (!hasActivity) {
-            dto.setStopBlockedReason("尚无正式报工或小结，空计划请取消");
-        } else if (hasUnsettled) {
-            dto.setStopBlockedReason("仍有未小结的投料、消耗或产出");
-        } else {
-            dto.setStopBlockedReason(null);
-        }
-
         if (locked && !hasActivity) {
             dto.setNextAction("先解锁，再取消空计划");
+            dto.setNextActionCode("UNLOCK_TO_CANCEL");
         } else if (!hasActivity && (status == ProductionPlanStatus.PREPARED
                 || status == ProductionPlanStatus.PLANNED)) {
             dto.setNextAction("确认后进入未完成，或取消空计划");
+            dto.setNextActionCode("CONFIRM_OR_CANCEL");
         } else if (!hasActivity) {
             dto.setNextAction("逐道录入，或取消空计划");
+            dto.setNextActionCode("REPORT_OR_CANCEL");
         } else if (hasUnsettled) {
             dto.setNextAction("先完成生产小结");
+            dto.setNextActionCode("INTERIM_SETTLE");
         } else if (safetyStock) {
-            dto.setNextAction("可停产并关闭计划");
+            dto.setNextAction(Boolean.TRUE.equals(dto.getCanStop()) ? "可停产并关闭计划" : "查看停产受阻原因");
+            dto.setNextActionCode(Boolean.TRUE.equals(dto.getCanStop()) ? "STOP_PLAN" : "REVIEW_STOP_BLOCK");
         } else {
             dto.setNextAction("核对结单");
+            dto.setNextActionCode("REVIEW_SETTLEMENT");
         }
     }
 
@@ -11029,7 +11153,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
                 .orElseThrow(() -> new ResourceNotFoundException("生产计划", "id", planId));
         requireVisiblePlan(factoryId, plan);
         if (plan.getSourceType() != PlanSourceType.SAFETY_STOCK) {
-            throw new BusinessException(400, "仅存货生产计划可停产");
+            throw new BusinessException(400, ErrorMessages.text("productionPlan.stopStockOnly"));
         }
         // 🔴 (2026-07-06) plan-status 守卫: 缺此守卫时对已 COMPLETED/CANCELLED 等终态计划重复调用本接口,
         //   状态置 COMPLETED 是 no-op, 但下方无条件 plan.setEndTime(now()) 仍会执行 → 覆盖原完工时间戳
@@ -11041,18 +11165,11 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
             log.info("停产幂等命中: factoryId={}, planId={}, endTime={}", factoryId, planId, plan.getEndTime());
             return;
         }
-        if (plan.getStatus() != ProductionPlanStatus.PENDING
-                && plan.getStatus() != ProductionPlanStatus.IN_PROGRESS) {
-            throw new BusinessException(409, "只能停产待处理或进行中的生产计划")
-                    .withHint("当前状态: " + plan.getStatus().getDisplayName() + ", 请刷新生产计划列表查看最新状态");
+        if (!isStoppableStatus(plan.getStatus())) {
+            String reason = ErrorMessages.text("productionPlan.stopStatus");
+            throw new BusinessException(409, reason).withHint(reason);
         }
-        if (!hasRealProductionActivity(factoryId, planId)) {
-            throw new BusinessException(409, "该计划尚无正式报工或小结，不能停产")
-                    .withCode("PLAN_HAS_NO_PRODUCTION_ACTIVITY")
-                    .withHint("空计划请使用「取消计划」；产生正式报工并完成小结后才能停产")
-                    .withSeverity("BLOCKING")
-                    .withHintTarget("取消计划");
-        }
+        boolean hasActivity = hasRealProductionActivity(factoryId, planId);
         // 🔒🔒 (2026-07-04) 幻库存守卫: 停产是纯状态翻转 (→ COMPLETED, 零扣减)。延迟扣减设计下, 报工写的
         //   MaterialConsumption 行恒 interimSettledAt IS NULL, 仅在「小结」时才逐笔扣减 usedQuantity。若计划
         //   尚有未结报工消耗却直接停产 → 状态变 COMPLETED → 小结守卫 (interimSettle 拒绝终态) 从此拦截 →
@@ -11060,41 +11177,67 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         //   loud-block, 导向"先小结再停产"。检测口径与 interimSettle 完全一致 (按 process_sheet_rows.batch_id
         //   ∈ 本计划各道 → material_consumptions.production_batch_id, interim_settled_at IS NULL), 因逐工序
         //   在制道消耗 production_plan_id 故意为 null, 只能靠 batchId 定位。
-        List<MaterialConsumption> unsettled = findUnsettledPlanConsumptions(factoryId, planId);
+        int unsettledCount = hasActivity ? findUnsettledPlanConsumptions(factoryId, planId).size() : 0;
         // 🔴🔒🔒 (2026-07-05) 第二检测面 — SFI/FG 中段起步料流盲区: 上方消耗检测只覆盖写了
         //   MaterialConsumption 且 process_sheet_rows.batch_id 非空的行。但「中段起步」计划纯由外部
         //   常驻半成品(SFI)/成品(FG)投料喂 (row.upstreamSources semiFinished/finishedGoods), 这些投料边
         //   <b>不写</b> MaterialConsumption; 且纯 SFI 中间道 (SAVED_SFI) batchId 为 null 被上方 filter 排除 →
         //   全程零消耗 → 消耗守卫放行 → 停产 COMPLETED → 小结被终态守卫拦死 → 已投 SFI/FG 永不扣减 = 幻库存
         //   (可重复发货/领用)。故并联检测「本计划有未结产出行 或 未结 SFI/FG 投料行」(见 helper), 任一命中即拦。
-        boolean unsettledStockFeed = hasUnsettledStockFeedOrOutputRows(factoryId, planId);
-        if (!unsettled.isEmpty() || unsettledStockFeed) {
-            String detail = !unsettled.isEmpty()
-                    ? ("该计划仍有 " + unsettled.size() + " 笔未结报工消耗")
-                    : "该计划仍有未小结的半成品/成品投料或产出";
-            throw new BusinessException(409, detail + ", 请先小结再停产")
-                    .withCode("STOP_BLOCKED_UNSETTLED_CONSUMPTION")
-                    .withHint("停产不扣料; 若此时停产, 已报工消耗的原料 / 已投入的半成品(SFI)/成品(FG) 将永不扣减 "
-                            + "(幻库存)。请先「小结」结算这些消耗与投料")
-                    .withSeverity("BLOCKING")
-                    .withHintTarget("小结");
-        }
+        boolean unsettledStockFeed = hasActivity && unsettledCount == 0
+                && hasUnsettledStockFeedOrOutputRows(factoryId, planId);
+        ByStockReceiptFacts facts = requireStockStopFacts(plan, hasActivity, unsettledCount, unsettledStockFeed);
         plan.setStatus(ProductionPlanStatus.COMPLETED);
         plan.setEndTime(LocalDateTime.now());
         productionPlanRepository.save(plan);
-        if (productionInterimSettlementRepository == null) {
-            throw new BusinessException(500, "存货生产小结服务未初始化, 无法建立仓库确认桥接")
-                    .withCode("BY_STOCK_SETTLEMENT_BRIDGE_UNAVAILABLE")
-                    .withHintTarget("停产");
-        }
-        List<ProductionInterimSettlement> completedSessions = productionInterimSettlementRepository
-                .findByFactoryIdAndProductionPlanIdAndDeletedAtIsNullOrderBySessionSeqAsc(factoryId, planId);
-        if (!isEmpty(completedSessions)) {
-            // 小结已经完成全部库存动作；停产只额外创建仓库确认所需的元数据，绝不重放小结。
-            bridgeProductionSettlementForWarehouse(factoryId, planId);
+        // 小结已经完成库存动作；同一个计划锁内只补建仓库确认所需的元数据，不重放小结。
+        if (facts != null) {
+            saveByStockReceiptBridge(plan, productionSettlementRepository
+                    .findByFactoryIdAndProductionPlanIdAndDeletedAtIsNull(factoryId, planId), facts);
         }
         log.info("停产 (存货生产纯状态关闭, 无扣料无事件): factoryId={}, planId={}", factoryId, planId);
         // NO completeProduction, NO settleProduction, NO BatchCompletedEvent, NO consumption posting.
+    }
+
+    private static boolean isStoppableStatus(ProductionPlanStatus status) {
+        return status == ProductionPlanStatus.PENDING || status == ProductionPlanStatus.IN_PROGRESS;
+    }
+
+    /** Returns null when the eligible plan has no active interim session to bridge. */
+    private ByStockReceiptFacts requireStockStopFacts(ProductionPlan plan, boolean hasActivity,
+                                                     int unsettledCount, boolean unsettledStockFeed) {
+        if (!hasActivity) {
+            String reason = ErrorMessages.text("productionPlan.stopEmpty");
+            throw new BusinessException(409, reason)
+                    .withCode("PLAN_HAS_NO_PRODUCTION_ACTIVITY").withHint(reason)
+                    .withSeverity("BLOCKING").withHintTarget("取消计划");
+        }
+        if (unsettledCount > 0 || unsettledStockFeed) {
+            String reason = unsettledCount > 0
+                    ? ErrorMessages.text("productionPlan.stopUnpostedConsumption", "count", Integer.toString(unsettledCount))
+                    : ErrorMessages.text("productionPlan.stopUnpostedOutput");
+            throw new BusinessException(409, reason)
+                    .withCode("STOP_BLOCKED_UNSETTLED_CONSUMPTION").withHint(reason)
+                    .withSeverity("BLOCKING").withHintTarget("小结");
+        }
+        if (productionInterimSettlementRepository == null) {
+            throw stockStopBridgeUnavailable();
+        }
+        List<ProductionInterimSettlement> activeSessions = findActiveInterimSessions(plan);
+        if (isEmpty(activeSessions)) {
+            return null;
+        }
+        if (processSheetRowRepository == null || finishedGoodsBatchRepository == null
+                || productionSettlementRepository == null) {
+            throw stockStopBridgeUnavailable();
+        }
+        return inspectByStockReceipt(plan, activeSessions);
+    }
+
+    private BusinessException stockStopBridgeUnavailable() {
+        String reason = ErrorMessages.text("productionPlan.stopUnavailable");
+        return new BusinessException(500, reason)
+                .withCode("BY_STOCK_SETTLEMENT_BRIDGE_UNAVAILABLE").withHint(reason).withHintTarget("停产");
     }
 
     /**

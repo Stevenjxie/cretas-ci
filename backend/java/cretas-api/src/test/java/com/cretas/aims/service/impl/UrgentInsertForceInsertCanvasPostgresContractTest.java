@@ -350,6 +350,24 @@ class UrgentInsertForceInsertCanvasPostgresContractTest {
     }
 
     @Test
+    void deletingAnAlreadyCancelledPendingInsertDoesNotAskForCancellationAgain() {
+        String[] f = pendingForceInsert();
+        tx(() -> {
+            jdbc.update("update production_plans set status = 'CANCELLED' where id = ?", f[0]);
+            return null;
+        });
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> tx(() -> {
+            productionPlans.deleteProductionPlan(factory, f[0]);
+            return null;
+        })).isInstanceOfSatisfying(BusinessException.class, error -> {
+            assertThat(error.getCode()).isEqualTo(409);
+            assertThat(error.getErrorCode()).isNotEqualTo("FORCE_INSERT_CANCEL_REQUIRED");
+            assertThat(error.getMessage()).contains("已取消");
+        });
+        assertThat(planStatus(f[0])).isEqualTo("CANCELLED");
+    }
+
+    @Test
     void deletingPendingInsertRequiresCancellationAndKeepsAllThreeRecords() {
         String[] f = pendingForceInsert();
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> tx(() -> {

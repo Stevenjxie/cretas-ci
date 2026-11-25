@@ -32,8 +32,7 @@ import {
   Close,
   Timer,
   TrendCharts,
-  Histogram,
-  CircleCheck
+  Histogram
 } from '@element-plus/icons-vue';
 
 const router = useRouter();
@@ -430,17 +429,6 @@ function getScoreColor(score?: number) {
       </el-card>
       <el-card class="stat-card" shadow="hover">
         <div class="stat-content">
-          <div class="stat-icon" style="background: linear-gradient(135deg, #67C23A, #85ce61)">
-            <el-icon><CircleCheck /></el-icon>
-          </div>
-          <div class="stat-info">
-            <div class="stat-value">{{ statistics.completedSessions }}</div>
-            <div class="stat-label">已完成</div>
-          </div>
-        </div>
-      </el-card>
-      <el-card class="stat-card" shadow="hover">
-        <div class="stat-content">
           <div class="stat-icon" style="background: linear-gradient(135deg, #E6A23C, #ebb563)">
             <el-icon><TrendCharts /></el-icon>
           </div>
@@ -743,7 +731,7 @@ function getScoreColor(score?: number) {
 
 .statistics-row {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 16px;
 
   @media (max-width: 1200px) {

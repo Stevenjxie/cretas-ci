@@ -84,6 +84,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1927,8 +1928,8 @@ class ProductionPlanSettlementTest {
         when(productionInterimSettlementRepository
                 .findByFactoryIdAndProductionPlanIdAndDeletedAtIsNullOrderBySessionSeqAsc(FACTORY_ID, PLAN_ID))
                 .thenReturn(List.of(interim));
-        when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumber(FACTORY_ID, "FG-P-001-S1-PT-1"))
-                .thenReturn(Optional.of(fg));
+        when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumberIn(
+                FACTORY_ID, Set.of("FG-P-001-S1-PT-1"))).thenReturn(List.of(fg));
         when(productionSettlementRepository.save(any(ProductionSettlement.class))).thenAnswer(inv -> {
             ProductionSettlement saved = inv.getArgument(0);
             stored.set(saved);
@@ -1985,8 +1986,8 @@ class ProductionPlanSettlementTest {
         when(productionInterimSettlementRepository
                 .findByFactoryIdAndProductionPlanIdAndDeletedAtIsNullOrderBySessionSeqAsc(FACTORY_ID, PLAN_ID))
                 .thenReturn(List.of(interim));
-        when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumber(FACTORY_ID, "FG-P-001-S1-PT-1"))
-                .thenReturn(Optional.of(fg));
+        when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumberIn(
+                FACTORY_ID, Set.of("FG-P-001-S1-PT-1"))).thenReturn(List.of(fg));
         when(finishedGoodsBatchRepository.findById("fg-interim-1")).thenReturn(Optional.of(fg));
         when(productionSettlementRepository.save(any(ProductionSettlement.class))).thenAnswer(inv -> {
             ProductionSettlement saved = inv.getArgument(0);

@@ -253,7 +253,6 @@ export interface CreateCalibrationSessionRequest {
  */
 export interface CalibrationStatistics {
   totalSessions: number;
-  completedSessions: number;
   averageScore: number;
   averageImprovement: number;
   lastSessionDate?: string;

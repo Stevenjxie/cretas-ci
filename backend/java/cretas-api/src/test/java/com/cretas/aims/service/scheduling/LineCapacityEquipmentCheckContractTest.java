@@ -63,7 +63,7 @@ class LineCapacityEquipmentCheckContractTest {
         lineRows.add(l);
     }
 
-    private void config(String lineId, String productTypeId, String perHour, CapacityUnit unit) {
+    private ProductionLineCapacityConfig config(String lineId, String productTypeId, String perHour, CapacityUnit unit) {
         ProductionLineCapacityConfig c = new ProductionLineCapacityConfig();
         c.setFactoryId(F);
         c.setProductionLineId(lineId);
@@ -71,6 +71,7 @@ class LineCapacityEquipmentCheckContractTest {
         c.setCapacityPerHour(new BigDecimal(perHour));
         c.setCapacityUnit(unit);
         configRows.add(c);
+        return c;
     }
 
     private ResourceCheckResult capacity(String qty, String unit, String preferredLine) {
@@ -137,6 +138,35 @@ class LineCapacityEquipmentCheckContractTest {
         assertThat(LineCapacityEquipmentCheck.status(r)).isEqualTo("MISSING");
         assertThat(r.getMessage()).startsWith("产能未验证").contains("才生效").contains("2026-11-04 08:00")
                 .contains("晚于本时段开始 2026-11-03 08:00");
+    }
+
+    @Test
+    void futureProductSpecificPieceCapacityNamesItsEffectiveDate() {
+        line("L1", "卤制线", ProductionLine.LineStatus.active);
+        futureConfig("L1", PT, CapacityUnit.PIECE, START.plusDays(1));
+        var result = check.checkProductSpecificPieceCapacity(F, PT, BigDecimal.ONE, "盒", "L1", START, END);
+        assertThat(result.isVerified()).isFalse();
+        assertThat(result.getMessage()).contains("才生效", "2026-11-04 08:00");
+    }
+
+    @Test
+    void latestEffectiveProductCapacityWinsInBothReadOrders() {
+        line("L1", "卤制线", ProductionLine.LineStatus.active);
+        config("L1", PT, "10", CapacityUnit.KG).setEffectiveFrom(START.minusDays(1));
+        config("L1", PT, "40", CapacityUnit.KG).setEffectiveFrom(START);
+        assertThat(capacity("50", "KG", "L1").getAvailableAmount()).isEqualByComparingTo("80");
+        java.util.Collections.reverse(configRows);
+        assertThat(capacity("50", "KG", "L1").getAvailableAmount()).isEqualByComparingTo("80");
+    }
+
+    @Test
+    void equalEffectiveDatesWithConflictingRowsRequireConfigurationReview() {
+        line("L1", "卤制线", ProductionLine.LineStatus.active);
+        config("L1", PT, "10", CapacityUnit.KG).setEffectiveFrom(START);
+        config("L1", PT, "40", CapacityUnit.KG).setEffectiveFrom(START);
+        var result = capacity("50", "KG", "L1");
+        assertThat(result.isVerified()).isFalse();
+        assertThat(result.getMessage()).contains("卤制线", "2026-11-03 08:00", "多条");
     }
 
     @Test

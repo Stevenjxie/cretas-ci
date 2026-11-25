@@ -7,6 +7,7 @@ import { CompatAlert, CompatDatePicker, CompatDescriptions, CompatDescriptionsIt
 import { useCompatMessages } from '@/components/compat/messages';
 const { ElMessage, ElMessageBox } = useCompatMessages();
 import { useT } from '@/i18n-pilot/useT';
+import { requestLanguage } from '@/i18n/network';
 const { t } = useT();
 
 import { ref, computed, onMounted, nextTick, watch } from 'vue';
@@ -1125,9 +1126,13 @@ onMounted(() => {
   void maybeOpenProcessEntryFromQuery();
 });
 
+watch(requestLanguage, () => { void loadData(); });
+
+let planListRequest = 0;
 async function loadData() {
   if (!factoryId.value) return;
 
+  const request = ++planListRequest;
   loading.value = true;
   try {
     const response = await get(`/${factoryId.value}/production-plans`, {
@@ -1138,6 +1143,7 @@ async function loadData() {
         status: searchForm.value.status || undefined
       }
     });
+    if (request !== planListRequest) return;
     if (response.success && response.data) {
       tableData.value = response.data.content || [];
       pagination.value.total = response.data.totalElements || 0;
@@ -1150,7 +1156,7 @@ async function loadData() {
     // Interceptor already shows specific sticky toast for ApiError.
     console.error('加载失败:', error);
   } finally {
-    loading.value = false;
+    if (request === planListRequest) loading.value = false;
   }
 }
 
@@ -4072,6 +4078,17 @@ function needsWarehouseReceipt(row: TableRow): boolean {
   return settlement.postingStatus === 'PENDING_WAREHOUSE_RECEIPT';
 }
 
+const nextActionKeys = new Map([
+  ['UNLOCK_TO_CANCEL', 'production.plans_list.nextAction.unlockToCancel'],
+  ['CONFIRM_OR_CANCEL', 'production.plans_list.nextAction.confirmOrCancel'],
+  ['REPORT_OR_CANCEL', 'production.plans_list.nextAction.reportOrCancel'],
+  ['INTERIM_SETTLE', 'production.plans_list.nextAction.interimSettle'],
+  ['STOP_PLAN', 'production.plans_list.nextAction.stopPlan'],
+  ['REVIEW_STOP_BLOCK', 'production.plans_list.nextAction.reviewStopBlock'],
+  ['REVIEW_SETTLEMENT', 'production.plans_list.nextAction.reviewSettlement'],
+  ['NO_ACTION', 'production.plans_list.nextAction.noAction'],
+]);
+
 function nextStepText(row: TableRow) {
   const status = String(row.status || '').toUpperCase();
   if (status === 'COMPLETED') {
@@ -4085,7 +4102,8 @@ function nextStepText(row: TableRow) {
     if (settlement.postingStatus === 'POSTED') return t('production.plans_list.text_c10cfffc1b17');
     return postingStatusText(settlement.postingStatus);
   }
-  if (row.nextAction) return String(row.nextAction);
+  const key = nextActionKeys.get(String(row.nextActionCode ?? ''));
+  if (key) return t(key);
   if (status === 'IN_PROGRESS') {
     return row.sourceType === 'SAFETY_STOCK'
       ? t('production.plans_list.text_f2b41640d7eb')
@@ -4920,7 +4938,11 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
                   <CompatDropdownItem
                     v-if="hasProductionMoreCommand(row, 'stop-blocked')"
                     disabled
-                  >{{ t('production.plans_list.text_541c34bca691') }}{{ row.stopBlockedReason }}</CompatDropdownItem>
+                  >
+                    <span class="plan-stop-blocked-reason">
+                      {{ t('production.plans_list.stopUnavailable') }} {{ row.stopBlockedReason }}
+                    </span>
+                  </CompatDropdownItem>
                 </CompatDropdownMenu>
               </template>
             </CompatDropdown>
@@ -6992,6 +7014,12 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
 </template>
 
 <style lang="scss" scoped>
+.plan-stop-blocked-reason {
+  display: block;
+  max-inline-size: min(22rem, calc(100vw - 3rem));
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .wide-table :deep(.el-scrollbar__bar.is-horizontal) { opacity: 1; }
 // 缺陷 51: 多成品批次时的「分配工序操作员」选择框。
 .assign-operator-picker-hint {

@@ -377,6 +377,7 @@ public class ProductionPlanDTO {
 
     @Schema(description = "建议执行的下一步")
     private String nextAction;
+    private String nextActionCode;
 
     @Schema(description = "紧急插单确认 / 批准后的排程结果: 插单日期、每个被挤计划的新完成日与交期是否被突破 (仅插单接口返回)")
     private java.util.Map<String, Object> scheduleOutcome;

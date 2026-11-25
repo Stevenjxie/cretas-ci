@@ -30,6 +30,9 @@ import com.cretas.aims.service.discipline.FactoryDisciplinePolicy.PackageUnitCap
 import com.cretas.aims.service.scheduling.LineCapacityEquipmentCheck;
 import com.cretas.aims.service.scheduling.ScheduleLineLocks;
 import com.cretas.aims.service.unit.UnitContractService;
+import com.cretas.aims.service.unit.UnitConversionContext;
+import com.cretas.aims.service.unit.UnitDimension;
+import com.cretas.aims.service.unit.UnitUsageScene;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import lombok.RequiredArgsConstructor;
@@ -640,7 +643,7 @@ public class ShortageRescheduleService {
      * 目标线产能核对。计划单位是 件 / kg / 批 (或与之等价的写法) ⇒ 原样核对; 是包装单位 (袋 / 盒 …) 时按工厂开关:
      * <ul>
      *   <li>NONE (默认) —— 原样交给产能核对, 如实判「产能未验证」, 只能同线顺延 (= 原行为);</li>
-     *   <li>NET_CONTENT —— 计划单位必须与产品单位等价, 产品净含量是质量单位 (kg / g), 折成 kg 后核对 kg 产能;
+     *   <li>NET_CONTENT —— 计划单位必须与产品单位等价, 通过共用单位契约把质量净含量折成 kg 后核对产能;
      *       任何一项缺 / 对不上都判未验证并说清缺什么, ⛔ 不猜;</li>
      *   <li>FACTORY_UNIT —— 只认按同一包装单位配置的产线产能 (单位按单位契约判等价, ⛔ 不比字符串)。</li>
      * </ul>
@@ -679,16 +682,17 @@ public class ShortageRescheduleService {
             return ResourceCheckResult.unverified("CAPACITY", prefix + "计划单位与产品单位「"
                     + (product.getUnit() == null ? "未填" : product.getUnit()) + "」不同, 净含量是按产品单位填的, 无法折算", qty);
         }
-        BigDecimal perUnitKg;
-        if (unitContractService.areEquivalent(factoryId, netUnit, "kg")) {
-            perUnitKg = net;
-        } else if (unitContractService.areEquivalent(factoryId, netUnit, "g")) {
-            perUnitKg = net.movePointLeft(3);
-        } else {
+        var canonical = unitContractService.normalize(factoryId, netUnit);
+        if (!canonical.recognized() || canonical.unit().dimension() != UnitDimension.MASS) {
             return ResourceCheckResult.unverified("CAPACITY", prefix + "净含量单位「" + netUnit
                     + "」不是质量单位, 不能折成 kg 核对产能", qty);
         }
-        BigDecimal kg = qty.multiply(perUnitKg);
+        var converted = unitContractService.convert(qty.multiply(net), new UnitConversionContext(
+                factoryId, pp.getProductTypeId(), canonical.code(), "kg", start, UnitUsageScene.PRODUCTION, null, null));
+        if (!converted.succeeded() || converted.quantity() == null) {
+            return ResourceCheckResult.unverified("CAPACITY", prefix + "净含量无法换算为 kg，请核对单位配置", qty);
+        }
+        BigDecimal kg = converted.quantity();
         ResourceCheckResult r = capacityCheck.checkCapacity(factoryId, pp.getProductTypeId(), kg, "KG", lineId, start, end);
         String msg = "按净含量 " + net.stripTrailingZeros().toPlainString() + " " + netUnit + "/" + planUnit + " 折合 "
                 + kg.stripTrailingZeros().toPlainString() + " kg; " + r.getMessage();

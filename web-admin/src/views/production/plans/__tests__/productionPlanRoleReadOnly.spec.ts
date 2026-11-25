@@ -41,6 +41,23 @@ describe('real mounted production plan page customer wiring', () => {
       directives: { loading: () => {} }, config: { warnHandler: () => {} } } });
   }
   it.each([
+    ['zh-CN', '先解锁，再取消空计划'],
+    ['en-US', 'Unlock the plan, then cancel it'],
+    ['it-IT', 'Sblocca il piano, poi annullalo'],
+  ] as const)('renders the next action in %s using the action code', async (locale, expected) => {
+    await loadLocaleModule('production');
+    setExplicitLocale(locale);
+    const page = mountPage();
+    await flushPromises();
+    const vm = page.vm as unknown as { nextStepText: (row: Record<string, unknown>) => string };
+    expect(vm.nextStepText({
+      status: 'PENDING', nextAction: '旧接口的中文提示', nextActionCode: 'UNLOCK_TO_CANCEL',
+    })).toBe(expected);
+    expect(vm.nextStepText({ status: 'CANCELLED', nextAction: '旧接口的中文提示' }))
+      .not.toContain('旧接口的中文提示');
+    page.unmount();
+  });
+  it.each([
     ['报工数据缺失，人工补录', 0],
     ['外部半成品领用补录', 1],
     ['报工与实际不符，人工核对', 2],

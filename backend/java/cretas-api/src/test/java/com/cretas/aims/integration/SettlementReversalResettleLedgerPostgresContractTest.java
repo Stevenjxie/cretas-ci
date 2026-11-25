@@ -68,6 +68,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -573,6 +574,66 @@ class SettlementReversalResettleLedgerPostgresContractTest {
                 BigDecimal.class, f.semiId())).isEqualByComparingTo("70");
         assertThat(jdbc.queryForObject("select count(*) from production_interim_settlement where production_plan_id = ? "
                 + "and deleted_at is null", Integer.class, f.planId())).as("只剩重报后的这一次小结").isEqualTo(1);
+    }
+
+    @Test
+    void zeroFinishedGoodsStopCannotRaceAnInFlightInterimReversalIntoCompletion() throws Exception {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        String planId = "PLAN-ZERO-" + suffix;
+        tx.executeWithoutResult(state -> {
+            ProductionPlan plan = byStockPlan(planId, ProductionPlanStatus.IN_PROGRESS);
+            ProductionBatch output = batch(plan.getId(), "SFI-" + suffix, "CLERK_WIP");
+            rows.save(row(planId, output, 1, "zero-" + suffix, false, List.of()));
+        });
+        Map<String, Object> summary = interimSettle.interimSettle(F, planId, OPERATOR);
+        assertThat(new BigDecimal(summary.get("finishedQuantity").toString())).isZero();
+        String anchor = com.cretas.aims.service.wip.WipInventoryService.clerkSemiAnchor(planId, "FG-1");
+        var stock = wips.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(F, anchor).orElseThrow();
+        assertThat(stock.getAvailableQuantity()).isEqualByComparingTo("90");
+        String ledgerSql = "select txn_type || ':' || quantity || ':' || coalesce(unit_cost_at_txn::text, '-') "
+                + "from semi_finished_inventory_transactions where semi_finished_id = ? order by id";
+        List<String> before = jdbc.queryForList(ledgerSql, String.class, stock.getId());
+        assertThat(before).hasSize(1);
+
+        var reversed = new java.util.concurrent.CountDownLatch(1);
+        var proceed = new java.util.concurrent.CountDownLatch(1);
+        try (var workers = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var reversal = workers.submit(() -> tx.execute(state -> {
+                Map<String, Object> result = undoInterim.reverseInterimSettle(F, planId, null, OPERATOR);
+                entityManager.flush();
+                reversed.countDown();
+                try {
+                    if (!proceed.await(20, java.util.concurrent.TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("Stop did not finish while the reversal was uncommitted");
+                    }
+                } catch (InterruptedException error) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(error);
+                }
+                return result;
+            }));
+            try {
+                assertThat(reversed.await(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                var stop = workers.submit(() -> assertThatThrownBy(() -> planService.stopProduction(F, planId))
+                        .isInstanceOfSatisfying(BusinessException.class, error -> {
+                            assertThat(error.getCode()).isEqualTo(409);
+                            assertThat(error.getErrorCode()).isEqualTo("BY_STOCK_INTERIM_FINISHED_GOODS_INVALID");
+                        }));
+                stop.get(10, java.util.concurrent.TimeUnit.SECONDS);
+                assertThat(jdbc.queryForList(ledgerSql, String.class, stock.getId())).isEqualTo(before);
+            } finally {
+                proceed.countDown();
+            }
+            assertThat(reversal.get(15, java.util.concurrent.TimeUnit.SECONDS)).isNotEmpty();
+        }
+        assertThat(plans.findById(planId).orElseThrow().getStatus()).isEqualTo(ProductionPlanStatus.IN_PROGRESS);
+        assertThat(interimSessions.findTopByFactoryIdAndProductionPlanIdAndDeletedAtIsNullOrderBySessionSeqDesc(F, planId))
+                .isEmpty();
+        assertThat(jdbc.queryForList(ledgerSql, String.class, stock.getId())).hasSize(2);
+        assertThat(jdbc.queryForObject("select count(*) from production_settlements where production_plan_id = ?",
+                Long.class, planId)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from finished_goods_batches where production_plan_id = ?",
+                Long.class, planId)).isZero();
     }
 
     @ParameterizedTest

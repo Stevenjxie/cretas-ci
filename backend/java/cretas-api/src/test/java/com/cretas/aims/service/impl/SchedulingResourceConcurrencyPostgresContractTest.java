@@ -91,6 +91,44 @@ class SchedulingResourceConcurrencyPostgresContractTest {
         new TransactionTemplate(transactions).executeWithoutResult(status -> action.run());
     }
 
+    @Test
+    void productSpecificCapacityUsesTheSchedulingWindowAndRejectsAnEffectiveTie() {
+        LocalDateTime start = LocalDateTime.of(2026, 11, 23, 8, 0);
+        tx(() -> {
+            capacities.deleteAll(capacities.findByFactoryId(factory));
+            persistCapacity(start.minusDays(1), "20");
+            persistCapacity(start, "40");
+            persistCapacity(start.plusDays(1), "100");
+        });
+        var futureOnly = checks.checkProductSpecificPieceCapacity(factory, product, BigDecimal.ONE, "个",
+                line, start.minusDays(2), start.minusDays(2).plusHours(1));
+        assertThat(futureOnly.isVerified()).isFalse();
+        assertThat(futureOnly.getMessage()).contains("2026-11-22 08:00", "才生效");
+
+        var active = checks.checkProductSpecificPieceCapacity(factory, product, BigDecimal.ONE, "个",
+                line, start, start.plusHours(1));
+        assertThat(active.getAvailableAmount()).isEqualByComparingTo("40");
+
+        tx(() -> persistCapacity(start, "45"));
+        var tie = checks.checkProductSpecificPieceCapacity(factory, product, BigDecimal.ONE, "个",
+                line, start, start.plusHours(1));
+        assertThat(tie.isVerified()).isFalse();
+        assertThat(tie.getMessage()).contains("actual line", "多条", "2026-11-23 08:00");
+    }
+
+    private void persistCapacity(LocalDateTime effectiveFrom, String amount) {
+        var config = new ProductionLineCapacityConfig();
+        config.setFactoryId(factory);
+        config.setProductTypeId(product);
+        config.setProductionLineId(line);
+        config.setCapacityPerHour(new BigDecimal(amount));
+        config.setCapacityUnit(ProductionLineCapacityConfig.CapacityUnit.PIECE);
+        config.setSource(ProductionLineCapacityConfig.Source.FACTORY_CONFIG);
+        config.setActor(new ActorRef(AuthenticatedActorType.FACTORY_USER, actor));
+        config.setEffectiveFrom(effectiveFrom);
+        capacities.save(config);
+    }
+
     @BeforeEach
     void committedFixture() {
         factory = "APS-" + UUID.randomUUID().toString().substring(0, 8);

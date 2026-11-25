@@ -54,8 +54,28 @@ class ProductionPlanServiceImplStopProductionStatusGuardTest {
             }
         }
         ProductionPlanServiceImpl service = (ProductionPlanServiceImpl) ctor.newInstance(args);
-        org.springframework.test.util.ReflectionTestUtils.setField(service,
-                "productionInterimSettlementRepository", mock(ProductionInterimSettlementRepository.class));
+        var sessions = mock(ProductionInterimSettlementRepository.class);
+        when(sessions.findByFactoryIdAndProductionPlanIdAndDeletedAtIsNullOrderBySessionSeqAsc(FACTORY, PLAN_ID))
+                .thenReturn(java.util.List.of(com.cretas.aims.entity.ProductionInterimSettlement.builder()
+                        .id("interim").sessionSeq(1).postedAt(LocalDateTime.now())
+                        .summary(java.util.Map.of("finishedGoodsBatchNumbers", java.util.List.of("FG-1"),
+                                "finishedQuantity", 1)).build()));
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "productionInterimSettlementRepository", sessions);
+        var finishedGoods = mock(com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository.class);
+        var batch = new com.cretas.aims.entity.inventory.FinishedGoodsBatch();
+        batch.setProductionPlanId(PLAN_ID);
+        batch.setProductTypeId("PT-1");
+        batch.setBatchNumber("FG-1");
+        batch.setUnit("kg");
+        batch.setProducedQuantity(BigDecimal.ONE);
+        batch.setStatus(com.cretas.aims.entity.inventory.FinishedGoodsBatch.Status.AVAILABLE);
+        when(finishedGoods.findByFactoryIdAndBatchNumberIn(
+                org.mockito.ArgumentMatchers.eq(FACTORY), org.mockito.ArgumentMatchers.anyCollection()))
+                .thenReturn(java.util.List.of(batch));
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "finishedGoodsBatchRepository", finishedGoods);
+        var settlements = mock(com.cretas.aims.repository.ProductionSettlementRepository.class);
+        when(settlements.save(org.mockito.ArgumentMatchers.any())).thenAnswer(call -> call.getArgument(0));
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "productionSettlementRepository", settlements);
         ProcessSheetRow settledRow = new ProcessSheetRow();
         settledRow.setSubmissionStatus(ProcessSheetRow.SUBMISSION_SUBMITTED);
         settledRow.setInterimSettledAt(LocalDateTime.now().minusMinutes(1));
@@ -79,6 +99,7 @@ class ProductionPlanServiceImplStopProductionStatusGuardTest {
         p.setFactoryId(FACTORY);
         p.setSourceType(PlanSourceType.SAFETY_STOCK);
         p.setStatus(status);
+        p.setProductTypeId("PT-1");
         p.setPlannedQuantity(BigDecimal.ZERO);
         return p;
     }
@@ -148,6 +169,10 @@ class ProductionPlanServiceImplStopProductionStatusGuardTest {
                 .thenAnswer(inv -> inv.getArgument(0));
 
         ProductionPlanServiceImpl svc = newService(planRepo);
+        var sessions = (ProductionInterimSettlementRepository)
+                org.springframework.test.util.ReflectionTestUtils.getField(svc, "productionInterimSettlementRepository");
+        when(sessions.findByFactoryIdAndProductionPlanIdAndDeletedAtIsNullOrderBySessionSeqAsc(FACTORY, PLAN_ID))
+                .thenReturn(java.util.List.of());
 
         Throwable t = catchThrowable(() -> svc.stopProduction(FACTORY, PLAN_ID));
 
@@ -155,6 +180,8 @@ class ProductionPlanServiceImplStopProductionStatusGuardTest {
         assertThat(plan.getStatus()).isEqualTo(ProductionPlanStatus.COMPLETED);
         assertThat(plan.getEndTime()).isNotNull();
         verify(planRepo).save(plan);
+        org.mockito.Mockito.verifyNoInteractions(
+                org.springframework.test.util.ReflectionTestUtils.getField(svc, "productionSettlementRepository"));
     }
 
     @Test

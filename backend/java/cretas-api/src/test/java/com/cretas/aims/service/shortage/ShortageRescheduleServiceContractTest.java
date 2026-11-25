@@ -662,6 +662,19 @@ class ShortageRescheduleServiceContractTest {
     }
 
     @Test
+    void packageModeNetContentUsesTheSharedMassConversionForJin() {
+        discipline.put(com.cretas.aims.service.canvas.ThresholdKeys.PRODUCTION_CAPACITY_PACKAGE_UNIT_MODE, "NET_CONTENT");
+        planInBags();
+        bagProduct(BigDecimal.ONE, "斤");
+
+        Map<String, Object> other = candidate(service.propose("F1", "C1", PLANNER), ShortageRescheduleService.OTHER_LINE);
+
+        assertThat(other.get("applicable")).isEqualTo(true);
+        verify(capacity).checkCapacity(eq("F1"), eq("P1"), argThat(q -> q.compareTo(new BigDecimal("50")) == 0),
+                eq("KG"), eq("L2"), any(), any());
+    }
+
+    @Test
     void packageModeNetContentWithoutNetContentStaysUnverifiedAndSaysWhy() {
         discipline.put(com.cretas.aims.service.canvas.ThresholdKeys.PRODUCTION_CAPACITY_PACKAGE_UNIT_MODE, "NET_CONTENT");
         planInBags();

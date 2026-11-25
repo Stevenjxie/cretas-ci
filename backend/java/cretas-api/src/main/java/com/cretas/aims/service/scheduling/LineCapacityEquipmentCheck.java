@@ -19,7 +19,9 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -28,7 +30,6 @@ import java.util.Set;
 import java.util.function.BiPredicate;
 import java.util.function.Function;
 import java.util.function.Predicate;
-import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
@@ -48,6 +49,11 @@ public class LineCapacityEquipmentCheck {
 
     private static final Set<String> EQUIPMENT_DOWN = Set.of("maintenance", "scrapped");
     private static final Set<String> EQUIPMENT_UP = Set.of("idle", "running");
+    private static final DateTimeFormatter CAPACITY_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+    private static final Comparator<ProductionLineCapacityConfig> CAPACITY_PRIORITY = Comparator
+            .comparing((ProductionLineCapacityConfig config) -> config.getProductTypeId() != null)
+            .thenComparing(ProductionLineCapacityConfig::getEffectiveFrom,
+                    Comparator.nullsFirst(Comparator.naturalOrder()));
 
     private final ProductionLineCapacityConfigRepository capacityConfigs;
     private final ProductEquipmentRequirementRepository equipmentRequirements;
@@ -69,25 +75,6 @@ public class LineCapacityEquipmentCheck {
      * @param preferredLineId 指定了产线就只看这条线
      */
     @Transactional(readOnly = true)
-    /**
-     * 「没配」和「配了但还没生效」是两回事: 产能行的 effective_from 晚于时段开始时按没配处理, 单看「没配产能」会让人误以为
-     * 配置丢了。找到这种行就说清它哪天才生效; 没有就返回 null。
-     */
-    private String notYetEffective(String factoryId, String productTypeId, String preferredLineId,
-                                   CapacityUnit orderUnit, LocalDateTime start) {
-        return capacityConfigs.findByFactoryId(factoryId).stream()
-                .filter(c -> c.getEffectiveFrom() != null && c.getEffectiveFrom().isAfter(start))
-                .filter(c -> c.getProductTypeId() == null || c.getProductTypeId().equals(productTypeId))
-                .filter(c -> preferredLineId == null || preferredLineId.equals(c.getProductionLineId()))
-                .filter(c -> c.getCapacityUnit() == orderUnit)
-                .map(ProductionLineCapacityConfig::getEffectiveFrom)
-                .min(java.util.Comparator.naturalOrder())
-                .map(at -> "已配置的产能要到 " + at.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
-                        + " 才生效, 晚于本时段开始 "
-                        + start.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")))
-                .orElse(null);
-    }
-
     public ResourceCheckResult checkCapacity(String factoryId, String productTypeId, BigDecimal quantity, String unit,
                                              String preferredLineId, LocalDateTime start, LocalDateTime end) {
         if (productTypeId == null || quantity == null) {
@@ -104,17 +91,17 @@ public class LineCapacityEquipmentCheck {
             return ResourceCheckResult.unverified("CAPACITY", msg, quantity);
         }
         return check(factoryId, productTypeId, quantity, preferredLineId, start, end,
-                c -> c.getCapacityUnit() == orderUnit, unitLabel(orderUnit),
-                () -> notYetEffective(factoryId, productTypeId, preferredLineId, orderUnit, start));
+                c -> c.getCapacityUnit() == orderUnit, unitLabel(orderUnit));
     }
 
     /** PIECE on this product's own row is measured in the product's stored unit. */
+    @Transactional(readOnly = true)
     public ResourceCheckResult checkProductSpecificPieceCapacity(
             String factoryId, String productTypeId, BigDecimal quantity, String productUnit,
             String preferredLineId, LocalDateTime start, LocalDateTime end) {
         return check(factoryId, productTypeId, quantity, preferredLineId, start, end,
                 c -> productTypeId.equals(c.getProductTypeId()) && c.getCapacityUnit() == CapacityUnit.PIECE,
-                productUnit, () -> null);
+                productUnit);
     }
 
     /**
@@ -136,40 +123,49 @@ public class LineCapacityEquipmentCheck {
         return check(factoryId, productTypeId, quantity, preferredLineId, start, end,
                 c -> c.getCapacityUnit() == CapacityUnit.PACKAGE && c.getPackageUnit() != null
                         && sameUnit.test(c.getPackageUnit(), unit),
-                unit, () -> null);
+                unit);
     }
 
     private ResourceCheckResult check(String factoryId, String productTypeId, BigDecimal quantity, String preferredLineId,
                                       LocalDateTime start, LocalDateTime end,
-                                      Predicate<ProductionLineCapacityConfig> unitMatches, String orderUnitLabel,
-                                      Supplier<String> notYetEffective) {
+                                      Predicate<ProductionLineCapacityConfig> unitMatches, String orderUnitLabel) {
         BigDecimal hours = BigDecimal.valueOf(Duration.between(start, end).toMinutes())
                 .divide(BigDecimal.valueOf(60), 4, RoundingMode.HALF_UP);
 
         Map<String, ProductionLine> lines = productionLines.findByFactoryIdAndDeletedAtIsNull(factoryId).stream()
                 .collect(Collectors.toMap(ProductionLine::getId, Function.identity()));
 
-        // 每条线取一行: 产品专用行优先于通用行
-        Map<String, ProductionLineCapacityConfig> perLine = new LinkedHashMap<>();
+        // 专用优先于通用，同级取时段开始时最近生效的版本。
+        Map<String, List<ProductionLineCapacityConfig>> perLine = new LinkedHashMap<>();
         for (ProductionLineCapacityConfig c : capacityConfigs.findEffectiveForProduct(factoryId, productTypeId, start)) {
             if (preferredLineId != null && !preferredLineId.equals(c.getProductionLineId())) {
                 continue;
             }
-            perLine.merge(c.getProductionLineId(), c, (a, b) -> a.getProductTypeId() != null ? a : b);
+            perLine.computeIfAbsent(c.getProductionLineId(), key -> new ArrayList<>()).add(c);
         }
 
         List<String> otherUnits = new ArrayList<>();
         List<String> lineDown = new ArrayList<>();
         ProductionLineCapacityConfig best = null;
-        for (ProductionLineCapacityConfig c : perLine.values()) {
-            ProductionLine line = lines.get(c.getProductionLineId());
-            String name = line == null ? c.getProductionLineId() : line.getName();
+        for (var entry : perLine.entrySet()) {
+            ProductionLine line = lines.get(entry.getKey());
+            if (line == null) {
+                continue;
+            }
+            String name = line.getName();
+            List<ProductionLineCapacityConfig> candidates = entry.getValue();
+            candidates.sort(CAPACITY_PRIORITY.reversed());
+            ProductionLineCapacityConfig c = candidates.getFirst();
+            if (candidates.size() > 1 && CAPACITY_PRIORITY.compare(c, candidates.get(1)) == 0
+                    && line.getStatus() == ProductionLine.LineStatus.active) {
+                String effective = c.getEffectiveFrom() == null ? "未填" : c.getEffectiveFrom().format(CAPACITY_TIME);
+                return ResourceCheckResult.unverified("CAPACITY",
+                        "产能未验证: " + name + " 有多条同优先级、同生效时间（" + effective
+                                + "）的产能配置，请在工厂配置中确认并只保留一条。", quantity);
+            }
             if (!unitMatches.test(c)) {
                 otherUnits.add(name + " 配的是 " + label(c) + "/小时");
                 continue;
-            }
-            if (line == null) {
-                continue; // 产线已删除: 配置作废, 不算读数
             }
             if (line.getStatus() != ProductionLine.LineStatus.active) {
                 lineDown.add(name + " (" + line.getStatus() + ")");
@@ -188,9 +184,17 @@ public class LineCapacityEquipmentCheck {
             }
             String scope = preferredLineId == null ? "本厂没有产线" : "指定产线";
             String detail = otherUnits.isEmpty() ? "" : " (" + String.join("; ", otherUnits) + ")";
-            String notYet = notYetEffective.get();
-            if (notYet != null) {
-                detail += " (" + notYet + ")";
+            var future = capacityConfigs.findByFactoryId(factoryId).stream()
+                    .filter(c -> lines.containsKey(c.getProductionLineId()))
+                    .filter(c -> preferredLineId == null || preferredLineId.equals(c.getProductionLineId()))
+                    .filter(c -> c.getProductTypeId() == null || c.getProductTypeId().equals(productTypeId))
+                    .filter(unitMatches)
+                    .map(ProductionLineCapacityConfig::getEffectiveFrom)
+                    .filter(at -> at != null && at.isAfter(start))
+                    .min(Comparator.naturalOrder());
+            if (future.isPresent()) {
+                detail += " (已配置的产能要到 " + future.get().format(CAPACITY_TIME)
+                        + " 才生效, 晚于本时段开始 " + start.format(CAPACITY_TIME) + ")";
             }
             return ResourceCheckResult.unverified("CAPACITY",
                     "产能未验证: " + scope + "配置该产品按" + orderUnitLabel + "计的每小时产能" + detail
