@@ -20,10 +20,6 @@ import java.util.function.BooleanSupplier;
  * 这里<b>只计数、只打日志</b>, ⛔ 不改任何出口的行为; 计数本身出任何错都吞掉。
  *
  * <ul>
- *   <li>{@value #SITE_EXECUTE_PHRASE}: {@code SseStreamingService} 管线的短语直达 (两个入口共用, 意图蒸馏③ PR-3 起; 命中即定意图、不经识别),
- *       出口名 {@code java_phrase_shortcut}</li>
- *   <li>{@value #SITE_RECOGNIZE_EARLY_PHRASE}: {@code AIIntentServiceImpl} 指定两个意图 (QUALITY_CHECK_QUERY /
- *       REPORT_TRENDS) 的早期短语, 出口名 {@code java_early_phrase}</li>
  *   <li>{@value #SITE_RECOGNIZE_PIPELINE}: Python 没给结果 (关闭 / 空 / 异常 / 无调用者) 时的 Java 旧识别管线
  *       (精确 / 短语 / 正则 / 关键词 / 语义 / LLM), 出口名 {@code java_legacy_<MatchMethod>}</li>
  * </ul>
@@ -42,8 +38,6 @@ import java.util.function.BooleanSupplier;
 @Component
 public class LegacyIntentExitMetrics {
 
-    public static final String SITE_EXECUTE_PHRASE = "java_execute_phrase";
-    public static final String SITE_RECOGNIZE_EARLY_PHRASE = "java_recognize_early_phrase";
     public static final String SITE_RECOGNIZE_PIPELINE = "java_recognize_pipeline";
     public static final String ALERT_LOG_PREFIX = "INTENT_LEGACY_EXIT_ALERT";
     static final String HIT_METER = "intent.legacy.exit.hit";
@@ -63,8 +57,6 @@ public class LegacyIntentExitMetrics {
      * <ul>
      *   <li>旧管线回落 5%: Python 决策层开着时它应答住几乎全部请求; 故障类回落 (Python 空 / 异常 / 无调用者)
      *       超过 1/20 就说明决策链在降级, 关键词与正则正在替它定意图。</li>
-     *   <li>两处短语直达 20%: 它们按设计排在决策层前面, 现在没有基线 (11-05 审计「实际占比未知」)。
-     *       超过 1/5 意味着决策层的评测读数已不能代表线上; 先放宽, 拿到第一周读数后再收。</li>
      *   <li>窗口 15 分钟、至少 20 次: 目前没有真实客户, 流量很低, 太小的分母一次失败就是 100%。</li>
      * </ul>
      */
@@ -73,20 +65,16 @@ public class LegacyIntentExitMetrics {
             ObjectProvider<MeterRegistry> registry,
             @Value("${cretas.ai.legacy-exit.alert.window-seconds:900}") long windowSeconds,
             @Value("${cretas.ai.legacy-exit.alert.min-samples:20}") int minSamples,
-            @Value("${cretas.ai.legacy-exit.alert.pipeline-fallback-rate:0.05}") double pipelineRate,
-            @Value("${cretas.ai.legacy-exit.alert.phrase-shortcut-rate:0.20}") double phraseRate) {
-        this(registry.getIfAvailable(), windowSeconds, minSamples, pipelineRate, phraseRate);
+            @Value("${cretas.ai.legacy-exit.alert.pipeline-fallback-rate:0.05}") double pipelineRate) {
+        this(registry.getIfAvailable(), windowSeconds, minSamples, pipelineRate);
     }
 
     public LegacyIntentExitMetrics(MeterRegistry registry, long windowSeconds, int minSamples,
-                                   double pipelineRate, double phraseRate) {
+                                   double pipelineRate) {
         this.registry = registry;
         this.windowMillis = Math.max(1L, windowSeconds) * 1000L;
         this.minSamples = Math.max(1, minSamples);
-        this.thresholds = Map.of(
-                SITE_RECOGNIZE_PIPELINE, pipelineRate,
-                SITE_EXECUTE_PHRASE, phraseRate,
-                SITE_RECOGNIZE_EARLY_PHRASE, phraseRate);
+        this.thresholds = Map.of(SITE_RECOGNIZE_PIPELINE, pipelineRate);
     }
 
     /** 请求到达了判断点, 但没有走旧出口 (决策层 / Python 答了)。 */

@@ -93,11 +93,10 @@ class IntentRetest1124EntryContractTest {
         assertThat(response.getMessage()).contains(name).doesNotContain("食品盒", "请搜索物料编码");
         if ("鲜牛腱".equals(name)) {
             assertThat(response.getMessage()).contains("RM-01", "kg");
-            verifyShortcutSkippedRecognition(h);
         } else {
             assertThat(response.getMessage()).contains("本厂没有找到");
-            assertThat(h.recognitionCalls()).isEqualTo(1);
         }
+        assertThat(h.recognitionCalls()).isEqualTo(1);
         assertThat(h.llmChatCalls()).isZero();
     }
 
@@ -242,13 +241,16 @@ class IntentRetest1124EntryContractTest {
         var tool = new MaterialBatchQueryTool();
         ReflectionTestUtils.setField(tool, "entityResolver",
                 new FactoryEntityResolver(directory, mock(FlywheelMasterDataRepository.class)));
-        register(h, "MATERIAL_BATCH_QUERY", "物料批次查询", tool);
+        var intent = register(h, "MATERIAL_BATCH_QUERY", "物料批次查询", tool);
+        String input = "查一下物料“研发以及试验用-42”的档案";
+        h.recognizerAnswers(IntentMatchResult.builder().userInput(input).bestMatch(intent)
+                .matchMethod(IntentMatchResult.MatchMethod.LLM).confidence(0.99).build());
 
-        var response = h.send(request("查一下物料“研发以及试验用-42”的档案"));
+        var response = h.send(request(input));
 
         assertThat(response.getMessage()).contains("研发以及试验用-42", "TEST-42");
         verify(directory, atLeastOnce()).findMaterialRows(FACTORY);
-        verifyShortcutSkippedRecognition(h);
+        assertThat(h.recognitionCalls()).isEqualTo(1);
     }
 
     @ParameterizedTest
@@ -273,19 +275,8 @@ class IntentRetest1124EntryContractTest {
         assertThat(tool.getAccessMode()).isEqualTo(ToolExecutor.AccessMode.READ);
         assertThat(response.getIntentCode()).isEqualTo("CUSTOMER_SEARCH");
         assertThat(response.getMessage()).contains("海桐", "ARCHIVE-01");
-        if (input.startsWith("查看客户")) {
-            verify(customers, org.mockito.Mockito.times(2)).searchCustomersInActorScope(FACTORY, null);
-            verifyShortcutSkippedRecognition(h);
-        } else {
-            verify(customers).searchCustomersInActorScope(FACTORY, null);
-            assertThat(h.recognitionCalls()).isEqualTo(1);
-        }
-    }
-
-    private static void verifyShortcutSkippedRecognition(StreamTurnCollectorEntryParityContractTest.Harness h)
-            throws Exception {
-        verify(h.recognizer, never()).recognizeIntentWithConfidence(any(), eq(FACTORY), eq(3), any(), any(),
-                any(), any(), any(), any());
+        verify(customers).searchCustomersInActorScope(FACTORY, null);
+        assertThat(h.recognitionCalls()).isEqualTo(1);
     }
 
     @Test
@@ -296,9 +287,12 @@ class IntentRetest1124EntryContractTest {
         var top = mock(SalesRankingRow.class);
         when(top.getProductName()).thenReturn("酱卤牛肉");
         when(rankings.rank(FACTORY, month.atDay(1), month.atEndOfMonth())).thenReturn(List.of(top));
-        register(h, "PRODUCT_PRODUCT_SALES_RANKING", "产品销售排行", new ProductSalesRankingTool(rankings));
+        var intent = register(h, "PRODUCT_PRODUCT_SALES_RANKING", "产品销售排行", new ProductSalesRankingTool(rankings));
+        String input = "本月产品销售排行按销售数量排，不按金额，有哪些？";
+        h.recognizerAnswers(IntentMatchResult.builder().userInput(input).bestMatch(intent)
+                .matchMethod(IntentMatchResult.MatchMethod.LLM).confidence(0.99).build());
 
-        var result = h.send(request("本月产品销售排行按销售数量排，不按金额，有哪些？"));
+        var result = h.send(request(input));
 
         verify(rankings).rank(FACTORY, month.atDay(1), month.atEndOfMonth());
         assertThat(result.getIntentCode()).isEqualTo("PRODUCT_PRODUCT_SALES_RANKING");

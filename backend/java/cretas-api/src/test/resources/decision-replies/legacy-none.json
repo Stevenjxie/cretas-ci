@@ -1,0 +1,39 @@
+{
+  "success": true,
+  "data": {
+    "bestMatch": null,
+    "topCandidates": [],
+    "confidence": 0.0,
+    "matchMethod": "LLM",
+    "matchedKeywords": [],
+    "isStrongSignal": false,
+    "requiresConfirmation": false,
+    "clarificationQuestion": null,
+    "userInput": "HACCP 是什么",
+    "actionType": "UNKNOWN",
+    "questionType": "CONVERSATIONAL",
+    "targetEntity": null,
+    "sessionId": null,
+    "conversationMessage": "这句话我没对上系统里的功能，所以先不做任何操作。可以换个说法，或者说「帮助」看看我能做什么。",
+    "isMultiIntent": null,
+    "additionalIntents": null,
+    "executionStrategy": null,
+    "timingMs": {
+      "decisionLayer": 1,
+      "historyTurns": 0,
+      "registryMs": 0,
+      "rerankMs": 569,
+      "rerankOk": 1,
+      "askTierAggressive": 1,
+      "requestPurposeMs": 602,
+      "decisionMs": 526,
+      "decisionNoneP": 520,
+      "decisionClarifyP": 190,
+      "decisionNone": 1,
+      "totalMs": 1096
+    },
+    "preprocessedQuery": null
+  },
+  "message": "OK",
+  "code": null
+}

@@ -2,7 +2,6 @@ package com.cretas.aims.service.execution;
 
 import com.cretas.aims.ai.client.DashScopeClient;
 import com.cretas.aims.ai.client.F006BossQuestionClient;
-import com.cretas.aims.ai.tool.NegationTwinPolicy;
 import com.cretas.aims.ai.tool.ToolExecutor;
 import com.cretas.aims.ai.tool.ToolRbacEnforcer;
 import com.cretas.aims.ai.tool.ToolRegistry;
@@ -22,9 +21,7 @@ import com.cretas.aims.ai.tool.impl.shipment.ShipmentQueryTool;
 import com.cretas.aims.ai.tool.impl.workdesk.MaterialDisposalRecommendationTool;
 import com.cretas.aims.config.ColloquialMappings;
 import com.cretas.aims.config.DashScopeConfig;
-import com.cretas.aims.config.IntentCompositionConfig;
 import com.cretas.aims.config.IntentKnowledgeBase;
-import com.cretas.aims.config.IntentMatchingConfig;
 import com.cretas.aims.config.TimeNormalizationRules;
 import com.cretas.aims.dto.ai.IntentExecuteRequest;
 import com.cretas.aims.dto.ai.IntentExecuteResponse;
@@ -48,7 +45,6 @@ import com.cretas.aims.entity.enums.SalesOrderStatus;
 import com.cretas.aims.entity.inventory.SalesDeliveryRecord;
 import com.cretas.aims.entity.inventory.SalesOrder;
 import com.cretas.aims.exception.ResourceNotFoundException;
-import com.cretas.aims.repository.IntentMatchRecordRepository;
 import com.cretas.aims.repository.CustomerRepository;
 import com.cretas.aims.repository.ShipmentRecordRepository;
 import com.cretas.aims.repository.MaterialBatchRepository;
@@ -60,32 +56,21 @@ import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.security.PriceFieldResponseAdvice;
 import com.cretas.aims.service.AIIntentService;
-import com.cretas.aims.service.AIIntentDomainDefaultService;
 import com.cretas.aims.service.AnalysisRouterService;
-import com.cretas.aims.service.ComparisonQueryHandler;
 import com.cretas.aims.service.EquipmentAlertsService;
-import com.cretas.aims.service.ExpressionLearningService;
-import com.cretas.aims.service.IntentEmbeddingCacheService;
-import com.cretas.aims.service.KeywordEffectivenessService;
-import com.cretas.aims.service.LlmIntentFallbackClient;
 import com.cretas.aims.service.ReportService;
 import com.cretas.aims.service.ParameterExtractionLearningService;
 import com.cretas.aims.service.MaterialBatchService;
 import com.cretas.aims.service.QualityInspectionService;
 import com.cretas.aims.service.SemanticCacheService;
 import com.cretas.aims.service.ShipmentRecordService;
-import com.cretas.aims.service.SlotExtractor;
 import com.cretas.aims.service.TraceabilityService;
-import com.cretas.aims.service.TwoStageIntentClassifier;
 import com.cretas.aims.service.calibration.CorrectionAgentService;
 import com.cretas.aims.service.calibration.ExternalVerifierService;
 import com.cretas.aims.service.calibration.SelfCorrectionService;
 import com.cretas.aims.service.calibration.ToolCallRedundancyService;
 import com.cretas.aims.service.calibration.ToolResultValidatorService;
-import com.cretas.aims.service.impl.AIIntentServiceImpl;
 import com.cretas.aims.service.impl.QueryPreprocessorServiceImpl;
-import com.cretas.aims.service.intent.IntentConfigManagementService;
-import com.cretas.aims.service.intent.impl.IntentRecognitionPipelineServiceImpl;
 import com.cretas.aims.service.impl.ResultFormatterServiceImpl;
 import com.cretas.aims.service.inventory.PurchaseService;
 import com.cretas.aims.service.inventory.SalesService;
@@ -111,7 +96,6 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -667,7 +651,12 @@ class DateFilterChatEntryContractTest {
         ToolDispatchService traceDispatch = spy(dispatch);
         doReturn(Map.of("date", "9月20日", "customerName", "上海连锁餐饮", "productName", "酱卤牛肉"))
                 .when(traceDispatch).extractParametersWithLLM(eq(TRACE_FACTORY), anyString(), eq(tool), anyMap());
-        var sse = new SseStreamingService(recognizer, mock(SemanticCacheService.class), initializedKnowledge(),
+        when(recognizer.recognizeIntentWithConfidence(eq(sentence), eq(TRACE_FACTORY), eq(3), eq(1L),
+                eq(role), isNull(), eq("READ"), any(), eq(List.of())))
+                .thenReturn(selection(intent));
+        SemanticCacheService cache = mock(SemanticCacheService.class);
+        when(cache.queryCache(TRACE_FACTORY, sentence)).thenReturn(SemanticCacheHit.miss(0L));
+        var sse = new SseStreamingService(recognizer, cache, initializedKnowledge(),
                 mock(AnalysisRouterService.class), mapper.copy().findAndRegisterModules(), registry, traceDispatch,
                 mock(DynamicToolSelectionService.class),
                 mock(DashScopeClient.class), mock(DashScopeConfig.class));
@@ -923,7 +912,7 @@ class DateFilterChatEntryContractTest {
             "本月有没有损耗异常, 2026-11-01, false, true",
             "近 30 天有没有损耗异常, 2026-10-21, false, true"
     })
-    void lossAnomalySseShortcutQueriesAndReportsTheSameWindow(
+    void lossAnomalySseAfterRecognitionQueriesAndReportsTheSameWindow(
             String sentence, String from, boolean widened, boolean timeStated) throws Exception {
         ProductionReportRepository reports = mock(ProductionReportRepository.class);
         when(reports.findYieldReportsForBalance(eq(F), any(), any(), eq(""), any(), any())).thenReturn(List.of(Map.of(
@@ -931,14 +920,12 @@ class DateFilterChatEntryContractTest {
                 "process_name", "熟制杀菌", "input_quantity", BigDecimal.valueOf(100),
                 "output_quantity", BigDecimal.valueOf(80), "input_unit", "kg", "output_unit", "kg")));
         AIIntentService recognizer = configureLossAnomalySse(reports);
-        // 识别层按线上复测提供通用异常意图。短语直达成功时不会使用它。
-        var anomaly = recognitionTool(recognizer, "REPORT_ANOMALY", "report_anomaly");
-        IntentExecuteResponse response = runSse(recognizer, sentence, anomaly);
+        IntentExecuteResponse response = runSse(recognizer, sentence, yieldDecision(recognizer));
 
         assertThat(response.getStatus()).as(response.getMessage()).isEqualTo("SUCCESS");
         assertThat(response.getIntentCode()).as(sentence).isEqualTo("REPORT_BATCH_YIELD_RANK");
-        verify(recognizer, never()).recognizeIntentWithConfidence(
-                anyString(), anyString(), anyInt(), any(), anyString(), any(), any(), any(), any());
+        verify(recognizer).recognizeIntentWithConfidence(
+                eq(sentence), eq(F), eq(3), any(), eq(ROLE), any(), any(), any(), eq(List.of()));
         verify(reports).findYieldReportsForBalance(eq(F), eq(LocalDate.parse(from)), eq(LOSS_TODAY),
                 eq(""), any(), any());
         var result = mapper.valueToTree(response.getResultData());
@@ -971,7 +958,7 @@ class DateFilterChatEntryContractTest {
         when(reports.findYieldReportsForBalance(eq(F), any(), eq(start.minusDays(1)), eq(""), any(), any()))
                 .thenReturn(List.of(Map.of("report_date", start.minusDays(1))));
         AIIntentService recognizer = configureLossAnomalySse(reports);
-        IntentExecuteResponse response = runSse(recognizer, "本周有哪些损耗异常");
+        IntentExecuteResponse response = runSse(recognizer, "本周有哪些损耗异常", yieldDecision(recognizer));
 
         assertThat(response.getStatus()).as(response.getMessage()).isEqualTo("SUCCESS");
         assertThat(response.getIntentCode()).isEqualTo("REPORT_BATCH_YIELD_RANK");
@@ -991,7 +978,7 @@ class DateFilterChatEntryContractTest {
         ProductionReportRepository reports = mock(ProductionReportRepository.class);
         AIIntentService recognizer = configureLossAnomalySse(reports);
 
-        IntentExecuteResponse response = runSse(recognizer, "这周有没有损耗异常");
+        IntentExecuteResponse response = runSse(recognizer, "这周有没有损耗异常", yieldDecision(recognizer));
 
         assertThat(response.getStatus()).as(response.getMessage()).isEqualTo("SUCCESS");
         assertThat(response.getIntentCode()).isEqualTo("REPORT_BATCH_YIELD_RANK");
@@ -1016,16 +1003,16 @@ class DateFilterChatEntryContractTest {
         // 前两条的截止日在今天之前，日期丢失而默认取今天时断言会失败。
         configureSseIntent(recognizer, "REPORT_BATCH_YIELD_RANK",
                 lossAnomalyTool(reports, LocalDate.of(2026, 11, 24)));
-        var anomaly = recognitionTool(recognizer, "REPORT_ANOMALY", "report_anomaly");
+        var selected = yieldDecision(recognizer);
         when(recognizer.recognizeIntentWithConfidence(eq(sentence), eq(F), eq(3), eq(1L), eq(ROLE),
-                isNull(), eq("READ"), any(), eq(List.of()))).thenReturn(anomaly);
+                isNull(), eq("READ"), any(), eq(List.of()))).thenReturn(selected);
         IntentExecuteResponse response = executeSse(recognizer, initializedKnowledge(), sentence, true);
 
         assertThat(response.getStatus()).as(response.getMessage()).isEqualTo("SUCCESS");
         assertThat(response.getIntentCode()).as(sentence).isEqualTo("REPORT_BATCH_YIELD_RANK");
         assertThat(response.getMetadata()).containsEntry("toolName", "report_batch_yield_rank");
-        verify(recognizer, never()).recognizeIntentWithConfidence(
-                anyString(), anyString(), anyInt(), any(), anyString(), any(), any(), any(), any());
+        verify(recognizer).recognizeIntentWithConfidence(
+                eq(sentence), eq(F), eq(3), any(), eq(ROLE), any(), any(), any(), eq(List.of()));
         verify(reports).findYieldReportsForBalance(eq(F), eq(start), eq(end), eq(""), any(), any());
         var result = mapper.valueToTree(response.getResultData());
         var data = result.path("data");
@@ -1055,6 +1042,9 @@ class DateFilterChatEntryContractTest {
         configureSseIntent(recognizer, "REPORT_BATCH_YIELD_RANK",
                 lossAnomalyTool(reports, LocalDate.of(2026, 11, 24)));
 
+        var selected = yieldDecision(recognizer);
+        when(recognizer.recognizeIntentWithConfidence(eq(sentence), eq(F), eq(3), eq(1L), eq(ROLE),
+                isNull(), eq("READ"), any(), eq(List.of()))).thenReturn(selected);
         IntentExecuteResponse response = executeSse(recognizer, initializedKnowledge(), sentence, true);
 
         assertThat(response.getStatus()).as(response.getMessage()).isEqualTo("NEED_CLARIFICATION");
@@ -1112,9 +1102,13 @@ class DateFilterChatEntryContractTest {
         ReflectionTestUtils.setField(alert, "equipmentAlertsService", alerts);
         ReportBatchYieldRankTool yield = lossAnomalyTool(reports);
 
-        IntentKnowledgeBase knowledge = initializedKnowledge();
-        AIIntentService recognizer = ruleRecognizer(knowledge, anomaly, quality, alert, yield);
-        IntentExecuteResponse response = executeSse(recognizer, knowledge, sentence);
+        AIIntentService recognizer = mock(AIIntentService.class);
+        configureSseIntent(recognizer, "REPORT_ANOMALY", anomaly);
+        configureSseIntent(recognizer, "QUALITY_CHECK_QUERY", quality);
+        configureSseIntent(recognizer, "ALERT_LIST", alert);
+        configureSseIntent(recognizer, "REPORT_BATCH_YIELD_RANK", yield);
+        IntentExecuteResponse response = runSse(recognizer, sentence,
+                selection(recognizer.getIntentByCode(F, code).orElseThrow()));
         List<String> executedTools = List.of(anomaly, quality, alert).stream()
                 .filter(tool -> mockingDetails(tool).getInvocations().stream()
                         .anyMatch(invocation -> invocation.getMethod().getName().equals("execute")))
@@ -1138,56 +1132,13 @@ class DateFilterChatEntryContractTest {
         verifyNoInteractions(reports);
     }
 
-    private AIIntentService ruleRecognizer(IntentKnowledgeBase knowledge, ToolExecutor... tools) throws Exception {
-        // 以仓库工厂目录作为共享配置。离线 Java 管线没有模型服务及持久化状态。
-        Map<String, ToolExecutor> toolBindings = new LinkedHashMap<>();
-        for (ToolExecutor tool : tools) {
-            toolBindings.put(tool.getToolName(), tool);
-            when(registry.getExecutor(tool.getToolName())).thenReturn(Optional.of(tool));
-        }
-        Map<String, AIIntentConfig> configs = new LinkedHashMap<>();
-        try (var catalog = getClass().getResourceAsStream("/ai/factory-intent-catalog.json")) {
-            for (var row : mapper.readTree(catalog).path("canonical_intents")) {
-                String toolName = row.path("tool_name").asText();
-                if (toolBindings.containsKey(toolName)) {
-                    String code = row.path("intent_code").asText();
-                    configs.put(code, AIIntentConfig.builder().intentCode(code)
-                            .intentName(row.path("intent_name").asText())
-                            .intentCategory(row.path("intent_category").asText())
-                            .description(row.path("description").asText())
-                            .businessType(row.path("business_type").asText())
-                            .isActive(row.path("is_active").asBoolean()).sensitivityLevel("LOW")
-                            .toolName(toolName).build());
-                }
-            }
-        }
-        IntentConfigManagementService config = mock(IntentConfigManagementService.class);
-        when(config.resolveBusinessDomain(F)).thenReturn("FACTORY");
-        when(config.getAllIntents(F)).thenReturn(List.copyOf(configs.values()));
-        when(config.getIntentByCode(eq(F), anyString()))
-                .thenAnswer(call -> Optional.ofNullable(configs.get(call.getArgument(1))));
-        when(config.getIntentConfigByCode(eq(F), anyString()))
-                .thenAnswer(call -> configs.get(call.getArgument(1)));
-        when(config.hasPermission(anyString(), eq(ROLE))).thenReturn(true);
-        when(config.hasPermission(eq(F), anyString(), eq(ROLE))).thenReturn(true);
+    private static IntentMatchResult selection(AIIntentConfig intent) {
+        return IntentMatchResult.builder().bestMatch(intent).confidence(0.96)
+                .matchMethod(IntentMatchResult.MatchMethod.LLM).build();
+    }
 
-        IntentMatchingConfig matching = new IntentMatchingConfig();
-        matching.getSemanticFirst().setEnabled(false);
-        matching.getAutoLearn().setEnabled(false);
-        matching.getAutoLearn().getSampleCollection().setEnabled(false);
-        WriteGuardService writeGuard = new WriteGuardService();
-        IntentCompositionConfig composition = new IntentCompositionConfig();
-        composition.init();
-        var classifier = new TwoStageIntentClassifier(composition, new SlotExtractor(), new ComparisonQueryHandler(), null);
-        var pipeline = new IntentRecognitionPipelineServiceImpl(
-                null, mock(IntentMatchRecordRepository.class), mapper, mock(LlmIntentFallbackClient.class),
-                null, mock(KeywordEffectivenessService.class), null, null, null, mock(IntentEmbeddingCacheService.class),
-                mock(ExpressionLearningService.class), null, null, mock(AIIntentDomainDefaultService.class),
-                preprocessor, null, null, null, classifier, matching, null, knowledge, null, null,
-                config, new NegationTwinPolicy(writeGuard));
-        ReflectionTestUtils.setField(pipeline, "writeGuardService", writeGuard);
-        ReflectionTestUtils.setField(pipeline, "preprocessEnabled", true);
-        return new AIIntentServiceImpl(pipeline, config, null);
+    private IntentMatchResult yieldDecision(AIIntentService recognizer) {
+        return selection(recognizer.getIntentByCode(F, "REPORT_BATCH_YIELD_RANK").orElseThrow());
     }
 
     @Test
@@ -1195,7 +1146,7 @@ class DateFilterChatEntryContractTest {
         ProductionReportRepository reports = mock(ProductionReportRepository.class);
         AIIntentService recognizer = configureLossAnomalySse(reports);
 
-        IntentExecuteResponse response = runSse(recognizer, "出成率最低的批次");
+        IntentExecuteResponse response = runSse(recognizer, "出成率最低的批次", yieldDecision(recognizer));
 
         assertThat(response.getStatus()).as(response.getMessage()).isEqualTo("SUCCESS");
         assertThat(response.getIntentCode()).isEqualTo("REPORT_BATCH_YIELD_RANK");

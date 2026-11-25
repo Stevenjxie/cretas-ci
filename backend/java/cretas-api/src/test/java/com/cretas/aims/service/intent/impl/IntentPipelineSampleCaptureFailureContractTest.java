@@ -141,7 +141,7 @@ class IntentPipelineSampleCaptureFailureContractTest {
             ReflectionTestUtils.setField(pipeline, "meterRegistry", meters);
         }
 
-        /** Layer 1 精确表达命中 */
+        /** 已学习的精确表达存在，仍不能抢先于识别定案。 */
         Rig exactExpressionHit() {
             doReturn(Optional.of(new ExpressionLearningService.ExpressionMatchResult("E1", INTENT, INPUT, 1.0, "EXACT")))
                     .when(els).matchExactExpression(FACTORY, INPUT);
@@ -186,36 +186,37 @@ class IntentPipelineSampleCaptureFailureContractTest {
     }
 
     @Nested
-    class ExactExpressionPath {
+    class LearnedExpressionDoesNotBypassSampleGuard {
 
         @Test
-        void lookupFailureKeepsTheExactMatchResult() {
-            Rig ok = new Rig(false).exactExpressionHit();
+        void lookupFailureKeepsTheRecognitionResultWhenALearnedExpressionExists() {
+            Rig ok = new Rig(false).parallelScoreHit().exactExpressionHit();
             IntentMatchResult baseline = ok.recognize();
-            // 基线: 精确匹配结果, 且样本真的存了 (这条路径确实走到收样本)
-            assertThat(baseline.getMatchMethod()).isEqualTo(IntentMatchResult.MatchMethod.EXACT);
+            assertThat(baseline.getMatchMethod()).isNotEqualTo(IntentMatchResult.MatchMethod.EXACT);
             assertThat(baseline.getBestMatch().getIntentCode()).isEqualTo(INTENT);
             verify(ok.sampleRepository, times(1)).save(any(TrainingSample.class));
 
-            Rig failing = new Rig(true).exactExpressionHit();
+            Rig failing = new Rig(true).parallelScoreHit().exactExpressionHit();
             IntentMatchResult result = failing.recognize();
             assertSameRecognition(result, baseline);
             verify(failing.els, times(1)).recordSample(eq(FACTORY), eq(INPUT), eq(INTENT),
-                    eq(TrainingSample.MatchMethod.EXACT), anyDouble(), isNull());
+                    eq(TrainingSample.MatchMethod.KEYWORD), anyDouble(), isNull());
+            verify(failing.els, never()).matchExactExpression(FACTORY, INPUT);
             verify(failing.sampleRepository, never()).save(any());
             assertThat(failing.unverifiedCount()).isEqualTo(1.0);
             assertThat(failing.captureFailedCount("exact")).isZero();
         }
 
         @Test
-        void sampleStoreFailureKeepsTheExactMatchResult() {
-            IntentMatchResult baseline = new Rig(false).exactExpressionHit().recognize();
-            Rig failing = new Rig(false).exactExpressionHit();
+        void sampleStoreFailureKeepsTheRecognitionResultWhenALearnedExpressionExists() {
+            IntentMatchResult baseline = new Rig(false).parallelScoreHit().exactExpressionHit().recognize();
+            Rig failing = new Rig(false).parallelScoreHit().exactExpressionHit();
             doThrow(new IllegalStateException("training_samples unavailable"))
                     .when(failing.els).recordSample(any(), any(), any(), any(), anyDouble(), any());
             assertSameRecognition(failing.recognize(), baseline);
-            assertThat(failing.captureFailedCount("exact")).isEqualTo(1.0);
-            assertThat(failing.captureFailedCount("parallel")).isZero();
+            assertThat(failing.captureFailedCount("parallel")).isEqualTo(1.0);
+            assertThat(failing.captureFailedCount("exact")).isZero();
+            verify(failing.els, never()).matchExactExpression(FACTORY, INPUT);
         }
     }
 

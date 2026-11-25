@@ -12,21 +12,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 class IntentRecognitionPipelineStoreReferenceTest {
 
     @Test
-    @DisplayName("store reference follow-up bypasses pre-preprocess phrase shortcut")
-    void storeReferenceFollowUpBypassesPrePreprocessPhraseShortcut() {
-        assertThat(IntentRecognitionPipelineServiceImpl
-                .shouldBypassEarlyPhraseShortcutForStoreReference("那家店的客单价呢")).isTrue();
-        assertThat(IntentRecognitionPipelineServiceImpl
-                .shouldBypassEarlyPhraseShortcutForStoreReference("这家的客单价呢")).isTrue();
-        assertThat(IntentRecognitionPipelineServiceImpl
-                .shouldBypassEarlyPhraseShortcutForStoreReference("那它的毛利率也是第一吗")).isTrue();
-        assertThat(IntentRecognitionPipelineServiceImpl
-                .shouldBypassEarlyPhraseShortcutForStoreReference("客单价")).isFalse();
-        assertThat(IntentRecognitionPipelineServiceImpl
-                .shouldBypassEarlyPhraseShortcutForStoreReference("哪家店业绩最好")).isFalse();
-    }
-
-    @Test
     @DisplayName("store slot is copied into preprocessed references when QPS misses it")
     void storeSlotIsCopiedIntoPreprocessedReferences() {
         ConversationContext context = ConversationContext.builder()

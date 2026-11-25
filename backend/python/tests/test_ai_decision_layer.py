@@ -89,9 +89,11 @@ def _orch(decision, sem=None, legacy_sem=None, cfg=CFG):
     )
 
 
-def _run(orch, query="嗯 签个退", business="FACTORY", history=None):
-    return asyncio.run(orch.match(query=query, factoryId="F006", businessType=business, userId="u", role="operator",
-                                  visible_intents=ROWS, history=history or [], min_confidence=0.7, enable_llm=True))
+def _run(orch, query="嗯 签个退", business="FACTORY", history=None, factory="F006", rows=ROWS, hints=None,
+         require_decision=False):
+    return asyncio.run(orch.match(query=query, factoryId=factory, businessType=business, userId="u", role="operator",
+                                  visible_intents=rows, history=history or [], min_confidence=0.7, enable_llm=True,
+                                  phrase_candidate_codes=hints, require_decision=require_decision))
 
 
 @pytest.fixture(autouse=True)
@@ -105,13 +107,81 @@ def _empty_registry():
 
 def test_registry_hit_answers_without_any_llm_call():
     registry.set_registry(registry.build_snapshot(
-        [{"factory_id": "F006", "business_type": "FACTORY", "normalized_text": "嗯签个退", "intent_code": "CLOCK_OUT"}], []))
+        [{"factory_id": "F006", "business_type": "FACTORY", "normalized_text": "查原料库存",
+          "sample_text": "查原料库存", "intent_code": "MATERIAL_BATCH_QUERY"}], []))
     dec = FakeDecision(["RETURN_ORDER_CREATE"], {"RETURN_ORDER_CREATE": 0.99})
-    res = _run(_orch(dec))
-    assert res.bestMatch.intentCode == "CLOCK_OUT"
+    res = _run(_orch(dec), " 「查原料库存」？ ")
+    assert res.bestMatch.intentCode == "MATERIAL_BATCH_QUERY"
     assert res.matchMethod == MatchMethod.EXACT and res.requiresConfirmation is False
     assert res.timingMs.get("registryHit") == 1
     assert dec.short_calls == 0 and dec.choose_calls == 0
+
+
+def test_registry_normalized_alias_is_only_a_hint():
+    registry.set_registry(registry.build_snapshot(
+        [{"factory_id": "F006", "business_type": "FACTORY", "normalized_text": "查原料库存",
+          "sample_text": "查原料库存", "intent_code": "MATERIAL_BATCH_QUERY"}], []))
+    dec = FakeDecision(["RETURN_ORDER_CREATE"], {"RETURN_ORDER_CREATE": 0.99})
+    res = _run(_orch(dec), "查，原料库存")
+    assert res.bestMatch.intentCode == "RETURN_ORDER_CREATE"
+    assert dec.seen_options == ["MATERIAL_BATCH_QUERY", "RETURN_ORDER_CREATE"]
+
+
+def test_registry_literal_can_be_submitted_for_decision_after_java_scope_check():
+    registry.set_registry(registry.build_snapshot(
+        [{"factory_id": "F006", "business_type": "FACTORY", "normalized_text": "查原料库存",
+          "sample_text": "查原料库存", "intent_code": "MATERIAL_BATCH_QUERY"}], []))
+    dec = FakeDecision(["RETURN_ORDER_CREATE"], {"RETURN_ORDER_CREATE": 0.99})
+    res = _run(_orch(dec), "查原料库存", require_decision=True)
+    assert res.bestMatch.intentCode == "RETURN_ORDER_CREATE"
+    assert dec.seen_options == ["MATERIAL_BATCH_QUERY", "RETURN_ORDER_CREATE"]
+
+
+def test_registry_write_literal_requires_decision():
+    code = "RETURN_ORDER_CREATE"
+    registry.set_registry(registry.build_snapshot(
+        [{"factory_id": "F006", "business_type": "FACTORY", "normalized_text": "创建退货单",
+          "sample_text": "创建退货单", "intent_code": code}], []))
+    rows = [dict(row, sensitivity_level="HIGH") if row["intent_code"] == code else row for row in ROWS]
+    dec = FakeDecision([code], {code: 0.97})
+    res = _run(_orch(dec), "创建退货单！", rows=rows)
+    assert res.bestMatch.intentCode == code
+    assert res.matchMethod == MatchMethod.LLM
+    assert dec.choose_calls == 1
+
+
+def test_contained_phrase_loses_to_model_choice():
+    dec = FakeDecision(["RETURN_ORDER_CREATE"], {"RETURN_ORDER_CREATE": 0.99, "MATERIAL_BATCH_QUERY": 0.01})
+    res = _run(_orch(dec), "查原料库存之后再处理退货", hints=["MATERIAL_BATCH_QUERY"])
+    assert dec.seen_options == ["MATERIAL_BATCH_QUERY", "RETURN_ORDER_CREATE"]
+    assert res.bestMatch.intentCode == "RETURN_ORDER_CREATE"
+
+
+def test_decision_unavailable_keeps_phrase_as_buttons():
+    dec = FakeDecision(["RETURN_ORDER_CREATE"], {})
+    orch = _orch(dec)
+    res = _run(orch, "这周原料库存", hints=["MATERIAL_BATCH_QUERY"])
+    assert dec.choose_calls == 1
+    assert res.bestMatch is None
+    assert res.requiresConfirmation
+    assert res.timingMs["purposeConfirmationOnly"] == 1
+    assert [candidate.intentCode for candidate in res.topCandidates] == ["MATERIAL_BATCH_QUERY"]
+    assert orch.llm_matcher.calls == 0
+
+
+@pytest.mark.parametrize(("factory", "code"), [
+    ("F006", "MATERIAL_BATCH_QUERY"), ("F007", "CLOCK_OUT"), ("F008", None),
+])
+def test_exact_literals_stay_in_their_tenant(factory, code):
+    registry.set_registry(registry.build_snapshot([
+        {"factory_id": tenant, "business_type": "FACTORY", "normalized_text": "查当前记录",
+         "sample_text": "查当前记录", "intent_code": target}
+        for tenant, target in [("F006", "MATERIAL_BATCH_QUERY"), ("F007", "CLOCK_OUT")]
+    ], []))
+    dec = FakeDecision(["RETURN_ORDER_CREATE"], {"RETURN_ORDER_CREATE": 0.99})
+    res = _run(_orch(dec), "查当前记录", factory=factory)
+    assert res.bestMatch.intentCode == (code or "RETURN_ORDER_CREATE")
+    assert dec.choose_calls == (0 if code else 1)
 
 
 def test_registry_is_scoped_by_factory():

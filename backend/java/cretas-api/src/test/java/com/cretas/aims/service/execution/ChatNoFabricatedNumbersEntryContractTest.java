@@ -97,6 +97,7 @@ class ChatNoFabricatedNumbersEntryContractTest {
         String input = "这个月卖得怎么样";
         assertThat(h.knowledgeBase.matchPhrase(input, "FACTORY"))
                 .as("前提 (读数来源: 真实短语表)").contains(SALES_INTENT);
+        h.recognizerAnswers(PythonDecisionResponses.read("sales", input));
 
         IntentExecuteResponse shown = h.send(input);
 
@@ -177,13 +178,13 @@ class ChatNoFabricatedNumbersEntryContractTest {
         Harness h = new Harness(entry);
         String input = "怎么降低成本？";
         assertThat(ChatBusinessFactGuard.isBusinessQuestion(input)).as("前提: 咨询不是业务问法").isFalse();
-        org.mockito.Mockito.doReturn(QuestionType.GENERAL_QUESTION).when(h.knowledgeBase).detectQuestionType(input);
-        h.chatReplies("降低成本可以从优化采购批量、减少损耗入手。您本月成本同比增长 8%，要重点关注。");
+        h.recognizerAnswers(PythonDecisionResponses.read("advice", input));
+        h.chatReplies("降低成本可以从优化采购批量、减少损耗入手。您本月成本同比增长 8%，要重点关注。也可以复核包装流程。");
 
         IntentExecuteResponse shown = h.send(input);
 
         assertThat(h.chatCalls()).as("阳性对照: 闲聊模型被调用").isEqualTo(1);
-        assertThat(shown.getFormattedText()).contains("优化采购批量").contains("先查询真实数据")
+        assertThat(shown.getFormattedText()).contains("优化采购批量", "复核包装流程").contains("先查询真实数据")
                 .doesNotContain("8%", "同比", "出货记录");
         assertThat(h.sentTokens()).noneMatch(t -> t.contains("8%") || t.contains("同比"));
         assertThat(h.guard.count(h.chatSite(), ChatBusinessFactGuard.Decision.BLOCKED)).isEqualTo(1);

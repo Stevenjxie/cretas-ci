@@ -36,6 +36,8 @@ public class PythonIntentMatchRequest {
     private String businessType;
     private List<Map<String, String>> history;
     private Options options;
+    private List<String> phraseCandidateCodes;
+    private Boolean requireDecision;
 
     /**
      * P1 读写分块: Python matcher 目录过滤参数 (P1-P 消费); null=不过滤。

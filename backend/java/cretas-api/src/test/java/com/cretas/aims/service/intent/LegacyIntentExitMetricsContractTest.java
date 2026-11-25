@@ -12,7 +12,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class LegacyIntentExitMetricsContractTest {
 
     private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
-    private final LegacyIntentExitMetrics metrics = new LegacyIntentExitMetrics(registry, 900, 20, 0.05, 0.20);
+    private final LegacyIntentExitMetrics metrics = new LegacyIntentExitMetrics(registry, 900, 20, 0.05);
 
     private double hit(String site, String exit, String rw, String reason) {
         Counter c = registry.find(LegacyIntentExitMetrics.HIT_METER)
@@ -62,19 +62,6 @@ class LegacyIntentExitMetricsContractTest {
     }
 
     @Test
-    void phraseSitesUseTheirOwnThreshold() {
-        String s = LegacyIntentExitMetrics.SITE_EXECUTE_PHRASE;
-        for (int i = 0; i < 16; i++) {
-            metrics.observe(s, false, 10L + i);
-        }
-        for (int i = 0; i < 3; i++) {
-            metrics.observe(s, true, 30L + i);
-        }
-        assertThat(metrics.observe(s, true, 40L)).isFalse(); // 4/20 = 20%, 不超过
-        assertThat(metrics.observe(s, true, 41L)).isTrue();  // 5/21 > 20%
-    }
-
-    @Test
     void rwLabelNeverThrows() {
         assertThat(LegacyIntentExitMetrics.rw(null, () -> true)).isEqualTo("none");
         com.cretas.aims.entity.config.AIIntentConfig cfg = new com.cretas.aims.entity.config.AIIntentConfig();
@@ -86,8 +73,8 @@ class LegacyIntentExitMetricsContractTest {
 
     @Test
     void nullRegistryIsANoOp() {
-        LegacyIntentExitMetrics none = new LegacyIntentExitMetrics((io.micrometer.core.instrument.MeterRegistry) null, 900, 20, 0.05, 0.20);
-        none.recordExit(LegacyIntentExitMetrics.SITE_EXECUTE_PHRASE, "java_phrase_shortcut", "F1", "read", "x");
-        none.recordPass(LegacyIntentExitMetrics.SITE_EXECUTE_PHRASE);
+        LegacyIntentExitMetrics none = new LegacyIntentExitMetrics((io.micrometer.core.instrument.MeterRegistry) null, 900, 20, 0.05);
+        none.recordExit(LegacyIntentExitMetrics.SITE_RECOGNIZE_PIPELINE, "java_legacy_KEYWORD", "F1", "read", "x");
+        none.recordPass(LegacyIntentExitMetrics.SITE_RECOGNIZE_PIPELINE);
     }
 }

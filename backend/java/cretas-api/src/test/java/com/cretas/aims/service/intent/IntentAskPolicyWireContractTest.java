@@ -89,7 +89,6 @@ class IntentAskPolicyWireContractTest {
         IntentRecognitionPipelineService pipeline = mock(IntentRecognitionPipelineService.class);
         when(pipeline.recognizeIntentWithConfidence(anyString(), any(), anyInt(), any(), any(), any()))
                 .thenAnswer(inv -> IntentMatchResult.empty(inv.getArgument(0)));
-        when(pipeline.recognizeExpectedEarlyPhrase(any(), any(), any(), any(), any())).thenReturn(Optional.empty());
         IntentConfigManagementService configService = mock(IntentConfigManagementService.class);
         when(configService.resolveBusinessDomain(anyString())).thenReturn("FACTORY");
         IntentResultCache cache = mock(IntentResultCache.class);

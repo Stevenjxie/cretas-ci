@@ -218,7 +218,7 @@ def test_orchestrator_does_not_narrow_contextual_turns():
 
 def test_exact_phrase_hit_outside_the_detected_domain_still_wins():
     registry.set_registry(registry.build_snapshot(
-        [{"factory_id": "F006", "business_type": "FACTORY", "normalized_text": "考勤看一下",
+        [{"factory_id": "F006", "business_type": "FACTORY", "normalized_text": "考勤看一下", "sample_text": "考勤看一下",
           "intent_code": "CAMERA_SUBSCRIBE"}], []))
     dec = FakeDecision(["CLOCK_IN"], {"CLOCK_IN": 0.95})
     res, _trace = _match(dec, "考勤看一下", VERSION)

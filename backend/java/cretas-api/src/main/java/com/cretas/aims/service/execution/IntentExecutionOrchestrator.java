@@ -1119,37 +1119,31 @@ public class IntentExecutionOrchestrator {
 
     /** (意图码, 参数名) → 绑定工具的参数说明, 恢复/重问时不把字段名说给用户 (两个入口同一个来源)。 */
     /**
-     * 早期即判为通用咨询 / 闲聊的句子 (识别之前) 的路由 —— 唯一实现, 流式管线 (App 与 /execute 同一条) 调它
-     * (意图蒸馏③ PR-3, 原先只有普通入口有; PR-2b C 类 #16):
-     * 分析请求 → 分析流 (复杂度路由: 单代理 / 多代理协作); 食品知识 → FOOD_KNOWLEDGE_QUERY (本厂配了且在用);
-     * RAG 路由 (知识检索 / 联网 / 溯源转意图); 短语表里有本厂配置的意图 → 显式意图路径。
+     * Routes consultation after recognition in the shared stream pipeline (App and /execute).
      *
-     * @return 这一轮的回答; null = 不归这里: 业务问法交给识别, 其余由调用方做闲聊回复 (流式模型)
+     * @return a routed response, or null to let the stream handle the remaining reply
      */
     public IntentExecuteResponse routeEarlyGeneralQuestion(String factoryId, String userInput,
-                                                           QuestionType earlyQuestionType,
+                                                           QuestionType questionType,
                                                            IntentExecuteRequest request,
                                                            Long userId, String userRole) {
-        if (userInput == null || userInput.isBlank()
-                || (earlyQuestionType != QuestionType.GENERAL_QUESTION
-                && earlyQuestionType != QuestionType.CONVERSATIONAL)) {
+        if (userInput == null || userInput.isBlank() || questionType != QuestionType.GENERAL_QUESTION) {
             return null;
         }
 
         // Analysis request check
-        if (earlyQuestionType == QuestionType.GENERAL_QUESTION &&
-            analysisRouterService.isAnalysisRequest(userInput, earlyQuestionType)) {
+        if (analysisRouterService.isAnalysisRequest(userInput, questionType)) {
             return executeAnalysisFlow(factoryId, userInput, request, userId, userRole);
         }
 
         // Food knowledge intercept (本厂配了且在用才接, 否则交给识别 —— 原流式口径, 不回「未找到意图配置」)
-        if (earlyQuestionType == QuestionType.GENERAL_QUESTION && foodKnowledgeIntentActive(factoryId)) {
+        if (foodKnowledgeIntentActive(factoryId)) {
             Optional<String> foodPhraseMatch = knowledgeBase.matchPhrase(userInput);
             if (foodPhraseMatch.isPresent() && "FOOD_KNOWLEDGE_QUERY".equals(foodPhraseMatch.get())) {
                 IntentExecuteRequest foodRequest = IntentExecuteRequest.builder()
                         .userInput(userInput)
                         .intentCode("FOOD_KNOWLEDGE_QUERY")
-                        .mode(request.getMode())
+                        .mode("READ")
                         .previewOnly(request.getPreviewOnly())
                         .build();
                 return executeWithExplicitIntent(factoryId, foodRequest, userId, userRole);
@@ -1158,7 +1152,7 @@ public class IntentExecutionOrchestrator {
                 IntentExecuteRequest foodRequest = IntentExecuteRequest.builder()
                         .userInput(userInput)
                         .intentCode("FOOD_KNOWLEDGE_QUERY")
-                        .mode(request.getMode())
+                        .mode("READ")
                         .previewOnly(request.getPreviewOnly())
                         .build();
                 return executeWithExplicitIntent(factoryId, foodRequest, userId, userRole);
@@ -1166,8 +1160,7 @@ public class IntentExecutionOrchestrator {
         }
 
         // Agentic RAG routing
-        RAGRouteResult ragRouteResult = earlyQuestionType == QuestionType.GENERAL_QUESTION
-                ? agenticRAGRouterService.route(userInput) : null;
+        RAGRouteResult ragRouteResult = agenticRAGRouterService.route(userInput);
         if (ragRouteResult != null && ragRouteResult.getConsultationType() != null) {
             switch (ragRouteResult.getConsultationType()) {
                 case KNOWLEDGE_SEARCH:
@@ -1192,7 +1185,7 @@ public class IntentExecutionOrchestrator {
                                 .userInput(userInput)
                                 .intentCode(ragRouteResult.getSuggestedIntent())
                                 .context(traceabilityContext)
-                                .mode(request.getMode())
+                                .mode("READ")
                                 .previewOnly(request.getPreviewOnly())
                                 .build();
                         return executeWithExplicitIntent(factoryId, traceabilityRequest, userId, userRole);
@@ -1204,52 +1197,6 @@ public class IntentExecutionOrchestrator {
             }
         }
 
-        // Sprint 12 P0 defense-in-depth — any phrase match WITH configured intent should win
-        // over LLM conversational fallback. Without this, the LLM at line ~700 hijacks all
-        // "帮我X / 怎么X / 哪个X" inputs that lack OUT_OF_DOMAIN/CONTEXT_CONTINUE wiring.
-        // (Fix 1 at execute() #0.25 catches most cases; this is the safety net if a request
-        // somehow bypasses the earlier check — e.g. via explicit GENERAL_QUESTION classification
-        // path while phrase shortcut returned null due to factory-scoped intent absence.)
-        // 2026-08-06: 这里曾自己写 factoryId.startsWith("RES_") —— 餐饮判定六处承载点里
-        // 最后一处漏掉 domain 的。MOCK_REST 的 id 无 RES_/REST_ 前缀, 只能靠
-        // factories.type='RESTAURANT' 认出来, 于是它在这条兜底路径上被标成 "FACTORY",
-        // 匹到的是工厂短语表。改用同文件下方那条已有的、给 matchPhrase 专用的解析。
-        String businessDomain = resolvePhraseBusinessDomain(factoryId);
-        Optional<String> conversationalPhraseMatch = knowledgeBase.matchPhrase(userInput, businessDomain);
-        if (conversationalPhraseMatch.isPresent()) {
-            String matchedIntent = conversationalPhraseMatch.get();
-            if ("OUT_OF_DOMAIN".equals(matchedIntent) || "CONTEXT_CONTINUE".equals(matchedIntent)) {
-                IntentExecuteRequest interceptRequest = IntentExecuteRequest.builder()
-                        .userInput(userInput)
-                        .intentCode(matchedIntent)
-                        .sessionId(request.getSessionId())
-                        // P1.5b: 写意图可经此转发 — mode(READ 拦截)与 previewOnly(预览契约)必须随行
-                        .mode(request.getMode())
-                        .previewOnly(request.getPreviewOnly())
-                        .build();
-                return executeWithExplicitIntent(factoryId, interceptRequest, userId, userRole);
-            }
-            // Sprint 12 P0 — any other phrase-matched intent that exists in this factory
-            // should route to executeWithExplicitIntent (NOT fall through to LLM conversational).
-            Optional<AIIntentConfig> existingIntent = aiIntentService.getIntentByCode(factoryId, matchedIntent);
-            if (existingIntent.isPresent()) {
-                log.info("[Sprint12-DefenseInDepth] handleEarlyQuestionTypeDetection phrase route: input='{}', intentCode={}",
-                        userInput, matchedIntent);
-                IntentExecuteRequest phraseRequest = IntentExecuteRequest.builder()
-                        .userInput(userInput)
-                        .intentCode(matchedIntent)
-                        .sessionId(request.getSessionId())
-                        // 卡1 修复: 与上面 interceptRequest 一致 — 写意图可经此转发,
-                        // mode(READ 拦截)与 previewOnly(预览契约)必须随行, 否则 READ
-                        // 模式下写意图会绕过 READ_MODE_WRITE_BLOCKED 拦截。
-                        .mode(request.getMode())
-                        .previewOnly(request.getPreviewOnly())
-                        .build();
-                return executeWithExplicitIntent(factoryId, phraseRequest, userId, userRole);
-            }
-        }
-
-        // 业务问法 (交给识别) 与闲聊 (流式模型回复) 由调用方决定 —— 闲聊回复只有流式那一份
         return null;
     }
 
@@ -1261,30 +1208,6 @@ public class IntentExecutionOrchestrator {
             log.warn("FOOD_KNOWLEDGE_QUERY 配置查询失败, 交给识别: {}", e.getClass().getSimpleName());
             return false;
         }
-    }
-
-    /**
-     * Sprint 11 Round 7 (2026-05-23) — Pre-recognition phrase shortcut.
-     *
-     * <p>Returns a PHRASE_MATCH IntentMatchResult if userInput exactly matches a phrase in
-     * {@link IntentKnowledgeBase}'s phrase mapping (business-domain aware). Returns null
-     * if no phrase match — caller falls through to normal recognition pipeline.
-     *
-     * <p>This is a defense-in-depth safety net at the orchestrator layer. The inner pipeline
-     * also has v33.1-EarlyPhrase (line 443 of IntentRecognitionPipelineServiceImpl) but prod
-     * 2026-05-23 confirmed /execute can bypass it (root cause unclear). This orchestrator-
-     * level check guarantees phrase-mapped intents always win.
-     *
-     * <p>Confidence 0.96 matches the inner EarlyPhrase confidence to avoid behavioral
-     * divergence between /recognize and /execute endpoints.
-     *
-     * @param userInput user's raw input (will be normalized to lowercase + trimmed)
-     * @param factoryId factory ID, used to resolve business domain (RESTAURANT vs FACTORY)
-     * @return phrase-matched IntentMatchResult, or null if no phrase match
-     */
-    private String resolvePhraseBusinessDomain(String factoryId) {
-        String businessDomain = resolveFactoryDomainSafe(factoryId);
-        return businessDomain == null || businessDomain.isBlank() ? "FACTORY" : businessDomain;
     }
 
     private Optional<AIIntentConfig> getIntentByCodeWithPlatformFallback(String factoryId, String intentCode) {

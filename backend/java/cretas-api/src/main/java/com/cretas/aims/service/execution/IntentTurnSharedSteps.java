@@ -53,15 +53,20 @@ public final class IntentTurnSharedSteps {
         if (matchResult == null || matchResult.hasMatch()) {
             return false;
         }
-        if (matchResult.getMatchMethod() == IntentMatchResult.MatchMethod.REJECTED) {
+        if (matchResult.getMatchMethod() == IntentMatchResult.MatchMethod.REJECTED
+                || Boolean.TRUE.equals(matchResult.getRequiresConfirmation())) {
             return false;
         }
         QuestionType type = matchResult.getQuestionType();
         if (type != QuestionType.GENERAL_QUESTION && type != QuestionType.CONVERSATIONAL) {
             return false;
         }
+        boolean decidedConsultation = type == QuestionType.GENERAL_QUESTION
+                && matchResult.getTimingMs() != null
+                && Long.valueOf(1L).equals(matchResult.getTimingMs().get("requestPurposeConsultation"));
         return userInput != null && !userInput.isBlank()
-                && !com.cretas.aims.ai.grounding.ChatBusinessFactGuard.isBusinessQuestion(userInput);
+                && (decidedConsultation
+                    || !com.cretas.aims.ai.grounding.ChatBusinessFactGuard.isBusinessQuestion(userInput));
     }
 
     // ==================== 否定说法 ====================

@@ -1,0 +1,40 @@
+{
+  "success": true,
+  "data": {
+    "bestMatch": null,
+    "topCandidates": [],
+    "confidence": 0.0,
+    "matchMethod": "LLM",
+    "matchedKeywords": [],
+    "isStrongSignal": false,
+    "requiresConfirmation": false,
+    "clarificationQuestion": null,
+    "userInput": "HACCP 是什么",
+    "actionType": "UNKNOWN",
+    "questionType": "GENERAL_QUESTION",
+    "targetEntity": null,
+    "sessionId": null,
+    "conversationMessage": null,
+    "isMultiIntent": null,
+    "additionalIntents": null,
+    "executionStrategy": null,
+    "timingMs": {
+      "decisionLayer": 1,
+      "historyTurns": 0,
+      "rerankMs": 559,
+      "rerankOk": 1,
+      "askTierAggressive": 1,
+      "requestPurposeMs": 766,
+      "decisionMs": 525,
+      "decisionNoneP": 520,
+      "decisionClarifyP": 190,
+      "decisionNone": 1,
+      "totalMs": 1085,
+      "requestPurposeConsultation": 1,
+      "phraseDecisionRouting": 1
+    },
+    "preprocessedQuery": null
+  },
+  "message": "OK",
+  "code": null
+}

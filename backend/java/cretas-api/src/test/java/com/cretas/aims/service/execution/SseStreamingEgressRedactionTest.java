@@ -68,7 +68,13 @@ class SseStreamingEgressRedactionTest {
         ConversationMemoryService memory = mock(ConversationMemoryService.class);
         DashScopeConfig config = mock(DashScopeConfig.class);
         when(config.getFastModel()).thenReturn("cloud-model");
-        service = spy(new SseStreamingService(mock(AIIntentService.class), mock(SemanticCacheService.class), knowledge,
+        AIIntentService intents = mock(AIIntentService.class);
+        SemanticCacheService cache = mock(SemanticCacheService.class);
+        when(cache.queryCache(any(), any())).thenReturn(com.cretas.aims.dto.cache.SemanticCacheHit.miss(0L));
+        when(intents.recognizeIntentWithConfidence(eq(QUESTION), any(), eq(3), any(), any(),
+                any(), any(), any(), org.mockito.ArgumentMatchers.anyList()))
+                .thenReturn(PythonDecisionResponses.read("advice", QUESTION));
+        service = spy(new SseStreamingService(intents, cache, knowledge,
                 mock(AnalysisRouterService.class), mapper, mock(ToolRegistry.class), mock(ToolDispatchService.class),
                 mock(DynamicToolSelectionService.class), cloud, config));
         emitter = mock(SseEmitter.class);
@@ -79,7 +85,6 @@ class SseStreamingEgressRedactionTest {
         when(memory.getOrCreateContext(anyString(), anyLong(), any())).thenAnswer(call ->
                 ConversationContext.builder().factoryId(call.getArgument(0)).userId(call.getArgument(1))
                         .sessionId("s-1").build());
-        when(knowledge.detectQuestionType(QUESTION)).thenReturn(IntentKnowledgeBase.QuestionType.GENERAL_QUESTION);
         when(knowledge.matchPhrase(QUESTION)).thenReturn(Optional.empty());
         when(mini.shouldRoute(any(), any(), any())).thenAnswer(call -> "F006".equals(call.getArgument(0)));
         FactoryAnalysisTestMetadata.bindNamedFactories(service);

@@ -223,8 +223,10 @@ class SupplierComparisonDispatchContractTest {
     void originalManualQueriesReachRealReadToolThroughPublicExecute(String input) {
         SupplierPriceComparisonTool tool = spy(realSupplierTool());
         DispatchFixture dispatch = newDispatch(false, Optional.empty());
+        AIIntentConfig configured = activeSupplierIntent(tool);
         OrchestratorFixture fixture = newOrchestrator(tool, dispatch,
-                IntentPermissionGate.PermissionCheck.allowed(), Optional.empty());
+                IntentPermissionGate.PermissionCheck.allowed(), Optional.of(configured));
+        AIIntentService recognizer = supplierDecision(fixture, configured);
         var request = IntentExecuteRequest.builder().userInput(input).context(new HashMap<>()).build();
         assertThat(request.getIntentCode()).isNull();
         IntentExecuteResponse response;
@@ -236,6 +238,8 @@ class SupplierComparisonDispatchContractTest {
         assertThat(response.getMetadata()).containsEntry("toolName", SupplierComparisonReadIntent.TOOL);
         assertThat(dispatch.records).singleElement().extracting(ToolCallRecord::getExecutionStatus)
                 .isEqualTo(ToolCallRecord.ExecutionStatus.FAILED);
+        verify(recognizer).recognizeIntentWithConfidence(eq(input), eq("F006"), eq(3),
+                any(), any(), any(), any(), any());
     }
 
     @Test
@@ -884,7 +888,9 @@ class SupplierComparisonDispatchContractTest {
         assertActorDenied(explicit, dispatch, tool);
 
         dispatch = newDispatch(false, Optional.empty());
-        fixture = securedOrchestrator(tool, dispatch);
+        AIIntentConfig configured = activeSupplierIntent(tool);
+        fixture = securedOrchestrator(tool, dispatch, Optional.of(configured), true);
+        AIIntentService recognizer = supplierDecision(fixture, configured);
         IntentExecuteRequest natural = IntentExecuteRequest.builder()
                 .userInput("请对比供应商的原料价格")
                 .context(new HashMap<>(Map.of(
@@ -895,6 +901,28 @@ class SupplierComparisonDispatchContractTest {
             naturalResponse = OrdinaryEntryPipeline.execute(fixture.orchestrator, "F006", natural, 42L, "procurement_manager");
         }
         assertActorDenied(naturalResponse, dispatch, tool);
+        verify(recognizer).recognizeIntentWithConfidence(eq(natural.getUserInput()), eq("F006"), eq(3),
+                any(), any(), any(), any(), any());
+    }
+
+    private AIIntentConfig activeSupplierIntent(SupplierPriceComparisonTool tool) {
+        AIIntentConfig intent = intent(tool);
+        intent.setFactoryId("F006");
+        intent.setIsActive(true);
+        intent.setRequiredPermission("procurement:read_write");
+        return intent;
+    }
+
+    private AIIntentService supplierDecision(OrchestratorFixture fixture, AIIntentConfig intent) {
+        AIIntentService recognizer = mock(AIIntentService.class);
+        when(recognizer.recognizeIntentWithConfidence(anyString(), eq("F006"), eq(3),
+                any(), any(), any(), any(), any())).thenAnswer(call ->
+                com.cretas.aims.dto.intent.IntentMatchResult.builder()
+                        .userInput(call.getArgument(0)).bestMatch(intent).confidence(0.99)
+                        .matchMethod(com.cretas.aims.dto.intent.IntentMatchResult.MatchMethod.LLM)
+                        .build());
+        ReflectionTestUtils.setField(fixture.orchestrator, "aiIntentService", recognizer);
+        return recognizer;
     }
 
     @ParameterizedTest

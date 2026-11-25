@@ -46,7 +46,6 @@ import com.cretas.aims.service.ToolRouterService;
 import com.cretas.aims.service.crew.DigitalCrewService;
 import com.cretas.aims.service.impl.IntentExecutorServiceImpl;
 import com.cretas.aims.service.impl.ResultFormatterServiceImpl;
-import com.cretas.aims.service.intent.LegacyIntentExitMetrics;
 import com.cretas.aims.service.intent.flywheel.FlywheelDecisionAnalysis;
 import com.cretas.aims.service.intent.flywheel.IntentFlywheelRecorder;
 import com.cretas.aims.service.intent.flywheel.IntentFlywheelTurnContext;
@@ -54,7 +53,6 @@ import com.cretas.aims.service.skill.impl.SkillExecutorImpl;
 import com.cretas.aims.service.skill.impl.SkillRegistryImpl;
 import com.cretas.aims.service.skill.impl.SkillRouterServiceImpl;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -134,8 +132,8 @@ class DigitalCrewRecognitionFixesEntryContractTest {
         String input = "周五要交 2 吨酱牛肉急单，原料够不够，产线排不排得开？";
         String phraseCode = h.knowledgeBase.matchPhrase(input.toLowerCase().trim(), "FACTORY").orElse(null);
         assertThat(phraseCode).as("前提: 真实短语表会命中这句").isEqualTo("SCHEDULING_RUSH_ORDER_ANALYSIS");
-        h.intent(phraseCode, phraseCode, phraseCode.toLowerCase(), ToolExecutor.AccessMode.READ);
-        h.recognizerAnswers(answer(input, h.readIntent));
+        var rush = h.intent(phraseCode, phraseCode, phraseCode.toLowerCase(), ToolExecutor.AccessMode.READ);
+        h.recognizerAnswers(answer(input, rush));
 
         Run run = ask(h, "planner", input);
 
@@ -144,18 +142,20 @@ class DigitalCrewRecognitionFixesEntryContractTest {
     }
 
     @Test
-    @DisplayName("阳性对照: 无条件的简单短语 (「库存查询」) 仍走短语快捷, 且飞轮记下意图码与来源 PHRASE_SHORTCUT")
-    void unconditionedPhraseStillShortcutsAndTheFlywheelRecordsItsIntent() throws Exception {
+    @DisplayName("库存查询经识别，飞轮记录意图码")
+    void plainPhraseUsesRecognitionAndFlywheelRecordsItsIntent() throws Exception {
         StreamTurnCollectorEntryParityContractTest.Harness h = harness();
         String input = "库存查询";
 
+        var inventory = h.intent("REPORT_INVENTORY", "库存报表", "report_inventory", ToolExecutor.AccessMode.READ);
+        h.recognizerAnswers(answer(input, inventory));
         Run run = ask(h, "keeper", input);
 
-        assertThat(h.recognitionCalls()).as("短语直达, 不经识别").isZero();
+        assertThat(h.recognitionCalls()).isEqualTo(1);
         assertThat(h.executedIntents).containsExactly("REPORT_INVENTORY");
         assertThat(run.turns).as("飞轮这一轮被记了").hasSize(1);
         FlywheelDecisionAnalysis.Decision d = FlywheelDecisionAnalysis.analyse(run.turns.get(0), null);
-        assertThat(d.source()).isEqualTo("PHRASE_SHORTCUT");
+        assertThat(d.source()).isEqualTo("RULE");
         assertThat(d.intentCode()).as("改前为空").isEqualTo("REPORT_INVENTORY");
     }
 
@@ -165,7 +165,8 @@ class DigitalCrewRecognitionFixesEntryContractTest {
         StreamTurnCollectorEntryParityContractTest.Harness h = harness();
         String input = "上个月毛利率多少？";
         String phraseCode = h.knowledgeBase.matchPhrase(input.toLowerCase().trim(), "FACTORY").orElseThrow();
-        h.intent(phraseCode, phraseCode, phraseCode.toLowerCase(), ToolExecutor.AccessMode.READ);
+        var report = h.intent(phraseCode, phraseCode, phraseCode.toLowerCase(), ToolExecutor.AccessMode.READ);
+        h.recognizerAnswers(answer(input, report));
         List<String> inputsSeenByTool = new ArrayList<>();
         org.mockito.Mockito.doAnswer(inv -> {
             com.cretas.aims.dto.ai.IntentExecuteRequest r = inv.getArgument(2);
@@ -178,7 +179,7 @@ class DigitalCrewRecognitionFixesEntryContractTest {
 
         ask(h, "accountant", input);
 
-        assertThat(h.recognitionCalls()).isZero();
+        assertThat(h.recognitionCalls()).isEqualTo(1);
         assertThat(h.executedIntents).containsExactly(phraseCode);
         assertThat(inputsSeenByTool).as("工具拿到的是带「上个月」的原话").containsExactly(input);
     }
@@ -191,11 +192,12 @@ class DigitalCrewRecognitionFixesEntryContractTest {
         java.util.Map.Entry<String, String> hit = h.knowledgeBase.matchPhraseHit(input, "FACTORY").orElse(null);
         assertThat(hit).as("前提: 真实短语表命中这句").isNotNull();
         assertThat(hit.getKey()).as("前提: 命中的就是这条时间词开头的短语本身").isEqualTo(input);
-        h.intent(hit.getValue(), hit.getValue(), hit.getValue().toLowerCase(), ToolExecutor.AccessMode.READ);
+        var report = h.intent(hit.getValue(), hit.getValue(), hit.getValue().toLowerCase(), ToolExecutor.AccessMode.READ);
+        h.recognizerAnswers(answer(input, report));
 
         ask(h, "accountant", input);
 
-        assertThat(h.recognitionCalls()).as("短语直达, 不经决策层").isZero();
+        assertThat(h.recognitionCalls()).isEqualTo(1);
         assertThat(h.executedIntents).containsExactly(hit.getValue());
     }
 
@@ -222,8 +224,8 @@ class DigitalCrewRecognitionFixesEntryContractTest {
     // ------------------------------------------------------------------ 11-19: 「X 成本怎么构成」不进闲聊
 
     @ParameterizedTest(name = "「{0}」")
-    @CsvSource(delimiter = '|', value = {"酱卤牛肉成本怎么构成|0", "酱卤牛肉的成本构成|1", "酱卤牛肉成本是怎么算的|0",
-            "演示·酱卤牛肉250g 的成本是怎么构成的？|0"})
+    @CsvSource(delimiter = '|', value = {"酱卤牛肉成本怎么构成|1", "酱卤牛肉的成本构成|1", "酱卤牛肉成本是怎么算的|1",
+            "演示·酱卤牛肉250g 的成本是怎么构成的？|1"})
     @DisplayName("成本构成问法 → 执行成本查询, 不进闲聊兜底 (改前答「需要先查一下真实数据…」)")
     void costCompositionQuestionGoesToRecognitionNotChat(String input, int expectedRecognitionCalls) throws Exception {
         StreamTurnCollectorEntryParityContractTest.Harness h = harness();
@@ -250,30 +252,32 @@ class DigitalCrewRecognitionFixesEntryContractTest {
         String input = "酱卤牛肉成本怎么降低";
         org.mockito.Mockito.doReturn(QuestionType.GENERAL_QUESTION).when(h.knowledgeBase).detectQuestionType(input);
         h.chatReplies("可以从原料采购和出成率入手。");
+        h.recognizerAnswers(PythonDecisionResponses.read("advice", input));
 
         ask(h, "accountant", input);
 
         assertThat(h.llmChatCalls()).as("咨询句照旧进闲聊").isEqualTo(1);
-        assertThat(h.recognitionCalls()).isZero();
+        assertThat(h.recognitionCalls()).isEqualTo(1);
     }
 
     @Test
     @DisplayName("成本构成短语和带产品名的完整问句均直达成本查询")
     void barePhraseAndNamedCompositionShortcut() throws Exception {
         StreamTurnCollectorEntryParityContractTest.Harness bare = harness();
-        bare.intent("COST_QUERY", "成本查询", "report_cost_query", ToolExecutor.AccessMode.READ);
+        var bareCost = bare.intent("COST_QUERY", "成本查询", "report_cost_query", ToolExecutor.AccessMode.READ);
+        bare.recognizerAnswers(answer("成本怎么构成", bareCost));
         ask(bare, "accountant", "成本怎么构成");
-        assertThat(bare.recognitionCalls()).as("整句短语直达").isZero();
+        assertThat(bare.recognitionCalls()).isEqualTo(1);
         assertThat(bare.executedIntents).containsExactly("COST_QUERY");
 
         StreamTurnCollectorEntryParityContractTest.Harness named = harness();
         String input = "酱卤牛肉成本怎么构成";
         assertThat(named.knowledgeBase.matchPhrase(input.toLowerCase(), "FACTORY")).as("前提: 句中短语会命中").contains("COST_QUERY");
-        named.intent("COST_QUERY", "成本查询", "report_cost_query", ToolExecutor.AccessMode.READ);
+        var namedCost = named.intent("COST_QUERY", "成本查询", "report_cost_query", ToolExecutor.AccessMode.READ);
         registerCostCatalog(named);
-        named.recognizerAnswers(answer(input, named.readIntent));
+        named.recognizerAnswers(answer(input, namedCost));
         ask(named, "accountant", input);
-        assertThat(named.recognitionCalls()).as("整句定向查询直接走成本工具").isZero();
+        assertThat(named.recognitionCalls()).isEqualTo(1);
         assertThat(named.executedIntents).containsExactly("COST_QUERY");
     }
 
@@ -312,13 +316,13 @@ class DigitalCrewRecognitionFixesEntryContractTest {
             "这周有哪些原料快过期了？该怎么处理？|MATERIAL_DISPOSAL_RECOMMENDATION|material_disposal_recommendation"})
     void completeBusinessQuestionsUseTheReadToolThroughExecute(String input, String intent, String tool) throws Exception {
         StreamTurnCollectorEntryParityContractTest.Harness h = harness();
-        h.intent(intent, intent, tool, ToolExecutor.AccessMode.READ);
-        h.recognizerAnswers(answer(input, h.readIntent));
+        var readIntent = h.intent(intent, intent, tool, ToolExecutor.AccessMode.READ);
+        h.recognizerAnswers(answer(input, readIntent));
 
         var response = h.sendThroughFacade(com.cretas.aims.dto.ai.IntentExecuteRequest.builder()
                 .userInput(input).mode("READ").build());
 
-        assertThat(h.recognitionCalls()).isZero();
+        assertThat(h.recognitionCalls()).isEqualTo(1);
         assertThat(h.executedIntents).containsExactly(intent);
         assertThat(response.getIntentCode()).isEqualTo(intent);
     }
@@ -368,7 +372,7 @@ class DigitalCrewRecognitionFixesEntryContractTest {
         StreamTurnCollectorEntryParityContractTest.Harness h = harness();
         AIIntentConfig demand = h.intent(code, "订单缺产分析与排产建议", null, ToolExecutor.AccessMode.READ);
         demand.setIntentCategory("WORKDESK");
-        h.recognizerAnswers(answer(input, h.readIntent));
+        h.recognizerAnswers(answer(input, demand));
         var mapper = new ObjectMapper().findAndRegisterModules();
         var summaryClient = mock(DashScopeClient.class);
         h.useRealSessionServices();
@@ -519,7 +523,7 @@ class DigitalCrewRecognitionFixesEntryContractTest {
             verify(h.workdeskSummarizer).apply(any(), org.mockito.ArgumentMatchers.eq(FACTORY));
             org.mockito.Mockito.verifyNoInteractions(summaryClient);
             assertThat(response.path("intentCode").asText()).isEqualTo(code);
-            assertThat(h.recognitionCalls()).isZero();
+            assertThat(h.recognitionCalls()).isEqualTo(1);
             verify(orders).findByFactoryIdAndStatusInOrderByCreatedAtDesc(
                     org.mockito.ArgumentMatchers.eq(FACTORY), any(), any());
 
@@ -528,7 +532,7 @@ class DigitalCrewRecognitionFixesEntryContractTest {
                     .when(h.knowledgeBase).detectQuestionType(otherInput);
             var other = h.sendThroughFacade(com.cretas.aims.dto.ai.IntentExecuteRequest.builder()
                     .userInput(otherInput).mode("READ").build());
-            assertThat(h.recognitionCalls()).isEqualTo(1);
+            assertThat(h.recognitionCalls()).isEqualTo(2);
             assertThat(other.getStatus()).isEqualTo("SUCCESS");
             verify(shiftTool).execute(any(), any());
             verify(orders).findByFactoryIdAndStatusInOrderByCreatedAtDesc(
@@ -729,8 +733,6 @@ class DigitalCrewRecognitionFixesEntryContractTest {
     private static Run ask(StreamTurnCollectorEntryParityContractTest.Harness h, String member, String input)
             throws Exception {
         IntentExecutorServiceImpl facade = h.facade();
-        ReflectionTestUtils.setField(h.sse, "legacyExitMetrics",
-                new LegacyIntentExitMetrics(new SimpleMeterRegistry(), 900, 20, 0.05, 0.2));
         IntentFlywheelRecorder recorder = mock(IntentFlywheelRecorder.class);
         List<IntentFlywheelTurnContext.Turn> turns = new ArrayList<>();
         doAnswer(inv -> {

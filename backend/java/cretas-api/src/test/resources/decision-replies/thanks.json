@@ -1,0 +1,39 @@
+{
+  "success": true,
+  "data": {
+    "bestMatch": null,
+    "topCandidates": [],
+    "confidence": 0.0,
+    "matchMethod": "LLM",
+    "matchedKeywords": [],
+    "isStrongSignal": false,
+    "requiresConfirmation": false,
+    "clarificationQuestion": null,
+    "userInput": "谢谢",
+    "actionType": "UNKNOWN",
+    "questionType": "CONVERSATIONAL",
+    "targetEntity": null,
+    "sessionId": null,
+    "conversationMessage": null,
+    "isMultiIntent": null,
+    "additionalIntents": null,
+    "executionStrategy": null,
+    "timingMs": {
+      "decisionLayer": 1,
+      "historyTurns": 0,
+      "requestPurposeMs": 0,
+      "retrievalMs": 0,
+      "shortlistOk": 1,
+      "decisionMs": 0,
+      "decisionNoneP": 1000,
+      "decisionClarifyP": 0,
+      "decisionNone": 1,
+      "totalMs": 0,
+      "requestPurposeSocial": 1,
+      "phraseDecisionRouting": 1
+    },
+    "preprocessedQuery": null
+  },
+  "message": "OK",
+  "code": null
+}

@@ -1,0 +1,43 @@
+{
+  "success": true,
+  "data": {
+    "bestMatch": null,
+    "topCandidates": [],
+    "confidence": 0.0,
+    "matchMethod": "LLM",
+    "matchedKeywords": [],
+    "isStrongSignal": false,
+    "requiresConfirmation": false,
+    "clarificationQuestion": null,
+    "userInput": "为什么这个月成本高",
+    "actionType": "UNKNOWN",
+    "questionType": "GENERAL_QUESTION",
+    "targetEntity": null,
+    "sessionId": null,
+    "conversationMessage": null,
+    "isMultiIntent": null,
+    "additionalIntents": null,
+    "executionStrategy": null,
+    "timingMs": {
+      "decisionLayer": 1,
+      "historyTurns": 0,
+      "rerankMs": 558,
+      "rerankOk": 1,
+      "askTierAggressive": 1,
+      "requestPurposeMs": 675,
+      "decisionMs": 631,
+      "decisionNoneP": 0,
+      "decisionClarifyP": 10,
+      "lunaPolicyV3": 1,
+      "lunaAskP": 60,
+      "lunaReadWithDefaults": 1,
+      "totalMs": 1191,
+      "decisionNone": 1,
+      "requestPurposeConsultation": 1,
+      "phraseDecisionRouting": 1
+    },
+    "preprocessedQuery": null
+  },
+  "message": "OK",
+  "code": null
+}

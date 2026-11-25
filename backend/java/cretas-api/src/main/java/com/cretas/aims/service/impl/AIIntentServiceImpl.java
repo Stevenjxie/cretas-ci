@@ -1,5 +1,7 @@
 package com.cretas.aims.service.impl;
 
+import com.cretas.aims.config.IntentKnowledgeBase;
+
 import com.cretas.aims.cache.IntentResultCache;
 import com.cretas.aims.client.PythonAiMatcherClient;
 import com.cretas.aims.dto.intent.IntentFeedbackRequest;
@@ -398,32 +400,18 @@ public class AIIntentServiceImpl implements AIIntentService {
         List<Map<String, String>> turns = history == null ? Collections.emptyList() : history;
         Map<String, Object> taskSummary = taskState == null ? Map.of() : taskState;
         boolean contextual = !turns.isEmpty() || !taskSummary.isEmpty();
-        Optional<IntentMatchResult> earlyPhrase = pipelineService.recognizeExpectedEarlyPhrase(
-                userInput, factoryId, userId, sessionId, java.util.Set.of("QUALITY_CHECK_QUERY", "REPORT_TRENDS"));
-        if (earlyPhrase.isPresent() && earlyPhrase.get().hasMatch()
-                && earlyPhrase.get().getBestMatch() != null
-                && java.util.Set.of("QUALITY_CHECK_QUERY", "REPORT_TRENDS").contains(earlyPhrase.get().getBestMatch().getIntentCode())
-                && earlyPhrase.get().getMatchMethod() == IntentMatchResult.MatchMethod.PHRASE_MATCH
-                && earlyPhrase.get().getConfidence() != null && earlyPhrase.get().getConfidence() >= 0.96
-                && !Boolean.TRUE.equals(earlyPhrase.get().getRequiresConfirmation())
-                && (earlyPhrase.get().getClarificationQuestion() == null
-                    || earlyPhrase.get().getClarificationQuestion().isBlank())) {
-            recordStageHit(earlyPhrase.get().getMatchMethod().name());
-            exitHit(com.cretas.aims.service.intent.LegacyIntentExitMetrics.SITE_RECOGNIZE_EARLY_PHRASE,
-                    "java_early_phrase", factoryId, earlyPhrase.get(), "precedes_decision");
-            return applyAccessModeFilter(applyRoleRepick(earlyPhrase.get(), userInput, factoryId, userId, userRole),
-                    factoryId, mode, userPermissions);
-        }
+        List<String> phraseCodes = pipelineService.phraseCandidateCodes(userInput, factoryId);
+        boolean hasPhraseCandidates = !phraseCodes.isEmpty();
         // ===== Phase 2B-α: optional Python matcher branch =====
         // shouldUsePythonMatcher(factoryId) honours both the master flag and
         // the Phase 2B canary whitelist (#73 §1.4) so stage 2/3 can dispatch
         // to Python only for whitelisted factoryIds.
-        exitPass(com.cretas.aims.service.intent.LegacyIntentExitMetrics.SITE_RECOGNIZE_EARLY_PHRASE);
         boolean pythonCandidate = shouldUsePythonMatcher(factoryId) && pythonClient != null
                 && intentResultCache != null && userInput != null && factoryId != null;
         // 旧出口计数: 下面走到 Java 旧管线时, 这是「为什么没用 Python 决策层的结果」
         String legacyReason = pythonCandidate ? "python_empty" : "python_disabled";
         Map<?, ?> fallbackLevelEvidence = null;
+        String rejectedExactCode = null;
         // 2026-10-07: Python /api/ai/intent/match 的 userId 是必填项。没有调用者身份时发出去的请求
         // 必然 422, 而且会被熔断器记成一次失败 (拖累其它租户的正常识别)。⛔ 不用 0 / 空串顶替身份 ——
         // 明确选择: 不调 Python, 走权威的旧路径, 并留一条可观测的告警 + 计数。
@@ -452,14 +440,14 @@ public class AIIntentServiceImpl implements AIIntentService {
             // conversation-memory coreference. Python carries neither sessionId nor entity slots.
             if (!requiresSessionContext) {
             boolean levelResolutionRequired = levelCachePolicy != null && levelCachePolicy.bypassLegacyCache(factoryId);
-            boolean bypassLegacyCache = contextual || levelResolutionRequired;
+            boolean bypassLegacyCache = contextual || levelResolutionRequired || hasPhraseCandidates;
             boolean legacyLevelAllowed = false;
                 // 1) Cache check — short-circuits both Python and legacy
                 //    带上下文的轮次跳过: 缓存键不含上下文, 读到的是别人上一次说同一句话的结果。
             try {
                 IntentMatchResult cached = bypassLegacyCache ? null
                         : intentResultCache.get(userInput, factoryId, role, businessType);
-                if (cached != null) {
+                if (cached != null && cached.getMatchMethod() != IntentMatchResult.MatchMethod.EXACT) {
                     log.debug("IntentResultCache hit for query='{}' factoryId={}", userInput, factoryId);
                     recordStageHit("PYTHON_CACHE_HIT");
                     exitPass(com.cretas.aims.service.intent.LegacyIntentExitMetrics.SITE_RECOGNIZE_PIPELINE);
@@ -515,6 +503,8 @@ public class AIIntentServiceImpl implements AIIntentService {
                         .role(role)
                         .businessType(businessType)
                         .history(sentTurns)
+                        .phraseCandidateCodes(hasPhraseCandidates ? phraseCodes : null)
+                        .requireDecision(userInput.equals(redacted.text(0)) ? null : Boolean.TRUE)
                         .taskState(com.cretas.aims.service.execution.TaskStateEgress.withRedactedValues(taskSummary, redacted::text, taskValueOffset))
                         // spec §8.2 洞②接线: 这两个字段自 Phase 2B-α 起就存在且有 javadoc
                         // ("READ=剔除写意图候选 | OPERATE=按 userPermissions 剔除无权限写意图"),
@@ -532,17 +522,24 @@ public class AIIntentServiceImpl implements AIIntentService {
                         .build();
 
                 IntentMatchResult pyResult = pythonClient.match(req);
+                if (isExactShortcut(pyResult) && !isVerifiedReadExact(pyResult, req)) {
+                    rejectedExactCode = pyResult.getBestMatch().getIntentCode();
+                    if (req.getRequireDecision() == null) {
+                        req.setRequireDecision(Boolean.TRUE);
+                        pyResult = pythonClient.match(req);
+                    }
+                }
                 Map<String, Object> pythonTrace = pyResult == null ? null : pyResult.getDecisionTrace();
                 fallbackLevelEvidence = pythonTrace != null && pythonTrace.get("aiLevel") instanceof Map<?, ?> level
                         ? level : null;
                 // A worker can drop an assignment one refresh earlier than Java.
                 // A legacy response from that worker follows the legacy fallback.
                 legacyLevelAllowed = pythonTrace != null && !pythonTrace.containsKey("aiLevel");
-                if (levelResolutionRequired && !contextual && pythonTrace != null
+                if (levelResolutionRequired && !contextual && !hasPhraseCandidates && pythonTrace != null
                         && (fallbackLevelEvidence == null
                             || "config_unavailable".equals(fallbackLevelEvidence.get("reason")))) {
                     IntentMatchResult cached = intentResultCache.get(userInput, factoryId, role, businessType);
-                    if (cached != null) {
+                    if (cached != null && cached.getMatchMethod() != IntentMatchResult.MatchMethod.EXACT) {
                         recordStageHit("PYTHON_CACHE_HIT");
                         cached = enforcePythonPurposeReadOnly(cached);
                         return applyAccessModeFilter(
@@ -559,7 +556,14 @@ public class AIIntentServiceImpl implements AIIntentService {
                     pyResult.setTargetEntity(redacted.restore(pyResult.getTargetEntity()));
                     pyResult = enforcePythonPurposeReadOnly(pyResult);
                 }
-                if (pyResult != null && pyResult.hasMatch()) {
+                if (pyResult != null && Long.valueOf(1L).equals(
+                        pyResult.getTimingMs() == null ? null : pyResult.getTimingMs().get("purposeConfirmationOnly"))) {
+                    return applyAccessModeFilter(pyResult, factoryId, mode, userPermissions);
+                }
+                if (pyResult != null && pyResult.hasMatch()
+                        && (!hasPhraseCandidates || Long.valueOf(1L).equals(
+                                pyResult.getTimingMs() == null ? null : pyResult.getTimingMs().get("phraseDecisionRouting")))
+                        && (!isExactShortcut(pyResult) || isVerifiedReadExact(pyResult, req))) {
                     try {
                         if (!bypassLegacyCache && (pyResult.getDecisionTrace() == null
                                 || !pyResult.getDecisionTrace().containsKey("aiLevel"))) {
@@ -579,12 +583,17 @@ public class AIIntentServiceImpl implements AIIntentService {
                 // 决策层明确判「以上都不是」(2026-10-03, 防曲解): 这是一个结论, 不是「没答出来」——
                 // 回落旧路径会让它去猜一个意图 (「先别入库」被猜成入库)。不缓存, 原样返回。
                 if (isDecisionNone(pyResult)) {
+                    // Older Python versions labeled all NONE replies as casual chat.
+                    if (pyResult.getQuestionType() == IntentKnowledgeBase.QuestionType.CONVERSATIONAL
+                            && !Long.valueOf(1L).equals(pyResult.getTimingMs().get("requestPurposeSocial"))) {
+                        pyResult.setQuestionType(null);
+                    }
                     recordStageHit("PYTHON_DECISION_NONE");
                     exitPass(com.cretas.aims.service.intent.LegacyIntentExitMetrics.SITE_RECOGNIZE_PIPELINE);
                     com.cretas.aims.service.intent.flywheel.IntentFlywheelTurnContext.noteRecognition(pyResult);
                     return pyResult;
                 }
-                if (pyResult != null && pyResult.getDecisionTrace() != null
+                if (pyResult != null && !pyResult.hasMatch() && pyResult.getDecisionTrace() != null
                         && pyResult.getDecisionTrace().get("aiLevel") instanceof Map<?, ?> level
                         && level.get("actualLevel") instanceof String actual) {
                     if (!"legacy".equals(actual)) {
@@ -603,7 +612,7 @@ public class AIIntentServiceImpl implements AIIntentService {
                 legacyReason = com.cretas.aims.service.intent.LegacyIntentExitMetrics.exceptionReason(
                         "python_exception", e);
             }
-            if (levelResolutionRequired && !legacyLevelAllowed) {
+            if (levelResolutionRequired && !legacyLevelAllowed && !hasPhraseCandidates && rejectedExactCode == null) {
                 recordStageHit("PYTHON_LEVEL_UNAVAILABLE");
                 return IntentMatchResult.empty(userInput);
             }
@@ -614,6 +623,26 @@ public class AIIntentServiceImpl implements AIIntentService {
             }
         }
         // ===== END Python branch =====
+
+        if (hasPhraseCandidates || rejectedExactCode != null) {
+            List<IntentMatchResult.CandidateIntent> candidates = java.util.stream.Stream.concat(
+                            phraseCodes.stream(), java.util.stream.Stream.ofNullable(rejectedExactCode))
+                    .map(com.cretas.aims.ai.catalog.FactoryIntentCatalog::canonicalCode)
+                    .distinct()
+                    .map(code -> configService.getIntentByCode(factoryId, code).orElse(null))
+                    .filter(config -> config != null && Boolean.TRUE.equals(config.getIsActive())
+                            && config.getDeletedAt() == null
+                            && (config.getFactoryId() == null || factoryId.equals(config.getFactoryId())))
+                    .limit(3)
+                    .map(config -> IntentMatchResult.CandidateIntent.fromConfig(config, 0.0, 0,
+                            List.of(), IntentMatchResult.MatchMethod.PHRASE_MATCH))
+                    .toList();
+            IntentMatchResult clarification = IntentMatchResult.empty(userInput).toBuilder()
+                    .topCandidates(candidates).requiresConfirmation(true)
+                    .timingMs(Map.of("purposeConfirmationOnly", 1L)).build();
+            return applyAccessModeFilter(withLevelEvidence(clarification, fallbackLevelEvidence),
+                    factoryId, mode, userPermissions);
+        }
 
         // Legacy in-process pipeline (unchanged behavior — authoritative fallback path)
         IntentMatchResult legacyResult = pipelineService.recognizeIntentWithConfidence(
@@ -637,6 +666,18 @@ public class AIIntentServiceImpl implements AIIntentService {
                 applyRoleRepick(withLevelEvidence(legacyResult, fallbackLevelEvidence),
                         userInput, factoryId, userId, userRole),
                 factoryId, mode, userPermissions);
+    }
+
+    private static boolean isExactShortcut(IntentMatchResult result) {
+        return result != null && result.hasMatch() && result.getMatchMethod() == IntentMatchResult.MatchMethod.EXACT;
+    }
+
+    private boolean isVerifiedReadExact(IntentMatchResult result, PythonIntentMatchRequest request) {
+        return !Boolean.TRUE.equals(request.getRequireDecision())
+                && result.getTimingMs() != null
+                && Long.valueOf(1L).equals(result.getTimingMs().get("phraseDecisionRouting"))
+                && accessModeFilter != null
+                && !accessModeFilter.isWriteIntent(result.getBestMatch());
     }
 
     private static IntentMatchResult withLevelEvidence(IntentMatchResult result, Map<?, ?> evidence) {

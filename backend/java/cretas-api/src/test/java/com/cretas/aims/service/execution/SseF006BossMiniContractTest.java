@@ -91,7 +91,10 @@ class SseF006BossMiniContractTest {
         when(memory.getOrCreateContext(anyString(), anyLong(), any())).thenAnswer(call ->
                 ConversationContext.builder().factoryId(call.getArgument(0)).userId(call.getArgument(1))
                         .sessionId(SESSION).build());
-        when(knowledge.detectQuestionType(QUESTION)).thenReturn(IntentKnowledgeBase.QuestionType.GENERAL_QUESTION);
+        SemanticCacheService cache = (SemanticCacheService) ReflectionTestUtils.getField(service, "semanticCacheService");
+        when(cache.queryCache(any(), any())).thenReturn(SemanticCacheHit.miss(0L));
+        when(intents.recognizeIntentWithConfidence(eq(QUESTION), any(), eq(3), any(), any(),
+                any(), any(), any(), anyList())).thenReturn(PythonDecisionResponses.read("food", QUESTION));
         when(knowledge.matchPhrase(QUESTION)).thenReturn(Optional.empty());
         when(mini.shouldRoute(any(), any(), any())).thenAnswer(call ->
                 "F006".equals(call.getArgument(0)) && Long.valueOf(77).equals(call.getArgument(1))
@@ -218,7 +221,8 @@ class SseF006BossMiniContractTest {
 
     @Test
     void conversationalGreetingDoesNotEnterGeneralQuestionPilot() throws Exception {
-        when(knowledge.detectQuestionType(QUESTION)).thenReturn(IntentKnowledgeBase.QuestionType.CONVERSATIONAL);
+        when(intents.recognizeIntentWithConfidence(eq(QUESTION), any(), eq(3), any(), any(),
+                any(), any(), any(), anyList())).thenReturn(PythonDecisionResponses.read("thanks", QUESTION));
         execute("F006", 77L, "factory_super_admin", false);
         verifyNoInteractions(mini);
         verify(cloud).chatCompletionStream(any(), any(), any());
@@ -303,12 +307,6 @@ class SseF006BossMiniContractTest {
         } else {
             when(analysis.isAnalysisRequest(eq(QUESTION), any())).thenReturn(true);
         }
-        SemanticCacheService cache = (SemanticCacheService) ReflectionTestUtils.getField(service, "semanticCacheService");
-        when(cache.queryCache("F006", QUESTION)).thenReturn(SemanticCacheHit.miss(0L));
-        when(intents.recognizeIntentWithConfidence(eq(QUESTION), eq("F006"), eq(3), eq(77L),
-                eq("factory_super_admin"), any(), any(), any(), eq(List.of()))).thenReturn(IntentMatchResult.builder()
-                .matchMethod(IntentMatchResult.MatchMethod.NONE)
-                .questionType(IntentKnowledgeBase.QuestionType.OPERATIONAL_COMMAND).build());
         execute("F006", 77L, "factory_super_admin", false);
         // PR-3: 两入口同一条早期路由 —— 在用的食品知识按显式意图走, 分析请求进分析流 (原普通入口口径, App 也一样);
         // 本地老板问答通道都不接 (守的就是这一条)
@@ -318,7 +316,7 @@ class SseF006BossMiniContractTest {
         } else {
             verify(analysis).detectAnalysisTopic(QUESTION);
         }
-        verify(intents, never()).recognizeIntentWithConfidence(eq(QUESTION), eq("F006"), eq(3), eq(77L),
+        verify(intents).recognizeIntentWithConfidence(eq(QUESTION), eq("F006"), eq(3), eq(77L),
                 eq("factory_super_admin"), any(), any(), any(), eq(List.of()));
     }
 
@@ -403,13 +401,13 @@ class SseF006BossMiniContractTest {
                 com.cretas.aims.ai.grounding.ChatBusinessFactGuard.Decision.PASS)).isEqualTo(1);
         assertThat(((IntentExecuteResponse) sentPayloads("result").get(0)).getFormattedText())
                 .isEqualTo("冷库建议控制在 0-4℃，HACCP 有 7 个原则。");
-        assertThat(sentPayloads("progress")).as("攒的期间发 progress").hasSize(1);
+        assertThat(sentPayloads("progress")).as("识别与攒回复各发一次 progress").hasSize(2);
         List<String> order = mockingDetails(service).getInvocations().stream()
                 .filter(i -> "sendSseEvent".equals(i.getMethod().getName()))
                 .map(i -> String.valueOf((Object) i.getArgument(1))).toList();
-        assertThat(order.indexOf("progress")).as("progress 在 token 之前")
+        assertThat(order.lastIndexOf("progress")).as("生成中的 progress 在 token 之前")
                 .isGreaterThanOrEqualTo(0).isLessThan(order.indexOf("token"));
-        assertThat(String.valueOf(sentPayloads("progress").get(0)))
+        assertThat(String.valueOf(sentPayloads("progress").get(1)))
                 .contains(SseStreamingService.GENERATING_PROGRESS_MESSAGE);
     }
 }

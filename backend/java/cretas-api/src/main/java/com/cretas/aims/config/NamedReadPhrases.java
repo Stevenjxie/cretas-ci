@@ -27,8 +27,6 @@ public final class NamedReadPhrases {
     private static final Pattern QUOTED_MATERIAL_TARGET = quotedTarget(MATERIAL);
     private static final Pattern QUOTED_CUSTOMER_TARGET = quotedTarget(CUSTOMER);
     private static final Pattern MARKED = Pattern.compile("^" + MARKER + TARGET + "$");
-    private static final Pattern MATERIAL_SHORTCUT = archivePrefix(READ, MATERIAL, END);
-    private static final Pattern CUSTOMER_SHORTCUT = archivePrefix(READ, CUSTOMER, END);
     private static final Pattern MATERIAL_PREFIX = archivePrefix("(?:" + READ + ")?", MATERIAL, END);
     private static final Pattern CUSTOMER_PREFIX = archivePrefix("(?:" + READ + ")?", CUSTOMER, CUSTOMER_END);
     private static final Pattern MATERIAL_OBJECT = archiveObject(MATERIAL, END);
@@ -56,11 +54,6 @@ public final class NamedReadPhrases {
     }
 
     /** A shortcut requires this whole syntax and an exact match of the entire argument. */
-    public static Optional<ArchiveTarget> shortcutTarget(String input, Domain domain) {
-        return target(domain == Domain.MATERIAL ? MATERIAL_SHORTCUT : CUSTOMER_SHORTCUT, input)
-                .map(value -> archiveArgument(value, false));
-    }
-
     public static Optional<ArchiveTarget> archiveTarget(String input, Domain domain) {
         return target(domain == Domain.MATERIAL ? MATERIAL_PREFIX : CUSTOMER_PREFIX, input)
                 .map(value -> archiveArgument(value, false))

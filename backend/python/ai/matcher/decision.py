@@ -355,8 +355,19 @@ class Decision:
 
 class RequestPurpose(str, Enum):
     CURRENT = "CURRENT"
+    CONSULTATION = "CONSULTATION"
+    SOCIAL = "SOCIAL"
     INFORMATION_ONLY = "INFORMATION_ONLY"
     UNRESOLVED = "UNRESOLVED"
+
+
+PURPOSE_OPTIONS = (
+    "CURRENT=请求查询现有业务事实/状态或实际办理操作，含委婉请求和已明确要办但缺参数的情况；"
+    "CONSULTATION=要方法、建议、知识、解释原因或分析趋势，不是查询一个现有指标或要求执行操作；"
+    "SOCIAL=只寒暄、致谢或道别；"
+    "INFORMATION_ONLY=只是陈述、否定或告知已发生的事，没有提出咨询或办理请求；"
+    "UNRESOLVED=无法判断要什么或指代不明。"
+)
 
 
 def parse_request_purpose(content: str) -> Optional[RequestPurpose]:
@@ -375,9 +386,7 @@ def build_purpose_messages(query: str, role: Optional[str],
               "礼貌、委婉和间接表达的实际办理请求仍是 CURRENT；已经确定办理意愿但缺少业务参数也仍是 CURRENT。"
               "只有对象和事情都清楚，且只是讲述已完成的事或致谢，才不是再次办理。"
               "简短状态回复若没有可用上文、无法判断在说哪件事，属于 UNRESOLVED，不能认定为单纯汇报。"
-              "只输出 JSON，且只有 purpose 字段：CURRENT=当前请求业务事实或办理操作；"
-              "INFORMATION_ONLY=只咨询教程、讨论未触发条件/建议/愿望、否定或报告已完成操作；"
-              "UNRESOLVED=无法判断当前是否要办理或对话指代仍不明。")
+              "只输出 JSON，且只有 purpose 字段：" + PURPOSE_OPTIONS)
     return [{"role":"system", "content":system},
             {"role":"user", "content":f"{role_line(role)}\n{history_block(history)}用户说：{query}"}]
 
@@ -412,9 +421,7 @@ def build_understand_messages(query: str, role: Optional[str], visible: List[Dic
     system = (
         "你是食品加工厂业务系统的对话理解器。下面是全部意图目录（代码｜名称）：\n" + catalog + "\n\n"
         + REQUEST_PURPOSE_RULES
-        + "purpose：CURRENT=当前请求业务事实或办理操作（礼貌、委婉、间接的真实请求也算；已确定要办但缺参数也算）；"
-          "INFORMATION_ONLY=只咨询教程、讨论未触发的条件/建议/愿望、否定或汇报已完成的事；"
-          "UNRESOLVED=无法判断当前是否要办理或指代不明。"
+        + "purpose：" + PURPOSE_OPTIONS
         + UNDERSTAND_RULES
         + "只输出一个 JSON 对象，字段："
           '"purpose"；"dialogue_act"（' + "/".join(DIALOGUE_ACTS) + '）；'

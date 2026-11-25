@@ -286,8 +286,6 @@ class OrdinaryEntryTaskStateContractTest {
         ArgumentCaptor<PythonIntentMatchRequest> sent = ArgumentCaptor.forClass(PythonIntentMatchRequest.class);
         when(python.match(sent.capture())).thenAnswer(inv -> IntentMatchResult.empty("x"));
         IntentRecognitionPipelineService pipeline = mock(IntentRecognitionPipelineService.class);
-        when(pipeline.recognizeExpectedEarlyPhrase(anyString(), anyString(), any(), any(), any()))
-                .thenReturn(Optional.empty());
         when(pipeline.recognizeIntentWithConfidence(anyString(), any(), anyInt(), any(), any(), any()))
                 .thenAnswer(inv -> IntentMatchResult.empty(inv.getArgument(0)));
         IntentConfigManagementService configService = mock(IntentConfigManagementService.class);

@@ -18,6 +18,7 @@ from __future__ import annotations
 import logging
 import re
 import time
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -59,6 +60,15 @@ def normalize(text: str, lexicon: List[Tuple[str, str]]) -> str:
     return s
 
 
+def literal_sentence(text: str) -> str:
+    start, end = 0, len(text)
+    while start < end and (text[start].isspace() or unicodedata.category(text[start]).startswith("P")):
+        start += 1
+    while end > start and (text[end - 1].isspace() or unicodedata.category(text[end - 1]).startswith("P")):
+        end -= 1
+    return text[start:end]
+
+
 @dataclass
 class RegistrySnapshot:
     # (factory_id, business_type) -> {normalized_text: intent_code}
@@ -66,6 +76,7 @@ class RegistrySnapshot:
     # factory_id -> [(alias, tag)] 长名优先
     lexicon: Dict[str, List[Tuple[str, str]]] = field(default_factory=dict)
     loaded_at_unix: float = 0.0
+    literal_phrases: Dict[Tuple[str, str], Dict[str, str]] = field(default_factory=dict)
     available: bool = False  # 两张表都读到了
 
 
@@ -73,7 +84,7 @@ _current = RegistrySnapshot()
 _missing_table_warned = False
 
 PHRASES_SQL = """
-SELECT factory_id, business_type, normalized_text, intent_code
+SELECT factory_id, business_type, normalized_text, sample_text, intent_code
 FROM ai_intent_phrase_registry
 WHERE status = 'APPROVED'
 """
@@ -86,12 +97,16 @@ FROM ai_entity_lexicon
 
 def build_snapshot(phrase_rows: List[Dict[str, Any]], lexicon_rows: List[Dict[str, Any]]) -> RegistrySnapshot:
     phrases: Dict[Tuple[str, str], Dict[str, str]] = {}
+    literals: Dict[Tuple[str, str], Dict[str, set]] = {}
     for r in phrase_rows:
         code = canonical_code(r.get("intent_code"))
         if not code or is_retired(r.get("intent_code")) or is_retired_tool(r.get("tool_name")):
             continue
         key = (str(r["factory_id"]), str(r["business_type"]).upper())
         phrases.setdefault(key, {})[str(r["normalized_text"])] = code
+        sample = literal_sentence(r.get("sample_text") or "")
+        if sample:
+            literals.setdefault(key, {}).setdefault(sample, set()).add(code)
     # 一个别名只对应一个标签。同一别名登记在两类实体下 (「酱牛肉」既是物料也是产品) 时,
     # 按 ENTITY_TAGS 的书写顺序取第一个 —— ⛔ 不能依赖 set 的迭代顺序: 字符串哈希每个进程
     # 随机, prod 两个 uvicorn worker 会把同一句话归一化成两个不同的键 (2026-10-02 实测)。
@@ -107,7 +122,11 @@ def build_snapshot(phrase_rows: List[Dict[str, Any]], lexicon_rows: List[Dict[st
                 cur[alias] = (rank[et], tag)
     lexicon = {f: sorted(((a, t) for a, (_, t) in m.items()), key=lambda p: (-len(p[0]), p[0]))
                for f, m in lex.items()}
-    return RegistrySnapshot(phrases=phrases, lexicon=lexicon, loaded_at_unix=time.time(), available=True)
+    return RegistrySnapshot(
+        phrases=phrases, lexicon=lexicon, loaded_at_unix=time.time(), available=True,
+        literal_phrases={scope: {text: next(iter(codes)) for text, codes in entries.items() if len(codes) == 1}
+                         for scope, entries in literals.items()},
+    )
 
 
 async def load_registry(pool) -> RegistrySnapshot:

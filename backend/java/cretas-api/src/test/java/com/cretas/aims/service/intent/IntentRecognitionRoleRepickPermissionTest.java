@@ -65,6 +65,8 @@ class IntentRecognitionRoleRepickPermissionTest {
     private RoleAwareIntentRepicker repicker;
     private AIIntentServiceImpl facade;
     private SemanticIntentMatcher semantic;
+    private PythonAiMatcherClient python;
+    private IntentKnowledgeBase kb;
 
     private static AIIntentConfig intent(String code, String name, String tool, String roles, String keywords) {
         AIIntentConfig cfg = new AIIntentConfig();
@@ -163,7 +165,7 @@ class IntentRecognitionRoleRepickPermissionTest {
                 .thenAnswer(inv -> Optional.ofNullable(tools.get(inv.getArgument(0, String.class))));
         accessModeFilter = new IntentAccessModeFilter(configService, new WriteGuardService(), registry);
 
-        IntentKnowledgeBase kb = new IntentKnowledgeBase();
+        kb = new IntentKnowledgeBase();
         kb.initDefaults();
         IntentMatchingConfig matchingConfig = mock(IntentMatchingConfig.class);
         when(matchingConfig.isRecordingEnabled()).thenReturn(false);
@@ -186,6 +188,23 @@ class IntentRecognitionRoleRepickPermissionTest {
         facade = new AIIntentServiceImpl(pipeline, configService, null);
         ReflectionTestUtils.setField(facade, "accessModeFilter", accessModeFilter);
         ReflectionTestUtils.setField(facade, "roleRepicker", repicker);
+        python = mock(PythonAiMatcherClient.class);
+        ReflectionTestUtils.setField(facade, "pythonClient", python);
+        ReflectionTestUtils.setField(facade, "intentResultCache", mock(IntentResultCache.class));
+        ReflectionTestUtils.setField(facade, "usePythonMatcher", true);
+        when(python.match(org.mockito.ArgumentMatchers.any())).thenAnswer(inv -> {
+            com.cretas.aims.dto.intent.PythonIntentMatchRequest request = inv.getArgument(0);
+            String query = request.getQuery();
+            String code = switch (query) {
+                case "产量怎么样" -> "REPORT_PRODUCTION";
+                case "调整库存" -> "MATERIAL_ADJUST_QUANTITY";
+                case "库存还有多少" -> "MATERIAL_BATCH_QUERY";
+                default -> kb.matchPhrase(query, "FACTORY").orElseThrow();
+            };
+            return IntentMatchResult.builder().bestMatch(catalog.get(code)).confidence(0.96)
+                    .matchMethod(IntentMatchResult.MatchMethod.LLM)
+                    .timingMs(Map.of("phraseDecisionRouting", 1L)).build();
+        });
     }
 
     private static SemanticMatchResult near(String code, String phrase, double sim) {
@@ -256,7 +275,7 @@ class IntentRecognitionRoleRepickPermissionTest {
         for (String q : PHRASE_HITS) {
             IntentMatchResult r = recognize(q, WAREHOUSE_USER, "warehouse_worker");
             assertThat(code(r)).as(q).isEqualTo("REPORT_INVENTORY");
-            assertThat(r.getMatchMethod()).as(q).isEqualTo(IntentMatchResult.MatchMethod.PHRASE_MATCH);
+            assertThat(r.getMatchMethod()).as(q).isEqualTo(IntentMatchResult.MatchMethod.LLM);
         }
         assertThat(configService.hasPermission("REPORT_INVENTORY", "warehouse_worker")).isFalse();
         assertThat(configService.hasPermission("MATERIAL_BATCH_QUERY", "warehouse_worker")).isTrue();
@@ -353,7 +372,7 @@ class IntentRecognitionRoleRepickPermissionTest {
     void recentQualityRecordUsesQualityQueryAtRecognizeEntry() {
         IntentMatchResult r = recognize("查一下最近的质检记录", ADMIN_USER, "quality_inspector");
         assertThat(code(r)).isEqualTo("QUALITY_CHECK_QUERY");
-        assertThat(r.getMatchMethod()).isEqualTo(IntentMatchResult.MatchMethod.PHRASE_MATCH);
+        assertThat(r.getMatchMethod()).isEqualTo(IntentMatchResult.MatchMethod.LLM);
     }
 
     @Test
@@ -363,7 +382,7 @@ class IntentRecognitionRoleRepickPermissionTest {
                 "这周产量比上周怎么样", "这个月产量比去年")) {
             IntentMatchResult r = recognize(query, ADMIN_USER, "factory_super_admin");
             assertThat(code(r)).as(query).isEqualTo("REPORT_TRENDS");
-            assertThat(r.getMatchMethod()).as(query).isEqualTo(IntentMatchResult.MatchMethod.PHRASE_MATCH);
+            assertThat(r.getMatchMethod()).as(query).isEqualTo(IntentMatchResult.MatchMethod.LLM);
         }
         assertThat(code(recognize("产量怎么样", ADMIN_USER, "factory_super_admin")))
                 .isEqualTo("REPORT_PRODUCTION");

@@ -56,17 +56,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
 
-/**
- * 「我要报工，产量100」这类话两个产品真实入口 (普通 {@link IntentExecutionOrchestrator#execute} 与 SSE
- * {@code executeStreamAsync}) 都必须稳定落到「完成工序(报工)」, 不进意图澄清。
- *
- * <p>prod 2026-11-14 (F006): 第一句有时被决策层 (Luna) 判成别的、反问「您想做哪个: 1. 完成工序 2. 生产耗料查询」。
- * 修法 = 短语表里补「我要报工 / 报工，产量」等整句说法 (两个入口同一张表)。
- *
- * <p>真的: 两个入口类、真实短语表 {@link IntentKnowledgeBase}。桩: 决策层识别结果 (一律回别的意图,
- * 模拟线上决策层的分歧答案)、配置与权限查询、工具分发 (只记下它收到的意图)。
- */
-@DisplayName("报工说法: 两个入口都稳定落到完成工序, 查询类说法不被抢")
+/** 两个产品入口都将原话交给同一识别链。 */
+@DisplayName("短语命中与决策结果的入口一致性")
 class ReportWorkPhraseShortcutEntryContractTest {
 
     enum Entry { ORDINARY, SSE }
@@ -83,18 +74,17 @@ class ReportWorkPhraseShortcutEntryContractTest {
             "ORDINARY,我要报工", "SSE,我要报工",
             "ORDINARY,我想报工，做了100斤", "SSE,我想报工，做了100斤",
             "ORDINARY,报工，产量100", "SSE,报工，产量100"})
-    @DisplayName("报工说法命中短语表 → 两个入口都执行完成工序, 不问决策层 (不再被反问「您想做哪个」)")
-    void reportWorkPhraseWinsOverTheDecisionLayerOnBothEntries(Entry entry, String input) throws Exception {
+    @DisplayName("短语命中后，两入口都以决策结果为准")
+    void reportWorkPhraseReachesRecognitionOnBothEntries(Entry entry, String input) throws Exception {
         Harness h = new Harness(entry);
         String code = h.knowledgeBase.matchPhrase(input, "FACTORY").orElseThrow();
         assertThat(code).as("前提: 这句话在短语表里 (读数来源: 真实 IntentKnowledgeBase)").isEqualTo(PHRASE_INTENT);
 
         h.send(input);
 
-        // PR-3: 两个入口是同一条流式管线 —— 都落到完成工序的工具分发 (写确认由工具层 W0 SITE B 出, 这里分发是桩)
         assertThat(h.executedIntents).as("阳性对照: 工具分发真的被调用了").hasSize(1);
-        assertThat(h.executedIntents).containsExactly(PHRASE_INTENT);
-        assertThat(h.recognitionCalls()).as("短语命中不再去识别").isEmpty();
+        assertThat(h.executedIntents).containsExactly(DECISION_INTENT);
+        assertThat(h.recognitionCalls()).containsExactly(input);
     }
 
     @ParameterizedTest(name = "{0}: 否定/改口的报工句「{1}」不被新短语抢走")
@@ -128,6 +118,35 @@ class ReportWorkPhraseShortcutEntryContractTest {
         assertThat(kb.matchPhrase(input, "FACTORY").orElse("(无)")).isNotEqualTo(PHRASE_INTENT);
     }
 
+    @ParameterizedTest
+    @CsvSource({"ORDINARY", "SSE"})
+    void negatedWriteCannotReachDispatchEvenWhenTheModelSelectsIt(Entry entry) throws Exception {
+        Harness h = new Harness(entry, true);
+        AIIntentConfig write = h.recognizer.getIntentByCode(FACTORY, PHRASE_INTENT).orElseThrow();
+        write.setSensitivityLevel("HIGH");
+        String input = "别开始生产了";
+        assertThat(h.preprocessor.detectNegationVeto(input, h.knowledgeBase))
+                .isEqualTo(QueryPreprocessorService.NegationKind.VETO_WRITE);
+        IntentMatchResult selectedWrite = IntentMatchResult.builder().bestMatch(write).confidence(0.98)
+                .requiresConfirmation(false).matchMethod(IntentMatchResult.MatchMethod.LLM).build();
+        when(h.recognizer.recognizeIntentWithConfidence(anyString(), anyString(), anyInt(), any(), any(), any(),
+                any(), any())).thenReturn(selectedWrite);
+        when(h.recognizer.recognizeIntentWithConfidence(anyString(), anyString(), anyInt(), any(), any(), any(),
+                any(), any(), any())).thenReturn(selectedWrite);
+        when(h.recognizer.recognizeIntentWithConfidence(anyString(), anyString(), anyInt(), any(), any(), any(),
+                any(), any(), any(), any())).thenReturn(selectedWrite);
+
+        h.send(input);
+
+        assertThat(h.recognitionCalls()).containsExactly(input);
+        assertThat(h.executedIntents).isEmpty();
+        if (entry == Entry.ORDINARY) {
+            assertThat(h.ordinaryResponse.getStatus()).isEqualTo("NEED_CLARIFICATION");
+        } else {
+            assertThat(h.streamResponse.getStatus()).isEqualTo("NEED_CLARIFICATION");
+        }
+    }
+
     // ------------------------------------------------------------------ harness
 
     private static final class Harness {
@@ -143,6 +162,7 @@ class ReportWorkPhraseShortcutEntryContractTest {
         final ConversationServiceImpl conversations;
         final List<String> executedIntents = new ArrayList<>();
         IntentExecuteResponse ordinaryResponse;
+        IntentExecuteResponse streamResponse;
 
         Harness(Entry entry) {
             this(entry, false);
@@ -266,7 +286,13 @@ class ReportWorkPhraseShortcutEntryContractTest {
             ReflectionTestUtils.setField(sse, "conversationService", conversations);
             ReflectionTestUtils.setField(sse, "intentPermissionGate", permissionGate);
             ReflectionTestUtils.setField(sse, "queryPreprocessorService", preprocessor);
-            doAnswer(invocation -> null).when(sse).sendSseEvent(any(), anyString(), any());
+            doAnswer(invocation -> {
+                if ("result".equals(invocation.getArgument(1))
+                        && invocation.getArgument(2) instanceof IntentExecuteResponse response) {
+                    streamResponse = response;
+                }
+                return null;
+            }).when(sse).sendSseEvent(any(), anyString(), any());
             return sse;
         }
     }

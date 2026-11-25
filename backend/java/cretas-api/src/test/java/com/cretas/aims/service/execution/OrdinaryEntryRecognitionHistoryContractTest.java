@@ -207,8 +207,6 @@ class OrdinaryEntryRecognitionHistoryContractTest {
         when(processSecret.protectedProductNames(anyString())).thenReturn(Set.of());
         PythonAiMatcherClient python = mock(PythonAiMatcherClient.class);
         IntentRecognitionPipelineService pipeline = mock(IntentRecognitionPipelineService.class);
-        when(pipeline.recognizeExpectedEarlyPhrase(anyString(), anyString(), any(), any(), any()))
-                .thenReturn(Optional.empty());
         when(pipeline.recognizeIntentWithConfidence(anyString(), any(), anyInt(), any(), any(), any()))
                 .thenAnswer(inv -> IntentMatchResult.empty(inv.getArgument(0)));
         IntentConfigManagementService configService = mock(IntentConfigManagementService.class);

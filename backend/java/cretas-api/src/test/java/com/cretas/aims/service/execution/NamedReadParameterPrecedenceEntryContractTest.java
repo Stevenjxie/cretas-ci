@@ -137,14 +137,12 @@ class NamedReadParameterPrecedenceEntryContractTest {
     @Test
     void todaysInboundBatchesAreFilteredByReceiptDate() throws Exception {
         var batches = materialTool();
-        harness.recognizerAnswers(IntentMatchResult.builder().matchMethod(IntentMatchResult.MatchMethod.NONE)
-                .questionType(QuestionType.OPERATIONAL_COMMAND).build());
         LocalDate today = LocalDate.now();
         for (String exact : List.of("今天入库的物料批次", "material batches received today", "lotti di materie prime ricevuti oggi")) {
             bothEntries(exact, Map.of(), () -> clearInvocations(batches, harness.recognizer), wire -> {
                 assertThat(wire).contains("material_batch_query", "SYN-BEAN-1")
                         .doesNotContain("NEED_CLARIFICATION", "SYN-NUT-1");
-                assertThat(harness.recognitionCalls()).isZero();
+                assertThat(harness.recognitionCalls()).isEqualTo(1);
                 verify(batches).getMaterialBatchList(eq(actor.factoryId()), any(PageRequest.class),
                         eq(new MaterialBatchListFilter(null, today, today)));
             });

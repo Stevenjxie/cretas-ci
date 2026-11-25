@@ -104,6 +104,8 @@ class Orchestrator:
         task_state: Optional[Dict[str, Any]] = None,
         ask_policy: Optional[str] = None,
         catalog_version: Optional[str] = None,
+        phrase_candidate_codes: Optional[List[str]] = None,
+        require_decision: bool = False,
     ) -> IntentMatchResultDto:
         """三层识别对开启的业态生效; 其余业态 (以及三层拿不到结果时) 走旧的 5-8 级。
 
@@ -116,6 +118,28 @@ class Orchestrator:
         # must still obey the reviewed retirement policy while preserving
         # tenant-owned non-restaurant custom rows.
         visible_intents = filter_runtime_rows(visible_intents)
+        by_code = {str(row["intent_code"]): row for row in visible_intents}
+        snap = registry_module.get_registry()
+        scope = (factoryId, (businessType or "").upper())
+        literal_code = snap.literal_phrases.get(scope, {}).get(registry_module.literal_sentence(query))
+        registry_code, _ = registry_module.lookup(snap, query, factoryId, businessType)
+        hints = list(dict.fromkeys(canonical_code(code) for code in
+                                   [*(phrase_candidate_codes or []), literal_code, registry_code] if code))
+        hints = [code for code in hints if code in by_code]
+        if (not require_decision and snap.available and literal_code in by_code
+                and not _is_write_row(by_code[literal_code])
+                and enable_llm and self.decision_matcher is not None
+                and self.config.decision_enabled_for(businessType)):
+            row = by_code[literal_code]
+            return self._build_result(
+                query=query, top_candidates=[CandidateIntentDto(
+                    intentCode=literal_code, intentName=row.get("intent_name") or literal_code,
+                    intentCategory=row.get("intent_category"), confidence=1.0,
+                    matchMethod=MatchMethod.EXACT, description=row.get("description"),
+                )], method=MatchMethod.EXACT, visible_intents=visible_intents, min_confidence=0.0,
+                timing={"registryHit": 1, "decisionLayer": 1, "phraseDecisionRouting": 1},
+            )
+
         if (self.decision_matcher is not None and enable_llm
                 and self.config.decision_enabled_for(businessType)):
             # 旧出口计数 (INTENT-DISTILL-20261111): 只计数、只打日志, 不改结果
@@ -127,7 +151,7 @@ class Orchestrator:
             try:
                 result = await self._match_decision(query, factoryId, businessType, role, visible_intents,
                                                     history, task_state=task_state, ask_policy=ask_policy,
-                                                    catalog_version=catalog_version, scope_state=scope_state)
+                                                    catalog_version=catalog_version, scope_state=scope_state, phrase_hints=hints)
                 if (scope_state.get("used") and not scope_state.get("purposeRestricted")
                         and self._wants_wide_retry(result)):
                     # 业务域收窄后判成「以上都不是 / 先问清楚 / 没答出来」: 可能是域判错把对的意图挤掉了。
@@ -135,7 +159,7 @@ class Orchestrator:
                     result = await self._match_decision(query, factoryId, businessType, role, visible_intents,
                                                         history, task_state=task_state, ask_policy=ask_policy,
                                                         catalog_version=catalog_version, scope_state=scope_state,
-                                                        widen=True)
+                                                        widen=True, phrase_hints=hints)
                     if result is not None:
                         result.timingMs = {**(result.timingMs or {}), "domainRetryWide": 1}
             except Exception as ex:
@@ -143,6 +167,7 @@ class Orchestrator:
                 fallback_reason = "decision_" + exit_metrics.classify_exception(ex)
                 result = None
             if result is not None:
+                result.timingMs = {**(result.timingMs or {}), "phraseDecisionRouting": 1}
                 exit_metrics.observe_decision_answered()
                 # 决策层输出业务域 (飞轮按域分组): 选中意图的主域 / 次域, 表外意图为 None (只对带表版本的请求)
                 if catalog_version is not None:
@@ -150,6 +175,8 @@ class Orchestrator:
                     for key, value in intent_domain_of(chosen).items():
                         exit_metrics.note_trace(key, value)
                 return result
+            if phrase_candidate_codes or hints:
+                return self._phrase_clarification(query, hints, by_code)
             if scope_state.get("used") and not scope_state.get("widened"):
                 # 决策层没答出来、旧路径答 ⇒ 这次的候选集合不是缩小后的那份 (L1)
                 exit_metrics.note_trace("domainScope", "narrowed_legacy_fallback")
@@ -163,6 +190,8 @@ class Orchestrator:
                 fallback_reason or exit_metrics.get_decision_none_reason() or "decision_returned_none",
                 visible_intents)
             return legacy
+        if phrase_candidate_codes or hints:
+            return self._phrase_clarification(query, hints, by_code)
         legacy = await self._match_legacy(query, factoryId, businessType, userId, role, visible_intents,
                                           history, min_confidence, enable_llm)
         # 决策层没对这个业态 / 这次请求开 ⇒ 旧四级就是主路径 (配置使然, 不进告警分子)
@@ -171,6 +200,18 @@ class Orchestrator:
             "llm_disabled" if (self.decision_matcher is not None and not enable_llm) else "decision_not_enabled",
             visible_intents, observe_alarm=False)
         return legacy
+
+    @staticmethod
+    def _phrase_clarification(query, hints, by_code):
+        return IntentMatchResultDto(
+            userInput=query, confidence=0.0, matchMethod=MatchMethod.NONE, requiresConfirmation=True,
+            topCandidates=[CandidateIntentDto(
+                intentCode=code, intentName=by_code[code].get("intent_name") or code,
+                intentCategory=by_code[code].get("intent_category"), confidence=0.0,
+                matchMethod=MatchMethod.PHRASE_MATCH,
+            ) for code in hints[:3]],
+            timingMs={"purposeConfirmationOnly": 1, "phraseDecisionRouting": 1},
+        )
 
     async def _match_decision(
         self,
@@ -185,6 +226,7 @@ class Orchestrator:
         catalog_version: Optional[str] = None,
         scope_state: Optional[Dict[str, Any]] = None,
         widen: bool = False,
+        phrase_hints: Optional[List[str]] = None,
     ) -> Optional[IntentMatchResultDto]:
         """① 已审核精确表 → ② 读概率决策 → ③ 置信不够则 requiresConfirmation (Java 出按钮)。
 
@@ -203,24 +245,6 @@ class Orchestrator:
         if not by_code:
             exit_metrics.set_decision_none_reason("decision_no_visible_intents")
             return None
-
-        # ===== ① 精确表: 归一化后整句相等, 只认 APPROVED =====
-        snap = registry_module.get_registry()
-        if snap.available:
-            t = time.time()
-            code, _key = registry_module.lookup(snap, query, factoryId, businessType)
-            timing["registryMs"] = int((time.time() - t) * 1000)
-            if code and code in by_code:
-                row = by_code[code]
-                timing["registryHit"] = 1
-                timing["totalMs"] = int((time.time() - t0) * 1000)
-                cand = CandidateIntentDto(
-                    intentCode=code, intentName=row.get("intent_name") or code,
-                    intentCategory=row.get("intent_category"), confidence=1.0,
-                    matchMethod=MatchMethod.EXACT, description=row.get("description"),
-                )
-                return self._build_result(query=query, top_candidates=[cand], method=MatchMethod.EXACT,
-                                          visible_intents=visible_intents, min_confidence=0.0, timing=timing)
 
         # ===== 第 1 层: 业务域缩小「给模型看的」候选 (PR-4) =====
         # 只换粗选 / 合并理解提示词里列的意图。by_code 仍是全部可见意图: 精确表 (上面) 与语义召回补足的候选
@@ -262,7 +286,7 @@ class Orchestrator:
             exit_metrics.note_trace("optionSetHash", _option_set_hash(llm_visible))
 
         retriever = self.candidate_retriever or self.semantic_matcher
-        if getattr(self.config, "decision_merged", False):
+        if getattr(self.config, "decision_merged", False) and not phrase_hints:
             use_scope()
             merged = await self._match_merged(query, factoryId, businessType, role, visible_intents, history,
                                               retriever, by_code, timing, t0, state, llm_visible=llm_visible)
@@ -314,6 +338,10 @@ class Orchestrator:
                     codes.append(c)
                 if len(codes) >= self.config.decision_k:
                     break
+        if phrase_hints:
+            limit = self.config.decision_k
+            hint_limit = min(3, max(1, limit - 1))
+            codes = list(dict.fromkeys([*phrase_hints[:hint_limit], *(codes or [])]))[:limit]
         if not codes:
             exit_metrics.set_decision_none_reason("decision_no_candidates")
 
@@ -336,7 +364,7 @@ class Orchestrator:
             if probs is not None and ASK_UNAVAILABLE_KEY in probs:
                 timing["lunaPredicateUnavailable"] = 1
                 probs = {code: p for code, p in probs.items() if code != ASK_UNAVAILABLE_KEY} or None
-            if probs is None:
+            if probs is None and not phrase_hints:
                 luna_reason = exit_metrics.get_luna_failure_reason()  # None = 没启用 Luna
                 modes = {c: ("WRITE" if _is_write_row(by_code[c]) else "READ") for c in codes}
                 fallback = await run_fallback(self.decision_matcher, query, role, options, history, modes,
@@ -351,6 +379,8 @@ class Orchestrator:
             probs = await self.decision_matcher.choose(query, role, [by_code[c] for c in codes], history)
         timing["decisionMs"] = int((time.time() - t) * 1000)
         purpose = await purpose_task if purpose_task is not None else None
+        if not probs and phrase_hints and purpose not in (RequestPurpose.CONSULTATION, RequestPurpose.SOCIAL):
+            return None
         result = None
         if fallback is not None:
             result = self._result_from_fallback(fallback, query, by_code, visible_intents, timing, t0)
@@ -400,6 +430,26 @@ class Orchestrator:
         if restricted:
             # Keep a second purpose classification from authorizing a write on a wide retry.
             state["purposeRestricted"] = True
+
+        # Keep a selected read on the normal permission-checked path. The
+        # response mode only handles unselected requests and holds writes.
+        question_type = {
+            RequestPurpose.CONSULTATION: QuestionType.GENERAL_QUESTION,
+            RequestPurpose.SOCIAL: QuestionType.CONVERSATIONAL,
+        }.get(purpose)
+        selected_read = selected is not None and not _is_write_row(by_code[selected])
+        if (question_type is not None and not selected_read
+                and not timing.get("mergedCancel") and not (
+                    result is not None and result.conversationMessage == CANCEL_REPLY)):
+            answer = self._none_result(query, timing, t0)
+            answer.questionType = question_type
+            answer.conversationMessage = None
+            answer.timingMs["requestPurposeConsultation" if purpose == RequestPurpose.CONSULTATION
+                            else "requestPurposeSocial"] = 1
+            return answer
+
+        if result is not None and purpose == RequestPurpose.CURRENT:
+            result.questionType = QuestionType.OPERATIONAL_COMMAND
         if result is not None and timing.get("decisionNone"):
             return result
 
@@ -548,7 +598,6 @@ class Orchestrator:
             return None
         result = IntentMatchResultDto.empty(userInput=query)
         result.matchMethod = MatchMethod.LLM
-        result.questionType = QuestionType.CONVERSATIONAL
         # Java recognizes this as an explicit no-business-action conclusion,
         # rather than falling back to its legacy keyword/vector guesses.
         timing["decisionNone"] = 1
@@ -572,7 +621,6 @@ class Orchestrator:
         timing["totalMs"] = int((time.time() - t0) * 1000)
         result = IntentMatchResultDto.empty(userInput=query)
         result.matchMethod = MatchMethod.LLM
-        result.questionType = QuestionType.CONVERSATIONAL
         result.conversationMessage = message
         result.timingMs = timing
         return result
@@ -984,18 +1032,6 @@ class Orchestrator:
         # caller (Java side) should ask user to confirm/disambiguate.
         requires_confirmation = top1_conf < min_confidence
 
-        # questionType: best-effort guess from intent_category. Java side
-        # generates more sophisticated classification via IntentKnowledgeBase;
-        # here we map a few obvious categories to the corresponding enum.
-        # Default OPERATIONAL_COMMAND for action-style intents.
-        q_type: QuestionType = QuestionType.OPERATIONAL_COMMAND
-        if best_match and best_match.intentCategory:
-            cat = best_match.intentCategory
-            if cat == "CONVERSATIONAL":
-                q_type = QuestionType.CONVERSATIONAL
-            elif cat == "GENERAL_QUESTION":
-                q_type = QuestionType.GENERAL_QUESTION
-
         return IntentMatchResultDto(
             bestMatch=best_match,
             topCandidates=top_candidates[:5],  # cap to top-5 for response
@@ -1007,7 +1043,6 @@ class Orchestrator:
             clarificationQuestion=None,  # Java side generates dynamically
             userInput=query,
             actionType=ActionType.QUERY,  # default; Java may infer better
-            questionType=q_type,
             targetEntity=None,
             sessionId=None,
             conversationMessage=None,

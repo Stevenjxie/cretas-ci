@@ -140,6 +140,8 @@ class OrdinaryEntryPhraseShortcutTaskStateContractTest {
         when(aiIntentService.recognizeIntentWithConfidence(anyString(), anyString(), anyInt(), any(), any(), any(),
                 any(), any())).thenAnswer(inv -> IntentMatchResult.empty(inv.getArgument(0)));
         when(aiIntentService.recognizeIntentWithConfidence(anyString(), anyString(), anyInt(), any(), any(), any(),
+                any(), any(), anyList())).thenAnswer(inv -> IntentMatchResult.empty(inv.getArgument(0)));
+        when(aiIntentService.recognizeIntentWithConfidence(anyString(), anyString(), anyInt(), any(), any(), any(),
                 any(), any(), anyList(), anyMap())).thenAnswer(inv -> IntentMatchResult.empty(inv.getArgument(0)));
 
         // 第 1 轮「我要报工，产量100」的结果: 参数收集会话 (缺任务号, 产量已抽到 100)。
@@ -172,8 +174,7 @@ class OrdinaryEntryPhraseShortcutTaskStateContractTest {
         IntentExecuteResponse inventory = execute("先看下库存");
         assertThat(sessions.get(sessionId).getStatus()).as("报工被挂起").isEqualTo(SessionStatus.SUSPENDED);
         assertThat(inventory.getMetadata() == null || !Boolean.TRUE.equals(inventory.getMetadata().get("taskResumed"))).as("没有恢复任务").isTrue();
-        assertThat(inventory.getIntentCode()).as("挂起之后这句照常走短语快捷通道, 查库存照查")
-                .isEqualTo(phraseCode("先看下库存"));
+        assertThat(inventory.getStatus()).isEqualTo("NEED_CLARIFICATION");
 
         // 第 3 轮: 「继续报工」→ 回到报工 (改动前: 短语表执行成 CONTEXT_CONTINUE「正在为您恢复上次操作」)
         IntentExecuteResponse resumed = execute("继续报工");
@@ -210,19 +211,19 @@ class OrdinaryEntryPhraseShortcutTaskStateContractTest {
     }
 
     @Test
-    @DisplayName("阴性对照: 开关对本厂关 → 不挂起、不恢复; 打断即取消缺参追问, 这句照常按短语表执行 (PR-3 起 /execute 与 App 同一条管线)")
-    void switchOffKeepsThePhraseShortcutFirst() {
+    @DisplayName("阴性对照: 开关对本厂关 → 不挂起、不恢复; 打断即取消缺参追问，原话继续识别 (PR-3 起 /execute 与 App 同一条管线)")
+    void switchOffCancelsWithoutResumingTheTask() {
         taskState.setFactories("");
         clearInvocations(repo);
 
         IntentExecuteResponse inventory = execute("先看下库存");
-        assertThat(inventory.getIntentCode()).as("必然读数: 短语快捷通道执行了这句").isEqualTo(phraseCode("先看下库存"));
+        assertThat(inventory.getStatus()).isEqualTo("NEED_CLARIFICATION");
         assertThat(sessions.get(sessionId).getStatus()).as("开关关: 不挂起 (打断 = 取消, 与 App 流式一致)")
                 .isEqualTo(SessionStatus.CANCELLED);
         verify(repo, never()).findSuspendedByFactoryAndUser(anyString(), anyLong());
 
         IntentExecuteResponse cont = execute("继续报工");
-        assertThat(cont.getIntentCode()).as("开关关: 与改动前一样被短语表执行").isEqualTo(phraseCode("继续报工"));
+        assertThat(cont.getStatus()).isEqualTo("NEED_CLARIFICATION");
         assertThat(cont.getMetadata() == null || !Boolean.TRUE.equals(cont.getMetadata().get("taskResumed")))
                 .as("开关关: 不走恢复").isTrue();
         verify(repo, never()).findSuspendedByFactoryAndUser(anyString(), anyLong());

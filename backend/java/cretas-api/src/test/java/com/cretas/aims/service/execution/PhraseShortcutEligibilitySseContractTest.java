@@ -13,8 +13,10 @@ import com.cretas.aims.security.AuthenticatedActor;
 import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.service.AIIntentService;
 import com.cretas.aims.service.SemanticCacheService;
+import com.cretas.aims.service.intent.IntentConfigManagementService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -49,17 +51,51 @@ class PhraseShortcutEligibilitySseContractTest {
     private static final String TRACE = "BATCH_TRACE_BY_CUSTOMER";
     private static final String ORIGINAL = "9月20日发给XX客户的牛肉是哪批原料做的";
 
+    @Test
+    void unavailableDecisionStreamsASelectableCandidateWithoutDispatch() throws IOException {
+        var h = new Harness();
+        String role = "factory_super_admin";
+        var offered = AIIntentConfig.builder().factoryId(FACTORY).intentCode(TRACE)
+                .intentName(h.intent.getIntentName()).intentCategory("QUERY").isActive(true).build();
+        IntentConfigManagementService configs = mock(IntentConfigManagementService.class);
+        when(configs.resolveBusinessDomain(FACTORY)).thenReturn("FACTORY");
+        when(configs.getIntentByCode(FACTORY, TRACE)).thenReturn(Optional.of(offered));
+        when(configs.hasPermission(FACTORY, TRACE, role)).thenReturn(true);
+        ReflectionTestUtils.setField(h.service, "clarificationCandidateService",
+                new ClarificationCandidateService(configs, null, null, new WriteGuardService()));
+        when(h.intents.recognizeIntentWithConfidence(
+                eq(ORIGINAL), eq(FACTORY), eq(3), any(), eq(role), any(), any(), any(), any()))
+                .thenReturn(IntentMatchResult.empty(ORIGINAL).toBuilder().requiresConfirmation(true)
+                        .timingMs(Map.of("purposeConfirmationOnly", 1L))
+                        .topCandidates(List.of(IntentMatchResult.CandidateIntent.fromConfig(
+                                offered, 0.0, 0, List.of(), IntentMatchResult.MatchMethod.PHRASE_MATCH)))
+                        .build());
+
+        h.execute(ORIGINAL, role);
+
+        verify(h.service).sendSseEvent(any(), eq("result"), argThat(event ->
+                event instanceof IntentExecuteResponse response && "NEED_CLARIFICATION".equals(response.getStatus())
+                        && response.getSuggestedActions().stream().anyMatch(action ->
+                                "SELECT_INTENT".equals(action.getActionCode())
+                                        && TRACE.equals(action.getParameters().get("intentCode")))));
+        verifyNoInteractions(h.dispatch);
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"sales_manager", "factory_super_admin"})
-    void singleTraceQuestionTakesShortcutForBothRoles(String role) throws IOException {
+    void singleTraceQuestionUsesDecisionForBothRoles(String role) throws IOException {
         for (String input : List.of(ORIGINAL, "9 月 20 号，发给上海连锁餐饮的酱卤牛肉，是哪批原料做的？")) {
             var h = new Harness();
+            when(h.intents.recognizeIntentWithConfidence(
+                    eq(input), eq(FACTORY), eq(3), any(), eq(role), any(), any(), any(), any()))
+                    .thenReturn(IntentMatchResult.builder().bestMatch(h.intent).confidence(0.95)
+                            .matchMethod(IntentMatchResult.MatchMethod.LLM).build());
             h.execute(input, role);
-            verify(h.intents, never()).recognizeIntentWithConfidence(
+            verify(h.intents).recognizeIntentWithConfidence(
                     anyString(), anyString(), anyInt(), any(), anyString(), any(), any(), any(), any());
             verify(h.service).sendSseEvent(any(), eq("intent_recognized"), argThat(event ->
                     event instanceof Map<?, ?> fields && TRACE.equals(fields.get("intentCode"))
-                            && "PHRASE_MATCH".equals(fields.get("matchMethod"))));
+                            && "LLM".equals(fields.get("matchMethod"))));
             verify(h.dispatch).executeWithTool(
                     eq(h.tool), eq(FACTORY), any(), eq(h.intent), eq(USER_ID), eq(role), any());
             verify(h.service).sendSseEvent(any(), eq("complete"), any());

@@ -77,10 +77,10 @@ def _app(monkeypatch, outage=False, rows=None, matcher=None):
     return app
 
 
-def _post(app, query):
+def _post(app, query, **options):
     response = TestClient(app).post('/api/ai/intent/match', json={
         'query': query, 'factoryId': 'F006', 'businessType': 'FACTORY', 'userId': '1686', 'role': 'operator',
-        'history': []}, headers={'X-Factory-Id': 'F006'})
+        'history': [], **options}, headers={'X-Factory-Id': 'F006'})
     assert response.status_code == 200 and response.json()['success'] is True
     return response.json()['data']
 
@@ -105,6 +105,17 @@ def test_real_match_entry_trace_records_where_the_decision_fell_back(monkeypatch
     assert attempt['candidateCodes'] == ['MATERIAL_BATCH_QUERY']
     assert attempt['probabilities'] == {} and attempt['choice'] is None
     assert attempt['purpose'] == 'UNAVAILABLE'
+
+
+def test_real_match_entry_only_offers_visible_phrase_codes_after_model_outage(monkeypatch):
+    other_tenant = {**ROW, 'id': '2', 'intent_code': 'CUSTOMER_SEARCH', 'factory_id': 'F007'}
+    app = _app(monkeypatch, outage=True, rows=[ROW, other_tenant])
+    data = _post(app, '这批原料还有多少库存？',
+                 phraseCandidateCodes=['CUSTOMER_SEARCH', 'MATERIAL_BATCH_QUERY'], mode='READ')
+
+    assert data['bestMatch'] is None
+    assert data['requiresConfirmation'] and data['timingMs']['purposeConfirmationOnly'] == 1
+    assert [item['intentCode'] for item in data['topCandidates']] == ['MATERIAL_BATCH_QUERY']
 
 
 def test_audit_01_weak_none_does_not_promote_the_write_candidate(monkeypatch):

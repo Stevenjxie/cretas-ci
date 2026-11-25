@@ -103,10 +103,6 @@ public class ReportCostQueryTool extends AbstractBusinessTool {
                 compact ? null : product.leadIn(true));
     }
 
-    public boolean matchesNamedCostQuestion(String factoryId, String sentence) {
-        return namedCostProduct(factoryId, sentence).isPresent();
-    }
-
     private java.util.Optional<ReportToolSchemas.ProductResolution> namedCostProduct(String factoryId, String sentence) {
         return com.cretas.aims.config.BusinessQueryPhrases.costProductName(sentence).flatMap(name -> {
             var product = ReportToolSchemas.resolveProduct(productTypeRepository, factoryId, name);

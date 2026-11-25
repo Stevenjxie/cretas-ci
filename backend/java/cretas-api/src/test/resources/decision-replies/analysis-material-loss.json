@@ -1,0 +1,43 @@
+{
+  "success": true,
+  "data": {
+    "bestMatch": null,
+    "topCandidates": [],
+    "confidence": 0.0,
+    "matchMethod": "LLM",
+    "matchedKeywords": [],
+    "isStrongSignal": false,
+    "requiresConfirmation": false,
+    "clarificationQuestion": null,
+    "userInput": "分析近期原料损耗上升的原因",
+    "actionType": "UNKNOWN",
+    "questionType": "GENERAL_QUESTION",
+    "targetEntity": null,
+    "sessionId": null,
+    "conversationMessage": null,
+    "isMultiIntent": null,
+    "additionalIntents": null,
+    "executionStrategy": null,
+    "timingMs": {
+      "decisionLayer": 1,
+      "historyTurns": 0,
+      "rerankMs": 585,
+      "rerankOk": 1,
+      "askTierAggressive": 1,
+      "requestPurposeMs": 604,
+      "decisionMs": 520,
+      "decisionNoneP": 0,
+      "decisionClarifyP": 0,
+      "lunaPolicyV3": 1,
+      "lunaAskP": 390,
+      "lunaReadWithDefaults": 1,
+      "totalMs": 1106,
+      "decisionNone": 1,
+      "requestPurposeConsultation": 1,
+      "phraseDecisionRouting": 1
+    },
+    "preprocessedQuery": null
+  },
+  "message": "OK",
+  "code": null
+}

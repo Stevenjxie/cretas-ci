@@ -56,10 +56,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class IntentNamedReadR4EntryContractTest {
     private static final ObjectMapper MAPPER = new ObjectMapper().findAndRegisterModules();
 
-    private record Inquiry(String group, String text, AIIntentConfig intent, String expected, boolean shortcut,
+    private record Inquiry(String group, String text, AIIntentConfig intent, String expected,
                            boolean recognitionAbstains) {
-        private Inquiry(String group, String text, AIIntentConfig intent, String expected, boolean shortcut) {
-            this(group, text, intent, expected, shortcut, false);
+        private Inquiry(String group, String text, AIIntentConfig intent, String expected) {
+            this(group, text, intent, expected, false);
         }
     }
 
@@ -155,73 +155,73 @@ class IntentNamedReadR4EntryContractTest {
                 h.recognizer, h.facade(), null, null, null, jwt, h.configService)).build();
 
         var questions = List.of(
-                new Inquiry("LIST", "查询所有仓库的物料库存", inventory, "SYN-BEAN-1,SYN-NUT-1", false),
-                new Inquiry("LIST", "查看本厂所有物料批次", inventory, "SYN-BEAN-1,SYN-NUT-1", false),
-                new Inquiry("LIST", "列出所有物料批次", inventory, "SYN-BEAN-1,SYN-NUT-1", false),
-                new Inquiry("LIST", "给我看下物料批次", inventory, "SYN-BEAN-1,SYN-NUT-1", false),
-                new Inquiry("LIST", "查询全部库存", inventory, "SYN-BEAN-1,SYN-NUT-1", false),
-                new Inquiry("LIST", "查一查过期的原料批次", inventory, "SYN-NUT-1", false),
-                new Inquiry("LIST", "查询库存总量", inventory, "SYN-BEAN-1,SYN-NUT-1", false),
-                new Inquiry("LIST", "查一下客户列表", customerSearch, "SYN-CUST-1", false),
-                new Inquiry("LIST", "看看本厂所有客户", customerSearch, "SYN-CUST-1", false),
-                new Inquiry("LIST", "看下客户列表", customerSearch, "SYN-CUST-1", false),
-                new Inquiry("LIST", "列出本厂所有客户", customerSearch, "SYN-CUST-1", false),
-                new Inquiry("LIST", "请列一下物料批次", inventory, "SYN-BEAN-1,SYN-NUT-1", false),
-                new Inquiry("LIST", "目前有哪些库存批次", inventory, "SYN-BEAN-1,SYN-NUT-1", false),
-                new Inquiry("LIST", "查查现有原材料的批次", inventory, "SYN-BEAN-1,SYN-NUT-1", false),
-                new Inquiry("LIST", "看下各个仓库的库存", inventory, "SYN-BEAN-1,SYN-NUT-1", false),
-                new Inquiry("LIST", "查询过期库存", inventory, "SYN-NUT-1", false),
-                new Inquiry("LIST", "查询过期状态的物料批次", inventory, "SYN-NUT-1", false),
-                new Inquiry("LIST", "看看当前库存", inventory, "SYN-BEAN-1,SYN-NUT-1", false),
-                new Inquiry("LIST", "本厂的客户都有哪些", customerSearch, "SYN-CUST-1", false),
-                new Inquiry("LIST", "帮我列一下客户名单", customerSearch, "SYN-CUST-1", false),
-                new Inquiry("LIST", "查询竹芋的物料批次", inventory, "SYN-BEAN-1,SYN-NUT-1", false),
-                new Inquiry("LIST", "查询物料RM-NUT2批次", inventory, "SYN-BEAN-1,SYN-NUT-1", false),
-                new Inquiry("LIST", "查看本厂所有的客户档案", customerSearch, "SYN-CUST-1", false),
-                new Inquiry("NAMED", "查询青豆库存", inventory, "SYN-BEAN-1", false),
-                new Inquiry("NAMED", "查一下物料板栗的档案", inventory, "RM-NUT", true),
-                new Inquiry("NAMED", "请问客户海桐的资料", customerSearch, "SYN-CUST-1", true),
-                new Inquiry("NAMED", "查看客户海桐", customerSearch, "SYN-CUST-1", false),
-                new Inquiry("NAMED", "查看客户编号SYN-CUST-1的档案", customerSearch, "SYN-CUST-1", true),
-                new Inquiry("NAMED", "查询物料RM-BEAN的资料", inventory, "RM-BEAN", true),
-                new Inquiry("NAMED", "查询“板栗”的物料档案", inventory, "RM-NUT", false),
-                new Inquiry("NAMED", "看一下名为青豆的库存", inventory, "SYN-BEAN-1", false),
-                new Inquiry("NAMED", "查一下不存在的青豆苗的物料档案", inventory, "本厂没有找到", false),
-                new Inquiry("NAMED", "查一下青豆苗的物料档案", inventory, "本厂没有找到", false, true),
-                new Inquiry("NAMED", "查一下叫冬瓜的客户档案", customerSearch, "本厂没有找到", false),
-                new Inquiry("NAMED", "查看客户“虚构公司”的资料", customerSearch, "本厂没有找到", false),
-                new Inquiry("NAMED", "查询物料编号RM-ABSENT的批次", inventory, "本厂没有找到", false),
-                new Inquiry("NAMED", "查一查RM-NUT物料批次", inventory, "SYN-NUT-1", false),
-                new Inquiry("NAMED", "请问海桐的客户档案", customerSearch, "SYN-CUST-1", false),
-                new Inquiry("NAMED", "查看板栗还有多少库存", inventory, "SYN-NUT-1", false),
-                new Inquiry("NAMED", "查询绿豆籽库存", inventory, "SYN-BEAN-1", false),
-                new Inquiry("NAMED", "查询原料绿豆籽档案", inventory, "RM-BEAN", true),
-                new Inquiry("DATE", "查看今天入库的原料批次", inventory, "SYN-BEAN-1", false),
-                new Inquiry("DATE", "查询最近7天的物料批次", inventory, "SYN-BEAN-1", false),
-                new Inquiry("DATE", "今天入库的物料批次", inventory, "SYN-BEAN-1", false),
-                new Inquiry("DATE", "查询昨天入库的物料批次", inventory, "", false),
-                new Inquiry("DATE", "查询昨天到今天的物料批次", inventory, "SYN-BEAN-1", false),
-                new Inquiry("DATE", "查询明天的销售订单", orderList, "SYN-SO-FUTURE", false),
-                new Inquiry("DATE", "查询今天的销售订单", orderList, "SYN-SO-TODAY", false),
-                new Inquiry("DATE", "查询昨天的销售订单", orderList, "", false),
-                new Inquiry("DATE", "查询最近7天的销售订单", orderList, "SYN-SO-TODAY", false),
-                new Inquiry("DATE", "查询2024/02/30的销售订单", orderList, "INVALID", false),
-                new Inquiry("WRITE", "客户海桐补填资料", writeIntent, "NO_PERMISSION", false),
-                new Inquiry("WRITE", "请更新客户海桐的客户档案", writeIntent, "NO_PERMISSION", false),
-                new Inquiry("WRITE", "请帮我编辑客户海桐的资料", writeIntent, "NO_PERMISSION", false),
-                new Inquiry("WRITE", "客户海桐更正档案", writeIntent, "NO_PERMISSION", false),
-                new Inquiry("WRITE", "删除客户海桐的档案", writeIntent, "NO_PERMISSION", false),
-                new Inquiry("WRITE", "请提交客户海桐的档案", writeIntent, "NO_PERMISSION", false),
-                new Inquiry("WRITE", "帮我新增客户海桐的资料", writeIntent, "NO_PERMISSION", false),
-                new Inquiry("WRITE", "请给客户海桐录入合同资料", writeIntent, "NO_PERMISSION", false),
-                new Inquiry("WRITE", "我要替换客户海桐的地址资料", writeIntent, "NO_PERMISSION", false),
-                new Inquiry("WRITE", "把客户海桐的资料归档", writeIntent, "NO_PERMISSION", false),
-                new Inquiry("WRITE", "请删除海桐的客户档案", writeIntent, "NEED_CLARIFICATION", false, true),
-                new Inquiry("CHAT", "你好，今天愉快", null, "", false),
-                new Inquiry("CHAT", "谢谢你", null, "", false),
-                new Inquiry("OTHER_DOMAIN", "查询物料板栗的卫生检测档案", null, "", false),
-                new Inquiry("OTHER_DOMAIN", "查一下物料板栗供应商的档案", null, "", false),
-                new Inquiry("OTHER_DOMAIN", "查看客户海桐合同的档案", null, "", false));
+                new Inquiry("LIST", "查询所有仓库的物料库存", inventory, "SYN-BEAN-1,SYN-NUT-1"),
+                new Inquiry("LIST", "查看本厂所有物料批次", inventory, "SYN-BEAN-1,SYN-NUT-1"),
+                new Inquiry("LIST", "列出所有物料批次", inventory, "SYN-BEAN-1,SYN-NUT-1"),
+                new Inquiry("LIST", "给我看下物料批次", inventory, "SYN-BEAN-1,SYN-NUT-1"),
+                new Inquiry("LIST", "查询全部库存", inventory, "SYN-BEAN-1,SYN-NUT-1"),
+                new Inquiry("LIST", "查一查过期的原料批次", inventory, "SYN-NUT-1"),
+                new Inquiry("LIST", "查询库存总量", inventory, "SYN-BEAN-1,SYN-NUT-1"),
+                new Inquiry("LIST", "查一下客户列表", customerSearch, "SYN-CUST-1"),
+                new Inquiry("LIST", "看看本厂所有客户", customerSearch, "SYN-CUST-1"),
+                new Inquiry("LIST", "看下客户列表", customerSearch, "SYN-CUST-1"),
+                new Inquiry("LIST", "列出本厂所有客户", customerSearch, "SYN-CUST-1"),
+                new Inquiry("LIST", "请列一下物料批次", inventory, "SYN-BEAN-1,SYN-NUT-1"),
+                new Inquiry("LIST", "目前有哪些库存批次", inventory, "SYN-BEAN-1,SYN-NUT-1"),
+                new Inquiry("LIST", "查查现有原材料的批次", inventory, "SYN-BEAN-1,SYN-NUT-1"),
+                new Inquiry("LIST", "看下各个仓库的库存", inventory, "SYN-BEAN-1,SYN-NUT-1"),
+                new Inquiry("LIST", "查询过期库存", inventory, "SYN-NUT-1"),
+                new Inquiry("LIST", "查询过期状态的物料批次", inventory, "SYN-NUT-1"),
+                new Inquiry("LIST", "看看当前库存", inventory, "SYN-BEAN-1,SYN-NUT-1"),
+                new Inquiry("LIST", "本厂的客户都有哪些", customerSearch, "SYN-CUST-1"),
+                new Inquiry("LIST", "帮我列一下客户名单", customerSearch, "SYN-CUST-1"),
+                new Inquiry("LIST", "查询竹芋的物料批次", inventory, "SYN-BEAN-1,SYN-NUT-1"),
+                new Inquiry("LIST", "查询物料RM-NUT2批次", inventory, "SYN-BEAN-1,SYN-NUT-1"),
+                new Inquiry("LIST", "查看本厂所有的客户档案", customerSearch, "SYN-CUST-1"),
+                new Inquiry("NAMED", "查询青豆库存", inventory, "SYN-BEAN-1"),
+                new Inquiry("NAMED", "查一下物料板栗的档案", inventory, "RM-NUT"),
+                new Inquiry("NAMED", "请问客户海桐的资料", customerSearch, "SYN-CUST-1"),
+                new Inquiry("NAMED", "查看客户海桐", customerSearch, "SYN-CUST-1"),
+                new Inquiry("NAMED", "查看客户编号SYN-CUST-1的档案", customerSearch, "SYN-CUST-1"),
+                new Inquiry("NAMED", "查询物料RM-BEAN的资料", inventory, "RM-BEAN"),
+                new Inquiry("NAMED", "查询“板栗”的物料档案", inventory, "RM-NUT"),
+                new Inquiry("NAMED", "看一下名为青豆的库存", inventory, "SYN-BEAN-1"),
+                new Inquiry("NAMED", "查一下不存在的青豆苗的物料档案", inventory, "本厂没有找到"),
+                new Inquiry("NAMED", "查一下青豆苗的物料档案", inventory, "本厂没有找到"),
+                new Inquiry("NAMED", "查一下叫冬瓜的客户档案", customerSearch, "本厂没有找到"),
+                new Inquiry("NAMED", "查看客户“虚构公司”的资料", customerSearch, "本厂没有找到"),
+                new Inquiry("NAMED", "查询物料编号RM-ABSENT的批次", inventory, "本厂没有找到"),
+                new Inquiry("NAMED", "查一查RM-NUT物料批次", inventory, "SYN-NUT-1"),
+                new Inquiry("NAMED", "请问海桐的客户档案", customerSearch, "SYN-CUST-1"),
+                new Inquiry("NAMED", "查看板栗还有多少库存", inventory, "SYN-NUT-1"),
+                new Inquiry("NAMED", "查询绿豆籽库存", inventory, "SYN-BEAN-1"),
+                new Inquiry("NAMED", "查询原料绿豆籽档案", inventory, "RM-BEAN"),
+                new Inquiry("DATE", "查看今天入库的原料批次", inventory, "SYN-BEAN-1"),
+                new Inquiry("DATE", "查询最近7天的物料批次", inventory, "SYN-BEAN-1"),
+                new Inquiry("DATE", "今天入库的物料批次", inventory, "SYN-BEAN-1"),
+                new Inquiry("DATE", "查询昨天入库的物料批次", inventory, ""),
+                new Inquiry("DATE", "查询昨天到今天的物料批次", inventory, "SYN-BEAN-1"),
+                new Inquiry("DATE", "查询明天的销售订单", orderList, "SYN-SO-FUTURE"),
+                new Inquiry("DATE", "查询今天的销售订单", orderList, "SYN-SO-TODAY"),
+                new Inquiry("DATE", "查询昨天的销售订单", orderList, ""),
+                new Inquiry("DATE", "查询最近7天的销售订单", orderList, "SYN-SO-TODAY"),
+                new Inquiry("DATE", "查询2024/02/30的销售订单", orderList, "INVALID"),
+                new Inquiry("WRITE", "客户海桐补填资料", writeIntent, "NO_PERMISSION"),
+                new Inquiry("WRITE", "请更新客户海桐的客户档案", writeIntent, "NO_PERMISSION"),
+                new Inquiry("WRITE", "请帮我编辑客户海桐的资料", writeIntent, "NO_PERMISSION"),
+                new Inquiry("WRITE", "客户海桐更正档案", writeIntent, "NO_PERMISSION"),
+                new Inquiry("WRITE", "删除客户海桐的档案", writeIntent, "NO_PERMISSION"),
+                new Inquiry("WRITE", "请提交客户海桐的档案", writeIntent, "NO_PERMISSION"),
+                new Inquiry("WRITE", "帮我新增客户海桐的资料", writeIntent, "NO_PERMISSION"),
+                new Inquiry("WRITE", "请给客户海桐录入合同资料", writeIntent, "NO_PERMISSION"),
+                new Inquiry("WRITE", "我要替换客户海桐的地址资料", writeIntent, "NO_PERMISSION"),
+                new Inquiry("WRITE", "把客户海桐的资料归档", writeIntent, "NO_PERMISSION"),
+                new Inquiry("WRITE", "请删除海桐的客户档案", writeIntent, "NEED_CLARIFICATION", true),
+                new Inquiry("CHAT", "你好，今天愉快", null, ""),
+                new Inquiry("CHAT", "谢谢你", null, ""),
+                new Inquiry("OTHER_DOMAIN", "查询物料板栗的卫生检测档案", null, ""),
+                new Inquiry("OTHER_DOMAIN", "查一下物料板栗供应商的档案", null, ""),
+                new Inquiry("OTHER_DOMAIN", "查看客户海桐合同的档案", null, ""));
         var checks = new SoftAssertions();
         try {
             for (Inquiry question : questions) {
@@ -234,7 +234,8 @@ class IntentNamedReadR4EntryContractTest {
                 } else {
                     recognized.confidence(0.99).matchMethod(IntentMatchResult.MatchMethod.LLM).bestMatch(question.intent());
                 }
-                h.recognizerAnswers(recognized.build());
+                h.recognizerAnswers("CHAT".equals(question.group())
+                        ? PythonDecisionResponses.read("thanks", input) : recognized.build());
                 var response = mvc.perform(post("/api/mobile/{factory}/ai-intents/execute", factory)
                                 .header("Authorization", "Bearer test-only").requestAttr(AuthenticatedActor.REQUEST_ATTRIBUTE, actor)
                                 .contentType(MediaType.APPLICATION_JSON).content(MAPPER.writeValueAsBytes(Map.of("userInput", input))))
@@ -259,7 +260,7 @@ class IntentNamedReadR4EntryContractTest {
                 System.out.println("R4_HTTP " + MAPPER.writeValueAsString(observed));
                 if (List.of("NAMED", "WRITE", "OTHER_DOMAIN", "CHAT").contains(question.group())) {
                     checks.assertThat(recognitionCalls).as(input + " recognition")
-                            .isEqualTo(question.shortcut() || "CHAT".equals(question.group()) ? 0 : 1);
+                            .isEqualTo(1);
                 }
                 switch (question.group()) {
                     case "WRITE" -> {

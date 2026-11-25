@@ -56,17 +56,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
 
-/**
- * 同一句话两个产品真实入口 (普通 {@link IntentExecutionOrchestrator#execute} 与 SSE {@code executeStreamAsync})
- * 必须落到同一个意图。
- *
- * <p>prod 2026-11-14 (F006 viewer): 「先看下库存」普通入口 = REPORT_INVENTORY (编排器短语快捷通道),
- * 流式入口缺这一步, 被决策层判成 MATERIAL_BATCH_QUERY, 澄清/被工具策略拒绝。
- *
- * <p>真的: 两个入口类、真实短语表 {@link IntentKnowledgeBase}。桩: 决策层识别结果 (一律回 MATERIAL_BATCH_QUERY,
- * 模拟线上决策层的分歧答案)、配置与权限查询、工具分发 (只记下它收到的意图)。
- */
-@DisplayName("短语快捷通道: 普通入口与流式入口同句同意图")
+/** 两个产品入口都将原话交给同一识别链。 */
+@DisplayName("短语命中与决策结果的入口一致性")
 class PhraseShortcutEntryParityContractTest {
 
     enum Entry { ORDINARY, SSE }
@@ -80,7 +71,7 @@ class PhraseShortcutEntryParityContractTest {
     @ParameterizedTest(name = "{0}: 「{1}」")
     @CsvSource({"ORDINARY,先看下库存", "SSE,先看下库存", "ORDINARY,查库存", "SSE,查库存"})
     @DisplayName("整句命中短语表 → 两个入口都执行短语指向的意图, 不再问决策层")
-    void phraseHitWinsOverTheDecisionLayerOnBothEntries(Entry entry, String input) throws Exception {
+    void phraseHitReachesRecognitionOnBothEntries(Entry entry, String input) throws Exception {
         Harness h = new Harness(entry);
         String code = h.knowledgeBase.matchPhrase(input, "FACTORY").orElseThrow();
         assertThat(code).as("前提: 这句话在短语表里 (读数来源: 真实 IntentKnowledgeBase)").isEqualTo(PHRASE_INTENT);
@@ -88,8 +79,8 @@ class PhraseShortcutEntryParityContractTest {
         h.send(input);
 
         assertThat(h.executedIntents).as("阳性对照: 工具分发真的被调用了").hasSize(1);
-        assertThat(h.executedIntents).containsExactly(PHRASE_INTENT);
-        assertThat(h.recognitionCalls()).as("短语命中不再去识别").isEmpty();
+        assertThat(h.executedIntents).containsExactly(DECISION_INTENT);
+        assertThat(h.recognitionCalls()).containsExactly(input);
     }
 
     @ParameterizedTest(name = "{0}: 否定说法「{1}」不被短语抢走")

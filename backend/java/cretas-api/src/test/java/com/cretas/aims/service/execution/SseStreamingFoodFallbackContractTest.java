@@ -51,16 +51,13 @@ class SseStreamingFoodFallbackContractTest {
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
                 .thenReturn(IntentPermissionGate.PermissionCheck.allowed());
         ReflectionTestUtils.setField(turnSteps, "intentPermissionGate", analyticsGate);
-        when(knowledge.detectQuestionType(QUESTION)).thenReturn(IntentKnowledgeBase.QuestionType.GENERAL_QUESTION);
         when(knowledge.matchPhrase(QUESTION)).thenReturn(Optional.of("FOOD_KNOWLEDGE_QUERY"));
         when(intents.getIntentByCode("F006", "FOOD_KNOWLEDGE_QUERY")).thenReturn(food);
         when(analysis.isAnalysisRequest(eq(QUESTION), any())).thenReturn(isAnalysis);
         when(config.getFastModel()).thenReturn("test-text-model");
         when(cache.queryCache("F006", QUESTION)).thenReturn(SemanticCacheHit.miss(0L));
         when(intents.recognizeIntentWithConfidence(eq(QUESTION), eq("F006"), eq(3), eq(77L),
-                eq("factory_super_admin"), any(), any(), any(), eq(List.of()))).thenReturn(IntentMatchResult.builder()
-                .matchMethod(IntentMatchResult.MatchMethod.NONE)
-                .questionType(IntentKnowledgeBase.QuestionType.OPERATIONAL_COMMAND).build());
+                eq("factory_super_admin"), any(), any(), any(), eq(List.of()))).thenReturn(PythonDecisionResponses.read("food", QUESTION));
         doNothing().when(service).sendSseEvent(any(), any(), any());
         try (AuthenticatedActor.ActorScope ignored = trustedFactoryActor()) {
             ReflectionTestUtils.invokeMethod(service, "executeStreamAsync", emitter, "F006",
@@ -77,9 +74,10 @@ class SseStreamingFoodFallbackContractTest {
         ArgumentCaptor<ChatCompletionRequest> request = ArgumentCaptor.forClass(ChatCompletionRequest.class);
         verify(llm).chatCompletionStream(request.capture(), any(), any());
         assertThat(request.getValue().getMessages().get(1).getContent()).isEqualTo(QUESTION);
-        verify(cache, never()).queryCache(any(), any());
+        verify(cache).queryCache("F006", QUESTION);
         verify(intents, never()).recognizeIntentWithConfidence(any(), any(), anyInt(), any(), any(), any(), any(), any());
-        verify(intents, never()).recognizeIntentWithConfidence(any(), any(), anyInt(), any(), any(), any(), any(), any(), anyList());
+        verify(intents).recognizeIntentWithConfidence(eq(QUESTION), eq("F006"), eq(3), eq(77L),
+                eq("factory_super_admin"), any(), any(), any(), eq(List.of()));
     }
 
     @Test
@@ -100,7 +98,8 @@ class SseStreamingFoodFallbackContractTest {
         // 不进闲聊, 也不再绕一圈识别
         execute(Optional.of(AIIntentConfig.builder().intentCode("FOOD_KNOWLEDGE_QUERY").isActive(true).build()), false);
         verify(llm, never()).chatCompletionStream(any(), any(), any());
-        verify(intents, never()).recognizeIntentWithConfidence(any(), any(), anyInt(), any(), any(), any(), any(), any(), anyList());
+        verify(intents).recognizeIntentWithConfidence(eq(QUESTION), eq("F006"), eq(3), eq(77L),
+                eq("factory_super_admin"), any(), any(), any(), eq(List.of()));
         verify(intents, org.mockito.Mockito.atLeastOnce()).getIntentByCode("F006", "FOOD_KNOWLEDGE_QUERY");
         verify(service).sendSseEvent(eq(emitter), eq("result"), any());
     }
@@ -111,6 +110,7 @@ class SseStreamingFoodFallbackContractTest {
         execute(Optional.of(AIIntentConfig.builder().intentCode("FOOD_KNOWLEDGE_QUERY").isActive(true).build()), true);
         verify(llm, never()).chatCompletionStream(any(), any(), any());
         verify(analysis).detectAnalysisTopic(QUESTION);
-        verify(intents, never()).recognizeIntentWithConfidence(any(), any(), anyInt(), any(), any(), any(), any(), any(), anyList());
+        verify(intents).recognizeIntentWithConfidence(eq(QUESTION), eq("F006"), eq(3), eq(77L),
+                eq("factory_super_admin"), any(), any(), any(), eq(List.of()));
     }
 }

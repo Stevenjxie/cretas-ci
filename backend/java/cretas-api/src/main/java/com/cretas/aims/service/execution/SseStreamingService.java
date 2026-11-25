@@ -3,7 +3,6 @@ package com.cretas.aims.service.execution;
 import com.cretas.aims.ai.tool.impl.crm.CustomerSearchTool;
 import com.cretas.aims.ai.tool.impl.material.MaterialBatchQueryTool;
 import com.cretas.aims.ai.tool.ToolRbacEnforcer;
-import com.cretas.aims.config.NamedReadPhrases;
 
 import com.cretas.aims.i18n.AiOutputLanguage;
 import com.cretas.aims.i18n.RequestLocaleContext;
@@ -618,51 +617,9 @@ public class SseStreamingService {
                     && streamFollowUpConfirmation(emitter, factoryId, request, userId, userRole, startTime)) {
                 return;
             }
-            // 1.4. 短语快捷通道 —— 与 /execute (IntentExecutionOrchestrator 0.2) 同一张短语表、同一条优先级:
-            //      整句命中已知短语 (「先看下库存」→ REPORT_INVENTORY) 就定这个意图, 不再去问决策层。
-            //      2026-11-14 F006 实测: 流式缺这一步, 同一句话被决策层判成 MATERIAL_BATCH_QUERY, 与普通入口分叉。
-            //      命中后下面的缓存 / 早期问题类型 / 识别都跳过, 但意图权限、缺参追问、写确认照常在第 5-7 步。
-            IntentMatchResult phraseShortcut = factoryPackConstrained || negation != QueryPreprocessorService.NegationKind.NONE
-                    ? null : tryPhraseShortcut(factoryId, userInput);
-            if (!factoryPackConstrained && negation == QueryPreprocessorService.NegationKind.NONE
-                    && userInput != null && !userInput.isEmpty()) {
-                recordPhraseShortcutExit(factoryId, phraseShortcut);
-            }
-
-            // 1.5. 早期问题类型检测 (两入口一份, PR-3; PR-2b C 类 #16): 早期即判通用咨询 / 闲聊的句子 ——
-            //      分析流 (复杂度路由 / 多代理)、食品知识、RAG 路由、短语表意图由编排器的唯一实现接;
-            //      业务问法 (「这个月卖得怎么样」) 交给下面的识别; 其余闲聊走流式模型回复。否定说法不进这里。
-            if (!factoryPackConstrained && phraseShortcut == null && !negationVetoWrite
-                    && userInput != null && !userInput.isEmpty()) {
-                QuestionType earlyQuestionType = knowledgeBase.detectQuestionType(userInput);
-                if (earlyQuestionType == QuestionType.GENERAL_QUESTION ||
-                    earlyQuestionType == QuestionType.CONVERSATIONAL) {
-                    IntentExecuteResponse routed = turnSteps == null ? null
-                            : turnSteps.routeEarlyGeneralQuestion(factoryId, userInput, earlyQuestionType,
-                                    request, userId, userRole);
-                    if (routed != null) {
-                        log.info("Stream: 早期{}由分析流 / 知识 / 短语路由接住: status={}", earlyQuestionType,
-                                routed.getStatus());
-                        streamTerminalResponse(emitter, routed, startTime);
-                        return;
-                    }
-                    // 业务问法 (「这个月卖得怎么样」) 不进闲聊 / 老板提问模型: 交给下面的识别, 识别不出就是澄清候选
-                    if (com.cretas.aims.ai.grounding.ChatBusinessFactGuard.isBusinessQuestion(userInput)) {
-                        log.info("[ChatBusinessFactGuard] Stream: 业务问法不进闲聊, 交给意图识别: questionType={}",
-                                earlyQuestionType);
-                    } else {
-                        log.info("Stream: 早期检测到{}，使用流式 LLM 回复", earlyQuestionType);
-                        streamConversationalResponse(emitter, factoryId, userId, userRole,
-                                request.getSessionId(), userInput, earlyQuestionType,
-                                request.getEnableThinking(), request.getThinkingBudget(), startTime, miniCancellation);
-                        return;
-                    }
-                }
-            }
-
             // 2. 查询语义缓存
             // 第 3b 步: 带最近对话的轮次也不读语义缓存 (缓存键只有工厂+原话, 不含上下文)。
-            boolean skipCacheForScopedRequest = factoryPackConstrained || phraseShortcut != null
+            boolean skipCacheForScopedRequest = factoryPackConstrained
                     || !recentTurns(request).isEmpty();
             SemanticCacheHit cacheHit = skipCacheForScopedRequest
                     ? SemanticCacheHit.miss(0L)
@@ -695,9 +652,7 @@ public class SseStreamingService {
             ));
 
             IntentMatchResult matchResult;
-            if (phraseShortcut != null) {
-                matchResult = phraseShortcut;
-            } else try {
+            try {
                 // spec §8.2 洞②: 流式路径同样把 tab 模式带进识别层, 否则咨询 tab 走 SSE 时
                 // 候选集里仍然留着写意图 (多意图执行/兜底重排会用到它们)。
                 Long recognizerUserId = trustedFactoryActor ? userId : null;
@@ -727,14 +682,17 @@ public class SseStreamingService {
                 return;
             }
 
-            // A clearly delimited archive request can still answer after the normal recognizer abstains.
             String levelTicket = com.cretas.aims.client.AiLevelRequest.takeResponseTicket();
             if (levelTicket != null) {
                 sendSseEvent(emitter, "ai_turn", Map.of("turnId", levelTicket));
             }
-            if (trustedFactoryActor && !factoryPackConstrained && negation == QueryPreprocessorService.NegationKind.NONE
-                    && !matchResult.hasMatch() && matchResult.getMatchMethod() == IntentMatchResult.MatchMethod.NONE) {
-                matchResult = namedArchiveAfterAbstention(factoryId, userInput, matchResult);
+            com.cretas.aims.service.intent.flywheel.IntentFlywheelTurnContext.noteRecognition(matchResult);
+
+            if (negationVetoWrite && matchResult.hasMatch()
+                    && IntentExecutionOrchestrator.isWriteIntentDeclarationAware(
+                            matchResult.getBestMatch(), intentAccessModeFilter, writeGuardService)) {
+                streamTerminalResponse(emitter, IntentTurnSharedSteps.negationVetoClarification(), startTime);
+                return;
             }
 
             // 5. 处理识别结果
@@ -755,21 +713,31 @@ public class SseStreamingService {
                                 conversationService, clarification, factoryId, userId, userInput);
                     }
                     streamTerminalResponse(emitter, clarification, startTime);
-                } else if (IntentTurnSharedSteps.answersGeneralQuestionDirectly(matchResult, userInput)) {
-                    // 识别不出 + 通用咨询/闲聊 + 非业务问法 → 直答, 与普通入口 2b 同一个判定 (「怎么降低成本？」)
-                    log.info("Stream: 识别后判为{}且无匹配，使用流式 LLM 回复", matchResult.getQuestionType());
-                    streamConversationalResponse(emitter, factoryId, userId, userRole,
-                            request.getSessionId(), userInput, matchResult.getQuestionType(),
-                            request.getEnableThinking(), request.getThinkingBudget(), startTime, miniCancellation);
                 } else {
-                    IntentExecuteResponse noMatchResponse = buildNoMatchResponseForStream(matchResult, factoryId);
-                    sendSseEvent(emitter, "result", noMatchResponse);
-                    sendSseEvent(emitter, "complete", Map.of(
-                            "status", noMatchCompleteStatus(matchResult),
-                            "cacheHit", false,
-                            "totalLatencyMs", System.currentTimeMillis() - startTime
-                    ));
-                    emitter.complete();
+                    if (!negationVetoWrite && turnSteps != null
+                            && matchResult.getMatchMethod() != IntentMatchResult.MatchMethod.REJECTED
+                            && !Boolean.TRUE.equals(matchResult.getRequiresConfirmation())) {
+                        IntentExecuteResponse routed = turnSteps.routeEarlyGeneralQuestion(
+                                factoryId, userInput, matchResult.getQuestionType(), request, userId, userRole);
+                        if (routed != null) {
+                            streamTerminalResponse(emitter, routed, startTime);
+                            return;
+                        }
+                    }
+                    if (IntentTurnSharedSteps.answersGeneralQuestionDirectly(matchResult, userInput)) {
+                        streamConversationalResponse(emitter, factoryId, userId, userRole,
+                                request.getSessionId(), userInput, matchResult.getQuestionType(),
+                                request.getEnableThinking(), request.getThinkingBudget(), startTime, miniCancellation);
+                    } else {
+                        IntentExecuteResponse noMatchResponse = buildNoMatchResponseForStream(matchResult, factoryId);
+                        sendSseEvent(emitter, "result", noMatchResponse);
+                        sendSseEvent(emitter, "complete", Map.of(
+                                "status", noMatchCompleteStatus(matchResult),
+                                "cacheHit", false,
+                                "totalLatencyMs", System.currentTimeMillis() - startTime
+                        ));
+                        emitter.complete();
+                    }
                 }
                 return;
             }
@@ -852,7 +820,7 @@ public class SseStreamingService {
                 return;
             }
             // 6.6 Drools 校验 (只读查询不进; 短语快捷不跑, 同原普通入口) —— PR-3 起 App 流式也跑 (PR-2b C 类 #10)
-            if (turnSteps != null && phraseShortcut == null) {
+            if (turnSteps != null) {
                 IntentExecuteResponse droolsBlocked = turnSteps.droolsValidationBlock(
                         factoryId, intent, request, userId, userRole);
                 if (droolsBlocked != null) {
@@ -975,155 +943,6 @@ public class SseStreamingService {
         }
     }
 
-    private Optional<String> namedArchiveIntent(String factoryId, NamedReadPhrases.Domain domain, String name,
-                                                Long userId, String userRole) {
-        String toolName = domain == NamedReadPhrases.Domain.MATERIAL ? "material_batch_query" : "customer_search";
-        var tool = toolRegistry.getExecutor(toolName).orElse(null);
-        if (tool == null || tool.getAccessMode() != ToolExecutor.AccessMode.READ || toolRbacEnforcer == null
-                || !toolRbacEnforcer.check(tool, TrustedExecutionContext.merge(null, factoryId, userId, userRole)).isAllowed()) {
-            return Optional.empty();
-        }
-        if (tool instanceof MaterialBatchQueryTool material && material.matchesArchiveTarget(factoryId, name)) {
-            return Optional.of("MATERIAL_BATCH_QUERY");
-        }
-        if (tool instanceof CustomerSearchTool customer && customer.matchesArchiveTarget(factoryId, name)) {
-            return Optional.of("CUSTOMER_SEARCH");
-        }
-        return Optional.empty();
-    }
-
-    private IntentMatchResult namedArchiveAfterAbstention(String factoryId, String input, IntentMatchResult original) {
-        if (!NamedReadPhrases.hasExplicitReadVerb(input)) return original;
-        for (var domain : NamedReadPhrases.Domain.values()) {
-            if (NamedReadPhrases.archiveTarget(input, domain).filter(NamedReadPhrases.ArchiveTarget::canReportMissing).isEmpty()) {
-                continue;
-            }
-            boolean material = domain == NamedReadPhrases.Domain.MATERIAL;
-            var configured = resolveStreamingIntentByCode(factoryId, material ? "MATERIAL_BATCH_QUERY" : "CUSTOMER_SEARCH")
-                    .filter(intent -> (material ? "material_batch_query" : "customer_search").equals(intent.getToolName()));
-            if (configured.isPresent()) {
-                var match = original.toBuilder().bestMatch(configured.get())
-                        .confidence(0.96).matchMethod(IntentMatchResult.MatchMethod.REGEX)
-                        .requiresConfirmation(false).build();
-                com.cretas.aims.service.intent.flywheel.IntentFlywheelTurnContext.noteRecognition(match);
-                return match;
-            }
-            break;
-        }
-        return original;
-    }
-
-    /**
-     * 短语快捷通道 (两入口唯一一份; 编排器那一份随识别分支删了, PR-3)。置信度 0.96。
-     * 否定说法 (别查库存了 / 不要报工) 一律不抢: 调用方 (管线 1.4) 按本轮否定判定不调这里, 交给识别层否决闸。
-     * 短语指向的意图在本厂没有配置 / 已退役 / 需要特殊解析 (采购) 时返回 null, 照常识别。
-     */
-    private IntentMatchResult tryPhraseShortcut(String factoryId, String userInput) {
-        if (userInput == null || userInput.isBlank()) {
-            return null;
-        }
-        try {
-            // 否定说法 (别查库存了 / 不要报工) 由调用方 (管线 1.4) 按本轮唯一一次判定挡掉, 这里不再判第二遍
-            Optional<String> completeQuery = com.cretas.aims.config.BusinessQueryPhrases.intentCode(userInput);
-            if (completeQuery.isEmpty()) {
-                for (var domain : NamedReadPhrases.Domain.values()) {
-                    var archive = NamedReadPhrases.archiveTarget(userInput, domain);
-                    if (archive.isEmpty()) continue;
-                    var shortcut = NamedReadPhrases.shortcutTarget(userInput, domain);
-                    var actor = AuthenticatedActor.fromCurrentExecution().orElse(null);
-                    if (shortcut.isEmpty() || actor == null || !hasBoundFactoryActor(factoryId, actor.id())) return null;
-                    completeQuery = namedArchiveIntent(factoryId, domain, shortcut.get().name(), actor.id(), actor.role());
-                    if (completeQuery.isEmpty()) return null;
-                    break;
-                }
-            }
-            if (completeQuery.isEmpty()
-                    && com.cretas.aims.config.BusinessQueryPhrases.costProductName(userInput).isPresent()) {
-                var costTool = toolRegistry.getExecutor("report_cost_query").orElse(null);
-                if (costTool instanceof com.cretas.aims.ai.tool.impl.report.ReportCostQueryTool cost
-                        && cost.matchesNamedCostQuestion(factoryId, userInput)) {
-                    completeQuery = Optional.of("COST_QUERY");
-                }
-            }
-            String normalized = userInput.toLowerCase().trim();
-            Optional<String> phrase = completeQuery.or(() -> knowledgeBase.matchPhrase(normalized, "FACTORY"));
-            if (phrase.isEmpty()) {
-                return null;
-            }
-            // 2026-11-17 F006 数字班组: 带条件 (物料 / 时间 / 客户) 或多个子问的句子不走短语快捷, 交给决策层
-            if (completeQuery.isEmpty()) {
-                Optional<Map.Entry<String, String>> hit = knowledgeBase.matchPhraseHit(normalized, "FACTORY");
-                String hitPhrase = hit != null && hit.isPresent() && phrase.get().equals(hit.get().getValue())
-                        ? hit.get().getKey() : null;
-                if (!PhraseShortcutEligibility.isUnconditionedSimple(userInput, hitPhrase, phrase.get())) {
-                    log.info("[SSE-EarlyPhrase] 带条件/复合问句不走短语快捷: phrase='{}', residual='{}'", hitPhrase,
-                            PhraseShortcutEligibility.residual(userInput, hitPhrase));
-                    return null;
-                }
-            }
-            String code = phrase.get();
-            if (com.cretas.aims.ai.catalog.FactoryIntentCatalog.isRetiredIntent(code)) {
-                return null;
-            }
-            code = com.cretas.aims.ai.catalog.FactoryIntentCatalog.canonicalCode(code);
-            if ("PURCHASE_ORDER_CREATE".equals(code)) {
-                return null;
-            }
-            Optional<AIIntentConfig> configured = resolveStreamingIntentByCode(factoryId, code);
-            if (configured.isEmpty() && factoryId != null && !factoryId.isBlank()) {
-                configured = aiIntentService.getIntentByCode(code);
-            }
-            if (configured == null || configured.isEmpty()) {
-                return null;
-            }
-            log.info("[SSE-EarlyPhrase] phrase shortcut: input='{}', intentCode={}", userInput, code);
-            IntentMatchResult shortcut = IntentMatchResult.builder()
-                    .userInput(userInput)
-                    .bestMatch(configured.get())
-                    .confidence(0.96)
-                    .matchMethod(IntentMatchResult.MatchMethod.PHRASE_MATCH)
-                    .build();
-            // 飞轮: 短语快捷不经识别层, 这里补记本轮定下的意图 (否则 decided_intent_code 为空)
-            com.cretas.aims.service.intent.flywheel.IntentFlywheelTurnContext.noteRecognition(shortcut);
-            return shortcut;
-        } catch (Exception e) {
-            log.debug("[SSE-EarlyPhrase] shortcut failed (fall through): {}", e.getMessage());
-            return null;
-        }
-    }
-
-    /**
-     * 旧出口计数 (INTENT-DISTILL-20261111): 短语直达不经决策模型定意图, 只计数不改行为。PR-3 起两个入口都经这里
-     * (原先计在已删的编排器短语快捷上, App 流式这一处没计 —— 只计一处的读数会偏低)。缺席 (裸构造的单测) 不计。
-     */
-    @Autowired(required = false)
-    private com.cretas.aims.service.intent.LegacyIntentExitMetrics legacyExitMetrics;
-
-    private void recordPhraseShortcutExit(String factoryId, IntentMatchResult phraseShortcut) {
-        if (legacyExitMetrics == null) {
-            return;
-        }
-        try {
-            if (phraseShortcut != null && phraseShortcut.hasMatch()) {
-                AIIntentConfig hit = phraseShortcut.getBestMatch();
-                legacyExitMetrics.recordExit(com.cretas.aims.service.intent.LegacyIntentExitMetrics.SITE_EXECUTE_PHRASE,
-                        "java_phrase_shortcut", factoryId,
-                        com.cretas.aims.service.intent.LegacyIntentExitMetrics.rw(hit,
-                                () -> IntentExecutionOrchestrator.isWriteIntentDeclarationAware(
-                                        hit, intentAccessModeFilter, writeGuardService)),
-                        "precedes_decision");
-            } else {
-                legacyExitMetrics.recordPass(com.cretas.aims.service.intent.LegacyIntentExitMetrics.SITE_EXECUTE_PHRASE);
-            }
-        } catch (RuntimeException e) {
-            log.debug("[SSE] 旧出口计数失败 (不影响回答): {}", e.getClass().getSimpleName());
-        }
-    }
-
-    /**
-     * 否定说法判定 (与识别层同一个服务)。判定失败按「不是否定」(fail-open, 同原普通入口 W1b):
-     * 识别层还有自己的否决闸; 服务缺席 (裸构造的单测) 同样按不是否定。
-     */
     private QueryPreprocessorService.NegationKind detectNegation(String userInput) {
         if (queryPreprocessorService == null || userInput == null || userInput.isBlank()) {
             return QueryPreprocessorService.NegationKind.NONE;

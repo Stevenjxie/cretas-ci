@@ -26,9 +26,7 @@ public interface IntentRecognitionPipelineService {
     IntentMatchResult recognizeIntentWithConfidence(String userInput, String factoryId, int topN,
                                                      Long userId, String userRole, String sessionId);
 
-    Optional<IntentMatchResult> recognizeExpectedEarlyPhrase(String userInput, String factoryId,
-                                                              Long userId, String sessionId,
-                                                              Set<String> expectedCodes);
+    List<String> phraseCandidateCodes(String userInput, String factoryId);
 
     /**
      * Simple recognition (regex + keyword, no confidence scoring).

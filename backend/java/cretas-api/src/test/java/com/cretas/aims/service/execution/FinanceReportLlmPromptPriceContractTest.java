@@ -304,7 +304,8 @@ class FinanceReportLlmPromptPriceContractTest {
         assertThat(advice.seesFinanceFigures(caller)).isTrue();
 
         String input = "分析一下最近的经营情况";
-        when(knowledgeBase.detectQuestionType(input)).thenReturn(QuestionType.GENERAL_QUESTION);
+        when(aiIntentService.recognizeIntentWithConfidence(eq(input), eq(F), anyInt(),
+                any(), any(), any(), any(), any())).thenReturn(PythonDecisionResponses.read("analysis", input));
         when(analysisRouter.isAnalysisRequest(input, QuestionType.GENERAL_QUESTION)).thenReturn(true);
         when(analysisRouter.executeAnalysis(any())).thenReturn(AnalysisResult.builder().success(false).build());
         IntentPermissionGate permissionGate = mock(IntentPermissionGate.class);

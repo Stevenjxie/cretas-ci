@@ -45,11 +45,23 @@ class Pool:
     ('审批这张采购订单','PURCHASE_ORDER_APPROVE','unavailable',True,False),
     ('审批采购订单的按钮在哪？','PURCHASE_ORDER_APPROVE','malformed',True,False),
     ('采购审批该怎么处理？','CLARIFY','INFORMATION_ONLY',True,False),
+    ('怎么降低成本','NONE','CONSULTATION',False,False),
+    ('HACCP 是什么','NONE','CONSULTATION',False,False),
+    ('为什么这个月成本高','SMART_INDICATOR_QUERY','CONSULTATION',False,True),
+    ('采购审批怎么操作','PURCHASE_ORDER_APPROVE','CONSULTATION',True,False),
+    ('谢谢','NONE','SOCIAL',False,False),
+    ('谢谢，顺便看一下当前原料库存','MATERIAL_BATCH_QUERY','SOCIAL',False,True),
+    ('谢谢','PURCHASE_ORDER_APPROVE','SOCIAL',True,False),
+    ('请查当前原料库存','MATERIAL_BATCH_QUERY','CURRENT',False,True),
 ])
 def test_request_purpose_in_real_match_entry(monkeypatch,query,choice,purpose,write,matched):
     observed=[]
-    row = ({**ROW, 'intent_code': 'PURCHASE_ORDER_APPROVE', 'intent_name': '采购审批',
-            'sensitivity_level': 'HIGH', 'required_permission': 'purchase:write'} if write else ROW)
+    row = ROW
+    if write:
+        row = {**ROW, 'intent_code': 'PURCHASE_ORDER_APPROVE', 'intent_name': '采购审批',
+               'sensitivity_level': 'HIGH', 'required_permission': 'purchase:write'}
+    elif choice == 'SMART_INDICATOR_QUERY':
+        row = {**ROW, 'intent_code': 'SMART_INDICATOR_QUERY', 'intent_name': '指标查询'}
     code = row['intent_code']
     async def embedding(_query):return [0.0]*768
     monkeypatch.setattr(candidates,'get_embedding_cached',embedding)
@@ -102,7 +114,14 @@ def test_request_purpose_in_real_match_entry(monkeypatch,query,choice,purpose,wr
     assert code in attempt['candidateCodes']
     assert attempt['purpose'] == ('UNAVAILABLE' if purpose in ('unavailable', 'malformed') else purpose)
     assert attempt['decisionMs'] >= 0 and attempt['purposeMs'] >= 0
-    if choice == 'NONE':
+    if purpose in ('CONSULTATION', 'SOCIAL') and not matched:
+        expected_type = 'GENERAL_QUESTION' if purpose == 'CONSULTATION' else 'CONVERSATIONAL'
+        assert data['questionType'] == expected_type
+        assert data['timingMs']['decisionNone'] == 1
+        assert data['requiresConfirmation'] is False
+        assert data['topCandidates'] == []
+        assert data['conversationMessage'] is None
+    elif choice == 'NONE':
         assert data['timingMs']['decisionNone']==1
         assert attempt['choice'] == '__NONE__'
         assert data['requiresConfirmation'] is False
@@ -118,9 +137,16 @@ def test_request_purpose_in_real_match_entry(monkeypatch,query,choice,purpose,wr
         assert data['timingMs']['decisionNone'] == 1
         assert attempt['probabilities'][code] == 1.0
     else:
-        assert data['bestMatch']['intentCode']=='MATERIAL_BATCH_QUERY'
+        assert data['bestMatch']['intentCode'] == code
         assert data['requiresConfirmation'] is False
-        assert data['timingMs']['purposeReadOnly'] == 1
+        if purpose == 'CURRENT':
+            assert data['questionType'] == 'OPERATIONAL_COMMAND'
+            assert not data['timingMs'].get('purposeReadOnly')
+        else:
+            assert data['timingMs']['purposeReadOnly'] == 1
+            assert not data['timingMs'].get('decisionNone')
+            assert not data['timingMs'].get('requestPurposeConsultation')
+            assert not data['timingMs'].get('requestPurposeSocial')
 
 
 @pytest.mark.parametrize('raw',['{}','{"purpose":"CURRENT","confidence":1}','{"purpose":"unknown"}','null','garbled'])

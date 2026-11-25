@@ -148,6 +148,8 @@ async def _do_match(
         ask_policy=body.askPolicy,
         # PR-4: 业务域表版本, 决策层按它决定要不要按业务域缩小候选
         catalog_version=body.catalogVersion,
+        **({"phrase_candidate_codes": body.phraseCandidateCodes} if body.phraseCandidateCodes else {}),
+        **({"require_decision": True} if body.requireDecision else {}),
         min_confidence=min_confidence,
         enable_llm=enable_llm,
     )

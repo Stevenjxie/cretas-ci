@@ -54,8 +54,6 @@ class LegacyIntentExitWiringContractTest {
         accessModeFilter = mock(IntentAccessModeFilter.class);
         IntentConfigManagementService configService = mock(IntentConfigManagementService.class);
         when(configService.resolveBusinessDomain(anyString())).thenReturn("FACTORY");
-        when(pipeline.recognizeExpectedEarlyPhrase(anyString(), anyString(), any(), any(), any()))
-                .thenReturn(Optional.empty());
         service = new AIIntentServiceImpl(pipeline, configService, null);
         ReflectionTestUtils.setField(service, "pythonClient", python);
         ReflectionTestUtils.setField(service, "intentResultCache", cache);
@@ -63,7 +61,7 @@ class LegacyIntentExitWiringContractTest {
         ReflectionTestUtils.setField(service, "accessModeFilter", accessModeFilter);
         registry = new SimpleMeterRegistry();
         ReflectionTestUtils.setField(service, "legacyExitMetrics",
-                new LegacyIntentExitMetrics(registry, 900, 20, 0.05, 0.20));
+                new LegacyIntentExitMetrics(registry, 900, 20, 0.05));
     }
 
     private double hit(String site, String exit, String rw, String reason) {
@@ -142,22 +140,6 @@ class LegacyIntentExitWiringContractTest {
         verify(pipeline, never()).recognizeIntentWithConfidence(anyString(), anyString(), anyInt(), any(), anyString(), any());
         assertThat(registry.find("intent.legacy.exit.hit").counters()).isEmpty();
         assertThat(site(LegacyIntentExitMetrics.SITE_RECOGNIZE_PIPELINE)).isEqualTo(1.0);
-        assertThat(site(LegacyIntentExitMetrics.SITE_RECOGNIZE_EARLY_PHRASE)).isEqualTo(1.0);
-    }
-
-    @Test
-    void earlyPhrase_decidesBeforePython_counted_pythonNeverCalled() {
-        when(pipeline.recognizeExpectedEarlyPhrase(anyString(), anyString(), any(), any(), any()))
-                .thenReturn(Optional.of(match("QUALITY_CHECK_QUERY", IntentMatchResult.MatchMethod.PHRASE_MATCH)));
-        when(accessModeFilter.isWriteIntent(any(AIIntentConfig.class))).thenReturn(false);
-
-        IntentMatchResult r = recognize("质检情况");
-
-        assertThat(r.getBestMatch().getIntentCode()).isEqualTo("QUALITY_CHECK_QUERY");
-        verify(python, never()).match(any());
-        assertThat(hit(LegacyIntentExitMetrics.SITE_RECOGNIZE_EARLY_PHRASE, "java_early_phrase", "read",
-                "precedes_decision")).isEqualTo(1.0);
-        assertThat(site(LegacyIntentExitMetrics.SITE_RECOGNIZE_PIPELINE)).isEqualTo(0.0);
     }
 
     @Test

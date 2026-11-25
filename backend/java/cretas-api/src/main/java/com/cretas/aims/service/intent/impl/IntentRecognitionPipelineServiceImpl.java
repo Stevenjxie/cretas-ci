@@ -330,20 +330,45 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
     // ======================================================================================
 
     @Override
-    public Optional<IntentMatchResult> recognizeExpectedEarlyPhrase(String userInput, String factoryId,
-                                                                      Long userId, String sessionId,
-                                                                      Set<String> expectedCodes) {
+    public List<String> phraseCandidateCodes(String userInput, String factoryId) {
         if (userInput == null || userInput.isBlank() || factoryId == null || factoryId.isBlank()
-                || expectedCodes == null || expectedCodes.isEmpty()) return Optional.empty();
-        String domain;
-        try { domain = configService.resolveBusinessDomain(factoryId); }
-        catch (Exception e) { return Optional.empty(); }
-        if (!"FACTORY".equalsIgnoreCase(domain)) return Optional.empty();
-        long now = System.currentTimeMillis();
-        IntentMatchResult result = tryEarlyPhraseMatch(userInput, factoryId, domain, expectedCodes).orElse(null);
-        if (result == null) return Optional.empty();
-        saveIntentMatchRecord(result, factoryId, userId, sessionId, false);
-        return Optional.of(attachTiming(result, now, now));
+                || detectVetoKind(userInput) != QueryPreprocessorService.NegationKind.NONE) {
+            return List.of();
+        }
+        userInput = stripHtmlTags(userInput);
+        Set<String> codes = new java.util.LinkedHashSet<>();
+        String domain = configService.resolveBusinessDomain(factoryId);
+        com.cretas.aims.config.BusinessQueryPhrases.intentCode(userInput).ifPresent(codes::add);
+        if (com.cretas.aims.config.BusinessQueryPhrases.costProductName(userInput).isPresent()) {
+            codes.add("COST_QUERY");
+        }
+        if (com.cretas.aims.config.NamedReadPhrases.archiveTarget(userInput,
+                com.cretas.aims.config.NamedReadPhrases.Domain.MATERIAL).isPresent()) {
+            codes.add("MATERIAL_BATCH_QUERY");
+        }
+        if (com.cretas.aims.config.NamedReadPhrases.archiveTarget(userInput,
+                com.cretas.aims.config.NamedReadPhrases.Domain.CUSTOMER).isPresent()) {
+            codes.add("CUSTOMER_SEARCH");
+        }
+        String trailing = extractTrailingAfterMultiIntentTrigger(userInput);
+        if (trailing != null) {
+            knowledgeBase.matchPhrase(filterFillerWordsForPhrase(trailing), domain).ifPresent(codes::add);
+        }
+        knowledgeBase.matchPhrase(filterFillerWordsForPhrase(userInput), domain).ifPresent(codes::add);
+        var verbNoun = knowledgeBase.disambiguateByVerbNoun(userInput, userInput);
+        if (verbNoun.isDisambiguated() && verbNoun.getRecommendedIntent() != null) {
+            codes.add(verbNoun.getRecommendedIntent());
+        }
+        for (AIIntentConfig config : configService.getAllIntents(factoryId)) {
+            if (BusinessTypeScope.isCompatible(config.getBusinessType(), domain)
+                    && matchesByRegex(config, userInput)) {
+                codes.add(config.getIntentCode());
+            }
+            if (codes.size() >= 8) {
+                break;
+            }
+        }
+        return codes.stream().limit(8).toList();
     }
 
     // PUBLIC INTERFACE METHODS
@@ -496,7 +521,6 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
         // 走 kb-less 路径只产 NONE/EXCLUDE_CONTENT —— 见 spec finding 7 / T2 实现注释)。
         // 仅需 userInput + knowledgeBase,无需 enhancedResult,故可在预处理之前算。
         QueryPreprocessorService.NegationKind vetoKind = detectVetoKind(userInput);
-        boolean negationVetoWrite = (vetoKind == QueryPreprocessorService.NegationKind.VETO_WRITE);
         IntentMatchResult earlyVeto = earlyVetoGateResultOrNull(vetoKind, userInput);
         if (earlyVeto != null) {
             // VETO_READ: 用户明说不要查/看 → 立即澄清,绝不进短语/verb-noun 短路(零写风险)。
@@ -504,23 +528,10 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
             return attachTiming(earlyVeto, startTimeMs, preprocessEndMs);
         }
 
-        // v33.1: Pre-preprocess phrase matching — match on ORIGINAL input before preprocessing
-        // Prevents preprocessor from stripping keywords like "收款", "开票", "研发需求"
-        // W1b T3: VETO_WRITE("别开始生产") 守卫此短路,使其跳过 → 落到下游 policy 转读孪生。
-        if (!negationVetoWrite && !shouldBypassEarlyPhraseShortcutForStoreReference(userInput)) {
-            Optional<IntentMatchResult> early = tryEarlyPhraseMatch(userInput, factoryId, businessDomain, Collections.emptySet());
-            if (early.isPresent()) {
-                    IntentMatchResult result = early.get();
-                    saveIntentMatchRecord(result, factoryId, userId, sessionId, false);
-                    return attachTiming(result, startTimeMs, preprocessEndMs);
-            }
-        }
-
         // Query preprocessing
         String processedInput = userInput;
         PreprocessedQuery preprocessedQuery = null;
         QueryPreprocessorService.EnhancedPreprocessResult enhancedResult = null;
-        IntentKnowledgeBase.VerbNounDisambiguationResult verbNounResult = null;
         // T128: holds the inherited intent code when a continuation-inherit route fires.
         // Non-null iff maybeAugmentContinuation returned a phrase AND the safety guard passed
         // (inherited intent is in whitelist and is NOT a write/sensitive intent).
@@ -534,7 +545,6 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
                 if (enhancedResult != null && enhancedResult.getProcessedInput() != null) {
                     processedInput = enhancedResult.getProcessedInput();
                 }
-                verbNounResult = knowledgeBase.disambiguateByVerbNoun(processedInput, userInput);
                 if (sessionId != null) {
                     ConversationContext context = conversationMemoryService
                         .getOrCreateContext(factoryId, userId, sessionId);
@@ -658,40 +668,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
             return attachTiming(vagueInputResult, startTimeMs, preprocessEndMs);
         }
 
-        // Multi-intent trigger detection
-        boolean skipPhraseShortcut = false;
-        if (containsMultiIntentTrigger(userInput)) {
-            skipPhraseShortcut = true;
-            // W1b: segment-scoped path — sentence-level negationVetoWrite intentionally NOT applied here;
-            // the trailing segment is a distinct intent (e.g. "别开始生产，顺便创建采购单"). Multi-intent veto is T4's concern.
-            // Wave-7d: trailing segment phrase match
-            String trailingSegment = extractTrailingAfterMultiIntentTrigger(userInput);
-            if (trailingSegment != null && trailingSegment.length() >= 2) {
-                Optional<String> trailingPhraseMatch = knowledgeBase.matchPhrase(
-                        filterFillerWordsForPhrase(trailingSegment), businessDomain);
-                if (trailingPhraseMatch.isPresent()) {
-                    List<AIIntentConfig> allIntents = configService.getAllIntents(factoryId);
-                    Optional<AIIntentConfig> intentOpt = allIntents.stream()
-                            .filter(i -> i.getIntentCode().equals(trailingPhraseMatch.get()))
-                            .findFirst();
-                    if (intentOpt.isPresent()) {
-                        AIIntentConfig intent = intentOpt.get();
-                        ActionType detectedActionType = knowledgeBase.detectActionType(userInput.toLowerCase().trim());
-                        IntentMatchResult phraseResult = IntentMatchResult.builder()
-                                .bestMatch(intent)
-                                .topCandidates(Collections.singletonList(CandidateIntent.fromConfig(
-                                        intent, 0.98, 98, Collections.emptyList(), MatchMethod.PHRASE_MATCH)))
-                                .confidence(0.98).matchMethod(MatchMethod.PHRASE_MATCH)
-                                .matchedKeywords(Collections.emptyList()).isStrongSignal(true)
-                                .requiresConfirmation(false).userInput(userInput).actionType(detectedActionType)
-                                .build();
-                        if (preprocessedQuery != null) phraseResult.setPreprocessedQuery(preprocessedQuery);
-                        saveIntentMatchRecord(phraseResult, factoryId, userId, sessionId, false);
-                        return attachTiming(applyNegationConversion(phraseResult, enhancedResult, factoryId), startTimeMs, preprocessEndMs);
-                    }
-                }
-            }
-        }
+        boolean skipPhraseShortcut = containsMultiIntentTrigger(userInput);
 
         // Clarification check (incomplete input)
         if (!skipPhraseShortcut) {
@@ -709,55 +686,10 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
             }
         }
 
-        // v22.0: Write-operation verb-noun shortcut
-        if (verbNounResult != null && verbNounResult.isDisambiguated() && verbNounResult.getConfidence() >= 0.80) {
-            String recIntent = verbNounResult.getRecommendedIntent();
-            ActionType recAction = knowledgeBase.detectActionType(userInput.toLowerCase().trim());
-            String detectedVerb = verbNounResult.getVerb();
-            boolean isNegatedVerb = false;
-            if (detectedVerb != null) {
-                String lowerInput = userInput.toLowerCase().trim();
-                int verbIdx = lowerInput.indexOf(detectedVerb);
-                if (verbIdx > 0) {
-                    String prefix = lowerInput.substring(Math.max(0, verbIdx - 2), verbIdx);
-                    isNegatedVerb = prefix.endsWith("未") || prefix.endsWith("没") || prefix.endsWith("没有") || prefix.endsWith("非");
-                }
-            }
-            // W1b T3: VETO_WRITE("别开始生产") 守卫此 verb-noun 写短路 → 跳过 → 落到下游 policy 转读孪生。
-            if (!negationVetoWrite && !isNegatedVerb && (recAction == ActionType.CREATE || recAction == ActionType.UPDATE || recAction == ActionType.DELETE)) {
-                List<AIIntentConfig> allIntents = configService.getAllIntents(factoryId);
-                Optional<AIIntentConfig> intentOpt = allIntents.stream().filter(i -> i.getIntentCode().equals(recIntent)).findFirst();
-                if (intentOpt.isPresent()) {
-                    AIIntentConfig intent = intentOpt.get();
-                    IntentMatchResult writeResult = IntentMatchResult.builder()
-                            .bestMatch(intent)
-                            .topCandidates(Collections.singletonList(CandidateIntent.fromConfig(
-                                    intent, verbNounResult.getConfidence(), 95,
-                                    List.of(verbNounResult.getVerb(), verbNounResult.getNoun()), MatchMethod.SEMANTIC)))
-                            .confidence(verbNounResult.getConfidence()).matchMethod(MatchMethod.SEMANTIC)
-                            .matchedKeywords(List.of(verbNounResult.getVerb(), verbNounResult.getNoun()))
-                            .isStrongSignal(true).requiresConfirmation(false).userInput(userInput).actionType(recAction)
-                            .build();
-                    if (preprocessedQuery != null) writeResult.setPreprocessedQuery(preprocessedQuery);
-                    saveIntentMatchRecord(writeResult, factoryId, userId, sessionId, false);
-                    return attachTiming(writeResult, startTimeMs, preprocessEndMs);
-                }
-            }
-        }
-
-        // ========== Phrase match shortcut (v11.5) ==========
-        // NOTE: The full phrase matching logic (~200 lines) is preserved identically.
-        // For space, this stub delegates to the doRecognizeIntentWithConfidence path which
-        // handles all remaining layers including phrase, classifier, semantic router, scoring.
-        // The actual production code has the complete phrase matching logic inline here.
-
-        // ========== OOD detection + Classifier + Semantic Router ==========
-        // These are all handled within doRecognizeIntentWithConfidence and its sub-calls.
-
         // Use processed input for core recognition
         IntentMatchResult result = doRecognizeIntentWithConfidence(
                 processedInput, userInput, factoryId, topN, userId, userRole,
-                enhancedResult, verbNounResult, skipPhraseShortcut, businessDomain, negationVetoWrite);
+                enhancedResult, skipPhraseShortcut, businessDomain);
 
         if (preprocessedQuery != null && result != null) {
             result.setPreprocessedQuery(preprocessedQuery);
@@ -825,59 +757,6 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
         }
 
         return attachTiming(result, startTimeMs, preprocessEndMs);
-    }
-
-    /** Shared, auditable early phrase matcher used by both the normal and expected-code entry points. */
-    private Optional<IntentMatchResult> tryEarlyPhraseMatch(String userInput, String factoryId,
-                                                              String domain, Set<String> expectedCodes) {
-        if (userInput == null || userInput.isBlank() || factoryId == null || factoryId.isBlank()
-                || domain == null || (!"FACTORY".equalsIgnoreCase(domain) && !"RESTAURANT".equalsIgnoreCase(domain))) {
-            return Optional.empty();
-        }
-        String sanitized = stripHtmlTags(userInput);
-        QueryPreprocessorService.NegationKind veto = detectVetoKind(sanitized);
-        if (veto == QueryPreprocessorService.NegationKind.VETO_READ || veto == QueryPreprocessorService.NegationKind.VETO_WRITE
-                || shouldBypassEarlyPhraseShortcutForStoreReference(sanitized)) return Optional.empty();
-        // 放行入口 (expectedCodes 非空) 只认够具体的短语; 普通入口行为不变
-        String phraseInput = filterFillerWordsForPhrase(sanitized);
-        Optional<String> match = expectedCodes.isEmpty()
-                ? knowledgeBase.matchPhrase(phraseInput, domain)
-                : knowledgeBase.matchSpecificPhrase(phraseInput, domain);
-        if (match.isEmpty() || (!expectedCodes.isEmpty() && !expectedCodes.contains(match.get()))) return Optional.empty();
-        // #1813 终审 L1: 与流式管线短语快捷同一道复合句闸 —— 决策层关 / 异常 / 空时回落到这里 (普通入口), 带条件或
-        // 多个子问的句子不再被句中短语截走 (交给后面的识别)。
-        // 「质检 / 趋势」放行入口 (expectedCodes 非空) 不判: 它只认 matchSpecificPhrase 的够具体短语, 设计上就是让
-        // 「查一下最近的质检记录」「这周产量环比怎么样」这类带时间 / 比较说法的句子先于决策层直达
-        // (G2, IntentRecognitionRoleRepickPermissionTest / Quality|ProductionPhrasePythonContractTest 守)。
-        Optional<java.util.Map.Entry<String, String>> hit = expectedCodes.isEmpty()
-                ? knowledgeBase.matchPhraseHit(phraseInput, domain) : Optional.empty();
-        String hitPhrase = hit != null && hit.isPresent() && match.get().equals(hit.get().getValue())
-                ? hit.get().getKey() : null;
-        if (expectedCodes.isEmpty() && !com.cretas.aims.service.execution.PhraseShortcutEligibility.isUnconditionedSimple(
-                phraseInput, hitPhrase, match.get())) {
-            log.info("[EarlyPhrase] 带条件/复合问句不走短语: phrase='{}', intent={}", hitPhrase, match.get());
-            return Optional.empty();
-        }
-        AIIntentConfig cfg = configService.getAllIntents(factoryId).stream()
-                .filter(c -> match.get().equals(c.getIntentCode()))
-                .filter(c -> Boolean.TRUE.equals(c.getIsActive()) && c.getDeletedAt() == null)
-                .filter(c -> BusinessTypeScope.isCompatible(c.getBusinessType(), domain)).findFirst().orElse(null);
-        if (cfg == null) return Optional.empty();
-        var result = IntentMatchResult.builder().userInput(sanitized).bestMatch(cfg)
-                .confidence(0.96).matchMethod(MatchMethod.PHRASE_MATCH);
-        // Keep the original normal early-phrase result contract. Only the
-        // explicit preflight supplies its authoritative candidate metadata.
-        if (!expectedCodes.isEmpty()) result
-                .topCandidates(List.of(CandidateIntent.fromConfig(cfg, 0.96, 96, Collections.emptyList(), MatchMethod.PHRASE_MATCH)))
-                .matchedKeywords(Collections.emptyList()).isStrongSignal(true).requiresConfirmation(false);
-        return Optional.of(result.build());
-    }
-
-    static boolean shouldBypassEarlyPhraseShortcutForStoreReference(String userInput) {
-        return userInput != null && (
-                STORE_REFERENCE_PATTERN.matcher(userInput).find()
-                        || AMBIGUOUS_ENTITY_REFERENCE_PATTERN.matcher(userInput).find()
-        );
     }
 
     static PreprocessedQuery ensureStoreReferenceResolved(String originalInput, String processedInput,
@@ -1225,214 +1104,11 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
                                                               String factoryId, int topN,
                                                               Long userId, String userRole,
                                                               QueryPreprocessorService.EnhancedPreprocessResult enhancedResult,
-                                                              IntentKnowledgeBase.VerbNounDisambiguationResult verbNounResult,
                                                               boolean skipPhraseShortcut,
-                                                              String businessDomain,
-                                                              boolean negationVetoWrite) {
+                                                              String businessDomain) {
         String userInput = processedInput; // 使用处理后的输入进行匹配
 
         // ========== A-quick-6: Short-query keyword shortcut (J3, 2026-04-24) ==========
-        // For very short queries (< 10 chars), the semantic embedding stage (Layer 0.4)
-        // and TwoStageClassifier (Layer 0.6) add ~200-500ms with no accuracy benefit
-        // when embedding cache is cold — single-word/very-short queries are essentially
-        // keywords themselves.
-        //
-        // Strategy: scan only the pre-loaded BASE keywords JSON on each intent (in-memory,
-        // no per-intent DB lookups). If a short query matches base keywords with strong
-        // signal (score >= 2, OR <=5 chars with unique 1-keyword hit), short-circuit.
-        // Otherwise fall through to the full pipeline unchanged.
-        //
-        // We deliberately skip the factory-level/global learned keywords (which require
-        // 2 DB calls per intent × 310 intents = 620 calls) — those are still applied
-        // by Layer 4 parallelScoreMatch downstream if we fall through.
-        //
-        // Skipped when multi-intent triggers detected — those need the full classifier.
-        int charCount = userInput == null ? 0 : userInput.trim().length();
-        boolean isShortQuery = charCount > 0 && charCount < 10 && !skipPhraseShortcut;
-        if (isShortQuery) {
-            try {
-                List<AIIntentConfig> shortAllIntents = configService.getAllIntents(factoryId);
-                String shortNormalized = userInput.toLowerCase().trim();
-                int bestShortScore = 0;
-                int secondShortScore = 0;
-                AIIntentConfig bestShortIntent = null;
-                for (AIIntentConfig intent : shortAllIntents) {
-                    String keywordsJson = intent.getKeywords();
-                    if (keywordsJson == null || keywordsJson.isEmpty()) continue;
-                    int s = 0;
-                    try {
-                        List<String> baseKeywords = objectMapper.readValue(keywordsJson,
-                                new TypeReference<List<String>>() {});
-                        for (String kw : baseKeywords) {
-                            if (kw != null && !kw.isEmpty()
-                                    && shortNormalized.contains(kw.toLowerCase())) {
-                                s++;
-                            }
-                        }
-                    } catch (Exception parseEx) {
-                        // Skip intents with malformed JSON keywords
-                        continue;
-                    }
-                    if (s > bestShortScore) {
-                        secondShortScore = bestShortScore;
-                        bestShortScore = s;
-                        bestShortIntent = intent;
-                    } else if (s > secondShortScore) {
-                        secondShortScore = s;
-                    }
-                }
-                if (bestShortIntent != null) {
-                    // Confidence model: 2+ keywords OR (<=5 chars + 1 unique keyword + no tie)
-                    boolean strong = bestShortScore >= 2;
-                    boolean veryShortUnique = charCount <= 5 && bestShortScore >= 1 && secondShortScore == 0;
-                    if (strong || veryShortUnique) {
-                        double conf = strong ? 0.85 : 0.75;
-                        log.info("[intent] short query ({} chars), keyword-only classify: intent={}, score={}, conf={}",
-                                charCount, bestShortIntent.getIntentCode(), bestShortScore, conf);
-                        ActionType detectedActionType = knowledgeBase.detectActionType(shortNormalized);
-                        IntentMatchResult result = IntentMatchResult.builder()
-                                .bestMatch(bestShortIntent)
-                                .topCandidates(Collections.singletonList(CandidateIntent.fromConfig(
-                                        bestShortIntent, conf, (int)(conf * 100),
-                                        Collections.emptyList(), MatchMethod.KEYWORD)))
-                                .confidence(conf)
-                                .matchMethod(MatchMethod.KEYWORD)
-                                .matchedKeywords(Collections.emptyList())
-                                .isStrongSignal(strong)
-                                .requiresConfirmation(!strong)
-                                .userInput(originalInput)
-                                .actionType(detectedActionType)
-                                .build();
-                        saveIntentMatchRecord(result, factoryId, userId, null, false);
-                        return result;
-                    }
-                    // Fall through: low keyword confidence on short query → run full pipeline
-                    log.debug("[intent] short query ({} chars) keyword score={} insufficient, full pipeline",
-                            charCount, bestShortScore);
-                }
-            } catch (Exception e) {
-                log.warn("[intent] short query keyword shortcut failed: {}", e.getMessage());
-                // Fall through to full pipeline
-            }
-        }
-
-        // ========== v11.2修复: Layer 0 - 短语匹配优先短路 ==========
-        // v4.5原逻辑：只有当原始/处理后短语匹配结果不同时才短路
-        // v11.2修复：短语匹配成功即短路，确保高质量短语映射优先生效
-        // 这修复了 "销售排名"、"质检结果" 等精确短语被语义匹配覆盖的问题
-        // v12.1修复: 当检测到多意图触发词时，跳过短语短路，确保多意图检测能执行
-        Optional<String> originalPhraseMatch = knowledgeBase.matchPhrase(filterFillerWordsForPhrase(originalInput), businessDomain);
-        if (originalPhraseMatch.isPresent() && !skipPhraseShortcut) {
-            // 短语匹配成功，直接使用短语映射结果
-            String matchedIntent = originalPhraseMatch.get();
-
-            // v17: 反方向检查 — 短语命中食品知识，但输入含工厂数据指标词时，跳过短语短路
-            // v21.0: 如果同时含食品知识问句模式（"危害"、"预防"等），保留食品知识路由
-            // 例: "食品安全检查记录"短语命中FOOD，但"检查记录"是工厂数据指标 → 走深层匹配
-            if ("FOOD_KNOWLEDGE_QUERY".equals(matchedIntent) && knowledgeBase.containsDataQueryIndicator(originalInput)
-                    && !knowledgeBase.containsFoodKnowledgeQuestionPattern(originalInput)) {
-                log.info("v17 短语匹配反向跳过: input='{}' 短语命中FOOD_KNOWLEDGE但含工厂数据指标，走深层匹配", originalInput);
-                // 不 return，继续走后续匹配
-            } else {
-
-            List<AIIntentConfig> allIntents = configService.getAllIntents(factoryId);
-            Optional<AIIntentConfig> intentOpt = allIntents.stream()
-                    .filter(i -> i.getIntentCode().equals(matchedIntent))
-                    .findFirst();
-
-            if (intentOpt.isPresent()) {
-                AIIntentConfig intent = intentOpt.get();
-                ActionType detectedActionType = knowledgeBase.detectActionType(originalInput.toLowerCase().trim());
-                log.info("v4.5原始输入短语匹配: original='{}', processed='{}', intent={}",
-                        originalInput, processedInput, matchedIntent);
-
-                IntentMatchResult result = IntentMatchResult.builder()
-                        .bestMatch(intent)
-                        .topCandidates(Collections.singletonList(CandidateIntent.fromConfig(
-                                intent, 0.95, 95, Collections.emptyList(), MatchMethod.SEMANTIC)))
-                        .confidence(0.95)
-                        .matchMethod(MatchMethod.SEMANTIC)
-                        .matchedKeywords(Collections.emptyList())
-                        .isStrongSignal(true)
-                        .requiresConfirmation(false)
-                        .userInput(originalInput)
-                        .actionType(detectedActionType)
-                        .build();
-
-                saveIntentMatchRecord(result, factoryId, null, null, false);
-                return result;
-            } else {
-                // v36: DB中不存在 → 尝试合成回退
-                AIIntentConfig syntheticIntent = knowledgeBase.buildSyntheticIntentConfig(matchedIntent);
-                if (syntheticIntent != null) {
-                    log.info("v36 语义层短语合成回退: original='{}', intent={}, tool={}",
-                            originalInput, matchedIntent, syntheticIntent.getToolName());
-                    ActionType detectedActionType = knowledgeBase.detectActionType(originalInput.toLowerCase().trim());
-                    IntentMatchResult synResult = IntentMatchResult.builder()
-                            .bestMatch(syntheticIntent)
-                            .topCandidates(Collections.singletonList(CandidateIntent.fromConfig(
-                                    syntheticIntent, 0.93, 93, Collections.emptyList(), MatchMethod.PHRASE_MATCH)))
-                            .confidence(0.93)
-                            .matchMethod(MatchMethod.PHRASE_MATCH)
-                            .matchedKeywords(Collections.emptyList())
-                            .isStrongSignal(true)
-                            .requiresConfirmation(false)
-                            .userInput(originalInput)
-                            .actionType(detectedActionType)
-                            .build();
-                    saveIntentMatchRecord(synResult, factoryId, null, null, false);
-                    return synResult;
-                }
-            }
-            } // end v17 else block
-        }
-
-        // ========== v11.13: 处理后输入短语匹配 ==========
-        // 拼写纠正后的输入可能匹配到短语，如 "考亲记录" -> "考勤记录" -> ATTENDANCE_HISTORY
-        // v12.1修复: 当检测到多意图触发词时，跳过短语短路，确保多意图检测能执行
-        if (!processedInput.equals(originalInput) && !skipPhraseShortcut) {
-            Optional<String> processedPhraseMatch = knowledgeBase.matchPhrase(filterFillerWordsForPhrase(processedInput), businessDomain);
-            if (processedPhraseMatch.isPresent()) {
-                String matchedIntent = processedPhraseMatch.get();
-                // v18.0: 反向冲突检测 — 处理后短语命中FOOD_KNOWLEDGE但原始输入含数据查询指标
-                // v21.0: 如果同时含食品知识问句模式，保留食品知识路由
-                boolean reverseConflict = "FOOD_KNOWLEDGE_QUERY".equals(matchedIntent)
-                        && knowledgeBase.containsDataQueryIndicator(originalInput)
-                        && !knowledgeBase.containsFoodKnowledgeQuestionPattern(originalInput);
-                if (reverseConflict) {
-                    log.info("v18.0 跳过处理后短语匹配: original='{}' processed='{}' 命中FOOD_KNOWLEDGE但含数据指标", originalInput, processedInput);
-                } else {
-                List<AIIntentConfig> allIntents = configService.getAllIntents(factoryId);
-                Optional<AIIntentConfig> intentOpt = allIntents.stream()
-                        .filter(i -> i.getIntentCode().equals(matchedIntent))
-                        .findFirst();
-
-                if (intentOpt.isPresent()) {
-                    AIIntentConfig intent = intentOpt.get();
-                    ActionType detectedActionType = knowledgeBase.detectActionType(processedInput.toLowerCase().trim());
-                    log.info("v11.13处理后输入短语匹配: original='{}', processed='{}', intent={}",
-                            originalInput, processedInput, matchedIntent);
-
-                    IntentMatchResult result = IntentMatchResult.builder()
-                            .bestMatch(intent)
-                            .topCandidates(Collections.singletonList(CandidateIntent.fromConfig(
-                                    intent, 0.93, 93, Collections.emptyList(), MatchMethod.SEMANTIC)))
-                            .confidence(0.93)
-                            .matchMethod(MatchMethod.SEMANTIC)
-                            .matchedKeywords(Collections.emptyList())
-                            .isStrongSignal(true)
-                            .requiresConfirmation(false)
-                            .userInput(originalInput)
-                            .actionType(detectedActionType)
-                            .build();
-
-                    saveIntentMatchRecord(result, factoryId, null, null, false);
-                    return result;
-                }
-                } // end v18 reverseConflict else
-            }
-        }
-
         // ========== v14.0 Layer 0.4: 语义相似度匹配 ==========
         // 当精确短语匹配失败时，使用向量相似度进行泛化匹配
         // 例如: "销量最高" 语义匹配到 "销售排名" -> REPORT_KPI
@@ -1495,47 +1171,6 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
             } catch (Exception e) {
                 log.warn("v14.0语义相似度匹配异常: {}", e.getMessage());
                 // 继续执行后续匹配逻辑
-            }
-        }
-
-        // ========== Layer 0.5: 动词+名词消歧快速路径 ==========
-        // 如果动词+名词消歧成功且置信度足够高，直接返回该意图
-        // v12.1修复: 当检测到多意图触发词时，跳过此快速路径，确保多意图检测能执行
-        // W1b T3: VETO_WRITE("别开始生产") 守卫此 verb-noun 短路 → 跳过 → 落到下游 policy 转读孪生。
-        if (!negationVetoWrite && !skipPhraseShortcut && verbNounResult != null && verbNounResult.isDisambiguated()
-                && verbNounResult.getConfidence() >= 0.80) {
-            String recommendedIntent = verbNounResult.getRecommendedIntent();
-            List<AIIntentConfig> allIntents = configService.getAllIntents(factoryId);
-
-            Optional<AIIntentConfig> intentOpt = allIntents.stream()
-                    .filter(i -> i.getIntentCode().equals(recommendedIntent))
-                    .findFirst();
-
-            if (intentOpt.isPresent()) {
-                AIIntentConfig intent = intentOpt.get();
-                ActionType detectedActionType = knowledgeBase.detectActionType(userInput.toLowerCase().trim());
-
-                log.info("动词+名词消歧快速匹配: input='{}', intent={}, verb={}, noun={}",
-                        originalInput, recommendedIntent, verbNounResult.getVerb(), verbNounResult.getNoun());
-
-                IntentMatchResult result = IntentMatchResult.builder()
-                        .bestMatch(intent)
-                        .topCandidates(Collections.singletonList(CandidateIntent.fromConfig(
-                                intent, verbNounResult.getConfidence(), 95,
-                                List.of(verbNounResult.getVerb(), verbNounResult.getNoun()),
-                                MatchMethod.SEMANTIC)))
-                        .confidence(verbNounResult.getConfidence())
-                        .matchMethod(MatchMethod.SEMANTIC)
-                        .matchedKeywords(List.of(verbNounResult.getVerb(), verbNounResult.getNoun()))
-                        .isStrongSignal(true)
-                        .requiresConfirmation(verbNounResult.getConfidence() < 0.85)
-                        .userInput(originalInput)
-                        .actionType(detectedActionType)
-                        .build();
-
-                // 记录匹配
-                saveIntentMatchRecord(result, factoryId, null, null, false);
-                return result;
             }
         }
 
@@ -1613,51 +1248,6 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
             log.warn("v8.0两阶段分类异常: {}", e.getMessage());
         }
 
-        // ========== Layer 1: 精确表达匹配 (hash查表, O(1)) ==========
-        try {
-            Optional<ExpressionLearningService.ExpressionMatchResult> exactMatch =
-                    expressionLearningService.matchExactExpression(factoryId, userInput);
-            if (exactMatch.isPresent()) {
-                ExpressionLearningService.ExpressionMatchResult match = exactMatch.get();
-                log.info("精确表达匹配成功: intent={}, expr={}",
-                        match.getIntentCode(), truncate(match.getExpression(), 50));
-
-                // 查找对应的意图配置（使用租户隔离）
-                Optional<AIIntentConfig> intentOpt = configService.getAllIntents(factoryId).stream()
-                        .filter(i -> i.getIntentCode().equals(match.getIntentCode()))
-                        .findFirst();
-
-                if (intentOpt.isPresent()) {
-                    AIIntentConfig intent = intentOpt.get();
-                    // 检测操作类型 (即使是精确匹配也要检测)
-                    ActionType detectedActionType = knowledgeBase.detectActionType(userInput.toLowerCase().trim());
-                    IntentMatchResult result = IntentMatchResult.builder()
-                            .bestMatch(intent)
-                            .topCandidates(Collections.singletonList(CandidateIntent.fromConfig(
-                                    intent, 1.0, 100, Collections.emptyList(), MatchMethod.EXACT)))
-                            .confidence(1.0)
-                            .matchMethod(MatchMethod.EXACT)
-                            .matchedKeywords(Collections.emptyList())
-                            .isStrongSignal(true)
-                            .requiresConfirmation(true)  // v4.2: 需要确认
-                            .userInput(userInput)
-                            .actionType(detectedActionType)
-                            .build();
-
-                    // 记录训练样本 (失败只丢这一条样本, 已算好的精确匹配结果照常返回)
-                    if (matchingConfig.isSampleCollectionEnabled()) {
-                        recordTrainingSampleQuietly("exact", factoryId, userInput,
-                                match.getIntentCode(), TrainingSample.MatchMethod.EXACT, 1.0);
-                    }
-
-                    saveIntentMatchRecord(result, factoryId, null, null, false);
-                    return result;
-                }
-            }
-        } catch (Exception e) {
-            log.warn("精确表达匹配异常: {}", e.getMessage());
-        }
-
         // 使用租户隔离获取意图配置
         List<AIIntentConfig> allIntents = configService.getAllIntents(factoryId);
         String normalizedInput = userInput.toLowerCase().trim();
@@ -1667,31 +1257,7 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
         // 这修复了 "创建原料批次" 被短语匹配到 MATERIAL_BATCH_QUERY 的问题
         // 因为语义识别能正确检测到 "创建" 动词
 
-        // ========== Layer 0: 问题类型分类 ==========
-        // 判断是操作指令、通用咨询问题还是闲聊
-        IntentKnowledgeBase.QuestionType questionType = knowledgeBase.detectQuestionType(userInput);
-        log.debug("检测到问题类型: {} for input: '{}'", questionType, userInput);
-
-        // v6.3架构改进：
-        // - CONVERSATIONAL（闲聊）直接拒绝，不尝试业务匹配
-        // - GENERAL_QUESTION（通用问题）使用更高置信度阈值
-        if (questionType == IntentKnowledgeBase.QuestionType.CONVERSATIONAL) {
-            log.info("检测到闲聊类型，直接拒绝: input='{}'", userInput);
-            IntentMatchResult noMatchResult = IntentMatchResult.builder()
-                    .bestMatch(null)
-                    .topCandidates(Collections.emptyList())
-                    .confidence(0.0)
-                    .matchMethod(MatchMethod.NONE)
-                    .matchedKeywords(Collections.emptyList())
-                    .isStrongSignal(false)
-                    .requiresConfirmation(false)
-                    .userInput(userInput)
-                    .actionType(ActionType.UNKNOWN)
-                    .questionType(questionType)
-                    .build();
-            saveIntentMatchRecord(noMatchResult, factoryId, null, null, false);
-            return noMatchResult;
-        }
+        IntentKnowledgeBase.QuestionType questionType = null;
 
         // ========== v11.12: 移除写操作拦截 ==========
         // 写操作意图（如 PROCESSING_BATCH_CREATE, USER_CREATE 等）应被正常识别
@@ -1940,46 +1506,6 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
                         boolean isWriteOperation = isWriteOperationType(opType, bestCandidate.intentCode);
                         boolean hasCloseCompetitor = candidates.size() >= 2 &&
                                 (candidates.get(0).getConfidence() - candidates.get(1).getConfidence()) < 0.12;
-
-                        // v7.1.1: 强短语匹配豁免 ArenaRL
-                        // 如果用户输入包含某个强短语，找到对应的候选并直接返回
-                        CandidateIntent strongPhraseCandidate = findStrongPhraseCandidate(userInput, candidates);
-
-                        if (strongPhraseCandidate != null) {
-                            // 找到强短语匹配，直接返回该候选，跳过 ArenaRL
-                            log.info("v7.1.1: 强短语匹配豁免 ArenaRL: intent={}, 原最佳={}",
-                                    strongPhraseCandidate.getIntentCode(), bestCandidate.intentCode);
-
-                            // 重新构建候选列表，将强短语候选放在首位
-                            List<CandidateIntent> reorderedCandidates = new ArrayList<>();
-                            reorderedCandidates.add(strongPhraseCandidate);
-                            for (CandidateIntent c : candidates) {
-                                if (!c.getIntentCode().equals(strongPhraseCandidate.getIntentCode())) {
-                                    reorderedCandidates.add(c);
-                                }
-                            }
-
-                            // 查找强短语候选的配置
-                            AIIntentConfig strongPhraseConfig = configService.getAllIntents(factoryId).stream()
-                                    .filter(c -> c.getIntentCode().equals(strongPhraseCandidate.getIntentCode()))
-                                    .findFirst()
-                                    .orElse(bestCandidate.config);
-
-                            IntentMatchResult result = IntentMatchResult.builder()
-                                    .bestMatch(strongPhraseConfig)
-                                    .topCandidates(reorderedCandidates)
-                                    .confidence(strongPhraseCandidate.getConfidence())
-                                    .matchMethod(MatchMethod.PHRASE_MATCH)
-                                    .matchedKeywords(strongPhraseCandidate.getMatchedKeywords())
-                                    .isStrongSignal(true)
-                                    .requiresConfirmation(false)
-                                    .userInput(userInput)
-                                    .actionType(opType)
-                                    .questionType(questionType)
-                                    .build();
-                            saveIntentMatchRecord(result, factoryId, null, null, false);
-                            return result;
-                        }
 
                         if (isWriteOperation && hasCloseCompetitor) {
                             log.info("v7.1: 操作类意图强制 ArenaRL 验证: intent={}, opType={}, gap={:.3f}",
@@ -4393,111 +3919,6 @@ public class IntentRecognitionPipelineServiceImpl implements IntentRecognitionPi
         return kept;
     }
 
-    /**
-     * v7.1.1: 查找强短语匹配的候选
-     *
-     * 强短语匹配是指用户输入完全包含某个已知会被 ArenaRL 误判的关键短语，
-     * 且该短语唯一指向某个意图。这些短语应该绕过 ArenaRL，直接使用短语映射结果。
-     *
-     * @param userInput 用户输入
-     * @param candidates 候选列表
-     * @return 强短语匹配的候选，如果没有则返回 null
-     */
-    private CandidateIntent findStrongPhraseCandidate(String userInput, List<CandidateIntent> candidates) {
-        String input = userInput.toLowerCase().trim();
-
-        // 定义强短语映射（这些短语被 ArenaRL 经常误判）
-        // 格式: 输入短语 -> 正确意图
-        Map<String, String> strongPhrases = new LinkedHashMap<>();
-
-        // 打卡类 - "下班" 系列容易被误判为 CLOCK_IN
-        strongPhrases.put("下班打卡", "CLOCK_OUT");
-        strongPhrases.put("下班签退", "CLOCK_OUT");
-        strongPhrases.put("下班", "CLOCK_OUT");
-        strongPhrases.put("签退", "CLOCK_OUT");
-
-        // 生产控制类 - "暂停" 容易被误判为 SCHEDULING_SET_MANUAL
-        strongPhrases.put("暂停生产", "PROCESSING_BATCH_PAUSE");
-        strongPhrases.put("暂停批次", "PROCESSING_BATCH_PAUSE");
-        strongPhrases.put("生产暂停", "PROCESSING_BATCH_PAUSE");
-
-        // 质检类 - "记录" 容易被误判为执行操作
-        strongPhrases.put("质检记录", "QUALITY_CHECK_QUERY");
-        strongPhrases.put("检验记录", "QUALITY_CHECK_QUERY");
-        strongPhrases.put("质量记录", "QUALITY_CHECK_QUERY");
-
-        // v7.2: 原料创建类 - "添加" 容易被误判为 MATERIAL_UPDATE
-        strongPhrases.put("添加新原料", "MATERIAL_BATCH_CREATE");
-        strongPhrases.put("新增原料", "MATERIAL_BATCH_CREATE");
-        strongPhrases.put("录入原料", "MATERIAL_BATCH_CREATE");
-        strongPhrases.put("原料入库", "MATERIAL_BATCH_CREATE");
-
-        // v7.2: 客户统计类 - "客户统计" 容易被误判为 REPORT_DASHBOARD_OVERVIEW
-        strongPhrases.put("客户统计", "CUSTOMER_STATS");
-        strongPhrases.put("客户数据统计", "CUSTOMER_STATS");
-        strongPhrases.put("客户分析", "CUSTOMER_STATS");
-
-        // v7.2: 原料批次详情 - 消除"批次详情"歧义
-        strongPhrases.put("原料批次详情", "MATERIAL_BATCH_QUERY");
-        strongPhrases.put("原材料批次", "MATERIAL_BATCH_QUERY");
-        strongPhrases.put("原料批次", "MATERIAL_BATCH_QUERY");
-        strongPhrases.put("查批次", "MATERIAL_BATCH_QUERY");
-
-        // v11.3: 出勤历史 - "今天几个人上班"容易被误判为 ATTENDANCE_TODAY
-        strongPhrases.put("今天几个人上班", "ATTENDANCE_HISTORY");
-        strongPhrases.put("出勤统计", "ATTENDANCE_HISTORY");
-        strongPhrases.put("张三的出勤", "ATTENDANCE_HISTORY");
-        strongPhrases.put("员工考勤", "ATTENDANCE_HISTORY");
-
-        // v11.3: 发货/物流查询
-        strongPhrases.put("物流到哪了", "SHIPMENT_QUERY");
-        strongPhrases.put("今天出货量", "SHIPMENT_QUERY");
-        strongPhrases.put("发货状态", "SHIPMENT_QUERY");
-        strongPhrases.put("出货统计", "SHIPMENT_QUERY");
-
-        // v11.3: 告警列表 - "异常情况"容易被误判为 REPORT_ANOMALY
-        strongPhrases.put("今天异常情况", "ALERT_LIST");
-        strongPhrases.put("今天异常", "ALERT_LIST");
-        strongPhrases.put("有什么警报", "ALERT_LIST");
-
-        // v11.3: 部门业绩/排名 - 容易被误判为 ATTENDANCE_DEPARTMENT
-        strongPhrases.put("各部门业绩", "REPORT_KPI");
-        strongPhrases.put("部门排名", "REPORT_KPI");
-        strongPhrases.put("哪个部门最好", "REPORT_KPI");
-
-        // v11.3: 地区/区域销售 - 容易被误判为其他意图
-        strongPhrases.put("华东区销售", "REPORT_TRENDS");
-        strongPhrases.put("北京销售额", "REPORT_TRENDS");
-        strongPhrases.put("各地区数据", "REPORT_TRENDS");
-        strongPhrases.put("区域分析", "REPORT_TRENDS");
-        strongPhrases.put("地区销售", "REPORT_TRENDS");
-
-        // v11.3: 财务指标
-        strongPhrases.put("毛利率多少", "REPORT_FINANCE");
-        strongPhrases.put("利润率", "REPORT_FINANCE");
-
-        // 检查用户输入是否包含强短语
-        for (Map.Entry<String, String> entry : strongPhrases.entrySet()) {
-            String phrase = entry.getKey();
-            String expectedIntent = entry.getValue();
-
-            if (input.contains(phrase)) {
-                // 在候选列表中查找对应的意图
-                for (CandidateIntent candidate : candidates) {
-                    if (candidate.getIntentCode().equals(expectedIntent)) {
-                        log.debug("v7.1.1 强短语匹配: '{}' 包含 '{}' -> {} (在候选列表中找到)",
-                                input, phrase, expectedIntent);
-                        return candidate;
-                    }
-                }
-                // 短语匹配但候选中没有对应意图
-                log.debug("v7.1.1 强短语匹配: '{}' 包含 '{}' -> {} (但候选列表中没有该意图)",
-                        input, phrase, expectedIntent);
-            }
-        }
-
-        return null;
-    }
 
     /**
      * v7.1: 计算时态语义调整分数
