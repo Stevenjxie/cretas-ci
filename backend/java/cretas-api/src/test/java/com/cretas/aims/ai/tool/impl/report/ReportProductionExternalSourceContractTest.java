@@ -74,13 +74,15 @@ class ReportProductionExternalSourceContractTest {
     }
 
     @Test
-    void externalSourceFactoryWithLocalOutputKeepsLocalNumbers() {
-        // 阴性对照: 外部授权厂只要本系统确实有产量, 照常报本系统数字
+    void externalSourceFactoryNeverAnswersFromLocalTables() {
+        // B476 改口径: 有 ACTIVE 黑湖授权 = 生产数据在黑湖, 本系统表的数字 (哪怕非 0) 不是这家的产量;
+        // 黑湖读不到 (此处没有 client) 时如实报错, 不拿本系统数字顶上。成功路径见 BlacklakeSourceRoutingContractTest。
         Map<String, Object> m = zeroReport();
         m.put("totalOutput", new BigDecimal("120.5"));
         when(reportService.getProductionReport(eq("LIUSHANMEN"), any(), any())).thenReturn(m);
         when(external.hasActiveIntegration("LIUSHANMEN", ExternalSystem.BLACKLAKE)).thenReturn(true);
 
-        assertThat(reply(run("LIUSHANMEN"))).contains("120.5");
+        assertThat(reply(run("LIUSHANMEN"))).doesNotContain("120.5").contains("没能读到黑湖数据");
+        org.mockito.Mockito.verifyNoInteractions(reportService);
     }
 }

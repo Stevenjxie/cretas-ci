@@ -1006,6 +1006,9 @@ app.include_router(
 # When flag is off, /api/smartbi/insights/custom does not exist.
 from smartbi.api.agent_ops import router as agent_ops_router
 app.include_router(agent_ops_router, tags=["Agent Operations"])
+# B476: structured Blacklake metrics for the Java unified AI entry (internal secret only).
+from smartbi.api.blacklake_metric import router as blacklake_metric_router
+app.include_router(blacklake_metric_router, tags=["Blacklake Metric (internal)"])
 
 if os.getenv("SMARTBI_AGENT_LAYER_ENABLED", "false").lower() == "true":
     from smartbi.agent.api import router as agent_router

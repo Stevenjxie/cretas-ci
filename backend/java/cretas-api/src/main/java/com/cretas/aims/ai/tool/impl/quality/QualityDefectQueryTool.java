@@ -2,6 +2,10 @@ package com.cretas.aims.ai.tool.impl.quality;
 
 import com.cretas.aims.ai.tool.StatusFilter;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
+import com.cretas.aims.ai.tool.BlacklakeSourceAnswer;
+import com.cretas.aims.ai.tool.TimeRangeFilter;
+import com.cretas.aims.client.BlacklakeMetricClient;
+import com.cretas.aims.service.integration.ExternalIntegrationService;
 import com.cretas.aims.dto.common.PageResponse;
 import com.cretas.aims.entity.QualityDefect;
 import com.cretas.aims.entity.enums.DefectStatus;
@@ -12,6 +16,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
 
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -25,6 +31,15 @@ public class QualityDefectQueryTool extends AbstractBusinessTool {
     @Autowired
     @Lazy
     private QualityDefectService qualityDefectService;
+
+    @Autowired(required = false)
+    private ExternalIntegrationService externalIntegrationService;
+
+    @Autowired(required = false)
+    private BlacklakeMetricClient blacklakeMetricClient;
+
+    /** 黑湖来源工厂没说时间时的默认窗口 (含今天 7 天), 回答里写明起止日。 */
+    static final int BLACKLAKE_DEFAULT_DAYS = 7;
 
     @Override
     public String getToolName() {
@@ -77,6 +92,19 @@ public class QualityDefectQueryTool extends AbstractBusinessTool {
         Integer page = getInteger(params, "page", 1);
         Integer size = getInteger(params, "size", 20);
 
+        // B476: 黑湖来源工厂的不良在黑湖报工里 (各工序不良数量, 只列非零), 本系统不良单表没有它
+        LocalDate[] window = blacklakeWindow(params);
+        Map<String, Object> blacklake = BlacklakeSourceAnswer.answerIfBlacklake(externalIntegrationService,
+                blacklakeMetricClient, factoryId, "defects", null, window[0], window[1], "不良");
+        if (blacklake != null) {
+            if (status != null || defectType != null || inspectionId != null || materialId != null) {
+                // 黑湖报工没有处理状态/缺陷类型/质检单/物料这几个维度, 说出来, ⛔ 不静默丢掉
+                String note = "（黑湖报工不区分处理状态、缺陷类型、质检单和物料，以下是全部不良。）";
+                blacklake.put(BlacklakeSourceAnswer.KEY, note + blacklake.get(BlacklakeSourceAnswer.KEY));
+            }
+            return blacklake;
+        }
+
         PageResponse<QualityDefect> pageResult = qualityDefectService.listDefects(
                 factoryId, status, defectType, inspectionId, materialId,
                 null, null, page, size);
@@ -93,6 +121,24 @@ public class QualityDefectQueryTool extends AbstractBusinessTool {
         result.put("message", String.format("共 %d 条不良记录, 当前第 %d 页",
                 pageResult.getTotalElements(), pageResult.getPage()));
         return result;
+    }
+
+    /** 句子里的时间 (预处理放在 {@link TimeRangeFilter#SAID}, 形如 from~to); 没说时 = 含今天 7 天。 */
+    private LocalDate[] blacklakeWindow(Map<String, Object> params) {
+        if (params != null && params.get(TimeRangeFilter.SAID) instanceof String said) {
+            String[] range = said.split("~", 2);
+            if (range.length == 2) {
+                LocalDate from = TimeRangeFilter.parseDate(range[0], "startDate");
+                LocalDate to = TimeRangeFilter.parseDate(range[1], "endDate");
+                if (from != null && to != null && !from.isAfter(to)) return new LocalDate[]{from, to};
+            }
+        }
+        LocalDate today = today();
+        return new LocalDate[]{today.minusDays(BLACKLAKE_DEFAULT_DAYS - 1), today};
+    }
+
+    protected LocalDate today() {
+        return LocalDate.now(ZoneId.of("Asia/Shanghai"));
     }
 
     private Map<String, Object> toRow(QualityDefect d) {

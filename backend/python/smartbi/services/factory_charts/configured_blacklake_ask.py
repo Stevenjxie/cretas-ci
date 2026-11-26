@@ -322,6 +322,14 @@ def _production_answer(rows, question: str, tr, *, localized_period=None, locale
     by_product = bool(re.search(r"各产品|每种|每个产品|按产品|产品.*(?:产量|产出)|产品排行|产品排名", question))
     unit_match = blacklake_ask._UNIT_SCOPE.search(question)
     unit_scope = blacklake_ask._unit(unit_match[1]) if unit_match else ""
+    metric = "defect_rate" if "不良率" in question else "defects" if "不良" in question else "good"
+    return production_totals(rows, tr, stages=stages, by_product=by_product, unit_scope=unit_scope, metric=metric,
+                             localized_period=localized_period, locale=locale)
+
+
+def production_totals(rows, tr, *, stages: bool, by_product: bool = False, unit_scope: str = "", metric: str = "good",
+                      localized_period=None, locale="zh-CN") -> str | None:
+    """Totals per (stage, product, unit). Structured entry for callers that already know the metric (B476)."""
     totals = defaultdict(lambda: [Decimal(0), Decimal(0)])
     for row in rows:
         if not stages and row["process_name"] != snapshots.FINISHED_PROCESS:
@@ -340,7 +348,6 @@ def _production_answer(rows, question: str, tr, *, localized_period=None, locale
         return None
     if len(totals) > 100:
         raise ValueError("产品和单位分组超过100项，请缩小日期或指定产品")
-    metric = "defect_rate" if "不良率" in question else "defects" if "不良" in question else "good"
     values = []
     for ((stage, product), unit), (good, defects) in sorted(totals.items()):
         if stage in blacklake_ask.STAGE_LABELS:
@@ -418,8 +425,9 @@ def _cost_answer(rows, question: str, tr) -> str | None:
               f"{total} (al netto degli importi negativi registrati, spese generali di produzione escluse).")
 
 
-def _report_answer(question, scope, period, snapshot, rows, product, locale):
-    intent = blacklake_ask.recognize(question)
+def _report_answer(question, scope, period, snapshot, rows, product, locale, *, intent=None, overall=None):
+    """intent/overall given = structured call (B476): the metric comes from the caller, not from reading the question."""
+    intent = intent or blacklake_ask.recognize(question)
     label = blacklake_ask.period_name(period, locale, exact_dates=True)
     stages = {row["process_name"] for row in rows}
     limited = blacklake_ask.limited_answer(intent, label, stages, product, locale)
@@ -429,7 +437,7 @@ def _report_answer(question, scope, period, snapshot, rows, product, locale):
     candidates, _ = engine.build([dataset], SimpleNamespace(**scope), False)
     selected_ids = set(intent.select(conversation.semantic_catalog(candidates)))
     selected = [row for row in candidates if row["id"] in selected_ids]
-    result = blacklake_ask.render(question, intent, selected, candidates, label, locale)
+    result = blacklake_ask.render(question, intent, selected, candidates, label, locale, overall=overall)
     charts = selected if intent.metric in {"good", "defects"} and intent.kind != "compare" else []
     return result, charts, candidates
 

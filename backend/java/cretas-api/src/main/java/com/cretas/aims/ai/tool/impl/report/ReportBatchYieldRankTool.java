@@ -2,6 +2,9 @@ package com.cretas.aims.ai.tool.impl.report;
 
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.ai.tool.TimeRangeFilter;
+import com.cretas.aims.ai.tool.BlacklakeSourceAnswer;
+import com.cretas.aims.client.BlacklakeMetricClient;
+import com.cretas.aims.service.integration.ExternalIntegrationService;
 import com.cretas.aims.entity.ProductionBatch;
 import com.cretas.aims.entity.enums.ProductionBatchStatus;
 import com.cretas.aims.repository.ProductionBatchRepository;
@@ -52,6 +55,12 @@ public class ReportBatchYieldRankTool extends AbstractBusinessTool {
 
     @Autowired(required = false)
     private ProcessSecretLlmCostScope llmCostScope = ProcessSecretLlmCostScope.standalone();
+
+    @Autowired(required = false)
+    private ExternalIntegrationService externalIntegrationService;
+
+    @Autowired(required = false)
+    private BlacklakeMetricClient blacklakeMetricClient;
 
     @Override
     public String getToolName() {
@@ -143,6 +152,12 @@ public class ReportBatchYieldRankTool extends AbstractBusinessTool {
             start = today.minusDays(29);
             end = today;
             windowNotice = "「最近」按近 30 天（" + start + " 至 " + end + "）查。";
+        }
+        if (view == View.BATCH && keyword == null) {
+            // B476: 黑湖来源工厂的出成率是黑湖工单口径 (与生产成本页同一读数与权限), 本系统没有它的批次
+            Map<String, Object> blacklake = BlacklakeSourceAnswer.answerIfBlacklake(externalIntegrationService,
+                    blacklakeMetricClient, factoryId, "yield", null, start, end, "出成率");
+            if (blacklake != null) return blacklake;
         }
         if (view != View.BATCH) {
             return processView(view, factoryId, params, startText != null || endText != null, period, start, end, today,

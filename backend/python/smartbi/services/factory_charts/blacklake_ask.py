@@ -261,7 +261,10 @@ def _value(value, unit, metric, locale):
     return f"{number} {unit_label(unit, locale, singular=displayed == 1)}"
 
 
-def render(question, intent, selected, catalog, period, locale=DEFAULT_AI_LOCALE):
+def render(question, intent, selected, catalog, period, locale=DEFAULT_AI_LOCALE, *, overall=None):
+    """overall: whole-period finished defect rate; None = read from the question (legacy ask path)."""
+    if overall is None:
+        overall = bool(re.search(r"累计|整月|总不良率", question))
     tr = partial(localized_text, locale)
     value_text = partial(_value, locale=locale)
     shown = partial(unit_label, locale=locale)
@@ -311,7 +314,7 @@ def render(question, intent, selected, catalog, period, locale=DEFAULT_AI_LOCALE
         # The chart excludes undefined rate points. The matching count chart
         # identifies the recorded groups for which there is no valid rate.
         counts = _rows_by_unit(catalog, f"{intent.kind}.good", intent.unit)
-        if intent.kind == "finished" and re.search(r"累计|整月|总不良率", question):
+        if intent.kind == "finished" and overall:
             defects = _rows_by_unit(catalog, "finished.defects", intent.unit)
             readings = [
                 tr(f"按 {unit} 计为 ", f"in {shown(unit)}, ", f"in {shown(unit)}, ")

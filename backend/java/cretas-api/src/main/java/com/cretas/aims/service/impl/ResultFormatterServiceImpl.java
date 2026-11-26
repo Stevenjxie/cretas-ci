@@ -112,6 +112,11 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
         Object resultData = response.getResultData();
 
         try {
+            // B476: 黑湖来源工厂的生产类回答由 Python 按同一口径生成 (或明确的读数失败), 原样返回, 不再套本系统模板
+            String blacklake = com.cretas.aims.ai.tool.BlacklakeSourceAnswer.reply(resultData);
+            if (blacklake != null) {
+                return blacklake;
+            }
             // 按状态筛过却一条都没有: 点名筛选条件, 不走各意图「当前暂无 XX 记录」的模板 (那读起来像整个库是空的)
             String emptyFiltered = com.cretas.aims.ai.tool.StatusFilter.emptyFilteredReply(resultData);
             if (emptyFiltered != null) {
@@ -976,10 +981,6 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
 
     @SuppressWarnings("unchecked")
     private String formatProductionReport(Map<String, Object> data, String periodLabel) {
-        String externalMessage = getString(data, "message");
-        if (data.get("externalSource") != null && externalMessage != null && !externalMessage.isEmpty()) {
-            return externalMessage;
-        }
         StringBuilder sb = new StringBuilder("生产报表");
         if (!periodLabel.isEmpty()) sb.append(" (").append(periodLabel).append(")");
         sb.append("\n");
