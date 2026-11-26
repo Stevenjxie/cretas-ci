@@ -44,11 +44,51 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  pg13-migrations:
+    name: PostgreSQL 13 migration compatibility
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    services:
+      postgres:
+        # The Java schema baseline uses pgvector. This image runs PostgreSQL 13.23.
+        image: pgvector/pgvector:pg13@sha256:f2b937ff2bc84e84ec893b48f9ff3ca946fa56a32a8e1ce48c85519f2acc6a89
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - name: Verify positive and negative controls
+        run: python3 scripts/tests/test-pg13-migration-compat.py "${PG13_CONTAINER}"
+        env:
+          PG13_CONTAINER: ${{ job.services.postgres.id }}
+      - name: Check changed migrations
+        run: python3 scripts/ci/check-pg13-migrations.py --container "${PG13_CONTAINER}" --base "${BASE_SHA}"
+        env:
+          PG13_CONTAINER: ${{ job.services.postgres.id }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+
   no-literal-nul-bytes:
+    needs: pg13-migrations
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     # 2026-09-15: 自托管 job 一律带超时 (正常 <1 分钟)
     timeout-minutes: 10
     steps:
+      # Keep the existing required check red when its migration check did not pass.
+      - name: Require migration compatibility
+        if: ${{ github.event_name != 'push' && needs.pg13-migrations.result != 'success' }}
+        run: exit 1
       - uses: actions/checkout@v7
 
       # ⛔ 这里**不用** `actions/setup-python` —— 它在这台自建 macOS runner 上**必失败**：
