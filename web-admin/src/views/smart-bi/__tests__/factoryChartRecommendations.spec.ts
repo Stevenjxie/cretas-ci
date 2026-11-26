@@ -1,6 +1,7 @@
 import { defineComponent, nextTick } from 'vue';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import ElementPlus from 'element-plus';
+import { i18n } from '@/i18n';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
@@ -64,7 +65,7 @@ const response = (overrides: Record<string, unknown> = {}) => ({
 
 let wrapper: VueWrapper | null = null;
 async function mountPage() {
-  wrapper = mount(FactoryChartRecommendations, { global: { plugins: [ElementPlus] } });
+  wrapper = mount(FactoryChartRecommendations, { global: { plugins: [ElementPlus, i18n] } });
   await flushPromises();
   return wrapper;
 }
@@ -266,7 +267,12 @@ describe('FactoryChartRecommendations mounted workflow', () => {
     expect(h.api.getFactoryChartRecommendations).toHaveBeenCalled();
     expect(h.api.getFactoryChartRecommendations.mock.calls.at(-1)?.[0]).toMatchObject({ source: 'business', period_type: 'all', factory_id: 'F006', include_optional: true, use_ai: true });
     expect(page!.text()).toContain('规则排序（未经AI排序）');
-    expect(page!.text()).toContain('规则依据');
+    expect(page!.text()).toContain('说明');
+    expect(page!.text()).not.toContain('规则依据');
+    const details = page!.get('[data-testid="factory-chart-card-yield"] table.source-details');
+    expect(details.text()).not.toContain('工厂');
+    expect(details.text()).not.toContain('F006');
+    expect(details.text()).toContain('数据源');
     expect(page!.text()).toContain('做得好的');
     expect(page!.findAll('.chart-stub')).toHaveLength(2);
     expect(page!.find('.chart-stub').attributes('data-title')).toBe('产量趋势');

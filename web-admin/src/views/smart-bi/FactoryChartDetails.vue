@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, h, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
+import { useI18n } from 'vue-i18n';
 import { getFactoryChartDetails, getFactoryChartRecommendations, type FactoryChartDetailsData, type FactoryRecommendation } from '@/api/smartbi/factory-charts';
-import { appendDetailPage, detailColumns, FACTORY_DETAIL_PAGE_SIZE } from './factoryChartDetails';
+import { appendDetailPage, detailColumns, detailFilterPlaceholder, visibleDetailFilters, FACTORY_DETAIL_PAGE_SIZE } from './factoryChartDetails';
 import { refreshedDetailCandidate, type FactoryDetailRefreshScope } from './factoryChartDetailRefresh';
 
 const props = defineProps<{ modelValue: boolean; candidate: FactoryRecommendation | null; point?: { name: string; seriesName?: string; dataIndex?: number }; refreshScope?: FactoryDetailRefreshScope | null }>();
 const emit = defineEmits<{ 'update:modelValue': [boolean] }>();
+const { t } = useI18n();
 const loading = ref(false); const error = ref(''); const data = ref<FactoryChartDetailsData | null>(null); const rows = ref<Record<string, unknown>[]>([]); const page = ref(1); const requestVersion = ref(0); const mode = ref<'continuous' | 'paged'>('continuous');
 const activeCandidate = ref<FactoryRecommendation | null>(null);
 const columns = computed(() => detailColumns(data.value).map((column) => ({
@@ -20,7 +22,7 @@ const point = ref<{ name: string; seriesName?: string; dataIndex?: number }>();
 const hasMore = computed(() => Boolean(data.value?.hasMore));
 const filterInputs = reactive<Record<string, string>>({});
 const displayedRows = computed(() => rows.value.map((row, index) => ({ ...row, __detailRowKey: `${props.candidate?.detailContext?.id ?? 'context'}:${(page.value - 1) * FACTORY_DETAIL_PAGE_SIZE + index}` })));
-const filterList = computed(() => data.value?.availableFilters ?? []);
+const filterList = computed(() => visibleDetailFilters(data.value?.availableFilters ?? []));
 function close() { emit('update:modelValue', false); }
 function apiError(result: { message?: string }, fallback: string) { return result.message || fallback; }
 async function load(targetPage = 1, reset = true) {
@@ -79,11 +81,11 @@ function display(value: unknown) { return value === null || value === undefined 
 <template>
   <el-drawer :model-value="modelValue" direction="rtl" size="min(960px, 96vw)" :title="candidate ? `原始明细 · ${candidate.title}` : '原始明细'" @close="close">
     <div class="details-scope" v-if="candidate">
-      <div class="details-meta">{{ data?.source || candidate.source }} · {{ data?.period || '当前期间' }} · 共 {{ data?.total ?? 0 }} 行</div>
+      <div class="details-meta">{{ candidate.sourceDisplay || t('common.factoryChart.currentData') }} · {{ data?.period || '当前期间' }} · 共 {{ data?.total ?? 0 }} 行</div>
       <div v-if="point && activeCandidate?.detailContext?.drilldown !== false" class="point-context">当前点位：{{ point.name }}<span v-if="point.seriesName"> · {{ point.seriesName }}</span></div>
       <div v-else-if="point" class="point-context">显示当前图表的全部明细</div>
       <div class="details-controls"><el-radio-group v-model="mode" size="small"><el-radio-button label="continuous" value="continuous">连续加载</el-radio-button><el-radio-button label="paged" value="paged">分页</el-radio-button></el-radio-group><el-button v-if="data?.appliedFilters?.length" size="small" @click="clearFilters">清除筛选</el-button></div>
-      <div v-if="filterList.length" class="details-filters"><span v-for="filter in filterList" :key="filter.field" class="filter-control"><label>{{ filter.label }}</label><el-input v-model="filterInputs[filter.field]" size="small" :placeholder="filter.kind" @keyup.enter="applyFilters" /></span><el-button size="small" type="primary" @click="applyFilters">应用筛选</el-button></div>
+      <div v-if="filterList.length" class="details-filters"><span v-for="filter in filterList" :key="filter.field" class="filter-control"><label>{{ filter.label }}</label><el-input v-model="filterInputs[filter.field]" size="small" :placeholder="detailFilterPlaceholder(filter)" @keyup.enter="applyFilters" /></span><el-button size="small" type="primary" @click="applyFilters">应用筛选</el-button></div>
       <div v-if="data?.appliedFilters?.length" class="applied-filters">已应用：<el-tag v-for="filter in data.appliedFilters" :key="filter.field" size="small">{{ filter.field }}={{ filter.value }}</el-tag></div>
       <el-alert v-if="error" type="error" show-icon :closable="false">{{ error }}</el-alert>
       <el-button v-if="error && refreshScope" class="details-refresh" :loading="loading" @click="refreshDetails">重新获取原始明细</el-button>

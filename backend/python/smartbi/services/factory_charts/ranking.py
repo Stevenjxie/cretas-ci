@@ -7,11 +7,11 @@ from common.smartbi_analysis_cache import analysis_result, result_key
 
 logger = logging.getLogger(__name__)
 REASONS = {
-    'observe': '用于观察同口径指标的变化，并回到来源记录复核',
-    'compare': '用于比较同口径项目，帮助安排复核顺序',
-    'structure': '用于了解已记录项目的构成与集中程度',
-    'plan': '用于核对实际与来源明确的计划目标',
-    'trace': '用于核对已记录流程与批次，保留来源边界',
+    'observe': '看这项指标随时间的变化，可回到原始记录核对',
+    'compare': '比较各项目的高低，先看差距大的',
+    'structure': '看各部分占多少、是否集中在少数几项',
+    'plan': '对照实际与计划目标',
+    'trace': '核对已记录的流程与批次',
 }
 
 

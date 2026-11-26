@@ -373,7 +373,7 @@ def test_joint_and_wip_ledger_charts_count_as_stock_evidence(source):
 MATERIAL_STOCK_ANSWER_ZH = (
     "可用库存数量（合计）为17,000kg。\n"
     "分析：需关注：可用库存数量合计 17,000kg；需关注：最高为猪肉 9,000kg；最低为糖 8,000kg；"
-    "建议：核对批次余额、到期日并安排库存处理；优先回查猪肉（9,000kg），不据此推测原因"
+    "建议：核对批次余额、到期日并安排库存处理"
 )
 
 

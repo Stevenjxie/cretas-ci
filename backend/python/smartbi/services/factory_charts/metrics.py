@@ -38,6 +38,10 @@ def display(value: float) -> str:
     return f'{value:,.2f}'.rstrip('0').rstrip('.')
 
 
+HIGHER_IS_BETTER = ('production.quality', 'quality.pass', 'production.yield', 'production.oee')
+LOWER_IS_BETTER = ('cost.unit', 'quality.defect', 'process.loss')
+
+
 @dataclass
 class Series:
     key: str
@@ -82,32 +86,27 @@ class Series:
         high = max(self.points, key=lambda p: p[1])
         low = min(self.points, key=lambda p: p[1])
         if self.total is not None:
-            label = '期末口径' if self.aggregate == 'balance' else '累计口径' if self.aggregate != 'sum' else '合计'
             # A recorded total is neutral: larger cost, defects or expiry is not success.
-            out['attention'].append(f'{self.title}{label} {display(self.total)}{self.unit}')
-        if self.denominator is not None:
-            out['attention'].append(f'按分子 {display(self.numerator)} / 分母 {display(self.denominator)} 计算，未平均各组比率')
+            if self.aggregate == 'balance':
+                out['attention'].append(f'{self.title}期末 {display(self.total)}{self.unit}')
+            elif self.aggregate == 'sum':
+                out['attention'].append(f'{self.title}合计 {display(self.total)}{self.unit}')
+            else:
+                out['attention'].append(f'整体{self.title} {display(self.total)}{self.unit}')
         out['attention'].append(f'最高为{high[0]} {display(high[1])}{self.unit}；最低为{low[0]} {display(low[1])}{self.unit}')
-        # Compare time observations only; comparing two products is not a time trend.
-        dated = all(re.fullmatch(r'\d{4}-\d{2}(?:-\d{2})?', label) for label, _ in self.points)
-        if dated and len(self.points) >= 2:
-            first, last = sorted(self.points)[0], sorted(self.points)[-1]
-            change = last[1] - first[1]
-            direction = '上升' if change > 0 else '下降' if change < 0 else '持平'
-            text = f'{last[0]}较{first[0]}{direction}'
-            if change:
-                text += f' {display(abs(change))}{"个百分点" if self.unit == "%" else self.unit}'
-            lower_better = self.key.startswith(('cost.unit', 'quality.defect', 'process.loss'))
-            higher_better = self.key.startswith(('production.quality', 'quality.pass'))
-            proven_improvement = (change < 0 and lower_better) or (change > 0 and higher_better)
-            out['good' if proven_improvement else 'attention'].append(text + '；仅比较有记录的两期')
-        action = ('核查不良记录、检验分母和对应批次' if self.domain == '质量' else
+        action = ('核查不良记录、检验数量和对应批次' if self.domain == '质量' else
                   '核查成本归集、对应产量和计价单位' if self.domain == '成本' else
                   '核对批次余额、到期日并安排库存处理' if self.domain == '库存' else
                   '对照确认收货明细复核供应商、数量和价格单位' if self.domain == '采购' else
                   '核对订单状态、退货与保存金额' if self.domain == '销售' else
                   '核对批次、报工记录和实际单位')
-        out['suggestions'].append(f'{action}；优先回查{high[0]}（{display(high[1])}{self.unit}），不据此推测原因')
+        # Point the owner at the problem end of the range; the best day is not a problem.
+        if self.key.startswith(HIGHER_IS_BETTER):
+            out['suggestions'].append(f'{action}；先回查最低的{low[0]}（{display(low[1])}{self.unit}）')
+        elif self.key.startswith(LOWER_IS_BETTER):
+            out['suggestions'].append(f'{action}；先回查最高的{high[0]}（{display(high[1])}{self.unit}）')
+        else:
+            out['suggestions'].append(action)
         return out
 
 

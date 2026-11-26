@@ -629,7 +629,7 @@ def test_real_trend_keeps_missing_period_constraint_without_relabeling_totals():
     from .metrics import Series
     candidate = series_candidate(Series('production.output', '产量趋势', '生产', 'kg', [('2026-01-01', 10), ('2026-01-03', 20)], 'production'), 'line')
     limitations = conversation.limitations_for([candidate], [], '看产量')
-    assert limitations == ['仅汇总有记录的日期；缺期不补零，空白不表示停产或没有业务']
+    assert limitations == ['没有记录的日期不画，不代表停产']
     assert any('合计' in item for item in candidate['findings']['attention'])
 
 

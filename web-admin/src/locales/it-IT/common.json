@@ -1676,5 +1676,7 @@
   "common.statementAmount.label": "Importi dei prospetti contabili",
   "common.statementAmount.denied": "Non hai il permesso di visualizzare gli importi dei prospetti contabili.",
   "common.statementAmount.unavailable": "Impossibile verificare l’autorizzazione agli importi. Aggiorna la pagina e riprova.",
-  "common.statementAmount.thresholdHelp": "Inserisci i codici dei ruoli separati da virgole per consentire la visualizzazione e l’esportazione degli importi di conto economico, stato patrimoniale e rendiconto finanziario. Lascia vuoto per consentire l’accesso solo ai direttori dello stabilimento e agli account di piattaforma autorizzati per questo stabilimento."
+  "common.statementAmount.thresholdHelp": "Inserisci i codici dei ruoli separati da virgole per consentire la visualizzazione e l’esportazione degli importi di conto economico, stato patrimoniale e rendiconto finanziario. Lascia vuoto per consentire l’accesso solo ai direttori dello stabilimento e agli account di piattaforma autorizzati per questo stabilimento.",
+  "common.factoryChart.explain": "Nota",
+  "common.factoryChart.currentData": "Dati attuali"
 }

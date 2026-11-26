@@ -1676,5 +1676,7 @@
   "common.statementAmount.label": "三表金额查看",
   "common.statementAmount.denied": "没有查看报表金额的权限",
   "common.statementAmount.unavailable": "暂时无法确认报表金额权限，请刷新后重试。",
-  "common.statementAmount.thresholdHelp": "填写逗号分隔的英文岗位码，控制谁能查看和导出利润表、资产负债表和现金流量表的金额。留空时仅厂长和有该厂访问权的平台账号可查看。"
+  "common.statementAmount.thresholdHelp": "填写逗号分隔的英文岗位码，控制谁能查看和导出利润表、资产负债表和现金流量表的金额。留空时仅厂长和有该厂访问权的平台账号可查看。",
+  "common.factoryChart.explain": "说明",
+  "common.factoryChart.currentData": "当前数据"
 }

@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { Refresh, TrendCharts } from '@element-plus/icons-vue';
 import { useRoute, useRouter } from 'vue-router';
+import { useI18n } from 'vue-i18n';
 import { useAuthStore } from '@/store/modules/auth';
 import PeriodSelector, { type PeriodSelection } from '@/components/smartbi/PeriodSelector.vue';
 import { getUploadHistory, type UploadHistoryItem } from '@/api/smartbi/upload';
@@ -40,6 +41,7 @@ function queryUploadId(): number | null {
   return Number.isInteger(id) && id > 0 ? id : null;
 }
 
+const { t } = useI18n();
 const source = ref<FactoryChartSource>(queryUploadId() ? 'upload' : 'business');
 const uploadId = ref<number | null>(queryUploadId());
 const dataSources = ref<UploadHistoryItem[]>([]);
@@ -506,12 +508,11 @@ function findingsFor(item: FactoryRecommendation) {
           <template #header>
             <div class="card-header"><div><h3>{{ item.title }}</h3><span class="metric-label">{{ chartTypeLabel(item) }} · {{ item.metric }} · {{ item.unit }}</span></div><el-tag :type="item.priority === 'required' ? 'primary' : 'warning'" size="small">{{ item.priority === 'required' ? '必需' : '可选' }}</el-tag></div>
           </template>
-          <div class="rule-reason"><strong>规则依据</strong><span>{{ item.reason }}</span></div>
-          <p class="scope-note">来源：{{ item.source }}</p>
+          <div class="rule-reason"><strong>{{ t('common.factoryChart.explain') }}</strong><span>{{ item.reason }}</span></div>
           <FactoryChartCanvas :option="item.chart.echartsOption" @click="openDetails(item, $event)" />
           <el-button class="details-button" size="small" plain @click="openDetails(item)">查看原始明细</el-button>
           <p v-if="item.detailStatus">{{ item.detailStatus.message }}</p>
-          <table class="source-details" aria-label="图表来源详情"><caption>来源详情</caption><tbody><tr><th>工厂</th><td>{{ factoryId }}</td><th>数据源</th><td>{{ item.source || data.sourceLabel }}</td></tr><tr><th>期间</th><td>{{ data.period?.label || '当前期间' }}</td><th>单位</th><td>{{ item.unit || '—' }}</td></tr></tbody></table>
+          <table class="source-details" aria-label="图表来源详情"><caption>来源详情</caption><tbody><tr><th>数据源</th><td>{{ item.sourceDisplay || data.sourceLabel || sourceLabel }}</td></tr><tr><th>期间</th><td>{{ data.period?.label || '当前期间' }}</td><th>单位</th><td>{{ item.unit || '—' }}</td></tr></tbody></table>
           <div class="kpi-grid"><div v-for="kpi in item.kpis" :key="`${item.id}-${kpi.label}`" class="kpi-item"><span>{{ kpi.label }}</span><strong>{{ kpi.value ?? '—' }} <small>{{ kpi.unit }}</small></strong></div></div>
           <div v-for="section in findingsFor(item)" :key="section.key" class="finding-section"><div class="finding-title" :class="`finding-title--${section.type}`">{{ section.title }}</div><ul><li v-for="text in section.items" :key="text">{{ text }}</li></ul></div>
           <div v-if="item.aiReason" class="ai-reason"><el-tag type="success" size="small">AI 补充</el-tag><span>{{ item.aiReason }}</span></div>

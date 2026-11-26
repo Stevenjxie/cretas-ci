@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { appendDetailPage, detailColumns, detailRequestKey } from '../factoryChartDetails';
+import { appendDetailPage, detailColumns, detailFilterPlaceholder, detailRequestKey, visibleDetailFilters } from '../factoryChartDetails';
 
 describe('factory chart detail paging contract', () => {
   it('keeps request identity bound to context, page, filters and clicked point', () => {
@@ -22,8 +22,20 @@ describe('factory chart detail paging contract', () => {
 
   it('derives virtual table columns from server columns without inventing fields', () => {
     expect(detailColumns({ columns: ['批次', '金额'], rows: [], factoryId: 'F006', candidateId: 'c1', title: 'x', source: 'x', period: 'x', total: 0, page: 1, pageSize: 50, hasMore: false, appliedFilters: [], availableFilters: [], snapshotAt: 'x' })).toEqual([
-      { key: '批次', dataKey: '批次', title: '批次', width: 120 },
+      { key: '批次', dataKey: '批次', title: '批次', width: 200 },
       { key: '金额', dataKey: '金额', title: '金额', width: 120 },
     ]);
+  });
+
+  it('hides internal key columns and filters, and keeps date/batch/product columns wide enough', () => {
+    const data = { columns: ['日期', '批次', '产品', '来源主键', '产品ID'], rows: [], factoryId: 'F006', candidateId: 'c1', title: 'x', source: 'x', period: 'x', total: 0, page: 1, pageSize: 50, hasMore: false, appliedFilters: [], availableFilters: [], snapshotAt: 'x' };
+    const columns = detailColumns(data);
+    expect(columns.map(c => c.title)).toEqual(['日期', '批次', '产品']);
+    expect(columns.every(c => c.width >= 150)).toBe(true);
+    const filters = [{ field: '日期', label: '日期', kind: 'date' }, { field: '产品ID', label: '产品ID', kind: 'dimension' }, { field: '批次', label: '批次', kind: 'dimension' }];
+    expect(visibleDetailFilters(filters).map(f => f.field)).toEqual(['日期', '批次']);
+    expect(detailFilterPlaceholder(filters[0])).toBe('输入日期，如 2026-10-31');
+    expect(detailFilterPlaceholder(filters[2])).toBe('输入批次关键词');
+    for (const f of filters) expect(['date', 'dimension']).not.toContain(detailFilterPlaceholder(f));
   });
 });

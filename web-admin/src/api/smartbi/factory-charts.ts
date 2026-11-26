@@ -34,6 +34,8 @@ export interface FactoryRecommendation {
   reason: string;
   aiReason?: string;
   source: string;
+  /** Owner-facing source text; `source` stays the internal key used for matching. */
+  sourceDisplay?: string;
   unit: string;
   findings: FactoryChartFindings;
   chart: { chartType: string; echartsOption: Record<string, unknown> };

@@ -1676,5 +1676,7 @@
   "common.statementAmount.label": "Financial statement amounts",
   "common.statementAmount.denied": "You do not have permission to view statement amounts.",
   "common.statementAmount.unavailable": "Could not check statement amount permissions. Refresh and try again.",
-  "common.statementAmount.thresholdHelp": "Enter comma-separated role codes to allow viewing and exporting amounts on the income statement, balance sheet, and cash flow statement. Leave blank to allow only factory directors and platform accounts with access to this factory."
+  "common.statementAmount.thresholdHelp": "Enter comma-separated role codes to allow viewing and exporting amounts on the income statement, balance sheet, and cash flow statement. Leave blank to allow only factory directors and platform accounts with access to this factory.",
+  "common.factoryChart.explain": "Note",
+  "common.factoryChart.currentData": "Current data"
 }

@@ -16,6 +16,7 @@ from smartbi.services.financial import metrics as M
 from smartbi.services.financial.base import _sanitize_for_json
 from smartbi.services.financial_dashboard import FinancialDashboardService
 from .metrics import Series, display, grouped, number
+from .display_text import source_display
 from .newstock_buckets import CONTRACT_KEY, contract as stock_count_contract, positive_balance, prepare_rows as prepare_stock_rows
 
 
@@ -230,6 +231,8 @@ def _analysis_metadata(candidate):
     if source_unit is not None and str(source_unit).strip():
         analysis['sourceQuantityUnit'] = str(source_unit).strip()
     candidate['analysis'] = analysis
+    if candidate.get('source'):
+        candidate['sourceDisplay'] = source_display(candidate['source'])
     return candidate
 
 
@@ -465,13 +468,13 @@ def series_candidate(series, kind, optional=False):
     candidate = {'id': f'{series.key}:{kind}', 'title': series.title,
         'metric': series.title, 'domain': series.domain,
         'priority': 'optional' if optional else 'required',
-        'reason': f'已有同口径{series.title}及{series.unit}单位，可按来源明细复核',
+        'reason': f'看{series.title}（{series.unit}）的变化，点图可查看原始明细',
         'source': series.source, 'unit': series.unit, 'findings': series.findings(),
         'chart': {'chartType': kind, 'echartsOption': _option(series, kind)},
         'kpis': [] if total is None else [{'label': '累计口径' if series.aggregate != 'sum' else '合计', 'value': display(total), 'unit': series.unit}],
         'tableData': [{'label': label, 'value': value} for label, value in series.points]}
     if kind in ('line', 'area'):
-        limitation = '仅汇总有记录的日期；缺期不补零，空白不表示停产或没有业务'
+        limitation = '没有记录的日期不画，不代表停产'
         candidate['findings']['attention'].append(limitation)
         candidate['findings'].setdefault('limitations', []).append(limitation)
     return _analysis_metadata(candidate)
