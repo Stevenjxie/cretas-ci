@@ -59,7 +59,8 @@ class ShortageCaseServiceContractTest {
     void setUp() {
         service = new ShortageCaseService(analysis, cases, lines, events, supply, orders, units,
                 com.cretas.aims.service.discipline.DisciplineFixtures.policy(discipline),
-                mock(org.springframework.transaction.PlatformTransactionManager.class));
+                mock(org.springframework.transaction.PlatformTransactionManager.class),
+                mock(com.cretas.aims.service.asyncops.AsyncTaskFailureLedger.class));
         // 单位契约桩: kg ≡ 千克 ≡ 公斤, 其余按字面 (够区分 kg / g / 箱)
         when(units.areEquivalent(eq("F1"), anyString(), anyString())).thenAnswer(i -> canon(i.getArgument(1)).equals(canon(i.getArgument(2))));
         SalesOrder so = new SalesOrder();

@@ -5390,7 +5390,7 @@ public class SalesServiceImpl implements SalesService {
      * loud-fail, 绝不裸误扣。
      *
      * <p><b>容量</b>: 只扣该批<b>可用量</b> (available = produced − shipped − reserved, 与 FIFO Pass1
-     * 同口径) 加上<b>本单自己</b>在该批的 ACTIVE 预留 (发出时同步释放, 守 available≥0 不变式)。分配时 (allocateBatches) 已校验 可用≥分配,
+     * 同口径) 加上<b>本订单行</b>在该批的 ACTIVE 预留 (发出时同步释放)。分配时 (allocateBatches) 已校验可用量,
      * 但发货时可能因并发/其它单发货导致可用下降 → 若某批可用已不足以覆盖其分配量 (超出亚单位换算漂移),
      * loud-fail 409 提示重新分配, <b>绝不静默少发或超发</b>。
      */
@@ -5411,6 +5411,8 @@ public class SalesServiceImpl implements SalesService {
                 : null;
         // 亚单位换算漂移容差: kg(scale4) / 盒(scale2) 双向 HALF_UP 每端 ~0.005 量级 → 0.01 兜底。
         final BigDecimal driftEps = new BigDecimal("0.01");
+        String sourceOrderItemId = salesOrder != null && reservationLedgerService != null
+                ? resolvePostedSalesOrderItem(item, salesOrder.getItems()).getId().toString() : null;
 
         BigDecimal remaining = item.getDeliveredQuantity();
         for (com.cretas.aims.entity.sales.SalesDeliveryItemBatchAllocation alloc : allocations) {
@@ -5424,17 +5426,14 @@ public class SalesServiceImpl implements SalesService {
                 throw new BusinessException(403, "分配的成品批次不属于当前工厂: " + alloc.getBatchNumber())
                         .withHint("跨工厂数据被拒绝, 请重新分配批次").withHintTarget("finishedGoodsBatchId");
             }
-            BigDecimal orderReservedNative = prestockedCustomerStock
-                    ? reservationLedgerService.getActiveReservedForOrderAndBatch(
-                            salesOrder.getId(), batch.getId())
-                    : salesOrder != null && reservationLedgerService != null
-                    ? reservationLedgerService.ownReservedIn(salesOrder.getId(), batch)
+            BigDecimal lineReservedNative = sourceOrderItemId != null
+                    ? reservationLedgerService.activeReservedForLine(salesOrder.getId(), sourceOrderItemId, batch)
                     : BigDecimal.ZERO;
             SalesFinishedGoodsOwnershipGuard.assertBatchAllowed(
                     salesOrder,
                     batch,
                     !prestockedCustomerStock
-                            || orderReservedNative.compareTo(BigDecimal.ZERO) > 0,
+                            || lineReservedNative.compareTo(BigDecimal.ZERO) > 0,
                     "finishedGoodsBatchId");
             FinishedGoodsBatchSaleabilityGuard.assertSaleable(batch, "finishedGoodsBatchId");
             String allocUnit = alloc.getUnit() != null ? alloc.getUnit() : targetUnit;
@@ -5450,13 +5449,11 @@ public class SalesServiceImpl implements SalesService {
             if (allocQtyInTarget.compareTo(BigDecimal.ZERO) <= 0) {
                 continue;
             }
-            // 批次可用量 = 未预留 (与 FIFO Pass1 同口径) + 本单自己的预留；别的单的预留不加回。
+            // 先加回对应订单行的预留，再按实物余量封顶，避免盘亏时重复扣减。
             BigDecimal physicalUnshipped = batch.physicalBalance();
             BigDecimal availableNative = prestockedCustomerStock
-                    ? orderReservedNative.min(physicalUnshipped)
-                    : salesOrder != null && reservationLedgerService != null
-                    ? reservationLedgerService.shippableIn(salesOrder.getId(), batch)
-                    : batch.getAvailableQuantity();
+                    ? lineReservedNative.min(physicalUnshipped)
+                    : batch.getAvailableQuantity().add(lineReservedNative).min(physicalUnshipped).max(BigDecimal.ZERO);
             BigDecimal availableInTarget = convertBatchToDeliveryUnit(
                     availableNative, batch, item, gramsPerUnit);
             if (availableInTarget == null) {
@@ -5480,12 +5477,12 @@ public class SalesServiceImpl implements SalesService {
             if (shipNative == null || shipNative.compareTo(BigDecimal.ZERO) <= 0) {
                 continue;
             }
-            // PRESTOCKED 只发本订单台账预留；普通订单先发本单预留 (预留转已发)，不够再扣未预留可用量。
-            BigDecimal releaseNative = prestockedCustomerStock ? shipNative : shipNative.min(orderReservedNative);
+            // 普通订单先发本行预留，再扣未预留量；PRESTOCKED 的上限就是本行预留。
+            BigDecimal releaseNative = shipNative.min(lineReservedNative);
             applyShipment(item, batch, shipNative, releaseNative, operatorId,deductions);
             if (releaseNative.signum() > 0) {
-                reservationLedgerService.syncReleaseOnShipment(
-                        salesOrder.getId(), batch.getId(), releaseNative);
+                reservationLedgerService.releaseAllocatedLine(
+                        salesOrder.getId(), sourceOrderItemId, batch, releaseNative);
             }
             recordDeductedBatch(item, batch);
             remaining = remaining.subtract(shipInTarget);

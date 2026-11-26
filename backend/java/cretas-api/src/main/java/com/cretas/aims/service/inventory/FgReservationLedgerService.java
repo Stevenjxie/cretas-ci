@@ -96,6 +96,25 @@ public class FgReservationLedgerService {
         return qty.subtract(remaining);
     }
 
+    /** 分配发货只冲减对应订单行的台账。调用方已持有批次写锁。 */
+    @Transactional
+    public void releaseAllocatedLine(String salesOrderId, String salesOrderItemId, FinishedGoodsBatch batch, BigDecimal qty) {
+        var rows = ledgerRepository.lockActiveBySalesOrderAndBatch(salesOrderId, batch.getId()).stream()
+                .filter(row -> batch.getFactoryId().equals(row.getFactoryId())
+                        && salesOrderItemId.equals(row.getSalesOrderItemId())).toList();
+        if (reduceRows(rows, qty).signum() > 0) {
+            throw new IllegalStateException("订单行预留不足，无法同步扣减预留台账: " + salesOrderItemId);
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public BigDecimal activeReservedForLine(String salesOrderId, String salesOrderItemId, FinishedGoodsBatch batch) {
+        BigDecimal reserved = batch.getReservedQuantity() == null ? BigDecimal.ZERO : batch.getReservedQuantity();
+        return ledgerRepository.sumActiveReservedBySalesOrderItemAndBatch(
+                        batch.getFactoryId(), salesOrderId, salesOrderItemId, batch.getId())
+                .min(reserved).max(BigDecimal.ZERO);
+    }
+
     /**
      * 整单清扫 (取消 / 完成) —— 释放某 SO 的<b>全部</b> ACTIVE 台账行, <b>并</b> 相应削减
      * 各自批次的 reserved。修孤儿的核心入口。

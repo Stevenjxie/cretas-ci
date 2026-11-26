@@ -14,10 +14,12 @@ import com.cretas.aims.service.bom.BomRecipeService;
 import com.cretas.aims.service.notification.NotificationService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.event.TransactionPhase;
+import org.springframework.transaction.event.TransactionalEventListener;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -41,7 +43,7 @@ import java.util.Optional;
  * </ol>
  *
  * <p>@Async + @Transactional: listener 异步执行, 不阻塞 approveSample HTTP 响应.
- * Approve 主事务 commit 后才 publish event, 这里 listener 内的写都是新事务.
+ * Approve 主事务提交后才调度监听器，监听器内的写入在异步线程的新事务中完成。
  *
  * @author Cretas Team / Track F (Sprint 2)
  * @since 2026-05-15 (extended from QuotationTask-only listener)
@@ -70,9 +72,9 @@ public class SampleApprovedEventListener {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.cretas.aims.service.UnitConversionService unitConversionService;
 
-    @EventListener
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     @Async
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void handleSampleApproved(SampleApprovedEvent event) {
         ProductSample sample = productSampleRepository.findById(event.getSampleId()).orElse(null);
         if (sample == null) {

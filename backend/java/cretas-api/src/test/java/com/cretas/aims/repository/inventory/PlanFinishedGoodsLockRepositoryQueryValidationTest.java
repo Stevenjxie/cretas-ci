@@ -175,6 +175,30 @@ class PlanFinishedGoodsLockRepositoryQueryValidationTest {
         return warehouse.getId();
     }
 
+    @Test
+    void allocationCreditSelectsOnlyTheActiveReservationForThatFactoryOrderLineAndBatch() {
+        var own = reservation("F-LOCK", "BATCH");
+        own.setSalesOrderItemId("LINE");
+        var sibling = reservation("F-LOCK", "BATCH");
+        sibling.setSalesOrderItemId("SIBLING");
+        var otherOrder = reservation("F-LOCK", "BATCH");
+        otherOrder.setSalesOrderId("OTHER");
+        otherOrder.setSalesOrderItemId("LINE");
+        var foreign = reservation("F-OTHER", "BATCH");
+        foreign.setSalesOrderItemId("LINE");
+        var otherBatch = reservation("F-LOCK", "OTHER-BATCH");
+        otherBatch.setSalesOrderItemId("LINE");
+        var released = reservation("F-LOCK", "BATCH");
+        released.setSalesOrderItemId("LINE");
+        released.setStatus(FgReservationLedger.Status.RELEASED);
+        ledger.saveAllAndFlush(List.of(own, sibling, otherOrder, foreign, otherBatch, released));
+        entityManager.clear();
+
+        assertThat(ledger.sumActiveReservedBySalesOrderItemAndBatch("F-LOCK", "SO-LOCK", "LINE", "BATCH"))
+                .isEqualByComparingTo(BigDecimal.ONE);
+        assertThat(ledger.sumActiveReservedBySalesOrderItemAndBatch("F-LOCK", "SO-LOCK", "ABSENT", "BATCH")).isZero();
+    }
+
     private static FinishedGoodsBatch available(String id, String factoryId, String warehouseId) {
         var batch = fg(id, factoryId, null);
         batch.setStatus(FinishedGoodsBatch.Status.AVAILABLE);

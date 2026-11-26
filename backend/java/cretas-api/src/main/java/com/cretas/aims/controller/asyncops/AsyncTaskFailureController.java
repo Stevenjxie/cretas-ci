@@ -3,7 +3,11 @@ package com.cretas.aims.controller.asyncops;
 import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.config.RequireRole;
 import com.cretas.aims.dto.common.ApiResponse;
+import com.cretas.aims.entity.enums.SalesOrderStatus;
+import com.cretas.aims.event.SalesOrderCancelledEvent;
+import com.cretas.aims.listener.inventory.SalesOrderReservationReleaseListener;
 import com.cretas.aims.service.asyncops.AsyncTaskFailureLedger;
+import com.cretas.aims.service.inventory.SalesService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -12,10 +16,12 @@ import org.springframework.http.HttpStatus;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -34,7 +40,7 @@ import java.util.Map;
  * <p>⛔ 所以「resolve」是这套东西的一部分, 不是可选的锦上添花。
  *
  * <h3>刻意没有做的事</h3>
- * <p><b>没有「一键重试」按钮。</b> 补偿入口<b>已经有了</b>, 而且是对的:
+ * <p>各类任务使用各自的补偿入口。销售凭证沿用:
  * {@code POST /api/mobile/{factoryId}/vouchers/generate} →
  * {@code VoucherServiceImpl.batchCreateForFactory} —— 每单独立 {@code REQUIRES_NEW} 事务,
  * {@code createFromBusiness} 幂等, 且 {@code isRetryableFlag} 已经收
@@ -55,6 +61,21 @@ import java.util.Map;
 public class AsyncTaskFailureController {
 
     private final AsyncTaskFailureLedger ledger;
+    private final SalesService salesService;
+    private final SalesOrderReservationReleaseListener reservationRelease;
+
+    /** 只重试已取消订单的幂等预留清扫，沿用台账的工厂及操作权限。 */
+    @PostMapping("/sales-order-reservation-release/{salesOrderId}/retry")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public ApiResponse<Void> retrySalesOrderReservationRelease(
+            @PathVariable String factoryId, @PathVariable String salesOrderId, HttpServletRequest request) {
+        assertFactoryScope(factoryId, request);
+        if (salesService.getSalesOrderById(factoryId, salesOrderId).getStatus() != SalesOrderStatus.CANCELLED) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "只能重试已取消销售订单的预留释放");
+        }
+        reservationRelease.onSalesOrderCancelled(new SalesOrderCancelledEvent(this, factoryId, salesOrderId, null));
+        return ApiResponse.successMessage("已提交预留释放重试");
+    }
 
     /**
      * 列出本工厂的异步失败。

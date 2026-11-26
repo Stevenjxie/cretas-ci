@@ -6,10 +6,11 @@ import com.cretas.aims.repository.ProductionPlanRepository;
 import com.cretas.aims.repository.inventory.SalesOrderItemRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.event.TransactionPhase;
+import org.springframework.transaction.event.TransactionalEventListener;
 
 /**
  * SP3: 生产完工后自动回填 SalesOrderItem.costUnitPrice.
@@ -35,7 +36,7 @@ public class OrderCostBackfillListener {
     private final SalesOrderItemRepository salesOrderItemRepository;
 
     @Async
-    @EventListener
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     @Transactional(transactionManager = "primaryTransactionManager",
                    propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
     public void onProductionCostUpdated(ProductionCostUpdatedEvent event) {

@@ -13,6 +13,7 @@ import com.cretas.aims.repository.shortage.ShortageCaseEventRepository;
 import com.cretas.aims.repository.shortage.ShortageCaseLineRepository;
 import com.cretas.aims.repository.shortage.ShortageCaseRepository;
 import com.cretas.aims.repository.shortage.ShortageSupplyQueryRepository;
+import com.cretas.aims.service.asyncops.AsyncTaskFailureLedger;
 import com.cretas.aims.service.discipline.FactoryDisciplinePolicy;
 import com.cretas.aims.service.shortage.dto.ShortageReport;
 import com.cretas.aims.service.unit.UnitContractService;
@@ -71,8 +72,9 @@ public class ShortageCaseService {
     /** 缺口补到 0 后人工关闭还是自动关闭 (工厂开关, 2026-11-11)。 */
     private final FactoryDisciplinePolicy disciplinePolicy;
     private final PlatformTransactionManager transactionManager;
+    private final AsyncTaskFailureLedger asyncTaskFailureLedger;
 
-    /** 一次按物料刷新的结果: 失败的订单逐个列出, 调用方据此报 ERROR。 */
+    /** 一次按物料刷新的结果：列出独立事务刷新失败的订单。 */
     public record MaterialRefreshResult(int refreshed, List<String> failedOrderIds) {
     }
 
@@ -109,9 +111,22 @@ public class ShortageCaseService {
                 failed.add(orderId);
                 log.error("[ShortageCase] {} 刷新单张订单的缺料实例失败: factory={}, material={}, SO={}",
                         reason, factoryId, materialTypeId, orderId, e);
+                recordMaterialRefreshFailure(factoryId, materialTypeId, orderId, reason, e);
             }
         }
         return new MaterialRefreshResult(refreshed, List.copyOf(failed));
+    }
+
+    private void recordMaterialRefreshFailure(
+            String factoryId, String materialTypeId, String orderId, String reason, RuntimeException failure) {
+        try {
+            asyncTaskFailureLedger.record(ShortageCaseService.class.getName() + ".refreshForMaterial",
+                    factoryId, orderId, failure, "请按销售订单找到缺料实例并手动刷新，随后核对物料 "
+                            + materialTypeId + "（触发来源：" + reason + "）");
+        } catch (RuntimeException ledgerFailure) {
+            // A transaction-start failure can escape before the ledger's own error handling.
+            log.error("ASYNC_FAILURE_LEDGER_WRITE_FAILED factory={}, SO={}", factoryId, orderId, ledgerFailure);
+        }
     }
 
     private <T> T inNewTransaction(Supplier<T> work) {
