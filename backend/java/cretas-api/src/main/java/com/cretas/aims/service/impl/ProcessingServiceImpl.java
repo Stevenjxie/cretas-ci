@@ -3353,21 +3353,28 @@ public class ProcessingServiceImpl implements ProcessingService {
                     : productionBatchRepository.calculateDailyYieldRate(factoryId, dayStart, dayEnd);
             BigDecimal dayCost = visibleCosts != null ? visibleCosts.costByDay().get(date)
                     : productionBatchRepository.calculateDailyCost(factoryId, dayStart, dayEnd);
-            productionTrend.add(Map.of(
-                    "date", date.toString(),
-                    "value", dayOutput != null ? dayOutput : BigDecimal.ZERO,
-                    "output", dayOutput != null ? dayOutput : BigDecimal.ZERO
-            ));
-            qualityTrend.add(Map.of(
-                    "date", date.toString(),
-                    "value", dayYieldRate != null ? dayYieldRate : BigDecimal.ZERO,
-                    "passRate", dayYieldRate != null ? dayYieldRate : BigDecimal.ZERO
-            ));
-            costTrend.add(Map.of(
-                    "date", date.toString(),
-                    "value", dayCost != null ? dayCost : BigDecimal.ZERO,
-                    "totalCost", dayCost != null ? dayCost : BigDecimal.ZERO
-            ));
+            // 当天没有记录 ⇒ 不返回该日 (⛔ 不补 0: 0 是合法读数, 补 0 = 假数据)
+            if (dayOutput != null) {
+                productionTrend.add(Map.of(
+                        "date", date.toString(),
+                        "value", dayOutput,
+                        "output", dayOutput
+                ));
+            }
+            if (dayYieldRate != null) {
+                qualityTrend.add(Map.of(
+                        "date", date.toString(),
+                        "value", dayYieldRate,
+                        "passRate", dayYieldRate
+                ));
+            }
+            if (dayCost != null) {
+                costTrend.add(Map.of(
+                        "date", date.toString(),
+                        "value", dayCost,
+                        "totalCost", dayCost
+                ));
+            }
         }
         analysis.put("productionTrend", productionTrend);
         analysis.put("qualityTrend", qualityTrend);

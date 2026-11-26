@@ -202,7 +202,7 @@ public class ReportController {
             @PathVariable @Parameter(description = "工厂ID") String factoryId,
             @RequestParam(defaultValue = "month") @Parameter(description = "时间周期: week, month, quarter, year") String period,
             @RequestParam(defaultValue = "production") @Parameter(description = "趋势类型: production, quality, equipment, cost") String metric,
-            @RequestParam(defaultValue = "30") @Parameter(description = "趋势天数") Integer days,
+            @RequestParam(required = false) @Parameter(description = "趋势天数；不传则按 period 推导 (week=7, month=30, quarter=90, year=365)") Integer days,
             @RequestHeader(value = "Authorization", required = false) String authorization) {
         log.info("获取趋势分析Dashboard: factoryId={}, period={}, metric={}, days={}", factoryId, period, metric, days);
         Map<String, Object> trends = reportService.getTrendsDashboard(factoryId, period, metric, days);

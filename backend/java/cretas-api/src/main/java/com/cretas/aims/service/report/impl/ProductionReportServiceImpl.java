@@ -1250,7 +1250,22 @@ public class ProductionReportServiceImpl implements ProductionReportService {
     public Map<String, Object> getTrendsDashboard(String factoryId, String period, String metric, Integer days) {
         log.info("获取趋势Dashboard (委托ProcessingService): factoryId={}, period={}, metric={}, days={}",
                 factoryId, period, metric, days);
-        return processingService.getTrendAnalysis(factoryId, metric, days);
+        return processingService.getTrendAnalysis(factoryId, metric, resolveTrendDays(period, days));
+    }
+
+    /**
+     * 趋势回看天数: 显式 days 优先; 没传时按 period 推导 (原来控制器给 days 默认 30、period 被丢弃,
+     * 前端选「全部历史」(period=year) 也只拿到最近 30 天)。period 认不出按 30 天。
+     */
+    static Integer resolveTrendDays(String period, Integer days) {
+        if (days != null && days > 0) return days;
+        if (period == null) return 30;
+        return switch (period.trim().toLowerCase()) {
+            case "week" -> 7;
+            case "quarter" -> 90;
+            case "year" -> 365;
+            default -> 30;
+        };
     }
 
     // ==================== 生产统计报表 ====================

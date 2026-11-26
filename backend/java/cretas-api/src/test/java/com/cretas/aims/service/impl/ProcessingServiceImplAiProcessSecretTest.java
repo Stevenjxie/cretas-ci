@@ -289,15 +289,37 @@ class ProcessingServiceImplAiProcessSecretTest {
         assertThat((String) colleague.get("processSecretNote")).contains("不含 1 个保密产品");
         assertThat(todays(owner, "productionTrend", "output")).isEqualByComparingTo("400");
         assertThat(todays(owner, "qualityTrend", "passRate")).isEqualByComparingTo("73.33");
-        // 前一天没有可见批次: 与原查询无行时一样给 0
+        // 前一天没有可见批次: 不返回该日 (不补 0, 禁止假数据)
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> production = (List<Map<String, Object>>) colleague.get("productionTrend");
-        assertThat((BigDecimal) production.get(production.size() - 2).get("output")).isEqualByComparingTo("0");
+        assertThat(production).hasSize(1);
+        assertThat(production.get(0).get("date")).isEqualTo(java.time.LocalDate.now().toString());
+    }
+
+    @Test
+    void trendAnalysisOmitsDaysWithoutRecordsInsteadOfPaddingZeros() {
+        ReflectionTestUtils.setField(service, "llmCostScope", unprotectedScope());
+        java.time.LocalDate today = java.time.LocalDate.now();
+        when(productionBatchRepository.calculateDailyOutput(eq(FACTORY), any(), any())).thenAnswer(inv ->
+                ((java.time.LocalDateTime) inv.getArgument(1)).toLocalDate().equals(today) ? new BigDecimal("12") : null);
+        when(productionBatchRepository.calculateDailyYieldRate(eq(FACTORY), any(), any())).thenReturn(null);
+        when(productionBatchRepository.calculateDailyCost(eq(FACTORY), any(), any())).thenReturn(null);
+
+        Map<String, Object> trends = service.getTrendAnalysis(FACTORY, "production", 365);
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> production = (List<Map<String, Object>>) trends.get("productionTrend");
+        assertThat(production).hasSize(1);
+        assertThat((BigDecimal) production.get(0).get("output")).isEqualByComparingTo("12");
+        assertThat((List<?>) trends.get("qualityTrend")).isEmpty();
+        assertThat((List<?>) trends.get("costTrend")).isEmpty();
+        assertThat(trends.get("period")).isEqualTo(365);
     }
 
     @Test
     void trendAnalysisLooksBackAtMostOneYear() {
         ReflectionTestUtils.setField(service, "llmCostScope", unprotectedScope());
+        when(productionBatchRepository.calculateDailyCost(eq(FACTORY), any(), any())).thenReturn(BigDecimal.ONE);
 
         Map<String, Object> trends = service.getTrendAnalysis(FACTORY, "cost", 100_000);
 
@@ -308,6 +330,7 @@ class ProcessingServiceImplAiProcessSecretTest {
     @Test
     void trendAnalysisWithoutDaysDefaultsToThirtyDaysInsteadOfThrowing() {
         ReflectionTestUtils.setField(service, "llmCostScope", unprotectedScope());
+        when(productionBatchRepository.calculateDailyCost(eq(FACTORY), any(), any())).thenReturn(BigDecimal.ONE);
 
         Map<String, Object> trends = service.getTrendAnalysis(FACTORY, "cost", null);
 
