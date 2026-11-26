@@ -964,6 +964,13 @@ def _refuse_reason(account: str, model: str,
         if (account, model) != _AURORA_CHART_PAIR:
             return "not_allowlisted"
         return "provider_disabled" if account in _DISABLED_ACCOUNTS else None
+    if (account, model) == ALIYUN_DECISION_PAIR:
+        # B481: C 账号 decision-model-preview 纯免费、控制台无到期日(Steve 11-26 确认), 所以不进带到期日的
+        # `_SAFE_MODELS` 注册表(那张表要逐条探针读数 + 到期日, 编不出真实的); 与 Aurora 对一样单独钉死这一对:
+        # 只放行这一个组合, 停用账号与禁用型号照旧先拒。
+        if account in _DISABLED_ACCOUNTS:
+            return "provider_disabled"
+        return "paid_denylist" if is_paid_denied(model) else None
     today = today or _today()
     if _registry_stale(today) and (account, model) not in _MINIMAL_SAFE_SET:
         return "registry_stale"          # fail SAFE: only minimal set until re-audit
@@ -3397,12 +3404,13 @@ async def call_decision_predicate(
 # 阿里云专用决策模型 decision-model-preview (SystemOne 接口) —— Luna 之后的组合退路里「选意图」那一半
 # (INTENT-DISTILL 批次 2, 2026-11-12; 读数见 Documents/Cretas意图蒸馏-20261111/decision-model-compare-20261112.md)
 # ---------------------------------------------------------------------------
-#: 🔴 2026-11-25 Steve 定(B467): 只用 A、C ⇒ 这个 B 账号模型停用(账号在 `_DISABLED_ACCOUNTS`, 型号已出注册表, 映射已删)。
-#: 退路因此直接走 qwen_only 那一跳(DECISION 链读概率)。代码保留, 以后在 A、C 有同类模型时改这一对。
-#: 计费护栏按这一对查(`_SAFE_MODELS`); key 是 B 账号的 LLM_ALIYUN_B_API_KEY(A 账号 key 对这个工作区 403)。
-ALIYUN_DECISION_PAIR: Tuple[str, str] = ("aliyun_b_vl", "decision-model-preview")
+#: 2026-11-25 Steve 定(B467): 只用 A、C ⇒ 原 B 账号这一对停用(账号在 `_DISABLED_ACCOUNTS`)。
+#: 2026-11-26 (B481) Steve 确认 C 账号也有 decision-model-preview 且纯免费 ⇒ 改用 C 账号这一对, 「选意图」那一跳恢复。
+#: 计费护栏见 `_refuse_reason` 对这一对的单独分支(无到期日); key 是 C 账号的 LLM_ALIYUN_C_API_KEY。
+ALIYUN_DECISION_PAIR: Tuple[str, str] = ("aliyun_c_vl", "decision-model-preview")
 #: 端点只认工作区专属地址(…/compatible-mode/v1/systemone), 没有通用默认 ⇒ 空 = 这一跳不发请求、计数跳过。
-ALIYUN_DECISION_URL_ENV = "LLM_ALIYUN_DECISION_URL"
+#: ⛔ 变量名是新的: 旧 LLM_ALIYUN_DECISION_URL 存的是 B 工作区地址, 不再读取(避免 C 的 key 打到 B 的工作区)。
+ALIYUN_DECISION_URL_ENV = "LLM_ALIYUN_C_DECISION_URL"
 #: 实测 8 并发即 429「Allocated quota exceeded」, 2 并发 + 间隔全成功 ⇒ 每个 worker 同时最多 2 个请求。
 ALIYUN_DECISION_MAX_INFLIGHT_ENV = "LLM_ALIYUN_DECISION_MAX_INFLIGHT"
 _ALIYUN_DECISION_SEMAPHORES: Dict[int, asyncio.Semaphore] = {}

@@ -30,7 +30,6 @@ ALLOWED = {
     ("common/llm_router.py", "_PAID_MODEL_DENYLIST"),
     ("common/llm_router.py", "_PAID_MODEL_PREFIX_DENYLIST"),
     ("common/llm_router.py", "_DISABLED_ACCOUNTS"),
-    ("common/llm_router.py", "ALIYUN_DECISION_PAIR"),
     ("common/llm_metrics.py", "_guess_provider"),
 }
 

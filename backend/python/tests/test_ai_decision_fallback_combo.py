@@ -369,24 +369,25 @@ URL = "https://ws-test.example/compatible-mode/v1/systemone"
 CHOICES = [("ORDER_LIST", "订单列表"), (NONE_KEY, "以上都不是")]
 
 
+C_URL_ENV = "LLM_ALIYUN_C_DECISION_URL"
+C_KEY = "test-c-key-not-real"
+B_KEY = "test-b-key-not-real"
+
+
 @pytest.fixture
 def aliyun_env(monkeypatch):
-    monkeypatch.setenv("LLM_ALIYUN_DECISION_URL", URL)
-    # 2026-11-25 (B467): B 账号已停用(见 test_aliyun_decision_hop_is_off_and_sends_nothing)。下面几条守的是调用机制本身,
-    # 所以在测试里临时放开这一对。
-    pair = llm_router.ALIYUN_DECISION_PAIR
-    real_config = llm_router._provider_config
-    monkeypatch.setattr(llm_router, "_DISABLED_ACCOUNTS", frozenset())
-    monkeypatch.setitem(llm_router._SAFE_MODELS, pair, None)
-    monkeypatch.setattr(llm_router, "_registry_stale", lambda *a, **k: False)
-    monkeypatch.setattr(llm_router, "_provider_config",
-                        lambda a: ("https://x", "test-key-not-real") if a == pair[0] else real_config(a))
-    with llm_router._CB_LOCK:
-        llm_router._CB_FAILURES.pop("aliyun_b_vl/decision-model-preview", None)
+    """B481: 走真实的 `_refuse_reason` / `_provider_config`(只用环境变量注入 C 账号 key 和新端点变量), 不再绕过护栏。"""
+    monkeypatch.setenv(C_URL_ENV, URL)
+    monkeypatch.setenv("LLM_ALIYUN_C_API_KEY", C_KEY)
+    monkeypatch.setenv("LLM_ALIYUN_B_API_KEY", B_KEY)
+    monkeypatch.delenv("LLM_ALIYUN_DECISION_URL", raising=False)
     monkeypatch.setattr(llm_router, "_quota_should_skip", lambda k: False)
+    key = "aliyun_c_vl/decision-model-preview"
+    with llm_router._CB_LOCK:
+        llm_router._CB_FAILURES.pop(key, None)
     yield
     with llm_router._CB_LOCK:
-        llm_router._CB_FAILURES.pop("aliyun_b_vl/decision-model-preview", None)
+        llm_router._CB_FAILURES.pop(key, None)
 
 
 def _use(monkeypatch, client):
@@ -401,13 +402,13 @@ def test_aliyun_call_sends_systemone_shape_and_returns_probabilities(monkeypatch
     dist = asyncio.run(llm_router.call_aliyun_decision_choice("用户说：查订单", CHOICES))
     assert dist == {"ORDER_LIST": 0.8, NONE_KEY: 0.2}
     url, headers, body = client.sent[0]
-    assert url == URL and headers["Authorization"] == "Bearer test-key-not-real"
+    assert url == URL and headers["Authorization"] == f"Bearer {C_KEY}"  # C 账号 key, 不是 B 的
     assert body["model"] == "decision-model-preview" and body["state"] == "用户说：查订单"
     assert body["questions"] == {"intent": {"type": "choice", "criteria": dict(CHOICES)}}
 
 
 def test_aliyun_call_unconfigured_sends_nothing(monkeypatch, aliyun_env):
-    monkeypatch.delenv("LLM_ALIYUN_DECISION_URL")
+    monkeypatch.delenv(C_URL_ENV)
     client = _Client([_Resp(200, {})])
     _use(monkeypatch, client)
     with pytest.raises(llm_router.LLMChainExhausted) as ei:
@@ -447,22 +448,38 @@ def test_aliyun_concurrency_is_capped_at_two_per_worker(monkeypatch, aliyun_env)
     assert client.max_inflight == 2
 
 
-def test_aliyun_decision_hop_is_off_and_sends_nothing(monkeypatch):
-    """2026-11-25 Steve 定: B 账号不用了。端点和 key 都还配着, 也一次请求都不许发。"""
-    monkeypatch.setenv("LLM_ALIYUN_DECISION_URL", URL)
-    monkeypatch.setenv("LLM_ALIYUN_B_API_KEY", "test-key-not-real")
+def test_aliyun_decision_old_url_variable_alone_sends_nothing(monkeypatch, aliyun_env):
+    """阴性对照: 只剩旧变量(B 工作区地址)时 C 的 key 不许打出去, 原因 not_configured。"""
+    monkeypatch.delenv(C_URL_ENV)
+    monkeypatch.setenv("LLM_ALIYUN_DECISION_URL", "https://ws-b.example/compatible-mode/v1/systemone")
     client = _Client([_Resp(200, {})])
     _use(monkeypatch, client)
     assert llm_router.aliyun_decision_enabled() is False
-    with pytest.raises(llm_router.LLMChainExhausted):
+    with pytest.raises(llm_router.LLMChainExhausted) as ei:
         asyncio.run(llm_router.call_aliyun_decision_choice("x", CHOICES))
-    assert client.sent == []
+    assert em.classify_exception(ei.value) == "not_configured" and client.sent == []
 
 
-def test_aliyun_pair_is_out_of_registry_and_on_no_chain():
-    pair = llm_router.ALIYUN_DECISION_PAIR
-    assert pair not in llm_router._SAFE_MODELS and llm_router._refuse_reason(*pair) is not None
-    assert all(pair not in chain for chain in llm_router.SLOT_MODELS.values())
+def test_aliyun_decision_pair_is_c_account_and_passes_the_gate(aliyun_env):
+    assert llm_router.ALIYUN_DECISION_PAIR == ("aliyun_c_vl", "decision-model-preview")
+    assert llm_router.ALIYUN_DECISION_URL_ENV == C_URL_ENV
+    assert llm_router._refuse_reason("aliyun_c_vl", "decision-model-preview") is None
+    assert llm_router.aliyun_decision_enabled() is True
+    # 单独放行只限这一对, 别的 C 型号 / 不同账号的同名型号不被带出来
+    assert llm_router._refuse_reason("aliyun_a_vl", "decision-model-preview") == "not_allowlisted"
+    assert llm_router._refuse_reason("aliyun_c_vl", "qwen3.8-flash") is not None
+
+
+def test_aliyun_b_account_stays_disabled_and_qwen38_flash_stays_refused(aliyun_env):
+    assert "aliyun_b_vl" in llm_router._DISABLED_ACCOUNTS
+    # B 的同名型号不在注册表 ⇒ 被拒(not_allowlisted 或 provider_disabled 都算拒; B 的 key 即使配着也不发请求)
+    assert llm_router._refuse_reason("aliyun_b_vl", "decision-model-preview") in ("not_allowlisted", "provider_disabled")
+    assert llm_router.is_paid_denied("qwen3.8-flash")
+    assert llm_router._refuse_reason("aliyun_c_vl", "qwen3.8-flash") is not None
+
+
+def test_aliyun_decision_pair_is_on_no_chain():
+    assert all(llm_router.ALIYUN_DECISION_PAIR not in chain for chain in llm_router.SLOT_MODELS.values())
 
 
 def test_fallback_thresholds_default_to_the_b467_calibration():
