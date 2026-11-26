@@ -3,6 +3,8 @@ package com.cretas.aims.service.impl;
 import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.ProductionBatch;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.exception.GlobalExceptionHandler;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.repository.BatchEquipmentUsageRepository;
 import com.cretas.aims.repository.BatchWorkSessionRepository;
 import com.cretas.aims.repository.EquipmentAlertRepository;
@@ -26,6 +28,8 @@ import com.cretas.aims.service.QualityInspectionService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -34,11 +38,14 @@ import org.springframework.context.ApplicationEventPublisher;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -57,7 +64,7 @@ import static org.mockito.Mockito.when;
  * </ol>
  */
 @ExtendWith(MockitoExtension.class)
-class ProcessingServiceImplCreateBatchProductNameTest {
+class ProcessingServiceImplCreateBatchContractTest {
 
     @Mock private ProductionBatchRepository productionBatchRepository;
     @Mock private MaterialBatchRepository materialBatchRepository;
@@ -89,6 +96,7 @@ class ProcessingServiceImplCreateBatchProductNameTest {
     private ProductionBatch buildBatch(String batchNumber, String productTypeId, String productName) {
         ProductionBatch b = new ProductionBatch();
         b.setBatchNumber(batchNumber);
+        b.setProductionPlanId("PLAN-1");
         b.setProductTypeId(productTypeId);
         b.setProductName(productName);
         return b;
@@ -100,6 +108,31 @@ class ProcessingServiceImplCreateBatchProductNameTest {
         pt.setFactoryId(F_ID);
         pt.setName(name);
         return pt;
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "zh-CN,,请到生产计划中选择对应计划并开工,转批次",
+            "en-US,'',Open Production Plans and start the relevant plan,Convert to batch",
+            "it-IT,'   ',Apri Piani di produzione e avvia il piano corrispondente,Converti in lotto"
+    })
+    void missingPlanReturnsLocalizedConflictBeforeRepositoryAccess(
+            String locale, String planId, String expectedMessage, String expectedHint) {
+        ProductionBatch batch = buildBatch("BATCH-NO-PLAN", "PT-1", null);
+        batch.setProductionPlanId(planId);
+
+        try (var ignored = RequestLocaleContext.bind(locale)) {
+            var error = assertThrows(BusinessException.class, () -> service.createBatch(F_ID, batch));
+            var response = new GlobalExceptionHandler().handleBusinessException(error);
+
+            assertEquals(409, response.getStatusCode().value());
+            var body = response.getBody();
+            assertNotNull(body);
+            assertEquals("PRODUCTION_BATCH_PLAN_REQUIRED", body.getErrorCode());
+            assertTrue(body.getMessage().contains(expectedMessage), body.getMessage());
+            assertTrue(body.getActionHint().contains(expectedHint), body.getActionHint());
+        }
+        verifyNoInteractions(productionBatchRepository, productionPlanRepository, productTypeRepository);
     }
 
     @Test

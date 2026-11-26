@@ -218,7 +218,7 @@
   "production.batches_list.action_2cd0f3be8738": "Cancel",
   "production.batches_list.action_44ce7ae909bb": "Search",
   "production.batches_list.action_95902143ec62": "Reset column widths",
-  "production.batches_list.action_9fbdaca2499f": "Create batch",
+  "production.batches_list.createFromPlan": "Create batch from a production plan",
   "production.batches_list.action_aed5b2af529b": "View plan",
   "production.batches_list.action_cb5d682bac3d": "Reset",
   "production.batches_list.action_cde2cd071d25": "Create",

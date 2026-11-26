@@ -777,7 +777,6 @@ backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/ProcessReport
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/ProcessWorkReportingCanonicalTaskTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/ProcessingServiceImplAiProcessSecretTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/ProcessingServiceImplBatchSourceTypeTest.java
-backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/ProcessingServiceImplCreateBatchProductNameTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/ProcessingServiceImplEnhancedCostAnalysisTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/ProcessingServiceImplInspectionValidationTest.java
 backend/java/cretas-api/src/test/java/com/cretas/aims/service/impl/ProcessingServiceImplQualityDashboardTodayFieldsTest.java

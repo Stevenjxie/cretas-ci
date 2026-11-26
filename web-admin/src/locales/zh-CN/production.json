@@ -218,7 +218,7 @@
   "production.batches_list.action_2cd0f3be8738": "取消",
   "production.batches_list.action_44ce7ae909bb": "搜索",
   "production.batches_list.action_95902143ec62": "恢复默认列宽",
-  "production.batches_list.action_9fbdaca2499f": "创建批次",
+  "production.batches_list.createFromPlan": "前往生产计划建批",
   "production.batches_list.action_aed5b2af529b": "查看计划",
   "production.batches_list.action_cb5d682bac3d": "重置",
   "production.batches_list.action_cde2cd071d25": "创建",

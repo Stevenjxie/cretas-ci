@@ -47,7 +47,7 @@ describe('Web locale foundation', () => {
   });
 
   it('renders existing codemod keys through normal Vue I18n and reacts to language changes', async () => {
-    const pilotKey = 'production.batches_list.action_9fbdaca2499f';
+    const pilotKey = 'production.batches_list.createFromPlan';
     expect(i18n.global.te(pilotKey)).toBe(false);
     await loadLocaleModule('production');
     // PROTO-NUXT-CODEMOD-PILOT owns the Chinese production catalog.
@@ -59,15 +59,15 @@ describe('Web locale foundation', () => {
       },
     });
     const wrapper = mount(Probe, { global: { plugins: [i18n] } });
-    expect(wrapper.text()).toBe('创建批次 当前语言：1,234.5');
+    expect(wrapper.text()).toBe('前往生产计划建批 当前语言：1,234.5');
     setExplicitLocale('en-US');
     await whenLocaleReady();
     await wrapper.vm.$nextTick();
-    expect(wrapper.text()).toBe('Create batch Current language: 1,234.5');
+    expect(wrapper.text()).toBe('Create batch from a production plan Current language: 1,234.5');
     setExplicitLocale('it-IT');
     await whenLocaleReady();
     await wrapper.vm.$nextTick();
-    expect(wrapper.text()).toBe('Crea lotto Lingua attuale: 1.234,5');
+    expect(wrapper.text()).toBe('Crea lotto da un piano di produzione Lingua attuale: 1.234,5');
     expect(document.documentElement.lang).toBe('it-IT');
     expect(localeDate(new Date(2026, 10, 22))).toMatch(/nov/);
     wrapper.unmount();

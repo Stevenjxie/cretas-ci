@@ -1,7 +1,5 @@
 <script setup lang="ts">
-import { CompatButton, CompatInput, CompatInputNumber, CompatTag, CompatText } from '@/components/compat';
-
-import { CompatDialog, CompatForm, CompatFormItem, CompatOption, CompatPagination, CompatSelect } from '@/components/compat';
+import { CompatButton, CompatInput, CompatOption, CompatPagination, CompatSelect, CompatTag } from '@/components/compat';
 import { useCompatMessages } from '@/components/compat/messages';
 const { ElMessage } = useCompatMessages();
 import { useT } from '@/i18n-pilot/useT';
@@ -11,17 +9,15 @@ import { ref, onMounted, computed, h } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
-import { get, post } from '@/api/request';
+import { get } from '@/api/request';
 
-import { Plus, Search, Refresh, ChatDotRound } from '@element-plus/icons-vue';
+import { Plus, Search, Refresh } from '@element-plus/icons-vue';
 import { formatDateTimeCell } from '@/utils/tableFormatters';
 import ConceptDisambiguationAlert from '@/components/common/ConceptDisambiguationAlert.vue';
 import type { TableRow } from '@/types/api';
 import { RowActionMenu } from '@/components/list';
 import { computeRowActions } from '@/composables/useRowActions';
 import { safePrint } from '@/api/printApi';
-import AiEntryDrawer from '@/components/ai-entry/AiEntryDrawer.vue';
-import { PROCESS_TASK_CONFIG } from '@/components/ai-entry/types';
 import { useTableColumnWidth } from '@/composables/useTableColumnWidth';
 import { plannedBasisOf, plannedColumnLabel, plannedQuantityOrNull } from './plannedQuantityBasis';
 
@@ -79,53 +75,6 @@ function handleRowActionClick(actionId: string, row: TableRow) {
     default: ElMessage.warning(t('production.batches_list.text_c90f01ece7d1', { value1: String(actionId) }));
   }
 }
-// AI 智能创建生产批次 (Day 9, Issue #780.3)
-const aiEntryVisible = ref(false);
-function openAiForRow(_row: TableRow) {
-  // Row-context AI is future scope; current Day 9 opens drawer for CREATE flow
-  aiEntryVisible.value = true;
-}
-function openAiCreate() {
-  aiEntryVisible.value = true;
-}
-async function handleAiFill(params: Record<string, unknown>) {
-  // Load product types if not already cached so name-matching can work
-  if (productTypes.value.length === 0 && factoryId.value) {
-    try {
-      const res = await get(`/${factoryId.value}/product-types/active`);
-      if (res.success) {
-        productTypes.value = res.data || [];
-      }
-    } catch (e: unknown) {
-      console.error('加载产品类型失败:', e);
-    }
-  }
-
-  const productName = String(params.productTypeName || '');
-  const matched = productTypes.value.find(
-    (p) => {
-      const name = String(p.name || p.productName || '');
-      return name.includes(productName) || productName.includes(name);
-    }
-  );
-
-  createForm.value = {
-    batchNumber: generateBatchNumber(),
-    productTypeId: matched ? String(matched.id) : '',
-    plannedQuantity: Number(params.plannedQuantity || 0) || null,
-    unit: String(params.unit || 'kg'),
-    notes: String(params.notes || ''),
-    isTrial: false,
-    trialSampleId: '',
-  };
-
-  if (!matched && productName) {
-    ElMessage.warning(t('production.batches_list.text_8e18d058afd1', { value1: String(productName) }));
-  }
-
-  createDialogVisible.value = true;
-}
-
 const loading = ref(false);
 const tableData = ref<BatchTableRow[]>([]);
 // B4: 「计划数量」列的真实含义 (理论产能 / 计划数量), 见 plannedQuantityBasis.ts
@@ -348,47 +297,6 @@ function openSourcePlan(row: BatchTableRow) {
   router.push('/production/plans');
 }
 
-// 创建批次
-const createDialogVisible = ref(false);
-const creating = ref(false);
-const productTypes = ref<TableRow[]>([]);
-const LEGACY_CREATE_UNITS = ['kg', '箱', '件', '吨'] as const;
-const createUnitLabelKeys: Readonly<Record<string, string>> = {
-  '箱': 'production.batches_list.unit_702dff992262',
-  '件': 'production.batches_list.unit_7c0025557708',
-  '吨': 'production.batches_list.unit_7d580ab209a5',
-};
-function createUnitLabel(unit: string): string {
-  const key = Object.hasOwn(createUnitLabelKeys, unit) ? createUnitLabelKeys[unit] : undefined;
-  return key ? t(key) : unit;
-}
-const createForm = ref({
-  batchNumber: '',
-  productTypeId: '',
-  plannedQuantity: null as number | null,
-  unit: 'kg',
-  notes: '',
-  // SP10: 试制批次标记
-  isTrial: false,
-  trialSampleId: '',
-});
-
-function declaredProductUnit(product: TableRow | undefined): string {
-  return String(product?.unit || product?.quantityUnit || '').trim();
-}
-
-const createUnitOptions = computed(() => {
-  const selected = productTypes.value.find((product) => String(product.id) === String(createForm.value.productTypeId));
-  const declared = declaredProductUnit(selected);
-  return Array.from(new Set([...(declared ? [declared] : []), ...LEGACY_CREATE_UNITS]));
-});
-
-function handleCreateProductTypeChange(productTypeId: string | number) {
-  const selected = productTypes.value.find((product) => String(product.id) === String(productTypeId));
-  const declared = declaredProductUnit(selected);
-  if (declared) createForm.value.unit = declared;
-}
-
 onMounted(() => {
   loadData();
 });
@@ -439,78 +347,6 @@ function handleSizeChange(size: number) {
   pagination.value.size = size;
   pagination.value.page = 1;
   loadData();
-}
-
-function generateBatchNumber() {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  const rand = Math.random().toString(36).substring(2, 7).toUpperCase();
-  return `PB-${y}${m}${d}-${rand}`;
-}
-
-async function handleCreate() {
-  createForm.value = { batchNumber: generateBatchNumber(), productTypeId: '', plannedQuantity: null, unit: 'kg', notes: '', isTrial: false, trialSampleId: '' };
-  createDialogVisible.value = true;
-  // Load product types for dropdown
-  if (productTypes.value.length === 0 && factoryId.value) {
-    try {
-      const res = await get(`/${factoryId.value}/product-types/active`);
-      if (res.success) {
-        productTypes.value = res.data || [];
-      }
-    } catch (e: unknown) {
-      console.error('加载产品类型失败:', e);
-      const err = e as { actionHint?: unknown };
-      if (!err?.actionHint) ElMessage.error(t('production.batches_list.message_781dfe4b709b'));
-    }
-  }
-}
-
-async function submitCreate() {
-  if (!factoryId.value) return;
-  if (!createForm.value.batchNumber) {
-    ElMessage.warning(t('production.batches_list.message_c198c1041667'));
-    return;
-  }
-  if (!createForm.value.productTypeId) {
-    ElMessage.warning(t('production.batches_list.message_7ddb27f93df1'));
-    return;
-  }
-  if (!createForm.value.plannedQuantity || createForm.value.plannedQuantity <= 0) {
-    ElMessage.warning(t('production.batches_list.message_c560d0f388a2'));
-    return;
-  }
-
-  const selectedProduct = productTypes.value.find((p) => p.id === createForm.value.productTypeId);
-  creating.value = true;
-  try {
-    const response = await post(`/${factoryId.value}/processing/batches`, {
-      batchNumber: createForm.value.batchNumber,
-      productTypeId: createForm.value.productTypeId,
-      productName: selectedProduct?.name || selectedProduct?.productName || '',
-      plannedQuantity: createForm.value.plannedQuantity,
-      quantity: createForm.value.plannedQuantity,
-      unit: createForm.value.unit,
-      notes: createForm.value.notes,
-      // SP10: 试制批次字段
-      isTrial: createForm.value.isTrial || false,
-      trialSampleId: createForm.value.isTrial && createForm.value.trialSampleId ? createForm.value.trialSampleId : null
-    });
-    if (response.success) {
-      ElMessage.success(t('production.batches_list.message_2b7123a11244'));
-      createDialogVisible.value = false;
-      loadData();
-    } else {
-      ElMessage.error(response.message || t('production.batches_list.message_7e6a71efbf63'));
-    }
-  } catch (error: unknown) {
-    const e = error as { actionHint?: unknown; response?: { data?: { message?: string } } };
-    if (!e?.actionHint) ElMessage.error(e?.response?.data?.message || t('production.batches_list.message_7e6a71efbf63'));
-  } finally {
-    creating.value = false;
-  }
 }
 
 // ProductionBatchStatus.java real values: PLANNED/PLANNING/IN_PROGRESS/PRODUCING/
@@ -566,11 +402,8 @@ function getStatusText(status: string) {
             <UButton v-if="hasStoredColumnWidths" variant="link" color="primary" @click="resetColumnWidths">
               {{ t('production.batches_list.action_95902143ec62') }}
             </UButton>
-            <CompatButton v-if="canWrite" type="success" :icon="ChatDotRound" @click="openAiCreate">
-              {{ t('production.batches_list.action_ec9ee97de0c8') }}
-            </CompatButton>
-            <CompatButton v-if="canWrite" type="primary" :icon="Plus" @click="handleCreate">
-              {{ t('production.batches_list.action_9fbdaca2499f') }}
+            <CompatButton v-if="canWrite" type="primary" :icon="Plus" @click="router.push('/production/plans')">
+              {{ t('production.batches_list.createFromPlan') }}
             </CompatButton>
           </div>
         </div>
@@ -756,7 +589,7 @@ function getStatusText(status: string) {
               :actions="rowActionsFor(row)"
               :button-label="t('production.batches_list.button_label_38844b135cf7')"
               @action-click="(id: string) => handleRowActionClick(id, row)"
-              @ai-trigger="() => openAiForRow(row)"
+              :ai-trigger-enabled="false"
             />
             </template>
           </template>
@@ -776,64 +609,6 @@ function getStatusText(status: string) {
         />
       </div>
     </UCard>
-
-    <!-- 创建批次对话框 -->
-    <CompatDialog v-model="createDialogVisible" :title="t('production.batches_list.title_38e87cfc936e')" width="500px" :close-on-click-modal="false" destroy-on-close>
-      <CompatForm :model="createForm" label-width="100px">
-        <CompatFormItem :label="t('production.batches_list.label_cb5386f1a98a')" required>
-          <UInput v-model="createForm.batchNumber" :placeholder="t('production.batches_list.placeholder_2bbce91f25e7')" />
-        </CompatFormItem>
-        <CompatFormItem :label="t('production.batches_list.label_0b3894ed2a38')" required>
-          <CompatSelect
-            v-model="createForm.productTypeId"
-            :placeholder="t('production.batches_list.placeholder_7ddb27f93df1')"
-            filterable
-            style="width: 100%"
-            @change="handleCreateProductTypeChange"
-          >
-            <CompatOption
-              v-for="pt in productTypes"
-              :key="pt.id"
-              :label="pt.name || pt.productName"
-              :value="pt.id"
-            />
-          </CompatSelect>
-        </CompatFormItem>
-        <CompatFormItem :label="t('production.batches_list.label_19a908ffd1ae')" required>
-          <CompatInputNumber v-model="createForm.plannedQuantity" :min="1" :precision="2" style="width: 200px" />
-          <CompatSelect v-model="createForm.unit" style="width: 80px; margin-left: 8px">
-            <CompatOption v-for="unit in createUnitOptions" :key="unit" :label="createUnitLabel(unit)" :value="unit" />
-          </CompatSelect>
-        </CompatFormItem>
-        <CompatFormItem :label="t('production.batches_list.label_daede9881787')">
-          <CompatInput v-model="createForm.notes" type="textarea" :rows="3" :placeholder="t('production.batches_list.placeholder_d9cb05cfe837')" />
-        </CompatFormItem>
-        <!-- SP10: 试制批次 -->
-        <CompatFormItem :label="t('production.batches_list.label_42f47e8c7f9e')">
-          <UCheckbox v-model="createForm.isTrial"><template #label>{{ t('production.batches_list.text_61d6b5c58041') }}</template></UCheckbox>
-        </CompatFormItem>
-        <CompatFormItem v-if="createForm.isTrial" :label="t('production.batches_list.label_5c080d8e9622')">
-          <CompatInput
-            v-model="createForm.trialSampleId"
-            :placeholder="t('production.batches_list.placeholder_d1d7094bdb10')"
-            clearable
-            style="width:280px"
-          />
-          <CompatText type="info" style="margin-left:8px;font-size:12px">{{ t('production.batches_list.text_8f4d54a421e1') }}</CompatText>
-        </CompatFormItem>
-      </CompatForm>
-      <template #footer>
-        <UButton color="neutral" variant="outline" @click="createDialogVisible = false">{{ t('production.batches_list.action_2cd0f3be8738') }}</UButton>
-        <UButton color="primary" :loading="creating" @click="submitCreate">{{ t('production.batches_list.action_cde2cd071d25') }}</UButton>
-      </template>
-    </CompatDialog>
-
-    <!-- AI 智能创建生产批次抽屉 (Day 9, Issue #780.3) -->
-    <AiEntryDrawer
-      v-model="aiEntryVisible"
-      :config="PROCESS_TASK_CONFIG"
-      @fill-form="handleAiFill"
-    />
   </div>
 </template>
 

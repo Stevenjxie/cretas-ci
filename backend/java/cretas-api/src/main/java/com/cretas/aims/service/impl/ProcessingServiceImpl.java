@@ -9,6 +9,7 @@ import com.cretas.aims.entity.enums.*;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.exception.EntityNotFoundException;
 import com.cretas.aims.exception.ResourceNotFoundException;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.repository.*;
 import com.cretas.aims.service.ProcessingService;
 import com.cretas.aims.service.ProcessingStageRecordService;
@@ -175,6 +176,11 @@ public class ProcessingServiceImpl implements ProcessingService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public ProductionBatch createBatch(String factoryId, ProductionBatch batch) {
+        if (batch.getProductionPlanId() == null || batch.getProductionPlanId().isBlank()) {
+            throw new BusinessException(409, ErrorMessages.text("productionBatch.planRequired"))
+                    .withCode("PRODUCTION_BATCH_PLAN_REQUIRED")
+                    .withHint(ErrorMessages.text("productionBatch.planRequiredHint"));
+        }
         log.info("创建生产批次: factoryId={}, batchNumber={}", factoryId, batch.getBatchNumber());
         // 验证批次号唯一性
         if (productionBatchRepository.existsByFactoryIdAndBatchNumber(factoryId, batch.getBatchNumber())) {
