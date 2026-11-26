@@ -17,17 +17,26 @@ import com.cretas.aims.util.SopDocumentLink;
 import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.common.PDRectangle;
+import org.apache.pdfbox.pdmodel.encryption.InvalidPasswordException;
+import org.apache.pdfbox.rendering.PDFRenderer;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.URL;
 import java.net.URLEncoder;
+import java.net.URLConnection;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.regex.Matcher;
@@ -77,6 +86,21 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
     private LlmEgressGuard llmEgressGuard = LlmEgressGuard.standalone();
 
     static final String EGRESS_SITE = "sop-parse";
+    private static final int DEFAULT_PDF_OCR_MAX_PAGES = 5;
+    private static final int MAX_PDF_MIB = 20;
+    private static final int MAX_PDF_BYTES = MAX_PDF_MIB * 1024 * 1024;
+    private static final float OCR_DPI = 150;
+    private static final int MAX_RENDER_EDGE_PIXELS = 2000;
+
+    private int pdfOcrMaxPages = DEFAULT_PDF_OCR_MAX_PAGES;
+
+    @Value("${cretas.sop.pdf.ocr-max-pages:" + DEFAULT_PDF_OCR_MAX_PAGES + "}")
+    void setPdfOcrMaxPages(int maxPages) {
+        if (maxPages < 1) {
+            throw new IllegalArgumentException("cretas.sop.pdf.ocr-max-pages must be positive");
+        }
+        pdfOcrMaxPages = maxPages;
+    }
 
     // 中文字符范围的正则表达式
     private static final Pattern CHINESE_CHAR_PATTERN = Pattern.compile("[\\u4e00-\\u9fff]");
@@ -187,6 +211,9 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
         response.put("stepCount", result.getSteps().size());
         response.put("metadata", result.getMetadata());
         response.put("parseMethod", result.getParseMethod());
+        if (result.warning != null) {
+            response.put("warning", result.warning);
+        }
         response.put("message", String.format("成功解析SOP文档，识别到 %d 个工序步骤 (方式: %s)",
                 result.getSteps().size(), result.getParseMethod()));
 
@@ -195,8 +222,7 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
 
     private SopParseResult parseDocument(String factoryId, String readUrl, String fileType, boolean forceOcr) {
         return switch (fileType.toUpperCase()) {
-            case "PDF" -> forceOcr ? parsePdfWithVision(factoryId, readUrl, "用户请求强制使用OCR")
-                    : parsePdfDocument(readUrl, factoryId);
+            case "PDF" -> parsePdfDocument(factoryId, readUrl, forceOcr);
             case "EXCEL", "XLS", "XLSX" -> parseExcelDocument(readUrl);
             case "IMAGE", "PNG", "JPG", "JPEG" -> parseImageDocument(factoryId, readUrl);
             default -> throw new IllegalArgumentException("不支持的文件类型: " + fileType);
@@ -233,43 +259,44 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
         return "PDF";
     }
 
-    /**
-     * 解析PDF文档
-     * 1. 从URL下载PDF
-     * 2. 使用PDFBox提取文本
-     * 3. 检测中文提取质量，必要时使用Vision AI作为备选
-     * 4. 发送文本给AI进行结构化解析
-     */
-    private SopParseResult parsePdfDocument(String fileUrl, String factoryId) {
-        // 1. 下载并提取PDF文本
-        String pdfText;
-        try {
-            pdfText = extractPdfText(fileUrl);
-            log.info("PDF文本提取完成，共 {} 个字符", pdfText.length());
-        } catch (Exception e) {
-            log.error("PDF文本提取失败: {}", e.getClass().getSimpleName());
-            // 尝试使用Vision AI作为备选方案
-            log.info("尝试使用Vision AI解析PDF...");
-            return parsePdfWithVision(factoryId, fileUrl, "PDF文本提取失败");
+    private SopParseResult parsePdfDocument(String factoryId, String fileUrl, boolean forceOcr) {
+        byte[] pdf;
+        try (InputStream input = openPdfStream(fileUrl)) {
+            pdf = input.readNBytes(MAX_PDF_BYTES + 1);
+        } catch (IOException | IllegalArgumentException e) {
+            log.warn("SOP PDF 下载失败: {}", e.getClass().getSimpleName());
+            throw new BusinessException(422, ErrorMessages.text("sop.pdf.unreadable"));
+        }
+        if (pdf.length > MAX_PDF_BYTES) {
+            throw new BusinessException(413,
+                    ErrorMessages.text("sop.pdf.tooLarge", "maxMiB", Integer.toString(MAX_PDF_MIB)));
         }
 
-        // 如果提取到的文本为空或太短，尝试Vision AI
-        if (pdfText == null || pdfText.trim().length() < 10) {
-            log.warn("PDF文本内容为空或太短，尝试使用Vision AI");
-            return parsePdfWithVision(factoryId, fileUrl, "PDF文本内容为空或无法提取");
+        try (PDDocument document = PDDocument.load(pdf)) {
+            if (document.isEncrypted()) {
+                throw new BusinessException(422, ErrorMessages.text("sop.pdf.encrypted"));
+            }
+            if (document.getNumberOfPages() == 0) {
+                throw new BusinessException(422, ErrorMessages.text("sop.pdf.unreadable"));
+            }
+            if (!forceOcr) {
+                String text = extractPdfText(document);
+                if (StringUtils.hasText(text) && assessChineseExtractionQuality(text).score >= 0.3) {
+                    return parsePdfText(fileUrl, factoryId, text);
+                }
+            }
+            return parsePdfWithVision(factoryId, fileUrl, document);
+        } catch (InvalidPasswordException e) {
+            throw new BusinessException(422, ErrorMessages.text("sop.pdf.encrypted"));
+        } catch (BusinessException e) {
+            throw e;
+        } catch (IOException | RuntimeException e) {
+            log.warn("SOP PDF 读取失败: {}", e.getClass().getSimpleName());
+            throw new BusinessException(422, ErrorMessages.text("sop.pdf.unreadable"));
         }
+    }
 
-        // 2. 检测中文提取质量
-        ChineseExtractionQuality quality = assessChineseExtractionQuality(pdfText);
-        log.info("中文提取质量评估: score={}, chineseRatio={}, hasGarbled={}",
-                quality.score, quality.chineseCharRatio, quality.hasGarbledChars);
-
-        // 如果中文提取质量差（乱码或无中文），使用Vision AI
-        if (quality.score < 0.3) {
-            log.warn("中文PDF提取质量差(score={}), 切换到Vision AI", quality.score);
-            return parsePdfWithVision(factoryId, fileUrl, "中文字符提取质量差，使用OCR替代");
-        }
-
+    private SopParseResult parsePdfText(String fileUrl, String factoryId, String pdfText) {
         // 3. 使用AI来解析提取的文本内容
         String systemPrompt = """
             你是一个SOP文档解析专家。请分析提供的SOP文档内容，提取以下信息：
@@ -317,7 +344,7 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
         } else {
             try {
                 String response = dashScopeClient.chat(systemPrompt, redacted.text(0));
-                result = parseAiResponse(redacted.restoreJsonText(response), fileUrl);
+                result = parseAiResponse(redacted.restoreJsonText(response), fileUrl, false);
                 result.setParseMethod("PDFBox文本提取");
             } catch (Exception e) {
                 log.error("AI解析PDF内容失败: {}", e.getClass().getSimpleName());
@@ -388,15 +415,9 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
         return quality;
     }
 
-    /**
-     * 使用Vision AI解析PDF（作为备选方案）
-     * 将PDF URL直接传递给Vision模型进行OCR识别
-     */
-    private SopParseResult parsePdfWithVision(String factoryId, String fileUrl, String reason) {
-        log.info("使用Vision AI解析PDF: reason={}", reason);
-
+    private SopParseResult parsePdfWithVision(String factoryId, String fileUrl, PDDocument document) {
         String prompt = """
-            你是一个SOP文档OCR和解析专家。请识别并分析这个PDF文档的内容，提取以下信息：
+            你是一个SOP文档OCR和解析专家。图片按原PDF页序排列。请仅根据提供的页面提取以下信息：
             1. 工序步骤列表（按顺序）
             2. 每个步骤的时间要求
             3. 每个步骤的技能要求
@@ -427,55 +448,66 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
             仅返回JSON，不要包含其他文字。
             """;
 
+        int totalPages = document.getNumberOfPages();
+        int pagesToRender = Math.min(totalPages, pdfOcrMaxPages);
+        List<ChatMessage.ContentPart> parts = new ArrayList<>();
+        PDFRenderer renderer = new PDFRenderer(document);
+        renderer.setSubsamplingAllowed(true);
         try {
-            // 使用 Vision 模型分析PDF
-            ChatCompletionRequest request = ChatCompletionRequest.builder()
-                    .model(dashScopeConfig.getVisionModel())
-                    .messages(List.of(ChatMessage.userWithImageUrl(prompt, fileUrl)))
-                    .maxTokens(4000)
-                    .temperature(0.3)
-                    .build();
-
-            ChatCompletionResponse response = dashScopeClient.chatCompletionForVision(factoryId, request);
-
-            if (response.hasError()) {
-                log.error("Vision API 调用失败");
-                return createEmptyResult(fileUrl, "Vision API 调用失败");
+            for (int pageIndex = 0; pageIndex < pagesToRender; pageIndex++) {
+                PDRectangle crop = document.getPage(pageIndex).getCropBox();
+                float longestEdge = Math.max(crop.getWidth(), crop.getHeight());
+                if (!Float.isFinite(longestEdge) || crop.getWidth() <= 0 || crop.getHeight() <= 0) {
+                    throw new IOException("Invalid PDF page dimensions");
+                }
+                float scale = Math.min(OCR_DPI / 72, MAX_RENDER_EDGE_PIXELS / longestEdge);
+                BufferedImage image = renderer.renderImage(pageIndex, scale);
+                try {
+                    ByteArrayOutputStream jpeg = new ByteArrayOutputStream();
+                    if (!ImageIO.write(image, "jpeg", jpeg)) {
+                        throw new IOException("JPEG writer unavailable");
+                    }
+                    parts.add(ChatMessage.ContentPart.image(Base64.getEncoder().encodeToString(jpeg.toByteArray())));
+                } finally {
+                    image.flush();
+                }
             }
-
-            SopParseResult result = parseAiResponse(response.getContent(), fileUrl);
-            result.setParseMethod("Vision AI OCR (" + reason + ")");
-            return result;
-        } catch (Exception e) {
-            log.error("Vision AI解析PDF失败: {}", e.getClass().getSimpleName());
-            return createEmptyResult(fileUrl, "Vision AI解析失败");
+        } catch (IOException | RuntimeException e) {
+            log.warn("SOP PDF 页面渲染失败: {}", e.getClass().getSimpleName());
+            throw new BusinessException(422, ErrorMessages.text("sop.pdf.renderFailed"));
         }
+
+        parts.add(ChatMessage.ContentPart.text(prompt));
+        ChatMessage message = ChatMessage.builder().role("user").content(parts).build();
+        SopParseResult result = parseWithVision(factoryId, fileUrl, message, 4000, true);
+        if (result.failed) {
+            throw new BusinessException(422, ErrorMessages.text("sop.parse.unrecognized"));
+        }
+        if (pagesToRender < totalPages) {
+            result.warning = ErrorMessages.text("sop.pdf.partial",
+                    "pages", Integer.toString(pagesToRender), "total", Integer.toString(totalPages));
+        }
+        return result;
     }
 
-    /**
-     * 从URL下载PDF并提取文本
-     * 针对中文PDF进行了优化配置
-     */
-    /** 包可见: 单测用 spy 替掉下载, 走真实入口验证发给模型的内容。 */
-    String extractPdfText(String fileUrl) throws Exception {
-        log.info("开始下载SOP PDF");
+    // Package-visible for upload tests to substitute the signed object's bytes.
+    InputStream openPdfStream(String fileUrl) throws IOException {
+        URLConnection connection = new URL(fileUrl).openConnection();
+        connection.setConnectTimeout(5000);
+        connection.setReadTimeout(15000);
+        return connection.getInputStream();
+    }
 
-        try (InputStream is = new URL(fileUrl).openStream();
-             PDDocument document = PDDocument.load(is)) {
+    String extractPdfText(PDDocument document) throws IOException {
+        PDFTextStripper stripper = new PDFTextStripper();
+        stripper.setSortByPosition(true);
+        stripper.setAddMoreFormatting(true);
+        stripper.setSpacingTolerance(0.5f);
+        stripper.setAverageCharTolerance(0.3f);
 
-            PDFTextStripper stripper = new PDFTextStripper();
-
-            // 中文PDF优化配置
-            stripper.setSortByPosition(true);  // 按位置排序，更好地保持中文阅读顺序
-            stripper.setAddMoreFormatting(true);  // 添加更多格式化，保持段落结构
-            stripper.setSpacingTolerance(0.5f);  // 调整字符间距容差
-            stripper.setAverageCharTolerance(0.3f);  // 调整平均字符容差
-
-            String text = stripper.getText(document);
-            log.info("PDF解析成功，页数: {}, 文本长度: {}", document.getNumberOfPages(), text.length());
-
-            return text;
-        }
+        String text = stripper.getText(document);
+        log.info("PDF解析成功，页数: {}, 文本长度: {}", document.getNumberOfPages(), text.length());
+        return text;
     }
 
     /**
@@ -597,12 +629,16 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
             仅返回 JSON，不要包含其他文字。
             """;
 
+        return parseWithVision(factoryId, fileUrl, ChatMessage.userWithImageUrl(prompt, fileUrl), 2000, false);
+    }
+
+    private SopParseResult parseWithVision(String factoryId, String fileUrl, ChatMessage message,
+                                          int maxTokens, boolean pdf) {
         try {
-            // 使用 Vision 模型分析图片
             ChatCompletionRequest request = ChatCompletionRequest.builder()
                     .model(dashScopeConfig.getVisionModel())
-                    .messages(List.of(ChatMessage.userWithImageUrl(prompt, fileUrl)))
-                    .maxTokens(2000)
+                    .messages(List.of(message))
+                    .maxTokens(maxTokens)
                     .temperature(0.3)
                     .build();
 
@@ -613,12 +649,12 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
                 return createEmptyResult(fileUrl, "Vision API 调用失败");
             }
 
-            SopParseResult result = parseAiResponse(response.getContent(), fileUrl);
-            result.setParseMethod("Vision AI OCR (图片)");
+            SopParseResult result = parseAiResponse(response.getContent(), fileUrl, pdf);
+            result.setParseMethod(pdf ? "Vision AI OCR (PDF)" : "Vision AI OCR (图片)");
             return result;
         } catch (Exception e) {
-            log.error("图片OCR解析失败: {}", e.getClass().getSimpleName());
-            return createEmptyResult(fileUrl, "图片OCR解析失败");
+            log.error("Vision OCR解析失败: {}", e.getClass().getSimpleName());
+            return createEmptyResult(fileUrl, pdf ? "Vision OCR解析失败" : "图片OCR解析失败");
         }
     }
 
@@ -694,17 +730,18 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
     /**
      * 解析AI响应
      */
-    private SopParseResult parseAiResponse(String response, String fileUrl) {
+    private SopParseResult parseAiResponse(String response, String fileUrl, boolean requireStructured) {
         SopParseResult result = new SopParseResult();
         boolean temporaryLink = hasReadQuery(fileUrl);
-        result.setContent(temporaryLink ? "" : response);
+        boolean structuredRequired = temporaryLink || requireStructured;
+        result.setContent(structuredRequired ? "" : response);
         result.setSteps(new ArrayList<>());
         result.setMetadata(new HashMap<>());
 
         try {
             // 提取JSON部分
             String jsonStr = response == null ? null : extractJson(response);
-            if (jsonStr == null && temporaryLink) {
+            if (jsonStr == null && structuredRequired) {
                 return createEmptyResult(fileUrl, "无法识别 SOP 文档正文");
             }
             if (jsonStr != null) {
@@ -721,7 +758,7 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
 
                 if (parsed.get("steps") != null) {
                     List<?> parsedSteps = (List<?>) parsed.get("steps");
-                    if (temporaryLink && parsedSteps.stream().anyMatch(step -> !(step instanceof Map))) {
+                    if (structuredRequired && parsedSteps.stream().anyMatch(step -> !(step instanceof Map))) {
                         return createEmptyResult(fileUrl, "无法识别 SOP 文档步骤");
                     }
                     @SuppressWarnings("unchecked")
@@ -735,7 +772,7 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
                     result.setMetadata(metadata);
                 }
 
-                if (temporaryLink) {
+                if (structuredRequired) {
                     if (result.getSteps().isEmpty() && !StringUtils.hasText(result.getContent())) {
                         return createEmptyResult(fileUrl, "无法识别 SOP 文档正文");
                     }
@@ -750,7 +787,7 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
             }
         } catch (Exception e) {
             log.warn("AI响应解析失败: {}", e.getClass().getSimpleName());
-            if (temporaryLink) {
+            if (structuredRequired) {
                 return createEmptyResult(fileUrl, "无法识别 SOP 文档正文");
             }
         }
@@ -876,6 +913,7 @@ public class SopParseDocumentTool extends AbstractBusinessTool {
      * SOP解析结果内部类
      */
     private static class SopParseResult {
+        private String warning;
         private String content;
         private List<Map<String, Object>> steps;
         private Map<String, Object> metadata;

@@ -16,15 +16,21 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import okhttp3.OkHttpClient;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDPage;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.util.Map;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
@@ -37,7 +43,7 @@ import static org.mockito.Mockito.when;
 
 /**
  * SOP 文档: 正文里的负责人、公司名、电话、本厂工艺保密产品名不发给模型, 结构化结果里换回真名。
- * 走真实入口 {@code tool.execute} (PDF 解析只替掉下载那一步)。
+ * 走真实入口 {@code tool.execute} (用 PDF 夹具和已提取的正文隔离模型脱敏流程)。
  */
 class SopEgressRedactionTest {
 
@@ -67,11 +73,21 @@ class SopEgressRedactionTest {
                 .arguments(new ObjectMapper().writeValueAsString(args)).build()).build();
     }
 
+    private static ByteArrayInputStream pdfStream() throws IOException {
+        try (var document = new PDDocument(); var bytes = new ByteArrayOutputStream()) {
+            document.addPage(new PDPage());
+            document.save(bytes);
+            return new ByteArrayInputStream(bytes.toByteArray());
+        }
+    }
+
     @Test
     void pdfTextIsRedactedBeforeStructuringAndTheStepsShowRealNames() throws Exception {
         SopParseDocumentTool tool = spy(new SopParseDocumentTool());
         wire(tool);
-        doReturn(SOP).when(tool).extractPdfText("https://oss.example/sop.pdf");
+        doReturn(pdfStream()).when(tool)
+                .openPdfStream("https://oss.example/sop.pdf");
+        doReturn(SOP).when(tool).extractPdfText(any());
         ArgumentCaptor<String> sent = ArgumentCaptor.forClass(String.class);
         when(llm.chat(anyString(), sent.capture())).thenAnswer(inv -> {
             String p = inv.getArgument(1);
@@ -92,7 +108,9 @@ class SopEgressRedactionTest {
         when(processSecret.protectedProductNames(FACTORY)).thenThrow(new IllegalStateException("db down"));
         SopParseDocumentTool tool = spy(new SopParseDocumentTool());
         wire(tool);
-        doReturn(SOP).when(tool).extractPdfText("https://oss.example/sop.pdf");
+        doReturn(pdfStream()).when(tool)
+                .openPdfStream("https://oss.example/sop.pdf");
+        doReturn(SOP).when(tool).extractPdfText(any());
 
         String out = tool.execute(call(tool.getToolName(), Map.of("fileUrl", "https://oss.example/sop.pdf",
                 "fileType", "PDF")), Map.of("factoryId", FACTORY, "userId", 1L));

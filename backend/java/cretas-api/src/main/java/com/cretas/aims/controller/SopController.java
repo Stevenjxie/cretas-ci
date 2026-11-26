@@ -194,17 +194,22 @@ public class SopController {
 
         if (synchronousDefaultAnalysis && !Boolean.TRUE.equals(response.getAnalysisResult().getSuccess())) {
             Map<String, Object> result = response.getAnalysisResultMap();
-            boolean unrecognized = "sop_parse_document".equals(result.get("failedStep"))
-                    && result.get("lastResult") instanceof Map<?, ?> step
-                    && Integer.valueOf(422).equals(step.get("errorCode"));
-            String key = unrecognized ? "sop.upload.unrecognized" : "sop.upload.analysis_failed";
-            if (unrecognized) {
+            boolean parseFailed = isReportedParseFailure(result);
+            String reason = response.getAnalysisResult().getErrorMessage();
+            if (parseFailed) {
                 response.setParseStatus("FAILED");
+                if (!ErrorMessages.text("sop.parse.unrecognized").equals(reason)) {
+                    return ApiResponse.success(ErrorMessages.text("sop.upload.parse_failed", "reason", reason), response);
+                }
             }
+            String key = parseFailed ? "sop.upload.unrecognized" : "sop.upload.analysis_failed";
             String hint = ErrorMessages.text(key + ".hint");
             ApiResponse<SopUploadResponse> saved = ApiResponse.success(ErrorMessages.text(key) + " " + hint, response);
             saved.setActionHint(hint);
             return saved;
+        }
+        if (synchronousDefaultAnalysis && response.getAnalysisResultMap().get("warning") instanceof String warning) {
+            return ApiResponse.success(warning, response);
         }
         return ApiResponse.success("SOP文档上传成功", response);
     }
@@ -248,11 +253,23 @@ public class SopController {
             SopAnalysisResult analysisResult = convertToAnalysisResult(result, storageUrl, skuCode);
             log.info("SOP分析完成: skuCode={}, complexityScore={}", skuCode, analysisResult.getComplexityScore());
 
-            return ApiResponse.success("SOP分析完成", analysisResult);
+            if (isReportedParseFailure(result)) {
+                return ApiResponse.success(analysisResult.getErrorMessage(), analysisResult);
+            }
+            String message = result.get("warning") instanceof String warning ? warning : "SOP分析完成";
+            return ApiResponse.success(message, analysisResult);
         } catch (Exception e) {
             log.error("SOP分析失败: {}", e.getClass().getSimpleName());
             throw new BusinessException(500, ErrorMessages.text("code.AI_005"));
         }
+    }
+
+    private static boolean isReportedParseFailure(Map<String, Object> result) {
+        return "sop_parse_document".equals(result.get("failedStep"))
+                && result.get("lastResult") instanceof Map<?, ?> step
+                && (Integer.valueOf(422).equals(step.get("errorCode"))
+                    || Integer.valueOf(413).equals(step.get("errorCode")))
+                && result.get("error") instanceof String;
     }
 
     /**

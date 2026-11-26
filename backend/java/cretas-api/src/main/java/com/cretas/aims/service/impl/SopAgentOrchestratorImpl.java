@@ -335,6 +335,7 @@ public class SopAgentOrchestratorImpl implements SopAgentOrchestrator {
                                                          SopUploadedEvent upload) {
         Map<String, Object> outputs = new HashMap<>();
         Map<String, Object> lastResult = null;
+        String parseWarning = null;
         AuthenticatedActor actor = upload == null ? AuthenticatedActor.fromCurrentExecution()
                 .filter(current -> current.id().equals(context.get("userId"))
                         || (context.get("userId") == null && current.id().equals(context.get("uploadedBy"))))
@@ -402,8 +403,11 @@ public class SopAgentOrchestratorImpl implements SopAgentOrchestrator {
                                 "error", "SOP 写操作结果未确认，请核对实际记录，勿重复执行",
                                 "failedStep", toolName, "lastResult", result);
                     }
-                    if ("sop_parse_document".equals(toolName) && Integer.valueOf(422).equals(result.get("errorCode"))) {
-                        return Map.of("success", false, "error", ErrorMessages.text("sop.parse.unrecognized"),
+                    if ("sop_parse_document".equals(toolName)
+                            && (Integer.valueOf(422).equals(result.get("errorCode"))
+                                || Integer.valueOf(413).equals(result.get("errorCode")))
+                            && result.get("error") instanceof String reason) {
+                        return Map.of("success", false, "error", reason,
                                 "failedStep", toolName, "lastResult", result);
                     }
                     return Map.of("success", false,
@@ -411,6 +415,10 @@ public class SopAgentOrchestratorImpl implements SopAgentOrchestrator {
                             "failedStep", toolName, "lastResult", result);
                 }
 
+                if ("sop_parse_document".equals(toolName) && result.get("data") instanceof Map<?, ?> parsed
+                        && parsed.get("warning") instanceof String warning) {
+                    parseWarning = warning;
+                }
                 log.info("工具执行完成: toolName={}, outputKey={}", toolName, step.getOutputKey());
 
             } catch (Exception e) {
@@ -432,6 +440,9 @@ public class SopAgentOrchestratorImpl implements SopAgentOrchestrator {
         Map<String, Object> finalResult = new HashMap<>();
         finalResult.put("success", true);
         finalResult.put("outputs", outputs);
+        if (parseWarning != null) {
+            finalResult.put("warning", parseWarning);
+        }
         if (lastResult != null) {
             finalResult.put("lastResult", lastResult);
         }

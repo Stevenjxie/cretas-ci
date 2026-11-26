@@ -1,6 +1,7 @@
 package com.cretas.aims.ai.tool.impl.sop;
 
 import com.cretas.aims.ai.client.DashScopeClient;
+import com.cretas.aims.ai.dto.ChatCompletionRequest;
 import com.cretas.aims.ai.dto.ChatCompletionResponse;
 import com.cretas.aims.ai.dto.ToolCall;
 import com.cretas.aims.ai.tool.ToolExecutor;
@@ -33,20 +34,38 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.PDPageContentStream;
+import org.apache.pdfbox.pdmodel.common.PDRectangle;
+import org.apache.pdfbox.pdmodel.encryption.AccessPermission;
+import org.apache.pdfbox.pdmodel.encryption.StandardProtectionPolicy;
+import org.apache.pdfbox.pdmodel.font.PDType1Font;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.mockito.ArgumentCaptor;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.multipart.MultipartFile;
 
+import javax.imageio.ImageIO;
+import java.awt.Color;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -80,6 +99,7 @@ class SopUploadAnalysisContractTest {
     private final SopParseDocumentTool parser = spy(new SopParseDocumentTool());
     private final SopAnalyzeComplexityTool analyzer = new SopAnalyzeComplexityTool();
     private SopController controller;
+    private byte[] uploadedBytes;
 
     @BeforeEach
     void wireUploadFlow() throws Exception {
@@ -123,9 +143,12 @@ class SopUploadAnalysisContractTest {
         OssConfig config = mock(OssConfig.class);
         when(config.getAccessKeyId()).thenReturn("test-fixture");
         when(oss.isAvailable()).thenReturn(true);
-        when(oss.uploadFile(any(), eq("sop"), eq(FACTORY))).thenReturn(STORAGE_URL);
+        when(oss.uploadFile(any(), eq("sop"), eq(FACTORY))).thenAnswer(call -> {
+            uploadedBytes = call.<MultipartFile>getArgument(0).getBytes();
+            return STORAGE_URL;
+        });
         when(oss.signBusinessRead(FACTORY, STORAGE_URL, "files/sop", "images/sop")).thenReturn(READ_URL);
-        doReturn("").when(parser).extractPdfText(READ_URL);
+        doAnswer(call -> new ByteArrayInputStream(uploadedBytes)).when(parser).openPdfStream(READ_URL);
         // Run the subscriber inline to make both paths observable in the same request.
         controller = new SopController(event -> orchestrator.handleSopUpload((SopUploadedEvent) event),
                 config, oss, orchestrator);
@@ -142,6 +165,123 @@ class SopUploadAnalysisContractTest {
         verify(model).chat(anyString(), contains("Pack"));
         verify(complexities).save(argThat(sku -> sku.getFactoryId().equals(FACTORY)
                 && sku.getSkuCode().equals("SKU1") && sku.getComplexityLevel() == 2 && sku.getStepCount() == 3));
+    }
+
+    @Test
+    void signedTwoPageScanSendsBothRenderedImagesInPageOrder() throws Exception {
+        var response = uploadPdf(PdfFixtures.scan(2));
+
+        assertThat(response.getData().getAnalysisResult().getSuccess()).isTrue();
+        assertThat(parseOutput(response.getData()).path("warning").isMissingNode()).isTrue();
+        var images = capturedImages();
+        assertThat(images).hasSize(2);
+        var firstPage = new Color(images.get(0).getRGB(8, 8));
+        var secondPage = new Color(images.get(1).getRGB(8, 8));
+        assertThat(firstPage.getRed()).isGreaterThan(240);
+        assertThat(firstPage.getBlue()).isLessThan(20);
+        assertThat(secondPage.getBlue()).isGreaterThan(240);
+        assertThat(secondPage.getRed()).isLessThan(20);
+        verify(parser).openPdfStream(READ_URL);
+        verify(complexities).save(any());
+    }
+
+    @Test
+    void defaultLimitSendsOnlyFirstFiveOfSixPages() throws Exception {
+        var response = uploadPdf(PdfFixtures.scan(6));
+
+        assertThat(response.getData().getAnalysisResult().getSuccess()).isTrue();
+        assertThat(capturedImages()).hasSize(5);
+        assertThat(response.getMessage()).contains("前 5 页", "共 6 页");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "zh-CN,前 1 页,共 2 页",
+            "en-US,first 1 of 2,were analyzed",
+            "it-IT,pagine iniziali,1 su 2"
+    })
+    void configuredLimitReportsPartialAnalysisInRequestLanguage(String language, String pages, String total)
+            throws Exception {
+        parser.setPdfOcrMaxPages(1);
+
+        try (var ignored = RequestLocaleContext.bind(language)) {
+            var response = uploadPdf(PdfFixtures.scan(2));
+            assertThat(response.getData().getAnalysisResult().getSuccess()).isTrue();
+            assertThat(response.getMessage()).contains(pages, total);
+            assertThat(parseOutput(response.getData()).path("warning").asText()).isEqualTo(response.getMessage());
+        }
+        assertThat(capturedImages()).hasSize(1);
+    }
+
+    @Test
+    void realTextPdfUsesTextExtractionWithoutVision() {
+        when(model.chat(contains("文档解析专家"), contains(PdfFixtures.TEXT))).thenReturn(STEPS);
+
+        var response = uploadPdf(PdfFixtures.text());
+
+        assertThat(response.getData().getAnalysisResult().getSuccess()).isTrue();
+        var parsed = parseOutput(response.getData());
+        assertThat(parsed.path("content").asText().strip()).isEqualTo(PdfFixtures.TEXT);
+        assertThat(parsed.path("parseMethod").asText()).isEqualTo("PDFBox文本提取");
+        verify(model).chat(contains("文档解析专家"), contains(PdfFixtures.TEXT));
+        verify(model, never()).chatCompletionForVision(anyString(), any());
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "zh-CN|无法读取 SOP PDF|已加密|20 MiB 的分析上限|无法将 SOP PDF 页面转为图片",
+            "en-US|could not be read|is encrypted|20 MiB analysis limit|could not be rendered",
+            "it-IT|Impossibile leggere il PDF|è crittografato|limite di 20 MiB|Impossibile convertire in immagini"
+    })
+    void unreadablePdfsReturnSpecificLocalizedReasons(
+            String language, String damaged, String encrypted, String oversized, String renderFailed) {
+        try (var ignored = RequestLocaleContext.bind(language)) {
+            assertPdfFailure(new byte[]{1, 2, 3}, damaged, 422);
+            assertPdfFailure(PdfFixtures.encrypted("fixture-user"), encrypted, 422);
+            assertPdfFailure(PdfFixtures.encrypted(""), encrypted, 422);
+            assertPdfFailure(new byte[20 * 1024 * 1024 + 1], oversized, 413);
+            assertPdfFailure(PdfFixtures.invalidPage(), renderFailed, 422);
+        }
+        verifyNoInteractions(model, complexities);
+    }
+
+    private void assertPdfFailure(byte[] bytes, String reason, int code) {
+        var response = uploadPdf(bytes);
+        var data = response.getData();
+
+        assertThat(response.getMessage()).contains(reason).doesNotContain("SOP文档上传成功");
+        assertThat(data.getFileUrl()).isEqualTo(STORAGE_URL);
+        assertThat(data.getParseStatus()).isEqualTo("FAILED");
+        assertThat(data.getAnalysisResult().getSuccess()).isFalse();
+        assertThat(data.getAnalysisResult().getErrorMessage()).contains(reason);
+        assertThat(mapper.valueToTree(data.getAnalysisResultMap()).at("/lastResult/errorCode").asInt())
+                .isEqualTo(code);
+    }
+
+    private List<BufferedImage> capturedImages() throws Exception {
+        var request = ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        verify(model).chatCompletionForVision(eq(FACTORY), request.capture());
+        assertThat(request.getValue().getModel()).isEqualTo(new DashScopeConfig().getVisionModel());
+        String payload = mapper.writeValueAsString(request.getValue().getMessages());
+        assertThat(payload).doesNotContain(READ_URL, STORAGE_URL, "synthetic");
+        var parts = mapper.readTree(payload).get(0).get("content");
+        List<BufferedImage> images = new ArrayList<>();
+        for (JsonNode part : parts) {
+            if ("image_url".equals(part.path("type").asText())) {
+                String url = part.at("/image_url/url").asText();
+                String prefix = "data:image/jpeg;base64,";
+                assertThat(url).startsWith(prefix);
+                byte[] jpeg = Base64.getDecoder().decode(url.substring(prefix.length()));
+                var image = ImageIO.read(new ByteArrayInputStream(jpeg));
+                assertThat(image).isNotNull();
+                images.add(image);
+            }
+        }
+        return images;
+    }
+
+    private ApiResponse<SopUploadResponse> uploadPdf(byte[] bytes) {
+        return uploadResponse("application/pdf", "sop.pdf", true, UPLOADER, bytes);
     }
 
     @Test
@@ -188,7 +328,7 @@ class SopUploadAnalysisContractTest {
 
     @Test
     void signedTextPdfUsesRulesWhenRedactionIsRefused() throws Exception {
-        doReturn(PDF_TEXT).when(parser).extractPdfText(READ_URL);
+        doReturn(PDF_TEXT).when(parser).extractPdfText(any());
         var protectedProducts = mock(ProcessSecretSampleFilter.class);
         when(protectedProducts.protectedProductNames(FACTORY)).thenThrow(new IllegalStateException("lookup failed"));
         var guard = new LlmEgressGuard(mapper, protectedProducts);
@@ -204,7 +344,7 @@ class SopUploadAnalysisContractTest {
 
     @Test
     void signedTextPdfUsesRulesWhenAiCallsFail() throws Exception {
-        doReturn(PDF_TEXT).when(parser).extractPdfText(READ_URL);
+        doReturn(PDF_TEXT).when(parser).extractPdfText(any());
         when(model.chat(anyString(), anyString())).thenThrow(new IllegalStateException("AI unavailable"));
 
         SopUploadResponse response = upload("application/pdf", "sop.pdf", true);
@@ -218,7 +358,7 @@ class SopUploadAnalysisContractTest {
 
     @Test
     void signedTextPdfKeepsExtractedTextAndUsesModelSteps() throws Exception {
-        doReturn(PDF_TEXT).when(parser).extractPdfText(READ_URL);
+        doReturn(PDF_TEXT).when(parser).extractPdfText(any());
         when(model.chat(contains("文档解析专家"), contains(PDF_TEXT))).thenReturn(STEPS);
 
         ApiResponse<SopUploadResponse> upload = uploadResponse("application/pdf", "sop.pdf", true, UPLOADER);
@@ -237,7 +377,7 @@ class SopUploadAnalysisContractTest {
 
     @Test
     void signedTextPdfWithNonJsonModelReplyStillUsesExtractedText() throws Exception {
-        doReturn(PDF_TEXT).when(parser).extractPdfText(READ_URL);
+        doReturn(PDF_TEXT).when(parser).extractPdfText(any());
         when(model.chat(contains("文档解析专家"), contains(PDF_TEXT))).thenReturn("Unreadable " + READ_URL);
         when(model.chat(contains("复杂度分析专家"), anyString())).thenThrow(new IllegalStateException("AI unavailable"));
 
@@ -251,7 +391,7 @@ class SopUploadAnalysisContractTest {
     void signedTextPdfScrubsReadLinkBeforeParsingAndComplexityAnalysis(CapturedOutput logs) throws Exception {
         String body = PDF_TEXT + "\n操作前确认工作台清洁，检查包装材料和封口设备。完成后按批次记录原料和成品数量。\n参考链接：";
         String encodedUrl = URLEncoder.encode(READ_URL, StandardCharsets.UTF_8);
-        doReturn(body + READ_URL + "\n" + encodedUrl).when(parser).extractPdfText(READ_URL);
+        doReturn(body + READ_URL + "\n" + encodedUrl).when(parser).extractPdfText(any());
         when(model.chat(contains("文档解析专家"), anyString())).thenReturn(STEPS);
 
         SopUploadResponse response = upload("application/pdf", "sop.pdf", true);
@@ -405,13 +545,79 @@ class SopUploadAnalysisContractTest {
 
     private ApiResponse<SopUploadResponse> uploadResponse(
             String mime, String name, boolean autoAnalyze, AuthenticatedActor actor) {
+        byte[] bytes = "application/pdf".equals(mime) ? PdfFixtures.scan(1) : new byte[]{1};
+        return uploadResponse(mime, name, autoAnalyze, actor, bytes);
+    }
+
+    private ApiResponse<SopUploadResponse> uploadResponse(
+            String mime, String name, boolean autoAnalyze, AuthenticatedActor actor, byte[] bytes) {
         var request = new MockHttpServletRequest();
         request.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE, actor);
-        return controller.uploadSop(FACTORY, new MockMultipartFile("file", name, mime, new byte[]{1}),
+        return controller.uploadSop(FACTORY, new MockMultipartFile("file", name, mime, bytes),
                 "SKU1", null, autoAnalyze, request);
     }
 
     private com.fasterxml.jackson.databind.JsonNode parseOutput(SopUploadResponse response) {
         return mapper.valueToTree(response.getAnalysisResultMap()).at("/outputs/parseResult/data");
+    }
+
+    private static final class PdfFixtures {
+        static final String TEXT = "Step 1: Wash. Step 2: Cut. Step 3: Pack.";
+
+        private PdfFixtures() {}
+
+        static byte[] scan(int pages) {
+            return write(document -> {
+                for (int i = 0; i < pages; i++) {
+                    PDPage page = new PDPage(new PDRectangle(120, 100));
+                    document.addPage(page);
+                    try (var drawing = new PDPageContentStream(document, page)) {
+                        drawing.setNonStrokingColor(i % 2 == 0 ? Color.RED : Color.BLUE);
+                        drawing.addRect(0, 0, 120, 100);
+                        drawing.fill();
+                    }
+                }
+            });
+        }
+
+        static byte[] text() {
+            return write(document -> {
+                PDPage page = new PDPage();
+                document.addPage(page);
+                try (var drawing = new PDPageContentStream(document, page)) {
+                    drawing.beginText();
+                    drawing.setFont(PDType1Font.HELVETICA, 12);
+                    drawing.newLineAtOffset(50, 700);
+                    drawing.showText(TEXT);
+                    drawing.endText();
+                }
+            });
+        }
+
+        static byte[] encrypted(String password) {
+            return write(document -> {
+                document.addPage(new PDPage());
+                document.protect(new StandardProtectionPolicy("fixture-owner", password, new AccessPermission()));
+            });
+        }
+
+        static byte[] invalidPage() {
+            return write(document -> document.addPage(new PDPage(new PDRectangle(0, 100))));
+        }
+
+        private static byte[] write(PdfContent content) {
+            try (var document = new PDDocument(); var bytes = new ByteArrayOutputStream()) {
+                content.addTo(document);
+                document.save(bytes);
+                return bytes.toByteArray();
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }
+
+        @FunctionalInterface
+        private interface PdfContent {
+            void addTo(PDDocument document) throws IOException;
+        }
     }
 }
