@@ -68,6 +68,8 @@ class FactorySecrecyBeanWiringContractTest {
             // 写锁类里有 @PersistenceContext 字段, mock 的子类同样被处理, 要有一个 EntityManagerFactory
             .withBean(jakarta.persistence.EntityManagerFactory.class, () -> mock(jakarta.persistence.EntityManagerFactory.class))
             .withBean(FactoryFeatureConfigRepository.class, () -> mock(FactoryFeatureConfigRepository.class))
+            .withBean(com.cretas.aims.service.canvas.ThresholdResolverService.class,
+                    () -> mock(com.cretas.aims.service.canvas.ThresholdResolverService.class))
             .withBean(DashScopeClient.class, () -> mock(DashScopeClient.class))
             // P10: FeatureConfigController 读外部软件授权 (只读伪模块), 用真实服务 + mock 仓库证明它在容器里接得上
             .withBean(com.cretas.aims.repository.integration.FactoryExternalIntegrationRepository.class,
@@ -108,6 +110,9 @@ class FactorySecrecyBeanWiringContractTest {
                     .isSameAs(config);
             assertThat(ReflectionTestUtils.getField(context.getBean(FeatureConfigController.class), "externalIntegrations"))
                     .isSameAs(context.getBean(com.cretas.aims.service.integration.ExternalIntegrationService.class));
+            assertThat(ReflectionTestUtils.getField(context.getBean(FeatureConfigController.class), "thresholds"))
+                    .as("B355-S1B: 上传入口开关读的是容器里的阈值服务")
+                    .isSameAs(context.getBean(com.cretas.aims.service.canvas.ThresholdResolverService.class));
             assertThat(ReflectionTestUtils.getField(context.getBean(WorkdeskOutputSummarizer.class), "egressGuard"))
                     .isSameAs(context.getBean(LlmEgressGuard.class));
             assertThat(context).hasSingleBean(PlatformFactorySecrecyController.class);

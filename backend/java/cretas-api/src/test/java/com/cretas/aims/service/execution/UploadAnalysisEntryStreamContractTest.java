@@ -179,15 +179,47 @@ class UploadAnalysisEntryStreamContractTest {
             verify(h.smartBi, never()).streamGeneralAnalysis(anyString(), anyString(), anyString(), any(), any());
             assertThat(h.scopeSeenByRecognition.get()).isNull();
         }
+        // 旧客户端的阴性对照: 无契约版本 + 开关关, 这句话照常被识别 (没带上传源), 与改前逐字相同
         Harness off = new Harness();
         off.upstreamOk();
         off.recognizes(off.pickSystem());
         when(off.thresholds.getString(eq(F), eq(ThresholdKeys.AI_UPLOAD_ENTRY_ENABLED), anyString())).thenReturn("false");
-        off.execute(newContract(QUESTION).build());
+        off.execute(IntentExecuteRequest.builder().userInput(QUESTION).uploadId(UPLOAD_ID).build());
         verify(off.uploads, never()).findById(anyLong());
         verify(off.smartBi, never()).streamGeneralAnalysis(anyString(), anyString(), anyString(), any(), any());
         assertThat(off.scopeSeenByRecognition.get()).isNull();
         off.verifyRecognitionCalls(1);   // 阳性对照: 这句话照常被识别了, 只是没带上传源
+    }
+
+    // ---------------------------------------------------------------- B355-S1B M4: 新契约遇入口不可用 = 明确终态
+
+    @Test
+    @DisplayName("新契约(版本+uploadId+current_upload)而本厂开关关: 回 UPLOAD_ENTRY_OFF 终态, 不识别、不验归属、不开上传流")
+    void contractRequestWhileSwitchOffGetsExplicitTerminal() throws Exception {
+        Harness off = new Harness();
+        off.upstreamOk();
+        off.recognizes(off.pickSystem());
+        when(off.thresholds.getString(eq(F), eq(ThresholdKeys.AI_UPLOAD_ENTRY_ENABLED), anyString())).thenReturn("false");
+        IntentExecuteResponse answer = off.execute(newContract(QUESTION).build());
+        assertThat(answer.getIntentCode()).isEqualTo("UPLOAD_ENTRY_OFF");
+        assertThat(answer.getMetadata()).containsEntry("reasonCode", "UPLOAD_ENTRY_OFF");
+        verify(off.uploads, never()).findById(anyLong());
+        verify(off.smartBi, never()).streamGeneralAnalysis(anyString(), anyString(), anyString(), any(), any());
+        off.verifyRecognitionCalls(0);
+        assertThat(off.count("result")).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("新契约而阈值读失败: 同样回 UPLOAD_ENTRY_OFF, 不识别")
+    void contractRequestWhileThresholdReadFailsGetsExplicitTerminal() throws Exception {
+        Harness h = new Harness();
+        h.upstreamOk();
+        h.recognizes(h.pickSystem());
+        when(h.thresholds.getString(eq(F), eq(ThresholdKeys.AI_UPLOAD_ENTRY_ENABLED), anyString()))
+                .thenThrow(new IllegalStateException("threshold down"));
+        IntentExecuteResponse answer = h.execute(newContract(QUESTION).build());
+        assertThat(answer.getIntentCode()).isEqualTo("UPLOAD_ENTRY_OFF");
+        h.verifyRecognitionCalls(0);
     }
 
     // ---------------------------------------------------------------- ① 挂起任务的回复不进上传入口
@@ -302,8 +334,8 @@ class UploadAnalysisEntryStreamContractTest {
     }
 
     @Test
-    @DisplayName("按钮点选带伪造的 intentCode / uploadId: 一律按选项会话里存的 id 走, 不信客户端")
-    void buttonPickIgnoresTheClientSuppliedUploadId() throws Exception {
+    @DisplayName("按钮点选带伪造的 intentCode 后缀: 按选项会话里存的 id 走, 不信按钮上的 id")
+    void buttonPickIgnoresTheClientSuppliedChoiceSuffix() throws Exception {
         Harness h = new Harness();
         h.upstreamOk();
         h.recognizes(h.askBetween());
@@ -311,13 +343,65 @@ class UploadAnalysisEntryStreamContractTest {
         h.reset();
 
         h.execute(IntentExecuteRequest.builder().userInput(QUESTION).sessionId(sid)
-                .intentCode("UPLOAD_ANALYSIS:5").uploadId(5L).contractVersion(1).build());
+                .intentCode("UPLOAD_ANALYSIS:5").uploadId(UPLOAD_ID).contractVersion(1).build());
 
         ArgumentCaptor<PythonSmartBIClient.GeneralAnalysisCall> call =
                 ArgumentCaptor.forClass(PythonSmartBIClient.GeneralAnalysisCall.class);
         verify(h.smartBi, times(1)).streamGeneralAnalysis(anyString(), anyString(), anyString(), call.capture(), any());
         assertThat(call.getValue().sheetId()).isEqualTo(String.valueOf(UPLOAD_ID));
         verify(h.uploads, never()).findById(5L);
+    }
+
+    // ---------------------------------------------------------------- B473 等待选择期间切了表
+
+    @Test
+    @DisplayName("B473 切表后按钮点选 (请求 uploadId≠选项会话存的): 失效终态, 旧表上传流 0 次、识别 0 次、不验任何表; 同会话带原表 id 仍可点 (阳性对照)")
+    void buttonPickAfterSwitchingTablesIsAnExpiredTerminal() throws Exception {
+        Harness h = new Harness();
+        h.upstreamOk();
+        h.recognizes(h.askBetween());
+        String sid = h.execute(newContract(QUESTION).build()).getSessionId();
+        h.reset();
+        h.recognizes(h.pickSystem());   // 若静默落到识别, 会被系统能力接走
+
+        IntentExecuteResponse stale = h.execute(IntentExecuteRequest.builder().userInput(QUESTION).sessionId(sid)
+                .intentCode("UPLOAD_ANALYSIS:" + UPLOAD_ID).uploadId(88L).contractVersion(1)
+                .sourceScope("current_upload").build());
+
+        assertThat(stale.getMetadata()).containsEntry("reasonCode", "UPLOAD_CHOICE_EXPIRED");
+        assertThat(stale.getMessage()).isEqualTo("上一轮的选择已失效，请重新提问。");
+        h.verifyRecognitionCalls(0);
+        verify(h.uploads, never()).findById(anyLong());
+        verify(h.smartBi, never()).streamGeneralAnalysis(anyString(), anyString(), anyString(), any(), any());
+        assertThat(h.count("result")).isEqualTo(1);
+        assertThat(h.count("complete")).isEqualTo(1);
+
+        h.reset();
+        IntentExecuteResponse ok = h.execute(IntentExecuteRequest.builder().userInput(QUESTION).sessionId(sid)
+                .intentCode("UPLOAD_ANALYSIS:" + UPLOAD_ID).uploadId(UPLOAD_ID).contractVersion(1)
+                .sourceScope("current_upload").build());
+        assertThat(ok.getIntentCode()).isEqualTo("UPLOAD_ANALYSIS");
+        verify(h.smartBi, times(1)).streamGeneralAnalysis(anyString(), anyString(), anyString(), any(), any());
+    }
+
+    @Test
+    @DisplayName("B473 切表后打字「1」(请求 uploadId≠选项会话存的): 失效终态, 不流出旧表分析、不按新表当新问题; 选项会话原样保留")
+    void textReplyAfterSwitchingTablesIsAnExpiredTerminal() throws Exception {
+        Harness h = new Harness();
+        h.upstreamOk();
+        h.recognizes(h.askBetween());
+        String sid = h.execute(newContract(QUESTION).build()).getSessionId();
+        h.reset();
+        h.recognizes(h.pickUpload(false));   // 若静默落到识别, 会按新表 88 当成新问题分析
+
+        IntentExecuteResponse stale = h.execute(newContract("1").uploadId(88L).sessionId(sid).build());
+
+        assertThat(stale.getMetadata()).containsEntry("reasonCode", "UPLOAD_CHOICE_EXPIRED");
+        h.verifyRecognitionCalls(0);
+        verify(h.uploads, never()).findById(anyLong());
+        verify(h.smartBi, never()).streamGeneralAnalysis(anyString(), anyString(), anyString(), any(), any());
+        assertThat(h.count("result")).isEqualTo(1);
+        assertThat(h.sessions.get(sid).getStatus()).isEqualTo(ConversationSession.SessionStatus.ACTIVE);
     }
 
     @Test
@@ -403,7 +487,7 @@ class UploadAnalysisEntryStreamContractTest {
                 .intentCode("UPLOAD_ANALYSIS:" + UPLOAD_ID).contractVersion(1).build());
 
         assertThat(second.getMetadata()).containsEntry("reasonCode", "UPLOAD_CHOICE_EXPIRED");
-        assertThat(second.getMessage()).contains("选项已失效");
+        assertThat(second.getMessage()).contains("选择已失效");
         h.verifyRecognitionCalls(0);
         verify(h.smartBi, never()).streamGeneralAnalysis(anyString(), anyString(), anyString(), any(), any());
         assertThat(h.count("result")).isEqualTo(1);

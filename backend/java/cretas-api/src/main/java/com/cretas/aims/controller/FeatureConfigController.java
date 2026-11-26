@@ -9,6 +9,8 @@ import lombok.RequiredArgsConstructor;
 import com.cretas.aims.service.platform.FactoryFeatureMenuWriteLock;
 import com.cretas.aims.service.secrecy.FactorySecrecyConfig;
 import com.cretas.aims.service.integration.ExternalIntegrationService;
+import com.cretas.aims.service.canvas.ThresholdResolverService;
+import com.cretas.aims.service.execution.UploadAnalysisEntryService;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
@@ -31,6 +33,11 @@ import java.util.Set;
  * <p>外部软件接口授权 (统一原型迁移 P10): 同样的只读伪模块 {@code moduleId = "integrations"},
  * 带 {@code integrations: {blacklake: {authorized: true, lastCollectedAt, stale}}} (只列 ACTIVE 的系统, 读不到 = 空)。
  * 真值在平台专属表 factory_external_integrations; 工厂端 PUT {@code /integrations} 或配置里带 {@code integrations} 键一律 403。</p>
+ *
+ * <p>上传表单一入口开关 (B355-S1B): 只读伪模块 {@code moduleId = "ai_upload_entry"}, 带 {@code uploadEntry: {enabled: bool}}
+ * (顶层和 {@code config} 里各一份)。值与服务端流入口用同一判定 {@link UploadAnalysisEntryService#isEnabled}, 读失败 = false;
+ * 真值是工厂阈值 ai.upload_entry.enabled, 工厂端 PUT {@code /ai_upload_entry} 或配置里带 {@code uploadEntry} 键一律 403, 库里同名行不下发。
+ * 前端读取一律判断 {@code === true}。</p>
  */
 @RestController
 @RequestMapping("/api/mobile/{factoryId}/feature-config")
@@ -45,12 +52,17 @@ public class FeatureConfigController {
     /** 只读的外部软件授权伪模块 (平台专属表, 工厂端写不了)。 */
     public static final String INTEGRATIONS_MODULE_ID = "integrations";
     public static final String INTEGRATIONS_KEY = "integrations";
-    private static final java.util.Set<String> READ_ONLY_MODULES = java.util.Set.of(SECRECY_MODULE_ID, INTEGRATIONS_MODULE_ID);
+    /** 只读的上传表单一入口开关伪模块 (工厂阈值, 工厂端 feature-config 写不了)。 */
+    public static final String UPLOAD_ENTRY_MODULE_ID = "ai_upload_entry";
+    public static final String UPLOAD_ENTRY_KEY = "uploadEntry";
+    private static final java.util.Set<String> READ_ONLY_MODULES =
+            java.util.Set.of(SECRECY_MODULE_ID, INTEGRATIONS_MODULE_ID, UPLOAD_ENTRY_MODULE_ID);
 
     private final FactoryFeatureConfigRepository featureConfigRepository;
     private final FactoryFeatureMenuWriteLock writeLock;
     private final FactorySecrecyConfig secrecyConfig;
     private final ExternalIntegrationService externalIntegrations;
+    private final ThresholdResolverService thresholds;
 
     @GetMapping
     public ApiResponse<List<Object>> getAll(@PathVariable String factoryId) {
@@ -60,6 +72,7 @@ public class FeatureConfigController {
         }
         out.add(secrecyRow(factoryId));
         out.add(integrationsRow(factoryId));
+        out.add(uploadEntryRow(factoryId));
         return ApiResponse.success(out);
     }
 
@@ -91,6 +104,20 @@ public class FeatureConfigController {
         return row;
     }
 
+    /** 只读上传入口开关行: {@code uploadEntry: {enabled}} 在顶层和 {@code config} 里各一份; 读失败 = false。 */
+    Map<String, Object> uploadEntryRow(String factoryId) {
+        Map<String, Object> uploadEntry = Map.of("enabled", UploadAnalysisEntryService.isEnabled(thresholds, factoryId));
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("factoryId", factoryId);
+        row.put("moduleId", UPLOAD_ENTRY_MODULE_ID);
+        row.put("moduleName", "问数据统一入口（工厂设置，只读）");
+        row.put("enabled", true);
+        row.put("readOnly", true);
+        row.put("config", Map.of(UPLOAD_ENTRY_KEY, uploadEntry));
+        row.put(UPLOAD_ENTRY_KEY, uploadEntry);
+        return row;
+    }
+
     @GetMapping("/{moduleId}")
     public ApiResponse<Object> getOne(
             @PathVariable String factoryId,
@@ -100,6 +127,9 @@ public class FeatureConfigController {
         }
         if (INTEGRATIONS_MODULE_ID.equals(moduleId)) {
             return ApiResponse.success(integrationsRow(factoryId));
+        }
+        if (UPLOAD_ENTRY_MODULE_ID.equals(moduleId)) {
+            return ApiResponse.success(uploadEntryRow(factoryId));
         }
         return featureConfigRepository
                 .findByFactoryIdAndModuleIdAndDeletedAtIsNull(factoryId, moduleId)
@@ -120,6 +150,9 @@ public class FeatureConfigController {
         }
         if (INTEGRATIONS_MODULE_ID.equals(moduleId) || (config != null && config.containsKey(INTEGRATIONS_KEY))) {
             throw new BusinessException(403, "外部软件接口授权只能由平台在「工厂管理」里修改");
+        }
+        if (UPLOAD_ENTRY_MODULE_ID.equals(moduleId) || (config != null && config.containsKey(UPLOAD_ENTRY_KEY))) {
+            throw new BusinessException(403, "问数据入口开关在此只读");
         }
         writeLock.lock(factoryId);
         var existing = featureConfigRepository

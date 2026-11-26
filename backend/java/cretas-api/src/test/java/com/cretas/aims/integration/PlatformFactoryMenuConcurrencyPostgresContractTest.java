@@ -65,6 +65,8 @@ class PlatformFactoryMenuConcurrencyPostgresContractTest {
     @MockBean FactoryConfigService factoryConfigService;
     /** P10: FeatureConfigController 的只读外部软件授权行; 本测试只走 update(), 不读它。 */
     @MockBean com.cretas.aims.service.integration.ExternalIntegrationService externalIntegrations;
+    /** B355-S1B: FeatureConfigController 的只读上传入口开关行; 本测试只走 update(), 不读它。 */
+    @MockBean com.cretas.aims.service.canvas.ThresholdResolverService thresholds;
 
     @DynamicPropertySource
     static void postgres(DynamicPropertyRegistry registry) {

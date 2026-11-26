@@ -91,6 +91,7 @@ import { historyForSource } from './components/chat/aiChatContext';
 import { sanitizeCustomerAiText } from './components/chat/customerAiText';
 import { buildJavaIntentChartOption } from './components/chat/javaIntentChartAdapter';
 import { chooseAiQueryRoute } from './components/chat/aiQueryRoute';
+import { getUploadEntryEnabled, streamUploadEntry, uploadEntryBlockedForViewer, type UploadEntryCallbacks } from '@/api/smartbi/uploadEntry';
 import { sanitizeFactoryAiText } from './components/chat/factoryAiText';
 import { fitCompactCategoryLabels, localizeAskChartTitle } from './components/chat/askChartLabels';
 import { askPromptLabel } from './components/chat/askPromptLabel';
@@ -134,6 +135,12 @@ const inputQuery = ref('');
 const inputRef = ref<HTMLInputElement | null>(null);
 
 // 对话历史
+/** 统一入口 (B355-S1B) 这一轮的发送选项; 点选类才有 intentCode / context。 */
+interface UnifiedEntryOptions {
+  intentCode?: string;
+  context?: Record<string, unknown>;
+}
+
 interface ChatMessage {
   pagination?: NonNullable<IntentExecuteResponse['pagination']> & { sessionId: string };
   id: string;
@@ -190,6 +197,10 @@ interface ChatMessage {
   incompleteReason?: AnalysisResult['incompleteReason'] | 'connection_interrupted' | 'unknown';
   userMessageId?: string;
   analysisRequest?: Parameters<typeof chatAnalysisStream>[0];
+  // B355-S1B: 这一轮走了 Java 统一入口 (开关开 + 显式选表)。重试必须沿用同一入口, 不得掉回直连上传问答。
+  unifiedEntry?: UnifiedEntryOptions;
+  // 统一入口先问按钮: 点选要带 intentCode + sessionId (与 clarifyActions 同序)。
+  clarifyChoices?: Array<{ label: string; intentCode: string; params: Record<string, unknown> }>;
   // Original query for retry button to re-send.
   origQuery?: string;
   // AI Chat Unification (2026-05-13): Tool produced a downloadable file.
@@ -1039,11 +1050,17 @@ function handleIncompleteRetry(message: ChatMessage) {
     historyUploadId: message.historyUploadId,
     userMessageId: message.userMessageId,
     analysisRequest: request,
+    unifiedEntry: message.unifiedEntry ? {} : undefined,
   };
   isTyping.value = true;
   // An older retry can use its captured context without moving the session's latest turn backwards.
   const isLatest = !chatHistory.value.slice(index + 1).some(item => item.role === 'user');
-  startAnalysisStream(message.id, isLatest ? request : { ...request, sessionId: undefined });
+  // 统一入口: 点选类气泡重试改回发原问题 (选项会话已用掉, 不带 intentCode); 非最新轮用新会话 id,
+  // 绝不省略 (Java 流入口会把「无会话」接到本人最近活跃会话, 可能是手机上正在等回答的报工)。
+  const unified = message.unifiedEntry;
+  const retryRequest = !unified ? (isLatest ? request : { ...request, sessionId: undefined })
+    : { ...request, sessionId: isLatest ? (unified.intentCode ? getOrCreateChatSessionId() : request.sessionId) : createChatSessionId() };
+  startAnalysisStream(message.id, retryRequest, unified ? {} : undefined);
 }
 
 const incompleteMessages = {
@@ -1188,6 +1205,24 @@ onBeforeUnmount(() => { isComponentAlive = false; });
 // (337 Tools + Skill orchestration). Python chatAnalysisStream falls
 // through only when Java can't help AND the user has uploaded data.
 const javaIntentSessionId = ref<string | undefined>(undefined);
+
+// ── B355-S1B: 问数据统一入口开关 (本厂 ai.upload_entry.enabled, 由 feature-config 只读下发) ──
+// 只有明确读到 true 才开; 没读完 / 读失败 / 切厂切账号后重新读完之前一律 false (走旧路径, 与改前逐字一致)。
+const uploadEntryOn = ref(false);
+let uploadEntryLoadSeq = 0;
+async function reloadUploadEntry(fid: string | null | undefined) {
+    const seq = ++uploadEntryLoadSeq;
+    uploadEntryOn.value = false;
+    if (!fid) return;
+    let enabled = false;
+    try { enabled = await getUploadEntryEnabled(fid) === true && !uploadEntryBlockedForViewer(fid); } catch { enabled = false; }
+    if (seq === uploadEntryLoadSeq) uploadEntryOn.value = enabled;
+}
+watch(
+  () => [authStore.factoryId, authStore.user?.id] as const,
+  ([fid]) => { void reloadUploadEntry(fid); },
+  { immediate: true },
+);
 
 // ── AI 读写分离 (2026-07-23) ──────────────────────────────────────────
 // 「咨询」tab → mode=READ (写意图被后端拦截); 「操作」tab → mode=OPERATE.
@@ -1732,6 +1767,74 @@ function lastAssistantAnswer(): ChatMessage | undefined {
   return undefined;
 }
 
+// ── B473: 统一入口「等待用户选择 / 补参」只有这一份状态 ──────────────────────────
+// 服务端先问 (NEED_CLARIFICATION) 或缺参追问 (NEED_MORE_INFO / CONVERSATION_CONTINUE) 时记下:
+// 选项会话 id、那一轮的表、原话、页签。按钮点选与打字回复都只经 consumePendingTurn 消费;
+// 任何一项与当前 (开关 / 选表 / 页签 / 那条气泡) 不一致 => 作废并明确告诉用户, 绝不改投别的表或旧路径。
+// 开关关时从不写入 (只在统一入口的等待终态里写), 所以关时行为与 main 一致。
+interface PendingTurn {
+  sessionId: string;
+  uploadId: number;
+  origQuery: string;
+  tab: 'consult' | 'operate';
+  kind: 'choice' | 'more_info';
+  /** 那条先问气泡: 按钮只能点这一条上的。 */
+  messageId: string;
+}
+const pendingTurn = ref<PendingTurn | null>(null);
+
+type PendingReply =
+  | { via: 'button'; messageId: string; index: number }
+  | { via: 'text' };
+type PendingResolution =
+  | { ok: true; sessionId: string; origQuery: string; intentCode?: string; context?: Record<string, unknown> }
+  | { ok: false };
+
+/** 当前这一刻能不能走统一入口 (与 sendMessage 的判定同一处)。 */
+function unifiedEligibleNow(uploadId: number | null, explicitlySelected: boolean): boolean {
+  return uploadEntryOn.value && explicitlySelected && uploadId !== null && uploadId > 0
+    && !(activeAiTab.value === 'operate' && hasAnyWrite.value);
+}
+
+/**
+ * 唯一的消费函数。返回 null = 没有在等的选择 (打字走普通提问)。
+ * 消费即清: 不论成败, pendingTurn 置空、那条气泡的按钮收起 (选项会话只能用一次)。
+ */
+function consumePendingTurn(reply: PendingReply): PendingResolution | null {
+  const pending = pendingTurn.value;
+  if (!pending) return reply.via === 'button' ? { ok: false } : null;
+  pendingTurn.value = null;
+  const bubble = chatHistory.value.find((m) => m.id === pending.messageId);
+  const choice = reply.via === 'button' ? bubble?.clarifyChoices?.[reply.index] : undefined;
+  const candidates = (bubble?.clarifyChoices ?? []).map((c) => c.intentCode);
+  if (bubble) { bubble.clarifyActions = undefined; bubble.clarifyChoices = undefined; }
+  const valid = unifiedEligibleNow(effectiveUploadId.value, hasExplicitUpload.value)
+    && pending.uploadId === effectiveUploadId.value
+    && pending.tab === activeAiTab.value
+    && (reply.via === 'text' || (reply.messageId === pending.messageId && !!choice));
+  if (!valid) return { ok: false };
+  if (reply.via === 'text' || !choice) return { ok: true, sessionId: pending.sessionId, origQuery: pending.origQuery };
+  return {
+    ok: true,
+    sessionId: pending.sessionId,
+    origQuery: pending.origQuery,
+    intentCode: choice.intentCode,
+    context: { ...choice.params, clarificationSelection: true, clarificationCandidates: candidates },
+  };
+}
+
+/** 上一轮的选择已失效: 用户的话照显, 回一句固定文案, 不发任何请求。 */
+function showPendingExpired(userText: string) {
+  chatHistory.value.push({
+    id: `u-${Date.now()}`, role: 'user', content: userText, timestamp: new Date(),
+    sourceUploadId: effectiveUploadId.value,
+  }, {
+    id: `a-${Date.now()}`, role: 'assistant', content: t('common.ask.choiceExpired'), timestamp: new Date(),
+    sourceUploadId: effectiveUploadId.value,
+  });
+  scrollToBottom(true);
+}
+
 function tryLocalMetaAnswer(query: string): boolean {
   const prev = lastAssistantAnswer();
   if (!prev) return false;
@@ -1811,11 +1914,32 @@ async function sendMessage(
   displayLabel?: string,
   templateCode?: string,
   pageRequest?: { action: PageAction; token: string; sessionId: string },
+  unifiedChoice?: { intentCode: string; sessionId?: string; context?: Record<string, unknown> },
 ) {
   const query = pageRequest ? displayLabel : inputQuery.value.trim();
   if (!query) return;
   const uploadId = effectiveUploadId.value;
   const explicitlySelected = hasExplicitUpload.value;
+  // B473: 统一入口 (开关开 + 显式选具体表 + 非操作页写账号)。开关关 (或没读到) 时恒为 false, 其余与改前逐字相同。
+  const unified = !pageRequest && !templateCode && unifiedEligibleNow(uploadId, explicitlySelected);
+  // 按钮点选已在 onClarifyClick 经 consumePendingTurn 验过; 到这里仍不满足 = 终态失效, 不落旧路径。
+  if (unifiedChoice && !unified) {
+    if (!pageRequest) inputQuery.value = '';
+    showPendingExpired(displayLabel ?? query);
+    return;
+  }
+  // 有在等的选择 / 补参: 打字回复只经同一个消费函数; 不一致 = 失效并告诉用户, 不发请求。
+  let entrySessionId: string | undefined = unifiedChoice?.sessionId;
+  if (!unifiedChoice) {
+    const pending = pageRequest || templateCode ? null : consumePendingTurn({ via: 'text' });
+    if (pageRequest || templateCode) pendingTurn.value = null;
+    if (pending && !pending.ok) {
+      inputQuery.value = '';
+      showPendingExpired(query);
+      return;
+    }
+    if (pending?.ok) entrySessionId = pending.sessionId;
+  }
   // P1: try local glossary/chartGuide answer first (0 LLM).
   if (!explicitlySelected && !pageRequest && !templateCode && tryLocalMetaAnswer(query)) return;
 
@@ -1884,6 +2008,10 @@ async function sendMessage(
     explicitlySelected,
   );
 
+  // B355-S1B: 统一入口走 Java 流 (contractVersion + uploadId + sourceScope); 操作页 (有写权限) 的问题仍走旧路径:
+  // 统一入口恒为只读模式, 操作页的写类问题会被拦成「请切换到操作页」而死循环。
+  // entrySessionId 只来自 pendingTurn (点选 / 打字回复), 用完回到聊天会话。
+
   const requestParams = {
     query,
     templateCode,
@@ -1893,19 +2021,27 @@ async function sendMessage(
     uploadId: uploadId !== null ? String(uploadId) : undefined,
     uploadExplicitlySelected: uploadId !== null ? explicitlySelected : undefined,
     history: historyForContext.length > 0 ? historyForContext : undefined,
-    sessionId: getOrCreateChatSessionId(),
+    sessionId: entrySessionId ?? getOrCreateChatSessionId(),
     turnId: createChatSessionId(),
   };
-  startAnalysisStream(assistantId, requestParams);
+  startAnalysisStream(assistantId, requestParams, unified
+    ? { intentCode: unifiedChoice?.intentCode, context: unifiedChoice?.context } : undefined);
 }
 
-function startAnalysisStream(assistantId: string, requestParams: NonNullable<ChatMessage['analysisRequest']>) {
+function startAnalysisStream(
+  assistantId: string,
+  requestParams: NonNullable<ChatMessage['analysisRequest']>,
+  unifiedEntry?: UnifiedEntryOptions,
+) {
   const { query } = requestParams;
   // Helper to find the assistant message
   const getMessageIndex = () => chatHistory.value.findIndex(m => m.id === assistantId);
   const assistant = chatHistory.value[getMessageIndex()];
   if (!assistant) return;
   assistant.analysisRequest = requestParams;
+  assistant.unifiedEntry = unifiedEntry;
+  // 发出这一轮时的页签 (等待选择的 pendingTurn 记它, 不记回复到达时的页签)
+  const turnTab = activeAiTab.value;
 
   // SSE degradation watchdog: 30s warning + 60s retry button (backend status 心跳会 reset)
   // 200K 行冷缓存聚合实测 35s — 30s 有 brief "网络不稳定" 警告是可接受的,60s 才 retry 兜底
@@ -1944,7 +2080,7 @@ function startAnalysisStream(assistantId: string, requestParams: NonNullable<Cha
   const clearSseWatchdog = clearSseDegradationTimers;
 
   // Try streaming first, fall back to non-streaming
-  activeStreamController = chatAnalysisStream(requestParams, {
+  const callbacks: Parameters<typeof chatAnalysisStream>[1] = {
     onStatus(status: string) {
       const idx = getMessageIndex();
       if (idx !== -1) {
@@ -2147,6 +2283,152 @@ function startAnalysisStream(assistantId: string, requestParams: NonNullable<Cha
       activeStreamController = null;
       scrollToBottom(true);
     },
+  };
+
+  if (!unifiedEntry) {
+    activeStreamController = chatAnalysisStream(requestParams, callbacks);
+    return;
+  }
+
+  // ── B355-S1B 统一入口: 同一套气泡渲染 (onStatus/onChunk/onDataSource/onCharts/onDone/onInterrupted 复用上面),
+  // 终态恰好一个; 失败/拒绝/失效/先问由服务端原话显示, 绝不再静默改投直连上传问答 (没有 chatAnalysis 兜底)。
+  const settleTerminal = () => {
+    clearSseWatchdog();
+    if (chunkFlushTimer) { clearTimeout(chunkFlushTimer); chunkFlushTimer = null; }
+    chunkBuffer = '';
+    if (typewriterTimer) { clearTimeout(typewriterTimer); typewriterTimer = null; }
+    typewriterQueue = '';
+    isTyping.value = false;
+    activeStreamController = null;
+  };
+  const unifiedCallbacks: UploadEntryCallbacks = {
+    onStatus: callbacks.onStatus,
+    onChunk: callbacks.onChunk,
+    onDataSource: callbacks.onDataSource,
+    onCharts: callbacks.onCharts,
+    onDone: callbacks.onDone,
+    onInterrupted: callbacks.onInterrupted,
+    onError(text: string) {
+      settleTerminal();
+      const msg = chatHistory.value[getMessageIndex()];
+      if (msg) {
+        msg.content = withNoWriteNote(unifiedErrorText(text));
+        msg.loading = false;
+        msg.streaming = false;
+        msg.incompleteAnswer = true;
+        msg.origQuery = query;
+      }
+      scrollToBottom(true);
+    },
+    onOther(res) {
+      settleTerminal();
+      const msg = chatHistory.value[getMessageIndex()];
+      if (msg) {
+        const status = String(res.status || '').toUpperCase();
+        const waiting = status === 'NEED_CLARIFICATION' || status === 'NEED_MORE_INFO' || status === 'CONVERSATION_CONTINUE';
+        const picks = (status === 'NEED_CLARIFICATION' && Array.isArray(res.suggestedActions))
+          ? res.suggestedActions
+            .filter((a) => a?.actionCode === 'SELECT_INTENT' && typeof a.actionName === 'string' && a.actionName.trim())
+            .map((a) => {
+              const params = ((a as { parameters?: Record<string, unknown> }).parameters ?? {}) as Record<string, unknown>;
+              const { intentCode, ...rest } = params;
+              return { label: String(a.actionName).trim(), intentCode: String(intentCode ?? ''), params: rest };
+            })
+            .slice(0, 8)
+          : [];
+        msg.loading = false;
+        msg.streaming = false;
+        msg.origQuery = query;
+        if (res.intentCode === 'UPLOAD_ENTRY_OFF') {
+          // 入口设置在页面打开后变了: 三语固定文案, 重读开关 (之后的提问按新开关走)。
+          msg.content = t('common.ask.uploadEntryChanged');
+          msg.incompleteAnswer = true;
+          void reloadUploadEntry(authStore.factoryId);
+        } else if (waiting) {
+          msg.content = customerSafeAnswer(res.message || res.formattedText || t('common.ask.moreDetails'));
+          // 选项 / 缺参追问另开了会话: 记成唯一的 pendingTurn (点选与下一句文字回复都只经 consumePendingTurn)
+          pendingTurn.value = res.sessionId ? {
+            sessionId: res.sessionId,
+            uploadId: Number(requestParams.uploadId),
+            origQuery: query,
+            tab: turnTab,
+            kind: status === 'NEED_CLARIFICATION' ? 'choice' : 'more_info',
+            messageId: assistantId,
+          } : null;
+          if (picks.length > 0) {
+            msg.clarifyActions = picks.map((p) => p.label);
+            msg.clarifyChoices = picks.filter((p) => p.intentCode);
+            if (msg.clarifyChoices.length !== picks.length) msg.clarifyChoices = undefined;
+          }
+        } else if (status === 'COMPLETED' || status === 'SUCCESS') {
+          // 选着表却由系统数据意图作答才说明「这是系统数据」; 通用知识 / 闲聊 (无意图码) 不加 (终审 C⑤)
+          const answer = customerSafeAnswer(res.message || res.formattedText || '');
+          msg.content = answeredBySystemIntent(res) ? `${t('common.ask.systemDataNotice')}
+${answer}`.trim() : answer;
+        } else {
+          msg.content = withNoWriteNote(unifiedReasonText(res)
+            ?? customerSafeAnswer(res.message || res.formattedText || t('common.ask.analysisFailed')));
+          msg.incompleteAnswer = true;
+        }
+      }
+      scrollToBottom(true);
+    },
+  };
+  activeStreamController = streamUploadEntry(authStore.factoryId ?? '', {
+    userInput: query,
+    sessionId: requestParams.sessionId,
+    uploadId: Number(requestParams.uploadId),
+    intentCode: unifiedEntry.intentCode,
+    context: unifiedEntry.context,
+  }, unifiedCallbacks);
+}
+
+/** 统一入口的传输错误文案: 服务端 error 事件的话原样显示; HTTP/网络类用现有词条。 */
+function unifiedErrorText(text: string): string {
+  if (!text) return t('common.ask.queryError');
+  if (text.startsWith('服务请求失败') || text.startsWith('浏览器不支持')) return t('common.ask.serviceUnavailable');
+  if (/fetch|network|ERR_CONNECTION|Failed to/i.test(text)) return t('common.ask.networkError');
+  return text;
+}
+
+/** 服务端失败原因码 => 三语词条 (与前端「选择已失效」同一键); 不认识的码返回 undefined, 显示服务端原话。 */
+const UNIFIED_REASON_KEYS: Record<string, string> = {
+  UPLOAD_CHOICE_EXPIRED: 'common.ask.choiceExpired',
+  UPLOAD_SOURCE_DENIED: 'common.ask.uploadSourceDenied',
+  UPLOAD_STREAM_FAILED: 'common.ask.uploadStreamFailed',
+};
+function unifiedReasonText(res: IntentExecuteResponse): string | undefined {
+  const code = (res as { metadata?: { reasonCode?: unknown } }).metadata?.reasonCode;
+  const key = typeof code === 'string' ? UNIFIED_REASON_KEYS[code] : undefined;
+  return key ? t(key) : undefined;
+}
+
+/** 这次 COMPLETED 是不是系统数据意图给的 (有意图码且不是上传分析); 通用知识 / 闲聊没有意图码。 */
+function answeredBySystemIntent(res: IntentExecuteResponse): boolean {
+  const code = typeof res.intentCode === 'string' ? res.intentCode.trim() : '';
+  return code !== '' && !code.startsWith('UPLOAD_');
+}
+
+/**
+ * 先问按钮: 只经 consumePendingTurn 消费 (与打字回复同一个函数)。
+ * 不是当前在等的那条气泡 / 切了表 / 换了页签 / 开关已关 => 「上一轮的选择已失效」, 绝不改投别的表或旧路径。
+ * 没有 clarifyChoices 的(旧)选项仍按问题文字发送 (开关关时只有这一条, 与 main 同)。
+ */
+function onClarifyClick(message: ChatMessage, index: number, label: string) {
+  if (!message.clarifyChoices?.[index]) { triggerRelatedFollowup(label); return; }
+  if (isTyping.value) return;
+  const resolved = consumePendingTurn({ via: 'button', messageId: message.id, index });
+  message.clarifyActions = undefined;
+  message.clarifyChoices = undefined;
+  if (!resolved || !resolved.ok) {
+    showPendingExpired(label);
+    return;
+  }
+  inputQuery.value = resolved.origQuery || label;
+  void sendMessage(label, undefined, undefined, {
+    intentCode: resolved.intentCode ?? '',
+    sessionId: resolved.sessionId,
+    context: resolved.context,
   });
 }
 
@@ -3092,7 +3374,7 @@ function handleKeydown(event: KeyboardEvent) {
                     type="button"
                     class="clarify-action-btn"
                     :data-testid="`suggested-action-${i}`"
-                    @click="triggerRelatedFollowup(a)"
+                    @click="onClarifyClick(message, i, a)"
                   >
                     {{ a }}
                   </button>

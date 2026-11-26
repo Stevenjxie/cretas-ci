@@ -99,7 +99,35 @@ public class UploadAnalysisEntryService {
         return enabledFor(factoryId);
     }
 
+    /**
+     * 新契约请求明确要求「按所选上传表分析」(contractVersion>=1 + uploadId + sourceScope=current_upload, 无客户端 intentCode)。
+     * 这样的请求而入口不可用 (开关关 / 阈值读失败 / 能力包受限 / 非可信身份) 时, 调用方要回 {@link #entryOff} 终态,
+     * 不能照常识别后由系统能力静默作答; 旧契约 (无版本) 不受影响。
+     */
+    public boolean wantsUploadEntry(IntentExecuteRequest request) {
+        if (request == null) return false;
+        Integer version = request.getContractVersion();
+        return version != null && version >= CONTRACT_VERSION && request.getUploadId() != null
+                && "current_upload".equalsIgnoreCase(request.getSourceScope())
+                && (request.getIntentCode() == null || request.getIntentCode().isBlank())
+                && request.getUserInput() != null && !request.getUserInput().isBlank();
+    }
+
+    public static final String ENTRY_OFF_CODE = "UPLOAD_ENTRY_OFF";
+
+    /** 入口设置已变化: 一个终态, 不识别、不调模型、不写会话。前端按 intentCode 显示三语固定文案并重读开关。 */
+    public static IntentExecuteResponse entryOff() {
+        IntentExecuteResponse base = failure(ENTRY_OFF_CODE, "问数据入口设置已变化，请刷新页面后重新提问。");
+        base.setIntentCode(ENTRY_OFF_CODE);
+        return base;
+    }
+
     boolean enabledFor(String factoryId) {
+        return isEnabled(thresholds, factoryId);
+    }
+
+    /** 本厂开关的唯一判定 (服务端流入口与 feature-config 下发共用, 读失败 = 关)。 */
+    public static boolean isEnabled(ThresholdResolverService thresholds, String factoryId) {
         try {
             return "true".equalsIgnoreCase(
                     thresholds.getString(factoryId, ThresholdKeys.AI_UPLOAD_ENTRY_ENABLED, "false").trim());
@@ -256,9 +284,18 @@ public class UploadAnalysisEntryService {
         }
     }
 
-    /** 点选时重验: 开关仍开 + 归属 + 状态; 不过 = 同一句拒绝。 */
-    public Verification verifyPick(String factoryId, Long uploadId) {
-        return enabledFor(factoryId) ? verify(factoryId, uploadId) : new Verification(null, denied());
+    /**
+     * 点选时重验: 先比对请求带的 uploadId 与选项会话里存的 uploadId —— 请求带了且不一致 (用户在等待选择期间切了表)
+     * = 选择失效终态 {@link #expiredChoice()}, 绝不流出会话里那张旧表的分析 (按钮与文字回复同一处堵住, B473)。
+     * 请求没带 uploadId (旧契约客户端) 不比对。之后: 开关仍开 + 归属 + 状态; 不过 = 同一句拒绝。
+     */
+    public Verification verifyPick(String factoryId, Pick pick, IntentExecuteRequest request) {
+        if (pick == null) return new Verification(null, expiredChoice());
+        Long requested = request == null ? null : request.getUploadId();
+        if (requested != null && !requested.equals(pick.uploadId())) {
+            return new Verification(null, expiredChoice());
+        }
+        return enabledFor(factoryId) ? verify(factoryId, pick.uploadId()) : new Verification(null, denied());
     }
 
     /** 澄清选项里「分析已选的表」: 按钮文案 / intentCode 带 uploadId, 点选时服务端按会话里存的码重验。 */
@@ -274,7 +311,7 @@ public class UploadAnalysisEntryService {
 
     /** 按钮对应的选项会话已用掉 / 过期 / 作废: 一个终态, 不落识别、不续办、不开流。 */
     public static IntentExecuteResponse expiredChoice() {
-        return failure("UPLOAD_CHOICE_EXPIRED", "选项已失效，请重新提问。");
+        return failure("UPLOAD_CHOICE_EXPIRED", "上一轮的选择已失效，请重新提问。");
     }
 
     private SmartBiPgExcelUpload ownedUsable(String factoryId, Long uploadId) {

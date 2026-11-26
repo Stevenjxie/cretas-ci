@@ -36,7 +36,7 @@ class FeatureConfigIntegrationsContractTest {
             mock(FactoryFeatureMenuWriteLock.class),
             new FactorySecrecyConfig(mock(FactorySecrecySettingRepository.class),
                     (org.springframework.transaction.PlatformTransactionManager) null),
-            integrations);
+            integrations, mock(com.cretas.aims.service.canvas.ThresholdResolverService.class));
 
     @Test
     @SuppressWarnings("unchecked")
@@ -51,7 +51,7 @@ class FeatureConfigIntegrationsContractTest {
 
         List<Object> data = controller.getAll(F).getData();
         assertThat(data).contains(module).doesNotContain(forged);
-        Map<String, Object> row = (Map<String, Object>) data.get(data.size() - 1);
+        Map<String, Object> row = (Map<String, Object>) data.get(data.size() - 2);
         assertThat(row).containsEntry("moduleId", "integrations").containsEntry("readOnly", true)
                 .containsEntry("integrations", view);
         assertThat((Map<String, Object>) row.get("config")).containsEntry("integrations", view);
@@ -64,7 +64,7 @@ class FeatureConfigIntegrationsContractTest {
         when(repository.findByFactoryIdAndDeletedAtIsNull(F)).thenReturn(List.of());
         when(integrations.featureConfigView(F)).thenReturn(Map.of());
         List<Object> data = controller.getAll(F).getData();
-        Map<String, Object> row = (Map<String, Object>) data.get(data.size() - 1);
+        Map<String, Object> row = (Map<String, Object>) data.get(data.size() - 2);
         assertThat((Map<String, Object>) row.get("integrations")).isEmpty();
     }
 

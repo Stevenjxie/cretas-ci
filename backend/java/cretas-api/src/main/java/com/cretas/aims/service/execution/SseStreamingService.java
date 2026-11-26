@@ -544,7 +544,7 @@ public class SseStreamingService {
                 }
                 if (uploadPick != null) {
                     UploadAnalysisEntryService.Verification pickVerification =
-                            uploadAnalysisEntry.verifyPick(factoryId, uploadPick.uploadId());
+                            uploadAnalysisEntry.verifyPick(factoryId, uploadPick, request);
                     if (!pickVerification.ok()) {
                         streamTerminalResponse(emitter, pickVerification.denial(), startTime);
                         return;
@@ -699,6 +699,13 @@ public class SseStreamingService {
             // B355-S1A 单一入口: 新契约 + 已选上传表 + 本厂开关打开时, 已验证的上传源并进下面这一次正常识别
             // (不单独再识别); 归属 / 状态不过 = 同一句拒绝、零模型请求。位置在会话续问 / 点选 / 确认 / 分页之后。
             Long verifiedUpload = null;
+            if (uploadAnalysisEntry != null && uploadAnalysisEntry.wantsUploadEntry(request)
+                    && (!trustedFactoryActor || factoryPackConstrained
+                    || !uploadAnalysisEntry.applies(factoryId, request))) {
+                // B355-S1B M4: 页面按「开」发了, 但入口现在不可用: 明确终态, 不落识别 (否则系统能力会静默回答)。
+                streamTerminalResponse(emitter, UploadAnalysisEntryService.entryOff(), startTime);
+                return;
+            }
             if (uploadAnalysisEntry != null && trustedFactoryActor && !factoryPackConstrained
                     && uploadAnalysisEntry.applies(factoryId, request)) {
                 UploadAnalysisEntryService.Verification verification =

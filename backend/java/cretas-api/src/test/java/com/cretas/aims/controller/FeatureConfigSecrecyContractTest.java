@@ -36,7 +36,8 @@ class FeatureConfigSecrecyContractTest {
             (org.springframework.transaction.PlatformTransactionManager) null);
     final FeatureConfigController controller = new FeatureConfigController(repository,
             mock(FactoryFeatureMenuWriteLock.class), secrecy,
-            mock(com.cretas.aims.service.integration.ExternalIntegrationService.class));
+            mock(com.cretas.aims.service.integration.ExternalIntegrationService.class),
+            mock(com.cretas.aims.service.canvas.ThresholdResolverService.class));
 
     @Test
     @SuppressWarnings("unchecked")
@@ -49,7 +50,7 @@ class FeatureConfigSecrecyContractTest {
 
         List<Object> data = controller.getAll(F).getData();
         assertThat(data).contains(module).doesNotContain(forged);
-        Map<String, Object> row = (Map<String, Object>) data.get(data.size() - 2);   // 末两行: secrecy, integrations
+        Map<String, Object> row = (Map<String, Object>) data.get(data.size() - 3);   // 末三行: secrecy, integrations, ai_upload_entry
         assertThat(row).containsEntry("moduleId", "secrecy").containsEntry("readOnly", true);
         Map<String, Boolean> secrecyMap = (Map<String, Boolean>) row.get("secrecy");
         assertThat(secrecyMap).hasSize(SecrecyItem.values().length)
