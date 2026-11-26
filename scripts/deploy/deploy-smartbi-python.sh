@@ -915,7 +915,7 @@ restart_test_via_nohup() {
         FOOD_KB_POSTGRES_USER=cretas_user \
         FOOD_KB_POSTGRES_HOST=localhost FOOD_KB_POSTGRES_PORT=5432 \
         LLM_MODEL=qwen3.7-max-2026-06-08 LLM_FAST_MODEL=qwen3.5-flash \
-        LLM_REASONING_MODEL=qwen3.5-flash LLM_VL_MODEL=qwen3-vl-plus-2025-12-19 \
+        LLM_REASONING_MODEL=qwen3.5-flash \
         nohup $REMOTE_CRETAS_DIR/code/backend/python/venv-current/bin/python \
             -m uvicorn main:app --host 0.0.0.0 --port 8084 \
             > $REMOTE_CRETAS_DIR/python-test.log 2>&1 &

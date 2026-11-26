@@ -17,6 +17,7 @@ from datetime import datetime
 from enum import Enum
 
 from fastapi import Depends, APIRouter, HTTPException, BackgroundTasks
+from common.llm_router import DirectCallRefused
 from efficiency_recognition.api.camera_consent import require_camera_snapshot_ai
 from pydantic import BaseModel, Field
 
@@ -276,6 +277,8 @@ async def _run_recording_analysis(task_id: str, request: RecordingAnalysisReques
         # 收集分析结果
         results = []
         frame_count = 0
+        refusal = None
+        has_successful_analysis = False
 
         logger.info(f"开始分析录像: {request.playback_url}")
 
@@ -309,6 +312,7 @@ async def _run_recording_analysis(task_id: str, request: RecordingAnalysisReques
                     "timestamp_seconds": seek_seconds,
                     "analysis": {}
                 }
+                refused_analyses = 0
 
                 if "efficiency" in request.analysis_types:
                     try:
@@ -325,6 +329,10 @@ async def _run_recording_analysis(task_id: str, request: RecordingAnalysisReques
                             "process_stage": efficiency_result.process_stage,
                             "safety_issues": efficiency_result.safety_issues
                         }
+                    except DirectCallRefused as exc:
+                        refusal = exc
+                        refused_analyses += 1
+                        frame_result["analysis"]["efficiency"] = {"error": str(exc)}
                     except Exception as e:
                         frame_result["analysis"]["efficiency"] = {"error": str(e)}
                         task.failed_frames += 1
@@ -333,6 +341,10 @@ async def _run_recording_analysis(task_id: str, request: RecordingAnalysisReques
                     try:
                         ocr_result = analyzer.analyze_ocr(frame_base64)
                         frame_result["analysis"]["ocr"] = ocr_result
+                    except DirectCallRefused as exc:
+                        refusal = exc
+                        refused_analyses += 1
+                        frame_result["analysis"]["ocr"] = {"error": str(exc)}
                     except Exception as e:
                         frame_result["analysis"]["ocr"] = {"error": str(e)}
 
@@ -340,11 +352,20 @@ async def _run_recording_analysis(task_id: str, request: RecordingAnalysisReques
                     try:
                         counting_result = analyzer.analyze_counting(frame_base64)
                         frame_result["analysis"]["counting"] = counting_result
+                    except DirectCallRefused as exc:
+                        refusal = exc
+                        refused_analyses += 1
+                        frame_result["analysis"]["counting"] = {"error": str(exc)}
                     except Exception as e:
                         frame_result["analysis"]["counting"] = {"error": str(e)}
 
-                results.append(frame_result)
-                task.analyzed_frames += 1
+                analyses = frame_result["analysis"]
+                if refused_analyses and refused_analyses == len(analyses):
+                    task.failed_frames += 1
+                else:
+                    results.append(frame_result)
+                    task.analyzed_frames += 1
+                    has_successful_analysis |= any("error" not in value for value in analyses.values())
                 task.progress_percent = (frame_count + 1) / request.max_frames * 100
 
                 frame_count += 1
@@ -356,6 +377,11 @@ async def _run_recording_analysis(task_id: str, request: RecordingAnalysisReques
                 logger.warning(f"分析帧 {frame_count} 失败: {e}")
                 task.failed_frames += 1
                 frame_count += 1
+
+        if task.status == AnalysisStatus.CANCELLED:
+            return
+        if refusal is not None and not has_successful_analysis:
+            raise refusal
 
         # 汇总结果
         task.summary = _summarize_results(results, request.analysis_types)

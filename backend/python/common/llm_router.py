@@ -65,6 +65,7 @@ from enum import Enum
 from pathlib import Path
 from threading import Lock
 from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Optional, Tuple, Union
+from urllib.parse import urlsplit
 from urllib.request import getproxies
 
 import httpx
@@ -990,30 +991,44 @@ class DirectCallRefused(RuntimeError):
     """不经路由器、自己直连阿里云的调用, 型号或账号不在允许范围 ⇒ 不发请求。"""
 
 
-def direct_call_refusal(api_key: str, model: str) -> Optional[str]:
-    """不经 call_chain 直连阿里云的地方(看图)发送前的判定; None = 可以发, 否则是拒绝原因。
-
-    2026-11-25 Steve 定 (B467): 阿里云只用 A、C 账号还有免费额度的模型。
-    账号按 key 反查(与用量归账同一个函数); 认不出的 key 按 A 判 —— 线上 LLM_API_KEY 就是 A 的。B 一律拒。
-    """
+def direct_call_refusal(api_key: str, model: str, base_url: str) -> Optional[str]:
+    """Only send to the configured HTTPS endpoint for the identified A/C account."""
     key = (api_key or "").strip()
     if not key:
         return "empty_api_key"
-    from common.llm_metrics import _guess_provider
-    owner = _guess_provider("dashscope.aliyuncs.com", f"Bearer {key}")
-    account = "aliyun_a_vl" if owner == "dashscope" else f"{owner}_vl"
-    if account in _DISABLED_ACCOUNTS:
+    if key == os.getenv("LLM_ALIYUN_B_API_KEY", "").strip():
         return "provider_disabled"
+    matches = []
+    for account in ("aliyun_a_vl", "aliyun_c_vl"):
+        configured_url, configured_key = _provider_config(account)
+        if key == configured_key.strip():
+            matches.append((account, configured_url))
+    if not matches:
+        return "unknown_api_key"
+    if len(matches) != 1:
+        return "ambiguous_api_key"
+    account, configured_url = matches[0]
+    url = str(base_url or "").rstrip("/")
+    if not url or url != configured_url.rstrip("/"):
+        return "base_url_mismatch"
+    try:
+        endpoint = urlsplit(url)
+        if (endpoint.scheme != "https" or not endpoint.hostname or endpoint.username is not None
+                or "?" in url or "#" in url):
+            return "base_url_mismatch"
+    except ValueError:
+        return "base_url_mismatch"
     if (account, model) not in _SAFE_MODELS:
         return "not_allowlisted"
     return _refuse_reason(account, model)
 
 
-def require_direct_call_allowed(api_key: str, model: str) -> None:
+def require_direct_call_allowed(api_key: str, model: str, base_url: str) -> None:
     """不允许就抛 DirectCallRefused。调用方必须放在发送前, 且不要放进会吞异常的 try 里。"""
-    reason = direct_call_refusal(api_key, model)
+    reason = direct_call_refusal(api_key, model, base_url)
     if reason is not None:
-        raise DirectCallRefused(f"模型 {model} 没有发送请求: {reason} (只允许阿里云 A、C 账号还有免费额度的模型)")
+        logger.warning("Aliyun direct call refused: %s", reason)
+        raise DirectCallRefused(f"模型请求已拒绝: {reason} (只允许阿里云 A、C 账号还有免费额度的模型)")
 
 
 def _configured_candidate_refusal(account: str, model: str) -> Optional[str]:

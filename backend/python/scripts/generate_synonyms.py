@@ -117,7 +117,7 @@ def generate_synonyms(client, intent_code: str, seeds: list[str], count: int = 2
 
 请生成 {count} 个同义表达变体。返回 JSON 数组。"""
 
-    require_direct_call_allowed(client.api_key, MODEL)  # 不允许就不发, 直接抛错
+    require_direct_call_allowed(client.api_key, MODEL, client.base_url)
     try:
         response = client.chat.completions.create(
             model=MODEL,

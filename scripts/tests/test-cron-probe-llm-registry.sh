@@ -35,6 +35,7 @@ cat > "$PYBIN/python" <<'S'
 echo "python $*" >> "$STUB/calls.log"
 n=3; [ -f "$STUB/probed" ] && n=$(cat "$STUB/probed")
 [ -f "$STUB/noheader" ] || echo "[probe] 2026-09-06 共探 $n 个 (账号,模型)"
+[ ! -f "$STUB/missing-a" ] || echo "[probe] instrument=missing-a-key: A 账号缺少凭证"
 [ -f "$STUB/noheader" ] && echo "Traceback (most recent call last):" && echo "KeyError: 'aistore'"
 rc=0; [ -f "$STUB/rc" ] && rc=$(cat "$STUB/rc")
 exit "$rc"
@@ -107,6 +108,18 @@ reset; run_it "$NOCOMMON/$(basename "$SCRIPT")"
 [ "$RC" = 2 ] || fail "[8] 期望 rc=2 实得 $RC"; assert_alert "reason=cron-common-missing" "[8]"
 note_rc2 cron-common-missing
 ok "cron-common.sh 不在 ⇒ rc=2 cron-common-missing"
+
+reset; : > "$STUB/missing-a"; printf '2' > "$STUB/rc"; run_it "$SCRIPT"
+[ "$RC" = 2 ] || fail "[9] 其他账号有样本但 A 缺凭证时，期望 rc=2 实得 $RC"
+assert_alert "reason=missing-a-key" "[9]"
+note_rc2 missing-a-key
+ok "共探 3 个 + A 缺凭证 ⇒ rc=2 missing-a-key"
+
+reset; printf '2' > "$STUB/rc"; run_it "$SCRIPT"
+[ "$RC" = 2 ] || fail "[10] 探针明确报告没量到，期望 rc=2 实得 $RC"
+assert_alert "reason=not-measured" "[10]"
+note_rc2 not-measured
+ok "显式 rc=2 ⇒ rc=2 not-measured"
 
 n=$(printf '%s' "$RC2" | wc -w | tr -d ' ')
 echo "READING: RC2_REASONS_CONSTRUCTED=$n [${RC2# }]"

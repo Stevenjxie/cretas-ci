@@ -19,6 +19,7 @@
 #   0 = 无「注册表说活、实测不可用」的条目(已过期的条目算「已过期, 待清理」,
 #       不算 dead, 不翻转退出码 —— 否则每次批量到期后会连续多天必炸)。
 #   1 = 有 dead 条目, 需要人核对控制台余量后更新 _SAFE_MODELS。
+#   2 = 没量到, 包含 A 账号缺少凭证、无样本和探针异常。
 #
 # Install (on server 47, as root):
 #   crontab -e
@@ -71,6 +72,10 @@ mkdir -p "$(dirname "$LOG")"
     *) cron_dead "$ALERTS" "$PFX" "probe-crashed" \
          "python rc=$rc, 没打出 [probe] 抬头 —— 崩在判定之前 (import / 密钥 / 网络), 见 $LOG" ;;
   esac
+  case "$out" in
+    *"[probe] instrument=missing-a-key:"*) cron_dead "$ALERTS" "$PFX" "missing-a-key" \
+      "A 账号缺少凭证，见 $LOG" ;;
+  esac
   probed=$(printf '%s\n' "$out" | grep -oE '共探 [0-9]+ 个' | head -1 | grep -oE '[0-9]+')
   [ "${probed:-0}" -gt 0 ] || cron_dead "$ALERTS" "$PFX" "no-samples" \
       "共探 ${probed:-?} 个 —— 注册表空或探针一个请求都没发, 「0 个 dead」在这里没有意义"
@@ -84,6 +89,7 @@ mkdir -p "$(dirname "$LOG")"
       # 而天天写, 不会重蹈飞轮日报"天天炸=没人看"的覆辙。
       echo "$PFX FOUND DEAD ENTRIES rc=1 $(date '+%F %T') — 共探 $probed 个, 见 $LOG" >> "$ALERTS"
       exit 1 ;;
-    *) cron_dead "$ALERTS" "$PFX" "unexpected-rc:$rc" "probe_llm_registry 只应退 0/1, 实得 $rc, 见 $LOG" ;;
+    2) cron_dead "$ALERTS" "$PFX" "not-measured" "探针没有有效读数，见 $LOG" ;;
+    *) cron_dead "$ALERTS" "$PFX" "unexpected-rc:$rc" "probe_llm_registry 只应退 0/1/2, 实得 $rc, 见 $LOG" ;;
   esac
 } >> "$LOG" 2>&1

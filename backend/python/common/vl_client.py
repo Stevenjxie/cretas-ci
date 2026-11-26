@@ -14,6 +14,8 @@ from typing import Dict, Optional
 from dataclasses import dataclass
 from enum import Enum
 
+from common.vision_config import vision_model
+
 # 这条同步直连不经过 call_chain, 发送前用路由器的同一个判定(2026-11-25 Steve 定: 阿里云只用 A、C 免费额度模型)。
 # 判定导不进来就一律不发, 不留本地副本 —— 副本会漂。
 try:
@@ -21,7 +23,7 @@ try:
 except Exception as _guard_error:  # pragma: no cover - defensive only
     _GUARD_ERROR = repr(_guard_error)
 
-    def require_direct_call_allowed(api_key: str, model: str) -> None:
+    def require_direct_call_allowed(api_key: str, model: str, base_url: str) -> None:
         raise RuntimeError(f"模型 {model} 没有发送请求: 判定加载失败 {_GUARD_ERROR}")
 
 
@@ -61,16 +63,16 @@ class ModelConfig:
     """业务场景对应的模型配置"""
 
     # 实时分析（高频、低延迟）
-    REALTIME_ANALYSIS = os.getenv("VL_MODEL_REALTIME", "qwen4-max")
+    REALTIME_ANALYSIS = os.getenv("VL_MODEL_REALTIME", vision_model())
 
     # 批量分析（成本优先）
-    BATCH_ANALYSIS = os.getenv("VL_MODEL_BATCH", "qwen4-max")
+    BATCH_ANALYSIS = os.getenv("VL_MODEL_BATCH", vision_model())
 
     # 高精度任务（OCR、特征提取）
-    HIGH_PRECISION = os.getenv("VL_MODEL_HIGH_PRECISION", "qwen4-max")
+    HIGH_PRECISION = os.getenv("VL_MODEL_HIGH_PRECISION", vision_model())
 
     # 深度推理（场景理解、变化检测）
-    DEEP_REASONING = os.getenv("VL_MODEL_DEEP_REASONING", "qwen4-max")
+    DEEP_REASONING = os.getenv("VL_MODEL_DEEP_REASONING", vision_model())
 
     # 文本生成（报告、摘要）
     TEXT_GENERATION = os.getenv("TEXT_MODEL", "deepseek-v4.1-flash-1017")
@@ -113,11 +115,11 @@ class QwenVLClient:
         timeout: float = 120.0
     ):
         self.api_key = api_key or os.getenv("LLM_API_KEY", os.getenv("DASHSCOPE_API_KEY", ""))
-        self.base_url = base_url or os.getenv(
+        self.base_url = (base_url or os.getenv(
             "LLM_VL_BASE_URL",
             "https://dashscope.aliyuncs.com/compatible-mode/v1"
-        )
-        self.default_model = default_model or os.getenv("LLM_VL_MODEL", "qwen4-max")
+        )).rstrip("/")
+        self.default_model = default_model or vision_model()
         self.client = httpx.Client(timeout=timeout)
 
     def analyze(
@@ -160,7 +162,7 @@ class QwenVLClient:
         # VL (offline video analysis) can be migrated to call_chain separately.
         #
         # 不允许就不发, 直接抛错(放在 try 外面, 不会被吞成失败结果)。
-        require_direct_call_allowed(self.api_key, use_model)
+        require_direct_call_allowed(self.api_key, use_model, self.base_url)
         try:
             response = self.client.post(
                 f"{self.base_url}/chat/completions",
@@ -254,7 +256,7 @@ class QwenVLClient:
         # efficiency VL path is converted to async end-to-end.
         #
         # 不允许就不发, 直接抛错(放在 try 外面, 不会被吞成失败结果)。
-        require_direct_call_allowed(self.api_key, use_model)
+        require_direct_call_allowed(self.api_key, use_model, self.base_url)
         try:
             response = self.client.post(
                 f"{self.base_url}/chat/completions",

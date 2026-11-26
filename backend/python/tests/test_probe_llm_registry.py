@@ -8,6 +8,13 @@ import pytest
 from scripts.probe_llm_registry import classify_probe_result
 
 
+@pytest.fixture(autouse=True)
+def _probe_account_fixture():
+    with pytest.MonkeyPatch.context() as env:
+        env.setenv("LLM_ALIYUN_A_API_KEY", "synthetic-a-key")
+        yield
+
+
 def test_non_empty_content_is_ok():
     assert classify_probe_result(200, "", "库存周转率是…") == "ok"
 
@@ -80,7 +87,7 @@ def test_main_returns_zero_when_only_expiring_soon(monkeypatch, capsys):
     from scripts import probe_llm_registry
 
     # 模拟 _run 返回全部 ok 的结果
-    async def mock_run():
+    async def mock_run(_pairs):
         return {
             ("account1", "model1"): ("ok", ""),
             ("account2", "model2"): ("ok", ""),
@@ -111,7 +118,7 @@ def test_main_returns_one_when_dead(monkeypatch):
     from scripts import probe_llm_registry
 
     # 模拟 _run 返回一个 dead 条目 (error/quota)
-    async def mock_run():
+    async def mock_run(_pairs):
         return {
             ("account1", "model1"): ("error", "timeout"),
             ("account2", "model2"): ("ok", ""),
@@ -136,7 +143,7 @@ def test_expired_entries_do_not_flip_exit_code(monkeypatch):
     from common import llm_router
     from scripts import probe_llm_registry
 
-    async def mock_run():
+    async def mock_run(_pairs):
         return {("expired_acct", "expired_model"): ("quota", "403")}
 
     mock_today = date(2026, 8, 20)
@@ -157,7 +164,7 @@ def test_expired_entries_are_reported_separately_not_as_dead(monkeypatch, capsys
     from common import llm_router
     from scripts import probe_llm_registry
 
-    async def mock_run():
+    async def mock_run(_pairs):
         return {("expired_acct", "expired_model"): ("quota", "403")}
 
     mock_today = date(2026, 8, 20)
@@ -183,7 +190,7 @@ def test_already_expired_entry_does_not_appear_under_expiring_soon(monkeypatch, 
     from common import llm_router
     from scripts import probe_llm_registry
 
-    async def mock_run():
+    async def mock_run(_pairs):
         return {("live_acct", "live_model"): ("ok", "")}  # 至少探到一条, 否则按「没量到」退 2
 
     mock_today = date(2026, 8, 20)
@@ -290,13 +297,12 @@ def test_slots_for_pool_only_member_is_unaffected():
     assert _slots_for(pair) == slots
 
 
-def test_probe_normalizes_before_applying_slot_params(monkeypatch):
+@pytest.mark.asyncio
+async def test_probe_normalizes_before_applying_slot_params(monkeypatch):
     """`_probe` 必须按生产的顺序调用两层: normalize → apply_slot_params(见
     llm_router.call_chain 的 req_payload 构造)。用调用顺序断言而不是只断言
     "都调用过" —— 顺序接反了在今天(normalize 是纯 passthrough)不会产生任何
     可观察的 payload 差异, 只有顺序断言能抓住"接反了"这件事本身。"""
-    import asyncio
-
     from common import llm_router
     from scripts import probe_llm_registry
 
@@ -325,9 +331,9 @@ def test_probe_normalizes_before_applying_slot_params(monkeypatch):
         async def post(self, *args, **kwargs):
             return _FakeResponse()
 
-    asyncio.run(probe_llm_registry._probe(
+    await probe_llm_registry._probe(
         _FakeClient(), "aliyun_a", "some-model", llm_router.SLOT.CHAT,
-    ))
+    )
     assert call_order == ["normalize", "apply"]
 
 
@@ -355,7 +361,7 @@ def _assert_safe_models_untouched():
     )
 
 
-def _run_probe_over(monkeypatch, pairs, today, key="k"):
+def _run_probe_over(monkeypatch, pairs, today, key="k", account=None):
     """真跑 main() → _run() → _probe(), 只换传输层; 返回 (退出码, 发出的型号)。"""
     import json
 
@@ -377,8 +383,9 @@ def _run_probe_over(monkeypatch, pairs, today, key="k"):
         m.setattr(llm_router, "_today", lambda: today)
         m.setattr(llm_router, "_registry_stale", lambda *a, **k: False)
         m.setattr(llm_router, "_SAFE_MODELS", pairs)
-        m.setattr(llm_router, "_provider_config", lambda account: ("https://llm.test/v1", key))
-        return probe_llm_registry.main(), sent
+        m.setattr(llm_router, "_provider_config", lambda name: (
+            "https://llm.test/v1", key.get(name, "") if isinstance(key, dict) else key))
+        return probe_llm_registry.main(account), sent
 
 
 def test_probe_sends_nothing_on_the_expiry_day_and_reports_not_measured(monkeypatch, capsys):
@@ -413,3 +420,25 @@ def test_probe_skips_refused_and_keyless_entries_without_calling_them_dead(monke
     rc, sent = _run_probe_over(monkeypatch, pairs, date(2026, 11, 25), key="")
     assert rc == 2 and sent == []
     assert "aliyun_a_vl/qwen4-max  (skipped empty_key)" in capsys.readouterr().out
+
+
+def test_registry_probe_alerts_when_a_is_missing_even_if_c_succeeds(monkeypatch, capsys):
+    from datetime import date
+
+    far = date(2099, 1, 1)
+    pairs = {("aliyun_a_vl", "deepseek-v4.1-flash-1017"): far, ("aliyun_c_vl", "qwen4-max"): far}
+    rc, sent = _run_probe_over(monkeypatch, pairs, date(2026, 11, 25), key={"aliyun_c_vl": "synthetic-c"})
+    assert rc == 2 and set(sent) == {"qwen4-max"}
+    output = capsys.readouterr().out
+    assert "共探 1 个" in output and "instrument=missing-a-key" in output
+
+
+def test_account_probe_uses_only_the_selected_registry_entries(monkeypatch, capsys):
+    from datetime import date
+
+    far = date(2099, 1, 1)
+    pairs = {("aliyun_a_vl", "deepseek-v4.1-flash-1017"): far, ("aliyun_c_vl", "qwen4-max"): far}
+    rc, sent = _run_probe_over(monkeypatch, pairs, date(2026, 11, 25),
+                               key={"aliyun_c_vl": "synthetic-c"}, account="aliyun_c_vl")
+    assert rc == 0 and set(sent) == {"qwen4-max"}
+    assert "missing-a-key" not in capsys.readouterr().out

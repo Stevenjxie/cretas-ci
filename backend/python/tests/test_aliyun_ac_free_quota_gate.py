@@ -30,6 +30,7 @@ ALLOWED = {
     ("common/llm_router.py", "_PAID_MODEL_DENYLIST"),
     ("common/llm_router.py", "_PAID_MODEL_PREFIX_DENYLIST"),
     ("common/llm_router.py", "_DISABLED_ACCOUNTS"),
+    ("common/llm_router.py", "direct_call_refusal"),  # 识别停用账号并拒绝
     ("common/llm_metrics.py", "_guess_provider"),
 }
 
@@ -44,27 +45,43 @@ def _is_banned(value: str) -> bool:
     return False
 
 
-def _hits(source: str):
-    """[(行号, 字符串, 所在的赋值名或函数名)]。docstring 这类单独成句的字符串不算。"""
+def _literal_string(node):
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, right = _literal_string(node.left), _literal_string(node.right)
+        if left is not None and right is not None:
+            return left + right
+    return None
+
+
+def _strings(source, matches):
+    """[(行号, 字符串, 所在赋值或函数)]，跳过单独成句的说明。"""
     tree = ast.parse(source)
-    prose = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant)}
     found = []
 
     def walk(node, owners):
+        if isinstance(node, ast.Expr) and _literal_string(node.value) is not None:
+            return
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             owners = owners + [node.name]
         elif isinstance(node, ast.Assign):
             owners = owners + [t.id for t in node.targets if isinstance(t, ast.Name)]
         elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
             owners = owners + [node.target.id]
-        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in prose \
-                and _is_banned(node.value):
-            found.append((node.lineno, node.value, owners))
+        value = _literal_string(node)
+        if value is not None and matches(value):
+            found.append((node.lineno, value, owners))
+            return
         for child in ast.iter_child_nodes(node):
             walk(child, owners)
 
     walk(tree, [])
     return found
+
+
+def _hits(source: str):
+    return _strings(source, _is_banned)
 
 
 def _production_files():
@@ -107,6 +124,7 @@ def test_no_production_constant_names_a_banned_model_or_the_b_account():
     'PAIR = ("aliyun_b_vl", "decision-model-preview")',
     'key = os.environ["LLM_ALIYUN_B_API_KEY"]',
     'def f():\n    chain: list = ["aliyun_b"]',
+    'MODEL = "qwen" + "3.8" + "-flash"',
 ])
 def test_scanner_sees_the_shapes_it_must_see(src):
     assert _hits(src), src
@@ -225,25 +243,7 @@ _SEND_ATTRS = {"post", "stream", "send", "request", "build_request", "urlopen"}
 
 def _stray_models(source):
     """[(行号, 型号, 所在名字)]: 写死的、不在允许清单里的云端型号。"""
-    tree = ast.parse(source)
-    prose = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant)}
-    found = []
-
-    def walk(node, owners):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            owners = owners + [node.name]
-        elif isinstance(node, ast.Assign):
-            owners = owners + [t.id for t in node.targets if isinstance(t, ast.Name)]
-        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-            owners = owners + [node.target.id]
-        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in prose \
-                and _MODEL_NAME.match(node.value.strip()) and node.value.strip() not in _ALLOWED_ALIYUN:
-            found.append((node.lineno, node.value, owners))
-        for child in ast.iter_child_nodes(node):
-            walk(child, owners)
-
-    walk(tree, [])
-    return found
+    return _strings(source, lambda value: _MODEL_NAME.match(value.strip()) and value.strip() not in _ALLOWED_ALIYUN)
 
 
 def _senders(source):
@@ -259,24 +259,67 @@ def _senders(source):
             yield node
             stack.extend(ast.iter_child_nodes(node))
 
-    def called(node):
+    def called(node, aliases):
         f = node.func
-        return f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")
+        if isinstance(f, ast.Attribute):
+            return f.attr
+        name = getattr(f, "id", "")
+        return aliases.get(name, name)
+
+    def imports(nodes):
+        return {alias.asname: alias.name for n in nodes if isinstance(n, ast.ImportFrom)
+                and n.module in {"httpx", "requests", "urllib.request", "common.llm_router"}
+                for alias in n.names if alias.asname}
+
+    def chat_url(node, endpoints):
+        value = _literal_string(node)
+        if value is not None:
+            return value.endswith("/chat/completions")
+        if isinstance(node, ast.Name):
+            return node.id in endpoints
+        if isinstance(node, ast.JoinedStr):
+            return bool(node.values) and chat_url(node.values[-1], endpoints)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            return chat_url(node.right, endpoints)
+        if isinstance(node, ast.Call):
+            return (called(node, {}) in {"getenv", "get"}
+                    and any(chat_url(arg, endpoints) for arg in node.args[1:]))
+        return False
+
+    def endpoint_names(nodes, inherited):
+        endpoints = inherited.copy()
+        for n in sorted(nodes, key=lambda node: getattr(node, "lineno", 0)):
+            if isinstance(n, (ast.Assign, ast.AnnAssign)):
+                targets = n.targets if isinstance(n, ast.Assign) else [n.target]
+                is_endpoint = chat_url(n.value, endpoints)
+                for target in targets:
+                    if isinstance(target, ast.Name):
+                        endpoints.discard(target.id)
+                        if is_endpoint:
+                            endpoints.add(target.id)
+        return endpoints
 
     tree = ast.parse(source)
+    module_nodes = list(own_nodes(tree))
+    module_aliases = imports(module_nodes)
+    module_endpoints = endpoint_names(module_nodes, set())
     for fn in [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))] + [tree]:
         nodes = list(own_nodes(fn))
         calls = [n for n in nodes if isinstance(n, ast.Call)]
-        url = any(isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value.endswith("/chat/completions")
-                  for n in nodes)
-        sends = [n.lineno for n in calls if url and (called(n) in _SEND_ATTRS or "_post" in called(n))]
+        aliases = {**module_aliases, **imports(nodes)}
+        endpoints = endpoint_names(nodes, module_endpoints if fn is not tree else set())
+        url = any(chat_url(n, endpoints) for n in nodes if not isinstance(n, ast.Name))
+        sends = [n.lineno for n in calls if (called(n, aliases) in _SEND_ATTRS or "_post" in called(n, aliases))
+                 and (url or any(chat_url(arg, endpoints) for arg in n.args)
+                      or any(chat_url(kw.value, endpoints) for kw in n.keywords))]
         # OpenAI SDK: client.chat.completions.create(...)
-        sends += [n.lineno for n in calls if called(n) == "create" and isinstance(n.func, ast.Attribute)
+        sends += [n.lineno for n in calls if called(n, aliases) == "create" and isinstance(n.func, ast.Attribute)
                   and isinstance(n.func.value, ast.Attribute) and n.func.value.attr == "completions"]
         if sends:
             first = {}
             for n in calls:
-                first[called(n)] = min(n.lineno, first.get(called(n), n.lineno))
+                name = called(n, aliases)
+                first[name] = min(n.lineno, first.get(name, n.lineno))
             out[getattr(fn, "name", "<module>")] = (min(sends), first)
     return out
 
@@ -317,8 +360,6 @@ def test_hardcoded_cloud_models_are_on_the_allowlist():
 def test_every_direct_chat_call_is_registered_and_guarded():
     seen, bad = set(), []
     for rel, source in _python_root_sources():
-        if "completions" not in source:
-            continue
         seen |= {(rel, name) for name in _senders(source)}
         bad += _unguarded(rel, source)
     assert not bad, "\n".join(bad)
@@ -366,6 +407,10 @@ def test_the_gate_catches_the_old_direct_calls(rel, src):
     ("new_module.py", "def f(c):\n    c.chat.completions.create(model=m)"),
     ("new_module.py", "async def f(c, b):\n    url = b + '/chat/completions'\n    await c.post(url, json={})"),
     ("new_module.py", "requests.post('https://x/v1/chat/completions', json={})"),
+    ("new_module.py", "from httpx import post as transmit\ntransmit('https://example.invalid/chat/completions')"),
+    ("new_module.py", "def f(c):\n    c.post('/chat/' + 'comple' + 'tions')"),
+    ("new_module.py", "import os\nURL = os.getenv('MODEL_URL', 'https://example.invalid/chat/completions')\n"
+                      "def f(c):\n    c.post(url=URL)"),
 ])
 def test_the_gate_catches_other_direct_shapes(rel, src):
     assert _unguarded(rel, src)

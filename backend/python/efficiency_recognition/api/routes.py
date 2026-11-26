@@ -17,11 +17,13 @@ API 端点:
 
 import os
 import base64
+import shutil
 import tempfile
 from datetime import datetime
 from typing import Dict, List, Optional, Any
 
 from fastapi import Depends, APIRouter, UploadFile, File, Form, BackgroundTasks
+from common.llm_router import DirectCallRefused
 from efficiency_recognition.api.camera_consent import require_camera_snapshot_ai
 from pydantic import BaseModel, Field
 
@@ -322,25 +324,27 @@ async def analyze_video_upload(
     task_id = f"video_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{os.urandom(4).hex()}"
 
     async def process_video():
-        analyzer = get_analyzer()
-        result = analyzer.analyze_video(
-            video_path,
-            interval_seconds=interval_seconds,
-            max_frames=max_frames,
-            context={"factory_type": "食品加工"}
-        )
+        try:
+            result = get_analyzer().analyze_video(
+                video_path,
+                interval_seconds=interval_seconds,
+                max_frames=max_frames,
+                context={"factory_type": "食品加工"}
+            )
+            success, frames, summary, error = result.success, result.frame_count, result.summary, result.error
+        except DirectCallRefused as exc:
+            success, frames, summary, error = False, 0, None, str(exc)
+        finally:
+            shutil.rmtree(temp_dir, ignore_errors=True)
 
         _analysis_cache[task_id] = {
-            "success": result.success,
+            "success": success,
             "video_path": video_path,
-            "frames_analyzed": result.frame_count,
-            "summary": result.summary,
-            "error": result.error,
+            "frames_analyzed": frames,
+            "summary": summary,
+            "error": error,
             "completed_at": datetime.now().isoformat()
         }
-
-        import shutil
-        shutil.rmtree(temp_dir, ignore_errors=True)
 
     background_tasks.add_task(process_video)
 
@@ -363,8 +367,8 @@ async def get_task_result(task_id: str):
 
     result = _analysis_cache[task_id]
     return {
-        "success": True,
-        "status": "completed",
+        "success": result["success"],
+        "status": "completed" if result["success"] else "failed",
         "result": result
     }
 

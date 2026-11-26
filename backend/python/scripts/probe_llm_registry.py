@@ -12,8 +12,9 @@
    2. 判「非空 content」不判 HTTP 200。200 + 空 content 长得像成功。
 
 用法: python -m scripts.probe_llm_registry
-退出码: 0 = 无差异; 1 = 有差异(供 cron 告警)
+退出码: 0 = 正常; 1 = 有问题; 2 = 没量到（含 A 账号缺少凭证）。
 """
+import argparse
 import asyncio
 import json
 import sys
@@ -77,16 +78,16 @@ def skip_reason(account: str, model: str) -> Optional[str]:
     if reason is not None:
         return reason
     _base, key = r._provider_config(account)
-    return None if key else "empty_key"
+    return None if key.strip() else "empty_key"
 
 
 async def _probe(client: httpx.AsyncClient, account: str, model: str,
                  slot: r.SLOT) -> Tuple[str, str]:
-    base, key = r._provider_config(account)
     # 2026-11-25 Steve 定 (B467): 到期的额度、不允许的型号、没配 key 的账号都不发, 单独记「跳过」, 不算坏。
     skip = skip_reason(account, model)
     if skip is not None:
         return "skipped", skip
+    base, key = r._provider_config(account)
     # 走跟生产完全相同的两步管线(normalize → apply_slot_params), 顺序也一致
     # (见 llm_router.call_chain 的 req_payload 构造) —— 今天 normalize 是纯
     # passthrough, 这里只是前瞻性对齐; 一旦它长出真正的逻辑, 探针不会因为
@@ -145,7 +146,7 @@ def _aggregate_verdicts(verdicts: List[Tuple[str, str]]) -> Tuple[str, str]:
     return "+".join(labels), "; ".join(details)
 
 
-async def _run() -> Dict[Tuple[str, str], Tuple[str, str]]:
+async def _run(pairs) -> Dict[Tuple[str, str], Tuple[str, str]]:
     sem = asyncio.Semaphore(8)
     results: Dict[Tuple[str, str], Tuple[str, str]] = {}
 
@@ -156,12 +157,14 @@ async def _run() -> Dict[Tuple[str, str], Tuple[str, str]]:
                             for s in _slots_for(pair)]
             results[pair] = _aggregate_verdicts(verdicts)
 
-        await asyncio.gather(*(one(p) for p in r._SAFE_MODELS))
+        await asyncio.gather(*(one(p) for p in pairs))
     return results
 
 
-def main() -> int:
-    results = asyncio.run(_run())
+def main(account: Optional[str] = None) -> int:
+    pairs = [pair for pair in r._SAFE_MODELS if account is None or pair[0] == account]
+    missing_a = account in (None, "aliyun_a_vl") and not r._provider_config("aliyun_a_vl")[1].strip()
+    results = asyncio.run(_run(pairs))
     today = r._today()
 
     # 「dead」只收「注册表说活、实测也应该活, 但探针失败」的条目 —— 真正的
@@ -191,11 +194,13 @@ def main() -> int:
     # 与「已过期, 待清理」那节表达的是同一件事却混进了"即将"的语气。
     soon = sorted(
         f"{a}/{m}  {r._expiry_of(a, m)}"
-        for (a, m) in r._SAFE_MODELS
+        for (a, m) in pairs
         if 0 < (r._expiry_of(a, m) - today).days <= 7
     )
 
     print(f"[probe] {today} 共探 {len(probed)} 个 (账号,模型)")
+    if missing_a:
+        print("[probe] instrument=missing-a-key: A 账号缺少凭证")
     print(f"\n⚠ 注册表说活、实测不可用 ({len(dead)}):")
     for line in dead:
         print(f"   {line}")
@@ -222,10 +227,12 @@ def main() -> int:
     # 不是需要立刻处理的现实漂移。soon/expired 仍然打印, 只是不占用
     # "需要立刻处理"的信号位。
     # 全部跳过 = 一条没探, 是「没量到」, 不能报成没问题。
-    if not probed:
+    if missing_a or not probed:
         return 2
     return 1 if dead else 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--account", choices=("aliyun_a_vl", "aliyun_c_vl"))
+    raise SystemExit(main(parser.parse_args().account))
