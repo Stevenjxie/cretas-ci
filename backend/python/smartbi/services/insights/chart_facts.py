@@ -151,14 +151,23 @@ def build_facts(ctx: ChartInsightContext) -> list[ChartFact]:
     leaders = tuple(label for label, value in present if value == high)
     low_name = next(label for label, value in present if value == low)
     complete = len(present) == len(points)
-    if len(present) > 1 and complete:
+    # B484: 来源未核实的图 (如良品率趋势) 中间常有「当天无报工」的空点; 原来有空点就只报一个「X为 99.50」,
+    # 看不出低点。空点不是数据, 只比图里有数的点: 最高/最低照说, 并点出明显低于平均的日子 (预警)。
+    comparable = complete or (not known and len(present) > 1)
+    if len(present) > 1 and comparable:
         add("tie" if len(leaders) > 1 else "highest", leaders, high)
     else:
         add("point", (leaders[0],), high)
 
     if not known:
-        if complete and high != low:
+        if comparable and high != low:
             add("lowest", (low_name,), low)
+            mean = sum(value for _, value in present) / len(present)
+            gap = abs(mean) * Decimal("0.05")
+            below = tuple(label for label, value in sorted(present, key=lambda item: item[1])
+                          if label != low_name and gap > 0 and mean - value >= gap)[:3]
+            if below:
+                add("below_average", below, mean, precision=2)
         return facts
 
     if time:
@@ -209,6 +218,7 @@ _SENTENCES = {
     "more_multiple": ("{a}比{b}多 {v} 倍", "{a} exceeded {b} by {v} times the value of {b}", "{a} supera {b} di {v} volte il valore di {b}"),
     "share": ("{a}占图内合计的 {v}", "{a} accounted for {v} of the chart total", "{a} rappresenta il {v} del totale del grafico"),
     "average_point_share": ("{a}占图中各平均值之和的 {v}", "{a} accounted for {v} of the sum of the displayed averages", "{a} rappresenta il {v} della somma delle medie mostrate"),
+    "below_average": ("{a}明显低于平均值 {v}", "{a} were clearly below the average of {v}", "{a} sono nettamente sotto la media di {v}"),
     "percentage_points": ("{a}比{b}高 {v}", "{a} was {v} above {b}", "{a} supera {b} di {v}"),
     "first_last": ("从首期{a}到末期{b}，{direction}", "From first period {a} to last period {b}, {direction}", "Dal primo periodo {a} all’ultimo {b}, {direction}"),
     "adjacent": ("{b}较图中上一期{a}，{direction}", "In {b} compared with the previous plotted period {a}, {direction}", "Nel periodo {b} rispetto al precedente nel grafico {a}, {direction}"),
@@ -239,7 +249,7 @@ def render_fact(fact: ChartFact, locale: str, *, prefix: bool = True) -> str:
             if display_unit == "pp" else "" if display_unit in {"", "multiple"}
             else "%" if display_unit == "%" else f" {display_unit}")
     names = fact.entities or fact.periods
-    a = ("、" if lang == 0 else ", ").join(names) if fact.relation == "tie" else names[0]
+    a = ("、" if lang == 0 else ", ").join(names) if fact.relation in {"tie", "below_average"} else names[0]
     b = names[1] if len(names) > 1 else ""
     relation = fact.relation.removesuffix("_difference").removesuffix("_percent")
     direction = _DIRECTIONS.get(fact.direction, ("", "", ""))[lang].format(v=number + unit)

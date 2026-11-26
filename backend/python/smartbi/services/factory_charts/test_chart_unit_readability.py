@@ -66,6 +66,21 @@ def test_factory_line_and_area_keep_original_values_and_units_with_missing_dates
         assert option['yAxis']['name'] == unit
 
 
+@pytest.mark.parametrize('kind', ['bar', 'bar_horizontal'])
+def test_b484_percent_bars_are_capped_at_100_but_unbounded_ratios_are_not(kind):
+    """B484: 「生产良品率（kg口径）」柱图 y 轴原来被自动推到 120。0-100 内的百分比图封顶 100;
+    出成率可超过 100 的图 (有点 > 100) 不能被截掉。"""
+    capped = _option(Series('production.quality@kg', '生产良品率（kg口径）', '生产', '%',
+                            [('A', 96.5), ('B', 100.0), ('C', 88.0)], 'factory', 'ratio', 1, 1), kind)
+    axis = capped['xAxis' if kind == 'bar_horizontal' else 'yAxis']
+    assert axis['max'] == 100 and axis['min'] == 0
+    over = _option(Series('production.yield@kg', '生产出成率（kg口径）', '生产', '%',
+                          [('A', 104.0), ('B', 98.0)], 'factory', 'ratio', 1, 1), kind)
+    assert 'max' not in over['xAxis' if kind == 'bar_horizontal' else 'yAxis']
+    quantity = _option(Series('production.products', '产品产量', '生产', 'kg', [('A', 90), ('B', 40)], 'factory'), kind)
+    assert 'max' not in quantity['xAxis' if kind == 'bar_horizontal' else 'yAxis']
+
+
 def test_short_category_axes_show_all_labels_and_wrap_long_batch_names():
     batch_ids = ['445ccb2d-1e66-48bd-8ff3-07e5d8d11f1b']
     option = {

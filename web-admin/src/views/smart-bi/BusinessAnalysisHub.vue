@@ -45,6 +45,7 @@ import ChartInsights from './components/analysis/ChartInsights.vue';
 import AnalysisChatPanel from './components/analysis/AnalysisChatPanel.vue';
 import { ChatDotRound, Close } from '@element-plus/icons-vue';
 import { vReveal } from '@/composables/useReveal';
+import { useChartAutoResize } from '@/composables/useChartAutoResize';
 import type { AnalysisChartContext } from './components/analysis/analysisBullets';
 import {
   factoryFinanceOverview,
@@ -63,6 +64,10 @@ import {
 
 const route = useRoute();
 const router = useRouter();
+
+// B484: 财务/趋势/KPI/工厂图表 各 tab 里的图常在隐藏态初始化 (宽 0)，tab 显示后统一补一次 resize。
+const hubRoot = ref<HTMLElement | null>(null);
+useChartAutoResize(hubRoot);
 
 const activeTab = ref<BusinessAnalysisTab>(resolveBusinessAnalysisTab(route.query));
 // KPI·指标 内层子 tab (kpi 看板 / 指标中心)。?sub= 同步, 默认 kpi。
@@ -166,7 +171,7 @@ async function focusChart(key: string) {
 </script>
 
 <template>
-  <div class="business-analysis-hub">
+  <div ref="hubRoot" class="business-analysis-hub">
     <div class="bah-layout">
       <div class="bah-main">
         <!-- 财务/销售/趋势/KPI 全历史概览卡 (Hub 独立请求, 与下方各 tab 内部

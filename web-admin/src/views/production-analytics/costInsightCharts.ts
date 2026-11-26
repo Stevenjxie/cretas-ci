@@ -118,7 +118,7 @@ export function yieldTrendInsightChart(
   return {
     chartType: 'line',
     title: i18n.global.t('common.bizHub.cost.yieldTrend'),
-    meta: { xDim: 'time', yMetric: 'pct', aggregation: 'avg', domain: 'factory', unit: '%', betterWhen: 'higher' },
+    meta: { xDim: 'time', yMetric: 'pct', aggregation: 'avg', domain: 'factory', unit: '%', betterWhen: 'higher', seriesMetric: i18n.global.t('common.bizHub.cost.yield') },
     config,
     previous: prevConfig ? { config: prevConfig } : null,
   };

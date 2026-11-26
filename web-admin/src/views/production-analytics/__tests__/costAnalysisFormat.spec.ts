@@ -14,6 +14,7 @@ import {
   unitCostLabel,
   yieldBasisText,
   COST_CATEGORY_COLORS,
+  hasCostReadings,
 } from '../costAnalysisFormat';
 
 describe('成本分析: 数字格式', () => {
@@ -157,3 +158,19 @@ describe('成本分析: 两张图同一套成本颜色 (LSM-COSTBI-B 第 6 项)'
     expect(new Set(colors).size).toBe(4);
   });
 });
+
+describe('hasCostReadings (B484: 报工没填成本时不画空堆叠图)', () => {
+  const row = (m: number | null, l: number | null, e: number | null = null, o: number | null = null) =>
+    ({ totalMaterialCost: m, totalLaborCost: l, totalEquipmentCost: e, totalOtherCost: o });
+  it('逐日行都有但成本全 null / 0 => 没有成本读数', () => {
+    expect(hasCostReadings([row(null, null), row(null, null)])).toBe(false);
+    expect(hasCostReadings([row(0, 0), row(0, null)])).toBe(false);
+    expect(hasCostReadings([])).toBe(false);
+    expect(hasCostReadings(null)).toBe(false);
+  });
+  it('阴性对照: 只要有一天一类成本 > 0 就有读数', () => {
+    expect(hasCostReadings([row(null, null), row(null, 12)])).toBe(true);
+    expect(hasCostReadings([row(0, 0, 0, 3.5)])).toBe(true);
+  });
+});
+

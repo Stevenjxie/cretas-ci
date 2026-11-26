@@ -45,7 +45,7 @@ describe('FactoryCostAnalysis 页面接线', () => {
   });
 
   it('产品条形图可切换排列方式，明细表每一列都能点表头排序', () => {
-    expect(page).toContain('<ChartSortControl v-if="hasProducts" v-model="productSortMode" />');
+    expect(page).toContain('<ChartSortControl v-if="hasProductBarData" v-model="productSortMode" />');
     expect(page).toContain('watch(productSortMode, () => renderProductBar())');
     const columns = page.match(/<el-table-column[^>]*>/g) ?? [];
     expect(columns.length).toBe(11);
@@ -65,5 +65,17 @@ describe('FactoryCostAnalysis 页面接线', () => {
     expect(page).toContain("orient: 'horizontal', left: 'center', bottom: 0");
     expect(page).toContain('v-if="isNarrow" class="fca-product-cards"');
     expect(page).toContain('yieldBasisText(s.yieldBatchCount, s.batchCount)');
+  });
+
+  it('B484: 没有成本读数时每日成本趋势、单位成本条形图走空状态，不画空坐标/灰条', () => {
+    // 图只在有读数时初始化; 容器 v-show 和空状态用同一个判据
+    expect(page).toContain("if (!costTrendRef.value || !hasCostTrendData.value || !canViewPrice.value) return;");
+    expect(page).toContain("if (!productBarRef.value || !hasProductBarData.value) return;");
+    expect(page).toContain('<div v-show="hasCostTrendData" ref="costTrendRef"');
+    expect(page).toContain('v-if="!hasCostTrendData && !loading"');
+    expect(page).toContain('<div v-show="hasProductBarData" ref="productBarRef"');
+    expect(page).toContain('v-if="!hasProductBarData && !loading"');
+    expect(page).toContain("tx('common.bizHub.cost.noCost')");
+    expect(page).toContain('hasProducts.value && !(canViewPrice.value && noCostReadings.value)');
   });
 });

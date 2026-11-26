@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { applyFactoryChartResponsive } from '@/utils/factory-chart-responsive';
-import { polishFactoryChartOption } from './factoryChartPolish';
+import { OTHER_BAR_FLAG, polishFactoryChartOption } from './factoryChartPolish';
 
 const props = withDefaults(defineProps<{
   option: Record<string, unknown>;
@@ -19,7 +19,7 @@ const viewportEl = ref<HTMLElement | null>(null);
 const chartError = ref('');
 const canvasHeight = ref(props.height);
 const canvasMinWidth = ref(0);
-type ChartInstance = { setOption: (option: Record<string, unknown>, opts?: Record<string, unknown>) => void; resize: () => void; dispose: () => void; on?: (event: string, handler: (params: { name?: string; seriesName?: string; dataIndex?: number }) => void) => void; off?: (event: string) => void };
+type ChartInstance = { setOption: (option: Record<string, unknown>, opts?: Record<string, unknown>) => void; resize: () => void; dispose: () => void; on?: (event: string, handler: (params: { name?: string; seriesName?: string; dataIndex?: number; data?: unknown }) => void) => void; off?: (event: string) => void };
 let instance: ChartInstance | null = null;
 let resizeObserver: ResizeObserver | null = null;
 let renderVersion = 0;
@@ -136,7 +136,8 @@ async function render() {
     instance.resize();
     instance.setOption(props.polish ? polishFactoryChartOption(responsive, viewportWidth) : responsive, { notMerge: true });
     instance.off?.('click');
-    instance.on?.('click', (params) => emit('click', params));
+    // 「其他 N 个产品」是合并出来的条, 没有单条来源明细: 不带点位, 让上层打开整图明细。
+    instance.on?.('click', (params) => emit('click', (params.data as Record<string, unknown> | undefined)?.[OTHER_BAR_FLAG] ? {} : params));
     if (version === renderVersion) emit('ready');
   } catch {
     if (version !== renderVersion) return;

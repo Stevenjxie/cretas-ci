@@ -38,6 +38,7 @@ import {
   fmtPercent,
   fillCalendarDays,
   fmtQty,
+  hasCostReadings,
   NARROW_MAX_WIDTH,
   PIE_LABEL_MIN_PERCENT,
   productChartLabels,
@@ -141,10 +142,14 @@ function productUnit(product: { productTypeId: string; unit?: string | null }): 
 const hasAnyCostRows = computed(() => (costData.value?.rows?.length ?? 0) > 0);
 const hasYieldTrend  = computed(() => (yieldData.value?.trend?.length ?? 0) >= 2);
 const hasProducts    = computed(() => (productData.value?.products?.length ?? 0) > 0);
+// B484: 有逐日行但成本全是 null (报工没填成本) 时, 不画只剩坐标轴/灰条的图, 和成本结构占比一样显示空状态。
+const hasCostTrendData = computed(() => hasCostReadings(costData.value?.rows));
 // B484: 所有产品都没有成本读数时 (报工没填成本), 明细表不再摆 6 列「—」, 收起并说明
 const noCostReadings = computed(() => hasProducts.value
   && (productData.value?.products ?? []).every(r => r.totalCost == null && r.costPerUnit == null));
 const showCostColumns = computed(() => canViewPrice.value && !noCostReadings.value);
+/** 单位成本条形图：有价格权限且全部产品都没成本读数时不画 (悬停全是「未填」)；无价格权限画良品率，不受影响。 */
+const hasProductBarData = computed(() => hasProducts.value && !(canViewPrice.value && noCostReadings.value));
 
 /** True if any of the 3 endpoints returned data */
 const hasAnyData = computed(() => hasAnyCostRows.value || hasYieldTrend.value || hasProducts.value);
@@ -243,7 +248,7 @@ function renderCostPie() {
 }
 
 function renderCostTrend() {
-  if (!costTrendRef.value || !hasAnyCostRows.value || !canViewPrice.value) return;
+  if (!costTrendRef.value || !hasCostTrendData.value || !canViewPrice.value) return;
   if (!costTrendChart || costTrendChart.isDisposed?.()) {
     costTrendChart = echarts.init(costTrendRef.value, 'cretas');
   }
@@ -315,7 +320,7 @@ function renderYieldTrend() {
 }
 
 function renderProductBar() {
-  if (!productBarRef.value || !hasProducts.value) return;
+  if (!productBarRef.value || !hasProductBarData.value) return;
   if (!productBarChart || productBarChart.isDisposed?.()) {
     productBarChart = echarts.init(productBarRef.value, 'cretas');
   }
@@ -397,11 +402,11 @@ const insightPerms = computed<UserPermissions>(() => ({ canViewFinance: canViewP
 const costPieInsight = computed(() =>
   canViewPrice.value ? costPieInsightChart(costData.value, prevCostData.value) : null);
 const costTrendInsight = computed(() =>
-  canViewPrice.value ? costTrendInsightChart(costData.value, prevCostData.value) : null);
+  canViewPrice.value && hasCostTrendData.value ? costTrendInsightChart(costData.value, prevCostData.value) : null);
 const yieldInsight = computed(() =>
   hasYieldTrend.value ? yieldTrendInsightChart(yieldData.value, prevYieldData.value) : null);
 const productInsight = computed(() => {
-  if (!hasProducts.value) return null;
+  if (!hasProductBarData.value) return null;
   const prev = prevProductData.value?.products ?? null;
   const prevLabels = prev ? labelsFor(prev) : [];
   const prevLabelOf = new Map((prev ?? []).map((p, i) => [p, prevLabels[i]]));
@@ -718,10 +723,10 @@ onBeforeUnmount(() => {
           <!-- 每日成本趋势堆叠柱 -->
           <div class="fca-chart-card fca-chart-half">
             <div class="fca-chart-title">每日成本趋势（堆叠）</div>
-            <div v-show="hasAnyCostRows" ref="costTrendRef" class="fca-chart-body" />
+            <div v-show="hasCostTrendData" ref="costTrendRef" class="fca-chart-body" />
             <el-empty
-              v-if="!hasAnyCostRows && !loading"
-              description="暂无成本数据"
+              v-if="!hasCostTrendData && !loading"
+              :description="tx('common.bizHub.cost.noCost')"
               :image-size="60"
               class="fca-chart-empty"
             />
@@ -783,12 +788,12 @@ onBeforeUnmount(() => {
               {{ canViewPrice ? '各产品单位成本 (Top 10)' : tx('common.bizHub.cost.topYield') }}
               <span v-if="canViewPrice" class="fca-chart-note">同单位的产品排在一起，盒和袋的单价不直接比大小</span>
             </span>
-            <ChartSortControl v-if="hasProducts" v-model="productSortMode" />
+            <ChartSortControl v-if="hasProductBarData" v-model="productSortMode" />
           </div>
-          <div v-show="hasProducts" ref="productBarRef" class="fca-chart-body fca-chart-body--bar" />
+          <div v-show="hasProductBarData" ref="productBarRef" class="fca-chart-body fca-chart-body--bar" />
           <el-empty
-            v-if="!hasProducts && !loading"
-            description="暂无产品成本对比数据"
+            v-if="!hasProductBarData && !loading"
+            :description="hasProducts ? tx('common.bizHub.cost.noCost') : '暂无产品成本对比数据'"
             :image-size="80"
             class="fca-chart-empty"
           />

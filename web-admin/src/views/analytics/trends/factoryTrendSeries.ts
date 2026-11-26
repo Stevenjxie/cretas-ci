@@ -24,7 +24,7 @@ export interface RawTrendPoint {
 export interface FactoryTrendSeries {
   dates: string[];
   production: Array<number | null>;
-  /** 合格率, 百分数 (0-100), 保留 1 位小数 */
+  /** 合格率, 百分数 (0-100), 保留 1 位小数; 后端已是百分数, 不再换算 */
   quality: Array<number | null>;
   cost: Array<number | null>;
   hasProduction: boolean;
@@ -66,7 +66,8 @@ export function buildFactoryTrendSeries(input: {
     const k = keyOf(p); if (!k) continue;
     dateSet.add(k);
     const r = positive(p.passRate ?? p.value);
-    qualMap.set(k, r === null ? null : Math.round(r * 1000) / 10);
+    // 后端 passRate 本来就是百分数 (94.42); 原来再 ×100 得到 9442, 图顶成一块、图下写「最高 9,955.00」。
+    qualMap.set(k, r === null ? null : Math.round(r * 10) / 10);
   }
   for (const p of input.costTrend ?? []) {
     const k = keyOf(p); if (!k) continue;

@@ -17,11 +17,11 @@ function bundle(rows: Array<ReturnType<typeof day>>) {
 
 describe('buildFactoryTrendSeries (B484 缺期不补零)', () => {
   const rows = [
-    day('2026-10-27', 100, 1, 0),
-    day('2026-10-28', 13906.24, 0.97, 0),
+    day('2026-10-27', 100, 100, 0),
+    day('2026-10-28', 13906.24, 97, 0),
     day('2026-10-29', 0, 0, 0), // 中间没有记录的日子
-    day('2026-10-30', 80, 0.95, 0),
-    day('2026-10-31', 90, 1, 0),
+    day('2026-10-30', 80, 94.42, 0),
+    day('2026-10-31', 90, 99.55, 0),
     day('2026-11-01', 0, 0, 0), // 之后每天后端都补 0
     day('2026-11-02', 0, 0, 0),
     day('2026-11-26', 0, 0, 0),
@@ -45,6 +45,9 @@ describe('buildFactoryTrendSeries (B484 缺期不补零)', () => {
   it('阴性对照: 有记录的日子照常有读数, 合格率换算成百分数', () => {
     expect(s.production[s.dates.indexOf('2026-10-28')]).toBe(13906.24);
     expect(s.quality[s.dates.indexOf('2026-10-28')]).toBe(97);
+    // 回归: 后端 passRate 已是百分数, 不能再乘 100 (原来 94.42 变 9442, 最高 9,955)
+    expect(s.quality[s.dates.indexOf('2026-10-30')]).toBe(94.4);
+    expect(Math.max(...s.quality.filter((v): v is number => v !== null))).toBeLessThanOrEqual(100);
     expect(s.hasProduction).toBe(true);
     expect(s.hasQuality).toBe(true);
   });

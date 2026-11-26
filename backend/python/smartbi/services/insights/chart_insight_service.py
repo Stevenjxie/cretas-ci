@@ -1126,6 +1126,11 @@ class ChartInsightService:
             by_relation = {fact.relation: fact for fact in facts}
             extra = next((by_relation[relation] for relation in preferred if relation in by_relation), None)
             selections = [(facts[0], "")] + ([(extra, "")] if extra else [])
+            if resolved_ctx.source_class == "unknown":
+                # B484: 来源未核实的图没有首末比较, 结论放前面的是低点 + 明显偏低的日子, 最高值放最后。
+                low_facts = [by_relation[r] for r in ("lowest", "below_average") if r in by_relation]
+                if low_facts:
+                    selections = [(f, "") for f in low_facts] + [(facts[0], "")]
 
         finding = render_selection(selections, resolved_ctx.locale)
         if not finding:

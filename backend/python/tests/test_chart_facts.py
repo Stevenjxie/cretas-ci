@@ -153,3 +153,35 @@ def test_b484_unverified_chart_names_the_metric_and_unit_not_generic_placeholder
     lines = [render_fact(f, "zh-CN") for f in build_facts(named)]
     assert lines and all(line.startswith("日产量（kg）") for line in lines), lines
     assert not any(line.startswith("指标") for line in lines)
+
+
+def _yield_chart(**options):
+    """良品率日度曲线: 中间有「当天无报工」的空点, 10-07 约 86%、10-30 约 90% 明显偏低。"""
+    labels = ["10-01", "10-02", "10-03", "10-07", "10-08", "10-09", "10-30", "10-31"]
+    values = [99.0, 99.5, None, 86.0, 99.2, 99.4, 90.0, 99.5]
+    return replace(
+        ChartInsightContext("LINE", "time", "pct", "avg", "factory", "", "finance_visible", "F006",
+                            values, labels, series_unit="", series_metric="良品率（%）", source_class="unknown"),
+        **options,
+    )
+
+
+def test_b484_unverified_gappy_series_names_lowest_day_and_below_average_days():
+    """B484 回归: 有空点时原来只剩「10-31为 99.50」, 低点 10-07/10-30 一个都没点出。"""
+    facts = {fact.relation: fact for fact in build_facts(_yield_chart())}
+    assert facts["lowest"].entities == ("10-07",) and facts["lowest"].value == Decimal("86.0")
+    assert facts["below_average"].entities == ("10-30",)
+    assert "point" not in facts
+    lines = [render_fact(f, "zh-CN") for f in (facts["lowest"], facts["below_average"])]
+    assert lines[0].startswith("良品率（%） · 10-07最低") and "10-30明显低于平均值" in lines[1]
+
+
+def test_b484_flat_gappy_series_has_no_false_below_average_alarm():
+    flat = _yield_chart(series_values=[99.0, 99.5, None, 99.2, 99.3, 99.4, 99.1, 99.5])
+    relations = {fact.relation for fact in build_facts(flat)}
+    assert "lowest" in relations and "below_average" not in relations
+
+
+def test_b484_below_average_renders_in_all_locales():
+    fact = next(f for f in build_facts(_yield_chart()) if f.relation == "below_average")
+    assert "clearly below" in render_fact(fact, "en-US") and "sotto la media" in render_fact(fact, "it-IT")

@@ -103,6 +103,16 @@ export function costCoverageText(costedBatchCount: number | undefined, batchCoun
   return `${costedBatchCount}/${batchCount} 批有成本`;
 }
 
+/**
+ * 有没有任何一天、任何一类成本是真填了的（>0）。
+ * 报工没填成本时后端仍返回逐日行 (成本全 null)：不能因为「有行」就画只剩坐标轴的空堆叠图。
+ */
+export function hasCostReadings(rows: ReadonlyArray<Partial<Record<
+  'totalMaterialCost' | 'totalLaborCost' | 'totalEquipmentCost' | 'totalOtherCost', number | null>>> | null | undefined): boolean {
+  return (rows ?? []).some(r => [r.totalMaterialCost, r.totalLaborCost, r.totalEquipmentCost, r.totalOtherCost]
+    .some(v => typeof v === 'number' && v > 0));
+}
+
 /** 成本类别配色：环形图与每日堆叠柱共用一份，同一类成本在两张图里同一个颜色。 */
 export const COST_CATEGORY_COLORS = {
   材料: '#1b65a8',

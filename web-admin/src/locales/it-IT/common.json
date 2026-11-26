@@ -1712,5 +1712,7 @@
   "common.factoryChart.scopeHint": "Scegli il periodo, poi consulta l'analisi per domanda qui sotto.",
   "common.factoryChart.export": "Esporta",
   "common.factoryChart.unavailableHint": "Altri {count} grafici non si possono ancora disegnare perché mancano dati. Apri per vedere cosa manca.",
-  "common.factoryChart.unavailableHide": "Nascondi dettagli"
+  "common.factoryChart.unavailableHide": "Nascondi dettagli",
+  "common.dashboard.analysis.sales.emptyNoDataDesc": "Né il sistema gestionale né i dati caricati contengono vendite per questo periodo.",
+  "common.factoryChart.otherProducts": "Altri {count} prodotti"
 }

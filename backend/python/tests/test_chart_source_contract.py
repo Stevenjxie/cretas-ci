@@ -163,6 +163,23 @@ async def test_blacklake_query_replays_source_for_actor_without_price(chart_endp
     provider.assert_not_awaited()
 
 
+async def test_b484_unverified_yield_trend_rules_path_leads_with_low_days(chart_endpoint):
+    """B484: 良品率趋势 (来源未核实, 有「当天无报工」空点) 的图下文字: 指标名是「良品率」不是「指标」,
+    先说最低日和明显偏低的日期, 不再只剩「10-31为 99.50」。"""
+    client, *_ = chart_endpoint
+    labels = ["10-01", "10-02", "10-03", "10-07", "10-08", "10-09", "10-30", "10-31"]
+    values = [99.0, 99.5, None, 86.0, 99.2, 99.4, 90.0, 99.5]
+    request = payload(dataset_id=None, rules_only=True, chart_type="LINE", x_dim="time", y_metric="other",
+                      aggregation="unknown", data_pattern="source-required", series_values=values,
+                      series_labels=labels, series_metric="良品率（%）")
+    request.pop("data_version")
+    answer = await client.post(PATH, json=request, headers=headers())
+    finding = answer.json()["data"]["finding"]
+    assert finding.startswith("良品率（%） · 10-07最低"), finding
+    assert "10-30明显低于平均值" in finding and "指标" not in finding
+    assert finding.index("最低") < finding.index("明显低于") < finding.index("最高")
+
+
 @pytest.mark.parametrize("result", [None, {"selections": []}, chart_insight_service._IncompleteChartAnswer(), RuntimeError("78123")])
 async def test_failed_model_is_temporarily_cached_without_exposing_token(chart_endpoint, monkeypatch, result):
     client, _, provider, budget, _ = chart_endpoint

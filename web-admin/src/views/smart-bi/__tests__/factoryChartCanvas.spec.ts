@@ -143,3 +143,20 @@ it('applies the readability polish only when asked to', async () => {
   expect(h.setOption.mock.lastCall?.[0].series[0].smooth).toBe(false);
   polished.unmount();
 });
+
+it('点「其他 N 个产品」合并条不带点位 (它没有单条来源明细), 点普通条照常带点位', async () => {
+  let handler: ((params: Record<string, unknown>) => void) | undefined;
+  Object.assign(h, { on: (_: string, fn: typeof handler) => { handler = fn; }, off: vi.fn() });
+  const wrapper = mount(FactoryChartCanvas, { props: { option: { series: [{ type: 'bar', data: [1] }] } } });
+  try {
+    await flushPromises();
+    handler?.({ name: '产品1', dataIndex: 0, data: 5 });
+    handler?.({ name: '其他 21 个产品', dataIndex: 10, data: { value: 9, factoryOther: true } });
+    expect(wrapper.emitted('click')).toEqual([[{ name: '产品1', dataIndex: 0, data: 5 }], [{}]]);
+  } finally {
+    wrapper.unmount();
+    delete (h as Record<string, unknown>).on;
+    delete (h as Record<string, unknown>).off;
+  }
+});
+

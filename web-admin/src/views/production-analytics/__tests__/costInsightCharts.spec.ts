@@ -3,7 +3,7 @@
  * 取代 #1831 的「成本页禁止 ChartInsight」——禁止的是模板话，不是分析本身。
  */
 import { describe, expect, it } from 'vitest';
-import { buildChartInsight, type UserPermissions } from '@/views/smart-bi/components/chartInsight';
+import { buildChartInsight, chartFactRequest, type UserPermissions } from '@/views/smart-bi/components/chartInsight';
 import type { CostStructureData, ProductCostItem, YieldTrendData } from '@/api/smartbi/factoryGold';
 import {
   costPieInsightChart,
@@ -136,6 +136,14 @@ describe('出成率趋势（日度）', () => {
     expect(r.finding).toBe('3个日期都在100.0%左右，最高最低相差不到0.5个百分点（1个日期无数据，未计入）。');
     expect(r.finding).not.toContain('最低，');
     expect(r.suggestion).not.toContain('拉低');
+  });
+
+  it('B484: 发给图下分析服务的指标名是「良品率（%）」，不是占位的「指标」', () => {
+    const chart = yieldTrendInsightChart(trend([
+      ['2026-11-10', 96], ['2026-11-11', 95], ['2026-11-12', 88], ['2026-11-13', 97],
+    ]), null)!;
+    const request = chartFactRequest(chart, finance, 'F006');
+    expect(request?.series_metric).toBe('良品率（%）');
   });
 
   it('有上期 → 平均与上期比（个百分点）', () => {

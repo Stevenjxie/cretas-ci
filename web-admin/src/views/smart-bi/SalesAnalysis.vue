@@ -1249,7 +1249,12 @@ onUnmounted(() => {
       </el-col>
       <!-- 无数据时的占位 -->
       <el-col v-if="kpiCards.length === 0 && !kpiLoading && !amountsHidden" :span="24">
-        <SmartBIEmptyState type="no-data" :show-action="false" />
+        <SmartBIEmptyState
+          type="no-data"
+          :show-action="false"
+          :title="t('common.dashboard.analysis.sales.emptyTitle')"
+          :description="t('common.dashboard.analysis.sales.emptyNoDataDesc')"
+        />
       </el-col>
     </el-row>
 
@@ -1302,7 +1307,12 @@ onUnmounted(() => {
             </el-table>
           </template>
           <div v-else-if="!rankingLoading" class="empty-ranking">
-            <SmartBIEmptyState type="no-data" :show-action="false" />
+            <SmartBIEmptyState
+          type="no-data"
+          :show-action="false"
+          :title="t('common.dashboard.analysis.sales.emptyTitle')"
+          :description="t('common.dashboard.analysis.sales.emptyNoDataDesc')"
+        />
           </div>
         </el-card>
       </el-col>
