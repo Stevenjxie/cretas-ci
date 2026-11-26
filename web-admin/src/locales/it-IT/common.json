@@ -1746,6 +1746,7 @@
   "common.bizHub.kpi.cycle": "Ciclo medio di produzione",
   "common.bizHub.kpi.noYield": "Nel periodo selezionato non ci sono lotti con un tasso di prodotto conforme calcolabile",
   "common.bizHub.kpi.yieldPeriod": "Periodo di calcolo del tasso di prodotto conforme",
+  "common.bizHub.kpi.yieldByUnit": "Resa (per {unit})",
   "common.bizHub.kpi.yieldTarget": "Obiettivo: {rate}%",
   "common.bizHub.kpi.yieldError": "Impossibile caricare il tasso di prodotto conforme. Aggiorna per riprovare.",
   "common.bizHub.kpi.invalidYieldPeriod": "Seleziona un periodo valido all’interno dello stesso anno",

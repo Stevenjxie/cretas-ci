@@ -1746,6 +1746,7 @@
   "common.bizHub.kpi.cycle": "Average production cycle",
   "common.bizHub.kpi.noYield": "No production batches with a calculable good-product rate in this period",
   "common.bizHub.kpi.yieldPeriod": "Good-product rate period",
+  "common.bizHub.kpi.yieldByUnit": "Yield (by {unit})",
   "common.bizHub.kpi.yieldTarget": "Target: {rate}%",
   "common.bizHub.kpi.yieldError": "Could not load the good-product rate. Refresh to try again.",
   "common.bizHub.kpi.invalidYieldPeriod": "Select a valid period within one calendar year",

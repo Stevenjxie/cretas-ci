@@ -1746,6 +1746,7 @@
   "common.bizHub.kpi.cycle": "平均生产周期",
   "common.bizHub.kpi.noYield": "所选期间暂无可计算良品率的生产批次",
   "common.bizHub.kpi.yieldPeriod": "良品率统计期间",
+  "common.bizHub.kpi.yieldByUnit": "良品率（按 {unit} 计）",
   "common.bizHub.kpi.yieldTarget": "目标：{rate}%",
   "common.bizHub.kpi.yieldError": "良品率加载失败，请刷新重试",
   "common.bizHub.kpi.invalidYieldPeriod": "请选择同一年内有效的统计期间",

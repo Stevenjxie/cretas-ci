@@ -9,7 +9,7 @@ import { defaultFactoryChartPeriod } from '../../factoryChartState'
 import { periodSelectionToRequest } from '../../financialDashboardState'
 import { fmtCycleMinutes } from './factoryOverviewBullets'
 import { i18n } from '@/i18n'
-const tx = (key: string): string => i18n.global.t(key)
+const tx = (key: string, values: Record<string, string> = {}): string => i18n.global.t(key, values)
 
 interface KpiMetricsResponse {
   oee?: number | null; outputCompletionRate?: number | null; avgCycleTime?: number | null; throughput?: number | null
@@ -105,7 +105,7 @@ onBeforeUnmount(() => { ++yieldRequest })
           <div v-for="reading in yieldRates" :key="reading.unit" class="yield-reading">
             <el-progress :percentage="reading.rate" :show-text="false" :status="progressStatus(reading.rate, targets.yield)" />
             <div class="kpi-meta">
-              <span>{{ reading.unit }} · {{ Number(reading.rate.toFixed(2)) }}%</span>
+              <span>{{ tx('common.bizHub.kpi.yieldByUnit', { unit: reading.unit }) }} {{ Number(reading.rate.toFixed(2)) }}%</span>
               <span class="target">{{ i18n.global.t('common.bizHub.kpi.yieldTarget', { rate: targets.yield }) }}</span>
             </div>
           </div>
