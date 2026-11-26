@@ -13,7 +13,8 @@ The restore operator must supply, separately and privately:
 - one sidecar JSON per archive with format
   `cretas-factory-schema-baseline/1`, archive SHA-256, schema fingerprint,
   migration fingerprint, and the source PostgreSQL major version;
-- two owned, empty target databases and an explicit target system identifier;
+- two owned target databases and an explicit target system identifier, with
+  empty databases for ordinary packages;
 - an ownership receipt from `create-owned-factory-restore-pg.py`. This helper
   only initializes a previously nonexistent directory. The receipt binds the
   PGDATA nonce, system identifier, loopback port, database role, postmaster PID,
@@ -56,9 +57,30 @@ may the operator repeat with `--apply`:
 The two databases are separate transactions. The package records
 `crossDatabaseAtomic=false`; a successful restore in one database never claims
 the other database succeeded. A missing or mismatched baseline, unknown type,
-external FK dependency, unsupported sensitive CHECK/unique shape, or target
+unresolved external FK dependency, unsupported sensitive CHECK/unique shape, or target
 system mismatch is a hard refusal. Constraints are never disabled and missing
 rows from another tenant are never copied to satisfy an FK.
+
+Tenant backups with missing external parent rows record
+`MISSING_FOREIGN_KEY_DEPENDENCIES` in the database manifest and list those FKs
+as `DEPENDENCY_ROWS_NOT_INCLUDED` in the schema metadata. For a database with
+such dependencies, install the same protected archive's pre-data section in
+the isolated target and seed its approved shared catalog. The CLI supports
+`factory_templates.id` in CRETAS and `external_benchmark_source.source_code`
+in SmartBI. Leave other target tables empty and post-data for the CLI.
+Use client tools with `pg_dump` and a `pg_restore` that supports
+`--restrict-key`. Supply `--ownership-receipt` for shared dependency
+preflight even when omitting `--apply`.
+
+The preflight derives keys from packaged child rows and checks both owned
+destinations before any writes. It compares the target pre-data schema to the
+protected archive. Apply holds table locks from the key check through commit.
+The receipt lists checked and missing keys by table. Missing keys refuse the
+restore without changing either target. Import and post-data run in one
+transaction per preseeded database. Verification checks that shared catalog
+row content and sequence state match their preflight values.
+Manual factory exports still refuse packages with referenced parent rows
+outside the package.
 
 An external FK whose selected tenant rows all contain NULL is a schema-only
 dependency, not missing reference data. The producer proves the zero count in
@@ -99,8 +121,11 @@ failure the CLI closes its own connections and attempts plain `DROP DATABASE`
 only for its registered, initially empty, identity-verified targets. It never
 uses FORCE or terminates other sessions. `--receipt` records each database's
 last stage, cleanup proof, and `partialTargetRequiresDestroy`; a blocked cleanup
-remains a failure requiring the owner. A previously verified first database is
-also destroyed if the second restore fails.
+remains a failure requiring the owner. An initially empty first database is
+also destroyed if the second restore fails. A preseeded target is preserved.
+Its uncommitted restore rolls back. If a later commit fails after an earlier
+commit succeeds, the receipt identifies the committed target and any
+unconfirmed commit for owner review.
 
 `restore-factory-export-v2-local-fixture.py` now contains focused negative and
 typed readback tests, using randomized targets only after the ownership gate.

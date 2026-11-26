@@ -366,6 +366,17 @@ public class FactoryDataService {
      */
     public void writeExport(long requestId, AuthenticatedActor actor, String factoryId, AttachmentMode mode,
                             Set<Format> formats, OutputStream rawOut) throws IOException {
+        writeExport(requestId, actor, factoryId, mode, formats, rawOut, false);
+    }
+
+    /** Returns true when the backup has dependencies that require separate recovery. */
+    public boolean writeBackupExport(long requestId, AuthenticatedActor actor, String factoryId, AttachmentMode mode,
+                                     OutputStream rawOut) throws IOException {
+        return writeExport(requestId, actor, factoryId, mode, EnumSet.of(Format.JSON), rawOut, true);
+    }
+
+    private boolean writeExport(long requestId, AuthenticatedActor actor, String factoryId, AttachmentMode mode,
+                                Set<Format> formats, OutputStream rawOut, boolean recordMissingDependencies) throws IOException {
         requireOperator(actor);
         if (formats == null || formats.isEmpty()) throw new BusinessException(400, "至少选择一种导出格式 (CSV / XLSX / JSON)");
         FactoryDataRequestLedger.Row started = ledger.find(requestId).orElse(null);
@@ -399,7 +410,7 @@ public class FactoryDataService {
                 var smartbiQueries = preflightQueries(smartbi, Database.SMARTBI, failures);
                 var smartbiScope = FactoryDataScopeResolver.resolveVisible(smartbiQueries, Database.SMARTBI, schema, factoryId);
                 rejectForeignHits(smartbiQueries, smartbiScope);
-                var smartbiMetadata = captureExportMetadata(smartbiQueries, smartbiScope, factoryId);
+                var smartbiMetadata = captureExportMetadata(smartbiQueries, smartbiScope, factoryId, recordMissingDependencies);
                 // Both preflights finish before the first ZIP entry. SMARTBI only
                 // receives heartbeat queries while CRETAS owns the writer.
                 var cretasManifest = withSnapshotHeartbeat(smartbi, failures, () ->
@@ -407,7 +418,8 @@ public class FactoryDataService {
                             var cretasQueries = preflightQueries(cretas, Database.CRETAS, failures);
                             var cretasScope = FactoryDataScopeResolver.resolveVisible(cretasQueries, Database.CRETAS, schema, factoryId);
                             rejectForeignHits(cretasQueries, cretasScope);
-                            var cretasMetadata = captureExportMetadata(cretasQueries, cretasScope, factoryId);
+                            var cretasMetadata = captureExportMetadata(cretasQueries, cretasScope, factoryId,
+                                    recordMissingDependencies);
                             return exportDatabase(cretas, cretasScope, factoryId, fmt, writer, cretasMetadata, failures);
                         }));
                 return List.of(cretasManifest,
@@ -427,6 +439,7 @@ public class FactoryDataService {
                 Map<String, Object> d = new LinkedHashMap<>();
                 d.put("database", m.get("database"));
                 d.put("rows", m.get("rows"));
+                d.put("restoreStatus", m.get("restoreStatus"));
                 Map<String, Object> tables = new LinkedHashMap<>();
                 for (Object t : (List<?>) m.get("tables")) {
                     Map<?, ?> tm = (Map<?, ?>) t;
@@ -438,6 +451,8 @@ public class FactoryDataService {
             summary.put("attachments", manifest.get("attachments"));
             ledger.finish(requestId, FactoryDataRequestLedger.Status.SUCCEEDED, toJson(summary),
                     HexFormat.of().formatHex(whole.digest()), counted.count, null);
+            return dbManifests.stream().anyMatch(database ->
+                    FactoryDataSchemaMetadata.MISSING_DEPENDENCIES.equals(database.get("restoreStatus")));
         } catch (IOException | RuntimeException | Error e) {
             failures.record(e);
             Throwable first = failures.first();
@@ -448,6 +463,7 @@ public class FactoryDataService {
             }
             log.error("factory-data export failed requestId={} factoryId={}", requestId, factoryId, first);
             failures.throwIfFailed();
+            throw e;
         }
     }
 
@@ -474,9 +490,10 @@ public class FactoryDataService {
 
     private FactoryDataSchemaMetadata.Snapshot captureExportMetadata(FactoryDataPreflightQueries queries,
                                                                      FactoryDataScope scope,
-                                                                     String factoryId) throws SQLException {
+                                                                     String factoryId,
+                                                                     boolean recordMissingDependencies) throws SQLException {
         return FactoryDataSchemaMetadata.capture(queries, scope.database(), schema,
-                new ArrayList<>(scope.tables().values()), factoryId);
+                new ArrayList<>(scope.tables().values()), factoryId, recordMissingDependencies);
     }
 
     private <T> T withSnapshotHeartbeat(Connection waiting, FactoryDataExportFailures failures, Supplier<T> work) {
@@ -600,9 +617,10 @@ public class FactoryDataService {
         m.put("tables", tables);
         m.put("notExported", notExported);
         m.put("foreignHitCount", scope.foreignHits().size());
+        m.put("restoreStatus", sourceMetadata.schema().get("restoreStatus"));
         Map<String, Object> ordered = new LinkedHashMap<>();
         for (String k : List.of("database", "rows", "tables", "xlsx", "sourceSchema",
-                "migrationMetadata", "notExported", "foreignHitCount")) {
+                "migrationMetadata", "notExported", "foreignHitCount", "restoreStatus")) {
             if (m.containsKey(k)) ordered.put(k, m.get(k));
         }
         return ordered;

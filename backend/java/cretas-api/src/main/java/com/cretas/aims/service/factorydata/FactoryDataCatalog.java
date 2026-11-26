@@ -179,16 +179,19 @@ public final class FactoryDataCatalog {
     }
 
     public static boolean shouldRedactColumn(String table, String column, int jdbcType, Integer numericScale) {
-        if (isCredentialColumn(column)) return true;
         if (column == null) return false;
         String normalized = column.trim().toLowerCase(Locale.ROOT);
-        if (!TOKEN_LIKE_COLUMN.matcher(normalized).find()) return false;
         String tableName = table == null ? "" : table.trim().toLowerCase(Locale.ROOT);
+        if ("external_benchmark_source".equals(tableName) && "requires_api_key".equals(normalized)
+                && (jdbcType == Types.BOOLEAN || jdbcType == Types.BIT)) return false;
+        if (isCredentialColumn(column)) return true;
+        if (!TOKEN_LIKE_COLUMN.matcher(normalized).find()) return false;
         if ("scheduler_run_results".equals(tableName) && "token_usage_state".equals(normalized)
                 && jdbcType == Types.VARCHAR) return false;
         if ("pos_connections".equals(tableName) && "token_expires_at".equals(normalized)
                 && (jdbcType == Types.TIMESTAMP || jdbcType == Types.TIMESTAMP_WITH_TIMEZONE)) return false;
-        if ("ai_purchase_task_grants".equals(tableName) && "preview_token_id".equals(normalized)
+        if (Set.of("ai_purchase_task_grants", "digital_crew_work_items").contains(tableName)
+                && "preview_token_id".equals(normalized)
                 && (jdbcType == Types.BIGINT || jdbcType == Types.INTEGER)) return false;
         Set<String> numericColumns = table == null ? Set.of() : NUMERIC_TOKEN_COLUMNS.getOrDefault(tableName, Set.of());
         if (!numericColumns.contains(normalized)) return true;

@@ -58,7 +58,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 class FactoryDataPackageRestorePostgresContractTest {
     private record CliRun(int exitCode, JsonNode receipt, String output) {}
     private enum CliScenario { COPY_REFERENCE, FORGED_PROOF, LEGACY_INTERNAL_FK, LEGACY_NO_FK,
-        TAMPERED_LEGACY_DESCRIPTOR, DISGUISED_CURRENT_DESCRIPTOR }
+        TAMPERED_LEGACY_DESCRIPTOR, DISGUISED_CURRENT_DESCRIPTOR, SHARED_PRESENT, SHARED_MISSING, PACKAGED_PARENT }
     // Reviewed origin/main before this PR introduced per-FK referencedSchema.
     private static final String LEGACY_MAIN = "a585126e8de2404e307c3d68582b631b854a1daf";
     private record DatabaseIdentity(String name, long oid) {}
@@ -1023,6 +1023,44 @@ class FactoryDataPackageRestorePostgresContractTest {
         verifyProtectedCli(CliScenario.DISGUISED_CURRENT_DESCRIPTOR);
     }
 
+    @Test
+    void sharedParentsPresentAllowRestoreWithVerifiedCounts() throws Exception {
+        verifyProtectedCli(CliScenario.SHARED_PRESENT);
+    }
+
+    @Test
+    void missingSharedParentRefusesBeforeEitherTargetIsWritten() throws Exception {
+        verifyProtectedCli(CliScenario.SHARED_MISSING);
+    }
+
+    @Test
+    void packagedParentRestoresIntoEmptyTarget() throws Exception {
+        verifyProtectedCli(CliScenario.PACKAGED_PARENT);
+    }
+
+    @Test
+    void exportAndRestoreShareTheSameParentKeyAllowlist() throws Exception {
+        assumeTrue("true".equalsIgnoreCase(System.getenv("CRETAS_WORKFLOW_CLI_VERIFY")));
+        String python = System.getenv().getOrDefault("CRETAS_WORKFLOW_PYTHON", "python");
+        Path defaultScript = Path.of("..", "..", "..", "scripts", "backup", "restore-factory-export-v2.py");
+        String script = System.getenv().getOrDefault("CRETAS_WORKFLOW_RESTORE_SCRIPT", defaultScript.toString());
+        Process process = new ProcessBuilder(python, "-c", """
+                import json, runpy, sys
+                registry = runpy.run_path(sys.argv[1])['SHARED_PARENT_KEYS']
+                print(json.dumps([(db, table, column, dtype) for db, keys in registry.items()
+                                  for (table, column), dtype in keys.items()]))
+                """, script).redirectErrorStream(true).start();
+        String output;
+        try (InputStream in = process.getInputStream()) {
+            output = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+        assertThat(process.waitFor()).as(output).isZero();
+        List<JsonNode> javaKeys = FactoryDataSchemaMetadata.SHARED_PARENT_KEYS.stream()
+                .map(key -> json.<JsonNode>valueToTree(List.of(key.database().name(), key.table(), key.column(), key.dataType())))
+                .toList();
+        assertThat(json.readTree(output)).containsExactlyInAnyOrderElementsOf(javaKeys);
+    }
+
     private void verifyProtectedCli(CliScenario scenario) throws Exception {
         assumeTrue("true".equalsIgnoreCase(System.getenv("CRETAS_WORKFLOW_CLI_VERIFY")));
         String pgBin = System.getenv("CRETAS_WORKFLOW_PG_BIN");
@@ -1046,6 +1084,28 @@ class FactoryDataPackageRestorePostgresContractTest {
                 || scenario == CliScenario.TAMPERED_LEGACY_DESCRIPTOR;
         boolean descriptorTampering = scenario == CliScenario.TAMPERED_LEGACY_DESCRIPTOR
                 || scenario == CliScenario.DISGUISED_CURRENT_DESCRIPTOR;
+        boolean shared = scenario == CliScenario.SHARED_PRESENT || scenario == CliScenario.SHARED_MISSING;
+        if (shared || scenario == CliScenario.PACKAGED_PARENT) {
+            exec(source, "SET search_path=" + q(sourceSchema) + "; "
+                    + "UPDATE factory_configurations SET template_id=1 WHERE id=101");
+        }
+        if (shared) {
+            exec(source, "SET search_path=" + q(sourceSchema) + "; "
+                    + "CREATE SEQUENCE factory_templates_id_seq OWNED BY factory_templates.id;"
+                    + "ALTER TABLE factory_templates ALTER COLUMN id SET DEFAULT nextval('factory_templates_id_seq');"
+                    + "SELECT setval('factory_templates_id_seq',101,true); SELECT setval('users_id_seq',500,true)");
+            exec(smartbiSource, "SET search_path=" + q(sourceSchema) + "; "
+                    + "CREATE TABLE external_benchmark_source(source_code varchar(80) PRIMARY KEY);"
+                    + "INSERT INTO external_benchmark_source VALUES ('seed-one'), ('seed-two');"
+                    + "CREATE TABLE external_benchmark_observation(id bigint PRIMARY KEY, factory_id varchar(64),"
+                    + " source_code varchar(80) REFERENCES external_benchmark_source(source_code));"
+                    + "INSERT INTO external_benchmark_observation VALUES "
+                    + "(1,'" + FACTORY + "','seed-one'),(2,'" + FACTORY + "','seed-two')");
+        }
+        if (scenario == CliScenario.PACKAGED_PARENT) {
+            exec(source, "SET search_path=" + q(sourceSchema) + "; ALTER TABLE factory_templates ADD COLUMN factory_id varchar(64);"
+                    + "UPDATE factory_templates SET factory_id=CASE id WHEN 1 THEN '" + FACTORY + "' ELSE 'FB_RESTORE' END");
+        }
         if (scenario == CliScenario.COPY_REFERENCE) addCopyForeignKey();
         if (legacy || descriptorTampering) prepareLegacySources(scenario == CliScenario.LEGACY_NO_FK);
         int postgresMajor = serverMajor(source);
@@ -1062,7 +1122,7 @@ class FactoryDataPackageRestorePostgresContractTest {
         String mismatchSmartbiTarget = "restore_java_smartbi_bad_" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
         try {
             if (legacy) exportUsingLegacyMain(repo, work, packagePath);
-            else Files.write(packagePath, exportPackage(source, smartbiSource, sourceSchema));
+            else Files.write(packagePath, exportPackage(source, smartbiSource, sourceSchema, shared));
             dump(pgBin, host, port, pgUser, "postgres", cretasDump);
             dump(pgBin, host, port, pgUser, smartbiDb, smartbiDump);
             Map<String, byte[]> packageFiles = unzip(Files.readAllBytes(packagePath));
@@ -1092,6 +1152,17 @@ class FactoryDataPackageRestorePostgresContractTest {
             }
             exec(source, "CREATE DATABASE " + q(cretasTarget) + "; CREATE DATABASE " + q(smartbiTarget));
             Map<String, DatabaseIdentity> happyDatabaseIds = databaseOids(source, Map.of("CRETAS", cretasTarget, "SMARTBI", smartbiTarget));
+            var targetMain = dataSource(jdbc.replaceAll("/[^/?]+(\\?|$)", "/" + cretasTarget + "$1"));
+            var targetSmartbi = dataSource(jdbc.replaceAll("/[^/?]+(\\?|$)", "/" + smartbiTarget + "$1"));
+            if (shared) {
+                provisionPreData(pgBin, host, port, pgUser, cretasTarget, cretasDump);
+                provisionPreData(pgBin, host, port, pgUser, smartbiTarget, smartbiDump);
+                exec(targetMain, "INSERT INTO " + q(sourceSchema) + ".factory_templates VALUES "
+                        + "(1,'target-template','{}'),(777,'unrelated-shared-template','{}'); "
+                        + "SELECT setval('" + sourceSchema + ".factory_templates_id_seq',800,true)");
+                exec(targetSmartbi, "INSERT INTO " + q(sourceSchema) + ".external_benchmark_source VALUES ('seed-one')"
+                        + (scenario == CliScenario.SHARED_PRESENT ? ",('seed-two')" : ""));
+            }
             if (scenario == CliScenario.FORGED_PROOF) {
                 long before = targetSessions(cretasTarget, smartbiTarget);
                 Path forgedPackage = work.resolve("forged-export.zip");
@@ -1111,9 +1182,61 @@ class FactoryDataPackageRestorePostgresContractTest {
             CliRun happy = runCli(python, script, packagePath, cretasDump, smartbiDump, baselineManifest,
                     host, port, pgUser, systemId, cretasTarget, smartbiTarget, pgBin, ownershipReceipt,
                     happyReceipt);
+            if (shared) {
+                var checks = happy.receipt().path("databases");
+                assertThat(checks.path("CRETAS").path("sharedDependencyChecks").get(0).path("checkedKeys").toString())
+                        .isEqualTo("[1]");
+                var smartbiCheck = checks.path("SMARTBI").path("sharedDependencyChecks").get(0);
+                assertThat(smartbiCheck.path("checkedKeys").toString()).isEqualTo("[\"seed-one\",\"seed-two\"]");
+                assertThat(count(targetMain, "factory_templates", "")).isEqualTo(2);
+                assertThat(count(targetMain, "factory_templates", " WHERE id=1 AND template_name='target-template'")).isEqualTo(1);
+                assertThat(count(targetMain, "factory_templates_id_seq", " WHERE last_value=800 AND is_called")).isEqualTo(1);
+                assertReceiptDatabaseIds(happy.receipt(), happyDatabaseIds);
+                if (scenario == CliScenario.SHARED_MISSING) {
+                    assertThat(count(targetMain, "users_id_seq", " WHERE last_value=100 AND NOT is_called")).isEqualTo(1);
+                    assertThat(count(targetMain, "factory_configurations", "")).isZero();
+                    assertThat(count(targetMain, "flyway_schema_history", "")).isZero();
+                    assertThat(count(targetSmartbi, "external_benchmark_observation", "")).isZero();
+                    assertThat(count(targetSmartbi, "smartbi_migrations", "")).isZero();
+                    assertThat(count(targetSmartbi, "external_benchmark_source", "")).isEqualTo(1);
+                    assertNoPostDataIndexes(targetMain);
+                    assertNoPostDataIndexes(targetSmartbi);
+                    assertThat(happy.exitCode()).as(happy.output()).isEqualTo(2);
+                    assertThat(happy.output()).contains("目标缺少共享外键父行");
+                    assertThat(smartbiCheck.path("missingKeys").toString()).isEqualTo("[\"seed-two\"]");
+                    assertThat(checks.path("CRETAS").path("stage").asText()).isEqualTo("NOT_STARTED");
+                    assertThat(checks.path("SMARTBI").path("stage").asText()).isEqualTo("NOT_STARTED");
+                    exec(targetSmartbi, "INSERT INTO " + q(sourceSchema) + ".external_benchmark_source VALUES ('seed-two')");
+                    exec(targetMain, "CREATE RULE unexpected_insert AS ON INSERT TO " + q(sourceSchema)
+                            + ".factory_configurations DO INSTEAD NOTHING");
+                    CliRun drift = runCli(python, script, packagePath, cretasDump, smartbiDump, baselineManifest,
+                            host, port, pgUser, systemId, cretasTarget, smartbiTarget, pgBin, ownershipReceipt,
+                            work.resolve("drift-receipt.json"));
+                    assertThat(drift.exitCode()).as(drift.output()).isEqualTo(2);
+                    assertThat(drift.output()).contains("预置目标 pre-data 与受保护 baseline 不一致");
+                    assertThat(drift.receipt().path("databases").path("CRETAS").path("stage").asText()).isEqualTo("NOT_STARTED");
+                    assertThat(count(targetMain, "flyway_schema_history", "")).isZero();
+                    assertThat(count(targetSmartbi, "external_benchmark_observation", "")).isZero();
+                    return;
+                }
+                assertThat(smartbiCheck.path("missingKeys").isEmpty()).isTrue();
+            }
             assertThat(happy.exitCode()).as(happy.output()).isZero();
             assertThat(happy.receipt().get("status").asText()).isEqualTo("RESTORED_AND_VERIFIED");
             assertReceiptDatabaseIds(happy.receipt(), happyDatabaseIds);
+            if (shared || scenario == CliScenario.PACKAGED_PARENT) {
+                assertThat(count(targetMain, "factory_configurations", "")).isEqualTo(2);
+                assertThat(count(targetMain, "factory_configurations", " WHERE template_id=1")).isEqualTo(1);
+                if (shared) {
+                    assertThat(count(targetMain, "users_id_seq", " WHERE last_value=500 AND is_called")).isEqualTo(1);
+                    assertThat(count(targetSmartbi, "external_benchmark_observation", "")).isEqualTo(2);
+                } else {
+                    assertThat(count(targetMain, "factory_templates", " WHERE id=1")).isEqualTo(1);
+                    assertThat(count(targetMain, "factory_templates", "")).isEqualTo(1);
+                    assertThat(happy.receipt().path("databases").path("CRETAS").has("sharedDependencyChecks")).isFalse();
+                }
+                return;
+            }
             if (legacy) return;
             try (Connection restored = dataSource(jdbc.replaceAll("/[^/?]+(\\?|$)", "/" + cretasTarget + "$1")).getConnection();
                  Statement statement = restored.createStatement()) {
@@ -1163,6 +1286,34 @@ class FactoryDataPackageRestorePostgresContractTest {
                     + "; DROP DATABASE IF EXISTS " + q(mismatchCretasTarget) + "; DROP DATABASE IF EXISTS " + q(mismatchSmartbiTarget));
             deleteTree(work);
         }
+    }
+
+    private long count(DataSource target, String table, String predicate) throws SQLException {
+        try (Connection connection = target.getConnection(); Statement statement = connection.createStatement();
+             ResultSet rows = statement.executeQuery("SELECT count(*) FROM " + q(sourceSchema) + "." + q(table) + predicate)) {
+            rows.next();
+            return rows.getLong(1);
+        }
+    }
+
+    private void assertNoPostDataIndexes(DataSource target) throws SQLException {
+        try (Connection connection = target.getConnection(); PreparedStatement statement = connection.prepareStatement(
+                "SELECT count(*) FROM pg_indexes WHERE schemaname=?")) {
+            statement.setString(1, sourceSchema);
+            try (ResultSet rows = statement.executeQuery()) {
+                rows.next();
+                assertThat(rows.getLong(1)).isZero();
+            }
+        }
+    }
+
+    private static void provisionPreData(String pgBin, String host, String port, String pgUser, String database,
+                                         Path archive) throws Exception {
+        String executable = System.getProperty("os.name").startsWith("Windows") ? "pg_restore.exe" : "pg_restore";
+        Process process = new ProcessBuilder(Path.of(pgBin, executable).toString(),
+                "-h", host, "-p", port, "-U", pgUser, "-d", database, "--no-owner", "--no-acl",
+                "--exit-on-error", "--section=pre-data", archive.toString()).inheritIO().start();
+        assertThat(process.waitFor()).isZero();
     }
 
     private void assertDescriptorTamperingRefused(String python, Path script, Path original, Map<String, byte[]> files,
@@ -1275,11 +1426,20 @@ class FactoryDataPackageRestorePostgresContractTest {
     }
 
     private static byte[] exportPackage(DataSource main, DataSource smartbi, String schema) throws Exception {
+        return exportPackage(main, smartbi, schema, false);
+    }
+
+    private static byte[] exportPackage(DataSource main, DataSource smartbi, String schema, boolean backup) throws Exception {
         FactoryDataService service = FactoryDataServiceFixture.create(main, smartbi, Set.of(1L), schema);
         long request = service.startExport(OPERATOR, FACTORY);
         ByteArrayOutputStream output = new ByteArrayOutputStream();
-        service.writeExport(request, OPERATOR, FACTORY, FactoryDataService.AttachmentMode.SKIP,
-                Set.of(FactoryDataService.Format.JSON), output);
+        if (backup) {
+            assertThat(service.writeBackupExport(request, OPERATOR, FACTORY, FactoryDataService.AttachmentMode.SKIP, output))
+                    .isTrue();
+        } else {
+            service.writeExport(request, OPERATOR, FACTORY, FactoryDataService.AttachmentMode.SKIP,
+                    Set.of(FactoryDataService.Format.JSON), output);
+        }
         return output.toByteArray();
     }
 

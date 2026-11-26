@@ -16,6 +16,13 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 两边认的不是同一批, 就会有副本既不被逐行清、也不会过期。
  */
 class FactoryDataCatalogContractTest {
+    @Test
+    void backupExceptionsKeepTextCredentialsSensitiveEvenWithTheSameColumnNames() {
+        assertThat(FactoryDataCatalog.shouldRedactColumn(
+                "external_benchmark_source", "requires_api_key", java.sql.Types.VARCHAR, null)).isTrue();
+        assertThat(FactoryDataCatalog.shouldRedactColumn(
+                "digital_crew_work_items", "preview_token_id", java.sql.Types.VARCHAR, null)).isTrue();
+    }
 
     @Test
     void copySchemaPatternIsIdenticalToTheRetentionScript() throws Exception {

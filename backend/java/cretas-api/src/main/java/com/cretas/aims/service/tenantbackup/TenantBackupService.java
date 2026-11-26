@@ -6,7 +6,6 @@ import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.service.factorydata.FactoryDataCatalog;
 import com.cretas.aims.service.factorydata.FactoryDataService;
 import com.cretas.aims.service.factorydata.FactoryDataService.AttachmentMode;
-import com.cretas.aims.service.factorydata.FactoryDataService.Format;
 import com.cretas.aims.service.tenantbackup.TenantBackupRepository.FactoryOverview;
 import com.cretas.aims.service.tenantbackup.TenantBackupRepository.Frequency;
 import com.cretas.aims.service.tenantbackup.TenantBackupRepository.KeyHolder;
@@ -40,7 +39,6 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.EnumSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -176,6 +174,7 @@ public class TenantBackupService {
             exportId = factoryData.startExport(actor, factoryId, trigger);
             long requestId = exportId;
             long[] plainBytes = {0};
+            boolean[] missingDependencies = {false};
             encryptor.encrypt(recipient, out -> {
                 OutputStream counted = new FilterOutputStream(out) {
                     @Override public void write(int b) throws IOException { out.write(b); plainBytes[0]++; }
@@ -185,7 +184,7 @@ public class TenantBackupService {
                     }
                     @Override public void close() throws IOException { flush(); }  // 由加密器关
                 };
-                factoryData.writeExport(requestId, actor, factoryId, mode, EnumSet.of(Format.JSON), counted);
+                missingDependencies[0] = factoryData.writeBackupExport(requestId, actor, factoryId, mode, counted);
                 counted.flush();
             }, tmp);
             long localSize = Files.size(tmp);
@@ -195,6 +194,10 @@ public class TenantBackupService {
                 throw new IOException("上传后大小不一致: 本地 " + localSize + " 字节, OSS " + remoteSize + " 字节");
             }
             repo.finishRun(runId, RunStatus.SUCCEEDED, exportId, key, plainBytes[0], localSize, sha, null);
+            if (missingDependencies[0]) {
+                log.info("TENANT_BACKUP_SHARED_PARENT_REQUIRED factoryId={} trigger={} runId={} exportRequestId={}",
+                        factoryId, trigger, runId, exportId);
+            }
             log.info("tenant-backup OK factoryId={} trigger={} key={} plain={} encrypted={}", factoryId, trigger, key,
                     plainBytes[0], localSize);
         } catch (Exception e) {

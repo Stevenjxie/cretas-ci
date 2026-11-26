@@ -16,9 +16,11 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import struct
 import subprocess
 import sys
+import tempfile
 import zipfile
 import copy
 from datetime import date, datetime, time, timezone
@@ -27,6 +29,11 @@ from typing import Any
 
 import psycopg2
 from psycopg2 import sql
+
+SHARED_PARENT_KEYS = {
+    "CRETAS": {("factory_templates", "id"): "bigint"},
+    "SMARTBI": {("external_benchmark_source", "source_code"): "character varying"},
+}
 
 
 class RestoreRefused(RuntimeError):
@@ -133,11 +140,11 @@ def safe_db_name(value: str) -> None:
         raise fail("目标数据库名不安全")
 
 
-def run_tool(pg_bin: Path, tool: str, args: list[str]) -> str:
+def run_tool(pg_bin: Path, tool: str, args: list[str], *, encoding: str | None = None) -> str:
     executable = pg_bin / (tool + (".exe" if os.name == "nt" else ""))
     if not executable.is_file():
         raise fail(f"缺少 PostgreSQL 工具: {tool}")
-    result = subprocess.run([str(executable), *args], capture_output=True, text=True, check=False)
+    result = subprocess.run([str(executable), *args], capture_output=True, text=True, encoding=encoding, check=False)
     if result.returncode:
         # Do not include stderr: it may contain a caller-supplied connection string.
         raise fail(f"{tool} 失败，退出码 {result.returncode}")
@@ -173,15 +180,8 @@ def legacy_constraint_descriptors(constraints: list[dict[str, Any]]) -> bool:
 
 
 def validate_external_reference_proofs(archive: zipfile.ZipFile, manifest: dict[str, Any],
-                                      database: str, schema: dict[str, Any]) -> None:
-    """Accept only an exact proof that an external FK has no tenant references.
-
-    The parent table is intentionally not imported by the factory package. A
-    Java exporter may therefore record a proof for a nullable external FK, but
-    the proof must be tied to this factory, this exported child table and the
-    actual FK descriptor. Any non-zero or ambiguous reference remains
-    fail-closed.
-    """
+                                      database: str, schema: dict[str, Any]) -> dict[tuple[str, str], set]:
+    """Bind external FK claims to canonical child rows and return shared keys to check."""
     references = schema.get("externalReferences", [])
     if not isinstance(references, list):
         raise fail(f"{database} externalReferences 格式不受支持")
@@ -210,21 +210,23 @@ def validate_external_reference_proofs(archive: zipfile.ZipFile, manifest: dict[
         # baseline and independently check the target FK schemas after DDL.
         if references or any(c.get("referencedTable") not in exported_tables for c in foreign_constraints):
             raise fail(f"{database} 旧 v2 不支持包外 FK 依赖或零引用证明")
-        return
+        return {}
     if any(constraint.get("referencedSchema") != source_schema
            for constraint in foreign_constraints):
         raise fail(f"{database} 存在跨 schema 或缺失引用 schema 的 FK")
     required = {"table", "constraint", "column", "referencedTable", "referencedColumn",
                 "referencedSchema", "action", "factoryId", "referencingRows"}
     proof_keys = set()
+    shared_keys: dict[tuple[str, str], set] = {}
     for proof in references:
         if not isinstance(proof, dict) or set(proof) != required:
             raise fail(f"{database} 外部 FK 证明字段不完整")
-        if proof["action"] != "SCHEMA_ONLY_ZERO_REFERENCES":
+        missing_from_package = proof["action"] == "DEPENDENCY_ROWS_NOT_INCLUDED"
+        if not missing_from_package and proof["action"] != "SCHEMA_ONLY_ZERO_REFERENCES":
             raise fail(f"{database} 外部 FK 证明动作不受支持")
         if proof["factoryId"] != factory_id:
             raise fail(f"{database} 外部 FK 证明工厂范围不一致")
-        if type(proof["referencingRows"]) is not int or proof["referencingRows"] != 0:
+        if type(proof["referencingRows"]) is not int or (not missing_from_package and proof["referencingRows"] != 0):
             raise fail(f"{database} 外部 FK 引用数不是明确的零")
         values = {key: proof[key] for key in
                   ("table", "constraint", "column", "referencedTable", "referencedColumn",
@@ -240,7 +242,10 @@ def validate_external_reference_proofs(archive: zipfile.ZipFile, manifest: dict[
         if values["referencedTable"] in exported_tables:
             raise fail(f"{database} 内部 FK 不能冒充包外引用证明")
         rows = table_json(archive, database, table)
-        if any(column not in row or row[column] is not None for row in rows):
+        if any(column not in row for row in rows):
+            raise fail(f"{database} 外部 FK 证明缺少导出列")
+        keys = [row[column] for row in rows if row[column] is not None]
+        if not missing_from_package and keys:
             raise fail(f"{database} 外部 FK 证明与导出行的非 NULL 值不一致")
         matches = [constraint for constraint in constraints
                    if isinstance(constraint, dict)
@@ -253,6 +258,21 @@ def validate_external_reference_proofs(archive: zipfile.ZipFile, manifest: dict[
                    and constraint.get("referencedSchema") == values["referencedSchema"]]
         if len(matches) != 1:
             raise fail(f"{database} 外部 FK 证明未匹配真实约束")
+        if missing_from_package:
+            parent = values["referencedTable"], values["referencedColumn"]
+            dtype = SHARED_PARENT_KEYS[database].get(parent)
+            parent_descriptor = next((c for c in schema["columns"]
+                                      if (c["table"], c["column"]) == parent), None)
+            width = sum(c["table"] == table and c["name"] == values["constraint"] for c in foreign_constraints)
+            if width != 1 or dtype is None or parent_descriptor is None or parent_descriptor["dataType"] != dtype:
+                raise fail(f"{database} 外键不属于已登记的单列共享依赖: {table} -> {parent[0]}")
+            if not keys or len(keys) != proof["referencingRows"]:
+                raise fail(f"{database} 共享 FK 引用数与导出行不一致")
+            for key in keys:
+                typed_value(key, parent_descriptor)
+            if any(type(key) is not (int if dtype == "bigint" else str) for key in keys):
+                raise fail(f"{database} 共享 FK 键类型不一致")
+            shared_keys.setdefault(parent, set()).update(keys)
         proof_keys.add((values["table"], values["constraint"], values["column"],
                         values["referencedTable"], values["referencedColumn"],
                         values["referencedSchema"]))
@@ -268,6 +288,7 @@ def validate_external_reference_proofs(archive: zipfile.ZipFile, manifest: dict[
     }
     if external_constraints != proof_keys:
         raise fail(f"{database} 存在未证明的包外 FK 依赖")
+    return shared_keys
 
 
 def metadata_for(archive: zipfile.ZipFile, database: str) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -807,7 +828,7 @@ def validate_schema_fingerprint(database: str, schema: dict[str, Any],
         raise fail(f"{database} 源结构描述重算指纹与声明或受保护 baseline 不匹配")
 
 
-def structural_fingerprint(conn, schema: dict[str, Any]) -> str:
+def structural_fingerprint(conn, schema: dict[str, Any], preserved_sequences=frozenset()) -> str:
     actual_structure = read_target_structure(conn, schema)
     result = copy.deepcopy(schema)
     columns = actual_structure["columns"]
@@ -818,6 +839,12 @@ def structural_fingerprint(conn, schema: dict[str, Any]) -> str:
     # formatting difference: a same-name changed definition must be refused.
     for label in ("constraints", "indexes", "triggers", "sequences"):
         actual = actual_structure[label]
+        if label == "sequences" and preserved_sequences:
+            expected_sequences = {item["name"]: item for item in schema.get(label, [])}
+            for seq in actual:
+                if seq["name"] in preserved_sequences and seq["name"] in expected_sequences:
+                    expected = expected_sequences[seq["name"]]
+                    seq.update(lastValue=expected["lastValue"], isCalled=expected["isCalled"])
         if actual != schema.get(label, []):
             raise fail(f"目标 {label} 完整定义与源描述不一致")
         result[label] = actual
@@ -898,9 +925,10 @@ def validate_restored_constraints(conn, database: str) -> dict[str, Any]:
             "definitionsFingerprint": fingerprint}
 
 
-def verify_target(conn, archive: zipfile.ZipFile, database: str, manifest: dict[str, Any], schema: dict[str, Any]) -> dict[str, Any]:
+def verify_target(conn, archive: zipfile.ZipFile, database: str, manifest: dict[str, Any], schema: dict[str, Any],
+                  preserved_sequences=frozenset()) -> dict[str, Any]:
     db_manifest = next(d for d in manifest["databases"] if d["database"] == database)
-    if structural_fingerprint(conn, schema) != schema.get("fingerprint"):
+    if structural_fingerprint(conn, schema, preserved_sequences) != schema.get("fingerprint"):
         raise fail(f"{database} 目标结构指纹不一致")
     # The pre-data archive has now installed the baseline objects; verify every
     # exported row as a typed multiset, not merely a count.
@@ -930,6 +958,8 @@ def verify_target(conn, archive: zipfile.ZipFile, database: str, manifest: dict[
             raise fail(f"{database} 序列数量不足")
         for sequence in expected_sequences:
             name = sequence.get("name")
+            if name in preserved_sequences:
+                continue
             cur.execute(sql.SQL("SELECT last_value, is_called FROM {} ").format(quote_table(name)))
             state = cur.fetchone()
             if state is None or (sequence.get("lastValue") is not None and str(state[0]) != str(sequence["lastValue"])) \
@@ -949,6 +979,103 @@ def ensure_empty_target(conn, database: str) -> None:
                     "WHERE n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'")
         if cur.fetchone()[0] != 0:
             raise fail(f"{database} 目标已有用户函数，拒绝覆盖")
+
+
+def check_shared_parent_keys(conn, schema_name: str, shared_keys: dict) -> list[dict[str, Any]]:
+    checks = []
+    with conn.cursor() as cur:
+        for (table, column), keys in sorted(shared_keys.items()):
+            cur.execute("SELECT c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
+                        "JOIN pg_attribute a ON a.attrelid=c.oid AND a.attname=%s AND NOT a.attisdropped "
+                        "WHERE n.nspname=%s AND c.relname=%s", (column, schema_name, table))
+            found = set()
+            if cur.fetchone() == ("r",):
+                cur.execute(sql.SQL("SELECT {key} FROM ONLY {parent} WHERE {key} = ANY(%s)").format(
+                    key=sql.Identifier(column), parent=sql.Identifier(schema_name, table)), (sorted(keys),))
+                found = {row[0] for row in cur.fetchall()}
+            checks.append({"schema": schema_name, "table": table, "column": column,
+                           "checkedKeys": sorted(keys), "missingKeys": sorted(keys - found)})
+    return checks
+
+
+def lock_preseeded_tables(conn) -> None:
+    with conn.cursor() as cur:
+        cur.execute("SELECT n.nspname,c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
+                    "WHERE n.nspname <> 'information_schema' AND n.nspname !~ '^pg_' "
+                    "AND c.relkind IN ('r','p') ORDER BY 1,2")
+        tables = cur.fetchall()
+        if tables:
+            cur.execute(sql.SQL("LOCK TABLE {} IN SHARE ROW EXCLUSIVE MODE NOWAIT").format(
+                sql.SQL(",").join(sql.SQL("ONLY {}").format(sql.Identifier(namespace, table))
+                                  for namespace, table in tables)))
+
+
+def render_baseline_section(pg_bin: Path, baseline: Path, section: str | None = None) -> str:
+    key = secrets.token_hex(16)
+    options = [f"--section={section}"] if section else []
+    rendered = run_tool(pg_bin, "pg_restore", ["--no-owner", "--no-acl", *options,
+        "--file=-", f"--restrict-key={key}", str(baseline)], encoding="utf-8")
+    directives = {f"\\restrict {key}", f"\\unrestrict {key}"}
+    return "\n".join(line for line in rendered.split("\n") if line not in directives)
+
+
+def verify_preseeded_archive(args: argparse.Namespace, database: str, baseline: Path) -> None:
+    """Require the installed pre-data to match the protected archive, even outside exported tables."""
+    target = args.cretas_target_db if database == "CRETAS" else args.smartbi_target_db
+    with tempfile.TemporaryDirectory(prefix="cretas-preseeded-") as directory:
+        archive = Path(directory) / "pre-data.dump"
+        run_tool(args.pg_bin, "pg_dump", ["--host", args.target_host, "--port", str(args.target_port),
+            "--username", args.target_user, "--dbname", target, "--no-password", "--schema-only",
+            "--format=custom", "--file", str(archive)])
+        expected = render_baseline_section(args.pg_bin, baseline, "pre-data")
+        actual = render_baseline_section(args.pg_bin, archive)
+    # Dump producer/server version comments are provenance, not DDL.
+    def ddl(text: str) -> str:
+        return re.sub(r"(?m)^-- Dumped (?:from database|by pg_dump) version: [^\n]*\n", "", text)
+    if ddl(expected) != ddl(actual):
+        raise fail(f"{database} 预置目标 pre-data 与受保护 baseline 不一致")
+
+
+def ensure_preseeded_target(conn, database: str, schema_name: str, shared_tables: set[str]) -> None:
+    with conn.cursor() as cur:
+        cur.execute("SELECT n.nspname,c.relname,c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
+                    "WHERE n.nspname <> 'information_schema' AND n.nspname !~ '^pg_' "
+                    "AND c.relkind IN ('r','p','m','f') ORDER BY 1,2")
+        relations = cur.fetchall()
+        for namespace, table, kind in relations:
+            if kind == "f":
+                raise fail(f"{database} 共享依赖目标含外部表，拒绝恢复")
+            if namespace == schema_name and table in shared_tables:
+                continue
+            cur.execute(sql.SQL("SELECT EXISTS (SELECT 1 FROM {} LIMIT 1)").format(sql.Identifier(namespace, table)))
+            if cur.fetchone()[0]:
+                raise fail(f"{database} 目标已有非共享数据: {namespace}.{table}")
+
+
+def restore_seeded_post_data(conn, pg_bin: Path, baseline: Path) -> None:
+    # Keep post-data and row writes in the same transaction on seeded targets.
+    # pg_restore emits only SQL plus its own psql restrict directives.
+    with conn.cursor() as cur:
+        cur.execute(render_baseline_section(pg_bin, baseline, "post-data"))
+
+
+def shared_catalog_snapshot(conn, namespace: str, tables: set[str], sequences: set[str]) -> tuple[dict, dict]:
+    row_digests, sequence_states = {}, {}
+    with conn.cursor() as cur:
+        for table in sorted(tables):
+            cur.execute(sql.SQL("SELECT encode(sha256(convert_to(row_to_json(t)::text,'UTF8')),'hex') AS digest "
+                                "FROM ONLY {} t ORDER BY digest").format(
+                sql.Identifier(namespace, table)))
+            digest = hashlib.sha256()
+            count = 0
+            for (row_digest,) in cur:
+                digest.update(row_digest.encode("ascii"))
+                count += 1
+            row_digests[table] = count, digest.digest()
+        for name in sorted(sequences):
+            cur.execute(sql.SQL("SELECT last_value,is_called FROM {}").format(sql.Identifier(namespace, name)))
+            sequence_states[name] = cur.fetchone()
+    return row_digests, sequence_states
 
 
 def set_target_schema(conn, schema_name: str) -> None:
@@ -1010,16 +1137,21 @@ def restore_migrations(conn, migrations: dict[str, Any], schema_name: str = "pub
             cur.execute(statement, values)
 
 
-def restore_sequence_state(conn, schema: dict[str, Any], schema_name: str = "public") -> None:
+def restore_sequence_state(conn, schema: dict[str, Any], schema_name: str = "public",
+                           *, transactional=False, preserved_sequences=frozenset()) -> None:
     for sequence in schema.get("sequences", []):
         name = sequence.get("name")
         if not isinstance(name, str):
             raise fail("序列描述缺少名称")
-        if sequence.get("lastValue") is not None:
+        if sequence.get("lastValue") is not None and name not in preserved_sequences:
             with conn.cursor() as cur:
-                cur.execute("SELECT setval(%s::regclass, %s, %s)",
-                            (f"{schema_name}.{name}", sequence.get("lastValue"),
-                             bool(sequence.get("isCalled"))))
+                if transactional:
+                    # RESTART swaps to transactional sequence storage. A following
+                    # setval then changes only that storage if rollback is needed.
+                    cur.execute(sql.SQL("ALTER SEQUENCE {} RESTART WITH %s").format(
+                        sql.Identifier(schema_name, name)), (sequence["lastValue"],))
+                cur.execute("SELECT setval(%s::regclass, %s, %s)", (f"{schema_name}.{name}",
+                            sequence["lastValue"], bool(sequence.get("isCalled"))))
 
 
 def migration_digest(rows: list[dict[str, Any]]) -> str:
@@ -1091,7 +1223,7 @@ def main() -> int:
     parser.add_argument("--receipt", type=Path, help="私有逐库阶段和清理回执")
     parser.add_argument("--allow-pg13-to-pg17", action="store_true",
                         help="显式选择独立 PG13→PG17 恢复；仍须完整结构/类型/行/迁移核验")
-    parser.add_argument("--apply", action="store_true", help="执行私有目标恢复；默认仅校验包与 baseline")
+    parser.add_argument("--apply", action="store_true", help="执行私有目标恢复；默认只做预检及必要的目标父行核对")
     args = parser.parse_args()
     if args.target_host not in {"127.0.0.1", "localhost", "::1"} or args.target_port < 1024:
         raise fail("仅允许本机高端口目标")
@@ -1110,9 +1242,10 @@ def main() -> int:
     baseline_manifest = read_json(args.baseline_manifest)
     baselines = {"CRETAS": args.cretas_schema_baseline, "SMARTBI": args.smartbi_schema_baseline}
     verified_metadata = {}
+    shared_dependencies = {}
     for database, baseline in baselines.items():
         schema, migrations = metadata_for(archive, database)
-        validate_external_reference_proofs(archive, manifest, database, schema)
+        shared_dependencies[database] = validate_external_reference_proofs(archive, manifest, database, schema)
         validate_database_manifest(archive, manifest, database, schema)
         info = baseline_info(baseline)
         expected = baseline_manifest.get(database, {})
@@ -1124,7 +1257,7 @@ def main() -> int:
         if provenance is None or int(provenance.group(1)) != int(info["postgresMajor"]):
             raise fail(f"{database} baseline 原始数据库 major 与 archive provenance 不符")
         verified_metadata[database] = (schema, migrations)
-    if not args.apply:
+    if not args.apply and not any(shared_dependencies.values()):
         print(json.dumps({"status": "VALIDATED_ONLY", "format": manifest["format"]}, ensure_ascii=False))
         return 0
     connections: dict[str, Any] = {}
@@ -1134,6 +1267,8 @@ def main() -> int:
               for database in baselines}
     receipt: dict[str, Any] = {"status": "RESTORE_FAILED", "crossDatabaseAtomic": False,
                               "databases": states}
+    shared_snapshots: dict[str, tuple[dict, dict]] = {}
+    preserved_sequences_by_db: dict[str, set[str]] = {}
     succeeded = False
     try:
         # Validate BOTH destinations before the first pg_restore. A failure in
@@ -1141,20 +1276,51 @@ def main() -> int:
         for database in baselines:
             conn = connect(args, database)
             connections[database] = conn
+            conn.commit()
+            dependencies = shared_dependencies[database]
             with conn.cursor() as cur:
+                if not (dependencies and args.apply):
+                    cur.execute("SET TRANSACTION READ ONLY")
                 cur.execute("SELECT oid FROM pg_database WHERE datname=current_database()")
                 states[database]["actualDbId"] = cur.fetchone()[0]
                 cur.execute("SELECT pg_try_advisory_lock(hashtextextended(current_database(),0))")
                 if cur.fetchone()[0] is not True:
                     raise fail(f"{database} 已有还原执行者")
-            ensure_empty_target(conn, database)
-            states[database]["initiallyEmptyVerified"] = True
+            schema, _ = verified_metadata[database]
+            if dependencies:
+                if args.apply:
+                    lock_preseeded_tables(conn)
+                states[database]["sharedDependencyChecks"] = check_shared_parent_keys(
+                    conn, schema["sourceSchema"], dependencies)
+            else:
+                ensure_empty_target(conn, database)
+                states[database]["initiallyEmptyVerified"] = True
+                conn.commit()
+        missing = [{"database": database, **check}
+                   for database, state in states.items()
+                   for check in state.get("sharedDependencyChecks", []) if check["missingKeys"]]
+        if missing:
+            raise fail("目标缺少共享外键父行 " + json.dumps(missing, ensure_ascii=False))
+        for database, conn in connections.items():
+            if shared_dependencies[database]:
+                schema, _ = verified_metadata[database]
+                shared_tables = {table for table, _ in shared_dependencies[database]}
+                verify_preseeded_archive(args, database, baselines[database])
+                ensure_preseeded_target(conn, database, schema["sourceSchema"], shared_tables)
+                preserved_sequences_by_db[database] = {sequence["name"] for sequence in schema.get("sequences", [])
+                                                        if sequence.get("ownedTable") in shared_tables}
+                shared_snapshots[database] = shared_catalog_snapshot(
+                    conn, schema["sourceSchema"], shared_tables, preserved_sequences_by_db[database])
             states[database]["stage"] = "PREFLIGHT_VERIFIED"
-            conn.commit()
+        if not args.apply:
+            receipt["status"] = "VALIDATED_ONLY"
+            return 0
         for database, baseline in baselines.items():
             schema, migrations = verified_metadata[database]
             info = baseline_info(baseline)
             conn = connections[database]
+            shared_tables = {table for table, _ in shared_dependencies[database]}
+            preserved_sequences = preserved_sequences_by_db.get(database, set())
             set_target_schema(conn, schema.get("sourceSchema", "public"))
             with conn.cursor() as cur:
                 cur.execute("SELECT current_setting('server_version_num')")
@@ -1165,38 +1331,73 @@ def main() -> int:
                     raise fail(f"{database} PostgreSQL major 不兼容")
                 states[database]["explicitMajorUpgrade"] = {"source": source_major,
                     "target": target_major, "verification": "PENDING_FULL_RESTORE"}
-            conn.commit()
-            states[database]["stage"] = "PRE_DATA_STARTED"
-            states[database]["partialTargetRequiresDestroy"] = True
-            run_tool(args.pg_bin, "pg_restore", restore_args(args, database, baseline, "pre-data"))
+            if not shared_tables:
+                conn.commit()
+                states[database]["stage"] = "PRE_DATA_STARTED"
+                states[database]["partialTargetRequiresDestroy"] = True
+                run_tool(args.pg_bin, "pg_restore", restore_args(args, database, baseline, "pre-data"))
             states[database]["stage"] = "ROWS_STARTED"
             import_rows(conn, archive, database, manifest, schema)
             restore_migrations(conn, migrations, schema.get("sourceSchema", "public"))
-            restore_sequence_state(conn, schema, schema.get("sourceSchema", "public"))
+            restore_sequence_state(conn, schema, schema.get("sourceSchema", "public"),
+                                   transactional=bool(shared_tables), preserved_sequences=preserved_sequences)
             # Rows and migration ledger form one transaction. Sequence state
             # is non-transactional in PostgreSQL, hence explicit DB cleanup on
             # every failure (including later post-data verification).
-            conn.commit()
             states[database]["stage"] = "POST_DATA_STARTED"
-            run_tool(args.pg_bin, "pg_restore", restore_args(args, database, baseline, "post-data"))
+            if shared_tables:
+                restore_seeded_post_data(conn, args.pg_bin, baseline)
+                set_target_schema(conn, schema["sourceSchema"])
+            else:
+                conn.commit()
+                run_tool(args.pg_bin, "pg_restore", restore_args(args, database, baseline, "post-data"))
             verify_migration_presence(conn, migrations, schema.get("sourceSchema", "public"))
             verify_migration_rows(conn, migrations, schema.get("sourceSchema", "public"))
-            states[database]["constraintValidation"] = verify_target(conn, archive, database, manifest, schema)
-            conn.commit()
-            states[database]["stage"] = "VERIFIED"
+            states[database]["constraintValidation"] = verify_target(
+                conn, archive, database, manifest, schema, preserved_sequences)
+            if shared_tables:
+                before = shared_snapshots[database]
+                after = shared_catalog_snapshot(conn, schema["sourceSchema"], shared_tables, preserved_sequences)
+                if before != after:
+                    raise fail(f"{database} 共享目录行或序列状态发生变化")
+                states[database]["sharedCatalogPreserved"] = {
+                    "tableRowCounts": {table: data[0] for table, data in after[0].items()},
+                    "sequences": sorted(preserved_sequences),
+                }
+            else:
+                conn.commit()
+            states[database]["stage"] = "VERIFIED_PENDING_COMMIT" if shared_tables else "VERIFIED"
             if "explicitMajorUpgrade" in states[database]:
                 states[database]["explicitMajorUpgrade"]["verification"] = "CONTENT_STRUCTURE_TYPES_MIGRATIONS_VERIFIED"
+        for database, keys in shared_dependencies.items():
+            if keys:
+                states[database]["stage"] = "COMMIT_STARTED"
+                connections[database].commit()
+                states[database]["stage"] = "VERIFIED"
         succeeded = True
         receipt["status"] = "RESTORED_AND_VERIFIED"
         for state in states.values():
             state["partialTargetRequiresDestroy"] = False
         return 0
     finally:
-        for conn in connections.values():
+        for database, conn in connections.items():
+            state = states[database]
             try:
                 conn.rollback()
+            except psycopg2.Error:
+                if shared_dependencies[database]:
+                    state["cleanup"] = "ROLLBACK_NOT_CONFIRMED"
+            else:
+                if shared_dependencies[database] and state["stage"] in {
+                        "ROWS_STARTED", "POST_DATA_STARTED", "VERIFIED_PENDING_COMMIT"}:
+                    state["cleanup"] = "ROLLED_BACK"
             finally:
                 conn.close()
+            if not succeeded and shared_dependencies[database]:
+                if state["stage"] == "COMMIT_STARTED":
+                    state["cleanup"] = "COMMIT_OUTCOME_UNKNOWN_REQUIRES_OWNER_ACTION"
+                elif state["stage"] == "VERIFIED":
+                    state["cleanup"] = "COMMITTED_BEFORE_OTHER_DATABASE_FAILURE"
         if not succeeded and any(state["partialTargetRequiresDestroy"] for state in states.values()):
             # Only explicitly registered, freshly verified empty databases in
             # the SAME owned cluster are eligible. Never FORCE or terminate
