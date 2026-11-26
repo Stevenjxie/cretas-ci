@@ -1,6 +1,7 @@
 package com.cretas.aims.ai.tool.impl.rd;
 
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
+import com.cretas.aims.security.ActorIdentityGuard;
 import com.cretas.aims.service.rd.ProductSampleService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -25,11 +26,12 @@ public class SampleApproveTool extends AbstractBusinessTool {
     @Override protected List<String> getRequiredParameters() { return List.of("sampleId", "action"); }
     @Override protected Map<String, Object> doExecute(String factoryId, Map<String, Object> params, Map<String, Object> context) throws Exception {
         String action = getString(params, "action");
+        Long actorId = ActorIdentityGuard.requireFactoryToolActor(factoryId, context);
         if ("approve".equalsIgnoreCase(action)) {
-            var sample = sampleService.approveSample(factoryId, getString(params, "sampleId"), getLong(params, "userId"), getString(params, "notes"));
+            var sample = sampleService.approveSample(factoryId, getString(params, "sampleId"), actorId, getString(params, "notes"));
             return buildSimpleResult("样品审核通过，报价任务已自动创建", Map.of("sampleCode", sample.getSampleCode(), "status", sample.getStatus()));
         } else {
-            var sample = sampleService.rejectSample(factoryId, getString(params, "sampleId"), getLong(params, "userId"), getString(params, "notes"));
+            var sample = sampleService.rejectSample(factoryId, getString(params, "sampleId"), actorId, getString(params, "notes"));
             return buildSimpleResult("样品已驳回", Map.of("sampleCode", sample.getSampleCode(), "status", sample.getStatus()));
         }
     }
