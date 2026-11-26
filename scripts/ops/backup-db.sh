@@ -36,6 +36,7 @@ R2_REMOTE="${R2_REMOTE%/}"
 R2_ENABLED="${R2_ENABLED:-1}"
 AGE_BIN="${AGE_BIN:-/usr/local/bin/age}"
 AGE_RECIPIENT_FILE="${AGE_RECIPIENT_FILE:-/etc/cretas-backup/age-recipient.txt}"
+BACKUP_LOCAL_BIN_DIR="${BACKUP_LOCAL_BIN_DIR:-/usr/local/bin}"
 LOG_PREFIX="[backup $(date '+%Y-%m-%d %H:%M:%S')]"
 
 mkdir -p "$BACKUP_DIR"
@@ -77,15 +78,48 @@ read_age_recipient() {
     fi
 }
 
+resolve_backup_tool() {
+    local tool="$1" fallback="$BACKUP_LOCAL_BIN_DIR/$1"
+    if type -P "$tool"; then
+        return 0
+    fi
+    if [ -f "$fallback" ] && [ -x "$fallback" ]; then
+        printf '%s\n' "$fallback"
+        return 0
+    fi
+    return 1
+}
+
+run_offsite_command() {
+    local status
+    if "$@" 2>"$offsite_stderr"; then
+        return 0
+    else
+        status=$?
+    fi
+    # Drop credential-bearing lines and strip request URLs, which may be signed.
+    tail -n 5 "$offsite_stderr" | LC_ALL=C awk -v prefix="$LOG_PREFIX offsite stderr" '
+        tolower($0) !~ /key|secret|token|password|passwd|credential|authorization|signature|cookie|bearer/ &&
+        $0 !~ /[[:cntrl:]]/ && NF {
+            gsub(/[Hh][Tt][Tt][Pp][Ss]?:\/\/[^[:space:]]+/, "[redacted URL]")
+            print prefix ": " $0
+        }
+    ' >&2
+    return "$status"
+}
+
 oss_upload() {
     local enc="$1" name="${1##*/}"
     local obj="$OSS_BUCKET/$OSS_PREFIX/$name"
     local stat_out remote_size="" local_size
-    if ! ossutil64 cp "$enc" "$obj" -f >/dev/null 2>&1; then
+    if ! run_offsite_command "$OSSUTIL_BIN" cp "$enc" "$obj" -f >/dev/null; then
         echo "$LOG_PREFIX OSS upload FAILED: $name"
         return 1
     fi
-    stat_out=$(ossutil64 stat "$obj" 2>/dev/null) || stat_out=""
+    if ! stat_out=$(run_offsite_command "$OSSUTIL_BIN" stat "$obj"); then
+        echo "$LOG_PREFIX OSS stat FAILED: $name"
+        return 1
+    fi
     if [[ "$stat_out" =~ Content-Length[[:space:]]*:[[:space:]]*([0-9]+) ]]; then
         remote_size="${BASH_REMATCH[1]}"
     fi
@@ -100,7 +134,7 @@ oss_retention() {
     # OSS 沿用文件名中的日期，覆盖旧明文与新加密对象。
     local cutoff listing obj stamp purged=0 failed=0
     cutoff=$(date -d "$OSS_RETENTION_DAYS days ago" +%Y%m%d) || return 1
-    if ! listing=$(ossutil64 ls "$OSS_BUCKET/$OSS_PREFIX/" 2>/dev/null); then
+    if ! listing=$(run_offsite_command "$OSSUTIL_BIN" ls "$OSS_BUCKET/$OSS_PREFIX/"); then
         echo "$LOG_PREFIX OSS retention FAILED (listing unavailable)"
         return 1
     fi
@@ -109,7 +143,7 @@ oss_retention() {
         [[ "${obj##*/}" =~ ([0-9]{8})_[0-9]{6} ]] || continue
         stamp="${BASH_REMATCH[1]}"
         if [ "$stamp" -lt "$cutoff" ]; then
-            if ossutil64 rm "$obj" -f >/dev/null 2>&1; then
+            if run_offsite_command "$OSSUTIL_BIN" rm "$obj" -f >/dev/null; then
                 purged=$((purged+1))
             else
                 echo "$LOG_PREFIX OSS retention FAILED: ${obj##*/}"
@@ -124,13 +158,17 @@ oss_retention() {
 r2_upload() {
     local enc="$1" name="${1##*/}"
     local obj="$R2_REMOTE/$name"
-    local local_size remote_size
-    if ! timeout --kill-after=10s 1800 rclone copyto "$enc" "$obj" >/dev/null 2>&1; then
+    local local_size remote_size stat_out
+    if ! run_offsite_command timeout --kill-after=10s 1800 "$RCLONE_BIN" copyto "$enc" "$obj" >/dev/null; then
         echo "$LOG_PREFIX R2 upload FAILED: $name"
         return 1
     fi
-    remote_size=$(timeout --kill-after=10s 120 rclone lsjson --stat "$obj" 2>/dev/null \
-        | python3 -c 'import json, sys; obj = json.load(sys.stdin); print(obj["Size"] if obj["IsDir"] is False else "")' 2>/dev/null) || remote_size=""
+    if ! stat_out=$(run_offsite_command timeout --kill-after=10s 120 "$RCLONE_BIN" lsjson --stat "$obj"); then
+        echo "$LOG_PREFIX R2 stat FAILED: $name"
+        return 1
+    fi
+    remote_size=$(python3 -c 'import json, sys; obj = json.load(sys.stdin); print(obj["Size"] if obj["IsDir"] is False else "")' \
+        <<< "$stat_out" 2>/dev/null) || remote_size=""
     if ! local_size=$(stat -c %s "$enc") || [ "$remote_size" != "$local_size" ]; then
         echo "$LOG_PREFIX R2 upload SIZE MISMATCH: $name local=${local_size:-none} remote=${remote_size:-none}"
         return 1
@@ -139,17 +177,22 @@ r2_upload() {
 }
 
 encrypted_files=()
-cleanup_encrypted() {
+offsite_stderr=$(mktemp)
+cleanup_backup_temps() {
+    rm -f -- "$offsite_stderr"
     if [ "${#encrypted_files[@]}" -gt 0 ]; then
         rm -f -- "${encrypted_files[@]}"
     fi
 }
-trap cleanup_encrypted EXIT
+trap cleanup_backup_temps EXIT
 
 oss_uploaded=0 oss_failed=0 oss_retention_failed=0
 r2_uploaded=0 r2_failed=0 r2_retention_failed=0
 recipient=$(read_age_recipient) || recipient=""
 production_dbs=(cretas_prod_db smartbi_prod_db)
+if ! OSSUTIL_BIN=$(resolve_backup_tool ossutil64); then
+    echo "$LOG_PREFIX OSS FAILED (ossutil64 not found in PATH=$PATH or $BACKUP_LOCAL_BIN_DIR)"
+fi
 for db in "${production_dbs[@]}"; do
     f="$BACKUP_DIR/${db}_$TIMESTAMP.sql.gz"
     enc="$f.age"
@@ -162,7 +205,7 @@ for db in "${production_dbs[@]}"; do
         continue
     fi
     encrypted_files+=("$enc")
-    if oss_upload "$enc"; then
+    if [ -n "$OSSUTIL_BIN" ] && oss_upload "$enc"; then
         oss_uploaded=$((oss_uploaded+1))
     else
         oss_failed=$((oss_failed+1))
@@ -171,7 +214,7 @@ done
 if [ "$oss_uploaded" -eq 0 ]; then
     echo "$LOG_PREFIX OSS WARNING: 本次没有通过校验的 OSS 副本"
 fi
-if [ "${#encrypted_files[@]}" -gt 0 ]; then
+if [ -n "$OSSUTIL_BIN" ] && [ "${#encrypted_files[@]}" -gt 0 ]; then
     oss_retention || oss_retention_failed=1
 fi
 
@@ -179,6 +222,9 @@ if [ "$R2_ENABLED" != 0 ]; then
     # 防止删除落到桶根、上级或旁支前缀，或被路径归一化越界。
     if [[ ! "$R2_REMOTE" =~ ^[[:alnum:]_-]+:[[:alnum:]][[:alnum:]._-]*(/[[:alnum:]_-][[:alnum:]._-]*)*/cretas-prod$ ]]; then
         echo "$LOG_PREFIX R2 FAILED (R2_REMOTE must specify a bucket and end in /cretas-prod)"
+        r2_failed=${#production_dbs[@]}
+    elif ! RCLONE_BIN=$(resolve_backup_tool rclone); then
+        echo "$LOG_PREFIX R2 FAILED (rclone not found in PATH=$PATH or $BACKUP_LOCAL_BIN_DIR)"
         r2_failed=${#production_dbs[@]}
     else
         r2_failed=$((${#production_dbs[@]}-${#encrypted_files[@]}))
@@ -190,7 +236,7 @@ if [ "$R2_ENABLED" != 0 ]; then
             fi
         done
         if [ "${#encrypted_files[@]}" -gt 0 ] \
-                && ! timeout --kill-after=10s 120 rclone delete "$R2_REMOTE/" --min-age 7d >/dev/null 2>&1; then
+                && ! run_offsite_command timeout --kill-after=10s 120 "$RCLONE_BIN" delete "$R2_REMOTE/" --min-age 7d >/dev/null; then
             echo "$LOG_PREFIX R2 retention FAILED"
             r2_retention_failed=1
         fi
