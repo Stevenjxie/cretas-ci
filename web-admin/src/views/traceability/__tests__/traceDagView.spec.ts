@@ -6,7 +6,7 @@ import { loadLocaleModule } from '@/i18n';
 import TraceDagView from '../TraceDagView.vue';
 import { buildTraceGraph, chainOf, dagFitZoom, DAG_FONT, DAG_MIN_ZOOM, DAG_MAX_ZOOM, DAG_NODE_H, DAG_NODE_W } from '../traceGraph';
 import { baseTrace, cattleNode, SEASONING_NODE, sixCattleTrace } from './fixtures';
-import type { FullTraceResponse } from '@/api/traceability';
+import type { FullTraceResponse, LineageNode, ShipmentInfo } from '@/api/traceability';
 
 await loadLocaleModule('production');
 
@@ -116,7 +116,76 @@ async function mountDag(trace: FullTraceResponse) {
   return wrapper;
 }
 
+const legacyShipment: ShipmentInfo = {
+  shipmentNumber: 'DLV-20261118-001',
+  shipmentDate: '2026-11-18',
+  customerName: 'Legacy customer',
+  trackingNumber: 'LEGACY-TRACKING',
+  status: 'delivered',
+};
+const lineageChild: LineageNode = {
+  nodeType: 'SHIPMENT_RECORD',
+  nodeId: 'shipment-1',
+  batchNumber: 'DLV-20261118-001-01',
+  name: 'Lineage customer',
+  quantity: 12,
+  unit: 'kg',
+  resolved: true,
+};
+
+function shipmentTrace(shipments: ShipmentInfo[], nodes: LineageNode[], depth = 1): FullTraceResponse {
+  return baseTrace({
+    shipments,
+    qualityInspections: [],
+    lineage: {
+      rootType: 'PRODUCTION_BATCH',
+      rootId: 'pb-1',
+      ancestors: [],
+      descendants: [{ depth, nodes }],
+      maxDepth: depth,
+      nodeCount: nodes.length,
+    },
+  });
+}
+
 describe('TraceDagView 挂载', () => {
+  it.each([
+    { scenario: 'legacy only', legacy: [legacyShipment], lineage: [], expectedNumbers: ['DLV-20261118-001'] },
+    { scenario: 'lineage only', legacy: [], lineage: [lineageChild], expectedNumbers: ['DLV-20261118-001-01'] },
+    { scenario: 'legacy parent and lineage child', legacy: [legacyShipment], lineage: [lineageChild], expectedNumbers: ['DLV-20261118-001-01'] },
+    {
+      scenario: 'same number plus unrelated legacy shipment',
+      legacy: [{ ...legacyShipment, shipmentNumber: 'DLV-20261118-001-01' }, { ...legacyShipment, shipmentNumber: 'DLV-20261118-002' }],
+      lineage: [lineageChild, lineageChild],
+      expectedNumbers: ['DLV-20261118-001-01', 'DLV-20261118-002'],
+    },
+    {
+      scenario: 'multiple children of one legacy parent',
+      legacy: [legacyShipment],
+      lineage: [lineageChild, { ...lineageChild, nodeId: 'shipment-2', batchNumber: 'DLV-20261118-001-02' }],
+      expectedNumbers: ['DLV-20261118-001-01', 'DLV-20261118-001-02'],
+    },
+  ])('renders shipment numbers from $scenario', async ({ legacy, lineage, expectedNumbers }) => {
+    const w = await mountDag(shipmentTrace(legacy, lineage));
+    try {
+      const nodes = w.findAll('[data-kind="shipment"]');
+      expect(nodes).toHaveLength(expectedNumbers.length);
+      expect(nodes.map(node => node.get('[data-testid="dag-node-title"]').text())).toEqual(expectedNumbers);
+    } finally {
+      w.unmount();
+    }
+  });
+
+  it('keeps lineage quantity and customer without copying parent tracking or inventing a root edge', () => {
+    const graph = buildTraceGraph(shipmentTrace([legacyShipment], [lineageChild], 2));
+    const shipment = graph.nodes.find(node => node.kind === 'shipment')!;
+    expect(shipment.lines.map(line => line.value)).toEqual(['12.00 kg', '未记录']);
+    expect(shipment.linked).toBe(false);
+    expect(graph.edges).not.toContainEqual(expect.objectContaining({ source: 'root', target: shipment.id }));
+    expect(graph.edges).toContainEqual(expect.objectContaining({ source: shipment.id, target: 'cust:Lineage customer' }));
+    expect(graph.columns).not.toContain('下游批次');
+  });
+
   it('真渲染节点与连线 (正查+反查在同一张图)', async () => {
     const trace = richTrace();
     const g = buildTraceGraph(trace);

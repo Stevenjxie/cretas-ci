@@ -1,4 +1,4 @@
-import type { FullTraceResponse, LineageNode } from '@/api/traceability';
+import type { FullTraceResponse, LineageDepthGroup, LineageNode, ShipmentInfo } from '@/api/traceability';
 import { qualityStatusLabel, shipmentStatusLabel, nodeTypeLabel, inspectionNodeTitle, formatQueryTime, UNNAMED_NODE_TEXT } from './traceDisplay';
 
 /**
@@ -57,6 +57,7 @@ export interface TraceGraph {
 }
 
 export const MISSING = '未记录';
+const UNRECORDED_CONNECTION = '具体连线未记录';
 
 /**
  * 追溯线图的版式与字号 (默认视图要直接读得出来, 1440 宽演示截图可读)。
@@ -96,6 +97,54 @@ function lineageTone(node: LineageNode): TraceTone {
   return node.resolved === false ? 'danger' : 'neutral';
 }
 
+interface GraphShipment extends Partial<Pick<ShipmentInfo, 'trackingNumber' | 'status'>> {
+  shipmentNumber?: string | null;
+  customerName?: string | null;
+  quantity?: number | null;
+  unit?: string | null;
+  lineageKey?: string;
+  depth?: number;
+  resolved?: boolean;
+}
+
+function mergeGraphShipments(legacy: ShipmentInfo[], descendants: LineageDepthGroup[]): GraphShipment[] {
+  const legacyByNumber = new Map(legacy.map(shipment => [shipment.shipmentNumber, shipment]));
+  const coveredLegacyNumbers = new Set<string>();
+  const seenLineageKeys = new Set<string>();
+  const lineageShipments: GraphShipment[] = [];
+
+  for (const { depth, nodes } of descendants) {
+    nodes.forEach((node, index) => {
+      if (node.nodeType !== 'SHIPMENT_RECORD') return;
+      const number = node.batchNumber;
+      const key = number || node.nodeId || lineageNodeKey(node, depth, index);
+      if (seenLineageKeys.has(key)) return;
+      seenLineageKeys.add(key);
+
+      const matchingLegacy = number ? legacyByNumber.get(number) : undefined;
+      if (number) {
+        coveredLegacyNumbers.add(number);
+        // SalesServiceImpl 给子发运单追加从 01 开始的序号。
+        coveredLegacyNumbers.add(number.replace(/-(?:0[1-9]|[1-9][0-9]+)$/, ''));
+      }
+      lineageShipments.push({
+        shipmentNumber: number,
+        customerName: node.name ?? matchingLegacy?.customerName,
+        quantity: node.quantity,
+        unit: node.unit,
+        // 只有同号旧记录能补充状态与运单号，母单字段不能套用到子单。
+        status: matchingLegacy?.status,
+        trackingNumber: matchingLegacy?.trackingNumber,
+        lineageKey: key,
+        depth,
+        resolved: node.resolved,
+      });
+    });
+  }
+
+  return [...lineageShipments, ...legacy.filter(shipment => !coveredLegacyNumbers.has(shipment.shipmentNumber))];
+}
+
 export function buildTraceGraph(trace: FullTraceResponse): TraceGraph {
   const nodes: TraceGraphNode[] = [];
   const edges: TraceGraphEdge[] = [];
@@ -107,7 +156,7 @@ export function buildTraceGraph(trace: FullTraceResponse): TraceGraph {
   const descendants = [...(trace.lineage?.descendants ?? [])].sort((a, b) => a.depth - b.depth);
   const stages = [...(trace.processingStages ?? [])].sort((a, b) => (a.stageOrder ?? 0) - (b.stageOrder ?? 0));
   const inspections = trace.qualityInspections ?? [];
-  const shipments = trace.shipments ?? [];
+  const shipments = mergeGraphShipments(trace.shipments ?? [], descendants);
 
   const columns: string[] = [];
   const newColumn = (label: string) => {
@@ -134,7 +183,7 @@ export function buildTraceGraph(trace: FullTraceResponse): TraceGraph {
         column: col,
         title: node.batchNumber || UNNAMED_NODE_TEXT,
         lines,
-        statusText: unresolved ? '批次已查不到' : linked ? nodeTypeLabel(node.nodeType) : `${nodeTypeLabel(node.nodeType)} · 具体连线未记录`,
+        statusText: unresolved ? '批次已查不到' : linked ? nodeTypeLabel(node.nodeType) : `${nodeTypeLabel(node.nodeType)} · ${UNRECORDED_CONNECTION}`,
         tone: lineageTone(node),
         linked,
         target: node.sourceIndividual?.id ? { type: 'individual', id: node.sourceIndividual.id } : undefined,
@@ -214,7 +263,9 @@ export function buildTraceGraph(trace: FullTraceResponse): TraceGraph {
   for (const pid of prevIds) addEdge(pid, rootId);
 
   // —— 质检 + 下游批次 (同一列) ——
-  const hasPost = inspections.length > 0 || descendants.length > 0;
+  const hasPost = inspections.length > 0 || descendants.some(group =>
+    group.nodes.some(node => node.nodeType !== 'SHIPMENT_RECORD'),
+  );
   if (hasPost) {
     const col = newColumn(inspections.length > 0 ? '质检' : '下游批次');
     inspections.forEach((q, i) => {
@@ -241,7 +292,7 @@ export function buildTraceGraph(trace: FullTraceResponse): TraceGraph {
     descendants.forEach((group) => {
       const linked = group.depth === 1;
       group.nodes.forEach((node, i) => {
-        if (node.nodeType === 'SHIPMENT_RECORD') return; // 出货以 shipments 为准, 不重复画
+        if (node.nodeType === 'SHIPMENT_RECORD') return;
         const id = `down:${lineageNodeKey(node, group.depth, i)}`;
         nodes.push({
           id,
@@ -252,7 +303,7 @@ export function buildTraceGraph(trace: FullTraceResponse): TraceGraph {
             { label: '名称', value: node.resolved === false ? MISSING : text(node.name) },
             { label: '数量', value: qty(node.quantity, node.unit) },
           ],
-          statusText: linked ? nodeTypeLabel(node.nodeType) : `${nodeTypeLabel(node.nodeType)} · 具体连线未记录`,
+          statusText: linked ? nodeTypeLabel(node.nodeType) : `${nodeTypeLabel(node.nodeType)} · ${UNRECORDED_CONNECTION}`,
           tone: lineageTone(node),
           linked,
           target: node.batchNumber ? { type: 'trace-batch', batchNumber: node.batchNumber } : undefined,
@@ -268,7 +319,8 @@ export function buildTraceGraph(trace: FullTraceResponse): TraceGraph {
     const custCol = newColumn('客户');
     const customerIds = new Map<string, string>();
     shipments.forEach((s, i) => {
-      const id = `ship:${s.shipmentNumber || i}`;
+      const id = `ship:${s.shipmentNumber || (s.lineageKey ? `lineage:${s.lineageKey}` : i)}`;
+      const linked = s.depth === undefined || s.depth === 1;
       nodes.push({
         id,
         kind: 'shipment',
@@ -278,11 +330,11 @@ export function buildTraceGraph(trace: FullTraceResponse): TraceGraph {
           { label: '数量', value: qty(s.quantity, s.unit) },
           { label: '物流单号', value: text(s.trackingNumber) },
         ],
-        statusText: shipmentStatusLabel(s.status),
-        tone: s.status?.toLowerCase() === 'returned' ? 'danger' : s.status?.toLowerCase() === 'pending' ? 'warning' : 'neutral',
-        linked: true,
+        statusText: linked ? shipmentStatusLabel(s.status) : UNRECORDED_CONNECTION,
+        tone: s.resolved === false || s.status?.toLowerCase() === 'returned' ? 'danger' : s.status?.toLowerCase() === 'pending' ? 'warning' : 'neutral',
+        linked,
       });
-      addEdge(rootId, id);
+      if (linked) addEdge(rootId, id);
       const cname = s.customerName && s.customerName.trim() ? s.customerName.trim() : '';
       const ckey = cname || `__missing__`;
       let cid = customerIds.get(ckey);
