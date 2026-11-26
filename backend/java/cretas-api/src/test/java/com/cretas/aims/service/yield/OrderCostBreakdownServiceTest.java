@@ -21,6 +21,7 @@ import com.cretas.aims.repository.ProductionReportRepository;
 import com.cretas.aims.repository.bom.BomVersionRepository;
 import com.cretas.aims.repository.bom.BomRecipeItemRepository;
 import com.cretas.aims.repository.bom.BomRecipeRepository;
+import com.cretas.aims.service.yield.costview.ByproductCostAllocation.Weight;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -491,6 +492,17 @@ class OrderCostBreakdownServiceTest {
         assertThat(bp.getUnit()).isEqualTo("kg");
         assertThat(bp.getValue()).isEqualByComparingTo("160");
         assertThat(bp.getUnitPrice()).isEqualByComparingTo("8");
+
+        var measured = batchYieldWithByproduct("1334",
+                List.of(Map.of("name", "肥油", "quantity", 20000, "unit", "克", "unitPrice", "0.008")),
+                BigDecimal.ZERO, new BigDecimal("980"), new BigDecimal("880"));
+        measured.setAnalysisMainWeight(new Weight(new BigDecimal("80"), null));
+        when(yieldReportService.getYieldForAnalysis(F, 1L)).thenReturn(measured);
+        var analysis = service.computeForAnalysis(F, ORDER, false, false);
+        assertThat(analysis.getAnalysisInputs().main().kg()).isEqualByComparingTo("80");
+        assertThat(analysis.getAnalysisInputs().byproducts()).singleElement()
+                .satisfies(line -> assertThat(line.weight().kg()).isEqualByComparingTo("20"));
+        assertThat(service.compute(F, ORDER, false).getByproductCredit()).isEqualByComparingTo("160");
     }
 
     @Test

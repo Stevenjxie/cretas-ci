@@ -5,6 +5,8 @@ import com.cretas.aims.entity.inventory.SalesOrder;
 import com.cretas.aims.repository.inventory.SalesOrderRepository;
 import com.cretas.aims.service.processsecret.ProcessSecretCostMask;
 import com.cretas.aims.service.yield.OrderCostBreakdownService;
+import com.cretas.aims.service.yield.costview.ByproductAnalysisPolicyService.Policy;
+import com.cretas.aims.service.yield.costview.ByproductCostAllocation.Reason;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -33,6 +35,39 @@ public class ProductCostViewService {
     private final SalesOrderRepository salesOrderRepository;
     private final OrderCostBreakdownService breakdownService;
     private final ProcessSecretCostMask secretMask;
+
+    public ByproductCostAllocation.Result byproductAllocation(String factoryId, String reference, boolean byBatch,
+                                                              Policy policy, boolean maskPrice) {
+        OrderCostBreakdownDTO cb = breakdownService.computeForAnalysis(factoryId, reference, byBatch, maskPrice);
+        String product = cb.getProductTypeId();
+        Set<String> products = new LinkedHashSet<>();
+        if (product != null) products.add(product);
+        if (cb.getAnalysisInputs() != null) {
+            cb.getAnalysisInputs().byproducts().stream().map(ByproductCostAllocation.MeasuredByproduct::productTypeId)
+                    .filter(java.util.Objects::nonNull).forEach(products::add);
+        }
+        boolean hidden = product == null ? secretMask.anyHidden(factoryId, SECRET_REF)
+                : !secretMask.hiddenFor(factoryId, products, SECRET_REF).isEmpty();
+        if (hidden) return ByproductCostAllocation.allocate(policy, null, null, Reason.SECRET_HIDDEN);
+        Reason reason = maskPrice ? Reason.PRICE_MASKED : analysisCostIssue(cb);
+        return ByproductCostAllocation.allocate(policy, cb.getAnalysisInputs(), cb.getTotalCost(), reason);
+    }
+
+    private static Reason analysisCostIssue(OrderCostBreakdownDTO cb) {
+        if (!cb.isHasData()) return Reason.MISSING_MAIN_WEIGHT;
+        if (cb.getProductTypeId() == null) return Reason.MULTIPLE_MAIN_PRODUCTS;
+        ProductUnitCostAggregator.OrderPoint point = toPoint(cb, false);
+        if (cb.getTotalCost() == null || cb.getTotalCost().signum() <= 0
+                || point.rawPriceGap() || point.laborAmountGap()
+                || (cb.getPackagingDetails() != null && cb.getPackagingDetails().stream()
+                        .anyMatch(line -> "MISSING_PRICE".equals(line.getCollectionStatus())))) {
+            return Reason.MISSING_COST;
+        }
+        if (cb.getEstimatedAuxItemCount() != null && cb.getEstimatedAuxItemCount() > 0) {
+            return Reason.ESTIMATED_COST;
+        }
+        return null;
+    }
 
     /**
      * @param truncated 区间内订单超过 {@value #MAX_ORDERS} 张时为 true: 加权数只代表前 includedOrders 张,

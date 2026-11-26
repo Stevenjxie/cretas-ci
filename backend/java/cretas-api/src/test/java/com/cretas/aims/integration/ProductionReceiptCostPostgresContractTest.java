@@ -1,5 +1,9 @@
 package com.cretas.aims.integration;
 
+import com.cretas.aims.service.yield.costview.ByproductAnalysisPolicyService;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+
 import com.cretas.aims.repository.product.ProductPackagingSpecRepository;
 import com.cretas.aims.support.FinishedGoodsPackagingFixture;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -400,6 +404,22 @@ class ProductionReceiptCostPostgresContractTest {
         assertThat((BigDecimal) firstFgSql.get("produced_quantity")).isEqualByComparingTo("0.01");
         assertThat((BigDecimal) firstFgSql.get("unit_cost")).isEqualByComparingTo("28");
         assertThat(firstFgSql.get("version")).isNotNull();
+
+        // Change the analysis policy between two real warehouse receipts.
+        // Verify the policy save actually took effect and read the same posting and valuation rows again.
+        new ResourceDatabasePopulator(new ClassPathResource(
+                "db/flyway/V20261127_41__factory_byproduct_analysis_policy.sql"))
+                .execute(jdbcTemplate.getDataSource());
+        var policies = new ByproductAnalysisPolicyService(jdbcTemplate);
+        transaction.execute(status -> policies.save(FACTORY_ID,
+                new ByproductAnalysisPolicyService.Update(0L, "WEIGHT", null)));
+        assertThat(policies.resolve(FACTORY_ID, null).version()).isEqualTo(1L);
+        assertThat(jdbcTemplate.queryForMap(
+                "SELECT warehouse_received_quantity, warehouse_received_at, posting_status "
+                        + "FROM production_settlements WHERE id=?", SETTLEMENT_ID)).isEqualTo(firstSettlementSql);
+        assertThat(jdbcTemplate.queryForMap(
+                "SELECT produced_quantity, unit_cost, version FROM finished_goods_batches "
+                        + "WHERE factory_id=? AND batch_number=?", FACTORY_ID, BATCH_NUMBER)).isEqualTo(firstFgSql);
 
         entityManager.clear();
         ProductionWarehouseReceiptResponse second = transaction.execute(status -> service.confirmWarehouseReceipt(

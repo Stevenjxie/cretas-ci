@@ -1,5 +1,9 @@
 package com.cretas.aims.service.yield.impl;
 
+import com.cretas.aims.service.yield.costview.ByproductCostAllocation;
+import com.cretas.aims.service.yield.costview.ByproductCostAllocation.Weight;
+import static com.cretas.aims.service.yield.costview.ByproductCostAllocation.Reason.MISSING_MAIN_WEIGHT;
+
 import com.cretas.aims.dto.yield.BatchYieldDTO;
 import com.cretas.aims.dto.yield.StepYieldDTO;
 import com.cretas.aims.entity.ProductionReport;
@@ -113,6 +117,7 @@ public class YieldCalculationServiceImpl implements YieldCalculationService {
             boolean hasOutputSignal = false;
             // 留单产出 (markComplete=false) 只算「在产」, 不算完工; 与提交侧同口径: null/true → 完工
             boolean hasCompletingOutput = false;
+            Weight analysisMainWeight = null;
             for (ProductionReport r : group) {
                 String kind = r.getReportKind();
                 boolean kindOutput = "OUTPUT".equals(kind);
@@ -120,6 +125,9 @@ public class YieldCalculationServiceImpl implements YieldCalculationService {
                 // phase 信号: 三阶段按 reportKind; legacy (kind null) 按 input/output 有无 (与三阶段语义一致)
                 if (kindOutput || (kind == null && r.getOutputQuantity() != null
                         && r.getOutputQuantity().compareTo(BigDecimal.ZERO) > 0)) {
+                    Weight measured = Weight.measured(r.getOutputQuantity(), r.getOutputUnit(), MISSING_MAIN_WEIGHT);
+                    analysisMainWeight = analysisMainWeight == null ? measured
+                            : ByproductCostAllocation.sum(analysisMainWeight, measured);
                     hasOutputSignal = true;
                     if (!isPartialOutput(r)) {
                         hasCompletingOutput = true;
@@ -297,6 +305,7 @@ public class YieldCalculationServiceImpl implements YieldCalculationService {
                     .processName(customProcessName(head))
                     .totalInput(totalInput)
                     .totalOutput(totalOutput)
+                    .analysisMainWeight(analysisMainWeight)
                     .inputUnit(inUnit)
                     .outputUnit(outUnit)
                     .yieldRate(yieldRate)
@@ -433,6 +442,7 @@ public class YieldCalculationServiceImpl implements YieldCalculationService {
                 .batchId(reports.get(0).getBatchId())
                 .firstStepInput(firstInput)
                 .lastStepOutput(lastOutput)
+                .analysisMainWeight(last.getAnalysisMainWeight())
                 .firstStepInputUnit(first.getInputUnit())
                 .lastStepOutputUnit(last.getOutputUnit())
                 .cumulativeYieldRate(cumulative)

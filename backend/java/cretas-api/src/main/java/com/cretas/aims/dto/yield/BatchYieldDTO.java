@@ -19,6 +19,8 @@ public class BatchYieldDTO {
     private String batchNumber;
     private BigDecimal firstStepInput;       // 首道总投入 (998)
     private BigDecimal lastStepOutput;       // 末道总产出 (382.08 或 3184 盒)
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private com.cretas.aims.service.yield.costview.ByproductCostAllocation.Weight analysisMainWeight;
     private String firstStepInputUnit;
     private String lastStepOutputUnit;
     /** Last output converted to the first-step unit; null when the pinned plan cannot prove a conversion. */

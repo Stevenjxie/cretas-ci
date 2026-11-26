@@ -24,6 +24,8 @@ public interface YieldReportService {
     /** 整批出成率 (派生). */
     BatchYieldDTO getYield(String factoryId, Long batchId);
 
+    BatchYieldDTO getYieldForAnalysis(String factoryId, Long batchId);
+
     /**
      * SP-C: 按批次号查出成率 (存货生产无订单号场景).
      * 通过 findByFactoryIdAndBatchNumber 解析批次 id, 再复用 getYield.

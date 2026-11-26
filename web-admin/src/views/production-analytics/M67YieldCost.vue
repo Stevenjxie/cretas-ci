@@ -52,6 +52,12 @@
     <el-alert v-if="costError" :title="costError" type="warning" show-icon :closable="false" class="mb" />
 
     <template v-if="data">
+      <ByproductAnalysisPanel
+        v-if="analysisTarget && factoryId"
+        :key="analysisTarget"
+        :factory-id="factoryId"
+        :target-url="analysisTarget"
+      />
       <!-- 3 核心数 + 盒数 -->
       <div class="kpis">
         <KPICard title="整批出成率" :value="overallYieldKpi.value" :unit="overallYieldKpi.unit" format="number" :precision="1"
@@ -403,6 +409,7 @@ import echarts from '@/utils/echarts';
 import { useAuthStore } from '@/store/modules/auth';
 import { get } from '@/api/request';
 import KPICard from '@/components/smartbi/KPICard.vue';
+import ByproductAnalysisPanel from './ByproductAnalysisPanel.vue';
 import ChartInsightProvider from '@/views/smart-bi/components/ChartInsightProvider.vue';
 import type { UserPermissions } from '@/views/smart-bi/components/chartInsight';
 import { usePermissionStore } from '@/store/modules/permission';
@@ -569,6 +576,7 @@ const factoryId = computed(() => authStore.factoryId);
 const queryMode = ref<'order' | 'batch'>('order');
 const orderId = ref('');
 const activeOrderId = ref('');
+const analysisTarget = ref('');
 const batchNumber = ref('');
 const selectedBusinessOrderNumber = ref('');
 const orderNumberWarning = ref('');
@@ -1335,6 +1343,7 @@ async function load() {
   if (!fid || !key) return;
   loading.value = true; error.value = ''; costError.value = '';
   data.value = null;
+  analysisTarget.value = '';
   cb.value = null;
   enhancedCost.value = null;
   recon.value = null;
@@ -1365,6 +1374,7 @@ async function load() {
         return;
       }
     }
+    analysisTarget.value = `/${fid}/production/${isBatch ? 'batches' : 'orders'}/${encodeURIComponent(key)}/byproduct-allocation`;
     await loadCostBreakdown();
     await loadEnhancedBatchCost();
     await loadReconcile();

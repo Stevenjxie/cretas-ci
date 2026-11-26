@@ -24,6 +24,8 @@ import java.util.List;
 @NoArgsConstructor
 @AllArgsConstructor
 public class OrderCostBreakdownDTO {
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private com.cretas.aims.service.yield.costview.ByproductCostAllocation.Inputs analysisInputs;
 
     private String orderId;
     /** Business order number (for example SO-20260720-0001), distinct from source order UUID. */

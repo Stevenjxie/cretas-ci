@@ -1,5 +1,11 @@
 package com.cretas.aims.service.yield;
 
+import com.cretas.aims.service.yield.costview.ByproductCostAllocation;
+import com.cretas.aims.service.yield.costview.ByproductCostAllocation.Inputs;
+import com.cretas.aims.service.yield.costview.ByproductCostAllocation.MeasuredByproduct;
+import com.cretas.aims.service.yield.costview.ByproductCostAllocation.Reason;
+import com.cretas.aims.service.yield.costview.ByproductCostAllocation.Weight;
+
 import com.cretas.aims.service.yield.bom.BatchBomBinding;
 import com.cretas.aims.dto.yield.BatchYieldDTO;
 import com.cretas.aims.dto.yield.OrderCostBreakdownDTO;
@@ -34,9 +40,11 @@ import java.time.LocalTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -121,6 +129,18 @@ public class OrderCostBreakdownService {
     public static final String ESTIMATED_AUX_LABEL = "按配比估算";
 
     public OrderCostBreakdownDTO compute(String factoryId, String orderId, boolean maskPrice) {
+        return computeOrder(factoryId, orderId, maskPrice, false);
+    }
+
+    public OrderCostBreakdownDTO computeForAnalysis(String factoryId, String reference, boolean byBatch, boolean maskPrice) {
+        if (byBatch) {
+            ProductionBatch batch = findBatch(factoryId, reference);
+            return computeForBatches(factoryId, reference, List.of(batch), maskPrice, true);
+        }
+        return computeOrder(factoryId, reference, maskPrice, true);
+    }
+
+    private OrderCostBreakdownDTO computeOrder(String factoryId, String orderId, boolean maskPrice, boolean analysis) {
         List<String> planIds = planRepository.findByFactoryIdAndSourceOrderId(factoryId, orderId).stream()
                 .map(ProductionPlan::getId).filter(Objects::nonNull).collect(Collectors.toList());
         if (planIds.isEmpty()) {
@@ -130,7 +150,7 @@ public class OrderCostBreakdownService {
         if (batches.isEmpty()) {
             return empty(orderId, maskPrice);
         }
-        return computeForBatches(factoryId, orderId, batches, maskPrice);
+        return computeForBatches(factoryId, orderId, batches, maskPrice, analysis);
     }
 
     /**
@@ -157,9 +177,12 @@ public class OrderCostBreakdownService {
      * DTO.orderId 字段填 batchNumber (前端仅作展示 label)。
      */
     public OrderCostBreakdownDTO computeByBatch(String factoryId, String batchNumber, boolean maskPrice) {
-        ProductionBatch b = batchRepository.findByFactoryIdAndBatchNumber(factoryId, batchNumber)
+        return computeForBatches(factoryId, batchNumber, List.of(findBatch(factoryId, batchNumber)), maskPrice);
+    }
+
+    private ProductionBatch findBatch(String factoryId, String batchNumber) {
+        return batchRepository.findByFactoryIdAndBatchNumber(factoryId, batchNumber)
                 .orElseThrow(() -> new com.cretas.aims.exception.BusinessException(404, "生产批次不存在: " + batchNumber));
-        return computeForBatches(factoryId, batchNumber, List.of(b), maskPrice);
     }
 
     /**
@@ -193,6 +216,14 @@ public class OrderCostBreakdownService {
      */
     private OrderCostBreakdownDTO computeForBatches(String factoryId, String label,
                                                      List<ProductionBatch> batches, boolean maskPrice) {
+        return computeForBatches(factoryId, label, batches, maskPrice, false);
+    }
+
+    private OrderCostBreakdownDTO computeForBatches(String factoryId, String label,
+                                                    List<ProductionBatch> batches, boolean maskPrice, boolean analysis) {
+        Weight analysisMain = new Weight(BigDecimal.ZERO, null);
+        List<MeasuredByproduct> measuredByproducts = new ArrayList<>();
+        Set<String> analysisProductIds = new LinkedHashSet<>();
         BigDecimal labor = BigDecimal.ZERO;
         BigDecimal seasoning = BigDecimal.ZERO;
         BigDecimal packaging = BigDecimal.ZERO;
@@ -336,7 +367,15 @@ public class OrderCostBreakdownService {
                 auditEligible = auditEligible || plan.getSelectedBomRecipeId() != null
                         || plan.getPlannedNetWeightGrams() != null || plan.getSelectedWorkflowId() != null;
             }
-            BatchYieldDTO y = yieldReportService.getYield(factoryId, b.getId());
+            BatchYieldDTO y = analysis ? yieldReportService.getYieldForAnalysis(factoryId, b.getId())
+                    : yieldReportService.getYield(factoryId, b.getId());
+            if (analysis && !unreportedMultiOutputOwnerPlaceholder) {
+                analysisProductIds.add(b.getProductTypeId());
+                Weight measured = y == null || Boolean.TRUE.equals(y.getInProgress())
+                        ? null : y.getAnalysisMainWeight();
+                analysisMain = ByproductCostAllocation.sum(analysisMain, measured == null
+                        ? new Weight(null, Reason.MISSING_MAIN_WEIGHT) : measured);
+            }
             BigDecimal reportedPackagingBefore = packaging;
             if (y != null) {
                 if (y.getTotalLaborCost() != null) {
@@ -346,6 +385,16 @@ public class OrderCostBreakdownService {
                 for (int i = 0; i < steps.size(); i++) {
                     accumulateLaborDetails(laborDetails, missingCostItems, steps.get(i), auditEligible);
                     accumulateByproducts(byproductAcc, steps.get(i).getByproducts());
+                    if (analysis && steps.get(i).getByproducts() != null) {
+                        steps.get(i).getByproducts().forEach(line -> {
+                            String name = line == null ? null : stringValue(line.get("name"));
+                            String productId = line == null ? null : stringValue(line.get("productTypeId"));
+                            String unit = line == null ? null : stringValue(line.get("unit"));
+                            BigDecimal quantity = line == null ? null : toBigDecimal(line.get("quantity"));
+                            measuredByproducts.add(new MeasuredByproduct(productId, name, Weight.measured(
+                                    quantity, unit, Reason.MISSING_BYPRODUCT_WEIGHT)));
+                        });
+                    }
                     if (steps.get(i).getSampleRetainQuantity() != null) {
                         sampleRetain += steps.get(i).getSampleRetainQuantity();
                     }
@@ -763,6 +812,15 @@ public class OrderCostBreakdownService {
                 .auxiliaryAllocations(auxiliaryAllocations)
                 .sources(sources)
                 .build();
+        if (analysis) {
+            if (analysisMain.kg() != null && analysisMain.kg().signum() == 0) {
+                analysisMain = new Weight(null, Reason.MISSING_MAIN_WEIGHT);
+            }
+            dto.setAnalysisInputs(new Inputs(analysisMain, measuredByproducts));
+            // The settlement DTO may name the plan's primary SKU even if several formal
+            // outputs contribute to its cost. Only a single actual SKU identifies the main product here.
+            dto.setProductTypeId(analysisProductIds.size() == 1 ? analysisProductIds.iterator().next() : null);
+        }
         // R4 诚实 null: 有 SFI/FG 投料但成本未知 → 派生成本字段全 null (不伪造 ¥0 稀释),
         //   与小结 computeOutputUnitCost null 传播对齐。已知的料/工/调/包分桶仍保留展示。
         if (!costComplete) {

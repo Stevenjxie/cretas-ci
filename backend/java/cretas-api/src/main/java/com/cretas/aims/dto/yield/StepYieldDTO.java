@@ -21,6 +21,8 @@ public class StepYieldDTO {
     private String processName;
     private BigDecimal totalInput;       // Σ input
     private BigDecimal totalOutput;      // Σ output
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private com.cretas.aims.service.yield.costview.ByproductCostAllocation.Weight analysisMainWeight;
     private String inputUnit;
     private String outputUnit;
     /** 出成率 = Σoutput/Σinput; 单位不可比 (outputUnit!=inputUnit) 时为 null */
