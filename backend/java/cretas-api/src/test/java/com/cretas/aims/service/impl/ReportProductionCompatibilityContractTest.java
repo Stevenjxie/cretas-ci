@@ -2,6 +2,7 @@ package com.cretas.aims.service.impl;
 
 import com.cretas.aims.ai.tool.impl.report.ReportProductionTool;
 import com.cretas.aims.service.ReportService;
+import com.cretas.aims.service.integration.ExternalIntegrationService;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -37,6 +38,7 @@ class ReportProductionCompatibilityContractTest {
         var service = mock(ReportService.class);
         var report = new ReportProductionTool();
         ReflectionTestUtils.setField(report, "reportService", service);
+        ReflectionTestUtils.setField(report, "externalIntegrationService", mock(ExternalIntegrationService.class));
         ReflectionTestUtils.setField(report, "clock",
                 Clock.fixed(Instant.parse("2026-11-24T16:00:00Z"), ZoneOffset.UTC));
         LocalDate startDate = LocalDate.parse(start);

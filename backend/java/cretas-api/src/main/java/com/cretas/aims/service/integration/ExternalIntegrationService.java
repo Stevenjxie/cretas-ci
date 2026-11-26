@@ -397,6 +397,16 @@ public class ExternalIntegrationService {
         }
     }
 
+    /** 本厂是否有该外部软件的 ACTIVE 授权 (只读判断, 不抛错; 不透露别厂)。 */
+    @Transactional(readOnly = true)
+    public boolean hasActiveIntegration(String factoryId, ExternalSystem system) {
+        if (factoryId == null || system == null) return false;
+        return integrations.findByFactoryIdAndSystem(factoryId, system.code())
+                .filter(r -> factoryId.equals(r.getFactoryId()))
+                .filter(FactoryExternalIntegration::isActive)
+                .isPresent();
+    }
+
     /** 本厂该系统的授权行必须存在且 ACTIVE, 否则 404 (不区分「没有」和「暂停」, 也不透露别厂)。 */
     public FactoryExternalIntegration requireActive(String factoryId, String systemCode) {
         if (ExternalSystem.of(systemCode).isEmpty()) throw new BusinessException(404, NOT_AUTHORIZED);

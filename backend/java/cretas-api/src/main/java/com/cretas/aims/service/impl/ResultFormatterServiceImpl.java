@@ -976,6 +976,10 @@ public class ResultFormatterServiceImpl implements ResultFormatterService {
 
     @SuppressWarnings("unchecked")
     private String formatProductionReport(Map<String, Object> data, String periodLabel) {
+        String externalMessage = getString(data, "message");
+        if (data.get("externalSource") != null && externalMessage != null && !externalMessage.isEmpty()) {
+            return externalMessage;
+        }
         StringBuilder sb = new StringBuilder("生产报表");
         if (!periodLabel.isEmpty()) sb.append(" (").append(periodLabel).append(")");
         sb.append("\n");

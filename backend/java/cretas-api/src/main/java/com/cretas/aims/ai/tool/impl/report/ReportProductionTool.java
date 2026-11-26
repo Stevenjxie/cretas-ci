@@ -3,6 +3,8 @@ package com.cretas.aims.ai.tool.impl.report;
 import com.cretas.aims.ai.tool.AbstractBusinessTool;
 import com.cretas.aims.ai.tool.impl.production.ProductionReadWindow;
 import com.cretas.aims.service.ReportService;
+import com.cretas.aims.service.integration.ExternalIntegrationService;
+import com.cretas.aims.service.integration.ExternalSystem;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -29,6 +31,13 @@ public class ReportProductionTool extends AbstractBusinessTool {
 
     @Autowired
     private ReportService reportService;
+
+    @Autowired
+    private ExternalIntegrationService externalIntegrationService;
+
+    /** 外部来源工厂在本系统没有生产记录时的如实回答 (B477: 不能回「总产量 0 kg」)。 */
+    public static final String EXTERNAL_SOURCE_NO_LOCAL_OUTPUT =
+            "本厂生产数据来自外部系统（黑湖），本系统内没有这段时间的生产记录，所以不报产量。请在 SmartBI 问数里查产量。";
 
     @Autowired
     @Qualifier("productionReadClock")
@@ -109,6 +118,13 @@ public class ReportProductionTool extends AbstractBusinessTool {
 
         // 调用服务获取生产报表数据
         Map<String, Object> productionData = reportService.getProductionReport(factoryId, startDate, endDate);
+        if (isZeroOutput(productionData)
+                && externalIntegrationService.hasActiveIntegration(factoryId, ExternalSystem.BLACKLAKE)) {
+            // 0 在这里是「本系统没有记录」而不是「没生产」, 回 0 是错误数字
+            productionData = new HashMap<>();
+            productionData.put("message", EXTERNAL_SOURCE_NO_LOCAL_OUTPUT);
+            productionData.put("externalSource", ExternalSystem.BLACKLAKE.code());
+        }
 
         // 构建返回结果
         Map<String, Object> result = new HashMap<>();
@@ -130,6 +146,15 @@ public class ReportProductionTool extends AbstractBusinessTool {
         log.info("生产报表查询完成 - 工厂ID: {}, 日期范围: {} ~ {}", factoryId, startDate, endDate);
 
         return result;
+    }
+
+    private static boolean isZeroOutput(Map<String, Object> data) {
+        if (data == null) return true;
+        Object v = data.get("totalOutput");
+        if (v == null) return true;
+        if (v instanceof java.math.BigDecimal bd) return bd.signum() == 0;
+        if (v instanceof Number n) return n.doubleValue() == 0d;
+        return false;
     }
 
     /**
