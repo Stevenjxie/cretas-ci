@@ -157,16 +157,18 @@ public class TraceabilityServiceImpl implements TraceabilityService {
     public TraceabilityDTO.FullTraceResponse getFullTrace(String factoryId, String batchNumber) {
         log.info("获取完整溯源链路: factoryId={}, batchNumber={}", factoryId, batchNumber);
 
-        // 1. 查找生产批次
-        Optional<ProductionBatch> batchOpt = productionBatchRepository
-                .findByFactoryIdAndBatchNumber(factoryId, batchNumber);
-
-        if (batchOpt.isEmpty()) {
-            log.warn("未找到生产批次: {}", batchNumber);
-            return null;
+        // 同号时保留生产批入口；独立成品批号用实际产出边找到生产批。
+        ProductionBatch batch = productionBatchRepository.findByFactoryIdAndBatchNumber(factoryId, batchNumber)
+                .orElse(null);
+        FinishedGoodsBatch finishedBatch = null;
+        if (batch == null) {
+            finishedBatch = finishedGoodsBatchRepository == null ? null
+                    : finishedGoodsBatchRepository.findByFactoryIdAndBatchNumber(factoryId, batchNumber).orElse(null);
+            if (finishedBatch == null) {
+                return null;
+            }
+            batch = resolveFinishedBatchProducer(factoryId, finishedBatch);
         }
-
-        ProductionBatch batch = batchOpt.get();
 
         // 2. 构建生产信息
         TraceabilityDTO.ProductionInfo productionInfo = buildProductionInfo(batch, factoryId);
@@ -199,7 +201,7 @@ public class TraceabilityServiceImpl implements TraceabilityService {
         List<ShipmentRecord> shipmentRecords = shipmentRecordRepository
                 .findByFactoryIdAndBatchNumber(factoryId, batchNumber);
         List<TraceabilityDTO.ShipmentInfo> shipments = buildShipmentInfoList(shipmentRecords);
-        appendAllocatedSalesDeliveryShipments(factoryId, batch, shipments);
+        appendAllocatedSalesDeliveryShipments(factoryId, batch, finishedBatch, shipments);
 
         // 7. 溯源码 = 这个批次已打印标签上的码(持久化); 没打过标签就是 null, ⛔ 不现造
         String traceCode = persistedTraceCode(batch.getId());
@@ -220,6 +222,41 @@ public class TraceabilityServiceImpl implements TraceabilityService {
                 .queryTime(LocalDateTime.now())
                 .lineage(lineage)
                 .build();
+    }
+
+    private ProductionBatch resolveFinishedBatchProducer(String factoryId, FinishedGoodsBatch finishedBatch) {
+        List<BatchLineageEdge> incoming = batchLineageEdgeRepository.findByFactoryIdAndTargetIdAndTargetType(
+                        factoryId, finishedBatch.getId(), LineageEdgeRecorder.NODE_FINISHED_BATCH).stream()
+                .filter(edge -> edge.getDeletedAt() == null)
+                .toList();
+        if (incoming.stream().anyMatch(edge -> !LineageEdgeRecorder.NODE_PRODUCTION_BATCH.equals(edge.getSourceType())
+                || !LineageEdgeRecorder.EDGE_PRODUCTION_TO_FINISHED.equals(edge.getEdgeType()))) {
+            throw unresolvedFinishedBatchProducer();
+        }
+        List<String> producerIds = incoming.stream()
+                .map(BatchLineageEdge::getSourceId)
+                .distinct()
+                .toList();
+        if (producerIds.size() != 1) {
+            throw unresolvedFinishedBatchProducer();
+        }
+        Long producerId;
+        try {
+            producerId = Long.valueOf(producerIds.getFirst());
+        } catch (NumberFormatException ex) {
+            throw unresolvedFinishedBatchProducer();
+        }
+        return productionBatchRepository.findByIdAndFactoryId(producerId, factoryId)
+                .filter(batch -> Objects.equals(batch.getProductTypeId(), finishedBatch.getProductTypeId()))
+                .filter(batch -> isBlank(batch.getProductionPlanId()) || isBlank(finishedBatch.getProductionPlanId())
+                        || Objects.equals(batch.getProductionPlanId(), finishedBatch.getProductionPlanId()))
+                .orElseThrow(TraceabilityServiceImpl::unresolvedFinishedBatchProducer);
+    }
+
+    private static BusinessException unresolvedFinishedBatchProducer() {
+        return new BusinessException(409, "成品批次无法确认唯一的生产批次")
+                .withHint("如已知对应的生产批号，请用该批号查询。否则请联系管理员核实成品批次的生产来源。")
+                .withCode("TRACE_FINISHED_BATCH_PRODUCER_UNRESOLVED");
     }
 
     @Override
@@ -953,19 +990,24 @@ public class TraceabilityServiceImpl implements TraceabilityService {
      * not collapsed into a delivery-level total.
      */
     private void appendAllocatedSalesDeliveryShipments(String factoryId, ProductionBatch batch,
+                                                        FinishedGoodsBatch selectedFinishedBatch,
                                                         List<TraceabilityDTO.ShipmentInfo> shipments) {
         if (finishedGoodsBatchRepository == null
                 || salesDeliveryItemBatchAllocationRepository == null
                 || salesDeliveryItemRepository == null
-                || salesDeliveryRecordRepository == null
-                || batch.getProductionPlanId() == null
-                || batch.getProductionPlanId().isBlank()) {
+                || salesDeliveryRecordRepository == null) {
             return;
         }
 
-        List<FinishedGoodsBatch> finishedGoodsBatches = Optional.ofNullable(
-                finishedGoodsBatchRepository.findByFactoryIdAndProductionPlanIdAndDeletedAtIsNull(
-                        factoryId, batch.getProductionPlanId())).orElseGet(List::of);
+        List<FinishedGoodsBatch> finishedGoodsBatches;
+        if (selectedFinishedBatch != null) {
+            finishedGoodsBatches = List.of(selectedFinishedBatch);
+        } else if (!isBlank(batch.getProductionPlanId())) {
+            finishedGoodsBatches = finishedGoodsBatchRepository.findByFactoryIdAndProductionPlanIdAndDeletedAtIsNull(
+                    factoryId, batch.getProductionPlanId());
+        } else {
+            return;
+        }
         if (finishedGoodsBatches.isEmpty()) {
             return;
         }
@@ -980,7 +1022,8 @@ public class TraceabilityServiceImpl implements TraceabilityService {
         for (FinishedGoodsBatch finishedGoodsBatch : finishedGoodsBatches) {
             if (finishedGoodsBatch == null || isBlank(finishedGoodsBatch.getId())
                     || !Objects.equals(factoryId, finishedGoodsBatch.getFactoryId())
-                    || !Objects.equals(batch.getBatchNumber(), finishedGoodsBatch.getBatchNumber())
+                    || (selectedFinishedBatch == null
+                        && !Objects.equals(batch.getBatchNumber(), finishedGoodsBatch.getBatchNumber()))
                     || !Objects.equals(batch.getProductTypeId(), finishedGoodsBatch.getProductTypeId())) {
                 continue;
             }
@@ -1011,6 +1054,7 @@ public class TraceabilityServiceImpl implements TraceabilityService {
                 SalesDeliveryRecord delivery = salesDeliveryRecordRepository.findById(item.getDeliveryRecordId())
                         .orElse(null);
                 if (delivery == null || !Objects.equals(factoryId, delivery.getFactoryId())
+                        || (selectedFinishedBatch != null && "MASTER".equals(delivery.getRecordRole()))
                         || (delivery.getStatus() != SalesDeliveryStatus.SHIPPED
                         && delivery.getStatus() != SalesDeliveryStatus.DELIVERED)) {
                     continue;

@@ -13,6 +13,7 @@ import com.cretas.aims.entity.inventory.SalesDeliveryRecord;
 import com.cretas.aims.entity.processentry.ProcessSheetRow;
 import com.cretas.aims.entity.sales.SalesDeliveryItemBatchAllocation;
 import com.cretas.aims.entity.lineage.BatchLineageEdge;
+import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.repository.lineage.BatchLineageEdgeRepository;
 import com.cretas.aims.repository.CustomerRepository;
 import com.cretas.aims.repository.FactoryRepository;
@@ -51,8 +52,10 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -417,6 +420,72 @@ class TraceabilityServiceImplTest {
         return row;
     }
 
+    @Test
+    void fullTraceResolvesDistinctFinishedBatchNumberThroughExactProductionEdge() {
+        FinishedGoodsBatch finished = finishedGoodsBatch("finished-id", "盒");
+        finished.setBatchNumber("FG-001");
+        finished.setProductionPlanId("plan-sales");
+        ProductionBatch production = new ProductionBatch();
+        production.setId(11600L);
+        production.setFactoryId(FACTORY);
+        production.setBatchNumber("PB-001");
+        production.setProductTypeId(finished.getProductTypeId());
+        production.setProductionPlanId("plan-sales");
+
+        when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumber(FACTORY, "FG-001"))
+                .thenReturn(Optional.of(finished));
+        when(batchLineageEdgeRepository.findByFactoryIdAndTargetIdAndTargetType(FACTORY, "finished-id", "FINISHED_BATCH"))
+                .thenReturn(List.of(productionOutputEdge("11600"), productionOutputEdge("11600")));
+        when(productionBatchRepository.findByIdAndFactoryId(11600L, FACTORY)).thenReturn(Optional.of(production));
+        when(salesDeliveryItemBatchAllocationRepository.findByFactoryIdAndFinishedGoodsBatchId(FACTORY, "finished-id"))
+                .thenReturn(List.of(allocation("allocation", "101", "finished-id", "450", "盒")));
+        when(salesDeliveryItemRepository.findById(101L)).thenReturn(Optional.of(
+                deliveryItem(101L, "delivery-id", "finished-id", finished.getProductTypeId(), "盒")));
+        when(salesDeliveryRecordRepository.findById("delivery-id")).thenReturn(Optional.of(
+                delivery("delivery-id", "DLV-001-01", SalesDeliveryStatus.SHIPPED)));
+
+        TraceabilityDTO.FullTraceResponse response = service.getFullTrace(FACTORY, "FG-001");
+
+        assertThat(response.getProduction().getBatchId()).isEqualTo(11600L);
+        assertThat(response.getProduction().getBatchNumber()).isEqualTo("PB-001");
+        assertThat(response.getShipments()).singleElement().satisfies(shipment -> {
+            assertThat(shipment.getShipmentNumber()).isEqualTo("DLV-001-01");
+            assertThat(shipment.getQuantity()).isEqualTo(450.0);
+        });
+        verify(productionBatchRepository).findByFactoryIdAndBatchNumber(FACTORY, "FG-001");
+        verify(finishedGoodsBatchRepository).findByFactoryIdAndBatchNumber(FACTORY, "FG-001");
+        verify(batchLineageEdgeRepository).findByFactoryIdAndTargetIdAndTargetType(FACTORY, "finished-id", "FINISHED_BATCH");
+        verify(productionBatchRepository).findByIdAndFactoryId(11600L, FACTORY);
+        verify(finishedGoodsBatchRepository, never())
+                .findByFactoryIdAndProductionPlanIdAndDeletedAtIsNull(FACTORY, "plan-sales");
+    }
+
+    @Test
+    void fullTraceRefusesToPickOneProducerForMixedFinishedBatch() {
+        when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumber(FACTORY, "FG-001"))
+                .thenReturn(Optional.of(finishedGoodsBatch("finished-id", "盒")));
+        when(batchLineageEdgeRepository.findByFactoryIdAndTargetIdAndTargetType(FACTORY, "finished-id", "FINISHED_BATCH"))
+                .thenReturn(List.of(productionOutputEdge("11600"), productionOutputEdge("11601")));
+
+        assertThatThrownBy(() -> service.getFullTrace(FACTORY, "FG-001"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("无法确认唯一的生产批次");
+        verify(productionBatchRepository, never()).findByIdAndFactoryId(11600L, FACTORY);
+        verify(productionBatchRepository, never()).findByIdAndFactoryId(11601L, FACTORY);
+        verifyNoInteractions(salesDeliveryItemBatchAllocationRepository);
+    }
+
+    private BatchLineageEdge productionOutputEdge(String producerId) {
+        BatchLineageEdge edge = new BatchLineageEdge();
+        edge.setFactoryId(FACTORY);
+        edge.setSourceId(producerId);
+        edge.setSourceType("PRODUCTION_BATCH");
+        edge.setTargetId("finished-id");
+        edge.setTargetType("FINISHED_BATCH");
+        edge.setEdgeType("PRODUCTION_TO_FINISHED");
+        return edge;
+    }
+
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {"actual", "foreign", "wrong-source", "wrong-carrier", "missing-time", "no-edge"})
     @DisplayName("full trace projects shipped sales allocations per finished batch and native unit")
@@ -498,6 +567,7 @@ class TraceabilityServiceImplTest {
         when(salesDeliveryRecordRepository.findById("delivery-draft")).thenReturn(Optional.of(draftDelivery));
 
         TraceabilityDTO.FullTraceResponse response = service.getFullTrace(FACTORY, "FG-TRACE");
+        verify(finishedGoodsBatchRepository, never()).findByFactoryIdAndBatchNumber(FACTORY, "FG-TRACE");
         assertThat(response.getShipments().get(0).getShipmentDate()).isEqualTo(java.time.LocalDate.of(2026, 10, 15));
         assertThat(response.getShipments().get(1).getShipmentDate())
                 .isEqualTo("actual".equals(timeCase) ? actual.toLocalDate() : null);
