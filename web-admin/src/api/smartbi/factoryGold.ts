@@ -53,7 +53,7 @@ export interface CostStructureRow {
 }
 
 export interface CostStructureSummary {
-  /** 按批次数加权的平均出成率（后端算）；null = 没有任何带出成率的批次 */
+  /** 按批次数加权的平均良品率（后端算）；null = 没有可计算良品率的批次 */
   avgYieldRate?: number | null;
   yieldBatchCount?: number;
   totalMaterialCost: number | null;
@@ -80,7 +80,7 @@ export interface CostStructureResponse {
 /** One point on the yield trend */
 export interface YieldTrendPoint {
   statDate: string;
-  /** 出成率 = 良品 ÷ 实际产出 × 100，只算有出成率的批次 */
+  /** 良品率 = 良品 ÷ 实际产出 × 100，只算有良品率的批次 */
   avgYieldRate: number | null;
   yieldBatchCount?: number;
   batchCount: number;
@@ -119,7 +119,7 @@ export interface ProductCostItem {
   costPerUnit: number | null;
   /** 有成本的批次数；单位成本只基于这些批次 */
   costedBatchCount?: number;
-  /** 有出成率（报了良品与实际产出）的批次数；出成率只基于这些批次 */
+  /** 有良品率（报了良品与实际产出）的批次数；良品率只基于这些批次 */
   yieldBatchCount?: number;
 }
 

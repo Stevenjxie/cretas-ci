@@ -3,6 +3,8 @@
  * 单独成文件是为了能不挂载页面就测——口径错了页面看起来仍然「合理」，必须有断言守着。
  */
 
+import { i18n } from '@/i18n';
+
 /** 千分位整数金额，null 一律显示「—」（不是 0：不知道 ≠ 0）。 */
 export function fmtMoney(value: number | null | undefined, digits = 0): string {
   if (value == null || !Number.isFinite(value)) return '—';
@@ -34,7 +36,7 @@ export function quantityParts(byUnit: Record<string, number> | undefined | null)
 }
 
 /**
- * 汇总出成率：只读后端按批次数加权的值（单一实现，前端不自己算——两份口径会漂）。
+ * 汇总良品率：只读后端按批次数加权的值。
  * 字段缺失（后端还没升级）时返回 null，由页面如实提示「后端未更新」。
  */
 export function summaryYield(summary: { avgYieldRate?: number | null } | undefined | null): number | null {
@@ -42,7 +44,7 @@ export function summaryYield(summary: { avgYieldRate?: number | null } | undefin
   return value == null || !Number.isFinite(value) ? null : value;
 }
 
-/** 后端没返回加权出成率这个字段（区别于「返回了 null = 确实没有数据」）。 */
+/** 后端没返回加权良品率这个字段（区别于「返回了 null = 确实没有数据」）。 */
 export function summaryYieldMissing(summary: object | undefined | null): boolean {
   return !!summary && !('avgYieldRate' in summary);
 }
@@ -159,14 +161,13 @@ export function unitCostLabel(costPerUnit: number | null | undefined, unit: stri
 }
 
 /**
- * 平均出成率的说明：分母是「有出成率的批次」。全部批次都有时说「按 N 批加权」，
- * 部分批次没报良品/实际时说「N/M 批有出成率」，不让没有数的批次把「按 10 批」撑大。
+ * 平均良品率仅按有良品数和实际产出的批次加权。
  */
 export function yieldBasisText(yieldBatchCount: number | null | undefined, batchCount: number | null | undefined): string {
   const n = yieldBatchCount ?? 0;
   const total = batchCount ?? 0;
-  if (n <= 0) return '暂无带出成率的批次';
-  if (total > n) return `${n}/${total} 批有出成率，按这 ${n} 批加权`;
-  return `按 ${n} 批加权`;
+  if (n <= 0) return i18n.global.t('common.bizHub.cost.yieldBasisEmpty');
+  if (total > n) return i18n.global.t('common.bizHub.cost.yieldBasisPartial', { count: n, total });
+  return i18n.global.t('common.bizHub.cost.yieldBasisWeighted', { count: n });
 }
 

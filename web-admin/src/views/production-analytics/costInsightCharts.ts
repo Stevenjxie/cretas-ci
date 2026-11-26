@@ -125,7 +125,7 @@ export function yieldTrendInsightChart(
 }
 
 /**
- * 产品对比条形图（与图上同一批产品、同一组标签）：有价格权限比单位成本，没有比出成率。
+ * 产品对比条形图（与图上同一批产品、同一组标签）：有价格权限比单位成本，没有比良品率。
  * previousProducts 用同样的 labelOf 生成标签，上期里能按标签找到同一产品才算环比。
  */
 export function productInsightChart(

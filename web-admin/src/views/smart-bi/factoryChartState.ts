@@ -13,6 +13,11 @@ export interface FactoryChartSelectionQuery {
 export type FactoryChartQueryResult = FactoryRecommendationRequest | { error: string };
 export const DEFAULT_VISIBLE_FACTORY_CHARTS = 6;
 
+export function defaultFactoryChartPeriod(): PeriodSelection {
+  const year = new Date().getFullYear();
+  return { type: 'year', year, value: String(year), compareEnabled: false, allHistory: true };
+}
+
 export function factoryChartStorageKey(factoryId: string, source: FactoryChartSource): string {
   return `smartbi.factory-chart-selection:${factoryId}:${source}`;
 }

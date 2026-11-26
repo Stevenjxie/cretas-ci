@@ -40,6 +40,7 @@ import SalesAnalysis from './SalesAnalysis.vue';
 import TrendsView from '@/views/analytics/trends/index.vue';
 import IndicatorCenterDashboard from '@/views/indicator-center/IndicatorCenterDashboard.vue';
 import FactoryKpiPanel from './components/analysis/FactoryKpiPanel.vue';
+import { defaultFactoryChartPeriod } from './factoryChartState';
 import { resolveBusinessAnalysisTab, type BusinessAnalysisTab } from './businessAnalysisTab';
 import ChartInsights from './components/analysis/ChartInsights.vue';
 import AnalysisChatPanel from './components/analysis/AnalysisChatPanel.vue';
@@ -72,6 +73,7 @@ useChartAutoResize(hubRoot);
 const activeTab = ref<BusinessAnalysisTab>(resolveBusinessAnalysisTab(route.query));
 // KPI·指标 内层子 tab (kpi 看板 / 指标中心)。?sub= 同步, 默认 kpi。
 const kpiSubTab = ref<string>(route.query.sub === 'indicator' ? 'indicator' : 'kpi');
+const productionPeriod = ref(defaultFactoryChartPeriod());
 
 // 外部 query 变化 (e.g. 旧路径 redirect 带入 ?tab=) → 同步激活 tab。
 watch(
@@ -228,7 +230,7 @@ async function focusChart(key: string) {
           <el-tab-pane label="KPI·指标" name="kpi" lazy>
             <el-tabs v-model="kpiSubTab" type="card" class="kpi-sub-tabs" @tab-change="syncKpiSubQuery">
               <el-tab-pane label="KPI看板" name="kpi" lazy>
-                <FactoryKpiPanel :key="authStore.factoryId" />
+                <FactoryKpiPanel :key="authStore.factoryId" v-model:period="productionPeriod" />
               </el-tab-pane>
               <el-tab-pane label="指标中心" name="indicator" lazy>
                 <IndicatorCenterDashboard />
@@ -236,7 +238,7 @@ async function focusChart(key: string) {
             </el-tabs>
           </el-tab-pane>
           <el-tab-pane label="工厂图表" name="factory" lazy>
-            <FactoryChartRecommendations />
+            <FactoryChartRecommendations v-model:period="productionPeriod" />
           </el-tab-pane>
         </el-tabs>
       </div>

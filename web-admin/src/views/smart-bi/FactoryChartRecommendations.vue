@@ -21,6 +21,7 @@ import type { FactoryDetailRefreshScope } from './factoryChartDetailRefresh';
 import FactoryChartGuide from './FactoryChartGuide.vue';
 import { chartTypeLabel, recommendedAnalysisIds } from './factoryChartGuide';
 import {
+  defaultFactoryChartPeriod,
   factoryChartRequestFromSelection,
   loadFactoryChartSelectionIntent,
   selectionForEligibleIds,
@@ -37,13 +38,7 @@ const { t } = useI18n();
 // This page reads the combined business data only. Old ?source=upload&upload_id= links are ignored.
 const source = ref<FactoryChartSource>('business');
 const uploadId = ref<number | null>(null);
-const periodSelection = ref<PeriodSelection>({
-  type: 'year',
-  year: new Date().getFullYear(),
-  value: String(new Date().getFullYear()),
-  compareEnabled: false,
-  allHistory: true,
-});
+const periodSelection = defineModel<PeriodSelection>('period', { default: defaultFactoryChartPeriod });
 // Optional charts stay available in the guide; AI ordering is on by default and has no switch.
 const includeOptional = ref(true);
 const useAi = ref(true);
@@ -327,10 +322,9 @@ async function exportSelected(format: FactoryChartExportFormat) {
   }
 }
 
-function onPeriodChange(value: PeriodSelection) {
-  periodSelection.value = value;
+watch(() => JSON.stringify(periodSelection.value), () => {
   if (initialLoadDone && !initialRequestScheduled) void loadRecommendations();
-}
+});
 
 onMounted(() => {
   initialLoadDone = true;
@@ -374,7 +368,7 @@ function findingsFor(item: FactoryRecommendation) {
     <el-card shadow="never" class="filter-card">
       <div class="period-row">
         <span class="filter-label">期间</span>
-        <PeriodSelector v-model="periodSelection" :show-all-history="true" :show-compare="false" data-testid="factory-chart-period" @change="onPeriodChange" />
+        <PeriodSelector v-model="periodSelection" :show-all-history="true" :show-compare="false" data-testid="factory-chart-period" @change="periodSelection = $event" />
       </div>
       <div class="scope-note">{{ t('common.factoryChart.scopeHint') }}</div>
     </el-card>

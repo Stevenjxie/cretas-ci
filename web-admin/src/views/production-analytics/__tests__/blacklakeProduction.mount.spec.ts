@@ -643,7 +643,7 @@ describe('黑湖生产分析页面', () => {
       '/api/smartbi/factory/product-cost-compare',
     ]);
     expect(page.findComponent(BlacklakeProductionAnalysis).exists()).toBe(false);
-    expect(page.text()).toContain('出成率趋势');
+    expect(page.text()).toContain('良品率趋势');
     page.unmount();
   });
 

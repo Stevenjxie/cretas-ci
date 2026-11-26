@@ -145,9 +145,9 @@ describe('成本分析: 产品对比按单位成本 (LSM-COSTBI-B 第 3 项)', (
 
 describe('成本分析: 平均出成率分母 (LSM-COSTBI-B 第 4 项)', () => {
   it('部分批次没有出成率时说清楚 9/10，不说「按 10 批」', () => {
-    expect(yieldBasisText(9, 10)).toBe('9/10 批有出成率，按这 9 批加权');
+    expect(yieldBasisText(9, 10)).toBe('9/10 批有良品率，按这 9 批加权');
     expect(yieldBasisText(10, 10)).toBe('按 10 批加权');
-    expect(yieldBasisText(0, 10)).toBe('暂无带出成率的批次');
+    expect(yieldBasisText(0, 10)).toBe('暂无可计算良品率的批次');
   });
 });
 

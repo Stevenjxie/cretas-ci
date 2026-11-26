@@ -6,7 +6,7 @@ import json
 import copy
 from datetime import date
 from typing import Optional, Dict, List, Any, Literal
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from .chart_errors import ChartInputRoute, chart_error
 from pydantic import BaseModel, Field, validator, root_validator
@@ -30,16 +30,25 @@ router = APIRouter(route_class=ExportGuardRoute)
 dashboard_service = FinancialDashboardService()
 
 
-class FactoryRecommendationRequest(BaseModel):
+class FactoryChartPeriod(BaseModel):
+    year: int = Field(2026, ge=1900, le=2100)
+    period_type: Literal['all', 'year', 'month_range'] = 'all'
+    start_month: int = Field(1, ge=1, le=12)
+    end_month: int = Field(12, ge=1, le=12)
+
+    def check_months(self):
+        if self.start_month > self.end_month:
+            raise HTTPException(422, '开始月份不能晚于结束月份')
+        if self.period_type == 'year' and (self.start_month != 1 or self.end_month != 12):
+            raise HTTPException(422, '全年口径必须为1至12月')
+
+
+class FactoryRecommendationRequest(FactoryChartPeriod):
     source: Literal['upload', 'business'] = 'business'
     upload_id: Optional[int] = Field(None, ge=1)
     inspection_upload_id: Optional[int] = Field(None, ge=1, alias='inspectionUploadId')
     cost_upload_id: Optional[int] = Field(None, ge=1, alias='costUploadId')
     factory_id: Optional[str] = None
-    year: int = Field(2026, ge=1900, le=2100)
-    period_type: Literal['all', 'year', 'month_range'] = 'all'
-    start_month: int = Field(1, ge=1, le=12)
-    end_month: int = Field(12, ge=1, le=12)
     # Optional Shanghai day window inside the month range (relative questions
     # such as 上周).  Part of model_dump(), so it is part of every cache key.
     start_date: Optional[date] = None
@@ -163,6 +172,32 @@ async def save_factory_selection(request: FactorySelectionRequest, http_request:
     return await access(http_request, request.factory_id, request.source, request.selected_ids)
 
 
+@router.get('/factory-batch-good-rate')
+async def factory_batch_good_rate(http_request: Request, factory_id: Optional[str] = None,
+                                  period: FactoryChartPeriod = Depends()):
+    from common.tenant_identity import require_same_factory
+    from smartbi_compat._rbac_role import ANALYTICS_READ_ROLES
+    from smartbi.services.factory_charts import engine, sources
+
+    tenant = require_same_factory(http_request, factory_id)
+    if getattr(http_request.state, 'role', None) not in ANALYTICS_READ_ROLES:
+        raise HTTPException(403, '当前身份没有经营分析查看权限')
+    period.check_months()
+    try:
+        rows = await sources.load_completed_batch_rows(tenant, *sources.dates(period))
+    except Exception:
+        logger.exception('Factory batch good-product rate source read failed')
+        raise HTTPException(503, '生产批次读取失败，请重试') from None
+    if len(rows) > 10000:
+        raise HTTPException(422, '生产批次超过安全上限，请缩小期间后重试')
+    frame = pd.DataFrame([dict(row) for row in rows])
+    readings, _ = engine.quantity_ratio_series(
+        frame, engine.columns(frame), 'production', 'production.quality', '生产良品率', 'good', 'output')
+    return {'success': True, 'data': [
+        {'unit': unit, 'rate': series.total} for unit, series in readings if series.total is not None
+    ], 'message': ''}
+
+
 @router.post('/factory-recommendations')
 async def factory_recommendations(request: FactoryRecommendationRequest, http_request: Request):
     from common.tenant_identity import require_same_factory
@@ -176,10 +211,7 @@ async def factory_recommendations(request: FactoryRecommendationRequest, http_re
     role = getattr(http_request.state, 'role', None)
     if role not in ANALYTICS_READ_ROLES:
         raise HTTPException(403, '当前身份没有经营分析查看权限')
-    if request.start_month > request.end_month:
-        raise HTTPException(422, '开始月份不能晚于结束月份')
-    if request.period_type == 'year' and (request.start_month != 1 or request.end_month != 12):
-        raise HTTPException(422, '全年口径必须为1至12月')
+    request.check_months()
     can_price = _can_view_cost(role)
     stock_ask = getattr(http_request.state, 'native_stock_question', None) if request.source == 'business' else None
     errors, extra_gaps = [], []

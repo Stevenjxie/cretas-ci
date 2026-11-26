@@ -494,6 +494,33 @@ def series_candidate(series, kind, optional=False):
     return _analysis_metadata(candidate)
 
 
+def quantity_ratio_series(frame, cols, source, key, title, value_key, denominator_key):
+    """Build unit-scoped ratios from the same observations as the chart bars."""
+    value, denominator, unit = (cols[name] for name in (value_key, denominator_key, 'unit'))
+    if key == 'production.quality' and value and denominator and any(
+        frame[col].map(number).dropna().lt(0).any() for col in (value, denominator)
+    ):
+        value = None
+    if not (value and denominator and unit):
+        return [], [{'id': key, 'title': title,
+                     'missing': [ALIASES[value_key][0], ALIASES[denominator_key][0], '同一数量单位']}]
+    readings, gaps = [], []
+    for u, group in frame.groupby(unit, dropna=False):
+        if pd.isna(u) or not str(u).strip():
+            gaps.append({'id': key, 'title': title, 'missing': ['明确的分子分母单位']})
+            continue
+        points = grouped(group, cols['product'] or cols['date'] or '', value,
+                         ratio_denominator=denominator, bounded=key != 'production.yield')
+        if not points:
+            gaps.append({'id': key, 'title': title, 'missing': ['完整的分子分母，分母需大于零且数量关系有效']})
+            continue
+        readings.append((str(u).strip(), Series(
+            f'{key}@{u}', f'{title}（{u}口径）', '质量' if key.startswith('quality') else '生产', '%',
+            points, source, 'ratio', M.total(group[value].map(number)), M.total(group[denominator].map(number)),
+        )))
+    return readings, gaps
+
+
 def factory_candidates(dataset, request, can_price):
     frame = dataset.frame.copy()
     cols = columns(frame)
@@ -583,26 +610,13 @@ def factory_candidates(dataset, request, can_price):
         ('output', 'input', 'production.yield', '生产出成率'),
         ('defect', 'inspected', 'quality.defect', '检验不良率'),
     ]:
-        if cols.get(value_key) and cols.get(denominator_key) and cols['unit']:
-            for u, group in frame.groupby(cols['unit'], dropna=False):
-                if pd.isna(u) or not str(u).strip():
-                    gaps.append({'id': key, 'title': title, 'missing': ['明确的分子分母单位']})
-                    continue
-                points = grouped(group, cols.get('product') or date_col or '', cols[value_key], ratio_denominator=cols[denominator_key], bounded=key != 'production.yield')
-                if points:
-                    s = Series(f'{key}@{u}', f'{title}（{u}口径）', '质量' if key.startswith('quality') else '生产', '%', points, dataset.source,
-                               'ratio', M.total(group[cols[value_key]].map(number)), M.total(group[cols[denominator_key]].map(number)))
-                    candidate = series_candidate(s, 'bar')
-                    # Ratio display units are percentages, but their detail
-                    # rows still carry the quantity unit used as denominator.
-                    # Bind that source unit before metadata/digest generation
-                    # so mixed kg/box/case rows cannot share a detail snapshot.
-                    candidate.setdefault('engine', {})['sourceQuantityUnit'] = str(u).strip()
-                    eligible.append(candidate)
-                else:
-                    gaps.append({'id': key, 'title': title, 'missing': ['完整的分子分母，分母需大于零且数量关系有效']})
-        else:
-            gaps.append({'id': key, 'title': title, 'missing': [ALIASES[value_key][0], ALIASES[denominator_key][0], '同一数量单位']})
+        readings, ratio_gaps = quantity_ratio_series(
+            frame, cols, dataset.source, key, title, value_key, denominator_key)
+        gaps.extend(ratio_gaps)
+        for unit, series in readings:
+            candidate = series_candidate(series, 'bar')
+            candidate.setdefault('engine', {})['sourceQuantityUnit'] = unit
+            eligible.append(candidate)
     # Rank defects by rate, not count: the biggest product always has the most defects.
     defect_base = cols['inspected'] or cols['output']
     defect_rate_added = False

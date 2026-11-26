@@ -18,6 +18,7 @@ import ChartInsight from '@/views/smart-bi/components/ChartInsight.vue';
 import { useChartInsight } from '@/composables/useChartInsight';
 import type { ChartWithMeta } from '@/views/smart-bi/components/chartInsight';
 import { toDateString } from '@/utils/dateFormat';
+import { i18n } from '@/i18n';
 import { processPieByUnit } from './processPieByUnit';
 import BlacklakeProductionAnalysis from './BlacklakeProductionAnalysis.vue';
 
@@ -25,6 +26,7 @@ import BlacklakeProductionAnalysis from './BlacklakeProductionAnalysis.vue';
 
 // KPI row comes from Java (MoM comparison not available in gold)
 const dashboard = ref<ProductionDashboard | null>(null);
+const t = (key: string): string => i18n.global.t(key);
 
 const authStore = useAuthStore();
 const factoryId = computed(() => authStore.factoryId);
@@ -191,7 +193,7 @@ function renderTrendChart() {
   });
 }
 
-// ── 出成率趋势 — 来自 gold yield-trend (avgYieldRate per day) ──
+// ── 良品率趋势 — 来自 gold yield-trend (avgYieldRate per day) ──
 
 function renderYieldChart() {
   if (!yieldChartRef.value || !hasYieldData.value) return;
@@ -201,12 +203,12 @@ function renderYieldChart() {
   const rates = trend.map(p => p.avgYieldRate != null ? Number(p.avgYieldRate.toFixed(1)) : 0);
   const minRate = rates.filter(v => v > 0);
   yieldChart.setOption({
-    tooltip: { trigger: 'axis', confine: true, formatter: '{b}<br/>出成率: {c}%' },
+    tooltip: { trigger: 'axis', confine: true, formatter: `{b}<br/>${t('common.bizHub.cost.yield')}: {c}%` },
     grid: { top: 30, right: 20, bottom: 30, left: 60 },
     xAxis: { type: 'category', data: dates },
-    yAxis: { type: 'value', name: '出成率(%)', min: minRate.length ? Math.max(0, Math.min(...minRate) - 5) : 0, max: 100 },
+    yAxis: { type: 'value', name: `${t('common.bizHub.cost.yield')} (%)`, min: minRate.length ? Math.max(0, Math.min(...minRate) - 5) : 0, max: 100 },
     series: [{
-      name: '出成率', type: 'line', data: rates, smooth: true, connectNulls: false,
+      name: t('common.bizHub.cost.yield'), type: 'line', data: rates, smooth: true, connectNulls: false,
       itemStyle: { color: '#f5576c' },
       areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: 'rgba(245,87,108,0.3)' }, { offset: 1, color: 'rgba(245,87,108,0.02)' }] } },
       markLine: { data: [{ yAxis: 80, name: '基准', lineStyle: { color: '#52c41a', type: 'dashed' }, label: { formatter: '基准 80%' } }], silent: true },
@@ -228,7 +230,7 @@ function renderProductChart() {
       formatter: (params: Array<{ name: string; dataIndex: number }>) => {
         const p = prods[params[0]?.dataIndex ?? 0];
         if (!p) return '';
-        return `${p.productTypeId}<br/>实际产出: ${(p.totalActualQty ?? 0).toFixed(1)} kg<br/>批次: ${p.batchCount}<br/>出成率: ${p.avgYieldRate?.toFixed(1) ?? '—'}%`;
+        return `${p.productTypeId}<br/>实际产出: ${(p.totalActualQty ?? 0).toFixed(1)} kg<br/>批次: ${p.batchCount}<br/>${t('common.bizHub.cost.yield')}: ${p.avgYieldRate?.toFixed(1) ?? '—'}%`;
       },
     },
     grid: { top: 20, right: 20, bottom: 70, left: 60 },
@@ -267,7 +269,7 @@ const hasTrendData = computed(() => {
   return trend.some(p => (p.totalActualQty ?? 0) > 0 || (p.totalGoodQty ?? 0) > 0);
 });
 
-// 出成率趋势: gold yield-trend avgYieldRate
+// 良品率趋势: gold yield-trend avgYieldRate
 const hasYieldData = computed(() => gold.hasYieldTrend.value);
 
 // 产品产出对比: gold product-cost-compare totalActualQty
@@ -283,7 +285,7 @@ const processPie = computed(() => processPieByUnit(dashboard.value?.byProcess));
 
 // ==================== Chart Insight ====================
 // LINE 1: 日产出趋势 (trendChart) — gold totalActualQty, xDim:'time', TREND
-// LINE 2: 出成率趋势 (yieldChart) — gold avgYieldRate, xDim:'time', yMetric:'pct', TREND
+// LINE 2: 良品率趋势 (yieldChart) — gold avgYieldRate, xDim:'time', yMetric:'pct', TREND
 // BAR:    产品产出   (productChart) — gold totalActualQty, xDim:'product', RANKING
 // PIE:    工序分布   (processChart) — Java byProcess, PIE PROPORTION
 
@@ -316,7 +318,7 @@ const { insight: prodYieldInsight, loading: prodYieldInsightLoading } = useChart
     return {
       chart: {
         chartType: 'LINE',
-        title: '出成率趋势',
+        title: t('common.bizHub.cost.yieldTrend'),
         meta: { xDim: 'time', yMetric: 'pct', aggregation: 'avg', domain: 'factory' },
         config: {
           xAxis: { data: trend.map(p => p.statDate.slice(5)) },
@@ -480,9 +482,9 @@ onBeforeUnmount(() => {
         <ChartInsight :insight="prodTrendInsight" :loading="prodTrendInsightLoading" depth="detailed" />
       </div>
       <div class="chart-card">
-        <div class="chart-title">出成率趋势 <span class="chart-source">gold</span></div>
+        <div class="chart-title">{{ t('common.bizHub.cost.yieldTrend') }} <span class="chart-source">gold</span></div>
         <div v-show="hasYieldData" ref="yieldChartRef" class="chart-body" />
-        <el-empty v-if="!hasYieldData && !gold.loading.value" description="该期暂无出成率数据（需 ≥ 2 天报工且记录实际产出）" :image-size="80" class="chart-empty" />
+        <el-empty v-if="!hasYieldData && !gold.loading.value" :description="t('common.bizHub.cost.yieldMissingOutput')" :image-size="80" class="chart-empty" />
         <!-- Insight: LINE TREND (factory, xDim:time, yMetric:pct, gold avgYieldRate) -->
         <ChartInsight :insight="prodYieldInsight" :loading="prodYieldInsightLoading" depth="detailed" />
       </div>
@@ -513,7 +515,7 @@ onBeforeUnmount(() => {
         <el-table-column prop="productName" label="产品" min-width="140" />
         <el-table-column prop="output" label="实际产出(kg)" width="120" align="right" />
         <el-table-column prop="good" label="良品(kg)" width="100" align="right" />
-        <el-table-column prop="yieldRate" label="出成率" width="90" align="center" />
+        <el-table-column prop="yieldRate" :label="t('common.bizHub.cost.yield')" width="90" align="center" />
         <el-table-column prop="reportCount" label="批次数" width="80" align="center" />
       </el-table>
     </div>

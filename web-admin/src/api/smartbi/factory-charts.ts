@@ -87,6 +87,27 @@ export interface FactoryRecommendationsResponse {
   message?: string;
 }
 
+export interface FactoryBatchGoodRate {
+  unit: string;
+  rate: number;
+}
+
+export function getFactoryBatchGoodRates(
+  period: Pick<FactoryRecommendationRequest, 'year' | 'period_type' | 'start_month' | 'end_month'>,
+  factoryId: string,
+) {
+  const query = new URLSearchParams({
+    factory_id: factoryId,
+    year: String(period.year),
+    period_type: period.period_type,
+    start_month: String(period.start_month),
+    end_month: String(period.end_month),
+  });
+  return pythonFetch<{ success: boolean; data: FactoryBatchGoodRate[]; message: string }>(
+    `/api/smartbi/financial-dashboard/factory-batch-good-rate?${query}`,
+  );
+}
+
 /** The server qualifies candidates and computes all values; the browser only renders them. */
 export async function getFactoryChartRecommendations(
   payload: FactoryRecommendationRequest,
