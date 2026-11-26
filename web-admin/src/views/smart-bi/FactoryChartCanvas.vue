@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { applyFactoryChartResponsive } from '@/utils/factory-chart-responsive';
+import { polishFactoryChartOption } from './factoryChartPolish';
 
 const props = withDefaults(defineProps<{
   option: Record<string, unknown>;
   height?: number;
   fullCategoryLabels?: boolean;
   productCategoryLabels?: boolean;
+  polish?: boolean;
 }>(), { height: 320 });
 const emit = defineEmits<{
   click: [params: { name?: string; seriesName?: string; dataIndex?: number }];
@@ -132,7 +134,7 @@ async function render() {
     if (!chartEl.value || version !== renderVersion) return;
     if (!instance) instance = echarts.init(chartEl.value, 'cretas') as unknown as ChartInstance;
     instance.resize();
-    instance.setOption(responsive, { notMerge: true });
+    instance.setOption(props.polish ? polishFactoryChartOption(responsive, viewportWidth) : responsive, { notMerge: true });
     instance.off?.('click');
     instance.on?.('click', (params) => emit('click', params));
     if (version === renderVersion) emit('ready');
@@ -152,7 +154,7 @@ onMounted(async () => {
     resizeObserver.observe(viewportEl.value);
   }
 });
-watch(() => [props.option, props.height, props.fullCategoryLabels, props.productCategoryLabels],
+watch(() => [props.option, props.height, props.fullCategoryLabels, props.productCategoryLabels, props.polish],
   () => { void render(); }, { deep: true });
 onBeforeUnmount(() => { renderVersion += 1; resizeObserver?.disconnect(); resizeObserver = null; instance?.dispose(); instance = null; });
 </script>

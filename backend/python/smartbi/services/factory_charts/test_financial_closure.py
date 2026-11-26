@@ -67,7 +67,7 @@ def test_category_comparison_no_false_growth_and_both_period_legends(prior,expec
 def test_default_selection_does_not_repeat_same_metric_view():
     ids=['upload.production.output@kg:line','upload.production.output@kg:area','upload.finance.budget_achievement',
          'upload.finance.variance_analysis','upload.cost.structure:donut','upload.cost.structure:pareto','upload.quality.pass:bar']
-    assert default_selection([{'id':i} for i in ids])==[ids[0],ids[2],ids[4],ids[6]]
+    assert default_selection([{'id':i} for i in ids])==[ids[0],ids[6],ids[2],ids[4]]
 
 
 def test_historical_balances_do_not_sum_months():

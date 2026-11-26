@@ -131,3 +131,15 @@ it('shows product names without code tails and uses the shortest distinct suffix
     wrapper.unmount();
   }
 });
+
+it('applies the readability polish only when asked to', async () => {
+  const option = { xAxis: { type: 'category', data: ['a'] }, yAxis: { type: 'value' }, series: [{ type: 'line', smooth: true, data: [1] }] };
+  const plain = mount(FactoryChartCanvas, { props: { option } });
+  await flushPromises();
+  expect(h.setOption.mock.lastCall?.[0].series[0].smooth).toBe(true);
+  plain.unmount();
+  const polished = mount(FactoryChartCanvas, { props: { option, polish: true } });
+  await flushPromises();
+  expect(h.setOption.mock.lastCall?.[0].series[0].smooth).toBe(false);
+  polished.unmount();
+});

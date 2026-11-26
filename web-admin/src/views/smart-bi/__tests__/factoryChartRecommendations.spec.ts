@@ -134,7 +134,7 @@ describe('FactoryChartRecommendations mounted workflow', () => {
     const page = await mountPage();
     expect(page!.findAll('.chart-stub')).toHaveLength(1);
     expect(page!.find('.chart-stub').attributes('data-title')).toBe('毛利趋势');
-    expect(page!.text()).toContain('尚未保存选择');
+    expect(page!.text()).not.toContain('尚未保存选择');
     expect(h.api.saveFactoryChartSelection).not.toHaveBeenCalled();
     await page!.get('[data-testid="factory-chart-save-selection"]').trigger('click');
     await flushPromises();
@@ -176,9 +176,6 @@ describe('FactoryChartRecommendations mounted workflow', () => {
     await page!.get('[data-testid="factory-chart-save-selection"]').trigger('click');
     await nextTick();
     expect(h.api.saveFactoryChartSelection).toHaveBeenCalledTimes(1);
-    h.api.getFactoryChartRecommendations.mockResolvedValueOnce(response({ source: 'upload' }));
-    page!.findAllComponents({ name: 'ElSelect' })[0].vm.$emit('update:modelValue', 'upload');
-    await flushPromises();
     finishFirst({ success: true, data: { factoryId: 'F006', source: 'business', selectedIds: ['margin'], updatedAt: 'now' } });
     await flushPromises();
     expect(h.api.saveFactoryChartSelection).toHaveBeenCalledTimes(2);
@@ -249,24 +246,47 @@ describe('FactoryChartRecommendations mounted workflow', () => {
     expect(page!.find('.chart-stub').attributes('data-title')).toBe('产量趋势');
   });
 
-  it('keeps the active upload in the URL and clears it when returning to business data', async () => {
-    h.route.query = { tab: 'factory' };
-    h.replace.mockImplementation(({ query }: { query: Record<string, unknown> }) => { h.route.query = query; return Promise.resolve(); });
+  it('ignores an old upload bookmark: reads business data only and strips the query', async () => {
+    h.route.query = { tab: 'factory', source: 'upload', upload_id: '42' };
     const page = await mountPage();
-    h.api.getFactoryChartRecommendations.mockResolvedValueOnce(response({ source: 'upload' }));
-    page!.findAllComponents({ name: 'ElSelect' })[0].vm.$emit('update:modelValue', 'upload');
-    await flushPromises();
-    expect(h.replace).toHaveBeenLastCalledWith({ query: { tab: 'factory', upload_id: '42' } });
-    page!.findAllComponents({ name: 'ElSelect' })[0].vm.$emit('update:modelValue', 'business');
-    await flushPromises();
-    expect(h.replace).toHaveBeenLastCalledWith({ query: { tab: 'factory' } });
+    expect(h.api.getFactoryChartRecommendations.mock.calls.at(-1)?.[0]).toMatchObject({ source: 'business' });
+    expect(h.api.getFactoryChartRecommendations.mock.calls.at(-1)?.[0]).not.toHaveProperty('upload_id');
+    expect(h.replace).toHaveBeenCalledWith({ query: { tab: 'factory' } });
+    expect(h.api.getUploadHistory).not.toHaveBeenCalled();
+    expect(page!.find('[data-testid="factory-chart-source"]').exists()).toBe(false);
+    expect(page!.find('[data-testid="factory-chart-upload"]').exists()).toBe(false);
+  });
+  it('hides developer controls, the required badge and the AI ordering line from customers', async () => {
+    const page = await mountPage();
+    for (const id of ['source', 'upload', 'optional', 'ai', 'ranking']) {
+      expect(page!.find(`[data-testid="factory-chart-${id}"]`).exists(), id).toBe(false);
+    }
+    expect(page!.find('.chart-stub').attributes('polish')).toBeDefined();
+    expect(page!.text()).not.toContain('必需');
+    expect(page!.text()).not.toContain('AI 已排序');
+    expect(page!.text()).not.toContain('仅调整顺序');
+    expect(page!.text()).not.toContain('包含可选图表');
+    expect(page!.text()).not.toContain('导出当前显示图表');
+    expect(page!.find('[data-testid="factory-chart-export"]').exists()).toBe(true);
+    expect(page!.text()).toContain('还有 1 张图缺少数据暂时画不出，点开看缺什么');
+  });
+  it('shows a rule-decided warning banner on the card that has one and not on others', async () => {
+    const [first, second] = response().data.recommendations;
+    h.api.getFactoryChartRecommendations.mockResolvedValue(response({
+      recommendations: [{ ...first, alert: { level: 'warning', kind: 'plan_shortfall', message: '计划达成 83.28%，比计划少 65,384 kg' } }, second],
+    }));
+    const page = await mountPage();
+    const alerts = page!.findAll('[data-testid="factory-chart-alert"]');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].text()).toContain('计划达成 83.28%');
+    expect(page!.get('[data-testid="factory-chart-card-yield"]').find('[data-testid="factory-chart-alert"]').exists()).toBe(true);
+    expect(page!.get('[data-testid="factory-chart-card-margin"]').find('[data-testid="factory-chart-alert"]').exists()).toBe(false);
   });
   it('loads business data, renders server chart/facts, and persists checkbox selection', async () => {
     const page = await mountPage();
-    expect(h.api.getUploadHistory).toHaveBeenCalledWith();
+    expect(h.api.getUploadHistory).not.toHaveBeenCalled();
     expect(h.api.getFactoryChartRecommendations).toHaveBeenCalled();
     expect(h.api.getFactoryChartRecommendations.mock.calls.at(-1)?.[0]).toMatchObject({ source: 'business', period_type: 'all', factory_id: 'F006', include_optional: true, use_ai: true });
-    expect(page!.text()).toContain('规则排序（未经AI排序）');
     expect(page!.text()).toContain('说明');
     expect(page!.text()).not.toContain('规则依据');
     const details = page!.get('[data-testid="factory-chart-card-yield"] table.source-details');
@@ -292,13 +312,8 @@ describe('FactoryChartRecommendations mounted workflow', () => {
     expect(page!.findAll('.chart-stub')).toHaveLength(1);
   });
 
-  it('switches to upload source and sends selected upload id, then maps period changes', async () => {
+  it('maps period changes into the request', async () => {
     const page = await mountPage();
-    const sourceSelect = page!.findComponent({ name: 'ElSelect' });
-    sourceSelect.vm.$emit('update:modelValue', 'upload');
-    await flushPromises();
-    expect(h.api.getFactoryChartRecommendations.mock.calls.at(-1)?.[0]).toMatchObject({ source: 'upload', upload_id: 42 });
-
     const period = page!.findComponent(PeriodSelector);
     period.vm.$emit('update:modelValue', { type: 'month', year: 2026, value: '2026-03', compareEnabled: false });
     await flushPromises();
@@ -315,20 +330,6 @@ describe('FactoryChartRecommendations mounted workflow', () => {
     await page!.find('[data-testid="factory-chart-source-errors"] .el-button').trigger('click');
     await flushPromises();
     expect(h.api.getFactoryChartRecommendations).toHaveBeenCalledTimes(2);
-    expect(page!.findAll('.chart-stub')).toHaveLength(2);
-  });
-
-  it('loads an upload query automatically and exposes upload-history failure with retry', async () => {
-    h.route.query = { upload_id: '42' };
-    h.api.getFactoryChartRecommendations.mockResolvedValue(response({ source: 'upload' }));
-    h.api.getUploadHistory.mockResolvedValueOnce({ success: false, data: [] });
-    const page = await mountPage();
-    expect(h.api.getFactoryChartRecommendations.mock.calls.at(-1)?.[0]).toMatchObject({ source: 'upload', upload_id: 42 });
-    expect(page!.find('[data-testid="factory-chart-source-load-error"]').exists()).toBe(true);
-    h.api.getUploadHistory.mockResolvedValueOnce({ success: true, data: [] });
-    await page!.find('[data-testid="factory-chart-source-load-error"] .el-button').trigger('click');
-    await flushPromises();
-    expect(page!.find('[data-testid="factory-chart-source-load-error"]').exists()).toBe(false);
     expect(page!.findAll('.chart-stub')).toHaveLength(2);
   });
 
@@ -415,28 +416,28 @@ describe('FactoryChartRecommendations mounted workflow', () => {
     expect(h.api.saveFactoryChartSelection).not.toHaveBeenCalled();
   });
 
-  it('retains business questions across product reloads and clears the product when source changes', async () => {
+  it('retains business questions across product reloads and clears the product on request', async () => {
     const page = await mountPage();
     page.findComponent(FactoryChartGuide).vm.$emit('context', { mode: 'browse', domain: '生产', family: 'all' });
     h.api.getFactoryChartRecommendations.mockResolvedValueOnce(response({ analysisSubject: 'p1', analysisScopeLabel: '黄油鸡', subjects: [{ id: 'p1', label: '黄油鸡' }] }));
     page.findComponent(FactoryChartGuide).vm.$emit('subject', 'p1');
     await flushPromises();
     expect(page.findComponent(FactoryChartGuide).props('context').mode).toBe('browse');
-    h.api.getFactoryChartRecommendations.mockResolvedValueOnce(response({ source: 'upload' }));
-    page.findAllComponents({ name: 'ElSelect' })[0].vm.$emit('update:modelValue', 'upload');
+    h.api.getFactoryChartRecommendations.mockResolvedValueOnce(response());
+    page.findComponent(FactoryChartGuide).vm.$emit('subject', null);
     await flushPromises();
-    expect(h.api.getFactoryChartRecommendations.mock.calls.at(-1)?.[0]).toMatchObject({ source: 'upload', analysis_subject: null });
+    expect(h.api.getFactoryChartRecommendations.mock.calls.at(-1)?.[0]).toMatchObject({ source: 'business', analysis_subject: null });
   });
 
   it.each(['user', 'role'])('drops high-role in-flight data after switching %s within the same factory', async mode => {
     let resolveOld!: (value: unknown) => void;
     h.api.getFactoryChartRecommendations.mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve; }));
     const page = await mountPage();
-    h.api.getFactoryChartRecommendations.mockResolvedValueOnce(response({ recommendations: [], subjects: [], sourceLabel: '新用户受限视图' }));
+    h.api.getFactoryChartRecommendations.mockResolvedValueOnce(response({ recommendations: [], subjects: [], analysisScopeLabel: '新用户受限视图' }));
     if (mode === 'user') h.authStore!.user = { id: 1558 };
     else h.authStore!.currentRole = 'quality_inspector';
     await flushPromises();
-    resolveOld(response({ sourceLabel: '旧管理员金额数据', subjects: [{ id: 'private', label: '旧受限产品' }] }));
+    resolveOld(response({ analysisScopeLabel: '旧管理员金额数据', subjects: [{ id: 'private', label: '旧受限产品' }] }));
     await flushPromises();
     expect(page.text()).toContain('新用户受限视图');
     expect(page.text()).not.toContain('旧管理员金额数据');

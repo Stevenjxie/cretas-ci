@@ -3,6 +3,7 @@ import math
 import pandas as pd
 from smartbi.services.charts.registry import get_strategy
 from smartbi.services.financial import metrics as M
+from .alerts import plan_alert
 from .metrics import Series, number, grouped, display
 
 
@@ -28,7 +29,10 @@ def build(frame, cols, request, can_price, source):
             data = pd.DataFrame({'项目': [k for k, _ in actual], '计划': [v for _, v in planned], '实际': [v for _, v in actual]})
             option = get_strategy('budget_comparison').build(data, '项目', ['计划', '实际'])
             option['xAxis']['data'] = [k for k, _ in actual]
-            option['yAxis'][0]['name'] = option['yAxis'][0]['name'].replace('金额', '数量') + f'（{unit}）'
+            # Values stay in the source unit, so the axis name must not claim 万.
+            option['yAxis'][0]['name'] = f'数量（{unit}）'
+            option['xAxis'].setdefault('axisLabel', {}).update({'margin': 14, 'rotate': 0, 'interval': 'auto'})
+            option['xAxis']['axisLabel']['hideOverlap'] = True
             for line in option['series']:
                 if line['name'] == '预算':
                     line['name'] = '计划'
@@ -37,6 +41,7 @@ def build(frame, cols, request, can_price, source):
                 if line['name'] == '达成率':
                     line['data'] = [M.ratio(a, p).value for (_, a), (_, p) in zip(actual, planned)]
                     line['itemStyle']['color'] = '#e6a23c'
+                    line['smooth'] = False
                     option['yAxis'][1]['max'] = math.ceil(round(max(120, max(line['data']) * 1.1), 8) / 10) * 10
             option['legend']['data'] = ['计划' if n == '预算' else n for n in option['legend']['data']]
             s = Series(f'production.plan@{unit}', '计划与实际产量', '生产', str(unit), actual, source)
@@ -44,6 +49,9 @@ def build(frame, cols, request, can_price, source):
             target, achieved = M.total(v for _, v in planned), M.total(v for _, v in actual)
             rate = M.ratio(achieved, target).value
             c['kpis'] += [{'label': '计划', 'value': display(target), 'unit': str(unit)}, {'label': '计划达成率', 'value': display(rate), 'unit': '%'}]
+            plan_warning = plan_alert(rate, target, achieved, str(unit))
+            if plan_warning:
+                c['alert'] = plan_warning
             c['findings']['attention' if rate < 100 else 'good'].append(f'实际 {display(achieved)} / 计划 {display(target)}{unit}，达成 {display(rate)}%')
             charts.append(c)
             if request.include_optional:

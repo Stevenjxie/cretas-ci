@@ -94,7 +94,6 @@ function variant(group: AnalysisFamily, id: string) { emit('preview', replaceFam
       </div>
     </div>
     <template v-if="mode === 'guide'">
-      <p class="guide-note">期间使用上方选择。产品目录来自当前数据源；切换画法与单位仅预览，点击“保存当前选择”后才同步。</p>
       <el-button type="primary" :disabled="loading || !recommendationIds.length" data-testid="factory-chart-guide-generate" @click="emit('analysis', recommendationIds)">查看分析{{ recommendationIds.length ? `（${recommendationIds.length} 张）` : '' }}</el-button>
       <p v-if="!recommendationIds.length" class="guide-note" role="status">当前范围没有满足数据条件的分析，请调整范围或查看下方条件说明。</p>
     </template>

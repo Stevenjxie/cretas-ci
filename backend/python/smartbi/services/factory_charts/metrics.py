@@ -39,7 +39,7 @@ def display(value: float) -> str:
 
 
 HIGHER_IS_BETTER = ('production.quality', 'quality.pass', 'production.yield', 'production.oee')
-LOWER_IS_BETTER = ('cost.unit', 'quality.defect', 'process.loss')
+LOWER_IS_BETTER = ('cost.unit', 'quality.defect', 'quality.counts', 'process.loss')
 
 
 @dataclass

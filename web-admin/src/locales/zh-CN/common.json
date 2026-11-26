@@ -1678,5 +1678,9 @@
   "common.statementAmount.unavailable": "暂时无法确认报表金额权限，请刷新后重试。",
   "common.statementAmount.thresholdHelp": "填写逗号分隔的英文岗位码，控制谁能查看和导出利润表、资产负债表和现金流量表的金额。留空时仅厂长和有该厂访问权的平台账号可查看。",
   "common.factoryChart.explain": "说明",
-  "common.factoryChart.currentData": "当前数据"
+  "common.factoryChart.currentData": "当前数据",
+  "common.factoryChart.scopeHint": "选好期间，下面按问题查看分析。",
+  "common.factoryChart.export": "导出",
+  "common.factoryChart.unavailableHint": "还有 {count} 张图缺少数据暂时画不出，点开看缺什么",
+  "common.factoryChart.unavailableHide": "收起说明"
 }

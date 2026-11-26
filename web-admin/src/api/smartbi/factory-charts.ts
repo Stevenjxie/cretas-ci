@@ -38,6 +38,8 @@ export interface FactoryRecommendation {
   sourceDisplay?: string;
   unit: string;
   findings: FactoryChartFindings;
+  /** Rule-decided warning (no LLM): shown as a banner at the top of the card. */
+  alert?: { level: 'warning'; kind: string; message: string };
   chart: { chartType: string; echartsOption: Record<string, unknown> };
   kpis: FactoryChartKpi[];
   /** Financial candidates may return a structured table object; rendering is intentionally deferred. */

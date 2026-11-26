@@ -1678,5 +1678,9 @@
   "common.statementAmount.unavailable": "Impossibile verificare l’autorizzazione agli importi. Aggiorna la pagina e riprova.",
   "common.statementAmount.thresholdHelp": "Inserisci i codici dei ruoli separati da virgole per consentire la visualizzazione e l’esportazione degli importi di conto economico, stato patrimoniale e rendiconto finanziario. Lascia vuoto per consentire l’accesso solo ai direttori dello stabilimento e agli account di piattaforma autorizzati per questo stabilimento.",
   "common.factoryChart.explain": "Nota",
-  "common.factoryChart.currentData": "Dati attuali"
+  "common.factoryChart.currentData": "Dati attuali",
+  "common.factoryChart.scopeHint": "Scegli il periodo, poi consulta l'analisi per domanda qui sotto.",
+  "common.factoryChart.export": "Esporta",
+  "common.factoryChart.unavailableHint": "Altri {count} grafici non si possono ancora disegnare perché mancano dati. Apri per vedere cosa manca.",
+  "common.factoryChart.unavailableHide": "Nascondi dettagli"
 }

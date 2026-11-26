@@ -15,6 +15,7 @@ from smartbi.services.charts.registry import get_strategy
 from smartbi.services.financial import metrics as M
 from smartbi.services.financial.base import _sanitize_for_json
 from smartbi.services.financial_dashboard import FinancialDashboardService
+from .alerts import ratio_alert
 from .metrics import Series, display, grouped, number
 from .display_text import source_display
 from .newstock_buckets import CONTRACT_KEY, contract as stock_count_contract, positive_balance, prepare_rows as prepare_stock_rows
@@ -77,7 +78,7 @@ _FAMILY_LABELS = {
     'production.output': '产量趋势', 'production.products': '产品产量',
     'production.quality': '生产良品率', 'production.yield': '生产出成率',
     'quality.pass': '检验合格率', 'quality.defect': '检验不良率',
-    'quality.counts': '不良数量排名', 'sales.trend': '销售金额趋势',
+    'quality.counts': '不良排名', 'sales.trend': '销售金额趋势',
     'sales.products': '产品销售结构', 'purchase.trend': '采购入库金额趋势',
     'purchase.suppliers': '供应商入库金额', 'purchase.quantity': '采购入库数量',
     'stock.materials': '可用库存数量', 'cost.structure': '生产成本结构',
@@ -422,6 +423,9 @@ def _option(series, kind):
     field = frame.columns[1]
     option = get_strategy(kind).build(frame, x_field='项目', y_fields=[field])
     if kind in ('line', 'area'):
+        for line in option.get('series', []):
+            # Smoothing would draw weekend dips as steep curves between days.
+            line['smooth'] = False
         # The generic strategy may rescale large monetary values to 万/千.
         # Factory cards must retain the source unit and exact source values;
         # only the date-axis completion below may add None for an absent day.
@@ -473,6 +477,9 @@ def series_candidate(series, kind, optional=False):
         'chart': {'chartType': kind, 'echartsOption': _option(series, kind)},
         'kpis': [] if total is None else [{'label': '累计口径' if series.aggregate != 'sum' else '合计', 'value': display(total), 'unit': series.unit}],
         'tableData': [{'label': label, 'value': value} for label, value in series.points]}
+    alert = ratio_alert(series)
+    if alert:
+        candidate['alert'] = alert
     if kind in ('line', 'area'):
         limitation = '没有记录的日期不画，不代表停产'
         candidate['findings']['attention'].append(limitation)
@@ -589,7 +596,23 @@ def factory_candidates(dataset, request, can_price):
                     gaps.append({'id': key, 'title': title, 'missing': ['完整的分子分母，分母需大于零且数量关系有效']})
         else:
             gaps.append({'id': key, 'title': title, 'missing': [ALIASES[value_key][0], ALIASES[denominator_key][0], '同一数量单位']})
-    add('quality.counts', '不良数量排名', '质量', 'defect', 'product', 'quantity', [('bar_horizontal', False), ('pareto', False)])
+    # Rank defects by rate, not count: the biggest product always has the most defects.
+    defect_base = cols['inspected'] or cols['output']
+    defect_rate_added = False
+    if cols['defect'] and cols['product'] and defect_base and cols['unit']:
+        for u, group in frame.groupby(cols['unit'], dropna=False):
+            if pd.isna(u) or not str(u).strip():
+                continue
+            points = grouped(group, cols['product'], cols['defect'], ratio_denominator=defect_base)
+            if points and len(points) >= 2:
+                s = Series(f'quality.counts@{u}', f'不良率排名（{u}口径）', '质量', '%', points, dataset.source,
+                           'ratio', M.total(group[cols['defect']].map(number)), M.total(group[defect_base].map(number)))
+                candidate = series_candidate(s, 'bar_horizontal')
+                candidate.setdefault('engine', {})['sourceQuantityUnit'] = str(u).strip()
+                eligible.append(candidate)
+                defect_rate_added = True
+    if not defect_rate_added:
+        add('quality.counts', '不良数量排名', '质量', 'defect', 'product', 'quantity', [('bar_horizontal', False), ('pareto', False)])
     add('sales.trend', '销售金额趋势', '销售', 'sales', 'date', '元', [('line', False), ('area', True)])
     add('sales.products', '产品销售结构', '销售', 'sales', 'product', '元', [('bar_horizontal', False), ('donut', False), ('pie', True)])
     add('purchase.trend', '采购入库金额趋势', '采购', 'purchase', 'date', '元', [('line', False)])
