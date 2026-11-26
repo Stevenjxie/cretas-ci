@@ -5,6 +5,7 @@
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 const ROOT = __dirname, PORT = 19063, YD = { host: '127.0.0.1', port: 19060 }, LS = { host: '127.0.0.1', port: 19062 };
 const ACCOUNTS = path.resolve(ROOT, '..');
+const smartbi = require('./lib/smartbi-menu.cjs');
 const YD_SESSION = 'test-unified-ydwm-20261111', YD_SESSION_PATH = /^\/(api|smartbi-api|__account|__prototype)\//;
 const cost = require('./lib/cost-lsm.cjs');
 // 各线后端挂载（DECISIONS A4，D 统一加转发）：文件缺失时不让 19063 起不来，对应路由返回 503
@@ -195,8 +196,22 @@ function patchYdwmMenuMap(m) {
   m.frameRoutes = FRAME_ROUTES;
   m.roleRoutes = ROLE_ROUTES; m.searchAliases = SEARCH_ALIASES; m.headingLabels = { 'AI 探索': '问答与导入' };
   m.visibleEntries = (m.visibleEntries || 0) - 1 + m.extraEntries.length;
-  m.unifiedPatch = 'D1/D4/D6/D10/N9 · ' + new Date().toISOString().slice(0, 10);
+  m.unifiedPatch = 'D1/D4/D6/D10/N9/B504 · ' + new Date().toISOString().slice(0, 10);
   return m;
+}
+function publicYdwmMenuMap(m) {
+  const map = patchYdwmMenuMap(m);
+  const group = '数据与分析';
+  for (const page of map.pages) {
+    if (smartbi.isLegacy(page.path) || smartbi.isPage(page.path)) page.canonical = '/smart-bi/overview';
+  }
+  map.groups = map.groups.filter(g => !smartbi.isLegacy(g.canonical) && !smartbi.isPage(g.canonical));
+  map.extraEntries = map.extraEntries.filter(entry => entry.group !== group);
+  map.extraEntries.push(...smartbi.nav.entries.map(entry => ({
+    id: 'smartbi-' + entry.path.split('/').pop(), group, label: entry.label, route: entry.path,
+    sourceTitle: entry.label, reason: 'SmartBI 菜单合并（B504）'
+  })));
+  return map;
 }
 function buildMenu() {
   const m = patchYdwmMenuMap(JSON.parse(fs.readFileSync(path.join(ACCOUNTS, 'ydwm-v1/public/system-kit/menu-map.json'), 'utf8')));
@@ -275,7 +290,32 @@ function buildMenu() {
   for (const g of groups) if (ENTRY_ORDER[g.label]) g.entries.sort((a, b) => ENTRY_ORDER[g.label].indexOf(a.label) - ENTRY_ORDER[g.label].indexOf(b.label));
   const aliases = { '/bom': '/production/process-hub', '/crew/reports': '/crew/issues', '/crew/inbox': '/g/todo', '/crew/worker': '/crew', '/crew/mobile': '/crew', '/crew/map': '/crew' };
   for (const r of Object.keys(ROLE_ROUTES)) aliases[r] = '/dashboard';
-  return { generatedFrom: 'ydwm menu-map.json + liushanmen menu-catalog.json + unified patch (D1/D4/D6/D8/D10/N9, A/C/E 登记)', groups, mapping, aliases, roleRoutes: ROLE_ROUTES, frameRoutes: FRAME_ROUTES };
+  const reconcile = data.entries.find(e => e.canonical === '/lsm/reconcile');
+  if (reconcile) groups.find(g => g.label === '仓储管理')?.entries.push(reconcile);
+  data.entries = smartbi.nav.entries.map(entry => ({
+    label: entry.label, canonical: entry.path,
+    members: [{ route: entry.path, label: entry.label, sourceTitle: entry.label, status: 'live' }]
+  }));
+  for (const group of groups) {
+    if (group === data) continue;
+    group.entries = group.entries.filter(entry => !smartbi.isLegacy(entry.canonical) && !smartbi.isPage(entry.canonical));
+    for (const entry of group.entries) entry.members = entry.members.filter(member => !smartbi.isLegacy(member.route) && !smartbi.isPage(member.route));
+    group.entries = group.entries.filter(entry => entry.members.length);
+  }
+  for (const item of mapping) {
+    if (item.source === '/quality/inspections') continue; // 此处记录的是质量管理的检验办理入口。
+    const target = smartbi.redirect(new URL(item.source, 'http://localhost'));
+    const entry = smartbi.nav.entries.find(x => x.path === (target || item.source).split('?')[0]);
+    const tool = smartbi.nav.tools.find(x => x.path === item.source);
+    if (entry || tool) {
+      item.group = data.label;
+      item.entry = entry?.label || '数据管理';
+      item.member = tool?.label || item.member;
+      item.status = 'live';
+      if (target) item.redirect = target;
+    }
+  }
+  return { generatedFrom: 'ydwm menu-map.json + liushanmen menu-catalog.json + unified patch (D1/D4/D6/D8/D10/N9/B504, A/C/E 登记)', groups, mapping, aliases, roleRoutes: ROLE_ROUTES, frameRoutes: FRAME_ROUTES, smartbi: smartbi.nav };
 }
 let MENU = buildMenu();
 
@@ -425,7 +465,10 @@ function proxy(req, res, target, rewritePath, opts = {}) {
         const hosts = {}; for (const r of FRAME_ROUTES) if (r.host) hosts[r.path] = r.host;
         const guard = '<script>(function(){var H=' + JSON.stringify(hosts) + ';function conv(u){try{var x=new URL(u,location.href);var h=H[x.pathname];if(!h)return null;var q=new URLSearchParams(x.search);q.set("uframe",x.pathname);return h+"?"+q.toString()+x.hash}catch(e){return null}}var c=conv(location.href);if(c)history.replaceState(history.state,"",c);' +
           '["pushState","replaceState"].forEach(function(k){var o=history[k];history[k]=function(s,t,u){if(u!=null){var v=conv(u);if(v)u=v}return o.call(this,s,t,u)}});window.__uniFrameHosts=H})();</script>';
-        const tags = guard + '<link rel="stylesheet" href="/__unified/shell.css"><script defer src="/__unified/shell.js"></script><script defer src="/__unified/pages-d.js"></script>';
+        const scripts = '<link rel="stylesheet" href="/__unified/shell.css"><script defer src="/__unified/pages-d.js"></script>';
+        const tags = opts.smartbiEmbed
+          ? scripts + '<link rel="stylesheet" href="/__unified/smartbi-embed.css">'
+          : guard + scripts + '<script defer src="/__unified/shell.js"></script>';
         html = /<\/head>/i.test(html) ? html.replace(/<\/head>/i, tags + '</head>') : tags + html;
         const body = Buffer.from(html); delete h['content-length']; delete h['transfer-encoding'];
         res.writeHead(ur.statusCode, { ...h, 'content-length': body.length }); res.end(body);
@@ -452,6 +495,10 @@ const server = http.createServer(async (req, res) => {
     if (!['127.0.0.1:' + PORT, 'localhost:' + PORT].includes(req.headers.host)) { send(res, 403, { success: false, message: '仅允许本机统一入口访问' }); return; }
     if (req.headers.origin && !['http://127.0.0.1:' + PORT, 'http://localhost:' + PORT].includes(req.headers.origin)) { send(res, 403, { success: false, message: '不接受外部网页请求' }); return; }
     const u = new URL(req.url, 'http://localhost'), p = u.pathname;
+    if (p === '/favicon.ico') { res.writeHead(204); res.end(); return; }
+    if (p === '/design-tokens.css' || p === '/design-system.js') {
+      serveFile(res, path.join(ACCOUNTS, 'ydwm-v1', 'public'), p === '/design-tokens.css' ? 'design-system.css' : 'design-system.js'); return;
+    }
     if (p === '/__unified/health') { send(res, 200, { ready: true, entry: 'unified', port: PORT, workspaces: ['ydwm', 'liushanmen'] }); return; }
     if (p === '/__unified/menu.json') { MENU = buildMenu(); send(res, 200, MENU); return; }
     const sErr = sessionError(u, req.headers);
@@ -459,7 +506,16 @@ const server = http.createServer(async (req, res) => {
     if (p === '/__unified/reports') { await handleReports(req, res, u); return; }
     if (p === '/__unified/ai-queue') { const t = aiQueue.tickets.get(String(u.searchParams.get('ticket') || '')); send(res, 200, { success: true, data: t ? { ...t, waitedMs: Date.now() - t.queuedAt } : { state: 'unknown' }, queue: { running: aiQueue.running, waiting: aiQueue.waiting.length } }); return; }
     if (p === '/__unified/ai-usage') { if (req.headers['x-unified-admin'] !== '1') { send(res, 403, { success: false, message: '解读用量只对管理员开放（账号菜单 → 原型与来源 → 解读用量）。' }); return; } send(res, 200, { success: true, data: usageSummary() }); return; }
-    if (p === '/system-kit/menu-map.json' && req.method === 'GET') { send(res, 200, patchYdwmMenuMap(JSON.parse(fs.readFileSync(path.join(ACCOUNTS, 'ydwm-v1/public/system-kit/menu-map.json'), 'utf8')))); return; }
+    if (p === '/system-kit/menu-map.json' && req.method === 'GET') { send(res, 200, publicYdwmMenuMap(JSON.parse(fs.readFileSync(path.join(ACCOUNTS, 'ydwm-v1/public/system-kit/menu-map.json'), 'utf8')))); return; }
+    if (req.method === 'GET' && smartbi.nativePaths.has(p) && u.searchParams.get('__smartbiEmbed') === '1' && req.headers['sec-fetch-dest'] === 'iframe') {
+      u.searchParams.set('uiBuild', UI_BUILD || 'classic');
+      proxy(req, res, YD, p + u.search, { inject: true, smartbiEmbed: true }); return;
+    }
+    if (req.method === 'GET' || req.method === 'HEAD') {
+      const target = smartbi.redirect(u);
+      if (target) { res.writeHead(302, { Location: target }); res.end(); return; }
+      if (smartbi.isPage(p)) { serveFile(res, path.join(ROOT, 'dist'), 'index.html'); return; }
+    }
     if (req.method === 'GET' && ROLE_ROUTES[p]) { res.writeHead(302, { Location: '/dashboard?role=' + ROLE_ROUTES[p] }); res.end(); return; }
     // 经营驾驶舱「经营洞察」会走模型：页面打开时原版会自动请求。统一入口只放行用户点了「经营解读」的请求（带 x-unified-explicit-ai），
     // 自动请求直接回一个空结果，不调模型；放行的请求失败时，去掉设备名和内部码，换成统一降级文案（复测退回第 11 条）
@@ -493,7 +549,6 @@ const server = http.createServer(async (req, res) => {
       await supply.handle({ req, res, u, method: req.method, send, rawBody: raw }); return;
     }
     if (p.startsWith('/__lsm/api/')) { proxy(req, res, LS, '/api/' + p.slice('/__lsm/api/'.length) + u.search); return; }
-    if (p === '/design-tokens.css') { proxy(req, res, YD, '/design-system.css'); return; }
     // 味美默认把 public/*.js 打包成冻结的 fast-ui（选择记录在受保护的 private/ 下，不能重建）。
     // 统一入口请求页面时改用 classic 组装，让各线对 public/*.js 的修改直接生效；浏览器地址不变。
     let forward = req.url;

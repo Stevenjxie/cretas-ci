@@ -1,0 +1,7 @@
+/* 原型组合页复用味美内容区，保留原组件的图表、筛选、警告和交互。 */
+.app-sidebar, .app-header, .workspace-tabs, .cs-task-views, .cs-cost-jump { display: none !important; }
+.app-layout, .app-main, .workspace-content-shell, .app-content { height: auto !important; min-height: 0 !important; overflow: visible !important; }
+.app-main { margin: 0 !important; width: 100% !important; padding: 0 !important; }
+.app-content { padding: 0 !important; }
+.el-loading-mask { z-index: 2; }
+[data-smartbi-duplicate], [data-smartbi-replaced-tabs] { display: none !important; }

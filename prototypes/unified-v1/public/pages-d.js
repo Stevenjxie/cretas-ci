@@ -4,7 +4,7 @@
 (function () {
   'use strict';
   // 只在顶层运行；例外：「适配自检」在隐藏框架里打开页面时带 __dselfcheck=1，需要适配照常执行才能判断是否命中
-  if ((window.top !== window && !/[?&]__dselfcheck=1/.test(location.search)) || window.__cretasPagesD) return;
+  if ((window.top !== window && !/[?&](?:__dselfcheck|__smartbiEmbed)=1/.test(location.search)) || window.__cretasPagesD) return;
   window.__cretasPagesD = true;
   var $ = function (s, r) { return (r || document).querySelector(s); }, $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   function content() { return $('.app-content'); }

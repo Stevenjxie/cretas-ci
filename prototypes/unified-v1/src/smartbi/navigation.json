@@ -1,0 +1,71 @@
+{
+  "entries": [
+    { "path": "/smart-bi/overview", "label": "总览" },
+    { "path": "/smart-bi/production-cost", "label": "生产与成本" },
+    { "path": "/smart-bi/inventory-material", "label": "进销存与物料" },
+    { "path": "/smart-bi/analysis-hub", "label": "经营分析" },
+    { "path": "/smart-bi/analysis", "label": "数据问答" },
+    { "path": "/smart-bi/data", "label": "数据管理" }
+  ],
+  "production": [
+    { "id": "data-analysis", "label": "生产数据分析", "native": "/production/analysis-query?tab=data-analysis" },
+    { "id": "bom-achievement", "label": "BOM 用量对比", "native": "/production/analysis-query?tab=bom-achievement" },
+    { "id": "process-io", "label": "工序投入产出", "native": "/production/analysis-query?tab=process-io" },
+    { "id": "quality", "label": "质量分析", "native": "/quality/inspections?tab=analysis" },
+    { "id": "labor-efficiency", "label": "人效", "native": "/production/analysis-query?tab=labor-efficiency" }
+  ],
+  "cost": [
+    { "id": "cost-summary", "label": "成本汇总", "native": "/analytics/overview?view=product-cost" },
+    { "id": "cost-variance", "label": "成本差异", "native": "/production/cost-variance" },
+    { "id": "cost-exceptions", "label": "成本损耗异常", "native": "/production/cost-deviation-cases" }
+  ],
+  "business": [
+    { "id": "finance", "label": "财务", "native": "/smart-bi/analysis-hub?tab=finance" },
+    { "id": "sales", "label": "销售", "native": "/smart-bi/analysis-hub?tab=sales" },
+    { "id": "trend", "label": "趋势", "native": "/smart-bi/analysis-hub?tab=trend" },
+    { "id": "kpi", "label": "指标看板", "native": "/smart-bi/analysis-hub?tab=kpi&sub=indicator" }
+  ],
+  "tools": [
+    { "path": "/smart-bi/upload", "label": "文件导入", "trial": false },
+    { "path": "/smart-bi/query-templates", "label": "查询模板", "trial": true },
+    { "path": "/smart-bi/data-completeness", "label": "数据完整度", "trial": true },
+    { "path": "/smart-bi/mapping-review", "label": "字段映射复核", "trial": true },
+    { "path": "/external-software", "label": "外部软件对照", "trial": true },
+    { "path": "/smart-bi/food-kb-feedback", "label": "知识库反馈", "trial": false }
+  ],
+  "redirects": {
+    "/smart-bi": "/smart-bi/overview",
+    "/analytics": "/smart-bi/overview",
+    "/smart-bi/dashboard": "/smart-bi/overview",
+    "/smart-bi/whatif": "/smart-bi/overview",
+    "/smart-bi/gold-preview": "/smart-bi/overview",
+    "/analytics/overview": "/smart-bi/overview",
+    "/analytics/indicators": "/smart-bi/overview",
+    "/analytics/ai-reports": "/smart-bi/overview?focus=report",
+    "/analytics/alert-dashboard": "/smart-bi/overview?focus=warnings",
+    "/production/analysis-query": "/smart-bi/production-cost?tab=data-analysis",
+    "/production-analytics/production": "/smart-bi/production-cost?tab=data-analysis",
+    "/production/bom-achievement": "/smart-bi/production-cost?tab=bom-achievement",
+    "/production/process-io": "/smart-bi/production-cost?tab=process-io",
+    "/production/labor-efficiency": "/smart-bi/production-cost?tab=labor-efficiency",
+    "/production-analytics/efficiency": "/smart-bi/production-cost?tab=labor-efficiency",
+    "/analytics/production-report": "/smart-bi/production-cost?tab=data-analysis&section=workshop-report",
+    "/production-analytics/yield-cost": "/smart-bi/production-cost?tab=cost-summary&section=yield-cost",
+    "/production-analytics/cost": "/smart-bi/production-cost?tab=cost-summary",
+    "/production-analytics/cost-summary": "/smart-bi/production-cost?tab=cost-summary",
+    "/lsm/cost": "/smart-bi/production-cost?tab=cost-summary",
+    "/production/cost-variance": "/smart-bi/production-cost?tab=cost-variance",
+    "/finance/cost-variance": "/smart-bi/production-cost?tab=cost-variance",
+    "/production/cost-deviation-cases": "/smart-bi/production-cost?tab=cost-exceptions",
+    "/finance/cost-deviation-cases": "/smart-bi/production-cost?tab=cost-exceptions",
+    "/analytics/supply-chain": "/smart-bi/inventory-material?section=inventory",
+    "/warehouse/material-price-trend": "/smart-bi/inventory-material?section=material-price",
+    "/smart-bi/finance": "/smart-bi/analysis-hub?tab=finance&section=analysis",
+    "/smart-bi/financial-dashboard": "/smart-bi/analysis-hub?tab=finance",
+    "/smart-bi/sales": "/smart-bi/analysis-hub?tab=sales",
+    "/analytics/trends": "/smart-bi/analysis-hub?tab=trend",
+    "/analytics/kpi": "/smart-bi/analysis-hub?tab=kpi",
+    "/indicator-center": "/smart-bi/analysis-hub?tab=kpi",
+    "/smart-bi/query": "/smart-bi/analysis?tab=query"
+  }
+}

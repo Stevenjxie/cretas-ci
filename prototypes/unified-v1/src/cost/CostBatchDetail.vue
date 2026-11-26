@@ -31,9 +31,9 @@ const canSupplement=computed(()=>props.order.processes.length>0||props.config.fa
  <section class="nuxt-batch-review" aria-label="工单成本明细">
   <div class="nuxt-cost-heading"><div><p><span v-if="order.synthetic">模拟批次 · </span>{{order.product}} · {{order.planNumber||'未关联计划'}} · {{config.label}}</p></div><UBadge color="neutral" variant="subtle">{{stateLabel(order.status)}}</UBadge></div>
   <div class="nuxt-demo-row cost-drawer-actions" aria-label="本工单操作">
-   <UButton label="补充资料" size="xs" :disabled="!canSupplement" :title="canSupplement?'补充本工单的人工、有效人时与实际参与名单；只用于分析，不回写原账':'本工单尚无确定工序对应，先回来源核对报工（只能补材料估值时除外）'" @click="emit('supplement')"/>
-   <UButton label="记录跟进" size="xs" color="neutral" variant="outline" title="记录本工单的核对进展；已核对不清除资料缺口" @click="emit('followup')"/>
-   <UButton label="解读这张工单" size="xs" color="neutral" variant="ghost" title="把本工单交给右下角悬浮窗：成本从哪来、缺什么、找谁补。不改金额，不保存" @click="emit('analyze')"/>
+   <UButton v-if="!config.readOnly" label="补充资料" size="xs" :disabled="!canSupplement" :title="canSupplement?'补充本工单的人工、有效人时与实际参与名单；只用于分析，不回写原账':'本工单尚无确定工序对应，先回来源核对报工（只能补材料估值时除外）'" @click="emit('supplement')"/>
+   <UButton v-if="!config.readOnly" label="记录跟进" size="xs" color="neutral" variant="outline" title="记录本工单的核对进展；已核对不清除资料缺口" @click="emit('followup')"/>
+   <UButton v-if="!config.readOnly" label="解读这张工单" size="xs" color="neutral" variant="ghost" title="把本工单交给右下角悬浮窗：成本从哪来、缺什么、找谁补。不改金额，不保存" @click="emit('analyze')"/>
   </div>
   <section v-if="order.weigh" class="nuxt-batch-composition cost-weigh" aria-label="报工称重"><div class="nuxt-cost-heading"><h3>报工称重 · Cretas（主来源）</h3><small>{{order.weigh.records??'—'}} 笔<template v-if="order.weigh.lastAt"> · 最近录入 {{bjTime(order.weigh.lastAt)}}</template></small></div>
    <p v-if="order.weigh.missing||order.weigh.incomplete" class="cost-warn-text" role="note">{{order.weigh.missing||order.weigh.incomplete}}<template v-if="order.weigh.incomplete">。产出量和单位成本暂按原来源，已称工序只算各自的出成率，不拿中间工序顶替</template>。</p>

@@ -6,14 +6,23 @@ import com.cretas.aims.entity.ProductionPlan;
 import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.enums.ProductionPlanStatus;
+import com.cretas.aims.entity.enums.TransferItemType;
+import com.cretas.aims.entity.enums.TransferStatus;
+import com.cretas.aims.entity.enums.TransferType;
 import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
+import com.cretas.aims.entity.inventory.InternalTransfer;
+import com.cretas.aims.entity.inventory.InternalTransferItem;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.ErrorMessages;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.repository.FactoryRepository;
 import com.cretas.aims.repository.ProductionInterimSettlementRepository;
 import com.cretas.aims.repository.ProductionPlanRepository;
 import com.cretas.aims.repository.ProductTypeRepository;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
+import com.cretas.aims.repository.inventory.InternalTransferItemRepository;
+import com.cretas.aims.repository.inventory.InternalTransferRepository;
 import com.cretas.aims.service.finance.ArApService;
 import com.cretas.aims.service.finance.ProductionCostConsistency;
 import com.cretas.aims.service.inventory.SalesOrderSuppliedMaterialRequirementService;
@@ -51,6 +60,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -110,6 +120,8 @@ class FinishedGoodsVoidPostgresContractTest {
     @Autowired UserRepository users;
     @Autowired ProductionPlanRepository plans;
     @Autowired FinishedGoodsBatchRepository finishedGoods;
+    @Autowired InternalTransferRepository transfers;
+    @Autowired InternalTransferItemRepository transferItems;
     @Autowired ProductionInterimSettlementRepository settlements;
     @Autowired PlatformTransactionManager transactionManager;
     @Autowired JdbcTemplate jdbc;
@@ -128,6 +140,56 @@ class FinishedGoodsVoidPostgresContractTest {
 
         assertThat(state(fixture)).isEqualTo(before);
         assertThat(finishedGoods.findById(fixture.batchId())).isPresent();
+    }
+
+    @Test
+    void voidedTransferChildBlocksSourceReversalWithLocalizedReconciliationInstructions() {
+        Fixture source = fixture(newFactory(), "FG-SOURCE");
+        Fixture child = fixture(source.tenant(), "FG-CHILD", source.plan());
+        settlement(source, 1, source.batchNumber());
+        var sourceBatch = finishedGoods.findById(source.batchId()).orElseThrow();
+        sourceBatch.setProducedQuantity(new BigDecimal("6"));
+        finishedGoods.saveAndFlush(sourceBatch);
+        var childBatch = finishedGoods.findById(child.batchId()).orElseThrow();
+        childBatch.setProducedQuantity(new BigDecimal("4"));
+        finishedGoods.saveAndFlush(childBatch);
+        var transfer = new InternalTransfer();
+        transfer.setSourceFactoryId(source.factory());
+        transfer.setTargetFactoryId(source.factory());
+        transfer.setTransferType(TransferType.WAREHOUSE_TO_WAREHOUSE);
+        transfer.setTransferNumber("TRF-CHILD-VOID");
+        transfer.setTransferDate(LocalDate.now());
+        transfer.setStatus(TransferStatus.CONFIRMED);
+        var item = new InternalTransferItem();
+        item.setTransferId(transfers.saveAndFlush(transfer).getId());
+        item.setItemType(TransferItemType.FINISHED_GOODS);
+        item.setProductTypeId(source.tenant().product());
+        item.setSourceBatchId(source.batchId());
+        item.setTargetBatchId(child.batchId());
+        item.setQuantity(new BigDecimal("4"));
+        item.setUnit("盒");
+        transferItems.saveAndFlush(item);
+
+        sales.voidFinishedGoodsBatch(child.factory(), child.batchId(), child.operator());
+        assertVoided(child);
+        State sourceBefore = state(source);
+        State childBefore = state(child);
+        for (String locale : List.of("zh-CN", "en-US", "it-IT")) {
+            try (var ignored = RequestLocaleContext.bind(locale)) {
+                BusinessException error = assertThrows(BusinessException.class,
+                        () -> reversals.reverseInterimSettle(source.factory(), source.plan(), 1, source.operator()));
+                assertThat(error.getCode()).isEqualTo(409);
+                assertThat(error.getErrorCode()).isEqualTo("FG_DOWNSTREAM_CONSUMED");
+                assertThat(error.getMessage()).isEqualTo(ErrorMessages.text(
+                        "finishedGoods.interimReversalChildUnavailable", "batch", source.batchNumber(),
+                        "required", "10", "available", "6", "transfers", transfer.getTransferNumber()));
+                assertThat(error.getActionHint()).isEqualTo(
+                        ErrorMessages.text("finishedGoods.interimReversalChildUnavailableHint"));
+            }
+        }
+        assertThat(state(source)).isEqualTo(sourceBefore);
+        assertThat(state(child)).isEqualTo(childBefore);
+        assertThat(transfers.findById(transfer.getId()).orElseThrow().getStatus()).isEqualTo(TransferStatus.CONFIRMED);
     }
 
     @Test

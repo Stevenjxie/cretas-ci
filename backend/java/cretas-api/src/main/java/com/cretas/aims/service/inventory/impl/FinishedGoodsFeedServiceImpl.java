@@ -8,6 +8,7 @@ import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
 import com.cretas.aims.entity.inventory.InternalTransfer;
 import com.cretas.aims.entity.inventory.InternalTransferItem;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.service.gate.GateDiagnosis;
 import com.cretas.aims.service.gate.GateId;
 import com.cretas.aims.service.gate.GateRoutes;
@@ -30,6 +31,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -300,6 +302,7 @@ public class FinishedGoodsFeedServiceImpl implements FinishedGoodsFeedService {
         BigDecimal childShippedReserved = BigDecimal.ZERO;           // 子批已发货/预留 (真不可逆, 仅报错定位)
         BigDecimal inTransitQty = BigDecimal.ZERO;                   // 在途 (已出库未确认收货, 子批未建)
         List<String> inTransitTransfers = new ArrayList<>();
+        Set<String> transfersWithUnavailableChild = new LinkedHashSet<>();
         for (InternalTransferItem it : intraConsumers) {
             InternalTransfer t = it.getTransfer();
             TransferStatus st = t != null ? t.getStatus() : null;
@@ -308,7 +311,8 @@ public class FinishedGoodsFeedServiceImpl implements FinishedGoodsFeedService {
                         .findByIdAndFactoryIdForUpdate(it.getTargetBatchId(), factoryId)
                         .orElse(null);
                 if (child == null) {
-                    continue;   // 子批已不存在 (被删/进一步撤销) → 视为不可回收, 后续 recoverable<qty 会拦
+                    transfersWithUnavailableChild.add(t.getTransferNumber());
+                    continue;
                 }
                 BigDecimal cRec = child.getAvailableQuantity();
                 childShippedReserved = childShippedReserved
@@ -329,6 +333,16 @@ public class FinishedGoodsFeedServiceImpl implements FinishedGoodsFeedService {
 
         BigDecimal recoverable = sourceRecoverable.add(childRecoverable);
         if (recoverable.compareTo(qty) < 0) {
+            if (!transfersWithUnavailableChild.isEmpty()) {
+                throw new BusinessException(409, ErrorMessages.text("finishedGoods.interimReversalChildUnavailable",
+                        "batch", batchNumber, "required", qty.stripTrailingZeros().toPlainString(),
+                        "available", recoverable.stripTrailingZeros().toPlainString(),
+                        "transfers", String.join(", ", transfersWithUnavailableChild)))
+                        .withCode("FG_DOWNSTREAM_CONSUMED")
+                        .withHint(ErrorMessages.text("finishedGoods.interimReversalChildUnavailableHint"))
+                        .withSeverity("BLOCKING")
+                        .withHintTarget(batchNumber);
+            }
             // 🔴 下游守卫 (禁止降级): 差额是真出厂/预留/在途/下游领用, 撤销会致负库存 → loud-fail, 不产 phantom。
             //   报错命名真因 + 给恢复路径 (fool-proof Rule 2/5)。
             StringBuilder cause = new StringBuilder();

@@ -252,7 +252,10 @@ export interface CreateCalibrationSessionRequest {
  * 校准统计数据
  */
 export interface CalibrationAverageScore {
-  averageCompositeScore: number | null;
+  factoryId: string | null;
+  startDate: string;
+  endDate: string;
+  averageCompositeScore?: number | null;
 }
 
 /**

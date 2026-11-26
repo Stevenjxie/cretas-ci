@@ -321,3 +321,42 @@ Steve 11-13 定：第七批遗留小项都不做，改做 `G-gap-v2.md` 列的�
   5. **自由对话**：走同一个意图识别（只读模式），能力包匹配结果随回答返回；意图所属模块不归这位员工管就不返回数据，指给该管的那位。
   6. 本批不做：入职（`/crew/onboard`，接 blueprint interview 另排）、主动汇报 / 定时推送（D1）、语音（D3）、手机端（D6）；批发商菜单不另出「数字班组」组（两个入口并进「概览」，数字员工已嵌在各模块）。
 - **P10 外部软件：按 M6 + 第四块 4.2 授权表做**：本机每天 08:00 采集后，推一份只读快照到 47 的独立表；黑湖凭据不出本机；授权按 4.2 的授权表判定（平台写、工厂只读），未授权工厂不显示外部数据（阴性对照）。
+
+## SmartBI 菜单合并（11-26，第31任拍板）
+
+| 一级入口 | 页面结构 |
+|---|---|
+| 总览 | 上方综合指标合并经营驾驶舱、分析概览、经营指标，可比的重复指标只展示一次。中间是预警汇总，按页展示条数，点击进入对应页签。下方保留 AI 经营报告。 |
+| 生产与成本 | 生产组为生产数据分析、BOM 用量对比、工序投入产出、质量分析、人效。成本组为成本汇总、成本差异、成本损耗异常。 |
+| 进销存与物料 | 同页展示进销存总览和物料均价趋势。 |
+| 经营分析 | 财务、销售、趋势、指标看板四个页签。旧 KPI 看板和指标中心共用一个页签。 |
+| 数据问答 | 唯一菜单路径为 `/smart-bi/analysis`。 |
+| 数据管理 | 展开后依次为文件导入、查询模板、数据完整度、字段映射复核、外部软件对照、知识库反馈。 |
+
+- 原型沿用 Nuxt UI、`--cs-*` 与现有图表、筛选、预警和业务接口。原型未接入或快照缺少相应来源时，展示「无数据」和原因。预警条数无法读取时显示「未取得条数」，已读取且没有预警时显示 0 条。
+- 原型 `lsm_trial` 只显示六个 SmartBI 一级入口。按 B502 体验范围显示查询模板、数据完整度、字段映射复核、外部软件对照，隐藏写入型导入与平台运维的知识库反馈。身份切换用于原型演示，正式端沿用既有身份、租户和鉴权机制。
+- 主页签状态写入 `?tab=`。旧路径或同路径旧参数保留筛选、深链对象、问答参数及验收会话，旧预警独立页进入总览汇总。进销存两个来源用 `section` 定位。原型的路由清单在 `src/smartbi/navigation.json`。
+- 味美复用本机已编译的页面。六膳门复用本机黑湖快照及已接入的只读分析；原型中的数据可用性以本机来源为准。外部软件对照显示原型既有对账视图。原有跨来源对账仍在六膳门仓储入口可达，自定义报表的深链继续由查询模板承接。
+
+| 旧路由或旧参数 | 归并落点 |
+|---|---|
+| `/smart-bi`、`/analytics`、`/smart-bi/dashboard`、`/analytics/overview`、`/analytics/indicators`、`/smart-bi/whatif`、`/smart-bi/gold-preview` | `/smart-bi/overview` |
+| `/analytics/ai-reports`、`/analytics/ai-reports/:reportId` | `/smart-bi/overview?focus=report`，详情保留 `reportId` |
+| `/analytics/alert-dashboard` | `/smart-bi/overview?focus=warnings` |
+| `/production/analysis-query`、`/production-analytics/production` | `/smart-bi/production-cost?tab=data-analysis` |
+| `/production/bom-achievement`、`/production/process-io`、`/production/labor-efficiency`、`/production-analytics/efficiency`、`/quality/inspections` | `/smart-bi/production-cost?tab=bom-achievement`、`process-io`、`labor-efficiency` 或 `quality`，按来源对应。质量管理保留检验办理入口 `/quality/inspections?view=records`，带单号、阶段的已有办理深链继续进入检验记录。 |
+| `/production/analysis-query?tab=<旧生产分析页签>`、`/analytics/production-report`、`/production-analytics/yield-cost` | 同名页签，车间实时生产报表和成品出厂核算分别保留 `section=workshop-report`、`section=yield-cost`。 |
+| `/production-analytics/cost-summary`、`/production-analytics/cost`、`/lsm/cost`、`/analytics/overview?view=product-cost` | `/smart-bi/production-cost?tab=cost-summary` |
+| `/production/cost-variance`、`/finance/cost-variance` | `/smart-bi/production-cost?tab=cost-variance` |
+| `/production/cost-deviation-cases`、`/finance/cost-deviation-cases` | `/smart-bi/production-cost?tab=cost-exceptions` |
+| `/analytics/supply-chain`、`/warehouse/material-price-trend` | `/smart-bi/inventory-material?section=inventory` 或 `?section=material-price` |
+| `/smart-bi/finance`、`/smart-bi/financial-dashboard`、`/smart-bi/sales`、`/analytics/trends` | `/smart-bi/analysis-hub?tab=finance`、`sales` 或 `trend`，旧财务分析入口保留 `section=analysis` |
+| `/analytics/kpi`、`/indicator-center`、`/smart-bi/analysis-hub?tab=kpi&sub=indicator`、`?tab=indicator`、`?tab=factory` | `/smart-bi/analysis-hub?tab=kpi`，旧工厂图表保留 `section=factory` |
+| `/smart-bi/query`、`/smart-bi/analysis` | `/smart-bi/analysis`，旧 AI 问答重定向带 `tab=query` |
+| `/smart-bi/upload`、`/smart-bi/query-templates`、`/smart-bi/data-completeness`、`/smart-bi/mapping-review`、`/external-software`、`/smart-bi/food-kb-feedback` | 原路径，菜单移入数据管理；`/smart-bi/query-templates?view=custom-reports` 继续打开自定义报表 |
+
+正式端迁移使用以下源码锚点。
+
+- `web-admin/src/components/layout/menuConfig.ts:71` 和 `:622` 有两套 SmartBI 叶子，`:952` 和 `:968` 拼装工厂「数据与分析」组，`:295` 定义旧生产分析入口，`:859` 定义成本迁出项，`:939` 定义外部软件入口。同步收拢两个菜单来源和工厂分组，沿用叶子原来的权限字段。试用账号的投影按正式端真实能力大小决定。
+- `web-admin/src/router/modules/smartbi.ts:13` 和 `:130` 定义 SmartBI 路由与旧问答、财务重定向，`web-admin/src/router/modules/production-analytics.ts:18` 定义生产兼容路由，`web-admin/src/router/index.ts:535`、`:781`、`:887`、`:2226` 和 `:2313` 分别覆盖生产、材料、质量、经营旧路由和指标中心。正式端在这些登记处配套合并新页与旧页参数，保留路由鉴权，并核对 `web-admin/src/router/guards.ts:85` 的既有可达性。
+- `web-admin/src/views/smart-bi/FixedBiSourcePage.vue:15` 和 `web-admin/src/router/fixedBiRoute.ts:4` 复用已有黑湖和本系统视图。迁移让同一组件在新布局挂载，保留图、筛选、警告、许可证据与数据口径；质检记录办理页保留入口，质量分析挂只读内容。旧工厂图表可从指标看板的兼容定位打开。

@@ -10,6 +10,7 @@ type Kind='count'|'qty'|'money'|'pct'
 interface Rec{kind:string;row?:Record<string,unknown>;line:string}
 interface Metric{key:string;group:string;label:string;kind:Kind;unit:string;value:number|null;records:Rec[];source:string;note:string}
 interface Saved{id:string;kind:'week'|'month';from:string;to:string;label:string;generatedAt:string;sourceRevision:string;sourceLabel:string;rows:{group:string;label:string;value:string|null;prev:string|null;source:string;count:number;note:string}[]}
+const props=defineProps<{reportId?:string;readOnly?:boolean}>()
 const ws=computed<'lsm'|'ydwm'>(()=>S.query.get('ws')==='ydwm'?'ydwm':'lsm')
 const kind=ref<'week'|'month'>('week'),offset=ref(0)
 const session=computed(()=>{const ok=(v:string|null)=>v&&/^test-[a-z0-9-]{8,64}$/.test(v)?v:'';let v=ok(S.query.get('acceptanceSession'));if(!v)try{v=ok(new URLSearchParams(window.top!.location.search).get('acceptanceSession'))}catch{/* 跨域时只认 frame 地址 */}return v})
@@ -92,7 +93,7 @@ async function explain(){if(ex.state==='busy')return;ex.state='busy';ex.html='';
    else{ex.state=d.state==='rejected'?'rejected':'unavailable';ex.note=d.note||cretasUI().ai.TEXT.unavailable}}
   catch(e){ex.state='error';ex.note=e instanceof Error?e.message:'解读失败'}}
 async function loadAll(){err.value='';loadErr.value='';ex.state='';
-  try{await call()}catch(e){err.value=e instanceof Error?e.message:'读取留档失败'}
+  try{await call();if(props.reportId){const hit=saved.reports.find(r=>r.id===props.reportId);if(hit)viewSaved.value=hit;else err.value='无数据 · 当前原型留档中没有这份经营报告。'}}catch(e){err.value=e instanceof Error?e.message:'读取留档失败'}
   if(ws.value==='ydwm'){try{const r=await fetch('/__account/home',{headers:sess()}),b=await r.json();if(!r.ok||!Array.isArray(b.plans))throw Error(b.message||cretasUI().ai.sourceErrorText(r.status,'味美首页投影'));ydwmPlans.value=b.plans;ydwmAt.value=b.updatedAt||'';ydwmDay.value=/^d{4}-d{2}-d{2}$/.test(String(b.today||''))?String(b.today):''}catch(e){loadErr.value=e instanceof Error?e.message:'味美数据读取失败'}}}
 watch([ws,kind,offset],()=>{open.value='';viewSaved.value=null;ex.state=''})
 watch(ws,()=>{saved.version=0;saved.reports=[];loadAll()})
@@ -106,7 +107,7 @@ const fmtTime=(v:string)=>v?new Date(v).toLocaleString('zh-CN',{hour12:false,tim
 <p v-if="err" role="alert" class="error">{{err}}</p><p v-if="loadErr" role="alert" class="error">{{loadErr}}</p>
 <div class="ar-body">
 <aside class="ar-side" aria-label="留档报告"><div class="ar-side-head"><b>已留档 {{saved.reports.length}}</b></div>
-<p v-if="!saved.reports.length" class="muted">还没有留档。生成本期事实表后，点「留档本期」保存一份不随来源变化的快照。</p>
+<p v-if="!saved.reports.length" class="muted">无数据 · 当前工作区没有已留档的经营报告。<template v-if="!props.readOnly">点「留档本期」可保存本期事实表。</template></p>
 <button v-for="r in saved.reports" :key="r.id" type="button" class="ar-saved" :class="{on:viewSaved?.id===r.id}" @click="viewSaved=r"><span>{{r.label}}</span><small>{{fmtTime(r.generatedAt)}}</small></button></aside>
 <main class="ar-main">
 <template v-if="viewSaved">
@@ -117,9 +118,9 @@ const fmtTime=(v:string)=>v?new Date(v).toLocaleString('zh-CN',{hour12:false,tim
 <template v-else>
 <div class="ar-bar"><div class="ar-seg" role="tablist" aria-label="周期"><button type="button" role="tab" :aria-selected="kind==='week'" :class="{on:kind==='week'}" @click="kind='week';offset=0">周报</button><button type="button" role="tab" :aria-selected="kind==='month'" :class="{on:kind==='month'}" @click="kind='month';offset=0">月报</button></div>
 <div class="ar-nav"><UButton size="xs" color="neutral" variant="outline" @click="offset--">上一{{kind==='week'?'周':'月'}}</UButton><b>{{cur.from}} 至 {{cur.to}}</b><UButton size="xs" color="neutral" variant="outline" :disabled="offset>=0" @click="offset++">下一{{kind==='week'?'周':'月'}}</UButton></div>
-<div class="ar-act"><UButton size="sm" color="neutral" variant="outline" :loading="ex.state==='busy'" :disabled="!ready||!facts.length" @click="explain()">解读本期</UButton><UButton size="sm" :loading="busy" :disabled="!ready" @click="archive()">{{hasSaved?'更新留档':'留档本期'}}</UButton></div></div>
+<div class="ar-act"><UButton size="sm" color="neutral" variant="outline" :loading="ex.state==='busy'" :disabled="!ready||!facts.length" @click="explain()">解读本期</UButton><UButton v-if="!props.readOnly" size="sm" :loading="busy" :disabled="!ready" @click="archive()">{{hasSaved?'更新留档':'留档本期'}}</UButton></div></div>
 <p class="muted ar-meta">{{ws==='lsm'?'「今天」按快照日 '+today+'；':'今天 '+today+'；'}}对比期 {{PLABEL(prev)}} · 来源 {{sourceLabel}}<template v-if="isNowP(cur)"> · 本期还没结束，数字只算到 {{today}}，上期是完整周期，直接相比会偏低</template></p>
-<p v-if="missedLast" class="ar-warn" role="status">上{{kind==='week'?'周':'月'}}（{{lastDone.from}} 至 {{lastDone.to}}）的{{kind==='week'?'周':'月'}}报还没留档。 <button type="button" class="link" @click="gotoLast()">去生成并留档</button>（没有后台定时任务，到期靠这里提醒）</p>
+<p v-if="missedLast&&!props.readOnly" class="ar-warn" role="status">上{{kind==='week'?'周':'月'}}（{{lastDone.from}} 至 {{lastDone.to}}）的{{kind==='week'?'周':'月'}}报还没留档。 <button type="button" class="link" @click="gotoLast()">去生成并留档</button>（没有后台定时任务，到期靠这里提醒）</p>
 <p v-if="!ready" class="muted">正在读取来源…</p>
 <p v-else-if="ws==='ydwm'&&!ydwmPlans.length" class="ar-warn" role="status">味美当前工作区的生产计划投影是 0 条，下面的数字都是 0，不代表业务没有发生；有计划数据后这里自动出数。</p>
 <template v-else>

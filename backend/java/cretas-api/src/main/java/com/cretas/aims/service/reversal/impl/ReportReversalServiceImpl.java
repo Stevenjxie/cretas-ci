@@ -298,8 +298,13 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                 // The old carrier is archived. Serialize repair on its still-live parent plan.
                 if (productionPlanRepository == null || productionPlanRepository.findByIdForUpdate(locked.getPlanId())
                         .filter(plan -> factoryId.equals(plan.getFactoryId())).isEmpty()) {
-                    throw malformedWipTransaction(ErrorMessages.text("reportReversal.archivedPlanUnverified",
-                            "batch", String.valueOf(batchId)), "PROCESS_SHEET_OUTPUT_UNPROVEN");
+                    throw new BusinessException(409, ErrorMessages.text("reportReversal.archivedPlanUnverified",
+                            "batch", String.valueOf(batchId)))
+                            .withCode("REVERSAL_REPLAY_PLAN_UNAVAILABLE")
+                            .withHint(ErrorMessages.text("reportReversal.archivedPlanUnverifiedHint",
+                                    "request", String.valueOf(locked.getId())))
+                            .withSeverity("BLOCKING")
+                            .withHintTarget(String.valueOf(batchId));
                 }
                 if (entityManager != null) {
                     entityManager.refresh(locked);

@@ -107,3 +107,6 @@ html.uni-lsm #uni-ai-host{display:none!important}
 .d-sc-table tr.sc-miss td{background:#fdecea;color:#b3261e}.d-sc-table tr.sc-na td{color:var(--cs-muted,#8a94a6)}.d-selfcheck .miss{color:#b3261e}.d-sc-state{margin:6px 0 10px;font-size:13px}
 /* F 线「数字班组」在味美侧栏的静态分组（常开；侧栏收起时只隐藏标题文字） */
 .app-sidebar .cs-extra-group > .cs-extra-group-title{cursor:default}.app-sidebar .cs-extra-group > .el-menu{display:block!important}
+/* 旧菜单组的原生项被合并后，继续展示由统一入口填入的 SmartBI 菜单。 */
+.app-sidebar .el-sub-menu:has([data-extra-id^="smartbi-"]) { display: block !important; }
+.ydwm-modern .app-sidebar .cs-extra-item[data-extra-id^="smartbi-"] { display: flex !important; }

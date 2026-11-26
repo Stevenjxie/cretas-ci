@@ -291,8 +291,16 @@ public class WorkflowClerkSheetServiceImpl implements WorkflowClerkSheetService 
                                 factoryId, port, projectReportingUnits, Map.of(),
                                 byproductNodeIds, reworkNodeIds, defectiveNodeIds))
                         .toList();
-        String declaredPrimary = com.cretas.aims.service.workflow.WorkflowPrimaryOutputSnapshot
-                .declaredPort(instanceNodesJson, task.getWorkflowNodeId());
+        var declaredOutputs = com.cretas.aims.service.workflow.WorkflowPrimaryOutputSnapshot
+                .declaredOutputs(instanceNodesJson, task.getWorkflowNodeId());
+        if (declaredOutputs.byproductsOnly()) {
+            throw new BusinessException(409, ErrorMessages.text("workflowSheet.byproductsOnly"))
+                    .withCode("WORKFLOW_RUNTIME_OUTPUT_PORT_MISSING")
+                    .withHint(ErrorMessages.text("workflowSheet.byproductsOnlyHint"))
+                    .withSeverity("BLOCKING")
+                    .withHintTarget("Workflow");
+        }
+        String declaredPrimary = declaredOutputs.primaryPortId();
         WorkflowClerkSheetConfigDTO.PortDescriptor primary = declaredPrimary == null ? primaryOutput(outputDescriptors)
                 : outputDescriptors.stream().filter(port -> declaredPrimary.equals(port.getWorkflowPortId()))
                         .findFirst().orElse(null);

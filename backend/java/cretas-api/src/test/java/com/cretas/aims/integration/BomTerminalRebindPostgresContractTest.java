@@ -214,6 +214,38 @@ class BomTerminalRebindPostgresContractTest {
     }
 
     @Test
+    void republishDoesNotSilentlyCloneAnActiveBomWithoutRevisionEvidence() {
+        BomRecipe original = publishFirstBom();
+        original.setWorkflowRevisionId(null);
+        original.setWorkflowRevisionHash(null);
+        original.setWorkflowNodesSnapshotJson(null);
+        original.setWorkflowEdgesSnapshotJson(null);
+        recipeRepository.saveAndFlush(original);
+
+        ProductProcessWorkflowDTO draft = saveGraph(Map.of("m:fg", product), "p:1", "WP-" + factory);
+        BusinessException rejected = assertThrows(BusinessException.class, () -> publish(draft, "legacy-unpinned"));
+        assertThat(rejected.getCode()).isEqualTo(409);
+        assertThat(rejected.getErrorCode()).isEqualTo("BOM_WORKFLOW_LEGACY_MIGRATION_REQUIRED");
+        assertOriginalRemainsCurrent(original);
+    }
+
+    @Test
+    void republishesSeasoningWithAnExistingProcessBindingButNoCostScopeKey() {
+        BomRecipe original = publishFirstBom(true);
+        BomSeasoningItem legacy = seasoningRow(original);
+        legacy.setCostScopeKey(null);
+        seasonings.saveAndFlush(legacy);
+        assertThat(seasoningRow(original).getCostScopeKey()).isNull();
+
+        ProductProcessWorkflowDTO edited = saveGraph(Map.of("new:fg", product), "process:new", "WP-" + factory);
+        publish(edited, "rekey-legacy-seasoning");
+
+        assertThat(seasoningRow(currentBom()).getWorkflowProcessNodeId()).isEqualTo("process:new");
+        assertThat(seasoningRow(original).getWorkflowProcessNodeId()).isEqualTo("p:1");
+        assertThat(seasoningRow(original).getCostScopeKey()).isNull();
+    }
+
+    @Test
     void refusesToAttachSeasoningToAnUnrelatedProcessWithTheSameOutput() {
         BomRecipe original = publishFirstBom(true);
         ProductProcessWorkflowDTO draft = saveGraph(Map.of("new:fg", product), "process:new", "OTHER-" + factory);

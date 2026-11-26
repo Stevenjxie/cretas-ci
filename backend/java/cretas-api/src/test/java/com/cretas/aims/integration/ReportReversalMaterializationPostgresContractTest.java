@@ -16,6 +16,7 @@ import com.cretas.aims.entity.workflow.WorkflowTaskPort;
 import com.cretas.aims.entity.workprocess.WorkProcessTask;
 import com.cretas.aims.event.listener.WorkflowTaskProgressEventListener;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.mapper.ProductionPlanMapper;
 import com.cretas.aims.repository.ProcessSheetRowRepository;
@@ -89,6 +90,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
@@ -489,6 +491,72 @@ class ReportReversalMaterializationPostgresContractTest {
     }
 
     @Test
+    void archivedCarrierReplayReportsPlanDeletedWhileWaitingForItsLock() throws Exception {
+        String plan = plan();
+        Long batch = sheet.submitRow(FACTORY, plan, finished("archived-plan-race"), OPERATOR).getBatchId();
+        var done = withdraw(batch);
+        assertThat(batches.findByIdAndFactoryId(batch, FACTORY)).isEmpty();
+        // Reproduce a pre-existing residual row left by an older reversal implementation.
+        assertThat(jdbc.update("""
+                UPDATE process_sheet_rows SET deleted_at=NULL, updated_at=created_at
+                WHERE factory_id=? AND batch_id=? AND deleted_at IS NOT NULL
+                """, FACTORY, batch)).isEqualTo(1);
+
+        var deletingSession = new CompletableFuture<Integer>();
+        var replaySession = new CompletableFuture<Integer>();
+        var allowCommit = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var deleting = executor.submit(() -> new TransactionTemplate(transactions).execute(status -> {
+                assertThat(jdbc.update("""
+                        UPDATE production_plans SET deleted_at=now() WHERE factory_id=? AND id=?
+                        """, FACTORY, plan)).isEqualTo(1);
+                deletingSession.complete(jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class));
+                try {
+                    assertThat(allowCommit.await(25, TimeUnit.SECONDS)).isTrue();
+                } catch (InterruptedException error) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(error);
+                }
+                return null;
+            }));
+            Future<ReportReversalLog> replay;
+            try {
+                int deletingPid = deletingSession.get(10, TimeUnit.SECONDS);
+                replay = executor.submit(() -> new TransactionTemplate(transactions).execute(status -> {
+                    replaySession.complete(jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class));
+                    return reversals.submitReversal(FACTORY, batch, OPERATOR, "replay after deletion");
+                }));
+                assertThat(waitsForWriter(replay, replaySession.get(10, TimeUnit.SECONDS), deletingPid)).isTrue();
+            } finally {
+                allowCommit.countDown();
+            }
+            deleting.get(10, TimeUnit.SECONDS);
+            assertThatThrownBy(() -> replay.get(10, TimeUnit.SECONDS))
+                    .isInstanceOf(ExecutionException.class)
+                    .hasCauseInstanceOf(BusinessException.class)
+                    .satisfies(error -> assertUnavailableReplayPlan((BusinessException) error.getCause(), done));
+        }
+        for (String locale : List.of("zh-CN", "en-US", "it-IT")) {
+            try (var ignored = RequestLocaleContext.bind(locale)) {
+                assertThatThrownBy(() -> reversals.submitReversal(FACTORY, batch, OPERATOR, "replay"))
+                        .isInstanceOfSatisfying(BusinessException.class, error -> assertUnavailableReplayPlan(error, done));
+            }
+        }
+        assertThat(rows.findByFactoryIdAndBatchId(FACTORY, batch)).hasSize(1);
+        assertThat(jdbc.queryForObject("SELECT status FROM report_reversal_logs WHERE id=?",
+                String.class, done.getId())).isEqualTo("DONE");
+    }
+
+    private static void assertUnavailableReplayPlan(BusinessException error, ReportReversalLog done) {
+        assertThat(error.getCode()).isEqualTo(409);
+        assertThat(error.getErrorCode()).isEqualTo("REVERSAL_REPLAY_PLAN_UNAVAILABLE");
+        assertThat(error.getMessage()).isEqualTo(ErrorMessages.text(
+                "reportReversal.archivedPlanUnverified", "batch", String.valueOf(done.getBatchId())));
+        assertThat(error.getActionHint()).isEqualTo(ErrorMessages.text(
+                "reportReversal.archivedPlanUnverifiedHint", "request", String.valueOf(done.getId())));
+    }
+
+    @Test
     void replayRefusesACompletedLogLinkingToADifferentPlan() {
         String plan = plan();
         Long batch = runtime(plan).getProductionBatchId();
@@ -582,6 +650,37 @@ class ReportReversalMaterializationPostgresContractTest {
                 .isInstanceOfSatisfying(BusinessException.class,
                         error -> assertThat(error.getErrorCode()).isEqualTo("WORKFLOW_RUNTIME_OUTPUT_PORT_MISSING"));
         assertThat(rows.findByFactoryIdAndBatchId(FACTORY, withdrawn)).hasSize(1);
+    }
+
+    @Test
+    void distinguishesByproductOnlyDefinitionFromLostPrimarySnapshotInAllLocales() {
+        String plan = plan();
+        WorkProcessTask task = runtime(plan);
+        runtimePort(task, WorkflowTaskPort.Direction.OUTPUT, "rework", "SEMI_FINISHED", REWORK);
+        jdbc.update("DELETE FROM workflow_task_ports WHERE task_id=? AND workflow_port_id='main'", task.getId());
+        String byproduct = """
+                {"id":"rework","direction":"OUTPUT","ordinal":1,"materialNodeId":"rework-material"}
+                """;
+        String primary = """
+                {"id":"main","direction":"OUTPUT","ordinal":0,"materialNodeId":"main-material"},
+                """;
+        for (boolean primaryDeclared : List.of(false, true)) {
+            jdbc.update("UPDATE production_workflow_instances SET nodes_json=CAST(? AS jsonb) WHERE id=?", """
+                    [{"id":"cut","data":{"ports":[%s%s]}}, {"id":"rework-material","data":{"isByproduct":true}}]
+                    """.formatted(primaryDeclared ? primary : "", byproduct), task.getWorkflowInstanceId());
+            String key = primaryDeclared ? "workflowSheet.runtimeOutputPortMissing" : "workflowSheet.byproductsOnly";
+            for (String locale : List.of("zh-CN", "en-US", "it-IT")) {
+                try (var ignored = RequestLocaleContext.bind(locale)) {
+                    assertThatThrownBy(() -> clerkSheetConfig.getWorkflowSheetConfig(FACTORY, plan))
+                            .isInstanceOfSatisfying(BusinessException.class, error -> {
+                                assertThat(error.getCode()).isEqualTo(409);
+                                assertThat(error.getErrorCode()).isEqualTo("WORKFLOW_RUNTIME_OUTPUT_PORT_MISSING");
+                                assertThat(error.getMessage()).isEqualTo(ErrorMessages.text(key));
+                                assertThat(error.getActionHint()).isEqualTo(ErrorMessages.text(key + "Hint"));
+                            });
+                }
+            }
+        }
     }
 
     @Test

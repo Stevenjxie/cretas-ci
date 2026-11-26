@@ -112,11 +112,45 @@
     // 第三批审计（C 报）：会话写在 #lsm: hash 里时，菜单跳转会把它丢掉。新路由没带会话就沿用当前 hash 里的会话
     var curSess = new URLSearchParams(((route || '').split('?')[1]) || '').get('acceptanceSession');
     if (aliased && curSess && aliased.indexOf('acceptanceSession=') < 0) aliased += (aliased.indexOf('?') < 0 ? '?' : '&') + 'acceptanceSession=' + encodeURIComponent(curSess);
+    if (openSmartBi(aliased, 'lsm')) return;
     route = aliased || DEFAULT_ROUTE; store(ROUTE_KEY, route.replace(/([?&])acceptanceSession=[^&]*&?/, '$1').replace(/[?&]$/, '')); /* 记住的路由不带验收会话，免得以后不带会话打开时又进了测试区 */
     if (ws === 'lsm') { try { history.replaceState(null, '', location.pathname + location.search + '#lsm:' + route); } catch (e) { /* 地址栏不可写时仅保存偏好 */ } }
     renderNav();
     if (frame && !opts.fromFrame) { try { var cw = frame.contentWindow; if (cw && cw.location.pathname.indexOf('/__unified/lsm/') === 0) cw.location.hash = '#' + route; else frame.src = '/__unified/lsm/index.html#' + route; } catch (e) { frame.src = '/__unified/lsm/index.html#' + route; } }
     document.title = ((find(route) && find(route).m.label) || hiddenTitle(route) || '工作区') + ' - 六膳门 - 白垩纪AI Agent';
+  }
+
+  function openSmartBi(target, workspace) {
+    if (!target || !menu || !menu.smartbi) return false;
+    var u = new URL(target, location.origin), p = u.pathname, bi = menu.smartbi;
+    if (u.origin !== location.origin || !(Object.hasOwn(bi.redirects, p) ||
+        bi.entries.concat(bi.tools).some(function (x) { return x.path === p; }) ||
+        (p === '/quality/inspections' && u.searchParams.get('tab') === 'analysis') ||
+        /^\/analytics\/ai-reports\/[^/]+$/.test(p))) return false;
+    if (!u.searchParams.has('ws')) u.searchParams.set('ws', workspace);
+    var sess = currentSession();
+    if (sess && !u.searchParams.has('acceptanceSession')) u.searchParams.set('acceptanceSession', sess);
+    location.assign(u.pathname + u.search + u.hash);
+    return true;
+  }
+
+  function bindSmartBi() {
+    document.addEventListener('click', function (e) {
+      var item = e.target.closest('[data-extra-id^="smartbi-"]');
+      if (!item || ws !== 'ydwm' || !openSmartBi(item.dataset.iaSource, 'ydwm')) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }, true);
+    var app = q('#app'), router = app && app.__vue_app__ && app.__vue_app__.config.globalProperties.$router;
+    if (router && router.afterEach) router.afterEach(function (to, from, failure) {
+      if (failure || ws !== 'ydwm') return;
+      if (openSmartBi((to.redirectedFrom || to).fullPath, 'ydwm')) return;
+      if (to.path === '/quality/inspections' && !to.query.view) {
+        var records = new URL(location.href);
+        records.searchParams.set('view', 'records');
+        history.replaceState(history.state, '', records.pathname + records.search + records.hash);
+      }
+    });
   }
 
   function setWorkspace(next) {
@@ -308,7 +342,7 @@
   function boot() {
     readInitial();
     var tries = 0, t = setInterval(function () {
-      if (ready()) { clearInterval(t); mountSwitcher(); loadMenu().then(function () { setWorkspace(ws); }).catch(function () { setWorkspace('ydwm'); }); }
+      if (ready()) { clearInterval(t); mountSwitcher(); loadMenu().then(function () { bindSmartBi(); setWorkspace(ws); }).catch(function () { setWorkspace('ydwm'); }); }
       else if (++tries > 400) clearInterval(t);
     }, 150);
     new MutationObserver(function () { if (ready() && !q('#uni-ws')) mountSwitcher(); if (ready()) { mountProtoMenu(); closeMobileDrawerOnce(); } }).observe(document.documentElement, { childList: true, subtree: true });

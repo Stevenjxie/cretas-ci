@@ -66,8 +66,6 @@ const CORPORA: Array<[string, string]> = [
  * 新增一条就红；要放行必须显式加进来，并写清楚为什么后端不产出它。
  */
 const BASELINE: ReadonlySet<string> = new Set([
-  'views/calibration/CalibrationDetailView.vue :: session.sessionType',
-  'views/calibration/CalibrationDetailView.vue :: session.targetMetrics',
   // 🔎 2026-08-28 视觉验收当场抓到的：KPI 显示「本月交易笔数 0」而列表里本月交易一大把
   // 📌 已登记挂账：详见该文件里那段注释（后端实体上没有这些列，等后端下发）
   'views/procurement/orders/detail.vue :: order.paymentDueDate',

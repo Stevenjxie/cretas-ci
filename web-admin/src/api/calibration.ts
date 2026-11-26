@@ -51,9 +51,10 @@ calibrationRequest.interceptors.response.use(
     if (data && typeof data.success === 'boolean') return data;
     return { success: true, data, message: 'OK' };
   },
-  (error) => {
+  (error: unknown) => {
+    if (!axios.isAxiosError<{ message?: string }>(error)) return Promise.reject(error);
     const message = error.response?.data?.message || error.message || '请求失败';
-    return Promise.reject(new Error(message));
+    return Promise.reject(Object.assign(new Error(message), { status: error.response?.status }));
   }
 );
 
@@ -249,9 +250,7 @@ export function exportCalibrationReport(params: {
  * @param params 查询参数
  */
 export function getCalibrationSessions(params: CalibrationSessionQueryParams) {
-  // Apr 24 2026: 后端 /sessions 端点尚未实现 (404). _silent:true 抑制 interceptor
-  // "请求的资源不存在" toast, 调用方负责 catch 显示友好 empty state.
-  return get<CalibrationSessionPageResponse>(`${API_PREFIX}/sessions`, { params, _silent: true } as never);
+  return get<CalibrationSessionPageResponse>(`${API_PREFIX}/sessions`, { params });
 }
 
 /**

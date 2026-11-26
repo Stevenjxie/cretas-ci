@@ -6,6 +6,7 @@ import UButton from '@nuxt/ui/components/Button.vue'
 import {E,get,write,fmtTime,routeQuery,setQuery,tag,qty,logHTML} from '../collab/e-store'
 import {safeRatio,openFormula} from '../frame/ai-protocol'
 import type {Defect} from '../collab/e-store'
+const props=defineProps<{analysisOnly?:boolean}>()
 const st=computed(()=>E.state!)
 interface Row{processId:string;processCode:string;processName:string;unit:string;reports:number;good:number;defective:number;withDefect:number;rate:number|null}
 interface Stats{available:boolean;reason?:string;source?:string;revision?:string;used?:number;skipped?:number;rows:Row[];defectReports?:{id:string;processId:string;unit:string;defective:number}[];totals:{unit:string;reports:number;good:number;defective:number;rate:number|null}[];itemsCollected?:boolean;itemsNote?:string}
@@ -14,7 +15,7 @@ const from=ref(rq.get('from')||''),to=ref(rq.get('to')||''),onlyBad=ref(rq.get('
 const stats=ref<Stats>(),statsErr=ref(''),loadingStats=ref(false)
 const procs=ref<{id:string;code:string;name:string}[]|null>(null)
 async function loadStats(){loadingStats.value=true;statsErr.value='';try{const q=new URLSearchParams();if(from.value)q.set('from',from.value);if(to.value)q.set('to',to.value);stats.value=await get<Stats>('defect-stats?'+q.toString())}catch(e){statsErr.value=e instanceof Error?e.message:'读取失败'}finally{loadingStats.value=false}}
-watch([from,to,onlyBad],()=>{setQuery({from:from.value,to:to.value,bad:onlyBad.value?'1':''});loadStats()})
+watch([from,to,onlyBad],()=>{if(!props.analysisOnly)setQuery({from:from.value,to:to.value,bad:onlyBad.value?'1':''});loadStats()})
 const rows=computed(()=>(stats.value?.rows||[]).filter(r=>!onlyBad.value||r.defective>0))
 const rateText=(r:{rate:number|null;defective:number;good:number})=>r.rate==null?'无法计算：报工数量为 0':r.rate.toFixed(2)+'%'+(r.defective===0?'（报工不良数记为 0）':'')
 // 不良率口径弹层（D 共享件 B3）
@@ -68,7 +69,7 @@ onBeforeUnmount(()=>{E.drawerOpen=false})
   <div class="filters"><label class="e-switch">报工日期<input v-model="from" type="date" aria-label="开始日期" style="min-width:0;flex:none"></label><span class="muted">至</span><input v-model="to" type="date" aria-label="结束日期" style="min-width:0;flex:none"><label class="e-switch"><input v-model="onlyBad" type="checkbox">只看有不良的工序</label><UButton v-if="from||to" size="xs" color="neutral" variant="ghost" @click="from='';to=''">清除日期</UButton></div>
   <p v-if="statsErr" class="error" style="margin:0 16px 12px">{{statsErr}}</p>
   <p v-else-if="loadingStats&&!stats" class="empty">正在读取报工…</p>
-  <div v-else-if="stats&&!stats.available" class="e-empty"><p>{{stats.reason}}</p><p class="muted">没有报工不良数据时不显示不良率；需要 A 线报工采集不良数后才有分布。</p></div>
+  <div v-else-if="stats&&!stats.available" class="e-empty"><p>无数据 · {{stats.reason}}</p><p class="muted">没有报工不良数据时不显示不良率；需要 A 线报工采集不良数后才有分布。</p></div>
   <template v-else-if="stats">
     <div class="table-scroll"><table><thead><tr><th>单位</th><th>报工条数</th><th>良品数</th><th>不良数</th><th>不良率 <i class="help" tabindex="0" title="不良率 = 不良数 ÷（良品数 + 不良数），同一单位内计算；报工数为 0 时无法计算。">?</i></th></tr></thead>
       <tbody><tr v-for="t in stats.totals" :key="t.unit"><td>{{t.unit||'单位未填'}}</td><td>{{t.reports}}</td><td>{{qty(t.good,t.unit)}}</td><td>{{qty(t.defective,t.unit)}}</td><td><button type="button" class="e-link" @click="showRate($event,t,t.unit||'单位未填')">{{rateText(t)}}</button></td></tr></tbody></table></div>
@@ -88,7 +89,7 @@ onBeforeUnmount(()=>{E.drawerOpen=false})
   </template>
 </section>
 
-<section class="card">
+<section v-if="!props.analysisOnly" class="card">
   <div class="section-head"><h2>不良品项字典 <small>报工时按这里的不良项采集（A 线）；字典值由质量人员填写</small></h2><div class="actions"><span v-html="tag('cretas')"/><UButton size="sm" @click="openNew()">新建不良项</UButton></div></div>
   <div class="filters"><label class="e-switch"><input v-model="showOff" type="checkbox">显示已停用</label></div>
   <div v-if="!dict.length" class="e-empty"><p>还没有不良品项。常见如金检不良、X 光检验不良、净含量不足、封口不良、标签错误。</p><UButton size="sm" @click="openNew()">新建不良项</UButton></div>

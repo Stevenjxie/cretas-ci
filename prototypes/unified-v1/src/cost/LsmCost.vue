@@ -14,6 +14,7 @@ type Report={factoryId:string;filters:Record<string,string>;products:CostProduct
 type Env=Window&{CretasSupplyAnalysis?:{openCost:(f:Record<string,unknown>)=>Promise<void>;refresh:()=>Promise<void>;panelClose:()=>void};CretasCostScope?:{report?:()=>Report|null}}
 const env=window as Env
 // 第八批：BOM 调价建议与成本分析共用本入口（路由由 D 登记为 view=cost），按路径分流；味美工作区只给精简视图，不读六膳门数据
+const readOnly=new URLSearchParams(location.search).get('biReadOnly')==='1'
 const isBomPrice=computed(()=>S.path==='/production/bom/price-adjustments'||S.query.get('page')==='bom-price')   // ?page=bom-price：路由登记前后都能直达的备用深链
 const bomWs=computed<'lsm'|'ydwm'>(()=>S.query.get('ws')==='ydwm'?'ydwm':'lsm')
 // 深链（DECISIONS 六之后，A/C 已实现）：工单 project=、工序任务 task=、BOM 行 bom=、报工/领退料单号 no=
@@ -43,7 +44,7 @@ async function efficiency(o:CostOrder){
  const rows=(d.processes as P[]).map(p=>({process:p.processName||p.processCode,standard:p.standard?fmtCost(p.standard.secondsPerUnit)+' 秒/'+p.standard.unit+'（Cretas 补充）':null,actual:p.totalEffectiveSeconds!=null?fmtCost(p.totalEffectiveSeconds/3600)+' 小时有效工时':null,efficiency:p.efficiency,passRate:p.rate,reason:p.reason||(p.computable<p.tasks?(p.tasks-p.computable)+' 个任务不可计算':null)}))
  return {rows,note:'由生产线计算（'+(d.rule||'')+'）；标准工时为 Cretas 补充，在「生产总览 → 效率与达标率」维护。'}}
 const config=computed<CostWorkspaceConfig>(()=>({factoryId:'LIUSHANMEN',label:'六膳门',api:'/__lsm/product-cost',currencyNote:'币种待确认',orderTerm:'工单',
- features:{weighing:true,scopeAnalysis:true,batchAnalysis:false,wageRules:true,valuation:true,efficiency,shiftHours,periodAttribution:'实际完工日期（缺失时依次取实际开工、计划开工、创建日期）'},sourceLink,initialOrderId:S.query.get('order')}))
+ readOnly,features:{weighing:true,scopeAnalysis:!readOnly,batchAnalysis:false,wageRules:!readOnly,valuation:!readOnly,efficiency,shiftHours,periodAttribution:'实际完工日期（缺失时依次取实际开工、计划开工、创建日期）'},sourceLink:readOnly?()=>null:sourceLink,initialOrderId:S.query.get('order')}))
 
 // ---- 悬浮窗对象：依据全部由代码给出 ----
 const report=()=>env.CretasCostScope?.report?.()||null

@@ -4,20 +4,18 @@ import { CS_TOKENS } from '@/styles/csTokens'
  * 行为校准管理 - 详情页
  * 展示校准会话详情、结果、历史记录等
  */
-import { ref, onMounted, computed, onUnmounted } from 'vue';
+import { ref, onMounted, computed, onUnmounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
 import {
   getCalibrationSession,
   updateCalibrationSessionStatus,
   executeCalibrationEvaluation,
-  getCalibrationHistory,
-  getToolReliabilityRanking
+  getCalibrationHistory
 } from '@/api/calibration';
 import type {
   CalibrationSession,
-  CalibrationHistoryItem,
-  ToolReliabilityItem
+  CalibrationHistoryItem
 } from '@/types/calibration';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
@@ -38,10 +36,12 @@ import echarts from '@/utils/echarts';
 import ChartInsight from '@/views/smart-bi/components/ChartInsight.vue';
 import { useChartInsight } from '@/composables/useChartInsight';
 import type { ChartWithMeta } from '@/views/smart-bi/components/chartInsight';
+import { useT } from '@/i18n-pilot/useT';
 
 const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
+const { t } = useT();
 
 const sessionId = computed(() => route.params.id as string);
 
@@ -50,13 +50,26 @@ const sessionId = computed(() => route.params.id as string);
 const loading = ref(false);
 const session = ref<CalibrationSession | null>(null);
 const historyItems = ref<CalibrationHistoryItem[]>([]);
-const toolReliability = ref<ToolReliabilityItem[]>([]);
+type LoadResult = PromiseSettledResult<{ success: boolean; message: string }>;
+const unavailableSession = ref<LoadResult | null>(null);
+const unavailableHistory = ref<LoadResult | null>(null);
+const sessionUnavailableReason = computed(() => unavailableSession.value
+  ? unavailableReason(unavailableSession.value, t('common.calibrationDetail.sessionDetails')) : '');
+const historyUnavailableReason = computed(() => unavailableHistory.value
+  ? unavailableReason(unavailableHistory.value, t('common.calibrationDetail.sessionHistory')) : '');
+const scoreDetails = computed(() => [
+  { key: 'conciseness', label: t('common.calibrationDetail.conciseness'), score: session.value?.results?.concisenessScore },
+  { key: 'successRate', label: t('common.calibrationDetail.successRate'), score: session.value?.results?.successRateScore },
+  { key: 'efficiency', label: t('common.calibrationDetail.efficiency'), score: session.value?.results?.efficiencyScore },
+]);
 
 // 图表
 const radarChart = ref<echarts.ECharts | null>(null);
 const radarContainer = ref<HTMLElement | null>(null);
 const trendChart = ref<echarts.ECharts | null>(null);
 const trendContainer = ref<HTMLElement | null>(null);
+const missingRadarScores = computed(() => t('common.calibrationDetail.missingRadarScores'));
+watch(missingRadarScores, updateRadarChart);
 
 // chart-insight: LINE trend → TREND (RADAR = exotic radar → SKIP)
 // Data source updated by updateTrendChart when real data arrives.
@@ -111,137 +124,36 @@ async function loadData(silent = false) {
     loading.value = true;
   }
 
-  try {
-    const [sessionRes, historyRes, reliabilityRes] = await Promise.all([
-      getCalibrationSession(sessionId.value),
-      getCalibrationHistory({ sessionId: sessionId.value, page: 0, size: 20 }),
-      getToolReliabilityRanking(authStore.factoryId, 10)
-    ]);
+  const [sessionResult, historyResult] = await Promise.allSettled([
+    getCalibrationSession(sessionId.value),
+    getCalibrationHistory({ sessionId: sessionId.value, page: 0, size: 20 }),
+  ]);
 
-    // Apr 21 2026: drop generateMock fallback. Users saw fake calibration
-    // sessions and treated them as real. Prefer empty state.
-    if (sessionRes.success && sessionRes.data) {
-      session.value = sessionRes.data;
-    } else {
-      session.value = null as never;
-    }
+  const sessionResponse = sessionResult.status === 'fulfilled' ? sessionResult.value : null;
+  session.value = sessionResponse?.success ? sessionResponse.data ?? null : null;
+  unavailableSession.value = session.value ? null : sessionResult;
 
-    if (historyRes.success && historyRes.data) {
-      historyItems.value = historyRes.data.content || [];
-    } else {
-      historyItems.value = [];
-    }
+  const historyResponse = historyResult.status === 'fulfilled' ? historyResult.value : null;
+  const history = historyResponse?.success ? historyResponse.data?.content : undefined;
+  historyItems.value = history ?? [];
+  unavailableHistory.value = history ? null : historyResult;
 
-    if (reliabilityRes.success && reliabilityRes.data) {
-      toolReliability.value = reliabilityRes.data;
-    }
+  loading.value = false;
+  updateRadarChart();
+  updateTrendChart();
+}
 
-    // 更新图表
-    updateRadarChart();
-    updateTrendChart();
-  } catch (error) {
-    console.error('加载数据失败:', error);
-    if (!silent) {
-      ElMessage.error('加载数据失败');
-    }
-    session.value = null as never;
-    historyItems.value = [];
-  } finally {
-    loading.value = false;
+function unavailableReason(result: LoadResult, label: string) {
+  if (result.status === 'fulfilled') {
+    return result.value.success
+      ? t('common.calibrationDetail.missingData', { label })
+      : result.value.message || t('common.calibrationDetail.loadFailed', { label });
   }
-}
-
-function generateMockSession(): CalibrationSession {
-  return {
-    id: sessionId.value,
-    sessionName: '行为校准会话 #1',
-    sessionType: 'manual',
-    status: 'completed',
-    factoryId: authStore.factoryId,
-    factoryName: authStore.factoryId || '未知工厂',
-    description: '针对 ET-Agent 的行为校准，优化工具调用效率和准确性',
-    targetMetrics: ['conciseness', 'successRate', 'efficiency'],
-    startTime: new Date(Date.now() - 7200000).toISOString(),
-    endTime: new Date(Date.now() - 3600000).toISOString(),
-    duration: 3600,
-    progress: 100,
-    results: {
-      overallScore: 87.5,
-      concisenessScore: 92.3,
-      successRateScore: 97.1,
-      efficiencyScore: 85.6,
-      improvement: 8.5,
-      issues: [
-        {
-          type: 'efficiency',
-          severity: 'medium',
-          description: '部分工具调用存在冗余',
-          affectedTools: ['inventory_query', 'material_batch_query'],
-          suggestedAction: '优化调用链路，减少不必要的中间查询'
-        },
-        {
-          type: 'conciseness',
-          severity: 'low',
-          description: '输出内容偶尔包含不必要的解释',
-          suggestedAction: '精简输出模板，提供更直接的答案'
-        }
-      ],
-      recommendations: [
-        '建议每周进行一次行为校准',
-        '关注效率指标的持续改进',
-        '增加对异常情况的处理能力训练'
-      ]
-    },
-    createdBy: '1',
-    createdByName: '张三',
-    createdAt: new Date(Date.now() - 86400000).toISOString(),
-    updatedAt: new Date(Date.now() - 3600000).toISOString()
-  };
-}
-
-function generateMockHistory(): CalibrationHistoryItem[] {
-  return [
-    {
-      id: '1',
-      sessionId: sessionId.value,
-      sessionName: '行为校准会话 #1',
-      action: '会话完成',
-      details: '校准会话已完成，综合得分 87.5',
-      performedBy: '1',
-      performedByName: '系统',
-      performedAt: new Date(Date.now() - 3600000).toISOString()
-    },
-    {
-      id: '2',
-      sessionId: sessionId.value,
-      sessionName: '行为校准会话 #1',
-      action: '执行评估',
-      details: '开始执行行为评估...',
-      performedBy: '1',
-      performedByName: '张三',
-      performedAt: new Date(Date.now() - 5400000).toISOString()
-    },
-    {
-      id: '3',
-      sessionId: sessionId.value,
-      sessionName: '行为校准会话 #1',
-      action: '会话开始',
-      details: '校准会话已开始',
-      performedBy: '1',
-      performedByName: '张三',
-      performedAt: new Date(Date.now() - 7200000).toISOString()
-    },
-    {
-      id: '4',
-      sessionId: sessionId.value,
-      sessionName: '行为校准会话 #1',
-      action: '会话创建',
-      details: '创建了新的校准会话',
-      performedBy: '1',
-      performedByName: '张三',
-      performedAt: new Date(Date.now() - 86400000).toISOString()
-    }
-  ];
+  const error: unknown = result.reason;
+  if (error instanceof Error && 'status' in error && error.status === 404) {
+    return t('common.calibrationDetail.endpointUnavailable', { label });
+  }
+  return error instanceof Error && error.message ? error.message : t('common.calibrationDetail.loadFailed', { label });
 }
 
 // ==================== 图表初始化 ====================
@@ -279,9 +191,16 @@ function handleResize() {
 }
 
 function updateRadarChart() {
-  if (!radarChart.value || !session.value?.results) return;
+  if (!radarChart.value) return;
 
-  const results = session.value.results;
+  const scores = [...scoreDetails.value.map(({ score }) => score), session.value?.results?.overallScore];
+  if (scores.some(score => score == null)) {
+    radarChart.value.setOption({
+      title: { text: missingRadarScores.value, left: 'center', top: 'center' },
+    }, true);
+    return;
+  }
+
   const option: echarts.EChartsOption = {
     tooltip: {
       trigger: 'item',
@@ -309,12 +228,7 @@ function updateRadarChart() {
     series: [{
       type: 'radar',
       data: [{
-        value: [
-          results.concisenessScore,
-          results.successRateScore,
-          results.efficiencyScore,
-          results.overallScore
-        ],
+        value: scores,
         name: '当前得分',
         areaStyle: {
           color: 'rgba(64, 158, 255, 0.3)'
@@ -330,7 +244,7 @@ function updateRadarChart() {
     }]
   };
 
-  radarChart.value.setOption(option);
+  radarChart.value.setOption(option, true);
 }
 
 function updateTrendChart() {
@@ -515,7 +429,7 @@ function getSessionTypeText(type: string) {
 }
 
 function formatDuration(seconds?: number) {
-  if (!seconds) return '-';
+  if (seconds == null) return '—';
   const minutes = Math.floor(seconds / 60);
   const secs = seconds % 60;
   if (minutes < 60) {
@@ -527,7 +441,7 @@ function formatDuration(seconds?: number) {
 }
 
 function formatDate(dateStr?: string) {
-  if (!dateStr) return '-';
+  if (!dateStr) return '—';
   return new Date(dateStr).toLocaleString('zh-CN', {
     year: 'numeric',
     month: '2-digit',
@@ -614,6 +528,8 @@ function getSeverityText(severity: string) {
       </div>
     </div>
 
+    <el-empty v-if="sessionUnavailableReason" :description="t('common.calibrationDetail.unavailableValue', { reason: sessionUnavailableReason })" />
+
     <!-- 基本信息 -->
     <div class="info-section" v-if="session">
       <el-card class="info-card">
@@ -629,9 +545,9 @@ function getSeverityText(severity: string) {
             <el-tag size="small" type="info">{{ getSessionTypeText(session.sessionType) }}</el-tag>
           </el-descriptions-item>
           <el-descriptions-item label="工厂">{{ session.factoryName || session.factoryId }}</el-descriptions-item>
-          <el-descriptions-item label="创建人">{{ session.createdByName || '-' }}</el-descriptions-item>
-          <el-descriptions-item label="创建时间">{{ formatDate(session.createdAt) }}</el-descriptions-item>
-          <el-descriptions-item label="耗时">{{ formatDuration(session.duration) }}</el-descriptions-item>
+          <el-descriptions-item label="创建人"><span :title="session.createdByName ? undefined : t('common.calibration.missingCreatorName')">{{ session.createdByName || '—' }}</span></el-descriptions-item>
+          <el-descriptions-item label="创建时间"><span :title="session.createdAt ? undefined : t('common.calibration.missingCreatedAt')">{{ formatDate(session.createdAt) }}</span></el-descriptions-item>
+          <el-descriptions-item label="耗时"><span :title="session.duration == null ? t('common.calibration.missingDuration') : undefined">{{ formatDuration(session.duration) }}</span></el-descriptions-item>
           <el-descriptions-item label="目标指标" :span="3">
             <el-tag
               v-for="metric in session.targetMetrics"
@@ -641,10 +557,10 @@ function getSeverityText(severity: string) {
             >
               {{ metric === 'conciseness' ? '简洁性' : metric === 'successRate' ? '成功率' : metric === 'efficiency' ? '效率' : metric }}
             </el-tag>
-            <span v-if="!session.targetMetrics?.length">-</span>
+            <span v-if="!session.targetMetrics?.length" :title="t('common.calibrationDetail.missingTargetMetrics')">—</span>
           </el-descriptions-item>
           <el-descriptions-item label="描述" :span="3">
-            {{ session.description || '-' }}
+            <span :title="session.description ? undefined : t('common.calibrationDetail.missingDescription')">{{ session.description || '—' }}</span>
           </el-descriptions-item>
         </el-descriptions>
       </el-card>
@@ -660,14 +576,16 @@ function getSeverityText(severity: string) {
       </template>
       <div class="progress-content">
         <el-progress
-          :percentage="session.progress || 0"
+          v-if="session.progress != null"
+          :percentage="session.progress"
           :stroke-width="20"
           :text-inside="true"
           status="primary"
         />
+        <span v-else>{{ t('common.calibrationDetail.unavailableValue', { reason: t('common.calibration.missingProgress') }) }}</span>
         <div class="progress-info">
           <span>正在执行校准评估...</span>
-          <span>已运行: {{ formatDuration(session.duration) }}</span>
+          <span :title="session.duration == null ? t('common.calibration.missingDuration') : undefined">已运行: {{ formatDuration(session.duration) }}</span>
         </div>
       </div>
     </el-card>
@@ -686,41 +604,30 @@ function getSeverityText(severity: string) {
             </template>
             <div class="score-overview">
               <div class="overall-score" :style="{ color: getScoreColor(session.results.overallScore) }">
-                {{ session.results.overallScore.toFixed(1) }}
+                {{ session.results.overallScore?.toFixed(1) ?? '—' }}
               </div>
               <div class="score-label">综合得分</div>
+              <div v-if="session.results.overallScore == null" class="score-label">{{ t('common.calibration.missingOverallScore') }}</div>
               <div
+                v-if="session.results.improvement != null"
                 class="improvement"
                 :style="{ color: session.results.improvement >= 0 ? '#67C23A' : '#F56C6C' }"
               >
                 {{ session.results.improvement >= 0 ? '+' : '' }}{{ session.results.improvement.toFixed(1) }}%
                 <span class="improvement-label">较上次</span>
               </div>
+              <div v-else class="score-label">{{ t('common.calibrationDetail.unavailableValue', { reason: t('common.calibration.missingImprovement') }) }}</div>
             </div>
             <div class="score-details">
-              <div class="score-item">
-                <span class="score-name">简洁性</span>
+              <div v-for="{ key, label, score } in scoreDetails" :key="key" class="score-item">
+                <span class="score-name">{{ label }}</span>
                 <el-progress
-                  :percentage="session.results.concisenessScore"
+                  v-if="score != null"
+                  :percentage="score"
                   :stroke-width="10"
-                  :color="getScoreColor(session.results.concisenessScore)"
+                  :color="getScoreColor(score)"
                 />
-              </div>
-              <div class="score-item">
-                <span class="score-name">成功率</span>
-                <el-progress
-                  :percentage="session.results.successRateScore"
-                  :stroke-width="10"
-                  :color="getScoreColor(session.results.successRateScore)"
-                />
-              </div>
-              <div class="score-item">
-                <span class="score-name">效率</span>
-                <el-progress
-                  :percentage="session.results.efficiencyScore"
-                  :stroke-width="10"
-                  :color="getScoreColor(session.results.efficiencyScore)"
-                />
+                <span v-else :title="t('common.calibrationDetail.missingMetricScore', { label })">—</span>
               </div>
             </div>
           </el-card>
@@ -755,6 +662,7 @@ function getSeverityText(severity: string) {
         </el-col>
       </el-row>
     </div>
+    <el-empty v-else-if="session" :description="t('common.calibrationDetail.missingEvaluationResults')" />
 
     <!-- 发现的问题 -->
     <el-card v-if="session?.results?.issues?.length" class="issues-card">
@@ -789,12 +697,12 @@ function getSeverityText(severity: string) {
             >
               {{ tool }}
             </el-tag>
-            <span v-if="!row.affectedTools?.length">-</span>
+            <span v-if="!row.affectedTools?.length" :title="t('common.calibrationDetail.missingAffectedTools')">—</span>
           </template>
         </el-table-column>
         <el-table-column prop="suggestedAction" label="建议措施" min-width="200">
           <template #default="{ row }">
-            {{ row.suggestedAction || '-' }}
+            <span :title="row.suggestedAction ? undefined : t('common.calibrationDetail.missingSuggestedAction')">{{ row.suggestedAction || '—' }}</span>
           </template>
         </el-table-column>
       </el-table>
@@ -844,7 +752,8 @@ function getSeverityText(severity: string) {
           </div>
         </el-timeline-item>
       </el-timeline>
-      <el-empty v-if="!historyItems.length" description="暂无操作历史" />
+      <el-empty v-if="historyUnavailableReason" :description="t('common.calibrationDetail.unavailableValue', { reason: historyUnavailableReason })" />
+      <el-empty v-else-if="!loading && !historyItems.length" description="暂无操作历史" />
     </el-card>
   </div>
 </template>
