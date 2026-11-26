@@ -287,7 +287,7 @@ onMounted(load)
         <template #header>
           <span>成品 (盒)</span>
           <el-tooltip placement="top">
-            <template #content>当前库存中状态为"可用"的成品（盒）。<br />仅含以"盒"为单位入库的批次。</template>
+            <template #content>{{ t('production.restock_board.finished_goods_scope') }}</template>
             <el-icon class="head-help"><QuestionFilled /></el-icon>
           </el-tooltip>
         </template>

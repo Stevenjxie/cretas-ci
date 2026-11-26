@@ -9,6 +9,7 @@ import com.cretas.aims.ai.tool.WriteGuardService;
 import com.cretas.aims.config.DashScopeConfig;
 import com.cretas.aims.config.OssConfig;
 import com.cretas.aims.controller.SopController;
+import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.dto.sop.SopUploadResponse;
 import com.cretas.aims.entity.User;
 import com.cretas.aims.entity.smartbi.AiAgentRule;
@@ -220,7 +221,11 @@ class SopUploadAnalysisContractTest {
         doReturn(PDF_TEXT).when(parser).extractPdfText(READ_URL);
         when(model.chat(contains("文档解析专家"), contains(PDF_TEXT))).thenReturn(STEPS);
 
-        SopUploadResponse response = upload("application/pdf", "sop.pdf", true);
+        ApiResponse<SopUploadResponse> upload = uploadResponse("application/pdf", "sop.pdf", true, UPLOADER);
+        assertThat(upload.getSuccess()).isTrue();
+        assertThat(upload.getMessage()).isEqualTo("SOP文档上传成功");
+        assertThat(upload.getActionHint()).isNull();
+        SopUploadResponse response = upload.getData();
 
         assertThat(response.getAnalysisResult().getSuccess()).isTrue();
         assertThat(parseOutput(response).path("content").asText()).isEqualTo(PDF_TEXT);
@@ -268,6 +273,26 @@ class SopUploadAnalysisContractTest {
         assertThat(outputs.at("/outputs/complexityResult/data/reason").asText()).contains("基于3个步骤");
         verify(complexities).save(argThat(sku -> sku.getFactoryId().equals(FACTORY)
                 && sku.getSkuCode().equals("SKU1") && sku.getComplexityLevel() == 1 && sku.getStepCount() == 3));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "zh-CN|文件已保存，但没识别出可分析内容|请上传清晰的文字版 PDF 或图片后重试。",
+            "en-US|The file was saved but no usable content was recognized.|Upload a PDF with selectable text or a clear image and try again.",
+            "it-IT|Il file è stato salvato ma non è stato riconosciuto alcun contenuto analizzabile.|Carica un PDF con testo selezionabile o una foto leggibile e riprova."
+    })
+    void uploadReportsSavedFileSeparatelyFromUnrecognizedContent(String language, String message, String hint) {
+        when(vision.getContent()).thenReturn("Unable to read");
+        try (var ignored = RequestLocaleContext.bind(language)) {
+            var response = uploadResponse("image/png", "blank.png", true, UPLOADER);
+            assertThat(response.getMessage()).contains(message, hint);
+            assertThat(response.getSuccess()).isTrue();
+            assertThat(response.getActionHint()).isEqualTo(hint);
+            assertThat(response.getData().getParseStatus()).isEqualTo("FAILED");
+            assertThat(response.getData().getFileUrl()).isEqualTo(STORAGE_URL);
+            assertThat(response.getData().getAnalysisResult().getSuccess()).isFalse();
+        }
+        verifyNoInteractions(complexities);
     }
 
     @Test
@@ -375,10 +400,15 @@ class SopUploadAnalysisContractTest {
     }
 
     private SopUploadResponse upload(String mime, String name, boolean autoAnalyze, AuthenticatedActor actor) {
+        return uploadResponse(mime, name, autoAnalyze, actor).getData();
+    }
+
+    private ApiResponse<SopUploadResponse> uploadResponse(
+            String mime, String name, boolean autoAnalyze, AuthenticatedActor actor) {
         var request = new MockHttpServletRequest();
         request.setAttribute(AuthenticatedActor.REQUEST_ATTRIBUTE, actor);
         return controller.uploadSop(FACTORY, new MockMultipartFile("file", name, mime, new byte[]{1}),
-                "SKU1", null, autoAnalyze, request).getData();
+                "SKU1", null, autoAnalyze, request);
     }
 
     private com.fasterxml.jackson.databind.JsonNode parseOutput(SopUploadResponse response) {

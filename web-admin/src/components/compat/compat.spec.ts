@@ -227,8 +227,8 @@ describe('Element 到 Nuxt UI 的适配组件', () => {
     wrapper.vm.ElNotification({ title: '已审核', message: '下一步安排发货', duration: 1200 });
     await flushPromises();
     await vi.waitFor(() => expect(nuxt.add).toHaveBeenCalledTimes(2));
-    expect(nuxt.add).toHaveBeenNthCalledWith(1, expect.objectContaining({ description: '库存不足', duration: Infinity, close: true }));
-    expect(nuxt.add).toHaveBeenNthCalledWith(2, expect.objectContaining({ title: '已审核', duration: 1200 }));
+    expect(nuxt.add).toHaveBeenNthCalledWith(1, expect.objectContaining({ description: '库存不足', duration: Infinity, close: true, progress: false }));
+    expect(nuxt.add).toHaveBeenNthCalledWith(2, expect.objectContaining({ title: '已审核', duration: 1200, progress: true }));
     nuxt.open.mockResolvedValueOnce({ action: 'confirm', value: '' });
     await expect(wrapper.vm.ElMessageBox.alert('库存不足', '提示')).resolves.toBe('confirm');
     nuxt.open.mockResolvedValueOnce({ action: 'cancel', value: '' });

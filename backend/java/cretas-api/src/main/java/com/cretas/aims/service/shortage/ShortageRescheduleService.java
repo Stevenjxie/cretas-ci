@@ -12,6 +12,7 @@ import com.cretas.aims.entity.shortage.ShortageCaseAction;
 import com.cretas.aims.entity.shortage.ShortageCaseEvent;
 import com.cretas.aims.entity.shortage.ShortageCaseLine;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.repository.ProductTypeRepository;
 import com.cretas.aims.repository.ProductionLineRepository;
@@ -299,7 +300,9 @@ public class ShortageRescheduleService {
 
         List<LineSchedule> notStarted = scheduleQuery.findNotStartedForSalesOrder(factoryId, c.getSourceId());
         if (notStarted.isEmpty()) {
-            throw stale("这张订单没有还没开工的排程任务, 不需要重排", "已开工的任务请在「生产排程」里处理");
+            throw stale(ErrorMessages.text("shortage.reschedule.no_unstarted_tasks"),
+                    ErrorMessages.text("shortage.reschedule.no_unstarted_tasks.hint"))
+                    .withCode("SHORTAGE_RESCHEDULE_NO_UNSTARTED_TASKS");
         }
         List<Map<String, Object>> candidates = new ArrayList<>();
         List<LineSchedule> affected;

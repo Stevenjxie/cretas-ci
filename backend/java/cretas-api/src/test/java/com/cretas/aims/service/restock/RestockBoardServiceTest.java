@@ -3,6 +3,7 @@ package com.cretas.aims.service.restock;
 import com.cretas.aims.entity.MaterialProductConversion;
 import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.RawMaterialType;
+import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
 import com.cretas.aims.repository.ConversionRepository;
 import com.cretas.aims.repository.MaterialBatchRepository;
 import com.cretas.aims.repository.ProductTypeRepository;
@@ -18,6 +19,9 @@ import com.cretas.aims.service.restock.dto.RestockRow;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import com.cretas.aims.util.InventoryExpiry;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -26,6 +30,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import com.cretas.aims.entity.factory.WarehouseCodes;
 
@@ -63,8 +68,8 @@ class RestockBoardServiceTest {
         when(salesOrderItemRepository.sumDemandByProductForDeliveryDate(eq(FACTORY_ID), eq(JUNE_3), anyCollection()))
                 .thenReturn(List.of(demand("PT-BEEF", "beef shank", BOX_UNIT, BOX_UNIT, "1473")));
         when(productTypeRepository.findById("PT-BEEF")).thenReturn(Optional.of(productType("200", "1.0")));
-        when(finishedGoodsBatchRepository.sumSaleableQuantityByProductTypeAndUnitExcludeRd(FACTORY_ID, "PT-BEEF", BOX_UNIT, WarehouseCodes.WH_RD))
-                .thenReturn(new BigDecimal("1000"));
+        when(finishedGoodsBatchRepository.findAvailableBatchesFefoAllWarehousesExcluding(FACTORY_ID, "PT-BEEF", WarehouseCodes.WH_RD))
+                .thenReturn(List.of(boxBatch("1000")));
         when(semiFinishedInventoryRepository.sumAvailableByProduct(FACTORY_ID, "PT-BEEF")).thenReturn(BigDecimal.ZERO);
         when(productionPlanRepository.sumPlannedQuantityByProductAndStatuses(eq(FACTORY_ID), eq("PT-BEEF"), anyCollection()))
                 .thenReturn(new BigDecimal("100"));
@@ -83,8 +88,8 @@ class RestockBoardServiceTest {
         when(salesOrderItemRepository.sumDemandByProductForDeliveryDate(eq(FACTORY_ID), eq(JUNE_3), anyCollection()))
                 .thenReturn(List.of(demand("PT-TONGUE", "pork tongue", BOX_UNIT, BOX_UNIT, "2000")));
         when(productTypeRepository.findById("PT-TONGUE")).thenReturn(Optional.of(productType("120", "0.9")));
-        when(finishedGoodsBatchRepository.sumSaleableQuantityByProductTypeAndUnitExcludeRd(FACTORY_ID, "PT-TONGUE", BOX_UNIT, WarehouseCodes.WH_RD))
-                .thenReturn(BigDecimal.ZERO);
+        when(finishedGoodsBatchRepository.findAvailableBatchesFefoAllWarehousesExcluding(FACTORY_ID, "PT-TONGUE", WarehouseCodes.WH_RD))
+                .thenReturn(List.of());
         when(semiFinishedInventoryRepository.sumAvailableByProduct(FACTORY_ID, "PT-TONGUE"))
                 .thenReturn(new BigDecimal("150"));
         when(productionPlanRepository.sumPlannedQuantityByProductAndStatuses(eq(FACTORY_ID), eq("PT-TONGUE"), anyCollection()))
@@ -102,8 +107,8 @@ class RestockBoardServiceTest {
         when(salesOrderItemRepository.sumDemandByProductForDeliveryDate(eq(FACTORY_ID), eq(JUNE_3), anyCollection()))
                 .thenReturn(List.of(demand("PT-X", "x", BOX_UNIT, BOX_UNIT, "100")));
         when(productTypeRepository.findById("PT-X")).thenReturn(Optional.of(productType(null, null)));
-        when(finishedGoodsBatchRepository.sumSaleableQuantityByProductTypeAndUnitExcludeRd(FACTORY_ID, "PT-X", BOX_UNIT, WarehouseCodes.WH_RD))
-                .thenReturn(BigDecimal.ZERO);
+        when(finishedGoodsBatchRepository.findAvailableBatchesFefoAllWarehousesExcluding(FACTORY_ID, "PT-X", WarehouseCodes.WH_RD))
+                .thenReturn(List.of());
         when(semiFinishedInventoryRepository.sumAvailableByProduct(FACTORY_ID, "PT-X"))
                 .thenReturn(new BigDecimal("50"));
         when(productionPlanRepository.sumPlannedQuantityByProductAndStatuses(eq(FACTORY_ID), eq("PT-X"), anyCollection()))
@@ -126,8 +131,8 @@ class RestockBoardServiceTest {
         when(salesOrderItemRepository.sumDemandByProductForDeliveryDate(eq(FACTORY_ID), eq(JUNE_3), anyCollection()))
                 .thenReturn(List.of(demand("PT-BEEF", "beef shank", BOX_UNIT, BOX_UNIT, "1473")));
         when(productTypeRepository.findById("PT-BEEF")).thenReturn(Optional.of(productType("200", "0.8")));
-        when(finishedGoodsBatchRepository.sumSaleableQuantityByProductTypeAndUnitExcludeRd(FACTORY_ID, "PT-BEEF", BOX_UNIT, WarehouseCodes.WH_RD))
-                .thenReturn(new BigDecimal("1000"));
+        when(finishedGoodsBatchRepository.findAvailableBatchesFefoAllWarehousesExcluding(FACTORY_ID, "PT-BEEF", WarehouseCodes.WH_RD))
+                .thenReturn(List.of(boxBatch("1000")));
         when(semiFinishedInventoryRepository.sumAvailableByProduct(FACTORY_ID, "PT-BEEF"))
                 .thenReturn(new BigDecimal("100"));
         when(productionPlanRepository.sumPlannedQuantityByProductAndStatuses(eq(FACTORY_ID), eq("PT-BEEF"), anyCollection()))
@@ -155,8 +160,8 @@ class RestockBoardServiceTest {
         when(salesOrderItemRepository.sumDemandByProductForDeliveryDate(eq(FACTORY_ID), eq(JUNE_1), anyCollection()))
                 .thenReturn(List.of(demand("PT-BEEF", "beef shank", BOX_UNIT, BOX_UNIT, "100")));
         when(productTypeRepository.findById("PT-BEEF")).thenReturn(Optional.of(productType("200", "0.8")));
-        when(finishedGoodsBatchRepository.sumSaleableQuantityByProductTypeAndUnitExcludeRd(FACTORY_ID, "PT-BEEF", BOX_UNIT, WarehouseCodes.WH_RD))
-                .thenReturn(BigDecimal.ZERO);
+        when(finishedGoodsBatchRepository.findAvailableBatchesFefoAllWarehousesExcluding(FACTORY_ID, "PT-BEEF", WarehouseCodes.WH_RD))
+                .thenReturn(List.of());
         when(semiFinishedInventoryRepository.sumAvailableByProduct(FACTORY_ID, "PT-BEEF"))
                 .thenReturn(BigDecimal.ZERO);
         when(productionPlanRepository.sumPlannedQuantityByProductAndStatuses(eq(FACTORY_ID), eq("PT-BEEF"), anyCollection()))
@@ -185,13 +190,14 @@ class RestockBoardServiceTest {
         when(salesOrderItemRepository.sumDemandByProductForDeliveryDate(eq(FACTORY_ID), eq(JUNE_3), anyCollection()))
                 .thenReturn(List.of(demand("PT-BEEF", "beef shank", BOX_UNIT, BOX_UNIT, "0")));
         when(productTypeRepository.findById("PT-BEEF")).thenReturn(Optional.of(productType("200", "1.0")));
-        when(finishedGoodsBatchRepository.sumSaleableQuantityByProductTypeAndUnitExcludeRd(FACTORY_ID, "PT-BEEF", BOX_UNIT, WarehouseCodes.WH_RD))
-                .thenReturn(new BigDecimal("500"));
-        // 500 中 300 已过期
-        when(finishedGoodsBatchRepository.sumShippableQuantityByProductTypeAndWarehousesAndUnit(
-                FACTORY_ID, "PT-BEEF", java.util.Set.of("wh-fg", "wh-log"), BOX_UNIT,
-                com.cretas.aims.util.InventoryExpiry.today()))
-                .thenReturn(new BigDecimal("200"));
+        var expired = boxBatch("300");
+        expired.setWarehouseId("wh-fg");
+        expired.setExpireDate(InventoryExpiry.today().minusDays(1));
+        var shippable = boxBatch("200");
+        shippable.setWarehouseId("wh-log");
+        shippable.setExpireDate(InventoryExpiry.today());
+        when(finishedGoodsBatchRepository.findAvailableBatchesFefoAllWarehousesExcluding(
+                FACTORY_ID, "PT-BEEF", WarehouseCodes.WH_RD)).thenReturn(List.of(expired, shippable));
         when(semiFinishedInventoryRepository.sumAvailableByProduct(FACTORY_ID, "PT-BEEF")).thenReturn(BigDecimal.ZERO);
         when(productionPlanRepository.sumPlannedQuantityByProductAndStatuses(eq(FACTORY_ID), eq("PT-BEEF"), anyCollection()))
                 .thenReturn(BigDecimal.ZERO);
@@ -220,6 +226,72 @@ class RestockBoardServiceTest {
             return;
         }
         throw new AssertionError("expected IllegalArgumentException");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"kg,1000,3,false", "kg,,0,true", "盒,,3,false"})
+    void countsOnlyConvertibleAvailableStock(String unit, String grams, String expected, boolean excluded) {
+        when(salesOrderItemRepository.sumDemandByProductForDeliveryDate(eq(FACTORY_ID), eq(JUNE_1), anyCollection()))
+                .thenReturn(List.of(demand("PT-X", "Product", BOX_UNIT, BOX_UNIT, "2")));
+        when(productTypeRepository.findById("PT-X")).thenReturn(Optional.of(productType(grams, null)));
+        when(warehouseResolver.salesShipmentWarehouseIds(FACTORY_ID, null)).thenReturn(Set.of("fg"));
+        var batch = new FinishedGoodsBatch();
+        batch.setUnit(unit);
+        batch.setWarehouseId("fg");
+        batch.setProducedQuantity(new BigDecimal("5"));
+        batch.setReservedQuantity(new BigDecimal("2"));
+        when(finishedGoodsBatchRepository.findAvailableBatchesFefoAllWarehousesExcluding(
+                FACTORY_ID, "PT-X", WarehouseCodes.WH_RD)).thenReturn(List.of(batch));
+
+        RestockHorizonProductRow row = service.getRestockHorizon(FACTORY_ID, JUNE_1, JUNE_1).getRows().getFirst();
+
+        assertEquals(0, new BigDecimal(expected).compareTo(row.getFgAvailableQty()), "成品");
+        assertEquals(0, new BigDecimal(expected).compareTo(row.getFgShippableQty()), "可发现货");
+        assertEquals(0, new BigDecimal(excluded ? "2" : "0").compareTo(row.getEndingShortfallQty()), "缺口");
+        assertEquals(excluded, row.getConversionWarning().contains("未计入看板"));
+    }
+
+    @Test
+    void sumsLegacyGramsAndDifferentCasesUsingTheirOwnPackagingSnapshots() {
+        when(salesOrderItemRepository.sumDemandByProductForDeliveryDate(eq(FACTORY_ID), eq(JUNE_1), anyCollection()))
+                .thenReturn(List.of(demand("PT-X", "Product", BOX_UNIT, BOX_UNIT, "15")));
+        when(productTypeRepository.findById("PT-X")).thenReturn(Optional.of(productType("500", null)));
+        when(warehouseResolver.salesShipmentWarehouseIds(FACTORY_ID, null)).thenReturn(Set.of("fg"));
+        var grams = new FinishedGoodsBatch();
+        grams.setWarehouseId("fg");
+        grams.setUnit("克");
+        grams.setProducedQuantity(new BigDecimal("1500"));
+        grams.setSampleConsumedQuantity(new BigDecimal("500"));
+        var smallerCase = caseBatch("4");
+        var largerCase = caseBatch("8");
+        var unknownCase = caseBatch(null);
+        when(finishedGoodsBatchRepository.findAvailableBatchesFefoAllWarehousesExcluding(
+                FACTORY_ID, "PT-X", WarehouseCodes.WH_RD))
+                .thenReturn(List.of(grams, smallerCase, largerCase, unknownCase));
+
+        var row = service.getRestockHorizon(FACTORY_ID, JUNE_1, JUNE_1).getRows().getFirst();
+        assertEquals(0, new BigDecimal("14").compareTo(row.getFgAvailableQty()));
+        assertEquals(0, new BigDecimal("14").compareTo(row.getFgShippableQty()));
+        assertEquals(0, BigDecimal.ONE.compareTo(row.getEndingShortfallQty()));
+        assertTrue(row.getConversionWarning().contains("有 1 个成品批次"));
+    }
+
+    private static FinishedGoodsBatch caseBatch(String boxesPerCase) {
+        var batch = new FinishedGoodsBatch();
+        batch.setUnit("箱");
+        batch.setWarehouseId("fg");
+        batch.setProducedQuantity(BigDecimal.ONE);
+        batch.setPackagingUnit("箱");
+        batch.setPackagingBaseUnit(BOX_UNIT);
+        batch.setPackagingFactor(boxesPerCase == null ? null : new BigDecimal(boxesPerCase));
+        return batch;
+    }
+
+    private static FinishedGoodsBatch boxBatch(String quantity) {
+        var batch = new FinishedGoodsBatch();
+        batch.setUnit(BOX_UNIT);
+        batch.setProducedQuantity(new BigDecimal(quantity));
+        return batch;
     }
 
     private ProductDemandProjection demand(

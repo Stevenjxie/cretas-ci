@@ -1897,6 +1897,7 @@
   "production.restock_board.not_shippable_title": "部分产品计划覆盖充足，但可发现货不足，尚不可立即发货 —— 需等生产完工",
   "production.restock_board.not_shippable_hint": "查看各行「可发现货」列；已过期、研发库和已被订单预留的成品不计入。",
   "production.restock_board.shippable_stock": "可发现货",
+  "production.restock_board.finished_goods_scope": "公司自有成品的可用量（盒），已扣除发货、抽样消耗和预留，排除研发库。可换算的批次按规格折盒后计入。",
   "production.restock_board.shippable_stock_scope": "全部可售仓的现货（盒），与销售发货同一口径：不含研发库、已过期和已被订单预留的成品。",
   "production.restock_board.shippable_stock_compare": "此值 < 总需求时即使区间覆盖充足也无法立即发货。"
 }

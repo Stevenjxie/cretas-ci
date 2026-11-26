@@ -48,6 +48,8 @@ export function useCompatMessages() {
         description: value,
         color: type,
         duration: duration === 0 ? Infinity : duration,
+        // A sticky toast has no finite countdown for Nuxt UI to render.
+        progress: duration !== 0,
         close: options.showClose ?? (notification || type === 'error'),
         class: ['compat-message-toast', options.customClass],
         ...(options.grouping && typeof raw === 'string' ? { id: `compat-${type}-${raw}` } : {}),

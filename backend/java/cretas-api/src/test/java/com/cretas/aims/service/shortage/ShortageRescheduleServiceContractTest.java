@@ -12,6 +12,7 @@ import com.cretas.aims.entity.shortage.ShortageCase.Stage;
 import com.cretas.aims.entity.shortage.ShortageCaseAction;
 import com.cretas.aims.entity.shortage.ShortageCaseLine;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.repository.ProductionLineRepository;
 import com.cretas.aims.repository.ProductionPlanRepository;
 import com.cretas.aims.repository.inventory.SalesOrderRepository;
@@ -38,6 +39,8 @@ import jakarta.persistence.LockModeType;
 import org.mockito.InOrder;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -204,6 +207,26 @@ class ShortageRescheduleServiceContractTest {
     @SuppressWarnings("unchecked")
     private static Map<String, Object> firstMove(Map<String, Object> candidate) {
         return ((List<Map<String, Object>>) candidate.get("moves")).get(0);
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "zh-CN|这张订单没有还没开工的排程任务, 不需要重排|已开工的任务请在「生产排程」里处理",
+            "en-US|This order has no scheduled tasks waiting to start, so no rescheduling is needed.|Handle tasks that have already started in Production Scheduling.",
+            "it-IT|Per questo ordine non ci sono attività pianificate ancora da avviare. Non serve ripianificare.|Gestisci le attività già iniziate in Pianificazione della produzione."
+    })
+    void noUnstartedTasksReportsConflictInTheRequestLanguage(String language, String message, String hint) {
+        doReturn(List.of()).when(schedules).findNotStartedForSalesOrder("F1", "SO-1");
+        try (var ignored = RequestLocaleContext.bind(language)) {
+            assertThatThrownBy(() -> service.propose("F1", "C1", PLANNER))
+                    .isInstanceOfSatisfying(BusinessException.class, failure -> {
+                        assertThat(failure.getMessage()).isEqualTo(message);
+                        assertThat(failure.getCode()).isEqualTo(409);
+                        assertThat(failure.getActionHint()).isEqualTo(hint);
+                        assertThat(failure.getErrorCode()).isEqualTo("SHORTAGE_RESCHEDULE_NO_UNSTARTED_TASKS");
+                    });
+        }
+        verify(proposals, never()).saveAndFlush(any());
     }
 
     @Test

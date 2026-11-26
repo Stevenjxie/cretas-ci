@@ -192,6 +192,20 @@ public class SopController {
             }
         }
 
+        if (synchronousDefaultAnalysis && !Boolean.TRUE.equals(response.getAnalysisResult().getSuccess())) {
+            Map<String, Object> result = response.getAnalysisResultMap();
+            boolean unrecognized = "sop_parse_document".equals(result.get("failedStep"))
+                    && result.get("lastResult") instanceof Map<?, ?> step
+                    && Integer.valueOf(422).equals(step.get("errorCode"));
+            String key = unrecognized ? "sop.upload.unrecognized" : "sop.upload.analysis_failed";
+            if (unrecognized) {
+                response.setParseStatus("FAILED");
+            }
+            String hint = ErrorMessages.text(key + ".hint");
+            ApiResponse<SopUploadResponse> saved = ApiResponse.success(ErrorMessages.text(key) + " " + hint, response);
+            saved.setActionHint(hint);
+            return saved;
+        }
         return ApiResponse.success("SOP文档上传成功", response);
     }
 

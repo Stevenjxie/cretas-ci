@@ -6,6 +6,8 @@ import com.cretas.aims.entity.RawMaterialType;
 import com.cretas.aims.entity.enums.ProductionPlanStatus;
 import com.cretas.aims.entity.enums.SalesOrderStatus;
 import com.cretas.aims.entity.factory.WarehouseCodes;
+import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.repository.ConversionRepository;
 import com.cretas.aims.repository.MaterialBatchRepository;
 import com.cretas.aims.repository.ProductTypeRepository;
@@ -15,6 +17,7 @@ import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
 import com.cretas.aims.repository.inventory.ProductDemandProjection;
 import com.cretas.aims.repository.inventory.ProductWarehouseDemandProjection;
 import com.cretas.aims.repository.inventory.SalesOrderItemRepository;
+import com.cretas.aims.service.inventory.FgQuantityUnitConverter;
 import com.cretas.aims.service.restock.dto.RestockBoardDTO;
 import com.cretas.aims.service.restock.dto.RestockHorizonDTO;
 import com.cretas.aims.service.restock.dto.RestockHorizonDayCell;
@@ -22,6 +25,7 @@ import com.cretas.aims.service.restock.dto.RestockHorizonProductRow;
 import com.cretas.aims.service.restock.dto.RestockRow;
 import com.cretas.aims.service.restock.dto.WarehouseRestockBoardDTO;
 import com.cretas.aims.service.restock.dto.WarehouseRestockRow;
+import com.cretas.aims.util.InventoryExpiry;
 import lombok.Builder;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -37,6 +41,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
@@ -174,14 +179,15 @@ public class RestockBoardService {
         BigDecimal wipYield = productType.map(ProductType::getWipToFgYield).orElse(null);
         BigDecimal effectiveWipYield = wipYield != null ? wipYield : BigDecimal.ONE;
 
-        BigDecimal fg = finishedGoods(factoryId, demand.productTypeId);
-        BigDecimal fgShippable = finishedGoodsShippable(factoryId, demand.productTypeId);
+        FinishedGoodsStock stock = finishedGoods(factoryId, demand.productTypeId, gramsPerUnit,
+                warehouseResolver.salesShipmentWarehouseIds(factoryId, null));
+        BigDecimal fg = stock.available();
         BigDecimal wipKg = nz(semiFinishedInventoryRepository.sumAvailableByProduct(factoryId, demand.productTypeId));
         BigDecimal wipBox = RestockUnitConverter.kgToBox(wipKg.multiply(effectiveWipYield), gramsPerUnit);
         BigDecimal scheduled = scheduled(factoryId, demand.productTypeId);
         ConversionSnapshot conversion = resolveConversion(factoryId, demand.productTypeId, effectiveWipYield);
 
-        String warning = demand.warning;
+        String warning = append(demand.warning, stock.warning());
         if (wipBox == null && wipKg.compareTo(BigDecimal.ZERO) > 0) {
             warning = append(warning, "未配置规格克重, 半成品无法折成品");
         }
@@ -230,7 +236,7 @@ public class RestockBoardService {
                 .unit(BOX_UNIT)
                 .totalDemandQty(demand.totalDemand())
                 .fgAvailableQty(fg)
-                .fgShippableQty(fgShippable)
+                .fgShippableQty(stock.shippable())
                 .wipAvailableQty(wipKg)
                 .wipEstimatedQty(wipBox)
                 .scheduledQty(scheduled)
@@ -256,10 +262,11 @@ public class RestockBoardService {
         BigDecimal wipYield = productType.map(ProductType::getWipToFgYield).orElse(null);
         BigDecimal effectiveWipYield = wipYield != null ? wipYield : BigDecimal.ONE;
 
-        String warning = null;
+        FinishedGoodsStock stock = finishedGoods(factoryId, productTypeId, gramsPerUnit, Set.of());
+        String warning = stock.warning();
         boolean unitInconsistent =
                 demand.getMinUnit() != null && !Objects.equals(demand.getMinUnit(), demand.getMaxUnit());
-        BigDecimal fg = finishedGoods(factoryId, productTypeId);
+        BigDecimal fg = stock.available();
         BigDecimal wipKg = nz(semiFinishedInventoryRepository.sumAvailableByProduct(factoryId, productTypeId));
         BigDecimal wipBox = RestockUnitConverter.kgToBox(wipKg.multiply(effectiveWipYield), gramsPerUnit);
         BigDecimal scheduled = scheduled(factoryId, productTypeId);
@@ -306,10 +313,11 @@ public class RestockBoardService {
         BigDecimal wipYield = productType.map(ProductType::getWipToFgYield).orElse(null);
         BigDecimal effectiveWipYield = wipYield != null ? wipYield : BigDecimal.ONE;
 
-        String warning = null;
+        FinishedGoodsStock stock = finishedGoods(factoryId, productTypeId, gramsPerUnit, Set.of());
+        String warning = stock.warning();
         boolean unitInconsistent =
                 demand.getMinUnit() != null && !Objects.equals(demand.getMinUnit(), demand.getMaxUnit());
-        BigDecimal fg = finishedGoods(factoryId, productTypeId);
+        BigDecimal fg = stock.available();
         BigDecimal wipKg = nz(semiFinishedInventoryRepository.sumAvailableByProduct(factoryId, productTypeId));
         BigDecimal wipBox = RestockUnitConverter.kgToBox(wipKg.multiply(effectiveWipYield), gramsPerUnit);
         BigDecimal scheduled = scheduled(factoryId, productTypeId);
@@ -392,24 +400,39 @@ public class RestockBoardService {
                 .build();
     }
 
-    /**
-     * SP10 §RD-1: 备货看板可售成品库存（盒），排除研发/中试库 (WH-RD)。
-     * 试制批次产出进研发库，不计入生产计划决策依据。
-     */
-    private BigDecimal finishedGoods(String factoryId, String productTypeId) {
-        return nz(finishedGoodsBatchRepository.sumSaleableQuantityByProductTypeAndUnitExcludeRd(
-                factoryId, productTypeId, BOX_UNIT, WarehouseCodes.WH_RD));
+    /** 可用量保留非研发仓的覆盖率口径，可发量还要求是发货仓且批次未过期。 */
+    private FinishedGoodsStock finishedGoods(
+            String factoryId, String productTypeId, BigDecimal gramsPerUnit, Set<String> shipmentWarehouses) {
+        BigDecimal available = BigDecimal.ZERO;
+        BigDecimal shippable = BigDecimal.ZERO;
+        int excluded = 0;
+        LocalDate today = InventoryExpiry.today();
+        for (FinishedGoodsBatch batch : finishedGoodsBatchRepository.findAvailableBatchesFefoAllWarehousesExcluding(
+                factoryId, productTypeId, WarehouseCodes.WH_RD)) {
+            BigDecimal nativeAvailable = batch.getAvailableQuantity();
+            // 先走单位契约直换（同一单位/同义单位原样返回，不需要规格）；换不了再按包装与克重规格换算。
+            BigDecimal direct = FgQuantityUnitConverter.convert(nativeAvailable, batch.getUnit(), BOX_UNIT, null);
+            BigDecimal boxes = direct != null ? direct
+                    : FgQuantityUnitConverter.convertWithPackaging(
+                            nativeAvailable, batch.getUnit(), BOX_UNIT, gramsPerUnit,
+                            batch.getPackagingUnit(), batch.getPackagingBaseUnit(), batch.getPackagingFactor(),
+                            null, null, null);
+            if (boxes == null) {
+                excluded++;
+                continue;
+            }
+            available = available.add(boxes);
+            if (batch.getWarehouseId() != null && shipmentWarehouses.contains(batch.getWarehouseId())
+                    && (batch.getExpireDate() == null || !batch.getExpireDate().isBefore(today))) {
+                shippable = shippable.add(boxes);
+            }
+        }
+        String warning = excluded == 0 ? null
+                : ErrorMessages.text("restock.finished_goods.unconverted", "count", Integer.toString(excluded));
+        return new FinishedGoodsStock(available, shippable, warning);
     }
 
-    /**
-     * 可发量（盒）：与销售发货、预留同一套可售仓（全部可售仓，排除研发库），不含已过期。
-     * 不替代 {@link #finishedGoods} 用于覆盖率计算——两者独立并存（T134 spec）。
-     */
-    private BigDecimal finishedGoodsShippable(String factoryId, String productTypeId) {
-        return nz(finishedGoodsBatchRepository.sumShippableQuantityByProductTypeAndWarehousesAndUnit(
-                factoryId, productTypeId, warehouseResolver.salesShipmentWarehouseIds(factoryId, null),
-                BOX_UNIT, com.cretas.aims.util.InventoryExpiry.today()));
-    }
+    private record FinishedGoodsStock(BigDecimal available, BigDecimal shippable, String warning) {}
 
     private BigDecimal scheduled(String factoryId, String productTypeId) {
         return nz(productionPlanRepository.sumPlannedQuantityByProductAndStatuses(

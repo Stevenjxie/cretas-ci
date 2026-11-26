@@ -1897,6 +1897,7 @@
   "production.restock_board.not_shippable_title": "Some products are fully covered by plans, but shippable stock is insufficient, so they cannot be shipped yet. Wait for production to finish.",
   "production.restock_board.not_shippable_hint": "Check the \"Shippable stock\" column in each row. Finished products that are expired, in the R&D warehouse or reserved by orders are not counted.",
   "production.restock_board.shippable_stock": "Shippable stock",
+  "production.restock_board.finished_goods_scope": "Available company-owned finished products in boxes after shipments, sampling and reservations, excluding the R&D warehouse. Convertible batches are counted in boxes using their specifications.",
   "production.restock_board.shippable_stock_scope": "Stock in all saleable warehouses (boxes), counted the same way as sales shipments: finished products that are in the R&D warehouse, expired or reserved by orders are excluded.",
   "production.restock_board.shippable_stock_compare": "When this is lower than total demand, the goods cannot be shipped immediately even if the period is fully covered."
 }
