@@ -5,6 +5,7 @@ import com.cretas.aims.entity.*;
 import com.cretas.aims.entity.rules.DroolsRule;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.exception.EntityNotFoundException;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.repository.*;
 import com.cretas.aims.service.NotificationService;
 import com.cretas.aims.service.PushNotificationService;
@@ -108,10 +109,22 @@ public class LineScheduleServiceImpl implements LineScheduleService {
         String dayPlanStatus = planRepository.lockStatusForUpdate(schedule.getPlan().getId(), factoryId).orElse(null);
         // 锁行读最新: 已作废 / 已取消的排程不能开工 (调度计划取消后重开时作废的旧排程, 开工就等于复活)。
         // 与作废那条 UPDATE 串行: 它先提交 → 这里读到 cancelled 拒绝; 这里先提交 → 它重判条件跳过这条。
-        String current = scheduleRepository.lockStatusForUpdate(scheduleId).orElse(null);
+        var locked = scheduleRepository.lockStartStateForUpdate(scheduleId)
+                .orElseThrow(() -> new EntityNotFoundException("ProductionSchedule", scheduleId));
+        String current = locked.getStatus();
         if (LineSchedule.ScheduleStatus.cancelled.name().equals(current)) {
             throw new BusinessException(409, "这条排程已作废，不能开工")
                     .withHint("请刷新调度计划，按当前的排程开工");
+        }
+        if (LineSchedule.ScheduleStatus.completed.name().equals(current)) {
+            throw new BusinessException(409, ErrorMessages.text("lineSchedule.alreadyCompleted"))
+                    .withCode("LINE_SCHEDULE_ALREADY_COMPLETED")
+                    .withHint(ErrorMessages.text("lineSchedule.alreadyActiveHint"));
+        }
+        if (LineSchedule.ScheduleStatus.in_progress.name().equals(current) || locked.getStarted()) {
+            throw new BusinessException(409, ErrorMessages.text("lineSchedule.alreadyStarted"))
+                    .withCode("LINE_SCHEDULE_ALREADY_STARTED")
+                    .withHint(ErrorMessages.text("lineSchedule.alreadyActiveHint"));
         }
         if (SchedulingPlan.PlanStatus.cancelled.name().equals(dayPlanStatus)) {
             throw new BusinessException(409, "所属调度计划已取消，不能开工")

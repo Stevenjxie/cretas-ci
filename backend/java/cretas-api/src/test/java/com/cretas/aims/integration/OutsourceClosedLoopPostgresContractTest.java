@@ -1,5 +1,9 @@
 package com.cretas.aims.integration;
 
+import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
+import com.cretas.aims.repository.product.ProductPackagingSpecRepository;
+import com.cretas.aims.support.FinishedGoodsPackagingFixture;
+
 import com.cretas.aims.dto.outsource.OutsourceDtos.*;
 import com.cretas.aims.entity.MaterialBatch;
 import com.cretas.aims.entity.ProductType;
@@ -142,6 +146,8 @@ class OutsourceClosedLoopPostgresContractTest {
 
     @Autowired JdbcTemplate jdbc;
     @Autowired OutsourceService outsource;
+    @Autowired FinishedGoodsBatchRepository finishedGoods;
+    @Autowired ProductPackagingSpecRepository packagingSpecs;
     @Autowired QualityReturnOrderServiceImpl qualityReturns;
     @Autowired ArApServiceImpl arAp;
     @Autowired MaterialBatchRepository batches;
@@ -258,6 +264,8 @@ class OutsourceClosedLoopPostgresContractTest {
                 .hasFieldOrPropertyWithValue("errorCode", "OUTSOURCE_BALANCE_INSUFFICIENT");
 
         BigDecimal supplierBefore = supplierBalance();
+        var carton = packagingSpecs.saveAndFlush(
+                FinishedGoodsPackagingFixture.carton(F, "OS-FIN", "包"));
         ReceiveRequest rc = new ReceiveRequest("REQ-RC-1", null, new BigDecimal("38"), new BigDecimal("2"),
                 List.of(new BatchQuantity(osRaw, new BigDecimal("50")), new BatchQuantity(osPack, new BigDecimal("40"))));
         outsource.receive(F, orderId, lineId, rc, USER);
@@ -280,11 +288,15 @@ class OutsourceClosedLoopPostgresContractTest {
                 + "where factory_id = ? and status <> 'DEFECTIVE' and remark like '委外收货%'", F);
         assertThat((BigDecimal) good.get("produced_quantity")).isEqualByComparingTo("38");
         assertThat((BigDecimal) good.get("unit_cost")).isEqualByComparingTo("3.2000");   // (98.8 + 22.8) / 38
-        Map<String, Object> defect = jdbc.queryForMap("select produced_quantity, unit_cost from finished_goods_batches "
+        Map<String, Object> defect = jdbc.queryForMap("select id, produced_quantity, unit_cost from finished_goods_batches "
                 + "where factory_id = ? and status = 'DEFECTIVE'", F);
         assertThat((BigDecimal) defect.get("produced_quantity")).isEqualByComparingTo("2");
         assertThat((BigDecimal) defect.get("unit_cost")).isEqualByComparingTo("2.6000");  // 104 / 40
         String goodId = (String) good.get("id");
+        FinishedGoodsPackagingFixture.assertSnapshot(finishedGoods.findById(goodId).orElseThrow(), carton);
+        FinishedGoodsPackagingFixture.assertSnapshot(
+                finishedGoods.findById((String) defect.get("id")).orElseThrow(), carton);
+        packagingSpecs.delete(carton);
 
         // 血缘: 原始源批次 OS-RAW 是合格成品的 depth-2 祖先 (OS-RAW → 委外仓批次 → 成品)
         assertThat(count("select count(*) from batch_lineage_edges where factory_id = ? and edge_type = 'OUTSOURCE_PROCESS'"))
@@ -337,6 +349,8 @@ class OutsourceClosedLoopPostgresContractTest {
         // 高2: 返工回来的新成品批次能追到原始源批次 (OS-RAW / OS-PACK → 委外仓批次 → 返工成品, depth 2)
         String reworkId = jdbc.queryForObject("select id from finished_goods_batches where factory_id = ? "
                 + "and status <> 'DEFECTIVE' and remark like '委外收货%' and id <> ?", String.class, F, goodId);
+        FinishedGoodsPackagingFixture.assertNoSnapshot(finishedGoods.findById(reworkId).orElseThrow());
+        FinishedGoodsPackagingFixture.assertSnapshot(finishedGoods.findById(goodId).orElseThrow(), carton);
         assertThat(count("select count(*) from batch_lineage_edges where factory_id = ? and edge_type = 'OUTSOURCE_PROCESS' "
                 + "and target_type = 'FINISHED_BATCH' and target_id = '" + reworkId + "'"))
                 .as("返工成品批次的上游边 = 被退批次耗用的 2 个委外仓批次").isEqualTo(2);

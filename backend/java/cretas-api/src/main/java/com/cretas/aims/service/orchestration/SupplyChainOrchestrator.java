@@ -1,5 +1,8 @@
 package com.cretas.aims.service.orchestration;
 
+import com.cretas.aims.repository.product.ProductPackagingSpecRepository;
+import com.cretas.aims.service.inventory.FinishedGoodsPackagingSnapshot;
+
 import com.cretas.aims.dto.orchestration.*;
 import com.cretas.aims.entity.*;
 import com.cretas.aims.entity.config.FactoryTriggerChain;
@@ -74,6 +77,9 @@ public class SupplyChainOrchestrator {
     private final ProductionPlanRepository productionPlanRepository;
     private final ProductionBatchRepository productionBatchRepository;
     private final FinishedGoodsBatchRepository finishedGoodsBatchRepository;
+
+    @Autowired(required = false)
+    private ProductPackagingSpecRepository productPackagingSpecRepository;
     private final ApplicationEventPublisher applicationEventPublisher;
 
     @Autowired(required = false)
@@ -933,6 +939,7 @@ public class SupplyChainOrchestrator {
                     fgBatchNumber, batch.getBatchNumber()));
         }
         fg.setUnit(fgUnit);
+        FinishedGoodsPackagingSnapshot.freeze(fg, productPackagingSpecRepository);
         if (conversionRemark != null) {
             fg.setRemark(conversionRemark);
         }

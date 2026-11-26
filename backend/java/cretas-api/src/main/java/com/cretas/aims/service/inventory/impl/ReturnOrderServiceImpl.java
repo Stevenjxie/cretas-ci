@@ -1,5 +1,7 @@
 package com.cretas.aims.service.inventory.impl;
 
+import com.cretas.aims.service.inventory.FinishedGoodsPackagingSnapshot;
+
 import com.cretas.aims.i18n.NotificationText;
 import com.cretas.aims.dto.common.PageResponse;
 import com.cretas.aims.dto.inventory.CreateReturnOrderRequest;
@@ -44,6 +46,7 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -1617,6 +1620,7 @@ public class ReturnOrderServiceImpl implements ReturnOrderService {
                         batch.setShippedQuantity(BigDecimal.ZERO);
                         batch.setReservedQuantity(BigDecimal.ZERO);
                         batch.setUnit(resolved.sourceUnit());
+                        FinishedGoodsPackagingSnapshot.copyFrom(resolved.source(), batch);
                         batch.setUnitPrice(item.getUnitPrice());
                         // Preserve the source batch's native inventory cost.  The
                         // return line price is a selling price and must not become

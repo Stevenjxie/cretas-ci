@@ -1,5 +1,7 @@
 package com.cretas.aims.service.inventory.impl;
 
+import com.cretas.aims.service.inventory.FinishedGoodsPackagingSnapshot;
+
 import com.cretas.aims.dto.common.PageResponse;
 import com.cretas.aims.dto.inventory.CreateTransferRequest;
 import com.cretas.aims.dto.inventory.WarehouseTransferDeliveryDTO;
@@ -71,6 +73,7 @@ public class TransferServiceImpl implements TransferService {
     private final InternalTransferItemRepository transferItemRepository;
     private final MaterialBatchRepository materialBatchRepository;
     private final FinishedGoodsBatchRepository finishedGoodsBatchRepository;
+
     private final ApplicationEventPublisher applicationEventPublisher;
     private final MaterialBatchService materialBatchService;
     private final RawMaterialTypeRepository rawMaterialTypeRepository;
@@ -1277,8 +1280,12 @@ public class TransferServiceImpl implements TransferService {
         boolean intraFactory = Objects.equals(
                 transfer.getSourceFactoryId(), transfer.getTargetFactoryId());
         for (InternalTransferItem item : transfer.getItems()) {
+            List<TransferSourceAllocation> allocations = storedAsMaterialBatch(item) ? null : new ArrayList<>();
             deductSourceInventory(transfer.getSourceFactoryId(), sourceWarehouseId, item, intraFactory,
-                    userId, transfer.getTransferNumber());
+                    userId, transfer.getTransferNumber(), allocations);
+            if (allocations != null && allocations.size() > 1) {
+                recordCrossFactoryFinishedGoodsAllocations(transfer, item, userId, allocations);
+            }
         }
 
         transfer.setStatus(TransferStatus.SHIPPED);
@@ -1364,27 +1371,39 @@ public class TransferServiceImpl implements TransferService {
         assertStatus(transfer, intraFactory ? TransferStatus.APPROVED : TransferStatus.RECEIVED, "确认");
 
         LocalDateTime now = LocalDateTime.now();
-        Map<InternalTransferItem, List<TransferSourceAllocation>> sourceAllocationsByItem =
-                intraFactory ? new IdentityHashMap<>() : Collections.emptyMap();
+        Map<InternalTransferItem, List<TransferSourceAllocation>> sourceAllocationsByItem = new IdentityHashMap<>();
         if (intraFactory) {
             // Same-factory warehouse moves have one responsible warehouse role.  Do
             // not manufacture a sales-like ship/receive lifecycle: confirmation
             // atomically moves the source quantity and creates the target batch.
             for (InternalTransferItem item : transfer.getItems()) {
-                List<TransferSourceAllocation> allocations = storedAsMaterialBatch(item)
-                        ? new ArrayList<>() : null;
+                List<TransferSourceAllocation> allocations = new ArrayList<>();
                 deductSourceInventory(transfer.getSourceFactoryId(), transfer.getSourceWarehouseId(), item, true,
                         userId, transfer.getTransferNumber(), allocations);
                 item.setReceivedQuantity(item.getQuantity());
-                if (allocations != null) {
-                    sourceAllocationsByItem.put(item, allocations);
-                }
+                sourceAllocationsByItem.put(item, allocations);
             }
             if (!transfer.getItems().isEmpty()) {
                 transferItemRepository.saveAll(transfer.getItems());
             }
             transfer.setShippedAt(now);
             transfer.setReceivedAt(now);
+        } else if (warehouseMovementRepository != null
+                && transfer.getItems().stream().anyMatch(item -> !storedAsMaterialBatch(item))) {
+            var dispatchedByItem = warehouseMovementRepository
+                    .findByTransferIdAndKindOrderByIdAsc(transfer.getId(), WarehouseTransferMovement.Kind.DISPATCH)
+                    .stream()
+                    .filter(movement -> Objects.equals(transfer.getSourceFactoryId(), movement.getFactoryId()))
+                    .collect(Collectors.groupingBy(WarehouseTransferMovement::getTransferItemId));
+            for (InternalTransferItem item : transfer.getItems()) {
+                var movements = dispatchedByItem.get(item.getId());
+                if (!storedAsMaterialBatch(item) && movements != null) {
+                    sourceAllocationsByItem.put(item, movements.stream()
+                            .map(movement -> new TransferSourceAllocation(
+                                    movement.getSourceBatchId(), movement.getQuantity(), movement.getUnit(), null))
+                            .toList());
+                }
+            }
         }
 
         // D1: warehouse strategy per PR #310 §5 — 调拨确认在 target warehouse 创建批次.
@@ -1392,7 +1411,7 @@ public class TransferServiceImpl implements TransferService {
         for (InternalTransferItem item : transfer.getItems()) {
             List<TransferSourceAllocation> allocations = sourceAllocationsByItem.get(item);
             createTargetInventory(transfer.getTargetFactoryId(), targetWarehouseId, item, userId, allocations);
-            if (intraFactory && allocations != null && !allocations.isEmpty()) {
+            if (intraFactory && storedAsMaterialBatch(item) && !allocations.isEmpty()) {
                 recordMaterialTransferEdges(transfer, item, allocations, userId);
             }
         }
@@ -1654,7 +1673,9 @@ public class TransferServiceImpl implements TransferService {
         return storedAsMaterialBatch(item) && item.getItemType() != TransferItemType.PACKAGING_MATERIAL;
     }
     private WarehouseTransferDeliveryDTO toWarehouseDelivery(InternalTransfer transfer) {
-        List<WarehouseTransferMovement> movements = warehouseMovementRepository.findTransferHistoryIncludingDeleted(transfer.getId());
+        // Cross-factory dispatch rows track finished-goods provenance, not staged warehouse delivery.
+        List<WarehouseTransferMovement> movements = isIntraFactory(transfer)
+                ? warehouseMovementRepository.findTransferHistoryIncludingDeleted(transfer.getId()) : List.of();
         boolean supported = isIntraFactory(transfer) && transfer.getSourceWarehouseId() != null
                 && transfer.getTargetWarehouseId() != null && transfer.getItems().stream().allMatch(i ->
                 supportsWarehouseDeliveryItem(i) && i.getSourceBatchId() != null);
@@ -1897,11 +1918,6 @@ public class TransferServiceImpl implements TransferService {
      * 优先消耗该批次, 不足部分再 FEFO 兜底. 未指定时 = 默认全 FEFO (原行为).
      */
     private void deductSourceInventory(String factoryId, String sourceWarehouseId, InternalTransferItem item,
-                                       boolean intraFactory, Long recordedBy, String transferNumber) {
-        deductSourceInventory(factoryId, sourceWarehouseId, item, intraFactory, recordedBy, transferNumber, null);
-    }
-
-    private void deductSourceInventory(String factoryId, String sourceWarehouseId, InternalTransferItem item,
                                        boolean intraFactory, Long recordedBy, String transferNumber,
                                        List<TransferSourceAllocation> sourceAllocations) {
         // B1: 检查用户是否预选批次 (status=APPROVED 阶段写入). 若 SHIPPED+ 后被回填则也允许走 preselected 分支.
@@ -2054,6 +2070,9 @@ public class TransferServiceImpl implements TransferService {
                 }
                 if (batch.isDepleted()) batch.setStatus("DEPLETED");
                 finishedGoodsBatchRepository.save(batch);
+                if (sourceAllocations != null && deduct.signum() > 0) {
+                    sourceAllocations.add(new TransferSourceAllocation(batch.getId(), deduct, batch.getUnit(), null));
+                }
                 if (firstConsumedBatchId == null) firstConsumedBatchId = batch.getId();
                 remaining = remaining.subtract(deduct);
             }
@@ -2499,9 +2518,12 @@ public class TransferServiceImpl implements TransferService {
             //   源批次 id = item.sourceBatchId (SHIP 时 deductSourceInventory 记录的首个消耗批次)。
             //   诚实 null: 源批次无成本 (unitCost=null) → 目标亦 null, 不伪造 ¥0。unitPrice(售价) 独立处理。
             if (item.getSourceBatchId() != null) {
-                finishedGoodsBatchRepository.findById(item.getSourceBatchId())
-                        .map(FinishedGoodsBatch::getUnitCost)
-                        .ifPresent(batch::setUnitCost);
+                finishedGoodsBatchRepository.findById(item.getSourceBatchId()).ifPresent(source -> {
+                    batch.setUnitCost(source.getUnitCost());
+                    if (hasCommonFinishedGoodsPackaging(source, sourceAllocations)) {
+                        FinishedGoodsPackagingSnapshot.copyFrom(source, batch);
+                    }
+                });
             }
             batch.setProductionDate(LocalDate.now());
             batch.setStatus("AVAILABLE");
@@ -2509,6 +2531,42 @@ public class TransferServiceImpl implements TransferService {
             batch.setWarehouseId(resolvedTargetWarehouseId);  // D1 双仓
             finishedGoodsBatchRepository.save(batch);
             item.setTargetBatchId(batch.getId());
+        }
+    }
+
+    private boolean hasCommonFinishedGoodsPackaging(FinishedGoodsBatch source,
+                                                     List<TransferSourceAllocation> allocations) {
+        if (allocations == null) {
+            return true;
+        }
+        return allocations.stream()
+                .map(TransferSourceAllocation::sourceBatchId)
+                .filter(id -> !Objects.equals(id, source.getId()))
+                .distinct()
+                .allMatch(id -> finishedGoodsBatchRepository.findById(id)
+                        .filter(other -> Objects.equals(source.getFactoryId(), other.getFactoryId()))
+                        .filter(other -> Objects.equals(source.getProductTypeId(), other.getProductTypeId()))
+                        .filter(other -> FinishedGoodsPackagingSnapshot.matches(source, other))
+                        .isPresent());
+    }
+
+    /** Carry all actual source IDs across the separate ship and confirm transactions. */
+    private void recordCrossFactoryFinishedGoodsAllocations(InternalTransfer transfer, InternalTransferItem item,
+                                                            Long actorId, List<TransferSourceAllocation> allocations) {
+        String operationId = UUID.randomUUID().toString();
+        for (TransferSourceAllocation allocation : allocations) {
+            WarehouseTransferMovement movement = new WarehouseTransferMovement();
+            movement.setFactoryId(transfer.getSourceFactoryId());
+            movement.setTransferId(transfer.getId());
+            movement.setTransferItemId(item.getId());
+            movement.setKind(WarehouseTransferMovement.Kind.DISPATCH);
+            movement.setOperationId(operationId);
+            movement.setRequestKey(UUID.randomUUID().toString());
+            movement.setSourceBatchId(allocation.sourceBatchId());
+            movement.setQuantity(allocation.quantity());
+            movement.setUnit(allocation.unit());
+            movement.setActorId(actorId);
+            warehouseMovementRepository.save(movement);
         }
     }
 

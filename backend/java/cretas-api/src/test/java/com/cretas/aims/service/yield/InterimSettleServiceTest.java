@@ -1,5 +1,10 @@
 package com.cretas.aims.service.yield;
 
+import com.cretas.aims.repository.product.ProductPackagingSpecRepository;
+import com.cretas.aims.support.FinishedGoodsPackagingFixture;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
 import com.cretas.aims.service.quality.FinishedGoodsRecallGuard;
 
 import com.cretas.aims.dto.processentry.LaborSegment;
@@ -1152,6 +1157,31 @@ class InterimSettleServiceTest {
     private ProcessSheetRowRequest reqNonFinished(int order, String batchNumber, BigDecimal output,
                                                   List<UpstreamRef> upstream) {
         return baseReq(order, batchNumber, output, false, null, upstream);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void interimSettlementFreezesCartonSnapshotOnlyWhenConfigured(boolean configured) {
+        var spec = FinishedGoodsPackagingFixture.carton(FACTORY, PRODUCT_TYPE, "盒");
+        spec.setId("case-spec");
+        var specs = org.mockito.Mockito.mock(ProductPackagingSpecRepository.class);
+        when(specs.findByFactoryIdAndProductTypeIdAndActiveTrueOrderBySortOrderAscCreatedAtAsc(FACTORY, PRODUCT_TYPE))
+                .thenReturn(configured ? List.of(spec) : List.of());
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "productPackagingSpecRepository", specs);
+        var request = reqFinished(1, "WIP-PACK", new BigDecimal("10"), null, null);
+        when(rowRepository.findByFactoryIdAndPlanId(FACTORY, PLAN_ID))
+                .thenReturn(List.of(row(350L, 1, "WIP-PACK", request)));
+
+        service.interimSettle(FACTORY, PLAN_ID, 7L);
+
+        ArgumentCaptor<FinishedGoodsBatch> cap = ArgumentCaptor.forClass(FinishedGoodsBatch.class);
+        verify(finishedGoodsBatchRepository).save(cap.capture());
+        assertThat(cap.getValue().getUnit()).isEqualTo("盒");
+        if (configured) {
+            FinishedGoodsPackagingFixture.assertSnapshot(cap.getValue(), spec);
+        } else {
+            FinishedGoodsPackagingFixture.assertNoSnapshot(cap.getValue());
+        }
     }
 
     private ProcessSheetRowRequest reqFinished(int order, String batchNumber, BigDecimal output,

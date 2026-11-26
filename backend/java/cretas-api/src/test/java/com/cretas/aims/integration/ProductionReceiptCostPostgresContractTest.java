@@ -1,5 +1,10 @@
 package com.cretas.aims.integration;
 
+import com.cretas.aims.repository.product.ProductPackagingSpecRepository;
+import com.cretas.aims.support.FinishedGoodsPackagingFixture;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
 import com.cretas.aims.dto.production.ProductionWarehouseReceiptRequest;
 import com.cretas.aims.dto.production.ProductionWarehouseReceiptResponse;
 import com.cretas.aims.dto.yield.OrderCostBreakdownDTO;
@@ -139,6 +144,7 @@ class ProductionReceiptCostPostgresContractTest {
     @Autowired private ProductionSettlementRepository settlementRepository;
     @Autowired private ProductionSettlementOutputLineRepository outputLineRepository;
     @Autowired private FinishedGoodsBatchRepository finishedGoodsRepository;
+    @Autowired private ProductPackagingSpecRepository packagingSpecs;
     @Autowired private EntityManager entityManager;
     @Autowired private PlatformTransactionManager transactionManager;
     @Autowired private JdbcTemplate jdbcTemplate;
@@ -158,7 +164,7 @@ class ProductionReceiptCostPostgresContractTest {
         entityManager.clear();
         jdbcTemplate.execute("TRUNCATE TABLE production_settlement_output_lines, production_settlements, "
                 + "finished_goods_batches, disposal_records, return_order_items, return_orders, "
-                + "finished_goods_adjustment_log, product_types, factories CASCADE");
+                + "finished_goods_adjustment_log, product_packaging_specs, product_types, factories CASCADE");
         jdbcTemplate.update("INSERT INTO factories "
                 + "(id,name,type,level,is_active,manually_verified,ai_weekly_quota,created_at,updated_at) "
                 + "VALUES (?,?,?,?,?,?,?,?,?)",
@@ -242,6 +248,7 @@ class ProductionReceiptCostPostgresContractTest {
         ReflectionTestUtils.setField(service, "productionSettlementOutputLineRepository", outputLineRepository);
         ReflectionTestUtils.setField(service, "entityManager", entityManager);
         ReflectionTestUtils.setField(service, "finishedGoodsBatchRepository", finishedGoodsRepository);
+        ReflectionTestUtils.setField(service, "productPackagingSpecRepository", packagingSpecs);
         ReflectionTestUtils.setField(service, "productionTransitLedgerRepository", mock(
                 com.cretas.aims.repository.ProductionTransitLedgerRepository.class));
         productionCostConsistency = mock(ProductionCostConsistency.class);
@@ -256,6 +263,34 @@ class ProductionReceiptCostPostgresContractTest {
                 mock(com.cretas.aims.service.finance.DisposalCostAccountingService.class));
         ReflectionTestUtils.setField(returnedCosts, "entityManager", entityManager);
         ReflectionTestUtils.setField(service, "returnedCostSynchronizationService", returnedCosts);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void ordinaryReceiptPersistsCartonSnapshotOnlyWhenConfigured(boolean configured) {
+        ProductionPlan plan = planRepository.findByIdAndFactoryId(PLAN_ID, FACTORY_ID).orElseThrow();
+        plan.setWorkflowSelectionMode(null);
+        plan.setSelectedWorkflowRevisionId(null);
+        plan.setProductTypeId("FG-SKU-A");
+        var spec = FinishedGoodsPackagingFixture.carton(FACTORY_ID, "FG-SKU-A", "kg");
+        if (configured) {
+            spec = packagingSpecs.saveAndFlush(spec);
+        }
+        var request = new ProductionWarehouseReceiptRequest();
+        request.setIdempotencyKey("ordinary-receipt");
+        request.setQuantityUnit("kg");
+        request.setReceivedQuantity(new BigDecimal("0.02"));
+
+        var result = new TransactionTemplate(transactionManager).execute(status ->
+                service.confirmWarehouseReceipt(FACTORY_ID, PLAN_ID, request, 11L));
+        var batch = finishedGoodsRepository.findById(result.getFinishedGoodsBatchId()).orElseThrow();
+        assertThat(batch.getProducedQuantity()).isEqualByComparingTo("0.02");
+        if (configured) {
+            FinishedGoodsPackagingFixture.assertSnapshot(batch, spec);
+        } else {
+            FinishedGoodsPackagingFixture.assertNoSnapshot(batch);
+        }
     }
 
     @Test

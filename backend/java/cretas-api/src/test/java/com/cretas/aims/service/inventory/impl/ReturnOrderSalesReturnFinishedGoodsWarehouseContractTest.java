@@ -1,5 +1,9 @@
 package com.cretas.aims.service.inventory.impl;
 
+import com.cretas.aims.support.FinishedGoodsPackagingFixture;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
 import com.cretas.aims.entity.enums.ReturnOrderStatus;
 import com.cretas.aims.entity.enums.ReturnType;
 import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
@@ -700,6 +704,39 @@ class ReturnOrderSalesReturnFinishedGoodsWarehouseContractTest {
         allocation.setAllocatedQty(new BigDecimal(quantity));
         allocation.setUnit(unit);
         return allocation;
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void salesReturnCopiesSourceCartonSnapshotOrPreservesNulls(boolean sourceHasSnapshot) {
+        var historical = FinishedGoodsPackagingFixture.carton(FACTORY, "PT-001", "kg");
+        historical.setId("retired-case-spec");
+        historical.setName("原批旧箱");
+        historical.setConversionFactor(new BigDecimal("12"));
+        ReturnOrder order = salesReturn(List.of(productLine("PT-001", new BigDecimal("5"))));
+        FinishedGoodsBatch source = sourceBatch("SRC-PT-001", "PT-001", "kg");
+        if (sourceHasSnapshot) {
+            source.setPackagingSpecId(historical.getId());
+            source.setPackagingSpecName(historical.getName());
+            source.setPackagingUnit(historical.getPackageUnit());
+            source.setPackagingBaseUnit(historical.getBaseUnit());
+            source.setPackagingFactor(historical.getConversionFactor());
+        }
+        when(finishedGoodsBatchRepository.findByIdAndFactoryIdForUpdate(source.getId(), FACTORY))
+                .thenReturn(Optional.of(source));
+        when(finishedGoodsBatchRepository.findByFactoryIdAndBatchNumberForUpdate(FACTORY, source.getBatchNumber()))
+                .thenReturn(Optional.of(source));
+
+        service.completeReturnOrder(FACTORY, order.getId());
+
+        ArgumentCaptor<FinishedGoodsBatch> cap = ArgumentCaptor.forClass(FinishedGoodsBatch.class);
+        verify(finishedGoodsBatchRepository).save(cap.capture());
+        assertThat(cap.getValue().getUnit()).isEqualTo("kg");
+        if (sourceHasSnapshot) {
+            FinishedGoodsPackagingFixture.assertSnapshot(cap.getValue(), historical);
+        } else {
+            FinishedGoodsPackagingFixture.assertNoSnapshot(cap.getValue());
+        }
     }
 
     @Test

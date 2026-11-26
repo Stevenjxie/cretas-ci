@@ -3,6 +3,7 @@ package com.cretas.aims.integration;
 import com.cretas.aims.dto.scheduling.CreateSchedulingPlanRequest;
 import com.cretas.aims.dto.scheduling.GenerateScheduleRequest;
 import com.cretas.aims.dto.scheduling.LineScheduleDTO;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.dto.scheduling.SchedulingPlanDTO;
 import com.cretas.aims.dto.scheduling.UpdateScheduleRequest;
 import com.cretas.aims.entity.Factory;
@@ -318,6 +319,79 @@ class LineScheduleConsistencyPostgresContractTest {
         assertThat(result.get(1)).contains("作废 0 条", "保留 1 条");
         assertThat(scheduleStatus(rowId)).isEqualTo("in_progress");
         assertThat(totalBatches(planId)).isEqualTo(1);
+    }
+
+    @Test
+    void completedScheduleRejectsStartAndPreservesFirstStartAndLine() {
+        String rowId = oneGeneratedRow();
+        LineScheduleDTO started = schedules.startSchedule(factory, rowId);
+        assertThat(started.getActualStartTime()).isNotNull();
+        assertThat(started.getProductionLineId()).isEqualTo(lineId);
+        var first = startAndLine(rowId);
+
+        schedules.completeSchedule(factory, rowId, 50);
+        assertThat(startAndLine(rowId)).isEqualTo(first);
+
+        assertStartRejected(rowId, "zh-CN", "LINE_SCHEDULE_ALREADY_COMPLETED", "已经完成");
+        assertStartRejected(rowId, "en-US", "LINE_SCHEDULE_ALREADY_COMPLETED", "is complete");
+        assertStartRejected(rowId, "it-IT", "LINE_SCHEDULE_ALREADY_COMPLETED", "è già conclusa");
+        assertThat(startAndLine(rowId)).isEqualTo(first);
+        assertThat(scheduleStatus(rowId)).isEqualTo("completed");
+    }
+
+    @Test
+    void inProgressScheduleRejectsASecondStart() {
+        String rowId = oneGeneratedRow();
+        assertThat(schedules.startSchedule(factory, rowId).getActualStartTime()).isNotNull();
+        var first = startAndLine(rowId);
+        assertStartRejected(rowId, "zh-CN", "LINE_SCHEDULE_ALREADY_STARTED", "已经开工");
+        assertThat(startAndLine(rowId)).isEqualTo(first);
+        assertThat(scheduleStatus(rowId)).isEqualTo("in_progress");
+    }
+
+    @Test
+    void delayedScheduleCanStartOnceButCannotReplaceItsActualStart() {
+        String rowId = oneGeneratedRow();
+        jdbc.update("update line_schedules set status = 'delayed' where id = ?", rowId);
+        assertThat(schedules.startSchedule(factory, rowId).getActualStartTime()).isNotNull();
+        jdbc.update("update line_schedules set status = 'delayed' where id = ?", rowId);
+        var first = startAndLine(rowId);
+
+        assertStartRejected(rowId, "en-US", "LINE_SCHEDULE_ALREADY_STARTED", "has already started");
+        assertStartRejected(rowId, "it-IT", "LINE_SCHEDULE_ALREADY_STARTED", "è già stata avviata");
+        assertThat(startAndLine(rowId)).isEqualTo(first);
+        assertThat(scheduleStatus(rowId)).isEqualTo("delayed");
+    }
+
+    private java.util.Map<String, Object> startAndLine(String rowId) {
+        return jdbc.queryForMap(
+                "select actual_start_time, production_line_id from line_schedules where id = ?", rowId);
+    }
+
+    @Test
+    void racingStartSeesActualStartEvenIfFirstRequestLeavesTheRowDelayed() throws Exception {
+        String rowId = oneGeneratedRow();
+        List<String> results = holdThenRace(() -> {
+            var started = schedules.startSchedule(factory, rowId);
+            jdbc.update("update line_schedules set status = 'delayed' where id = ?", rowId);
+            return started.getId();
+        }, () -> schedules.startSchedule(factory, rowId).getId());
+
+        assertThat(results).containsExactly(rowId, "409");
+        assertThat(scheduleStatus(rowId)).isEqualTo("delayed");
+        assertThat(startAndLine(rowId).get("actual_start_time")).isNotNull();
+    }
+
+    private void assertStartRejected(String rowId, String language, String code, String message) {
+        try (var ignored = RequestLocaleContext.bind(language)) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> schedules.startSchedule(factory, rowId))
+                    .isInstanceOfSatisfying(BusinessException.class, error -> {
+                        var response = new GlobalExceptionHandler().handleBusinessException(error);
+                        assertThat(response.getStatusCode().value()).isEqualTo(409);
+                        assertThat(error.getErrorCode()).isEqualTo(code);
+                        assertThat(response.getBody().getMessage()).contains(message);
+                    });
+        }
     }
 
     @Test

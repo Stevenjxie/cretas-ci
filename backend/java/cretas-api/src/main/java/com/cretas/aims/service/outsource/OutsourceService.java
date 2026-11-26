@@ -1,5 +1,8 @@
 package com.cretas.aims.service.outsource;
 
+import com.cretas.aims.repository.product.ProductPackagingSpecRepository;
+import com.cretas.aims.service.inventory.FinishedGoodsPackagingSnapshot;
+
 import com.cretas.aims.dto.outsource.OutsourceDtos.*;
 import com.cretas.aims.entity.MaterialBatch;
 import com.cretas.aims.entity.MaterialConsumption;
@@ -105,6 +108,9 @@ public class OutsourceService {
     private final OutsourceMovementRepository movementRepository;
     private final MaterialBatchRepository materialBatchRepository;
     private final FinishedGoodsBatchRepository finishedGoodsBatchRepository;
+
+    @Autowired(required = false)
+    private ProductPackagingSpecRepository productPackagingSpecRepository;
     private final MaterialConsumptionRepository materialConsumptionRepository;
     private final FactoryWarehouseRepository warehouseRepository;
     private final SupplierRepository supplierRepository;
@@ -1136,6 +1142,7 @@ public class OutsourceService {
             fg.setShippedQuantity(ZERO);
             fg.setReservedQuantity(ZERO);
             fg.setUnit(line.getUnit());
+            FinishedGoodsPackagingSnapshot.freeze(fg, productPackagingSpecRepository);
             fg.setUnitPrice(pt.getUnitPrice());
             fg.setUnitCost(unitCost);
             fg.setProductionDate(bizDate);

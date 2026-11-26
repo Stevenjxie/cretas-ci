@@ -7,17 +7,10 @@ import com.cretas.aims.ai.tool.impl.production.ProductionBatchCountTool;
 import com.cretas.aims.ai.tool.impl.production.ProductionReadWindow;
 import com.cretas.aims.config.ModuleEnabledInterceptor;
 import com.cretas.aims.controller.ProcessingController;
-import com.cretas.aims.entity.LineSchedule;
-import com.cretas.aims.entity.SchedulingPlan;
 import com.cretas.aims.entity.UserModuleAccess;
 import com.cretas.aims.security.AuthenticatedActorType;
 import com.cretas.aims.security.FactoryModuleAccess;
 import com.cretas.aims.repository.UserModuleAccessRepository;
-import com.cretas.aims.repository.LineScheduleRepository;
-import com.cretas.aims.repository.ProductionLineRepository;
-import com.cretas.aims.repository.SchedulingPlanRepository;
-import com.cretas.aims.repository.WorkerAssignmentRepository;
-import com.cretas.aims.repository.scheduling.CancelledPlanScheduleRepository;
 import com.cretas.aims.service.PermissionService;
 import com.cretas.aims.service.impl.UserModuleAccessServiceImpl;
 import com.cretas.aims.ai.tool.impl.production.ProductionLineOutputRankTool;
@@ -42,7 +35,6 @@ import com.cretas.aims.service.impl.ProductionPlanServiceImpl;
 import com.cretas.aims.service.impl.ResultFormatterServiceImpl;
 import com.cretas.aims.service.processsecret.ProcessSecretAggregateExclusions;
 import com.cretas.aims.service.production.ProductionLineOutputReadService;
-import com.cretas.aims.service.scheduling.impl.LineScheduleServiceImpl;
 import com.cretas.aims.utils.JwtUtil;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -582,7 +574,7 @@ class ProductionReadViewPostgresRepositoryQueryValidationTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void directScheduleAfterRepeatedStartUsesOnlySurvivingEvidence(boolean completesAgain) throws Exception {
+    void historicalDirectScheduleWithOverwrittenStartUsesOnlySurvivingEvidence(boolean completesAgain) throws Exception {
         line("A", "一线");
         batch(203, FACTORY, "COMPLETED", "REGULAR", "2026-11-20 08:00:00", "2026-11-20 12:00:00",
                 "kg", 43, false, null);
@@ -591,40 +583,11 @@ class ProductionReadViewPostgresRepositoryQueryValidationTest {
         assertThat(before.findValue("rankingsByUnit").path("kg").get(0).path("quantity").asInt()).isEqualTo(43);
         assertThat(before.findValue("unassignedBatchCount").asInt()).isZero();
 
-        var initialEnd = LocalDateTime.parse("2026-11-20T11:00:00");
-        var schedule = new LineSchedule();
-        schedule.setId("S203");
-        var parent = new SchedulingPlan();
-        parent.setId("SP");
-        parent.setFactoryId(FACTORY);
-        parent.setStatus(SchedulingPlan.PlanStatus.completed);
-        schedule.setPlan(parent);
-        schedule.setBatchId(203L);
-        schedule.setProductionLineId("A");
-        schedule.setActualStartTime(LocalDateTime.parse("2026-11-20T09:00:00"));
-        schedule.setActualEndTime(initialEnd);
-        schedule.setStatus(LineSchedule.ScheduleStatus.completed);
-        var schedules = mock(LineScheduleRepository.class);
-        var schedulePlans = mock(SchedulingPlanRepository.class);
-        when(schedules.findById("S203")).thenReturn(Optional.of(schedule));
-        when(schedules.lockStatusForUpdate("S203")).thenReturn(Optional.of("completed"));
-        when(schedulePlans.lockStatusForUpdate("SP", FACTORY)).thenReturn(Optional.of("completed"));
-        when(schedules.saveAndFlush(any(LineSchedule.class))).thenAnswer(call -> {
-            LineSchedule changed = call.getArgument(0);
-            jdbc.update("UPDATE line_schedules SET status=?, actual_start_time=?, actual_end_time=? WHERE id=?",
-                    changed.getStatus().name(), changed.getActualStartTime(), changed.getActualEndTime(), changed.getId());
-            return changed;
-        });
-        var service = new LineScheduleServiceImpl(schedules, schedulePlans, mock(ProductionLineRepository.class),
-                mock(ProductionBatchRepository.class), mock(WorkerAssignmentRepository.class), null, null,
-                null, null, null, null, null, mock(CancelledPlanScheduleRepository.class));
-        service.startSchedule(FACTORY, "S203");
-        assertThat(schedule.getActualStartTime()).isAfter(LocalDateTime.parse("2026-11-20T12:00:00"));
-        assertThat(schedule.getActualEndTime()).isEqualTo(initialEnd);
-        if (completesAgain) {
-            service.completeSchedule(FACTORY, "S203", 43);
-            assertThat(schedule.getActualEndTime()).isAfter(LocalDateTime.parse("2026-11-20T12:00:00"));
-        }
+        // Simulate persisted rows written before the duplicate-start guard was introduced.
+        assertThat(jdbc.update("UPDATE line_schedules SET status=?, actual_start_time=?, actual_end_time=? WHERE id=?",
+                completesAgain ? "completed" : "in_progress", LocalDateTime.parse("2026-11-20T13:00:00"),
+                LocalDateTime.parse(completesAgain ? "2026-11-20T14:00:00" : "2026-11-20T11:00:00"), "S203"))
+                .isEqualTo(1);
 
         var after = rankWeek(ProcessSecretAggregateExclusions.Scope.EMPTY);
         assertThat(after.findValue("unassignedBatchCount").asInt()).isEqualTo(completesAgain ? 1 : 0);

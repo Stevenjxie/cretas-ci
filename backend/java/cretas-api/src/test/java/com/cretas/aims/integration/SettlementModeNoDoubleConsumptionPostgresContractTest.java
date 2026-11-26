@@ -1,5 +1,11 @@
 package com.cretas.aims.integration;
 
+import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
+import com.cretas.aims.repository.product.ProductPackagingSpecRepository;
+import com.cretas.aims.support.FinishedGoodsPackagingFixture;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
 import com.cretas.aims.service.quality.FinishedGoodsRecallGuard;
 
 import com.cretas.aims.dto.orchestration.MaterialAllocation;
@@ -173,6 +179,8 @@ class SettlementModeNoDoubleConsumptionPostgresContractTest {
     @Autowired SupplyChainOrchestrator orchestrator;
     @Autowired ProductionPlanRepository plans;
     @Autowired ProductionBatchRepository batches;
+    @Autowired FinishedGoodsBatchRepository finishedGoods;
+    @Autowired ProductPackagingSpecRepository packagingSpecs;
     @Autowired ProcessSheetRowRepository rows;
     @Autowired ProductTypeRepository productTypes;
     @Autowired RawMaterialTypeRepository rawTypes;
@@ -405,14 +413,27 @@ class SettlementModeNoDoubleConsumptionPostgresContractTest {
         assertThat(statusOf(f.planId())).isEqualTo("COMPLETED");
     }
 
-    @Test
-    void switchOffBatchCompletionStillConsumesByBomAsBefore() {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void switchOffBatchCompletionStillConsumesByBomAsBefore(boolean configured) {
         Fixture f = fixture(F_OFF);
+        var productId = batches.findById(f.batchId()).orElseThrow().getProductTypeId();
+        var spec = FinishedGoodsPackagingFixture.carton(F_OFF, productId, "kg");
+        if (configured) {
+            spec = packagingSpecs.saveAndFlush(spec);
+        }
 
         completeBatch(f);
         assertThat(usedOf(f.materialBatchId())).as("开关关 (改动前行为): 批次完工按 BOM 扣 10 kg")
                 .isEqualByComparingTo(BOM_QTY);
         assertThat(autoBomRowsOf(f.batchId())).as("开关关: 写一行 AUTO_BOM 消耗").isEqualTo(1);
         assertThat(statusOf(f.planId())).as("开关关: 计划被批次完工结束").isEqualTo("COMPLETED");
+        var saved = finishedGoods.findByFactoryIdAndProductionPlanIdAndDeletedAtIsNull(F_OFF, f.planId());
+        assertThat(saved).hasSize(1);
+        if (configured) {
+            FinishedGoodsPackagingFixture.assertSnapshot(saved.getFirst(), spec);
+        } else {
+            FinishedGoodsPackagingFixture.assertNoSnapshot(saved.getFirst());
+        }
     }
 }

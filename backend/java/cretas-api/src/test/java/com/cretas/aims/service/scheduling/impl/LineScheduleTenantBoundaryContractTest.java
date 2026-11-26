@@ -82,6 +82,7 @@ class LineScheduleTenantBoundaryContractTest {
         when(assignmentRepository.findByScheduleId("S-1")).thenReturn(Collections.emptyList());
         // 开工先锁日调度计划, 按锁住后读到的最新状态决定要不要推进到「进行中」
         when(planRepository.lockStatusForUpdate("P-1", "F-LOCAL")).thenReturn(Optional.of("confirmed"));
+        stubLockedPendingSchedule();
 
         service.getSchedule("F-LOCAL", "S-1");
         service.updateSchedule("F-LOCAL", "S-1", new UpdateScheduleRequest());
@@ -95,7 +96,7 @@ class LineScheduleTenantBoundaryContractTest {
         // 「已确认 → 进行中」只写状态列 (按本厂限定), 不整行保存锁之前读到的旧日计划实体
         org.mockito.InOrder order = inOrder(planRepository, scheduleRepository);
         order.verify(planRepository).lockStatusForUpdate("P-1", "F-LOCAL");
-        order.verify(scheduleRepository).lockStatusForUpdate("S-1");
+        order.verify(scheduleRepository).lockStartStateForUpdate("S-1");
         verify(planRepository).markInProgressIfConfirmed("F-LOCAL", "P-1");
         verify(planRepository, never()).save(any());
     }
@@ -110,11 +111,18 @@ class LineScheduleTenantBoundaryContractTest {
         when(scheduleRepository.saveAndFlush(any(LineSchedule.class))).thenAnswer(invocation -> invocation.getArgument(0));
         when(assignmentRepository.findByScheduleId("S-1")).thenReturn(Collections.emptyList());
         when(planRepository.lockStatusForUpdate("P-1", "F-LOCAL")).thenReturn(Optional.of("in_progress"));
+        stubLockedPendingSchedule();
 
         service.startSchedule("F-LOCAL", "S-1");
 
         verify(planRepository, never()).markInProgressIfConfirmed(any(), any());
         verify(planRepository, never()).save(any());
+    }
+
+    private void stubLockedPendingSchedule() {
+        var startState = mock(LineScheduleRepository.LockedStartState.class);
+        when(startState.getStatus()).thenReturn("pending");
+        when(scheduleRepository.lockStartStateForUpdate("S-1")).thenReturn(Optional.of(startState));
     }
 
     private static LineSchedule schedule(String factoryId) {

@@ -83,9 +83,15 @@ public interface LineScheduleRepository extends JpaRepository<LineSchedule, Stri
     long countDistinctWorkersOnLiveRows(@Param("factoryId") String factoryId, @Param("planId") String planId,
                                         @Param("cancelled") LineSchedule.ScheduleStatus cancelled);
 
-    /** 锁住这条排程并返回它已提交的最新状态 (原生 SQL, 不经持久化上下文)。 */
-    @Query(value = "SELECT status FROM line_schedules WHERE id = :id FOR UPDATE", nativeQuery = true)
-    Optional<String> lockStatusForUpdate(@Param("id") String id);
+    /** 锁住排程并直接读库，避免使用等锁前载入的状态或开工时间。 */
+    @Query(value = "SELECT status, (actual_start_time IS NOT NULL) AS started "
+            + "FROM line_schedules WHERE id = :id FOR UPDATE", nativeQuery = true)
+    Optional<LockedStartState> lockStartStateForUpdate(@Param("id") String id);
+
+    interface LockedStartState {
+        String getStatus();
+        boolean getStarted();
+    }
 
     @Query("SELECT COUNT(ls) FROM LineSchedule ls WHERE ls.planId = :planId " +
            "AND ls.status = :status")

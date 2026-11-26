@@ -1,5 +1,10 @@
 package com.cretas.aims.service.orchestration;
 
+import com.cretas.aims.repository.product.ProductPackagingSpecRepository;
+import com.cretas.aims.support.FinishedGoodsPackagingFixture;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
 import com.cretas.aims.entity.ProductionBatch;
 import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.enums.ProductionBatchStatus;
@@ -122,6 +127,29 @@ class SupplyChainOrchestratorP4UnitConversionTest {
         // batchConsumptionService: fail-soft
         when(productionBatchRepository.countByProductionPlanIdAndStatusNot(any(), any()))
                 .thenReturn(0L);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void batchCompletedFreezesSnapshotAfterUnitConversion(boolean configured) {
+        ProductionBatch batch = makeBatch(10L, "PT-001", new BigDecimal("540"), "kg");
+        stubCommon(batch, makeProductType("盒", new BigDecimal("120")));
+        var spec = FinishedGoodsPackagingFixture.carton("F006", "PT-001", "盒");
+        spec.setId("case-spec");
+        var specs = org.mockito.Mockito.mock(ProductPackagingSpecRepository.class);
+        when(specs.findByFactoryIdAndProductTypeIdAndActiveTrueOrderBySortOrderAscCreatedAtAsc("F006", "PT-001"))
+                .thenReturn(configured ? java.util.List.of(spec) : java.util.List.of());
+        ReflectionTestUtils.setField(orchestrator, "productPackagingSpecRepository", specs);
+        orchestrator.onBatchCompleted(new BatchCompletedEvent(this, batch));
+
+        ArgumentCaptor<FinishedGoodsBatch> cap = ArgumentCaptor.forClass(FinishedGoodsBatch.class);
+        org.mockito.Mockito.verify(finishedGoodsBatchRepository).save(cap.capture());
+        assertThat(cap.getValue().getUnit()).isEqualTo("盒");
+        if (configured) {
+            FinishedGoodsPackagingFixture.assertSnapshot(cap.getValue(), spec);
+        } else {
+            FinishedGoodsPackagingFixture.assertNoSnapshot(cap.getValue());
+        }
     }
 
     // ---------- tests ----------

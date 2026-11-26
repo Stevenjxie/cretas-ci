@@ -1,5 +1,8 @@
 package com.cretas.aims.service.yield.impl;
 
+import com.cretas.aims.repository.product.ProductPackagingSpecRepository;
+import com.cretas.aims.service.inventory.FinishedGoodsPackagingSnapshot;
+
 import com.cretas.aims.dto.processentry.ProcessSheetRowRequest;
 import com.cretas.aims.entity.MaterialBatch;
 import com.cretas.aims.entity.MaterialConsumption;
@@ -37,6 +40,7 @@ import com.cretas.aims.service.reversal.ReversalConsumptionCleanupService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -93,6 +97,9 @@ public class InterimSettleServiceImpl implements InterimSettleService {
     private final MaterialBatchRepository materialBatchRepository;
     private final ProductionInterimSettlementRepository settlementRepository;
     private final FinishedGoodsBatchRepository finishedGoodsBatchRepository;
+
+    @Autowired(required = false)
+    private ProductPackagingSpecRepository productPackagingSpecRepository;
     private final ProductTypeRepository productTypeRepository;
     private final WipInventoryService wipInventoryService;
     /** ①c 成品作投料来源 — FG 严格扣减 (loud-fail) + 成本传导读取。与 SFI 投料平行。 */
@@ -713,6 +720,7 @@ public class InterimSettleServiceImpl implements InterimSettleService {
         batch.setFactoryId(plan.getFactoryId());
         batch.setBatchNumber(batchNumber);
         populateInterimFinishedGoods(batch, plan, productType, productTypeId, qty, unit, userId, unitCost);
+        FinishedGoodsPackagingSnapshot.freeze(batch, productPackagingSpecRepository);
         batch.setRemark("库存生产小结第 " + sessionSeq + " 次入库: " + plan.getPlanNumber());
         FinishedGoodsBatch saved = finishedGoodsBatchRepository.save(batch);
         recordInterimFinishedLineage(saved, qty, userId, "INTERIM_SETTLE", contributors);

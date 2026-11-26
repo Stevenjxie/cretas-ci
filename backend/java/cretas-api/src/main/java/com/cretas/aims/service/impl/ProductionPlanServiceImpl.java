@@ -57,14 +57,13 @@ import com.cretas.aims.repository.product.ProductPackagingSpecRepository;
 import com.cretas.aims.entity.inventory.SalesOrder;
 import com.cretas.aims.entity.inventory.SalesOrderItem;
 import com.cretas.aims.entity.enums.SalesOrderStatus;
-import com.cretas.aims.entity.product.ProductPackagingSpec;
 import com.cretas.aims.service.LinkArrayService;
 import com.cretas.aims.service.ProductionPlanService;
 import com.cretas.aims.service.SchedulingService;
 import com.cretas.aims.service.scheduling.PendingForceInsertSlotRelease;
 import com.cretas.aims.service.alerts.InventoryLowStockEventPublisher;
 import com.cretas.aims.service.factory.WarehouseResolver;
-import com.cretas.aims.service.inventory.FgQuantityUnitConverter;
+import com.cretas.aims.service.inventory.FinishedGoodsPackagingSnapshot;
 import com.cretas.aims.service.processentry.ProductionInventoryOwnershipGuard;
 import com.cretas.aims.service.wip.WipInventoryService;
 import com.cretas.aims.service.wip.WipLedgerEntries;
@@ -9096,7 +9095,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         batch.setShippedQuantity(BigDecimal.ZERO);
         batch.setReservedQuantity(BigDecimal.ZERO);
         batch.setUnit(output.getQuantityUnit());
-        snapshotWorkflowReceiptPackaging(batch);
+        FinishedGoodsPackagingSnapshot.freeze(batch, productPackagingSpecRepository);
         batch.setUnitPrice(productType.getUnitPrice());
         batch.setUnitCost(output.getUnitCost());
         batch.setProductionDate(LocalDate.now());
@@ -9128,40 +9127,6 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         recordProductionToFinishedLineage(saved, receiptDelta, receivedBy, "WORKFLOW_OUTPUT_RECEIPT",
                 output.getReportedBatchNumber());
         return saved;
-    }
-
-    private void snapshotWorkflowReceiptPackaging(FinishedGoodsBatch batch) {
-        if (productPackagingSpecRepository == null) {
-            return;
-        }
-        // 实收没有箱规选择。只有唯一启用的默认箱规才能给基础单位实收提供确定的折算。
-        // 追加实收沿用原库存批次，保留当时的快照或空值。
-        List<ProductPackagingSpec> activeCaseSpecs = productPackagingSpecRepository
-                .findByFactoryIdAndProductTypeIdAndActiveTrueOrderBySortOrderAscCreatedAtAsc(
-                        batch.getFactoryId(), batch.getProductTypeId()).stream()
-                .filter(spec -> isCartonUnit(spec.getPackageUnit()))
-                .toList();
-        if (activeCaseSpecs.size() != 1) {
-            return;
-        }
-        activeCaseSpecs.stream()
-                .filter(spec -> Boolean.TRUE.equals(spec.getDefaultSpec()))
-                .filter(spec -> FgQuantityUnitConverter.hasPackagingSpec(
-                        spec.getPackageUnit(), spec.getBaseUnit(), spec.getConversionFactor()))
-                .filter(spec -> !isCartonUnit(batch.getUnit())
-                        && FgQuantityUnitConverter.convert(BigDecimal.ONE, batch.getUnit(), spec.getBaseUnit(), null) != null)
-                .findFirst()
-                .ifPresent(spec -> {
-                    batch.setPackagingSpecId(spec.getId());
-                    batch.setPackagingSpecName(spec.getName());
-                    batch.setPackagingUnit(spec.getPackageUnit());
-                    batch.setPackagingBaseUnit(spec.getBaseUnit());
-                    batch.setPackagingFactor(spec.getConversionFactor());
-                });
-    }
-
-    private static boolean isCartonUnit(String unit) {
-        return "箱".equals(canonicalReceiptUnit(unit));
     }
 
     /**
@@ -9234,6 +9199,7 @@ public class ProductionPlanServiceImpl implements ProductionPlanService {
         batch.setShippedQuantity(BigDecimal.ZERO);
         batch.setReservedQuantity(BigDecimal.ZERO);
         batch.setUnit(unit);
+        FinishedGoodsPackagingSnapshot.freeze(batch, productPackagingSpecRepository);
         batch.setUnitPrice(productType != null ? productType.getUnitPrice() : null);
         // 🔴 成本传导 (2026-07-04): 结单族成品单位成本 = 该计划权威生产成本 / 入库量 (诚实 null, 不伪造 ¥0)。
         //   与 SAFETY_STOCK 小结成本同基准 (原料+人工+调料+包装), 让期末 COGS 结转能纳入结单族销售。
