@@ -7,7 +7,7 @@ import { get } from '@/api/request';
 import { ElMessage } from 'element-plus';
 import echarts from '@/utils/echarts';
 import { pythonFetch, PYTHON_LLM_TIMEOUT_MS } from '@/api/smartbi/common';
-import TemplateGrid from '@/views/smart-bi/components/TemplateGrid.vue';
+import { buildFactoryTrendSeries } from './factoryTrendSeries';
 import { getDailyTrend, type DailyTrend } from '@/api/smartbi/gold';
 import { getGoldDataRange } from '@/api/smartbi/dataRange';
 import { resolveAllHistoryRange } from '@/views/smart-bi/analysisDefaults';
@@ -604,43 +604,52 @@ function initCharts() {
   }
 }
 
+// 三张图各自有没有读数: 没有读数显示空状态说明, 不画空坐标轴 (B484)
+const productionEmpty = ref(false);
+const qualityEmpty = ref(false);
+const costEmpty = ref(false);
+
 function updateCharts() {
+  // 缺期不补零: 没有记录的日子该点为 null (断开), 横轴只覆盖有记录的区间
+  const series = buildFactoryTrendSeries(trendData.value);
+  const xData = series.dates;
+  productionEmpty.value = !series.hasProduction;
+  qualityEmpty.value = !series.hasQuality;
+  costEmpty.value = !series.hasCost;
+
   // 生产趋势图
   if (productionChart) {
-    const data = trendData.value.productionTrend || [];
-    const xData = data.map((d: Record<string, unknown>) => d.date || d.label);
-    const yData = data.map((d: Record<string, unknown>) => d.output || d.value || 0);
+    const yData = series.production;
     productionChart.setOption({
       title: { text: '生产趋势', left: 'center' },
       tooltip: { trigger: 'axis', confine: true },
       xAxis: { type: 'category', data: xData },
-      yAxis: { type: 'value', name: '产量' },
+      yAxis: { type: 'value', name: '日产量 (kg)' },
       series: [{
-        name: '产量',
+        name: '日产量',
         type: 'line',
         smooth: true,
+        connectNulls: false,
         data: yData,
         areaStyle: { opacity: 0.3 },
         itemStyle: { color: CS_TOKENS.primary }
       }]
-    });
+    }, true);
     // chart-insight: LINE TREND factory quantity
-    productionChartData.value = {
+    productionChartData.value = series.hasProduction ? {
       chartType: 'line',
       title: '生产趋势',
-      meta: { xDim: 'time', yMetric: 'quantity', aggregation: 'sum', domain: 'factory' },
+      meta: { xDim: 'time', yMetric: 'quantity', aggregation: 'sum', domain: 'factory', unit: 'kg', seriesMetric: '日产量' },
       config: {
-        xAxis: { data: xData as string[] },
+        xAxis: { data: xData },
         series: [{ type: 'line', data: yData }],
       },
-    };
+    } : null;
   }
 
   // 质量趋势图
   if (qualityChart) {
-    const data = trendData.value.qualityTrend || [];
-    const xData = data.map((d: Record<string, unknown>) => d.date || d.label);
-    const yData = data.map((d: Record<string, unknown>) => (Number(d.passRate || d.value || 0) * 100).toFixed(1));
+    const yData = series.quality;
     qualityChart.setOption({
       title: { text: '质量趋势', left: 'center' },
       tooltip: { trigger: 'axis', confine: true, formatter: '{b}: {c}%' },
@@ -650,28 +659,27 @@ function updateCharts() {
         name: '合格率',
         type: 'line',
         smooth: true,
+        connectNulls: false,
         data: yData,
         areaStyle: { opacity: 0.3 },
         itemStyle: { color: '#67C23A' }
       }]
-    });
+    }, true);
     // chart-insight: LINE TREND factory pct
-    qualityChartData.value = {
+    qualityChartData.value = series.hasQuality ? {
       chartType: 'line',
       title: '质量趋势',
-      meta: { xDim: 'time', yMetric: 'pct', aggregation: 'avg', domain: 'factory' },
+      meta: { xDim: 'time', yMetric: 'pct', aggregation: 'avg', domain: 'factory', unit: '%', seriesMetric: '合格率' },
       config: {
-        xAxis: { data: xData as string[] },
+        xAxis: { data: xData },
         series: [{ type: 'line', data: yData }],
       },
-    };
+    } : null;
   }
 
   // 成本趋势图
   if (costChart) {
-    const data = trendData.value.costTrend || [];
-    const xData = data.map((d: Record<string, unknown>) => d.date || d.label);
-    const yData = data.map((d: Record<string, unknown>) => d.totalCost || d.value || 0);
+    const yData = series.cost;
     costChart.setOption({
       title: { text: '成本趋势', left: 'center' },
       tooltip: { trigger: 'axis', confine: true },
@@ -683,18 +691,20 @@ function updateCharts() {
         data: yData,
         itemStyle: { color: '#E6A23C' }
       }]
-    });
+    }, true);
     // chart-insight: BAR RANKING factory cost
-    costChartData.value = {
+    costChartData.value = series.hasCost ? {
       chartType: 'bar',
       title: '成本趋势',
-      meta: { xDim: 'category', yMetric: 'cost', aggregation: 'sum', domain: 'factory' },
+      meta: { xDim: 'category', yMetric: 'cost', aggregation: 'sum', domain: 'factory', unit: '元', seriesMetric: '日成本' },
       config: {
-        xAxis: { data: xData as string[] },
+        xAxis: { data: xData },
         series: [{ type: 'bar', data: yData }],
       },
-    };
+    } : null;
   }
+  // 图表容器从隐藏变显示后需要重新量尺寸
+  void nextTick(() => { productionChart?.resize(); qualityChart?.resize(); costChart?.resize(); });
 }
 
 function handleResize() {
@@ -863,7 +873,8 @@ onUnmounted(() => {
       <el-row :gutter="16">
         <el-col :span="24">
           <el-card class="chart-card">
-            <div id="production-chart" class="chart"></div>
+            <el-empty v-if="productionEmpty" :image-size="80" :description="i18n.global.t('common.bizHub.trend.emptyProduction')" />
+            <div v-show="!productionEmpty" id="production-chart" class="chart"></div>
             <ChartInsight :insight="productionInsight" :loading="productionInsightLoading" depth="concise" />
           </el-card>
         </el-col>
@@ -872,24 +883,24 @@ onUnmounted(() => {
       <el-row :gutter="16">
         <el-col :span="canViewPrice ? 12 : 24">
           <el-card class="chart-card">
-            <div id="quality-chart" class="chart"></div>
+            <el-empty v-if="qualityEmpty" :image-size="80" :description="i18n.global.t('common.bizHub.trend.emptyQuality')" />
+            <div v-show="!qualityEmpty" id="quality-chart" class="chart"></div>
             <ChartInsight :insight="qualityInsight" :loading="qualityInsightLoading" depth="concise" />
           </el-card>
         </el-col>
         <el-col v-if="canViewPrice" :span="12">
           <el-card class="chart-card">
-            <div id="cost-chart" class="chart"></div>
+            <el-empty v-if="costEmpty" :image-size="80" :description="i18n.global.t('common.bizHub.trend.emptyCost')" />
+            <div v-show="!costEmpty" id="cost-chart" class="chart"></div>
             <ChartInsight :insight="costInsight" :loading="costInsightLoading" depth="concise" />
           </el-card>
         </el-col>
       </el-row>
     </div>
 
-    <!-- Week 6 Template Surfacing: show analysis results for this page.
-         WS4b #12: hidden for restaurant tenants — the gold trend-bundle above
-         is the canonical restaurant trend content, superseding the stale
-         upload-template 评分趋势 cards (from an old review xlsx). -->
-    <TemplateGrid v-if="!isRestaurantTenant" page-key="trend" :factory-id="factoryId || ''" />
+    <!-- B484: 原来这里挂 TemplateGrid (page-key=trend) —「模板分析 · AI 自动为本次上传生成的 N 项分析」。
+         它按【单个上传文件】(如和面日汇总) 出分析, 与「分析页用综合数据、不按单文件分析」(B485) 相悖,
+         还把「和面趟次」当金额、AI 文字猜原因、露出 [营收趋势对比] 这类开发口径。先移除, 待 B485 基于综合数据重做。 -->
 
     <UnlockMoreCTA />
   </div>

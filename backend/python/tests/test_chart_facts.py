@@ -140,3 +140,16 @@ def test_duplicate_labels_have_no_unverified_aggregation():
 def test_negative_point_keeps_its_sign():
     fact = build_facts(context([-200, -100]))[0]
     assert "-100.00 kg" in render_fact(fact, "zh-CN")
+
+
+def test_b484_unverified_chart_names_the_metric_and_unit_not_generic_placeholder():
+    """B484: 来源未核实的图 (趋势页) 原来写「指标 · 2026-10-28最高，为 13,906.24」, 占位词「指标」且无单位。"""
+    base = replace(context([100, 13906.24, 90], dimension="time", aggregation="sum"), source_class="unknown",
+                   series_unit="", series_metric="")
+    plain = [render_fact(f, "zh-CN") for f in build_facts(base)]
+    assert plain and all(line.startswith("指标") for line in plain)
+
+    named = replace(base, series_metric="日产量（kg）")
+    lines = [render_fact(f, "zh-CN") for f in build_facts(named)]
+    assert lines and all(line.startswith("日产量（kg）") for line in lines), lines
+    assert not any(line.startswith("指标") for line in lines)

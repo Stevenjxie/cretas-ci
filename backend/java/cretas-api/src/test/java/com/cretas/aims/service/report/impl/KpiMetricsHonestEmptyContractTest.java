@@ -232,4 +232,40 @@ class KpiMetricsHonestEmptyContractTest {
         assertThat(score).as("只有 FPY 时按其权重归一化，仍应算得出来").isEqualByComparingTo("90.00");
         assertThat(KpiMetricsDTO.calculateGrade(score)).isEqualTo("A");
     }
+
+    // ==================== B484: 补充指标无数据也返 null，不是 0 ====================
+
+    @Test
+    @DisplayName("B484 零数据工厂：单位成本/周期/交期/返工率/订单满足率/日产出全为 null —— 不是 0")
+    void supplementaryMetricsAreNullNotZeroWhenNoFacts() {
+        // 真实仓库 AVG(...) 在没有符合行时返回 null; 而 Mockito 对 Double 包装类型默认返回 0.0,
+        // 不显式桩成 null 就等于喂了「平均 0 分钟 / 0 天」这个事实, 测的不是真实空工厂。
+        when(productionBatchRepository.calculateAvgCycleTimeMinutes(anyString(), any(), any())).thenReturn(null);
+        when(salesOrderRepository.calculateAvgLeadTimeDays(anyString(), any(), any())).thenReturn(null);
+
+        KpiMetricsDTO kpi = service.getKpiMetricsDTO(FACTORY, DATE);
+
+        assertThat(kpi.getUnitCost()).as("没有成本数据原来返 0, 页面显示「单位成本 0.00 元」").isNull();
+        assertThat(kpi.getAvgCycleTime()).as("没有已完成批次原来返 0").isNull();
+        assertThat(kpi.getAvgLeadTime()).as("没有已交付订单原来返 0 ⇒ 页面「平均交期 0天」").isNull();
+        assertThat(kpi.getReworkRate()).as("没有完成批次原来返 0 ⇒ 页面「返工率 0.0%」").isNull();
+        assertThat(kpi.getOrderFulfillmentRate()).as("没有有效订单原来返 0 ⇒ 页面「订单满足率 0.0%」").isNull();
+        assertThat(kpi.getThroughput()).as("没有产出原来返 0").isNull();
+    }
+
+    @Test
+    @DisplayName("B484 阴性对照：有事实时周期(分钟)/交期/返工率(真实 0%)照样算得出来")
+    void supplementaryMetricsAreComputedWhenFactsExist() {
+        when(productionBatchRepository.calculateAvgCycleTimeMinutes(anyString(), any(), any())).thenReturn(672.5);
+        when(salesOrderRepository.calculateAvgLeadTimeDays(anyString(), any(), any())).thenReturn(3.0);
+        when(productionBatchRepository.countByFactoryIdAndStatusAndCreatedAtBetween(anyString(), any(), any(), any()))
+                .thenReturn(4L);
+
+        KpiMetricsDTO kpi = service.getKpiMetricsDTO(FACTORY, DATE);
+
+        assertThat(kpi.getAvgCycleTime()).as("单位是分钟, 不是小时").isEqualByComparingTo("672.50");
+        assertThat(kpi.getAvgLeadTime()).isEqualByComparingTo("3.00");
+        assertThat(kpi.getReworkRate()).as("有完成批次且无返工是真实 0%, 不是没有数据").isEqualByComparingTo("0");
+    }
+
 }

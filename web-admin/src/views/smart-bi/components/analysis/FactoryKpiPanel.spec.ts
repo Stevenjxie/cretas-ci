@@ -61,6 +61,23 @@ describe('FactoryKpiPanel', () => {
     expect(wrapper.text()).not.toContain('0.0%')
   })
 
+  it('B484 没有订单/返工/成本数据时显示「—」和说明, 周期单位与顶部一致', async () => {
+    getMock.mockResolvedValue({ success: true, data: {
+      oee: null, fpy: null, overallQualityRate: null, throughput: 1636.06, avgCycleTime: 672.54,
+      reworkRate: null, avgLeadTime: null, orderFulfillmentRate: null, unitCost: null,
+    } })
+    const wrapper = mountPanel()
+    await flushPromises()
+    const text = wrapper.text()
+    expect(text).toContain('暂无订单数据')
+    expect(text).toContain('暂无成本数据')
+    expect(text).toContain('11.2 小时')
+    expect(text).not.toContain('672.54min')
+    expect(text).toContain('1636.06 kg')
+    expect(text).not.toContain('0天')
+    expect(text).not.toContain('¥0.00')
+  })
+
   it('shows backend failures and clears stale metrics', async () => {
     getMock.mockRejectedValue(new Error('factory KPI unavailable'))
     const wrapper = mountPanel()

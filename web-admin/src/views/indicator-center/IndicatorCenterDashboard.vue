@@ -31,6 +31,7 @@
       <div class="period-toolbar">
         <span class="period-label">实际流统计期间</span>
         <el-radio-group v-model="periodPreset" size="small">
+          <el-radio-button label="all">{{ i18n.global.t('common.bizHub.indicator.periodAll') }}</el-radio-button>
           <el-radio-button label="today">今天</el-radio-button>
           <el-radio-button label="month">本月</el-radio-button>
           <el-radio-button label="custom">自定义</el-radio-button>
@@ -260,6 +261,7 @@ import FinishedBatchEvidence from './FinishedBatchEvidence.vue';
 import ProductProductionResults from './ProductProductionResults.vue';
 import IndicatorApplicability from '@/components/indicators/IndicatorApplicability.vue';
 import { isValidPeriod } from './actualFlowPeriod';
+import { i18n } from '@/i18n';
 
 const authStore = useAuthStore();
 const route = useRoute();
@@ -309,9 +311,12 @@ const filterCategory = ref<IndicatorCategory | ''>('');
 const searchKey = ref('');
 const selectedCode = ref<string | null>(null);
 const drawerOpen = ref(false);
-type PeriodPreset = 'today' | 'month' | 'custom';
+type PeriodPreset = 'all' | 'today' | 'month' | 'custom';
+/** 「全部历史」的起点: 早于任何工厂的第一条业务记录 */
+const ALL_HISTORY_START = '2020-01-01';
 type DateRange = [string, string];
-const periodPreset = ref<PeriodPreset>('today');
+// B484: 默认「全部历史」。原来默认「今天」, 当天没报工就整页空; 全部历史才能第一眼看到工厂已有的数据。
+const periodPreset = ref<PeriodPreset>('all');
 const customPeriodRange = ref<DateRange | null>(null);
 const periodError = ref<string | null>(null);
 function formatDateOnly(date: Date): string {
@@ -320,13 +325,14 @@ function formatDateOnly(date: Date): string {
 const calendarToday = ref(formatDateOnly(new Date()));
 const selectedPeriod = computed<DateRange | null>(() => {
   const today = calendarToday.value;
+  if (periodPreset.value === 'all') return [ALL_HISTORY_START, today];
   if (periodPreset.value === 'today') return [today, today];
   if (periodPreset.value === 'month') {
     return [`${today.slice(0, 7)}-01`, today];
   }
   return isValidPeriod(customPeriodRange.value) ? customPeriodRange.value : null;
 });
-const periodLabel = computed(() => selectedPeriod.value ? selectedPeriod.value.join(' 至 ') : '请选择完整日期');
+const periodLabel = computed(() => periodPreset.value === 'all' ? i18n.global.t('common.bizHub.indicator.periodAllLabel', { date: calendarToday.value }) : selectedPeriod.value ? selectedPeriod.value.join(' 至 ') : '请选择完整日期');
 const treeRef = ref<InstanceType<typeof IndicatorTreeViewer> | null>(null);
 const mounted = ref(false);
 let requestSeq = 0;

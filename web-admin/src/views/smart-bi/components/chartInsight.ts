@@ -1324,6 +1324,9 @@ export function chartFactRequest(
     factory_id: factoryId,
     series_values: values,
     series_labels: labels,
+    // B484: 图下文字原来对没有数据源的图一律写「指标」且不带单位; 名称/单位只作显示, 服务端清洗后才用。
+    // 单位不单独声明 (series_unit 由服务端核实, 见 chartInsight.spec), 写进显示名: 「日产量（kg）」
+    ...((meta.metricName || meta.seriesMetric) && { series_metric: (meta.metricName || meta.seriesMetric) + (meta.unit ? `（${meta.unit}）` : '') }),
     ...(chart.datasetId && { dataset_id: chart.datasetId }),
     ...(chart.businessQueryId && { business_query_id: chart.businessQueryId }),
     ...(stackSeries && { projected_stack: true, stack_series: stackSeries }),

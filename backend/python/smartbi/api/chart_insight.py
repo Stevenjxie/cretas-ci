@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import Annotated, Any, Dict, List, Optional
 
 from fastapi import APIRouter, Request
@@ -97,6 +98,16 @@ class ChartInsightRequest(BaseModel):
         if any(raw is not None and value is None for raw, value in zip(values, parsed)):
             raise ValueError("Invalid series value")
         return [float(value) if value is not None else None for value in parsed]
+
+
+_DISPLAY_METRIC_RE = re.compile(r"^[0-9A-Za-z_一-鿿()（）%/· -]{1,40}$")
+
+
+def _display_metric(raw: str) -> str:
+    """B484: 来源没有被服务端核实的图, 数值指标名只作为图下文字的显示名 (不进任何事实判断)。
+    只收短的、无换行/标点注入的名字; 不合格就当没给 (回落「指标」)。"""
+    text = (raw or "").strip()
+    return text if _DISPLAY_METRIC_RE.fullmatch(text) else ""
 
 
 # ---------------------------------------------------------------------------
@@ -248,6 +259,7 @@ async def chart_insight(request: Request, body: ChartInsightRequest) -> Dict[str
         series_values=verified_values,
         series_labels=body.series_labels,
         series_unit=measure.unit if measure else "",
+        series_metric="" if measure else _display_metric(body.series_metric),
         data_version=f"{body.dataset_id or body.business_query_id or ''}:{body.data_version}",
         locale=locale,
         source_class=measure.price_class if measure else "unknown",

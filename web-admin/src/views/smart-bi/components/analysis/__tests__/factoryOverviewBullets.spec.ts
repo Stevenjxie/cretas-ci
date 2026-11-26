@@ -5,6 +5,7 @@ import {
   factorySalesOverview,
   factoryTrendOverview,
   factoryKpiOverview,
+  fmtCycleMinutes,
   fmtWan,
 } from '../factoryOverviewBullets';
 
@@ -112,13 +113,20 @@ describe('factoryTrendOverview (近一年生产)', () => {
 
 describe('factoryKpiOverview (KPI)', () => {
   it('只写有值的几项, 带单位和目标', () => {
-    const o = factoryKpiOverview({ unitCost: 12.58, bomVarianceRate: 5.26, avgCycleTime: 7.07, outputCompletionRate: 100, oee: null, fpy: 0 });
+    const o = factoryKpiOverview({ unitCost: 12.58, bomVarianceRate: 5.26, avgCycleTime: 672.54, outputCompletionRate: 100, oee: null, fpy: 0 });
     expect(o.bullets).toEqual([
       '单位成本 12.58 元',
       'BOM 用料偏差 5.26%（目标 ≤5%，超出）',
-      '平均生产周期 7.07 小时',
+      '平均生产周期 11.2 小时',
       '产量完成率 100.0%',
     ]);
+  });
+
+  it('B484 没有成本数据写「暂无成本数据」, 不写 0.00 元; 周期按分钟换算', () => {
+    const o = factoryKpiOverview({ unitCost: null, avgCycleTime: 672.54, outputCompletionRate: null });
+    expect(o.bullets).toEqual(['单位成本：暂无成本数据', '平均生产周期 11.2 小时']);
+    expect(o.bullets.join('')).not.toContain('0.00');
+    expect(fmtCycleMinutes(45)).toBe('45 分钟');
   });
 
   it('全为空时写明', () => {

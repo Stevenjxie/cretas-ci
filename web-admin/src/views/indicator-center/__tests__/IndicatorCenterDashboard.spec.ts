@@ -126,7 +126,7 @@ describe('IndicatorCenterDashboard real business snapshots', () => {
     vi.mocked(listIndicators).mockRejectedValueOnce(new Error('业务接口不可用'));
     const wrapper = await open(); expect(wrapper.text()).toContain('指标读取失败：业务接口不可用');
   });
-  it('requests the four factory metrics for today and preserves available zero without stale fallback', async () => {
+  it('requests the four factory metrics for all history by default (B484, not today) and preserves available zero without stale fallback', async () => {
     const currentDay = today();
     vi.mocked(getIndicatorValue).mockImplementation(async (_factoryId, code) => {
       if (code === 'FACTORY_LU_YIELD_RATE') {
@@ -150,7 +150,7 @@ describe('IndicatorCenterDashboard real business snapshots', () => {
     expect(getIndicatorValue).toHaveBeenCalledTimes(4);
     for (const code of p0Codes) {
       expect(getIndicatorValue).toHaveBeenCalledWith('F-TEST', code, {
-        periodStart: currentDay,
+        periodStart: '2020-01-01',
         periodEnd: currentDay,
       });
     }

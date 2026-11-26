@@ -68,7 +68,7 @@ public class KpiMetricsDTO {
     private BigDecimal capacityUtilization;
 
     /**
-     * 平均生产周期 (小时)
+     * 平均生产周期 (分钟) —— 数据来自已完成批次 end_time - start_time 的分钟数均值(calculateAvgCycleTimeMinutes); 无已完成批次时为 null
      */
     private BigDecimal avgCycleTime;
 

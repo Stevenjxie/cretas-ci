@@ -14,6 +14,7 @@ import type {
   YieldTrendData,
 } from '@/api/smartbi/factoryGold';
 import { fillCalendarDays } from './costAnalysisFormat';
+import { i18n } from '@/i18n';
 
 const COST_KEYS = [
   ['材料成本', 'totalMaterialCost'],
@@ -100,7 +101,7 @@ function yieldConfig(data: YieldTrendData | null): ChartWithMeta['config'] | nul
   return {
     xAxis: { data: days.map((d) => d.date.slice(5)) },
     series: [{
-      name: '出成率',
+      name: '良品率',
       type: 'line',
       data: days.map((d) => (d.point?.avgYieldRate != null ? Number(d.point.avgYieldRate.toFixed(1)) : null)),
     }],
@@ -116,7 +117,7 @@ export function yieldTrendInsightChart(
   const prevConfig = yieldConfig(previous);
   return {
     chartType: 'line',
-    title: '出成率趋势',
+    title: i18n.global.t('common.bizHub.cost.yieldTrend'),
     meta: { xDim: 'time', yMetric: 'pct', aggregation: 'avg', domain: 'factory', unit: '%', betterWhen: 'higher' },
     config,
     previous: prevConfig ? { config: prevConfig } : null,
@@ -139,7 +140,7 @@ export function productInsightChart(
   const prev = (previousProducts ?? []).filter((p) => value(p) != null);
   return {
     chartType: 'bar',
-    title: canViewPrice ? '各产品单位成本' : '各产品出成率',
+    title: canViewPrice ? '各产品单位成本' : i18n.global.t('common.bizHub.costInsight.topYield'),
     meta: canViewPrice
       ? { xDim: 'product', yMetric: 'cost', aggregation: 'avg', domain: 'factory', betterWhen: 'lower' }
       : { xDim: 'product', yMetric: 'pct', aggregation: 'avg', domain: 'factory', unit: '%', betterWhen: 'higher' },

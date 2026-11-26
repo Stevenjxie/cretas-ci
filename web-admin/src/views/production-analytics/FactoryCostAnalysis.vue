@@ -4,7 +4,7 @@
  *
  * 消费 Python factory gold 端点:
  *   GET /api/smartbi/factory/cost-structure     → 成本结构饼图 + 趋势
- *   GET /api/smartbi/factory/yield-trend        → 出成率趋势折线
+ *   GET /api/smartbi/factory/yield-trend        → 良品率趋势折线
  *   GET /api/smartbi/factory/product-cost-compare → 产品成本对比柱形
  *
  * RBAC: 成本绝对值仅 canViewPrice 角色可见 (同 RestaurantFinanceContent 模式).
@@ -63,6 +63,9 @@ import { sortChartRows, tableSortBy, TABLE_SORT_ORDERS, type ChartSortMode } fro
 import type { ProductCostItem } from '@/api/smartbi/factoryGold';
 import { useExternalCost } from '@/composables/useProductionGold';
 import BlacklakeCostAnalysis from './BlacklakeCostAnalysis.vue';
+import { i18n } from '@/i18n';
+
+const tx = (key: string): string => i18n.global.t(key);
 
 // ── Stores ────────────────────────────────────────────────────────────────────
 
@@ -76,12 +79,14 @@ const canViewPrice = computed(() => permissionStore.canViewPrice);
 // ── Date range ────────────────────────────────────────────────────────────────
 
 // value-format="YYYY-MM-DD" 的 el-date-picker 要字符串；传 Date 会显示成空框。
+// B484: 默认近一年 (原来近 30 天: 味美数据在 10 月整月, 11-26 打开只覆盖 11 批)。
 const dateRange = ref<[string, string]>([
-  toDateString(new Date(Date.now() - 29 * 86400000)),
+  toDateString(new Date(Date.now() - 364 * 86400000)),
   toDateString(new Date()),
 ]);
 
 const shortcuts = [
+  { text: tx('common.bizHub.cost.lastYear'), value: () => [new Date(Date.now() - 364 * 86400000), new Date()] as [Date, Date] },
   { text: '近7天',  value: () => [new Date(Date.now() - 6 * 86400000),  new Date()] as [Date, Date] },
   { text: '近30天', value: () => [new Date(Date.now() - 29 * 86400000), new Date()] as [Date, Date] },
   { text: '近90天', value: () => [new Date(Date.now() - 89 * 86400000), new Date()] as [Date, Date] },
@@ -136,6 +141,10 @@ function productUnit(product: { productTypeId: string; unit?: string | null }): 
 const hasAnyCostRows = computed(() => (costData.value?.rows?.length ?? 0) > 0);
 const hasYieldTrend  = computed(() => (yieldData.value?.trend?.length ?? 0) >= 2);
 const hasProducts    = computed(() => (productData.value?.products?.length ?? 0) > 0);
+// B484: 所有产品都没有成本读数时 (报工没填成本), 明细表不再摆 6 列「—」, 收起并说明
+const noCostReadings = computed(() => hasProducts.value
+  && (productData.value?.products ?? []).every(r => r.totalCost == null && r.costPerUnit == null));
+const showCostColumns = computed(() => canViewPrice.value && !noCostReadings.value);
 
 /** True if any of the 3 endpoints returned data */
 const hasAnyData = computed(() => hasAnyCostRows.value || hasYieldTrend.value || hasProducts.value);
@@ -238,7 +247,7 @@ function renderCostTrend() {
   if (!costTrendChart || costTrendChart.isDisposed?.()) {
     costTrendChart = echarts.init(costTrendRef.value, 'cretas');
   }
-  // 与出成率趋势同一种横轴：连续日历日，没生产的日子留空（两张时间图并排看不会误读）。
+  // 与良品率趋势同一种横轴：连续日历日，没生产的日子留空（两张时间图并排看不会误读）。
   const days = fillCalendarDays(costData.value!.rows);
   const dates = days.map(d => d.date.slice(5)); // MM-DD
   const series = (key: 'totalMaterialCost' | 'totalLaborCost' | 'totalEquipmentCost' | 'totalOtherCost') =>
@@ -277,20 +286,20 @@ function renderYieldTrend() {
       trigger: 'axis',
       confine: true,
       formatter: (params: Array<{ name: string; value: number | null }>) =>
-        `${params[0]?.name}<br/>出成率: ${params[0]?.value != null ? `${params[0].value}%` : '当天无报工'}`,
+        `${params[0]?.name}<br/>良品率: ${params[0]?.value != null ? `${params[0].value}%` : '当天无报工'}`,
     },
     grid: { top: 48, right: 24, bottom: 30, left: 60 },
     xAxis: { type: 'category', data: dates, axisLabel: { fontSize: 11, hideOverlap: true } },
     yAxis: {
       type: 'value',
-      name: '出成率(%)',
+      name: '良品率(%)',
       min: known.length ? Math.max(0, Math.floor((Math.min(...known) - 5) / 5) * 5) : 0,
       max: 105,
       interval: 5,
       axisLabel: { formatter: (v: number) => (v > 100 ? '' : `${v}`) },
     },
     series: [{
-      name: '出成率',
+      name: '良品率',
       type: 'line',
       data: rates,
       smooth: false,
@@ -299,7 +308,7 @@ function renderYieldTrend() {
       symbolSize: 7,
       itemStyle: { color: '#f5576c' },
       lineStyle: { width: 2 },
-      // 不画「基准线」：工厂没有配置成品批次的出成率目标（工序目标是逐道工序的），
+      // 不画「基准线」：工厂没有配置成品批次的良品率目标（工序目标是逐道工序的），
       // 写死一个 80% 会被当成工厂目标来读。
     }],
   });
@@ -328,7 +337,7 @@ function renderProductBar() {
           ...(canShow ? [`单位成本: ${unitCostLabel(p.costPerUnit, p.unit)}`, `总成本: ¥${fmtMoney(p.totalCost)}`] : []),
           `批次: ${p.batchCount}`,
           `实际产出: ${fmtQty(p.totalActualQty)} ${productUnit(p)}`,
-          `出成率: ${fmtPercent(p.avgYieldRate)}`,
+          `良品率: ${fmtPercent(p.avgYieldRate)}`,
         ];
         return lines.join('<br/>');
       },
@@ -338,7 +347,7 @@ function renderProductBar() {
     xAxis: canShow
       ? { type: 'value', name: narrow ? '' : '单位成本(¥)', splitNumber: 3,
           axisLabel: { show: !narrow, formatter: (v: number) => fmtMoney(v, v < 100 ? 1 : 0) } }
-      : { type: 'value', name: narrow ? '' : '出成率(%)', min: 0, max: 100, axisLabel: { show: !narrow } },
+      : { type: 'value', name: narrow ? '' : '良品率(%)', min: 0, max: 100, axisLabel: { show: !narrow } },
     yAxis: { type: 'category', inverse: true, data: labels,
       axisLabel: { fontSize: 12, width: narrow ? 110 : 220, overflow: 'break' } },
     series: [{
@@ -543,7 +552,7 @@ const summaryKpis = computed<Kpi[]>(() => {
   const y = summaryYield(s);
   kpis.push({
     key: 'yield',
-    label: '平均出成率',
+    label: tx('common.bizHub.cost.avgYield'),
     value: fmtPercent(y),
     hint: summaryYieldMissing(s)
       ? '缺批次数，后端未更新'
@@ -554,7 +563,7 @@ const summaryKpis = computed<Kpi[]>(() => {
       key: 'cost',
       label: '总成本',
       value: s.totalCost == null ? '—' : `¥${fmtMoney(s.totalCost)}`,
-      hint: s.totalCost == null ? '报工未填成本或无权限查看' : undefined,
+      hint: s.totalCost == null ? tx('common.bizHub.cost.noCost') : undefined,
     });
   }
   return kpis;
@@ -734,13 +743,13 @@ onBeforeUnmount(() => {
         <span>成本数据仅工厂管理员/超级管理员可见，如需查看请联系管理员开通权限</span>
       </div>
 
-      <!-- ── 出成率趋势 (无 RBAC, 所有角色可见) ────────────── -->
+      <!-- ── 良品率趋势 (无 RBAC, 所有角色可见) ────────────── -->
       <div class="fca-section">
-        <div class="fca-section-title">出成率趋势</div>
+        <div class="fca-section-title">{{ tx('common.bizHub.cost.yieldTrend') }}</div>
         <div class="fca-chart-card fca-chart-full">
           <div class="fca-chart-title">
-            出成率趋势（日度）
-            <span class="fca-chart-note">出成率 = 良品 ÷ 实际产出</span>
+            {{ tx('common.bizHub.cost.yieldTrendDaily') }}
+            <span class="fca-chart-note">{{ tx('common.bizHub.cost.yieldFormula') }}</span>
           </div>
           <div v-show="hasYieldTrend" ref="yieldTrendRef" class="fca-chart-body" />
           <el-empty
@@ -749,7 +758,7 @@ onBeforeUnmount(() => {
             class="fca-chart-empty"
           >
             <template #description>
-              <span>该时间范围暂无出成率数据<br/>（需有 ≥ 2 天的报工记录且记录了实际产出量）</span>
+              <span>{{ tx('common.bizHub.cost.yieldNoData') }}<br/>（需有 ≥ 2 天的报工记录且记录了实际产出量）</span>
             </template>
           </el-empty>
           <ChartInsightProvider
@@ -766,12 +775,12 @@ onBeforeUnmount(() => {
       <!-- ── 产品成本对比 ───────────────────────────────────── -->
       <div class="fca-section">
         <div class="fca-section-title">
-          {{ canViewPrice ? '产品成本对比' : '产品出成率对比' }}
+          {{ canViewPrice ? '产品成本对比' : tx('common.bizHub.cost.productYield') }}
         </div>
         <div class="fca-chart-card fca-chart-full">
           <div class="fca-chart-title fca-chart-title--with-tools">
             <span>
-              {{ canViewPrice ? '各产品单位成本 (Top 10)' : '各产品出成率 (Top 10)' }}
+              {{ canViewPrice ? '各产品单位成本 (Top 10)' : tx('common.bizHub.cost.topYield') }}
               <span v-if="canViewPrice" class="fca-chart-note">同单位的产品排在一起，盒和袋的单价不直接比大小</span>
             </span>
             <ChartSortControl v-if="hasProducts" v-model="productSortMode" />
@@ -794,14 +803,15 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <!-- ── 产品明细表格 (canViewPrice 或 仅出成率) ─────────── -->
+      <!-- ── 产品明细表格 (canViewPrice 或 仅良品率) ─────────── -->
       <div class="fca-section fca-detail-section" v-if="hasProducts">
         <div class="fca-section-title">产品明细</div>
+        <p v-if="canViewPrice && noCostReadings" class="fca-no-cost-note" data-testid="fca-no-cost-note">{{ tx('common.bizHub.cost.noCost') }}</p>
         <!-- 手机宽度：卡片（产品 + 单位成本 + 总成本为主），老板最该看的列不藏在横向滚动里 -->
         <div v-if="isNarrow" class="fca-product-cards">
           <div v-for="row in productData!.products" :key="`${row.productTypeId}-${row.unit}`" class="fca-product-card">
             <div class="fca-product-card-name">{{ productLabel(row.productTypeId, row.productName) }}</div>
-            <div v-if="canViewPrice" class="fca-product-card-main">
+            <div v-if="showCostColumns" class="fca-product-card-main">
               <div>
                 <small>单位成本</small>
                 <b>{{ unitCostLabel(row.costPerUnit, productUnit(row)) }}</b>
@@ -817,9 +827,9 @@ onBeforeUnmount(() => {
             <div class="fca-product-card-meta">
               <span>{{ row.batchCount }} 批</span>
               <span>产出 {{ fmtQty(row.totalActualQty) }} {{ productUnit(row) }}</span>
-              <span>出成率 {{ fmtPercent(row.avgYieldRate) }}</span>
+              <span>{{ tx('common.bizHub.cost.yield') }} {{ fmtPercent(row.avgYieldRate) }}</span>
             </div>
-            <div v-if="canViewPrice" class="fca-product-card-meta">
+            <div v-if="showCostColumns" class="fca-product-card-meta">
               <span>材料 ¥{{ fmtMoney(row.totalMaterialCost) }}</span>
               <span>人工 ¥{{ fmtMoney(row.totalLaborCost) }}</span>
               <span>设备 ¥{{ fmtMoney(row.totalEquipmentCost) }}</span>
@@ -842,13 +852,13 @@ onBeforeUnmount(() => {
               {{ fmtQty(row.totalActualQty) }}
             </template>
           </el-table-column>
-          <el-table-column label="出成率" width="102" align="center" sortable :sort-orders="TABLE_SORT_ORDERS" :sort-method="tableSortBy((r: ProductCostItem) => r.avgYieldRate)">
+          <el-table-column :label="tx('common.bizHub.cost.yield')" width="102" align="center" sortable :sort-orders="TABLE_SORT_ORDERS" :sort-method="tableSortBy((r: ProductCostItem) => r.avgYieldRate)">
             <template #default="{ row }">
               {{ fmtPercent(row.avgYieldRate) }}
             </template>
           </el-table-column>
-          <!-- 成本列仅 canViewPrice 可见 -->
-          <template v-if="canViewPrice">
+          <!-- 成本列仅 canViewPrice 可见, 且至少有一个产品填了成本 -->
+          <template v-if="showCostColumns">
             <el-table-column label="材料成本(¥)" width="122" align="right" sortable :sort-orders="TABLE_SORT_ORDERS" :sort-method="tableSortBy((r: ProductCostItem) => r.totalMaterialCost)">
               <template #default="{ row }">
                 {{ fmtMoney(row.totalMaterialCost) }}
@@ -1210,4 +1220,5 @@ onBeforeUnmount(() => {
     height: 260px;
   }
 }
+.fca-no-cost-note { margin: 0 0 8px; font-size: 13px; color: var(--el-text-color-secondary, #909399); }
 </style>

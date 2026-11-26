@@ -190,15 +190,28 @@ export interface FactoryKpiLike {
   [k: string]: unknown;
 }
 
+/**
+ * 平均生产周期: 后端 avgCycleTime 的单位是【分钟】(已完成批次 end_time-start_time 均值,
+ * ProductionBatchRepository.calculateAvgCycleTimeMinutes); 原来这里写「小时」、KPI 看板写「min」, 同一个数两个单位。
+ * 统一在这里换算: 不到 90 分钟写分钟, 否则写小时 (672.54 分钟 ≈ 11.2 小时)。
+ */
+export function fmtCycleMinutes(minutes: number): string {
+  if (minutes < 90) return `${Math.round(minutes)} 分钟`;
+  return `${(minutes / 60).toFixed(1)} 小时`;
+}
+
 /** 概览只放读数可靠的四项; OEE、一次合格率、准时交付等在下方「KPI·指标」看板看 */
 export function factoryKpiOverview(k: FactoryKpiLike | null | undefined): OverviewBlock {
   const bullets: string[] = [];
-  if (k && has(k.unitCost)) bullets.push(`单位成本 ${k.unitCost.toFixed(2)} 元`);
+  const hasUnitCost = !!k && has(k.unitCost);
+  if (hasUnitCost) bullets.push(`单位成本 ${(k!.unitCost as number).toFixed(2)} 元`);
   if (k && has(k.bomVarianceRate)) {
     bullets.push(`BOM 用料偏差 ${k.bomVarianceRate.toFixed(2)}%（目标 ≤5%${k.bomVarianceRate > 5 ? '，超出' : ''}）`);
   }
-  if (k && has(k.avgCycleTime)) bullets.push(`平均生产周期 ${k.avgCycleTime.toFixed(2)} 小时`);
+  if (k && has(k.avgCycleTime)) bullets.push(`平均生产周期 ${fmtCycleMinutes(k.avgCycleTime)}`);
   if (k && has(k.outputCompletionRate)) bullets.push(`产量完成率 ${k.outputCompletionRate.toFixed(1)}%`);
+  // 没有成本数据时如实说没有 (后端无成本返 null), 不显示「0.00 元」
+  if (bullets.length && !hasUnitCost) bullets.unshift('单位成本：暂无成本数据');
   return block(
     bullets,
     'KPI 还没有可用的读数',
