@@ -1,4 +1,11 @@
 {
+  "production.reversals.cancel": "Annulla richiesta",
+  "production.reversals.cancelled": "Richiesta annullata",
+  "production.reversals.cancelled_at": "Data di annullamento",
+  "production.reversals.cancel_title": "Annullare la richiesta n. {request} per il lotto n. {batch}?",
+  "production.reversals.cancel_confirmation": "L’annullamento chiude la richiesta di approvazione. I dati di registrazione della produzione e le scorte restano invariati.",
+  "production.reversals.cancel_back": "Indietro",
+  "production.reversals.cancel_error": "Impossibile annullare la richiesta. Aggiorna l’elenco e riprova.",
   "production.workflow_apply.substitute_cycle_repair": "Modifica i sostituti",
   "production.workflow_apply.substitute_cycle_open_failed": "Impossibile aprire la modifica dei sostituti corrispondenti. Ripeti il controllo prima della pubblicazione.",
   "production.analysis_tabs.bom-achievement": "Confronto dei consumi della distinta base",

@@ -114,8 +114,10 @@ public class ReversalConsumptionCleanupService {
                 continue;
             }
             ReportReversalLog reversal = reversalLogRepository
-                    .findByBatchIdAndReversalScopeAndDeletedAtIsNull(
-                            batch.getId(), ReportReversalLog.ReversalScope.WHOLE_ORDER)
+                    .findFirstByFactoryIdAndBatchIdAndReversalScopeAndStatusInAndDeletedAtIsNullOrderByIdDesc(
+                            factoryId, batch.getId(), ReportReversalLog.ReversalScope.WHOLE_ORDER,
+                            List.of(ReportReversalLog.ReversalStatus.PENDING, ReportReversalLog.ReversalStatus.APPROVED,
+                                    ReportReversalLog.ReversalStatus.DONE))
                     .orElse(null);
             // Missing, ambiguous, non-DONE, mismatched-plan, or timestamp-less
             // lineage is intentionally a no-op: broad deletion is unsafe.

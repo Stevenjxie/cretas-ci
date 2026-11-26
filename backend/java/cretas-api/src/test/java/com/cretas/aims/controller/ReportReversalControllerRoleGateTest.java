@@ -3,6 +3,8 @@ package com.cretas.aims.controller;
 import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.config.RequireRole;
 import org.junit.jupiter.api.Test;
+import org.springframework.web.bind.annotation.PutMapping;
+import jakarta.servlet.http.HttpServletRequest;
 
 import java.lang.reflect.Method;
 import java.util.Arrays;
@@ -19,6 +21,14 @@ import static org.assertj.core.api.Assertions.assertThat;
  * ⛔ 不能再叠一层岗位名单 —— 叠着它, 工厂把审批授给别的岗位也批不了。
  */
 class ReportReversalControllerRoleGateTest {
+
+    @Test
+    void cancellationUsesTheSubmissionPermissionAndItsOwnRoute() throws NoSuchMethodException {
+        Method cancel = ReportReversalController.class.getMethod("cancelReversal",
+                String.class, Long.class, HttpServletRequest.class);
+        assertThat(cancel.getAnnotation(RequirePermission.class).value()).containsExactly("production:read_write");
+        assertThat(cancel.getAnnotation(PutMapping.class).value()).containsExactly("/reversals/{logId}/cancel");
+    }
 
     @Test
     void approveAndRejectRequireTheReversalApprovalPermission() {

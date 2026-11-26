@@ -70,6 +70,9 @@ import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -91,7 +94,6 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
@@ -119,7 +121,9 @@ class ReportReversalMaterializationPostgresContractTest {
     @Configuration(proxyBeanMethods = false)
     @Import({ClosedRequisitionReversalReturnPostgresContractTest.Runtime.class,
             ProcessSheetServiceImpl.class, ClerkProcessEntryServiceImpl.class, UnitContractServiceImpl.class,
-            WorkflowTaskProgressEventListener.class})
+            WorkflowTaskProgressEventListener.class,
+            com.cretas.aims.service.yield.impl.PendingInterimFeedServiceImpl.class,
+            com.cretas.aims.service.inventory.FinishedGoodsReservationLock.class})
     static class Runtime {}
 
     @DynamicPropertySource
@@ -158,6 +162,9 @@ class ReportReversalMaterializationPostgresContractTest {
     @MockBean TaskMaterialBatchPickerService taskMaterialBatchPickerService;
     @MockBean QcInspectionPolicy qcInspectionPolicy;
 
+    static final String APPLICATION_HISTORY_MIGRATION =
+            "db/flyway/V20261126_01__report_reversal_application_history.sql";
+
     @Autowired JdbcTemplate jdbc;
     @Autowired PlatformTransactionManager transactions;
     @Autowired ProductionPlanRepository plans;
@@ -183,6 +190,27 @@ class ReportReversalMaterializationPostgresContractTest {
                 + "FOR f IN SELECT conrelid::regclass AS t, conname FROM pg_constraint "
                 + "WHERE contype = 'f' AND connamespace = current_schema()::regnamespace LOOP "
                 + "EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', f.t, f.conname); END LOOP; END $$");
+        // Hibernate cannot generate the partial index. Apply the exact migration over the
+        // legacy uniqueness shape, including one legacy DONE and one legacy PENDING row.
+        jdbc.execute("ALTER TABLE report_reversal_logs DROP COLUMN cancelled_at, DROP COLUMN cancelled_by, "
+                + "ADD CONSTRAINT uq_reversal_batch UNIQUE (batch_id, reversal_scope)");
+        jdbc.update("""
+                INSERT INTO report_reversal_logs(factory_id, batch_id, reversal_scope, submitted_by, status,
+                                                 self_approved, created_at, updated_at)
+                VALUES (?, -1, 'WHOLE_ORDER', ?, 'DONE', false, now(), now()),
+                       (?, -2, 'WHOLE_ORDER', ?, 'PENDING', false, now(), now())
+                """, FACTORY, OPERATOR, FACTORY, OPERATOR);
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM (
+                    SELECT batch_id, reversal_scope FROM report_reversal_logs
+                    WHERE deleted_at IS NULL AND status IN ('PENDING', 'APPROVED')
+                    GROUP BY batch_id, reversal_scope HAVING count(*) > 1
+                ) duplicate_active_keys
+                """, Integer.class)).isZero();
+        new ResourceDatabasePopulator(new ClassPathResource(APPLICATION_HISTORY_MIGRATION))
+                .execute(java.util.Objects.requireNonNull(jdbc.getDataSource()));
+        assertThat(jdbc.queryForList("SELECT status FROM report_reversal_logs WHERE batch_id < 0 ORDER BY batch_id",
+                String.class)).containsExactly("PENDING", "DONE");
         for (String id : List.of(PRODUCT, REWORK)) {
             var product = new ProductType();
             product.setId(id);
@@ -258,27 +286,140 @@ class ReportReversalMaterializationPostgresContractTest {
     }
 
     @Test
-    void replayDoesNotReturnOldDoneForNewRowsOnWorkflowRuntime() {
+    void newMaterializationOnSameBatchReversesOnlyItsOwnStockExactlyOnce() {
         String plan = plan();
         WorkProcessTask runtime = runtime(plan);
-        Long batch = sheet.submitRow(FACTORY, plan, finished("first"), OPERATOR).getBatchId();
-        assertThat(batch).isEqualTo(runtime.getProductionBatchId());
-        assertThat(reports.findYieldReportsByBatch(FACTORY, batch)).isEmpty();
+        String anchor = produceRework(plan());
+        var initialStock = semi.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(FACTORY, anchor).orElseThrow();
+        int initialReversalCount = countReversals(initialStock.getId());
+        Long batch = runtime.getProductionBatchId();
+
+        var firstReport = finished("first");
+        firstReport.setUpstreamSources(List.of(reworkFeed(anchor, "1")));
+        assertThat(sheet.submitRow(FACTORY, plan, firstReport, OPERATOR).getBatchId()).isEqualTo(batch);
+        assertThat(tasks.findById(runtime.getId()).orElseThrow().getActualQuantity()).isEqualByComparingTo("7");
+        assertStock(anchor, initialStock.getAvailableQuantity().subtract(BigDecimal.ONE), initialReversalCount);
         ReportReversalLog first = withdraw(batch);
+        assertThat(tasks.findById(runtime.getId()).orElseThrow().getActualQuantity()).isNull();
+        assertThat(first.getRevertedTxnIds()).hasSize(1);
+        assertStock(anchor, initialStock.getAvailableQuantity(), initialReversalCount + 1);
         assertThat(reversals.submitReversal(FACTORY, batch, OPERATOR, "retry").getId()).isEqualTo(first.getId());
 
-        Long reportedAgain = sheet.submitRow(FACTORY, plan, finished("second"), OPERATOR).getBatchId();
-        assertThat(reportedAgain).isEqualTo(batch);
-        assertThatThrownBy(() -> reversals.submitReversal(FACTORY, batch, OPERATOR, "second reversal"))
+        var secondReport = finished("second");
+        secondReport.setUpstreamSources(List.of(reworkFeed(anchor, "2")));
+        assertThat(sheet.submitRow(FACTORY, plan, secondReport, OPERATOR).getBatchId()).isEqualTo(batch);
+        assertThat(tasks.findById(runtime.getId()).orElseThrow().getActualQuantity()).isEqualByComparingTo("7");
+        assertStock(anchor, initialStock.getAvailableQuantity().subtract(new BigDecimal("2")), initialReversalCount + 1);
+
+        var second = reversals.submitReversal(FACTORY, batch, OPERATOR, "second reversal");
+        assertThat(second.getStatus()).isEqualTo(ReportReversalLog.ReversalStatus.PENDING);
+        assertThat(second.getId()).isNotEqualTo(first.getId());
+        assertThat(rows.findByFactoryIdAndBatchId(FACTORY, batch)).hasSize(1);
+        reversals.approveReversal(FACTORY, second.getId(), APPROVER);
+        assertThat(tasks.findById(runtime.getId()).orElseThrow().getActualQuantity()).isNull();
+        assertStock(anchor, initialStock.getAvailableQuantity(), initialReversalCount + 2);
+        var replay = reversals.submitReversal(FACTORY, batch, OPERATOR, "second retry");
+        assertThat(replay.getId()).isEqualTo(second.getId());
+        assertThat(replay.getRevertedTxnIds()).hasSize(1).doesNotContainAnyElementsOf(first.getRevertedTxnIds());
+        assertStock(anchor, initialStock.getAvailableQuantity(), initialReversalCount + 2);
+        assertThat(rows.findByFactoryIdAndBatchId(FACTORY, batch)).isEmpty();
+        assertThat(jdbc.queryForList("SELECT id FROM report_reversal_logs WHERE batch_id = ? AND status = 'DONE' ORDER BY id",
+                Long.class, batch)).containsExactly(first.getId(), second.getId());
+    }
+
+    private void assertStock(String anchor, BigDecimal available, int reversalCount) {
+        var stock = semi.findByFactoryIdAndIntermediateBatchNoAndDeletedAtIsNull(FACTORY, anchor).orElseThrow();
+        assertThat(stock.getAvailableQuantity()).isEqualByComparingTo(available);
+        assertThat(countReversals(stock.getId())).isEqualTo(reversalCount);
+    }
+
+    private int countReversals(Long stockId) {
+        return jdbc.queryForObject("""
+                SELECT count(*) FROM semi_finished_inventory_transactions
+                WHERE semi_finished_id = ? AND txn_type = 'REVERSE'
+                """, Integer.class, stockId);
+    }
+
+    @Test
+    void onlySubmitterCanCancelPendingAndCancelledHistoryCanBeQueried() {
+        Long batch = sheet.submitRow(FACTORY, plan(), finished("cancel"), OPERATOR).getBatchId();
+        var first = reversals.submitReversal(FACTORY, batch, OPERATOR, "first");
+        assertThat(first.getStatus()).isEqualTo(ReportReversalLog.ReversalStatus.PENDING);
+        assertThatThrownBy(() -> reversals.cancelReversal(OTHER, first.getId(), OPERATOR))
+                .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getCode()).isEqualTo(404));
+        assertThatThrownBy(() -> reversals.cancelReversal(FACTORY, first.getId(), APPROVER))
                 .isInstanceOfSatisfying(BusinessException.class, error -> {
-                    assertThat(error.getErrorCode()).isEqualTo("REVERSAL_SUPERSEDED");
-                    assertThat(error.getActionHint()).isNotBlank();
+                    assertThat(error.getCode()).isEqualTo(403);
+                    assertThat(error.getErrorCode()).isEqualTo("REVERSAL_CANCEL_NOT_SUBMITTER");
+                });
+        assertThatThrownBy(() -> reversals.approveReversal(FACTORY, first.getId(), OPERATOR, "legacy override"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        error -> assertThat(error.getErrorCode()).isEqualTo("SELF_APPROVAL_FORBIDDEN"));
+        reversals.cancelReversal(FACTORY, first.getId(), OPERATOR);
+        assertThat(reversals.listReversals(FACTORY, "CANCELLED"))
+                .filteredOn(log -> log.getId().equals(first.getId())).singleElement()
+                .satisfies(log -> {
+                    assertThat(log.getCancelledBy()).isEqualTo(OPERATOR);
+                    assertThat(log.getCancelledAt()).isNotNull();
+                    assertThat(log.getApprovedBy()).isNull();
                 });
         assertThat(rows.findByFactoryIdAndBatchId(FACTORY, batch)).hasSize(1);
-        assertThat(jdbc.queryForMap("SELECT id, status, approved_by FROM report_reversal_logs WHERE batch_id = ?", batch))
-                .containsEntry("id", first.getId())
-                .containsEntry("status", "DONE")
-                .containsEntry("approved_by", APPROVER);
+        assertThatThrownBy(() -> reversals.approveReversal(FACTORY, first.getId(), APPROVER))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        error -> assertThat(error.getErrorCode()).isEqualTo("INVALID_STATUS"));
+        assertThatThrownBy(() -> reversals.executeReversal(first.getId(), FACTORY))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        error -> assertThat(error.getErrorCode()).isEqualTo("INVALID_STATUS"));
+
+        var second = reversals.submitReversal(FACTORY, batch, OPERATOR, "second");
+        assertThat(second.getId()).isNotEqualTo(first.getId());
+        reversals.approveReversal(FACTORY, second.getId(), APPROVER);
+        assertThatThrownBy(() -> reversals.cancelReversal(FACTORY, second.getId(), OPERATOR))
+                .isInstanceOfSatisfying(BusinessException.class, error -> {
+                    assertThat(error.getCode()).isEqualTo(409);
+                    assertThat(error.getErrorCode()).isEqualTo("REVERSAL_CANCEL_INVALID_STATUS");
+                });
+        assertThat(reversals.submitReversal(FACTORY, batch, OPERATOR, "retry").getId()).isEqualTo(second.getId());
+    }
+
+    @Test
+    void concurrentSubmissionsAllowExactlyOneActiveApplication() throws Exception {
+        Long batch = sheet.submitRow(FACTORY, plan(), finished("race"), OPERATOR).getBatchId();
+        var ready = new CountDownLatch(2);
+        var start = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> trySubmit(batch, ready, start));
+            var second = executor.submit(() -> trySubmit(batch, ready, start));
+            assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            assertThat(List.of(first.get(20, TimeUnit.SECONDS), second.get(20, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder("PENDING", "ALREADY_PENDING");
+        }
+        assertThat(jdbc.queryForList("SELECT status FROM report_reversal_logs WHERE batch_id = ?",
+                String.class, batch)).containsExactly("PENDING");
+    }
+
+    private String trySubmit(Long batch, CountDownLatch ready, CountDownLatch start) throws InterruptedException {
+        ready.countDown();
+        if (!start.await(10, TimeUnit.SECONDS)) {
+            throw new IllegalStateException("Worker did not receive start signal");
+        }
+        try {
+            return reversals.submitReversal(FACTORY, batch, OPERATOR, "concurrent submission").getStatus().name();
+        } catch (BusinessException error) {
+            return error.getErrorCode();
+        }
+    }
+
+    @Test
+    void migrationKeepsLegacyRowsAndEnforcesBothActiveStatuses() {
+        assertThatThrownBy(() -> jdbc.update("""
+                INSERT INTO report_reversal_logs(factory_id, batch_id, reversal_scope, submitted_by, status,
+                                                 self_approved, created_at, updated_at)
+                VALUES (?, -2, 'WHOLE_ORDER', ?, 'APPROVED', false, now(), now())
+                """, FACTORY, OPERATOR))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("uq_reversal_batch_active");
     }
 
     @Test
@@ -315,14 +456,13 @@ class ReportReversalMaterializationPostgresContractTest {
                 }
                 return result;
             }));
-            Future<Throwable> replay;
+            Future<ReportReversalLog> replay;
             try {
                 assertThat(materialized.await(10, TimeUnit.SECONDS)).isTrue();
-                replay = executor.submit(() -> catchThrowable(() -> new TransactionTemplate(transactions)
-                        .executeWithoutResult(status -> {
-                            replaySession.complete(jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class));
-                            reversals.submitReversal(FACTORY, batch, OPERATOR, "concurrent retry");
-                        })));
+                replay = executor.submit(() -> new TransactionTemplate(transactions).execute(status -> {
+                    replaySession.complete(jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class));
+                    return reversals.submitReversal(FACTORY, batch, OPERATOR, "concurrent retry");
+                }));
                 int replayPid = replaySession.get(10, TimeUnit.SECONDS);
                 assertThat(waitsForWriter(replay, replayPid, writerSession.get(10, TimeUnit.SECONDS)))
                         .as("completed replay must wait on the pinned plan row").isTrue();
@@ -330,8 +470,7 @@ class ReportReversalMaterializationPostgresContractTest {
                 allowCommit.countDown();
             }
             assertThat(reportAgain.get(10, TimeUnit.SECONDS)).isEqualTo(batch);
-            assertThat(replay.get(10, TimeUnit.SECONDS)).isInstanceOfSatisfying(BusinessException.class,
-                    error -> assertThat(error.getErrorCode()).isEqualTo("REVERSAL_SUPERSEDED"));
+            assertThat(replay.get(10, TimeUnit.SECONDS).getStatus()).isEqualTo(ReportReversalLog.ReversalStatus.PENDING);
         }
         assertThat(rows.findByFactoryIdAndBatchId(FACTORY, batch))
                 .singleElement().satisfies(row -> assertThat(row.getId()).isEqualTo(draft.getId()));

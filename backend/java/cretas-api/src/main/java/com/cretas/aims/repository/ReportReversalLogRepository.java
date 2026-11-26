@@ -9,18 +9,19 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.util.List;
+import java.util.Collection;
 import java.util.Optional;
 
 /**
  * 整单撤回审批日志 Repository — SP2。
  *
- * <p>幂等键: UNIQUE(batch_id, reversal_scope)。{@link #findByBatchIdAndReversalScope} 用于幂等检查。
+ * <p>查询历史时按申请 ID 取最新代次，历史修复更新 updatedAt 不改变代次。
  */
 @Repository
 public interface ReportReversalLogRepository extends JpaRepository<ReportReversalLog, Long> {
 
     /**
-     * Lock the approval row together with its tenant predicate.  Approval and rejection are
+     * Lock the approval row together with its tenant predicate. Approval, rejection and cancellation are
      * mutually exclusive state transitions; the lock must be acquired before reading status so
      * a concurrent second decision observes the committed terminal state.
      */
@@ -31,12 +32,13 @@ public interface ReportReversalLogRepository extends JpaRepository<ReportReversa
                                                                @Param("factoryId") String factoryId);
 
     /**
-     * 幂等检查: 给定批次+范围是否已存在未软删除的撤回记录。
-     * 主要用于: DONE → 直接返 already-reverted; PENDING → 返 409 已有待审批撤回。
+     * 按可处理状态查询同厂同批的最新代次。
      */
-    Optional<ReportReversalLog> findByBatchIdAndReversalScopeAndDeletedAtIsNull(
+    Optional<ReportReversalLog> findFirstByFactoryIdAndBatchIdAndReversalScopeAndStatusInAndDeletedAtIsNullOrderByIdDesc(
+            String factoryId,
             Long batchId,
-            ReportReversalLog.ReversalScope reversalScope);
+            ReportReversalLog.ReversalScope reversalScope,
+            Collection<ReportReversalLog.ReversalStatus> statuses);
 
     /**
      * 列出工厂所有待审批的撤回申请 (主管审批页面)。

@@ -657,8 +657,9 @@ class ClosedRequisitionReversalReturnPostgresContractTest {
                     assertThat(e.getErrorCode()).isEqualTo("盘点".equals(cause) ? "WIP_ADJUSTMENT_PRESENT" : "DOWNSTREAM_CONSUMED");
                     assertThat(e.getMessage()).contains(anchor, cause);
                 });
-        assertThat(reversalLogRepository.findByBatchIdAndReversalScopeAndDeletedAtIsNull(
-                removed, ReportReversalLog.ReversalScope.WHOLE_ORDER)).isEmpty();
+        assertThat(reversalLogRepository.findFirstByFactoryIdAndBatchIdAndReversalScopeAndStatusInAndDeletedAtIsNullOrderByIdDesc(
+                F, removed, ReportReversalLog.ReversalScope.WHOLE_ORDER,
+                List.of(ReportReversalLog.ReversalStatus.values()))).isEmpty();
     }
 
     @ParameterizedTest

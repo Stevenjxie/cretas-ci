@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
 import { ElMessage } from 'element-plus';
+import { useT } from '@/i18n-pilot/useT';
 import type { CsTableColumn as TableColumn } from '@/types/csTable';
 import { badgeColor } from '@/utils/csBadge';
 import { get, put } from '@/api/request';
@@ -11,13 +12,16 @@ import { handleCatchError } from '@/utils/errorToast';
 import { formatDateTime } from '@/utils/dateFormat';
 import type { TableRow } from '@/types/api';
 import SelfApprovalReasonField from '@/components/approval/SelfApprovalReasonField.vue';
+import { useSelfApprovalSwitch } from '@/composables/useSelfApprovalSwitch';
 import { isSelfApproval, validateSelfApprovalReason } from '@/utils/selfApproval';
 
 const router = useRouter();
+const { t } = useT();
 const authStore = useAuthStore();
 const permissionStore = usePermissionStore();
 const factoryId = computed(() => authStore.factoryId);
 const canWrite = computed(() => permissionStore.canWrite('production'));
+const { allowSelfApproval } = useSelfApprovalSwitch(factoryId);
 
 // -------- 列表状态 --------
 const loading = ref(false);
@@ -30,11 +34,17 @@ const approvalLoading = ref(false);
 const approvalTarget = ref<TableRow | null>(null);
 const approvalOpinion = ref('');
 const approvalAction = ref<'approve' | 'reject'>('approve');
-// 本人审批 (纪律排查 B1): 当前登录人就是撤回申请人时, 批准必须写原因
 const selfApprovalReason = ref('');
-const currentUserId = computed(() => authStore.user?.id);
 const isSelfApprove = computed(() => approvalAction.value === 'approve'
-  && isSelfApproval(approvalTarget.value?.submittedBy as number | string | undefined, currentUserId.value));
+  && approvalTarget.value !== null && isOwnRequest(approvalTarget.value));
+const currentUserId = computed(() => authStore.user?.id);
+const cancelTarget = ref<TableRow | null>(null);
+const cancelDialogVisible = ref(false);
+const cancelLoading = ref(false);
+
+function isOwnRequest(row: TableRow) {
+  return isSelfApproval(row.submittedBy as number | string | undefined, currentUserId.value);
+}
 
 // -------- 拒绝原因 --------
 const REJECT_REASONS = [
@@ -46,19 +56,20 @@ const REJECT_REASONS = [
 ] as const;
 const rejectReasonSelected = ref('数据仍需保留');
 const rejectReasonItems = REJECT_REASONS.map(r => ({ label: r, value: r }));
-const statusItems = [
+const statusItems = computed(() => [
   { label: '全部', value: 'ALL' },
   { label: '待审批', value: 'PENDING' },
   { label: '已批准', value: 'APPROVED' },
   { label: '已撤回', value: 'DONE' },
   { label: '已驳回', value: 'REJECTED' },
-];
+  { label: t('production.reversals.cancelled'), value: 'CANCELLED' },
+]);
 // USelect 的选项值不能是空串: 页面内用 ALL 表示不筛, 请求时还原成空串
 const statusSelect = computed({
   get: () => statusFilter.value || 'ALL',
   set: (v: string) => { statusFilter.value = v === 'ALL' ? '' : v; },
 });
-const columns: TableColumn<TableRow>[] = [
+const columns = computed<TableColumn<TableRow>[]>(() => [
   { id: 'batch', header: '批次 ID' },
   { id: 'scope', header: '撤回范围' },
   { id: 'status', header: '状态' },
@@ -68,8 +79,9 @@ const columns: TableColumn<TableRow>[] = [
   { id: 'approvedBy', header: '审批人 ID' },
   { id: 'approvedAt', header: '审批时间' },
   { id: 'createdAt', header: '申请时间' },
+  { id: 'cancelledAt', header: t('production.reversals.cancelled_at') },
   { id: 'actions', header: '操作' },
-];
+]);
 const txnCount = (r: TableRow) => (Array.isArray(r.revertedTxnIds) ? r.revertedTxnIds.length : 0);
 const rejectReasonOther = ref('');
 
@@ -109,6 +121,7 @@ function getStatusText(status: string): string {
     APPROVED: '已批准',
     DONE: '已撤回',
     REJECTED: '已驳回',
+    CANCELLED: t('production.reversals.cancelled'),
   };
   return map[status?.toUpperCase()] || status || '-';
 }
@@ -167,6 +180,26 @@ async function confirmApproval() {
   }
 }
 
+function openCancelDialog(row: TableRow) {
+  cancelTarget.value = row;
+  cancelDialogVisible.value = true;
+}
+
+async function confirmCancellation() {
+  if (!factoryId.value || !cancelTarget.value || cancelLoading.value) return;
+  cancelLoading.value = true;
+  try {
+    await put(`/${factoryId.value}/reversals/${cancelTarget.value.id}/cancel`, {});
+    cancelDialogVisible.value = false;
+    ElMessage.success(t('production.reversals.cancelled'));
+    await loadData();
+  } catch (error) {
+    handleCatchError(error, t('production.reversals.cancel_error'));
+  } finally {
+    cancelLoading.value = false;
+  }
+}
+
 // 跳转批次详情
 function goToBatch(batchId: number) {
   router.push(`/production/batches/${batchId}`);
@@ -207,15 +240,35 @@ function goToBatch(batchId: number) {
         <template #approvedBy-cell="{ row }"><span class="muted">{{ row.original.approvedBy || '—' }}</span></template>
         <template #approvedAt-cell="{ row }"><span class="muted">{{ row.original.approvedAt ? formatDateTime(row.original.approvedAt as string) : '—' }}</span></template>
         <template #createdAt-cell="{ row }"><span class="muted">{{ formatDateTime(row.original.createdAt as string) }}</span></template>
+        <template #cancelledAt-cell="{ row }"><span class="muted">{{ row.original.cancelledAt ? formatDateTime(row.original.cancelledAt as string) : '—' }}</span></template>
         <template #actions-cell="{ row }">
           <div v-if="row.original.status === 'PENDING' && canWrite" class="row-actions">
-            <UButton size="xs" color="success" @click="openApprovalDialog(row.original, 'approve')">批准</UButton>
-            <UButton size="xs" color="error" variant="outline" @click="openApprovalDialog(row.original, 'reject')">驳回</UButton>
+            <UButton v-if="isOwnRequest(row.original)" size="xs" color="warning" variant="outline" @click="openCancelDialog(row.original)">
+              {{ t('production.reversals.cancel') }}
+            </UButton>
+            <UButton v-if="allowSelfApproval || !isOwnRequest(row.original)" size="xs" color="success" @click="openApprovalDialog(row.original, 'approve')">批准</UButton>
+            <UButton v-if="!isOwnRequest(row.original)" size="xs" color="error" variant="outline" @click="openApprovalDialog(row.original, 'reject')">驳回</UButton>
           </div>
           <UButton v-else size="xs" variant="link" @click="goToBatch(row.original.batchId as number)">查看批次</UButton>
         </template>
       </UTable>
     </section>
+
+    <UModal
+      v-model:open="cancelDialogVisible"
+      :title="t('production.reversals.cancel_title', { batch: cancelTarget?.batchId, request: cancelTarget?.id })"
+      :description="t('production.reversals.cancel_confirmation')"
+      :dismissible="!cancelLoading"
+    >
+      <template #footer>
+        <UButton color="neutral" variant="outline" :disabled="cancelLoading" @click="cancelDialogVisible = false">
+          {{ t('production.reversals.cancel_back') }}
+        </UButton>
+        <UButton color="warning" :loading="cancelLoading" @click="confirmCancellation">
+          {{ t('production.reversals.cancel') }}
+        </UButton>
+      </template>
+    </UModal>
 
     <!-- ===== 审批弹窗 ===== -->
     <UModal

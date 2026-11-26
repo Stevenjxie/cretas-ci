@@ -48,6 +48,7 @@ import com.cretas.aims.service.yield.PendingInterimFeedService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import com.cretas.aims.service.workflow.FactorySelfApprovalGate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import jakarta.persistence.EntityManager;
@@ -148,9 +149,9 @@ public class ReportReversalServiceImpl implements ReportReversalService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private SalesOrderItemRepository salesOrderItemRepository;
 
-    /** 纪律排查 B1: 工厂级「允许本人审批」。未注入 = 开关关 (四眼照旧)。 */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.cretas.aims.service.workflow.FactorySelfApprovalGate selfApprovalGate;
+    /** 工厂级本人审批开关。未注入时默认关闭。 */
+    @Autowired(required = false)
+    private FactorySelfApprovalGate selfApprovalGate;
 
     /** 缺口 11 第二轮审查 M1: 撤回某次报工时只解除它自己未放行的待检 (分笔账)。未注入 = 不解除 (保守)。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -288,10 +289,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         ProductionBatch batch = batchRepo.findByIdAndFactoryId(batchId, factoryId).orElse(null);
         if (batch == null && currentReports.isEmpty()) {
             // 逐道物化批次随报工软删；重复请求仍从同厂的 DONE 单读回原结果。
-            ReportReversalLog done = reversalLogRepo.findByBatchIdAndReversalScopeAndDeletedAtIsNull(
-                            batchId, ReportReversalLog.ReversalScope.WHOLE_ORDER)
-                    .filter(reversal -> factoryId.equals(reversal.getFactoryId()))
-                    .filter(reversal -> reversal.getStatus() == ReportReversalLog.ReversalStatus.DONE)
+            ReportReversalLog done = latestReversal(factoryId, batchId, List.of(ReportReversalLog.ReversalStatus.DONE))
                     .orElseThrow(() -> new BusinessException(404, ErrorMessages.text("reportReversal.batchMissing",
                             "batch", String.valueOf(batchId))));
             if (processSheetRowRepository != null && done.getPlanId() != null
@@ -324,8 +322,9 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                     "batch", String.valueOf(batchId)));
         }
 
-        Optional<ReportReversalLog> existing = reversalLogRepo.findByBatchIdAndReversalScopeAndDeletedAtIsNull(
-                batchId, ReportReversalLog.ReversalScope.WHOLE_ORDER);
+        Optional<ReportReversalLog> existing = latestReversal(factoryId, batchId, List.of(
+                ReportReversalLog.ReversalStatus.PENDING, ReportReversalLog.ReversalStatus.APPROVED,
+                ReportReversalLog.ReversalStatus.DONE));
         boolean replayingDone = existing.filter(entry -> entry.getStatus() == ReportReversalLog.ReversalStatus.DONE)
                 .isPresent();
 
@@ -346,126 +345,18 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                     batch.getProductionPlanId());
         }
 
-        // G3: 幂等检查
+        // An active application takes precedence over replaying a completed generation.
         if (existing.isPresent()) {
-            ReportReversalLog ex = existing.get();
-            if (ReportReversalLog.ReversalStatus.DONE == ex.getStatus()) {
-                // 🔴 禁止降级 (2026-08-19): 已撤回过 ≠ 这次提交没事干。
-                //
-                // 撤回成功会把当时的报工全部软删, 所以"真正的幂等重发"必然**看不到活报工**。
-                // 反过来: 还看得到活报工, 说明它们是**上次撤回之后新报的** —— 这次提交撤不掉它们
-                // (uq_reversal_batch UNIQUE(batch_id, reversal_scope) 让本批次开不出第二张撤回单),
-                // 而旧实现直接 return ex, 对外就是一句"撤回完成"。
-                //
-                // prod 实测代价 (F006 batch 10761, 2026-08-18; 全库普查该形态命中 1 个批次):
-                //   07:19:24 撤回完成, 软删报工 23830/23831 ✅ (但 reverted_txn_ids=[], 没冲销库存)
-                //   08:07    重报 23832/23833  →  09:03:33 再次提交 → 静默返回旧 DONE
-                //            ⚠️ 这一批随后在 09:04:52 被【人工补账】清掉了(见下), 不是本接口做的
-                //   13:33    重报 23836/23837  →  23:22:21 再次提交 → 静默返回旧 DONE, 一条没冲
-                //   ⇒ 23836/23837 至今 deleted_at IS NULL, 同批次还挂着 75.00 盒半成品。
-                //
-                // 阴性对照(全库): 要求"撤回【之前】建的活报工"→ 0 批次 0 报工
-                //   ⇒ 14 次撤回里该软删的全部正确软删了, 坏的只有"第二次撤回"这一条路。
-                //
-                // ⚠️ 判据必须是"有没有**活**报工", 不能退化成"有没有 DONE 记录" ——
-                //    后者会把正常的幂等重发 (同一请求重复提交) 也一起挡掉。
-                List<ProductionReport> liveReports = reportRepo.findYieldReportsByBatch(factoryId, batchId);
-                if (!liveReports.isEmpty()) {
-                    LocalDateTime revertedAt = ex.getUpdatedAt() != null ? ex.getUpdatedAt() : ex.getCreatedAt();
-                    String when = revertedAt != null
-                            ? revertedAt.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
-                            : ErrorMessages.text("reportReversal.earlierTime");
-                    throw new BusinessException(409, ErrorMessages.text("reportReversal.alreadyReversedWithNewReports",
-                            "batch", String.valueOf(batchId),
-                            "time", when,
-                            "count", String.valueOf(liveReports.size())))
-                            .withCode("REVERSAL_SUPERSEDED")
-                            // 当前只有 WHOLE_ORDER 一种 scope, 没有"单条撤回"这个功能 ——
-                            // ⛔ 不要给一句用户做不到的指引。
-                            .withHint(ErrorMessages.text("reportReversal.alreadyReversedWithNewReportsHint",
-                                    "count", String.valueOf(liveReports.size())))
-                            .withSeverity("BLOCKING")
-                            .withHintTarget(String.valueOf(batchId));
-                }
-                // 🔴 假 DONE (2026-11-03 F006 实测, log 29/30/31): 逐道报工的批次只有 process_sheet_rows、
-                // 没有 production_reports, 旧逻辑当成「无报工 no-op」直接置 DONE, executeReversal 一步没跑
-                // —— 在制品/领用都还在, 下游没撤掉, 上游被「已被下道工序领用」永远拦住。
-                // 这种单从没审批过、没走快速撤回、没冲过一条流水; 批次上又还有已入账的录入行 ⇒ 重新打开等审批,
-                // ⛔ 不走下面的「只软删录入行」(那会把行藏起来而库存一笔没冲)。
-                List<ProcessSheetRow> residualRows = List.of();
-                if (processSheetRowRepository != null) {
-                    // Keep the #2143 order: reversal log, parent plan, batch, then stock.
-                    // Formal reporting holds the plan lock even when no live rows are visible yet.
-                    ex = findReversalLogForUpdate(ex.getId(), factoryId);
-                    if (entityManager != null) {
-                        entityManager.refresh(ex);
-                    }
-                    if (ex.getStatus() != ReportReversalLog.ReversalStatus.DONE) {
-                        return ex;
-                    }
-                    if (reversalConsumptionCleanupService != null) {
-                        reversalConsumptionCleanupService.lockReversalScope(factoryId, batchId, batch.getProductionPlanId());
-                        if (entityManager != null) {
-                            entityManager.refresh(batch);
-                        }
-                    }
-                    if (!Objects.equals(ex.getPlanId(), batch.getProductionPlanId())) {
-                        throw new BusinessException(409, ErrorMessages.text("reportReversal.planMismatch", "batch", batchRef))
-                                .withCode("REVERSAL_SCOPE_INVALID")
-                                .withHint(ErrorMessages.text("reportReversal.planMismatchHint"))
-                                .withSeverity("BLOCKING")
-                                .withHintTarget(batchRef);
-                    }
-                    // Read process rows after the scope lock. A draft can be materialized in place
-                    // while this transaction waits, leaving a previously loaded row stale.
-                    refuseWhileInterimSessionCovers(factoryId, batchId, batch.getProductionPlanId());
-                    residualRows = historicalClerkRows(ex);
-                    if (!reportRepo.findYieldReportsByBatch(factoryId, batchId).isEmpty()) {
-                        throw new BusinessException(409, ErrorMessages.text("reportReversal.newReportsPresent"))
-                                .withCode("REVERSAL_SUPERSEDED")
-                                .withHint(ErrorMessages.text("reportReversal.newReportsPresentHint"));
-                    }
-                    Set<Long> historicalRowIds = residualRows.stream().map(ProcessSheetRow::getId)
-                            .collect(Collectors.toSet());
-                    boolean hasNewMaterialization = rowsOfReversedStep(factoryId, batchId, batch.getProductionPlanId())
-                            .stream()
-                            .filter(row -> !ProcessSheetRow.SUBMISSION_DRAFT.equals(row.getSubmissionStatus())
-                                    && !"DRAFT".equals(row.getRowStatus()))
-                            .anyMatch(row -> !historicalRowIds.contains(row.getId()));
-                    if (hasNewMaterialization) {
-                        throw new BusinessException(409, ErrorMessages.text("reportReversal.superseded",
-                                "batch", batchRef))
-                                .withCode("REVERSAL_SUPERSEDED")
-                                .withHint(ErrorMessages.text("reportReversal.supersededHint"))
-                                .withSeverity("BLOCKING")
-                                .withHintTarget(batchRef);
-                    }
-                } else {
-                    refuseWhileInterimSessionCovers(factoryId, batchId, batch.getProductionPlanId());
-                }
-                if (isNoOpDoneThatNeverExecuted(ex) && !residualRows.isEmpty()) {
-                    validateClerkPoolOutputs(factoryId, residualRows);
-                    ex.setStatus(ReportReversalLog.ReversalStatus.PENDING);
-                    String note = "此前误记为撤回完成 (逐道录入未撤), 已重新提交审批";
-                    ex.setReason(ex.getReason() == null || ex.getReason().isBlank()
-                            ? note : ex.getReason() + " | " + note);
-                    ReportReversalLog reopened = reversalLogRepo.save(ex);
-                    log.warn("[SP2] submitReversal reopened no-op DONE with live process rows: batchId={} logId={}",
-                            batchId, ex.getId());
-                    return reopened;
-                }
-                if (!residualRows.isEmpty()) {
-                    repairHistoricalClerkRows(factoryId, ex, residualRows);
-                }
-                log.info("[SP2] submitReversal idempotent DONE: batchId={} logId={} liveReports=0", batchId, ex.getId());
-                return ex;
-            }
-            if (ReportReversalLog.ReversalStatus.PENDING == ex.getStatus()) {
+            ReportReversalLog previous = existing.get();
+            if (previous.getStatus() != ReportReversalLog.ReversalStatus.DONE) {
                 throw new BusinessException(409, ErrorMessages.text("reportReversal.alreadyPending",
-                        "batch", String.valueOf(batchId),
-                        "request", String.valueOf(ex.getId())))
+                        "batch", batchRef, "request", String.valueOf(previous.getId())))
                         .withCode("ALREADY_PENDING")
                         .withHint(ErrorMessages.text("reportReversal.alreadyPendingHint"));
+            }
+            Optional<ReportReversalLog> replay = replayCompletedReversal(factoryId, batch, batchId, previous);
+            if (replay.isPresent()) {
+                return replay.get();
             }
         }
 
@@ -532,6 +423,77 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         return reversalLogRepo.findById(saved.getId()).orElse(saved);
     }
 
+    private Optional<ReportReversalLog> latestReversal(String factoryId, Long batchId,
+                                                        List<ReportReversalLog.ReversalStatus> statuses) {
+        return reversalLogRepo
+                .findFirstByFactoryIdAndBatchIdAndReversalScopeAndStatusInAndDeletedAtIsNullOrderByIdDesc(
+                        factoryId, batchId, ReportReversalLog.ReversalScope.WHOLE_ORDER, statuses);
+    }
+
+    /**
+     * An empty result means the same carrier now has new materialization and needs a new application.
+     * Old report ledgers remain keyed by their immutable report IDs, and legacy residual rows are
+     * repaired only when no new materialization shares the carrier.
+     */
+    private Optional<ReportReversalLog> replayCompletedReversal(String factoryId, ProductionBatch batch, Long batchId,
+                                                                ReportReversalLog previous) {
+        // Keep the execution lock order: reversal log, parent plan, batch, then stock.
+        ReportReversalLog locked = findReversalLogForUpdate(previous.getId(), factoryId);
+        if (entityManager != null) {
+            entityManager.refresh(locked);
+        }
+        if (locked.getStatus() != ReportReversalLog.ReversalStatus.DONE) {
+            return Optional.of(locked);
+        }
+        if (reversalConsumptionCleanupService != null) {
+            reversalConsumptionCleanupService.lockReversalScope(factoryId, batchId, batch.getProductionPlanId());
+            if (entityManager != null) {
+                entityManager.refresh(batch);
+            }
+        }
+        String batchRef = String.valueOf(batchId);
+        if (!Objects.equals(locked.getPlanId(), batch.getProductionPlanId())) {
+            throw new BusinessException(409, ErrorMessages.text("reportReversal.planMismatch", "batch", batchRef))
+                    .withCode("REVERSAL_SCOPE_INVALID")
+                    .withHint(ErrorMessages.text("reportReversal.planMismatchHint"))
+                    .withSeverity("BLOCKING")
+                    .withHintTarget(batchRef);
+        }
+        refuseWhileInterimSessionCovers(factoryId, batchId, batch.getProductionPlanId());
+
+        List<ProcessSheetRow> residual = processSheetRowRepository == null ? List.of() : historicalClerkRows(locked);
+        Set<Long> historicalRowIds = residual.stream().map(ProcessSheetRow::getId).collect(Collectors.toSet());
+        List<ProcessSheetRow> currentRows = processSheetRowRepository == null ? List.of()
+                : rowsOfReversedStep(factoryId, batchId, batch.getProductionPlanId());
+        boolean hasNewRows = currentRows.stream()
+                .filter(row -> !ProcessSheetRow.SUBMISSION_DRAFT.equals(row.getSubmissionStatus())
+                        && !"DRAFT".equals(row.getRowStatus()))
+                .anyMatch(row -> !historicalRowIds.contains(row.getId()));
+        boolean hasLiveReports = !reportRepo.findYieldReportsByBatch(factoryId, batchId).isEmpty();
+        if (hasNewRows || hasLiveReports) {
+            if (!residual.isEmpty()) {
+                throw new BusinessException(409, ErrorMessages.text("reportReversal.mixedGenerations", "batch", batchRef))
+                        .withCode("REVERSAL_SUPERSEDED")
+                        .withHint(ErrorMessages.text("reportReversal.mixedGenerationsHint"))
+                        .withHintTarget(batchRef);
+            }
+            return Optional.empty();
+        }
+        if (!residual.isEmpty()) {
+            if (isNoOpDoneThatNeverExecuted(locked)) {
+                // Legacy no-op DONE rows did not reverse any stock. Keep the old record
+                // and send the remaining materialization through the normal approval flow.
+                if (!currentRows.containsAll(residual)) {
+                    throw malformedWipTransaction(ErrorMessages.text("reportReversal.archivedExecutionMissing",
+                            "batch", batchRef), "PROCESS_SHEET_OUTPUT_UNPROVEN");
+                }
+                return Optional.empty();
+            }
+            repairHistoricalClerkRows(factoryId, locked, residual);
+        }
+        return Optional.of(locked);
+    }
+
     // ==================== 执行撤回 (单一 @Transactional 原子) ====================
 
     @Override
@@ -548,6 +510,13 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         if (ReportReversalLog.ReversalStatus.DONE == log_.getStatus()) {
             log.warn("[SP2] executeReversal already DONE logId={}, skip", logId);
             return;
+        }
+
+        if (ReportReversalLog.ReversalStatus.CANCELLED == log_.getStatus()) {
+            throw new BusinessException(409, ErrorMessages.text("reportReversal.executionCancelled",
+                    "request", String.valueOf(logId)))
+                    .withCode("INVALID_STATUS")
+                    .withHint(ErrorMessages.text("reportReversal.executionCancelledHint"));
         }
 
         // A plan-scoped reversal must have every settlement dependency wired before
@@ -2264,6 +2233,15 @@ public class ReportReversalServiceImpl implements ReportReversalService {
             throw new BusinessException(403, ErrorMessages.text("reportReversal.requestForbidden"))
                     .withHint(ErrorMessages.text("reportReversal.requestForbiddenHint"));
         }
+        FactorySelfApprovalGate.Decision selfDecision = FactorySelfApprovalGate.decide(
+                selfApprovalGate, factoryId, log_.getSubmittedBy() != null && log_.getSubmittedBy().equals(approvedBy),
+                selfApprovalReason);
+        if (selfDecision.forbidden()) {
+            throw new BusinessException(403, ErrorMessages.text("reportReversal.selfApprovalForbidden"))
+                    .withCode("SELF_APPROVAL_FORBIDDEN")
+                    .withHint(ErrorMessages.text("reportReversal.selfApprovalForbiddenHint"))
+                    .withHintTarget("审批人");
+        }
         // 兼容旧版本在无外层事务时留下的 APPROVED 半执行记录。再次审批只恢复执行，
         // 不改原审批人/审批时间；executeReversal 本身按 DONE 幂等，并在本事务内原子收尾。
         if (ReportReversalLog.ReversalStatus.APPROVED == log_.getStatus()) {
@@ -2277,20 +2255,6 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                     "status", String.valueOf(log_.getStatus()),
                     "request", String.valueOf(logId)))
                     .withCode("INVALID_STATUS");
-        }
-        // W6 #27: 4 眼原则 — 审批人不能与提交人相同 (防自批漏洞)。
-        // 撤回是高风险写操作 (软删报工 + 回滚库存均价), 提交人自己批准 = 无监督。
-        // 参考 ArApServiceImpl 4-eyes 范式 (审批人 ≠ 提交人)。
-        // 纪律排查 B1 (Owner 2026-11-10): 工厂开了「允许本人审批」时提交人可自批, 必须写原因并留痕。
-        com.cretas.aims.service.workflow.FactorySelfApprovalGate.Decision selfDecision =
-                com.cretas.aims.service.workflow.FactorySelfApprovalGate.decide(selfApprovalGate, factoryId,
-                        log_.getSubmittedBy() != null && log_.getSubmittedBy().equals(approvedBy),
-                        selfApprovalReason);
-        if (selfDecision.forbidden()) {
-            throw new BusinessException(403, ErrorMessages.text("reportReversal.selfApprovalForbidden"))
-                    .withCode("SELF_APPROVAL_FORBIDDEN")
-                    .withHint(ErrorMessages.text("reportReversal.selfApprovalForbiddenHint"))
-                    .withHintTarget("审批人");
         }
         if (selfDecision.selfApproved()) {
             log_.setSelfApproved(true);
@@ -2352,6 +2316,27 @@ public class ReportReversalServiceImpl implements ReportReversalService {
     }
 
     @Override
+    @Transactional
+    public void cancelReversal(String factoryId, Long logId, Long cancelledBy) {
+        ReportReversalLog request = findReversalLogForUpdate(logId, factoryId);
+        if (cancelledBy == null || !Objects.equals(request.getSubmittedBy(), cancelledBy)) {
+            throw new BusinessException(403, ErrorMessages.text("reportReversal.cancelNotSubmitter"))
+                    .withCode("REVERSAL_CANCEL_NOT_SUBMITTER")
+                    .withHint(ErrorMessages.text("reportReversal.cancelNotSubmitterHint"));
+        }
+        if (request.getStatus() != ReportReversalLog.ReversalStatus.PENDING) {
+            throw new BusinessException(409, ErrorMessages.text("reportReversal.cancelInvalidStatus",
+                    "request", String.valueOf(logId)))
+                    .withCode("REVERSAL_CANCEL_INVALID_STATUS")
+                    .withHint(ErrorMessages.text("reportReversal.cancelInvalidStatusHint"));
+        }
+        request.setStatus(ReportReversalLog.ReversalStatus.CANCELLED);
+        request.setCancelledBy(cancelledBy);
+        request.setCancelledAt(LocalDateTime.now());
+        reversalLogRepo.save(request);
+    }
+
+    @Override
     public List<ReportReversalLog> listReversals(String factoryId, String status) {
         List<ReportReversalLog> logs;
         if (status == null || status.isBlank()) {
@@ -2396,7 +2381,7 @@ public class ReportReversalServiceImpl implements ReportReversalService {
 
     // ==================== 私有辅助 ====================
 
-    /** Approval/rejection/execution all enter through the same pessimistic row lock. */
+    /** Approval/rejection/cancellation/execution all enter through the same pessimistic row lock. */
     private ReportReversalLog findReversalLogForUpdate(Long logId, String factoryId) {
         return reversalLogRepo.findByIdAndFactoryIdForUpdate(logId, factoryId)
                 .orElseThrow(() -> new BusinessException(404, ErrorMessages.text("reportReversal.requestMissing",

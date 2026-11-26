@@ -75,14 +75,14 @@ public class ReportReversalController {
     /**
      * 列出工厂的撤回申请记录，可按状态过滤。
      *
-     * @param status 可选: PENDING / APPROVED / DONE / REJECTED
+     * @param status 可选: PENDING / APPROVED / DONE / REJECTED / CANCELLED
      */
     @RequirePermission({"production:read_write"})
     @GetMapping("/reversals")
     @Operation(summary = "撤回申请列表", description = "查询工厂的报工撤回申请 (SP2)")
     public ApiResponse<List<ReportReversalLog>> listReversals(
             @PathVariable @Parameter(description = "工厂ID") String factoryId,
-            @RequestParam(required = false) @Parameter(description = "状态过滤: PENDING/APPROVED/DONE/REJECTED") String status) {
+            @RequestParam(required = false) @Parameter(description = "状态过滤: PENDING/APPROVED/DONE/REJECTED/CANCELLED") String status) {
         List<ReportReversalLog> result = reversalService.listReversals(factoryId, status);
         return ApiResponse.success(result);
     }
@@ -100,10 +100,21 @@ public class ReportReversalController {
             @RequestBody(required = false) Map<String, String> body,
             HttpServletRequest request) {
         Long userId = (Long) request.getAttribute("userId");
-        // 本人审批原因 (纪律排查 B1): 只在审批人就是提交人、且工厂开了「允许本人审批」时用到
+        // 本人审批原因仅在审批人是提交人且工厂允许本人审批时使用。
         String selfApprovalReason = body == null ? null : body.get("selfApprovalReason");
         log.info("SP2 批准撤回: logId={}, approvedBy={}, factoryId={}", logId, userId, factoryId);
         reversalService.approveReversal(factoryId, logId, userId, selfApprovalReason);
+        return ApiResponse.success(null);
+    }
+
+    @RequirePermission({"production:read_write"})
+    @PutMapping("/reversals/{logId}/cancel")
+    @Operation(summary = "撤销本人待审撤回申请")
+    public ApiResponse<Void> cancelReversal(
+            @PathVariable String factoryId,
+            @PathVariable Long logId,
+            HttpServletRequest request) {
+        reversalService.cancelReversal(factoryId, logId, (Long) request.getAttribute("userId"));
         return ApiResponse.success(null);
     }
 

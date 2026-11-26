@@ -11,6 +11,8 @@ import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabas
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -77,6 +79,9 @@ class ReportReversalLogRepositoryPostgresConcurrencyIT {
                 + "ON report_reversal_logs (factory_id, status)");
         // 本人审批留痕列 (V20261110_47): 原样执行真迁移里的 ALTER, 不在这里再抄一份列定义
         SelfApprovalMigrationFixture.applyTo(jdbcTemplate, "report_reversal_logs");
+        new ResourceDatabasePopulator(new ClassPathResource(
+                ReportReversalMaterializationPostgresContractTest.APPLICATION_HISTORY_MIGRATION))
+                .execute(java.util.Objects.requireNonNull(jdbcTemplate.getDataSource()));
         Integer traceColumns = jdbcTemplate.queryForObject(
                 "SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() "
                         + "AND table_name = 'report_reversal_logs' "

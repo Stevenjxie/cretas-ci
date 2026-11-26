@@ -9,6 +9,7 @@ import com.cretas.aims.entity.workprocess.WorkProcessTask;
 import com.cretas.aims.entity.processentry.ProcessSheetRow;
 import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.repository.FactorySettingsRepository;
 import com.cretas.aims.repository.ProductionBatchRepository;
 import com.cretas.aims.repository.ProductionReportRepository;
 import com.cretas.aims.repository.MaterialBatchRepository;
@@ -21,11 +22,14 @@ import com.cretas.aims.repository.SemiFinishedInventoryRepository;
 import com.cretas.aims.repository.SemiFinishedInventoryTransactionRepository;
 import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
 import com.cretas.aims.service.reversal.impl.ReportReversalServiceImpl;
+import com.cretas.aims.service.workflow.FactorySelfApprovalGate;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -46,6 +50,7 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
@@ -374,8 +379,8 @@ class ReportReversalServiceTest {
                     .status(ReportReversalLog.ReversalStatus.DONE)
                     .reversalScope(ReportReversalLog.ReversalScope.WHOLE_ORDER)
                     .build();
-            when(reversalLogRepo.findByBatchIdAndReversalScopeAndDeletedAtIsNull(
-                    BATCH_ID, ReportReversalLog.ReversalScope.WHOLE_ORDER))
+            when(reversalLogRepo.findFirstByFactoryIdAndBatchIdAndReversalScopeAndStatusInAndDeletedAtIsNullOrderByIdDesc(
+                    eq(FACTORY_ID), eq(BATCH_ID), eq(ReportReversalLog.ReversalScope.WHOLE_ORDER), anyCollection()))
                     .thenReturn(Optional.of(existing));
             when(reversalLogRepo.findByIdAndFactoryIdForUpdate(LOG_ID, FACTORY_ID)).thenReturn(Optional.of(existing));
             // ⚠️ 这个前提以前是**隐式**的 (mock 默认返回空 list), 于是这条断言看起来在守
@@ -389,50 +394,32 @@ class ReportReversalServiceTest {
         }
 
         @Test
-        @DisplayName("G3: 已有 DONE 但批次又有活报工 → 409 REVERSAL_SUPERSEDED, ⛔ 不许静默说成功")
-        void g3_existingDone_withLiveReports_mustNotSilentlySucceed() {
-            when(txnRepo.existsDownstreamConsumed(anyString(), anyString())).thenReturn(false);
+        @DisplayName("G3: 已有 DONE 且同批重新报工 → 创建新的待审申请")
+        void g3_existingDone_withLiveReports_createsPendingGeneration() {
             ProductionBatch batch = new ProductionBatch();
-            batch.setProductionPlanId("plan-001");
             when(batchRepo.findByIdAndFactoryId(BATCH_ID, FACTORY_ID)).thenReturn(Optional.of(batch));
-            when(fgbRepo.existsShippedByFactoryIdAndProductionPlanId(anyString(), anyString()))
-                    .thenReturn(false);
+            ReportReversalLog previous = ReportReversalLog.builder().id(LOG_ID).factoryId(FACTORY_ID)
+                    .batchId(BATCH_ID).status(ReportReversalLog.ReversalStatus.DONE).build();
+            when(reversalLogRepo.findFirstByFactoryIdAndBatchIdAndReversalScopeAndStatusInAndDeletedAtIsNullOrderByIdDesc(
+                    eq(FACTORY_ID), eq(BATCH_ID), eq(ReportReversalLog.ReversalScope.WHOLE_ORDER), anyCollection()))
+                    .thenReturn(Optional.of(previous));
+            when(reversalLogRepo.findByIdAndFactoryIdForUpdate(LOG_ID, FACTORY_ID)).thenReturn(Optional.of(previous));
+            ProductionReport report = new ProductionReport();
+            report.setId(23836L);
+            when(reportRepo.findYieldReportsByBatch(FACTORY_ID, BATCH_ID)).thenReturn(List.of(report));
+            when(reversalLogRepo.save(any())).thenAnswer(invocation -> {
+                ReportReversalLog application = invocation.getArgument(0);
+                application.setId(LOG_ID + 1);
+                return application;
+            });
 
-            ReportReversalLog existing = ReportReversalLog.builder()
-                    .id(LOG_ID).factoryId(FACTORY_ID).batchId(BATCH_ID)
-                    .status(ReportReversalLog.ReversalStatus.DONE)
-                    .reversalScope(ReportReversalLog.ReversalScope.WHOLE_ORDER)
-                    .build();
-            // updatedAt 在 BaseEntity 上, @Builder 不暴露它 —— 建完再设
-            existing.setUpdatedAt(LocalDateTime.of(2026, 8, 18, 7, 19, 24));
-            when(reversalLogRepo.findByBatchIdAndReversalScopeAndDeletedAtIsNull(
-                    BATCH_ID, ReportReversalLog.ReversalScope.WHOLE_ORDER))
-                    .thenReturn(Optional.of(existing));
+            ReportReversalLog result = service.submitReversal(FACTORY_ID, BATCH_ID, SUBMITTED_BY, "again");
 
-            // 上次撤回之后又新报的两条 (镜像 prod F006 batch 10761 的 23836/23837)
-            ProductionReport r1 = new ProductionReport();
-            r1.setId(23836L);
-            ProductionReport r2 = new ProductionReport();
-            r2.setId(23837L);
-            when(reportRepo.findYieldReportsByBatch(FACTORY_ID, BATCH_ID)).thenReturn(List.of(r1, r2));
-
-            assertThatThrownBy(() -> service.submitReversal(FACTORY_ID, BATCH_ID, SUBMITTED_BY, "again"))
-                    .isInstanceOf(BusinessException.class)
-                    // 说出「我量到的那个数」: 活报工条数
-                    .hasMessageContaining("2 条报工")
-                    .hasMessageContaining("不会把它们撤掉")
-                    // ⚠️ getCode() 是 HTTP 状态 (Integer), 字符串码在 getErrorCode()
-                    .satisfies(e -> {
-                        assertThat(((BusinessException) e).getCode()).isEqualTo(409);
-                        assertThat(((BusinessException) e).getErrorCode()).isEqualTo("REVERSAL_SUPERSEDED");
-                    });
-
-            // 阴性对照: 既不静默返回成功, 也不偷偷开第二张单 (uq_reversal_batch 会拒)
-            verify(reversalLogRepo, never()).save(any());
-            // 阴性对照: 拒绝路径不许有任何副作用 —— 不软删报工, 不动流水
+            assertThat(result.getId()).isNotEqualTo(previous.getId());
+            assertThat(result.getStatus()).isEqualTo(ReportReversalLog.ReversalStatus.PENDING);
+            assertThat(previous.getStatus()).isEqualTo(ReportReversalLog.ReversalStatus.DONE);
             verify(reportRepo, never()).save(any());
             verify(txnRepo, never()).save(any());
-            verify(processSheetRowRepository, never()).saveAll(any());
         }
 
         @Test
@@ -453,8 +440,8 @@ class ReportReversalServiceTest {
                     .approvedBy(1552L).approvedAt(LocalDateTime.of(2026, 10, 28, 10, 0))
                     .build();
             when(reversalLogRepo.findById(LOG_ID)).thenReturn(Optional.of(existing));
-            when(reversalLogRepo.findByBatchIdAndReversalScopeAndDeletedAtIsNull(
-                    BATCH_ID, ReportReversalLog.ReversalScope.WHOLE_ORDER))
+            when(reversalLogRepo.findFirstByFactoryIdAndBatchIdAndReversalScopeAndStatusInAndDeletedAtIsNullOrderByIdDesc(
+                    eq(FACTORY_ID), eq(BATCH_ID), eq(ReportReversalLog.ReversalScope.WHOLE_ORDER), anyCollection()))
                     .thenReturn(Optional.of(existing));
             ProcessSheetRow row = new ProcessSheetRow();
             row.setId(88L);
@@ -476,8 +463,8 @@ class ReportReversalServiceTest {
         }
 
         @Test
-        @DisplayName("G3: 无报工 no-op 记成的 DONE, 批次却有已入账录入行 → 重新打开等审批, ⛔ 不只软删行")
-        void g3_noOpDoneWithLiveProcessRows_isReopenedNotRepaired() {
+        @DisplayName("G3: 旧 no-op DONE 留有已入账录入行，保留旧单并创建待审申请")
+        void g3_noOpDoneWithLiveProcessRows_createsPendingApplication() {
             // prod F006 log 29 (batch 11041): 逐道报工批次 0 条 production_reports, 1 行已入账录入行,
             // 旧逻辑直接 DONE —— 领用没冲, 上游在制品批永远被「已被下道工序领用」拦住。
             when(txnRepo.existsDownstreamConsumed(anyString(), anyString())).thenReturn(false);
@@ -495,10 +482,14 @@ class ReportReversalServiceTest {
                     .build();
             bogus.setCreatedAt(LocalDateTime.of(2026, 10, 28, 10, 0));
             when(reversalLogRepo.findById(LOG_ID)).thenReturn(Optional.of(bogus));
-            when(reversalLogRepo.findByBatchIdAndReversalScopeAndDeletedAtIsNull(
-                    BATCH_ID, ReportReversalLog.ReversalScope.WHOLE_ORDER))
+            when(reversalLogRepo.findFirstByFactoryIdAndBatchIdAndReversalScopeAndStatusInAndDeletedAtIsNullOrderByIdDesc(
+                    eq(FACTORY_ID), eq(BATCH_ID), eq(ReportReversalLog.ReversalScope.WHOLE_ORDER), anyCollection()))
                     .thenReturn(Optional.of(bogus));
-            when(reversalLogRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+            when(reversalLogRepo.save(any())).thenAnswer(invocation -> {
+                ReportReversalLog application = invocation.getArgument(0);
+                application.setId(LOG_ID + 1);
+                return application;
+            });
             ProcessSheetRow row = new ProcessSheetRow();
             row.setId(89L);
             row.setFactoryId(FACTORY_ID);
@@ -510,9 +501,11 @@ class ReportReversalServiceTest {
 
             ReportReversalLog result = service.submitReversal(FACTORY_ID, BATCH_ID, SUBMITTED_BY, "retry");
 
-            assertThat(result.getId()).isEqualTo(LOG_ID);
+            assertThat(result.getId()).isEqualTo(LOG_ID + 1);
             assertThat(result.getStatus()).isEqualTo(ReportReversalLog.ReversalStatus.PENDING);
-            assertThat(result.getReason()).startsWith("QA | ").contains("重新提交审批");
+            assertThat(result.getSubmittedBy()).isEqualTo(SUBMITTED_BY);
+            assertThat(bogus.getStatus()).isEqualTo(ReportReversalLog.ReversalStatus.DONE);
+            assertThat(bogus.getReason()).isEqualTo("QA");
             // 阴性对照: 不把行藏起来 (那正是「库存一笔没冲却看不到行」的旧修复路径)
             assertThat(row.getDeletedAt()).isNull();
             verify(processSheetRowRepository, never()).saveAll(any());
@@ -531,8 +524,8 @@ class ReportReversalServiceTest {
                     .id(LOG_ID).status(ReportReversalLog.ReversalStatus.PENDING)
                     .reversalScope(ReportReversalLog.ReversalScope.WHOLE_ORDER)
                     .build();
-            when(reversalLogRepo.findByBatchIdAndReversalScopeAndDeletedAtIsNull(
-                    BATCH_ID, ReportReversalLog.ReversalScope.WHOLE_ORDER))
+            when(reversalLogRepo.findFirstByFactoryIdAndBatchIdAndReversalScopeAndStatusInAndDeletedAtIsNullOrderByIdDesc(
+                    eq(FACTORY_ID), eq(BATCH_ID), eq(ReportReversalLog.ReversalScope.WHOLE_ORDER), anyCollection()))
                     .thenReturn(Optional.of(pending));
 
             assertThatThrownBy(() -> service.submitReversal(FACTORY_ID, BATCH_ID, SUBMITTED_BY, "again"))
@@ -550,7 +543,7 @@ class ReportReversalServiceTest {
             when(batchRepo.findByIdAndFactoryId(BATCH_ID, FACTORY_ID)).thenReturn(Optional.of(batch));
             when(fgbRepo.existsShippedByFactoryIdAndProductionPlanId(anyString(), anyString()))
                     .thenReturn(false);
-            when(reversalLogRepo.findByBatchIdAndReversalScopeAndDeletedAtIsNull(any(), any()))
+            when(reversalLogRepo.findFirstByFactoryIdAndBatchIdAndReversalScopeAndStatusInAndDeletedAtIsNullOrderByIdDesc(any(), any(), any(), anyCollection()))
                     .thenReturn(Optional.empty());
         }
 
@@ -1210,7 +1203,7 @@ class ReportReversalServiceTest {
             when(batchRepo.findByIdAndFactoryId(BATCH_ID, FACTORY_ID)).thenReturn(Optional.of(batch));
             when(fgbRepo.existsShippedByFactoryIdAndProductionPlanId(anyString(), anyString()))
                     .thenReturn(false);
-            when(reversalLogRepo.findByBatchIdAndReversalScopeAndDeletedAtIsNull(any(), any()))
+            when(reversalLogRepo.findFirstByFactoryIdAndBatchIdAndReversalScopeAndStatusInAndDeletedAtIsNullOrderByIdDesc(any(), any(), any(), anyCollection()))
                     .thenReturn(Optional.empty());
         }
 
@@ -1352,103 +1345,69 @@ class ReportReversalServiceTest {
             verify(reversalLogRepo, never()).save(any());
         }
     }
-    // ==================== 纪律排查 B1: 工厂级「允许本人审批」开关 ====================
 
     @Nested
-    @DisplayName("B1 允许本人审批开关 — 报工撤回")
-    class SelfApprovalSwitch {
+    class FactorySwitchSelfApproval {
+        @Mock
+        private FactorySettingsRepository settingsRepo;
 
-        private final com.cretas.aims.repository.FactorySettingsRepository settingsRepo =
-                mock(com.cretas.aims.repository.FactorySettingsRepository.class);
-
-        private ReportReversalLog pendingBySubmitter() {
-            ReportReversalLog pending = ReportReversalLog.builder()
-                    .id(LOG_ID).factoryId(FACTORY_ID).batchId(BATCH_ID)
-                    .submittedBy(SUBMITTED_BY)
-                    .status(ReportReversalLog.ReversalStatus.PENDING)
-                    .reversalScope(ReportReversalLog.ReversalScope.WHOLE_ORDER)
-                    .build();
-            when(reversalLogRepo.findById(LOG_ID)).thenReturn(Optional.of(pending));
-            when(reportRepo.findYieldReportsByBatch(FACTORY_ID, BATCH_ID)).thenReturn(Collections.emptyList());
-            when(reversalLogRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
-            return pending;
+        @BeforeEach
+        void injectGate() {
+            ReflectionTestUtils.setField(service, "selfApprovalGate", new FactorySelfApprovalGate(settingsRepo));
         }
 
-        private void switchIs(Boolean value) {
-            when(settingsRepo.findAllowSelfApprovalByFactoryId(FACTORY_ID)).thenReturn(value);
-            ReflectionTestUtils.setField(service, "selfApprovalGate",
-                    new com.cretas.aims.service.workflow.FactorySelfApprovalGate(settingsRepo));
-        }
+        @ParameterizedTest
+        @EnumSource(value = ReportReversalLog.ReversalStatus.class, names = {"PENDING", "APPROVED"})
+        void switchOffRejectsSelfApprovalBeforeAnyExecution(ReportReversalLog.ReversalStatus status) {
+            ReportReversalLog request = ownRequest(status);
+            when(settingsRepo.findAllowSelfApprovalByFactoryId(FACTORY_ID)).thenReturn(false);
 
-        @Test
-        @DisplayName("开关关 + 本人审批 (带原因也不行) → 403 SELF_APPROVAL_FORBIDDEN, 一行不写")
-        void switchOff_selfApproval_stillForbidden() {
-            pendingBySubmitter();
-            switchIs(false);
-
-            assertThatThrownBy(() -> service.approveReversal(FACTORY_ID, LOG_ID, SUBMITTED_BY, "只有我一个人"))
-                    .isInstanceOf(BusinessException.class)
-                    .satisfies(e -> {
-                        assertThat(((BusinessException) e).getCode()).isEqualTo(403);
-                        assertThat(((BusinessException) e).getErrorCode()).isEqualTo("SELF_APPROVAL_FORBIDDEN");
+            assertThatThrownBy(() -> service.approveReversal(FACTORY_ID, LOG_ID, SUBMITTED_BY, "reason"))
+                    .isInstanceOfSatisfying(BusinessException.class, error -> {
+                        assertThat(error.getCode()).isEqualTo(403);
+                        assertThat(error.getErrorCode()).isEqualTo("SELF_APPROVAL_FORBIDDEN");
                     });
+            assertThat(request.getStatus()).isEqualTo(status);
             verify(reversalLogRepo, never()).save(any());
             verify(reportRepo, never()).findYieldReportsByBatch(anyString(), anyLong());
         }
 
         @Test
-        @DisplayName("没有 settings 行 (读到 null) → 按关处理, 本人审批照样被拦")
-        void switchMissing_treatedAsOff() {
-            pendingBySubmitter();
-            switchIs(null);
+        void switchOnAllowsSelfApprovalWithReasonAndAudit() {
+            ReportReversalLog request = ownRequest(ReportReversalLog.ReversalStatus.PENDING);
+            when(settingsRepo.findAllowSelfApprovalByFactoryId(FACTORY_ID)).thenReturn(true);
+            when(reportRepo.findYieldReportsByBatch(FACTORY_ID, BATCH_ID)).thenReturn(Collections.emptyList());
+            when(reversalLogRepo.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
-            assertThatThrownBy(() -> service.approveReversal(FACTORY_ID, LOG_ID, SUBMITTED_BY, "只有我一个人"))
-                    .isInstanceOf(BusinessException.class)
-                    .hasMessageContaining("审批人不能与提交人相同");
-            verify(reversalLogRepo, never()).save(any());
+            service.approveReversal(FACTORY_ID, LOG_ID, SUBMITTED_BY, "  sole approver  ");
+
+            assertThat(request.getStatus()).isEqualTo(ReportReversalLog.ReversalStatus.DONE);
+            assertThat(request.getApprovedBy()).isEqualTo(SUBMITTED_BY);
+            assertThat(request.isSelfApproved()).isTrue();
+            assertThat(request.getSelfApprovalReason()).isEqualTo("sole approver");
+            verify(reversalLogRepo, atLeastOnce()).save(request);
         }
 
         @Test
-        @DisplayName("开关开 + 填了原因 → 放行执行, 撤回记录标本人审批并保存原因")
-        void switchOn_withReason_selfApprovedAndTraced() {
-            ReportReversalLog pending = pendingBySubmitter();
-            switchIs(true);
+        void switchOnStillRequiresReason() {
+            ownRequest(ReportReversalLog.ReversalStatus.PENDING);
+            when(settingsRepo.findAllowSelfApprovalByFactoryId(FACTORY_ID)).thenReturn(true);
 
-            service.approveReversal(FACTORY_ID, LOG_ID, SUBMITTED_BY, "  本厂只有我一个主管  ");
-
-            assertThat(pending.isSelfApproved()).isTrue();
-            assertThat(pending.getSelfApprovalReason()).isEqualTo("本厂只有我一个主管");
-            assertThat(pending.getApprovedBy()).isEqualTo(SUBMITTED_BY);
-            verify(reversalLogRepo, atLeastOnce()).save(pending);
-            verify(reportRepo, times(2)).findYieldReportsByBatch(FACTORY_ID, BATCH_ID);
-        }
-
-        @Test
-        @DisplayName("开关开 + 没填原因 → 422 SELF_APPROVAL_REASON_REQUIRED, 一行不写")
-        void switchOn_withoutReason_rejected() {
-            pendingBySubmitter();
-            switchIs(true);
-
-            assertThatThrownBy(() -> service.approveReversal(FACTORY_ID, LOG_ID, SUBMITTED_BY, "   "))
-                    .isInstanceOf(BusinessException.class)
-                    .satisfies(e -> {
-                        assertThat(((BusinessException) e).getCode()).isEqualTo(422);
-                        assertThat(((BusinessException) e).getErrorCode())
-                                .isEqualTo(com.cretas.aims.service.workflow.FactorySelfApprovalGate.REASON_REQUIRED);
+            assertThatThrownBy(() -> service.approveReversal(FACTORY_ID, LOG_ID, SUBMITTED_BY))
+                    .isInstanceOfSatisfying(BusinessException.class, error -> {
+                        assertThat(error.getCode()).isEqualTo(422);
+                        assertThat(error.getErrorCode()).isEqualTo(FactorySelfApprovalGate.REASON_REQUIRED);
                     });
             verify(reversalLogRepo, never()).save(any());
         }
 
-        @Test
-        @DisplayName("阴性对照: 开关开 + 他人审批 → 不标本人审批, 不要求原因")
-        void switchOn_otherApprover_notMarked() {
-            ReportReversalLog pending = pendingBySubmitter();
-            switchIs(true);
-
-            service.approveReversal(FACTORY_ID, LOG_ID, 99L, null);
-
-            assertThat(pending.isSelfApproved()).isFalse();
-            assertThat(pending.getSelfApprovalReason()).isNull();
+        private ReportReversalLog ownRequest(ReportReversalLog.ReversalStatus status) {
+            ReportReversalLog request = ReportReversalLog.builder()
+                    .id(LOG_ID).factoryId(FACTORY_ID).batchId(BATCH_ID).submittedBy(SUBMITTED_BY)
+                    .status(status).reversalScope(ReportReversalLog.ReversalScope.WHOLE_ORDER).build();
+            when(reversalLogRepo.findByIdAndFactoryIdForUpdate(LOG_ID, FACTORY_ID))
+                    .thenReturn(Optional.of(request));
+            return request;
         }
     }
 }

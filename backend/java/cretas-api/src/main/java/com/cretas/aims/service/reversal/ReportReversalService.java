@@ -53,12 +53,14 @@ public interface ReportReversalService {
     void approveReversal(String factoryId, Long logId, Long approvedBy);
 
     /**
-     * 同上, 带本人审批原因: 审批人就是提交人时, 只有工厂开了「允许本人审批」且原因非空才放行,
-     * 撤回记录上标 {@code selfApproved} 并保存原因 (纪律排查 B1)。
+     * 同上，带本人审批原因。工厂开启「允许本人审批」且原因有效时，提交人可以审批并留痕。
      */
     default void approveReversal(String factoryId, Long logId, Long approvedBy, String selfApprovalReason) {
         approveReversal(factoryId, logId, approvedBy);
     }
+
+    /** 提交人撤销自己的待审申请。 */
+    void cancelReversal(String factoryId, Long logId, Long cancelledBy);
 
     /**
      * 审批拒绝。仅 PENDING 状态可拒绝。

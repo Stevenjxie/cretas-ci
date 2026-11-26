@@ -28,6 +28,7 @@ import org.mockito.quality.Strictness;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -110,11 +111,11 @@ class ReversalConsumptionCleanupServiceContractTest {
         done.setCreatedAt(CUTOFF);
         done.setApprovedAt(CUTOFF);
         done.setUpdatedAt(CUTOFF);
-        when(reversalLogRepository.findByBatchIdAndReversalScopeAndDeletedAtIsNull(
-                eq(7L), eq(ReportReversalLog.ReversalScope.WHOLE_ORDER)))
+        when(reversalLogRepository.findFirstByFactoryIdAndBatchIdAndReversalScopeAndStatusInAndDeletedAtIsNullOrderByIdDesc(
+                eq(FACTORY), eq(7L), eq(ReportReversalLog.ReversalScope.WHOLE_ORDER), anyCollection()))
                 .thenReturn(Optional.of(done));
-        when(reversalLogRepository.findByBatchIdAndReversalScopeAndDeletedAtIsNull(
-                eq(8L), eq(ReportReversalLog.ReversalScope.WHOLE_ORDER)))
+        when(reversalLogRepository.findFirstByFactoryIdAndBatchIdAndReversalScopeAndStatusInAndDeletedAtIsNullOrderByIdDesc(
+                eq(FACTORY), eq(8L), eq(ReportReversalLog.ReversalScope.WHOLE_ORDER), anyCollection()))
                 .thenReturn(Optional.empty());
         when(consumptionRepository.findByProductionBatchIdAndFactoryId(7L, FACTORY))
                 .thenReturn(new ArrayList<>(List.of(old, later)));
@@ -137,8 +138,8 @@ class ReversalConsumptionCleanupServiceContractTest {
         when(batchRepository.findByIdAndFactoryIdForUpdate(7L, FACTORY))
                 .thenReturn(Optional.of(batch));
         ReportReversalLog pending = log(7L, FACTORY, PLAN, ReportReversalLog.ReversalStatus.PENDING);
-        when(reversalLogRepository.findByBatchIdAndReversalScopeAndDeletedAtIsNull(
-                eq(7L), eq(ReportReversalLog.ReversalScope.WHOLE_ORDER)))
+        when(reversalLogRepository.findFirstByFactoryIdAndBatchIdAndReversalScopeAndStatusInAndDeletedAtIsNullOrderByIdDesc(
+                eq(FACTORY), eq(7L), eq(ReportReversalLog.ReversalScope.WHOLE_ORDER), anyCollection()))
                 .thenReturn(Optional.of(pending));
 
         assertThat(service.cleanupHistoricalDoneReversals(FACTORY, PLAN, CLEANED_AT)).isZero();
@@ -153,8 +154,8 @@ class ReversalConsumptionCleanupServiceContractTest {
         ReportReversalLog done = log(7L, FACTORY, PLAN, ReportReversalLog.ReversalStatus.DONE);
         done.setCreatedAt(CUTOFF);
         done.setUpdatedAt(CUTOFF);
-        when(reversalLogRepository.findByBatchIdAndReversalScopeAndDeletedAtIsNull(
-                eq(7L), eq(ReportReversalLog.ReversalScope.WHOLE_ORDER))).thenReturn(Optional.of(done));
+        when(reversalLogRepository.findFirstByFactoryIdAndBatchIdAndReversalScopeAndStatusInAndDeletedAtIsNullOrderByIdDesc(
+                eq(FACTORY), eq(7L), eq(ReportReversalLog.ReversalScope.WHOLE_ORDER), anyCollection())).thenReturn(Optional.of(done));
         MaterialConsumption missingCreated = row(9, FACTORY, 7L, PLAN, null);
         missingCreated.setCreatedAt(null);
         when(consumptionRepository.findByProductionBatchIdAndFactoryId(7L, FACTORY))
@@ -179,8 +180,8 @@ class ReversalConsumptionCleanupServiceContractTest {
         done.setCreatedAt(CUTOFF);
         done.setApprovedAt(CUTOFF);
         done.setUpdatedAt(CUTOFF.plusHours(1));
-        when(reversalLogRepository.findByBatchIdAndReversalScopeAndDeletedAtIsNull(
-                eq(7L), eq(ReportReversalLog.ReversalScope.WHOLE_ORDER))).thenReturn(Optional.of(done));
+        when(reversalLogRepository.findFirstByFactoryIdAndBatchIdAndReversalScopeAndStatusInAndDeletedAtIsNullOrderByIdDesc(
+                eq(FACTORY), eq(7L), eq(ReportReversalLog.ReversalScope.WHOLE_ORDER), anyCollection())).thenReturn(Optional.of(done));
         MaterialConsumption original = row(11, FACTORY, 7L, PLAN, null);
         original.setSourceType("RAW_MATERIAL");
         original.setCreatedAt(CUTOFF);

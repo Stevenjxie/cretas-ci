@@ -1,4 +1,11 @@
 {
+  "production.reversals.cancel": "Cancel request",
+  "production.reversals.cancelled": "Request cancelled",
+  "production.reversals.cancelled_at": "Cancelled at",
+  "production.reversals.cancel_title": "Cancel request #{request} for batch #{batch}?",
+  "production.reversals.cancel_confirmation": "This closes the approval request. Production reporting records and inventory remain unchanged.",
+  "production.reversals.cancel_back": "Go back",
+  "production.reversals.cancel_error": "Could not cancel the request. Refresh the list and try again.",
   "production.workflow_apply.substitute_cycle_repair": "Edit substitutes",
   "production.workflow_apply.substitute_cycle_open_failed": "Could not open the matching substitute editor. Run the preflight check again.",
   "production.analysis_tabs.bom-achievement": "BOM usage comparison",

@@ -20,13 +20,11 @@ import java.util.List;
  *   <li>Guard 不通过 → 不创建 Log, 直接返 409</li>
  * </ul>
  *
- * <p><b>幂等键</b>: UNIQUE(batch_id, reversal_scope)。
- * 已 DONE 的撤回再次请求 → 返 "already-reverted"，不重复执行。
+ * <p>PG 部分唯一索引限制同批同范围只有一条未结束的申请。
+ * 已完成申请保留历史，同批重新报工后可生成新的申请。
  */
 @Entity
 @Table(name = "report_reversal_logs",
-        uniqueConstraints = @UniqueConstraint(name = "uq_reversal_batch",
-                columnNames = {"batch_id", "reversal_scope"}),
         indexes = {
                 @Index(name = "idx_rrl_factory_batch", columnList = "factory_id, batch_id"),
                 @Index(name = "idx_rrl_status", columnList = "factory_id, status")
@@ -51,7 +49,9 @@ public class ReportReversalLog extends BaseEntity {
         /** 回退已完成 */
         DONE,
         /** 审批拒绝 */
-        REJECTED
+        REJECTED,
+        /** 提交人撤销待审申请 */
+        CANCELLED
     }
 
     @Id
@@ -102,12 +102,18 @@ public class ReportReversalLog extends BaseEntity {
     @Column(name = "approved_at")
     private LocalDateTime approvedAt;
 
-    /** 本人审批留痕: 提交人=审批人, 工厂开了 allow_self_approval (V20261110_47)。 */
+    @Column(name = "cancelled_by")
+    private Long cancelledBy;
+
+    @Column(name = "cancelled_at")
+    private LocalDateTime cancelledAt;
+
+    /** 历史本人审批留痕 (V20261110_47)。 */
     @Column(name = "self_approved", nullable = false)
     @Builder.Default
     private boolean selfApproved = false;
 
-    /** 本人审批原因 (开关开时必填)。 */
+    /** 历史本人审批原因。 */
     @Column(name = "self_approval_reason", columnDefinition = "TEXT")
     private String selfApprovalReason;
 
