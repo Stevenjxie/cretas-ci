@@ -115,7 +115,7 @@ const isManual = computed(() => detail.value?.case.stage === 'MANUAL');
 
 function qty(v: number | null | undefined, unit: string | null) {
   if (v === null || v === undefined) return '—';
-  return `${Number(v).toLocaleString()} ${unit ?? t('production.shortage_cases_index.text_ea7188193496')}`;
+  return `${Number(v).toLocaleString()} ${unit ?? t('production.plans_list.text_3a116815bc9d')}`;
 }
 function time(v: string | null) {
   return v ? v.replace('T', ' ').slice(0, 16) : '—';
@@ -228,9 +228,9 @@ const VERDICT_TAG: Record<OutcomeVerdict, 'success' | 'warning' | 'danger' | 'in
   UNKNOWN: 'info',
 };
 const CHECK_TRIGGER_LABEL: Record<ShortageOutcomeCheck['trigger'], string> = {
-  RESCHEDULE_APPLIED: t('production.shortage_cases_index.text_663e5f542f88'),
-  PURCHASE_DRAFT: t('production.shortage_cases_index.text_b0a6d771e12e'),
-  MANUAL_RECHECK: t('production.shortage_cases_index.text_c42f2eda2aab'),
+  get RESCHEDULE_APPLIED() { return t('production.shortage_cases_index.text_663e5f542f88'); },
+  get PURCHASE_DRAFT() { return t('production.shortage_cases_index.text_b0a6d771e12e'); },
+  get MANUAL_RECHECK() { return t('production.shortage_cases_index.text_c42f2eda2aab'); },
 };
 const latestCheck = computed(() => outcomeChecks.value[outcomeChecks.value.length - 1] ?? null);
 
@@ -340,7 +340,11 @@ async function applyCandidate(key: string, label: string) {
   }
 }
 
-const DECISION_LABEL: Record<ShortageCaseDecision, string> = { CANCEL: t('production.shortage_cases_index.text_2cd0f3be8738'), MANUAL: t('production.shortage_cases_index.text_41f043872f9e'), CLOSE: t('production.shortage_cases_index.text_3fd47edce45b') };
+const decisionLabelKeys: Record<ShortageCaseDecision, string> = {
+  CANCEL: 'production.shortage_cases_index.text_2cd0f3be8738',
+  MANUAL: 'production.shortage_cases_index.text_41f043872f9e',
+  CLOSE: 'production.shortage_cases_index.text_3fd47edce45b',
+};
 
 const decisionResultKeys: Record<ShortageCaseDecision, string> = {
   CANCEL: 'production.shortage_cases_index.decision_result_a37778f17c5f',
@@ -350,9 +354,10 @@ const decisionResultKeys: Record<ShortageCaseDecision, string> = {
 
 async function decide(decision: ShortageCaseDecision) {
   if (!detail.value) return;
+  const label = t(decisionLabelKeys[decision]);
   let reason: string;
   try {
-    const r = await ElMessageBox.prompt(t('production.shortage_cases_index.text_28d437a739d4', { value1: String(DECISION_LABEL[decision]) }), DECISION_LABEL[decision], {
+    const r = await ElMessageBox.prompt(t('production.shortage_cases_index.text_28d437a739d4', { value1: label }), label, {
       inputValidator: (v: string) => (v && v.trim().length > 0) || t('production.shortage_cases_index.text_aae88bfdc590'),
       confirmButtonText: t('production.shortage_cases_index.confirmbuttontext_fac2a67ad878'),
       cancelButtonText: t('production.shortage_cases_index.cancelbuttontext_a4d2f6abc99e'),
