@@ -16,6 +16,7 @@
 #
 # 格式：一行一个文件名（不含路径），`#` 开头是注释。
 
+test-backup-db.sh
 test-ci-gate-runs-merge-result.sh
 test-fresh-db-baseline-contract.sh
 test-fresh-db-baseline-replays.sh
