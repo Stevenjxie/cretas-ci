@@ -120,8 +120,8 @@ async def test_f006_upload_post_sse(monkeypatch, source_rows, case):
 async def test_daily_mean_max_and_incomplete_month_use_detail_rows(monkeypatch, locale, question, average, maximum):
     rows = [{"日期": day, "箱号": code, "出货数量": amount} for day, code, amount in [
         ("2026-10-31", "A", 100), ("2026-11-03T08:15:03Z", "A", 7), ("2026/11/3", "B", 3),
-        ("2026-11-09", "A", 3), ("2026-11-09", "B", 2), ("2026-11-03", "Subtotal", 999),
-        (None, "A", 999), ("合计", "total", 999), ("2026-12-01", "A", 100),
+        ("2026-11-09", "A", 3), ("2026-11-09", "B", 2), ("2026-11-03", "Subtotal", 10),
+        (None, "A", 999), ("2026-12-01", "A", 100), ("合计", "Total", 1214),
     ]]
     events, done, prompts, planner = await post(monkeypatch, question, rows, locale=locale)
     assert_complete(events, done)
@@ -225,7 +225,7 @@ SHIPMENT_ROWS = [
         ("2026-11-03", "A", 7), ("2026-11-03", "B", 5),
         ("2026-11-06", "A", 8), ("2026-11-06", "B", 4),
         ("2026-11-09", "A", 6), ("2026-11-09", "B", 0),
-        ("2026-11-06", "Subtotal", 12), ("", "B", 10), (None, "Grand Total", 40),
+        ("2026-11-06", "Subtotal", 12), ("", "B", 10), (None, "Total", 40),
     ]
 ]
 
@@ -485,7 +485,7 @@ def uneven_groups():
         ("2026-12-31", "A", 8), ("2026-12-31", "A", 4), ("2027-01-03", "A", 0),
         ("2027-01-03", "B", 60), ("2027-01-04", "B", 8), ("2027-01-06", "B", 0),
         ("2027-01-06", "B", 4), ("2027-01-10", "B", ""), (None, "A", 900),
-        ("2027-01-06", "Subtotal", 72),
+        ("2027-01-06", "Subtotal", 4),
     ]]
 
 

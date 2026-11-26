@@ -5,7 +5,7 @@ from tests.analysis_cache_fixtures import MemoryCache
 from tests.test_upload_daily_ask import assert_complete, post, source_rows  # noqa: F401
 from tests.test_weimei_retest_r4 import _clean_agg_cache  # noqa: F401
 
-BOUND_SCHEMA = "upload-bound-result-v5"
+BOUND_SCHEMA = "upload-bound-result-v6"
 
 
 async def test_bound_cache_serves_the_repeat_without_calling_the_planner(monkeypatch, source_rows):

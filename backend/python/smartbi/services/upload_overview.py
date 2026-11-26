@@ -16,15 +16,16 @@ from decimal import Decimal
 import pandas as pd
 
 from smartbi.services.answer_blocks import _display_label
-from smartbi.services.insights.chart_facts import is_summary_label
 from smartbi.services.row_level_qa import _format_fact_number, _is_blank_mark, _measure_values
 from smartbi.services.upload_ask.schema_card import build_card, present
+from smartbi.services.upload_summary_rows import summary_rows, summary_warning
 
 _MAX_METRICS = 5
 _MAX_MISSING = 5
 _LANG = {"zh-CN": 0, "en-US": 1, "it-IT": 2}
 # A column holding a calendar year/month or a running number is neither a quantity nor a date.
 _CALENDAR_PART = re.compile(r"^\s*(?:年|年份|年度|月|月份|序号|行号|year|month|no\.?|index|anno|mese)\s*$", re.I)
+_PHONE_HEADER = re.compile(r"手机|电话|\b(?:phone|mobile|telephone|telefono|cellulare)\b", re.I)
 
 
 def _decimal(value) -> Decimal:
@@ -38,28 +39,6 @@ def _precision(values: pd.Series) -> int:
         if float(value) % 1 != 0:
             places = max(places, min(4, -Decimal(repr(float(value))).as_tuple().exponent))
     return 0 if not places else max(2, places)
-
-
-def summary_rows(frame: pd.DataFrame, card) -> pd.Series:
-    """Rows registered as subtotals, or labelled as a total/subtotal in any text cell: never part of a total.
-
-    Run on the original table. The restricted projection removes label columns, so it keeps the
-    positions found here in ``frame.attrs["summary_positions"]``.
-    """
-    marked = pd.Series(False, index=frame.index)
-    if card:
-        marked.iloc[list(card.subtotal_positions)] = True
-    for col in frame.columns:
-        marked |= frame[col].map(is_summary_label).astype(bool)
-    return marked
-
-
-def _summary_rows(frame: pd.DataFrame, card) -> pd.Series:
-    marked = summary_rows(frame, card)
-    kept = list(frame.attrs.get("summary_positions") or ())
-    if kept:
-        marked.iloc[kept] = True
-    return marked
 
 
 def overview_upload_text(frame: pd.DataFrame, field_meta, locale: str) -> str | None:
@@ -94,19 +73,21 @@ def overview_upload_text(frame: pd.DataFrame, field_meta, locale: str) -> str | 
                 f"Intervallo di date ({label}): da {start} a {end}.",
             )[lang])
 
-    summary = _summary_rows(frame, card) if card else pd.Series(False, index=frame.index)
-    body = frame.loc[~summary]
-    if summary.any():
-        n = int(summary.sum())
+    summary = summary_rows(frame, field_meta)
+    body = summary.details(frame)
+    if summary.positions:
+        n = len(summary.positions)
         lines.append((
             f"其中 {number(n)} 行是合计/小计行，不计入下列数值。",
             f"{number(n)} rows are total/subtotal rows and are left out of the figures below.",
             f"{number(n)} righe sono righe di totale/subtotale e non rientrano nei valori seguenti.",
         )[lang])
+    if summary.uncertain:
+        lines.append(summary_warning(locale))
 
     entries = []
     for col, kind in kinds.items():
-        if kind.role not in {"measure", "rate"} or _CALENDAR_PART.fullmatch(str(col)):
+        if kind.role not in {"measure", "rate"} or _CALENDAR_PART.fullmatch(col) or _PHONE_HEADER.search(col):
             continue
         if not pd.api.types.is_numeric_dtype(body[col].dtype) and not roles.get(col, {}).get("is_measure"):
             continue

@@ -97,7 +97,7 @@ async def test_unrequested_sample_claim_cold_and_warm(monkeypatch, reordered_pro
     # A payload written under another schema never shares this key (the key carries the
     # result schema, see test_upload_answer_blocks cache_version), so the warm read can
     # only return the server-rendered text recomputed above, never a claim.
-    [(_, (_, stored))] = [(k, v) for k, v in cache.values.items() if v[1].get("schema") == "upload-bound-result-v5"]
+    [(_, (_, stored))] = [(k, v) for k, v in cache.values.items() if v[1].get("schema") == "upload-bound-result-v6"]
     assert stored["text"] in done["answer"] and claim not in done["answer"]
     events, warm = await post_planned(monkeypatch, question, reordered_production, plan, locale=locale, cache=cache)
     assert_complete(events, warm)
@@ -109,7 +109,7 @@ async def test_unrequested_sample_claim_cold_and_warm(monkeypatch, reordered_pro
     poisoned = MemoryCache()
     for key, (revision, value) in cache.values.items():
         value = copy.deepcopy(value)
-        if value.get("schema") == "upload-bound-result-v5":
+        if value.get("schema") == "upload-bound-result-v6":
             value["text"] = claim
         poisoned.values[key] = (revision, value)
     events, served = await post_planned(monkeypatch, question, reordered_production, plan, locale=locale,

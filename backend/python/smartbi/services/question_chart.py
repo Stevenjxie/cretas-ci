@@ -58,7 +58,7 @@ _NOT_MEASURE_WORDS = ("单价", "价格", "单位", "币种", "率", "%")
 
 _SHARE_WORDS = ("占比", "份额", "构成", "比例", "比重", "分布", "结构")
 _REVENUE = re.compile(r"销售额|销售金额|销售收入|营收|营业额|营业收入|\b(?:sales|revenue|vendite|fatturato|ricavi)\b", re.I)
-PRODUCT_SHARE_CACHE_VERSION = "share-v2"
+PRODUCT_SHARE_CACHE_VERSION = "share-v3"
 _SHARE_MONTH_NAMES = {
     "en": "january february march april may june july august september october november december".split(),
     "it": "gennaio febbraio marzo aprile maggio giugno luglio agosto settembre ottobre novembre dicembre".split(),

@@ -189,8 +189,8 @@ def missing_field_blocks(missing, question, fields, locale, *, metric=None, has_
     return AnswerBlocks.payload(conclusion(text), items)
 
 
-# v6: main wrote answers such as "53.00 元" for 万元 columns under v5; never replay those.
-DETERMINISTIC_CACHE_VERSION = "deterministic-v6"
+# v7: deterministic upload answers use arithmetic-verified summary rows.
+DETERMINISTIC_CACHE_VERSION = "deterministic-v7"
 
 
 async def cached_upload_answer(scope, question, upload_id, data_version, field_meta, generate, *, version=None):

@@ -136,7 +136,7 @@ async def test_warm_chart_cannot_publish_for_another_source(monkeypatch):
     assert cold["charts"] and hot["cacheHit"]
     assert all(cold.get(key) == hot.get(key) for key in ("answer", "charts", "blocks"))
     assert [value for event, value in hot_frames if event == "charts"] == [cold["charts"]]
-    [entry] = [value for _, value in cache.values.values() if value.get("schema") == "upload-bound-result-v5"]
+    [entry] = [value for _, value in cache.values.values() if value.get("schema") == "upload-bound-result-v6"]
     entry["chart_source_id"] = UPLOAD + 1
     stale_frames, stale, _, _ = await wire.ask(monkeypatch, question, table, **inputs)
     assert stale["cacheHit"] and stale["answer"] == cold["answer"]

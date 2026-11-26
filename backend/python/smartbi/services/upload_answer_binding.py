@@ -13,6 +13,7 @@ from smartbi.services.insights.chart_facts import chart_number, format_fact_numb
 from smartbi.services.row_level_qa import (
     RowLevelOutcome, UploadFact, _FACT_UNAVAILABLE, _fact_window, _fmt, _format_fact_number, parse_plan,
 )
+from smartbi.services.upload_summary_rows import summary_rows, summary_warning
 
 logger = logging.getLogger(__name__)
 
@@ -87,17 +88,20 @@ def publish_upload_charts(bound: BoundUploadAnswer, source_id: int | None, *, re
     return [with_ask_chart_title_fit(chart) for chart in bound.charts]
 
 
-def bind_upload_product_share(question, frame, locale, source_id):
+def bind_upload_product_share(question, frame, locale, source_id, field_meta=None):
     from smartbi.services.question_chart import build_question_chart, is_product_revenue_share
 
     # The already-supported standalone share has its own deterministic plan.
     # Execute it on the verified full source before consulting another planner.
     if not is_product_revenue_share(question):
         return None
-    chart = build_question_chart(question, frame, locale=locale)
+    summary = summary_rows(frame, field_meta)
+    chart = build_question_chart(question, summary.details(frame), locale=locale)
     if not chart:
         return None
     answer = chart["question_chart"]["display_answer"]
+    if summary.uncertain:
+        answer += "\n" + summary_warning(locale)
     return BoundUploadAnswer(answer, computed=True, charts=[chart], chart_source_id=source_id)
 
 
@@ -355,6 +359,8 @@ async def bind_upload_answer(outcome, question, locale, select, **kwargs):
     the server verified: the table overview or the calculation the planner chose.
     """
     bound = await _bind_upload_answer(outcome, question, locale, select, **kwargs)
+    if outcome and outcome.result and outcome.result.summary_uncertain and bound.computed:
+        bound = replace(bound, text=f"{bound.text}\n{summary_warning(locale)}")
     marked = outcome is not None and (outcome.plan or {}).get("judgement") is True
     if marked and bound.computed and not bound.reason:
         return replace(bound, text=f"{_JUDGEMENT_NOTICE[_LOCALES[locale]]}\n{bound.text}")

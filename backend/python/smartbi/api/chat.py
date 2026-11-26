@@ -1296,7 +1296,7 @@ _PLAIN_NUMBER = re.compile(r"[-+]?\d[\d,]*(?:\.\d+)?")
 
 def _bound_text_digest(text) -> str:
     """A stored bound answer is replayed only if its text still matches what was stored with it."""
-    return hashlib.sha256(f"upload-bound-result-v5|{text}".encode("utf-8")).hexdigest() if isinstance(text, str) else ""
+    return hashlib.sha256(f"upload-bound-result-v6|{text}".encode("utf-8")).hexdigest() if isinstance(text, str) else ""
 
 
 # Whole-cell shapes a caller without price access may still see in a text cell.
@@ -1400,15 +1400,9 @@ def _restricted_upload_frame(frame, field_meta=None):
     projected.attrs["restricted_cells"] = dropped
     # Total/subtotal rows are recognised on the original table: the label column may be one of the
     # columns removed above.
-    from smartbi.services.upload_overview import summary_rows
-    from smartbi.services.upload_ask.schema_card import build_card
+    from smartbi.services.upload_summary_rows import summary_rows
 
-    try:
-        card = build_card(frame, field_meta or (), version="overview")
-    except ValueError:
-        card = None
-    summary = summary_rows(frame, card)
-    projected.attrs["summary_positions"] = tuple(int(i) for i, flag in enumerate(summary.tolist()) if flag)
+    projected.attrs["upload_summary_rows"] = summary_rows(frame, field_meta)
     return projected
 
 
@@ -1483,7 +1477,7 @@ async def _bound_upload_json(request, factory_id, upload_id, locale, *, restrict
                 if restricted:
                     frame = _restricted_upload_frame(frame, field_meta)
                 if not frame.empty:
-                    share = None if restricted else bind_upload_product_share(query, frame, locale, upload_id)
+                    share = None if restricted else bind_upload_product_share(query, frame, locale, upload_id, field_meta)
                     if share is not None:
                         bound = share
                 if not frame.empty and share is None:
@@ -3586,13 +3580,13 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                         key = result_key(
                             cache_scope, "chat-upload-bound-result",
                             (row_upload_id, row_data_version, _rl_fm, question_context, locale),
-                            question=request.effective_query, prompt_version="upload-bound-result-v5",
+                            question=request.effective_query, prompt_version="upload-bound-result-v6",
                             model_version="insights-routing-v1",
                         )
                         bound_cache = await leases.enter_async_context(analysis_result(key))
                         if bound_cache.entry.hit:
                             cached_bound = bound_cache.entry.value
-                            if (cached_bound.get("schema") == "upload-bound-result-v5"
+                            if (cached_bound.get("schema") == "upload-bound-result-v6"
                                     and cached_bound.get("digest") == _bound_text_digest(cached_bound.get("text"))):
                                 bound = BoundUploadAnswer(cached_bound["text"], computed=True,
                                                           direct=cached_bound["direct"], charts=cached_bound["charts"],
@@ -3607,7 +3601,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                                 return
 
                     if upload_grounding and full_source and product_share:
-                        bound_share = bind_upload_product_share(user_question, _rl_df, locale, row_upload_id)
+                        bound_share = bind_upload_product_share(user_question, _rl_df, locale, row_upload_id, _rl_fm)
 
                     async def _rl_llm(_p: str, _s: str) -> str:
                         async def generate():
@@ -3742,7 +3736,7 @@ async def general_analysis_stream(request: GeneralAnalysisRequest, http_request:
                         bound = unavailable_upload_answer(locale, "no_source")
                 if bound_cache is not None and bound.computed and not _upload_aggregate_answer and bound.charts_ready:
                     await bound_cache.store({
-                        "schema": "upload-bound-result-v5", "text": bound.text, "direct": bound.direct,
+                        "schema": "upload-bound-result-v6", "text": bound.text, "direct": bound.direct,
                         "digest": _bound_text_digest(bound.text),
                         "daily": _upload_aggregate_answer,
                         "charts": bound.charts,

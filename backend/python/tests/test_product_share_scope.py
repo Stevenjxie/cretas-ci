@@ -286,7 +286,7 @@ def test_legacy_pg_key_separates_schema_scope_and_exact_share(upload_grounding):
     assert key == hashlib.sha256("|".join([version, *parts]).encode()).hexdigest()
     assert compute_cache_key("TEST", normalized, 71, upload_grounding=upload_grounding,
                              product_share=question_chart.is_product_revenue_share(raw_query)) == hashlib.sha256(
-        "|".join([version, *parts, "share-v2"]).encode()
+        "|".join([version, *parts, "share-v3"]).encode()
     ).hexdigest()
 
 
@@ -309,7 +309,7 @@ async def test_nonstream_legacy_adds_marker_only_for_exact_share(monkeypatch, qu
     assert result.answer == "cached"
     (name, parts, actual), = calls
     assert name == "general_analysis_v4"
-    assert parts.pop("share_version", None) == ("share-v2" if exact else None)
+    assert parts.pop("share_version", None) == ("share-v3" if exact else None)
     assert (actual != make_key(name, **parts)) is exact
 
 

@@ -581,7 +581,11 @@ def _daily_source_answer(question: str, frame: pd.DataFrame, field_meta) -> Opti
     match = rank or batches
     if not match or not frame.columns.is_unique:
         return None
+    from smartbi.services.upload_summary_rows import summary_rows, summary_warning
+
     source_rows = len(frame)
+    summary = summary_rows(frame, field_meta)
+    frame = summary.details(frame)
     date_col, dates = _date_column(frame, field_meta)
     if dates is None or dates.duplicated().any() or (match["month"] and dates.dt.year.nunique() != 1):
         return None
@@ -628,6 +632,8 @@ def _daily_source_answer(question: str, frame: pd.DataFrame, field_meta) -> Opti
                  for index, date in winners.head(MAX_TIE_ROWS).items()]
         if len(winners) > MAX_TIE_ROWS:
             lines.append(f"共有 {len(winners)} 天并列，仅列出前 {MAX_TIE_ROWS} 天。")
+        if summary.uncertain:
+            lines.append(summary_warning("zh-CN"))
         charts = []
         if metric != companion and values.notna().all() and paired.loc[dates.index].notna().all():
             from services.chart_builder import ChartBuilder
@@ -664,6 +670,8 @@ def _daily_source_answer(question: str, frame: pd.DataFrame, field_meta) -> Opti
             f"最高单周 {_fmt(int(highest))} 批（{leaders}）。")
     if match["month"]:
         text += " 周批次仅计所问月份的日期，跨月周可能不完整。"
+    if summary.uncertain:
+        text += "\n" + summary_warning("zh-CN")
 
     rate_fields = [name for name in frame if _metric_base(name) == "出成率" and _FORMULA_RE.search(name)]
     if len(rate_fields) == 1 and "-" not in rate_fields[0]:
@@ -952,6 +960,7 @@ class ExecResult:
     matched_rows: int
     filters_desc: List[str] = field(default_factory=list)
     notes: List[str] = field(default_factory=list)
+    summary_uncertain: bool = False
     breakdown: Optional[str] = None
     group_by: List[str] = field(default_factory=list)
     mode: str = "rows"
@@ -1762,17 +1771,23 @@ def render_upload_facts(facts, locale="zh-CN", *, for_prompt=False):
 
 def execute_plan(df: pd.DataFrame, plan: dict, question: str = "",
                  field_meta: Optional[Sequence[dict]] = None, strict_values: bool = True) -> ExecResult:
+    from smartbi.services.upload_summary_rows import summary_rows
+
+    summary = summary_rows(df, field_meta)
     roles = {f.get("original_name"): f for f in (field_meta or [])}
     hash_cols = {c for c in df.columns if hash_escaped_column(df[c], roles.get(c))}
     if "operation" in plan:
-        return _execute_operation(df, plan["operation"], roles, hash_cols)
+        res = _execute_operation(summary.details(df), plan["operation"], roles, hash_cols)
+        res.summary_uncertain = summary.uncertain
+        return res
     bag: dict = {}
     token = _SKIPPED_CELLS.set(bag)
     try:
-        res = _execute_plan(df, plan, question, strict_values, roles, hash_cols)
+        res = _execute_plan(df, plan, question, strict_values, roles, hash_cols, summary)
     finally:
         _SKIPPED_CELLS.reset(token)
     res.skipped_cells = dict(bag)
+    res.summary_uncertain = summary.uncertain
     res.asks_total = asks_total(question)
     res.code_cols = set(identifier_columns(res.columns, field_meta, df))
     res.hash_cols = res.code_cols & hash_cols
@@ -1882,7 +1897,9 @@ def _group_filters(filters, columns, keys):
 
 
 def _execute_plan(df: pd.DataFrame, plan: dict, question: str, strict_values: bool,
-                  roles: dict, hash_cols: set) -> ExecResult:
+                  roles: dict, hash_cols: set, summary) -> ExecResult:
+    from smartbi.services.upload_summary_rows import total_label
+
     total = len(df)
     notes: List[str] = []
     if plan["note"]:
@@ -1894,16 +1911,23 @@ def _execute_plan(df: pd.DataFrame, plan: dict, question: str, strict_values: bo
                 f"(Σ{'+'.join(m['num'])} / Σ{'+'.join(m['den'])})"
             )
     matched_mask = pd.Series(True, index=df.index)
+    explicit_summary = pd.Series(False, index=df.index)
     fdesc: List[str] = []
     for f in plan["filters"]:
         col = f["col"]
         # 校验各条件在原表中的取值，再求交集；空交集是有效的计算结果。
-        matched_mask &= _apply_filter(
+        selected = _apply_filter(
             df, f, strict_values, role=roles.get(col), hash_escaped=col in hash_cols,
         )
+        matched_mask &= selected
+        values = f["value"] if f["op"] == "in" else [f["value"]]
+        if summary.positions and f["op"] in {"==", "in", "contains"} and any(map(total_label, values)):
+            explicit_summary |= selected & df[col].map(total_label)
         fdesc.append(f"{f['col']} {f['op']} {f['value']!r}" if f["op"] != "notnull"
                      else f"{f['col']} 非空")
-    work = df[matched_mask] if fdesc else df
+    if summary.positions and (plan["metrics"] or plan["sort_by"] or asks_total(question)):
+        matched_mask.iloc[list(summary.positions)] &= explicit_summary.iloc[list(summary.positions)].to_numpy()
+    work = df[matched_mask] if fdesc or not matched_mask.all() else df
     matched = len(work)
     gb, metrics = plan["group_by"], plan["metrics"]
     pct_cols: set = set()
@@ -2150,6 +2174,10 @@ def render_block(question: str, res: ExecResult) -> str:
         lines.append("(无满足条件的行: 如实回答「没有」, 不要编造)")
     for n in res.notes:
         lines.append(f"口径: {n}")
+    if res.summary_uncertain:
+        from smartbi.services.upload_summary_rows import summary_warning
+
+        lines.append(summary_warning("zh-CN"))
     if res.breakdown:
         lines.append(res.breakdown)
     return "\n".join(lines) + "\n"
@@ -2422,6 +2450,10 @@ def _production_detail_answer(
     code, status, weight = "产品编码", "结论", "实产良品kg"
     if not {code, status, weight}.issubset(df.columns):
         return None
+    from smartbi.services.upload_summary_rows import summary_rows, summary_warning
+
+    summary = summary_rows(df, field_meta)
+    df = summary.details(df)
     _, dates = _date_column(df, field_meta)
     if dates is None or (match["month"] and dates.dt.year.nunique() != 1):
         return None
@@ -2475,6 +2507,8 @@ def _production_detail_answer(
         available = len(work)
     if available > limit:
         lines.append(f"以上列出前 {limit} 项，共 {available} 项。")
+    if summary.uncertain:
+        lines.append(summary_warning("zh-CN"))
     return RowLevelOutcome("computed", result=result, answer="\n".join(lines), direct_computed=True)
 
 

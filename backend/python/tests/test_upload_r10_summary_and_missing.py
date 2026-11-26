@@ -1,4 +1,4 @@
-"""Round 10 items 5 and 6: total rows are recognised on the original table with the shared label list;
+"""Round 10 items 5 and 6: total rows are verified on the original table;
 the overview counts every kind of missing mark."""
 import pandas as pd
 import pytest
@@ -24,20 +24,22 @@ def _table(label):
             {"序号": label, "产品": None, "产量": 12}]
 
 
-@pytest.mark.parametrize("label", ["合计", "合计：", "总 计", "本页小计"])
-def test_overview_leaves_the_total_row_out_for_every_spelling(label):
+@pytest.mark.parametrize("label,expected", [("合计", 12), ("合计：", 24), ("总 计", 12), ("本页小计", 24)])
+def test_overview_only_leaves_out_whole_cell_total_labels(label, expected):
     text = overview_upload_text(pd.DataFrame(_table(label)), None, "zh-CN")
-    assert "产量：合计 12" in text and "合计 24" not in text and "1 行是合计/小计行" in text
+    assert f"产量：合计 {expected}" in text
+    assert ("1 行是合计/小计行" in text) == (expected == 12)
 
 
 @pytest.mark.parametrize("granted", [True, False], ids=["granted", "restricted"])
 @pytest.mark.parametrize("stream", [False, True], ids=["json", "sse"])
-@pytest.mark.parametrize("label", ["合计", "合计：", "总 计", "本页小计"])
-async def test_total_row_is_left_out_for_granted_and_restricted_callers_alike(monkeypatch, label, stream, granted):
+@pytest.mark.parametrize("label,expected,maximum", [("合计", 12, 7), ("合计：", 24, 12),
+                                                    ("总 计", 12, 7), ("本页小计", 24, 12)])
+async def test_total_row_uses_the_same_rule_for_granted_and_restricted_callers(monkeypatch, label, expected, maximum,
+                                                                            stream, granted):
     answer, _, _ = await _route(monkeypatch, "介绍一下这张表", _table(label), {"intent": "overview"},
                                 granted=granted, stream=stream)
-    assert "产量：合计 12" in answer, answer
-    assert "合计 24" not in answer and "最大 7" in answer and "最大 12" not in answer
+    assert f"产量：合计 {expected}" in answer and f"最大 {maximum}" in answer
 
 
 async def test_restricted_total_row_in_a_column_that_the_projection_removes(monkeypatch):
