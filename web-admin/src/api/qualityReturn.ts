@@ -15,19 +15,10 @@
 import { get, post, put, del } from './request';
 import type { ApiResponse } from '@/types/api';
 
-export type QualityReturnStatus = 'DRAFT' | 'CONFIRMED' | 'SHIPPED';
-export type QualityReturnTargetType = 'SUPPLIER' | 'SUBCONTRACT';
-
-export const RETURN_STATUS_LABELS: Record<QualityReturnStatus, string> = {
-  DRAFT: '草稿',
-  CONFIRMED: '已确认',
-  SHIPPED: '已发出',
-};
-
-export const RETURN_TARGET_LABELS: Record<QualityReturnTargetType, string> = {
-  SUPPLIER: '退回供应商',
-  SUBCONTRACT: '退回委外',
-};
+export const QUALITY_RETURN_STATUSES = ['DRAFT', 'CONFIRMED', 'SHIPPED', 'CLOSED', 'VOIDED'] as const;
+export const QUALITY_RETURN_TARGET_TYPES = ['SUPPLIER', 'SUBCONTRACT', 'WORK_PROCESS'] as const;
+export type QualityReturnStatus = typeof QUALITY_RETURN_STATUSES[number];
+export type QualityReturnTargetType = typeof QUALITY_RETURN_TARGET_TYPES[number];
 
 export interface QualityReturnOrder {
   id: string;
@@ -47,6 +38,11 @@ export interface QualityReturnOrder {
   shippedAt: string | null;
   shippedBy: number | null;
   shippingTrackingNo: string | null;
+  outsourceLineId: string | null;
+  sourceBatchId: string | null;
+  resolution: string | null;
+  resolvedBy: number | null;
+  resolvedAt: string | null;
   createdBy: number | null;
   createdAt: string;
   updatedAt: string | null;
@@ -69,6 +65,36 @@ export interface CreateReturnRequest {
   quantity: number;
   unit?: string | null;
   reason?: string | null;
+  outsourceLineId?: string | null;
+  sourceBatchId?: string | null;
+}
+
+export interface QualityReturnTarget {
+  type: QualityReturnTargetType;
+  id: string;
+  label: string;
+  outsourceLineId: string | null;
+  sourceBatchId: string | null;
+  unit: string | null;
+  maxQuantity: number | null;
+}
+
+export function listReturnTargets(factoryId: string, inspectionId: string) {
+  return get<QualityReturnTarget[]>(`/${factoryId}/quality-return-orders/targets`, { params: { inspectionId } });
+}
+
+export interface ReturnInspection {
+  id: string;
+  inspectionNumber: string | null;
+  batchNumber: string | null;
+  productName: string | null;
+  result: string;
+}
+
+export function searchReturnInspections(factoryId: string, keyword: string) {
+  return get<PageResponse<ReturnInspection>>(`/${factoryId}/processing/quality/inspections`, {
+    params: { page: 1, size: 30, keyword },
+  });
 }
 
 export type UpdateReturnRequest = Partial<Omit<CreateReturnRequest, 'qualityInspectionId'>>;
@@ -124,10 +150,16 @@ export function shipReturn(
   factoryId: string,
   id: string,
   shippingTrackingNo: string,
+  forRework = false,
 ): Promise<ApiResponse<QualityReturnOrder>> {
-  return put<QualityReturnOrder>(`/${factoryId}/quality-return-orders/${id}/ship`, {
+  const action = forRework ? 'ship-for-rework' : 'ship';
+  return put<QualityReturnOrder>(`/${factoryId}/quality-return-orders/${id}/${action}`, {
     shippingTrackingNo,
   });
+}
+
+export function resolveReturn(factoryId: string, id: string, action: 'close' | 'void', detail: string) {
+  return put<QualityReturnOrder>(`/${factoryId}/quality-return-orders/${id}/${action}`, { detail });
 }
 
 export function cancelReturn(

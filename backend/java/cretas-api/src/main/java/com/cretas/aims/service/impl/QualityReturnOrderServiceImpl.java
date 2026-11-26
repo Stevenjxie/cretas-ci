@@ -7,8 +7,16 @@ import com.cretas.aims.entity.enums.QualityReturnStatus;
 import com.cretas.aims.entity.enums.QualityReturnTargetType;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.exception.ResourceNotFoundException;
+import com.cretas.aims.i18n.ErrorMessages;
+import com.cretas.aims.repository.MaterialBatchRepository;
 import com.cretas.aims.repository.QualityInspectionRepository;
 import com.cretas.aims.repository.QualityReturnOrderRepository;
+import com.cretas.aims.repository.ProductionBatchRepository;
+import com.cretas.aims.repository.SupplierRepository;
+import com.cretas.aims.repository.WorkProcessRepository;
+import com.cretas.aims.repository.workprocess.WorkProcessTaskRepository;
+import com.cretas.aims.service.outsource.OutsourceService;
+import com.cretas.aims.service.unit.UnitContractService;
 import com.cretas.aims.security.DataScopeContext;
 import com.cretas.aims.security.DataScopeResolver;
 import com.cretas.aims.annotation.DataScope;
@@ -26,6 +34,9 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Objects;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Sprint4-H Q-RETURN-1: 质检退回单业务实现.
@@ -47,11 +58,13 @@ public class QualityReturnOrderServiceImpl implements QualityReturnOrderService 
 
     private final QualityReturnOrderRepository returnOrderRepository;
     private final QualityInspectionRepository inspectionRepository;
-
-    /** 退回委外 (SUBCONTRACT) 的 ship 走委外退货实现 (扣收货批次 + 冲加工费)。@Lazy 断开潜在循环依赖。 */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    @org.springframework.context.annotation.Lazy
-    private com.cretas.aims.service.outsource.OutsourceService outsourceService;
+    private final SupplierRepository supplierRepository;
+    private final MaterialBatchRepository materialBatchRepository;
+    private final ProductionBatchRepository productionBatchRepository;
+    private final WorkProcessTaskRepository taskRepository;
+    private final WorkProcessRepository workProcessRepository;
+    private final OutsourceService outsourceService;
+    private final UnitContractService unitContractService;
 
     /** Sprint 6 W2-B: 数据权限解析器 (optional). */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -62,24 +75,20 @@ public class QualityReturnOrderServiceImpl implements QualityReturnOrderService 
     public QualityReturnOrder createDraft(String factoryId, String qualityInspectionId,
                                            QualityReturnTargetType targetType, String targetId,
                                            String targetName, String materialId,
-                                           BigDecimal quantity, String unit, String reason,
-                                           Long createdBy) {
-        if (targetType == null) {
-            throw new BusinessException(400, "退回目标类型 targetType 必填");
-        }
-        if (targetId == null || targetId.trim().isEmpty()) {
-            throw new BusinessException(400, "接收方 ID targetId 必填");
-        }
-        if (quantity == null || quantity.compareTo(BigDecimal.ZERO) <= 0) {
-            throw new BusinessException(400, "退回数量 quantity 必须 > 0");
-        }
-        // 验证 inspection 存在且属于本工厂
-        QualityInspection inspection = inspectionRepository.findById(qualityInspectionId)
-                .orElseThrow(() -> new ResourceNotFoundException("质检记录不存在"));
-        if (!factoryId.equals(inspection.getFactoryId())) {
-            throw new ResourceNotFoundException("质检记录不属于当前工厂");
-        }
+                                           BigDecimal quantity, String unit, String reason, Long createdBy) {
+        return createDraft(factoryId, qualityInspectionId, targetType, targetId, targetName,
+                materialId, quantity, unit, reason, new SourceLink(null, null), createdBy);
+    }
 
+    @Override
+    @Transactional
+    public QualityReturnOrder createDraft(String factoryId, String qualityInspectionId,
+                                           QualityReturnTargetType targetType, String targetId,
+                                           String targetName, String materialId,
+                                           BigDecimal quantity, String unit, String reason,
+                                           SourceLink source, Long createdBy) {
+        validateQuantity(quantity);
+        QualityInspection inspection = requireInspection(factoryId, qualityInspectionId);
         String returnNumber = generateReturnNumber(factoryId);
 
         QualityReturnOrder order = QualityReturnOrder.builder()
@@ -96,6 +105,7 @@ public class QualityReturnOrderServiceImpl implements QualityReturnOrderService 
                 .status(QualityReturnStatus.DRAFT)
                 .createdBy(createdBy)
                 .build();
+        validateTarget(order, inspection, source);
         QualityReturnOrder saved = returnOrderRepository.save(order);
         log.info("创建质检退回单草稿: returnNumber={}, target={}/{}, qty={}",
                 returnNumber, targetType, targetId, quantity);
@@ -107,35 +117,39 @@ public class QualityReturnOrderServiceImpl implements QualityReturnOrderService 
     public QualityReturnOrder updateDraft(String factoryId, String id,
                                            QualityReturnTargetType targetType, String targetId,
                                            String targetName, String materialId,
-                                           BigDecimal quantity, String unit, String reason) {
-        QualityReturnOrder order = get(factoryId, id);
-        if (order.getStatus() != QualityReturnStatus.DRAFT) {
-            throw new BusinessException(409, "仅草稿状态可编辑")
-                    .withHint("请刷新列表查看最新状态");
-        }
+                                           BigDecimal quantity, String unit, String reason, SourceLink source) {
+        QualityReturnOrder order = lock(factoryId, id);
+        requireStatus(order, QualityReturnStatus.DRAFT);
+        boolean targetChanged = (targetType != null && targetType != order.getTargetType())
+                || (targetId != null && !targetId.equals(order.getTargetId()));
         if (targetType != null) order.setTargetType(targetType);
         if (targetId != null) order.setTargetId(targetId);
         if (targetName != null) order.setTargetName(targetName);
         if (materialId != null) order.setMaterialId(materialId);
         if (quantity != null) {
-            if (quantity.compareTo(BigDecimal.ZERO) <= 0) {
-                throw new BusinessException(400, "退回数量必须 > 0");
-            }
+            validateQuantity(quantity);
             order.setQuantity(quantity);
         }
         if (unit != null) order.setUnit(unit);
         if (reason != null) order.setReason(reason);
+        if (source != null || targetChanged || order.getSourceBatchId() != null
+                || order.getTargetType() == QualityReturnTargetType.WORK_PROCESS) {
+            SourceLink effectiveSource = source != null ? source : targetChanged
+                    ? new SourceLink(null, null)
+                    : new SourceLink(order.getOutsourceLineId(), order.getSourceBatchId());
+            validateTarget(order, requireInspection(factoryId, order.getQualityInspectionId()), effectiveSource);
+        } else if (materialId != null) {
+            validateTarget(order, requireInspection(factoryId, order.getQualityInspectionId()),
+                    new SourceLink(null, null));
+        }
         return returnOrderRepository.save(order);
     }
 
     @Override
     @Transactional
     public QualityReturnOrder confirm(String factoryId, String id, Long operatorId) {
-        QualityReturnOrder order = get(factoryId, id);
-        if (order.getStatus() != QualityReturnStatus.DRAFT) {
-            throw new BusinessException(409, "仅草稿状态可确认")
-                    .withHint("当前状态: " + order.getStatus());
-        }
+        QualityReturnOrder order = lock(factoryId, id);
+        requireStatus(order, QualityReturnStatus.DRAFT);
         order.setStatus(QualityReturnStatus.CONFIRMED);
         order.setConfirmedAt(LocalDateTime.now());
         order.setConfirmedBy(operatorId);
@@ -148,22 +162,30 @@ public class QualityReturnOrderServiceImpl implements QualityReturnOrderService 
     @Transactional
     public QualityReturnOrder ship(String factoryId, String id,
                                     String shippingTrackingNo, Long operatorId) {
-        QualityReturnOrder order = get(factoryId, id);
-        if (order.getStatus() != QualityReturnStatus.CONFIRMED) {
-            throw new BusinessException(409, "仅 CONFIRMED 状态可发出")
-                    .withHint("当前状态: " + order.getStatus());
+        return ship(factoryId, id, shippingTrackingNo, operatorId, false);
+    }
+
+    @Override
+    @Transactional
+    public QualityReturnOrder shipForRework(String factoryId, String id, String shippingTrackingNo, Long operatorId) {
+        return ship(factoryId, id, shippingTrackingNo, operatorId, true);
+    }
+
+    private QualityReturnOrder ship(String factoryId, String id, String shippingTrackingNo,
+                                    Long operatorId, boolean rework) {
+        QualityReturnOrder order = lock(factoryId, id);
+        requireStatus(order, QualityReturnStatus.CONFIRMED);
+        boolean linked = order.getTargetType() == QualityReturnTargetType.SUBCONTRACT
+                && trimmed(order.getOutsourceLineId()) != null;
+        if (order.getTargetType() == QualityReturnTargetType.WORK_PROCESS || linked != rework) {
+            throw new BusinessException(409, ErrorMessages.text("qualityReturn.shipAction"))
+                    .withHint(ErrorMessages.text("qualityReturn.shipActionHint"));
         }
-        if (shippingTrackingNo == null || shippingTrackingNo.trim().isEmpty()) {
-            throw new BusinessException(400, "物流单号必填");
+        if (trimmed(shippingTrackingNo) == null || shippingTrackingNo.trim().length() > 128) {
+            throw new BusinessException(400, ErrorMessages.text("qualityReturn.tracking"))
+                    .withHint(ErrorMessages.text("qualityReturn.trackingHint"));
         }
-        // 退回委外: 已关联委外任务行的走委外退货 (扣收货批次 + 进返工待收); 未关联的保持原行为 (只记单发出)。
-        // ⛔ 不在这里对未关联的单 409: 关联入口 (OutsourceService#linkQualityReturn) 还没有接口/界面,
-        //    收紧会让所有存量「退回委外」单发不出去 (#1723 终审 高1)。接上关联入口后再收紧。
-        if (order.getTargetType() == QualityReturnTargetType.SUBCONTRACT
-                && order.getOutsourceLineId() != null && !order.getOutsourceLineId().isBlank()) {
-            if (outsourceService == null) {
-                throw new BusinessException(500, "委外服务未就绪, 退回委外暂不能发出").withCode("OUTSOURCE_SERVICE_UNAVAILABLE");
-            }
+        if (rework) {
             outsourceService.returnGoodsForQualityReturn(factoryId, order, operatorId);
         }
         order.setStatus(QualityReturnStatus.SHIPPED);
@@ -178,11 +200,41 @@ public class QualityReturnOrderServiceImpl implements QualityReturnOrderService 
 
     @Override
     @Transactional
-    public void cancelDraft(String factoryId, String id) {
-        QualityReturnOrder order = get(factoryId, id);
-        if (order.getStatus() != QualityReturnStatus.DRAFT) {
-            throw new BusinessException(409, "仅草稿状态可撤销 (已确认/已发出请走业务流程)");
+    public QualityReturnOrder close(String factoryId, String id, String conclusion, Long operatorId) {
+        QualityReturnOrder order = lock(factoryId, id);
+        if (order.getStatus() != QualityReturnStatus.SHIPPED) {
+            requireStatus(order, QualityReturnStatus.CONFIRMED);
         }
+        return resolve(order, QualityReturnStatus.CLOSED, conclusion, operatorId);
+    }
+
+    @Override
+    @Transactional
+    public QualityReturnOrder voidConfirmed(String factoryId, String id, String reason, Long operatorId) {
+        QualityReturnOrder order = lock(factoryId, id);
+        requireStatus(order, QualityReturnStatus.CONFIRMED);
+        return resolve(order, QualityReturnStatus.VOIDED, reason, operatorId);
+    }
+
+    private QualityReturnOrder resolve(QualityReturnOrder order, QualityReturnStatus status,
+                                      String detail, Long operatorId) {
+        String resolution = trimmed(detail);
+        if (resolution == null || resolution.length() > 500) {
+            throw new BusinessException(400, ErrorMessages.text("qualityReturn.resolution"))
+                    .withHint(ErrorMessages.text("qualityReturn.resolutionHint"));
+        }
+        order.setResolution(resolution);
+        order.setResolvedAt(LocalDateTime.now());
+        order.setResolvedBy(operatorId);
+        order.setStatus(status);
+        return returnOrderRepository.save(order);
+    }
+
+    @Override
+    @Transactional
+    public void cancelDraft(String factoryId, String id) {
+        QualityReturnOrder order = lock(factoryId, id);
+        requireStatus(order, QualityReturnStatus.DRAFT);
         order.softDelete();
         returnOrderRepository.save(order);
         log.info("撤销退回单草稿: returnNumber={}", order.getReturnNumber());
@@ -195,6 +247,149 @@ public class QualityReturnOrderServiceImpl implements QualityReturnOrderService 
                 .orElseThrow(() -> new ResourceNotFoundException("退回单不存在或不属于当前工厂"));
         DataScopeResolver.requireRecordAccess(dataScopeResolver, factoryId, order.getCreatedBy(), "quality_return_orders");
         return order;
+    }
+
+    private QualityReturnOrder lock(String factoryId, String id) {
+        QualityReturnOrder order = returnOrderRepository.findByIdAndFactoryIdForUpdate(id, factoryId)
+                .orElseThrow(() -> new ResourceNotFoundException("退回单不存在或不属于当前工厂"));
+        DataScopeResolver.requireRecordAccess(dataScopeResolver, factoryId, order.getCreatedBy(), "quality_return_orders");
+        return order;
+    }
+
+    private QualityInspection requireInspection(String factoryId, String inspectionId) {
+        if (trimmed(inspectionId) == null) {
+            throw new BusinessException(400, ErrorMessages.text("qualityReturn.inspection"))
+                    .withHint(ErrorMessages.text("qualityReturn.inspectionHint"));
+        }
+        return inspectionRepository.findById(inspectionId.trim())
+                .filter(inspection -> factoryId.equals(inspection.getFactoryId()))
+                .orElseThrow(() -> new ResourceNotFoundException(ErrorMessages.text("qualityReturn.inspection")));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<TargetOption> targets(String factoryId, String inspectionId) {
+        QualityInspection inspection = requireInspection(factoryId, inspectionId);
+        requireReturnableInspection(inspection);
+        List<TargetOption> options = new ArrayList<>();
+        if (inspection.getMaterialBatchId() != null) {
+            materialBatchRepository.findByIdAndFactoryId(inspection.getMaterialBatchId(), factoryId)
+                    .filter(batch -> batch.getSupplierId() != null && batch.getMaterialTypeId() != null)
+                    .ifPresent(batch -> supplierRepository.findByIdAndFactoryId(batch.getSupplierId(), factoryId)
+                            .ifPresent(supplier -> options.add(new TargetOption(QualityReturnTargetType.SUPPLIER,
+                                    supplier.getId(), supplier.getName(), null, batch.getId(),
+                                    batch.getQuantityUnit(), null))));
+        } else if (inspection.getProductionBatchId() != null
+                && productionBatchRepository.findByIdAndFactoryId(inspection.getProductionBatchId(), factoryId).isPresent()) {
+            taskRepository.findByFactoryIdAndProductionBatchIdOrderByProcessOrderAsc(
+                            factoryId, inspection.getProductionBatchId()).stream()
+                    .filter(task -> !Boolean.TRUE.equals(task.getIsOutsourced()))
+                    .forEach(task -> workProcessRepository.findByFactoryIdAndId(factoryId, task.getWorkProcessId())
+                            .ifPresent(process -> options.add(new TargetOption(QualityReturnTargetType.WORK_PROCESS,
+                                    task.getId().toString(), process.getProcessName(), null, null,
+                                    task.getPlannedUnit(), null))));
+        }
+        options.addAll(outsourceService.qualityReturnTargets(factoryId, inspection));
+        return options;
+    }
+
+    private void validateTarget(QualityReturnOrder order, QualityInspection inspection, SourceLink source) {
+        String targetId = trimmed(order.getTargetId());
+        if (order.getTargetType() == null || targetId == null) {
+            throw new BusinessException(400, ErrorMessages.text("qualityReturn.target"))
+                    .withHint(ErrorMessages.text("qualityReturn.targetHint"));
+        }
+        requireReturnableInspection(inspection);
+        order.setQualityInspectionId(inspection.getId());
+        order.setTargetId(targetId);
+        order.setOutsourceLineId(null);
+        order.setSourceBatchId(null);
+        String factoryId = order.getFactoryId();
+        String lineId = source == null ? null : trimmed(source.outsourceLineId());
+        String batchId = source == null ? null : trimmed(source.sourceBatchId());
+        String requestedUnit = trimmed(order.getUnit());
+        switch (order.getTargetType()) {
+            case SUPPLIER -> {
+                var supplier = supplierRepository.findByIdAndFactoryId(targetId, factoryId)
+                        .orElseThrow(QualityReturnOrderServiceImpl::sourceMismatch);
+                String inspectionBatch = inspection.getMaterialBatchId();
+                if (inspectionBatch == null || (batchId != null && !batchId.equals(inspectionBatch)) || lineId != null) {
+                    throw sourceMismatch();
+                }
+                var batch = materialBatchRepository.findByIdAndFactoryId(inspectionBatch, factoryId)
+                        .filter(value -> targetId.equals(value.getSupplierId()) && value.getMaterialTypeId() != null)
+                        .orElseThrow(QualityReturnOrderServiceImpl::sourceMismatch);
+                if (order.getMaterialId() != null && !Objects.equals(order.getMaterialId(), batch.getMaterialTypeId())) {
+                    throw sourceMismatch();
+                }
+                validateUnit(factoryId, requestedUnit, batch.getQuantityUnit());
+                order.setMaterialId(batch.getMaterialTypeId());
+                order.setSourceBatchId(batch.getId());
+                order.setTargetName(supplier.getName());
+                order.setUnit(batch.getQuantityUnit());
+            }
+            case SUBCONTRACT -> {
+                if (order.getMaterialId() != null) {
+                    throw sourceMismatch();
+                }
+                outsourceService.linkQualityReturn(factoryId, order, inspection, lineId, batchId);
+                validateUnit(factoryId, requestedUnit, order.getUnit());
+            }
+            case WORK_PROCESS -> {
+                if (lineId != null || batchId != null || inspection.getMaterialBatchId() != null
+                        || inspection.getProductionBatchId() == null) {
+                    throw sourceMismatch();
+                }
+                productionBatchRepository.findByIdAndFactoryId(inspection.getProductionBatchId(), factoryId)
+                        .orElseThrow(QualityReturnOrderServiceImpl::sourceMismatch);
+                var task = taskRepository.findByFactoryIdAndProductionBatchIdOrderByProcessOrderAsc(
+                                factoryId, inspection.getProductionBatchId()).stream()
+                        .filter(value -> targetId.equals(value.getId().toString()) && !Boolean.TRUE.equals(value.getIsOutsourced()))
+                        .findFirst().orElseThrow(QualityReturnOrderServiceImpl::sourceMismatch);
+                order.setMaterialId(null);
+                order.setTargetName(workProcessRepository.findByFactoryIdAndId(factoryId, task.getWorkProcessId())
+                        .orElseThrow(QualityReturnOrderServiceImpl::sourceMismatch).getProcessName());
+            }
+        }
+    }
+
+    private static void requireReturnableInspection(QualityInspection inspection) {
+        if (!"FAIL".equals(inspection.getResult()) && !"FAILED".equals(inspection.getResult())
+                && !"CONDITIONAL".equals(inspection.getResult())) {
+            throw new BusinessException(409, ErrorMessages.text("qualityReturn.passed"))
+                    .withHint(ErrorMessages.text("qualityReturn.inspectionHint"));
+        }
+    }
+
+    private static BusinessException sourceMismatch() {
+        return new BusinessException(409, ErrorMessages.text("qualityReturn.sourceMismatch"))
+                .withHint(ErrorMessages.text("qualityReturn.sourceMismatchHint"));
+    }
+
+    private void validateUnit(String factoryId, String requestedUnit, String sourceUnit) {
+        if (requestedUnit != null && !unitContractService.areEquivalent(factoryId, requestedUnit, sourceUnit)) {
+            throw new BusinessException(400, ErrorMessages.text("qualityReturn.unit"))
+                    .withHint(ErrorMessages.text("qualityReturn.unitHint", "unit", sourceUnit));
+        }
+    }
+
+    private static void requireStatus(QualityReturnOrder order, QualityReturnStatus expected) {
+        if (order.getStatus() != expected) {
+            throw new BusinessException(409, ErrorMessages.text("qualityReturn.state"))
+                    .withHint(ErrorMessages.text("qualityReturn.stateHint"));
+        }
+    }
+
+    private static void validateQuantity(BigDecimal quantity) {
+        if (quantity == null || quantity.signum() <= 0 || quantity.stripTrailingZeros().scale() > 4
+                || quantity.compareTo(new BigDecimal("100000000000")) >= 0) {
+            throw new BusinessException(400, ErrorMessages.text("qualityReturn.quantity"))
+                    .withHint(ErrorMessages.text("qualityReturn.quantityHint"));
+        }
+    }
+
+    private static String trimmed(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 
     @Override

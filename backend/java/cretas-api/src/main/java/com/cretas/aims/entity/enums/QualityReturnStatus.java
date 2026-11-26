@@ -13,7 +13,9 @@ package com.cretas.aims.entity.enums;
 public enum QualityReturnStatus {
     DRAFT("草稿", "质检员创建, 可编辑"),
     CONFIRMED("已确认", "已通知接收方, 等待发出"),
-    SHIPPED("已发出", "物流确认发出, 流程完成");
+    SHIPPED("已发出", "物流确认发出"),
+    CLOSED("已办结", "已登记处理结论"),
+    VOIDED("已作废", "已登记作废原因");
 
     private final String displayName;
     private final String description;

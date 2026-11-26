@@ -8,7 +8,8 @@ package com.cretas.aims.entity.enums;
  */
 public enum QualityReturnTargetType {
     SUPPLIER("退回供应商", "原料质检不合格, 退回采购供应商"),
-    SUBCONTRACT("退回委外", "委外加工成品不合格, 退回加工厂");
+    SUBCONTRACT("退回委外", "委外质检不合格，退回委外单"),
+    WORK_PROCESS("退回本厂工序", "按生产批次登记工序退回");
 
     private final String displayName;
     private final String description;

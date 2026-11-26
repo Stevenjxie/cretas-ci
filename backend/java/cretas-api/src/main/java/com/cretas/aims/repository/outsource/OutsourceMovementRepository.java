@@ -14,6 +14,8 @@ public interface OutsourceMovementRepository extends JpaRepository<OutsourceMove
     /** 本行全部收发 (按时间)。带 factoryId: 不靠调用方先验过行的租户 (#1755 复审 L5)。 */
     List<OutsourceMovement> findByFactoryIdAndLineIdOrderByCreatedAtAsc(String factoryId, String lineId);
 
+    List<OutsourceMovement> findByFactoryIdAndTargetBatchId(String factoryId, String targetBatchId);
+
     List<OutsourceMovement> findByFactoryIdAndLineIdInAndMovementTypeIn(String factoryId, Collection<String> lineIds,
                                                                         Collection<OutsourceMovement.Type> types);
 

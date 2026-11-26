@@ -9,6 +9,7 @@ import com.cretas.aims.entity.enums.QualityReturnStatus;
 import com.cretas.aims.entity.enums.QualityReturnTargetType;
 import com.cretas.aims.service.MobileService;
 import com.cretas.aims.service.QualityReturnOrderService;
+import com.cretas.aims.service.QualityReturnOrderService.SourceLink;
 import com.cretas.aims.utils.TokenUtils;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -20,6 +21,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * Sprint4-H Q-RETURN-1: 质检退回单控制器.
@@ -55,6 +57,7 @@ public class QualityReturnOrderController {
                 request.getQuantity(),
                 request.getUnit(),
                 request.getReason(),
+                new SourceLink(request.getOutsourceLineId(), request.getSourceBatchId()),
                 userId);
         return ApiResponse.success("退回单已创建", order);
     }
@@ -87,6 +90,13 @@ public class QualityReturnOrderController {
         return ApiResponse.success("查询成功", returnService.get(factoryId, id));
     }
 
+    @GetMapping("/targets")
+    @RequirePermission({"quality:read_write"})
+    public ApiResponse<List<QualityReturnOrderService.TargetOption>> targets(
+            @PathVariable String factoryId, @RequestParam String inspectionId) {
+        return ApiResponse.success("查询成功", returnService.targets(factoryId, inspectionId));
+    }
+
     @PutMapping("/{id}")
     @Operation(summary = "更新草稿 (仅 DRAFT 可改)")
     @RequirePermission({"quality:read_write"})
@@ -102,7 +112,9 @@ public class QualityReturnOrderController {
                 request.getMaterialId(),
                 request.getQuantity(),
                 request.getUnit(),
-                request.getReason());
+                request.getReason(),
+                request.getOutsourceLineId() == null && request.getSourceBatchId() == null ? null
+                        : new SourceLink(request.getOutsourceLineId(), request.getSourceBatchId()));
         return ApiResponse.success("更新成功", order);
     }
 
@@ -130,6 +142,33 @@ public class QualityReturnOrderController {
                 returnService.ship(factoryId, id, request.getShippingTrackingNo(), userId));
     }
 
+    @PutMapping("/{id}/ship-for-rework")
+    @RequirePermission(value = {"quality:read_write", "production:read_write"}, requireAll = true)
+    public ApiResponse<QualityReturnOrder> shipForRework(
+            @PathVariable String factoryId, @PathVariable String id,
+            @RequestHeader("Authorization") String authorization, @RequestBody ShipReturnRequest request) {
+        return ApiResponse.success("已发出",
+                returnService.shipForRework(factoryId, id, request.getShippingTrackingNo(), extractUserId(authorization)));
+    }
+
+    @PutMapping("/{id}/close")
+    @RequirePermission({"quality:read_write"})
+    public ApiResponse<QualityReturnOrder> close(
+            @PathVariable String factoryId, @PathVariable String id,
+            @RequestHeader("Authorization") String authorization, @RequestBody ResolutionRequest request) {
+        return ApiResponse.success("已办结",
+                returnService.close(factoryId, id, request.getDetail(), extractUserId(authorization)));
+    }
+
+    @PutMapping("/{id}/void")
+    @RequirePermission({"quality:read_write"})
+    public ApiResponse<QualityReturnOrder> voidConfirmed(
+            @PathVariable String factoryId, @PathVariable String id,
+            @RequestHeader("Authorization") String authorization, @RequestBody ResolutionRequest request) {
+        return ApiResponse.success("已作废",
+                returnService.voidConfirmed(factoryId, id, request.getDetail(), extractUserId(authorization)));
+    }
+
     @DeleteMapping("/{id}")
     @Operation(summary = "撤销草稿 (仅 DRAFT)")
     @RequirePermission({"quality:read_write"})
@@ -152,6 +191,8 @@ public class QualityReturnOrderController {
         private BigDecimal quantity;
         private String unit;
         private String reason;
+        private String outsourceLineId;
+        private String sourceBatchId;
     }
 
     @lombok.Data
@@ -163,6 +204,13 @@ public class QualityReturnOrderController {
         private BigDecimal quantity;
         private String unit;
         private String reason;
+        private String outsourceLineId;
+        private String sourceBatchId;
+    }
+
+    @lombok.Data
+    public static class ResolutionRequest {
+        private String detail;
     }
 
     @lombok.Data

@@ -10,6 +10,9 @@ import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.ProductionBatch;
 import com.cretas.aims.entity.ProductionPlan;
 import com.cretas.aims.entity.QualityReturnOrder;
+import com.cretas.aims.entity.QualityInspection;
+import com.cretas.aims.i18n.ErrorMessages;
+import com.cretas.aims.service.QualityReturnOrderService.TargetOption;
 import com.cretas.aims.entity.Supplier;
 import com.cretas.aims.entity.enums.ArApApprovalStatus;
 import com.cretas.aims.entity.enums.CounterpartyType;
@@ -1229,11 +1232,7 @@ public class OutsourceService {
         boolean isReworkBatch = batchId != null && lineMovements.stream()
                 .anyMatch(m -> m.getMovementType() == OutsourceMovement.Type.CONSUME
                         && REWORK_MARK.equals(m.getReason()) && batchId.equals(m.getTargetBatchId()));
-        boolean isReceiptGood = lineMovements.stream()
-                .anyMatch(m -> batchId != null && batchId.equals(m.getTargetBatchId())
-                        && (m.getMovementType() == OutsourceMovement.Type.RECEIVE
-                            || (m.getMovementType() == OutsourceMovement.Type.CONSUME && REWORK_MARK.equals(m.getReason())))
-                        && !"DEFECT".equals(m.getReason()));
+        boolean isReceiptGood = lineMovements.stream().anyMatch(m -> isReturnableReceipt(m, batchId));
         if (!isReceiptGood) {
             throw bad(409, "只能退本行收货的合格批次", "OUTSOURCE_GOODS_RETURN_BATCH_INVALID", "sourceBatchId");
         }
@@ -1560,19 +1559,143 @@ public class OutsourceService {
 
     /** 把质检退回单 (SUBCONTRACT) 关联到委外任务行与被退的收货批次, 之后 ship 才会扣库存、冲加工费。 */
     @Transactional
-    public void linkQualityReturn(String factoryId, QualityReturnOrder qro, String lineId, String sourceBatchId) {
-        if (qro.getTargetType() != QualityReturnTargetType.SUBCONTRACT) {
-            throw bad(409, "只有「退回委外」的退回单能关联委外任务行", "OUTSOURCE_QRO_NOT_SUBCONTRACT", null);
+    public void linkQualityReturn(String factoryId, QualityReturnOrder qro, QualityInspection inspection,
+                                  String lineId, String sourceBatchId) {
+        if (qro.getTargetType() != QualityReturnTargetType.SUBCONTRACT || isBlank(lineId) || isBlank(sourceBatchId)) {
+            throw new BusinessException(400, ErrorMessages.text("qualityReturn.outsourceSource"))
+                    .withHint(ErrorMessages.text("qualityReturn.outsourceSourceHint"));
         }
         OutsourceOrderLine line = lineRepository.findByIdAndFactoryId(lineId, factoryId)
-                .orElseThrow(() -> new ResourceNotFoundException("委外任务行不存在"));
+                .orElseThrow(OutsourceService::qualityReturnSourceMismatch);
         OutsourceOrder order = orderRepository.findByIdAndFactoryId(line.getOrderId(), factoryId)
-                .orElseThrow(() -> new ResourceNotFoundException("委外单不存在"));
-        if (qro.getTargetId() != null && !qro.getTargetId().equals(order.getSupplierId())) {
-            throw bad(409, "退回单的接收方与委外单的委外厂不一致", "OUTSOURCE_QRO_SUPPLIER_MISMATCH", "targetId");
+                .orElseThrow(OutsourceService::qualityReturnSourceMismatch);
+        if (!order.getId().equals(qro.getTargetId()) || !allowsQualityReturn(order, line)
+                || !matchesInspection(line, inspection)) {
+            throw qualityReturnSourceMismatch();
+        }
+        var stock = qualityReturnStocks(factoryId, inspection).getOrDefault(line.getId(), List.of()).stream()
+                .filter(batch -> sourceBatchId.equals(batch.id()))
+                .findFirst()
+                .orElseThrow(OutsourceService::qualityReturnSourceMismatch);
+        if (qro.getQuantity().compareTo(stock.available().min(nz(line.getReceivedGoodQuantity()))) > 0) {
+            throw new BusinessException(409, ErrorMessages.text("qualityReturn.quantityUnavailable"))
+                    .withHint(ErrorMessages.text("qualityReturn.quantityUnavailableHint"));
         }
         qro.setOutsourceLineId(line.getId());
         qro.setSourceBatchId(sourceBatchId);
+        qro.setUnit(line.getUnit());
+        qro.setTargetName(order.getOrderNo());
+    }
+
+    @Transactional(readOnly = true)
+    public List<TargetOption> qualityReturnTargets(String factoryId, QualityInspection inspection) {
+        List<TargetOption> options = new ArrayList<>();
+        qualityReturnStocks(factoryId, inspection).forEach((lineId, stocks) ->
+                lineRepository.findByIdAndFactoryId(lineId, factoryId).ifPresent(line ->
+                        orderRepository.findByIdAndFactoryId(line.getOrderId(), factoryId)
+                                .filter(order -> allowsQualityReturn(order, line)).ifPresent(order ->
+                                        stocks.forEach(stock -> options.add(new TargetOption(
+                                                QualityReturnTargetType.SUBCONTRACT, order.getId(),
+                                                order.getOrderNo() + " · " + line.getLineNo() + " · " + stock.number(),
+                                                lineId, stock.id(), line.getUnit(),
+                                                stock.available().min(nz(line.getReceivedGoodQuantity())).max(ZERO)))))));
+        return options;
+    }
+
+    private record QualityReturnStock(String id, String number, OutsourceOrderLine.OutputKind kind,
+                                      BigDecimal available) {}
+
+    private Map<String, List<QualityReturnStock>> qualityReturnStocks(String factoryId, QualityInspection inspection) {
+        Map<String, List<QualityReturnStock>> stocks = new LinkedHashMap<>();
+        if (!factoryId.equals(inspection.getFactoryId())) {
+            return stocks;
+        }
+        if (!isBlank(inspection.getMaterialBatchId())) {
+            materialBatchRepository.findByIdAndFactoryId(inspection.getMaterialBatchId(), factoryId)
+                    .map(OutsourceService::qualityReturnStock).ifPresent(stock ->
+                            addQualityReturnStockForReceipt(factoryId, inspection, stock, stocks));
+            return stocks;
+        }
+        if (inspection.getProductionBatchId() == null) {
+            return stocks;
+        }
+        productionBatchRepository.findByIdAndFactoryId(inspection.getProductionBatchId(), factoryId).ifPresent(production -> {
+            finishedGoodsBatchRepository.findByFactoryIdAndBatchNumber(factoryId, production.getBatchNumber())
+                    .filter(batch -> Objects.equals(batch.getProductTypeId(), production.getProductTypeId())
+                            && Objects.equals(batch.getProductionPlanId(), production.getProductionPlanId()))
+                    .map(OutsourceService::qualityReturnStock).ifPresent(stock ->
+                            addQualityReturnStockForReceipt(factoryId, inspection, stock, stocks));
+            for (var line : lineRepository.findByFactoryIdAndProductionBatchId(factoryId, production.getId())) {
+                var receiptIds = movementRepository.findByFactoryIdAndLineIdOrderByCreatedAtAsc(factoryId, line.getId())
+                        .stream().filter(movement -> isReturnableReceipt(movement, movement.getTargetBatchId()))
+                        .map(OutsourceMovement::getTargetBatchId).collect(Collectors.toSet());
+                if (receiptIds.isEmpty()) {
+                    continue;
+                }
+                var lineStocks = line.getOutputKind() == OutsourceOrderLine.OutputKind.FINISHED
+                        ? finishedGoodsBatchRepository.findByFactoryIdAndIdIn(factoryId, receiptIds).stream()
+                                .map(OutsourceService::qualityReturnStock).toList()
+                        : materialBatchRepository.findAllById(receiptIds).stream()
+                                .filter(batch -> factoryId.equals(batch.getFactoryId()))
+                                .map(OutsourceService::qualityReturnStock).toList();
+                for (var stock : lineStocks) {
+                    addQualityReturnStock(stocks, line.getId(), stock);
+                }
+            }
+        });
+        return stocks;
+    }
+
+    private void addQualityReturnStockForReceipt(String factoryId, QualityInspection inspection, QualityReturnStock stock,
+                                                 Map<String, List<QualityReturnStock>> stocks) {
+        for (var movement : movementRepository.findByFactoryIdAndTargetBatchId(factoryId, stock.id())) {
+            if (isReturnableReceipt(movement, stock.id())) {
+                lineRepository.findByIdAndFactoryId(movement.getLineId(), factoryId)
+                        .filter(line -> line.getOutputKind() == stock.kind() && matchesInspection(line, inspection))
+                        .ifPresent(line -> addQualityReturnStock(stocks, line.getId(), stock));
+            }
+        }
+    }
+
+    private static void addQualityReturnStock(Map<String, List<QualityReturnStock>> stocks,
+                                              String lineId, QualityReturnStock stock) {
+        var lineStocks = stocks.computeIfAbsent(lineId, ignored -> new ArrayList<>());
+        if (lineStocks.stream().noneMatch(value -> value.id().equals(stock.id()))) {
+            lineStocks.add(stock);
+        }
+    }
+
+    private static QualityReturnStock qualityReturnStock(FinishedGoodsBatch batch) {
+        return new QualityReturnStock(batch.getId(), batch.getBatchNumber(),
+                OutsourceOrderLine.OutputKind.FINISHED, batch.getAvailableQuantity());
+    }
+
+    private static QualityReturnStock qualityReturnStock(MaterialBatch batch) {
+        return new QualityReturnStock(batch.getId(), batch.getBatchNumber(),
+                OutsourceOrderLine.OutputKind.SEMI, batch.getCurrentQuantity());
+    }
+
+    private static boolean allowsQualityReturn(OutsourceOrder order, OutsourceOrderLine line) {
+        return order.getStatus() == OutsourceOrder.Status.RELEASED
+                && line.getStatus() != OutsourceOrderLine.Status.CANCELLED;
+    }
+
+    private static boolean matchesInspection(OutsourceOrderLine line, QualityInspection inspection) {
+        return line.getFactoryId().equals(inspection.getFactoryId())
+                && (line.getProductionBatchId() == null
+                    || line.getProductionBatchId().equals(inspection.getProductionBatchId()));
+    }
+
+    private static boolean isReturnableReceipt(OutsourceMovement movement, String batchId) {
+        return batchId != null && batchId.equals(movement.getTargetBatchId())
+                && (movement.getMovementType() == OutsourceMovement.Type.RECEIVE
+                    || (movement.getMovementType() == OutsourceMovement.Type.CONSUME && REWORK_MARK.equals(movement.getReason())))
+                && !"DEFECT".equals(movement.getReason());
+    }
+
+    private static BusinessException qualityReturnSourceMismatch() {
+        return new BusinessException(409, ErrorMessages.text("qualityReturn.sourceMismatch"))
+                .withHint(ErrorMessages.text("qualityReturn.sourceMismatchHint"));
     }
 
     // ==================== 内部 ====================

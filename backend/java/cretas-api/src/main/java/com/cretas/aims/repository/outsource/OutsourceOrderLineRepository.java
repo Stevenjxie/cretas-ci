@@ -15,6 +15,8 @@ public interface OutsourceOrderLineRepository extends JpaRepository<OutsourceOrd
 
     Optional<OutsourceOrderLine> findByIdAndFactoryId(String id, String factoryId);
 
+    List<OutsourceOrderLine> findByFactoryIdAndProductionBatchId(String factoryId, Long productionBatchId);
+
     List<OutsourceOrderLine> findByFactoryIdAndProductionPlanIdIn(String factoryId, Collection<String> planIds);
 
     List<OutsourceOrderLine> findByFactoryIdAndWorkProcessTaskIdIn(String factoryId, Collection<Long> taskIds);

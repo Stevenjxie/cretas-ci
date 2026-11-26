@@ -1,237 +1,221 @@
 <script setup lang="ts">
-/**
- * Sprint4-H Q-RETURN-1 — 质检退回单列表 (PC).
- *
- * 状态机操作:
- *   - DRAFT       → 编辑 / 确认 / 撤销
- *   - CONFIRMED   → 发出 (填物流单号)
- *   - SHIPPED     → 只读
- *
- * 区分 T-RTA 客户销售退货 (/sales/returns) — 此处是上游退回.
- */
-import { ref, computed, onMounted } from 'vue';
-import { useAuthStore } from '@/store/modules/auth';
+import { computed, onMounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
+import { useAuthStore } from '@/store/modules/auth';
+import { usePermissionStore } from '@/store/modules/permission';
+import { useT } from '@/i18n-pilot/useT';
 import type { CsTableColumn as TableColumn } from '@/types/csTable';
-import { badgeColor } from '@/utils/csBadge';
 import iconReturns from '@/assets/quality/icon-returns.webp';
 import {
-  listReturns,
-  createReturn,
-  confirmReturn,
-  shipReturn,
-  cancelReturn,
-  RETURN_STATUS_LABELS,
-  RETURN_TARGET_LABELS,
-  type QualityReturnOrder,
-  type QualityReturnStatus,
-  type QualityReturnTargetType,
+  cancelReturn, confirmReturn, createReturn, listReturns, listReturnTargets, resolveReturn,
+  QUALITY_RETURN_STATUSES, QUALITY_RETURN_TARGET_TYPES, searchReturnInspections, shipReturn,
+  type QualityReturnOrder, type QualityReturnStatus, type QualityReturnTarget,
+  type QualityReturnTargetType, type ReturnInspection,
 } from '@/api/qualityReturn';
 
-const authStore = useAuthStore();
-const factoryId = computed(() => authStore.factoryId);
+const auth = useAuthStore();
+const permissions = usePermissionStore();
+const factoryId = computed(() => auth.factoryId);
+const canWrite = computed(() => permissions.canWrite('quality'));
+const { t } = useT();
+const label = (key: string, values?: Record<string, unknown>) => t('qualityReturn.' + key, values);
+const statusLabel = (status: QualityReturnStatus) => label('status.' + status);
+const targetLabel = (target: QualityReturnTargetType) => label('target.' + target);
 
-const loading = ref(false);
 const rows = ref<QualityReturnOrder[]>([]);
-const pagination = ref({ page: 1, size: 20, total: 0 });
-const filterStatus = ref<QualityReturnStatus | undefined>(undefined);
-const filterTarget = ref<QualityReturnTargetType | undefined>(undefined);
-
-const showCreateDialog = ref(false);
-const showShipDialog = ref(false);
+const page = ref(1);
+const size = 20;
+const total = ref(0);
+const loading = ref(false);
 const submitting = ref(false);
-const currentOrder = ref<QualityReturnOrder | null>(null);
+const filterStatus = ref<QualityReturnStatus>();
+const filterTarget = ref<QualityReturnTargetType>();
+const statusItems = computed(() => QUALITY_RETURN_STATUSES.map(value => ({ value, label: statusLabel(value) })));
+const targetItems = computed(() => QUALITY_RETURN_TARGET_TYPES.map(value => ({ value, label: targetLabel(value) })));
 
-const createForm = ref({
-  qualityInspectionId: '',
-  targetType: 'SUPPLIER' as QualityReturnTargetType,
-  targetId: '',
-  targetName: '',
-  materialId: '',
-  quantity: 1,
-  unit: '',
-  reason: '',
-});
-
-const shipForm = ref({
-  shippingTrackingNo: '',
-});
-
-const STATUS_OPTIONS: QualityReturnStatus[] = ['DRAFT', 'CONFIRMED', 'SHIPPED'];
-const TARGET_OPTIONS: QualityReturnTargetType[] = ['SUPPLIER', 'SUBCONTRACT'];
-const STATUS_ITEMS = STATUS_OPTIONS.map((s) => ({ label: RETURN_STATUS_LABELS[s], value: s }));
-const TARGET_ITEMS = TARGET_OPTIONS.map((t) => ({ label: RETURN_TARGET_LABELS[t], value: t }));
-const TARGET_RADIO_ITEMS = [
-  { label: '退回供应商', value: 'SUPPLIER' },
-  { label: '退回委外', value: 'SUBCONTRACT' },
-];
-const R = { class: { th: 'text-right', td: 'text-right' } };
-const columns: TableColumn<QualityReturnOrder>[] = [
-  { accessorKey: 'returnNumber', header: '单号' },
-  { id: 'targetType', header: '退回类型' },
-  { id: 'targetName', header: '接收方' },
-  { accessorKey: 'quantity', header: '数量', meta: R },
-  { accessorKey: 'unit', header: '单位' },
-  { accessorKey: 'reason', header: '原因' },
-  { id: 'status', header: '状态' },
-  { id: 'shippingTrackingNo', header: '物流单号' },
-  { accessorKey: 'createdAt', header: '创建时间' },
-  { id: 'actions', header: '操作' },
-];
+const columns = computed<TableColumn<QualityReturnOrder>[]>(() => [
+  { accessorKey: 'returnNumber', header: label('number') },
+  { id: 'targetType', header: label('targetType') },
+  { id: 'targetName', header: label('recipient') },
+  { accessorKey: 'quantity', header: label('quantity'), meta: { class: { th: 'text-right', td: 'text-right' } } },
+  { accessorKey: 'unit', header: label('unit') },
+  { accessorKey: 'reason', header: label('reason') },
+  { id: 'status', header: label('statusLabel') },
+  { accessorKey: 'shippingTrackingNo', header: label('tracking') },
+  { accessorKey: 'resolution', header: label('resolution') },
+  { accessorKey: 'createdAt', header: label('createdAt') },
+  { id: 'actions', header: label('actions') },
+]);
 
 async function load() {
-  if (!factoryId.value) {
-    ElMessage.warning('未登录或缺少工厂上下文');
-    return;
-  }
+  if (!factoryId.value) return;
   loading.value = true;
   try {
     const res = await listReturns(factoryId.value, {
-      status: filterStatus.value || undefined,
-      targetType: filterTarget.value || undefined,
-      page: pagination.value.page,
-      size: pagination.value.size,
+      status: filterStatus.value, targetType: filterTarget.value, page: page.value, size,
     });
-    if (res.success && res.data) {
-      rows.value = res.data.content;
-      pagination.value.total = res.data.totalElements;
-    }
+    if (!res.success || !res.data) return;
+    rows.value = res.data.content;
+    total.value = res.data.totalElements;
   } finally {
     loading.value = false;
   }
 }
 
-function statusTagType(s: QualityReturnStatus): 'success' | 'warning' | 'info' {
-  if (s === 'SHIPPED') return 'success';
-  if (s === 'CONFIRMED') return 'warning';
-  return 'info';
+function changePage(next: number) {
+  page.value = next;
+  void load();
 }
 
-function handlePageChange(page: number) {
-  pagination.value.page = page;
-  load();
+const showCreate = ref(false);
+const inspectionKeyword = ref('');
+const inspections = ref<ReturnInspection[]>([]);
+const inspectionId = ref('');
+const targets = ref<QualityReturnTarget[]>([]);
+const targetKey = ref<string>();
+const quantity = ref<number>(1);
+const returnReason = ref('');
+const findingInspections = ref(false);
+const findingTargets = ref(false);
+const searched = ref(false);
+const sourceOptions = computed(() => targets.value.map((target, index) => ({
+  label: targetLabel(target.type) + ' · ' + target.label, value: String(index),
+})));
+const target = computed(() => targetKey.value === undefined ? undefined : targets.value[Number(targetKey.value)]);
+const max = computed(() => target.value?.maxQuantity ?? undefined);
+const createValid = computed(() => !!inspectionId.value && !!target.value && Number.isFinite(quantity.value)
+  && quantity.value > 0 && (max.value === undefined || quantity.value <= max.value));
+
+function openCreate() {
+  inspectionKeyword.value = '';
+  inspections.value = [];
+  inspectionId.value = '';
+  targets.value = [];
+  targetKey.value = undefined;
+  quantity.value = 1;
+  returnReason.value = '';
+  searched.value = false;
+  showCreate.value = true;
 }
 
-function clearFilters() {
-  filterStatus.value = undefined;
-  filterTarget.value = undefined;
-  handleFilterChange();
-}
-
-function handleFilterChange() {
-  pagination.value.page = 1;
-  load();
-}
-
-function openCreateDialog() {
-  createForm.value = {
-    qualityInspectionId: '',
-    targetType: 'SUPPLIER',
-    targetId: '',
-    targetName: '',
-    materialId: '',
-    quantity: 1,
-    unit: '',
-    reason: '',
-  };
-  showCreateDialog.value = true;
-}
-
-async function handleCreateSubmit() {
-  if (!createForm.value.qualityInspectionId.trim()) {
-    ElMessage.warning('关联质检记录 ID 必填');
-    return;
+async function findInspections() {
+  if (!inspectionKeyword.value.trim() || findingInspections.value || findingTargets.value) return;
+  const factory = factoryId.value;
+  findingInspections.value = true;
+  inspectionId.value = '';
+  inspections.value = [];
+  targets.value = [];
+  targetKey.value = undefined;
+  searched.value = false;
+  try {
+    const res = await searchReturnInspections(factory, inspectionKeyword.value.trim());
+    if (factory !== factoryId.value || !res.success || !res.data) return;
+    inspections.value = res.data.content.filter(row => ['FAIL', 'FAILED', 'CONDITIONAL'].includes(row.result));
+    searched.value = true;
+  } finally {
+    findingInspections.value = false;
   }
-  if (!createForm.value.targetId.trim()) {
-    ElMessage.warning('接收方 ID 必填');
-    return;
+}
+
+async function selectInspection(id: string) {
+  const factory = factoryId.value;
+  inspectionId.value = id;
+  targetKey.value = undefined;
+  targets.value = [];
+  findingTargets.value = true;
+  try {
+    const res = await listReturnTargets(factory, id);
+    if (inspectionId.value !== id || factoryId.value !== factory || !res.success || !res.data) return;
+    targets.value = res.data;
+  } finally {
+    if (inspectionId.value === id) findingTargets.value = false;
   }
-  if (createForm.value.quantity <= 0) {
-    ElMessage.warning('退回数量必须 > 0');
-    return;
-  }
+}
+
+function inspectionLabel(row: ReturnInspection): string {
+  return [row.inspectionNumber ?? label('unnumbered'), row.batchNumber, row.productName].filter(Boolean).join(' · ');
+}
+
+async function submitCreate() {
+  if (!createValid.value || !target.value || submitting.value) return;
+  const selected = target.value;
   submitting.value = true;
   try {
     const res = await createReturn(factoryId.value, {
-      qualityInspectionId: createForm.value.qualityInspectionId.trim(),
-      targetType: createForm.value.targetType,
-      targetId: createForm.value.targetId.trim(),
-      targetName: createForm.value.targetName.trim() || null,
-      materialId: createForm.value.materialId.trim() || null,
-      quantity: createForm.value.quantity,
-      unit: createForm.value.unit.trim() || null,
-      reason: createForm.value.reason.trim() || null,
+      qualityInspectionId: inspectionId.value, targetType: selected.type, targetId: selected.id,
+      outsourceLineId: selected.outsourceLineId, sourceBatchId: selected.sourceBatchId,
+      quantity: quantity.value, unit: selected.unit, reason: returnReason.value.trim() || null,
     });
-    if (res.success) {
-      ElMessage.success(`已创建退回单 ${res.data?.returnNumber || ''}`);
-      showCreateDialog.value = false;
-      load();
-    }
+    if (!res.success) return;
+    showCreate.value = false;
+    ElMessage.success(label('created', { number: res.data?.returnNumber ?? '' }));
+    changePage(1);
   } finally {
     submitting.value = false;
   }
 }
 
-async function handleConfirm(row: QualityReturnOrder) {
-  try {
-    await ElMessageBox.confirm(
-      `确认退回单 ${row.returnNumber} (DRAFT → CONFIRMED)?`,
-      '确认退回单',
-      { type: 'warning' },
-    );
-  } catch {
-    return;
-  }
-  const res = await confirmReturn(factoryId.value, row.id);
-  if (res.success) {
-    ElMessage.success('已确认');
-    load();
-  }
+const action = ref<'ship' | 'close' | 'void'>();
+const current = ref<QualityReturnOrder>();
+const tracking = ref('');
+const reasonCode = ref<string>();
+const detail = ref('');
+const actionOpen = computed({ get: () => action.value !== undefined, set: open => { if (!open) action.value = undefined; } });
+const isRework = (row: QualityReturnOrder) => row.targetType === 'SUBCONTRACT' && !!row.outsourceLineId;
+const actionName = computed(() => action.value === 'ship' && current.value && isRework(current.value)
+  ? label('shipRework') : action.value ? label(action.value) : '');
+const reasonItems = computed(() => (action.value === 'void' ? ['duplicate', 'wrongSource', 'withdrawn'] : ['handled', 'handedOff', 'verified'])
+  .concat('other').map(value => ({ value, label: label('reasonCode.' + value) })));
+const actionDetail = computed(() => {
+  if (!reasonCode.value) return '';
+  if (reasonCode.value === 'other') return detail.value.trim();
+  return label('reasonCode.' + reasonCode.value);
+});
+
+function openAction(row: QualityReturnOrder, next: 'ship' | 'close' | 'void') {
+  current.value = row;
+  tracking.value = '';
+  reasonCode.value = undefined;
+  detail.value = '';
+  action.value = next;
 }
 
-function openShipDialog(row: QualityReturnOrder) {
-  currentOrder.value = row;
-  shipForm.value.shippingTrackingNo = '';
-  showShipDialog.value = true;
-}
-
-async function handleShipSubmit() {
-  if (!currentOrder.value) return;
-  if (!shipForm.value.shippingTrackingNo.trim()) {
-    ElMessage.warning('物流单号必填');
-    return;
-  }
+async function submitAction() {
+  if (!current.value || !action.value || submitting.value) return;
+  const row = current.value;
+  const next = action.value;
+  const value = next === 'ship' ? tracking.value.trim() : actionDetail.value;
+  if (!value) return;
   submitting.value = true;
   try {
-    const res = await shipReturn(
-      factoryId.value,
-      currentOrder.value.id,
-      shipForm.value.shippingTrackingNo.trim(),
-    );
-    if (res.success) {
-      ElMessage.success('已发出');
-      showShipDialog.value = false;
-      load();
-    }
+    const res = next === 'ship'
+      ? await shipReturn(factoryId.value, row.id, value, isRework(row))
+      : await resolveReturn(factoryId.value, row.id, next, value);
+    if (!res.success) return;
+    ElMessage.success(statusLabel(res.data.status));
+    action.value = undefined;
+    await load();
   } finally {
     submitting.value = false;
   }
 }
 
-async function handleCancel(row: QualityReturnOrder) {
+async function changeDraft(row: QualityReturnOrder, next: 'confirm' | 'cancelDraft') {
+  if (submitting.value) return;
+  submitting.value = true;
   try {
-    await ElMessageBox.confirm(
-      `撤销退回单草稿 ${row.returnNumber}? 操作不可恢复.`,
-      '撤销草稿',
-      { type: 'warning', confirmButtonText: '确认撤销', cancelButtonText: '取消' },
-    );
-  } catch {
-    return;
-  }
-  const res = await cancelReturn(factoryId.value, row.id);
-  if (res.success) {
-    ElMessage.success('已撤销');
-    load();
+    try {
+      await ElMessageBox.confirm(label('actionPrompt', { action: label(next), number: row.returnNumber }),
+        label(next), { type: 'warning', confirmButtonText: label(next), cancelButtonText: label('cancel') });
+    } catch {
+      return;
+    }
+    const res = next === 'confirm'
+      ? await confirmReturn(factoryId.value, row.id)
+      : await cancelReturn(factoryId.value, row.id);
+    if (res.success) await load();
+  } finally {
+    submitting.value = false;
   }
 }
 
@@ -243,102 +227,112 @@ onMounted(load);
     <div class="cs-page-head">
       <div class="head-main">
         <img :src="iconReturns" alt="" class="head-icon" width="56" height="56">
-        <div>
-          <h2>质检退回单</h2>
-          <p>退回供应商 / 委外加工厂 — 状态机 DRAFT → CONFIRMED → SHIPPED</p>
-        </div>
+        <h2>{{ label('title') }}</h2>
       </div>
       <div class="head-actions">
-        <UButton color="neutral" variant="outline" icon="i-lucide-refresh-cw" :loading="loading" @click="load">刷新</UButton>
-        <UButton icon="i-lucide-plus" @click="openCreateDialog">新建退回单</UButton>
+        <UButton color="neutral" variant="outline" icon="i-lucide-refresh-cw" :loading="loading" @click="load">{{ label('refresh') }}</UButton>
+        <UButton v-if="canWrite" icon="i-lucide-plus" @click="openCreate">{{ label('create') }}</UButton>
       </div>
     </div>
 
     <section class="cs-card">
       <div class="filters">
-        <USelect v-model="filterStatus" :items="STATUS_ITEMS" placeholder="状态" class="w-40" @update:model-value="handleFilterChange" />
-        <USelect v-model="filterTarget" :items="TARGET_ITEMS" placeholder="退回类型" class="w-44" @update:model-value="handleFilterChange" />
-        <UButton v-if="filterStatus || filterTarget" color="neutral" variant="link" size="xs" @click="clearFilters">清除筛选</UButton>
+        <USelect v-model="filterStatus" :items="statusItems" :placeholder="label('statusLabel')" class="w-44" @update:model-value="changePage(1)" />
+        <USelect v-model="filterTarget" :items="targetItems" :placeholder="label('targetType')" class="w-48" @update:model-value="changePage(1)" />
+        <UButton v-if="filterStatus || filterTarget" color="neutral" variant="link" size="xs"
+          @click="filterStatus = undefined; filterTarget = undefined; changePage(1)">{{ label('clear') }}</UButton>
       </div>
       <UTable :data="rows" :columns="columns" :loading="loading" class="cs-table">
-        <template #empty><div class="cs-empty-art"><img :src="iconReturns" alt="" width="96"><span>还没有质检退回单，质检不合格的批次退回上游时会在这里登记</span></div></template>
-        <template #targetType-cell="{ row }">
-          <UBadge :color="row.original.targetType === 'SUPPLIER' ? 'primary' : 'warning'" variant="soft">
-            {{ RETURN_TARGET_LABELS[String(row.original.targetType) as QualityReturnTargetType] }}
-          </UBadge>
-        </template>
+        <template #empty><div class="cs-empty-art"><img :src="iconReturns" alt="" width="96"><span>{{ label('empty') }}</span></div></template>
+        <template #targetType-cell="{ row }">{{ targetLabel(row.original.targetType) }}</template>
         <template #targetName-cell="{ row }">{{ row.original.targetName || row.original.targetId }}</template>
         <template #status-cell="{ row }">
-          <UBadge :color="badgeColor(statusTagType(row.original.status))" variant="soft">{{ RETURN_STATUS_LABELS[String(row.original.status) as QualityReturnStatus] || row.original.status }}</UBadge>
+          <UBadge :color="row.original.status === 'VOIDED' ? 'error' : row.original.status === 'DRAFT' ? 'neutral' : row.original.status === 'CONFIRMED' ? 'warning' : 'success'" variant="soft">
+            {{ statusLabel(row.original.status) }}
+          </UBadge>
         </template>
-        <template #shippingTrackingNo-cell="{ row }">{{ row.original.shippingTrackingNo || '-' }}</template>
         <template #actions-cell="{ row }">
-          <UButton v-if="row.original.status === 'DRAFT'" color="primary" variant="link" size="xs" @click="handleConfirm(row.original)">确认</UButton>
-          <UButton v-if="row.original.status === 'DRAFT'" color="error" variant="link" size="xs" @click="handleCancel(row.original)">撤销</UButton>
-          <UButton v-if="row.original.status === 'CONFIRMED'" color="success" variant="link" size="xs" @click="openShipDialog(row.original)">发出</UButton>
+          <div v-if="canWrite" class="row-actions">
+            <template v-if="row.original.status === 'DRAFT'">
+              <UButton color="primary" variant="link" size="xs" :disabled="submitting" @click="changeDraft(row.original, 'confirm')">{{ label('confirm') }}</UButton>
+              <UButton color="error" variant="link" size="xs" :disabled="submitting" @click="changeDraft(row.original, 'cancelDraft')">{{ label('cancelDraft') }}</UButton>
+            </template>
+            <UButton v-if="row.original.status === 'CONFIRMED' && row.original.targetType !== 'WORK_PROCESS' && (!isRework(row.original) || permissions.canWrite('production'))"
+              color="success" variant="link" size="xs" :disabled="submitting" @click="openAction(row.original, 'ship')">
+              {{ label(isRework(row.original) ? 'shipRework' : 'ship') }}
+            </UButton>
+            <UButton v-if="row.original.status === 'CONFIRMED' || row.original.status === 'SHIPPED'"
+              color="primary" variant="link" size="xs" :disabled="submitting" @click="openAction(row.original, 'close')">{{ label('close') }}</UButton>
+            <UButton v-if="row.original.status === 'CONFIRMED'" color="error" variant="link" size="xs" :disabled="submitting"
+              @click="openAction(row.original, 'void')">{{ label('void') }}</UButton>
+          </div>
         </template>
       </UTable>
-      <div v-if="pagination.total > 0" class="pager">
-        <UPagination :page="pagination.page" :items-per-page="pagination.size" :total="pagination.total" show-edges :sibling-count="1" @update:page="handlePageChange" />
+      <div v-if="total > 0" class="pager">
+        <UPagination :page="page" :items-per-page="size" :total="total" show-edges :sibling-count="1" @update:page="changePage" />
       </div>
     </section>
 
-    <!-- 新建退回单 -->
-    <UModal
-      v-model:open="showCreateDialog"
-      title="新建质检退回单"
-      description="填写退回对象与数量，创建后为草稿"
-      :ui="{ content: 'max-w-[560px]', description: 'sr-only' }"
-    >
+    <UModal v-model:open="showCreate" :title="label('create')" :description="label('createDescription')"
+      :dismissible="!submitting && !findingInspections && !findingTargets" :ui="{ content: 'max-w-[560px]' }">
       <template #body>
         <div class="form-grid">
-          <UFormField label="关联质检记录 ID" required>
-            <UInput v-model="createForm.qualityInspectionId" placeholder="quality_inspections.id" class="w-full" />
-          </UFormField>
-          <UFormField label="退回类型" required>
-            <URadioGroup v-model="createForm.targetType" orientation="horizontal" :items="TARGET_RADIO_ITEMS" />
-          </UFormField>
-          <UFormField label="接收方 ID" required>
-            <UInput v-model="createForm.targetId" placeholder="supplier id 或 subcontract id" class="w-full" />
-          </UFormField>
-          <UFormField label="接收方名称 (快照)">
-            <UInput v-model="createForm.targetName" placeholder="可选" class="w-full" />
-          </UFormField>
-          <UFormField label="物料 ID (可选)">
-            <UInput v-model="createForm.materialId" placeholder="raw_material_types.id" class="w-full" />
-          </UFormField>
-          <UFormField label="退回数量" required>
-            <div class="qty-row">
-              <UInputNumber v-model="createForm.quantity" :min="0" :step-snapping="false" :format-options="{ maximumFractionDigits: 4 }" :increment="false" :decrement="false" class="w-48" />
-              <UInput v-model="createForm.unit" placeholder="单位 (kg / 件 / 箱)" class="w-40" />
+          <UFormField :label="label('inspectionSearch')" required>
+            <div class="field-row">
+              <UInput v-model="inspectionKeyword" class="grow" :disabled="findingInspections || findingTargets" @keydown.enter.prevent="findInspections" />
+              <UButton :loading="findingInspections" :disabled="!inspectionKeyword.trim() || findingTargets" @click="findInspections">{{ label('search') }}</UButton>
             </div>
           </UFormField>
-          <UFormField label="退回原因">
-            <UTextarea v-model="createForm.reason" :rows="2" :maxlength="500" class="w-full" />
+          <UFormField v-if="inspections.length" :label="label('inspection')" required>
+            <USelect :model-value="inspectionId || undefined" :items="inspections.map(row => ({ value: row.id, label: inspectionLabel(row) }))"
+              :disabled="findingTargets || submitting" class="w-full" @update:model-value="selectInspection" />
+          </UFormField>
+          <p v-else-if="searched">{{ label('noInspection') }}</p>
+          <UFormField v-if="inspectionId" :label="label('recipient')" required>
+            <USelect v-if="findingTargets || sourceOptions.length" v-model="targetKey" :items="sourceOptions" :loading="findingTargets"
+              :disabled="findingTargets || submitting" class="w-full" />
+            <p v-else>{{ label('noRecipient') }}</p>
+          </UFormField>
+          <UFormField v-if="target" :label="label('quantity')" required :description="max === undefined ? undefined : label('available', { max, unit: target.unit })">
+            <div class="field-row">
+              <UInputNumber v-model="quantity" :min="0" :max="max" :step-snapping="false"
+                :format-options="{ maximumFractionDigits: 4 }" :disabled="submitting" class="w-48" />
+              <span>{{ target.unit }}</span>
+            </div>
+          </UFormField>
+          <UFormField v-if="target" :label="label('reason')">
+            <UTextarea v-model="returnReason" :maxlength="500" :rows="2" :disabled="submitting" class="w-full" />
           </UFormField>
         </div>
       </template>
       <template #footer>
-        <UButton color="neutral" variant="outline" @click="showCreateDialog = false">取消</UButton>
-        <UButton :loading="submitting" @click="handleCreateSubmit">创建草稿</UButton>
+        <UButton color="neutral" variant="outline" :disabled="submitting || findingInspections || findingTargets" @click="showCreate = false">{{ label('cancel') }}</UButton>
+        <UButton :disabled="!createValid" :loading="submitting" @click="submitCreate">{{ label('createDraft') }}</UButton>
       </template>
     </UModal>
 
-    <!-- 发出 -->
-    <UModal
-      v-model:open="showShipDialog"
-      title="发出退回单"
-      description="填写物流单号后发出"
-      :ui="{ content: 'max-w-[460px]', description: 'sr-only' }"
-    >
+    <UModal v-model:open="actionOpen" :title="label('actionPrompt', { action: actionName, number: current?.returnNumber })"
+      :description="[current?.targetName || current?.targetId, current?.quantity, current?.unit].filter(Boolean).join(' · ')"
+      :dismissible="!submitting" :ui="{ content: 'max-w-[460px]' }">
       <template #body>
-        <UFormField label="物流单号 / 运单号" required>
-          <UInput v-model="shipForm.shippingTrackingNo" placeholder="必填" class="w-full" />
-        </UFormField>
+        <div class="form-grid">
+          <UFormField v-if="action === 'ship'" :label="label('tracking')" required>
+            <UInput v-model="tracking" :maxlength="128" :disabled="submitting" class="w-full" />
+          </UFormField>
+          <template v-else>
+            <UFormField :label="label(action === 'void' ? 'voidReason' : 'conclusion')" required>
+              <USelect v-model="reasonCode" :items="reasonItems" :disabled="submitting" class="w-full" />
+            </UFormField>
+            <UFormField v-if="reasonCode === 'other'" :label="label('details')" required>
+              <UTextarea v-model="detail" :maxlength="500" :rows="3" :disabled="submitting" class="w-full" />
+            </UFormField>
+          </template>
+        </div>
       </template>
       <template #footer>
-        <UButton color="neutral" variant="outline" @click="showShipDialog = false">取消</UButton>
-        <UButton :loading="submitting" @click="handleShipSubmit">确认发出</UButton>
+        <UButton color="neutral" variant="outline" :disabled="submitting" @click="actionOpen = false">{{ label('cancel') }}</UButton>
+        <UButton :color="action === 'void' ? 'error' : 'primary'" :loading="submitting"
+          :disabled="action === 'ship' ? !tracking.trim() : !actionDetail" @click="submitAction">{{ actionName }}</UButton>
       </template>
     </UModal>
   </div>
@@ -346,11 +340,11 @@ onMounted(load);
 
 <style scoped>
 .return-list { padding: var(--cs-space-4); }
-.head-main { flex: 1; min-width: 0; display: flex; gap: var(--cs-space-3); align-items: center; }
+.head-main, .head-actions, .filters, .row-actions, .field-row { display: flex; align-items: center; gap: var(--cs-space-3); }
+.head-main { flex: 1; min-width: 0; }
 .head-icon { flex: none; object-fit: contain; }
-.head-actions { display: flex; gap: var(--cs-space-2); }
-.filters { display: flex; gap: var(--cs-space-3); align-items: center; flex-wrap: wrap; padding: var(--cs-space-4) var(--cs-space-5); }
-.pager { display: flex; justify-content: flex-end; padding: var(--cs-space-4) var(--cs-space-5); }
+.filters, .row-actions { flex-wrap: wrap; }
+.filters, .pager { padding: var(--cs-space-4) var(--cs-space-5); }
+.pager { display: flex; justify-content: flex-end; }
 .form-grid { display: grid; gap: var(--cs-space-3); }
-.qty-row { display: flex; gap: var(--cs-space-3); }
 </style>

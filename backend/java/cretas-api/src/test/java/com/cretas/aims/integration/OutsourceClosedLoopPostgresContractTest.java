@@ -9,6 +9,20 @@ import com.cretas.aims.entity.MaterialBatch;
 import com.cretas.aims.entity.ProductType;
 import com.cretas.aims.entity.ProductionPlan;
 import com.cretas.aims.entity.QualityReturnOrder;
+import com.cretas.aims.entity.QualityInspection;
+import com.cretas.aims.entity.ProductionBatch;
+import com.cretas.aims.entity.WorkProcess;
+import com.cretas.aims.entity.User;
+import com.cretas.aims.config.PermissionInterceptor;
+import com.cretas.aims.controller.QualityReturnOrderController;
+import com.cretas.aims.dto.user.UserDTO;
+import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.service.MobileService;
+import com.cretas.aims.service.PermissionService;
+import com.cretas.aims.repository.QualityInspectionRepository;
+import com.cretas.aims.repository.ProductionBatchRepository;
+import com.cretas.aims.repository.WorkProcessRepository;
+import com.cretas.aims.service.QualityReturnOrderService.SourceLink;
 import com.cretas.aims.entity.Supplier;
 import com.cretas.aims.entity.enums.MaterialBatchStatus;
 import com.cretas.aims.entity.enums.ProductionPlanStatus;
@@ -34,6 +48,7 @@ import com.cretas.aims.service.lineage.LineageEdgeOutbox;
 import com.cretas.aims.service.lineage.LineageEdgeRecorder;
 import com.cretas.aims.service.lineage.LineageEdgeWriter;
 import com.cretas.aims.service.outsource.OutsourceService;
+import com.cretas.aims.service.unit.impl.UnitContractServiceImpl;
 import com.cretas.aims.service.quality.release.MaterialBatchHoldService;
 import com.cretas.aims.service.quality.release.QcInspectionPolicy;
 import org.junit.jupiter.api.BeforeAll;
@@ -58,6 +73,7 @@ import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -124,6 +140,7 @@ class OutsourceClosedLoopPostgresContractTest {
     @Import({OutsourceService.class, LineageEdgeRecorder.class, LineageEdgeWriter.class, LineageEdgeOutbox.class,
             FinishedBatchProductionAligner.class, WarehouseResolver.class, QcInspectionPolicy.class,
             ArApServiceImpl.class, QualityReturnOrderServiceImpl.class, MaterialBatchHoldService.class,
+            UnitContractServiceImpl.class,
             com.cretas.aims.service.finance.FinancePaymentReferenceLock.class})
     static class Runtime {
         /** 会计期间闸不在本测试范围: 一律开放。 */
@@ -157,18 +174,23 @@ class OutsourceClosedLoopPostgresContractTest {
     @Autowired FactoryWarehouseRepository warehouses;
     @Autowired WorkProcessTaskRepository tasks;
     @Autowired QualityReturnOrderRepository qros;
+    @Autowired QualityInspectionRepository inspections;
+    @Autowired ProductionBatchRepository productionBatches;
+    @Autowired WorkProcessRepository workProcesses;
     @Autowired MaterialBatchHoldService holds;
     @Autowired PlatformTransactionManager txManager;
 
     @BeforeAll
     void schema() throws Exception {
-        for (String t : new String[]{"outsource_movements", "outsource_order_lines", "outsource_orders",
+        for (String t : new String[]{"outsource_movements", "outsource_order_lines", "outsource_orders", "quality_return_orders",
                 "batch_lineage_closure", "batch_lineage_edges"}) {
             jdbc.execute("DROP TABLE IF EXISTS " + t + " CASCADE");
         }
         jdbc.execute(migration("db/flyway/V20260821_02__batch_lineage_schema.sql"));
         jdbc.execute(migration("db/flyway/V20261101_43__batch_lineage_edges_refkey_unique.sql"));
+        jdbc.execute(migration("db/flyway/V20260603_12__quality_return_orders.sql"));
         jdbc.execute(migration("db/flyway/V20261115_31__outsource_orders.sql"));
+        jdbc.execute(migration("db/flyway/V20261127_31__quality_return_resolution.sql"));
         jdbc.execute("DO $$ DECLARE r record; BEGIN "
                 + "FOR r IN SELECT conrelid::regclass AS t, conname FROM pg_constraint "
                 + "WHERE contype = 'f' AND connamespace = 'public'::regnamespace LOOP "
@@ -459,7 +481,7 @@ class OutsourceClosedLoopPostgresContractTest {
 
     @Test
     @Order(4)
-    void linkedSubcontractQualityReturnShipsThroughOutsourceReturn() {
+    void linkedSubcontractQualityReturnShipsThroughOutsourceReturn() throws Exception {
         OrderDetail d = outsource.create(F, new CreateOrderRequest("OS-SUP", null, null,
                 List.of(new CreateLineRequest("WHOLE", null, null, "FINISHED", "OS-FIN", "包",
                         new BigDecimal("10"), new BigDecimal("1.00"), null))), USER);
@@ -475,27 +497,166 @@ class OutsourceClosedLoopPostgresContractTest {
         String fg = rc.movements().stream().filter(m -> "RECEIVE".equals(m.movementType()) && m.parentMovementId() == null)
                 .map(MovementView::targetBatchId).findFirst().orElseThrow();
 
-        QualityReturnOrder q = new QualityReturnOrder();
-        q.setId("OS-QRO-2");
-        q.setFactoryId(F);
-        q.setReturnNumber("QR-OS-2");
-        q.setQualityInspectionId("QI-Y");
-        q.setTargetType(QualityReturnTargetType.SUBCONTRACT);
-        q.setTargetId("OS-SUP");
-        q.setQuantity(new BigDecimal("2"));
-        q.setStatus(QualityReturnStatus.CONFIRMED);
-        q.setCreatedBy(USER);
-        outsource.linkQualityReturn(F, q, lineId, fg);
-        qros.saveAndFlush(q);
-
-        qualityReturns.ship(F, "OS-QRO-2", "SF456", USER);
-        assertThat(qros.findById("OS-QRO-2").orElseThrow().getStatus()).isEqualTo(QualityReturnStatus.SHIPPED);
+        String inspectedNumber = finishedGoods.findById(fg).orElseThrow().getBatchNumber();
+        var inspection = failedInspection(productionBatch(inspectedNumber), null);
+        var otherInspection = failedInspection(productionBatch("QI-WRONG-BATCH"), null);
+        assertThat(qualityReturns.targets(F, inspection.getId()))
+                .singleElement().satisfies(target -> {
+                    assertThat(target.id()).isEqualTo(orderId);
+                    assertThat(target.outsourceLineId()).isEqualTo(lineId);
+                    assertThat(target.sourceBatchId()).isEqualTo(fg);
+                    assertThat(target.maxQuantity()).isEqualByComparingTo("10");
+                });
+        assertConflict(() -> qualityReturns.createDraft(F, otherInspection.getId(),
+                QualityReturnTargetType.SUBCONTRACT, orderId, null, null, new BigDecimal("2"), "包", null,
+                new SourceLink(lineId, fg), USER));
+        var q = qualityReturns.createDraft(F, inspection.getId(), QualityReturnTargetType.SUBCONTRACT,
+                orderId, null, null, new BigDecimal("2"), "包", "返工", new SourceLink(lineId, fg), USER);
+        assertThat(q.getStatus()).isEqualTo(QualityReturnStatus.DRAFT);
+        assertThat(q.getOutsourceLineId()).isEqualTo(lineId);
+        assertThat(q.getSourceBatchId()).isEqualTo(fg);
+        assertThatThrownBy(() -> qualityReturns.confirm(OTHER, q.getId(), USER))
+                .isInstanceOf(ResourceNotFoundException.class);
+        qualityReturns.confirm(F, q.getId(), USER);
+        assertConflict(() -> qualityReturns.ship(F, q.getId(), "SF456", USER));
+        var permissionService = Mockito.mock(PermissionService.class);
+        var users = Mockito.mock(UserRepository.class);
+        var mobileService = Mockito.mock(MobileService.class);
+        var user = new User();
+        user.setId(USER);
+        user.setFactoryId(F);
+        Mockito.when(users.findById(USER)).thenReturn(java.util.Optional.of(user));
+        Mockito.when(mobileService.getUserFromToken("test-token")).thenReturn(UserDTO.builder().id(USER).build());
+        Mockito.when(permissionService.hasAnyPermission(user, "quality:read_write")).thenReturn(true);
+        var mvc = MockMvcBuilders.standaloneSetup(new QualityReturnOrderController(qualityReturns, mobileService))
+                .addInterceptors(new PermissionInterceptor(permissionService, users, new com.fasterxml.jackson.databind.ObjectMapper()))
+                .build();
+        var request = org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(
+                        "/api/mobile/{factoryId}/quality-return-orders/{id}/ship-for-rework", F, q.getId())
+                .requestAttr("userId", USER).header("Authorization", "Bearer test-token")
+                .contentType("application/json").content("{\"shippingTrackingNo\":\"SF456\"}");
+        mvc.perform(request).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isForbidden());
+        assertThat(qualityReturns.get(F, q.getId()).getStatus()).isEqualTo(QualityReturnStatus.CONFIRMED);
+        assertThat(goodsReturnAdjCount(lineId)).isZero();
+        Mockito.when(permissionService.hasAllPermissions(user, "quality:read_write", "production:read_write")).thenReturn(true);
+        mvc.perform(request).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk());
+        assertConflict(() -> qualityReturns.shipForRework(F, q.getId(), "SF456", USER));
+        assertConflict(() -> qualityReturns.voidConfirmed(F, q.getId(), "误建", USER));
+        assertThat(qros.findById(q.getId()).orElseThrow().getStatus()).isEqualTo(QualityReturnStatus.SHIPPED);
         assertThat(jdbc.queryForObject("select quantity from outsource_movements where movement_type = 'GOODS_RETURN' "
-                + "and quality_return_order_id = 'OS-QRO-2'", BigDecimal.class)).isEqualByComparingTo("2");
+                + "and quality_return_order_id = ? and factory_id = ? and line_id = ? and source_batch_id = ? and unit = ?",
+                BigDecimal.class, q.getId(), F, lineId, fg, "包")).isEqualByComparingTo("2");
+        assertThat(goodsReturnAdjCount(lineId)).isEqualTo(1);
         assertThat(jdbc.queryForObject("select rework_pending_quantity from outsource_order_lines where id = ?",
                 BigDecimal.class, lineId)).isEqualByComparingTo("2");
         assertThat(jdbc.queryForObject("select produced_quantity from finished_goods_batches where id = ?",
                 BigDecimal.class, fg)).isEqualByComparingTo("8");
+        qualityReturns.close(F, q.getId(), "返工已交接", USER);
+        assertThat(qualityReturns.get(F, q.getId()).getResolution()).isEqualTo("返工已交接");
+    }
+
+    @Test
+    @Order(40)
+    void supplierAndWorkshopReturnThroughConfirmedAndTerminalStates() {
+        Long batchId = productionBatch("QI-INTERNAL");
+        var material = batches.findById("OS-RAW2").orElseThrow();
+        material.setSupplierId("OS-SUP");
+        batches.saveAndFlush(material);
+        var supplierInspection = failedInspection(batchId, material.getId());
+        var badTarget = new SourceLink(null, "OS-RAW3");
+        assertConflict(() -> qualityReturns.createDraft(F, supplierInspection.getId(), QualityReturnTargetType.SUPPLIER,
+                "OS-SUP", null, null, BigDecimal.ONE, null, null, badTarget, USER));
+        var supplier = qualityReturns.createDraft(F, supplierInspection.getId(), QualityReturnTargetType.SUPPLIER,
+                "OS-SUP", null, null, BigDecimal.ONE, "公斤", null, USER);
+        assertThat(supplier.getSourceBatchId()).isEqualTo(material.getId());
+        assertThat(supplier.getUnit()).isEqualTo("kg");
+        assertThatThrownBy(() -> qualityReturns.createDraft(F, supplierInspection.getId(), QualityReturnTargetType.SUPPLIER,
+                "OS-SUP", null, null, BigDecimal.ONE, "g", null, USER))
+                .isInstanceOfSatisfying(BusinessException.class, failure -> assertThat(failure.getCode()).isEqualTo(400));
+        qualityReturns.confirm(F, supplier.getId(), USER);
+        qualityReturns.ship(F, supplier.getId(), "TRACK-SUP", USER);
+        assertConflict(() -> qualityReturns.ship(F, supplier.getId(), "TRACK-SUP", USER));
+        assertThat(qualityReturns.get(F, supplier.getId()).getShippingTrackingNo()).isEqualTo("TRACK-SUP");
+        var process = workProcesses.saveAndFlush(WorkProcess.builder().id("QRO-PACK").factoryId(F)
+                .processName("包装").defaultOutputMaterialKind(
+                        com.cretas.aims.entity.enums.WorkProcessOutputMaterialKind.SEMI_FINISHED).build());
+        var task = tasks.saveAndFlush(WorkProcessTask.builder().factoryId(F).productionBatchId(batchId)
+                .workProcessId(process.getId()).productTypeId("OS-FIN").processOrder(1).build());
+        var inspection = failedInspection(batchId, null);
+        var other = failedInspection(productionBatch("QI-OTHER-INTERNAL"), null);
+        assertConflict(() -> qualityReturns.createDraft(F, other.getId(), QualityReturnTargetType.WORK_PROCESS,
+                task.getId().toString(), null, null, BigDecimal.ONE, null, null, USER));
+        var workshop = qualityReturns.createDraft(F, inspection.getId(), QualityReturnTargetType.WORK_PROCESS,
+                task.getId().toString(), null, null, BigDecimal.ONE, null, null, USER);
+        int movements = count("select count(*) from outsource_movements where factory_id = ?");
+        assertConflict(() -> qualityReturns.close(F, workshop.getId(), "已检查", USER));
+        qualityReturns.confirm(F, workshop.getId(), USER);
+        assertConflict(() -> qualityReturns.ship(F, workshop.getId(), "TRACK-WRONG", USER));
+        qualityReturns.close(F, workshop.getId(), "已检查", USER);
+        assertConflict(() -> qualityReturns.close(F, workshop.getId(), "不可覆盖", USER));
+        var closed = qualityReturns.get(F, workshop.getId());
+        assertThat(closed.getStatus()).isEqualTo(QualityReturnStatus.CLOSED);
+        assertThat(closed.getResolution()).isEqualTo("已检查");
+        assertThat(closed.getResolvedBy()).isEqualTo(USER);
+        assertThat(closed.getResolvedAt()).isNotNull();
+        var canceled = qualityReturns.createDraft(F, inspection.getId(), QualityReturnTargetType.WORK_PROCESS,
+                task.getId().toString(), null, null, BigDecimal.ONE, null, null, USER);
+        qualityReturns.confirm(F, canceled.getId(), USER);
+        qualityReturns.voidConfirmed(F, canceled.getId(), "登记有误", USER);
+        assertThat(qualityReturns.get(F, canceled.getId()).getStatus()).isEqualTo(QualityReturnStatus.VOIDED);
+        assertThat(qualityReturns.get(F, canceled.getId()).getResolution()).isEqualTo("登记有误");
+        assertThat(count("select count(*) from outsource_movements where factory_id = ?")).isEqualTo(movements);
+        assertThat(batches.findById(material.getId()).orElseThrow().getUsedQuantity())
+                .isEqualByComparingTo(material.getUsedQuantity());
+    }
+
+    @Test
+    @Order(41)
+    void outsourceProcessReceiptUsesExactProductionTaskBatch() {
+        Long batchId = productionBatch("QI-OUTSOURCE-TASK");
+        var task = tasks.saveAndFlush(WorkProcessTask.builder().factoryId(F).productionBatchId(batchId)
+                .workProcessId("OS-QRO-EXTERNAL-PROCESS").productTypeId("OS-FIN").processOrder(1).build());
+        var order = outsource.create(F, new CreateOrderRequest("OS-SUP", null, null, List.of(
+                new CreateLineRequest("PROCESS", "OS-PLAN", task.getId(), "FINISHED", "OS-FIN", "包",
+                        BigDecimal.ONE, BigDecimal.ONE, null))), USER);
+        String lineId = order.lines().getFirst().id();
+        outsource.release(F, order.id(), USER);
+        outsource.issue(F, order.id(), lineId, new IssueRequest("QRO-PROCESS-ISSUE", null,
+                List.of(new BatchQuantity("OS-RAW2", BigDecimal.ONE))), USER);
+        String issued = jdbc.queryForObject("select id from material_batches where source_doc_type = 'OUTSOURCE_ISSUE' "
+                + "and source_doc_id = ?", String.class, lineId);
+        var received = outsource.receive(F, order.id(), lineId, new ReceiveRequest("QRO-PROCESS-RECEIVE",
+                null, BigDecimal.ONE, BigDecimal.ZERO, List.of(new BatchQuantity(issued, BigDecimal.ONE))), USER);
+        String goods = received.movements().stream().filter(m -> "RECEIVE".equals(m.movementType()) && m.parentMovementId() == null)
+                .map(MovementView::targetBatchId).findFirst().orElseThrow();
+        var inspection = failedInspection(batchId, null);
+        assertThat(qualityReturns.targets(F, inspection.getId())).singleElement()
+                .satisfies(target -> assertThat(target.sourceBatchId()).isEqualTo(goods));
+        var q = qualityReturns.createDraft(F, inspection.getId(), QualityReturnTargetType.SUBCONTRACT,
+                order.id(), null, null, BigDecimal.ONE, "pack", "工序委外返工", new SourceLink(lineId, goods), USER);
+        assertThat(q.getUnit()).isEqualTo("包");
+        qualityReturns.confirm(F, q.getId(), USER);
+        qualityReturns.shipForRework(F, q.getId(), "TRACK-PROCESS", USER);
+        assertThat(finishedGoods.findById(goods).orElseThrow().getProducedQuantity()).isEqualByComparingTo("0");
+        assertThat(goodsReturnAdjCount(lineId)).isEqualTo(1);
+    }
+
+    private Long productionBatch(String batchNumber) {
+        return productionBatches.saveAndFlush(ProductionBatch.builder().factoryId(F)
+                .batchNumber(batchNumber).productTypeId("OS-FIN").quantity(BigDecimal.TEN).unit("包").build()).getId();
+    }
+
+    private QualityInspection failedInspection(Long productionBatchId, String materialBatchId) {
+        return inspections.saveAndFlush(QualityInspection.builder().factoryId(F).productionBatchId(productionBatchId)
+                .materialBatchId(materialBatchId).inspectorId(USER).inspectionDate(LocalDate.now())
+                .sampleSize(BigDecimal.ONE).failCount(BigDecimal.ONE).passCount(BigDecimal.ZERO).result("FAIL").build());
+    }
+
+    private static void assertConflict(org.assertj.core.api.ThrowableAssert.ThrowingCallable operation) {
+        assertThatThrownBy(operation).isInstanceOfSatisfying(BusinessException.class, failure -> {
+            assertThat(failure.getCode()).isEqualTo(409);
+            assertThat(failure.getActionHint()).isNotBlank();
+        });
     }
 
     // ==================== 5. 代加工 (客户料): 只收返工不改物权 / 返工批次再退不二次冲费 / 批准后才扣有效加工费 ====================

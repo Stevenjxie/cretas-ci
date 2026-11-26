@@ -23,12 +23,12 @@ import java.util.UUID;
  * customer 退货 (SalesOrder return) 区分 — T-RTA 是下游客户退货,
  * 此处是上游退回.
  *
- * <p>状态机: DRAFT → CONFIRMED → SHIPPED.
+ * <p>确认后可以登记发出、办结或作废。发出的退回单可以办结。
  *
  * <p>关联:
  * <ul>
  *   <li>{@code qualityInspectionId}: 触发退回的质检记录 (必填)</li>
- *   <li>{@code targetId}: 接收方 — 供应商 ID 或委外加工厂 ID (依 targetType)</li>
+ *   <li>{@code targetId}: 供应商 ID、委外单 ID 或工序任务 ID。存量委外单可能保存供应商 ID。</li>
  * </ul>
  *
  * @author Sprint4-H Chat H
@@ -70,13 +70,13 @@ public class QualityReturnOrder extends BaseEntity {
     @Column(name = "quality_inspection_id", nullable = false, length = 191)
     private String qualityInspectionId;
 
-    /** 退回目标类型: SUPPLIER / SUBCONTRACT */
+    /** 接收对象类型。 */
     @NotNull
     @Enumerated(EnumType.STRING)
     @Column(name = "target_type", nullable = false, length = 32)
     private QualityReturnTargetType targetType;
 
-    /** 接收方 ID (supplier id 或 subcontract id) */
+    /** 接收对象 ID。 */
     @NotNull
     @Column(name = "target_id", nullable = false, length = 191)
     private String targetId;
@@ -89,11 +89,11 @@ public class QualityReturnOrder extends BaseEntity {
     @Column(name = "material_id", length = 191)
     private String materialId;
 
-    /** SUBCONTRACT 退回委外: 关联的委外任务行 (outsource_order_lines.id)。ship 时据此扣库存、冲加工费; 为空则拒绝 ship。 */
+    /** 委外任务行，用于委外返工发出。存量单可为空。 */
     @Column(name = "outsource_line_id", length = 64)
     private String outsourceLineId;
 
-    /** SUBCONTRACT 退回委外: 被退的收货批次 (该任务行收货产出的批次 id)。 */
+    /** 退回的原料批次或委外收货批次。 */
     @Column(name = "source_batch_id", length = 191)
     private String sourceBatchId;
 
@@ -110,7 +110,7 @@ public class QualityReturnOrder extends BaseEntity {
     @Column(name = "reason", columnDefinition = "TEXT")
     private String reason;
 
-    /** 状态: DRAFT / CONFIRMED / SHIPPED */
+    /** 当前业务状态。 */
     @NotNull
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 20)
@@ -136,6 +136,15 @@ public class QualityReturnOrder extends BaseEntity {
     /** 物流单号 / 运单号 */
     @Column(name = "shipping_tracking_no", length = 128)
     private String shippingTrackingNo;
+
+    @Column(name = "resolution", columnDefinition = "TEXT")
+    private String resolution;
+
+    @Column(name = "resolved_at")
+    private LocalDateTime resolvedAt;
+
+    @Column(name = "resolved_by")
+    private Long resolvedBy;
 
     /** 创建人 user_id */
     @Column(name = "created_by")
