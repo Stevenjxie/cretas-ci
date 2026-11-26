@@ -12,6 +12,7 @@
  * RBAC: 显示需 quality:read (路由 module: 'quality'), 写操作后端 @RequirePermission("quality:read_write").
  */
 import { ref, computed, onMounted, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { useRoute } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -19,6 +20,7 @@ import type { CsTableColumn as TableColumn } from '@/types/csTable';
 import { badgeColor } from '@/utils/csBadge';
 import { formatDateTime } from '@/utils/dateFormat';
 import iconDefects from '@/assets/quality/icon-defects.webp';
+import DefectDictionary from './DefectDictionary.vue';
 import { inspectionNumberLabel, hasInspectionNumber } from '../inspectionNumber';
 import {
   listDefects,
@@ -40,6 +42,8 @@ import {
 const authStore = useAuthStore();
 const factoryId = computed(() => authStore.factoryId);
 const route = useRoute();
+const { t } = useI18n({ useScope: 'global' });
+const activeTab = ref('incidents');
 
 const loading = ref(false);
 const rows = ref<QualityDefect[]>([]);
@@ -362,6 +366,8 @@ onMounted(load);
 
 <template>
   <div class="defect-list">
+    <el-tabs v-model="activeTab">
+      <el-tab-pane :label="t('quality.defectDictionary.incidents')" name="incidents">
     <div class="cs-page-head">
       <div class="head-main">
         <img :src="iconDefects" alt="" class="head-icon" width="56" height="56">
@@ -524,6 +530,11 @@ onMounted(load);
         <el-button type="primary" :loading="submitting" @click="handleActionSubmit">提交</el-button>
       </template>
     </el-dialog>
+      </el-tab-pane>
+      <el-tab-pane :label="t('quality.defectDictionary.dictionary')" name="dictionary">
+        <DefectDictionary v-if="activeTab === 'dictionary' && factoryId" :factory-id="factoryId" />
+      </el-tab-pane>
+    </el-tabs>
   </div>
 </template>
 

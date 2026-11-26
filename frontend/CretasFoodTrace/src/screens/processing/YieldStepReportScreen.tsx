@@ -49,6 +49,7 @@ import {
   StepYieldDTO,
   YieldReportRequest,
   YieldReportResult,
+  type EnabledDefectItem,
   YieldLimitsDTO,
   OutputOptionItem,
   SemiFinishedInventoryItem,
@@ -67,7 +68,7 @@ import { useAuthStore } from '../../store/authStore';
 import { appAlert, AppDialogHost } from '../../components/ui/AppDialog';
 import { isAxiosError } from 'axios';
 import { useCanViewPrice } from '../../store/canViewPriceStore';
-import { TouchableRipple } from 'react-native-paper';
+import { TextInput as PaperTextInput, TouchableRipple } from 'react-native-paper';
 import {
   canFinishWithoutNewOutput,
   resolveInitialStepIndex,
@@ -604,6 +605,7 @@ function StoredEvidence({ stored, links }: { stored: string; links: BatchYieldDT
 }
 
 const YieldStepReportScreen: React.FC = () => {
+  const { t } = useTranslation('common');
   const navigation = useNavigation<NavT>();
   const route = useRoute<RouteT>();
   const {
@@ -765,6 +767,14 @@ const YieldStepReportScreen: React.FC = () => {
   const [outputOptionsLoading, setOutputOptionsLoading] = useState(false);
   // SP1→多产出: 每个产出端口一个输入框, 按 semiCode 索引
   const [semiQtyByCode, setSemiQtyByCode] = useState<Record<string, string>>({});
+  const [defectQuantities, setDefectQuantities] = useState<Record<string, string>>({});
+  const [defectCatalog, setDefectCatalog] = useState<{
+    taskId: number;
+    items: EnabledDefectItem[] | null;
+    error?: string;
+  } | null>(null);
+  const [defectCatalogRevision, setDefectCatalogRevision] = useState(0);
+  const outputSubmitLock = useRef(false);
 
   // ── SP3 二次加工领半成品 ──
   // 批次类型 (后端写 SECONDARY; 旧值 SEMI_FINISHED 兼容 → 首道领厂内半成品库存而非原料)
@@ -799,6 +809,52 @@ const YieldStepReportScreen: React.FC = () => {
     () => outputOptions.filter((o) => !!o.semiCode && o.taskId === currentTask?.id),
     [outputOptions, currentTask?.id],
   );
+  const outputPayload = useMemo(
+    () => buildSemiOutputsPayload(taskOptions, semiQtyByCode),
+    [taskOptions, semiQtyByCode],
+  );
+  const defectTotal = outputPayload.defectQuantity ?? 0;
+  const defectTotalCents = Math.round(defectTotal * 100);
+  const hasDefects = defectTotal > 0;
+  const defectTaskId = currentTask?.id;
+  const defectProcessId = currentTask?.workProcessId;
+  const activeDefectCatalog = defectCatalog?.taskId === defectTaskId ? defectCatalog : null;
+
+  useEffect(() => {
+    if (!defectProcessId || defectTaskId == null || productionStepMode !== 'OUTPUT' || !hasDefects) return;
+    let active = true;
+    setDefectCatalog(null);
+    void (async () => {
+      try {
+        const result = await yieldReportApi.listEnabledDefectItems(defectProcessId);
+        if (!result.success || !result.data) throw new Error(result.message);
+        if (active) setDefectCatalog({ taskId: defectTaskId, items: result.data });
+      } catch (error) {
+        if (active) {
+          setDefectCatalog({ taskId: defectTaskId, items: null, error: friendlySubmitError(error).msg });
+        }
+      }
+    })();
+    return () => { active = false; };
+  }, [defectProcessId, defectTaskId, productionStepMode, defectCatalogRevision, hasDefects]);
+
+  const defectItems = (activeDefectCatalog?.items ?? []).flatMap(({ id }) => {
+    const quantity = Number(defectQuantities[id] ?? '');
+    return quantity > 0 ? [{ defectItemId: id, quantity }] : [];
+  });
+  const assignedDefectCents = defectItems.reduce((sum, row) => sum + Math.round(row.quantity * 100), 0);
+  const defectOverLimit = hasDefects && assignedDefectCents > defectTotalCents;
+  const defectDraftUnavailable = hasDefects && Object.entries(defectQuantities).some(
+    ([id, value]) => Number(value) > 0 && !activeDefectCatalog?.items?.some(item => item.id === id),
+  );
+  const defectInputBlocked = defectOverLimit || defectDraftUnavailable;
+
+  function changeDefectQuantity(id: string, value: string) {
+    const normalized = value.replace(',', '.');
+    if (/^\d{0,10}(?:\.\d{0,2})?$/.test(normalized)) {
+      setDefectQuantities(previous => ({ ...previous, [id]: normalized }));
+    }
+  }
 
   // 两点报工: 哨兵 task 检测 (workProcessId 为特殊常量时走简化屏)
   const isSentinelMaterial = currentTask?.workProcessId === SENTINEL_MATERIAL_INPUT;
@@ -1018,6 +1074,7 @@ const YieldStepReportScreen: React.FC = () => {
     // SP1: 切道时清空半成品产出状态和 options (下道独立加载)
     setOutputOptions([]);
     setSemiQtyByCode({});
+    setDefectQuantities({});
     // SP3: 切道时清空半成品领用状态
     setSelectedWipItem(null);
     setWipPickQty('');
@@ -1781,6 +1838,8 @@ const YieldStepReportScreen: React.FC = () => {
   // ========================= 阶段 2b: 完工出成 (reportKind=OUTPUT) =========================
   // A4: 强制提交 (OVER_RECEIPT 确认后调用)
   const submitOutputWithForce = useCallback(async (req: YieldReportRequest, forceSubmitReason: string) => {
+    if (outputSubmitLock.current) return;
+    outputSubmitLock.current = true;
     setSubmitting(true);
     try {
       const res = await submitWithIdem(batchId, { ...req, forceSubmit: true, forceSubmitReason });
@@ -1790,6 +1849,7 @@ const YieldStepReportScreen: React.FC = () => {
         return;
       }
       setLastAlert(res.data.alert ?? null);
+      setDefectQuantities({});
       await refetchYield();
       afterCcpReport(res.data.ccp);
       setEvidencePhotos([]);
@@ -1804,16 +1864,21 @@ const YieldStepReportScreen: React.FC = () => {
       );
     } catch (forceError) {
       handleError(forceError, { showAlert: false, logError: true });
-      const fe = forceError as { response?: { data?: { message?: string } } };
-      appAlert('提交失败', fe.response?.data?.message ?? '请重试');
+      if (isAxiosError<{ errorCode?: string }>(forceError)
+          && forceError.response?.data?.errorCode?.startsWith('DEFECT_ITEM_')) {
+        setDefectCatalogRevision(revision => revision + 1);
+      }
+      const { title, msg } = friendlySubmitError(forceError);
+      appAlert(title, msg);
     } finally {
+      outputSubmitLock.current = false;
       setSubmitting(false);
     }
   }, [batchId, refetchYield, outUnit, afterCcpReport]);
 
   // 同单未完结续报: markComplete 控制本次 OUTPUT 是否完工 (true=标记完工锁出成率; false=保存留单继续产出)。
   const doSubmitOutput = useCallback(async (markComplete: boolean) => {
-    if (!currentTask) return;
+    if (!currentTask || outputSubmitLock.current || defectInputBlocked) return;
     if (!requireTaskUnits()) return;
     if (evidenceUploading) {
       appAlert('证据上传中', '请等照片或视频上传完成再提交');
@@ -1834,7 +1899,6 @@ const YieldStepReportScreen: React.FC = () => {
     }
     // 多产出: 每个产出端口各取各的数; 回料那一项的数同时作为 defectQuantity (质量账)
     // ⛔ 传 taskOptions (已按当前工序过滤), 不传 outputOptions (整批次) —— 见 taskOptions 定义处注释
-    const outputPayload = buildSemiOutputsPayload(taskOptions, semiQtyByCode);
     const hasAnySemi = (outputPayload.semiOutputs?.length ?? 0) > 0;
     const outputKind: YieldReportRequest['outputKind'] =
       taskOptions.length > 0
@@ -1860,6 +1924,7 @@ const YieldStepReportScreen: React.FC = () => {
       ...(outputKind ? { outputKind } : {}),
       ...(outputPayload.semiOutputs ? { semiOutputs: outputPayload.semiOutputs } : {}),
       ...(outputPayload.defectQuantity !== undefined ? { defectQuantity: outputPayload.defectQuantity } : {}),
+      ...(hasDefects && defectItems.length ? { defectItems } : {}),
       ...(validByproducts.length > 0 ? { byproducts: validByproducts } : {}),
       ...(Number.isNaN(wasteNum) || wasteNum < 0 ? {} : { wasteQuantity: wasteNum }),
       ...(Number.isNaN(sampleNum) || sampleNum <= 0 ? {} : { sampleRetainQuantity: sampleNum }),
@@ -1871,6 +1936,7 @@ const YieldStepReportScreen: React.FC = () => {
       // 工艺参数: 只发填了的; 仅此一处 (OUTPUT) 带 customFields, INPUT / SEGMENT 请求体不含
       ...(paramBuild.customFields ? { customFields: paramBuild.customFields } : {}),
     };
+    outputSubmitLock.current = true;
     setSubmitting(true);
     try {
       const res = await submitWithIdem(batchId, req);
@@ -1879,6 +1945,7 @@ const YieldStepReportScreen: React.FC = () => {
         return;
       }
       setLastAlert(res.data.alert ?? null);
+      setDefectQuantities({});
       await refetchYield();
       afterCcpReport(res.data.ccp);
       setEvidencePhotos([]);
@@ -1922,6 +1989,9 @@ const YieldStepReportScreen: React.FC = () => {
       // A4: OVER_RECEIPT (HTTP 409) → 弹超收确认框 (优先于通用错误处理)
       const e = error as { response?: { data?: { success?: boolean; message?: string; errorCode?: string; actionHint?: string; hint?: string } } };
       const errorCode = e.response?.data?.errorCode;
+      if (errorCode?.startsWith('DEFECT_ITEM_')) {
+        setDefectCatalogRevision(revision => revision + 1);
+      }
       if (errorCode === 'OVER_RECEIPT') {
         handleError(error, { showAlert: false, logError: true });
         const actionHint = e.response?.data?.actionHint ?? e.response?.data?.message ?? '产出已超过超收上限';
@@ -1941,12 +2011,13 @@ const YieldStepReportScreen: React.FC = () => {
         appAlert(title, msg);
       }
     } finally {
+      outputSubmitLock.current = false;
       setSubmitting(false);
     }
   }, [currentTask, evidenceUploading, outputQty, byproducts, wasteQty, sampleRetainQty,
       outUnit, uploadedEvidenceUrls, batchId, refetchYield, submitOutputWithForce,
-      taskOptions, semiQtyByCode, buildPhotoAnnotations, ccpReadingsForRequest, afterCcpReport,
-      paramDefs, paramValues, savedOutput]);
+      taskOptions, outputPayload, buildPhotoAnnotations, ccpReadingsForRequest, afterCcpReport,
+      paramDefs, paramValues, savedOutput, defectInputBlocked, hasDefects, defectItems]);
 
   // 同单未完结续报: 保存本次产出但不完工 (留单继续) — 无二次确认 (可改, 低门槛)。
   const handleSavePartialOutput = useCallback(() => {
@@ -3519,6 +3590,80 @@ const YieldStepReportScreen: React.FC = () => {
                 </View>
               ) : null}
 
+              {hasDefects && (
+                <View style={styles.defectSection} testID="yield-defect-items">
+                  <Text style={styles.defectTitle}>{t('yieldDefectItems.title')}</Text>
+                  <Text style={[styles.defectTotal, defectOverLimit && styles.defectOverLimit]}>
+                    {t('yieldDefectItems.total', { assigned: assignedDefectCents / 100, total: defectTotalCents / 100, unit: outUnit })}
+                  </Text>
+                  {!activeDefectCatalog && <ActivityIndicator accessibilityLabel={t('yieldDefectItems.loading')} />}
+                  {activeDefectCatalog?.error && (
+                    <>
+                      <Text accessibilityRole="alert">{activeDefectCatalog.error}</Text>
+                      <NeoButton variant="outline" onPress={() => setDefectCatalogRevision(revision => revision + 1)}>
+                        {t('yieldDefectItems.retry')}
+                      </NeoButton>
+                    </>
+                  )}
+                  {activeDefectCatalog?.items?.length === 0 && <Text>{t('yieldDefectItems.empty')}</Text>}
+                  {activeDefectCatalog?.items?.map(item => {
+                    const value = defectQuantities[item.id] ?? '';
+                    const quantity = Number(value) || 0;
+                    const decreaseDisabled = submitting || quantity === 0;
+                    const increaseDisabled = submitting || assignedDefectCents + 100 > defectTotalCents;
+                    return (
+                      <View key={item.id} style={styles.defectItem}>
+                        <Text style={styles.defectTitle}>{item.code} · {item.name}</Text>
+                        <View style={styles.defectControls}>
+                          <TouchableRipple
+                            style={[styles.defectStepButton, decreaseDisabled && styles.defectStepDisabled]}
+                            disabled={decreaseDisabled}
+                            accessibilityRole="button"
+                            accessibilityLabel={t('yieldDefectItems.decrease', { name: item.name })}
+                            onPress={() => changeDefectQuantity(item.id, Math.max(quantity - 1, 0).toFixed(2))}
+                          >
+                            <Text style={styles.defectTotal}>−</Text>
+                          </TouchableRipple>
+                          <PaperTextInput
+                            mode="outlined"
+                            value={value}
+                            onChangeText={text => changeDefectQuantity(item.id, text)}
+                            accessibilityLabel={item.name}
+                            keyboardType="numeric"
+                            editable={!submitting}
+                            style={styles.defectNumber}
+                            contentStyle={styles.defectTotal}
+                            testID={`yield-defect-quantity-${item.id}`}
+                          />
+                          <TouchableRipple
+                            style={[styles.defectStepButton, increaseDisabled && styles.defectStepDisabled]}
+                            disabled={increaseDisabled}
+                            accessibilityRole="button"
+                            accessibilityLabel={t('yieldDefectItems.increase', { name: item.name })}
+                            onPress={() => changeDefectQuantity(item.id, (quantity + 1).toFixed(2))}
+                          >
+                            <Text style={styles.defectTotal}>+</Text>
+                          </TouchableRipple>
+                        </View>
+                      </View>
+                    );
+                  })}
+                  {defectOverLimit && <Text accessibilityRole="alert">{t('yieldDefectItems.overLimit')}</Text>}
+                  {defectDraftUnavailable && activeDefectCatalog && (
+                    <>
+                      <Text accessibilityRole="alert">{t('yieldDefectItems.unavailable')}</Text>
+                      <NeoButton variant="outline" disabled={submitting} onPress={() => {
+                        setDefectQuantities(previous => Object.fromEntries(Object.entries(previous).filter(
+                          ([id]) => activeDefectCatalog.items?.some(item => item.id === id),
+                        )));
+                      }}>
+                        {t('yieldDefectItems.clearUnavailable')}
+                      </NeoButton>
+                    </>
+                  )}
+                </View>
+              )}
+
               {/* 缺口 13: 本道挂了关键控制点才出现; 未填完 / 未加载出来时下面两个按钮不可点 */}
               {/* key: 换一道 (哪怕同一工序) 就重新挂载重新加载 —— 父组件换道时把 CCP 状态重置成「加载中」,
                   同工序时 workProcessId 不变, 不重挂就不会再回报「加载完」, 按钮会一直卡在加载中 (审查中 9) */}
@@ -3549,7 +3694,7 @@ const YieldStepReportScreen: React.FC = () => {
                 variant="outline"
                 size="large"
                 onPress={handleSavePartialOutput}
-            disabled={submitting || !taskUnitsReady || outputOverHardCap || evidenceUploading || !!ccpBlockReason}
+                disabled={submitting || !taskUnitsReady || outputOverHardCap || evidenceUploading || !!ccpBlockReason || defectInputBlocked}
                 loading={submitting}
                 style={styles.blockBtn}
                 testID="yield-save-partial-output-btn"
@@ -3561,7 +3706,7 @@ const YieldStepReportScreen: React.FC = () => {
                 variant="primary"
                 size="large"
                 onPress={handleSubmitOutput}
-            disabled={submitting || !taskUnitsReady || outputOverHardCap || evidenceUploading || !!ccpBlockReason}
+                disabled={submitting || !taskUnitsReady || outputOverHardCap || evidenceUploading || !!ccpBlockReason || defectInputBlocked}
                 loading={submitting}
                 style={styles.blockBtn}
                 testID="yield-submit-output-btn"
@@ -3785,6 +3930,18 @@ const YieldStepReportScreen: React.FC = () => {
 };
 
 const styles = StyleSheet.create({
+  defectSection: { gap: 8, marginVertical: 16 },
+  defectItem: { gap: 8, marginBottom: 8 },
+  defectTitle: { fontWeight: '600' },
+  defectTotal: { fontSize: 24, fontVariant: ['tabular-nums'] },
+  defectOverLimit: { color: '#B42318', fontWeight: '600' },
+  defectControls: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  defectStepButton: {
+    minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center',
+    backgroundColor: '#F5F7FA', borderRadius: 8,
+  },
+  defectStepDisabled: { opacity: 0.45 },
+  defectNumber: { flex: 1, minHeight: 48 },
   content: { padding: 16 },
   centered: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
   loadingText: { marginTop: 12, fontSize: 15, color: '#909399' },

@@ -1,4 +1,16 @@
 {
+  "yieldDefectItems": {
+    "title": "Dettaglio difetti",
+    "total": "Ripartito {{assigned}} / Totale {{total}} {{unit}}",
+    "loading": "Caricamento delle voci di difetto",
+    "retry": "Riprova",
+    "empty": "Non ci sono voci di difetto per questa fase. Puoi continuare.",
+    "decrease": "Riduci {{name}}",
+    "increase": "Aumenta {{name}}",
+    "overLimit": "La quantità ripartita supera il totale. Riduci le quantità.",
+    "unavailable": "Alcune voci inserite non sono disponibili. Riprova o rimuovile.",
+    "clearUnavailable": "Rimuovi voci non disponibili"
+  },
   "hint": "Avviso",
   "aiImageNotice": "Le immagini vengono inviate all’AI per il riconoscimento.",
   "confirmDelete": "Confermare rimozione",

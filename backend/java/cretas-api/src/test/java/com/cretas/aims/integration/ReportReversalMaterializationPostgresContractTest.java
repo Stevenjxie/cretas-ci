@@ -163,6 +163,7 @@ class ReportReversalMaterializationPostgresContractTest {
     @MockBean ProcessingService processingService;
     @MockBean TaskMaterialBatchPickerService taskMaterialBatchPickerService;
     @MockBean QcInspectionPolicy qcInspectionPolicy;
+    @MockBean com.cretas.aims.service.quality.QualityDefectItemService defectItemService;
 
     static final String APPLICATION_HISTORY_MIGRATION =
             "db/flyway/V20261126_01__report_reversal_application_history.sql";

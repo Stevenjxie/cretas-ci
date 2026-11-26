@@ -121,6 +121,9 @@ public class YieldReportServiceImpl implements YieldReportService {
     private final ProcessSheetRowRepository processSheetRowRepository;
 
     @Autowired
+    private com.cretas.aims.service.quality.QualityDefectItemService defectItemService;
+
+    @Autowired
     private WorkflowTaskPortRepository workflowTaskPortRepository;
 
     @Autowired(required = false)
@@ -427,6 +430,10 @@ public class YieldReportServiceImpl implements YieldReportService {
         String effInputUnit = (isSegment || isOutput) ? null : req.getInputUnit();
         BigDecimal effOutput = (isInput || isSegment) ? null : req.getOutputQuantity();
         String effOutputUnit = (isInput || isSegment) ? null : req.getOutputUnit();
+        var defectAllocations = req.getDefectItems() == null || req.getDefectItems().isEmpty()
+                ? List.<com.cretas.aims.service.quality.QualityDefectItemService.Allocation>of()
+                : defectItemService.validateAllocations(factoryId, t.getWorkProcessId(),
+                        req.getDefectQuantity(), !isInput && !isSegment, req.getDefectItems());
         List<YieldReportRequest.LaborSegment> effSegs = (isInput || isOutput) ? null : req.getLaborSegments();
         List<MaterialBatchRef> effMaterialRefs = (isSegment || isOutput) ? null : req.getMaterialBatchRefs();
         validateWorkflowRequestUnits(factoryId, t, effInput, effInputUnit, effOutput, effOutputUnit, effMaterialRefs);
@@ -672,6 +679,9 @@ public class YieldReportServiceImpl implements YieldReportService {
                     req.getReworkRatio(), r);
         }
         ProductionReport saved = reportRepo.save(r);
+        if (!defectAllocations.isEmpty()) {
+            defectItemService.saveAllocations(saved, defectAllocations);
+        }
 
         // Keep the report and its ordinary LOW/HIGH deviation case in the same transaction.
         // The service is feature-gated off during the compatibility rollout.

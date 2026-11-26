@@ -1,4 +1,16 @@
 {
+  "yieldDefectItems": {
+    "title": "不良分项",
+    "total": "已分 {{assigned}} / 不良 {{total}} {{unit}}",
+    "loading": "正在读取不良项",
+    "retry": "重试",
+    "empty": "当前工序未配置不良项，可继续报工。",
+    "decrease": "减少{{name}}",
+    "increase": "增加{{name}}",
+    "overLimit": "分项合计超过不良总数，请减少分项数量。",
+    "unavailable": "部分已填分项当前不可用。可重试或清除不可用分项。",
+    "clearUnavailable": "清除不可用分项"
+  },
   "hint": "提示",
   "aiImageNotice": "图片会发给 AI 识别",
   "confirmDelete": "确认删除",

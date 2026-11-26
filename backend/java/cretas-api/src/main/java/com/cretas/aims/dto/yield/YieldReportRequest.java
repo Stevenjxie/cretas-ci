@@ -140,6 +140,11 @@ public class YieldReportRequest {
     /** 不良按字典项分摊 (defectId + kg), Σkg ≤ defectQuantity; null/空 = 没分摊 */
     private List<DefectShare> defectBreakdown;
 
+    /** Dictionary allocations in the same unit as defectQuantity. */
+    private List<DefectItemQuantity> defectItems;
+
+    public record DefectItemQuantity(java.util.UUID defectItemId, BigDecimal quantity) {}
+
     /** 损耗量; null=未录 */
     private BigDecimal wasteQuantity;
 

@@ -8,6 +8,7 @@ import com.cretas.aims.dto.yield.MaterialInputRequest;
 import com.cretas.aims.dto.yield.WipRowDTO;
 import com.cretas.aims.dto.yield.YieldLimitsDTO;
 import com.cretas.aims.dto.yield.YieldReportRequest;
+import com.cretas.aims.entity.ProductionReportDefectItem;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.service.yield.YieldReportService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -31,6 +32,8 @@ import java.util.Map;
 public class YieldReportController {
 
     private final YieldReportService yieldReportService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.cretas.aims.service.quality.QualityDefectItemService defectItemService;
     @org.springframework.beans.factory.annotation.Autowired
     private com.cretas.aims.service.OssEvidencePreview evidencePreview;
 
@@ -125,6 +128,13 @@ public class YieldReportController {
                     .flatMap(step -> java.util.stream.Stream.of(step.getPhotos(), step.getInputPhotos(), step.getOutputPhotos()))));
         }
         return result;
+    }
+
+    @RequirePermission("production:read")
+    @GetMapping("/reports/{reportId}/defect-items")
+    public ApiResponse<List<ProductionReportDefectItem>> reportDefectItems(
+            @PathVariable String factoryId, @PathVariable Long batchId, @PathVariable Long reportId) {
+        return ApiResponse.success(defectItemService.reportDetails(factoryId, batchId, reportId));
     }
 
     @RequirePermission({"production:read_write"})

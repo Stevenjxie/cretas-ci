@@ -450,6 +450,7 @@ class InventoryAuditTransactionContractTest {
     @MockBean ProductWorkProcessRepository productWorkProcessRepository;
     @MockBean CostReconcileService costReconcileService;
     @MockBean ProcessSheetRowRepository processSheetRowRepository;
+    @MockBean com.cretas.aims.service.quality.QualityDefectItemService defectItemService;
     private final ObjectMapper json = new ObjectMapper();
     private String factory;
     private String otherFactory;

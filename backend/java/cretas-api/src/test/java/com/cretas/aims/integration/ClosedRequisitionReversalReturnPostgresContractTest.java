@@ -221,6 +221,7 @@ class ClosedRequisitionReversalReturnPostgresContractTest {
     @MockBean com.cretas.aims.service.ProcessingService processingService;
     @MockBean com.cretas.aims.service.production.TaskMaterialBatchPickerService taskMaterialBatchPickerService;
     @MockBean QcInspectionPolicy qcInspectionPolicy;
+    @MockBean com.cretas.aims.service.quality.QualityDefectItemService defectItemService;
 
     @Autowired JdbcTemplate jdbc;
     @Autowired DataSource dataSource;

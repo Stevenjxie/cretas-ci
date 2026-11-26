@@ -139,8 +139,12 @@ jest.mock('../../../components/ui/NeoButton', () => {
   };
 });
 jest.mock('react-native-paper', () => {
-  const { TouchableOpacity } = require('react-native');
-  return { TouchableRipple: ({ children, onPress, ...props }: any) => <TouchableOpacity onPress={onPress} {...props}>{children}</TouchableOpacity> };
+  const { TextInput, TouchableOpacity } = require('react-native');
+  return {
+    TextInput,
+    TouchableRipple: ({ children, onPress, ...props }: React.PropsWithChildren<{ onPress: () => void }>) =>
+      <TouchableOpacity onPress={onPress} {...props}>{children}</TouchableOpacity>,
+  };
 });
 
 // 缺口 13: 可控的 CCP 桩
@@ -162,6 +166,7 @@ jest.mock('../../../services/api/yieldReportApi', () => {
       getYield: jest.fn(),
       getYieldLimits: jest.fn(),
       getOutputOptions: jest.fn(),
+      listEnabledDefectItems: jest.fn(),
       submitReport: jest.fn(),
       recordMaterialInput: jest.fn(),
       settleDay: jest.fn(),
@@ -197,7 +202,7 @@ jest.mock('react-native-safe-area-context', () => {
 });
 
 import YieldStepReportScreen from '../../../screens/processing/YieldStepReportScreen';
-import { yieldReportApi, WorkProcessTask, BatchYieldDTO, YieldLimitsDTO } from '../../../services/api/yieldReportApi';
+import { yieldReportApi, WorkProcessTask, BatchYieldDTO, YieldLimitsDTO, OutputOptionItem } from '../../../services/api/yieldReportApi';
 import { processingApiClient } from '../../../services/api/processingApiClient';
 import { useAuthStore } from '../../../store/authStore';
 import type { FactoryUser } from '../../../types/auth';
@@ -319,7 +324,7 @@ const CPS = [
     criticalLimitMax: 100, unit: '℃', monitoringProcedure: null, correctiveAction: '继续加热 5 分钟' },
 ];
 
-async function renderToOutputStage(task: WorkProcessTask) {
+async function renderToOutputStage(task: WorkProcessTask, items: OutputOptionItem[] = []) {
   const yieldData = buildYield(task, { totalInput: 99, inputUnit: 'kg' });
   mockedYieldApi.listWorkProcessTasks.mockResolvedValue({ success: true, code: 200, message: 'ok', data: [task] });
   mockedProcessingApi.getBatchById.mockResolvedValue({
@@ -328,7 +333,7 @@ async function renderToOutputStage(task: WorkProcessTask) {
   });
   mockedYieldApi.getYield.mockResolvedValue({ success: true, code: 200, message: 'ok', data: yieldData });
   mockedYieldApi.getYieldLimits.mockResolvedValue({ success: true, code: 200, message: 'ok', data: { ...emptyLimits, workProcessTaskId: task.id, inputUnit: 'kg', outputUnit: 'kg' } });
-  mockedYieldApi.getOutputOptions.mockResolvedValue({ success: true, code: 200, message: 'ok', data: { items: [] } });
+  mockedYieldApi.getOutputOptions.mockResolvedValue({ success: true, code: 200, message: 'ok', data: { items } });
   mockedYieldApi.submitReport.mockResolvedValue({ success: true, code: 200, message: 'ok', data: { balanceWarning: undefined } as any });
 
   render(<YieldStepReportScreen />);
@@ -352,6 +357,52 @@ const CCP_DEVIATION_RESULT = {
   ccp: { deviationCount: 1, heldOutputs: 1, recordCount: 1,
     message: '有 1 项 CCP 超出限值，已记录偏离；批次 B-20260817-501 的产出已转为待检' },
 };
+
+describe('YieldStepReportScreen — dictionary defect items', () => {
+  const rework = { taskId: 9001, processOrder: 1, processName: '定量包装', semiCode: 'REWORK', isRework: true };
+
+  beforeEach(() => {
+    mockListStepCheckpoints.mockResolvedValue({ success: true, code: 200, message: 'ok', data: [] });
+  });
+
+  it('loads the current process, blocks over-allocation on both buttons and submits the corrected split once', async () => {
+    mockedYieldApi.listEnabledDefectItems.mockResolvedValue({
+      success: true, code: 200, message: 'ok', data: [{ id: 'metal', code: 'MD-1', name: '金检不良' }],
+    });
+    await renderToOutputStage(buildTask(), [rework]);
+    expect(screen.queryByTestId('yield-defect-items')).toBeNull();
+    fireEvent.changeText(screen.getByTestId('semi-output-qty-REWORK'), '2');
+    const quantity = await screen.findByTestId('yield-defect-quantity-metal');
+    expect(mockedYieldApi.listEnabledDefectItems).toHaveBeenCalledWith('WP-PACK');
+    expect(quantity.props.keyboardType).toBe('numeric');
+    fireEvent.changeText(quantity, '2.25');
+    expect(screen.getByTestId('yield-save-partial-output-btn').props.disabled).toBe(true);
+    expect(screen.getByTestId('yield-submit-output-btn').props.disabled).toBe(true);
+    expect(mockedYieldApi.submitReport).not.toHaveBeenCalled();
+    fireEvent.changeText(quantity, '1,25');
+    expect(screen.getByTestId('yield-save-partial-output-btn').props.disabled).toBe(false);
+    fireEvent.press(screen.getByTestId('yield-save-partial-output-btn'));
+    fireEvent.press(screen.getByTestId('yield-save-partial-output-btn'));
+    await waitFor(() => expect(mockedYieldApi.submitReport).toHaveBeenCalledTimes(1));
+    expect(mockedYieldApi.submitReport.mock.calls[0]?.[1]).toEqual(expect.objectContaining({
+      defectQuantity: 2,
+      defectItems: [{ defectItemId: 'metal', quantity: 1.25 }],
+    }));
+  });
+
+  it('allows an unconfigured process to report its existing defect total without a breakdown', async () => {
+    mockedYieldApi.listEnabledDefectItems.mockResolvedValue({ success: true, code: 200, message: 'ok', data: [] });
+    await renderToOutputStage(buildTask(), [rework]);
+    fireEvent.changeText(screen.getByTestId('semi-output-qty-REWORK'), '2');
+    await waitFor(() => expect(mockedYieldApi.listEnabledDefectItems).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId('yield-save-partial-output-btn').props.disabled).toBe(false);
+    fireEvent.press(screen.getByTestId('yield-save-partial-output-btn'));
+    await waitFor(() => expect(mockedYieldApi.submitReport).toHaveBeenCalledTimes(1));
+    const payload = mockedYieldApi.submitReport.mock.calls[0]?.[1];
+    expect(payload?.defectQuantity).toBe(2);
+    expect(payload).not.toHaveProperty('defectItems');
+  });
+});
 
 describe('YieldStepReportScreen — 关键控制点 (CCP)', () => {
   it('挂了 CCP: 没填完不能完工; 实测值随完工出成请求一起提交, 后端回报偏离时弹待检提示', async () => {

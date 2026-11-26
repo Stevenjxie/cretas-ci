@@ -1,7 +1,8 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import ElementPlus, { ElSelect, ElMessage } from 'element-plus';
 import { reactive } from 'vue';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { i18n, loadLocaleModule } from '@/i18n';
 
 const state = vi.hoisted(() => ({
   get: vi.fn(),
@@ -40,7 +41,7 @@ const source = {
 };
 
 function mountPage() {
-  return mount(DefectsPage, { global: { plugins: [ElementPlus], stubs: nuxtUiStubs } });
+  return mount(DefectsPage, { global: { plugins: [ElementPlus, i18n], stubs: nuxtUiStubs } });
 }
 
 function mountInspectionsPage() {
@@ -58,6 +59,8 @@ async function clickText(wrapper: VueWrapper, text: string) {
   await button!.trigger('click');
   await flushPromises();
 }
+
+beforeAll(() => loadLocaleModule('quality'));
 
 beforeEach(() => {
   vi.clearAllMocks();

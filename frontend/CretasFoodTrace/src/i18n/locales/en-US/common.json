@@ -1,4 +1,16 @@
 {
+  "yieldDefectItems": {
+    "title": "Defect breakdown",
+    "total": "Assigned {{assigned}} / Total {{total}} {{unit}}",
+    "loading": "Loading defect items",
+    "retry": "Retry",
+    "empty": "This process has no configured defect items. You can continue reporting.",
+    "decrease": "Decrease {{name}}",
+    "increase": "Increase {{name}}",
+    "overLimit": "Assigned quantities exceed the defect total. Reduce the quantities.",
+    "unavailable": "Some entered items are unavailable. Retry or clear those items.",
+    "clearUnavailable": "Clear unavailable items"
+  },
   "hint": "Notice",
   "aiImageNotice": "Photos are sent to AI for recognition",
   "confirmDelete": "Confirm Delete",

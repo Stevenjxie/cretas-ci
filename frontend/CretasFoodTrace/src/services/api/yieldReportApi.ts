@@ -339,6 +339,7 @@ export interface YieldReportRequest {
   // ==================== 不良品→回料链路 (SP1→多产出) ====================
   /** 本道不良品数 (质量账); undefined=没清点, 0=确认零不良 —— 两者不可合并 */
   defectQuantity?: number;
+  defectItems?: { defectItemId: string; quantity: number }[];
   /** 多半成品产出 (画布 1 进 N 出); 为空时后端走旧的单产出字段 */
   semiOutputs?: { semiCode: string; quantity: number; isRework: boolean }[];
 
@@ -425,7 +426,20 @@ export interface SettleDayResult {
 }
 
 // ============ API Client ============
+export interface EnabledDefectItem {
+  id: string;
+  code: string;
+  name: string;
+}
+
 class YieldReportApi {
+  async listEnabledDefectItems(workProcessId: string): Promise<ApiResponse<EnabledDefectItem[]>> {
+    return apiClient.get<ApiResponse<EnabledDefectItem[]>>(
+      `/api/mobile/${requireFactoryId()}/quality-defect-items/enabled`,
+      { params: { workProcessId } },
+    );
+  }
+
   private getBase(batchId: number, factoryId?: string): string {
     const fid = requireFactoryId(factoryId);
     return `/api/mobile/${fid}/production/batches/${batchId}`;
