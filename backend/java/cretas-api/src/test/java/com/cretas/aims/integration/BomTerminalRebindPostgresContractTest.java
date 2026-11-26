@@ -604,10 +604,17 @@ class BomTerminalRebindPostgresContractTest {
         edited.getEdges().add(new Edge("edge-to-a", "m:before-a", "output", "p:a", "in"));
         var target = workflows.saveDraft(factory, product, edited);
         assertThat(workflows.bomSyncPreflight(factory, product).getMissingItems())
-                .anySatisfy(issue -> assertThat(issue.getCode()).isEqualTo("BOM_SUBSTITUTE_CYCLE"));
+                .filteredOn(issue -> "BOM_SUBSTITUTE_CYCLE".equals(issue.getCode()))
+                .singleElement().satisfies(issue -> {
+                    assertThat(issue.getRepairProductTypeId()).isEqualTo(coProduct);
+                    assertThat(issue.getProcessNodeId()).isEqualTo("p:a");
+                    assertThat(issue.getMaterialTypeId()).isEqualTo(x);
+                    assertThat(issue.getRepairActionLabel()).isNull();
+                });
         var error = assertThrows(BusinessException.class, () -> publish(target, "with-substitute-cycle"));
         assertThat(error.getCode()).isEqualTo(409);
-        var coDraft = recipes.ensureDraft(factory, coProduct, target.getRevisionId());
+        var coDraft = recipes.ensureDraftForSeasoningRepair(
+                factory, coProduct, target.getRevisionId(), target.getRevisionHash());
         var moved = seasonings.findByRecipeIdOrderBySeqAsc(coDraft.getId()).stream()
                 .filter(row -> x.equals(row.getMaterialTypeId())).findFirst().orElseThrow();
         substitutes.replaceForSeasoningItem(factory, coDraft.getId(), moved.getId(), List.of());

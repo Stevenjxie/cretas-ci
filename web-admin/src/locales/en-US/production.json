@@ -1,4 +1,6 @@
 {
+  "production.workflow_apply.substitute_cycle_repair": "Edit substitutes",
+  "production.workflow_apply.substitute_cycle_open_failed": "Could not open the matching substitute editor. Run the preflight check again.",
   "production.analysis_tabs.bom-achievement": "BOM usage comparison",
   "production.analysis_tabs.process-io": "Input quantity vs. output quantity by production step",
   "production.analysis_tabs.labor-efficiency": "Labor productivity by two measures",

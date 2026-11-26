@@ -54,6 +54,8 @@ public interface BomItemSubstituteService {
             String factoryId, String sourceRecipeId, String targetRecipeId,
             Long parentSeasoningItemId, String workflowProcessNodeId, String workProcessId);
 
-    List<String> findSubstituteCycleProducts(
+    record SubstituteCycle(String productTypeId, Long editableSeasoningItemId) { }
+
+    List<SubstituteCycle> findSubstituteCycles(
             String factoryId, Map<String, String> productByRecipe, Map<Long, String> newProductBySeasoningItem);
 }

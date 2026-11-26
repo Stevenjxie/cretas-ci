@@ -766,13 +766,13 @@ public class BomSeasoningWorkspaceServiceImpl implements BomSeasoningWorkspaceSe
         if (binding.getWorkflowProcessNodeId() != null
                 && !matchesProcessCatalog(binding, catalogByNode.get(binding.getWorkflowProcessNodeId()))) {
             response.getAnomalies().add(new BomSeasoningWorkspaceResponse.Anomaly(
-                    "INVALID_PROCESS", "调料尚未绑定当前 workflow 的有效工序", binding.getId(),
+                    "INVALID_PROCESS", ErrorMessages.text("bom.seasoningInvalidProcess"), binding.getId(),
                     binding.getRecipeId(), binding.getMaterialTypeId(), binding.getName(),
                     binding.getWorkflowProcessNodeId()));
         } else if (binding.getWorkflowProcessNodeId() == null
                 && (binding.getWorkProcessId() == null || !validWorkProcessIds.contains(binding.getWorkProcessId()))) {
             response.getAnomalies().add(new BomSeasoningWorkspaceResponse.Anomaly(
-                    "INVALID_PROCESS", "历史调料绑定的工序不在当前 workflow 中", binding.getId()));
+                    "INVALID_PROCESS", ErrorMessages.text("bom.seasoningLegacyInvalidProcess"), binding.getId()));
         } else if (binding.getWorkflowProcessNodeId() == null
                 && masterOccurrences.getOrDefault(binding.getWorkProcessId(), 0L) > 1L) {
             response.getAnomalies().add(new BomSeasoningWorkspaceResponse.Anomaly(

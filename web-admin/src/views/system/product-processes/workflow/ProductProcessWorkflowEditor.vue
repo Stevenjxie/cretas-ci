@@ -252,7 +252,16 @@
               {{ issue.materialName && !issue.message.includes(issue.materialName) ? `${issue.materialName}：` : '' }}{{ issue.message }}
               <span v-if="issue.action">（{{ issue.action }}）</span>
               <el-button
-                v-if="canEdit && issue.repairProductTypeId && issue.repairActionLabel"
+                v-if="canEdit && issue.code === 'BOM_SUBSTITUTE_CYCLE' && issue.repairProductTypeId && issue.processNodeId && issue.materialTypeId"
+                link
+                type="primary"
+                size="small"
+                data-testid="repair-substitute-cycle"
+                :disabled="dirty || openingSubstituteCycle || repairingSeasoning || publishing"
+                @click="openSubstituteCycleEditor(issue)"
+              >{{ workflowText('production.workflow_apply.substitute_cycle_repair') }}</el-button>
+              <el-button
+                v-else-if="canEdit && issue.repairProductTypeId && issue.repairActionLabel"
                 link
                 type="danger"
                 size="small"
@@ -1455,6 +1464,59 @@ const workflowBomSyncIssues = computed(() => (
 ));
 const workflowBomSyncBlocked = computed(() => workflowBomSyncIssues.value.length > 0);
 const repairingSeasoning = ref(false);
+const openingSubstituteCycle = ref(false);
+
+async function openSubstituteCycleEditor(issue: WorkflowBomSyncIssue): Promise<void> {
+  const identity = currentLoadedIdentity();
+  const revisionId = definition.value?.revisionId;
+  const revisionHash = definition.value?.revisionHash;
+  const productTypeId = issue.repairProductTypeId;
+  const accessGeneration = writeAccessGeneration;
+  if (!identity || !revisionId || !revisionHash || !productTypeId || !issue.processNodeId || !issue.materialTypeId
+      || openingSubstituteCycle.value || repairingSeasoning.value || publishing.value) return;
+
+  const stillCurrent = () => isCurrentBomWriteAccess(identity, accessGeneration) && !dirty.value
+    && definition.value?.revisionId === revisionId && definition.value.revisionHash === revisionHash
+    && workflowBomSyncPreflight.value?.targetWorkflowRevisionId === revisionId;
+  if (!stillCurrent()) return;
+  const openFailed = () => workflowText('production.workflow_apply.substitute_cycle_open_failed');
+
+  openingSubstituteCycle.value = true;
+  try {
+    await ensureBomOverlayMaterials();
+    if (!stillCurrent() || !bomOverlayMaterialsLoaded.value) return;
+
+    const prepared = await bomRecipeApi.ensureDraft(identity.factoryId, productTypeId, revisionId, undefined, revisionHash);
+    if (!stillCurrent()) return;
+    const draft = prepared.data;
+    if (!prepared.success || !draft || draft.productTypeId !== productTypeId || draft.factoryId !== identity.factoryId) {
+      throw new Error(prepared.message || openFailed());
+    }
+    const [response, relationResponse] = await Promise.all([
+      bomSeasoningApi.getWorkspace(identity.factoryId, draft.id),
+      bomRecipeApi.listSubstitutes(identity.factoryId, draft.id),
+    ]);
+    if (!stillCurrent()) return;
+
+    const workspace = response.data;
+    const process = workspace?.processes.find((row) => row.workflowProcessNodeId === issue.processNodeId);
+    const bindings = process?.bindings.filter((row) => row.materialTypeId === issue.materialTypeId);
+    const binding = bindings?.[0];
+    if (!response.success || !workspace?.editable || workspace.recipeId !== draft.id
+        || workspace.productTypeId !== productTypeId || workspace.workflowRevisionId !== revisionId
+        || workspace.workflowRevisionHash !== revisionHash || !process || bindings?.length !== 1 || !binding
+        || !relationResponse.success || !relationResponse.data) {
+      throw new Error(openFailed());
+    }
+    const relations = seasoningSubstituteRelations(relationResponse.data, binding);
+    if (relations.length === 0) throw new Error(openFailed());
+    showAuxiliaryEditor(identity.factoryId, draft.id, workspace.seasoningRevision, process, binding, relations);
+  } catch (error) {
+    if (stillCurrent()) ElMessage.error(error instanceof Error ? error.message : openFailed());
+  } finally {
+    openingSubstituteCycle.value = false;
+  }
+}
 
 async function repairInvalidSeasoning(issue: WorkflowBomSyncIssue): Promise<void> {
   const identity = currentLoadedIdentity();
@@ -1464,7 +1526,7 @@ async function repairInvalidSeasoning(issue: WorkflowBomSyncIssue): Promise<void
   const action = issue.repairActionLabel;
   if (!identity || !revisionId || !revisionHash || !targetProduct || !action || !canEdit.value || dirty.value
       || workflowBomSyncPreflight.value?.targetWorkflowRevisionId !== revisionId
-      || repairingSeasoning.value || publishing.value) return;
+      || openingSubstituteCycle.value || repairingSeasoning.value || publishing.value) return;
 
   const stillCurrent = () => propsMatchIdentity(identity)
     && definition.value?.revisionId === revisionId && definition.value?.revisionHash === revisionHash
@@ -2432,12 +2494,26 @@ const auxDialogRecipeId = ref('');
 const auxDialogProcess = ref<SeasoningProcessView | null>(null);
 const auxDialogBinding = ref<SeasoningBindingView | null>(null);
 const auxDialogRevision = ref(0);
-const auxDialogSubstituteRelations = computed<BomItemSubstituteView[]>(() => {
-  if (!auxDialogBinding.value) return [];
-  const all = bomOverlaySubstitutesByRecipe.value[auxDialogRecipeId.value] || [];
-  return all.filter((relation) =>
-    relation.parentKind === 'SEASONING_ITEM' && relation.parentSeasoningItemId === auxDialogBinding.value!.id);
-});
+const auxDialogSubstituteRelations = ref<BomItemSubstituteView[]>([]);
+
+function seasoningSubstituteRelations(relations: BomItemSubstituteView[], binding: SeasoningBindingView | null) {
+  if (!binding) return [];
+  return relations.filter((relation) =>
+    relation.parentKind === 'SEASONING_ITEM' && relation.parentSeasoningItemId === binding.id);
+}
+
+function showAuxiliaryEditor(
+  factoryId: string, recipeId: string, revision: number, process: SeasoningProcessView,
+  binding: SeasoningBindingView | null, relations: BomItemSubstituteView[],
+): void {
+  auxDialogFactoryId.value = factoryId;
+  auxDialogRecipeId.value = recipeId;
+  auxDialogRevision.value = revision;
+  auxDialogProcess.value = process;
+  auxDialogBinding.value = binding;
+  auxDialogSubstituteRelations.value = relations;
+  auxDialogVisible.value = true;
+}
 // 包材编辑弹窗(#Task1: 画布上直接挂 PackagingBindingDialog, 不再打开 BOM 抽屉 —— 见
 // task-1-brief.md「拆抽屉之前必须先有它」)。
 const packagingDialogVisible = ref(false);
@@ -4260,14 +4336,11 @@ async function openAuxiliaryEditor(
     return;
   }
 
-  auxDialogFactoryId.value = props.factoryId;
-  auxDialogRecipeId.value = writableRecipeId;
-  auxDialogProcess.value = writableProcess;
-  auxDialogBinding.value = rowId
+  const binding = rowId
     ? (writableProcess.bindings.find((binding) => String(binding.id) === rowId) ?? null)
     : null;
-  auxDialogRevision.value = writableWorkspace.seasoningRevision;
-  auxDialogVisible.value = true;
+  const relations = seasoningSubstituteRelations(bomOverlaySubstitutesByRecipe.value[writableRecipeId] || [], binding);
+  showAuxiliaryEditor(props.factoryId, writableRecipeId, writableWorkspace.seasoningRevision, writableProcess, binding, relations);
 }
 
 function onAuxDialogSaved(): void {

@@ -853,14 +853,25 @@ public class BomRecipeServiceImpl implements BomRecipeService {
         if (!retained.seasoning().isEmpty()) {
             Map<String, String> productByRecipe = family.stream().collect(java.util.stream.Collectors.toMap(
                     BomRecipe::getId, BomRecipe::getProductTypeId));
-            Map<Long, String> newOwners = retained.seasoning().stream()
+            Map<Long, SeasoningRebinding> editableSeasoning = retained.seasoning().stream()
                     .filter(binding -> binding.ownerProduct() != null)
+                    .collect(java.util.stream.Collectors.toMap(binding -> binding.item().getId(), binding -> binding));
+            Map<Long, String> newOwners = editableSeasoning.values().stream()
                     .collect(java.util.stream.Collectors.toMap(
                             binding -> binding.item().getId(), SeasoningRebinding::ownerProduct));
-            for (String productId : substituteService.findSubstituteCycleProducts(factoryId, productByRecipe, newOwners)) {
-                issues.add(SyncIssue.builder().code("BOM_SUBSTITUTE_CYCLE").field("seasoning")
-                        .message(ErrorMessages.text("bom.seasoningSubstituteCycle", "sku", productId))
-                        .action(ErrorMessages.text("bom.seasoningSubstituteCycleHint")).build());
+            for (var cycle : substituteService.findSubstituteCycles(factoryId, productByRecipe, newOwners)) {
+                var issue = SyncIssue.builder().code("BOM_SUBSTITUTE_CYCLE").field("seasoning")
+                        .message(ErrorMessages.text("bom.seasoningSubstituteCycle", "sku", cycle.productTypeId()))
+                        .action(ErrorMessages.text("bom.seasoningSubstituteCycleHint"));
+                if (cycle.editableSeasoningItemId() != null) {
+                    var binding = editableSeasoning.get(cycle.editableSeasoningItemId());
+                    // Older editors interpret a repairActionLabel as a request to delete invalid seasoning.
+                    issue.repairProductTypeId(cycle.productTypeId())
+                            .processNodeId(binding.processNodeId())
+                            .materialTypeId(binding.item().getMaterialTypeId())
+                            .materialName(binding.item().getName());
+                }
+                issues.add(issue.build());
             }
         }
         return issues;

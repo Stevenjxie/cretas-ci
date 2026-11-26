@@ -12,6 +12,8 @@ import com.cretas.aims.entity.WorkProcess;
 import com.cretas.aims.entity.bom.BomRecipe;
 import com.cretas.aims.entity.bom.BomSeasoningItem;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.ErrorMessages;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.repository.ProductWorkProcessRepository;
 import com.cretas.aims.repository.ProductProcessWorkflowRevisionRepository;
 import com.cretas.aims.repository.RawMaterialTypeRepository;
@@ -95,6 +97,30 @@ class BomSeasoningWorkspaceServiceTest {
                 response.getMaterialSummaries().get(0).getProcessUsages().get(0).getDosagePerKgG());
         assertEquals(new BigDecimal("1.5000"),
                 response.getMaterialSummaries().get(0).getProcessUsages().get(1).getDosagePerKgG());
+    }
+
+    @Test
+    void localizesCurrentAndLegacyInvalidProcessAnomalies() {
+        BomRecipe recipe = recipe(BomRecipe.Status.DRAFT, 3L);
+        when(recipeRepository.findById(RECIPE)).thenReturn(Optional.of(recipe));
+        pin(recipe, "p1");
+        when(seasoningItemRepository.findByRecipeIdOrderBySeqAsc(RECIPE)).thenReturn(List.of(
+                binding(1L, "missing-node", "p1", "salt", "5.0000"),
+                binding(2L, null, "missing-process", "salt", "5.0000")));
+
+        for (String language : List.of("zh-CN", "en-US", "it-IT")) {
+            try (var ignored = RequestLocaleContext.bind(language)) {
+                var anomalies = service.getWorkspace(FACTORY, RECIPE).getAnomalies().stream()
+                        .filter(row -> "INVALID_PROCESS".equals(row.getCode()))
+                        .toList();
+                assertEquals(List.of(1L, 2L), anomalies.stream()
+                        .map(BomSeasoningWorkspaceResponse.Anomaly::getBindingId).toList());
+                assertEquals("zh-CN".equals(language) ? "调料尚未绑定当前 workflow 的有效工序"
+                        : ErrorMessages.textIn(language, "bom.seasoningInvalidProcess"), anomalies.get(0).getMessage());
+                assertEquals("zh-CN".equals(language) ? "历史调料绑定的工序不在当前 workflow 中"
+                        : ErrorMessages.textIn(language, "bom.seasoningLegacyInvalidProcess"), anomalies.get(1).getMessage());
+            }
+        }
     }
 
     @Test

@@ -14,6 +14,8 @@ import com.cretas.aims.entity.workflow.ProductionWorkflowInstance;
 import com.cretas.aims.entity.workflow.WorkflowTaskPort;
 import com.cretas.aims.entity.workprocess.WorkProcessTask;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.ErrorMessages;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.repository.ProductTypeRepository;
 import com.cretas.aims.repository.ProductWorkProcessRepository;
 import com.cretas.aims.repository.ProductionBatchRepository;
@@ -160,6 +162,33 @@ class WorkflowClerkSheetServiceTest {
                 () -> service.getWorkflowSheetConfig("F006", "PLAN-1"));
 
         assertEquals("WORKFLOW_RUNTIME_NOT_MATERIALIZED", error.getErrorCode());
+    }
+
+    @Test
+    void localizesMissingOutputPortWithInstructionsForThePinnedBatch() {
+        when(productionBatchRepository.findByFactoryIdAndProductionPlanId("F006", "PLAN-1"))
+                .thenReturn(List.of(batch(901L, ProductionBatch.WorkflowSelectionMode.WORKFLOW)));
+        when(instanceRepository.findByFactoryIdAndProductionBatchId("F006", 901L))
+                .thenReturn(Optional.of(instance(501L)));
+        when(taskRepository.findByFactoryIdAndWorkflowInstanceIdOrderByProcessOrderAsc("F006", 501L))
+                .thenReturn(List.of(task(801L, 501L, "trim", "TRIM", 1, "kg")));
+        when(portRepository.findByFactoryIdAndWorkflowInstanceId("F006", 501L))
+                .thenReturn(List.of());
+
+        for (String language : List.of("zh-CN", "en-US", "it-IT")) {
+            try (var ignored = RequestLocaleContext.bind(language)) {
+                BusinessException error = assertThrows(BusinessException.class,
+                        () -> service.getWorkflowSheetConfig("F006", "PLAN-1"));
+                assertEquals(409, error.getCode());
+                assertEquals("WORKFLOW_RUNTIME_OUTPUT_PORT_MISSING", error.getErrorCode());
+                assertEquals(ErrorMessages.textIn(language, "workflowSheet.runtimeOutputPortMissing"), error.getMessage());
+                assertEquals(ErrorMessages.textIn(language, "workflowSheet.runtimeOutputPortMissingHint"), error.getActionHint());
+                if ("zh-CN".equals(language)) {
+                    assertTrue(error.getActionHint().contains("当前批次固定的工艺版本"));
+                    assertFalse(error.getActionHint().contains("删行"));
+                }
+            }
+        }
     }
 
     @Test

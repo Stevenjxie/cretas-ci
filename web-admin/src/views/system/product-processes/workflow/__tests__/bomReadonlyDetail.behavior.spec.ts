@@ -400,6 +400,78 @@ describe('catalog access follows readonly and writable modes', () => {
 const mountedWrappers: VueWrapper[] = [];
 const bomFixture = { processNodeId: '' };
 
+it('opens the exact substitute row from the blocked preflight, including for a co-product', async () => {
+  await loadLocaleModule('production');
+  const productTypeId = 'PT-PIG-400';
+  const coProductId = 'PT-PIG-CO';
+  const recipeId = 'RECIPE-CO-DRAFT';
+  const materialTypeId = 'AUX-STAR';
+  const bindings = [
+    { id: 17, materialTypeId: 'OTHER', name: '其他辅料' },
+    { id: 42, materialTypeId, name: '八角' },
+  ];
+  const process = { workflowProcessNodeId: 'p:target', bindings };
+  const workspace = {
+    recipeId, productTypeId: coProductId, editable: true, seasoningRevision: 4,
+    workflowRevisionId: 71, workflowRevisionHash: 'revision-current', processes: [process],
+    materialSummaries: [], anomalies: [],
+  };
+  const relation = { parentKind: 'SEASONING_ITEM', parentSeasoningItemId: 42, substituteMaterialTypeId: 'AUX-ALT' };
+  bomApiMocks.ensureDraft.mockResolvedValue({ success: true, data: {
+    id: recipeId, factoryId: 'F006', productTypeId: coProductId, status: 'DRAFT',
+  } });
+  const wrapper = shallowMount(ProductProcessWorkflowEditor, {
+    props: { factoryId: 'F006', productTypeId, productName: '猪蹄', canWrite: true },
+    global: { stubs: { ElAlert: { template: '<div><slot /></div>' } } },
+  });
+  mountedWrappers.push(wrapper);
+  await flushPromises();
+  const state = wrapper.vm as unknown as { workflowBomSyncPreflight: WorkflowBomSyncPreflight; canEdit: boolean };
+  expect(state.canEdit).toBe(true);
+  state.workflowBomSyncPreflight = {
+    classification: 'USER_INPUT_REQUIRED', activeBomVersion: 1, syncDraftVersion: null,
+    activeBomWorkflowRevisionId: 70, targetWorkflowRevisionId: 71,
+    preservedItems: [], automaticMappings: [], conflicts: [], canCompleteAutomatically: false,
+    missingItems: [{
+      code: 'BOM_SUBSTITUTE_CYCLE', processNodeId: 'p:target', materialTypeId, materialName: '八角',
+      field: 'seasoning', message: '配方替代料形成循环', action: null,
+      repairProductTypeId: coProductId,
+    }],
+  };
+  await nextTick();
+  const button = '[data-testid="repair-substitute-cycle"]';
+  expect(wrapper.get(button).text()).toBe('去处理');
+  const dialog = wrapper.findComponent({ name: 'SeasoningBindingDialog' });
+  const error = vi.spyOn(ElMessage, 'error').mockImplementation(() => undefined);
+
+  bomApiMocks.getWorkspace.mockResolvedValueOnce({ success: true, data: {
+    ...workspace, workflowRevisionHash: 'stale-revision',
+  } });
+  bomApiMocks.listSubstitutes.mockResolvedValue({ success: true, data: [
+    { ...relation, parentSeasoningItemId: 17 }, relation,
+  ] });
+  await wrapper.get(button).trigger('click');
+  await flushPromises();
+  expect(error).toHaveBeenCalled();
+  expect(dialog.props('modelValue')).toBe(false);
+
+  bomApiMocks.getWorkspace.mockResolvedValueOnce({ success: true, data: workspace });
+  await wrapper.get(button).trigger('click');
+  await flushPromises();
+  expect(bomApiMocks.ensureDraft).toHaveBeenLastCalledWith('F006', coProductId, 71, undefined, 'revision-current');
+  expect(bomApiMocks.getWorkspace).toHaveBeenLastCalledWith('F006', recipeId);
+  expect(dialog.props('modelValue')).toBe(true);
+  expect(dialog.props('recipeId')).toBe(recipeId);
+  expect(dialog.props('process')).toEqual(process);
+  expect(dialog.props('binding')).toEqual(bindings[1]);
+  expect(dialog.props('substituteRelations')).toEqual([relation]);
+  expect(bomApiMocks.deleteBinding).not.toHaveBeenCalled();
+  expect(wrapper.find('[data-testid="repair-seasoning-binding"]').exists()).toBe(false);
+
+  await wrapper.setProps({ canWrite: false });
+  expect(wrapper.find(button).exists()).toBe(false);
+});
+
 it('can remove one invalid seasoning from the exact draft after confirmation', async () => {
   const recipeId = 'RECIPE-DRAFT-1';
   const productTypeId = 'PT-PIG-400';

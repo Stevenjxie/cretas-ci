@@ -478,7 +478,7 @@ public class BomItemSubstituteServiceImpl implements BomItemSubstituteService {
 
     @Override
     @Transactional(readOnly = true)
-    public List<String> findSubstituteCycleProducts(
+    public List<SubstituteCycle> findSubstituteCycles(
             String factoryId, Map<String, String> productByRecipe, Map<Long, String> newProductBySeasoningItem) {
         Map<String, List<BomItemSubstitute>> relationsByProduct = new java.util.TreeMap<>();
         productByRecipe.forEach((recipeId, productId) -> {
@@ -489,16 +489,42 @@ public class BomItemSubstituteServiceImpl implements BomItemSubstituteService {
                 relationsByProduct.computeIfAbsent(targetProduct, ignored -> new ArrayList<>()).add(relation);
             }
         });
-        return relationsByProduct.entrySet().stream()
-                .filter(entry -> hasSubstitutionCycle(entry.getValue())).map(Map.Entry::getKey).toList();
+        List<SubstituteCycle> cycles = new ArrayList<>();
+        relationsByProduct.forEach((productId, relations) -> {
+            Map<String, Set<String>> graph = substitutionGraph(relations);
+            if (!hasSubstitutionCycle(graph)) return;
+            Long editableItem = relations.stream()
+                    .filter(relation -> relation.getParentSeasoningItemId() != null
+                            && newProductBySeasoningItem.containsKey(relation.getParentSeasoningItemId()))
+                    .filter(relation -> reachesMaterial(graph, relation.getSubstituteMaterialTypeId(),
+                            relation.getParentMaterialTypeIdSnapshot(), new HashSet<>()))
+                    .map(BomItemSubstitute::getParentSeasoningItemId)
+                    .min(Long::compareTo).orElse(null);
+            cycles.add(new SubstituteCycle(productId, editableItem));
+        });
+        return cycles;
     }
 
     private boolean hasSubstitutionCycle(List<BomItemSubstitute> relations) {
+        return hasSubstitutionCycle(substitutionGraph(relations));
+    }
+
+    private Map<String, Set<String>> substitutionGraph(List<BomItemSubstitute> relations) {
         Map<String, Set<String>> graph = new HashMap<>();
         for (BomItemSubstitute relation : relations) {
             graph.computeIfAbsent(relation.getParentMaterialTypeIdSnapshot(), ignored -> new HashSet<>())
                     .add(relation.getSubstituteMaterialTypeId());
         }
+        return graph;
+    }
+
+    private boolean reachesMaterial(Map<String, Set<String>> graph, String source, String target, Set<String> seen) {
+        if (source.equals(target)) return true;
+        return seen.add(source) && graph.getOrDefault(source, Set.of()).stream()
+                .anyMatch(next -> reachesMaterial(graph, next, target, seen));
+    }
+
+    private boolean hasSubstitutionCycle(Map<String, Set<String>> graph) {
         Map<String, Integer> state = new HashMap<>();
         for (String node : graph.keySet()) {
             if (hasCycle(node, graph, state)) return true;

@@ -16,6 +16,7 @@ import com.cretas.aims.entity.workflow.ProductionWorkflowInstance;
 import com.cretas.aims.entity.workflow.WorkflowTaskPort;
 import com.cretas.aims.entity.workprocess.WorkProcessTask;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.repository.ProductTypeRepository;
 import com.cretas.aims.repository.ProductWorkProcessRepository;
 import com.cretas.aims.repository.ProductionBatchRepository;
@@ -296,9 +297,9 @@ public class WorkflowClerkSheetServiceImpl implements WorkflowClerkSheetService 
                 : outputDescriptors.stream().filter(port -> declaredPrimary.equals(port.getWorkflowPortId()))
                         .findFirst().orElse(null);
         if (primary == null) {
-            throw new BusinessException(409, "Workflow 工序缺少产出端口")
+            throw new BusinessException(409, ErrorMessages.text("workflowSheet.runtimeOutputPortMissing"))
                     .withCode("WORKFLOW_RUNTIME_OUTPUT_PORT_MISSING")
-                    .withHint("请修复 Workflow 后为新批次重新生成运行时快照")
+                    .withHint(ErrorMessages.text("workflowSheet.runtimeOutputPortMissingHint"))
                     .withSeverity("BLOCKING")
                     .withHintTarget("Workflow");
         }
