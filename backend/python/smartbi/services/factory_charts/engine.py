@@ -948,7 +948,11 @@ def _build_dataset(dataset, request, can_price):
     trusted_source = source_key in _TRUSTED_SOURCE_PREFIXES
     if dataset.frame.empty:
         return [], [{'id': dataset.source, 'title': dataset.source, 'missing': ['所选期间没有来源记录']}]
-    if dataset.source.startswith(('cashflow ·', 'receivables ·')):
+    if dataset.source.startswith('cashflow ·'):
+        # finance_sources loads this source only after Java verifies statement amounts.
+        from .financial_addons import build as financial_addons
+        return financial_addons(dataset, request, can_price=True)
+    if dataset.source.startswith('receivables ·'):
         charts, gaps = [], []
     elif dataset.source.startswith(('production-inspection-fused ·', 'uploaded-production-inspection-fused ·')):
         charts, gaps = [], []

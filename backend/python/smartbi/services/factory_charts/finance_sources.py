@@ -5,7 +5,7 @@ from decimal import Decimal, InvalidOperation
 import pandas as pd
 from smartbi import config
 from .engine import Dataset
-from .finance_auth import FinanceAccess
+from .finance_auth import FinanceAccess, permission_unavailable_message
 from .sources import dates
 
 
@@ -96,23 +96,53 @@ _CASH_FLOW_PERMISSION_GAP = {
     'it-IT': ('Flusso di cassa', 'Permesso di visualizzare gli importi dei bilanci'),
 }
 
+_RECEIVABLES_GAPS = {
+    'zh-CN': (
+        '应收', '金额指标查看权限', '暂时取不到应收数据，请稍后重试',
+        '所选期间应收账龄', '所选期间覆盖今天才可使用当前核销余额；历史或未来截至日需独立余额快照',
+    ),
+    'en-US': (
+        'Receivables', 'Permission to view monetary metrics',
+        'Receivables are temporarily unavailable. Please try again later.',
+        'Receivables ageing for the selected period',
+        'The current outstanding balance can only be used if the selected period includes today. '
+        'A separate balance snapshot is required for a past or future as-of date.',
+    ),
+    'it-IT': (
+        'Crediti', 'Permesso di visualizzare gli indicatori monetari',
+        'I dati sui crediti sono temporaneamente indisponibili. Riprova più tardi.',
+        'Scadenziario dei crediti per il periodo selezionato',
+        'Il saldo residuo corrente è utilizzabile solo se il periodo selezionato include la data odierna. '
+        'Per una data di riferimento passata o futura serve un’istantanea separata del saldo.',
+    ),
+}
 
-async def load(factory_id, request, access: FinanceAccess, *, locale='zh-CN'):
+
+async def load(factory_id, request, access: FinanceAccess, *, can_view_receivables=True, locale='zh-CN'):
     start,end=dates(request)
     datasets,errors,gaps=[],[],[]
+    full_scope = can_view_receivables and access.full_scope
     specs=[('historical-inventory','已关账期间库存快照',HISTORY_SQL,[factory_id,start,end])]
     if access.statement_amounts:
         specs.append(('cashflow','已过账现金凭证 · 单一可核对活动分类',CASH_SQL,[factory_id,start,end]))
     else:
         title, permission = _CASH_FLOW_PERMISSION_GAP.get(locale, _CASH_FLOW_PERMISSION_GAP['zh-CN'])
-        gaps.append({'id': 'cashflow.permissions', 'title': title, 'missing': [permission]})
-    if access.full_scope:
+        if access.decision_unavailable:
+            gaps.append({'id': 'cashflow.unavailable', 'title': title,
+                         'missing': [permission_unavailable_message(locale)]})
+        else:
+            gaps.append({'id': 'cashflow.permissions', 'title': title, 'missing': [permission]})
+    ar_title, ar_permission, ar_unavailable, history_title, history_gap = _RECEIVABLES_GAPS.get(
+        locale, _RECEIVABLES_GAPS['zh-CN'])
+    if full_scope:
         if (end is None or end>=date.today()) and (start is None or start<=date.today()):
             specs.append(('receivables',f'应收未核销余额 · 截至{date.today()}',AR_SQL,[factory_id]))
         else:
-            gaps.append({'id':'receivables.history','title':'所选期间应收账龄','missing':['所选期间覆盖今天才可使用当前核销余额；历史或未来截至日需独立余额快照']})
+            gaps.append({'id': 'receivables.history', 'title': history_title, 'missing': [history_gap]})
+    elif can_view_receivables and access.decision_unavailable:
+        gaps.append({'id': 'finance.unavailable', 'title': ar_title, 'missing': [ar_unavailable]})
     else:
-        gaps.append({'id':'finance.permissions','title':'应收','missing':['金额指标查看权限']})
+        gaps.append({'id': 'finance.permissions', 'title': ar_title, 'missing': [ar_permission]})
     try:
         pool=await config.get_cretas_pool()
         if pool is None:
@@ -130,7 +160,7 @@ async def load(factory_id, request, access: FinanceAccess, *, locale='zh-CN'):
             if name=='cashflow':
                 rows=cash_rows(rows)
             frame=pd.DataFrame([dict(row) for row in rows])
-            if not access.full_scope:
+            if not full_scope:
                 frame=frame.drop(columns=['期末库存金额'],errors='ignore')
             datasets.append(Dataset(frame,name+' · '+title,currency='CNY'))
         except ValueError:

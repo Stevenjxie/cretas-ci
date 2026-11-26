@@ -31,7 +31,9 @@ async def test_finance_permission_and_full_row_scope_are_proven(monkeypatch,case
     request=SimpleNamespace(headers={} if case=='anonymous' else {'authorization':'Bearer fixture-token'})
     assert await finance_auth.full_factory_finance_access(request,'F006') is expected
     assert len(calls)==(0 if case=='anonymous' else 1)
-    assert await finance_auth.factory_finance_access(request, 'F006') == finance_auth.FinanceAccess(expected, False)
+    assert await finance_auth.factory_finance_access(request, 'F006') == finance_auth.FinanceAccess(
+        expected, False, decision_unavailable=case in {'missing-scope-proof', 'wrong-factory', 'failure'},
+    )
     assert len(calls) == (0 if case == 'anonymous' else 2)
 
 

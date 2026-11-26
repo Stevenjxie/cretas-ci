@@ -26,6 +26,7 @@ CASH_FLOW_DTO = {
     'operatingActivities': [], 'investingActivities': [], 'financingActivities': [],
     **NET_AMOUNTS, 'beginningCash': 0, 'endingCash': 237.50,
 }
+MASKED_CASH_FLOW_DTO = {**CASH_FLOW_DTO, **dict.fromkeys((*NET_AMOUNTS, 'beginningCash', 'endingCash'))}
 REAL_CLIENT = httpx.AsyncClient
 SHARED_REQUIREMENT = detail_store.finance_requirement_shared
 SHARED_PAGE = detail_store.page_shared
@@ -49,6 +50,8 @@ def finance_http(monkeypatch):
         status, data, headers = responses[token]
         if status is None:
             raise httpx.ConnectError('Java unavailable', request=request)
+        if status == 'timeout':
+            raise httpx.ReadTimeout('Java timeout', request=request)
         data = dict(data)
         success = data.pop('_success', True)
         return httpx.Response(status, json={'success': success, 'data': data}, headers=headers)
@@ -107,6 +110,7 @@ def cards_for(data, prefix):
     'allowed', 'masked', *[f'null:{name}' for name in NET_AMOUNTS],
     *[f'missing:{name}' for name in NET_AMOUNTS],
     'denied', 'unsuccessful', 'restricted', 'row-scope-header', 'missing-scope', 'wrong-factory', 'network',
+    'upstream-error', 'upstream-unauthenticated', 'timeout',
 ])
 async def test_cashflow_source_requires_full_scope_and_every_net_amount(finance_http, case):
     responses, java_calls, database_calls = finance_http
@@ -133,6 +137,12 @@ async def test_cashflow_source_requires_full_scope_and_every_net_amount(finance_
         data['factoryId'] = 'OTHER'
     elif case == 'network':
         status = None
+    elif case == 'upstream-error':
+        status = 502
+    elif case == 'upstream-unauthenticated':
+        status = 401
+    elif case == 'timeout':
+        status = 'timeout'
     responses['Bearer owner'] = status, data, headers
 
     async with caller() as client:
@@ -152,7 +162,13 @@ async def test_cashflow_source_requires_full_scope_and_every_net_amount(finance_
         else:
             assert finance_sources.CASH_SQL not in sql
             assert not cash
-            assert {'id': 'cashflow.permissions', 'title': '现金流', 'missing': ['财务报表金额查看权限']} in result['unavailable']
+            if case in {'unsuccessful', 'missing-scope', 'wrong-factory', 'network',
+                        'upstream-error', 'upstream-unauthenticated', 'timeout'}:
+                expected = {'id': 'cashflow.unavailable', 'title': '现金流',
+                            'missing': ['暂时无法确认权限，请稍后重试']}
+            else:
+                expected = {'id': 'cashflow.permissions', 'title': '现金流', 'missing': ['财务报表金额查看权限']}
+            assert expected in result['unavailable']
 
 
 @pytest.mark.asyncio
@@ -177,14 +193,79 @@ async def test_cashflow_context_rechecks_revocation_and_ar_keeps_full_scope(fina
 
 
 @pytest.mark.asyncio
-async def test_viewer_cannot_read_cashflow_even_with_amounts_in_java_dto(finance_http):
+@pytest.mark.parametrize('role,route_status,java_status,statement_allowed,receivables_allowed', [
+    ('factory_super_admin', 200, 200, True, True),
+    ('finance_manager', 200, 200, True, True),
+    ('viewer', 200, 200, False, False),
+    ('cashier', 403, 200, False, False),
+    ('platform_admin', 200, 200, True, True),
+    ('platform_super_admin', 200, 403, False, False),
+])
+async def test_default_amount_visibility_matches_main(
+    finance_http, role, route_status, java_status, statement_allowed, receivables_allowed,
+):
+    responses, _, database_calls = finance_http
+    responses['Bearer owner'] = java_status, CASH_FLOW_DTO if statement_allowed else MASKED_CASH_FLOW_DTO, {}
+    async with caller(role=role) as client:
+        response = await client.post('/factory-recommendations', json={'use_ai': False})
+    assert response.status_code == route_status
+    result = response.json().get('data') or {'recommendations': []}
+    sql = [statement for method, statement, _ in database_calls if method == 'fetch']
+    assert bool(cards_for(result, 'cashflow')) is statement_allowed
+    assert bool(cards_for(result, 'receivables')) is receivables_allowed
+    assert (finance_sources.CASH_SQL in sql) is statement_allowed
+    assert (finance_sources.AR_SQL in sql) is receivables_allowed
+
+
+@pytest.mark.asyncio
+async def test_viewer_with_statement_permission_can_read_cashflow_and_details(finance_http):
     responses, java_calls, database_calls = finance_http
     responses['Bearer owner'] = 200, CASH_FLOW_DTO, {}
     async with caller(role='viewer') as viewer:
         result = await recommendations(viewer)
-    assert not cards_for(result, 'cashflow')
-    assert not java_calls
-    assert [sql for method, sql, _ in database_calls if method == 'fetch'] == [finance_sources.HISTORY_SQL]
+        cash = cards_for(result, 'cashflow')
+        assert cash and not cards_for(result, 'receivables')
+        payload = {'context_id': cash[0]['detailContext']['id']}
+        detail = await viewer.post('/factory-details', json=payload)
+        assert detail.status_code == 200, detail.text
+        assert detail.json()['data']['rows'][0]['现金流金额'] == 237.50
+        responses['Bearer owner'] = 'timeout', CASH_FLOW_DTO, {}
+        unavailable = await viewer.post('/factory-details', json=payload)
+        assert unavailable.status_code == 503
+        assert unavailable.json() == {'detail': '暂时无法确认权限，请稍后重试'}
+        responses['Bearer owner'] = 200, MASKED_CASH_FLOW_DTO, {}
+        denied = await viewer.post('/factory-details', json=payload)
+        assert denied.status_code == 403 and 'data' not in denied.json()
+    assert java_calls == ['Bearer owner'] * 4
+    assert [sql for method, sql, _ in database_calls if method == 'fetch'] == [
+        finance_sources.HISTORY_SQL, finance_sources.CASH_SQL,
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('locale,title,denial,retry', [
+    ('zh-CN', '应收', '金额指标查看权限', '暂时取不到应收数据，请稍后重试'),
+    ('en-US', 'Receivables', 'Permission to view monetary metrics',
+     'Receivables are temporarily unavailable. Please try again later.'),
+    ('it-IT', 'Crediti', 'Permesso di visualizzare gli indicatori monetari',
+     'I dati sui crediti sono temporaneamente indisponibili. Riprova più tardi.'),
+])
+async def test_receivables_gap_uses_requested_locale_and_distinguishes_timeout(
+    finance_http, locale, title, denial, retry,
+):
+    responses, _, database_calls = finance_http
+    async with caller(locale=locale) as client:
+        for status, gap_id, message in [
+            (403, 'finance.permissions', denial),
+            (401, 'finance.unavailable', retry),
+            ('timeout', 'finance.unavailable', retry),
+            (502, 'finance.unavailable', retry),
+        ]:
+            responses['Bearer owner'] = status, CASH_FLOW_DTO, {}
+            result = await recommendations(client)
+            assert not cards_for(result, 'receivables')
+            assert {'id': gap_id, 'title': title, 'missing': [message]} in result['unavailable']
+    assert all(sql != finance_sources.AR_SQL for _, sql, _ in database_calls)
 
 
 @pytest.mark.asyncio
@@ -253,6 +334,7 @@ async def test_factory_analysis_cache_reuses_only_currently_authorized_cashflow(
     responses, _, _ = finance_http
     responses['Bearer owner'] = 200, CASH_FLOW_DTO, {}
     responses['Bearer peer'] = 200, {**CASH_FLOW_DTO, **dict.fromkeys(NET_AMOUNTS)}, {}
+    responses['Bearer granted-viewer'] = 200, CASH_FLOW_DTO, {}
     monkeypatch.setattr(conversation_store, '_STORE', conversation_store.MemoryConversationStore())
     planner_picks = []
 
@@ -274,13 +356,17 @@ async def test_factory_analysis_cache_reuses_only_currently_authorized_cashflow(
     async with caller() as owner, caller('peer', user=1310) as peer:
         first, repeated = await ask(owner), await ask(owner)
         denied = await ask(peer)
+    async with caller('granted-viewer', user=1311, role='viewer') as granted_viewer:
+        granted = await ask(granted_viewer)
     assert first['status'] == repeated['status'] == 'answered'
     assert first['cacheHit'] is False and repeated['cacheHit'] is True
     assert cards_for(repeated, 'cashflow') and repeated['facts']
     assert denied['cacheHit'] is False and not cards_for(denied, 'cashflow')
     assert all(item['sourceKey'] != 'cashflow' for item in denied['catalog'])
     assert all(not str(fact['source']).startswith('cashflow') for fact in denied['facts'])
-    assert planner_picks == ['cashflow', 'receivables']
+    assert granted['status'] == 'answered' and cards_for(granted, 'cashflow')
+    assert all(item['sourceKey'] != 'receivables' for item in granted['catalog'])
+    assert planner_picks == ['cashflow', 'receivables', 'cashflow']
 
 
 @pytest.mark.asyncio

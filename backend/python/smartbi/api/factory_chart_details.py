@@ -4,6 +4,7 @@ from typing import List, Optional, Union
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field, StrictBool, StrictFloat, StrictInt, StrictStr
 
+from common.ai_output_language import request_ai_locale
 from smartbi.services.factory_charts import details, detail_store
 from smartbi.services.factory_charts.selection import identity
 from smartbi.api.factory_production_gold import _can_view_cost
@@ -45,11 +46,20 @@ async def factory_details(payload: FactoryDetailsRequest, request: Request):
     try:
         requirement = await detail_store.finance_requirement_shared(payload.context_id, owner)
         if requirement:
-            from smartbi.services.factory_charts.finance_auth import NO_FINANCE_ACCESS, factory_finance_access
+            from smartbi.services.factory_charts.finance_auth import (
+                factory_finance_access, permission_unavailable_message,
+            )
 
-            access = await factory_finance_access(request, factory) if can_price else NO_FINANCE_ACCESS
+            statement_detail = requirement == 'statement_amounts'
+            if not (statement_detail or can_price):
+                raise details.DetailError(403, '当前身份没有该财务详情查看权限')
+            access = await factory_finance_access(request, factory)
+            if access.decision_unavailable:
+                raise details.DetailError(503, permission_unavailable_message(request_ai_locale(request)))
             if not getattr(access, requirement):
                 raise details.DetailError(403, '当前身份没有该财务详情查看权限')
+            if statement_detail:
+                can_price = access.statement_amounts
         return await detail_store.page_shared(payload.model_dump(exclude_none=True), owner, can_price, True, request)
     except details.DetailError as exc:
         raise HTTPException(exc.status_code, exc.detail) from None
