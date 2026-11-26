@@ -8,7 +8,8 @@ import {
   type BomRecipeItemView,
   type ProductPackagingSpecView,
 } from '@/api/bom';
-import { canonicalUnitCode, canonicalUnitCodeKeepingCount, displayUnit } from '@/utils/unitPricing';
+import { canonicalUnitCode, canonicalUnitCodeKeepingCount } from '@/utils/unitPricing';
+import { localizedUnit } from '@/utils/localizedUnit';
 
 /**
  * 画布上的包材编辑弹窗 —— Task 1 (2026-08-05 bom-canvas-phase3-2)。
@@ -124,14 +125,14 @@ const automaticPriceLabel = computed(() => effectivePrice.value
 const quantityUnit = computed(() => (
   canonicalUnitCodeKeepingCount(selectedMaterial.value?.quantityUnit || selectedMaterial.value?.unit) || 'pcs'
 ));
-const quantityUnitLabel = computed(() => displayUnit(quantityUnit.value));
-const baseUnitLabel = computed(() => displayUnit(props.baseUnit));
+const quantityUnitLabel = computed(() => localizedUnit(quantityUnit.value));
+const baseUnitLabel = computed(() => localizedUnit(props.baseUnit));
 const selectedPackagingSpec = computed(() => packagingSpecs.value
   .find((item) => item.id === form.packagingSpecId));
 const packagingBasisLabel = computed(() => {
   const spec = selectedPackagingSpec.value;
   if (!spec) return `每 1 ${baseUnitLabel.value}成品`;
-  return `每 1 ${displayUnit(spec.packageUnit)}（=${spec.conversionFactor} ${displayUnit(spec.baseUnit)}）`;
+  return `每 1 ${localizedUnit(spec.packageUnit)}（=${spec.conversionFactor} ${localizedUnit(spec.baseUnit)}）`;
 });
 const standardQuantityPreview = computed(() => {
   if (form.naturalQuantity == null
@@ -399,7 +400,7 @@ function close(): void {
           <el-option
             v-for="spec in packagingSpecs"
             :key="spec.id"
-            :label="`${spec.name}：1 ${displayUnit(spec.packageUnit)} = ${spec.conversionFactor} ${displayUnit(spec.baseUnit)}`"
+            :label="`${spec.name}：1 ${localizedUnit(spec.packageUnit)} = ${spec.conversionFactor} ${localizedUnit(spec.baseUnit)}`"
             :value="spec.id"
           />
         </el-select>
@@ -467,7 +468,7 @@ function close(): void {
             v-for="item in substituteCandidates"
             :key="item.id"
             :value="item.id"
-            :label="`${item.name} · ${displayUnit(item.quantityUnit || item.unit)}`"
+            :label="`${item.name} · ${localizedUnit(item.quantityUnit || item.unit)}`"
           />
         </el-select>
         <div class="form-tip">替代包材必须与主包材属于同一分类/包装作用域；不会作为额外需求重复计算。</div>

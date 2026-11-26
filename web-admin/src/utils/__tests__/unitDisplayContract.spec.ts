@@ -126,10 +126,10 @@ describe('展示层调用点: 单位不得原样插值', () => {
    */
   const FIELDS = ['outputUnit', 'quantityUnit', 'processedUnit', 'stageOutputUnit', 'segmentWasteUnit'];
   /**
-   * 认可的包裹函数。`countDisplayUnit` 是 stocktakes 自己的薄封装, 内部就是 `displayUnit` ——
+   * 认可的包裹函数。`countDisplayUnit` 是 stocktakes 自己的薄封装, 内部调用 `localizedUnit` ——
    * 收录它是因为它**确实**做了映射, 不是为了让测试变绿 (核过 stocktakeCount.ts:15)。
    */
-  const WRAPPERS = /displayUnit|displayProcessUnit|businessUnitLabel|formatPriceUnit|unitLabel|countDisplayUnit/;
+  const WRAPPERS = /displayUnit|localizedUnit|displayProcessUnit|businessUnitLabel|formatPriceUnit|unitLabel|countDisplayUnit/;
 
   /**
    * 少数页面把「数量 + 单位」封成了本地 helper, 映射做在 helper 内部, 调用点自然看不到包裹。

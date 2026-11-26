@@ -151,6 +151,74 @@ class LabelQcServiceTest {
     }
 
     @Test
+    void detailKeepsAnnotationsAndOtherPhotosWhenOneHistoricalAttachmentCannotBeSigned() {
+        LabelQcPhoto available = LabelQcPhoto.builder().id("photo-2").factoryId(FACTORY_ID)
+                .taskId(TASK_ID).attachmentId("attachment-2").orderIndex(1)
+                .status(LabelQcPhotoStatus.ANALYZED).build();
+        when(photoRepository.findByFactoryIdAndTaskIdOrderByOrderIndexAsc(FACTORY_ID, TASK_ID))
+                .thenReturn(List.of(photo, available));
+        when(attachmentService.generateDownloadUrl(FACTORY_ID, "attachment-1"))
+                .thenThrow(new BusinessException(410, "Historical attachment unavailable")
+                        .withCode("OSS_HISTORICAL_UNAVAILABLE"));
+        when(attachmentService.generateDownloadUrl(FACTORY_ID, "attachment-2"))
+                .thenReturn("https://example.invalid/signed-2");
+
+        var result = service.detail(FACTORY_ID, TASK_ID);
+
+        assertEquals(List.of(PHOTO_ID, "photo-2"), result.photos().stream().map(p -> p.id()).toList());
+        assertNull(result.photos().get(0).imageUrl());
+        assertEquals(aiCandidate.getId(), result.photos().get(0).annotations().get(0).id());
+        assertEquals("https://example.invalid/signed-2", result.photos().get(1).imageUrl());
+    }
+
+    @Test
+    void detailKeepsPhotoMetadataWhenItsAttachmentIsMissing() {
+        when(attachmentService.generateDownloadUrl(FACTORY_ID, "attachment-1"))
+                .thenThrow(new BusinessException(404, "Attachment not found"));
+
+        var result = service.detail(FACTORY_ID, TASK_ID);
+
+        assertEquals(PHOTO_ID, result.photos().getFirst().id());
+        assertNull(result.photos().getFirst().imageUrl());
+    }
+
+    @Test
+    void detailRejectsForeignFactoryBeforeReadingPhotosOrAttachments() {
+        var error = assertThrows(BusinessException.class, () -> service.detail("F007", TASK_ID));
+
+        assertEquals(404, error.getCode());
+        assertEquals("LABEL_QC_TASK_NOT_FOUND", error.getErrorCode());
+        verify(taskRepository).findByFactoryIdAndId("F007", TASK_ID);
+        verifyNoInteractions(photoRepository, attachmentService, annotationRepository);
+    }
+
+    @Test
+    void detailDoesNotMaskForbiddenAttachmentSigning() {
+        when(attachmentService.generateDownloadUrl(FACTORY_ID, "attachment-1"))
+                .thenThrow(new BusinessException(403, "Factory access denied"));
+
+        var error = assertThrows(BusinessException.class, () -> service.detail(FACTORY_ID, TASK_ID));
+
+        assertEquals(403, error.getCode());
+    }
+
+    @Test
+    void reviewStillRejectsAnUnavailableHistoricalAttachment() {
+        when(attachmentService.generateDownloadUrl(FACTORY_ID, "attachment-1"))
+                .thenThrow(new BusinessException(410, "Historical attachment unavailable")
+                        .withCode("OSS_HISTORICAL_UNAVAILABLE"));
+        var request = new ReviewTaskRequest(0L, "review-history", List.of(
+                new PhotoReviewRequest(PHOTO_ID, List.of(
+                        new AnnotationReviewRequest(aiCandidate.getId(), LabelQcLabel.NO_DEFECT, null, null)))));
+
+        var error = assertThrows(BusinessException.class,
+                () -> service.review(FACTORY_ID, TASK_ID, REVIEWER_ID, request));
+
+        assertEquals(410, error.getCode());
+        assertEquals("OSS_HISTORICAL_UNAVAILABLE", error.getErrorCode());
+    }
+
+    @Test
     void createTaskAcceptsOnlyActiveFinishedProduct() {
         ProductType product = product("finished-id", ProductCategory.FINISHED_PRODUCT);
         when(taskRepository.findByFactoryIdAndCreatedByAndIdempotencyKey(

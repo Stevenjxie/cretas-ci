@@ -20,9 +20,9 @@ describe('BUG-F006-M09-INV-UNIT-001 分仓库存单位显示契约', () => {
   });
 
   it('原料和成品单位均通过 displayUnit 渲染且不改写 API 字段', () => {
-    expect(pageSource).toContain("import { displayUnit } from '@/utils/unitPricing';");
-    expect(pageSource).toContain("{{ displayUnit(row.quantityUnit || row.unit) || '-' }}");
-    expect(pageSource).toContain("{{ displayUnit(row.unit) || '-' }}");
+    expect(pageSource).toContain("import { localizedUnit } from '@/utils/localizedUnit';");
+    expect(pageSource).toContain("{{ localizedUnit(row.quantityUnit || row.unit) || '-' }}");
+    expect(pageSource).toContain("{{ localizedUnit(row.unit) || '-' }}");
     expect(pageSource).not.toContain('<el-table-column prop="unit" label="单位"');
   });
 });

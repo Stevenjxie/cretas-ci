@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue';
+import { useT } from '@/i18n-pilot/useT';
 import { getSchedulingReadiness, type SchedulingReadiness } from '@/api/schedulingDiagnosticsApi';
 
+const { t } = useT();
 const props = defineProps<{
   factoryId?: string;
   productionLineId?: string;
@@ -77,14 +79,19 @@ const reasonLabels: Record<string, string> = {
 };
 const reasonLabel = (reason: string) => reasonLabels[reason] || reason;
 const inputLabels: Record<string, string> = {
-  productionLineId: '产线', batchId: '批次', timeWindow: '开始和结束时间',
-  'scheduleId:diagnostic_inputs': '已有排程的可验证输入',
-  'productionLineId:tenant_mismatch_or_missing': '当前工厂可用产线',
-  'batchId:tenant_mismatch_or_missing': '当前工厂可用批次',
-  'productionLineId:not_schedulable': '启用状态的产线',
-  'batchId:not_schedulable': '计划中批次',
+  productionLineId: 'common.schedulingReadiness.productionLine',
+  batchId: 'common.schedulingReadiness.batch',
+  timeWindow: 'common.schedulingReadiness.timeWindow',
+  'scheduleId:diagnostic_inputs': 'common.schedulingReadiness.scheduleInputs',
+  'productionLineId:tenant_mismatch_or_missing': 'common.schedulingReadiness.availableLine',
+  'batchId:tenant_mismatch_or_missing': 'common.schedulingReadiness.availableBatch',
+  'productionLineId:not_schedulable': 'common.schedulingReadiness.activeLine',
+  'batchId:not_schedulable': 'common.schedulingReadiness.plannedBatch',
 };
-const inputLabel = (field: string) => inputLabels[field] || '待核对输入';
+function inputLabel(field: string): string {
+  const key = Object.hasOwn(inputLabels, field) ? inputLabels[field] : undefined;
+  return t(key ?? 'common.schedulingReadiness.unknownInput');
+}
 </script>
 
 <template>
@@ -96,7 +103,9 @@ const inputLabel = (field: string) => inputLabels[field] || '待核对输入';
       <div class="diagnostic-row"><strong>产线</strong><span>{{ readiness.productionLine.id || '未选择' }} · {{ readiness.productionLine.reason }}</span></div>
       <div class="diagnostic-row"><strong>批次</strong><span>{{ readiness.batch.id || '未选择' }} · {{ readiness.batch.reason }}</span></div>
       <div class="diagnostic-row"><strong>概率来源</strong><span>{{ sourceLabel(readiness.probability.origin) }} · {{ reasonLabel(readiness.probability.reason) }}</span></div>
-      <div v-if="readiness.missingInputs.length" class="missing-inputs">缺少：{{ readiness.missingInputs.map(inputLabel).join('、') }}</div>
+      <div v-if="readiness.missingInputs.length" class="missing-inputs">
+        {{ t('common.missingInputs', { items: readiness.missingInputs.map(inputLabel).join(t('common.listSeparator')) }) }}
+      </div>
     </template>
     <span v-else class="empty-state">尚未取得检查结果</span>
   </el-card>

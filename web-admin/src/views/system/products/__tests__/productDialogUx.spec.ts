@@ -15,7 +15,7 @@ describe('SKU editor dialog UX', () => {
     expect(source).toContain('class="sku-measure-row"');
     expect(source).toContain('class="sku-measure-field"');
     expect(source).toContain('class="net-content-expression"');
-    expect(source).toContain("每 1 {{ displayUnit(formData.unit) || '销售单位' }}");
+    expect(source).toContain("每 1 {{ localizedUnit(formData.unit) || '销售单位' }}");
     expect(source).toContain(':show-symbol="false"');
     expect(source).toContain('v-model="netContentUnit"');
     expect(source).toContain('g/kg/ml/L');

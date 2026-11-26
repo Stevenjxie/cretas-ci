@@ -4,7 +4,7 @@ import { useAuthStore } from '@/store/modules/auth';
 import { get } from '@/api/request';
 import type { CsTableColumn as TableColumn } from '@/types/csTable';
 import { fmtQty } from '@/utils/tableFormatters';
-import { displayUnit } from '@/utils/unitPricing';
+import { localizedUnit } from '@/utils/localizedUnit';
 import { loadAllFinishedStock, summarizeFinishedStock, type FinishedStockBatch, type StockPage } from './finishedGoodsSummary';
 
 const auth = useAuthStore();
@@ -83,7 +83,7 @@ watch(() => auth.factoryId, load, { immediate: true });
       <template #warehouse-cell="{ row }">{{ row.original.warehouseId || '未分仓' }}</template>
       <template #quantity-cell="{ row }"><span class="num">{{ row.original.quantity == null ? '—' : fmtQty(row.original.quantity) }}</span></template>
       <template #available-cell="{ row }"><span class="num">{{ row.original.available == null ? '—' : fmtQty(row.original.available) }}</span></template>
-      <template #unit-cell="{ row }">{{ displayUnit(row.original.unit) || '—' }}</template>
+      <template #unit-cell="{ row }">{{ localizedUnit(row.original.unit) || '—' }}</template>
       <template #owner-cell="{ row }">{{ row.original.ownerCustomerId ? `客户 ${row.original.ownerCustomerId}` : row.original.ownership || '未提供' }}</template>
     </UTable>
   </section>

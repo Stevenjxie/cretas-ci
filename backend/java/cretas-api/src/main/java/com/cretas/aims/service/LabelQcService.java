@@ -60,7 +60,7 @@ public class LabelQcService {
                 .findByFactoryIdAndCreatedByAndIdempotencyKey(
                         factoryId, userId, request.idempotencyKey().trim());
         if (existing.isPresent()) {
-            return detail(factoryId, existing.get().getId());
+            return strictDetail(factoryId, existing.get().getId());
         }
 
         ProductType product = productTypeRepository
@@ -125,7 +125,7 @@ public class LabelQcService {
                 .findByFactoryIdAndTaskIdAndAttachmentId(
                         factoryId, taskId, request.attachmentId());
         if (existing.isPresent()) {
-            return toPhoto(factoryId, existing.get(), List.of(), false);
+            return toPhoto(existing.get(), List.of(), null);
         }
         if (task.getPhotoCount() >= MAX_PHOTOS) {
             throw new BusinessException("每个拍检任务最多上传 6 张照片")
@@ -166,7 +166,7 @@ public class LabelQcService {
         task.setPhotoCount(task.getPhotoCount() + 1);
         task.setStatus(LabelQcTaskStatus.UPLOADING);
         taskRepository.save(task);
-        return toPhoto(factoryId, photo, List.of(), false);
+        return toPhoto(photo, List.of(), null);
     }
 
     @Transactional
@@ -178,7 +178,7 @@ public class LabelQcService {
                 LabelQcTaskStatus.NEEDS_REVIEW,
                 LabelQcTaskStatus.AUTO_PASSED,
                 LabelQcTaskStatus.REVIEWED).contains(task.getStatus())) {
-            return detail(factoryId, taskId);
+            return strictDetail(factoryId, taskId);
         }
         if (task.getStatus() != LabelQcTaskStatus.DRAFT
                 && task.getStatus() != LabelQcTaskStatus.UPLOADING) {
@@ -196,7 +196,7 @@ public class LabelQcService {
         task.setStatus(LabelQcTaskStatus.QUEUED);
         taskRepository.save(task);
         eventPublisher.publishEvent(new LabelQcAnalysisRequestedEvent(taskId));
-        return detail(factoryId, taskId);
+        return strictDetail(factoryId, taskId);
     }
 
     @Transactional
@@ -207,7 +207,7 @@ public class LabelQcService {
         }
         if (task.getStatus() == LabelQcTaskStatus.QUEUED
                 || task.getStatus() == LabelQcTaskStatus.ANALYZING) {
-            return detail(factoryId, taskId);
+            return strictDetail(factoryId, taskId);
         }
         List<LabelQcPhoto> photos =
                 photoRepository.findByFactoryIdAndTaskIdOrderByOrderIndexAsc(factoryId, taskId);
@@ -229,7 +229,7 @@ public class LabelQcService {
         task.setAiCandidateCount(0);
         taskRepository.save(task);
         eventPublisher.publishEvent(new LabelQcAnalysisRequestedEvent(taskId));
-        return detail(factoryId, taskId);
+        return strictDetail(factoryId, taskId);
     }
 
     @Transactional(readOnly = true)
@@ -289,6 +289,15 @@ public class LabelQcService {
 
     @Transactional(readOnly = true)
     public TaskDetailResponse detail(String factoryId, String taskId) {
+        return buildDetail(factoryId, taskId, attachmentId -> resolveDetailPhotoUrl(factoryId, attachmentId));
+    }
+
+    private TaskDetailResponse strictDetail(String factoryId, String taskId) {
+        // Preserve attachment failures for writes and backups, including review transaction rollback.
+        return buildDetail(factoryId, taskId, attachmentId -> attachmentService.generateDownloadUrl(factoryId, attachmentId));
+    }
+
+    private TaskDetailResponse buildDetail(String factoryId, String taskId, Function<String, String> photoUrl) {
         LabelQcTask task = requireTask(factoryId, taskId);
         List<LabelQcPhoto> photos =
                 photoRepository.findByFactoryIdAndTaskIdOrderByOrderIndexAsc(factoryId, taskId);
@@ -301,10 +310,9 @@ public class LabelQcService {
                 toSummary(task),
                 photos.stream()
                         .map(photo -> toPhoto(
-                                factoryId,
                                 photo,
                                 annotations.getOrDefault(photo.getId(), List.of()),
-                                true))
+                                photoUrl.apply(photo.getAttachmentId())))
                         .toList());
     }
 
@@ -321,7 +329,7 @@ public class LabelQcService {
                         .withCode("LABEL_QC_TASK_NOT_FOUND"));
         if (task.getStatus() == LabelQcTaskStatus.REVIEWED) {
             if (Objects.equals(task.getReviewRequestId(), reviewRequestId)) {
-                return detail(factoryId, taskId);
+                return strictDetail(factoryId, taskId);
             }
             throw new BusinessException(409, "这条质检任务已由另一台设备或页面完成，未覆盖已保存结果")
                     .withCode("LABEL_QC_ALREADY_REVIEWED")
@@ -447,7 +455,7 @@ public class LabelQcService {
         task.setTrainingDecidedAt(null);
         task.setTrainingDecisionNotes(null);
         taskRepository.save(task);
-        return detail(factoryId, taskId);
+        return strictDetail(factoryId, taskId);
     }
 
     @Transactional
@@ -463,7 +471,7 @@ public class LabelQcService {
             task.setArchivedAt(LocalDateTime.now());
             taskRepository.save(task);
         }
-        return detail(factoryId, taskId);
+        return strictDetail(factoryId, taskId);
     }
 
     @Transactional
@@ -479,7 +487,7 @@ public class LabelQcService {
             task.setArchivedAt(null);
             taskRepository.save(task);
         }
-        return detail(factoryId, taskId);
+        return strictDetail(factoryId, taskId);
     }
 
     @Transactional
@@ -493,7 +501,7 @@ public class LabelQcService {
         task.setBackupExportedBy(userId);
         task.setBackupExportedAt(exportedAt);
         taskRepository.save(task);
-        return new TaskBackupResponse(detail(factoryId, taskId), exportedAt, userId);
+        return new TaskBackupResponse(strictDetail(factoryId, taskId), exportedAt, userId);
     }
 
     @Transactional
@@ -516,7 +524,7 @@ public class LabelQcService {
         task.setTrainingDecidedAt(LocalDateTime.now());
         task.setTrainingDecisionNotes(trimToNull(request.notes()));
         taskRepository.save(task);
-        return detail(factoryId, taskId);
+        return strictDetail(factoryId, taskId);
     }
 
     @Transactional(readOnly = true)
@@ -1207,10 +1215,9 @@ public class LabelQcService {
             Map<String, Set<String>> labelsByTray) {}
 
     private PhotoResponse toPhoto(
-            String factoryId,
             LabelQcPhoto photo,
             List<LabelQcAnnotation> annotations,
-            boolean includeUrl) {
+            String imageUrl) {
         return new PhotoResponse(
                 photo.getId(),
                 photo.getAttachmentId(),
@@ -1218,15 +1225,25 @@ public class LabelQcService {
                 photo.getImageWidth(),
                 photo.getImageHeight(),
                 photo.getStatus(),
-                includeUrl
-                        ? attachmentService.generateDownloadUrl(factoryId, photo.getAttachmentId())
-                        : null,
+                imageUrl,
                 photo.getAiModel(),
                 photo.getPromptVersion(),
                 photo.getAnalysisError(),
                 photo.getScreeningDetail(),
                 readObjectReview(photo.getObjectReviewDetail()),
                 annotations.stream().map(this::toAnnotation).toList());
+    }
+
+    private String resolveDetailPhotoUrl(String factoryId, String attachmentId) {
+        try {
+            return attachmentService.generateDownloadUrl(factoryId, attachmentId);
+        } catch (BusinessException ex) {
+            if (Integer.valueOf(404).equals(ex.getCode())
+                    || "OSS_HISTORICAL_UNAVAILABLE".equals(ex.getErrorCode())) {
+                return null;
+            }
+            throw ex;
+        }
     }
 
     private AnnotationResponse toAnnotation(LabelQcAnnotation annotation) {

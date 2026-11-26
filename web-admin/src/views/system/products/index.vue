@@ -23,7 +23,7 @@ import {
   parseNetContent,
   type NetContentUnit,
 } from '@/utils/productSpecification';
-import { displayUnit } from '@/utils/unitPricing';
+import { localizedUnit } from '@/utils/localizedUnit';
 import { formatDateTime, toDateString } from '@/utils/dateFormat';
 import UnitSelect from '@/components/common/UnitSelect.vue';
 import { showSingletonNotification } from '@/utils/singletonNotification';
@@ -428,7 +428,7 @@ function removePackagingSpec(index: number) {
 function packagingSpecText(spec: PackagingSpec): string {
   const factor = Number(spec.conversionFactor);
   if (!spec.packageUnit || !spec.baseUnit || !Number.isFinite(factor) || factor <= 0) return '';
-  return `1 ${displayUnit(spec.packageUnit)} = ${factor} ${displayUnit(spec.baseUnit)}`;
+  return `1 ${localizedUnit(spec.packageUnit)} = ${factor} ${localizedUnit(spec.baseUnit)}`;
 }
 
 // T123: baseProductName autocomplete 建议 (从已加载产品名/baseProductName 去重)
@@ -1813,7 +1813,7 @@ watch(aiProductDialogVisible, (visible) => {
           style="width: 120px"
           @change="handleFilterChange"
         >
-          <el-option v-for="u in unitFilterOptions" :key="u" :label="displayUnit(u)" :value="u" />
+          <el-option v-for="u in unitFilterOptions" :key="u" :label="localizedUnit(u)" :value="u" />
         </el-select>
         <el-select
           v-model="filterTemperatureZone"
@@ -1853,7 +1853,7 @@ watch(aiProductDialogVisible, (visible) => {
           </template>
         </el-table-column>
         <el-table-column prop="unit" label="单位" width="80" align="center">
-          <template #default="{ row }">{{ displayUnit(row.unit) }}</template>
+          <template #default="{ row }">{{ localizedUnit(row.unit) }}</template>
         </el-table-column>
         <el-table-column prop="productCategory" label="产品大类" width="130" align="center">
           <template #default="{ row }">
@@ -2017,7 +2017,7 @@ watch(aiProductDialogVisible, (visible) => {
             <div v-if="!isSemiFinishedSku" class="sku-measure-field sku-net-content-field">
               <span class="sku-measure-label">净含量</span>
               <div class="net-content-expression">
-                <span class="measure-separator">每 1 {{ displayUnit(formData.unit) || '销售单位' }}</span>
+                <span class="measure-separator">每 1 {{ localizedUnit(formData.unit) || '销售单位' }}</span>
                 <el-input-number
                   v-model="netContentAmount"
                   :min="0.001"
@@ -2058,7 +2058,7 @@ watch(aiProductDialogVisible, (visible) => {
                 <span class="spec-conversion-eq">＝</span>
                 <el-input-number v-model="spec.conversionFactor" :min="1" :precision="0" :controls="false"
                   placeholder="换算数" class="spec-coef-input" @change="markBoxCoefEdited" />
-                <el-input :model-value="displayUnit(formData.unit)" disabled placeholder="销售单位" class="spec-unit-select" />
+                <el-input :model-value="localizedUnit(formData.unit)" disabled placeholder="销售单位" class="spec-unit-select" />
                 <el-button v-if="index > 0" link type="danger" @click="removePackagingSpec(index)">删除</el-button>
               </div>
               <div v-if="spec.packageUnit && formData.unit && spec.packageUnit === formData.unit" class="spec-same-warn">

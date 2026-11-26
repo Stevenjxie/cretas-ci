@@ -46,7 +46,7 @@ describe('BOM 页删除后仍然成立的契约(载体不是那个页面)', () =
       "v-if=\"form.taxTreatment === 'TAXABLE'\" label=\"采购税率\" required",
     );
     expect(materialTypeSource).toContain(
-      "form.taxTreatment === 'EXEMPT' ? `免税采购参考价（元/${displayUnit(form.unit) || '库存主单位'}）` : `含税采购参考价（元/${displayUnit(form.unit) || '库存主单位'}）`",
+      "form.taxTreatment === 'EXEMPT' ? `免税采购参考价（元/${localizedUnit(form.unit) || '库存主单位'}）` : `含税采购参考价（元/${localizedUnit(form.unit) || '库存主单位'}）`",
     );
     // 2026-08-13: 文案按类别分了岔 —— 包材的参考价在后端是**必填**
     // (create/update 两条路径都有 `if (packaging) validateRequiredPricing`),

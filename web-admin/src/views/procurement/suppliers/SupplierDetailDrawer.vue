@@ -131,7 +131,7 @@
                  现在列头写明含税, 取的也是含税那个字段; 存量基准未知的行单独标出来。 -->
             <template #price-cell="{ row }">
               <span v-if="row.original.taxIncludedDefaultPurchasePrice != null">
-                {{ row.original.currency || 'CNY' }} {{ Number(row.original.taxIncludedDefaultPurchasePrice).toFixed(2) }}/{{ displayUnit(row.original.purchaseUnit) }}
+                {{ row.original.currency || 'CNY' }} {{ Number(row.original.taxIncludedDefaultPurchasePrice).toFixed(2) }}/{{ localizedUnit(row.original.purchaseUnit) }}
               </span>
               <!-- ⛔ 基准未知的存量值不能摆在「含税」列头下面 —— 那是把同一个谎反过来说一遍。 -->
               <!-- 说明用原生 title: 全局没包 UApp，UTooltip 缺 TooltipProvider 会让整个页签渲染失败（实测）。 -->
@@ -141,12 +141,12 @@
                 data-tip="basis-unknown"
                 title="这条关系是在「含税/未税」区分之前录入的，无法确定该价格是含税还是未税；编辑并填写含税价即可确认。"
               >
-                {{ row.original.currency || 'CNY' }} {{ Number(row.original.defaultPurchasePrice).toFixed(2) }}/{{ displayUnit(row.original.purchaseUnit) }}
+                {{ row.original.currency || 'CNY' }} {{ Number(row.original.defaultPurchasePrice).toFixed(2) }}/{{ localizedUnit(row.original.purchaseUnit) }}
                 · 基准未知
               </span>
               <span v-else>未设置</span>
             </template>
-            <template #moq-cell="{ row }">{{ row.original.minOrderQuantity ?? '-' }} {{ displayUnit(row.original.purchaseUnit) }}</template>
+            <template #moq-cell="{ row }">{{ row.original.minOrderQuantity ?? '-' }} {{ localizedUnit(row.original.purchaseUnit) }}</template>
             <template #lead-cell="{ row }">{{ row.original.leadTimeDays == null ? '-' : `${row.original.leadTimeDays}天` }}</template>
             <template #state-cell="{ row }">
               <UBadge :color="row.original.active === false ? 'neutral' : 'success'" variant="soft">
@@ -252,7 +252,7 @@
              ⚠️ 原本【一个基准都没说】—— 用户填 50, 系统不知道那是含税还是未税,
              而它会一路流到采购单和入库批次。现在标题就把基准说清楚。 -->
         <UFormField
-          :label="isExemptMaterial(relationMaterial) ? `免税采购价（元/${displayUnit(relationForm.purchaseUnit) || '采购单位'}）` : `含税默认采购价（元/${displayUnit(relationForm.purchaseUnit) || '采购单位'}）`"
+          :label="isExemptMaterial(relationMaterial) ? `免税采购价（元/${localizedUnit(relationForm.purchaseUnit) || '采购单位'}）` : `含税默认采购价（元/${localizedUnit(relationForm.purchaseUnit) || '采购单位'}）`"
         >
           <UInputNumber v-model="relationForm.taxIncludedDefaultPurchasePrice" :step-snapping="false" :min="0" :format-options="PRICE_FORMAT" :increment="false" :decrement="false" class="w-full" :disabled="!relationWritable" />
           <!-- 形态 B⁵ 第二次打在同一句 hint 上: 缺陷 17 改过一次(价格从选填变必填),
@@ -272,7 +272,7 @@
              镜像 material-types/list.vue:1772 的 v-if 写法。 -->
         <UFormField
           v-if="relationDerivedUntaxed != null"
-          :label="`未税采购价（元/${displayUnit(relationForm.purchaseUnit) || '采购单位'}）`"
+          :label="`未税采购价（元/${localizedUnit(relationForm.purchaseUnit) || '采购单位'}）`"
           :help="isExemptMaterial(relationMaterial) ? '免税时未税价等于采购价' : '= 含税价 ÷ (1 + 税率)，按物料税率自动计算，不需要填写'"
         >
           <UInput :model-value="relationDerivedUntaxed.toFixed(4)" disabled class="w-full" />
@@ -292,7 +292,7 @@
 
       <!-- 新增: 关系还不存在, 规格只给"顺手加一个"的轻量入口。 -->
       <template v-if="!relationEditingId">
-        <USeparator class="my-4" :label="`采购规格（选填，不填按 ${displayUnit(relationForm.purchaseUnit) || '库存基本单位'} 直采）`" />
+        <USeparator class="my-4" :label="`采购规格（选填，不填按 ${localizedUnit(relationForm.purchaseUnit) || '库存基本单位'} 直采）`" />
         <div v-if="!inlineSpecEnabled" class="inline-spec-toggle">
           <UButton color="neutral" variant="outline" icon="i-lucide-plus" @click="inlineSpecEnabled = true">顺手新增一个采购规格（例如「10kg/箱」）</UButton>
         </div>
@@ -302,15 +302,15 @@
             <UFormField label="采购包装单位" required>
               <SupplierUnitSelect v-model="inlineSpecForm.purchasePackageUnit" :options="purchaseUnitOptions" />
             </UFormField>
-            <UFormField label="换算系数" required :help="`1 ${displayUnit(inlineSpecForm.purchasePackageUnit)} = ${inlineSpecForm.factor || '?'} ${displayUnit(relationForm.purchaseUnit) || '库存基本单位'}`">
+            <UFormField label="换算系数" required :help="`1 ${localizedUnit(inlineSpecForm.purchasePackageUnit)} = ${inlineSpecForm.factor || '?'} ${localizedUnit(relationForm.purchaseUnit) || '库存基本单位'}`">
               <UInputNumber v-model="inlineSpecForm.factor" :step-snapping="false" :min="0.0001" :format-options="PRICE_FORMAT" :increment="false" :decrement="false" class="w-full" />
             </UFormField>
-            <UFormField :label="isExemptMaterial(relationMaterial) ? `免税报价（元/${displayUnit(inlineSpecForm.purchasePackageUnit) || '采购包装单位'}）` : `含税报价（元/${displayUnit(inlineSpecForm.purchasePackageUnit) || '采购包装单位'}）`">
+            <UFormField :label="isExemptMaterial(relationMaterial) ? `免税报价（元/${localizedUnit(inlineSpecForm.purchasePackageUnit) || '采购包装单位'}）` : `含税报价（元/${localizedUnit(inlineSpecForm.purchasePackageUnit) || '采购包装单位'}）`">
               <UInputNumber v-model="inlineSpecForm.taxIncludedQuotedPrice" :step-snapping="false" :min="0" :format-options="PRICE_FORMAT" :increment="false" :decrement="false" class="w-full" />
             </UFormField>
             <UFormField
               v-if="inlineSpecDerivedUntaxed != null"
-              :label="`未税报价（元/${displayUnit(inlineSpecForm.purchasePackageUnit) || '采购包装单位'}）`"
+              :label="`未税报价（元/${localizedUnit(inlineSpecForm.purchasePackageUnit) || '采购包装单位'}）`"
               :help="isExemptMaterial(relationMaterial) ? '免税时未税价等于报价' : '= 含税报价 ÷ (1 + 税率)，自动计算'"
             >
               <UInput :model-value="inlineSpecDerivedUntaxed.toFixed(4)" disabled class="w-full" />
@@ -329,19 +329,19 @@
           color="info"
           variant="subtle"
           icon="i-lucide-info"
-          :title="`${specRelation?.materialName || '当前物料'} · 库存基本单位 ${displayUnit(specRelation?.baseUnit)}`"
+          :title="`${specRelation?.materialName || '当前物料'} · 库存基本单位 ${localizedUnit(specRelation?.baseUnit)}`"
           description="采购订单选择规格后按包装数量下单，系统按换算系数折合库存基本单位；换算系数由后端快照锁定。"
           class="mb-3"
         />
         <UTable :data="purchaseSpecs" :columns="specColumns" class="cs-table" data-testid="supplier-purchase-specs">
           <template #empty>暂无采购规格；采购订单将按库存基本单位直采</template>
-          <template #pkg-cell="{ row }">{{ displayUnit(row.original.purchasePackageUnit) }}</template>
-          <template #factor-cell="{ row }">1 {{ displayUnit(row.original.purchasePackageUnit) }} = {{ row.original.factor }} {{ displayUnit(row.original.inventoryBaseUnit) }}</template>
+          <template #pkg-cell="{ row }">{{ localizedUnit(row.original.purchasePackageUnit) }}</template>
+          <template #factor-cell="{ row }">1 {{ localizedUnit(row.original.purchasePackageUnit) }} = {{ row.original.factor }} {{ localizedUnit(row.original.inventoryBaseUnit) }}</template>
           <!-- 缺陷 35 第二处: 与上面那一列同一个形状(列头无口径 / 值是未税)。
                ⚠️ 只修关系那一列就又是「改共享结构只改了一部分」—— 这次一起改。 -->
           <template #quote-cell="{ row }">
             <span v-if="row.original.taxIncludedQuotedPrice != null">
-              {{ row.original.currency || 'CNY' }} {{ Number(row.original.taxIncludedQuotedPrice).toFixed(2) }}/{{ displayUnit(row.original.purchasePackageUnit) }}
+              {{ row.original.currency || 'CNY' }} {{ Number(row.original.taxIncludedQuotedPrice).toFixed(2) }}/{{ localizedUnit(row.original.purchasePackageUnit) }}
             </span>
             <span
               v-else-if="row.original.quotedPrice != null"
@@ -349,7 +349,7 @@
               data-tip="basis-unknown"
               title="该规格的报价是在「含税/未税」区分之前录入的，无法确定口径；编辑并填写含税报价即可确认。"
             >
-              {{ row.original.currency || 'CNY' }} {{ Number(row.original.quotedPrice).toFixed(2) }}/{{ displayUnit(row.original.purchasePackageUnit) }}
+              {{ row.original.currency || 'CNY' }} {{ Number(row.original.quotedPrice).toFixed(2) }}/{{ localizedUnit(row.original.purchasePackageUnit) }}
               · 基准未知
             </span>
             <span v-else>-</span>
@@ -375,15 +375,15 @@
               <UFormField label="采购包装单位" required>
                 <SupplierUnitSelect v-model="specForm.purchasePackageUnit" :options="purchaseUnitOptions" />
               </UFormField>
-              <UFormField label="换算系数" required :help="`1 ${displayUnit(specForm.purchasePackageUnit)} = ${specForm.factor || '?'} ${displayUnit(specRelation?.baseUnit)}`">
+              <UFormField label="换算系数" required :help="`1 ${localizedUnit(specForm.purchasePackageUnit)} = ${specForm.factor || '?'} ${localizedUnit(specRelation?.baseUnit)}`">
                 <UInputNumber v-model="specForm.factor" :step-snapping="false" :min="0.0001" :format-options="PRICE_FORMAT" :increment="false" :decrement="false" class="w-full" />
               </UFormField>
-              <UFormField :label="isExemptMaterial(specMaterial) ? `免税报价（元/${displayUnit(specForm.purchasePackageUnit) || '采购包装单位'}）` : `含税报价（元/${displayUnit(specForm.purchasePackageUnit) || '采购包装单位'}）`">
+              <UFormField :label="isExemptMaterial(specMaterial) ? `免税报价（元/${localizedUnit(specForm.purchasePackageUnit) || '采购包装单位'}）` : `含税报价（元/${localizedUnit(specForm.purchasePackageUnit) || '采购包装单位'}）`">
                 <UInputNumber v-model="specForm.taxIncludedQuotedPrice" :step-snapping="false" :min="0" :format-options="PRICE_FORMAT" :increment="false" :decrement="false" class="w-full" />
               </UFormField>
               <UFormField
                 v-if="specDerivedUntaxed != null"
-                :label="`未税报价（元/${displayUnit(specForm.purchasePackageUnit) || '采购包装单位'}）`"
+                :label="`未税报价（元/${localizedUnit(specForm.purchasePackageUnit) || '采购包装单位'}）`"
                 :help="isExemptMaterial(specMaterial) ? '免税时未税价等于报价' : '= 含税报价 ÷ (1 + 税率)，自动计算'"
               >
                 <UInput :model-value="specDerivedUntaxed.toFixed(4)" disabled class="w-full" />
@@ -457,7 +457,7 @@ import {
   type SupplierRecord,
   type SupplierSavePayload,
 } from '@/api/supplierManagement';
-import { displayUnit } from '@/utils/unitPricing';
+import { localizedUnit } from '@/utils/localizedUnit';
 // ⚠️ 复用采购单侧那一份换算, ⛔ 不新写 —— 见下方 19② 注释块。
 import { purchaseUntaxedUnitPrice } from '@/views/procurement/orders/purchaseOrderTaxInclusivePricing';
 import { purchaseUnitSelectionReason, resolvePurchaseUnits } from '@/utils/purchaseUnitContract';

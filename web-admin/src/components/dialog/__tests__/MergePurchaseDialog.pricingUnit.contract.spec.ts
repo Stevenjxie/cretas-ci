@@ -86,10 +86,10 @@ describe('MergePurchaseDialog pricing-unit contract', () => {
     // 🔴 这三个数是后端按 BOM 口径给的, 换采购单位不会改动它们。
     // 用可变的 quantityUnit 当标签, 「12.50 kg」会被重新标成「12.50 箱」。
     for (const field of ['_requiredQuantity', '_currentStock', '_netRequired']) {
-      expect(source).toContain(`row.${field}?.toFixed(2) }} {{ displayUnit(row._suggestionUnit) }}`);
+      expect(source).toContain(`row.${field}?.toFixed(2) }} {{ localizedUnit(row._suggestionUnit) }}`);
     }
     // 阴性对照: 那三列绝不能回到可变单位。
-    expect(source).not.toContain('_requiredQuantity?.toFixed(2) }} {{ displayUnit(row.quantityUnit) }}');
+    expect(source).not.toContain('_requiredQuantity?.toFixed(2) }} {{ localizedUnit(row.quantityUnit) }}');
   });
 
   it('delegates unit conversion to the backend and never computes a local factor', () => {

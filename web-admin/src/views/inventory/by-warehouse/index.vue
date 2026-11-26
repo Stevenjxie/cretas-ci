@@ -23,7 +23,7 @@ import { Search, Refresh } from '@element-plus/icons-vue';
 // `name` (customer-configured) instead of a hardcoded WH-WKS/WH-LOG label —
 // see utils/warehouse.ts for the LIUSHANMEN "同仓库多名字" incident.
 import { warehouseDisplayName } from '@/utils/warehouse';
-import { displayUnit } from '@/utils/unitPricing';
+import { localizedUnit } from '@/utils/localizedUnit';
 import { resolveWarehouseInventoryEmpty } from './warehouseInventoryEmptyState';
 import { aggregateInventory, isCompleteInventory, numericQuantity } from './inventoryAggregation';
 import { usePermissionStore } from '@/store/modules/permission';
@@ -532,7 +532,7 @@ onMounted(async () => {
           <el-table-column prop="batchCount" label="批次数" width="90" />
           <el-table-column label="账面合计" width="130"><template #default="{ row }">{{ row.quantity == null ? '—' : fmtQty(row.quantity) }}</template></el-table-column>
           <el-table-column label="扣减后余量" width="130"><template #default="{ row }">{{ row.available == null ? '—' : fmtQty(row.available) }}</template></el-table-column>
-          <el-table-column label="单位" width="80"><template #default="{ row }">{{ displayUnit(row.unit) || '—' }}</template></el-table-column>
+          <el-table-column label="单位" width="80"><template #default="{ row }">{{ localizedUnit(row.unit) || '—' }}</template></el-table-column>
           <el-table-column label="状态" width="110"><template #default="{ row }">{{ getStatusText(row.status) }}</template></el-table-column>
           <el-table-column v-if="permissionStore.canViewPrice" label="库存成本估值" width="140"><template #default="{ row }">{{ row.value == null ? '—' : formatAmount(row.value) }}</template></el-table-column>
         </el-table>
@@ -584,7 +584,7 @@ onMounted(async () => {
             </el-table-column>
             <el-table-column label="单位" width="80" align="center">
               <template #default="{ row }">
-                {{ displayUnit(row.quantityUnit || row.unit) || '-' }}
+                {{ localizedUnit(row.quantityUnit || row.unit) || '-' }}
               </template>
             </el-table-column>
             <el-table-column label="仓库" width="150">
@@ -649,7 +649,7 @@ onMounted(async () => {
             </el-table-column>
             <el-table-column label="单位" width="80" align="center">
               <template #default="{ row }">
-                {{ displayUnit(row.unit) || '-' }}
+                {{ localizedUnit(row.unit) || '-' }}
               </template>
             </el-table-column>
             <el-table-column prop="storageLocation" label="存储位置" width="130" show-overflow-tooltip />

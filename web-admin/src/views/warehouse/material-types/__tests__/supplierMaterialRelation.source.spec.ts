@@ -45,7 +45,7 @@ describe('supplier material bidirectional relation contract', () => {
     expect(supplierSource).toContain("listSystemUnits(props.factoryId, 'PURCHASE_QUANTITY')");
     expect(supplierSource).not.toContain('<UnitSelect');
     for (const source of [materialSource, supplierSource]) {
-      expect(source).toContain('displayUnit(relationForm.purchaseUnit)');
+      expect(source).toContain('localizedUnit(relationForm.purchaseUnit)');
     }
 
     /*
@@ -98,7 +98,7 @@ describe('supplier material bidirectional relation contract', () => {
 
   it('keeps material reference prices optional and bound to the inventory base unit', () => {
     expect(materialSource).toContain('选填；未知价格请留空');
-    expect(materialSource).toContain('displayUnit(form.unit)');
+    expect(materialSource).toContain('localizedUnit(form.unit)');
     expect(materialSource).toContain('采购参考价如填写，必须大于 0；未知价格请留空');
     expect(materialSource).not.toContain('delete materialPayload.taxIncludedUnitPrice;\n      delete materialPayload.associatedCustomerId');
   });

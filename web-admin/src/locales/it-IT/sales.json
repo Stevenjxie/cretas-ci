@@ -1,4 +1,5 @@
 {
+  "sales.orders_detail.unlabeledBatch": "Lotto non indicato",
   "sales.deliveryAllocation.batchNumber": "Numero di lotto",
   "sales.deliveryAllocation.productionDate": "Data di produzione",
   "sales.deliveryAllocation.availableQuantity": "Quantità disponibile",

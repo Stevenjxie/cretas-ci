@@ -1,4 +1,4 @@
-import { displayUnit } from '@/utils/unitPricing';
+import { localizedUnit } from '@/utils/localizedUnit';
 
 /**
  * 盲盘（blind stocktake）录入契约。
@@ -67,7 +67,7 @@ export interface ServerCountedItem {
 }
 
 export function countDisplayUnit(unit: string | null | undefined): string {
-  return displayUnit(unit || '') || '-';
+  return localizedUnit(unit || '') || '-';
 }
 
 /**

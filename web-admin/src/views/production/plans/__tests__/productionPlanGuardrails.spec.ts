@@ -38,12 +38,12 @@ describe('production plan operator guardrails', () => {
     // 「包材单位必须继承物料档案」那条 409 就是这么来的。
     // canonicalUnitCodeKeepingCount 是本仓指定的落库归一(销售订单一直用它), 依然是规范码。
     expect(source).toContain(
-      "import { canonicalUnitCode, canonicalUnitCodeKeepingCount, displayUnit } from '@/utils/unitPricing'");
+      "import { canonicalUnitCode, canonicalUnitCodeKeepingCount } from '@/utils/unitPricing'");
     expect(source).toContain(
       'canonicalUnitCodeKeepingCount(res.data.quantityUnit || row.unit || row.quantityUnit)');
-    // 展示侧仍走 displayUnit —— 规范码不得直接示人。
+    // 展示侧走 localizedUnit，提交侧仍用规范码。
     expect(source).not.toContain('{{ receiptUnit }}');
-    expect(source).toContain('const receiptDisplayUnit = computed(() => displayUnit(receiptUnit.value))');
+    expect(source).toContain('const receiptDisplayUnit = computed(() => localizedUnit(receiptUnit.value))');
     expect(source).toContain('{{ receiptReportedQuantity }} {{ receiptDisplayUnit }}');
     expect(source).toContain('本步骤仅确认仓库实收，不会重复创建成品批次');
     expect(source).toContain('quantityUnit: receiptHasOutputLines.value ? null : receiptUnit.value');
@@ -72,11 +72,11 @@ describe('production plan operator guardrails', () => {
   });
 
   it('localizes canonical units throughout plan list, detail and settlement display', () => {
-    expect(source).toContain('`${v} ${displayUnit(unit)}`');
-    expect(source).toContain('{{ completeActualQuantity }} {{ displayUnit(completePlannedUnit) }}');
-    expect(source).toContain('{{ output.quantity }} {{ displayUnit(output.unit) }}');
-    expect(source).toContain('{{ line.quantity }} {{ displayUnit(line.unit) }}');
-    expect(source).toContain('{{ displayUnit(selectedWip.unit) }}');
+    expect(source).toContain('`${v} ${localizedUnit(unit)}`');
+    expect(source).toContain('{{ completeActualQuantity }} {{ localizedUnit(completePlannedUnit) }}');
+    expect(source).toContain('{{ output.quantity }} {{ localizedUnit(output.unit) }}');
+    expect(source).toContain('{{ line.quantity }} {{ localizedUnit(line.unit) }}');
+    expect(source).toContain('{{ localizedUnit(selectedWip.unit) }}');
   });
 
   it('removes the static backfill tutorial while preserving live shortage warnings', () => {

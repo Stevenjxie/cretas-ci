@@ -27,7 +27,7 @@ import {
 } from '@/api/factoryWarehouse';
 import AttachmentList from '@/components/attachment/AttachmentList.vue';
 import AttachmentDropZone from '@/components/attachment/AttachmentDropZone.vue';
-import { displayUnit } from '@/utils/unitPricing';
+import { localizedUnit } from '@/utils/localizedUnit';
 import { fmtQty } from '@/utils/tableFormatters';
 import { expiredDays, expiredHint, expiredReasonError } from './expiredBatch';
 import {
@@ -292,7 +292,7 @@ function unitGroups(
 ) {
   const groups = new Map<string, number>();
   for (const item of task.items || []) {
-    const unit = displayUnit(item.unit) || t('warehouse.pendingpurchasereceivingpanel.text_80a57e03f071');
+    const unit = localizedUnit(item.unit) || t('warehouse.pendingpurchasereceivingpanel.text_80a57e03f071');
     groups.set(unit, (groups.get(unit) || 0) + Number(item[field] || 0));
   }
   return Array.from(groups.entries())
@@ -307,7 +307,7 @@ function shortfallForItem(item: PurchaseReceivingTaskItem): number {
 function confirmedShortfallGroups(task: WarehouseReceivingTask): string {
   const groups = new Map<string, number>();
   for (const item of task.items || []) {
-    const unit = displayUnit(item.unit) || t('warehouse.pendingpurchasereceivingpanel.text_80a57e03f071');
+    const unit = localizedUnit(item.unit) || t('warehouse.pendingpurchasereceivingpanel.text_80a57e03f071');
     groups.set(unit, (groups.get(unit) || 0) + shortfallForItem(item));
   }
   return Array.from(groups.entries())
@@ -317,7 +317,7 @@ function confirmedShortfallGroups(task: WarehouseReceivingTask): string {
 
 function materialSummary(task: WarehouseReceivingTask): string {
   return (task.items || [])
-    .map((item) => `${item.materialName} ${fmtQty(shortfallForItem(item))}${displayUnit(item.unit)}`)
+    .map((item) => `${item.materialName} ${fmtQty(shortfallForItem(item))}${localizedUnit(item.unit)}`)
     .join('；');
 }
 
@@ -529,7 +529,7 @@ function onPackagingChange(row: ReceiveItemForm) {
 
 function baseQuantityPreview(row: ReceiveItemForm): string {
   const quantity = Number(row.receivedQuantity || 0) * Number(row.packageToBaseFactor || 1);
-  return `${fmtQty(quantity)}${displayUnit(row.inventoryBaseUnit)}`;
+  return `${fmtQty(quantity)}${localizedUnit(row.inventoryBaseUnit)}`;
 }
 
 /**
@@ -581,7 +581,7 @@ async function createReceipt() {
 async function doConfirmReceive(): Promise<void> {
   if (!receipt.value) return;
   const lines = (receipt.value.items || [])
-    .map((item) => `• ${item.materialName}：${fmtQty(item.receivedQuantity)}${displayUnit(item.unit)}`)
+    .map((item) => `• ${item.materialName}：${fmtQty(item.receivedQuantity)}${localizedUnit(item.unit)}`)
     .join('\n');
   await ElMessageBox.confirm(
     t('warehouse.pendingpurchasereceivingpanel.message_97a66b297d4d', { value1: String(lines) }),
@@ -837,7 +837,7 @@ async function confirmCustomerReceipt() {
   const quantity = Number(customerForm.value.receivedQuantity);
   if (!(quantity > 0)) return ElMessage.warning(t('warehouse.pendingpurchasereceivingpanel.text_0ccebaad05bb'));
   if (quantity > Number(line.remainingReceivableQuantity)) {
-    return ElMessage.error(t('warehouse.pendingpurchasereceivingpanel.message_ec932c33b928', { value1: String(fmtQty(line.remainingReceivableQuantity)), value2: String(displayUnit(line.unit)) }));
+    return ElMessage.error(t('warehouse.pendingpurchasereceivingpanel.message_ec932c33b928', { value1: String(fmtQty(line.remainingReceivableQuantity)), value2: String(localizedUnit(line.unit)) }));
   }
   if (customerAttachmentQueue.value.pending > 0) {
     ElMessage.warning(t('warehouse.pendingpurchasereceivingpanel.text_456ea8d7f23e'));
@@ -852,7 +852,7 @@ async function confirmCustomerReceipt() {
   customerConfirming.value = true;
   try {
     await ElMessageBox.confirm(
-      t('warehouse.pendingpurchasereceivingpanel.message_daa171703d15', { value1: String(task.salesOrderNo), value2: String(task.customerName), value3: String(line.materialName), value4: String(fmtQty(quantity)), value5: String(displayUnit(line.unit)), value6: String(expiredConfirmLine(customerForm.value)) }),
+      t('warehouse.pendingpurchasereceivingpanel.message_daa171703d15', { value1: String(task.salesOrderNo), value2: String(task.customerName), value3: String(line.materialName), value4: String(fmtQty(quantity)), value5: String(localizedUnit(line.unit)), value6: String(expiredConfirmLine(customerForm.value)) }),
       t('warehouse.pendingpurchasereceivingpanel.text_420cd1a45c65'),
       { type: 'warning', confirmButtonText: t('warehouse.pendingpurchasereceivingpanel.text_420cd1a45c65'), cancelButtonText: t('warehouse.pendingpurchasereceivingpanel.text_d2bd032084bf') },
     );
@@ -950,7 +950,7 @@ async function confirmArrivalReceipt() {
   arrivalConfirming.value = true;
   try {
     await ElMessageBox.confirm(
-      t('warehouse.pendingpurchasereceivingpanel.message_5e01d84f269e', { value1: String(task.sourceNumber), value2: String(arrivalReasonLabel(task)), value3: String(task.customerName || t('warehouse.pendingpurchasereceivingpanel.text_d2be53d837ba')), value4: String(arrivalForm.value.materialName), value5: String(fmtQty(arrivalForm.value.receivedQuantity)), value6: String(displayUnit(arrivalForm.value.unit)), value7: String(arrivalOwnershipLabel(task)), value8: String(expiredConfirmLine(arrivalForm.value)) }),
+      t('warehouse.pendingpurchasereceivingpanel.message_5e01d84f269e', { value1: String(task.sourceNumber), value2: String(arrivalReasonLabel(task)), value3: String(task.customerName || t('warehouse.pendingpurchasereceivingpanel.text_d2be53d837ba')), value4: String(arrivalForm.value.materialName), value5: String(fmtQty(arrivalForm.value.receivedQuantity)), value6: String(localizedUnit(arrivalForm.value.unit)), value7: String(arrivalOwnershipLabel(task)), value8: String(expiredConfirmLine(arrivalForm.value)) }),
       t('warehouse.pendingpurchasereceivingpanel.text_cd7341373ad3'),
       { type: 'warning', confirmButtonText: t('warehouse.pendingpurchasereceivingpanel.text_f1f3965f6080'), cancelButtonText: t('warehouse.pendingpurchasereceivingpanel.text_d2bd032084bf') },
     );
@@ -1177,7 +1177,7 @@ defineExpose({ loadTasks });
                   <el-option
                     v-for="option in row.packagingOptions"
                     :key="option.key"
-                    :label="`${option.name} · 1${displayUnit(option.packageUnit)}=${fmtQty(option.factor)}${displayUnit(option.baseUnit)}`"
+                    :label="`${option.name} · 1${localizedUnit(option.packageUnit)}=${fmtQty(option.factor)}${localizedUnit(option.baseUnit)}`"
                     :value="option.key"
                   />
                 </el-select>
@@ -1187,7 +1187,7 @@ defineExpose({ loadTasks });
               <template #default="{ row }">
                 <el-input-number v-model="row.receivedQuantity" :min="0.001" :max="remainingLimit(row)"
                   :precision="3" :controls="false" style="width:120px" />
-                <span class="unit-suffix">{{ displayUnit(row.unit) }}</span>
+                <span class="unit-suffix">{{ localizedUnit(row.unit) }}</span>
               </template>
             </el-table-column>
             <el-table-column :label="t('warehouse.pendingpurchasereceivingpanel.label_def5aa735612')" width="150">
@@ -1235,7 +1235,7 @@ defineExpose({ loadTasks });
               <template #default="{ row }">
                 <el-input-number v-model="row.receivedQuantity" :min="0.001" :max="remainingLimitForReceiptRow(row)"
                   :precision="3" :controls="false" style="width:120px" />
-                <span class="unit-suffix">{{ displayUnit(row.unit) }}</span>
+                <span class="unit-suffix">{{ localizedUnit(row.unit) }}</span>
               </template>
             </el-table-column>
           </el-table>
@@ -1317,7 +1317,7 @@ defineExpose({ loadTasks });
             <el-col :span="12">
               <el-form-item :label="t('warehouse.pendingpurchasereceivingpanel.label_885e8b8750b6')" required>
                 <el-input-number v-model="arrivalForm.receivedQuantity" :min="0.01" :precision="2" :controls="false" style="width: 100%" />
-                <span class="unit-suffix">{{ displayUnit(arrivalForm.unit) || t('warehouse.pendingpurchasereceivingpanel.text_ec978b4daaaa') }}</span>
+                <span class="unit-suffix">{{ localizedUnit(arrivalForm.unit) || t('warehouse.pendingpurchasereceivingpanel.text_ec978b4daaaa') }}</span>
               </el-form-item>
             </el-col>
             <el-col :span="12">
@@ -1393,13 +1393,13 @@ defineExpose({ loadTasks });
         <el-table :data="selectedCloseTask.items" border class="short-close-lines">
           <el-table-column prop="materialName" :label="t('warehouse.pendingpurchasereceivingpanel.label_6446454e8e36')" min-width="220" />
           <el-table-column :label="t('warehouse.pendingpurchasereceivingpanel.label_0f6b1949b093')" width="130">
-            <template #default="{ row }">{{ fmtQty(row.orderedQuantity) }}{{ displayUnit(row.unit) }}</template>
+            <template #default="{ row }">{{ fmtQty(row.orderedQuantity) }}{{ localizedUnit(row.unit) }}</template>
           </el-table-column>
           <el-table-column :label="t('warehouse.pendingpurchasereceivingpanel.label_d56a511f498f')" width="130">
-            <template #default="{ row }">{{ fmtQty(row.receivedQuantity) }}{{ displayUnit(row.unit) }}</template>
+            <template #default="{ row }">{{ fmtQty(row.receivedQuantity) }}{{ localizedUnit(row.unit) }}</template>
           </el-table-column>
           <el-table-column :label="t('warehouse.pendingpurchasereceivingpanel.label_38ef496a2b55')" width="130">
-            <template #default="{ row }"><strong>{{ fmtQty(shortfallForItem(row)) }}{{ displayUnit(row.unit) }}</strong></template>
+            <template #default="{ row }"><strong>{{ fmtQty(shortfallForItem(row)) }}{{ localizedUnit(row.unit) }}</strong></template>
           </el-table-column>
         </el-table>
         <el-form label-width="110px" class="short-close-form">
@@ -1453,10 +1453,10 @@ defineExpose({ loadTasks });
           <el-descriptions-item :label="t('warehouse.pendingpurchasereceivingpanel.label_26b31ccc8041')">{{ t('warehouse.pendingpurchasereceivingpanel.text_0c5f3f6ccd45') }}</el-descriptions-item>
           <el-descriptions-item :label="t('warehouse.pendingpurchasereceivingpanel.label_6446454e8e36')">{{ selectedCustomerLine.materialName }}</el-descriptions-item>
           <el-descriptions-item :label="t('warehouse.pendingpurchasereceivingpanel.label_0f3f56c19ccd')">{{ taskWarehouse(selectedCustomerTask) }}</el-descriptions-item>
-          <el-descriptions-item :label="t('warehouse.pendingpurchasereceivingpanel.label_a433acb2fcb5')">{{ fmtQty(selectedCustomerLine.orderedQuantity) }}{{ displayUnit(selectedCustomerLine.unit) }}</el-descriptions-item>
+          <el-descriptions-item :label="t('warehouse.pendingpurchasereceivingpanel.label_a433acb2fcb5')">{{ fmtQty(selectedCustomerLine.orderedQuantity) }}{{ localizedUnit(selectedCustomerLine.unit) }}</el-descriptions-item>
           <el-descriptions-item :label="t('warehouse.pendingpurchasereceivingpanel.label_b5a4d6618a16')">
-            {{ fmtQty(selectedCustomerLine.receivedQuantity) }}{{ displayUnit(selectedCustomerLine.unit) }} /
-            {{ fmtQty(selectedCustomerLine.remainingReceivableQuantity) }}{{ displayUnit(selectedCustomerLine.unit) }}
+            {{ fmtQty(selectedCustomerLine.receivedQuantity) }}{{ localizedUnit(selectedCustomerLine.unit) }} /
+            {{ fmtQty(selectedCustomerLine.remainingReceivableQuantity) }}{{ localizedUnit(selectedCustomerLine.unit) }}
           </el-descriptions-item>
         </el-descriptions>
 
@@ -1470,8 +1470,8 @@ defineExpose({ loadTasks });
               :controls="false"
               style="width: 220px"
             />
-            <span class="unit-suffix">{{ displayUnit(selectedCustomerLine.unit) }}</span>
-            <span class="quantity-limit">{{ t('warehouse.pendingpurchasereceivingpanel.text_89e1ff33ec9c') }} {{ fmtQty(selectedCustomerLine.remainingReceivableQuantity) }}{{ displayUnit(selectedCustomerLine.unit) }}</span>
+            <span class="unit-suffix">{{ localizedUnit(selectedCustomerLine.unit) }}</span>
+            <span class="quantity-limit">{{ t('warehouse.pendingpurchasereceivingpanel.text_89e1ff33ec9c') }} {{ fmtQty(selectedCustomerLine.remainingReceivableQuantity) }}{{ localizedUnit(selectedCustomerLine.unit) }}</span>
           </el-form-item>
           <el-form-item :label="t('warehouse.pendingpurchasereceivingpanel.label_c253b2d509e0')">
             <el-input v-model="customerForm.externalBatchNumber" maxlength="100" :placeholder="t('warehouse.pendingpurchasereceivingpanel.placeholder_01cfb824501b')" />

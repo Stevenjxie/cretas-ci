@@ -19,11 +19,11 @@ describe('M08 调拨详情单位显示契约', () => {
     expect(displayUnit(canonical)).toBe(expected);
   });
 
-  it('详情、操作确认和差异处理统一经过 displayUnit', () => {
-    expect(detailSource).toContain("import { displayUnit } from '@/utils/unitPricing';");
-    expect(detailSource).toContain('${displayUnit(it.unit)}');
-    expect(detailSource).toContain('{{ displayUnit(row.unit) }}');
-    expect(detailSource).toContain('{{ displayUnit(decidingDiff.unit) }}');
+  it('详情、操作确认和差异处理统一经过 localizedUnit', () => {
+    expect(detailSource).toContain("import { localizedUnit } from '@/utils/localizedUnit';");
+    expect(detailSource).toContain('${localizedUnit(it.unit)}');
+    expect(detailSource).toContain('{{ localizedUnit(row.unit) }}');
+    expect(detailSource).toContain('{{ localizedUnit(decidingDiff.unit) }}');
     expect(detailSource).not.toContain('prop="unit" label="单位"');
     expect(detailSource).not.toContain('{{ row.shippedQuantity }} {{ row.unit }}');
     expect(detailSource).not.toContain('{{ row.receivedQuantity }} {{ row.unit }}');
@@ -44,7 +44,7 @@ describe('M08 调拨详情单位显示契约', () => {
     expect(table.length).toBeGreaterThan(200); // 锚点没找到就不是在断言真东西
 
     // 三个数量列各自带单位后缀 (用正则容忍缩进/换行, 断言的是"紧跟其后", 不是排版)
-    const unitSuffix = String.raw`\s*<span class="unit-suffix">\{\{ displayUnit\(row\.unit\) \}\}</span>`;
+    const unitSuffix = String.raw`\s*<span class="unit-suffix">\{\{ localizedUnit\(row\.unit\) \}\}</span>`;
     expect(table).toMatch(new RegExp(String.raw`<span v-else>\{\{ row\.quantity \}\}</span>` + unitSuffix));
     expect(table).toMatch(new RegExp(String.raw`\{\{ formatStock\(row\.currentStock\) \}\}\s*</span>` + unitSuffix));
     expect(table).toMatch(new RegExp(String.raw`\{\{ row\.receivedQuantity \|\| 0 \}\}` + unitSuffix));

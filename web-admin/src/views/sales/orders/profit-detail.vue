@@ -26,7 +26,7 @@
         <template #empty>无数据</template>
         <template #productName-cell="{ row: { original: row } }">
           <span>{{ row.productName || '—' }}</span>
-          <div class="product-meta" v-if="row.unit">{{ displayUnit(row.unit) }}</div>
+          <div class="product-meta" v-if="row.unit">{{ localizedUnit(row.unit) }}</div>
         </template>
         <template #quantity-cell="{ row }"><span class="num">{{ fmtQ(row.original.quantity) }}</span></template>
         <template #unitPrice-cell="{ row }"><span class="num">{{ fmtMoney(row.original.unitPrice) }}</span></template>
@@ -76,7 +76,7 @@ import { formatAmount, fmtQty } from '@/utils/tableFormatters';
 // 空值统一显示「—」(与毛利率 fmtPct 同一约定; 公共 formatAmount/fmtQty 空值是「-」)
 const fmtMoney = (v: number | null | undefined): string => (v == null ? '—' : formatAmount(v));
 const fmtQ = (v: number | null | undefined): string => (v == null ? '—' : fmtQty(v));
-import { displayUnit } from '@/utils/unitPricing';
+import { localizedUnit } from '@/utils/localizedUnit';
 import { handleCatchError } from '@/utils/errorToast';
 
 interface SalesProductProfitRow {

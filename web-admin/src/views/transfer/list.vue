@@ -18,7 +18,7 @@ import { useListSummary } from '@/composables/useListSummary';
 import { formatSummaryForAI } from '@/utils/aiSummaryContext';
 import type { ListSummaryRequest } from '@/types/listSummary';
 import { useCreateAndReturn } from '@/composables/useCreateAndReturn';
-import { displayUnit } from '@/utils/unitPricing';
+import { localizedUnit } from '@/utils/localizedUnit';
 import { logActivityBlock } from '@/utils/activityTracker';
 import {
   aggregateFinishedGoodsOptions,
@@ -538,7 +538,7 @@ async function submitCreate() {
     logActivityBlock('transfer.create.duplicate-item', 'items');
     ElMessage({
       message: `「${duplicate.name}」在本单里重复出现 ${duplicate.rows.length} 行`
-        + `（合计 ${formatStock(duplicate.totalBaseQuantity)} ${displayUnit(duplicate.baseUnit)}）,`
+        + `（合计 ${formatStock(duplicate.totalBaseQuantity)} ${localizedUnit(duplicate.baseUnit)}）,`
         + ` 同一物料请合并成一行 —— 多行会各自去扣同一批库存, 看着每行都够, 审批通过后确认入库才会失败`,
       type: 'error', duration: 0, showClose: true,
     });
@@ -565,7 +565,7 @@ async function submitCreate() {
     const stock = (it as any)._currentStock;
     if (stock != null && stock !== '' && transferBaseQuantity(it) > Number(stock)) {
       logActivityBlock('transfer.create.insufficient-stock', 'quantity');
-      ElMessage({ message: `折合基本量 ${transferBaseQuantity(it)} ${displayUnit(it._inventoryUnit)} 超过现有库存 ${stock}（物料：${it.itemName || it.materialTypeId}），请调整数量`, type: 'error', duration: 0, showClose: true });
+      ElMessage({ message: `折合基本量 ${transferBaseQuantity(it)} ${localizedUnit(it._inventoryUnit)} 超过现有库存 ${stock}（物料：${it.itemName || it.materialTypeId}），请调整数量`, type: 'error', duration: 0, showClose: true });
       return;
     }
   }
@@ -936,7 +936,7 @@ function isOutbound(row: TableRow) { return row.sourceFactoryId === factoryId.va
               >
                 <el-option
                   v-for="m in selectableOptions(row)" :key="m.id"
-                  :label="`${m.name}${m.code ? ' (' + m.code + ')' : ''} · 可用 ${formatStock(m.currentStock)} ${displayUnit(m.unit)}${isPickedInAnotherRow(row, m.id) ? ' · 已在本单其它行' : ''}`"
+                  :label="`${m.name}${m.code ? ' (' + m.code + ')' : ''} · 可用 ${formatStock(m.currentStock)} ${localizedUnit(m.unit)}${isPickedInAnotherRow(row, m.id) ? ' · 已在本单其它行' : ''}`"
                   :value="m.id"
                   :disabled="isPickedInAnotherRow(row, m.id)"
                 />
@@ -956,11 +956,11 @@ function isOutbound(row: TableRow) { return row.sourceFactoryId === factoryId.va
                 <el-option
                   v-for="spec in row.packagingOptions"
                   :key="spec.id"
-                  :label="`${spec.name} · 1${displayUnit(spec.packageUnit)}=${spec.conversionFactor}${displayUnit(spec.baseUnit)}`"
+                  :label="`${spec.name} · 1${localizedUnit(spec.packageUnit)}=${spec.conversionFactor}${localizedUnit(spec.baseUnit)}`"
                   :value="spec.id"
                 />
               </el-select>
-              <span v-else>{{ row.selectedItemId ? `${displayUnit(row.unit)}（基本单位）` : '请先选择物料' }}</span>
+              <span v-else>{{ row.selectedItemId ? `${localizedUnit(row.unit)}（基本单位）` : '请先选择物料' }}</span>
             </template>
           </el-table-column>
           <el-table-column label="数量 / 单位" width="190">
@@ -974,7 +974,7 @@ function isOutbound(row: TableRow) { return row.sourceFactoryId === factoryId.va
                   :disabled="!row.selectedItemId"
                   :class="{ 'over-stock': row._currentStock != null && row._currentStock !== '' && transferBaseQuantity(row) > Number(row._currentStock) }"
                 />
-                <span class="unit-chip">{{ row.selectedItemId ? displayUnit(row.unit) : '单位' }}</span>
+                <span class="unit-chip">{{ row.selectedItemId ? localizedUnit(row.unit) : '单位' }}</span>
               </div>
               <!-- 🔴 2026-08-28 客户反馈「数量单位折合的问题」: 调拨包装选「kg(基本单位)」时
                    _packageFactor = 1, 这一行会打出「50000.000 kg → 折合 50,000 kg」——
@@ -982,7 +982,7 @@ function isOutbound(row: TableRow) { return row.sourceFactoryId === factoryId.va
                    只有真的发生换算(包装单位 ≠ 基本单位)时才显示。 -->
               <div v-if="row.selectedItemId && row.quantity && hasPackagingConversion(row)"
                    class="base-quantity-preview">
-                折合 {{ formatStock(transferBaseQuantity(row)) }} {{ displayUnit(row._inventoryUnit || row.unit) }}
+                折合 {{ formatStock(transferBaseQuantity(row)) }} {{ localizedUnit(row._inventoryUnit || row.unit) }}
               </div>
             </template>
           </el-table-column>
@@ -993,7 +993,7 @@ function isOutbound(row: TableRow) { return row.sourceFactoryId === factoryId.va
             <template #default="{ row }">
               <span v-if="row._currentStock != null && row._currentStock !== ''"
                     :style="{ color: Number(row._currentStock) < transferBaseQuantity(row) ? 'var(--cs-danger)' : 'var(--cs-success)' }">
-                {{ formatStock(row._currentStock) }} {{ displayUnit(row._inventoryUnit || row.unit) }}
+                {{ formatStock(row._currentStock) }} {{ localizedUnit(row._inventoryUnit || row.unit) }}
               </span>
               <span v-else style="color: #c0c4cc">-</span>
             </template>

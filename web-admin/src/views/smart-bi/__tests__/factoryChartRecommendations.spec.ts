@@ -2,6 +2,7 @@ import { defineComponent, nextTick } from 'vue';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import ElementPlus from 'element-plus';
 import { i18n } from '@/i18n';
+import { setExplicitLocale } from '@/i18n/preferences';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
@@ -95,6 +96,24 @@ beforeEach(() => {
 afterEach(() => { wrapper?.unmount(); wrapper = null; document.body.innerHTML = ''; });
 
 describe('FactoryChartRecommendations mounted workflow', () => {
+  it.each([
+    ['zh-CN', ['库存流水', '期初库存'], '缺少：库存流水、期初库存'],
+    ['en-US', ['Stock movements', 'Opening stock'], 'Missing: Stock movements, Opening stock'],
+    ['it-IT', ['Movimenti di magazzino', 'Scorte iniziali'], 'Dati mancanti: Movimenti di magazzino, Scorte iniziali'],
+  ] as const)('localizes the unavailable-chart prefix and separator in %s', async (locale, missing, expected) => {
+    setExplicitLocale(locale);
+    h.api.getFactoryChartRecommendations.mockResolvedValue(response({
+      unavailable: [{ id: 'inventory', title: 'Inventory', missing }],
+    }));
+    try {
+      const page = await mountPage();
+      await page.get('[data-testid="factory-chart-unavailable"] button').trigger('click');
+      expect(page.get('.unavailable-item span').text()).toBe(expected);
+    } finally {
+      setExplicitLocale('zh-CN');
+    }
+  });
+
   it('browses without allocating contexts and obtains only the clicked original snapshot', async () => {
     const candidate = { ...response().data.recommendations[0], detailSnapshotKey: 'original-rows', detailStatus: { state: 'unavailable', message: '点击查看时加载明细' } };
     h.api.getFactoryChartRecommendations.mockResolvedValueOnce(response({ recommendations: [candidate] }))

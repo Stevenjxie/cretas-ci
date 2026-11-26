@@ -27,7 +27,7 @@ describe('purchase order tax-inclusive pricing UI', () => {
   it('keeps purchase units governed by the selected specification', () => {
     expect(listSource).toContain('v-model="item.purchasePackagingSpecId"');
     expect(listSource).toContain('@change="onPurchaseSpecChange(item)"');
-    expect(listSource).toContain(':model-value="displayUnit(item.unit) || \'-\'" disabled');
+    expect(listSource).toContain(':model-value="localizedUnit(item.unit) || \'-\'" disabled');
   });
 
   it('shows the tax-inclusive unit price on the order detail', () => {

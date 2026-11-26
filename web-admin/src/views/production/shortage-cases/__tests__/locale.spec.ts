@@ -48,7 +48,10 @@ const caseDetail: ShortageCaseDetail = {
   lines: [
     { ...amounts, materialTypeId: 'default', materialName: 'Pack', unit: null, unitLabel: null },
     { ...amounts, materialTypeId: 'kg', materialName: 'Salt', unit: 'kg', unitLabel: 'kg' },
-    { ...amounts, materialTypeId: 'count', materialName: 'Label', unit: '个', unitLabel: '个' },
+    { ...amounts, materialTypeId: 'count', materialName: 'Label', unit: 'pcs', unitLabel: '个' },
+    { ...amounts, materialTypeId: 'animal', materialName: 'Chicken', unit: '只', unitLabel: '只' },
+    { ...amounts, materialTypeId: 'item', materialName: 'Spare part', unit: 'pcs', unitLabel: '件' },
+    { ...amounts, materialTypeId: 'custom', materialName: 'Cart', unit: '专用车', unitLabel: '专用车' },
   ],
   events: [],
 };
@@ -61,15 +64,15 @@ const outcome: ShortageOutcomeCheck = {
 const translations = [
   {
     locale: 'zh-CN', cancel: '取消', manual: '转人工', close: '关闭', closeButton: '关闭（缺口已解决）',
-    reason: (action: string) => `请写明${action}的原因（必填）`, unit: '个', trigger: '生成采购草稿后',
+    reason: (action: string) => `请写明${action}的原因（必填）`, unit: '个', counts: ['个', '只', '件'], trigger: '生成采购草稿后',
   },
   {
     locale: 'en-US', cancel: 'Cancel', manual: 'Refer for manual handling', close: 'Close', closeButton: 'Closed (shortage resolved)',
-    reason: (action: string) => `Enter a reason for “${action}” (required)`, unit: 'items', trigger: 'After creating the purchase draft',
+    reason: (action: string) => `Enter a reason for “${action}” (required)`, unit: 'items', counts: ['unit', 'head', 'item'], trigger: 'After creating the purchase draft',
   },
   {
     locale: 'it-IT', cancel: 'Annullare', manual: 'Passare alla gestione manuale', close: 'Chiudere', closeButton: 'Chiuso (carenza risolta)',
-    reason: (action: string) => `Indicare il motivo per «${action}» (obbligatorio)`, unit: 'elementi', trigger: 'Dopo aver creato la bozza di acquisto',
+    reason: (action: string) => `Indicare il motivo per «${action}» (obbligatorio)`, unit: 'elementi', counts: ['unità', 'capo', 'articolo'], trigger: 'Dopo aver creato la bozza di acquisto',
   },
 ];
 
@@ -113,17 +116,21 @@ describe('shortage case locale switching', () => {
     expect(decide).not.toHaveBeenCalled();
   });
 
-  it('uses the current language for missing units and keeps material units verbatim', async () => {
+  it('switches missing and known units on the open detail and preserves custom labels', async () => {
     const wrapper = await mountAndOpen();
-    for (const { locale, unit } of translations) {
+    for (const { locale, unit, counts } of translations) {
       setExplicitLocale(locale);
       await flushPromises();
-      for (const [material, amount] of [['Pack', `2 ${unit}`], ['Salt', '2 kg'], ['Label', '2 个']]) {
+      for (const [material, amount] of [
+        ['Pack', `2 ${unit}`], ['Salt', '2 kg'], ['Cart', '2 专用车'],
+        ['Label', `2 ${counts[0]}`], ['Chicken', `2 ${counts[1]}`], ['Spare part', `2 ${counts[2]}`],
+      ]) {
         const row = wrapper.findAll('tr').find(candidate => candidate.find('td').exists() && candidate.get('td').text() === material);
         expect(row, `${locale} material: ${material}`).toBeDefined();
         expect(row!.findAll('td')[1].text()).toBe(amount);
       }
     }
+    expect(detail).toHaveBeenCalledTimes(1);
   });
 
   it('updates the outcome check trigger label on the same page', async () => {

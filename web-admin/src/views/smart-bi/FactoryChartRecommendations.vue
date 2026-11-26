@@ -434,7 +434,7 @@ function findingsFor(item: FactoryRecommendation) {
 
       <el-card v-if="data.unavailable?.length" shadow="never" class="unavailable-card" data-testid="factory-chart-unavailable">
         <template #header><div class="unavailable-title"><el-icon><TrendCharts /></el-icon><el-button text @click="showUnavailable = !showUnavailable">{{ showUnavailable ? t('common.factoryChart.unavailableHide') : t('common.factoryChart.unavailableHint', { count: data.unavailable.length }) }}</el-button></div></template>
-        <template v-if="showUnavailable"><div v-for="item in data.unavailable" :key="item.id" class="unavailable-item"><strong>{{ item.title }}</strong><span>缺少：{{ item.missing.join('、') }}</span></div></template>
+        <template v-if="showUnavailable"><div v-for="item in data.unavailable" :key="item.id" class="unavailable-item"><strong>{{ item.title }}</strong><span>{{ t('common.missingInputs', { items: item.missing.join(t('common.listSeparator')) }) }}</span></div></template>
       </el-card>
       <el-empty v-if="!recommendations.length && !data.unavailable?.length && !data.sourceErrors?.length" description="当前期间没有合资格的工厂图表" data-testid="factory-chart-empty" />
     </template>

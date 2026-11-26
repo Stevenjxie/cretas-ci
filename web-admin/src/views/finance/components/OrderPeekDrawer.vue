@@ -21,7 +21,8 @@ import { get } from '@/api/request';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
 import { purchaseTaxIncludedUnitPrice } from '@/views/procurement/orders/purchaseOrderTaxInclusivePricing';
-import { displayUnit, canonicalUnitCode } from '@/utils/unitPricing';
+import { canonicalUnitCode } from '@/utils/unitPricing';
+import { localizedUnit } from '@/utils/localizedUnit';
 import { enumLabel, SALES_ORDER_STATUS_LABELS, PURCHASE_ORDER_STATUS_LABELS } from '@/utils/enumDisplay';
 import type { CsTableColumn } from '@/types/csTable';
 
@@ -152,7 +153,7 @@ function lineTaxIncludedUnitPrice(row: Record<string, unknown>): number | null {
 function lineUnitPriceLabel(row: Record<string, unknown>): string {
   const price = moneyIfKnown(lineTaxIncludedUnitPrice(row));
   const unit = canonicalUnitCode(row.priceUnit || row.unit);
-  return unit ? `${price} / ${displayUnit(unit)}` : price;
+  return unit ? `${price} / ${localizedUnit(unit)}` : price;
 }
 
 /** 头部信息: 含税领先、未税殿后 (owner 裁定); 状态走中文枚举。 */

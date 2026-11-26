@@ -5,6 +5,7 @@ import type {
   ProductProcessWorkflowDefinition,
 } from './types';
 import type { UnitCatalogItem, UnitDimension } from '@/api/unitContract';
+import { translateUnitLabel } from '@/i18n/unitLabels';
 import { toPlainWorkflowValue } from './workflowModel';
 
 export interface WorkflowUnitConversionRef {
@@ -166,7 +167,7 @@ export function workflowAutoConversionEquation(
   const fromFactor = PHYSICAL_BASE_FACTORS[fromCode];
   const toFactor = PHYSICAL_BASE_FACTORS[toCode];
   if (!fromFactor || !toFactor || workflowUnitDimension(fromCode) !== workflowUnitDimension(toCode)) return null;
-  return `1${displayUnit(fromUnit, aliases)} = ${formatQuantity(fromFactor / toFactor)}${displayUnit(toUnit, aliases)}`;
+  return `1${workflowDisplayUnit(fromUnit, aliases)} = ${formatQuantity(fromFactor / toFactor)}${workflowDisplayUnit(toUnit, aliases)}`;
 }
 
 /**
@@ -178,9 +179,7 @@ export function workflowAutoConversionEquation(
  * TS 里自己拼串, 不经过模板, 于是被漏下。判据: 「引入正确写法」要连**非模板的
  * 字符串拼接点**一起改 —— 半截迁移会留下一个更难发现的孤点。
  *
- * 对照就在紧邻的上方: `workflowAutoConversionEquation` 做的是同一件事(拼带单位的
- * 等式), 它一直用的是 `displayUnit(...)`。这里照它对齐, 连 `customAliases` 参数
- * 的形状也保持一致, 免得下一个人又要在两个同类函数之间挑一个模仿。
+ * 与 workflowAutoConversionEquation 共用画布的单位标签，保留工厂自定义别名。
  */
 export function workflowSkuSpecificationEquation(
   unit: string | null | undefined,
@@ -188,7 +187,7 @@ export function workflowSkuSpecificationEquation(
   customAliases?: Record<string, string>,
 ): string | null {
   const grams = Number(gramsPerUnit);
-  const label = displayUnit(unit, normalizedAliases(customAliases)).trim();
+  const label = workflowDisplayUnit(unit, normalizedAliases(customAliases)).trim();
   if (!label || !Number.isFinite(grams) || grams <= 0) return null;
   return `1${label} = ${formatQuantity(grams)}g`;
 }
@@ -306,7 +305,7 @@ export function workflowDisplayUnit(
   value: string | null | undefined,
   aliases: Record<string, string> = {},
 ): string {
-  return displayUnit(value, aliases);
+  return translateUnitLabel(displayUnit(value, aliases));
 }
 
 function displayUnit(value: string | null | undefined, aliases: Record<string, string>): string {

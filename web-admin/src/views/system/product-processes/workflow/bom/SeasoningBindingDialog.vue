@@ -7,6 +7,7 @@ import { bomSeasoningApi, type BomItemSubstituteView, type SeasoningBindingView,
 import { get } from '@/api/request';
 import { convertUnit } from '@/api/unitContract';
 import { canonicalUnitCode, displayUnit } from '@/utils/unitPricing';
+import { localizedUnit } from '@/utils/localizedUnit';
 import { findDuplicateBinding } from './seasoningModel';
 
 export interface SeasoningMaterialOption {
@@ -72,8 +73,9 @@ const positivePrice = (value?: number | null): value is number => (
 );
 const businessUnitLabel = (unit: string): string => {
   const code = canonicalUnitCode(unit);
-  return ({ kg: '千克', g: '克', L: '升', mL: '毫升' } as Record<string, string>)[code]
+  const label = ({ kg: '千克', g: '克', L: '升', mL: '毫升' } as Record<string, string>)[code]
     || displayUnit(code);
+  return localizedUnit(unit, label);
 };
 // ⛔ 这里曾经有 standardBasisQuantity / standardBasisUnit / basisLabel / basisObjectLabel 四个
 // computed, 用 process.standardBasis*(后端按**产出单位**解析出来的基准)拼出「每生产 1 box 本工序成品」。

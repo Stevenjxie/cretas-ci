@@ -1,4 +1,5 @@
 {
+  "quality.label_qc_review_workbench.photoUnavailable": "照片不可用",
   "quality.recall.batchSeparator": "、",
   "quality.recall.startedScope": "召回已发起，已隔离纳入范围的成品库存",
   "quality.recall.scopeIncomplete": "召回范围不全。仅处理已确认的成品批次和出货记录，结案前请填写其余去向的核对结果。",

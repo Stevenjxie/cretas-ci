@@ -37,7 +37,7 @@ describe('shared UnitSelect contract', () => {
     expect(productSource).toContain('label="基础规格"');
     expect(productSource).toContain('placeholder="选择销售单位"');
     expect(productSource).toContain(':show-symbol="false"');
-    expect(productSource).toContain("每 1 {{ displayUnit(formData.unit) || '销售单位' }}");
+    expect(productSource).toContain("每 1 {{ localizedUnit(formData.unit) || '销售单位' }}");
     expect(processSource).not.toContain('<UnitSelect');
     expect(processSource).not.toContain('label="投入单位"');
     expect(processSource).not.toContain('label="产出单位"');

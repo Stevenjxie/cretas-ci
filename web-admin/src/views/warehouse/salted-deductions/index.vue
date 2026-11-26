@@ -37,7 +37,7 @@
           <template #deductionDate-cell="{ row }">{{ row.original.deductionDate || '—' }}</template>
           <template #customerName-cell="{ row }">{{ row.original.customerName || '—' }}</template>
           <template #materialBatchId-cell="{ row }"><span class="muted">{{ row.original.materialBatchId }}</span></template>
-          <template #quantity-cell="{ row }"><span class="num">{{ row.original.quantity }} {{ displayUnit(row.original.quantityUnit) }}</span></template>
+          <template #quantity-cell="{ row }"><span class="num">{{ row.original.quantity }} {{ localizedUnit(row.original.quantityUnit) }}</span></template>
           <!-- @PriceSensitive: unitPrice/totalAmount 无价格权限时返回 null -->
           <template #unitPrice-cell="{ row }">
             <span v-if="row.original.unitPrice !== null && row.original.unitPrice !== undefined" class="num">¥{{ formatAmount(row.original.unitPrice) }}</span>
@@ -102,7 +102,7 @@
           <template #customerName-cell="{ row }">{{ row.original.customerName || '—' }}</template>
           <template #materialName-cell="{ row }">{{ row.original.materialName || '—' }}</template>
           <template #batchNumber-cell="{ row }">{{ row.original.batchNumber || '—' }}</template>
-          <template #quantity-cell="{ row }"><span class="num">{{ row.original.quantity }} {{ displayUnit(row.original.quantityUnit) }}</span></template>
+          <template #quantity-cell="{ row }"><span class="num">{{ row.original.quantity }} {{ localizedUnit(row.original.quantityUnit) }}</span></template>
           <template #unitPrice-cell="{ row }">
             <span v-if="row.original.unitPrice !== null && row.original.unitPrice !== undefined" class="num">¥{{ formatAmount(row.original.unitPrice) }}</span>
             <span v-else class="price-hidden">—</span>
@@ -168,7 +168,7 @@
 <script setup lang="ts">
 /* 组件全部是 Nuxt UI (UTable / UTabs / UModal / UFormField / UInput / UTextarea / UAlert) + --cs-*；日期用原生 date 输入（值即 YYYY-MM-DD）。提示仍用 ElMessage。 */
 import { ref, computed, reactive } from 'vue'
-import { displayUnit } from '@/utils/unitPricing';
+import { localizedUnit } from '@/utils/localizedUnit';
 import { ElMessage } from 'element-plus'
 import type { CsTableColumn as TableColumn, CsTabItem as TabsItem } from '@/types/csTable'
 import { get, post } from '@/api/request'

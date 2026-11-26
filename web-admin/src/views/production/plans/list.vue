@@ -114,7 +114,8 @@ import {
 import type { ProductionDocumentTrace, ProductionTraceDocument } from '@/types/productionDocumentTrace';
 import { currentAppScrollTop, returnContextQuery } from '@/utils/returnNavigation';
 import { productionPlanAiGuard, findUniqueProductByName } from '@/utils/aiEntryGuards';
-import { canonicalUnitCode, canonicalUnitCodeKeepingCount, displayUnit } from '@/utils/unitPricing';
+import { canonicalUnitCode, canonicalUnitCodeKeepingCount } from '@/utils/unitPricing';
+import { localizedUnit } from '@/utils/localizedUnit';
 import { enumLabel, traceStatusLabel } from '@/utils/enumDisplay';
 import {
   cancellationAudit,
@@ -3142,7 +3143,7 @@ const receiptReceivedQuantity = computed(() =>
 const receiptUnit = computed(() =>
   canonicalUnitCode(receiptForm.value.quantityUnit || receiptSettlement.value?.quantityUnit) || '件'
 );
-const receiptDisplayUnit = computed(() => displayUnit(receiptUnit.value));
+const receiptDisplayUnit = computed(() => localizedUnit(receiptUnit.value));
 const receiptUsesInterimFinishedGoods = computed(() =>
   Boolean(receiptSettlement.value?.finishedGoodsBatchId)
   && receiptSettlement.value?.postingStatus === 'PENDING_WAREHOUSE_RECEIPT'
@@ -4149,7 +4150,7 @@ function getStatusText(status: string) {
 // 列表明确显示“按实际报工”，避免操作员把裸 0 / 破折号误读成异常或漏填。
 function formatPlannedQuantity(v: number | null | undefined, unit?: string | null): string {
   if (v == null || v === 0) return '—';
-  return unit ? `${v} ${displayUnit(unit)}` : t('production.plans_list.text_d242431fbfec', { value1: String(v) });
+  return unit ? `${v} ${localizedUnit(unit)}` : t('production.plans_list.text_d242431fbfec', { value1: String(v) });
 }
 
 function formatPlanDisplayQuantity(row: TableRow | null | undefined): string {
@@ -5486,7 +5487,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
               class="sales-order-quantity-row"
             >
               <span>{{ item.productName || item.productCode || t('production.plans_list.text_8dfb28716fed') }}</span>
-              <strong>{{ item.quantity || 0 }} {{ displayUnit(item.unit || item.quantityUnit || '') }}</strong>
+              <strong>{{ item.quantity || 0 }} {{ localizedUnit(item.unit || item.quantityUnit || '') }}</strong>
             </div>
             <small>{{ t('production.plans_list.text_fbb031464f4d') }}</small>
           </div>
@@ -6020,7 +6021,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
           <div class="settlement-reconciliation-grid">
             <div class="settlement-reconciliation-card">
               <span>{{ t('production.plans_list.text_624cb7192399') }}</span>
-              <strong>{{ completeActualQuantity }} {{ displayUnit(completePlannedUnit) }}</strong>
+              <strong>{{ completeActualQuantity }} {{ localizedUnit(completePlannedUnit) }}</strong>
             </div>
             <div class="settlement-reconciliation-card">
               <span>{{ t('production.plans_list.text_89c47ef5e018') }}</span>
@@ -6039,7 +6040,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
               class="settlement-reconciliation-row"
             >
               <span>{{ resolveOutputProductLabel(output.productTypeId) }} · {{ output.batchNumber || t('production.plans_list.text_4cfbcdf65bdb') }}</span>
-              <strong>{{ output.quantity }} {{ displayUnit(output.unit) }}</strong>
+              <strong>{{ output.quantity }} {{ localizedUnit(output.unit) }}</strong>
             </div>
           </div>
           <div class="settlement-reconciliation-section">
@@ -6050,7 +6051,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
               class="settlement-reconciliation-row"
             >
               <span>{{ rawConsumptionDisplayLabel(line) }}</span>
-              <strong>{{ line.quantity }} {{ displayUnit(line.unit) }}</strong>
+              <strong>{{ line.quantity }} {{ localizedUnit(line.unit) }}</strong>
             </div>
           </div>
           <div class="settlement-reconciliation-section">
@@ -6107,7 +6108,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
                 <CompatOption
                   v-for="wip in wipList"
                   :key="wip.id"
-                  :label="t('production.plans_list.text_76973c426d3f', { value1: String(wip.intermediateBatchNo), value2: String(wip.availableQuantity), value3: String(displayUnit(wip.unit)) })"
+                  :label="t('production.plans_list.text_76973c426d3f', { value1: String(wip.intermediateBatchNo), value2: String(wip.availableQuantity), value3: String(localizedUnit(wip.unit)) })"
                   :value="wip.id"
                 />
               </CompatSelect>
@@ -6122,7 +6123,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
               <UInput v-model="line.note" :placeholder="t('production.plans_list.placeholder_70044377f282')" class="consumption-note" />
               <UButton variant="ghost" color="error" @click="removeWipConsumptionLine(index)">{{ t('production.plans_list.action_2f9daa828907') }}</UButton>
               <div v-if="selectedWipForSettlement(line.semiFinishedInventoryId)" class="settlement-wip-boundary">
-                {{ t('production.plans_list.text_7badcaa8c639') }} <strong>{{ selectedWipForSettlement(line.semiFinishedInventoryId)?.availableQuantity }} {{ displayUnit(selectedWipForSettlement(line.semiFinishedInventoryId)?.unit) }}</strong>{{ t('production.plans_list.text_af6bfb364dcd') }}
+                {{ t('production.plans_list.text_7badcaa8c639') }} <strong>{{ selectedWipForSettlement(line.semiFinishedInventoryId)?.availableQuantity }} {{ localizedUnit(selectedWipForSettlement(line.semiFinishedInventoryId)?.unit) }}</strong>{{ t('production.plans_list.text_af6bfb364dcd') }}
               </div>
               <div v-if="wipLineDisabledReason(line, index)" class="settlement-wip-boundary danger">
                 {{ wipLineDisabledReason(line, index) }}
@@ -6349,7 +6350,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
             <CompatOption
               v-for="wip in wipList"
               :key="wip.id"
-              :label="t('production.plans_list.text_76973c426d3f', { value1: String(wip.intermediateBatchNo), value2: String(wip.availableQuantity), value3: String(displayUnit(wip.unit)) })"
+              :label="t('production.plans_list.text_76973c426d3f', { value1: String(wip.intermediateBatchNo), value2: String(wip.availableQuantity), value3: String(localizedUnit(wip.unit)) })"
               :value="wip.id"
             />
           </CompatSelect>
@@ -6373,12 +6374,12 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
             {{ t('production.plans_list.text_7badcaa8c639') }}
             <strong>
               {{ selectedWipForSettlement(line.semiFinishedInventoryId)?.availableQuantity }}
-              {{ displayUnit(selectedWipForSettlement(line.semiFinishedInventoryId)?.unit) }}
+              {{ localizedUnit(selectedWipForSettlement(line.semiFinishedInventoryId)?.unit) }}
             </strong>
             {{ t('production.plans_list.text_0f71b786e217') }}
             <strong>
               {{ selectedWipForSettlement(line.semiFinishedInventoryId)?.availableQuantity }}
-              {{ displayUnit(selectedWipForSettlement(line.semiFinishedInventoryId)?.unit) }}
+              {{ localizedUnit(selectedWipForSettlement(line.semiFinishedInventoryId)?.unit) }}
             </strong>
             {{ t('production.plans_list.text_eb0bb1760cd3') }}
           </div>
@@ -6503,7 +6504,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
             </div>
             <div class="receipt-output-line__reported">
               <span>{{ t('production.plans_list.text_6d781005de23') }}</span>
-              <strong>{{ line.reportedQuantity }} {{ displayUnit(line.quantityUnit) }}</strong>
+              <strong>{{ line.reportedQuantity }} {{ localizedUnit(line.quantityUnit) }}</strong>
               <small>{{ t('production.plans_list.text_2bfa8a13150e') }} {{ line.originalReceivedQuantity || 0 }}{{ t('production.plans_list.text_58263aa6feb0') }} {{ Number(line.reportedQuantity) - Number(line.originalReceivedQuantity || 0) }}</small>
             </div>
             <CompatFormItem :label="t('production.plans_list.label_28f0c5580f0b')" required class="receipt-output-line__input">
@@ -6514,7 +6515,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
                 :step="0.0001"
                 style="width: 100%"
               />
-              <span class="receipt-output-line__unit">{{ displayUnit(line.quantityUnit) }}</span>
+              <span class="receipt-output-line__unit">{{ localizedUnit(line.quantityUnit) }}</span>
               <small
                 v-if="Number(line.receivedQuantity) > Number(line.reportedQuantity) - Number(line.originalReceivedQuantity || 0)"
                 class="danger"
@@ -6874,17 +6875,17 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
               v-for="wip in wipList"
               :key="wip.id"
               :value="wip.id"
-              :label="t('production.plans_list.text_76973c426d3f', { value1: String(wip.intermediateBatchNo), value2: String(wip.availableQuantity), value3: String(displayUnit(wip.unit)) })"
+              :label="t('production.plans_list.text_76973c426d3f', { value1: String(wip.intermediateBatchNo), value2: String(wip.availableQuantity), value3: String(localizedUnit(wip.unit)) })"
             >
               <span style="float: left; font-weight: 500;">{{ wip.intermediateBatchNo }}</span>
               <span style="float: right; font-size: 12px; color: var(--cs-muted); margin-left: 12px;">
-                {{ t('production.plans_list.text_4d99c976beb8') }} {{ wip.availableQuantity }}{{ displayUnit(wip.unit) }}
+                {{ t('production.plans_list.text_4d99c976beb8') }} {{ wip.availableQuantity }}{{ localizedUnit(wip.unit) }}
               </span>
             </CompatOption>
           </CompatSelect>
           <!-- 防呆 Rule 1: 实时显示所选 WIP 可用量 -->
           <div v-if="selectedWip" style="margin-top: 6px; font-size: 12px; color: var(--el-color-success);">
-            {{ t('production.plans_list.text_9291de781e60') }} <strong>{{ selectedWip.availableQuantity }} {{ displayUnit(selectedWip.unit) }}</strong>
+            {{ t('production.plans_list.text_9291de781e60') }} <strong>{{ selectedWip.availableQuantity }} {{ localizedUnit(selectedWip.unit) }}</strong>
             <template v-if="selectedWip.unitCost != null">
               {{ t('production.plans_list.text_33a9eb391e90') }}{{ Number(selectedWip.unitCost).toFixed(4) }}
             </template>
@@ -6904,7 +6905,7 @@ function guardProductionPlanAi(params: Record<string, unknown>) {
             style="width: 100%"
           />
           <div v-if="selectedWip" style="font-size: 12px; color: var(--text-color-secondary, var(--cs-muted)); margin-top: 4px;">
-            {{ t('production.plans_list.text_27028e07c61b') }} {{ selectedWip.availableQuantity }} {{ displayUnit(selectedWip.unit) }}{{ t('production.plans_list.text_fd7a582f86b2') }}
+            {{ t('production.plans_list.text_27028e07c61b') }} {{ selectedWip.availableQuantity }} {{ localizedUnit(selectedWip.unit) }}{{ t('production.plans_list.text_fd7a582f86b2') }}
           </div>
         </CompatFormItem>
 

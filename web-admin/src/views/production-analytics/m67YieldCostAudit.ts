@@ -1,5 +1,5 @@
-import { canonicalUnitCode, displayUnit } from '@/utils/unitPricing';
-import { sameUnit } from '@/utils/unitPricing';
+import { canonicalUnitCode, sameUnit } from '@/utils/unitPricing';
+import { localizedUnit } from '@/utils/localizedUnit';
 
 export type NumericValue = number | string | null | undefined;
 
@@ -49,7 +49,7 @@ export function finiteNumber(value: NumericValue): number | null {
 }
 
 export function displayAuditUnit(value: unknown): string {
-  return displayUnit(value) || '—';
+  return localizedUnit(value) || '—';
 }
 
 export function sameCanonicalUnit(left: unknown, right: unknown): boolean {

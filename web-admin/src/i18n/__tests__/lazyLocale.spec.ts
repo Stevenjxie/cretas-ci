@@ -17,7 +17,7 @@ afterEach(() => {
   localStorage.clear();
 });
 
-const enKey = Object.keys(enCommon).find(key => (enCommon as Record<string, string>)[key].length > 12 && /^[\x20-\x7e]+$/.test((enCommon as Record<string, string>)[key]))!;
+const enKey = Object.keys(enCommon).find(key => (enCommon as Record<string, string>)[key].length > 12 && /^[\x20-\x7e]+$/.test((enCommon as Record<string, string>)[key]) && !/[{}@|]/.test((enCommon as Record<string, string>)[key]))!; // 只取不含插值/链接语法的纯文本词条：t() 原样返回才能逐字比较
 const enValue = (enCommon as Record<string, string>)[enKey];
 const itKey = Object.keys(itProduction)[0];
 

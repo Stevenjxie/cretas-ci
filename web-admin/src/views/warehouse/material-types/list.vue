@@ -47,7 +47,8 @@ import { Plus, Edit, Delete as DeleteIcon, Search, Refresh, Lock, View } from '@
 import { formatAmount } from '@/utils/tableFormatters';
 import { bigCategoryOf, MATERIAL_CATEGORY_ENUM_VALUES, MATERIAL_STORAGE_TYPE_ENUM_VALUES } from '@/utils/materialCategory';
 import { getWarehouseLayout } from '@/api/warehouseLayout';
-import { displayUnit, sameUnit } from '@/utils/unitPricing';
+import { sameUnit } from '@/utils/unitPricing';
+import { localizedUnit } from '@/utils/localizedUnit';
 import { purchaseUnitSelectionReason, resolvePurchaseUnits } from '@/utils/purchaseUnitContract';
 import { handleCatchError } from '@/utils/errorToast';
 import ConceptDisambiguationAlert from '@/components/common/ConceptDisambiguationAlert.vue';
@@ -380,7 +381,7 @@ function removePackagingRule(index: number): void {
 function packagingRuleText(rule: MaterialPackagingRule): string {
   const factor = Number(rule.conversionFactor);
   if (!rule.packageUnit || !form.value.unit || !Number.isFinite(factor) || factor <= 0) return '';
-  return `1 ${displayUnit(rule.packageUnit)} = ${factor} ${displayUnit(form.value.unit)}`;
+  return `1 ${localizedUnit(rule.packageUnit)} = ${factor} ${localizedUnit(form.value.unit)}`;
 }
 const dialogTitle = computed(() => (editingId.value ? t('warehouse.material_types_list.text_84215f92d4a0') : t('warehouse.material_types_list.text_1285895aeb88')));
 
@@ -934,7 +935,7 @@ watch(
             cascadeWriting.value = true;
             try {
               form.value.unit = unitRes.data;
-              unitSuggestionHint.value = t('warehouse.material_types_list.message_cf9aedd48b8e', { value1: String(displayUnit(unitRes.data)) });
+              unitSuggestionHint.value = t('warehouse.material_types_list.message_cf9aedd48b8e', { value1: String(localizedUnit(unitRes.data)) });
             } finally { cascadeWriting.value = false; }
           }
           return;
@@ -962,7 +963,7 @@ watch(
           if (d.unit != null && !unitManuallyEdited.value && d.unitConfidence !== 'LOW') {
             form.value.unit = d.unit;
             const source = d.matchedMaterialName ? t('warehouse.material_types_list.message_9124f277b9cf', { value1: String(d.matchedMaterialName) }) : '';
-            unitSuggestionHint.value = t('warehouse.material_types_list.message_ecb2ed9705f1', { value1: String(displayUnit(d.unit)), value2: String(source) });
+            unitSuggestionHint.value = t('warehouse.material_types_list.message_ecb2ed9705f1', { value1: String(localizedUnit(d.unit)), value2: String(source) });
           }
           if (d.category != null && !categoryManuallyEdited.value) {
             const family = resolveMaterialFamily(d.category);
@@ -1682,7 +1683,7 @@ function handleSizeChange(size: number) {
           <template #default="{ row }">{{ materialDictionaryLabel(row.category, materialCategoryLabels) }}</template>
         </CompatTableColumn>
         <CompatTableColumn prop="unit" :label="t('warehouse.material_types_list.label_80b19d68b149')" width="80">
-          <template #default="{ row }">{{ displayUnit(row.unit) }}</template>
+          <template #default="{ row }">{{ localizedUnit(row.unit) }}</template>
         </CompatTableColumn>
         <CompatTableColumn prop="storageType" :label="t('warehouse.material_types_list.label_b2f0fcd336bd')" width="100">
           <template #default="{ row }">{{ materialDictionaryLabel(row.storageType, materialStorageLabels) }}</template>
@@ -1870,10 +1871,10 @@ function handleSizeChange(size: number) {
         <CompatFormItem v-if="form.unit" :label="t('warehouse.material_types_list.label_3c3fab794f5d')">
           <div class="material-packaging-spec-list">
             <div class="packaging-rule-note">
-              {{ t('warehouse.material_types_list.text_68e9c3d5e56a') }}<strong>{{ t('warehouse.material_types_list.text_f9d2eb12de77') }}</strong>{{ t('warehouse.material_types_list.text_4ca5fd4a5782') }}{{ displayUnit(form.unit) }}{{ t('warehouse.material_types_list.text_ad830c699136') }}
+              {{ t('warehouse.material_types_list.text_68e9c3d5e56a') }}<strong>{{ t('warehouse.material_types_list.text_f9d2eb12de77') }}</strong>{{ t('warehouse.material_types_list.text_4ca5fd4a5782') }}{{ localizedUnit(form.unit) }}{{ t('warehouse.material_types_list.text_ad830c699136') }}
             </div>
             <div v-if="!packagingRules.length" class="packaging-rule-empty">
-              {{ t('warehouse.material_types_list.message_1fb51558e458', { value1: displayUnit(form.unit) }) }}
+              {{ t('warehouse.material_types_list.message_1fb51558e458', { value1: localizedUnit(form.unit) }) }}
             </div>
             <div
               v-for="(rule, index) in packagingRules"
@@ -1901,7 +1902,7 @@ function handleSizeChange(size: number) {
                   class="spec-factor-input"
                 />
                 <CompatInput
-                  :model-value="displayUnit(form.unit)"
+                  :model-value="localizedUnit(form.unit)"
                   disabled
                   class="spec-base-unit"
                 />
@@ -1973,7 +1974,7 @@ function handleSizeChange(size: number) {
           -->
           <CompatFormItem
             :required="isPackagingMaterial"
-            :label="form.taxTreatment === 'EXEMPT' ? t('warehouse.material_types_list.message_4d6e85845a68', { value1: String(displayUnit(form.unit) || t('warehouse.material_types_list.text_e8efc119f943')) }) : t('warehouse.material_types_list.message_de81bd2b98f7', { value1: String(displayUnit(form.unit) || t('warehouse.material_types_list.text_e8efc119f943')) })"
+            :label="form.taxTreatment === 'EXEMPT' ? t('warehouse.material_types_list.message_4d6e85845a68', { value1: String(localizedUnit(form.unit) || t('warehouse.material_types_list.text_e8efc119f943')) }) : t('warehouse.material_types_list.message_de81bd2b98f7', { value1: String(localizedUnit(form.unit) || t('warehouse.material_types_list.text_e8efc119f943')) })"
           >
             <CompatInputNumber
               v-model="form.taxIncludedUnitPrice"
@@ -1989,7 +1990,7 @@ function handleSizeChange(size: number) {
                 : t('warehouse.material_types_list.text_92721bde9cab') }}
             </div>
           </CompatFormItem>
-          <CompatFormItem v-if="form.taxIncludedUnitPrice != null && (form.taxRate || form.taxTreatment === 'EXEMPT')" :label="t('warehouse.material_types_list.message_3c82fb6c0347', { value1: String(displayUnit(form.unit) || t('warehouse.material_types_list.text_e8efc119f943')) })">
+          <CompatFormItem v-if="form.taxIncludedUnitPrice != null && (form.taxRate || form.taxTreatment === 'EXEMPT')" :label="t('warehouse.material_types_list.message_3c82fb6c0347', { value1: String(localizedUnit(form.unit) || t('warehouse.material_types_list.text_e8efc119f943')) })">
             <CompatInput
               :model-value="preTaxUnitPrice != null ? preTaxUnitPrice.toFixed(4) : '—'"
               disabled
@@ -2204,15 +2205,15 @@ function handleSizeChange(size: number) {
           <template #default="{ row }">{{ row.supplierMaterialCode || '-' }}</template>
         </CompatTableColumn>
         <CompatTableColumn :label="t('warehouse.material_types_list.label_7023dd8f558a')" width="100">
-          <template #default="{ row }">{{ displayUnit(row.purchaseUnit || row.baseUnit) }}</template>
+          <template #default="{ row }">{{ localizedUnit(row.purchaseUnit || row.baseUnit) }}</template>
         </CompatTableColumn>
         <CompatTableColumn :label="t('warehouse.material_types_list.label_21d8c93ca5cf')" width="155" align="right">
           <template #default="{ row }">
-            {{ row.defaultPurchasePrice == null ? t('warehouse.material_types_list.text_80a57e03f071') : `${row.currency || 'CNY'} ${Number(row.defaultPurchasePrice).toFixed(2)}/${displayUnit(row.purchaseUnit || row.baseUnit)}` }}
+            {{ row.defaultPurchasePrice == null ? t('warehouse.material_types_list.text_80a57e03f071') : `${row.currency || 'CNY'} ${Number(row.defaultPurchasePrice).toFixed(2)}/${localizedUnit(row.purchaseUnit || row.baseUnit)}` }}
           </template>
         </CompatTableColumn>
         <CompatTableColumn :label="t('warehouse.material_types_list.label_659bd4ea4ba4')" width="120" align="right">
-          <template #default="{ row }">{{ row.minOrderQuantity ?? '-' }} {{ displayUnit(row.purchaseUnit || row.baseUnit) }}</template>
+          <template #default="{ row }">{{ row.minOrderQuantity ?? '-' }} {{ localizedUnit(row.purchaseUnit || row.baseUnit) }}</template>
         </CompatTableColumn>
         <CompatTableColumn :label="t('warehouse.material_types_list.label_7d0e25d161e5')" width="90">
           <template #default="{ row }">{{ row.leadTimeDays == null ? '-' : t('warehouse.material_types_list.message_b4baa30d48ff', { value1: String(row.leadTimeDays) }) }}</template>
@@ -2281,7 +2282,7 @@ function handleSizeChange(size: number) {
           />
           <div class="field-hint">{{ t('warehouse.material_types_list.text_273c68fd6d22') }}</div>
         </CompatFormItem>
-        <CompatFormItem :label="t('warehouse.material_types_list.message_26b5aa32f567', { value1: String(displayUnit(relationForm.purchaseUnit) || t('warehouse.material_types_list.text_7023dd8f558a')) })">
+        <CompatFormItem :label="t('warehouse.material_types_list.message_26b5aa32f567', { value1: String(localizedUnit(relationForm.purchaseUnit) || t('warehouse.material_types_list.text_7023dd8f558a')) })">
           <CompatInputNumber v-model="relationForm.defaultPurchasePrice" :min="0" :precision="4" controls-position="right" style="width: 100%" />
           <div class="field-hint">{{ t('warehouse.material_types_list.text_fb16b58124c2') }}</div>
         </CompatFormItem>

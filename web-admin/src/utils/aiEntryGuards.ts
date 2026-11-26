@@ -1,4 +1,5 @@
-import { canonicalUnitCode, displayUnit, sameUnit } from './unitPricing';
+import { canonicalUnitCode, sameUnit } from './unitPricing';
+import { localizedUnit } from './localizedUnit';
 
 export type AiProductCandidate = {
   id?: unknown;
@@ -56,7 +57,7 @@ export function productionPlanAiGuard(
     && (MASS_UNITS.has(requestedUnit) || MASS_UNITS.has(skuUnit));
   if (!sameUnit(requestedUnit, skuUnit) && !massConvertible && !skuHasWeightBridge) {
     // 提示里必须用中文: skuUnit 是规范码, 直接插值会显示「SKU 单位为 bag」(Steve 2026-07-31)
-    return `AI 数量单位为 ${displayUnit(requestedUnit)}，但 SKU 单位为 ${displayUnit(skuUnit)}。请按 SKU 单位重新描述数量。`;
+    return `AI 数量单位为 ${localizedUnit(requestedUnit)}，但 SKU 单位为 ${localizedUnit(skuUnit)}。请按 SKU 单位重新描述数量。`;
   }
   return null;
 }

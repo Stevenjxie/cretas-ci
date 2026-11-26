@@ -1,4 +1,5 @@
 import { displayUnit, TRANSLATED_UNIT_CODES } from '@/utils/unitPricing';
+import { localizedUnit } from '@/utils/localizedUnit';
 
 export interface ProductPackagingSpecInput {
   packageUnit?: string | null;
@@ -64,10 +65,11 @@ const TRANSLATABLE_UNIT_PATTERN = new RegExp(
 );
 
 export function displayProductSpecification(value: string | null | undefined): string {
-  return String(value || '').replace(
-    TRANSLATABLE_UNIT_PATTERN,
-    (_match, prefix: string, unit: string) => `${prefix}${displayUnit(unit)}`,
-  );
+  return String(value || '')
+    .replace(TRANSLATABLE_UNIT_PATTERN, (_match, prefix: string, unit: string) => `${prefix}${localizedUnit(unit)}`)
+    .replace(/([\d/]\s*)(\p{Script=Han}+)(?=\/|\s|$)/gu, (_match, prefix: string, unit: string) => (
+      `${prefix}${localizedUnit(unit, unit)}`
+    ));
 }
 
 function netContentText(amount: number, unit: NetContentUnit): string {

@@ -19,7 +19,7 @@ describe('sales order item editor layout', () => {
     expect(source).toContain("const pu = canonicalUnitCode(p.unit || '份')");
     expect(source).not.toContain("pu === '盒' ? '份'");
     expect(source).toContain('packagingOptionsForUnit');
-    expect(source).toContain(':label="displayUnit(u)"');
+    expect(source).toContain(':label="localizedUnit(u)"');
   });
 
   it('blocks saving when packaging specifications failed to load', () => {

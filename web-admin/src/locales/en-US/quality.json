@@ -1,4 +1,5 @@
 {
+  "quality.label_qc_review_workbench.photoUnavailable": "Photo unavailable",
   "quality.recall.batchSeparator": ", ",
   "quality.recall.startedScope": "Recall started. Finished product stock in scope has been isolated.",
   "quality.recall.scopeIncomplete": "Recall scope is incomplete. Process the confirmed finished product batches and shipments, then document the outstanding checks before closing.",

@@ -9,7 +9,7 @@ const { t } = useT();
 
 import ListEmptyExplain from '@/components/common/ListEmptyExplain.vue';
 import { ref, reactive, computed, onMounted, watch } from 'vue';
-import { displayUnit } from '@/utils/unitPricing';
+import { localizedUnit } from '@/utils/localizedUnit';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
@@ -932,7 +932,7 @@ async function handleGenerateLabel(row: TableRow) {
                 <CompatTableColumn prop="supplierName" :label="t('warehouse.materials_list.label_033ed5945254')" min-width="140" show-overflow-tooltip />
                 <CompatTableColumn :label="t('warehouse.materials_list.label_5e29d121dda0')" width="120" align="right">
                   <template #default="{ row: b }">
-                    {{ b.quantity ?? b.currentQuantity ?? b.receiptQuantity ?? '-' }} {{ displayUnit(b.quantityUnit || b.unit) }}
+                    {{ b.quantity ?? b.currentQuantity ?? b.receiptQuantity ?? '-' }} {{ localizedUnit(b.quantityUnit || b.unit) }}
                   </template>
                 </CompatTableColumn>
                 <CompatTableColumn :label="t('warehouse.materials_list.label_6320b4a8722a')" width="100" align="center">
@@ -1009,7 +1009,7 @@ async function handleGenerateLabel(row: TableRow) {
                 <CompatTableColumn prop="supplierName" :label="t('warehouse.materials_list.label_033ed5945254')" min-width="140" show-overflow-tooltip />
                 <CompatTableColumn :label="t('warehouse.materials_list.label_5e29d121dda0')" width="120" align="right">
                   <template #default="{ row: b }">
-                    {{ b.receiptQuantity ?? b.inboundQuantity ?? b.currentQuantity ?? '-' }} {{ displayUnit(b.quantityUnit || b.unit) }}
+                    {{ b.receiptQuantity ?? b.inboundQuantity ?? b.currentQuantity ?? '-' }} {{ localizedUnit(b.quantityUnit || b.unit) }}
                   </template>
                 </CompatTableColumn>
                 <CompatTableColumn :label="t('warehouse.materials_list.label_6320b4a8722a')" width="100" align="center">
@@ -1057,7 +1057,7 @@ async function handleGenerateLabel(row: TableRow) {
                 单独计数标出来, 不悄悄按 0 处理。
               -->
               <div v-for="t in (row.totalsByUnit as any[])" :key="t.unit" class="doc-group-unit-line">
-                {{ fmtQty(t.total) }} {{ displayUnit(t.unit) }}
+                {{ fmtQty(t.total) }} {{ localizedUnit(t.unit) }}
                 <span v-if="t.unknownCount > 0" class="text-secondary">
                   {{ t('warehouse.materials_list.text_696d559002b1') }} {{ t.unknownCount }} {{ t('warehouse.materials_list.text_710f3cdd8f86') }}
                 </span>
@@ -1080,7 +1080,7 @@ async function handleGenerateLabel(row: TableRow) {
         <!-- T159-A foldable #1: 显示批次实际称重/入库单位 (quantityUnit), 非主数据 unit
              Steve反馈: "改批次单位列表不变" — row.unit=主数据unit(箱/kg等), row.quantityUnit=实际入库单位 -->
         <CompatTableColumn :label="t('warehouse.materials_list.label_80b19d68b149')" width="80" align="center">
-          <template #default="{ row }">{{ displayUnit(row.quantityUnit || row.unit) || '-' }}</template>
+          <template #default="{ row }">{{ localizedUnit(row.quantityUnit || row.unit) || '-' }}</template>
         </CompatTableColumn>
         <CompatTableColumn :label="t('warehouse.materials_list.label_e9722902ed67')" width="90" align="right">
           <template #default="{ row }">
@@ -1151,7 +1151,7 @@ async function handleGenerateLabel(row: TableRow) {
         <CompatDescriptionsItem :label="t('warehouse.materials_list.label_cb5386f1a98a')">{{ viewRecord.batchNumber || '-' }}</CompatDescriptionsItem>
         <CompatDescriptionsItem :label="t('warehouse.materials_list.label_1eab99853e63')">{{ viewRecord.materialTypeName || viewRecord.materialName || '-' }}</CompatDescriptionsItem>
         <CompatDescriptionsItem :label="t('warehouse.materials_list.label_033ed5945254')">{{ viewRecord.supplierName || '-' }}</CompatDescriptionsItem>
-        <CompatDescriptionsItem :label="t('warehouse.materials_list.label_5e29d121dda0')">{{ viewRecord.quantity ?? viewRecord.currentQuantity ?? '-' }} {{ displayUnit(viewRecord.quantityUnit || viewRecord.unit) || '' }}</CompatDescriptionsItem>
+        <CompatDescriptionsItem :label="t('warehouse.materials_list.label_5e29d121dda0')">{{ viewRecord.quantity ?? viewRecord.currentQuantity ?? '-' }} {{ localizedUnit(viewRecord.quantityUnit || viewRecord.unit) || '' }}</CompatDescriptionsItem>
         <CompatDescriptionsItem :label="t('warehouse.materials_list.label_e9722902ed67')">
           <span v-if="viewRecord.boxCount != null">{{ t('warehouse.materials_list.text_5890c084b931') }} {{ viewRecord.boxCount }} {{ t('warehouse.materials_list.text_702dff992262') }} <span class="text-secondary">{{ t('warehouse.materials_list.text_d32ffb8ab72e') }}</span></span>
           <span v-else>-</span>

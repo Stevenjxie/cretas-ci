@@ -68,7 +68,8 @@ import { computeRowActions } from '@/composables/useRowActions';
 import { useListSummary } from '@/composables/useListSummary';
 import { formatSummaryForAI } from '@/utils/aiSummaryContext';
 import type { ListSummaryRequest } from '@/types/listSummary';
-import { canonicalUnitCode, canonicalUnitCodeKeepingCount, displayUnit, pricingAmountPreview } from '@/utils/unitPricing';
+import { canonicalUnitCode, canonicalUnitCodeKeepingCount, pricingAmountPreview } from '@/utils/unitPricing';
+import { localizedUnit } from '@/utils/localizedUnit';
 import { enumLabel } from '@/utils/enumDisplay';
 // R-4 (2026-08-20，HANDOFF 台账): 供应商下拉支持拼音/首字母搜索 (bjfx / beijing / 北京 都要命中).
 import { usePinyinFilter } from '@/utils/pinyinSearch';
@@ -360,7 +361,7 @@ const backfillingDraftSupplier = computed(() => isEditing.value && !supplierLock
 const unmatchedDraftMaterials = ref<string[]>([]);
 /** 补录供应商前, 明细行的原料下拉是禁用且空白的 —— 把草稿里有什么原料、多少数量直接说出来。 */
 const draftLineSummary = computed(() => form.value.items
-  .map((item) => `${item.materialName || item.materialTypeId || t('procurement.orders_list.text_e3c62325f0a3')} ${Number(item.quantity || 0)} ${displayUnit(item.quantityUnit || item.unit) || ''}`.trim())
+  .map((item) => `${item.materialName || item.materialTypeId || t('procurement.orders_list.text_e3c62325f0a3')} ${Number(item.quantity || 0)} ${localizedUnit(item.quantityUnit || item.unit) || ''}`.trim())
   .join('；'));
 
 function itemAmountPreview(item: ProcurementOrderItem) {
@@ -761,7 +762,7 @@ function inventoryQuantityPreview(item: ProcurementOrderItem): string {
   const quantity = Number(item.quantity || 0);
   const baseUnit = spec?.inventoryBaseUnit || relation?.baseUnit || relation?.purchaseUnit;
   const inventoryQuantity = spec ? quantity * Number(spec.factor) : quantity;
-  return quantity > 0 && baseUnit ? `${Number(inventoryQuantity.toFixed(4))} ${displayUnit(baseUnit)}` : '-';
+  return quantity > 0 && baseUnit ? `${Number(inventoryQuantity.toFixed(4))} ${localizedUnit(baseUnit)}` : '-';
 }
 
 function requiresPurchaseSpec(item: ProcurementOrderItem): boolean {
@@ -1964,12 +1965,12 @@ async function handleAiFill(params: TableRow) {
             <CompatOption
               v-for="spec in specsForItem(item)"
               :key="spec.id"
-              :label="`${spec.name} · 1${displayUnit(spec.purchasePackageUnit)}=${spec.factor}${displayUnit(spec.inventoryBaseUnit)}`"
+              :label="`${spec.name} · 1${localizedUnit(spec.purchasePackageUnit)}=${spec.factor}${localizedUnit(spec.inventoryBaseUnit)}`"
               :value="spec.id"
             />
           </CompatSelect>
           <OrderQuantityField v-model="item.quantity" style="width: 140px" />
-          <CompatInput :model-value="displayUnit(item.unit) || '-'" disabled style="width: 90px" />
+          <CompatInput :model-value="localizedUnit(item.unit) || '-'" disabled style="width: 90px" />
           <div class="price-input-cell" style="width: 158px">
             <CompatInputNumber
               v-model="item.taxIncludedUnitPrice"
@@ -1983,7 +1984,7 @@ async function handleAiFill(params: TableRow) {
             <CompatTooltip placement="top">
               <template #content>
                 {{ priceSourceLabel(item.priceSource) }} {{ t('procurement.orders_list.text_e5cf618beb9a') }}
-                {{ item.unitPrice == null ? '-' : item.unitPrice }} {{ t('procurement.orders_list.text_b8adbb848752') }}{{ displayUnit(item.priceUnit) || '-' }}
+                {{ item.unitPrice == null ? '-' : item.unitPrice }} {{ t('procurement.orders_list.text_b8adbb848752') }}{{ localizedUnit(item.priceUnit) || '-' }}
               </template>
               <span :class="['price-source-icon', { 'price-source-icon--missing': item.priceSource === 'MISSING' }]"><QuestionFilled /></span>
             </CompatTooltip>

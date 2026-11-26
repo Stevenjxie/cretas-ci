@@ -8,11 +8,12 @@ const profitSource = readFileSync(resolve(import.meta.dirname, '../profit-detail
 
 describe('sales order detail display-unit contract', () => {
   it('renders canonical order and delivery units through displayUnit', () => {
-    expect(detailSource).toContain('{{ displayUnit(row.original.unit) }}');
+    expect(detailSource).toContain('{{ localizedUnit(row.original.unit) }}');
     expect(detailSource).toContain("accessorFn: (r) => displayUnit(r.unit) || '—'");
-    expect(detailSource).toContain('{{ item.deliveredQuantity }}{{ displayUnit(item.unit) }}');
+    expect(detailSource).toContain('<template #unit-cell="{ row }">{{ localizedUnit(row.original.unit) || \'—\' }}</template>');
+    expect(detailSource).toContain('{{ item.deliveredQuantity }}{{ localizedUnit(item.unit) }}');
     // 批次分配弹窗：无可用量时显示「-」，有值时单位仍经 displayUnit（B427）。
-    expect(detailSource).toContain('`${row.availableQuantity}${displayUnit(row.unit || item.unit)}`');
+    expect(detailSource).toContain('`${row.availableQuantity}${localizedUnit(row.unit || item.unit)}`');
     expect(detailSource).not.toContain('<el-table-column prop="unit" label="单位"');
   });
 
@@ -22,8 +23,8 @@ describe('sales order detail display-unit contract', () => {
   });
 
   it('covers subsequent quick-delivery and profit displays without changing payload values', () => {
-    expect(listSource).toContain('{{ displayUnit(item.unit) }}');
-    expect(profitSource).toContain('{{ displayUnit(row.unit) }}');
+    expect(listSource).toContain('{{ localizedUnit(item.unit) }}');
+    expect(profitSource).toContain('{{ localizedUnit(row.unit) }}');
     // 契约是「payload 存规范化单位码, 界面用 displayUnit 翻译」, 不是「必须叫这个函数名」。
     // 2026-08-13: handleEdit 改用 canonicalUnitCodeKeepingCount —— 它仍然规范化,
     // 只是把 只/个 排除在折叠之外(普通版会把两者都并成 pcs → 显示回「件」,

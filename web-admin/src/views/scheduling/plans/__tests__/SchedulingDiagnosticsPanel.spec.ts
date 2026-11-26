@@ -1,5 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { setExplicitLocale } from '@/i18n/preferences';
 import Panel from '../SchedulingDiagnosticsPanel.vue';
 
 const { get } = vi.hoisted(() => ({ get: vi.fn() }));
@@ -7,6 +8,26 @@ vi.mock('@/api/request', () => ({ get }));
 
 describe('SchedulingDiagnosticsPanel', () => {
   beforeEach(() => get.mockReset());
+  it.each([
+    ['zh-CN', '缺少：产线、批次、待核对输入'],
+    ['en-US', 'Missing: Production line, Batch, Input to verify'],
+    ['it-IT', 'Dati mancanti: Linea di produzione, Lotto, Dato da verificare'],
+  ] as const)('localizes the missing-input list in %s', async (locale, expected) => {
+    setExplicitLocale(locale);
+    const base = payload('Inputs incomplete');
+    get.mockResolvedValue({ success: true, data: {
+      ...base.data, missingInputs: ['productionLineId', 'batchId', 'constructor'],
+    } });
+    const wrapper = mountPanel({ factoryId: 'F-READINESS' });
+    try {
+      await flushPromises();
+      expect(wrapper.get('.missing-inputs').text()).toBe(expected);
+    } finally {
+      wrapper.unmount();
+      setExplicitLocale('zh-CN');
+    }
+  });
+
   it('renders actionable inactive-line and unschedulable-batch reasons without claiming confirmed inputs', async () => {
     const base = payload('缺少或无法验证明确输入');
     get.mockResolvedValue({ success: true, data: { ...base.data,

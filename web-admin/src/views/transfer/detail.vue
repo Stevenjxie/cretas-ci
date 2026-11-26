@@ -8,7 +8,7 @@ import { get, post, put } from '@/api/request';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { ArrowLeft, InfoFilled } from '@element-plus/icons-vue';
 import { formatAmount } from '@/utils/tableFormatters';
-import { displayUnit } from '@/utils/unitPricing';
+import { localizedUnit } from '@/utils/localizedUnit';
 import { handleCatchError } from '@/utils/errorToast';
 import NotFoundEmpty from '@/components/common/NotFoundEmpty.vue';
 import DocumentTraceDrawer from '@/components/DocumentTraceDrawer.vue';
@@ -185,7 +185,7 @@ function buildTransferItemsSummaryHtml(): string {
   const items = (transfer.value?.items as Record<string, unknown>[] | undefined) || [];
   if (items.length === 0) return '<div style="color:var(--cs-muted)">（无物料明细）</div>';
   const rows = items
-    .map((it) => `<div>${transferItemName(it)} × ${it.quantity ?? 0}${displayUnit(it.unit)}</div>`)
+    .map((it) => `<div>${transferItemName(it)} × ${it.quantity ?? 0}${localizedUnit(it.unit)}</div>`)
     .join('');
   return `<div style="margin-top:8px;max-height:200px;overflow-y:auto">${rows}</div>`;
 }
@@ -613,7 +613,7 @@ async function submitDecide() {
                 size="small"
                 @change="(quantity: number | undefined) => updateItemQuantity(row.id, quantity)" />
               <span v-else>{{ row.quantity }}</span>
-              <span class="unit-suffix">{{ displayUnit(row.unit) }}</span>
+              <span class="unit-suffix">{{ localizedUnit(row.unit) }}</span>
             </template>
           </el-table-column>
           <el-table-column label="现有库存" width="150" align="right">
@@ -626,12 +626,12 @@ async function submitDecide() {
               <span :class="{ 'stock-shortage': isStockShortage(row) }">
                 {{ formatStock(row.currentStock) }}
               </span>
-              <span class="unit-suffix">{{ displayUnit(row.unit) }}</span>
+              <span class="unit-suffix">{{ localizedUnit(row.unit) }}</span>
             </template>
           </el-table-column>
           <el-table-column label="已收数量" width="140" align="right">
             <template #default="{ row }">
-              {{ row.receivedQuantity || 0 }}<span class="unit-suffix">{{ displayUnit(row.unit) }}</span>
+              {{ row.receivedQuantity || 0 }}<span class="unit-suffix">{{ localizedUnit(row.unit) }}</span>
             </template>
           </el-table-column>
           <el-table-column v-if="canViewPrice" prop="unitPrice" label="单价" width="120" align="right">
@@ -694,14 +694,14 @@ async function submitDecide() {
               <template #default="{ row }">{{ row.itemName || '-' }}</template>
             </el-table-column>
             <el-table-column label="发货量" width="110" align="right">
-              <template #default="{ row }">{{ row.shippedQuantity }} {{ displayUnit(row.unit) }}</template>
+              <template #default="{ row }">{{ row.shippedQuantity }} {{ localizedUnit(row.unit) }}</template>
             </el-table-column>
             <el-table-column label="实收量" width="110" align="right">
-              <template #default="{ row }">{{ row.receivedQuantity }} {{ displayUnit(row.unit) }}</template>
+              <template #default="{ row }">{{ row.receivedQuantity }} {{ localizedUnit(row.unit) }}</template>
             </el-table-column>
             <el-table-column label="差异量" width="110" align="right">
               <template #default="{ row }">
-                <span class="diff-qty">-{{ row.diffQuantity }} {{ displayUnit(row.unit) }}</span>
+                <span class="diff-qty">-{{ row.diffQuantity }} {{ localizedUnit(row.unit) }}</span>
               </template>
             </el-table-column>
             <el-table-column label="状态" width="100" align="center">
@@ -752,10 +752,10 @@ async function submitDecide() {
       <el-descriptions :column="1" border size="small" style="margin-bottom:16px">
         <el-descriptions-item label="差异单号">{{ decidingDiff.diffNumber }}</el-descriptions-item>
         <el-descriptions-item label="品名">{{ decidingDiff.itemName || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="发货量">{{ decidingDiff.shippedQuantity }} {{ displayUnit(decidingDiff.unit) }}</el-descriptions-item>
-        <el-descriptions-item label="实收量">{{ decidingDiff.receivedQuantity }} {{ displayUnit(decidingDiff.unit) }}</el-descriptions-item>
+        <el-descriptions-item label="发货量">{{ decidingDiff.shippedQuantity }} {{ localizedUnit(decidingDiff.unit) }}</el-descriptions-item>
+        <el-descriptions-item label="实收量">{{ decidingDiff.receivedQuantity }} {{ localizedUnit(decidingDiff.unit) }}</el-descriptions-item>
         <el-descriptions-item label="差异量">
-          <span class="diff-qty">-{{ decidingDiff.diffQuantity }} {{ displayUnit(decidingDiff.unit) }}</span>
+          <span class="diff-qty">-{{ decidingDiff.diffQuantity }} {{ localizedUnit(decidingDiff.unit) }}</span>
         </el-descriptions-item>
         <el-descriptions-item label="调拨单">{{ transfer?.transferNumber }}</el-descriptions-item>
       </el-descriptions>

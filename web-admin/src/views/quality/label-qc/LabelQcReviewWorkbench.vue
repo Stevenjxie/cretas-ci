@@ -135,6 +135,8 @@ let imageRequestToken = 0;
 const activePhoto = computed<LabelQcPhoto>(
   () => props.detail.photos[activePhotoIndex.value]!,
 );
+const currentPhotoAvailable = computed(() => Boolean(activePhoto.value.imageUrl));
+const hasUnavailablePhoto = computed(() => props.detail.photos.some(photo => !photo.imageUrl));
 const activeDraft = computed<LabelQcPhotoDraft>(
   () => drafts.value[activePhotoIndex.value]!,
 );
@@ -221,6 +223,9 @@ const aiReviewStatusText = computed(() => {
   return t('quality.label_qc_review_workbench.text_5a49bfd68977');
 });
 const nextButtonText = computed(() => {
+  if (!currentPhotoAvailable.value && activePhotoIndex.value < drafts.value.length - 1) {
+    return t('quality.label_qc_review_workbench.text_dcd4eb027369');
+  }
   if (!currentPhotoComplete.value) return t('quality.label_qc_review_workbench.text_d1ac81c46e4d');
   if (activePhotoIndex.value < drafts.value.length - 1) return t('quality.label_qc_review_workbench.text_dcd4eb027369');
   return t('quality.label_qc_review_workbench.text_bf2bcd71ad05');
@@ -329,6 +334,7 @@ async function loadActiveImage(): Promise<void> {
   proxiedImageUrl.value = null;
   if (previousUrl) URL.revokeObjectURL(previousUrl);
   resetMainImageState();
+  if (!activePhoto.value.imageUrl) return;
   try {
     const blob = await getLabelQcPhotoImageBlob(props.factoryId, activePhoto.value.id);
     if (token !== imageRequestToken) return;
@@ -814,7 +820,7 @@ function handleWheel(event: WheelEvent): void {
 }
 
 function confirmCurrentPhoto(): void {
-  if (!activeDraft.value) return;
+  if (!activeDraft.value || !props.canReview || !currentPhotoAvailable.value) return;
   const error = markPhotoReviewed(activeDraft.value);
   if (error) {
     ElMessage.warning(t('quality.label_qc_review_workbench.copy_59a9812f194e', { error }));
@@ -826,7 +832,7 @@ function confirmCurrentPhoto(): void {
 }
 
 async function confirmCurrentPhotoNormal(): Promise<void> {
-  if (!activeDraft.value || !props.canReview) return;
+  if (!activeDraft.value || !props.canReview || !currentPhotoAvailable.value) return;
   if (currentHumanItemCount.value > 0) {
     const firstHuman = activeDraft.value.items.find((item) => item.source === 'HUMAN');
     if (firstHuman) selectedKey.value = firstHuman.key;
@@ -848,6 +854,7 @@ async function confirmCurrentPhotoNormal(): Promise<void> {
     } catch {
       return;
     }
+    if (!currentPhotoAvailable.value) return;
   }
   try {
     markPhotoNormal(activeDraft.value);
@@ -958,6 +965,10 @@ function isActionTarget(target: EventTarget | null): boolean {
 }
 
 function confirmAndGoNext(): void {
+  if (!currentPhotoAvailable.value) {
+    if (activePhotoIndex.value < drafts.value.length - 1) nextPhoto();
+    return;
+  }
   if (allComplete.value) {
     if (!props.submitting) submitReview(true);
     return;
@@ -1116,7 +1127,11 @@ onBeforeUnmount(() => {
   window.removeEventListener('keyup', onShortcutKeyUp);
   window.removeEventListener('blur', clearShiftShortcut);
 });
-watch(() => activePhoto.value.id, () => { void loadActiveImage(); }, { immediate: true });
+watch(
+  [() => props.factoryId, () => activePhoto.value.id, () => activePhoto.value.imageUrl],
+  () => { void loadActiveImage(); },
+  { immediate: true },
+);
 
 function previousPhoto(): void {
   if (activePhotoIndex.value > 0) selectPhoto(activePhotoIndex.value - 1);
@@ -1135,7 +1150,7 @@ function nextPhoto(): void {
 }
 
 function submitReview(keyboardConfirmed = false): void {
-  if (props.submitting) return;
+  if (props.submitting || hasUnavailablePhoto.value) return;
   if (!confirmCurrentObjectBeforeSwitch('提交')) return;
   const validation = validateReviewDraft(drafts.value);
   if (validation) {
@@ -1284,6 +1299,7 @@ onBeforeUnmount(() => {
           <img v-if="photo.imageUrl" :src="refreshedThumbnails[photo.id] || photo.imageUrl"
             :alt="t('quality.label_qc_review_workbench.text_e815658bbb85', { value1: String(index + 1) })"
             @error="refreshThumbnail(photo.id)">
+          <span v-else class="photo-unavailable">{{ t('quality.label_qc_review_workbench.photoUnavailable') }}</span>
           <span class="photo-index">{{ index + 1 }}</span>
           <span class="photo-badge">
             <Check v-if="drafts[index] && isPhotoComplete(drafts[index]!)" />
@@ -1770,7 +1786,7 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="whole-confirm"
-              :disabled="!canReview || pendingItemCount(activeDraft) > 0"
+              :disabled="!canReview || !currentPhotoAvailable || pendingItemCount(activeDraft) > 0"
               @click="confirmCurrentPhoto"
             >
               <Check /> {{ t('quality.label_qc_review_workbench.copy_364dcc22774f') }}
@@ -1778,7 +1794,7 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="whole-normal"
-              :disabled="!canReview || currentHumanItemCount > 0"
+              :disabled="!canReview || !currentPhotoAvailable || currentHumanItemCount > 0"
               @click="confirmCurrentPhotoNormal"
             >
               <template v-if="currentHumanItemCount">
@@ -1816,7 +1832,7 @@ onBeforeUnmount(() => {
         v-if="!allComplete"
         type="button"
         class="next"
-        :disabled="!currentPhotoComplete"
+        :disabled="!currentPhotoComplete && (currentPhotoAvailable || activePhotoIndex >= drafts.length - 1)"
         @click="nextPhoto"
       >
         {{ nextButtonText }} <kbd>Space / Enter</kbd>
@@ -1826,7 +1842,7 @@ onBeforeUnmount(() => {
         v-else
         type="button"
         class="submit"
-        :disabled="!canReview || submitting"
+        :disabled="!canReview || submitting || hasUnavailablePhoto"
         @click="submitReview()"
       >
         <Check /> {{ submitting ? t('quality.label_qc_review_workbench.text_18931020ad52') : t('quality.label_qc_review_workbench.text_63c1fa218086') }} <kbd v-if="!submitting">Space / Enter</kbd>
@@ -1970,6 +1986,13 @@ button {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+.photo-unavailable {
+  display: block;
+  padding: 4px 12px;
+  color: #34443d;
+  font-size: 12px;
 }
 
 .photo-index,

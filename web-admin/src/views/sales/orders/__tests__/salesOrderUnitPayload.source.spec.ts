@@ -97,7 +97,7 @@ describe('比较键那一侧刻意没动 —— 动了要连着重跑包装规�
 
   it('单位下拉 unitOptions 仍产出内部比较键 (el-select 的 value)', () => {
     expect(LIST).toContain('return mergeCanonicalUnitOptions(sources)');
-    expect(LIST).toContain(':label="displayUnit(u)"');
+    expect(LIST).toContain(':label="localizedUnit(u)"');
   });
 
   it('calcBox 的两分支口径仍用普通版折叠同义单位', () => {

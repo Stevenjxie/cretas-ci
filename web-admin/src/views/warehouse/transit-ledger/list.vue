@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { displayUnit } from '@/utils/unitPricing';
+import { localizedUnit } from '@/utils/localizedUnit';
 import { useAuthStore } from '@/store/modules/auth';
 import { ElMessage } from 'element-plus';
 import type { CsTableColumn as TableColumn } from '@/types/csTable';
@@ -154,7 +154,7 @@ const resolvedCount = computed(() => allLedgers.value.filter((r) => r.status ===
 // ────────────────────────────────────────────────────────────────────────────
 function formatQty(qty: number | null | undefined, unit: string | null) {
   if (qty == null) return '—';
-  return unit ? `${qty} ${displayUnit(unit)}` : String(qty);
+  return unit ? `${qty} ${localizedUnit(unit)}` : String(qty);
 }
 
 function formatDateTime(dt: string | null | undefined) {

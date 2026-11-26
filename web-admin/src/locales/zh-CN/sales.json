@@ -1,4 +1,5 @@
 {
+  "sales.orders_detail.unlabeledBatch": "批次未标注",
   "sales.deliveryAllocation.batchNumber": "批次号",
   "sales.deliveryAllocation.productionDate": "生产日期",
   "sales.deliveryAllocation.availableQuantity": "可用数量",

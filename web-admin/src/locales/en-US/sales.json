@@ -1,4 +1,5 @@
 {
+  "sales.orders_detail.unlabeledBatch": "Unlabeled batch",
   "sales.deliveryAllocation.batchNumber": "Batch number",
   "sales.deliveryAllocation.productionDate": "Production date",
   "sales.deliveryAllocation.availableQuantity": "Available quantity",

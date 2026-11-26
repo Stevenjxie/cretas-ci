@@ -8,7 +8,8 @@
  * 都是重量 / 数量，不涉及金额。
  */
 import type { ChartWithMeta, FlowStage } from '@/views/smart-bi/components/chartInsight';
-import { canonicalUnitCodeKeepingCount, displayUnit } from '@/utils/unitPricing';
+import { canonicalUnitCodeKeepingCount } from '@/utils/unitPricing';
+import { localizedUnit } from '@/utils/localizedUnit';
 
 export interface FlowStepGroup {
   processName: string;
@@ -24,7 +25,7 @@ export interface FlowMixSource {
   unit?: string;
 }
 
-const unitLabel = (u?: string | null) => (u ? displayUnit(u) || u : undefined);
+const unitLabel = (u?: string | null) => (u ? localizedUnit(u) || u : undefined);
 const unitKey = (u?: string | null) => (u ? canonicalUnitCodeKeepingCount(u) || u.trim().toLowerCase() : '');
 
 function stage(label: string, value: number | null | undefined, unit?: string, missing?: string): FlowStage {

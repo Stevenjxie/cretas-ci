@@ -78,7 +78,8 @@ import { ref, computed, onMounted } from 'vue';
 import { Refresh } from '@element-plus/icons-vue';
 import { useAuthStore } from '@/store/modules/auth';
 import { get } from '@/api/request';
-import { canonicalUnitCode, displayUnit } from '@/utils/unitPricing';
+import { canonicalUnitCode } from '@/utils/unitPricing';
+import { localizedUnit } from '@/utils/localizedUnit';
 import { toDateString } from '@/utils/dateFormat';
 import { PROCESS_SECRET_LABEL, isAnyProcessSecretHidden, isProcessSecretHidden, secretAwareCell } from '@/utils/processSecretField';
 import { costSummaryTotal } from './costSummaryTotal';
@@ -118,7 +119,7 @@ const skuUnit = (row: Row) => canonicalUnitCode(row.skuUnit) || (row.boxCount !=
 const skuOutput = (row: Row) => {
   const unit = skuUnit(row);
   const quantity = row.skuQuantity ?? row.outputQuantity ?? row.boxCount;
-  return quantity == null ? '—' : `${Number(quantity).toFixed(2)} ${displayUnit(unit)}`;
+  return quantity == null ? '—' : `${Number(quantity).toFixed(2)} ${localizedUnit(unit)}`;
 };
 // 🔴 `perKg` 已随「元/kg」列一起删除 (2026-08-19) —— 它读的 costPerKg / perKgCost
 // 后端从未产出, 结构上只能返回「—」。装回来的前提见 template 里那段注释。
@@ -129,7 +130,7 @@ const perSkuUnit = (row: Row) => {
   const unit = skuUnit(row);
   // 与「总成本」同口径: 完整值优先, 没有就用已知合计的单位成本 (行上已有"待补"标记说明不完整)。
   const value = row.costPerSkuUnit ?? row.perSkuUnitCost ?? row.perBoxCost ?? row.knownPerBoxCost;
-  return value == null || !unit ? '—' : `${money(value)}/${displayUnit(unit)}`;
+  return value == null || !unit ? '—' : `${money(value)}/${localizedUnit(unit)}`;
 };
 
 /** 把后端 missingCostItems 的机器码翻成一线看得懂的中文 (冒号后是定位信息, 去掉)。 */

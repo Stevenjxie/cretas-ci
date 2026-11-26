@@ -73,7 +73,8 @@ import { TableFooter } from '@/components/list';
 import { useListSummary } from '@/composables/useListSummary';
 import { formatSummaryForAI } from '@/utils/aiSummaryContext';
 import type { ListSummaryRequest, SummaryStat } from '@/types/listSummary';
-import { canonicalUnitCode, canonicalUnitCodeKeepingCount, displayUnit, mergeCanonicalUnitOptions, storageUnitCode } from '@/utils/unitPricing';
+import { canonicalUnitCode, canonicalUnitCodeKeepingCount, mergeCanonicalUnitOptions, storageUnitCode } from '@/utils/unitPricing';
+import { localizedUnit } from '@/utils/localizedUnit';
 import { displayProductSpecification } from '@/utils/productSpecification';
 import {
   canonicalSalesOrderItemPayload,
@@ -1022,7 +1023,7 @@ function productDetailTitle(row: TableRow): string {
   const items = orderItemsFor(row);
   if (!items.length) return t('sales.orders_list.text_fdf8db7e9d24');
   return items
-    .map((item) => `${item.productName || item.productTypeName || item.productTypeId || t('sales.orders_list.text_ea97d46ea6fd')} · ${Number(item.quantity || 0)} ${displayUnit(item.unit || '')}`)
+    .map((item) => `${item.productName || item.productTypeName || item.productTypeId || t('sales.orders_list.text_ea97d46ea6fd')} · ${Number(item.quantity || 0)} ${localizedUnit(item.unit || '')}`)
     .join('\n');
 }
 function orderRowId(row: TableRow, index: number): string {
@@ -1365,7 +1366,7 @@ function requiresPackagingSelection(item: OrderItem): boolean {
 }
 
 function packagingOptionLabel(spec: NonNullable<OrderItem['packagingSpecs']>[number]): string {
-  return `1${displayUnit(spec.packageUnit)}=${Number(spec.conversionFactor)}${displayUnit(spec.baseUnit)}`;
+  return `1${localizedUnit(spec.packageUnit)}=${Number(spec.conversionFactor)}${localizedUnit(spec.baseUnit)}`;
 }
 
 function onOrderUnitChange(item: OrderItem) {
@@ -2776,7 +2777,7 @@ function handleMergePurchase() {
               <template v-if="orderItemsFor(row.original).length">
                 <div v-for="item in orderItemsFor(row.original).slice(0, 4)" :key="String(item.id || item.productTypeId)" class="trace-item-line">
                   <span>{{ item.productName || item.productTypeName || item.productTypeId || t('sales.orders_list.text_ea97d46ea6fd') }}</span>
-                  <strong>{{ Number(item.quantity || 0) }} {{ displayUnit(item.unit || '') }}</strong>
+                  <strong>{{ Number(item.quantity || 0) }} {{ localizedUnit(item.unit || '') }}</strong>
                 </div>
                 <div v-if="orderItemsFor(row.original).length > 4" class="trace-more">{{ t('sales.orders_list.text_268ec6902063') }} {{ orderItemsFor(row.original).length - 4 }} {{ t('sales.orders_list.text_9a16c3fe1876') }}</div>
               </template>
@@ -2948,7 +2949,7 @@ function handleMergePurchase() {
                 :increment="false"
                 :decrement="false"
                 size="sm"
-                class="w-36" :step-snapping="false" /> {{ displayUnit(item.unit) }}
+                class="w-36" :step-snapping="false" /> {{ localizedUnit(item.unit) }}
             </div>
           </UFormField>
           <UFormField :label="t('sales.orders_list.label_daede9881787')">
@@ -3087,7 +3088,7 @@ function handleMergePurchase() {
               <CompatTableColumn :label="t('sales.orders_list.label_b14f8e201e77')" width="180">
                 <template #default="{ row }">
                   <CompatInputNumber v-model="row.expectedQuantity" :min="0.0001" :precision="4" :controls="false" style="width: 112px" />
-                  <span class="supplied-unit">{{ displayUnit(row.unit) || t('sales.orders_list.text_80a57e03f071') }}</span>
+                  <span class="supplied-unit">{{ localizedUnit(row.unit) || t('sales.orders_list.text_80a57e03f071') }}</span>
                 </template>
               </CompatTableColumn>
               <CompatTableColumn :label="t('sales.orders_list.label_7be3a09d9bba')" width="220">
@@ -3203,7 +3204,7 @@ function handleMergePurchase() {
           />
           <!-- T130 Feature D — 单位下拉: 份 + (产品配箱规才给 箱). NO allow-create. 默认 份. -->
           <CompatSelect v-model="item.unit" class="sticky-col sticky-unit" filterable style="width: 80px" @change="() => onOrderUnitChange(item)">
-            <CompatOption v-for="u in unitOptions(item)" :key="u" :label="displayUnit(u)" :value="u" />
+            <CompatOption v-for="u in unitOptions(item)" :key="u" :label="localizedUnit(u)" :value="u" />
           </CompatSelect>
           <small v-if="isGramSalesUnit(item.unit)" class="text-warning">{{ t('sales.orderEntry.gramNetContentHint') }}</small>
           <div v-if="item.packagingLoadError" style="width: 150px; text-align: center;">

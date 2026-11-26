@@ -34,7 +34,6 @@ import { convertUnit } from '@/api/unitContract';
 import {
   canonicalUnitCode,
   canonicalUnitCodeKeepingCount,
-  displayUnit,
   formatPriceUnit,
   mergeCanonicalUnitOptions,
   pricingAmountPreview,
@@ -42,6 +41,7 @@ import {
   resolvePurchaseSuggestionUnits,
   resolveUnitSwitch,
 } from '@/utils/unitPricing';
+import { localizedUnit } from '@/utils/localizedUnit';
 
 const { t: localize } = useT();
 
@@ -227,7 +227,7 @@ function quantityUnitOptions(item: EditableItem) {
     ...(packaging?.packagingSpecs || []).map((spec) => spec.packageUnit),
     item.quantityUnit,
     item.unit,
-  ).map((unit) => ({ value: unit, label: displayUnit(unit) }));
+  ).map((unit) => ({ value: unit, label: localizedUnit(unit) }));
 }
 
 function priceUnitOptions(item: EditableItem) {
@@ -241,12 +241,12 @@ function packagingSummary(item: EditableItem): string {
   const packaging = packagingByMaterial.value[item.materialTypeId];
   const dynamic = (packaging?.packagingSpecs || [])
     .filter((spec) => spec.active !== false)
-    .map((spec) => `1 ${displayUnit(spec.packageUnit)} = ${spec.conversionFactor} ${displayUnit(spec.baseUnit)}`);
+    .map((spec) => `1 ${localizedUnit(spec.packageUnit)} = ${spec.conversionFactor} ${localizedUnit(spec.baseUnit)}`);
   if (dynamic.length > 0) return dynamic.join('；');
   if (!packaging?.level1Unit || !packaging.level2Unit || !packaging.level1PerLevel2) return '';
-  const level2 = `1 ${displayUnit(packaging.level2Unit)} = ${packaging.level1PerLevel2} ${displayUnit(packaging.level1Unit)}`;
+  const level2 = `1 ${localizedUnit(packaging.level2Unit)} = ${packaging.level1PerLevel2} ${localizedUnit(packaging.level1Unit)}`;
   if (!packaging.level3Unit || !packaging.level2PerLevel3) return level2;
-  return `${level2}；1 ${displayUnit(packaging.level3Unit)} = ${packaging.level2PerLevel3} ${displayUnit(packaging.level2Unit)}`;
+  return `${level2}；1 ${localizedUnit(packaging.level3Unit)} = ${packaging.level2PerLevel3} ${localizedUnit(packaging.level2Unit)}`;
 }
 
 function recalculateBoxQuantity(item: EditableItem) {
@@ -607,20 +607,20 @@ function handleClose() {
              ⇒ 标签必须用**冻结**的 _suggestionUnit, 不能用可变的 quantityUnit。 -->
         <el-table-column :label="localize('common.mergepurchasedialog.label_ff028ff983ea')" width="96" align="right">
           <template #default="{ row }">
-            <span class="mp-qty">{{ row._requiredQuantity?.toFixed(2) }} {{ displayUnit(row._suggestionUnit) }}</span>
+            <span class="mp-qty">{{ row._requiredQuantity?.toFixed(2) }} {{ localizedUnit(row._suggestionUnit) }}</span>
           </template>
         </el-table-column>
         <el-table-column :label="localize('common.mergepurchasedialog.label_2e8834723868')" width="96" align="right">
           <template #default="{ row }">
             <span :class="row._stockSufficient ? 'mp-stock-ok' : 'mp-stock-low'">
-              {{ row._currentStock?.toFixed(2) }} {{ displayUnit(row._suggestionUnit) }}
+              {{ row._currentStock?.toFixed(2) }} {{ localizedUnit(row._suggestionUnit) }}
             </span>
           </template>
         </el-table-column>
         <el-table-column :label="localize('common.mergepurchasedialog.label_92fe1af2790b')" width="96" align="right">
           <template #default="{ row }">
             <span :class="row._stockSufficient ? 'mp-stock-ok' : 'mp-net-needed'">
-              {{ row._netRequired?.toFixed(2) }} {{ displayUnit(row._suggestionUnit) }}
+              {{ row._netRequired?.toFixed(2) }} {{ localizedUnit(row._suggestionUnit) }}
             </span>
           </template>
         </el-table-column>

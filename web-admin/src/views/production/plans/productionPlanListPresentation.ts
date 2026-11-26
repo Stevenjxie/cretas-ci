@@ -1,5 +1,6 @@
 import type { RouteLocationRaw } from 'vue-router';
-import { canonicalUnitCode, displayUnit } from '@/utils/unitPricing';
+import { canonicalUnitCode } from '@/utils/unitPricing';
+import { localizedUnit } from '@/utils/localizedUnit';
 import { RAW_WORKFLOW_OWNER_ANCHOR_LABEL, isRawWorkflowOwnerAnchorName } from '@/constants/rawWorkflowOwnerAnchor';
 import { useT } from '@/i18n-pilot/useT';
 
@@ -39,7 +40,7 @@ export function formatPlanActualQuantity(row: ProductionPlanListRow | null | und
   if (quantity === null) return '—';
   const unit = canonicalUnitCode(row.plannedUnit);
   return unit
-    ? `${formatQuantity(quantity)} ${displayUnit(unit)}`
+    ? `${formatQuantity(quantity)} ${localizedUnit(unit)}`
     : localize('production.productionplanlistpresentation.text_d6a20f1e2258', { quantity: formatQuantity(quantity) });
 }
 

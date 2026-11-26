@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue';
-import { displayUnit } from '@/utils/unitPricing';
+import { localizedUnit } from '@/utils/localizedUnit';
 import { reservedHoldLabel, shouldShowReservedHold } from './reservedHold';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
@@ -503,7 +503,7 @@ function getStatusText(status: string) {
             {{ reservedHoldLabel(row.original) }}
           </div>
         </template>
-        <template #unit-cell="{ row }">{{ displayUnit(row.original.quantityUnit || row.original.unit) || '-' }}</template>
+        <template #unit-cell="{ row }">{{ localizedUnit(row.original.quantityUnit || row.original.unit) || '-' }}</template>
         <template #storageLocation-cell="{ row }"><span class="clip" :title="row.original.storageLocation || ''">{{ row.original.storageLocation || '' }}</span></template>
         <template #status-cell="{ row }">
           <UBadge :color="badgeColor(getStatusType(row.original.status) as ElementTagType)" variant="soft">
@@ -632,11 +632,11 @@ function getStatusText(status: string) {
           </div>
           <div class="detail-item">
             <span class="detail-label">入库数量</span>
-            <span class="detail-value">{{ detailData.receiptQuantity ?? detailData.inboundQuantity ?? '-' }} {{ displayUnit(detailData.quantityUnit || detailData.unit) }}</span>
+            <span class="detail-value">{{ detailData.receiptQuantity ?? detailData.inboundQuantity ?? '-' }} {{ localizedUnit(detailData.quantityUnit || detailData.unit) }}</span>
           </div>
           <div class="detail-item">
             <span class="detail-label">当前数量</span>
-            <span class="detail-value">{{ detailData.currentQuantity ?? detailData.quantity ?? '-' }} {{ displayUnit(detailData.quantityUnit || detailData.unit) }}</span>
+            <span class="detail-value">{{ detailData.currentQuantity ?? detailData.quantity ?? '-' }} {{ localizedUnit(detailData.quantityUnit || detailData.unit) }}</span>
           </div>
           <div class="detail-item">
             <span class="detail-label">已用数量</span>

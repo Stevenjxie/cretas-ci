@@ -32,7 +32,9 @@ it('renders the default rejection note in Italian and emits the original Chinese
   await loadLocaleModule('quality');
   setExplicitLocale('it-IT');
   const page = shallowMount(Workbench, {
-    props: { factoryId: 'F-1', detail, canReview: true, submitting: false, retrying: false },
+    props: { factoryId: 'F-1', detail: { ...detail, photos: [
+      { ...detail.photos[0]!, imageUrl: 'https://example.invalid/photo-1?signed=yes' },
+    ] }, canReview: true, submitting: false, retrying: false },
     global: { stubs: { ElInput: { props: ['modelValue'], template: '<input :value="modelValue" />' } } },
   });
   expect(page.findAll('[aria-label]').map((node) => node.attributes('aria-label')))
@@ -65,7 +67,7 @@ it('fetches a newly signed photo through the proxy when a rail thumbnail expires
   const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
   const imageApi = vi.mocked(getLabelQcPhotoImageBlob);
   imageApi.mockClear();
-  imageApi.mockRejectedValueOnce(new Error('No fixture for the active photo')).mockResolvedValueOnce(blob);
+  imageApi.mockResolvedValueOnce(blob);
   const page = shallowMount(Workbench, {
     props: {
       factoryId: 'F-1',
@@ -88,4 +90,37 @@ it('fetches a newly signed photo through the proxy when a rail thumbnail expires
     createUrl.mockRestore();
     revokeUrl.mockRestore();
   }
+});
+
+it('marks an unavailable photo and still opens the next photo in the review workbench', async () => {
+  await loadLocaleModule('quality');
+  setExplicitLocale('en-US');
+  const signedUrl = 'https://example.invalid/photo-2?signed=yes';
+  const imageApi = vi.mocked(getLabelQcPhotoImageBlob);
+  imageApi.mockClear();
+  const page = shallowMount(Workbench, {
+    props: {
+      factoryId: 'F-1',
+      detail: { ...detail, photos: [
+        { ...detail.photos[0]!, imageUrl: null },
+        { ...detail.photos[0]!, id: 'photo-2', orderIndex: 1, imageUrl: signedUrl },
+      ] },
+      canReview: true, submitting: false, retrying: false,
+    },
+  });
+  await flushPromises();
+  const photos = page.findAll('.photo-thumb');
+  expect(photos).toHaveLength(2);
+  expect(photos[0]!.text()).toContain('Photo unavailable');
+  expect(page.get('.image-load-error').text()).toContain('This photo has no accessible address.');
+  expect(imageApi).not.toHaveBeenCalled();
+  expect(photos[1]!.get('img').attributes('src')).toBe(signedUrl);
+  expect(page.get('.whole-confirm').attributes()).toHaveProperty('disabled');
+  expect(page.get('.whole-normal').attributes()).toHaveProperty('disabled');
+  expect(page.get('.next').attributes()).not.toHaveProperty('disabled');
+
+  await page.get('.next').trigger('click');
+  await flushPromises();
+  expect(imageApi).toHaveBeenCalledWith('F-1', 'photo-2');
+  expect(page.get('img[data-photo-id="photo-2"]').attributes('src')).toBe(signedUrl);
 });

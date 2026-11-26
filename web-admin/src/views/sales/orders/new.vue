@@ -21,7 +21,8 @@ import {
   type SalesProductInventorySummary,
 } from './salesOrderProductPicker';
 import type { TableRow } from '@/types/api';
-import { canonicalUnitCodeKeepingCount, displayUnit, storageUnitCode } from '@/utils/unitPricing';
+import { canonicalUnitCodeKeepingCount, storageUnitCode } from '@/utils/unitPricing';
+import { localizedUnit } from '@/utils/localizedUnit';
 import {
   salesPackagingSelectionError,
   salesPackagingOptions,
@@ -411,7 +412,7 @@ function formatPickerStock(product: Product & { availableQuantity?: number; inve
     || product.measurementUnit
     || product.defaultUnit
     || '';
-  return `${Number(quantity.toFixed(3))} ${displayUnit(unit) || '单位'}`;
+  return `${Number(quantity.toFixed(3))} ${localizedUnit(unit) || '单位'}`;
 }
 
 async function submit(): Promise<void> {
@@ -586,7 +587,7 @@ onMounted(async () => {
           <el-alert type="info" :closable="false" title="客户自带物料只登记预计到货，不会混入销售产品，也不会在销售侧直接增加库存。" />
           <div v-for="(row, index) in form.suppliedMaterials" :key="index" class="supplied-row" :data-supplied-row="index">
             <label><span>客供物料 <b>*</b></span><el-select data-field="material" v-model="row.materialTypeId" v-loading="loadingMaterials" filterable placeholder="选择客供物料" @change="onSuppliedMaterialChange(row)"><el-option v-for="material in suppliedMaterialOptions" :key="material.id" :label="`${material.name} (${material.code || '无编码'}) · ${suppliedMaterialCategory(material)}`" :value="String(material.id)" /></el-select></label>
-            <label><span>预计数量 <b>*</b></span><span class="quantity-field"><el-input-number data-field="quantity" v-model="row.expectedQuantity" :min="0" :precision="3" @change="dirty = true" /><em>{{ displayUnit(row.unit) || '单位' }}</em></span></label>
+            <label><span>预计数量 <b>*</b></span><span class="quantity-field"><el-input-number data-field="quantity" v-model="row.expectedQuantity" :min="0" :precision="3" @change="dirty = true" /><em>{{ localizedUnit(row.unit) || '单位' }}</em></span></label>
             <label><span>预计到货 <b>*</b></span><div data-field="arrival"><el-date-picker v-model="row.expectedArrivalAt" type="datetime" value-format="YYYY-MM-DDTHH:mm:ss" placeholder="预计到货" @change="dirty = true" /></div></label>
             <label><span>目标仓库 <b>*</b></span><el-select data-field="warehouse" v-model="row.targetWarehouseId" placeholder="目标仓库" @change="dirty = true"><el-option v-for="warehouse in warehouses" :key="warehouse.id" :label="warehouseLabel(warehouse)" :value="warehouse.id" /></el-select></label>
             <el-button type="danger" link @click="form.suppliedMaterials.splice(index, 1); dirty = true">移除</el-button>
@@ -601,7 +602,7 @@ onMounted(async () => {
         <el-table v-if="form.items.length" :data="form.items" border class="line-table">
           <el-table-column label="产品" min-width="240"><template #default="{ row }"><strong>{{ row.product.name || row.product.productName }}</strong><div class="muted">{{ row.product.code || '无编码' }} · {{ row.product.specification || row.product.packageSpec || '无规格' }}</div></template></el-table-column>
           <el-table-column label="数量" width="150"><template #default="{ row }"><OrderQuantityField v-model="row.quantity" @change="dirty = true" /></template></el-table-column>
-          <el-table-column label="单位" width="150"><template #default="{ row }"><el-select v-model="row.unit" placeholder="选择规格单位" @change="row.packagingSpecId = undefined; dirty = true"><el-option v-for="unit in salesOrderUnitOptions(row.product)" :key="unit" :label="displayUnit(unit)" :value="unit" /></el-select><small v-if="isGramSalesUnit(row.unit)" class="text-warning">{{ t('sales.orderEntry.gramNetContentHint') }}</small></template></el-table-column>
+          <el-table-column label="单位" width="150"><template #default="{ row }"><el-select v-model="row.unit" placeholder="选择规格单位" @change="row.packagingSpecId = undefined; dirty = true"><el-option v-for="unit in salesOrderUnitOptions(row.product)" :key="unit" :label="localizedUnit(unit)" :value="unit" /></el-select><small v-if="isGramSalesUnit(row.unit)" class="text-warning">{{ t('sales.orderEntry.gramNetContentHint') }}</small></template></el-table-column>
           <el-table-column label="包装规格" min-width="240"><template #default="{ row }"><SalesPackagingSelect v-model="row.packagingSpecId" :options="salesPackagingOptions(row.product, row.unit)" @update:model-value="dirty = true" /></template></el-table-column>
           <el-table-column label="含税单价" width="170"><template #default="{ row }"><el-input-number v-model="row.taxIncludedUnitPrice" :min="0.01" :precision="2" @update:model-value="recalculateSalesUnitPrice(row)" />
             <div v-if="row.priceHint" class="price-source" data-testid="price-source">

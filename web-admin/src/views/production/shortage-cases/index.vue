@@ -19,6 +19,7 @@ import { Refresh } from '@element-plus/icons-vue';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
 import { traceStatusLabel } from '@/utils/enumDisplay';
+import { localizedUnit } from '@/utils/localizedUnit';
 import {
   listShortageCases,
   getShortageCase,
@@ -115,7 +116,7 @@ const isManual = computed(() => detail.value?.case.stage === 'MANUAL');
 
 function qty(v: number | null | undefined, unit: string | null) {
   if (v === null || v === undefined) return '—';
-  return `${Number(v).toLocaleString()} ${unit ?? t('production.plans_list.text_3a116815bc9d')}`;
+  return `${Number(v).toLocaleString()} ${unit == null ? t('production.plans_list.text_3a116815bc9d') : localizedUnit(unit, unit)}`;
 }
 function time(v: string | null) {
   return v ? v.replace('T', ' ').slice(0, 16) : '—';

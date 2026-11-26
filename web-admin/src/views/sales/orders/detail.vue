@@ -26,6 +26,7 @@ import { badgeColor, type CsBadgeColor, type ElementTagType } from '@/utils/csBa
 import type { CsTableColumn as TableColumn } from '@/types/csTable';
 import { formatAmount } from '@/utils/tableFormatters';
 import { displayUnit } from '@/utils/unitPricing';
+import { localizedUnit } from '@/utils/localizedUnit';
 import { handleCatchError } from '@/utils/errorToast';
 import { enumLabel } from '@/utils/enumDisplay';
 import { getCustomer, type Customer } from '@/api/customer';
@@ -167,7 +168,7 @@ function customerMaterialProgress(row: CustomerSuppliedMaterialRequirement): str
   const remaining = row.remainingQuantity == null
     ? Math.max(0, expected - received)
     : Number(row.remainingQuantity);
-  const unit = displayUnit(row.unit) || '未配置';
+  const unit = localizedUnit(row.unit) || '未配置';
   return `应收 ${expected}${unit} / 已收 ${received}${unit} / 待收 ${remaining}${unit}`;
 }
 
@@ -225,7 +226,7 @@ type AllocationSummary = {
   /** 成品行单位一致时的显示单位; 混单位时为空串(不标, 避免拿一个单位去标另一种的数)。 */
   unit: string;
   /** 真实批次号与该批次分配数量，供销售/仓储追溯。 */
-  batches: string[];
+  batches: { product: string; batch: string; quantity: number; unit: string }[];
 };
 const allocationSummary = ref<Record<string, AllocationSummary>>({});
 const masterDeliveries = computed(() => deliveries.value.filter((row) => !row.parentDeliveryId && row.recordRole !== 'SHIPMENT'));
@@ -1028,7 +1029,7 @@ async function loadAllocationSummaries() {
     let allocated = 0;
     let goodsLines = 0;
     let materialLines = 0;
-    const batches: string[] = [];
+    const batches: AllocationSummary['batches'] = [];
     const units = new Set<string>();
     for (const item of items) {
       const productTypeId = String(item.productTypeId ?? item.productType?.id ?? '');
@@ -1047,9 +1048,12 @@ async function loadAllocationSummaries() {
         const res = await get<TableRow[]>(`/${factoryId.value}/sales-deliveries/items/${item.id}/batch-allocations`);
         if (res.success && Array.isArray(res.data)) {
           allocated += res.data.reduce((sum, row) => sum + Number(row.allocatedQty || 0), 0);
-          res.data.forEach((row) => batches.push(
-            `${String(item.productName || item.productTypeId || '产品')} · ${String(row.batchNumber || row.finishedGoodsBatchId || '批次未标注')} ${Number(row.allocatedQty || 0)}${displayUnit(String(row.unit || item.unit || ''))}`,
-          ));
+          res.data.forEach((row) => batches.push({
+            product: String(item.productName || item.productTypeId || ''),
+            batch: String(row.batchNumber || row.finishedGoodsBatchId || ''),
+            quantity: Number(row.allocatedQty || 0),
+            unit: String(row.unit || item.unit || ''),
+          }));
         }
       } catch { /* fail closed: leave incomplete */ }
     }
@@ -1414,7 +1418,7 @@ function deliveryRowClass({ row }: { row: TableRow }): string {
 function deliveryQuantitySummary(row: TableRow): string {
   const items = Array.isArray(row.items) ? row.items as TableRow[] : [];
   if (!items.length) return '暂无明细';
-  return items.map((item) => `${item.productName || item.productTypeId || '产品'} ${Number(item.deliveredQuantity || 0)}${displayUnit(String(item.unit || ''))}`).join('、');
+  return items.map((item) => `${item.productName || item.productTypeId || t('sales.orders_list.text_aea82737cc01')} ${Number(item.deliveredQuantity || 0)}${localizedUnit(String(item.unit || ''))}`).join('、');
 }
 
 function deliveryAuditSummary(row: TableRow): string {
@@ -2346,7 +2350,7 @@ async function handleQuickPayFull() {
             v-if="showShortShipmentActions"
             variant="outline"
             @click="handleReshipOutstanding"
-          >补发剩余 {{ shortShipment.outstanding }}{{ displayUnit(shortShipment.unit) }}</UButton>
+          >补发剩余 {{ shortShipment.outstanding }}{{ localizedUnit(shortShipment.unit) }}</UButton>
           <UButton
             v-if="showShortShipmentActions"
             color="error"
@@ -2446,7 +2450,7 @@ async function handleQuickPayFull() {
               />
               <UTable v-else :data="activeReservations" :columns="reservationColumns" :loading="reservationsLoading" class="cs-table">
                 <template #empty>当前没有生效中的客户成品预留</template>
-                <template #reserved-cell="{ row }"><span class="num">{{ row.original.reservedQuantity }} {{ displayUnit(row.original.unit) }}</span></template>
+                <template #reserved-cell="{ row }"><span class="num">{{ row.original.reservedQuantity }} {{ localizedUnit(row.original.unit) }}</span></template>
                 <template #state-cell><UBadge color="success" variant="soft">已预留</UBadge></template>
               </UTable>
             </section>
@@ -2489,6 +2493,7 @@ async function handleQuickPayFull() {
             <!-- T3-13 fix (issue #524): widen 规格 + 产品 columns + scroll-x fallback to prevent 成品详情规格列盖住. -->
             <UTable :data="order.items || []" :columns="itemColumns" class="cs-table" data-testid="sales-order-items">
               <template #empty>暂无产品明细</template>
+              <template #unit-cell="{ row }">{{ localizedUnit(row.original.unit) || '—' }}</template>
               <template #priceSource-cell="{ row }">
                 <span data-testid="price-source">{{ priceSourceLabel(row.original.priceSource) }}</span>
                 <span v-if="row.original.priceRef" class="price-source-ref"> · {{ row.original.priceRef }}</span>
@@ -2670,8 +2675,8 @@ async function handleQuickPayFull() {
                 </UBadge>
                 <span v-else-if="allocationSummary[String(row.original.id)]">
                   已分配 {{ allocationSummary[String(row.original.id)].allocated }}/{{ allocationSummary[String(row.original.id)].planned }}
-                  {{ allocationSummary[String(row.original.id)].unit }}
-                  <div v-for="batch in allocationSummary[String(row.original.id)].batches" :key="batch" class="muted-audit">{{ batch }}</div>
+                  {{ localizedUnit(allocationSummary[String(row.original.id)].unit) }}
+                  <div v-for="(batch, index) in allocationSummary[String(row.original.id)].batches" :key="index" class="muted-audit">{{ batch.product || t('sales.orders_list.text_aea82737cc01') }} · {{ batch.batch || t('sales.orders_detail.unlabeledBatch') }} {{ batch.quantity }}{{ localizedUnit(batch.unit) }}</div>
                   <span v-if="allocationSummary[String(row.original.id)].materialLines" class="muted-audit">
                     (另 {{ allocationSummary[String(row.original.id)].materialLines }} 行物料自动扣减)
                   </span>
@@ -2792,9 +2797,9 @@ async function handleQuickPayFull() {
           <UTable :data="deliveryForm.items" :columns="deliveryItemColumns" class="cs-table">
             <template #qty-cell="{ row }">
               <UInputNumber v-model="row.original.deliveredQuantity" :min="0" :max="row.original.maxDeliverableQuantity" :format-options="QTY3" :increment="false" :decrement="false" size="sm" class="w-32" :step-snapping="false" />
-              <div class="delivery-capacity-hint">剩余可安排 {{ row.original.maxDeliverableQuantity }}{{ displayUnit(row.original.unit) }}</div>
+              <div class="delivery-capacity-hint">剩余可安排 {{ row.original.maxDeliverableQuantity }}{{ localizedUnit(row.original.unit) }}</div>
             </template>
-            <template #unit-cell="{ row }">{{ displayUnit(row.original.unit) }}</template>
+            <template #unit-cell="{ row }">{{ localizedUnit(row.original.unit) }}</template>
             <template #unitPrice-cell="{ row }"><span class="num">{{ formatAmount(row.original.unitPrice) }}</span></template>
             <template #subtotal-cell="{ row }"><span class="num">{{ formatAmount(Number(row.original.deliveredQuantity || 0) * Number(row.original.unitPrice || 0)) }}</span></template>
             <template #tax-cell="{ row }"><span class="num">{{ formatAmount(deliveryMoney([row.original]).tax) }}</span></template>
@@ -2832,8 +2837,8 @@ async function handleQuickPayFull() {
             <template #qty-cell="{ row }">
               <UInputNumber v-model="row.original.quantity" :min="0" :max="row.original.remaining" :format-options="QTY3" :increment="false" :decrement="false" class="w-32" :step-snapping="false" />
             </template>
-            <template #unit-cell="{ row }">{{ displayUnit(row.original.unit) }}</template>
-            <template #remaining-cell="{ row }">{{ row.original.remaining }}{{ displayUnit(row.original.unit) }}</template>
+            <template #unit-cell="{ row }">{{ localizedUnit(row.original.unit) }}</template>
+            <template #remaining-cell="{ row }">{{ row.original.remaining }}{{ localizedUnit(row.original.unit) }}</template>
           </UTable>
         </div>
       </template>
@@ -2863,9 +2868,9 @@ async function handleQuickPayFull() {
           />
           <dl class="desc-grid cols-2">
             <div><dt>订单编号</dt><dd>{{ order.orderNumber }}</dd></div>
-            <div><dt>下单数量</dt><dd>{{ shortShipment.ordered }}{{ displayUnit(shortShipment.unit) }}</dd></div>
-            <div><dt>已实发数量</dt><dd>{{ shortShipment.shipped }}{{ displayUnit(shortShipment.unit) }}</dd></div>
-            <div><dt>结案后不再发货的数量</dt><dd><strong class="danger-text">{{ shortShipment.outstanding }}{{ displayUnit(shortShipment.unit) }}</strong></dd></div>
+            <div><dt>下单数量</dt><dd>{{ shortShipment.ordered }}{{ localizedUnit(shortShipment.unit) }}</dd></div>
+            <div><dt>已实发数量</dt><dd>{{ shortShipment.shipped }}{{ localizedUnit(shortShipment.unit) }}</dd></div>
+            <div><dt>结案后不再发货的数量</dt><dd><strong class="danger-text">{{ shortShipment.outstanding }}{{ localizedUnit(shortShipment.unit) }}</strong></dd></div>
           </dl>
           <UFormField label="结案原因" required>
             <USelectMenu v-model="shortCloseForm.reasonCode" :items="SHORT_CLOSE_REASON_OPTIONS" value-key="value" :search-input="false" placeholder="请选择标准原因" class="w-full" />
@@ -2881,7 +2886,7 @@ async function handleQuickPayFull() {
           </UFormField>
           <UCheckbox
             v-model="shortCloseAcknowledged"
-            :label="`我确认剩余 ${shortShipment.outstanding}${displayUnit(shortShipment.unit)} 不再发货，结案后需重新下单才能补发`"
+            :label="`我确认剩余 ${shortShipment.outstanding}${localizedUnit(shortShipment.unit)} 不再发货，结案后需重新下单才能补发`"
           />
         </div>
       </template>
@@ -3060,10 +3065,10 @@ async function handleQuickPayFull() {
         <div style="display: flex; justify-content: space-between; margin-bottom: 10px;">
           <span style="font-weight: 500;">{{ item.productName }}</span>
           <span>
-            发货数量: <strong>{{ item.deliveredQuantity }}{{ displayUnit(item.unit) }}</strong>
+            发货数量: <strong>{{ item.deliveredQuantity }}{{ localizedUnit(item.unit) }}</strong>
             <span v-if="item.isMaterial" style="margin-left: 16px; color: #67c23a;">物料 · 自动扣减</span>
             <span v-else style="margin-left: 16px;" :style="{ color: Math.abs(sumAllocated(item) - item.deliveredQuantity) < 0.001 ? '#67c23a' : '#f56c6c' }">
-              分配合计: <strong>{{ sumAllocated(item) }}{{ displayUnit(item.unit) }}</strong>
+              分配合计: <strong>{{ sumAllocated(item) }}{{ localizedUnit(item.unit) }}</strong>
             </span>
           </span>
         </div>
@@ -3090,9 +3095,9 @@ async function handleQuickPayFull() {
           </el-table-column>
           <el-table-column :label="t('sales.deliveryAllocation.availableQuantity')" min-width="155" align="right">
             <template #default="{ row }">
-              {{ row.availableQuantity == null ? '-' : `${row.availableQuantity}${displayUnit(row.unit || item.unit)}` }}
+              {{ row.availableQuantity == null ? '-' : `${row.availableQuantity}${localizedUnit(row.unit || item.unit)}` }}
               <div v-if="row.batchNativeUnit && row.batchNativeUnit !== (row.unit || item.unit)" style="font-size: 12px; color: #909399;">
-                (批次入库单位: {{ displayUnit(row.batchNativeUnit) }})
+                (批次入库单位: {{ localizedUnit(row.batchNativeUnit) }})
               </div>
               <div v-if="row.packagingMismatch" style="font-size: 12px; color: #e6a23c;">
                 规格不一致: 批次 {{ row.batchPackagingLabel }}, 本行 {{ row.linePackagingLabel }}
@@ -3102,7 +3107,7 @@ async function handleQuickPayFull() {
           <el-table-column :label="t('sales.deliveryAllocation.allocatedQuantity')" min-width="200" align="center">
             <template #default="{ row }">
               <el-input-number v-model="row.allocatedQty" :min="0" :max="row.allocationLimit" :precision="2" :step="1" size="small" style="width: 120px" />
-              <span style="margin-left: 4px;">{{ displayUnit(row.unit || item.unit) }}</span>
+              <span style="margin-left: 4px;">{{ localizedUnit(row.unit || item.unit) }}</span>
             </template>
           </el-table-column>
         </el-table>

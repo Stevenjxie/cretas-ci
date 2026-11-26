@@ -1,3 +1,5 @@
+import { translateUnitLabel } from '@/i18n/unitLabels';
+
 export type PricingLine = {
   quantity?: number | string | null;
   unit?: string | null;
@@ -306,7 +308,7 @@ export function sameUnit(left: unknown, right: unknown): boolean {
 
 export function formatPriceUnit(value: unknown): string {
   const code = canonicalUnitCode(value);
-  return code ? `元/${displayUnit(code)}` : '计价单位未配置';
+  return code ? `元/${translateUnitLabel(displayUnit(code))}` : '计价单位未配置';
 }
 
 /**
@@ -454,7 +456,7 @@ export async function resolveUnitSwitch(
       ok: false,
       unit: fromUnit,   // fail closed: 绝不留下一个「单位换了、数字没换」的行
       message: answer?.message
-        || `该物料未配置 ${displayUnit(fromUnit)} → ${displayUnit(toUnit)} 的换算关系，不能直接切换单位`,
+        || `该物料未配置 ${translateUnitLabel(displayUnit(fromUnit))} → ${translateUnitLabel(displayUnit(toUnit))} 的换算关系，不能直接切换单位`,
     };
   }
 
