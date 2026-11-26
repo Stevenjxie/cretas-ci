@@ -117,6 +117,9 @@ cat >"$CASE_REPO/scripts/deploy/deploy-backend.sh" <<'EOF'
 #!/usr/bin/env bash
 printf 'JAVA_DEPLOY %s\n' "$*" >>"$MOCK_CALL_LOG"
 printf 'JAVA_REQUIRE_TRUSTED=%s\n' "${CRETAS_REQUIRE_TRUSTED_ARTIFACT:-}" >>"$MOCK_CALL_LOG"
+if [ -n "${MOCK_INSTALLED_JAR:-}" ]; then
+    "$(dirname "$0")/release-jar-manifest.sh" validate --destination "$MOCK_INSTALLED_JAR" || exit 1
+fi
 rc=${MOCK_JAVA_DEPLOY_RC:-0}
 if [ "$rc" -eq 0 ]; then outcome=${MOCK_JAVA_OUTCOME:-deployed}; else outcome=unknown; fi
 printf '{"result":"%s","outcome":"%s","exit_code":%s}\n' "$([ "$rc" -eq 0 ] && echo SUCCESS || echo FAILED)" "$outcome" "$rc" >"$CRETAS_DEPLOY_REPORT_PATH"
@@ -478,9 +481,66 @@ assert_contains "$CASE_OUTPUT" 'Java manifest invalid; using the one permitted b
 assert_log_count 1 'JAVA_BUILD build --tests StartupTest' "$CASE_LOG"
 assert_log_count 2 'JAVA_VALIDATE' "$CASE_LOG"
 
+# Use the real manifest helper with a local build stub. Keep the Java tree and
+# selector identical across the two commits, so both cache checks can otherwise hit.
+setup_repo manifest_commit_reuse
+cp "$ROOT_DIR/scripts/deploy/release-jar-manifest.sh" "$CASE_REPO/scripts/deploy/release-jar-manifest.sh"
+printf 'backend/java/cretas-api/target/\n' >"$CASE_REPO/.gitignore"
+git -C "$CASE_REPO" add scripts/deploy/release-jar-manifest.sh .gitignore
+git -C "$CASE_REPO" commit -qm 'Use real manifest helper'
+commit_change backend/java/cretas-api/Service.java
+old_commit=$(git -C "$CASE_REPO" rev-parse HEAD)
+mkdir -p "$CASE_ROOT/install"
+cat >"$CASE_ROOT/fake-mvn" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'FIXTURE_MAVEN %s\n' "$(git rev-parse HEAD)" >>"$MOCK_CALL_LOG"
+mkdir -p target
+git rev-parse HEAD >target/build-commit.txt
+jar --create --file target/cretas-backend-system-1.0.0.jar -C target build-commit.txt
+EOF
+chmod +x "$CASE_ROOT/fake-mvn"
+cache="$CASE_ROOT/custom-java-cache"
+manifest="$cache/current/release-jar.manifest"
+CRETAS_JAR_CACHE_DIR="$cache" CRETAS_MAVEN_WRAPPER="$CASE_ROOT/fake-mvn" MOCK_CALL_LOG="$CASE_LOG" \
+    "$CASE_REPO/scripts/deploy/release-jar-manifest.sh" build --tests StartupTest >"$CASE_OUTPUT" 2>&1 \
+    || { cat "$CASE_OUTPUT"; fail 'failed to seed a valid old JAR and manifest'; }
+assert_contains "$manifest" "build_commit=$old_commit"
+assert_log_count 1 "FIXTURE_MAVEN $old_commit" "$CASE_LOG"
+git -C "$CASE_REPO" commit --allow-empty -qm 'New HEAD with identical Java tree'
+publish_head
+current_commit=$(git -C "$CASE_REPO" rev-parse HEAD)
+[ "$current_commit" != "$old_commit" ] || fail 'fixture commits must differ'
+[ "$(git -C "$CASE_REPO" rev-parse "$old_commit:backend/java/cretas-api")" = \
+  "$(git -C "$CASE_REPO" rev-parse "$current_commit:backend/java/cretas-api")" ] \
+    || fail 'fixture Java trees must match'
+installed="$CASE_ROOT/install/cretas-backend-system-1.0.0.jar"
+
+run_commit_reuse_release() {
+    CRETAS_JAR_CACHE_DIR="$cache" CRETAS_MAVEN_WRAPPER="$CASE_ROOT/fake-mvn" MOCK_INSTALLED_JAR="$installed" \
+        run_release --phase deploy --base-sha "$BASE_SHA" --tests StartupTest \
+            --confirm-prod YES-PROD --no-prefer-ci-artifact
+}
+run_commit_reuse_release || { cat "$CASE_OUTPUT"; fail 'release did not rebuild the stale manifest'; }
+assert_contains "$manifest" "build_commit=$current_commit"
+assert_log_count 1 "FIXTURE_MAVEN $current_commit" "$CASE_LOG"
+assert_log_count 1 'JAVA_DEPLOY --env prod' "$CASE_LOG"
+[ "$(unzip -p "$installed" build-commit.txt)" = "$current_commit" ] || fail 'deployment consumed the old JAR'
+assert_log_count 1 'RELEASE_FINAL_STATUS=' "$CASE_OUTPUT"
+assert_contains "$CASE_OUTPUT" 'RELEASE_FINAL_STATUS=deployed'
+echo 'ok - stale manifest triggers exactly one rebuild and deployment consumes the new JAR'
+
+: >"$CASE_LOG"
+run_commit_reuse_release || { cat "$CASE_OUTPUT"; fail 'release did not reuse the current manifest'; }
+assert_log_count 0 'FIXTURE_MAVEN' "$CASE_LOG"
+assert_log_count 1 'JAVA_DEPLOY --env prod' "$CASE_LOG"
+assert_contains "$CASE_OUTPUT" 'RELEASE_JAVA_STATUS=build:reused,deploy:success'
+[ "$(unzip -p "$installed" build-commit.txt)" = "$current_commit" ] || fail 'deployment did not reuse the current JAR'
+echo 'ok - matching manifest reuses the current JAR without rebuilding'
+
 # origin/main 在制品校验/回退构建期间前进, 且本次发布的提交【已在】新 main 里:
 # 自动前进到新 main 并重新执行, 而不是硬失败让人重跑。安全性不变 —— 重新执行会
-# 按新 main 的 tree 重新校验 manifest, 绝不会用陈旧制品部署。
+# 按新 main 重新校验 manifest, 绝不会用陈旧制品部署。
 setup_repo fallback_main_drift
 commit_change web-admin/src/app.ts
 publish_head

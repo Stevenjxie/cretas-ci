@@ -115,7 +115,8 @@ if [ -n "$BASIS" ] && [ -f "$BASIS" ]; then
     cp -f "$BASIS" "$PULL_TO" 2>/dev/null || rm -f "$PULL_TO"
 fi
 pull_started=$(date +%s)
-rsync -az --stats --timeout=120 "$HOST:$remote_jar" "$(ssh_local_path "$PULL_TO")" > "$out_log.rsync" 2>&1
+# 同大小且 mtime 落在同一秒时，默认 quick check 可能跳过内容不同的 JAR。
+rsync -az --checksum --stats --timeout=120 "$HOST:$remote_jar" "$(ssh_local_path "$PULL_TO")" > "$out_log.rsync" 2>&1
 pull_rc=$?
 literal=$(sed -nE '/^Literal data: /{s/^Literal data: ([0-9,]+) bytes.*/\1/p;q;}' "$out_log.rsync")
 rm -f "$out_log.rsync"

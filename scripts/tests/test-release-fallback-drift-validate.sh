@@ -84,7 +84,7 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 source "$here/real-jar-manifest.sh"
 if [ "${1:-}" = build ]; then
-    printf 'JAVA_BUILD\n' >>"$MOCK_CALL_LOG"
+    printf 'JAVA_BUILD %s\n' "$(git rev-parse HEAD)" >>"$MOCK_CALL_LOG"
     manifest=$(release_manifest_default_path)
     mkdir -p "$(dirname "$manifest")"
     cp "$MOCK_FIXTURE_JAR" "$(dirname "$manifest")/$RELEASE_JAR_NAME"
@@ -241,15 +241,18 @@ assert_refused() {
     assert_count 0 'WEB_DEPLOY' "$CASE_LOG"
 }
 
-# 真实事故形状: Java 回退构建期间 main 前进 → 自动前进, tree 没变所以不重建。
+# Java 回退构建期间 main 前进。即使 tree 未变，也为新 HEAD 构建一次再部署。
 setup_repo java_drift_recovers
 commit_change backend/java/cretas-api/Service.java
 publish_head
+initial_commit=$(git -C "$CASE_REPO" rev-parse HEAD)
 make_descendant_main
 MOCK_DRIFT_SHA=$DRIFT_SHA run_release \
     || fail 'Java fallback build did not recover from a main that contains the release commits'
 assert_recovered
-assert_count 1 'JAVA_BUILD' "$CASE_LOG"
+assert_count 2 'JAVA_BUILD' "$CASE_LOG"
+assert_count 1 "JAVA_BUILD $initial_commit" "$CASE_LOG"
+assert_count 1 "JAVA_BUILD $DRIFT_SHA" "$CASE_LOG"
 assert_count 1 'JAVA_DEPLOY' "$CASE_LOG"
 
 setup_repo web_drift_recovers
@@ -271,6 +274,9 @@ make_descendant_main
 MOCK_DRIFT_SHA=$DRIFT_SHA run_release \
     || fail 'parallel fallback build did not recover from a main that contains the release commits'
 assert_recovered
+assert_count 2 'JAVA_BUILD' "$CASE_LOG"
+assert_count 1 "JAVA_BUILD $DRIFT_SHA" "$CASE_LOG"
+assert_count 1 'WEB_BUILD' "$CASE_LOG"
 assert_count 1 'JAVA_DEPLOY' "$CASE_LOG"
 assert_count 1 'WEB_DEPLOY' "$CASE_LOG"
 

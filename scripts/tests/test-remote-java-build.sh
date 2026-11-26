@@ -178,5 +178,66 @@ grep -q 'export CRETAS_RELEASE_REMOTE_BUILD_HOST=\$REMOTE_BUILD_HOST' "$ROOT_DIR
     || fail "release-cretas.sh --remote-build is not exported to the Java build"
 pass "release-cretas.sh exports --remote-build"
 
-[ "$checks" = 8 ] || fail "expected 8 checks, ran $checks"
+# Run the real driver and rsync, with a local stand-in for the remote SSH peer.
+PULL_FIXTURE="$TMP_ROOT/pull"
+mkdir -p "$PULL_FIXTURE/bin"
+export PULL_FIXTURE
+REAL_CP=$(command -v cp)
+export REAL_CP
+cat > "$PULL_FIXTURE/bin/ssh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+while [ "${1:-}" = -o ]; do shift 2; done
+[ "$1" = fake-mini ] || exit 99
+shift
+case "$1" in
+    'mkdir -p '*) cat > "$PULL_FIXTURE/worker.sh" ;;
+    '/usr/bin/shasum '*) sha256sum "$PULL_FIXTURE/worker.sh" ;;
+    '/bin/bash '*)
+        sha=$(sha256sum "$PULL_FIXTURE/remote.jar")
+        printf 'REMOTE_BUILD_OK=1\nREMOTE_JAR_PATH=%s/remote.jar\nREMOTE_JAR_SHA256=%s\n' \
+            "$PULL_FIXTURE" "${MOCK_REMOTE_SHA:-${sha%% *}}"
+        ;;
+    rsync) exec "$@" ;;
+    *) exit 99 ;;
+esac
+EOF
+cat > "$PULL_FIXTURE/bin/cp" <<'EOF'
+#!/usr/bin/env bash
+# Pin the seed mtime to the same second as the remote JAR, independently of the wall clock.
+exec "$REAL_CP" -p "$@"
+EOF
+chmod +x "$PULL_FIXTURE/bin/ssh" "$PULL_FIXTURE/bin/cp"
+for kind in basis remote; do
+    printf '%.5s\n' "$kind" > "$PULL_FIXTURE/Main.class"
+    (cd "$PULL_FIXTURE" && jar --create --no-compress --date=2026-11-26T09:00:00Z --file "$kind.jar" Main.class)
+    touch -t 202611260900.00 "$PULL_FIXTURE/$kind.jar"
+done
+[ "$(stat -c '%s:%Y' "$PULL_FIXTURE/basis.jar")" = "$(stat -c '%s:%Y' "$PULL_FIXTURE/remote.jar")" ] \
+    || fail "pull fixture must have matching size and mtime"
+if cmp -s "$PULL_FIXTURE/basis.jar" "$PULL_FIXTURE/remote.jar"; then
+    fail "pull fixture must have different JAR bytes"
+fi
+
+run_pull() {
+    PATH="$PULL_FIXTURE/bin:$PATH" RSYNC_RSH="$PULL_FIXTURE/bin/ssh" \
+        bash "$DRIVER" --host fake-mini --repo-root "$FIXTURE_REPO" \
+        --tests ReleaseDecisionToolTest --includes ReleaseDecisionToolTest.java \
+        --basis "$PULL_FIXTURE/basis.jar" --pull-to "$PULL_FIXTURE/pulled.jar"
+}
+run_pull > "$PULL_FIXTURE/pull.log" 2>&1 \
+    || { cat "$PULL_FIXTURE/pull.log"; fail "driver did not replace the same-size/same-mtime JAR"; }
+cmp -s "$PULL_FIXTURE/remote.jar" "$PULL_FIXTURE/pulled.jar" || fail "driver kept the old JAR"
+grep -Eq '^PULL_SHA256_VERIFIED=[0-9a-f]{64}$' "$PULL_FIXTURE/pull.log" || fail "pull did not verify SHA-256"
+pass "real rsync replaces different JAR bytes with equal size and mtime"
+
+pull_rc=0
+MOCK_REMOTE_SHA=$(printf '%064d' 0) run_pull > "$PULL_FIXTURE/badsha.log" 2>&1 || pull_rc=$?
+[ "$pull_rc" -eq 1 ] || fail "pull with incorrect reported SHA-256 returned $pull_rc"
+grep -Eq '^ERROR: pulled JAR sha256 [0-9a-f]{64} != remote 0{64}$' "$PULL_FIXTURE/badsha.log" \
+    || fail "driver did not report the post-pull SHA-256 mismatch"
+[ ! -e "$PULL_FIXTURE/pulled.jar" ] || fail "driver kept a JAR whose SHA-256 failed verification"
+pass "driver rejects and removes a pulled JAR when SHA-256 differs"
+
+[ "$checks" = 10 ] || fail "expected 10 checks, ran $checks"
 echo "PASS: remote Java build lane ($checks checks)"

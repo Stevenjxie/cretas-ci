@@ -518,6 +518,30 @@ run_ci_fetch_parallel_web() {
     return 1
 }
 
+java_manifest_has_stale_commit() {
+    local manifest="${CRETAS_JAR_CACHE_DIR:-$HOME/.cache/cretas/java-deploy}/current/release-jar.manifest"
+    local build_commit
+    [ -f "$manifest" ] || return 1
+    build_commit=$(manifest_field "$manifest" build_commit)
+    [ "$build_commit" = "$HEAD_SHA" ] && return 1
+    printf 'WARN: Java manifest build_commit=%s differs from HEAD=%s\n' "${build_commit:-missing}" "$HEAD_SHA" >&2
+    return 0
+}
+
+run_java_artifact_build() {
+    local force_build=${CRETAS_RELEASE_FORCE_JAVA_BUILD:-}
+    if java_manifest_has_stale_commit; then
+        # The builder also has a tree-based cache. Bypass it for this invocation
+        # so it replaces the stale manifest and JAR with a build from HEAD.
+        force_build=1
+    fi
+    CRETAS_RELEASE_FORCE_JAVA_BUILD="$force_build" "$@" || return $?
+    if java_manifest_has_stale_commit; then
+        echo "ERROR: Java build left a manifest for a different commit" >&2
+        return 1
+    fi
+}
+
 build_java() {
     if [ "$JAVA_BUILD_COUNT" -ge 1 ]; then
         echo "ERROR: Java release build fallback already consumed; refusing a second Maven lifecycle" >&2
@@ -533,7 +557,7 @@ build_java() {
 
     JAVA_BUILD_COUNT=$((JAVA_BUILD_COUNT + 1))
     if duration_run JAVA_BUILD_SECONDS "$RUN_LOG_DIR/java-build.log" \
-        "$SCRIPT_DIR/release-jar-manifest.sh" build --tests "$TESTS"; then
+        run_java_artifact_build "$SCRIPT_DIR/release-jar-manifest.sh" build --tests "$TESTS"; then
         JAVA_BUILD_STATUS=success
     else
         JAVA_BUILD_STATUS=failed
@@ -628,7 +652,7 @@ run_build_phase() {
             JAVA_BUILD_COUNT=1
             WEB_BUILD_COUNT=1
             if duration_run BUILD_SECONDS "$RUN_LOG_DIR/artifacts-build.log" \
-                "$SCRIPT_DIR/release-cretas-artifacts.sh" --tests "$TESTS"; then
+                run_java_artifact_build "$SCRIPT_DIR/release-cretas-artifacts.sh" --tests "$TESTS"; then
                 JAVA_BUILD_STATUS=success; WEB_BUILD_STATUS=success
                 JAVA_BUILD_SECONDS=$(sed -n 's/^JAVA_BUILD_WALL_SECONDS=//p' "$RUN_LOG_DIR/artifacts-build.log" | tail -1)
                 WEB_BUILD_SECONDS=$(sed -n 's/^WEB_BUILD_WALL_SECONDS=//p' "$RUN_LOG_DIR/artifacts-build.log" | tail -1)
@@ -676,9 +700,8 @@ detect_parallel_risk() {
 #      新 main】, 前进过去会静默丢掉本次发布的内容, 这种情况必须让人来处理。
 #   4. 重试次数有界 (CRETAS_RELEASE_DRIFT_RETRIES, 默认 2), 防止和高频推送方互相追。
 #
-# 安全性与手工重跑等价: 前进后重新执行整个入口, 会重新校验 manifest —— tree 没变
-# 就复用缓存 JAR, 变了就重建。任何情况下都不会用陈旧制品部署, 这正是 main_guard
-# 真正在守的东西。区别只是把「一次失败 + 人工重来」变成「一次数秒的静默抖动」。
+# 前进后重新执行整个入口。Java 本地制品要求 build_commit 匹配新 HEAD，
+# Web 制品继续按 tree 校验和复用。
 recover_from_main_drift() {
     local label=$1 origin_sha=$2 dirty=$3
 
@@ -699,7 +722,7 @@ recover_from_main_drift() {
     echo ""
     echo "⚠️  origin/main 在 $label 期间前进: $HEAD_SHA → $origin_sha"
     echo "   本次发布的提交已确认在新 main 中; 自动前进并重新执行 (第 $((DRIFT_ATTEMPT + 1))/$DRIFT_RETRY_BUDGET 次)"
-    echo "   制品会按新 main 的 tree 重新校验: tree 未变则复用缓存 JAR, 变了则重建"
+    echo "   按新 main 重新校验制品: 本地 Java manifest 核对 build_commit, Web manifest 核对 tree"
     git -C "$PROJECT_ROOT" checkout --detach --quiet "$origin_sha" || {
         echo "ERROR: 无法前进到 $origin_sha" >&2
         return 1
@@ -809,6 +832,9 @@ java_artifact_ready() {
     fi
     # 本地 manifest 优先于 CI 制品: 本地已经构建好的话复用成本是 0, 而 CI 路径还要走一趟
     # 跨境传输。只有本地不可用时才往下走。
+    if java_manifest_has_stale_commit; then
+        return 1
+    fi
     if "$SCRIPT_DIR/release-jar-manifest.sh" validate >"$RUN_LOG_DIR/java-manifest-validate.log" 2>&1; then
         cat "$RUN_LOG_DIR/java-manifest-validate.log"
         [ "$JAVA_BUILD_STATUS" = not-selected ] && JAVA_BUILD_STATUS=reused
@@ -937,7 +963,7 @@ build_both_fallback_parallel() {
     JAVA_BUILD_COUNT=1
     WEB_BUILD_COUNT=1
     if duration_run FALLBACK_PARALLEL_SECONDS "$RUN_LOG_DIR/artifacts-fallback-build.log" \
-        "$SCRIPT_DIR/release-cretas-artifacts.sh" --tests "$TESTS"; then
+        run_java_artifact_build "$SCRIPT_DIR/release-cretas-artifacts.sh" --tests "$TESTS"; then
         JAVA_BUILD_STATUS=success; WEB_BUILD_STATUS=success
         JAVA_BUILD_SECONDS=$(sed -n 's/^JAVA_BUILD_WALL_SECONDS=//p' "$RUN_LOG_DIR/artifacts-fallback-build.log" | tail -1)
         WEB_BUILD_SECONDS=$(sed -n 's/^WEB_BUILD_WALL_SECONDS=//p' "$RUN_LOG_DIR/artifacts-fallback-build.log" | tail -1)
