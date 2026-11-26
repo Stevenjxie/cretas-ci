@@ -4,7 +4,6 @@ import com.cretas.aims.annotation.RequirePermission;
 import com.cretas.aims.config.RequireRole;
 import com.cretas.aims.dto.common.ApiResponse;
 import com.cretas.aims.entity.enums.SalesOrderStatus;
-import com.cretas.aims.event.SalesOrderCancelledEvent;
 import com.cretas.aims.listener.inventory.SalesOrderReservationReleaseListener;
 import com.cretas.aims.service.asyncops.AsyncTaskFailureLedger;
 import com.cretas.aims.service.inventory.SalesService;
@@ -73,7 +72,10 @@ public class AsyncTaskFailureController {
         if (salesService.getSalesOrderById(factoryId, salesOrderId).getStatus() != SalesOrderStatus.CANCELLED) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "只能重试已取消销售订单的预留释放");
         }
-        reservationRelease.onSalesOrderCancelled(new SalesOrderCancelledEvent(this, factoryId, salesOrderId, null));
+        if (!reservationRelease.submitRelease(factoryId, salesOrderId)) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "暂时无法提交预留释放重试，待系统对账或稍后重试");
+        }
         return ApiResponse.successMessage("已提交预留释放重试");
     }
 

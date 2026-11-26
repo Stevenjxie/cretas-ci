@@ -77,6 +77,7 @@ QualityDispositionInventoryPostgresContractTest
 PlanFinishedGoodsLockRepositoryQueryValidationTest
 FinishedGoodsVoidPostgresContractTest
 # slot-pin: postgres-reversal-concurrency，财审共享成品批次、发货、盘点、取消及缺料台账的真 PG 回归。
+# Includes cancellation reservation reconciliation, retry and executor rejection against real PostgreSQL.
 SalesOrderFinanceLinkagePostgresContractTest
 ShipmentPrefillPackagingMismatchTransactionContractTest
 SalesPackagingConversionConfirmationMigrationPostgresContractTest

@@ -33,7 +33,9 @@ import com.cretas.aims.event.SalesOrderFinanceApprovedEvent;
 import com.cretas.aims.event.listener.OrderCostBackfillListener;
 import com.cretas.aims.event.listener.SampleApprovedEventListener;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.listener.inventory.SalesOrderReservationReleaseListener;
+import com.cretas.aims.scheduler.SalesOrderReservationSweepScheduler;
 import com.cretas.aims.service.BatchConsumptionService;
 import com.cretas.aims.service.PermissionService;
 import com.cretas.aims.service.ProductionPlanService;
@@ -52,6 +54,7 @@ import com.cretas.aims.service.finance.ProductionCostConsistency;
 import com.cretas.aims.service.inventory.FgReservationLedgerService;
 import com.cretas.aims.service.inventory.PurchaseService;
 import com.cretas.aims.service.inventory.SalesOrderSuppliedMaterialRequirementService;
+import com.cretas.aims.service.inventory.SalesOrderReservationRelease;
 import com.cretas.aims.service.inventory.SalesService;
 import com.cretas.aims.service.inventory.impl.ApprovedSalesOrderCancellation;
 import com.cretas.aims.service.inventory.impl.SalesServiceImpl;
@@ -106,6 +109,7 @@ import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.task.TaskRejectedException;
 import org.springframework.scheduling.annotation.AsyncConfigurer;
 import org.springframework.scheduling.annotation.EnableAsync;
 import org.springframework.test.annotation.DirtiesContext;
@@ -150,6 +154,8 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -180,6 +186,7 @@ class SalesOrderFinanceLinkagePostgresContractTest {
             ShortageCaseService.class, ShortageAnalysisServiceImpl.class, CancelledPlanScheduleCascade.class,
             FactoryStocktakeServiceImpl.class, FinishedGoodsRecallGuard.class,
             SalesOrderReservationReleaseListener.class, AsyncTaskFailureLedger.class,
+            SalesOrderReservationRelease.class, SalesOrderReservationSweepScheduler.class,
             LedgerRecordingAsyncExceptionHandler.class, FinishedGoodsReservationLock.class,
             SalesDeliveryBatchAllocationServiceImpl.class, ProcurementSuggestionService.class,
             ShortageCaseActionService.class, AsyncTaskFailureController.class,
@@ -187,6 +194,7 @@ class SalesOrderFinanceLinkagePostgresContractTest {
     static class Runtime implements AsyncConfigurer {
         final BlockingQueue<Runnable> submitted = new LinkedBlockingQueue<>();
         final BlockingQueue<Throwable> failures = new LinkedBlockingQueue<>();
+        volatile boolean rejectSubmission;
         @Autowired ObjectProvider<LedgerRecordingAsyncExceptionHandler> failureHandler;
 
         @Bean
@@ -195,8 +203,14 @@ class SalesOrderFinanceLinkagePostgresContractTest {
         }
 
         @Override
+        @Bean(name = "taskExecutor")
         public Executor getAsyncExecutor() {
-            return submitted::add;
+            return task -> {
+                if (rejectSubmission) {
+                    throw new TaskRejectedException("reservation test executor rejected submission");
+                }
+                submitted.add(task);
+            };
         }
 
         @Override
@@ -284,6 +298,8 @@ class SalesOrderFinanceLinkagePostgresContractTest {
     @Autowired ShortageCaseService shortageCases;
     @Autowired ProductSampleService samples;
     @Autowired AsyncTaskFailureController asyncFailures;
+    @Autowired AsyncTaskFailureLedger failureLedger;
+    @Autowired SalesOrderReservationSweepScheduler reservationSweep;
     @Autowired ApplicationEventPublisher events;
     @Autowired PlatformTransactionManager transactions;
     @Autowired EntityManager em;
@@ -361,6 +377,7 @@ class SalesOrderFinanceLinkagePostgresContractTest {
         assertThat(workers.awaitTermination(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue();
         runtime.submitted.clear();
         runtime.failures.clear();
+        runtime.rejectSubmission = false;
         reservationWait("writeTimeout", Duration.ofSeconds(15));
         reservationWait("backgroundTimeout", Duration.ofSeconds(120));
         // Generated DDL has a global plan-number key, while PP-AUTO's sequence starts per factory.
@@ -1040,12 +1057,264 @@ class SalesOrderFinanceLinkagePostgresContractTest {
                 .isInstanceOfSatisfying(ResponseStatusException.class, failure ->
                         assertThat(failure.getStatusCode().value()).isEqualTo(409));
         assertThat(runtime.submitted).isEmpty();
+        whileHolding(() -> reservationLock.beforeMultiBatchWrite(factory), () -> {
+            asyncFailures.retrySalesOrderReservationRelease(factory, id, request);
+            drain();
+            assertThat(failureLedger.list(factory, "OPEN", 10)).singleElement()
+                    .satisfies(row -> assertThat(row.get("occurrence_count")).isEqualTo(2));
+            return null;
+        });
+        String method = SalesOrderReservationReleaseListener.class.getName() + ".onSalesOrderCancelled";
+        failureLedger.record(method, "OTHER-" + factory, id, new IllegalStateException("other factory"), null);
+        failureLedger.record("otherTask", factory, id, new IllegalStateException("other task"), null);
         asyncFailures.retrySalesOrderReservationRelease(factory, id, request);
         asyncFailures.retrySalesOrderReservationRelease(factory, id, request);
         finish(launchPending());
         assertThat(batchReserved(batch)).isZero();
         assertThat(reservedFor(id)).isZero();
-        assertThat(asyncFailureCount()).isEqualTo(1);
+        assertThat(failureLedger.list(factory, "RESOLVED", 10)).singleElement()
+                .satisfies(row -> assertThat(row.get("method_signature")).isEqualTo(method));
+        assertThat(failureLedger.list(factory, "OPEN", 10)).singleElement()
+                .satisfies(row -> assertThat(row.get("method_signature")).isEqualTo("otherTask"));
+        assertThat(failureLedger.list("OTHER-" + factory, "OPEN", 10)).hasSize(1);
+    }
+
+    @Test
+    void reservationSweepRecoversLostCancellationAndThenSkipsReleasedRows() {
+        String batch = batch(InventoryOwnership.COMPANY_OWNED, "10");
+        String id = cancelWithLostRelease(batch);
+        assertThat(reservationStates(id)).containsExactly("ACTIVE");
+        assertThat(available(batch)).isEqualByComparingTo("4");
+        ageCancellation(id, 11);
+
+        reservationSweep.scheduledSweep();
+
+        assertThat(reservationStates(id)).containsExactly("RELEASED");
+        assertThat(batchReserved(batch)).isZero();
+        assertThat(available(batch)).isEqualByComparingTo("10");
+
+        reservationSweep.scheduledSweep();
+
+        verify(ledger, times(1)).releaseAllForOrder(factory, id);
+        assertThat(reservationStates(id)).containsExactly("RELEASED");
+        assertThat(available(batch)).isEqualByComparingTo("10");
+    }
+
+    @Test
+    void reservationSweepWaitsForGracePeriodAndSkipsActiveOrders() {
+        String batch = batch(InventoryOwnership.COMPANY_OWNED, "20");
+        String recent = cancelWithLostRelease(batch);
+        String active = order(SalesOrderStatus.FINANCE_APPROVED, null, stockedProduct);
+        reserveFixture(active, batch, "4");
+        ageCancellation(recent, 9);
+        ageCancellation(active, 11);
+
+        reservationSweep.scheduledSweep();
+
+        assertThat(reservationStates(recent)).containsExactly("ACTIVE");
+        assertThat(reservationStates(active)).containsExactly("ACTIVE");
+        assertThat(available(batch)).isEqualByComparingTo("10");
+        ageCancellation(recent, 11);
+        reservationSweep.scheduledSweep();
+        assertThat(reservationStates(recent)).containsExactly("RELEASED");
+        assertThat(reservationStates(active)).containsExactly("ACTIVE");
+        assertThat(available(batch)).isEqualByComparingTo("16");
+    }
+
+    @Test
+    void reservationSweepUsesOnlyOrdersFromTheFactoryBeingScanned() {
+        String ownBatch = batch(InventoryOwnership.COMPANY_OWNED, "10");
+        String otherBatch = batch(InventoryOwnership.COMPANY_OWNED, "10");
+        String own = cancelWithLostRelease(ownBatch);
+        String other = cancelWithLostRelease(otherBatch);
+        ageCancellation(own, 11);
+        ageCancellation(other, 11);
+        String otherFactory = "OTHER-" + factory;
+        tx().executeWithoutResult(status -> {
+            Factory f = new Factory();
+            f.setId(otherFactory);
+            f.setName(otherFactory);
+            em.persist(f);
+            em.flush();
+            jdbc.update("UPDATE sales_orders SET factory_id = ? WHERE id = ?", otherFactory, other);
+            jdbc.update("UPDATE fg_reservation_ledger SET factory_id = ? WHERE sales_order_id = ?", otherFactory, other);
+            jdbc.update("UPDATE finished_goods_batches SET factory_id = ? WHERE id = ?", otherFactory, otherBatch);
+        });
+
+        reservationSweep.scheduledSweep();
+
+        verify(ledger).releaseAllForOrder(factory, own);
+        verify(ledger).releaseAllForOrder(otherFactory, other);
+        verify(ledger, never()).releaseAllForOrder(factory, other);
+        verify(ledger, never()).releaseAllForOrder(otherFactory, own);
+        assertThat(reservationStates(own)).containsExactly("RELEASED");
+        assertThat(reservationStates(other)).containsExactly("RELEASED");
+        assertThat(available(ownBatch)).isEqualByComparingTo("10");
+        assertThat(available(otherBatch)).isEqualByComparingTo("10");
+    }
+
+    @Test
+    void reservationSweepRetryAndShipmentWaitForTheSameLockAndReleaseOnce() throws Exception {
+        String batch = batch(InventoryOwnership.COMPANY_OWNED, "20");
+        String id = cancelWithLostRelease(batch);
+        ageCancellation(id, 11);
+        String active = order(SalesOrderStatus.FINANCE_APPROVED, null, stockedProduct);
+        reserveFixture(active, batch, "4");
+        String shipment = shipment(batch, "2");
+        var request = new MockHttpServletRequest();
+        request.setAttribute("factoryId", factory);
+
+        var releaseLock = new CountDownLatch(1);
+        var locked = new CountDownLatch(1);
+        var holder = new AtomicInteger();
+        Future<?> held = workers.submit(() -> tx().executeWithoutResult(status -> {
+            reservationLock.beforeMultiBatchWrite(factory);
+            holdTransaction(holder, locked, releaseLock);
+        }));
+        Future<?> sweep;
+        Future<?> shipped;
+        List<Future<?>> retries;
+        try {
+            await(locked);
+            sweep = workers.submit(reservationSweep::scheduledSweep);
+            assertThat(waitForBlockedTransaction(holder.get())).isTrue();
+            asyncFailures.retrySalesOrderReservationRelease(factory, id, request);
+            retries = launchPending();
+            assertThat(retries).hasSize(1);
+            shipped = workers.submit(() -> sales.shipDelivery(factory, shipment, userId));
+            assertThat(waitForAdvisoryWaiters(3)).isTrue();
+            assertThat(batchReserved(batch)).isEqualByComparingTo("10");
+        } finally {
+            releaseLock.countDown();
+            finish(held);
+        }
+        finish(sweep);
+        finish(retries);
+        finish(shipped);
+
+        verify(ledger, times(2)).releaseAllForOrder(factory, id);
+        assertThat(reservationStates(id)).containsExactly("RELEASED");
+        assertThat(reservationStates(active)).containsExactly("ACTIVE");
+        assertThat(batchReserved(batch)).isEqualByComparingTo("4");
+        assertThat(batchQuantity(batch, "shipped_quantity")).isEqualByComparingTo("2");
+        assertThat(available(batch)).isEqualByComparingTo("14");
+        assertThat(failureLedger.list(factory, "OPEN", 10)).isEmpty();
+    }
+
+    @Test
+    void reservationSweepDeduplicatesFailuresAndResolvesThemAfterRecovery() throws Exception {
+        String batch = batch(InventoryOwnership.COMPANY_OWNED, "10");
+        String id = cancelWithLostRelease(batch);
+        ageCancellation(id, 11);
+        reservationWait("backgroundTimeout", Duration.ofMillis(300));
+        whileHolding(() -> reservationLock.beforeMultiBatchWrite(factory), () -> {
+            reservationSweep.scheduledSweep();
+            reservationSweep.scheduledSweep();
+            return null;
+        });
+        assertThat(reservationStates(id)).containsExactly("ACTIVE");
+        assertThat(batchReserved(batch)).isEqualByComparingTo("6");
+        assertThat(failureLedger.list(factory, "OPEN", 10)).singleElement()
+                .satisfies(row -> assertThat(row.get("occurrence_count")).isEqualTo(2));
+
+        reservationSweep.scheduledSweep();
+        assertThat(reservationStates(id)).containsExactly("RELEASED");
+        assertThat(failureLedger.list(factory, "OPEN", 10)).isEmpty();
+        assertThat(failureLedger.list(factory, "RESOLVED", 10)).hasSize(1);
+    }
+
+    @Test
+    void rejectedReservationSubmissionIsRecordedBeforeReturningFromCancellation() {
+        String batch = batch(InventoryOwnership.COMPANY_OWNED, "10");
+        String id = order(SalesOrderStatus.FINANCE_APPROVED, null, stockedProduct);
+        reserveFixture(id, batch, "6");
+        runtime.rejectSubmission = true;
+
+        cancel(id);
+
+        assertThat(runtime.submitted).isEmpty();
+        assertThat(reservationStates(id)).containsExactly("ACTIVE");
+        assertThat(failureLedger.list(factory, "OPEN", 10)).singleElement().satisfies(row -> {
+            assertThat(row.get("business_key")).isEqualTo(id);
+            assertThat(row.get("exception_class")).isEqualTo(TaskRejectedException.class.getName());
+            assertThat(row.get("occurrence_count")).isEqualTo(1);
+        });
+        var request = new MockHttpServletRequest();
+        request.setAttribute("factoryId", factory);
+        assertThatThrownBy(() -> asyncFailures.retrySalesOrderReservationRelease(factory, id, request))
+                .isInstanceOfSatisfying(ResponseStatusException.class, failure ->
+                        assertThat(failure.getStatusCode().value()).isEqualTo(503));
+        assertThat(failureLedger.list(factory, "OPEN", 10)).singleElement()
+                .satisfies(row -> assertThat(row.get("occurrence_count")).isEqualTo(2));
+        ageCancellation(id, 11);
+        reservationSweep.scheduledSweep();
+        assertThat(reservationStates(id)).containsExactly("RELEASED");
+        assertThat(failureLedger.list(factory, "RESOLVED", 10)).hasSize(1);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "zh-CN, 预留量不足, 核对批次分配",
+            "en-US, enough stock reserved, check the batch allocation",
+            "it-IT, è insufficiente, verifica l’allocazione"
+    })
+    void allocatedReservationShortfallReturnsLocalizedConflictAndRollsBack(
+            String locale, String message, String hint) {
+        String batch = batch(InventoryOwnership.COMPANY_OWNED, "10");
+        String id = order(SalesOrderStatus.FINANCE_APPROVED, null, stockedProduct);
+        reserveFixture(id, batch, "2");
+
+        try (var ignored = RequestLocaleContext.bind(locale)) {
+            assertThatThrownBy(() -> tx().executeWithoutResult(status -> {
+                var order = em.find(SalesOrder.class, id);
+                ledger.releaseAllocatedLine(id, order.getItems().getFirst().getId().toString(),
+                        em.find(FinishedGoodsBatch.class, batch), new BigDecimal("3"));
+            })).isInstanceOfSatisfying(BusinessException.class, failure -> {
+                assertThat(failure.getCode()).isEqualTo(409);
+                assertThat(failure.getErrorCode()).isEqualTo("FG_ALLOCATED_RESERVATION_INSUFFICIENT");
+                assertThat(failure.getMessage()).contains(message);
+                assertThat(failure.getActionHint()).contains(hint);
+            });
+        }
+        assertThat(reservationStates(id)).containsExactly("ACTIVE");
+        assertThat(reservedFor(id)).isEqualByComparingTo("2");
+        assertThat(batchReserved(batch)).isEqualByComparingTo("2");
+    }
+
+    private String cancelWithLostRelease(String batch) {
+        String id = order(SalesOrderStatus.FINANCE_APPROVED, null, stockedProduct);
+        reserveFixture(id, batch, "6");
+        cancel(id);
+        assertThat(runtime.submitted).hasSize(1);
+        runtime.submitted.clear();
+        return id;
+    }
+
+    private void ageCancellation(String id, long minutes) {
+        assertThat(jdbc.update("UPDATE sales_orders SET updated_at = ? WHERE factory_id = ? AND id = ?",
+                LocalDateTime.now().minusMinutes(minutes), factory, id)).isEqualTo(1);
+    }
+
+    private List<String> reservationStates(String orderId) {
+        return jdbc.queryForList("SELECT status FROM fg_reservation_ledger WHERE sales_order_id = ?",
+                String.class, orderId);
+    }
+
+    private BigDecimal available(String batch) {
+        return tx().execute(status -> em.find(FinishedGoodsBatch.class, batch).getAvailableQuantity());
+    }
+
+    private boolean waitForAdvisoryWaiters(int count) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS - 2);
+        do {
+            if (jdbc.queryForObject("SELECT count(*) FROM pg_stat_activity "
+                    + "WHERE application_name = ? AND wait_event_type = 'Lock' AND wait_event = 'advisory'",
+                    Integer.class, SCHEMA) == count) {
+                return true;
+            }
+            Thread.sleep(20);
+        } while (System.nanoTime() < deadline);
+        return false;
     }
 
     @ParameterizedTest

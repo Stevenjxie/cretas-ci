@@ -195,6 +195,16 @@ public class AsyncTaskFailureLedger {
                 truncate(resolvedBy, 100), note, id, factoryId, factoryId);
     }
 
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public int resolveOpenForBusiness(String methodSignature, String factoryId, String businessKey,
+                                      String resolvedBy, String note) {
+        return jdbcTemplate.update(
+                "UPDATE async_task_failures SET status = 'RESOLVED', resolved_at = NOW(), "
+                        + "resolved_by = ?, resolve_note = ?, updated_at = NOW() "
+                        + "WHERE factory_id = ? AND method_signature = ? AND business_key = ? AND status = 'OPEN'",
+                truncate(resolvedBy, 100), note, factoryId, methodSignature, businessKey);
+    }
+
     /**
      * dedup_key 的唯一拼法。
      *
