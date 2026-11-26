@@ -11,6 +11,7 @@ const requestMocks = vi.hoisted(() => ({
 vi.mock('../request', () => requestMocks);
 
 import { reviewLabelQcTask } from '../labelQc';
+import type { LabelQcReviewRequest } from '../labelQc';
 
 describe('label QC factory review API', () => {
   beforeEach(() => {
@@ -22,11 +23,17 @@ describe('label QC factory review API', () => {
     const payload = {
       reviewRequestId: 'same-id-on-retry',
       expectedVersion: 4,
+      labelChecks: {
+        answers: {
+          PRODUCT_NAME: 'PASS', INGREDIENTS: 'PASS', SHELF_LIFE: 'NOT_APPLICABLE',
+          PRODUCTION_DATE: 'PASS', BATCH_NUMBER: 'PASS', NET_CONTENT: 'FAIL', STORAGE_CONDITIONS: 'PASS',
+        },
+      },
       photos: [{
         photoId: 'photo-1',
         annotations: [{ label: 'NO_DEFECT' as const }],
       }],
-    };
+    } satisfies LabelQcReviewRequest;
 
     await reviewLabelQcTask('LIUSHANMEN', 'task-1', payload);
 

@@ -2,6 +2,7 @@ package com.cretas.aims.repository.foodsafety;
 
 import com.cretas.aims.entity.foodsafety.HaccpMonitoringRecord;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -20,7 +21,8 @@ import java.util.Optional;
  * 缺口 13 起也是工序报工 CCP 录入 / 偏离挡放行 / 批次 CCP 导出的数据源。
  */
 @Repository
-public interface HaccpMonitoringRecordRepository extends JpaRepository<HaccpMonitoringRecord, Long> {
+public interface HaccpMonitoringRecordRepository extends JpaRepository<HaccpMonitoringRecord, Long>,
+        JpaSpecificationExecutor<HaccpMonitoringRecord> {
 
     /** 查 batch 全部监控记录, 倒序 (最新优先). */
     List<HaccpMonitoringRecord> findByFactoryIdAndBatchNumberOrderByMonitoringTimeDesc(

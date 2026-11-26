@@ -74,6 +74,36 @@ export interface CcpRecordResponse {
 
 const base = (factoryId: string) => `/${factoryId}/ccp`;
 
+export interface CcpHistoryFilter {
+  from?: string;
+  to?: string;
+  workProcessId?: string;
+  checkpointId?: number;
+  batchOrPlan?: string;
+  result?: CcpRecordResult;
+}
+
+export interface CcpHistoryPage {
+  rows: CcpRecordView[];
+  total: number;
+  exportLimit: number;
+}
+
+export const listCcpHistory = (factoryId: string, filter: CcpHistoryFilter, page: number, size: number) =>
+  get<CcpHistoryPage>(`${base(factoryId)}/history`, { params: { ...filter, page, size } });
+
+export async function exportCcpHistory(factoryId: string, filter: CcpHistoryFilter): Promise<Blob> {
+  // Keep the response as text so Axios can parse JSON errors for the shared error interceptor.
+  const response = await request.get<string>(`${base(factoryId)}/history/export`, {
+    params: filter, _keepResponse: true,
+  });
+  if (!String(response.headers['content-type']).startsWith('text/csv') || typeof response.data !== 'string') {
+    throw new Error('Unexpected CCP export response');
+  }
+  const csv = response.data.startsWith('\uFEFF') ? response.data : '\uFEFF' + response.data;
+  return new Blob([csv], { type: 'text/csv;charset=utf-8' });
+}
+
 export const listStepCheckpoints = (factoryId: string, workProcessId: string) =>
   get<CcpStepCheckpoint[]>(`${base(factoryId)}/step-checkpoints`, { params: { workProcessId } });
 

@@ -123,9 +123,32 @@ export interface LabelQcTaskSummary {
   updatedAt: string;
 }
 
+export const LABEL_CHECK_FIELDS = [
+  'PRODUCT_NAME', 'INGREDIENTS', 'SHELF_LIFE', 'PRODUCTION_DATE', 'BATCH_NUMBER',
+  'NET_CONTENT', 'STORAGE_CONDITIONS',
+] as const;
+export const LABEL_CHECK_DECISIONS = ['PASS', 'FAIL', 'NOT_APPLICABLE'] as const;
+export type LabelCheckField = typeof LABEL_CHECK_FIELDS[number];
+export type LabelCheckDecision = typeof LABEL_CHECK_DECISIONS[number];
+export type LabelCheckAnswers = Partial<Record<LabelCheckField, LabelCheckDecision>>;
+
+export interface LabelChecksRequest {
+  answers: LabelCheckAnswers;
+  inboundBatchNumber?: string;
+}
+
+export interface LabelChecksSnapshot {
+  version: number;
+  answers: Record<LabelCheckField, LabelCheckDecision>;
+  result: 'PASS' | 'FAIL';
+  inboundBatchId: string | null;
+  inboundBatchNumber: string | null;
+}
+
 export interface LabelQcTaskDetail {
   task: LabelQcTaskSummary;
   photos: LabelQcPhoto[];
+  labelChecks?: LabelChecksSnapshot | null;
 }
 
 export interface LabelQcPage<T> {
@@ -157,6 +180,7 @@ export interface LabelQcPhotoReview {
 }
 
 export interface LabelQcReviewRequest {
+  labelChecks?: LabelChecksRequest;
   expectedVersion?: number;
   reviewRequestId?: string;
   photos: LabelQcPhotoReview[];
@@ -305,7 +329,7 @@ export function getLabelQcTask(
 export function reviewLabelQcTask(
   factoryId: string,
   taskId: string,
-  payload: LabelQcReviewRequest,
+  payload: LabelQcReviewRequest & { labelChecks: LabelChecksRequest },
 ): Promise<ApiResponse<LabelQcTaskDetail>> {
   return put<LabelQcTaskDetail>(
     `/${factoryId}/label-qc/tasks/${taskId}/review`,

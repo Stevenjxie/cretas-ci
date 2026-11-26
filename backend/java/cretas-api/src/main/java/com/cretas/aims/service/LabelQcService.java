@@ -7,6 +7,9 @@ import com.cretas.aims.entity.Attachment.EntityType;
 import com.cretas.aims.entity.enums.*;
 import com.cretas.aims.event.LabelQcAnalysisRequestedEvent;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.ErrorMessages;
+import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
+import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
 import com.cretas.aims.repository.*;
 import com.cretas.aims.service.attachment.AttachmentService;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -49,6 +52,7 @@ public class LabelQcService {
     private final LabelQcAnnotationRepository annotationRepository;
     private final LabelQcTrayCropRepository trayCropRepository;
     private final ProductTypeRepository productTypeRepository;
+    private final FinishedGoodsBatchRepository finishedGoodsBatchRepository;
     private final AttachmentService attachmentService;
     private final ApplicationEventPublisher eventPublisher;
     private final ObjectMapper objectMapper;
@@ -108,7 +112,7 @@ public class LabelQcService {
                 .finalDefectCount(0)
                 .build();
         taskRepository.save(task);
-        return new TaskDetailResponse(toSummary(task), List.of());
+        return new TaskDetailResponse(toSummary(task), List.of(), null);
     }
 
     @Transactional
@@ -313,7 +317,8 @@ public class LabelQcService {
                                 photo,
                                 annotations.getOrDefault(photo.getId(), List.of()),
                                 photoUrl.apply(photo.getAttachmentId())))
-                        .toList());
+                        .toList(),
+                readJson(task.getLabelChecksSnapshot(), LabelChecksSnapshot.class, "标签七项审核快照读取失败"));
     }
 
     @Transactional
@@ -348,6 +353,7 @@ public class LabelQcService {
             throw invalidState("任务尚未进入人工审核状态");
         }
 
+        LabelChecksSnapshot labelChecks = validateLabelChecks(factoryId, request.labelChecks());
         List<LabelQcPhoto> photos =
                 photoRepository.findByFactoryIdAndTaskIdOrderByOrderIndexAsc(factoryId, taskId);
         Map<String, LabelQcPhoto> photoById = photos.stream()
@@ -450,12 +456,47 @@ public class LabelQcService {
         task.setReviewedBy(reviewerId);
         task.setReviewedAt(LocalDateTime.now());
         task.setReviewRequestId(reviewRequestId);
+        task.setLabelChecksSnapshot(writeJson(labelChecks, "标签七项审核快照保存失败"));
         task.setTrainingStatus(LabelQcTrainingStatus.PENDING);
         task.setTrainingDecidedBy(null);
         task.setTrainingDecidedAt(null);
         task.setTrainingDecisionNotes(null);
         taskRepository.save(task);
         return strictDetail(factoryId, taskId);
+    }
+
+    private LabelChecksSnapshot validateLabelChecks(String factoryId, LabelChecksRequest request) {
+        if (request == null || request.answers() == null || request.answers().size() != LabelCheck.values().length) {
+            throw labelChecksError("labelQc.checks.incomplete", "LABEL_QC_CHECKS_INCOMPLETE");
+        }
+        Map<LabelCheck, LabelCheckDecision> answers = new EnumMap<>(LabelCheck.class);
+        for (LabelCheck check : LabelCheck.values()) {
+            String answer = request.answers().get(check.name());
+            try {
+                if (answer == null) {
+                    throw labelChecksError("labelQc.checks.incomplete", "LABEL_QC_CHECKS_INCOMPLETE");
+                }
+                answers.put(check, LabelCheckDecision.valueOf(answer));
+            } catch (IllegalArgumentException invalidDecision) {
+                throw labelChecksError("labelQc.checks.incomplete", "LABEL_QC_CHECKS_INCOMPLETE");
+            }
+        }
+        if (answers.values().stream().allMatch(answer -> answer == LabelCheckDecision.NOT_APPLICABLE)) {
+            throw labelChecksError("labelQc.checks.notApplicable", "LABEL_QC_CHECKS_ALL_NOT_APPLICABLE");
+        }
+        LabelChecksResult result = answers.containsValue(LabelCheckDecision.FAIL)
+                ? LabelChecksResult.FAIL : LabelChecksResult.PASS;
+        String batchNumber = trimToNull(request.inboundBatchNumber());
+        FinishedGoodsBatch inboundBatch = batchNumber == null ? null :
+                finishedGoodsBatchRepository.findByFactoryIdAndBatchNumber(factoryId, batchNumber)
+                        .orElseThrow(() -> labelChecksError("labelQc.checks.batch", "LABEL_QC_CHECKS_BATCH_INVALID"));
+        return new LabelChecksSnapshot(1, answers, result, inboundBatch == null ? null : inboundBatch.getId(),
+                inboundBatch == null ? null : inboundBatch.getBatchNumber());
+    }
+
+    private static BusinessException labelChecksError(String key, String code) {
+        return new BusinessException(400, ErrorMessages.text(key)).withCode(code)
+                .withHint(ErrorMessages.text(key + ".hint"));
     }
 
     @Transactional
@@ -935,6 +976,11 @@ public class LabelQcService {
             return supplied;
         }
         String legacyFingerprint = taskId + "|" + reviewerId + "|" + request.photos();
+        if (request.labelChecks() != null) {
+            legacyFingerprint += "|" + request.labelChecks().inboundBatchNumber()
+                    + "|" + writeJson(request.labelChecks().answers() == null ? null
+                            : new TreeMap<>(request.labelChecks().answers()), "标签七项审核请求序列化失败");
+        }
         return "legacy-" + UUID.nameUUIDFromBytes(
                 legacyFingerprint.getBytes(StandardCharsets.UTF_8));
     }

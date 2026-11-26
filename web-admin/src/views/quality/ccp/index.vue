@@ -10,7 +10,8 @@
  *
  * 防呆: 纠偏措施必填 (常用措施一点即填, Rule 3); 失败由请求拦截器弹常驻提示 (后端原话 + 下一步)。
  */
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import type { CsTableColumn as TableColumn, CsTabItem as TabsItem } from '@/types/csTable';
@@ -20,24 +21,45 @@ import { useAuthStore } from '@/store/modules/auth';
 import { handleCatchError } from '@/utils/errorToast';
 import {
   exportCcpRecords,
+  exportCcpHistory,
   handleCcpDeviation,
   listCcpRecordsForBatch,
   listOpenDeviations,
+  listCcpHistory,
+  type CcpHistoryFilter,
+  type CcpHistoryPage,
+  type CcpRecordResult,
   type CcpRecordView,
 } from '@/api/ccp';
 
 const authStore = useAuthStore();
+const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const factoryId = computed(() => authStore.factoryId || '');
 
-const activeTab = ref<'open' | 'batch'>('open');
+const activeTab = ref<'open' | 'batch' | 'history'>('open');
 const openLoading = ref(false);
 const openRows = ref<CcpRecordView[]>([]);
 const batchNumber = ref('');
 const batchLoading = ref(false);
 const batchRows = ref<CcpRecordView[] | null>(null);
 const exporting = ref(false);
+const historyDraft = ref({ from: '', to: '', workProcessId: '', checkpointId: '', batchOrPlan: '',
+  result: '' as CcpRecordResult | '' });
+const historyFilter = ref<CcpHistoryFilter>({});
+const history = ref<CcpHistoryPage>();
+const historyLoading = ref(false);
+const historyExporting = ref(false);
+const historyError = ref('');
+const historyPage = ref(1);
+const historySize = 25;
+const checkpointValid = computed(() => {
+  const value = historyDraft.value.checkpointId;
+  return !value || (/^\d+$/.test(value) && Number.isSafeInteger(Number(value)) && Number(value) > 0);
+});
+const historyRangeValid = computed(() => !historyDraft.value.from || !historyDraft.value.to
+  || historyDraft.value.from <= historyDraft.value.to);
 
 const R = { class: { th: 'text-right', td: 'text-right' } };
 const C = { class: { th: 'text-center', td: 'text-center' } };
@@ -63,6 +85,17 @@ const BATCH_COLUMNS: TableColumn<CcpRecordView>[] = [
 const tabItems = computed<TabsItem[]>(() => [
   { label: `未处理偏离 (${openRows.value.length})`, value: 'open', slot: 'open' },
   { label: '按批次查看 / 导出', value: 'batch', slot: 'batch' },
+  { label: t('quality.ccpHistory.tab'), value: 'history', slot: 'history' },
+]);
+const historyColumns = computed<TableColumn<CcpRecordView>[]>(() => [
+  { id: 'time', header: t('quality.ccpHistory.time') },
+  { accessorKey: 'batchNumber', header: t('quality.ccpHistory.batch') },
+  { accessorKey: 'workProcessId', header: t('quality.ccpHistory.process') },
+  { id: 'checkpoint', header: t('quality.ccpHistory.checkpoint') },
+  { id: 'measured', header: t('quality.ccpHistory.measured'), meta: R },
+  { id: 'limit', header: t('quality.ccpHistory.limits') },
+  { id: 'result', header: t('quality.ccpHistory.result') },
+  { accessorKey: 'deviationAction', header: t('quality.ccpHistory.action') },
 ]);
 
 const handleVisible = ref(false);
@@ -135,6 +168,60 @@ async function doExport() {
   }
 }
 
+async function loadHistory(page = 1) {
+  if (!factoryId.value || historyLoading.value) return;
+  historyLoading.value = true;
+  historyError.value = '';
+  try {
+    const response = await listCcpHistory(factoryId.value, historyFilter.value, page - 1, historySize);
+    if (!response.success || !response.data) throw new Error(response.message);
+    history.value = response.data;
+    historyPage.value = page;
+  } catch (error) {
+    history.value = undefined;
+    historyError.value = t('quality.ccpHistory.loadError');
+    handleCatchError(error, historyError.value);
+  } finally {
+    historyLoading.value = false;
+  }
+}
+
+function searchHistory() {
+  if (historyLoading.value || !checkpointValid.value || !historyRangeValid.value) return;
+  const draft = historyDraft.value;
+  historyFilter.value = {
+    from: draft.from || undefined,
+    to: draft.to || undefined,
+    workProcessId: draft.workProcessId.trim() || undefined,
+    checkpointId: draft.checkpointId ? Number(draft.checkpointId) : undefined,
+    batchOrPlan: draft.batchOrPlan.trim() || undefined,
+    result: draft.result || undefined,
+  };
+  void loadHistory();
+}
+
+async function downloadHistory() {
+  if (!history.value || historyExporting.value || history.value.total > history.value.exportLimit) return;
+  historyExporting.value = true;
+  try {
+    const blob = await exportCcpHistory(factoryId.value, historyFilter.value);
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'ccp-history.csv';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  } catch (error) {
+    handleCatchError(error, t('quality.ccpHistory.exportError'));
+  } finally {
+    historyExporting.value = false;
+  }
+}
+
+watch(activeTab, tab => {
+  if (tab === 'history' && !history.value) void loadHistory();
+});
+
 function openHandle(row: CcpRecordView) {
   handling.value = row;
   action.value = '';
@@ -155,6 +242,7 @@ async function submitHandle() {
       handleVisible.value = false;
       await loadOpen();
       if (batchRows.value) await searchBatch();
+      if (history.value) await loadHistory(historyPage.value);
     }
   } catch (e) {
     handleCatchError(e, '处理失败，请重试');
@@ -239,6 +327,64 @@ onMounted(() => {
             </template>
           </UTable>
         </template>
+        <template #history>
+          <form class="toolbar history-toolbar" @submit.prevent="searchHistory">
+            <UFormField :label="t('quality.ccpHistory.from')">
+              <UInput v-model="historyDraft.from" type="datetime-local" />
+            </UFormField>
+            <UFormField :label="t('quality.ccpHistory.to')" :error="!historyRangeValid ? t('quality.ccpHistory.invalidRange') : undefined">
+              <UInput v-model="historyDraft.to" type="datetime-local" />
+            </UFormField>
+            <UFormField :label="t('quality.ccpHistory.process')">
+              <UInput v-model="historyDraft.workProcessId" maxlength="50" />
+            </UFormField>
+            <UFormField :label="t('quality.ccpHistory.checkpointId')" :error="!checkpointValid ? t('quality.ccpHistory.invalidCheckpoint') : undefined">
+              <UInput v-model="historyDraft.checkpointId" inputmode="numeric" />
+            </UFormField>
+            <UFormField :label="t('quality.ccpHistory.batchOrPlan')">
+              <UInput v-model="historyDraft.batchOrPlan" maxlength="191" />
+            </UFormField>
+            <UFormField :label="t('quality.ccpHistory.result')">
+              <select v-model="historyDraft.result" class="history-select">
+                <option value="">{{ t('quality.ccpHistory.all') }}</option>
+                <option v-for="state in Object.keys(RESULT_TAG)" :key="state" :value="state">
+                  {{ t(`quality.ccpHistory.${state}`) }}
+                </option>
+              </select>
+            </UFormField>
+            <UButton type="submit" :loading="historyLoading" :disabled="!checkpointValid || !historyRangeValid">
+              {{ t('quality.ccpHistory.search') }}
+            </UButton>
+            <UButton type="button" color="neutral" variant="outline" :loading="historyExporting"
+              :disabled="historyLoading || !history || history.total > history.exportLimit" @click="downloadHistory">
+              {{ t('quality.ccpHistory.export') }}
+            </UButton>
+          </form>
+          <p v-if="history" class="history-note" :role="history.total > history.exportLimit ? 'status' : undefined">
+            {{ t(history.total > history.exportLimit ? 'quality.ccpHistory.overLimit' : 'quality.ccpHistory.exportLimit',
+              { limit: history.exportLimit.toLocaleString() }) }}
+          </p>
+          <p v-if="historyError" class="history-note" role="alert">{{ historyError }}</p>
+          <UTable v-else :data="history?.rows ?? []" :columns="historyColumns" :loading="historyLoading" class="cs-table">
+            <template #empty>{{ t('quality.ccpHistory.empty') }}</template>
+            <template #time-cell="{ row }">{{ timeText(row.original.monitoringTime) }}</template>
+            <template #checkpoint-cell="{ row }">
+              {{ row.original.checkpointName ?? row.original.checkpointCode ?? '—' }} · {{ row.original.checkpointId }}
+            </template>
+            <template #measured-cell="{ row }">{{ row.original.measuredValue }} {{ row.original.unit }}</template>
+            <template #limit-cell="{ row }">{{ limitText(row.original) }}</template>
+            <template #result-cell="{ row }">
+              <UBadge :color="badgeColor(RESULT_TAG[row.original.result])" variant="soft">
+                {{ t(`quality.ccpHistory.${row.original.result}`) }}
+              </UBadge>
+            </template>
+          </UTable>
+          <div v-if="history" class="toolbar">
+            <span>{{ t('quality.ccpHistory.total', { count: history.total }) }}</span>
+            <UPagination :page="historyPage" :items-per-page="historySize" :total="history.total"
+              :disabled="historyLoading" @update:page="loadHistory" />
+          </div>
+        </template>
       </UTabs>
     </section>
 
@@ -290,6 +436,9 @@ onMounted(() => {
 .head-main { flex: 1; min-width: 0; display: flex; gap: var(--cs-space-3); align-items: center; }
 .head-icon { flex: none; object-fit: contain; }
 .toolbar { display: flex; gap: var(--cs-space-2); align-items: center; padding: var(--cs-space-3) var(--cs-space-5); }
+.history-toolbar { align-items: flex-end; flex-wrap: wrap; }
+.history-select { min-height: 32px; padding-inline: var(--cs-space-2); border: 1px solid var(--cs-border); border-radius: var(--cs-radius-sm); background: var(--cs-surface-subtle); }
+.history-note { margin: 0; padding: 0 var(--cs-space-5) var(--cs-space-3); }
 .bad { color: var(--cs-danger); font-weight: 600; }
 .presets { display: flex; flex-wrap: wrap; gap: var(--cs-space-2); margin-bottom: var(--cs-space-2); }
 .disabled-reason { color: var(--cs-danger); font-size: var(--cs-font-small); margin-right: var(--cs-space-3); }

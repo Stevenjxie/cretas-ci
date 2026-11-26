@@ -74,6 +74,7 @@ const props = defineProps<{
   canReview: boolean;
   submitting: boolean;
   retrying: boolean;
+  shortcutsPaused?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -1002,6 +1003,7 @@ function deleteSelectedByKeyboard(): void {
 }
 
 function onShortcutKey(event: KeyboardEvent): void {
+  if (props.shortcutsPaused) return;
   // 输入框内打字、以及带修饰键的组合，一律不拦截
   if (isTypingTarget(event.target) || event.ctrlKey || event.metaKey || event.altKey) return;
   if (event.key === 'Shift') {
@@ -1845,7 +1847,7 @@ onBeforeUnmount(() => {
         :disabled="!canReview || submitting || hasUnavailablePhoto"
         @click="submitReview()"
       >
-        <Check /> {{ submitting ? t('quality.label_qc_review_workbench.text_18931020ad52') : t('quality.label_qc_review_workbench.text_63c1fa218086') }} <kbd v-if="!submitting">Space / Enter</kbd>
+        <Check /> {{ submitting ? t('quality.label_qc_review_workbench.text_18931020ad52') : t('quality.labelChecks.title') }} <kbd v-if="!submitting">Space / Enter</kbd>
       </button>
     </footer>
   </section>

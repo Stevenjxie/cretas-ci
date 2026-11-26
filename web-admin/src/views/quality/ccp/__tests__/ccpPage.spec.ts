@@ -16,6 +16,7 @@ vi.mock('@/api/request', () => ({
 }));
 import Page from '../index.vue';
 import { nuxtUiStubs } from '@/__tests__/helpers/nuxtUiStubs';
+import { i18n, loadLocaleModule } from '@/i18n';
 
 const ok = (data: unknown) => ({ success: true, data });
 const openRow = {
@@ -26,7 +27,8 @@ const openRow = {
   deviationHandledByName: null, correctiveActionGuide: '继续加热 5 分钟后复测',
 };
 
-beforeEach(() => {
+beforeEach(async () => {
+  await loadLocaleModule('quality');
   vi.clearAllMocks();
   document.body.innerHTML = '';
   state.query = {};
@@ -36,7 +38,7 @@ beforeEach(() => {
 
 describe('CCP 监控记录页', () => {
   it('列出未处理偏离; 纠偏措施为空不能提交; 点规定措施后提交 handle', async () => {
-    const wrapper = mount(Page, { global: { plugins: [ElementPlus], stubs: nuxtUiStubs }, attachTo: document.body });
+    const wrapper = mount(Page, { global: { plugins: [ElementPlus, i18n], stubs: nuxtUiStubs }, attachTo: document.body });
     await flushPromises();
     expect(state.get).toHaveBeenCalledWith('/F-CCP/ccp/deviations/open');
     expect(wrapper.text()).toContain('CLK-W-9');
@@ -56,7 +58,7 @@ describe('CCP 监控记录页', () => {
 
   it('路由带 batchNumber → 切到按批次页签并查询', async () => {
     state.query = { batchNumber: 'CLK-B-1' };
-    const wrapper = mount(Page, { global: { plugins: [ElementPlus], stubs: nuxtUiStubs }, attachTo: document.body });
+    const wrapper = mount(Page, { global: { plugins: [ElementPlus, i18n], stubs: nuxtUiStubs }, attachTo: document.body });
     await flushPromises();
     expect(state.get).toHaveBeenCalledWith('/F-CCP/ccp/records', { params: { batchNumber: 'CLK-B-1' } });
     wrapper.unmount();

@@ -20,6 +20,7 @@ import { labelQcApi } from '../../../services/api/labelQcApi';
 import { useAuthStore } from '../../../store/authStore';
 import type { LabelQcTaskDetail, LabelQcTaskPage, LabelQcTaskSummary } from '../../../types/labelQc';
 import type { User } from '../../../types/auth';
+import '../../../i18n';
 
 const readNavigator = (file: string) => fs.readFileSync(
   path.resolve(__dirname, '../../../navigation', file),
@@ -158,6 +159,37 @@ describe('mobile manager navigator reachability', () => {
       expect(getTask).toHaveBeenCalled();
     } finally {
       screen?.unmount();
+      getTask.mockRestore();
+      useAuthStore.setState({ user: null, isAuthenticated: false });
+    }
+  });
+
+  it.each([false, true])('opens a completed task with its label snapshot present=%s', async (hasSnapshot) => {
+    useAuthStore.setState({ user: managerUser({ quality: 'rw' }), isAuthenticated: true });
+    const detail = submittedDetailWithStatus('REVIEWED');
+    detail.labelChecks = hasSnapshot ? {
+      version: 1,
+      answers: {
+        PRODUCT_NAME: 'PASS', INGREDIENTS: 'PASS', SHELF_LIFE: 'NOT_APPLICABLE',
+        PRODUCTION_DATE: 'PASS', BATCH_NUMBER: 'PASS', NET_CONTENT: 'FAIL', STORAGE_CONDITIONS: 'PASS',
+      },
+      result: 'FAIL',
+      inboundBatchId: 'IN-1',
+      inboundBatchNumber: 'INBOUND-001',
+    } : null;
+    const getTask = jest.spyOn(labelQcApi, 'getTask').mockResolvedValue(detail);
+    const screen = render(<QILabelQcSubmittedScreen managerMode />);
+    try {
+      expect(await screen.findByText('人工审核已完成')).toBeTruthy();
+      if (hasSnapshot) {
+        expect(screen.getByTestId('qi-label-qc-checks-readback')).toBeTruthy();
+        expect(screen.getByText('七项结果')).toBeTruthy();
+        expect(screen.getByText('INBOUND-001')).toBeTruthy();
+      } else {
+        expect(screen.getByText('未做七项复核')).toBeTruthy();
+      }
+    } finally {
+      screen.unmount();
       getTask.mockRestore();
       useAuthStore.setState({ user: null, isAuthenticated: false });
     }

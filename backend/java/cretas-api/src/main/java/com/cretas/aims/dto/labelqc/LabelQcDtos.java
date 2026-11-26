@@ -93,7 +93,26 @@ public final class LabelQcDtos {
     public record ReviewTaskRequest(
             @Min(0) Long expectedVersion,
             @Size(max = 100) String reviewRequestId,
-            @NotEmpty @Size(max = 6) List<@Valid PhotoReviewRequest> photos
+            @NotEmpty @Size(max = 6) List<@Valid PhotoReviewRequest> photos,
+            LabelChecksRequest labelChecks
+    ) {}
+
+    public enum LabelCheck {
+        PRODUCT_NAME, INGREDIENTS, SHELF_LIFE, PRODUCTION_DATE, BATCH_NUMBER, NET_CONTENT, STORAGE_CONDITIONS
+    }
+
+    public enum LabelCheckDecision { PASS, FAIL, NOT_APPLICABLE }
+
+    public record LabelChecksRequest(Map<String, String> answers, String inboundBatchNumber) {}
+
+    public enum LabelChecksResult { PASS, FAIL }
+
+    public record LabelChecksSnapshot(
+            int version,
+            Map<LabelCheck, LabelCheckDecision> answers,
+            LabelChecksResult result,
+            String inboundBatchId,
+            String inboundBatchNumber
     ) {}
 
     public record TrainingDecisionRequest(
@@ -162,7 +181,8 @@ public final class LabelQcDtos {
 
     public record TaskDetailResponse(
             TaskSummaryResponse task,
-            List<PhotoResponse> photos
+            List<PhotoResponse> photos,
+            LabelChecksSnapshot labelChecks
     ) {}
 
     public record StatusCountsResponse(Map<LabelQcTaskStatus, Long> counts) {}

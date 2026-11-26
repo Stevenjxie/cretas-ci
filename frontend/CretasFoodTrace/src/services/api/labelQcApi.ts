@@ -2,6 +2,7 @@ import { apiClient } from './apiClient';
 import { getCurrentFactoryId } from '../../utils/factoryIdHelper';
 import { Platform } from 'react-native';
 import {
+  LabelChecksRequest,
   LabelQcReviewTaskRequest,
   LabelQcTaskDetail,
   LabelQcTaskPage,
@@ -131,7 +132,7 @@ class LabelQcApi {
 
   async reviewTask(
     taskId: string,
-    request: LabelQcReviewTaskRequest,
+    request: LabelQcReviewTaskRequest & { labelChecks: LabelChecksRequest },
     factoryId?: string,
   ): Promise<LabelQcTaskDetail> {
     const response = await apiClient.put<ApiEnvelope<LabelQcTaskDetail>>(

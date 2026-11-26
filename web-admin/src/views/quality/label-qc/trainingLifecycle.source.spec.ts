@@ -165,13 +165,17 @@ const workbench = sourceWithChinese(source('src/views/quality/label-qc/LabelQcRe
     expect(workbench).toContain("'shift-panning': shiftPressed");
   });
 
-  it('submits a fully reviewed batch from space or enter and automatically opens the next waiting batch', () => {
+  it('space or enter on a fully reviewed batch opens the seven label checks, and submitting them opens the next waiting batch', () => {
     expect(workbench).toContain('if (allComplete.value) {');
     expect(workbench).toContain('if (!props.submitting) submitReview(true);');
     expect(workbench).toContain("emit('submit', toReviewRequest(drafts.value), keyboardConfirmed)");
-    expect(workbench).toContain('提交并进入下一批');
-    expect(page).toContain('async function submitReview(payload: LabelQcReviewRequest, keyboardConfirmed = false)');
-    expect(page).toContain('if (!keyboardConfirmed) {');
+    // Photo review no longer submits directly: it hands off to the seven-item label check dialog.
+    expect(workbench).toContain('标签七项复核');
+    // Shortcuts must not keep firing behind the open dialog.
+    expect(workbench).toContain('if (props.shortcutsPaused) return;');
+    expect(page).toContain(':shortcuts-paused="labelChecksVisible"');
+    expect(page).toContain('@submit="openLabelChecks"');
+    expect(page).toContain('!pendingPhotoReview.value || !labelChecksComplete.value || !atLeastOneApplicable.value) return;');
     expect(page).toContain('await openReview(next);');
   });
 

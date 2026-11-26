@@ -13,6 +13,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
@@ -83,6 +84,30 @@ public class CcpMonitoringController {
                 .limit(500)
                 .toList();
         return ApiResponse.success(ccpMonitoringService.toViews(rows));
+    }
+
+    @Operation(summary = "分页查询本厂全部 CCP 历史")
+    @RequirePermission({"production:read", "production:read_write", "quality:read", "quality:read_write"})
+    @GetMapping("/history")
+    public ApiResponse<CcpMonitoringService.HistoryPage> history(
+            @PathVariable String factoryId,
+            @ModelAttribute CcpMonitoringService.HistoryFilter filter,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "25") int size) {
+        return ApiResponse.success(ccpMonitoringService.history(factoryId, filter, page, size));
+    }
+
+    @Operation(summary = "导出本厂 CCP 历史 CSV（同一筛选口径，最多 5000 条，超限拒绝）")
+    @RequirePermission({"production:read", "production:read_write", "quality:read", "quality:read_write"})
+    @GetMapping("/history/export")
+    public ResponseEntity<byte[]> exportHistory(
+            @PathVariable String factoryId,
+            @ModelAttribute CcpMonitoringService.HistoryFilter filter) {
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
+                        .filename("ccp-history.csv").build().toString())
+                .contentType(new MediaType("text", "csv", StandardCharsets.UTF_8))
+                .body(ccpMonitoringService.exportHistoryCsv(factoryId, filter));
     }
 
     @Operation(summary = "导出批次 CCP 记录 (CSV, Excel 可直接打开)")

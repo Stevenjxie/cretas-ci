@@ -1,4 +1,28 @@
 {
+  "labelChecks": {
+    "inboundReadback": "Numero di lotto in ingresso",
+    "title": "Sette controlli dell’etichetta",
+    "PASS": "Conforme",
+    "FAIL": "Non conforme",
+    "NOT_APPLICABLE": "Non applicabile",
+    "PRODUCT_NAME": "Nome del prodotto",
+    "INGREDIENTS": "Elenco ingredienti",
+    "SHELF_LIFE": "Durata di conservazione",
+    "PRODUCTION_DATE": "Data di produzione",
+    "BATCH_NUMBER": "Numero di lotto",
+    "NET_CONTENT": "Contenuto netto",
+    "STORAGE_CONDITIONS": "Condizioni di conservazione",
+    "inbound": "Numero di lotto in ingresso (facoltativo)",
+    "legacy": "Sette controlli dell’etichetta non eseguiti",
+    "incomplete": "Seleziona un esito per ogni voce.",
+    "allNa": "Almeno una voce deve essere applicabile.",
+    "submit": "Invia revisione",
+    "close": "Chiudi",
+    "back": "Torna alle foto",
+    "result": "Esito dei controlli",
+    "view": "Visualizza i controlli",
+    "retry": "Invio non riuscito. Controlla il messaggio e riprova."
+  },
   "home": {
     "title": "Area controllo qualità",
     "welcomeBack": "Bentornati",

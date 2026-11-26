@@ -1,4 +1,28 @@
 {
+  "labelChecks": {
+    "inboundReadback": "Inbound batch number",
+    "title": "Seven label checks",
+    "PASS": "Pass",
+    "FAIL": "Fail",
+    "NOT_APPLICABLE": "Not applicable",
+    "PRODUCT_NAME": "Product name",
+    "INGREDIENTS": "Ingredients list",
+    "SHELF_LIFE": "Shelf life",
+    "PRODUCTION_DATE": "Production date",
+    "BATCH_NUMBER": "Lot number",
+    "NET_CONTENT": "Net contents",
+    "STORAGE_CONDITIONS": "Storage conditions",
+    "inbound": "Inbound batch number (optional)",
+    "legacy": "Seven label checks not performed",
+    "incomplete": "Choose a result for each item.",
+    "allNa": "At least one item must apply.",
+    "submit": "Submit review",
+    "close": "Close",
+    "back": "Back to photos",
+    "result": "Label check result",
+    "view": "View label checks",
+    "retry": "Could not submit. Check the message and try again."
+  },
   "recall": {
     "transferReversed": "Reversed ({{count}}). Verify where the goods are.",
     "transferWarning": "Recall trace is incomplete. {{linked}} internal finished goods transfers are linked and {{possible}} more may be related.",

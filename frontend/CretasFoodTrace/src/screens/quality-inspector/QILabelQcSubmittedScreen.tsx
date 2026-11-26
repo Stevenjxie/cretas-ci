@@ -11,6 +11,7 @@ import { useAuthStore } from '../../store/authStore';
 import { getFactoryId, getUserRole } from '../../types/auth';
 import { LabelQcTaskDetail, LabelQcTaskStatus } from '../../types/labelQc';
 import { QI_COLORS, QualityInspectorStackParamList } from '../../types/qualityInspector';
+import { LabelQcChecksReadback } from './LabelQcChecksReadback';
 
 type NavigationProp = NativeStackNavigationProp<QualityInspectorStackParamList>;
 type RouteProps = RouteProp<QualityInspectorStackParamList, 'QILabelQcSubmitted'>;
@@ -162,6 +163,12 @@ export default function QILabelQcSubmittedScreen({ managerMode = false }: QILabe
         )}
       </View>
 
+      {visibleDetail && (status === 'REVIEWED' || status === 'AUTO_PASSED') && (
+        <View style={styles.checksCard}>
+          <LabelQcChecksReadback snapshot={visibleDetail.labelChecks} />
+        </View>
+      )}
+
       {refreshError && (
         <View style={styles.errorCard}>
           <Text style={styles.errorText}>{refreshError}</Text>
@@ -243,6 +250,7 @@ const styles = StyleSheet.create({
   },
   guardrailText: { flex: 1, marginLeft: 10, fontSize: 13, lineHeight: 20, color: '#365D80' },
   contextCard: { backgroundColor: QI_COLORS.card, borderRadius: 14, padding: 16, marginVertical: 18 },
+  checksCard: { backgroundColor: QI_COLORS.card, borderRadius: 14, padding: 16, marginBottom: 18 },
   contextRow: { flexDirection: 'row', alignItems: 'flex-start', paddingVertical: 8 },
   contextLabel: { width: 78, fontSize: 13, color: QI_COLORS.textSecondary },
   contextValue: { flex: 1, fontSize: 14, fontWeight: '600', color: QI_COLORS.text, textAlign: 'right' },

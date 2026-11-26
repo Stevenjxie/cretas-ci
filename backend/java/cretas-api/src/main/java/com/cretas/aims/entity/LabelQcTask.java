@@ -81,6 +81,9 @@ public class LabelQcTask extends BaseEntity {
     @Column(name = "review_request_id", length = 100)
     private String reviewRequestId;
 
+    @Column(name = "label_checks_snapshot", columnDefinition = "TEXT")
+    private String labelChecksSnapshot;
+
     @Column(name = "archived", nullable = false)
     @Builder.Default
     private Boolean archived = Boolean.FALSE;

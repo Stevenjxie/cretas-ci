@@ -10,13 +10,16 @@ import {
   Image,
   LayoutChangeEvent,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { RouteProp, useNavigation, useRoute } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { useTranslation } from 'react-i18next';
 import {
   Gesture,
   GestureDetector,
@@ -27,15 +30,20 @@ import {
   Button,
   Dialog,
   Portal,
+  TextInput,
   TouchableRipple,
 } from 'react-native-paper';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { labelQcApi } from '../../services/api/labelQcApi';
+import { LabelQcChecksReadback } from './LabelQcChecksReadback';
 import { useAuthStore } from '../../store/authStore';
 import { getUserRole } from '../../types/auth';
 import { hasModulePermission } from '../../utils/permissionHelper';
 import {
+  LABEL_CHECK_DECISIONS,
+  LABEL_CHECK_FIELDS,
+  LabelCheckAnswers,
   LabelQcBoundingBox,
   LabelQcLabel,
   LabelQcObjectType,
@@ -144,10 +152,10 @@ const clamp = (value: number, min: number, max: number): number =>
   Math.min(Math.max(value, min), max);
 
 const getErrorMessage = (error: unknown): string => {
-  const responseMessage = (
-    error as { response?: { data?: { message?: string } } }
-  )?.response?.data?.message;
-  if (responseMessage) return responseMessage;
+  const response = (
+    error as { response?: { data?: { message?: string; actionHint?: string } } }
+  )?.response?.data;
+  if (response?.message) return [response.message, response.actionHint].filter(Boolean).join('\n');
   if (error instanceof Error && error.message) return error.message;
   return '审核保存失败，请检查网络后重试';
 };
@@ -1036,6 +1044,7 @@ export default function QILabelQcReviewScreen({ managerMode = false }: QILabelQc
   const route = useRoute<RouteProps>();
   const navigation = useNavigation<NavigationProp>();
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
   const user = useAuthStore((state) => state.user);
   const factoryId = user?.factoryId
     ?? (user?.userType === 'factory' ? user.factoryUser.factoryId : undefined);
@@ -1055,11 +1064,16 @@ export default function QILabelQcReviewScreen({ managerMode = false }: QILabelQc
   );
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const submitLock = useRef(false);
+  const { t } = useTranslation('quality');
+  const [labelChecksOpen, setLabelChecksOpen] = useState(false);
+  const [labelAnswers, setLabelAnswers] = useState<LabelCheckAnswers>({});
+  const [inboundBatchNumber, setInboundBatchNumber] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [conflictMessage, setConflictMessage] = useState<string | null>(null);
-  const reviewRequestIdRef = useRef(
-    createLabelQcReviewRequestId(route.params.taskId),
-  );
+  const reviewAttempt = useRef<{ signature: string; id: string } | null>(null);
+  const labelChecksComplete = LABEL_CHECK_FIELDS.every((field) => labelAnswers[field]);
+  const atLeastOneApplicable = Object.values(labelAnswers).some((answer) => answer === 'PASS' || answer === 'FAIL');
 
   useEffect(() => {
     actorKeyRef.current = actorKey;
@@ -1073,7 +1087,11 @@ export default function QILabelQcReviewScreen({ managerMode = false }: QILabelQc
     setSelectedObjectKey(null);
     setError(null);
     setConflictMessage(null);
-  }, [actorKey]);
+    setLabelChecksOpen(false);
+    setLabelAnswers({});
+    setInboundBatchNumber('');
+    reviewAttempt.current = null;
+  }, [actorKey, route.params.taskId]);
 
   const load = useCallback(async () => {
     const requestActorKey = actorKey;
@@ -1282,7 +1300,8 @@ export default function QILabelQcReviewScreen({ managerMode = false }: QILabelQc
   const goNext = () => {
     if (!drafts.length) return;
     if (allComplete) {
-      void submitReview();
+      setError(null);
+      setLabelChecksOpen(true);
       return;
     }
     const next = nextIncompletePhotoIndex(drafts, photoIndex);
@@ -1294,7 +1313,8 @@ export default function QILabelQcReviewScreen({ managerMode = false }: QILabelQc
   };
 
   const submitReview = async () => {
-    if (!factoryId || !detail || submitting) return;
+    if (!factoryId || !detail || submitLock.current || !allComplete
+        || !labelChecksComplete || !atLeastOneApplicable) return;
     const currentUser = useAuthStore.getState().user;
     if (actorKeyRef.current !== actorKey || actorKeyForUser(currentUser) !== actorKey) {
       setError('当前账号已变化，请返回队列后重新打开任务。');
@@ -1304,15 +1324,25 @@ export default function QILabelQcReviewScreen({ managerMode = false }: QILabelQc
       setError('当前账号没有质量审核写权限，请联系管理员后重试。');
       return;
     }
+    submitLock.current = true;
     try {
       setSubmitting(true);
       setError(null);
-      const request = buildLabelQcReviewRequest(
-        drafts,
-        detail.task.version,
-        reviewRequestIdRef.current,
-      );
-      const reviewed = await labelQcApi.reviewTask(detail.task.id, request, factoryId);
+      const requestId = reviewAttempt.current?.id ?? createLabelQcReviewRequestId(detail.task.id);
+      const request = {
+        ...buildLabelQcReviewRequest(drafts, detail.task.version, requestId),
+        labelChecks: { answers: labelAnswers, inboundBatchNumber: inboundBatchNumber.trim() || undefined },
+      };
+      const signature = JSON.stringify([request.expectedVersion, request.photos, request.labelChecks]);
+      if (!reviewAttempt.current) {
+        reviewAttempt.current = { signature, id: requestId };
+      } else if (reviewAttempt.current.signature !== signature) {
+        reviewAttempt.current = { signature, id: createLabelQcReviewRequestId(detail.task.id) };
+      }
+      const reviewed = await labelQcApi.reviewTask(detail.task.id, {
+        ...request,
+        reviewRequestId: reviewAttempt.current.id,
+      }, factoryId);
       const afterUser = useAuthStore.getState().user;
       if (
         actorKeyRef.current !== actorKey
@@ -1323,6 +1353,7 @@ export default function QILabelQcReviewScreen({ managerMode = false }: QILabelQc
         return;
       }
       setDetail(reviewed);
+      setLabelChecksOpen(false);
       setDrafts(hydrateLabelQcReviewDrafts(reviewed));
       navigation.replace('QILabelQcSubmitted', {
         taskId: reviewed.task.id,
@@ -1334,11 +1365,13 @@ export default function QILabelQcReviewScreen({ managerMode = false }: QILabelQc
     } catch (submitError) {
       const conflict = getLabelQcReviewConflictMessage(submitError);
       if (conflict) {
+        setLabelChecksOpen(false);
         setConflictMessage(conflict);
       } else {
         setError(getErrorMessage(submitError));
       }
     } finally {
+      submitLock.current = false;
       setSubmitting(false);
     }
   };
@@ -1412,7 +1445,7 @@ export default function QILabelQcReviewScreen({ managerMode = false }: QILabelQc
   };
   const currentComplete = isPhotoReviewComplete(draft);
   const nextLabel = allComplete
-    ? '提交人工审核'
+    ? t('labelChecks.title')
     : currentComplete
       ? '下一张未审核'
       : drafts.length > 1
@@ -1425,6 +1458,77 @@ export default function QILabelQcReviewScreen({ managerMode = false }: QILabelQc
       testID="qi-label-qc-review-screen"
     >
       <Portal>
+        <Dialog
+          visible={labelChecksOpen}
+          dismissable={false}
+          dismissableBackButton={!submitting}
+          onDismiss={() => setLabelChecksOpen(false)}
+          testID="qi-label-qc-label-checks"
+        >
+          <Dialog.Title>{t('labelChecks.title')}</Dialog.Title>
+          <Dialog.ScrollArea style={[styles.labelCheckScrollArea, { maxHeight: windowHeight * 0.6 }]}>
+            <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.labelCheckContent}>
+              <Text style={styles.contextMeta}>{detail.task.skuName} · {detail.task.batchNumber}</Text>
+              {readOnly ? <LabelQcChecksReadback snapshot={detail.labelChecks} /> : (
+                <>
+                  {LABEL_CHECK_FIELDS.map((field) => (
+                    <View key={field} style={styles.labelCheckItem}>
+                      <Text style={styles.labelCheckTitle}>{t(`labelChecks.${field}`)}</Text>
+                      <View style={styles.labelCheckChoices}>
+                        {LABEL_CHECK_DECISIONS.map((decision) => {
+                          const selectedDecision = labelAnswers[field] === decision;
+                          return (
+                            <TouchableRipple
+                              key={decision}
+                              accessibilityRole="radio"
+                              accessibilityLabel={`${t(`labelChecks.${field}`)} · ${t(`labelChecks.${decision}`)}`}
+                              accessibilityState={{ checked: selectedDecision, disabled: submitting }}
+                              disabled={submitting}
+                              onPress={() => setLabelAnswers((previous) => ({ ...previous, [field]: decision }))}
+                              style={[styles.labelCheckChoice, selectedDecision && styles.labelCheckChoiceSelected]}
+                            >
+                              <Text style={selectedDecision ? styles.labelCheckTextSelected : styles.labelCheckText}>
+                                {t(`labelChecks.${decision}`)}
+                              </Text>
+                            </TouchableRipple>
+                          );
+                        })}
+                      </View>
+                    </View>
+                  ))}
+                  <TextInput
+                    label={t('labelChecks.inbound')}
+                    mode="outlined"
+                    value={inboundBatchNumber}
+                    onChangeText={setInboundBatchNumber}
+                    maxLength={100}
+                    editable={!submitting}
+                    autoCorrect={false}
+                  />
+                  {!labelChecksComplete && <Text>{t('labelChecks.incomplete')}</Text>}
+                  {labelChecksComplete && !atLeastOneApplicable && <Text>{t('labelChecks.allNa')}</Text>}
+                  {error && (
+                    <Text accessibilityRole="alert" style={styles.stickyErrorText}>
+                      {error}{'\n'}{t('labelChecks.retry')}
+                    </Text>
+                  )}
+                </>
+              )}
+            </ScrollView>
+          </Dialog.ScrollArea>
+          <Dialog.Actions>
+            <Button contentStyle={styles.labelCheckActionContent}
+              disabled={submitting} onPress={() => setLabelChecksOpen(false)}>
+              {t(readOnly ? 'labelChecks.close' : 'labelChecks.back')}
+            </Button>
+            {!readOnly && (
+              <Button mode="contained" loading={submitting} contentStyle={styles.labelCheckActionContent}
+                disabled={submitting || !labelChecksComplete || !atLeastOneApplicable} onPress={submitReview}>
+                {t('labelChecks.submit')}
+              </Button>
+            )}
+          </Dialog.Actions>
+        </Dialog>
         <Dialog
           visible={Boolean(conflictMessage)}
           dismissable={false}
@@ -1464,6 +1568,12 @@ export default function QILabelQcReviewScreen({ managerMode = false }: QILabelQc
         </View>
       </View>
 
+      {readOnly && (
+        <Button style={styles.labelCheckViewButton} contentStyle={styles.labelCheckActionContent}
+          onPress={() => setLabelChecksOpen(true)}>
+          {t(detail.labelChecks ? 'labelChecks.view' : 'labelChecks.legacy')}
+        </Button>
+      )}
       <View style={styles.thumbnailRow}>
         {detail.photos.map((item, index) => {
           const itemDraft = drafts[index];
@@ -1610,7 +1720,7 @@ export default function QILabelQcReviewScreen({ managerMode = false }: QILabelQc
         />
       </View>
 
-      {error && (
+      {error && !labelChecksOpen && (
         <View style={styles.stickyError}>
           <Ionicons name="alert-circle-outline" size={18} color="#A12D23" />
           <Text style={styles.stickyErrorText}>{error}</Text>
@@ -1674,6 +1784,21 @@ export default function QILabelQcReviewScreen({ managerMode = false }: QILabelQc
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#EFF3F1' },
+  labelCheckScrollArea: { paddingHorizontal: 0 },
+  labelCheckContent: { gap: 12, padding: 16 },
+  labelCheckItem: { gap: 4 },
+  labelCheckTitle: { color: QI_COLORS.text, fontWeight: '600' },
+  labelCheckChoices: { flexDirection: 'row', gap: 8 },
+  labelCheckChoice: {
+    flex: 1, minWidth: 44, minHeight: 44, paddingHorizontal: 4, paddingVertical: 4,
+    alignItems: 'center', justifyContent: 'center', borderRadius: 8,
+    borderWidth: 1, borderColor: QI_COLORS.primary,
+  },
+  labelCheckChoiceSelected: { backgroundColor: QI_COLORS.primary },
+  labelCheckText: { color: QI_COLORS.primary, textAlign: 'center' },
+  labelCheckTextSelected: { color: '#FFFFFF', textAlign: 'center' },
+  labelCheckActionContent: { minHeight: 44 },
+  labelCheckViewButton: { alignSelf: 'flex-start' },
   centerState: {
     flex: 1,
     alignItems: 'center',

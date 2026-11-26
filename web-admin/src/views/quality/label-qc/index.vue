@@ -32,6 +32,9 @@ import {
   retryLabelQcTask,
   restoreLabelQcTask,
   reviewLabelQcTask,
+  LABEL_CHECK_DECISIONS,
+  LABEL_CHECK_FIELDS,
+  type LabelCheckAnswers,
   type LabelQcReviewRequest,
   type LabelQcTaskDetail,
   type LabelQcTaskStatus,
@@ -77,6 +80,16 @@ const submitting = ref(false);
 const pendingReviewAttempt = ref<LabelQcReviewAttempt | null>(null);
 const retryingTaskId = ref<string | null>(null);
 const reviewDirty = ref(false);
+const labelAnswers = ref<LabelCheckAnswers>({});
+const inboundBatchNumber = ref('');
+const labelChecksVisible = ref(false);
+const pendingPhotoReview = ref<LabelQcReviewRequest | null>(null);
+const savedLabelChecks = computed(() => detail.value?.labelChecks);
+const labelChecksComplete = computed(() => LABEL_CHECK_FIELDS.every(field => labelAnswers.value[field]));
+const atLeastOneApplicable = computed(() => Object.values(labelAnswers.value)
+  .some(answer => answer === 'PASS' || answer === 'FAIL'));
+const hasReviewChanges = computed(() => reviewDirty.value
+  || Object.keys(labelAnswers.value).length > 0 || !!inboundBatchNumber.value.trim());
 const allowDrawerClose = ref(false);
 const queueMode = ref<'REVIEW' | 'MANAGE' | 'ARCHIVED'>('REVIEW');
 const actionTaskId = ref<string | null>(null);
@@ -179,6 +192,10 @@ async function openReview(row: LabelQcTaskSummary) {
   if (!factoryId.value) return;
   if (pendingReviewAttempt.value?.taskId !== row.id) pendingReviewAttempt.value = null;
   reviewDirty.value = false;
+  labelAnswers.value = {};
+  inboundBatchNumber.value = '';
+  labelChecksVisible.value = false;
+  pendingPhotoReview.value = null;
   allowDrawerClose.value = false;
   drawerVisible.value = true;
   detailLoading.value = true;
@@ -191,26 +208,21 @@ async function openReview(row: LabelQcTaskSummary) {
   }
 }
 
-async function submitReview(payload: LabelQcReviewRequest, keyboardConfirmed = false) {
-  if (!factoryId.value || !detail.value || submitting.value) return;
-  if (!keyboardConfirmed) {
-    try {
-      await ElMessageBox.confirm(
-        t('quality.label_qc_index.text_074b66f5cde6', { value1: String(payload.photos.length) }),
-        t('quality.label_qc_index.message_5b5d9b438757'),
-        {
-          type: 'warning',
-          confirmButtonText: t('quality.label_qc_index.confirmbuttontext_9ebe36f8cf23'),
-          cancelButtonText: t('quality.label_qc_index.cancelbuttontext_9d4a1e91691b'),
-        },
-      );
-    } catch {
-      return;
-    }
-  }
-  if (!factoryId.value || !detail.value || submitting.value) return;
+function openLabelChecks(payload: LabelQcReviewRequest) {
+  if (!canReview.value || submitting.value || labelChecksVisible.value) return;
+  pendingPhotoReview.value = payload;
+  labelChecksVisible.value = true;
+}
+
+async function submitReview() {
+  if (!factoryId.value || !detail.value || !canReview.value || submitting.value
+      || !pendingPhotoReview.value || !labelChecksComplete.value || !atLeastOneApplicable.value) return;
 
   const taskId = detail.value.task.id;
+  const payload = {
+    ...pendingPhotoReview.value,
+    labelChecks: { answers: labelAnswers.value, inboundBatchNumber: inboundBatchNumber.value.trim() || undefined },
+  };
   const attempt = prepareLabelQcReviewAttempt(
     pendingReviewAttempt.value,
     taskId,
@@ -234,6 +246,10 @@ async function submitReview(payload: LabelQcReviewRequest, keyboardConfirmed = f
       return;
     }
     detail.value = response.data;
+    labelChecksVisible.value = false;
+    pendingPhotoReview.value = null;
+    labelAnswers.value = {};
+    inboundBatchNumber.value = '';
     reviewDirty.value = false;
     allowDrawerClose.value = true;
     pendingReviewAttempt.value = null;
@@ -444,7 +460,7 @@ async function retryAnalysis(row: LabelQcTaskSummary): Promise<boolean> {
 
 async function retryCurrentTask() {
   if (!detail.value) return;
-  if (reviewDirty.value) {
+  if (hasReviewChanges.value) {
     try {
       await ElMessageBox.confirm(
         t('quality.label_qc_index.message_1f9c2efaf0d2'),
@@ -477,7 +493,7 @@ async function handleReviewBeforeClose(done: () => void): Promise<void> {
     done();
     return;
   }
-  if (!reviewDirty.value) {
+  if (!hasReviewChanges.value) {
     done();
     return;
   }
@@ -827,7 +843,10 @@ onMounted(load);
             <span>{{ t('quality.label_qc_index.text_a26313397d81') }}</span>
           </div>
           <div class="drawer-statuses">
-            <div v-if="reviewDirty" class="draft-status">{{ t('quality.label_qc_index.text_aa38cbb293e4') }}</div>
+            <div v-if="hasReviewChanges" class="draft-status">{{ t('quality.label_qc_index.text_aa38cbb293e4') }}</div>
+            <el-button v-if="detail && !canReview" size="small" @click="labelChecksVisible = true">
+              {{ savedLabelChecks ? t('quality.labelChecks.view') : t('quality.labelChecks.legacy') }}
+            </el-button>
             <div class="review-rule">{{ t('quality.label_qc_index.text_896f13d464a1') }}</div>
           </div>
         </div>
@@ -841,16 +860,73 @@ onMounted(load);
           :can-review="canReview"
           :submitting="submitting"
           :retrying="retryingTaskId === detail.task.id"
-          @submit="submitReview"
+          :shortcuts-paused="labelChecksVisible"
+          @submit="openLabelChecks"
           @retry="retryCurrentTask"
           @dirty-change="updateReviewDirty"
         />
       </div>
+      <UModal
+        v-model:open="labelChecksVisible"
+        :title="t('quality.labelChecks.title')"
+        :dismissible="false" :close="false"
+        :ui="{ content: 'max-w-[580px]', footer: 'justify-end' }"
+      >
+        <template #body>
+          <template v-if="detail">
+            <p class="label-check-context">{{ detail.task.skuName }} · {{ detail.task.batchNumber }}</p>
+            <template v-if="canReview && pendingPhotoReview">
+              <fieldset v-for="field in LABEL_CHECK_FIELDS" :key="field" class="label-check-row">
+                <legend>{{ t(`quality.labelChecks.${field}`) }}</legend>
+                <el-radio-group v-model="labelAnswers[field]" :disabled="submitting">
+                  <el-radio-button v-for="decision in LABEL_CHECK_DECISIONS" :key="decision" :value="decision">
+                    {{ t(`quality.labelChecks.${decision}`) }}
+                  </el-radio-button>
+                </el-radio-group>
+              </fieldset>
+              <label class="label-check-inbound">
+                {{ t('quality.labelChecks.inbound') }}
+                <el-input v-model="inboundBatchNumber" :maxlength="100" :disabled="submitting" />
+              </label>
+              <p v-if="!labelChecksComplete" role="status">{{ t('quality.labelChecks.incomplete') }}</p>
+              <p v-else-if="!atLeastOneApplicable" role="status">{{ t('quality.labelChecks.allNa') }}</p>
+            </template>
+            <template v-else-if="savedLabelChecks">
+              <p><strong>{{ t('quality.labelChecks.result') }}</strong> · {{ t(`quality.labelChecks.${savedLabelChecks.result}`) }}</p>
+              <dl class="label-check-readback">
+                <template v-for="field in LABEL_CHECK_FIELDS" :key="field">
+                  <dt>{{ t(`quality.labelChecks.${field}`) }}</dt>
+                  <dd>{{ t(`quality.labelChecks.${savedLabelChecks.answers[field]}`) }}</dd>
+                </template>
+                <template v-if="savedLabelChecks.inboundBatchNumber">
+                  <dt>{{ t('quality.labelChecks.inbound') }}</dt>
+                  <dd>{{ savedLabelChecks.inboundBatchNumber }}</dd>
+                </template>
+              </dl>
+            </template>
+            <p v-else>{{ t('quality.labelChecks.legacy') }}</p>
+          </template>
+        </template>
+        <template #footer>
+          <UButton color="neutral" variant="outline" :disabled="submitting" @click="labelChecksVisible = false">
+            {{ t(canReview ? 'quality.labelChecks.back' : 'quality.labelChecks.close') }}
+          </UButton>
+          <UButton v-if="canReview && pendingPhotoReview" :loading="submitting"
+            :disabled="!labelChecksComplete || !atLeastOneApplicable" @click="submitReview">
+            {{ t('quality.labelChecks.submit') }}
+          </UButton>
+        </template>
+      </UModal>
     </CompatDrawer>
   </div>
 </template>
 
 <style scoped>
+.label-check-context { font-weight: 600; margin: 0 0 12px; }
+.label-check-row { border: 0; padding: 0; margin: 0 0 12px; display: flex; flex-wrap: wrap; }
+.label-check-row legend { margin-bottom: 4px; }
+.label-check-inbound { display: grid; gap: 4px; margin-top: 16px; }
+.label-check-readback { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .label-qc-page {
   min-height: 100%;
   padding: 24px;

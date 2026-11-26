@@ -5,6 +5,7 @@ import com.cretas.aims.entity.foodsafety.HaccpCheckpoint;
 import com.cretas.aims.entity.foodsafety.HaccpMonitoringRecord;
 import com.cretas.aims.entity.inventory.FinishedGoodsBatch;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.repository.ProductionBatchRepository;
 import com.cretas.aims.repository.foodsafety.HaccpCheckpointRepository;
 import com.cretas.aims.repository.foodsafety.HaccpMonitoringRecordRepository;
@@ -12,6 +13,11 @@ import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
 import com.cretas.aims.service.quality.release.QcDeviationHold;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import jakarta.persistence.criteria.Predicate;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -56,6 +62,8 @@ public class CcpMonitoringService {
 
     /** 同人同批同点同值在这个窗口内再提交一次 = 重试, 不重复记 (防呆 Rule 4)。 */
     private static final long DUPLICATE_WINDOW_SECONDS = 120;
+    public static final int HISTORY_EXPORT_LIMIT = 5_000;
+    private static final Sort HISTORY_ORDER = Sort.by(Sort.Direction.DESC, "monitoringTime", "id");
 
     private final HaccpCheckpointRepository checkpointRepo;
     private final HaccpMonitoringRecordRepository recordRepo;
@@ -411,14 +419,84 @@ public class CcpMonitoringService {
     /** 按批次导出 CSV (UTF-8 BOM, Excel 直接打开不乱码)。 */
     @Transactional(readOnly = true)
     public byte[] exportBatchCsv(String factoryId, String batchNumber) {
-        List<HaccpMonitoringRecord> rows = listForBatch(factoryId, batchNumber);
+        return renderCsv(listForBatch(factoryId, batchNumber), false);
+    }
+
+    public enum HistoryResult { OK, DEVIATION_OPEN, DEVIATION_HANDLED }
+
+    public record HistoryFilter(
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime from,
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime to,
+            String workProcessId, Long checkpointId, String batchOrPlan, HistoryResult result) {
+    }
+
+    public record HistoryPage(List<RecordView> rows, long total, int exportLimit) {
+    }
+
+    @Transactional(readOnly = true)
+    public HistoryPage history(String factoryId, HistoryFilter filter, int page, int size) {
+        if (page < 0 || size < 1 || size > 100) {
+            throw historyError("ccp.history.pagination", "CCP_HISTORY_INVALID");
+        }
+        var rows = recordRepo.findAll(historyScope(factoryId, filter), PageRequest.of(page, size, HISTORY_ORDER));
+        return new HistoryPage(toViews(rows.getContent()), rows.getTotalElements(), HISTORY_EXPORT_LIMIT);
+    }
+
+    @Transactional(readOnly = true)
+    public byte[] exportHistoryCsv(String factoryId, HistoryFilter filter) {
+        var rows = recordRepo.findAll(historyScope(factoryId, filter),
+                PageRequest.of(0, HISTORY_EXPORT_LIMIT + 1, HISTORY_ORDER));
+        if (rows.getContent().size() > HISTORY_EXPORT_LIMIT) {
+            throw historyError("ccp.history.exportLimit", "CCP_HISTORY_EXPORT_LIMIT");
+        }
+        return renderCsv(rows.getContent(), true);
+    }
+
+    private Specification<HaccpMonitoringRecord> historyScope(String factoryId, HistoryFilter filter) {
+        if (filter.from() != null && filter.to() != null && filter.from().isAfter(filter.to())) {
+            throw historyError("ccp.history.timeRange", "CCP_HISTORY_INVALID");
+        }
+        String process = trimToNull(filter.workProcessId());
+        String batchOrPlan = trimToNull(filter.batchOrPlan());
+        return (row, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+            predicates.add(cb.equal(row.get("factoryId"), factoryId));
+            if (filter.from() != null) predicates.add(cb.greaterThanOrEqualTo(row.get("monitoringTime"), filter.from()));
+            if (filter.to() != null) predicates.add(cb.lessThanOrEqualTo(row.get("monitoringTime"), filter.to()));
+            if (process != null) predicates.add(cb.equal(row.get("workProcessId"), process));
+            if (filter.checkpointId() != null) predicates.add(cb.equal(row.get("checkpointId"), filter.checkpointId()));
+            if (batchOrPlan != null) {
+                predicates.add(cb.or(cb.equal(row.get("batchNumber"), batchOrPlan),
+                        cb.equal(row.get("productionPlanId"), batchOrPlan)));
+            }
+            if (filter.result() != null) {
+                switch (filter.result()) {
+                    case OK -> predicates.add(cb.isFalse(row.get("isDeviation")));
+                    case DEVIATION_OPEN -> predicates.add(cb.and(cb.isTrue(row.get("isDeviation")),
+                            cb.isNull(row.get("deviationHandledAt"))));
+                    case DEVIATION_HANDLED -> predicates.add(cb.and(cb.isTrue(row.get("isDeviation")),
+                            cb.isNotNull(row.get("deviationHandledAt"))));
+                }
+            }
+            return cb.and(predicates.toArray(Predicate[]::new));
+        };
+    }
+
+    private static BusinessException historyError(String key, String code) {
+        return new BusinessException(400, ErrorMessages.text(key)).withCode(code)
+                .withHint(ErrorMessages.text(key + ".hint"));
+    }
+
+    private byte[] renderCsv(List<HaccpMonitoringRecord> rows, boolean includeHistoryContext) {
         Set<Long> cpIds = new HashSet<>();
         rows.forEach(r -> cpIds.add(r.getCheckpointId()));
         Map<Long, HaccpCheckpoint> cps = checkpointRepo.findAllById(cpIds).stream()
                 .collect(Collectors.toMap(HaccpCheckpoint::getId, Function.identity(), (a, b) -> a));
         DateTimeFormatter fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
         StringBuilder sb = new StringBuilder("﻿");
-        sb.append("监控时间,批次号,工序序,CCP编码,CCP名称,实测值,下限,上限,单位,结果,录入人,来源,纠偏措施,处理人,处理时间,备注\n");
+        sb.append("监控时间,批次号,工序序,CCP编码,CCP名称,实测值,下限,上限,单位,结果,录入人,来源,纠偏措施,处理人,处理时间,备注");
+        if (includeHistoryContext) sb.append(",工序 ID,生产计划 ID");
+        sb.append('\n');
         for (HaccpMonitoringRecord r : rows) {
             HaccpCheckpoint cp = cps.get(r.getCheckpointId());
             BigDecimal min = r.getCriticalLimitMinSnapshot() != null ? r.getCriticalLimitMinSnapshot()
@@ -446,7 +524,11 @@ public class CcpMonitoringService {
                     .append(',')
                     .append(csv(r.getDeviationHandledAt() == null ? "" : r.getDeviationHandledAt().format(fmt)))
                     .append(',')
-                    .append(csv(r.getNotes())).append('\n');
+                    .append(csv(r.getNotes()));
+            if (includeHistoryContext) {
+                sb.append(',').append(csv(r.getWorkProcessId())).append(',').append(csv(r.getProductionPlanId()));
+            }
+            sb.append('\n');
         }
         return sb.toString().getBytes(StandardCharsets.UTF_8);
     }

@@ -45,4 +45,16 @@ describe('label QC retry-safe batch submission', () => {
     expect(prepareLabelQcReviewAttempt(first, 'task-1', 4, reviewPayload(), () => 'version-4-id').requestId)
       .toBe('version-4-id');
   });
+
+  it('separates changed label answers from a retry of the same photographs', () => {
+    const payload: LabelQcReviewRequest = {
+      ...reviewPayload(),
+      labelChecks: { answers: { NET_CONTENT: 'PASS' } },
+    };
+    const first = prepareLabelQcReviewAttempt(null, 'task-1', 3, payload, () => 'with-pass');
+    const changed = prepareLabelQcReviewAttempt(first, 'task-1', 3, {
+      ...payload, labelChecks: { answers: { NET_CONTENT: 'FAIL' } },
+    }, () => 'with-fail');
+    expect(changed.requestId).toBe('with-fail');
+  });
 });

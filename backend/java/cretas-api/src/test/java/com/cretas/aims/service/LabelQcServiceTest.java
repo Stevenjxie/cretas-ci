@@ -4,6 +4,8 @@ import com.cretas.aims.dto.labelqc.LabelQcDtos.AnnotationReviewRequest;
 import com.cretas.aims.dto.labelqc.LabelQcDtos.AddPhotoRequest;
 import com.cretas.aims.dto.labelqc.LabelQcDtos.BoundingBox;
 import com.cretas.aims.dto.labelqc.LabelQcDtos.CreateTaskRequest;
+import com.cretas.aims.dto.labelqc.LabelQcDtos.LabelCheck;
+import com.cretas.aims.dto.labelqc.LabelQcDtos.LabelChecksRequest;
 import com.cretas.aims.dto.labelqc.LabelQcDtos.PhotoReviewRequest;
 import com.cretas.aims.dto.labelqc.LabelQcDtos.LabelObjectReview;
 import com.cretas.aims.dto.labelqc.LabelQcDtos.ObjectReviewPayload;
@@ -32,6 +34,7 @@ import com.cretas.aims.repository.LabelQcPhotoRepository;
 import com.cretas.aims.repository.LabelQcTaskRepository;
 import com.cretas.aims.repository.LabelQcTrayCropRepository;
 import com.cretas.aims.repository.ProductTypeRepository;
+import com.cretas.aims.repository.inventory.FinishedGoodsBatchRepository;
 import com.cretas.aims.service.attachment.AttachmentService;
 import com.cretas.aims.event.LabelQcAnalysisRequestedEvent;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -47,6 +50,8 @@ import org.springframework.data.domain.Pageable;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
+import java.util.LinkedHashMap;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -66,6 +71,7 @@ class LabelQcServiceTest {
     @Mock private LabelQcAnnotationRepository annotationRepository;
     @Mock private LabelQcTrayCropRepository trayCropRepository;
     @Mock private ProductTypeRepository productTypeRepository;
+    @Mock private FinishedGoodsBatchRepository finishedGoodsBatchRepository;
     @Mock private AttachmentService attachmentService;
     @Mock private ApplicationEventPublisher eventPublisher;
 
@@ -82,6 +88,7 @@ class LabelQcServiceTest {
                 annotationRepository,
                 trayCropRepository,
                 productTypeRepository,
+                finishedGoodsBatchRepository,
                 attachmentService,
                 eventPublisher,
                 new ObjectMapper());
@@ -150,6 +157,14 @@ class LabelQcServiceTest {
         lenient().when(trayCropRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
     }
 
+    private static ReviewTaskRequest reviewRequest(Long version, String requestId, List<PhotoReviewRequest> photos) {
+        Map<String, String> answers = new LinkedHashMap<>();
+        for (LabelCheck check : LabelCheck.values()) {
+            answers.put(check.name(), "PASS");
+        }
+        return new ReviewTaskRequest(version, requestId, photos, new LabelChecksRequest(answers, null));
+    }
+
     @Test
     void detailKeepsAnnotationsAndOtherPhotosWhenOneHistoricalAttachmentCannotBeSigned() {
         LabelQcPhoto available = LabelQcPhoto.builder().id("photo-2").factoryId(FACTORY_ID)
@@ -207,7 +222,7 @@ class LabelQcServiceTest {
         when(attachmentService.generateDownloadUrl(FACTORY_ID, "attachment-1"))
                 .thenThrow(new BusinessException(410, "Historical attachment unavailable")
                         .withCode("OSS_HISTORICAL_UNAVAILABLE"));
-        var request = new ReviewTaskRequest(0L, "review-history", List.of(
+        var request = reviewRequest(0L, "review-history", List.of(
                 new PhotoReviewRequest(PHOTO_ID, List.of(
                         new AnnotationReviewRequest(aiCandidate.getId(), LabelQcLabel.NO_DEFECT, null, null)))));
 
@@ -416,7 +431,7 @@ class LabelQcServiceTest {
     void reviewPreservesAiOriginAndPersistsHumanTruth() {
         BoundingBox originalBox = new BoundingBox(0.1, 0.6, 0.4, 0.9);
         BoundingBox missedBox = new BoundingBox(0.55, 0.7, 0.9, 0.98);
-        ReviewTaskRequest request = new ReviewTaskRequest(0L, "review-device-a", List.of(
+        ReviewTaskRequest request = reviewRequest(0L, "review-device-a", List.of(
                 new PhotoReviewRequest(PHOTO_ID, List.of(
                         new AnnotationReviewRequest(
                                 aiCandidate.getId(),
@@ -483,7 +498,7 @@ class LabelQcServiceTest {
                                         false)),
                         List.of())),
                 List.of());
-        ReviewTaskRequest request = new ReviewTaskRequest(0L, "review-objects", List.of(
+        ReviewTaskRequest request = reviewRequest(0L, "review-objects", List.of(
                 new PhotoReviewRequest(PHOTO_ID, List.of(
                         new AnnotationReviewRequest(
                                 aiCandidate.getId(),
@@ -521,7 +536,7 @@ class LabelQcServiceTest {
                         List.of(),
                         List.of())),
                 List.of());
-        ReviewTaskRequest request = new ReviewTaskRequest(0L, "review-unjudgeable-tray", List.of(
+        ReviewTaskRequest request = reviewRequest(0L, "review-unjudgeable-tray", List.of(
                 new PhotoReviewRequest(PHOTO_ID, List.of(
                         new AnnotationReviewRequest(
                                 aiCandidate.getId(), LabelQcLabel.NO_DEFECT, null, null)), objectReview)));
@@ -603,7 +618,7 @@ class LabelQcServiceTest {
                         List.of(),
                         List.of())),
                 List.of());
-        ReviewTaskRequest request = new ReviewTaskRequest(0L, "review-incomplete-objects", List.of(
+        ReviewTaskRequest request = reviewRequest(0L, "review-incomplete-objects", List.of(
                 new PhotoReviewRequest(PHOTO_ID, List.of(
                         new AnnotationReviewRequest(
                                 aiCandidate.getId(), LabelQcLabel.NO_DEFECT, null, null)), incomplete)));
@@ -677,7 +692,7 @@ class LabelQcServiceTest {
                         FACTORY_ID,
                         TASK_ID,
                         REVIEWER_ID,
-                        new ReviewTaskRequest(0L, "review-device-a", List.of(
+                        reviewRequest(0L, "review-device-a", List.of(
                                 new PhotoReviewRequest(PHOTO_ID, List.of(first, duplicate))))));
 
         assertEquals("LABEL_QC_ANNOTATION_DUPLICATE", error.getErrorCode());
@@ -687,7 +702,7 @@ class LabelQcServiceTest {
 
     @Test
     void legacyReviewPayloadGetsStableServerFingerprint() {
-        ReviewTaskRequest request = new ReviewTaskRequest(null, null, List.of(
+        ReviewTaskRequest request = reviewRequest(null, null, List.of(
                 new PhotoReviewRequest(PHOTO_ID, List.of(
                         new AnnotationReviewRequest(
                                 aiCandidate.getId(),
@@ -711,7 +726,7 @@ class LabelQcServiceTest {
                 FACTORY_ID,
                 TASK_ID,
                 REVIEWER_ID,
-                new ReviewTaskRequest(0L, "review-device-a", List.of(
+                reviewRequest(0L, "review-device-a", List.of(
                         new PhotoReviewRequest(PHOTO_ID, List.of(
                                 new AnnotationReviewRequest(
                                         aiCandidate.getId(),
@@ -735,7 +750,7 @@ class LabelQcServiceTest {
                         FACTORY_ID,
                         TASK_ID,
                         REVIEWER_ID,
-                        new ReviewTaskRequest(0L, "review-device-b", List.of(
+                        reviewRequest(0L, "review-device-b", List.of(
                                 new PhotoReviewRequest(PHOTO_ID, List.of(
                                         new AnnotationReviewRequest(
                                                 aiCandidate.getId(),
@@ -759,7 +774,7 @@ class LabelQcServiceTest {
                         FACTORY_ID,
                         TASK_ID,
                         REVIEWER_ID,
-                        new ReviewTaskRequest(1L, "review-device-b", List.of(
+                        reviewRequest(1L, "review-device-b", List.of(
                                 new PhotoReviewRequest(PHOTO_ID, List.of(
                                         new AnnotationReviewRequest(
                                                 aiCandidate.getId(),

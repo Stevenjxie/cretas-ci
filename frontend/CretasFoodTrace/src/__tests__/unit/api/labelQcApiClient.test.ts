@@ -98,9 +98,16 @@ describe('labelQcApi mobile review contract', () => {
   });
 
   it('submits AI decisions and human additions to the existing review endpoint', async () => {
-    const request: LabelQcReviewTaskRequest = {
+    const request = {
       expectedVersion: 3,
       reviewRequestId: 'review-device-a',
+      labelChecks: {
+        answers: {
+          PRODUCT_NAME: 'PASS', INGREDIENTS: 'PASS', SHELF_LIFE: 'NOT_APPLICABLE',
+          PRODUCTION_DATE: 'PASS', BATCH_NUMBER: 'PASS', NET_CONTENT: 'FAIL', STORAGE_CONDITIONS: 'PASS',
+        },
+        inboundBatchNumber: 'INBOUND-1',
+      },
       photos: [
         {
           photoId: 'photo-1',
@@ -118,7 +125,7 @@ describe('labelQcApi mobile review contract', () => {
           ],
         },
       ],
-    };
+    } satisfies LabelQcReviewTaskRequest;
     const detail = {
       task: { id: 'task-1', status: 'REVIEWED' },
       photos: [],

@@ -15,7 +15,7 @@ export function prepareLabelQcReviewAttempt(
     globalThis.crypto?.randomUUID?.() ?? `web-${taskId}-${Date.now()}`
   ),
 ): LabelQcReviewAttempt {
-  const signature = JSON.stringify({ expectedVersion, photos: payload.photos });
+  const signature = JSON.stringify({ expectedVersion, photos: payload.photos, labelChecks: payload.labelChecks });
   if (existing?.taskId === taskId && existing.signature === signature) return existing;
   return { taskId, signature, requestId: createRequestId() };
 }
