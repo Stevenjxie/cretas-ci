@@ -108,6 +108,8 @@ public interface MaterialBatchRepository extends JpaRepository<MaterialBatch, St
      */
     Optional<MaterialBatch> findByFactoryIdAndBatchNumber(String factoryId, String batchNumber);
 
+    List<MaterialBatch> findAllByFactoryIdAndBatchNumberOrderById(String factoryId, String batchNumber);
+
     /**
      * 查找工厂的原材料批次
      */

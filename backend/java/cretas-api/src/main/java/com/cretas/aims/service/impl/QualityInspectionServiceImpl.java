@@ -189,6 +189,15 @@ public class QualityInspectionServiceImpl implements QualityInspectionService {
                 target.setResult(inspection.getResult());
                 target.setNotes(inspection.getNotes());
                 target.setInspectionMode(inspection.getInspectionMode());
+                if (inspection.getInspectionStage() != null) {
+                    target.setInspectionStage(inspection.getInspectionStage());
+                    target.setInspectionObjectType(inspection.getInspectionObjectType());
+                    target.setInspectionObjectId(inspection.getInspectionObjectId());
+                    target.setInspectionObjectNumber(inspection.getInspectionObjectNumber());
+                }
+                if (inspection.getStandardSnapshot() != null) {
+                    target.setStandardSnapshot(inspection.getStandardSnapshot());
+                }
                 if (inspection.getCustomFields() != null && !inspection.getCustomFields().isEmpty()) {
                     target.setCustomFields(inspection.getCustomFields());
                 }
@@ -222,7 +231,8 @@ public class QualityInspectionServiceImpl implements QualityInspectionService {
         propagateToProductionBatch(saved);
 
         // QI FAIL → 自动创建告警 + 发送通知
-        if ("FAIL".equalsIgnoreCase(saved.getResult())) {
+        if ("FAIL".equalsIgnoreCase(saved.getResult())
+                && (saved.getProductionBatchId() != null || saved.getInspectionStage() == null)) {
             createQualityFailAlert(saved);
         }
 

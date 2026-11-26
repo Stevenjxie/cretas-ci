@@ -8,6 +8,9 @@ import java.util.Map;
 @Data
 public class DynamicQualityInspectionRequest {
     private String standardRevision;
+    private String inspectionStage;
+    private String inspectionObjectType;
+    private String inspectionObjectId;
     private BigDecimal sampleSize;
     private List<Answer> answers;
     private String notes;

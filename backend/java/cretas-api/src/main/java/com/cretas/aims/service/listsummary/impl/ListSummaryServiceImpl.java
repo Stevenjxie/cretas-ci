@@ -387,6 +387,7 @@ public class ListSummaryServiceImpl implements ListSummaryService {
                 : List.of();
         if (!keyword.isEmpty()) {
             sql.append(" AND (UPPER(inspection_number) LIKE :containsKeyword OR UPPER(id) LIKE :prefixKeyword")
+                    .append(" OR UPPER(inspection_object_number) LIKE :containsKeyword")
                     .append(" OR EXISTS (SELECT 1 FROM production_batches b WHERE b.id = quality_inspections.production_batch_id")
                     .append(" AND b.factory_id = :fid AND b.deleted_at IS NULL AND UPPER(b.batch_number) LIKE :containsKeyword))");
         }

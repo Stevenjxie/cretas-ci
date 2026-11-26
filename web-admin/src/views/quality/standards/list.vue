@@ -3,6 +3,7 @@ import { ref, computed, onMounted } from 'vue';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
 import { get, post, put, del } from '@/api/request';
+import { i18n } from '@/i18n';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { Plus, Search, Refresh, Check, Close } from '@element-plus/icons-vue';
 import type { TableRow } from '@/types/api';
@@ -11,6 +12,7 @@ const authStore = useAuthStore();
 const permissionStore = usePermissionStore();
 const factoryId = computed(() => authStore.factoryId);
 const canWrite = computed(() => permissionStore.canWrite('quality'));
+const { t } = i18n.global;
 
 const loading = ref(false);
 const tableData = ref<TableRow[]>([]);
@@ -447,6 +449,9 @@ const filteredData = computed(() => {
       <el-table :data="filteredData" v-loading="loading" empty-text="暂无数据" stripe border style="width: 100%">
         <el-table-column prop="itemCode" label="编号" width="120" />
         <el-table-column prop="itemName" label="检测项目" min-width="150" show-overflow-tooltip />
+        <el-table-column :label="t('quality.inspectionStage.version')" width="110">
+          <template #default="{ row }">{{ row.version != null ? `v${row.version}` : '—' }}</template>
+        </el-table-column>
         <el-table-column prop="category" label="类别" width="120" align="center">
           <template #default="{ row }">
             <el-tag :type="getCategoryType(row.category)" size="small">

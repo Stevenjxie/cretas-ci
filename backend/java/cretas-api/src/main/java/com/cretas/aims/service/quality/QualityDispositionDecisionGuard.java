@@ -36,6 +36,7 @@ public class QualityDispositionDecisionGuard {
         if (!Objects.equals(factoryId, candidate.getFactoryId())) {
             throw new BusinessException(403, "质检记录不属于当前工厂");
         }
+        InspectionStageService.requireProductionDisposition(candidate);
         // Reuse the existing tenant-scoped production row lock. Different inspections or
         // applications for the same batch must share this mutex, not only their audit row.
         Long batchId = candidate.getProductionBatchId();

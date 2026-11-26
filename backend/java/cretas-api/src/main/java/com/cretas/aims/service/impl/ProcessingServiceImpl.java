@@ -3,7 +3,9 @@ package com.cretas.aims.service.impl;
 import com.cretas.aims.dto.batch.TeamBatchReportRequest;
 import com.cretas.aims.dto.common.PageRequest;
 import com.cretas.aims.dto.common.PageResponse;
+import com.cretas.aims.dto.quality.InspectionStagePage;
 import com.cretas.aims.entity.*;
+import com.cretas.aims.entity.QualityInspection.InspectionStage;
 import com.cretas.aims.entity.processentry.ProcessSheetRow;
 import com.cretas.aims.entity.enums.*;
 import com.cretas.aims.exception.BusinessException;
@@ -14,6 +16,7 @@ import com.cretas.aims.repository.*;
 import com.cretas.aims.service.ProcessingService;
 import com.cretas.aims.service.ProcessingStageRecordService;
 import com.cretas.aims.service.QualityInspectionService;
+import com.cretas.aims.service.quality.InspectionStageService;
 import com.cretas.aims.service.quality.QualityStandardValueResolver;
 import com.cretas.aims.service.AIAnalysisService;
 import com.cretas.aims.service.CacheService;
@@ -38,6 +41,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
@@ -105,6 +109,8 @@ public class ProcessingServiceImpl implements ProcessingService {
     private final ProcessSheetRowRepository processSheetRowRepository;
     @Autowired
     private QualityCheckItemBindingRepository qualityCheckItemBindingRepository;
+    @Autowired
+    private InspectionStageService inspectionStages;
     /** 批次级开工与计划级同一道缺料闸 (纪律排查 A8)。字段注入, 不打断按构造器装配的既有测试; 没注入 = 不过闸。 */
     @Autowired(required = false)
     private com.cretas.aims.service.shortage.ShortageStartGate shortageStartGate;
@@ -1165,9 +1171,14 @@ public class ProcessingServiceImpl implements ProcessingService {
 
     @Override
     public Map<String, Object> getDynamicQualityForm(String factoryId, String batchId) {
+        return getDynamicQualityForm(factoryId, batchId, false);
+    }
+
+    @Override
+    public Map<String, Object> getDynamicQualityForm(String factoryId, String batchId, boolean allowUnconfigured) {
         ProductionBatch batch = getBatchById(factoryId, batchId);
         List<QualityCheckItemBinding> bindings = dynamicBindings(factoryId, batch);
-        if (bindings.isEmpty()) {
+        if (bindings.isEmpty() && !allowUnconfigured) {
             throw new BusinessException(409, "该产品未配置启用的质检标准")
                     .withHint("请先为产品配置并启用质检标准").withHintTarget("质检标准");
         }
@@ -1349,6 +1360,9 @@ public class ProcessingServiceImpl implements ProcessingService {
             customFields.put("reviewItems", reviewItems);
         }
         inspection.setCustomFields(customFields);
+        inspection.setStandardSnapshot(Map.of("basis", "DYNAMIC_PRODUCT_BINDING", "revision", revision, "items", snapshotItems));
+        InspectionStageService.applyProductionSelection(inspection, batch, request.getInspectionStage(),
+                request.getInspectionObjectType(), request.getInspectionObjectId());
         QualityInspection savedInspection = qualityInspectionService.createInspection(factoryId, inspection);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("inspection", savedInspection);
@@ -1446,11 +1460,35 @@ public class ProcessingServiceImpl implements ProcessingService {
                 .sorted().collect(Collectors.joining("|"));
     }
 
+    @Override
+    public InspectionStageService.InspectionObject findInspectionObject(String factoryId, String type, String number) {
+        return inspectionStages.findByNumber(factoryId, type, number);
+    }
+
+    @Override
+    public List<InspectionStageService.InspectionObject> findInspectionMaterialBatches(String factoryId, String number) {
+        return inspectionStages.findMaterialBatchesByNumber(factoryId, number);
+    }
+
+    @Override
+    @Transactional
     public Map<String, Object> submitInspection(String factoryId, String batchId, Map<String, Object> inspection) {
         log.info("提交质检记录: factoryId={}, batchId={}", factoryId, batchId);
-        BigDecimal sampleSize = new BigDecimal(inspection.get("sampleSize").toString());
-        BigDecimal passCount = new BigDecimal(inspection.get("passCount").toString());
-        BigDecimal failCount = new BigDecimal(inspection.get("failCount").toString());
+        Object rawStage = inspection.get("inspectionStage");
+        InspectionStage stage = rawStage == null ? null : InspectionStageService.parseStage(rawStage);
+        if (stage == InspectionStage.OTHER && (batchId != null ||
+                QualityInspection.InspectionObjectType.PRODUCTION_BATCH.name()
+                        .equals(Objects.toString(inspection.get("inspectionObjectType"), "").trim()))) {
+            throw InspectionStageService.productionBatchRequiresProductionStage();
+        }
+        boolean production = stage == null || stage == InspectionStage.IN_PROCESS;
+        if (production != (batchId != null) || stage == null &&
+                (inspection.get("inspectionObjectType") != null || inspection.get("inspectionObjectId") != null)) {
+            throw InspectionStageService.invalid("object");
+        }
+        BigDecimal sampleSize = inspectionQuantity(inspection.get("sampleSize"));
+        BigDecimal passCount = inspectionQuantity(inspection.get("passCount"));
+        BigDecimal failCount = inspectionQuantity(inspection.get("failCount"));
         if (sampleSize.compareTo(BigDecimal.ZERO) <= 0) {
             throw new com.cretas.aims.exception.BusinessException("抽样数量必须大于 0");
         }
@@ -1485,8 +1523,23 @@ public class ProcessingServiceImpl implements ProcessingService {
         // product has an enabled binding, the old fixed-score endpoint cannot bypass
         // required items. Keep this lookup non-invasive for legacy test callers that
         // predate the batch guard and do not provide a persisted batch fixture.
-        try {
-            Optional<ProductionBatch> legacyBatch = productionBatchRepository.findById(parseBatchId(batchId))
+        Long productionBatchId = production ? parseBatchId(batchId) : null;
+        QualityInspection qualityInspection = new QualityInspection();
+        if (stage != null) {
+            if (inspection.get("inspectorId") == null) throw new BusinessException(401, "无法确认当前质检员身份");
+            var object = inspectionStages.resolve(factoryId, stage, inspection.get("inspectionObjectType"),
+                    inspection.get("inspectionObjectId"));
+            if (production && !productionBatchId.toString().equals(object.id())) {
+                throw InspectionStageService.invalid("object");
+            }
+            object.applyTo(qualityInspection, stage);
+            if (!production || inspection.get("standardItemId") != null || inspection.get("standardItemVersion") != null) {
+                qualityInspection.setStandardSnapshot(inspectionStages.snapshot(
+                        factoryId, inspection.get("standardItemId"), inspection.get("standardItemVersion")));
+            }
+        }
+        if (production) {
+            Optional<ProductionBatch> legacyBatch = productionBatchRepository.findById(productionBatchId)
                     .filter(candidate -> factoryId.equals(candidate.getFactoryId()));
             if (legacyBatch.isPresent()) {
                 if (qualityCheckItemBindingRepository == null) {
@@ -1497,12 +1550,9 @@ public class ProcessingServiceImpl implements ProcessingService {
                             .withCode("QUALITY_STANDARD_REQUIRED").withHint("打开动态质检表后按当前标准填写").withHintTarget("质检表");
                 }
             }
-        } catch (NumberFormatException ignored) {
-            // Existing validation below remains the compatibility boundary.
         }
-        QualityInspection qualityInspection = new QualityInspection();
         qualityInspection.setFactoryId(factoryId);
-        qualityInspection.setProductionBatchId(parseBatchId(batchId));
+        qualityInspection.setProductionBatchId(productionBatchId);
         qualityInspection.setInspectorId(inspection.get("inspectorId") != null ?
                 Long.valueOf(inspection.get("inspectorId").toString()) : null);
         qualityInspection.setInspectionDate(LocalDate.now());
@@ -1530,6 +1580,14 @@ public class ProcessingServiceImpl implements ProcessingService {
         result.put("passRate", passRate);
         putBatchQualityOutcome(result, factoryId, saved);
         return result;
+    }
+
+    private static BigDecimal inspectionQuantity(Object raw) {
+        try {
+            return new BigDecimal(Objects.toString(raw, ""));
+        } catch (NumberFormatException e) {
+            throw InspectionStageService.invalid("quantity");
+        }
     }
 
     /**
@@ -1636,6 +1694,16 @@ public class ProcessingServiceImpl implements ProcessingService {
             String factoryId, String batchId, java.util.List<String> results,
             LocalDate dateFrom, LocalDate dateTo, String keyword, java.util.List<String> batchNos,
             PageRequest pageRequest) {
+        return searchInspections(factoryId, batchId, results, dateFrom, dateTo, keyword, batchNos,
+                null, false, pageRequest);
+    }
+
+    @Override
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public PageResponse<Map<String, Object>> searchInspections(
+            String factoryId, String batchId, List<String> results,
+            LocalDate dateFrom, LocalDate dateTo, String keyword, List<String> batchNos,
+            String stage, boolean includeStageCounts, PageRequest pageRequest) {
         if (dateFrom != null && dateTo != null && dateFrom.isAfter(dateTo)) {
             throw new BusinessException(400, "开始日期不能晚于结束日期");
         }
@@ -1644,9 +1712,14 @@ public class ProcessingServiceImpl implements ProcessingService {
         java.util.List<String> upperResults = results == null ? null
                 : results.stream().map(s -> s.trim().toUpperCase(Locale.ROOT)).filter(s -> !s.isEmpty()).toList();
         Long batchLongId = batchId == null ? null : parseBatchId(batchId);
-        Page<QualityInspection> page = qualityInspectionRepository.searchForAdminList(
-                factoryId, batchLongId, upperResults, dateFrom, dateTo, kw, nos,
-                org.springframework.data.domain.PageRequest.of(pageRequest.getPage() - 1, pageRequest.getSize()));
+        boolean withoutStage = InspectionStageService.UNASSIGNED.equals(stage);
+        InspectionStage stageValue = stage == null || withoutStage
+                ? InspectionStage.IN_PROCESS : InspectionStageService.parseStage(stage);
+        var filters = QualityInspectionRepository.AdminFilters.of(
+                factoryId, batchLongId, upperResults, dateFrom, dateTo, kw, nos, stage != null || includeStageCounts);
+        var pageable = org.springframework.data.domain.PageRequest.of(pageRequest.getPage() - 1, pageRequest.getSize());
+        Page<QualityInspection> page = qualityInspectionRepository.searchForAdminListBound(
+                filters, stage != null, withoutStage, stageValue, pageable);
         Map<Long, ProductionBatch> batchesById = productionBatchRepository.findAllById(
                         page.getContent().stream().map(QualityInspection::getProductionBatchId)
                                 .filter(Objects::nonNull).collect(Collectors.toSet()))
@@ -1654,7 +1727,15 @@ public class ProcessingServiceImpl implements ProcessingService {
         List<Map<String, Object>> maps = page.getContent().stream()
                 .map(i -> convertInspectionToMap(i, batchesById.get(i.getProductionBatchId())))
                 .collect(Collectors.toList());
-        return PageResponse.of(maps, pageRequest.getPage(), pageRequest.getSize(), page.getTotalElements());
+        var response = PageResponse.of(maps, pageRequest.getPage(), pageRequest.getSize(), page.getTotalElements());
+        if (!includeStageCounts) return response;
+        Map<String, Long> counts = new LinkedHashMap<>();
+        counts.put(InspectionStageService.UNASSIGNED, 0L);
+        for (InspectionStage knownStage : InspectionStage.values()) counts.put(knownStage.name(), 0L);
+        for (var count : qualityInspectionRepository.countAdminListByStage(filters)) {
+            counts.put(count.getStage() == null ? InspectionStageService.UNASSIGNED : count.getStage().name(), count.getTotal());
+        }
+        return new InspectionStagePage(response, counts);
     }
 
     @Override
@@ -3420,6 +3501,20 @@ public class ProcessingServiceImpl implements ProcessingService {
         // 给用户看的质检编号 (QI-YYYYMMDD-NNNN, 数据库发号); null = 未编号, 前端显示「未编号」, 不拿 id 截一段顶替
         map.put("inspectionNumber", inspection.getInspectionNumber());
         map.put("productionBatchId", inspection.getProductionBatchId());
+        map.put("inspectionStage", inspection.getInspectionStage());
+        map.put("inspectionObjectType", inspection.getInspectionObjectType());
+        map.put("inspectionObjectId", inspection.getInspectionObjectId());
+        map.put("inspectionObjectNumber", inspection.getInspectionObjectNumber());
+        Map<String, Object> standardSnapshot = inspection.getStandardSnapshot();
+        Map<String, Object> customFields = inspection.getCustomFields();
+        if (standardSnapshot == null && customFields != null
+                && "DYNAMIC_PRODUCT_BINDING".equals(customFields.get("standardBasis"))) {
+            standardSnapshot = new LinkedHashMap<>();
+            standardSnapshot.put("basis", customFields.get("standardBasis"));
+            standardSnapshot.put("revision", customFields.get("standardRevision"));
+            standardSnapshot.put("items", customFields.get("items"));
+        }
+        map.put("standardSnapshot", standardSnapshot);
         map.put("inspectorId", inspection.getInspectorId());
         // 质检记录列表把 inspectorId 这个**数字主键**直接摆给用户看(列名就叫「质检员ID」)。
         // 同一个文件里 buildQualityDetails 早就有解析姓名的写法(userRepository.findById →

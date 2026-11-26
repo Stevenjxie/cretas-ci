@@ -151,6 +151,11 @@ public interface ProcessingService {
       */
     Map<String, Object> submitInspection(String factoryId, String batchId, Map<String, Object> inspection);
     Map<String, Object> getDynamicQualityForm(String factoryId, String batchId);
+    Map<String, Object> getDynamicQualityForm(String factoryId, String batchId, boolean allowUnconfigured);
+    com.cretas.aims.service.quality.InspectionStageService.InspectionObject findInspectionObject(
+            String factoryId, String type, String number);
+    List<com.cretas.aims.service.quality.InspectionStageService.InspectionObject> findInspectionMaterialBatches(
+            String factoryId, String number);
     Map<String, Object> submitDynamicInspection(String factoryId, String batchId,
                                                  com.cretas.aims.dto.quality.DynamicQualityInspectionRequest request,
                                                  Long inspectorId);
@@ -171,6 +176,11 @@ public interface ProcessingService {
             String factoryId, String batchId, java.util.List<String> results,
             LocalDate dateFrom, LocalDate dateTo, String keyword, java.util.List<String> batchNos,
             PageRequest pageRequest);
+
+    PageResponse<Map<String, Object>> searchInspections(
+            String factoryId, String batchId, List<String> results,
+            LocalDate dateFrom, LocalDate dateTo, String keyword, List<String> batchNos,
+            String stage, boolean includeStageCounts, PageRequest pageRequest);
 
     /**
      * 批量批次号查询: 返回本厂内至少有一条质检记录的批次号集合 (精确匹配), 其余视为未找到。

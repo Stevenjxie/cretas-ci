@@ -2,11 +2,17 @@ package com.cretas.aims.controller;
 
 import com.cretas.aims.entity.ProductionBatch;
 import com.cretas.aims.annotation.RequirePermission;
+import com.cretas.aims.config.PermissionInterceptor;
+import com.cretas.aims.entity.User;
+import com.cretas.aims.entity.enums.FactoryUserRole;
 import com.cretas.aims.exception.BusinessException;
 import com.cretas.aims.exception.ResourceNotFoundException;
 import com.cretas.aims.repository.ProductionBatchRepository;
+import com.cretas.aims.repository.UserRepository;
+import com.cretas.aims.service.PermissionService;
 import com.cretas.aims.service.ProcessingService;
 import com.cretas.aims.service.impl.ProcessingServiceImpl;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -14,15 +20,20 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.http.MediaType;
 
+import java.util.Map;
 import java.util.Optional;
 
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.when;
 import static org.mockito.ArgumentMatchers.any;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -108,5 +119,40 @@ class ProcessingQualityBatchLookupContractTest {
                 .andExpect(jsonPath("$.data.factoryId").value("F006"))
                 .andExpect(jsonPath("$.data.batchNumber").value("PB-REAL-10806"));
         verify(service).getBatchByNumber("F006", "PB-REAL-10806");
+    }
+
+    @Test
+    void stagedSubmissionRequiresExistingQualityWritePermission() throws Exception {
+        ProcessingService service = mock(ProcessingService.class);
+        var permissionService = mock(PermissionService.class);
+        var users = mock(UserRepository.class);
+        User user = new User();
+        user.setId(51L);
+        user.setFactoryId("F006");
+        user.setRoleCode(FactoryUserRole.quality_inspector.name());
+        when(users.findById(51L)).thenReturn(Optional.of(user));
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(new ProcessingController(service, null, null, null, null, null, null, null))
+                .addInterceptors(new PermissionInterceptor(permissionService, users, new ObjectMapper())).build();
+        String path = "/api/mobile/F006/processing/quality/inspections";
+        String body = "{\"inspectionStage\":\"INCOMING\",\"inspectionObjectType\":\"MATERIAL_BATCH\",\"inspectionObjectId\":\"raw-1\"}";
+
+        mvc.perform(post(path).requestAttr("userId", 51L).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.meta.module").value("quality"));
+        mvc.perform(get(path).requestAttr("userId", 51L).param("stage", "INCOMING"))
+                .andExpect(status().isForbidden());
+        mvc.perform(get(path).requestAttr("userId", 51L).param("includeStageCounts", "true"))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/mobile/F006/processing/quality/inspection-material-batches")
+                        .requestAttr("userId", 51L).param("number", "RAW-1"))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(service);
+
+        when(permissionService.hasAnyPermission(user, "quality:read_write")).thenReturn(true);
+        when(service.submitInspection(eq("F006"), eq(null), any()))
+                .thenReturn(Map.of("inspection", Map.of("id", "saved")));
+        mvc.perform(post(path).requestAttr("userId", 51L).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.inspection.id").value("saved"));
     }
 }

@@ -17,6 +17,7 @@ import com.cretas.aims.service.wip.WipInventoryService;
 import com.cretas.aims.entity.MaterialBatch;
 import com.cretas.aims.entity.ProductionBatch;
 import com.cretas.aims.entity.QualityInspection;
+import com.cretas.aims.service.quality.InspectionStageService;
 import com.cretas.aims.entity.enums.ProcessingStageType;
 import com.cretas.aims.repository.QualityInspectionRepository;
 import com.cretas.aims.security.ActorIdentityGuard;
@@ -422,12 +423,14 @@ public class ProcessingController {
     @Operation(summary = "提交质检记录", description = "提交产品质量检验记录")
     public ApiResponse<Map<String, Object>> submitInspection(
             @PathVariable @Parameter(description = "工厂ID", example = "F001") String factoryId,
-            @RequestParam @Parameter(description = "批次ID", example = "123") String batchId,
+            @RequestParam(required = false) @Parameter(description = "生产批次ID", example = "123") String batchId,
             @RequestBody @Parameter(description = "质检信息") Map<String, Object> inspection,
             HttpServletRequest request) {
         log.info("提交质检记录: factoryId={}, batchId={}", factoryId, batchId);
-        // 如果前端没传 inspectorId，从 JWT token 获取
-        if (inspection.get("inspectorId") == null) {
+        // 分阶段录入以认证身份为准。旧客户端仍可按原契约提供 inspectorId。
+        if (inspection.get("inspectionStage") != null) {
+            inspection.put("inspectorId", request.getAttribute("userId"));
+        } else if (inspection.get("inspectorId") == null) {
             Long userId = (Long) request.getAttribute("userId");
             if (userId != null) {
                 inspection.put("inspectorId", userId);
@@ -440,8 +443,25 @@ public class ProcessingController {
     @RequirePermission({"quality:read_write"})
     @GetMapping("/batches/{batchId}/quality-form")
     public ApiResponse<Map<String, Object>> getDynamicQualityForm(
-            @PathVariable String factoryId, @PathVariable String batchId) {
-        return ApiResponse.success(processingService.getDynamicQualityForm(factoryId, batchId));
+            @PathVariable String factoryId, @PathVariable String batchId,
+            @RequestParam(defaultValue = "false") boolean allowUnconfigured) {
+        return ApiResponse.success(allowUnconfigured
+                ? processingService.getDynamicQualityForm(factoryId, batchId, true)
+                : processingService.getDynamicQualityForm(factoryId, batchId));
+    }
+
+    @RequirePermission({"quality:read_write"})
+    @GetMapping("/quality/inspection-object")
+    public ApiResponse<InspectionStageService.InspectionObject> findInspectionObject(
+            @PathVariable String factoryId, @RequestParam String type, @RequestParam String number) {
+        return ApiResponse.success(processingService.findInspectionObject(factoryId, type, number));
+    }
+
+    @RequirePermission({"quality:read_write"})
+    @GetMapping("/quality/inspection-material-batches")
+    public ApiResponse<List<InspectionStageService.InspectionObject>> findInspectionMaterialBatches(
+            @PathVariable String factoryId, @RequestParam String number) {
+        return ApiResponse.success(processingService.findInspectionMaterialBatches(factoryId, number));
     }
 
     @RequirePermission({"quality:read_write"})
@@ -473,6 +493,33 @@ public class ProcessingController {
             @Parameter(description = "检验日期起 yyyy-MM-dd (含)") java.time.LocalDate dateFrom,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
             @Parameter(description = "检验日期止 yyyy-MM-dd (含)") java.time.LocalDate dateTo) {
+        return qualityInspectionPage(factoryId, batchId, page, size, result, keyword, batchNos, dateFrom, dateTo, null, false);
+    }
+
+    public record StageListQuery(String batchId, Integer page, Integer size, String result, String keyword, String batchNos,
+                                 @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) java.time.LocalDate dateFrom,
+                                 @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) java.time.LocalDate dateTo) {}
+
+    @RequirePermission({"quality:read", "quality:read_write"})
+    @GetMapping(value = "/quality/inspections", params = "stage")
+    public ApiResponse<PageResponse<Map<String, Object>>> getInspectionsByStage(
+            @PathVariable String factoryId, @ModelAttribute StageListQuery query,
+            @RequestParam String stage, @RequestParam(defaultValue = "false") boolean includeStageCounts) {
+        return qualityInspectionPage(factoryId, query.batchId(), query.page(), query.size(), query.result(),
+                query.keyword(), query.batchNos(), query.dateFrom(), query.dateTo(), stage, includeStageCounts);
+    }
+
+    @RequirePermission({"quality:read", "quality:read_write"})
+    @GetMapping(value = "/quality/inspections", params = {"!stage", "includeStageCounts=true"})
+    public ApiResponse<PageResponse<Map<String, Object>>> getInspectionsWithStageCounts(
+            @PathVariable String factoryId, @ModelAttribute StageListQuery query) {
+        return qualityInspectionPage(factoryId, query.batchId(), query.page(), query.size(), query.result(),
+                query.keyword(), query.batchNos(), query.dateFrom(), query.dateTo(), null, true);
+    }
+
+    private ApiResponse<PageResponse<Map<String, Object>>> qualityInspectionPage(
+            String factoryId, String batchId, Integer page, Integer size, String result, String keyword,
+            String batchNos, java.time.LocalDate dateFrom, java.time.LocalDate dateTo, String stage, boolean includeStageCounts) {
         // 🔴 2026-08-28: `result` 此前**没有声明**, 而前端「不良品处置」屏一直在传它。
         //   Spring 静默忽略未声明的请求参数 ⇒ 那个屏的两次调用(FAIL / CONDITIONAL)完全相同,
         //   拿到同一份全量列表并拼接 ⇒ 每条渲染两遍, 且 PASS 的行也混了进来。
@@ -483,12 +530,14 @@ public class ProcessingController {
                         .map(String::trim).filter(s -> !s.isEmpty()).toList();
         log.info("获取质检记录: factoryId={}, batchId={}, results={}", factoryId, batchId, results);
         PageRequest pageRequest = new PageRequest();
-        pageRequest.setPage(page);
-        pageRequest.setSize(size);
+        pageRequest.setPage(page == null ? 1 : page);
+        pageRequest.setSize(size == null ? 20 : size);
         java.util.List<String> nos = (batchNos == null || batchNos.isBlank()) ? null
                 : java.util.Arrays.stream(batchNos.split("[,，\\s]+")).toList();
-        PageResponse<Map<String, Object>> body = processingService.searchInspections(
-                factoryId, batchId, results, dateFrom, dateTo, keyword, nos, pageRequest);
+        PageResponse<Map<String, Object>> body = stage == null && !includeStageCounts
+                ? processingService.searchInspections(factoryId, batchId, results, dateFrom, dateTo, keyword, nos, pageRequest)
+                : processingService.searchInspections(factoryId, batchId, results, dateFrom, dateTo, keyword, nos,
+                        stage, includeStageCounts, pageRequest);
         return ApiResponse.success(body);
     }
 

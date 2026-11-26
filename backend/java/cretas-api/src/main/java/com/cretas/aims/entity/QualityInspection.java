@@ -53,8 +53,34 @@ public class QualityInspection extends BaseEntity {
 
     @Column(name = "factory_id", nullable = false)
     private String factoryId;
-    @Column(name = "production_batch_id", nullable = false)
+    @Column(name = "production_batch_id")
     private Long productionBatchId;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "inspection_stage", length = 20)
+    private InspectionStage inspectionStage;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "inspection_object_type", length = 24)
+    private InspectionObjectType inspectionObjectType;
+
+    @Column(name = "inspection_object_id", length = 191)
+    private String inspectionObjectId;
+
+    @Column(name = "inspection_object_number", length = 191)
+    private String inspectionObjectNumber;
+
+    @Type(JsonBinaryType.class)
+    @Column(name = "standard_snapshot", columnDefinition = "jsonb")
+    private Map<String, Object> standardSnapshot;
+
+    public enum InspectionStage {
+        INCOMING, IN_PROCESS, WAREHOUSE_IN, OUTBOUND, OTHER
+    }
+
+    public enum InspectionObjectType {
+        MATERIAL_BATCH, PRODUCTION_BATCH, FINISHED_GOODS_BATCH, SALES_DELIVERY
+    }
 
     /**
      * Sprint 9 P1.1 Fix 2: 关联 {@link MaterialBatch#getId()} (String, length 191, UUID).

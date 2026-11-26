@@ -2,10 +2,11 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { reactive } from 'vue';
 import ElementPlus from 'element-plus';
+import { loadLocaleModule } from '@/i18n';
 
-const state = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+const state = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), push: vi.fn() }));
 const route = reactive<{ query: Record<string, string> }>({ query: {} });
-vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push: vi.fn() }) }));
+vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ push: state.push }) }));
 vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => ({ factoryId: 'F006' }) }));
 vi.mock('@/store/modules/permission', () => ({ usePermissionStore: () => ({ canWrite: () => true }) }));
 vi.mock('@/api/request', () => ({ get: (...a: unknown[]) => state.get(...a), post: (...a: unknown[]) => state.post(...a) }));
@@ -23,6 +24,10 @@ function mountPage() {
       TableFooter: true, UpstreamMissingHint: true,
       // Nuxt UI 在 vitest 里没有安装插件, 用最小桩保留 data-testid / 点击 / 输入契约
       UButton: { template: '<button type="button"><slot /></button>' },
+      UTabs: {
+        props: ['items'], emits: ['update:modelValue'],
+        template: '<div><button v-for="item in items" :key="item.value" @click="$emit(\'update:modelValue\', item.value)">{{ item.label }}</button></div>',
+      },
       UPopover: {
         props: ['open'], emits: ['update:open'],
         template: `<div><span @click="$emit('update:open', !open)"><slot /></span><div v-if="open"><slot name="content" /></div></div>`,
@@ -47,6 +52,31 @@ beforeEach(() => {
   state.get.mockImplementation((url: string) => Promise.resolve(
     url.endsWith('/batch-no-check') ? ok({ found: ['PB-1'], missing: ['PB-404'] }) : ok({ content: [], totalElements: 2 }),
   ));
+});
+
+describe('质检阶段', () => {
+  it('显示服务端统计并按选择的阶段请求，生产子页复用首检入口', async () => {
+    await loadLocaleModule('quality');
+    state.get.mockResolvedValue(ok({
+      content: [], totalElements: 1,
+      stageCounts: { INCOMING: 1, IN_PROCESS: 2, WAREHOUSE_IN: 0, OUTBOUND: 0, OTHER: 0, UNASSIGNED: 0 },
+    }));
+    const wrapper = mountPage();
+    await flushPromises();
+    const findTab = (label: string) => wrapper.findAll('[data-testid="inspection-stage-tabs"] button')
+      .find(button => button.text() === label)!;
+    expect(findTab('全部（3）')).toBeTruthy();
+    await findTab('生产（2）').trigger('click');
+    await flushPromises();
+    expect(listCalls().at(-1)![1].params).toMatchObject({ stage: 'IN_PROCESS', includeStageCounts: true, page: 1 });
+    await wrapper.get('[data-testid="inspection-first-article"]').trigger('click');
+    expect(state.push).toHaveBeenCalledWith({ name: 'QualityFirstArticle' });
+    await findTab('未分阶段（0）').trigger('click');
+    await flushPromises();
+    expect(listCalls().at(-1)![1].params.stage).toBe('UNASSIGNED');
+    expect(wrapper.find('[data-testid="inspection-first-article"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
 });
 
 describe('质检记录列表: 批量批次号 + 相对日期走服务端', () => {

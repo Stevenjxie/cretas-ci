@@ -72,7 +72,8 @@ describe('质检列表动态标准入口', () => {
     expect(create).toBeTruthy();
     await create!.trigger('click');
     await flushPromises();
-    expect(state.get).toHaveBeenCalledWith('/F006/processing/batches/11003/quality-form');
+    expect(state.get).toHaveBeenCalledWith('/F006/processing/batches/11003/quality-form',
+      { params: { allowUnconfigured: true } });
     expect(wrapper.text()).toContain('当前产品质检标准');
     expect(wrapper.text()).not.toContain('rev-7');
     expect(wrapper.text()).toContain('温度');

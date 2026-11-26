@@ -20,6 +20,11 @@ const props = defineProps<{
   batchNumber?: string;
   productName?: string;
   form: DynamicQualityForm;
+  stageSelection?: {
+    inspectionStage: 'IN_PROCESS';
+    inspectionObjectType: 'PRODUCTION_BATCH';
+    inspectionObjectId: string;
+  };
 }>();
 
 const emit = defineEmits<{
@@ -95,6 +100,7 @@ async function submit(): Promise<void> {
         sampleSize: 1,
         answers: buildDynamicAnswers(currentForm.value, values.value),
         notes: notes.value || undefined,
+        ...props.stageSelection,
       },
     );
     if (!response.success || response.data?.inspection?.id == null) {

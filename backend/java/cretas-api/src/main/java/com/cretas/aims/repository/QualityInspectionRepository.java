@@ -1,6 +1,7 @@
 package com.cretas.aims.repository;
 
 import com.cretas.aims.entity.QualityInspection;
+import com.cretas.aims.entity.QualityInspection.InspectionStage;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.domain.Page;
@@ -79,46 +80,69 @@ public interface QualityInspectionRepository extends JpaRepository<QualityInspec
                                                        LocalDate dateFrom, LocalDate dateTo,
                                                        String keyword, java.util.Collection<String> batchNos,
                                                        Pageable pageable) {
-        boolean byResult = results != null && !results.isEmpty();
-        boolean byKeyword = keyword != null && !keyword.isBlank();
-        boolean byNos = batchNos != null && !batchNos.isEmpty();
-        return searchForAdminListBound(factoryId,
-                productionBatchId != null, productionBatchId != null ? productionBatchId : -1L,
-                byResult, byResult ? results : java.util.List.of(""),
-                dateFrom != null, dateFrom != null ? dateFrom : LocalDate.of(1970, 1, 1),
-                dateTo != null, dateTo != null ? dateTo : LocalDate.of(9999, 12, 31),
-                byKeyword, byKeyword ? keyword.trim().toUpperCase(java.util.Locale.ROOT) : "",
-                byNos, byNos ? batchNos : java.util.List.of(""),
-                pageable);
+        return searchForAdminListBound(
+                AdminFilters.of(factoryId, productionBatchId, results, dateFrom, dateTo, keyword, batchNos, false),
+                false, false, InspectionStage.IN_PROCESS, pageable);
     }
 
-    /** 只由 {@link #searchForAdminList} 调用: 值参数都非空, 是否生效看布尔标志。 */
-    @Query("SELECT q FROM QualityInspection q WHERE q.factoryId = :factoryId " +
-           "AND (:byBatch = false OR q.productionBatchId = :productionBatchId) " +
-           "AND (:byResult = false OR UPPER(q.result) IN :results) " +
-           "AND (:byFrom = false OR q.inspectionDate >= :dateFrom) " +
-           "AND (:byTo = false OR q.inspectionDate <= :dateTo) " +
-           "AND (:byKeyword = false OR UPPER(q.inspectionNumber) LIKE CONCAT('%', :keyword, '%') " +
-           "     OR UPPER(q.id) LIKE CONCAT(:keyword, '%') " +
-           "     OR q.productionBatchId IN (SELECT b.id FROM ProductionBatch b WHERE b.factoryId = :factoryId " +
-           "                                AND UPPER(b.batchNumber) LIKE CONCAT('%', :keyword, '%'))) " +
-           "AND (:byNos = false OR q.productionBatchId IN (SELECT b2.id FROM ProductionBatch b2 " +
-           "                                WHERE b2.factoryId = :factoryId AND b2.batchNumber IN :batchNos)) " +
-           "ORDER BY q.inspectionDate DESC, q.id DESC")
-    Page<QualityInspection> searchForAdminListBound(@Param("factoryId") String factoryId,
-                                                    @Param("byBatch") boolean byBatch,
-                                                    @Param("productionBatchId") Long productionBatchId,
-                                                    @Param("byResult") boolean byResult,
-                                                    @Param("results") java.util.Collection<String> results,
-                                                    @Param("byFrom") boolean byFrom,
-                                                    @Param("dateFrom") LocalDate dateFrom,
-                                                    @Param("byTo") boolean byTo,
-                                                    @Param("dateTo") LocalDate dateTo,
-                                                    @Param("byKeyword") boolean byKeyword,
-                                                    @Param("keyword") String keyword,
-                                                    @Param("byNos") boolean byNos,
-                                                    @Param("batchNos") java.util.Collection<String> batchNos,
-                                                    Pageable pageable);
+    record AdminFilters(String factoryId, boolean byBatch, Long batchId, boolean byResult,
+                        Collection<String> results, boolean byFrom, LocalDate dateFrom,
+                        boolean byTo, LocalDate dateTo, boolean byKeyword, String keyword,
+                        boolean byNos, Collection<String> batchNos, boolean includeStandalone) {
+        public static AdminFilters of(String factoryId, Long batchId, Collection<String> results,
+                                      LocalDate dateFrom, LocalDate dateTo, String keyword,
+                                      Collection<String> batchNos, boolean includeStandalone) {
+            boolean byResult = results != null && !results.isEmpty();
+            boolean byKeyword = keyword != null && !keyword.isBlank();
+            boolean byNos = batchNos != null && !batchNos.isEmpty();
+            return new AdminFilters(factoryId, batchId != null, batchId == null ? -1L : batchId,
+                    byResult, byResult ? results : List.of(""),
+                    dateFrom != null, dateFrom == null ? LocalDate.of(1970, 1, 1) : dateFrom,
+                    dateTo != null, dateTo == null ? LocalDate.of(9999, 12, 31) : dateTo,
+                    byKeyword, byKeyword ? keyword.trim().toUpperCase(java.util.Locale.ROOT) : "",
+                    byNos, byNos ? batchNos : List.of(""), includeStandalone);
+        }
+    }
+
+    String ADMIN_FILTERS = """
+            FROM QualityInspection q
+            WHERE q.factoryId = :#{#filter.factoryId()}
+                AND (:#{#filter.includeStandalone()} = true OR q.productionBatchId IS NOT NULL OR q.inspectionStage IS NULL)
+                AND (:#{#filter.byBatch()} = false OR q.productionBatchId = :#{#filter.batchId()})
+                AND (:#{#filter.byResult()} = false OR UPPER(q.result) IN :#{#filter.results()})
+                AND (:#{#filter.byFrom()} = false OR q.inspectionDate >= :#{#filter.dateFrom()})
+                AND (:#{#filter.byTo()} = false OR q.inspectionDate <= :#{#filter.dateTo()})
+                AND (:#{#filter.byKeyword()} = false
+                    OR UPPER(q.inspectionNumber) LIKE CONCAT('%', :#{#filter.keyword()}, '%')
+                    OR UPPER(q.id) LIKE CONCAT(:#{#filter.keyword()}, '%')
+                    OR UPPER(q.inspectionObjectNumber) LIKE CONCAT('%', :#{#filter.keyword()}, '%')
+                    OR q.productionBatchId IN (SELECT b.id FROM ProductionBatch b
+                        WHERE b.factoryId = :#{#filter.factoryId()}
+                        AND UPPER(b.batchNumber) LIKE CONCAT('%', :#{#filter.keyword()}, '%')))
+                AND (:#{#filter.byNos()} = false OR q.productionBatchId IN (SELECT b2.id FROM ProductionBatch b2
+                    WHERE b2.factoryId = :#{#filter.factoryId()} AND b2.batchNumber IN :#{#filter.batchNos()}))
+            """;
+
+    String ADMIN_STAGE = """
+                AND (:byStage = false OR (:withoutStage = true AND q.inspectionStage IS NULL)
+                    OR (:withoutStage = false AND q.inspectionStage = :stage))
+            """;
+
+    @Query(value = "SELECT q " + ADMIN_FILTERS + ADMIN_STAGE + "ORDER BY q.inspectionDate DESC, q.id DESC",
+            countQuery = "SELECT COUNT(q) " + ADMIN_FILTERS + ADMIN_STAGE)
+    Page<QualityInspection> searchForAdminListBound(@Param("filter") AdminFilters filter,
+                                                   @Param("byStage") boolean byStage,
+                                                   @Param("withoutStage") boolean withoutStage,
+                                                   @Param("stage") InspectionStage stage,
+                                                   Pageable pageable);
+
+    interface StageCount {
+        InspectionStage getStage();
+        long getTotal();
+    }
+
+    @Query("SELECT q.inspectionStage AS stage, COUNT(q) AS total " + ADMIN_FILTERS + "GROUP BY q.inspectionStage")
+    List<StageCount> countAdminListByStage(@Param("filter") AdminFilters filter);
 
     /** 批量批次号查询的「找到哪些」: 本厂内、至少有一条质检记录的批次号 (精确匹配)。 */
     @Query("SELECT DISTINCT b.batchNumber FROM ProductionBatch b WHERE b.factoryId = :factoryId " +

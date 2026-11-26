@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
 import { get, post } from '@/api/request';
+import { i18n } from '@/i18n';
 import { ElMessage } from 'element-plus';
 import type { CsTableColumn as TableColumn } from '@/types/csTable';
 import { badgeColor } from '@/utils/csBadge';
@@ -25,6 +26,11 @@ import DynamicQualityInspectionForm from './DynamicQualityInspectionForm.vue';
 import { canReviewPassingReinspection } from '../reinspectionRelease';
 import { inspectionNumberLabel, hasInspectionNumber } from '../inspectionNumber';
 import { hasDynamicItems, type DynamicQualityForm, type DynamicQualitySubmitResponse } from './dynamicQualityInspection';
+import {
+  inspectionStages, objectsByStage, readStandardVersions,
+  type InspectionObject, type InspectionObjectType, type InspectionStage,
+  type InspectionStageFilter, type InspectionStandardOption,
+} from './inspectionStage';
 
 const authStore = useAuthStore();
 const permissionStore = usePermissionStore();
@@ -33,6 +39,7 @@ const canWrite = computed(() => permissionStore.canWrite('quality'));
 const { goCreate } = useCreateAndReturn();
 const route = useRoute();
 const router = useRouter();
+const { t } = i18n.global;
 const scopedBatchId = ref('');
 const scopedBatch = ref<TableRow | null>(null);
 const contextError = ref('');
@@ -53,9 +60,11 @@ const RESULT_ITEMS = [
 ];
 const PAGE_SIZE_ITEMS = [10, 20, 50, 100].map((n) => ({ label: `${n} 条/页`, value: n }));
 const C = { class: { th: 'text-center', td: 'text-center' } };
-const columns: TableColumn<TableRow>[] = [
+const columns = computed<TableColumn<TableRow>[]>(() => [
   { id: 'id', header: '质检编号' },
-  { accessorKey: 'batchNumber', header: '生产批次号', meta: { class: { td: 'min-w-56 whitespace-nowrap' } } },
+  { id: 'stage', header: t('quality.inspectionStage.stage') },
+  { accessorKey: 'batchNumber', header: t('quality.inspectionStage.object'), meta: { class: { td: 'min-w-56 whitespace-nowrap' } } },
+  { id: 'standardVersion', header: t('quality.inspectionStage.version'), meta: { class: { td: 'max-w-44 truncate' } } },
   { accessorKey: 'productName', header: '品名', meta: { class: { td: 'max-w-32 truncate' } } },
   { accessorKey: 'notes', header: '备注', meta: { class: { td: 'max-w-36 truncate' } } },
   { accessorKey: 'sampleSize', header: '抽样数', meta: C },
@@ -65,12 +74,32 @@ const columns: TableColumn<TableRow>[] = [
   { id: 'passRate', header: '抽检合格率', meta: C },
   { accessorKey: 'inspectionDate', header: '检测日期' },
   { id: 'actions', header: '操作', meta: { class: { td: 'whitespace-nowrap' } } },
-];
+]);
 
 const loading = ref(false);
 const submitting = ref(false);
 const tableData = ref<TableRow[]>([]);
 const pagination = ref({ page: 1, size: 10, total: 0 });
+const stageFilter = ref<InspectionStageFilter>('ALL');
+const stagesWithCounts = [...inspectionStages, 'UNASSIGNED'] as const;
+const stageCounts = ref<Partial<Record<Exclude<InspectionStageFilter, 'ALL'>, number>>>({});
+const stageTabs = computed(() => {
+  const counts = stageCounts.value;
+  const all = stagesWithCounts.every(stage => counts[stage] != null)
+    ? stagesWithCounts.reduce((sum, stage) => sum + (counts[stage] ?? 0), 0) : undefined;
+  return (['ALL', ...stagesWithCounts] as const).map(value => ({
+    value,
+    label: t('quality.inspectionStage.tab', {
+      stage: t(`quality.inspectionStage.${value}`),
+      count: (value === 'ALL' ? all : counts[value]) ?? '—',
+    }),
+  }));
+});
+
+function changeStage(value: InspectionStageFilter) {
+  stageFilter.value = value;
+  handleSearch();
+}
 
 const searchKeyword = ref('');
 const filterResult = ref('');
@@ -131,6 +160,105 @@ const dialogForm = ref({
   notes: '',
   customFields: {} as TableRow,
 });
+const entryStage = ref<InspectionStage>('IN_PROCESS');
+const objectTypes = computed(() => objectsByStage[entryStage.value]);
+const objectType = ref<InspectionObjectType>('PRODUCTION_BATCH');
+const objectNumber = ref('');
+const selectedObject = ref<InspectionObject | null>(null);
+const materialMatches = ref<InspectionObject[]>([]);
+const lookingUpObject = ref(false);
+const selectedStandardId = ref('');
+const standardOptions = ref<InspectionStandardOption[]>([]);
+const standardLoading = ref(false);
+const standardError = ref('');
+const selectedStandard = computed(() => standardOptions.value.find(item => item.id === selectedStandardId.value));
+const entryIsProduction = computed(() => entryStage.value === 'IN_PROCESS');
+const productionSelection = computed(() => ({
+  inspectionStage: 'IN_PROCESS' as const,
+  inspectionObjectType: 'PRODUCTION_BATCH' as const,
+  inspectionObjectId: dialogForm.value.batchId,
+}));
+let objectRequest = 0;
+let standardRequest = 0;
+
+function invalidateObject() {
+  objectRequest++;
+  selectedObject.value = null;
+  materialMatches.value = [];
+  lookingUpObject.value = false;
+}
+
+function selectMaterialBatch(id: string) {
+  selectedObject.value = materialMatches.value.find(batch => batch.id === id) ?? null;
+}
+
+async function lookUpObject() {
+  const number = objectNumber.value.trim();
+  if (!number || !factoryId.value) return;
+  const request = ++objectRequest;
+  const type = objectType.value;
+  lookingUpObject.value = true;
+  selectedObject.value = null;
+  materialMatches.value = [];
+  try {
+    if (type === 'MATERIAL_BATCH') {
+      const result = await get<InspectionObject[]>(`/${factoryId.value}/processing/quality/inspection-material-batches`, {
+        params: { number },
+      });
+      if (request !== objectRequest) return;
+      if (!result.success || !result.data?.length) {
+        throw new Error(result.message || t('quality.inspectionStage.objectRequired'));
+      }
+      materialMatches.value = result.data;
+      if (result.data.length === 1) selectMaterialBatch(result.data[0].id);
+      return;
+    }
+    const result = await get<InspectionObject>(`/${factoryId.value}/processing/quality/inspection-object`, {
+      params: { type, number },
+    });
+    if (request !== objectRequest) return;
+    if (!result.success || !result.data?.id || result.data.type !== type) {
+      throw new Error(result.message || t('quality.inspectionStage.objectRequired'));
+    }
+    selectedObject.value = result.data;
+  } catch (error) {
+    if (request === objectRequest) ElMessage.error(error instanceof Error ? error.message : t('quality.inspectionStage.objectRequired'));
+  } finally {
+    if (request === objectRequest) lookingUpObject.value = false;
+  }
+}
+
+async function loadStandards() {
+  const request = ++standardRequest;
+  standardLoading.value = true;
+  standardOptions.value = [];
+  selectedStandardId.value = '';
+  standardError.value = '';
+  try {
+    const result = await get<InspectionStandardOption[]>(`/${factoryId.value}/quality-check-items/enabled`);
+    if (request !== standardRequest) return;
+    if (!result.success || !Array.isArray(result.data)) throw new Error(t('quality.inspectionStage.standardLoadError'));
+    standardOptions.value = result.data;
+  } catch (error) {
+    if (request === standardRequest) standardError.value = error instanceof Error ? error.message : t('quality.inspectionStage.standardLoadError');
+  } finally {
+    if (request === standardRequest) standardLoading.value = false;
+  }
+}
+
+function changeEntryStage(stage: InspectionStage) {
+  entryStage.value = stage;
+  objectType.value = objectsByStage[stage][0];
+  objectNumber.value = '';
+  invalidateObject();
+  invalidateDynamicRequest();
+  dialogForm.value.batchId = stage === 'IN_PROCESS' ? scopedBatchId.value : '';
+  if (entryIsProduction.value) {
+    if (!hasBatchContext.value) void loadProductionBatches();
+  } else {
+    void loadStandards();
+  }
+}
 
 // 已填写的抽样数是总数；编辑合格/不合格只平衡另一结果，不反改抽样数。
 // 尚未填抽样数时仍支持由两种结果计算总数；超量保留原输入并由提交校验拦截。
@@ -234,15 +362,18 @@ function resultColor(result: unknown) {
   return badgeColor(isPassResult(result) ? 'success' : (result === 'CONDITIONAL' ? 'warning' : 'danger'));
 }
 
-function getResultLabel(result: unknown): string {
+function getResultLabel(row: TableRow): string {
+  const result = row.result;
   if (isPassResult(result)) return '合格';
-  if (result === 'CONDITIONAL') return '有条件放行';
+  if (result === 'CONDITIONAL') return row.inspectionStage != null && row.productionBatchId == null
+    ? t('quality.inspectionStage.conditionalResult') : '有条件放行';
   if (result === 'PENDING') return '待检';
   if (result === 'FAIL' || result === 'FAILED') return '不合格';
   return String(result ?? '-');
 }
 
 let contextRequest = 0;
+let listRequest = 0;
 watch(() => [route.query.batchId, factoryId.value], async () => {
   const requestId = ++contextRequest;
   scopedBatch.value = null;
@@ -250,6 +381,8 @@ watch(() => [route.query.batchId, factoryId.value], async () => {
   contextLoading.value = false;
   contextError.value = '';
   tableData.value = [];
+  stageFilter.value = 'ALL';
+  stageCounts.value = {};
   pagination.value.total = 0;
   pagination.value.page = 1;
   searchKeyword.value = '';
@@ -259,6 +392,8 @@ watch(() => [route.query.batchId, factoryId.value], async () => {
   dateRange.value = null;
   dialogVisible.value = false;
   invalidateDynamicRequest();
+  invalidateObject();
+  standardRequest++;
   if (!hasBatchContext.value) {
     void loadData();
     return;
@@ -292,6 +427,7 @@ async function loadData() {
 
   loading.value = true;
   const currentContext = contextRequest;
+  const request = ++listRequest;
   try {
     if (!hasBatchContext.value) {
       summaryRequest.value = {
@@ -304,7 +440,11 @@ async function loadData() {
         dateTo: dateRange.value?.to,
       };
     }
-    const response = await get(`/${factoryId.value}/processing/quality/inspections`, {
+    const response = await get<{
+      content: TableRow[];
+      totalElements: number;
+      stageCounts?: typeof stageCounts.value;
+    }>(`/${factoryId.value}/processing/quality/inspections`, {
       params: {
         page: pagination.value.page,
         size: pagination.value.size,
@@ -312,14 +452,17 @@ async function loadData() {
         batchId: scopedBatchId.value || undefined,
         result: filterResult.value || undefined,
         batchNos: batchNos.value.length ? batchNos.value.join(',') : undefined,
+        stage: stageFilter.value === 'ALL' ? undefined : stageFilter.value,
+        includeStageCounts: true,
         dateFrom: dateRange.value?.from,
         dateTo: dateRange.value?.to
       }
     });
-    if (currentContext !== contextRequest) return;
+    if (currentContext !== contextRequest || request !== listRequest) return;
     if (response.success && response.data) {
       tableData.value = response.data.content || [];
       pagination.value.total = response.data.totalElements || 0;
+      stageCounts.value = response.data.stageCounts ?? {};
     } else if (response.success === false) {
       ElMessage.error(response.message || '加载质检记录失败');
     }
@@ -327,7 +470,7 @@ async function loadData() {
     // Interceptor already shows specific sticky toast for ApiError.
     console.error('加载失败:', error);
   } finally {
-    loading.value = false;
+    if (currentContext === contextRequest && request === listRequest) loading.value = false;
   }
 }
 
@@ -362,8 +505,9 @@ function handleCreate() {
   if (hasBatchContext.value && !scopedBatch.value) return;
   invalidateDynamicRequest();
   dialogForm.value = { batchId: scopedBatchId.value, sampleSize: null, passCount: null, failCount: null, result: '', notes: '', customFields: {} as TableRow };
+  const stage = stageFilter.value;
+  changeEntryStage(hasBatchContext.value || stage === 'ALL' || stage === 'UNASSIGNED' ? 'IN_PROCESS' : stage);
   dialogVisible.value = true;
-  if (!hasBatchContext.value) void loadProductionBatches();
 }
 
 function invalidateDynamicRequest(): void {
@@ -382,6 +526,7 @@ async function loadDynamicForm(batchId: string): Promise<void> {
   try {
     const response = await get<DynamicQualityForm>(
       `/${factoryId.value}/processing/batches/${encodeURIComponent(batchId)}/quality-form`,
+      { params: { allowUnconfigured: true } },
     );
     if (requestId !== dynamicRequest) return;
     if (!response.success || !response.data) {
@@ -403,8 +548,11 @@ async function loadDynamicForm(batchId: string): Promise<void> {
 }
 
 watch(() => [dialogVisible.value, dialogForm.value.batchId, factoryId.value], ([visible, batchId]) => {
-  if (visible && typeof batchId === 'string' && batchId) void loadDynamicForm(batchId);
+  if (visible && entryIsProduction.value && typeof batchId === 'string' && batchId) void loadDynamicForm(batchId);
+  else invalidateDynamicRequest();
 }, { flush: 'post' });
+
+watch([objectNumber, objectType], invalidateObject, { flush: 'sync' });
 
 function retryDynamicForm(): void {
   if (dialogForm.value.batchId) void loadDynamicForm(dialogForm.value.batchId);
@@ -422,8 +570,17 @@ function onDynamicSubmitted(_response: DynamicQualitySubmitResponse): void {
 }
 
 async function submitCreateForm() {
-  if (!dialogForm.value.batchId) {
+  if (submitting.value || !factoryId.value) return;
+  if (entryIsProduction.value && !dialogForm.value.batchId) {
     ElMessage.warning('请选择生产批次');
+    return;
+  }
+  if (!entryIsProduction.value && !selectedObject.value) {
+    ElMessage.warning(t('quality.inspectionStage.objectRequired'));
+    return;
+  }
+  if (!entryIsProduction.value && !selectedStandard.value) {
+    ElMessage.warning(t('quality.inspectionStage.standardRequired'));
     return;
   }
   if (!dialogForm.value.sampleSize || dialogForm.value.sampleSize <= 0) {
@@ -452,9 +609,18 @@ async function submitCreateForm() {
       notes: dialogForm.value.notes || undefined,
       customFields: dialogForm.value.customFields,
     };
-    // Inspector identity is already supplied by the existing authenticated controller.
+    if (entryIsProduction.value) {
+      Object.assign(body, productionSelection.value);
+    } else if (selectedObject.value && selectedStandard.value) {
+      body.inspectionStage = entryStage.value;
+      body.inspectionObjectType = selectedObject.value.type;
+      body.inspectionObjectId = selectedObject.value.id;
+      body.standardItemId = selectedStandard.value.id;
+      body.standardItemVersion = selectedStandard.value.version;
+    }
+    const query = entryIsProduction.value ? `?batchId=${encodeURIComponent(dialogForm.value.batchId)}` : '';
     const response = await post(
-      `/${factoryId.value}/processing/quality/inspections?batchId=${encodeURIComponent(dialogForm.value.batchId)}`,
+      `/${factoryId.value}/processing/quality/inspections${query}`,
       body
     );
     if (response.success) {
@@ -505,6 +671,15 @@ function registerDefect(row: TableRow) {
         <UButton v-if="canWrite" icon="i-lucide-plus" :disabled="contextLoading || !!contextError" @click="handleCreate">新建质检</UButton>
       </header>
 
+      <div class="stage-navigation">
+        <UTabs :model-value="stageFilter" :items="stageTabs" :content="false" variant="link"
+          data-testid="inspection-stage-tabs" @update:model-value="changeStage($event as InspectionStageFilter)" />
+        <UButton v-if="stageFilter === 'IN_PROCESS'" variant="outline" icon="i-lucide-clipboard-check"
+          data-testid="inspection-first-article" @click="router.push({ name: 'QualityFirstArticle' })">
+          {{ t('quality.inspectionStage.firstArticle') }}
+        </UButton>
+      </div>
+
       <div class="filters">
         <UInput
           v-model="searchKeyword"
@@ -524,6 +699,13 @@ function registerDefect(row: TableRow) {
         <template #empty><div class="cs-empty-art"><img :src="imgVision" alt="" width="280" class="art-main"><span>暂无数据</span></div></template>
         <!-- 质检编号 = 后端业务编号 QI-YYYYMMDD-NNNN; 没有时显示「未编号」, ⛔ 不截内部 UUID 冒充编号 -->
         <template #id-cell="{ row }"><span :class="hasInspectionNumber(row.original) ? 'mono' : 'unnumbered'">{{ inspectionNumberLabel(row.original) }}</span></template>
+        <template #stage-cell="{ row }">{{ t(`quality.inspectionStage.${row.original.inspectionStage ?? 'UNASSIGNED'}`) }}</template>
+        <template #batchNumber-cell="{ row }">{{ row.original.inspectionObjectNumber || row.original.batchNumber || '—' }}</template>
+        <template #standardVersion-cell="{ row }">
+          <span :title="readStandardVersions(row.original.standardSnapshot).join(' · ')">
+            {{ readStandardVersions(row.original.standardSnapshot).join(' · ') || '—' }}
+          </span>
+        </template>
         <!--
           原来这一列叫「质检员ID」且直接显示数字主键 —— 给用户看数据库标识。
           后端已补 inspectorName(解析不出时为 null, 不编造假名字), 这里优先显示姓名,
@@ -533,17 +715,17 @@ function registerDefect(row: TableRow) {
           {{ row.inspectorName || (row.inspectorId != null ? `#${row.inspectorId}` : '-') }}
         </template>
         <template #result-cell="{ row }">
-          <UBadge :color="resultColor(row.original.result)" variant="soft">{{ getResultLabel(row.original.result) }}</UBadge>
+          <UBadge :color="resultColor(row.original.result)" variant="soft">{{ getResultLabel(row.original) }}</UBadge>
         </template>
         <template #passRate-cell="{ row }">{{ row.original.passRate != null ? Number(row.original.passRate).toFixed(1) + '%' : '-' }}</template>
         <template #actions-cell="{ row }">
           <UButton color="primary" variant="link" size="xs" @click="showDetail(row.original)">查看详情</UButton>
-          <UButton v-if="canWrite && (['FAIL', 'FAILED', 'CONDITIONAL'].includes(String(row.original.result)) || canReviewPassingReinspection(scopedBatch, row.original))" color="primary" variant="link" size="xs" @click="reviewException(row.original)">{{ row.original.result === 'PASS' ? '复检放行复核' : '异常复核' }}</UButton>
+          <UButton v-if="canWrite && (row.original.inspectionStage == null || row.original.productionBatchId != null) && (['FAIL', 'FAILED', 'CONDITIONAL'].includes(String(row.original.result)) || canReviewPassingReinspection(scopedBatch, row.original))" color="primary" variant="link" size="xs" @click="reviewException(row.original)">{{ row.original.result === 'PASS' ? '复检放行复核' : '异常复核' }}</UButton>
           <UButton v-if="canWrite && row.original.id" color="warning" variant="link" size="xs" @click="registerDefect(row.original)">登记不良</UButton>
         </template>
       </UTable>
 
-      <TableFooter v-if="!hasBatchContext"
+      <TableFooter v-if="!hasBatchContext && stageFilter === 'ALL'"
         :stats="footerStats"
         :loading="footerLoading"
         :show-export="false"
@@ -559,8 +741,14 @@ function registerDefect(row: TableRow) {
     <!-- 新建质检对话框 -->
     <el-dialog v-model="dialogVisible" title="新建质检记录" width="560px" :close-on-click-modal="false">
       <el-form :model="dialogForm" label-width="90px">
-        <el-form-item label="生产批次" required>
-          <el-select v-model="dialogForm.batchId" placeholder="选择生产批次" filterable :disabled="hasBatchContext || dynamicFormLoading" style="width: 100%">
+        <el-form-item :label="t('quality.inspectionStage.stage')" required>
+          <el-select :model-value="entryStage" :disabled="hasBatchContext || submitting" style="width: 100%"
+            data-testid="inspection-entry-stage" @update:model-value="changeEntryStage">
+            <el-option v-for="stage in inspectionStages" :key="stage" :value="stage" :label="t(`quality.inspectionStage.${stage}`)" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="entryIsProduction" :label="t('quality.inspectionStage.PRODUCTION_BATCH')" required>
+          <el-select v-model="dialogForm.batchId" :placeholder="t('quality.inspectionStage.selectBatch')" filterable :disabled="hasBatchContext || dynamicFormLoading || submitting" style="width: 100%">
             <el-option
               v-for="b in productionBatches"
               :key="String(b.id)"
@@ -570,6 +758,43 @@ function registerDefect(row: TableRow) {
           </el-select>
           <UpstreamMissingHint v-if="productionBatches.length === 0" description="暂无生产批次，无法发起质检" target-module="production" require-write action-text="去生产管理" contact-text="请联系生产部门先开工生产批次" @action="goCreate('/production/plans')" />
         </el-form-item>
+        <template v-else>
+          <el-form-item :label="t('quality.inspectionStage.objectType')" required>
+            <el-select v-if="objectTypes.length > 1" v-model="objectType" :disabled="submitting" style="width: 100%" data-testid="inspection-object-type">
+              <el-option v-for="type in objectTypes" :key="type" :value="type" :label="t(`quality.inspectionStage.${type}`)" />
+            </el-select>
+            <span v-else>{{ t(`quality.inspectionStage.${objectType}`) }}</span>
+          </el-form-item>
+          <el-form-item :label="t('quality.inspectionStage.object')" required>
+            <el-input v-model="objectNumber" :placeholder="t('quality.inspectionStage.objectPlaceholder')"
+              :disabled="submitting" data-testid="inspection-object-number" @keydown.enter.prevent="lookUpObject">
+              <template #append>
+                <el-button :loading="lookingUpObject" :disabled="!objectNumber.trim() || submitting"
+                  data-testid="inspection-object-lookup" @click="lookUpObject">{{ t('quality.inspectionStage.lookup') }}</el-button>
+              </template>
+            </el-input>
+            <el-select v-if="materialMatches.length > 1" :model-value="selectedObject?.id" :disabled="submitting"
+              :placeholder="t('quality.inspectionStage.selectMatchingMaterialBatch')" class="mt-2" style="width: 100%"
+              data-testid="inspection-material-match" @update:model-value="selectMaterialBatch">
+              <el-option v-for="batch in materialMatches" :key="batch.id" :value="batch.id"
+                :label="`${batch.number} · ${batch.id}`" />
+            </el-select>
+            <el-tag v-else-if="selectedObject" type="success" class="mt-2" data-testid="inspection-object-selected">
+              {{ selectedObject.number }}
+            </el-tag>
+          </el-form-item>
+          <el-form-item :label="t('quality.inspectionStage.standard')" required>
+            <el-select v-model="selectedStandardId" filterable :loading="standardLoading" :disabled="submitting"
+              :placeholder="t('quality.inspectionStage.standardRequired')" style="width: 100%" data-testid="inspection-entry-standard">
+              <el-option v-for="item in standardOptions" :key="item.id" :value="item.id"
+                :label="`${item.itemCode} · ${item.itemName} · v${item.version}`" />
+            </el-select>
+            <el-button link type="primary" :disabled="standardLoading || submitting" @click="loadStandards">
+              {{ t('quality.inspectionStage.reloadStandard') }}
+            </el-button>
+            <span v-if="standardError" role="alert">{{ standardError }}</span>
+          </el-form-item>
+        </template>
         <template v-if="dynamicFormLoading">
           <el-alert title="正在读取当前批次的质检标准…" type="info" :closable="false" show-icon />
           <div class="dynamic-loading" role="status">请稍候，标准读取完成后才能提交。</div>
@@ -588,11 +813,13 @@ function registerDefect(row: TableRow) {
           :batch-number="scopedBatch?.batchNumber"
           :product-name="scopedBatch?.productName"
           :form="dynamicForm"
+          :stage-selection="productionSelection"
           @submitted="onDynamicSubmitted"
           @cancel="closeDynamicDialog"
         />
         <template v-else>
-        <el-alert title="请记录实际抽样结果；抽样数量与生产数量分别统计，不会改写生产良品率。" type="info" :closable="false" />
+        <el-alert v-if="entryIsProduction" title="请记录实际抽样结果；抽样数量与生产数量分别统计，不会改写生产良品率。" type="info" :closable="false" />
+        <el-alert v-else :title="t('quality.inspectionStage.samplingPrompt')" type="info" :closable="false" />
         <!-- Issue #745: 抽样/合格/不合格 联动自动平衡 - 填两个第三自动算 -->
         <el-form-item label="抽样数量" required>
           <el-input-number
@@ -633,6 +860,7 @@ function registerDefect(row: TableRow) {
           <el-select v-model="dialogForm.result" placeholder="选择检验结果" style="width: 100%">
             <el-option label="合格" value="PASS" />
             <el-option label="不合格" value="FAIL" />
+            <el-option v-if="!entryIsProduction" :label="t('quality.inspectionStage.conditionalResult')" value="CONDITIONAL" />
             <el-option label="待复检" value="PENDING" />
           </el-select>
         </el-form-item>
@@ -644,7 +872,8 @@ function registerDefect(row: TableRow) {
       </el-form>
       <template v-if="!dynamicDialogMode" #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="submitCreateForm">确定</el-button>
+        <el-button type="primary" :loading="submitting" :disabled="!entryIsProduction && !selectedObject"
+          @click="submitCreateForm">确定</el-button>
       </template>
     </el-dialog>
 
@@ -659,7 +888,9 @@ function registerDefect(row: TableRow) {
       <template #body>
         <dl v-if="detailData" class="detail">
           <div><dt>质检编号</dt><dd :class="hasInspectionNumber(detailData) ? 'mono' : 'unnumbered'">{{ inspectionNumberLabel(detailData) }}</dd></div>
-          <div><dt>生产批次号</dt><dd>{{ detailData.batchNumber || '未提供' }}</dd></div>
+          <div><dt>{{ t('quality.inspectionStage.stage') }}</dt><dd>{{ t(`quality.inspectionStage.${detailData.inspectionStage ?? 'UNASSIGNED'}`) }}</dd></div>
+          <div><dt>{{ t('quality.inspectionStage.object') }}</dt><dd>{{ detailData.inspectionObjectNumber || detailData.batchNumber || '—' }}</dd></div>
+          <div><dt>{{ t('quality.inspectionStage.version') }}</dt><dd>{{ readStandardVersions(detailData.standardSnapshot).join(' · ') || '—' }}</dd></div>
           <div><dt>品名</dt><dd>{{ detailData.productName || '未提供' }}</dd></div>
           <div><dt>工序</dt><dd>未提供工序关联</dd></div>
           <div><dt>备注</dt><dd>{{ detailData.notes || '-' }}</dd></div>
@@ -670,7 +901,7 @@ function registerDefect(row: TableRow) {
           </div>
           <div>
             <dt>检测结果</dt>
-            <dd><UBadge :color="resultColor(detailData.result)" variant="soft">{{ getResultLabel(detailData.result) }}</UBadge></dd>
+            <dd><UBadge :color="resultColor(detailData.result)" variant="soft">{{ getResultLabel(detailData) }}</UBadge></dd>
           </div>
           <div><dt>等级</dt><dd>{{ detailData.qualityGrade || '-' }}</dd></div>
           <div><dt>抽检合格率</dt><dd>{{ detailData.passRate != null ? Number(detailData.passRate).toFixed(1) + '%' : '-' }}</dd></div>
@@ -689,6 +920,7 @@ function registerDefect(row: TableRow) {
 .count { color: var(--cs-muted); font-size: var(--cs-font-small); font-weight: 400; }
 .spacer { flex: 1; }
 .filters { display: flex; gap: var(--cs-space-3); align-items: center; flex-wrap: wrap; padding: var(--cs-space-4) var(--cs-space-5); }
+.stage-navigation { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--cs-space-2); padding-inline: var(--cs-space-5); }
 .pager { display: flex; justify-content: flex-end; align-items: center; gap: var(--cs-space-3); padding: var(--cs-space-4) var(--cs-space-5); border-top: 1px solid var(--cs-border); }
 .detail { display: grid; gap: var(--cs-space-3); margin: 0; }
 .mono { font-variant-numeric: tabular-nums; white-space: nowrap; }

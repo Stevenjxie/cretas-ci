@@ -98,7 +98,7 @@ public class QualityCheckItemServiceImpl implements QualityCheckItemService {
     @Override
     @Transactional
     public QualityCheckItemDTO updateQualityCheckItem(String factoryId, String itemId, UpdateQualityCheckItemRequest request) {
-        QualityCheckItem item = findByIdAndFactory(itemId, factoryId);
+        QualityCheckItem item = lockFactoryItem(itemId, factoryId);
 
         if (request.getItemName() != null) item.setItemName(request.getItemName());
         if (request.getCategory() != null) item.setCategory(request.getCategory());
@@ -131,7 +131,7 @@ public class QualityCheckItemServiceImpl implements QualityCheckItemService {
     @Override
     @Transactional
     public void deleteQualityCheckItem(String factoryId, String itemId) {
-        QualityCheckItem item = findByIdAndFactory(itemId, factoryId);
+        QualityCheckItem item = lockFactoryItem(itemId, factoryId);
 
         // 检查是否有绑定
         long bindingCount = bindingRepository.countByQualityCheckItemIdAndEnabledTrueAndDeletedAtIsNull(itemId);
@@ -468,6 +468,11 @@ public class QualityCheckItemServiceImpl implements QualityCheckItemService {
     }
 
     // ==================== 私有方法 ====================
+
+    private QualityCheckItem lockFactoryItem(String itemId, String factoryId) {
+        return qualityCheckItemRepository.lockFactoryItem(itemId, factoryId)
+                .orElseThrow(() -> new EntityNotFoundException("Quality check item", itemId));
+    }
 
     private QualityCheckItem findByIdAndFactory(String itemId, String factoryId) {
         return qualityCheckItemRepository.findById(itemId)

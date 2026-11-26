@@ -2,9 +2,11 @@ package com.cretas.aims.repository;
 
 import com.cretas.aims.entity.config.QualityCheckItem;
 import com.cretas.aims.entity.enums.QualityCheckCategory;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -29,6 +31,10 @@ public interface QualityCheckItemRepository extends JpaRepository<QualityCheckIt
      * 根据工厂ID分页查询
      */
     Page<QualityCheckItem> findByFactoryIdAndDeletedAtIsNull(String factoryId, Pageable pageable);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT q FROM QualityCheckItem q WHERE q.id = :id AND q.factoryId = :factoryId")
+    Optional<QualityCheckItem> lockFactoryItem(@Param("id") String id, @Param("factoryId") String factoryId);
 
     /**
      * 根据工厂ID查询所有启用的项目
