@@ -19,7 +19,9 @@ import { usePermissionStore } from '/src/store/modules/permission';
 import productRouter from '/src/router';
 
 if (!['http://127.0.0.1:31762', 'http://127.0.0.1:31763'].includes(location.origin)) throw Error('Loopback fixture only');
-const factory = new URLSearchParams(location.search).get('factory') || 'FIXTURE-BLACKLAKE';
+const params = new URLSearchParams(location.search);
+const factory = params.get('factory') || 'FIXTURE-BLACKLAKE';
+const workspace = params.has('workspace');
 localStorage.setItem('cretas_user', JSON.stringify({
   id: 'factory-fixture', userType: 'factory',
   factoryUser: { id: 'factory-fixture', factoryId: factory, factoryType: 'FACTORY', role: 'factory_super_admin' },
@@ -28,11 +30,12 @@ const pinia = createPinia();
 usePermissionStore(pinia).setRole('factory_super_admin', factory, 'FACTORY', 'factory-fixture', { skipDbLoad: true });
 const router = createRouter({
   history: createWebHashHistory(),
-  routes: productRouter.getRoutes().filter(record => record.components?.default && !record.path.includes(':'))
-    .map(record => ({ path: record.path, name: record.name, component: record.components.default, props: record.props.default })),
+  routes: workspace ? productRouter.options.routes
+    : productRouter.getRoutes().filter(record => record.components?.default && !record.path.includes(':'))
+      .map(record => ({ path: record.path, name: record.name, component: record.components.default, props: record.props.default })),
 });
 registerEChartsTheme();
-const App = () => h('main', { style: { padding: '22px', minHeight: '100vh' } }, [
+const App = () => workspace ? h(RouterView) : h('main', { style: { padding: '22px', minHeight: '100vh' } }, [
   h('p', { style: { color: '#61758a', margin: '0 0 12px' } }, 'SmartBI · 本地隔离测试夹具'),
   h(RouterView),
 ]);

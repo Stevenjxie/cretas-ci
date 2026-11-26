@@ -59,8 +59,9 @@ function selectKpi(sub: string | number) {
     <template #title>{{ t('common.blacklakeFixed.source.failed') }}</template>
     <el-button size="small" @click="reload">{{ t('common.blacklakeFixed.source.retry') }}</el-button>
   </el-alert>
-  <template v-else>
-    <div v-if="state === 'blacklake'" class="bi-source-control" data-testid="fixed-bi-source">
+  <!-- Keep the controls and board inside a single workspace content root. -->
+  <div v-else-if="state === 'blacklake'">
+    <div class="bi-source-control" data-testid="fixed-bi-source">
       <el-radio-group v-model="nativeSelected" :aria-label="t('common.blacklakeFixed.source.label')">
         <el-radio-button :value="false">{{ t('common.blacklakeFixed.source.blacklake') }}</el-radio-button>
         <el-radio-button :value="true">{{ t('common.blacklakeFixed.source.native') }}</el-radio-button>
@@ -68,7 +69,7 @@ function selectKpi(sub: string | number) {
       <span v-if="nativeSelected">{{ t('common.blacklakeFixed.source.nativeHelp') }}</span>
       <span v-else>{{ t('common.blacklakeFixed.source.blacklakeHelp') }}</span>
     </div>
-    <template v-if="state === 'blacklake' && !nativeSelected">
+    <template v-if="!nativeSelected">
       <template v-if="page === 'business'">
         <el-tabs :model-value="businessTab" @tab-change="selectTab">
           <el-tab-pane v-for="tab in businessTabs" :key="tab.key" :name="tab.key" :label="t(tab.labelKey)" />
@@ -85,7 +86,8 @@ function selectKpi(sub: string | number) {
       <BlacklakeFixedBoard :factory-id="factoryId" :module="selectedModule" :default-period="period" :overview="overview" />
     </template>
     <slot v-else />
-  </template>
+  </div>
+  <slot v-else />
 </template>
 
 <style scoped>

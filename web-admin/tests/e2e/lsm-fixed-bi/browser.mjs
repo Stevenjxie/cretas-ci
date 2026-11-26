@@ -43,6 +43,17 @@ const fixtures = [
   ['mapping', '/smart-bi/mapping-review', undefined],
   ['feedback', '/smart-bi/food-kb-feedback', undefined],
 ];
+const workspaceEntries = [
+  ['AI经营报告', '/analytics/ai-reports', '产品 A · P1'],
+  ['经营指标', '/analytics/indicators', '成品入库良品为 100 KG'],
+  ['经营驾驶舱', '/smart-bi/dashboard', '成品入库良品为 100 KG'],
+  ['经营分析', hub, '每日工单总成本为 180 元'],
+  ['异常预警', '/analytics/alert-dashboard', '产品 A · P1'],
+  ['进销存总览', '/analytics/supply-chain', '物料领料净量为 25 KG'],
+  ['成本损耗异常', '/production/cost-deviation-cases', '每日工单总成本为 180 元'],
+  ['成本汇总', '/production-analytics/cost-summary', '每日工单总成本为 180 元'],
+  ['分析概览', '/analytics/overview', '每日工单总成本为 180 元'],
+];
 const row = (date, qty, defect, unit = 'KG', processName = '成品入库') => ({
   reportDate: date, productCode: 'P1', productName: '产品 A', processName, unit,
   goodQty: qty, defectQty: defect, defectRate: defect / (defect + qty) * 100, reportCount: 2,
@@ -141,7 +152,50 @@ async function open(factory, path) {
   await page.locator('main > :not(p)').first().waitFor({ state: 'attached', timeout: 30_000 });
 }
 
-try {
+async function verifyWorkspace() {
+  await page.goto(`${base}/tests/e2e/lsm-fixed-bi/fixture.html?factory=${blacklake}&workspace#/smart-bi/dashboard`);
+  const groupTitle = page.locator('.app-sidebar .el-sub-menu__title').filter({ hasText: /^数据与分析$/ });
+  const group = groupTitle.locator('..');
+  const workspace = page.locator('main.app-content');
+  const board = workspace.getByTestId('blacklake-fixed-board');
+  const summary = board.getByTestId('blacklake-synthesis');
+  const failures = [];
+  for (const [index, [name, path, fact]] of workspaceEntries.entries()) {
+    const startErrors = runtimeErrors.length;
+    if (!await group.evaluate(node => node.classList.contains('is-opened'))) await groupTitle.click();
+    await group.locator('.el-menu-item').filter({
+      has: page.locator('.menu-title-copy').filter({ hasText: new RegExp(`^${name}$`) }),
+    }).click();
+    await expect.poll(() => new URL(page.url()).hash.slice(1).split('?')[0]).toBe(path);
+    await expect(summary).toContainText(fact, { timeout: 20_000 });
+    const cards = board.getByTestId('blacklake-fixed-chart');
+    await expect(cards.first().locator('canvas').first()).toBeVisible();
+    expect(await board.getByTestId('blacklake-chart-analysis').count()).toBe(await cards.count());
+    expect(runtimeErrors.slice(startErrors)).toEqual([]);
+
+    // A connected chart can still sit far below the first screen in the real
+    // workspace. Measure before any assertion or screenshot can scroll it.
+    const geometry = await workspace.evaluate(element => {
+      const source = element.querySelector('[data-testid="fixed-bi-source"]');
+      const heading = element.querySelector('[data-testid="blacklake-fixed-board"] h2');
+      const analysis = element.querySelector('[data-testid="blacklake-synthesis"] h3');
+      return {
+        sourceHeight: source.getBoundingClientRect().height,
+        headingTop: heading.getBoundingClientRect().top,
+        synthesisTop: analysis.getBoundingClientRect().top,
+        viewportHeight: window.innerHeight,
+      };
+    });
+    const image = `workspace-${index + 1}.png`;
+    await page.screenshot({ path: resolve(out, image), animations: 'disabled' });
+    evidence.push({ name, path, image, charts: await cards.count(), ...geometry });
+    if (geometry.headingTop < 0 || geometry.headingTop >= geometry.viewportHeight
+      || geometry.synthesisTop < 0 || geometry.synthesisTop >= geometry.viewportHeight) failures.push(name);
+  }
+  expect(failures, '工作台各入口首屏应显示黑湖看板和综合分析标题').toEqual([]);
+}
+
+async function verifyFixture() {
   for (const [name, path, fact] of fixtures) {
     const start = calls.length;
     const startErrors = runtimeErrors.length;
@@ -213,6 +267,11 @@ try {
     expect(await page.getByTestId('fixed-bi-source').count()).toBe(0);
     await page.screenshot({ path: resolve(out, `${mode}-${factory}.png`), fullPage: true, animations: 'disabled' });
   }
+}
+
+try {
+  if (mode === 'workspace') await verifyWorkspace();
+  else await verifyFixture();
 } finally {
   await writeFile(resolve(out, `${mode}-browser.json`), JSON.stringify({ evidence, nativeSnapshots, runtimeErrors, calls }, null, 2));
   await browser.close();
