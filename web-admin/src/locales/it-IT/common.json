@@ -1,4 +1,6 @@
 {
+  "common.calibrationList.averageCompositeScore30Days": "Punteggio composito medio (30 giorni)",
+  "common.calibrationList.sessionCount": "Sessioni",
   "common.ask.prompt.salesThisMonth": "Quali sono le vendite di questo mese?",
   "common.ask.prompt.lowestMargin": "Quali prodotti hanno avuto l’utile lordo più basso questo mese?",
   "common.ask.prompt.mostReceivables": "Quale cliente ha il debito maggiore?",

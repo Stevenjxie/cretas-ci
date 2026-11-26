@@ -11,14 +11,12 @@ import {
   createCalibrationSession,
   updateCalibrationSessionStatus,
   deleteCalibrationSession,
-  getCalibrationStatistics,
-  getFactoryOptions
+  getCalibrationAverageScore,
 } from '@/api/calibration';
+import { listPlatformFactories, type PlatformFactory } from '@/api/platformFactoryMenus';
 import type {
   CalibrationSession,
   CalibrationSessionStatus,
-  CalibrationStatistics,
-  FactoryOption,
   CreateCalibrationSessionRequest
 } from '@/types/calibration';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -34,13 +32,16 @@ import {
   TrendCharts,
   Histogram
 } from '@element-plus/icons-vue';
+import { useT } from '@/i18n-pilot/useT';
+import { toDateString } from '@/utils/dateFormat';
 
 const router = useRouter();
 const authStore = useAuthStore();
+const { t } = useT();
 
 // 判断是否为平台管理员
 const isPlatformAdmin = computed(() => {
-  return authStore.user?.role === 'platform_admin';
+  return authStore.currentRole === 'platform_admin';
 });
 
 // 当前工厂 ID
@@ -63,11 +64,13 @@ const searchForm = ref({
 });
 
 // 工厂选择
-const factoryOptions = ref<FactoryOption[]>([]);
+const factoryOptions = ref<PlatformFactory[]>([]);
 const selectedFactoryId = ref<string>('');
 
 // 统计数据
-const statistics = ref<CalibrationStatistics | null>(null);
+const averageCompositeScore = ref<number | null>(null);
+const sessionCount = ref<number | null>(null);
+let scoreRequest = 0;
 
 // 创建会话对话框
 const createDialogVisible = ref(false);
@@ -105,10 +108,7 @@ async function loadFactoryOptions() {
   if (!isPlatformAdmin.value) return;
 
   try {
-    const response = await getFactoryOptions();
-    if (response.success && response.data) {
-      factoryOptions.value = response.data;
-    }
+    factoryOptions.value = await listPlatformFactories();
   } catch (e) {
     // UX polish (2026-05-20): interceptor toast already covers 4xx/5xx; suppress
     // double toast for this background load — factory dropdown empty is a soft
@@ -118,10 +118,19 @@ async function loadFactoryOptions() {
 }
 
 async function loadStatistics() {
+  const request = ++scoreRequest;
+  averageCompositeScore.value = null;
+  const factoryId = currentFactoryId.value;
+  if (!factoryId) return;
+  const end = new Date();
+  const start = new Date(end);
+  start.setDate(end.getDate() - 29);
   try {
-    const response = await getCalibrationStatistics(currentFactoryId.value);
-    if (response.success && response.data) {
-      statistics.value = response.data;
+    const response = await getCalibrationAverageScore(
+      toDateString(start), toDateString(end), factoryId,
+    );
+    if (request === scoreRequest && response.success) {
+      averageCompositeScore.value = response.data?.averageCompositeScore ?? null;
     }
   } catch (e) {
     // Interceptor shows specific toast; dedupe fallback
@@ -134,6 +143,7 @@ const featureNotImplemented = ref(false);
 
 async function loadData() {
   loading.value = true;
+  sessionCount.value = null;
   try {
     const response = await getCalibrationSessions({
       page: pagination.value.page - 1,
@@ -148,6 +158,7 @@ async function loadData() {
     if (response.success && response.data) {
       tableData.value = response.data.content || [];
       pagination.value.total = response.data.totalElements || 0;
+      sessionCount.value = response.data.totalElements ?? null;
     }
   } catch (e) {
     // Apr 24: 404 (endpoint 未实现) 时走友好 empty state, 不弹 toast
@@ -415,15 +426,15 @@ function getScoreColor(score?: number) {
 <template>
   <div class="page-wrapper">
     <!-- 统计卡片 -->
-    <div class="statistics-row" v-if="statistics">
+    <div class="statistics-row">
       <el-card class="stat-card" shadow="hover">
         <div class="stat-content">
           <div class="stat-icon" style="background: linear-gradient(135deg, var(--cs-primary), #66b1ff)">
             <el-icon><Histogram /></el-icon>
           </div>
           <div class="stat-info">
-            <div class="stat-value">{{ statistics.totalSessions }}</div>
-            <div class="stat-label">总会话数</div>
+            <div class="stat-value">{{ sessionCount ?? '-' }}</div>
+            <div class="stat-label">{{ t('common.calibrationList.sessionCount') }}</div>
           </div>
         </div>
       </el-card>
@@ -433,8 +444,8 @@ function getScoreColor(score?: number) {
             <el-icon><TrendCharts /></el-icon>
           </div>
           <div class="stat-info">
-            <div class="stat-value">{{ statistics.averageScore?.toFixed(1) || '-' }}</div>
-            <div class="stat-label">平均得分</div>
+            <div class="stat-value">{{ averageCompositeScore?.toFixed(1) ?? '-' }}</div>
+            <div class="stat-label">{{ t('common.calibrationList.averageCompositeScore30Days') }}</div>
           </div>
         </div>
       </el-card>
@@ -444,9 +455,7 @@ function getScoreColor(score?: number) {
             <el-icon><Timer /></el-icon>
           </div>
           <div class="stat-info">
-            <div class="stat-value" :style="{ color: statistics.averageImprovement >= 0 ? '#67C23A' : '#F56C6C' }">
-              {{ statistics.averageImprovement >= 0 ? '+' : '' }}{{ statistics.averageImprovement?.toFixed(1) || '-' }}%
-            </div>
+            <div class="stat-value">-</div>
             <div class="stat-label">平均改进</div>
           </div>
         </div>
@@ -472,9 +481,9 @@ function getScoreColor(score?: number) {
             >
               <el-option
                 v-for="factory in factoryOptions"
-                :key="factory.factoryId"
+                :key="factory.id"
                 :label="factory.name"
-                :value="factory.factoryId"
+                :value="factory.id"
               />
             </el-select>
             <el-button type="primary" :icon="Plus" @click="handleCreate">

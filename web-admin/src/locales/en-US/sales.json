@@ -1,4 +1,8 @@
 {
+  "sales.deliveryAllocation.batchNumber": "Batch number",
+  "sales.deliveryAllocation.productionDate": "Production date",
+  "sales.deliveryAllocation.availableQuantity": "Available quantity",
+  "sales.deliveryAllocation.allocatedQuantity": "Allocated quantity",
   "sales.customers_list.example_cold_chain": "regional cold chain distributor",
   "sales.customers_list.example_wholesaler": "local food wholesaler",
   "sales.customers_list.example_supermarket": "neighborhood supermarket",

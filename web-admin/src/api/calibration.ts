@@ -23,7 +23,7 @@ import type {
   CalibrationSessionQueryParams,
   CalibrationSessionPageResponse,
   CreateCalibrationSessionRequest,
-  CalibrationStatistics,
+  CalibrationAverageScore,
   CalibrationHistoryItem
 } from '@/types/calibration';
 
@@ -297,13 +297,12 @@ export function getCalibrationMetrics(factoryId?: string) {
 }
 
 /**
- * 获取校准统计数据
- * @param factoryId 工厂ID
+ * 获取指定日期范围内的平均综合得分
  */
-export function getCalibrationStatistics(factoryId?: string) {
-  // Apr 24 2026: 后端 /statistics 端点尚未实现. _silent 抑制 toast.
-  const params = factoryId ? { factoryId } : undefined;
-  return get<CalibrationStatistics>(`${API_PREFIX}/statistics`, { params, _silent: true } as never);
+export function getCalibrationAverageScore(startDate: string, endDate: string, factoryId: string) {
+  return get<CalibrationAverageScore>(`${API_PREFIX}/metrics/average-score`, {
+    params: { factoryId, startDate, endDate },
+  });
 }
 
 /**

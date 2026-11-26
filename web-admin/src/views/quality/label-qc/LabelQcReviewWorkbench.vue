@@ -127,6 +127,9 @@ const shiftPressed = ref(false);
 const showTechnicalObjectReview = ref(false);
 const supplementalLabelType = ref<LabelQcObjectType | null>(null);
 const proxiedImageUrl = ref<string | null>(null);
+const refreshedThumbnails = ref<Record<string, string>>({});
+const thumbnailRequests = new Set<string>();
+let thumbnailVersion = 0;
 let imageRequestToken = 0;
 
 const activePhoto = computed<LabelQcPhoto>(
@@ -334,6 +337,25 @@ async function loadActiveImage(): Promise<void> {
   } catch {
     if (token === imageRequestToken) resetMainImageState();
   }
+}
+
+async function refreshThumbnail(photoId: string): Promise<void> {
+  if (thumbnailRequests.has(photoId)) return;
+  thumbnailRequests.add(photoId);
+  const version = thumbnailVersion;
+  try {
+    const blob = await getLabelQcPhotoImageBlob(props.factoryId, photoId);
+    if (version === thumbnailVersion) refreshedThumbnails.value[photoId] = URL.createObjectURL(blob);
+  } catch {
+    // Keep the photo selectable so the main preview can retry independently.
+  }
+}
+
+function clearThumbnails() {
+  thumbnailVersion += 1;
+  thumbnailRequests.clear();
+  Object.values(refreshedThumbnails.value).forEach(url => URL.revokeObjectURL(url));
+  refreshedThumbnails.value = {};
 }
 
 function selectPhoto(index: number): void {
@@ -1191,6 +1213,7 @@ function retryMainImage(): void {
 watch(
   () => props.detail,
   (detail) => {
+    clearThumbnails();
     drafts.value = buildReviewDraft(detail);
     activePhotoIndex.value = 0;
     selectedKey.value = null;
@@ -1218,6 +1241,8 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  imageRequestToken += 1;
+  clearThumbnails();
   resizeObserver?.disconnect();
   if (proxiedImageUrl.value) URL.revokeObjectURL(proxiedImageUrl.value);
   if (typeof window === 'undefined') return;
@@ -1256,7 +1281,9 @@ onBeforeUnmount(() => {
           :aria-label="t('quality.label_qc_review_workbench.photo_status_dffbe62f68e5', { photo: index + 1, status: drafts[index] && isPhotoComplete(drafts[index]!) ? t('quality.label_qc_review_workbench.text_f28461bb49c8') : t('quality.label_qc_review_workbench.text_a8b0bd9c65f7') })"
           @click="selectPhoto(index)"
         >
-          <img v-if="photo.imageUrl" :src="photo.imageUrl" :alt="t('quality.label_qc_review_workbench.text_e815658bbb85', { value1: String(index + 1) })">
+          <img v-if="photo.imageUrl" :src="refreshedThumbnails[photo.id] || photo.imageUrl"
+            :alt="t('quality.label_qc_review_workbench.text_e815658bbb85', { value1: String(index + 1) })"
+            @error="refreshThumbnail(photo.id)">
           <span class="photo-index">{{ index + 1 }}</span>
           <span class="photo-badge">
             <Check v-if="drafts[index] && isPhotoComplete(drafts[index]!)" />

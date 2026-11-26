@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { flushPromises, shallowMount } from '@vue/test-utils';
 import type { LabelQcTaskDetail } from '@/api/labelQc';
+import { getLabelQcPhotoImageBlob } from '@/api/labelQc';
 import { loadLocaleModule } from '@/i18n';
 import { setExplicitLocale } from '@/i18n/preferences';
 import Workbench from './LabelQcReviewWorkbench.vue';
@@ -55,4 +56,36 @@ it('renders the default rejection note in Italian and emits the original Chinese
     photos: [{ photoId: 'photo-1', annotations: [{ annotationId: 'annotation-1', label: 'NO_DEFECT', notes: '人工复核：AI 疑点不成立' }] }],
   });
   page.unmount();
+});
+
+it('fetches a newly signed photo through the proxy when a rail thumbnail expires', async () => {
+  const expired = 'https://example.invalid/photo-2?sig=expired';
+  const blob = new Blob(['image'], { type: 'image/jpeg' });
+  const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:refreshed-photo');
+  const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+  const imageApi = vi.mocked(getLabelQcPhotoImageBlob);
+  imageApi.mockClear();
+  imageApi.mockRejectedValueOnce(new Error('No fixture for the active photo')).mockResolvedValueOnce(blob);
+  const page = shallowMount(Workbench, {
+    props: {
+      factoryId: 'F-1',
+      detail: { ...detail, photos: [...detail.photos, { ...detail.photos[0]!, id: 'photo-2', orderIndex: 1, imageUrl: expired }] },
+      canReview: true, submitting: false, retrying: false,
+    },
+  });
+  try {
+    const thumbnail = page.get('.photo-rail img');
+    expect(thumbnail.attributes('src')).toBe(expired);
+    await thumbnail.trigger('error');
+    await flushPromises();
+    expect(imageApi).toHaveBeenCalledWith('F-1', 'photo-2');
+    expect(thumbnail.attributes('src')).toBe('blob:refreshed-photo');
+    await thumbnail.trigger('error');
+    expect(imageApi.mock.calls.filter(([, id]) => id === 'photo-2')).toHaveLength(1);
+  } finally {
+    page.unmount();
+    expect(revokeUrl).toHaveBeenCalledWith('blob:refreshed-photo');
+    createUrl.mockRestore();
+    revokeUrl.mockRestore();
+  }
 });

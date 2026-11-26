@@ -1,4 +1,8 @@
 {
+  "sales.deliveryAllocation.batchNumber": "cb5386f1a98ac46c9b259df5506db1e91a7588f25e27f4fa0210df6ca39f570e",
+  "sales.deliveryAllocation.productionDate": "5f7ee6022bd9a6eab8960ae52b5dddb7349a17dd8118ea0d32163a49df7e19b5",
+  "sales.deliveryAllocation.availableQuantity": "c9d062cce03ae001c04e6d55ceeec54752b784eca121b28727fe37693a087c9b",
+  "sales.deliveryAllocation.allocatedQuantity": "d181197bd3205c131bedaa0b317338211edd9f7e55a6752d9dd55d037df34941",
   "sales.customers_list.action_051836569928": "051836569928a9f91145a70e00b212b62a06c21a97d2d828cb75acd3fbe851b9",
   "sales.customers_list.action_2f9daa828907": "2f9daa828907b93ff8a00d41a16828e0c6388bf3a95dadf816c8ee9c3bdac37d",
   "sales.customers_list.action_44ce7ae909bb": "44ce7ae909bbb28bbbe3cbbba8d617b71217869d62741b4c104dc123a6ef603d",

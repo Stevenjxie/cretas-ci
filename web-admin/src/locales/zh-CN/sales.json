@@ -1,4 +1,8 @@
 {
+  "sales.deliveryAllocation.batchNumber": "批次号",
+  "sales.deliveryAllocation.productionDate": "生产日期",
+  "sales.deliveryAllocation.availableQuantity": "可用数量",
+  "sales.deliveryAllocation.allocatedQuantity": "分配数量",
   "sales.customers_list.example_cold_chain": "华东冷链商贸",
   "sales.customers_list.example_wholesaler": "南方食品批发",
   "sales.customers_list.example_supermarket": "康乐超市",

@@ -362,7 +362,17 @@ const batchAllocLoading = ref(false);
 // 🔴 C1 (2026-07-05): unit = 该行数量的计量单位 (与发货行 item.unit 同口径, 后端已按此换算过
 // availableQuantity/allocatedQty — 见 recommendFifo unit 参数)。batchNativeUnit = 该批次入库时
 // 记录的原生单位, 与 unit 不同时说明后端做了跨单位换算 (如批次按 kg 入库, 发货按 盒 结算)。
-type AllocRow = { finishedGoodsBatchId: string; batchNumber: string; productionDate: string; availableQuantity: number; allocatedQty: number; unit: string; batchNativeUnit: string; packagingMismatch?: boolean; batchPackagingLabel?: string; linePackagingLabel?: string };
+type AllocRow = { finishedGoodsBatchId: string; batchNumber: string; productionDate?: string; availableQuantity?: number; allocationLimit: number; allocatedQty: number; unit: string; batchNativeUnit: string; packagingMismatch?: boolean; batchPackagingLabel?: string; linePackagingLabel?: string };
+
+interface DeliveryAllocationLine {
+  id: number | string;
+  salesOrderItemId?: number | string | null;
+  productTypeId: string;
+  productName?: string | null;
+  deliveredQuantity: number | string;
+  unit?: string | null;
+  sourceWarehouseCode?: string | null;
+}
 // 🔴 G1: sourceWarehouseCode (发货行声明的来源仓, 空=未声明) + stockWarehouses (该产品实际有货的仓库 code,
 // 仅在无推荐批次时查, 用于诚实空态提示「成品在 X 仓」而非误导的「请先生产」)。
 type AllocItem = { deliveryItemId: string; productName: string; productTypeId: string; deliveredQuantity: number; unit: string; sourceWarehouseCode: string; allocations: AllocRow[]; stockWarehouses: string[]; isMaterial: boolean; ineligibleNotice: string };
@@ -1611,24 +1621,29 @@ async function openBatchAllocDialog(deliveryId: string, deliveryNumber: string) 
     if (!materialIdSet.value.size) {
       await loadProductsForEdit();
     }
-    const detailRes = await get<TableRow>(`/${factoryId.value}/sales/deliveries/${deliveryId}`);
+    const detailRes = await get<{ items?: DeliveryAllocationLine[] }>(`/${factoryId.value}/sales/deliveries/${deliveryId}`);
     if (!detailRes.success || !detailRes.data) { ElMessage.error('加载发货单明细失败'); return; }
-    const rawItems = (detailRes.data.items as TableRow[]) || [];
+    const rawItems = detailRes.data.items ?? [];
     if (!rawItems.length) { ElMessage.warning('发货单无明细'); return; }
 
     const items: AllocItem[] = [];
     for (const it of rawItems) {
-      const productTypeId = (it.productTypeId || (it.productType as TableRow)?.id) as string;
+      const productTypeId = it.productTypeId;
       const deliveredQuantity = Number(it.deliveredQuantity || 0);
-      const productName = (it.productName as string) || ((it.productType as TableRow)?.name as string) || '未命名产品';
+      const orderLine = it.salesOrderItemId == null ? undefined : (order.value?.items as TableRow[] | undefined)
+        ?.find(line => String(line.id) === String(it.salesOrderItemId));
+      const productName = it.productName?.trim()
+        || String(orderLine?.productName ?? '').trim()
+        || products.value.find(product => product.id === productTypeId)?.name.trim()
+        || '-';
       const deliveryItemId = String(it.id || '');
       // 🔴 C1 (2026-07-05): 该行的计量单位 — 传给 recommend-fifo 让后端把跨单位的成品批次
       // (同产品一批记 kg 一批记 盒, F006 现场确认) 统一换算为该单位再比较/推荐, 不再裸相加.
-      const unit = (it.unit as string) || '';
+      const unit = it.unit || '';
       // R6 #7: 传该行的 sourceWarehouseCode 给 recommend-fifo, 使预填的 FEFO 推荐与
       // 后端 commit/deduct 用同一仓库 (后端 recommendFifo 已 honor 该参数; 不传则 default WH-LOG,
       // 与按行仓库发货的批次会对不上)。空值省略, 走后端默认。
-      const sourceWarehouseCode = (it.sourceWarehouseCode as string) || '';
+      const sourceWarehouseCode = it.sourceWarehouseCode || '';
 
       let allocations: AllocRow[] = [];
       let stockWarehouses: string[] = [];
@@ -1652,8 +1667,7 @@ async function openBatchAllocDialog(deliveryId: string, deliveryNumber: string) 
           allocations = existingRows.map(r => ({
             finishedGoodsBatchId: String(r.finishedGoodsBatchId || ''),
             batchNumber: String(r.batchNumber || ''),
-            productionDate: String(r.productionDate || ''),
-            availableQuantity: Number(r.allocatedQty || 0),
+            allocationLimit: Number(r.allocatedQty || 0),
             allocatedQty: Number(r.allocatedQty || 0),
             unit: String(r.unit || unit || ''),
             batchNativeUnit: String(r.unit || ''),
@@ -1671,8 +1685,9 @@ async function openBatchAllocDialog(deliveryId: string, deliveryNumber: string) 
             allocations = recRes.data.map(r => ({
               finishedGoodsBatchId: String(r.batchId),
               batchNumber: String(r.batchNumber || ''),
-              productionDate: String(r.productionDate || ''),
-              availableQuantity: Number(r.availableQuantity || 0),
+              productionDate: typeof r.productionDate === 'string' ? r.productionDate : undefined,
+              availableQuantity: r.availableQuantity == null ? undefined : Number(r.availableQuantity),
+              allocationLimit: Number(r.availableQuantity || 0),
               allocatedQty: Number(r.recommendedQuantity || 0),
               unit: String(r.unit || unit || ''),
               batchNativeUnit: String(r.batchNativeUnit || ''),
@@ -3067,11 +3082,15 @@ async function handleQuickPayFull() {
           description="原料 / 辅料 / 包材在确认发货时按先进先出自动扣减物料库存，本行可直接提交。"
         />
         <el-table v-else-if="item.allocations.length > 0" :data="item.allocations" border size="small">
-          <el-table-column prop="batchNumber" label="批次号" width="200" />
-          <el-table-column prop="productionDate" label="生产日期" width="120" />
-          <el-table-column label="可用数量" width="150" align="right">
+          <el-table-column prop="batchNumber" :label="t('sales.deliveryAllocation.batchNumber')" min-width="165">
+            <template #default="{ row }">{{ row.batchNumber || '-' }}</template>
+          </el-table-column>
+          <el-table-column prop="productionDate" :label="t('sales.deliveryAllocation.productionDate')" min-width="145">
+            <template #default="{ row }">{{ row.productionDate || '-' }}</template>
+          </el-table-column>
+          <el-table-column :label="t('sales.deliveryAllocation.availableQuantity')" min-width="155" align="right">
             <template #default="{ row }">
-              {{ row.availableQuantity }}{{ displayUnit(row.unit || item.unit) }}
+              {{ row.availableQuantity == null ? '-' : `${row.availableQuantity}${displayUnit(row.unit || item.unit)}` }}
               <div v-if="row.batchNativeUnit && row.batchNativeUnit !== (row.unit || item.unit)" style="font-size: 12px; color: #909399;">
                 (批次入库单位: {{ displayUnit(row.batchNativeUnit) }})
               </div>
@@ -3080,9 +3099,9 @@ async function handleQuickPayFull() {
               </div>
             </template>
           </el-table-column>
-          <el-table-column label="分配数量" width="200" align="center">
+          <el-table-column :label="t('sales.deliveryAllocation.allocatedQuantity')" min-width="200" align="center">
             <template #default="{ row }">
-              <el-input-number v-model="row.allocatedQty" :min="0" :max="row.availableQuantity" :precision="2" :step="1" size="small" style="width: 120px" />
+              <el-input-number v-model="row.allocatedQty" :min="0" :max="row.allocationLimit" :precision="2" :step="1" size="small" style="width: 120px" />
               <span style="margin-left: 4px;">{{ displayUnit(row.unit || item.unit) }}</span>
             </template>
           </el-table-column>

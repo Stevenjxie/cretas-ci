@@ -1,0 +1,70 @@
+import { flushPromises, mount } from '@vue/test-utils';
+import ElementPlus from 'element-plus';
+import { expect, it, vi } from 'vitest';
+import { get } from '@/api/request';
+import { loadLocaleModule } from '@/i18n';
+import SalesOrderDetail from '../detail.vue';
+
+vi.mock('@/api/request', () => ({
+  get: vi.fn(), post: vi.fn(), put: vi.fn(),
+  default: { get: vi.fn(), post: vi.fn() },
+}));
+vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => ({ factoryId: 'TEST-A', user: { id: 1 } }) }));
+vi.mock('@/store/modules/permission', () => ({
+  usePermissionStore: () => ({ canWrite: () => true, canAccess: () => true }),
+}));
+vi.mock('@/composables/useBusinessMode', () => ({ useBusinessMode: () => ({ label: (key: string) => key }) }));
+vi.mock('vue-router', () => ({
+  useRoute: () => ({ params: { id: 'SO1' }, query: {}, path: '/sales/orders/SO1' }),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+}));
+
+it('shows names from the delivery and SKU catalog, with each date under the date header', async () => {
+  await loadLocaleModule('sales');
+  vi.mocked(get).mockImplementation(async (path: string) => {
+    let data: unknown = [];
+    if (path.endsWith('/sales/orders/SO1')) data = { id: 'SO1', status: 'APPROVED', items: [] };
+    if (path.endsWith('/product-types/sellable')) data = [{ id: 'P1', name: 'Catalog SKU' }];
+    if (path.endsWith('/sales/deliveries/D1')) data = { items: [
+      { id: 'I1', productTypeId: 'P1', deliveredQuantity: 2, unit: '盒' },
+      { id: 'I2', productTypeId: 'P2', productName: 'Stored SKU', deliveredQuantity: 3, unit: 'kg' },
+    ] };
+    if (path.endsWith('/I2/batch-allocations')) data = [
+      { finishedGoodsBatchId: 'B2', batchNumber: 'LOT-OLD', allocatedQty: 3, unit: 'kg', eligible: true },
+    ];
+    if (path.includes('/I1/batch-allocations/recommend-fifo?')) data = [
+      { batchId: 'B1', batchNumber: 'LOT-NEW', productionDate: '2026-11-26', availableQuantity: 7, recommendedQuantity: 2, unit: '盒' },
+    ];
+    return { success: true, data };
+  });
+  const page = mount(SalesOrderDetail, {
+    global: {
+      plugins: [ElementPlus],
+      stubs: {
+        DocumentTraceDrawer: true, UTabs: true, UModal: true, UButton: true, UBadge: true,
+        UEmpty: true, UAlert: true, UTable: true, UIcon: true, UInput: true, UFormField: true,
+        URadioGroup: true, UInputNumber: true, UTextarea: true, USelectMenu: true, UCheckbox: true,
+      },
+    },
+  });
+  try {
+    await flushPromises();
+    const vm = page.vm as unknown as { openBatchAllocDialog(id: string, number: string): Promise<void> };
+    await vm.openBatchAllocDialog('D1', 'SHIP-1');
+    await flushPromises();
+    const dialog = page.findAll('[role="dialog"]').find(node => node.text().includes('成品批次分配'));
+    expect(dialog).toBeDefined();
+    expect(dialog!.text()).toContain('Catalog SKU');
+    expect(dialog!.text()).toContain('Stored SKU');
+    const [recommended, stored] = dialog!.findAll('.el-table');
+    expect(recommended!.findAll('thead th').map(cell => cell.text()))
+      .toEqual(['批次号', '生产日期', '可用数量', '分配数量']);
+    expect(recommended!.findAll('tbody td').slice(0, 3).map(cell => cell.text()))
+      .toEqual(['LOT-NEW', '2026-11-26', '7盒']);
+    expect(stored!.findAll('tbody td').slice(0, 3).map(cell => cell.text()))
+      .toEqual(['LOT-OLD', '-', '-']);
+    expect(stored!.get('input').attributes('aria-valuemax')).toBe('3');
+  } finally {
+    page.unmount();
+  }
+});

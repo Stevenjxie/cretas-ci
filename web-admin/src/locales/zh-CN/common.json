@@ -1,4 +1,6 @@
 {
+  "common.calibrationList.averageCompositeScore30Days": "近 30 天平均综合得分",
+  "common.calibrationList.sessionCount": "会话数",
   "common.ask.prompt.salesThisMonth": "本月销售额是多少",
   "common.ask.prompt.lowestMargin": "这个月毛利最低的产品是哪些",
   "common.ask.prompt.mostReceivables": "哪个客户欠款最多",

@@ -1,4 +1,6 @@
 {
+  "common.calibrationList.averageCompositeScore30Days": "Average composite score (30 days)",
+  "common.calibrationList.sessionCount": "Sessions",
   "common.ask.prompt.salesThisMonth": "What were sales this month?",
   "common.ask.prompt.lowestMargin": "Which products had the lowest gross profit this month?",
   "common.ask.prompt.mostReceivables": "Which customer owes the most?",

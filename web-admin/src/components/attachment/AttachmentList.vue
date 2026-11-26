@@ -13,7 +13,9 @@
       >
         <div class="att-row">
           <button type="button" class="att-thumb" :aria-label="att.fileName" @click="open(att)">
-            <span class="thumb-icon">{{ isPdf(att) ? 'PDF' : categoryIcon(att.fileCategory) }}</span>
+            <img v-if="thumbnails[att.id]" :src="thumbnails[att.id]" alt="" class="thumb-image"
+              @error="delete thumbnails[att.id]" />
+            <span v-else class="thumb-icon">{{ isPdf(att) ? 'PDF' : categoryIcon(att.fileCategory) }}</span>
           </button>
           <div class="att-meta">
             <div class="att-name" :title="att.fileName">{{ att.fileName }}</div>
@@ -34,7 +36,7 @@
 
 <script setup lang="ts">
 import { useT } from '@/i18n-pilot/useT';
-import { ref, watch } from 'vue';
+import { onBeforeUnmount, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { Delete } from '@element-plus/icons-vue';
 import PrivateFilePreview from './PrivateFilePreview.vue';
@@ -81,19 +83,31 @@ const emit = defineEmits<{
 }>();
 
 const list = ref<Attachment[]>([]);
+const thumbnails = ref<Record<string, string>>({});
+let loadVersion = 0;
 const loading = ref(false);
 const error = ref<string | null>(null);
 const filePreview = ref<InstanceType<typeof PrivateFilePreview>>();
 
 async function load(): Promise<void> {
+  const version = ++loadVersion;
+  thumbnails.value = {};
   if (!props.entityId) return;
+  const { entityType, entityId, factoryId } = props;
   loading.value = true;
   error.value = null;
   try {
-    const r = await listAttachments(props.entityType, props.entityId, props.factoryId);
+    const r = await listAttachments(entityType, entityId, factoryId);
+    if (version !== loadVersion) return;
     list.value = r.data ?? [];
     emit('countChange', list.value.length);
+    if (entityType === 'CUSTOMER_SUPPLIED_RECEIPT') {
+      for (const att of list.value.filter(isPhoto)) {
+        void loadThumbnail(att.id, factoryId, version);
+      }
+    }
   } catch (e: unknown) {
+    if (version !== loadVersion) return;
     // Issue #750 — 附件区显示"用户数据无效" multi-page bug.
     // 区分两类错误:
     //   (a) factoryId 解析失败 (auth/账号问题) → 友好显示空态, 不要红色 alert 吓客户
@@ -108,15 +122,27 @@ async function load(): Promise<void> {
       error.value = msg;
     }
   } finally {
-    loading.value = false;
+    if (version === loadVersion) loading.value = false;
+  }
+}
+
+async function loadThumbnail(id: string, factoryId: string | undefined, version: number) {
+  try {
+    const response = await getAttachmentDownloadUrl(id, factoryId);
+    if (version === loadVersion && response.data?.url && list.value.some(att => att.id === id)) {
+      thumbnails.value[id] = response.data.url;
+    }
+  } catch {
+    // The icon remains available as the entry point for opening the attachment.
   }
 }
 
 watch(
-  () => [props.entityType, props.entityId, props.refreshKey],
+  () => [props.entityType, props.entityId, props.factoryId, props.refreshKey],
   () => load(),
   { immediate: true },
 );
+onBeforeUnmount(() => { loadVersion += 1; });
 
 function isPdf(att: Attachment): boolean {
   return att.fileType?.split(';', 1)[0].trim().toLowerCase() === 'application/pdf'
@@ -124,12 +150,17 @@ function isPdf(att: Attachment): boolean {
 }
 
 function open(att: Attachment): void {
-  const kind = att.fileCategory === 'PHOTO' && !isPdf(att) ? 'image'
+  const factoryId = props.factoryId;
+  const kind = isPhoto(att) ? 'image'
     : att.fileCategory === 'VIDEO' ? 'video' : 'document';
   void filePreview.value?.open(att.fileName, kind, async () => {
-    const response = await getAttachmentDownloadUrl(att.id, props.factoryId);
+    const response = await getAttachmentDownloadUrl(att.id, factoryId);
     return response.data?.url ?? '';
   });
+}
+
+function isPhoto(att: Attachment): boolean {
+  return att.fileCategory === 'PHOTO' && !isPdf(att);
 }
 
 async function handleDelete(att: Attachment): Promise<void> {
@@ -140,6 +171,7 @@ async function handleDelete(att: Attachment): Promise<void> {
       type: 'warning',
     });
     await deleteAttachment(att.id, props.factoryId);
+    delete thumbnails.value[att.id];
     list.value = list.value.filter((x) => x.id !== att.id);
     emit('countChange', list.value.length);
     emit('deleted', att);
@@ -224,6 +256,11 @@ defineExpose({ reload: load });
   color: #606266;
   text-align: center;
   padding: 0 4px;
+}
+.thumb-image {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 .att-meta {
   flex: 1;

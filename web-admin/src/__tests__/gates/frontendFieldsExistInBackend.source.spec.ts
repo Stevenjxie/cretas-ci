@@ -68,7 +68,6 @@ const CORPORA: Array<[string, string]> = [
 const BASELINE: ReadonlySet<string> = new Set([
   'views/calibration/CalibrationDetailView.vue :: session.sessionType',
   'views/calibration/CalibrationDetailView.vue :: session.targetMetrics',
-  'views/calibration/CalibrationListView.vue :: statistics.averageImprovement',
   // 🔎 2026-08-28 视觉验收当场抓到的：KPI 显示「本月交易笔数 0」而列表里本月交易一大把
   // 📌 已登记挂账：详见该文件里那段注释（后端实体上没有这些列，等后端下发）
   'views/procurement/orders/detail.vue :: order.paymentDueDate',

@@ -11,7 +11,8 @@ describe('sales order detail display-unit contract', () => {
     expect(detailSource).toContain('{{ displayUnit(row.original.unit) }}');
     expect(detailSource).toContain("accessorFn: (r) => displayUnit(r.unit) || '—'");
     expect(detailSource).toContain('{{ item.deliveredQuantity }}{{ displayUnit(item.unit) }}');
-    expect(detailSource).toContain('{{ row.availableQuantity }}{{ displayUnit(row.unit || item.unit) }}');
+    // 批次分配弹窗：无可用量时显示「-」，有值时单位仍经 displayUnit（B427）。
+    expect(detailSource).toContain('`${row.availableQuantity}${displayUnit(row.unit || item.unit)}`');
     expect(detailSource).not.toContain('<el-table-column prop="unit" label="单位"');
   });
 

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, afterEach, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
-import ElementPlus, { ElImage } from 'element-plus';
+import ElementPlus, { ElImage, ElImageViewer } from 'element-plus';
 import AttachmentList from './AttachmentList.vue';
 import { getAttachmentDownloadUrl, listAttachments, type Attachment } from '@/api/attachment';
 
@@ -11,7 +11,7 @@ vi.mock('@/api/attachment', () => ({
 }));
 const signedUrl = 'https://example.invalid/receipt?sig=fresh';
 beforeEach(() => {
-  vi.clearAllMocks();
+  vi.resetAllMocks();
   vi.mocked(getAttachmentDownloadUrl).mockResolvedValue({ success: true, data: { url: signedUrl } });
 });
 afterEach(() => vi.restoreAllMocks());
@@ -48,7 +48,7 @@ describe('receipt attachment preview', () => {
     expect(wrapper.findComponent(ElImage).exists()).toBe(false);
     await wrapper.get('.att-thumb').trigger('click');
     await flushPromises();
-    expect(wrapper.findComponent(ElImage).props('previewSrcList')).toEqual([signedUrl]);
+    expect(wrapper.findComponent(ElImage).props('src')).toBe(signedUrl);
     expect(open).not.toHaveBeenCalled();
     wrapper.unmount();
   });
@@ -71,6 +71,60 @@ describe('receipt attachment preview', () => {
     await flushPromises();
     expect(getAttachmentDownloadUrl).toHaveBeenCalledWith('A1', 'F1');
     expect(wrapper.emitted('countChange')).toEqual([[1]]);
+    wrapper.unmount();
+  });
+
+  it('loads a persisted customer receipt thumbnail again on reopen', async () => {
+    const att: Attachment = { ...attachment('receipt.png', 'image/png'), entityType: 'CUSTOMER_SUPPLIED_RECEIPT' };
+    vi.mocked(listAttachments).mockResolvedValue({ success: true, data: [att] });
+    vi.mocked(getAttachmentDownloadUrl)
+      .mockResolvedValueOnce({ success: true, data: { url: signedUrl } })
+      .mockResolvedValueOnce({ success: true, data: { url: 'https://example.invalid/reopened.png?sig=new' } });
+    const openList = () => mount(AttachmentList, {
+      props: { entityType: att.entityType, entityId: att.entityId, factoryId: att.factoryId },
+      global: { plugins: [ElementPlus] },
+    });
+    const first = openList();
+    await flushPromises();
+    expect(first.get('.att-thumb img').attributes('src')).toBe(signedUrl);
+    first.unmount();
+    const reopened = openList();
+    await flushPromises();
+    expect(reopened.get('.att-thumb img').attributes('src')).toContain('reopened.png?sig=new');
+    expect(getAttachmentDownloadUrl).toHaveBeenNthCalledWith(2, att.id, att.factoryId);
+    reopened.unmount();
+  });
+
+  it('re-signs an expired image when zooming and retries a failed display once', async () => {
+    const clock = vi.spyOn(Date, 'now');
+    const start = Date.now();
+    clock.mockReturnValue(start);
+    const att = attachment('receipt.png', 'image/png');
+    vi.mocked(listAttachments).mockResolvedValue({ success: true, data: [att] });
+    const url = (sig: string) => `https://example.invalid/receipt.png?sig=${sig}`;
+    vi.mocked(getAttachmentDownloadUrl)
+      .mockResolvedValueOnce({ success: true, data: { url: url('first') } })
+      .mockResolvedValueOnce({ success: true, data: { url: url('zoom') } })
+      .mockResolvedValueOnce({ success: true, data: { url: url('retry') } });
+    const wrapper = mount(AttachmentList, {
+      props: { entityType: 'PURCHASE_RECEIPT', entityId: 'R1', factoryId: 'F1' },
+      global: { plugins: [ElementPlus] },
+    });
+    await flushPromises();
+    await wrapper.get('.att-thumb').trigger('click');
+    await flushPromises();
+    const preview = wrapper.findComponent(ElImage);
+    clock.mockReturnValue(start + 301_000);
+    await wrapper.get('.image-zoom').trigger('click');
+    await flushPromises();
+    expect(wrapper.findComponent(ElImageViewer).props('urlList')).toEqual([url('zoom')]);
+    preview.vm.$emit('error', new Event('error'));
+    await flushPromises();
+    expect(preview.props('src')).toBe(url('retry'));
+    preview.vm.$emit('error', new Event('error'));
+    await flushPromises();
+    expect(getAttachmentDownloadUrl).toHaveBeenCalledTimes(3);
+    expect(wrapper.findComponent(ElImage).exists()).toBe(false);
     wrapper.unmount();
   });
 

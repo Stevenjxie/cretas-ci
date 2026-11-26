@@ -251,12 +251,8 @@ export interface CreateCalibrationSessionRequest {
 /**
  * 校准统计数据
  */
-export interface CalibrationStatistics {
-  totalSessions: number;
-  averageScore: number;
-  averageImprovement: number;
-  lastSessionDate?: string;
-  weeklyTrend: Array<{ date: string; score: number; count: number }>;
+export interface CalibrationAverageScore {
+  averageCompositeScore: number | null;
 }
 
 /**
