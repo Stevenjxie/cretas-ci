@@ -21,9 +21,10 @@ _LIMITS = [
 logger = logging.getLogger(__name__)
 
 
-async def load(factory_id, start, end, auth_request):
+async def load(factory_id, start, end, auth_request, *, configured_source=False):
     try:
-        data = await load_external_cost(factory_id, start, end)
+        data = (await load_external_cost(factory_id, start, end, configured_source=True)
+                if configured_source else await load_external_cost(factory_id, start, end))
         if not data or not data.work_orders:
             return None, None
         access = await cost_scope.resolve_cost_scope(auth_request, factory_id, [])

@@ -1,4 +1,5 @@
-import { computed, ref, shallowRef, watch, type Ref } from 'vue';
+import { computed, inject, ref, shallowRef, watch, type Ref } from 'vue';
+import { explicitNativeBiSource } from './useFixedBiSource';
 import {
   getExternalCost, getExternalProductionOverview,
   type ExternalCostData, type ExternalProductionOverview,
@@ -8,6 +9,7 @@ import { getFactoryExternalAuthorizations, isExternalAuthorized } from '@/api/ex
 import { i18n } from '@/i18n';
 
 export function useBlacklakeOverview(factoryId: Ref<string>) {
+  const native = inject(explicitNativeBiSource, ref(false));
   const { t } = i18n.global;
   const source = ref<'pending' | 'native' | 'blacklake' | 'failed'>('pending');
   const data = shallowRef<ExternalProductionOverview | null>(null);
@@ -17,16 +19,16 @@ export function useBlacklakeOverview(factoryId: Ref<string>) {
   const costLoading = ref(false);
   const refresh = ref(0);
 
-  watch([factoryId, refresh], async ([factory], _, onCleanup) => {
+  watch([factoryId, refresh, native], async ([factory, , useNative], _, onCleanup) => {
     let cancelled = false;
     onCleanup(() => { cancelled = true; });
-    source.value = factory ? 'pending' : 'native';
+    source.value = factory && !useNative ? 'pending' : 'native';
     data.value = null;
     cost.value = null;
     error.value = '';
     costError.value = '';
     costLoading.value = false;
-    if (!factory) return;
+    if (!factory || useNative) return;
 
     try {
       const result = await getExternalProductionOverview(factory);

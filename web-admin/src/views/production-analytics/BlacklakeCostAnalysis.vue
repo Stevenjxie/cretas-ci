@@ -9,7 +9,7 @@ import BlacklakeBarChart from './BlacklakeBarChart.vue';
 import BlacklakeChartAnalysis from './BlacklakeChartAnalysis.vue';
 import { blacklakeInsightChart, sortBlacklakeRows, type BlacklakeSort } from './blacklakeChartData';
 
-const props = defineProps<{ data: ExternalCostData; canViewPrice: boolean; factoryId: string; dateRange?: string }>();
+const props = defineProps<{ data: ExternalCostData; canViewPrice: boolean; factoryId: string; dateRange?: string; detailsOnly?: boolean }>();
 const dataVersion = computed(() => JSON.stringify([
   props.data.costCollectedAt, props.data.issueCollectedAt, props.dateRange,
 ]));
@@ -278,7 +278,7 @@ onBeforeUnmount(() => {
         材料成本按工单成本日期汇总。领料金额按明细计价，包括期间内领料（含未纳入成本汇总或未关联工单的记录）及所选工单的跨期领料。
       </p>
 
-      <el-card v-if="data.daily.length" shadow="never">
+      <el-card v-if="!detailsOnly && data.daily.length" shadow="never">
         <template #header><h3>每日成本趋势</h3></template>
         <div ref="trend" class="cost-chart" role="img" aria-label="每日总成本、材料成本与人工成本趋势" />
         <p v-if="materialCreditDays.length" class="basis">
@@ -303,7 +303,7 @@ onBeforeUnmount(() => {
         <p v-if="productPoints.some(point => point.labor)" class="basis">
           {{ t('common.blacklakeCost.laborOnlyNote', { mark: laborOnlyMark }) }}
         </p>
-        <BlacklakeBarChart :points="productPoints" :analysis-points="productAnalysisPoints"
+        <BlacklakeBarChart v-if="!detailsOnly" :points="productPoints" :analysis-points="productAnalysisPoints"
           :title="unitCostTitle" :unit-cost-unit="costUnit ?? undefined"
           :factory-id="factoryId"
           :basis="`${basis} ${unitBasis}`"

@@ -33,6 +33,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from common.tenant_identity import require_same_factory
 from smartbi.gold.factory_production_etl import batch_yield_rate
 from smartbi.services.external_production import (
+    has_configured_blacklake,
     external_cost_payload,
     external_production_payload,
     load_external_cost,
@@ -351,6 +352,7 @@ async def external_production(
     startDate: date | None = None,
     endDate: date | None = None,
     summaryOnly: bool = False,
+    configuredSource: bool = False,
 ):
     """Return Blacklake data when the selected period has no native production."""
     tenant = require_same_factory(request, factory_id)
@@ -359,7 +361,12 @@ async def external_production(
     if startDate and endDate and startDate > endDate:
         raise HTTPException(422, "开始日期不能晚于结束日期")
     try:
-        data = await load_external_production(tenant, startDate, endDate, summary_only=summaryOnly)
+        if configuredSource:
+            data = (await load_external_production(tenant, startDate, endDate, summary_only=summaryOnly,
+                                                  configured_source=True)
+                    if await has_configured_blacklake(tenant) else None)
+        else:
+            data = await load_external_production(tenant, startDate, endDate, summary_only=summaryOnly)
     except ValueError as exc:
         return {"success": False, "data": None, "message": str(exc)}
     except Exception:

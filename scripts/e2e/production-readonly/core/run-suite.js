@@ -23,6 +23,7 @@ const SCENARIOS = [
   lsmAnalytics.dataAnalysis,
   lsmAnalytics.cost,
   lsmAnalytics.dashboard,
+  require('../scenarios/lsm-smartbi-menu-readonly'),
   require('../scenarios/smartbi-catalog-matrix-readonly'),
   require('../scenarios/smartbi-factory-readonly'),
   require('../scenarios/smartbi-guided-readonly'),

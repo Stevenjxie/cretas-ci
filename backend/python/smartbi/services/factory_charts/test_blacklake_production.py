@@ -232,7 +232,10 @@ async def test_blacklake_decimal_quantities_through_both_routes(blacklake_app, m
     assert observed_dtypes and all(is_numeric_dtype(dtype) for pair in observed_dtypes for dtype in pair), observed_dtypes
     assert read.await_count >= 2
     assert all(call.args == (FACTORY, date(2026, 11, 1), date(2026, 11, 30)) for call in read.await_args_list)
-    assert [call[3] for call in source_calls if call[0] == "fetchval"] == [(FACTORY,)] * read.await_count
+    assert [call[3] for call in source_calls if call[:2] == ("fetchval", "external_snapshot_metadata")] == (
+        [(FACTORY,)] * read.await_count
+    )
+    assert [call[3] for call in source_calls if call[:2] == ("fetchval", "external_cost_integration")] == [(FACTORY,)] * 2
 
 
 @pytest.mark.asyncio

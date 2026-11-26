@@ -44,6 +44,7 @@ async def test_kpi_and_chart_share_selected_batch_period_and_rate_by_unit(monkey
     async def identity(request: Request, call_next):
         request.state.factory_id = 'F-BATCH-KPI'
         request.state.role = request.headers.get('x-test-role', 'viewer')
+        request.state.configured_blacklake_catalogue = False
         return await call_next(request)
 
     app.include_router(api.router, prefix='/api/smartbi/financial-dashboard')

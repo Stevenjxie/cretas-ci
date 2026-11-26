@@ -11,6 +11,7 @@
  */
 import type { RouteRecordRaw } from 'vue-router';
 import { buildProductionAnalysisRedirect } from '../productionHubRedirect';
+import { fixedBiRoute } from '../fixedBiRoute';
 
 const productionAnalyticsRoutes: RouteRecordRaw[] = [
   {
@@ -28,13 +29,13 @@ const productionAnalyticsRoutes: RouteRecordRaw[] = [
       {
         path: 'efficiency',
         name: 'PAEfficiency',
-        component: () => import('@/views/production-analytics/EfficiencyAnalysis.vue'),
+        component: fixedBiRoute(() => import('@/views/production-analytics/EfficiencyAnalysis.vue'), 'labor'),
         meta: { requiresAuth: true, title: '人效分析', icon: 'User', module: 'analytics' },
       },
       {
         path: 'cost',
         name: 'PACost',
-        component: () => import('@/views/production-analytics/FactoryCostAnalysis.vue'),
+        component: fixedBiRoute(() => import('@/views/production-analytics/FactoryCostAnalysis.vue'), 'cost'),
         meta: { requiresAuth: true, title: '成本分析', icon: 'Coin', module: 'analytics' },
       },
       {
@@ -46,7 +47,7 @@ const productionAnalyticsRoutes: RouteRecordRaw[] = [
       {
         path: 'cost-summary',
         name: 'PACostSummary',
-        component: () => import('@/views/production-analytics/M67CostSummary.vue'),
+        component: fixedBiRoute(() => import('@/views/production-analytics/M67CostSummary.vue'), 'cost'),
         meta: { requiresAuth: true, title: '成本汇总', icon: 'Tickets', module: 'analytics' },
       },
       {

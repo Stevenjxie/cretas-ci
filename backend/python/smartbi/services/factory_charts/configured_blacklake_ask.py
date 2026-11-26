@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 from common.ai_output_language import request_ai_locale
 from smartbi.services import external_production as snapshots
-from . import blacklake_ask, blacklake_cost, blacklake_production, blacklake_yield, conversation, engine, native_period, relative_period
+from . import blacklake_ask, blacklake_cost, blacklake_production, blacklake_yield, configured_source, conversation, engine, native_period, relative_period
 from .sources import dates
 
 
@@ -480,7 +480,7 @@ async def answer(
     ):
         period["periodType"] = None
     try:
-        configured = await snapshots.has_configured_blacklake(factory_id)
+        configured = await configured_source.is_blacklake(http_request, factory_id)
     except Exception:
         logger.warning("Could not verify production source for %s", factory_id, exc_info=True)
         detail = tr("暂时无法核实本厂生产数据来源，请重试。", "Could not verify this factory's production source. Please try again.",

@@ -18,6 +18,11 @@ vi.mock('@/api/smartbi', async importOriginal => ({
   ...await importOriginal<typeof import('@/api/smartbi')>(),
   getUploadHistory: h.history, enrichSheetAnalysis: h.enrich, checkPythonHealth: h.health,
 }));
+vi.mock('@/api/smartbi/factoryGold', async importOriginal => ({
+  ...await importOriginal<typeof import('@/api/smartbi/factoryGold')>(),
+  // These scenarios exercise a factory with a verified native data source.
+  getExternalProductionOverview: vi.fn(async () => ({ success: true, data: null, message: '' })),
+}));
 vi.mock('@/utils/demo-cache', () => ({ saveDemoCache: vi.fn(), loadDemoCache: () => null }));
 vi.mock('@/utils/echarts', () => ({
   default: { getInstanceByDom: vi.fn(), connect: vi.fn(), disconnect: vi.fn(), dispose: vi.fn(), init: vi.fn() },

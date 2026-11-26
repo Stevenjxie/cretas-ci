@@ -158,9 +158,10 @@ export interface ExternalProductionData {
   rows: ExternalProductionRow[];
 }
 
-export function getExternalProduction(args: FactoryDateQuery, summaryOnly = false) {
+export function getExternalProduction(args: FactoryDateQuery, summaryOnly = false, configuredSource = false) {
   const query = new URLSearchParams(_buildQuery(args));
   if (summaryOnly) query.set('summaryOnly', 'true');
+  if (configuredSource) query.set('configuredSource', 'true');
   return pythonFetch<{ success: boolean; data: ExternalProductionData | null; message: string }>(
     `/api/smartbi/factory/external-production?${query}`,
   );
@@ -245,6 +246,8 @@ export interface ExternalProductionOverview {
   snapshotCollectedAt: string | null;
   stale: boolean;
   latestReportDate: string | null;
+  earliestActivityDate?: string | null;
+  latestActivityDate?: string | null;
   latestOutput: Array<{ unit: string; quantity: number | string }>;
   weekOutput: Array<{ unit: string; quantity: number | string }>;
   weekStart: string;

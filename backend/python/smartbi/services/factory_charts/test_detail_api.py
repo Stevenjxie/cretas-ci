@@ -17,6 +17,9 @@ def app_for(factory='F006', user=1309, role='factory_super_admin'):
         request.state.factory_id = factory
         request.state.user_id = user
         request.state.role = role
+        # Unit fixtures use native sources. The configured-source lookup itself
+        # is exercised through the authenticated PostgreSQL route tests.
+        request.state.configured_blacklake_catalogue = False
         return await call_next(request)
 
     app.include_router(api.router)

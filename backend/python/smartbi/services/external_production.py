@@ -133,6 +133,11 @@ async def load_external_production_overview(factory_id: str) -> dict | None:
             """SELECT snapshot_collected_at FROM external_production_snapshot_state
                WHERE factory_id = $1 AND source_system = 'blacklake'""", factory_id,
         )
+        activity = await conn.fetchrow(
+            """SELECT MIN(report_date) AS first_day, MAX(report_date) AS last_day FROM fact_external_production_daily
+               WHERE factory_id = $1 AND source_system = 'blacklake' AND report_date <= $2""",
+            factory_id, today,
+        ) if collected else None
         totals = await conn.fetch(
             """WITH finished AS (
                    SELECT report_date, unit, good_qty FROM fact_external_production_daily
@@ -156,6 +161,8 @@ async def load_external_production_overview(factory_id: str) -> dict | None:
         "snapshotCollectedAt": collected,
         "stale": ExternalProduction(collected, []).stale if collected else False,
         "latestReportDate": totals[0]["latest_date"] if totals else None,
+        "earliestActivityDate": activity["first_day"] if activity else None,
+        "latestActivityDate": activity["last_day"] if activity else None,
         "latestOutput": quantities("latest_qty"), "weekOutput": quantities("week_qty"),
         "weekStart": monday, "weekEnd": today,
     }

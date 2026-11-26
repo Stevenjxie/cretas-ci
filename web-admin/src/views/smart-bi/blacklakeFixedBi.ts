@@ -1,0 +1,280 @@
+import type { ExternalCostData, ExternalMaterialIssue, ExternalProductionData, ExternalProductionRow } from '@/api/smartbi/factoryGold';
+
+import { localeNumber } from '@/i18n/format';
+import { defaultLocale } from '@/i18n/localeRegistry';
+import { useT } from '@/i18n-pilot/useT';
+
+const { t, zh } = useT();
+const bi = (key: string, values?: Record<string, string | number>) => t(`common.blacklakeFixed.${key}`, values);
+const finishedStage = zh('common.blacklakeFixed.chart.finishedStage');
+
+type Metric = 'finished' | 'products' | 'quality' | 'stages' | 'cost' | 'materials' | 'issuePrice';
+interface Module {
+  titleKey: string;
+  metrics: readonly Metric[];
+  missingKey?: string;
+}
+
+export const BLACKLAKE_MODULES = {
+  dashboard: { titleKey: 'common.blacklakeFixed.module.dashboard', metrics: ['finished', 'products', 'cost', 'quality'] },
+  overview: { titleKey: 'common.blacklakeFixed.module.overview', metrics: ['finished', 'quality', 'cost', 'materials'] },
+  report: { titleKey: 'common.blacklakeFixed.module.report', metrics: ['finished', 'products', 'quality', 'cost', 'materials'] },
+  finance: { titleKey: 'common.blacklakeFixed.module.finance', metrics: ['cost'], missingKey: 'gap.finance' },
+  sales: { titleKey: 'common.blacklakeFixed.module.sales', metrics: [], missingKey: 'gap.sales' },
+  trend: { titleKey: 'common.blacklakeFixed.module.trend', metrics: ['finished', 'cost'] },
+  kpi: { titleKey: 'common.blacklakeFixed.module.kpi', metrics: ['finished', 'quality', 'stages'], missingKey: 'gap.kpi' },
+  indicator: { titleKey: 'common.blacklakeFixed.module.indicator', metrics: ['finished', 'quality', 'stages'], missingKey: 'gap.indicator' },
+  factory: { titleKey: 'common.blacklakeFixed.module.factory', metrics: ['finished', 'products', 'quality', 'stages', 'cost', 'materials'] },
+  production: { titleKey: 'common.blacklakeFixed.module.production', metrics: ['finished', 'products', 'stages', 'quality'], missingKey: 'gap.production' },
+  workshop: { titleKey: 'common.blacklakeFixed.module.workshop', metrics: ['stages'], missingKey: 'gap.workshop' },
+  bom: { titleKey: 'common.blacklakeFixed.module.bom', metrics: ['materials'], missingKey: 'gap.bom' },
+  process: { titleKey: 'common.blacklakeFixed.module.process', metrics: ['stages'], missingKey: 'gap.process' },
+  labor: { titleKey: 'common.blacklakeFixed.module.labor', metrics: [], missingKey: 'gap.labor' },
+  quality: { titleKey: 'common.blacklakeFixed.module.quality', metrics: ['quality'], missingKey: 'gap.quality' },
+  alerts: { titleKey: 'common.blacklakeFixed.module.alerts', metrics: ['quality', 'cost'], missingKey: 'gap.alerts' },
+  cost: { titleKey: 'common.blacklakeFixed.module.cost', metrics: ['cost', 'materials'] },
+  costVariance: { titleKey: 'common.blacklakeFixed.module.costVariance', metrics: ['cost'], missingKey: 'gap.costVariance' },
+  costExceptions: { titleKey: 'common.blacklakeFixed.module.costExceptions', metrics: ['cost', 'materials'], missingKey: 'gap.costExceptions' },
+  supply: { titleKey: 'common.blacklakeFixed.module.supply', metrics: ['materials'], missingKey: 'gap.supply' },
+  price: { titleKey: 'common.blacklakeFixed.module.price', metrics: ['issuePrice', 'materials'], missingKey: 'gap.price' },
+} as const satisfies Record<string, Module>;
+
+export type FixedBiModule = keyof typeof BLACKLAKE_MODULES;
+export type Period = [string, string];
+export type Snapshot = { production: ExternalProductionData | null; cost: ExternalCostData | null; period?: Period };
+
+export interface Point { label: string; value: number }
+export interface FixedChart {
+  key: string;
+  title: string;
+  unit: string;
+  kind: 'line' | 'bar';
+  points: Point[];
+  basis: string;
+  total: number;
+  previous: number | null;
+  finding: string;
+}
+
+export const formatBiValue = (value: number, unit: string) => `${localeNumber(value, { maximumFractionDigits: 6 })} ${unit}`;
+const productLabel = (name: string | null, code: string) => name && name !== code ? `${name} · ${code}` : name || code || bi('chart.unknownProduct');
+const total = (points: Point[]) => points.reduce((sum, point) => sum + point.value, 0);
+
+function grouped<Row>(rows: Row[], key: (row: Row) => string, value: (row: Row) => number): Point[] {
+  const totals = new Map<string, number>();
+  for (const row of rows) {
+    const label = key(row);
+    totals.set(label, (totals.get(label) ?? 0) + value(row));
+  }
+  return [...totals.entries()].map(([label, value]) => ({ label, value }));
+}
+
+type ChartInput = Omit<FixedChart, 'finding' | 'total' | 'previous'>;
+function chart(input: ChartInput, prior: Point[], totals?: { current: number; previous: number | null }): FixedChart[] {
+  if (!input.points.length) return [];
+  const points = [...input.points].sort(input.kind === 'line'
+    ? (a, b) => a.label.localeCompare(b.label)
+    : (a, b) => b.value - a.value || a.label.localeCompare(b.label, defaultLocale));
+  const highest = points.reduce((high, point) => point.value > high.value ? point : high);
+  const current = totals?.current ?? total(points);
+  const previous = totals ? totals.previous : (prior.length ? total(prior) : null);
+  const changeUnit = input.unit === '%' ? bi('chart.points') : input.unit;
+  const comparison = previous === null ? bi('chart.noComparison')
+    : bi('chart.comparison', { previous: formatBiValue(previous, input.unit), change: formatBiValue(current - previous, changeUnit) });
+  return [{ ...input, points, total: current, previous,
+    finding: bi('chart.finding', {
+      title: input.title, current: formatBiValue(current, input.unit), peak: highest.label,
+      highest: formatBiValue(highest.value, input.unit), comparison,
+    }) }];
+}
+
+const finished = (rows: ExternalProductionRow[], unit: string) => rows.filter(row => row.processName === finishedStage && row.unit === unit);
+function costPoints(data: ExternalCostData | null): Point[] {
+  if (data?.permissionMessage) return [];
+  // The cost page's plotted values are the daily total returned by this endpoint.
+  return (data?.daily ?? []).flatMap(row => row.totalCost === null ? [] : [{ label: row.costDate, value: row.totalCost }]);
+}
+
+function productCosts(data: ExternalCostData | null): Point[] {
+  if (data?.permissionMessage) return [];
+  return (data?.products ?? []).flatMap(row => row.totalCost === null ? [] : [{
+    label: productLabel(row.productName, row.productCode), value: row.totalCost,
+  }]);
+}
+
+function rate(rows: ExternalProductionRow[]) {
+  const { good, defect } = rows.reduce((acc, row) => ({
+    good: acc.good + row.goodQty, defect: acc.defect + row.defectQty,
+  }), { good: 0, defect: 0 });
+  return good + defect > 0 ? defect * 100 / (good + defect) : null;
+}
+
+function dailyRates(rows: ExternalProductionRow[]): Point[] {
+  const days = new Map<string, ExternalProductionRow[]>();
+  for (const row of rows) {
+    const day = days.get(row.reportDate) ?? [];
+    day.push(row);
+    days.set(row.reportDate, day);
+  }
+  return [...days].flatMap(([label, rows]) => {
+    const value = rate(rows);
+    return value === null ? [] : [{ label, value }];
+  });
+}
+
+function weightedPrices(rows: ExternalMaterialIssue[]) {
+  const days = new Map<string, { quantity: number; extendedPrice: number }>();
+  let quantity = 0;
+  let extendedPrice = 0;
+  for (const row of rows) {
+    if (row.effectiveUnitPrice === null || row.quantity <= 0
+        || row.priceSource === 'price_missing' || row.priceSource === 'invalid_valuation') continue;
+    const day = days.get(row.issueDate) ?? { quantity: 0, extendedPrice: 0 };
+    day.quantity += row.quantity;
+    day.extendedPrice += row.quantity * row.effectiveUnitPrice;
+    days.set(row.issueDate, day);
+    quantity += row.quantity;
+    extendedPrice += row.quantity * row.effectiveUnitPrice;
+  }
+  return {
+    average: quantity > 0 ? extendedPrice / quantity : null,
+    points: [...days].map(([label, day]) => ({ label, value: day.extendedPrice / day.quantity })),
+  };
+}
+
+function issuesByDate(snapshot: Snapshot) {
+  const rows = snapshot.cost?.materialIssues ?? [];
+  const period = snapshot.period;
+  return period ? rows.filter(row => row.issueDate >= period[0] && row.issueDate <= period[1]) : rows;
+}
+
+export function fixedBiSnapshot(moduleKey: FixedBiModule, current: Snapshot, previous: Snapshot) {
+  const module: Module = BLACKLAKE_MODULES[moduleKey];
+  const rows = current.production?.rows ?? [];
+  const prior = previous.production?.rows ?? [];
+  const units = [...new Set(rows.map(row => row.unit).filter(Boolean))].sort();
+  const notices = module.missingKey ? [bi(module.missingKey)] : [];
+  const charts: FixedChart[] = [];
+
+  for (const metric of module.metrics) {
+    const start = charts.length;
+    switch (metric) {
+      case 'finished':
+      case 'products': {
+        const byDate = metric === 'finished';
+        const key = byDate ? (row: ExternalProductionRow) => row.reportDate
+          : (row: ExternalProductionRow) => productLabel(row.productName, row.productCode);
+        const basis = bi('chart.finishedBasis');
+        for (const unit of units) {
+          charts.push(...chart({ key: `${metric}-${unit}`, title: bi(byDate ? 'chart.finished' : 'chart.products'),
+            unit, basis, kind: byDate ? 'line' : 'bar', points: grouped(finished(rows, unit), key, row => row.goodQty) },
+          grouped(finished(prior, unit), key, row => row.goodQty)));
+        }
+        break;
+      }
+      case 'quality': {
+        const keys = new Map(rows.map(row => [JSON.stringify([row.processName, row.unit]), row]));
+        for (const [key, { processName, unit }] of keys) {
+          if (!unit || !processName) continue;
+          const same = (row: ExternalProductionRow) => row.processName === processName && row.unit === unit;
+          const selected = rows.filter(same);
+          const previousRows = prior.filter(same);
+          const currentRate = rate(selected);
+          if (currentRate === null) continue;
+          const defects = selected.filter(row => row.defectQty > 0);
+          const top = defects.reduce<ExternalProductionRow | null>((max, row) => !max || row.defectQty > max.defectQty ? row : max, null);
+          const title = bi('chart.quality', { process: processName, unit });
+          charts.push(...chart({ key: `quality-${key}`, title, unit: '%', kind: 'line', points: dailyRates(selected),
+            basis: bi('chart.qualityBasis') },
+          dailyRates(previousRows), { current: currentRate, previous: rate(previousRows) }));
+          if (top) notices.push(bi('chart.qualityNotice', {
+            date: top.reportDate, product: productLabel(top.productName, top.productCode),
+            process: processName, value: formatBiValue(top.defectQty, unit),
+          }));
+        }
+        break;
+      }
+      case 'stages':
+        for (const unit of units) {
+          const points = (data: ExternalProductionRow[]) => grouped(
+            data.filter(row => row.unit === unit && row.processName), row => row.processName, row => row.goodQty);
+          const before = new Map(points(prior).map(point => [point.label, point.value]));
+          // Processes are independent; a batch can appear in multiple stages.
+          for (const point of points(rows)) {
+            const process = point.label;
+            const trend = (data: ExternalProductionRow[]) => grouped(
+              data.filter(row => row.unit === unit && row.processName === process), row => row.reportDate, row => row.goodQty);
+            charts.push(...chart({ key: `stage-${JSON.stringify([process, unit])}`, title: bi('chart.stage', { process }), unit, kind: 'line',
+              points: trend(rows), basis: bi('chart.stageBasis') },
+            trend(prior), { current: point.value, previous: before.get(process) ?? null }));
+          }
+        }
+        break;
+      case 'cost': {
+        const cost = current.cost;
+        charts.push(...chart({ key: 'cost-daily', title: bi('chart.costDaily'), unit: bi('chart.yuan'), kind: 'line',
+          points: costPoints(cost), basis: bi('chart.costDailyBasis') }, costPoints(previous.cost)));
+        charts.push(...chart({ key: 'cost-product', title: bi('chart.costProduct'), unit: bi('chart.yuan'), kind: 'bar',
+          points: productCosts(cost), basis: bi('chart.costProductBasis') }, productCosts(previous.cost)));
+        const summary = cost?.summary;
+        if (summary?.costMissingOrders) notices.push(bi('chart.missingCost', { count: summary.costMissingOrders }));
+        if (summary?.overheadMissingCount) notices.push(bi('chart.missingOverhead', { count: summary.overheadMissingCount }));
+        for (const day of cost?.daily.filter(row => row.hasMaterialCredit) ?? []) {
+          notices.push(bi('chart.materialCredit', { date: day.costDate }));
+        }
+        break;
+      }
+      case 'materials': {
+        const issues = current.cost?.materialIssues ?? [];
+        const before = previous.cost?.materialIssues ?? [];
+        const issueUnits = new Set(issues.map(row => row.unit));
+        for (const unit of issueUnits) {
+          if (!unit) continue;
+          const points = (data: typeof issues) => grouped(data.filter(row => row.unit === unit),
+            row => productLabel(row.materialName, row.materialCode), row => row.quantity);
+          charts.push(...chart({ key: `issues-${unit}`, title: bi('chart.materials'), unit, kind: 'bar', points: points(issues),
+            basis: bi('chart.materialsBasis') }, points(before)));
+        }
+        const missing = issues.filter(row => row.priceSource === 'price_missing' || row.priceSource === 'invalid_valuation');
+        if (missing.length) {
+          const sample = missing[0];
+          notices.push(bi('chart.missingPrice', {
+            count: missing.length, date: sample.issueDate, material: productLabel(sample.materialName, sample.materialCode),
+            order: sample.workOrderCode || bi('chart.unknownOrder'),
+          }));
+        }
+        break;
+      }
+      case 'issuePrice': {
+        const rows = issuesByDate(current);
+        const earlier = issuesByDate(previous);
+        const key = (row: ExternalMaterialIssue) => JSON.stringify([row.materialCode, row.unit]);
+        const eligible = rows.filter(row => row.unit && row.materialCode && row.effectiveUnitPrice !== null && row.quantity > 0
+          && (row.priceSource === 'reported' || row.priceSource === 'moving_avg'));
+        const byMaterial = new Map(eligible.map(row => [key(row), row]));
+        const ranked = grouped(eligible, key, () => 1).sort((a, b) => b.value - a.value || a.label.localeCompare(b.label));
+        if (ranked.length > 3) notices.push(bi('chart.priceLimit'));
+        for (const { label } of ranked.slice(0, 3)) {
+          const example = byMaterial.get(label);
+          if (!example?.unit) continue;
+          const currentPrice = weightedPrices(eligible.filter(row => key(row) === label));
+          const previousPrice = weightedPrices(earlier.filter(row => key(row) === label));
+          if (currentPrice.average === null) continue;
+          charts.push(...chart({
+            key: `issue-price-${label}`, title: bi('chart.price', { material: productLabel(example.materialName, example.materialCode) }),
+            unit: bi('chart.yuanPerUnit', { unit: example.unit }), kind: 'line', points: currentPrice.points,
+            basis: bi('chart.priceBasis'),
+          }, previousPrice.points, { current: currentPrice.average, previous: previousPrice.average }));
+        }
+        break;
+      }
+    }
+    if (charts.length === start) {
+      notices.push(bi('chart.missingMetric', { metric: bi(`metric.${metric}`) }));
+    }
+  }
+  if (module.metrics.some(metric => metric === 'cost' || metric === 'materials') && current.cost?.permissionMessage) {
+    notices.push(current.cost.permissionMessage);
+  }
+  return { charts, notices };
+}

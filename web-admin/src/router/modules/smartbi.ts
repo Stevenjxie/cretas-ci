@@ -4,6 +4,7 @@
  */
 import type { RouteRecordRaw } from 'vue-router';
 import { buildHubRedirect, buildPathRedirect } from '../analysisHubRedirect';
+import { fixedBiRoute } from '../fixedBiRoute';
 const platformAdminOnlyRoles = ['platform_admin'];
 
 const smartBIRoutes: RouteRecordRaw[] = [
@@ -17,7 +18,7 @@ const smartBIRoutes: RouteRecordRaw[] = [
       {
         path: 'dashboard',
         name: 'SmartBIDashboard',
-        component: () => import('@/views/smart-bi/Dashboard.vue'),
+        component: fixedBiRoute(() => import('@/views/smart-bi/Dashboard.vue'), 'dashboard'),
         meta: {
           requiresAuth: true, title: '经营驾驶舱', icon: 'Odometer', module: 'analytics',
         },
@@ -26,7 +27,7 @@ const smartBIRoutes: RouteRecordRaw[] = [
       {
         path: 'analysis-hub',
         name: 'SmartBIAnalysisHub',
-        component: () => import('@/views/smart-bi/BusinessAnalysisHub.vue'),
+        component: fixedBiRoute(() => import('@/views/smart-bi/BusinessAnalysisHub.vue'), 'business'),
         meta: {
           requiresAuth: true, title: '经营分析', icon: 'TrendCharts', module: 'analytics',
         },

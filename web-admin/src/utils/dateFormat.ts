@@ -10,6 +10,13 @@ export function toDateString(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
+/** Inclusive local calendar window ending on the given day. */
+export function recentCalendarRange(days: number, end = new Date()): [string, string] {
+  const start = new Date(end);
+  start.setDate(start.getDate() - days + 1);
+  return [toDateString(start), toDateString(end)];
+}
+
 // el-date-picker 配 `value-format="YYYY-MM-DD"` 时 v-model 是 string 而非 Date,
 // TS 类型 `[Date, Date]` 与运行时不符. 直接 `.toISOString()` 会抛
 // "e.toISOString is not a function" (PR #468 §6 P1-A).

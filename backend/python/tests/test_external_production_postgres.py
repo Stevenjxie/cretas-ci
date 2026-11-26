@@ -788,14 +788,62 @@ async def test_configured_overview_returns_latest_day_and_week_without_native_pr
         assert overview["sourceLabel"] == "黑湖"
         assert overview["snapshotCollectedAt"] == COLLECTED.isoformat()
         assert overview["latestReportDate"] == "2026-11-24"
+        assert overview["earliestActivityDate"] == "2026-11-22"
+        assert overview["latestActivityDate"] == "2026-11-24"
         assert overview["latestOutput"] == [{"unit": "KG", "quantity": 1.5}, {"unit": "盒", "quantity": 2}]
         assert overview["weekOutput"] == [{"unit": "KG", "quantity": 11.0}, {"unit": "盒", "quantity": 2}]
         assert (overview["weekStart"], overview["weekEnd"]) == ("2026-11-23", "2026-11-24")
         assert (await client.get(f"{ROUTE}/overview", headers=_headers("F006"))).json()["data"] is None
         assert (await client.get(f"{ROUTE}/overview", headers=_headers("F006"),
                                  params={"factory_id": tenant})).status_code == 403
+        dates = {"startDate": "2026-11-24", "endDate": "2026-11-24"}
+        legacy = await client.get(ROUTE, headers=_headers(tenant), params=dates)
+        assert legacy.json()["data"] is None
+        configured = await client.get(ROUTE, headers=_headers(tenant), params={**dates, "configuredSource": True})
+        assert [row["goodQty"] for row in configured.json()["data"]["rows"] if row["processName"] == "成品入库"] == [1.5, 2.0]
         await bronze.execute("UPDATE factory_external_integrations SET status = 'SUSPENDED' WHERE factory_id = $1", tenant)
         assert (await client.get(f"{ROUTE}/overview", headers=_headers(tenant))).json()["data"] is None
+        suspended = await client.get(ROUTE, headers=_headers(tenant), params={**dates, "configuredSource": True})
+        assert suspended.json()["data"] is None
+
+
+@pytest.mark.asyncio
+async def test_factory_recommendation_entry_uses_only_configured_blacklake(stores, monkeypatch, full_cost_access):
+    from smartbi.services.factory_charts import (
+        captured_sources, finance_sources, operational_sources, sources, trusted_business_sources,
+    )
+
+    bronze, source, target = stores
+    await bronze.execute("INSERT INTO factory_external_integrations VALUES ($1, 'blacklake', 'ACTIVE')", FACTORY)
+    await _snapshot(bronze, FACTORY, COLLECTED, PAYLOAD)
+    assert await sync_external_production(source, target) == 1
+    async with _tenant(target, FACTORY) as conn:
+        await conn.execute("""INSERT INTO fact_production_report (factory_id, source_pk, report_date)
+                             VALUES ($1, 'overlapping-native', '2026-11-18')""", FACTORY)
+    native_readers = []
+
+    async def native_load(tenant, *_args, **_kwargs):
+        native_readers.append(tenant)
+        return [], [], []
+
+    for adapter in (sources, finance_sources, operational_sources, captured_sources, trusted_business_sources):
+        monkeypatch.setattr(adapter, "load", native_load)
+    path = "/api/smartbi/financial-dashboard/factory-recommendations"
+    query = {"source": "business", "start_date": "2026-11-17", "end_date": DAY,
+             "use_ai": False, "detail_candidate_ids": []}
+    async with _client() as client:
+        configured = await client.post(path, headers=_headers(), json=query)
+        assert configured.status_code == 200, configured.text
+        data = configured.json()["data"]
+        assert data["sourceLabel"] == "黑湖"
+        assert data["recommendations"]
+        assert all(item["source"].startswith("blacklake-production · ") for item in data["recommendations"])
+        assert native_readers == []
+        for tenant in ("F006", "FIXTURE-WEIMEI"):
+            native = await client.post(path, headers=_headers(tenant), json=query)
+            assert native.status_code == 200, native.text
+            assert native.json()["data"]["sourceLabel"] == "本厂业务系统"
+        assert {"F006", "FIXTURE-WEIMEI"} <= set(native_readers)
 
 
 @pytest.mark.asyncio

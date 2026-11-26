@@ -11,6 +11,7 @@ import productionAnalyticsRoutes from './modules/production-analytics';
 import crmRoutes from './modules/crm';
 import opsRoutes from './modules/ops';
 import { buildHubRedirect } from './analysisHubRedirect';
+import { fixedBiRoute } from './fixedBiRoute';
 import { buildInventoryQueryRedirect, buildStocktakeQueryRedirect } from './warehouseHubRedirect';
 import {
   buildApprovalQueryRedirect,
@@ -560,19 +561,19 @@ const businessRoutes: RouteRecordRaw[] = [
           {
             path: 'cost-variance',
             name: 'ProductionCostVariance',
-            component: () => import('@/views/finance/cost-variance/index.vue'),
+            component: fixedBiRoute(() => import('@/views/finance/cost-variance/index.vue'), 'costVariance'),
             meta: { requiresAuth: true, title: '成本差异', module: 'production' }
           },
           {
             path: 'cost-deviation-cases',
             name: 'ProductionCostDeviationCases',
-            component: () => import('@/views/finance/cost-deviation-cases/index.vue'),
+            component: fixedBiRoute(() => import('@/views/finance/cost-deviation-cases/index.vue'), 'costExceptions'),
             meta: { requiresAuth: true, title: '成本损耗异常', module: 'production' }
           },
           {
             path: 'analysis-query',
             name: 'ProductionAnalysisQuery',
-            component: () => import('@/views/production/analysis/index.vue'),
+            component: fixedBiRoute(() => import('@/views/production/analysis/index.vue'), 'productionHub'),
             // modulesAny: 合并前 3 个「analytics 系」tab 要 analytics, 3 个「production
             // 系」tab 要 production —— 见 menuConfig.ts 该菜单项旁边的完整说明。
             meta: { requiresAuth: true, title: '生产分析', module: 'production', modulesAny: ['production', 'analytics'] }
@@ -779,7 +780,7 @@ const businessRoutes: RouteRecordRaw[] = [
           {
             path: 'material-price-trend',
             name: 'MaterialPriceTrend',
-            component: () => import('@/views/warehouse/MaterialPriceTrendView.vue'),
+            component: fixedBiRoute(() => import('@/views/warehouse/MaterialPriceTrendView.vue'), 'price'),
             meta: { requiresAuth: true, title: '物料均价趋势', module: 'warehouse' }
           },
           // C3: 半成品重量库存视图 (只读快照, 仅重量字段)
@@ -886,7 +887,7 @@ meta: { requiresAuth: true, title: '调拨单列表', module: 'inventory', bread
           {
             path: 'inspections',
             name: 'QualityInspections',
-            component: () => import('@/views/quality/inspections/list.vue'),
+            component: fixedBiRoute(() => import('@/views/quality/inspections/list.vue'), 'quality'),
             meta: { requiresAuth: true, title: '质检记录', module: 'quality' }
           },
           {
@@ -1617,13 +1618,13 @@ meta: { requiresAuth: true, title: '调拨单列表', module: 'inventory', bread
           {
             path: 'cost-variance',
             name: 'FinanceCostVariance',
-            component: () => import('@/views/finance/cost-variance/index.vue'),
+            component: fixedBiRoute(() => import('@/views/finance/cost-variance/index.vue'), 'costVariance'),
             meta: { requiresAuth: true, title: '成本差异', module: 'finance' }
           },
           {
             path: 'cost-deviation-cases',
             name: 'FinanceCostDeviationCases',
-            component: () => import('@/views/finance/cost-deviation-cases/index.vue'),
+            component: fixedBiRoute(() => import('@/views/finance/cost-deviation-cases/index.vue'), 'costExceptions'),
             meta: { requiresAuth: true, title: '成本损耗异常', module: 'finance' }
           },
           // SP5 W6: 毛利红线配置 (目标毛利率管理, 财务/超管可配, #693 报价红线读它)
@@ -2230,7 +2231,7 @@ meta: { requiresAuth: true, title: '产品-工序配置', module: 'production', 
           {
             path: 'overview',
             name: 'AnalyticsOverview',
-            component: () => import('@/views/analytics/index.vue'),
+            component: fixedBiRoute(() => import('@/views/analytics/index.vue'), 'overview'),
             meta: {
               requiresAuth: true,
               title: '分析概览',
@@ -2246,7 +2247,7 @@ meta: { requiresAuth: true, title: '产品-工序配置', module: 'production', 
           {
             path: 'ai-reports',
             name: 'AnalyticsAIReports',
-            component: () => import('@/views/analytics/ai-reports/index.vue'),
+            component: fixedBiRoute(() => import('@/views/analytics/ai-reports/index.vue'), 'report'),
             meta: { requiresAuth: true, title: 'AI经营报告', module: 'analytics', modulesAny: ['analytics', 'warehouse'], hideForFactoryTypes: ['RESTAURANT'] }
           },
           {
@@ -2276,7 +2277,7 @@ meta: { requiresAuth: true, title: '车间实时生产报表', module: 'analytic
           {
             path: 'alert-dashboard',
             name: 'AlertDashboard',
-            component: () => import('@/views/analytics/AlertDashboard.vue'),
+            component: fixedBiRoute(() => import('@/views/analytics/AlertDashboard.vue'), 'alerts'),
             meta: {
               requiresAuth: true,
               title: '生产异常预警',
@@ -2287,13 +2288,13 @@ meta: { requiresAuth: true, title: '车间实时生产报表', module: 'analytic
           {
             path: 'supply-chain',
             name: 'SupplyChainOverview',
-            component: () => import('@/views/analytics/SupplyChainOverview.vue'),
+            component: fixedBiRoute(() => import('@/views/analytics/SupplyChainOverview.vue'), 'supply'),
             meta: { requiresAuth: true, title: '进销存闭环总览', module: 'analytics' }
           },
           {
             path: 'indicators',
             name: 'AnalyticsIndicators',
-            component: () => import('@/views/indicator-center/IndicatorCenterDashboard.vue'),
+            component: fixedBiRoute(() => import('@/views/indicator-center/IndicatorCenterDashboard.vue'), 'indicator'),
             meta: {
               requiresAuth: true,
               title: '经营指标',

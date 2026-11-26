@@ -12,7 +12,8 @@
  * RBAC: 成本字段 (totalMaterialCost 等) 后端按 canViewPrice 角色脱敏返 null,
  *       调用方自行决定是否渲染成本区。
  */
-import { ref, shallowRef, computed, onScopeDispose, type Ref, type ComputedRef } from 'vue';
+import { ref, shallowRef, computed, inject, onScopeDispose, type Ref, type ComputedRef } from 'vue';
+import { explicitNativeBiSource } from './useFixedBiSource';
 import {
   getExternalCost,
   getExternalProduction,
@@ -45,6 +46,7 @@ function useExternalSnapshot<T>(
   fetchSnapshot: (args: FactoryDateQuery) => Promise<{ success: boolean; data: T | null; message: string }>,
   failureMessage: string,
 ) {
+  const native = inject(explicitNativeBiSource, ref(false));
   const data = shallowRef<T | null>(null);
   const error = ref('');
   let revision = 0;
@@ -57,7 +59,10 @@ function useExternalSnapshot<T>(
     const current = () => revision === requestRevision && factoryId.value === factory;
     if (factory !== loadedFactory) data.value = null;
     error.value = '';
-    if (!factory) return 'native';
+    if (!factory || native.value) {
+      data.value = null;
+      return 'native';
+    }
     try {
       const result = await fetchSnapshot({ factoryId: factory, ...query });
       if (!current()) return 'obsolete';
