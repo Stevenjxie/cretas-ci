@@ -160,7 +160,9 @@ const loading = ref(false);
 const loadError = ref('');
 const noSystemData = ref(false);
 // PROTO-DEMO-ARAP: 后端给 null (算不出) 时如实说明缺什么, 不把 null 读成「毛利润 0 元」
-const PROFIT_SOURCE_NOTE = '毛利按已上传的财务/销售报表计算（系统内订单与生产成本尚未接入此看板）';
+const PROFIT_SOURCE_NOTE = '收入和成本数据都齐了才能算出利润';
+// 系统毛利接口返回「无权查看」: 利润卡显示「无权查看」而不是 0
+const profitDenied = ref(false);
 const grossProfitUnavailable = ref('');
 const netProfitUnavailable = ref('');
 
@@ -177,26 +179,25 @@ let financeAbortController: AbortController | null = null;
 
 // Data quality check: flag extreme values or all-zero tabs
 const dataQualityWarning = computed(() => {
-  if (selectedDataSource.value !== 'system') return '';
   if (loading.value || amountsHidden.value) return '';
   const kpi = kpiData.value;
   // Extremely negative profit values indicate incorrect data
   if ((kpi.grossProfit && kpi.grossProfit < -100000000) || (kpi.netProfit && kpi.netProfit < -100000000)) {
-    return '系统财务数据可能不完整，显示的利润值异常偏大。建议切换到"上传数据"模式获取准确分析。';
+    return t('common.dashboard.analysis.quality.profitAbnormal');
   }
   // Per-tab zero checks
   const tab = analysisType.value;
   if (tab === 'cost' && kpi.totalCost === 0 && kpi.materialCost === 0 && kpi.laborCost === 0) {
-    return '当前无成本数据，请确认系统数据已导入或切换到上传数据模式。';
+    return t('common.dashboard.analysis.quality.noCost');
   }
   if (tab === 'receivable' && kpi.totalReceivable === 0 && kpi.receivableAge30 === 0 && kpi.receivableAge90Plus === 0) {
-    return '当前无应收账款数据，请确认系统数据已导入或切换到上传数据模式。';
+    return t('common.dashboard.analysis.quality.noReceivable');
   }
   if (tab === 'payable' && kpi.totalPayable === 0 && kpi.payableAge30 === 0 && kpi.payableAge90Plus === 0) {
-    return '当前无应付账款数据，请确认系统数据已导入或切换到上传数据模式。';
+    return t('common.dashboard.analysis.quality.noPayable');
   }
   if (tab === 'budget' && kpi.budgetTotal === 0 && kpi.budgetUsed === 0 && kpi.budgetRemaining === 0) {
-    return '当前无预算数据，请确认系统数据已导入或切换到上传数据模式。';
+    return t('common.dashboard.analysis.quality.noBudget');
   }
   return '';
 });
@@ -204,7 +205,6 @@ const dataQualityWarning = computed(() => {
 // Whether the current tab has no chart to display (after loading completes)
 const noChartForTab = computed(() => {
   if (loading.value) return false;
-  if (selectedDataSource.value !== 'system') return false;
   if (!isChartConfig(chartConfig.value) && !mainDynamicConfig.value) return true;
   // Also treat charts with empty or all-zero data as "no chart"
   if (chartConfig.value && 'data' in chartConfig.value) {
@@ -220,10 +220,6 @@ const noChartForTab = computed(() => {
   }
   return false;
 });
-
-// 数据源选择 — default empty, will be set after loading sources
-const dataSources = ref<UploadHistoryItem[]>([]);
-const selectedDataSource = ref<string>('');
 
 // AI 洞察
 const aiInsights = ref<string[]>([]);
@@ -784,11 +780,6 @@ onMounted(async () => {
   }
   dateRange.value = [new Date(allHistory[0]), new Date(allHistory[1])];
 
-  // Load data source list in background (for dropdown)
-  loadDataSources();
-
-  // Always default to system data for reliable KPI display
-  selectedDataSource.value = 'system';
   await loadFinanceData();
 
   // Initialize legacy chart container (only needed for system data fallback)
@@ -798,107 +789,6 @@ onMounted(async () => {
   // Fire Gold fetch for restaurant tenants (parallel, doesn't block init)
   if (isRestaurantTenant.value) loadGoldFinSummary();
 });
-
-// 加载数据源列表
-async function loadDataSources() {
-  try {
-    const res = await getUploadHistory();
-    if (res.success && res.data) {
-      // 只显示处理成功的上传记录，按 fileName+sheetName 去重
-      dataSources.value = deduplicateUploads(res.data.filter(
-        (item: UploadHistoryItem) => item.status === 'COMPLETED' || item.status === 'SUCCESS'
-      ));
-    }
-  } catch (error) {
-    console.warn('加载数据源列表失败:', error);
-    // 不显示错误提示，因为可能是 PostgreSQL 功能未启用
-  }
-}
-
-// 数据源切换处理
-async function onDataSourceChange(sourceId: string) {
-  if (sourceId === 'system') {
-    // 切换回系统数据
-    aiInsights.value = [];
-    explorationCharts.value = [];
-    dynamicRawData.value = [];
-    useDynamicRenderer.value = false;
-    mainDynamicConfig.value = null;
-    await loadFinanceData();
-    // Re-init legacy chart after switching back to system data
-    await nextTick();
-    initChart();
-  } else {
-    // 加载上传的动态数据
-    await loadDynamicData(Number(sourceId));
-  }
-}
-
-// 加载动态数据
-async function loadDynamicData(uploadId: number) {
-  loading.value = true;
-  loadError.value = '';
-  aiInsights.value = [];
-  amountsHidden.value = false;
-  // Reset previous data to avoid showing stale values
-  resetData();
-
-  try {
-    const res = await getDynamicAnalysis(uploadId, 'finance');
-
-    if (res.success && res.data) {
-      const data = res.data as DynamicAnalysisResponse & { amountsHidden?: boolean };
-      amountsHidden.value = data.amountsHidden === true;
-
-      // 更新 AI 洞察
-      if (data.insights) {
-        aiInsights.value = data.insights;
-        insightTimestamp.value = new Date();
-      }
-
-      // 更新 KPI 数据 (从 kpiCards 提取)
-      if (data.kpiCards && data.kpiCards.length > 0) {
-        updateKpiFromDynamicData(data.kpiCards);
-      }
-
-      // 更新图表
-      if (data.charts && data.charts.length > 0) {
-        updateChartFromDynamicData(data.charts);
-      }
-
-      // Phase 6: Fetch raw data for exploration charts + KPI fallback
-      try {
-        const tableRes = await getUploadTableData(uploadId, 0, 2000);
-        if (tableRes.success && tableRes.data && tableRes.data.data.length > 0) {
-          const rawRows = tableRes.data.data as TableRow[];
-          buildExplorationCharts(rawRows);
-
-          // P1-1 fallback: if backend returned no/empty KPIs, compute from raw data
-          const kpi = kpiData.value;
-          const allZero = kpi.grossProfit === 0 && kpi.netProfit === 0 &&
-            kpi.totalCost === 0 && kpi.totalReceivable === 0 &&
-            kpi.totalPayable === 0 && kpi.budgetTotal === 0;
-          if (allZero && !amountsHidden.value) {
-            computeKpiFromRawData(rawRows);
-          }
-        }
-      } catch (e) {
-        console.warn('加载探索图表数据失败:', e);
-      }
-
-      // 清空预警 (动态数据暂不支持预警)
-      warnings.value = [];
-    } else {
-      loadError.value = res.message || '加载分析数据失败';
-    }
-  } catch (error) {
-    console.error('加载动态数据失败:', error);
-    loadError.value = '加载分析数据失败，请检查网络连接后重试';
-  } finally {
-    loading.value = false;
-    generateSmartWarnings();
-  }
-}
 
 // 从动态数据更新 KPI
 function updateKpiFromDynamicData(kpiCards: DynamicAnalysisResponse['kpiCards']) {
@@ -1183,10 +1073,8 @@ let financeWatchTimer: ReturnType<typeof setTimeout> | null = null;
 watch([analysisType, dateRange], () => {
   // Restaurant tenants show placeholder — skip reactive reload.
   if (isRestaurantTenant.value) return;
-  if (selectedDataSource.value === 'system') {
-    if (financeWatchTimer) clearTimeout(financeWatchTimer);
-    financeWatchTimer = setTimeout(() => loadFinanceData(), 300);
-  }
+  if (financeWatchTimer) clearTimeout(financeWatchTimer);
+  financeWatchTimer = setTimeout(() => loadFinanceData(), 300);
 });
 
 // PR #468 §6 P1-A sister site: el-date-picker value-format="YYYY-MM-DD" emits string,
@@ -1426,13 +1314,6 @@ async function loadFinanceData() {
       const hasNonZeroKpi = Object.values(kpiData.value).some(v => typeof v === 'number' && v !== 0);
       noSystemData.value = !hasChart && !hasNonZeroKpi;
 
-      // Auto-switch to uploaded data if system data is empty and uploads exist
-      if (noSystemData.value && dataSources.value.length > 0) {
-        const firstUpload = dataSources.value[0];
-        selectedDataSource.value = String(firstUpload.id);
-        await loadDynamicData(firstUpload.id);
-        return;
-      }
     } else {
       loadError.value = response.message || '加载财务数据失败';
       resetData();
@@ -1443,13 +1324,6 @@ async function loadFinanceData() {
     if (signal?.aborted) return;
     console.warn('加载系统财务数据失败:', error);
     resetData();
-    // 如果有上传数据，自动切换而非显示错误横幅
-    if (dataSources.value.length > 0) {
-      const firstUpload = dataSources.value[0];
-      selectedDataSource.value = String(firstUpload.id);
-      await loadDynamicData(firstUpload.id);
-      return;
-    }
     // 无上传数据时: 如实说明请求失败及原因, 不笼统地叫用户「上传 Excel」
     const reason = error instanceof Error && error.message ? `（${error.message}）` : '';
     loadError.value = `财务数据加载失败${reason}，请稍后刷新重试；若持续失败请联系管理员`;
@@ -1962,65 +1836,7 @@ function getWarningTagType(level: string): 'danger' | 'warning' | 'info' {
 }
 
 function handleRefresh() {
-  if (selectedDataSource.value && selectedDataSource.value !== 'system') {
-    loadDynamicData(Number(selectedDataSource.value));
-  } else {
-    loadFinanceData();
-  }
-}
-
-// ==================== 数据预览功能 ====================
-
-/**
- * 打开数据预览对话框
- */
-async function openDataPreview() {
-  if (selectedDataSource.value === 'system') {
-    ElMessage.warning('请先选择一个上传的数据源');
-    return;
-  }
-
-  showDataPreview.value = true;
-  previewPage.value = 1;
-  await loadPreviewData();
-}
-
-/**
- * 加载预览数据（分页）
- */
-async function loadPreviewData() {
-  const uploadId = Number(selectedDataSource.value);
-  if (!uploadId) return;
-
-  previewLoading.value = true;
-  try {
-    const res = await getUploadTableData(uploadId, previewPage.value - 1, 50);
-    if (res.success && res.data) {
-      previewData.value = res.data;
-    } else {
-      ElMessage.error(res.message || '获取数据失败');
-    }
-  } catch (error) {
-    // Interceptor already shows specific sticky toast for ApiError.
-    console.error('加载预览数据失败:', error);
-  } finally {
-    previewLoading.value = false;
-  }
-}
-
-/**
- * 预览分页变化
- */
-function handlePreviewPageChange(page: number) {
-  previewPage.value = page;
-  loadPreviewData();
-}
-
-/**
- * 关闭数据预览
- */
-function closeDataPreview() {
-  showDataPreview.value = false;
+  loadFinanceData();
 }
 
 onUnmounted(() => {
@@ -2047,33 +1863,6 @@ onUnmounted(() => {
     <!-- 筛选栏 -->
     <el-card class="filter-card">
       <div class="filter-bar">
-        <!-- 数据源选择器 -->
-        <div class="filter-item">
-          <span class="filter-label">
-            <el-icon><Document /></el-icon>
-            数据源
-          </span>
-          <el-select
-            v-model="selectedDataSource"
-            placeholder="选择数据源"
-            style="width: 240px"
-            @change="onDataSourceChange"
-          >
-            <el-option label="系统数据" value="system" />
-            <el-option
-              v-for="ds in dataSources"
-              :key="ds.id"
-              :label="`${ds.fileName}${ds.sheetName ? ' - ' + ds.sheetName : ''}`"
-              :value="String(ds.id)"
-            >
-              <div class="datasource-option">
-                <span>{{ ds.fileName }}</span>
-                <span class="datasource-meta">{{ ds.sheetName }} · {{ ds.rowCount }}行</span>
-              </div>
-            </el-option>
-          </el-select>
-        </div>
-
         <div class="filter-item">
           <span class="filter-label">
             <el-icon><Calendar /></el-icon>
@@ -2087,16 +1876,9 @@ onUnmounted(() => {
             end-placeholder="结束日期"
             :shortcuts="shortcuts"
             value-format="YYYY-MM-DD"
-            :disabled="selectedDataSource !== 'system'"
           />
         </div>
 
-        <!-- 查看原始数据按钮 -->
-        <div class="filter-item" v-if="selectedDataSource !== 'system'">
-          <el-button :icon="View" @click="openDataPreview">
-            查看原始数据
-          </el-button>
-        </div>
       </div>
     </el-card>
 
@@ -2142,9 +1924,6 @@ onUnmounted(() => {
       <template v-if="!loadError.includes('暂不可用')">
         <el-button size="small" type="primary" @click="handleRefresh" style="margin-top: 8px">重试</el-button>
       </template>
-      <template v-else-if="dataSources.length === 0">
-        <el-button size="small" type="primary" @click="$router.push('/smart-bi/analysis')" style="margin-top: 8px">上传数据</el-button>
-      </template>
     </el-alert>
 
     <el-alert
@@ -2159,10 +1938,10 @@ onUnmounted(() => {
 
     <!-- 系统数据为空提示 -->
     <el-alert
-      v-if="noSystemData && !amountsHidden && selectedDataSource === 'system' && !loading"
+      v-if="noSystemData && !amountsHidden && !loading"
       type="info"
-      title="暂无系统财务数据"
-      description="系统财务数据表为空，请联系管理员导入数据，或切换到已上传的 Excel 数据源进行分析。"
+      :title="t('common.dashboard.analysis.finance.emptyTitle')"
+      :description="t('common.dashboard.analysis.finance.emptyDesc')"
       show-icon
       :closable="false"
       style="margin-bottom: 16px"
@@ -2186,6 +1965,7 @@ onUnmounted(() => {
       :factory-id="factoryId"
       :period-start="shippedGpPeriod[0]"
       :period-end="shippedGpPeriod[1]"
+      @access="(denied: boolean) => { profitDenied = denied; }"
     />
 
     <!-- 餐饮租户: Gold-backed 营收/订单/客单价/门店 代替 毛利润/净利润 (P0-1 fix) -->
@@ -2242,7 +2022,11 @@ onUnmounted(() => {
           <CapabilityGate card-id="finance_pnl" :requires="['date', 'gross_amount', 'discount_amount', 'net_amount']">
           <el-card class="kpi-card kpi-accent-0">
             <div class="kpi-label">毛利润</div>
-            <template v-if="grossProfitUnavailable">
+            <template v-if="profitDenied">
+              <div class="kpi-value" data-testid="fa-gross-profit">—</div>
+              <div class="kpi-sub" data-testid="fa-gross-profit-why">{{ t('common.dashboard.analysis.profitDenied') }}</div>
+            </template>
+            <template v-else-if="grossProfitUnavailable">
               <div class="kpi-value" data-testid="fa-gross-profit">—</div>
               <div class="kpi-sub" data-testid="fa-gross-profit-why">{{ grossProfitUnavailable }}</div>
             </template>
@@ -2257,7 +2041,11 @@ onUnmounted(() => {
           <CapabilityGate card-id="finance_pnl" :requires="['date', 'gross_amount', 'discount_amount', 'net_amount']">
           <el-card class="kpi-card kpi-accent-1">
             <div class="kpi-label">净利润</div>
-            <template v-if="netProfitUnavailable">
+            <template v-if="profitDenied">
+              <div class="kpi-value" data-testid="fa-net-profit">—</div>
+              <div class="kpi-sub" data-testid="fa-net-profit-why">{{ t('common.dashboard.analysis.profitDenied') }}</div>
+            </template>
+            <template v-else-if="netProfitUnavailable">
               <div class="kpi-value" data-testid="fa-net-profit">—</div>
               <div class="kpi-sub" data-testid="fa-net-profit-why">{{ netProfitUnavailable }}</div>
             </template>
@@ -2430,9 +2218,6 @@ onUnmounted(() => {
             <p style="color: #909399; margin-top: 12px;">
               当前{{ analysisTypes.find(t => t.type === analysisType)?.label || '' }}暂无图表数据
             </p>
-            <p v-if="dataSources.length > 0" style="color: #2D8B57; font-size: 12px; cursor: pointer;" @click="selectedDataSource = String(dataSources[0].id)">
-              切换到上传数据查看分析
-            </p>
           </div>
           <!-- Legacy fallback: raw echarts container -->
           <div v-else id="finance-main-chart" class="chart-container"></div>
@@ -2465,9 +2250,9 @@ onUnmounted(() => {
               </div>
             </div>
             <div v-if="warnings.length === 0" class="no-warning-hint">
-              <template v-if="dataQualityWarning">
+              <template v-if="dataQualityWarning || noSystemData || profitDenied">
                 <el-icon style="font-size: 20px; color: #E6A23C;"><Warning /></el-icon>
-                <span style="color: #909399; font-size: 13px; margin-left: 6px;">暂无数据，无法生成预警分析</span>
+                <span style="color: #909399; font-size: 13px; margin-left: 6px;">{{ t('common.dashboard.analysis.riskNoData') }}</span>
               </template>
               <template v-else>
                 <el-icon style="font-size: 20px; color: #67C23A;"><View /></el-icon>
@@ -2479,151 +2264,7 @@ onUnmounted(() => {
       </el-col>
     </el-row>
 
-    <!-- AI 洞察面板 (仅动态数据源显示) -->
-    <el-card v-if="aiInsights.length > 0" class="insight-card">
-      <template #header>
-        <div class="card-header">
-          <el-icon><TrendCharts /></el-icon>
-          <span>AI 智能洞察</span>
-          <el-tag type="success" size="small" style="margin-left: 8px">来自上传数据</el-tag>
-          <span v-if="insightTimestamp" class="insight-header-timestamp">
-            生成于 {{ insightTimestamp.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) }}
-          </span>
-        </div>
-      </template>
-      <div class="insight-list" role="list">
-        <div
-          v-for="(insight, index) in aiInsights"
-          :key="index"
-          class="insight-item"
-          role="listitem"
-        >
-          <el-tag :type="getInsightType(insight).tagType" size="small" style="flex-shrink:0">
-            <el-icon><component :is="getInsightType(insight).icon" /></el-icon>
-          </el-tag>
-          <span class="insight-content">
-            <template v-for="(seg, si) in parseInsightCitations(insight)" :key="si">
-              <span
-                v-if="seg.chartIndex != null"
-                class="insight-citation"
-                :title="'来源: ' + seg.chartTitle"
-                @click="scrollToChart(seg.chartIndex)"
-              >{{ seg.text }}<sup>[{{ seg.chartIndex + 1 }}]</sup></span>
-              <span v-else>{{ seg.text }}</span>
-            </template>
-          </span>
-        </div>
-        <div class="insight-meta" v-if="insightTimestamp">
-          <el-icon><Clock /></el-icon>
-          <span class="insight-timestamp">{{ formatInsightTime(insightTimestamp) }}</span>
-          <span class="insight-citation-legend" v-if="explorationCharts.length > 0">
-            <span v-for="(chart, ci) in explorationCharts" :key="ci" class="citation-ref" @click="scrollToChart(ci)">
-              [{{ ci + 1 }}] {{ chart.title }}
-            </span>
-          </span>
-        </div>
-      </div>
-    </el-card>
-
-    <!-- Phase 6: 动态图表探索面板 (仅动态数据源显示) -->
-    <el-card v-if="explorationCharts.length > 0 || explorationLoading" class="exploration-card">
-      <template #header>
-        <div class="card-header">
-          <el-icon><TrendCharts /></el-icon>
-          <span>数据图表探索</span>
-          <el-tag type="info" size="small" style="margin-left: 8px">自动推荐</el-tag>
-        </div>
-      </template>
-      <div v-loading="explorationLoading" class="exploration-grid">
-        <div
-          v-for="chart in explorationCharts"
-          :key="chart.id"
-          class="exploration-chart-item"
-        >
-          <div class="exploration-chart-header">
-            <span class="exploration-chart-title">{{ chart.title }}</span>
-            <ChartTypeSelector
-              :current-type="chart.chartType"
-              :numeric-columns="dataInfo.numericColumns"
-              :categorical-columns="dataInfo.categoricalColumns"
-              :date-columns="dataInfo.dateColumns"
-              :row-count="dataInfo.rowCount"
-              @switch-type="(newType: string) => handleChartTypeSwitch(chart.id, newType)"
-              @refresh="handleChartRefresh(chart.id)"
-            />
-          </div>
-          <DynamicChartRenderer
-            :config="chart.config"
-            :height="280"
-          />
-          <!-- Chart Insight per exploration chart: each instance has its own setup() → v-for safe -->
-          <ChartInsightProvider
-            :chart="explorationChartInsightMeta(chart)"
-            :perms="{ canViewFinance: canViewPrice }"
-            :factory-id="factoryId ?? ''"
-            depth="detailed"
-          />
-        </div>
-        <SmartBIEmptyState v-if="!explorationLoading && explorationCharts.length === 0" type="no-charts" :show-action="false" />
-      </div>
-    </el-card>
-
-    <!-- 数据预览对话框 -->
-    <el-dialog
-      v-model="showDataPreview"
-      title="数据预览"
-      width="85%"
-      :close-on-click-modal="false"
-      destroy-on-close
-    >
-      <div v-loading="previewLoading" class="preview-container">
-        <!-- 数据信息 -->
-        <div class="preview-info">
-          <span>共 {{ previewData.total }} 条数据</span>
-          <span>当前第 {{ previewPage }} / {{ previewData.totalPages || 1 }} 页</span>
-        </div>
-
-        <!-- 数据表格 -->
-        <el-table
-          :data="previewData.data"
-          stripe
-          border
-          height="450"
-          style="width: 100%"
-        >
-          <el-table-column
-            v-for="header in previewData.headers"
-            :key="header"
-            :label="header"
-            :prop="header"
-            min-width="120"
-            show-overflow-tooltip
-          >
-            <template #default="{ row }">
-              {{ row[header] ?? '-' }}
-            </template>
-          </el-table-column>
-        </el-table>
-
-        <!-- 分页 -->
-        <div class="preview-pagination">
-          <el-pagination
-            v-model:current-page="previewPage"
-            :page-size="50"
-            :total="previewData.total"
-            layout="total, prev, pager, next, jumper"
-            @current-change="handlePreviewPageChange"
-          />
-        </div>
-      </div>
-
-      <template #footer>
-        <el-button @click="closeDataPreview">关闭</el-button>
-      </template>
-    </el-dialog>
-
-    <!-- Week 6 Template Surfacing: show analysis results for this page -->
-    <TemplateGrid page-key="finance" :factory-id="factoryId || ''" />
+    <!-- 「模板分析」是按单个上传文件生成的, 分析页只读综合数据, 这里不再显示 -->
 
     <!-- Day 9 数据织网 Sub-Project A: unlock more analyses CTA -->
     <UnlockMoreCTA />

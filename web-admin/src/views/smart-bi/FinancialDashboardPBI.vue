@@ -75,6 +75,9 @@ import {
 
 // Types from PeriodSelector
 import type { PeriodSelection } from '@/components/smartbi/PeriodSelector.vue';
+import { i18n } from '@/i18n';
+
+const { t } = i18n.global;
 
 // ---- State ----
 const isDarkMode = ref(false);
@@ -584,7 +587,7 @@ async function generate(useDemo?: boolean) {
   if (useDemo) isInDemoMode.value = true;
   const id = uploadId.value ?? (uploadIdInput.value ? parseInt(uploadIdInput.value, 10) : null);
   if (!useDemo && !id) {
-    ElMessage.warning('请先输入数据源ID或选择已上传的数据');
+    ElMessage.warning(t('common.dashboard.analysis.pbi.noData'));
     return;
   }
 
@@ -1053,10 +1056,7 @@ const chartDataForSmallMultiples = computed<Record<string, unknown>[]>(() => {
 
 // Bookmark apply handler
 function applyBookmark(state: BookmarkState) {
-  if (state.uploadId) {
-    uploadId.value = state.uploadId;
-    uploadIdInput.value = String(state.uploadId);
-  }
+  // 旧书签里的上传编号不再恢复: 看板不按单个上传文件分析。
   showBookmarkPanel.value = false;
   generate();
 }
@@ -1176,24 +1176,6 @@ const REFRESH_OPTIONS = [
   { value: 900000, label: '每 15 分钟' },
 ];
 
-async function changeDataSource() {
-  try {
-    const { value } = await ElMessageBox.prompt('输入上传记录的编号（在「数据上传」页可以看到）', '更换数据源', {
-      inputValue: uploadIdInput.value || (uploadId.value ? String(uploadId.value) : ''),
-      inputPattern: /^\d+$/,
-      inputErrorMessage: '编号是数字',
-      confirmButtonText: '生成看板',
-      cancelButtonText: '取消',
-    });
-    uploadIdInput.value = value;
-    uploadId.value = parseInt(value, 10);
-    isInDemoMode.value = false;
-    generate(false);
-  } catch {
-    // 取消
-  }
-}
-
 function handleMoreCommand(command: string) {
   if (command === 'view:tab' || command === 'view:grid') viewMode.value = command === 'view:tab' ? 'tab' : 'grid';
   else if (command === 'dark') toggleDarkMode();
@@ -1203,7 +1185,6 @@ function handleMoreCommand(command: string) {
   else if (command === 'bookmark') showBookmarkPanel.value = true;
   else if (command === 'present') isPresentationVisible.value = true;
   else if (command === 'demo') generate(true);
-  else if (command === 'source') changeDataSource();
 }
 
 function toggleDarkMode() {
@@ -1523,19 +1504,6 @@ watch(() => charts.value.length, () => {
 // 自动加载: 若已有数据源 (route query ?upload_id= 或 ?uploadId=), 进页即以「全部历史」
 // 生成看板, 免手动点「生成看板」。无数据源时保留引导空态 (PBI 看板是 upload 绑定的, 没有
 // upload_id 无法生成 — 餐饮租户默认落 gold「财务数据分析」子页, 见 financeDashboardSection.ts)。
-onMounted(() => {
-  const q = route.query;
-  const rawId = q.upload_id ?? q.uploadId;
-  const idStr = Array.isArray(rawId) ? rawId[0] : rawId;
-  const id = idStr ? parseInt(String(idStr), 10) : NaN;
-  if (!isNaN(id) && id > 0) {
-    uploadId.value = id;
-    uploadIdInput.value = String(id);
-    // periodSelection 默认 allHistory=true → 全部历史
-    nextTick(() => generate(false));
-  }
-});
-
 // Cleanup on unmount
 onBeforeUnmount(() => {
   // Bug #2: mark unmount so in-flight generate() stops touching reactive state,
@@ -1561,22 +1529,12 @@ onBeforeUnmount(() => {
     <!-- P4: 顶层 section tabs — 财务 PBI 看板 / 财务数据分析 (合并自原 /smart-bi/finance) -->
     <el-tabs v-model="sectionTab" class="finance-section-tabs">
     <el-tab-pane label="财务 PBI 看板" name="dashboard">
-    <template>
+    <div class="pbi-dashboard-body">
     <!-- Top Toolbar -->
     <el-card class="toolbar-card" shadow="never">
       <div class="toolbar-inner">
         <div class="toolbar-left">
-          <span v-if="uploadId && !isInDemoMode" class="data-source-tag" data-testid="data-source-tag">数据源 #{{ uploadId }}</span>
-          <span v-else-if="isInDemoMode" class="data-source-tag">演示数据</span>
-          <el-input
-            v-else
-            v-model="uploadIdInput"
-            placeholder="上传记录编号"
-            style="width: 140px"
-            size="small"
-            clearable
-            @change="(v: string) => { uploadId = v ? parseInt(v, 10) : null }"
-          />
+          <span v-if="isInDemoMode" class="data-source-tag">演示数据</span>
           <el-popover :visible="periodPopoverOpen" placement="bottom-start" :width="440" popper-class="period-popover">
             <template #reference>
               <el-button
@@ -1646,7 +1604,6 @@ onBeforeUnmount(() => {
             </el-button>
             <template #dropdown>
               <el-dropdown-menu class="toolbar-more-menu">
-                <el-dropdown-item command="source">更换数据源…</el-dropdown-item>
                 <el-dropdown-item command="demo">用演示数据看看</el-dropdown-item>
                 <el-dropdown-item divided command="view:tab">{{ viewMode === 'tab' ? '✓ ' : '' }}一次看一张图</el-dropdown-item>
                 <el-dropdown-item command="view:grid">{{ viewMode === 'grid' ? '✓ ' : '' }}所有图平铺</el-dropdown-item>
@@ -1740,7 +1697,7 @@ onBeforeUnmount(() => {
 
     <!-- Empty state -->
     <div v-if="!dashboardResponse && !isGenerating" class="empty-state">
-      <SmartBIEmptyState type="no-data" title="请选择数据源" description="选好数据源后点击「生成看板」(默认「全部历史」, 展示该数据源全部数据)" :show-action="false" />
+      <SmartBIEmptyState type="no-data" :title="t('common.dashboard.analysis.pbi.emptyTitle')" :description="t('common.dashboard.analysis.pbi.emptyDesc')" :show-action="false" />
     </div>
 
     <!-- Loading skeleton (grid mode) -->
@@ -2393,7 +2350,7 @@ onBeforeUnmount(() => {
         height="500px"
       />
     </el-card>
-    </template>
+    </div>
     </el-tab-pane>
 
     <!-- P4: 财务数据分析 (embed FinanceAnalysis, 原 /smart-bi/finance) -->

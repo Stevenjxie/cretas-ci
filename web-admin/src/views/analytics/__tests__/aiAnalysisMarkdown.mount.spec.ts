@@ -69,6 +69,12 @@ describe('AI analysis outlets', () => {
     h.analyzeChart.mockResolvedValue({ success: true, analysis: answer });
     const view = mount(FinancialDashboardPBI, { global });
     await flushPromises();
+    // 旧书签 ?upload_id=7 不再自动加载单个上传文件; 页面也没有手输编号的框
+    expect(h.batchGenerate).not.toHaveBeenCalled();
+    expect(view.find('input[placeholder="上传记录编号"]').exists()).toBe(false);
+    expect(view.find('[data-testid="data-source-tag"]').exists()).toBe(false);
+    await (view.vm as unknown as { generate: (useDemo?: boolean) => Promise<void> }).generate(true);
+    await flushPromises();
     expect(h.analyzeChart).toHaveBeenCalledWith({ chart_type: 'budget_achievement', analysis_context: '预算样本' });
     expectAnswer(view.get('.analysis-text').element);
   });

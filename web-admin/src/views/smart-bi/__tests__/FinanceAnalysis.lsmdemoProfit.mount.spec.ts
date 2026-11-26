@@ -10,6 +10,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import type { ShippedGrossProfit } from '@/api/financeReport';
+import { ApiError } from '@/types/api';
 import fixture from './fixtures-lsmdemo-finance-profit.json';
 
 const mocks = vi.hoisted(() => ({ get: vi.fn() }));
@@ -49,9 +50,10 @@ const noShipment: ShippedGrossProfit = {
   costBasis: '销售成本按实际出库批次计算',
 };
 
-async function mountWith(resp: unknown, shippedProfit = noShipment) {
+async function mountWith(resp: unknown, shippedProfit = noShipment, shippedError?: Error) {
   mocks.get.mockImplementation(async (url: string) => {
     if (url === '/LSMDEMO/finance/report/shipped-gross-profit') {
+      if (shippedError) throw shippedError;
       return { success: true, data: shippedProfit };
     }
     if (url.includes('/smart-bi/analysis/finance')) {
@@ -69,6 +71,21 @@ async function mountWith(resp: unknown, shippedProfit = noShipment) {
 
 beforeEach(() => { mocks.get.mockReset(); });
 
+describe('FinanceAnalysis 无权查看毛利', () => {
+  it('系统毛利 403 ⇒ 利润卡写「无权查看」不是 0, 预警不说「经营状况良好」', async () => {
+    const w = await mountWith(fixture, noShipment, new ApiError('forbidden', 'FORBIDDEN', 403));
+    expect(w.text()).toContain('无权查看系统毛利');
+    expect(w.get('[data-testid="fa-gross-profit"]').text()).toBe('—');
+    expect(w.get('[data-testid="fa-gross-profit-why"]').text()).toContain('无权查看');
+    expect(w.get('[data-testid="fa-net-profit-why"]').text()).toContain('无权查看');
+    expect(w.text()).not.toContain('经营状况良好');
+    expect(w.text()).toContain('数据不足，无法判断风险');
+    // 阴性对照: 同一页没有 403 时不出现「无权查看」
+    const ok = await mountWith(fixture);
+    expect(ok.get('[data-testid="fa-gross-profit-why"]').text()).not.toContain('无权查看');
+  });
+});
+
 describe('FinanceAnalysis × LSMDEMO 真实响应', () => {
   it('毛利/净利算不出 (null) ⇒ 显示「—」并说明缺什么、按什么数据算, 不显示编出来的 0', async () => {
     const w = await mountWith(fixture);
@@ -77,7 +94,8 @@ describe('FinanceAnalysis × LSMDEMO 真实响应', () => {
     expect(w.get('[data-testid="fa-gross-profit"]').text()).toBe('—');
     const why = w.get('[data-testid="fa-gross-profit-why"]').text();
     expect(why).toContain('缺少收入或成本数据');
-    expect(why).toContain('上传的财务/销售报表');
+    expect(why).toContain('收入和成本数据都齐了');
+    expect(why).not.toContain('上传');
     expect(w.get('[data-testid="fa-net-profit"]').text()).toBe('—');
     expect(w.text()).not.toContain('请上传 Excel');
   });

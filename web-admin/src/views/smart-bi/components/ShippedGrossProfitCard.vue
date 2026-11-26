@@ -16,6 +16,8 @@ const props = defineProps<{
   periodStart: string;
   periodEnd: string;
 }>();
+// 无权查看(403)时通知页面: 页面上其它毛利卡也要说「无权查看」, 不能显示成 0
+const emit = defineEmits<{ (e: 'access', denied: boolean): void }>();
 
 const loading = ref(false);
 const loadError = ref('');
@@ -27,6 +29,7 @@ async function load() {
   const mine = ++seq;
   loading.value = true;
   loadError.value = '';
+  emit('access', false);
   try {
     const res = await getShippedGrossProfit(props.factoryId, props.periodStart, props.periodEnd);
     if (mine !== seq) return;
@@ -41,6 +44,7 @@ async function load() {
     data.value = null;
     if (error instanceof ApiError && error.status === 403) {
       loadError.value = '无权查看系统毛利：需要财务查看权限（按工厂权限配置）';
+      emit('access', true);
     } else {
       const reason = error instanceof Error && error.message ? `（${error.message}）` : '';
       loadError.value = `系统毛利加载失败${reason}，请稍后刷新重试`;

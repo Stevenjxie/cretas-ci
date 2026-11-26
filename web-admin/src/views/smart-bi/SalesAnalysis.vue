@@ -18,31 +18,15 @@ import {
   Calendar,
   Filter,
   Download,
-  Document,
-  View
 } from '@element-plus/icons-vue';
 import echarts from '@/utils/echarts';
 import DynamicChartRenderer from '@/components/smartbi/DynamicChartRenderer.vue';
-import ChartTypeSelector from '@/components/smartbi/ChartTypeSelector.vue';
 import SmartBIEmptyState from '@/components/smartbi/SmartBIEmptyState.vue';
 import { i18n } from '@/i18n';
 import ChartSkeleton from '@/components/smartbi/ChartSkeleton.vue';
 import type { ChartConfig as SmartBIChartConfig } from '@/types/smartbi';
 import ChartInsightProvider from './components/ChartInsightProvider.vue';
 import type { ChartWithMeta } from './components/chartInsight';
-import {
-  getUploadHistory,
-  getUploadTableData,
-  getDynamicAnalysis,
-  type UploadHistoryItem,
-  type DynamicAnalysisResponse,
-  type TableDataResponse
-} from '@/api/smartbi';
-import {
-  recommendChart,
-  batchBuildCharts,
-  buildChart,
-} from '@/api/smartbi/python-service';
 import { getGoldDataRange } from '@/api/smartbi/dataRange';
 import { resolveAllHistoryRange } from './analysisDefaults';
 import type { TableRow } from '@/types/api';
@@ -77,7 +61,6 @@ function saveFilters() {
     localStorage.setItem(FILTER_STORAGE_KEY, JSON.stringify({
       dimensionType: dimensionType.value,
       categoryFilter: categoryFilter.value,
-      dataSource: selectedDataSource.value,
     }));
   } catch { /* ignore */ }
 }
@@ -163,9 +146,9 @@ const hasSystemData = ref(false);
 // No real system sales data — all KPIs zero or no KPI cards
 const noSystemSalesData = computed(() => {
   if (loading.value || kpiLoading.value) return false;
-  if (selectedDataSource.value !== 'system' || amountsHidden.value) return false;
-  if (kpiCards.value.length === 0) return true;
-  return kpiCards.value.every(c => c.rawValue == null || c.rawValue === 0);
+  if (amountsHidden.value) return false;
+  // 只有「一张 KPI 卡都没有」才算没数据；真实的 0 照常显示。
+  return kpiCards.value.length === 0;
 });
 
 // 销售员排行 (来自 API)
@@ -287,39 +270,6 @@ const pieXAxisField = computed<string>(() => {
   return 'name';
 });
 
-// Data source selection (uploaded data)
-const dataSources = ref<UploadHistoryItem[]>([]);
-const selectedDataSource = ref<string>('system');
-const isDynamicMode = computed(() => selectedDataSource.value !== 'system');
-
-// AI insights from dynamic data
-const aiInsights = ref<string[]>([]);
-
-// Data preview dialog
-const showDataPreview = ref(false);
-const previewLoading = ref(false);
-const previewPage = ref(1);
-const previewData = ref<TableDataResponse>({
-  headers: [],
-  data: [],
-  total: 0,
-  page: 0,
-  size: 50,
-  totalPages: 0
-});
-
-// Multi-chart exploration
-interface ExplorationChart {
-  id: string;
-  chartType: string;
-  title: string;
-  config: SmartBIChartConfig;
-  xField?: string;
-  yFields?: string[];
-}
-const explorationCharts = ref<ExplorationChart[]>([]);
-const explorationLoading = ref(false);
-
 // ==================== ChartInsightProvider: runtime type→meta mapping ====================
 
 const EXOTIC_CHART_TYPES_SALES = new Set(['scatter', 'waterfall', 'radar', 'heatmap', 'gauge', 'funnel', 'sankey']);
@@ -383,352 +333,6 @@ const pieChartInsightMeta = computed<ChartWithMeta | null>(() => {
   };
 });
 
-/**
- * Build ChartWithMeta for a single Sales exploration chart item.
- */
-function salesExplorationChartMeta(chart: ExplorationChart): ChartWithMeta | null {
-  const ct = (chart.chartType ?? '').toLowerCase();
-  if (EXOTIC_CHART_TYPES_SALES.has(ct)) return null;
-  if (ct !== 'bar' && ct !== 'line' && ct !== 'pie') return null;
-
-  const c = chart.config as unknown as Record<string, unknown>;
-  let xData: string[] = [];
-  let seriesData: Array<{ type?: string; data?: unknown[] }> = [];
-
-  if (c['xAxis'] && Array.isArray((c['xAxis'] as Record<string, unknown>)['data'])) {
-    xData = ((c['xAxis'] as Record<string, unknown>)['data']) as string[];
-  } else if (Array.isArray(c['data']) && chart.xField) {
-    xData = (c['data'] as Record<string, unknown>[]).map(r => String(r[chart.xField as string] ?? ''));
-  }
-
-  if (Array.isArray(c['series'])) {
-    seriesData = c['series'] as Array<{ type?: string; data?: unknown[] }>;
-  } else if (Array.isArray(c['data']) && chart.yFields?.length) {
-    const yf = chart.yFields[0];
-    seriesData = [{ type: ct, data: (c['data'] as Record<string, unknown>[]).map(r => Number(r[yf] ?? 0)) }];
-  }
-
-  const meta = ct === 'line'
-    ? { xDim: 'time' as const, yMetric: 'revenue' as const, aggregation: 'sum' as const, domain: 'factory' as const }
-    : { xDim: 'category' as const, yMetric: 'revenue' as const, aggregation: 'sum' as const, domain: 'factory' as const };
-
-  return {
-    chartType: ct,
-    title: chart.title,
-    meta,
-    config: { xAxis: { data: xData }, series: seriesData },
-  };
-}
-
-// Data info for ChartTypeSelector
-const dataInfo = ref<{
-  numericColumns: string[];
-  categoricalColumns: string[];
-  dateColumns: string[];
-  rowCount: number;
-}>({
-  numericColumns: [],
-  categoricalColumns: [],
-  dateColumns: [],
-  rowCount: 0,
-});
-
-// Raw dynamic data for chart rebuilding
-const dynamicRawData = ref<TableRow[]>([]);
-
-// ==================== Data Source Functions ====================
-
-async function loadDataSources() {
-  try {
-    const res = await getUploadHistory();
-    if (res.success && res.data) {
-      dataSources.value = res.data.filter(
-        (item: UploadHistoryItem) => item.status === 'COMPLETED' || item.status === 'SUCCESS'
-      );
-    }
-  } catch (error) {
-    console.warn('加载数据源列表失败:', error);
-  }
-}
-
-async function onDataSourceChange(sourceId: string) {
-  saveFilters();
-  if (sourceId === 'system') {
-    aiInsights.value = [];
-    explorationCharts.value = [];
-    dynamicRawData.value = [];
-    useDynamicTrend.value = false;
-    useDynamicPie.value = false;
-    trendDynamicConfig.value = null;
-    pieDynamicConfig.value = null;
-    loadSalesData();
-  } else {
-    await loadDynamicSalesData(Number(sourceId));
-  }
-}
-
-async function loadDynamicSalesData(uploadId: number) {
-  loading.value = true;
-  loadError.value = '';
-  aiInsights.value = [];
-  amountsHidden.value = false;
-
-  // Reset chart state from any prior system data to avoid stale zero-value charts
-  useDynamicTrend.value = false;
-  useDynamicPie.value = false;
-  trendDynamicConfig.value = null;
-  pieDynamicConfig.value = null;
-  trendChartConfig.value = null;
-  pieChartConfig.value = null;
-  if (trendChart) trendChart.clear();
-  if (pieChart) pieChart.clear();
-
-  try {
-    const res = await getDynamicAnalysis(uploadId, 'sales');
-    if (res.success && res.data) {
-      const data = res.data as DynamicAnalysisResponse & { amountsHidden?: boolean };
-      amountsHidden.value = data.amountsHidden === true;
-      if (amountsHidden.value) kpiCards.value = [];
-
-      // Update AI insights
-      if (data.insights) {
-        aiInsights.value = data.insights;
-      }
-
-      // Update KPI cards from dynamic data
-      if (data.kpiCards && data.kpiCards.length > 0) {
-        kpiCards.value = data.kpiCards.map((kpi, idx) => ({
-          key: `dynamic-${idx}`,
-          title: humanizeKpiTitle(kpi.title || '', idx),
-          value: kpi.value || '0',
-          rawValue: kpi.rawValue || 0,
-          unit: '',
-          change: 0,
-          changeRate: 0,
-          trend: 'flat' as const,
-          status: 'green',
-          compareText: '',
-        }));
-      }
-
-      // Update charts from dynamic data
-      if (data.charts && data.charts.length > 0) {
-        updateChartsFromDynamicData(data.charts);
-      }
-
-      // Note: legacy ECharts already cleared at function start
-
-      // Fetch raw data for exploration charts
-      try {
-        const tableRes = await getUploadTableData(uploadId, 0, 200);
-        if (tableRes.success && tableRes.data && tableRes.data.data.length > 0) {
-          buildExplorationCharts(tableRes.data.data as TableRow[]);
-        }
-      } catch (e) {
-        console.warn('加载探索图表数据失败:', e);
-      }
-    } else {
-      loadError.value = res.message || '加载分析数据失败';
-    }
-  } catch (error) {
-    console.error('加载动态数据失败:', error);
-    loadError.value = '加载分析数据失败，请检查网络连接后重试';
-  } finally {
-    loading.value = false;
-  }
-}
-
-function updateChartsFromDynamicData(charts: DynamicAnalysisResponse['charts']) {
-  if (charts.length === 0) return;
-
-  // First chart as trend
-  const firstChart = charts[0];
-  const labels1 = firstChart.data?.labels || [];
-  const datasets1 = firstChart.data?.datasets || [];
-
-  if (firstChart.type === 'pie') {
-    const pieData = labels1.map((label, idx) => ({
-      name: label,
-      value: datasets1[0]?.data?.[idx] || 0
-    }));
-    trendDynamicConfig.value = {
-      chartType: 'pie',
-      title: firstChart.title,
-      xAxisField: 'name',
-      yAxisField: 'value',
-      data: pieData,
-    } as SmartBIChartConfig;
-  } else {
-    trendDynamicConfig.value = {
-      chartType: firstChart.type || 'bar',
-      title: firstChart.title || '',
-      xAxis: { data: labels1 },
-      series: datasets1.map(ds => ({
-        name: ds.label,
-        type: firstChart.type || 'bar',
-        data: ds.data,
-      })),
-    } as SmartBIChartConfig;
-  }
-  useDynamicTrend.value = true;
-
-  // Second chart as pie (if available)
-  if (charts.length > 1) {
-    const secondChart = charts[1];
-    const labels2 = secondChart.data?.labels || [];
-    const datasets2 = secondChart.data?.datasets || [];
-
-    const pieData2 = labels2.map((label, idx) => ({
-      name: label,
-      value: datasets2[0]?.data?.[idx] || 0
-    }));
-    pieDynamicConfig.value = {
-      chartType: secondChart.type || 'pie',
-      title: secondChart.title,
-      xAxisField: 'name',
-      yAxisField: 'value',
-      data: pieData2,
-    } as SmartBIChartConfig;
-    useDynamicPie.value = true;
-  }
-}
-
-// ==================== Exploration Charts ====================
-
-async function buildExplorationCharts(data: TableRow[]) {
-  if (!data || data.length === 0) return;
-
-  explorationLoading.value = true;
-  dynamicRawData.value = data;
-
-  try {
-    const recResult = await recommendChart(data);
-
-    if (recResult.success && recResult.recommendations && recResult.recommendations.length > 0) {
-      if (recResult.dataInfo) {
-        dataInfo.value = {
-          numericColumns: recResult.dataInfo.numericColumns || [],
-          categoricalColumns: recResult.dataInfo.categoricalColumns || [],
-          dateColumns: recResult.dataInfo.dateColumns || [],
-          rowCount: recResult.dataInfo.rowCount || data.length,
-        };
-      }
-
-      // P2 PERF fix: Sample data for chart building to avoid 4x payload duplication
-      const chartData = data.length > 1000 ? data.slice(0, 1000) : data;
-      const topRecs = recResult.recommendations.slice(0, 4);
-      const plans = topRecs.map(rec => ({
-        chartType: rec.chartType,
-        data: chartData,
-        xField: rec.xField || dataInfo.value.categoricalColumns[0] || '',
-        yFields: rec.yFields || dataInfo.value.numericColumns.slice(0, 2),
-        title: rec.reason || `${rec.chartType} 图表`,
-      }));
-
-      const batchResult = await batchBuildCharts(plans);
-
-      if (batchResult.success && batchResult.charts.length > 0) {
-        explorationCharts.value = batchResult.charts
-          .filter(c => c.success && c.config)
-          .map((c, idx) => ({
-            id: `explore-${idx}`,
-            chartType: c.chartType,
-            title: plans[idx]?.title || c.chartType,
-            config: c.config as unknown as SmartBIChartConfig,
-            xField: plans[idx]?.xField,
-            yFields: plans[idx]?.yFields,
-          }));
-      }
-    }
-  } catch (error) {
-    console.warn('构建探索图表失败:', error);
-  } finally {
-    explorationLoading.value = false;
-  }
-}
-
-async function handleChartTypeSwitch(chartId: string, newType: string) {
-  const chart = explorationCharts.value.find(c => c.id === chartId);
-  if (!chart || dynamicRawData.value.length === 0) return;
-
-  try {
-    const result = await buildChart({
-      chartType: newType,
-      data: dynamicRawData.value,
-      xField: chart.xField,
-      yFields: chart.yFields,
-      title: chart.title,
-    });
-
-    if (result.success && result.option) {
-      const idx = explorationCharts.value.findIndex(c => c.id === chartId);
-      if (idx >= 0) {
-        explorationCharts.value[idx] = {
-          ...chart,
-          chartType: newType,
-          config: result.option as unknown as SmartBIChartConfig,
-        };
-      }
-    } else {
-      ElMessage.warning('图表类型切换失败: ' + (result.error || '未知错误'));
-    }
-  } catch (error) {
-    console.warn('图表类型切换失败:', error);
-  }
-}
-
-async function handleChartRefresh(chartId: string) {
-  if (dynamicRawData.value.length === 0) return;
-  const chart = explorationCharts.value.find(c => c.id === chartId);
-  if (!chart) return;
-
-  const types = ['bar', 'line', 'pie', 'area', 'scatter', 'waterfall', 'radar'];
-  const alternatives = types.filter(t => t !== chart.chartType);
-  const randomType = alternatives[Math.floor(Math.random() * alternatives.length)];
-  await handleChartTypeSwitch(chartId, randomType);
-}
-
-// ==================== Data Preview ====================
-
-async function openDataPreview() {
-  if (selectedDataSource.value === 'system') {
-    ElMessage.warning('请先选择一个上传的数据源');
-    return;
-  }
-  showDataPreview.value = true;
-  previewPage.value = 1;
-  await loadPreviewData();
-}
-
-async function loadPreviewData() {
-  const uploadId = Number(selectedDataSource.value);
-  if (!uploadId) return;
-
-  previewLoading.value = true;
-  try {
-    const res = await getUploadTableData(uploadId, previewPage.value - 1, 50);
-    if (res.success && res.data) {
-      previewData.value = res.data;
-    } else {
-      ElMessage.error(res.message || '获取数据失败');
-    }
-  } catch (error) {
-    // Interceptor already shows specific sticky toast for ApiError.
-    console.error('加载预览数据失败:', error);
-  } finally {
-    previewLoading.value = false;
-  }
-}
-
-function handlePreviewPageChange(page: number) {
-  previewPage.value = page;
-  loadPreviewData();
-}
-
-function closeDataPreview() {
-  showDataPreview.value = false;
-}
-
 onMounted(async () => {
   // Restaurant tenants render <RestaurantPhaseIIPlaceholder> per template
   // v-if. Skip all data fetching to avoid 404 spam against factory-only
@@ -747,17 +351,6 @@ onMounted(async () => {
     allHistory = resolveAllHistoryRange(null);
   }
   dateRange.value = [new Date(allHistory[0]), new Date(allHistory[1])];
-
-  // 加载数据源列表
-  await loadDataSources();
-
-  // Restore saved data source if available
-  if (savedFilters?.dataSource && savedFilters.dataSource !== 'system') {
-    const exists = dataSources.value.some(d => String(d.id) === savedFilters.dataSource);
-    if (exists) {
-      selectedDataSource.value = savedFilters.dataSource;
-    }
-  }
 
   loadSalesData();
   initCharts();
@@ -834,15 +427,6 @@ async function loadSalesData() {
     }
     if (tasks.length > 0) {
       await Promise.allSettled(tasks);
-    }
-    // Auto-switch to uploaded data if system data is empty and uploads exist
-    const allZero = kpiCards.value.length === 0 || kpiCards.value.every(c => c.rawValue == null || c.rawValue === 0);
-    const validUpload = dataSources.value.find(ds => ds.id && ds.fileName);
-    // Amounts withheld by price access are not missing data: never switch to an upload for them.
-    if (allZero && validUpload && !amountsHidden.value) {
-      selectedDataSource.value = String(validUpload.id);
-      await loadDynamicSalesData(validUpload.id);
-      return;
     }
   } catch (error) {
     // Ignore aborted requests (user changed filters quickly)
@@ -1414,25 +998,6 @@ function handleResize() {
  * Shows the backend-formatted value if available.
  */
 
-/**
- * Apr 24 P0-1 fix: backend dedupe_column_names adds _2/_3 suffixes to duplicate
- * columns; these leak into KPI titles as "数量金额_3". Rewrite to a more
- * human-friendly form. Pattern: keeps base name + appends (指标 N) for N>=2.
- * Also maps common anonymous/ambiguous labels ("数量金额" alone) by position.
- */
-function humanizeKpiTitle(rawTitle: string, idx: number): string {
-  if (!rawTitle) return `指标 ${idx + 1}`;
-  const t = rawTitle.trim();
-  // Match trailing _N digit suffix from dedupe
-  const m = t.match(/^(.+?)_(\d+)$/);
-  if (m) {
-    const base = m[1];
-    const n = m[2];
-    return `${base} (指标 ${n})`;
-  }
-  return t;
-}
-
 function formatKpiValue(card: KPICard): string {
   // Prefer rawValue for consistent formatting
   if (card.rawValue != null) {
@@ -1514,22 +1079,6 @@ async function handleExport() {
       XLSX.utils.book_append_sheet(wb, pieWs, '产品分布');
     }
 
-    // 5. Dynamic exploration data (if available)
-    if (dynamicRawData.value.length > 0) {
-      const dynWs = XLSX.utils.json_to_sheet(dynamicRawData.value);
-      XLSX.utils.book_append_sheet(wb, dynWs, '原始数据');
-    }
-
-    // 6. AI insights sheet (if available)
-    if (aiInsights.value.length > 0) {
-      const insightRows = aiInsights.value.map((insight, idx) => ({
-        '序号': idx + 1,
-        '洞察': insight,
-      }));
-      const insightWs = XLSX.utils.json_to_sheet(insightRows);
-      XLSX.utils.book_append_sheet(wb, insightWs, 'AI洞察');
-    }
-
     const fileName = `销售分析报告-${toDateString(new Date())}.xlsx`;
     XLSX.writeFile(wb, fileName);
     ElMessage.success(`已导出: ${fileName}`);
@@ -1577,33 +1126,6 @@ onUnmounted(() => {
     <!-- 筛选栏 -->
     <el-card class="filter-card">
       <div class="filter-bar">
-        <!-- Phase 6: 数据源选择器 -->
-        <div class="filter-item">
-          <span class="filter-label">
-            <el-icon><Document /></el-icon>
-            数据源
-          </span>
-          <el-select
-            v-model="selectedDataSource"
-            placeholder="选择数据源"
-            style="width: 240px"
-            @change="onDataSourceChange"
-          >
-            <el-option label="系统数据" value="system" />
-            <el-option
-              v-for="ds in dataSources"
-              :key="ds.id"
-              :label="`${ds.fileName || '未命名文件'}${ds.sheetName ? ' - ' + ds.sheetName : ''}`"
-              :value="String(ds.id)"
-            >
-              <div class="datasource-option">
-                <span>{{ ds.fileName }}</span>
-                <span class="datasource-meta">{{ ds.sheetName }} · {{ ds.rowCount }}行</span>
-              </div>
-            </el-option>
-          </el-select>
-        </div>
-
         <div class="filter-item">
           <span class="filter-label">
             <el-icon><Calendar /></el-icon>
@@ -1617,7 +1139,7 @@ onUnmounted(() => {
             end-placeholder="结束日期"
             :shortcuts="shortcuts"
             value-format="YYYY-MM-DD"
-            :disabled="selectedDataSource !== 'system'"
+           
           />
         </div>
         <div class="filter-item">
@@ -1625,7 +1147,7 @@ onUnmounted(() => {
             <el-icon><TrendCharts /></el-icon>
             统计维度
           </span>
-          <el-radio-group v-model="dimensionType" :disabled="selectedDataSource !== 'system'">
+          <el-radio-group v-model="dimensionType">
             <el-radio-button value="daily">按日</el-radio-button>
             <el-radio-button value="weekly">按周</el-radio-button>
             <el-radio-button value="monthly">按月</el-radio-button>
@@ -1636,7 +1158,7 @@ onUnmounted(() => {
             <el-icon><Filter /></el-icon>
             产品类别
           </span>
-          <el-select v-model="categoryFilter" placeholder="选择类别" :disabled="selectedDataSource !== 'system'">
+          <el-select v-model="categoryFilter" placeholder="选择类别">
             <el-option
               v-for="cat in categories"
               :key="cat.value"
@@ -1646,13 +1168,7 @@ onUnmounted(() => {
           </el-select>
         </div>
 
-        <!-- 查看原始数据按钮 -->
-        <div class="filter-item" v-if="selectedDataSource !== 'system'">
-          <el-button :icon="View" @click="openDataPreview">
-            查看原始数据
-          </el-button>
-        </div>
-        <div class="filter-item" v-if="selectedDataSource === 'system' && (dateRange || dimensionType !== 'daily' || categoryFilter !== 'all')">
+        <div class="filter-item" v-if="dateRange || dimensionType !== 'daily' || categoryFilter !== 'all'">
           <el-button text type="info" size="small" @click="resetFilters">
             重置筛选
           </el-button>
@@ -1687,8 +1203,8 @@ onUnmounted(() => {
     <el-alert
       v-if="noSystemSalesData && !loading"
       type="info"
-      title="暂无系统销售数据"
-      description="系统销售数据为空，请联系管理员导入数据，或切换到已上传的 Excel 数据源进行分析。"
+      :title="t('common.dashboard.analysis.sales.emptyTitle')"
+      :description="t('common.dashboard.analysis.sales.emptyDesc')"
       show-icon
       :closable="false"
       style="margin-bottom: 16px"
@@ -1814,12 +1330,6 @@ onUnmounted(() => {
             :factory-id="factoryId ?? ''"
             depth="detailed"
           />
-          <!-- Empty state for dynamic mode with no charts -->
-          <el-empty
-            v-else-if="isDynamicMode && !trendLoading"
-            description="当前数据源暂无趋势图表，请查看下方探索图表"
-            :image-size="80"
-          />
           <!-- Legacy ECharts for system data mode -->
           <div v-else id="sales-trend-chart" ref="trendChartRef" class="chart-container"></div>
         </el-card>
@@ -1859,129 +1369,12 @@ onUnmounted(() => {
               <div class="stat-hint">仅1个产品类别，无需占比分析</div>
             </div>
           </div>
-          <!-- Empty state for dynamic mode with no charts -->
-          <el-empty
-            v-else-if="isDynamicMode && !pieLoading"
-            description="当前数据源暂无产品分布图表"
-            :image-size="80"
-          />
           <!-- Legacy ECharts for system data mode -->
           <div v-else id="sales-pie-chart" ref="pieChartRef" class="pie-chart-container"></div>
         </el-card>
       </el-col>
     </el-row>
 
-    <!-- Phase 6: AI 洞察面板 (仅动态数据源显示) -->
-    <el-card v-if="aiInsights.length > 0" class="insight-card">
-      <template #header>
-        <div class="card-header">
-          <el-icon><TrendCharts /></el-icon>
-          <span>AI 智能洞察</span>
-          <el-tag type="success" size="small" style="margin-left: 8px">来自上传数据</el-tag>
-        </div>
-      </template>
-      <div class="insight-list">
-        <div
-          v-for="(insight, index) in aiInsights"
-          :key="index"
-          class="insight-item"
-        >
-          <el-icon class="insight-icon"><TrendCharts /></el-icon>
-          <span>{{ insight }}</span>
-        </div>
-      </div>
-    </el-card>
-
-    <!-- Phase 6: 动态图表探索面板 (仅动态数据源显示) -->
-    <el-card v-if="explorationCharts.length > 0 || explorationLoading" class="exploration-card">
-      <template #header>
-        <div class="card-header">
-          <el-icon><TrendCharts /></el-icon>
-          <span>数据图表探索</span>
-          <el-tag type="info" size="small" style="margin-left: 8px">自动推荐</el-tag>
-        </div>
-      </template>
-      <div v-loading="explorationLoading" class="exploration-grid">
-        <div
-          v-for="chart in explorationCharts"
-          :key="chart.id"
-          class="exploration-chart-item"
-        >
-          <div class="exploration-chart-header">
-            <span class="exploration-chart-title">{{ chart.title }}</span>
-            <ChartTypeSelector
-              :current-type="chart.chartType"
-              :numeric-columns="dataInfo.numericColumns"
-              :categorical-columns="dataInfo.categoricalColumns"
-              :date-columns="dataInfo.dateColumns"
-              :row-count="dataInfo.rowCount"
-              @switch-type="(newType: string) => handleChartTypeSwitch(chart.id, newType)"
-              @refresh="handleChartRefresh(chart.id)"
-            />
-          </div>
-          <DynamicChartRenderer
-            :config="chart.config"
-            :height="280"
-          />
-          <!-- Chart Insight per exploration chart: each instance has its own setup() → v-for safe -->
-          <ChartInsightProvider
-            :chart="salesExplorationChartMeta(chart)"
-            :perms="{ canViewFinance: canViewPrice }"
-            :factory-id="factoryId ?? ''"
-            depth="detailed"
-          />
-        </div>
-        <SmartBIEmptyState v-if="!explorationLoading && explorationCharts.length === 0" type="no-charts" :show-action="false" />
-      </div>
-    </el-card>
-
-    <!-- Phase 6: 数据预览对话框 -->
-    <el-dialog
-      v-model="showDataPreview"
-      title="数据预览"
-      width="85%"
-      :close-on-click-modal="false"
-      destroy-on-close
-    >
-      <div v-loading="previewLoading" class="preview-container">
-        <div class="preview-info">
-          <span>共 {{ previewData.total }} 条数据</span>
-          <span>当前第 {{ previewPage }} / {{ previewData.totalPages || 1 }} 页</span>
-        </div>
-        <el-table
-          :data="previewData.data"
-          stripe
-          border
-          height="450"
-          style="width: 100%"
-        >
-          <el-table-column
-            v-for="header in previewData.headers"
-            :key="header"
-            :label="header"
-            :prop="header"
-            min-width="120"
-            show-overflow-tooltip
-          >
-            <template #default="{ row }">
-              {{ row[header] ?? '-' }}
-            </template>
-          </el-table-column>
-        </el-table>
-        <div class="preview-pagination">
-          <el-pagination
-            v-model:current-page="previewPage"
-            :page-size="50"
-            :total="previewData.total"
-            layout="total, prev, pager, next, jumper"
-            @current-change="handlePreviewPageChange"
-          />
-        </div>
-      </div>
-      <template #footer>
-        <el-button @click="closeDataPreview">关闭</el-button>
-      </template>
-    </el-dialog>
   </div>
 </template>
 

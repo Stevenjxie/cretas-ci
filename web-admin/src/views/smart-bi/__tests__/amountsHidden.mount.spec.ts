@@ -76,13 +76,12 @@ describe('FinanceAnalysis', () => {
     expect(w.find('.chart-empty-hint').exists()).toBe(true);
   });
 
-  it('an upload read without price access is not recomputed from raw rows', async () => {
-    mocks.dynamic.mockResolvedValue({ success: true, data: { amountsHidden: true, kpiCards: [], charts: [], insights: [] } });
-    mocks.table.mockResolvedValue({ success: true, data: { data: [{ 月份: '11月', 毛利润: 98765, 营业收入: 98765 }] } });
-    const w = await show(FinanceAnalysis, { metrics: [] }); // no system data: falls over to the upload
-    expect(mocks.dynamic).toHaveBeenCalled();
-    expect(w.get(NOTE).text()).toBe('当前权限下不显示金额');
-    expect(w.find('[data-testid="fa-gross-profit"]').exists()).toBe(false);
+  it('no system data: stays empty, never loads an upload, no data-source dropdown', async () => {
+    const w = await show(FinanceAnalysis, { metrics: [] });
+    expect(mocks.dynamic).not.toHaveBeenCalled();
+    expect(mocks.table).not.toHaveBeenCalled();
+    expect(w.text()).not.toContain('数据源');
+    expect(w.text()).not.toContain('切换到已上传');
   });
 });
 
@@ -94,7 +93,7 @@ describe('SalesAnalysis', () => {
     expect(w.get(NOTE).text()).toBe('当前权限下不显示金额');
     expect(w.text()).toContain('订单数');
     expect(w.text()).not.toContain('联系管理员');
-    expect(w.text()).not.toContain('暂无系统销售数据');
+    expect(w.text()).not.toContain('所选期间没有销售数据');
     expect(w.get('.content-section').attributes('style')).toContain('display: none');
     expect(mocks.dynamic).not.toHaveBeenCalled();
     const sales = mocks.get.mock.calls.filter(([url]) => String(url).includes('/smart-bi/analysis/sales'));
@@ -103,10 +102,11 @@ describe('SalesAnalysis', () => {
     expect(sales.filter(([, options]) => options?.params?.dimension)).toEqual([]);
   });
 
-  it('control: without the flag the same zeros are missing data and the upload takes over', async () => {
+  it('control: without the flag the zeros are real zeros, shown as is, and no upload takes over', async () => {
     const w = await show(SalesAnalysis, { overview: { kpiCards: [count], rankings: {}, charts: {} } });
     expect(w.find(NOTE).exists()).toBe(false);
-    expect(mocks.dynamic).toHaveBeenCalledWith(9, 'sales');
+    expect(w.text()).toContain('订单数');
+    expect(mocks.dynamic).not.toHaveBeenCalled();
   });
 });
 
