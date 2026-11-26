@@ -9,6 +9,7 @@ import com.cretas.aims.entity.shortage.ShortageCase.Stage;
 import com.cretas.aims.entity.shortage.ShortageCaseAction;
 import com.cretas.aims.entity.shortage.ShortageCaseLine;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.RequestLocaleContext;
 import com.cretas.aims.repository.SupplierMaterialRepository;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.entity.User;
@@ -23,6 +24,8 @@ import com.cretas.aims.service.inventory.PurchaseService;
 import com.cretas.aims.service.unit.UnitContractService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 
 import java.math.BigDecimal;
@@ -181,12 +184,22 @@ class ShortageCaseActionServiceContractTest {
         verify(purchaseService, never()).createPurchaseOrder(any(), any(), anyLong());
     }
 
-    @Test
-    void noSupplierMeansNoAutomaticOrder() {
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            zh-CN | 这种物料没有启用的供应商关系, 需采购员选择供应商
+            en-US | No active supplier is linked to this material. A buyer needs to select a supplier.
+            it-IT | Nessun fornitore attivo è associato a questo materiale. Un addetto agli acquisti deve selezionarne uno.
+            """)
+    void noSupplierMeansNoAutomaticOrderAndTheNoteUsesTheRequestLanguage(String language, String note) {
         supplier.setActive(false);
 
-        assertThatThrownBy(() -> service.createProcurementDraft("F1", "C1", "M1", BUYER))
-                .isInstanceOf(BusinessException.class).hasMessageContaining("供应商");
+        try (var ignored = RequestLocaleContext.bind(language)) {
+            var proposal = service.proposals("F1", "C1").getFirst();
+            assertThat(proposal.canDraft()).isFalse();
+            assertThat(proposal.notes()).containsExactly(note);
+            assertThatThrownBy(() -> service.createProcurementDraft("F1", "C1", "M1", BUYER))
+                    .isInstanceOf(BusinessException.class).hasMessageContaining(note);
+        }
         verify(purchaseService, never()).createPurchaseOrder(any(), any(), anyLong());
     }
 

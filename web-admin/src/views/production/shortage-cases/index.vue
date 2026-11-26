@@ -18,6 +18,7 @@ import { ref, computed, onMounted } from 'vue';
 import { Refresh } from '@element-plus/icons-vue';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
+import { traceStatusLabel } from '@/utils/enumDisplay';
 import {
   listShortageCases,
   getShortageCase,
@@ -415,7 +416,7 @@ onMounted(load);
           <template #default="{ row }">{{ time(row.gapResolvedAt) }}</template>
         </CompatTableColumn>
         <CompatTableColumn :label="t('production.shortage_cases_index.label_dc64460e6d8e')" width="130">
-          <template #default="{ row }">{{ row.salesOrderStatusLabel || '—' }}</template>
+          <template #default="{ row }">{{ traceStatusLabel('SALES_ORDER', row.salesOrderStatus) }}</template>
         </CompatTableColumn>
         <CompatTableColumn :label="t('production.shortage_cases_index.label_538388b8f0f6')" min-width="200">
           <template #default="{ row }">
@@ -432,7 +433,7 @@ onMounted(load);
             <CompatDescriptionsItem :label="t('production.shortage_cases_index.label_472876096b98')">{{ detail.case.salesOrderNumber || detail.case.sourceId }}</CompatDescriptionsItem>
             <CompatDescriptionsItem :label="t('production.shortage_cases_index.label_59eb8d03efea')">{{ STAGE_LABEL[detail.case.stage] }}</CompatDescriptionsItem>
             <CompatDescriptionsItem :label="t('production.shortage_cases_index.label_a0722216b2eb')">{{ ROLE_LABEL[detail.case.ownerRole] || detail.case.ownerRole }}</CompatDescriptionsItem>
-            <CompatDescriptionsItem :label="t('production.shortage_cases_index.label_dc64460e6d8e')">{{ detail.case.salesOrderStatusLabel || '—' }}</CompatDescriptionsItem>
+            <CompatDescriptionsItem :label="t('production.shortage_cases_index.label_dc64460e6d8e')">{{ traceStatusLabel('SALES_ORDER', detail.case.salesOrderStatus) }}</CompatDescriptionsItem>
             <CompatDescriptionsItem :label="t('production.shortage_cases_index.label_600efbe150eb')">{{ time(detail.case.gapResolvedAt) }}</CompatDescriptionsItem>
             <CompatDescriptionsItem :label="t('production.shortage_cases_index.label_538388b8f0f6')">{{ time(detail.case.lastRefreshedAt) }}</CompatDescriptionsItem>
           </CompatDescriptions>

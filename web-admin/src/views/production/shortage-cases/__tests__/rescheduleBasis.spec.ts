@@ -1,21 +1,25 @@
 import { nuxtPilotStubs } from '@/components/compat/testStubs';
 import { describe, it, expect, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
+import { CompatTable } from '@/components/compat';
+import { loadLocaleModule, whenLocaleReady } from '@/i18n';
+import { setExplicitLocale } from '@/i18n/preferences';
 
 const proposeRescheduleMock = vi.fn();
+const salesCase = vi.hoisted(() => ({
+  id: 'c1', sourceType: 'SALES_ORDER', sourceId: 'so1', salesOrderNumber: 'SO-1',
+  salesOrderStatus: 'FINANCE_APPROVED', salesOrderStatusLabel: '财务已批准', stage: 'WAITING_SUPPLY',
+  stageLabel: '等到货 / 放行', ownerRole: 'production_manager', ownerUserId: null, gapLineCount: 1,
+  gapResolvedAt: null, lastRefreshedAt: '2026-11-04T00:17:31', lastRefreshReason: 'SO_FINANCE_APPROVED',
+  closedAt: null, createdAt: '2026-11-04T00:17:31',
+}));
 
 vi.mock('@/api/shortageCases', () => ({
-  listShortageCases: vi.fn().mockResolvedValue({ success: true, data: [] }),
+  listShortageCases: vi.fn().mockResolvedValue({ success: true, data: [salesCase] }),
   getShortageCase: vi.fn().mockResolvedValue({
     success: true,
     data: {
-      case: {
-        id: 'c1', sourceType: 'SALES_ORDER', sourceId: 'so1', salesOrderNumber: 'SO-1',
-        salesOrderStatus: 'FINANCE_APPROVED', salesOrderStatusLabel: '财务已批准', stage: 'WAITING_SUPPLY',
-        stageLabel: '等到货 / 放行', ownerRole: 'production_manager', ownerUserId: null, gapLineCount: 1,
-        gapResolvedAt: null, lastRefreshedAt: '2026-11-04T00:17:31', lastRefreshReason: 'SO_FINANCE_APPROVED',
-        closedAt: null, createdAt: '2026-11-04T00:17:31',
-      },
+      case: salesCase,
       lines: [],
       events: [],
     },
@@ -54,6 +58,34 @@ const BASIS = {
   capacityPerDay: '1000', capacitySource: 'MANUAL', unit: '袋', dateBasis: 'APS_DAILY_CAPACITY',
   days: [{ date: '2026-11-10', quantity: '1000', shareOfDay: '1' }],
 };
+
+describe('缺料实例订单状态', () => {
+  it('列表和已打开的详情使用当前语言的销售单状态', async () => {
+    const wrapper = mount(ShortageCases, { global: { stubs: nuxtPilotStubs } });
+    try {
+      await flushPromises();
+      wrapper.getComponent(CompatTable).vm.$emit('row-click', salesCase, undefined, new Event('click'));
+      await flushPromises();
+
+      for (const [locale, status] of [
+        ['zh-CN', '财务已批准'],
+        ['en-US', 'Approved by Finance'],
+        ['it-IT', 'Approvato dall’amministrazione'],
+      ] as const) {
+        setExplicitLocale(locale);
+        await whenLocaleReady();
+        await loadLocaleModule('common');
+        await flushPromises();
+        expect(wrapper.get('table').text(), locale).toContain(status);
+        expect(wrapper.get('.drawer-stub').text(), locale).toContain(status);
+      }
+    } finally {
+      wrapper.unmount();
+      setExplicitLocale();
+      await whenLocaleReady();
+    }
+  });
+});
 
 describe('缺料局部重排 — 正式依据展示', () => {
   it('展示 Workflow/BOM 固定快照与 APS 日产能口径', async () => {

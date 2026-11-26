@@ -10,6 +10,8 @@ import com.cretas.aims.entity.shortage.ShortageCaseAction;
 import com.cretas.aims.entity.shortage.ShortageCaseEvent;
 import com.cretas.aims.entity.shortage.ShortageCaseLine;
 import com.cretas.aims.exception.BusinessException;
+import com.cretas.aims.i18n.ErrorMessages;
+import com.cretas.aims.i18n.SupportedLocale;
 import com.cretas.aims.repository.SupplierMaterialRepository;
 import com.cretas.aims.repository.UserRepository;
 import com.cretas.aims.repository.inventory.PurchaseOrderRepository;
@@ -78,13 +80,19 @@ public class ShortageCaseActionService {
                               String unit, List<String> notes) {
     }
 
+    private record ProcurementNote(String key, String... parameters) {
+        String inChinese() {
+            return ErrorMessages.textIn(SupportedLocale.DEFAULT, key, parameters);
+        }
+    }
+
     @Transactional(readOnly = true)
     public List<ProcurementProposal> proposals(String factoryId, String caseId) {
         ShortageCase c = own(factoryId, caseId);
         List<ProcurementProposal> out = new ArrayList<>();
         for (ShortageCaseLine l : lineRepository.findByCaseIdOrderByIdAsc(c.getId())) {
             if (l.getGapQty().signum() > 0) {
-                out.add(propose(c, l));
+                out.add(propose(c, l, new ArrayList<>()));
             }
         }
         return out;
@@ -97,16 +105,22 @@ public class ShortageCaseActionService {
         ShortageCase c = caseRepository.findOpenForUpdate(factoryId, ShortageCase.SourceType.SALES_ORDER,
                         own(factoryId, caseId).getSourceId())
                 .filter(open -> open.getId().equals(caseId))
-                .orElseThrow(() -> new BusinessException(409, "缺料实例已关闭, 不能再生成采购草稿")
-                        .withHint("刷新页面查看最新状态; 若还有缺口, 系统会在下一次财务审核 / 入库时建新实例"));
+                .orElseThrow(() -> new BusinessException(409, ErrorMessages.text("shortage.draft.closed"))
+                        .withHint(ErrorMessages.text("shortage.draft.closed.hint")));
         if (c.getStage().isTerminal()) {
-            throw new BusinessException(409, "缺料实例已结束 (" + c.getStage().label() + "), 不能再生成采购草稿")
-                    .withHint("已结束的实例只能查看; 需要采购请直接到「采购订单」新建");
+            String stage = switch (c.getStage()) {
+                case CANCELLED -> ErrorMessages.text("shortage.stage.cancelled");
+                case MANUAL -> ErrorMessages.text("shortage.stage.manual");
+                case CLOSED -> ErrorMessages.text("shortage.stage.closed");
+                default -> c.getStage().label();
+            };
+            throw new BusinessException(409, ErrorMessages.text("shortage.draft.terminal", "stage", stage))
+                    .withHint(ErrorMessages.text("shortage.draft.terminal.hint"));
         }
         ShortageCaseLine line = lineRepository.findByCaseIdOrderByIdAsc(c.getId()).stream()
                 .filter(l -> l.getMaterialTypeId().equals(materialTypeId))
                 .findFirst()
-                .orElseThrow(() -> new BusinessException(404, "该实例里没有这种物料"));
+                .orElseThrow(() -> new BusinessException(404, ErrorMessages.text("shortage.draft.material_missing")));
 
         Optional<ShortageCaseAction> open = actionRepository.findByCaseIdAndMaterialTypeIdAndActionTypeAndStatus(
                 c.getId(), materialTypeId, ShortageCaseAction.ActionType.PURCHASE_DRAFT, ShortageCaseAction.Status.DONE);
@@ -114,20 +128,21 @@ public class ShortageCaseActionService {
             PurchaseOrder po = purchaseOrderRepository.findByIdAndFactoryId(open.get().getResultRef(), factoryId).orElse(null);
             if (po != null && LIVE_PO.contains(po.getStatus())) {
                 return new DraftResult(po.getId(), po.getOrderNumber(), true, open.get().getQuantity(), open.get().getUnit(),
-                        List.of("这种物料已经有一张在走的采购单, 没有重复生成"));
+                        List.of(ErrorMessages.text("shortage.draft.reused")));
             }
             open.get().setStatus(ShortageCaseAction.Status.SUPERSEDED); // 那张单已取消 / 驳回 / 删除: 允许重新生成
             actionRepository.saveAndFlush(open.get());
         }
 
         if (line.getGapQty().signum() <= 0) {
-            throw new BusinessException(409, "该物料已没有缺口, 不需要采购")
-                    .withHint("先点「按当前库存重新核对」确认缺口; 仍要备货请直接到「采购订单」新建");
+            throw new BusinessException(409, ErrorMessages.text("shortage.draft.no_gap"))
+                    .withHint(ErrorMessages.text("shortage.draft.no_gap.hint"));
         }
-        ProcurementProposal p = propose(c, line);
+        List<ProcurementNote> notes = new ArrayList<>();
+        ProcurementProposal p = propose(c, line, notes);
         if (!p.canDraft()) {
-            throw new BusinessException(409, "不能自动生成采购草稿: " + String.join("; ", p.notes()))
-                    .withHint("按提示补齐供应商关系或单位后再生成; 也可以到「采购订单」手工下单");
+            throw new BusinessException(409, ErrorMessages.text("shortage.draft.blocked", "notes", String.join("; ", p.notes())))
+                    .withHint(ErrorMessages.text("shortage.draft.blocked.hint"));
         }
 
         CreatePurchaseOrderRequest req = new CreatePurchaseOrderRequest();
@@ -142,7 +157,7 @@ public class ShortageCaseActionService {
         item.setSupplierMaterialId(p.supplierMaterialId());
         item.setQuantity(p.suggestedQty());
         item.setUnit(line.getUnit());
-        item.setRemark(String.join("; ", p.notes()));
+        item.setRemark(String.join("; ", notes.stream().map(ProcurementNote::inChinese).toList()));
         req.setItems(List.of(item));
 
         PurchaseOrder po = purchaseService.createPurchaseOrder(factoryId, req, actor.id());
@@ -176,20 +191,20 @@ public class ShortageCaseActionService {
     public ShortageCase decide(String factoryId, String caseId, ShortageCaseAction.Decision decision, String reason,
                                Long ownerUserId, ActorRef actor) {
         if (actor == null) {
-            throw new BusinessException(401, "无法识别当前操作人");
+            throw new BusinessException(401, ErrorMessages.text("shortage.actor_missing"));
         }
         if (decision == null) {
-            throw new BusinessException(400, "缺少处理决定");
+            throw new BusinessException(400, ErrorMessages.text("shortage.decision.missing"));
         }
         if (reason == null || reason.isBlank()) {
-            throw new BusinessException(400, "请写明原因");
+            throw new BusinessException(400, ErrorMessages.text("shortage.decision.reason_required"));
         }
         // 与生成草稿抢同一把行锁: 否则并发的「取消」和「生成草稿」会各自提交
         ShortageCase c = caseRepository.findOpenForUpdate(factoryId, ShortageCase.SourceType.SALES_ORDER,
                         own(factoryId, caseId).getSourceId())
                 .filter(open -> open.getId().equals(caseId))
-                .orElseThrow(() -> new BusinessException(409, "缺料实例已结束")
-                        .withHint("已结束的实例不能再改; 刷新页面查看最新状态"));
+                .orElseThrow(() -> new BusinessException(409, ErrorMessages.text("shortage.decision.terminal"))
+                        .withHint(ErrorMessages.text("shortage.decision.terminal.hint")));
         // 转人工 (MANUAL) 只停自动刷新, 实例仍未关闭 (closedAt 为空) —— 之后还要能取消 / 关闭, 否则它永远占着这张订单的位置
         Stage from = c.getStage();
         LocalDateTime now = LocalDateTime.now();
@@ -205,7 +220,7 @@ public class ShortageCaseActionService {
             }
             case MANUAL -> {
                 if (ownerUserId != null && userRepository.findByIdAndFactoryId(ownerUserId, factoryId).isEmpty()) {
-                    throw new BusinessException(400, "指定的负责人不是本厂用户");
+                    throw new BusinessException(400, ErrorMessages.text("shortage.decision.owner_outside_factory"));
                 }
                 c.setStage(Stage.MANUAL);
                 c.setOwnerUserId(ownerUserId);
@@ -213,8 +228,8 @@ public class ShortageCaseActionService {
             case CLOSE -> {
                 // 转人工后由负责人确认结束, 不再要求系统算出的「缺口已解决」(人工处理期间不自动刷新)
                 if (from != Stage.GAP_RESOLVED && from != Stage.MANUAL) {
-                    throw new BusinessException(409, "缺口还没解决, 不能关闭; 不再处理请用「取消」并写明原因")
-                            .withHint("等缺口解决后再关闭, 或改用「取消」/「转人工」");
+                    throw new BusinessException(409, ErrorMessages.text("shortage.decision.gap_unresolved"))
+                            .withHint(ErrorMessages.text("shortage.decision.gap_unresolved.hint"));
                 }
                 c.setStage(Stage.CLOSED);
                 c.setClosedAt(now);
@@ -290,8 +305,7 @@ public class ShortageCaseActionService {
 
     // ---------------------------------------------------------------- internals
 
-    ProcurementProposal propose(ShortageCase c, ShortageCaseLine l) {
-        List<String> notes = new ArrayList<>();
+    private ProcurementProposal propose(ShortageCase c, ShortageCaseLine l, List<ProcurementNote> notes) {
         BigDecimal need = l.getGapQty().subtract(l.getOnOrderQty()).max(BigDecimal.ZERO);
         Optional<ShortageCaseAction> open = actionRepository.findByCaseIdAndMaterialTypeIdAndActionTypeAndStatus(
                 c.getId(), l.getMaterialTypeId(), ShortageCaseAction.ActionType.PURCHASE_DRAFT, ShortageCaseAction.Status.DONE);
@@ -305,66 +319,69 @@ public class ShortageCaseActionService {
 
         boolean canDraft = existing == null;
         if (existing != null) {
-            notes.add("已生成采购单 " + existing.getOrderNumber());
+            notes.add(new ProcurementNote("shortage.proposal.existing_order", "order", String.valueOf(existing.getOrderNumber())));
         }
         if (need.signum() == 0) {
-            notes.add("在途量已覆盖缺口, 不建议再下单");
+            notes.add(new ProcurementNote("shortage.proposal.on_order_covers_gap"));
             canDraft = false;
         }
         if (l.getOnOrderUnitMismatchLines() > 0) {
             // 单位不同的在途行没计进在途量: 照缺口再下一张就可能重复采购
-            notes.add("有 " + l.getOnOrderUnitMismatchLines() + " 行在途采购单位不同, 未计入, 请人工核对");
+            notes.add(new ProcurementNote("shortage.proposal.on_order_unit_mismatch", "count", String.valueOf(l.getOnOrderUnitMismatchLines())));
             canDraft = false;
         }
         if (l.getUnit() == null) {
-            notes.add("物料单位未知, 不能自动定量");
+            notes.add(new ProcurementNote("shortage.proposal.unit_unknown"));
             canDraft = false;
         }
         BigDecimal suggested = need;
         LocalDate expected = null;
         if (sm == null) {
-            notes.add("这种物料没有启用的供应商关系, 需采购员选择供应商");
+            notes.add(new ProcurementNote("shortage.proposal.no_supplier"));
             canDraft = false;
         } else {
             if (sm.getPurchaseUnit() != null && l.getUnit() != null
                     && !unitContractService.areEquivalent(c.getFactoryId(), sm.getPurchaseUnit(), l.getUnit())) {
-                notes.add("供应商按「" + UnitDisplayNames.display(sm.getPurchaseUnit()) + "」采购, 缺口按「"
-                        + UnitDisplayNames.display(l.getUnit()) + "」计, 不换算, 需采购员手工下单");
+                notes.add(new ProcurementNote("shortage.proposal.supplier_unit_mismatch",
+                        "purchaseUnit", UnitDisplayNames.display(sm.getPurchaseUnit()),
+                        "gapUnit", UnitDisplayNames.display(l.getUnit())));
                 canDraft = false;
             }
             boolean hasMoq = sm.getMinOrderQuantity() != null && sm.getMinOrderQuantity().signum() > 0;
             if (hasMoq && sm.getPurchaseUnit() == null) {
                 // 起订量的单位就是采购单位; 没填就不知道「20」是 20 箱还是 20 kg, 不套用
-                notes.add("供应商起订量 " + plain(sm.getMinOrderQuantity()) + " 没填采购单位, 未套用, 请采购员核对");
+                notes.add(new ProcurementNote("shortage.proposal.moq_unit_missing", "minimum", plain(sm.getMinOrderQuantity())));
             } else if (hasMoq && suggested.signum() > 0 && suggested.compareTo(sm.getMinOrderQuantity()) < 0) {
-                notes.add("缺口 " + plain(suggested) + " 低于起订量 " + plain(sm.getMinOrderQuantity()) + ", 按起订量下单");
+                notes.add(new ProcurementNote("shortage.proposal.round_up_to_moq", "gap", plain(suggested),
+                        "minimum", plain(sm.getMinOrderQuantity())));
                 suggested = sm.getMinOrderQuantity();
             }
             if (sm.getLeadTimeDays() != null && sm.getLeadTimeDays() >= 0) {
                 expected = LocalDate.now().plusDays(sm.getLeadTimeDays());
             } else {
-                notes.add("供应商交期未填, 预计到货日期留空");
+                notes.add(new ProcurementNote("shortage.proposal.lead_time_missing"));
             }
         }
         suggested = suggested.setScale(Math.max(0, suggested.stripTrailingZeros().scale()), RoundingMode.UNNECESSARY);
         return new ProcurementProposal(l.getMaterialTypeId(), l.getMaterialName(), l.getUnit(), l.getGapQty(),
                 l.getOnOrderQty(), suggested, sm == null ? null : sm.getSupplierId(), sm == null ? null : sm.getId(),
                 sm == null ? null : sm.getPurchaseUnit(), sm == null ? null : sm.getMinOrderQuantity(),
-                sm == null ? null : sm.getLeadTimeDays(), expected, canDraft && suggested.signum() > 0, notes,
+                sm == null ? null : sm.getLeadTimeDays(), expected, canDraft && suggested.signum() > 0,
+                notes.stream().map(note -> ErrorMessages.text(note.key(), note.parameters())).toList(),
                 existing == null ? null : existing.getId(), existing == null ? null : existing.getOrderNumber());
     }
 
     private ShortageCase own(String factoryId, String caseId) {
         return caseRepository.findByIdAndFactoryId(caseId, factoryId)
-                .orElseThrow(() -> new BusinessException(404, "缺料实例不存在或不属于本厂"));
+                .orElseThrow(() -> new BusinessException(404, ErrorMessages.text("shortage.case_not_found")));
     }
 
     private static void requireFactoryUser(ActorRef actor) {
         if (actor == null) {
-            throw new BusinessException(401, "无法识别当前操作人");
+            throw new BusinessException(401, ErrorMessages.text("shortage.actor_missing"));
         }
         if (actor.type() != AuthenticatedActorType.FACTORY_USER) {
-            throw new BusinessException(403, "采购草稿要由本厂的采购人员生成 (采购单必须落在一个工厂用户名下)");
+            throw new BusinessException(403, ErrorMessages.text("shortage.draft.factory_user_required"));
         }
     }
 
