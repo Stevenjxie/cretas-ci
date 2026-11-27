@@ -26,6 +26,7 @@ import type { CsTableColumn as TableColumn, CsTabItem as TabsItem } from '@/type
 import iconColdChain from '@/assets/quality/icon-cold-chain.webp';
 import { useAuthStore } from '@/store/modules/auth';
 import { handleCatchError } from '@/utils/errorToast';
+import { formatLocalDateTimeMinute } from '@/utils/dateFormat';
 import { listWarehouses, type FactoryWarehouse } from '@/api/factoryWarehouse';
 import {
   assignColdChainLocation,
@@ -143,8 +144,9 @@ async function holdSelected() {
   try {
     await ElMessageBox.confirm(
       t('quality.cold_chain_index.hold_description_97c6a305d893', {
-        equipment: r.alert.equipmentName ?? '', code: r.alert.equipmentCode ?? '', start: r.excursion.start,
-        end: r.excursion.end, count: selected.value.length, lines,
+        equipment: r.alert.equipmentName ?? '', code: r.alert.equipmentCode ?? '',
+        start: formatLocalDateTimeMinute(r.excursion.start), end: formatLocalDateTimeMinute(r.excursion.end),
+        count: selected.value.length, lines,
       }),
       t('quality.cold_chain_index.message_24d4552ef1dc'),
       { confirmButtonText: t('quality.cold_chain_index.confirmbuttontext_2401bd0e7fbf'), cancelButtonText: t('quality.cold_chain_index.cancelbuttontext_2cd0f3be8738'), type: 'warning', customStyle: { whiteSpace: 'pre-line' } },
@@ -274,6 +276,7 @@ onMounted(async () => {
         <template #alerts>
           <UAlert v-if="alertsError" :title="alertsError" color="error" variant="subtle" icon="i-lucide-circle-alert" class="m-3" />
           <UTable :data="alerts" :columns="ALERT_COLUMNS" :loading="alertsLoading" class="cs-table" data-testid="cc-alert-table">
+            <template #alertTime-cell="{ row }">{{ formatLocalDateTimeMinute(row.original.alertTime, '—') }}</template>
             <template #empty><div class="cs-empty-art"><img :src="iconColdChain" alt="" width="96"><span>{{ t('quality.cold_chain_index.text_4417f37078d4') }}</span></div></template>
             <template #equipment-cell="{ row }">{{ row.original.equipmentName || '—' }}（{{ row.original.equipmentCode || row.original.equipmentId }}）</template>
             <template #severity-cell="{ row }">
@@ -292,6 +295,7 @@ onMounted(async () => {
             {{ t('quality.cold_chain_index.text_16904f58e4e0') }}
           </p>
           <UTable :data="equipment" :columns="EQUIPMENT_COLUMNS" :loading="equipmentLoading" class="cs-table" data-testid="cc-equipment-table">
+            <template #currentSince-cell="{ row }">{{ formatLocalDateTimeMinute(row.original.currentSince, '—') }}</template>
             <template #empty>{{ t('quality.cold_chain_index.text_ff4499b028b5') }}</template>
             <template #equipment-cell="{ row }">{{ row.original.equipmentName }}（{{ row.original.equipmentCode }}）</template>
             <template #target-cell="{ row }"><span class="num">{{ row.original.targetTempMin }} ~ {{ row.original.targetTempMax }} ℃</span></template>
@@ -308,7 +312,8 @@ onMounted(async () => {
             <h4>{{ historyFor.equipmentName }} {{ t('quality.cold_chain_index.text_ec952657e9b1') }}</h4>
             <UTable :data="history" :columns="HISTORY_COLUMNS" class="cs-table">
               <template #empty>{{ t('quality.cold_chain_index.text_3c96e5f1dd59') }}</template>
-              <template #end-cell="{ row }">{{ row.original.effectiveTo ?? t('quality.cold_chain_index.text_fe985eafa4a9') }}</template>
+              <template #effectiveFrom-cell="{ row }">{{ formatLocalDateTimeMinute(row.original.effectiveFrom, '—') }}</template>
+              <template #end-cell="{ row }">{{ formatLocalDateTimeMinute(row.original.effectiveTo, t('quality.cold_chain_index.text_fe985eafa4a9')) }}</template>
             </UTable>
           </div>
         </template>
@@ -322,14 +327,14 @@ onMounted(async () => {
           <CompatDescriptions :column="3" border size="small" class="mb">
             <CompatDescriptionsItem :label="t('quality.cold_chain_index.label_e1506406a5bd')">{{ report.alert.equipmentName }}（{{ report.alert.equipmentCode }}）</CompatDescriptionsItem>
             <CompatDescriptionsItem :label="t('quality.cold_chain_index.label_49b8d682252e')">
-              {{ report.excursion.start }} ~ {{ report.excursion.end }}（{{ report.excursion.minutes }} {{ t('quality.cold_chain_index.text_bd957bc497aa') }}{{ report.excursion.ongoing ? t('quality.cold_chain_index.text_0f9d0e8221b7') : '' }}）
+              {{ formatLocalDateTimeMinute(report.excursion.start) }} ~ {{ formatLocalDateTimeMinute(report.excursion.end) }}（{{ report.excursion.minutes }} {{ t('quality.cold_chain_index.text_bd957bc497aa') }}{{ report.excursion.ongoing ? t('quality.cold_chain_index.text_0f9d0e8221b7') : '' }}）
             </CompatDescriptionsItem>
             <CompatDescriptionsItem :label="t('quality.cold_chain_index.label_3732e264dfa9')">
               {{ t('quality.cold_chain_index.text_c1f1b497d395') }} {{ report.excursion.minTemp }} ~ {{ report.excursion.maxTemp }} {{ t('quality.cold_chain_index.text_e608d4ff1083') }} {{ report.excursion.targetTempMin }} ~ {{ report.excursion.targetTempMax }} ℃
             </CompatDescriptionsItem>
             <CompatDescriptionsItem :label="t('quality.cold_chain_index.label_c3ea4f9e0a93')" :span="3">
               <span v-for="s in report.segments" :key="s.warehouseId + s.start" class="seg">
-                {{ s.warehouseName ?? s.warehouseId }}：{{ s.start }} ~ {{ s.end }}（{{ s.minutes }} {{ t('quality.cold_chain_index.text_40fce7ced6e7') }}
+                {{ s.warehouseName ?? s.warehouseId }}：{{ formatLocalDateTimeMinute(s.start) }} ~ {{ formatLocalDateTimeMinute(s.end) }}（{{ s.minutes }} {{ t('quality.cold_chain_index.text_40fce7ced6e7') }}
               </span>
               <span v-if="report.segments.length === 0" class="danger">{{ t('quality.cold_chain_index.text_0db3db44213b') }}</span>
             </CompatDescriptionsItem>

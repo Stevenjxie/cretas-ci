@@ -78,6 +78,14 @@ async function openDrawer() {
 }
 
 describe('冷链超温批次页', () => {
+  it('renders readable local timestamps in the alert list and exposure window', async () => {
+    const wrapper = await openDrawer();
+    expect(wrapper.text()).toContain('2026-10-20 02:15');
+    expect(document.body.textContent).toContain('2026-10-20 02:00 ~ 2026-10-20 05:00');
+    expect(document.body.textContent).not.toContain('2026-10-20T02:00:00');
+    wrapper.unmount();
+  });
+
   it.each([
     ['en-US', 'High temperature alerts (1)', 'Equipment', 'Uncertain storage time · Up to 180 Minutes'],
     ['it-IT', 'Avvisi di sovratemperatura (1)', 'Attrezzatura', 'Permanenza in magazzino incerta · Fino a 180 Minuti'],
