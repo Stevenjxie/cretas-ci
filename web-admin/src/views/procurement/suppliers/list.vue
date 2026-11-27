@@ -6,6 +6,9 @@ import type { CsTableColumn as TableColumn } from '@/types/csTable';
 import { useAuthStore } from '@/store/modules/auth';
 import { usePermissionStore } from '@/store/modules/permission';
 import ConceptDisambiguationAlert from '@/components/common/ConceptDisambiguationAlert.vue';
+import PersonalListViews from '@/components/common/PersonalListViews.vue';
+import type { ListViewState } from '@/components/common/personalListViews';
+import { useT } from '@/i18n-pilot/useT';
 import {
   createSupplier,
   downloadSupplierTemplate,
@@ -25,6 +28,7 @@ import {
 } from './supplierModel';
 
 const authStore = useAuthStore();
+const { t } = useT();
 const permissionStore = usePermissionStore();
 const factoryId = computed(() => authStore.factoryId || '');
 const canWrite = computed(() => permissionStore.canWrite('procurement'));
@@ -57,7 +61,7 @@ const statusSelect = computed({
   set: (v: string) => { filterStatus.value = v === 'ALL' ? '' : (v as 'ACTIVE' | 'INACTIVE'); },
 });
 const sizeItems = [10, 20, 50, 100].map((n) => ({ label: `${n} 条/页`, value: n }));
-const columns: TableColumn<SupplierRecord>[] = [
+const allColumns: Array<TableColumn<SupplierRecord> & { id: string }> = [
   { id: 'code', header: '供应商编号' },
   { id: 'name', header: '供应商名称' },
   { id: 'contact', header: '联系人' },
@@ -66,6 +70,26 @@ const columns: TableColumn<SupplierRecord>[] = [
   { id: 'status', header: '状态' },
   { id: 'actions', header: '操作' },
 ];
+const selectableColumns = computed(() => allColumns.filter(column => column.id !== 'actions')
+  .map(column => ({ id: column.id, label: t(`list-views.supplier-${column.id}`) })));
+const viewSorts = computed(() => [
+  { id: 'name-asc', label: t('list-views.name-asc') },
+  { id: 'name-desc', label: t('list-views.name-desc') },
+]);
+const layout = ref({ columns: selectableColumns.value.map(column => column.id), sort: '' });
+const columns = computed(() => allColumns.filter(column => column.id === 'actions' || layout.value.columns.includes(column.id)));
+const viewFilters = computed(() => ({ keyword: searchKeyword.value, status: filterStatus.value }));
+function applyView(state: ListViewState) {
+  searchKeyword.value = state.filters.keyword ?? '';
+  const status = state.filters.status;
+  filterStatus.value = status === 'ACTIVE' || status === 'INACTIVE' ? status : '';
+  layout.value = { columns: state.columns, sort: state.sort };
+  pagination.page = 1;
+}
+function resetView() {
+  resetFilters();
+  layout.value = { columns: selectableColumns.value.map(column => column.id), sort: '' };
+}
 function rowMenu(supplier: SupplierRecord) {
   return [[
     { label: '供应原料', onSelect: () => handleRowCommand('materials', supplier) },
@@ -83,7 +107,10 @@ const filteredData = computed(() => allData.value.filter((supplier) => {
 }));
 const tableData = computed(() => {
   const start = (pagination.page - 1) * pagination.size;
-  return filteredData.value.slice(start, start + pagination.size);
+  const sort = layout.value.sort;
+  const rows = sort ? [...filteredData.value].sort((a, b) =>
+    (sort === 'name-desc' ? -1 : 1) * a.name.localeCompare(b.name)) : filteredData.value;
+  return rows.slice(start, start + pagination.size);
 });
 
 /**
@@ -212,6 +239,8 @@ async function handleDownloadTemplate(): Promise<void> {
         <USelect v-model="statusSelect" :items="statusItems" class="w-40" @update:model-value="pagination.page = 1" />
         <UButton icon="i-lucide-search" @click="pagination.page = 1">搜索</UButton>
         <UButton icon="i-lucide-rotate-ccw" color="neutral" variant="outline" @click="resetFilters">重置</UButton>
+        <PersonalListViews list-id="suppliers" :columns="selectableColumns" :sorts="viewSorts" :filters="viewFilters"
+          :layout="layout" @apply="applyView" @reset="resetView" />
       </div>
 
       <UTable :data="tableData" :columns="columns" :loading="loading" class="cs-table">

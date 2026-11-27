@@ -13,8 +13,12 @@ import type { TableRow } from '@/types/api';
 import type { CsTableColumn } from '@/types/csTable';
 import SalesConfirmModal from '../components/SalesConfirmModal.vue';
 import { enumLabel } from '@/utils/enumDisplay';
+import PersonalListViews from '@/components/common/PersonalListViews.vue';
+import type { ListViewState } from '@/components/common/personalListViews';
+import { useT } from '@/i18n-pilot/useT';
 
 const authStore = useAuthStore();
+const { t } = useT();
 const permissionStore = usePermissionStore();
 const factoryId = computed(() => authStore.factoryId);
 const canWrite = computed(() => permissionStore.canWrite('warehouse'));
@@ -127,16 +131,41 @@ const statusMap: Record<string, { text: string; type: 'success' | 'warning' | 'n
   maintenance: { text: '维护中', type: 'neutral' },
 };
 const STATUS_ITEMS = Object.entries(statusMap).map(([value, meta]) => ({ label: meta.text, value }));
-const columns: CsTableColumn<TableRow>[] = [
-  { accessorKey: 'plateNumber', header: '车牌号' },
-  { accessorKey: 'vehicleType', header: '车型' },
-  { accessorKey: 'driver', header: '司机' },
-  { accessorKey: 'phone', header: '联系电话' },
+const allColumns: Array<CsTableColumn<TableRow> & { id: string }> = [
+  { id: 'plateNumber', accessorKey: 'plateNumber', header: '车牌号' },
+  { id: 'vehicleType', accessorKey: 'vehicleType', header: '车型' },
+  { id: 'driver', accessorKey: 'driver', header: '司机' },
+  { id: 'phone', accessorKey: 'phone', header: '联系电话' },
   { id: 'capacity', header: '载重 (kg)', meta: { class: { th: 'text-right', td: 'text-right' } } },
   { id: 'currentLoad', header: '当前载重 (kg)', meta: { class: { th: 'text-right', td: 'text-right' } } },
   { id: 'status', header: '状态' },
   { id: 'actions', header: '操作' },
 ];
+const selectableColumns = computed(() => allColumns.filter(column => column.id !== 'actions')
+  .map(column => ({ id: column.id, label: t(`list-views.vehicle-${column.id}`) })));
+const viewSorts = computed(() => [
+  { id: 'plate-asc', label: t('list-views.plate-asc') },
+  { id: 'plate-desc', label: t('list-views.plate-desc') },
+]);
+const layout = ref({ columns: selectableColumns.value.map(column => column.id), sort: '' });
+const keyword = ref('');
+const activeColumns = computed(() => allColumns.filter(column => column.id === 'actions' || layout.value.columns.includes(column.id)));
+const visibleRows = computed(() => {
+  const term = keyword.value.trim().toLocaleLowerCase();
+  const rows = tableData.value.filter(row => String(row.plateNumber ?? '').toLocaleLowerCase().includes(term));
+  if (layout.value.sort) {
+    const direction = layout.value.sort === 'plate-desc' ? -1 : 1;
+    rows.sort((a, b) => direction * String(a.plateNumber ?? '').localeCompare(String(b.plateNumber ?? '')));
+  }
+  return rows;
+});
+function applyView(state: ListViewState) {
+  keyword.value = state.filters.keyword ?? '';
+  layout.value = { columns: state.columns, sort: state.sort };
+}
+function resetView() {
+  applyView({ filters: {}, columns: selectableColumns.value.map(column => column.id), sort: '' });
+}
 function statusColor(status: unknown) { return statusMap[String(status)]?.type ?? 'neutral'; }
 </script>
 
@@ -152,7 +181,12 @@ function statusColor(status: unknown) { return statusMap[String(status)]?.type ?
         </div>
       </header>
 
-      <UTable :data="tableData" :columns="columns" :loading="loading" class="cs-table" data-testid="vehicle-table">
+      <div class="cs-card-head">
+        <UInput v-model="keyword" icon="i-lucide-search" :placeholder="t('list-views.plate-search')" :aria-label="t('list-views.plate-search')" />
+        <PersonalListViews list-id="vehicles" :columns="selectableColumns" :sorts="viewSorts" :filters="{ keyword }"
+          :layout="layout" @apply="applyView" @reset="resetView" />
+      </div>
+      <UTable :data="visibleRows" :columns="activeColumns" :loading="loading" class="cs-table" data-testid="vehicle-table">
         <template #empty>暂无车辆</template>
         <template #capacity-cell="{ row }"><span class="num">{{ row.original.capacity ?? '—' }}</span></template>
         <template #currentLoad-cell="{ row }"><span class="num">{{ row.original.currentLoad ?? '—' }}</span></template>
