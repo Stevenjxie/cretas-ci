@@ -1,4 +1,6 @@
 import { AxiosError, type AxiosAdapter } from 'axios';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { defineComponent, reactive } from 'vue';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import ElementPlus from 'element-plus';
@@ -221,6 +223,24 @@ describe('FactoryAnalysisChat mounted workflow', () => {
     expect(page!.get('.answer-chart__heading').text()).toContain('折线 · kg');
     expect(page!.get('.answer-chart__heading').text()).not.toContain('line');
     expect(page!.find('[data-testid="factory-analysis-facts"]').text()).toContain('12 kg');
+  });
+
+  it('puts the assistant answer and its evidence on the full-width message surface', async () => {
+    const page = await mountChat();
+    await page.get('[data-testid="factory-analysis-input"]').setValue('生产表现怎样？');
+    await page.get('form.composer').trigger('submit');
+    await flushPromises();
+
+    const thread = page.get('[data-testid="factory-analysis-turns"]');
+    const assistant = thread.get('.turn--assistant');
+    expect(assistant.get('[data-testid="factory-analysis-answer"]').text()).toContain('已根据授权数据');
+    expect(assistant.get('[data-testid="factory-analysis-facts"]').text()).toContain('12 kg');
+    expect(assistant.find('.turn__label').exists()).toBe(false);
+    expect(thread.get('.turn--user').text()).toContain('生产表现怎样？');
+
+    const styles = readFileSync(resolve(__dirname, '../FactoryAnalysisChat.vue'), 'utf8');
+    expect(styles).toMatch(/\.turn--assistant\s*\{[^}]*width:\s*100%[^}]*background:\s*transparent/);
+    expect(styles).toMatch(/\.turn--user\s*\{[^}]*align-self:\s*flex-end[^}]*border-radius:\s*12px/);
   });
 
   it('renders safe family labels, localized chart kinds and units without technical ids', async () => {
