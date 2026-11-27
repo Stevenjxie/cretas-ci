@@ -175,6 +175,10 @@ try {
     if ($manifest) {
         $manifest.status = $result
         $manifest.durationSeconds = [math]::Round($timer.Elapsed.TotalSeconds, 1)
+        if ($result -eq 0) {
+            $state.manifest = $manifest
+            Write-StageJson $StageState $state
+        }
         Write-StageJson (Join-Path $run 'manifest.json') $manifest
     }
     if ($acquired) { $lock.ReleaseMutex() }

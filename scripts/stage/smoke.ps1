@@ -25,7 +25,9 @@ try {
     $missing = @($StageHealth.Keys | Where-Object { !$report.health[$_] })
     if ($missing.Count) { throw "Unreachable stage services: $($missing -join ', ')" }
     if (!$state -or $state.sha -cne $Sha) { throw 'Running stage does not match requested SHA' }
-    $manifest = Get-Content -Raw -LiteralPath (Join-Path $run 'manifest.json') | ConvertFrom-Json
+    # A deferred attempt for the same SHA can supersede manifest.json while
+    # leaving the previous verified live services in place.
+    $manifest = $state.manifest
     if ($manifest.sha -cne $Sha -or $manifest.status -ne 0) { throw 'Stage startup manifest is not green' }
     foreach ($name in $StageHealth.Keys) {
         if (!(Get-StageProcess $state.processes.$name)) { throw "Stage-owned $name process is absent" }

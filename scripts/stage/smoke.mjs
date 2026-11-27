@@ -38,10 +38,10 @@ async function api(page, route, data, expectedStatus = 200, method = data === un
     method, data,
     headers: { authorization: `Bearer ${token}` }, maxRedirects: 0, timeout: 30000,
   });
-  assert.equal(response.status(), expectedStatus, route);
+  const json = await response.json().catch(() => null);
+  assert.equal(response.status(), expectedStatus, `${route} ${json?.errorCode || ''} ${json?.message || ''}`);
   if (expectedStatus === 403) return { status: 403 };
-  const json = await response.json();
-  assert.equal(json.success, true, json.message || route);
+  assert.equal(json?.success, true, json?.message || route);
   return json.data;
 }
 
@@ -61,10 +61,21 @@ function screenshot(page, name) {
 
 // The workflow, report, settlement and shipment requests follow the current
 // loopback acceptance in scripts/e2e/daily-review/p0_business_flow.py.
-async function reportReceiveAndShip(page) {
+async function reportReceiveAndShip(page, recordBatch) {
   const run = 'local-stage-' + randomUUID();
   const date = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date());
   const raw = { id: 'RMT-F006-001', name: 'Stage raw material', code: 'STAGE-RM' };
+  // The legacy demo batches have ACTIVE status. Establish reportable
+  // workshop stock through the current inventory entry point.
+  const workshop = 'd5914dcb-c797-42dd-964c-da639e1375aa';
+  const packaging = 'RMT-F006-TEST-003';
+  await api(page, factory + '/material-batches/opening', {
+    batchKey: 'local-stage-smoke-opening-v1',
+    items: [
+      { materialTypeId: raw.id, warehouseId: workshop, quantity: 100, quantityUnit: 'kg', unitPrice: 12 },
+      { materialTypeId: packaging, warehouseId: workshop, quantity: 100, quantityUnit: '个', unitPrice: 2 },
+    ],
+  });
   const product = await api(page, factory + '/product-types', {
     code: 'STG-' + run.slice(-12), name: 'Stage finished product ' + run.slice(-12), unit: 'kg',
     netContentQuantity: 1000, netContentUnit: 'g', shelfLifeDays: 30, productCategory: 'FINISHED_PRODUCT', isActive: true,
@@ -95,7 +106,13 @@ async function reportReceiveAndShip(page) {
     ],
     viewport: { x: 0, y: 0, zoom: 1 },
   }, 200, 'PUT');
-  await api(page, factory + '/bom/recipes/ensure-draft', { productTypeId: product.id, workflowRevisionId: draft.revisionId });
+  const bom = await api(page, factory + '/bom/recipes/ensure-draft', {
+    productTypeId: product.id, workflowRevisionId: draft.revisionId,
+  });
+  await api(page, `${factory}/bom/recipes/${bom.id}/items`, {
+    materialTypeId: packaging, standardQuantity: 1, unit: '个',
+    materialCategory: 'PACKAGING', packagingRole: 'PRIMARY_CONTAINER', naturalQuantity: 1,
+  });
   await api(page, workflow + '/publish', { lockVersion: draft.lockVersion });
   await api(page, factory + '/config/cost-settings', { laborHourlyRate: 20 }, 200, 'PUT');
   const planned = await api(page, factory + '/production-plans', {
@@ -107,6 +124,7 @@ async function reportReceiveAndShip(page) {
   const plan = `${factory}/production-plans/${encodeURIComponent(planId)}`;
   const productionBatch = await api(page, plan + '/create-batch', {});
   assert(productionBatch.id, 'New production batch identity missing');
+  recordBatch(productionBatch.id);
   const row = await api(page, plan + '/process-sheet/row/submit', {
     clientRowId: run + '-row', idempotencyKey: run + '-row', processCode: 'xiuyou', processOrder: 1,
     processName: '气调包装', processDate: date, productTypeId: product.id, finished: true,
@@ -119,7 +137,7 @@ async function reportReceiveAndShip(page) {
   const before = await api(page, plan + '/settlement-prefill');
   assert.equal(Number(before.prefill.actualFinishedQuantity), 2);
   const pending = await api(page, plan + '/settle', {
-    idempotencyKey: run + '-settle', confirm: true, defectCountOutcome: 'COUNTED', defectQuantity: 0,
+    idempotencyKey: run + '-settle', confirm: true, defectCountOutcome: 'NONE_CONFIRMED',
   });
   assert.equal(pending.postingStatus, 'PENDING_WAREHOUSE_RECEIPT');
   const receipt = await api(page, plan + '/warehouse-receipt', {
@@ -134,13 +152,26 @@ async function reportReceiveAndShip(page) {
   assert(['POSTED', 'POSTED_WITH_TOLERANCE'].includes(posted.postingStatus));
   const quantity = Number(receipt.warehouseReceivedQuantity);
   assert(quantity > 0 && receipt.quantityUnit);
+  const customerId = 'CUS-F006-STAGE';
+  const deliveryAddress = '本机 Stage 合成收货地址（仅测试）';
+  const order = await api(page, factory + '/sales/orders', {
+    customerId, orderDate: date, requiredDeliveryDate: date,
+    processingMode: 'STANDARD_SALE', materialSupplyMode: 'FACTORY_SUPPLIED',
+    items: [{ productTypeId: product.id, quantity, unit: receipt.quantityUnit, unitPrice: 30, taxRate: 0, sourceWarehouseCode: 'WH-FG' }],
+  });
+  const confirmedOrder = await api(page, `${factory}/sales/orders/${order.id}/confirm`, {});
+  assert.equal(confirmedOrder.status, 'FINANCE_APPROVED', 'Synthetic low-value order must pass the normal approval policy');
+  const orderReadback = await api(page, `${factory}/sales/orders/${order.id}`);
+  const orderItem = orderReadback.items.find(line => line.productTypeId === product.id);
+  assert(orderItem?.id, 'Exact sales order line missing');
   const delivery = await api(page, factory + '/sales/deliveries', {
-    customerId: 'CUS-F006-STAGE', deliveryDate: date, idempotencyKey: run + '-delivery',
-    items: [{ productTypeId: product.id, deliveredQuantity: quantity, unit: receipt.quantityUnit, unitPrice: 30, sourceWarehouseCode: 'WH-FG' }],
+    customerId, salesOrderId: order.id, deliveryDate: date, deliveryAddress, idempotencyKey: run + '-delivery',
+    items: [{ salesOrderItemId: orderItem.id, productTypeId: product.id, deliveredQuantity: quantity,
+      unit: receipt.quantityUnit, unitPrice: 30, sourceWarehouseCode: 'WH-FG' }],
   });
   assert(delivery.id && delivery.items?.[0]?.id);
   const shipment = await api(page, `${factory}/sales/deliveries/${delivery.id}/shipments`, {
-    plannedShipmentDate: date, deliveryMode: 'FULL', deliveryMethod: 'SELF_PICKUP', idempotencyKey: run + '-shipment',
+    plannedShipmentDate: date, deliveryMode: 'FULL', deliveryMethod: 'SELF_PICKUP', deliveryAddress, idempotencyKey: run + '-shipment',
     items: [{ parentDeliveryItemId: delivery.items[0].id, quantity }],
   });
   assert(shipment.id && shipment.items?.[0]?.id);
@@ -153,10 +184,12 @@ async function reportReceiveAndShip(page) {
     actualQuantities: { [item]: quantity },
   });
   assert.equal(confirmed.status, 'SHIPPED');
+  assert(confirmed.deliveryNumber, 'Confirmed shipment number missing');
   const history = await api(page, factory + '/warehouse/deliveries/history?page=1&size=20');
   assert(history.content.some(row => String(row.id) === String(shipment.id) && row.status === 'SHIPPED'),
     'Exact shipment missing from fresh warehouse history');
-  return { planId, planNumber: planned.planNumber, batch, productionBatchId: productionBatch.id, shipmentId: shipment.id };
+  return { planId, planNumber: planned.planNumber, batch, productionBatchId: productionBatch.id, salesOrderId: order.id,
+    shipmentId: shipment.id, deliveryNumber: confirmed.deliveryNumber };
 }
 
 let browser;
@@ -182,12 +215,18 @@ try {
     const dashboard = authenticated();
     const [response] = await Promise.all([
       dashboard.waitForResponse(reply =>
-        reply.url().startsWith(origin + factory + '/smart-bi/dashboard'), { timeout: 25000 }),
+        reply.url().startsWith(origin + '/smartbi-api/api/smartbi/factory/external-production/overview?factory_id=F006'),
+        { timeout: 25000 }),
       dashboard.goto(origin + '/smart-bi/dashboard'),
     ]);
-    assert(response.ok() && (await response.json()).success, 'Dashboard data did not load');
-    await screenshot(dashboard, 'dashboard');
-    return { status: response.status() };
+    const body = await response.json();
+    try {
+      assert(response.ok() && body.success, 'Dashboard source lookup failed');
+      await dashboard.locator('.smart-bi-dashboard, [data-testid="blacklake-fixed-board"]').first()
+        .waitFor({ state: 'visible', timeout: 25000 });
+      assert.equal(new URL(dashboard.url()).pathname, '/smart-bi/dashboard');
+      return { status: response.status(), source: body.data?.sourceSystem ?? null };
+    } finally { await screenshot(dashboard, 'dashboard'); }
   });
   const questions = ['本月销售额是多少？', '最近七天每天的产量是多少？', '当前库存金额最高的三种原料是什么？'];
   for (const [index, question] of questions.entries()) {
@@ -206,17 +245,22 @@ try {
       return { question, answer: text };
     });
   }
-  const chain = await check('report-receive-ship', async () => {
+  let productionBatchId;
+  await check('report-receive-ship', async () => {
     const active = authenticated();
-    const result = await reportReceiveAndShip(active);
-    await active.goto(origin + '/production/plans');
+    const result = await reportReceiveAndShip(active, id => { productionBatchId = id; });
+    await active.goto(origin + '/warehouse/shipments');
+    await active.getByRole('tab', { name: '已完成发货', exact: true }).click();
+    const shipped = active.getByTestId('formal-deliveries-table').getByRole('row')
+      .filter({ hasText: result.deliveryNumber });
+    await shipped.getByText('已发货', { exact: true }).waitFor({ state: 'visible', timeout: 25000 });
     await screenshot(active, 'report-receive-ship');
     return result;
   });
   await check('recall-preview-readonly', async () => {
     const recall = authenticated();
-    if (!chain?.productionBatchId) throw new Unmeasured('No exact production batch ID from the receipt chain');
-    const url = origin + '/quality/recalls?batchId=' + encodeURIComponent(chain.productionBatchId);
+    if (!productionBatchId) throw new Unmeasured('No exact production batch ID from the production plan');
+    const url = origin + '/quality/recalls?batchId=' + encodeURIComponent(productionBatchId);
     let writes = 0;
     const guard = async route => {
       const request = route.request();
@@ -237,12 +281,12 @@ try {
       assert(response.ok() && data.success && data.data, 'Recall initiation preview failed');
       await screenshot(recall, 'recall-preview');
       assert.equal(writes, 0);
-      return { batchId: chain.productionBatchId, writes };
+      return { batchId: productionBatchId, writes };
     } finally { await recall.unroute('**/quality-recalls**', guard); }
   });
-  await check('warehouse-permission-negative', async () => {
+  await check('factory-admin-permission-negative', async () => {
     const allowed = authenticated();
-    const endpoint = factory + '/warehouse/deliveries/history?page=1&size=20';
+    const endpoint = factory + '/ai/agent/rules';
     await api(allowed, endpoint);
     const viewerContext = await browser.newContext(contextOptions);
     await viewerContext.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
