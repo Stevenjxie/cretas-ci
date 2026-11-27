@@ -202,7 +202,9 @@ const collectedAt = computed(() => {
       <div class="filters" data-tour="supply.price">
         <el-date-picker data-tour="supply.price-filter" :model-value="selection" :aria-label="t('common.blacklakeFixed.board.periodLabel')" type="daterange" value-format="YYYY-MM-DD"
           :start-placeholder="t('common.blacklakeFixed.board.start')" :end-placeholder="t('common.blacklakeFixed.board.end')" @update:model-value="dateRange = $event" />
-        <el-button @click="useComparisonPeriod">{{ t('common.blacklakeFixed.board.matchPeriod') }}</el-button>
+        <el-button data-tour="dashboard.period" data-tour-action="click"
+          :data-tour-data="!loaded ? 'loading' : snapshot.charts.length ? 'ready' : 'empty'"
+          @click="useComparisonPeriod">{{ t('common.blacklakeFixed.board.matchPeriod') }}</el-button>
       </div>
       <p v-if="compareError" role="alert">{{ t('common.blacklakeFixed.board.comparisonFailed') }}</p>
     </header>

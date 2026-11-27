@@ -1,16 +1,18 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-import { BEFORE_PRESS_MS, DEFAULT_HOLD_SECONDS, PRESS_FEEDBACK_MS, nextIndex, selection, type PlaybackMode, type PlaybackSpeed, type TourStep } from './model';
+import { nextIndex, selection, type PlaybackMode, type TourStep } from './model';
+import { actionText, executeTourAction, setTourInput } from './actions';
+import { BEFORE_PRESS_MS, DEFAULT_READING_SPEED, PRESS_COMMIT_MS, PRESS_FEEDBACK_MS, characterDelayMs, holdMs, type ReadingSpeed } from './timing';
 import { TOUR_FRAME_PARAM } from './frame';
 import { loadTourProgress, saveTourProgress, takeTourOrigin } from './storage';
-import { activateReadOnlyFocus, inspectTarget, measureFocus, measureHighlight, pointerDuration, pointerPosition, waitForTarget, type Highlight, type Point, type TargetResult } from './target';
+import { inspectTarget, measureFocus, pointerDuration, pointerPosition, waitForTarget, type Highlight, type Point, type TargetResult } from './target';
 
-export function useTourPlayer(steps: readonly TourStep[]) {
+export function useTourPlayer(steps: readonly TourStep[], translate: (key: string) => string) {
   const saved = loadTourProgress(steps);
   const origin = saved ?? takeTourOrigin(steps[0]);
   const index = ref(saved ? steps.findIndex(step => step.id === saved.id) : 0);
   const step = computed(() => steps[index.value]);
   const mode = ref<PlaybackMode>(saved?.mode ?? 'auto');
-  const speed = ref<PlaybackSpeed>(saved?.speed ?? 1);
+  const speed = ref<ReadingSpeed>(saved?.speed ?? DEFAULT_READING_SPEED);
   const paused = ref(saved?.paused ?? false);
   const denied = ref<ReadonlySet<string>>(new Set());
   const noData = ref<ReadonlySet<string>>(new Set());
@@ -18,10 +20,12 @@ export function useTourPlayer(steps: readonly TourStep[]) {
   const next = computed(() => nextIndex(index.value, 1, steps, denied.value));
   const phase = ref<'loading' | 'playing' | 'error' | 'complete' | 'empty'>('loading');
   const failure = ref<TargetResult>();
-  const highlight = ref<Highlight>();
   const cursor = ref<Point>();
   const arrived = ref(false);
   const pressed = ref(false);
+  const cue = ref(false);
+  const holding = ref(false);
+  const focusVisible = ref(false);
   const focusBox = ref<Highlight>();
   const frame = ref<HTMLIFrameElement>();
   const frameUrl = ref('');
@@ -37,7 +41,7 @@ export function useTourPlayer(steps: readonly TourStep[]) {
 
   function finish(): void {
     stop();
-    highlight.value = undefined;
+    focusBox.value = undefined;
     cursor.value = undefined;
     frameUrl.value = '';
     phase.value = denied.value.size === steps.length ? 'empty' : 'complete';
@@ -45,7 +49,7 @@ export function useTourPlayer(steps: readonly TourStep[]) {
 
   function fail(result: TargetResult): void {
     stop();
-    highlight.value = undefined;
+    focusBox.value = undefined;
     cursor.value = undefined;
     failure.value = result;
     phase.value = 'error';
@@ -57,17 +61,30 @@ export function useTourPlayer(steps: readonly TourStep[]) {
     else if (completeAtEnd) finish();
   }
 
+  function advance(): void {
+    const candidate = nextIndex(index.value, 1, steps, denied.value);
+    if (candidate === undefined) finish();
+    else void go(candidate, false, 1, candidate === index.value + 1);
+  }
+
   function play(target: Extract<TargetResult, { kind: 'ready' }>, signal: AbortSignal): void {
     const frameElement = frame.value;
     if (!frameElement) return;
     const current = step.value;
-    target.focus.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'nearest' });
+    target.focus.scrollIntoView({ behavior: 'instant', block: 'nearest', inline: 'nearest' });
     const viewport = frameElement.getBoundingClientRect();
     const from = cursor.value ?? { x: viewport.left + viewport.width * 0.18, y: viewport.top + viewport.height * 0.28 };
     const center = ({ x, y, width, height }: Highlight): Point => ({ x: x + width / 2, y: y + height / 2 });
     const duration = reduceMotion.value ? 0 : pointerDuration(from, center(measureFocus(target.focus, frameElement)));
     let elapsed = 0;
     let actionSent = false;
+    let written = 0;
+    let nextCharacterAt = 0;
+    let holdStart: number | undefined;
+    const action = current.action;
+    const letters = action?.type === 'type' ? [...actionText(target.focus, { ...action, text: action.text ? translate(action.text) : '' })] : [];
+    let rect = measureFocus(target.focus, frameElement);
+    const pressAt = duration + BEFORE_PRESS_MS;
     let last = performance.now();
     phase.value = 'playing';
     cursor.value = from;
@@ -75,78 +92,114 @@ export function useTourPlayer(steps: readonly TourStep[]) {
     const draw = (now: number) => {
       if (signal.aborted) return;
       const state = inspectTarget(frame.value, current);
-      if (state?.kind === 'api' || state?.kind === 'route') return fail(state);
+      if (state?.kind === 'api' || (state?.kind === 'route' && !actionSent)) return fail(state);
       if (state?.kind === 'denied') {
         markSkipped('denied');
-        return move(1, true);
+        return advance();
       }
       const isPaused = mode.value === 'auto' && paused.value;
-      const dt = isPaused ? 0 : Math.max(0, now - last) * speed.value;
+      const dt = isPaused ? 0 : Math.max(0, now - last);
       last = now;
       if (state?.kind === 'ready') {
-        const rect = measureFocus(state.focus, frameElement);
-        focusBox.value = rect;
-        highlight.value = measureHighlight(state.element, frameElement, state.focus);
-        const holdTime = elapsed - duration - BEFORE_PRESS_MS;
-        arrived.value = elapsed >= duration;
-        cursor.value = pointerPosition(from, center(rect), duration ? Math.min(1, elapsed / duration) : 1);
-        pressed.value = holdTime >= 0 && holdTime < PRESS_FEEDBACK_MS && current.action !== 'hover';
-        if (current.action === 'click' && !actionSent && holdTime >= 220 && !isPaused) {
-          actionSent = true;
-          activateReadOnlyFocus(state.focus);
-        }
-        if (!isPaused && mode.value === 'auto' && holdTime >= (current.holdSeconds ?? DEFAULT_HOLD_SECONDS) * 1000) {
-          return move(1, true);
-        }
-        elapsed += dt;
+        rect = measureFocus(state.focus, frameElement);
       } else if (state?.kind === 'no-data') {
         markSkipped('no-data');
-        return move(1, true);
-      } else {
+        return advance();
+      } else if (!actionSent) {
         return fail({ kind: 'missing' });
+      }
+      elapsed += dt;
+      focusVisible.value = state?.kind === 'ready';
+      focusBox.value = rect;
+      arrived.value = elapsed >= duration;
+      cue.value = elapsed >= pressAt;
+      cursor.value = pointerPosition(from, center(rect), duration ? Math.min(1, elapsed / duration) : 1);
+      pressed.value = cue.value && elapsed < pressAt + PRESS_FEEDBACK_MS
+        && (action?.type === 'click' || action?.type === 'type' || action?.type === 'select');
+      if (state?.kind === 'ready' && !actionSent && elapsed >= pressAt + PRESS_COMMIT_MS && !isPaused) {
+        actionSent = true;
+        if (action?.type === 'type') {
+          setTourInput(state.focus, '');
+          nextCharacterAt = elapsed + characterDelayMs(0);
+        } else {
+          executeTourAction(state.focus, action);
+        }
+      }
+      if (actionSent && written < letters.length && elapsed >= nextCharacterAt && !isPaused) {
+        setTourInput(target.focus, letters.slice(0, ++written).join(''));
+        nextCharacterAt = elapsed + characterDelayMs(written);
+      }
+      if (actionSent && written === letters.length) {
+        holdStart ??= elapsed;
+        holding.value = true;
+        if (!isPaused && mode.value === 'auto' && elapsed - holdStart >= holdMs(current, translate(current.bubble), speed.value)) {
+          return advance();
+        }
       }
       animation = requestAnimationFrame(draw);
     };
     animation = requestAnimationFrame(draw);
   }
 
-  function markSkipped(reason: 'no-data' | 'denied'): void {
-    denied.value = new Set([...denied.value, step.value.id]);
-    if (reason === 'no-data') noData.value = new Set([...noData.value, step.value.id]);
+  function markSkipped(reason: 'no-data' | 'denied', fromIndex = index.value): void {
+    const current = steps[fromIndex];
+    const ids = current.scene ? steps.slice(fromIndex).filter(item => item.scene === current.scene).map(item => item.id) : [current.id];
+    denied.value = new Set([...denied.value, ...ids]);
+    if (reason === 'no-data') noData.value = new Set([...noData.value, ...ids]);
   }
 
-  async function go(destination: number, reload = false, direction: -1 | 1 = 1): Promise<void> {
+  async function go(destination: number, reload = false, direction: -1 | 1 = 1, continueScene = false): Promise<void> {
     if (selection(destination, steps, denied.value) === undefined) return;
+    const current = steps[destination];
+    const reuse = !reload && continueScene && current.scene && current.scene === step.value.scene && frame.value;
     stop();
     const controller = new AbortController();
     run = controller;
     index.value = destination;
     phase.value = 'loading';
     failure.value = undefined;
-    highlight.value = undefined;
     focusBox.value = undefined;
     arrived.value = false;
     pressed.value = false;
-    const current = step.value;
-    const query = new URLSearchParams({ ...current.query, [TOUR_FRAME_PARAM]: '1' });
-    const url = `${current.route}?${query}`;
-    if (reload || current.action === 'click' || frameUrl.value !== url) {
+    cue.value = false;
+    holding.value = false;
+    focusVisible.value = false;
+    const start = current.scene ? steps.findIndex(item => item.scene === current.scene) : destination;
+    if (!reuse) {
+      const first = steps[start];
+      const query = new URLSearchParams({ ...first.query, [TOUR_FRAME_PARAM]: '1' });
       frameKey.value += 1;
-      frameUrl.value = url;
+      frameUrl.value = `${first.route}?${query}`;
     }
     await nextTick();
-    const result = await waitForTarget(() => inspectTarget(frame.value, current), controller.signal);
+    let result: TargetResult = { kind: 'missing' };
+    let candidate = reuse ? destination : start;
+    for (; candidate <= destination; candidate += 1) {
+      const item = steps[candidate];
+      result = await waitForTarget(() => {
+        const state = inspectTarget(frame.value, item);
+        // A marked click in the preceding step can enter a detail route asynchronously.
+        return state?.kind === 'route' && item.route !== steps[candidate - 1]?.route
+          && !frame.value?.contentDocument?.documentElement.dataset.tourRouteError ? undefined : state;
+      }, controller.signal);
+      if (result.kind !== 'ready' || candidate === destination) break;
+      if (item.action?.type === 'type') {
+        const { text } = item.action;
+        setTourInput(result.focus, actionText(result.focus, { ...item.action, text: text ? translate(text) : '' }));
+      }
+      else executeTourAction(result.focus, item.action);
+      await nextTick();
+    }
     if (controller.signal.aborted) return;
     if (result.kind === 'ready') return play(result, controller.signal);
     if (result.kind === 'denied' || result.kind === 'no-data') {
-      markSkipped(result.kind);
+      markSkipped(result.kind, candidate);
       const fallback = nextIndex(index.value, direction, steps, denied.value);
       if (fallback !== undefined) return void go(fallback, false, direction);
       if (direction === -1 && next.value !== undefined) return void go(next.value);
       return finish();
     }
-    const loadedRoute = frame.value?.contentDocument?.documentElement.dataset.tourRoute;
-    fail(result.kind === 'missing' && loadedRoute !== current.route ? { kind: 'route' } : result);
+    fail(result.kind === 'missing' && !frame.value?.contentDocument?.documentElement.dataset.tourRoute ? { kind: 'route' } : result);
   }
 
   function restart(): void {
@@ -175,5 +228,5 @@ export function useTourPlayer(steps: readonly TourStep[]) {
     motion?.removeEventListener('change', updateMotion);
   });
 
-  return { origin, index, step, mode, speed, paused, denied, noData, previous, next, phase, failure, highlight, focusBox, cursor, arrived, pressed, frame, frameUrl, frameKey, reduceMotion, go, move, restart, togglePause };
+  return { origin, index, step, mode, speed, paused, denied, noData, previous, next, phase, failure, focusBox, focusVisible, cursor, arrived, pressed, cue, holding, frame, frameUrl, frameKey, reduceMotion, go, move, restart, togglePause };
 }

@@ -6,13 +6,14 @@ import { customerTour } from '@/demo/tour/customer';
 import type { Progress } from '@/demo/tour/model';
 import { placeBubble, type BubbleSide } from '@/demo/tour/target';
 import { useTourPlayer } from '@/demo/tour/useTourPlayer';
+import { CURSOR_FADE_MS, CURSOR_PRESS_MS, PRESS_FEEDBACK_MS, bubbleLength } from '@/demo/tour/timing';
 
 const emit = defineEmits<{ exit: [origin: Pick<Progress, 'returnTo' | 'scrollTop'>] }>();
 const { t } = useI18n();
 const {
-  origin, index, step, mode, speed, paused, denied, noData, previous, next, phase, failure, highlight, focusBox, cursor, arrived, pressed,
+  origin, index, step, mode, speed, paused, denied, noData, previous, next, phase, failure, focusBox, focusVisible, cursor, arrived, pressed, cue, holding,
   frame, frameUrl, frameKey, reduceMotion, go, move, restart, togglePause,
-} = useTourPlayer(customerTour);
+} = useTourPlayer(customerTour, t);
 
 const stage = ref<HTMLElement>();
 const bubble = ref<HTMLElement>();
@@ -20,7 +21,13 @@ const contentsOpen = ref(false);
 const contentsTrigger = ref<HTMLButtonElement>();
 const contentsList = ref<HTMLElement>();
 const bubblePosition = ref<{ x: number; y: number; side: BubbleSide }>();
-const spotlight = computed(() => step.value.isolateTarget ? focusBox.value : highlight.value);
+const spotlight = focusBox;
+const bubbleText = computed(() => t(step.value.bubble));
+const animationTimes = {
+  '--tour-press-ms': `${PRESS_FEEDBACK_MS}ms`,
+  '--tour-cursor-press-ms': `${CURSOR_PRESS_MS}ms`,
+  '--tour-cursor-fade-ms': `${CURSOR_FADE_MS}ms`,
+};
 const isDone = computed(() => phase.value === 'complete' || phase.value === 'empty');
 const skipLabel = (id: string) => t(noData.value.has(id) ? 'common.demoTour.noData' : 'common.demoTour.denied');
 const failureReason = computed(() => {
@@ -72,7 +79,8 @@ function keyboard(event: KeyboardEvent): void {
 </script>
 
 <template>
-  <section class="tour-player" @keydown="keyboard">
+  <section class="tour-player" :style="animationTimes" :data-step="step.id" :data-phase="phase"
+    :data-holding="holding" @keydown="keyboard">
     <header class="tour-header">
       <div class="tour-heading" tabindex="-1" autofocus>
         <span id="module-preview-title">{{ t('common.demoTour.entry') }}</span>
@@ -90,21 +98,21 @@ function keyboard(event: KeyboardEvent): void {
       <iframe v-if="frameUrl" :key="frameKey" ref="frame" :src="frameUrl" class="tour-frame"
         sandbox="allow-scripts allow-same-origin" :title="t('common.demoTour.frameTitle')"
         aria-hidden="true" tabindex="-1" inert />
-      <div v-if="spotlight && phase === 'playing'" data-testid="tour-highlight" class="tour-highlight"
+      <div v-if="spotlight && focusVisible && phase === 'playing'" data-testid="tour-highlight" class="tour-highlight"
         :class="{ 'tour-isolate': step.isolateTarget }" :style="{
           left: spotlight.x + 'px', top: spotlight.y + 'px', width: spotlight.width + 'px', height: spotlight.height + 'px',
         }" />
-      <div v-else class="tour-veil" :class="{ 'tour-isolate': step.isolateTarget }" />
+      <div v-else-if="phase !== 'playing' || step.isolateTarget" class="tour-veil" :class="{ 'tour-isolate': step.isolateTarget }" />
       <div v-if="spotlight && phase === 'playing'" ref="bubble" data-testid="tour-bubble" class="tour-bubble"
         aria-live="polite" :data-side="bubblePosition?.side" :style="{
           left: (bubblePosition?.x ?? 0) + 'px', top: (bubblePosition?.y ?? 0) + 'px', visibility: bubblePosition ? 'visible' : 'hidden',
-        }">{{ t(step.bubble) }}</div>
-      <div v-if="pressed && focusBox && phase === 'playing'" class="tour-focus-press" :class="{ 'tour-still': reduceMotion }"
+        }" :data-kind="step.kind" :data-letters="bubbleLength(bubbleText)">{{ bubbleText }}</div>
+      <div v-if="pressed && focusBox && focusVisible && phase === 'playing'" class="tour-focus-press" :class="{ 'tour-still': reduceMotion }"
         data-testid="tour-focus-press" aria-hidden="true" :style="{
           left: focusBox.x + 'px', top: focusBox.y + 'px', width: focusBox.width + 'px', height: focusBox.height + 'px',
         }" />
-      <div v-if="cursor && phase === 'playing'" class="tour-cursor" :class="{ 'tour-fade': reduceMotion, 'tour-pressed': pressed }"
-        :data-arrived="arrived" :data-pressed="pressed" data-testid="tour-cursor" aria-hidden="true"
+      <div v-if="cursor && focusVisible && phase === 'playing'" class="tour-cursor" :class="{ 'tour-fade': reduceMotion, 'tour-pressed': pressed }"
+        :data-arrived="arrived" :data-pressed="pressed" :data-cue="cue" data-testid="tour-cursor" aria-hidden="true"
         :style="{ transform: `translate3d(${cursor.x}px,${cursor.y}px,0)` }">
         <span v-if="pressed && !reduceMotion" class="tour-ripple" />
         <svg viewBox="0 0 26 30" width="26" height="30" fill="none" aria-hidden="true">
@@ -147,7 +155,9 @@ function keyboard(event: KeyboardEvent): void {
       <div class="tour-options">
         <label>{{ t('common.demoTour.speed') }}
           <select v-model="speed" :aria-label="t('common.demoTour.speed')">
-            <option :value="0.75">0.75×</option><option :value="1">1×</option><option :value="1.5">1.5×</option>
+            <option value="slow">{{ t('common.demoTour.speedSlow') }}</option>
+            <option value="medium">{{ t('common.demoTour.speedMedium') }}</option>
+            <option value="fast">{{ t('common.demoTour.speedFast') }}</option>
           </select>
         </label>
         <label>{{ t('common.demoTour.mode') }}

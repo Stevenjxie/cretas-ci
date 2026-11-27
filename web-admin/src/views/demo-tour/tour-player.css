@@ -12,7 +12,7 @@
 .tour-frame { display: block; width: 100%; height: 100%; border: 0; pointer-events: none; }
 .tour-veil { position: absolute; inset: 0; background: rgb(14 27 44 / 46%); }
 .tour-highlight {
-  position: fixed; z-index: 1; pointer-events: none; border-radius: 10px; border: 3px solid #58b7ff;
+  position: fixed; z-index: 1; pointer-events: none; box-sizing: border-box; border-radius: 8px; border: 3px solid #58b7ff;
   box-shadow: 0 0 0 1px #125695, 0 0 0 200vmax rgb(14 27 44 / 46%);
 }
 .tour-veil.tour-isolate { background: var(--el-fill-color-light); }
@@ -33,14 +33,14 @@
 .tour-focus-press {
   position: fixed; z-index: 2; pointer-events: none; box-sizing: border-box;
   border: 3px solid #35a9ff; border-radius: 5px; background: rgb(53 169 255 / 24%);
-  box-shadow: 0 0 0 2px #fff, 0 0 12px #137bda; animation: tour-press-flash 550ms ease-out both;
+  box-shadow: 0 0 0 2px #fff, 0 0 12px #137bda; animation: tour-press-flash var(--tour-press-ms) ease-out both;
 }
 .tour-focus-press.tour-still { animation: none; }
 .tour-cursor { position: fixed; top: 0; left: 0; z-index: 2; pointer-events: none; filter: drop-shadow(0 2px 4px #0e1b4480); }
 .tour-cursor svg { display: block; translate: -2px -2px; transform-origin: 2px 2px; }
-.tour-pressed:not(.tour-fade) svg { animation: tour-pointer-press 420ms ease-out both; }
-.tour-ripple { position: absolute; top: -14px; left: -14px; width: 28px; height: 28px; box-sizing: border-box; border: 3px solid #58b7ff; border-radius: 50%; animation: tour-ripple 550ms ease-out both; }
-.tour-fade { animation: tour-fade 180ms ease-out both; }
+.tour-pressed:not(.tour-fade) svg { animation: tour-pointer-press var(--tour-cursor-press-ms) ease-out both; }
+.tour-ripple { position: absolute; top: -14px; left: -14px; width: 28px; height: 28px; box-sizing: border-box; border: 3px solid #58b7ff; border-radius: 50%; animation: tour-ripple var(--tour-press-ms) ease-out both; }
+.tour-fade { animation: tour-fade var(--tour-cursor-fade-ms) ease-out both; }
 @keyframes tour-ripple { from { opacity: 1; scale: .35; } to { opacity: 0; scale: 1.8; } }
 @keyframes tour-pointer-press { 0%, 28% { scale: .72; } 100% { scale: 1; } }
 @keyframes tour-press-flash { from { opacity: 1; } to { opacity: .25; } }

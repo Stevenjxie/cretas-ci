@@ -798,7 +798,9 @@ function fmtYmd(d: Date): string {
 function onDateRangeChange(range: [string, string] | null) {
   if (!factoryId.value) return;
   if (range) {
-    try { localStorage.setItem(savedRangeKey(factoryId.value), JSON.stringify(range)); } catch {}
+    if (!isTourFrame()) {
+      try { localStorage.setItem(savedRangeKey(factoryId.value), JSON.stringify(range)); } catch {}
+    }
   } else {
     // WS2: cleared range → revert to all-history gold default (re-probe min/max).
     try { localStorage.removeItem(savedRangeKey(factoryId.value)); } catch {}
@@ -807,6 +809,24 @@ function onDateRangeChange(range: [string, string] | null) {
   }
   // Always gold-backed (data-source picker removed) — the range drives /executive/custom.
   loadDashboardData();
+}
+
+function showTourMonth() {
+  const [start, end] = dateRangeShortcuts[0].value();
+  tourTrendPoint.value = undefined;
+  dateRange.value = [start, end];
+  onDateRangeChange(dateRange.value);
+}
+
+const tourTrendPoint = ref<{ label: string; value: number }>();
+function showTourTrendValue() {
+  const config = trendInsightChart.value?.config;
+  const labels = (config?.xAxis as { data?: unknown[] } | undefined)?.data;
+  const series = config?.series?.[0]?.data;
+  if (!labels?.length || !Array.isArray(series)) return;
+  const index = Math.floor(labels.length / 2);
+  const value = series[index];
+  if (typeof value === 'number') tourTrendPoint.value = { label: String(labels[index]), value };
 }
 
 // WS follow-up (2026-06-03): 收窄后一键回到全部历史 — 清掉持久化的收窄区间 +
@@ -1829,6 +1849,10 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
             clearable
             @change="onDateRangeChange"
           />
+          <el-button v-if="isTourFrame()" data-tour="dashboard.period" data-tour-action="click"
+            :data-tour-data="loading || !dashboardData ? 'loading' : hasTrendData ? 'ready' : 'empty'" @click="showTourMonth">
+            {{ dateRangeShortcuts[0].text }}
+          </el-button>
           <span v-if="dateRange && !fallbackRangeLabel && isFullHistory" class="datasource-meta" style="margin-left: 8px;">全部历史 · {{ dateRange[0] }} 至 {{ dateRange[1] }}</span>
           <span v-else-if="dateRange && !fallbackRangeLabel" class="datasource-meta" style="margin-left: 8px;">自定义区间 · {{ dateRange[0] }} 至 {{ dateRange[1] }}<el-button link type="primary" size="small" style="margin-left: 4px;" @click="resetToFullHistory">查看全部历史</el-button></span>
           <span v-else-if="fallbackRangeLabel" class="datasource-meta" style="margin-left: 8px; color: #E6A23C;">本月无数据 · 显示 {{ fallbackRangeLabel }}</span>
@@ -2121,9 +2145,15 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
             </div>
           </template>
           <ChartSkeleton v-if="loading && !hasTrendData" type="chart" />
-          <div ref="trendChartRef" class="chart-container" v-show="hasTrendData"></div>
+          <div class="relative">
+            <div ref="trendChartRef" data-tour="dashboard.chart" class="chart-container" v-show="hasTrendData" @tour-hover="showTourTrendValue"></div>
+            <output v-if="tourTrendPoint" data-testid="tour-chart-value"
+              class="pointer-events-none absolute left-1/2 top-1/2 z-10 ml-5 rounded-lg border bg-white px-3 py-2 text-sm text-slate-900 shadow">
+              {{ tourTrendPoint.label }} · {{ tourTrendPoint.value.toLocaleString() }}
+            </output>
+          </div>
           <!-- U6: useChartInsight — Tier1 instant, Tier2 auto on null (飞轮接通) -->
-          <ChartInsightProvider :chart="trendInsightChart" :perms="dashboardInsightPermissions"
+          <ChartInsightProvider v-if="!isTourFrame()" :chart="trendInsightChart" :perms="dashboardInsightPermissions"
             :factory-id="factoryId ?? ''" hide-permission-denied depth="detailed" />
         </el-card>
         </CapabilityGate>
@@ -2140,7 +2170,7 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
           <ChartSkeleton v-if="loading && !hasPieData" type="chart" />
           <div ref="pieChartRef" class="chart-container" v-show="hasPieData"></div>
           <!-- U6: useChartInsight — PIE→BAR归一已在 source getter 中保留 -->
-          <ChartInsightProvider :chart="categoryInsightChart" :perms="dashboardInsightPermissions"
+          <ChartInsightProvider v-if="!isTourFrame()" :chart="categoryInsightChart" :perms="dashboardInsightPermissions"
             :factory-id="factoryId ?? ''" hide-permission-denied depth="detailed" />
         </el-card>
         </CapabilityGate>
@@ -2148,7 +2178,7 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
     </el-row>
 
     <!-- AI 洞察区 -->
-    <el-row v-if="!showSalesEmptyNotice" data-tour="dashboard.insight" :data-tour-data="!dashboardData || loading || insightsLoading ? 'loading' : aiInsights.length ? 'ready' : 'empty'" :gutter="16" class="insight-section" aria-label="AI智能洞察" aria-live="polite" :aria-busy="loading">
+    <el-row v-if="!showSalesEmptyNotice" data-tour="dashboard.insight" :data-tour-data="!dashboardData || loading || insightsLoading ? 'loading' : aiInsights.length > INSIGHT_COLLAPSE_LIMIT ? 'ready' : 'empty'" :gutter="16" class="insight-section" aria-label="AI智能洞察" aria-live="polite" :aria-busy="loading">
       <el-col :span="24">
         <el-card class="insight-card" v-loading="loading">
           <template #header>
@@ -2215,7 +2245,7 @@ usePageAiContexts('经营驾驶舱', computed(() => buildDashboardAiContexts({
               </span>
             </div>
             <div v-if="aiInsights.length > INSIGHT_COLLAPSE_LIMIT" class="insight-toggle">
-              <el-button text type="primary" size="small" @click="insightsExpanded = !insightsExpanded">
+              <el-button data-tour="dashboard.analysis" data-tour-action="click" text type="primary" size="small" @click="insightsExpanded = !insightsExpanded">
                 {{ insightsExpanded ? '收起' : `展开更多 (${aiInsights.length - INSIGHT_COLLAPSE_LIMIT} 条)` }}
                 <el-icon class="toggle-icon" :class="{ expanded: insightsExpanded }"><ArrowDown /></el-icon>
               </el-button>

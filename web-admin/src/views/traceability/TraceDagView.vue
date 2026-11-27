@@ -356,6 +356,8 @@ const STATE_CLASS: Record<NodeState, string> = {
             :style="{ minWidth: `${NODE_W}px`, minHeight: `${NODE_H}px` }"
             :class="STATE_CLASS[data.state as NodeState]"
             :data-testid="`dag-node-${id}`"
+            data-tour="trace.node"
+            data-tour-action="click"
             :data-node-id="id"
             :data-kind="data.node.kind"
             :data-state="data.state"
@@ -405,6 +407,7 @@ const STATE_CLASS: Record<NodeState, string> = {
       v-if="selectedNode"
       class="mt-3 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm"
       data-testid="trace-dag-detail"
+      data-tour="trace.node-detail"
     >
       <div class="flex flex-wrap items-center gap-2">
         <strong class="text-slate-900">{{ selectedNode.title }}</strong>

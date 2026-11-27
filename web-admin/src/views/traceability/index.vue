@@ -519,6 +519,9 @@ function openIndividual(id: string) {
       <form v-if="sourceMode === 'batch'" class="query-bar" @submit.prevent="handleSearch">
         <el-input
           v-model="batchInput"
+          data-tour="trace.input"
+          data-tour-control="input"
+          data-tour-action="type"
           :prefix-icon="Search"
           clearable
           placeholder="输入批次号，例如 PB-2026-001"
@@ -528,6 +531,9 @@ function openIndividual(id: string) {
         <el-button
           type="primary"
           native-type="submit"
+          data-tour="trace.search"
+          data-tour-action="click"
+          @click.prevent="handleSearch"
           :loading="status === 'loading'"
           :disabled="!batchInput.trim()"
           data-testid="search-button"

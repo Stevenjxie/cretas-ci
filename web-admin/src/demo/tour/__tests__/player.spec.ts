@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ANCHOR_TIMEOUT, easeInOutCubic, nextIndex, restoreProgress, selection, type TourStep } from '../model';
+import { easeInOutCubic, nextIndex, restoreProgress, selection, type TourStep } from '../model';
+import { ANCHOR_TIMEOUT, bubbleLength, characterDelayMs, holdMs } from '../timing';
+import { executeTourAction, setTourInput } from '../actions';
 import { activateReadOnlyFocus, inspectTarget, placeBubble, pointerDuration, pointerPosition, resolveFocus, waitForTarget } from '../target';
 import { tourReadAllowed } from '../frame';
 import { clearTourProgress, loadTourProgress, rememberTourOrigin, saveTourProgress, takeTourOrigin } from '../storage';
 
 const steps: TourStep[] = ['one', 'two', 'three'].map(id => ({
-  id, route: '/inventory', query: { tab: id }, anchor: 'inventory.tabs', title: id, bubble: id,
+  id, route: '/inventory', query: { tab: id }, anchor: 'inventory.tabs', kind: 'read', title: id, bubble: id,
 }));
 
 afterEach(() => {
@@ -25,9 +27,42 @@ describe('customer tour player', () => {
     expect(pointerPosition(from, to, 0)).toEqual(from);
     expect(pointerPosition(from, to, 1)).toEqual(to);
     expect(pointerPosition(from, to, 0.5).y).toBeLessThan(20);
-    expect(pointerDuration(from, from)).toBe(1200);
-    expect(pointerDuration(from, to)).toBeGreaterThan(1200);
-    expect(pointerDuration(from, { x: 5000, y: 20 })).toBe(2500);
+    expect(pointerDuration(from, from)).toBe(2000);
+    expect(pointerDuration(from, to)).toBeGreaterThan(2000);
+    expect(pointerDuration(from, { x: 5000, y: 20 })).toBe(3500);
+  });
+
+  it('uses localized character count, reading speed, data allowance and transition timing', () => {
+    const read = { kind: 'read' as const };
+    expect(bubbleLength('生产 计划\n。')).toBe(5);
+    expect(holdMs(read, '短', 'fast')).toBe(5000);
+    const text = '数'.repeat(30);
+    expect(holdMs(read, text, 'slow')).toBe(13500);
+    expect(holdMs(read, text, 'medium')).toBe(10500);
+    expect(holdMs(read, text, 'fast')).toBe(8400);
+    expect(holdMs({ ...read, inspectData: true }, text.repeat(3), 'medium')).toBe(17000);
+    expect(holdMs({ kind: 'transition' }, text, 'slow')).toBe(2500);
+    expect(holdMs({ ...read, holdSeconds: 8 }, text, 'medium')).toBe(8000);
+    const delays = Array.from({ length: 41 }, (_, index) => characterDelayMs(index));
+    expect(Math.min(...delays)).toBe(80);
+    expect(Math.max(...delays)).toBe(120);
+  });
+
+  it('mutates marked local inputs and never activates an unmarked submit button', () => {
+    const target = document.createElement('div');
+    target.innerHTML = '<input data-tour="example.input" data-tour-action="type"><input type="date" data-tour="example.date" data-tour-action="select" value="2026-11-30"><button data-tour="example.submit"></button>';
+    const [input, date] = target.querySelectorAll('input');
+    const submit = vi.fn();
+    const events = vi.fn();
+    date.addEventListener('change', events);
+    target.querySelector('button')!.addEventListener('click', submit);
+    setTourInput(input, '示例批次');
+    executeTourAction(date, { type: 'select', nextDate: true });
+    executeTourAction(target.querySelector('button')!, { type: 'click' });
+    expect(input.value).toBe('示例批次');
+    expect(date.value).toBe('2026-12-01');
+    expect(events).toHaveBeenCalledOnce();
+    expect(submit).not.toHaveBeenCalled();
   });
 
   it('goes back and jumps with the original query and skips inaccessible steps in both directions', () => {
@@ -103,9 +138,9 @@ describe('customer tour player', () => {
   it('restores the step, mode, speed, pause and original location from session storage', () => {
     rememberTourOrigin('/dashboard?tab=business#latest', 180);
     const origin = takeTourOrigin(steps[0]);
-    saveTourProgress({ ...origin, id: 'two', mode: 'manual', speed: 1.5, paused: true });
+    saveTourProgress({ ...origin, id: 'two', mode: 'manual', speed: 'fast', paused: true });
     expect(loadTourProgress(steps)).toEqual({
-      id: 'two', mode: 'manual', speed: 1.5, paused: true, returnTo: '/dashboard?tab=business#latest', scrollTop: 180,
+      id: 'two', mode: 'manual', speed: 'fast', paused: true, returnTo: '/dashboard?tab=business#latest', scrollTop: 180,
     });
     expect(restoreProgress('malformed', steps)).toBeUndefined();
     expect(restoreProgress(JSON.stringify({ id: 'removed' }), steps)).toBeUndefined();
@@ -126,7 +161,7 @@ describe('customer tour player', () => {
     expect(tourReadAllowed('GET', '/api/mobile/FACTORY/smart-bi/dashboard/executive')).toBe(true);
     expect(tourReadAllowed('GET', '/api/mobile/FACTORY/digital-crew/members')).toBe(true);
     expect(tourReadAllowed('GET', '/api/mobile/FACTORY/digital-crew/ledger')).toBe(false);
-    expect(tourReadAllowed('POST', '/smartbi-api/api/client-requirement/completeness/compute')).toBe(true);
+    expect(tourReadAllowed('POST', '/smartbi-api/api/client-requirement/completeness/compute')).toBe(false);
     expect(tourReadAllowed('POST', '/smartbi-api/api/client-requirement/completeness/compute/other')).toBe(false);
     for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
       expect(tourReadAllowed(method, '/api/mobile/FACTORY/production/plans')).toBe(false);

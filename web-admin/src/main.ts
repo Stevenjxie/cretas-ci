@@ -17,7 +17,7 @@ import { registerEChartsTheme } from './utils/echarts-theme';
 import { installClientErrorReporter } from './utils/clientErrorReporter';
 import { installPlatformFactoryViewNetworkGuard } from './utils/platformFactoryViewNetwork';
 import { installSandboxNetworkBoundary } from './demo/f006SandboxNetwork';
-import { installTourFrameNetworkGuard, isTourFrame } from './demo/tour/frame';
+import { installTourFrameNetworkGuard, isTourFrame, TOUR_PLAYER_PATH } from './demo/tour/frame';
 import { i18n, loadLocaleModule } from './i18n';
 import { installFetchLocale } from './i18n/network';
 import { bindLocaleIdentity } from './i18n/factoryPreference';
@@ -137,7 +137,7 @@ async function bootstrap() {
   const waitForLocale = bindLocaleIdentity(authStore);
   if (!tourFrame) installClientErrorReporter(app, () => ({
     factoryId: authStore.factoryId,
-    isAuthenticated: authStore.isAuthenticated,
+    isAuthenticated: authStore.isAuthenticated && window.location.pathname !== TOUR_PLAYER_PATH,
     accessToken: localStorage.getItem('cretas_access_token'),
   }));
 
@@ -151,6 +151,7 @@ async function bootstrap() {
     factoryId: authStore.factoryId,
     userId: authStore.user?.id,
     isAuthenticated: authStore.isAuthenticated,
+    readOnly: router.currentRoute.value.path === TOUR_PLAYER_PATH,
     accessToken: localStorage.getItem('cretas_access_token'),
   }));
 

@@ -8,6 +8,7 @@ import zh from '@/locales/zh-CN/common.json';
 import en from '@/locales/en-US/common.json';
 import itLocale from '@/locales/it-IT/common.json';
 import { customerTour } from '../customer';
+import type { TourStep } from '../model';
 
 const src = resolve('src');
 const modules = resolve(src, 'router/modules');
@@ -61,10 +62,19 @@ function inspect(file: string) {
   // Only static attributes on parsed template elements count; comments and bindings do not.
   function walk(node: unknown): void {
     if (!node || typeof node !== 'object') return;
-    const element = node as { type?: number; props?: { type: number; name: string; value?: { content: string } }[]; children?: unknown[] };
+    const element = node as { type?: number; props?: {
+      type: number; name: string; value?: { content: string }; arg?: { content: string }; exp?: { content: string };
+    }[]; children?: unknown[] };
     if (element.type === 1) {
       for (const prop of element.props ?? []) {
         if (prop.type === 6 && prop.name === 'data-tour' && prop.value) anchors.push(prop.value.content);
+        // CompatSelect forwards the search-input object to the teleported input.
+        if (prop.name === 'bind' && prop.arg?.content === 'search-input-attrs' && prop.exp) {
+          collect(parseTs(`const attrs = ${prop.exp.content}`), child => {
+            if (ts.isPropertyAssignment(child) && ts.isStringLiteral(child.name) && child.name.text === 'data-tour'
+              && ts.isStringLiteral(child.initializer)) anchors.push(child.initializer.text);
+          });
+        }
       }
     }
     element.children?.forEach(walk);
@@ -90,16 +100,17 @@ function routeOwnsAnchor(files: readonly string[], anchor: string): boolean {
 }
 
 describe('customer tour router and anchor contract', () => {
-  it.each(customerTour)('$id · $route → $anchor', step => {
-    const location = router.resolve({ path: step.route, query: 'query' in step ? step.query : undefined });
+  it.each(customerTour)('$id · $route → $anchor', (step: TourStep) => {
+    const location = router.resolve({ path: step.route.replace(/:\w+/g, 'tour-fixture'), query: step.query });
     const page = location.matched.at(-1);
     expect(page, `Step ${step.id}: missing route ${step.route}`).toBeDefined();
     expect(page?.path, `Step ${step.id}: route fell through to a redirect or catch-all`).toBe(step.route);
     expect(page?.redirect, `Step ${step.id}: point directly at the current route`).toBeUndefined();
-    expect(routeOwnsAnchor(roots.get(String(page?.name)) ?? [], step.anchor),
-      `Step ${step.id}: component tree for ${step.route} lost data-tour="${step.anchor}"`).toBe(true);
-    expect(routeOwnsAnchor(roots.get(String(page?.name)) ?? [], step.focus),
-      `Step ${step.id}: component tree for ${step.route} lost data-tour="${step.focus}"`).toBe(true);
+    const markers = [step.anchor, step.focus, step.dataAnchor, step.action?.type === 'type' ? step.action.from : undefined];
+    for (const marker of new Set(markers)) {
+      if (marker) expect(routeOwnsAnchor(roots.get(String(page?.name)) ?? [], marker),
+        `Step ${step.id}: component tree for ${step.route} lost data-tour="${marker}"`).toBe(true);
+    }
     for (const messages of [zh, en, itLocale]) {
       expect(messages[step.title], `Step ${step.id}: missing translated title`).toBeTruthy();
       expect(messages[step.bubble], `Step ${step.id}: missing translated bubble`).toBeTruthy();

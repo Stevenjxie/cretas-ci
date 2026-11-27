@@ -1,3 +1,10 @@
+import { DEFAULT_READING_SPEED, type ReadingSpeed } from './timing';
+
+export type TourAction =
+  | { type: 'click' | 'hover' | 'scroll' }
+  | { type: 'type'; text: string; from?: string }
+  | { type: 'select'; nextDate?: boolean };
+
 export interface TourStep {
   id: string;
   route: string;
@@ -5,28 +12,26 @@ export interface TourStep {
   anchor: string;
   focus?: string;
   requiresData?: boolean;
+  dataAnchor?: string;
+  scene?: string;
+  kind: 'read' | 'transition';
+  inspectData?: boolean;
   title: string;
   bubble: string;
   holdSeconds?: number;
-  action?: 'click' | 'hover' | 'scroll' | 'none';
+  action?: TourAction;
   isolateTarget?: boolean;
 }
 
 export type PlaybackMode = 'auto' | 'manual';
-export type PlaybackSpeed = 0.75 | 1 | 1.5;
 export interface Progress {
   id: string;
   mode: PlaybackMode;
-  speed: PlaybackSpeed;
+  speed: ReadingSpeed;
   paused: boolean;
   returnTo: string;
   scrollTop: number;
 }
-
-export const ANCHOR_TIMEOUT = 8000;
-export const DEFAULT_HOLD_SECONDS = 5;
-export const BEFORE_PRESS_MS = 800;
-export const PRESS_FEEDBACK_MS = 550;
 
 export function easeInOutCubic(t: number): number {
   return t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2;
@@ -50,7 +55,7 @@ export function restoreProgress(raw: string | null, steps: readonly TourStep[]):
     return {
       id: state.id!,
       mode: state.mode === 'manual' ? 'manual' : 'auto',
-      speed: state.speed === 0.75 || state.speed === 1.5 ? state.speed : 1,
+      speed: state.speed === 'slow' || state.speed === 'fast' ? state.speed : DEFAULT_READING_SPEED,
       paused: state.paused === true,
       returnTo: typeof state.returnTo === 'string' && /^\/(?![\/\\])/.test(state.returnTo) && !/^\/demo-tour(?:[/?#]|$)/.test(state.returnTo)
         ? state.returnTo : '/dashboard',

@@ -19,6 +19,12 @@ const focusLabel = ref<string | null>(null);
 const zoom = ref<ZoomRange>(initialZoom());
 const drawerOpen = ref(false);
 watch(() => props.chart.points, () => { focusLabel.value = null; zoom.value = initialZoom(); });
+const tourPoint = ref<FixedChart['points'][number]>();
+
+function showTourValue() {
+  const dataIndex = Math.floor(Math.min(props.chart.points.length, 10) / 2);
+  tourPoint.value = props.chart.points[dataIndex];
+}
 
 const option = computed(() => {
   const { title, kind, points, unit } = props.chart;
@@ -83,8 +89,14 @@ defineExpose({ selectPoint, clearFocus, onZoom });
 <template>
   <article class="blacklake-fixed-chart" data-testid="blacklake-fixed-chart">
     <h3>{{ chart.title }} <span>· {{ chart.unit }}</span></h3>
-    <VChart :option="option" class="plot" autoresize :aria-label="t('common.blacklakeFixed.chart.aria', { title: chart.title, unit: chart.unit })" role="img"
-      @click="onClick" @datazoom="onZoom" />
+    <div class="relative" data-tour="dashboard.chart" @tour-hover="showTourValue">
+      <VChart :option="option" class="plot" autoresize :aria-label="t('common.blacklakeFixed.chart.aria', { title: chart.title, unit: chart.unit })" role="img"
+        @click="onClick" @datazoom="onZoom" />
+      <output v-if="tourPoint" data-testid="tour-chart-value"
+        class="pointer-events-none absolute left-1/2 top-1/2 z-10 ml-5 rounded-lg border bg-white px-3 py-2 text-sm text-slate-900 shadow">
+        {{ tourPoint.label }} · {{ formatBiValue(tourPoint.value, chart.unit) }}
+      </output>
+    </div>
     <p class="drill-hint">{{ t('common.blacklakeFixed.drill.hint') }}</p>
     <section class="chart-analysis" data-testid="blacklake-chart-analysis" :aria-label="t('common.blacklakeFixed.chart.analysis')">
       <strong>{{ t('common.blacklakeFixed.chart.analysis') }}</strong>
@@ -92,7 +104,7 @@ defineExpose({ selectPoint, clearFocus, onZoom });
       <p class="basis">{{ chart.basis }}</p>
     </section>
     <details :open="focusPoint !== null || undefined">
-      <summary data-testid="blacklake-chart-verify-title">{{ verifyTitle }}</summary>
+      <summary data-tour="dashboard.analysis" data-tour-action="click" data-testid="blacklake-chart-verify-title">{{ verifyTitle }}</summary>
       <el-button v-if="focusPoint" link type="primary" data-testid="blacklake-chart-clear-focus" @click="clearFocus">
         {{ t('common.blacklakeFixed.drill.clear') }}
       </el-button>

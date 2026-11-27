@@ -183,7 +183,7 @@ const columns = computed<CsTableColumn<TableRow>[]>(() => {
         <span class="count">共 {{ pagination.total }} 条记录</span>
         <div class="head-actions">
           <USelect v-model="searchType" :items="TYPE_ITEMS" class="w-40" data-tour="cost.type-filter" data-testid="costs-type-filter" />
-          <UButton icon="i-lucide-search" data-testid="costs-search" @click="handleSearch">搜索</UButton>
+          <UButton icon="i-lucide-search" data-tour="cost.search" data-tour-action="click" data-testid="costs-search" @click="handleSearch">搜索</UButton>
           <UButton color="neutral" variant="outline" icon="i-lucide-refresh-cw" :loading="loading" data-testid="costs-refresh" @click="handleRefresh">刷新</UButton>
         </div>
       </header>
