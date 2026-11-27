@@ -1067,11 +1067,11 @@ public class ReportReversalServiceImpl implements ReportReversalService {
                 || available.compareTo(expectedAvailable) != 0
                 || (mustBeEmpty && (produced.signum() != 0 || consumed.signum() != 0
                     || available.signum() != 0 || adjustment.signum() != 0
-                    || wip.getStatus() != SemiFinishedInventory.Status.DEPLETED))
+                    || !SemiFinishedInventory.Status.DEPLETED.equals(wip.getStatus())))
                 || (!mustBeEmpty && ((available.signum() > 0
-                    && wip.getStatus() != SemiFinishedInventory.Status.AVAILABLE)
+                    && !SemiFinishedInventory.Status.AVAILABLE.equals(wip.getStatus()))
                     || (available.signum() == 0
-                    && wip.getStatus() != SemiFinishedInventory.Status.DEPLETED)))) {
+                    && !SemiFinishedInventory.Status.DEPLETED.equals(wip.getStatus()))))) {
             throw new BusinessException(409, ErrorMessages.text("reportReversal.ledgerInvalidAfterReplay"))
                     .withCode("WIP_LEDGER_INVALID");
         }
@@ -3003,16 +3003,30 @@ public class ReportReversalServiceImpl implements ReportReversalService {
         var tasks = forUpdate
                 ? workProcessTaskRepository.findByFactoryIdAndProductionBatchIdOrderByIdAsc(factoryId, batchId)
                 : workProcessTaskRepository.findByFactoryIdAndProductionBatchIdOrderByProcessOrderAsc(factoryId, batchId);
-        if (tasks.stream().anyMatch(task -> task.getStatus() == WorkProcessTask.Status.IN_PROGRESS)) {
-            throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementTaskInProgress"))
-                    .withCode("REVERSAL_SETTLEMENT_TASK_IN_PROGRESS")
-                    .withHint(ErrorMessages.text("reportReversal.settlementTaskInProgressHint"));
-        }
         if (!tasks.isEmpty()) {
             if (entityManager == null) {
                 throw settlementRuntimeUnavailable();
             }
-            switch (TaskSoftReferences.firstInBatch(entityManager, factoryId, batchId, null)) {
+            String outsourceOrder = TaskSoftReferences.blockingOutsourceOrder(entityManager, factoryId, batchId);
+            if (outsourceOrder != null) {
+                throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementOutsource",
+                        "order", outsourceOrder))
+                        .withCode("REVERSAL_SETTLEMENT_OUTSOURCE_ACTIVE")
+                        .withHint(ErrorMessages.text("reportReversal.settlementOutsourceHint", "order", outsourceOrder));
+            }
+            String deviationCase = TaskSoftReferences.blockingDeviationCase(entityManager, factoryId, batchId);
+            if (deviationCase != null) {
+                throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementDeviation",
+                        "case", deviationCase))
+                        .withCode("REVERSAL_SETTLEMENT_DEVIATION_OPEN")
+                        .withHint(ErrorMessages.text("reportReversal.settlementDeviationHint", "case", deviationCase));
+            }
+            if (tasks.stream().anyMatch(task -> task.getStatus() == WorkProcessTask.Status.IN_PROGRESS)) {
+                throw new BusinessException(409, ErrorMessages.text("reportReversal.settlementTaskInProgress"))
+                        .withCode("REVERSAL_SETTLEMENT_TASK_IN_PROGRESS")
+                        .withHint(ErrorMessages.text("reportReversal.settlementTaskInProgressHint"));
+            }
+            switch (TaskSoftReferences.firstOutsideReversal(entityManager, factoryId, batchId)) {
                 case REPORT -> throw settlementTaskReferenced("reportReversal.settlementTaskReportHint");
                 case INVENTORY -> throw settlementTaskReferenced("reportReversal.settlementTaskInventoryHint");
                 case CHECKIN -> throw settlementTaskReferenced("reportReversal.settlementTaskCheckinHint");

@@ -179,8 +179,8 @@ class ProcessSecretDataLayerContractTest {
                     "计数 / 生产周期 / 完工批次总量 (单批总量, 本单档允许); "
                             + "结算撤回历史按工厂读取已软删批次并映射为 ProductionBatch 实体, PostLoad 照常触发"),
             Map.entry("service/workprocess/TaskSoftReferences.java",
-                    "重钉工艺和整单撤回前, 检查工厂批次下任务是否仍被报工、在制品或打卡记录引用 (含历史行); "
-                            + "仅返回阻断用的引用类型, 不读取配方或报工内容"),
+                    "重钉前检查历史引用，整单撤回前检查仍依赖活任务的引用; "
+                            + "仅返回阻断用的引用类型、委外单号或偏离单 ID，不读取配方或报工内容"),
             Map.entry("repository/ProductionReportDefectItemRepository.java",
                     "按 factory_id 限定报工与不良项明细，按工序任务的工序 ID 汇总不良分布，不读取或返回配方内容"),
             Map.entry("scheduler/AnomalyDetectionScheduler.java", "厂级跨产品混合均值 (异常检测), 不按产品输出"),

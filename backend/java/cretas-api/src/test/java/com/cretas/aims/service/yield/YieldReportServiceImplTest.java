@@ -66,7 +66,6 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 class YieldReportServiceImplTest {
-
     private ProductionReportRepository reportRepo;
     private WorkProcessTaskRepository taskRepo;
     private WorkProcessRepository processRepo;
@@ -132,6 +131,7 @@ class YieldReportServiceImplTest {
                 processSheetRowRepository);
         ReflectionTestUtils.setField(svc, "wipTransactionRepository", wipTransactionRepository);
         ReflectionTestUtils.setField(svc, "intermediateOwnershipGuard", org.mockito.Mockito.mock(com.cretas.aims.service.processentry.IntermediateOwnershipGuard.class));
+        ReflectionTestUtils.setField(svc, "entityManager", mock(jakarta.persistence.EntityManager.class));
         ReflectionTestUtils.setField(svc, "workflowTaskPortRepository", workflowTaskPortRepository);
         ReflectionTestUtils.setField(svc, "workshopReservationService",
                 mock(com.cretas.aims.service.production.WorkshopReportReservationService.class));

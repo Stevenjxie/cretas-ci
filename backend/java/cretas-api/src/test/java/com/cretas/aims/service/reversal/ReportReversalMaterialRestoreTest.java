@@ -89,6 +89,7 @@ class ReportReversalMaterialRestoreTest {
     @Mock private ProductionSettlementRepository productionSettlementRepository;
     @Mock private ProductionSettlementConsumptionRepository productionSettlementConsumptionRepository;
     @Mock private ProductionPlanRepository productionPlanRepository;
+    @Mock private com.cretas.aims.repository.workflow.ProductionWorkflowInstanceRepository workflowInstanceRepository;
 
     @BeforeEach
     void setUp() {
@@ -101,6 +102,7 @@ class ReportReversalMaterialRestoreTest {
         ReflectionTestUtils.setField(service, "productionSettlementConsumptionRepository",
                 productionSettlementConsumptionRepository);
         ReflectionTestUtils.setField(service, "productionPlanRepository", productionPlanRepository);
+        ReflectionTestUtils.setField(service, "workflowInstanceRepository", workflowInstanceRepository);
 
         // executeReversal 主流程基础 mock
         ReportReversalLog log = ReportReversalLog.builder()
@@ -115,6 +117,10 @@ class ReportReversalMaterialRestoreTest {
         when(reversalLogRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
         when(workProcessTaskRepository.findByFactoryIdAndProductionBatchIdOrderByProcessOrderAsc(
                 FACTORY_ID, BATCH_ID)).thenReturn(Collections.emptyList());
+        when(workProcessTaskRepository.findByFactoryIdAndProductionBatchIdOrderByIdAsc(
+                FACTORY_ID, BATCH_ID)).thenReturn(Collections.emptyList());
+        when(workflowInstanceRepository.findByFactoryIdAndProductionBatchId(FACTORY_ID, BATCH_ID))
+                .thenReturn(Optional.empty());
         when(fgbRepo.findByFactoryIdAndProductionPlanIdAndDeletedAtIsNull(FACTORY_ID, PLAN_ID))
                 .thenReturn(Collections.emptyList());
 
