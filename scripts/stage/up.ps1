@@ -1,0 +1,172 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][ValidatePattern('^[a-fA-F0-9]{7,40}$')][string]$Sha,
+    [string]$Repository = (Join-Path $PSScriptRoot '../..')
+)
+
+. (Join-Path $PSScriptRoot 'common.ps1')
+. (Join-Path $PSScriptRoot 'database.ps1')
+
+$lock = Enter-StageLock
+$acquired = $false
+$mutating = $false
+$result = 2
+$manifest = $null
+$timer = [Diagnostics.Stopwatch]::StartNew()
+try {
+    try { $acquired = $lock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $acquired = $true }
+    if (!$acquired) { throw 'Stage is busy' }
+    $commit = & git -C $Repository rev-parse --verify "$Sha^{commit}"
+    if ($LASTEXITCODE -or $commit -cnotmatch '^[a-f0-9]{40}$') { throw 'Stage commit is unavailable locally' }
+    $run = Join-Path $StageEvidence $commit
+    New-Item -ItemType Directory -Force $run | Out-Null
+    $manifest = [ordered]@{
+        sha = $commit; startedAt = [DateTime]::UtcNow.ToString('o'); status = 2; ports = $StagePorts
+        postgresPort = $StagePgPort; health = [ordered]@{ java = $false; python = $false; web = $false }
+        flywayMaxVersion = $null; smartbiMaxVersion = $null; seedRows = $null
+    }
+    $freeMiB = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1024
+    $existingMaven = @(Get-CimInstance Win32_Process -Filter "Name = 'java.exe'" |
+        Where-Object CommandLine -match 'org\.codehaus\.plexus\.classworlds\.launcher\.Launcher')
+    if ($freeMiB -lt 8192 -or $existingMaven.Count -ge 2) {
+        throw "Stage deferred for host capacity (free MiB=$([int]$freeMiB), Maven=$($existingMaven.Count))"
+    }
+    $pgBin = Find-StagePgBin
+    $pythonExe = Get-StageSetting CRETAS_STAGE_PYTHON
+    if (!$pythonExe) { $pythonExe = (Get-Command python.exe).Source }
+    $javaExe = (Get-Command java.exe).Source
+    $nodeExe = (Get-Command node.exe).Source
+    if (!(Test-StagePort 6379)) { throw 'Local Redis 6379 is unavailable' }
+    $gitCommon = & git -C $Repository rev-parse --path-format=absolute --git-common-dir
+    if ($LASTEXITCODE) { throw 'Cannot identify repository' }
+    if (Test-Path -LiteralPath $StageRoot) {
+        $stageCommon = & git -C $StageRoot rev-parse --path-format=absolute --git-common-dir
+        if ($LASTEXITCODE -or !(Test-Path -LiteralPath (Join-Path $StageRoot '.git') -PathType Leaf) -or $stageCommon -ne $gitCommon) {
+            throw 'Stage path is not a linked worktree of this repository'
+        }
+        $branch = & git -C $StageRoot symbolic-ref -q HEAD
+        if ($branch) { throw 'Stage worktree must be detached' }
+        $dirty = & git -C $StageRoot status --porcelain
+        if ($LASTEXITCODE -or $dirty) { throw 'Stage worktree contains local changes' }
+    }
+    Stop-StageProcesses
+    foreach ($port in @($StagePorts.Values) + $StagePgPort) {
+        if (Test-StagePort $port) { throw "Stage port $port is already occupied" }
+    }
+    $mutating = $true
+    $result = 1
+    if (Test-Path -LiteralPath $StageRoot) {
+        Invoke-StageCommand git @('-C', $StageRoot, 'checkout', '--detach', $commit) (Join-Path $run 'checkout.log')
+    } else {
+        $trees = @(& git -C $Repository worktree list --porcelain | Where-Object { $_ -like 'worktree *' })
+        if ($trees.Count -ge 50) { $result = 2; throw 'Worktree capacity reached' }
+        Invoke-StageCommand git @('-C', $Repository, 'worktree', 'add', '--detach', $StageRoot, $commit) (Join-Path $run 'checkout.log')
+    }
+    $resolved = & git -C $StageRoot rev-parse HEAD
+    if ($LASTEXITCODE -or $resolved -cne $commit) { throw 'Stage checkout SHA mismatch' }
+    $web = Join-Path $StageRoot 'web-admin'
+    foreach ($relative in @('web-admin/node_modules', 'node_modules', 'backend/java/cretas-api/target', 'web-admin/dist')) {
+        $item = Get-Item -LiteralPath (Join-Path $StageRoot $relative) -Force -ErrorAction SilentlyContinue
+        if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Stage requires independent files: $relative"
+        }
+    }
+    foreach ($relative in @('backend/python/.env', 'backend/python/smartbi/.env', 'web-admin/.env.local', 'web-admin/.env.production.local')) {
+        if (Test-Path -LiteralPath (Join-Path $StageRoot $relative)) { throw "Unexpected stage config override: $relative" }
+    }
+    $state = [ordered]@{ sha = $commit; pgBin = $pgBin; processes = @{} }
+    $bootstrapPassword = Get-StageSecret 'pg-bootstrap'
+    $appPassword = Get-StageSecret 'pg-cretas'
+    $smartPassword = Get-StageSecret 'pg-smartbi'
+    $jwtSecret = Get-StageSecret 'jwt'
+    Start-StageDatabase
+    Reset-StageDatabase
+    $baselineVersion = Initialize-StageJavaSchema
+    $manifest.smartbiMaxVersion = Initialize-StageSmartBi
+    if (!$manifest.smartbiMaxVersion) { throw 'SmartBI migration tracker is empty' }
+
+    $javaPath = Join-Path $StageRoot 'backend/java/cretas-api'
+    Push-Location $javaPath
+    try {
+        $oldOpts = $env:MAVEN_OPTS
+        $env:MAVEN_OPTS = '-Xmx2g'
+        Invoke-StageCommand mvn.cmd @('-B', '-Dmaven.test.skip=true', 'package') (Join-Path $run 'java-build.log')
+    } finally { $env:MAVEN_OPTS = $oldOpts; Pop-Location }
+    $jar = @(Get-ChildItem -LiteralPath (Join-Path $javaPath 'target') -Filter '*.jar' -File |
+        Where-Object Name -notmatch '(-sources|-javadoc|-tests)\.jar$')
+    if ($jar.Count -ne 1) { throw 'Expected exactly one Spring Boot JAR' }
+    Push-Location $web
+    try {
+        Invoke-StageCommand npm.cmd @('ci', '--prefer-offline', '--no-audit', '--no-fund') (Join-Path $run 'web-install.log')
+        Invoke-StageCommand npm.cmd @('run', 'build') (Join-Path $run 'web-build.log')
+    } finally { Pop-Location }
+
+    $javaEnvironment = @{
+        SPRING_DATASOURCE_PASSWORD = $appPassword; SMARTBI_POSTGRES_PASSWORD = $smartPassword
+        JWT_SECRET = $jwtSecret; CRETAS_JWT_SECRET = $jwtSecret; PYTHON_AI_BASE_URL = 'http://127.0.0.1:18083'
+    }
+    $javaArguments = @('-Xmx2g', '-jar', $jar[0].FullName, '--spring.profiles.active=pg', '--server.address=127.0.0.1',
+        '--server.port=11010', '--management.server.port=11010',
+        "--spring.datasource.url=jdbc:postgresql://127.0.0.1:$StagePgPort/cretas_stage_db?stringtype=unspecified",
+        '--spring.datasource.username=cretas_user', '--spring.flyway.enabled=true', '--spring.flyway.validate-on-migrate=true',
+        "--spring.flyway.baseline-version=$baselineVersion", '--spring.jpa.hibernate.ddl-auto=none',
+        '--smartbi.postgres.enabled=true', "--smartbi.postgres.url=jdbc:postgresql://127.0.0.1:$StagePgPort/smartbi_stage_db",
+        '--smartbi.postgres.username=smartbi_user', '--python-smartbi.url=http://127.0.0.1:18083',
+        '--python-classifier.url=http://127.0.0.1:18083', '--python-error-analysis.url=http://127.0.0.1:18083',
+        '--spring.data.redis.host=127.0.0.1', '--spring.data.redis.port=6379', '--spring.data.redis.database=15')
+    Start-StageProcess java $javaExe $javaArguments $javaPath $run $state $javaEnvironment
+    Wait-StageComponent java $commit $state 300
+    $manifest.health.java = $true
+    $manifest.flywayMaxVersion = Invoke-StageSql cretas_stage_db @('-tAc',
+        "SELECT version FROM flyway_schema_history WHERE success AND version IS NOT NULL ORDER BY string_to_array(version,'.')::int[] DESC LIMIT 1")
+    if (!$manifest.flywayMaxVersion) { throw 'Flyway history is empty' }
+    $manifest.seedRows = Initialize-StageSeed
+
+    $pythonEnvironment = @{
+        JWT_SECRET = $jwtSecret; POSTGRES_ENABLED = 'true'; POSTGRES_HOST = '127.0.0.1'
+        POSTGRES_PORT = $StagePgPort; POSTGRES_DB = 'smartbi_stage_db'; POSTGRES_USER = 'smartbi_user'
+        POSTGRES_PASSWORD = $smartPassword; POSTGRES_POOL_SIZE = 4; POSTGRES_MAX_OVERFLOW = 2
+        FOOD_KB_POSTGRES_HOST = '127.0.0.1'; FOOD_KB_POSTGRES_PORT = $StagePgPort; FOOD_KB_POSTGRES_DB = 'cretas_stage_db'
+        FOOD_KB_POSTGRES_USER = 'cretas_user'; FOOD_KB_POSTGRES_PASSWORD = $appPassword
+        JAVA_API_BASE_URL = 'http://127.0.0.1:11010'; BACKEND_BASE_URL = 'http://127.0.0.1:11010'
+        SMARTBI_ANALYSIS_REDIS_URL = 'redis://127.0.0.1:6379/15'; PYTHONUNBUFFERED = '1'; PYTHONUTF8 = '1'
+    }
+    $modelConfig = Get-StageSetting CRETAS_STAGE_LLM_APPROVED_DATE
+    $router = [IO.File]::ReadAllText((Join-Path $StageRoot 'backend/python/common/llm_router.py'))
+    $denyListed = $router -match '(?m)^_PAID_MODEL_PREFIX_DENYLIST[^\r\n]*"qwen3\.8-flash"' -and
+        $router -match '_model_is_paid|_PAID_MODEL_PREFIX_DENYLIST\)'
+    if ($modelConfig -eq (Get-Date -Format 'yyyy-MM-dd') -and $denyListed) {
+        foreach ($account in @('A', 'C')) {
+            $key = Get-StageSetting "CRETAS_STAGE_LLM_ALIYUN_${account}_API_KEY"
+            if ($key) { $pythonEnvironment["LLM_ALIYUN_${account}_API_KEY"] = $key }
+        }
+    }
+    $manifest.llmConfigured = $pythonEnvironment.ContainsKey('LLM_ALIYUN_A_API_KEY') -or $pythonEnvironment.ContainsKey('LLM_ALIYUN_C_API_KEY')
+    Start-StageProcess python $pythonExe @('-m', 'uvicorn', 'main:app', '--host', '127.0.0.1',
+        '--port', '18083', '--workers', '1') (Join-Path $StageRoot 'backend/python') $run $state $pythonEnvironment
+    Wait-StageComponent python $commit $state 120
+    $manifest.health.python = $true
+    Start-StageProcess web $nodeExe @((Join-Path $PSScriptRoot 'web.mjs'), (Join-Path $web 'dist'), $commit) $web $run $state
+    Wait-StageComponent web $commit $state 25
+    $manifest.health.web = $true
+    $result = 0
+} catch {
+    Write-Host $_.Exception.Message
+    if ($manifest) { $manifest.error = $_.Exception.Message }
+    if ($mutating) {
+        if ($state -and $state.processes.postgres -and !$manifest.smartbiMaxVersion) {
+            try { $manifest.smartbiMaxVersion = Invoke-StageSql smartbi_stage_db @('-tAc', 'SELECT max(version) FROM smartbi_migrations') }
+            catch { Write-Host 'No SmartBI tracker readback available' }
+        }
+        try { Stop-StageProcesses } catch { Write-Host "Stage cleanup failed: $($_.Exception.Message)" }
+    }
+} finally {
+    if ($manifest) {
+        $manifest.status = $result
+        $manifest.durationSeconds = [math]::Round($timer.Elapsed.TotalSeconds, 1)
+        Write-StageJson (Join-Path $run 'manifest.json') $manifest
+    }
+    if ($acquired) { $lock.ReleaseMutex() }
+    $lock.Dispose()
+}
+exit $result
