@@ -76,7 +76,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * <b>外面那道说了算，里面那道成了到不了的代码</b>，而两者的读数一模一样。
  * 这里同时存在三道可能抢先返回 403/400 的拦截器:</p>
  * <pre>
- *   PermissionInterceptor   403 code="FORBIDDEN" + **meta.requiredPermissions** + actionHint(含「模块权限」)
+ *   PermissionInterceptor   403 code="FORBIDDEN" + **meta.requiredPermissions** + actionHint(写出所需模块名)
  *   RequireRoleInterceptor  403 code="FORBIDDEN" —— ⚠️ code 一模一样, 但**没有 meta**
  *   ModuleEnabledInterceptor 400 code=400 "模块 X 未启用"
  * </pre>
@@ -291,8 +291,10 @@ class CustomerControllerRemainingReadPathsPermissionTest {
                 .andExpect(jsonPath("$.meta.requiredPermissions[2].action").value("read_write"))
                 .andExpect(jsonPath("$.meta.requiredPermissions[3].module").value("finance"))
                 .andExpect(jsonPath("$.meta.requiredPermissions[3].action").value("read"))
-                .andExpect(jsonPath("$.actionHint").value(
-                        org.hamcrest.Matchers.containsString("模块权限")));
+                // 提示语由 PermissionInterceptor 按本组要求写出模块名 (#2290 起不再含「Canvas → 模块权限」字样)
+                .andExpect(jsonPath("$.actionHint").value(org.hamcrest.Matchers.allOf(
+                        org.hamcrest.Matchers.containsString("销售管理"),
+                        org.hamcrest.Matchers.containsString("财务管理"))));
 
         // 「403」还不够 —— 必须证明 service 一次都没被叫到 (⛔ 不许算出名单再扔掉)。
         verifyNoInteractions(customerService);
