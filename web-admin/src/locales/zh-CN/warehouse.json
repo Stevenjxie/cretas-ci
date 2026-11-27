@@ -1,4 +1,10 @@
 {
+  "warehouse.blacklakeMaterial.heading": "黑湖领料单价趋势",
+  "warehouse.blacklakeMaterial.basis": "{month} 按领料金额排序，金额按物料及单位分别汇总。",
+  "warehouse.blacklakeMaterial.amount": "领料金额",
+  "warehouse.blacklakeMaterial.trend": "领料单价记录",
+  "warehouse.blacklakeMaterial.warning": "单价异常，请在黑湖核对",
+  "warehouse.blacklakeMaterial.error": "黑湖数据读取失败，请重试",
   "warehouse.material_types_list.enum_raw_material": "原料",
   "warehouse.material_types_list.enum_packaging": "包材",
   "warehouse.material_types_list.enum_dry": "干货",

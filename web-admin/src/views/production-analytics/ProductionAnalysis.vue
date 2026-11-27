@@ -21,6 +21,8 @@ import { i18n } from '@/i18n';
 import { processPieByUnit } from './processPieByUnit';
 import BlacklakeProductionAnalysis from './BlacklakeProductionAnalysis.vue';
 
+const props = withDefaults(defineProps<{ forceExternalSource?: boolean }>(), { forceExternalSource: false });
+
 // ==================== 状态 ====================
 
 // KPI row comes from Java (MoM comparison not available in gold)
@@ -82,7 +84,7 @@ async function loadData() {
     await initializeDateScope(factory, current);
     if (!current()) return;
     const query = getQueryDates();
-    const source = await external.load(query, configuredSource.value);
+    const source = await external.load(query, configuredSource.value || props.forceExternalSource);
     if (!current() || source === 'obsolete') return;
     if (source === 'external') {
       externalDateRange.value = `${query.startDate}/${query.endDate}`;
@@ -92,7 +94,7 @@ async function loadData() {
       processChart?.dispose();
       return;
     }
-    if (configuredSource.value) return;
+    if (configuredSource.value || props.forceExternalSource) return;
     await Promise.all([loadKpi(query, current), gold.reload(query)]);
     if (current()) renderCharts();
   } finally {

@@ -35,6 +35,7 @@ export function getOrCreateScopedChatSessionId(
  * 连接 Python SmartBI 服务获取真实分析结果
  */
 import { ref, computed, onMounted, onUnmounted, onBeforeUnmount, nextTick, watch } from 'vue';
+import { displayWeimeiMaterialAnswer, displayWeimeiMaterialData } from '@/utils/weimeiMaterialDisplay';
 import { useChartResize } from '@/composables/useChartResize';
 import { useRoute } from 'vue-router';
 import { useAuthStore } from '@/store/modules/auth';
@@ -2634,7 +2635,7 @@ function renderChartFromConfig(messageId: string, chartConfig: ChartConfig, conc
         if (lastWidth === width && lastLocale === locale.value) return;
         lastWidth = width;
         lastLocale = locale.value;
-        const resolvedOption = processEChartsOptions(chartConfig.option as Record<string, unknown>);
+        const resolvedOption = processEChartsOptions(displayWeimeiMaterialData(chartConfig.option, factoryId.value) as Record<string, unknown>);
         normalizeChartLayout(resolvedOption, width, timeSeries, conclusion);
         chart.setOption(resolvedOption as echarts.EChartsOption);
       };
@@ -3116,10 +3117,10 @@ function handleKeydown(event: KeyboardEvent) {
                 />
                 <!-- 非餐饮租户加载中: 状态文字已在骨架屏下面那一行, 不再把同一句话当正文渲染第二遍 -->
                 <template v-else-if="message.role === 'assistant' && message.loading && !false"></template>
-                <div v-else-if="message.role === 'assistant' && message.streaming" class="message-text streaming-text">{{ customerSafeAnswer(message.content) }}</div>
+                <div v-else-if="message.role === 'assistant' && message.streaming" class="message-text streaming-text">{{ displayWeimeiMaterialAnswer(customerSafeAnswer(message.content), factoryId) }}</div>
                 <AnswerBlocksView
                   v-else-if="message.role === 'assistant' && message.blocks"
-                  :blocks="message.blocks"
+                  :blocks="displayWeimeiMaterialData(message.blocks, factoryId)"
                   :chart-views="message.blocks.items.map((block, index) => block.type === 'table'
                     && message.blockCharts?.[index] ? tableChartView(block, message.blockCharts[index]) : undefined)"
                   :busy="isTyping"
@@ -3145,7 +3146,7 @@ function handleKeydown(event: KeyboardEvent) {
                     </div>
                   </template>
                 </AnswerBlocksView>
-                <div v-else-if="message.role === 'assistant'" class="message-text markdown-body ai-answer-markdown" v-html="renderAiMarkdown(customerSafeAnswer(message.content))"></div>
+                <div v-else-if="message.role === 'assistant'" class="message-text markdown-body ai-answer-markdown" v-html="renderAiMarkdown(displayWeimeiMaterialAnswer(customerSafeAnswer(message.content), factoryId))"></div>
                 <div v-else class="message-text">{{ message.content }}</div>
                 <!-- 「全部数据」问答的来源元数据 -->
                 <div
@@ -3278,7 +3279,7 @@ function handleKeydown(event: KeyboardEvent) {
 
                 <!-- 表格展示: 一列都不隐藏 (V3 只换表头文字); ≤ 8 列自适应列宽不横滚 (G1) -->
                 <div v-if="message.table" class="message-table" data-testid="aiq-table">
-                  <el-table :data="message.table.data" stripe border size="small" max-height="400" :scrollbar-tabindex="0">
+                  <el-table :data="displayWeimeiMaterialData(message.table.data, factoryId)" stripe border size="small" max-height="400" :scrollbar-tabindex="0">
                     <el-table-column
                       v-for="col in message.table.columns"
                       :key="col"

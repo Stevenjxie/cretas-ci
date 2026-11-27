@@ -86,13 +86,19 @@ function syncQuery(name: string | number) {
         <PAProduction />
       </CompatTabPane>
       <CompatTabPane :label="t('production.analysis_tabs.bom-achievement')" name="bom-achievement" lazy>
-        <BomAchievement />
+        <CompatAlert v-if="hasExternalSource" :title="t('common.blacklakeFixed.gap.bom')" type="warning" :closable="false" show-icon />
+        <BomAchievement v-else-if="showAnalyticsTabs || externalSource === 'native'" />
       </CompatTabPane>
       <CompatTabPane :label="t('production.analysis_tabs.process-io')" name="process-io" lazy>
-        <ProcessIOComparison />
+        <template v-if="hasExternalSource">
+          <CompatAlert :title="t('common.blacklakeFixed.gap.process')" type="warning" :closable="false" show-icon />
+          <PAProduction force-external-source />
+        </template>
+        <ProcessIOComparison v-else-if="showAnalyticsTabs || externalSource === 'native'" />
       </CompatTabPane>
       <CompatTabPane :label="t('production.analysis_tabs.labor-efficiency')" name="labor-efficiency" lazy>
-        <LaborEfficiency />
+        <CompatAlert v-if="hasExternalSource" :title="t('common.blacklakeFixed.gap.labor')" type="warning" :closable="false" show-icon />
+        <LaborEfficiency v-else-if="showAnalyticsTabs || externalSource === 'native'" />
       </CompatTabPane>
       <CompatTabPane v-if="showAnalyticsTabs" :label="t('production.analysis_index.label_1115782be9ce')" name="yield-cost" lazy>
         <PAYieldCost />

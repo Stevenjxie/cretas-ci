@@ -769,13 +769,15 @@ async def test_configured_overview_returns_latest_day_and_week_without_native_pr
     tenant = "FACTORY-EXTERNAL-FIXTURE"
     monkeypatch.setattr(external_production, "business_today", lambda: date(2026, 11, 24))
     await bronze.execute("INSERT INTO factory_external_integrations VALUES ($1, 'blacklake', 'ACTIVE')", tenant)
-    await _snapshot(bronze, tenant, COLLECTED, [
+    previous_id = await _snapshot(bronze, tenant, COLLECTED - timedelta(days=1), [])
+    current_id = await _snapshot(bronze, tenant, COLLECTED, [
         _line("KG", "20", "0", day="2026-11-22"),
         _line("KG", "9.5", "0", day="2026-11-23"),
         _line("KG", "1.5", "0", day="2026-11-24"),
         _line("盒", "2", "0", day="2026-11-24"),
         _line("KG", "500", "0", day="2026-11-24", process="出料"),
     ])
+    await bronze.execute("UPDATE external_source_snapshots SET payload_sha256 = 'same' WHERE id = ANY($1::bigint[])", [previous_id, current_id])
     assert await sync_external_production(source, target) == 1
     async with _tenant(target, tenant) as conn:
         await conn.execute("""INSERT INTO fact_production_report (factory_id, source_pk, report_date)
@@ -785,11 +787,18 @@ async def test_configured_overview_returns_latest_day_and_week_without_native_pr
         response = await client.get(f"{ROUTE}/overview", headers=_headers(tenant))
         assert response.status_code == 200, response.text
         overview = response.json()["data"]
+        assert overview["repeatedSnapshot"] is True
+        await bronze.execute("UPDATE external_source_snapshots SET payload_sha256 = 'different' WHERE id = $1", previous_id)
+        assert (await client.get(f"{ROUTE}/overview", headers=_headers(tenant))).json()["data"]["repeatedSnapshot"] is False
         assert overview["sourceLabel"] == "黑湖"
         assert overview["snapshotCollectedAt"] == COLLECTED.isoformat()
         assert overview["latestReportDate"] == "2026-11-24"
         assert overview["earliestActivityDate"] == "2026-11-22"
         assert overview["latestActivityDate"] == "2026-11-24"
+        assert overview["dailyReportCounts"] == [
+            {"date": "2026-11-22", "count": 1}, {"date": "2026-11-23", "count": 1},
+            {"date": "2026-11-24", "count": 3},
+        ]
         assert overview["latestOutput"] == [{"unit": "KG", "quantity": 1.5}, {"unit": "盒", "quantity": 2}]
         assert overview["weekOutput"] == [{"unit": "KG", "quantity": 11.0}, {"unit": "盒", "quantity": 2}]
         assert (overview["weekStart"], overview["weekEnd"]) == ("2026-11-23", "2026-11-24")
@@ -892,14 +901,14 @@ async def test_configured_ask_uses_exact_natural_week_and_keeps_missing_week_emp
         for query, expected in [
             ("上周工单数多少", "共 2 单"),
             ("上周生产总成本", "150.00 元"),
-            ("上周成品入库单位成本", "13.2257 元/KG"),
+            ("上周成品入库单位成本", "9.0909 元/KG"),
         ]:
             response = await client.post(ASK_ROUTE, headers=cost_auth, json={**question, "question": query})
             result = response.json()["data"]
             assert result["sourceLabel"] == "黑湖" and expected in result["answer"]
             assert "900" not in result["answer"]
             if "单位成本" in query:
-                assert "排除负材料或负总成本、缺少正单价或有效产出量的工单" in result["answer"]
+                assert "含 1 张黑湖冲销工单（负材料成本）" in result["answer"]
         denied = await client.post(ASK_ROUTE, headers=_headers(tenant), json={**question, "question": "上周生产总成本"})
         assert "权限" in denied.json()["data"]["answer"] and "150" not in denied.text
         clarify = (await client.post(ASK_ROUTE, headers=_headers(tenant),

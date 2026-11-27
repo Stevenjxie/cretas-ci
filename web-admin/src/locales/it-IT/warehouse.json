@@ -1,4 +1,10 @@
 {
+  "warehouse.blacklakeMaterial.heading": "Andamento prezzi materiali Blacklake",
+  "warehouse.blacklakeMaterial.basis": "{month} ordinato per importo, raggruppato per materiale e unità.",
+  "warehouse.blacklakeMaterial.amount": "Importo prelievi",
+  "warehouse.blacklakeMaterial.trend": "Prezzi dei prelievi",
+  "warehouse.blacklakeMaterial.warning": "Prezzo anomalo, verifica in Blacklake",
+  "warehouse.blacklakeMaterial.error": "Impossibile caricare i dati Blacklake. Riprova.",
   "warehouse.material_types_list.enum_raw_material": "Materia prima",
   "warehouse.material_types_list.enum_packaging": "Imballaggio",
   "warehouse.material_types_list.enum_dry": "Prodotti secchi",

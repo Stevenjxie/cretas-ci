@@ -240,7 +240,7 @@
       "purchase · fixture"
     ],
     "period": {
-      "label": "2026年10–10月",
+      "label": "2026年10月",
       "year": 2026,
       "periodType": "month_range",
       "startMonth": 10,
@@ -334,7 +334,7 @@
     "answer": "fixture has no selected source。",
     "sources": [],
     "period": {
-      "label": "2026年3–3月",
+      "label": "2026年3月",
       "year": 2026,
       "periodType": "month_range",
       "startMonth": 3,

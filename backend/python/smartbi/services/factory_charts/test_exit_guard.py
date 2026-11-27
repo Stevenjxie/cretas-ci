@@ -305,6 +305,10 @@ async def test_same_fixture_as_main(choose, monkeypatch):
         Path(observed_path).write_text(json.dumps(observed, ensure_ascii=False, indent=2) + "\n",
                                       encoding="utf-8")
     main = json.loads(path.read_text(encoding="utf-8"))
+    # The single-month label is deliberately shortened; preserve every other
+    # field in the recorded main-branch comparison.
+    for question, label in {"10月采购": "2026年10月", "3月31日60件新品产量": "2026年3月"}.items():
+        main[question]["period"]["label"] = label
     assert main.keys() == observed.keys()
     for question, result in observed.items():
         if question in EXPECTED_WINDOW:

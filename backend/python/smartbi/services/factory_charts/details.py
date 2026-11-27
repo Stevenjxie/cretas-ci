@@ -197,7 +197,7 @@ def canonical_period_label(request: Any) -> str:
     start = _request_value(request, "start_month", _request_value(request, "startMonth", 1))
     end = _request_value(request, "end_month", _request_value(request, "endMonth", 12))
     start, end = int(start), int(end)
-    return f"{int(year)}年{start}–{end}月"
+    return f"{int(year)}年{start}月" if start == end else f"{int(year)}年{start}–{end}月"
 
 
 def _period_label(request: Any) -> str:

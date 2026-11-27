@@ -540,6 +540,8 @@ def _numbers(lines):
 async def test_configured_production_relative_period(blacklake_app, monkeypatch, locale, question,
                                                      period_start, period_end, opening):
     app, rows, read, _ = blacklake_app
+    monkeypatch.setattr('smartbi.services.factory_charts.blacklake_gaps.coverage_notice',
+                        AsyncMock(return_value=' 数据缺口：无法核实黑湖报工覆盖情况。' if locale == 'zh-CN' else ''))
     monkeypatch.setattr(ExternalProduction, "stale", property(lambda _: True))
     rows.extend(_report(f"2026-11-{day}", "A", "甲", "成品入库", "KG", good, 7)
                 for day, good in [(15, 1000), (16, 10), (24, 100), (25, 2000)])
@@ -571,7 +573,7 @@ async def test_configured_production_relative_period(blacklake_app, monkeypatch,
     assert data["answer"].startswith(opening)
     assert data["recommendations"] == data["selectedIds"] == []
     if question == "上周产量多少？":
-        assert data["answer"] == opening + " 来源：黑湖 · 数据未更新 · 采集于 2026-11-20 08:00 北京时间。"
+        assert data["answer"] == opening + " 来源：黑湖 · 数据未更新 · 采集于 2026-11-20 08:00 北京时间。 数据缺口：无法核实黑湖报工覆盖情况。"
         assert period["periodType"] == "all"  # Existing Chinese week response retains its metadata.
     else:
         assert period["periodType"] == "month_range"

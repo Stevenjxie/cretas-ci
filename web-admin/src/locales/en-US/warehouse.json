@@ -1,4 +1,10 @@
 {
+  "warehouse.blacklakeMaterial.heading": "Blacklake material issue price trends",
+  "warehouse.blacklakeMaterial.basis": "{month} ranked by issue amount, grouped by material and unit.",
+  "warehouse.blacklakeMaterial.amount": "Issue amount",
+  "warehouse.blacklakeMaterial.trend": "Issue price records",
+  "warehouse.blacklakeMaterial.warning": "Unusual unit price; check Blacklake",
+  "warehouse.blacklakeMaterial.error": "Unable to load Blacklake data. Try again.",
   "warehouse.material_types_list.enum_raw_material": "Raw material",
   "warehouse.material_types_list.enum_packaging": "Packaging",
   "warehouse.material_types_list.enum_dry": "Dry goods",
