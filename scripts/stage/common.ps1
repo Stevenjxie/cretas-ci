@@ -116,7 +116,7 @@ function Start-StageProcess($Name, $Executable, [string[]]$Arguments, $Working, 
     }) -join ' '
     $childEnvironment = @{}
     foreach ($key in [Environment]::GetEnvironmentVariables('Process').Keys) {
-        if ($key -match '^(SPRING_|VITE_|PG|POSTGRES_|FOOD_KB_|DB_|JWT_|CRETAS_|JAVA_TOOL_OPTIONS$|JDK_JAVA_OPTIONS$|_JAVA_OPTIONS$|PYTHON|UVICORN_|SMARTBI_|REDIS|LLM_|DASHSCOPE_|OPENAI_|ANTHROPIC_|AWS_|OSS_|ALIYUN_|HTTP_PROXY$|HTTPS_PROXY$|ALL_PROXY$)') {
+        if ($key -match '^(SPRING_|VITE_|PG|POSTGRES_|FOOD_KB_|DB_|JWT_|CRETAS_|INTERNAL_API_SECRET$|JAVA_TOOL_OPTIONS$|JDK_JAVA_OPTIONS$|_JAVA_OPTIONS$|PYTHON|UVICORN_|SMARTBI_|REDIS|LLM_|DASHSCOPE_|OPENAI_|ANTHROPIC_|AI_DECISION_|AI_RERANK_|AWS_|OSS_|ALIYUN_|HTTP_PROXY$|HTTPS_PROXY$|ALL_PROXY$)') {
             $childEnvironment[$key] = $null
         }
     }

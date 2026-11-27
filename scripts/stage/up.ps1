@@ -87,6 +87,7 @@ try {
     $appPassword = Get-StageSecret 'pg-cretas'
     $smartPassword = Get-StageSecret 'pg-smartbi'
     $jwtSecret = Get-StageSecret 'jwt'
+    $internalSecret = Get-StageSecret 'python-internal'
     Start-StageDatabase
     Reset-StageDatabase
     $baselineVersion = Initialize-StageJavaSchema
@@ -115,7 +116,8 @@ try {
 
     $javaEnvironment = @{
         SPRING_DATASOURCE_PASSWORD = $appPassword; SMARTBI_POSTGRES_PASSWORD = $smartPassword
-        JWT_SECRET = $jwtSecret; CRETAS_JWT_SECRET = $jwtSecret; PYTHON_AI_BASE_URL = 'http://127.0.0.1:18083'
+        JWT_SECRET = $jwtSecret; CRETAS_JWT_SECRET = $jwtSecret
+        INTERNAL_API_SECRET = $internalSecret
     }
     $javaArguments = @('-Xmx2g', '-jar', $build.jar, '--spring.profiles.active=pg', '--server.address=127.0.0.1',
         '--server.port=11010', '--management.server.port=11010',
@@ -124,6 +126,8 @@ try {
         "--spring.flyway.baseline-version=$baselineVersion", '--spring.jpa.hibernate.ddl-auto=none',
         '--smartbi.postgres.enabled=true', "--smartbi.postgres.url=jdbc:postgresql://127.0.0.1:$StagePgPort/smartbi_stage_db",
         '--smartbi.postgres.username=smartbi_user', '--python-smartbi.url=http://127.0.0.1:18083',
+        '--cretas.python.base-url=http://127.0.0.1:18083',
+        '--ai.use-python-matcher=true', '--ai.python-matcher-factories=F006',
         '--python-classifier.url=http://127.0.0.1:18083', '--python-error-analysis.url=http://127.0.0.1:18083',
         '--spring.data.redis.host=127.0.0.1', '--spring.data.redis.port=6379', '--spring.data.redis.database=15')
     Start-StageProcess java $javaExe $javaArguments $javaPath $run $state $javaEnvironment
@@ -135,25 +139,40 @@ try {
     $manifest.seedRows = Initialize-StageSeed
 
     $pythonEnvironment = @{
-        JWT_SECRET = $jwtSecret; POSTGRES_ENABLED = 'true'; POSTGRES_HOST = '127.0.0.1'
+        JWT_SECRET = $jwtSecret; INTERNAL_API_SECRET = $internalSecret
+        POSTGRES_ENABLED = 'true'; POSTGRES_HOST = '127.0.0.1'
         POSTGRES_PORT = $StagePgPort; POSTGRES_DB = 'smartbi_stage_db'; POSTGRES_USER = 'smartbi_user'
         POSTGRES_PASSWORD = $smartPassword; POSTGRES_POOL_SIZE = 4; POSTGRES_MAX_OVERFLOW = 2
         FOOD_KB_POSTGRES_HOST = '127.0.0.1'; FOOD_KB_POSTGRES_PORT = $StagePgPort; FOOD_KB_POSTGRES_DB = 'cretas_stage_db'
         FOOD_KB_POSTGRES_USER = 'cretas_user'; FOOD_KB_POSTGRES_PASSWORD = $appPassword
         JAVA_API_BASE_URL = 'http://127.0.0.1:11010'; BACKEND_BASE_URL = 'http://127.0.0.1:11010'
+        AI_DECISION_LAYER_BUSINESS_TYPES = 'FACTORY'
         SMARTBI_ANALYSIS_REDIS_URL = 'redis://127.0.0.1:6379/15'; PYTHONUNBUFFERED = '1'; PYTHONUTF8 = '1'
     }
-    $modelConfig = Get-StageSetting CRETAS_STAGE_LLM_APPROVED_DATE
-    $router = [IO.File]::ReadAllText((Join-Path $StageRoot 'backend/python/common/llm_router.py'))
-    $denyListed = $router -match '(?m)^_PAID_MODEL_PREFIX_DENYLIST[^\r\n]*"qwen3\.8-flash"' -and
-        $router -match '_model_is_paid|_PAID_MODEL_PREFIX_DENYLIST\)'
-    if ($modelConfig -eq (Get-Date -Format 'yyyy-MM-dd') -and $denyListed) {
-        foreach ($account in @('A', 'C')) {
-            $key = Get-StageSetting "CRETAS_STAGE_LLM_ALIYUN_${account}_API_KEY"
-            if ($key) { $pythonEnvironment["LLM_ALIYUN_${account}_API_KEY"] = $key }
+    $ask = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'ask-models.json') | ConvertFrom-Json
+    $localSettings = @{}
+    $missing = @(
+        foreach ($name in $ask.environment) {
+            $value = Get-StageSetting $name
+            if ([string]::IsNullOrWhiteSpace($value)) { $name } else { $localSettings[$name] = $value.Trim() }
         }
+    )
+    $approved = (Get-StageSetting CRETAS_STAGE_LLM_APPROVED_DATE) -eq (Get-Date -Format 'yyyy-MM-dd')
+    $decisionUrl = $null
+    $safeEndpoint = [uri]::TryCreate([string]$localSettings['LLM_ALIYUN_C_DECISION_URL'], [UriKind]::Absolute, [ref]$decisionUrl) -and
+        $decisionUrl.Scheme -eq 'https' -and $decisionUrl.Host -eq 'dashscope.aliyuncs.com' -and
+        $decisionUrl.IsDefaultPort -and !$decisionUrl.UserInfo -and !$decisionUrl.Query -and !$decisionUrl.Fragment
+    if (!$missing.Count -and $approved -and $safeEndpoint) {
+        foreach ($name in $ask.environment) { $pythonEnvironment[$name] = $localSettings[$name] }
     }
-    $manifest.llmConfigured = $pythonEnvironment.ContainsKey('LLM_ALIYUN_A_API_KEY') -or $pythonEnvironment.ContainsKey('LLM_ALIYUN_C_API_KEY')
+    $manifest.llmConfigured = $pythonEnvironment.ContainsKey('LLM_ALIYUN_C_API_KEY')
+    $manifest.askModels = @(@($ask.fast) + @($ask.quality) + $ask.decision | Select-Object -Unique)
+    $manifest.askMissingEnvironment = $missing
+    $manifest.askConfigurationIssue = if ($missing.Count) { 'missing_local_environment' }
+        elseif (!$approved) { 'model_quota_approval_missing' }
+        elseif (!$safeEndpoint) { 'invalid_c_decision_endpoint' }
+    $pythonEnvironment.STAGE_ASK_OBSERVATIONS = Join-Path $run 'ask-models.jsonl'
+    [IO.File]::WriteAllText($pythonEnvironment.STAGE_ASK_OBSERVATIONS, '', $StageUtf8)
     Start-StageProcess python $pythonExe @((Join-Path $PSScriptRoot 'run-python.py')) (Join-Path $StageRoot 'backend/python') $run $state $pythonEnvironment
     Wait-StageComponent python $commit $state 120
     $manifest.health.python = $true

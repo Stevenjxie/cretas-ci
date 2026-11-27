@@ -33,9 +33,20 @@ try {
         if (!(Get-StageProcess $state.processes.$name)) { throw "Stage-owned $name process is absent" }
     }
     $python = Invoke-RestMethod -Uri $StageHealth.python -TimeoutSec 4 -MaximumRedirection 0
-    $llm = $manifest.llmConfigured -and $python.llmProvidersReady -eq $true
+    $report.askConfiguration = [ordered]@{
+        ready = [bool]($manifest.llmConfigured -and $python.llmProvidersReady -eq $true)
+        configuredModels = @($manifest.askModels | Where-Object { $_ })
+        missingEnvironment = @($manifest.askMissingEnvironment | Where-Object { $_ })
+        issue = $manifest.askConfigurationIssue
+        observations = Join-Path $run 'ask-models.jsonl'
+    }
+    if (!$report.askConfiguration.ready -and !$report.askConfiguration.issue) {
+        $report.askConfiguration.issue = 'model_router_not_ready'
+    }
+    $askConfigPath = Join-Path $shots 'ask-config.json'
+    Write-StageJson $askConfigPath $report.askConfiguration
     $env:STAGE_SMOKE_PASSWORD = Get-StageSecret 'f006'
-    & node.exe (Join-Path $PSScriptRoot 'smoke.mjs') $StageRoot $shots "$llm" *> (Join-Path $shots 'runner.log')
+    & node.exe (Join-Path $PSScriptRoot 'smoke.mjs') $StageRoot $shots $askConfigPath *> (Join-Path $shots 'runner.log')
     $nodeExit = $LASTEXITCODE
     $detailPath = Join-Path $shots 'result.json'
     if (!(Test-Path -LiteralPath $detailPath)) { throw "Headed runner produced no result (exit $nodeExit). See $shots" }

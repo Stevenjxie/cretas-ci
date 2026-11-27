@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
-import { writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
-const [root, shots, llm] = process.argv.slice(2);
+const [root, shots, askConfigPath] = process.argv.slice(2);
+const ask = JSON.parse(await readFile(askConfigPath, 'utf8'));
 const origin = 'http://127.0.0.1:13010';
 const factory = '/api/mobile/F006';
 const password = process.env.STAGE_SMOKE_PASSWORD;
@@ -230,19 +231,35 @@ try {
   });
   const questions = ['本月销售额是多少？', '最近七天每天的产量是多少？', '当前库存金额最高的三种原料是什么？'];
   for (const [index, question] of questions.entries()) {
-    await check(`smartbi-${index + 1}`, async () => {
-      if (llm !== 'True') throw new Unmeasured('An approved ready LLM provider is required');
+    const id = `smartbi-${index + 1}`;
+    if (!ask.ready) {
+      cases.push({ id, status: 2, error: ask.issue, durationMs: null,
+        detail: { question, models: [], answerMs: null, missingEnvironment: ask.missingEnvironment } });
+      continue;
+    }
+    await check(id, async () => {
       const query = authenticated();
       await query.goto(origin + '/smart-bi/query');
       const input = query.getByTestId('aiq-input-area').locator('textarea');
       await input.fill(question);
+      const identity = `stage-ask-${randomUUID()}`;
+      const questionHash = createHash('sha256').update(question).digest('hex');
+      const offset = (await readFile(ask.observations)).length;
+      await query.setExtraHTTPHeaders({ 'X-Correlation-ID': identity });
+      const started = performance.now();
       await input.press('Enter');
       const answer = query.getByTestId('aiq-assistant-body').last();
       await answer.locator('.ai-answer-markdown').waitFor({ state: 'visible', timeout: 90000 });
       const text = (await answer.innerText()).trim();
+      const answerMs = Math.round(performance.now() - started);
+      const rows = (await readFile(ask.observations)).subarray(offset).toString('utf8').trim();
+      const models = [...new Set(rows.split('\n').filter(Boolean).map(row => JSON.parse(row))
+        .filter(row => row.identity === identity || row.identity === questionHash)
+        .map(row => row.model))];
       await screenshot(query, `smartbi-${index + 1}`);
       assert(/\d/.test(text) && !/超时|连接失败|暂不可用|请重试|无法回答|没有数据/.test(text), 'No measured numeric answer');
-      return { question, answer: text };
+      if (!models.length) throw new Unmeasured('No Python router model recorded for this question');
+      return { question, answer: text, models, answerMs };
     });
   }
   let productionBatchId;

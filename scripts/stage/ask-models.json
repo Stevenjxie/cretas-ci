@@ -1,0 +1,18 @@
+{
+  "fast": [
+    "deepseek-v4.1-flash-1017",
+    "deepseek-v4.1-flash",
+    "qwen4-max"
+  ],
+  "quality": [
+    "qwen4-max",
+    "kimi-k3.1-pro",
+    "deepseek-v4.1-flash-1017"
+  ],
+  "decision": "decision-model-preview",
+  "environment": [
+    "LLM_ALIYUN_A_API_KEY",
+    "LLM_ALIYUN_C_API_KEY",
+    "LLM_ALIYUN_C_DECISION_URL"
+  ]
+}

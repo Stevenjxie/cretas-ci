@@ -22,7 +22,7 @@ if ($Register) {
     try {
         try { $acquired = $lock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $acquired = $true }
         if (!$acquired) { throw 'Stage is busy' }
-        Get-ChildItem -LiteralPath $PSScriptRoot -File | Where-Object Extension -in @('.ps1', '.mjs', '.py', '.sql', '.vbs') |
+        Get-ChildItem -LiteralPath $PSScriptRoot -File | Where-Object Extension -in @('.ps1', '.mjs', '.py', '.sql', '.vbs', '.json') |
             Copy-Item -Destination $runner
         $hostExe = (Get-Process -Id $PID).Path
         $launcher = Join-Path $runner 'follow-main.vbs'
