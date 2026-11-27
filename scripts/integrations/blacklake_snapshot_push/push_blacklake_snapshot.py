@@ -27,6 +27,7 @@ import logging
 import os
 import sqlite3
 import sys
+import time
 import urllib.error
 import urllib.request
 from collections import Counter, OrderedDict
@@ -45,6 +46,7 @@ ALLOWED_FIELDS = ("reportDate", "productCode", "productName", "processName", "un
 MAX_ROWS = 5000
 # 与 Java ExternalIntegrationService.MAX_PUSH_BODY_BYTES 一致（低于 nginx 默认 1m），先在本机自查
 MAX_BODY_BYTES = 1_000_000
+NETWORK_RETRY_DELAYS = (1, 2)
 
 
 # ------------------------------------------------------------------ DPAPI（当前用户范围）
@@ -414,11 +416,25 @@ def main(argv: list[str] | None = None) -> int:
     if not token:
         print(json.dumps({"status": "unmeasured", "reason": "没有推送凭证（先 set-token）"}, ensure_ascii=False))
         return 2
-    try:
-        code, resp = post(args.endpoint, token, body)
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
-        print(json.dumps({"status": "failed", "reason": "网络失败: " + type(e).__name__}, ensure_ascii=False))
-        return 1
+    # The receiver deduplicates identical content at the same collection time.
+    # Keep the same snapshot even if a timeout happened after it was accepted.
+    max_attempts = len(NETWORK_RETRY_DELAYS) + 1
+    for attempt in range(max_attempts):
+        try:
+            code, resp = post(args.endpoint, token, body)
+            break
+        except (urllib.error.URLError, OSError) as error:
+            reason = type(error).__name__
+            if attempt == max_attempts - 1:
+                logger.error("BLACKLAKE_SNAPSHOT_PUSH_FAILED collectedAt=%s attempts=%d error=%s",
+                             body["collectedAt"], max_attempts, reason)
+                print(json.dumps({"status": "failed", "reason": "网络失败: " + reason,
+                                  "attempts": max_attempts}, ensure_ascii=False))
+                return 1
+            delay = NETWORK_RETRY_DELAYS[attempt]
+            logger.warning("Blacklake snapshot push attempt %d/%d failed (%s); retrying in %ds",
+                           attempt + 1, max_attempts, reason, delay)
+            time.sleep(delay)
     ok = code == 200 and resp.get("success") is True
     print(json.dumps({"status": "pushed" if ok else "rejected", "http": code, "collectedAt": body["collectedAt"],
                       "rows": rows, "datasetRows": counts, "message": resp.get("message"),

@@ -8,6 +8,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+import urllib.error
 from contextlib import redirect_stdout
 from decimal import Decimal
 from pathlib import Path
@@ -33,6 +34,59 @@ PAYLOAD = {
         ],
     }
 }
+
+
+class PushRetryTest(unittest.TestCase):
+    def run_push(self, outcomes):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / "config.json"
+            db = Path(directory) / "monitor.sqlite3"
+            db.touch()
+            config.write_text(json.dumps({"db": str(db), "source_factory_id": "F006"}), encoding="utf-8")
+            cycle = {"id": "QA-retry", "finished": "2026-11-15T00:01:00+00:00"}
+            output = io.StringIO()
+            with (
+                patch.object(p, "latest_success_cycle", return_value=(cycle, PAYLOAD)),
+                patch.object(p, "load_token", return_value="cxs_test_only"),
+                patch.object(p.urllib.request, "urlopen", side_effect=outcomes) as send,
+                patch("time.sleep") as sleep,
+                patch.object(p.logger, "error") as alert,
+                redirect_stdout(output),
+            ):
+                status = p.main(["push", "--config", str(config), "--endpoint", "http://localhost"])
+            return status, json.loads(output.getvalue()), send, sleep, alert
+
+    def test_network_error_recovers_with_identical_snapshot(self):
+        reply = unittest.mock.MagicMock()
+        reply.__enter__.return_value.status = 200
+        reply.__enter__.return_value.read.return_value = b'{"success":true}'
+        status, result, send, sleep, alert = self.run_push([
+            urllib.error.URLError("temporary"), TimeoutError(), reply,
+        ])
+        self.assertEqual((status, result["status"]), (0, "pushed"))
+        self.assertEqual([call.args for call in sleep.call_args_list], [(1,), (2,)])
+        self.assertEqual(send.call_count, 3)
+        self.assertEqual(len({call.args[0].data for call in send.call_args_list}), 1)
+        alert.assert_not_called()
+
+    def test_exhausted_network_retries_alert_and_return_failure(self):
+        status, result, send, sleep, alert = self.run_push([
+            urllib.error.URLError("private details"),
+            urllib.error.URLError("private details"),
+            urllib.error.URLError("private details"),
+        ])
+        self.assertEqual((status, result["status"]), (1, "failed"))
+        self.assertEqual(send.call_count, 3)
+        self.assertEqual(sleep.call_count, 2)
+        alert.assert_called_once()
+        self.assertNotIn("private details", str(alert.call_args))
+
+    def test_http_rejection_is_not_retried(self):
+        error = urllib.error.HTTPError("http://localhost", 403, "Forbidden", {}, io.BytesIO(b"{}"))
+        status, result, send, sleep, _ = self.run_push([error])
+        self.assertEqual((status, result["status"], result["http"]), (1, "rejected", 403))
+        send.assert_called_once()
+        sleep.assert_not_called()
 
 
 class ProjectionTest(unittest.TestCase):
