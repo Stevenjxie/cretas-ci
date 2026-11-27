@@ -29,9 +29,11 @@ class FinishedGoodsSampleNetFormulaContractTest {
             "\\b([a-z])\\.producedQuantity\\s*-\\s*\\1\\.shippedQuantity\\s*-\\s*\\1\\.sampleConsumedQuantity");
     private static final Pattern HAND_WRITTEN = Pattern.compile(
             "getProducedQuantity\\(\\)[^;{}]{0,160}?subtract\\([^;{}]{0,160}?getShippedQuantity\\(\\)");
-    private static final Pattern PYTHON = Pattern.compile("fgb\\.produced_quantity\\s*-\\s*COALESCE\\(fgb\\.shipped_quantity, 0\\)");
-    private static final Pattern PYTHON_NET = Pattern.compile(
-            "fgb\\.produced_quantity\\s*-\\s*COALESCE\\(fgb\\.shipped_quantity, 0\\)\\s*-\\s*fgb\\.sample_consumed_quantity");
+    // #2275 起 Python 不再 COALESCE 发货量 (空值作为缺口披露), 两种写法都认
+    private static final String PYTHON_GROSS =
+            "fgb\\.produced_quantity\\s*-\\s*(?:COALESCE\\(fgb\\.shipped_quantity, 0\\)|fgb\\.shipped_quantity)";
+    private static final Pattern PYTHON = Pattern.compile(PYTHON_GROSS);
+    private static final Pattern PYTHON_NET = Pattern.compile(PYTHON_GROSS + "\\s*-\\s*fgb\\.sample_consumed_quantity");
 
     @Test
     void everyJpqlFormulaSubtractsTheSampleNet() throws IOException {
@@ -70,7 +72,10 @@ class FinishedGoodsSampleNetFormulaContractTest {
     @Test
     void pythonReadsTheSampleNetToo() throws IOException {
         String text = read(Path.of("../../python/smartbi/services/factory_charts/trusted_business_sources.py"));
-        assertThat(count(PYTHON, text)).isEqualTo(2).isEqualTo(count(PYTHON_NET, text));
+        // 性质: 每一处「产量 - 发货」都同时扣抽样。#2275 删掉了只做 > 0 过滤的那一处, 现为 1 处
+        assertThat(count(PYTHON, text)).isEqualTo(1).isEqualTo(count(PYTHON_NET, text));
+        assertThat(count(PYTHON_NET, "fgb.produced_quantity - fgb.shipped_quantity - fgb.reserved_quantity"))
+                .as("阴性对照: 不扣抽样的公式不能算进 NET").isZero();
     }
 
     private static List<Path> sources(Path root, String suffix) throws IOException {
