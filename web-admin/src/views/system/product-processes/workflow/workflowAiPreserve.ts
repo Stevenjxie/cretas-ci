@@ -137,6 +137,12 @@ export function preserveExistingWorkflowValues(
       });
       preserved += 1;
     }
+    if (oldData.skuId && oldData.skuId === newData.skuId) {
+      // The compiler refreshes SKU metadata from the catalog; an unchanged
+      // binding keeps the specification stored in the reviewed workflow.
+      if (owns(oldData, 'specification')) newData.specification = oldData.specification;
+      else delete newData.specification;
+    }
     fill(oldData, newData);
   }
   // 再补工序: 端口逐个对上号后补字段, 然后补端口组 / 其余字段
@@ -145,6 +151,11 @@ export function preserveExistingWorkflowValues(
     if (!target || old.kind !== 'PROCESS') continue;
     const oldData = old.data as Json;
     const newData = target.data as Json;
+    // These switches are not part of the AI spec; branch creation assigns defaults.
+    for (const key of ['allowFinishedGoodsSource', 'allowMultipleUpstreamSources']) {
+      if (owns(oldData, key)) newData[key] = oldData[key];
+      else delete newData[key];
+    }
     const oldPorts = Array.isArray(oldData.ports) ? oldData.ports as Json[] : [];
     const newPorts = Array.isArray(newData.ports) ? newData.ports as Json[] : [];
     const usedNew = new Set<Json>();

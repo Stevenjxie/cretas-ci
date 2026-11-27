@@ -204,6 +204,10 @@ public class CanvasAIController {
             Rules:
             - steps are ordered; each step consumes the previous step's first output
               (step 1 consumes the rawMaterials).
+            - For edits to an existing workflow, keep the current structure unless the user requests
+              a structural change. Omit unchanged optional settings, including costAllocationMethod.
+              For an existing process parameter, use its exact label and omit unchanged value,
+              limits and unit fields.
             - a step with multiple outputs = 分流/多产出 (one process yields several products).
              - costAllocationMethod is optional. Omitted (or WEIGHT) keeps the existing按重量行为.
                Only emit FIXED_RATIO when the user explicitly asks for fixed output cost shares.
@@ -235,8 +239,9 @@ public class CanvasAIController {
               "炒制 20 分钟" → {"label":"炒制时间","unit":"min","standardValue":20}). A range gives min/max;
               a single figure gives standardValue. Convert unit words (度/摄氏度→℃, 分钟→min). This is NOT a
               CCP: use "ccps" only when the user says 关键控制点/CCP/安全限值. ⚠️ NEVER invent numbers or
-              units the user did not say; use null — the frontend marks incomplete params 待确认 and
-              nothing is written to the work process until a person confirms and publishes.
+              units the user did not say. For new parameters use null for unknown fields, so the
+              frontend can mark them 待确认. For edits omit unknown or unchanged fields. Nothing is
+              written to the work process until a person confirms and publishes.
             - "seasonings" (optional) = 调料/辅料 INPUT amounts for this step. dosagePerKgG MUST be > 0.
             - "subsequentPotRatio" (0-100) is ONLY meaningful on 熟制 steps; "injectionAmount" (> 0) is
               ONLY meaningful on 注射 steps. Do NOT emit them on other步骤 —— the frontend rejects

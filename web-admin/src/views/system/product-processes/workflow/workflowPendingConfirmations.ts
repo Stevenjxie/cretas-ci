@@ -10,6 +10,7 @@
  *    让人**提前看见**并补齐；两边的文案判据改一边必须改另一边（回归测试两边各有）。
  */
 import type { ProductProcessWorkflowNode } from './types';
+import { i18n } from '@/i18n';
 
 export const CCP_HAZARD_TYPES = ['BIOLOGICAL', 'CHEMICAL', 'PHYSICAL'] as const;
 export type CcpHazardType = (typeof CCP_HAZARD_TYPES)[number];
@@ -202,15 +203,16 @@ export function processParamContradiction(param: WorkflowProcessParam): string |
   return null;
 }
 
-/** 规格 → 节点 data 的 processParams。没说的字段保持 null（⛔ 不补默认、不猜），非法值按「没说」处理并记入 rejections。 */
+/** 新参数的未知字段为 null。已有参数只接收规格给出的值。 */
 export function buildProcessParamsFromSpec(
   processName: string,
   specParams: unknown,
   nextId: () => string,
   rejections: string[],
+  existing: WorkflowProcessParam[] = [],
 ): WorkflowProcessParam[] {
   if (!Array.isArray(specParams)) return [];
-  const params: WorkflowProcessParam[] = [];
+  const params = [...existing];
   const seen = new Set<string>();
   for (const raw of specParams) {
     if (!isRecord(raw)) continue;
@@ -221,30 +223,45 @@ export function buildProcessParamsFromSpec(
       continue;
     }
     seen.add(label);
+    const matching = existing.filter(param => typeof param.label === 'string' && param.label.trim() === label);
+    if (matching.length > 1) {
+      rejections.push(i18n.global.t('production.workflow_ai.duplicate_parameter', { process: processName, label }));
+      continue;
+    }
+    const previous = matching[0];
+    const shouldSet = (key: 'unit' | 'standardValue' | 'min' | 'max') =>
+      !previous || raw[key] != null;
     const num = (value: unknown, what: string): number | null => {
       if (value == null) return null;
       if (finite(value)) return value;
       rejections.push(`工序「${processName}」工艺参数「${label}」的${what}不是数字，已留作待确认`);
       return null;
     };
-    const unit = typeof raw.unit === 'string' && raw.unit.trim() ? raw.unit.trim() : null;
+    const rawUnit = raw.unit;
+    const unit = typeof rawUnit === 'string' && rawUnit.trim() ? rawUnit.trim() : null;
     const param: WorkflowProcessParam = {
-      id: nextId(),
+      ...previous,
+      id: previous?.id ?? nextId(),
       label,
-      unit: unit && unit.length <= 20 ? unit : null,
-      standardValue: num(raw.standardValue, '标准值'),
-      min: num(raw.min, '下限'),
-      max: num(raw.max, '上限'),
+      ...(shouldSet('unit') ? { unit: unit && unit.length <= 20 ? unit : null } : {}),
+      ...(shouldSet('standardValue') ? { standardValue: num(raw.standardValue, '标准值') } : {}),
+      ...(shouldSet('min') ? { min: num(raw.min, '下限') } : {}),
+      ...(shouldSet('max') ? { max: num(raw.max, '上限') } : {}),
     };
     if (unit && unit.length > 20) rejections.push(`工序「${processName}」工艺参数「${label}」的单位过长，已留作待确认`);
     const contradiction = processParamContradiction(param);
     if (contradiction) {
+      if (previous) {
+        rejections.push(i18n.global.t('production.workflow_ai.inconsistent_parameter', { process: processName, label }));
+        continue;
+      }
       rejections.push(`工序「${processName}」工艺参数「${label}」${contradiction}，已清空数值留作待确认`);
       param.standardValue = null;
       param.min = null;
       param.max = null;
     }
-    params.push(param);
+    if (previous) params[params.indexOf(previous)] = param;
+    else params.push(param);
   }
   return params;
 }

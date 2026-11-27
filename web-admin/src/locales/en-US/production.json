@@ -232,6 +232,8 @@
   "production.workflow_completeness.unnamed_process": "Unnamed production step",
   "production.workflow_completeness.whole_graph": "Entire workflow",
   "production.workflow_ai.permission_required": "Workflow AI requires the Lead factory administrator or Permissions administrator role. Contact an administrator for help.",
+  "production.workflow_ai.duplicate_parameter": "Production step “{process}” has multiple parameters named “{label}”. Select the parameter to edit on the canvas.",
+  "production.workflow_ai.inconsistent_parameter": "Parameter “{label}” in production step “{process}” conflicts with its limits. The original value was kept.",
   "production.workflow_ai.check": "Check",
   "production.workflow_ai.propose": "Propose changes",
   "production.workflow_ai.placeholder": "Describe what to check or change",

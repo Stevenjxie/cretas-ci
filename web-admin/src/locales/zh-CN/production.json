@@ -234,6 +234,8 @@
   "production.workflow_completeness.confirm_issues": "发现 {count} 个遗漏。可先修改，也可继续。必填项仍需补齐。",
   "production.workflow_completeness.confirm_failed": "检查未完成。可返回重试，也可继续。",
   "production.workflow_ai.permission_required": "Workflow AI 需要工厂超级管理员或权限管理员权限。请联系管理员协助。",
+  "production.workflow_ai.duplicate_parameter": "工序「{process}」有多个同名参数「{label}」。请在画布上选择要修改的参数。",
+  "production.workflow_ai.inconsistent_parameter": "工序「{process}」的参数「{label}」与现有限值冲突，已保留原值。",
   "production.workflow_ai.check": "核查",
   "production.workflow_ai.propose": "让 AI 改",
   "production.workflow_ai.placeholder": "输入要核查的问题或想调整的内容",

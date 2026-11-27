@@ -526,6 +526,44 @@ describe('ProductProcessWorkflowEditor process branch integration', () => {
       expect(brine?.data).toMatchObject({ skuId: 'RM-BRINE', bound: true, baseUnit: 'kg' });
     });
 
+    it('previews only the temperature value and preserves the applied parameter identity', async () => {
+      const loaded = luWorkflow();
+      const process = loaded.data.nodes.find(node => node.kind === 'PROCESS')!;
+      Object.assign(process.data, {
+        processParams: [
+          { id: 'temperature-original', label: 'Temperature', unit: '℃', standardValue: 79, min: 70, max: 90 },
+          { id: 'duration-original', label: 'Duration', unit: 'min', standardValue: 12 },
+        ],
+      });
+      apiMocks.getProductProcessWorkflow.mockResolvedValue(loaded);
+      const reply = partialSpecReply();
+      Object.assign(reply.data.diffs[0].params.spec.steps[0], {
+        costAllocationMethod: 'WEIGHT',
+        processParams: [{ label: 'Temperature', standardValue: 82, min: null, max: null }],
+      });
+      apiMocks.post.mockResolvedValue(reply);
+      const wrapper = await mountEditorWrapper(false, true);
+      const vm = wrapper.vm as unknown as EditorVm;
+      const panel = wrapper.getComponent(WorkProcessAIChatPanel);
+      await panel.get('textarea').setValue('只改 Temperature 标准值为 82');
+      await panel.get('[data-testid="workflow-ai-propose"]').trigger('click');
+      await flushPromises();
+
+      const rows = panel.findAll('[data-testid="workflow-change-row"]').map(row => row.text());
+      expect(rows).toEqual([expect.stringContaining('79 → 82')]);
+      const after = vm.currentDefinition().nodes.find(node => node.kind === 'PROCESS')!;
+      expect(after.data.processParams).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: 'temperature-original', standardValue: 79 }),
+      ]));
+      await panel.get('[data-testid="workflow-spec-apply"]').trigger('click');
+      await flushPromises();
+      const applied = vm.currentDefinition().nodes.find(node => node.kind === 'PROCESS')!;
+      expect(applied.data.processParams).toEqual([
+        { id: 'temperature-original', label: 'Temperature', unit: '℃', standardValue: 82, min: 70, max: 90 },
+        { id: 'duration-original', label: 'Duration', unit: 'min', standardValue: 12 },
+      ]);
+    });
+
     it.each(['click', 'enter'])('核查（%s）接收改动措辞，仍只回结论且零写', async action => {
       const wrapper = await mountEditorWrapper(false, true);
       const vm = wrapper.vm as unknown as EditorVm;

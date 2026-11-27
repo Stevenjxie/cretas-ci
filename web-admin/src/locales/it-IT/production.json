@@ -234,6 +234,8 @@
   "production.workflow_completeness.confirm_issues": "Problemi rilevati: {count}. Correggili o prosegui. Compila tutti i campi obbligatori.",
   "production.workflow_completeness.confirm_failed": "Controllo incompleto. Torna indietro per riprovare o prosegui.",
   "production.workflow_ai.permission_required": "Per usare l’AI del flusso di lavoro serve il ruolo di amministratore principale dello stabilimento o di amministratore delle autorizzazioni. Contatta un amministratore per assistenza.",
+  "production.workflow_ai.duplicate_parameter": "La fase di produzione «{process}» ha più parametri chiamati «{label}». Seleziona il parametro da modificare nell’area di lavoro.",
+  "production.workflow_ai.inconsistent_parameter": "Il parametro «{label}» della fase di produzione «{process}» è in conflitto con i suoi limiti. Il valore originale è stato mantenuto.",
   "production.workflow_ai.check": "Verifica",
   "production.workflow_ai.propose": "Proponi modifiche",
   "production.workflow_ai.placeholder": "Descrivi cosa verificare o modificare",

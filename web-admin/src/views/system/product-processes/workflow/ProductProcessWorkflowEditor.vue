@@ -1209,7 +1209,7 @@ import WorkflowReworkConfigDrawer from './WorkflowReworkConfigDrawer.vue';
 import WorkflowTimeLimitConfigDrawer from './WorkflowTimeLimitConfigDrawer.vue';
 import type { TimeLimitPortRow } from './workflowTimeLimit';
 import type { WorkflowPortTimeLimit } from '@/api/processTimeLimit';
-import { buildCcpPointsFromSpec, buildProcessParamsFromSpec, listPendingItems } from './workflowPendingConfirmations';
+import { buildCcpPointsFromSpec, buildProcessParamsFromSpec, listPendingItems, processParamsOf } from './workflowPendingConfirmations';
 import {
   FUSED_MATERIAL_OWNER_WIDTH,
   FUSED_PROCESS_OWNER_WIDTH,
@@ -7778,6 +7778,12 @@ async function compileWorkflowSpec(
     nodes.push(rawNode);
     let prevMaterial = serializeFlowNode(rawNode);
     steps.forEach((step, i) => {
+      const currentProcesses = canvasBeforeCompile.nodes.filter(node => node.kind === 'PROCESS'
+        && (node.data as ProcessNodeData).workProcessId === resolved[i].id);
+      const existingProcess = currentProcesses.length === 1
+        && resolved.filter(process => process.id === resolved[i].id).length === 1
+        ? currentProcesses[0].data as ProcessNodeData
+        : undefined;
       const branch = createProcessBranch({
         source: prevMaterial,
         workProcess: resolved[i],
@@ -7958,7 +7964,8 @@ async function compileWorkflowSpec(
         outputPortNames,
         (Array.isArray(step.outputs) ? step.outputs : []) as Array<{ name?: unknown; fixedCostShare?: unknown }>,
       );
-      if (allocation.method) {
+      if (allocation.method && !(allocation.method === 'WEIGHT' && existingProcess
+        && existingProcess.costAllocationMethod == null)) {
         processData.costAllocationMethod = allocation.method;
       }
       if (allocation.method === 'FIXED_RATIO' && Object.keys(allocation.shares).length) {
@@ -7981,7 +7988,8 @@ async function compileWorkflowSpec(
         String(processData.processName), step.ccps, () => `ccp:${nextCompileGraphId()}`, specNotices);
       if (ccpPoints.length) (processData as Record<string, unknown>).ccpPoints = ccpPoints;
       const processParams = buildProcessParamsFromSpec(
-        String(processData.processName), step.processParams, () => `param:${nextCompileGraphId()}`, specNotices);
+        String(processData.processName), step.processParams, () => `param:${nextCompileGraphId()}`,
+        specNotices, processParamsOf(existingProcess));
       if (processParams.length) (processData as Record<string, unknown>).processParams = processParams;
       if (pendingMarks.length) (processData as Record<string, unknown>).pendingConfirmations = pendingMarks;
       processDatas[i] = processData;
