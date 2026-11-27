@@ -97,6 +97,7 @@
       },
       "fields": {
         "username": "Nome utente per l’accesso",
+        "password": "Password iniziale",
         "fullName": "Nome e cognome",
         "phone": "Numero di cellulare",
         "email": "Indirizzo email",
@@ -115,6 +116,9 @@
       "validation": {
         "usernameRequired": "Inserire il nome utente",
         "usernameMinLength": "Il nome utente deve avere almeno 3 caratteri",
+        "passwordRequired": "Imposta una password iniziale",
+        "passwordShared": "Imposta una password iniziale diversa",
+        "passwordOuterWhitespace": "La password non può iniziare o finire con spazi",
         "nameRequired": "Inserire nome e cognome",
         "phoneRequired": "Inserire il numero di cellulare",
         "phoneInvalid": "Inserire un numero di cellulare di 11 cifre",

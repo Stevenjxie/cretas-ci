@@ -90,6 +90,7 @@ class UserAccountManagementTest {
     @DisplayName("创建员工时在职开关为 true 会写入激活状态")
     void createHonorsExplicitActiveStatus() {
         CreateUserRequest r = request("new_worker");
+        r.setPassword("Example!Pass9");
         r.setIsActive(true);
         when(userRepository.countByUsernameIncludingDeleted("new_worker")).thenReturn(0L);
 
@@ -103,6 +104,7 @@ class UserAccountManagementTest {
     @DisplayName("阴性对照：创建时没送在职状态仍默认未激活")
     void createWithoutActiveStatusRemainsInactive() {
         CreateUserRequest r = request("pending_worker");
+        r.setPassword("Example!Pass9");
         when(userRepository.countByUsernameIncludingDeleted("pending_worker")).thenReturn(0L);
 
         service.createUser("F006", r);

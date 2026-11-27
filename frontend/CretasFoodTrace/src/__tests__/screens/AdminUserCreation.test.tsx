@@ -120,8 +120,20 @@ it.each([
   fireEvent.changeText(screen.getByPlaceholderText(t('staff.add.fields.fullName')), 'HR User');
   fireEvent.changeText(screen.getByPlaceholderText(t('staff.add.fields.phone')), '13800000000');
   fireEvent.press(screen.getByText(t('staff.add.submit')));
+  expect(screen.getByText(t('staff.add.validation.passwordRequired'))).toBeTruthy();
+  expect(mock.history.post).toHaveLength(0);
 
-  const payload = await expectCreateRequest(defaultUsersUrl, { username: 'hr_user' });
+  const passwordInput = screen.getByPlaceholderText(t('staff.add.fields.password'));
+  expect(passwordInput.props.secureTextEntry).toBe(true);
+  fireEvent.changeText(passwordInput, ` ${password}`);
+  fireEvent.press(screen.getByText(t('staff.add.submit')));
+  expect(screen.getByText(t('staff.add.validation.passwordOuterWhitespace'))).toBeTruthy();
+  expect(mock.history.post).toHaveLength(0);
+
+  fireEvent.changeText(passwordInput, password);
+  fireEvent.press(screen.getByText(t('staff.add.submit')));
+
+  const payload = await expectCreateRequest(defaultUsersUrl, { username: 'hr_user', password });
   expect(payload).not.toHaveProperty('isActive');
   await waitFor(() => expect(Alert.alert).toHaveBeenCalledWith(t('messages.success'), message, expect.any(Array)));
 });

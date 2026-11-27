@@ -8,6 +8,7 @@ import { Plus } from '@element-plus/icons-vue';
 import type { FormInstance } from 'element-plus';
 import type { TableRow } from '@/types/api';
 import { enumLabel } from '@/utils/enumDisplay';
+import { i18n } from '@/i18n';
 import DepartmentSwitcherRow, { type DeptOption } from '@/components/layout/DepartmentSwitcherRow.vue';
 
 const authStore = useAuthStore();
@@ -150,11 +151,13 @@ const dialogVisible = ref(false);
 const dialogMode = ref<'add' | 'edit' | 'view'>('add');
 const formRef = ref<FormInstance>();
 const submitting = ref(false);
+const passwordError = ref('');
 
 const defaultForm = {
   id: '',
   fullName: '',
   username: '',
+  password: '',
   phone: '',
   role: '',
   employeeCode: '',
@@ -282,6 +285,7 @@ const isViewMode = computed(() => dialogMode.value === 'view');
 
 function handleAdd() {
   dialogMode.value = 'add';
+  passwordError.value = '';
   Object.assign(formData, defaultForm);
   initialUsername.value = '';
   departmentChanged.value = false; managerChanged.value = false;
@@ -389,10 +393,21 @@ async function handleDelete(row: TableRow) {
 
 async function handleSubmit() {
   if (!formRef.value || managersLoading.value || managersError.value) return;
-  await formRef.value.validate();
+  if (dialogMode.value === 'add') {
+    const password = formData.password.trim();
+    if (!password) {
+      passwordError.value = i18n.global.t('validation.initialPassword.required');
+    } else if (password === '123456') {
+      passwordError.value = i18n.global.t('validation.initialPassword.shared');
+    } else if (password !== formData.password) {
+      passwordError.value = i18n.global.t('validation.initialPassword.outerWhitespace');
+    }
+    if (passwordError.value) return;
+  }
+  if (!await formRef.value.validate().catch(() => false)) return;
   submitting.value = true;
   try {
-    const payload: Record<string, any> = {
+    const payload: Record<string, string | number | boolean | null | undefined> = {
       fullName: formData.fullName,
       phone: formData.phone.trim() || undefined,
       roleCode: formData.role,
@@ -408,7 +423,7 @@ async function handleSubmit() {
       payload.username = formData.username;
     }
     if (dialogMode.value === 'add') {
-      payload.password = '123456';
+      payload.password = formData.password;
       payload.email = (formData.username || 'user') + '@cretas.com';
     }
     let res;
@@ -419,14 +434,15 @@ async function handleSubmit() {
     }
     if (res.success) {
       ElMessage.success(dialogMode.value === 'add' ? '添加成功' : '编辑成功');
+      formData.password = '';
       dialogVisible.value = false;
       loadData();
     } else {
       ElMessage.error(res.message || '操作失败');
     }
   } catch (error) {
-    // Interceptor already shows specific sticky toast; this is debug-only log.
-    console.error('提交失败:', error);
+    // The request interceptor shows the user-facing error. Axios errors can contain credentials.
+    console.error('Employee save failed', { name: error instanceof Error ? error.name : 'UnknownError' });
   } finally {
     submitting.value = false;
   }
@@ -559,6 +575,22 @@ function getRoleText(role: string) {
           <div v-if="dialogMode === 'edit' && canManageAccount" class="field-hint">
             改完之后本人要用<strong>新用户名</strong>登录；历史单据仍挂在他名下。
           </div>
+        </el-form-item>
+        <el-form-item
+          v-if="dialogMode === 'add'"
+          :label="i18n.global.t('validation.initialPassword.label')"
+          prop="password"
+          :error="passwordError"
+          required
+        >
+          <el-input
+            v-model="formData.password"
+            @input="passwordError = ''"
+            :placeholder="i18n.global.t('validation.initialPassword.required')"
+            type="password"
+            autocomplete="new-password"
+            :maxlength="128"
+          />
         </el-form-item>
         <el-form-item label="手机号" prop="phone">
           <el-input v-model="formData.phone" placeholder="请输入手机号" />

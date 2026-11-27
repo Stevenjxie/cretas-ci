@@ -1,4 +1,8 @@
 {
+  "validation.initialPassword.label": "初始密码",
+  "validation.initialPassword.required": "请设置初始密码",
+  "validation.initialPassword.shared": "请设置一个不同的初始密码",
+  "validation.initialPassword.outerWhitespace": "密码开头和结尾不能有空格",
   "validation.login.account": "请输入手机号或用户名",
   "validation.login.password": "请输入密码",
   "validation.login.passwordLength": "密码长度至少6位",

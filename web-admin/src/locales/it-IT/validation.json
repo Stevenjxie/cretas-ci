@@ -1,4 +1,8 @@
 {
+  "validation.initialPassword.label": "Password iniziale",
+  "validation.initialPassword.required": "Imposta una password iniziale",
+  "validation.initialPassword.shared": "Imposta una password iniziale diversa",
+  "validation.initialPassword.outerWhitespace": "La password non può iniziare o finire con spazi",
   "validation.login.account": "Inserisci il numero di telefono o il nome utente",
   "validation.login.password": "Inserisci la password",
   "validation.login.passwordLength": "Usa almeno 6 caratteri",

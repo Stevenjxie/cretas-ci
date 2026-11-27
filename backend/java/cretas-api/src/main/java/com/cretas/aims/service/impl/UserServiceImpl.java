@@ -1,6 +1,7 @@
 package com.cretas.aims.service.impl;
 
 import com.cretas.aims.i18n.SupportedLocale;
+import com.cretas.aims.i18n.ErrorMessages;
 import com.cretas.aims.annotation.Loggable;
 import com.cretas.aims.dto.common.PageRequest;
 import com.cretas.aims.dto.common.PageResponse;
@@ -74,23 +75,28 @@ public class UserServiceImpl implements UserService {
             throw new BusinessException(400, "用户名不能为空")
                     .withHint("请填写用户名").withHintTarget("username");
         }
+        String password = request.getPassword();
+        if (password == null || password.isBlank()) {
+            throw new BusinessException(400, ErrorMessages.text("user.initialPasswordRequired"))
+                    .withCode("INITIAL_PASSWORD_REQUIRED").withHintTarget("password");
+        }
+        if ("123456".equals(password.strip())) {
+            throw new BusinessException(400, ErrorMessages.text("user.initialPasswordShared"))
+                    .withCode("INITIAL_PASSWORD_SHARED").withHintTarget("password");
+        }
         // 检查用户名是否已存在（用户名全局唯一）
         if (userRepository.countByUsernameIncludingDeleted(request.getUsername()) > 0) {
             throw new BusinessException(409, "用户名已存在")
                     .withHint("请使用不同的用户名").withHintTarget("username");
         }
 
-        // 创建用户实体
-        if (request.getPassword() == null || request.getPassword().isBlank()) {
-            request.setPassword("123456"); // 默认密码
-        }
         if (request.getEmail() == null || request.getEmail().isBlank()) {
             request.setEmail(request.getUsername() + "@cretas.com"); // 默认邮箱
         }
         if (request.isReportsToProvided()) validateReportingManager(factoryId, null, request.getReportsTo());
         User user = userMapper.toEntity(request, factoryId);
         if (request.isReportsToProvided()) user.setReportsTo(request.getReportsTo());
-        user.setPasswordHash(passwordEncoder.encode(request.getPassword()));
+        user.setPasswordHash(passwordEncoder.encode(password));
 
         // 保存用户
         user = userRepository.save(user);

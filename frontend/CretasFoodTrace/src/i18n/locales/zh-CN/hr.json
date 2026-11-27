@@ -95,6 +95,7 @@
       },
       "fields": {
         "username": "登录用户名",
+        "password": "初始密码",
         "fullName": "姓名",
         "phone": "手机号",
         "email": "邮箱",
@@ -113,6 +114,9 @@
       "validation": {
         "usernameRequired": "请填写登录用户名",
         "usernameMinLength": "登录用户名至少 3 个字符",
+        "passwordRequired": "请设置初始密码",
+        "passwordShared": "请设置一个不同的初始密码",
+        "passwordOuterWhitespace": "密码开头和结尾不能有空格",
         "nameRequired": "请填写姓名",
         "phoneRequired": "请填写手机号",
         "phoneInvalid": "手机号格式不对，请填 11 位数字",

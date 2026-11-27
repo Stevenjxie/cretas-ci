@@ -95,6 +95,7 @@
       },
       "fields": {
         "username": "Username",
+        "password": "Initial password",
         "fullName": "Full name",
         "phone": "Phone",
         "email": "Email",
@@ -113,6 +114,9 @@
       "validation": {
         "usernameRequired": "Username is required",
         "usernameMinLength": "Username needs at least 3 characters",
+        "passwordRequired": "Set an initial password",
+        "passwordShared": "Set a different initial password",
+        "passwordOuterWhitespace": "The password cannot start or end with whitespace",
         "nameRequired": "Full name is required",
         "phoneRequired": "Phone number is required",
         "phoneInvalid": "Phone number must be 11 digits",

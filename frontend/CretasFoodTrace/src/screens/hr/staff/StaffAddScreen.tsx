@@ -61,6 +61,7 @@ export default function StaffAddScreen() {
 
   const [formData, setFormData] = useState<{
     username: string;
+    password: string;
     fullName: string;
     phone: string;
     email: string;
@@ -71,6 +72,7 @@ export default function StaffAddScreen() {
     position: string;
   }>({
     username: '',
+    password: '',
     fullName: '',
     phone: '',
     email: '',
@@ -111,6 +113,14 @@ export default function StaffAddScreen() {
       newErrors.username = t('staff.add.validation.usernameMinLength');
     }
 
+    if (!formData.password.trim()) {
+      newErrors.password = t('staff.add.validation.passwordRequired');
+    } else if (formData.password.trim() === '123456') {
+      newErrors.password = t('staff.add.validation.passwordShared');
+    } else if (formData.password !== formData.password.trim()) {
+      newErrors.password = t('staff.add.validation.passwordOuterWhitespace');
+    }
+
     if (!formData.fullName.trim()) {
       newErrors.fullName = t('staff.add.validation.nameRequired');
     }
@@ -142,7 +152,7 @@ export default function StaffAddScreen() {
         department: formData.departmentId || undefined, // API uses 'department' string field
         role: formData.roleCode,
         position: formData.position || undefined,
-        password: '123456', // 默认密码
+        password: formData.password,
       });
 
       // API 直接返回 UserDTO，创建成功即返回数据
@@ -188,6 +198,23 @@ export default function StaffAddScreen() {
               activeOutlineColor={HR_THEME.primary}
             />
             {errors.username && <Text style={styles.errorText}>{errors.username}</Text>}
+
+            <TextInput
+              label={t('staff.add.fields.password')}
+              value={formData.password}
+              onChangeText={(text) => setFormData({ ...formData, password: text })}
+              mode="outlined"
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoComplete="new-password"
+              maxLength={128}
+              style={styles.input}
+              error={!!errors.password}
+              outlineColor={HR_THEME.border}
+              activeOutlineColor={HR_THEME.primary}
+            />
+            {errors.password && <Text style={styles.errorText}>{errors.password}</Text>}
 
             <TextInput
               label={t('staff.add.fields.fullName')}
