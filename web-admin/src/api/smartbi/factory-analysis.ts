@@ -76,6 +76,8 @@ export interface FactoryAnalysisData {
 
 export type FactoryAnalysisResponse = ApiResponse<FactoryAnalysisData>;
 
+export const SANDBOX_ANALYSIS_UNAVAILABLE = 'DEMO_SANDBOX_ANALYSIS_UNAVAILABLE';
+
 /**
  * Sends only the fixed, tenant-bound contract. Factory/user/role authority is
  * established by the authenticated Java request and is deliberately absent
@@ -86,9 +88,10 @@ export async function postFactoryAnalysis(
   payload: FactoryAnalysisRequest,
   signal?: AbortSignal,
 ): Promise<FactoryAnalysisResponse> {
+  const config = { timeout: 120_000, signal, _handledErrorCodes: [SANDBOX_ANALYSIS_UNAVAILABLE] };
   return await request.post<FactoryAnalysisData>(
     `/${encodeURIComponent(factoryId)}/smart-bi/factory-analysis`,
     payload,
-    { timeout: 120_000, signal },
+    config,
   );
 }

@@ -13,6 +13,7 @@ import { markAnalysisUnhelpful } from '@/api/smartbi/analysis-feedback';
 import type { FactoryChartPeriodType, FactoryChartSource, FactoryRecommendation, FactoryJointUploads } from '@/api/smartbi/factory-charts';
 import {
   postFactoryAnalysis,
+  SANDBOX_ANALYSIS_UNAVAILABLE,
   type FactoryAnalysisCatalogItem,
   type FactoryAnalysisData,
   type FactoryAnalysisFact,
@@ -574,8 +575,8 @@ async function sendQuestion(
       notice.value = '上下文已过期，需要显式重新发送问题。';
     } else {
       assistantTurn.text = errorMessage(err, '工厂分析暂时不可用，请稍后重试。');
-      error.value = assistantTurn.text;
-      if (!(err instanceof ApiError && err.code === 'DEMO_SANDBOX_ANALYSIS_UNAVAILABLE')) {
+      if (!(err instanceof ApiError && err.code === SANDBOX_ANALYSIS_UNAVAILABLE)) {
+        error.value = assistantTurn.text;
         retryQuestion.value = text;
       }
     }

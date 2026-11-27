@@ -6,6 +6,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import ElementPlus from 'element-plus';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from '@/api/request';
+import { explicitLocale, setExplicitLocale } from '@/i18n/preferences';
 import { sandboxSession, type SandboxSession } from '@/demo/f006Sandbox';
 
 const h = vi.hoisted(() => ({
@@ -107,14 +108,20 @@ async function mountChat() {
 }
 
 describe('FactoryAnalysisChat mounted workflow', () => {
-  it('shows the sandbox 409 message verbatim and sends the question once', async () => {
+  it.each([
+    ['zh-CN', '演示沙盒未接入数据分析，请结束演示后再提问。'],
+    ['en-US', 'Data analysis is unavailable in the demo sandbox. End the demo and ask again.'],
+    ['it-IT', 'L’analisi dei dati non è disponibile nell’ambiente demo. Termina la demo e riprova.'],
+  ])('shows the %s sandbox 409 once in the conversation', async (locale, message) => {
+    const originalLocale = explicitLocale.value;
+    setExplicitLocale(locale);
     const originalAdapter = request.defaults.adapter;
     const originalSession = sandboxSession.value;
     const session: SandboxSession = {
       sessionId: '8ba01349-0595-4fa2-892a-18ce2f99986f', actor: 1309, status: 'READY',
     };
-    const message = '演示沙盒未接入数据分析，请结束演示后再提问。';
     const rejectAnalysis: AxiosAdapter = async config => {
+      expect(config.headers.get('Accept-Language')).toBe(locale);
       throw new AxiosError('Request failed with status code 409', 'ERR_BAD_REQUEST', config, {}, {
         config, headers: {}, status: 409, statusText: 'Conflict',
         data: {
@@ -135,11 +142,15 @@ describe('FactoryAnalysisChat mounted workflow', () => {
       await flushPromises();
       expect(page!.get('[data-testid="factory-analysis-answer"]').text()).toBe(message);
       expect(adapter).toHaveBeenCalledTimes(1);
+      expect(page!.findAll('.el-alert').map(alert => alert.text()).join(' ')).not.toContain(message);
+      expect(document.querySelector('.el-message')).toBeNull();
+      expect(page!.find('.el-skeleton').exists()).toBe(false);
       expect(adapter.mock.calls[0][0].url).toBe(
         `/api/mobile/F006/demo-sandbox/sessions/${session.sessionId}/proxy/api/mobile/F006/smart-bi/factory-analysis`,
       );
       expect(page!.findAll('button').some(button => button.text().includes('重新发送'))).toBe(false);
     } finally {
+      setExplicitLocale(originalLocale);
       request.defaults.adapter = originalAdapter;
       sandboxSession.value = originalSession;
     }
