@@ -105,9 +105,9 @@ interface Vm {
   handleSendMessage: () => Promise<void>;
 }
 
-async function mountPage(domain: 'FACTORY' | 'RESTAURANT' = 'FACTORY', query: Record<string, string> = {}) {
+async function mountPage(domain: 'FACTORY' | 'RESTAURANT' = 'FACTORY', query: Record<string, string> = {}, factory?: string) {
   h.authState.businessDomain = domain;
-  h.authState.factoryId = domain === 'RESTAURANT' ? 'RES_3101_009' : 'F001';
+  h.authState.factoryId = factory ?? (domain === 'RESTAURANT' ? 'RES_3101_009' : 'F001');
   h.routeMock.query = query;
   const wrapper = mount(AIQuery, { global: { stubs: globalStubs }, attachTo: document.body });
   await flushPromises();
@@ -440,6 +440,26 @@ describe('V3 / G1: 表头与表格列', () => {
     expect(headers(w9)).toHaveLength(9);
     expect(headers(w9).every((c) => c.attributes('data-min-width') === '100')).toBe(true);
   });
+});
+
+it('味美问数真实页面渲染结构化 FAR02，其他工厂保持原样', async () => {
+  for (const [factory, expected] of [['FOOD_0000_001', '面粉（FAR02）'], ['F006', 'FAR02']] as const) {
+    executeIntentMock.mockResolvedValue({ status: 'NOT_RECOGNIZED', intentRecognized: false, message: '' });
+    const w = await mountPage('FACTORY', {}, factory);
+    (w.vm as unknown as Vm).selectedUploadId = 1;
+    await flushPromises();
+    await send(w, '查物料');
+    const callbacks = chatAnalysisStreamMock.mock.lastCall?.[1];
+    expect(callbacks).toBeDefined();
+    callbacks?.onDone?.({ success: true, answer: '原料', blocks: {
+      schema: 1, conclusion: { text: '物料结果', emphasis: [] }, items: [{ type: 'table',
+        columns: [{ label: '物料', kind: 'text' }], rows: [['FAR02']], rowCount: 1,
+        previewRows: 1, initialView: 'table', tableCollapsed: false }],
+    } });
+    await flushPromises();
+    expect(w.get('[data-testid="answer-table-block"]').text()).toContain(expected);
+    w.unmount();
+  }
 });
 
 describe('N2: 悬停复制', () => {

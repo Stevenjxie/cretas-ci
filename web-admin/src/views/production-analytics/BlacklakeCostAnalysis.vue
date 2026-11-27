@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch, watchEffect } from 'vue';
+import { computed, inject, onBeforeUnmount, ref, watch, watchEffect } from 'vue';
+import { routeLocationKey } from 'vue-router';
 import type { ExternalCostData, ExternalCostMetrics, ExternalIssueQuantity, ExternalMaterialIssue, ExternalWorkOrderCost } from '@/api/smartbi/factoryGold';
 import echarts from '@/utils/echarts';
 import { useT } from '@/i18n-pilot/useT';
 import { fmtMoney, fmtPercent, fmtQty } from './costAnalysisFormat';
 import BlacklakeUnitCostChart from './BlacklakeUnitCostChart.vue';
+import BlacklakeCostOverview from './BlacklakeCostOverview.vue';
 import BlacklakeChartAnalysis from './BlacklakeChartAnalysis.vue';
 import CostLaborReview from './CostLaborReview.vue';
 import { blacklakeInsightChart, sortBlacklakeRows, type BlacklakeSort } from './blacklakeChartData';
@@ -16,7 +18,10 @@ const props = defineProps<{
   dateRange?: string;
   detailsOnly?: boolean;
   laborReviewDates?: [string, string];
+  view?: 'analysis' | 'summary';
 }>();
+const route = inject(routeLocationKey, null);
+const summaryView = computed(() => (props.view ?? (route?.path === '/production-analytics/cost-summary' ? 'summary' : 'analysis')) === 'summary');
 const dataVersion = computed(() => JSON.stringify([
   props.data.costCollectedAt, props.data.issueCollectedAt, props.dateRange,
 ]));
@@ -52,6 +57,22 @@ const snapshots = computed(() => {
   ].filter((item): item is { label: string; at: string } => item.at !== null);
 });
 const materialCreditDays = computed(() => props.data.daily.filter(row => row.hasMaterialCredit));
+const creditOrdersByDate = computed(() => {
+  const groups = new Map<string, string[]>();
+  for (const row of props.data.workOrders) {
+    if ((row.materialCost ?? 0) < 0) {
+      const codes = groups.get(row.costDate) ?? [];
+      codes.push(row.workOrderCode);
+      groups.set(row.costDate, codes);
+    }
+  }
+  return [...groups].sort(([a], [b]) => a.localeCompare(b));
+});
+const isBlacklakeTestOrder = (code: string | null) => code === 'GD202611040010';
+const isBlacklakeTestIssue = (row: ExternalMaterialIssue) => isBlacklakeTestOrder(row.workOrderCode)
+  || row.materialCode.replace(/\s/g, '') === 'YL2026110004';
+const testOrdersLast = <T extends { workOrderCode: string | null }>(rows: T[]) =>
+  [...rows].sort((a, b) => Number(isBlacklakeTestOrder(a.workOrderCode)) - Number(isBlacklakeTestOrder(b.workOrderCode)));
 const basis = '采用黑湖工单汇总，不含制费。缺价和待核行不计入领料金额。有产出的零单价工单按缺失处理，未计入平均单位成本。';
 const negativeOrders = computed(() => props.data.workOrders
   .filter(row => (row.materialCost ?? 0) < 0 || (row.totalCost ?? 0) < 0));
@@ -90,14 +111,14 @@ const products = computed(() => sortBlacklakeRows(props.data.products, productSo
   productName: row => row.productName || row.productCode,
   unitCosts: row => row.unitCosts.length ? row.unitCosts.flatMap(item => [item.unit, item.cost]) : null,
 }));
-const orders = computed(() => sortBlacklakeRows(props.data.workOrders, orderSort.value, {
+const orders = computed(() => testOrdersLast(sortBlacklakeRows(props.data.workOrders, orderSort.value, {
   ...costKeys,
   costDate: row => row.costDate,
   workOrderCode: row => row.workOrderCode,
   productName: row => row.productName || row.productCode,
   outputQty: row => row.outputQty === null ? null : [row.outputUnit ?? '未提供单位', row.outputQty],
   unitCost: row => row.unitCost === null ? null : [row.outputUnit ?? '未提供单位', row.unitCost],
-}).slice((orderPage.value - 1) * pageSize, orderPage.value * pageSize));
+})).slice((orderPage.value - 1) * pageSize, orderPage.value * pageSize));
 const orderCards = computed(() => orders.value.map(row => ({
   code: row.workOrderCode, name: row.productName || row.productCode,
   fields: [
@@ -111,7 +132,7 @@ const orderCards = computed(() => orders.value.map(row => ({
 })));
 const issueUnitKey = (row: ExternalMaterialIssue, value: number | null) =>
   value === null ? null : [row.unit ?? '未提供单位', value];
-const issues = computed(() => sortBlacklakeRows(props.data.materialIssues, issueSort.value, {
+const issues = computed(() => [...sortBlacklakeRows(props.data.materialIssues, issueSort.value, {
   issueDate: row => row.issueDate,
   workOrderCode: row => row.workOrderCode,
   materialName: row => row.materialName || row.materialCode,
@@ -119,7 +140,8 @@ const issues = computed(() => sortBlacklakeRows(props.data.materialIssues, issue
   effectiveUnitPrice: row => issueUnitKey(row, row.effectiveUnitPrice),
   issueCost: row => row.issueCost,
   priceSource: row => priceSources[row.priceSource],
-}).slice((issuePage.value - 1) * pageSize, issuePage.value * pageSize));
+})].sort((a, b) => Number(isBlacklakeTestIssue(a)) - Number(isBlacklakeTestIssue(b)))
+  .slice((issuePage.value - 1) * pageSize, issuePage.value * pageSize));
 
 function sortOrders(sort: BlacklakeSort) {
   orderSort.value = sort;
@@ -189,11 +211,12 @@ onBeforeUnmount(() => {
         :to="{ path: '/smart-bi/analysis', query: { tab: 'query', mode: 'factory', source: 'business' } }">自由问数出图</RouterLink>
       <el-tag v-if="data.stale" type="warning" effect="plain">数据未更新</el-tag>
     </div>
+    <BlacklakeCostOverview v-if="!data.permissionMessage" :factory-id="factoryId" :can-view-price="canViewPrice" :show-unit-costs="summaryView" />
     <el-alert v-if="data.permissionMessage || !canViewPrice"
       :title="data.permissionMessage || '当前身份没有成本查看权限'" type="warning" :closable="false" show-icon />
     <el-empty v-else-if="!data.summary" :description="data.costCollectedAt || data.issueCollectedAt
       ? '所选期间暂无黑湖工单成本和生产领料' : '尚未收到黑湖工单成本或生产领料快照'" />
-    <template v-else>
+    <template v-else-if="!summaryView">
       <div class="kpis">
         <el-card v-for="{ key, label, missingKey, missingLabel } in moneyFields" :key="key" shadow="never">
           <div class="metric-label">{{ label }}</div>
@@ -241,6 +264,9 @@ onBeforeUnmount(() => {
         <p v-if="materialCreditDays.length" class="basis">
           {{ materialCreditLabel }}：{{ materialCreditDays.map(row => row.costDate).join('、') }}。
           这些日期的工单含黑湖材料负账，趋势按原始金额汇总。
+        </p>
+        <p v-for="[date, codes] in creditOrdersByDate" :key="date" class="basis">
+          {{ t('common.blacklakeCost.creditOrders', { date, codes: codes.join('、') }) }}
         </p>
         <BlacklakeChartAnalysis :chart="trendInsight" :factory-id="factoryId" metric="每日工单总成本"
           :basis="`${basis} 含冲销或负成本工单的日期保留在图上，未纳入分析。`"
@@ -325,7 +351,7 @@ onBeforeUnmount(() => {
         <ul v-if="orderCards.length" class="mobile-cost-details" data-testid="blacklake-mobile-work-orders">
           <li v-for="order in orderCards" :key="order.code" class="cost-detail">
             <strong>{{ order.name }}</strong>
-            <div class="basis">{{ order.code }}</div>
+            <div class="basis">{{ order.code }} <el-tag v-if="isBlacklakeTestOrder(order.code)" type="warning">{{ t('common.blacklakeCost.testOrderTag') }}</el-tag></div>
             <dl>
               <div v-for="field in order.fields" :key="field.label">
                 <dt>{{ field.label }}</dt>
@@ -338,7 +364,9 @@ onBeforeUnmount(() => {
           :class="{ 'desktop-cost-details': orderCards.length }"
           :empty-text="t('common.blacklakeCost.detail.empty')" @sort-change="sortOrders">
           <el-table-column prop="costDate" label="日期" width="105" sortable="custom" />
-          <el-table-column prop="workOrderCode" label="工单号" min-width="132" sortable="custom" />
+          <el-table-column prop="workOrderCode" label="工单号" min-width="132" sortable="custom">
+            <template #default="{ row }">{{ row.workOrderCode }} <el-tag v-if="isBlacklakeTestOrder(row.workOrderCode)" type="warning">{{ t('common.blacklakeCost.testOrderTag') }}</el-tag></template>
+          </el-table-column>
           <el-table-column prop="productName" label="产品" min-width="154" sortable="custom">
             <template #default="{ row }">{{ row.productName || row.productCode }}<br><small>{{ row.productCode }}</small></template>
           </el-table-column>
@@ -369,7 +397,7 @@ onBeforeUnmount(() => {
           empty-text="所选期间及相关工单暂无生产领料" @sort-change="sortIssues">
           <el-table-column prop="issueDate" label="领料日" width="112" sortable="custom" />
           <el-table-column prop="workOrderCode" label="工单号" min-width="140" sortable="custom">
-            <template #default="{ row }">{{ row.workOrderCode || '未关联' }}</template>
+            <template #default="{ row }">{{ row.workOrderCode || '未关联' }} <el-tag v-if="isBlacklakeTestIssue(row)" type="warning">{{ t('common.blacklakeCost.testOrderTag') }}</el-tag></template>
           </el-table-column>
           <el-table-column prop="materialName" label="物料" min-width="195" sortable="custom">
             <template #default="{ row }">{{ row.materialName || row.materialCode }}<br><small>{{ row.materialCode }}</small></template>

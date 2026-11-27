@@ -7,6 +7,7 @@
  * 组件: Nuxt UI (UTable / UBadge / UAlert / UButton) + --cs-*。
  */
 import { computed, onMounted, ref } from 'vue';
+import { useT } from '@/i18n-pilot/useT';
 import type { CsTableColumn as TableColumn } from '@/types/csTable';
 import { badgeColor, type ElementTagType } from '@/utils/csBadge';
 import { useAuthStore } from '@/store/modules/auth';
@@ -25,6 +26,7 @@ import {
 } from '@/api/externalIntegrations';
 
 const authStore = useAuthStore();
+const { t } = useT();
 // 与路由守卫同一取法 (审查低3): 平台查看某工厂时用查看上下文里的工厂, 否则用登录工厂
 const platformFactoryContext = usePlatformFactoryContextStore();
 const factoryId = computed(() => platformFactoryContext.factoryId || authStore.factoryId || '');
@@ -70,6 +72,9 @@ const counts = computed(() => {
 });
 const visibleRows = computed(() => (comparison.value?.rows ?? [])
   .filter((r) => stateFilter.value === 'ALL' || r.state === stateFilter.value));
+// Comparison covers only its reported window; it cannot establish lifetime absence.
+const externalOnlyWindow = computed(() => !!comparison.value?.available && !comparison.value.cretasTruncated
+  && comparison.value.rows.length > 0 && comparison.value.rows.every(row => row.state === 'EXTERNAL_ONLY'));
 
 const columns = computed<TableColumn<ComparisonRow>[]>(() => [
   { accessorKey: 'reportDate', header: '报工日' },
@@ -147,7 +152,8 @@ onMounted(load);
       <div>
         <h2>外部软件对照</h2>
         <p>
-          Cretas 称重是主来源；{{ label }}数据是每天采集后推来的只读快照，只做对照，两边不互相覆盖，也不回写{{ label }}。
+          <template v-if="externalOnlyWindow">{{ t('common.externalSoftware.externalOnlyIntro', { label }) }}</template>
+          <template v-else>Cretas 称重是主来源；{{ label }}数据是每天采集后推来的只读快照，只做对照，两边不互相覆盖，也不回写{{ label }}。</template>
         </p>
       </div>
       <div class="head-actions">
@@ -214,7 +220,11 @@ onMounted(load);
         </template>
       </section>
 
-      <section v-if="comparison && comparison.available" class="cs-card" data-testid="comparison-card">
+      <details v-if="comparison && comparison.available && externalOnlyWindow" class="cs-card" data-testid="external-only-comparison">
+        <summary>{{ t('common.externalSoftware.noReportsInWindow') }} ({{ comparison.rows.length }})</summary>
+        <UTable :data="comparison.rows" :columns="columns" class="cs-table" />
+      </details>
+      <section v-else-if="comparison && comparison.available" class="cs-card" data-testid="comparison-card">
         <header class="cs-card-head">
           <span>报工对照（{{ comparison.from }} 至 {{ comparison.to }}，按报工日 × 产品 × 工序）</span>
           <span class="muted">外部数据时点：{{ comparison.asOf }}（北京时间）</span>

@@ -5,6 +5,8 @@ import { mount, flushPromises } from '@vue/test-utils';
 const getMock = vi.hoisted(() => vi.fn());
 const perm = vi.hoisted(() => ({ canViewPrice: true }));
 vi.mock('@/api/request', () => ({ get: getMock }));
+const externalMock = vi.hoisted(() => vi.fn(async () => ({ success: true, data: null, message: '' })));
+vi.mock('@/api/smartbi/factoryGold', () => ({ getExternalCost: externalMock }));
 vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => ({ factoryId: 'F006' }) }));
 vi.mock('@/store/modules/permission', () => ({ usePermissionStore: () => perm }));
 vi.mock('@/utils/echarts', () => ({ default: { init: () => ({ setOption: vi.fn(), resize: vi.fn(), dispose: vi.fn(), isDisposed: () => false }) } }));
@@ -48,5 +50,23 @@ describe('物料价格趋势 一图一分析', () => {
     expect(w.text()).not.toContain('¥');
     w.unmount();
     perm.canViewPrice = true;
+  });
+
+  it('黑湖数据读取失败：明确报错，同时仍显示本系统物料；没有经营分析权限（403）不报黑湖错', async () => {
+    getMock.mockImplementation(async (url: string) =>
+      url.includes('raw-material-types') ? { success: true, data: [{ id: 'm1', name: '面粉', unit: 'kg' }] } : { success: true, data: [] });
+    const opts = { global: { directives: { loading: () => undefined }, components: { ElTable, ElTableColumn, ElCard, ElTag, ElInput, ElButton, ElEmpty } } };
+    externalMock.mockResolvedValueOnce({ success: false, data: null, message: '黑湖成本数据读取失败，请重试' });
+    const failed = mount(View, opts);
+    await flushPromises();
+    expect(failed.html()).toContain('黑湖数据读取失败');
+    expect(failed.text()).toContain('面粉');
+    failed.unmount();
+    externalMock.mockRejectedValueOnce(Object.assign(new Error('Python service error: 403'), { status: 403 }));
+    const forbidden = mount(View, opts);
+    await flushPromises();
+    expect(forbidden.html()).not.toContain('黑湖数据读取失败');
+    expect(forbidden.text()).toContain('面粉');
+    forbidden.unmount();
   });
 });

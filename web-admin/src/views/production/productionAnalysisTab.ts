@@ -69,7 +69,7 @@ export function resolveProductionAnalysisTab(
 ): ProductionAnalysisTab {
   const t = query?.tab;
   if (!PRODUCTION_ANALYSIS_TABS.includes(t as ProductionAnalysisTab)) {
-    return DEFAULT_PRODUCTION_ANALYSIS_TAB;
+    return hasExternalSource && (t == null || t === '') ? 'data-analysis' : DEFAULT_PRODUCTION_ANALYSIS_TAB;
   }
   const tab = t as ProductionAnalysisTab;
   if (tab === 'data-analysis') {

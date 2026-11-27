@@ -19,7 +19,7 @@ from functools import partial
 from common.ai_output_language import DEFAULT_AI_LOCALE
 from smartbi.services import external_production as snapshots
 
-from . import blacklake_ask, blacklake_yield, configured_blacklake_ask
+from . import blacklake_ask, blacklake_gaps, blacklake_yield, configured_blacklake_ask
 
 METRICS = ("good", "defects", "defect_rate", "yield")
 SCOPES = ("finished", "process", "all_stages")
@@ -90,8 +90,9 @@ async def answer(http_request, factory_id: str, query: MetricQuery, locale: str 
             return MetricAnswer("no_data", blacklake_ask.no_data_answer(label, locale), scope)
         collected = blacklake_yield.collected_at(reading)
         text, answered = blacklake_yield.answer(reading, label, None, locale)
+        coverage = await blacklake_gaps.coverage_notice(factory_id, query.start, query.end, tr)
         return MetricAnswer("answered" if answered else "no_data",
-                            text + configured_blacklake_ask._provenance(collected, reading["stale"], tr), scope,
+                            text + configured_blacklake_ask._provenance(collected, reading["stale"], tr) + coverage, scope,
                             _iso(collected), bool(reading["stale"]))
 
     data = await snapshots.load_external_production(factory_id, query.start, query.end, configured_source=True)
@@ -111,6 +112,7 @@ async def answer(http_request, factory_id: str, query: MetricQuery, locale: str 
             "", _engine_scope(query.start, query.end), period, data, rows, None, locale,
             intent=intent, overall=query.metric == "defect_rate" and kind == "finished")
     provenance = configured_blacklake_ask._provenance(collected, stale, tr)
+    provenance += await blacklake_gaps.coverage_notice(factory_id, query.start, query.end, tr)
     if not text:
         return MetricAnswer("no_data", blacklake_ask.no_data_answer(label, locale) + provenance, scope,
                             _iso(collected), stale)

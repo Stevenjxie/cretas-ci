@@ -21,6 +21,9 @@ describe('productionAnalysisTab — 生产分析 hub tab 解析 (LIUSHANMEN IA �
   it('默认 tab = bom-achievement (对所有业态都可见)', () => {
     expect(DEFAULT_PRODUCTION_ANALYSIS_TAB).toBe('bom-achievement');
     expect(resolveProductionAnalysisTab({})).toBe('bom-achievement');
+    expect(resolveProductionAnalysisTab({}, 'FACTORY', true)).toBe('data-analysis');
+    expect(resolveProductionAnalysisTab({ tab: 'process-io' }, 'FACTORY', true)).toBe('process-io');
+    expect(resolveProductionAnalysisTab({ tab: 'invalid' }, 'FACTORY', true)).toBe('bom-achievement');
     expect(resolveProductionAnalysisTab(null)).toBe('bom-achievement');
     expect(resolveProductionAnalysisTab(undefined)).toBe('bom-achievement');
   });

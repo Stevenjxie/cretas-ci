@@ -28,7 +28,41 @@ const globalOptions = { global: { plugins: [ElementPlus] } };
 const row = { id: 7, reportType: 'daily', periodStart: '2026-11-17', periodEnd: '2026-11-17', createdAt: '2026-11-17T20:00:00', generationStatus: 'SUCCESS' };
 
 describe('AI 经营报告页', () => {
-  beforeEach(() => { vi.clearAllMocks(); route.params = {}; });
+  beforeEach(() => { vi.clearAllMocks(); route.params = {}; auth.factoryId = 'F006'; });
+
+  it('六膳门读取已有报告正文，空列表不触发生成', async () => {
+    auth.factoryId = 'LIUSHANMEN';
+    api.listAIReports.mockResolvedValue({ success: true, data: { reports: [row], total: 1 } });
+    api.getAIReport.mockResolvedValue({ success: true, data: { reportId: 7, success: true, analysis: '结论：产量 136 KG\n\n要点：数据偏少' } });
+    const wrapper = mount(ReportsView, globalOptions);
+    await flushPromises();
+    expect(wrapper.get('[data-testid="latest-archive"]').text()).toContain('产量 136');
+    expect(api.getAIReport).toHaveBeenCalledWith('LIUSHANMEN', 7);
+    expect(api.generateAIReport).not.toHaveBeenCalled();
+    wrapper.unmount();
+    api.listAIReports.mockResolvedValue({ success: true, data: { reports: [], total: 0 } });
+    const empty = mount(ReportsView, globalOptions);
+    await flushPromises();
+    expect(empty.get('[data-testid="latest-archive"]').text()).toContain('还没有生成');
+    expect(api.generateAIReport).not.toHaveBeenCalled();
+    empty.unmount();
+  });
+
+  it('筛选无结果时仍显示全类型的最新存档', async () => {
+    auth.factoryId = 'LIUSHANMEN';
+    api.listAIReports.mockImplementation(async (_factory, type) => ({ success: true, data: { reports: type ? [] : [row], total: type ? 0 : 1 } }));
+    api.getAIReport.mockResolvedValue({ success: true, data: { reportId: 7, success: true, analysis: '存档结论' } });
+    const wrapper = mount(ReportsView, globalOptions);
+    await flushPromises();
+    const select = wrapper.findComponent({ name: 'ElSelect' });
+    select.vm.$emit('update:modelValue', 'monthly');
+    await flushPromises();
+    expect(wrapper.get('[data-testid="latest-archive"]').text()).toContain('存档结论');
+    expect(wrapper.get('[data-testid="latest-archive"]').text()).not.toContain('还没有生成');
+    expect(api.listAIReports).toHaveBeenCalledWith('LIUSHANMEN', 'monthly');
+    expect(api.generateAIReport).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
 
   it('首次读取列表还没回来时不显示「暂无报告」，回来后显示行', async () => {
     let resolveList: (value: unknown) => void = () => {};

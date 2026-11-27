@@ -18,6 +18,8 @@ const route = useRoute();
 const router = useRouter();
 const reports = ref<AIReportSummary[]>([]);
 const report = ref<AIReportDetail | null>(null);
+const latestArchived = ref<AIReportDetail | null>(null);
+const latestArchiveError = ref('');
 const loading = ref(false);
 // 首次读取完成前不许显示「暂无报告」: 列表还没回来时空表格会把空态文字露在加载遮罩下面 (E13: 首次打开像没有报告, 刷新才出现)
 const loaded = ref(false);
@@ -37,6 +39,7 @@ const factoryId = computed(() => auth.factoryId);
 const canGenerate = computed(() => auth.factoryType === 'FACTORY' && permissions.canViewPrice);
 const body = computed(() => report.value?.reportAnalysis ?? report.value?.analysis ?? '');
 let readEpoch = 0;
+let listSequence = 0;
 let detailSequence = 0;
 const labels = computed<Record<string, string>>(() => ({
   daily: t('common.operatingReport.daily'), weekly: t('common.operatingReport.weekly'), monthly: t('common.operatingReport.monthly'), batch: t('common.operatingReport.batch'), custom: t('common.operatingReport.custom'),
@@ -52,13 +55,30 @@ const failureText = (failure: unknown) => failure instanceof Error ? failure.mes
 async function load() {
   if (!factoryId.value) { error.value = t('common.operatingReport.chooseFactory'); reports.value = []; return; }
   const epoch = readEpoch;
+  const sequence = ++listSequence;
   loading.value = true; error.value = ''; reports.value = [];
   try {
     const response = await listAIReports(factoryId.value, filter.value || undefined);
     if (!response.success || !response.data) throw new Error(response.message || t('common.operatingReport.listFailed'));
-    if (epoch === readEpoch) { reports.value = response.data.reports; loaded.value = true; }
-  } catch (failure) { if (epoch === readEpoch) { error.value = failureText(failure); loaded.value = true; } }
-  finally { if (epoch === readEpoch) loading.value = false; }
+    if (epoch === readEpoch && sequence === listSequence) {
+      reports.value = response.data.reports; loaded.value = true;
+      latestArchived.value = null; latestArchiveError.value = '';
+      const archiveList = factoryId.value === 'LIUSHANMEN' && filter.value
+        ? await listAIReports(factoryId.value)
+        : response;
+      if (!archiveList.success || !archiveList.data) throw new Error(archiveList.message || t('common.operatingReport.listFailed'));
+      if (epoch !== readEpoch || sequence !== listSequence) return;
+      const latest = archiveList.data.reports.find(item => item.generationStatus !== 'FAILED');
+      if (factoryId.value === 'LIUSHANMEN' && latest) {
+        try {
+          const detail = await getAIReport(factoryId.value, latest.id);
+          if (!detail.success || !detail.data || !detail.data.success) throw new Error(detail.message || t('common.operatingReport.detailFailed'));
+          if (epoch === readEpoch && sequence === listSequence) latestArchived.value = detail.data;
+        } catch (failure) { if (epoch === readEpoch && sequence === listSequence) latestArchiveError.value = failureText(failure); }
+      }
+    }
+  } catch (failure) { if (epoch === readEpoch && sequence === listSequence) { error.value = failureText(failure); loaded.value = true; } }
+  finally { if (epoch === readEpoch && sequence === listSequence) loading.value = false; }
 }
 async function openReport(id: number, updateRoute = true) {
   if (!factoryId.value) return;
@@ -122,7 +142,7 @@ function closeDetail() {
 }
 watch(filter, () => void load());
 watch(() => route.params.reportId, (id) => { if (id && Number.isSafeInteger(Number(id))) void openReport(Number(id), false); });
-watch([factoryId, () => auth.currentRole, () => auth.user?.id], () => { readEpoch += 1; detailSequence += 1; report.value = null; reports.value = []; loaded.value = false; detailOpen.value = false; void load(); });
+watch([factoryId, () => auth.currentRole, () => auth.user?.id], () => { readEpoch += 1; detailSequence += 1; report.value = null; latestArchived.value = null; reports.value = []; loaded.value = false; detailOpen.value = false; void load(); });
 onMounted(() => { void load(); if (route.params.reportId) void openReport(Number(route.params.reportId), false); });
 </script>
 
@@ -133,6 +153,12 @@ onMounted(() => { void load(); if (route.params.reportId) void openReport(Number
       <el-button :loading="loading" @click="load">{{ t('common.operatingReport.refresh') }}</el-button>
     </header>
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
+    <section v-if="factoryId === 'LIUSHANMEN' && loaded && !error" data-testid="latest-archive">
+      <h2>{{ t('common.operatingReport.latestArchive') }}</h2>
+      <el-alert v-if="latestArchiveError" :title="latestArchiveError" type="error" :closable="false" />
+      <div v-else-if="latestArchived" class="report-body ai-answer-markdown" v-html="renderReportMarkdown(latestArchived.reportAnalysis ?? latestArchived.analysis ?? '')" />
+      <p v-else-if="!loading">{{ t('common.operatingReport.notGenerated') }}</p>
+    </section>
     <div class="report-toolbar">
       <el-select v-model="filter" :aria-label="t('common.operatingReport.type')" :placeholder="t('common.operatingReport.all')" class="report-filter">
         <el-option :label="t('common.operatingReport.all')" value="" /><el-option :label="t('common.operatingReport.daily')" value="daily" />

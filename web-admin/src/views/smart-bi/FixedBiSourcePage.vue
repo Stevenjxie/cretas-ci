@@ -83,7 +83,8 @@ function selectKpi(sub: string | number) {
       <el-tabs v-if="page === 'productionHub'" :model-value="productionTab" @tab-change="selectTab">
         <el-tab-pane v-for="tab in visibleProductionTabs" :key="tab.key" :name="tab.key" :label="t(tab.labelKey)" />
       </el-tabs>
-      <BlacklakeFixedBoard :factory-id="factoryId" :module="selectedModule" :default-period="period" :overview="overview" />
+      <slot v-if="page === 'report'" />
+      <BlacklakeFixedBoard v-else :factory-id="factoryId" :module="selectedModule" :default-period="period" :overview="overview" />
     </template>
     <slot v-else />
   </div>
