@@ -52,11 +52,11 @@ public final class FactoryRoleAssignment {
         if (hasAdministrativeBypass(actor, factoryId)) return;
         FactoryUserRole caller = callerRole(actor, factoryId, true);
         if (caller == null
-                || isAbove(target.getRoleCode(), caller)
-                || isAbove(target.getPosition(), caller)) {
+                || isSameOrHigher(target.getRoleCode(), caller)
+                || isSameOrHigher(target.getPosition(), caller)) {
             throw new BusinessException(403, "当前账号无权管理该用户")
                     .withCode("FACTORY_USER_MANAGEMENT_FORBIDDEN")
-                    .withHint("请联系工厂超级管理员处理权限级别较高的用户");
+                    .withHint("请联系工厂超级管理员处理同级或更高权限的用户");
         }
     }
 
@@ -94,10 +94,10 @@ public final class FactoryRoleAssignment {
         return caller.isActive() ? caller : null;
     }
 
-    private static boolean isAbove(String value, FactoryUserRole caller) {
+    private static boolean isSameOrHigher(String value, FactoryUserRole caller) {
         FactoryUserRole role = roleValue(value);
         return PlatformRoleBoundary.isPlatformTier(value) || role == FactoryUserRole.factory_super_admin
-                || (role != null && role.getLevel() < caller.getLevel());
+                || (role != null && role.getLevel() <= caller.getLevel());
     }
 
     public static void requireRoleValue(UserRepository users, String factoryId, String value, String currentValue) {

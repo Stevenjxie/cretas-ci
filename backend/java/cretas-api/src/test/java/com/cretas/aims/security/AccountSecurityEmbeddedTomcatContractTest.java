@@ -317,6 +317,22 @@ class AccountSecurityEmbeddedTomcatContractTest extends AccountSecurityTomcatSup
         assertThat(login("F001", "boss", PASSWORD).status()).isEqualTo(200);
     }
 
+    @Test
+    void hrCannotResetASameRankedPermissionAdminPassword() {
+        account(1L, "F001", "permission-account", null, "permission_admin");
+        account(2L, "F001", "hr", null, "hr_admin");
+        Reply caller = login("F001", "hr", PASSWORD);
+        assertThat(caller.status()).isEqualTo(200);
+        org.mockito.Mockito.clearInvocations(userRepository);
+
+        Reply reset = post("/auth/reset-password?factoryId=F001&username=permission-account&newPassword="
+                + query("New-Pass-456"), access(caller), null);
+        assertThat(reset.status()).as(reset.raw()).isEqualTo(403);
+        assertThat(reset.body().path("errorCode").asText()).isEqualTo("FACTORY_USER_MANAGEMENT_FORBIDDEN");
+        org.mockito.Mockito.verify(userRepository, org.mockito.Mockito.never()).save(org.mockito.ArgumentMatchers.any());
+        assertThat(login("F001", "permission-account", PASSWORD).status()).isEqualTo(200);
+    }
+
     // ---------- helpers ----------
 
     private Reply phaseOne(String phone, String factoryId) {

@@ -393,8 +393,8 @@ class PlatformRoleBoundaryEmbeddedTomcatContractTest {
     @Test
     void editingUnchangedRoleAndAssigningAnotherRoleHaveDistinctChecks() throws Exception {
         String path = "/api/mobile/F001/users/" + TARGET;
-        var peer = user(TARGET, "hr_admin");
-        when(userRepository.findById(TARGET)).thenReturn(Optional.of(peer));
+        var target = user(TARGET, "operator");
+        when(userRepository.findById(TARGET)).thenReturn(Optional.of(target));
         for (String role : java.util.List.of("permission_admin", "finance_manager", "production_manager")) {
             mvc.perform(put(path + "/role").param("newRole", role).header("Authorization", "Bearer " + hrAdmin))
                     .andExpect(status().isForbidden())
@@ -402,24 +402,67 @@ class PlatformRoleBoundaryEmbeddedTomcatContractTest {
         }
         for (var entry : Map.of(ACTOR, hrAdmin, FACTORY_ADMIN, factoryAdmin).entrySet()) {
             String self = "/api/mobile/F001/users/" + entry.getKey();
+            String errorCode = entry.getKey() == ACTOR
+                    ? "FACTORY_USER_MANAGEMENT_FORBIDDEN" : "SELF_ROLE_CHANGE_FORBIDDEN";
             mvc.perform(put(self + "/role").param("newRole", "viewer").header("Authorization", "Bearer " + entry.getValue()))
                     .andExpect(status().isForbidden())
-                    .andExpect(jsonPath("$.errorCode").value("SELF_ROLE_CHANGE_FORBIDDEN"));
+                    .andExpect(jsonPath("$.errorCode").value(errorCode));
             mvc.perform(put(self).header("Authorization", "Bearer " + entry.getValue())
                             .contentType(MediaType.APPLICATION_JSON).content("{\"roleCode\":\"viewer\"}"))
                     .andExpect(status().isForbidden())
-                    .andExpect(jsonPath("$.errorCode").value("SELF_ROLE_CHANGE_FORBIDDEN"));
+                    .andExpect(jsonPath("$.errorCode").value(errorCode));
         }
         assertThat(calls(userRepository, "save")).isZero();
 
-        for (String body : java.util.List.of("{\"roleCode\":\"hr_admin\",\"fullName\":\"授权编辑\"}",
+        for (String body : java.util.List.of("{\"roleCode\":\"operator\",\"fullName\":\"授权编辑\"}",
                 "{\"fullName\":\"保留角色\"}")) {
             mvc.perform(put(path).header("Authorization", "Bearer " + hrAdmin)
                             .contentType(MediaType.APPLICATION_JSON).content(body))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.roleCode").value("hr_admin"));
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.roleCode").value("operator"));
         }
-        assertThat(peer.getRoleCode()).isEqualTo("hr_admin");
+        assertThat(target.getRoleCode()).isEqualTo("operator");
         assertThat(calls(userRepository, "save")).isEqualTo(2);
+    }
+
+    @Test
+    void hrCannotEditOrDeactivateASameRankedPermissionAdmin() throws Exception {
+        String path = "/api/mobile/F001/users/" + TARGET;
+        var peer = user(TARGET, "permission_admin");
+        when(userRepository.findById(TARGET)).thenReturn(Optional.of(peer));
+        when(userRepository.findByIdAndFactoryId(TARGET, "F001")).thenReturn(Optional.of(peer));
+        String identityUpdate = "{\"username\":\"peer_renamed\",\"phone\":\"13800000006\"}";
+        mvc.perform(put(path).header("Authorization", "Bearer " + hrAdmin)
+                        .contentType(MediaType.APPLICATION_JSON).content(identityUpdate))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value("FACTORY_USER_MANAGEMENT_FORBIDDEN"));
+        mvc.perform(post(path + "/deactivate").header("Authorization", "Bearer " + hrAdmin))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.errorCode").value("FACTORY_USER_MANAGEMENT_FORBIDDEN"));
+        assertThat(calls(userRepository, "save")).isZero();
+        assertThat(calls(userRepository, "deactivateIfEligible")).isZero();
+        assertThat(peer.getUsername()).isEqualTo("user" + TARGET);
+        assertThat(peer.getPhone()).isNull();
+        assertThat(peer.getIsActive()).isTrue();
+
+        for (String admin : java.util.List.of(factoryAdmin, realPlatform)) {
+            mvc.perform(put(path).header("Authorization", "Bearer " + admin)
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"fullName\":\"授权编辑\"}"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.roleCode").value("permission_admin"));
+        }
+        assertThat(calls(userRepository, "save")).isEqualTo(2);
+    }
+
+    @Test
+    void hrCanStillSaveOwnProfileUsingTheSelfServiceEndpoint() throws Exception {
+        mvc.perform(put("/api/mobile/F001/users/me/profile").header("Authorization", "Bearer " + hrAdmin)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"fullName\":\"本人资料\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.fullName").value("本人资料"));
+
+        var saved = org.mockito.ArgumentCaptor.forClass(User.class);
+        Mockito.verify(userRepository).save(saved.capture());
+        assertThat(saved.getValue().getId()).isEqualTo(ACTOR);
+        assertThat(saved.getValue().getFullName()).isEqualTo("本人资料");
+        assertThat(saved.getValue().getRoleCode()).isEqualTo("hr_admin");
     }
 
     @Test

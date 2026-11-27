@@ -30,10 +30,30 @@ class FactoryRoleAssignmentContractTest {
         var target = new User();
         target.setId(2L);
         target.setFactoryId("TEST");
-        target.setRoleCode("workshop_supervisor");
+        target.setRoleCode("team_leader");
         FactoryRoleAssignment.requireManage(actor, target);
 
         target.setRoleCode("hr_admin");
+        assertThatThrownBy(() -> FactoryRoleAssignment.requireManage(actor, target))
+                .isInstanceOfSatisfying(BusinessException.class, e ->
+                        assertThat(e.getErrorCode()).isEqualTo("FACTORY_USER_MANAGEMENT_FORBIDDEN"));
+    }
+
+    @Test
+    void managementRejectsSameRankInEitherRoleField() {
+        var actor = new AuthenticatedActor(AuthenticatedActorType.FACTORY_USER, 1L, "TEST", "hr_admin");
+        var target = new User();
+        target.setId(2L);
+        target.setFactoryId("TEST");
+        assertThat(FactoryUserRole.permission_admin.getLevel()).isEqualTo(FactoryUserRole.hr_admin.getLevel());
+
+        target.setRoleCode("permission_admin");
+        assertThatThrownBy(() -> FactoryRoleAssignment.requireManage(actor, target))
+                .isInstanceOfSatisfying(BusinessException.class, e ->
+                        assertThat(e.getErrorCode()).isEqualTo("FACTORY_USER_MANAGEMENT_FORBIDDEN"));
+
+        target.setRoleCode("operator");
+        target.setPosition("permission_admin");
         assertThatThrownBy(() -> FactoryRoleAssignment.requireManage(actor, target))
                 .isInstanceOfSatisfying(BusinessException.class, e ->
                         assertThat(e.getErrorCode()).isEqualTo("FACTORY_USER_MANAGEMENT_FORBIDDEN"));
